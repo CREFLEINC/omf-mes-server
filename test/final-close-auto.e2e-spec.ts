@@ -72,7 +72,7 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     }
   });
 
-  it('Q16·US5-3 진행 중 W/O·승인 대기 정정 W/O 는 건드리지 않는다(다음 회차에 다시 본다)', async () => {
+  it('Q16·US5-3·FR-023 진행 중 W/O·승인 대기 정정 W/O 는 건드리지 않는다 — 건너뛴 W/O 는 그날 다시 보지 않고 다음 날 다시 본다', async () => {
     const running = await fx.released('x_10', 100, 1);
     const pending = await closed();
     const approval = await prisma.approval_request.create({ data: {
@@ -83,6 +83,9 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     expect(await finalRow(running.workOrderId)).toBeNull();
     expect(await finalRow(pending.workOrderId)).toBeNull();
     await prisma.approval_request.update({ where: { approval_request_id: approval.approval_request_id }, data: { status_code: 'REJECTED', decided_at: new Date() } });
+    // 같은 현지 날짜의 다음 회차(1분 뒤)는 이 공장을 돌지 않는다(T038) — 정정이 풀렸어도 그날은 그대로다.
+    expect(await runner.tick(new Date(noonOf(addDays(pending.day, 5)).getTime() + 60_000), [fx.wip.ids.plant])).toBe(0);
+    expect(await finalRow(pending.workOrderId)).toBeNull();
     await tick(addDays(pending.day, 6));
     expect(await finalRow(pending.workOrderId)).toMatchObject({ method_code: 'AUTO' });
   });

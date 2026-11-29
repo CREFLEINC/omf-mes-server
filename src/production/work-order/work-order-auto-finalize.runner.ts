@@ -8,7 +8,7 @@ import { autoFinalizeDays, autoFinalizeDue } from './auto-finalize-date';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
 
 export const WORK_ORDER_AUTO_FINALIZE_LEASE = 'work-order-auto-finalize';
-/** 60초 주기 — 공장 현지 날짜가 바뀐 뒤 처음 회차에 최종 마감한다(서버가 내려가 있었어도 따라잡는다). */
+/** 60초 주기 — 공장 현지 날짜가 바뀐 뒤 처음 회차에만 그 공장을 돈다(서버가 내려가 있었어도 따라잡는다). */
 export const WORK_ORDER_AUTO_FINALIZE_TICK_MS = 60_000;
 /** 부팅 직후 바로 돌지 않는다 — 헬스체크가 먼저 통과해야 블루-그린 전환이 된다. */
 const STARTUP_DELAY_MS = 10_000;
@@ -19,7 +19,10 @@ const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
 /**
  * 자동 최종 마감 러너(피처 017 FR-022·023 · R-9) — 회차마다 공장 현지 오늘을 구해, 공장 정책 일수(기본 2, 0 = 끔)가 지난 POP 마감
  * W/O 를 건마다 한 트랜잭션으로 시스템이 최종 마감한다(방식 AUTO · 한 사람 없음). 관리웹 최종 마감과 같은 코어(`finalizeWithin`)다.
- * 열린 세션·승인 대기 정정이 있는 W/O 는 건너뛰고 다음 회차(다음 날 포함)에 다시 본다. 다른 트랜잭션이 잡고 있으면 기다리지 않는다.
+ * 공장마다 하루 한 번이다(T038 · FR-023) — 마지막으로 다 돈 현지 날짜를 기억해 날짜가 바뀐 공장만 돈다. 열린 세션·승인 대기 정정이
+ * 있어 건너뛴 W/O 는 다음 날 다시 본다(매 분 다시 시도하지 않는다). 기억은 인스턴스 메모리라 서버를 다시 띄우면 첫 회차에 그날 한 번
+ * 더 돈다. 여러 인스턴스는 SyncLease 로 한 곳만 돈다. 공장을 다 돌기 전에 멈추거나 리스를 잃으면 그 공장은 기억하지 않아 다음 회차에
+ * 다시 돈다. 다른 트랜잭션이 잡고 있으면 기다리지 않는다.
  * 시각은 `tick(now)` 로만 받는다 — 검사가 시각을 움직인다(선례 `inbound-lot-auto-close.runner.ts`).
  */
 export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -28,6 +31,8 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
   private running?: Promise<void>;
   private stopping = false;
   private leaseExtendedAt = 0;
+  /** 공장 id → 마지막으로 다 돈 공장 현지 날짜(YYYY-MM-DD). */
+  private readonly lastRunDate = new Map<string, string>();
 
   constructor(
     private readonly enabled: boolean,
@@ -73,8 +78,13 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
     for (const plant of plants) {
       if (this.stopping) break;
       const today = localDate(now, plant.timezone_code);
+      const plantKey = String(plant.plant_id);
+      if (this.lastRunDate.get(plantKey) === today) continue;
       const days = await autoFinalizeDays(this.prisma, plant.plant_id, today);
-      if (days <= 0) continue;
+      if (days <= 0) {
+        this.lastRunDate.set(plantKey, today);
+        continue;
+      }
       const closed = await this.prisma.work_order.findMany({
         where: {
           closed_at: { not: null }, work_order_final_close: { is: null },
@@ -89,6 +99,7 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
         if (this.stopping || !(await this.keepLease())) return finalized + plantFinalized;
         if (await this.finalizeOne(row.work_order_id)) plantFinalized += 1;
       }
+      this.lastRunDate.set(plantKey, today);
       if (plantFinalized > 0) this.logger.log(`자동 최종 마감 — 공장 ${String(plant.plant_id)}: ${String(plantFinalized)}건`);
       finalized += plantFinalized;
     }
@@ -102,7 +113,7 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
     return true;
   }
 
-  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션·승인 대기 정정이면 거짓(다음 회차에 다시). */
+  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션·승인 대기 정정이면 거짓(다음 날 다시). */
   private async finalizeOne(workOrderId: bigint): Promise<boolean> {
     try {
       return await this.prisma.$transaction(async (tx) => {
