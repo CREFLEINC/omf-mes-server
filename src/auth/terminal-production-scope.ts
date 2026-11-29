@@ -96,26 +96,7 @@ export async function assertTerminalProductionScope(
       where: { equipment_id: id, plant_id: terminal.plantId }, select: { equipment_id: true },
     })) throw scopeDenied(FOREIGN_EQUIPMENT);
   };
-  /**
-   * 범위 밖인 까닭이 W/O 상태(배포 전·완료·마감·취소)뿐이면 그 까닭과 할 일을 알린다 — 단말 공장의 W/O 이고 이 단말이
-   * 그 공정에 매핑돼 있을 때만이다(남의 공장·매핑 없는 W/O 의 상태를 알려 주지 않는다). 그 밖은 「범위 밖」 그대로다.
-   */
-  const outOfScope = async (id: bigint | null): Promise<ContractException> => {
-    const row = id === null ? null : await prisma.work_order.findFirst({
-      where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
-        routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId } } } } },
-      select: { status_code: true, released_at: true, completed_at: true, closed_at: true },
-    });
-    const reason = row === null ? undefined
-      : row.status_code === 'CANCELLED' ? '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
-      : row.closed_at !== null ? '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
-      : row.completed_at !== null ? '이 W/O 는 완료됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
-      : row.released_at === null ? '이 W/O 는 배포 전입니다 — 관리웹에서 배포한 뒤 작업하세요.'
-      : undefined;
-    return reason === undefined ? denied() : new ContractException(HttpStatus.UNAUTHORIZED, [
-      { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: reason },
-    ]);
-  };
+  const outOfScope = (id: bigint | null): Promise<ContractException> => workOrderOutOfScope(prisma, terminal, id);
   /**
    * 세션 사건·참여자 «읽기»는 다른 단말이 연 세션도 읽는다 — 같은 W/O 를 고른 단말이 「누가 이미 작업 중인지」를 보여야 한다.
    * 기준은 W/O 단위 조회와 같다(그 W/O 공정에 작업 시작·자재 투입·실적 입력 중 하나라도 켠 매핑 · 장부 P-113). 쓰기는 자기 세션만이다.
@@ -145,6 +126,22 @@ export async function assertTerminalProductionScope(
       select: { work_session_id: true },
     });
     if (!row) throw message === undefined ? denied() : scopeDenied(message);
+  };
+  /**
+   * 투입이 싣는 세션 — 다른 단말이 연 세션이어도 본문 W/O 의 세션이고 단말 공장 안이면 받는다. 투입 단말은 작업 시작 단말과
+   * 따로라(피처 017 Q1·US1-1), P-02-03 은 그 W/O 에 열린 세션이 꼭 하나면 그 세션 id 를 싣는다. 열림 여부는 `ownSession` 처럼
+   * 보지 않는다(오프라인 큐). 다른 W/O 의 세션·남의 공장 세션·없는 세션은 같은 401 이다.
+   * W/O 칸이 범위로 가를 수 없는 값이면 W/O 를 기준으로 삼을 수 없어 지금처럼 이 단말이 연 세션만 받는다.
+   */
+  const workOrderSession = async (value: unknown, workOrderId: unknown): Promise<void> => {
+    if (!given(workOrderId)) return ownSession(value);
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_session.findFirst({
+      where: { work_session_id: id, work_order_id: BigInt(workOrderId as number),
+        work_order: { production_line: { plant_id: terminal.plantId } } },
+      select: { work_session_id: true },
+    });
+    if (!row) throw denied();
   };
   /** 없는 금형과 남의 공장 금형이 같은 401 이다 — 남의 공장 금형이 있는지 드러나지 않는다. */
   const ownMold = async (value: unknown): Promise<void> => {
@@ -219,7 +216,7 @@ export async function assertTerminalProductionScope(
     case 'POST /production/material-consumptions':
       if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_material');
       if (given(body.lotId)) await ownLot(body.lotId);
-      if (given(body.workSessionId)) await ownSession(body.workSessionId);
+      if (given(body.workSessionId)) await workOrderSession(body.workSessionId, body.workOrderId);
       break;
     case 'POST /trace/lots/{lotId}:complete':
       await ownLot(request.params.lotId);
@@ -227,6 +224,29 @@ export async function assertTerminalProductionScope(
     default:
       throw denied();
   }
+}
+
+/**
+ * 범위 밖인 까닭이 W/O 상태(배포 전·완료·마감·취소)뿐이면 그 까닭과 할 일을 알린다 — 단말 공장의 W/O 이고 이 단말이
+ * 그 공정에 매핑돼 있을 때만이다(남의 공장·매핑 없는 W/O 의 상태를 알려 주지 않는다). 그 밖은 「범위 밖」 그대로다.
+ * 저장 범위와 POP 의 W/O 단위 읽기(`terminal-read-policy.ts`)가 같이 쓴다 — 마감된 W/O 로 투입 화면을 열면 W/O 조회가
+ * 먼저 거절되므로, 그 자리에서도 「마감됐습니다」가 나와야 한다(피처 017 P-02-03).
+ */
+export async function workOrderOutOfScope(
+  prisma: PrismaService, terminal: TerminalContext, id: bigint | null,
+): Promise<ContractException> {
+  const row = id === null ? null : await prisma.work_order.findFirst({
+    where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
+      routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId } } } } },
+    select: { status_code: true, released_at: true, completed_at: true, closed_at: true },
+  });
+  const reason = row === null ? undefined
+    : row.status_code === 'CANCELLED' ? '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
+    : row.closed_at !== null ? '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
+    : row.completed_at !== null ? '이 W/O 는 완료됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
+    : row.released_at === null ? '이 W/O 는 배포 전입니다 — 관리웹에서 배포한 뒤 작업하세요.'
+    : undefined;
+  return reason === undefined ? denied() : scopeDenied(reason);
 }
 
 async function activeWorker(prisma: PrismaService, request: Request, plantId: bigint): Promise<void> {

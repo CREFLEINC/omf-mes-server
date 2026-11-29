@@ -87,6 +87,29 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       expect(await fx.relationsOf(workOrderId)).toEqual([]);
     });
 
+    it('Q1·US1-1·SC-001 단말 A 가 연 세션을 B 투입이 싣는다(P-02-03 의 열린 세션 하나) — 201·투입 행 세션 칸이 그 세션, 다른 W/O 세션은 401', async () => {
+      const { workOrderId } = await fx.released('x_10', 100, 1);
+      const { workOrderId: otherWorkOrderId } = await fx.released('x_10', 100, 1);
+      const n = fx.wip.next();
+      const a = await fx.pop(`Q1SA-${n}`, { can_start_work: true });
+      const b = await fx.pop(`Q1SB-${n}`, { can_input_material: true });
+      const start = (id: bigint) => fx.asPop(fx.http().post('/api/production/work-sessions').set('Idempotency-Key', randomUUID()), a)
+        .send({ workOrderId: Number(id), startedAt: AT(0, 30) }).expect(201);
+      const sessionId = (await start(workOrderId)).body.workSessionId as number;
+      const otherSessionId = (await start(otherWorkOrderId)).body.workSessionId as number;
+      const lot = await fx.materialLot('A');
+      const input = (workSessionId: number) =>
+        fx.asPop(fx.http().post('/api/production/material-consumptions').set('Idempotency-Key', randomUUID()), b)
+          .send({ workOrderId: Number(workOrderId), workSessionId, itemId: Number(lot.itemId), lotId: Number(lot.lotId), inputQty: 10, uomId: Number(fx.uom), occurredAt: AT(1) });
+
+      const saved = await input(sessionId).expect(201);
+      const row = await prisma.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: BigInt(saved.body.materialConsumptionId) } });
+      expect(row.work_session_id).toBe(BigInt(sessionId));
+      const rejected = await input(otherSessionId).expect(401);
+      expect(rejected.body.errors[0].message).toBe('단말 인증 범위 밖입니다.');
+      expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId } })).toBe(1);
+    });
+
     it('US1-4 그 공정에 배정되지 않은 단말 — 지금처럼 401(단말 범위 밖)', async () => {
       const { workOrderId } = await fx.released('x_10', 100, 1);
       const other = await prisma.process.findFirstOrThrow({ where: { process_id: fx.wip.ids.p20 } });
