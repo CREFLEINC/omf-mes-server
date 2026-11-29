@@ -312,6 +312,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // `W-02-01` 작업지시 목록 — 테스트용 ERP W/O 수기 등록(P-30 · 설계에 없는 경로). 그 화면이
   // ERP W/O 를 소유한다. 화면에 버튼은 없다 — API 로만 부른다.
   'POST /planning/production-orders': ['W-02-01'],
+  'POST /planning/production-orders/{productionOrderId}:unconfirm-plans': ['W-02-02'],
   'POST /planning/production-orders/internal': ['W-02-01'],
   'GET /planning/production-orders/{productionOrderId}/erp-link': ['W-02-02'],
   'POST /planning/production-orders/{productionOrderId}/erp-link': ['W-02-02'],

@@ -57,6 +57,9 @@ export const productionOrderTable: RowTable = {
       });
       return;
     }
+    if (locked.linked_internal_order_id !== null) {
+      await tx.$queryRaw`SELECT production_order_id FROM planning.production_order WHERE production_order_id = ${locked.linked_internal_order_id} FOR UPDATE`;
+    }
     const current = await tx.production_order.findUniqueOrThrow({
       where: { production_order_id: locked.linked_internal_order_id ?? locked.production_order_id },
     });
@@ -71,9 +74,6 @@ export const productionOrderTable: RowTable = {
         current.uom_id !== fixed.uom_id)
     ) {
       throw new Error(`ERP W/O ${orderNo} 의 공장·품목·단위가 바뀌었다`);
-    }
-    if (locked.linked_internal_order_id !== null) {
-      await tx.$queryRaw`SELECT production_order_id FROM planning.production_order WHERE production_order_id = ${current.production_order_id} FOR UPDATE`;
     }
     await applyChange(tx, current, cancel ? {} : values, cancel ? CANCELLED : undefined);
   },

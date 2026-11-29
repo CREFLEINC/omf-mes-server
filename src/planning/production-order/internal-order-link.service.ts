@@ -2,15 +2,23 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
-import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
+import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
 import { scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
   throw new ContractException(HttpStatus.BAD_REQUEST, [field('erpOrderNo', ERROR_CODE.INVALID, message)]);
+}
+
+export interface ErpLinkRequest {
+  erpOrderNo: string;
+  mesVersion?: number;
+  erpVersion?: number;
+  plannedQty?: number;
 }
 
 @Injectable()
@@ -86,7 +94,7 @@ export class InternalOrderLinkService {
     })) };
   }
 
-  async connect(id: number, erpOrderNo: string, actor: number) {
+  async connect(id: number, { erpOrderNo, mesVersion, erpVersion, plannedQty }: ErpLinkRequest, actor: number) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT production_order_id FROM planning.production_order
         WHERE production_order_no = ${erpOrderNo} FOR UPDATE`;
@@ -114,6 +122,11 @@ export class InternalOrderLinkService {
         rejected('자동 작업지시 대상 ERP W/O는 기존 자동 처리 흐름을 사용합니다.');
       }
       const planned = await this.plannedQuantity(tx, order.production_order_id);
+      if ((mesVersion !== undefined && mesVersion !== order.version_no) ||
+          (erpVersion !== undefined && erpVersion !== erp.version_no) ||
+          (plannedQty !== undefined && !planned.eq(plannedQty))) {
+        throw new ConflictException('user', '생산 오더 또는 ERP W/O가 변경되었습니다. 새로 조회한 뒤 연결하세요.', { code: 'VERSION_CONFLICT' });
+      }
       if (planned.gt(erp.order_qty)) rejected('ERP 수량이 이미 편성된 수량보다 작습니다.');
       const [time] = await tx.$queryRaw<{ linkedAt: Date }[]>`SELECT clock_timestamp() AS "linkedAt"`;
       await tx.production_order.update({
@@ -121,13 +134,24 @@ export class InternalOrderLinkService {
         data: {
           erp_order_no: erpOrderNo, erp_operation_no: erp.erp_operation_no,
           erp_storage_location_code: erp.erp_storage_location_code, erp_rework_flag: erp.erp_rework_flag,
-          erp_linked_at: time.linkedAt, order_qty: erp.order_qty,
+          erp_linked_at: time.linkedAt, order_qty: erp.order_qty, planned_start_date: erp.planned_start_date,
           updated_by: actor, updated_at: time.linkedAt, version_no: { increment: 1 },
         },
       });
       await tx.production_order.update({
         where: { production_order_id: erp.production_order_id },
         data: { linked_internal_order_id: order.production_order_id, version_no: { increment: 1 } },
+      });
+      await tx.audit_event.create({
+        data: {
+          occurred_at: time.linkedAt, target_type_code: PRODUCTION_ORDER_AUDIT_TARGET,
+          target_id: order.production_order_id, event_type_code: 'UPDATE', performed_by: BigInt(actor),
+          before_value: { orderQty: order.order_qty.toString(), storageLocationCode: order.erp_storage_location_code,
+            plannedStartDate: order.planned_start_date?.toISOString().slice(0, 10) ?? null },
+          after_value: { eventCode: 'ERP_WORK_ORDER_LINKED', detail: { erpOrderNo, orderQty: erp.order_qty.toString(),
+            storageLocationCode: erp.erp_storage_location_code,
+            plannedStartDate: erp.planned_start_date?.toISOString().slice(0, 10) ?? null } },
+        },
       });
     });
   }

@@ -90,10 +90,7 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     expect(reasons).toEqual({
       BEFORE: undefined,
       REVIEW: [{ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 }],
-      DRAFT: [
-        { code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 },
-        { code: 'PLAN_QTY_REMAINING', workOrderCount: 0 },
-      ],
+      DRAFT: [{ code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 }],
       NOWO: [{ code: 'NO_LIVE_WORK_ORDER', workOrderCount: 0 }],
       PARTIAL: undefined,
       MIXED: [

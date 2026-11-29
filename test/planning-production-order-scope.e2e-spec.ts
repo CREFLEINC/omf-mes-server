@@ -184,42 +184,44 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     expect(JSON.stringify((await autoPlan('P4').expect(400)).body)).toContain('STATE_LOCKED');
   });
 
-  it('MES 오더 등록은 담당 공장 한 곳을 요구하며 ERP 연결은 재요청에도 같은 오더를 남긴다', async () => {
+  it('MES 오더는 담당 공장 선택을 검증하며 ERP 연결은 재요청에도 같은 오더를 남긴다', async () => {
     const createKey = randomUUID();
-    const create = () => request(app.getHttpServer()).post(`${BASE}/internal`)
+    const create = (fields = {}) => request(app.getHttpServer()).post(`${BASE}/internal`)
       .set('Cookie', cookie).set('Idempotency-Key', createKey)
-      .send({ itemId: Number(ids.item), orderQty: 5, dueDate: '2026-12-18' });
+      .send({ itemId: Number(ids.item), orderQty: 5, ...fields });
     await create().expect(403);
     await setScopes([{ plant_id: ids.plant1 }, { plant_id: ids.plant2 }]);
     await create().expect(403);
-    await setScopes([{ plant_id: ids.plant1 }]);
+    await create({ plantId: Number(ids.plant3) }).expect(403);
+    const input = { plantId: Number(ids.plant1), plannedStartDate: '2026-12-10' };
     const candidates = await request(app.getHttpServer()).get('/api/mdm/items')
       .query({ productionPlantId: Number(ids.plant1), q: PREFIX }).set('Cookie', cookie).expect(200);
     expect(candidates.body.items.map((item: { itemId: number }) => item.itemId)).toEqual([Number(ids.item)]);
     await request(app.getHttpServer()).post(`${BASE}/internal`).set('Cookie', cookie)
       .set('Idempotency-Key', randomUUID())
-      .send({ itemId: Number(ids.material), orderQty: 5, dueDate: '2026-12-18' }).expect(400);
-    const created = (await create().expect(201)).body;
-    expect(created).toMatchObject({ isMesInternal: true, plantId: Number(ids.plant1), orderQty: 5 });
+      .send({ plantId: Number(ids.plant1), itemId: Number(ids.material), orderQty: 5 }).expect(400);
+    const created = (await create(input).expect(201)).body;
+    expect(created).toMatchObject({ isMesInternal: true, plantId: Number(ids.plant1), orderQty: 5, plannedStartDate: input.plannedStartDate });
     expect(created.productionOrderNo).toMatch(/^MES-/);
-    expect((await create().expect(201)).body.productionOrderId).toBe(created.productionOrderId);
+    expect((await create(input).expect(201)).body.productionOrderId).toBe(created.productionOrderId);
 
     const erpOrderNo = `${PREFIX}-ERP-LINK`;
     await prisma.production_order.create({ data: {
       production_order_no: erpOrderNo, erp_order_no: erpOrderNo, erp_operation_no: '010',
       plant_id: ids.plant1, business_unit_id: ids.unit1, item_id: ids.item, uom_id: ids.uom,
-      order_qty: 7, status_code: 'RECEIVED',
+      order_qty: 7, status_code: 'RECEIVED', planned_start_date: new Date('2026-12-12'),
     } });
     const selectable = await list({ q: PREFIX, linkTargetFor: created.productionOrderId, size: 1 }).expect(200);
     expect(selectable.body.page.total).toBe(1);
     expect(selectable.body.items).toEqual([expect.objectContaining({ productionOrderNo: erpOrderNo })]);
-    const link = (number: string) => request(app.getHttpServer()).post(`${BASE}/${created.productionOrderId}/erp-link`)
-      .set('Cookie', cookie).send({ erpOrderNo: number });
+    const link = (number: string, values = {}) => request(app.getHttpServer()).post(`${BASE}/${created.productionOrderId}/erp-link`)
+      .set('Cookie', cookie).send({ erpOrderNo: number, ...values });
     await link(`${PREFIX}-MISSING`).expect(400);
-    expect((await link(erpOrderNo).expect(200)).body).toEqual({ erpOrderNo, receipts: [] });
+    await link(erpOrderNo, { erpVersion: 99 }).expect(409);
+    expect((await link(erpOrderNo, { mesVersion: 1, erpVersion: 1, plannedQty: 0 }).expect(200)).body).toEqual({ erpOrderNo, receipts: [] });
     await link(erpOrderNo).expect(200);
     const detail = await request(app.getHttpServer()).get(`${BASE}/${created.productionOrderId}`).set('Cookie', cookie).expect(200);
-    expect(detail.body).toMatchObject({ erpOrderNo, productionOrderNo: created.productionOrderNo, orderQty: 7 });
+    expect(detail.body).toMatchObject({ erpOrderNo, productionOrderNo: created.productionOrderNo, orderQty: 7, plannedStartDate: '2026-12-12' });
     for (const filters of [{}, { worklistState: 'BEFORE_PLAN' }]) {
       const found = await list({ q: erpOrderNo, ...filters }).expect(200);
       expect(found.body.items).toEqual([expect.objectContaining({ productionOrderNo: created.productionOrderNo, erpOrderNo })]);
@@ -227,6 +229,47 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     expect((await list({ linkTargetFor: created.productionOrderId }).expect(200)).body.page.total).toBe(0);
     await setScopes([{ plant_id: ids.plant3 }]);
     await link(erpOrderNo).expect(404);
+  });
+
+  it('미배포 확정 계획 전체를 되돌리고 재요청을 재생하며 취소 사유를 남긴다', async () => {
+    await setScopes([{ plant_id: ids.plant1 }]);
+    const bom = await prisma.bom.findFirstOrThrow({ where: { parent_item_id: ids.item } });
+    const operation = await prisma.routing_operation.findFirstOrThrow({ where: { routing: { item_id: ids.item } } });
+    const plan = await prisma.production_plan.create({ data: {
+      production_order_id: ids.A1, plan_no: `${PREFIX}-UNCONFIRM`, plan_date: new Date('2026-12-18'),
+      status_code: 'CONFIRMED', confirmed_at: new Date(), confirmed_by: userId,
+      planned_qty: 10, uom_id: ids.uom, bom_id: bom.bom_id, routing_id: operation.routing_id,
+    } });
+    const workOrder = await prisma.work_order.create({ data: {
+      production_plan_id: plan.production_plan_id, routing_operation_id: operation.routing_operation_id,
+      work_order_no: `${PREFIX}-UNCONFIRM-WO`, item_id: ids.item, order_qty: 10, uom_id: ids.uom,
+      status_code: 'PLANNED', work_order_type_code: 'NORMAL',
+    } });
+    const key = randomUUID();
+    const cancel = (reason: string, requestKey = key) => request(app.getHttpServer())
+      .post(`${BASE}/${ids.A1}:unconfirm-plans`).set('Cookie', cookie)
+      .set('Idempotency-Key', requestKey).send({ reason });
+    await cancel('   ', randomUUID()).expect(400);
+
+    await prisma.work_order.update({ where: { work_order_id: workOrder.work_order_id }, data: { status_code: 'RELEASED', released_at: new Date() } });
+    await cancel('일정 조정', randomUUID()).expect(400);
+    expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: plan.production_plan_id } })).status_code).toBe('CONFIRMED');
+    await prisma.work_order.update({ where: { work_order_id: workOrder.work_order_id }, data: { status_code: 'PLANNED', released_at: null } });
+
+    expect((await cancel(' 일정 조정 ').expect(200)).body).toEqual({ planCount: 1, workOrderCount: 1 });
+    await cancel(' 일정 조정 ').expect(200);
+    expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: plan.production_plan_id } }))).toMatchObject({ status_code: 'DRAFT', confirmed_at: null });
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrder.work_order_id } })).status_code).toBe('CANCELLED');
+    await prisma.bom.update({ where: { bom_id: bom.bom_id }, data: { is_default: true } });
+    await request(app.getHttpServer()).post(`/api/planning/production-plans/${plan.production_plan_id}:confirm`)
+      .set('Cookie', cookie).set('If-Match', String(plan.version_no + 1))
+      .set('Idempotency-Key', randomUUID()).expect(200);
+    const regenerated = await prisma.work_order.findMany({
+      where: { production_plan_id: plan.production_plan_id }, orderBy: { work_order_id: 'asc' },
+    });
+    expect(regenerated.map((work) => work.status_code)).toEqual(['CANCELLED', 'PLANNED']);
+    const audit = await request(app.getHttpServer()).get(`${BASE}/${ids.A1}/audit-events`).set('Cookie', cookie).expect(200);
+    expect(audit.body.items).toEqual([expect.objectContaining({ reason: '일정 조정', afterValue: expect.objectContaining({ eventCode: 'PLAN_UNCONFIRMED' }) })]);
   });
 
   async function fixtures(): Promise<void> {
@@ -325,6 +368,9 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     const orderIds = (await prisma.production_order.findMany({ where: { production_order_no: { startsWith: PREFIX } }, select: { production_order_id: true } }))
       .map((row) => row.production_order_id);
     await prisma.integration_message.deleteMany({ where: { target_type_code: 'PRODUCTION_ORDER', target_id: { in: orderIds } } });
+    await prisma.audit_event.deleteMany({ where: { target_type_code: 'PRODUCTION_ORDER', target_id: { in: orderIds } } });
+    await prisma.work_order.deleteMany({ where: { production_plan: orders } });
+    await prisma.production_plan.deleteMany({ where: orders });
     await prisma.production_order.updateMany({ where: { production_order_no: { startsWith: PREFIX } }, data: { parent_production_order_id: null, linked_internal_order_id: null } });
     await prisma.production_order.deleteMany({ where: { production_order_no: { startsWith: PREFIX } } });
     await prisma.production_order.deleteMany({ where: { is_mes_internal: true, created_by: { in: userIds } } });

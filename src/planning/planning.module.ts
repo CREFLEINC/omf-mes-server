@@ -1,3 +1,4 @@
+import { OrderPlanUnconfirmService } from './production-order/order-plan-unconfirm.service';
 import { Module } from '@nestjs/common';
 
 import { IdempotencyModule } from '../common/idempotency';
@@ -45,6 +46,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     ProductionOrderAuditService,
     ProductionOrderCreateService,
     InternalOrderLinkService,
+    OrderPlanUnconfirmService,
     AutoPlanService,
     AcknowledgeService,
     ResyncService,

@@ -25,7 +25,7 @@ describe('assertWorklistState — 작업지시 목록 칩 값', () => {
 });
 
 const counts: WorklistReasonCounts = {
-  cancelled: false, has_plan: true, has_draft: false, done: true,
+  cancelled: false, has_plan: true, has_draft: false, done: true, has_unplanned: false,
   live: 3, pending: 2, line_missing: 0, location_missing: 0, plant_mismatch: 0, blocked: 0,
 };
 
@@ -45,8 +45,12 @@ describe('worklistStateOf — 저장된 계획·W/O 로 판정한다(SQL `workli
 });
 
 describe('worklistReasonsOf — 조치 필요의 까닭', () => {
+  it('확정 취소로 전량이 작성중이면 추가 편성을 요구하지 않는다', () => {
+    expect(worklistReasonsOf('ACTION_REQUIRED', { ...counts, done: false, has_draft: true, live: 0 }))
+      .toEqual([{ code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 }]);
+  });
   it('작성중 계획·잔량은 W/O 수 0 으로 낸다 — 확정 계획량이 모자라면 W/O 없음은 내지 않는다', () => {
-    expect(worklistReasonsOf('ACTION_REQUIRED', { ...counts, has_draft: true, done: false, live: 0, pending: 0 })).toEqual([
+    expect(worklistReasonsOf('ACTION_REQUIRED', { ...counts, has_draft: true, done: false, has_unplanned: true, live: 0, pending: 0 })).toEqual([
       { code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 },
       { code: 'PLAN_QTY_REMAINING', workOrderCount: 0 },
     ]);

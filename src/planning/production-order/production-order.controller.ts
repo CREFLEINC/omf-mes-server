@@ -1,3 +1,4 @@
+import { OrderPlanUnconfirmService } from './order-plan-unconfirm.service';
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -11,10 +12,10 @@ import { AcknowledgeService, ProductionOrderAcknowledge } from './acknowledge.se
 import { AutoPlanResult, AutoPlanService } from './auto-plan.service';
 import type { AuditEventView } from '../../audit/audit-event-view';
 import { ProductionOrderAuditQuery, ProductionOrderAuditService } from './production-order-audit.service';
-import { ProductionOrderCreate, ProductionOrderCreateService } from './production-order-create.service';
+import { InternalProductionOrderCreate, ProductionOrderCreate, ProductionOrderCreateService } from './production-order-create.service';
 import { ProductionOrderDetailQuery, ProductionOrderListQuery, ProductionOrderService } from './production-order.service';
 import { ProductionOrderView } from './production-order-view';
-import { InternalOrderLinkService } from './internal-order-link.service';
+import { ErpLinkRequest, InternalOrderLinkService } from './internal-order-link.service';
 import { ResyncService } from './resync.service';
 
 /** ERP W/O 조회 2건(PR ①) + `:acknowledge`·`:resync`(PR ④) + 테스트용 등록(P-30). */
@@ -29,6 +30,7 @@ export class ProductionOrderController {
     private readonly idempotency: IdempotencyService,
     private readonly audits: ProductionOrderAuditService,
     private readonly internalLinks: InternalOrderLinkService,
+    private readonly planUnconfirm: OrderPlanUnconfirmService,
   ) {}
 
   @Get()
@@ -59,11 +61,20 @@ export class ProductionOrderController {
   @Post('internal')
   @Contract('POST /planning/production-orders/internal')
   @HttpCode(HttpStatus.CREATED)
-  async createInternal(@Req() request: Request, @Body() body: { itemId: number; orderQty: number; dueDate: string }) {
+  async createInternal(@Req() request: Request, @Body() body: InternalProductionOrderCreate) {
     const actor = userOf(request);
     const created = await runIdempotent(this.idempotency, request, HttpStatus.CREATED,
-      () => this.creates.createInternal(body, actor), FAMILY_CONFLICT_CODE);
+      (tx) => this.creates.createInternal(body, actor, tx), FAMILY_CONFLICT_CODE);
     return (await this.queries.detailOf(created.productionOrderId, {})).view;
+  }
+
+  @Post(':productionOrderId\\:unconfirm-plans')
+  @Contract('POST /planning/production-orders/{productionOrderId}:unconfirm-plans')
+  @HttpCode(HttpStatus.OK)
+  unconfirmPlans(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number, @Body() body: { reason: string }) {
+    const actor = userOf(request);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK,
+      (tx) => this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? ''), FAMILY_CONFLICT_CODE);
   }
 
   @Get(':productionOrderId/erp-link')
@@ -76,9 +87,9 @@ export class ProductionOrderController {
   @Contract('POST /planning/production-orders/{productionOrderId}/erp-link')
   @HttpCode(HttpStatus.OK)
   async connectErp(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number,
-    @Body() body: { erpOrderNo: string }) {
+    @Body() body: ErpLinkRequest) {
     const actor = userOf(request);
-    await this.internalLinks.connect(id, body.erpOrderNo, actor);
+    await this.internalLinks.connect(id, body, actor);
     return this.internalLinks.review(id, actor);
   }
 

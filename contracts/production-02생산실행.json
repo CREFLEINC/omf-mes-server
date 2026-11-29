@@ -24,13 +24,136 @@
   }
  ],
  "paths": {
+  "/planning/production-orders/{productionOrderId}:unconfirm-plans": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "생산계획 확정 취소",
+    "description": "배포 전 오더의 확정 계획을 작성중으로 돌리고 해당 작업지시를 취소한다.",
+    "parameters": [
+     {
+      "name": "productionOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "확정 취소 완료",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "planCount",
+          "workOrderCount"
+         ],
+         "properties": {
+          "planCount": {
+           "type": "integer"
+          },
+          "workOrderCount": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "충돌 — 같은 생산오더 번호가 이미 있다(DUPLICATE_KEY)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/production-orders/internal": {
    "post": {
     "tags": [
      "planning"
     ],
     "summary": "MES 내부 생산 오더 등록",
-    "description": "담당 공장 한 곳에서 ERP W/O 없이 생산 오더를 등록한다.",
+    "description": "사용자 데이터 범위에 지정된 공장에 생산 오더를 등록한다. 계획 시작일과 생산품 입고 창고는 선택 값이다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -45,8 +168,7 @@
         "additionalProperties": false,
         "required": [
          "itemId",
-         "orderQty",
-         "dueDate"
+         "orderQty"
         ],
         "properties": {
          "itemId": {
@@ -56,6 +178,19 @@
          "orderQty": {
           "type": "number",
           "exclusiveMinimum": 0
+         },
+         "plantId": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "plannedStartDate": {
+          "type": "string",
+          "format": "date"
+         },
+         "storageLocationCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 7
          },
          "dueDate": {
           "type": "string",
@@ -284,6 +419,9 @@
          "erpOrderNo"
         ],
         "properties": {
+         "mesVersion": { "type": "integer", "minimum": 1 },
+         "erpVersion": { "type": "integer", "minimum": 1 },
+         "plannedQty": { "type": "number", "minimum": 0 },
          "erpOrderNo": {
           "type": "string",
           "minLength": 1,
