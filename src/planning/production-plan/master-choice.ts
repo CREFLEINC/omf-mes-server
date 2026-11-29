@@ -163,3 +163,23 @@ function group<T>(rows: readonly T[], key: (row: T) => bigint): Map<bigint, T[]>
   for (const row of rows) map.set(key(row), [...(map.get(key(row)) ?? []), row]);
   return map;
 }
+
+export async function assertOrderBom(
+  client: Prisma.TransactionClient,
+  bomId: number | bigint,
+  order: { item_id: bigint; plant_id: bigint; is_mes_internal?: boolean },
+): Promise<void> {
+  if (!order.is_mes_internal) return assertDefaultBom(client, bomId, order.item_id);
+  const bom = await client.bom.findFirst({
+    where: {
+      bom_id: BigInt(bomId), parent_item_id: order.item_id, status_code: 'CONFIRMED',
+      OR: [{ plant_id: null }, { plant_id: order.plant_id }],
+    },
+    select: { effective_from: true, effective_to: true },
+  });
+  const plant = await client.plant.findUniqueOrThrow({ where: { plant_id: order.plant_id }, select: { timezone_code: true } });
+  const today = localDate(new Date(), plant.timezone_code ?? 'Asia/Seoul');
+  if (bom && bom.effective_from.toISOString().slice(0, 10) <= today &&
+      (bom.effective_to === null || bom.effective_to.toISOString().slice(0, 10) >= today)) return;
+  throw one(field('bomId', ERROR_CODE.INVALID, '해당 품목·공장에서 사용할 수 있는 확정 BOM 개정을 선택하세요.'));
+}

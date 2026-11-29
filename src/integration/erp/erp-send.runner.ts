@@ -1,7 +1,7 @@
 import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
+import { IF_WO_CLOSE, OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../message/integration-message.service';
 import { OutboundBuilder, OutboundMessage } from './outbound-builder';
@@ -248,6 +248,12 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
          SELECT im.integration_message_id FROM integration.integration_message im
           WHERE im.direction_code = ${OUTBOX_DIRECTION} AND im.status_code = ${MESSAGE_STATUS.PENDING}
             AND im.available_at <= ${now} AND im.interface_code = ANY(${[...this.builders.keys()]})
+            AND NOT (im.interface_code = ${IF_WO_CLOSE} AND im.sent_at IS NULL AND EXISTS (
+              SELECT 1 FROM production.work_order w
+              JOIN planning.production_plan p USING (production_plan_id)
+              JOIN planning.production_order o USING (production_order_id)
+              WHERE w.work_order_id = im.target_id AND o.is_mes_internal
+                AND o.erp_linked_at IS NOT NULL AND o.status_code = 'CANCELLED'))
             -- 취소를 상신했거나 승인됐지만 아직 실행하지 않은 출하는 보내지 않고 기다린다(피처 010 FR-024 · 송신 전 취소).
             AND NOT (im.target_type_code = 'SHIPMENT' AND EXISTS (
                   SELECT 1 FROM app.approval_request a

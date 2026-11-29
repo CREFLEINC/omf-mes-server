@@ -4,6 +4,8 @@
  */
 import * as mssql from 'mssql';
 
+import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../src/core/outbox';
+import { InternalOrderLinkService } from '../src/planning/production-order/internal-order-link.service';
 import { OutboundMessage } from '../src/integration/erp/outbound-builder';
 import { RowDraft } from '../src/integration/erp/outbound-rows';
 import { PROD_RSLT } from '../src/integration/erp/rcv-tables';
@@ -223,6 +225,48 @@ describe('ERP 보내기 — 생산입고 바꾸개 (e2e)', () => {
   it('앞 공정 W/O 와 재작업 W/O 는 보내지 않는다', async () => {
     expect(await build(ids.firstWorkOrder)).toEqual([]);
     expect(await build(ids.reworkWorkOrder)).toEqual([]);
+  });
+
+  it('연결 전 실적이 승인·송신 대기·실패·완료 뒤에도 같은 행에 남는다', async () => {
+    const order = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: ids.order } });
+    const work = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: ids.lastWorkOrder } });
+    const actor = await prisma.app_user.create({ data: { login_id: `${PREFIX}-review`, user_name: PREFIX } });
+    const originalKey = outboxMessageKey(IF_WO_CLOSE, work.work_order_no);
+    const backfillKey = originalKey + ':MES-LINK';
+    const outbox = new OutboxService();
+    const links = new InternalOrderLinkService(prisma, outbox);
+    try {
+      await prisma.user_data_scope.create({ data: { app_user_id: actor.app_user_id, plant_id: order.plant_id } });
+      await prisma.production_order.update({
+        where: { production_order_id: ids.order },
+        data: { is_mes_internal: true, erp_linked_at: new Date(CLOSED_AT.getTime() + 1000) },
+      });
+      await outbox.enqueue(prisma, { interfaceCode: IF_WO_CLOSE, messageKey: originalKey,
+        targetTypeCode: 'WORK_ORDER', targetId: work.work_order_id, payload: {} });
+      const review = async () => (await links.review(Number(ids.order), Number(actor.app_user_id))).receipts;
+      expect(await review()).toEqual([expect.objectContaining({ status: 'AWAITING_APPROVAL' })]);
+      const queue = () => links.queueReceipts(Number(ids.order), [Number(work.work_order_id)], Number(actor.app_user_id));
+      await queue();
+      await queue();
+      expect(await prisma.integration_message.count({ where: { message_key: backfillKey } })).toBe(1);
+      expect(await review()).toEqual([expect.objectContaining({ status: 'QUEUED' })]);
+      await prisma.integration_message.update({
+        where: { message_key: backfillKey }, data: { status_code: 'FAILED', last_error_message: 'ERP 확인 필요' },
+      });
+      expect(await review()).toEqual([expect.objectContaining({ status: 'FAILED', error: 'ERP 확인 필요' })]);
+      await prisma.integration_message.update({
+        where: { message_key: backfillKey },
+        data: { status_code: 'DONE', sent_at: new Date(), last_error_message: null },
+      });
+      expect(await review()).toEqual([expect.objectContaining({ status: 'SENT', error: null })]);
+    } finally {
+      await prisma.integration_message.deleteMany({ where: { message_key: { in: [originalKey, backfillKey] } } });
+      await prisma.production_order.update({
+        where: { production_order_id: ids.order }, data: { is_mes_internal: false, erp_linked_at: null },
+      });
+      await prisma.user_data_scope.deleteMany({ where: { app_user_id: actor.app_user_id } });
+      await prisma.app_user.delete({ where: { app_user_id: actor.app_user_id } });
+    }
   });
 
   describeRelay('중계 DB', () => {

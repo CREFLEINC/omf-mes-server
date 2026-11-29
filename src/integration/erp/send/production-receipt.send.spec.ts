@@ -9,6 +9,8 @@ const D = (value: number): Prisma.Decimal => new Prisma.Decimal(value);
 const ORDER = {
   erp_order_no: 'PD2610210001',
   erp_operation_no: '020',
+  erp_linked_at: null as Date | null,
+  status_code: 'RECEIVED',
   uom_id: 1n,
   plant: { plant_code: 'PL11', timezone_code: 'Asia/Ho_Chi_Minh' },
 };
@@ -81,6 +83,26 @@ describe('productionReceiptBuilder', () => {
       MOLD_BASE_SEQ: '',
     });
     expect(rows[1].values).toMatchObject({ REPORT_TYPE: 'B', PROD_QTY_IN_ORDER_UNIT: '3', PROD_QTY_IN_BASE_UNIT: '3' });
+  });
+
+  it('only sends a pre-link close after the operator confirms its backfill', async () => {
+    const prisma = fake({ order: { erp_linked_at: new Date('2026-10-22T00:00:00Z') } });
+    const builder = productionReceiptBuilder(prisma);
+    await expect(builder.build(MESSAGE)).resolves.toEqual([]);
+    const approved = await builder.build({ ...MESSAGE, payload: { mesLinkBackfill: true } });
+    expect(approved).toHaveLength(2);
+    expect(approved[0].values).toMatchObject({ PRODT_ORDER_NO: ORDER.erp_order_no });
+  });
+
+  it('holds linked MES receipts when the ERP order is cancelled', async () => {
+    const prisma = fake({ order: { erp_linked_at: new Date('2026-10-22T00:00:00Z'), status_code: 'CANCELLED' } });
+    await expect(productionReceiptBuilder(prisma).build({ ...MESSAGE, payload: { mesLinkBackfill: true } }))
+      .rejects.toThrow('송신을 보류');
+  });
+
+  it('uses the normal close message for work closed after linking', async () => {
+    const rows = await build({ order: { erp_linked_at: new Date('2026-10-21T15:00:00Z') } });
+    expect(rows).toHaveLength(2);
   });
 
   it.each([

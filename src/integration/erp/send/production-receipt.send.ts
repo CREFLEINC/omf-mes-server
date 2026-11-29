@@ -42,6 +42,8 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
           production_order: {
             select: {
               erp_order_no: true,
+              erp_linked_at: true,
+              status_code: true,
               erp_operation_no: true,
               uom_id: true,
               plant: { select: { plant_code: true, timezone_code: true } },
@@ -54,6 +56,12 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
   const order = workOrder.production_plan?.production_order;
   if (!SENT_WORK_ORDER_TYPES.includes(workOrder.work_order_type_code)) return [];
   if (order?.erp_order_no === null || order?.erp_order_no === undefined) return [];
+  const backfill = message.payload !== null && typeof message.payload === 'object' &&
+    !Array.isArray(message.payload) && message.payload.mesLinkBackfill === true;
+  if (order.erp_linked_at && workOrder.closed_at && workOrder.closed_at <= order.erp_linked_at && !backfill) return [];
+  if (order.erp_linked_at && order.status_code === 'CANCELLED') {
+    throw new Error('ERP W/O가 취소되어 생산입고 송신을 보류했습니다.');
+  }
   if (!(await isLastOperation(prisma, workOrder.routing_operation))) return [];
   if (order.erp_operation_no === null) {
     throw new Error(`ERP W/O ${order.erp_order_no} 에 공정번호(OPR_NO)가 없다`);

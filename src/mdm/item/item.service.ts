@@ -1,3 +1,4 @@
+import { productionItemWhere } from './production-item-where';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -65,6 +66,7 @@ export interface ItemUpdate {
 export interface ItemQuery extends ReferenceQuery {
   itemTypeCode?: string[];
   hasRouting?: boolean;
+  productionPlantId?: number;
   /** 가장 최근 Rev 의 상태(#231) — 계약 enum 이 DRAFT · CONFIRMED · OBSOLETE 로 막는다. */
   latestRoutingStatus?: string;
   plantId?: number;
@@ -97,7 +99,12 @@ export class ItemService {
       query.latestRoutingStatus === undefined
         ? undefined
         : await this.itemIdsByLatestRoutingStatus(query.latestRoutingStatus);
-    const where = referenceWhere(query, { code: 'item_code', name: 'item_name' }, {
+    const productionPlant = query.productionPlantId === undefined ? undefined :
+      await this.prisma.plant.findFirst({
+        where: { plant_id: BigInt(query.productionPlantId), is_active: true },
+        select: { plant_id: true, timezone_code: true },
+      });
+    const matchingItems = referenceWhere(query, { code: 'item_code', name: 'item_name' }, {
       // 공정 경로 관리 품목 목록의 진행 상태 칩(omf-all-around#231) — 가장 최근 Rev 의 상태.
       ...(latestStatusItemIds === undefined ? {} : { item_id: { in: latestStatusItemIds } }),
       ...(query.itemTypeCode === undefined ? {} : { item_type_code: { in: query.itemTypeCode } }),
@@ -111,6 +118,11 @@ export class ItemService {
       ...(query.hasBom === undefined ? {} : bomWhere(query.hasBom, query.plantId)),
       ...(query.inspectionRequired === undefined ? {} : { inspection_required: query.inspectionRequired }),
     });
+    const where: Prisma.itemWhereInput = productionPlant === undefined ? matchingItems : {
+      AND: [matchingItems, productionPlant === null
+        ? { item_id: { in: [] } }
+        : productionItemWhere(productionPlant.plant_id, productionPlant.timezone_code)],
+    };
     const [rows, total] = await Promise.all([
       this.prisma.item.findMany({
         where,

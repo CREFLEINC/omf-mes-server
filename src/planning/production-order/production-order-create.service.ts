@@ -1,3 +1,5 @@
+import { productionItemWhere } from '../../mdm/item/production-item-where';
+import { scopedPlantIds } from './production-order-scope';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -29,8 +31,35 @@ const DUPLICATE_KEY = 'DUPLICATE_KEY';
 export class ProductionOrderCreateService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async createInternal(body: Pick<ProductionOrderCreate, 'itemId' | 'orderQty'> & { dueDate: string }, actor: number) {
+    const scope = await scopedPlantIds(this.prisma, actor);
+    if (scope?.length !== 1) {
+      throw new ContractException(HttpStatus.FORBIDDEN, [
+        field('plantId', ERROR_CODE.INVALID, '사용자에게 담당 공장 한 곳을 지정해야 MES 오더를 등록할 수 있습니다.'),
+      ]);
+    }
+    if (body.orderQty <= 0) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [field('orderQty', ERROR_CODE.INVALID, '수량은 0보다 커야 합니다.')]);
+    }
+    const plant = await this.prisma.plant.findUniqueOrThrow({
+      where: { plant_id: scope[0] }, select: { timezone_code: true },
+    });
+    const item = await this.prisma.item.findFirst({
+      where: { item_id: BigInt(body.itemId), ...productionItemWhere(scope[0], plant.timezone_code) },
+      select: { item_id: true },
+    });
+    if (item === null) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        field('itemId', ERROR_CODE.INVALID, '담당 공장에서 유효한 BOM과 Routing이 있는 제품 또는 반제품을 선택하세요.'),
+      ]);
+    }
+    const [number] = await this.prisma.$queryRaw<{ value: bigint }[]>`SELECT nextval('planning.mes_production_order_no_seq') AS value`;
+    return this.create({ itemId: body.itemId, orderQty: body.orderQty, dueDate: body.dueDate,
+      plantId: Number(scope[0]), productionOrderNo: `MES-${number.value.toString().padStart(8, '0')}` }, actor, true);
+  }
+
   /** 계획은 세우지 않는다 — 계획은 사람이 계획 제안을 골라 확정할 때만 생긴다(`plan-proposal`). */
-  async create(body: ProductionOrderCreate, appUserId: number | undefined): Promise<{ productionOrderId: number }> {
+  async create(body: ProductionOrderCreate, appUserId: number | undefined, internal = false): Promise<{ productionOrderId: number }> {
     const [plant, item, uom, duplicate] = await Promise.all([
       this.prisma.plant.findUnique({
         where: { plant_id: BigInt(body.plantId) },
@@ -65,6 +94,7 @@ export class ProductionOrderCreateService {
       const created = await this.prisma.production_order.create({
         data: {
           production_order_no: body.productionOrderNo,
+          is_mes_internal: internal,
           erp_order_no: body.erpOrderNo ?? null,
           business_unit_id: businessUnitId,
           plant_id: BigInt(body.plantId),

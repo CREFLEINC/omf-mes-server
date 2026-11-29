@@ -24,6 +24,536 @@
   }
  ],
  "paths": {
+  "/planning/production-orders/internal": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "MES 내부 생산 오더 등록",
+    "description": "담당 공장 한 곳에서 ERP W/O 없이 생산 오더를 등록한다.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "itemId",
+         "orderQty",
+         "dueDate"
+        ],
+        "properties": {
+         "itemId": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "orderQty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+         },
+         "dueDate": {
+          "type": "string",
+          "format": "date"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "생성됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionOrder"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "단말·권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "충돌 — 같은 생산오더 번호가 이미 있다(DUPLICATE_KEY)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/planning/production-orders/{productionOrderId}/erp-link": {
+   "get": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "MES 오더 ERP 연결 및 송신 대기 실적 조회",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "productionOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "조회 또는 처리 완료",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "erpOrderNo",
+          "receipts"
+         ],
+         "properties": {
+          "erpOrderNo": {
+           "type": "string",
+           "nullable": true
+          },
+          "receipts": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "workOrderId",
+             "workOrderNo",
+             "closedAt",
+             "status",
+             "error"
+            ],
+            "properties": {
+             "workOrderId": {
+              "type": "integer",
+              "minimum": 1
+             },
+             "workOrderNo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+             },
+             "status": { "type": "string", "enum": ["AWAITING_APPROVAL", "QUEUED", "SENT", "FAILED", "ON_HOLD", "NO_RESULTS"] },
+             "error": { "type": ["string", "null"] },
+             "closedAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "MES 오더에 ERP W/O 연결",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "productionOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "erpOrderNo"
+        ],
+        "properties": {
+         "erpOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "조회 또는 처리 완료",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "erpOrderNo",
+          "receipts"
+         ],
+         "properties": {
+          "erpOrderNo": {
+           "type": "string",
+           "nullable": true
+          },
+          "receipts": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "workOrderId",
+             "workOrderNo",
+             "closedAt",
+             "status",
+             "error"
+            ],
+            "properties": {
+             "workOrderId": {
+              "type": "integer",
+              "minimum": 1
+             },
+             "workOrderNo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+             },
+             "status": { "type": "string", "enum": ["AWAITING_APPROVAL", "QUEUED", "SENT", "FAILED", "ON_HOLD", "NO_RESULTS"] },
+             "error": { "type": ["string", "null"] },
+             "closedAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/planning/production-orders/{productionOrderId}/erp-link/receipts": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "연결 전 마감 실적 송신 요청",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "productionOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "workOrderIds"
+        ],
+        "properties": {
+         "workOrderIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+           "type": "integer",
+           "minimum": 1
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "조회 또는 처리 완료",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "erpOrderNo",
+          "receipts"
+         ],
+         "properties": {
+          "erpOrderNo": {
+           "type": "string",
+           "nullable": true
+          },
+          "receipts": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "workOrderId",
+             "workOrderNo",
+             "closedAt",
+             "status",
+             "error"
+            ],
+            "properties": {
+             "workOrderId": {
+              "type": "integer",
+              "minimum": 1
+             },
+             "workOrderNo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+             },
+             "status": { "type": "string", "enum": ["AWAITING_APPROVAL", "QUEUED", "SENT", "FAILED", "ON_HOLD", "NO_RESULTS"] },
+             "error": { "type": ["string", "null"] },
+             "closedAt": {
+              "type": "string",
+              "format": "date-time"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "요청을 처리할 수 없습니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/production-orders": {
    "get": {
     "tags": [
@@ -137,6 +667,12 @@
        ]
       },
       "description": "⛔ 대체 예정 — 제안 조회(GET /planning/production-orders:plan-proposals)와 선택 확정(POST /planning/production-orders/{productionOrderId}:confirm-plan-proposal)이 대신한다. 화면이 옮겨 간 뒤 지운다. 새 화면은 쓰지 않는다. 자동 계획 상태로 거른다 — 응답 autoPlan.status 와 같은 판정이다. NEEDS_REVIEW 면 「확인 필요」만 낸다. autoPlan 이 null 인 오더는 어느 값에도 걸리지 않는다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-67)"
+     },
+     {
+      "name": "linkTargetFor",
+      "in": "query",
+      "schema": { "type": "integer", "minimum": 1 },
+      "description": "연결 가능한 ERP W/O만 조회할 MES 생산 오더 ID"
      },
      {
       "name": "worklistState",
@@ -8486,6 +9022,7 @@
    "ProductionOrder": {
     "type": "object",
     "properties": {
+     "isMesInternal": { "type": "boolean" },
      "productionOrderId": {
       "type": "integer",
       "format": "int64",

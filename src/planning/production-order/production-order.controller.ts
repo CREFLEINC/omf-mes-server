@@ -14,6 +14,7 @@ import { ProductionOrderAuditQuery, ProductionOrderAuditService } from './produc
 import { ProductionOrderCreate, ProductionOrderCreateService } from './production-order-create.service';
 import { ProductionOrderDetailQuery, ProductionOrderListQuery, ProductionOrderService } from './production-order.service';
 import { ProductionOrderView } from './production-order-view';
+import { InternalOrderLinkService } from './internal-order-link.service';
 import { ResyncService } from './resync.service';
 
 /** ERP W/O 조회 2건(PR ①) + `:acknowledge`·`:resync`(PR ④) + 테스트용 등록(P-30). */
@@ -27,12 +28,19 @@ export class ProductionOrderController {
     private readonly autoPlans: AutoPlanService,
     private readonly idempotency: IdempotencyService,
     private readonly audits: ProductionOrderAuditService,
+    private readonly internalLinks: InternalOrderLinkService,
   ) {}
 
   @Get()
   @Contract('GET /planning/production-orders')
-  list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
-    return this.queries.list(query, userOf(request));
+  async list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
+    const actor = userOf(request);
+    const { linkTargetFor, ...filters } = query;
+    if (linkTargetFor !== undefined) {
+      const candidates = await this.internalLinks.candidateWhere(linkTargetFor, actor);
+      return this.queries.list({ q: filters.q, page: filters.page, size: filters.size }, actor, candidates);
+    }
+    return this.queries.list(filters, actor);
   }
 
   /**
@@ -46,6 +54,42 @@ export class ProductionOrderController {
     const appUserId = currentSession(request)?.userId;
     const created = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.creates.create(body, appUserId), FAMILY_CONFLICT_CODE);
     return (await this.queries.detailOf(created.productionOrderId, {})).view;
+  }
+
+  @Post('internal')
+  @Contract('POST /planning/production-orders/internal')
+  @HttpCode(HttpStatus.CREATED)
+  async createInternal(@Req() request: Request, @Body() body: { itemId: number; orderQty: number; dueDate: string }) {
+    const actor = userOf(request);
+    const created = await runIdempotent(this.idempotency, request, HttpStatus.CREATED,
+      () => this.creates.createInternal(body, actor), FAMILY_CONFLICT_CODE);
+    return (await this.queries.detailOf(created.productionOrderId, {})).view;
+  }
+
+  @Get(':productionOrderId/erp-link')
+  @Contract('GET /planning/production-orders/{productionOrderId}/erp-link')
+  reviewErpLink(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number) {
+    return this.internalLinks.review(id, userOf(request));
+  }
+
+  @Post(':productionOrderId/erp-link')
+  @Contract('POST /planning/production-orders/{productionOrderId}/erp-link')
+  @HttpCode(HttpStatus.OK)
+  async connectErp(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number,
+    @Body() body: { erpOrderNo: string }) {
+    const actor = userOf(request);
+    await this.internalLinks.connect(id, body.erpOrderNo, actor);
+    return this.internalLinks.review(id, actor);
+  }
+
+  @Post(':productionOrderId/erp-link/receipts')
+  @Contract('POST /planning/production-orders/{productionOrderId}/erp-link/receipts')
+  @HttpCode(HttpStatus.OK)
+  async sendLinkedReceipts(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number,
+    @Body() body: { workOrderIds: number[] }) {
+    const actor = userOf(request);
+    await this.internalLinks.queueReceipts(id, body.workOrderIds, actor);
+    return this.internalLinks.review(id, actor);
   }
 
   @Get(':productionOrderId')
