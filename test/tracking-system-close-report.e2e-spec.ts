@@ -60,7 +60,7 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
   });
   const workOrder = (target: Case) => prisma.work_order.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } });
 
-  it('S410 — 만든 수만큼 실적·제품 입고·자재 차감 뒤 마감한다 · 같은 전송은 다시 처리하지 않는다', async () => {
+  it('S410·Q20·FR-024 — 만든 수만큼 실적·제품 입고·자재 차감 뒤 마감하고 최종 마감(TRACKING)까지 한다 · 같은 전송은 다시 처리하지 않는다', async () => {
     const target = await released('fru');
     const input = report(target, 10);
 
@@ -77,6 +77,11 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     });
     expect(transmission.kind_code).toBe('WORK_ORDER_CLOSE');
     expect(transmission.tracking_transmission_document.map((doc) => doc.document_type_code)).toEqual(['GOODS_ISSUE', 'GOODS_RECEIPT', 'PRODUCTION_RESULT']);
+    // 피처 017 — 연동 마감이 곧 최종 마감이다. 재료는 시스템 백플러시 투입(투입 스캔 순서)이다.
+    expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))
+      .toMatchObject({ method_code: 'TRACKING', finalized_by: null, matched_relation_count: 1 });
+    const matched = await prisma.lot_relation.findMany({ where: { target_lot_id: target.lotId, relation_type_code: 'CONSUMED' } });
+    expect(matched.map((row) => [row.allocation_method_code, Number(row.material_qty)])).toEqual([['FINAL_CLOSE_INPUT_ORDER', 10]]);
 
     expect(await reports.receive(input, ids.plant)).toEqual({ replayed: true });
     expect(await prisma.production_result.count({ where: { work_order_id: target.workOrderId } })).toBe(1);

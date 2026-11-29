@@ -9,6 +9,7 @@ import { WorkOrderClose, assertCloseBody } from '../../production/work-order/clo
 import { judgeCompletion } from '../../production/work-order/completion';
 import { WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from '../../production/work-order/work-order-close.service';
+import { WorkOrderFinalizeService } from '../../production/work-order/work-order-finalize.service';
 import { TrackingProduction, lockOpenWorkOrder } from './tracking-production';
 import { claimTransmission } from './tracking-transmission';
 
@@ -43,6 +44,7 @@ export class WorkOrderCloseReportService {
     private readonly production: TrackingProduction,
     private readonly closes: WorkOrderCloseService,
     private readonly cancels: WorkOrderCancelService,
+    private readonly finalizes: WorkOrderFinalizeService,
   ) {}
 
   async receive(input: WorkOrderCloseReport, plantId: bigint): Promise<{ replayed: boolean }> {
@@ -75,6 +77,8 @@ export class WorkOrderCloseReportService {
       const workOrderId = Number(workOrder.work_order_id);
       if (!total.isZero()) {
         await this.closes.closeWithin(tx, workOrderId, body, workerId);
+        // 연동 마감이 곧 최종 마감이다 — 같은 트랜잭션에서 백플러시 투입을 재료로 매칭한다(피처 017 FR-024 · R-9).
+        await this.finalizes.finalizeWithin(tx, workOrder.work_order_id, 'TRACKING');
         return { replayed: false };
       }
       // 만든 것이 없는 W/O 는 마감하지 않고 취소한다(생산 LOT 폐번 · flowtrack 연동 결정 11). 마감과 같은 본문 규칙으로 거른다.

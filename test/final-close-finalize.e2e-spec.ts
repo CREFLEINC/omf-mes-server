@@ -161,4 +161,23 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
       .set('If-Match', String(await fx.version(wo.workOrderId))), pop).send(FinalCloseFixture.UNDER).expect(401);
     expect(await prisma.work_order_final_close.count({ where: { work_order_id: wo.workOrderId } })).toBe(0);
   });
+  it('Q15·US4-5·FR-010 W/O 목록 statusCode=CLOSED&finalized=false — POP 마감됐고 최종 마감 안 된 W/O 만', async () => {
+    const waiting = await inProgress();
+    expect((await fx.close(waiting.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+    const done = await inProgress();
+    expect((await fx.finalize(done.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+    const running = await inProgress();
+    const list = async (finalized: boolean) => {
+      const response = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
+        .query({ statusCode: 'CLOSED', finalized, productionPlanId: Number(fx.wip.ids.planX), size: 200 }).expect(200);
+      return (response.body.items as { workOrderId: number }[]).map((row) => row.workOrderId);
+    };
+    const notYet = await list(false);
+    expect(notYet).toContain(Number(waiting.workOrderId));
+    expect(notYet).not.toContain(Number(done.workOrderId));
+    expect(notYet).not.toContain(Number(running.workOrderId));
+    const finalized = await list(true);
+    expect(finalized).toContain(Number(done.workOrderId));
+    expect(finalized).not.toContain(Number(waiting.workOrderId));
+  });
 });

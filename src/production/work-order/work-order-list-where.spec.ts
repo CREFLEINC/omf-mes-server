@@ -25,6 +25,13 @@ describe('work-order-list-where', () => {
       expect(buildWorkOrderWhere({})).toEqual({});
     });
 
+    it('US4-5·FR-010 where — finalized 는 최종 마감 줄의 있음·없음이다(statusCode=CLOSED 와 함께 「최종 마감 전」)', () => {
+      expect(buildWorkOrderWhere({ statusCode: 'CLOSED', finalized: false })).toEqual({
+        AND: [{ status_code: 'CLOSED' }, { work_order_final_close: { is: null } }],
+      });
+      expect(buildWorkOrderWhere({ finalized: true })).toEqual({ AND: [{ work_order_final_close: { isNot: null } }] });
+    });
+
     it('where — statusCode 는 쉼표로 여러 값을 받고, 값 하나면 그대로 일치다', () => {
       expect(buildWorkOrderWhere({ statusCode: 'IN_PROGRESS, COMPLETED' })).toEqual({ AND: [{ status_code: { in: ['IN_PROGRESS', 'COMPLETED'] } }] });
       expect(buildWorkOrderWhere({ statusCode: 'IN_PROGRESS' })).toEqual({ AND: [{ status_code: 'IN_PROGRESS' }] });
