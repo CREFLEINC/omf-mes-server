@@ -156,7 +156,7 @@ export async function assertTerminalReadScope(
         if (query.open !== 'true' && !plannedRework && !recentFinished) throw denied();
         // 설비를 걸면 단말 공장의 설비여야 한다 — 옆 설비의 W/O 도 찾는다(장부 P-123). 없는 설비와 남의 공장 설비는 같은 401 이다.
         if (query.plannedEquipmentId !== undefined) await plantEquipment(query.plannedEquipmentId);
-        // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작 공정이다.
+        // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
       } else if (terminal.terminalTypeCode !== 'TRACKING_SYSTEM') {
         await ownWorkOrder(query.successorOfWorkOrderId);
       }

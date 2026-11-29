@@ -30,8 +30,9 @@ describe('POP 화면 이동 후보 (D3)', () => {
 
   it.each([
     ['can_start_work', ['P-02-01', 'P-02-10']],
-    ['can_input_material', ['P-02-03', 'P-02-11']],
-    ['can_input_result', ['P-02-04', 'P-04-03']],
+    // W/O 목록 P-02-01 은 투입만·실적만 켠 단말에도 보인다(피처 017 FR-001 · T056).
+    ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11']],
+    ['can_input_result', ['P-02-01', 'P-02-04', 'P-04-03']],
     ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06']],
     ['can_print_label', ['P-01-02', 'P-04-04', 'P-04-05', 'P-04-08']],
     ['can_complete_work', ['P-04-01']],
@@ -53,6 +54,17 @@ describe('POP 화면 이동 후보 (D3)', () => {
 
     expect(codes).toEqual(expect.arrayContaining(['P-02-01', 'P-02-10', 'P-02-04', 'P-04-03']));
     expect(codes).not.toContain('P-02-03');
+  });
+
+  it('⭐ W/O 목록 P-02-01 은 작업 시작·자재 투입·실적 입력 중 하나라도 켜면 보이고, 작업 시작 화면 P-02-10 은 작업 시작만이다 (피처 017 T056)', () => {
+    for (const flag of ['can_start_work', 'can_input_material', 'can_input_result'] as const) {
+      expect(accessibleScreenCodes([flags({ [flag]: true })])).toContain('P-02-01');
+    }
+    // 세 축 밖(검사·라벨·포장·반납)만 켠 단말에는 여전히 닫혀 있다.
+    for (const flag of ['can_input_inspection', 'can_print_label', 'can_complete_work', 'can_return_material'] as const) {
+      expect(accessibleScreenCodes([flags({ [flag]: true })])).not.toContain('P-02-01');
+    }
+    expect(accessibleScreenCodes([flags({ can_input_material: true })])).not.toContain('P-02-10');
   });
 
   it('WIP-CHAIN-01 의 단말 10 구성(시작·투입·실적·라벨)이면 작업 사슬 화면이 전부 나온다', () => {
