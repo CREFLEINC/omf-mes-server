@@ -1014,7 +1014,8 @@ describe('생산창고 입고 조회 2건 (e2e)', () => {
 
   /**
    * `goods_issue` 헤더 1 + 라인 N — **직접 INSERT**. `source_document_type_code='PICKING_ORDER'`
-   * · `source_document_id` 는 FK 없는 축이라 아무 정수 · 도착지 두 칸은 **둘 다 널**
+   * · `source_document_id` 는 FK 없는 축이라 아무 정수 — 단 실제 피킹 지시 id 와 겹치면 W/O 출고로 읽히므로(017 출고 귀속)
+   *   있을 수 없는 큰 수를 쓴다 · 도착지 두 칸은 **둘 다 널**
    * (`ck_goods_issue_destination`). ② 가 이 헬퍼를 그대로 쓴다(브리프 인자 여유).
    */
   async function insertGoodsIssue(args: {
@@ -1029,7 +1030,7 @@ describe('생산창고 입고 조회 2건 (e2e)', () => {
         goods_issue_no: `${PREFIX}-GI-${giSeq}`,
         issue_type_code: 'PRODUCTION',
         source_document_type_code: 'PICKING_ORDER',
-        source_document_id: 1,
+        source_document_id: 999_999_999,
         source_warehouse_id: args.warehouseId,
         issued_at: new Date('2026-09-06T02:00:00.000Z'),
         status_code: args.statusCode ?? 'POSTED',
