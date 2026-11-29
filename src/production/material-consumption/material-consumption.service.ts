@@ -5,7 +5,7 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
 import { BOM_COMPONENT_SELECT } from '../../core/bom';
-import { recordLateInputGenealogyWithin, WIP_LOT_TYPE } from '../../core/lot';
+import { WIP_LOT_TYPE } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
@@ -69,8 +69,7 @@ interface Resolved {
  * 자재 투입 등록 — I-10 의 심장(§3). ⛔ 원장을 지나지 않고(`plan.md` §5 #8) ⛔ 배분
  * (`material_usage_allocation`)을 만들지 않으며 ⛔ `lot_lifecycle_history`·ETag 가 없다(§3-13). 잠금은 반제품 LOT 투입의
  * 남은 수량 재계산 하나뿐이다(피처 016).
- * 계보(`trace.lot_relation`)는 투입 시점에 생산 LOT 을 모르므로 실적이 남긴다 — 지연 입력만 여기서 더한다
- * (문의 052 결정 변경 · #166 · P-107).
+ * 계보(`trace.lot_relation`)는 최종 마감이 만든다(피처 017 FR-004 — 투입·실적 때 만들지 않는다).
  * ⛔ 다른 전표의 service 를 부르지 않는다 — `resolveWorker` 는 **복제**한다(§3-7).
  */
 @Injectable()
@@ -97,7 +96,7 @@ export class MaterialConsumptionService {
     return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo));
   }
 
-  /** (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → 지연 입력 계보 → ⑨ 같은 tx 되읽기(§3-1). 원장은 없다. */
+  /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → ⑨ 같은 tx 되읽기(§3-1). 원장은 없다. */
   private async write(
     tx: Prisma.TransactionClient,
     body: MaterialConsumptionCreate,
@@ -143,8 +142,7 @@ export class MaterialConsumptionService {
       },
       select: { material_consumption_id: true },
     });
-    // 계보는 실적이 남긴다(#166 · P-107). 이미 그 시각 이후 실적이 있으면(지연 입력) 그 실적들에 «더한다».
-    await recordLateInputGenealogyWithin(tx, BigInt(body.workOrderId), resolved.occurredAt, context.appUserId);
+    // ⛔ 계보를 만들지 않는다 — 최종 마감이 투입 스캔 순서로 한 번에 잇는다(피처 017 FR-004). 실적보다 늦은 투입도 경고 없이 받는다(FR-002).
     if (context.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
       actor: { ...context.terminalAudit, workerId: resolved.workerId },
       targetTypeCode: 'MATERIAL_CONSUMPTION', targetId: created.material_consumption_id,

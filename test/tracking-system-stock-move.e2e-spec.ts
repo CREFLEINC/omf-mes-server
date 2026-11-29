@@ -156,7 +156,7 @@ describe('추적 시스템 연동 — 포장 입고이동 처리 (e2e)', () => {
     expect(await prisma.serial_number.count({ where: { lot_id: target.lotId } })).toBe(0);
   });
 
-  it('자재 차감 — 하위 BOM 까지 풀어(소요량 0 은 건너뜀 · 소수 6자리) 맨 아래 위치에서 오래된 LOT 부터 출고 전표 하나로 · 투입 기록과 계보 · 같은 전송은 다시 빼지 않는다', async () => {
+  it('자재 차감 — 하위 BOM 까지 풀어(소요량 0 은 건너뜀 · 소수 6자리) 맨 아래 위치에서 오래된 LOT 부터 출고 전표 하나로 · 투입 기록(계보는 연동 마감 = 최종 마감 때 · 피처 017 FR-004) · 같은 전송은 다시 빼지 않는다', async () => {
     const [plain, kitPart, fraction, unused, kit] = await materials('plain', 'kitPart', 'fraction', 'unused', 'kit');
     await bom(kit, [[kitPart, 1]], { isDefault: true, baseQty: 3 });
     const target = await releasedWorkOrder(await bom(ids.item, [[plain, 2], [kit, 1], [fraction, 0.033333], [unused, 0]]));
@@ -181,8 +181,8 @@ describe('추적 시스템 연동 — 포장 입고이동 처리 (e2e)', () => {
     expect(consumptions.map((row) => [row.lot_id, row.input_qty.toNumber(), row.consumption_type_code, row.worker_id])).toEqual(
       taken.map(([from, qty]) => [from.lotId, qty, 'BACKFLUSH', ids.worker]),
     );
-    const genealogy = await prisma.lot_relation.findMany({ where: { target_lot_id: target.lotId }, select: { source_lot_id: true } });
-    expect(new Set(genealogy.map((row) => row.source_lot_id))).toEqual(new Set(taken.map(([from]) => from.lotId)));
+    // 피처 017 — 백플러시 때 계보를 만들지 않는다. 연동 마감이 최종 마감하며 이 투입을 재료로 잇는다(R-7·R-9).
+    expect(await prisma.lot_relation.count({ where: { target_lot_id: target.lotId } })).toBe(0);
     expect(await prisma.tracking_transmission_document.count({ where: { document_type_code: 'GOODS_ISSUE', document_id: issue.goods_issue_id } })).toBe(1);
     expect(await shortagesOf(input)).toEqual([]);
 

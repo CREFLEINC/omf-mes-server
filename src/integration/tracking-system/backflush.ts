@@ -4,7 +4,6 @@ import { plantPolicyText } from '../../app/policy/plant-policy-text';
 import { ERROR_CODE } from '../../common/errors';
 import { BOM_COMPONENT_SELECT, materialRequirements } from '../../core/bom';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { recordLateInputGenealogyWithin } from '../../core/lot';
 import { PickingDemand, allocatePicking } from '../../core/picking';
 import { CONSUMPTION_STATUS } from '../../production/material-consumption/material-consumption.constants';
 import { postTrackingIssue } from './goods-issue-write';
@@ -72,8 +71,7 @@ export async function backflush(tx: Tx, posting: InventoryPostingService, input:
       worker_id: input.workerId, status_code: CONSUMPTION_STATUS, idempotency_key: `${CONSUMPTION_TYPE}:${input.transmissionId}:${index + 1}`,
     })),
   });
-  // 실적이 먼저 섰으니 방금 남긴 투입을 그 실적의 계보에 더한다.
-  await recordLateInputGenealogyWithin(tx, input.workOrderId, input.occurredAt, undefined);
+  // ⛔ 계보는 만들지 않는다 — 연동 마감이 곧 최종 마감이고 그때 이 투입(백플러시)을 재료로 잇는다(피처 017 R-7·R-9).
   return goodsIssueId;
 }
 

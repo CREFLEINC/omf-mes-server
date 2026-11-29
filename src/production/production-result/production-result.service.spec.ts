@@ -395,7 +395,7 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
     expect(harness.next).not.toHaveBeenCalled();
   });
 
-  it('계보 — 배분한 생산 LOT 에 그 시각까지 투입된 자재 LOT 을 「추정」으로 잇는다(#166)', async () => {
+  it('US1-2·US1-3·FR-004 계보 — 실적 때 만들지 않는다(최종 마감 때 한 번에 · 피처 017, 옛 #166 시각 창 계보를 뺐다)', async () => {
     const input = (id: bigint, lot: bigint, at: string) => ({
       material_consumption_id: id,
       item_id: 41n,
@@ -410,17 +410,7 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
 
     await harness.service.create(body({ lotAllocations: [{ lotId: 501, allocatedQty: 10 }] }), context());
 
-    expect(harness.relations).toEqual([
-      expect.objectContaining({
-        source_lot_id: 77n,
-        target_lot_id: 501n,
-        relation_type_code: 'CONSUMED',
-        allocation_method_code: 'INPUT_TIME_WINDOW',
-        trace_accuracy_code: 'ESTIMATED',
-        source_event_type_code: 'PRODUCTION_RESULT',
-        source_event_id: 7001n,
-      }),
-    ]);
+    expect(harness.relations).toEqual([]);
   });
 
   it('계보 — 배분이 없는 실적은 잇지 않는다', async () => {
