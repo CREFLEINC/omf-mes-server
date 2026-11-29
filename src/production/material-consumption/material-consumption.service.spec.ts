@@ -65,6 +65,8 @@ interface StubOptions {
   session?: Row | null;
   replaced?: Row | null;
   worker?: boolean;
+  /** Routing 「투입 스캔 사용」(피처 017) — 기본 켜짐. */
+  inputScan?: boolean;
 }
 
 function stub(options: StubOptions = {}) {
@@ -80,6 +82,8 @@ function stub(options: StubOptions = {}) {
   const receiptLines = options.receiptLines ?? [];
 
   const tx = {
+    // 최종 마감 판정(피처 017) — 최종 마감 전 W/O 다.
+    $queryRaw: () => Promise.resolve([{ finalized: false }]),
     // 지연 입력 계보(#166) — 이 시각 이후 실적이 없다.
     production_result: { findMany: () => Promise.resolve([]) },
     material_consumption: {
@@ -108,7 +112,7 @@ function stub(options: StubOptions = {}) {
       findUnique: () =>
         Promise.resolve({
           production_plan: bomId === null ? null : { bom_id: bomId, production_order: { plant_id: PLANT_ID } },
-          routing_operation: { process_id: PROCESS_ID },
+          routing_operation: { process_id: PROCESS_ID, material_input_managed: options.inputScan ?? true },
         }),
     },
     lot: {
@@ -163,6 +167,17 @@ function errorsOf(caught: unknown) {
 }
 
 describe('자재 투입 등록 (I-10 PR ②)', () => {
+  it('Q17·US6-4·FR-028 투입 스캔을 쓰지 않는 공정 W/O 는 400 STATE_LOCKED — 채번·저장 전에 거른다', async () => {
+    const harness = stub({ inputScan: false });
+
+    const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toEqual([
+      { scope: 'field', field: 'workOrderId', code: ERROR_CODE.STATE_LOCKED, message: '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다' },
+    ]);
+    expect(harness.order).toEqual([]);
+  });
+
   it('BOM 에 없는 품목이면 400 INVALID', async () => {
     const harness = stub({ components: [] });
 

@@ -45,11 +45,12 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     closed_worker_id: null,
     close_judgment_code: null,
     production_plan: null,
-    routing_operation: { operation_name: '사출', process: { process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정' } },
+    routing_operation: { operation_name: '사출', material_input_managed: true, process: { process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정' } },
     item: { item_code: 'ITM-0001', item_name: '품목 하나' },
     location_work_order_default_fg_location_idTolocation: null,
     equipment: null,
     closed_worker: null,
+    work_order_final_close: null,
     ...overrides,
   };
 }
@@ -87,6 +88,22 @@ describe('WorkOrder 뷰', () => {
     expect(Object.keys(view)).not.toContain('erpMessageQueued');
     // 값이 있는 칸은 0·false 여도 그대로 낸다.
     expect(view).toMatchObject({ workOrderId: 7, poMismatch: false, versionNo: 3, itemCode: 'ITM-0001' });
+  });
+
+  it('US4-5·FR-008 뷰 — 투입 스캔 사용과 최종 마감(시각·한 사람·방식)을 싣고, 최종 마감 전에는 세 키가 없다', () => {
+    const open = workOrderView(workOrderRow(), { erpMessageQueued: false });
+    expect(open).toMatchObject({ materialInputManaged: true });
+    for (const key of ['finalizedAt', 'finalizedByName', 'finalizeMethodCode']) expect(Object.keys(open)).not.toContain(key);
+
+    const finalized = workOrderView(workOrderRow({
+      work_order_final_close: { finalized_at: new Date('2026-11-30T01:00:00.000Z'), method_code: 'MANUAL', app_user: { user_name: '관리자' } },
+    }), { erpMessageQueued: true });
+    expect(finalized).toMatchObject({ finalizedAt: '2026-11-30T01:00:00.000Z', finalizedByName: '관리자', finalizeMethodCode: 'MANUAL' });
+    const automatic = workOrderView(workOrderRow({
+      work_order_final_close: { finalized_at: new Date('2026-11-30T01:00:00.000Z'), method_code: 'AUTO', app_user: null },
+    }), { erpMessageQueued: true });
+    expect(automatic).toMatchObject({ finalizeMethodCode: 'AUTO' });
+    expect(Object.keys(automatic)).not.toContain('finalizedByName');
   });
 
   it('뷰 — 마감 결과(잔량 처분·사유·마감 작업자·폐번 LOT 수)를 싣는다', () => {

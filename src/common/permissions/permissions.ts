@@ -86,6 +86,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-02-03', name: '4M 자원배정·유효성 점검', groupCode: '02' },
   { code: 'W-02-04', name: 'W/O 확정·배포·생산LOT 선발행', groupCode: '02' },
   { code: 'W-02-05', name: 'W/O 마감·ERP 실적 송신', groupCode: '02' },
+  // 피처 017(omf-all-around#363) — 관리웹 W/O 최종 마감(잠금 + 자재 LOT 매칭). 단말에는 열지 않는다. 마이그 20261129100000 이 W-02-05 보유 역할에 준다.
+  { code: 'W-02-05-FINAL', name: 'W/O 최종 마감', groupCode: '02' },
   { code: 'W-02-06', name: 'ERP W/O 변경 관리자 확인', groupCode: '02' },
   { code: 'W-02-07', name: '긴급 W/O 발행', groupCode: '02' },
   { code: 'W-02-08', name: 'W/O 진행현황 조회(생산 실적 집계 포함)', groupCode: '02' },

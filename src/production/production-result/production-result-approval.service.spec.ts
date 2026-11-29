@@ -14,7 +14,12 @@ function stub(options: { missing?: boolean } = {}) {
   const order: string[] = [];
 
   const tx = {
-    $queryRaw: () => {
+    $queryRaw: (strings: TemplateStringsArray) => {
+      // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전 W/O 다.
+      if (strings.join('').includes('work_order_final_close')) {
+        order.push('final-close-check');
+        return Promise.resolve([{ finalized: false }]);
+      }
       order.push('lock-result');
       return Promise.resolve([{ production_result_id: BigInt(RESULT_ID) }]);
     },
@@ -29,8 +34,9 @@ function stub(options: { missing?: boolean } = {}) {
   const prisma = {
     production_result: {
       findUnique: () =>
-        Promise.resolve(options.missing === true ? null : { production_result_id: BigInt(RESULT_ID) }),
+        Promise.resolve(options.missing === true ? null : { production_result_id: BigInt(RESULT_ID), work_order_id: 900n }),
     },
+    $queryRaw: () => Promise.resolve([{ finalized: false }]),
     $transaction: (work: (client: typeof tx) => Promise<unknown>) => {
       order.push('transaction');
       return work(tx);

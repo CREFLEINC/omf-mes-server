@@ -2249,7 +2249,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 투입할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014). ⭐ 투입 스캔을 쓰지 않는 공정(Routing 공정 줄 materialInputManaged=false) W/O 면 400 { field: workOrderId, code: STATE_LOCKED } 「이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다」 — 최종 마감이 W/O 출고로 매칭한다(FR-028). 투입 정정(replacedConsumptionId)도 같다.",
       "content": {
        "application/json": {
         "schema": {
@@ -3561,7 +3561,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014).",
       "content": {
        "application/json": {
         "schema": {
@@ -3711,7 +3711,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014).",
       "content": {
        "application/json": {
         "schema": {
@@ -3813,7 +3813,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 — 결재선 부재·진행 중 요청 존재·B급이라 승인이 필요 없는 정정",
+      "description": "검증 실패. 고쳐야 풀린다 — 결재선 부재·진행 중 요청 존재·B급이라 승인이 필요 없는 정정 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014). — 정정할 수 없는 실적이라 상신도 받지 않는다.",
       "content": {
        "application/json": {
         "schema": {
@@ -13243,6 +13243,34 @@
      "closedByUserName": {
       "type": "string",
       "example": "값"
+     },
+     "materialInputManaged": {
+      "type": "boolean",
+      "description": "그 W/O 공정 줄(Routing)의 「투입 스캔 사용」. false 면 POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다 — POP 투입 화면이 미리 안내한다. W/O 는 배포 때 가리킨 공정 줄을 따르고 확정 Rev 줄은 고칠 수 없어 배포 뒤 바뀌지 않는다(FR-027). 근거: 피처 017 FR-025~028",
+      "example": true
+     },
+     "finalizedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "최종 마감 시각(피처 017 FR-008). 최종 마감 전에는 키가 없다. W/O 상태는 CLOSED 그대로다 — 최종 마감됐으면 투입·실적·실적 정정·정정 상신·불량을 받지 않는다(FR-012)",
+      "example": "2026-11-30T09:00:00+07:00"
+     },
+     "finalizedByName": {
+      "type": "string",
+      "description": "최종 마감한 관리웹 계정 이름. 자동(AUTO)·연동(TRACKING)·배포 전 마감(LEGACY)은 키가 없다",
+      "example": "홍길동"
+     },
+     "finalizeMethodCode": {
+      "type": "string",
+      "enum": [
+       "MANUAL",
+       "AUTO",
+       "TRACKING",
+       "LEGACY"
+      ],
+      "description": "최종 마감 방식 — MANUAL 관리웹 · AUTO 자동 최종 마감(공장 정책 일수) · TRACKING 추적 시스템 연동 마감 · LEGACY 피처 017 배포 전에 마감된 W/O(추적은 옛 계보 그대로). 최종 마감 전에는 키가 없다",
+      "example": "MANUAL",
+      "x-no-code-key": "서버 상수 — 시스템 판정 축이라 고객이 늘리지 않는다"
      },
      "erpMessageQueued": {
       "type": [
