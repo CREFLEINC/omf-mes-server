@@ -69,6 +69,8 @@ export function forwardEndRows(graph: { nodes: readonly { nodeKey: string; kind:
     const leaving = out.get(lot.nodeKey) ?? [];
     // 반제품은 일부만 다음 공정에 들어갔으면(남은 > 0) 나가는 투입이 있어도 「다음 공정 투입 전」으로 선다 — 다 들어갔으면 서지 않는다(FR-013).
     const pending = lot.lot.lotTypeCode === WIP_LOT_TYPE && (lot.lot.wipRemainingQty ?? 0) > 0;
+    // 최종 마감 전 W/O 의 반제품(남은 수량을 내지 않는다)은 끝 행이 아니다 — 그 W/O 에서 멈춘다(피처 017 G-4).
+    if (lot.lot.lotTypeCode === WIP_LOT_TYPE && lot.lot.wipRemainingQty == null) continue;
     if (!produced(lot) || (leaving.some((edge) => edge.kind === 'CONSUMED') && !pending)) continue;
     const shipments = shipmentsOf(lot.nodeKey);
     const stock = stockOf(lot.nodeKey);

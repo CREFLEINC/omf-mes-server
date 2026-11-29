@@ -42,6 +42,8 @@ describe('생산 LOT 분리 — 추적·상세·검색 (e2e)', () => {
       consumption_type_code: 'NORMAL', input_qty: 50, uom_id: f.ids.uom, occurred_at: new Date('2026-11-18T01:00:00.000Z'),
       worker_id: worker.worker_id, status_code: 'RECORDED', idempotency_key: `${PLS_PREFIX}-${f.run}-MC-${f.next()}`,
     } });
+    // 계보 줄이 없는 W/O 의 W/O 단위 추정을 보는 시험이라 배포 전에 마감된 W/O(LEGACY)로 둔다 — 지금 규칙 그대로다(피처 017 SC-007).
+    await prisma.work_order_final_close.create({ data: { work_order_id: workOrderId, finalized_at: new Date(), method_code: 'LEGACY' } });
     const split = await f.split({ lotId: lot.lotId, locationId: f.locationOf('A'), qty: 30 }).expect(200);
     return { workOrderId, workOrderNo, lot, material, split: split.body as { productLotSplitId: number; childLot: { lotId: number; lotNo: string } } };
   };

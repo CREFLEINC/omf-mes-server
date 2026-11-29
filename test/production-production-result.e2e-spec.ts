@@ -1070,7 +1070,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .get(`${LOTS}/${String(slot.lot_id)}/input-materials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(inputs.body).toMatchObject({ basis: 'LOT_GENEALOGY_ESTIMATE' });
+      expect(inputs.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE' });
       expect(inputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`, `${PREFIX}-ML-B`]);
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}/input-materials', 200)(inputs.body)).toBe(true);
 
@@ -1107,7 +1107,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .get(`${LOTS}/${String(first.lot_id)}/affected-production-lots`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(affected.body.basis).toBe('LOT_GENEALOGY_ESTIMATE');
+      expect(affected.body.basis).toBe('FINAL_CLOSE_ESTIMATE');
       expect(affected.body.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(slot.lot_id)]);
     });
   });

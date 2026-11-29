@@ -18235,9 +18235,10 @@
     "type": "string",
     "enum": [
      "LOT_GENEALOGY_ESTIMATE",
-     "WORK_ORDER_ESTIMATE"
+     "WORK_ORDER_ESTIMATE",
+     "FINAL_CLOSE_ESTIMATE"
     ],
-    "description": "이음 근거 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(추정) · WORK_ORDER_ESTIMATE = 실적은 있는데 계보가 없는 W/O 라 그 W/O 의 투입 자재 전부 × 실적 배분이 있는 생산 LOT 전부로 이었다. 입고·포장·출하는 문서로 이어져 근거 칸이 없다"
+    "description": "이음 근거 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(추정) · WORK_ORDER_ESTIMATE = 실적은 있는데 계보가 없는 W/O 라 그 W/O 의 투입 자재 전부 × 실적 배분이 있는 생산 LOT 전부로 이었다. 입고·포장·출하는 문서로 이어져 근거 칸이 없다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
    },
    "LotFlowLotHead": {
     "type": "object",
@@ -27330,9 +27331,10 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "workOrders": {
       "type": "array",
@@ -27448,9 +27450,10 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "items": {
       "type": "array",
@@ -27473,9 +27476,10 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "items": {
       "type": "array",
@@ -32789,6 +32793,22 @@
         ],
         "description": "그 W/O 의 Routing 공정 순번 — 모든 W/O(반제품 여부 무관). 화면 「W/O WO-… · 공정 30」. 근거: 피처 016",
         "example": 30
+       },
+       "finalized": {
+        "type": "boolean",
+        "description": "그 W/O 가 최종 마감됐는가(배포 전 마감 LEGACY 포함 · 피처 017)"
+       },
+       "traceBlockedCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "NOT_FINALIZED",
+         null
+        ],
+        "description": "NOT_FINALIZED = 최종 마감 전이라 그 W/O 아래(역방향: 투입 자재, 정방향: 생산 LOT)를 펼치지 않았다 — 화면이 「최종 마감 전이라 추적할 수 없습니다」를 보인다. 그 W/O 몫은 끝 표에 없고, 그 W/O 의 반제품은 「다음 공정 투입 전」 끝 행이 서지 않는다(피처 017 FR-005 · G-4)",
+        "x-no-code-key": "서버 상수"
        }
       }
      },
@@ -32943,9 +32963,10 @@
        "SPLIT_FROM",
        "RECEIVED_FROM",
        "SERIAL_OF",
-       "ASSEMBLED"
+       "ASSEMBLED",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·PACKED·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED"
+      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·PACKED·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "qty": {
       "type": [
@@ -32959,9 +32980,10 @@
       "enum": [
        "RECORDED",
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다"
+      "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "firstAt": {
       "type": "string",
@@ -32970,6 +32992,34 @@
      "lastAt": {
       "type": "string",
       "format": "date-time"
+     },
+     "materialQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "CONSUMED 간선만 — 최종 마감 매칭이 이 재료 LOT 에서 덜어 낸 자재 양(재료 LOT 재고 단위 · 피처 017). 매칭 줄이 아니면(배포 전 계보·W/O 단위·투입만) null"
+     },
+     "materialUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "materialQty 의 단위"
+     },
+     "allocationMethodCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "FINAL_CLOSE_INPUT_ORDER",
+       "FINAL_CLOSE_ISSUE_ORDER",
+       "FINAL_CLOSE_WIP_CHAIN",
+       null
+      ],
+      "description": "CONSUMED 간선만 — 매칭 방식: FINAL_CLOSE_INPUT_ORDER 투입 스캔 순서 · FINAL_CLOSE_ISSUE_ORDER 출고 순서 · FINAL_CLOSE_WIP_CHAIN 앞 공정 반제품. 최종 마감 매칭 줄만, 옛 줄은 null(피처 017 FR-020)",
+      "x-no-code-key": "서버 상수"
      }
     }
    },
@@ -33064,9 +33114,10 @@
        "PARTIAL",
        "CONSUMED_OUT",
        "VOIDED",
-       "WIP_PENDING"
+       "WIP_PENDING",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "PARTIAL = 출하 + 재고 · CONSUMED_OUT = 재고 0·출하 없음 · VOIDED = 폐번·폐기 · WIP_PENDING = 다음 공정 투입 전(남은 투입 가능 수량 > 0 인 반제품 — 일부만 다음 공정에 들어간 반제품도 선다. 다 투입된 반제품은 최종 줄이 서지 않는다 · 피처 016 FR-013)"
+      "description": "PARTIAL = 출하 + 재고 · CONSUMED_OUT = 재고 0·출하 없음 · VOIDED = 폐번·폐기 · WIP_PENDING = 다음 공정 투입 전(남은 투입 가능 수량 > 0 인 반제품 — 일부만 다음 공정에 들어간 반제품도 선다. 다 투입된 반제품은 최종 줄이 서지 않는다 · 피처 016 FR-013) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "wipRemainingQty": {
       "type": [
@@ -33330,7 +33381,8 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ]
      }
     }

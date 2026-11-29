@@ -1,7 +1,8 @@
 import { CONSUMED_RELATION, GraphStep, SPLIT_RELATION, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { GENEALOGY_BASIS, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
+import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
 import { LIVE_CONSUMPTION, tracedSql } from '../flow/flow-sql';
+import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { TraceEdge, TraceOtherNode, workOrderNodes } from './forward-expand';
 import { lotKey } from './trace-node-facts';
 
@@ -10,8 +11,8 @@ export const serialKey = (serialId: bigint | number): string => `N:${serialId}`;
 
 /**
  * 역방향 한 단계(피처 015 T026) — 뿌리에서 멀어지는 쪽으로 질의 5번:
- * 분할·분리 자식 → 원래 LOT(SPLIT_FROM), 원천 W/O LOT → W/O(PRODUCED_BY) → 투입 LOT(CONSUMED — 계보가 있는 W/O 는 그 LOT 의 계보,
- * 없으면 W/O 투입 전부, 실적 배분이 없으면 잇지 않는다: 지금 backward 규칙), 생산 원천이 아닌 자재 LOT → 입하 LOT(RECEIVED_FROM·IQC),
+ * 분할·분리 자식 → 원래 LOT(SPLIT_FROM), 원천 W/O LOT → W/O(PRODUCED_BY) → 투입 LOT(CONSUMED — 피처 017 R-8: 최종 마감 전 W/O 는
+ * 펼치지 않고, 최종 마감 W/O 는 매칭 줄만, 배포 전 마감 W/O(LEGACY)는 계보 있으면 계보·없으면 W/O 투입 전부. 실적 배분이 없으면 잇지 않는다), 생산 원천이 아닌 자재 LOT → 입하 LOT(RECEIVED_FROM·IQC),
  * 시리얼 → LOT(SERIAL_OF)·부품 시리얼(ASSEMBLED, 한 단계).
  */
 export function backwardExpand(prisma: PrismaService): (frontier: string[]) => Promise<GraphStep<TraceOtherNode, TraceEdge>> {
@@ -26,18 +27,32 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
                 (SELECT SUM(pa.allocated_qty) FROM production.production_result_lot_allocation pa WHERE pa.lot_id = lt.lot_id) AS made_qty
            FROM trace.lot lt WHERE lt.lot_id = ANY($1::bigint[]) ORDER BY lt.lot_id`, lots,
       ),
-      prisma.$queryRawUnsafe<{ work_order_id: bigint; input_lot_id: bigint; traced: boolean; qty: unknown; first_at: Date | null; last_at: Date | null }[]>(
+      prisma.$queryRawUnsafe<{
+        work_order_id: bigint; input_lot_id: bigint; basis: TraceBasis; qty: unknown; first_at: Date | null; last_at: Date | null;
+        material_qty: unknown; material_uom_code: string | null; method: string | null;
+      }[]>(
         `WITH made AS (
-           SELECT lt.lot_id, lt.source_id AS work_order_id, ${tracedSql('lt.source_id')} AS traced FROM trace.lot lt
+           SELECT lt.lot_id, lt.source_id AS work_order_id, ${tracedSql('lt.source_id')} AS traced, ${legacySql('lt.source_id')} AS legacy
+             FROM trace.lot lt
             WHERE lt.lot_id = ANY($1::bigint[]) AND lt.source_type_code = '${WORK_ORDER_LOT_SOURCE}' AND lt.parent_lot_id IS NULL
               AND EXISTS (SELECT 1 FROM production.production_result_lot_allocation pa WHERE pa.lot_id = lt.lot_id)
+              AND ${finalizedSql('lt.source_id')}
          ), pairs AS (
-           SELECT m.work_order_id, r.source_lot_id AS input_lot_id, true AS traced FROM made m
-             JOIN trace.lot_relation r ON r.target_lot_id = m.lot_id AND r.relation_type_code = '${CONSUMED_RELATION}' WHERE m.traced
-           UNION
-           SELECT m.work_order_id, mc.lot_id, false FROM made m JOIN production.material_consumption mc ON mc.work_order_id = m.work_order_id WHERE NOT m.traced
+           SELECT m.work_order_id, r.source_lot_id AS input_lot_id,
+                  CASE WHEN BOOL_OR(m.legacy) THEN '${GENEALOGY_BASIS}' ELSE '${FINAL_CLOSE_BASIS}' END AS basis,
+                  SUM(r.material_qty) AS material_qty, MAX(r.material_uom_id) AS material_uom_id,
+                  MAX(CASE WHEN r.material_qty IS NOT NULL THEN r.allocation_method_code END) AS method
+             FROM made m JOIN trace.lot_relation r ON r.target_lot_id = m.lot_id AND r.relation_type_code = '${CONSUMED_RELATION}'
+            WHERE m.traced OR NOT m.legacy
+            GROUP BY m.work_order_id, r.source_lot_id
+           UNION ALL
+           SELECT m.work_order_id, mc.lot_id, '${WORK_ORDER_BASIS}', NULL::numeric, NULL::bigint, NULL::varchar
+             FROM made m JOIN production.material_consumption mc ON mc.work_order_id = m.work_order_id
+            WHERE m.legacy AND NOT m.traced
+            GROUP BY m.work_order_id, mc.lot_id
          )
-         SELECT p.work_order_id, p.input_lot_id, p.traced, c.qty, c.first_at, c.last_at FROM pairs p
+         SELECT p.work_order_id, p.input_lot_id, p.basis, c.qty, c.first_at, c.last_at, p.material_qty, u.uom_code AS material_uom_code, p.method
+           FROM pairs p LEFT JOIN mdm.uom u ON u.uom_id = p.material_uom_id
            LEFT JOIN LATERAL (SELECT SUM(mc.input_qty) AS qty, MIN(mc.occurred_at) AS first_at, MAX(mc.occurred_at) AS last_at
                                 FROM production.material_consumption mc WHERE mc.work_order_id = p.work_order_id AND mc.lot_id = p.input_lot_id AND ${LIVE_CONSUMPTION}) c ON true
           ORDER BY p.work_order_id, c.first_at NULLS LAST, p.input_lot_id`, lots,
@@ -70,8 +85,8 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
     }
     for (const row of inputs) {
       edges.push({ from: `W:${row.work_order_id}`, to: lotKey(row.input_lot_id), kind: 'CONSUMED', qty: row.qty === null ? null : Number(row.qty),
-        basis: row.traced ? GENEALOGY_BASIS : WORK_ORDER_BASIS, ...(row.first_at === null ? {} : { firstAt: row.first_at.toISOString() }),
-        ...(row.last_at === null ? {} : { lastAt: row.last_at.toISOString() }) });
+        basis: row.basis, ...(row.first_at === null ? {} : { firstAt: row.first_at.toISOString() }),
+        ...(row.last_at === null ? {} : { lastAt: row.last_at.toISOString() }), ...matchFields(row.material_qty, row.material_uom_code, row.method) });
       reached.push(lotKey(row.input_lot_id));
     }
     for (const row of inbound) {
@@ -84,6 +99,13 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
     }
     return { nodes, edges, reached };
   };
+}
+
+/** 최종 마감 매칭 간선의 자재 양·단위·방식(피처 017 contracts §6) — 매칭 줄이 아니면 셋 다 null. */
+export function matchFields(qty: unknown, uomCode: string | null, method: string | null) {
+  return qty === null || qty === undefined
+    ? { materialQty: null, materialUomCode: null, allocationMethodCode: null }
+    : { materialQty: Number(qty), materialUomCode: uomCode, allocationMethodCode: method };
 }
 
 /** 시리얼 — 자기 항목·그 LOT(SERIAL_OF), 조립 기록의 부품 시리얼(ASSEMBLED)과 그 LOT. 부품 시리얼의 LOT 은 일반 역추적으로 이어진다. */

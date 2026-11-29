@@ -3,8 +3,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { CONSUMED_RELATION, lotWithSplitDescendants, splitAncestors, splitDescendants, tracedWorkOrders } from '../../core/lot/lot-genealogy';
 import { productionRootOf } from '../../core/lot/production-root';
 import { PrismaService } from '../../prisma/prisma.service';
-import { GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
-import { LIVE_CONSUMPTION, estimateBasis, forwardLinksSql } from './flow-sql';
+import { workOrderTraceStates } from '../lot/final-close-state';
+import { TraceBasis } from '../lot/lot-genealogy-query.service';
+import { LIVE_CONSUMPTION, estimateBasis, forwardLinksSql, linkBasisOf } from './flow-sql';
 import { LotHead, MaterialSide, Named, ProductSide, lotHeads, materialSides, productSides, pick } from './lot-flow-nodes';
 import { SplitLink, splitLinks } from './split-links';
 
@@ -104,15 +105,16 @@ export class LotFlowChainService {
     const shown = targets.slice(0, this.productionLotsShown);
     const nodes = await this.productionLots(shown, id);
     const workOrderIds = [...consumptions.keys()];
-    const [orders, traced, produced] = await Promise.all([
+    const [orders, traced, states, produced] = await Promise.all([
       this.workOrderHeads(workOrderIds),
       tracedWorkOrders(this.prisma, workOrderIds),
+      workOrderTraceStates(this.prisma, workOrderIds),
       this.prisma.production_result.findMany({ where: { work_order_id: { in: workOrderIds } }, distinct: ['work_order_id'], select: { work_order_id: true } }),
     ]);
     const hasResults = new Set(produced.map((row) => row.work_order_id));
     const workOrders = [...consumptions].map(([workOrderId, consumption]) => {
       const mine = links.filter((link) => link.work_order_id === workOrderId);
-      const linkBasis: TraceBasis | null = !hasResults.has(workOrderId) ? null : traced.has(workOrderId) ? GENEALOGY_BASIS : WORK_ORDER_BASIS;
+      const linkBasis: TraceBasis | null = !hasResults.has(workOrderId) ? null : linkBasisOf(states.get(workOrderId) ?? 'OPEN', traced.has(workOrderId));
       return {
         ...pick(orders, workOrderId),
         ...consumption,
@@ -129,7 +131,7 @@ export class LotFlowChainService {
       ...pick(side, id),
       splitFrom: parent === undefined ? null : ((await splitLinks(this.prisma, [parent], 'parent'))[0] ?? null),
       splits: await splitLinks(this.prisma, descendants, 'child'),
-      basis: estimateBasis(links.length > 0, links.some((link) => link.basis === WORK_ORDER_BASIS)),
+      basis: estimateBasis(links.length > 0, links.map((link) => link.basis)),
       workOrders,
       truncated: shown.length < targets.length,
       totalProductionLotCount: targets.length,
@@ -153,14 +155,16 @@ export class LotFlowChainService {
 
     const workOrderId = root.workOrderId;
     const traced = (await tracedWorkOrders(this.prisma, [workOrderId])).size > 0;
-    const sources = !rootGood.has(rootId) ? [] : traced
+    // 최종 마감 전 W/O 는 잇지 않는다 · 최종 마감(배포 뒤)은 매칭 줄만 · 배포 전 마감(LEGACY)은 지금 그대로(피처 017 R-8).
+    const state = (await workOrderTraceStates(this.prisma, [workOrderId])).get(workOrderId) ?? 'OPEN';
+    const sources = !rootGood.has(rootId) || state === 'OPEN' ? [] : traced || state === 'FINAL'
       ? (await this.prisma.lot_relation.findMany({
           where: { target_lot_id: rootId, relation_type_code: CONSUMED_RELATION }, distinct: ['source_lot_id'], select: { source_lot_id: true },
         })).map((row) => row.source_lot_id)
       : (await this.prisma.material_consumption.findMany({
           where: { work_order_id: workOrderId }, distinct: ['lot_id'], select: { lot_id: true },
         })).map((row) => row.lot_id);
-    const linkBasis: TraceBasis = traced ? GENEALOGY_BASIS : WORK_ORDER_BASIS;
+    const linkBasis = linkBasisOf(state, traced);
     const [orders, results, heads, sides, consumptions, producers, ancestry] = await Promise.all([
       this.workOrderHeads([workOrderId]),
       this.results(workOrderId),
@@ -172,7 +176,7 @@ export class LotFlowChainService {
     ]);
     return {
       ...base,
-      basis: estimateBasis(sources.length > 0, !traced),
+      basis: estimateBasis(sources.length > 0, [linkBasis]),
       workOrder: { ...pick(orders, workOrderId), results },
       // 첫 투입 시각 → LOT 번호 — 화면이 투입 순서대로 그린다.
       inputMaterials: sources
@@ -180,7 +184,8 @@ export class LotFlowChainService {
           ...pick(heads, sourceId),
           ...pick(sides, sourceId),
           ...pick(consumptions, sourceId),
-          linkBasis,
+          // 최종 마감 전(OPEN)이면 투입 LOT 이 없어 여기 오지 않는다.
+          linkBasis: linkBasis as TraceBasis,
           producedBy: producers.get(sourceId) ?? null,
           cyclic: sourceId === id,
           splitAncestry: ancestry.get(sourceId) ?? [],

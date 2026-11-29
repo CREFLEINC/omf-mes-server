@@ -7,7 +7,7 @@ import { WORK_ORDER_LOT_SOURCE } from '../../core/lot/lot-source';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TraceBasis } from '../lot/lot-genealogy-query.service';
 import { BACKWARD_STAGES, stageCaseSql, stageFilter } from './flow-stage';
-import { SHIPMENT_CANCELLED, stagedPage, downstreamLateralSql, estimateBasis, inputCountSql, tracedSql } from './flow-sql';
+import { SHIPMENT_CANCELLED, stagedPage, downstreamLateralSql, inputCountSql, traceBasisSql } from './flow-sql';
 import { LotHead, Named, lotHeads, pick } from './lot-flow-nodes';
 
 /** 역방향 목록 — 실적 배분이 있는 생산 LOT. 기간 축은 첫 실적(기본) 또는 출하일. */
@@ -62,7 +62,7 @@ interface StagedRow {
   shipped_qty: unknown;
   last_shipped_at: Date | null;
   input_count: bigint;
-  traced: boolean;
+  link_basis: TraceBasis | null;
   stage: string;
 }
 
@@ -120,7 +120,7 @@ export function stagedSql(query: ProductLotFlowQuery, bind: (value: unknown) => 
     ), staged AS (
       SELECT b.lot_id, b.work_order_id, b.first_produced_at, b.last_produced_at, b.produced_qty,
              dr.received_count, dr.received_qty, dp.hu_count, dp.packed_qty, dsh.shipment_count, dsh.shipped_qty, dsh.last_shipped_at,
-             ${inputCountSql('b.lot_id', 'b.work_order_id')} AS input_count, ${tracedSql('b.work_order_id')} AS traced,
+             ${inputCountSql('b.lot_id', 'b.work_order_id')} AS input_count, ${traceBasisSql('b.work_order_id')} AS link_basis,
              ${stage} AS stage
         FROM base b ${downstreamLateralSql('b.lot_id')}
     )`;
@@ -150,7 +150,7 @@ export class ProductLotFlowListService {
         firstProducedAt: row.first_produced_at.toISOString(),
         lastProducedAt: row.last_produced_at.toISOString(),
         inputMaterialLotCount: Number(row.input_count),
-        basis: estimateBasis(Number(row.input_count) > 0, !row.traced),
+        basis: Number(row.input_count) > 0 ? row.link_basis : null,
         stages: {
           productionReceived: { count: Number(row.received_count), qty: Number(row.received_qty) },
           packed: { handlingUnitCount: Number(row.hu_count), qty: Number(row.packed_qty) },
