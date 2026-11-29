@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
-import { IN_SERVICE, NEIGHBOR_EQUIPMENT } from './terminal-production-scope';
+import { IN_SERVICE, NEIGHBOR_EQUIPMENT, workOrderOutOfScope } from './terminal-production-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
 const RECENT_FINISHED_MS = 48 * 3_600_000;
@@ -99,7 +99,8 @@ export async function assertTerminalReadScope(
               } } } } } : {}) },
       select: { work_order_id: true },
     });
-    if (!row) throw denied();
+    // POP 은 범위 밖 까닭이 W/O 상태뿐이면 그것을 알린다(저장 범위와 같은 문구) — 마감된 W/O 로 P-02-03 을 열 때 「마감됐습니다」.
+    if (!row) throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
   };
   /**
    * POP 은 자기 설비를 읽는다. `precheck` 는 작업 전 점검 게이트가 쓰는 설비 읽기다 — 작업 시작과 같은 범위라
