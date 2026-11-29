@@ -35,6 +35,7 @@ import { ProductionResultController } from './production-result/production-resul
 import { WorkOrderHandoverNotifier } from './work-order/work-order-handover';
 import { WorkOrderCancelService } from './work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from './work-order/work-order-close.service';
+import { WorkOrderFinalizeService } from './work-order/work-order-finalize.service';
 import { WorkOrderDailyResultsService } from './work-order/work-order-daily-results.service';
 import { WorkOrderNotifier } from './work-order/work-order-notice';
 import { WorkOrderQueryService } from './work-order/work-order-query.service';
@@ -99,6 +100,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkOrderTransitionService,
     WorkOrderReleaseService,
     WorkOrderCloseService,
+    WorkOrderFinalizeService,
     WorkOrderDailyResultsService,
     WorkOrderNotifier,
     WorkOrderCancelService,
@@ -125,6 +127,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionReturnService,
   ],
   // 추적 시스템 연동(`src/integration/tracking-system`)이 자동 W/O 를 배포하고, 포장 실적을 쓰고, 마감·취소한다.
-  exports: [WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService],
+  exports: [WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService, WorkOrderFinalizeService],
 })
 export class ProductionModule {}

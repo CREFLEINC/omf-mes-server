@@ -74,6 +74,15 @@ export class WorkOrderCloseService {
     await this.commit(tx, workOrderId, undefined, body, {}, closedWorkerId, AUTO_CLOSE_ACTION);
   }
 
+  /**
+   * 최종 마감(피처 017 `:finalize`)이 아직 마감되지 않은 W/O 를 같은 트랜잭션에서 먼저 마감한다 — `:close` 와 같은 검사·슬롯 폐번·
+   * 출고 요청 정리·ERP 아웃박스·알림이다(FR-007). 관리웹 계정이 마감한 것으로 남는다.
+   */
+  async closeForFinalize(tx: Tx, workOrderId: number, version: number | undefined, body: WorkOrderClose, appUserId: number): Promise<void> {
+    await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: VARIANCE_REASON_GROUP }]);
+    await this.commit(tx, workOrderId, version, body, { appUserId }, null, CLOSE_ACTION);
+  }
+
   private async commit(
     tx: Tx,
     workOrderId: number,
@@ -189,7 +198,7 @@ export class WorkOrderCloseService {
  * ⌜중단해도 세션은 열려 있다(**ended_at 이 빈 채**)⌝ 로 그 칸을 정의했으므로 `STOPPED`
  * 세션도 열린 것이다(§5-5).
  */
-async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<void> {
+export async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<void> {
   const open = await tx.work_session.findMany({
     where: { work_order_id: BigInt(workOrderId), ended_at: null },
     orderBy: [{ started_at: 'asc' }, { work_session_id: 'asc' }],

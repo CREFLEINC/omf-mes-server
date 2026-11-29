@@ -5199,6 +5199,84 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/final-close-preview": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 최종 마감 미리보기(안내)",
+    "description": "최종 마감 화면의 안내(피처 017 FR-009). 저장하지 않는다. 재료 모으기는 :finalize 와 같은 함수다. 품목마다 출고·투입 스캔·반납·쓴 양·BOM 소요량(재고 단위)·남은 양(= 출고 − 쓴 양 − 반납)·스캔 부족(= 소요량 − 쓴 양, 스캔 사용 공정만)을 낸다. BOM 소요량은 이 W/O 실적 합(양품 + 불량)만큼이고 안내에만 쓴다. 안내(반납하지 않은 자재·스캔 부족·투입·출고 기록 없음·환산 불가)는 최종 마감을 막지 않는다. 근거: 피처 017 contracts §2",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "미리보기",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderFinalClosePreview"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "경로의 workOrderId 형식이 틀렸다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "단말·권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}:cancel": {
    "post": {
     "tags": [
@@ -5418,6 +5496,110 @@
      }
     },
     "x-internal-note": "개발품 제외 판정 축 = 품목(사용자 확정 2026-08-24 · omf-mes#70) · 컬럼 신설 통지 omf-mes#215 · ✅ 화면·계약은 확정대로 개발품을 제외한다(2026-08-31 — 구판 A-11 물러남 인용을 걷었다 · A-11 v4.6) · 근거 W-02-05 §5-6 · W-06-12 §4-B. ⚠ 저장소 접두를 반드시 붙여 읽는다 — omf-mes#70(개발품 판정 축 · CLOSED)과 omf-mes-client#70(W-02-05 착수 통지 · CLOSED)은 다른 이슈다. 마감 전 게이트: POP 버퍼 미동기 실적·미종료 홀드·실적 완결성 체크를 통과할 때만 마감한다(✓확정 2026-07-14 · 마감후정정 운영방식 확정기록 설계원칙 5 — 지연 실적이 마감 뒤 도착하는 구조적 케이스의 원천 차단). ⚠ 서버가 단말 버퍼를 볼 수단이 계약에 없다 — 게이트를 무엇으로 판정하는지가 열려 있다. ⛔ 사람 판정 대기 — 「이월을 서버가 자동 전개하는가, 사람이 W-02-02 에서 다시 세우는가」. «자동»으로 판정되면 응답에 parentWorkOrderId 로 원본을 가리키는 자식 W/O 가 생기는 것으로 표현한다. 잔량 처분 컬럼(remainder_disposition_code)은 물리 모델에 없다 — 공유계약 §I-25 가 그 자리다(새 §I 항목을 세우지 않는다) · 📨 작업 통지 대상."
+   }
+  },
+  "/production/work-orders/{workOrderId}:finalize": {
+   "post": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 최종 마감 — 잠금 + 자재 LOT 매칭",
+    "description": "관리웹 「최종 마감」(피처 017 FR-006~011·015~021). 한 트랜잭션에서 W/O 를 잠그고(FOR UPDATE) ① 이미 최종 마감이면 409 ALREADY_FINALIZED ② 마감 안 된 W/O(진행·완료·중단)면 :close 와 같은 마감을 먼저 한다(판정·미달 처분·슬롯 폐번·출고 요청 정리·ERP 아웃박스 IF_WO_CLOSE·알림 — 본문은 :close 와 같은 칸이고 이미 마감된 W/O 면 쓰지 않는다) ③ 열린 작업 세션 409 OPEN_SESSION_EXISTS · 승인 대기 실적 정정 409 APPROVAL_IN_PROGRESS(meta.pendingCount) ④ 옛 시각 창 계보(INPUT_TIME_WINDOW)를 지우고 ⑤ 자재 LOT ↔ 생산 LOT 매칭을 만들고(trace.lot_relation CONSUMED · source_event_type_code=WORK_ORDER_FINAL_CLOSE · 방식 FINAL_CLOSE_INPUT_ORDER|FINAL_CLOSE_ISSUE_ORDER|FINAL_CLOSE_WIP_CHAIN · 정확도 ESTIMATED · material_qty 채움) ⑥ 최종 마감 줄을 넣는다. W/O 상태는 CLOSED 그대로다(FR-008). 매칭 — 재료 품목마다 재료 LOT 을 순서(투입 스캔 순서 · 스캔 미사용 공정은 출고 시각 · 앞 공정 반제품은 생산 순서)대로 놓고 생산 LOT(선발행 순번 순)마다 몫(그 품목 쓴 양 합 × 생산 수량 비율, 끝수는 마지막 생산 LOT)만큼 덜어 낸다. 쓴 양 = 스캔 사용 공정 min(투입 스캔, 그 W/O 출고 − 그 W/O 반납) · 출고 없는 LOT 은 투입 스캔 · 스캔 미사용 공정 출고 − 반납. 반납은 RECEIVED 줄만 센다. BOM 소요량과 단위 환산은 매칭에 쓰지 않는다. ⛔ 최종 마감을 취소하는 오퍼레이션은 없다(FR-011). 최종 마감 뒤에는 투입·실적·실적 정정·정정 상신·불량을 400 STATE_LOCKED 로 받지 않고, 반납은 귀속 없음(NONE_FINALIZED)으로 받는다. ⛔ 단말 토큰으로는 부를 수 없다 — 관리웹 계정만(단말은 401). 근거: 피처 017 contracts §1 · omf-all-around#363",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkOrderClose"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "최종 마감됨 — W/O 상세(finalizedAt·finalizedByName·finalizeMethodCode)에 만든 매칭 줄 수 matchedRelationCount",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrder"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 마감 본문 칸 오류(:close 와 같다) · 최종 마감할 수 없는 상태(편성·확정·배포·취소) 400 { scope: screen, code: STATE_LOCKED } 「최종 마감할 수 없는 작업지시 상태입니다」",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말 토큰도 여기다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "W-02-05-FINAL(W/O 최종 마감) 권한이 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "이미 최종 마감(ALREADY_FINALIZED 「이미 최종 마감된 작업지시입니다」) · 열린 작업 세션(OPEN_SESSION_EXISTS, openSessions) · 승인 대기 실적 정정(APPROVAL_IN_PROGRESS 「승인 대기 중인 실적 정정이 {n}건 있습니다 — 승인·반려 뒤 최종 마감하세요」, meta.pendingCount) · If-Match 충돌(VERSION_CONFLICT)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/production/work-orders/{workOrderId}:hold": {
@@ -13272,6 +13454,11 @@
       "example": "MANUAL",
       "x-no-code-key": "서버 상수 — 시스템 판정 축이라 고객이 늘리지 않는다"
      },
+     "matchedRelationCount": {
+      "type": "integer",
+      "description": "이 최종 마감이 만든 매칭 줄 수 — :finalize 응답에만 있다",
+      "example": 4
+     },
      "erpMessageQueued": {
       "type": [
        "boolean",
@@ -14286,9 +14473,11 @@
        "BATCH_DEPENDENCY_FAILED",
        "INVALID_STATE",
        "PROPOSAL_CHANGED",
-       "HANDOVER_RETIRED"
+       "HANDOVER_RETIRED",
+       "ALREADY_FINALIZED",
+       "APPROVAL_IN_PROGRESS"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017).",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -14310,6 +14499,16 @@
       "description": "OPEN_SESSION_EXISTS 일 때 그 W/O 의 열린 작업 세션들(중단 포함, 시작 순) — 화면이 「어느 단말에서 끝낼지」를 안내한다. 그 단말에서 작업을 종료하거나 관리웹에서 강제 종료한 뒤 다시 마감한다. 장부 P-108",
       "items": {
        "$ref": "#/components/schemas/OpenWorkSession"
+      }
+     },
+     "meta": {
+      "type": "object",
+      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017)",
+      "properties": {
+       "pendingCount": {
+        "type": "integer",
+        "example": 1
+       }
       }
      },
      "proposalChanges": {
@@ -14372,6 +14571,199 @@
      },
      "totals": {
       "$ref": "#/components/schemas/WorkOrderDailyResultTotals"
+     }
+    }
+   },
+   "WorkOrderFinalClosePreview": {
+    "type": "object",
+    "required": [
+     "workOrderId",
+     "closed",
+     "finalized",
+     "openSessionCount",
+     "pendingCorrectionCount",
+     "autoFinalizeOn",
+     "materialInputScan",
+     "productionLots",
+     "materials"
+    ],
+    "description": "W/O 최종 마감 미리보기(피처 017 contracts §2)",
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "closed": {
+      "type": "boolean",
+      "description": "POP 마감됨"
+     },
+     "finalized": {
+      "type": "boolean",
+      "description": "최종 마감됨"
+     },
+     "openSessionCount": {
+      "type": "integer",
+      "description": "열린 작업 세션 수 — 0 이 아니면 최종 마감이 409",
+      "example": 0
+     },
+     "pendingCorrectionCount": {
+      "type": "integer",
+      "description": "승인 대기 실적 정정 수 — 0 이 아니면 최종 마감이 409",
+      "example": 0
+     },
+     "autoFinalizeOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일 + 공장 정책 일수(기본 2) + 1. 정책 0(끔)이거나 POP 마감 전이면 null",
+      "example": "2026-11-30"
+     },
+     "materialInputScan": {
+      "type": "boolean",
+      "description": "그 W/O 공정 줄의 투입 스캔 사용"
+     },
+     "productionLots": {
+      "type": "array",
+      "description": "생산 LOT(생산 순서) — 생산 수량 = 배분 양품 + 불량 몫",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "producedQty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "producedQty": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "materials": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkOrderFinalClosePreviewMaterial"
+      }
+     }
+    }
+   },
+   "WorkOrderFinalClosePreviewMaterial": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "source",
+     "issueQty",
+     "returnQty",
+     "usedQty",
+     "leftoverQty",
+     "shortageQty",
+     "uomConvertible",
+     "noSource",
+     "lotCount",
+     "unconvertibleLotNos"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "A-001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "자재"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "재료 LOT 재고 단위 — 아래 수량이 모두 이 단위다",
+      "example": "EA"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "INPUT",
+       "ISSUE",
+       "WIP_CHAIN"
+      ],
+      "description": "매칭 재료 — INPUT 투입 스캔 순서(스캔 사용 공정 · 투입이 시스템 백플러시뿐인 W/O) · ISSUE 출고 순서(스캔 미사용 공정) · WIP_CHAIN 앞 공정 반제품(스캔 미사용 공정)",
+      "x-no-code-key": "서버 상수"
+     },
+     "issueQty": {
+      "type": "number",
+      "description": "그 W/O 출고 합",
+      "example": 220
+     },
+     "inputQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "투입 스캔 합. 스캔 미사용 공정은 null",
+      "example": 200
+     },
+     "returnQty": {
+      "type": "number",
+      "description": "그 W/O 에 귀속된 반납 합(019 반납 입고 RECEIVED 줄만)",
+      "example": 20
+     },
+     "usedQty": {
+      "type": "number",
+      "description": "쓴 양 — 스캔 사용: Σ LOT min(스캔, 출고 − 반납), 출고 없는 LOT 은 스캔 · 스캔 미사용: 출고 − 반납 · 반제품: 자동 차감 양",
+      "example": 200
+     },
+     "requiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "BOM 소요량(재고 단위) — 이 W/O 실적 합만큼. BOM 단위를 재고 단위로 바꿀 수 없으면 null(「환산 불가」). BOM 밖 재료(반제품)도 null",
+      "example": 200
+     },
+     "leftoverQty": {
+      "type": "number",
+      "description": "남은 양 = 출고 − 쓴 양 − 반납(0 아래는 0). > 0 이면 「반납하지 않은 자재가 있을 수 있습니다」",
+      "example": 0
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "스캔 부족 = 소요량 − 쓴 양(스캔 사용 공정만, 0 아래는 0). > 0 이면 「투입 스캔이 소요량보다 적습니다」",
+      "example": 0
+     },
+     "uomConvertible": {
+      "type": "boolean",
+      "description": "false: BOM 소요량을 재고 단위로 바꿀 수 없음(requiredQty=null) 또는 투입·출고 단위를 LOT 재고 단위로 바꿀 수 없어 그 LOT 을 매칭에서 뺌(unconvertibleLotNos)"
+     },
+     "noSource": {
+      "type": "boolean",
+      "description": "BOM 자재인데 투입(스캔 미사용 공정은 출고) 기록이 없다 — 매칭하지 않는다(「투입·출고 기록 없음」)"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "매칭할 재료 LOT 수(확인 대화 요약)",
+      "example": 2
+     },
+     "unconvertibleLotNos": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "투입·출고 단위를 LOT 재고 단위로 바꿀 수 없어 매칭에서 뺀 LOT 번호"
      }
     }
    },
