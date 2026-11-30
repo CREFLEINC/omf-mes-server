@@ -3,12 +3,14 @@ import { CONSUMED_RELATION } from '../../core/lot/lot-genealogy';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot/lot-source';
 import { HU_STATUS_PACKED } from '../../inventory/handling-unit/handling-unit-status';
 import { PrismaService } from '../../prisma/prisma.service';
-import { GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
+import { finalizedSql, legacySql } from '../lot/final-close-state';
+import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
 import { StageCode, stageCounts } from './flow-stage';
 
 // LOT 추적 목록·사슬이 함께 쓰는 SQL 조각. 값은 모두 코드 상수라 그대로 끼운다(사용자 값은 호출 쪽이 bind 한다).
-// 계보 규칙은 `lot-genealogy-query.service.ts`·`lot-impact.service.ts` 와 같다 — 계보(`lot_relation`)가 한 줄이라도
-// 있는 W/O 는 계보로, 실적은 있는데 계보가 0줄인 W/O 는 W/O 단위로 잇는다.
+// 계보 규칙은 `lot-genealogy-query.service.ts`·`lot-impact.service.ts` 와 같다(피처 017 R-8) — W/O 마다 세 갈래:
+// 최종 마감됨(배포 뒤)은 최종 마감 매칭(계보 줄)만, 배포 전 마감(LEGACY)은 지금 그대로(계보가 한 줄이라도 있으면 계보, 없으면 W/O 단위),
+// 최종 마감 전은 잇지 않는다(그 W/O 에서 멈춘다 · `final-close-state.ts`).
 // ⭐ 실적 배분이 없는 생산 LOT 은 잇지 않는다 — 투입만 하고 실적이 없는 W/O 의 빈 선발행 LOT 이 영향 LOT 으로 보이면 안 된다.
 
 /** 입고는 취소 완료만 뺀다 — 취소 요청 중인 입고는 재고가 그대로이고 반려되면 남는다(입고 줄 현황과 같은 기준). */
@@ -23,11 +25,19 @@ const CONSUMED = `'${CONSUMED_RELATION}'`;
 
 /**
  * 목록 행·사슬 맨 위의 근거 — 이음은 모두 추정이라 값이 있으면 화면이 「추정 포함」을 띄운다. 이음이 없으면(투입 없음·투입만·
- * 문서로만 이어짐) null 이고, 하나라도 W/O 단위 추정이면 그것이 앞선다.
+ * 문서로만 이어짐) null 이고, 덜 정확한 근거가 앞선다 — W/O 단위 → 투입 시각 계보 → 최종 마감 매칭(피처 017).
  */
-export function estimateBasis(linked: boolean, anyWorkOrderEstimate: boolean): TraceBasis | null {
+export function estimateBasis(linked: boolean, bases: readonly (TraceBasis | null)[]): TraceBasis | null {
   if (!linked) return null;
-  return anyWorkOrderEstimate ? WORK_ORDER_BASIS : GENEALOGY_BASIS;
+  for (const basis of [WORK_ORDER_BASIS, GENEALOGY_BASIS, FINAL_CLOSE_BASIS] as const) if (bases.includes(basis)) return basis;
+  return null;
+}
+
+/** W/O 하나의 이음 근거(TS) — `traceBasisSql` 과 같은 규칙. */
+export function linkBasisOf(state: 'FINAL' | 'LEGACY' | 'OPEN', traced: boolean): TraceBasis | null {
+  if (state === 'OPEN') return null;
+  if (state === 'FINAL') return FINAL_CLOSE_BASIS;
+  return traced ? GENEALOGY_BASIS : WORK_ORDER_BASIS;
 }
 
 /** 계보가 한 줄이라도 있는 W/O 인가 — `tracedWorkOrders` 와 같은 판정. `workOrder` 는 W/O id 를 내는 SQL 식이다. */
@@ -39,23 +49,37 @@ export function tracedSql(workOrder: string): string {
 const HAS_PRODUCTION = (lot: string) =>
   `EXISTS (SELECT 1 FROM production.production_result_lot_allocation pa WHERE pa.lot_id = ${lot})`;
 
-/** `sources`(LOT id 를 내는 SQL)의 각 LOT 이 들어간 생산 LOT — (source_lot_id, target_lot_id, work_order_id, basis). */
+/** W/O 의 이음 근거 — 최종 마감 전이면 NULL(잇지 않는다), LEGACY 는 계보 있으면 계보·없으면 W/O 단위, 나머지는 최종 마감 매칭. */
+export function traceBasisSql(workOrder: string): string {
+  return `CASE WHEN NOT ${finalizedSql(workOrder)} THEN NULL
+            WHEN ${legacySql(workOrder)} THEN CASE WHEN ${tracedSql(workOrder)} THEN '${GENEALOGY_BASIS}' ELSE '${WORK_ORDER_BASIS}' END
+            ELSE '${FINAL_CLOSE_BASIS}' END`;
+}
+
+/**
+ * `sources`(LOT id 를 내는 SQL)의 각 LOT 이 들어간 생산 LOT — (source_lot_id, target_lot_id, work_order_id, basis).
+ * 최종 마감 전 W/O 로는 잇지 않는다(FR-005). 최종 마감 매칭 줄은 자재 양·단위·방식을 함께 낸다(배포 전 줄은 NULL).
+ */
 export function forwardLinksSql(sources: string): string {
   return `
-    SELECT r.source_lot_id, r.target_lot_id, t.source_id AS work_order_id, '${GENEALOGY_BASIS}' AS basis
+    SELECT r.source_lot_id, r.target_lot_id, t.source_id AS work_order_id,
+           CASE WHEN t.source_type_code = ${WO} AND NOT ${legacySql('t.source_id')} THEN '${FINAL_CLOSE_BASIS}' ELSE '${GENEALOGY_BASIS}' END AS basis,
+           r.material_qty, r.material_uom_id, CASE WHEN r.material_qty IS NULL THEN NULL ELSE r.allocation_method_code END AS allocation_method_code
       FROM trace.lot_relation r
       JOIN trace.lot t ON t.lot_id = r.target_lot_id
      WHERE r.relation_type_code = ${CONSUMED} AND r.source_lot_id IN (${sources})
+       AND (t.source_type_code <> ${WO} OR ${finalizedSql('t.source_id')})
     UNION
-    SELECT DISTINCT mc.lot_id, pl.lot_id, mc.work_order_id, '${WORK_ORDER_BASIS}'
+    SELECT DISTINCT mc.lot_id, pl.lot_id, mc.work_order_id, '${WORK_ORDER_BASIS}', NULL::numeric, NULL::bigint, NULL::varchar
       FROM production.material_consumption mc
       JOIN trace.lot pl ON pl.source_type_code = ${WO} AND pl.source_id = mc.work_order_id
-     WHERE mc.lot_id IN (${sources}) AND ${HAS_PRODUCTION('pl.lot_id')} AND NOT ${tracedSql('mc.work_order_id')}`;
+     WHERE mc.lot_id IN (${sources}) AND ${HAS_PRODUCTION('pl.lot_id')} AND NOT ${tracedSql('mc.work_order_id')} AND ${legacySql('mc.work_order_id')}`;
 }
 
-/** 생산 LOT 하나에 들어간 자재 LOT 수 — 계보 W/O 는 계보로, 아니면 그 W/O 의 투입 LOT 전부. */
+/** 생산 LOT 하나에 들어간 자재 LOT 수 — 최종 마감 전 W/O 는 0, LEGACY 이고 계보가 없으면 그 W/O 의 투입 LOT 전부, 나머지는 계보. */
 export function inputCountSql(lot: string, workOrder: string): string {
-  return `CASE WHEN ${tracedSql(workOrder)}
+  return `CASE WHEN NOT ${finalizedSql(workOrder)} THEN 0
+            WHEN ${tracedSql(workOrder)} OR NOT ${legacySql(workOrder)}
             THEN (SELECT COUNT(DISTINCT ir.source_lot_id) FROM trace.lot_relation ir
                    WHERE ir.target_lot_id = ${lot} AND ir.relation_type_code = ${CONSUMED})
             ELSE (SELECT COUNT(DISTINCT im.lot_id) FROM production.material_consumption im WHERE im.work_order_id = ${workOrder})

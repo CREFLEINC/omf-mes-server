@@ -20,6 +20,8 @@ export const POLICY_CODES = [
   'REPLENISHMENT_RUN_TIME',
   'AUTO_ROUTING_PROCESS',
   'BACKFLUSH_WAREHOUSE',
+  // 피처 017 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감. 기본 2, 0 = 끔.
+  'WORK_ORDER_AUTO_FINALIZE_DAYS',
 ] as const;
 export type PolicyCode = (typeof POLICY_CODES)[number];
 
@@ -37,6 +39,7 @@ const VALUE_SLOT: Record<PolicyCode, 'boolean' | 'numeric' | 'text'> = {
   REPLENISHMENT_RUN_TIME: 'text',
   AUTO_ROUTING_PROCESS: 'text',
   BACKFLUSH_WAREHOUSE: 'text',
+  WORK_ORDER_AUTO_FINALIZE_DAYS: 'numeric',
 };
 
 /** 통제 수준 두 코드가 함께 쓰는 값 — 계약이 셋으로 닫았다. */
@@ -52,6 +55,7 @@ export const RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 범위를 공장으로 못 박은 코드 — 다른 축으로 걸면 「어느 공장의 근무일인가」가 흐려진다. */
 const PLANT_ONLY_CODES: PolicyCode[] = [
+  'WORK_ORDER_AUTO_FINALIZE_DAYS',
   'WEEKLY_WORKING_DAYS',
   'REPLENISHMENT_RUN_TIME',
   'AUTO_ROUTING_PROCESS',
@@ -213,6 +217,9 @@ export function assertValues(code: PolicyCode, input: PolicyValues): void {
       code: ERROR_CODE.RANGE,
       message: `주간 근무일은 ${WEEKLY_WORKING_DAYS.join(' · ')} 중 하나입니다.`,
     });
+  }
+  if (code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
+    errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
   }
   if (code === 'REPLENISHMENT_RUN_TIME' && filled.text !== null && !RUN_TIME_PATTERN.test(filled.text)) {
     errors.push({ scope: 'field', field: 'valueText', code: ERROR_CODE.RANGE, message: '실행 시각은 HH:MM(00:00~23:59)입니다.' });

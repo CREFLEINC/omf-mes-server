@@ -1,4 +1,5 @@
 import { addDays, autoFinalizeDue, autoFinalizeOn } from './auto-finalize-date';
+import { WorkOrderAutoFinalizeRunner } from './work-order-auto-finalize.runner';
 
 const HANOI = 'Asia/Ho_Chi_Minh';
 
@@ -25,5 +26,53 @@ describe('자동 최종 마감 날짜 판정 (피처 017 T035)', () => {
   it('달력 날짜 더하기 — 달·해를 넘는다', () => {
     expect(addDays('2026-11-29', 3)).toBe('2026-12-02');
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+  });
+});
+
+describe('자동 최종 마감 러너 — 공장마다 현지 날짜가 바뀐 뒤 한 번 (피처 017 T038·FR-023)', () => {
+  /** 공장 1(하노이)에 3일 전 마감된 W/O 11 하나. 최종 마감은 늘 실패(승인 대기 정정)한다. */
+  const setup = () => {
+    const prisma = {
+      plant: { findMany: jest.fn().mockResolvedValue([{ plant_id: 1n, timezone_code: HANOI }]) },
+      operation_policy: { findMany: jest.fn().mockResolvedValue([]) },
+      work_order: { findMany: jest.fn().mockResolvedValue([{ work_order_id: 11n, closed_at: new Date('2026-11-25T03:00:00.000Z') }]) },
+      $transaction: jest.fn().mockRejectedValue(new Error('승인 대기 정정')),
+    };
+    const runner = new WorkOrderAutoFinalizeRunner(true, prisma as never,
+      { acquire: async () => true, release: async () => undefined }, { finalizeWithin: jest.fn() });
+    return { prisma, runner };
+  };
+
+  it('Q16·US5-3 건너뛴 W/O 를 같은 날 다음 회차에 다시 시도하지 않고, 현지 날짜가 바뀌면 다시 본다', async () => {
+    const { prisma, runner } = setup();
+    await runner.tick(new Date('2026-11-29T05:00:00.000Z'));
+    await runner.tick(new Date('2026-11-29T05:01:00.000Z'));
+    // 하노이 23:59 도 같은 날(11-29)이다.
+    await runner.tick(new Date('2026-11-29T16:59:00.000Z'));
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.work_order.findMany).toHaveBeenCalledTimes(1);
+    // 하노이 자정(UTC 17시)을 넘으면 다시 돈다.
+    await runner.tick(new Date('2026-11-29T17:00:00.000Z'));
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('Q16 다시 띄운 러너(새 인스턴스)는 첫 회차에 그날 한 번 돈다', async () => {
+    const first = setup();
+    await first.runner.tick(new Date('2026-11-29T05:00:00.000Z'));
+    const second = setup();
+    await second.runner.tick(new Date('2026-11-29T05:01:00.000Z'));
+    expect(second.prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('Q16 리스를 못 잡은 회차는 그 공장을 기억하지 않는다 — 다음 회차에 그날 돈다', async () => {
+    const { prisma } = setup();
+    let lease = false;
+    const runner = new WorkOrderAutoFinalizeRunner(true, prisma as never,
+      { acquire: async () => lease, release: async () => undefined }, { finalizeWithin: jest.fn() });
+    expect(await runner.tick(new Date('2026-11-29T05:00:00.000Z'))).toBe(0);
+    expect(prisma.work_order.findMany).not.toHaveBeenCalled();
+    lease = true;
+    await runner.tick(new Date('2026-11-29T05:01:00.000Z'));
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });

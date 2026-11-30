@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { AuthModule } from '../auth/auth.module';
 import { IdempotencyModule } from '../common/idempotency';
@@ -10,7 +11,9 @@ import { NumberingModule } from '../core/numbering';
 import { NotificationCoreModule } from '../core/notification';
 import { PickingHandoverNotifier } from '../core/picking';
 import { OutboxModule } from '../core/outbox';
+import { SyncLease } from '../integration/erp/sync-lease';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
 import { MaterialConsumptionQueryService } from './material-consumption/material-consumption-query.service';
 import { MaterialConsumptionController } from './material-consumption/material-consumption.controller';
 import { MaterialConsumptionService } from './material-consumption/material-consumption.service';
@@ -35,6 +38,7 @@ import { ProductionResultController } from './production-result/production-resul
 import { WorkOrderHandoverNotifier } from './work-order/work-order-handover';
 import { WorkOrderCancelService } from './work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from './work-order/work-order-close.service';
+import { WORK_ORDER_AUTO_FINALIZE_LEASE, WorkOrderAutoFinalizeRunner } from './work-order/work-order-auto-finalize.runner';
 import { WorkOrderFinalizeService } from './work-order/work-order-finalize.service';
 import { WorkOrderDailyResultsService } from './work-order/work-order-daily-results.service';
 import { WorkOrderNotifier } from './work-order/work-order-notice';
@@ -93,6 +97,15 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionController,
   ],
   providers: [
+    // 자동 최종 마감(피처 017 FR-022·023) — 값이 없으면 돈다. 'false' 일 때만 끈다(입하 LOT 자동 마감과 같다).
+    {
+      provide: WorkOrderAutoFinalizeRunner,
+      inject: [ConfigService, PrismaService, WorkOrderFinalizeService],
+      useFactory: (config: ConfigService, prisma: PrismaService, finalizer: WorkOrderFinalizeService): WorkOrderAutoFinalizeRunner =>
+        new WorkOrderAutoFinalizeRunner(
+          config.get<string>('WORK_ORDER_AUTO_FINALIZE_ENABLED') !== 'false', prisma, new SyncLease(prisma, WORK_ORDER_AUTO_FINALIZE_LEASE), finalizer,
+        ),
+    },
     PickingHandoverNotifier,
     WorkOrderHandoverNotifier,
     WorkOrderQueryService,

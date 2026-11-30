@@ -70,3 +70,26 @@ describe('POP MES W/O 목록 범위', () => {
     await expect(read(pop, { statusCode: 'COMPLETED', updatedSince: [recent, recent] })).rejects.toMatchObject({ status: 401 });
   });
 });
+
+describe('POP MES W/O 단건 범위 — 범위 밖 까닭이 W/O 상태뿐이면 저장 범위와 같은 문구', () => {
+  const DETAIL = 'GET /production/work-orders/{workOrderId}';
+  /** W/O 11 은 마감, 12 는 남의 공장(또는 이 단말 매핑 없음)이다 — 열린 W/O 조건으로는 둘 다 안 나온다. */
+  const detailPrisma = {
+    work_order: {
+      findFirst: ({ where }: { where: { work_order_id: bigint; released_at?: unknown } }) =>
+        Promise.resolve(where.released_at !== undefined || where.work_order_id !== 11n ? null
+          : { status_code: 'CLOSED', released_at: new Date(), completed_at: null, closed_at: new Date() }),
+    },
+  };
+  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalReadScope(detailPrisma as never,
+    { query: {}, params: { workOrderId } } as unknown as Request, DETAIL, terminal);
+  const message = (text: string) => ({ status: 401, errors: [expect.objectContaining({ message: text })] });
+
+  it('P-02-03 마감된 W/O 를 POP 이 읽으면 401 「이 W/O 는 마감됐습니다」 — 투입 화면을 새로 열 때 W/O 조회가 먼저 거절하는 자리', async () => {
+    await expect(detail(pop, '11')).rejects.toMatchObject(message('이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'));
+  });
+
+  it('남의 공장·매핑 없는 W/O 는 상태를 알리지 않는다 — 「범위 밖」 그대로', async () => {
+    await expect(detail(pop, '12')).rejects.toMatchObject(message('단말 인증 범위 밖입니다.'));
+  });
+});

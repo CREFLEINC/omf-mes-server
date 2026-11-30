@@ -115,10 +115,18 @@ export class TraceTreeFixture {
     } })).lot_id;
   }
 
-  async workOrder(suffix: string, item: bigint): Promise<bigint> {
-    return (await this.prisma.work_order.create({ data: {
+  /**
+   * W/O — 계보 줄을 실적 때 직접 심는(017 전 모양) 픽스처라 배포 전에 마감된 W/O(LEGACY)로 둔다. 추적은 지금 규칙 그대로 읽는다(017 SC-007).
+   * `finalized: false` 면 최종 마감 전 W/O 다(017 NOT_FINALIZED).
+   */
+  async workOrder(suffix: string, item: bigint, options: { finalized?: boolean } = {}): Promise<bigint> {
+    const id = (await this.prisma.work_order.create({ data: {
       work_order_no: this.no(`WO-${suffix}`), routing_operation_id: this.ids.operation, item_id: item, order_qty: 100, uom_id: this.ids.uom, status_code: 'IN_PROGRESS',
     } })).work_order_id;
+    if (options.finalized !== false) {
+      await this.prisma.work_order_final_close.create({ data: { work_order_id: id, finalized_at: new Date(), method_code: 'LEGACY' } });
+    }
+    return id;
   }
 
   /** 생산 LOT — 원천 W/O. */

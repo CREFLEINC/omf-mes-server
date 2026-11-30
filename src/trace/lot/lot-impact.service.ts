@@ -2,7 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { CONSUMED_RELATION, WORK_ORDER_LOT_SOURCE, lotWithSplitDescendants, tracedWorkOrders } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from './lot-genealogy-query.service';
+import { estimateBasis, linkBasisOf } from '../flow/flow-sql';
+import { workOrderTraceStates } from './final-close-state';
+import { GENEALOGY_BASIS, TraceBasis } from './lot-genealogy-query.service';
 
 export interface AffectedProductionLot {
   lotId: number;
@@ -24,6 +26,8 @@ export interface AffectedProductionLots {
  *
  * 계보(`trace.lot_relation` · #166 · P-107)가 있는 W/O 는 그 자재 LOT 이 이어진 생산 LOT 만 낸다 — 투입 시각 기준이라
  * 여전히 「추정」이다. 계보가 없는 W/O(#166 배포 전 실적)는 그 W/O 의 생산 LOT **전부**다(사용자 결정 2026-10-16).
+ * ⭐ 피처 017 R-8 — 최종 마감 전 W/O 는 생산 LOT 을 내지 않는다(그 W/O 에서 멈춘다). 최종 마감(배포 뒤) W/O 는 매칭 줄만,
+ *    배포 전 마감(LEGACY) W/O 는 지금 그대로다.
  */
 @Injectable()
 export class LotImpactService {
@@ -48,9 +52,10 @@ export class LotImpactService {
     const noOf = new Map(workOrders.map((wo) => [wo.workOrderId, wo.workOrderNo]));
 
     const ids = workOrders.map((wo) => BigInt(wo.workOrderId));
-    const traced = await tracedWorkOrders(this.prisma, ids);
-    const legacy = ids.filter((id) => !traced.has(id));
-    const related = traced.size === 0 ? [] : await this.prisma.lot_relation.findMany({
+    const [traced, states] = await Promise.all([tracedWorkOrders(this.prisma, ids), workOrderTraceStates(this.prisma, ids)]);
+    const legacy = ids.filter((id) => states.get(id) === 'LEGACY' && !traced.has(id));
+    const byRelation = ids.filter((id) => states.get(id) === 'FINAL' || (states.get(id) === 'LEGACY' && traced.has(id)));
+    const related = byRelation.length === 0 ? [] : await this.prisma.lot_relation.findMany({
       where: { source_lot_id: { in: family }, relation_type_code: CONSUMED_RELATION },
       distinct: ['target_lot_id'],
       select: { target_lot_id: true },
@@ -60,7 +65,7 @@ export class LotImpactService {
         source_type_code: WORK_ORDER_LOT_SOURCE,
         OR: [
           { source_id: { in: legacy } },
-          { source_id: { in: [...traced] }, lot_id: { in: related.map((row) => row.target_lot_id) } },
+          { source_id: { in: byRelation }, lot_id: { in: related.map((row) => row.target_lot_id) } },
         ],
       },
       orderBy: [{ source_id: 'asc' }, { lot_id: 'asc' }],
@@ -68,7 +73,7 @@ export class LotImpactService {
     });
 
     return {
-      basis: legacy.length === 0 ? GENEALOGY_BASIS : WORK_ORDER_BASIS,
+      basis: estimateBasis(true, ids.map((id) => linkBasisOf(states.get(id) ?? 'OPEN', traced.has(id)))) ?? GENEALOGY_BASIS,
       workOrders,
       items: lots.map((row) => ({
         lotId: Number(row.lot_id),

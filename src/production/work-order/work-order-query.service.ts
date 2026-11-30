@@ -353,7 +353,8 @@ function terminalPlantWhere(plantId: bigint): Prisma.work_orderWhereInput {
 
 /**
  * W/O 목록의 조건 + 단말 범위 — 단말 작업 수(POP 작업 시작·긴급·재작업)가 같은 함수로 센다(omf-all-around#190).
- * POP 은 그 화면의 기능 플래그가 켜진 공정만 — 재작업 실적(P-04-03)은 실적 입력, 작업 시작 목록은 작업 시작(장부 P-113).
+ * POP 은 그 화면의 기능 플래그가 켜진 공정만 — 재작업 실적(P-04-03)은 실적 입력, W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중
+ * 하나라도(장부 P-113 · 피처 017 T056). 「작업 시작」 저장은 여전히 작업 시작만이다(`terminal-production-scope.ts`).
  */
 export async function workOrderListWhere(
   prisma: PrismaService,
@@ -362,7 +363,9 @@ export async function workOrderListWhere(
 ): Promise<Prisma.work_orderWhereInput> {
   const terminalProcessIds = terminal?.terminalTypeCode === 'POP'
     ? (await prisma.terminal_process.findMany({
-        where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true } : { can_start_work: true }) },
+        where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true }
+          // W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정 — W/O 단위 조회와 같은 범위(피처 017 FR-001 · T056).
+          : { OR: [{ can_start_work: true }, { can_input_material: true }, { can_input_result: true }] }) },
         select: { process_id: true },
       })).map((row) => row.process_id)
     : undefined;

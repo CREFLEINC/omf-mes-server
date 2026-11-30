@@ -143,7 +143,8 @@ function lineageRows(
   };
   const visit = (key: string, depth: number, edge: TraceEdge | null, parent: string | null, parentStage: LineageStage | null): void => {
     const stage = stageOf(nodes.get(key), edge, out, parentStage);
-    rows.push(line(key, depth, edge, parent, stage, depth === 0 ? partial : null));
+    const blocked = (nodes.get(key) as any)?.workOrder?.traceBlockedCode === 'NOT_FINALIZED';
+    rows.push(line(key, depth, edge, parent, stage, depth === 0 ? partial : blocked ? labels.notFinalized : null));
     expanded.add(key);
     path.add(key);
     const label = numberOf(nodes.get(key) ?? { nodeKey: key });

@@ -1,10 +1,10 @@
 import { Prisma } from '@prisma/client';
 
-import { SCOPES, axisCandidates, winnerOf } from '../../app/policy/operation-policy-rules';
+import { PolicyCode, SCOPES, axisCandidates, winnerOf } from '../../app/policy/operation-policy-rules';
 import { localDate } from '../../planning/production-plan/plan-window';
 
 /** 공장 정책 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감(피처 017 FR-022). 0 = 끔. */
-export const AUTO_FINALIZE_DAYS_POLICY = 'WORK_ORDER_AUTO_FINALIZE_DAYS';
+export const AUTO_FINALIZE_DAYS_POLICY: PolicyCode = 'WORK_ORDER_AUTO_FINALIZE_DAYS';
 /** 정책이 없는 공장의 일수(FR-022). */
 export const DEFAULT_AUTO_FINALIZE_DAYS = 2;
 

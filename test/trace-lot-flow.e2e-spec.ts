@@ -524,10 +524,13 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
     return found.lot_id;
   }
 
+  /** 계보 줄을 실적 때 직접 심는(017 전 모양) 시험이라 배포 전에 마감된 W/O(LEGACY)로 둔다 — 추적은 지금 규칙 그대로다(피처 017 SC-007). */
   async function workOrder(suffix: string, itemId: bigint): Promise<bigint> {
-    return (await prisma.work_order.create({
+    const id = (await prisma.work_order.create({
       data: { work_order_no: `${PREFIX}-WO-${suffix}`, routing_operation_id: ids.operation, item_id: itemId, order_qty: 100, uom_id: ids.uom, status_code: 'IN_PROGRESS' },
     })).work_order_id;
+    await prisma.work_order_final_close.create({ data: { work_order_id: id, finalized_at: new Date(), method_code: 'LEGACY' } });
+    return id;
   }
 
   async function consume(workOrderId: bigint, lotId: bigint, itemId: bigint, qty: number, at: Date): Promise<void> {
