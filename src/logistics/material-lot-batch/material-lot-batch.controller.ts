@@ -92,6 +92,7 @@ export class MaterialLotBatchController {
   lots(@Req() request: Request, @Query() query: MaterialLotTabQuery) {
     return this.tabs.lots({
       ...query, plantId: plantOf(request, query.plantId), supplierId: Number(query.supplierId), itemId: Number(query.itemId),
+      purchaseOrderLineId: query.purchaseOrderLineId === undefined ? undefined : Number(query.purchaseOrderLineId),
     }, readActorOf(request));
   }
 

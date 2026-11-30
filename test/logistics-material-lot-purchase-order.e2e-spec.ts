@@ -53,6 +53,12 @@ interface OrderRow extends Counts {
   lineCount: number;
 }
 
+interface TabBody {
+  items: { lotId: number; purchaseOrderLine: { purchaseOrderLineId: number } | null }[];
+  page: { total: number };
+  generation: { status: string; createdNow: number; creatableRemaining: number } | null;
+}
+
 interface LineRow extends Counts {
   purchaseOrderLineId: number;
   lineNo: number;
@@ -172,6 +178,63 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     expect(await find('P/O목록자재N')).toEqual([po.p4.no]);
   });
 
+  describe('P/O 라인 몫만 만들기 — material-lots?purchaseOrderLineId', () => {
+    const comboC = () => ({ plantId: Number(ids.plant), supplierId: Number(ids.s1), itemId: Number(ids.itemC) });
+    let early: bigint;
+    let late: bigint;
+
+    beforeAll(async () => {
+      early = (await makeOrder(ids.s1, '2026-11-01', '2026-12-20', [[ids.itemC, 100]])).lineIds[0];
+      late = (await makeOrder(ids.s1, '2026-11-05', '2026-12-20', [[ids.itemC, 200]])).lineIds[0];
+    });
+
+    it('⭐ 라인을 주면 그 라인 몫만 만든다 — 같은 품목의 앞 P/O 라인 몫은 남고, 품목 합계는 그대로다', async () => {
+      const made = await lineTab(late, 'UNPRINTED');
+      expect(made.generation).toEqual({ status: 'OK', createdNow: 2, creatableRemaining: 0 });
+      expect(made.page.total).toBe(2);
+      expect(made.items.map((lot) => lot.purchaseOrderLine?.purchaseOrderLineId)).toEqual([Number(late), Number(late)]);
+      // 조합 합으로만 덮으면 뒤 P/O 몫 200 이 앞 P/O 라인 100 을 덮은 것으로 보여 앞 라인이 0 이 된다.
+      expect((await lineOf(early)).creatableCount).toBe(1);
+      expect([(await lineOf(late)).unprintedCount, (await lineOf(late)).creatableCount]).toEqual([2, 0]);
+
+      const all = (await popGet(LOTS).query({ ...comboC(), tab: 'UNPRINTED', page: 1, size: 20 }).expect(200)).body as TabBody;
+      expect(all.generation).toMatchObject({ createdNow: 1, creatableRemaining: 0 });
+      expect(all.items.map((lot) => lot.purchaseOrderLine?.purchaseOrderLineId)).toEqual([Number(late), Number(late), Number(early)]);
+    });
+
+    it('라인을 주면 네 탭과 total·generation 모두 그 라인 기준이다', async () => {
+      await print((await lineTab(late, 'UNPRINTED')).items[0].lotId);
+      expect((await lineTab(late, 'PRINTED')).page.total).toBe(1);
+      expect((await lineTab(early, 'PRINTED')).page.total).toBe(0);
+      const unprinted = await lineTab(late, 'UNPRINTED');
+      expect([unprinted.page.total, unprinted.generation?.createdNow, unprinted.generation?.creatableRemaining]).toEqual([1, 0, 0]);
+      expect((await lineTab(early, 'UNPRINTED')).page.total).toBe(1);
+    });
+
+    it('라인이 그 공장·공급사·품목의 것이 아니면 400 INVALID — 아무것도 만들지 않는다', async () => {
+      const before = await prisma.lot.count({ where: { plant_id: ids.plant } });
+      for (const query of [
+        { ...comboC(), supplierId: Number(ids.s2), purchaseOrderLineId: Number(early) },
+        { ...comboC(), itemId: Number(ids.itemA), purchaseOrderLineId: Number(early) },
+        { ...comboC(), itemId: Number(ids.itemA), purchaseOrderLineId: Number(po.foreign.lineIds[0]) },
+        { ...comboC(), purchaseOrderLineId: 999999999 },
+      ]) {
+        const body = (await popGet(LOTS).query({ ...query, tab: 'UNPRINTED' }).expect(400)).body as { errors: { field?: string; code: string }[] };
+        expect(body.errors).toEqual([expect.objectContaining({ field: 'purchaseOrderLineId', code: 'INVALID' })]);
+      }
+      expect(await prisma.lot.count({ where: { plant_id: ids.plant } })).toBe(before);
+    });
+
+    async function lineTab(line: bigint, tab: string): Promise<TabBody> {
+      return (await popGet(LOTS).query({ ...comboC(), tab, purchaseOrderLineId: Number(line), page: 1, size: 20 }).expect(200)).body as TabBody;
+    }
+
+    async function lineOf(line: bigint): Promise<LineRow> {
+      const order = await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: line } });
+      return (await linesOf(order.purchase_order_id)).find((row) => row.purchaseOrderLineId === Number(line)) as LineRow;
+    }
+  });
+
   function popGet(path: string): request.Test {
     return request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${popToken}`);
   }
@@ -234,7 +297,7 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     }
     ids.ea = (await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } })).uom_id;
     const items: [string, string, Record<string, unknown>][] = [
-      ['itemA', 'A', {}], ['itemB', 'B', {}], ['itemN', 'N', { default_lot_storage_uom_id: null, default_production_lot_size: null }],
+      ['itemA', 'A', {}], ['itemB', 'B', {}], ['itemC', 'C', {}], ['itemN', 'N', { default_lot_storage_uom_id: null, default_production_lot_size: null }],
     ];
     for (const [name, code, overrides] of items) {
       ids[name] = (await prisma.item.create({
