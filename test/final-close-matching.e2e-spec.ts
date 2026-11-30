@@ -141,8 +141,9 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       expect(response.body).toMatchObject({ statusCode: 'CLOSED', finalizeMethodCode: 'MANUAL', matchedRelationCount: 2, finalizedAt: expect.any(String) });
       expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}:finalize')(response.body)).toBe(true);
       expect(await fx.matches(workOrderId)).toEqual([
-        [slots[0].lot_id, lot1.lotId, 100, 'FINAL_CLOSE_INPUT_ORDER'],
-        [slots[1].lot_id, lot2.lotId, 100, 'FINAL_CLOSE_INPUT_ORDER'],
+        // 피처 020 — 자재는 출고 순서(A-LOT1 120 − 반납 20 → A-LOT2 100).
+        [slots[0].lot_id, lot1.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],
+        [slots[1].lot_id, lot2.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],
       ]);
       const [first] = await fx.relationsOf(workOrderId);
       expect(first).toMatchObject({
@@ -154,18 +155,19 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       expect(row).toMatchObject({ method_code: 'MANUAL', matched_relation_count: 2, finalized_by: fx.wip.ids.userId });
     });
 
-    it('Q2·US2-3 따로 A-LOT2 80 만 넣은 경우 — 쓴 양 180 을 90·90 으로: P1 ← A-LOT1 90, P2 ← A-LOT1 10·A-LOT2 80', async () => {
+    it('Q2·US2-3 A-LOT1 100·A-LOT2 80 출고(쓴 양 180), 실적 90·90 → P1 ← A-LOT1 90, P2 ← A-LOT1 10·A-LOT2 80', async () => {
       const { workOrderId, slots } = await fx.released('x_10', 100, 2);
       const [lot1, lot2] = [await fx.materialLot('A'), await fx.materialLot('A')];
       await fx.consume(workOrderId, lot1, 100, AT(1)).expect(201);
       await fx.consume(workOrderId, lot2, 80, AT(2)).expect(201);
-      await fx.result(workOrderId, slots[0].lot_id, 100, AT(3)).expect(201);
-      await fx.result(workOrderId, slots[1].lot_id, 100, AT(4)).expect(201);
-      expect((await fx.finalize(workOrderId)).status).toBe(200);
+      // 대조가 맞게(피처 020) — 실적 180 = 기대 A 180.
+      await fx.result(workOrderId, slots[0].lot_id, 90, AT(3)).expect(201);
+      await fx.result(workOrderId, slots[1].lot_id, 90, AT(4)).expect(201);
+      expect((await fx.finalize(workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
       expect(await fx.matches(workOrderId)).toEqual([
-        [slots[0].lot_id, lot1.lotId, 90, 'FINAL_CLOSE_INPUT_ORDER'],
-        [slots[1].lot_id, lot1.lotId, 10, 'FINAL_CLOSE_INPUT_ORDER'],
-        [slots[1].lot_id, lot2.lotId, 80, 'FINAL_CLOSE_INPUT_ORDER'],
+        [slots[0].lot_id, lot1.lotId, 90, 'FINAL_CLOSE_ISSUE_ORDER'],
+        [slots[1].lot_id, lot1.lotId, 10, 'FINAL_CLOSE_ISSUE_ORDER'],
+        [slots[1].lot_id, lot2.lotId, 80, 'FINAL_CLOSE_ISSUE_ORDER'],
       ]);
     });
 
@@ -177,8 +179,8 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       await fx.result(workOrderId, slots[1].lot_id, 50, AT(3)).expect(201);
       expect((await fx.finalize(workOrderId)).status).toBe(200);
       expect(await fx.matches(workOrderId)).toEqual([
-        [slots[0].lot_id, lot1.lotId, 100, 'FINAL_CLOSE_INPUT_ORDER'],
-        [slots[1].lot_id, lot1.lotId, 50, 'FINAL_CLOSE_INPUT_ORDER'],
+        [slots[0].lot_id, lot1.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],
+        [slots[1].lot_id, lot1.lotId, 50, 'FINAL_CLOSE_ISSUE_ORDER'],
       ]);
     });
   });
@@ -197,7 +199,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
 
       const preview = await fx.preview(workOrderId).expect(200);
       expect(preview.body.materials).toEqual([expect.objectContaining({
-        itemId: Number(fx.ids.itemB), source: 'ISSUE', issueQty: 160, inputQty: null, returnQty: 10, usedQty: 150, leftoverQty: 0, lotCount: 2, noSource: false,
+        itemId: Number(fx.ids.itemB), expectedQty: 150, issuedQty: 160, returnedQty: 10, actualQty: 150, diffQty: 0, judgement: 'MATCH',
       })]);
       expect((await fx.finalize(workOrderId)).status).toBe(200);
       expect(await fx.matches(workOrderId)).toEqual([
@@ -206,14 +208,13 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       ]);
     });
 
-    it('US6-2 출고 없는 BOM 자재 — 미리보기 noSource·「투입·출고 기록 없음」, 매칭 없음, 최종 마감은 된다', async () => {
+    it('US6-2·US1-3 출고 없는 BOM 자재 — 피처 020 부터 모자람으로 막힌다(기대 100 · 실제 0)', async () => {
       const { workOrderId, slots } = await fx.released('q_10', 100, 1);
       await fx.result(workOrderId, slots[0].lot_id, 100, AT(1)).expect(201);
       const preview = await fx.preview(workOrderId).expect(200);
-      expect(preview.body.materials).toEqual([expect.objectContaining({ itemId: Number(fx.ids.itemB), noSource: true, usedQty: 0, requiredQty: 100, lotCount: 0 })]);
+      expect(preview.body.materials).toEqual([expect.objectContaining({ itemId: Number(fx.ids.itemB), expectedQty: 100, issuedQty: 0, actualQty: 0, diffQty: -100, judgement: 'SHORTAGE' })]);
       const response = await fx.finalize(workOrderId);
-      expect(response.status).toBe(200);
-      expect(response.body.matchedRelationCount).toBe(0);
+      expect([response.status, response.body.code]).toEqual([409, 'FINAL_CLOSE_BLOCKED']);
     });
 
     it('Q19·US6-3·FR-018 ABC 공정 10 S1 100·S2 100, 공정 20(스캔 미사용) T1 90·T2 60 → T1 ← S1 90, T2 ← S1 10·S2 50(앞 공정 반제품)', async () => {
@@ -226,7 +227,9 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       await fx.result(op20.workOrderId, op20.slots[1].lot_id, 60, AT(4)).expect(201);
 
       const preview = await fx.preview(op20.workOrderId).expect(200);
-      expect(preview.body.materials).toEqual([expect.objectContaining({ itemId: Number(fx.wip.ids.itemAbc), source: 'WIP_CHAIN', usedQty: 150, lotCount: 2 })]);
+      // US1-6 반제품은 대조하지 않는다(NOT_RECONCILED) — 막힘 없음.
+      expect(preview.body.materials).toEqual([expect.objectContaining({ itemId: Number(fx.wip.ids.itemAbc), actualQty: 150, judgement: 'NOT_RECONCILED' })]);
+      expect(preview.body.blockers).toEqual([]);
       expect((await fx.finalize(op20.workOrderId)).status).toBe(200);
       expect(await fx.matches(op20.workOrderId)).toEqual([
         [op20.slots[0].lot_id, op10.slots[0].lot_id, 90, 'FINAL_CLOSE_WIP_CHAIN'],

@@ -4,6 +4,7 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -42,13 +43,17 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
   const tick = (day: string) => runner.tick(noonOf(day), [fx.wip.ids.plant]);
   const finalRow = (id: bigint) => prisma.work_order_final_close.findUnique({ where: { work_order_id: id } });
 
-  /** 마감(POP 마감)된 W/O — 그 현지 마감일을 함께 낸다. */
-  async function closed(): Promise<{ workOrderId: bigint; resultId: bigint; day: string }> {
+  /** 마감(POP 마감)된 W/O — 그 현지 마감일을 함께 낸다. 자재 A 를 `issued`(기본 = 실적 100 → 대조 일치) 만큼 출고·투입한다(피처 020). */
+  async function closed(issued = 100): Promise<{ workOrderId: bigint; resultId: bigint; day: string; lotId: bigint }> {
     const { workOrderId, slots } = await fx.released('x_10', 100, 1);
+    const lot = await fx.issuedLot(workOrderId, issued, AT(0));
+    await fx.consume(workOrderId, lot, issued, AT(0)).expect(201);
     const result = await fx.result(workOrderId, slots[0].lot_id, 100, AT(1)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
     const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
-    return { workOrderId, resultId: BigInt(result.body.productionResultId), day: new Intl.DateTimeFormat('en-CA', { timeZone: HANOI }).format(row.closed_at as Date) };
+    return {
+      workOrderId, resultId: BigInt(result.body.productionResultId), day: new Intl.DateTimeFormat('en-CA', { timeZone: HANOI }).format(row.closed_at as Date), lotId: lot.lotId,
+    };
   }
 
   it('Q16·US5-1·SC-005 일수 2(정책 없음 = 2) — 마감일 + 2 에는 안 하고, + 3 에만 자동 최종 마감(AUTO · 한 사람 없음)', async () => {
@@ -88,5 +93,24 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     expect(await finalRow(pending.workOrderId)).toBeNull();
     await tick(addDays(pending.day, 6));
     expect(await finalRow(pending.workOrderId)).toMatchObject({ method_code: 'AUTO' });
+  });
+
+  it('Q14·US5-1·FR-016·SC-001·S5 소모 불일치 W/O 는 건너뛰고(경고 로그) 일치 W/O 만 최종 마감 — 맞추면 다음 날 최종 마감', async () => {
+    const matched = await closed();
+    const surplus = await closed(120);
+    const warn = jest.spyOn((runner as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn');
+    try {
+      await tick(addDays(surplus.day, 3));
+      expect(await finalRow(matched.workOrderId)).toMatchObject({ method_code: 'AUTO' });
+      expect(await finalRow(surplus.workOrderId)).toBeNull();
+      expect(warn.mock.calls.map(([message]) => message).find((message) => message.includes(`W/O ${String(surplus.workOrderId)}`)))
+        .toContain('소모 대조 막힘(CONSUMPTION_MISMATCH)');
+    } finally {
+      warn.mockRestore();
+    }
+    await fx.http().post(`/api/production/work-orders/${surplus.workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'FIELD_RETURN', lotId: Number(surplus.lotId), qty: 20 }).expect(201);
+    await tick(addDays(surplus.day, 4));
+    expect(await finalRow(surplus.workOrderId)).toMatchObject({ method_code: 'AUTO' });
   });
 });

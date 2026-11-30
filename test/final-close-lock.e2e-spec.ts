@@ -36,11 +36,11 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     await app.close();
   });
 
-  /** 품목 X W/O(P1·P2 각 100) — A-LOT 투입 120, 실적 P1 100·P2 100, POP 마감(정상). */
+  /** 품목 X W/O(P1·P2 각 100) — A-LOT 출고·투입 200(대조 일치 · 피처 020), 실적 P1 100·P2 100, POP 마감(정상). */
   async function closedWorkOrder() {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const lot = await fx.materialLot('A');
-    const input = await fx.consume(workOrderId, lot, 120, AT(1)).expect(201);
+    const input = await fx.consume(workOrderId, lot, 200, AT(1)).expect(201);
     const first = await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
     await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
@@ -143,7 +143,7 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   });
 
   it('Q9·US3-4·FR-013 최종 마감 뒤 그 W/O 로 나간 LOT 반납 → 재고 들어옴·귀속 없음(W/O null)·매칭 그대로', async () => {
-    const wo = await issuedAndUsed(150, 120);
+    const wo = await issuedAndUsed(200, 200);
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
     const before = await fx.matches(wo.workOrderId);
     const response = await fx.returnLot(wo.lot.lotId, 20).expect(201);
@@ -156,22 +156,23 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   });
 
   it('Q10·SC-003 반납한 LOT 을 다른 W/O 에 출고·투입 → 두 W/O 최종 마감 → LOT 별 매칭 합 ≤ 실제로 나간 양', async () => {
-    const first = await issuedAndUsed(120, 100);
+    // 대조가 맞게(피처 020) — 첫 W/O 220 출고·20 반납 = 200, 둘째 W/O 20 출고 = 실적 20.
+    const first = await issuedAndUsed(220, 220);
     await fx.returnLot(first.lot.lotId, 20).expect(201);
     const second = await fx.released('x_10', 100, 1);
     await fx.issue(first.lot.lotId, 20, second.workOrderId, AT(4));
     await fx.consume(second.workOrderId, first.lot, 20, AT(5)).expect(201);
-    await fx.result(second.workOrderId, second.slots[0].lot_id, 100, AT(6)).expect(201);
+    await fx.result(second.workOrderId, second.slots[0].lot_id, 20, AT(6)).expect(201);
     expect((await fx.finalize(first.workOrderId)).status).toBe(200);
-    expect((await fx.finalize(second.workOrderId)).status).toBe(200);
+    expect((await fx.finalize(second.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
     const total = (await matchedOf(first.workOrderId, first.lot.lotId)) + (await matchedOf(second.workOrderId, first.lot.lotId));
-    // 실제로 현장에서 쓴 양 = 나간 140 − 돌아온 20 = 120.
-    expect([await matchedOf(first.workOrderId, first.lot.lotId), await matchedOf(second.workOrderId, first.lot.lotId)]).toEqual([100, 20]);
-    expect(total).toBeLessThanOrEqual(120);
+    // 실제로 현장에서 쓴 양 = 나간 240 − 돌아온 20 = 220.
+    expect([await matchedOf(first.workOrderId, first.lot.lotId), await matchedOf(second.workOrderId, first.lot.lotId)]).toEqual([200, 20]);
+    expect(total).toBeLessThanOrEqual(220);
   });
 
   it('Q22 ① 최종 마감이 W/O 를 잡은 사이 같은 W/O 로 나간 LOT 반납 → 반납은 기다렸다가 귀속 없음, 매칭은 반납 없이 · 마감 전 반납은 귀속되고 매칭 반납 합에 든다', async () => {
-    const held = await issuedAndUsed(120, 120);
+    const held = await issuedAndUsed(200, 200);
     expect((await fx.close(held.workOrderId)).status).toBe(200);
     let pending: Promise<unknown> | undefined;
     await prisma.$transaction(async (tx) => {
@@ -182,19 +183,19 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     }, { timeout: 20_000 });
     const late = (await pending) as { status: number; body: { lines: { attributionCode: string; workOrderId: number | null }[] } };
     expect([late.status, late.body.lines[0].attributionCode, late.body.lines[0].workOrderId]).toEqual([201, 'NONE_FINALIZED', null]);
-    expect(await matchedOf(held.workOrderId, held.lot.lotId)).toBe(120);
+    expect(await matchedOf(held.workOrderId, held.lot.lotId)).toBe(200);
 
-    const early = await issuedAndUsed(120, 120);
+    const early = await issuedAndUsed(220, 220);
     expect((await fx.close(early.workOrderId)).status).toBe(200);
     const returned = await fx.returnLot(early.lot.lotId, 20).expect(201);
     expect(returned.body.lines[0]).toMatchObject({ workOrderId: Number(early.workOrderId), attributionCode: 'AUTO_LATEST_ISSUE' });
     expect((await fx.finalize(early.workOrderId)).status).toBe(200);
-    // 귀속된 반납은 빠진다 — min(스캔 120, 출고 120 − 반납 20) = 100. 귀속된 채 매칭에서 빠지는 경우가 없다.
-    expect(await matchedOf(early.workOrderId, early.lot.lotId)).toBe(100);
+    // 귀속된 반납은 빠진다 — 출고 220 − 반납 20 = 200(피처 020 출고 순서). 귀속된 채 매칭에서 빠지는 경우가 없다.
+    expect(await matchedOf(early.workOrderId, early.lot.lotId)).toBe(200);
   });
 
   it('Q22 ② 옛 「요청」(REQUESTED) 반납 줄이 있는 W/O 를 최종 마감 → 반납 합에 세지 않는다', async () => {
-    const wo = await issuedAndUsed(120, 120);
+    const wo = await issuedAndUsed(200, 200);
     const header = await prisma.material_return.create({ data: {
       material_return_no: `${fx.prefix}-${fx.run}-MR-${fx.wip.next()}`, work_order_id: wo.workOrderId, destination_warehouse_id: fx.ids.g,
       status_code: 'REQUESTED', requested_at: new Date('2026-11-20T00:00:00.000Z'),
@@ -204,6 +205,6 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
       work_order_id: wo.workOrderId,
     } });
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
-    expect(await matchedOf(wo.workOrderId, wo.lot.lotId)).toBe(120);
+    expect(await matchedOf(wo.workOrderId, wo.lot.lotId)).toBe(200);
   });
 });

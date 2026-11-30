@@ -43,6 +43,16 @@ export async function ensureIssuedToWorkOrder(
   } });
 }
 
+/** `ensureIssuedToWorkOrder` 가 `prefix` 로 심은 출고 경로를 지운다(LOT·W/O 를 지우기 전에). */
+export async function deleteIssuesByPrefix(prisma: PrismaService, prefix: string): Promise<void> {
+  await prisma.goods_issue_line.deleteMany({ where: { goods_issue: { goods_issue_no: { startsWith: prefix } } } });
+  await prisma.goods_issue.deleteMany({ where: { goods_issue_no: { startsWith: prefix } } });
+  await prisma.picking_line.deleteMany({ where: { picking_order: { picking_order_no: { startsWith: prefix } } } });
+  await prisma.picking_order.deleteMany({ where: { picking_order_no: { startsWith: prefix } } });
+  await prisma.material_issue_request_line.deleteMany({ where: { material_issue_request: { issue_request_no: { startsWith: prefix } } } });
+  await prisma.material_issue_request.deleteMany({ where: { issue_request_no: { startsWith: prefix } } });
+}
+
 /**
  * 준비(출고 심기)를 마친 뒤 보내는 요청 — `.expect(status)` 와 `await` 를 `request.Test` 처럼 쓴다.
  * ⚠ 준비 함수는 Test 를 `{ test }` 로 감싸 돌려준다 — Test 는 thenable 이라 async 함수가 그대로 돌려주면 응답으로 풀려 버린다.

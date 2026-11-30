@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
-import { Convert, SourceRow, inputMaterials, issueMaterials, producedLots } from './final-close-sources';
+import { matchFinalClose } from '../../core/lot';
+import { Convert, SourceRow, issueFillMaterials, inputMaterials, issueMaterials, producedLots } from './final-close-sources';
 
 const d = (n: number) => new Prisma.Decimal(n);
 const EA = 1n;
@@ -58,5 +59,29 @@ describe('최종 마감 재료 모으기 (피처 017 T015)', () => {
       { goodQty: d(80), otherQty: d(0), occurredAt: new Date('2026-11-27T02:00:00Z'), allocations: [{ lotId: 21n, qty: d(50) }, { lotId: 22n, qty: d(50) }] },
     ], [{ lotId: 21n, seq: 1 }, { lotId: 22n, seq: 2 }]);
     expect(lots.map((lot) => lot.producedQty.toNumber())).toEqual([40, 40]);
+  });
+
+  it('FR-019·US6-9 자재 덩이 = 출고 순서 + 채움 등록 순서, LOT 마다 반영 반납 + 폐기를 그 LOT 출고 덩이 뒤부터 덜어 낸다', () => {
+    // A-LOT1 두 번 출고(60·60) · A-LOT2 100(반영 반납 15 + 폐기 5 = 20 덜기) · 채움 B-LOT 4 — A-LOT1 덜기 30 은 늦은 줄부터.
+    const [m] = issueFillMaterials(
+      [row(1n, 60, '00:10'), row(2n, 100, '00:20'), row(1n, 60, '00:30')], [row(3n, 4, '05:00')],
+      new Map([[2n, d(20)], [1n, d(30)]]), convert,
+    );
+    expect(portions(m)).toEqual([[1n, 60], [2n, 80], [1n, 30], [3n, 4]]);
+    expect([m.issueQty, m.returnQty, m.usedQty].map((v) => v.toNumber())).toEqual([220, 50, 174]);
+    expect(m).toMatchObject({ source: 'ISSUE', inputQty: null });
+  });
+
+  it('FR-019 채움만 있는 품목도 덩이가 된다(출고 0)', () => {
+    const fill: SourceRow = { ...row(5n, 6, '05:00'), itemId: 9n };
+    const groups = issueFillMaterials([], [fill], new Map(), convert);
+    expect(groups.map((g) => [g.itemId, portions(g)])).toEqual([[9n, [[5n, 6]]]]);
+  });
+
+  it('S6 숫자 — A-LOT1 120·A-LOT2 80 출고, 스캔 순서와 상관없이 출고 순서로 F30-1(실적 80) ← A-LOT1 120·A-LOT2 40, F30-2(실적 20) ← A-LOT2 40', () => {
+    const [m] = issueFillMaterials([row(1n, 120, '00:10'), row(2n, 80, '00:20')], [], new Map(), convert);
+    const matches = matchFinalClose([{ itemId: ITEM, uomId: EA, methodCode: 'FINAL_CLOSE_ISSUE_ORDER', portions: m.portions }],
+      [{ lotId: 31n, producedQty: d(80) }, { lotId: 32n, producedQty: d(20) }]);
+    expect(matches.map((x) => [x.productLotId, x.materialLotId, x.materialQty.toNumber()])).toEqual([[31n, 1n, 120], [31n, 2n, 40], [32n, 2n, 40]]);
   });
 });

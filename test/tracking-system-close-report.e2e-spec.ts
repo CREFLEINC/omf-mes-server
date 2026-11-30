@@ -19,6 +19,7 @@ import { StockMoveService } from '../src/integration/tracking-system/stock-move.
 import { SYSTEM_WORKER_NO } from '../src/integration/tracking-system/tracking-production';
 import { WorkOrderCloseReport, WorkOrderCloseReportService } from '../src/integration/tracking-system/work-order-close-report.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { finalClosePreview } from '../src/production/work-order/final-close-preview';
 import { WorkOrderAutoFinalizeRunner } from '../src/production/work-order/work-order-auto-finalize.runner';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 
@@ -120,6 +121,69 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     expect(await runner.tick(later, [ids.plant])).toBe(1);
     expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))
       .toMatchObject({ method_code: 'AUTO', finalized_by: null });
+  });
+
+  describe('Q15·US5-2·FR-017 연동 W/O 는 소모 대조 없이 최종 마감 — 020 뒤 배포(consumption_reconcile=true)이고 소모가 맞지 않아도', () => {
+    // 기대 소모 = BOM 1 × 실적 10 = 10 인데 이 W/O 로 출고된 자재가 없다(백플러시) — 대조 대상이면 모자람 10 으로 막힐 W/O 다.
+    // 기대 소모는 «이 공정» BOM 줄만 센다 — 공용 BOM 은 공정이 비어 있어, 공정을 지정한 BOM 을 따로 쓴다.
+    const mismatched = async (): Promise<Case> => {
+      const target = await released('fru');
+      ids.fruBomOp ??= (await prisma.bom.create({ data: {
+        parent_item_id: ids.fru, plant_id: ids.plant, bom_code: `ERP-${PREFIX}-fruBomOp`, bom_version: 1, status_code: 'CONFIRMED',
+        effective_from: OCCURRED, base_qty: 1, base_uom_id: ids.uom,
+        bom_component: { create: [{ component_item_id: ids.material, required_qty: 1, uom_id: ids.uom, sequence_no: 1, routing_operation_id: ids.operation }] },
+      } })).bom_id;
+      const wo = await prisma.work_order.update({ where: { work_order_id: target.workOrderId }, data: { consumption_reconcile: true } });
+      await prisma.production_plan.update({ where: { production_plan_id: wo.production_plan_id as bigint }, data: { bom_id: ids.fruBomOp } });
+      return target;
+    };
+    const matchedOrder = async (target: Case) => {
+      const rows = await prisma.lot_relation.findMany({ where: { target_lot_id: target.lotId, relation_type_code: 'CONSUMED' } });
+      return rows.map((row) => [row.allocation_method_code, Number(row.material_qty)]);
+    };
+
+    it('연동 마감 보고 — 409 없이 최종 마감(TRACKING) · 매칭 FINAL_CLOSE_INPUT_ORDER', async () => {
+      const target = await mismatched();
+
+      expect(await reports.receive(report(target, 10), ids.plant)).toEqual({ replayed: false });
+
+      expect(await workOrder(target)).toMatchObject({ status_code: 'CLOSED', consumption_reconcile: true });
+      expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))
+        .toMatchObject({ method_code: 'TRACKING', finalized_by: null });
+      expect(await matchedOrder(target)).toEqual([['FINAL_CLOSE_INPUT_ORDER', 10]]);
+      const preview = await finalClosePreview(prisma, Number(target.workOrderId));
+      expect(preview).toMatchObject({ finalized: true, reconcileTarget: false, trackingSystem: true, blockers: [] });
+    });
+
+    it('미리보기 reconcileTarget=false·trackingSystem=true·blockers=[] (대조 줄은 모자람) → 자동 러너가 409 없이 최종 마감(AUTO)', async () => {
+      const target = await mismatched();
+      // 승인 대기 정정이 있어야 연동 마감이 최종 마감을 건너뛴다(T057) — 그 뒤를 자동 러너가 맡는다.
+      const earlier = await prisma.production_result.create({ data: {
+        production_result_no: `${PREFIX}-PR-${++seq}`, work_order_id: target.workOrderId, result_sequence: 1, good_qty: 0, defect_qty: 1, uom_id: ids.uom,
+        result_source_code: 'MANUAL', occurred_at: OCCURRED, worker_id: ids.worker, status_code: 'CONFIRMED', idempotency_key: randomUUID(),
+      } });
+      const requester = await prisma.app_user.create({ data: { login_id: `${PREFIX}-AP-${seq}`, user_name: PREFIX, status_code: 'EMPLOYED' } });
+      const approval = await prisma.approval_request.create({ data: {
+        approval_request_no: `${PREFIX}-AP-${seq}`, approval_type_code: 'PRODUCTION_RESULT_CORRECT', target_type_code: 'PRODUCTION_RESULT',
+        target_id: earlier.production_result_id, requested_at: new Date(), status_code: 'PENDING', reason: '수량 정정', requested_by: requester.app_user_id,
+      } });
+      await reports.receive(report(target, 10), ids.plant);
+      const closed = await workOrder(target);
+      expect(closed.status_code).toBe('CLOSED');
+      expect(await prisma.work_order_final_close.findUnique({ where: { work_order_id: target.workOrderId } })).toBeNull();
+
+      const preview = await finalClosePreview(prisma, Number(target.workOrderId));
+      expect(preview).toMatchObject({ finalized: false, reconcileTarget: false, trackingSystem: true, blockers: [] });
+      // 대조 대상이었다면 막혔을 W/O 다 — 기대 11(양품 10 + 앞 실적 불량 1) · 출고 0 · 차이 −11.
+      expect(preview.materials).toEqual([expect.objectContaining({ itemId: Number(ids.material), expectedQty: 11, issuedQty: 0, diffQty: -11, judgement: 'SHORTAGE' })]);
+
+      await prisma.approval_request.update({ where: { approval_request_id: approval.approval_request_id }, data: { status_code: 'REJECTED', decided_at: new Date() } });
+      const runner = new WorkOrderAutoFinalizeRunner(true, prisma, { acquire: async () => true, release: async () => undefined }, app.get(WorkOrderFinalizeService));
+      expect(await runner.tick(new Date((closed.closed_at as Date).getTime() + 4 * 86_400_000), [ids.plant])).toBe(1);
+      expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))
+        .toMatchObject({ method_code: 'AUTO', finalized_by: null });
+      expect(await matchedOrder(target)).toEqual([['FINAL_CLOSE_INPUT_ORDER', 10]]);
+    });
   });
 
   it('S410 — 적게 만들고 끝내면 처분·사유·비고와 함께 미달 마감한다', async () => {

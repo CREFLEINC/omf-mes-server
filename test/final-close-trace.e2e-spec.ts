@@ -91,12 +91,12 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     const backward = await tree('backward-tree', s.p1);
     expect(backward.nodes.find((node) => node.nodeKey === wo)?.workOrder).toMatchObject({ finalized: true, traceBlockedCode: null });
     expect(backward.edges.filter((edge) => edge.from === wo && edge.kind === 'CONSUMED')).toEqual([expect.objectContaining({
-      to: `L:${s.a1.lotId}`, basis: 'FINAL_CLOSE_ESTIMATE', materialQty: 100, materialUomCode: 'EA', allocationMethodCode: 'FINAL_CLOSE_INPUT_ORDER',
+      to: `L:${s.a1.lotId}`, basis: 'FINAL_CLOSE_ESTIMATE', materialQty: 100, materialUomCode: 'EA', allocationMethodCode: 'FINAL_CLOSE_ISSUE_ORDER',
     })]);
 
     const forward = await tree('forward-tree', s.a1.lotId);
     expect(forward.edges.find((edge) => edge.kind === 'CONSUMED' && edge.to === wo)).toMatchObject({
-      materialQty: 100, materialUomCode: 'EA', allocationMethodCode: 'FINAL_CLOSE_INPUT_ORDER',
+      materialQty: 100, materialUomCode: 'EA', allocationMethodCode: 'FINAL_CLOSE_ISSUE_ORDER',
     });
     // A-LOT1 → P1 만(P2 는 A-LOT2 몫이다).
     expect(forward.edges.filter((edge) => edge.from === wo && edge.kind === 'PRODUCED').map((edge) => [edge.to, edge.basis]))

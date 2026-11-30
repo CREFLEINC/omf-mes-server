@@ -171,6 +171,22 @@ export class FinalCloseFixture {
     return lot;
   }
 
+  /** 생산창고 G 선반의 정상 재고 행(채움 재고 · 피처 020). */
+  async stock(lotId: bigint, qty: number, locationId: bigint = this.ids.gLocation): Promise<bigint> {
+    const lot = await this.prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } });
+    const location = await this.prisma.location.findUniqueOrThrow({ where: { location_id: locationId } });
+    const row = await this.prisma.inventory_balance.create({ data: {
+      legal_entity_id: this.wip.ids.entity, business_unit_id: this.wip.ids.unit, plant_id: this.wip.ids.plant, warehouse_id: location.warehouse_id,
+      location_id: locationId, item_id: lot.item_id, lot_id: lotId, quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE',
+      ownership_type_code: 'OWNED', on_hand_qty: qty, uom_id: lot.uom_id,
+    } });
+    return row.inventory_balance_id;
+  }
+
+  async onHand(lotId: bigint): Promise<number> {
+    return Number((await this.prisma.inventory_balance.aggregate({ where: { lot_id: lotId }, _sum: { on_hand_qty: true } }))._sum.on_hand_qty ?? 0);
+  }
+
   /** LOT 의 W/O 출고 한 줄 — 출고 요청(WORK_ORDER) → 피킹 → 출고(G) 경로를 심는다. `at` 은 출고 시각. */
   async issue(lotId: bigint, qty: number, workOrderId: bigint | null, at: string, requestType = 'WORK_ORDER'): Promise<bigint> {
     const p = this.prisma;

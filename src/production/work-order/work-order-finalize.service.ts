@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
 import {
-  CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
+  CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
 } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CORRECT_APPROVAL_TARGET_TYPE, CORRECT_APPROVAL_TYPE } from '../production-result/production-result-approval.service';
@@ -62,6 +62,9 @@ export class WorkOrderFinalizeService {
       },
     });
     const facts = await loadFinalCloseFacts(tx, workOrderId);
+    // 대조 대상이면 소모가 실적과 맞고 투입 확인이 끝나야 한다(피처 020 FR-004·016) — 막힘은 예외라 자동 러너는 건너뛰고,
+    // 「마감하고 최종 마감」은 같은 트랜잭션의 마감까지 되돌린다.
+    if (facts.reconcile.blockers.length > 0) throw finalCloseBlocked(facts.reconcile.blockers);
     const uomId = (await tx.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { uom_id: true } })).uom_id;
     const matches = matchFinalClose(groupsOf(facts), facts.products).filter((match) => match.materialLotId !== match.productLotId);
     if (matches.length > 0) {
@@ -80,6 +83,21 @@ export class WorkOrderFinalizeService {
     } });
     return matches.length;
   }
+}
+
+export const BLOCKED_MESSAGES = {
+  CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.',
+  INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
+    `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
+} as const;
+
+/** 409 FINAL_CLOSE_BLOCKED — 사유를 모두 싣는다(contracts §2). 수량은 재고 단위 숫자다. */
+export function finalCloseBlocked(blockers: readonly ReconcileBlocker[]): ConflictException {
+  const reasons = blockers.map((blocker) => (blocker.code === 'CONSUMPTION_MISMATCH'
+    ? { code: blocker.code, items: blocker.items.map((item) => ({ itemId: Number(item.itemId), diffQty: item.diffQty === null ? null : item.diffQty.toNumber(), judgement: item.judgement })) }
+    : { code: blocker.code, lotNos: blocker.lotNos }));
+  const message = blockers.map((blocker) => (blocker.code === 'CONSUMPTION_MISMATCH' ? BLOCKED_MESSAGES.CONSUMPTION_MISMATCH : BLOCKED_MESSAGES.INPUT_UNCONFIRMED(blocker.lotNos))).join(' ');
+  return new ConflictException('user', message, { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons } });
 }
 
 async function assertNotYetFinalized(tx: Tx, workOrderId: bigint): Promise<void> {

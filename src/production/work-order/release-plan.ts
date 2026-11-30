@@ -218,7 +218,7 @@ function lineErrors(row: ReleaseRow, plan: NonNullable<ReleaseRow['production_pl
  * 계획의 공정 W/O 여럿이 같은 자재를 겹쳐 요청한다.
  */
 export function bomComponents(
-  prisma: PrismaService,
+  prisma: Pick<Prisma.TransactionClient, 'bom_component'>,
   row: Pick<ReleaseRow, 'work_order_type_code' | 'routing_operation_id'>,
   bomId: bigint,
 ): Promise<BomComponentRow[]> {

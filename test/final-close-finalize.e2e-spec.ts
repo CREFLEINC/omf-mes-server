@@ -9,9 +9,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
-import { contractValidator } from './support/wip-lot-fixture';
 
-const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-27T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 
 describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
@@ -33,11 +31,11 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     await app.close();
   });
 
-  /** 품목 X W/O(슬롯 둘) — A 120 투입, P1 100 실적(P2 는 비어 폐번 대상). */
+  /** 품목 X W/O(슬롯 둘 · BOM A 개당 1) — A 100 출고·투입, P1 100 실적(P2 는 비어 폐번 대상). 소모가 실적과 맞다(피처 020). */
   async function inProgress() {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const lot = await fx.materialLot('A');
-    await fx.consume(workOrderId, lot, 120, AT(1)).expect(201);
+    await fx.consume(workOrderId, lot, 100, AT(1)).expect(201);
     const result = await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
     return { workOrderId, slots, lot, resultId: BigInt(result.body.productionResultId) };
   }
@@ -50,7 +48,8 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     const slots = await fx.wip.slots(wo.workOrderId);
     expect(slots.map((slot) => slot.lifecycle_status_code)).toEqual(['ACTIVE', 'VOIDED']);
     expect(await prisma.integration_message.count({ where: { target_type_code: 'WORK_ORDER', target_id: wo.workOrderId, interface_code: 'IF-WO-CLOSE-SEND' } })).toBe(1);
-    expect(await fx.matches(wo.workOrderId)).toEqual([[wo.slots[0].lot_id, wo.lot.lotId, 120, 'FINAL_CLOSE_INPUT_ORDER']]);
+    // 자재 매칭은 출고 순서다(피처 020 FR-019).
+    expect(await fx.matches(wo.workOrderId)).toEqual([[wo.slots[0].lot_id, wo.lot.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER']]);
   });
 
   it('Q11·FR-007 완료·중단 W/O 도 바로 최종 마감된다 · POP 마감된 W/O 는 본문 없이 최종 마감만', async () => {
@@ -103,38 +102,15 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: open.workOrderId } })).status_code).toBe('IN_PROGRESS');
   });
 
-  it('Q13·US4-3·US4-4·FR-009 미리보기 — 출고·투입·반납·쓴 양·소요량·남은 양·스캔 부족·환산 불가 LOT·자동 최종 마감 날짜, 안내가 있어도 최종 마감된다', async () => {
-    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
-    const [a1, a2, a3] = [await fx.materialLot('A'), await fx.materialLot('A'), await fx.materialLot('A')];
-    await fx.issue(a1.lotId, 150, workOrderId, AT(0, 10));
-    await fx.consume(workOrderId, a1, 120, AT(1)).expect(201);
-    await fx.consume(workOrderId, a2, 50, AT(1, 30)).expect(201);
-    // 투입은 그 W/O 로 출고된 LOT 만(피처 020) — A3 도 EA 로 출고해 둔다(BOX 투입이라 환산 불가로 매칭에서 빠진다).
-    await fx.issue(a3.lotId, 2, workOrderId, AT(0, 15));
-    const box = await prisma.uom.findFirstOrThrow({ where: { uom_code: 'BOX' } });
-    await fx.http().post('/api/production/material-consumptions').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
-      .send({ workOrderId: Number(workOrderId), itemId: Number(a3.itemId), lotId: Number(a3.lotId), inputQty: 2, uomId: Number(box.uom_id), occurredAt: AT(1, 40) }).expect(201);
-    await fx.returnLot(a1.lotId, 20).expect(201);
-    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
-    await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
-
-    const before = await fx.preview(workOrderId).expect(200);
-    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(before.body)).toBe(true);
-    expect(before.body).toMatchObject({ closed: false, finalized: false, autoFinalizeOn: null, materialInputScan: true, openSessionCount: 0, pendingCorrectionCount: 0 });
-    expect(before.body.productionLots.map((lot: { producedQty: number }) => lot.producedQty)).toEqual([100, 100]);
-    expect(before.body.materials).toEqual([{
-      itemId: Number(fx.itemA), itemCode: expect.any(String), itemName: expect.any(String), uomCode: 'EA', source: 'INPUT',
-      issueQty: 200, inputQty: 170, returnQty: 20, usedQty: 170, requiredQty: 200, leftoverQty: 10, shortageQty: 30,
-      uomConvertible: false, noSource: false, lotCount: 2, unconvertibleLotNos: [a3.lotNo],
-    }]);
-
-    expect((await fx.close(workOrderId)).status).toBe(200);
+  it('Q13·FR-009 미리보기 자동 최종 마감 날짜 — POP 마감일 + 정책 일수 + 1, 정책 0 이면 null', async () => {
+    const { workOrderId } = await inProgress();
+    expect((await fx.preview(workOrderId).expect(200)).body.autoFinalizeOn).toBeNull();
+    expect((await fx.close(workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
     const closedAt = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).closed_at as Date;
     const local = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(closedAt);
     const expected = new Date(`${local}T00:00:00.000Z`);
     expected.setUTCDate(expected.getUTCDate() + 3);
     expect((await fx.preview(workOrderId).expect(200)).body.autoFinalizeOn).toBe(expected.toISOString().slice(0, 10));
-    // 공장 정책 0 = 끔 → 날짜 없음.
     const policy = await prisma.operation_policy.create({ data: {
       policy_code: 'WORK_ORDER_AUTO_FINALIZE_DAYS', plant_id: fx.wip.ids.plant, value_numeric: 0, effective_from: new Date('2026-01-01T00:00:00.000Z'),
     } });
@@ -143,14 +119,6 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     } finally {
       await prisma.operation_policy.delete({ where: { operation_policy_id: policy.operation_policy_id } });
     }
-
-    const response = await fx.finalize(workOrderId);
-    expect(response.status).toBe(200);
-    // 환산 불가 LOT(A3)은 매칭에서 빠진다 — A1 쓴 양 min(120, 150 − 20) = 120, A2 는 출고가 없어 스캔 50(G-9).
-    const matched = await fx.matches(workOrderId);
-    expect(matched.map(([, lot, qty]) => [lot, qty]).reduce((acc, [lot, qty]) => acc.set(lot as bigint, (acc.get(lot as bigint) ?? 0) + (qty as number)), new Map<bigint, number>()))
-      .toEqual(new Map([[a1.lotId, 120], [a2.lotId, 50]]));
-    expect((await fx.preview(workOrderId).expect(200)).body.finalized).toBe(true);
   });
 
   it('Q14·US4-6·FR-006 권한 없는 계정 403 · POP 단말 토큰은 부를 수 없다(401 — 관리웹 계정만)', async () => {
