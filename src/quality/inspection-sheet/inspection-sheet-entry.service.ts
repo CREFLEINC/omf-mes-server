@@ -96,7 +96,7 @@ export class InspectionSheetEntryService {
       row.work_order_id === null ? new Map<string, string[]>() : await lotCandidates(this.prisma, row.work_order_id, row.template.lot_sources);
     const fourMChanges = await fourMChangesOf(this.prisma, row.work_order_id, row.serial_number_id);
     const oqc = await oqcOf(this.prisma, row.serial_number_id);
-    return { inspectionSheet: sheetDetailView(row, candidates, fourMChanges, oqc), versionNo: row.version_no };
+    return { inspectionSheet: sheetDetailView(row, candidates, fourMChanges.items, oqc, fourMChanges.blockedCode), versionNo: row.version_no };
   }
 
   async updateHeader(id: number, version: number, input: InspectionSheetHeaderUpdate, actor: SheetActor): Promise<SheetResult> {

@@ -7534,6 +7534,14 @@
            ],
            "description": "LOT_GENEALOGY_ESTIMATE = 시리얼의 생산 시각(없으면 발번 시각)에 쓰던 자재 LOT(투입 시각 기준 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전)라 그 W/O 투입 전부"
           },
+          "traceBlockedCode": {
+           "type": "string",
+           "enum": [
+            "NOT_FINALIZED"
+           ],
+           "x-no-code-key": "서버 상수",
+           "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
+          },
           "items": {
            "type": "array",
            "items": {

@@ -139,4 +139,23 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     expect((await inputs(s.p1).expect(200)).body.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(s.a1.lotId)]);
     expect((await affected(s.a1.lotId).expect(200)).body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.p1) })] });
   });
+
+  it('Q18·US7-1·US7-2·I-8·SC-006 시리얼 투입 자재·자재 LOT → 시리얼 — 최종 마감 전 NOT_FINALIZED 빈 목록, 뒤에는 시리얼 생산 LOT 의 계보(피처 020)', async () => {
+    const s = await scenario();
+    const serialNo = `${fx.prefix}-${fx.run}-SN${fx.wip.next()}`;
+    await prisma.serial_number.create({ data: { serial_no: serialNo, item_id: fx.wip.ids.itemX, lot_id: s.p2, status_code: 'REGISTERED', produced_at: new Date(AT(4)) } });
+    const inputs = () => fx.http().get(`/api/trace/serial-numbers/${serialNo}/input-materials`).set('Cookie', fx.cookie).expect(200);
+    const used = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/used-serials`).set('Cookie', fx.cookie).expect(200);
+    expect((await inputs()).body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+    expect((await used(s.a2.lotId)).body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+
+    expect((await fx.finalize(s.workOrderId)).status).toBe(200);
+    // 매칭 P1 ← A-LOT1 100 · P2 ← A-LOT2 100 — 시리얼(P2)은 A-LOT2, A-LOT1 로 찾으면 시리얼이 없다.
+    const after = await inputs();
+    expect(after.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.a2.lotId) })] });
+    const hit = await used(s.a2.lotId);
+    expect(hit.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', page: { total: 1 }, items: [expect.objectContaining({ serialNo, lotId: Number(s.p2) })] });
+    expect(hit.body).not.toHaveProperty('traceBlockedCode');
+    expect((await used(s.a1.lotId)).body.page.total).toBe(0);
+  });
 });

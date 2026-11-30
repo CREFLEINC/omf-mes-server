@@ -27684,6 +27684,14 @@
       ],
       "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
+     },
      "items": {
       "type": "array",
       "items": {
@@ -27709,6 +27717,14 @@
        "FINAL_CLOSE_ESTIMATE"
       ],
       "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
      },
      "items": {
       "type": "array",

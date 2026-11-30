@@ -9229,6 +9229,14 @@
        "description": "변경품 한 줄. 변경 종류가 비면 changeTypeCode 키가 없다(#133 · 장부 P-105)"
       }
      },
+     "fourMTraceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "검사표 W/O 가 최종 마감 전이라 4M 투입 자재를 보이지 않는다(fourMChanges 빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 최종 마감 W/O 는 시리얼 생산 LOT 의 계보 자재, 배포 전 마감 W/O 는 지금 규칙. 아니면 키가 없다"
+     },
      "writtenWorkerNo": {
       "type": [
        "string",
