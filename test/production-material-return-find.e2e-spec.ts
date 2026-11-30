@@ -9,8 +9,7 @@ import { AppModule } from '../src/app.module';
 import { DocumentIssueRenditionService } from '../src/app/document-issue/document-issue-rendition.service';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { FinalCloseProbe } from '../src/production/material-return/final-close';
-import { FinalCloseFake, MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
+import { MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
@@ -26,11 +25,9 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: MaterialReturnFixture;
-  const finalClose = new FinalCloseFake();
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(FinalCloseProbe).useValue(finalClose).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
     await app.init();
@@ -62,7 +59,7 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     return child;
   }
 
-  it('US4-1 반납 남은 W/O 만 최근 출고 순, W/O 번호 일부로 찾는다, 라벨 미발행 수·최종 마감 표시', async () => {
+  it('Q23·US4-1 반납 남은 W/O 만 최근 출고 순, W/O 번호 일부로 찾는다, 라벨 미발행 수·최종 마감 표시', async () => {
     const old = await fx.workOrder();
     const recent = await fx.workOrder();
     const done = await fx.workOrder();
@@ -84,7 +81,7 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect((byPart.body.items as WorkOrderItem[]).map((row) => row.workOrderId)).toContain(Number(old.workOrderId));
     expect((byPart.body.items as WorkOrderItem[]).map((row) => row.workOrderId)).not.toContain(Number(recent.workOrderId));
 
-    finalClose.finalized.add(old.workOrderId);
+    await fx.finalize(old.workOrderId);
     const finalized = await workOrders(old.workOrderNo).expect(200);
     expect(finalized.body.items).toEqual([expect.objectContaining({ workOrderId: Number(old.workOrderId), finalized: true })]);
   });
@@ -173,11 +170,11 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect(await fx.onHand(lot.lotId)).toEqual([]);
   });
 
-  it('US4-6 최종 마감 W/O 를 골라 반납 → 재고는 받고 귀속 없음(NONE_FINALIZED)', async () => {
+  it('Q23·US4-6 최종 마감 W/O 를 골라 반납 → 재고는 받고 귀속 없음(NONE_FINALIZED)', async () => {
     const wo = await fx.workOrder();
     const lot = await fx.lot('C');
     await fx.issue(lot.lotId, 30, wo.workOrderId);
-    finalClose.finalized.add(wo.workOrderId);
+    await fx.finalize(wo.workOrderId);
     const response = await fx.receive([{ lotId: lot.lotId, returnQty: 12, workOrderId: wo.workOrderId }], fx.pda).expect(201);
     expect(response.body.lines[0]).toMatchObject({ workOrderId: null, attributionCode: 'NONE_FINALIZED' });
     expect(await fx.onHand(lot.lotId)).toEqual([[fx.ids.staging, 12, 'NORMAL', 'AVAILABLE']]);

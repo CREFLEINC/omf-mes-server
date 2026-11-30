@@ -221,6 +221,24 @@ export class FinalCloseFixture {
       .set('Idempotency-Key', randomUUID()).set('If-Match', String(await this.version(workOrderId))).send(body);
   }
 
+  /** 최종 마감 `:finalize`(관리웹 계정 · If-Match = 지금 버전). 미달이면 `body` 로 처분·사유를 준다. */
+  async finalize(workOrderId: bigint, body: Record<string, unknown> = {}, cookie: string[] = this.cookie): Promise<request.Response> {
+    return this.http().post(`/api/production/work-orders/${workOrderId}:finalize`).set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', String(await this.version(workOrderId))).send(body);
+  }
+
+  preview(workOrderId: bigint): request.Test {
+    return this.http().get(`/api/production/work-orders/${workOrderId}/final-close-preview`).set('Cookie', this.cookie);
+  }
+
+  /** 미달 마감 본문 — 처분 소멸·사유 자재 결품. */
+  static readonly UNDER = { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE' };
+
+  /** 매칭 줄 — [생산 LOT, 재료 LOT, 자재 양, 방식] (생산 LOT·재료 LOT 순). */
+  async matches(workOrderId: bigint): Promise<[bigint, bigint, number, string][]> {
+    return (await this.relationsOf(workOrderId)).map((row) => [row.target_lot_id, row.source_lot_id, Number(row.material_qty), row.allocation_method_code]);
+  }
+
   /** 최종 마감 줄을 시험이 직접 넣는다 — S1 잠금 시험의 사전 조건(검증 대상은 잠금이다 · tasks T026). */
   async markFinalized(workOrderId: bigint, method = 'MANUAL'): Promise<void> {
     await this.prisma.work_order_final_close.create({ data: { work_order_id: workOrderId, finalized_at: new Date(), method_code: method } });

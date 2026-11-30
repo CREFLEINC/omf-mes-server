@@ -74,8 +74,9 @@ describe('ContractRegistry', () => {
   // 추적 시스템 수량 출고·재고 조회 2건(flowtrack 연동 제안 §3-5): 658.
   // 반납 입고 LOT 조회·W/O 로 찾기 둘(피처 019 · omf-all-around#367): 661.
   // 반납 입고 받는 위치 조회 하나(피처 019 T037 · omf-all-around#367): 662.
-  it('계약 7파일에서 오퍼레이션 662건을 적재한다', () => {
-    expect(registry.size).toBe(662);
+  // W/O 최종 마감·미리보기 둘(피처 017 · omf-all-around#363): 664.
+  it('계약 7파일에서 오퍼레이션 664건을 적재한다', () => {
+    expect(registry.size).toBe(664);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

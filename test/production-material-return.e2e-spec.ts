@@ -2,7 +2,7 @@
  * 반납 입고(피처 019 · omf-all-around#367) — US1~US3 서버. 시험 이름 앞의 ID 는 verification.md 의 것이다.
  *
  * ⭐ 옛 「반출 요청」 시험(I-10 PR ③ 등록 · 조회 2건)은 새 본문 기준으로 다시 썼다 — 등록은 LOT·수량만 받고 바로 입고한다.
- * ⭐ 최종 마감(017) 판정은 대역(`FinalCloseFake`)으로 바꾼다 — 017 표가 아직 없어 진짜 판정은 늘 거짓이다(R-2).
+ * ⭐ 최종 마감(017) 판정 — 019 때의 대역(`FinalCloseFake`)을 017 T046(Q23)에서 실제 최종 마감(`fx.finalize`)으로 바꿨다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -13,8 +13,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { allocateStock } from '../src/core/picking';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { FinalCloseProbe } from '../src/production/material-return/final-close';
-import { FinalCloseFake, MR_PREFIX as MR, MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
+import { MR_PREFIX as MR, MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
@@ -25,11 +24,9 @@ describe('반납 입고 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: MaterialReturnFixture;
-  const finalClose = new FinalCloseFake();
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(FinalCloseProbe).useValue(finalClose).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
     await app.init();
@@ -388,9 +385,9 @@ describe('반납 입고 (e2e)', () => {
       await fx.receive([{ lotId: a.lotId, returnQty: 41 }]).expect(400);
     });
 
-    it('US3-3·Q10 최종 마감 W/O → 재고는 들어오고 줄은 귀속 없음(NONE_FINALIZED · W/O null)', async () => {
+    it('Q23·US3-3·Q10 최종 마감 W/O → 재고는 들어오고 줄은 귀속 없음(NONE_FINALIZED · W/O null)', async () => {
       const a = await issued(60);
-      finalClose.finalized.add(a.workOrderId);
+      await fx.finalize(a.workOrderId);
       expect((await fx.lookup(a.lotNo).expect(200)).body.workOrder.finalized).toBe(true);
       const response = await fx.receive([{ lotId: a.lotId, returnQty: 25 }]).expect(201);
       expect(response.body.lines[0]).toMatchObject({ workOrderId: null, workOrderNo: null, attributionCode: 'NONE_FINALIZED' });
@@ -401,10 +398,10 @@ describe('반납 입고 (e2e)', () => {
       expect((await fx.lookup(a.lotNo).expect(200)).body.returnableQty).toBe(35);
     });
 
-    it('Q15 오프라인 대기분(앞선 occurredAt)이 최종 마감 뒤 도착 → 도착 때 판정으로 귀속 없음', async () => {
+    it('Q23·Q15 오프라인 대기분(앞선 occurredAt)이 최종 마감 뒤 도착 → 도착 때 판정으로 귀속 없음', async () => {
       const a = await issued(60);
       const queuedAt = '2026-11-27T23:00:00.000Z';
-      finalClose.finalized.add(a.workOrderId);
+      await fx.finalize(a.workOrderId);
       const response = await fx.receive([{ lotId: a.lotId, returnQty: 10 }], fx.pop, { occurredAt: queuedAt, businessDate: '2026-11-28' }).expect(201);
       expect(response.body).toMatchObject({ receivedAt: queuedAt, lines: [{ attributionCode: 'NONE_FINALIZED', workOrderId: null }] });
     });
@@ -429,12 +426,12 @@ describe('반납 입고 (e2e)', () => {
       for (const wo of orders) expect(await fx.attributedSum(wo.workOrderId, lot.lotId)).toBeLessThanOrEqual(issuedTo.get(wo.workOrderId) ?? 0);
     });
 
-    it('US3-5·Q14(019 몫) 여러 반납 뒤 W/O·LOT 별 귀속 합 = 손계산, 귀속 없음 줄은 어느 W/O 합에도 없다', async () => {
+    it('Q23·US3-5·Q14(019 몫) 여러 반납 뒤 W/O·LOT 별 귀속 합 = 손계산, 귀속 없음 줄은 어느 W/O 합에도 없다', async () => {
       const a = await issued(100);
       const b = await issued(80, 'B');
       await fx.receive([{ lotId: a.lotId, returnQty: 10 }, { lotId: b.lotId, returnQty: 5 }]).expect(201);
       await fx.receive([{ lotId: a.lotId, returnQty: 15 }], fx.pda).expect(201);
-      finalClose.finalized.add(b.workOrderId);
+      await fx.finalize(b.workOrderId);
       await fx.receive([{ lotId: b.lotId, returnQty: 20 }]).expect(201);
       expect(await fx.attributedSum(a.workOrderId, a.lotId)).toBe(25);
       expect(await fx.attributedSum(b.workOrderId, b.lotId)).toBe(5);

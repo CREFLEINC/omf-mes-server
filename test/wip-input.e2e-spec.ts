@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { contractValidator, Operation, WipLotFixture } from './support/wip-lot-fixture';
 
 const PRODUCED_AT = '2026-11-25T01:00:00.000Z';
@@ -58,15 +59,19 @@ describe('반제품 투입 (피처 016, e2e)', () => {
     expect(lot.body.lot).toMatchObject({ wipProducedQty: 100, wipRemainingQty: 40 });
   });
 
-  it('US2-2·Q8·FR-012 — 공정 20 실적이 S1 → S2 계보(CONSUMED)를 잇는다', async () => {
+  // 피처 017 — 실적은 계보를 만들지 않고 최종 마감이 투입 스캔 순서로 잇는다(FR-004). 최종 마감은 서비스로 부른다(마감 흐름은 017 e2e 가 본다).
+  it('US2-2·Q8·FR-012 — 공정 20 실적은 계보를 만들지 않고, 최종 마감이 S1 → S2 계보(CONSUMED)를 잇는다', async () => {
     const s1 = await semi();
     const op20 = await fx.releasedWorkOrder('abc1_20', 100, 100);
     await fx.consume(op20.workOrderId, s1, 100, INPUT_AT).expect(201);
 
     await fx.result(op20.workOrderId, op20.lots[0].lot_id, 100, NEXT_RESULT_AT).expect(201);
+    expect(await prisma.lot_relation.count({ where: { target_lot_id: op20.lots[0].lot_id } })).toBe(0);
 
+    await prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, op20.workOrderId, 'AUTO'));
     const relations = await prisma.lot_relation.findMany({ where: { target_lot_id: op20.lots[0].lot_id } });
-    expect(relations.map((relation) => [relation.source_lot_id, relation.relation_type_code])).toEqual([[s1.lotId, 'CONSUMED']]);
+    expect(relations.map((relation) => [relation.source_lot_id, relation.relation_type_code, relation.allocation_method_code, Number(relation.material_qty)]))
+      .toEqual([[s1.lotId, 'CONSUMED', 'FINAL_CLOSE_INPUT_ORDER', 100]]);
     expect(op20.lots[0].lot_type_code).toBe('WIP');
   });
 
