@@ -9,6 +9,8 @@ export interface CloseAdjustmentNames {
   workers: ReadonlyMap<bigint, string>;
   /** 단말 등록 기록 → 그 단말 코드(등록 감사 기록). */
   terminals: ReadonlyMap<bigint, string>;
+  /** 채움 차감 원장 → 줄인 위치 이름(첫 줄). */
+  stockLocations: ReadonlyMap<bigint, string>;
 }
 
 type Row = Prisma.work_order_close_adjustmentGetPayload<object>;
@@ -30,6 +32,7 @@ export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
     ...opt('uomCode', row.qty === null ? null : lot?.uomCode),
     ...opt('reason', row.reason_text),
     ...opt('stockPosted', row.stock_posted),
+    ...opt('stockLocationName', row.inventory_transaction_id === null ? null : names.stockLocations.get(row.inventory_transaction_id)),
     ...opt('terminalKindCode', row.terminal_kind_code),
     ...opt('terminalCode', names.terminals.get(row.work_order_close_adjustment_id)),
     ...opt('workerName', row.worker_id === null ? null : names.workers.get(row.worker_id)),
@@ -47,7 +50,9 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
   const userIds = [...new Set(rows.flatMap((row) => [row.created_by, row.cancelled_by]).filter((id): id is bigint => id !== null))];
   const workerIds = [...new Set(rows.map((row) => row.worker_id).filter((id): id is bigint => id !== null))];
   const terminalRows = rows.filter((row) => row.terminal_kind_code !== null).map((row) => row.work_order_close_adjustment_id);
-  const [lots, users, workers, audits] = await Promise.all([
+  const postings = rows.flatMap((row) => (row.inventory_transaction_id === null || row.posting_business_date === null ? []
+    : [{ inventory_transaction_id: row.inventory_transaction_id, business_date: row.posting_business_date }]));
+  const [lots, users, workers, audits, ledger] = await Promise.all([
     db.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, lot_no: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } } }),
     userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: userIds } }, select: { app_user_id: true, user_name: true } }),
     workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, worker_name: true } }),
@@ -55,7 +60,16 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       where: { target_type_code: CLOSE_ADJUSTMENT_DOCUMENT, event_type_code: 'CREATE', target_id: { in: terminalRows }, terminal_id: { not: null } },
       select: { target_id: true, terminal_id: true },
     }),
+    postings.length === 0 ? [] : db.inventory_transaction_line.findMany({
+      where: { OR: postings }, orderBy: { line_no: 'asc' },
+      select: { inventory_transaction_id: true, location_inventory_transaction_line_from_location_idTolocation: { select: { location_name: true } } },
+    }),
   ]);
+  const stockLocations = new Map<bigint, string>();
+  for (const line of ledger) {
+    const name = line.location_inventory_transaction_line_from_location_idTolocation?.location_name;
+    if (name !== undefined && !stockLocations.has(line.inventory_transaction_id)) stockLocations.set(line.inventory_transaction_id, name);
+  }
   const codes = new Map((audits.length === 0 ? [] : await db.terminal.findMany({
     where: { terminal_id: { in: audits.map((row) => row.terminal_id as bigint) } }, select: { terminal_id: true, terminal_code: true },
   })).map((terminal) => [terminal.terminal_id, terminal.terminal_code]));
@@ -67,5 +81,6 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       const code = codes.get(row.terminal_id as bigint);
       return code === undefined ? [] : [[row.target_id, code] as const];
     })),
+    stockLocations,
   };
 }

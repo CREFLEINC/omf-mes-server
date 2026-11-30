@@ -186,16 +186,19 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     const list = async (query: Record<string, unknown>) => {
       const response = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
         .query({ productionPlanId: Number(fx.wip.ids.planX), size: 200, ...query }).expect(200);
-      return { ids: (response.body.items as { workOrderId: number }[]).map((row) => row.workOrderId), total: response.body.page.totalElements ?? response.body.page.total };
+      const items = response.body.items as { workOrderId: number; consumptionBlockCode?: string }[];
+      return { ids: items.map((row) => row.workOrderId), blocks: new Map(items.map((row) => [row.workOrderId, row.consumptionBlockCode])), total: response.body.page.total };
     };
     const yes = await list({ consumptionMismatch: true });
     expect(yes.ids).toEqual(expect.arrayContaining([Number(mismatch.workOrderId), Number(unconfirmed.workOrderId)]));
     expect(yes.ids).not.toContain(Number(matched.workOrderId));
     expect(yes.ids).not.toContain(Number(running.workOrderId));
     expect(yes.total).toBe(yes.ids.length);
+    expect([yes.blocks.get(Number(mismatch.workOrderId)), yes.blocks.get(Number(unconfirmed.workOrderId))]).toEqual(['CONSUMPTION_MISMATCH', 'INPUT_UNCONFIRMED']);
     const no = await list({ consumptionMismatch: false, statusCode: 'CLOSED', finalized: false });
     expect(no.ids).toContain(Number(matched.workOrderId));
     expect(no.ids).not.toContain(Number(mismatch.workOrderId));
+    expect(no.blocks.get(Number(matched.workOrderId))).toBeUndefined();
     const paged = await list({ consumptionMismatch: true, size: 1 });
     expect([paged.ids.length, paged.total]).toEqual([1, yes.total]);
   });

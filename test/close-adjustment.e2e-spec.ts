@@ -349,7 +349,7 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
       await fx.stock(b5.lotId, 30);
       const filled = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b5.lotId), qty: 6 }).expect(201);
       expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}/close-adjustments', 201)(filled.body)).toBe(true);
-      expect(filled.body).toMatchObject({ kind: 'FILL', qty: 6, stockPosted: true });
+      expect(filled.body).toMatchObject({ kind: 'FILL', qty: 6, stockPosted: true, stockLocationName: expect.any(String) });
       expect(await fx.onHand(b5.lotId)).toBe(24);
       const [line] = await ledger(b5.lotId);
       expect(line.inventory_transaction).toMatchObject({
@@ -363,8 +363,9 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
         .toEqual(['STOCK_UNCONFIRMED', '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?', { availableQty: 0 }]);
       const recorded = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b9.lotId), qty: 4, stockUnconfirmed: true }).expect(201);
       expect(recorded.body.stockPosted).toBe(false);
+      expect(recorded.body).not.toHaveProperty('stockLocationName');
       expect(await ledger(b9.lotId)).toEqual([]);
-      expect((await fx.finalize(wo.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+      expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
       expect((await fx.matches(wo.workOrderId)).map(([, lot, qty]) => [lot, qty])).toEqual([[wo.b1.lotId, 90], [b5.lotId, 6], [b9.lotId, 4]]);
     });
 
