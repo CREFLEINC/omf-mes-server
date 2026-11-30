@@ -47,8 +47,6 @@ export class InspectionPlanCopyService {
       const version = await this.versions.create(
         {
           inspectionPlanId: planId,
-          effectiveFrom: source.effectiveFrom,
-          effectiveTo: source.effectiveTo,
           samplingMethodCode: source.samplingMethodCode,
           samplingRatio: source.samplingRatio,
           samplingQty: source.samplingQty,
