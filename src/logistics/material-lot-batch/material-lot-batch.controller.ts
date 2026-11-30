@@ -18,6 +18,7 @@ import {
 } from './material-lot-batch-query.service';
 import { MaterialLotBatchCreate, MaterialLotBatchCreated, MaterialLotBatchService } from './material-lot-batch.service';
 import { MaterialLotPairQuery, MaterialLotPairService } from './material-lot-pair.service';
+import { MaterialLotPurchaseOrderQuery, MaterialLotPurchaseOrderService } from './material-lot-purchase-order.service';
 import { MaterialLotRevise, MaterialLotReviseService } from './material-lot-revise.service';
 import { MaterialLotTabQuery, MaterialLotTabService } from './material-lot-tab.service';
 
@@ -31,6 +32,7 @@ export class MaterialLotBatchController {
     private readonly tabs: MaterialLotTabService,
     private readonly pairList: MaterialLotPairService,
     private readonly revisions: MaterialLotReviseService,
+    private readonly purchaseOrderList: MaterialLotPurchaseOrderService,
   ) {}
 
   @Post('material-lot-batches')
@@ -66,6 +68,22 @@ export class MaterialLotBatchController {
   @Contract('GET /logistics/material-lot-suppliers')
   suppliers(@Req() request: Request, @Query() query: Omit<MaterialLotPairQuery, 'supplierId'>) {
     return this.pairList.suppliers({ ...query, plantId: plantOf(request, query.plantId) });
+  }
+
+  /** POP 공급사·P/O 표(사용자 2026-11-30) — 만들지 않는다. */
+  @Get('material-lot-purchase-orders')
+  @Contract('GET /logistics/material-lot-purchase-orders')
+  purchaseOrders(@Req() request: Request, @Query() query: MaterialLotPurchaseOrderQuery) {
+    return this.purchaseOrderList.purchaseOrders({
+      ...query, plantId: plantOf(request, query.plantId), supplierId: query.supplierId === undefined ? undefined : Number(query.supplierId),
+    });
+  }
+
+  /** POP 발주 품목 표 — 그 P/O 의 남은 라인 전부. 만들지 않는다. */
+  @Get('material-lot-purchase-order-lines')
+  @Contract('GET /logistics/material-lot-purchase-order-lines')
+  purchaseOrderLines(@Req() request: Request, @Query() query: { plantId: number; purchaseOrderId: number }) {
+    return this.purchaseOrderList.purchaseOrderLines({ plantId: plantOf(request, query.plantId), purchaseOrderId: Number(query.purchaseOrderId) });
   }
 
   /** 오른쪽 탭 — 「미출력」은 그 쪽까지 모자란 P/O 몫을 만든다(같은 요청 반복 = 같은 결과). */

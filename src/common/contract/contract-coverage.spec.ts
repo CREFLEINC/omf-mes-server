@@ -145,7 +145,8 @@ describe('계약 커버리지', () => {
     // 반납 입고 LOT 조회·W/O 로 찾기 3 오퍼레이션(피처 019 · omf-all-around#367): 658 → 661.
     // 반납 입고 받는 위치 조회 1 오퍼레이션(피처 019 T037 · omf-all-around#367): 661 → 662.
     // W/O 최종 마감·미리보기 2 오퍼레이션(피처 017 · omf-all-around#363): 662 → 664.
-    expect(registry.size).toBe(664);
+    // 자재 관리 LOT P/O 목록·라인 목록 2 오퍼레이션(POP P-01-01 · 사용자 2026-11-30): 664 → 666.
+    expect(registry.size).toBe(666);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
