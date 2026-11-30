@@ -11859,7 +11859,7 @@
      "trace"
     ],
     "summary": "생산 LOT 투입 자재(계보 기준 추정)",
-    "description": "생산 LOT 에 들어간 자재 LOT 을 4M 변경품 표시와 함께 낸다. 생산 실적이 남긴 계보(trace.lot_relation · relation_type CONSUMED · 투입 시각 기준 · 정확도 ESTIMATED)를 읽는다. 계보가 없는 W/O(#166 배포 전)는 그 W/O 투입 전부(basis=WORK_ORDER_ESTIMATE). 생산 LOT 이 아니면 빈 목록. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)",
+    "description": "생산 LOT 에 들어간 자재 LOT 을 4M 변경품 표시와 함께 낸다. 그 생산 LOT 의 W/O 가 최종 마감됐으면 최종 마감 매칭이 남긴 계보(trace.lot_relation · relation_type CONSUMED · basis=FINAL_CLOSE_ESTIMATE)를 읽는다. 최종 마감 전 W/O 면 빈 목록과 traceBlockedCode NOT_FINALIZED(「최종 마감 전」). 017 배포 전에 마감된 W/O(최종 마감 LEGACY)는 지금 규칙 그대로 — 계보(투입 시각 기준)가 있으면 그것, 없으면(#166 배포 전) 그 W/O 투입 전부(basis=WORK_ORDER_ESTIMATE). 생산 LOT 이 아니면 빈 목록. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) · 피처 017 R-8 · 피처 020 contracts §7 · FR-023",
     "security": [
      {
       "omfSession": []
@@ -11917,7 +11917,7 @@
      "trace"
     ],
     "summary": "자재 LOT 이 들어간 시리얼(계보 기준 추정)",
-    "description": "자재 LOT 을 투입한 W/O 의 시리얼 중 생산 시각(없으면 발번 시각)이 그 LOT 의 투입 구간(그 LOT 투입 ~ 같은 자재 다른 LOT 투입)에 든 것. 계보가 없는 W/O(#166 배포 전)는 그 W/O 시리얼 전부(basis=WORK_ORDER_ESTIMATE). 근거: omf-all-around#166 (서버 선행 · 장부 P-107)",
+    "description": "자재 LOT(부분 출고 분할 자손 포함)이 들어간 시리얼. 최종 마감 W/O 는 그 LOT 이 최종 마감 계보(trace.lot_relation)로 이어진 생산 LOT 의 시리얼이다. 최종 마감 전 W/O 는 빼고, 관련 W/O 가 모두 최종 마감 전이면 빈 목록과 traceBlockedCode NOT_FINALIZED(「최종 마감 전」). 017 배포 전에 마감된 W/O(최종 마감 LEGACY)는 지금 규칙 그대로 — 생산 시각(없으면 발번 시각)이 그 LOT 의 투입 구간(그 LOT 투입 ~ 같은 자재 다른 LOT 투입)에 든 시리얼, 계보가 없는 W/O(#166 배포 전)는 그 W/O 시리얼 전부(basis=WORK_ORDER_ESTIMATE). 근거: omf-all-around#166 (서버 선행 · 장부 P-107) · 피처 020 contracts §7 · FR-023",
     "parameters": [
      {
       "name": "page",
@@ -27684,6 +27684,14 @@
       ],
       "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
+     },
      "items": {
       "type": "array",
       "items": {
@@ -27709,6 +27717,14 @@
        "FINAL_CLOSE_ESTIMATE"
       ],
       "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
      },
      "items": {
       "type": "array",

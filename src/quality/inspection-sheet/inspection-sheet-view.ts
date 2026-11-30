@@ -85,6 +85,7 @@ export function sheetDetailView(
   lotCandidates: Map<string, string[]>,
   fourMChanges: InspectionSheetFourMView[],
   oqc: OqcRecord | null,
+  fourMTraceBlockedCode?: 'NOT_FINALIZED',
 ) {
   const judgments = new Map(row.item_results.map((r) => [r.inspection_sheet_template_item_id, r.judgment_code]));
   return {
@@ -125,6 +126,8 @@ export function sheetDetailView(
     },
     /** 변경품 투입(W/O 단위 · S4). */
     fourMChanges,
+    // 최종 마감 전 W/O 면 4M 자재를 보이지 않는다(피처 020 FR-023) — 그때만 키가 있다.
+    ...(fourMTraceBlockedCode === undefined ? {} : { fourMTraceBlockedCode }),
     writtenWorkerNo: row.written_worker?.worker_no ?? null,
     // 관리웹에서 만든 검사표는 작업자가 없다 — 만든 계정 이름을 싣는다(omf-all-around#316).
     writtenWorkerName: row.written_worker?.worker_name ?? row.app_user_inspection_sheet_created_byToapp_user?.user_name ?? null,

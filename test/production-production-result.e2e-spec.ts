@@ -1079,7 +1079,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(inputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`, `${PREFIX}-ML-B`]);
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}/input-materials', 200)(inputs.body)).toBe(true);
 
-      // 05시에 만든 시리얼은 A 만 썼다.
+      // 시리얼은 최종 마감 뒤 그 생산 LOT 의 계보 자재다(피처 020 FR-023) — 생산 시각 창이 아니다.
       await prisma.serial_number.create({
         data: {
           serial_no: `${PREFIX}-SN-G1`,
@@ -1093,20 +1093,20 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .get(`/api/trace/serial-numbers/${PREFIX}-SN-G1/input-materials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(serialInputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`]);
+      expect(serialInputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`, `${PREFIX}-ML-B`]);
 
       const used = await request(app.getHttpServer())
         .get(`${LOTS}/${String(first.lot_id)}/used-serials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(used.body).toMatchObject({ basis: 'LOT_GENEALOGY_ESTIMATE', page: { total: 1 } });
+      expect(used.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', page: { total: 1 } });
       expect(used.body.items[0]).toMatchObject({ serialNo: `${PREFIX}-SN-G1`, lotId: Number(slot.lot_id) });
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}/used-serials', 200)(used.body)).toBe(true);
       const unused = await request(app.getHttpServer())
         .get(`${LOTS}/${String(second.lot_id)}/used-serials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(unused.body.page.total).toBe(0);
+      expect(unused.body.page.total).toBe(1);
 
       const affected = await request(app.getHttpServer())
         .get(`${LOTS}/${String(first.lot_id)}/affected-production-lots`)
