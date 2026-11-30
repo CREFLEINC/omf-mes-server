@@ -17,6 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Authorize, InboundLotFixture, closeInboundLotFixture, defaultMatchedLotIds, issueAndReceive } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import { legacyGoodsReceiptCall } from './support/legacy-goods-receipt';
 
 const LOGIN_ID = 'e2e-iqc-flow';
@@ -734,6 +735,8 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
       data: { item_code: ITEM_CODE, item_name: 'IQC흐름품목', item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true, inspection_required: true },
     });
     itemId = Number(item.item_id);
+    // 품목 전용 IQC 기준이 있어야 마감이 검사 요청(REQUESTED)을 세운다(#366(4e0ff033)) — 없으면 생략(SKIPPED)이라 합격 전 입고 차단이 걸리지 않는다.
+    await createItemInspectionPlan(prisma, item.item_id, `${PREFIX}-IQC-ITEM`);
     const warehouse = await prisma.warehouse.create({
       data: {
         plant_id: plant.plant_id, business_unit_id: unit.business_unit_id, warehouse_code: `${PREFIX}-WH`,
@@ -851,6 +854,8 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
       `DELETE FROM quality.inspection_result_lot WHERE inspection_result_id IN (SELECT inspection_result_id FROM quality.inspection_result WHERE inspection_request_id IN (${requests}))`,
       `DELETE FROM quality.inspection_result WHERE inspection_request_id IN (${requests})`,
       `DELETE FROM quality.inspection_request WHERE inspection_request_id IN (${requests})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%')`,
+      `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%'`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (SELECT inbound_lot_id FROM trace.inbound_lot WHERE plant_id IN (${plants}))`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lotsOfPlant})`,
       `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lotsOfPlant})`,

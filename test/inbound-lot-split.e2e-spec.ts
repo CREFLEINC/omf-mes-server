@@ -22,6 +22,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import {
   IssuedMaterialLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, terminalAuth, sessionAuth,
 } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const PREFIX = 'ILSP';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -414,6 +415,8 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-A`, item_name: '분리자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
+    // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366·4e0ff033) — 없으면 마감이 생략(SKIPPED)을 남긴다.
+    await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
   }
 
   async function makeUser(suffix: string, permissions: string[], workerNo: string): Promise<string> {
@@ -463,6 +466,8 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
       `DELETE FROM quality.inspection_request_event WHERE inspection_request_id IN (${requests})`,
       `UPDATE quality.inspection_request SET split_from_inspection_request_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE item_id IN (${items}))`,
+      `DELETE FROM quality.inspection_plan WHERE item_id IN (${items})`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (${inboundLots})`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lots})`,
