@@ -4233,6 +4233,14 @@
       "description": "최종 마감 여부로 거른다(피처 017 FR-010) — statusCode=CLOSED 와 함께 false 면 「최종 마감 전」(POP 마감됐고 최종 마감 안 된 W/O) 보기다. 배포 전에 마감된 W/O 는 최종 마감됨(LEGACY)이다"
      },
      {
+      "name": "fieldReturn",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "POP 반납 처리(P-02-16)의 W/O 고르기다(피처 020 계약 §7) — true 이고 단말이 「반납 가능」(can_return_material)이면 open=true(유형 조건 없음)·statusCode=CLOSED&finalized=false 목록을 단말 공정 매핑으로 좁히지 않고 단말 공장 전체로 낸다. 반납 가능 단말이 아니면 넓히지 않는다(CLOSED 목록은 401). 붙이지 않으면 지금 범위 그대로다. 관리웹 계정에는 뜻이 없다"
+     },
+     {
       "name": "successorOfWorkOrderId",
       "in": "query",
       "schema": {

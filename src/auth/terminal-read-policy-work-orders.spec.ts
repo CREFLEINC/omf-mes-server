@@ -128,13 +128,15 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
   const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalReadScope(returnPrisma as never,
     { query: {}, params: { workOrderId } } as unknown as Request, DETAIL, terminal);
 
-  it('목록 statusCode=CLOSED&finalized=false — 반납 가능 단말은 열고, 아닌 단말은 401', async () => {
-    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'false', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
-    await expect(list(plain, { statusCode: 'CLOSED', finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+  it('목록 statusCode=CLOSED&finalized=false&fieldReturn=true — 반납 가능 단말은 열고, 아닌 단말은 401 · fieldReturn 없으면 017 그대로 401', async () => {
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'false', fieldReturn: 'true', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
+    await expect(list(plain, { statusCode: 'CLOSED', finalized: 'false', fieldReturn: 'true' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'false', fieldReturn: 'false' })).rejects.toMatchObject({ status: 401 });
   });
 
   it('반납 가능 단말이라도 최종 마감 전 조건이 아니면 예전 범위 그대로 — 최종 마감됨·조건 빠짐·다른 상태·중복 키는 401', async () => {
-    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'true' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'true', fieldReturn: 'true' })).rejects.toMatchObject({ status: 401 });
     await expect(list(returner, { statusCode: 'CLOSED' })).rejects.toMatchObject({ status: 401 });
     await expect(list(returner, { finalized: 'false' })).rejects.toMatchObject({ status: 401 });
     await expect(list(returner, { statusCode: 'COMPLETED,CLOSED', finalized: 'false' })).rejects.toMatchObject({ status: 401 });
@@ -155,7 +157,7 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
   });
 
   it('진행 중 — 반납만 켠 단말도 open 목록·공정 매핑 밖 진행 중 W/O 단건을 읽는다, 반납 권한 없는 단말은 그 단건 401', async () => {
-    await expect(list(returner, { open: 'true', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
+    await expect(list(returner, { open: 'true', fieldReturn: 'true', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
     await expect(detail(returner, '24')).resolves.toBeUndefined();
     await expect(detail(plain, '24')).rejects.toMatchObject({ status: 401 });
   });

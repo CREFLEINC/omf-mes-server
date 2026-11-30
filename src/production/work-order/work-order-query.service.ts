@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
-import { canReturnMaterial, isReturnableListQuery } from '../../auth/terminal-material-return-scope';
+import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -364,8 +364,8 @@ export async function workOrderListWhere(
   /** 목록 조회(`GET /production/work-orders`)만 켠다 — 단말 작업 수는 예전처럼 공정 매핑으로 센다. */
   returnScope = false,
 ): Promise<Prisma.work_orderWhereInput> {
-  // 반납 처리(P-02-16)의 「진행 중」·「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(반납은 단말 기능 · 피처 020 계약 §7).
-  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && isReturnableListQuery(query)
+  // 반납 처리(P-02-16 · `fieldReturn=true`)의 「진행 중」·「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(피처 020 계약 §7).
+  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && isFieldReturnListQuery(query)
     && await canReturnMaterial(prisma, terminal);
   const terminalProcessIds = terminal?.terminalTypeCode === 'POP' && !returnable
     ? (await prisma.terminal_process.findMany({

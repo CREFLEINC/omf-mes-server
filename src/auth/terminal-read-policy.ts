@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
-import { canReturnMaterial, isReturnableClosedQuery } from './terminal-material-return-scope';
+import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, workOrderOutOfScope } from './terminal-production-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
@@ -158,13 +158,14 @@ export async function assertTerminalReadScope(
         //   현장의 [작업지시 마감]은 W/O 를 CLOSED 로 바로 보내므로 마감도 «끝난 것»으로 센다.
         //   지난 이력 전체를 단말이 훑지 않도록 `updatedSince` 를 48시간 안으로 묶는다.
         const recentFinished = isFinishedStatusList(query.statusCode) && isRecent(query.updatedSince, RECENT_FINISHED_MS);
-        // 반납 처리(P-02-16)의 「마감 · 최종 마감 전」 — 「반납 가능」 단말만(피처 020 계약 §7). 목록 서비스가 공정 매핑 대신 이 기능으로 좁힌다.
-        const returnableClosed = isReturnableClosedQuery(query) && await canReturnMaterial(prisma, terminal);
+        // 반납 처리(P-02-16)의 「마감 · 최종 마감 전」 — `fieldReturn=true` 를 붙인 「반납 가능」 단말만(피처 020 계약 §7).
+        const returnableClosed = isReturnableClosedQuery(query) && isFieldReturnListQuery(query) && await canReturnMaterial(prisma, terminal);
         if (query.open !== 'true' && !plannedRework && !recentFinished && !returnableClosed) throw denied();
         // 설비를 걸면 단말 공장의 설비여야 한다 — 옆 설비의 W/O 도 찾는다(장부 P-123). 없는 설비와 남의 공장 설비는 같은 401 이다.
         if (query.plannedEquipmentId !== undefined) await plantEquipment(query.plannedEquipmentId);
         // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
-        //   반납 처리의 「진행 중」(open=true · 유형 없음)·「마감 · 최종 마감 전」은 「반납 가능」 단말이면 공장 전체다(반납은 단말 기능 · 피처 020 계약 §7).
+        //   `fieldReturn=true` 인 반납 처리의 「진행 중」(open=true · 유형 없음)·「마감 · 최종 마감 전」은 「반납 가능」 단말이면 공장 전체다
+        //   (반납은 단말 기능 · 피처 020 계약 §7). 붙이지 않은 목록은 위 범위 그대로다.
       } else if (terminal.terminalTypeCode !== 'TRACKING_SYSTEM') {
         await ownWorkOrder(query.successorOfWorkOrderId);
       }

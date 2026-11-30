@@ -99,12 +99,12 @@ export function isReturnableClosedQuery(query: { statusCode?: unknown; finalized
 }
 
 /**
- * 반납 처리(P-02-16)가 묻는 W/O 목록 둘 — 「마감 · 최종 마감 전」과 「진행 중」(`open=true` · 유형 조건 없음). 「반납 가능」 단말이면 목록
- * 서비스가 공정 매핑으로 좁히지 않는다(피처 020 계약 §7). 긴급(P-02-12)·재작업(P-04-03)처럼 유형을 건 목록은 예전 범위 그대로다.
+ * 반납 처리(P-02-16)의 W/O 고르기 목록 — `fieldReturn=true` 와 함께 「마감 · 최종 마감 전」 또는 「진행 중」(`open=true` · 유형 조건 없음).
+ * 「반납 가능」 단말이면 목록 서비스가 공정 매핑으로 좁히지 않는다(피처 020 계약 §7). `fieldReturn` 이 없는 목록은 017 범위 그대로다(T056).
  */
-export function isReturnableListQuery(query: { statusCode?: unknown; finalized?: unknown; open?: unknown; workOrderTypeCode?: unknown }): boolean {
-  return isReturnableClosedQuery(query)
-    || ((query.open === true || query.open === 'true') && query.workOrderTypeCode === undefined);
+export function isFieldReturnListQuery(query: { statusCode?: unknown; finalized?: unknown; open?: unknown; workOrderTypeCode?: unknown; fieldReturn?: unknown }): boolean {
+  return (query.fieldReturn === true || query.fieldReturn === 'true')
+    && (isReturnableClosedQuery(query) || ((query.open === true || query.open === 'true') && query.workOrderTypeCode === undefined));
 }
 
 function denied(): ContractException {

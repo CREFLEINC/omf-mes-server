@@ -33,6 +33,8 @@ export interface WorkOrderListQuery {
   withValidation?: boolean;
   /** 최종 마감 여부(피처 017 FR-010) — `statusCode=CLOSED&finalized=false` 가 「최종 마감 전」 보기다. */
   finalized?: boolean;
+  /** POP 반납 처리(P-02-16)의 W/O 고르기(피처 020 계약 §7) — 「반납 가능」 단말이면 공정 매핑으로 좁히지 않는다(`workOrderListWhere`). */
+  fieldReturn?: boolean;
   /** 마감 3분류 판정 — 저장 칸이 없는 계산값이라 서비스가 DB 로 좁힌다(장부 P-108). */
   completionJudgmentCode?: 'UNDER' | 'NORMAL' | 'OVER';
 }
