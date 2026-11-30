@@ -46,6 +46,8 @@ describe('검사기준 헤더 (e2e)', () => {
   let noPermCookie: string[];
   let userId = 0;
   let itemId = 0;
+  /** `create` 도우미가 거는 품목 — 품목 없는 기준은 400 이다(4e0ff033 · omf-all-around#366). `itemId` 필터 시험과 섞이지 않게 따로 둔다. */
+  let hostItemId = 0;
   let processId = 0;
 
   beforeAll(async () => {
@@ -91,6 +93,13 @@ describe('검사기준 헤더 (e2e)', () => {
             base_uom_id: uom.uom_id,
             lot_controlled: true,
           },
+        })
+      ).item_id,
+    );
+    hostItemId = Number(
+      (
+        await prisma.item.create({
+          data: { item_code: `${PREFIX}-H`, item_name: '기준 헤더 품목', item_type_code: 'FINISHED', base_uom_id: uom.uom_id, lot_controlled: true },
         })
       ).item_id,
     );
@@ -193,6 +202,15 @@ describe('검사기준 헤더 (e2e)', () => {
       .expect(400);
     expect(badItem.body.errors[0]).toMatchObject({ field: 'itemId', code: 'INVALID' });
 
+    // 「전 품목 공통」 기준(품목 없음)은 없앴다 — 품목 없이 만들면 400 REQUIRED itemId(4e0ff033 · omf-all-around#366).
+    const noItem = await request(app.getHttpServer())
+      .post('/api/quality/inspection-plans')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({ inspectionPlanCode: `${PREFIX}-NOI`, inspectionPlanName: '품목 없음', inspectionTypeCode: 'OQC' })
+      .expect(400);
+    expect(noItem.body.errors).toEqual([expect.objectContaining({ field: 'itemId', code: 'REQUIRED' })]);
+
     await create('DUP');
     const duplicated = await request(app.getHttpServer())
       .post('/api/quality/inspection-plans')
@@ -201,7 +219,8 @@ describe('검사기준 헤더 (e2e)', () => {
       .send({
         inspectionPlanCode: `${PREFIX}-DUP`,
         inspectionPlanName: '중복',
-        inspectionTypeCode: 'IQC',
+        inspectionTypeCode: 'OQC',
+        itemId: hostItemId,
       })
       .expect(400);
     expect(duplicated.body.errors[0]).toMatchObject({
@@ -325,13 +344,14 @@ describe('검사기준 헤더 (e2e)', () => {
         .sort();
 
     it('⭐ plantId 는 품목이 모품목·구성품으로 든 BOM 의 공장으로 거른다 — 두 공장 BOM 에 든 품목의 기준은 두 공장에서 나온다', async () => {
-      expect(await listed(`plantId=${plantA}`)).toEqual(['BOTH', 'COMMON', 'NONE', 'PA']);
-      expect(await listed(`plantId=${plantB}`)).toEqual(['BOTH', 'COMMON', 'NONE', 'PB']);
+      expect(await listed(`plantId=${plantA}`)).toEqual(['BOTH', 'NONE', 'PA']);
+      expect(await listed(`plantId=${plantB}`)).toEqual(['BOTH', 'NONE', 'PB']);
     });
 
-    it('⭐ 공장을 모르는 품목의 기준과 품목이 빈 기준은 어느 plantId 로도 나온다', async () => {
-      expect(await listed('plantId=999999999')).toEqual(['COMMON', 'NONE']);
-      expect(await listed('')).toHaveLength(5);
+    // 품목이 빈 옛 「전 품목 공통」 기준(COMMON · DB 로 넣은 남은 행)은 목록에 나오지 않는다(4e0ff033 · omf-all-around#366).
+    it('⭐ 공장을 모르는 품목의 기준은 어느 plantId 로도 나오고, 품목이 빈 옛 기준은 나오지 않는다', async () => {
+      expect(await listed('plantId=999999999')).toEqual(['NONE']);
+      expect(await listed('')).toEqual(['BOTH', 'NONE', 'PA', 'PB']);
     });
 
     it('⭐ q·inspectionTypeCode 와 함께 쓰고 page.total 도 걸러진 건수다', async () => {
@@ -342,7 +362,7 @@ describe('검사기준 헤더 (e2e)', () => {
         .set('Cookie', cookie)
         .expect(200);
       expect(paged.body.items).toHaveLength(2);
-      expect(paged.body.page.total).toBe(4);
+      expect(paged.body.page.total).toBe(3); // COMMON 은 빠진다(omf-all-around#366)
     });
   });
 
@@ -379,6 +399,7 @@ describe('검사기준 헤더 (e2e)', () => {
         inspectionPlanCode: `${PREFIX}-X`,
         inspectionPlanName: '막힘',
         inspectionTypeCode: 'IQC',
+        itemId,
       })
       .expect(403);
 
@@ -464,12 +485,12 @@ describe('검사기준 헤더 (e2e)', () => {
       .post('/api/quality/inspection-plans')
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
-      // ⚠ IQC 가 아니다 — 품목 칸이 빈 IQC 기준은 저장할 때 전용 기준 없는 «모든» 품목의 IQC 대상을 바꿔(사용자 결정 2026-11-04)
-      //    같은 워커 DB 를 쓰는 다른 스위트의 품목까지 건드린다. 이 도우미는 헤더 CRUD 만 본다.
+      // OQC 라 품목 「IQC 대상」 연동이 없다. 품목은 필수다(4e0ff033 · omf-all-around#366). 이 도우미는 헤더 CRUD 만 본다.
       .send({
         inspectionPlanCode: `${PREFIX}-${suffix}`,
         inspectionPlanName: suffix,
         inspectionTypeCode: 'OQC',
+        itemId: hostItemId,
       })
       .expect(201);
     const validate = validator('POST /quality/inspection-plans');
