@@ -4,6 +4,7 @@ export type { CodeCheck } from './code-reference';
 export { day, optional, optionalDate, toDateString } from './column';
 export { ERP_WAREHOUSE_GROUP, erpWarehouseName } from './erp-warehouse';
 export type { Editability } from './editability';
+export { givenCode, nextPlantCode } from './master-code';
 export { idempotencyContextOf, runIdempotent, runVersioned } from './master-write';
 export { assertNotBlank } from './not-blank';
 export { filter, referencePage, referenceWhere } from './query';

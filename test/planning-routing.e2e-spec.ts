@@ -275,15 +275,28 @@ describe('Routing 헤더 (e2e)', () => {
     });
   });
 
-  it('⛔ 공백만 코드·없는 품목·거꾸로 된 기간은 400 이다', async () => {
-    const blank = await request(app.getHttpServer())
-      .post('/api/planning/routings')
-      .set('Cookie', cookie)
-      .set('Idempotency-Key', key())
-      .send({ itemId: itemIds[1], routingCode: '   ' })
-      .expect(400);
-    expect(blank.body.errors[0]).toMatchObject({ field: 'routingCode', code: 'REQUIRED' });
+  it('⭐ 코드를 비우면 RT-{품목 코드}-01 이다 — 품목 코드가 길면 RT-01(사용자 결정 2026-11-30)', async () => {
+    const uom = await prisma.uom.findFirstOrThrow({ select: { uom_id: true } });
+    const codeOf = async (itemCode: string, routingCode: unknown): Promise<string> => {
+      const item = await prisma.item.create({
+        data: { item_code: itemCode, item_name: itemCode, item_type_code: 'FINISHED', base_uom_id: uom.uom_id, lot_controlled: true },
+      });
+      const created = await request(app.getHttpServer())
+        .post('/api/planning/routings')
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .send({ itemId: Number(item.item_id), ...(routingCode === undefined ? {} : { routingCode }) })
+        .expect(201);
+      return (created.body as { routingCode: string }).routingCode;
+    };
 
+    expect(await codeOf(`${PREFIX}-AUTO1`, undefined)).toBe(`RT-${PREFIX}-AUTO1-01`);
+    expect(await codeOf(`${PREFIX}-AUTO2`, '   ')).toBe(`RT-${PREFIX}-AUTO2-01`);
+    // 「RT-」 + 「-01」 이 붙으면 50자를 넘는 품목 코드(45자).
+    expect(await codeOf(`${PREFIX}-AUTO3-`.padEnd(45, 'X'), null)).toBe('RT-01');
+  });
+
+  it('⛔ 없는 품목·거꾸로 된 기간은 400 이다', async () => {
     const noItem = await request(app.getHttpServer())
       .post('/api/planning/routings')
       .set('Cookie', cookie)

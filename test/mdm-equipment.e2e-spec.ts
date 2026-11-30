@@ -351,6 +351,44 @@ describe('설비 마스터 (e2e)', () => {
       .expect(404);
   });
 
+  it('⭐ 코드를 비우면 서버가 공장별 EQ-{SEQ4} 로 매긴다 — 사람이 적은 EQ-번호 다음(사용자 결정 2026-11-30)', async () => {
+    // 번호가 공장의 기존 코드에 달려 있어 빈 공장을 따로 둔다.
+    const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
+    const autoPlantId = Number(
+      (
+        await prisma.plant.create({
+          data: {
+            legal_entity_id: base.legal_entity_id,
+            business_unit_id: base.business_unit_id,
+            plant_code: `${PREFIX}-AUTO`,
+            plant_name: PREFIX,
+            timezone_code: base.timezone_code,
+          },
+        })
+      ).plant_id,
+    );
+    const codeOf = async (equipmentCode: unknown): Promise<string> => {
+      const created = await request(app.getHttpServer())
+        .post('/api/mdm/equipments')
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .send({
+          plantId: autoPlantId,
+          equipmentName: PREFIX,
+          equipmentTypeCode: 'INJECTION_MOLDING',
+          calibrationRequired: false,
+          ...(equipmentCode === undefined ? {} : { equipmentCode }),
+        })
+        .expect(201);
+      return (created.body as { equipmentCode: string }).equipmentCode;
+    };
+
+    expect(await codeOf(undefined)).toBe('EQ-0001');
+    expect(await codeOf('  ')).toBe('EQ-0002');
+    expect(await codeOf('EQ-0005')).toBe('EQ-0005');
+    expect(await codeOf(null)).toBe('EQ-0006');
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   function updateBody(equipmentCode: string, extra: Record<string, unknown> = {}): object {
@@ -424,6 +462,9 @@ describe('설비 마스터 (e2e)', () => {
   async function cleanup(): Promise<void> {
     await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: PREFIX } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
+    // 코드 자동 부여 시험의 공장 — 서버가 매긴 코드는 접두어가 없다.
+    await prisma.equipment.deleteMany({ where: { plant: { plant_code: `${PREFIX}-AUTO` } } });
+    await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-AUTO` } });
     await prisma.production_line.deleteMany({
       where: { line_code: { startsWith: PREFIX }, NOT: { parent_line_id: null } },
     });

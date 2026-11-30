@@ -51,3 +51,12 @@ export function autoRoutingCode(itemCode: string): string {
   if (code.length > 50) throw new Error(`품목 코드가 길어 Routing 코드(${code})를 만들 수 없습니다 — 50자까지입니다.`);
   return code;
 }
+
+/**
+ * 등록에서 코드를 비웠을 때 — 같은 관례이고, 50자를 넘으면 `RT-01` 이다. 코드는 품목 안에서만 유일하면 되고 등록은
+ * 품목의 첫 Routing 뿐이라 겹치지 않는다(사용자 결정 2026-11-30).
+ */
+export function blankRoutingCode(itemCode: string): string {
+  const code = `RT-${itemCode}-01`;
+  return code.length > 50 ? 'RT-01' : code;
+}
