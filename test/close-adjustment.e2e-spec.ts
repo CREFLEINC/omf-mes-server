@@ -74,6 +74,22 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId } })).toBe(1);
   });
 
+  it('FR-022c 추적 시스템 연동 W/O 는 출고 LOT 검사 없음 — 스캔 사용 공정이어도 출고 안 된 LOT 을 201 로 받는다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    // 연동 W/O = 연동이 사람 없이 세운 계획(`created_automatically`)의 W/O — 이 W/O 만 그런 계획으로 옮긴다(픽스처 계획은 다른 시험과 함께 쓴다).
+    const wo = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, include: { production_plan: true } });
+    const source = wo.production_plan!;
+    const plan = await prisma.production_plan.create({ data: {
+      production_order_id: source.production_order_id, plan_no: `${source.plan_no}-TS${workOrderId}`, plan_date: source.plan_date,
+      planned_qty: source.planned_qty, uom_id: source.uom_id, bom_id: source.bom_id, routing_id: source.routing_id, status_code: source.status_code,
+      created_automatically: true,
+    } });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { production_plan_id: plan.production_plan_id } });
+    const notIssued = await fx.materialLot('A');
+    await fx.wip.consumeOnly(workOrderId, notIssued, 80, AT(1)).expect(201);
+    expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId, lot_id: notIssued.lotId } })).toBe(1);
+  });
+
   it('스캔 미사용 공정은 지금처럼 400 STATE_LOCKED(출고 여부보다 먼저)', async () => {
     const { workOrderId } = await fx.released('q_10', 100, 1);
     const b = await fx.issuedLot(workOrderId, 100, AT(0, 10), 'B');

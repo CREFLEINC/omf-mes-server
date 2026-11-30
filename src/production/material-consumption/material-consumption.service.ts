@@ -10,6 +10,7 @@ import { workOrderIssueLines } from '../../core/material-issue/work-order-issues
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
@@ -175,7 +176,10 @@ export class MaterialConsumptionService {
     const bomComponentId = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
     // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
     // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
-    if (!wip && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0) {
+    // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
+    // 투입 스캔 미사용 공정은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
+    if (!wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
+      && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0) {
       throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
     }
     return {
