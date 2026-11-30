@@ -1655,6 +1655,8 @@ const ENTITY_TYPES = [
   },
   // 반납 입고 원장(거래 유형·원천 MATERIAL_RETURN)이 반납 머리를 가리킨다(피처 019 · 마이그 20261127190000).
   { code: 'MATERIAL_RETURN', schema: 'production', table: 'material_return', idColumn: 'material_return_id' },
+  // 채움 차감 원장(원천 WORK_ORDER_CLOSE_ADJUSTMENT · 거래 유형 CLOSE_FILL)이 소모 조정 기록을 가리킨다(피처 020 · 마이그 20261201090000).
+  { code: 'WORK_ORDER_CLOSE_ADJUSTMENT', schema: 'production', table: 'work_order_close_adjustment', idColumn: 'work_order_close_adjustment_id' },
 ];
 
 const NUMBERING_RULES = [

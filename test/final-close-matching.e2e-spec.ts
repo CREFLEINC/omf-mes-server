@@ -67,7 +67,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       const session = await fx.asPop(fx.http().post('/api/production/work-sessions').set('Idempotency-Key', randomUUID()), a)
         .send({ workOrderId: Number(workOrderId), startedAt: AT(0, 30) }).expect(201);
       expect(session.body.workSessionId).toEqual(expect.any(Number));
-      const [lot1, lot2] = [await fx.materialLot('A'), await fx.materialLot('A')];
+      const [lot1, lot2] = [await fx.issuedLot(workOrderId, 120, AT(0, 40)), await fx.issuedLot(workOrderId, 100, AT(0, 40))];
       const input = (lot: { lotId: bigint; itemId: bigint }, qty: number, at: string) =>
         fx.asPop(fx.http().post('/api/production/material-consumptions').set('Idempotency-Key', randomUUID()), b)
           .send({ workOrderId: Number(workOrderId), itemId: Number(lot.itemId), lotId: Number(lot.lotId), inputQty: qty, uomId: Number(fx.uom), occurredAt: at });
@@ -97,7 +97,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
         .send({ workOrderId: Number(id), startedAt: AT(0, 30) }).expect(201);
       const sessionId = (await start(workOrderId)).body.workSessionId as number;
       const otherSessionId = (await start(otherWorkOrderId)).body.workSessionId as number;
-      const lot = await fx.materialLot('A');
+      const lot = await fx.issuedLot(workOrderId, 10, AT(0, 40));
       const input = (workSessionId: number) =>
         fx.asPop(fx.http().post('/api/production/material-consumptions').set('Idempotency-Key', randomUUID()), b)
           .send({ workOrderId: Number(workOrderId), workSessionId, itemId: Number(lot.itemId), lotId: Number(lot.lotId), inputQty: 10, uomId: Number(fx.uom), occurredAt: AT(1) });

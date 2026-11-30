@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
+import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -60,7 +61,7 @@ export class WorkOrderQueryService {
     const achievementDirection = achievementSortDirection(query);
     assertJudgmentScope(query);
     const orderBy = achievementDirection === null ? buildOrderBy(query.sort) : undefined;
-    const scopedWhere = await workOrderListWhere(this.prisma, query, terminal);
+    const scopedWhere = await workOrderListWhere(this.prisma, query, terminal, true);
     const where = await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode);
     const now = new Date();
 
@@ -360,8 +361,13 @@ export async function workOrderListWhere(
   prisma: PrismaService,
   query: WorkOrderListQuery,
   terminal?: TerminalContext,
+  /** 목록 조회(`GET /production/work-orders`)만 켠다 — 단말 작업 수는 예전처럼 공정 매핑으로 센다. */
+  returnScope = false,
 ): Promise<Prisma.work_orderWhereInput> {
-  const terminalProcessIds = terminal?.terminalTypeCode === 'POP'
+  // 반납 처리(P-02-16 · `fieldReturn=true`)의 「진행 중」·「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(피처 020 계약 §7).
+  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && isFieldReturnListQuery(query)
+    && await canReturnMaterial(prisma, terminal);
+  const terminalProcessIds = terminal?.terminalTypeCode === 'POP' && !returnable
     ? (await prisma.terminal_process.findMany({
         where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true }
           // W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정 — W/O 단위 조회와 같은 범위(피처 017 FR-001 · T056).

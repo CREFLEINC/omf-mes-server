@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { StockUomTable, loadStockUomTable, toStockUom } from '../../core/bom';
+import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { MaterialGroup, ProducedLot, WORK_ORDER_LOT_SOURCE, wipAutoDeduction } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import {
@@ -72,7 +73,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
 }
 
 /** 그 품목의 `from` 단위 수량을 `to` 단위로 — 품목 환산 → 공통 환산(`core/bom/stock-uom`). */
-function converter(table: StockUomTable): Convert {
+export function converter(table: StockUomTable): Convert {
   return (itemId, qty, fromUomId, toUomId) => {
     const view: StockUomTable = { ...table, stockUomOf: new Map(table.stockUomOf).set(itemId, toUomId) };
     return toStockUom(view, itemId, fromUomId, qty).stockQty;
@@ -129,20 +130,11 @@ async function loadInputs(db: Db, workOrderId: bigint): Promise<(SourceRow & { t
   return rows.map((row) => ({ ...sourceRow(row), typeCode: row.type_code }));
 }
 
-/** 그 W/O 출고 — 출고 요청(WORK_ORDER) → 피킹 → 출고 라인 경로, 전기됐고 취소 안 된 것(019 반납 귀속과 같은 경로). */
+/** 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). */
 async function loadIssues(db: Db, workOrderId: bigint): Promise<SourceRow[]> {
-  const rows = await db.$queryRaw<Row[]>`
-    SELECT gil.goods_issue_line_id AS id, gil.item_id, gil.lot_id, l.lot_no, l.uom_id AS lot_uom_id, gil.issue_qty AS qty, gil.uom_id,
-           gi.issued_at AS at
-      FROM logistics.goods_issue_line gil
-      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-      JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
-      JOIN logistics.material_issue_request_line mirl ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
-      JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id
-      JOIN trace.lot l ON l.lot_id = gil.lot_id
-     WHERE mir.request_type_code = 'WORK_ORDER' AND mir.work_order_id = ${workOrderId}
-       AND gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL`;
-  return rows.map(sourceRow);
+  return (await workOrderIssueLines(db, workOrderId)).map((row) => ({
+    id: row.goodsIssueLineId, itemId: row.itemId, lotId: row.lotId, lotNo: row.lotNo, lotUomId: row.lotUomId, qty: row.qty, uomId: row.uomId, at: row.issuedAt,
+  }));
 }
 
 /** 그 W/O 에 귀속된 반납 합(019) — 반납 입고된(RECEIVED) 줄만. 귀속 없음 줄·옛 「요청」 줄은 세지 않는다. */

@@ -66,7 +66,7 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
 
     const input = await fx.consume(wo.workOrderId, wo.lot, 10, AT(5)).expect(400);
     expect(input.body.errors).toEqual(LOCKED('최종 마감된 작업지시라 투입할 수 없습니다'));
-    const other = await fx.materialLot('A');
+    const other = await fx.issuedLot(wo.workOrderId, 5, AT(4));
     const change = await fx.http().post('/api/production/material-consumptions').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .set('X-Worker-No', fx.wip.workerNo).send({
         workOrderId: Number(wo.workOrderId), itemId: Number(other.itemId), lotId: Number(other.lotId), inputQty: 5, uomId: Number(fx.uom),

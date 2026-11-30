@@ -19,12 +19,15 @@ import request from 'supertest';
 import { hashPassword } from '../../src/auth/password';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { Operation, WipLotFixture } from './wip-lot-fixture';
+import type { PreparedTest } from './work-order-issue';
 
 export const FINAL_PERMISSIONS = ['W-02-05-FINAL', 'P-01-03', 'P-02-14', 'W-02-13', 'W-02-14', 'W-02-09'];
 const PLAIN_PASSWORD = '최종마감-권한없음';
 
 export interface PopTerminal { terminalId: bigint; token: string; workerNo: string }
-export type PopFlags = { can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean; can_close_work_order?: boolean };
+export type PopFlags = {
+  can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean; can_close_work_order?: boolean; can_return_material?: boolean;
+};
 
 export class FinalCloseFixture {
   readonly wip: WipLotFixture;
@@ -161,6 +164,13 @@ export class FinalCloseFixture {
     return { lotId: lot.lot_id, itemId, lotNo: lot.lot_no };
   }
 
+  /** 그 W/O 로 출고된 자재 LOT — 투입 스캔은 W/O 로 출고된 자재 LOT 만 받는다(피처 020 FR-021). */
+  async issuedLot(workOrderId: bigint, qty: number, at: string, item: 'A' | 'B' = 'A'): Promise<{ lotId: bigint; itemId: bigint; lotNo: string }> {
+    const lot = await this.materialLot(item, Math.max(qty, 1000));
+    await this.issue(lot.lotId, qty, workOrderId, at);
+    return lot;
+  }
+
   /** LOT 의 W/O 출고 한 줄 — 출고 요청(WORK_ORDER) → 피킹 → 출고(G) 경로를 심는다. `at` 은 출고 시각. */
   async issue(lotId: bigint, qty: number, workOrderId: bigint | null, at: string, requestType = 'WORK_ORDER'): Promise<bigint> {
     const p = this.prisma;
@@ -196,7 +206,8 @@ export class FinalCloseFixture {
       .send({ businessDate: occurredAt.slice(0, 10), occurredAt, lines: [{ lotId: Number(lotId), returnQty: qty }] });
   }
 
-  consume(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string): request.Test {
+  /** 자재 투입 — 그 W/O 로 출고되지 않은 자재 LOT 이면 투입량만큼 출고를 먼저 심는다(피처 020 FR-021). */
+  consume(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string): PreparedTest {
     return this.wip.consume(workOrderId, lot, qty, occurredAt);
   }
 

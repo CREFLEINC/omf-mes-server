@@ -1,12 +1,12 @@
 import { Prisma } from '@prisma/client';
 
+import { ISSUE_REQUEST_PATH } from '../../core/material-issue/work-order-issues';
 import { ATTRIBUTION, AttributionCode } from './material-return.constants';
 
 /**
  * 반납 귀속(피처 019 research R-2) — 반납 LOT 마다 「가장 최근 W/O 출고 라인」과 반납 가능 양.
  *
- * - 출고 → W/O 경로: `goods_issue_line → picking_line → material_issue_request_line → material_issue_request
- *   (request_type_code = 'WORK_ORDER')`(017 R-7 과 같다). 피킹 지시는 출고 요청 하나 = W/O 하나이고 부분 출고는 분할 LOT 이
+ * - 출고 → W/O 경로: core 공용 조각 `ISSUE_REQUEST_PATH`(`core/material-issue/work-order-issues.ts` · 017·020 과 같다). 피킹 지시는 출고 요청 하나 = W/O 하나이고 부분 출고는 분할 LOT 이
  *   되므로(008) 현장에 나간 LOT 하나는 W/O 하나의 것이다.
  * - 가장 최근 = 전기된(취소 안 된) W/O 경로 라인 중 출고 시각, 같으면 라인 id 가 가장 늦은 것.
  * - 반납 가능 양 = 그 라인 수량 − `goods_issue_line_id` 가 그 라인인 반납 줄 합(귀속 없음 줄 포함 — 그 출고 뒤의 반납이다).
@@ -87,12 +87,7 @@ export async function issueCandidates(db: Db, lotIds: readonly bigint[]): Promis
            (gi.cancelled_at IS NOT NULL) AS cancelled, mir.request_type_code, mir.work_order_id, wo.work_order_no,
            gi.source_warehouse_id,
            CASE WHEN gi.destination_type_code = 'LOCATION' THEN gi.destination_id END AS destination_location_id
-      FROM logistics.goods_issue_line gil
-      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-      LEFT JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
-      LEFT JOIN logistics.material_issue_request_line mirl
-             ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
-      LEFT JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id
+      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
       LEFT JOIN production.work_order wo ON wo.work_order_id = mir.work_order_id
      WHERE gil.lot_id = ANY(${[...new Set(lotIds)]}::bigint[])`;
   return rows.map((row) => ({

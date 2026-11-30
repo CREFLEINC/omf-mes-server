@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
+import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, workOrderOutOfScope } from './terminal-production-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
@@ -86,7 +87,7 @@ export async function assertTerminalReadScope(
    * 세 화면(작업 시작·투입·실적)이 모두 이 조회로 W/O 공정을 찾으므로, 화면에 들어갈 수 있는 단말은 읽어야 한다(장부 P-113).
    * 저장은 그 일의 플래그 하나만 본다(`terminal-production-scope.ts`).
    */
-  const ownWorkOrder = async (value: unknown): Promise<void> => {
+  const ownWorkOrder = async (value: unknown, returnable = false): Promise<void> => {
     const id = positiveId(value);
     const row = id === null ? null : await prisma.work_order.findFirst({
       where: { work_order_id: id, production_line: { plant_id: plantId },
@@ -99,8 +100,12 @@ export async function assertTerminalReadScope(
               } } } } } : {}) },
       select: { work_order_id: true },
     });
+    if (row) return;
+    // `returnable` — POP 반납 처리(P-02-16)의 W/O 단건: 「반납 가능」 단말은 공정 매핑 없이도 진행 중 W/O 와 마감(CLOSED) ∧ 최종 마감 전
+    //   W/O 를 읽는다(피처 020 계약 §7). 최종 마감된 W/O·반납 권한 없는 단말은 아래 그대로 「이 W/O 는 마감됐습니다」 등.
+    if (returnable && id !== null && terminal.terminalTypeCode === 'POP' && await returnableWorkOrder(prisma, terminal, id)) return;
     // POP 은 범위 밖 까닭이 W/O 상태뿐이면 그것을 알린다(저장 범위와 같은 문구) — 마감된 W/O 로 P-02-03 을 열 때 「마감됐습니다」.
-    if (!row) throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
+    throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
   };
   /**
    * POP 은 자기 설비를 읽는다. `precheck` 는 작업 전 점검 게이트가 쓰는 설비 읽기다 — 작업 시작과 같은 범위라
@@ -153,10 +158,14 @@ export async function assertTerminalReadScope(
         //   현장의 [작업지시 마감]은 W/O 를 CLOSED 로 바로 보내므로 마감도 «끝난 것»으로 센다.
         //   지난 이력 전체를 단말이 훑지 않도록 `updatedSince` 를 48시간 안으로 묶는다.
         const recentFinished = isFinishedStatusList(query.statusCode) && isRecent(query.updatedSince, RECENT_FINISHED_MS);
-        if (query.open !== 'true' && !plannedRework && !recentFinished) throw denied();
+        // 반납 처리(P-02-16)의 「마감 · 최종 마감 전」 — `fieldReturn=true` 를 붙인 「반납 가능」 단말만(피처 020 계약 §7).
+        const returnableClosed = isReturnableClosedQuery(query) && isFieldReturnListQuery(query) && await canReturnMaterial(prisma, terminal);
+        if (query.open !== 'true' && !plannedRework && !recentFinished && !returnableClosed) throw denied();
         // 설비를 걸면 단말 공장의 설비여야 한다 — 옆 설비의 W/O 도 찾는다(장부 P-123). 없는 설비와 남의 공장 설비는 같은 401 이다.
         if (query.plannedEquipmentId !== undefined) await plantEquipment(query.plannedEquipmentId);
         // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
+        //   `fieldReturn=true` 인 반납 처리의 「진행 중」(open=true · 유형 없음)·「마감 · 최종 마감 전」은 「반납 가능」 단말이면 공장 전체다
+        //   (반납은 단말 기능 · 피처 020 계약 §7). 붙이지 않은 목록은 위 범위 그대로다.
       } else if (terminal.terminalTypeCode !== 'TRACKING_SYSTEM') {
         await ownWorkOrder(query.successorOfWorkOrderId);
       }
@@ -168,7 +177,7 @@ export async function assertTerminalReadScope(
       await ownWorkOrder(query.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
-      await ownWorkOrder(request.params.workOrderId);
+      await ownWorkOrder(request.params.workOrderId, true);
       break;
     case 'GET /trace/lots':
       if (!nonempty(query.lotNo) && !nonempty(query.q) && positiveId(query.itemId) === null
@@ -257,6 +266,22 @@ export async function assertTerminalReadScope(
     default:
       throw denied();
   }
+}
+
+/**
+ * 단말 공장의 반납 처리 대상 W/O — 진행 중(배포됨·완료·마감·취소 아님) 또는 마감(CLOSED) ∧ 최종 마감 전 — 이고, 단말이 「반납 가능」인가
+ * (피처 020 계약 §7). 공정 매핑은 보지 않는다(반납은 단말 기능).
+ */
+async function returnableWorkOrder(prisma: PrismaService, terminal: TerminalContext, id: bigint): Promise<boolean> {
+  const row = await prisma.work_order.findFirst({
+    where: { work_order_id: id, production_line: { plant_id: terminal.plantId }, released_at: { not: null },
+      OR: [
+        { completed_at: null, closed_at: null, NOT: { status_code: 'CANCELLED' } },
+        { status_code: 'CLOSED', closed_at: { not: null }, work_order_final_close: { is: null } },
+      ] },
+    select: { work_order_id: true },
+  });
+  return row !== null && await canReturnMaterial(prisma, terminal);
 }
 
 function requirePlantQuery(request: Request, plantId: bigint): void {

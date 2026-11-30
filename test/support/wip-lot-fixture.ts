@@ -16,6 +16,7 @@ import request from 'supertest';
 
 import { hashPassword } from '../../src/auth/password';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { PreparedTest, ensureIssuedToWorkOrder } from './work-order-issue';
 
 const PASSWORD = '반제품LOT-비밀번호';
 const BASE_PERMISSIONS = ['W-02-04', 'W-02-10', 'W-02-03', 'W-02-05', 'P-02-04', 'P-02-03', 'W-03-01'];
@@ -272,8 +273,19 @@ export class WipLotFixture {
       });
   }
 
-  /** 자재 투입 — POP 자재 투입 경로. `itemId` 는 스캔한 LOT 의 품목이다. */
-  consume(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string, key = randomUUID()): request.Test {
+  /**
+   * 자재 투입 — POP 자재 투입 경로. `itemId` 는 스캔한 LOT 의 품목이다. 자재 LOT 이 그 W/O 로 출고된 적이 없으면 투입량만큼
+   * 출고를 먼저 심는다(피처 020 FR-021 — 출고된 LOT 만 투입된다). 출고 안 된 LOT 거절은 `close-adjustment.e2e-spec.ts` 가 본다.
+   */
+  consume(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string, key = randomUUID()): PreparedTest {
+    return new PreparedTest(async () => {
+      await ensureIssuedToWorkOrder(this.prisma, { workOrderId, lotId: lot.lotId, qty, at: occurredAt, locationId: this.ids.location });
+      return { test: this.consumeOnly(workOrderId, lot, qty, occurredAt, key) };
+    });
+  }
+
+  /** 출고를 심지 않는 자재 투입(출고 귀속 검사를 보는 시험). */
+  consumeOnly(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string, key = randomUUID()): request.Test {
     return this.http()
       .post('/api/production/material-consumptions')
       .set('Cookie', this.cookie)

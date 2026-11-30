@@ -1,0 +1,150 @@
+import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { loadStockUomTable } from '../../core/bom';
+import { WIP_LOT_TYPE } from '../../core/lot';
+import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
+import { localDate } from '../../planning/production-plan/plan-window';
+import {
+  ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty,
+} from './close-adjustment/close-adjustment-rules';
+import { converter } from './final-close-load';
+import { isTrackingSystemWorkOrder } from './tracking-work-order';
+
+type Db = Prisma.TransactionClient;
+const ZERO = new Prisma.Decimal(0);
+/** 정정된 원 투입은 뺀다(`final-close-load.ts` 의 LIVE 와 같다). */
+const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
+
+/** W/O 자재 LOT 하나 — 셈 재료(`tally`)와 화면에 보일 이름. 수량은 LOT 재고 단위다. */
+export interface IssuedLot {
+  lotId: bigint;
+  lotNo: string;
+  itemId: bigint;
+  itemCode: string;
+  itemName: string;
+  uomId: bigint;
+  uomCode: string;
+  tally: LotTally;
+  /** 마지막 W/O 출고 시각 — 채움으로만 들어온 LOT 은 `null`. */
+  lastIssuedAt: Date | null;
+}
+
+/** W/O 의 출고 LOT 사실 — 투입 확인 판정 범위(스캔 사용 공정 · 대조 대상)를 함께 든다. */
+export interface IssuedLotFacts {
+  workOrderId: bigint;
+  inputScan: boolean;
+  /** 대조 대상 = `consumption_reconcile` ∧ 연동 W/O 아님(FR-017·017a). */
+  reconcileTarget: boolean;
+  trackingSystem: boolean;
+  lots: IssuedLot[];
+}
+
+const blank = (): LotTally => ({ issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false });
+
+/**
+ * W/O 귀속 출고 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·폐기·채움·투입 스캔·투입 확인(피처 020 contracts §4).
+ * 반제품 LOT 은 빼고, 채움 LOT 은 출고가 없어도 줄이 있다. 취소된 기록은 세지 않는다.
+ */
+export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<IssuedLotFacts> {
+  const wo = await db.work_order.findUnique({
+    where: { work_order_id: workOrderId },
+    select: {
+      consumption_reconcile: true, routing_operation: { select: { material_input_managed: true } },
+      production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
+    },
+  });
+  if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
+  const [issues, returns, adjustments, trackingSystem] = await Promise.all([
+    workOrderIssueLines(db, workOrderId),
+    db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal }[]>`
+      SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty
+        FROM production.material_return_line mrl JOIN production.material_return mr ON mr.material_return_id = mrl.material_return_id
+       WHERE mrl.work_order_id = ${workOrderId} AND mr.status_code = 'RECEIVED'
+       GROUP BY mrl.lot_id`,
+    db.work_order_close_adjustment.findMany({
+      where: { work_order_id: workOrderId, cancelled_at: null }, select: { lot_id: true, kind_code: true, qty: true },
+    }),
+    isTrackingSystemWorkOrder(db, workOrderId),
+  ]);
+  const tallies = new Map<bigint, LotTally>();
+  const lastIssued = new Map<bigint, Date>();
+  const of = (lotId: bigint) => tallies.get(lotId) ?? tallies.set(lotId, blank()).get(lotId) as LotTally;
+  const materialIssues = issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE);
+  const timezone = wo.production_plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
+  const convert = materialIssues.some((row) => row.uomId !== row.lotUomId)
+    ? converter(await loadStockUomTable(db, materialIssues.map((row) => row.itemId), localDate(new Date(), timezone)))
+    : null;
+  for (const row of materialIssues) {
+    const qty = row.uomId === row.lotUomId || convert === null ? row.qty : convert(row.itemId, row.qty, row.uomId, row.lotUomId);
+    const lot = of(row.lotId);
+    // 단위를 바꿀 수 없는 출고 줄은 셀 수 없다 — 최종 마감 대조가 「환산 불가」로 막는다.
+    if (qty !== null) lot.issued = lot.issued.plus(qty);
+    lastIssued.set(row.lotId, row.issuedAt);
+  }
+  for (const row of returns) if (tallies.has(row.lot_id)) of(row.lot_id).warehouseReturn = new Prisma.Decimal(row.qty);
+  for (const row of adjustments) {
+    const lot = of(row.lot_id);
+    const qty = row.qty ?? ZERO;
+    if (row.kind_code === ADJUSTMENT_KIND.FIELD_RETURN) lot.fieldReturn = lot.fieldReturn.plus(qty);
+    else if (row.kind_code === ADJUSTMENT_KIND.SCRAP) lot.scrapped = lot.scrapped.plus(qty);
+    else if (row.kind_code === ADJUSTMENT_KIND.FILL) lot.filled = lot.filled.plus(qty);
+    else lot.confirmed = true;
+  }
+  const lotIds = [...tallies.keys()];
+  if (lotIds.length > 0) {
+    const scanned = await db.$queryRaw<{ lot_id: bigint }[]>`
+      SELECT DISTINCT mc.lot_id FROM production.material_consumption mc
+       WHERE mc.work_order_id = ${workOrderId} AND mc.lot_id = ANY(${lotIds}::bigint[]) AND ${LIVE}`;
+    for (const row of scanned) of(row.lot_id).scanned = true;
+  }
+  const info = new Map((await db.lot.findMany({
+    where: { lot_id: { in: lotIds } },
+    select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true } } },
+  })).map((row) => [row.lot_id, row]));
+  const lots = lotIds.flatMap((lotId) => {
+    const row = info.get(lotId);
+    if (row === undefined) return [];
+    return [{
+      lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name,
+      uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: of(lotId), lastIssuedAt: lastIssued.get(lotId) ?? null,
+    }];
+  });
+  // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
+  lots.sort((a, b) => (b.lastIssuedAt?.getTime() ?? -1) - (a.lastIssuedAt?.getTime() ?? -1) || (a.lotId < b.lotId ? 1 : -1));
+  const reconcileTarget = wo.consumption_reconcile && !trackingSystem;
+  return { workOrderId, inputScan: wo.routing_operation.material_input_managed, reconcileTarget, trackingSystem, lots };
+}
+
+/** 계약 `IssuedLotRow`. */
+export interface IssuedLotRow {
+  lotId: number;
+  lotNo: string;
+  itemId: number;
+  itemCode: string;
+  itemName: string;
+  uomId: number;
+  uomCode: string;
+  issuedQty: number;
+  fieldReturnQty: number;
+  warehouseReturnQty: number;
+  returnedQty: number;
+  scrappedQty: number;
+  filledQty: number;
+  remainingQty: number;
+  inputState: InputState;
+  inputRequired: boolean;
+  lastIssuedAt?: string;
+}
+
+export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputScan' | 'reconcileTarget'>): IssuedLotRow {
+  const t = lot.tally;
+  return {
+    lotId: Number(lot.lotId), lotNo: lot.lotNo, itemId: Number(lot.itemId), itemCode: lot.itemCode, itemName: lot.itemName,
+    uomId: Number(lot.uomId), uomCode: lot.uomCode,
+    issuedQty: t.issued.toNumber(), fieldReturnQty: t.fieldReturn.toNumber(), warehouseReturnQty: t.warehouseReturn.toNumber(),
+    returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), filledQty: t.filled.toNumber(),
+    remainingQty: remainingQty(t).toNumber(), inputState: inputStateOf(t), inputRequired: inputRequired(t, facts),
+    ...(lot.lastIssuedAt === null ? {} : { lastIssuedAt: lot.lastIssuedAt.toISOString() }),
+  };
+}

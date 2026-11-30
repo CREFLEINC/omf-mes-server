@@ -109,6 +109,8 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     await fx.issue(a1.lotId, 150, workOrderId, AT(0, 10));
     await fx.consume(workOrderId, a1, 120, AT(1)).expect(201);
     await fx.consume(workOrderId, a2, 50, AT(1, 30)).expect(201);
+    // 투입은 그 W/O 로 출고된 LOT 만(피처 020) — A3 도 EA 로 출고해 둔다(BOX 투입이라 환산 불가로 매칭에서 빠진다).
+    await fx.issue(a3.lotId, 2, workOrderId, AT(0, 15));
     const box = await prisma.uom.findFirstOrThrow({ where: { uom_code: 'BOX' } });
     await fx.http().post('/api/production/material-consumptions').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
       .send({ workOrderId: Number(workOrderId), itemId: Number(a3.itemId), lotId: Number(a3.lotId), inputQty: 2, uomId: Number(box.uom_id), occurredAt: AT(1, 40) }).expect(201);
@@ -122,7 +124,7 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     expect(before.body.productionLots.map((lot: { producedQty: number }) => lot.producedQty)).toEqual([100, 100]);
     expect(before.body.materials).toEqual([{
       itemId: Number(fx.itemA), itemCode: expect.any(String), itemName: expect.any(String), uomCode: 'EA', source: 'INPUT',
-      issueQty: 150, inputQty: 170, returnQty: 20, usedQty: 170, requiredQty: 200, leftoverQty: 10, shortageQty: 30,
+      issueQty: 200, inputQty: 170, returnQty: 20, usedQty: 170, requiredQty: 200, leftoverQty: 10, shortageQty: 30,
       uomConvertible: false, noSource: false, lotCount: 2, unconvertibleLotNos: [a3.lotNo],
     }]);
 
