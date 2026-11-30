@@ -1,0 +1,287 @@
+/**
+ * POP P-01-01 「공급사 → P/O → 발주 품목 체크 → 출력」 — P/O 표·발주 품목 표(사용자 2026-11-30).
+ * POP 는 단말 토큰(작업자 없음 — 조회다), 웹(W-01-14)은 세션 계정으로 부른다. 공장을 따로 만들어 공장 전체 정렬을 본다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
+import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
+import { PERMISSIONS } from '../src/common/permissions/permissions';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+const PREFIX = 'E14PO';
+const TZ = 'Asia/Ho_Chi_Minh';
+const ORDERS = '/api/logistics/material-lot-purchase-orders';
+const LINES = '/api/logistics/material-lot-purchase-order-lines';
+const LOTS = '/api/logistics/material-lots';
+const ISSUES = '/api/app/document-issues';
+
+const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object;
+const ajv = new Ajv2020({ strict: false, allErrors: true });
+addFormats(ajv);
+for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
+ajv.addSchema(contract, 'contract');
+const schemaOf = (path: string): ValidateFunction => ajv.compile({
+  $ref: `contract#/paths/${path.replace(/\//g, '~1')}/get/responses/200/content/application~1json/schema`,
+});
+function expectShape(path: string, body: unknown): void {
+  const validate = schemaOf(path);
+  validate(body);
+  expect(validate.errors ?? []).toEqual([]);
+}
+
+interface Counts {
+  unprintedCount: number;
+  creatableCount: number;
+  printedCount: number;
+}
+
+interface OrderRow extends Counts {
+  purchaseOrderId: number;
+  purchaseOrderNo: string;
+  supplier: { supplierId: number; code: string };
+  lineCount: number;
+}
+
+interface LineRow extends Counts {
+  purchaseOrderLineId: number;
+  lineNo: number;
+  item: { code: string };
+  orderedQty: number;
+  receivedQty: number;
+  remainingQty: number;
+  defaultsStatus: string;
+  lastIssuedAt: string | null;
+}
+
+describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let jwt: JwtService;
+  let cookie: string;
+  let popToken: string;
+  const ids: Record<string, bigint> = {};
+  const po: Record<string, { orderId: bigint; lineIds: bigint[]; no: string }> = {};
+  let seq = 0;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    jwt = app.get(JwtService);
+    await cleanup();
+    await makeMasters();
+    cookie = await makeUser();
+    popToken = await terminalToken();
+    // S1·A 는 P/O 둘(발주일 11-01·11-05)에 걸친다 — 몫은 발주일 순으로 라인에 떨어진다.
+    po.p1 = await makeOrder(ids.s1, '2026-11-01', '2026-12-10', [[ids.itemA, 200], [ids.itemB, 100], [ids.itemA, 50, 'cancelled'], [ids.itemB, 30, 'received']]);
+    po.p2 = await makeOrder(ids.s1, '2026-11-05', '2026-12-05', [[ids.itemA, 100]]);
+    po.p3 = await makeOrder(ids.s2, '2026-11-02', null, [[ids.itemA, 100]], { erp_purchase_order_no: `${PREFIX}-ERP-77` });
+    po.p4 = await makeOrder(ids.s2, '2026-11-03', '2026-12-01', [[ids.itemN, 50]]);
+    po.p8 = await makeOrder(ids.s2, '2026-11-04', '2026-12-05', [[ids.itemB, 100]]);
+    po.closed = await makeOrder(ids.s1, '2026-11-01', '2026-12-01', [[ids.itemA, 100]], { status_code: 'CLOSED' });
+    po.done = await makeOrder(ids.s1, '2026-11-01', '2026-12-01', [[ids.itemA, 100, 'received'], [ids.itemB, 100, 'cancelled']]);
+    po.foreign = await makeOrder(ids.s1, '2026-11-01', '2026-12-01', [[ids.itemA, 100]], { plant_id: ids.foreignPlant });
+  });
+
+  afterAll(async () => {
+    await cleanup();
+    await app.close();
+  });
+
+  it('공급사를 비우면 공장의 남은 P/O 전부 — 할 일 먼저 · 납기 순(없으면 뒤) · 공급사 코드 · 발주번호 순, 조회는 LOT 을 만들지 않는다', async () => {
+    const body = (await popGet(ORDERS).query({ plantId: Number(ids.plant) }).expect(200)).body as { items: OrderRow[]; page: { total: number } };
+    expectShape('/logistics/material-lot-purchase-orders', body);
+    // p2·p8 은 납기 12-05 로 같아 공급사 코드(S1 < S2) 순. p4 는 기본값 없는 품목뿐이라 할 일이 없어 납기가 가장 빨라도 뒤.
+    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p2.no, po.p8.no, po.p1.no, po.p3.no, po.p4.no]);
+    expect(body.page.total).toBe(5);
+    expect(body.items.find((row) => row.purchaseOrderNo === po.p1.no)).toMatchObject({
+      supplier: { supplierId: Number(ids.s1), code: `${PREFIX}-S1` }, lineCount: 2, unprintedCount: 0, creatableCount: 3, printedCount: 0,
+    });
+    expect(await prisma.lot.count({ where: { plant_id: ids.plant } })).toBe(0);
+
+    const second = (await popGet(ORDERS).query({ plantId: Number(ids.plant), page: 2, size: 2 }).expect(200)).body as { items: OrderRow[] };
+    expect(second.items.map((row) => row.purchaseOrderNo)).toEqual([po.p1.no, po.p3.no]);
+  });
+
+  it('라인 목록 — 남은 라인만(취소·다 받은 라인 빼고) 라인 번호 순, 수는 라인 몫 · P/O 표의 수는 라인 값의 합이다', async () => {
+    const lines = await linesOf(po.p1.orderId);
+    expectShape('/logistics/material-lot-purchase-order-lines', { items: lines });
+    expect(lines.map((row) => [row.lineNo, row.item.code, row.orderedQty, row.receivedQty, row.remainingQty, row.creatableCount, row.defaultsStatus]))
+      .toEqual([[1, `${PREFIX}-A`, 200, 0, 200, 2, 'OK'], [2, `${PREFIX}-B`, 100, 0, 100, 1, 'OK']]);
+    expect((await linesOf(po.p4.orderId)).map((row) => [row.defaultsStatus, row.creatableCount])).toEqual([['NO_DEFAULT', 0]]);
+    expect(await linesOf(po.closed.orderId)).toEqual([]);
+    expect(await linesOf(po.done.orderId)).toEqual([]);
+
+    const orders = (await popGet(ORDERS).query({ plantId: Number(ids.plant) }).expect(200)).body as { items: OrderRow[] };
+    for (const order of orders.items) {
+      const rows = await linesOf(BigInt(order.purchaseOrderId));
+      expect([order.lineCount, order.unprintedCount, order.creatableCount, order.printedCount]).toEqual([
+        rows.length, sum(rows, 'unprintedCount'), sum(rows, 'creatableCount'), sum(rows, 'printedCount'),
+      ]);
+    }
+  });
+
+  it('다른 공장 P/O 의 라인 목록은 404', async () => {
+    await popGet(LINES).query({ plantId: Number(ids.plant), purchaseOrderId: Number(po.foreign.orderId) }).expect(404);
+  });
+
+  it('⭐ 미출력 탭이 실제로 만든 수 = 라인 목록의 만들 수 있는 수 — 만든 뒤에는 라인마다 미출력·출력됨으로 옮겨 간다', async () => {
+    const before = [...await linesOf(po.p1.orderId), ...await linesOf(po.p2.orderId)].filter((row) => row.item.code === `${PREFIX}-A`);
+    const made = (await popGet(LOTS).query({
+      plantId: Number(ids.plant), supplierId: Number(ids.s1), itemId: Number(ids.itemA), tab: 'UNPRINTED', page: 1, size: 20,
+    }).expect(200)).body as { items: { lotId: number; purchaseOrderLine: { purchaseOrderLineId: number } }[]; generation: { createdNow: number } };
+    expect(made.generation.createdNow).toBe(sum(before, 'creatableCount'));
+    for (const row of before) {
+      expect(made.items.filter((lot) => lot.purchaseOrderLine.purchaseOrderLineId === row.purchaseOrderLineId)).toHaveLength(row.creatableCount);
+    }
+
+    await print(made.items[0].lotId);
+    const [a1, b1] = await linesOf(po.p1.orderId);
+    expect([a1.unprintedCount, a1.printedCount, a1.creatableCount]).toEqual([1, 1, 0]);
+    expect(a1.lastIssuedAt).not.toBeNull();
+    expect([b1.unprintedCount, b1.creatableCount, b1.lastIssuedAt]).toEqual([0, 1, null]);
+    expect((await linesOf(po.p2.orderId)).map((row) => [row.unprintedCount, row.creatableCount])).toEqual([[1, 0]]);
+  });
+
+  it('supplierId 를 주면 그 공급사 P/O 만', async () => {
+    const body = (await popGet(ORDERS).query({ plantId: Number(ids.plant), supplierId: Number(ids.s2) }).expect(200)).body as { items: OrderRow[] };
+    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p8.no, po.p3.no, po.p4.no]);
+  });
+
+  it('q 는 MES·ERP 발주번호 · 공급사 코드·이름 · 남은 라인의 품목 코드·이름을 찾는다', async () => {
+    const find = async (q: string) => ((await request(app.getHttpServer()).get(ORDERS).set('Cookie', cookie)
+      .query({ plantId: Number(ids.plant), q }).expect(200)).body as { items: OrderRow[] }).items.map((row) => row.purchaseOrderNo).sort();
+    expect(await find(po.p2.no.slice(-6))).toEqual([po.p2.no]);
+    expect(await find('erp-77')).toEqual([po.p3.no]);
+    expect(await find(`${PREFIX} 둘째`)).toEqual([po.p3.no, po.p4.no, po.p8.no].sort());
+    // p1 의 B 라인(남음) · p8 — 다 받은·취소된 B 라인만 있는 P/O 는 남은 P/O 가 아니다.
+    expect(await find(`${PREFIX}-B`)).toEqual([po.p1.no, po.p8.no].sort());
+    expect(await find('P/O목록자재N')).toEqual([po.p4.no]);
+  });
+
+  function popGet(path: string): request.Test {
+    return request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${popToken}`);
+  }
+
+  async function linesOf(orderId: bigint): Promise<LineRow[]> {
+    return ((await popGet(LINES).query({ plantId: Number(ids.plant), purchaseOrderId: Number(orderId) }).expect(200)).body as { items: LineRow[] }).items;
+  }
+
+  function sum(rows: Counts[], key: keyof Counts): number {
+    return rows.reduce((total, row) => total + row[key], 0);
+  }
+
+  async function print(lotId: number): Promise<void> {
+    await request(app.getHttpServer()).post(ISSUES).set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+      .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: lotId }] }).expect(201);
+  }
+
+  async function makeOrder(
+    supplier: bigint, orderDate: string, expected: string | null, lines: [bigint, number, ('cancelled' | 'received')?][],
+    header: { erp_purchase_order_no?: string; status_code?: string; plant_id?: bigint } = {},
+  ): Promise<{ orderId: bigint; lineIds: bigint[]; no: string }> {
+    seq += 1;
+    const no = `${PREFIX}-PO-${String(seq).padStart(3, '0')}`;
+    const order = await prisma.purchase_order.create({
+      data: {
+        purchase_order_no: no, supplier_id: supplier, business_unit_id: ids.unit, plant_id: ids.plant, status_code: 'CONFIRMED',
+        order_date: new Date(`${orderDate}T00:00:00.000Z`), expected_receipt_date: expected === null ? null : new Date(`${expected}T00:00:00.000Z`),
+        ...header,
+      },
+    });
+    const lineIds: bigint[] = [];
+    for (const [index, [item, ordered, state]] of lines.entries()) {
+      lineIds.push((await prisma.purchase_order_line.create({
+        data: { purchase_order_id: order.purchase_order_id, line_no: index + 1, item_id: item, uom_id: ids.ea, ordered_qty: ordered,
+          received_qty: state === 'received' ? ordered : 0, cancelled_at: state === 'cancelled' ? new Date() : null },
+      })).purchase_order_line_id);
+    }
+    return { orderId: order.purchase_order_id, lineIds, no };
+  }
+
+  async function terminalToken(): Promise<string> {
+    const terminal = await prisma.terminal.create({
+      data: { terminal_code: `${PREFIX}-T1`, plant_id: ids.plant, terminal_type_code: 'POP', status_code: 'RUNNING' },
+    });
+    return jwt.sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(ids.plant) });
+  }
+
+  async function makeMasters(): Promise<void> {
+    const entity = await prisma.legal_entity.create({
+      data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: 'P/O목록법인', country_code: 'VN', timezone_code: TZ },
+    });
+    ids.unit = (await prisma.business_unit.create({
+      data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: 'P/O목록사업부' },
+    })).business_unit_id;
+    for (const [name, code] of [['plant', 'P'], ['foreignPlant', 'PF']] as const) {
+      ids[name] = (await prisma.plant.create({
+        data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${PREFIX}-${code}`,
+          plant_name: `P/O목록공장 ${code}`, timezone_code: TZ },
+      })).plant_id;
+    }
+    ids.ea = (await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } })).uom_id;
+    const items: [string, string, Record<string, unknown>][] = [
+      ['itemA', 'A', {}], ['itemB', 'B', {}], ['itemN', 'N', { default_lot_storage_uom_id: null, default_production_lot_size: null }],
+    ];
+    for (const [name, code, overrides] of items) {
+      ids[name] = (await prisma.item.create({
+        data: { item_code: `${PREFIX}-${code}`, item_name: `P/O목록자재${code}`, item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea,
+          lot_controlled: true, inspection_required: false, default_lot_storage_uom_id: ids.ea, default_production_lot_size: 100, ...overrides },
+      })).item_id;
+    }
+    ids.s1 = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S1`, partner_name: `${PREFIX} 첫째 공급사` } })).partner_id;
+    ids.s2 = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S2`, partner_name: `${PREFIX} 둘째 공급사` } })).partner_id;
+  }
+
+  async function makeUser(): Promise<string> {
+    const user = await prisma.app_user.create({ data: { login_id: `${PREFIX}-ALL`, user_name: 'P/O목록 ALL', status_code: 'EMPLOYED' } });
+    const role = await prisma.role.create({ data: { role_code: `${PREFIX}_ALL`, role_name: 'P/O목록 ALL' } });
+    await prisma.role_permission.createMany({ data: PERMISSIONS.map((permission) => ({ role_id: role.role_id, permission_code: permission.code })) });
+    await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    return `${SESSION_COOKIE}=${jwt.sign({ sub: Number(user.app_user_id), typ: TOKEN_TYPE.SESSION })}`;
+  }
+
+  async function cleanup(): Promise<void> {
+    const plants = `SELECT plant_id FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`;
+    const lots = `SELECT lot_id FROM trace.lot WHERE plant_id IN (${plants})`;
+    const users = `SELECT app_user_id FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`;
+    for (const sql of [
+      `DELETE FROM app.document_issue_log WHERE lot_id IN (${lots})`,
+      `DELETE FROM trace.material_lot_po_plan WHERE lot_id IN (${lots})`,
+      `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
+      `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lots})`,
+      `DELETE FROM trace.lot_external_identifier WHERE lot_id IN (${lots})`,
+      `DELETE FROM trace.lot WHERE plant_id IN (${plants})`,
+      `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
+      `DELETE FROM logistics.purchase_order_line WHERE purchase_order_id IN (SELECT purchase_order_id FROM logistics.purchase_order WHERE plant_id IN (${plants}))`,
+      `DELETE FROM logistics.purchase_order WHERE plant_id IN (${plants})`,
+      `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
+      `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
+      `DELETE FROM app.idempotency_record WHERE app_user_id IN (${users})`,
+      `DELETE FROM app.user_role WHERE app_user_id IN (${users})`,
+      `DELETE FROM app.role_permission WHERE role_id IN (SELECT role_id FROM app.role WHERE role_code LIKE '${PREFIX}%')`,
+      `DELETE FROM app.role WHERE role_code LIKE '${PREFIX}%'`,
+      `DELETE FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.partner WHERE partner_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.item WHERE item_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`,
+    ]) {
+      await prisma.$executeRawUnsafe(sql);
+    }
+  }
+});

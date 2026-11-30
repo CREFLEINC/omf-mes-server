@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { pageRequest, type PageMeta } from '../../common/pagination';
-import { loadStockUomTable } from '../../core/bom/stock-uom';
+import { loadStockUomTable, type StockUomTable } from '../../core/bom/stock-uom';
 import { MATERIAL_LOT_BATCH_SOURCE, materialLotDefaultsOf, planMaterialLotsWithin, type MaterialLotDefaultsStatus } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialLotTabService, type MaterialLotTab, type MaterialLotTabRowView } from './material-lot-tab.service';
@@ -57,6 +57,36 @@ interface SupplierRow {
 }
 
 const LABEL = 'MATERIAL_LOT_LABEL';
+
+/** 공급사·품목마다 마지막 라벨 발행 — 받은 LOT 도 센다. 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝). */
+export function lastIssueSql(plant: number): Prisma.Sql {
+  return Prisma.sql`
+    SELECT coalesce(b.supplier_id, il.supplier_id) AS supplier_id, l.item_id, max(d.issued_at) AS last_issued_at
+      FROM app.document_issue_log d JOIN trace.lot l ON l.lot_id = d.lot_id
+      LEFT JOIN trace.material_lot_batch b ON l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND b.material_lot_batch_id = l.source_id
+      LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
+     WHERE d.document_type_code = ${LABEL} AND l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'
+     GROUP BY 1, 2`;
+}
+
+type DefaultsItem = Parameters<typeof materialLotDefaultsOf>[0] & {
+  default_package_uom_id: bigint | null;
+  default_package_uom: { uom_code: string } | null;
+};
+
+/** 계약 `MaterialLotPair` 의 defaultsStatus·lotDefaults 두 칸. */
+export function materialLotDefaultsView(item: DefaultsItem, table: StockUomTable): Pick<MaterialLotPairView, 'defaultsStatus' | 'lotDefaults'> {
+  const defaults = materialLotDefaultsOf(item, table);
+  return {
+    defaultsStatus: defaults.status,
+    lotDefaults: defaults.status !== 'OK' ? null : {
+      lotQty: defaults.defaults.lotQty.toNumber(),
+      packageUomId: item.default_package_uom_id === null ? null : Number(item.default_package_uom_id),
+      packageUomCode: item.default_package_uom?.uom_code ?? null,
+      packageCount: defaults.defaults.packageCount,
+    },
+  };
+}
 
 /** 왼쪽 공급사·품목 목록과 LOT 번호 스캔 찾기(피처 014). 만들지 않는다 — 「만들 수 있는 수」는 계산만 한다. */
 @Injectable()
@@ -146,14 +176,7 @@ export class MaterialLotPairService {
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NULL)::int AS unprinted,
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NOT NULL)::int AS printed
           FROM batch_lots GROUP BY 1, 2
-      ), last_issue AS (
-        -- 최근 발행은 받은 LOT 도 센다 — 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝).
-        SELECT coalesce(b.supplier_id, il.supplier_id) AS supplier_id, l.item_id, max(d.issued_at) AS last_issued_at
-          FROM app.document_issue_log d JOIN trace.lot l ON l.lot_id = d.lot_id
-          LEFT JOIN trace.material_lot_batch b ON l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND b.material_lot_batch_id = l.source_id
-          LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
-         WHERE d.document_type_code = ${LABEL} AND l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'
-         GROUP BY 1, 2
+      ), last_issue AS (${lastIssueSql(plant)}
       ), remaining AS (
         SELECT po.supplier_id, pol.item_id, sum(pol.ordered_qty - pol.received_qty) AS qty
           FROM logistics.purchase_order_line pol
@@ -205,8 +228,8 @@ export class MaterialLotPairService {
       const supplier = supplierOf.get(row.supplier_id);
       const item = itemOf.get(row.item_id);
       if (supplier === undefined || item === undefined) throw new Error('조합의 공급사·품목이 없다');
-      const defaults = materialLotDefaultsOf(item, table);
-      const plan = defaults.status === 'OK'
+      const defaults = materialLotDefaultsView(item, table);
+      const plan = defaults.defaultsStatus === 'OK'
         ? await planMaterialLotsWithin(this.prisma, { plantId, supplierId: Number(row.supplier_id), itemId: Number(row.item_id), businessDate })
         : null;
       return {
@@ -217,13 +240,7 @@ export class MaterialLotPairService {
         printedCount: Number(row.printed),
         inspectionRequired: row.inspection_required,
         lastIssuedAt: row.last_issued_at,
-        defaultsStatus: defaults.status,
-        lotDefaults: defaults.status !== 'OK' ? null : {
-          lotQty: defaults.defaults.lotQty.toNumber(),
-          packageUomId: item.default_package_uom_id === null ? null : Number(item.default_package_uom_id),
-          packageUomCode: item.default_package_uom?.uom_code ?? null,
-          packageCount: defaults.defaults.packageCount,
-        },
+        ...defaults,
       };
     }));
   }

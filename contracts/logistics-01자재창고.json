@@ -14294,6 +14294,226 @@
     }
    }
   },
+  "/logistics/material-lot-purchase-orders": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 관리 LOT P/O 목록(POP 공급사·P/O 표)",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30 — 공급사 → P/O → 발주 품목 체크 → 출력). 대상: 그 공장의 남은 P/O — 헤더가 마감·취소가 아니고 취소 안 됐고 덜 받은 라인이 하나 이상(발주 목록 openOnly=true 와 같은 기준). 수는 GET /logistics/material-lot-purchase-order-lines 라인 값의 합. 정렬: 할 일(unprintedCount + creatableCount > 0) 있는 P/O 먼저 → 납기 오름차순(없으면 뒤) → 공급사 코드 → 발주번호 — 공장 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "supplierId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공급사 — 비우면 공급사를 가리지 않는다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "발주번호(MES·ERP) · 공급사 코드·이름 · 남은 라인의 품목 코드·이름(부분 일치)"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1,
+       "minimum": 1
+      },
+      "description": "쪽"
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50,
+       "minimum": 1,
+       "maximum": 200
+      },
+      "description": "쪽 크기"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/MaterialLotPurchaseOrder"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP 이고 질의 plantId 가 단말 공장이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-lot-purchase-order-lines": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 관리 LOT P/O 라인 목록(POP 발주 품목 표)",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록) — 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음·있음. creatableCount 는 (공장·공급사·품목) 몫 계산에서 그 라인에 떨어지는 LOT 수 — 받은 양에 아직 들어가지 않은 자동 LOT 은 자기 라인부터 덮고, 넘는 양만 발주일 순으로 다음 라인을 덮는다. 계산만 하고 만들지 않는다",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "purchaseOrderId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "P/O",
+      "required": true
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/MaterialLotPurchaseOrderLine"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP 이고 질의 plantId 가 단말 공장이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "그 공장에 없는 P/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/material-lots": {
    "get": {
     "tags": [
@@ -33505,6 +33725,195 @@
        "vi"
       ],
       "description": "파일 문구·LOT 상태 이름(공통코드 name_ko·name_vi)의 언어. 없으면 Accept-Language 첫 언어가 vi 일 때 vi, 아니면 ko"
+     }
+    }
+   },
+   "MaterialLotPurchaseOrder": {
+    "type": "object",
+    "description": "POP P-01-01 P/O 표 한 줄(사용자 2026-11-30). 수는 그 P/O 남은 라인 값의 합",
+    "required": [
+     "purchaseOrderId",
+     "purchaseOrderNo",
+     "erpPurchaseOrderNo",
+     "supplier",
+     "orderDate",
+     "expectedReceiptDate",
+     "lineCount",
+     "unprintedCount",
+     "creatableCount",
+     "printedCount"
+    ],
+    "properties": {
+     "purchaseOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "purchaseOrderNo": {
+      "type": "string",
+      "description": "MES 발주번호"
+     },
+     "erpPurchaseOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP 발주번호"
+     },
+     "supplier": {
+      "$ref": "#/components/schemas/MaterialLotPairSupplier"
+     },
+     "orderDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "expectedReceiptDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "납기(입고 예정일)"
+     },
+     "lineCount": {
+      "type": "integer",
+      "description": "남은 라인 수"
+     },
+     "unprintedCount": {
+      "type": "integer",
+      "description": "라인 unprintedCount 합"
+     },
+     "creatableCount": {
+      "type": "integer",
+      "description": "라인 creatableCount 합 — 화면 「미출력 N」= unprintedCount + creatableCount"
+     },
+     "printedCount": {
+      "type": "integer",
+      "description": "라인 printedCount 합"
+     }
+    }
+   },
+   "MaterialLotPurchaseOrderLine": {
+    "type": "object",
+    "description": "POP P-01-01 발주 품목 표 한 줄 — P/O 남은 라인 하나(사용자 2026-11-30)",
+    "required": [
+     "purchaseOrderLineId",
+     "lineNo",
+     "item",
+     "uomCode",
+     "orderedQty",
+     "receivedQty",
+     "remainingQty",
+     "unprintedCount",
+     "printedCount",
+     "creatableCount",
+     "defaultsStatus",
+     "lotDefaults",
+     "inspectionRequired",
+     "lastIssuedAt"
+    ],
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lineNo": {
+      "type": "integer"
+     },
+     "item": {
+      "$ref": "#/components/schemas/MaterialLotPairItem"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "라인 단위 — 수량 셋의 단위. 품목 기본 단위와 다르면 LOT 을 만들지 않는다(creatableCount 0)",
+      "example": "EA"
+     },
+     "orderedQty": {
+      "type": "number",
+      "description": "발주 수량"
+     },
+     "receivedQty": {
+      "type": "number",
+      "description": "받은 수량(입하 마감 배정)"
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "남은 수량 = 발주 − 받은"
+     },
+     "unprintedCount": {
+      "type": "integer",
+      "description": "이 라인 몫 자동 LOT 중 대기 · 자재 관리 LOT 라벨 발행 기록 없음"
+     },
+     "printedCount": {
+      "type": "integer",
+      "description": "이 라인 몫 자동 LOT 중 대기 · 라벨 발행 기록 있음"
+     },
+     "creatableCount": {
+      "type": "integer",
+      "description": "이 라인 몫으로 아직 만들 수 있는 LOT 수 — 계산만 한다(기본값 없음·환산 없음·단위 다름이면 0)"
+     },
+     "defaultsStatus": {
+      "type": "string",
+      "enum": [
+       "OK",
+       "NO_DEFAULT",
+       "NO_CONVERSION"
+      ],
+      "description": "품목 LOT 기본값 상태 — NO_DEFAULT 보관 단위·기본크기 없음, NO_CONVERSION 보관 단위 → 기본 단위 환산 없음"
+     },
+     "lotDefaults": {
+      "oneOf": [
+       {
+        "type": "object",
+        "required": [
+         "lotQty",
+         "packageUomId",
+         "packageUomCode",
+         "packageCount"
+        ],
+        "properties": {
+         "lotQty": {
+          "type": "number",
+          "description": "LOT 하나의 수량(품목 기본 단위로 바꾼 값)"
+         },
+         "packageUomId": {
+          "type": [
+           "integer",
+           "null"
+          ],
+          "format": "int64"
+         },
+         "packageUomCode": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "packageCount": {
+          "type": [
+           "integer",
+           "null"
+          ],
+          "description": "LOT 당 패키징 수량"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "defaultsStatus = OK 일 때만"
+     },
+     "inspectionRequired": {
+      "type": "boolean",
+      "description": "품목 수입검사(IQC) 대상"
+     },
+     "lastIssuedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "그 공급사·품목 자재 관리 LOT 의 마지막 라벨 발행 시각(입하·폐기된 LOT 포함) — 없으면 null"
      }
     }
    }
