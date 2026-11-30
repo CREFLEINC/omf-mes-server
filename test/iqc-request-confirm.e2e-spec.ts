@@ -309,7 +309,9 @@ describe('피처 005 S9 입하 LOT IQC 판정 확정 (e2e)', () => {
   async function legacyIqc(qty: number): Promise<{ requestId: number; lotId: number }> {
     legacySeq += 1;
     const supplier = await prisma.partner.create({ data: { partner_code: `${PREFIX}-LS${String(legacySeq)}`, partner_name: `${PREFIX} 옛 공급사` } });
-    const at = new Date(`${DAY}T02:00:00.000Z`);
+    // 보류 시각은 «지금» 보다 앞이어야 한다 — DAY 는 현지 날짜라 UTC 17:00~02:00 에는 그날 02:00Z 가 미래가 되고,
+    // 확정이 지금 시각으로 보류를 풀면 ck_lot_hold_release(released_at >= held_at)에 걸린다.
+    const at = new Date(Math.min(Date.parse(`${DAY}T02:00:00.000Z`), Date.now() - 60_000));
     const receipt = await prisma.inbound_receipt.create({
       data: { inbound_receipt_no: `${PREFIX}-IR-L${String(legacySeq)}`, supplier_id: supplier.partner_id, plant_id: ids.plant, receipt_datetime: at, status_code: 'REGISTERED' },
     });

@@ -120,7 +120,8 @@ describe('출고 요청 현황 조회 (e2e)', () => {
   it('US6-2 부족 있는 요청만 — 저장 부족 · 동적 부족 · 배포 실패만', async () => {
     const { a, lineId } = await line([['X', 60]]);
     const full = await made(lineId, 'X50', fx.nextWeekday('P1', 1));
-    const short = await made(lineId, 'X20', fx.nextWeekday('P1', 2));
+    // short 가 «늦은» 요청이어야 한다 — 요일만 다르게 주면 오늘이 화요일일 때 순서가 뒤집힌다(FR-015 와 같이 날짜를 벌린다).
+    const short = await made(lineId, 'X20', fx.nextWeekday('P1', 1, 14));
     expect(short.row.material_issue_request_line[0].shortage_qty.toNumber()).toBe(10);
     let found = await list({ sourceWarehouseId: Number(a.warehouseId), hasShortage: true });
     expect(idsOf(found.body)).toEqual([Number(short.row.material_issue_request_id)]);
