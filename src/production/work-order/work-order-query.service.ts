@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
+import { canReturnMaterial, isReturnableClosedQuery } from '../../auth/terminal-material-return-scope';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -361,7 +362,10 @@ export async function workOrderListWhere(
   query: WorkOrderListQuery,
   terminal?: TerminalContext,
 ): Promise<Prisma.work_orderWhereInput> {
-  const terminalProcessIds = terminal?.terminalTypeCode === 'POP'
+  // 반납 처리(P-02-16)의 「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(반납은 단말 기능 · 피처 020 계약 §7).
+  const returnableClosed = terminal?.terminalTypeCode === 'POP' && isReturnableClosedQuery(query)
+    && await canReturnMaterial(prisma, terminal);
+  const terminalProcessIds = terminal?.terminalTypeCode === 'POP' && !returnableClosed
     ? (await prisma.terminal_process.findMany({
         where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true }
           // W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정 — W/O 단위 조회와 같은 범위(피처 017 FR-001 · T056).

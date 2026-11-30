@@ -63,11 +63,9 @@ export async function assertTerminalMaterialReturnScope(
   if (!TERMINAL_MATERIAL_RETURN_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
   const workOrderId = WORK_ORDER_KEYS.has(key) ? await plantWorkOrder(prisma, request.params.workOrderId, terminal) : null;
   if (terminal.terminalTypeCode === 'POP') {
-    const open = await prisma.terminal_process.findFirst({
-      where: { terminal_id: terminal.terminalId, can_return_material: true }, select: { terminal_process_id: true },
-    });
+    const open = await canReturnMaterial(prisma, terminal);
     // 출고 LOT 조회는 그 W/O 공정 매핑의 「자재 투입」으로도 연다(P-02-03 미투입 목록 · 피처 020 FR-022).
-    if (open === null && !(key === ISSUED_LOTS && workOrderId !== null && await inputMapped(prisma, workOrderId, terminal))) {
+    if (!open && !(key === ISSUED_LOTS && workOrderId !== null && await inputMapped(prisma, workOrderId, terminal))) {
       throw flagDenied(WORK_ORDER_KEYS.has(key) ? '반납 처리' : '반납 입고');
     }
   }
@@ -80,6 +78,24 @@ export async function assertTerminalMaterialReturnScope(
   });
   if (!worker) throw denied();
   Object.defineProperty(request, WORKER, { value: worker.worker_id, configurable: true });
+}
+
+/**
+ * 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말인가 — 반납 입고(P-01-03)·반납 처리(P-02-16)를 연다.
+ * 단말 단위 기능이다(공정마다 가르지 않는다 · 피처 020 spec FR-014). 마감 ∧ 최종 마감 전 W/O 읽기(`terminal-read-policy.ts`)와
+ * W/O 목록(`workOrderListWhere`)도 같은 축으로 본다(피처 020 계약 §7).
+ */
+export async function canReturnMaterial(prisma: PrismaService, terminal: TerminalContext): Promise<boolean> {
+  if (terminal.terminalTypeCode !== 'POP') return false;
+  const row = await prisma.terminal_process.findFirst({
+    where: { terminal_id: terminal.terminalId, can_return_material: true }, select: { terminal_process_id: true },
+  });
+  return row !== null;
+}
+
+/** 반납 처리(P-02-16)가 묻는 「마감 · 최종 마감 전」 목록 — 정책(문자열)·목록 서비스(boolean)가 같이 쓴다. `statusCode=CLOSED&finalized=false` 그대로(중복 키·다른 상태는 아니다). */
+export function isReturnableClosedQuery(query: { statusCode?: unknown; finalized?: unknown }): boolean {
+  return query.statusCode === 'CLOSED' && (query.finalized === 'false' || query.finalized === false);
 }
 
 function denied(): ContractException {

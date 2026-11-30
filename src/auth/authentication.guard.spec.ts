@@ -26,7 +26,8 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
   const prisma = {
     terminal: { findUnique: jest.fn().mockResolvedValue(terminal) },
     work_order: { findFirst: jest.fn().mockResolvedValue({ work_order_id: 11n }) },
-    terminal_process: { findMany: jest.fn().mockResolvedValue([{ process_id: 13n }]) },
+    // 「반납 가능」 매핑은 없다(findFirst null) — 마감 ∧ 최종 마감 전 W/O 읽기(피처 020 계약 §7)는 열리지 않는다.
+    terminal_process: { findMany: jest.fn().mockResolvedValue([{ process_id: 13n }]), findFirst: jest.fn().mockResolvedValue(null) },
     worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 19n }) },
     equipment: { findFirst: jest.fn().mockResolvedValue({ equipment_id: 5n }) },
     warehouse: { findFirst: jest.fn().mockResolvedValue({ warehouse_id: 29n }) },

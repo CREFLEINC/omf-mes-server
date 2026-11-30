@@ -93,3 +93,65 @@ describe('POP MES W/O 단건 범위 — 범위 밖 까닭이 W/O 상태뿐이면
     await expect(detail(pop, '12')).rejects.toMatchObject(message('단말 인증 범위 밖입니다.'));
   });
 });
+
+describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 ∧ 최종 마감 전 W/O 를 읽는다(피처 020 계약 §7)', () => {
+  const DETAIL = 'GET /production/work-orders/{workOrderId}';
+  /** 단말 1 은 「반납 가능」, 단말 2 는 아니다. W/O 21 은 마감·최종 마감 전, 22 는 최종 마감됨, 23 은 남의 공장 마감 W/O 다. */
+  const returner = { ...pop, terminalId: 1n };
+  const plain = { ...pop, terminalId: 2n };
+  const returnPrisma = {
+    equipment: prisma.equipment,
+    terminal_process: {
+      findFirst: ({ where }: { where: { terminal_id: bigint; can_return_material?: boolean } }) =>
+        Promise.resolve(where.can_return_material === true && where.terminal_id === 1n ? { terminal_process_id: 9n } : null),
+    },
+    work_order: {
+      findFirst: ({ where }: { where: { work_order_id: bigint; status_code?: string; work_order_final_close?: unknown;
+        production_line: { plant_id: bigint }; closed_at?: unknown } }) => {
+        // 반납 읽기 조건(CLOSED ∧ 최종 마감 전) — 21 만 맞는다.
+        if (where.status_code === 'CLOSED') {
+          return Promise.resolve(where.work_order_id === 21n && where.production_line.plant_id === 3n ? { work_order_id: 21n } : null);
+        }
+        // 열린 W/O 조건(`ownWorkOrder`)은 아무것도 안 맞고, 상태 까닭 조회는 21·22 를 마감으로 낸다.
+        if (where.closed_at === null) return Promise.resolve(null);
+        return Promise.resolve([21n, 22n].includes(where.work_order_id)
+          ? { status_code: 'CLOSED', released_at: new Date(), completed_at: null, closed_at: new Date() } : null);
+      },
+    },
+  };
+  const list = (terminal: typeof pop, query: Record<string, unknown>) =>
+    assertTerminalReadScope(returnPrisma as never, request(query), KEY, terminal);
+  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalReadScope(returnPrisma as never,
+    { query: {}, params: { workOrderId } } as unknown as Request, DETAIL, terminal);
+
+  it('목록 statusCode=CLOSED&finalized=false — 반납 가능 단말은 열고, 아닌 단말은 401', async () => {
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'false', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
+    await expect(list(plain, { statusCode: 'CLOSED', finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('반납 가능 단말이라도 최종 마감 전 조건이 아니면 예전 범위 그대로 — 최종 마감됨·조건 빠짐·다른 상태·중복 키는 401', async () => {
+    await expect(list(returner, { statusCode: 'CLOSED', finalized: 'true' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: 'CLOSED' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: 'COMPLETED,CLOSED', finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+    await expect(list(returner, { statusCode: ['CLOSED', 'CLOSED'], finalized: 'false' })).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('단건 — 반납 가능 단말은 마감·최종 마감 전 W/O 를 읽는다', async () => {
+    await expect(detail(returner, '21')).resolves.toBeUndefined();
+  });
+
+  it('단건 — 반납 권한 없는 단말은 여전히 「이 W/O 는 마감됐습니다」(017 P-02-03 거절)', async () => {
+    await expect(detail(plain, '21')).rejects.toMatchObject({
+      status: 401, errors: [expect.objectContaining({ message: '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.' })] });
+  });
+
+  it('단건 — 최종 마감된 W/O 는 반납 가능 단말도 거절한다', async () => {
+    await expect(detail(returner, '22')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('단건 — 남의 공장 마감 W/O 는 「범위 밖」', async () => {
+    await expect(detail(returner, '23')).rejects.toMatchObject({
+      status: 401, errors: [expect.objectContaining({ message: '단말 인증 범위 밖입니다.' })] });
+  });
+});

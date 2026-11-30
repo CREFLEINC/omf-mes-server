@@ -228,6 +228,34 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
       .set('Idempotency-Key', randomUUID()).send({ kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 1 }).expect(401);
   });
 
+  it('계약 §7 P-02-16 「반납 가능」 POP 은 마감 ∧ 최종 마감 전 W/O 를 목록·단건으로 읽는다 · 반납 권한 없는 POP 401 · 최종 마감 뒤 거절', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'CLOSED', closed_at: new Date() } });
+    const { work_order_no: workOrderNo } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const listPath = `/api/production/work-orders?statusCode=CLOSED&finalized=false&q=${encodeURIComponent(workOrderNo)}&page=1&size=20`;
+    const detailPath = `/api/production/work-orders/${workOrderId}`;
+    const ids = (body: { items: { workOrderId: number }[] }) => body.items.map((item) => item.workOrderId);
+    // 반납만 켠 단말 — 공정 매핑(작업 시작·투입·실적)이 없어도 목록에 나온다(반납은 단말 기능).
+    const pop = await fx.pop(`R-${fx.wip.next()}`, { can_return_material: true });
+    const listed = await fx.asPop(fx.http().get(listPath), pop).expect(200);
+    expect(ids(listed.body)).toEqual([Number(workOrderId)]);
+    const detail = await fx.asPop(fx.http().get(detailPath), pop).expect(200);
+    expect(detail.body).toMatchObject({ workOrderId: Number(workOrderId), statusCode: 'CLOSED' });
+    await fx.asPop(fx.http().get(`/api/production/work-orders/${workOrderId}/issued-lots`), pop).expect(200);
+    // 반납 권한 없는 단말(투입 매핑) — 예전 범위 그대로: 목록 401, 단건 「이 W/O 는 마감됐습니다」.
+    const input = await fx.pop(`I-${fx.wip.next()}`, { can_input_material: true });
+    await fx.asPop(fx.http().get(listPath), input).expect(401);
+    const closed = await fx.asPop(fx.http().get(detailPath), input).expect(401);
+    expect(closed.body.errors[0].message).toBe('이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.');
+    // 반납 가능 단말도 최종 마감 전 조건이 없으면 마감 W/O 를 못 읽는다.
+    await fx.asPop(fx.http().get(`/api/production/work-orders?statusCode=CLOSED&q=${encodeURIComponent(workOrderNo)}`), pop).expect(401);
+    // 최종 마감 뒤 — 목록에서 빠지고 단건은 거절한다.
+    await fx.markFinalized(workOrderId);
+    expect(ids((await fx.asPop(fx.http().get(listPath), pop).expect(200)).body)).toEqual([]);
+    const finalized = await fx.asPop(fx.http().get(detailPath), pop).expect(401);
+    expect(finalized.body.errors[0].message).toBe('이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.');
+  });
+
   it('US6-11 반제품 투입은 지금 규칙(출고 검사 없음) — 앞 공정 반제품 LOT 은 출고 없이 투입된다', async () => {
     const first = await fx.released('abc1_10', 100, 1);
     await fx.result(first.workOrderId, first.slots[0].lot_id, 100, AT(2)).expect(201);
