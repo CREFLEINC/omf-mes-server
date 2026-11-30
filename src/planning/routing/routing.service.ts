@@ -7,6 +7,7 @@ import {
   Referrer,
   assertNotBlank,
   countReferences,
+  givenCode,
   optionalDate,
   toDateString,
 } from '../../common/master';
@@ -14,6 +15,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { localDate } from '../production-plan/plan-window';
 import { REVISION_STATUS } from '../revision-status';
+import { blankRoutingCode } from './auto-routing';
 import { recordRoutingAudit, recordRoutingChange } from './routing-audit';
 
 /**
@@ -46,7 +48,8 @@ interface RoutingView {
 
 export interface RoutingCreate {
   itemId: number;
-  routingCode: string;
+  /** 비우면 서버가 `blankRoutingCode` 로 매긴다. */
+  routingCode?: string | null;
   effectiveFrom?: string;
   effectiveTo?: string | null;
 }
@@ -104,9 +107,8 @@ export class RoutingService {
    * statusCode 를 항상 작성중으로 채운다」(계약). 두 번째 이후 Rev 는 `:new-revision` 이다.
    */
   async create(input: RoutingCreate, actorId?: number | null): Promise<RoutingView> {
-    assertNotBlank([['routingCode', input.routingCode]]);
     assertDates(input.effectiveFrom, input.effectiveTo);
-    await this.assertItem(input.itemId);
+    const itemCode = await this.assertItem(input.itemId);
 
     const existing = await this.prisma.routing.findFirst({
       where: { item_id: input.itemId },
@@ -129,7 +131,7 @@ export class RoutingService {
         const created = await tx.routing.create({
           data: {
             item_id: input.itemId,
-            routing_code: input.routingCode,
+            routing_code: givenCode(input.routingCode) ?? blankRoutingCode(itemCode),
             routing_version: 1,
             status_code: REVISION_STATUS.DRAFT,
             ...optionalDate('effective_from', input.effectiveFrom),
@@ -222,12 +224,13 @@ export class RoutingService {
     return this.get(routingId);
   }
 
-  private async assertItem(itemId: number): Promise<void> {
+  /** 있으면 품목 코드를 돌려준다 — 코드를 비운 등록이 쓴다. */
+  private async assertItem(itemId: number): Promise<string> {
     const item = await this.prisma.item.findUnique({
       where: { item_id: itemId },
-      select: { item_id: true },
+      select: { item_code: true },
     });
-    if (item) return;
+    if (item) return item.item_code;
     throw new ContractException(HttpStatus.BAD_REQUEST, [
       { scope: 'field', field: 'itemId', code: ERROR_CODE.INVALID, message: '없는 품목입니다.' },
     ]);

@@ -364,7 +364,59 @@ describe('설비 그룹 (e2e)', () => {
       .expect(404);
   });
 
+  describe('⭐ 코드를 비우면 서버가 공장별 LINE-{SEQ4} 로 매긴다(사용자 결정 2026-11-30)', () => {
+    // 번호가 공장의 기존 코드에 달려 있어 빈 공장 둘을 따로 둔다.
+    let autoPlantId = 0;
+    let secondPlantId = 0;
+
+    beforeAll(async () => {
+      autoPlantId = await makePlant('AUTO1');
+      secondPlantId = await makePlant('AUTO2');
+    });
+
+    const register = (groupCode: unknown, inPlant: number): request.Test =>
+      request(app.getHttpServer())
+        .post('/api/mdm/equipment-groups')
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .send({ plantId: inPlant, groupName: PREFIX, groupTypeCode: 'LINE', ...(groupCode === undefined ? {} : { groupCode }) });
+    const codeOf = async (groupCode: unknown, inPlant = autoPlantId): Promise<string> =>
+      ((await register(groupCode, inPlant).expect(201)).body as { groupCode: string }).groupCode;
+
+    it('없음·null·공백이면 LINE-0001 부터 매기고, 사람이 적은 LINE-번호 다음으로 넘어간다 — 공장마다 따로 센다', async () => {
+      expect(await codeOf(undefined)).toBe('LINE-0001');
+      expect(await codeOf(null)).toBe('LINE-0002');
+      expect(await codeOf('   ')).toBe('LINE-0003');
+      expect(await codeOf('LINE-0010')).toBe('LINE-0010');
+      expect(await codeOf('LINE-A1')).toBe('LINE-A1');
+      expect(await codeOf(undefined)).toBe('LINE-0011');
+      expect(await codeOf(undefined, secondPlantId)).toBe('LINE-0001');
+      // 적은 값은 지금처럼 겹치면 거절한다.
+      const duplicate = await register('LINE-0011', autoPlantId).expect(400);
+      expect(duplicate.body.errors).toEqual([expect.objectContaining({ code: 'UNIQUE_VIOLATION' })]);
+    });
+
+    it('동시에 비워 등록해도 번호가 겹치지 않는다', async () => {
+      const codes = await Promise.all(Array.from({ length: 6 }, () => codeOf(undefined, secondPlantId)));
+      expect([...codes].sort()).toEqual(['LINE-0002', 'LINE-0003', 'LINE-0004', 'LINE-0005', 'LINE-0006', 'LINE-0007']);
+    });
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
+
+  async function makePlant(suffix: string): Promise<number> {
+    const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
+    const plant = await prisma.plant.create({
+      data: {
+        legal_entity_id: base.legal_entity_id,
+        business_unit_id: base.business_unit_id,
+        plant_code: `${PREFIX}-${suffix}`,
+        plant_name: PREFIX,
+        timezone_code: base.timezone_code,
+      },
+    });
+    return Number(plant.plant_id);
+  }
 
   function updateBody(groupCode: string, extra: Record<string, unknown> = {}): object {
     return { groupCode, groupName: groupCode, groupTypeCode: 'LINE', ...extra };
@@ -436,6 +488,9 @@ describe('설비 그룹 (e2e)', () => {
       where: { line_code: { startsWith: PREFIX }, NOT: { parent_line_id: null } },
     });
     await prisma.production_line.deleteMany({ where: { line_code: { startsWith: PREFIX } } });
+    // 코드 자동 부여 시험의 공장 — 서버가 매긴 코드는 접두어가 없다.
+    await prisma.production_line.deleteMany({ where: { plant: { plant_code: { startsWith: `${PREFIX}-AUTO` } } } });
+    await prisma.plant.deleteMany({ where: { plant_code: { startsWith: `${PREFIX}-AUTO` } } });
     await prisma.location.deleteMany({ where: { location_code: { startsWith: PREFIX } } });
     await prisma.warehouse.deleteMany({ where: { warehouse_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {

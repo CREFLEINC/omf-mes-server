@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { MATERIAL_STOCK_TYPES } from '../../core/erp-warehouse/fg-location';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, optional, referencePage, referenceWhere } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, referencePage, referenceWhere } from '../../common/master';
 
 /**
  * ⛔ 설비 그룹의 저장처는 `mdm.production_line` 이다 — `mdm.equipment_group` 이 아니다.
@@ -62,7 +62,8 @@ const DEFAULT_LOCATION_COLUMNS = {
 
 export interface EquipmentGroupCreate extends LineDefaultLocations {
   plantId: number;
-  groupCode: string;
+  /** 비우면 서버가 `LINE-{SEQ4}` 로 매긴다 — `nextPlantCode`. */
+  groupCode?: string | null;
   groupName: string;
   groupTypeCode: string;
   parentGroupId?: number | null;
@@ -151,18 +152,20 @@ export class EquipmentGroupService {
     await this.assertDefaultLocations(input.plantId, input);
     await this.assertDepartment(input.departmentId);
     return view(
-      await this.prisma.production_line.create({
-        data: {
-          plant_id: input.plantId,
-          line_code: input.groupCode,
-          line_name: input.groupName,
-          line_type_code: input.groupTypeCode,
-          ...optional('parent_line_id', input.parentGroupId),
-          ...optional('department_id', input.departmentId),
-          ...defaultLocationData(input),
-        },
-        include: WITH_DEPARTMENT,
-      }),
+      await this.prisma.$transaction(async (tx) =>
+        tx.production_line.create({
+          data: {
+            plant_id: input.plantId,
+            line_code: givenCode(input.groupCode) ?? (await nextPlantCode(tx, 'LINE', input.plantId)),
+            line_name: input.groupName,
+            line_type_code: input.groupTypeCode,
+            ...optional('parent_line_id', input.parentGroupId),
+            ...optional('department_id', input.departmentId),
+            ...defaultLocationData(input),
+          },
+          include: WITH_DEPARTMENT,
+        }),
+      ),
     );
   }
 
