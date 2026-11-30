@@ -57,6 +57,7 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
   let cookie: string;
   let noSplitCookie: string;
   let noSortCookie: string;
+  let noDecideCookie: string;
   let fx: InboundLotFixture;
   const ids: Record<string, bigint> = {};
   const keys = new Set<string>();
@@ -74,6 +75,8 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     cookie = await makeUser('ALL', PERMISSIONS.map((permission) => permission.code), WORKER_NO);
     noSplitCookie = await makeUser('W16', ['W-01-16', 'W-03-10'], `${PREFIX}-W2`);
     noSortCookie = await makeUser('W01', ['W-01-01'], `${PREFIX}-W3`);
+    // 처분 판정 저장은 W-01-01·W-03-10·W-04-03 중 하나면 된다(omf-all-around#354 · ae566937 서버 #1135) — 셋 다 없는 사용자.
+    noDecideCookie = await makeUser('W16O', ['W-01-16'], `${PREFIX}-W4`);
     const pop = await terminalToken('POP');
     const mobile = await terminalToken('MOBILE');
     fx = { app, issuer: terminalAuth(pop, WORKER_NO), receiver: terminalAuth(mobile, WORKER_NO), businessDate: DAY, keys, inspector: sessionAuth(cookie), prisma };
@@ -270,7 +273,7 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     expect(rows(legacy.nonconformanceNo)).toEqual([legacy.lotNo]);
   });
 
-  it('권한 — :split-lots·split-preview 는 W-01-01, SORT 는 W-03-10 이 없으면 403', async () => {
+  it('권한 — :split-lots·split-preview 는 W-01-01, SORT 는 W-01-01·W-03-10·W-04-03 이 모두 없으면 403', async () => {
     const iqc = await iqcLot(10, 2);
     await splitLots(iqc.inboundLotId, [iqc.lots[1].lotId], await inboundVersion(iqc.inboundLotId), noSplitCookie).expect(403);
     await request(app.getHttpServer()).get(`${INBOUND_LOTS}/${String(iqc.inboundLotId)}/split-preview`).query({ lotIds: String(iqc.lots[1].lotId) })
@@ -278,7 +281,7 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     await request(app.getHttpServer()).get(`${INBOUND_LOTS}/${String(iqc.inboundLotId)}/split-preview`).query({ lotIds: String(iqc.lots[1].lotId) })
       .set('Cookie', noSortCookie).expect(200);
     const nc = await rejectedIqc();
-    await decide(nc.nonconformanceId, { dispositionTypeCode: 'SORT', lotIds: [nc.lots[2].lotId], reason: '선별' }, 403, noSortCookie);
+    await decide(nc.nonconformanceId, { dispositionTypeCode: 'SORT', lotIds: [nc.lots[2].lotId], reason: '선별' }, 403, noDecideCookie);
   });
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
