@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { localToday } from '../../app/dashboard/dashboard-scope';
-import { ContractException } from '../../common/errors';
+import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { pageRequest, type PageMeta } from '../../common/pagination';
 import {
   ensureMaterialLotsWithin,
@@ -22,6 +22,8 @@ export interface MaterialLotTabQuery {
   supplierId: number;
   itemId: number;
   tab: MaterialLotTab;
+  /** 주면 그 P/O 라인 몫 자동 LOT 만 — 미출력이면 그 라인 몫만 만든다(POP P/O 별 발행 · 사용자 2026-11-30). */
+  purchaseOrderLineId?: number;
   page?: number;
   size?: number;
 }
@@ -60,6 +62,7 @@ export class MaterialLotTabService {
     items: MaterialLotTabRowView[]; page: PageMeta; generation: MaterialLotGeneration | null;
   }> {
     const page = pageRequest(query);
+    if (query.purchaseOrderLineId !== undefined) await this.assertLine(query, query.purchaseOrderLineId);
     if (query.tab !== 'UNPRINTED') {
       const { rows, total } = await this.tabPage(this.prisma, query, page.skip, page.take);
       return { items: await this.rowViews(rows, page.skip), page: { page: page.page, size: page.size, total }, generation: null };
@@ -95,6 +98,18 @@ export class MaterialLotTabService {
     }
   }
 
+  /** 라인이 그 공장·공급사·품목의 것이어야 한다 — 아니면 다른 조합의 몫을 만들게 된다. */
+  private async assertLine(query: MaterialLotTabQuery, lineId: number): Promise<void> {
+    const found = await this.prisma.purchase_order_line.count({
+      where: { purchase_order_line_id: lineId, item_id: query.itemId,
+        purchase_order: { plant_id: query.plantId, supplier_id: query.supplierId } },
+    });
+    if (found > 0) return;
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      field('purchaseOrderLineId', ERROR_CODE.INVALID, '고른 공장·공급사·품목의 P/O 라인이 아닙니다.'),
+    ]);
+  }
+
   async plantToday(plantId: number): Promise<string> {
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     return localToday(new Date(), plant?.timezone_code ?? 'Asia/Ho_Chi_Minh');
@@ -121,7 +136,9 @@ export class MaterialLotTabService {
                (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'ACTIVE') AS received_at,
                (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'VOIDED') AS voided_at
           FROM trace.lot l
-         WHERE l.plant_id = ${query.plantId} AND l.item_id = ${query.itemId} AND l.lot_type_code = 'MATERIAL' AND ${combo})
+         WHERE l.plant_id = ${query.plantId} AND l.item_id = ${query.itemId} AND l.lot_type_code = 'MATERIAL' AND ${combo}
+               ${query.purchaseOrderLineId === undefined ? Prisma.empty : Prisma.sql`AND l.lot_id IN (SELECT lot_id FROM trace.material_lot_po_plan
+                 WHERE purchase_order_line_id = ${query.purchaseOrderLineId})`})
       SELECT t.lot_id, t.received_at, t.voided_at FROM t WHERE ${tab.where}`;
     const [counted] = await db.$queryRaw<{ total: bigint }[]>`SELECT count(*) AS total FROM (${filtered}) f`;
     const total = Number(counted.total);
