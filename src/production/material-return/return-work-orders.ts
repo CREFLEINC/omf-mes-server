@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { ISSUE_REQUEST_PATH, WORK_ORDER_ISSUE_POSTED } from '../../core/material-issue/work-order-issues';
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
 
 /**
@@ -24,15 +25,10 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
     WITH latest AS (
       SELECT DISTINCT ON (gil.lot_id) gil.lot_id, gil.goods_issue_line_id, gil.issue_qty, gi.issued_at, mir.work_order_id,
              mi.item_id AS material_item_id, mi.item_code AS material_item_code, mi.item_name AS material_item_name
-        FROM logistics.goods_issue_line gil
-        JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-        JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
-        JOIN logistics.material_issue_request_line mirl ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
-        JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id
+        FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
         JOIN trace.lot l ON l.lot_id = gil.lot_id
         JOIN mdm.item mi ON mi.item_id = l.item_id
-       WHERE gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL
-         AND mir.request_type_code = 'WORK_ORDER' AND mir.work_order_id IS NOT NULL
+       WHERE ${WORK_ORDER_ISSUE_POSTED}
          AND l.lot_type_code = 'MATERIAL' AND l.status_code IN ('NORMAL', 'DEFECTIVE')
          ${plantId === null ? Prisma.empty : Prisma.sql`AND l.plant_id = ${plantId}`}
        ORDER BY gil.lot_id, gi.issued_at DESC, gil.goods_issue_line_id DESC

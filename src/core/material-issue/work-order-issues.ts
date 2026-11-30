@@ -1,0 +1,56 @@
+import { Prisma } from '@prisma/client';
+
+/**
+ * W/O 귀속 출고(피처 020 research R-5) — 출고 라인 → 피킹 라인 → 출고 요청 라인 → 출고 요청(`request_type_code = 'WORK_ORDER'`).
+ * 생산(투입 검사·최종 마감·반납 귀속·소모 조정)은 피킹·출고 줄을 이 조회와 SQL 조각으로만 읽는다(I-8 §9-4 인계 규약을 대신한다).
+ * 피킹 지시는 출고 요청 하나 = W/O 하나이고 부분 출고는 분할 LOT 이 되므로(008) 현장에 나간 LOT 하나는 W/O 하나의 것이다.
+ * 보충(REPLENISHMENT) 요청 출고는 W/O 에 귀속되지 않는다.
+ */
+
+/** `logistics.goods_issue_line gil` 뒤에 붙이는 경로 — 요청 쪽은 LEFT 라 W/O 경로가 아닌 줄도 남는다(반납 귀속 후보). */
+export const ISSUE_REQUEST_PATH = Prisma.sql`
+      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+      LEFT JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
+      LEFT JOIN logistics.material_issue_request_line mirl ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
+      LEFT JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id`;
+
+/** W/O 귀속 출고 줄 — 전기됐고 취소 안 된 W/O 요청 경로. `ISSUE_REQUEST_PATH` 와 함께 쓴다. */
+export const WORK_ORDER_ISSUE_POSTED = Prisma.sql`gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL
+       AND mir.request_type_code = 'WORK_ORDER' AND mir.work_order_id IS NOT NULL`;
+
+/** W/O 귀속 출고 한 줄 — 수량·단위는 출고 줄 그대로, `lotUomId` 는 LOT 재고 단위. */
+export interface WorkOrderIssueLine {
+  goodsIssueLineId: bigint;
+  itemId: bigint;
+  lotId: bigint;
+  lotNo: string;
+  lotUomId: bigint;
+  lotTypeCode: string;
+  qty: Prisma.Decimal;
+  uomId: bigint;
+  issuedAt: Date;
+}
+
+type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
+
+interface Row {
+  goods_issue_line_id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string;
+  issue_qty: Prisma.Decimal; uom_id: bigint; issued_at: Date;
+}
+
+/** 그 W/O 귀속 출고 줄, 출고 시각 순(같으면 줄 id 순). `lotIds` 를 주면 그 LOT 만. */
+export async function workOrderIssueLines(db: Db, workOrderId: bigint, options: { lotIds?: readonly bigint[] } = {}): Promise<WorkOrderIssueLine[]> {
+  if (options.lotIds !== undefined && options.lotIds.length === 0) return [];
+  const lots = options.lotIds === undefined ? Prisma.empty : Prisma.sql`AND gil.lot_id = ANY(${[...new Set(options.lotIds)]}::bigint[])`;
+  const rows = await db.$queryRaw<Row[]>`
+    SELECT gil.goods_issue_line_id, gil.item_id, gil.lot_id, l.lot_no, l.uom_id AS lot_uom_id, l.lot_type_code,
+           gil.issue_qty, gil.uom_id, gi.issued_at
+      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+      JOIN trace.lot l ON l.lot_id = gil.lot_id
+     WHERE mir.work_order_id = ${workOrderId} AND ${WORK_ORDER_ISSUE_POSTED} ${lots}
+     ORDER BY gi.issued_at, gil.goods_issue_line_id`;
+  return rows.map((row) => ({
+    goodsIssueLineId: row.goods_issue_line_id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id,
+    lotTypeCode: row.lot_type_code, qty: new Prisma.Decimal(row.issue_qty), uomId: row.uom_id, issuedAt: row.issued_at,
+  }));
+}
