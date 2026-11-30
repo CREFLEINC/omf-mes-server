@@ -1,0 +1,90 @@
+import { Prisma } from '@prisma/client';
+
+/**
+ * 최종 마감 소모 대조(피처 020 FR-001~004·022b · state-model §3) — 자재 품목마다 기대 소모와 실제 소모를 견주고 막힘을 가른다.
+ *
+ * - 기대 = BOM 개당 소모량 × 실적 합(재고 단위, 줄마다 올림 뒤 합 — 호출자가 셈). 재고 단위로 못 바꾸면 `null` → 환산 불가.
+ * - 실제 = Σ LOT 남은 양(출고 − 반영 반납 − 폐기, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
+ * - 허용 오차 0 — 차이가 0 이 아니면 불일치다.
+ * ⛔ 순수 함수다 — LOT 셈(반영 반납 max·투입 확인 대상)은 호출자가 정해 넘긴다.
+ */
+
+export type ReconcileJudgement = 'MATCH' | 'SURPLUS' | 'SHORTAGE' | 'UOM_UNCONVERTIBLE';
+
+/** 자재 LOT 하나의 대조 재료(재고 단위). `unconfirmed` = 투입 확인 대상인데 스캔·확인·채움이 없다. */
+export interface ReconcileLot {
+  lotNo: string;
+  itemId: bigint;
+  issued: Prisma.Decimal;
+  returned: Prisma.Decimal;
+  scrapped: Prisma.Decimal;
+  filled: Prisma.Decimal;
+  remaining: Prisma.Decimal;
+  unconfirmed: boolean;
+}
+
+export interface ReconcileRow {
+  itemId: bigint;
+  expectedQty: Prisma.Decimal | null;
+  issuedQty: Prisma.Decimal;
+  returnedQty: Prisma.Decimal;
+  scrappedQty: Prisma.Decimal;
+  filledQty: Prisma.Decimal;
+  actualQty: Prisma.Decimal;
+  diffQty: Prisma.Decimal | null;
+  judgement: ReconcileJudgement;
+}
+
+export type ReconcileBlocker =
+  | { code: 'CONSUMPTION_MISMATCH'; items: { itemId: bigint; diffQty: Prisma.Decimal | null; judgement: ReconcileJudgement }[] }
+  | { code: 'INPUT_UNCONFIRMED'; lotNos: string[] };
+
+const ZERO = new Prisma.Decimal(0);
+
+function judge(expected: Prisma.Decimal | null, actual: Prisma.Decimal): { diff: Prisma.Decimal | null; judgement: ReconcileJudgement } {
+  if (expected === null) return { diff: null, judgement: 'UOM_UNCONVERTIBLE' };
+  const diff = actual.minus(expected);
+  return { diff, judgement: diff.isZero() ? 'MATCH' : diff.greaterThan(0) ? 'SURPLUS' : 'SHORTAGE' };
+}
+
+/**
+ * 품목마다 대조 줄 — BOM 품목(기대)과 출고·채움 품목을 합친다. BOM 에 없는 품목은 기대 0(US1-4), 출고 없는 BOM 품목은 실제 0.
+ * 순서는 BOM 품목(넘긴 순서) 다음 나머지(LOT 이 나온 순서).
+ */
+export function reconcileRows(expected: ReadonlyMap<bigint, Prisma.Decimal | null>, lots: readonly ReconcileLot[]): ReconcileRow[] {
+  const order = [...expected.keys()];
+  for (const lot of lots) if (!order.includes(lot.itemId)) order.push(lot.itemId);
+  return order.map((itemId) => {
+    const mine = lots.filter((lot) => lot.itemId === itemId);
+    const sum = (pick: (lot: ReconcileLot) => Prisma.Decimal) => mine.reduce((acc, lot) => acc.plus(pick(lot)), ZERO);
+    const actualQty = sum((lot) => lot.remaining).plus(sum((lot) => lot.filled));
+    const expectedQty = expected.has(itemId) ? (expected.get(itemId) ?? null) : ZERO;
+    const { diff, judgement } = judge(expectedQty, actualQty);
+    return {
+      itemId, expectedQty, issuedQty: sum((lot) => lot.issued), returnedQty: sum((lot) => lot.returned), scrappedQty: sum((lot) => lot.scrapped),
+      filledQty: sum((lot) => lot.filled), actualQty, diffQty: diff, judgement,
+    };
+  });
+}
+
+/** 최종 마감을 막는 사유 — 불일치·환산 불가 품목, 투입 확인 안 된 LOT. 둘 다면 둘 다 싣는다(FR-004). */
+export function reconcileBlockers(rows: readonly ReconcileRow[], lots: readonly ReconcileLot[]): ReconcileBlocker[] {
+  const blockers: ReconcileBlocker[] = [];
+  const mismatched = rows.filter((row) => row.judgement !== 'MATCH');
+  if (mismatched.length > 0) {
+    blockers.push({ code: 'CONSUMPTION_MISMATCH', items: mismatched.map((row) => ({ itemId: row.itemId, diffQty: row.diffQty, judgement: row.judgement })) });
+  }
+  const unconfirmed = lots.filter((lot) => lot.unconfirmed).map((lot) => lot.lotNo);
+  if (unconfirmed.length > 0) blockers.push({ code: 'INPUT_UNCONFIRMED', lotNos: unconfirmed });
+  return blockers;
+}
+
+/** BOM 소요 줄(재고 단위 환산 뒤)을 품목으로 합친다 — 한 줄이라도 환산이 안 되면 그 품목은 `null`(같은 품목 두 줄도 줄마다 올림 뒤 합). */
+export function expectedByItem(lines: readonly { itemId: bigint; stockQty: Prisma.Decimal | null }[]): Map<bigint, Prisma.Decimal | null> {
+  const expected = new Map<bigint, Prisma.Decimal | null>();
+  for (const line of lines) {
+    const seen = expected.get(line.itemId);
+    expected.set(line.itemId, line.stockQty === null || seen === null ? null : (seen ?? ZERO).plus(line.stockQty));
+  }
+  return expected;
+}
