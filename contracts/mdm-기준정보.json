@@ -21031,8 +21031,9 @@
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
       "type": "boolean",
-      "default": false,
-      "example": false
+      "default": true,
+      "example": true,
+      "description": "투입 스캔 사용(피처 017 FR-025) — 켜짐(기본): POP 투입 스캔이 최종 마감 매칭 재료다. 꺼짐: POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다. 추적 시스템 연동이 만드는 자동 Routing 은 꺼짐이다. 화면 이름 「투입 스캔 사용」"
      },
      "productionResultManaged": {
       "x-source-column": "production_result_managed",
@@ -21175,8 +21176,9 @@
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
       "type": "boolean",
-      "default": false,
-      "example": false
+      "default": true,
+      "example": true,
+      "description": "투입 스캔 사용(피처 017 FR-025) — 켜짐(기본): POP 투입 스캔이 최종 마감 매칭 재료다. 꺼짐: POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다. 추적 시스템 연동이 만드는 자동 Routing 은 꺼짐이다. 화면 이름 「투입 스캔 사용」"
      },
      "productionResultManaged": {
       "x-source-column": "production_result_managed",

@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../../production/work-order/final-close-guard';
 import { INBOUND_LOT_TARGET, iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
 import { DefectRecordView, defectRecordView } from './defect-view';
 
@@ -96,29 +97,43 @@ export class DefectRecordWriteService {
       select: { worker_id: true },
     }))?.worker_id ?? null;
 
-    const row = await this.prisma.defect_record.create({
-      data: {
-        source_type_code: input.sourceCode,
-        defect_code_id: BigInt(input.defectCodeId),
-        defect_qty: new Prisma.Decimal(input.defectQty),
-        uom_id: BigInt(input.uomId),
-        detected_at: new Date(input.detectedAt),
-        occurred_at: input.occurredAt == null ? null : new Date(input.occurredAt),
-        occurrence_process_id: processes.occurrence,
-        detection_process_id: processes.detection,
-        inspection_result_id: optionalId(input.inspectionResultId),
-        production_result_id: optionalId(input.productionResultId),
-        source_document_id: material === null ? null : material.consumptionId,
-        work_order_id: target.workOrderId,
-        lot_id: target.lotId,
-        defect_description: input.defectDescription ?? null,
-        equipment_id: optionalId(input.equipmentId),
-        mold_id: optionalId(input.moldId),
-        worker_id: workerId,
-        created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
-      },
+    const finalCloseTarget = target.workOrderId ?? (await this.resultWorkOrderOf(input.productionResultId));
+    const row = await this.prisma.$transaction(async (tx) => {
+      // 최종 마감된 W/O 의 불량은 받지 않는다 — 매칭의 생산 수량(불량 몫)이 바뀐다(피처 017 FR-012). W/O 는 FOR SHARE 로 읽는다.
+      if (finalCloseTarget !== null) await assertNotFinalized(tx, finalCloseTarget, 'DEFECT');
+      return tx.defect_record.create({
+        data: {
+          source_type_code: input.sourceCode,
+          defect_code_id: BigInt(input.defectCodeId),
+          defect_qty: new Prisma.Decimal(input.defectQty),
+          uom_id: BigInt(input.uomId),
+          detected_at: new Date(input.detectedAt),
+          occurred_at: input.occurredAt == null ? null : new Date(input.occurredAt),
+          occurrence_process_id: processes.occurrence,
+          detection_process_id: processes.detection,
+          inspection_result_id: optionalId(input.inspectionResultId),
+          production_result_id: optionalId(input.productionResultId),
+          source_document_id: material === null ? null : material.consumptionId,
+          work_order_id: target.workOrderId,
+          lot_id: target.lotId,
+          defect_description: input.defectDescription ?? null,
+          equipment_id: optionalId(input.equipmentId),
+          mold_id: optionalId(input.moldId),
+          worker_id: workerId,
+          created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
+        },
+      });
     });
     return defectRecordView(row);
+  }
+
+  /** W/O 를 싣지 않은 실적 불량 — 그 실적의 W/O 가 최종 마감 판정 대상이다. */
+  private async resultWorkOrderOf(productionResultId: number | null | undefined): Promise<bigint | null> {
+    if (productionResultId == null) return null;
+    const result = await this.prisma.production_result.findUnique({
+      where: { production_result_id: BigInt(productionResultId) }, select: { work_order_id: true },
+    });
+    return result?.work_order_id ?? null;
   }
 
   /**
@@ -149,6 +164,7 @@ export class DefectRecordWriteService {
     target: { inspectionResultId: bigint; lotId: bigint | null; workOrderId: bigint | null; detectedAt: Date },
     actor: { appUserId?: number; workerId?: bigint | null },
   ): Promise<void> {
+    if (target.workOrderId !== null && prepared.rows.length > 0) await assertNotFinalized(tx, target.workOrderId, 'DEFECT');
     for (const row of prepared.rows) {
       await tx.defect_record.create({
         data: {

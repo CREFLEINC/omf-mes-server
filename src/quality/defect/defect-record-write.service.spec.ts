@@ -14,6 +14,7 @@ function harness(options: {
   iqcProcess?: boolean;
   result?: { lot_id: bigint | null; work_order_id: bigint | null } | null;
   consumption?: Row | null;
+  finalized?: boolean;
 } = {}) {
   const created: Row[] = [];
   const prisma = {
@@ -51,6 +52,10 @@ function harness(options: {
         };
       },
     },
+    production_result: { findUnique: async () => ({ work_order_id: 41n }) },
+    // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전이다.
+    $queryRaw: async () => [{ finalized: options.finalized === true }],
+    $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
   } as unknown as PrismaService;
   return { service: new DefectRecordWriteService(prisma), created };
 }
@@ -181,6 +186,15 @@ describe('자재 불량(MATERIAL)', () => {
     detectedAt: '2026-10-16T01:00:00Z',
     lotId: 20,
     ...extra,
+  });
+
+  it('US3-2·FR-012 그 W/O 가 최종 마감됐으면 400 STATE_LOCKED 「…불량을 등록할 수 없습니다」, 저장하지 않는다', async () => {
+    const { service, created } = harness({ finalized: true });
+    const error = await service.create(material(), { appUserId: 9 }).catch((e: unknown) => e);
+    expect(firstError(error)).toEqual({
+      scope: 'field', field: 'workOrderId', code: 'STATE_LOCKED', message: '최종 마감된 작업지시라 불량을 등록할 수 없습니다',
+    });
+    expect(created).toEqual([]);
   });
 
   it('투입 기록에서 작업지시와 투입 공정을 채운다', async () => {

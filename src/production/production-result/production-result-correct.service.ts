@@ -5,6 +5,7 @@ import { assertNotBlank, optional } from '../../common/master';
 import { Tx } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { CORRECT_APPROVAL_TARGET_TYPE, CORRECT_APPROVAL_TYPE, lockResult } from './production-result-approval.service';
 import { QTY_COLUMNS, resultQuantities } from './production-result-rules';
@@ -79,6 +80,8 @@ export class ProductionResultCorrectService {
     // ⭐ 자물쇠 «순서»가 W/O → 실적이다 — 두 자물쇠를 반대로 쥐면 등록(PR ②)과 교착한다
     //    (I-4 R-1 「잠금 오름차순」의 이 도메인판).
     await lockWorkOrder(tx, workOrderId);
+    // 최종 마감 뒤에는 매칭 재료(생산 수량)가 바뀌지 않는다 — 정정을 받지 않는다(피처 017 FR-012).
+    await assertNotFinalized(tx, BigInt(workOrderId), 'CORRECT');
     await lockResult(tx, productionResultId);
     const original = await tx.production_result.findUniqueOrThrow({
       where: { production_result_id: BigInt(productionResultId) },

@@ -8,9 +8,13 @@ import { BOM_COMPONENT_SELECT } from '../../core/bom';
 import { recordLateInputGenealogyWithin, WIP_LOT_TYPE } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
+
+/** 투입 스캔을 쓰지 않는 공정(Routing 「투입 스캔 사용」 꺼짐)의 사람 투입 거절 문구(피처 017 FR-028 · contracts §4). */
+export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
 
 /** 채번 문서 유형 — 규칙 미등재라 `DEFAULT_PREFIX` 의 `MC` 로 자동 등재된다(§3-11). */
 const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
@@ -101,6 +105,8 @@ export class MaterialConsumptionService {
     resolved: Resolved,
     consumptionNo: string,
   ): Promise<MaterialConsumptionView> {
+    // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
+    await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
     if (resolved.wip) await assertWipRemainingWithin(tx, BigInt(body.lotId), body.inputQty);
     const created = await tx.material_consumption.create({
       data: {
@@ -158,6 +164,8 @@ export class MaterialConsumptionService {
 
     // ⓒ 긴급 W/O 는 오늘 발행되지 않는다 — I-6·문의 040. 계약 ⌜못 찾으면 거절⌝ 에 「길이 없음」도 든다.
     // 계획만 보면 된다 — `bom_id`·`production_order.plant_id` 가 둘 다 NOT NULL 이라 갈래가 하나다.
+    // 투입 스캔을 쓰지 않는 공정은 사람 투입을 받지 않는다 — 최종 마감이 W/O 출고로 매칭한다(피처 017 FR-028). 백플러시는 이 길을 타지 않는다.
+    if (!workOrder.routing_operation.material_input_managed) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, INPUT_SCAN_OFF_MESSAGE));
     const plan = workOrder.production_plan;
     if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
     // 반제품은 BOM 이 아니라 같은 품목·바로 앞 공정으로 받는다(피처 016 R-3). 나머지(작업자·상태·멱등·계보)는 자재와 같다.
@@ -201,7 +209,7 @@ export class MaterialConsumptionService {
         select: {
           item_id: true,
           production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true } } } },
-          routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true } },
+          routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
         },
       }),
       this.prisma.lot.findUnique({

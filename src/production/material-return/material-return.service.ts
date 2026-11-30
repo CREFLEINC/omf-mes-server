@@ -106,7 +106,7 @@ export class MaterialReturnService {
     const lotIds = [...new Set(body.lines.map((line) => BigInt(line.lotId)))].sort((a, b) => (a < b ? -1 : 1));
     // 같은 LOT 동시 반납은 이 자물쇠로 줄을 서고, 뒤의 것은 아래 재계산의 반납 가능 양에 걸린다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${lotIds}::bigint[]) ORDER BY lot_id FOR NO KEY UPDATE`;
-    const lines = await this.plan(tx, body, plantId);
+    const lines = await this.plan(tx, body, plantId, true);
     const occurredAt = new Date(body.occurredAt);
 
     for (const line of lines.filter((row) => row.addDesignation)) {
@@ -163,8 +163,10 @@ export class MaterialReturnService {
   }
 
   /** 줄마다 반납 판정·귀속·받는 위치. 막히면 400(줄 자리)·409(미지정 위치 확인)를 한 번에 낸다. */
-  private async plan(db: Prisma.TransactionClient | PrismaService, body: MaterialReturnReceive, plantId: bigint | null): Promise<PlannedLine[]> {
-    const facts = await loadReturnLots(db, this.finalClose, body.lines.map((line) => BigInt(line.lotId)), plantId);
+  private async plan(
+    db: Prisma.TransactionClient | PrismaService, body: MaterialReturnReceive, plantId: bigint | null, lock = false,
+  ): Promise<PlannedLine[]> {
+    const facts = await loadReturnLots(db, this.finalClose, body.lines.map((line) => BigInt(line.lotId)), plantId, lock);
     const errors: ErrorItem[] = [];
     const planned: PlannedLine[] = [];
     let confirmNeeded: ErrorItem | null = null;

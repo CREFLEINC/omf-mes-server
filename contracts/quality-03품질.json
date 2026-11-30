@@ -498,7 +498,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 불량을 등록할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014). W/O 를 싣지 않아도 실적(productionResultId)·자재 투입 기록으로 정해지는 W/O 를 본다.",
       "content": {
        "application/json": {
         "schema": {
