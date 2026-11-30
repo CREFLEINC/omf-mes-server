@@ -96,7 +96,10 @@ describe('POP MES W/O 단건 범위 — 범위 밖 까닭이 W/O 상태뿐이면
 
 describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 ∧ 최종 마감 전 W/O 를 읽는다(피처 020 계약 §7)', () => {
   const DETAIL = 'GET /production/work-orders/{workOrderId}';
-  /** 단말 1 은 「반납 가능」, 단말 2 는 아니다. W/O 21 은 마감·최종 마감 전, 22 는 최종 마감됨, 23 은 남의 공장 마감 W/O 다. */
+  /**
+   * 단말 1 은 「반납 가능」(반납만 켬), 단말 2 는 아니다. W/O 21 은 마감·최종 마감 전, 22 는 최종 마감됨, 23 은 남의 공장 마감 W/O,
+   * 24 는 이 단말 공정 매핑 밖의 진행 중 W/O 다.
+   */
   const returner = { ...pop, terminalId: 1n };
   const plain = { ...pop, terminalId: 2n };
   const returnPrisma = {
@@ -106,11 +109,12 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
         Promise.resolve(where.can_return_material === true && where.terminal_id === 1n ? { terminal_process_id: 9n } : null),
     },
     work_order: {
-      findFirst: ({ where }: { where: { work_order_id: bigint; status_code?: string; work_order_final_close?: unknown;
+      findFirst: ({ where }: { where: { work_order_id: bigint; OR?: unknown;
         production_line: { plant_id: bigint }; closed_at?: unknown } }) => {
-        // 반납 읽기 조건(CLOSED ∧ 최종 마감 전) — 21 만 맞는다.
-        if (where.status_code === 'CLOSED') {
-          return Promise.resolve(where.work_order_id === 21n && where.production_line.plant_id === 3n ? { work_order_id: 21n } : null);
+        // 반납 읽기 조건(진행 중 또는 CLOSED ∧ 최종 마감 전) — 21(마감)·24(진행 중)만 맞는다.
+        if (where.OR !== undefined) {
+          return Promise.resolve([21n, 24n].includes(where.work_order_id) && where.production_line.plant_id === 3n
+            ? { work_order_id: where.work_order_id } : null);
         }
         // 열린 W/O 조건(`ownWorkOrder`)은 아무것도 안 맞고, 상태 까닭 조회는 21·22 를 마감으로 낸다.
         if (where.closed_at === null) return Promise.resolve(null);
@@ -148,6 +152,12 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
 
   it('단건 — 최종 마감된 W/O 는 반납 가능 단말도 거절한다', async () => {
     await expect(detail(returner, '22')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('진행 중 — 반납만 켠 단말도 open 목록·공정 매핑 밖 진행 중 W/O 단건을 읽는다, 반납 권한 없는 단말은 그 단건 401', async () => {
+    await expect(list(returner, { open: 'true', q: 'WO', page: '1', size: '20' })).resolves.toBeUndefined();
+    await expect(detail(returner, '24')).resolves.toBeUndefined();
+    await expect(detail(plain, '24')).rejects.toMatchObject({ status: 401 });
   });
 
   it('단건 — 남의 공장 마감 W/O 는 「범위 밖」', async () => {

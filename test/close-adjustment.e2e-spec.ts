@@ -256,6 +256,23 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(finalized.body.errors[0].message).toBe('이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.');
   });
 
+  it('계약 §7 P-02-16 반납만 켠 POP 도 진행 중 W/O 를 open 목록(공장 전체)·단건으로 읽고 현장 반납한다 · 매핑 없는 POP 은 401', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const a = await fx.issuedLot(workOrderId, 50, AT(0, 10));
+    const { work_order_no: workOrderNo } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const listPath = `/api/production/work-orders?open=true&q=${encodeURIComponent(workOrderNo)}&page=1&size=20`;
+    const detailPath = `/api/production/work-orders/${workOrderId}`;
+    const ids = (body: { items: { workOrderId: number }[] }) => body.items.map((item) => item.workOrderId);
+    const pop = await fx.pop(`R-${fx.wip.next()}`, { can_return_material: true });
+    expect(ids((await fx.asPop(fx.http().get(listPath), pop).expect(200)).body)).toEqual([Number(workOrderId)]);
+    expect((await fx.asPop(fx.http().get(detailPath), pop).expect(200)).body).toMatchObject({ workOrderId: Number(workOrderId) });
+    await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 3 }).expect(201);
+    // 아무 기능도 안 켠 매핑 — 목록에 안 나오고 단건 401.
+    const none = await fx.pop(`N-${fx.wip.next()}`, {});
+    expect(ids((await fx.asPop(fx.http().get(listPath), none).expect(200)).body)).toEqual([]);
+    await fx.asPop(fx.http().get(detailPath), none).expect(401);
+  });
+
   it('US6-11 반제품 투입은 지금 규칙(출고 검사 없음) — 앞 공정 반제품 LOT 은 출고 없이 투입된다', async () => {
     const first = await fx.released('abc1_10', 100, 1);
     await fx.result(first.workOrderId, first.slots[0].lot_id, 100, AT(2)).expect(201);
