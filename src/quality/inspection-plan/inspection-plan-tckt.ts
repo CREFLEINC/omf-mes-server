@@ -45,7 +45,6 @@ export function parseTcktSheet(sheet: Worksheet): ImportParse {
   const type = typeOf(grid);
   if (type === null) return unreadable('기준서 제목에서 검사유형(IQC·PQC·OQC)을 찾지 못했습니다.');
 
-  const issued = valueOf(grid, 'NGÀY BAN HÀNH', (v) => isoDate(v) !== null);
   const product = valueOf(grid, 'TÊN SẢN PHẨM');
   const model = valueOf(grid, 'MODEL');
   const codes = (valueOf(grid, 'CODE NO') ?? '').split(/[/,]/).map((c) => c.trim()).filter((c) => c !== '' && c !== '-');
@@ -54,7 +53,7 @@ export function parseTcktSheet(sheet: Worksheet): ImportParse {
   if (lines === null) return unreadable('기준서에서 검사 항목 표(Hạng mục kiểm tra)를 찾지 못했습니다.');
   if (lines.length === 0) return unreadable('기준서에 검사 항목이 없습니다.');
 
-  const version = versionOf(lines, type, issued);
+  const version = versionOf(lines, type);
   const base = `${docNo}-${type}`;
   const plans = codes.length > 1 ? codes.map((code) => ({ planCode: `${base}-${code}`, code })) : [{ planCode: base, code: codes[0] ?? null }];
 
@@ -249,7 +248,7 @@ export function parseSpec(spec: string): { target: number; lower: number; upper:
  * AQL 은 어느 항목이든 적힌 값(보통 외관), 합격판정개수는 「c=0」의 수, 불합격판정개수는 그다음 수다.
  * 샘플 개수는 「n=5」·「n=1shot」·「1 Shot」의 수 — 「n=2g」처럼 무게면 개수가 아니다.
  */
-function versionOf(lines: Line[], type: string, issued: string | null): { write: ImportRow['version']; problems: { field: string; message: string }[] } {
+function versionOf(lines: Line[], type: string): { write: ImportRow['version']; problems: { field: string; message: string }[] } {
   const lead = lines.find((l) => l.numeric && l.frequency !== null) ?? lines.find((l) => l.frequency !== null) ?? lines[0];
   const aql = lines.map((l) => l.sample ?? '').find((s) => /AQL/i.test(s));
   const aqlValue = aql === undefined ? null : Number((aql.match(/\d+(?:[.,]\d+)?/g) ?? []).at(-1)?.replace(',', '.') ?? NaN);
@@ -259,8 +258,6 @@ function versionOf(lines: Line[], type: string, issued: string | null): { write:
   const frequency = frequencyOf(lead.frequency, type);
   return {
     write: {
-      effectiveFrom: issued === null ? null : isoDate(issued),
-      effectiveTo: null,
       samplingMethodCode: /SHOT/i.test(lead.sample ?? '') ? 'SAMPLE_BY_UNIT' : 'SAMPLE_BY_LOT',
       samplingRatio: null,
       samplingQty: count,
@@ -294,16 +291,6 @@ function frequencyOf(text: string | null, type: string): { code: string; interva
   const perDay = /^(\d+)\s*LẦN\s*\/\s*NGÀY/.exec(value);
   if (perDay && Number(perDay[1]) > 0) return { code: 'TIME_INTERVAL', interval: Number((24 / Number(perDay[1])).toFixed(6)) };
   if (/^\d+\s*LẦN\s*\/\s*CA/.test(value)) return { code: 'SHIFT', interval: null };
-  return null;
-}
-
-/** 「2026.07.13」「2023-11-07」(년 먼저) · 「04.09.2025」(베트남식 일.월.년) */
-function isoDate(value: string): string | null {
-  const pad = (v: string): string => v.padStart(2, '0');
-  const ymd = /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})$/.exec(value);
-  if (ymd) return `${ymd[1]}-${pad(ymd[2])}-${pad(ymd[3])}`;
-  const dmy = /^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$/.exec(value);
-  if (dmy) return `${dmy[3]}-${pad(dmy[2])}-${pad(dmy[1])}`;
   return null;
 }
 

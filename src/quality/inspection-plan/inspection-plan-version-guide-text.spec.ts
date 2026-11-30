@@ -60,7 +60,6 @@ describe('검사 기준 버전 안내 문구', () => {
   };
 
   const write = (over: Partial<VersionWrite>): VersionWrite => ({
-    effectiveFrom: '2026-11-10',
     samplingMethodCode: 'FULL_INSPECTION',
     inspectionFrequencyCode: 'PRODUCTION_LOT',
     ...over,
@@ -143,7 +142,7 @@ describe('검사 기준 버전 안내 문구', () => {
     const row = baseRow();
     const { service } = setup(row);
 
-    const result = await service.update(13, 1, { effectiveFrom: '2026-11-10', samplingMethodCode: 'FULL_INSPECTION' });
+    const result = await service.update(13, 1, { samplingMethodCode: 'FULL_INSPECTION' });
 
     expect(result.inspectionPlanVersion).toMatchObject({ inspectionFrequencyCode: 'PRODUCTION_LOT' });
   });
@@ -155,7 +154,7 @@ describe('검사 기준 버전 안내 문구', () => {
     (prisma.inspection_plan_version as Record<string, unknown>).findFirst = jest.fn(async () => null);
 
     await expect(
-      service.create({ effectiveFrom: '2026-11-10', samplingMethodCode: 'FULL_INSPECTION', inspectionPlanId: 6 }),
+      service.create({ samplingMethodCode: 'FULL_INSPECTION', inspectionPlanId: 6 }),
     ).resolves.toBeDefined();
   });
 

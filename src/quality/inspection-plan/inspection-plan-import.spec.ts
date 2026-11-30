@@ -14,7 +14,7 @@ async function workbook(rows: unknown[][], header = HEADER): Promise<Buffer> {
 }
 
 describe('검사기준 엑셀 읽기', () => {
-  it('머리글 이름으로 열을 찾고 코드값은 대문자로, 날짜는 날짜 부분만 읽는다', async () => {
+  it('머리글 이름으로 열을 찾고 코드값은 대문자로 읽는다 — 유효 시작일 칸은 읽지 않는다(서버가 정한다)', async () => {
     const buffer = await workbook([
       ['P-1', '기준', 'iqc', new Date(Date.UTC(2026, 9, 1)), 'full', 'lot', 1, 'A', '외관', 'numeric', 1, 2, 'N'],
     ]);
@@ -23,9 +23,10 @@ describe('검사기준 엑셀 읽기', () => {
     expect(rows[0]).toMatchObject({
       index: 0,
       plan: { inspectionPlanCode: 'P-1', inspectionTypeCode: 'IQC' },
-      version: { effectiveFrom: '2026-10-01', samplingMethodCode: 'FULL' },
+      version: { samplingMethodCode: 'FULL' },
       item: { inspectionItemCode: 'A', dataTypeCode: 'NUMERIC', lowerLimit: 1, upperLimit: 2, requiredFlag: false },
     });
+    expect(rows[0].version).not.toHaveProperty('effectiveFrom');
   });
 
   it('빈 행은 건너뛰되 엑셀 행 번호는 그대로 두고, 필수 머리글이 없으면 읽을 수 없다', async () => {
@@ -51,7 +52,7 @@ describe('검사기준 엑셀 묶음 검사', () => {
     expect(checkGroup(groups[0])).toEqual([]);
   });
 
-  it('버전 필수 칸·형식·범위·첫 행과 다른 값을 엑셀 행 번호와 함께 막는다', async () => {
+  it('버전 필수 칸·범위·첫 행과 다른 값을 엑셀 행 번호와 함께 막고, 유효 시작일은 틀려도 묻지 않는다', async () => {
     const { rows } = await parseInspectionPlanWorkbook(await workbook([
       ['P-1', '기준', 'IQC', '2026-13-01', '', 'LOT', 0, 'A', '외관', ''],
       ['P-1', '기준', 'OQC', '', '', '', 1, '', '', 'TEXT'],
@@ -59,9 +60,10 @@ describe('검사기준 엑셀 묶음 검사', () => {
     const errors = checkGroup(groupRows(rows)[0]);
     const fields = errors.map((e) => e.field);
     expect(fields).toEqual(expect.arrayContaining([
-      'effectiveFrom', 'samplingMethodCode', 'sequenceNo', 'dataTypeCode', 'inspectionTypeCode', 'inspectionItemCode', 'inspectionItemName',
+      'samplingMethodCode', 'sequenceNo', 'dataTypeCode', 'inspectionTypeCode', 'inspectionItemCode', 'inspectionItemName',
     ]));
-    expect(errors.find((e) => e.field === 'effectiveFrom')?.message).toMatch(/^엑셀 2행: /);
+    expect(errors.find((e) => e.field === 'samplingMethodCode')?.message).toMatch(/^엑셀 2행: /);
+    expect(fields).not.toContain('effectiveFrom');
     expect(errors.find((e) => e.field === 'inspectionTypeCode')?.message).toMatch(/^엑셀 3행: /);
   });
 });
