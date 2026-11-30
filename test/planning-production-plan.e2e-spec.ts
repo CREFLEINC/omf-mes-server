@@ -477,7 +477,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
 
       for (const workOrder of await workOrdersOf(planId)) {
         expect(workOrder.production_line_id).toBe(BigInt(lineId));
-        expect(workOrder.default_wip_location_id).toBe(BigInt(locationId));
+        // 기본 WIP 위치는 W/O 에 싣지 않는다(d884945b, #1168).
+        expect(workOrder.default_wip_location_id).toBeNull();
         expect(workOrder.default_fg_location_id).toBe(BigInt(locationId));
         // 라인에 비어 있는 칸은 W/O 에도 비운다 — 4M 에서 고른다.
         expect(workOrder.default_scrap_location_id).toBeNull();
@@ -518,7 +519,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
           planned_equipment_id: equipment.equipment_id,
           planned_mold_id: mold.mold_id,
           production_line_id: BigInt(lineId),
-          default_wip_location_id: BigInt(locationId),
+          default_wip_location_id: null, // 기본 WIP 위치는 W/O 에 싣지 않는다(d884945b, #1168).
         });
         for (const workOrder of rest) {
           expect(workOrder).toMatchObject({ planned_equipment_id: null, planned_mold_id: null, production_line_id: null });
@@ -552,9 +553,14 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         });
         await prisma.item_resource_map.create({ data: { plant_id: farPlant.plant_id, item_id: order.item_id, mold_id: farMold.mold_id, is_default: true } });
 
-        const secondPlanId = await createPlan('2026-11-05', 10);
+        // 확정은 설비 시간 중복을 막는다(7c6e09fa, #310) — 다른 날로 확정한 뒤 시각만 첫 W/O 와 겹치게 옮겨 「사용 중」을 본다.
+        const secondPlanId = await createPlan('2026-11-06', 10);
         await confirmPlan(secondPlanId);
         const [secondInjection] = await workOrdersOf(secondPlanId);
+        await prisma.work_order.update({
+          where: { work_order_id: secondInjection.work_order_id },
+          data: { planned_start_at: injection.planned_start_at, planned_end_at: injection.planned_end_at },
+        });
         const second = await request(app.getHttpServer())
           .get(`/api/production/work-orders/${secondInjection.work_order_id}/resource-recommendations`)
           .set('Cookie', cookie)

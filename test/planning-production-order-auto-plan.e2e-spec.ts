@@ -142,6 +142,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
       const orderId = response.body.productionOrderId as number;
 
       expect(response.body.autoPlan).toBeNull();
+      await vacateEquipment();
       const retry = await autoPlan(orderId).expect(200);
       expect(retry.body).toMatchObject({ outcome: 'CONFIRMED', reasons: [] });
     });
@@ -212,6 +213,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
     it('9-1. 같은 오더에 동시에 두 번 불러도 계획은 하나다 — 늦은 쪽은 409 INVALID_STATE 이거나 앞의 계획을 본다', async () => {
       const order = await insertOrder('RACE', items.ok, 25);
       const orderId = Number(order.production_order_id);
+      await vacateEquipment();
 
       const responses = await Promise.all([autoPlan(orderId), autoPlan(orderId)]);
 
@@ -292,6 +294,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
       expect(order.auto_plan_attempted_at).toBeNull();
       expect(await plansOf(Number(order.production_order_id))).toEqual([]);
 
+      await vacateEquipment();
       await autoPlan(Number(order.production_order_id)).expect(200);
       const [plan] = await plansOf(Number(order.production_order_id));
       expect(plan.plan_date.toISOString().slice(0, 10)).toBe(localToday());
@@ -565,6 +568,14 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
       BASE_UNIT: uomCode,
       MES_APPLY_FLAG: 'N',
     };
+  }
+
+  /**
+   * 오늘로 세우는 자동 계획은 모두 같은 설비·같은 근무일 창이라, 앞 시험이 확정한 W/O 가 남아 있으면 확정이
+   * 400 EQUIPMENT_DOUBLE_BOOKED 로 막힌다(설비 중복 배정 차단 7c6e09fa, #310). 설비 점유와 무관한 시험은 앞 W/O 의 계획 시각을 비워 설비를 비운다.
+   */
+  async function vacateEquipment(): Promise<void> {
+    await prisma.work_order.updateMany({ where: { planned_equipment_id: equipmentId }, data: { planned_start_at: null, planned_end_at: null } });
   }
 
   function plansOf(productionOrderId: number) {
