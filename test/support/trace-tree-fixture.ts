@@ -329,6 +329,8 @@ export class TraceTreeFixture {
       `DELETE FROM production.production_result_lot_allocation WHERE lot_id IN (${LOTS})`,
       `DELETE FROM production.production_result WHERE work_order_id IN (${WOS})`,
       `DELETE FROM production.material_consumption WHERE work_order_id IN (${WOS})`,
+      // `workOrder()` 가 최종 마감 줄(LEGACY · 피처 017)을 함께 만든다 — W/O 보다 먼저 지운다.
+      `DELETE FROM production.work_order_final_close WHERE work_order_id IN (${WOS})`,
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${P}-%'`,
       `UPDATE logistics.inbound_receipt_line SET lot_id = NULL WHERE lot_id IN (${LOTS})`,
       `UPDATE trace.lot SET parent_lot_id = NULL, inbound_lot_id = NULL WHERE plant_id = ANY($1::bigint[])`,
