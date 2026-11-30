@@ -1,7 +1,8 @@
 /**
  * 결재 도착 알림 — 상신 때 1단계, 중간 승인 뒤 다음 단계 결재자 한 명에게(omf-all-around#160 · 장부 P-94).
  *
- * 상신 경로 둘로 본다: 재고 조정은 API(`:request-approval`)로, 특채는 상신 코어(`ApprovalService.request`)로.
+ * 상신 경로 둘로 본다: 재고 조정은 API(`:request-approval`)로, 실적 정정은 상신 코어(`ApprovalService.request`)로.
+ * 결재 유형 CONCESSION(특채)·결재함 권한 W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
  * 알림은 코어 한 곳에 걸려 9 경로가 같은 자리를 지난다(research R-6).
  */
 import { INestApplication } from '@nestjs/common';
@@ -19,7 +20,7 @@ import { seedRequest, seedRoute } from './approval-request.fixture';
 
 const PREFIX = `NAPR${randomUUID().slice(0, 6)}`;
 const ADJUSTMENT = 'INVENTORY_ADJUSTMENT';
-const CONCESSION = 'CONCESSION';
+const CORRECT = 'PRODUCTION_RESULT_CORRECT';
 const EVENT = 'APPROVAL_ACTION_REQUIRED';
 
 describe('결재 알림 (e2e)', () => {
@@ -42,11 +43,11 @@ describe('결재 알림 (e2e)', () => {
       ids[key] = (await prisma.department.create({ data: { department_code: `${PREFIX}-${key}`, department_name: `결재${key}` } })).department_id;
     }
     await makeUser('requester', '상신자', ['W-01-12', 'W-01-10']);
-    await makeUser('first', '1단계결재자', ['W-03-09'], { department_id: ids.deptOn, phone_number: '84911111111' });
-    await makeUser('second', '2단계결재자', ['W-03-09'], { department_id: ids.deptOn });
-    await makeUser('offApprover', '꺼진부서결재자', ['W-03-09'], { department_id: ids.deptOff });
-    await makeUser('noDept', '부서없는결재자', ['W-03-09']);
-    await makeUser('gone', '비활성결재자', ['W-03-09'], { department_id: ids.deptOn, is_active: false });
+    await makeUser('first', '1단계결재자', ['W-CO-09'], { department_id: ids.deptOn, phone_number: '84911111111' });
+    await makeUser('second', '2단계결재자', ['W-CO-09'], { department_id: ids.deptOn });
+    await makeUser('offApprover', '꺼진부서결재자', ['W-CO-09'], { department_id: ids.deptOff });
+    await makeUser('noDept', '부서없는결재자', ['W-CO-09']);
+    await makeUser('gone', '비활성결재자', ['W-CO-09'], { department_id: ids.deptOn, is_active: false });
     await makeUser('admin', '설정관리자', ['W-CO-11']);
 
     // 켜진 부서만 결재 알림을 켜고 Zalo 도 켠다 — 결재자 모드라 수신자 목록은 비운다.
@@ -132,20 +133,20 @@ describe('결재 알림 (e2e)', () => {
     ['offApprover', 'EVENT_DISABLED'],
     ['noDept', 'DEPARTMENT_UNRESOLVED'],
     ['gone', 'APPROVER_INACTIVE'],
-  ])('US3-3 SC-003 결재자 %s 이면 알리지 않고 %s 로 남는다 — 특채 상신', async (approver, reason) => {
-    const routeId = await route(CONCESSION, [ids[approver]]);
+  ])('US3-3 SC-003 결재자 %s 이면 알리지 않고 %s 로 남는다 — 실적 정정 상신', async (approver, reason) => {
+    const routeId = await route(CORRECT, [ids[approver]]);
     try {
       const { approvalRequestId } = await seedRequest(prisma, app.get(ApprovalService), {
-        approvalTypeCode: CONCESSION,
+        approvalTypeCode: CORRECT,
         requestedBy: ids.requester,
-        targetTypeCode: 'NONCONFORMANCE',
+        targetTypeCode: 'PRODUCTION_RESULT',
         targetId: BigInt(Math.floor(Math.random() * 1e9)),
-        reason: `${PREFIX} 특채`,
+        reason: `${PREFIX} 실적 정정`,
       });
       const [event] = await eventsOf(approvalRequestId);
       expect(event).toMatchObject({ dispatch_status_code: 'SKIPPED', skip_reason_code: reason });
       expect(await recipientsOf(event.notification_event_id)).toEqual([]);
-      expect(event.payload).toMatchObject({ approval_type: '특채', step: '1/1' });
+      expect(event.payload).toMatchObject({ approval_type: '생산 실적 정정', step: '1/1' });
     } finally {
       await deactivate(routeId);
     }

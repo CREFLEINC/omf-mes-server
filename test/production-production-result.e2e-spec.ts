@@ -44,7 +44,8 @@ const APPROVER_ROLE = 'E2E_PRODUCTION_RESULT_APPROVER';
  */
 const PERMISSIONS = ['W-02-03', 'W-02-05', 'P-02-04', 'W-02-07', 'P-02-06'];
 /** 결재함 상세 GET 과 `:approve`/`:reject` 가 같은 한 벌을 쓴다(`derived-permissions.ts:17·143`). */
-const APPROVER_PERMISSIONS = ['W-03-09'];
+// 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
+const APPROVER_PERMISSIONS = ['W-CO-09'];
 /** 승인 다형 축 — 서버가 채우는 값 그대로다(계약 x-internal-note). */
 const CORRECT_APPROVAL_TYPE = 'PRODUCTION_RESULT_CORRECT';
 const LOT_SOURCE = 'WORK_ORDER';
