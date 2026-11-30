@@ -845,6 +845,8 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
     // 분할 계보(피처 008) — 부모·자식이 같은 공장이라 lot 은 한 문장으로 지운다.
     await prisma.lot_relation.deleteMany({ where: { lot_lot_relation_target_lot_idTolot: plantScope } });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await prisma.inspection_request.deleteMany({ where: workOrderScope });
     await prisma.lot.deleteMany({ where: plantScope });
     await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
     await prisma.production_plan.deleteMany({ where: { plan_no: { startsWith: PREFIX } } });

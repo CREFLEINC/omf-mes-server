@@ -1525,6 +1525,9 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       where: { approval_route: { approval_type_code: CORRECT_APPROVAL_TYPE } },
     });
     await prisma.approval_route.deleteMany({ where: { approval_type_code: CORRECT_APPROVAL_TYPE } });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await prisma.inspection_result.deleteMany({ where: { inspection_request: { work_order: orderScope } } });
+    await prisma.inspection_request.deleteMany({ where: { work_order: orderScope } });
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
     // 실적이 검사대기 → 정상으로 올린 기록(#105) — 남으면 LOT 을 못 지워 다음 회차 준비부터 깨진다.
     await prisma.lot_status_event.deleteMany({ where: { lot: plantScope } });

@@ -735,6 +735,8 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
       `DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`,
       // `:release` 가 뽑는 MES LOT 번호는 접두어를 안 따른다 — 원천으로 지운다.
       `DELETE FROM trace.lot WHERE source_type_code = 'WORK_ORDER' AND source_id IN (${orders})`,
+      // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+      `DELETE FROM quality.inspection_request WHERE work_order_id IN (SELECT work_order_id FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%')`,
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`,
       `DELETE FROM planning.production_plan WHERE plan_no LIKE '${PREFIX}%'`,
       `DELETE FROM planning.production_order WHERE production_order_no LIKE '${PREFIX}%'`,
