@@ -15340,7 +15340,7 @@
     "type": "object",
     "description": "소모 조정 기록 한 줄(피처 020). 값 없는 칸은 키가 없다.",
     "required": [
-     "closeAdjustmentId",
+     "adjustmentId",
      "workOrderId",
      "kind",
      "lotId",
@@ -15351,7 +15351,7 @@
      "createdAt"
     ],
     "properties": {
-     "closeAdjustmentId": {
+     "adjustmentId": {
       "type": "integer",
       "format": "int64",
       "example": 5001
@@ -15418,6 +15418,10 @@
       ],
       "description": "POP 단말이 등록했으면 POP",
       "x-no-code-key": "서버 상수"
+     },
+     "terminalCode": {
+      "type": "string",
+      "description": "POP 단말이 등록했으면 그 단말 코드"
      },
      "workerName": {
       "type": "string",

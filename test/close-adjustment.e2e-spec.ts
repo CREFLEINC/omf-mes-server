@@ -139,14 +139,14 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(await lotRow(workOrderId, a.lotId)).toMatchObject({ scrappedQty: 5, remainingQty: 45, inputState: 'CONFIRMED' });
     const again = await adjust(workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(a.lotId), reason: '또' }).expect(409);
     expect(again.body.code).toBe('ALREADY_CONFIRMED');
-    await cancel(workOrderId, scrap.body.closeAdjustmentId).expect(200);
-    const cancelled = await cancel(workOrderId, confirm.body.closeAdjustmentId).expect(200);
+    await cancel(workOrderId, scrap.body.adjustmentId).expect(200);
+    const cancelled = await cancel(workOrderId, confirm.body.adjustmentId).expect(200);
     expect(cancelled.body.cancelledAt).toEqual(expect.any(String));
     expect(await lotRow(workOrderId, a.lotId)).toMatchObject({ scrappedQty: 0, remainingQty: 50, inputState: 'NONE' });
     const list = await fx.http().get(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).expect(200);
     expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/close-adjustments')(list.body)).toBe(true);
     expect(list.body.items.map((row: { kind: string; cancelledAt?: string }) => [row.kind, typeof row.cancelledAt])).toEqual([['INPUT_CONFIRM', 'string'], ['SCRAP', 'string']]);
-    expect((await cancel(workOrderId, scrap.body.closeAdjustmentId).expect(409)).body.code).toBe('ALREADY_CANCELLED');
+    expect((await cancel(workOrderId, scrap.body.adjustmentId).expect(409)).body.code).toBe('ALREADY_CANCELLED');
   });
 
   it('투입 확인은 스캔 미사용 공정 400 STATE_LOCKED · 스캔한 LOT 은 ALREADY_CONFIRMED', async () => {
@@ -172,7 +172,7 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
       .toEqual(locked('최종 마감된 작업지시라 처리할 수 없습니다.'));
     expect((await adjust(workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(a.lotId), reason: '스캔 누락' }).expect(400)).body.errors)
       .toEqual(locked('최종 마감된 작업지시라 처리할 수 없습니다.'));
-    expect((await cancel(workOrderId, before.body.closeAdjustmentId).expect(400)).body.errors).toEqual(locked('최종 마감된 작업지시라 반납 처리할 수 없습니다.'));
+    expect((await cancel(workOrderId, before.body.adjustmentId).expect(400)).body.errors).toEqual(locked('최종 마감된 작업지시라 반납 처리할 수 없습니다.'));
     const received = await fx.returnLot(a.lotId, 5).expect(201);
     expect(received.body.lines[0]).toMatchObject({ attributionCode: 'NONE_FINALIZED', workOrderId: null });
   });
@@ -183,7 +183,7 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     const denied = await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 5 }, fx.plainCookie).expect(403);
     expect(denied.body.errors[0].code).toBe('PERMISSION_DENIED');
     const created = await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 5 }).expect(201);
-    await cancel(workOrderId, created.body.closeAdjustmentId, fx.plainCookie).expect(403);
+    await cancel(workOrderId, created.body.adjustmentId, fx.plainCookie).expect(403);
     await fx.http().get(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.plainCookie).expect(200);
     await fx.http().get(`/api/production/work-orders/${workOrderId}/issued-lots`).set('Cookie', fx.plainCookie).expect(200);
   });
@@ -197,20 +197,20 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(read.body.items).toEqual([expect.objectContaining({ lotId: Number(a.lotId), remainingQty: 50 })]);
     const stock = await balance(a.lotId);
     const created = await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 15 }).expect(201);
-    expect(created.body).toMatchObject({ terminalKindCode: 'POP', workerName: expect.any(String), qty: 15 });
+    expect(created.body).toMatchObject({ terminalKindCode: 'POP', terminalCode: expect.stringContaining('-R-'), workerName: expect.any(String), qty: 15 });
     expect(created.body).not.toHaveProperty('createdByName');
     expect(await balance(a.lotId)).toBe(stock);
     expect((await popAdjust(pop, workOrderId, { kind: 'SCRAP', lotId: Number(a.lotId), qty: 1, reason: '오염' }).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
     const elsewhere = await fx.materialLot('A');
     const notIssued = await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId: Number(elsewhere.lotId), qty: 1 }).expect(400);
     expect(notIssued.body.errors).toEqual([expect.objectContaining({ field: 'lotId', message: '이 W/O 로 출고된 자재 LOT 이 아닙니다' })]);
-    await popCancel(other, workOrderId, created.body.closeAdjustmentId).expect(403);
-    const mine = await popCancel(pop, workOrderId, created.body.closeAdjustmentId).expect(200);
+    await popCancel(other, workOrderId, created.body.adjustmentId).expect(403);
+    const mine = await popCancel(pop, workOrderId, created.body.adjustmentId).expect(200);
     expect(mine.body).not.toHaveProperty('cancelledByName');
     // 관리자가 등록한 것은 POP 이 취소하지 못한다.
     const admin = await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 5 }).expect(201);
-    await popCancel(pop, workOrderId, admin.body.closeAdjustmentId).expect(403);
-    expect(await prisma.audit_event.count({ where: { target_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT', target_id: BigInt(created.body.closeAdjustmentId) } })).toBe(2);
+    await popCancel(pop, workOrderId, admin.body.adjustmentId).expect(403);
+    expect(await prisma.audit_event.count({ where: { target_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT', target_id: BigInt(created.body.adjustmentId) } })).toBe(2);
   });
 
   it('US4-1 「반납 가능」 없는 POP 은 등록 403 · 투입 매핑 POP 은 출고 LOT 만 읽는다 · 남의 공장·없는 W/O 401 · 작업자 사번 없으면 401', async () => {
