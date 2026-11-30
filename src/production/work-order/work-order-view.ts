@@ -95,6 +95,8 @@ export function workOrderView(
     ),
     routingOperationName: row.routing_operation.operation_name,
     materialInputManaged: row.routing_operation.material_input_managed,
+    // 최종 마감 소모 대조 대상(피처 020 FR-017a) — 020 배포 뒤 배포된 W/O 만 true.
+    consumptionReconcile: row.consumption_reconcile,
     // 최종 마감 전에는 세 키가 «없다» — 자동·연동·배포 전 마감은 한 사람이 없다(피처 017 contracts §5).
     finalizedAt: at(row.work_order_final_close?.finalized_at ?? null),
     finalizedByName: row.work_order_final_close?.app_user?.user_name,

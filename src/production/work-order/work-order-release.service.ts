@@ -137,6 +137,8 @@ export class WorkOrderReleaseService {
       data: {
         status_code: transition.to,
         released_at: new Date(),
+        // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 소모를 대조한다(피처 020 FR-017a · R-4).
+        consumption_reconcile: true,
         version_no: { increment: 1 },
         updated_by: appUserId,
         operation_settings_snapshot: operationSettings(plan.row.routing_operation),

@@ -67,6 +67,8 @@ interface StubOptions {
   worker?: boolean;
   /** Routing 「투입 스캔 사용」(피처 017) — 기본 켜짐. */
   inputScan?: boolean;
+  /** 이 W/O 귀속 출고에 그 LOT 이 있는가(피처 020) — 기본 있음. */
+  issued?: boolean;
 }
 
 function stub(options: StubOptions = {}) {
@@ -105,6 +107,11 @@ function stub(options: StubOptions = {}) {
 
   const bomId = options.planId === undefined ? 21n : options.planId;
   const prisma = {
+    // W/O 귀속 출고 조회(피처 020 FR-021) — 그 LOT 출고 줄.
+    $queryRaw: () => Promise.resolve(options.issued === false ? [] : [{
+      goods_issue_line_id: 1n, item_id: BigInt(ITEM), lot_id: BigInt(LOT), lot_no: 'L', lot_uom_id: BigInt(UOM), lot_type_code: 'MATERIAL',
+      issue_qty: new Prisma.Decimal(12), uom_id: BigInt(UOM), issued_at: new Date(OCCURRED_AT),
+    }]),
     worker: {
       findUnique: () => Promise.resolve(options.worker === false ? null : { worker_id: WORKER_ID }),
     },
@@ -176,6 +183,18 @@ describe('자재 투입 등록 (I-10 PR ②)', () => {
       { scope: 'field', field: 'workOrderId', code: ERROR_CODE.STATE_LOCKED, message: '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다' },
     ]);
     expect(harness.order).toEqual([]);
+  });
+
+  it('Q1·US6-1·FR-021·I-9 이 W/O 로 출고되지 않은 자재 LOT 은 400 INVALID lotId — 채번·저장 전에 거른다', async () => {
+    const harness = stub({ issued: false });
+
+    const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toEqual([
+      { scope: 'field', field: 'lotId', code: ERROR_CODE.INVALID, message: '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.' },
+    ]);
+    expect(harness.next).not.toHaveBeenCalled();
+    expect(harness.created).toEqual([]);
   });
 
   it('BOM 에 없는 품목이면 400 INVALID', async () => {
