@@ -29,6 +29,7 @@ import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { seedRoute } from './approval-request.fixture';
+import { deleteIssuesByPrefix, ensureIssuedToWorkOrder } from './support/work-order-issue';
 
 const LOGIN_ID = 'e2e-pr-probe';
 const NOPERM_ID = 'e2e-pr-noperm';
@@ -1003,7 +1004,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
           data: {
             lot_no: `${PREFIX}-ML-${suffix}`,
             item_id: ids.item,
-            lot_type_code: 'PRODUCT',
+            lot_type_code: 'MATERIAL',
             plant_id: ids.plant,
             initial_qty: 100,
             uom_id: ids.uom,
@@ -1029,6 +1030,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
             idempotency_key: `${PREFIX}-MC-${suffix}-${randomUUID()}`,
           },
         });
+      // 자재 매칭은 W/O 출고 순서다(피처 020 FR-019) — A·B 를 10 씩 그 W/O 로 내보낸다. 020 전 W/O(consumption_reconcile=false)라 대조하지 않는다.
+      for (const [lot, hour] of [[first, 3], [second, 5]] as const) {
+        await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: lot.lot_id, qty: 10, at: at(hour), locationId: ids.wipLocation, prefix: PREFIX });
+      }
       // 앞선 실적(03시) 뒤로 A 를 넣고 06시에 B 로 바꿨다 — 10시 실적 구간에 둘 다 든다.
       await consume('A', first.lot_id, 4);
       await consume('B', second.lot_id, 6);
@@ -1059,7 +1064,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(relations.map((row) => row.source_lot_id)).toEqual([first.lot_id, second.lot_id]);
       expect(relations[0]).toMatchObject({
         relation_type_code: 'CONSUMED',
-        allocation_method_code: 'FINAL_CLOSE_INPUT_ORDER',
+        allocation_method_code: 'FINAL_CLOSE_ISSUE_ORDER',
         trace_accuracy_code: 'ESTIMATED',
         source_event_type_code: 'WORK_ORDER_FINAL_CLOSE',
         source_event_id: workOrderId,
@@ -1529,6 +1534,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     });
     await prisma.serial_number.deleteMany({ where: { lot: plantScope } });
     await prisma.material_consumption.deleteMany({ where: { work_order: orderScope } });
+    await deleteIssuesByPrefix(prisma, PREFIX);
     await prisma.production_result_lot_allocation.deleteMany({
       where: { production_result: { work_order: orderScope } },
     });

@@ -55,8 +55,11 @@ export interface ConflictExtra {
   blockers?: { code: string; lineNo?: number; lotNo?: string; warehouseName?: string }[];
   /** `ShipmentConflictResponse.warehouses` — `LOT_NOT_IN_LINE_WAREHOUSE` 일 때 LOT 이 있는 창고(피처 012). */
   warehouses?: { warehouseId: number; warehouseCode: string; warehouseName: string; plantId: number; plantName: string }[];
-  /** `ProductionConflictResponse.meta` — 거부 사유의 수치(피처 017 `APPROVAL_IN_PROGRESS` 의 `pendingCount`). */
-  meta?: Record<string, number>;
+  /**
+   * `ProductionConflictResponse.meta` — 거부 사유의 수치(피처 017 `APPROVAL_IN_PROGRESS` 의 `pendingCount`)와
+   * 최종 마감 막힘 사유(피처 020 `FINAL_CLOSE_BLOCKED` 의 `reasons`).
+   */
+  meta?: Record<string, number | object[]>;
   /** `ShipmentConflictResponse.detail` — 생산 LOT 분리 거절의 문구 값(피처 013 · 스캔 조회 `blocked.detail` 과 같다). */
   detail?: string | null;
 }

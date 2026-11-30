@@ -35,6 +35,8 @@ export interface WorkOrderListQuery {
   finalized?: boolean;
   /** POP 반납 처리(P-02-16)의 W/O 고르기(피처 020 계약 §7) — 「반납 가능」 단말이면 공정 매핑으로 좁히지 않는다(`workOrderListWhere`). */
   fieldReturn?: boolean;
+  /** 최종 마감 대기 · 소모 불일치(피처 020 FR-018) — 계산값이라 서비스가 후보를 좁힌 뒤 대조로 거른다. */
+  consumptionMismatch?: boolean;
   /** 마감 3분류 판정 — 저장 칸이 없는 계산값이라 서비스가 DB 로 좁힌다(장부 P-108). */
   completionJudgmentCode?: 'UNDER' | 'NORMAL' | 'OVER';
 }

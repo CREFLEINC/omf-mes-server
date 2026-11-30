@@ -89,4 +89,6 @@ export const ADJUSTMENT_MESSAGES = {
   TERMINAL_KIND: '현장 POP 은 현장 반납만 등록할 수 있습니다',
   NOT_OWN: '이 단말이 등록한 현장 반납만 취소할 수 있습니다',
   ALREADY_CANCELLED: '이미 취소된 기록입니다',
+  NOT_SHORT: '이 품목은 모자라지 않습니다',
+  STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',
 } as const;

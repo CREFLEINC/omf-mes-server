@@ -1,6 +1,7 @@
 import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { ConflictException } from '../../common/errors';
 import { SyncLease } from '../../integration/erp/sync-lease';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -138,6 +139,11 @@ async function lockFree(tx: Prisma.TransactionClient, workOrderId: bigint): Prom
   return rows.length === 1;
 }
 
+/** 소모 대조 막힘(피처 020 FR-016)은 사유 코드를 앞에 붙인다 — 다음 실행 때 다시 대조한다. */
 function messageOf(error: unknown): string {
+  if (error instanceof ConflictException && error.conflict.code === 'FINAL_CLOSE_BLOCKED') {
+    const reasons = ((error.conflict.meta?.reasons ?? []) as { code: string }[]).map((reason) => reason.code).join('·');
+    return `소모 대조 막힘(${reasons}) ${error.conflict.message}`;
+  }
   return error instanceof Error ? error.message : String(error);
 }

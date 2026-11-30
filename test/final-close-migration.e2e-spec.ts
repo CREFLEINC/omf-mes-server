@@ -7,6 +7,7 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -88,7 +89,7 @@ describe('피처 017 배포 데이터 (e2e)', () => {
   it('Q20·R-11 배포 때 진행 중이던 W/O — 최종 마감이 옛 시각 창 계보를 지우고 일괄 매칭으로 바꾼다', async () => {
     const wo = await oldShape(true);
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
-    expect(await fx.matches(wo.workOrderId)).toEqual([[wo.product, wo.lot.lotId, 100, 'FINAL_CLOSE_INPUT_ORDER']]);
+    expect(await fx.matches(wo.workOrderId)).toEqual([[wo.product, wo.lot.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER']]);
     expect(await prisma.lot_relation.count({ where: { target_lot_id: wo.product, allocation_method_code: 'INPUT_TIME_WINDOW' } })).toBe(0);
   });
 
@@ -129,6 +130,9 @@ describe('피처 017 배포 데이터 (e2e)', () => {
     } });
     const lot = await fx.materialLot('A');
     await fx.consume(workOrderId, lot, 10, AT(3)).expect(201);
+    // 실적이 없어 기대 0 — 나간 10 을 현장 반납으로 맞춘다(피처 020 대조).
+    await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 10 }).expect(201);
     // 확정 Rev 줄 자체는 고칠 수 없다(400 「신규 Rev 를 발행하세요」) — `planning-routing-operation.e2e-spec.ts` 「⛔ 확정된 Rev 는 라인·선후행 저장이 400 STATE_LOCKED 다」.
     await prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, workOrderId, 'AUTO'));
   });

@@ -8,7 +8,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import {
   ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty,
 } from './close-adjustment/close-adjustment-rules';
-import { converter } from './final-close-load';
+import { converter } from './final-close-sources';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
 
 type Db = Prisma.TransactionClient;

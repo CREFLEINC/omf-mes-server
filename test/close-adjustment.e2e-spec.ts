@@ -330,4 +330,99 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect([201, 400]).toContain(race.status);
     expect(after).toBe(race.status === 201 ? 2 : 1);
   });
+
+  describe('채움 (S2)', () => {
+    /** 품목 Q(스캔 미사용 · B 개당 1) — B-LOT1 90 출고, 실적 100 → B 모자람 10. */
+    async function shortage() {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+      const b1 = await fx.issuedLot(workOrderId, 90, AT(0, 10), 'B');
+      await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+      return { workOrderId, slots, b1 };
+    }
+    const ledger = (lotId: bigint) => prisma.inventory_transaction_line.findMany({
+      where: { lot_id: lotId }, include: { inventory_transaction: true }, orderBy: { inventory_transaction_line_id: 'asc' },
+    });
+
+    it('Q7·US3-1·FR-011·I-6 B-LOT5 6 채움(재고 30) → 재고 24, 원장 CLOSE_FILL·원천 WORK_ORDER_CLOSE_ADJUSTMENT · B-LOT9 4(재고 0) → 409 STOCK_UNCONFIRMED → 확인 뒤 기록만 → 최종 마감', async () => {
+      const wo = await shortage();
+      const b5 = await fx.materialLot('B');
+      await fx.stock(b5.lotId, 30);
+      const filled = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b5.lotId), qty: 6 }).expect(201);
+      expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}/close-adjustments', 201)(filled.body)).toBe(true);
+      expect(filled.body).toMatchObject({ kind: 'FILL', qty: 6, stockPosted: true });
+      expect(await fx.onHand(b5.lotId)).toBe(24);
+      const [line] = await ledger(b5.lotId);
+      expect(line.inventory_transaction).toMatchObject({
+        transaction_type_code: 'CLOSE_FILL', source_document_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT', source_document_id: BigInt(filled.body.adjustmentId),
+      });
+      expect(Number(line.qty)).toBe(6);
+
+      const b9 = await fx.materialLot('B');
+      const unconfirmed = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b9.lotId), qty: 4 }).expect(409);
+      expect([unconfirmed.body.code, unconfirmed.body.message, unconfirmed.body.meta])
+        .toEqual(['STOCK_UNCONFIRMED', '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?', { availableQty: 0 }]);
+      const recorded = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b9.lotId), qty: 4, stockUnconfirmed: true }).expect(201);
+      expect(recorded.body.stockPosted).toBe(false);
+      expect(await ledger(b9.lotId)).toEqual([]);
+      expect((await fx.finalize(wo.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+      expect((await fx.matches(wo.workOrderId)).map(([, lot, qty]) => [lot, qty])).toEqual([[wo.b1.lotId, 90], [b5.lotId, 6], [b9.lotId, 4]]);
+    });
+
+    it('US3-3 있는 만큼도 빼지 않는다 — 재고 3 에 4 채움은 409, 확인하면 재고 3 그대로', async () => {
+      const wo = await shortage();
+      const b = await fx.materialLot('B');
+      await fx.stock(b.lotId, 3);
+      expect((await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b.lotId), qty: 4 }).expect(409)).body.meta).toEqual({ availableQty: 3 });
+      await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b.lotId), qty: 4, stockUnconfirmed: true }).expect(201);
+      expect(await fx.onHand(b.lotId)).toBe(3);
+    });
+
+    it('US3-2 잔액 행이 여럿이면 balanceId 로 고르고, 없으면 생산 창고 행부터 줄인다', async () => {
+      const wo = await shortage();
+      const b = await fx.materialLot('B');
+      const other = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.wip.ids.location } });
+      const elsewhere = await fx.stock(b.lotId, 10, other.location_id);
+      const production = await fx.stock(b.lotId, 10);
+      await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b.lotId), qty: 2 }).expect(201);
+      const qtyOf = async (id: bigint) => Number((await prisma.inventory_balance.findUniqueOrThrow({ where: { inventory_balance_id: id } })).on_hand_qty);
+      expect([await qtyOf(production), await qtyOf(elsewhere)]).toEqual([8, 10]);
+      await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b.lotId), qty: 3, balanceId: Number(elsewhere) }).expect(201);
+      expect([await qtyOf(production), await qtyOf(elsewhere)]).toEqual([8, 7]);
+      const foreign = await fx.materialLot('B');
+      const wrong = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(foreign.lotId), qty: 1, balanceId: Number(elsewhere) }).expect(400);
+      expect(wrong.body.errors).toEqual([expect.objectContaining({ field: 'balanceId' })]);
+    });
+
+    it('US3-4·US3-5 모자라지 않은 품목 LOT 409 NOT_SHORT 「이 품목은 모자라지 않습니다」 · 반제품·제품 LOT 400 「자재 LOT 이 아닙니다」', async () => {
+      const wo = await shortage();
+      const a = await fx.materialLot('A');
+      const notShort = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(a.lotId), qty: 1 }).expect(409);
+      expect([notShort.body.code, notShort.body.message]).toEqual(['NOT_SHORT', '이 품목은 모자라지 않습니다']);
+      const product = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(wo.slots[0].lot_id), qty: 1 }).expect(400);
+      expect(product.body.errors).toEqual([expect.objectContaining({ field: 'lotId', message: '자재 LOT 이 아닙니다' })]);
+    });
+
+    it('Q8·US3-6·FR-013·I-6 채움 취소 — 차감분은 역전기로 재고를 되돌리고, 재고 미확인은 기록만 취소, 대조에서 빠진다', async () => {
+      const wo = await shortage();
+      const b5 = await fx.materialLot('B');
+      await fx.stock(b5.lotId, 30);
+      const posted = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b5.lotId), qty: 6 }).expect(201);
+      const b9 = await fx.materialLot('B');
+      const unposted = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b9.lotId), qty: 4, stockUnconfirmed: true }).expect(201);
+      await cancel(wo.workOrderId, posted.body.adjustmentId).expect(200);
+      expect(await fx.onHand(b5.lotId)).toBe(30);
+      expect((await ledger(b5.lotId)).map((row) => row.inventory_transaction.reversal_of_transaction_id === null)).toEqual([true, false]);
+      await cancel(wo.workOrderId, unposted.body.adjustmentId).expect(200);
+      expect(await ledger(b9.lotId)).toEqual([]);
+      const preview = await fx.preview(wo.workOrderId).expect(200);
+      expect(preview.body.materials[0]).toMatchObject({ filledQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE' });
+    });
+
+    it('POP 은 채움을 등록할 수 없다(403)', async () => {
+      const wo = await shortage();
+      const pop = await fx.pop(`F-${fx.wip.next()}`, { can_return_material: true });
+      const b = await fx.materialLot('B');
+      await popAdjust(pop, wo.workOrderId, { kind: 'FILL', lotId: Number(b.lotId), qty: 1, stockUnconfirmed: true }).expect(403);
+    });
+  });
 });

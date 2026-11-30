@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { StockUomTable, toStockUom } from '../../core/bom';
 import { MaterialPortion, ProducedLot, compareProductOrder, defectShares, sharesOf } from '../../core/lot';
 
 /**
@@ -11,6 +12,8 @@ import { MaterialPortion, ProducedLot, compareProductOrder, defectShares, shares
  * - 스캔 사용 공정: 쓴 양 = min(투입 스캔 합, 그 W/O 출고 − 그 W/O 반납). 그 W/O 출고가 없는 LOT 이면 투입 스캔 합(G-9).
  * - 스캔 미사용 공정: 쓴 양 = 출고 − 반납, 순서는 출고 시각.
  * - 쓴 양이 덩이 합보다 적으면 «뒤» 덩이부터 줄인다 — 먼저 쓴 것이 먼저 들어갔다(가정 ②).
+ * - 피처 020: 연동 W/O 가 아니면 자재는 공정과 상관없이 출고 순서 + 채움(등록 순서)이고, LOT 마다 반영 반납 + 폐기를 그 LOT 출고
+ *   덩이 뒤부터 덜어 낸다(FR-019 · `issueFillMaterials`). 반제품만 투입 스캔·앞 공정 자동 차감이다(FR-020).
  */
 
 export type MaterialSourceCode = 'INPUT' | 'ISSUE' | 'WIP_CHAIN';
@@ -51,6 +54,14 @@ export interface MaterialSummary {
 
 /** `qty`(from 단위)를 그 품목의 `to` 단위로 — 바꿀 수 없으면 `null`. */
 export type Convert = (itemId: bigint, qty: Prisma.Decimal, fromUomId: bigint, toUomId: bigint) => Prisma.Decimal | null;
+
+/** 그 품목의 `from` 단위 수량을 `to` 단위로 — 품목 환산 → 공통 환산(`core/bom/stock-uom`). */
+export function converter(table: StockUomTable): Convert {
+  return (itemId, qty, fromUomId, toUomId) => {
+    const view: StockUomTable = { ...table, stockUomOf: new Map(table.stockUomOf).set(itemId, toUomId) };
+    return toStockUom(view, itemId, fromUomId, qty).stockQty;
+  };
+}
 
 const ZERO = new Prisma.Decimal(0);
 const sum = (values: Iterable<Prisma.Decimal>) => [...values].reduce((acc, value) => acc.plus(value), ZERO);
@@ -137,6 +148,30 @@ export function issueMaterials(
   tally(sorted, convert, items, 'rows');
   tally(sorted, convert, items, 'issue');
   return [...items.entries()].map(([itemId, lots]) => summarize(itemId, lots, returns, 'ISSUE'));
+}
+
+/**
+ * 피처 020 자재 매칭 재료(FR-019 · state-model §3) — 품목마다 W/O 귀속 출고(출고 순서) 뒤에 채움(등록 순서)을 잇는다.
+ * LOT 마다 `cut`(반영 반납 + 사용 후 폐기)만큼 그 LOT 의 출고 덩이를 뒤에서부터 덜어 낸다(`issueMaterials` 의 반납 덜기와 같다).
+ * 채움 줄은 LOT 재고 단위다. 방식은 채움도 「출고 순서 · 추정」이다(plan 결정 2).
+ */
+export function issueFillMaterials(
+  issues: readonly SourceRow[], fills: readonly SourceRow[], cut: ReadonlyMap<bigint, Prisma.Decimal>, convert: Convert,
+): MaterialSummary[] {
+  const summaries = issueMaterials(issues, cut, convert);
+  for (const fill of [...fills].sort(byOrder)) {
+    let summary = summaries.find((m) => m.itemId === fill.itemId);
+    if (summary === undefined) {
+      summary = {
+        itemId: fill.itemId, uomId: fill.lotUomId, source: 'ISSUE', issueQty: ZERO, inputQty: null, returnQty: ZERO, usedQty: ZERO, leftoverQty: ZERO,
+        portions: [], unconvertibleLotNos: [],
+      };
+      summaries.push(summary);
+    }
+    summary.portions.push({ lotId: fill.lotId, qty: fill.qty });
+    summary.usedQty = summary.usedQty.plus(fill.qty);
+  }
+  return summaries;
 }
 
 /** 실적 한 건(정정 반영 잎) — 배분은 그 실적 또는 처음 배분을 가진 조상(정정 원본)의 것이다. */
