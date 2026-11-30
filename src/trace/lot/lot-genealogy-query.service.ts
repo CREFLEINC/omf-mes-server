@@ -66,9 +66,10 @@ export class LotGenealogyQueryService {
     });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
     if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [] };
-    // 피처 017 R-8 — 최종 마감 전 W/O 는 투입 자재를 내지 않는다 · 최종 마감은 매칭 줄 · 배포 전 마감(LEGACY)은 지금 그대로.
+    // 피처 017 R-8 — 최종 마감 전 W/O 는 투입 자재를 내지 않는다(시리얼과 같이 `NOT_FINALIZED` · 피처 020 계약 §7) · 최종 마감은 매칭 줄 ·
+    // 배포 전 마감(LEGACY)은 지금 그대로.
     const state = (await workOrderTraceStates(this.prisma, [lot.source_id])).get(lot.source_id) ?? 'OPEN';
-    if (state === 'OPEN') return { basis: FINAL_CLOSE_BASIS, items: [] };
+    if (state === 'OPEN') return { basis: FINAL_CLOSE_BASIS, items: [], traceBlockedCode: NOT_FINALIZED };
     if (state === 'LEGACY' && (await tracedWorkOrders(this.prisma, [lot.source_id])).size === 0) {
       return { basis: WORK_ORDER_BASIS, items: await this.materials(await this.inputLotIds(lot.source_id)) };
     }

@@ -133,10 +133,14 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     const s = await scenario();
     const inputs = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/input-materials`).set('Cookie', fx.cookie);
     const affected = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/affected-production-lots`).set('Cookie', fx.cookie);
-    expect((await inputs(s.p1).expect(200)).body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [] });
+    const blocked = await inputs(s.p1).expect(200);
+    expect(blocked.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+    conformsTo('/trace/lots/{lotId}/input-materials', 'get', blocked.body);
     expect((await affected(s.a1.lotId).expect(200)).body.items).toEqual([]);
     expect((await fx.finalize(s.workOrderId)).status).toBe(200);
-    expect((await inputs(s.p1).expect(200)).body.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(s.a1.lotId)]);
+    const opened = (await inputs(s.p1).expect(200)).body;
+    expect(opened.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(s.a1.lotId)]);
+    expect(opened).not.toHaveProperty('traceBlockedCode');
     expect((await affected(s.a1.lotId).expect(200)).body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.p1) })] });
   });
 

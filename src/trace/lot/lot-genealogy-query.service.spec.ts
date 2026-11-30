@@ -73,10 +73,12 @@ function harness(options: Options) {
 }
 
 describe('LotGenealogyQueryService', () => {
-  it('Q4·FR-005 생산 LOT — 최종 마감 전 W/O 는 투입 자재를 내지 않고, Q6 최종 마감 W/O 는 매칭 줄을 FINAL_CLOSE_ESTIMATE 로 낸다', async () => {
-    await expect(harness({ method: null, traced: true, relations: [77n] }).ofProductionLot(5)).resolves.toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [] });
+  it('Q4·FR-005 생산 LOT — 최종 마감 전 W/O 는 투입 자재를 내지 않고(NOT_FINALIZED · 피처 020 계약 §7), Q6 최종 마감 W/O 는 매칭 줄을 FINAL_CLOSE_ESTIMATE 로 낸다', async () => {
+    await expect(harness({ method: null, traced: true, relations: [77n] }).ofProductionLot(5))
+      .resolves.toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
     const final = await harness({ method: 'MANUAL', relations: [77n] }).ofProductionLot(5);
     expect(final.basis).toBe('FINAL_CLOSE_ESTIMATE');
+    expect(final).not.toHaveProperty('traceBlockedCode');
     expect(final.items.map((item) => item.lotNo)).toEqual(['ML-77']);
   });
 
