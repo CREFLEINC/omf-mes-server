@@ -79,6 +79,24 @@ describe('planMaterialLotShares', () => {
     ]);
   });
 
+  it('⭐ 자동 LOT 은 자기 라인부터 덮는다 — 뒤 P/O 라인 몫을 먼저 만들어도 앞 라인 몫은 그대로 남는다(사용자 2026-11-30)', () => {
+    // 11-05 라인 몫을 먼저 만들었다 — 조합 합으로만 덮으면 11-01 라인을 덮은 것으로 보고 11-05 몫을 또 만든다.
+    expect(shape(planMaterialLotShares([line(1, 100), { ...line(2, 100), ownQty: d(100) }], d(0), bare))).toEqual([[1, 100, null, null]]);
+  });
+
+  it('자기 라인을 넘는 자동 LOT(다른 라인에 입하 배정·감량·패키징 올림)은 발주일 순으로 남은 라인을 덮는다 — 합은 조합 합과 같다', () => {
+    // 11-05 라인 LOT 을 받았는데 입하 마감이 11-01 라인에 배정 — 11-01 라인 LOT 100 이 남는다.
+    const lines = [{ ...line(1, 0), ownQty: d(100) }, line(2, 100), line(3, 100)];
+    expect(shape(planMaterialLotShares(lines, d(0), bare))).toEqual([[3, 100, null, null]]);
+    expect(shape(planMaterialLotShares([line(1, 0), line(2, 100), line(3, 100)], d(100), bare))).toEqual([[3, 100, null, null]]);
+    // 뒤 라인이 넘쳐도(감량) 앞 라인을 덮는다.
+    expect(shape(planMaterialLotShares([line(1, 100), { ...line(2, 100), ownQty: d(150) }], d(0), bare))).toEqual([[1, 50, null, null]]);
+  });
+
+  it('닫힌 라인의 대기 자동 LOT(남은 라인 밖 몫)도 발주일 순으로 덮는 양에 넣는다', () => {
+    expect(shape(planMaterialLotShares([line(1, 100), { ...line(2, 100), ownQty: d(50) }], d(100), bare))).toEqual([[2, 50, null, null]]);
+  });
+
   it('FR-006 T049 옛 데이터 — 봉지당 양이 6자리 안에서 떨어지지 않으면(100 ÷ 3) 패키징 없이 만든다', () => {
     expect(shape(planMaterialLotShares([line(1, 250)], d(0), { lotQty: d(100), packageCount: 3 }))).toEqual([
       [1, 100, null, null], [1, 100, null, null], [1, 50, null, null],
@@ -127,22 +145,26 @@ describe('ensureMaterialLotsWithin', () => {
     }));
     const plans: unknown[] = [];
     const queries: string[] = [];
+    const combo = { supplier_id: 5n, item_id: 7n };
     const client = {
       $queryRaw: jest.fn(async (strings: TemplateStringsArray) => {
-        queries.push(strings.join('?'));
-        return strings.join('').includes('sum(') ? [{ qty: outstanding === null ? null : new Prisma.Decimal(outstanding) }] : [];
+        const sql = strings.join('?');
+        queries.push(sql);
+        if (sql.includes('sum(')) {
+          return outstanding === null ? [] : [{ ...combo, purchase_order_line_id: 11n, qty: new Prisma.Decimal(outstanding) }];
+        }
+        if (!sql.includes('ORDER BY po.order_date')) return [];
+        return [
+          { ...combo, purchase_order_line_id: 11n, remaining_qty: new Prisma.Decimal(250) },
+          { ...combo, purchase_order_line_id: 12n, remaining_qty: new Prisma.Decimal(100) },
+        ];
       }),
       item: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({ item_id: 7n, base_uom_id: 1n, default_lot_storage_uom_id: 1n,
-          default_production_lot_size: new Prisma.Decimal(100), default_package_count: 10, default_package_uom_id: 31n }),
-        findMany: jest.fn().mockResolvedValue([{ item_id: 7n, item_code: 'A', base_uom_id: 1n }]),
+        findMany: jest.fn().mockResolvedValue([{ item_id: 7n, item_code: 'A', base_uom_id: 1n, default_lot_storage_uom_id: 1n,
+          default_production_lot_size: new Prisma.Decimal(100), default_package_count: 10, default_package_uom_id: 31n }]),
       },
       uom: { findMany: jest.fn().mockResolvedValue([{ uom_id: 1n, uom_code: 'EA', decimal_scale: 0 }]) },
       item_uom_conversion: { findMany: jest.fn().mockResolvedValue([]) },
-      purchase_order_line: { findMany: jest.fn().mockResolvedValue([
-        { purchase_order_line_id: 11n, ordered_qty: new Prisma.Decimal(250), received_qty: new Prisma.Decimal(0) },
-        { purchase_order_line_id: 12n, ordered_qty: new Prisma.Decimal(100), received_qty: new Prisma.Decimal(0) },
-      ]) },
       material_lot_po_plan: { createMany: jest.fn(async ({ data }: { data: unknown[] }) => plans.push(...data)) },
     } as unknown as Prisma.TransactionClient;
     return { client, plans, queries };
@@ -168,5 +190,12 @@ describe('ensureMaterialLotsWithin', () => {
     expect(await ensureMaterialLotsWithin(tx(null).client, { ...input, upTo: 1 }, actor)).toMatchObject({ createdLotIds: [501n], creatableRemaining: 3 });
     expect(await ensureMaterialLotsWithin(tx(350).client, input, actor)).toEqual({ status: 'OK', createdLotIds: [], creatableRemaining: 0 });
     expect(issue).not.toHaveBeenCalled();
+  });
+
+  it('P/O 라인을 주면 그 라인 몫만 만든다 — 다른 라인 몫은 남은 수에도 넣지 않는다', async () => {
+    const { client, plans } = tx(null);
+    expect(await ensureMaterialLotsWithin(client, { ...input, purchaseOrderLineId: 12 }, actor))
+      .toEqual({ status: 'OK', createdLotIds: [501n], creatableRemaining: 0 });
+    expect(plans).toEqual([{ lot_id: 501n, purchase_order_line_id: 12n }]);
   });
 });
