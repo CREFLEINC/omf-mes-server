@@ -469,6 +469,13 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /production/work-orders/{workOrderId}:finalize': ['W-02-05-FINAL'],
   // 최종 마감 화면의 안내 — W/O 마감 화면(W-02-05)이 조회한다.
   'GET /production/work-orders/{workOrderId}/final-close-preview': ['W-02-05'],
+  // 최종 마감 소모 조정(피처 020 · omf-all-around#370) — 관리웹 최종 마감 구역(조회 W-02-05 · 등록·취소 W-02-05-FINAL)과
+  // POP 반납 처리(P-02-16 · 현장 반납만 — 서비스가 종류를 가른다). POP 단말은 계정 권한이 아니라 단말 공정 매핑 can_return_material 로 연다.
+  'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05'],
+  'POST /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05-FINAL', 'P-02-16'],
+  'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
+  // W/O 출고 LOT — 최종 마감 LOT 표(W-02-05)·POP 투입 미투입 목록(P-02-03)·반납 처리(P-02-16).
+  'GET /production/work-orders/{workOrderId}/issued-lots': ['W-02-05', 'P-02-03', 'P-02-16'],
 
   // `P-05-02` 비가동 실적 입력 — 요구서 §3은 등록·종료만 적어 수정이 도출되지 않았다.
   // 같은 화면이 자기 비가동 행의 사유·종료시각·고장 연결·메모를 편집한다(I-32 110 통보).

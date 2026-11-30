@@ -1,0 +1,56 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
+
+import { currentSession } from '../../../auth/session-resolver.service';
+import { materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
+import { Contract } from '../../../common/contract';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { IssuedLotRow, issuedLotRow, loadIssuedLots } from '../issued-lots';
+import { CloseAdjustmentView } from './close-adjustment-view';
+import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
+
+const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
+const CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
+
+/**
+ * 최종 마감 소모 조정(피처 020 · omf-all-around#370 · contracts §3·§4) — 관리웹 W-02-05 최종 마감 구역과 POP 반납 처리(P-02-16).
+ * POP 은 단말 공정 매핑 「반납 가능」이 켜진 단말만 현장 반납을 등록·취소한다(`terminal-material-return-scope.ts`).
+ * W/O 출고 LOT 조회는 POP 투입(P-02-03 · 「자재 투입」)·반납 처리 단말도 읽는다.
+ */
+@Controller('production/work-orders')
+export class CloseAdjustmentController {
+  constructor(private readonly prisma: PrismaService, private readonly adjustments: CloseAdjustmentService) {}
+
+  @Get(':workOrderId/issued-lots')
+  @Contract('GET /production/work-orders/{workOrderId}/issued-lots')
+  async issuedLots(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: IssuedLotRow[] }> {
+    const facts = await loadIssuedLots(this.prisma, BigInt(workOrderId));
+    return { items: facts.lots.map((lot) => issuedLotRow(lot, facts)) };
+  }
+
+  @Get(':workOrderId/close-adjustments')
+  @Contract('GET /production/work-orders/{workOrderId}/close-adjustments')
+  list(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: CloseAdjustmentView[] }> {
+    return this.adjustments.list(workOrderId);
+  }
+
+  @Post(':workOrderId/close-adjustments')
+  @Contract(CREATE)
+  create(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Body() body: CloseAdjustmentCreate): Promise<CloseAdjustmentView> {
+    return this.adjustments.create(request, workOrderId, body, actorOf(request, CREATE));
+  }
+
+  @Post(':workOrderId/close-adjustments/:adjustmentId\\:cancel')
+  @HttpCode(HttpStatus.OK)
+  @Contract(CANCEL)
+  cancel(
+    @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Param('adjustmentId', ParseIntPipe) adjustmentId: number,
+  ): Promise<CloseAdjustmentView> {
+    return this.adjustments.cancel(request, workOrderId, adjustmentId, actorOf(request, CANCEL));
+  }
+}
+
+function actorOf(request: Request, key: string): CloseAdjustmentActor {
+  const actor = materialReturnActorOf(request, key);
+  return actor.appUserId === undefined ? actor : { ...actor, permissions: currentSession(request)?.permissions ?? [] };
+}

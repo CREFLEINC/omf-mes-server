@@ -9,6 +9,12 @@ import { currentTerminal, type TerminalContext } from './terminal-context';
 
 type TerminalType = 'POP' | 'MOBILE';
 
+const ISSUED_LOTS = 'GET /production/work-orders/{workOrderId}/issued-lots';
+const CLOSE_ADJUSTMENT_CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
+const CLOSE_ADJUSTMENT_CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
+/** 경로에 W/O 가 있는 키 — 단말 공장의 W/O 만 연다. */
+const WORK_ORDER_KEYS = new Set([ISSUED_LOTS, CLOSE_ADJUSTMENT_CREATE, CLOSE_ADJUSTMENT_CANCEL]);
+
 /**
  * 반납 입고(피처 019 · POP P-01-03 · PDA M-01-15). 공장 범위 — LOT·W/O·위치는 서비스가 단말 공장으로 좁힌다.
  * POP 은 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말만 연다(FR-006 · D-4) — 화면 목록
@@ -21,6 +27,10 @@ export const TERMINAL_MATERIAL_RETURN_OPERATIONS: Readonly<Record<string, readon
   'GET /production/material-returns/work-orders': ['POP', 'MOBILE'],
   'GET /production/material-returns/work-orders/{workOrderId}/lots': ['POP', 'MOBILE'],
   'POST /production/material-returns': ['POP', 'MOBILE'],
+  // 반납 처리(피처 020 · P-02-16) — 현장 반납 등록·취소는 「반납 가능」 POP 만. 출고 LOT 조회는 투입(P-02-03)도 읽는다.
+  [ISSUED_LOTS]: ['POP'],
+  [CLOSE_ADJUSTMENT_CREATE]: ['POP'],
+  [CLOSE_ADJUSTMENT_CANCEL]: ['POP'],
 };
 
 const WORKER = Symbol('terminalMaterialReturnWorkerId');
@@ -51,11 +61,15 @@ export async function assertTerminalMaterialReturnScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
   if (!TERMINAL_MATERIAL_RETURN_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
+  const workOrderId = WORK_ORDER_KEYS.has(key) ? await plantWorkOrder(prisma, request.params.workOrderId, terminal) : null;
   if (terminal.terminalTypeCode === 'POP') {
     const open = await prisma.terminal_process.findFirst({
       where: { terminal_id: terminal.terminalId, can_return_material: true }, select: { terminal_process_id: true },
     });
-    if (open === null) throw flagDenied();
+    // 출고 LOT 조회는 그 W/O 공정 매핑의 「자재 투입」으로도 연다(P-02-03 미투입 목록 · 피처 020 FR-022).
+    if (open === null && !(key === ISSUED_LOTS && workOrderId !== null && await inputMapped(prisma, workOrderId, terminal))) {
+      throw flagDenied(WORK_ORDER_KEYS.has(key) ? '반납 처리' : '반납 입고');
+    }
   }
   if (key.startsWith('GET ')) return;
   const workerNo = request.headers['x-worker-no'];
@@ -75,9 +89,27 @@ function denied(): ContractException {
 }
 
 /** 권한만 빠진 경우 — 관리자가 무엇을 켜야 하는지 알린다(`terminal-production-scope.ts` 의 flagDenied 와 같은 문장 틀). */
-function flagDenied(): ContractException {
+function flagDenied(work: string): ContractException {
   return new ContractException(HttpStatus.FORBIDDEN, [{
     scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED,
-    message: '이 단말에는 반납 입고 권한이 없습니다. 관리웹 시스템 관리 › 단말기-공정 매핑에서 이 단말 공정의 「반납 가능」을 켜세요.',
+    message: `이 단말에는 ${work} 권한이 없습니다. 관리웹 시스템 관리 › 단말기-공정 매핑에서 이 단말 공정의 「반납 가능」을 켜세요.`,
   }]);
+}
+
+/** 단말 공장의 배포된 W/O — 없는 W/O 와 남의 공장 W/O 가 같은 401 이다. */
+async function plantWorkOrder(prisma: PrismaService, value: unknown, terminal: TerminalContext): Promise<bigint> {
+  const id = typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) ? BigInt(value) : null;
+  const row = id === null ? null : await prisma.work_order.findFirst({
+    where: { work_order_id: id, production_line: { plant_id: terminal.plantId }, released_at: { not: null } }, select: { work_order_id: true },
+  });
+  if (row === null) throw denied();
+  return row.work_order_id;
+}
+
+async function inputMapped(prisma: PrismaService, workOrderId: bigint, terminal: TerminalContext): Promise<boolean> {
+  const row = await prisma.work_order.findFirst({
+    where: { work_order_id: workOrderId, routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId, can_input_material: true } } } } },
+    select: { work_order_id: true },
+  });
+  return row !== null;
 }

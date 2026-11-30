@@ -69,6 +69,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-02-14', flag: 'can_input_inspection' },
   // ⭐ 제품 검사표 입력(장부 P-102) — 품질 POP 화면이라 검사 입력 공정 단말에만 연다(P-02-14 와 같다).
   { code: 'P-02-15', flag: 'can_input_inspection' },
+  // ⭐ 반납 처리(피처 020 · omf-all-around#370) — 현장 반납은 「반납 가능」 단말에만(FR-014). 서버 현장 반납 API 도
+  //    같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
+  { code: 'P-02-16', flag: 'can_return_material' },
   { code: 'P-04-01', flag: 'can_complete_work' },
   { code: 'P-04-03', flag: 'can_input_result' },
   { code: 'P-04-04', flag: 'can_print_label' },

@@ -48,6 +48,8 @@ import { WorkOrderResourcePlanService } from './work-order/work-order-resource-p
 import { WorkOrderTransitionService } from './work-order/work-order-transition.service';
 import { WorkOrderWriteService } from './work-order/work-order-write.service';
 import { WorkOrderController } from './work-order/work-order.controller';
+import { CloseAdjustmentController } from './work-order/close-adjustment/close-adjustment.controller';
+import { CloseAdjustmentService } from './work-order/close-adjustment/close-adjustment.service';
 import { WorkSessionEndService } from './work-session/work-session-end.service';
 import { WorkSessionEventService } from './work-session/work-session-event.service';
 import { WorkSessionQueryService } from './work-session/work-session-query.service';
@@ -88,6 +90,7 @@ import { WorkSessionService } from './work-session/work-session.service';
   ],
   controllers: [
     WorkOrderController,
+    CloseAdjustmentController,
     ProductionResultController,
     MaterialConsumptionController,
     MaterialReturnController,
@@ -114,6 +117,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkOrderReleaseService,
     WorkOrderCloseService,
     WorkOrderFinalizeService,
+    CloseAdjustmentService,
     WorkOrderDailyResultsService,
     WorkOrderNotifier,
     WorkOrderCancelService,
