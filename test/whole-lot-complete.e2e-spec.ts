@@ -225,4 +225,28 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(res.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: '출고 완료된 LOT 통째 요청은 수량을 고칠 수 없습니다.' });
     expect(await prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } })).toBe(1);
   });
+  it('FR-023 · T046 출고 완료일 — 완료면 출고 업무일, 정리로 닫힘이면 닫힌 날, 진행 중이면 null', async () => {
+    const listed = async (requestId: bigint) => {
+      const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId } });
+      const res = await fx.http().get('/api/logistics/material-issue-requests').query({ q: row.issue_request_no, size: 10 }).set('Cookie', fx.cookie).expect(200);
+      return res.body.items.find((item: { materialIssueRequestId: number }) => item.materialIssueRequestId === Number(requestId)).issueCompletedDate;
+    };
+    const done = await q1(false);
+    expect(await listed(done.requestId)).toBeNull();
+    await (await finish(done.orderId, true)).res;
+    expect(await listed(done.requestId)).toBe(fx.today);
+
+    const short = await q1(false);
+    const other = await fx.released(short.s.lineId, 'X20');
+    await fx.pickLot(other.orderId, short.b.lotNo).expect(200);
+    await fx.pickLot(short.orderId, short.a.lotNo).expect(200);
+    await (await finish(short.orderId)).res;
+    expect(await listed(short.requestId)).toBeNull();
+    const wo = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: short.workOrderId } });
+    await fx.http().post(`/api/production/work-orders/${short.workOrderId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .set('If-Match', String(wo.version_no)).send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
+    expect(await listed(short.requestId)).toBe(fx.today);
+    const detail = await fx.http().get(`/api/logistics/material-issue-requests/${short.requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(detail.body.materialIssueRequest.issueCompletedDate).toBe(fx.today);
+  });
 });

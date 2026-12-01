@@ -25364,6 +25364,15 @@
        }
       ],
       "description": "통째 요청 상세만 — 출고 완료 기록(완료 전 null). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     },
+     "issueCompletedDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "출고 완료일 — 출고로 다 나간 요청(POSTED)은 마지막 출고 전표(전기·취소 아님)의 원장 업무일, W/O 취소·마감 정리 등으로 닫힌 요청은 닫힌 시각의 공장 현지 날짜, 그 밖(대기·진행 중·취소)은 null. 목록·상세가 싣는다. 근거: 피처 021 FR-023 · omf-all-around#374",
+      "example": "2026-12-01"
      }
     }
    },

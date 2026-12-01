@@ -22,6 +22,7 @@ import {
   materialIssueRequestView,
 } from './material-issue-request-view';
 import { replenishmentFields, replenishmentGoodsIssues, replenishmentStatusWhere } from './replenishment-view';
+import { issueCompletedDates } from './issue-completed-date';
 import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
@@ -85,9 +86,13 @@ export class MaterialIssueRequestQueryService {
   private async views(rows: DerivedRow[]): Promise<MaterialIssueRequestView[]> {
     const dynamic = await lineDynamicShortages(this.prisma, rows);
     const issues = await replenishmentGoodsIssues(this.prisma, replenishmentIds(rows));
+    const completed = await issueCompletedDates(this.prisma, rows);
     return rows.map((row) => {
       const derived = derive(row, dynamic);
-      return { ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), false) };
+      return {
+        ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), false),
+        issueCompletedDate: completed.get(row.material_issue_request_id) ?? null,
+      };
     });
   }
 
@@ -187,10 +192,12 @@ export class MaterialIssueRequestQueryService {
     const derived = derive(row, dynamic);
     // 통째 요청(피처 021 FR-021) — 줄 아래 LOT 줄과 요청의 출고 완료 기록.
     const whole = row.whole_lot ? await wholeLotDetail(this.prisma, row.material_issue_request_id) : null;
+    const completed = await issueCompletedDates(this.prisma, [row]);
     return {
       materialIssueRequest: {
         ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), true),
         ...(whole === null ? {} : { completion: whole.completion }),
+        issueCompletedDate: completed.get(row.material_issue_request_id) ?? null,
       },
       lines: lines.map((line) => ({
         ...materialIssueRequestLineView(line, derived.lines.get(line.material_issue_request_line_id)),
