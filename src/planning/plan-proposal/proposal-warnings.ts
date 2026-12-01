@@ -1,7 +1,6 @@
 import { rivalWindows } from '../../production/work-order/validation';
 import { Prisma } from '@prisma/client';
 
-import { RELEASED_WORK_ORDER_STATUSES } from '../../core/work-order';
 import {
   RivalWindow,
   checkCalibration,
