@@ -148,7 +148,8 @@ describe('계약 커버리지', () => {
     // 자재 관리 LOT P/O 목록·라인 목록 2 오퍼레이션(POP P-01-01 · 사용자 2026-11-30): 664 → 666.
     // W/O 출고 LOT·소모 조정 목록·등록·취소 4 오퍼레이션(피처 020 · omf-all-around#370): 666 → 670.
     // 통째 지시서 LOT 집기·집기 취소 2 오퍼레이션(피처 021 · omf-all-around#374): 675 → 677.
-    expect(registry.size).toBe(679);
+    // 반제품 후보 1 오퍼레이션(피처 018 · omf-all-around#365): 679 → 680.
+    expect(registry.size).toBe(680);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
