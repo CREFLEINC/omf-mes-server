@@ -306,12 +306,13 @@ export class EquipmentService {
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
     await assertCodeValues(this.prisma, [
-      // ⚠ 설비 «유형»은 계열마다 그룹이 다르다(계약). 지금은 설비 계열의 EQUIPMENT_TYPE
-      // 으로만 본다 — 계측기 계열(INSTRUMENT_TYPE)이 서면 그때 가른다. 되돌림 문서에 적었다.
+      // ⚠ 설비 «유형»은 계열마다 그룹이 다르다(계약) — 한 컬럼에 두 계열이 착지한다.
+      // 요청에 계열 칸이 없으니 값이 INSTRUMENT_TYPE 의 쓰는 값이면 계측기 계열로 보고,
+      // 아니면 설비 계열의 EQUIPMENT_TYPE 으로 검사한다(#369).
       {
         field: 'equipmentTypeCode',
         value: input.equipmentTypeCode,
-        groupCode: 'EQUIPMENT_TYPE',
+        groupCode: await this.typeGroupOf(input.equipmentTypeCode),
       },
       {
         field: 'calibrationCycleTypeCode',
@@ -319,6 +320,14 @@ export class EquipmentService {
         groupCode: 'CYCLE_TYPE',
       },
     ]);
+  }
+
+  /** 유형 코드가 속한 계열 그룹 — 계측기 계열 값이면 INSTRUMENT_TYPE, 아니면 EQUIPMENT_TYPE. */
+  private async typeGroupOf(typeCode: string): Promise<'INSTRUMENT_TYPE' | 'EQUIPMENT_TYPE'> {
+    const instrument = await this.prisma.code_value.count({
+      where: { code: typeCode, is_active: true, code_group: { group_code: 'INSTRUMENT_TYPE' } },
+    });
+    return instrument > 0 ? 'INSTRUMENT_TYPE' : 'EQUIPMENT_TYPE';
   }
 
   /** 「폐기된 뒤에는 다시 불러와도 편집이 풀리지 않는다」(계약 · B-16). */
