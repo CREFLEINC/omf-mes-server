@@ -5,7 +5,7 @@ import { StockUomTable, loadStockUomTable } from '../../core/bom';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
   MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
-  wipAutoDeduction, wipQuantitySql,
+  wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
@@ -14,12 +14,14 @@ import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
 } from './final-close-sources';
 import { IssuedLotFacts, loadIssuedLots } from './issued-lots';
+import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
 /** 정정된 원 투입은 뺀다 — 계보·반제품 남은 수량과 같은 판정(`flow-sql.ts` `LIVE_CONSUMPTION`). */
 const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
 const BACKFLUSH = 'BACKFLUSH';
+const ADMIN_CONFIRM = 'ADMIN_CONFIRM';
 
 /** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다. */
 export interface FinalCloseReconcile {
@@ -55,6 +57,8 @@ export interface FinalCloseFacts {
   reconcileTarget: boolean;
   issuedLots: IssuedLotFacts;
   reconcile: FinalCloseReconcile;
+  /** 반제품 대조(피처 018) — 앞 공정이 없으면 null. 대상이면 반제품은 투입으로만 매칭하고 부족이면 막는다. */
+  wipReconcile: WipReconcileOf | null;
 }
 
 /** 매칭 재료 품목들 — 매칭 함수에 그대로 넘긴다. 환산 불가 LOT 은 이미 빠져 있다. */
@@ -77,9 +81,10 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   const timezone = plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
   const today = localDate(new Date(), timezone);
   const { results, slots, producedTotal } = await loadResults(db, workOrderId);
-  const [inputs, issues, issuedLots, fills] = await Promise.all([
-    loadInputs(db, workOrderId), loadIssues(db, workOrderId), loadIssuedLots(db, workOrderId), loadFills(db, workOrderId),
+  const [inputs, issues, issuedLots, fills, wipReconcile] = await Promise.all([
+    loadInputs(db, workOrderId), loadIssues(db, workOrderId), loadIssuedLots(db, workOrderId), loadFills(db, workOrderId), wipReconcileOf(db, workOrderId),
   ]);
+  const wipTarget = wipReconcile?.target === true;
   const table = await loadStockUomTable(db, [...inputs, ...issues].map((row) => row.itemId), today);
   const convert = converter(table);
   const inputScan = wo.routing_operation.material_input_managed;
@@ -94,10 +99,11 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     materials = inputScan || backflushOnly ? inputMaterials(inputs, issues, returns, convert) : [...issueMaterials(issues, returns, convert), ...wip];
     wipMaterials = wip;
   } else {
-    // 자재 = 출고 순서 + 채움, LOT 마다 반영 반납 + 폐기를 덜어 낸다(FR-019). 반제품은 지금 분기(FR-020).
+    // 자재 = 출고 순서 + 채움, LOT 마다 반영 반납 + 폐기를 덜어 낸다(FR-019). 반제품은 반제품 대조 대상이면 «늘» 투입 기록(관리자 확인은 뒤 ·
+    // 018 FR-006·023 — 옛 자동 연결을 부르지 않는다), 아니면 지금 분기(020 FR-020 — 스캔 사용 = 투입, 미사용 = 옛 자동 연결).
     const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped)]));
     const wipInputs = inputs.filter((row) => row.lotTypeCode === WIP_LOT_TYPE);
-    wipMaterials = inputScan ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
+    wipMaterials = inputScan || wipTarget ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
     materials = [...issueFillMaterials(issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE), fills, cut, convert), ...wipMaterials];
   }
   const expected = await expectedConsumption(db, {
@@ -105,13 +111,15 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     routingOperationId: wo.routing_operation_id, producedTotal, today,
   });
   const reconcile = reconcileOf(expected, issuedLots);
+  const wipBlocker = wipReconcile === null ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
+  if (wipBlocker !== null) reconcile.blockers.push(wipBlocker);
   const products = producedLots(results, slots);
   return {
     workOrderId, plantId: plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null, timezone, closedAt: wo.closed_at,
     statusCode: wo.status_code, inputScan, bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null,
     routingOperationId: wo.routing_operation_id, workOrderTypeCode: wo.work_order_type_code,
     products, productLotNos: new Map(slots.map((slot) => [slot.lotId, slot.lotNo])), producedTotal, materials, wipMaterials, table,
-    trackingSystem, reconcileTarget, issuedLots, reconcile,
+    trackingSystem, reconcileTarget, issuedLots, reconcile, wipReconcile,
   };
 }
 
@@ -176,17 +184,22 @@ async function loadResults(db: Db, workOrderId: bigint) {
   return { results, slots, producedTotal };
 }
 
-type Row = { id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string; qty: Prisma.Decimal; uom_id: bigint; at: Date };
+type Row = {
+  id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string; qty: Prisma.Decimal; uom_id: bigint; at: Date;
+  path_code?: string | null;
+};
 type TypedRow = SourceRow & { lotTypeCode: string };
 const sourceRow = (row: Row): TypedRow => ({
   id: row.id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id, qty: new Prisma.Decimal(row.qty), uomId: row.uom_id, at: row.at,
   lotTypeCode: row.lot_type_code,
+  // 관리자 반제품 투입 확인은 현장 투입 «뒤»에 매칭한다(피처 018 FR-006) — 등록 시각이 현장 투입보다 앞서도.
+  ...(row.path_code === ADMIN_CONFIRM ? { rank: 1 } : {}),
 });
 
 async function loadInputs(db: Db, workOrderId: bigint): Promise<(TypedRow & { typeCode: string })[]> {
   const rows = await db.$queryRaw<(Row & { type_code: string })[]>`
     SELECT mc.material_consumption_id AS id, mc.item_id, mc.lot_id, l.lot_no, l.uom_id AS lot_uom_id, l.lot_type_code, mc.input_qty AS qty, mc.uom_id,
-           mc.occurred_at AS at, mc.consumption_type_code AS type_code
+           mc.occurred_at AS at, mc.consumption_type_code AS type_code, mc.input_path_code AS path_code
       FROM production.material_consumption mc JOIN trace.lot l ON l.lot_id = mc.lot_id
      WHERE mc.work_order_id = ${workOrderId} AND ${LIVE}`;
   return rows.map((row) => ({ ...sourceRow(row), typeCode: row.type_code }));

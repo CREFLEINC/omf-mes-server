@@ -49,6 +49,8 @@ import { WorkOrderTransitionService } from './work-order/work-order-transition.s
 import { WorkOrderWriteService } from './work-order/work-order-write.service';
 import { WorkOrderController } from './work-order/work-order.controller';
 import { CloseAdjustmentController } from './work-order/close-adjustment/close-adjustment.controller';
+import { WipInputConfirmController } from './work-order/wip-input-confirm/wip-input-confirm.controller';
+import { WipInputConfirmService } from './work-order/wip-input-confirm/wip-input-confirm.service';
 import { CloseAdjustmentService } from './work-order/close-adjustment/close-adjustment.service';
 import { WorkSessionEndService } from './work-session/work-session-end.service';
 import { WorkSessionEventService } from './work-session/work-session-event.service';
@@ -91,6 +93,7 @@ import { WorkSessionService } from './work-session/work-session.service';
   controllers: [
     WorkOrderController,
     CloseAdjustmentController,
+    WipInputConfirmController,
     ProductionResultController,
     MaterialConsumptionController,
     MaterialReturnController,
@@ -100,6 +103,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionController,
   ],
   providers: [
+    WipInputConfirmService,
     // 자동 최종 마감(피처 017 FR-022·023) — 값이 없으면 돈다. 'false' 일 때만 끈다(입하 LOT 자동 마감과 같다).
     {
       provide: WorkOrderAutoFinalizeRunner,

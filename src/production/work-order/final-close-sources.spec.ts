@@ -37,6 +37,12 @@ describe('최종 마감 재료 모으기 (피처 017 T015)', () => {
     expect(m.usedQty.toNumber()).toBe(25);
   });
 
+  it('018 FR-006 — 관리자 반제품 투입 확인(rank 1)은 현장 투입 뒤 → 그 안에서 occurred_at → id 순서다(등록 시각이 앞서도)', () => {
+    const admin = { ...row(3n, 15, '00:30'), rank: 1 };
+    const [m] = inputMaterials([row(2n, 20, '04:00'), admin, row(1n, 60, '03:00')], [], new Map(), convert);
+    expect(portions(m)).toEqual([[1n, 60], [2n, 20], [3n, 15]]);
+  });
+
   it('Q18·US6-1 스캔 미사용 — 출고 시각 순, 쓴 양 = 출고 − 반납, 반납은 뒤 덩이에서 줄인다', () => {
     const [m] = issueMaterials([row(2n, 60, '02:00'), row(1n, 100, '01:00')], new Map([[2n, d(10)]]), convert);
     expect(portions(m)).toEqual([[1n, 100], [2n, 50]]);

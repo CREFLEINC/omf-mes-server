@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { autoFinalizeDays, autoFinalizeOn } from './auto-finalize-date';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
+import { wipReconcileView } from './wip-reconcile-load';
 import { pendingCorrectionCount } from './work-order-finalize.service';
 
 /** 계약 `WorkOrderFinalClosePreviewMaterial` — 품목 하나의 대조 줄(피처 020 FR-005). 수량은 재고 단위다. */
@@ -21,7 +22,7 @@ export interface FinalClosePreviewMaterial {
   filledQty: number;
   actualQty: number;
   diffQty: number | null;
-  /** MATCH·SURPLUS·SHORTAGE·UOM_UNCONVERTIBLE, 반제품은 NOT_RECONCILED(투입 스캔·앞 공정 자동 차감 기준 · US1-6). */
+  /** MATCH·SURPLUS·SHORTAGE·UOM_UNCONVERTIBLE, 반제품은 NOT_RECONCILED(반제품 대조 대상이 아닌 W/O 만 · 018 — 대상은 `wipReconcile` 줄). */
   judgement: string;
 }
 
@@ -41,6 +42,8 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     prisma.work_order_final_close.findUnique({ where: { work_order_id: id }, select: { work_order_id: true } }),
   ]);
   const days = await autoFinalizeDays(prisma, facts.plantId, localDate(new Date(), facts.timezone));
+  // 반제품 대조 대상 W/O 는 반제품을 materials[] 가 아니라 반제품 대조 줄(wipReconcile)로 보인다(피처 018 FR-008a).
+  const wipRows = facts.wipReconcile?.target === true ? [] : facts.wipMaterials;
   const itemIds = [...new Set([...facts.reconcile.rows.map((row) => row.itemId), ...facts.wipMaterials.map((m) => m.itemId)])];
   const items = new Map((await prisma.item.findMany({
     where: { item_id: { in: itemIds } }, select: { item_id: true, item_code: true, item_name: true, base_uom_id: true },
@@ -61,7 +64,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
       scrappedQty: num(row.scrappedQty), filledQty: num(row.filledQty), actualQty: num(row.actualQty), diffQty: orNull(row.diffQty), judgement: row.judgement,
     })),
     // 반제품은 대조하지 않는다 — 쓴 양만 실제로 보인다(FR-001 · US1-6).
-    ...facts.wipMaterials.map((m) => ({
+    ...wipRows.map((m) => ({
       ...head(m.itemId, m.uomId), expectedQty: null, issuedQty: 0, returnedQty: 0, scrappedQty: 0, filledQty: 0, actualQty: num(m.usedQty),
       diffQty: null, judgement: 'NOT_RECONCILED',
     })),
@@ -75,6 +78,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     pendingCorrectionCount: pendingCount,
     autoFinalizeOn: autoFinalizeOn(facts.closedAt, facts.timezone, days),
     materialInputScan: facts.inputScan,
+    wipReconcile: await wipReconcileView(prisma, facts.wipReconcile),
     reconcileTarget: facts.reconcileTarget,
     trackingSystem: facts.trackingSystem,
     blockers: facts.reconcile.blockers.map((blocker) => blocker.code),
