@@ -486,6 +486,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
   // W/O 출고 LOT — 최종 마감 LOT 표(W-02-05)·POP 투입 미투입 목록(P-02-03)·반납 처리(P-02-16).
   'GET /production/work-orders/{workOrderId}/issued-lots': ['W-02-05', 'P-02-03', 'P-02-16'],
+  // 반제품 후보(피처 018 · omf-all-around#365) — 관리웹 최종 마감 구역의 반제품 투입 확인(W-02-05)과 POP 「반제품 목록에서 고르기」(P-02-03).
+  // POP 단말은 그 W/O 공정 매핑 can_input_material 로 연다(terminal-read-policy).
+  'GET /production/work-orders/{workOrderId}/wip-candidates': ['W-02-05', 'P-02-03'],
 
   // `P-05-02` 비가동 실적 입력 — 요구서 §3은 등록·종료만 적어 수정이 도출되지 않았다.
   // 같은 화면이 자기 비가동 행의 사유·종료시각·고장 연결·메모를 편집한다(I-32 110 통보).

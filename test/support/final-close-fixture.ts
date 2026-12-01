@@ -115,13 +115,13 @@ export class FinalCloseFixture {
     this.plainCookie = Array.isArray(raw) ? (raw as string[]) : [String(raw)];
   }
 
-  /** 같은 공정(P10)에 배정한 POP 단말 — 작업자는 픽스처 작업자(같은 공장). */
-  async pop(code: string, flags: PopFlags): Promise<PopTerminal> {
+  /** 공정(기본 P10)에 배정한 POP 단말 — 작업자는 픽스처 작업자(같은 공장). 반제품 후보·투입(피처 018)은 P20 단말을 쓴다. */
+  async pop(code: string, flags: PopFlags, processId: bigint = this.wip.ids.p10): Promise<PopTerminal> {
     const p = this.prisma;
     const terminal = await p.terminal.create({ data: {
       terminal_code: `${this.prefix}-${this.run}-${code}`, plant_id: this.wip.ids.plant, terminal_type_code: 'POP', status_code: 'RUNNING',
     } });
-    await p.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: this.wip.ids.p10, ...flags } });
+    await p.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: processId, ...flags } });
     return {
       terminalId: terminal.terminal_id, workerNo: this.wip.workerNo,
       token: this.app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(this.wip.ids.plant) }),

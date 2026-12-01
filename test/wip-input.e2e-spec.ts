@@ -4,11 +4,13 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
+import { FinalCloseFixture } from './support/final-close-fixture';
 import { contractValidator, Operation, WipLotFixture } from './support/wip-lot-fixture';
 
 const PRODUCED_AT = '2026-11-25T01:00:00.000Z';
@@ -189,5 +191,127 @@ describe('반제품 투입 (피처 016, e2e)', () => {
 
     // 자재에는 수량 한도가 없다 — 반제품 규칙이 자재 흐름에 새지 않는다.
     expect(response.body.bomComponentId).toEqual(expect.any(Number));
+  });
+});
+
+/**
+ * 피처 018 반제품 투입 필수 — 「자재 투입 스캔」 끔 공정은 자재만 막고 반제품 대조 대상 W/O 의 반제품은 받는다(FR-004·015 · K-2),
+ * 투입 길(`inputPathCode`)이 남는다(FR-009c). 바탕은 `support/final-close-fixture.ts`(품목 ABC 공정 20 이 끔이다).
+ */
+describe('반제품 투입 필수 — 자재 투입 스캔 끔·투입 길 (피처 018 S2, e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: FinalCloseFixture;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new FinalCloseFixture(app, prisma, 'WIPIN18');
+    await fx.setup();
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  /** 공정 10 반제품 하나(실적 `qty`). */
+  async function semi(qty = 100): Promise<{ lotId: bigint; itemId: bigint }> {
+    const { workOrderId, slots } = await fx.released('abc1_10', qty, 1);
+    await fx.result(workOrderId, slots[0].lot_id, qty, PRODUCED_AT).expect(201);
+    return { lotId: slots[0].lot_id, itemId: fx.wip.ids.itemAbc };
+  }
+  const input = (workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, extra: Record<string, unknown> = {}) =>
+    fx.http().post('/api/production/material-consumptions').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .set('X-Worker-No', fx.wip.workerNo)
+      .send({ workOrderId: Number(workOrderId), itemId: Number(lot.itemId), lotId: Number(lot.lotId), inputQty: qty, uomId: Number(fx.uom), occurredAt: INPUT_AT, ...extra });
+  const remaining = async (lotId: bigint) => (await fx.wip.getLot(lotId).expect(200)).body.lot.wipRemainingQty as number;
+
+  it('Q21·US4-1·FR-015 — 끔 공정 W/O 에 그 W/O 로 출고된 자재 LOT 은 400 「이 공정은 자재 투입 스캔을 쓰지 않습니다 — …」', async () => {
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+    const material = await fx.issuedLot(workOrderId, 50, INPUT_AT);
+
+    const response = await input(workOrderId, material, 10).expect(400);
+
+    expect(response.body.errors).toEqual([expect.objectContaining({
+      field: 'workOrderId', code: 'STATE_LOCKED', message: '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다',
+    })]);
+  });
+
+  it('US4-2·FR-004·FR-009c — 끔 공정 대조 대상 W/O 에 반제품은 016 규칙대로 201, 길 없으면 SCAN 으로 남는다', async () => {
+    const s1 = await semi();
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).wip_reconcile).toBe(true);
+
+    const response = await input(workOrderId, s1, 60).expect(201);
+
+    expect(response.body).toMatchObject({ inputPathCode: 'SCAN', workerId: Number(fx.wip.ids.workerId) });
+    expect(response.body).not.toHaveProperty('bomComponentId');
+    expect(await remaining(s1.lotId)).toBe(40);
+    // 016 규칙(같은 품목·바로 앞 공정·남은 한도)은 그대로다.
+    await input(workOrderId, s1, 41).expect(409);
+  });
+
+  it('Q15·K-2 — 배포 전 W/O(wipReconcile=false)의 끔 공정은 반제품도 400 「배포 전 작업지시라 …」', async () => {
+    const s1 = await semi();
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { wip_reconcile: false } });
+
+    const response = await input(workOrderId, s1, 10).expect(400);
+
+    expect(response.body.errors).toEqual([expect.objectContaining({
+      field: 'workOrderId', code: 'STATE_LOCKED', message: '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다',
+    })]);
+  });
+
+  it('Q23·US4-4 — 켬 공정 W/O 의 자재는 020 그대로(그 W/O 로 출고된 LOT 만), 반제품도 받는다', async () => {
+    const { workOrderId } = await fx.released('abc2_20', 100, 1);
+    const issued = await fx.issuedLot(workOrderId, 20, INPUT_AT);
+    await input(workOrderId, issued, 5).expect(201);
+    const loose = await fx.materialLot('A');
+    expect((await input(workOrderId, loose, 5).expect(400)).body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID' });
+    await input(workOrderId, await semi(), 5).expect(201);
+  });
+
+  it('US4-3·FR-015 — 끔 공정 W/O 의 출고 LOT 은 투입 확인 대상이 아니다(issued-lots inputRequired 없음)', async () => {
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+    await fx.issuedLot(workOrderId, 50, INPUT_AT);
+
+    const response = await fx.http().get(`/api/production/work-orders/${workOrderId}/issued-lots`).set('Cookie', fx.cookie).expect(200);
+
+    expect(response.body.items).toHaveLength(1);
+    expect(response.body.items.every((row: { inputRequired: boolean }) => !row.inputRequired)).toBe(true);
+  });
+
+  it('Q25·US5-3·FR-009c — inputPathCode LIST 로 넣으면 기록 길 LIST, 남은 수량이 스캔과 같게 준다 · ADMIN_CONFIRM·다른 값은 400', async () => {
+    const s2 = await semi(40);
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+
+    const response = await input(workOrderId, s2, 15, { inputPathCode: 'LIST' }).expect(201);
+
+    expect(response.body.inputPathCode).toBe('LIST');
+    expect((await prisma.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: BigInt(response.body.materialConsumptionId) } })).input_path_code).toBe('LIST');
+    expect(await remaining(s2.lotId)).toBe(25);
+    for (const code of ['ADMIN_CONFIRM', 'OTHER']) {
+      const rejected = await input(workOrderId, s2, 1, { inputPathCode: code }).expect(400);
+      expect(rejected.body.errors[0]).toMatchObject({ field: 'inputPathCode' });
+    }
+    expect(await remaining(s2.lotId)).toBe(25);
+  });
+
+  it('Q28·FR-002·SC-004 — 두 POP 이 남은 25 인 반제품에 20·20 을 동시에 → 하나 201·하나 409, 남은 5', async () => {
+    const s2 = await semi(25);
+    const { workOrderId } = await fx.released('abc1_20', 100, 1);
+    const n = fx.wip.next();
+    const [a, b] = [await fx.pop(`IA-${n}`, { can_input_material: true }, fx.wip.ids.p20), await fx.pop(`IB-${n}`, { can_input_material: true }, fx.wip.ids.p20)];
+    const pop = (terminal: typeof a, path: string) => fx.asPop(fx.http().post('/api/production/material-consumptions').set('Idempotency-Key', randomUUID()), terminal)
+      .send({ workOrderId: Number(workOrderId), itemId: Number(s2.itemId), lotId: Number(s2.lotId), inputQty: 20, uomId: Number(fx.uom), occurredAt: INPUT_AT, inputPathCode: path });
+
+    const responses = await Promise.all([pop(a, 'SCAN'), pop(b, 'LIST')]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(await remaining(s2.lotId)).toBe(5);
   });
 });

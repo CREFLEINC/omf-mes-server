@@ -32,6 +32,7 @@ import { WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.ser
 import { WorkOrderCloseActor, WorkOrderCloseService } from './work-order-close.service';
 import { WorkOrderDailyResultsService } from './work-order-daily-results.service';
 import { finalClosePreview } from './final-close-preview';
+import { WipCandidateQuery, wipCandidates } from './wip-candidates';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
 import { WorkOrderListQuery } from './work-order-list-where';
 import { WorkOrderDetailQuery, WorkOrderListItem, WorkOrderQueryService } from './work-order-query.service';
@@ -231,6 +232,13 @@ export class WorkOrderController {
   @Contract('GET /production/work-orders/{workOrderId}/final-close-preview')
   finalClosePreviewOf(@Param('workOrderId', ParseIntPipe) workOrderId: number) {
     return finalClosePreview(this.prisma, workOrderId);
+  }
+
+  /** 반제품 후보(피처 018 FR-009b) — POP 「반제품 목록에서 고르기」·관리웹 「반제품 투입 확인」이 같은 조건·정렬·셈을 본다. */
+  @Get(':workOrderId/wip-candidates')
+  @Contract('GET /production/work-orders/{workOrderId}/wip-candidates')
+  wipCandidatesOf(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query() query: WipCandidateQuery) {
+    return wipCandidates(this.prisma, workOrderId, query);
   }
 
   @Post(':workOrderId\\:cancel')

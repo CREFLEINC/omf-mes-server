@@ -112,12 +112,13 @@ describe('FR-004/005 terminal bearer authentication', () => {
 
   // 품질 +2 — POP 시리얼 OQC 스캔·의뢰의 시리얼 판정(omf-all-around#68 · 장부 P-101): 44 → 46.
   // +1 — PDA 제품 입고·적치의 위치 지정 품목(omf-all-around#293): 46 → 47.
-  it('keeps the 47 reviewed generic and quality read keys disjoint', () => {
+  // +1 — POP 반제품 후보(피처 018 · omf-all-around#365): 47 → 48.
+  it('keeps the 48 reviewed generic and quality read keys disjoint', () => {
     const generic = Object.keys(TERMINAL_READ_OPERATIONS);
     const quality = Object.keys(TERMINAL_QUALITY_READ_OPERATIONS);
-    expect(generic).toHaveLength(33);
+    expect(generic).toHaveLength(34);
     expect(quality).toHaveLength(14);
-    expect(new Set([...generic, ...quality]).size).toBe(47);
+    expect(new Set([...generic, ...quality]).size).toBe(48);
     expect([...generic, ...quality].every((key) => key.startsWith('GET '))).toBe(true);
   });
 
