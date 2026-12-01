@@ -239,6 +239,12 @@ export class MaterialIssueRequestEditService {
       throw locked('피킹이 시작된 요청은 출고 작업일·출발 창고·입고지를 바꿀 수 없습니다.');
     }
     if (progress.inFlight) throw locked('집었지만 아직 출고하지 않은 자재가 있습니다. 출고를 마친 뒤 다시 저장하세요.');
+    // 통째 요청의 출고 완료는 지시서마다 한 번이다 — 남은 부족은 W/O 마감 때 닫힌다(피처 021 FR-016 · T044).
+    if (request.whole_lot && (await tx.picking_order.count({
+      where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: request.material_issue_request_id, completion_mode_code: { not: null } },
+    })) > 0) {
+      throw locked('출고 완료된 LOT 통째 요청은 수량을 고칠 수 없습니다.');
+    }
     const wanted = this.wantedQty(request, body);
     const errors: ErrorItem[] = [];
     for (const [index, line] of request.material_issue_request_line.entries()) {

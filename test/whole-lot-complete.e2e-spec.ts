@@ -211,4 +211,18 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     const record = await fx.http().get(`/api/logistics/material-issue-requests/${unpicked.requestId}`).set('Cookie', fx.cookie).expect(200);
     expect(record.body.materialIssueRequest.completion).toMatchObject({ modeCode: 'UNPICKED', completedAt: expect.any(String), workerName: expect.any(String) });
   });
+  it('FR-016 · T044 출고 완료 뒤 수량 증량은 409 STATE_LOCKED — 출고 완료가 두 번 열리지 않는다', async () => {
+    const { a, b, orderId, requestId, s } = await q1(false);
+    const other = await fx.released(s.lineId, 'X20');
+    await fx.pickLot(other.orderId, b.lotNo).expect(200);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    expect((await finish(orderId)).res.status).toBe(200);
+    const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
+    expect(row.status_code).toBe('REGISTERED');
+    const res = await fx.http().put(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ versionNo: row.version_no, lines: [{ materialIssueRequestLineId: Number(row.material_issue_request_line[0].material_issue_request_line_id), requestedQty: 180 }] })
+      .expect(409);
+    expect(res.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: '출고 완료된 LOT 통째 요청은 수량을 고칠 수 없습니다.' });
+    expect(await prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } })).toBe(1);
+  });
 });
