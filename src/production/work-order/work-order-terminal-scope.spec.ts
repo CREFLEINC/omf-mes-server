@@ -7,7 +7,7 @@ describe('POP work-order list scope', () => {
     terminalId: 7n, terminalCode: 'POP-7', plantId: 3n, terminalTypeCode: 'POP', equipmentId: 5n,
   };
 
-  it('intersects all-view with same plant and can_start_work process mappings', async () => {
+  it('일반 목록은 같은 공장에서 작업 시작·자재 투입·실적 입력 중 하나라도 허용된 공정으로 좁힌다', async () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
     const prisma = {
@@ -18,7 +18,11 @@ describe('POP work-order list scope', () => {
     const service = new WorkOrderQueryService(prisma);
     await service.list({ open: true, withProgress: false, page: 1, size: 20 }, terminal);
     expect(prisma.terminal_process.findMany).toHaveBeenCalledWith({
-      where: { terminal_id: 7n, can_start_work: true }, select: { process_id: true },
+      where: {
+        terminal_id: 7n,
+        OR: [{ can_start_work: true }, { can_input_material: true }, { can_input_result: true }],
+      },
+      select: { process_id: true },
     });
     expect(findMany.mock.calls[0][0].where).toEqual({ AND: [
       { AND: [{ released_at: { not: null }, completed_at: null, closed_at: null,

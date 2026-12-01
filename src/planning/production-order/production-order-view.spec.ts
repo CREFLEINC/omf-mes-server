@@ -91,6 +91,9 @@ describe('changedFieldsOf — §5-4 고정 순 · beforeQty 규칙', () => {
 
 describe('productionOrderView — §2-3 확인 3칸 키 생략', () => {
   const baseRow = {
+    is_mes_internal: false,
+    linked_internal_order_id: null,
+    erp_linked_at: null,
     production_order_id: 1001n,
     production_order_no: 'PO24-0001',
     erp_order_no: null,
