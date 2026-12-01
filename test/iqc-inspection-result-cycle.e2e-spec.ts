@@ -20,6 +20,7 @@ import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, sessionAuth, terminalAuth } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const PREFIX = 'IQCY';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -175,6 +176,8 @@ describe('피처 005 S10 W-03-05 결과 행 확정 주기 (e2e)', () => {
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-A`, item_name: '확정주기자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
+    // 품목 전용 IQC 기준이 있어야 마감이 검사 요청(REQUESTED)을 세운다(#366(4e0ff033)) — 없으면 생략(SKIPPED).
+    await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
     ids.supplier = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S`, partner_name: `${PREFIX} 공급사` } })).partner_id;
   }
 
@@ -217,6 +220,8 @@ describe('피처 005 S10 W-03-05 결과 행 확정 주기 (e2e)', () => {
       `DELETE FROM quality.inspection_result WHERE inspection_request_id IN (${requests})`,
       `DELETE FROM quality.inspection_request_event WHERE inspection_request_id IN (${requests})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%')`,
+      `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%'`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (${inboundLots})`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lots})`,

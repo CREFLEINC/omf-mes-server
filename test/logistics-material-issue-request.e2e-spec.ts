@@ -735,6 +735,8 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
       `DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`,
       // `:release` 가 뽑는 MES LOT 번호는 접두어를 안 따른다 — 원천으로 지운다.
       `DELETE FROM trace.lot WHERE source_type_code = 'WORK_ORDER' AND source_id IN (${orders})`,
+      // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+      `DELETE FROM quality.inspection_request WHERE work_order_id IN (SELECT work_order_id FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%')`,
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`,
       `DELETE FROM planning.production_plan WHERE plan_no LIKE '${PREFIX}%'`,
       `DELETE FROM planning.production_order WHERE production_order_no LIKE '${PREFIX}%'`,
@@ -919,7 +921,7 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     }
   });
 
-  it('FR-011 출발 창고를 비우면 자재마다 규칙으로 채우고 창고별로 나눈다 · 입고지는 라인 생산 현장 · 바로 배포', async () => {
+  it('FR-011 출발 창고를 비우면 자재마다 규칙으로 채우고 창고별로 나눈다 · 입고지 없이(W/O 직접 출고) · 바로 배포', async () => {
     const { lineId, warehouses } = await setup({ A: [['X', 100]], B: [['Z', 100]] });
     const wo = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X20', productionDate: fx.nextWeekday('P1', 1) });
     const made = await post({ workOrderId: Number(wo), reasonCode: 'OTHER', lines: [lineOf('X', 5), lineOf('Z', 7)] }).expect(201);
@@ -927,8 +929,8 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
       [Number(warehouses.A), 'REGISTERED'],
       [Number(warehouses.B), 'REGISTERED'],
     ]);
-    const line = await prisma.production_line.findUniqueOrThrow({ where: { production_line_id: lineId } });
-    expect(made.body.materialIssueRequest.destinationLocationId).toBe(Number(line.default_wip_location_id));
+    // a7df82d3(#1166, omf-all-around#362): W/O 출고 요청은 라인 생산 현장(WIP 위치) 없이 만든다 — 입고지 null.
+    expect(made.body.materialIssueRequest.destinationLocationId).toBeNull();
   });
 
   it('W/O 상세의 출발 창고 칸 · 공장의 생산창고가 모두 꺼지면 400 PRODUCTION_WAREHOUSE_MISSING · 고른 창고는 그 목록 안', async () => {
@@ -969,12 +971,13 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     expect(made.body.materialIssueRequest).toMatchObject({
       versionNo: expect.any(Number),
       workOrderNo: expect.any(String),
-      destinationLocationName: expect.any(String),
       sourceWarehouseName: expect.any(String),
       displayStatus: 'RELEASED',
       lineCount: 1,
       shortageQtyTotal: 0,
     });
+    // a7df82d3(#1166): 입고지 없는 W/O 출고 요청은 입고지 이름 칸을 싣지 않는다.
+    expect(made.body.materialIssueRequest).not.toHaveProperty('destinationLocationName');
     expect(made.body.lines[0]).toMatchObject({ itemCode: `${PLANNED_PREFIX}-X`, itemName: 'X', uomCode: expect.any(String), pickedQty: 0, outstandingQty: 5 });
     expect(made.body.requests[0]).toMatchObject({ workOrderNo: expect.any(String), displayStatus: 'RELEASED' });
   });

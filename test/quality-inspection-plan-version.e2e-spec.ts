@@ -54,6 +54,8 @@ describe('검사기준 버전 (e2e)', () => {
   let cookie: string[];
   let noPermCookie: string[];
   let planCounter = 0;
+  /** 수치 항목의 단위 — 수치(NUMERIC) 항목은 단위가 필수다(728969e6 · #1016). */
+  let uomId = 0;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -85,6 +87,7 @@ describe('검사기준 버전 (e2e)', () => {
       data: { app_user_id: user.app_user_id, role_id: role.role_id },
     });
     cookie = await login();
+    uomId = Number((await prisma.uom.findFirstOrThrow({ select: { uom_id: true } })).uom_id);
   });
 
   afterAll(async () => {
@@ -666,6 +669,7 @@ describe('검사기준 버전 (e2e)', () => {
       inspectionItemCode: `${PREFIX}-${name}`,
       inspectionItemName: name,
       dataTypeCode: 'NUMERIC',
+      uomId,
       measurementCount: 1,
       requiredFlag: true,
       automaticJudgment: true,

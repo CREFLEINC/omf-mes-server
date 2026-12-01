@@ -237,6 +237,17 @@ describe('설비 마스터 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'equipmentTypeCode', code: 'INVALID' });
   });
 
+  it('⭐ 계측기 계열 유형(INSTRUMENT_TYPE)으로도 등록된다 (#369)', async () => {
+    const accepted = await request(app.getHttpServer())
+      .post('/api/mdm/equipments')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({ ...body(`${PREFIX}-CALIPER`), equipmentTypeCode: 'CALIPER' })
+      .expect(201);
+
+    expect(accepted.body.equipmentTypeCode).toBe('CALIPER');
+  });
+
   // ── 두 축: 사용 중지 vs 폐기 (B-16) ─────────────────────────────────────
 
   it('⭐ 사용 중지는 감추기만 한다 — 재개하면 다시 편집된다', async () => {

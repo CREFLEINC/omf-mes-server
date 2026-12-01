@@ -266,6 +266,8 @@ export class MaterialIssueFixture {
     // 부분 출고 분할 계보(피처 008) — 부모·자식이 같은 공장이라 lot 은 한 문장으로 지운다.
     await p.lot_relation.deleteMany({ where: { lot_lot_relation_target_lot_idTolot: plant } });
     await p.lot.deleteMany({ where: plant });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await p.inspection_request.deleteMany({ where: workOrder });
     await p.work_order.deleteMany({ where: { work_order_no: { startsWith: prefix } } });
     await p.production_plan.deleteMany({ where: { plan_no: { startsWith: prefix } } });
     await p.production_order.deleteMany({ where: { production_order_no: { startsWith: prefix } } });
