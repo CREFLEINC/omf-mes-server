@@ -598,6 +598,9 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     const requestRow = await prisma.material_issue_request.findFirstOrThrow({
       where: { work_order_id: workOrderId },
     });
+    // 화면이 만든 출고(POST goods-issues)는 지금 규칙 요청의 흐름이다 — 피처 021 전에 만든 요청을 재현한다(통째 요청은 :complete).
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
+    await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
     // 위치 수령 회귀 테스트에서는 전환 전에 만들어진 요청을 재현한다.
     if (destinationLocationId !== null) {
       await prisma.material_issue_request.update({
@@ -614,8 +617,11 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     });
     // `:pick` 이 하는 일을 픽스처로 흉내 낸다 — 라인의 집은 양과 «잔액의 picked» 는 한 짝이다.
     // 잔액을 안 옮기면 출고의 피킹 소진이 0행을 만나 400 이 된다(`issue-posting.ts` R-4).
+    // 생산 창고 공장이면 배정이 LOT 통째(피처 021)라 계획이 요청보다 클 수 있다 — 지금 규칙대로 요청만큼만 집는다.
+    const requested = await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestRow.material_issue_request_id } });
     for (const line of orderRow.picking_line) {
-      const picked = pickQty ?? line.planned_qty.toNumber();
+      const cap = requested.find((row) => row.material_issue_request_line_id === line.material_issue_request_line_id)?.requested_qty.toNumber();
+      const picked = pickQty ?? Math.min(line.planned_qty.toNumber(), cap ?? Infinity);
       await prisma.picking_line.update({
         where: { picking_line_id: line.picking_line_id },
         data: { picked_qty: picked },

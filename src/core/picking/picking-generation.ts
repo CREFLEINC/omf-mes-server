@@ -69,6 +69,8 @@ export interface PickingPlanInput {
    * 생산 창고는 유형 코드로 가르지 않는다. 주지 않으면 지금 규칙(공장의 자재 유형 창고)이다.
    */
   warehouseId?: bigint;
+  /** 통째 요청(피처 021 · 요청 `whole_lot`) — LOT 을 통째로 추천한다(`allocatePicking` R-3). */
+  wholeLot?: boolean;
 }
 
 export async function planPicking(
@@ -135,6 +137,7 @@ export async function allocateStock(
           ],
     ),
     new Set(fefoItems.map((row) => row.item_id)),
+    { wholeLot: input.wholeLot === true },
   );
 }
 

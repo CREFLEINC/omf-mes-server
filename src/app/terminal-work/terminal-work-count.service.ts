@@ -19,6 +19,8 @@ import { inspectionRequestListWhere } from '../../quality/inspection/inspection-
 export interface MobileWorkCounts {
   putaway: number;
   materialPicking: number;
+  /** PDA 생산창고 출고(M-01-16 · 피처 021) — 통째 지시서 REGISTERED. */
+  productionIssue: number;
   stockTransferArrival: number;
   shipmentPicking: number;
 }
@@ -62,21 +64,23 @@ export class TerminalWorkCountService {
     const request = shipmentRequestWhereSql({ shipDateFrom: today, shipDateTo: today }, { ...scope, rule: 'LINE' });
     // 이 기기 범위 안 줄의 피킹이 남은 지시서만(피처 012 FR-010) — 다른 공장 창고 줄만 남았으면 세지 않는다.
     const open = requestHasOpenLineInScopeSql('sr', scope, (value) => `$${request.params.push(value)}`);
-    const [putawayTasks, pendingLots, materialPicking, stockTransferArrival, shipmentPicking] = await Promise.all([
+    const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking] = await Promise.all([
       // M-01-05 적치: statusCode=PENDING
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
       // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 공장 기준(LOT 은 아직 창고에 없다)
       pendingLotsOfPlant(this.prisma, scope.plantId).then((rows) => rows.length),
-      // M-01-08 자재 출고·피킹: statusCode=REGISTERED, 화면이 출처를 자재 출고 요청으로 거른다
+      // M-01-08 자재 출고·피킹: statusCode=REGISTERED·wholeLot=false, 화면이 출처를 자재 출고 요청으로 거른다
       this.prisma.picking_order.count({
-        where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },
+        where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },
       }),
+      // M-01-16 생산창고 출고(피처 021): statusCode=REGISTERED·wholeLot=true
+      this.prisma.picking_order.count({ where: pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'true' }, scope) }),
       // M-01-10 재고 이동: inTransitOnly=true(도착 창고 기준)
       this.prisma.stock_transfer.count({ where: stockTransferWhere({ inTransitOnly: true }, scope) }),
       // 제품 출하 피킹: 오늘 출하일 중 피킹이 끝나지 않은 출하지시(확정 항목 5 — 목록은 끝난 것도 보인다)
       this.rawCount(`SELECT count(*)::int AS total FROM ${REQUEST_FROM_SQL} WHERE (${request.sql}) AND ${open}`, request.params),
     ]);
-    return { putaway: putawayTasks + pendingLots, materialPicking, stockTransferArrival, shipmentPicking };
+    return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking };
   }
 
   private async pop(terminal: TerminalContext, scope: TerminalListScope, today: string): Promise<PopWorkCounts> {

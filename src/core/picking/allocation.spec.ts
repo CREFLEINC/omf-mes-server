@@ -31,6 +31,90 @@ const shape = (result: ReturnType<typeof allocatePicking>) => ({
   shortages: result.shortages.map((s) => [s.requestLineNo, s.itemId, s.shortQty.toNumber()]),
 });
 
+describe('피킹 배정 — LOT 통째 (피처 021 R-3 · FR-003·FR-004)', () => {
+  const whole = { wholeLot: true };
+
+  it('R-3 wholeLot — LOT 슬롯(위치 여럿) 전부를 잡는다', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 10)],
+      [
+        stock({ warehouseId: 1n, lotId: 11n, locationId: 101n, qty: 30 }),
+        stock({ warehouseId: 1n, lotId: 11n, locationId: 102n, qty: 20 }),
+        stock({ warehouseId: 1n, lotId: 12n, locationId: 101n, qty: 40, lotCreatedAt: day(2) }),
+      ],
+      new Set(),
+      whole,
+    );
+    expect(shape(result)).toEqual({ orders: [{ warehouseId: 1n, lines: [[1, 100n, 11n, 30], [2, 100n, 11n, 20]] }], shortages: [] });
+  });
+
+  it('US1-1 요청 150 · A 100 · B 100 → A·B 통째 200', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 150)],
+      [stock({ warehouseId: 1n, lotId: 12n, qty: 100, lotCreatedAt: day(2) }), stock({ warehouseId: 1n, lotId: 11n, qty: 100 })],
+      new Set(),
+      whole,
+    );
+    expect(shape(result)).toEqual({ orders: [{ warehouseId: 1n, lines: [[1, 100n, 11n, 100], [2, 100n, 12n, 100]] }], shortages: [] });
+  });
+
+  it('US1-3 요청이 LOT 합과 같으면 초과 0 — 다음 LOT 을 잡지 않는다', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 200)],
+      [
+        stock({ warehouseId: 1n, lotId: 11n, qty: 100 }),
+        stock({ warehouseId: 1n, lotId: 12n, qty: 100, lotCreatedAt: day(2) }),
+        stock({ warehouseId: 1n, lotId: 13n, qty: 100, lotCreatedAt: day(3) }),
+      ],
+      new Set(),
+      whole,
+    );
+    expect(result.orders[0].lines.map((line) => [line.lotId, line.plannedQty.toNumber()])).toEqual([[11n, 100], [12n, 100]]);
+  });
+
+  it('FR-004 FEFO 품목은 기한 순', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 10)],
+      [
+        stock({ warehouseId: 1n, lotId: 11n, qty: 50, expiryDate: day(20) }),
+        stock({ warehouseId: 1n, lotId: 12n, qty: 60, expiryDate: day(10), lotCreatedAt: day(5) }),
+      ],
+      new Set([100n]),
+      whole,
+    );
+    expect(shape(result).orders[0].lines).toEqual([[1, 100n, 12n, 60]]);
+  });
+
+  it('FR-005 재고 부족이면 있는 만큼 통째, 남은 수요 반환', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 150)],
+      [stock({ warehouseId: 1n, lotId: 11n, qty: 100 })],
+      new Set(),
+      whole,
+    );
+    expect(shape(result)).toEqual({ orders: [{ warehouseId: 1n, lines: [[1, 100n, 11n, 100]] }], shortages: [[1, 100n, 50]] });
+  });
+
+  it('같은 품목 요청 줄이 여럿이면 앞 줄의 남는 양이 뒷 줄을 채운다', () => {
+    const result = allocatePicking(
+      [demand(1, 100n, 10), demand(2, 100n, 15), demand(3, 100n, 90)],
+      [stock({ warehouseId: 1n, lotId: 11n, qty: 100 }), stock({ warehouseId: 1n, lotId: 12n, qty: 100, lotCreatedAt: day(2) })],
+      new Set(),
+      whole,
+    );
+    expect(result.orders[0].lines.map((line) => [line.requestLineNo, line.lotId, line.plannedQty.toNumber()])).toEqual([[1, 11n, 100], [3, 12n, 100]]);
+    expect(result.shortages).toEqual([]);
+  });
+
+  it('wholeLot 없으면 지금 결과와 같다(회귀)', () => {
+    const candidates = () => [stock({ warehouseId: 1n, lotId: 11n, qty: 100 }), stock({ warehouseId: 1n, lotId: 12n, qty: 100, lotCreatedAt: day(2) })];
+    expect(shape(allocatePicking([demand(1, 100n, 150)], candidates(), new Set()))).toEqual(
+      shape(allocatePicking([demand(1, 100n, 150)], candidates(), new Set(), { wholeLot: false })),
+    );
+    expect(shape(allocatePicking([demand(1, 100n, 150)], candidates(), new Set())).orders[0].lines).toEqual([[1, 100n, 11n, 100], [2, 100n, 12n, 50]]);
+  });
+});
+
 describe('피킹 배정 (P-12 · 문의 045)', () => {
   it('ⓐ 가용 합이 큰 창고 하나에서만 집고 넘쳐 채우지 않는다', () => {
     const result = allocatePicking(

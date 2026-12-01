@@ -16,6 +16,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { isWholeLotOrder, stateLocked } from '../picking/whole-lot/whole-lot-order';
 import { GoodsIssueCreate, REGISTERED, assertCreatable } from './goods-issue-rules';
 import {
   GoodsIssueDetail,
@@ -68,6 +69,10 @@ export class GoodsIssueService {
   ): Promise<{ detail: GoodsIssueDetail; versionNo: number }> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     const plantId = await assertCreatable(this.prisma, input);
+    // 통째 지시서는 출고 완료(`:complete`)로만 나간다 — 화면이 만든 출고는 분할·수량 규칙이 다르다(피처 021 D-3).
+    if (input.sourceDocumentTypeCode === 'PICKING_ORDER' && (await isWholeLotOrder(this.prisma, BigInt(input.sourceDocumentId)))) {
+      throw stateLocked('생산 창고 W/O 출고 지시서는 출고 완료로 출고하세요.');
+    }
 
     for (let attempt = 0; ; attempt += 1) {
       try {

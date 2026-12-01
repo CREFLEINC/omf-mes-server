@@ -30,6 +30,10 @@ export interface PickingOrderView {
   warehouseId: number;
   statusCode: string;
   assignedWorkerId: number | null;
+  /** 통째 지시서(피처 021) — 생산 창고 W/O 출고. PDA M-01-16 만 다룬다. */
+  wholeLot: boolean;
+  /** 출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). */
+  warehouseName: string;
 }
 
 export interface PickingLineView {
@@ -53,14 +57,32 @@ export interface PickingLineView {
   expiryDate: string | null;
   manufacturedAt: string | null;
   pickSequenceRank: number | null;
+  /** 배정이 만든 추천 줄 — 통째 집기(`:pick-lot`)가 새로 넣은 줄은 거짓(「추천 LOT 외」). */
+  recommended: boolean;
+}
+
+/** 통째 지시서 품목 요약(피처 021 FR-021). 집을 양은 음수일 수 있다 — 화면이 0 아래를 0 으로 보인다. */
+export interface PickingItemView {
+  itemId: number;
+  itemCode: string;
+  itemName: string;
+  uomCode: string;
+  requestedQty: number;
+  pickedQty: number;
+  remainingQty: number;
+  plannedIssueQty: number;
+  excessQty: number;
+  fullyPicked: boolean;
 }
 
 export interface PickingOrderDetail {
   pickingOrder: PickingOrderView;
   lines: PickingLineView[];
+  /** 통째 지시서만. */
+  items?: PickingItemView[];
 }
 
-export function pickingOrderView(row: PickingOrderRow): PickingOrderView {
+export function pickingOrderView(row: PickingOrderRow, extra: { wholeLot: boolean; warehouseName: string }): PickingOrderView {
   return {
     pickingOrderId: Number(row.picking_order_id),
     pickingOrderNo: row.picking_order_no,
@@ -70,6 +92,8 @@ export function pickingOrderView(row: PickingOrderRow): PickingOrderView {
     warehouseId: Number(row.warehouse_id),
     statusCode: row.status_code,
     assignedWorkerId: row.assigned_worker_id === null ? null : Number(row.assigned_worker_id),
+    wholeLot: extra.wholeLot,
+    warehouseName: extra.warehouseName,
   };
 }
 
@@ -106,7 +130,27 @@ export function pickingLineView(
     expiryDate: toDateString(row.lot.expiry_date),
     manufacturedAt: row.lot.manufactured_at === null ? null : row.lot.manufactured_at.toISOString(),
     pickSequenceRank,
+    recommended: row.recommended,
   };
+}
+
+/**
+ * 통째 지시서의 `pickSequenceRank`(피처 021 D-8) — 품목마다 추천 줄의 배정 순서(`line_no`)다. 배정이 FEFO → 입고 순으로
+ * 줄을 매겼으므로 기한·제조일로 다시 매기지 않는다. 추천 밖 줄은 순위가 없다.
+ */
+export function recommendedRanks(lines: readonly (RankLine & { recommended: boolean })[]): Map<bigint, number | null> {
+  const ranks = new Map<bigint, number | null>();
+  const next = new Map<bigint, number>();
+  for (const line of [...lines].sort((a, b) => a.line_no - b.line_no)) {
+    if (!line.recommended) {
+      ranks.set(line.picking_line_id, null);
+      continue;
+    }
+    const rank = (next.get(line.item_id) ?? 0) + 1;
+    next.set(line.item_id, rank);
+    ranks.set(line.picking_line_id, rank);
+  }
+  return ranks;
 }
 
 /** `pickSequenceRanks` 가 보는 것 — `PickingLineRow` 가 구조로 만족한다(단위 테스트가 이 모양만 짓는다). */

@@ -3069,11 +3069,11 @@
       }
      },
      "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ConflictResponse"
+         "$ref": "#/components/schemas/PickingConflictResponse"
         }
        }
       }
@@ -6594,7 +6594,7 @@
      "logistics"
     ],
     "summary": "피킹 지시 목록",
-    "description": "근거: M-01-08 §3",
+    "description": "근거: M-01-08 §3 · M-01-16(피처 021) — 목록은 M-01-08·M-01-16 이 함께 쓴다.",
     "parameters": [
      {
       "name": "assignedWorkerId",
@@ -6629,6 +6629,14 @@
        "type": "integer",
        "format": "int64"
       }
+     },
+     {
+      "name": "wholeLot",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참 = 통째 지시서만(PDA M-01-16 생산창고 출고), 거짓 = 그 밖만(M-01-08 자재 출고·피킹). 비우면 둘 다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      },
      {
       "name": "page",
@@ -6843,11 +6851,11 @@
       }
      },
      "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "description": "저장 충돌(다시 읽어 오면 풀린다) 또는 code=STATE_LOCKED — 통째 지시서(wholeLot)는 이 오퍼레이션을 쓰지 않는다(「LOT 스캔으로 집으세요」 · :pick-lot). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ConflictResponse"
+         "$ref": "#/components/schemas/PickingConflictResponse"
         }
        }
       }
@@ -24938,6 +24946,11 @@
        }
       },
       "description": "상세(GET …/{id}·수정·취소 응답)에만 — 창고 보충 요청의 출고 전표 목록(출고 시각 순). W/O 요청은 null. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
+     },
+     "wholeLot": {
+      "type": "boolean",
+      "description": "생산 창고 W/O 출고 지시서 — LOT 통째·지시서 한 번 완료. 만들 때 정하고 바꾸지 않는다(이 피처 전 요청·보충·생산 창고 없는 공장은 거짓). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": true
      }
     }
    },
@@ -25156,7 +25169,7 @@
       "type": "number",
       "minimum": 0,
       "readOnly": true,
-      "description": "누적 출고 수량. 요청 수량을 넘지 않는다",
+      "description": "누적 출고 수량. 요청 수량을 넘지 않는다 — 통째 줄(피처 021)은 LOT 통째라 넘을 수 있다",
       "example": 0
      },
      "uomId": {
@@ -25198,6 +25211,24 @@
      "uomCode": {
       "type": "string",
       "description": "단위 코드. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+     },
+     "plannedIssueQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "통째 줄만 — 출고 예정(출고 뒤에는 출고 = issuedQty). 피킹이 0건이면 추천 LOT 합, 아니면 집은 합. 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": 200
+     },
+     "excessQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "통째 줄만 — 초과 = max(출고 예정 − requestedQty, 0). 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": 50
      }
     }
    },
@@ -25313,7 +25344,8 @@
      "plannedQty",
      "pickedQty",
      "uomId",
-     "statusCode"
+     "statusCode",
+     "recommended"
     ],
     "description": "피킹 라인. 계획 수량을 넘겨 피킹할 수 없다. 근거: M-01-08",
     "properties": {
@@ -25464,6 +25496,11 @@
       "readOnly": true,
       "example": 1,
       "description": "이 품목의 선출 정책상 몇 번째인가. 1 이 우선이다. 품목의 선출 정책(유효기한 관리 품목은 FEFO, 나머지는 FIFO)을 서버가 적용해 낸다 — 화면이 다시 계산하지 않는다(공유계약 L-2). 정렬 근거가 없으면 비어 온다 — 「1순위」가 아니다"
+     },
+     "recommended": {
+      "type": "boolean",
+      "description": "배정이 만든 추천 줄. 통째 집기(:pick-lot)가 새로 넣은 줄은 거짓 — 화면이 「추천 LOT 외」로 보인다. 통째 지시서의 pickSequenceRank 는 품목마다 추천 줄의 배정 순서(lineNo 순)이고 추천 밖 줄은 null 이다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": true
      }
     },
     "x-internal-note": "held·holdReasonCode 는 trace.lot_hold 를 라인에 실어 내리는 파생 필드다 — 화면이 별도 호출로 세지 않게 한다(공유계약 B-4 와 같은 원리)."
@@ -25518,7 +25555,9 @@
      "sourceDocumentTypeCode",
      "sourceDocumentId",
      "warehouseId",
-     "statusCode"
+     "statusCode",
+     "wholeLot",
+     "warehouseName"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -25586,6 +25625,16 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "wholeLot": {
+      "type": "boolean",
+      "description": "통째 지시서 — 생산 창고 W/O 출고(원천 출고 요청 whole_lot). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": true
+     },
+     "warehouseName": {
+      "type": "string",
+      "description": "출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": "생산창고 1"
      }
     }
    },
@@ -25604,6 +25653,13 @@
       "items": {
        "$ref": "#/components/schemas/PickingLine"
       }
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingItem"
+      },
+      "description": "통째 지시서(pickingOrder.wholeLot)만 싣는다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      }
     }
    },
@@ -33939,6 +33995,105 @@
       ],
       "format": "date-time",
       "description": "그 공급사·품목 자재 관리 LOT 의 마지막 라벨 발행 시각(입하·폐기된 LOT 포함) — 없으면 null"
+     }
+    }
+   },
+   "PickingItem": {
+    "type": "object",
+    "description": "통째 지시서의 품목 요약(FR-021). 수량은 재고 단위. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "requestedQty",
+     "pickedQty",
+     "remainingQty",
+     "plannedIssueQty",
+     "excessQty",
+     "fullyPicked"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "M-001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "자재 M"
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "requestedQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 요청 — 요청 줄 requestedQty 합",
+      "example": 150
+     },
+     "pickedQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 집은 합 — 피킹 줄 pickedQty 합",
+      "example": 100
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "집을 양 = 요청 − 집은 합. 음수일 수 있다(LOT 통째라 더 집는다) — 화면이 0 아래를 0 으로 보인다",
+      "example": 50
+     },
+     "plannedIssueQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "출고 예정 — 지시서에 피킹이 0건이면 추천 줄 계획 합, 아니면 집은 합",
+      "example": 200
+     },
+     "excessQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "초과 = max(출고 예정 − 요청, 0)",
+      "example": 50
+     },
+     "fullyPicked": {
+      "type": "boolean",
+      "description": "다 집음 — 집을 양 ≤ 0, 또는 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다(다른 지시서가 집은 LOT 제외)",
+      "example": false
+     }
+    }
+   },
+   "PickingConflictResponse": {
+    "type": "object",
+    "required": [
+     "conflictCause",
+     "message"
+    ],
+    "description": "피킹 지시 쓰기의 409 — 저장 충돌(ConflictResponse)에 업무 사유 code 를 더한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "conflictCause": {
+      "type": "string",
+      "enum": [
+       "user",
+       "erpSync",
+       "workerLease"
+      ],
+      "example": "user"
+     },
+     "message": {
+      "type": "string",
+      "example": "생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요."
+     },
+     "code": {
+      "type": "string",
+      "enum": [
+       "STATE_LOCKED"
+      ],
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 완료·취소된 지시서다. 재로드로 풀리지 않는다."
      }
     }
    }
