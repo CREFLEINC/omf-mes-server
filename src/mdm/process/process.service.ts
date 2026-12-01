@@ -35,7 +35,6 @@ export const PROCESS_REFERRERS: readonly Referrer[] = [
   ['mdm.equipment', 'process_id'],
   ['mdm.item_resource_map', 'process_id'],
   ['mdm.terminal_process', 'process_id'],
-  ['mdm.worker_qualification', 'process_id'],
   ['planning.bom_component', 'actual_use_process_id'],
   ['planning.routing_operation', 'process_id'],
   ['production.material_consumption', 'actual_use_process_id'],

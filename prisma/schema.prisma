@@ -2559,7 +2559,6 @@ model process {
   subcontract_order                                          subcontract_order[]
   equipment                                                  equipment[]
   terminal_process                                           terminal_process[]
-  worker_qualification                                       worker_qualification[]
   bom_component                                              bom_component[]
   routing_operation                                          routing_operation[]
   material_consumption                                       material_consumption[]
@@ -2886,7 +2885,6 @@ model worker {
   business_unit                  business_unit                    @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   department                     department?                      @relation(fields: [department_id], references: [department_id], onDelete: NoAction, onUpdate: NoAction)
   plant                          plant                            @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
-  worker_qualification           worker_qualification[]
   material_consumption           material_consumption[]
   production_result              production_result[]
   work_order                     work_order[]                     @relation("work_order_responsible_worker")
@@ -2916,26 +2914,6 @@ model worker {
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
   shipment_request_lot_picked   shipment_request_lot[] @relation("shipment_request_lot_picked_worker")
   shipment_request_lot_replaced shipment_request_lot[] @relation("shipment_request_lot_replaced_worker")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
-model worker_qualification {
-  worker_qualification_id BigInt    @id @default(autoincrement())
-  worker_id               BigInt
-  qualification_type_code String    @db.VarChar(50)
-  process_id              BigInt?
-  certificate_no          String?   @db.VarChar(100)
-  valid_from              DateTime  @db.Date
-  valid_to                DateTime? @db.Date
-  certified_by            BigInt?
-  created_at              DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by              BigInt?
-  process                 process?  @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
-  worker                  worker    @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@index([worker_id, qualification_type_code], map: "ix_worker_qualification_worker")
-  @@schema("mdm")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

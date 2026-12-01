@@ -326,10 +326,6 @@ RESOURCE_TABLES: dict[str, list[str]] = {
         "mdm.work_calendar",
     ],
     "/mdm/work-calendars": ["mdm.work_calendar", "mdm.work_calendar_day"],
-    "/mdm/workers/{workerId}/qualifications": [
-        "mdm.worker_qualification",
-        "mdm.worker",
-    ],
     "/mdm/workers": ["mdm.worker"],
     "/planning/boms/{bomId}/components": ["planning.bom_component", "planning.bom"],
     "/planning/boms": ["planning.bom", "planning.bom_component"],
