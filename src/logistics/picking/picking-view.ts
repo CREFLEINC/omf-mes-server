@@ -34,6 +34,11 @@ export interface PickingOrderView {
   wholeLot: boolean;
   /** 출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). */
   warehouseName: string;
+  /** 목록 카드(M-01-16) — W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. 출고 요청이 원천이 아니면 null·0. */
+  workOrderNo: string | null;
+  issueWorkDate: string | null;
+  itemCount: number;
+  pickedLotCount: number;
 }
 
 export interface PickingLineView {
@@ -82,7 +87,10 @@ export interface PickingOrderDetail {
   items?: PickingItemView[];
 }
 
-export function pickingOrderView(row: PickingOrderRow, extra: { wholeLot: boolean; warehouseName: string }): PickingOrderView {
+export function pickingOrderView(
+  row: PickingOrderRow,
+  extra: Pick<PickingOrderView, 'wholeLot' | 'warehouseName' | 'workOrderNo' | 'issueWorkDate' | 'itemCount' | 'pickedLotCount'>,
+): PickingOrderView {
   return {
     pickingOrderId: Number(row.picking_order_id),
     pickingOrderNo: row.picking_order_no,
@@ -92,8 +100,7 @@ export function pickingOrderView(row: PickingOrderRow, extra: { wholeLot: boolea
     warehouseId: Number(row.warehouse_id),
     statusCode: row.status_code,
     assignedWorkerId: row.assigned_worker_id === null ? null : Number(row.assigned_worker_id),
-    wholeLot: extra.wholeLot,
-    warehouseName: extra.warehouseName,
+    ...extra,
   };
 }
 

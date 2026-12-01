@@ -174,7 +174,7 @@ export class PickingPickService {
 }
 
 /** 형식만 본다 — 저장할 칸이 없다(C-8 · `goods-issue-rules.ts:110-123` 과 같은 판정). */
-function assertMoments(body: PickingLinePick): void {
+export function assertMoments(body: Pick<PickingLinePick, 'businessDate' | 'occurredAt'>): void {
   const errors: ErrorItem[] = [];
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(body.businessDate) ||

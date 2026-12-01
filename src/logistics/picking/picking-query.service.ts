@@ -93,13 +93,19 @@ export class PickingQueryService {
   }
 }
 
-/** 목록·상세의 파생 두 칸 — 출발 창고 이름 · 통째 여부(원천 출고 요청의 `whole_lot`). 질의 둘로 모아 읽는다. */
-async function orderMeta(
-  db: Prisma.TransactionClient,
-  rows: readonly PickingOrderRow[],
-): Promise<(row: PickingOrderRow) => { wholeLot: boolean; warehouseName: string }> {
+/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(원천 출고 요청의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. */
+export interface OrderMeta {
+  wholeLot: boolean;
+  warehouseName: string;
+  workOrderNo: string | null;
+  issueWorkDate: string | null;
+  itemCount: number;
+  pickedLotCount: number;
+}
+
+async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrderRow[]): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
-  const [warehouses, requests] = await Promise.all([
+  const [warehouses, requests, picked] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -107,16 +113,30 @@ async function orderMeta(
     requestIds.length === 0
       ? []
       : db.material_issue_request.findMany({
-          where: { material_issue_request_id: { in: requestIds }, whole_lot: true },
-          select: { material_issue_request_id: true },
+          where: { material_issue_request_id: { in: requestIds } },
+          select: {
+            material_issue_request_id: true, whole_lot: true, issue_work_date: true,
+            work_order: { select: { work_order_no: true } }, material_issue_request_line: { select: { item_id: true } },
+          },
         }),
+    db.picking_line.findMany({
+      where: { picking_order_id: { in: rows.map((row) => row.picking_order_id) }, picked_qty: { gt: 0 } },
+      select: { picking_order_id: true, lot_id: true },
+    }),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
-  const whole = new Set(requests.map((row) => row.material_issue_request_id));
-  return (row) => ({
-    wholeLot: row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' && whole.has(row.source_document_id),
-    warehouseName: nameOf.get(row.warehouse_id) ?? '',
-  });
+  const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
+  return (row) => {
+    const request = row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? requestOf.get(row.source_document_id) : undefined;
+    return {
+      wholeLot: request?.whole_lot === true,
+      warehouseName: nameOf.get(row.warehouse_id) ?? '',
+      workOrderNo: request?.work_order?.work_order_no ?? null,
+      issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
+      itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
+      pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
+    };
+  };
 }
 
 /** 통째 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(추천·집은 양)에서 푼다. */

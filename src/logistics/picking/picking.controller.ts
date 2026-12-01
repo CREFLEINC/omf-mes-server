@@ -22,6 +22,7 @@ import { terminalListScope } from '../terminal-list-scope';
 import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
+import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
 
 /**
  * 피킹 지시 조회 2건. 화면 `M-01-08`(자재 출고 피킹).
@@ -34,6 +35,7 @@ export class PickingController {
   constructor(
     private readonly queries: PickingQueryService,
     private readonly picks: PickingPickService,
+    private readonly lots: PickLotService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -77,5 +79,31 @@ export class PickingController {
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.picks.pick(pickingOrderId, pickingLineId, body, context),
     );
+  }
+
+  /** 통째 지시서 LOT 통째 집기(피처 021 · PDA M-01-16). 온라인 전용 — 화면이 오프라인 대기열에 넣지 않는다(FR-018). */
+  @Post(':pickingOrderId\\:pick-lot')
+  @Contract('POST /logistics/picking-orders/{pickingOrderId}:pick-lot')
+  @HttpCode(HttpStatus.OK)
+  pickLot(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: PickingLotPick,
+  ): Promise<PickingOrderDetail & { alreadyPicked: boolean }> {
+    const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lots.pickLot(pickingOrderId, body, actor));
+  }
+
+  /** 집기 취소(피처 021 R-5) — 추천 줄은 집은 양만 0, 추천 밖 줄은 지운다. */
+  @Post(':pickingOrderId\\:unpick-lot')
+  @Contract('POST /logistics/picking-orders/{pickingOrderId}:unpick-lot')
+  @HttpCode(HttpStatus.OK)
+  unpickLot(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: PickingLotUnpick,
+  ): Promise<PickingOrderDetail> {
+    const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lots.unpickLot(pickingOrderId, body, actor));
   }
 }

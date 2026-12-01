@@ -75,8 +75,9 @@ describe('출고 요청 수정·취소 (e2e)', () => {
   const pickings = async (id: bigint) =>
     prisma.picking_order.findMany({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: id }, include: { picking_line: true }, orderBy: { picking_order_id: 'asc' } });
 
-  /** 집음(과 출고) 결과를 표에 옮긴다. */
+  /** 집음(과 출고) 결과를 표에 옮긴다 — 줄 단위 일부 집기·출고는 지금 규칙 요청의 흐름이라 피처 021 전 요청으로 재현한다. */
   async function pick(requestId: bigint, qty: number, issue: boolean) {
+    await legacy(requestId);
     const [order] = (await pickings(requestId)).filter((o) => o.status_code === 'REGISTERED');
     const pl = order.picking_line[0];
     await prisma.picking_line.update({ where: { picking_line_id: pl.picking_line_id }, data: { picked_qty: { increment: qty } } });
@@ -166,8 +167,6 @@ describe('출고 요청 수정·취소 (e2e)', () => {
   it('US5-8 US5-9 US5-10 70 중 40 출고 — 취소 409 · 30 은 400 · 60 은 반영(예정 20, 남은 20 을 새 피킹으로)', async () => {
     const { a, lineId } = await line([['X', 200]]);
     const { row } = await made(lineId, 'X70', today);
-    // 일부 출고 뒤 수정은 지금 규칙 요청(피처 021 전에 만든 요청)의 흐름이다 — 통째 요청은 지시서 한 번 완료라 일부 출고가 없다.
-    await legacy(row.material_issue_request_id);
     await pick(row.material_issue_request_id, 40, true);
     const id = row.material_issue_request_id;
     const lineId0 = Number(row.material_issue_request_line[0].material_issue_request_line_id);

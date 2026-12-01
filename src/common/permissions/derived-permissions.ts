@@ -29,6 +29,9 @@
  * ⚠ 2026-11-23 — 품질 승인 처리(W-03-09) 화면을 없앴다(특채 결재 제거 · 사용자 결정 · omf-all-around#352). 그 화면 몫을
  * 손으로 뺐다. 승인·반려·결재 상세는 그 화면만 적혀 있었다 — 실제로 부르는 결재함(W-CO-09)과 결재 상세를 읽는
  * 화면들(W-01-06·W-01-12·W-01-13·W-04-02·W-04-10)로 옮겼다. 다시 돌리면 되살아난다.
+ *
+ * ⚠ 2026-12-01 — 피처 021(omf-all-around#374)이 PDA 생산창고 출고(M-01-16)를 더했다 — 피킹 지시 목록을 함께 쓴다(질의
+ * wholeLot). 목록은 계약이 403 을 선언하지 않아 가드가 보지 않지만 화면 → 오퍼레이션 근거로 손으로 더했다. 다시 돌리면 빠진다.
  */
 export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'DELETE /app/sessions/current': ['W-CO-01'],
@@ -73,7 +76,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'GET /logistics/inbound-receipts': ['M-01-02', 'P-01-01', 'W-01-10'],
   'GET /logistics/inbound-receipts/{inboundReceiptId}/lines': ['M-01-02'],
   'GET /logistics/material-issue-requests/shortage': ['W-02-10'],
-  'GET /logistics/picking-orders': ['M-01-08'],
+  'GET /logistics/picking-orders': ['M-01-08', 'M-01-16'],
   'GET /logistics/purchase-orders': ['M-01-01', 'M-01-02', 'W-06-21'],
   'GET /logistics/purchase-orders/{purchaseOrderId}': ['M-01-01', 'W-06-21'],
   'GET /logistics/putaway-tasks': ['M-01-05', 'M-01-07'],

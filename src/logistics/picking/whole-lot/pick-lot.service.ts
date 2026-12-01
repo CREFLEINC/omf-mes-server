@@ -1,0 +1,201 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
+import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import { InventoryPostingService } from '../../../core/inventory-posting';
+import { releasePickedLines } from '../../../core/material-issue/whole-lot-picks';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { LogisticsWriteActor } from '../../logistics-write-actor';
+import { assertMoments } from '../picking-pick.service';
+import { PickingQueryService } from '../picking-query.service';
+import { PickingOrderDetail } from '../picking-view';
+import { exhaustedItems, lockLotInWarehouse, lotBlockReason, pickedElsewhere } from './lot-balances';
+import { isWholeLotOrder, stateLocked } from './whole-lot-order';
+
+/** 계약 `PickingLotPick`. */
+export interface PickingLotPick {
+  lotNo: string;
+  businessDate: string;
+  occurredAt: string;
+}
+
+/** 계약 `PickingLotUnpick`. */
+export interface PickingLotUnpick {
+  lotId: number;
+}
+
+export interface LockedOrder {
+  picking_order_id: bigint;
+  picking_order_no: string;
+  source_document_id: bigint;
+  warehouse_id: bigint;
+  status_code: string;
+  version_no: number;
+}
+
+const REGISTERED = 'REGISTERED';
+const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
+/** 피킹할 수 없는 사유 — 계약 `LOT_NOT_PICKABLE` 의 `detail`. */
+const BLOCK_LABEL: Record<string, string> = {
+  HELD: '보류', DEFECTIVE: '불량', PENDING: '대기', SCRAPPED: '폐기', NO_STOCK: '재고 없음',
+};
+
+/**
+ * 통째 지시서의 LOT 통째 집기·집기 취소(피처 021 R-4·R-5 · FR-006~FR-010). 줄을 고르지 않는다 — 지시서에 그 품목이 있고 집을
+ * 양이 남았는지만 보고(추천 목록에 있는지는 보지 않는다), 이 창고의 그 LOT 집을 수 있는 잔액 전부를 집는다.
+ * 지시서 헤더 `FOR UPDATE` 로 같은 지시서의 집기·취소·완료와 직렬, 다른 지시서와는 잔액 잠금 + 「다른 지시서에서 집음」 검사.
+ */
+@Injectable()
+export class PickLotService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly posting: InventoryPostingService,
+    private readonly queries: PickingQueryService,
+  ) {}
+
+  async pickLot(pickingOrderId: number, body: PickingLotPick, actor: LogisticsWriteActor): Promise<PickingOrderDetail & { alreadyPicked: boolean }> {
+    assertMoments(body);
+    return this.prisma.$transaction(async (tx) => {
+      const order = await lockWholeLotOrder(tx, pickingOrderId);
+      await assertOpen(tx, order);
+      // LOT 번호는 공장 안에서 유일하다(uq_lot) — 지시서 창고의 공장.
+      const { plant_id: plantId } = await tx.warehouse.findUniqueOrThrow({ where: { warehouse_id: order.warehouse_id }, select: { plant_id: true } });
+      const lot = await tx.lot.findFirst({
+        where: { lot_no: body.lotNo, plant_id: plantId },
+        select: { lot_id: true, item_id: true, status_code: true },
+      });
+      if (lot === null) throw one(field('lotNo', ERROR_CODE.INVALID, '없는 LOT 입니다.'));
+      const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
+      const already = lines.some((line) => line.lot_id === lot.lot_id && line.picked_qty.gt(0));
+      if (!already) await this.pickWhole(tx, order, lot, lines, actor);
+      if (!already && actor.terminalAudit !== undefined) {
+        await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_ORDER', targetId: order.picking_order_id, eventTypeCode: 'PICK_LOT' });
+      }
+      return { ...(await this.detail(tx, order)), alreadyPicked: already };
+    }, TRANSACTION_OPTIONS);
+  }
+
+  async unpickLot(pickingOrderId: number, body: PickingLotUnpick, actor: LogisticsWriteActor): Promise<PickingOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await lockWholeLotOrder(tx, pickingOrderId);
+      await assertOpen(tx, order);
+      const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, lot_id: BigInt(body.lotId), picked_qty: { gt: 0 } } });
+      if (lines.length === 0) throw conflict('LOT_NOT_PICKED', '이 지시서에서 집은 LOT 이 아닙니다.');
+      await releasePickedLines(tx, lines.map((line) => ({ ...line, warehouse_id: order.warehouse_id })));
+      // 추천 줄은 남기고(picked 0) 추천 밖 줄은 지운다 — 출고 줄이 가리키지 않는다(완료 전).
+      await tx.picking_line.deleteMany({ where: { picking_line_id: { in: lines.filter((l) => !l.recommended).map((l) => l.picking_line_id) } } });
+      await touch(tx, order, actor);
+      if (actor.terminalAudit !== undefined) {
+        await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_ORDER', targetId: order.picking_order_id, eventTypeCode: 'UNPICK_LOT' });
+      }
+      return this.detail(tx, order);
+    }, TRANSACTION_OPTIONS);
+  }
+
+  /** 상세 되읽기 — 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다. */
+  detail(db: Prisma.TransactionClient, order: { picking_order_id: bigint }): Promise<PickingOrderDetail> {
+    return this.queries.get(Number(order.picking_order_id), db, (row, lines) =>
+      exhaustedItems(db, { warehouseId: row.warehouse_id, itemIds: [...new Set(lines.map((line) => line.item_id))], pickingOrderId: row.picking_order_id }));
+  }
+
+  /** 검사 ①~⑤(contracts §1 표 순서) 뒤 위치마다 (LOT, 위치) 줄을 맞추고 집는다. */
+  private async pickWhole(
+    tx: Prisma.TransactionClient,
+    order: LockedOrder,
+    lot: { lot_id: bigint; item_id: bigint; status_code: string },
+    lines: Prisma.picking_lineGetPayload<object>[],
+    actor: LogisticsWriteActor,
+  ): Promise<void> {
+    const requestLines = await tx.material_issue_request_line.findMany({
+      where: { material_issue_request_id: order.source_document_id, item_id: lot.item_id },
+      orderBy: { line_no: 'asc' },
+    });
+    if (requestLines.length === 0) throw conflict('ITEM_NOT_REQUIRED', '이 지시서에 필요한 자재가 아닙니다.');
+    const requested = requestLines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0));
+    const picked = lines.filter((line) => line.item_id === lot.item_id).reduce((sum, line) => sum.plus(line.picked_qty), new Prisma.Decimal(0));
+    if (requested.minus(picked).lte(0)) throw conflict('NO_REMAINING_NEED', '이 자재는 더 집을 양이 없습니다.');
+
+    const { held, pickable } = await lockLotInWarehouse(tx, { itemId: lot.item_id, lotId: lot.lot_id, warehouseId: order.warehouse_id });
+    if (held.length === 0) throw conflict('NOT_IN_WAREHOUSE', '이 생산 창고의 LOT 이 아닙니다.');
+    const reason = await lotBlockReason(tx, lot);
+    if (reason !== null) throw notPickable(reason);
+    const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
+    if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
+    if (pickable.length === 0) throw notPickable('NO_STOCK');
+    const locations = pickable.map((row) => row.locationId);
+    if (new Set(locations).size !== locations.length) {
+      throw one(field('lotNo', ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
+    }
+
+    // 요청 줄 — 집을 양이 남은 첫 줄(없으면 마지막 줄). W/O 귀속이 이 줄을 탄다(F-15).
+    const pickedOf = (id: bigint) => lines.filter((l) => l.material_issue_request_line_id === id).reduce((s, l) => s.plus(l.picked_qty), new Prisma.Decimal(0));
+    const target = requestLines.find((line) => line.requested_qty.gt(pickedOf(line.material_issue_request_line_id))) ?? requestLines[requestLines.length - 1];
+    let lineNo = lines.reduce((max, line) => Math.max(max, line.line_no), 0);
+    const userId = actor.appUserId == null ? null : BigInt(actor.appUserId);
+    for (const row of pickable) {
+      const qty = new Prisma.Decimal(row.available_qty as Prisma.Decimal);
+      const own = lines.find((line) => line.lot_id === lot.lot_id && line.location_id === row.locationId);
+      if (own === undefined) {
+        await tx.picking_line.create({
+          data: {
+            picking_order_id: order.picking_order_id, line_no: ++lineNo, item_id: lot.item_id, lot_id: lot.lot_id, location_id: row.locationId,
+            planned_qty: qty, picked_qty: qty, uom_id: target.uom_id, status_code: REGISTERED, recommended: false,
+            material_issue_request_line_id: target.material_issue_request_line_id, created_by: userId, updated_by: userId,
+          },
+        });
+      } else {
+        // 통째 집기는 계획을 집는 순간의 가용으로 고쳐 쓴다 — ck_picking_qty(picked ≤ planned) 그대로(R-2).
+        await tx.picking_line.update({
+          where: { picking_line_id: own.picking_line_id },
+          data: { planned_qty: qty, picked_qty: qty, version_no: { increment: 1 }, updated_by: userId, updated_at: new Date() },
+        });
+      }
+      await this.posting.pick(tx, [{
+        dimension: {
+          legalEntityId: row.legalEntityId, businessUnitId: row.businessUnitId, plantId: row.plantId, warehouseId: row.warehouseId,
+          locationId: row.locationId, itemId: row.itemId, lotId: row.lotId, qualityStatusCode: row.quality_status_code,
+          inventoryStatusCode: row.inventory_status_code, ownershipTypeCode: row.ownership_type_code, ownerPartnerId: row.owner_partner_id,
+        },
+        delta: qty,
+        inventoryReservationId: null,
+        field: 'lotNo',
+      }]);
+    }
+    await touch(tx, order, actor);
+  }
+}
+
+/** 지시서 헤더를 잠그고 통째·열림을 본다 — 404 · 409 STATE_LOCKED. 완료(:complete)도 이것으로 시작한다. */
+export async function lockWholeLotOrder(tx: Prisma.TransactionClient, pickingOrderId: number): Promise<LockedOrder> {
+  const [order] = await tx.$queryRaw<LockedOrder[]>`
+    SELECT picking_order_id, picking_order_no, source_document_id, warehouse_id, status_code, version_no
+      FROM logistics.picking_order WHERE picking_order_id = ${pickingOrderId} FOR UPDATE`;
+  if (order === undefined) throw new NotFoundException('없는 피킹 지시입니다.');
+  if (!(await isWholeLotOrder(tx, order.picking_order_id))) throw stateLocked('생산 창고 W/O 출고 지시서가 아닙니다.');
+  return order;
+}
+
+/** 열린 지시서인가 — 완료·취소, 또는 요청이 닫혔으면(W/O 취소·마감) 409 STATE_LOCKED(FR-018). */
+export async function assertOpen(tx: Prisma.TransactionClient, order: LockedOrder): Promise<void> {
+  const request = await tx.material_issue_request.findUnique({ where: { material_issue_request_id: order.source_document_id }, select: { closed_at: true, status_code: true } });
+  if (order.status_code !== REGISTERED || request === null || request.closed_at !== null || request.status_code !== REGISTERED) {
+    throw stateLocked('완료되거나 취소된 지시서입니다.');
+  }
+}
+
+async function touch(tx: Prisma.TransactionClient, order: LockedOrder, actor: LogisticsWriteActor): Promise<void> {
+  await tx.picking_order.update({
+    where: { picking_order_id: order.picking_order_id },
+    data: { version_no: { increment: 1 }, updated_at: new Date(), updated_by: actor.appUserId == null ? null : BigInt(actor.appUserId) },
+  });
+}
+
+/** 409 — 계약 `PickingConflictResponse`(code · meta). */
+export function conflict(code: string, message: string, meta?: Record<string, string | number | object[]>): ConflictException {
+  return new ConflictException('user', message, { code, ...(meta === undefined ? {} : { meta }) });
+}
+
+function notPickable(reason: string): ConflictException {
+  return conflict('LOT_NOT_PICKABLE', `피킹할 수 없는 LOT 입니다(${BLOCK_LABEL[reason] ?? reason}).`, { reasonCode: reason });
+}

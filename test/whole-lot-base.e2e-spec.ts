@@ -169,7 +169,9 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     const { orderId } = await fx.released(s.lineId, 'X20');
     const whole = await fx.orders({ statusCode: 'REGISTERED', wholeLot: 'true', warehouseId: Number(s.wh) }).expect(200);
     expect(whole.body.items.map((item: { pickingOrderId: number }) => item.pickingOrderId)).toEqual([orderId]);
-    expect(whole.body.items[0]).toMatchObject({ wholeLot: true, warehouseId: Number(s.wh), warehouseName: `${s.code}-PW` });
+    expect(whole.body.items[0]).toMatchObject({
+      wholeLot: true, warehouseId: Number(s.wh), warehouseName: `${s.code}-PW`, workOrderNo: expect.any(String), issueWorkDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), itemCount: 1, pickedLotCount: 0,
+    });
     const rest = await fx.orders({ statusCode: 'REGISTERED', wholeLot: 'false', warehouseId: Number(s.wh) }).expect(200);
     expect(rest.body.items).toEqual([]);
     await fx.orders({ wholeLot: 'maybe' }).expect(400);
