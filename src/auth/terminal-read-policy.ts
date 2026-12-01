@@ -43,6 +43,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /trace/lots': ['POP', 'MOBILE'],
   'GET /logistics/shopfloor-receipts': ['POP'],
   'GET /production/work-orders/{workOrderId}': ['POP'],
+  // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
+  'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /mdm/items': ['POP', 'MOBILE'],
@@ -106,6 +108,18 @@ export async function assertTerminalReadScope(
     if (returnable && id !== null && terminal.terminalTypeCode === 'POP' && await returnableWorkOrder(prisma, terminal, id)) return;
     // POP 은 범위 밖 까닭이 W/O 상태뿐이면 그것을 알린다(저장 범위와 같은 문구) — 마감된 W/O 로 P-02-03 을 열 때 「마감됐습니다」.
     throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
+  };
+  /** POP 반제품 후보 — 단말 공장의 진행 중 W/O 이고 그 공정 매핑이 「자재 투입」인 단말만(투입 POST 와 같은 축 · 피처 018 R-6). */
+  const inputWorkOrder = async (value: unknown): Promise<void> => {
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_order.findFirst({
+      where: { work_order_id: id, production_line: { plant_id: plantId }, released_at: { not: null }, completed_at: null, closed_at: null,
+        NOT: { status_code: 'CANCELLED' },
+        routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId, can_input_material: true } } } } },
+      select: { work_order_id: true },
+    });
+    if (row) return;
+    throw await workOrderOutOfScope(prisma, terminal, id);
   };
   /**
    * POP 은 자기 설비를 읽는다. `precheck` 는 작업 전 점검 게이트가 쓰는 설비 읽기다 — 작업 시작과 같은 범위라
@@ -178,6 +192,9 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/work-orders/{workOrderId}':
       await ownWorkOrder(request.params.workOrderId, true);
+      break;
+    case 'GET /production/work-orders/{workOrderId}/wip-candidates':
+      await inputWorkOrder(request.params.workOrderId);
       break;
     case 'GET /trace/lots':
       if (!nonempty(query.lotNo) && !nonempty(query.q) && positiveId(query.itemId) === null

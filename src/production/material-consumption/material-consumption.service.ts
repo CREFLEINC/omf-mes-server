@@ -15,8 +15,12 @@ import { MaterialConsumptionView, materialConsumptionView } from './material-con
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
 
-/** 투입 스캔을 쓰지 않는 공정(Routing 「투입 스캔 사용」 꺼짐)의 사람 투입 거절 문구(피처 017 FR-028 · contracts §4). */
-export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
+/** 「자재 투입 스캔」을 끈 공정의 자재 LOT 투입 거절 문구(피처 017 FR-028 · 018 FR-014·015 · contracts §1). 반제품 투입은 받는다. */
+export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
+/** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
+export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
+/** 투입 길(피처 018 FR-009c) — POP 경로는 스캔·목록만 받는다. 관리자 확인은 `POST …/wip-inputs` 만 쓴다. */
+export const POP_INPUT_PATHS = ['SCAN', 'LIST'] as const;
 /** 그 W/O 로 출고되지 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
 export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 
@@ -39,6 +43,8 @@ export interface MaterialConsumptionCreate {
   enteredUomId?: number;
   lateEntryReasonCode?: string;
   remarks?: string;
+  /** 투입 길 — 없으면 SCAN(피처 018). */
+  inputPathCode?: string;
   /**
    * ⭐ 계약이 ⌜화면은 이 값을 보내지 않는다 — 서버가 채운다⌝ 라 적은 셋. 와도 **무시하고
    * 서버 값으로 덮는다** — 400 을 내지 않는다(거부는 계약 문장 밖이고, 되돌릴 때 완화가 싸다).
@@ -142,6 +148,7 @@ export class MaterialConsumptionService {
         // 헤더 값 «그대로» — 멱등 기록이 만료된 뒤의 재전송을 이 UNIQUE 가 둘째 그물로 막는다(§3-12).
         idempotency_key: context.idempotencyKey,
         ...optional('remarks', body.remarks),
+        input_path_code: body.inputPathCode ?? 'SCAN',
         created_by: context.appUserId,
       },
       select: { material_consumption_id: true },
@@ -166,18 +173,24 @@ export class MaterialConsumptionService {
 
     // ⓒ 긴급 W/O 는 오늘 발행되지 않는다 — I-6·문의 040. 계약 ⌜못 찾으면 거절⌝ 에 「길이 없음」도 든다.
     // 계획만 보면 된다 — `bom_id`·`production_order.plant_id` 가 둘 다 NOT NULL 이라 갈래가 하나다.
-    // 투입 스캔을 쓰지 않는 공정은 사람 투입을 받지 않는다 — 최종 마감이 W/O 출고로 매칭한다(피처 017 FR-028). 백플러시는 이 길을 타지 않는다.
-    if (!workOrder.routing_operation.material_input_managed) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, INPUT_SCAN_OFF_MESSAGE));
-    const plan = workOrder.production_plan;
-    if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
     // 반제품은 BOM 이 아니라 같은 품목·바로 앞 공정으로 받는다(피처 016 R-3). 나머지(작업자·상태·멱등·계보)는 자재와 같다.
     const wip = lot.lot_type_code === WIP_LOT_TYPE;
+    // 「자재 투입 스캔」 끔 공정은 자재 LOT 을 받지 않는다 — 최종 마감이 W/O 출고로 매칭한다(017 FR-028 · 018 FR-015). 백플러시는 이 길을 타지 않는다.
+    // 반제품은 반제품 대조 대상 W/O 면 늘 받는다(018 FR-004). 배포 전·연동 W/O 는 지금처럼 막고 옛 자동 연결로 잇는다(K-2).
+    if (!workOrder.routing_operation.material_input_managed) {
+      if (!wip) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, INPUT_SCAN_OFF_MESSAGE));
+      if (!workOrder.wip_reconcile || await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId))) {
+        throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, LEGACY_WIP_SCAN_OFF_MESSAGE));
+      }
+    }
+    const plan = workOrder.production_plan;
+    if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
     if (wip) await assertWipInput(this.prisma, workOrder, lot);
     const bomComponentId = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
     // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
     // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
     // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
-    // 투입 스캔 미사용 공정은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
+    // 자재 투입 스캔 끔 공정의 자재 LOT 은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
     if (!wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
       && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0) {
       throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
@@ -219,6 +232,7 @@ export class MaterialConsumptionService {
         where: { work_order_id: BigInt(body.workOrderId) },
         select: {
           item_id: true,
+          wip_reconcile: true,
           production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true } } } },
           routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
         },
@@ -297,6 +311,10 @@ function assertShape(body: MaterialConsumptionCreate, errors: ErrorItem[]): void
   const entered = [body.enteredQty, body.enteredUomId].filter((value) => value !== undefined).length;
   if (entered === 1) errors.push(field('enteredQty', ERROR_CODE.PAIR, '입력 수량과 입력 단위는 함께 옵니다.'));
   // `app.qty_t` 의 `CHECK (VALUE >= 0)` 앞당김 — 계약에 `minimum` 이 없어 음수가 그대로 온다.
+  // ADMIN_CONFIRM 은 관리웹 반제품 투입 확인 오퍼레이션만 쓴다(피처 018 K-1) — POP 경로는 스캔·목록뿐이다.
+  if (body.inputPathCode !== undefined && !(POP_INPUT_PATHS as readonly string[]).includes(body.inputPathCode)) {
+    errors.push(field('inputPathCode', ERROR_CODE.INVALID, '투입 길은 SCAN·LIST 만 받습니다.'));
+  }
   if (body.enteredQty !== undefined && !(body.enteredQty >= 0)) {
     errors.push(field('enteredQty', ERROR_CODE.RANGE, '입력 수량은 0 보다 작을 수 없습니다.'));
   }

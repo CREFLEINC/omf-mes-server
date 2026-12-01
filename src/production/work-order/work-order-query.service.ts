@@ -8,6 +8,7 @@ import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadFinalCloseFacts } from './final-close-load';
+import { wipSourceOperations } from './wip-source-operation';
 import { CLOSE_TOLERANCE } from './completion';
 import { ValidationSummary, summarize, validateWorkOrder } from './validation';
 import {
@@ -85,13 +86,14 @@ export class WorkOrderQueryService {
     });
     const ids = rows.map((row) => row.work_order_id);
 
-    const [progress, preIssuedLots, erpQueued, validation, closers, blocks] = await Promise.all([
+    const [progress, preIssuedLots, erpQueued, validation, closers, blocks, sources] = await Promise.all([
       query.withProgress === false ? undefined : this.progressMany(rows),
       query.withPreIssuedLots === true ? this.preIssuedLotsMany(ids) : undefined,
       this.erpQueuedMany(ids),
       query.withValidation === true ? this.validationMany(ids) : undefined,
       this.closersOf(rows),
       this.consumptionBlocksOf(rows),
+      wipSourceOperations(this.prisma, rows.map((row) => row.routing_operation_id)),
     ]);
 
     const items: WorkOrderListItem[] = rows.map((row) => {
@@ -100,6 +102,7 @@ export class WorkOrderQueryService {
         preIssuedLots: query.withPreIssuedLots === true ? (preIssuedLots?.get(row.work_order_id) ?? preIssuedLotsOf([], [])) : undefined,
         erpMessageQueued: erpQueued.has(row.work_order_id),
         closedByUser: closedByUserOf(row, closers),
+        wipSourceOperation: sources.get(row.routing_operation_id) ?? null,
       });
       const block = blocks.get(row.work_order_id);
       const item = block === undefined ? view : { ...view, consumptionBlockCode: block };
@@ -281,7 +284,7 @@ export class WorkOrderQueryService {
     const row = await this.prisma.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
-    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses] = await Promise.all([
+    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources] = await Promise.all([
       query.withProgress === false ? undefined : this.progress(row),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
       this.erpQueued(row.work_order_id),
@@ -289,10 +292,12 @@ export class WorkOrderQueryService {
       this.closersOf([row]),
       // W-02-10 출발 창고 칸(피처 003) — 상세에만 싣는다.
       productionWarehouseChoices(this.prisma, row.work_order_id),
+      wipSourceOperations(this.prisma, [row.routing_operation_id]),
     ]);
     const closedByUser = closedByUserOf(row, closers);
+    const wipSourceOperation = sources.get(row.routing_operation_id) ?? null;
     return {
-      view: { ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser }), ...warehouses },
+      view: { ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation }), ...warehouses },
       versionNo: row.version_no,
     };
   }

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
+import { WipSourceOperation, wipSourceOperationView } from './wip-source-operation';
 import { PreIssuedLotSummaryView, WorkOrderProgressView } from './work-order-progress';
 
 /**
@@ -17,7 +18,7 @@ export const DISPLAY_JOIN = {
   production_plan: { select: {
     production_order_id: true, production_order: { select: { production_order_no: true, erp_storage_location_code: true } },
   } },
-  // 투입 스캔 사용(피처 017) — POP 투입 화면이 미리 막고 안내한다.
+  // 「자재 투입 스캔」(피처 017 · 018 FR-014 이름) — POP 투입 화면이 자재 LOT 을 미리 막고 안내한다. 반제품은 대조 대상 W/O 면 받는다.
   routing_operation: { select: { operation_name: true, material_input_managed: true, process: { select: { process_id: true, process_code: true, process_name: true } } } },
   item: { select: { item_code: true, item_name: true } },
   // 「ERP 입고 창고와 다름」을 읽을 때 판정한다 — 완제품 위치의 창고 코드를 ERP W/O 의 SL_CD 와 견준다.
@@ -43,6 +44,8 @@ export function workOrderView(
     voidedLotCount?: number;
     /** 관리웹 마감 계정 — POP 마감이면 없다. */
     closedByUser?: { id: bigint; name?: string };
+    /** Routing 바로 앞 공정(피처 018 FR-009a) — 없거나 외주면 null. 목록·단건 조회만 싣는다. */
+    wipSourceOperation?: WipSourceOperation | null;
   },
 ) {
   return omitEmpty({
@@ -99,6 +102,8 @@ export function workOrderView(
     consumptionReconcile: row.consumption_reconcile,
     // 최종 마감 반제품 대조 대상 표시(피처 018 R-3) — 018 배포 뒤 배포된 W/O 만 true. 앞 공정 유무·연동은 대조 판정이 따로 본다.
     wipReconcile: row.wip_reconcile,
+    // POP 「반제품 목록에서 고르기」 단추·반제품 대조 줄의 앞 공정(피처 018 FR-009a · K-3).
+    wipSourceOperation: extras.wipSourceOperation === undefined ? undefined : wipSourceOperationView(extras.wipSourceOperation),
     // 최종 마감 전에는 세 키가 «없다» — 자동·연동·배포 전 마감은 한 사람이 없다(피처 017 contracts §5).
     finalizedAt: at(row.work_order_final_close?.finalized_at ?? null),
     finalizedByName: row.work_order_final_close?.app_user?.user_name,

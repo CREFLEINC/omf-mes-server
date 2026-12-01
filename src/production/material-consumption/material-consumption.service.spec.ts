@@ -174,13 +174,13 @@ function errorsOf(caught: unknown) {
 }
 
 describe('자재 투입 등록 (I-10 PR ②)', () => {
-  it('Q17·US6-4·FR-028 투입 스캔을 쓰지 않는 공정 W/O 는 400 STATE_LOCKED — 채번·저장 전에 거른다', async () => {
+  it('Q17·US6-4·FR-028·018 Q21·FR-015 자재 투입 스캔을 쓰지 않는 공정 W/O 에 자재 LOT 은 400 STATE_LOCKED — 채번·저장 전에 거른다', async () => {
     const harness = stub({ inputScan: false });
 
     const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
 
     expect(errorsOf(caught)).toEqual([
-      { scope: 'field', field: 'workOrderId', code: ERROR_CODE.STATE_LOCKED, message: '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다' },
+      { scope: 'field', field: 'workOrderId', code: ERROR_CODE.STATE_LOCKED, message: '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다' },
     ]);
     expect(harness.order).toEqual([]);
   });
