@@ -17798,6 +17798,216 @@
     },
     "x-internal-note": "피처 015 자재 기준 생산 추적·제품 기준 역추적 · omf-all-around#355"
    }
+  },
+  "/logistics/picking-orders/{pickingOrderId}:pick-lot": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "LOT 통째 집기",
+    "description": "통째 지시서(wholeLot)의 LOT 스캔 집기. 검사 순서: 품목이 지시서에 있다 → 집을 양이 남았다 → 이 생산 창고의 LOT 이다 → 피킹 가능한 LOT 이다 → 다른 지시서에서 집지 않았다. 통과하면 위치마다 (LOT, 위치) 피킹 줄을 맞추고(추천 줄이면 계획·집은 양을 집는 순간의 가용으로, 없으면 recommended=false 새 줄) 잔액을 집힘으로 잡아 둔다 — 창고 재고는 출고 완료 때 빠진다. 같은 위치에 그 LOT 의 집을 수 있는 잔액 행이 둘 이상이면 400. 오프라인 대기열에 넣지 않는다. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingLotPick"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "집음(또는 이미 집은 LOT — alreadyPicked). 지시서 상세를 되돌린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingLotPickResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — lotNo INVALID 「없는 LOT 입니다」 · 「재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다」",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰·사번 또는 세션",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-16",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "업무 거절 — code(PickingConflictResponse)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/picking-orders/{pickingOrderId}:unpick-lot": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "LOT 집기 취소",
+    "description": "통째 지시서가 집은 LOT 을 되돌린다 — 잔액의 집힘을 풀고 그 품목의 집을 양이 다시 늘어난다. 모두 취소하면 피킹 0건 지시서가 된다. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingLotUnpick"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소함. 지시서 상세를 되돌린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingOrderDetailResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-16",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "업무 거절 — LOT_NOT_PICKED · STATE_LOCKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -25557,7 +25767,11 @@
      "warehouseId",
      "statusCode",
      "wholeLot",
-     "warehouseName"
+     "warehouseName",
+     "workOrderNo",
+     "issueWorkDate",
+     "itemCount",
+     "pickedLotCount"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -25635,6 +25849,35 @@
       "type": "string",
       "description": "출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": "생산창고 1"
+     },
+     "workOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "원천 출고 요청의 W/O 번호(보충·출하 피킹은 null). M-01-16 목록 카드. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": "WO-001"
+     },
+     "issueWorkDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "원천 출고 요청의 출고 작업일. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": "2026-12-01"
+     },
+     "itemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "자재 수 — 원천 출고 요청의 품목 수. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": 3
+     },
+     "pickedLotCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "example": 0
      }
     }
    },
@@ -34091,11 +34334,93 @@
      "code": {
       "type": "string",
       "enum": [
-       "STATE_LOCKED"
+       "STATE_LOCKED",
+       "ITEM_NOT_REQUIRED",
+       "NO_REMAINING_NEED",
+       "NOT_IN_WAREHOUSE",
+       "LOT_NOT_PICKABLE",
+       "LOT_PICKED_ELSEWHERE",
+       "LOT_NOT_PICKED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 완료·취소된 지시서다. 재로드로 풀리지 않는다."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다."
+     },
+     "meta": {
+      "type": "object",
+      "description": "code 의 자리값 — LOT_NOT_PICKABLE: reasonCode · LOT_PICKED_ELSEWHERE: pickingOrderNo.",
+      "properties": {
+       "reasonCode": {
+        "type": "string",
+        "example": "HELD"
+       },
+       "pickingOrderNo": {
+        "type": "string",
+        "example": "PK-20261201-0001"
+       }
+      }
      }
     }
+   },
+   "PickingLotPick": {
+    "type": "object",
+    "required": [
+     "lotNo",
+     "businessDate",
+     "occurredAt"
+    ],
+    "description": "통째 지시서에서 LOT 을 스캔해 통째로 집는다(PDA M-01-16). 줄을 고르지 않고 수량을 넣지 않는다 — 이 창고의 그 LOT 집을 수 있는 잔액 전부를 집는다. 추천 목록에 있는지는 보지 않는다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "lotNo": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "스캔한 LOT 번호(지시서 창고의 공장 안에서 유일).",
+      "example": "X-L1"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "근거: 공유계약 C-8",
+      "example": "2026-12-01"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "근거: 공유계약 C-1",
+      "example": "2026-12-01T09:12:00+07:00"
+     }
+    }
+   },
+   "PickingLotUnpick": {
+    "type": "object",
+    "required": [
+     "lotId"
+    ],
+    "description": "집기 취소 — 이 지시서가 집은 LOT 을 지시서에서 뺀다(출고 완료 전). 추천 줄은 집은 양만 0 으로, 추천 밖 줄은 지운다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     }
+    }
+   },
+   "PickingLotPickResponse": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/PickingOrderDetailResponse"
+     },
+     {
+      "type": "object",
+      "required": [
+       "alreadyPicked"
+      ],
+      "properties": {
+       "alreadyPicked": {
+        "type": "boolean",
+        "description": "이미 이 지시서가 집은 LOT 을 다시 스캔했다 — 두 번 세지 않는다(「이미 집은 LOT 입니다」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+       }
+      }
+     }
+    ]
    }
   },
   "securitySchemes": {

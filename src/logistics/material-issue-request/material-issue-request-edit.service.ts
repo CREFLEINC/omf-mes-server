@@ -112,7 +112,9 @@ export class MaterialIssueRequestEditService {
     assertScreenOf(head.requestTypeCode, permissions);
     await this.prisma.$transaction(async (tx) => {
       const request = await this.lock(tx, id, body.versionNo);
-      if ((await requestProgress(tx, request.material_issue_request_id)).started) {
+      const progress = await requestProgress(tx, request.material_issue_request_id);
+      // 통째 요청(피처 021 R-9)은 집기만 했으면 취소된다 — 닫기가 집은 양을 되돌린다. 출고가 있으면 막는다.
+      if (request.whole_lot ? [...progress.issued.values()].some((qty) => qty.gt(0)) : progress.started) {
         // 창고 보충 요청은 나머지를 잔량 마감으로 닫는다(피처 004 · US3-3).
         throw locked(
           head.requestTypeCode === REPLENISHMENT

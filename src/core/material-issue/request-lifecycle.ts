@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../document-state';
+import { openWholeLotPicks, releasePickedLines } from './whole-lot-picks';
 
 /**
  * 출고 요청의 진행·피킹 닫기·이력(피처 003 · research R-2·R-11·R-12). 요청 화면의 수정·취소와 W/O 취소·마감이
@@ -79,7 +80,8 @@ export async function requestProgress(tx: Prisma.TransactionClient, requestId: b
 /**
  * 요청의 열린 피킹 지시를 «더 집지 않게» 닫는다. 집은 것이 없는 지시는 취소하고, 집은 지시는 집은 만큼으로
  * 줄인다(집지 않은 줄은 지운다 — 출고 줄이 가리키지 않는다). 집었지만 출고하지 않은 양은 그대로 둔다 — 반납은
- * 범위 밖이다(plan 확정 항목 4).
+ * 범위 밖이다(plan 확정 항목 4). 통째 요청(피처 021 R-9)은 집었지만 출고 안 한 양을 먼저 되돌린다 — 집은 LOT 이 풀리고
+ * 지시는 집은 것이 없어 취소된다(I-5).
  */
 export async function closePickings(
   tx: Prisma.TransactionClient,
@@ -87,6 +89,7 @@ export async function closePickings(
   requestId: bigint,
   appUserId: number | null,
 ): Promise<void> {
+  await releasePickedLines(tx, await openWholeLotPicks(tx, requestId));
   const orders = await tx.picking_order.findMany({
     where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: requestId, status_code: PICKING_REGISTERED },
     select: { picking_order_id: true, status_code: true, picking_line: { select: { picking_line_id: true, picked_qty: true } } },
@@ -220,8 +223,9 @@ export async function settleWorkOrderRequests(
      ORDER BY material_issue_request_id FOR UPDATE`;
   const now = new Date();
   for (const request of requests) {
-    const progress = await requestProgress(tx, request.id);
+    // 닫은 «뒤»의 진행 — 통째 요청은 닫기가 집은 양을 되돌려 출고가 없으면 취소다(피처 021 R-9). 지금 규칙 요청은 같다.
     await closePickings(tx, documentState, request.id, input.appUserId);
+    const progress = await requestProgress(tx, request.id);
     const data: Prisma.material_issue_requestUpdateInput = progress.started
       ? { closed_at: now, close_reason_code: input.reason }
       : {

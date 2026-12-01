@@ -98,6 +98,9 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     await request(app.getHttpServer()).post(`${BASE}/${cancelled.row.material_issue_request_id}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ versionNo: cancelled.row.version_no }).expect(200);
     const closedWo = await made(lineId, 'XYZ', today);
     const [cpl] = (await prisma.picking_order.findMany({ where: { source_document_id: closedWo.row.material_issue_request_id }, include: { picking_line: true } })).flatMap((o) => o.picking_line);
+    // 표로 옮긴 줄 집기(잔액 없이)는 지금 규칙 요청의 재현이다 — 피처 021 전 요청(통째 아님)으로 둔다.
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });
+    await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.picking_line.update({ where: { picking_line_id: cpl.picking_line_id }, data: { picked_qty: 1 } });
     const version = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: closedWo.workOrderId } })).version_no;
     await request(app.getHttpServer()).post(`/api/production/work-orders/${closedWo.workOrderId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version)).send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
