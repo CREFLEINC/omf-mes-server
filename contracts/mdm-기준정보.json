@@ -5780,17 +5780,9 @@
           "items": {
            "type": "object",
            "required": [
-            "qualificationTypeCode",
             "validFrom"
            ],
            "properties": {
-            "qualificationTypeCode": {
-             "type": "string",
-             "maxLength": 50,
-             "description": "공통코드 — 값 = PROCESS_OPERATION·INSPECTOR·SAFETY·EQUIPMENT_OPERATION (2026-09-03 코드 사전 등재). ⭐ 고객이 늘린다 — 위 값은 초기 시드다(공유계약 G-31). 값 목록은 GET /mdm/code-values?codeGroupCode=QUALIFICATION_TYPE 로 받는다(공유계약 G-32 · omf-mes#198 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다.",
-             "example": "PROCESS_OPERATION",
-             "x-code-key": "CD-QUALIFICATION-TYPE"
-            },
             "processId": {
              "type": [
               "integer",
@@ -22156,7 +22148,6 @@
     "required": [
      "workerQualificationId",
      "workerId",
-     "qualificationTypeCode",
      "validFrom"
     ],
     "description": "uq_worker_qualification 이 COALESCE(process_id,0) 으로 접는다 — 빈 축은 (전체 공정)으로 표기(A-7). certified_by 는 FK 없는 bigint 라 무엇을 가리키는지 하류에 근거가 없다 — #64. valid_to 만료는 검사 확정을 막는다(공유계약 B-2)",
@@ -22172,14 +22163,6 @@
       "type": "integer",
       "format": "int64",
       "example": 1001
-     },
-     "qualificationTypeCode": {
-      "x-source-column": "qualification_type_code",
-      "type": "string",
-      "maxLength": 50,
-      "description": "공통코드 — 값 = PROCESS_OPERATION·INSPECTOR·SAFETY·EQUIPMENT_OPERATION (2026-09-03 코드 사전 등재) — ⭐ 고객이 늘린다 — 위 값은 초기 시드다(공유계약 G-31) ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=QUALIFICATION_TYPE 로 받는다(공유계약 G-32 · omf-mes#198 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
-      "example": "PROCESS_OPERATION",
-      "x-code-key": "CD-QUALIFICATION-TYPE"
      },
      "processId": {
       "x-source-column": "process_id",

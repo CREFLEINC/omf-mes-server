@@ -29,7 +29,6 @@ interface WorkerView {
 interface QualificationView {
   workerQualificationId: number;
   workerId: number;
-  qualificationTypeCode: string;
   processId: number | null;
   certificateNo: string | null;
   validFrom: string;
@@ -38,7 +37,6 @@ interface QualificationView {
 }
 
 interface QualificationInput {
-  qualificationTypeCode: string;
   processId?: number | null;
   certificateNo?: string | null;
   validFrom: string;
@@ -165,7 +163,6 @@ export class WorkerService {
         await tx.worker_qualification.createMany({
           data: qualifications.map((q) => ({
             worker_id: workerId,
-            qualification_type_code: q.qualificationTypeCode,
             process_id: q.processId ?? null,
             certificate_no: q.certificateNo ?? null,
             valid_from: new Date(q.validFrom),
@@ -177,7 +174,7 @@ export class WorkerService {
       }
       return tx.worker_qualification.findMany({
         where: { worker_id: workerId },
-        orderBy: [{ qualification_type_code: 'asc' }, { worker_qualification_id: 'asc' }],
+        orderBy: { worker_qualification_id: 'asc' },
       });
     });
 
@@ -188,7 +185,7 @@ export class WorkerService {
   private async readQualifications(workerId: number): Promise<QualificationView[]> {
     const rows = await this.prisma.worker_qualification.findMany({
       where: { worker_id: workerId },
-      orderBy: [{ qualification_type_code: 'asc' }, { worker_qualification_id: 'asc' }],
+      orderBy: { worker_qualification_id: 'asc' },
     });
     return rows.map(qualificationView);
   }
@@ -223,8 +220,8 @@ function assertQualificationsValid(qualifications: QualificationInput[]): void {
         message: '만료일은 시작일보다 앞설 수 없습니다.',
       });
     }
-    // uq_worker_qualification 이 COALESCE(process_id, 0) 으로 접는다 — 빈 축은 (전체 공정).
-    const key = `${q.qualificationTypeCode} ${q.processId ?? 0}`;
+    // 자격 유형을 받지 않으므로(omf-all-around#373) 한 작업자에 같은 공정 자격은 한 줄이다. 빈 축은 (전체 공정).
+    const key = String(q.processId ?? 0);
     const first = seen.get(key);
     if (first === undefined) {
       seen.set(key, index);
@@ -232,10 +229,10 @@ function assertQualificationsValid(qualifications: QualificationInput[]): void {
     }
     errors.push({
       scope: 'field',
-      field: `qualifications[${index}].qualificationTypeCode`,
+      field: `qualifications[${index}].processId`,
       code: ERROR_CODE.UNIQUE_VIOLATION,
-      uniqueScope: ['qualificationTypeCode', 'processId'],
-      message: `${first + 1}번째 줄과 같은 자격·공정입니다.`,
+      uniqueScope: ['processId'],
+      message: `${first + 1}번째 줄과 같은 공정입니다.`,
     });
   });
 
@@ -263,7 +260,6 @@ function qualificationView(row: QualificationRow): QualificationView {
   return {
     workerQualificationId: Number(row.worker_qualification_id),
     workerId: Number(row.worker_id),
-    qualificationTypeCode: row.qualification_type_code,
     processId: row.process_id === null ? null : Number(row.process_id),
     certificateNo: row.certificate_no,
     validFrom: row.valid_from.toISOString().slice(0, 10),

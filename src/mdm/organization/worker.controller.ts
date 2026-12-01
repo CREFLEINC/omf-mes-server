@@ -93,7 +93,6 @@ interface WorkerQuery extends ReferenceQuery {
 }
 
 interface QualificationInput {
-  qualificationTypeCode: string;
   processId?: number | null;
   certificateNo?: string | null;
   validFrom: string;

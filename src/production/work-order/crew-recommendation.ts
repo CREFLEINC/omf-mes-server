@@ -1,12 +1,11 @@
 import { RELEASED_WORK_ORDER_STATUSES } from '../../core/work-order';
 import { DEFAULT_DAY_START, localDate, timeOfColumn } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { localToday, validProcessQualification } from './validation';
 
 /**
  * 4M 의 교대·작업자 추천 — `resource-recommendation.ts` 의 응답에 붙는다. 저장하지 않는다. 고르는 것은 현장이다.
  * 교대: 공장의 활성 교대 전부 — 같은 설비가 같은 근무일에 이미 쓰는 교대를 뒤로 보낸다.
- * 작업자: 이력 기반(같은 설비 → 같은 라인 → 같은 공정을 맡았던 사람) 다음 그 공정의 유효 자격자.
+ * 작업자: 이력 기반(같은 설비 → 같은 라인 → 같은 공정을 맡았던 사람). 자격자 후보는 자격 기능과 함께 없앴다(omf-all-around#373).
  * 조 편성 기준정보는 아직 없다 — 고객 자료를 받은 뒤 세운다.
  */
 
@@ -20,7 +19,7 @@ export interface ShiftRecommendation {
   busy: boolean;
 }
 
-export type WorkerRecommendationSource = 'EQUIPMENT' | 'LINE' | 'PROCESS' | 'QUALIFIED';
+export type WorkerRecommendationSource = 'EQUIPMENT' | 'LINE' | 'PROCESS';
 
 export interface WorkerRecommendation {
   workerId: number;
@@ -185,22 +184,13 @@ async function recommendWorkers(
         select: { responsible_worker_id: true },
       })
       .then((rows) => rows.map((row) => row.responsible_worker_id as bigint));
-  const today = localToday(new Date(), rule.timezone);
-  const [byEquipment, byLine, byProcess, qualified] = await Promise.all([
+  const [byEquipment, byLine, byProcess] = await Promise.all([
     target.plannedEquipmentId === null ? [] : recent({ planned_equipment_id: target.plannedEquipmentId }),
     target.productionLineId === null ? [] : recent({ production_line_id: target.productionLineId }),
     recent({ routing_operation: { process_id: target.processId } }),
-    prisma.worker_qualification
-      .findMany({
-        where: { ...validProcessQualification(target.processId, today), worker: { plant_id: target.plantId, is_active: true } },
-        orderBy: { worker_id: 'asc' },
-        take: RECENT_LIMIT,
-        select: { worker_id: true },
-      })
-      .then((rows) => rows.map((row) => row.worker_id)),
   ]);
 
-  const candidateIds = [...new Set([...byEquipment, ...byLine, ...byProcess, ...qualified])];
+  const candidateIds = [...new Set([...byEquipment, ...byLine, ...byProcess])];
   const people =
     candidateIds.length === 0
       ? []
@@ -213,7 +203,6 @@ async function recommendWorkers(
       { source: 'EQUIPMENT', workerIds: byEquipment },
       { source: 'LINE', workerIds: byLine },
       { source: 'PROCESS', workerIds: byProcess },
-      { source: 'QUALIFIED', workerIds: qualified },
     ],
     new Set(people.map((person) => person.worker_id)),
   );

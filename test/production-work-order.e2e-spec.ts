@@ -334,7 +334,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         });
       }
     });
-    it('유효성 — 자격 유효 기간·교정 기한을 공장 현지 날짜로 판정한다 — 현지 00:00~07:00 (omf-all-around#238)', async () => {
+    it('유효성 — 교정 기한을 공장 현지 날짜로 판정한다 — 현지 00:00~07:00 (omf-all-around#238)', async () => {
       // 공장 시간대는 Asia/Ho_Chi_Minh 다(픽스처).
       const today = localDate(new Date(), 'Asia/Ho_Chi_Minh');
       const yesterday = new Date(Date.parse(`${today}T00:00:00.000Z`) - 24 * 60 * 60 * 1000);
@@ -353,9 +353,6 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
           where: { equipment_id: twinId },
           data: { status_code: 'IN_SERVICE', calibration_required: true, calibration_due_date: yesterday },
         });
-        const qualification = await prisma.worker_qualification.create({
-          data: { worker_id: twinId, qualification_type_code: 'PROCESS_OPERATION', process_id: ids.process, valid_from: new Date(`${today}T00:00:00.000Z`) },
-        });
 
         // 현지 오늘 03:00 = UTC 로는 전날 20:00. 타이머는 그대로 두어 DB·HTTP 가 평소대로 돈다.
         jest.useFakeTimers({
@@ -368,20 +365,10 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         });
         expect(new Date().toISOString().slice(0, 10)).toBe(yesterday.toISOString().slice(0, 10));
 
-        // 오늘부터 유효한 자격은 유효다 · 어제가 기한인 교정은 지났다.
-        const first = await codes();
-        expect(first).not.toContain('WORKER_QUALIFICATION_EXPIRED');
-        expect(first).toContain('EQUIPMENT_CALIBRATION_EXPIRED');
-
-        // 어제까지 유효한 자격은 현지 00:00 부터 무효다.
-        await prisma.worker_qualification.update({
-          where: { worker_qualification_id: qualification.worker_qualification_id },
-          data: { valid_from: new Date('2019-01-01'), valid_to: yesterday },
-        });
-        expect(await codes()).toContain('WORKER_QUALIFICATION_EXPIRED');
+        // 어제가 기한인 교정은 지났다.
+        expect(await codes()).toContain('EQUIPMENT_CALIBRATION_EXPIRED');
       } finally {
         jest.useRealTimers();
-        await prisma.worker_qualification.deleteMany({ where: { worker_id: twinId } });
         await prisma.equipment.update({
           where: { equipment_id: twinId },
           data: { status_code: equipment.status_code, calibration_required: equipment.calibration_required, calibration_due_date: equipment.calibration_due_date },
@@ -1882,8 +1869,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     await prisma.work_order_dependency.create({
       data: { predecessor_work_order_id: workOrder.work_order_id, successor_work_order_id: secondWorkOrder.work_order_id },
     });
-    // `releasable=true` 가 이 후보를 통과시키는지 보는 대조군 — 자원 배정은 있고 BLOCK 은 없다
-    // (자격 미달은 WARN 뿐이라 통과한다).
+    // `releasable=true` 가 이 후보를 통과시키는지 보는 대조군 — 자원 배정은 있고 BLOCK 은 없다.
     await prisma.work_order_resource_assignment.create({
       data: { work_order_id: secondWorkOrder.work_order_id, resource_type_code: 'WORKER', worker_id: worker.worker_id },
     });

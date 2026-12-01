@@ -2923,7 +2923,6 @@ model worker {
 model worker_qualification {
   worker_qualification_id BigInt    @id @default(autoincrement())
   worker_id               BigInt
-  qualification_type_code String    @db.VarChar(50)
   process_id              BigInt?
   certificate_no          String?   @db.VarChar(100)
   valid_from              DateTime  @db.Date
@@ -2934,7 +2933,8 @@ model worker_qualification {
   process                 process?  @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   worker                  worker    @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([worker_id, qualification_type_code], map: "ix_worker_qualification_worker")
+  // qualification_type_code(DB 기본값 PENDING)와 그 칸이 든 ix_worker_qualification_worker 는 모델에서 뺐다 —
+  // 다음 릴리스가 칸을 지울 때 이 서버가 읽지 않게(omf-all-around#373). 칸 삭제 뒤 색인은 worker_id 하나로 다시 둔다.
   @@schema("mdm")
 }
 

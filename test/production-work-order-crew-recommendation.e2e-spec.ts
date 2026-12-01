@@ -14,7 +14,6 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
-import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const LOGIN_ID = 'e2e-cr74-probe';
@@ -82,18 +81,17 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
     ]);
   });
 
-  it('2. 작업자는 설비 → 라인 → 공정 → 자격 순이고, 중복·다른 공장·비활성·공정 미지정 자격은 빠진다', async () => {
+  it('2. 작업자는 설비 → 라인 → 공정 순이고, 중복·다른 공장·비활성은 빠진다', async () => {
     const response = await recommend(targetId);
 
     expect(response.body.workers).toEqual([
       { workerId: Number(workers.onEquipment), workerNo: `${PREFIX}-W-onEquipment`, workerName: '작업자-onEquipment', source: 'EQUIPMENT', busy: true },
       { workerId: Number(workers.onLine), workerNo: `${PREFIX}-W-onLine`, workerName: '작업자-onLine', source: 'LINE', busy: false },
       { workerId: Number(workers.onProcess), workerNo: `${PREFIX}-W-onProcess`, workerName: '작업자-onProcess', source: 'PROCESS', busy: false },
-      { workerId: Number(workers.qualified), workerNo: `${PREFIX}-W-qualified`, workerName: '작업자-qualified', source: 'QUALIFIED', busy: false },
     ]);
   });
 
-  it('3. 설비·시작 시각이 없는 W/O 는 교대가 모두 비어 있고 시작 시각 순이다 — 작업자는 라인·공정 이력에서 다섯 명까지', async () => {
+  it('3. 설비·시작 시각이 없는 W/O 는 교대가 모두 비어 있고 시작 시각 순이다 — 작업자는 라인·공정 이력에서 고른다', async () => {
     const response = await recommend(bareTargetId);
 
     expect(response.body.shifts.map((shift: { shiftId: number; busy: boolean }) => [shift.shiftId, shift.busy])).toEqual([
@@ -105,47 +103,7 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
       [Number(workers.onProcess), 'LINE', false],
       [Number(workers.onEquipment), 'PROCESS', false],
       [Number(workers.onLine), 'PROCESS', false],
-      [Number(workers.qualified), 'QUALIFIED', false],
     ]);
-  });
-
-  it('4. 자격 유효 기간은 공장 현지 날짜로 본다 — 현지 00:00~07:00 에도 오늘부터 유효한 자격자가 들고, 어제 만료된 자격자는 빠진다 (omf-all-around#238)', async () => {
-    const today = localDate(new Date(), TIMEZONE);
-    const yesterday = new Date(Date.parse(`${today}T00:00:00.000Z`) - 24 * 60 * 60 * 1000);
-    const row = await prisma.worker_qualification.findFirstOrThrow({ where: { worker_id: workers.qualified, process_id: ids.process } });
-    const qualifiedIds = async (): Promise<number[]> =>
-      ((await recommend(targetId)).body.workers as { workerId: number; source: string }[])
-        .filter((worker) => worker.source === 'QUALIFIED')
-        .map((worker) => worker.workerId);
-    try {
-      await prisma.worker_qualification.update({
-        where: { worker_qualification_id: row.worker_qualification_id },
-        data: { valid_from: new Date(`${today}T00:00:00.000Z`), valid_to: null },
-      });
-      // 현지 오늘 03:00 = UTC 로는 전날 20:00. 타이머는 그대로 두어 DB·HTTP 가 평소대로 돈다.
-      jest.useFakeTimers({
-        now: new Date(`${yesterday.toISOString().slice(0, 10)}T20:00:00.000Z`),
-        doNotFake: [
-          'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
-          'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval',
-          'setTimeout', 'clearTimeout',
-        ],
-      });
-      expect(new Date().toISOString().slice(0, 10)).toBe(yesterday.toISOString().slice(0, 10));
-      expect(await qualifiedIds()).toEqual([Number(workers.qualified)]);
-
-      await prisma.worker_qualification.update({
-        where: { worker_qualification_id: row.worker_qualification_id },
-        data: { valid_from: new Date('2019-01-01'), valid_to: yesterday },
-      });
-      expect(await qualifiedIds()).toEqual([]);
-    } finally {
-      jest.useRealTimers();
-      await prisma.worker_qualification.update({
-        where: { worker_qualification_id: row.worker_qualification_id },
-        data: { valid_from: row.valid_from, valid_to: row.valid_to },
-      });
-    }
   });
 
   async function makeFixtures(): Promise<void> {
@@ -192,7 +150,7 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
         data: { worker_no: `${PREFIX}-W-${key}`, worker_name: `작업자-${key}`, business_unit_id: ids.unit, plant_id: plantId, status_code: 'EMPLOYED', is_active: isActive },
       })).worker_id;
     };
-    for (const key of ['onEquipment', 'onLine', 'onProcess', 'qualified', 'expired', 'unscoped', 'onOtherProcess']) await worker(key);
+    for (const key of ['onEquipment', 'onLine', 'onProcess', 'onOtherProcess']) await worker(key);
     await worker('inactive', ids.plant, false);
     await worker('far', ids.farPlant);
 
@@ -218,21 +176,6 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
     await workOrder({ line: ids.otherLine, operation: ids.otherOperation, start: hanoi('2026-10-06T08:00:00'), worker: workers.onOtherProcess });
     // 다른 공장 W/O 의 같은 공정 — 공장을 넘지 않는다.
     await workOrder({ line: ids.farLine, start: hanoi('2026-10-07T08:00:00'), worker: workers.far });
-
-    const qualification = (key: string, data: { process_id: bigint | null; valid_from: string; valid_to?: string }) =>
-      prisma.worker_qualification.create({
-        data: {
-          worker_id: workers[key],
-          qualification_type_code: 'PROCESS_OPERATION',
-          process_id: data.process_id,
-          valid_from: new Date(`${data.valid_from}T00:00:00.000Z`),
-          valid_to: data.valid_to === undefined ? null : new Date(`${data.valid_to}T00:00:00.000Z`),
-        },
-      });
-    await qualification('qualified', { process_id: ids.process, valid_from: '2026-01-01' });
-    await qualification('expired', { process_id: ids.process, valid_from: '2025-01-01', valid_to: '2025-12-31' });
-    await qualification('unscoped', { process_id: null, valid_from: '2026-01-01' });
-    await qualification('far', { process_id: ids.process, valid_from: '2026-01-01' });
   }
 
   async function workOrder(input: {

@@ -47,6 +47,7 @@ describe('작업자 마스터 (e2e)', () => {
   let workerId: number;
   let plantId: bigint;
   let businessUnitId: bigint;
+  let processId: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -83,6 +84,7 @@ describe('작업자 마스터 (e2e)', () => {
     plantId = plant.plant_id;
     // plant.business_unit_id 는 nullable 이다 — 작업자 쪽은 NOT NULL 이라 직접 집는다.
     businessUnitId = (await prisma.business_unit.findFirstOrThrow()).business_unit_id;
+    processId = Number((await prisma.process.findFirstOrThrow()).process_id);
     const worker = await prisma.worker.create({
       data: {
         worker_no: `${PREFIX}-W1`,
@@ -174,14 +176,16 @@ describe('작업자 마스터 (e2e)', () => {
       .set('If-Match', list.headers.etag)
       .send({
         qualifications: [
-          { qualificationTypeCode: 'STANDARD', validFrom: '2026-01-01', validTo: '2026-12-31' },
-          { qualificationTypeCode: 'SPECIAL', validFrom: '2026-03-01' },
+          { processId, validFrom: '2026-01-01', validTo: '2026-12-31' },
+          { validFrom: '2026-03-01' },
         ],
       })
       .expect(200);
 
     expect(validate(replaced.body)).toBe(true);
     expect(replaced.body.items).toHaveLength(2);
+    // 자격 유형은 받지도 내지도 않는다(omf-all-around#373).
+    expect(replaced.body.items[0]).not.toHaveProperty('qualificationTypeCode');
     expect(Number(replaced.headers.etag)).toBe(Number(list.headers.etag) + 1);
 
     // 통째로 교체다 — 하나만 보내면 앞의 둘이 사라진다.
@@ -190,13 +194,13 @@ describe('작업자 마스터 (e2e)', () => {
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
       .set('If-Match', replaced.headers.etag)
-      .send({ qualifications: [{ qualificationTypeCode: 'STANDARD', validFrom: '2026-02-01' }] })
+      .send({ qualifications: [{ validFrom: '2026-02-01' }] })
       .expect(200);
     expect(shrunk.body.items).toHaveLength(1);
     expect(shrunk.body.items[0].validFrom).toBe('2026-02-01');
   });
 
-  it('⭐ 같은 자격·공정이 두 줄이면 몇 번째 줄인지 짚는다 — uq 는 못 짚는다', async () => {
+  it('⭐ 같은 공정 자격이 두 줄이면 몇 번째 줄인지 짚는다 — uq 는 못 짚는다', async () => {
     const list = await request(app.getHttpServer())
       .get(`/api/mdm/workers/${workerId}/qualifications`)
       .set('Cookie', cookie)
@@ -209,9 +213,9 @@ describe('작업자 마스터 (e2e)', () => {
       .set('If-Match', list.headers.etag)
       .send({
         qualifications: [
-          { qualificationTypeCode: 'DUP', validFrom: '2026-01-01' },
-          // process_id 를 비우면 uq 가 COALESCE(process_id,0) 으로 접어 같은 줄이 된다.
-          { qualificationTypeCode: 'DUP', validFrom: '2026-05-01' },
+          { validFrom: '2026-01-01' },
+          // process_id 를 비우면 둘 다 (전체 공정)이라 같은 공정 자격이 된다.
+          { validFrom: '2026-05-01' },
         ],
       })
       .expect(400);
@@ -219,9 +223,9 @@ describe('작업자 마스터 (e2e)', () => {
     expect(rejected.body.errors).toEqual([
       {
         scope: 'field',
-        field: 'qualifications[1].qualificationTypeCode',
+        field: 'qualifications[1].processId',
         code: 'UNIQUE_VIOLATION',
-        uniqueScope: ['qualificationTypeCode', 'processId'],
+        uniqueScope: ['processId'],
         message: expect.any(String),
       },
     ]);
@@ -247,7 +251,7 @@ describe('작업자 마스터 (e2e)', () => {
       .set('If-Match', list.headers.etag)
       .send({
         qualifications: [
-          { qualificationTypeCode: 'BAD', validFrom: '2026-06-01', validTo: '2026-01-01' },
+          { validFrom: '2026-06-01', validTo: '2026-01-01' },
         ],
       })
       .expect(400);

@@ -62,14 +62,13 @@ describe('isWorkerBusy — 작업자가 다른 W/O 를 맡고 있는가', () => 
   });
 });
 
-describe('pickWorkers — 출처 순서·중복 제거·자격 없는 사람 제외', () => {
-  it('설비 → 라인 → 공정 → 자격 순으로, 앞 출처에 나온 사람은 다시 넣지 않는다', () => {
+describe('pickWorkers — 출처 순서·중복 제거·대상 아닌 사람 제외', () => {
+  it('설비 → 라인 → 공정 순으로, 앞 출처에 나온 사람은 다시 넣지 않는다', () => {
     const picked = pickWorkers(
       [
         { source: 'EQUIPMENT', workerIds: [1n, 2n, 1n] },
         { source: 'LINE', workerIds: [2n, 3n] },
-        { source: 'PROCESS', workerIds: [9n, 4n] },
-        { source: 'QUALIFIED', workerIds: [5n] },
+        { source: 'PROCESS', workerIds: [9n, 4n, 5n] },
       ],
       new Set([1n, 2n, 3n, 4n, 5n]),
     );
@@ -78,7 +77,7 @@ describe('pickWorkers — 출처 순서·중복 제거·자격 없는 사람 제
       { workerId: 2n, source: 'EQUIPMENT' },
       { workerId: 3n, source: 'LINE' },
       { workerId: 4n, source: 'PROCESS' },
-      { workerId: 5n, source: 'QUALIFIED' },
+      { workerId: 5n, source: 'PROCESS' },
     ]);
   });
 
