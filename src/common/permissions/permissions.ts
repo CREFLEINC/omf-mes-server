@@ -107,6 +107,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-02-14', name: '제품 기준 역추적', groupCode: '02' },
   // 03 품질
   { code: 'W-03-01', name: 'Lot Status 현황·변경이력 조회', groupCode: '03' },
+  // 피처 018(omf-all-around#365) — W-03-01 반제품 LOT 상세의 [조정](반제품 남은 수량 폐기·실사 차이). 마이그 20261202100000 이 시스템 관리자에게만 준다.
+  { code: 'W-03-01-WIP-ADJ', name: '반제품 조정', groupCode: '03' },
   { code: 'W-03-02', name: 'Lot Status 판정·전이 처리', groupCode: '03' },
   { code: 'W-03-03', name: '의심자재 등록', groupCode: '03' },
   { code: 'W-03-05', name: '검사실적·검사결과 조회 (불량률·불량코드 분포 집계 포함)', groupCode: '03' },

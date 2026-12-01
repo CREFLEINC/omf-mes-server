@@ -1448,6 +1448,17 @@ const SEED: CodeGroupSeed[] = [
     ],
   },
   {
+    // production.wip_lot_adjustment.reason_code — 반제품 조정 사유(피처 018 · omf-all-around#365). 마이그 `20261202100000_wip_quantity_stock` 에도
+    // 같은 값(베트남어 이름 포함)이 있다. 고객이 값을 늘릴 수 있다.
+    groupCode: 'WIP_ADJUST_REASON',
+    groupName: '반제품 조정 사유',
+    values: [
+      { code: 'SCRAP', codeName: '폐기', order: 10 },
+      { code: 'COUNT_DIFF', codeName: '실사 차이', order: 20 },
+      { code: 'OTHER', codeName: '기타', order: 30 },
+    ],
+  },
+  {
     groupCode: 'STOCK_REINSTATEMENT_REASON',
     groupName: '재고 재등록 사유',
     values: [],
@@ -1815,6 +1826,8 @@ const ROLES = [
       // W/O 최종 마감(피처 017 · omf-all-around#363) — 설계 밖 권한이라 시드가 주지 않으면 아무도 최종 마감할 수 없다.
       // 기존 W-02-05 보유 역할은 마이그 20261129100000 이 준다.
       'W-02-05-FINAL',
+      // 반제품 조정(피처 018 · omf-all-around#365) — 설계 밖 권한. 남은 수량을 줄이는 일이라 마이그 20261202100000 도 시스템 관리자에게만 준다.
+      'W-03-01-WIP-ADJ',
     ],
   },
 ];

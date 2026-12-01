@@ -48,10 +48,13 @@ export function materialConsumptionView(row: MaterialConsumptionRow) {
     occurredAt: row.occurred_at.toISOString(),
     recordedAt: row.recorded_at.toISOString(),
     lateEntryReasonCode: row.late_entry_reason_code ?? undefined,
-    workerId: Number(row.worker_id),
+    // 관리자 반제품 투입 확인(피처 018 K-1)은 작업자가 없다 — 키는 남기고 null(계약 required · nullable).
+    workerId: row.worker_id === null ? null : Number(row.worker_id),
     terminalId: id(row.terminal_id),
     statusCode: row.status_code,
     remarks: row.remarks ?? undefined,
+    // 투입 길(피처 018) — SCAN·LIST·ADMIN_CONFIRM. 018 전 기록·백플러시는 키가 없다.
+    inputPathCode: row.input_path_code ?? undefined,
     fourMChange: fourMChangeView(row.lot?.lot_four_m_change),
   });
 }

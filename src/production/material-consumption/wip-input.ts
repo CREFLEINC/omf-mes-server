@@ -2,11 +2,11 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
+import { NO_WIP_QUANTITY, WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isPreviousOperation } from './wip-input-rules';
 
-/** 남은 투입 가능 수량을 넘는 반제품 투입(409) — 원장이 없어 실적·투입 합으로 막는다(피처 016 FR-011). */
+/** 남은 수량을 넘는 반제품 투입·조정(409) — 원장이 없어 실적·투입·옛 자동 연결·조정 합으로 막는다(피처 016 FR-011 · 018 FR-002). */
 export const WIP_QTY_EXCEEDED = 'WIP_QTY_EXCEEDED';
 
 /** 투입 W/O — 품목과 그 공정의 Routing·순번. */
@@ -52,13 +52,16 @@ export async function assertWipInput(prisma: PrismaService, workOrder: WipInputW
  */
 export async function assertWipRemainingWithin(tx: Prisma.TransactionClient, lotId: bigint, inputQty: number): Promise<void> {
   await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR NO KEY UPDATE`;
-  const quantity = (await wipQuantities(tx, [lotId])).get(lotId) ?? { produced: new Prisma.Decimal(0), consumed: new Prisma.Decimal(0) };
+  const quantity = (await wipQuantities(tx, [lotId])).get(lotId) ?? NO_WIP_QUANTITY;
   const remaining = wipRemaining(quantity);
   if (new Prisma.Decimal(inputQty).lessThanOrEqualTo(remaining)) return;
   throw new ContractException(
     HttpStatus.CONFLICT,
     [field('inputQty', WIP_QTY_EXCEEDED, `남은 수량을 넘습니다 (남은 ${remaining.toString()})`)],
-    // 화면 문구 「남은 수량(n)보다 많이 넣었습니다. 실적 p 중 c 은 이미 투입했습니다.」의 근거 — 투입 = 실적 − 남은.
-    { meta: { remainingQty: remaining.toNumber(), producedQty: quantity.produced.toNumber() } },
+    // 화면 문구의 근거 — 옛 자동 연결·조정(018 FR-001)이 있으면 「투입 = 실적 − 남은」이 아니라 실적 − 남은 − 연결 + 조정이다.
+    { meta: {
+      remainingQty: remaining.toNumber(), producedQty: quantity.produced.toNumber(),
+      chainedQty: quantity.chained.toNumber(), adjustedQty: quantity.adjusted.toNumber(),
+    } },
   );
 }

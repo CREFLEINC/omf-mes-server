@@ -5,7 +5,7 @@ import { StockUomTable, loadStockUomTable } from '../../core/bom';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
   MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
-  wipAutoDeduction,
+  wipAutoDeduction, wipQuantitySql,
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
@@ -201,23 +201,19 @@ async function loadIssues(db: Db, workOrderId: bigint): Promise<TypedRow[]> {
 }
 
 /**
- * 스캔 미사용 공정의 반제품 — 선후행으로 이어진 바로 앞 공정 W/O 의 생산 LOT 을 생산 순서로, 이 W/O 실적 합만큼 자동 차감(G-1).
- * LOT 마다 상한은 「실적 배분 합 − 다른 W/O 투입」(018 조정은 아직 없다).
+ * 옛 자동 연결(018 대조 대상이 아닌 W/O 의 스캔 미사용 공정) — 선후행으로 이어진 바로 앞 공정 W/O 의 생산 LOT 을 생산 순서로,
+ * 이 W/O 실적 합만큼 자동 차감(G-1). LOT 마다 상한은 남은 수량(018 R-1 — 투입·다른 옛 자동 연결·조정을 뺀 값)이다.
  */
 async function wipChain(db: Db, workOrderId: bigint, demand: Prisma.Decimal): Promise<MaterialSummary[]> {
-  const lots = await db.$queryRaw<{ lot_id: bigint; item_id: bigint; uom_id: bigint; produced: Prisma.Decimal; elsewhere: Prisma.Decimal }[]>`
-    SELECT l.lot_id, l.item_id, l.uom_id,
-           COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = l.lot_id), 0) AS produced,
-           COALESCE((SELECT SUM(mc.input_qty) FROM production.material_consumption mc
-                      WHERE mc.lot_id = l.lot_id AND mc.work_order_id <> ${workOrderId} AND ${LIVE}), 0) AS elsewhere
+  const lots = await db.$queryRaw<{ lot_id: bigint; item_id: bigint; uom_id: bigint; remaining: Prisma.Decimal }[]>`
+    SELECT l.lot_id, l.item_id, l.uom_id, q.remaining
       FROM production.work_order_dependency dep
       JOIN trace.lot l ON l.source_type_code = ${WORK_ORDER_LOT_SOURCE} AND l.source_id = dep.predecessor_work_order_id
+      CROSS JOIN LATERAL (${wipQuantitySql(Prisma.sql`l.lot_id`)}) q
      WHERE dep.successor_work_order_id = ${workOrderId}
      ORDER BY dep.predecessor_work_order_id, l.work_order_lot_seq NULLS LAST, l.lot_id`;
   if (lots.length === 0) return [];
-  const taken = wipAutoDeduction(demand, lots.map((lot) => ({
-    lotId: lot.lot_id, produced: new Prisma.Decimal(lot.produced), consumedElsewhere: new Prisma.Decimal(lot.elsewhere),
-  })));
+  const taken = wipAutoDeduction(demand, lots.map((lot) => ({ lotId: lot.lot_id, remaining: new Prisma.Decimal(lot.remaining) })));
   const used = taken.reduce((acc, row) => acc.plus(row.qty), ZERO);
   return [{
     itemId: lots[0].item_id, uomId: lots[0].uom_id, source: 'WIP_CHAIN', issueQty: ZERO, inputQty: null, returnQty: ZERO, usedQty: used, leftoverQty: ZERO,
