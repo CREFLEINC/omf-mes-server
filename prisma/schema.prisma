@@ -1180,6 +1180,7 @@ model material_issue_request {
   close_remark                String?                       @db.VarChar(500)
   closed_by                   BigInt?
   close_reason_detail_code    String?                       @db.VarChar(50)
+  whole_lot                   Boolean                       @default(false)
   location                    location?                     @relation(fields: [destination_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   app_user                    app_user?                     @relation(fields: [requested_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
   work_order                  work_order?                   @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
@@ -1209,6 +1210,7 @@ model material_issue_request_line {
   uom_id                         BigInt
   created_at                     DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                     BigInt?
+  whole_lot                      Boolean                @default(false)
   bom_component                  bom_component?         @relation(fields: [bom_component_id], references: [bom_component_id], onDelete: NoAction, onUpdate: NoAction)
   item                           item                   @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request         material_issue_request @relation(fields: [material_issue_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)
@@ -1256,6 +1258,7 @@ model picking_line {
   updated_by                     BigInt?
   version_no                     Int                          @default(1)
   material_issue_request_line_id BigInt?
+  recommended                    Boolean                      @default(true)
   goods_issue_line               goods_issue_line[]
   inventory_reservation          inventory_reservation?       @relation(fields: [inventory_reservation_id], references: [inventory_reservation_id], onDelete: NoAction, onUpdate: NoAction)
   item                           item                         @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
@@ -1286,6 +1289,11 @@ model picking_order {
   updated_at                DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by                BigInt?
   version_no                Int            @default(1)
+  completion_mode_code      String?        @db.VarChar(20)
+  completed_at              DateTime?      @db.Timestamptz(6)
+  completed_by              BigInt?
+  completed_terminal_id     BigInt?
+  completed_worker_id       BigInt?
   picking_line              picking_line[]
   worker                    worker?        @relation(fields: [assigned_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)

@@ -93,6 +93,12 @@ describe('출고 요청 수정·취소 (e2e)', () => {
 
   const friday = () => fx.nextWeekday('P1', 5);
 
+  /** 피처 021 전에 만든 요청을 재현한다(whole_lot=false · 지금 규칙). */
+  async function legacy(requestId: bigint) {
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: requestId }, data: { whole_lot: false } });
+    await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestId }, data: { whole_lot: false } });
+  }
+
   it('US5-1 US4-4 피킹·출고 없는 배포 요청 취소 — 피킹 지시도 닫히고 예정이 풀린다', async () => {
     const { a, lineId } = await line([['X', 100]]);
     const { row } = await made(lineId, 'X20', today);
@@ -160,6 +166,8 @@ describe('출고 요청 수정·취소 (e2e)', () => {
   it('US5-8 US5-9 US5-10 70 중 40 출고 — 취소 409 · 30 은 400 · 60 은 반영(예정 20, 남은 20 을 새 피킹으로)', async () => {
     const { a, lineId } = await line([['X', 200]]);
     const { row } = await made(lineId, 'X70', today);
+    // 일부 출고 뒤 수정은 지금 규칙 요청(피처 021 전에 만든 요청)의 흐름이다 — 통째 요청은 지시서 한 번 완료라 일부 출고가 없다.
+    await legacy(row.material_issue_request_id);
     await pick(row.material_issue_request_id, 40, true);
     const id = row.material_issue_request_id;
     const lineId0 = Number(row.material_issue_request_line[0].material_issue_request_line_id);

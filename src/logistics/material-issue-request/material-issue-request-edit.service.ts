@@ -259,7 +259,7 @@ export class MaterialIssueRequestEditService {
     });
     if (demands.length > 0) {
       const plantId = request.source_warehouse?.plant.plant_id as bigint;
-      const allocation = await allocateStock(tx, { plantId, warehouseId: request.source_warehouse_id as bigint, demands });
+      const allocation = await allocateStock(tx, { plantId, warehouseId: request.source_warehouse_id as bigint, demands, wholeLot: request.whole_lot });
       const pickings = await writePicking(
         tx,
         { ...allocation, orderNos: allocation.orders.length === 0 ? [] : [pickingOrderNo], assignedWorkerId: null },

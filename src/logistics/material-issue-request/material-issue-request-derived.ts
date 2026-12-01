@@ -59,7 +59,7 @@ export const DERIVED_INCLUDE = {
       shortage_qty: true,
       item: { select: { item_code: true, item_name: true } },
       uom: { select: { uom_code: true } },
-      picking_line: { where: { picking_order: { status_code: { not: 'CANCELLED' } } }, select: { picked_qty: true } },
+      picking_line: { where: { picking_order: { status_code: { not: 'CANCELLED' } } }, select: { picked_qty: true, planned_qty: true, recommended: true } },
     },
   },
 } satisfies Prisma.material_issue_requestInclude;
@@ -73,6 +73,9 @@ export interface LineDerived {
   pickedQty: number;
   outstandingQty: number;
   dynamicShortageQty: number;
+  /** 통째 줄(피처 021 FR-021)만 — 출고 예정(출고 뒤에는 출고)·초과. 그 밖 줄은 null. */
+  plannedIssueQty: number | null;
+  excessQty: number | null;
 }
 
 export interface RequestDerived {
@@ -112,6 +115,7 @@ export async function lineDynamicShortages(db: Prisma.TransactionClient, rows: r
 
 export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Decimal>): RequestDerived {
   const lines = new Map<bigint, LineDerived>();
+  const picking = row.material_issue_request_line.some((line) => line.picking_line.some((p) => p.picked_qty.gt(0)));
   let started = false;
   let stored = ZERO;
   let dynamicTotal = ZERO;
@@ -128,6 +132,7 @@ export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Deci
       pickedQty: picked.toNumber(),
       outstandingQty: Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), ZERO).toNumber(),
       dynamicShortageQty: dyn.toNumber(),
+      ...plannedIssue(row.whole_lot, line, picking),
     });
   }
   const workOrder = row.work_order;
@@ -153,6 +158,23 @@ export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Deci
     dynamicShortageQtyTotal: dynamicTotal.toNumber(),
     lines,
   };
+}
+
+/**
+ * 통째 줄의 출고 예정 — 나갔으면 출고, 피킹이 있으면(요청 단위 · 두 방식을 섞지 않는다) 집은 합, 아니면 추천 줄 계획 합.
+ */
+function plannedIssue(
+  wholeLot: boolean,
+  line: DerivedRow['material_issue_request_line'][number],
+  picking: boolean,
+): { plannedIssueQty: number | null; excessQty: number | null } {
+  if (!wholeLot) return { plannedIssueQty: null, excessQty: null };
+  const planned = line.issued_qty.gt(0)
+    ? line.issued_qty
+    : line.picking_line
+        .filter((p) => (picking ? p.picked_qty.gt(0) : p.recommended))
+        .reduce((sum, p) => sum.plus(picking ? p.picked_qty : p.planned_qty), ZERO);
+  return { plannedIssueQty: planned.toNumber(), excessQty: Prisma.Decimal.max(planned.minus(line.requested_qty), ZERO).toNumber() };
 }
 
 function statusOf(row: DerivedRow, started: boolean): DisplayStatus {

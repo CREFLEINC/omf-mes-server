@@ -52,6 +52,7 @@ export class MaterialIssueReleaser {
       select: {
         issue_request_no: true,
         work_order_id: true,
+        whole_lot: true,
         source_warehouse: { select: { warehouse_id: true, plant_id: true, is_active: true } },
         work_order: { select: { responsible_worker_id: true } },
         material_issue_request_line: {
@@ -69,6 +70,7 @@ export class MaterialIssueReleaser {
     const allocation = await allocateStock(tx, {
       plantId: source.plant_id,
       warehouseId: source.warehouse_id,
+      wholeLot: request.whole_lot,
       demands: lines
         .filter((line) => line.requested_qty.gt(0))
         .map((line) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty: line.requested_qty })),

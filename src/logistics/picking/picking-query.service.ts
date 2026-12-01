@@ -8,18 +8,26 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
   PICKING_LINE_INCLUDE,
+  PickingItemView,
+  PickingLineRow,
   PickingOrderDetail,
+  PickingOrderRow,
   PickingOrderView,
   pickSequenceRanks,
   pickingLineView,
   pickingOrderView,
+  recommendedRanks,
 } from './picking-view';
+import { itemNeeds } from './whole-lot/need';
+import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 
 export interface PickingOrderQuery {
   assignedWorkerId?: unknown;
   warehouseId?: unknown;
   statusCode?: string;
   sourceDocumentId?: unknown;
+  /** 피처 021 — true 는 통째 지시서만(M-01-16), false 는 그 밖만(M-01-08). */
+  wholeLot?: unknown;
   page?: unknown;
   size?: unknown;
 }
@@ -46,44 +54,116 @@ export class PickingQueryService {
       }),
       this.prisma.picking_order.count({ where }),
     ]);
-    return pagedResponse(rows.map(pickingOrderView), total, page);
+    const meta = await orderMeta(this.prisma, rows);
+    return pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
   }
 
-  /** 없으면 404 다(계약 선언). 라인은 **`line_no asc`** — 순위 정렬은 널 라인이 섞여 흔들린다(R-21). */
-  async get(pickingOrderId: number): Promise<PickingOrderDetail> {
-    const order = await this.prisma.picking_order.findUnique({
+  /**
+   * 없으면 404 다(계약 선언). 라인은 **`line_no asc`** — 순위 정렬은 널 라인이 섞여 흔들린다(R-21).
+   * `db` — 통째 집기·완료가 같은 트랜잭션에서 되읽는다. `exhausted` — 더 집을 LOT 이 없는 품목(통째 지시서의 「다 집음」).
+   */
+  async get(
+    pickingOrderId: number,
+    db: Prisma.TransactionClient = this.prisma,
+    exhaustedOf?: (order: PickingOrderRow, lines: PickingLineRow[]) => Promise<ReadonlySet<bigint>>,
+  ): Promise<PickingOrderDetail> {
+    const order = await db.picking_order.findUnique({
       where: { picking_order_id: pickingOrderId },
     });
     if (!order) throw new NotFoundException('없는 피킹 지시입니다.');
 
-    const lines = await this.prisma.picking_line.findMany({
+    const lines = await db.picking_line.findMany({
       where: { picking_order_id: pickingOrderId },
       orderBy: { line_no: 'asc' },
       include: PICKING_LINE_INCLUDE,
     });
-    const holds = await this.holdsOf(lines.map((line) => line.lot_id));
-    const ranks = pickSequenceRanks(lines);
+    const holds = await holdsOf(db, lines.map((line) => line.lot_id));
+    const meta = (await orderMeta(db, [order]))(order);
+    const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
 
     return {
-      pickingOrder: pickingOrderView(order),
+      pickingOrder: pickingOrderView(order, meta),
       lines: lines.map((line) =>
         pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null),
       ),
+      ...(meta.wholeLot
+        ? { items: await itemViews(db, order, lines, exhaustedOf === undefined ? new Set() : await exhaustedOf(order, lines)) }
+        : {}),
     };
   }
+}
 
-  /** LOT id 집합으로 **한 번** 판다 — 라인마다 돌면 지시 하나에 질의가 N 개 난다(I-4.md R-7 모양). */
-  private async holdsOf(lotIds: bigint[]): Promise<Map<bigint, string>> {
-    if (lotIds.length === 0) return new Map();
-    const rows = await this.prisma.lot_hold.findMany({
-      where: { lot_id: { in: lotIds }, released_at: null },
-      orderBy: { held_at: 'desc' },
-      select: { lot_id: true, reason_code: true },
-    });
-    const latest = new Map<bigint, string>();
-    for (const row of rows) if (!latest.has(row.lot_id)) latest.set(row.lot_id, row.reason_code);
-    return latest;
-  }
+/** 목록·상세의 파생 두 칸 — 출발 창고 이름 · 통째 여부(원천 출고 요청의 `whole_lot`). 질의 둘로 모아 읽는다. */
+async function orderMeta(
+  db: Prisma.TransactionClient,
+  rows: readonly PickingOrderRow[],
+): Promise<(row: PickingOrderRow) => { wholeLot: boolean; warehouseName: string }> {
+  const requestIds = rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
+  const [warehouses, requests] = await Promise.all([
+    db.warehouse.findMany({
+      where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
+      select: { warehouse_id: true, warehouse_name: true },
+    }),
+    requestIds.length === 0
+      ? []
+      : db.material_issue_request.findMany({
+          where: { material_issue_request_id: { in: requestIds }, whole_lot: true },
+          select: { material_issue_request_id: true },
+        }),
+  ]);
+  const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
+  const whole = new Set(requests.map((row) => row.material_issue_request_id));
+  return (row) => ({
+    wholeLot: row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' && whole.has(row.source_document_id),
+    warehouseName: nameOf.get(row.warehouse_id) ?? '',
+  });
+}
+
+/** 통째 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(추천·집은 양)에서 푼다. */
+async function itemViews(
+  db: Prisma.TransactionClient,
+  order: PickingOrderRow,
+  lines: readonly PickingLineRow[],
+  exhausted: ReadonlySet<bigint>,
+): Promise<PickingItemView[]> {
+  const requestLines = await db.material_issue_request_line.findMany({
+    where: { material_issue_request_id: order.source_document_id },
+    orderBy: { line_no: 'asc' },
+    select: { item_id: true, requested_qty: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
+  });
+  const needs = itemNeeds(
+    requestLines.map((line) => ({ itemId: line.item_id, requestedQty: line.requested_qty })),
+    lines.map((line) => ({ itemId: line.item_id, recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty })),
+    exhausted,
+  );
+  return needs.map((need) => {
+    const line = requestLines.find((row) => row.item_id === need.itemId);
+    return {
+      itemId: Number(need.itemId),
+      itemCode: line?.item.item_code ?? '',
+      itemName: line?.item.item_name ?? '',
+      uomCode: line?.uom.uom_code ?? '',
+      requestedQty: need.requestedQty.toNumber(),
+      pickedQty: need.pickedQty.toNumber(),
+      remainingQty: need.remainingQty.toNumber(),
+      plannedIssueQty: need.plannedIssueQty.toNumber(),
+      excessQty: need.excessQty.toNumber(),
+      fullyPicked: need.fullyPicked,
+    };
+  });
+}
+
+/** LOT id 집합으로 **한 번** 판다 — 라인마다 돌면 지시 하나에 질의가 N 개 난다(I-4.md R-7 모양). */
+async function holdsOf(db: Prisma.TransactionClient, lotIds: bigint[]): Promise<Map<bigint, string>> {
+  if (lotIds.length === 0) return new Map();
+  const rows = await db.lot_hold.findMany({
+    where: { lot_id: { in: lotIds }, released_at: null },
+    orderBy: { held_at: 'desc' },
+    select: { lot_id: true, reason_code: true },
+  });
+  const latest = new Map<bigint, string>();
+  for (const row of rows) if (!latest.has(row.lot_id)) latest.set(row.lot_id, row.reason_code);
+  return latest;
 }
 
 /** 숫자 축에 글자가 섞이면 400 이다 — 넘기면 Prisma 검증 오류가 500 으로 샌다(출고 목록 선례). */
@@ -114,5 +194,14 @@ export function pickingOrderWhere(query: PickingOrderQuery, terminal?: TerminalL
     ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
     // ⚠ `sourceDocumentTypeCode` 질의가 계약에 없어 자재 피킹과 제품 피킹이 섞인다 — 계약대로 둔다.
     ...filter('source_document_id', numeric('sourceDocumentId', query.sourceDocumentId)),
+    ...wholeLotFilter(query.wholeLot),
   };
+}
+
+/** `wholeLot` 질의 — 문자 'true'·'false' 만(질의는 문자열로 온다). 다른 값은 400. */
+function wholeLotFilter(value: unknown): Prisma.picking_orderWhereInput {
+  if (value === undefined || value === '') return {};
+  if (value === true || value === 'true') return wholeLotOrderWhere(true);
+  if (value === false || value === 'false') return wholeLotOrderWhere(false);
+  throw one(field('wholeLot', ERROR_CODE.INVALID, 'true 또는 false 여야 합니다.'));
 }

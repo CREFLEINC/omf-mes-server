@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { PickingQueryService } from './picking-query.service';
+import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
 
 /** 계약 `PickingLinePick` — required 3 · 선택 `lotId`. */
@@ -83,6 +84,8 @@ export class PickingPickService {
            FOR UPDATE OF l`;
       // 두 id 가 안 맞아도 404 다 — 남의 지시의 라인을 열지 않는다(§6-1 ①).
       if (line === undefined) throw new NotFoundException('없는 피킹 라인입니다.');
+      // 통째 지시서는 LOT 스캔(`:pick-lot`)으로만 집는다(피처 021 D-2).
+      if (await isWholeLotOrder(tx, BigInt(pickingOrderId))) throw stateLocked('생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.');
       // ② 업무 검사보다 «먼저» 본다(`document-cancel.service.ts:75-78` 선례).
       if (context.version !== undefined && line.version_no !== context.version) assertUpdated(0);
 

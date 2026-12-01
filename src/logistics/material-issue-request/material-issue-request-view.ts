@@ -43,6 +43,8 @@ export function materialIssueRequestView(row: Prisma.material_issue_requestGetPa
     closeReasonDetailCode: row.close_reason_detail_code ?? null,
     closeRemark: row.close_remark ?? null,
     closedBy: id(row.closed_by ?? null),
+    // 생산 창고 W/O 출고 지시서(피처 021) — LOT 통째·지시서 한 번 완료.
+    wholeLot: row.whole_lot,
     // 수정·취소의 저장 충돌 보호 — 본문 versionNo 로 되돌려 보낸다(W-02-11).
     versionNo: row.version_no,
     // 화면 값(파생 · W-02-11) — 목록·상세·발행·수정·취소 응답이 싣는다(조회 서비스를 거친다).

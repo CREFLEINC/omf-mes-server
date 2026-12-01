@@ -91,11 +91,14 @@ async function addIssuedQty(
       line_no: true,
       requested_qty: true,
       issued_qty: true,
+      whole_lot: true,
     },
   });
 
   const errors: ErrorItem[] = [];
   for (const target of targets) {
+    // 통째 줄은 LOT 통째라 요청보다 많이 나갈 수 있다(피처 021 R-2 · CHECK 도 같다).
+    if (target.whole_lot) continue;
     const delta = added.get(target.material_issue_request_line_id) as Prisma.Decimal;
     if (target.issued_qty.plus(delta).greaterThan(target.requested_qty)) {
       errors.push(

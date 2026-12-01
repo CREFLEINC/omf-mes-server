@@ -190,6 +190,8 @@ export class PlannedManualRequestCreator {
           issue_work_date: new Date(`${plan.today}T00:00:00.000Z`),
           required_at: input.requiredAt == null ? null : new Date(input.requiredAt),
           status_code: 'WAITING',
+          // W-02-10 의 W/O 요청도 생산 창고 출발이면 통째 규칙이다(피처 021 K-1).
+          whole_lot: true,
           requested_by: appUserId,
           reason_code: input.reasonCode ?? null,
           remarks: input.remarks ?? null,
@@ -207,6 +209,7 @@ export class PlannedManualRequestCreator {
           requested_qty: requested,
           shortage_qty: shortage,
           uom_id: line.uomId,
+          whole_lot: true,
           created_by: appUserId,
         })),
       });

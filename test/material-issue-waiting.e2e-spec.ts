@@ -139,7 +139,8 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     const pickings = await fx.pickings(row.material_issue_request_id);
     expect(pickings).toHaveLength(1);
     expect(pickings[0]).toMatchObject({ warehouse_id: warehouses.A, status_code: 'REGISTERED' });
-    expect(pickings[0].picking_line.map((l) => l.planned_qty.toNumber())).toEqual([20]);
+    // 피처 021 — 생산 창고 W/O 출고는 추천 LOT 을 통째로 잡는다(요청 20 · LOT 100).
+    expect(pickings[0].picking_line.map((l) => l.planned_qty.toNumber())).toEqual([100]);
     const events = await prisma.notification_event.count({
       where: { aggregate_type_code: 'PICKING_ORDER', aggregate_id: pickings[0].picking_order_id },
     });
@@ -350,7 +351,8 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     // 36.7 GR → 0.0367 KG → 재고 단위 3자리 올림 0.037 KG. 단위 없이 견주면 min(36.7, 25) = 25 · 부족 11.7 이 된다.
     expect(only.material_issue_request_line.map((line) => [line.uom_id, line.requested_qty.toNumber(), line.shortage_qty.toNumber()])).toEqual([[kg, 0.037, 0]]);
     const pickings = await fx.pickings(only.material_issue_request_id);
-    expect(pickings.flatMap((order) => order.picking_line.map((line) => [line.lot_id, line.uom_id, line.planned_qty.toNumber()]))).toEqual([[lot.lot_id, kg, 0.037]]);
+    // 피처 021 — 추천은 LOT 통째(재고 단위 25 KG)다. 요청은 위처럼 0.037 KG 이다.
+    expect(pickings.flatMap((order) => order.picking_line.map((line) => [line.lot_id, line.uom_id, line.planned_qty.toNumber()]))).toEqual([[lot.lot_id, kg, 25]]);
   });
 
   /** SC-007 — BOM 의 자재마다 요청 줄 또는 미배정 부족 행 «한 곳»에만 있다. */

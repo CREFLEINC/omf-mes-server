@@ -64,14 +64,20 @@ export interface PickingAllocation {
 
 type Slot = { candidate: StockCandidate; left: Prisma.Decimal };
 
+/**
+ * `wholeLot`(피처 021 R-3) — 생산 창고 W/O 출고. LOT 을 고르면 그 창고의 그 LOT 슬롯(위치별) 전부를 잡고, 품목의 남은
+ * 요청이 0 이하가 되면 멈춘다. 같은 품목의 뒤 요청 줄은 앞 줄이 더 잡은 양부터 쓴다. 순서(ⓒ)는 같다.
+ */
 export function allocatePicking(
   demands: PickingDemand[],
   candidates: StockCandidate[],
   fefoItemIds: ReadonlySet<bigint>,
+  options: { wholeLot?: boolean } = {},
 ): PickingAllocation {
   const slots: Slot[] = candidates.map((candidate) => ({ candidate, left: candidate.availableQty }));
   const linesByWarehouse = new Map<bigint, Omit<PickingLineDraft, 'lineNo'>[]>();
   const shortages: PickingShortage[] = [];
+  const surplus = new Map<bigint, Prisma.Decimal>();
 
   for (const demand of demands) {
     // 배포·출고요청 경로는 재고 단위로 온다(`core/bom` `toStockUom`). 단위가 다른 재고는 수량을 견줄 수 없어 보지 않는다.
@@ -79,17 +85,22 @@ export function allocatePicking(
       ({ candidate }) => candidate.itemId === demand.itemId && candidate.uomId === demand.uomId,
     );
     const warehouseId = sourceWarehouse(pool);
-    let need = demand.qty;
+    const extra = surplus.get(demand.itemId) ?? new Prisma.Decimal(0);
+    let need = demand.qty.minus(extra);
+    surplus.set(demand.itemId, Prisma.Decimal.max(extra.minus(demand.qty), 0));
     if (warehouseId !== null) {
       const ordered = pool
         .filter(({ candidate }) => candidate.warehouseId === warehouseId)
         .sort((a, b) => lotOrder(a.candidate, b.candidate, fefoItemIds.has(demand.itemId)));
+      let lotInHand: bigint | null = null;
       for (const slot of ordered) {
-        if (need.lte(0)) break;
-        const take = Prisma.Decimal.min(need, slot.left);
+        // 통째면 잡기 시작한 LOT 의 나머지 위치까지 잡는다 — 같은 LOT 슬롯은 정렬에서 붙어 있다.
+        if (need.lte(0) && !(options.wholeLot === true && slot.candidate.lotId === lotInHand)) break;
+        const take = options.wholeLot === true ? slot.left : Prisma.Decimal.min(need, slot.left);
         if (take.lte(0)) continue;
         slot.left = slot.left.minus(take);
         need = need.minus(take);
+        lotInHand = slot.candidate.lotId;
         const lines = linesByWarehouse.get(warehouseId) ?? [];
         lines.push({
           itemId: demand.itemId,
@@ -103,6 +114,7 @@ export function allocatePicking(
       }
     }
     if (need.gt(0)) shortages.push({ requestLineNo: demand.lineNo, itemId: demand.itemId, shortQty: need });
+    else if (options.wholeLot === true) surplus.set(demand.itemId, need.negated());
   }
 
   const orders = [...linesByWarehouse.entries()]

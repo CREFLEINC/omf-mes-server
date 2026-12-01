@@ -77,6 +77,8 @@ export async function writeWaitingRequests(
         destination_location_id: null,
         issue_work_date: new Date(`${waiting.issueWorkDate}T00:00:00.000Z`),
         status_code: WAITING,
+        // 생산 창고 W/O 출고 — LOT 통째·지시서 한 번 완료(피처 021 R-1). 만들 때 적고 바꾸지 않는다.
+        whole_lot: true,
         requested_by: input.appUserId,
         created_by: input.appUserId,
       },
@@ -87,6 +89,7 @@ export async function writeWaitingRequests(
         ...line,
         line_no: lineIndex + 1,
         material_issue_request_id: header.material_issue_request_id,
+        whole_lot: true,
       })),
     });
     await recordRequestAudit(tx, { requestId: header.material_issue_request_id, action: 'CREATED', actorId: input.appUserId });

@@ -51,15 +51,17 @@ describe('단말 작업 수 (e2e)', () => {
     await app.close();
   });
 
-  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 네 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
+  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 다섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
     const counts = await countsOf('M1');
-    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'putaway', 'shipmentPicking', 'stockTransferArrival']);
+    // 피처 021 이 M-01-16 생산창고 출고(통째 지시서)를 더했다: 4 → 5.
+    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'productionIssue', 'putaway', 'shipmentPicking', 'stockTransferArrival']);
     expect(contractValidator()(counts)).toBe(true);
 
     // D-11 US5-7 — 적치 = PENDING 지시 + 적치 대기 LOT(공장 기준 — LOT 은 아직 창고에 없다 · 피처 009).
     expect(counts.putaway).toBe(await total('M1', '/api/logistics/putaway-tasks', { statusCode: 'PENDING', size: 100 })
       + await total('M1', '/api/logistics/putaway-pending-lots', { size: 100 }));
     expect(counts.materialPicking).toBe(await materialPickingListed('M1'));
+    expect(counts.productionIssue).toBe(await total('M1', '/api/logistics/picking-orders', { statusCode: 'REGISTERED', wholeLot: 'true', size: 100 }));
     expect(counts.stockTransferArrival).toBe(await total('M1', '/api/logistics/stock-transfers', { inTransitOnly: 'true', size: 100 }));
     // 확정 항목 5 — 목록은 피킹 끝난 지시도 보이지만 배지는 남은 일(피킹 미완료)만 센다.
     const requests = await list('M1', '/api/logistics/shipment-requests', { shipDateFrom: TODAY, shipDateTo: TODAY, size: 100 });
@@ -147,7 +149,7 @@ describe('단말 작업 수 (e2e)', () => {
 
   /** 모바일 자재 출고·피킹 화면은 출처가 자재 출고 요청인 지시만 남긴다(화면 후처리). */
   async function materialPickingListed(terminal: string): Promise<number> {
-    const body = await list(terminal, '/api/logistics/picking-orders', { statusCode: 'REGISTERED', size: 100 });
+    const body = await list(terminal, '/api/logistics/picking-orders', { statusCode: 'REGISTERED', wholeLot: 'false', size: 100 });
     return body.items.filter((p: { sourceDocumentTypeCode: string }) => p.sourceDocumentTypeCode === 'MATERIAL_ISSUE_REQUEST').length;
   }
 
