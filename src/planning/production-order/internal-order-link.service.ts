@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
-import { scopedPlantIds } from './production-order-scope';
+import { scopeWhere, scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
   throw new ContractException(HttpStatus.BAD_REQUEST, [field('erpOrderNo', ERROR_CODE.INVALID, message)]);
@@ -28,10 +28,10 @@ export class InternalOrderLinkService {
   private async internalOrder(tx: Prisma.TransactionClient, id: number, actor: number) {
     const scope = await scopedPlantIds(tx, actor);
     const order = await tx.production_order.findFirst({
-      where: { production_order_id: BigInt(id), is_mes_internal: true, plant_id: { in: scope ?? [] } },
+      where: { production_order_id: BigInt(id), is_mes_internal: true, ...scopeWhere(scope) },
     });
     if (!order) {
-      throw new ContractException(HttpStatus.NOT_FOUND, [field('productionOrderId', ERROR_CODE.INVALID, 'MES 오더를 찾을 수 없습니다.')]);
+      throw new ContractException(HttpStatus.NOT_FOUND, [field('productionOrderId', ERROR_CODE.INVALID, '생산 오더를 찾을 수 없습니다.')]);
     }
     return order;
   }
@@ -103,7 +103,7 @@ export class InternalOrderLinkService {
       const order = await this.internalOrder(tx, id, actor);
       if (order.erp_order_no === erpOrderNo) return;
       if (order.erp_order_no !== null) rejected('이미 ERP W/O가 연결되어 있습니다.');
-      if (order.status_code === 'CANCELLED') rejected('취소된 MES 오더는 연결할 수 없습니다.');
+      if (order.status_code === 'CANCELLED') rejected('취소된 생산 오더는 연결할 수 없습니다.');
       const erp = await tx.production_order.findUnique({
         where: { production_order_no: erpOrderNo },
         include: { plant: { select: { timezone_code: true } }, _count: { select: { production_plan: true, child_production_orders: true } } },

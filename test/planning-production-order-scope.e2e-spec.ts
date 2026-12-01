@@ -184,7 +184,7 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     expect(JSON.stringify((await autoPlan('P4').expect(400)).body)).toContain('STATE_LOCKED');
   });
 
-  it('MES 오더는 담당 공장 선택을 검증하며 ERP 연결은 재요청에도 같은 오더를 남긴다', async () => {
+  it('생산 오더는 담당 공장 선택을 검증하며 ERP 연결은 재요청에도 같은 오더를 남긴다', async () => {
     const createKey = randomUUID();
     const create = (fields = {}) => request(app.getHttpServer()).post(`${BASE}/internal`)
       .set('Cookie', cookie).set('Idempotency-Key', createKey)
@@ -211,6 +211,13 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
       plant_id: ids.plant1, business_unit_id: ids.unit1, item_id: ids.item, uom_id: ids.uom,
       order_qty: 7, status_code: 'RECEIVED', planned_start_date: new Date('2026-12-12'),
     } });
+    const review = () => request(app.getHttpServer()).get(`${BASE}/${created.productionOrderId}/erp-link`).set('Cookie', cookie);
+    await review().expect(200);
+    await setScopes([{ plant_id: ids.plant3 }]);
+    await review().expect(404);
+    await list({ linkTargetFor: created.productionOrderId }).expect(404);
+    await setScopes([]);
+    await review().expect(200, { erpOrderNo: null, receipts: [] });
     const selectable = await list({ q: PREFIX, linkTargetFor: created.productionOrderId, size: 1 }).expect(200);
     expect(selectable.body.page.total).toBe(1);
     expect(selectable.body.items).toEqual([expect.objectContaining({ productionOrderNo: erpOrderNo })]);

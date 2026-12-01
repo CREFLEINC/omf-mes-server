@@ -7,6 +7,7 @@ import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
+import { OPERATION_PERMISSIONS } from '../../common/permissions/operation-permissions';
 import type { PagedResponse } from '../../common/pagination';
 import { AcknowledgeService, ProductionOrderAcknowledge } from './acknowledge.service';
 import { AutoPlanResult, AutoPlanService } from './auto-plan.service';
@@ -110,10 +111,16 @@ export class ProductionOrderController {
     @Param('productionOrderId', ParseIntPipe) productionOrderId: number,
     @Query() query: ProductionOrderDetailQuery,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<ProductionOrderView> {
+  ): Promise<ProductionOrderView & { canUnconfirmPlans: boolean }> {
     const { view, versionNo } = await this.queries.detail(productionOrderId, query, userOf(request));
     setEtag(response, versionNo);
-    return view;
+    const permissions = currentSession(request)?.permissions ?? [];
+    return {
+      ...view,
+      canUnconfirmPlans: view.canUnconfirmPlans &&
+        OPERATION_PERMISSIONS['POST /planning/production-orders/{productionOrderId}:unconfirm-plans']
+          .some((permission) => permissions.includes(permission)),
+    };
   }
 
   /** 이 ERP W/O 의 감사 기록 — 범위 밖·없는 ERP W/O 는 404. */

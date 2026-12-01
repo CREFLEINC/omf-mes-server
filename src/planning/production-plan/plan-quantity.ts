@@ -109,7 +109,7 @@ async function checkWithinOrder(
     SELECT order_qty, linked_internal_order_id FROM planning.production_order WHERE production_order_id = ${productionOrderId} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`);
   if (locked.length === 0) return;
   if (locked[0].linked_internal_order_id != null) {
-    throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.INVALID, message: '이미 MES 오더에 연결된 ERP W/O입니다.' }]);
+    throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.INVALID, message: '이미 생산 오더에 연결된 ERP W/O입니다.' }]);
   }
   const sums = await client.$queryRaw<{ confirmed: Prisma.Decimal; draft: Prisma.Decimal }[]>(Prisma.sql`
     SELECT ${CONFIRMED_PLAN_QTY_SQL} AS confirmed, ${DRAFT_PLAN_QTY_SQL} AS draft

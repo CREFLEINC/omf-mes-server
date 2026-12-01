@@ -1,6 +1,8 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
+import { localDate } from '../production-plan/plan-window';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { filter } from '../../common/master';
 import { fgKey, resolveFgLocations } from '../../core/erp-warehouse/fg-location';
@@ -110,11 +112,36 @@ export class ProductionOrderService {
   }
 
   /** 없거나 범위 밖이면 404 다(계약 선언) — 범위 밖 오더의 존재를 드러내지 않는다. */
-  async detail(id: number, query: ProductionOrderDetailQuery, actorUserId: number): Promise<{ view: ProductionOrderView; versionNo: number }> {
+  async detail(id: number, query: ProductionOrderDetailQuery, actorUserId: number) {
     const ids = await scopedPlantIds(this.prisma, actorUserId);
-    const row = await this.prisma.production_order.findFirst({ where: { production_order_id: id, ...scopeWhere(ids) } });
+    const row = await this.prisma.production_order.findFirst({
+      where: { production_order_id: id, ...scopeWhere(ids) },
+      include: { plant: { select: { timezone_code: true } } },
+    });
     if (!row) throw new NotFoundException('없는 ERP W/O 입니다.');
-    return this.rowDetail(row, query);
+    const detail = await this.rowDetail(row, query);
+    const canUnconfirmPlans =
+      row.status_code !== 'CANCELLED' &&
+      row.linked_internal_order_id === null &&
+      await this.prisma.production_order.count({
+        where: {
+          production_order_id: id,
+          production_plan: {
+            some: { status_code: 'CONFIRMED' },
+            none: {
+              OR: [
+                { status_code: 'CONFIRMED', created_automatically: true },
+                { work_order: { some: { OR: [
+                  { released_at: { not: null } },
+                  { status_code: { notIn: ['PLANNED', 'CANCELLED'] } },
+                ] } } },
+              ],
+            },
+          },
+        },
+      }) > 0 &&
+      !await isAutoWorkOrderPlant(this.prisma, row.plant_id, localDate(new Date(), row.plant.timezone_code));
+    return { ...detail, view: { ...detail.view, canUnconfirmPlans } };
   }
 
   /** 범위 밖이면 404 — 단건을 다루는 쓰기 진입점(`:auto-plan`·`:acknowledge`·`:resync`)이 멱등 처리보다 먼저 부른다. */
