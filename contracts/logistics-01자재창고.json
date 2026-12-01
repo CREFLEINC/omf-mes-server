@@ -25353,6 +25353,17 @@
       "type": "boolean",
       "description": "생산 창고 W/O 출고 지시서 — LOT 통째·지시서 한 번 완료. 만들 때 정하고 바꾸지 않는다(이 피처 전 요청·보충·생산 창고 없는 공장은 거짓). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
+     },
+     "completion": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/PickingCompletionRecord"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "통째 요청 상세만 — 출고 완료 기록(완료 전 null). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      }
     }
    },
@@ -25631,6 +25642,39 @@
       "minimum": 0,
       "description": "통째 줄만 — 초과 = max(출고 예정 − requestedQty, 0). 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 50
+     },
+     "lots": {
+      "type": "array",
+      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량, 피킹 0건이면 추천 LOT 계획 수량). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotNo",
+        "locationCode",
+        "qty",
+        "recommended",
+        "issued"
+       ],
+       "properties": {
+        "lotNo": {
+         "type": "string"
+        },
+        "locationCode": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        },
+        "recommended": {
+         "type": "boolean",
+         "description": "거짓이면 「추천 LOT 외」"
+        },
+        "issued": {
+         "type": "boolean",
+         "description": "출고됨"
+        }
+       }
+      }
      }
     }
    },

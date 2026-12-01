@@ -1,6 +1,6 @@
 /**
  * 피처 021 생산 창고 LOT 통째 출고 — 지시서 단위 출고 완료(omf-all-around#374 · S3).
- * quickstart Q2·Q3·Q5~Q7·Q13~Q15·Q19, US3-1~US3-7, FR-011~FR-017·FR-019, I-2·I-3, SC-001·SC-005.
+ * quickstart Q2·Q3·Q5~Q7·Q13~Q15·Q19·Q20, US3-1~US3-7·US4-1~US4-3, FR-011~FR-017·FR-019, I-2·I-3, SC-001·SC-005.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -187,5 +187,28 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     await (await finish(orderId)).res;
     const issued = await workOrderIssueLines(prisma, workOrderId);
     expect(issued.map((line) => [line.lotId, line.qty.toNumber()])).toEqual([[a.lotId, 100], [c?.lotId, 80]]);
+  });
+
+  it('Q20·US4-1~US4-3 W-02-11 상세 — 줄 아래 LOT(추천 외·출고됨)·출고 예정·초과·완료 기록(「피킹 기록 없음」은 UNPICKED)', async () => {
+    const { a, b, c, orderId, requestId } = await q1();
+    const before = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(before.body.lines[0].lots.map((lot: { lotNo: string; issued: boolean }) => [lot.lotNo, lot.issued])).toEqual([[a.lotNo, false], [b.lotNo, false]]);
+    expect(before.body.materialIssueRequest.completion).toBeNull();
+
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, (c as { lotNo: string }).lotNo).expect(200);
+    await (await finish(orderId)).res;
+    const after = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(after.body.materialIssueRequest).toMatchObject({ wholeLot: true, completion: { modeCode: 'PICKED', completedByName: expect.any(String) } });
+    expect(after.body.lines[0]).toMatchObject({ requestedQty: 150, issuedQty: 180, plannedIssueQty: 180, excessQty: 30 });
+    expect(after.body.lines[0].lots).toEqual([
+      { lotNo: a.lotNo, locationCode: expect.any(String), qty: 100, recommended: true, issued: true },
+      { lotNo: c?.lotNo, locationCode: expect.any(String), qty: 80, recommended: false, issued: true },
+    ]);
+
+    const unpicked = await q1(false);
+    await (await finish(unpicked.orderId, true)).res;
+    const record = await fx.http().get(`/api/logistics/material-issue-requests/${unpicked.requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(record.body.materialIssueRequest.completion).toMatchObject({ modeCode: 'UNPICKED', completedAt: expect.any(String), workerName: expect.any(String) });
   });
 });

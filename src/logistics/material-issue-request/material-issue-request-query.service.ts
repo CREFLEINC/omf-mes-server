@@ -22,6 +22,7 @@ import {
   materialIssueRequestView,
 } from './material-issue-request-view';
 import { replenishmentFields, replenishmentGoodsIssues, replenishmentStatusWhere } from './replenishment-view';
+import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
   workOrderId?: unknown;
@@ -184,9 +185,17 @@ export class MaterialIssueRequestQueryService {
     });
     const [dynamic, issues] = await Promise.all([lineDynamicShortages(this.prisma, [row]), replenishmentGoodsIssues(this.prisma, replenishmentIds([row]))]);
     const derived = derive(row, dynamic);
+    // 통째 요청(피처 021 FR-021) — 줄 아래 LOT 줄과 요청의 출고 완료 기록.
+    const whole = row.whole_lot ? await wholeLotDetail(this.prisma, row.material_issue_request_id) : null;
     return {
-      materialIssueRequest: { ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), true) },
-      lines: lines.map((line) => materialIssueRequestLineView(line, derived.lines.get(line.material_issue_request_line_id))),
+      materialIssueRequest: {
+        ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), true),
+        ...(whole === null ? {} : { completion: whole.completion }),
+      },
+      lines: lines.map((line) => ({
+        ...materialIssueRequestLineView(line, derived.lines.get(line.material_issue_request_line_id)),
+        ...(whole === null ? {} : { lots: whole.lots.get(line.material_issue_request_line_id) ?? [] }),
+      })),
     };
   }
 }
