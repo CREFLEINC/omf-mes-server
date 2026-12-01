@@ -39,7 +39,7 @@ export function displayStatusWhere(codes: readonly DisplayStatus[]): Prisma.mate
 
 /** 이름 칸까지 한 질의로 — 목록이 줄마다·행마다 다시 읽지 않는다. */
 export const DERIVED_INCLUDE = {
-  source_warehouse: { select: { warehouse_name: true } },
+  source_warehouse: { select: { warehouse_name: true, plant: { select: { timezone_code: true } } } },
   location: {
     select: { location_code: true, location_name: true, alias_name: true, system_role_code: true, warehouse_id: true, warehouse: { select: { warehouse_name: true } } },
   },

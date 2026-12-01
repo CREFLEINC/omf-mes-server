@@ -5855,6 +5855,27 @@
       "style": "form",
       "explode": false,
       "description": "창고 보충 요청 상태로 거른다(여럿은 쉼표) — 보충 요청에만 걸린다. 서버에서 걸러 쪽 나눔이 맞다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 requestTypeCode 를 비우고 이 조건을 주면 서버는 REPLENISHMENT 로 본다."
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "issueCompletedDate,desc",
+        "issueCompletedDate,asc"
+       ]
+      },
+      "description": "출고 완료일(issueCompletedDate) 정렬 — desc 최신순 · asc 오래된순. 출고 완료일이 없는 요청은 방향과 상관없이 맨 뒤, 같은 날은 materialIssueRequestId 역순. 없으면 지금처럼 materialIssueRequestId 역순. 근거: 피처 021 FR-023a · omf-all-around#374"
+     },
+     {
+      "name": "issueCompletedDate",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "출고 완료일(issueCompletedDate)이 이 날인 요청만 — 목록 칸 issueCompletedDate 와 같은 규칙. 없으면 거르지 않는다. 근거: 피처 021 FR-023b · omf-all-around#374"
      }
     ],
     "security": [
@@ -25353,6 +25374,26 @@
       "type": "boolean",
       "description": "생산 창고 W/O 출고 지시서 — LOT 통째·지시서 한 번 완료. 만들 때 정하고 바꾸지 않는다(이 피처 전 요청·보충·생산 창고 없는 공장은 거짓). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
+     },
+     "completion": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/PickingCompletionRecord"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "통째 요청 상세만 — 출고 완료 기록(완료 전 null). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     },
+     "issueCompletedDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "출고 완료일 — 출고로 다 나간 요청(POSTED)은 마지막 출고 전표(전기·취소 아님)의 원장 업무일, W/O 취소·마감 정리 등으로 닫힌 요청은 닫힌 시각의 공장 현지 날짜, 그 밖(대기·진행 중·취소)은 null. 목록·상세가 싣는다. 근거: 피처 021 FR-023 · omf-all-around#374",
+      "example": "2026-12-01"
      }
     }
    },
@@ -25631,6 +25672,39 @@
       "minimum": 0,
       "description": "통째 줄만 — 초과 = max(출고 예정 − requestedQty, 0). 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 50
+     },
+     "lots": {
+      "type": "array",
+      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량, 피킹 0건이면 추천 LOT 계획 수량). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotNo",
+        "locationCode",
+        "qty",
+        "recommended",
+        "issued"
+       ],
+       "properties": {
+        "lotNo": {
+         "type": "string"
+        },
+        "locationCode": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        },
+        "recommended": {
+         "type": "boolean",
+         "description": "거짓이면 「추천 LOT 외」"
+        },
+        "issued": {
+         "type": "boolean",
+         "description": "출고됨"
+        }
+       }
+      }
      }
     }
    },

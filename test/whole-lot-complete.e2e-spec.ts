@@ -1,6 +1,6 @@
 /**
  * 피처 021 생산 창고 LOT 통째 출고 — 지시서 단위 출고 완료(omf-all-around#374 · S3).
- * quickstart Q2·Q3·Q5~Q7·Q13~Q15·Q19, US3-1~US3-7, FR-011~FR-017·FR-019, I-2·I-3, SC-001·SC-005.
+ * quickstart Q2·Q3·Q5~Q7·Q13~Q15·Q19·Q20, US3-1~US3-7·US4-1~US4-3, FR-011~FR-017·FR-019, I-2·I-3, SC-001·SC-005.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -187,5 +187,112 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     await (await finish(orderId)).res;
     const issued = await workOrderIssueLines(prisma, workOrderId);
     expect(issued.map((line) => [line.lotId, line.qty.toNumber()])).toEqual([[a.lotId, 100], [c?.lotId, 80]]);
+  });
+
+  it('Q20·US4-1~US4-3 W-02-11 상세 — 줄 아래 LOT(추천 외·출고됨)·출고 예정·초과·완료 기록(「피킹 기록 없음」은 UNPICKED)', async () => {
+    const { a, b, c, orderId, requestId } = await q1();
+    const before = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(before.body.lines[0].lots.map((lot: { lotNo: string; issued: boolean }) => [lot.lotNo, lot.issued])).toEqual([[a.lotNo, false], [b.lotNo, false]]);
+    expect(before.body.materialIssueRequest.completion).toBeNull();
+
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, (c as { lotNo: string }).lotNo).expect(200);
+    await (await finish(orderId)).res;
+    const after = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(after.body.materialIssueRequest).toMatchObject({ wholeLot: true, completion: { modeCode: 'PICKED', completedByName: expect.any(String) } });
+    expect(after.body.lines[0]).toMatchObject({ requestedQty: 150, issuedQty: 180, plannedIssueQty: 180, excessQty: 30 });
+    expect(after.body.lines[0].lots).toEqual([
+      { lotNo: a.lotNo, locationCode: expect.any(String), qty: 100, recommended: true, issued: true },
+      { lotNo: c?.lotNo, locationCode: expect.any(String), qty: 80, recommended: false, issued: true },
+    ]);
+
+    const unpicked = await q1(false);
+    await (await finish(unpicked.orderId, true)).res;
+    const record = await fx.http().get(`/api/logistics/material-issue-requests/${unpicked.requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(record.body.materialIssueRequest.completion).toMatchObject({ modeCode: 'UNPICKED', completedAt: expect.any(String), workerName: expect.any(String) });
+  });
+  it('FR-016 · T044 출고 완료 뒤 수량 증량은 409 STATE_LOCKED — 출고 완료가 두 번 열리지 않는다', async () => {
+    const { a, b, orderId, requestId, s } = await q1(false);
+    const other = await fx.released(s.lineId, 'X20');
+    await fx.pickLot(other.orderId, b.lotNo).expect(200);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    expect((await finish(orderId)).res.status).toBe(200);
+    const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
+    expect(row.status_code).toBe('REGISTERED');
+    const res = await fx.http().put(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ versionNo: row.version_no, lines: [{ materialIssueRequestLineId: Number(row.material_issue_request_line[0].material_issue_request_line_id), requestedQty: 180 }] })
+      .expect(409);
+    expect(res.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: '출고 완료된 LOT 통째 요청은 수량을 고칠 수 없습니다.' });
+    expect(await prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } })).toBe(1);
+  });
+  it('FR-023 · T046 출고 완료일 — 완료면 출고 업무일, 정리로 닫힘이면 닫힌 날, 진행 중이면 null', async () => {
+    const listed = async (requestId: bigint) => {
+      const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId } });
+      const res = await fx.http().get('/api/logistics/material-issue-requests').query({ q: row.issue_request_no, size: 10 }).set('Cookie', fx.cookie).expect(200);
+      return res.body.items.find((item: { materialIssueRequestId: number }) => item.materialIssueRequestId === Number(requestId)).issueCompletedDate;
+    };
+    const done = await q1(false);
+    expect(await listed(done.requestId)).toBeNull();
+    await (await finish(done.orderId, true)).res;
+    expect(await listed(done.requestId)).toBe(fx.today);
+
+    const short = await q1(false);
+    const other = await fx.released(short.s.lineId, 'X20');
+    await fx.pickLot(other.orderId, short.b.lotNo).expect(200);
+    await fx.pickLot(short.orderId, short.a.lotNo).expect(200);
+    await (await finish(short.orderId)).res;
+    expect(await listed(short.requestId)).toBeNull();
+    const wo = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: short.workOrderId } });
+    await fx.http().post(`/api/production/work-orders/${short.workOrderId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .set('If-Match', String(wo.version_no)).send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
+    expect(await listed(short.requestId)).toBe(fx.today);
+    const detail = await fx.http().get(`/api/logistics/material-issue-requests/${short.requestId}`).set('Cookie', fx.cookie).expect(200);
+    expect(detail.body.materialIssueRequest.issueCompletedDate).toBe(fx.today);
+  });
+  it('FR-023a · T048 출고 완료일 정렬 — desc/asc, null 맨 뒤, 같은 날 id 역순, 2쪽째도 이어짐', async () => {
+    const day = (offset: number) => new Date(new Date(`${fx.today}T00:00:00Z`).getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+    const completeOn = async (businessDate: string) => {
+      const made = await q1(false);
+      const preview = await fx.preview(made.orderId).expect(200);
+      await fx.as(fx.http().post(`/api/logistics/picking-orders/${made.orderId}:complete`).set('Idempotency-Key', randomUUID()), fx.pda)
+        .send({ token: preview.body.token, confirmUnpicked: true, businessDate }).expect(200);
+      return Number(made.requestId);
+    };
+    const old = await completeOn(day(-2));
+    const sameA = await completeOn(day(-1));
+    const sameB = await completeOn(day(-1));
+    const open = Number((await q1(false)).requestId);
+    const list = async (sort: string, page = 1, size = 100) =>
+      (await fx.http().get('/api/logistics/material-issue-requests').query({ plantId: Number(fx.ids.p1), sort, page, size }).set('Cookie', fx.cookie).expect(200)).body;
+    const mine = (items: { materialIssueRequestId: number }[]) => items.map((i) => i.materialIssueRequestId).filter((id) => [old, sameA, sameB, open].includes(id));
+
+    const desc = await list('issueCompletedDate,desc');
+    expect(mine(desc.items)).toEqual([sameB, sameA, old, open]);
+    const dates = desc.items.map((i: { issueCompletedDate: string | null }) => i.issueCompletedDate);
+    const firstNull = dates.indexOf(null);
+    expect(dates.slice(firstNull).every((d: string | null) => d === null)).toBe(true);
+    expect(dates.slice(0, firstNull)).toEqual([...dates.slice(0, firstNull)].sort().reverse());
+    const asc = await list('issueCompletedDate,asc');
+    expect(mine(asc.items)).toEqual([old, sameB, sameA, open]);
+
+    const pages = [];
+    for (let page = 1; page <= Math.ceil(desc.page.total / 3); page += 1) {
+      const body = await list('issueCompletedDate,desc', page, 3);
+      expect(body.page.total).toBe(desc.page.total);
+      pages.push(...body.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
+    }
+    expect(pages).toEqual(desc.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
+    await fx.http().get('/api/logistics/material-issue-requests').query({ sort: 'issueWorkDate,desc' }).set('Cookie', fx.cookie).expect(400);
+
+    // FR-023b — 출고 완료일 하나로 거른다. 정렬과 함께 써도 된다. 날짜 아닌 값은 400.
+    const on = async (date: string, sort?: string) =>
+      (await fx.http().get('/api/logistics/material-issue-requests').query({ plantId: Number(fx.ids.p1), issueCompletedDate: date, size: 100, ...(sort ? { sort } : {}) })
+        .set('Cookie', fx.cookie).expect(200)).body;
+    const onDay1 = await on(day(-1));
+    expect(mine(onDay1.items)).toEqual([sameB, sameA]);
+    expect(onDay1.items.every((i: { issueCompletedDate: string | null }) => i.issueCompletedDate === day(-1))).toBe(true);
+    expect(onDay1.page.total).toBe(onDay1.items.length);
+    expect(mine((await on(day(-2), 'issueCompletedDate,asc')).items)).toEqual([old]);
+    await fx.http().get('/api/logistics/material-issue-requests').query({ issueCompletedDate: 'yesterday' }).set('Cookie', fx.cookie).expect(400);
   });
 });

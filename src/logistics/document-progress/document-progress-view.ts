@@ -54,8 +54,9 @@ export function documentProgressView(
     statusCode: row.statusCode,
     plannedQty: planned,
     processedQty: row.processedQty,
-    // 음수를 0 으로 접지 않는다(I-5.md §5-1) — 계약 문장에 그런 규칙이 없다.
-    remainingQty: planned - row.processedQty,
+    // 음수를 0 으로 접지 않는다(I-5.md §5-1) — 계약 문장에 그런 규칙이 없다. 다만 출고 요청은 LOT 통째 줄이 요청보다 많이
+    // 나갈 수 있어(피처 021 R-13 · T045) 남은 수량을 0 아래로 내리지 않는다.
+    remainingQty: typeCode === 'MATERIAL_ISSUE_REQUEST' ? Math.max(planned - row.processedQty, 0) : planned - row.processedQty,
     successorCount: eligibility.successorCount,
     cancellable: eligibility.cancellable,
     cancelBlockedReasonCode: eligibility.cancelBlockedReasonCode,
