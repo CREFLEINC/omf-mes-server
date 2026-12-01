@@ -73,4 +73,36 @@ describe('allocateByOrderAge — 입하 마감 P/O 자동 배정(R-22)', () => {
     expect(shares(result)).toEqual([[1, 40]]);
     expect(result.unallocatedQty.toNumber()).toBe(0);
   });
+
+  describe('만들 때 정한 P/O 라인 먼저(사용자 2026-12-01)', () => {
+    const lines = [line(1, '2026-11-01', 'PO-1', { ordered: 200 }), line(2, '2026-11-05', 'PO-2', { ordered: 100 })];
+    const planned = (...entries: [number, number][]) => new Map(entries.map(([id, qty]) => [BigInt(id), d(qty)]));
+
+    it('⭐ 앞 라인 잔량이 남아도 뒤 라인 몫 100 은 뒤 라인으로 간다 — 나머지 100 은 발주일 순', () => {
+      const result = allocateByOrderAge(d(200), lines, planned([2, 100]));
+      expect(shares(result)).toEqual([[1, 100], [2, 100]]);
+      expect(result.unallocatedQty.toNumber()).toBe(0);
+    });
+
+    it('LOT 합이 라인 잔량보다 크면 잔량까지만 먼저 채우고, 넘는 양은 발주일 순이다', () => {
+      // 뒤 라인 몫 LOT 150 — 뒤 라인 잔량 100 까지만 먼저, 넘는 50 은 오래된 라인으로.
+      const result = allocateByOrderAge(d(150), lines, planned([2, 150]));
+      expect(shares(result)).toEqual([[1, 50], [2, 100]]);
+      // 갈 라인이 없으면 P/O 없음 — 허용치 없는 라인 하나에 150.
+      const alone = allocateByOrderAge(d(150), [lines[1]], planned([2, 150]));
+      expect(shares(alone)).toEqual([[2, 100]]);
+      expect(alone.unallocatedQty.toNumber()).toBe(50);
+    });
+
+    it('LOT 의 라인이 후보에 없으면(닫힌 P/O·취소 라인) 그 몫은 발주일 순으로 간다', () => {
+      const result = allocateByOrderAge(d(100), lines, planned([9, 100]));
+      expect(shares(result)).toEqual([[1, 100]]);
+    });
+
+    it('먼저 채울 때는 허용치를 쓰지 않는다 — 허용치는 모든 라인 잔량을 채운 뒤다', () => {
+      const tolerant = [line(1, '2026-11-01', 'PO-1', { ordered: 100 }), line(2, '2026-11-05', 'PO-2', { ordered: 100, tolerance: 50 })];
+      const result = allocateByOrderAge(d(150), tolerant, planned([2, 150]));
+      expect(shares(result)).toEqual([[1, 50], [2, 100]]);
+    });
+  });
 });

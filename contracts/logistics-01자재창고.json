@@ -15642,7 +15642,7 @@
      "logistics"
     ],
     "summary": "입하 마감",
-    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)을 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 자동 배정(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
+    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -33111,7 +33111,7 @@
           "type": "null"
          }
         ],
-        "description": "만들 때 채운 P/O 라인(AUTO 만). 입하 마감 배정은 이것과 따로 발주일 순이다"
+        "description": "만들 때 채운 P/O 라인(AUTO 만). 입하 마감이 이 라인을 잔량까지 먼저 채우고, 넘는 양만 발주일 순으로 배정한다(사용자 2026-12-01)"
        },
        "receivedAt": {
         "type": [
