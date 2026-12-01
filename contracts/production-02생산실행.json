@@ -8544,9 +8544,17 @@
       "description": "지연 입력 사유 — 실적·투입을 «나중에» 적을 때 왜 늦었는지. ⭐ 「지연 입력이 몇 건이고 왜인가」를 세려면 자유 텍스트가 아니라 코드 축이어야 한다. ⭐ 고객이 늘릴 수 있다 — 계약이 값을 닫지 않는다. 값 목록은 GET /mdm/code-values?codeGroupCode=LATE_ENTRY_REASON 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
      },
      "workerId": {
-      "type": "integer",
+      "type": ["integer", "null"],
       "format": "int64",
+      "description": "투입한 작업자(X-Worker-No). 관리자 반제품 투입 확인(inputPathCode=ADMIN_CONFIRM)은 작업자가 없어 null 이다 — 등록 계정·사유(remarks)가 남는다. 근거: 피처 018 FR-008c · K-1",
       "example": 1001
+     },
+     "inputPathCode": {
+      "type": "string",
+      "enum": ["SCAN", "LIST", "ADMIN_CONFIRM"],
+      "description": "투입 길(피처 018) — SCAN POP 스캔 · LIST POP 「반제품 목록에서 고르기」 · ADMIN_CONFIRM 관리웹 반제품 투입 확인(W-02-05). 셋 모두 같은 투입 기록이라 남은 수량·최종 마감 매칭·추적이 같게 읽는다. 018 전 기록·시스템 백플러시는 키가 없다. 근거: 피처 018 FR-009c · FR-008c",
+      "x-no-code-key": "서버 상수",
+      "example": "SCAN"
      },
      "terminalId": {
       "type": "integer",
@@ -14543,6 +14551,11 @@
       "description": "최종 마감 소모 대조 대상(읽기 전용) — 피처 020 배포 뒤 배포(릴리스)된 W/O 는 true, 그 전 W/O 는 false(대조 없이 최종 마감). 추적 시스템 연동 W/O 는 true 여도 대조하지 않는다. 근거: 피처 020 FR-017a",
       "example": true
      },
+     "wipReconcile": {
+      "type": "boolean",
+      "description": "최종 마감 반제품 대조 표시(읽기 전용) — 피처 018 배포 뒤 배포(릴리스)된 W/O 는 true, 그 전 W/O 는 false. 대조 대상은 이 값 ∧ 연동 아님 ∧ Routing 에 외주가 아닌 바로 앞 공정이 있음이다 — 대상이면 반제품은 투입 기록으로만 매칭하고(옛 자동 연결 없음) 반제품 투입 합 < 실적 합이면 최종 마감이 막힌다. 근거: 피처 018 R-3 · K-3",
+      "example": true
+     },
      "materialInputManaged": {
       "type": "boolean",
       "description": "그 W/O 공정 줄(Routing)의 「투입 스캔 사용」. false 면 POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다 — POP 투입 화면이 미리 안내한다. W/O 는 배포 때 가리킨 공정 줄을 따르고 확정 Rev 줄은 고칠 수 없어 배포 뒤 바뀌지 않는다(FR-027). 근거: 피처 017 FR-025~028",
@@ -15570,13 +15583,23 @@
        },
        "producedQty": {
         "type": "number",
-        "description": "그 반제품 LOT 의 실적 배분 합 — 이미 투입한 양 = producedQty − remainingQty",
+        "description": "그 반제품 LOT 의 실적 배분 합",
         "example": 100
+       },
+       "chainedQty": {
+        "type": "number",
+        "description": "옛 자동 연결 양 — 018 배포 전·연동 W/O 의 최종 마감이 이 LOT 을 이은 계보 양(FINAL_CLOSE_WIP_CHAIN). 없으면 0. 근거: 피처 018 FR-007",
+        "example": 0
+       },
+       "adjustedQty": {
+        "type": "number",
+        "description": "반제품 조정 합(부호 그대로 — 줄이기 음수, 0 이하). 없으면 0. 이미 투입한 양 = producedQty − remainingQty − chainedQty + adjustedQty. 근거: 피처 018 FR-001",
+        "example": 0
        }
       }
      }
     },
-    "description": "반제품(LOT 유형 WIP) 투입이 남은 투입 가능 수량을 넘었다(409). 화면은 「남은 수량(n)보다 많이 넣었습니다. 실적 p 중 c 은 이미 투입했습니다.」로 알린다. 근거: 피처 016 FR-011 · omf-all-around#359"
+    "description": "반제품(LOT 유형 WIP) 투입이 남은 수량(실적 − 투입 − 옛 자동 연결 + 조정, 0 아래 없음)을 넘었다(409). 화면은 「남은 수량(n)보다 많이 넣었습니다. 실적 p 중 c 은 이미 투입했습니다.」로 알린다. 근거: 피처 016 FR-011 · 018 FR-001·002 · omf-all-around#359 · #365"
    },
    "ProductionConflictResponse": {
     "type": "object",

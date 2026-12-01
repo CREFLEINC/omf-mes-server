@@ -402,6 +402,14 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
     expect(harness.updated).not.toEqual([]);
   });
 
+  it('피처 018 R-3·T013 — 배포가 소모 대조(020)와 함께 반제품 대조 표시(wip_reconcile)를 켠다', async () => {
+    const harness = stub({});
+
+    await release(harness);
+
+    expect(harness.updated[0]).toMatchObject({ status_code: 'RELEASED', consumption_reconcile: true, wip_reconcile: true });
+  });
+
   it('배포 — 긴급 유형이면 출고요청을 만들지 않는다', async () => {
     const harness = stub({ typeCode: 'EMERGENCY' });
 

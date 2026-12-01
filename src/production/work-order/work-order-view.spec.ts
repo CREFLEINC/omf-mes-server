@@ -94,7 +94,7 @@ describe('WorkOrder 뷰', () => {
 
   it('US4-5·FR-008 뷰 — 투입 스캔 사용과 최종 마감(시각·한 사람·방식)을 싣고, 최종 마감 전에는 세 키가 없다', () => {
     const open = workOrderView(workOrderRow(), { erpMessageQueued: false });
-    expect(open).toMatchObject({ materialInputManaged: true, consumptionReconcile: true });
+    expect(open).toMatchObject({ materialInputManaged: true, consumptionReconcile: true, wipReconcile: true });
     for (const key of ['finalizedAt', 'finalizedByName', 'finalizeMethodCode']) expect(Object.keys(open)).not.toContain(key);
 
     const finalized = workOrderView(workOrderRow({

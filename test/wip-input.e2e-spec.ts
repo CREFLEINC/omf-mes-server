@@ -130,7 +130,7 @@ describe('반제품 투입 (피처 016, e2e)', () => {
 
     expect(response.body).toEqual({
       errors: [expect.objectContaining({ field: 'inputQty', code: 'WIP_QTY_EXCEEDED', message: '남은 수량을 넘습니다 (남은 40)' })],
-      meta: { remainingQty: 40, producedQty: 100 },
+      meta: { remainingQty: 40, producedQty: 100, chainedQty: 0, adjustedQty: 0 },
     });
     expect(contractValidator('production-02생산실행.json', 'POST /production/material-consumptions', 409)(response.body)).toBe(true);
     // 남은 만큼은 들어간다 — 부분 투입이 허용된다(사용자 결정 2026-11-25).
@@ -145,7 +145,7 @@ describe('반제품 투입 (피처 016, e2e)', () => {
     const responses = await Promise.all([fx.consume(workOrderId, s1, 30, INPUT_AT), fx.consume(workOrderId, s1, 30, INPUT_AT)]);
 
     expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
-    expect(responses.find((response) => response.status === 409)?.body.meta).toEqual({ remainingQty: 20, producedQty: 50 });
+    expect(responses.find((response) => response.status === 409)?.body.meta).toEqual({ remainingQty: 20, producedQty: 50, chainedQty: 0, adjustedQty: 0 });
     expect(await prisma.material_consumption.count({ where: { lot_id: s1.lotId } })).toBe(1);
   });
 

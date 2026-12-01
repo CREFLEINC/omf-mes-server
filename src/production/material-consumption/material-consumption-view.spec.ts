@@ -34,6 +34,7 @@ function baseRow(overrides: Partial<MaterialConsumptionRow> = {}): MaterialConsu
     updated_at: new Date('2026-09-07T01:00:01.000Z'),
     updated_by: null,
     version_no: 1,
+    input_path_code: null,
     ...overrides,
   } as MaterialConsumptionRow;
 }
@@ -44,6 +45,14 @@ describe('materialConsumptionView', () => {
     expect(materialConsumptionView(baseRow())).not.toHaveProperty('terminalId');
     // 값이 «있으면» 그대로 싣는다 — 완화가 키를 영구히 지우는 것이 아니다(A→C 후속 한 줄).
     expect(materialConsumptionView(baseRow({ terminal_id: 7n }))).toHaveProperty('terminalId', 7);
+  });
+
+  it('FR-008c·K-1 — 관리자 확인 투입은 workerId 키를 남기고 null, 길을 싣는다 · 018 전 기록은 길 키가 없다', () => {
+    expect(materialConsumptionView(baseRow({ worker_id: null, input_path_code: 'ADMIN_CONFIRM', remarks: '라벨 분실' })))
+      .toMatchObject({ workerId: null, inputPathCode: 'ADMIN_CONFIRM', remarks: '라벨 분실' });
+    expect(materialConsumptionView(baseRow()).workerId).toBe(400);
+    expect(materialConsumptionView(baseRow())).not.toHaveProperty('inputPathCode');
+    expect(materialConsumptionView(baseRow({ input_path_code: 'LIST' })).inputPathCode).toBe('LIST');
   });
 
   it('actualConsumedQty 를 0 으로 낸다', () => {

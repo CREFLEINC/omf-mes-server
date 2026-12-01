@@ -139,6 +139,8 @@ export class WorkOrderReleaseService {
         released_at: new Date(),
         // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 소모를 대조한다(피처 020 FR-017a · R-4).
         consumption_reconcile: true,
+        // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 반제품 투입을 대조하고 옛 자동 연결을 하지 않는다(피처 018 R-3).
+        wip_reconcile: true,
         version_no: { increment: 1 },
         updated_by: appUserId,
         operation_settings_snapshot: operationSettings(plan.row.routing_operation),

@@ -23997,7 +23997,7 @@
        "number",
        "null"
       ],
-      "description": "⭐ 반제품(WIP)만 — 이 LOT 에 배분된 실적 양품 합. 반제품이 아니면 null. POP 투입 줄 근거 「실적 · 투입 · 남은」의 실적이다(투입 = wipProducedQty − wipRemainingQty). 근거: 피처 016",
+      "description": "⭐ 반제품(WIP)만 — 이 LOT 에 배분된 실적 양품 합. 반제품이 아니면 null. POP 투입 줄 근거 「실적 · 투입 · 남은」의 실적이다. 근거: 피처 016",
       "example": 100
      },
      "wipRemainingQty": {
@@ -24005,7 +24005,7 @@
        "number",
        "null"
       ],
-      "description": "⭐ 반제품(WIP)만 — 다음 공정에 더 넣을 수 있는 양 = 실적 배분 합 − 투입 합(정정된 원 투입 제외), 0 아래로 내려가지 않는다. 반제품이 아니면 null. 이 값을 넘는 투입은 409 WIP_QTY_EXCEEDED 다. 근거: 피처 016 FR-011",
+      "description": "⭐ 반제품(WIP)만 — 남은 수량 = 실적 배분 합 − 투입 합(정정된 원 투입 제외, 길 상관없음) − 옛 자동 연결(FINAL_CLOSE_WIP_CHAIN 계보 양) + 조정 합(부호 그대로), 0 아래로 내려가지 않는다. 반제품이 아니면 null. 이 값을 넘는 투입·줄이는 조정은 409 WIP_QTY_EXCEEDED 다. 근거: 피처 016 FR-011 · 018 FR-001",
       "example": 40
      },
      "inboundLotId": {
@@ -33260,7 +33260,7 @@
        "number",
        "null"
       ],
-      "description": "⭐ 반제품(WIP)의 남은 투입 가능 수량 — 계보 항목만 싣는다(반제품이 아니면 null, 목록 줄은 키 없음). 근거: 피처 016",
+      "description": "⭐ 반제품(WIP)의 남은 수량(Lot.wipRemainingQty 와 같은 셈 — 실적 − 투입 − 옛 자동 연결 + 조정) — 계보 항목만 싣는다(반제품이 아니면 null, 목록 줄은 키 없음). 그 반제품을 만든 W/O 가 최종 마감 전이면 null. 근거: 피처 016 · 018 FR-001",
       "example": 40
      }
     }
