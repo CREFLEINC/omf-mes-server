@@ -1,0 +1,191 @@
+/**
+ * 피처 021 생산 창고 LOT 통째 출고 — 지시서 단위 출고 완료(omf-all-around#374 · S3).
+ * quickstart Q2·Q3·Q5~Q7·Q13~Q15·Q19, US3-1~US3-7, FR-011~FR-017·FR-019, I-2·I-3, SC-001·SC-005.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { workOrderIssueLines } from '../src/core/material-issue/work-order-issues';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { WholeLotFixture } from './support/whole-lot-fixture';
+
+const PREFIX = `WLC${randomUUID().slice(0, 6)}`;
+
+describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: WholeLotFixture;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new WholeLotFixture(app, prisma, PREFIX);
+    await fx.setup();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function q1(withC = true) {
+    const s = await fx.scene();
+    const a = await fx.lot(s.l1, 'X', 100, '2026-10-01T00:00:00Z');
+    const b = await fx.lot(s.l2, 'X', 100, '2026-10-02T00:00:00Z');
+    const c = withC ? await fx.lot(s.l1, 'X', 80, '2026-10-03T00:00:00Z') : null;
+    const released = await fx.released(s.lineId, 'X50', 3);
+    return { s, a, b, c, orderId: released.orderId, requestId: released.request.material_issue_request_id, workOrderId: released.workOrderId };
+  }
+  const onHand = async (lotId: bigint, warehouseId: bigint) =>
+    (await fx.balance(lotId)).filter((row) => row.warehouse_id === warehouseId).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0);
+  const issueLines = (orderId: number) => prisma.goods_issue_line.findMany({
+    where: { goods_issue: { source_document_type_code: 'PICKING_ORDER', source_document_id: orderId } }, include: { goods_issue: true }, orderBy: { line_no: 'asc' },
+  });
+  const splitChildren = (lotIds: bigint[]) => prisma.lot.count({ where: { parent_lot_id: { in: lotIds } } });
+  async function finish(orderId: number, confirmUnpicked?: boolean) {
+    const preview = await fx.preview(orderId).expect(200);
+    return { preview: preview.body, res: await fx.complete(orderId, { token: preview.body.token, ...(confirmUnpicked === undefined ? {} : { confirmUnpicked }) }) };
+  }
+
+  it('Q2·US3-1·US1-2·I-2·I-3·SC-001 피킹 0건 + 확인 완료 — 추천 A·B 통째 출고, 분할 0, 기출고 200 > 요청 150, 요청·지시서 POSTED', async () => {
+    const { s, a, b, orderId, requestId } = await q1(false);
+    const { preview, res } = await finish(orderId, true);
+    expect(preview).toMatchObject({ mode: 'UNPICKED', blockers: [], items: [{ itemId: Number(fx.items.X), requestedQty: 150, issueQty: 200, excessQty: 50, shortageQty: 0 }] });
+    expect(preview.lots.map((lot: { lotNo: string; locationId: number; qty: number; recommended: boolean }) => [lot.lotNo, lot.locationId, lot.qty, lot.recommended]))
+      .toEqual([[a.lotNo, Number(s.l1.locationId), 100, true], [b.lotNo, Number(s.l2.locationId), 100, true]]);
+    expect(res.status).toBe(200);
+    expect(res.body.goodsIssueNo).toEqual(expect.any(String));
+
+    const lines = await issueLines(orderId);
+    expect(lines.map((line) => [line.lot_id, line.issue_qty.toNumber(), line.picking_line_id !== null, line.goods_issue.issue_type_code, line.goods_issue.status_code]))
+      .toEqual([[a.lotId, 100, true, 'PRODUCTION', 'POSTED'], [b.lotId, 100, true, 'PRODUCTION', 'POSTED']]);
+    expect(await splitChildren([a.lotId, b.lotId])).toBe(0);
+    expect([await onHand(a.lotId, s.wh), await onHand(b.lotId, s.wh)]).toEqual([0, 0]);
+    const request = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
+    expect([request.status_code, request.material_issue_request_line[0].issued_qty.toNumber()]).toEqual(['POSTED', 200]);
+    const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } });
+    expect(order).toMatchObject({ status_code: 'POSTED', completion_mode_code: 'UNPICKED', completed_worker_id: fx.pda.workerId, completed_terminal_id: fx.pda.terminalId });
+    expect(res.body.pickingOrder.completion).toMatchObject({ modeCode: 'UNPICKED', goodsIssueNo: res.body.goodsIssueNo, terminalCode: expect.any(String), workerName: expect.any(String) });
+  });
+
+  it('Q3·SC-004 피킹 0건인데 confirmUnpicked 없으면 422 UNPICKED_CONFIRM_REQUIRED — 재고 그대로', async () => {
+    const { s, a, orderId } = await q1(false);
+    const { res } = await finish(orderId);
+    expect(res.status).toBe(422);
+    expect(res.body.errors[0]).toMatchObject({ code: 'UNPICKED_CONFIRM_REQUIRED' });
+    expect(await onHand(a.lotId, s.wh)).toBe(100);
+    expect(await issueLines(orderId)).toEqual([]);
+  });
+
+  it('Q5·US3-2 다 집음 — 집은 A·C 만 출고(추천 외 포함), B 는 재고 그대로·줄 삭제, 모드 PICKED', async () => {
+    const { s, a, b, c, orderId } = await q1();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, (c as { lotNo: string }).lotNo).expect(200);
+    const { preview, res } = await finish(orderId);
+    expect(preview).toMatchObject({ mode: 'PICKED', blockers: [], items: [{ requestedQty: 150, issueQty: 180, excessQty: 30 }] });
+    expect(res.status).toBe(200);
+    expect((await issueLines(orderId)).map((line) => [line.lot_id, line.issue_qty.toNumber()])).toEqual([[a.lotId, 100], [c?.lotId, 80]]);
+    expect(await splitChildren([a.lotId, c?.lotId as bigint])).toBe(0);
+    const [bRow] = await fx.balance(b.lotId);
+    expect([bRow.on_hand_qty.toNumber(), bRow.picked_qty.toNumber()]).toEqual([100, 0]);
+    expect((await fx.lines(orderId)).some((line) => line.lot_id === b.lotId)).toBe(false);
+    expect((await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } })).completion_mode_code).toBe('PICKED');
+    expect(s).toBeDefined();
+  });
+
+  it('Q6·US3-3 덜 집음 — 409 PICKING_INCOMPLETE(자재·집을 양 50), 출고 없음', async () => {
+    const { a, orderId } = await q1();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    const { preview, res } = await finish(orderId);
+    expect(preview.blockers).toEqual([{ code: 'PICKING_INCOMPLETE', itemId: Number(fx.items.X), remainingQty: 50 }]);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'PICKING_INCOMPLETE', message: '피킹을 시작한 지시서는 모든 자재를 피킹해야 출고할 수 있습니다.', blockers: preview.blockers });
+    expect(await issueLines(orderId)).toEqual([]);
+  });
+
+  it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {
+    const { a, b, orderId, requestId, s } = await q1(false);
+    const other = await fx.released(s.lineId, 'X20');
+    await fx.pickLot(other.orderId, b.lotNo).expect(200);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    const detail = await fx.detail(orderId).expect(200);
+    expect(detail.body.items[0]).toMatchObject({ remainingQty: 50, fullyPicked: true });
+    const { preview, res } = await finish(orderId);
+    expect(preview).toMatchObject({ mode: 'PICKED', blockers: [], items: [{ issueQty: 100, shortageQty: 50 }] });
+    expect(res.status).toBe(200);
+    const request = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
+    expect([request.status_code, request.material_issue_request_line[0].issued_qty.toNumber()]).toEqual(['REGISTERED', 100]);
+    expect((await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } })).status_code).toBe('POSTED');
+  });
+
+  it('US3-5 모두 집기 취소하면 피킹 0건 방식(UNPICKED)으로 완료', async () => {
+    const { a, b, orderId } = await q1(false);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.unpickLot(orderId, a.lotId).expect(200);
+    const { preview, res } = await finish(orderId, true);
+    expect(preview.mode).toBe('UNPICKED');
+    expect(res.status).toBe(200);
+    expect((await issueLines(orderId)).map((line) => line.lot_id)).toEqual([a.lotId, b.lotId]);
+  });
+
+  it('Q13·US3-6 미리보기 뒤 B 를 다른 지시서가 집으면 409 COMPLETION_CHANGED + 새 목록(B 대신 C)', async () => {
+    const { s, a, b, c, orderId } = await q1();
+    const preview = await fx.preview(orderId).expect(200);
+    const other = await fx.released(s.lineId, 'X20');
+    await fx.pickLot(other.orderId, b.lotNo).expect(200);
+    const res = await fx.complete(orderId, { token: preview.body.token, confirmUnpicked: true }).expect(409);
+    expect(res.body.code).toBe('COMPLETION_CHANGED');
+    expect(res.body.preview.lots.map((lot: { lotNo: string }) => lot.lotNo)).toEqual([a.lotNo, c?.lotNo]);
+    expect(res.body.preview.token).not.toBe(preview.body.token);
+    await fx.complete(orderId, { token: res.body.preview.token, confirmUnpicked: true }).expect(200);
+    expect((await issueLines(orderId)).map((line) => line.lot_id)).toEqual([a.lotId, c?.lotId]);
+  });
+
+  it('Q14·FR-015 집은 LOT 에 수동 보류가 걸리면 409 LOT_HELD — 재고·집은 양 그대로', async () => {
+    const { a, c, orderId } = await q1();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, (c as { lotNo: string }).lotNo).expect(200);
+    await prisma.lot_hold.create({ data: { lot_id: a.lotId, reason_code: 'OTHER', status_code: 'HELD', held_at: new Date(), held_by: fx.ids.user } });
+    const { preview, res } = await finish(orderId);
+    expect(preview.blockers).toEqual([{ code: 'LOT_HELD', lotNo: a.lotNo, reasonCode: 'OTHER' }]);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'LOT_HELD', blockers: preview.blockers });
+    const [row] = await fx.balance(a.lotId);
+    expect([row.on_hand_qty.toNumber(), row.picked_qty.toNumber()]).toEqual([100, 100]);
+  });
+
+  it('Q15·US3-7·FR-016·SC-005 두 번째 완료는 409 ALREADY_COMPLETED, 동시 둘은 하나만 — 출고 1건', async () => {
+    const { orderId } = await q1(false);
+    const preview = await fx.preview(orderId).expect(200);
+    const both = await Promise.all([1, 2].map(() => fx.complete(orderId, { token: preview.body.token, confirmUnpicked: true })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(both.find((r) => r.status === 409)?.body).toMatchObject({ code: 'ALREADY_COMPLETED', meta: { completedByName: expect.any(String), completedAt: expect.any(String) } });
+    expect(await prisma.goods_issue.count({ where: { source_document_type_code: 'PICKING_ORDER', source_document_id: orderId } })).toBe(1);
+    expect((await fx.complete(orderId, { token: preview.body.token, confirmUnpicked: true }).expect(409)).body.code).toBe('ALREADY_COMPLETED');
+    expect((await fx.preview(orderId).expect(409)).body.code).toBe('ALREADY_COMPLETED');
+  });
+
+  it('FR-019 M-01-16 없는 계정은 미리보기·완료 403, POP 단말은 401', async () => {
+    const { orderId } = await q1(false);
+    const m0108 = await fx.account('C8', ['M-01-08']);
+    const pop = await fx.terminal('POP');
+    await fx.preview(orderId, m0108).expect(403);
+    await fx.complete(orderId, { token: 'x', confirmUnpicked: true }, m0108).expect(403);
+    await fx.preview(orderId, pop).expect(401);
+    await fx.complete(orderId, { token: 'x', confirmUnpicked: true }, pop).expect(401);
+  });
+
+  it('Q19 완료 뒤 W/O 귀속 출고(집은 A·C) — 020 소모 대조·019 반납 귀속이 읽는 출고 줄 → 피킹 줄 → 요청 줄 경로', async () => {
+    const { a, c, orderId, workOrderId } = await q1();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, (c as { lotNo: string }).lotNo).expect(200);
+    await (await finish(orderId)).res;
+    const issued = await workOrderIssueLines(prisma, workOrderId);
+    expect(issued.map((line) => [line.lotId, line.qty.toNumber()])).toEqual([[a.lotId, 100], [c?.lotId, 80]]);
+  });
+});

@@ -166,6 +166,8 @@ const WORKER_TABLE_READERS = [
   'inventory/count/inventory-count-update.service.ts',
   // 인계 알림의 처리자 이름 — 이미 판정된 작업자 id 로 이름만 읽는다(omf-all-around#190). 사번 판정이 아니다.
   'logistics/logistics-handover.ts',
+  // 통째 지시서 출고 완료 기록의 작업자 이름(피처 021 R-8) — 읽기만, 저장된 id 로.
+  'logistics/picking/whole-lot/completion-record.ts',
   // PDA 적치 기록 「내 기록」(피처 011) — 읽기라 단말 범위가 사번을 심지 않는다. 이 공장 재직 작업자만 받고 없으면 계약대로
   // 400 INVALID(부재 포함 — 공용 함수는 부재를 REQUIRED 로 내고 공장을 보지 않는다).
   'logistics/putaway-record/putaway-record.service.ts',
@@ -316,7 +318,7 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // PDA 분리 확인 :confirm(피처 013 · MOBILE 전용) — 판정은 `splitActorOf`: 42 → 43.
     // 긴급 IQC 생략 요청 `:request-iqc-skip` 을 없앴다(omf-all-around#353): 43 → 42.
     // 생산창고 출고 :pick-lot·:unpick-lot(피처 021 · MOBILE 전용) — 판정은 `logisticsWriteActorOf`: 42 → 44.
-    expect(required).toBe(44);
+    expect(required).toBe(45);
   });
 });
 

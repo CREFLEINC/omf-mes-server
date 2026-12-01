@@ -71,6 +71,8 @@ export interface PickingPlanInput {
   warehouseId?: bigint;
   /** 통째 요청(피처 021 · 요청 `whole_lot`) — LOT 을 통째로 추천한다(`allocatePicking` R-3). */
   wholeLot?: boolean;
+  /** 후보에서 뺄 LOT — 통째 완료의 다시 배정이 다른 지시서가 집은 LOT 을 뺀다(피처 021 FR-013). */
+  excludeLotIds?: readonly bigint[];
 }
 
 export async function planPicking(
@@ -101,7 +103,10 @@ export async function allocateStock(
       : { warehouse_id: input.warehouseId, plant_id: input.plantId, is_active: true };
   const [balances, fefoItems] = await Promise.all([
     db.inventory_balance.findMany({
-      where: { ...PICKABLE_BALANCE, item_id: { in: itemIds }, warehouse },
+      where: {
+        ...PICKABLE_BALANCE, item_id: { in: itemIds }, warehouse,
+        ...(input.excludeLotIds === undefined || input.excludeLotIds.length === 0 ? {} : { lot_id: { notIn: [...input.excludeLotIds] } }),
+      },
       select: {
         warehouse_id: true,
         location_id: true,

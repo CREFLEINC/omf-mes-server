@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../common/master';
+import { CompletionView } from './whole-lot/completion-record';
 
 /**
  * 계약 `PickingOrder`·`PickingLine` 으로 옮기는 자리. 라인의 **파생 8칸**이 여기서 난다
@@ -85,6 +86,8 @@ export interface PickingOrderDetail {
   lines: PickingLineView[];
   /** 통째 지시서만. */
   items?: PickingItemView[];
+  /** 통째 지시서만 — 출고 완료 기록(완료 전 null). */
+  completion?: CompletionView | null;
 }
 
 export function pickingOrderView(

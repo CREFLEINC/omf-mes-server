@@ -18,6 +18,7 @@ import {
   pickingOrderView,
   recommendedRanks,
 } from './picking-view';
+import { completionOf } from './whole-lot/completion-record';
 import { itemNeeds } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 
@@ -39,6 +40,11 @@ export interface PickingOrderQuery {
 @Injectable()
 export class PickingQueryService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** 트랜잭션 밖 되읽기 — 통째 지시서 상세가 같은 클라이언트로 판정 질의를 돈다. */
+  get db(): Prisma.TransactionClient {
+    return this.prisma;
+  }
 
   async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView>> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
@@ -87,7 +93,10 @@ export class PickingQueryService {
         pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null),
       ),
       ...(meta.wholeLot
-        ? { items: await itemViews(db, order, lines, exhaustedOf === undefined ? new Set() : await exhaustedOf(order, lines)) }
+        ? {
+            items: await itemViews(db, order, lines, exhaustedOf === undefined ? new Set() : await exhaustedOf(order, lines)),
+            completion: await completionOf(db, order),
+          }
         : {}),
     };
   }
