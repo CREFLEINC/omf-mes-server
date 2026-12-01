@@ -1314,11 +1314,18 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
-    /* ⛔ PQC 대상 품목이 아니면 의뢰를 만들지 않는다 — 사용 중인 품목 전용 PQC 기준이 없다. */
-    it('PQC — 품목 전용 PQC 기준이 없으면 의뢰가 서지 않는다', async () => {
+    /* 품목 전용 PQC 기준이 없어도 배포가 의뢰를 하나 «생략»(SKIPPED · 기준 없음)으로 남긴다(#366 · 4e0ff033). 검사할 일 목록에는 없다. */
+    it('PQC — 품목 전용 PQC 기준이 없으면 의뢰가 생략(SKIPPED)으로 선다', async () => {
       const workOrderId = await releaseWorkOrder(60);
 
-      expect(await prisma.inspection_request.count({ where: { work_order_id: BigInt(workOrderId) } })).toBe(0);
+      const requests = await prisma.inspection_request.findMany({ where: { work_order_id: BigInt(workOrderId) } });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ inspection_type_code: 'PQC', status_code: 'SKIPPED', inspection_plan_version_id: null, lot_id: null });
+      const pending = await request(app.getHttpServer())
+        .get(`/api/quality/inspection-requests?inspectionTypeCode=PQC&workOrderId=${workOrderId}&pendingOnly=true`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(pending.body.items).toHaveLength(0);
     });
 
     it('마감 — 열린 세션이 있으면 409 `OPEN_SESSION_EXISTS` 다', async () => {

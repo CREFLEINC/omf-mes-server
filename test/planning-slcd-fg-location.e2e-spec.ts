@@ -111,12 +111,13 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
     };
   }
 
-  /** 오더 하나 — 품목마다 BOM·Routing(공정 둘, 같은 설비)이 있어 W/O 가 둘 선다. */
+  /** 오더 하나 — 품목마다 BOM·Routing(공정 둘, 공정마다 다른 설비)이 있어 W/O 가 둘 선다.
+   * 설비 시간 중복은 확정을 막으므로(7c6e09fa, #310) 오더마다 계획 시작일을 하루씩 띄워 앞 오더의 확정 W/O 와 겹치지 않게 한다. */
   async function makeOrder(slCd: string | null, itemId: bigint = id.item): Promise<bigint> {
     orderSeq += 1;
     return (await prisma.production_order.create({ data: {
       production_order_no: `${PREFIX}-O${orderSeq}`, business_unit_id: id.unit, plant_id: id.plant, item_id: itemId, order_qty: 100, uom_id: id.uom,
-      status_code: 'RECEIVED', planned_start_date: new Date(`${planStart}T00:00:00.000Z`), erp_storage_location_code: slCd,
+      status_code: 'RECEIVED', planned_start_date: new Date(`${shiftDays(planStart, orderSeq)}T00:00:00.000Z`), erp_storage_location_code: slCd,
     } })).production_order_id;
   }
 
@@ -372,8 +373,9 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
 
   describe('직접 계획 확정(:confirm)과 자동 계획', () => {
     async function draftPlan(orderId: bigint): Promise<{ planId: bigint; version: string }> {
+      const { planned_start_date: planDate } = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: orderId }, select: { planned_start_date: true } });
       const plan = await prisma.production_plan.create({ data: {
-        production_order_id: orderId, plan_no: `${PREFIX}-PP-${orderId}`, plan_date: new Date(`${planStart}T00:00:00.000Z`), planned_qty: 100,
+        production_order_id: orderId, plan_no: `${PREFIX}-PP-${orderId}`, plan_date: planDate ?? new Date(`${planStart}T00:00:00.000Z`), planned_qty: 100,
         uom_id: id.uom, bom_id: id.bom, routing_id: id.routing, status_code: 'DRAFT', planned_line_id: id.line,
       } });
       const etag = (await request(app.getHttpServer()).get(`/api/planning/production-plans/${plan.production_plan_id}`).set('Cookie', cookie).expect(200)).headers.etag as string;
@@ -552,11 +554,13 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
       plant_id: id.plant, equipment_code: `${PREFIX}-${code}`, equipment_name: PREFIX, equipment_type_code: 'PRESS', status_code: 'IN_SERVICE', production_line_id: lineId,
     } })).equipment_id;
     const equipmentLine = await equipment('EQ1', id.line);
+    // 두 번째 공정의 설비 — 같은 설비면 두 공정 W/O 가 같은 시간대라 EQUIPMENT_DOUBLE_BOOKED(BLOCK, 7c6e09fa #310)로 막힌다.
+    const equipmentLine2 = await equipment('EQ3', id.line);
     const equipmentBare = await equipment('EQ2', id.lineBare);
     // 기본 매핑이 공정마다 설비를 따로 정해야 공정 W/O 마다 라인이 선다.
     const processes = await Promise.all([1, 2].map((n) => prisma.process.create({ data: { process_code: `${PREFIX}-PR${n}`, process_name: `공정${n}`, process_type_code: 'PRODUCTION' } })));
 
-    const item = async (code: string, operations: number, equipmentId: bigint) => {
+    const item = async (code: string, operations: number, equipmentIds: bigint[]) => {
       const itemId = (await prisma.item.create({ data: { item_code: `${PREFIX}-${code}`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: id.uom } })).item_id;
       const bomId = (await prisma.bom.create({ data: {
         parent_item_id: itemId, bom_code: `${PREFIX}-BOM-${code}`, bom_version: 1, status_code: 'CONFIRMED', is_default: true,
@@ -567,14 +571,14 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
         await prisma.routing_operation.create({ data: {
           routing_id: routing.routing_id, operation_seq: (index + 1) * 10, process_id: processes[index].process_id, operation_name: `공정${(index + 1) * 10}`, equipment_required: true, mold_required: false,
         } });
-        await prisma.item_resource_map.create({ data: { plant_id: id.plant, item_id: itemId, process_id: processes[index].process_id, equipment_id: equipmentId, is_default: true } });
+        await prisma.item_resource_map.create({ data: { plant_id: id.plant, item_id: itemId, process_id: processes[index].process_id, equipment_id: equipmentIds[index], is_default: true } });
       }
       return { itemId, bomId, routingId: routing.routing_id };
     };
-    const main = await item('IT', 2, equipmentLine);
+    const main = await item('IT', 2, [equipmentLine, equipmentLine2]);
     [id.item, id.bom, id.routing] = [main.itemId, main.bomId, main.routingId];
-    id.itemNoDefault = (await item('IT-NF', 1, equipmentBare)).itemId;
-    id.itemAuto = (await item('IT-AU', 1, equipmentLine)).itemId;
+    id.itemNoDefault = (await item('IT-NF', 1, [equipmentBare])).itemId;
+    id.itemAuto = (await item('IT-AU', 1, [equipmentLine])).itemId;
   }
 
   async function cleanup(): Promise<void> {

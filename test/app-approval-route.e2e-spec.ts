@@ -218,7 +218,8 @@ describe('결재선 (e2e)', () => {
   });
 
   it('결재선 — 낡은 If-Match 로 PUT 하면 409 다', async () => {
-    const created = await create('CONCESSION', null);
+    // 결재 유형 CONCESSION 은 22c95db1(#1128, omf-all-around#352)에서 없어졌다 — 다른 시험이 사업부 없이 쓰지 않는 유형으로 바꾼다.
+    const created = await create('SHIPMENT_CANCEL', null);
     await request(app.getHttpServer())
       .put(`/api/app/approval-routes/${created.id}`)
       .set('Cookie', cookie)

@@ -181,11 +181,10 @@ describe('창고 보충 요청 W/O null 대응 (e2e)', () => {
     expect(await filtered({ destinationWarehouseId: Number(material.warehouseId) })).toEqual([]);
     expect(await filtered({ itemId: Number(fx.items.Y), plantId: Number(fx.ids.p1) })).toEqual([]);
     // W/O 요청의 새 칸 — 유형만 있고 나머지는 null.
-    expect(plain.body.items.find((i: { materialIssueRequestId: number }) => i.materialIssueRequestId === Number(workOrderRequestId))).toMatchObject({
-      requestTypeCode: 'WORK_ORDER',
-      replenishmentOriginCode: null,
-      destinationWarehouseName: 'P1-WIP',
-    });
+    const workOrderRow = plain.body.items.find((i: { materialIssueRequestId: number }) => i.materialIssueRequestId === Number(workOrderRequestId));
+    expect(workOrderRow).toMatchObject({ requestTypeCode: 'WORK_ORDER', replenishmentOriginCode: null });
+    // a7df82d3(#1166, omf-all-around#362): W/O 배포 요청은 입고지(WIP 위치) 없이 만들어 입고 창고 칸이 없다.
+    expect(workOrderRow).not.toHaveProperty('destinationWarehouseName');
   });
 
   it('R2-2 상세·출고 예정 조회가 보충 행을 포함해 깨지지 않는다', async () => {

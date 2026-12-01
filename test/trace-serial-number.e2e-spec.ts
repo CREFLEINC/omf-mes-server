@@ -145,7 +145,8 @@ describe('제품 개체 목록 (e2e)', () => {
 
   it('page/size 기본값과 상한200, 빈 페이지 total을 지킨다', async () => {
     expect((await list()).page).toMatchObject({ page: 1, size: 50 });
-    const empty = await list('page=999&size=999');
+    // total 은 이 스위트 개체 다섯(일련번호 접두어)으로 좁혀 센다 — 병렬 e2e 는 같은 DB 의 다른 스위트 개체도 함께 센다.
+    const empty = await list(`q=${encodeURIComponent(PREFIX)}&page=999&size=999`);
     expect(empty.items).toEqual([]);
     expect(empty.page).toMatchObject({ page: 999, size: 200, total: 5 });
   });

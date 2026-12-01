@@ -1077,8 +1077,9 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     // 쓰기 `:request-cancel` 만 403 을 선언한다 — 도출표(`derived-permissions.ts:168`)가 W-01-13 이다.
     const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '진행현황검사용' } });
     // ⭐ 취소(W-01-13) 외에 넷이 더 필요하다 — 원장·잔액을 «실 API» 로 세우고(입고 W-01-10 ·
-    //    출고 W-01-06 · 입하 M-01-01) 취소 승인을 «부르기»(W-03-09) 때문이다(§10-1).
-    for (const permissionCode of ['W-01-13', 'W-01-10', 'W-01-06', 'M-01-01', 'W-03-09']) {
+    //    출고 W-01-06 · 입하 M-01-01) 취소 승인을 «부르기»(W-CO-09) 때문이다(§10-1).
+    //    결재함 권한 W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
+    for (const permissionCode of ['W-01-13', 'W-01-10', 'W-01-06', 'M-01-01', 'W-CO-09']) {
       await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: permissionCode } });
     }
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });

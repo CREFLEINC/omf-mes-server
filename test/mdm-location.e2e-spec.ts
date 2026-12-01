@@ -101,6 +101,8 @@ describe('위치 마스터 (e2e)', () => {
       JOIN pg_class r ON r.oid = c.conrelid
       JOIN pg_namespace n ON n.oid = r.relnamespace
       WHERE c.contype = 'f' AND tn.nspname = 'mdm' AND t.relname = 'location'
+        -- ON DELETE SET NULL 인 FK 는 위치 삭제를 막지 않는다 — 옛 기본 WIP 위치(#1168 · d884945b)가 그렇다.
+        AND c.confdeltype <> 'n'
     `);
 
     const actual = rows.map((row) => `${row.table}.${row.column}`).sort();

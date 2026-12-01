@@ -28,8 +28,8 @@ const PASSWORD = 'PT-검사-비밀번호';
 const PREFIX = 'PTE2E';
 const ROLE = 'E2E_PT';
 // ⭐ PR ② 가 셋을 더한다 — 후속 문서를 실 API 로 만들고(출고 W-01-06) 입고 취소를
-// 요청·승인·실행하기(W-01-13 · W-03-09) 때문이다.
-const PERMISSIONS = ['W-01-10', 'M-01-05', 'M-01-07', 'M-04-04', 'W-01-06', 'W-01-13', 'W-03-09'];
+// 요청·승인·실행하기(W-01-13 · W-CO-09) 때문이다. 결재함 권한 W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
+const PERMISSIONS = ['W-01-10', 'M-01-05', 'M-01-07', 'M-04-04', 'W-01-06', 'W-01-13', 'W-CO-09'];
 const NO_PERM_LOGIN = 'e2e-pt-noperm';
 const DAY = '2026-05-11';
 const AT = '2026-05-11T02:00:00.000Z';

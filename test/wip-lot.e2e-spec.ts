@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import { contractValidator, WipLotFixture } from './support/wip-lot-fixture';
 
 describe('공정 반제품 LOT — 배포 유형 (피처 016, e2e)', () => {
@@ -112,9 +113,8 @@ describe('공정 반제품 LOT — 배포 유형 (피처 016, e2e)', () => {
   });
 
   it('US1-6·Q6·FR-006 — PQC 기준이 있는 품목은 반제품 공정도 의뢰가 서고 실적 뒤 검사 대기, 합격 뒤 정상이다(품목 규칙 그대로)', async () => {
-    const plan = await prisma.inspection_plan.create({ data: {
-      inspection_plan_code: `${fx.prefix}-${fx.run}-PQC`, inspection_plan_name: '반제품 PQC', inspection_type_code: 'PQC', item_id: fx.ids.itemAbc, is_active: true,
-    } });
+    // #366(4e0ff033, 서버 #1170): 그날 유효한 확정 버전이 없으면 기준이 없는 것으로 보고 PQC 를 생략한다 — 확정 버전까지 세운다.
+    const planId = await createItemInspectionPlan(prisma, fx.ids.itemAbc, `${fx.prefix}-${fx.run}-PQC`, 'PQC');
     try {
       const { workOrderId, lots } = await fx.releasedWorkOrder('abc1_10', 20, 20);
       const [request] = await prisma.inspection_request.findMany({ where: { work_order_id: workOrderId, inspection_type_code: 'PQC' } });
@@ -132,13 +132,13 @@ describe('공정 반제품 LOT — 배포 유형 (피처 016, e2e)', () => {
       await fx.result(workOrderId, lots[0].lot_id, 10, '2026-11-25T02:00:00.000Z').expect(201);
       expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: lots[0].lot_id } })).status_code).toBe('NORMAL');
     } finally {
-      await prisma.inspection_plan.update({ where: { inspection_plan_id: plan.inspection_plan_id }, data: { is_active: false } });
+      await prisma.inspection_plan.update({ where: { inspection_plan_id: planId }, data: { is_active: false } });
     }
 
-    // 기준이 없으면 실적이 곧 정상이다.
+    // 기준이 없으면 실적이 곧 정상이다. #366(4e0ff033)부터 배포가 생략(SKIPPED) PQC 의뢰를 하나 남긴다.
     const plain = await fx.releasedWorkOrder('abc1_10', 10, 10);
     await fx.result(plain.workOrderId, plain.lots[0].lot_id, 10, '2026-11-25T01:00:00.000Z').expect(201);
-    expect(await prisma.inspection_request.count({ where: { work_order_id: plain.workOrderId } })).toBe(0);
+    expect((await prisma.inspection_request.findMany({ where: { work_order_id: plain.workOrderId } })).map((r) => r.status_code)).toEqual(['SKIPPED']);
     expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: plain.lots[0].lot_id } })).status_code).toBe('NORMAL');
   });
 

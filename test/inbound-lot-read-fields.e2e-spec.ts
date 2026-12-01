@@ -22,6 +22,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import {
   InboundLotFixture, IssuedMaterialLot, ReceivedInboundLot, issueAndReceive, passInboundLotIqc, sessionAuth, terminalAuth,
 } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
 
 const PREFIX = 'E5RF';
@@ -316,6 +317,8 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-A`, item_name: '입하조회자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
+    // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366·4e0ff033) — 없으면 마감이 생략(SKIPPED)을 남긴다.
+    await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
     ids.product = (await prisma.item.create({
       data: { item_code: `${PREFIX}-FG`, item_name: '입하조회제품', item_type_code: 'FINISHED_GOOD', base_uom_id: ids.ea, lot_controlled: true, inspection_required: false },
     })).item_id;
@@ -384,6 +387,8 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
       `DELETE FROM quality.inspection_result_lot WHERE inspection_result_id IN (${results})`,
       `DELETE FROM quality.inspection_result WHERE inspection_result_id IN (${results})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE item_id IN (${items}))`,
+      `DELETE FROM quality.inspection_plan WHERE item_id IN (${items})`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (${inboundLots})`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lots})`,
