@@ -22,7 +22,7 @@ import {
   materialIssueRequestView,
 } from './material-issue-request-view';
 import { replenishmentFields, replenishmentGoodsIssues, replenishmentStatusWhere } from './replenishment-view';
-import { idsByIssueCompletedDate, issueCompletedDates } from './issue-completed-date';
+import { idsByIssueCompletedDate, idsCompletedOn, issueCompletedDates } from './issue-completed-date';
 import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
@@ -52,6 +52,8 @@ export interface MaterialIssueRequestQuery {
   replenishmentStatus?: unknown;
   // 피처 021 FR-023a — 출고 완료일 정렬(계약 enum 이 두 값만 받는다). 없으면 id 역순.
   sort?: string;
+  // 피처 021 FR-023b — 출고 완료일 하나(YYYY-MM-DD). 없으면 거르지 않는다.
+  issueCompletedDate?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -152,6 +154,9 @@ export class MaterialIssueRequestQueryService {
       const ids = (await dynamicShortages(this.prisma, plantId === undefined ? {} : { plantId: BigInt(plantId) }))
         .flatMap((s) => s.lines.map((line) => line.requestId));
       and.push({ OR: [{ material_issue_request_line: { some: { shortage_qty: { gt: 0 } } } }, { material_issue_request_id: { in: ids } }] });
+    }
+    if (query.issueCompletedDate !== undefined) {
+      and.push({ material_issue_request_id: { in: await idsCompletedOn(this.prisma, query.issueCompletedDate) } });
     }
     const workOrder: Prisma.work_orderWhereInput = {
       ...(productionPlanId === undefined ? {} : { production_plan_id: productionPlanId }),

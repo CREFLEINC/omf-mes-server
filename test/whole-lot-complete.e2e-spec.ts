@@ -283,5 +283,16 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     }
     expect(pages).toEqual(desc.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
     await fx.http().get('/api/logistics/material-issue-requests').query({ sort: 'issueWorkDate,desc' }).set('Cookie', fx.cookie).expect(400);
+
+    // FR-023b — 출고 완료일 하나로 거른다. 정렬과 함께 써도 된다. 날짜 아닌 값은 400.
+    const on = async (date: string, sort?: string) =>
+      (await fx.http().get('/api/logistics/material-issue-requests').query({ plantId: Number(fx.ids.p1), issueCompletedDate: date, size: 100, ...(sort ? { sort } : {}) })
+        .set('Cookie', fx.cookie).expect(200)).body;
+    const onDay1 = await on(day(-1));
+    expect(mine(onDay1.items)).toEqual([sameB, sameA]);
+    expect(onDay1.items.every((i: { issueCompletedDate: string | null }) => i.issueCompletedDate === day(-1))).toBe(true);
+    expect(onDay1.page.total).toBe(onDay1.items.length);
+    expect(mine((await on(day(-2), 'issueCompletedDate,asc')).items)).toEqual([old]);
+    await fx.http().get('/api/logistics/material-issue-requests').query({ issueCompletedDate: 'yesterday' }).set('Cookie', fx.cookie).expect(400);
   });
 });
