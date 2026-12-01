@@ -249,4 +249,39 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     const detail = await fx.http().get(`/api/logistics/material-issue-requests/${short.requestId}`).set('Cookie', fx.cookie).expect(200);
     expect(detail.body.materialIssueRequest.issueCompletedDate).toBe(fx.today);
   });
+  it('FR-023a · T048 출고 완료일 정렬 — desc/asc, null 맨 뒤, 같은 날 id 역순, 2쪽째도 이어짐', async () => {
+    const day = (offset: number) => new Date(new Date(`${fx.today}T00:00:00Z`).getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+    const completeOn = async (businessDate: string) => {
+      const made = await q1(false);
+      const preview = await fx.preview(made.orderId).expect(200);
+      await fx.as(fx.http().post(`/api/logistics/picking-orders/${made.orderId}:complete`).set('Idempotency-Key', randomUUID()), fx.pda)
+        .send({ token: preview.body.token, confirmUnpicked: true, businessDate }).expect(200);
+      return Number(made.requestId);
+    };
+    const old = await completeOn(day(-2));
+    const sameA = await completeOn(day(-1));
+    const sameB = await completeOn(day(-1));
+    const open = Number((await q1(false)).requestId);
+    const list = async (sort: string, page = 1, size = 100) =>
+      (await fx.http().get('/api/logistics/material-issue-requests').query({ plantId: Number(fx.ids.p1), sort, page, size }).set('Cookie', fx.cookie).expect(200)).body;
+    const mine = (items: { materialIssueRequestId: number }[]) => items.map((i) => i.materialIssueRequestId).filter((id) => [old, sameA, sameB, open].includes(id));
+
+    const desc = await list('issueCompletedDate,desc');
+    expect(mine(desc.items)).toEqual([sameB, sameA, old, open]);
+    const dates = desc.items.map((i: { issueCompletedDate: string | null }) => i.issueCompletedDate);
+    const firstNull = dates.indexOf(null);
+    expect(dates.slice(firstNull).every((d: string | null) => d === null)).toBe(true);
+    expect(dates.slice(0, firstNull)).toEqual([...dates.slice(0, firstNull)].sort().reverse());
+    const asc = await list('issueCompletedDate,asc');
+    expect(mine(asc.items)).toEqual([old, sameB, sameA, open]);
+
+    const pages = [];
+    for (let page = 1; page <= Math.ceil(desc.page.total / 3); page += 1) {
+      const body = await list('issueCompletedDate,desc', page, 3);
+      expect(body.page.total).toBe(desc.page.total);
+      pages.push(...body.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
+    }
+    expect(pages).toEqual(desc.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
+    await fx.http().get('/api/logistics/material-issue-requests').query({ sort: 'issueWorkDate,desc' }).set('Cookie', fx.cookie).expect(400);
+  });
 });

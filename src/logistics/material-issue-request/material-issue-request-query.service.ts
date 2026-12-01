@@ -22,7 +22,7 @@ import {
   materialIssueRequestView,
 } from './material-issue-request-view';
 import { replenishmentFields, replenishmentGoodsIssues, replenishmentStatusWhere } from './replenishment-view';
-import { issueCompletedDates } from './issue-completed-date';
+import { idsByIssueCompletedDate, issueCompletedDates } from './issue-completed-date';
 import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
@@ -50,6 +50,8 @@ export interface MaterialIssueRequestQuery {
   destinationWarehouseId?: unknown;
   itemId?: unknown;
   replenishmentStatus?: unknown;
+  // 피처 021 FR-023a — 출고 완료일 정렬(계약 enum 이 두 값만 받는다). 없으면 id 역순.
+  sort?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +69,9 @@ export class MaterialIssueRequestQueryService {
   async list(query: MaterialIssueRequestQuery): Promise<PagedResponse<MaterialIssueRequestView>> {
     const page = pageRequest({ page: int(query.page), size: int(query.size) });
     const where = await this.where(query);
+    if (query.sort === 'issueCompletedDate,desc' || query.sort === 'issueCompletedDate,asc') {
+      return this.listByIssueCompletedDate(where, query.sort.endsWith('asc') ? 'asc' : 'desc', page);
+    }
 
     const [rows, total] = await Promise.all([
       this.prisma.material_issue_request.findMany({
@@ -80,6 +85,22 @@ export class MaterialIssueRequestQueryService {
       this.prisma.material_issue_request.count({ where }),
     ]);
     return pagedResponse(await this.views(rows), total, page);
+  }
+
+  /** 출고 완료일 정렬 — 조건에 맞는 id 를 모아 정렬 SQL 이 쪽 하나를 고르고, 그 순서대로 행을 되읽는다. */
+  private async listByIssueCompletedDate(
+    where: Prisma.material_issue_requestWhereInput,
+    direction: 'asc' | 'desc',
+    page: ReturnType<typeof pageRequest>,
+  ): Promise<PagedResponse<MaterialIssueRequestView>> {
+    const matched = await this.prisma.material_issue_request.findMany({ where, select: { material_issue_request_id: true } });
+    const ids = await idsByIssueCompletedDate(this.prisma, {
+      ids: matched.map((row) => row.material_issue_request_id), direction, skip: page.skip, take: page.take,
+    });
+    const rows = await this.prisma.material_issue_request.findMany({ where: { material_issue_request_id: { in: ids } }, include: DERIVED_INCLUDE });
+    const order = new Map(ids.map((id, index) => [id, index]));
+    rows.sort((a, b) => (order.get(a.material_issue_request_id) ?? 0) - (order.get(b.material_issue_request_id) ?? 0));
+    return pagedResponse(await this.views(rows), matched.length, page);
   }
 
   /** 행마다 파생 값과 창고 보충 칸(피처 004) — 동적 부족·출고 전표는 한 쪽을 한 번에 읽는다. */
