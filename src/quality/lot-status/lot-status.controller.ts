@@ -4,7 +4,7 @@ import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { LotStatusFilters, LotStatusSort, lotStatusCountQuery, lotStatusRowsQuery } from './lot-status-query';
+import { LotStatusFilters, LotStatusSort, assertWipRemainingOnly, lotStatusCountQuery, lotStatusRowsQuery } from './lot-status-query';
 import { LotStatusTransitionService, LotStatusTransitionSetView } from './lot-status-transition.service';
 import { LotStatusRow, LotStatusView, lotStatusView } from './lot-status-view';
 import { LotStatusService, LotStatusSummaryView } from './lot-status.service';
@@ -22,6 +22,8 @@ export interface LotStatusListQuery {
   transitionFrom?: string;
   transitionTo?: string;
   q?: string;
+  /** 반제품 남은 수량 있는 것만(피처 018 FR-017). */
+  wipRemainingOnly?: boolean;
   page?: number;
   size?: number;
   plantId?: number;
@@ -53,6 +55,7 @@ export class LotStatusController {
   @Contract('GET /quality/lot-statuses')
   async list(@Query() query: LotStatusListQuery): Promise<PagedResponse<LotStatusView>> {
     assertTransitionPair(query);
+    assertWipRemainingOnly(query);
     const sort = (query.sort as LotStatusSort | undefined) ?? DEFAULT_SORT;
     const page = pageRequest(query);
 
@@ -81,6 +84,7 @@ export class LotStatusController {
   @Contract('GET /quality/lot-status-summary')
   async summary(@Query() query: LotStatusFilters): Promise<LotStatusSummaryView> {
     assertTransitionPair(query);
+    assertWipRemainingOnly(query);
     return this.lotStatusService.summary(query);
   }
 

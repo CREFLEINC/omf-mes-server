@@ -125,6 +125,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // LOT 수정 — 요구서 §3 이 「등록·라벨발행」만 액션으로 적어 수정이 도출표에서 빠졌다.
   // 만드는 화면이 고치는 것이 자연스럽다(M-01-02 자재LOT 스캔등록 · P-01-01 LOT 등록).
   'PUT /trace/lots/{lotId}': ['M-01-02', 'P-01-01'],
+  // 반제품 수량 이력·조정(피처 018 · omf-all-around#365) — W-03-01 반제품 LOT 상세의 「수량 이력」 탭과 [조정].
+  'GET /trace/lots/{lotId}/wip-history': ['W-03-01'],
+  'POST /trace/lots/{lotId}/wip-adjustments': ['W-03-01-WIP-ADJ'],
   // 자재 관리 LOT 발행(피처 005 §1 · omf-all-around#254) — POP P-01-01 「LOT 등록」과 웹 W-01-14 「자재 관리 LOT 발행」이
   // 공급사·품목별 묶음을 만들고, 대기 목록을 보고, 대기 LOT 을 폐기한다. 두 화면이 이 넷의 주인이다.
   'POST /logistics/material-lot-batches': ['P-01-01', 'W-01-14'],

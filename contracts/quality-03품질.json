@@ -3064,6 +3064,14 @@
       "description": "입하 LOT 번호 정확 일치. 근거: 피처 005 FR-035 · D-29"
      },
      {
+      "name": "wipRemainingOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "반제품 남은 수량 있는 것만(피처 018 FR-017) — true 면 LOT 유형 반제품 ∧ 남은 수량(실적 − 투입 − 옛 자동 연결 + 조정) > 0. lotTypeCode=WIP 와 함께일 때만 받고 아니면 400 INVALID(wipRemainingOnly) 「반제품 유형에서만 쓸 수 있습니다」. 목록·요약에 같이 걸린다. 화면은 반제품 유형일 때 기본 켬이고 끌 때만 false 를 보낸다(없으면 거르지 않는다)"
+     },
+     {
       "name": "heldOnly",
       "in": "query",
       "schema": {
@@ -3268,6 +3276,14 @@
        "type": "string"
       },
       "description": "입하 LOT 번호 정확 일치. 근거: 피처 005 FR-035 · D-29 부분 출고 분할 LOT(피처 008)은 입하 LOT 칸이 비어 있어 원래 LOT(조상)의 입하 LOT 으로 내고, 입하 LOT 으로 거르면 원래 LOT 에서 나온 분할 LOT 도 함께 나온다."
+     },
+     {
+      "name": "wipRemainingOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "반제품 남은 수량 있는 것만(피처 018 FR-017) — true 면 LOT 유형 반제품 ∧ 남은 수량(실적 − 투입 − 옛 자동 연결 + 조정) > 0. lotTypeCode=WIP 와 함께일 때만 받고 아니면 400 INVALID(wipRemainingOnly) 「반제품 유형에서만 쓸 수 있습니다」. 목록·요약에 같이 걸린다. 화면은 반제품 유형일 때 기본 켬이고 끌 때만 false 를 보낸다(없으면 거르지 않는다)"
      },
      {
       "name": "heldOnly",
@@ -7855,6 +7871,11 @@
       ],
       "format": "int64",
       "description": "자재 관리 LOT 의 입하 LOT — 입하 LOT 이 없는 LOT(생산·재생 등)은 null, 이전 데이터는 IL-MIG-… 입하 LOT. 근거: 피처 005 FR-035"
+     },
+     "wipRemainingQty": {
+      "type": "number",
+      "description": "반제품(lotTypeCode=WIP) LOT 줄만 — 남은 수량(실적 배분 합 − 투입 합(정정 반영, 길 상관없음) − 옛 자동 연결 + 조정, 0 아래 없음 · LOT 상세 wipRemainingQty 와 같은 셈). 반제품이 아니면 키가 없다. W-03-01 수량 칸이 반제품 줄에 이 값을 보인다(품질 상태·보류와 상관없이 센다). 반제품 줄의 uomId 는 잔액이 없어도 LOT 단위로 채운다. 근거: 피처 018 FR-016 · R-8",
+      "example": 40
      },
      "inboundLotNo": {
       "type": [

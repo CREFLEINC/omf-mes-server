@@ -40,7 +40,7 @@ import { LotProgressView, lotProgress } from './lot-progress';
 import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/four-m-change';
 import { lotSplitDetail } from './lot-split-detail';
 import { LOT_VIEW_RELATIONS, LotDetail, LotRow, LotView, holdView, identifierView, lotView } from './lot-view';
-import { NOT_WIP, wipLotViews } from './lot-wip-view';
+import { NOT_WIP, wipLotDetail, wipLotViews } from './lot-wip-view';
 import type { LotWriteActor } from './lot-write-actor';
 
 /**
@@ -202,11 +202,14 @@ export class LotService {
       lotSplitDetail(this.prisma, row),
       wipLotViews(this.prisma, [row]),
     ]);
+    // 반제품 수량 내역(피처 018 FR-019) — 단건만. 반제품이 아니면 칸이 없다.
+    const wipDetail = await wipLotDetail(this.prisma, row);
     return {
       detail: {
         lot: omitEmpty({
           ...lotView(row),
           ...(wips.get(row.lot_id) ?? NOT_WIP),
+          ...(wipDetail ?? {}),
           ...split,
           ...(inbound ?? {}),
           ...(withProgress ? { progress: await this.progress(row) } : {}),

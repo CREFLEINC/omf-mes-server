@@ -1,4 +1,7 @@
-import { inboundLotFamilySql, inboundLotOfSql } from '../../core/lot';
+import { HttpStatus } from '@nestjs/common';
+
+import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { WIP_LOT_TYPE, inboundLotFamilySql, inboundLotOfSql, wipQuantitySqlText } from '../../core/lot';
 
 /**
  * `GET /quality/lot-statuses` 의 SQL — 원시 SQL 이다(0단계 선례 `src/inventory/balance/balance-query.ts`).
@@ -39,6 +42,8 @@ export interface LotStatusFilters {
   transitionFrom?: string;
   transitionTo?: string;
   q?: string;
+  /** 반제품 남은 수량 > 0 만(피처 018 FR-017) — `lotTypeCode=WIP` 와만 받는다. */
+  wipRemainingOnly?: boolean;
 }
 
 export interface BuiltQuery {
@@ -110,7 +115,11 @@ export const FROM = `
         ) e
        ORDER BY e.event_at DESC, e.lot_hold_id DESC   -- ⛔ 동률 깨기(Minor-5) — 같은 시각 사건 둘이면 결과가 흔들린다
        LIMIT 1
-    ) trans ON TRUE`;
+    ) trans ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT x.remaining FROM (${wipQuantitySqlText('l.lot_id')}) x
+       WHERE l.lot_type_code = '${WIP_LOT_TYPE}'   -- 반제품 줄에만 센다(피처 018 R-8) — 다른 줄은 한 번 거르고 끝난다
+    ) wq ON TRUE`;
 
 /**
  * 요약(`lot-status.service.ts`) 전용 — `trans`(최근 전이) 만 붙인 갈래. ⭐ **m-4** — `bal`·
@@ -183,6 +192,10 @@ export function conditionsOf(filters: LotStatusFilters): Conditions {
   if (filters.transitionFrom !== undefined) c.add((p) => `trans.event_at >= ${p}::timestamptz`, filters.transitionFrom);
   if (filters.transitionTo !== undefined) c.add((p) => `trans.event_at < ${p}::timestamptz`, filters.transitionTo);
   if (filters.q !== undefined) c.add((p) => `l.lot_no ILIKE ${p}`, `%${filters.q}%`);
+  // 반제품 남은 수량 있는 것만(피처 018 FR-017) — 스칼라 부분 질의라 요약(`FROM_TRANS_ONLY`)도 같은 모집단을 센다.
+  if (filters.wipRemainingOnly === true) {
+    c.raw(`l.lot_type_code = '${WIP_LOT_TYPE}' AND (SELECT x.remaining FROM (${wipQuantitySqlText('l.lot_id')}) x) > 0`);
+  }
   return c;
 }
 
@@ -205,7 +218,16 @@ export const SELECT_COLUMNS = `
       l.lot_id, l.lot_no, l.item_id, l.lot_type_code, l.status_code, l.version_no, il.inbound_lot_id, il.inbound_lot_no,
       bal.on_hand_qty, bal.uom_id, bal.warehouse_id, bal.location_id,
       hold.open_hold_count, hold.fully_held, hold.partial_hold_qty,
-      trans.event_at AS latest_transition_at, trans.reason_code AS latest_reason_code`;
+      trans.event_at AS latest_transition_at, trans.reason_code AS latest_reason_code,
+      wq.remaining AS wip_remaining_qty, l.uom_id AS lot_uom_id`;
+
+/** `wipRemainingOnly` 는 반제품 유형에서만(피처 018 contracts §7) — 목록·요약 둘 다 부른다. */
+export function assertWipRemainingOnly(filters: LotStatusFilters): void {
+  if (filters.wipRemainingOnly === undefined || filters.lotTypeCode === WIP_LOT_TYPE) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [
+    field('wipRemainingOnly', ERROR_CODE.INVALID, '반제품 유형에서만 쓸 수 있습니다'),
+  ]);
+}
 
 export function lotStatusRowsQuery(
   filters: LotStatusFilters,

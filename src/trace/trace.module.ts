@@ -16,6 +16,7 @@ import { PackingLineListService } from './history/packing-line-list.service';
 import { TraceHistoryController } from './history/trace-history.controller';
 import { LotLifecycleEventController } from './lot/lot-lifecycle-event.controller';
 import { LotCompleteService } from './lot/lot-complete.service';
+import { WipAdjustmentService } from './lot/wip-adjustment.service';
 import { LotExternalIdentifierService } from './lot/lot-external-identifier.service';
 import { LotHoldListService } from './lot/lot-hold-list.service';
 import { LotLifecycleEventService } from './lot/lot-lifecycle-event.service';
@@ -50,6 +51,7 @@ import { TraceTreeService } from './tree/trace-tree.service';
     LotImpactService,
     LotGenealogyQueryService,
     LotCompleteService,
+    WipAdjustmentService,
     LotExternalIdentifierService,
     LotHoldListService,
     LotLifecycleEventService,

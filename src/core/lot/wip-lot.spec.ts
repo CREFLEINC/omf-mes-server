@@ -59,7 +59,8 @@ describe('반제품 남은 수량 (피처 016 FR-011 · 018 FR-001)', () => {
 
     it('FR-007 chained — 계보 중 FINAL_CLOSE_WIP_CHAIN 의 material_qty 만', () => {
       expect(text).toMatch(/SUM\(r\.material_qty\) FROM trace\.lot_relation/);
-      expect(wipQuantitySql(Prisma.sql`l.lot_id`).values).toContain('FINAL_CLOSE_WIP_CHAIN');
+      expect(text).toContain("r.allocation_method_code = 'FINAL_CLOSE_WIP_CHAIN'");
+      expect(wipQuantitySql(Prisma.sql`l.lot_id`).values).toEqual([]);
     });
 
     it('FR-001 adjusted·remaining — 조정 합과 0 아래 없는 남은 수량 칸을 낸다', () => {
