@@ -21,6 +21,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   exclusiveMaximum: { comparison: '<', limit: 100 },
   minLength: { limit: 1 },
   maxLength: { limit: 50 },
+  uniqueItems: { i: 1, j: 0 },
   minItems: { limit: 1 },
   maxItems: { limit: 200 },
   enum: { allowedValues: ['A', 'B'] },

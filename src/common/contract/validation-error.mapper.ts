@@ -126,6 +126,8 @@ function messageFor(error: ErrorObject, field: string | undefined): string | und
       return limit && `${subject} ${limit}자 이상이어야 합니다. 값을 채워 보내세요.`;
     case 'maxLength':
       return limit && `${subject} ${limit}자 이하여야 합니다. ${limit}자 이내로 줄여 보내세요.`;
+    case 'uniqueItems':
+      return `${list} 중복된 항목을 한 번만 보내세요.`;
     case 'minItems':
       return limit && `${list} ${limit}개 이상이어야 합니다. 목록 개수를 맞춰 보내세요.`;
     case 'maxItems':
