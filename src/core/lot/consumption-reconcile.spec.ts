@@ -1,0 +1,69 @@
+import { Prisma } from '@prisma/client';
+
+import { ReconcileLot, expectedByItem, reconcileBlockers, reconcileRows } from './consumption-reconcile';
+
+const d = (value: number) => new Prisma.Decimal(value);
+const A = 1n;
+const B = 2n;
+const C = 3n;
+function lot(itemId: bigint, lotNo: string, over: Partial<Record<'issued' | 'returned' | 'scrapped' | 'filled', number>> & { unconfirmed?: boolean } = {}): ReconcileLot {
+  const issued = d(over.issued ?? 0);
+  const returned = d(over.returned ?? 0);
+  const scrapped = d(over.scrapped ?? 0);
+  const remaining = Prisma.Decimal.max(0, issued.minus(returned).minus(scrapped));
+  return { lotNo, itemId, issued, returned, scrapped, filled: d(over.filled ?? 0), remaining, unconfirmed: over.unconfirmed === true };
+}
+const nums = (row: object) =>
+  Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value instanceof Prisma.Decimal ? value.toNumber() : value]));
+
+describe('소모 대조 (피처 020 T026)', () => {
+  it('US1-1 기대 = 실제 → MATCH, 막힘 없음', () => {
+    const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 80 }), lot(B, 'B-LOT1', { issued: 100 })];
+    const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots);
+    expect(rows.map((row) => row.judgement)).toEqual(['MATCH', 'MATCH']);
+    expect(reconcileBlockers(rows, lots)).toEqual([]);
+  });
+
+  it('US1-2 A 출고 220 · 기대 200 → 남음 20 · US1-3 B 모자람 10', () => {
+    const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100 }), lot(B, 'B-LOT1', { issued: 90 })];
+    const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots).map(nums);
+    expect(rows).toEqual([
+      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS' },
+      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE' },
+    ]);
+  });
+
+  it('US1-4 BOM 에 없는 품목 출고 = 기대 0 · 남음 · 출고 없는 BOM 품목은 실제 0 모자람', () => {
+    const rows = reconcileRows(new Map([[A, d(50)]]), [lot(C, 'C-LOT1', { issued: 7, returned: 2 })]).map(nums);
+    expect(rows.map((row) => [row.itemId, row.expectedQty, row.actualQty, row.judgement])).toEqual([[A, 50, 0, 'SHORTAGE'], [C, 0, 5, 'SURPLUS']]);
+  });
+
+  it('반영 반납·폐기·채움이 실제에 든다 — Q6 A 220 − 반납 15 − 폐기 5 = 200, Q7 B 90 + 채움 6 + 4 = 100', () => {
+    const lots = [
+      lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100, returned: 15, scrapped: 5 }),
+      lot(B, 'B-LOT1', { issued: 90 }), lot(B, 'B-LOT5', { filled: 6 }), lot(B, 'B-LOT9', { filled: 4 }),
+    ];
+    const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots).map(nums);
+    expect(rows.map((row) => [row.returnedQty, row.scrappedQty, row.filledQty, row.actualQty, row.judgement]))
+      .toEqual([[15, 5, 0, 200, 'MATCH'], [0, 0, 10, 100, 'MATCH']]);
+  });
+
+  it('Q17 환산 불가 품목은 UOM_UNCONVERTIBLE 로 막는다(차이 null)', () => {
+    const rows = reconcileRows(new Map([[A, null]]), [lot(A, 'A-LOT1', { issued: 10 })]);
+    expect([rows[0].judgement, rows[0].diffQty]).toEqual(['UOM_UNCONVERTIBLE', null]);
+    expect(reconcileBlockers(rows, [])).toEqual([{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: A, diffQty: null, judgement: 'UOM_UNCONVERTIBLE' }] }]);
+  });
+
+  it('BOM 에 같은 품목 두 줄 — 줄마다 올림 뒤 품목으로 합친다, 한 줄이라도 환산 불가면 그 품목 null', () => {
+    expect(expectedByItem([{ itemId: A, stockQty: d(0.34) }, { itemId: A, stockQty: d(0.67) }, { itemId: B, stockQty: d(3) }]))
+      .toEqual(new Map([[A, d(1.01)], [B, d(3)]]));
+    expect(expectedByItem([{ itemId: A, stockQty: d(1) }, { itemId: A, stockQty: null }]).get(A)).toBeNull();
+  });
+
+  it('US6-5·I-10 투입 확인 안 된 LOT 과 불일치를 함께 싣는다(두 사유)', () => {
+    const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100, unconfirmed: true })];
+    const rows = reconcileRows(new Map([[A, d(200)]]), lots);
+    expect(reconcileBlockers(rows, lots).map((blocker) => blocker.code)).toEqual(['CONSUMPTION_MISMATCH', 'INPUT_UNCONFIRMED']);
+    expect(reconcileBlockers(rows, lots)[1]).toEqual({ code: 'INPUT_UNCONFIRMED', lotNos: ['A-LOT2'] });
+  });
+});

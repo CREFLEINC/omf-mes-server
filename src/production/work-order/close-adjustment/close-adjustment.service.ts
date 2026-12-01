@@ -1,0 +1,224 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { Request } from 'express';
+
+import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
+import type { MaterialReturnActor } from '../../../auth/terminal-material-return-scope';
+import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
+import { IdempotencyService } from '../../../common/idempotency';
+import { idempotencyContextOf } from '../../../common/master';
+import { InventoryPostingService } from '../../../core/inventory-posting';
+import type { PostingLine } from '../../../core/inventory-posting';
+import { localDate } from '../../../planning/production-plan/plan-window';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { assertNotFinalized } from '../final-close-guard';
+import { loadFinalCloseFacts } from '../final-close-load';
+import { IssuedLot, loadIssuedLots } from '../issued-lots';
+import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, shapeError } from './close-adjustment-rules';
+import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
+import { FillStock, fillStock } from './close-adjustment-fill';
+import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, FINAL_PERMISSION } from './close-adjustment.constants';
+
+/** 계약 `WorkOrderCloseAdjustmentCreate`. */
+export interface CloseAdjustmentCreate {
+  kind: AdjustmentKind;
+  lotId: number;
+  qty?: number;
+  reason?: string;
+  /** 채움 — 줄일 잔액 행(없으면 생산 창고 행 먼저). */
+  balanceId?: number;
+  /** 채움 — 재고가 모자라도 「재고 미확인」으로 기록만 남긴다(확인 대화 뒤). */
+  stockUnconfirmed?: boolean;
+  /** 채움 차감 원장 업무일(C-8) — 없으면 공장 현지 오늘. */
+  businessDate?: string;
+}
+
+/** 단말(POP 반납 처리) 또는 관리웹 계정 — 계정은 권한 목록을 함께 든다(현장 반납 화면 권한만 있으면 현장 반납만). */
+export type CloseAdjustmentActor = MaterialReturnActor & { permissions?: readonly string[] };
+
+type Db = Prisma.TransactionClient;
+const MATERIAL_LOT = 'MATERIAL';
+
+/** 등록 판정이 돌려주는 것 — 그 LOT 과 단위, 채움이면 차감 계획. */
+interface Judged { lotId: bigint; itemId: bigint; uomId: bigint; plantId: bigint; issued: IssuedLot | undefined; fill?: FillStock; timezone: string }
+
+/**
+ * 최종 마감 소모 조정 기록(피처 020 FR-007·009·022a·025·026 · contracts §3) — 019 반납 입고 틀:
+ * 형식 → 멱등 재생 → 트랜잭션 밖 판정(400·409 를 미리) → `idempotency.run` → W/O `FOR SHARE`(최종 마감과 줄 세우기)·LOT
+ * `FOR NO KEY UPDATE`(같은 LOT 의 현장 반납·019 반납과 줄 세우기) → 다시 판정 → INSERT·감사.
+ * ⛔ 현장 반납·폐기·투입 확인은 재고를 움직이지 않는다.
+ */
+@Injectable()
+export class CloseAdjustmentService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly idempotency: IdempotencyService,
+    private readonly posting: InventoryPostingService,
+  ) {}
+
+  async list(workOrderId: number): Promise<{ items: CloseAdjustmentView[] }> {
+    const id = BigInt(workOrderId);
+    if ((await this.prisma.work_order.count({ where: { work_order_id: id } })) === 0) throw new NotFoundException('없는 MES W/O 입니다.');
+    const rows = await this.prisma.work_order_close_adjustment.findMany({
+      where: { work_order_id: id }, orderBy: { work_order_close_adjustment_id: 'desc' },
+    });
+    const names = await loadCloseAdjustmentNames(this.prisma as unknown as Db, rows);
+    return { items: rows.map((row) => closeAdjustmentView(row, names)) };
+  }
+
+  async create(request: Request, workOrderId: number, body: CloseAdjustmentCreate, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
+    const shape = shapeError(body.kind, body.qty, body.reason);
+    if (shape !== null) throw one(field(shape.field, ERROR_CODE.INVALID, shape.message));
+    assertKindAllowed(body.kind, actor);
+    const context = idempotencyContextOf(request, HttpStatus.CREATED);
+    const replay = await this.idempotency.replayExisting<CloseAdjustmentView>(context);
+    if (replay !== undefined) return replay.body;
+    const id = BigInt(workOrderId);
+    await this.judge(this.prisma as unknown as Db, id, body, false);
+    return (await this.idempotency.run(context, async (tx) => {
+      await assertNotFinalized(tx, id, actionOf(body.kind));
+      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
+      const judged = await this.judge(tx, id, body, true);
+      const terminal = actor.terminalAudit !== undefined;
+      const posting = judged.fill?.lines ?? null;
+      // 채움 차감은 원장의 원천이 이 기록이라 id 를 먼저 받는다 — 「차감이면 원장 id 가 있다」 CHECK 를 INSERT 한 번에 채운다.
+      const [{ next }] = await tx.$queryRaw<{ next: bigint }[]>`
+        SELECT nextval(pg_get_serial_sequence('production.work_order_close_adjustment', 'work_order_close_adjustment_id')) AS next`;
+      const ledger = posting === null ? null : await this.postFill(tx, next, judged, posting, body, actor);
+      const created = await tx.work_order_close_adjustment.create({
+        data: {
+          work_order_close_adjustment_id: next, work_order_id: id, kind_code: body.kind, item_id: judged.itemId, lot_id: judged.lotId,
+          ...(body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM ? {} : { qty: new Prisma.Decimal(body.qty as number), uom_id: judged.uomId }),
+          reason_text: body.reason?.trim() === '' ? null : body.reason?.trim() ?? null,
+          ...(body.kind === ADJUSTMENT_KIND.FILL ? { stock_posted: ledger !== null } : {}),
+          ...(ledger === null ? {} : { inventory_transaction_id: ledger.id, posting_business_date: new Date(`${ledger.businessDate}T00:00:00.000Z`) }),
+          terminal_kind_code: terminal ? 'POP' : null, worker_id: actor.workerId ?? null,
+          created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
+        },
+      });
+      if (actor.terminalAudit !== undefined) {
+        await recordTerminalWorkerAudit(tx, {
+          actor: actor.terminalAudit, targetTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, targetId: created.work_order_close_adjustment_id, eventTypeCode: 'CREATE',
+        });
+      }
+      return closeAdjustmentView(created, await loadCloseAdjustmentNames(tx, [created]));
+    })).body;
+  }
+
+  async cancel(request: Request, workOrderId: number, adjustmentId: number, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
+    const id = BigInt(workOrderId);
+    const target = await this.prisma.work_order_close_adjustment.findUnique({ where: { work_order_close_adjustment_id: BigInt(adjustmentId) } });
+    if (target === null || target.work_order_id !== id) throw new NotFoundException('없는 소모 조정 기록입니다.');
+    assertKindAllowed(target.kind_code as AdjustmentKind, actor);
+    if (actor.terminalAudit !== undefined && !(await this.createdByTerminal(target.work_order_close_adjustment_id, actor.terminalAudit.terminalId))) {
+      throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: ADJUSTMENT_MESSAGES.NOT_OWN }]);
+    }
+    return (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK), async (tx) => {
+      await assertNotFinalized(tx, id, actionOf(target.kind_code as AdjustmentKind));
+      const updated = await tx.work_order_close_adjustment.updateMany({
+        where: { work_order_close_adjustment_id: target.work_order_close_adjustment_id, cancelled_at: null },
+        data: { cancelled_at: new Date(), cancelled_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId) },
+      });
+      if (updated.count === 0) throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
+      // 차감한 채움은 역전기로 재고를 되돌린다(FR-013 · I-6). 재고 미확인 채움은 기록만 취소한다.
+      if (target.inventory_transaction_id !== null && target.posting_business_date !== null) {
+        await this.posting.reverse(tx, {
+          inventoryTransactionId: target.inventory_transaction_id, businessDate: target.posting_business_date.toISOString().slice(0, 10), occurredAt: new Date(),
+          ...(actor.appUserId === undefined ? {} : { createdBy: actor.appUserId }),
+        });
+      }
+      if (actor.terminalAudit !== undefined) {
+        await recordTerminalWorkerAudit(tx, {
+          actor: actor.terminalAudit, targetTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, targetId: target.work_order_close_adjustment_id, eventTypeCode: 'CANCEL',
+        });
+      }
+      const row = await tx.work_order_close_adjustment.findUniqueOrThrow({ where: { work_order_close_adjustment_id: target.work_order_close_adjustment_id } });
+      return closeAdjustmentView(row, await loadCloseAdjustmentNames(tx, [row]));
+    })).body;
+  }
+
+  /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 모자람·재고(409). */
+  private async judge(db: Db, workOrderId: bigint, body: CloseAdjustmentCreate, lock: boolean): Promise<Judged> {
+    await assertNotFinalized(db, workOrderId, actionOf(body.kind));
+    const lot = await db.lot.findUnique({
+      where: { lot_id: BigInt(body.lotId) },
+      select: { lot_id: true, item_id: true, uom_id: true, plant_id: true, lot_type_code: true, uom: { select: { decimal_scale: true } } },
+    });
+    if (lot === null) throw one(field('lotId', ERROR_CODE.INVALID, '없는 LOT 입니다.'));
+    if (lot.lot_type_code !== MATERIAL_LOT) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
+    if (body.qty !== undefined && new Prisma.Decimal(body.qty).decimalPlaces() > lot.uom.decimal_scale) {
+      throw one(field('qty', ERROR_CODE.RANGE, `소수 ${lot.uom.decimal_scale}자리까지 적을 수 있습니다.`));
+    }
+    if (body.kind === ADJUSTMENT_KIND.FILL) return this.judgeFill(db, workOrderId, body, lot, lock);
+    const facts = await loadIssuedLots(db, workOrderId);
+    const issued = facts.lots.find((row) => row.lotId === lot.lot_id);
+    const judged = { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: lot.plant_id, issued, timezone: '' };
+    if (issued === undefined || issued.tally.issued.lessThanOrEqualTo(0)) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_ISSUED));
+    if (body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM) {
+      if (!facts.inputScan) throw one(field('kind', ERROR_CODE.STATE_LOCKED, ADJUSTMENT_MESSAGES.INPUT_SCAN_OFF));
+      if (inputStateOf(issued.tally) !== 'NONE') throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CONFIRMED, { code: 'ALREADY_CONFIRMED' });
+      return judged;
+    }
+    const available = exceeds(issued.tally, body.kind, new Prisma.Decimal(body.qty as number));
+    if (available !== null) {
+      throw new ConflictException('user', ADJUSTMENT_MESSAGES.exceeded(available.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: available.toNumber() } });
+    }
+    return judged;
+  }
+
+  /**
+   * 채움(FR-010~012) — 그 LOT 품목이 대조에서 모자라야 한다(아니면 409 NOT_SHORT · US3-4). 재고가 수량 이상이면 차감 계획,
+   * 모자라면 `stockUnconfirmed` 가 없을 때 409 STOCK_UNCONFIRMED(meta.availableQty), 있으면 원장 없이 기록만.
+   */
+  private async judgeFill(
+    db: Db, workOrderId: bigint, body: CloseAdjustmentCreate, lot: { lot_id: bigint; item_id: bigint; uom_id: bigint; plant_id: bigint }, lock: boolean,
+  ): Promise<Judged> {
+    const facts = await loadFinalCloseFacts(db, workOrderId);
+    const row = facts.reconcile.rows.find((candidate) => candidate.itemId === lot.item_id);
+    if (row === undefined || row.judgement !== 'SHORTAGE') {
+      throw new ConflictException('user', ADJUSTMENT_MESSAGES.NOT_SHORT, { code: 'NOT_SHORT' });
+    }
+    const qty = new Prisma.Decimal(body.qty as number);
+    const fill = await fillStock(db, { itemId: lot.item_id, lotId: lot.lot_id, uomId: lot.uom_id }, qty, body.balanceId, lock);
+    if (fill.lines === null && body.stockUnconfirmed !== true) {
+      throw new ConflictException('user', ADJUSTMENT_MESSAGES.STOCK_UNCONFIRMED, { code: 'STOCK_UNCONFIRMED', meta: { availableQty: fill.available.toNumber() } });
+    }
+    return {
+      lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: lot.plant_id, timezone: facts.timezone,
+      issued: facts.issuedLots.lots.find((candidate) => candidate.lotId === lot.lot_id), fill,
+    };
+  }
+
+  /** 채움 차감 원장 — 거래 유형 CLOSE_FILL, 원천 = 이 기록(R-7). 출고 전표를 만들지 않아 019 귀속·요청 출고량을 건드리지 않는다. */
+  private async postFill(
+    tx: Db, adjustmentId: bigint, judged: Judged, lines: PostingLine[], body: CloseAdjustmentCreate, actor: CloseAdjustmentActor,
+  ): Promise<{ id: bigint; businessDate: string }> {
+    const businessDate = body.businessDate ?? localDate(new Date(), judged.timezone);
+    const posted = await this.posting.post(tx, {
+      businessDate, occurredAt: new Date(), transactionTypeCode: CLOSE_FILL_TRANSACTION, transactionNo: `CF-${adjustmentId}`, statusCode: 'POSTED',
+      plantId: Number(judged.plantId), sourceDocumentTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, sourceDocumentId: Number(adjustmentId),
+      idempotencyKey: `${CLOSE_FILL_TRANSACTION}:${adjustmentId}`, ...(actor.appUserId === undefined ? {} : { createdBy: actor.appUserId }), lines,
+    });
+    if (posted.alreadyPosted) throw new Error(`채움 원장이 이미 있다: ${adjustmentId}`);
+    return { id: posted.inventoryTransactionId, businessDate: posted.businessDate };
+  }
+
+  /** 그 기록을 이 단말이 만들었는가 — 단말 등록은 감사 기록(단말 id)에 남는다. */
+  private async createdByTerminal(adjustmentId: bigint, terminalId: bigint): Promise<boolean> {
+    const row = await this.prisma.audit_event.findFirst({
+      where: { target_type_code: CLOSE_ADJUSTMENT_DOCUMENT, target_id: adjustmentId, event_type_code: 'CREATE', terminal_id: terminalId },
+      select: { target_id: true },
+    });
+    return row !== null;
+  }
+}
+
+const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
+
+/** 현장 POP·현장 반납 화면 권한만 있는 계정은 현장 반납만(FR-026 · contracts §3). 최종 마감 권한은 넷 다. */
+function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentActor): void {
+  if (kind === ADJUSTMENT_KIND.FIELD_RETURN) return;
+  if (actor.terminalAudit === undefined && (actor.permissions ?? []).includes(FINAL_PERMISSION)) return;
+  const message = actor.terminalAudit === undefined ? '최종 마감 권한(W-02-05-FINAL)이 없습니다.' : ADJUSTMENT_MESSAGES.TERMINAL_KIND;
+  throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message }]);
+}

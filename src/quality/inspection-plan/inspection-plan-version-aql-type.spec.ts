@@ -18,7 +18,6 @@ describe('검사기준 버전 — AQL 샘플링은 IQC 기준만', () => {
   }
   const aql = {
     inspectionPlanId: 1,
-    effectiveFrom: '2026-11-12',
     samplingMethodCode: 'AQL',
     aqlValue: 0.4,
     aqlInspectionLevelCode: 'G-II',

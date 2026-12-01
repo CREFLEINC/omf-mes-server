@@ -8,12 +8,12 @@ import {
   LotQualityStatusService,
   lotsFreeOfOpenHolds,
   pqcAcceptanceExceeded,
-  recordResultGenealogyWithin,
   Tx,
   WORK_ORDER_LOT_SOURCE,
 } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import {
   ProductionResultCreate,
@@ -163,6 +163,8 @@ export class ProductionResultService {
     // ⭐ 버전 대조가 상태 게이트보다 «먼저»다(형제 `:release`·`:close` 선례).
     assertVersion(locked, context.version);
     assertResultAccepted(locked.status_code);
+    // POP 마감만 된 W/O 는 지연 실적을 받지만(W-02-05 §5-4 규칙 3), 최종 마감된 W/O 는 받지 않는다(피처 017 FR-012).
+    await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
@@ -191,8 +193,8 @@ export class ProductionResultService {
       // 전이 시각은 단말이 보낸 «사건» 시각 — 수신 시각을 쓰면 재전송이 하루 뒤 이력을 찍는다.
       changedAt: occurredAt,
     });
-    // 투입 자재 LOT → 생산 LOT 계보(#166 · P-107) — 같은 트랜잭션이다. 배분이 없으면 잇지 않는다.
-    await recordResultGenealogyWithin(tx, row.production_result_id, context.appUserId);
+    // ⛔ 투입 자재 LOT → 생산 LOT 계보를 여기서 만들지 않는다 — 최종 마감 때 한 번에 만든다(피처 017 FR-004 · R-5).
+    //    투입·실적이 서로 다른 단말에서 어떤 순서로 와도 결과가 같아야 한다(FR-001·002).
     await this.releaseUninspectedLots(tx, prepared);
     await allocateBySession(tx, row, context.appUserId);
     await writeDefects(tx, row, body.defects ?? [], prepared.defectProcessId, context.appUserId);

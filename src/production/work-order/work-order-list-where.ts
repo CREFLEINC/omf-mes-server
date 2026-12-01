@@ -31,6 +31,12 @@ export interface WorkOrderListQuery {
   withPreIssuedLots?: boolean;
   withSummary?: boolean;
   withValidation?: boolean;
+  /** 최종 마감 여부(피처 017 FR-010) — `statusCode=CLOSED&finalized=false` 가 「최종 마감 전」 보기다. */
+  finalized?: boolean;
+  /** POP 반납 처리(P-02-16)의 W/O 고르기(피처 020 계약 §7) — 「반납 가능」 단말이면 공정 매핑으로 좁히지 않는다(`workOrderListWhere`). */
+  fieldReturn?: boolean;
+  /** 최종 마감 대기 · 소모 불일치(피처 020 FR-018) — 계산값이라 서비스가 후보를 좁힌 뒤 대조로 거른다. */
+  consumptionMismatch?: boolean;
   /** 마감 3분류 판정 — 저장 칸이 없는 계산값이라 서비스가 DB 로 좁힌다(장부 P-108). */
   completionJudgmentCode?: 'UNDER' | 'NORMAL' | 'OVER';
 }
@@ -106,6 +112,7 @@ export function buildWorkOrderWhere(query: WorkOrderListQuery): Prisma.work_orde
     query.held === undefined ? {} : { status_code: query.held ? 'SUSPENDED' : { not: 'SUSPENDED' } },
     query.open === undefined ? {} : query.open ? OPEN_CONDITION : { NOT: OPEN_CONDITION },
     eq('po_mismatch', query.poMismatch),
+    query.finalized === undefined ? {} : { work_order_final_close: query.finalized ? { isNot: null } : { is: null } },
     // `predecessor_work_order_id = value` 인 의존 행을 가진(=이 W/O 가 그 후속인) 것만.
     query.successorOfWorkOrderId === undefined
       ? {}

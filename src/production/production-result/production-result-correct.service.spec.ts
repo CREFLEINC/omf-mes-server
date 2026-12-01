@@ -72,7 +72,13 @@ function stub(options: StubOptions = {}) {
 
   const tx = {
     $queryRaw: (strings: TemplateStringsArray) => {
-      const workOrderLock = strings.join('').includes('production.work_order');
+      const sql = strings.join('');
+      // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전 W/O 다.
+      if (sql.includes('work_order_final_close')) {
+        order.push('final-close-check');
+        return Promise.resolve([{ finalized: false }]);
+      }
+      const workOrderLock = sql.includes('production.work_order');
       order.push(workOrderLock ? 'lock-work-order' : 'lock-result');
       return Promise.resolve(
         workOrderLock
@@ -295,7 +301,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
     // 채번 기간은 «원본 사건 시각»의 UTC 날짜다 — 오늘로 다시 잡지 않는다.
     expect(harness.numbered[0]).toEqual(['PRODUCTION_RESULT', null, '2026-09-06']);
     // ⭐ 자물쇠는 W/O → 실적 순이다(교착 회피) · 채번은 트랜잭션 «밖»이다.
-    expect(harness.order).toEqual(['numbering', 'transaction', 'lock-work-order', 'lock-result']);
+    expect(harness.order).toEqual(['numbering', 'transaction', 'lock-work-order', 'final-close-check', 'lock-result']);
     expect(harness.sequenceWheres).toEqual([{ work_order_id: BigInt(WORK_ORDER) }]);
   });
 

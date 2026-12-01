@@ -1655,6 +1655,8 @@ const ENTITY_TYPES = [
   },
   // 반납 입고 원장(거래 유형·원천 MATERIAL_RETURN)이 반납 머리를 가리킨다(피처 019 · 마이그 20261127190000).
   { code: 'MATERIAL_RETURN', schema: 'production', table: 'material_return', idColumn: 'material_return_id' },
+  // 채움 차감 원장(원천 WORK_ORDER_CLOSE_ADJUSTMENT · 거래 유형 CLOSE_FILL)이 소모 조정 기록을 가리킨다(피처 020 · 마이그 20261201090000).
+  { code: 'WORK_ORDER_CLOSE_ADJUSTMENT', schema: 'production', table: 'work_order_close_adjustment', idColumn: 'work_order_close_adjustment_id' },
 ];
 
 const NUMBERING_RULES = [
@@ -1821,6 +1823,9 @@ const ROLES = [
       // 교대 관리(omf-all-around#318) — 설계 밖 화면이라 시드가 주지 않으면 아무도 메뉴를 볼 수 없다.
       // 기존 W-CO-15(공장 근무일 설정) 보유 역할은 마이그 20261125170000 이 준다.
       'W-06-26',
+      // W/O 최종 마감(피처 017 · omf-all-around#363) — 설계 밖 권한이라 시드가 주지 않으면 아무도 최종 마감할 수 없다.
+      // 기존 W-02-05 보유 역할은 마이그 20261129100000 이 준다.
+      'W-02-05-FINAL',
     ],
   },
 ];

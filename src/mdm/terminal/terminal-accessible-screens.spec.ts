@@ -30,13 +30,15 @@ describe('POP 화면 이동 후보 (D3)', () => {
 
   it.each([
     ['can_start_work', ['P-02-01', 'P-02-10']],
-    ['can_input_material', ['P-02-03', 'P-02-11']],
-    ['can_input_result', ['P-02-04', 'P-04-03']],
+    // W/O 목록 P-02-01 은 투입만·실적만 켠 단말에도 보인다(피처 017 FR-001 · T056).
+    ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11']],
+    ['can_input_result', ['P-02-01', 'P-02-04', 'P-04-03']],
     ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06']],
     ['can_print_label', ['P-01-02', 'P-04-04', 'P-04-05', 'P-04-08']],
     ['can_complete_work', ['P-04-01']],
     // US1-6 반납 입고는 「반납 가능」을 켠 단말에만(피처 019).
-    ['can_return_material', ['P-01-03']],
+    // US1-6 반납 처리(P-02-16 · 피처 020 T039)도 같은 플래그다.
+    ['can_return_material', ['P-01-03', 'P-02-16']],
   ] as const)('%s 하나만 켜면 그 화면들만 더 나온다', (flag, expected) => {
     const codes = accessibleScreenCodes([flags({ [flag]: true })]);
 
@@ -55,6 +57,17 @@ describe('POP 화면 이동 후보 (D3)', () => {
     expect(codes).not.toContain('P-02-03');
   });
 
+  it('⭐ W/O 목록 P-02-01 은 작업 시작·자재 투입·실적 입력 중 하나라도 켜면 보이고, 작업 시작 화면 P-02-10 은 작업 시작만이다 (피처 017 T056)', () => {
+    for (const flag of ['can_start_work', 'can_input_material', 'can_input_result'] as const) {
+      expect(accessibleScreenCodes([flags({ [flag]: true })])).toContain('P-02-01');
+    }
+    // 세 축 밖(검사·라벨·포장·반납)만 켠 단말에는 여전히 닫혀 있다.
+    for (const flag of ['can_input_inspection', 'can_print_label', 'can_complete_work', 'can_return_material'] as const) {
+      expect(accessibleScreenCodes([flags({ [flag]: true })])).not.toContain('P-02-01');
+    }
+    expect(accessibleScreenCodes([flags({ can_input_material: true })])).not.toContain('P-02-10');
+  });
+
   it('WIP-CHAIN-01 의 단말 10 구성(시작·투입·실적·라벨)이면 작업 사슬 화면이 전부 나온다', () => {
     const codes = accessibleScreenCodes([
       flags({
@@ -69,7 +82,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     expect(codes).not.toContain('P-02-14');
   });
 
-  it('표가 카탈로그와 같은 21 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
+  it('표가 카탈로그와 같은 22 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
     const codes = POP_SCREEN_REQUIREMENTS.map((row) => row.code);
 
     // SHIP-UNIT-01 이 `P-04-05`(출하 단위 구성)를 더했다: 16 → 17.
@@ -81,8 +94,9 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // 피처 010(omf-all-around#305)이 `P-04-07`(출하 완료)을 `P-04-06` 뒤에 더했다: 18 → 19.
     // 피처 013(omf-all-around#303)이 `P-04-08`(생산 LOT 분리)을 `P-04-07` 뒤에 더했다: 19 → 20.
     // 피처 019(omf-all-around#367)가 `P-01-03`(반납 입고)을 `P-01-02` 뒤에 더했다: 20 → 21.
-    expect(codes).toHaveLength(21);
-    expect(new Set(codes).size).toBe(21);
+    // 피처 020(omf-all-around#370)이 `P-02-16`(반납 처리)을 `P-02-15` 뒤에 더했다: 21 → 22.
+    expect(codes).toHaveLength(22);
+    expect(new Set(codes).size).toBe(22);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13']) expect(codes).not.toContain(retired);
     expect(codes.at(-1)).toBe('P-06-01');
     expect(codes).not.toContain('P-CO-01');

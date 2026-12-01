@@ -1,0 +1,226 @@
+import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { StockUomTable, loadStockUomTable } from '../../core/bom';
+import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
+import {
+  MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
+  wipAutoDeduction,
+} from '../../core/lot';
+import { localDate } from '../../planning/production-plan/plan-window';
+import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
+import { expectedConsumption } from './expected-consumption';
+import {
+  METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
+} from './final-close-sources';
+import { IssuedLotFacts, loadIssuedLots } from './issued-lots';
+
+type Db = Prisma.TransactionClient;
+const ZERO = new Prisma.Decimal(0);
+/** 정정된 원 투입은 뺀다 — 계보·반제품 남은 수량과 같은 판정(`flow-sql.ts` `LIVE_CONSUMPTION`). */
+const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
+const BACKFLUSH = 'BACKFLUSH';
+
+/** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다. */
+export interface FinalCloseReconcile {
+  rows: ReconcileRow[];
+  lots: ReconcileLot[];
+  blockers: ReconcileBlocker[];
+}
+
+/** 최종 마감·미리보기가 읽는 W/O 한 건의 사실. 수량은 재료 LOT 재고 단위다. */
+export interface FinalCloseFacts {
+  workOrderId: bigint;
+  plantId: bigint | null;
+  timezone: string;
+  closedAt: Date | null;
+  statusCode: string;
+  inputScan: boolean;
+  bomId: bigint | null;
+  baseQty: Prisma.Decimal | null;
+  routingOperationId: bigint;
+  workOrderTypeCode: string;
+  products: ProducedLot[];
+  productLotNos: Map<bigint, string>;
+  /** 이 W/O 실적 합(양품 + 불량·보류·폐기·재작업, 정정 반영). */
+  producedTotal: Prisma.Decimal;
+  /** 매칭 재료 — 자재와 반제품. */
+  materials: MaterialSummary[];
+  /** 그중 반제품(대조하지 않는다 · FR-001). */
+  wipMaterials: MaterialSummary[];
+  table: StockUomTable;
+  /** 추적 시스템 연동 W/O — 대조·투입 확인 없이, 매칭은 백플러시 투입(FR-017 · 결정 1). */
+  trackingSystem: boolean;
+  /** 대조 대상 = `consumption_reconcile` ∧ 연동 아님(FR-017·017a). */
+  reconcileTarget: boolean;
+  issuedLots: IssuedLotFacts;
+  reconcile: FinalCloseReconcile;
+}
+
+/** 매칭 재료 품목들 — 매칭 함수에 그대로 넘긴다. 환산 불가 LOT 은 이미 빠져 있다. */
+export function groupsOf(facts: FinalCloseFacts): MaterialGroup[] {
+  return facts.materials.map((m) => ({ itemId: m.itemId, uomId: m.uomId, methodCode: METHOD_OF[m.source], portions: m.portions }));
+}
+
+export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<FinalCloseFacts> {
+  const wo = await db.work_order.findUnique({
+    where: { work_order_id: workOrderId },
+    select: {
+      status_code: true, closed_at: true, routing_operation_id: true, work_order_type_code: true,
+      routing_operation: { select: { material_input_managed: true } },
+      production_line: { select: { plant_id: true } },
+      production_plan: { select: { bom_id: true, bom: { select: { base_qty: true } }, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
+    },
+  });
+  if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
+  const plan = wo.production_plan;
+  const timezone = plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
+  const today = localDate(new Date(), timezone);
+  const { results, slots, producedTotal } = await loadResults(db, workOrderId);
+  const [inputs, issues, issuedLots, fills] = await Promise.all([
+    loadInputs(db, workOrderId), loadIssues(db, workOrderId), loadIssuedLots(db, workOrderId), loadFills(db, workOrderId),
+  ]);
+  const table = await loadStockUomTable(db, [...inputs, ...issues].map((row) => row.itemId), today);
+  const convert = converter(table);
+  const inputScan = wo.routing_operation.material_input_managed;
+  const { trackingSystem, reconcileTarget } = issuedLots;
+  let materials: MaterialSummary[];
+  let wipMaterials: MaterialSummary[];
+  if (trackingSystem) {
+    // 연동 W/O 는 017 그대로 — 투입이 시스템 백플러시뿐이면 그 투입이 재료다(R-7 · 결정 1). 반납은 019 창고 반납만.
+    const returns = new Map(issuedLots.lots.map((lot) => [lot.lotId, lot.tally.warehouseReturn]));
+    const backflushOnly = inputs.length > 0 && inputs.every((row) => row.typeCode === BACKFLUSH);
+    const wip = inputScan || backflushOnly ? [] : await wipChain(db, workOrderId, producedTotal);
+    materials = inputScan || backflushOnly ? inputMaterials(inputs, issues, returns, convert) : [...issueMaterials(issues, returns, convert), ...wip];
+    wipMaterials = wip;
+  } else {
+    // 자재 = 출고 순서 + 채움, LOT 마다 반영 반납 + 폐기를 덜어 낸다(FR-019). 반제품은 지금 분기(FR-020).
+    const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped)]));
+    const wipInputs = inputs.filter((row) => row.lotTypeCode === WIP_LOT_TYPE);
+    wipMaterials = inputScan ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
+    materials = [...issueFillMaterials(issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE), fills, cut, convert), ...wipMaterials];
+  }
+  const expected = await expectedConsumption(db, {
+    bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
+    routingOperationId: wo.routing_operation_id, producedTotal, today,
+  });
+  const reconcile = reconcileOf(expected, issuedLots);
+  const products = producedLots(results, slots);
+  return {
+    workOrderId, plantId: plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null, timezone, closedAt: wo.closed_at,
+    statusCode: wo.status_code, inputScan, bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null,
+    routingOperationId: wo.routing_operation_id, workOrderTypeCode: wo.work_order_type_code,
+    products, productLotNos: new Map(slots.map((slot) => [slot.lotId, slot.lotNo])), producedTotal, materials, wipMaterials, table,
+    trackingSystem, reconcileTarget, issuedLots, reconcile,
+  };
+}
+
+/** 품목 대조 줄과 막힘 — 막힘은 대조 대상 W/O 만(연동·020 전 W/O 는 대조하지 않는다). */
+function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: IssuedLotFacts): FinalCloseReconcile {
+  const lots: ReconcileLot[] = facts.lots.map((lot) => ({
+    lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
+    filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
+  }));
+  const rows = reconcileRows(expected, lots);
+  return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };
+}
+
+/** 채움(취소 안 된 것) — 등록 순서. 수량은 LOT 재고 단위다. */
+async function loadFills(db: Db, workOrderId: bigint): Promise<SourceRow[]> {
+  const rows = await db.work_order_close_adjustment.findMany({
+    where: { work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.FILL, cancelled_at: null },
+    orderBy: { work_order_close_adjustment_id: 'asc' },
+    select: { work_order_close_adjustment_id: true, item_id: true, lot_id: true, qty: true, uom_id: true, created_at: true },
+  });
+  const lots = new Map((await db.lot.findMany({ where: { lot_id: { in: rows.map((row) => row.lot_id) } }, select: { lot_id: true, lot_no: true, uom_id: true } }))
+    .map((lot) => [lot.lot_id, lot]));
+  return rows.map((row) => ({
+    id: row.work_order_close_adjustment_id, itemId: row.item_id, lotId: row.lot_id, lotNo: lots.get(row.lot_id)?.lot_no ?? '',
+    lotUomId: lots.get(row.lot_id)?.uom_id ?? (row.uom_id as bigint), qty: row.qty ?? ZERO, uomId: row.uom_id as bigint, at: row.created_at,
+  }));
+}
+
+/** 정정 반영 잎 실적마다 양품·불량과 배분(없으면 처음 배분을 가진 조상의 것), 그 W/O 의 선발행 슬롯. */
+async function loadResults(db: Db, workOrderId: bigint) {
+  const [rows, slotRows] = await Promise.all([
+    db.production_result.findMany({
+      where: { work_order_id: workOrderId },
+      select: {
+        production_result_id: true, corrects_production_result_id: true, occurred_at: true,
+        good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true,
+        production_result_lot_allocation: { select: { lot_id: true, allocated_qty: true } },
+      },
+    }),
+    db.lot.findMany({
+      where: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId },
+      select: { lot_id: true, lot_no: true, work_order_lot_seq: true },
+    }),
+  ]);
+  const byId = new Map(rows.map((row) => [row.production_result_id, row]));
+  const corrected = new Set(rows.flatMap((row) => (row.corrects_production_result_id === null ? [] : [row.corrects_production_result_id])));
+  const results: ResultFacts[] = [];
+  let producedTotal = ZERO;
+  for (const row of rows.filter((r) => !corrected.has(r.production_result_id))) {
+    let origin: (typeof rows)[number] | undefined = row;
+    while (origin !== undefined && origin.production_result_lot_allocation.length === 0 && origin.corrects_production_result_id !== null) {
+      origin = byId.get(origin.corrects_production_result_id);
+    }
+    const otherQty = row.defect_qty.plus(row.hold_qty).plus(row.scrap_qty).plus(row.rework_qty);
+    producedTotal = producedTotal.plus(row.good_qty).plus(otherQty);
+    results.push({
+      goodQty: row.good_qty, otherQty, occurredAt: (origin ?? row).occurred_at,
+      allocations: (origin?.production_result_lot_allocation ?? []).map((a) => ({ lotId: a.lot_id, qty: a.allocated_qty })),
+    });
+  }
+  const slots = slotRows.map((slot) => ({ lotId: slot.lot_id, lotNo: slot.lot_no, seq: slot.work_order_lot_seq }));
+  return { results, slots, producedTotal };
+}
+
+type Row = { id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string; qty: Prisma.Decimal; uom_id: bigint; at: Date };
+type TypedRow = SourceRow & { lotTypeCode: string };
+const sourceRow = (row: Row): TypedRow => ({
+  id: row.id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id, qty: new Prisma.Decimal(row.qty), uomId: row.uom_id, at: row.at,
+  lotTypeCode: row.lot_type_code,
+});
+
+async function loadInputs(db: Db, workOrderId: bigint): Promise<(TypedRow & { typeCode: string })[]> {
+  const rows = await db.$queryRaw<(Row & { type_code: string })[]>`
+    SELECT mc.material_consumption_id AS id, mc.item_id, mc.lot_id, l.lot_no, l.uom_id AS lot_uom_id, l.lot_type_code, mc.input_qty AS qty, mc.uom_id,
+           mc.occurred_at AS at, mc.consumption_type_code AS type_code
+      FROM production.material_consumption mc JOIN trace.lot l ON l.lot_id = mc.lot_id
+     WHERE mc.work_order_id = ${workOrderId} AND ${LIVE}`;
+  return rows.map((row) => ({ ...sourceRow(row), typeCode: row.type_code }));
+}
+
+/** 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). */
+async function loadIssues(db: Db, workOrderId: bigint): Promise<TypedRow[]> {
+  return (await workOrderIssueLines(db, workOrderId)).map((row) => ({
+    id: row.goodsIssueLineId, itemId: row.itemId, lotId: row.lotId, lotNo: row.lotNo, lotUomId: row.lotUomId, qty: row.qty, uomId: row.uomId, at: row.issuedAt,
+    lotTypeCode: row.lotTypeCode,
+  }));
+}
+
+/**
+ * 스캔 미사용 공정의 반제품 — 선후행으로 이어진 바로 앞 공정 W/O 의 생산 LOT 을 생산 순서로, 이 W/O 실적 합만큼 자동 차감(G-1).
+ * LOT 마다 상한은 「실적 배분 합 − 다른 W/O 투입」(018 조정은 아직 없다).
+ */
+async function wipChain(db: Db, workOrderId: bigint, demand: Prisma.Decimal): Promise<MaterialSummary[]> {
+  const lots = await db.$queryRaw<{ lot_id: bigint; item_id: bigint; uom_id: bigint; produced: Prisma.Decimal; elsewhere: Prisma.Decimal }[]>`
+    SELECT l.lot_id, l.item_id, l.uom_id,
+           COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = l.lot_id), 0) AS produced,
+           COALESCE((SELECT SUM(mc.input_qty) FROM production.material_consumption mc
+                      WHERE mc.lot_id = l.lot_id AND mc.work_order_id <> ${workOrderId} AND ${LIVE}), 0) AS elsewhere
+      FROM production.work_order_dependency dep
+      JOIN trace.lot l ON l.source_type_code = ${WORK_ORDER_LOT_SOURCE} AND l.source_id = dep.predecessor_work_order_id
+     WHERE dep.successor_work_order_id = ${workOrderId}
+     ORDER BY dep.predecessor_work_order_id, l.work_order_lot_seq NULLS LAST, l.lot_id`;
+  if (lots.length === 0) return [];
+  const taken = wipAutoDeduction(demand, lots.map((lot) => ({
+    lotId: lot.lot_id, produced: new Prisma.Decimal(lot.produced), consumedElsewhere: new Prisma.Decimal(lot.elsewhere),
+  })));
+  const used = taken.reduce((acc, row) => acc.plus(row.qty), ZERO);
+  return [{
+    itemId: lots[0].item_id, uomId: lots[0].uom_id, source: 'WIP_CHAIN', issueQty: ZERO, inputQty: null, returnQty: ZERO, usedQty: used, leftoverQty: ZERO,
+    portions: taken, unconvertibleLotNos: [],
+  }];
+}

@@ -8,6 +8,7 @@ import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { WorkOrderClose, assertCloseBody, closePayload } from './close-rules';
 import { judgeCompletion } from './completion';
 import { WorkOrderNotifier } from './work-order-notice';
@@ -74,6 +75,15 @@ export class WorkOrderCloseService {
     await this.commit(tx, workOrderId, undefined, body, {}, closedWorkerId, AUTO_CLOSE_ACTION);
   }
 
+  /**
+   * 최종 마감(피처 017 `:finalize`)이 아직 마감되지 않은 W/O 를 같은 트랜잭션에서 먼저 마감한다 — `:close` 와 같은 검사·슬롯 폐번·
+   * 출고 요청 정리·ERP 아웃박스·알림이다(FR-007). 관리웹 계정이 마감한 것으로 남는다.
+   */
+  async closeForFinalize(tx: Tx, workOrderId: number, version: number | undefined, body: WorkOrderClose, appUserId: number): Promise<void> {
+    await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: VARIANCE_REASON_GROUP }]);
+    await this.commit(tx, workOrderId, version, body, { appUserId }, null, CLOSE_ACTION);
+  }
+
   private async commit(
     tx: Tx,
     workOrderId: number,
@@ -86,7 +96,7 @@ export class WorkOrderCloseService {
     const { appUserId } = actor;
     const locked = await lockWorkOrder(tx, workOrderId);
     assertVersion(locked, version);
-    const automatic = await createdAutomatically(tx, workOrderId);
+    const automatic = await isTrackingSystemWorkOrder(tx, BigInt(workOrderId));
     // 자동 흐름의 W/O 는 flowtrack 이 마감 보고로 닫는다 — 상태와 상관없이 막아야 세션 문구가 「끝내고 다시 마감하라」로 잘못 이끌지 않는다.
     if (automatic && action === CLOSE_ACTION) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{
@@ -189,7 +199,7 @@ export class WorkOrderCloseService {
  * ⌜중단해도 세션은 열려 있다(**ended_at 이 빈 채**)⌝ 로 그 칸을 정의했으므로 `STOPPED`
  * 세션도 열린 것이다(§5-5).
  */
-async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<void> {
+export async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<void> {
   const open = await tx.work_session.findMany({
     where: { work_order_id: BigInt(workOrderId), ended_at: null },
     orderBy: [{ started_at: 'asc' }, { work_session_id: 'asc' }],
@@ -216,15 +226,6 @@ async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<void> {
       '그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.',
     { code: ERROR_CODE.OPEN_SESSION_EXISTS, openSessions },
   );
-}
-
-/** 추적 시스템 연동이 사람 없이 세운 계획의 W/O 인가(`production_plan.created_automatically`). */
-async function createdAutomatically(tx: Tx, workOrderId: number): Promise<boolean> {
-  const row = await tx.work_order.findUnique({
-    where: { work_order_id: BigInt(workOrderId) },
-    select: { production_plan: { select: { created_automatically: true } } },
-  });
-  return row?.production_plan?.created_automatically === true;
 }
 
 /**

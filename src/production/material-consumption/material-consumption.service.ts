@@ -5,12 +5,20 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
 import { BOM_COMPONENT_SELECT } from '../../core/bom';
-import { recordLateInputGenealogyWithin, WIP_LOT_TYPE } from '../../core/lot';
+import { WIP_LOT_TYPE } from '../../core/lot';
+import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
+import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
+
+/** 투입 스캔을 쓰지 않는 공정(Routing 「투입 스캔 사용」 꺼짐)의 사람 투입 거절 문구(피처 017 FR-028 · contracts §4). */
+export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
+/** 그 W/O 로 출고되지 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
+export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 
 /** 채번 문서 유형 — 규칙 미등재라 `DEFAULT_PREFIX` 의 `MC` 로 자동 등재된다(§3-11). */
 const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
@@ -65,8 +73,7 @@ interface Resolved {
  * 자재 투입 등록 — I-10 의 심장(§3). ⛔ 원장을 지나지 않고(`plan.md` §5 #8) ⛔ 배분
  * (`material_usage_allocation`)을 만들지 않으며 ⛔ `lot_lifecycle_history`·ETag 가 없다(§3-13). 잠금은 반제품 LOT 투입의
  * 남은 수량 재계산 하나뿐이다(피처 016).
- * 계보(`trace.lot_relation`)는 투입 시점에 생산 LOT 을 모르므로 실적이 남긴다 — 지연 입력만 여기서 더한다
- * (문의 052 결정 변경 · #166 · P-107).
+ * 계보(`trace.lot_relation`)는 최종 마감이 만든다(피처 017 FR-004 — 투입·실적 때 만들지 않는다).
  * ⛔ 다른 전표의 service 를 부르지 않는다 — `resolveWorker` 는 **복제**한다(§3-7).
  */
 @Injectable()
@@ -93,7 +100,7 @@ export class MaterialConsumptionService {
     return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo));
   }
 
-  /** (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → 지연 입력 계보 → ⑨ 같은 tx 되읽기(§3-1). 원장은 없다. */
+  /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → ⑨ 같은 tx 되읽기(§3-1). 원장은 없다. */
   private async write(
     tx: Prisma.TransactionClient,
     body: MaterialConsumptionCreate,
@@ -101,6 +108,8 @@ export class MaterialConsumptionService {
     resolved: Resolved,
     consumptionNo: string,
   ): Promise<MaterialConsumptionView> {
+    // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
+    await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
     if (resolved.wip) await assertWipRemainingWithin(tx, BigInt(body.lotId), body.inputQty);
     const created = await tx.material_consumption.create({
       data: {
@@ -137,8 +146,7 @@ export class MaterialConsumptionService {
       },
       select: { material_consumption_id: true },
     });
-    // 계보는 실적이 남긴다(#166 · P-107). 이미 그 시각 이후 실적이 있으면(지연 입력) 그 실적들에 «더한다».
-    await recordLateInputGenealogyWithin(tx, BigInt(body.workOrderId), resolved.occurredAt, context.appUserId);
+    // ⛔ 계보를 만들지 않는다 — 최종 마감이 투입 스캔 순서로 한 번에 잇는다(피처 017 FR-004). 실적보다 늦은 투입도 경고 없이 받는다(FR-002).
     if (context.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
       actor: { ...context.terminalAudit, workerId: resolved.workerId },
       targetTypeCode: 'MATERIAL_CONSUMPTION', targetId: created.material_consumption_id,
@@ -158,14 +166,25 @@ export class MaterialConsumptionService {
 
     // ⓒ 긴급 W/O 는 오늘 발행되지 않는다 — I-6·문의 040. 계약 ⌜못 찾으면 거절⌝ 에 「길이 없음」도 든다.
     // 계획만 보면 된다 — `bom_id`·`production_order.plant_id` 가 둘 다 NOT NULL 이라 갈래가 하나다.
+    // 투입 스캔을 쓰지 않는 공정은 사람 투입을 받지 않는다 — 최종 마감이 W/O 출고로 매칭한다(피처 017 FR-028). 백플러시는 이 길을 타지 않는다.
+    if (!workOrder.routing_operation.material_input_managed) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, INPUT_SCAN_OFF_MESSAGE));
     const plan = workOrder.production_plan;
     if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
     // 반제품은 BOM 이 아니라 같은 품목·바로 앞 공정으로 받는다(피처 016 R-3). 나머지(작업자·상태·멱등·계보)는 자재와 같다.
     const wip = lot.lot_type_code === WIP_LOT_TYPE;
     if (wip) await assertWipInput(this.prisma, workOrder, lot);
+    const bomComponentId = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
+    // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
+    // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
+    // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
+    // 투입 스캔 미사용 공정은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
+    if (!wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
+      && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0) {
+      throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
+    }
     return {
       workerId,
-      bomComponentId: wip ? null : await this.componentOf(plan.bom_id, body.itemId),
+      bomComponentId,
       wip,
       // 계약 ⌜서버가 이 W/O 의 공정으로 채운다⌝ — `routing_operation` 1홉이다(§3-6 ⓒ).
       actualUseProcessId: workOrder.routing_operation.process_id,
@@ -183,7 +202,7 @@ export class MaterialConsumptionService {
       orderBy: { sequence_no: 'asc' },
       select: BOM_COMPONENT_SELECT,
     });
-    // ⭐ 오투입 3축에서 «막는 것은 이 하나»다 — 출고 귀속·교차 투입은 기록만 한다(§3-3).
+    // ⭐ 오투입 판정은 이것과 출고 귀속(피처 020 FR-021) 둘이다 — 교차 투입은 기록만 한다(§3-3).
     // ⛔ `component.uom_id` 와 `uomId` 를 대조하지 않는다 — 계약이 두 칸의 관계를 안 적었다(I-10 R-7).
     if (component === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세에 없는 품목입니다.'));
     return component.bom_component_id;
@@ -201,7 +220,7 @@ export class MaterialConsumptionService {
         select: {
           item_id: true,
           production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true } } } },
-          routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true } },
+          routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
         },
       }),
       this.prisma.lot.findUnique({
@@ -249,9 +268,9 @@ export class MaterialConsumptionService {
 
   /**
    * ⑤ 귀속 — 이 W/O 의 수령 라인 중 같은 (품목, LOT) 의 **최신 PK** 한 줄. 없으면 NULL 이고
-   * 그래도 투입은 선다(계약 ⌜출고 귀속 무관⌝).
+   * 그래도 투입은 선다(#362 뒤 현장 수령 줄이 늘 있지는 않다 — 출고 귀속은 위 `resolve` 가 따로 본다).
    * ⛔ `received_qty` 상한을 검사하지 않는다 — 수령 라인에 소진량 칸이 없어 누계를 못 센다(§3-5).
-   * ⛔ `picking_line`·`goods_issue_line` 을 직접 읽지 않는다(I-8 §9-4 인계 규약).
+   * 출고 귀속은 생산이 core 공용 조회(`core/material-issue/work-order-issues.ts`)로만 읽는다(피처 020 — I-8 §9-4 를 대신한다).
    */
   private async receiptLineOf(body: MaterialConsumptionCreate): Promise<bigint | null> {
     const line = await this.prisma.shopfloor_receipt_line.findFirst({

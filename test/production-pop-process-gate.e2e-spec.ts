@@ -16,7 +16,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 const PREFIX = 'POPGATE';
 const STARTED_AT = new Date('2026-10-23T01:00:00.000Z');
 
-type Flags = { can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean };
+type Flags = { can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean; can_input_inspection?: boolean };
 
 describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
   let app: INestApplication;
@@ -108,6 +108,42 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
       await read(token, `/api/production/work-orders/${String(unmapped)}`).expect(401);
       await read(token, '/api/production/material-consumptions', { workOrderId: String(unmapped) }).expect(401);
       await read(token, '/api/trace/lots', { workOrderId: String(unmapped) }).expect(401);
+    });
+  });
+
+  describe('W/O 목록 P-02-01 — 투입만·실적만 켠 단말도 W/O 를 고른다(피처 017 FR-001 · T056)', () => {
+    const list = (token: string) => request(app.getHttpServer())
+      .get('/api/production/work-orders').query({ q: `${PREFIX}-WO`, open: 'true', size: '50' }).set('Authorization', `Bearer ${token}`);
+    const screens = (token: string, terminalId: bigint) => request(app.getHttpServer())
+      .get(`/api/mdm/terminals/${String(terminalId)}/accessible-screens`).set('Authorization', `Bearer ${token}`);
+    const terminalIdOf = async (suffix: string) => (await prisma.terminal.findFirstOrThrow({
+      where: { terminal_code: `${PREFIX}-POP-${suffix}` }, select: { terminal_id: true },
+    })).terminal_id;
+
+    it.each([
+      ['LMAT', { can_input_material: true }],
+      ['LRES', { can_input_result: true }],
+    ] as const)('%s — 화면 목록에 P-02-01 이 있고 W/O 목록·단건을 읽지만 「작업 시작」은 401', async (suffix, flags) => {
+      const token = await terminal(suffix, { [String(ids.process)]: flags });
+
+      const codes = (await screens(token, await terminalIdOf(suffix)).expect(200)).body.screenCodes as string[];
+      expect(codes).toContain('P-02-01');
+      expect(codes).not.toContain('P-02-10');
+      const listed = await list(token).expect(200);
+      expect(listed.body.items.map((row: { workOrderNo: string }) => row.workOrderNo)).toContain(`${PREFIX}-WO`);
+      await request(app.getHttpServer()).get(`/api/production/work-orders/${String(ids.workOrder)}`)
+        .set('Authorization', `Bearer ${token}`).expect(200);
+
+      const started = await asPop(request(app.getHttpServer()).post('/api/production/work-sessions'), token)
+        .send({ workOrderId: Number(ids.workOrder), startedAt: new Date().toISOString() }).expect(401);
+      expect(started.body.errors[0].message).toContain('「작업 시작」');
+    });
+
+    it('세 기능 밖(검사 입력)만 켠 단말은 여전히 목록에 이 공정 W/O 가 없다', async () => {
+      const token = await terminal('LINS', { [String(ids.process)]: { can_input_inspection: true } });
+
+      const listed = await list(token).expect(200);
+      expect(listed.body.items).toEqual([]);
     });
   });
 

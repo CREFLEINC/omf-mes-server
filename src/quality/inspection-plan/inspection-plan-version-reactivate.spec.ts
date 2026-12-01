@@ -18,6 +18,7 @@ function harness(statusCode: string, newer: { plan_version: number } | null = nu
         inspection_plan_id: 3n,
         plan_version: 1,
         status_code: statusCode,
+        effective_to: new Date('2026-11-28'),
       }),
     },
     $transaction: jest.fn(async (run: (client: typeof tx) => unknown) => run(tx)),
@@ -26,7 +27,7 @@ function harness(statusCode: string, newer: { plan_version: number } | null = nu
 }
 
 describe('검사기준 버전 재사용', () => {
-  it('사용 중지된 버전을 확정으로 돌리고 이력을 남긴다', async () => {
+  it('사용 중지된 버전을 확정으로 돌리고 종료일을 비우며 이력을 남긴다', async () => {
     const { service, update, audit } = harness('OBSOLETE');
 
     await expect(service.reactivate(7, 3)).resolves.toBe(7);
@@ -34,9 +35,14 @@ describe('검사기준 버전 재사용', () => {
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith({
       where: { inspection_plan_version_id: 7, status_code: 'OBSOLETE' },
-      data: { status_code: 'CONFIRMED', version_no: { increment: 1 } },
+      // 종료일을 남기면 그날 뒤로는 검사 의뢰가 이 버전을 찾지 못한다(사용자 결정 2026-11-30).
+      data: { status_code: 'CONFIRMED', version_no: { increment: 1 }, effective_to: null },
     });
     expect(audit).toHaveBeenCalledTimes(1);
+    expect(audit.mock.calls[0][0].data).toMatchObject({
+      before_value: { statusCode: 'OBSOLETE', effectiveTo: '2026-11-28' },
+      after_value: { statusCode: 'CONFIRMED', effectiveTo: null },
+    });
   });
 
   it.each(['DRAFT', 'CONFIRMED'])('%s 버전은 재사용할 수 없다 — 400 STATE_LOCKED', async (statusCode) => {

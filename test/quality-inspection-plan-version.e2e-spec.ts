@@ -17,6 +17,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { REVISION_STATUS } from '../src/planning/revision-status';
+import { siteToday } from '../src/planning/routing/routing.service';
 import { PLAN_VERSION_REFERRERS } from '../src/quality/inspection-plan/inspection-plan-version.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -429,6 +430,103 @@ describe('검사기준 버전 (e2e)', () => {
     expect(again.body.errors[0].code).toBe('STATE_LOCKED');
   });
 
+  /* 사용자 결정 2026-11-30 — 적용 시작일·종료일은 처음 저장한 날·사용 중지한 날로 서버가 정한다. */
+  describe('적용 기간', () => {
+    it('⭐ 등록은 보낸 날짜를 무시하고 시작일을 현장 오늘로, 종료일을 비운다 — 수정은 두 날짜를 바꾸지 않는다', async () => {
+      const before = siteToday();
+      const planId = await createPlan();
+      const versionId = await createVersion(planId);
+      const created = await detail(versionId);
+      expect(today(created.effectiveFrom, before)).toBe(true);
+      expect(created.effectiveTo).toBeNull();
+
+      // 오늘과 다른 날로 옮겨 두고 고친다 — 수정이 날짜를 다시 매기면 여기서 드러난다.
+      await setDates(versionId, '2026-05-01', null);
+      const updated = await request(app.getHttpServer())
+        .put(`/api/quality/inspection-plan-versions/${versionId}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .set('If-Match', '1')
+        .send({ ...versionBody(planId), effectiveFrom: '2020-01-01', effectiveTo: '2020-02-01', samplingRatio: 20 })
+        .expect(200);
+      expect(updated.body).toMatchObject({
+        samplingRatio: 20,
+        effectiveFrom: '2026-05-01',
+        effectiveTo: null,
+      });
+    });
+
+    it('⭐ 신규 버전 발행은 원본 기간을 물려받지 않는다 — 시작일은 발행한 날, 종료일은 비운다', async () => {
+      const before = siteToday();
+      const versionId = await createVersion(await createPlan());
+      await putItems(versionId, [textItem(versionId)]);
+      await confirm(versionId);
+      await setDates(versionId, '2026-05-01', '2099-12-31');
+
+      const created = await request(app.getHttpServer())
+        .post(`/api/quality/inspection-plan-versions/${versionId}:new-revision`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .expect(201);
+      expect(today(created.body.effectiveFrom, before)).toBe(true);
+      expect(created.body.effectiveTo).toBeNull();
+    });
+
+    it('⭐ 사용 중지하면 종료일이 현장 오늘이고 재사용하면 비운다 — 시작일이 앞날인 옛 버전은 시작일에 맞춘다', async () => {
+      const before = siteToday();
+      const versionId = await createVersion(await createPlan());
+      await putItems(versionId, [textItem(versionId)]);
+      await confirm(versionId);
+      await setDates(versionId, '2026-05-01', null);
+
+      await transition(versionId, 'obsolete');
+      const obsoleted = await detail(versionId);
+      expect(obsoleted.effectiveFrom).toBe('2026-05-01');
+      expect(today(obsoleted.effectiveTo, before)).toBe(true);
+
+      await transition(versionId, 'reactivate');
+      expect((await detail(versionId)).effectiveTo).toBeNull();
+
+      // 예전 화면이 시작일을 앞날로 넣었던 버전 — 종료일 < 시작일은 DB 제약 위반(500)이다.
+      await setDates(versionId, '2099-01-01', null);
+      await transition(versionId, 'obsolete');
+      expect((await detail(versionId)).effectiveTo).toBe('2099-01-01');
+    });
+
+    /** 수치 항목은 단위가 필수라(#1016) 글자 항목으로 확정한다 — 기간만 본다. */
+    function textItem(versionId: number): Record<string, unknown> {
+      return { ...item(versionId, 1, 'A'), dataTypeCode: 'TEXT' };
+    }
+
+    /** 자정(현장)을 넘겨 도는 경우 — 시작할 때의 오늘과 지금의 오늘 둘 다 받는다. */
+    function today(value: string | null, before: string): boolean {
+      return value === before || value === siteToday();
+    }
+
+    async function detail(versionId: number): Promise<{ effectiveFrom: string; effectiveTo: string | null }> {
+      const response = await request(app.getHttpServer())
+        .get(`/api/quality/inspection-plan-versions/${versionId}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      return response.body.inspectionPlanVersion;
+    }
+
+    async function setDates(versionId: number, from: string, to: string | null): Promise<void> {
+      await prisma.inspection_plan_version.update({
+        where: { inspection_plan_version_id: versionId },
+        data: { effective_from: new Date(from), effective_to: to === null ? null : new Date(to) },
+      });
+    }
+
+    async function transition(versionId: number, action: 'obsolete' | 'reactivate'): Promise<void> {
+      await request(app.getHttpServer())
+        .post(`/api/quality/inspection-plan-versions/${versionId}:${action}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .expect(200);
+    }
+  });
+
   it('⭐ 작성중 버전 취소가 버전과 항목을 지우고, 다시 신규 버전을 발행할 수 있다', async () => {
     const planId = await createPlan();
     const versionId = await createVersion(planId);
@@ -551,7 +649,9 @@ describe('검사기준 버전 (e2e)', () => {
   function versionBody(inspectionPlanId: number): Record<string, unknown> {
     return {
       inspectionPlanId,
+      // 계약에서 뺀 칸이다 — 옛 화면처럼 실어 보내도 서버가 무시한다(사용자 결정 2026-11-30).
       effectiveFrom: '2026-01-01',
+      effectiveTo: '2026-01-31',
       samplingMethodCode: 'SAMPLE_BY_LOT',
       // 샘플 방식은 비율이 필수다(omf-all-around#103 · P-37).
       samplingRatio: 10,

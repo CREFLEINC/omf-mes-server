@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { AuthModule } from '../auth/auth.module';
 import { IdempotencyModule } from '../common/idempotency';
@@ -10,7 +11,9 @@ import { NumberingModule } from '../core/numbering';
 import { NotificationCoreModule } from '../core/notification';
 import { PickingHandoverNotifier } from '../core/picking';
 import { OutboxModule } from '../core/outbox';
+import { SyncLease } from '../integration/erp/sync-lease';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
 import { MaterialConsumptionQueryService } from './material-consumption/material-consumption-query.service';
 import { MaterialConsumptionController } from './material-consumption/material-consumption.controller';
 import { MaterialConsumptionService } from './material-consumption/material-consumption.service';
@@ -35,6 +38,8 @@ import { ProductionResultController } from './production-result/production-resul
 import { WorkOrderHandoverNotifier } from './work-order/work-order-handover';
 import { WorkOrderCancelService } from './work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from './work-order/work-order-close.service';
+import { WORK_ORDER_AUTO_FINALIZE_LEASE, WorkOrderAutoFinalizeRunner } from './work-order/work-order-auto-finalize.runner';
+import { WorkOrderFinalizeService } from './work-order/work-order-finalize.service';
 import { WorkOrderDailyResultsService } from './work-order/work-order-daily-results.service';
 import { WorkOrderNotifier } from './work-order/work-order-notice';
 import { WorkOrderQueryService } from './work-order/work-order-query.service';
@@ -43,6 +48,8 @@ import { WorkOrderResourcePlanService } from './work-order/work-order-resource-p
 import { WorkOrderTransitionService } from './work-order/work-order-transition.service';
 import { WorkOrderWriteService } from './work-order/work-order-write.service';
 import { WorkOrderController } from './work-order/work-order.controller';
+import { CloseAdjustmentController } from './work-order/close-adjustment/close-adjustment.controller';
+import { CloseAdjustmentService } from './work-order/close-adjustment/close-adjustment.service';
 import { WorkSessionEndService } from './work-session/work-session-end.service';
 import { WorkSessionEventService } from './work-session/work-session-event.service';
 import { WorkSessionQueryService } from './work-session/work-session-query.service';
@@ -83,6 +90,7 @@ import { WorkSessionService } from './work-session/work-session.service';
   ],
   controllers: [
     WorkOrderController,
+    CloseAdjustmentController,
     ProductionResultController,
     MaterialConsumptionController,
     MaterialReturnController,
@@ -92,6 +100,15 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionController,
   ],
   providers: [
+    // 자동 최종 마감(피처 017 FR-022·023) — 값이 없으면 돈다. 'false' 일 때만 끈다(입하 LOT 자동 마감과 같다).
+    {
+      provide: WorkOrderAutoFinalizeRunner,
+      inject: [ConfigService, PrismaService, WorkOrderFinalizeService],
+      useFactory: (config: ConfigService, prisma: PrismaService, finalizer: WorkOrderFinalizeService): WorkOrderAutoFinalizeRunner =>
+        new WorkOrderAutoFinalizeRunner(
+          config.get<string>('WORK_ORDER_AUTO_FINALIZE_ENABLED') !== 'false', prisma, new SyncLease(prisma, WORK_ORDER_AUTO_FINALIZE_LEASE), finalizer,
+        ),
+    },
     PickingHandoverNotifier,
     WorkOrderHandoverNotifier,
     WorkOrderQueryService,
@@ -99,6 +116,8 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkOrderTransitionService,
     WorkOrderReleaseService,
     WorkOrderCloseService,
+    WorkOrderFinalizeService,
+    CloseAdjustmentService,
     WorkOrderDailyResultsService,
     WorkOrderNotifier,
     WorkOrderCancelService,
@@ -125,6 +144,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionReturnService,
   ],
   // 추적 시스템 연동(`src/integration/tracking-system`)이 자동 W/O 를 배포하고, 포장 실적을 쓰고, 마감·취소한다.
-  exports: [WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService],
+  exports: [WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService, WorkOrderFinalizeService],
 })
 export class ProductionModule {}

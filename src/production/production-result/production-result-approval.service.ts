@@ -4,6 +4,7 @@ import { ApprovalService } from '../../core/approval';
 import { Tx } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
 
 /** 승인 다형 축 — `production_result` 에 승인 FK 가 없다. 상신과 정정 게이트가 «같은 두 값»을 써야 만난다(`plan.md` §5 #12). */
 export const CORRECT_APPROVAL_TYPE = 'PRODUCTION_RESULT_CORRECT';
@@ -35,9 +36,11 @@ export class ProductionResultApprovalService {
     // 존재 확인이 채번보다 «앞»이다 — 없는 실적에 AP 번호를 태우면 결번만 남는다(I-5 R-12).
     const exists = await this.prisma.production_result.findUnique({
       where: { production_result_id: BigInt(productionResultId) },
-      select: { production_result_id: true },
+      select: { production_result_id: true, work_order_id: true },
     });
     if (exists === null) throw new NotFoundException('없는 생산 실적입니다.');
+    // 최종 마감된 W/O 의 실적은 정정할 수 없으니 상신도 받지 않는다 — 채번 전에 먼저 거른다(피처 017 R-3).
+    await assertNotFinalized(this.prisma, exists.work_order_id, 'CORRECT');
 
     // ⛔ 채번은 `$transaction` 을 «열기 전»이다 · ⚠ 기간키가 UTC 라 하노이 00:00–07:00 의 상신은
     //    «전날» 번호를 받는다 — 둘 다 P/O `:288-297` 과 같은 자리고 같은 이유다.
@@ -50,6 +53,8 @@ export class ProductionResultApprovalService {
     const created = await this.prisma.$transaction(async (tx) => {
       // 동시 상신을 막는 자물쇠 — 코어의 `assertNoOpenRequest` 는 조회일 뿐이라 같은 순간의
       // 둘이 다 통과한다(`approval.service.ts:98-100`).
+      // 자물쇠 순서는 정정(`:correct`)과 같은 W/O → 실적이다 — W/O 는 FOR SHARE 로 최종 마감과 줄을 세운다.
+      await assertNotFinalized(tx, exists.work_order_id, 'CORRECT');
       await lockResult(tx, productionResultId);
       return this.approvals.request(tx, {
         approvalRequestNo,

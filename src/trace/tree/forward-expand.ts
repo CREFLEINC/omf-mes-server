@@ -1,7 +1,8 @@
 import { GraphStep, SPLIT_RELATION, StepEdge } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { TraceBasis } from '../lot/lot-genealogy-query.service';
+import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.service';
 import { HU_PACKED, LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
+import { NOT_FINALIZED } from '../lot/final-close-state';
 import { lotKey } from './trace-node-facts';
 
 /** 계보 줄(contracts §3·§4) — `basis` 는 RECORDED(기록) 또는 지금 규칙의 추정 둘. */
@@ -10,6 +11,10 @@ export interface TraceEdge extends StepEdge {
   basis: 'RECORDED' | TraceBasis;
   firstAt?: string;
   lastAt?: string;
+  /** CONSUMED 간선만 — 최종 마감 매칭의 자재 양·단위·방식(피처 017). 매칭 줄이 아니면 null. */
+  materialQty?: number | null;
+  materialUomCode?: string | null;
+  allocationMethodCode?: string | null;
 }
 
 /** LOT 이 아닌 항목(W/O·출하·포장·재고·시리얼·입하 LOT) — LOT 항목은 따라간 뒤 `lotNodes` 가 채운다. */
@@ -33,7 +38,7 @@ const iso = (at: Date | null) => at?.toISOString() ?? null;
 export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Promise<GraphStep<TraceOtherNode, TraceEdge>> {
   return async (frontier) => {
     const lots = ids(frontier);
-    const [consumed, links, splits, packs, ships, stocks] = await Promise.all([
+    const [consumed, links, splits, packs, ships, stocks, matched] = await Promise.all([
       prisma.$queryRawUnsafe<{ lot_id: bigint; work_order_id: bigint; qty: unknown; first_at: Date; last_at: Date }[]>(
         `SELECT mc.lot_id, mc.work_order_id, SUM(mc.input_qty) AS qty, MIN(mc.occurred_at) AS first_at, MAX(mc.occurred_at) AS last_at
            FROM production.material_consumption mc WHERE mc.lot_id = ANY($1::bigint[]) AND ${LIVE_CONSUMPTION}
@@ -68,16 +73,36 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
           GROUP BY a.lot_id, a.handling_unit_id, s.shipment_id, c.partner_id ORDER BY s.shipped_at, s.shipment_id`, lots,
       ),
       stockRows(prisma, lots),
+      // 최종 마감 매칭(피처 017) — 이 LOT 이 그 W/O 생산 LOT 들에 덜어 준 자재 양. 매칭 줄만 자재 양이 있다.
+      prisma.$queryRawUnsafe<{ lot_id: bigint; work_order_id: bigint; qty: unknown; uom_code: string | null; method: string | null }[]>(
+        `SELECT r.source_lot_id AS lot_id, t.source_id AS work_order_id, SUM(r.material_qty) AS qty, MAX(u.uom_code) AS uom_code,
+                MAX(r.allocation_method_code) AS method
+           FROM trace.lot_relation r JOIN trace.lot t ON t.lot_id = r.target_lot_id LEFT JOIN mdm.uom u ON u.uom_id = r.material_uom_id
+          WHERE r.source_lot_id = ANY($1::bigint[]) AND r.relation_type_code = 'CONSUMED' AND r.material_qty IS NOT NULL
+            AND t.source_type_code = 'WORK_ORDER'
+          GROUP BY r.source_lot_id, t.source_id`, lots,
+      ),
     ]);
+    const matchOf = new Map(matched.map((row) => [`${row.lot_id}:${row.work_order_id}`, row]));
     const nodes: TraceOtherNode[] = [];
     const edges: TraceEdge[] = [];
     const add = (node: TraceOtherNode) => nodes.push(node);
 
-    const workOrders = await workOrderNodes(prisma, [...new Set([...consumed.map((row) => row.work_order_id), ...links.map((row) => row.work_order_id)])]);
+    const workOrders = await workOrderNodes(prisma, [...new Set([...consumed.map((row) => row.work_order_id), ...links.map((row) => row.work_order_id),
+      ...matched.map((row) => row.work_order_id)])]);
     workOrders.forEach(add);
     for (const row of consumed) {
+      const match = matchOf.get(`${row.lot_id}:${row.work_order_id}`);
       edges.push({ from: lotKey(row.lot_id), to: `W:${row.work_order_id}`, kind: 'CONSUMED', qty: Number(row.qty), basis: 'RECORDED',
-        firstAt: row.first_at.toISOString(), lastAt: row.last_at.toISOString() });
+        firstAt: row.first_at.toISOString(), lastAt: row.last_at.toISOString(),
+        ...(match === undefined ? { materialQty: null, materialUomCode: null, allocationMethodCode: null }
+          : { materialQty: Number(match.qty), materialUomCode: match.uom_code, allocationMethodCode: match.method }) });
+    }
+    // 투입 스캔 없이 매칭된 재료(스캔 미사용 공정의 출고·앞 공정 반제품) — 투입 기록이 없어도 LOT → W/O 를 잇는다(피처 017).
+    const scanned = new Set(consumed.map((row) => `${row.lot_id}:${row.work_order_id}`));
+    for (const row of matched.filter((one) => !scanned.has(`${one.lot_id}:${one.work_order_id}`))) {
+      edges.push({ from: lotKey(row.lot_id), to: `W:${row.work_order_id}`, kind: 'CONSUMED', qty: null, basis: FINAL_CLOSE_BASIS,
+        materialQty: Number(row.qty), materialUomCode: row.uom_code, allocationMethodCode: row.method });
     }
     for (const row of links) {
       edges.push({ from: `W:${row.work_order_id}`, to: lotKey(row.target_lot_id), kind: 'PRODUCED', qty: row.qty === null ? null : Number(row.qty), basis: row.basis });
@@ -131,11 +156,15 @@ export async function workOrderNodes(prisma: PrismaService, workOrderIds: bigint
     where: { work_order_id: { in: workOrderIds } },
     select: {
       work_order_id: true, work_order_no: true, status_code: true, item: { select: { item_id: true, item_code: true, item_name: true } },
-      routing_operation: { select: { operation_seq: true } },
+      routing_operation: { select: { operation_seq: true } }, work_order_final_close: { select: { method_code: true } },
     },
   });
   // 공정 순번은 모든 W/O 에 싣는다 — 화면 「W/O WO-… · 공정 30」(피처 016).
+  // 최종 마감 전 W/O 는 그 자리에서 멈춘다 — 화면이 「최종 마감 전이라 추적할 수 없습니다」를 보인다(피처 017 FR-005).
   return rows.map((row) => ({ key: `W:${row.work_order_id}`, nodeKey: `W:${row.work_order_id}`, kind: 'WORK_ORDER',
-    workOrder: { workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no, statusCode: row.status_code, operationSeq: row.routing_operation.operation_seq },
+    workOrder: {
+      workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no, statusCode: row.status_code, operationSeq: row.routing_operation.operation_seq,
+      finalized: row.work_order_final_close !== null, traceBlockedCode: row.work_order_final_close === null ? NOT_FINALIZED : null,
+    },
     item: { itemId: Number(row.item.item_id), code: row.item.item_code, name: row.item.item_name } }));
 }

@@ -23,6 +23,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { ensureIssuedToWorkOrder } from './support/work-order-issue';
 
 const LOGIN_ID = 'e2e-mc-probe';
 const NOPERM_ID = 'e2e-mc-noperm';
@@ -634,6 +635,10 @@ describe('자재 투입 (e2e)', () => {
       },
     });
     balanceId = balance.inventory_balance_id;
+    // 투입은 그 W/O 로 출고된 자재 LOT 만 받는다(피처 020 FR-021) — LOT A·B 를 W/O 출고 경로로 내보내 둔다.
+    for (const lotId of [lotA.lot_id, lotB.lot_id]) {
+      await ensureIssuedToWorkOrder(prisma, { workOrderId: main.work_order_id, lotId, qty: 100, at: OCCURRED_1, locationId: location.location_id, prefix: PREFIX });
+    }
 
     let sequence = 0;
     const consumption = async (
@@ -724,6 +729,10 @@ describe('자재 투입 (e2e)', () => {
     await prisma.shopfloor_receipt.deleteMany({ where: { shopfloor_receipt_no: { startsWith: PREFIX } } });
     await prisma.goods_issue_line.deleteMany({ where: { goods_issue: { goods_issue_no: { startsWith: PREFIX } } } });
     await prisma.goods_issue.deleteMany({ where: { goods_issue_no: { startsWith: PREFIX } } });
+    await prisma.picking_line.deleteMany({ where: { picking_order: { picking_order_no: { startsWith: PREFIX } } } });
+    await prisma.picking_order.deleteMany({ where: { picking_order_no: { startsWith: PREFIX } } });
+    await prisma.material_issue_request_line.deleteMany({ where: { material_issue_request: { issue_request_no: { startsWith: PREFIX } } } });
+    await prisma.material_issue_request.deleteMany({ where: { issue_request_no: { startsWith: PREFIX } } });
     await prisma.lot.deleteMany({ where: { lot_no: { startsWith: PREFIX } } });
     await prisma.work_order.deleteMany({ where: orderScope });
     await prisma.production_plan.deleteMany({ where: { plan_no: { startsWith: PREFIX } } });

@@ -40,7 +40,6 @@ function checkVersion(row: ImportRow): ErrorItem[] {
   const v = row.version;
   const errors: ErrorItem[] = [];
   const required: [keyof ImportRow['version'], string][] = [
-    ['effectiveFrom', '유효 시작일'],
     ['samplingMethodCode', '샘플링 방식'],
     ['inspectionFrequencyCode', '검사 주기'],
   ];
@@ -48,12 +47,6 @@ function checkVersion(row: ImportRow): ErrorItem[] {
     // 읽으면서 이미 사유를 단 칸(기준서 주기를 풀지 못함 등)에는 「비어 있다」를 겹쳐 달지 않는다.
     const explained = row.errors.some((error) => error.field === field);
     if (v[field] === null && !explained) errors.push(fail(row, field, ERROR_CODE.REQUIRED, `${label}이 비어 있습니다.`));
-  }
-  for (const field of ['effectiveFrom', 'effectiveTo'] as const) {
-    const value = v[field];
-    if (value !== null && !isDate(value)) {
-      errors.push(fail(row, field, ERROR_CODE.INVALID, `날짜는 2026-10-01 형식이어야 합니다(받은 값: ${value}).`));
-    }
   }
   if (v.samplingRatio !== null && !(v.samplingRatio > 0 && v.samplingRatio <= 100)) {
     errors.push(fail(row, 'samplingRatio', ERROR_CODE.INVALID, '샘플 비율(%)은 0 초과 100 이하여야 합니다.'));
@@ -116,12 +109,6 @@ function tooLong(row: ImportRow, fields: [string, string | null, number][]): Err
   return fields
     .filter(([, value, max]) => value !== null && value.length > max)
     .map(([field, , max]) => fail(row, field, ERROR_CODE.INVALID, `${max}자를 넘을 수 없습니다.`));
-}
-
-function isDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 /** 엑셀이 매긴 행 번호를 문구에 붙인다 — 사용자가 엑셀에서 찾는 번호다. */

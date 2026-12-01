@@ -5,7 +5,8 @@ import { LotImpactService } from './lot-impact.service';
 
 /** omf-all-around#108 — 자재 LOT → 생산 LOT(장부 P-52) · 계보 기준(#166 · P-107). */
 describe('LotImpactService', () => {
-  const service = (consumptions: unknown[], lots: unknown[], exists = true, traced: bigint[] = [], related: bigint[] = []) => {
+  /** 최종 마감 줄(피처 017) — 기본은 모든 W/O 가 배포 전 마감(LEGACY · 지금 규칙 그대로). `method=null` 이면 최종 마감 전. */
+  const service = (consumptions: unknown[], lots: unknown[], exists = true, traced: bigint[] = [], related: bigint[] = [], method: string | null = 'LEGACY') => {
     const lotFindMany = jest.fn().mockResolvedValue(lots);
     const relationFindMany = jest.fn((args: { where: { source_lot_id?: bigint } }) =>
       Promise.resolve(
@@ -20,6 +21,8 @@ describe('LotImpactService', () => {
       lot_relation: { findMany: relationFindMany },
       lot: { findUnique: jest.fn().mockResolvedValue(exists ? { lot_id: 5n } : null), findMany: lotFindMany },
       material_consumption: { findMany: jest.fn().mockResolvedValue(consumptions) },
+      work_order_final_close: { findMany: jest.fn((args: { where: { work_order_id: { in: bigint[] } } }) =>
+        Promise.resolve(method === null ? [] : args.where.work_order_id.in.map((work_order_id) => ({ work_order_id, method_code: method })))) },
     } as unknown as PrismaService;
     return { impacts: new LotImpactService(prisma), lotFindMany };
   };
@@ -39,6 +42,19 @@ describe('LotImpactService', () => {
         source_type_code: 'WORK_ORDER',
         OR: [{ source_id: { in: [41n] } }, { source_id: { in: [] }, lot_id: { in: [] } }],
       },
+    }));
+  });
+
+  it('Q4·FR-005 최종 마감 전 W/O 는 생산 LOT 을 내지 않는다 · Q6 최종 마감 W/O 는 매칭 줄만(FINAL_CLOSE_ESTIMATE)', async () => {
+    const open = service([{ work_order: { work_order_id: 41n, work_order_no: 'WO-41' } }], [], true, [], [], null);
+    await expect(open.impacts.affectedProductionLots(5)).resolves.toMatchObject({ items: [] });
+    expect(open.lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { source_id: { in: [] }, lot_id: { in: [] } }] },
+    }));
+    const final = service([{ work_order: { work_order_id: 41n, work_order_no: 'WO-41' } }], [], true, [41n], [90n], 'MANUAL');
+    await expect(final.impacts.affectedProductionLots(5)).resolves.toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE' });
+    expect(final.lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { source_id: { in: [41n] }, lot_id: { in: [90n] } }] },
     }));
   });
 

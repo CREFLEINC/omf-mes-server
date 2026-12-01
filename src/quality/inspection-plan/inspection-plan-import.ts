@@ -21,8 +21,6 @@ const HEADERS: Record<string, readonly string[]> = {
   inspectionTypeCode: ['검사유형', '검사구분', 'inspectiontypecode'],
   itemCode: ['품목코드', '품번', 'itemcode'],
   processCode: ['공정코드', 'processcode'],
-  effectiveFrom: ['유효시작일', '적용시작일', 'effectivefrom'],
-  effectiveTo: ['유효종료일', '적용종료일', 'effectiveto'],
   samplingMethodCode: ['샘플링방식', '샘플방식', 'samplingmethodcode'],
   samplingRatio: ['샘플비율', '샘플비율%', 'samplingratio'],
   samplingQty: ['샘플개수', '샘플수', '샘플수량', 'samplingqty'],
@@ -67,8 +65,6 @@ export interface ImportRow {
     processCode: string | null;
   };
   version: {
-    effectiveFrom: string | null;
-    effectiveTo: string | null;
     samplingMethodCode: string | null;
     samplingRatio: number | null;
     samplingQty: number | null;
@@ -134,8 +130,6 @@ export async function parseInspectionPlanWorkbook(buffer: Buffer): Promise<Impor
       processCode: text(cell(cells, 'processCode')),
     },
     version: {
-      effectiveFrom: date(cell(cells, 'effectiveFrom')),
-      effectiveTo: date(cell(cells, 'effectiveTo')),
       samplingMethodCode: upper(cell(cells, 'samplingMethodCode')),
       samplingRatio: number(cell(cells, 'samplingRatio')),
       samplingQty: number(cell(cells, 'samplingQty')),
@@ -220,17 +214,6 @@ function number(cell: unknown): number | null {
   if (value === null) return null;
   const parsed = Number(value.replace(/,/g, ''));
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/**
- * 날짜 셀은 exceljs 가 UTC 자정의 `Date` 로 준다 — 날짜 부분만 쓴다(타임존 변환 없음).
- * 글자로 친 `2026.10.01`·`2026/10/01` 도 받는다.
- */
-function date(cell: unknown): string | null {
-  const value = text(cell);
-  if (value === null) return null;
-  const normalized = value.replace(/[./]/g, '-');
-  return /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? normalized : value;
 }
 
 /** 필수·자동판정 칸 — 현장에서 쓰는 표기를 받는다. 모르는 값은 `null`(기본값)로 둔다. */

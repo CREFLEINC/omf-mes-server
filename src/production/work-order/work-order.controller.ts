@@ -31,6 +31,8 @@ import { ValidationReport, validateWorkOrder } from './validation';
 import { WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseActor, WorkOrderCloseService } from './work-order-close.service';
 import { WorkOrderDailyResultsService } from './work-order-daily-results.service';
+import { finalClosePreview } from './final-close-preview';
+import { WorkOrderFinalizeService } from './work-order-finalize.service';
 import { WorkOrderListQuery } from './work-order-list-where';
 import { WorkOrderDetailQuery, WorkOrderListItem, WorkOrderQueryService } from './work-order-query.service';
 import { WorkOrderResourcePlanCreate, WorkOrderResourcePlanService } from './work-order-resource-plan.service';
@@ -61,6 +63,7 @@ export class WorkOrderController {
     private readonly transitions: WorkOrderTransitionService,
     private readonly releases: WorkOrderReleaseService,
     private readonly closes: WorkOrderCloseService,
+    private readonly finalizes: WorkOrderFinalizeService,
     private readonly cancels: WorkOrderCancelService,
     private readonly resourcePlans: WorkOrderResourcePlanService,
     private readonly dailyResults: WorkOrderDailyResultsService,
@@ -202,6 +205,32 @@ export class WorkOrderController {
       await this.closes.close(workOrderId, version, body, closeActor(request));
       return (await this.queries.detail(workOrderId, {})).view;
     }, FAMILY_CONFLICT_CODE);
+  }
+
+  /**
+   * 최종 마감(피처 017) — 관리웹 계정만(`W-02-05-FINAL`). 마감 안 된 W/O 면 같은 트랜잭션에서 마감을 먼저 한다.
+   * 200 본문은 상세 뷰에 만든 매칭 줄 수(`matchedRelationCount`)를 더한 것이다.
+   */
+  @Post(':workOrderId\\:finalize')
+  @Contract('POST /production/work-orders/{workOrderId}:finalize')
+  @HttpCode(HttpStatus.OK)
+  finalize(
+    @Req() request: Request,
+    @Param('workOrderId', ParseIntPipe) workOrderId: number,
+    @Body() body: WorkOrderClose,
+  ) {
+    const version = versionOf(request);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
+      const matchedRelationCount = await this.finalizes.finalize(workOrderId, version, body, userOf(request));
+      return { ...(await this.queries.detail(workOrderId, {})).view, matchedRelationCount };
+    }, FAMILY_CONFLICT_CODE);
+  }
+
+  /** 최종 마감 화면의 안내 — 품목마다 출고·투입 스캔·반납·쓴 양·소요량·남은 양(피처 017 FR-009). 저장하지 않는다. */
+  @Get(':workOrderId/final-close-preview')
+  @Contract('GET /production/work-orders/{workOrderId}/final-close-preview')
+  finalClosePreviewOf(@Param('workOrderId', ParseIntPipe) workOrderId: number) {
+    return finalClosePreview(this.prisma, workOrderId);
   }
 
   @Post(':workOrderId\\:cancel')

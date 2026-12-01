@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, optional, referencePage, referenceWhere, toDateString } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, referencePage, referenceWhere, toDateString } from '../../common/master';
 
 /** 설비를 FK 로 가리키는 자리 전부 — 스물두 곳이다. e2e 가 `pg_constraint` 로 대조한다. */
 export const EQUIPMENT_REFERRERS: readonly Referrer[] = [
@@ -81,9 +81,10 @@ export interface EquipmentWrite {
   precisionUomId?: number | null;
 }
 
-export interface EquipmentCreate extends EquipmentWrite {
+export interface EquipmentCreate extends Omit<EquipmentWrite, 'equipmentCode'> {
   plantId: number;
-  equipmentCode: string;
+  /** 비우면 서버가 `EQ-{SEQ4}` 로 매긴다 — `nextPlantCode`. */
+  equipmentCode?: string | null;
 }
 
 export interface EquipmentQuery extends ReferenceQuery {
@@ -158,23 +159,25 @@ export class EquipmentService {
   async create(input: EquipmentCreate): Promise<EquipmentView> {
     await this.assertWritable(input);
     return view(
-      await this.prisma.equipment.create({
-        data: {
-          plant_id: input.plantId,
-          equipment_code: input.equipmentCode,
-          equipment_name: input.equipmentName,
-          equipment_type_code: input.equipmentTypeCode,
-          calibration_required: input.calibrationRequired,
-          // 새 설비는 운용 중이다 — 폐기는 `:dispose` 로만 간다(B-16).
-          status_code: 'IN_SERVICE',
-          ...optional('production_line_id', input.productionLineId),
-          ...optional('process_id', input.processId),
-          ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
-          ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
-          ...optional('precision_value', input.precisionValue),
-          ...optional('precision_uom_id', input.precisionUomId),
-        },
-      }),
+      await this.prisma.$transaction(async (tx) =>
+        tx.equipment.create({
+          data: {
+            plant_id: input.plantId,
+            equipment_code: givenCode(input.equipmentCode) ?? (await nextPlantCode(tx, 'EQ', input.plantId)),
+            equipment_name: input.equipmentName,
+            equipment_type_code: input.equipmentTypeCode,
+            calibration_required: input.calibrationRequired,
+            // 새 설비는 운용 중이다 — 폐기는 `:dispose` 로만 간다(B-16).
+            status_code: 'IN_SERVICE',
+            ...optional('production_line_id', input.productionLineId),
+            ...optional('process_id', input.processId),
+            ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
+            ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
+            ...optional('precision_value', input.precisionValue),
+            ...optional('precision_uom_id', input.precisionUomId),
+          },
+        }),
+      ),
     );
   }
 
@@ -279,7 +282,7 @@ export class EquipmentService {
     };
   }
 
-  private async assertWritable(input: EquipmentWrite): Promise<void> {
+  private async assertWritable(input: Omit<EquipmentWrite, 'equipmentCode'>): Promise<void> {
     // ⛔ 계약 — 「calibrationRequired 가 참이면 주기 두 칸이 함께 필요하다.
     // 주기 없이는 차기 예정일을 산출할 수 없다」. 주기 없이 참으로 두면 검교정 대상인데
     // 언제 해야 하는지 아무도 모르는 설비가 생긴다.

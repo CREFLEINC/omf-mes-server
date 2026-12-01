@@ -27,7 +27,9 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { seedRoute } from './approval-request.fixture';
+import { deleteIssuesByPrefix, ensureIssuedToWorkOrder } from './support/work-order-issue';
 
 const LOGIN_ID = 'e2e-pr-probe';
 const NOPERM_ID = 'e2e-pr-noperm';
@@ -966,14 +968,22 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
   });
 
   /**
-   * omf-all-around#166 · 장부 P-107 — 실적이 투입 자재 LOT → 생산 LOT 계보를 남기고, 조회가 그것을 읽는다.
+   * omf-all-around#166 · 장부 P-107 — 투입 자재 LOT → 생산 LOT 계보를 조회가 읽는다.
+   * ⭐ 피처 017(FR-004) — 실적은 계보를 만들지 않는다. 최종 마감이 투입 스캔 순서로 한 번에 잇는다(최종 마감 흐름은 017 e2e 가 본다 —
+   *    여기서는 서비스를 바로 부른다). 시리얼은 지금처럼 투입 시각 창을 그 자리에서 센다(017 결정 3).
    * 투입은 픽스처로 바로 심는다(투입 등록 경로 자체는 `production-material-consumption` e2e 가 본다).
    */
-  describe('투입 자재 계보 (#166)', () => {
+  describe('투입 자재 계보 (#166 · 피처 017)', () => {
     const at = (hour: number) => `2026-09-06T${String(hour).padStart(2, '0')}:00:00.000Z`;
 
-    it('실적 구간의 투입 LOT 을 배분 생산 LOT 에 잇고, 생산 LOT·시리얼·자재 LOT 조회가 계보를 읽는다', async () => {
-      const workOrderId = BigInt(recordingWorkOrderId);
+    it('US1-3·FR-004 실적은 계보를 만들지 않고, 최종 마감 뒤 생산 LOT·시리얼·자재 LOT 조회가 계보를 읽는다', async () => {
+      // 이 시험만의 W/O — 등록 대상 W/O 는 앞 시험들의 실적·정정 상신이 얹혀 최종 마감 몫이 갈린다.
+      const base = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(recordingWorkOrderId) } });
+      const own = await prisma.work_order.create({ data: {
+        work_order_no: `${PREFIX}-WOG-${randomUUID().slice(0, 6)}`, production_plan_id: base.production_plan_id, routing_operation_id: base.routing_operation_id,
+        item_id: base.item_id, order_qty: 100, uom_id: base.uom_id, status_code: 'IN_PROGRESS', released_at: base.released_at,
+      } });
+      const workOrderId = own.work_order_id;
       const slot = await prisma.lot.create({
         data: {
           lot_no: `${PREFIX}-LOT-G1`,
@@ -994,7 +1004,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
           data: {
             lot_no: `${PREFIX}-ML-${suffix}`,
             item_id: ids.item,
-            lot_type_code: 'PRODUCT',
+            lot_type_code: 'MATERIAL',
             plant_id: ids.plant,
             initial_qty: 100,
             uom_id: ids.uom,
@@ -1020,6 +1030,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
             idempotency_key: `${PREFIX}-MC-${suffix}-${randomUUID()}`,
           },
         });
+      // 자재 매칭은 W/O 출고 순서다(피처 020 FR-019) — A·B 를 10 씩 그 W/O 로 내보낸다. 020 전 W/O(consumption_reconcile=false)라 대조하지 않는다.
+      for (const [lot, hour] of [[first, 3], [second, 5]] as const) {
+        await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: lot.lot_id, qty: 10, at: at(hour), locationId: ids.wipLocation, prefix: PREFIX });
+      }
       // 앞선 실적(03시) 뒤로 A 를 넣고 06시에 B 로 바꿨다 — 10시 실적 구간에 둘 다 든다.
       await consume('A', first.lot_id, 4);
       await consume('B', second.lot_id, 6);
@@ -1030,7 +1044,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .set('Idempotency-Key', randomUUID())
         .set('X-Worker-No', `${PREFIX}-WK`)
         .send({
-          workOrderId: recordingWorkOrderId,
+          workOrderId: Number(workOrderId),
           uomId: Number(ids.uom),
           resultSourceCode: 'MANUAL',
           occurredAt: at(10),
@@ -1039,6 +1053,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         })
         .expect(201);
 
+      expect(created.body.productionResultId).toEqual(expect.any(Number));
+      expect(await prisma.lot_relation.count({ where: { target_lot_id: slot.lot_id } })).toBe(0);
+      await prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, workOrderId, 'AUTO'));
+
       const relations = await prisma.lot_relation.findMany({
         where: { target_lot_id: slot.lot_id },
         orderBy: { source_lot_id: 'asc' },
@@ -1046,22 +1064,22 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(relations.map((row) => row.source_lot_id)).toEqual([first.lot_id, second.lot_id]);
       expect(relations[0]).toMatchObject({
         relation_type_code: 'CONSUMED',
-        allocation_method_code: 'INPUT_TIME_WINDOW',
+        allocation_method_code: 'FINAL_CLOSE_ISSUE_ORDER',
         trace_accuracy_code: 'ESTIMATED',
-        source_event_type_code: 'PRODUCTION_RESULT',
-        source_event_id: BigInt(created.body.productionResultId),
+        source_event_type_code: 'WORK_ORDER_FINAL_CLOSE',
+        source_event_id: workOrderId,
       });
-      expect(Number(relations[0].relation_qty)).toBe(8);
+      expect(relations.map((row) => [Number(row.relation_qty), Number(row.material_qty)])).toEqual([[8, 10], [8, 10]]);
 
       const inputs = await request(app.getHttpServer())
         .get(`${LOTS}/${String(slot.lot_id)}/input-materials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(inputs.body).toMatchObject({ basis: 'LOT_GENEALOGY_ESTIMATE' });
+      expect(inputs.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE' });
       expect(inputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`, `${PREFIX}-ML-B`]);
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}/input-materials', 200)(inputs.body)).toBe(true);
 
-      // 05시에 만든 시리얼은 A 만 썼다.
+      // 시리얼은 최종 마감 뒤 그 생산 LOT 의 계보 자재다(피처 020 FR-023) — 생산 시각 창이 아니다.
       await prisma.serial_number.create({
         data: {
           serial_no: `${PREFIX}-SN-G1`,
@@ -1075,26 +1093,26 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .get(`/api/trace/serial-numbers/${PREFIX}-SN-G1/input-materials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(serialInputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`]);
+      expect(serialInputs.body.items.map((row: { lotNo: string }) => row.lotNo)).toEqual([`${PREFIX}-ML-A`, `${PREFIX}-ML-B`]);
 
       const used = await request(app.getHttpServer())
         .get(`${LOTS}/${String(first.lot_id)}/used-serials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(used.body).toMatchObject({ basis: 'LOT_GENEALOGY_ESTIMATE', page: { total: 1 } });
+      expect(used.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', page: { total: 1 } });
       expect(used.body.items[0]).toMatchObject({ serialNo: `${PREFIX}-SN-G1`, lotId: Number(slot.lot_id) });
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}/used-serials', 200)(used.body)).toBe(true);
       const unused = await request(app.getHttpServer())
         .get(`${LOTS}/${String(second.lot_id)}/used-serials`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(unused.body.page.total).toBe(0);
+      expect(unused.body.page.total).toBe(1);
 
       const affected = await request(app.getHttpServer())
         .get(`${LOTS}/${String(first.lot_id)}/affected-production-lots`)
         .set('Cookie', cookie)
         .expect(200);
-      expect(affected.body.basis).toBe('LOT_GENEALOGY_ESTIMATE');
+      expect(affected.body.basis).toBe('FINAL_CLOSE_ESTIMATE');
       expect(affected.body.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(slot.lot_id)]);
     });
   });
@@ -1516,11 +1534,14 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     });
     await prisma.serial_number.deleteMany({ where: { lot: plantScope } });
     await prisma.material_consumption.deleteMany({ where: { work_order: orderScope } });
+    await deleteIssuesByPrefix(prisma, PREFIX);
     await prisma.production_result_lot_allocation.deleteMany({
       where: { production_result: { work_order: orderScope } },
     });
     await prisma.production_result.deleteMany({ where: { work_order: orderScope } });
     await prisma.lot.deleteMany({ where: plantScope });
+    // 최종 마감 줄(피처 017) — 계보 시험이 최종 마감한 W/O 를 지우기 전에.
+    await prisma.work_order_final_close.deleteMany({ where: { work_order: orderScope } });
     await prisma.work_order.deleteMany({ where: orderScope });
     await prisma.production_plan.deleteMany({ where: { plan_no: { startsWith: PREFIX } } });
     await prisma.production_order.deleteMany({ where: { production_order_no: { startsWith: PREFIX } } });

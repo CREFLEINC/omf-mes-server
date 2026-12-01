@@ -7654,7 +7654,7 @@
      "quality"
     ],
     "summary": "검사기준 복사",
-    "description": "원본 기준의 버전(sourceVersionId) 하나에서 버전 설정 · 검사 항목을 가져와 새 기준과 그 작성중 버전 1 을 만든다. 도면은 가져오지 않는다. 기준 머리 검증은 검사기준 등록(POST /quality/inspection-plans)과 같다. 중간에 실패하면 만든 기준 · 버전을 남기지 않는다. 근거: omf-all-around#255",
+    "description": "원본 기준의 버전(sourceVersionId) 하나에서 버전 설정 · 검사 항목을 가져와 새 기준과 그 작성중 버전 1 을 만든다. 도면은 가져오지 않는다. 적용 기간도 가져오지 않는다 — 시작일은 복사한 날(현장 날짜), 종료일은 비운다(사용자 결정 2026-11-30). 기준 머리 검증은 검사기준 등록(POST /quality/inspection-plans)과 같다. 중간에 실패하면 만든 기준 · 버전을 남기지 않는다. 근거: omf-all-around#255",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -7781,7 +7781,7 @@
      "quality"
     ],
     "summary": "검사기준 버전 최초 등록 (버전 1)",
-    "description": "기준에 아직 버전이 하나도 없을 때만 쓴다 — planVersion 을 항상 1로, statusCode 를 항상 작성중으로 채운다. 두 번째 이후 버전은 이 경로가 아니라 최신(확정) 버전 위에서 :new-revision 을 호출해 만든다. uq_inspection_plan_version 위반은 400(UNIQUE_VIOLATION). 근거: W-06-02 §5-1 「신규 버전」(기준에 버전이 없는 경우)",
+    "description": "기준에 아직 버전이 하나도 없을 때만 쓴다 — planVersion 을 항상 1로, statusCode 를 항상 작성중으로 채운다. 적용 시작일은 등록한 날(현장 날짜 Asia/Ho_Chi_Minh), 종료일은 비운다 — 요청에 실어도 무시한다(사용자 결정 2026-11-30). 두 번째 이후 버전은 이 경로가 아니라 최신(확정) 버전 위에서 :new-revision 을 호출해 만든다. uq_inspection_plan_version 위반은 400(UNIQUE_VIOLATION). 근거: W-06-02 §5-1 「신규 버전」(기준에 버전이 없는 경우)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -7906,7 +7906,7 @@
      "quality"
     ],
     "summary": "검사기준 버전 수정",
-    "description": "상태=작성중일 때만 허용한다 — W-06-01 §5-4 와 같은 규칙을 적용한다(다만 근거는 status_code 의 존재와 inspection_item_spec 에 version_no 가 없다는 구조에서 읽은 것이다 [추정] — W-06-02 §5-4). 상태≠작성중이면 400(ErrorResponse, code=STATE_LOCKED). planVersion·statusCode 는 이 API 로 바꾸지 않고 :new-revision·:confirm·:obsolete 로만 전이한다. ck_inspection_plan_version_dates — effectiveTo 는 있으면 effectiveFrom 이상. 샘플 비율(%)이 정본이다(samplingRatio) — 확정 2026-07-15·재확인 2026-08-18. 낙관적 잠금은 공유계약 B-1. 근거: W-06-02 §4-B·§5-4",
+    "description": "상태=작성중일 때만 허용한다 — W-06-01 §5-4 와 같은 규칙을 적용한다(다만 근거는 status_code 의 존재와 inspection_item_spec 에 version_no 가 없다는 구조에서 읽은 것이다 [추정] — W-06-02 §5-4). 상태≠작성중이면 400(ErrorResponse, code=STATE_LOCKED). planVersion·statusCode 는 이 API 로 바꾸지 않고 :new-revision·:confirm·:obsolete 로만 전이한다. 적용 시작일·종료일은 이 API 로 바꾸지 않는다 — 요청에 실어도 무시한다(사용자 결정 2026-11-30). 샘플 비율(%)이 정본이다(samplingRatio) — 확정 2026-07-15·재확인 2026-08-18. 낙관적 잠금은 공유계약 B-1. 근거: W-06-02 §4-B·§5-4",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -8074,7 +8074,7 @@
      "quality"
     ],
     "summary": "신규 버전 발행 (최신 버전 복사)",
-    "description": "지정한 버전을 복사해 planVersion+1 의 작성중 버전을 새로 만든다 — 샘플링·판정 설정과 검사 항목 라인 전부를 함께 복제한다. 지정한 버전의 상태가 확정이어야 한다 — 상태≠확정이면 400(ErrorResponse, code=STATE_LOCKED). 라인도 함께 복제되지만 응답은 헤더(버전)만 반환한다 — 화면은 이어서 GET .../items 로 복제된 라인을 받는다. 근거: W-06-02 §5-1 「신규 버전」",
+    "description": "지정한 버전을 복사해 planVersion+1 의 작성중 버전을 새로 만든다 — 샘플링·판정 설정과 검사 항목 라인 전부를 함께 복제한다. 적용 기간은 복사하지 않는다 — 시작일은 발행한 날(현장 날짜), 종료일은 비운다(사용자 결정 2026-11-30). 지정한 버전의 상태가 확정이어야 한다 — 상태≠확정이면 400(ErrorResponse, code=STATE_LOCKED). 라인도 함께 복제되지만 응답은 헤더(버전)만 반환한다 — 화면은 이어서 GET .../items 로 복제된 라인을 받는다. 근거: W-06-02 §5-1 「신규 버전」",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -8218,7 +8218,7 @@
      "quality"
     ],
     "summary": "버전 사용 중지",
-    "description": "확정 → 사용 중지(상태값 OBSOLETE · 화면 이름 「사용 중지」). 재사용(`:reactivate`)으로 확정에 되돌린다(omf-all-around#258). 상태≠확정이면 400(code=STATE_LOCKED). 근거: W-06-02 §5-1",
+    "description": "확정 → 사용 중지(상태값 OBSOLETE · 화면 이름 「사용 중지」). 재사용(`:reactivate`)으로 확정에 되돌린다(omf-all-around#258). 적용 종료일을 사용 중지한 날(현장 날짜)로 채운다 — 시작일이 그보다 뒤인 옛 버전은 시작일과 같게 둔다(사용자 결정 2026-11-30). 상태≠확정이면 400(code=STATE_LOCKED). 근거: W-06-02 §5-1",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -8290,7 +8290,7 @@
      "quality"
     ],
     "summary": "버전 재사용",
-    "description": "사용 중지 → 확정(omf-all-around#258). 다른 확정 버전은 그대로 둔다(확정과 같은 규칙). 내용은 사용 중지 때 그대로라 확정 전 검사를 다시 하지 않는다. 상태≠사용 중지이면 400(code=STATE_LOCKED). 같은 기준에 더 새 확정 버전이 있으면 다시 써도 검사에 쓰이지 않아 400(code=STATE_LOCKED · 그 버전 번호를 알린다). 그 사이 상태가 바뀌었으면 400(code=STATE_LOCKED). 근거: W-06-02 §5-1",
+    "description": "사용 중지 → 확정(omf-all-around#258). 다른 확정 버전은 그대로 둔다(확정과 같은 규칙). 내용은 사용 중지 때 그대로라 확정 전 검사를 다시 하지 않는다. 적용 종료일을 비운다 — 남기면 그날 뒤로 검사 의뢰가 이 버전을 찾지 못한다(사용자 결정 2026-11-30). 상태≠사용 중지이면 400(code=STATE_LOCKED). 같은 기준에 더 새 확정 버전이 있으면 다시 써도 검사에 쓰이지 않아 400(code=STATE_LOCKED · 그 버전 번호를 알린다). 그 사이 상태가 바뀌었으면 400(code=STATE_LOCKED). 근거: W-06-02 §5-1",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -19425,7 +19425,7 @@
      "quality"
     ],
     "summary": "검사기준 엑셀 올리기",
-    "description": "⭐ 선행 구현(P-140) — 설계 사본에 서버가 먼저 적은 자리다. 한 행 = 검사 항목 하나, 같은 기준코드 행들이 기준 하나·작성중 버전 하나가 된다. 첫 시트만 읽고 머리글 이름으로 열을 찾는다. 첫 줄이 머리글 표가 아니면 고객사 검사기준서(TCKT) 서식으로 읽는다 — 기준서 한 장이 기준 하나(Code No. 가 여럿이면 품목마다 하나)이고 샘플 비율(%)은 채우지 않는다 — 비율 없는 작성중 버전으로 두고 확정할 때 막는다(omf-all-around#201). 새 기준코드는 기준 등록 → 버전 등록 → 항목 저장, 이미 있는 기준코드는 신규 버전 발행 → 버전 설정 저장 → 항목 저장을 차례로 부른다(각 단계의 검증·오류 문구가 그대로다). 통째로 되돌리지 않는다 — 기준코드 묶음 단위로 성공·실패를 돌려주고, 실패한 묶음이 만든 기준·버전은 지운다. 확정은 하지 않는다 — 응답 `created` 에 묶음마다 만든 작성중 버전 id 를 실어, 화면이 이어서 [확정](`:confirm`)을 부른다(omf-all-around#208). 기준서의 「Bản vẽ」 아래 · 항목 표 왼쪽 그림(PNG·JPEG)을 만든 버전의 도면으로 붙인다(다시 올리면 바꾼다 · 장부 P-155 · omf-all-around#211). 가로·세로가 모두 100px 보다 작은 그림(동그라미 번호·측정 기호)은 도면으로 붙이지 않는다(omf-all-around#208). 파일은 보관하지 않는다. 근거: W-06-02 §5-1 「엑셀 업로드」 · omf-all-around#199",
+    "description": "⭐ 선행 구현(P-140) — 설계 사본에 서버가 먼저 적은 자리다. 한 행 = 검사 항목 하나, 같은 기준코드 행들이 기준 하나·작성중 버전 하나가 된다. 첫 시트만 읽고 머리글 이름으로 열을 찾는다. 첫 줄이 머리글 표가 아니면 고객사 검사기준서(TCKT) 서식으로 읽는다 — 기준서 한 장이 기준 하나(Code No. 가 여럿이면 품목마다 하나)이고 샘플 비율(%)은 채우지 않는다 — 비율 없는 작성중 버전으로 두고 확정할 때 막는다(omf-all-around#201). 새 기준코드는 기준 등록 → 버전 등록 → 항목 저장, 이미 있는 기준코드는 신규 버전 발행 → 버전 설정 저장 → 항목 저장을 차례로 부른다(각 단계의 검증·오류 문구가 그대로다). 통째로 되돌리지 않는다 — 기준코드 묶음 단위로 성공·실패를 돌려주고, 실패한 묶음이 만든 기준·버전은 지운다. 확정은 하지 않는다 — 응답 `created` 에 묶음마다 만든 작성중 버전 id 를 실어, 화면이 이어서 [확정](`:confirm`)을 부른다(omf-all-around#208). 기준서의 「Bản vẽ」 아래 · 항목 표 왼쪽 그림(PNG·JPEG)을 만든 버전의 도면으로 붙인다(다시 올리면 바꾼다 · 장부 P-155 · omf-all-around#211). 가로·세로가 모두 100px 보다 작은 그림(동그라미 번호·측정 기호)은 도면으로 붙이지 않는다(omf-all-around#208). 적용 시작일·종료일 열은 읽지 않는다 — 버전 등록·신규 버전 발행이 그날로 정한다(사용자 결정 2026-11-30). 파일은 보관하지 않는다. 근거: W-06-02 §5-1 「엑셀 업로드」 · omf-all-around#199",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -20857,8 +20857,7 @@
     "x-source-table": "planning.routing",
     "type": "object",
     "required": [
-     "itemId",
-     "routingCode"
+     "itemId"
     ],
     "description": "Routing 최초 등록(Rev 1) 요청 — 품목에 Rev 가 하나도 없을 때만 쓴다. routingVersion 은 서버가 항상 1로, statusCode 는 항상 작성중으로 채운다. 근거: W-06-01 §4-A · §5-1",
     "properties": {
@@ -20871,9 +20870,12 @@
      },
      "routingCode": {
       "x-source-column": "routing_code",
-      "type": "string",
+      "type": [
+       "string",
+       "null"
+      ],
       "maxLength": 50,
-      "description": "uq_routing — itemId 내 유일. 공백만 불가",
+      "description": "uq_routing — itemId 내 유일. ⭐ 비우면(생략 · null · 공백만) 서버가 `RT-{품목 코드}-01` 로 붙인다 — 50자를 넘으면 `RT-01` 이다(사용자 결정 2026-11-30). 적은 값은 그대로 쓴다.",
       "example": "STANDARD",
       "x-no-code-key": "코드 그룹이 아니다 — Routing 마스터 «한 건»을 가리키는 인스턴스 식별자다. 값 목록이 있는 것이 아니라 그 마스터의 행이 곧 값이다."
      },
@@ -21038,8 +21040,9 @@
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
       "type": "boolean",
-      "default": false,
-      "example": false
+      "default": true,
+      "example": true,
+      "description": "투입 스캔 사용(피처 017 FR-025) — 켜짐(기본): POP 투입 스캔이 최종 마감 매칭 재료다. 꺼짐: POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다. 추적 시스템 연동이 만드는 자동 Routing 은 꺼짐이다. 화면 이름 「투입 스캔 사용」"
      },
      "productionResultManaged": {
       "x-source-column": "production_result_managed",
@@ -21182,8 +21185,9 @@
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
       "type": "boolean",
-      "default": false,
-      "example": false
+      "default": true,
+      "example": true,
+      "description": "투입 스캔 사용(피처 017 FR-025) — 켜짐(기본): POP 투입 스캔이 최종 마감 매칭 재료다. 꺼짐: POP 투입을 받지 않고(400) 최종 마감이 W/O 출고(또는 앞 공정 반제품)로 매칭한다. 추적 시스템 연동이 만드는 자동 Routing 은 꺼짐이다. 화면 이름 「투입 스캔 사용」"
      },
      "productionResultManaged": {
       "x-source-column": "production_result_managed",
@@ -23585,6 +23589,7 @@
       "x-source-column": "effective_from",
       "type": "string",
       "format": "date",
+      "description": "버전을 처음 저장한 날 — 등록·신규 버전 발행·기준 복사·엑셀 올리기가 그날(현장 날짜 Asia/Ho_Chi_Minh)로 채우고 바꾸지 않는다(사용자 결정 2026-11-30)",
       "example": "2026-08-04"
      },
      "effectiveTo": {
@@ -23594,7 +23599,7 @@
        "null"
       ],
       "format": "date",
-      "description": "ck_inspection_plan_version_dates — 있으면 effectiveFrom 이상",
+      "description": "사용 중지(:obsolete)한 날(현장 날짜). 재사용(:reactivate)하면 비운다. 서버만 채운다(사용자 결정 2026-11-30). ck_inspection_plan_version_dates — 있으면 effectiveFrom 이상",
       "example": "2026-08-04"
      },
      "samplingMethodCode": {
@@ -23735,31 +23740,15 @@
     "type": "object",
     "required": [
      "inspectionPlanId",
-     "effectiveFrom",
      "samplingMethodCode"
     ],
-    "description": "검사기준 버전 최초 등록(버전 1) 요청 — 기준에 버전이 하나도 없을 때만 쓴다. planVersion 은 서버가 항상 1로, statusCode 는 항상 작성중으로 채운다. 근거: W-06-02 §4-B·§5-1",
+    "description": "검사기준 버전 최초 등록(버전 1) 요청 — 기준에 버전이 하나도 없을 때만 쓴다. planVersion 은 서버가 항상 1로, statusCode 는 항상 작성중으로 채운다. 적용 시작일·종료일은 받지 않는다 — 서버가 등록한 날로 채운다(사용자 결정 2026-11-30). 근거: W-06-02 §4-B·§5-1",
     "properties": {
      "inspectionPlanId": {
       "x-source-column": "inspection_plan_id",
       "type": "integer",
       "format": "int64",
       "example": 1001
-     },
-     "effectiveFrom": {
-      "x-source-column": "effective_from",
-      "type": "string",
-      "format": "date",
-      "example": "2026-08-04"
-     },
-     "effectiveTo": {
-      "x-source-column": "effective_to",
-      "type": [
-       "string",
-       "null"
-      ],
-      "format": "date",
-      "example": "2026-08-04"
      },
      "samplingMethodCode": {
       "x-source-column": "sampling_method_code",
@@ -23884,26 +23873,10 @@
     "x-source-table": "quality.inspection_plan_version",
     "type": "object",
     "required": [
-     "effectiveFrom",
      "samplingMethodCode"
     ],
-    "description": "검사기준 버전 수정 요청. 상태=작성중일 때만 허용한다. inspectionPlanId·planVersion·statusCode 는 이 요청에 포함하지 않는다. 근거: W-06-02 §4-B·§5-4",
+    "description": "검사기준 버전 수정 요청. 상태=작성중일 때만 허용한다. inspectionPlanId·planVersion·statusCode 는 이 요청에 포함하지 않는다. 적용 시작일·종료일도 받지 않는다 — 서버가 정한다(사용자 결정 2026-11-30). 근거: W-06-02 §4-B·§5-4",
     "properties": {
-     "effectiveFrom": {
-      "x-source-column": "effective_from",
-      "type": "string",
-      "format": "date",
-      "example": "2026-08-04"
-     },
-     "effectiveTo": {
-      "x-source-column": "effective_to",
-      "type": [
-       "string",
-       "null"
-      ],
-      "format": "date",
-      "example": "2026-08-04"
-     },
      "samplingMethodCode": {
       "x-source-column": "sampling_method_code",
       "type": "string",
@@ -27090,7 +27063,6 @@
     "type": "object",
     "required": [
      "plantId",
-     "groupCode",
      "groupName",
      "groupTypeCode"
     ],
@@ -27101,9 +27073,13 @@
       "format": "int64"
      },
      "groupCode": {
-      "type": "string",
+      "type": [
+       "string",
+       "null"
+      ],
       "example": "PRESS-A",
       "maxLength": 50,
+      "description": "uq_production_line(plant_id, line_code). ⭐ 비우면(생략 · null · 공백만) 서버가 공장별로 `LINE-{SEQ4}` 를 붙인다 — 그 공장의 `LINE-숫자` 코드 중 가장 큰 번호 다음이라 사람이 같은 모양으로 적은 번호도 건너뛴다(사용자 결정 2026-11-30). 적은 값은 그대로 쓰고, 겹치면 400 UNIQUE_VIOLATION 이다.",
       "x-no-code-key": "코드 그룹이 아니다 — EquipmentGroup 마스터 «한 건»을 가리키는 인스턴스 식별자다. 값 목록이 있는 것이 아니라 그 마스터의 행이 곧 값이다."
      },
      "groupName": {
@@ -27259,7 +27235,6 @@
     "type": "object",
     "required": [
      "plantId",
-     "equipmentCode",
      "equipmentName",
      "equipmentTypeCode",
      "calibrationRequired"
@@ -27272,10 +27247,13 @@
       "format": "int64"
      },
      "equipmentCode": {
-      "type": "string",
+      "type": [
+       "string",
+       "null"
+      ],
       "example": "PRS-01",
       "maxLength": 50,
-      "description": "uq_equipment(plant_id, equipment_code). 호기를 포함하는 채번 규약으로 흡수한다",
+      "description": "uq_equipment(plant_id, equipment_code). 호기를 포함하는 채번 규약으로 흡수한다. ⭐ 비우면(생략 · null · 공백만) 서버가 공장별로 `EQ-{SEQ4}` 를 붙인다 — 그 공장의 `EQ-숫자` 코드 중 가장 큰 번호 다음이라 사람이 같은 모양으로 적은 번호도 건너뛴다(사용자 결정 2026-11-30). 적은 값은 그대로 쓰고, 겹치면 400 UNIQUE_VIOLATION 이다.",
       "x-no-code-key": "코드 그룹이 아니다 — Equipment 마스터 «한 건»을 가리키는 인스턴스 식별자다. 값 목록이 있는 것이 아니라 그 마스터의 행이 곧 값이다."
      },
      "equipmentName": {

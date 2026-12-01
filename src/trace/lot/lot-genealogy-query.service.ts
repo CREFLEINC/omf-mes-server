@@ -14,12 +14,15 @@ import {
 } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { fourMChangeView } from '../../quality/inspection/four-m-change';
+import { NOT_FINALIZED, workOrderTraceStates } from './final-close-state';
 
 /** 투입 시각 기준 계보로 셌다(omf-all-around#166 · 장부 P-107) — 그래도 「추정」이다. */
 export const GENEALOGY_BASIS = 'LOT_GENEALOGY_ESTIMATE';
 /** 계보가 없는 W/O(#166 배포 전 실적) — 그 W/O 의 투입 전부·생산 LOT 전부로 센다(#108 방식). */
 export const WORK_ORDER_BASIS = 'WORK_ORDER_ESTIMATE';
-export type TraceBasis = typeof GENEALOGY_BASIS | typeof WORK_ORDER_BASIS;
+/** 최종 마감 일괄 매칭(피처 017) — 투입 스캔·출고·앞 공정 반제품 순서로 덜어 낸 추정. */
+export const FINAL_CLOSE_BASIS = 'FINAL_CLOSE_ESTIMATE';
+export type TraceBasis = typeof GENEALOGY_BASIS | typeof WORK_ORDER_BASIS | typeof FINAL_CLOSE_BASIS;
 
 export interface InputMaterialView {
   lotId: number;
@@ -33,6 +36,8 @@ export interface InputMaterialView {
 export interface InputMaterials {
   basis: TraceBasis;
   items: InputMaterialView[];
+  /** 관련 W/O 가 모두 최종 마감 전이라 투입 자재를 볼 수 없다(피처 020 FR-023) — 아니면 키가 없다. */
+  traceBlockedCode?: typeof NOT_FINALIZED;
 }
 
 export interface UsedSerialView {
@@ -43,7 +48,7 @@ export interface UsedSerialView {
   producedAt?: string;
 }
 
-export type UsedSerials = PagedResponse<UsedSerialView> & { basis: TraceBasis };
+export type UsedSerials = PagedResponse<UsedSerialView> & { basis: TraceBasis; traceBlockedCode?: typeof NOT_FINALIZED };
 
 
 /**
@@ -61,7 +66,11 @@ export class LotGenealogyQueryService {
     });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
     if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [] };
-    if ((await tracedWorkOrders(this.prisma, [lot.source_id])).size === 0) {
+    // 피처 017 R-8 — 최종 마감 전 W/O 는 투입 자재를 내지 않는다(시리얼과 같이 `NOT_FINALIZED` · 피처 020 계약 §7) · 최종 마감은 매칭 줄 ·
+    // 배포 전 마감(LEGACY)은 지금 그대로.
+    const state = (await workOrderTraceStates(this.prisma, [lot.source_id])).get(lot.source_id) ?? 'OPEN';
+    if (state === 'OPEN') return { basis: FINAL_CLOSE_BASIS, items: [], traceBlockedCode: NOT_FINALIZED };
+    if (state === 'LEGACY' && (await tracedWorkOrders(this.prisma, [lot.source_id])).size === 0) {
       return { basis: WORK_ORDER_BASIS, items: await this.materials(await this.inputLotIds(lot.source_id)) };
     }
     const relations = await this.prisma.lot_relation.findMany({
@@ -69,45 +78,69 @@ export class LotGenealogyQueryService {
       distinct: ['source_lot_id'],
       select: { source_lot_id: true },
     });
-    return { basis: GENEALOGY_BASIS, items: await this.materials(relations.map((row) => row.source_lot_id)) };
+    return { basis: state === 'FINAL' ? FINAL_CLOSE_BASIS : GENEALOGY_BASIS, items: await this.materials(relations.map((row) => row.source_lot_id)) };
   }
 
   async ofSerial(serialNo: string): Promise<InputMaterials> {
     const serial = await this.prisma.serial_number.findUnique({
       where: { serial_no: serialNo },
-      select: { produced_at: true, created_at: true, lot: { select: { source_type_code: true, source_id: true } } },
+      select: { produced_at: true, created_at: true, lot_id: true, lot: { select: { source_type_code: true, source_id: true } } },
     });
     if (serial === null) throw new NotFoundException('없는 시리얼입니다.');
     if (serial.lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [] };
     const workOrderId = serial.lot.source_id;
-    if ((await tracedWorkOrders(this.prisma, [workOrderId])).size === 0) {
+    // 피처 020 FR-023 — 최종 마감 전 W/O 는 투입 자재를 내지 않고, 최종 마감 W/O 는 시리얼이 속한 생산 LOT 의 계보(매칭 줄)다.
+    // 배포 전 마감(LEGACY)만 투입 시각 창(017 결정 3)·W/O 단위 폴백 그대로다.
+    const state = (await workOrderTraceStates(this.prisma, [workOrderId])).get(workOrderId) ?? 'OPEN';
+    if (state === 'OPEN') return { basis: FINAL_CLOSE_BASIS, items: [], traceBlockedCode: NOT_FINALIZED };
+    if (state === 'FINAL') {
+      const relations = await this.prisma.lot_relation.findMany({
+        where: { target_lot_id: serial.lot_id, relation_type_code: CONSUMED_RELATION }, distinct: ['source_lot_id'], select: { source_lot_id: true },
+      });
+      return { basis: FINAL_CLOSE_BASIS, items: await this.materials(relations.map((row) => row.source_lot_id)) };
+    }
+    if (await this.untracedLegacy(workOrderId)) {
       return { basis: WORK_ORDER_BASIS, items: await this.materials(await this.inputLotIds(workOrderId)) };
     }
     const windows = await this.windowsOf(workOrderId);
     return { basis: GENEALOGY_BASIS, items: await this.materials(lotsAt(windows, madeAt(serial)).map((w) => w.lotId)) };
   }
 
-  /** 자재 LOT 이 들어간 시리얼 — 그 LOT 을 투입한 W/O 의 시리얼 중 생산 시각이 그 LOT 의 구간에 든 것. */
+  /**
+   * 자재 LOT 이 들어간 시리얼(피처 020 FR-023) — 최종 마감 W/O 는 그 LOT 이 계보로 이어진 생산 LOT 의 시리얼, 배포 전 마감(LEGACY) W/O 는
+   * 지금처럼 투입 시각 창(계보 없으면 W/O 단위). 최종 마감 전 W/O 는 빼고, 관련 W/O 가 모두 그렇다면 `NOT_FINALIZED` 다.
+   */
   async usedSerials(lotId: number, query: { page?: number; size?: number }): Promise<UsedSerials> {
     const page = pageRequest(query);
     const lot = await this.prisma.lot.findUnique({ where: { lot_id: BigInt(lotId) }, select: { lot_id: true } });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
     // 부분 출고 분할 LOT 은 이 LOT 의 일부다 — 자손이 들어간 시리얼도 낸다(피처 008 D-13).
     const family = new Set(await lotWithSplitDescendants(this.prisma, [BigInt(lotId)]));
-    const consumed = await this.prisma.material_consumption.findMany({
-      where: { lot_id: { in: [...family] } },
-      distinct: ['work_order_id'],
-      select: { work_order_id: true },
-    });
-    const workOrderIds = consumed.map((row) => row.work_order_id);
-    const traced = await tracedWorkOrders(this.prisma, workOrderIds);
+    const [consumed, related] = await Promise.all([
+      this.prisma.material_consumption.findMany({ where: { lot_id: { in: [...family] } }, distinct: ['work_order_id'], select: { work_order_id: true } }),
+      this.prisma.lot_relation.findMany({
+        where: { source_lot_id: { in: [...family] }, relation_type_code: CONSUMED_RELATION, lot_lot_relation_target_lot_idTolot: { source_type_code: WORK_ORDER_LOT_SOURCE } },
+        select: { target_lot_id: true, lot_lot_relation_target_lot_idTolot: { select: { source_id: true } } },
+      }),
+    ]);
+    const workOrderIds = [...new Set([...consumed.map((row) => row.work_order_id), ...related.map((row) => row.lot_lot_relation_target_lot_idTolot.source_id)])];
+    const states = await workOrderTraceStates(this.prisma, workOrderIds);
+    const fallback = new Set<bigint>();
     const found: UsedSerialView[] = [];
     for (const workOrderId of workOrderIds) {
-      const mine = traced.has(workOrderId)
+      const state = states.get(workOrderId) ?? 'OPEN';
+      if (state === 'OPEN') continue;
+      const finalTargets = state === 'FINAL'
+        ? new Set(related.filter((row) => row.lot_lot_relation_target_lot_idTolot.source_id === workOrderId).map((row) => row.target_lot_id))
+        : null;
+      if (state === 'LEGACY' && (await this.untracedLegacy(workOrderId))) fallback.add(workOrderId);
+      const mine = finalTargets === null && !fallback.has(workOrderId)
         ? (await this.windowsOf(workOrderId)).filter((w) => family.has(w.lotId))
         : null;
       const serials = await this.prisma.serial_number.findMany({
-        where: { lot: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId } },
+        where: finalTargets === null
+          ? { lot: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId } }
+          : { lot_id: { in: [...finalTargets] } },
         select: {
           serial_number_id: true,
           serial_no: true,
@@ -129,8 +162,20 @@ export class LotGenealogyQueryService {
       }
     }
     found.sort((a, b) => a.serialNumberId - b.serialNumberId);
-    const basis = workOrderIds.every((id) => traced.has(id)) ? GENEALOGY_BASIS : WORK_ORDER_BASIS;
-    return { basis, ...pagedResponse(found.slice(page.skip, page.skip + page.take), found.length, page) };
+    const open = workOrderIds.filter((id) => (states.get(id) ?? 'OPEN') === 'OPEN');
+    const finals = workOrderIds.filter((id) => states.get(id) === 'FINAL');
+    const blocked = workOrderIds.length > 0 && open.length === workOrderIds.length;
+    const basis = fallback.size > 0 ? WORK_ORDER_BASIS
+      : blocked || (finals.length > 0 && finals.length + open.length === workOrderIds.length) ? FINAL_CLOSE_BASIS : GENEALOGY_BASIS;
+    return {
+      basis, ...pagedResponse(found.slice(page.skip, page.skip + page.take), found.length, page), ...(blocked ? { traceBlockedCode: NOT_FINALIZED } : {}),
+    };
+  }
+
+  /** 계보가 한 줄도 없는 배포 전 마감(LEGACY) W/O — W/O 단위로 물러난다(#166 전 실적). 그 밖은 시각 창으로 센다. */
+  private async untracedLegacy(workOrderId: bigint): Promise<boolean> {
+    const state = (await workOrderTraceStates(this.prisma, [workOrderId])).get(workOrderId);
+    return state === 'LEGACY' && (await tracedWorkOrders(this.prisma, [workOrderId])).size === 0;
   }
 
   private async windowsOf(workOrderId: bigint): Promise<InputWindow[]> {

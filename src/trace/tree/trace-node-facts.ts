@@ -54,7 +54,7 @@ interface HeadRow {
   lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string; lifecycle_status_code: string | null; initial_qty: unknown;
   uom_code: string; item_id: bigint; item_code: string; item_name: string; parent_lot_id: bigint | null; source_type_code: string;
   produced_at: Date | null; split_at: Date | null; split_event_type: string | null; split_event_id: bigint | null;
-  operation_seq: number | null; process_name: string | null;
+  operation_seq: number | null; process_name: string | null; finalized: boolean | null;
 }
 
 export async function lotNodes(prisma: PrismaService, lotIds: readonly bigint[]): Promise<Map<bigint, TraceLotNode>> {
@@ -65,11 +65,13 @@ export async function lotNodes(prisma: PrismaService, lotIds: readonly bigint[])
             (SELECT MIN(pr.occurred_at) FROM production.production_result_lot_allocation pa
                JOIN production.production_result pr ON pr.production_result_id = pa.production_result_id WHERE pa.lot_id = lt.lot_id) AS produced_at,
             sr.occurred_at AS split_at, sr.source_event_type_code AS split_event_type, sr.source_event_id AS split_event_id,
-            op.operation_seq, op.process_name
+            op.operation_seq, op.process_name, op.finalized
        FROM trace.lot lt JOIN mdm.item i ON i.item_id = lt.item_id JOIN mdm.uom u ON u.uom_id = lt.uom_id
        LEFT JOIN LATERAL (SELECT r.occurred_at, r.source_event_type_code, r.source_event_id FROM trace.lot_relation r
                            WHERE r.target_lot_id = lt.lot_id AND r.relation_type_code = '${SPLIT_RELATION}' ORDER BY r.lot_relation_id LIMIT 1) sr ON true
-       LEFT JOIN LATERAL (SELECT ro.operation_seq, p.process_name FROM production.work_order wo
+       LEFT JOIN LATERAL (SELECT ro.operation_seq, p.process_name,
+                                 EXISTS (SELECT 1 FROM production.work_order_final_close fc WHERE fc.work_order_id = wo.work_order_id) AS finalized
+                            FROM production.work_order wo
                             JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
                             JOIN mdm.process p ON p.process_id = ro.process_id
                            WHERE lt.lot_type_code = '${WIP_LOT_TYPE}' AND lt.source_type_code = '${WORK_ORDER_LOT_SOURCE}' AND wo.work_order_id = lt.source_id) op ON true
@@ -89,7 +91,8 @@ export async function lotNodes(prisma: PrismaService, lotIds: readonly bigint[])
       lot: {
         lotId: Number(row.lot_id), lotNo: row.lot_no, lotTypeCode: row.lot_type_code, statusCode: row.status_code, lifecycleStatusCode: row.lifecycle_status_code,
         operationSeq: row.operation_seq, processName: row.process_name,
-        wipRemainingQty: wips.has(row.lot_id) ? wipRemaining(wips.get(row.lot_id) as WipQuantity).toNumber() : null,
+        // 최종 마감 전 W/O 의 반제품은 남은 수량을 내지 않는다 — 「다음 공정 투입 전 · 남은 n」 끝 행도 서지 않는다(피처 017 G-4).
+        wipRemainingQty: wips.has(row.lot_id) && row.finalized !== false ? wipRemaining(wips.get(row.lot_id) as WipQuantity).toNumber() : null,
       },
       item: { itemId: Number(row.item_id), code: row.item_code, name: row.item_name },
       qty: Number(row.initial_qty),

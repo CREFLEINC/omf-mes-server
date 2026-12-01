@@ -3,9 +3,11 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
+import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { loadFinalCloseFacts } from './final-close-load';
 import { CLOSE_TOLERANCE } from './completion';
 import { ValidationSummary, summarize, validateWorkOrder } from './validation';
 import {
@@ -38,7 +40,11 @@ import {
 } from './work-order-view';
 
 /** 목록 행 — 상세와 «같은» 매퍼(`workOrderView`)를 쓰고 `validation` 만 `withValidation` 일 때 얹는다. */
-export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & { validation?: ValidationSummary };
+export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
+  validation?: ValidationSummary;
+  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018) — 불일치가 먼저. 막힘이 없으면 키가 없다. */
+  consumptionBlockCode?: 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED';
+};
 
 /** `integration_message.target_type_code` — ⑥ 마감이 아웃박스에 적재할 때 같은 값을 쓴다. */
 const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
@@ -60,8 +66,10 @@ export class WorkOrderQueryService {
     const achievementDirection = achievementSortDirection(query);
     assertJudgmentScope(query);
     const orderBy = achievementDirection === null ? buildOrderBy(query.sort) : undefined;
-    const scopedWhere = await workOrderListWhere(this.prisma, query, terminal);
-    const where = await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode);
+    const scopedWhere = await workOrderListWhere(this.prisma, query, terminal, true);
+    const where = await this.mismatchWhere(
+      await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode), query.consumptionMismatch,
+    );
     const now = new Date();
 
     // `withSummary` 는 목록·건수·요약을 «같은 트랜잭션»에서 낸다(계약).
@@ -77,12 +85,13 @@ export class WorkOrderQueryService {
     });
     const ids = rows.map((row) => row.work_order_id);
 
-    const [progress, preIssuedLots, erpQueued, validation, closers] = await Promise.all([
+    const [progress, preIssuedLots, erpQueued, validation, closers, blocks] = await Promise.all([
       query.withProgress === false ? undefined : this.progressMany(rows),
       query.withPreIssuedLots === true ? this.preIssuedLotsMany(ids) : undefined,
       this.erpQueuedMany(ids),
       query.withValidation === true ? this.validationMany(ids) : undefined,
       this.closersOf(rows),
+      this.consumptionBlocksOf(rows),
     ]);
 
     const items: WorkOrderListItem[] = rows.map((row) => {
@@ -92,7 +101,9 @@ export class WorkOrderQueryService {
         erpMessageQueued: erpQueued.has(row.work_order_id),
         closedByUser: closedByUserOf(row, closers),
       });
-      return query.withValidation === true ? { ...view, validation: validation?.get(row.work_order_id) } : view;
+      const block = blocks.get(row.work_order_id);
+      const item = block === undefined ? view : { ...view, consumptionBlockCode: block };
+      return query.withValidation === true ? { ...item, validation: validation?.get(row.work_order_id) } : item;
     });
     return { items, page: { page: page.page, size: page.size, total }, summary };
   }
@@ -174,6 +185,34 @@ export class WorkOrderQueryService {
                   WHEN s.good > wo.order_qty + ${tolerance} THEN 'OVER'
                   ELSE 'NORMAL' END = ${judgment}`;
     return { AND: [base, { work_order_id: { in: rows.map((row) => row.work_order_id) } }] };
+  }
+
+  /**
+   * 「최종 마감 대기 · 소모 불일치」(피처 020 FR-018 · R-10) — 후보(마감 ∧ 최종 마감 안 됨 ∧ consumption_reconcile ∧ 연동 아님)를 SQL 로
+   * 좁히고, 최종 마감과 «같은» 대조(`loadFinalCloseFacts`)로 막힘(불일치 ∨ 투입 확인 안 됨)이 있는 W/O 만 남긴다. `false` 는 그 여집합이다.
+   */
+  private async mismatchWhere(base: Prisma.work_orderWhereInput, mismatch: boolean | undefined): Promise<Prisma.work_orderWhereInput> {
+    if (mismatch === undefined) return base;
+    const candidates = await this.prisma.work_order.findMany({
+      where: { AND: [base, { status_code: 'CLOSED', consumption_reconcile: true, work_order_final_close: { is: null },
+        NOT: { production_plan: { created_automatically: true } } }] },
+      select: { work_order_id: true },
+    });
+    const blocked: bigint[] = [];
+    for (const { work_order_id: id } of candidates) {
+      if ((await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers.length > 0) blocked.push(id);
+    }
+    return { AND: [base, { work_order_id: mismatch ? { in: blocked } : { notIn: blocked } }] };
+  }
+
+  /** 이 쪽의 최종 마감 대기 대조 대상 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
+  private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED'>> {
+    const blocks = new Map<bigint, 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED'>();
+    for (const row of rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.consumption_reconcile && candidate.work_order_final_close === null)) {
+      const [first] = (await loadFinalCloseFacts(this.prisma, row.work_order_id)).reconcile.blockers;
+      if (first !== undefined) blocks.set(row.work_order_id, first.code);
+    }
+    return blocks;
   }
 
   private async summaryOf(
@@ -353,16 +392,24 @@ function terminalPlantWhere(plantId: bigint): Prisma.work_orderWhereInput {
 
 /**
  * W/O 목록의 조건 + 단말 범위 — 단말 작업 수(POP 작업 시작·긴급·재작업)가 같은 함수로 센다(omf-all-around#190).
- * POP 은 그 화면의 기능 플래그가 켜진 공정만 — 재작업 실적(P-04-03)은 실적 입력, 작업 시작 목록은 작업 시작(장부 P-113).
+ * POP 은 그 화면의 기능 플래그가 켜진 공정만 — 재작업 실적(P-04-03)은 실적 입력, W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중
+ * 하나라도(장부 P-113 · 피처 017 T056). 「작업 시작」 저장은 여전히 작업 시작만이다(`terminal-production-scope.ts`).
  */
 export async function workOrderListWhere(
   prisma: PrismaService,
   query: WorkOrderListQuery,
   terminal?: TerminalContext,
+  /** 목록 조회(`GET /production/work-orders`)만 켠다 — 단말 작업 수는 예전처럼 공정 매핑으로 센다. */
+  returnScope = false,
 ): Promise<Prisma.work_orderWhereInput> {
-  const terminalProcessIds = terminal?.terminalTypeCode === 'POP'
+  // 반납 처리(P-02-16 · `fieldReturn=true`)의 「진행 중」·「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(피처 020 계약 §7).
+  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && isFieldReturnListQuery(query)
+    && await canReturnMaterial(prisma, terminal);
+  const terminalProcessIds = terminal?.terminalTypeCode === 'POP' && !returnable
     ? (await prisma.terminal_process.findMany({
-        where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true } : { can_start_work: true }) },
+        where: { terminal_id: terminal.terminalId, ...(query.workOrderTypeCode === 'REWORK' ? { can_input_result: true }
+          // W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정 — W/O 단위 조회와 같은 범위(피처 017 FR-001 · T056).
+          : { OR: [{ can_start_work: true }, { can_input_material: true }, { can_input_result: true }] }) },
         select: { process_id: true },
       })).map((row) => row.process_id)
     : undefined;

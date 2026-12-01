@@ -11859,7 +11859,7 @@
      "trace"
     ],
     "summary": "생산 LOT 투입 자재(계보 기준 추정)",
-    "description": "생산 LOT 에 들어간 자재 LOT 을 4M 변경품 표시와 함께 낸다. 생산 실적이 남긴 계보(trace.lot_relation · relation_type CONSUMED · 투입 시각 기준 · 정확도 ESTIMATED)를 읽는다. 계보가 없는 W/O(#166 배포 전)는 그 W/O 투입 전부(basis=WORK_ORDER_ESTIMATE). 생산 LOT 이 아니면 빈 목록. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)",
+    "description": "생산 LOT 에 들어간 자재 LOT 을 4M 변경품 표시와 함께 낸다. 그 생산 LOT 의 W/O 가 최종 마감됐으면 최종 마감 매칭이 남긴 계보(trace.lot_relation · relation_type CONSUMED · basis=FINAL_CLOSE_ESTIMATE)를 읽는다. 최종 마감 전 W/O 면 빈 목록과 traceBlockedCode NOT_FINALIZED(「최종 마감 전」). 017 배포 전에 마감된 W/O(최종 마감 LEGACY)는 지금 규칙 그대로 — 계보(투입 시각 기준)가 있으면 그것, 없으면(#166 배포 전) 그 W/O 투입 전부(basis=WORK_ORDER_ESTIMATE). 생산 LOT 이 아니면 빈 목록. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) · 피처 017 R-8 · 피처 020 contracts §7 · FR-023",
     "security": [
      {
       "omfSession": []
@@ -11917,7 +11917,7 @@
      "trace"
     ],
     "summary": "자재 LOT 이 들어간 시리얼(계보 기준 추정)",
-    "description": "자재 LOT 을 투입한 W/O 의 시리얼 중 생산 시각(없으면 발번 시각)이 그 LOT 의 투입 구간(그 LOT 투입 ~ 같은 자재 다른 LOT 투입)에 든 것. 계보가 없는 W/O(#166 배포 전)는 그 W/O 시리얼 전부(basis=WORK_ORDER_ESTIMATE). 근거: omf-all-around#166 (서버 선행 · 장부 P-107)",
+    "description": "자재 LOT(부분 출고 분할 자손 포함)이 들어간 시리얼. 최종 마감 W/O 는 그 LOT 이 최종 마감 계보(trace.lot_relation)로 이어진 생산 LOT 의 시리얼이다. 최종 마감 전 W/O 는 빼고, 관련 W/O 가 모두 최종 마감 전이면 빈 목록과 traceBlockedCode NOT_FINALIZED(「최종 마감 전」). 017 배포 전에 마감된 W/O(최종 마감 LEGACY)는 지금 규칙 그대로 — 생산 시각(없으면 발번 시각)이 그 LOT 의 투입 구간(그 LOT 투입 ~ 같은 자재 다른 LOT 투입)에 든 시리얼, 계보가 없는 W/O(#166 배포 전)는 그 W/O 시리얼 전부(basis=WORK_ORDER_ESTIMATE). 근거: omf-all-around#166 (서버 선행 · 장부 P-107) · 피처 020 contracts §7 · FR-023",
     "parameters": [
      {
       "name": "page",
@@ -14294,13 +14294,233 @@
     }
    }
   },
+  "/logistics/material-lot-purchase-orders": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 관리 LOT P/O 목록(POP 공급사·P/O 표)",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30 — 공급사 → P/O → 발주 품목 체크 → 출력). 대상: 그 공장의 남은 P/O — 헤더가 마감·취소가 아니고 취소 안 됐고 덜 받은 라인이 하나 이상(발주 목록 openOnly=true 와 같은 기준). 수는 GET /logistics/material-lot-purchase-order-lines 라인 값의 합. 정렬: 할 일(unprintedCount + creatableCount > 0) 있는 P/O 먼저 → 납기 오름차순(없으면 뒤) → 공급사 코드 → 발주번호 — 공장 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "supplierId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공급사 — 비우면 공급사를 가리지 않는다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "발주번호(MES·ERP) · 공급사 코드·이름 · 남은 라인의 품목 코드·이름(부분 일치)"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1,
+       "minimum": 1
+      },
+      "description": "쪽"
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50,
+       "minimum": 1,
+       "maximum": 200
+      },
+      "description": "쪽 크기"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/MaterialLotPurchaseOrder"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP 이고 질의 plantId 가 단말 공장이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-lot-purchase-order-lines": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 관리 LOT P/O 라인 목록(POP 발주 품목 표)",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록) — 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음·있음. creatableCount 는 (공장·공급사·품목) 몫 계산에서 그 라인에 떨어지는 LOT 수 — 받은 양에 아직 들어가지 않은 자동 LOT 은 자기 라인부터 덮고, 넘는 양만 발주일 순으로 다음 라인을 덮는다. 계산만 하고 만들지 않는다",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "purchaseOrderId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "P/O",
+      "required": true
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/MaterialLotPurchaseOrderLine"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP 이고 질의 plantId 가 단말 공장이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "그 공장에 없는 P/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/material-lots": {
    "get": {
     "tags": [
      "logistics"
     ],
     "summary": "자재 관리 LOT 탭 목록(오른쪽) — 미출력은 P/O 몫을 만들면서",
-    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 몫(라인 남은 양 − 받은 양에 아직 들어가지 않은 자동 LOT, 발주일 순)을 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음).",
+    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 몫(라인 남은 양 − 받은 양에 아직 들어가지 않은 자동 LOT, 발주일 순)을 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음). purchaseOrderLineId 를 주면 그 라인 몫 자동 LOT 만 보이고 만든다 — 몫 계산·잠금은 여전히 (공장·공급사·품목) 전체다(받은 양에 아직 들어가지 않은 자동 LOT 은 자기 라인부터 덮는다).",
     "x-internal-note": "조회가 만든다 — 같은 요청을 몇 번 보내도 결과가 같다(이미 만든 것을 다시 계산에 넣는다). GET 이라 POP 단말은 작업자 번호·멱등 키 없이 부른다. 자동 묶음은 creation_mode_code=AUTO, 만든 사람 = 요청 계정(단말이면 비움). 번호 충돌은 트랜잭션을 3번까지 다시 한다",
     "parameters": [
      {
@@ -14347,6 +14567,15 @@
       },
       "description": "탭 — 미출력 · 출력됨(입하 전) · 입하된 LOT(입하 마감 전까지만) · 폐기 LOT",
       "required": true
+     },
+     {
+      "name": "purchaseOrderLineId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "P/O 라인 — 주면 그 라인 몫 자동 LOT 만(네 탭 모두 · total·generation 도 그 라인 기준). tab=UNPRINTED 이면 그 라인 몫에서만 모자란 만큼 만든다(사용자 2026-11-30 · POP P/O 별 발행). 그 공장·공급사·품목의 라인이 아니면 400 INVALID"
      },
      {
       "name": "page",
@@ -18235,9 +18464,10 @@
     "type": "string",
     "enum": [
      "LOT_GENEALOGY_ESTIMATE",
-     "WORK_ORDER_ESTIMATE"
+     "WORK_ORDER_ESTIMATE",
+     "FINAL_CLOSE_ESTIMATE"
     ],
-    "description": "이음 근거 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(추정) · WORK_ORDER_ESTIMATE = 실적은 있는데 계보가 없는 W/O 라 그 W/O 의 투입 자재 전부 × 실적 배분이 있는 생산 LOT 전부로 이었다. 입고·포장·출하는 문서로 이어져 근거 칸이 없다"
+    "description": "이음 근거 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(추정) · WORK_ORDER_ESTIMATE = 실적은 있는데 계보가 없는 W/O 라 그 W/O 의 투입 자재 전부 × 실적 배분이 있는 생산 LOT 전부로 이었다. 입고·포장·출하는 문서로 이어져 근거 칸이 없다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
    },
    "LotFlowLotHead": {
     "type": "object",
@@ -27330,9 +27560,10 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "workOrders": {
       "type": "array",
@@ -27448,9 +27679,18 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
      },
      "items": {
       "type": "array",
@@ -27473,9 +27713,18 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107)"
+      "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "traceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
      },
      "items": {
       "type": "array",
@@ -32789,6 +33038,22 @@
         ],
         "description": "그 W/O 의 Routing 공정 순번 — 모든 W/O(반제품 여부 무관). 화면 「W/O WO-… · 공정 30」. 근거: 피처 016",
         "example": 30
+       },
+       "finalized": {
+        "type": "boolean",
+        "description": "그 W/O 가 최종 마감됐는가(배포 전 마감 LEGACY 포함 · 피처 017)"
+       },
+       "traceBlockedCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "NOT_FINALIZED",
+         null
+        ],
+        "description": "NOT_FINALIZED = 최종 마감 전이라 그 W/O 아래(역방향: 투입 자재, 정방향: 생산 LOT)를 펼치지 않았다 — 화면이 「최종 마감 전이라 추적할 수 없습니다」를 보인다. 그 W/O 몫은 끝 표에 없고, 그 W/O 의 반제품은 「다음 공정 투입 전」 끝 행이 서지 않는다(피처 017 FR-005 · G-4)",
+        "x-no-code-key": "서버 상수"
        }
       }
      },
@@ -32943,9 +33208,10 @@
        "SPLIT_FROM",
        "RECEIVED_FROM",
        "SERIAL_OF",
-       "ASSEMBLED"
+       "ASSEMBLED",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·PACKED·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED"
+      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·PACKED·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "qty": {
       "type": [
@@ -32959,9 +33225,10 @@
       "enum": [
        "RECORDED",
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다"
+      "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "firstAt": {
       "type": "string",
@@ -32970,6 +33237,34 @@
      "lastAt": {
       "type": "string",
       "format": "date-time"
+     },
+     "materialQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "CONSUMED 간선만 — 최종 마감 매칭이 이 재료 LOT 에서 덜어 낸 자재 양(재료 LOT 재고 단위 · 피처 017). 매칭 줄이 아니면(배포 전 계보·W/O 단위·투입만) null"
+     },
+     "materialUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "materialQty 의 단위"
+     },
+     "allocationMethodCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "FINAL_CLOSE_INPUT_ORDER",
+       "FINAL_CLOSE_ISSUE_ORDER",
+       "FINAL_CLOSE_WIP_CHAIN",
+       null
+      ],
+      "description": "CONSUMED 간선만 — 매칭 방식: FINAL_CLOSE_INPUT_ORDER 투입 스캔 순서 · FINAL_CLOSE_ISSUE_ORDER 출고 순서 · FINAL_CLOSE_WIP_CHAIN 앞 공정 반제품. 최종 마감 매칭 줄만, 옛 줄은 null(피처 017 FR-020)",
+      "x-no-code-key": "서버 상수"
      }
     }
    },
@@ -33064,9 +33359,10 @@
        "PARTIAL",
        "CONSUMED_OUT",
        "VOIDED",
-       "WIP_PENDING"
+       "WIP_PENDING",
+       "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "PARTIAL = 출하 + 재고 · CONSUMED_OUT = 재고 0·출하 없음 · VOIDED = 폐번·폐기 · WIP_PENDING = 다음 공정 투입 전(남은 투입 가능 수량 > 0 인 반제품 — 일부만 다음 공정에 들어간 반제품도 선다. 다 투입된 반제품은 최종 줄이 서지 않는다 · 피처 016 FR-013)"
+      "description": "PARTIAL = 출하 + 재고 · CONSUMED_OUT = 재고 0·출하 없음 · VOIDED = 폐번·폐기 · WIP_PENDING = 다음 공정 투입 전(남은 투입 가능 수량 > 0 인 반제품 — 일부만 다음 공정에 들어간 반제품도 선다. 다 투입된 반제품은 최종 줄이 서지 않는다 · 피처 016 FR-013) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
      },
      "wipRemainingQty": {
       "type": [
@@ -33330,7 +33626,8 @@
       "type": "string",
       "enum": [
        "LOT_GENEALOGY_ESTIMATE",
-       "WORK_ORDER_ESTIMATE"
+       "WORK_ORDER_ESTIMATE",
+       "FINAL_CLOSE_ESTIMATE"
       ]
      }
     }
@@ -33453,6 +33750,195 @@
        "vi"
       ],
       "description": "파일 문구·LOT 상태 이름(공통코드 name_ko·name_vi)의 언어. 없으면 Accept-Language 첫 언어가 vi 일 때 vi, 아니면 ko"
+     }
+    }
+   },
+   "MaterialLotPurchaseOrder": {
+    "type": "object",
+    "description": "POP P-01-01 P/O 표 한 줄(사용자 2026-11-30). 수는 그 P/O 남은 라인 값의 합",
+    "required": [
+     "purchaseOrderId",
+     "purchaseOrderNo",
+     "erpPurchaseOrderNo",
+     "supplier",
+     "orderDate",
+     "expectedReceiptDate",
+     "lineCount",
+     "unprintedCount",
+     "creatableCount",
+     "printedCount"
+    ],
+    "properties": {
+     "purchaseOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "purchaseOrderNo": {
+      "type": "string",
+      "description": "MES 발주번호"
+     },
+     "erpPurchaseOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP 발주번호"
+     },
+     "supplier": {
+      "$ref": "#/components/schemas/MaterialLotPairSupplier"
+     },
+     "orderDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "expectedReceiptDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "납기(입고 예정일)"
+     },
+     "lineCount": {
+      "type": "integer",
+      "description": "남은 라인 수"
+     },
+     "unprintedCount": {
+      "type": "integer",
+      "description": "라인 unprintedCount 합"
+     },
+     "creatableCount": {
+      "type": "integer",
+      "description": "라인 creatableCount 합 — 화면 「미출력 N」= unprintedCount + creatableCount"
+     },
+     "printedCount": {
+      "type": "integer",
+      "description": "라인 printedCount 합"
+     }
+    }
+   },
+   "MaterialLotPurchaseOrderLine": {
+    "type": "object",
+    "description": "POP P-01-01 발주 품목 표 한 줄 — P/O 남은 라인 하나(사용자 2026-11-30)",
+    "required": [
+     "purchaseOrderLineId",
+     "lineNo",
+     "item",
+     "uomCode",
+     "orderedQty",
+     "receivedQty",
+     "remainingQty",
+     "unprintedCount",
+     "printedCount",
+     "creatableCount",
+     "defaultsStatus",
+     "lotDefaults",
+     "inspectionRequired",
+     "lastIssuedAt"
+    ],
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lineNo": {
+      "type": "integer"
+     },
+     "item": {
+      "$ref": "#/components/schemas/MaterialLotPairItem"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "라인 단위 — 수량 셋의 단위. 품목 기본 단위와 다르면 LOT 을 만들지 않는다(creatableCount 0)",
+      "example": "EA"
+     },
+     "orderedQty": {
+      "type": "number",
+      "description": "발주 수량"
+     },
+     "receivedQty": {
+      "type": "number",
+      "description": "받은 수량(입하 마감 배정)"
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "남은 수량 = 발주 − 받은"
+     },
+     "unprintedCount": {
+      "type": "integer",
+      "description": "이 라인 몫 자동 LOT 중 대기 · 자재 관리 LOT 라벨 발행 기록 없음"
+     },
+     "printedCount": {
+      "type": "integer",
+      "description": "이 라인 몫 자동 LOT 중 대기 · 라벨 발행 기록 있음"
+     },
+     "creatableCount": {
+      "type": "integer",
+      "description": "이 라인 몫으로 아직 만들 수 있는 LOT 수 — 계산만 한다(기본값 없음·환산 없음·단위 다름이면 0)"
+     },
+     "defaultsStatus": {
+      "type": "string",
+      "enum": [
+       "OK",
+       "NO_DEFAULT",
+       "NO_CONVERSION"
+      ],
+      "description": "품목 LOT 기본값 상태 — NO_DEFAULT 보관 단위·기본크기 없음, NO_CONVERSION 보관 단위 → 기본 단위 환산 없음"
+     },
+     "lotDefaults": {
+      "oneOf": [
+       {
+        "type": "object",
+        "required": [
+         "lotQty",
+         "packageUomId",
+         "packageUomCode",
+         "packageCount"
+        ],
+        "properties": {
+         "lotQty": {
+          "type": "number",
+          "description": "LOT 하나의 수량(품목 기본 단위로 바꾼 값)"
+         },
+         "packageUomId": {
+          "type": [
+           "integer",
+           "null"
+          ],
+          "format": "int64"
+         },
+         "packageUomCode": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "packageCount": {
+          "type": [
+           "integer",
+           "null"
+          ],
+          "description": "LOT 당 패키징 수량"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "defaultsStatus = OK 일 때만"
+     },
+     "inspectionRequired": {
+      "type": "boolean",
+      "description": "품목 수입검사(IQC) 대상"
+     },
+     "lastIssuedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "그 공급사·품목 자재 관리 LOT 의 마지막 라벨 발행 시각(입하·폐기된 LOT 포함) — 없으면 null"
      }
     }
    }

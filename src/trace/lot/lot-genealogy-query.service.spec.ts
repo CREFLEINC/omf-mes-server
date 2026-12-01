@@ -28,6 +28,8 @@ interface Options {
   inputs?: unknown[];
   consumedWorkOrders?: bigint[];
   serials?: unknown[];
+  /** 최종 마감 방식(피처 017) — 기본 LEGACY(배포 전 마감 · 지금 규칙 그대로), null 이면 최종 마감 전. */
+  method?: string | null;
 }
 
 function harness(options: Options) {
@@ -57,6 +59,8 @@ function harness(options: Options) {
         ),
       ),
     },
+    work_order_final_close: { findMany: jest.fn((args: { where: { work_order_id: { in: bigint[] } } }) =>
+      Promise.resolve(options.method === null ? [] : args.where.work_order_id.in.map((work_order_id) => ({ work_order_id, method_code: options.method ?? 'LEGACY' })))) },
     material_consumption: {
       findMany: jest.fn((args: { distinct?: string[] }) => {
         if (args.distinct?.[0] === 'work_order_id') return Promise.resolve((options.consumedWorkOrders ?? []).map((work_order_id) => ({ work_order_id })));
@@ -69,6 +73,15 @@ function harness(options: Options) {
 }
 
 describe('LotGenealogyQueryService', () => {
+  it('Q4·FR-005 생산 LOT — 최종 마감 전 W/O 는 투입 자재를 내지 않고(NOT_FINALIZED · 피처 020 계약 §7), Q6 최종 마감 W/O 는 매칭 줄을 FINAL_CLOSE_ESTIMATE 로 낸다', async () => {
+    await expect(harness({ method: null, traced: true, relations: [77n] }).ofProductionLot(5))
+      .resolves.toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+    const final = await harness({ method: 'MANUAL', relations: [77n] }).ofProductionLot(5);
+    expect(final.basis).toBe('FINAL_CLOSE_ESTIMATE');
+    expect(final).not.toHaveProperty('traceBlockedCode');
+    expect(final.items.map((item) => item.lotNo)).toEqual(['ML-77']);
+  });
+
   it('생산 LOT — 실적이 남긴 계보의 자재 LOT 을 4M 표시와 함께 낸다', async () => {
     const service = harness({ traced: true, relations: [78n] });
 

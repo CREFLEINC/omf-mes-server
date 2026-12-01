@@ -1,0 +1,94 @@
+import { Prisma } from '@prisma/client';
+
+/**
+ * 최종 마감 소모 조정(피처 020 state-model §3·§4) — LOT 하나의 셈과 등록 판정. DB 를 읽지 않는다.
+ * W/O 출고 LOT 조회(`issued-lots.ts`)·등록(`close-adjustment.service.ts`)·최종 마감 대조가 같은 셈을 쓴다.
+ */
+
+export const ADJUSTMENT_KIND = {
+  FIELD_RETURN: 'FIELD_RETURN',
+  SCRAP: 'SCRAP',
+  FILL: 'FILL',
+  INPUT_CONFIRM: 'INPUT_CONFIRM',
+} as const;
+export type AdjustmentKind = (typeof ADJUSTMENT_KIND)[keyof typeof ADJUSTMENT_KIND];
+
+/** 투입 상태 — 스캔(LIVE 투입) · 관리자 투입 확인 · 채움 · 없음. 앞의 것이 이긴다. */
+export type InputState = 'SCANNED' | 'CONFIRMED' | 'FILLED' | 'NONE';
+
+/** W/O · 자재 LOT 하나의 재료(재고 단위, 취소 안 된 것). */
+export interface LotTally {
+  issued: Prisma.Decimal;
+  fieldReturn: Prisma.Decimal;
+  warehouseReturn: Prisma.Decimal;
+  scrapped: Prisma.Decimal;
+  filled: Prisma.Decimal;
+  scanned: boolean;
+  confirmed: boolean;
+}
+
+const ZERO = new Prisma.Decimal(0);
+const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
+
+/** 반영 반납 = max(현장 반납, 창고 반납 귀속) — 같은 반납을 현장·창고가 함께 등록해도 한 번만 뺀다(FR-003 · SC-004). */
+export function reflectedReturn(lot: LotTally): Prisma.Decimal {
+  return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn);
+}
+
+/** 남은 양 = 출고 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
+export function remainingQty(lot: LotTally): Prisma.Decimal {
+  return nonNegative(lot.issued.minus(reflectedReturn(lot)).minus(lot.scrapped));
+}
+
+export function inputStateOf(lot: LotTally): InputState {
+  if (lot.scanned) return 'SCANNED';
+  if (lot.confirmed) return 'CONFIRMED';
+  return lot.filled.greaterThan(0) ? 'FILLED' : 'NONE';
+}
+
+/** 투입 확인 대상(FR-022b) — 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0. */
+export function inputRequired(lot: LotTally, scope: { inputScan: boolean; reconcileTarget: boolean }): boolean {
+  return scope.inputScan && scope.reconcileTarget && remainingQty(lot).greaterThan(0);
+}
+
+/** 투입 확인 안 됨 — 대상인데 스캔·확인·채움이 없다(최종 마감을 막는다 · I-10). */
+export function inputUnconfirmed(lot: LotTally, scope: { inputScan: boolean; reconcileTarget: boolean }): boolean {
+  return inputRequired(lot, scope) && inputStateOf(lot) === 'NONE';
+}
+
+/**
+ * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 ≤ 출고).
+ * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 현장 반납」, 폐기는 남은 양이다.
+ */
+export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Prisma.Decimal {
+  if (reflectedReturn(lot).plus(lot.scrapped).greaterThan(lot.issued)) return ZERO;
+  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(lot.issued.minus(lot.scrapped).minus(lot.fieldReturn));
+}
+
+/** 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`. */
+export function shapeError(kind: AdjustmentKind, qty: number | undefined | null, reason: string | undefined | null): { field: 'qty' | 'reason'; message: string } | null {
+  if (kind !== ADJUSTMENT_KIND.INPUT_CONFIRM && !(typeof qty === 'number' && qty > 0)) return { field: 'qty', message: '수량은 0 보다 커야 합니다.' };
+  if ((kind === ADJUSTMENT_KIND.SCRAP || kind === ADJUSTMENT_KIND.INPUT_CONFIRM) && (reason ?? '').trim() === '') {
+    return { field: 'reason', message: '사유를 입력하세요' };
+  }
+  return null;
+}
+
+/** 현장 반납·폐기를 더하면 I-1 을 넘는가 — 넘으면 더 등록할 수 있는 양. */
+export function exceeds(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP', qty: Prisma.Decimal): Prisma.Decimal | null {
+  const available = availableQty(lot, kind);
+  return qty.greaterThan(available) ? available : null;
+}
+
+export const ADJUSTMENT_MESSAGES = {
+  NOT_MATERIAL_LOT: '자재 LOT 이 아닙니다',
+  NOT_ISSUED: '이 W/O 로 출고된 자재 LOT 이 아닙니다',
+  exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
+  ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
+  INPUT_SCAN_OFF: '이 공정은 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다',
+  TERMINAL_KIND: '현장 POP 은 현장 반납만 등록할 수 있습니다',
+  NOT_OWN: '이 단말이 등록한 현장 반납만 취소할 수 있습니다',
+  ALREADY_CANCELLED: '이미 취소된 기록입니다',
+  NOT_SHORT: '이 품목은 모자라지 않습니다',
+  STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',
+} as const;

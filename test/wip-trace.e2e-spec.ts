@@ -9,6 +9,7 @@ import { Workbook, Worksheet } from 'exceljs';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { Body, conformsTo } from './support/trace-tree-fixture';
 import { WipLotFixture } from './support/wip-lot-fixture';
 
@@ -42,6 +43,8 @@ describe('반제품 계보 (피처 016, e2e)', () => {
     const { workOrderId, lots: slots } = await fx.releasedWorkOrder(operation, qty, qty);
     await fx.consume(workOrderId, input, qty, at(hour)).expect(201);
     await fx.result(workOrderId, slots[0].lot_id, qty, at(hour + 1)).expect(201);
+    // 피처 017 — 계보는 최종 마감 때 생긴다. 최종 마감 흐름은 017 e2e 가 보고 여기서는 서비스를 바로 부른다(자동 최종 마감과 같다).
+    await prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, workOrderId, 'AUTO'));
     return { lotId: slots[0].lot_id, lotNo: slots[0].lot_no };
   }
 

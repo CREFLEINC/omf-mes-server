@@ -498,7 +498,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 불량을 등록할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014). W/O 를 싣지 않아도 실적(productionResultId)·자재 투입 기록으로 정해지는 W/O 를 본다.",
       "content": {
        "application/json": {
         "schema": {
@@ -9196,7 +9196,7 @@
      },
      "fourMChanges": {
       "type": "array",
-      "description": "변경품 투입 — 이 검사표의 W/O 에 투입된 자재 LOT 중 4M 변경품(omf-all-around#63 기록). 시리얼별 투입 기록이 없어 W/O 단위다(설계 문의 052). 같은 LOT 은 한 줄. 서버 선행(omf-all-around#89 S4 · 장부 P-102)",
+      "description": "변경품 투입 — 이 검사표 시리얼에 들어간 자재 LOT 중 4M 변경품(omf-all-around#63 기록). 같은 LOT 은 한 줄. 검사표 W/O 가 최종 마감됐으면 시리얼이 속한 생산 LOT 의 최종 마감 계보(trace.lot_relation) 자재 중 변경품이다. 최종 마감 전이면 빈 목록이고 fourMTraceBlockedCode NOT_FINALIZED. 017 배포 전에 마감된 W/O(최종 마감 LEGACY)는 지금 규칙 그대로 — 투입 시각 기준 계보로 시리얼 생산 시각에 쓰던 LOT, 계보가 없으면 W/O 단위(설계 문의 052). 서버 선행(omf-all-around#89 S4 · 장부 P-102) · 피처 020 contracts §7 · FR-023",
       "items": {
        "type": "object",
        "required": [
@@ -9228,6 +9228,14 @@
        },
        "description": "변경품 한 줄. 변경 종류가 비면 changeTypeCode 키가 없다(#133 · 장부 P-105)"
       }
+     },
+     "fourMTraceBlockedCode": {
+      "type": "string",
+      "enum": [
+       "NOT_FINALIZED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "검사표 W/O 가 최종 마감 전이라 4M 투입 자재를 보이지 않는다(fourMChanges 빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 최종 마감 W/O 는 시리얼 생산 LOT 의 계보 자재, 배포 전 마감 W/O 는 지금 규칙. 아니면 키가 없다"
      },
      "writtenWorkerNo": {
       "type": [

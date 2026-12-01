@@ -10,7 +10,6 @@ import {
   assertNotBlank,
   countReferences,
   optional,
-  optionalDate,
   toDateString,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
@@ -18,6 +17,7 @@ import { AQL_SAMPLING, isAqlValue, isInspectionLevel } from '../../core/quality/
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { REVISION_STATUS } from '../../planning/revision-status';
+import { siteToday } from '../../planning/routing/routing.service';
 import { copyDrawings, dropDrawings } from './inspection-plan-drawing';
 import { changedFields, itemChanges, recordPlanVersionAudit } from './inspection-plan-version-audit';
 
@@ -50,9 +50,8 @@ interface VersionView {
   aqlInspectionLevelCode: string | null;
 }
 
+/** 적용 시작일·종료일은 받지 않는다 — 서버가 처음 저장한 날·사용 중지한 날로 정한다(사용자 결정 2026-11-30). */
 export interface VersionWrite {
-  effectiveFrom: string;
-  effectiveTo?: string | null;
   samplingMethodCode: string;
   aqlValue?: number | null;
   acceptanceNumber?: number | null;
@@ -208,6 +207,7 @@ export class InspectionPlanVersionService {
             inspection_plan_id: input.inspectionPlanId,
             plan_version: 1,
             status_code: REVISION_STATUS.DRAFT,
+            effective_from: new Date(siteToday()),
             ...writeData(input),
           },
         }),
@@ -377,7 +377,13 @@ export class InspectionPlanVersionService {
     const row = await this.load(versionId);
     if (row.status_code !== REVISION_STATUS.CONFIRMED) throw locked('사용 중지');
 
-    await this.transition(versionId, REVISION_STATUS.CONFIRMED, REVISION_STATUS.OBSOLETE, actorId);
+    // 사용 중지한 날이 종료일이다(사용자 결정 2026-11-30). 시작일을 앞날로 넣었던 옛 버전은 시작일에 맞춘다 —
+    // `ck_inspection_plan_version_dates` 가 종료일 < 시작일을 막는다.
+    const today = new Date(siteToday());
+    const effectiveTo = today < row.effective_from ? row.effective_from : today;
+    await this.transition(versionId, REVISION_STATUS.CONFIRMED, REVISION_STATUS.OBSOLETE, actorId, {
+      effectiveTo: { before: row.effective_to, after: effectiveTo },
+    });
     return versionId;
   }
 
@@ -388,7 +394,9 @@ export class InspectionPlanVersionService {
   async reactivate(versionId: number, actorId?: number | null): Promise<number> {
     const row = await this.load(versionId);
     if (row.status_code !== REVISION_STATUS.OBSOLETE) throw locked('재사용');
-    await this.transition(versionId, REVISION_STATUS.OBSOLETE, REVISION_STATUS.CONFIRMED, actorId, async (tx) => {
+    // 종료일을 비운다 — 남겨 두면 다시 쓰는 버전이 지난 종료일에 걸려 검사 의뢰가 찾지 못한다.
+    const effectiveTo = { before: row.effective_to, after: null };
+    await this.transition(versionId, REVISION_STATUS.OBSOLETE, REVISION_STATUS.CONFIRMED, actorId, { effectiveTo, guard: async (tx) => {
       // 검사 의뢰는 기준마다 가장 높은 확정 판만 쓴다(`latestPerPlan`) — 더 새 확정 판이 있으면 다시 써도 쓰이지 않는다.
       // ⛔ `FOR UPDATE` — 판정과 상태 변경 사이에 더 새 판이 확정되지 않게 같은 기준의 판들을 잠근다.
       const newer = await tx.$queryRaw<{ plan_version: number }[]>`
@@ -408,25 +416,37 @@ export class InspectionPlanVersionService {
           },
         ]);
       }
-    });
+    } });
     return versionId;
   }
 
-  /** 상태만 바꾸고 그 사실을 같은 트랜잭션에서 이력으로 남긴다(#196). */
+  /** 상태(와 종료일)만 바꾸고 그 사실을 같은 트랜잭션에서 이력으로 남긴다(#196). */
   private async transition(
     versionId: number,
     from: string,
     to: string,
     actorId?: number | null,
-    /** 상태를 바꾸기 전 같은 트랜잭션에서 볼 것(재사용의 더 새 확정 판 검사). */
-    guard?: (tx: Prisma.TransactionClient) => Promise<void>,
+    options: {
+      /** 사용 중지·재사용이 함께 바꾸는 종료일. */
+      effectiveTo?: { before: Date | null; after: Date | null };
+      /** 상태를 바꾸기 전 같은 트랜잭션에서 볼 것(재사용의 더 새 확정 판 검사). */
+      guard?: (tx: Prisma.TransactionClient) => Promise<void>;
+    } = {},
   ): Promise<void> {
+    const { effectiveTo, guard } = options;
+    const before = toDateString(effectiveTo?.before ?? null);
+    const after = toDateString(effectiveTo?.after ?? null);
+    const dates = effectiveTo === undefined || before === after ? null : { before, after };
     await this.prisma.$transaction(async (tx) => {
       await guard?.(tx);
       // 상태를 조건에 건다 — 읽은 뒤 다른 요청이 먼저 바꿨으면 0행이다.
       const changed = await tx.inspection_plan_version.updateMany({
         where: { inspection_plan_version_id: versionId, status_code: from },
-        data: { status_code: to, version_no: { increment: 1 } },
+        data: {
+          status_code: to,
+          version_no: { increment: 1 },
+          ...(effectiveTo === undefined ? {} : { effective_to: effectiveTo.after }),
+        },
       });
       if (changed.count === 0) {
         throw new ContractException(HttpStatus.BAD_REQUEST, [
@@ -441,8 +461,8 @@ export class InspectionPlanVersionService {
         versionId,
         eventTypeCode: 'UPDATE',
         actorId,
-        before: { statusCode: from },
-        after: { statusCode: to },
+        before: { statusCode: from, ...(dates === null ? {} : { effectiveTo: dates.before }) },
+        after: { statusCode: to, ...(dates === null ? {} : { effectiveTo: dates.after }) },
       });
     });
   }
@@ -521,8 +541,8 @@ export class InspectionPlanVersionService {
           inspection_plan_id: source.inspection_plan_id,
           plan_version: (latest._max.plan_version ?? source.plan_version) + 1,
           status_code: REVISION_STATUS.DRAFT,
-          effective_from: source.effective_from,
-          effective_to: source.effective_to,
+          // 원본 기간을 물려받지 않는다 — 발행한 날이 이 버전을 처음 저장한 날이다.
+          effective_from: new Date(siteToday()),
           sampling_method_code: source.sampling_method_code,
           sampling_qty: source.sampling_qty,
           sampling_ratio: source.sampling_ratio,
@@ -623,16 +643,6 @@ export class InspectionPlanVersionService {
     ]);
     assertSamplingRatio(input, options);
     assertGuideText(input);
-    if (input.effectiveTo != null && input.effectiveTo < input.effectiveFrom) {
-      throw new ContractException(HttpStatus.BAD_REQUEST, [
-        {
-          scope: 'field',
-          field: 'effectiveTo',
-          code: ERROR_CODE.PAIR,
-          message: '유효 종료일은 시작일보다 앞설 수 없습니다.',
-        },
-      ]);
-    }
   }
 
   private async assertItemTargets(items: ItemSpecUpsert[]): Promise<void> {
@@ -767,13 +777,11 @@ function assertNumericUom(items: ItemSpecUpsert[]): void {
 
 type VersionColumns = Omit<
   Prisma.inspection_plan_versionUncheckedCreateInput,
-  'inspection_plan_id' | 'plan_version' | 'status_code'
+  'inspection_plan_id' | 'plan_version' | 'status_code' | 'effective_from' | 'effective_to'
 >;
 
 function writeData(input: VersionWrite): VersionColumns {
   return {
-    effective_from: new Date(input.effectiveFrom),
-    ...optionalDate('effective_to', input.effectiveTo),
     sampling_method_code: input.samplingMethodCode,
     ...optional('inspection_frequency_code', input.inspectionFrequencyCode),
     ...optional('aql_value', input.aqlValue),

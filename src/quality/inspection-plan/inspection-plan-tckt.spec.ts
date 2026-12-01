@@ -112,7 +112,7 @@ describe('고객사 검사기준서(TCKT) 읽기', () => {
     expect(group.rows[0]).toMatchObject({
       plan: { inspectionPlanName: 'REAR COVER (FS-534)', inspectionTypeCode: 'OQC', itemCode: 'P-1' },
       version: {
-        effectiveFrom: '2023-11-25', samplingMethodCode: 'SAMPLE_BY_LOT', samplingRatio: null, samplingQty: 4,
+        samplingMethodCode: 'SAMPLE_BY_LOT', samplingRatio: null, samplingQty: 4,
         aqlValue: 0.4, acceptanceNumber: 0, rejectionNumber: 1, inspectionFrequencyCode: 'PRODUCTION_LOT',
       },
     });
@@ -158,7 +158,6 @@ describe('고객사 검사기준서(TCKT) 읽기', () => {
     expect(errors.map((e) => [e.field, e.message.slice(0, 7)])).toEqual(expect.arrayContaining([
       ['inspectionFrequencyCode', '엑셀 8행: '],
       ['targetValue', '엑셀 10행:'],
-      ['effectiveFrom', '엑셀 8행: '],
     ]));
     // 주기는 읽은 사유 하나만 — 「비어 있다」를 겹쳐 달지 않는다.
     expect(errors.filter((e) => e.field === 'inspectionFrequencyCode')).toHaveLength(1);

@@ -4,7 +4,7 @@ import { PagedResponse, pageRequest, pagedResponse } from '../../common/paginati
 import { inboundLineLotSql, splitFamilySql } from '../../core/lot';
 import { localPeriodSql, periodUnlessPinned, plantToday, utcMarginSql } from '../../common/period/plant-local-period';
 import { PrismaService } from '../../prisma/prisma.service';
-import { TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
+import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
 import { FORWARD_STAGES, stageCaseSql, stageFilter } from './flow-stage';
 import { HU_PACKED, LIVE_CONSUMPTION, RECEIPT_CANCELLED, SHIPMENT_CANCELLED, stagedPage, downstreamLateralSql, estimateBasis, forwardLinksSql } from './flow-sql';
 import { LotHead, MaterialSide, lotHeads, materialSides, pick } from './lot-flow-nodes';
@@ -56,7 +56,7 @@ interface StagedRow {
   shipped_lots: bigint;
   shipment_count: bigint;
   last_shipped_at: Date | null;
-  legacy: boolean;
+  worst_basis: TraceBasis | null;
   stage: string;
 }
 
@@ -107,7 +107,7 @@ export function stagedSql(query: MaterialLotFlowQuery, bind: (value: unknown) =>
        ${period === undefined ? '' : `WHERE ${localPeriodSql('f.first_received_at', 'p.timezone_code', period, bind)}`}
     ), staged AS (
       SELECT b.lot_id, b.first_received_at, c.wo_count, c.consumed_qty, a.produced, a.received_lots, a.packed_lots, u.hu_count, a.shipped_lots,
-             sh.shipment_count, sh.last_shipped_at, COALESCE(a.legacy, false) AS legacy, ${stage} AS stage
+             sh.shipment_count, sh.last_shipped_at, a.worst_basis, ${stage} AS stage
         FROM base b
         CROSS JOIN LATERAL (
           SELECT COUNT(DISTINCT mc.work_order_id) AS wo_count, COALESCE(SUM(mc.input_qty) FILTER (WHERE ${LIVE_CONSUMPTION}), 0) AS consumed_qty
@@ -118,7 +118,9 @@ export function stagedSql(query: MaterialLotFlowQuery, bind: (value: unknown) =>
                  COUNT(DISTINCT k.target_lot_id) FILTER (WHERE dr.received_count > 0) AS received_lots,
                  COUNT(DISTINCT k.target_lot_id) FILTER (WHERE dp.hu_count > 0) AS packed_lots,
                  COUNT(DISTINCT k.target_lot_id) FILTER (WHERE dsh.shipment_count > 0) AS shipped_lots,
-                 BOOL_OR(k.basis = '${WORK_ORDER_BASIS}') AS legacy
+                 CASE WHEN BOOL_OR(k.basis = '${WORK_ORDER_BASIS}') THEN '${WORK_ORDER_BASIS}'
+                      WHEN BOOL_OR(k.basis = '${GENEALOGY_BASIS}') THEN '${GENEALOGY_BASIS}'
+                      WHEN COUNT(*) > 0 THEN '${FINAL_CLOSE_BASIS}' END AS worst_basis
             FROM (${links}) k ${downstreamLateralSql('k.target_lot_id')}
         ) a
         CROSS JOIN LATERAL (
@@ -167,7 +169,7 @@ export class MaterialLotFlowListService {
           shipped: { lotCount: Number(row.shipped_lots), shipmentCount: Number(row.shipment_count), lastShippedAt: row.last_shipped_at?.toISOString() ?? null },
         },
         currentStageCode: row.stage,
-        basis: estimateBasis(Number(row.produced) > 0, row.legacy),
+        basis: estimateBasis(Number(row.produced) > 0, [row.worst_basis]),
       } satisfies MaterialLotFlowRow;
     });
     return { ...pagedResponse(items, total, page), stageCounts: counts };

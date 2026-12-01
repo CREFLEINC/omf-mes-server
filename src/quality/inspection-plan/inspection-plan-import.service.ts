@@ -218,8 +218,6 @@ const DRAFT = { allowMissingRatio: true } as const;
 function versionWrite(row: ImportRow): VersionWrite {
   const v = row.version;
   return {
-    effectiveFrom: v.effectiveFrom as string,
-    effectiveTo: v.effectiveTo,
     samplingMethodCode: v.samplingMethodCode as string,
     samplingRatio: v.samplingRatio,
     samplingQty: v.samplingQty,

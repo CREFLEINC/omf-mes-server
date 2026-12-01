@@ -355,4 +355,32 @@ describe('POP production terminal scope', () => {
       await expect(save({ workSessionId: 30 })).rejects.toMatchObject(message('고른 작업 세션은 이 단말이 연 세션이 아닙니다'));
     });
   });
+
+  describe('Q1·US1-1 투입의 세션은 다른 단말이 연 세션이어도 같은 W/O·단말 공장이면 받는다', () => {
+    const consume = (body: Record<string, unknown>) => assertTerminalProductionScope(prisma,
+      request({ lotId: 43, ...body }, {}, '900028'), 'POST /production/material-consumptions', terminal);
+
+    it('Q1·US1-1 본문 W/O 의 세션이면 단말을 가리지 않고 지난다 — 열림 여부도 보지 않는다', async () => {
+      await expect(consume({ workOrderId: 11, workSessionId: 29 })).resolves.toBeUndefined();
+      expect(prisma.work_session.findFirst).toHaveBeenLastCalledWith({
+        where: { work_session_id: 29n, work_order_id: 11n, work_order: { production_line: { plant_id: 3n } } },
+        select: { work_session_id: true },
+      });
+    });
+
+    it('Q1·US1-1 다른 W/O·남의 공장·없는 세션은 범위 밖 401 이다', async () => {
+      (prisma.work_session.findFirst as jest.Mock).mockResolvedValueOnce(null);
+      await expect(consume({ workOrderId: 11, workSessionId: 30 })).rejects.toMatchObject({
+        status: 401, errors: [expect.objectContaining({ message: '단말 인증 범위 밖입니다.' })],
+      });
+    });
+
+    it('Q1·US1-1 W/O 칸을 가를 수 없으면 지금처럼 이 단말이 연 세션만 받는다', async () => {
+      await expect(consume({ workOrderId: '11', workSessionId: 29 })).resolves.toBeUndefined();
+      expect(prisma.work_session.findFirst).toHaveBeenLastCalledWith({
+        where: { work_session_id: 29n, terminal_id: 7n, work_order: { production_line: { plant_id: 3n } } },
+        select: { work_session_id: true },
+      });
+    });
+  });
 });

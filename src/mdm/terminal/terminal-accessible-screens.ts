@@ -31,10 +31,12 @@ export type TerminalProcessFlag =
   | 'can_complete_work'
   | 'can_return_material';
 
-/** 화면 하나가 요구하는 플래그. `null` 이면 축이 없어 «항상» 담는다. */
+/**
+ * 화면 하나가 요구하는 플래그. `null` 이면 축이 없어 «항상» 담는다. 배열이면 그중 «하나라도» 켜지면 담는다.
+ */
 export interface PopScreenRequirement {
   code: string;
-  flag: TerminalProcessFlag | null;
+  flag: TerminalProcessFlag | readonly TerminalProcessFlag[] | null;
 }
 
 /**
@@ -51,9 +53,12 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   // ⭐ 반납 입고(피처 019 · omf-all-around#367 · D-4) — 생산창고 POP 에 「반납 가능」을 켜야 보인다(FR-006).
   //    서버 반납 API 도 같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
   { code: 'P-01-03', flag: 'can_return_material' },
-  // 작업 시작·중단 — `can_start_work`. 중단(`:hold`·`:resume`)도 같은 축이다:
-  // `terminal-production-scope.ts` 의 `ownWorkOrder` 가 그 플래그로 가른다.
-  { code: 'P-02-01', flag: 'can_start_work' },
+  // ⭐ W/O 목록(작업 시작) — 작업 시작·자재 투입·실적 입력 중 «하나라도» 켠 단말에 보인다(피처 017 FR-001 · T056,
+  //    사용자 결정 2026-11-30). 키오스크에서 투입만·실적만 켠 단말이 W/O 를 고를 길이 이 화면뿐이라서다.
+  //    W/O 단위 조회(`terminal-read-policy.ts` 의 `ownWorkOrder`)·목록(`workOrderListWhere`)도 같은 세 플래그다.
+  //    ⛔ 「작업 시작」·중단(`:hold`·`:resume`) 저장은 여전히 `can_start_work` 만 받는다
+  //    (`terminal-production-scope.ts` 의 `ownWorkOrder`).
+  { code: 'P-02-01', flag: ['can_start_work', 'can_input_material', 'can_input_result'] },
   { code: 'P-02-03', flag: 'can_input_material' },
   { code: 'P-02-04', flag: 'can_input_result' },
   { code: 'P-02-10', flag: 'can_start_work' },
@@ -64,6 +69,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-02-14', flag: 'can_input_inspection' },
   // ⭐ 제품 검사표 입력(장부 P-102) — 품질 POP 화면이라 검사 입력 공정 단말에만 연다(P-02-14 와 같다).
   { code: 'P-02-15', flag: 'can_input_inspection' },
+  // ⭐ 반납 처리(피처 020 · omf-all-around#370) — 현장 반납은 「반납 가능」 단말에만(FR-014). 서버 현장 반납 API 도
+  //    같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
+  { code: 'P-02-16', flag: 'can_return_material' },
   { code: 'P-04-01', flag: 'can_complete_work' },
   { code: 'P-04-03', flag: 'can_input_result' },
   { code: 'P-04-04', flag: 'can_print_label' },
@@ -98,7 +106,9 @@ export type TerminalProcessFlags = Readonly<Record<TerminalProcessFlag, boolean>
  * ⛔ 행이 0개인 단말은 축 없는 화면만 받는다 — 「매핑이 없다」를 「무엇이든 된다」로 읽지 않는다.
  */
 export function accessibleScreenCodes(rows: readonly TerminalProcessFlags[]): string[] {
-  return POP_SCREEN_REQUIREMENTS.filter(
-    ({ flag }) => flag === null || rows.some((row) => row[flag] === true),
-  ).map(({ code }) => code);
+  return POP_SCREEN_REQUIREMENTS.filter(({ flag }) => {
+    if (flag === null) return true;
+    const any: readonly TerminalProcessFlag[] = typeof flag === 'string' ? [flag] : flag;
+    return rows.some((row) => any.some((name) => row[name] === true));
+  }).map(({ code }) => code);
 }

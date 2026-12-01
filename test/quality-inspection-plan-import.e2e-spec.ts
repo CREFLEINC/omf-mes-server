@@ -18,6 +18,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { REVISION_STATUS } from '../src/planning/revision-status';
+import { siteToday } from '../src/planning/routing/routing.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const LOGIN_ID = 'e2e-ipimp-probe';
@@ -120,6 +121,33 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     // 복사된 항목은 빠지고 엑셀 항목만 남는다.
     expect(versions[1].inspection_item_spec.map((i) => i.inspection_item_code)).toEqual([`${PREFIX}-NEW1`, `${PREFIX}-NEW2`]);
     expect(result.created).toEqual([{ index: 0, key: `${PREFIX}-REV`, inspectionPlanVersionId: Number(versions[1].inspection_plan_version_id) }]);
+  });
+
+  /* 사용자 결정 2026-11-30 — 적용 기간은 서버가 정한다. 예전 양식의 유효시작일 열이 남아 있어도 읽지 않는다. */
+  it('⭐ 유효시작일 열은 읽지 않는다 — 비어도 올라가고, 적혀 있어도 올린 날이 시작일이다', async () => {
+    const before = siteToday();
+    // 기준에는 품목이 꼭 있어야 한다(#1170) — 공용 행 도우미에 품목 열이 없어 이 시험만 품목 열을 붙인다.
+    const uom = await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'EA' } });
+    await prisma.item.create({
+      data: { item_code: `${PREFIX}-ITEM`, item_name: '올리기 품목', item_type_code: 'FINISHED', base_uom_id: uom.uom_id },
+    });
+    const withItem = (cells: unknown[], value: unknown = `${PREFIX}-ITEM`): unknown[] => [...cells.slice(0, 3), value, ...cells.slice(3)];
+    const blank = row('NODATE', 1, 'A', 'NUMERIC', 1, 2);
+    blank[3] = null;
+    const result = await upload(
+      [withItem(row('DATED', 1, 'A', 'NUMERIC', 1, 2)), withItem(blank)],
+      withItem(HEADER, '품목코드'),
+    );
+    expect(result).toMatchObject({ succeeded: 2, failed: [] });
+
+    const versions = await prisma.inspection_plan_version.findMany({
+      where: { inspection_plan: { inspection_plan_code: { in: [`${PREFIX}-DATED`, `${PREFIX}-NODATE`] } } },
+    });
+    expect(versions).toHaveLength(2);
+    for (const version of versions) {
+      expect([before, siteToday()]).toContain(version.effective_from.toISOString().slice(0, 10));
+      expect(version.effective_to).toBeNull();
+    }
   });
 
   it('⛔ 실패한 묶음은 아무것도 남기지 않고, 다른 묶음은 반영된다', async () => {
@@ -268,15 +296,15 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     return [`${PREFIX}-${code}`, `올리기 ${code}`, 'IQC', '2026-10-01', 'SAMPLE_BY_LOT', 10, 'PRODUCTION_LOT', sequenceNo, `${PREFIX}-${itemCode}`, itemCode, dataType, uom, lower, upper];
   }
 
-  async function workbook(rows: unknown[][]): Promise<Buffer> {
+  async function workbook(rows: unknown[][], header: unknown[] = HEADER): Promise<Buffer> {
     const book = new Workbook();
     const sheet = book.addWorksheet('검사기준');
-    sheet.addRow(HEADER);
+    sheet.addRow(header);
     rows.forEach((r) => sheet.addRow(r));
     return Buffer.from(await book.xlsx.writeBuffer());
   }
 
-  async function upload(rows: unknown[][]): Promise<{
+  async function upload(rows: unknown[][], header?: unknown[]): Promise<{
     succeeded: number;
     failed: { key: string; index: number; errors: { message: string }[] }[];
     created: { key: string; index: number; inspectionPlanVersionId: number }[];
@@ -285,7 +313,7 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
       .post('/api/quality/inspection-plans:import')
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
-      .attach('file', await workbook(rows), { filename: 'plan.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      .attach('file', await workbook(rows, header), { filename: 'plan.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
       .expect(200);
     return response.body;
   }
@@ -315,6 +343,7 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     await prisma.inspection_item_spec.deleteMany({ where: { inspection_plan_version_id: { in: versionIds } } });
     await prisma.inspection_plan_version.deleteMany({ where: { inspection_plan_version_id: { in: versionIds } } });
     await prisma.inspection_plan.deleteMany({ where: { inspection_plan_id: { in: planIds } } });
+    await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
 
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });

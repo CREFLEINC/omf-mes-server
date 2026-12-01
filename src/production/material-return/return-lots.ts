@@ -24,11 +24,11 @@ export type ReturnLotBlock = 'NOT_FOUND' | 'NOT_RETURNABLE' | 'NOTHING_TO_RETURN
 type Db = Pick<Prisma.TransactionClient, '$queryRaw' | 'lot'>;
 
 /**
- * LOT 마다 반납 판정. 반납 대상 = 자재 LOT 이고, 입고 상태가 정해지는 LOT 상태(정상·불량 — 적치 009 와 같은 표)이고,
+ * LOT 마다 반납 판정. `lock` 은 반납 등록 트랜잭션 안에서만 켠다 — 귀속 W/O 를 `FOR SHARE` 로 읽는다(017 최종 마감과 줄 세우기). 반납 대상 = 자재 LOT 이고, 입고 상태가 정해지는 LOT 상태(정상·불량 — 적치 009 와 같은 표)이고,
  * W/O 출고 이력이 있는 것. 반제품·제품 LOT 은 반납 대상이 아니다(반제품은 018 조정). `plantId` 가 있으면 그 공장 LOT 만 본다.
  */
 export async function loadReturnLots(
-  db: Db, probe: FinalCloseProbe, lotIds: readonly bigint[], plantId: bigint | null,
+  db: Db, probe: FinalCloseProbe, lotIds: readonly bigint[], plantId: bigint | null, lock = false,
 ): Promise<Map<bigint, ReturnLotFacts | ReturnLotBlock>> {
   const lots = await db.lot.findMany({
     where: { lot_id: { in: [...new Set(lotIds)] }, ...(plantId === null ? {} : { plant_id: plantId }) },
@@ -42,7 +42,7 @@ export async function loadReturnLots(
   const issues = [...latest.values()];
   const [returned, finalized] = await Promise.all([
     returnedQtyByIssueLine(db, issues.map((issue) => issue.goodsIssueLineId)),
-    probe.finalizedWorkOrders(db, [...new Set(issues.map((issue) => issue.workOrderId))]),
+    probe.finalizedWorkOrders(db, [...new Set(issues.map((issue) => issue.workOrderId))], { lock }),
   ]);
 
   const result = new Map<bigint, ReturnLotFacts | ReturnLotBlock>(lotIds.map((id) => [id, 'NOT_FOUND']));

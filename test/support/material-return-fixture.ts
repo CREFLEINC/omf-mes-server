@@ -16,6 +16,7 @@ import request from 'supertest';
 
 import { hashPassword } from '../../src/auth/password';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { WorkOrderFinalizeService } from '../../src/production/work-order/work-order-finalize.service';
 
 export const MR_PREFIX = 'MRT19';
 const LOGIN_ID = 'e2e-material-return-019';
@@ -27,13 +28,6 @@ export interface TerminalSession { terminalId: bigint; token: string; workerNo: 
 
 export type ItemKey = 'A' | 'B' | 'C';
 
-/** 최종 마감(017) 대역 — 시험이 W/O 를 넣으면 그 W/O 가 최종 마감이다. */
-export class FinalCloseFake {
-  readonly finalized = new Set<bigint>();
-  async finalizedWorkOrders(_db: unknown, ids: readonly bigint[]): Promise<Set<bigint>> {
-    return new Set(ids.filter((id) => this.finalized.has(id)));
-  }
-}
 
 export class MaterialReturnFixture {
   readonly run = randomUUID().slice(0, 6).toUpperCase();
@@ -163,6 +157,18 @@ export class MaterialReturnFixture {
     const response = await this.http().post('/api/app/sessions').set('Idempotency-Key', randomUUID()).send({ loginId: LOGIN_ID, password: PASSWORD }).expect(200);
     const raw: unknown = response.headers['set-cookie'];
     this.cookie = Array.isArray(raw) ? (raw as string[]) : [String(raw)];
+  }
+
+  /**
+   * 실제 최종 마감(017 `:finalize` 의 서비스) — 진행 중 W/O 를 마감(실적 0 이라 미달 · 소멸)하고 최종 마감한다.
+   * 019 때는 대역(FinalCloseFake)이었다 — 017 T046 에서 실제 최종 마감으로 바꿨다.
+   */
+  async finalize(workOrderId: bigint): Promise<void> {
+    const user = await this.prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } });
+    const { version_no: version } = await this.prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    await this.app.get(WorkOrderFinalizeService).finalize(Number(workOrderId), version, {
+      remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE', remarks: '019 반납 시험 — 최종 마감',
+    }, Number(user.app_user_id));
   }
 
   async workOrder(): Promise<{ workOrderId: bigint; workOrderNo: string }> {
