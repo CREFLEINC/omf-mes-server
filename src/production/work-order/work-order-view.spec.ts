@@ -34,6 +34,7 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     completion_variance_reason_code: null,
     closed_at: null,
     consumption_reconcile: true,
+    wip_reconcile: true,
     remarks: null,
     created_at: new Date('2026-09-01T00:00:00.000Z'),
     created_by: null,

@@ -3214,7 +3214,7 @@ model material_consumption {
   occurred_at                                                                                   DateTime                    @db.Timestamptz(6)
   recorded_at                                                                                   DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   late_entry_reason_code                                                                        String?                     @db.VarChar(50)
-  worker_id                                                                                     BigInt
+  worker_id                                                                                     BigInt?
   terminal_id                                                                                   BigInt?
   status_code                                                                                   String                      @db.VarChar(50)
   idempotency_key                                                                               String                      @unique @db.VarChar(150)
@@ -3224,6 +3224,7 @@ model material_consumption {
   updated_at                                                                                    DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by                                                                                    BigInt?
   version_no                                                                                    Int                         @default(1)
+  input_path_code                                                                               String?                     @db.VarChar(30)
   process                                                                                       process?                    @relation(fields: [actual_use_process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   bom_component                                                                                 bom_component?              @relation(fields: [bom_component_id], references: [bom_component_id], onDelete: NoAction, onUpdate: NoAction)
   material_consumption_material_consumption_corrects_consumption_idTomaterial_consumption       material_consumption?       @relation("material_consumption_corrects_consumption_idTomaterial_consumption", fields: [corrects_consumption_id], references: [material_consumption_id], onDelete: NoAction, onUpdate: NoAction)
@@ -3238,7 +3239,7 @@ model material_consumption {
   uom_material_consumption_uom_idTouom                                                          uom                         @relation("material_consumption_uom_idTouom", fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   work_order                                                                                    work_order                  @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   work_session                                                                                  work_session?               @relation(fields: [work_session_id], references: [work_session_id], onDelete: NoAction, onUpdate: NoAction)
-  worker                                                                                        worker                      @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  worker                                                                                        worker?                     @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   material_loss                                                                                 material_loss[]
   material_usage_allocation                                                                     material_usage_allocation[]
 
@@ -3528,6 +3529,7 @@ model work_order {
   completion_variance_reason_code                                                   String?                          @db.VarChar(50)
   closed_at                                                                         DateTime?                        @db.Timestamptz(6)
   consumption_reconcile                                                             Boolean                          @default(false)
+  wip_reconcile                                                                     Boolean                          @default(false)
   remarks                                                                           String?
   created_at                                                                        DateTime                         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                                        BigInt?
@@ -4674,6 +4676,23 @@ model work_order_close_adjustment {
 
   @@index([work_order_id, kind_code], map: "ix_wo_close_adjustment_live")
   @@index([lot_id], map: "ix_wo_close_adjustment_lot")
+  @@schema("production")
+}
+
+/// 반제품 조정(피처 018) — 반제품 LOT 남은 수량을 사유와 함께 줄이거나 되돌린다. 추가만 한다(취소 없음).
+model wip_lot_adjustment {
+  wip_lot_adjustment_id BigInt   @id @default(autoincrement())
+  lot_id                BigInt
+  plant_id              BigInt
+  adjust_qty            Decimal  @db.Decimal(20, 6)
+  uom_id                BigInt
+  reason_code           String   @db.VarChar(50)
+  memo                  String?  @db.VarChar(500)
+  adjusted_by           BigInt
+  adjusted_at           DateTime @default(now()) @db.Timestamptz(6)
+  idempotency_key       String   @unique(map: "uq_wip_lot_adjustment_idempotency") @db.VarChar(150)
+
+  @@index([lot_id], map: "ix_wip_lot_adjustment_lot")
   @@schema("production")
 }
 
