@@ -218,11 +218,13 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       expect([response.status, response.body.code]).toEqual([409, 'FINAL_CLOSE_BLOCKED']);
     });
 
-    it('Q19·US6-3·FR-018 ABC 공정 10 S1 100·S2 100, 공정 20(스캔 미사용) T1 90·T2 60 → T1 ← S1 90, T2 ← S1 10·S2 50(앞 공정 반제품)', async () => {
+    it('Q19·US6-3·FR-018·018 SC-008 ABC 공정 10 S1 100·S2 100, 공정 20(스캔 미사용 · 018 배포 전 W/O) T1 90·T2 60 → T1 ← S1 90, T2 ← S1 10·S2 50(앞 공정 반제품)', async () => {
       const op10 = await fx.released('abc1_10', 100, 2);
       await fx.result(op10.workOrderId, op10.slots[0].lot_id, 100, AT(1)).expect(201);
       await fx.result(op10.workOrderId, op10.slots[1].lot_id, 100, AT(2)).expect(201);
       const op20 = await fx.released('abc1_20', 75, 2);
+      // 018 배포 전 W/O(wip_reconcile=false) — 옛 자동 연결 규칙 그대로다(018 FR-007·SC-008). 배포 뒤 W/O 는 반제품 투입으로만 잇는다(test/wip-reconcile).
+      await prisma.work_order.update({ where: { work_order_id: op20.workOrderId }, data: { wip_reconcile: false } });
       await prisma.work_order_dependency.create({ data: { predecessor_work_order_id: op10.workOrderId, successor_work_order_id: op20.workOrderId } });
       await fx.result(op20.workOrderId, op20.slots[0].lot_id, 90, AT(3)).expect(201);
       await fx.result(op20.workOrderId, op20.slots[1].lot_id, 60, AT(4)).expect(201);

@@ -8,6 +8,7 @@ import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadFinalCloseFacts } from './final-close-load';
+import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { CLOSE_TOLERANCE } from './completion';
 import { ValidationSummary, summarize, validateWorkOrder } from './validation';
@@ -43,9 +44,10 @@ import {
 /** 목록 행 — 상세와 «같은» 매퍼(`workOrderView`)를 쓰고 `validation` 만 `withValidation` 일 때 얹는다. */
 export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   validation?: ValidationSummary;
-  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018) — 불일치가 먼저. 막힘이 없으면 키가 없다. */
-  consumptionBlockCode?: 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED';
+  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 자재 불일치 → 투입 확인 안 됨 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
+  consumptionBlockCode?: ConsumptionBlockCode;
 };
+type ConsumptionBlockCode = 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED' | 'WIP_INPUT_SHORTAGE';
 
 /** `integration_message.target_type_code` — ⑥ 마감이 아웃박스에 적재할 때 같은 값을 쓴다. */
 const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
@@ -54,6 +56,8 @@ const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
 export interface WorkOrderDetailQuery {
   withProgress?: boolean;
   withPreIssuedLots?: boolean;
+  /** POP 마감 창의 반제품 투입 부족 안내(피처 018 FR-008d) — 최종 마감과 같은 반제품 대조 셈을 `wipReconcileResult` 로 싣는다. */
+  withWipReconcile?: boolean;
 }
 
 /** 조회 3건 — 상세 GET(①) · 4M 계획 배정 목록(①) · 목록 GET(②, 질의 23). */
@@ -209,8 +213,8 @@ export class WorkOrderQueryService {
   }
 
   /** 이 쪽의 최종 마감 대기 대조 대상 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
-  private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED'>> {
-    const blocks = new Map<bigint, 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED'>();
+  private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, ConsumptionBlockCode>> {
+    const blocks = new Map<bigint, ConsumptionBlockCode>();
     for (const row of rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.consumption_reconcile && candidate.work_order_final_close === null)) {
       const [first] = (await loadFinalCloseFacts(this.prisma, row.work_order_id)).reconcile.blockers;
       if (first !== undefined) blocks.set(row.work_order_id, first.code);
@@ -284,7 +288,7 @@ export class WorkOrderQueryService {
     const row = await this.prisma.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
-    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources] = await Promise.all([
+    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult] = await Promise.all([
       query.withProgress === false ? undefined : this.progress(row),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
       this.erpQueued(row.work_order_id),
@@ -293,11 +297,16 @@ export class WorkOrderQueryService {
       // W-02-10 출발 창고 칸(피처 003) — 상세에만 싣는다.
       productionWarehouseChoices(this.prisma, row.work_order_id),
       wipSourceOperations(this.prisma, [row.routing_operation_id]),
+      // 플래그가 없으면 셈도 칸도 없다 — 목록·다른 화면 비용 0(R-11). 앞 공정이 없으면 null.
+      query.withWipReconcile === true ? wipReconcileOf(this.prisma, row.work_order_id).then((facts) => wipReconcileView(this.prisma, facts)) : undefined,
     ]);
     const closedByUser = closedByUserOf(row, closers);
     const wipSourceOperation = sources.get(row.routing_operation_id) ?? null;
     return {
-      view: { ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation }), ...warehouses },
+      view: {
+        ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation }), ...warehouses,
+        ...(query.withWipReconcile === true ? { wipReconcileResult } : {}),
+      },
       versionNo: row.version_no,
     };
   }

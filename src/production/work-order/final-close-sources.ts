@@ -33,6 +33,8 @@ export interface SourceRow {
   qty: Prisma.Decimal;
   uomId: bigint;
   at: Date;
+  /** 같은 품목 안 순서의 앞 키 — 관리자 반제품 투입 확인은 1(현장 투입 뒤 · 피처 018 FR-006). 없으면 0. */
+  rank?: number;
 }
 
 /** 품목 하나의 재료 — 미리보기 수량과 매칭 덩이를 함께 든다. 수량은 모두 재료 LOT 재고 단위다. */
@@ -65,7 +67,8 @@ export function converter(table: StockUomTable): Convert {
 
 const ZERO = new Prisma.Decimal(0);
 const sum = (values: Iterable<Prisma.Decimal>) => [...values].reduce((acc, value) => acc.plus(value), ZERO);
-const byOrder = (a: SourceRow, b: SourceRow) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const byOrder = (a: SourceRow, b: SourceRow) =>
+  (a.rank ?? 0) - (b.rank ?? 0) || a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 interface LotTally { lotNo: string; uomId: bigint; rows: { qty: Prisma.Decimal; row: SourceRow }[]; issue: Prisma.Decimal; broken: boolean }
 

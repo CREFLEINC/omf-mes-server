@@ -5281,6 +5281,15 @@
        "default": false
       },
       "description": "선발행 생산LOT 슬롯 집계를 함께 받는다. 마감 화면(W-02-05)이 쓴다 — 목록에서는 W/O 마다 세게 되므로 기본은 끈다"
+     },
+     {
+      "name": "withWipReconcile",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "반제품 대조(wipReconcileResult)를 함께 받는다 — POP 마감 확인 창의 반제품 투입 부족 안내(피처 018 FR-008d). 없으면 셈도 칸도 없다"
      }
     ],
     "security": [
@@ -6071,6 +6080,103 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/production/work-orders/{workOrderId}/wip-inputs": {
+   "post": {
+    "tags": [
+     "production"
+    ],
+    "summary": "관리자 반제품 투입 확인 — 빠진 반제품 투입을 최종 마감 전에 메운다",
+    "description": "W-02-05 최종 마감 구역의 반제품 대조 줄에서 부족을 메운다(피처 018 FR-008b·c · K-1). POP 투입과 같은 투입 기록(MaterialConsumption)을 만들고 길은 ADMIN_CONFIRM, 작업자는 없고(workerId null) 등록 계정·사유(remarks)가 남는다. 투입 시각(occurredAt)은 등록 시각이고, 최종 마감 매칭은 현장 투입(스캔·목록) 뒤에 등록 순서로 붙인다(FR-006). 판정은 POP 반제품 투입과 같다 — 같은 품목·바로 앞 공정 공정 마스터·정상 품질(016 문구), W/O 를 FOR SHARE(최종 마감과 줄 세우기)·LOT 을 FOR NO KEY UPDATE 로 잡고 남은 수량을 다시 센다(POP 과 동시여도 0 아래 없음). 반제품 대조 대상 W/O 만 받는다. ⛔ 취소 오퍼레이션은 없다 — 화면이 등록 전에 LOT·수량·부족을 다시 확인시킨다. 누가: 관리웹 계정 W-02-05-FINAL. 단말은 부를 수 없다(401). Idempotency-Key 필수. 근거: 피처 018 contracts §3 · omf-all-around#365",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 150
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WipInputConfirmCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록한 투입 기록(inputPathCode ADMIN_CONFIRM · workerId null)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialConsumption"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — REQUIRED(reason) 「사유를 입력하세요」 · RANGE(qty) 수량 ≤ 0 · INVALID(lotId) 반제품 LOT 아님 「반제품 LOT 이 아닙니다.」·다른 품목 「다른 품목의 반제품입니다.」·앞 공정 반제품 아님 「이 W/O 의 앞 공정 반제품이 아닙니다.」·정상 아님 「투입할 수 없는 상태의 LOT 입니다.」 · STATE_LOCKED(workOrderId) 최종 마감된 W/O 「최종 마감된 작업지시라 투입할 수 없습니다」·대조 대상이 아닌 W/O 「반제품 대조 대상이 아닌 작업지시입니다」",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰은 부를 수 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-05-FINAL",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "남은 수량 초과(WipQtyExceededResponse — WIP_QTY_EXCEEDED 「남은 수량을 넘습니다 (남은 n)」, field inputQty) 또는 멱등 충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WipQtyExceededResponse"
         }
        }
       }
@@ -14650,9 +14756,10 @@
       "type": "string",
       "enum": [
        "CONSUMPTION_MISMATCH",
-       "INPUT_UNCONFIRMED"
+       "INPUT_UNCONFIRMED",
+       "WIP_INPUT_SHORTAGE"
       ],
-      "description": "W/O 목록만 — 최종 마감 대기(POP 마감 ∧ 최종 마감 안 됨) 대조 대상 W/O 가 최종 마감에 막힌 까닭 하나. 불일치(환산 불가 포함)가 먼저, 아니면 투입 확인 안 된 LOT. 막힘이 없거나 대상이 아니면 키가 없다(피처 020 FR-018)",
+      "description": "W/O 목록만 — 최종 마감 대기(POP 마감 ∧ 최종 마감 안 됨) 대조 대상 W/O 가 최종 마감에 막힌 까닭 하나. 자재 불일치(환산 불가 포함) → 투입 확인 안 된 LOT → 반제품 투입 부족(피처 018) 순서로 첫 하나. 막힘이 없거나 대상이 아니면 키가 없다(피처 020 FR-018 · 018 FR-005). consumptionMismatch=true 필터도 반제품 투입 부족 W/O 를 낸다",
       "x-no-code-key": "서버 상수"
      },
      "consumptionReconcile": {
@@ -14671,6 +14778,13 @@
        { "type": "null" }
       ],
       "description": "Routing 바로 앞 공정(순번이 작은 것 중 가장 큰 공정) — 없거나(첫 공정) 외주면 null. 목록·단건 조회가 싣는다. POP 「반제품 목록에서 고르기」 단추는 이 값이 있을 때만 보인다(FR-009a). 근거: 피처 018 K-3"
+     },
+     "wipReconcileResult": {
+      "oneOf": [
+       { "$ref": "#/components/schemas/WipReconcile" },
+       { "type": "null" }
+      ],
+      "description": "단건 조회에 withWipReconcile=true 일 때만 키가 있다 — 최종 마감 미리보기 wipReconcile 과 같은 셈(앞 공정이 없으면 null). POP 마감 확인 창(P-02-04)이 target ∧ shortageQty > 0 이면 「반제품 투입이 실적보다 n 적습니다. 최종 마감 전에 투입하세요」를 보인다(막지 않음). 근거: 피처 018 FR-008d · R-11"
      },
      "materialInputManaged": {
       "type": "boolean",
@@ -15739,7 +15853,7 @@
        "STOCK_UNCONFIRMED",
        "FINAL_CLOSE_BLOCKED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조가 최종 마감을 막았다(meta.reasons · 피처 020).",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons).",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -15777,7 +15891,7 @@
        },
        "reasons": {
         "type": "array",
-        "description": "FINAL_CLOSE_BLOCKED 일 때 막힘 사유 — 둘이면 둘 다(피처 020 contracts §2)",
+        "description": "FINAL_CLOSE_BLOCKED 일 때 막힘 사유 — 여럿이면 모두(피처 020 contracts §2 · 018 §5 — WIP_INPUT_SHORTAGE 반제품 투입 부족은 producedQty·wipInputQty·shortageQty)",
         "items": {
          "type": "object",
          "required": [
@@ -15788,9 +15902,26 @@
            "type": "string",
            "enum": [
             "CONSUMPTION_MISMATCH",
-            "INPUT_UNCONFIRMED"
+            "INPUT_UNCONFIRMED",
+            "WIP_INPUT_SHORTAGE"
            ],
            "x-no-code-key": "서버 상수"
+          },
+          "producedQty": {
+           "type": "number",
+           "description": "WIP_INPUT_SHORTAGE — W/O 실적 합(양품 + 불량·보류·폐기·재작업, W/O 단위)"
+          },
+          "wipInputQty": {
+           "type": "number",
+           "description": "WIP_INPUT_SHORTAGE — 그 W/O 의 반제품 투입 합(길 상관없음)"
+          },
+          "shortageQty": {
+           "type": "number",
+           "description": "WIP_INPUT_SHORTAGE — 부족 = 실적 합 − 반제품 투입 합"
+          },
+          "uomUnconvertible": {
+           "type": "boolean",
+           "description": "WIP_INPUT_SHORTAGE — 반제품 투입 단위를 W/O 단위로 바꿀 수 없는 줄이 있다(그 양은 세지 않았다)"
           },
           "items": {
            "type": "array",
@@ -15955,6 +16086,13 @@
       "type": "boolean",
       "description": "그 W/O 공정 줄의 「자재 투입 스캔」(피처 018 FR-014 — 옛 이름 「투입 스캔 사용」)"
      },
+     "wipReconcile": {
+      "oneOf": [
+       { "$ref": "#/components/schemas/WipReconcile" },
+       { "type": "null" }
+      ],
+      "description": "반제품 대조 줄(피처 018 FR-008a) — 앞 공정이 없으면 null. 대상(target)이면 반제품은 materials[] 에 없고 이 줄로만 보인다(매칭은 투입 기록 순서, 관리자 확인은 뒤 — FR-006)"
+     },
      "reconcileTarget": {
       "type": "boolean",
       "description": "소모 대조 대상 — consumption_reconcile(020 배포 뒤 배포된 W/O) ∧ 연동 W/O 아님. false 면 대조·투입 확인 없이 최종 마감된다(FR-017·017a)"
@@ -15965,12 +16103,13 @@
      },
      "blockers": {
       "type": "array",
-      "description": "지금 최종 마감을 막는 사유 — 대조 대상일 때만. CONSUMPTION_MISMATCH(불일치·환산 불가 품목) · INPUT_UNCONFIRMED(투입 확인 안 된 LOT). 서버는 :finalize 순간 다시 센다",
+      "description": "지금 최종 마감을 막는 사유 — 대조 대상일 때만. CONSUMPTION_MISMATCH(불일치·환산 불가 품목) · INPUT_UNCONFIRMED(투입 확인 안 된 LOT) · WIP_INPUT_SHORTAGE(반제품 투입 합 < 실적 합 — 반제품 대조 대상 W/O · 피처 018). 서버는 :finalize 순간 다시 센다",
       "items": {
        "type": "string",
        "enum": [
         "CONSUMPTION_MISMATCH",
-        "INPUT_UNCONFIRMED"
+        "INPUT_UNCONFIRMED",
+        "WIP_INPUT_SHORTAGE"
        ],
        "x-no-code-key": "서버 상수"
       }
@@ -16235,6 +16374,101 @@
      }
     },
     "description": "반제품 후보 목록(피처 018 FR-009b)"
+   },
+   "WipReconcile": {
+    "type": "object",
+    "required": [
+     "target",
+     "sourceOperation",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomId",
+     "uomCode",
+     "producedQty",
+     "wipInputQty",
+     "shortageQty"
+    ],
+    "properties": {
+     "target": {
+      "type": "boolean",
+      "description": "반제품 대조 대상(wipReconcile ∧ 연동 아님 ∧ 외주 아닌 바로 앞 공정 있음 · K-3). false 면 숫자만 보이고 막지 않는다"
+     },
+     "sourceOperation": {
+      "$ref": "#/components/schemas/WipSourceOperation"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "앞 공정 반제품 품목 — W/O 품목과 같다"
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "ABC"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "품목 ABC"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "W/O 단위 — 아래 수량의 단위"
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "producedQty": {
+      "type": "number",
+      "description": "W/O 실적 합(양품 + 불량·보류·폐기·재작업, 정정 반영 — 020 대조와 같은 값)",
+      "example": 75
+     },
+     "wipInputQty": {
+      "type": "number",
+      "description": "그 W/O 의 반제품 투입 합(스캔·목록·관리자 확인, 정정 반영)",
+      "example": 60
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "부족 = max(0, 실적 합 − 반제품 투입 합). 대상이고 0 보다 크면 최종 마감이 막힌다(WIP_INPUT_SHORTAGE). 넘침은 막지 않는다",
+      "example": 15
+     },
+     "uomUnconvertible": {
+      "type": "boolean",
+      "description": "반제품 투입 단위를 W/O 단위로 바꿀 수 없는 줄이 있다(그 양은 세지 않았고 대상이면 막힌다). 없으면 키가 없다"
+     }
+    },
+    "description": "반제품 대조 줄(피처 018 FR-005·008a·008d) — 최종 마감 미리보기와 W/O 단건(withWipReconcile)이 같은 셈을 싣는다. 앞 공정이 없으면(첫 공정·앞 공정 외주) 줄 자체가 null"
+   },
+   "WipInputConfirmCreate": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "qty",
+     "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "반제품 후보(GET …/wip-candidates)에서 고른 LOT",
+      "example": 1001
+     },
+     "qty": {
+      "type": "number",
+      "description": "투입 수량(LOT 단위) — 0 보다 크고 그 LOT 남은 수량 이하",
+      "example": 15
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "사유(필수) — 투입 기록 remarks 에 남는다",
+      "example": "라벨 분실 — 현장 확인"
+     }
+    },
+    "description": "관리자 반제품 투입 확인 본문(피처 018 FR-008b)"
    },
    "IssuedLotRow": {
     "type": "object",

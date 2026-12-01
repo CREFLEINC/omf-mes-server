@@ -62,7 +62,8 @@ export class WorkOrderFinalizeService {
       },
     });
     const facts = await loadFinalCloseFacts(tx, workOrderId);
-    // 대조 대상이면 소모가 실적과 맞고 투입 확인이 끝나야 한다(피처 020 FR-004·016) — 막힘은 예외라 자동 러너는 건너뛰고,
+    // 대조 대상이면 소모가 실적과 맞고 투입 확인이 끝나야 하고(피처 020 FR-004·016), 반제품 투입이 실적보다 적지 않아야 한다(018 FR-005) —
+    // 막힘은 예외라 자동 러너는 건너뛰고,
     // 「마감하고 최종 마감」은 같은 트랜잭션의 마감까지 되돌린다.
     if (facts.reconcile.blockers.length > 0) throw finalCloseBlocked(facts.reconcile.blockers);
     const uomId = (await tx.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { uom_id: true } })).uom_id;
@@ -89,15 +90,39 @@ export const BLOCKED_MESSAGES = {
   CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.',
   INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
     `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
+  // 피처 018 FR-005 — 단위를 바꿀 수 없는 반제품 투입이 있으면 그 사실을 붙인다.
+  WIP_INPUT_SHORTAGE: (shortage: string, unconvertible: boolean) => (unconvertible
+    ? '반제품 투입 단위를 작업지시 단위로 바꿀 수 없습니다 — 단위 환산을 등록하거나 반제품 투입 확인으로 메운 뒤 최종 마감하세요.'
+    : `반제품 투입이 실적보다 ${shortage} 부족합니다 — 반제품 투입 확인으로 메운 뒤 최종 마감하세요.`),
 } as const;
 
-/** 409 FINAL_CLOSE_BLOCKED — 사유를 모두 싣는다(contracts §2). 수량은 재고 단위 숫자다. */
+/** 409 FINAL_CLOSE_BLOCKED 의 사유 한 줄 — 수량은 재고(반제품은 W/O) 단위 숫자다. */
+function reasonOf(blocker: ReconcileBlocker) {
+  switch (blocker.code) {
+    case 'CONSUMPTION_MISMATCH':
+      return { code: blocker.code, items: blocker.items.map((item) => ({ itemId: Number(item.itemId), diffQty: item.diffQty === null ? null : item.diffQty.toNumber(), judgement: item.judgement })) };
+    case 'INPUT_UNCONFIRMED':
+      return { code: blocker.code, lotNos: blocker.lotNos };
+    case 'WIP_INPUT_SHORTAGE':
+      return {
+        code: blocker.code, producedQty: blocker.producedQty.toNumber(), wipInputQty: blocker.wipInputQty.toNumber(), shortageQty: blocker.shortageQty.toNumber(),
+        ...(blocker.unconvertible ? { uomUnconvertible: true } : {}),
+      };
+  }
+}
+
+function messageOf(blocker: ReconcileBlocker): string {
+  switch (blocker.code) {
+    case 'CONSUMPTION_MISMATCH': return BLOCKED_MESSAGES.CONSUMPTION_MISMATCH;
+    case 'INPUT_UNCONFIRMED': return BLOCKED_MESSAGES.INPUT_UNCONFIRMED(blocker.lotNos);
+    case 'WIP_INPUT_SHORTAGE': return BLOCKED_MESSAGES.WIP_INPUT_SHORTAGE(blocker.shortageQty.toString(), blocker.unconvertible);
+  }
+}
+
+/** 409 FINAL_CLOSE_BLOCKED — 사유를 모두 싣는다(020 contracts §2 · 018 §5). */
 export function finalCloseBlocked(blockers: readonly ReconcileBlocker[]): ConflictException {
-  const reasons = blockers.map((blocker) => (blocker.code === 'CONSUMPTION_MISMATCH'
-    ? { code: blocker.code, items: blocker.items.map((item) => ({ itemId: Number(item.itemId), diffQty: item.diffQty === null ? null : item.diffQty.toNumber(), judgement: item.judgement })) }
-    : { code: blocker.code, lotNos: blocker.lotNos }));
-  const message = blockers.map((blocker) => (blocker.code === 'CONSUMPTION_MISMATCH' ? BLOCKED_MESSAGES.CONSUMPTION_MISMATCH : BLOCKED_MESSAGES.INPUT_UNCONFIRMED(blocker.lotNos))).join(' ');
-  return new ConflictException('user', message, { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons } });
+  const message = blockers.map(messageOf).join(' ');
+  return new ConflictException('user', message, { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons: blockers.map(reasonOf) } });
 }
 
 async function assertNotYetFinalized(tx: Tx, workOrderId: bigint): Promise<void> {

@@ -30,3 +30,4 @@ export * from './wip-lot';
 export * from './final-close-matching';
 export * from './wip-auto-deduction';
 export * from './consumption-reconcile';
+export * from './wip-reconcile';

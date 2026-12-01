@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import type { WipShortageBlocker } from './wip-reconcile';
+
 /**
  * 최종 마감 소모 대조(피처 020 FR-001~004·022b · state-model §3) — 자재 품목마다 기대 소모와 실제 소모를 견주고 막힘을 가른다.
  *
@@ -37,7 +39,9 @@ export interface ReconcileRow {
 
 export type ReconcileBlocker =
   | { code: 'CONSUMPTION_MISMATCH'; items: { itemId: bigint; diffQty: Prisma.Decimal | null; judgement: ReconcileJudgement }[] }
-  | { code: 'INPUT_UNCONFIRMED'; lotNos: string[] };
+  | { code: 'INPUT_UNCONFIRMED'; lotNos: string[] }
+  // 반제품 투입 부족(피처 018 FR-005) — 자재 막힘 뒤에 붙는다(목록 칩 순서 · 자재 불일치 → 투입 확인 안 됨 → 반제품 투입 부족).
+  | WipShortageBlocker;
 
 const ZERO = new Prisma.Decimal(0);
 
