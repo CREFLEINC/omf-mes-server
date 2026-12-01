@@ -42,6 +42,8 @@ export const LOCATION_REFERRERS: readonly Referrer[] = [
   ['mdm.production_line', 'default_scrap_location_id'],
   ['mdm.terminal', 'location_id'],
   ['production.material_return', 'source_location_id'],
+  // 반납 줄의 받은 위치(피처 019).
+  ['production.material_return_line', 'destination_location_id'],
   ['production.operation_handover_line', 'destination_location_id'],
   ['production.operation_handover_line', 'source_location_id'],
   ['production.work_order', 'default_fg_location_id'],
