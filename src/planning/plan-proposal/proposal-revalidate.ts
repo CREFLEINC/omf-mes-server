@@ -132,7 +132,7 @@ export async function validatePlanInputs(client: Prisma.TransactionClient, propo
   const result = await judgeConfirm(client, proposal, facts, body, now);
   if (result.resolved.length === 0) return result;
   result.errors.push(...await quantityErrors(client, proposal.order.production_order_id, result.resolved, replacedQtyOf(proposal, body)));
-  for (const finding of await workOrderWarnings(client, proposal.order, facts, result.resolved, now)) {
+  for (const finding of await workOrderWarnings(client, proposal.order, result.resolved, now)) {
     if (finding.code === 'EQUIPMENT_DOUBLE_BOOKED') result.errors.push({ ...finding, scope: 'field' });
     else result.warnings.push(finding);
   }

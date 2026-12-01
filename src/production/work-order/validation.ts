@@ -9,11 +9,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 /**
  * 4M 배정 유효성 점검 — 계약 `GET /production/work-orders/{workOrderId}/validation`.
  *
- * ⛔ 규칙은 **여섯뿐**이다(I-6.md §7-4 · 화면 `W-02-03` §4-C 표 그대로). 특히 **근무조 겹침
- * 규칙은 없다** — 표에 없는 것을 지어내지 않는다. `code` 여섯은 계약이 값 목록을 주지 않아
+ * ⛔ 규칙은 I-6.md §7-4 · 화면 `W-02-03` §4-C 표의 여섯 중 **다섯뿐**이다 — #4 작업자 자격은
+ * 작업자 자격 기능과 함께 없앴다(omf-all-around#373). 특히 **근무조 겹침 규칙은 없다** — 표에 없는 것을
+ * 지어내지 않는다. `code` 는 계약이 값 목록을 주지 않아
  * (`example: "값"`) 우리가 짓는다. 저장하지 않는다(GET) — 상태 전이가 아니다.
- * ⚠ 자원은 **두 축의 합집합**이다 — `work_order.planned_*` 세 칸(화면의 단일 배정 UI)과
- * `work_order_resource_assignment` 의 `EQUIPMENT`·`MOLD`·`WORKER` 행(계약이 세운 N 배정).
+ * ⚠ 자원은 **두 축의 합집합**이다 — `work_order.planned_*` 칸(화면의 단일 배정 UI)과
+ * `work_order_resource_assignment` 의 `EQUIPMENT`·`MOLD` 행(계약이 세운 N 배정).
  * 한쪽만 보면 화면이 배정한 자원이 점검에서 빠진다. 같은 자원은 `(유형, id)` 로 접고,
  * `field` 는 어느 축에서 왔든 요청 칸 이름 그대로다(계약 `field` 의 뜻).
  */
@@ -28,9 +29,6 @@ export interface EquipmentFacts extends Usable { equipment_id: bigint; calibrati
 export interface MoldFacts extends Usable { mold_id: bigint; guaranteed_shot_count: bigint | null; current_shot_count: bigint }
 export interface PlanWindow { planned_start_at: Date | null; planned_end_at: Date | null }
 export interface RivalWindow extends PlanWindow { planned_equipment_id: bigint | null }
-
-/** `QUALIFICATION_TYPE` 시드 4값 중 공정 작업 자격. */
-const PROCESS_OPERATION = 'PROCESS_OPERATION';
 
 /** #1 설비 가동 상태. */
 export function checkEquipment(ids: bigint[], facts: Map<bigint, EquipmentFacts>): ValidationFinding[] {
@@ -56,13 +54,6 @@ export function checkCalibration(ids: bigint[], facts: Map<bigint, EquipmentFact
       return fact.calibration_due_date === null || fact.calibration_due_date < today;
     })
     .map((id) => finding('WARN', 'EQUIPMENT_CALIBRATION_EXPIRED', 'plannedEquipmentId', `설비(${id})의 교정 기한이 지났습니다.`));
-}
-
-/** #4 작업자 자격 — 그 공정의 유효한 `PROCESS_OPERATION` 자격이 0행이면 WARN. */
-export function checkQualification(ids: bigint[], qualified: Set<bigint>): ValidationFinding[] {
-  return ids
-    .filter((id) => !qualified.has(id))
-    .map((id) => finding('WARN', 'WORKER_QUALIFICATION_EXPIRED', 'responsibleWorkerId', `작업자(${id})에게 유효한 공정 자격이 없습니다.`));
 }
 
 /** #5 금형 수명 — `guaranteed_shot_count` 가 NULL 이면 판정하지 않는다(보증 타수를 모른다). */
@@ -107,9 +98,8 @@ export async function validateWorkOrder(prisma: PrismaService, workOrderId: numb
   const row = await prisma.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
-      planned_equipment_id: true, planned_mold_id: true, responsible_worker_id: true,
+      planned_equipment_id: true, planned_mold_id: true,
       planned_start_at: true, planned_end_at: true,
-      routing_operation: { select: { process_id: true } },
       production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
       production_line: { select: { plant: { select: { timezone_code: true } } } },
     },
@@ -118,7 +108,7 @@ export async function validateWorkOrder(prisma: PrismaService, workOrderId: numb
 
   const assignments = await prisma.work_order_resource_assignment.findMany({
     where: { work_order_id: workOrderId },
-    select: { resource_type_code: true, equipment_id: true, mold_id: true, worker_id: true },
+    select: { resource_type_code: true, equipment_id: true, mold_id: true },
   });
   const union = (single: bigint | null, type: string, pick: (item: (typeof assignments)[number]) => bigint | null): bigint[] => [
     ...new Set([single, ...assignments.filter((item) => item.resource_type_code === type).map(pick)].filter((id) => id !== null)),
@@ -126,12 +116,11 @@ export async function validateWorkOrder(prisma: PrismaService, workOrderId: numb
 
   const equipmentIds = union(row.planned_equipment_id, 'EQUIPMENT', (item) => item.equipment_id);
   const moldIds = union(row.planned_mold_id, 'MOLD', (item) => item.mold_id);
-  const workerIds = union(row.responsible_worker_id, 'WORKER', (item) => item.worker_id);
   // W/O 의 공장 — 생산계획의 ERP W/O 공장, 없으면 라인의 공장(일별 실적과 같은 순서).
   const timezone = row.production_plan?.production_order.plant.timezone_code ?? row.production_line?.plant.timezone_code ?? null;
   const today = localToday(new Date(), timezone);
 
-  const [equipments, molds, qualified, rivals] = await Promise.all([
+  const [equipments, molds, rivals] = await Promise.all([
     when(equipmentIds, () => prisma.equipment.findMany({
       where: { equipment_id: { in: equipmentIds } },
       select: { equipment_id: true, status_code: true, is_active: true, calibration_required: true, calibration_due_date: true },
@@ -139,10 +128,6 @@ export async function validateWorkOrder(prisma: PrismaService, workOrderId: numb
     when(moldIds, () => prisma.mold.findMany({
       where: { mold_id: { in: moldIds } },
       select: { mold_id: true, status_code: true, is_active: true, guaranteed_shot_count: true, current_shot_count: true },
-    })),
-    when(workerIds, () => prisma.worker_qualification.findMany({
-      where: { worker_id: { in: workerIds }, ...validProcessQualification(row.routing_operation.process_id, today) },
-      select: { worker_id: true },
     })),
     rivalWindows(prisma, workOrderId, equipmentIds),
   ]);
@@ -153,7 +138,6 @@ export async function validateWorkOrder(prisma: PrismaService, workOrderId: numb
     ...checkEquipment(equipmentIds, byEquipment),
     ...checkMold(moldIds, byMold),
     ...checkCalibration(equipmentIds, byEquipment, today),
-    ...checkQualification(workerIds, new Set(qualified.map((item) => item.worker_id))),
     ...checkMoldLife(moldIds, byMold),
     ...checkDoubleBooked(equipmentIds, row, rivals),
   ];
@@ -190,21 +174,7 @@ export function rivalWindowsWhere(workOrderId: number, equipmentIds: bigint[]): 
 const when = <T>(ids: bigint[], query: () => Promise<T[]>): Promise<T[]> | T[] => (ids.length === 0 ? [] : query());
 
 /**
- * 그 공정의 유효한 공정 작업 자격 — 4M 점검의 작업자 자격 검사(`checkQualification`)와 4M 작업자 추천이 같은 조건을 쓴다.
- * ⛔ `process_id IS NULL` 인 자격 행은 이 공정 자격으로 «치지 않는다» — 「공정 미지정 =
- *    전 공정」은 어느 문서도 적지 않은 뜻이라 지어내지 않는다(README §2 기준 4).
- */
-export function validProcessQualification(processId: bigint, today: Date): Prisma.worker_qualificationWhereInput {
-  return {
-    qualification_type_code: PROCESS_OPERATION,
-    process_id: processId,
-    valid_from: { lte: today },
-    OR: [{ valid_to: null }, { valid_to: { gte: today } }],
-  };
-}
-
-/**
- * 자격 유효 기간·교정 기한을 견주는 「오늘」 — 공장 현지 날짜를 `@db.Date` 와 같은 UTC 자정 모양으로 낸다.
+ * 교정 기한을 견주는 「오늘」 — 공장 현지 날짜를 `@db.Date` 와 같은 UTC 자정 모양으로 낸다.
  * 공장을 모르면 현장 시간대의 오늘이다. UTC 날짜로 읽으면 현지 00:00~07:00 에 하루 이르다(omf-all-around#238).
  */
 export function localToday(now: Date, timezone: string | null): Date {

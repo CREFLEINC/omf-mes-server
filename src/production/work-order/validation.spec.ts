@@ -7,7 +7,6 @@ import {
   checkDoubleBooked,
   checkEquipment,
   checkMoldLife,
-  checkQualification,
   rivalWindows,
   rivalWindowsWhere,
   summarize,
@@ -15,7 +14,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 
 /**
- * 규칙 여섯의 판정만 본다 — DB 목 없이 순수 함수에 행을 넣는다. 적재(`validateWorkOrder`)는
+ * 규칙 다섯의 판정만 본다 — DB 목 없이 순수 함수에 행을 넣는다. 적재(`validateWorkOrder`)는
  * e2e 가 덮는다.
  */
 
@@ -76,7 +75,7 @@ describe('4M 유효성 점검', () => {
   it('점검 — `passed` 는 BLOCK 0 이면 참이고 WARN 은 안 본다', () => {
     const warns: ValidationFinding[] = [
       { severity: 'WARN', field: 'plannedMoldId', code: 'MOLD_LIFE_EXCEEDED', message: '금형 수명' },
-      { severity: 'WARN', field: 'responsibleWorkerId', code: 'WORKER_QUALIFICATION_EXPIRED', message: '자격' },
+      { severity: 'WARN', field: 'plannedEquipmentId', code: 'EQUIPMENT_CALIBRATION_EXPIRED', message: '교정' },
     ];
 
     expect(summarize({ passed: true, findings: warns })).toEqual({ passed: true, blockCount: 0, warnCount: 2 });
@@ -147,16 +146,5 @@ describe('4M 유효성 점검', () => {
     findMany.mockClear();
     expect(rivalWindows(prisma, 7, [])).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();
-  });
-
-  it('점검 — 자격은 `routing_operation.process_id` 로 맞춘다', () => {
-    // 적재 질의가 그 공정의 유효 자격만 담아 오므로 판정은 「그 집합에 있나」다.
-    // ⛔ `process_id IS NULL` 인 자격 행은 그 집합에 «들지 않는다»(전 공정으로 치지 않는다).
-    const qualified = new Set([11n]);
-
-    expect(checkQualification([11n, 12n], qualified)).toEqual([
-      { severity: 'WARN', field: 'responsibleWorkerId', code: 'WORKER_QUALIFICATION_EXPIRED', message: expect.any(String) },
-    ]);
-    expect(checkQualification([11n], qualified)).toEqual([]);
   });
 });

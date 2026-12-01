@@ -23,7 +23,6 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'PUT /mdm/departments/{departmentId}': ['W-06-06'],
   'POST /mdm/departments/{departmentId}:activate': ['W-06-06'],
   'POST /mdm/departments/{departmentId}:deactivate': ['W-06-06'],
-  'PUT /mdm/workers/{workerId}/qualifications': ['W-06-06'],
   // 공장 근무일 설정(W-CO-15) — 운영 정책 표에서 `WEEKLY_WORKING_DAYS` 하나만 읽고 쓴다. 다른 코드는 서비스가
   // 막는다(`assertWritable`)(omf-all-around#66). 생산 창고 보충(W-02-12 · 피처 004)도 같은 방식으로
   // `REPLENISHMENT_RUN_TIME`(공장 기본 실행 시각) 하나만 읽고 쓴다.
