@@ -22,6 +22,7 @@ import { PostingEndpoint } from '../src/core/inventory-posting/posting.types';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InboundLotFixture, issueAndReceive, terminalAuth } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const LOGIN_ID = 'e2e-lot-probe';
 const NOPERM_ID = 'e2e-lot-noperm';
@@ -756,6 +757,8 @@ describe('LOT (e2e)', () => {
       },
     });
     itemId = Number(item.item_id);
+    // 품목 전용 IQC 기준이 있어야 받기가 검사 대기·보류를 건다(#366·4e0ff033) — 없으면 검사 생략이라 LOT 이 바로 정상이다.
+    await createItemInspectionPlan(prisma, item.item_id, `${PREFIX}-IQC`);
 
     const warehouse = await prisma.warehouse.create({
       data: {

@@ -18,6 +18,7 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import {
   ClosedInboundLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, issueMaterialLots, passInboundLotIqc,
   receiveBody, receiveScan, receiveScans, sessionAuth, terminalAuth,
@@ -187,8 +188,9 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     expect(pending[0].payload).toMatchObject({ inbound_lot_no: closed.inboundLotNo, lot_count: 2 });
   });
 
-  it('US2-7 iqcDefaultSkipApplies — 검사 불필요·기본 생략 기준 있음 true, 기준 없음 false(마감해도 IQC 요청 없음), 검사 필요 false — 받기 카드·목록·상세', async () => {
-    const cases = [[ids.supplierL1, ids.itemN, true], [ids.supplierL2, ids.itemO, false], [ids.supplierL3, ids.itemA, false]] as const;
+  // #366(4e0ff033) — 검사 불필요 품목은 기준이 없어도 마감이 생략(SKIPPED) 기록을 남긴다: 기준 유무와 상관없이 true.
+  it('US2-7 iqcDefaultSkipApplies — 검사 불필요면 기본 생략 기준이 있든 없든 true(마감이 생략 기록), 검사 필요 false — 받기 카드·목록·상세', async () => {
+    const cases = [[ids.supplierL1, ids.itemN, true], [ids.supplierL2, ids.itemO, true], [ids.supplierL3, ids.itemA, false]] as const;
     for (const [supplier, item, applies] of cases) {
       const { inboundLot } = await issueAndReceive(fx, batch(supplier, item, 1, 5));
       expect(inboundLot).toMatchObject({ iqcDefaultSkipApplies: applies });
@@ -197,7 +199,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
       expect((list.body.items as { iqcDefaultSkipApplies: boolean }[]).map((row) => row.iqcDefaultSkipApplies)).toEqual([applies]);
       const detail = await sessionGet(`${LOTS}/${String(inboundLot.inboundLotId)}`, closerCookie).expect(200);
       expect(detail.body).toMatchObject({ iqcDefaultSkipApplies: applies });
-      // 마감이 같은 판단을 쓴다 — 검사 불필요에서 true 면 생략 기록, false 면 요청 없음.
+      // 마감이 같은 판단을 쓴다 — 검사 불필요에서 true 면 생략 기록이 선다.
       const closed = await closeInboundLotFixture(fx, inboundLot.inboundLotId);
       if (item !== ids.itemA) expect(closed.iqcRequestId === null).toBe(!applies);
     }
@@ -628,6 +630,8 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
           lot_controlled: true, inspection_required: required },
       })).item_id;
     }
+    // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366) — 없으면 마감이 생략(SKIPPED)을 남긴다.
+    await createItemInspectionPlan(prisma, ids.itemA, `${PREFIX}-IQC-A`);
     // 검사 불필요 품목의 품목 전용 IQC 기준 「기본 생략」 — 마감이 생략(DEFAULT) 기록을 남긴다(#215).
     const plan = await prisma.inspection_plan.create({
       data: { inspection_plan_code: `${PREFIX}-IQC-N`, inspection_plan_name: '입하마감 기본 생략', inspection_type_code: 'IQC', item_id: ids.itemN, default_skip: true },

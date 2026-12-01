@@ -21,6 +21,7 @@ import {
   InboundLotFixture, ReceivedInboundLot, idempotencyKey, issueMaterialLots, receiveBody, receiveScan, receiveScans,
   sessionAuth, terminalAuth,
 } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const PREFIX = 'E5IL';
 const DAY = '2026-11-12';
@@ -511,6 +512,9 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
           lot_controlled: true, inspection_required: required },
       })).item_id;
     }
+    // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사 대상이다(#366·4e0ff033) — 없으면 받자마자 정상(NORMAL)·마감이 생략(SKIPPED).
+    await createItemInspectionPlan(prisma, ids.itemA, `${PREFIX}-IQC-A`);
+    await createItemInspectionPlan(prisma, ids.itemB, `${PREFIX}-IQC-B`);
     for (const [name, code] of [['supplierS', 'S'], ['supplierT', 'T'], ['supplierU', 'U'], ['supplierV', 'V'], ['supplierW', 'W']] as const) {
       ids[name] = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-${code}`, partner_name: `${PREFIX} 공급사 ${code}` } })).partner_id;
     }
@@ -556,6 +560,8 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
       `DELETE FROM app.role WHERE role_code LIKE '${PREFIX}%'`,
       `DELETE FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.partner WHERE partner_code LIKE '${PREFIX}%'`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%')`,
+      `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.item WHERE item_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`,

@@ -35,7 +35,8 @@ const APPROVER_ROLE = 'E2E_IA_APPROVER';
 // `W-01-10` 은 잔액을 세우는 입고 API 를 부르려고 든다(잔액은 손으로 넣지 않는다).
 const PERMISSIONS = ['W-01-12', 'W-01-10'];
 /** 결재함(`:approve`·`:reject` 와 그 상세 GET) 몫 — 승인자에게만 필요하다. */
-const APPROVER_PERMISSIONS = ['W-03-09'];
+// 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
+const APPROVER_PERMISSIONS = ['W-CO-09'];
 /** 계약이 승인 유형을 못박아 본문이 받지 않는다. 대상 유형과 같은 문자열이다. */
 const APPROVAL_TYPE = 'INVENTORY_ADJUSTMENT';
 const DAY = '2026-06-01';
@@ -886,7 +887,7 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       .send({ reason: '재고 차이를 닫습니다' });
   }
 
-  /** 결재함(`W-03-09`)의 두 오퍼레이션 — 승인자 계정으로 부른다(단계의 주인이라야 통한다). */
+  /** 결재함(`W-CO-09`)의 두 오퍼레이션 — 승인자 계정으로 부른다(단계의 주인이라야 통한다). */
   async function decide(
     action: 'approve' | 'reject',
     approvalRequestId: number,

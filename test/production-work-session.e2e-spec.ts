@@ -1390,6 +1390,8 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     await prisma.work_session_event.deleteMany({ where: { work_session: sessionScope } });
     await prisma.work_session_worker.deleteMany({ where: { work_session: sessionScope } });
     await prisma.work_session.deleteMany({ where: sessionScope });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await prisma.inspection_request.deleteMany({ where: sessionScope });
     // API 로 배포한 W/O 는 선발행 LOT 을 달고 나온다 — 그 사슬을 먼저 지운다.
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
     await prisma.lot.deleteMany({ where: plantScope });
