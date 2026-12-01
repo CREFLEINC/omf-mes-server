@@ -43,9 +43,11 @@ describe('작업자 마스터 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cookie: string[];
+  let noPermCookie: string[];
   let workerId: number;
   let plantId: bigint;
   let businessUnitId: bigint;
+  let processId: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -61,6 +63,13 @@ describe('작업자 마스터 (e2e)', () => {
     await prisma.user_credential.create({
       data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) },
     });
+    const other = await prisma.app_user.create({
+      data: { login_id: NOPERM_ID, user_name: '권한없음', status_code: 'EMPLOYED' },
+    });
+    await prisma.user_credential.create({
+      data: { app_user_id: other.app_user_id, password_hash: await hashPassword(PASSWORD) },
+    });
+    noPermCookie = await login(NOPERM_ID);
 
     const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '작업자검사용' } });
     await prisma.role_permission.create({
@@ -75,6 +84,7 @@ describe('작업자 마스터 (e2e)', () => {
     plantId = plant.plant_id;
     // plant.business_unit_id 는 nullable 이다 — 작업자 쪽은 NOT NULL 이라 직접 집는다.
     businessUnitId = (await prisma.business_unit.findFirstOrThrow()).business_unit_id;
+    processId = Number((await prisma.process.findFirstOrThrow()).process_id);
     const worker = await prisma.worker.create({
       data: {
         worker_no: `${PREFIX}-W1`,
@@ -142,6 +152,129 @@ describe('작업자 마스터 (e2e)', () => {
     expect(updated.body.nameKo).toBe('응우옌반아');
     expect(updated.body.workerName).toBe('Nguyen Van A');
     expect(Number(updated.headers.etag)).toBe(Number(before.headers.etag) + 1);
+  });
+
+  it('⭐ 자격을 통째로 치환한다 — ETag 축이 «작업자»의 version_no 다', async () => {
+    const list = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .expect(200);
+
+    const validate = validator('GET /mdm/workers/{workerId}/qualifications');
+    expect(validate(list.body)).toBe(true);
+    // ⛔ 자식 표에 version_no 가 없다(계약이 그 사실을 적었다). 이 ETag 는 작업자의 것이다.
+    const worker = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(list.headers.etag).toBe(worker.headers.etag);
+
+    const replaced = await request(app.getHttpServer())
+      .put(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', list.headers.etag)
+      .send({
+        qualifications: [
+          { processId, validFrom: '2026-01-01', validTo: '2026-12-31' },
+          { validFrom: '2026-03-01' },
+        ],
+      })
+      .expect(200);
+
+    expect(validate(replaced.body)).toBe(true);
+    expect(replaced.body.items).toHaveLength(2);
+    // 자격 유형은 받지도 내지도 않는다(omf-all-around#373).
+    expect(replaced.body.items[0]).not.toHaveProperty('qualificationTypeCode');
+    expect(Number(replaced.headers.etag)).toBe(Number(list.headers.etag) + 1);
+
+    // 통째로 교체다 — 하나만 보내면 앞의 둘이 사라진다.
+    const shrunk = await request(app.getHttpServer())
+      .put(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', replaced.headers.etag)
+      .send({ qualifications: [{ validFrom: '2026-02-01' }] })
+      .expect(200);
+    expect(shrunk.body.items).toHaveLength(1);
+    expect(shrunk.body.items[0].validFrom).toBe('2026-02-01');
+  });
+
+  it('⭐ 같은 공정 자격이 두 줄이면 몇 번째 줄인지 짚는다 — uq 는 못 짚는다', async () => {
+    const list = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .expect(200);
+
+    const rejected = await request(app.getHttpServer())
+      .put(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', list.headers.etag)
+      .send({
+        qualifications: [
+          { validFrom: '2026-01-01' },
+          // process_id 를 비우면 둘 다 (전체 공정)이라 같은 공정 자격이 된다.
+          { validFrom: '2026-05-01' },
+        ],
+      })
+      .expect(400);
+
+    expect(rejected.body.errors).toEqual([
+      {
+        scope: 'field',
+        field: 'qualifications[1].processId',
+        code: 'UNIQUE_VIOLATION',
+        uniqueScope: ['processId'],
+        message: expect.any(String),
+      },
+    ]);
+    // 거절됐으면 아무것도 지워지지 않아야 한다 — 교체는 한 트랜잭션이다.
+    const after = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(after.body.items).toEqual(list.body.items);
+    expect(after.headers.etag).toBe(list.headers.etag);
+  });
+
+  it('⛔ 만료일이 시작일보다 앞서면 PAIR 로 거른다', async () => {
+    const list = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .expect(200);
+
+    const rejected = await request(app.getHttpServer())
+      .put(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', list.headers.etag)
+      .send({
+        qualifications: [
+          { validFrom: '2026-06-01', validTo: '2026-01-01' },
+        ],
+      })
+      .expect(400);
+
+    expect(rejected.body.errors[0]).toMatchObject({
+      field: 'qualifications[0].validTo',
+      code: 'PAIR',
+    });
+  });
+
+  it('⛔ 자격 편집은 권한을 본다 — 다국어 편집은 계약이 403 을 선언하지 않았다', async () => {
+    const list = await request(app.getHttpServer())
+      .get(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', cookie)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .put(`/api/mdm/workers/${workerId}/qualifications`)
+      .set('Cookie', noPermCookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', list.headers.etag)
+      .send({ qualifications: [] })
+      .expect(403);
   });
 
   it('⛔ 없는 작업자는 404 다', async () => {

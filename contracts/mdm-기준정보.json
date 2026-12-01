@@ -5563,7 +5563,7 @@
      "mdm"
     ],
     "summary": "작업자 상세 (읽기 전용)",
-    "description": "기본 정보(코드·이름 원본)는 쓰기 경로가 없다 — 전부 ERP 수신본이다(W-06-06 §5-4). editability.reason 은 항상 RECEIVED_FROM_ERP 로 고정한다. 다국어 명칭(nameKo·nameVi)만 예외로 PUT :update-name-translation 로 편집한다(QA #33·#34 — MES 확장 속성, 2026-08-30 되살림). 근거: W-06-06 §4-D·§5-4",
+    "description": "기본 정보(코드·이름 원본)는 쓰기 경로가 없다 — 전부 ERP 수신본이다(W-06-06 §5-4). editability.reason 은 항상 RECEIVED_FROM_ERP 로 고정한다. 다국어 명칭(nameKo·nameVi)만 예외로 PUT :update-name-translation 로 편집한다(QA #33·#34 — MES 확장 속성, 2026-08-30 되살림). 자격·인증 편집은 GET/PUT .../qualifications 를 쓴다. 근거: W-06-06 §4-D·§5-4",
     "security": [
      {
       "omfSession": []
@@ -5685,6 +5685,196 @@
      },
      "409": {
       "description": "낙관적 잠금 충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/mdm/workers/{workerId}/qualifications": {
+   "parameters": [
+    {
+     "name": "workerId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "mdm"
+    ],
+    "summary": "작업자 자격·인증 목록",
+    "description": "MES 확장 · 편집 가능. 근거: W-06-06 §4-E",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkerQualificationListResponse"
+        }
+       }
+      },
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다 — 표시하지 않되 전달한다",
+        "schema": {
+         "type": "string"
+        },
+        "x-internal-note": "본문 필드로 내리지 않는 이유는 공유계약 A-4(version_no 는 화면에 노출하지 않는다)이고, 전송 자체는 A-4 가 함께 요구하는 B-1(낙관적 잠금) 구현에 필요하다"
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "mdm"
+    ],
+    "summary": "자격·인증 전체 치환",
+    "description": "개별 부여·회수가 아니라 최종 상태를 통째로 보낸다. uq_worker_qualification 이 COALESCE(process_id,0) 으로 접는다 — 빈 축은 (전체 공정)으로 표기(A-7). certified_by 는 FK 없는 bigint 라 무엇을 가리키는지 하류에 근거가 없다 — #64. valid_to 만료는 검사 확정을 막는다(공유계약 B-2). worker_qualification 은 created_at·created_by 만 있고 is_active·updated_at·version_no 가 없다 — 「물리 삭제 금지」(B-4)를 적용하지 않는다. 서버는 한 트랜잭션으로 반영한다. 근거: W-06-06 §4-E·§5-1 「자격 추가/삭제」 · 공유계약 B-6 통째로 교체하는 저장이라 보호가 없으면 남이 방금 넣은 줄이 조용히 사라진다. 토큰은 같은 경로의 조회가 내려주는 ETag 다.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "qualifications"
+        ],
+        "properties": {
+         "qualifications": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "required": [
+            "validFrom"
+           ],
+           "properties": {
+            "processId": {
+             "type": [
+              "integer",
+              "null"
+             ],
+             "format": "int64",
+             "description": "비우면 (전체 공정) — A-7"
+            },
+            "certificateNo": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "maxLength": 100
+            },
+            "validFrom": {
+             "type": "string",
+             "format": "date"
+            },
+            "validTo": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "format": "date",
+             "description": "ck_worker_qualification_dates — 있으면 validFrom 이상. 비우면 무기한"
+            },
+            "certifiedBy": {
+             "type": [
+              "integer",
+              "null"
+             ],
+             "format": "int64",
+             "description": "FK 없음 — 무엇을 가리키는지 근거 없음 §8-2"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "치환됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkerQualificationListResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 유일 위반(uq_worker_qualification) 또는 날짜 짝 제약 위반",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-06-06 §6",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      },
+      "x-internal-note": "§8-8(편집 권한 매트릭스는 미결)"
+     },
+     "409": {
+      "description": "충돌 — 남이 먼저 고쳤다",
       "content": {
        "application/json": {
         "schema": {
@@ -21949,6 +22139,89 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     }
+    }
+   },
+   "WorkerQualification": {
+    "x-source-table": "mdm.worker_qualification",
+    "type": "object",
+    "required": [
+     "workerQualificationId",
+     "workerId",
+     "validFrom"
+    ],
+    "description": "uq_worker_qualification 이 COALESCE(process_id,0) 으로 접는다 — 빈 축은 (전체 공정)으로 표기(A-7). certified_by 는 FK 없는 bigint 라 무엇을 가리키는지 하류에 근거가 없다 — #64. valid_to 만료는 검사 확정을 막는다(공유계약 B-2)",
+    "properties": {
+     "workerQualificationId": {
+      "x-source-column": "worker_qualification_id",
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "workerId": {
+      "x-source-column": "worker_id",
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "processId": {
+      "x-source-column": "process_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "비우면 (전체 공정) — A-7",
+      "example": 1001
+     },
+     "certificateNo": {
+      "x-source-column": "certificate_no",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "example": "문자열"
+     },
+     "validFrom": {
+      "x-source-column": "valid_from",
+      "type": "string",
+      "format": "date",
+      "example": "2026-08-04"
+     },
+     "validTo": {
+      "x-source-column": "valid_to",
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "ck_worker_qualification_dates — 있으면 validFrom 이상",
+      "example": "2026-08-04"
+     },
+     "certifiedBy": {
+      "x-source-column": "certified_by",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "FK 없음 — 무엇을 가리키는지 근거 없음 §8-2",
+      "example": 1001
+     }
+    }
+   },
+   "WorkerQualificationListResponse": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkerQualification"
+      }
      }
     }
    },

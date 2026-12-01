@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { ReferenceQuery, runVersioned } from '../../common/master';
@@ -10,7 +11,7 @@ import { WorkerService } from './worker.service';
 
 /**
  * 작업자 마스터. 기본 정보는 **쓰기 경로가 없다** — 전부 ERP 수신본이다(W-06-06 §5-4).
- * MES 가 고치는 것은 다국어 명칭(QA #33·#34) 하나뿐이다.
+ * MES 가 고치는 것은 둘뿐이다: 다국어 명칭(QA #33·#34)과 자격·인증(MES 확장).
  */
 @Controller('mdm/workers')
 export class WorkerController {
@@ -52,6 +53,36 @@ export class WorkerController {
       this.workers.updateNameTranslation(workerId, version, body),
     );
   }
+
+  @Get(':workerId/qualifications')
+  @Contract('GET /mdm/workers/{workerId}/qualifications')
+  async listQualifications(
+    @Param('workerId', ParseIntPipe) workerId: number,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<unknown> {
+    const { items, versionNo } = await this.workers.listQualifications(workerId);
+    setEtag(response, versionNo);
+    return { items };
+  }
+
+  @Put(':workerId/qualifications')
+  @Contract('PUT /mdm/workers/{workerId}/qualifications')
+  async replaceQualifications(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Param('workerId', ParseIntPipe) workerId: number,
+    @Body() body: { qualifications: QualificationInput[] },
+  ): Promise<unknown> {
+    const items = await runVersioned(this.idempotency, request, response, 'items', (version) =>
+      this.workers.replaceQualifications(
+        workerId,
+        version,
+        body.qualifications,
+        currentSession(request)?.userId,
+      ),
+    );
+    return { items };
+  }
 }
 
 interface WorkerQuery extends ReferenceQuery {
@@ -59,4 +90,12 @@ interface WorkerQuery extends ReferenceQuery {
   departmentId?: number;
   plantId?: number;
   businessUnitId?: number;
+}
+
+interface QualificationInput {
+  processId?: number | null;
+  certificateNo?: string | null;
+  validFrom: string;
+  validTo?: string | null;
+  certifiedBy?: number | null;
 }
