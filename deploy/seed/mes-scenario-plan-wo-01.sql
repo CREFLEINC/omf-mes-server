@@ -8,7 +8,7 @@
 --      배포·피킹까지 돌 수 있다. ERP 생산오더 3건(PO-ERP-PLANWO-01~03).
 --   B. 연습형 — 마스터를 사용자가 화면에서 직접 만들어 보는 용. 품목 둘의 BOM 구성품 시작 재고와
 --      ERP 생산오더 2건(PO-ERP-PRACTICE-01~02)만 둔다. 공정·라우팅·설비·위치·매핑은 넣지 않는다.
---   C. 4M 보조(`-v with_4m_extras=false` 로 끈다) — 교대 둘, 금형 하나, 작업자 공정 자격 둘.
+--   C. 4M 보조(`-v with_4m_extras=false` 로 끈다) — 교대 둘, 금형 하나.
 --
 -- ⛔ id 를 적지 않는다. 공장·창고·품목·공정은 전부 코드로 찾는다.
 -- ⛔ 검증 대상 업무 결과(생산계획·W/O·출고요청·피킹 지시·실적)는 만들지 않는다 — 시나리오가 만든다.
@@ -431,7 +431,7 @@ ORDER BY practice.seq
 ON CONFLICT (production_order_no) DO NOTHING;
 
 \if :with_4m_extras
-\echo 'PLAN-WO-01 seed: C 4M 보조 — 교대·금형·작업자 자격'
+\echo 'PLAN-WO-01 seed: C 4M 보조 — 교대·금형'
 INSERT INTO mdm.shift (plant_id, shift_code, shift_name, start_time, end_time, crosses_midnight, created_by)
 SELECT context.plant_id, source.shift_code, source.shift_name, source.start_time, source.end_time,
        source.crosses_midnight, context.admin_user_id
@@ -447,17 +447,13 @@ DECLARE
   missing text;
 BEGIN
   SELECT string_agg(expected.group_code || '/' || expected.code, ', ') INTO missing
-  FROM (VALUES ('TOOL_TYPE', 'MOLD'), ('MOLD_PM_TRIGGER_TYPE', 'NONE'), ('QUALIFICATION_TYPE', 'PROCESS_OPERATION')) expected(group_code, code)
+  FROM (VALUES ('TOOL_TYPE', 'MOLD'), ('MOLD_PM_TRIGGER_TYPE', 'NONE')) expected(group_code, code)
   WHERE NOT EXISTS (
     SELECT 1 FROM mdm.code_group code_group
     JOIN mdm.code_value code_value ON code_value.code_group_id = code_group.code_group_id AND code_value.is_active
     WHERE code_group.group_code = expected.group_code AND code_value.code = expected.code
   );
   IF missing IS NOT NULL THEN RAISE EXCEPTION '4M 보조 코드값이 없습니다: %', missing; END IF;
-  IF NOT EXISTS (SELECT 1 FROM mdm.worker worker JOIN pw_context context ON context.plant_id = worker.plant_id
-                  WHERE worker.worker_no = '901463' AND worker.is_active) THEN
-    RAISE EXCEPTION 'PL13 의 재직 작업자 901463 이 없습니다';
-  END IF;
 END $$;
 
 INSERT INTO mdm.mold
@@ -466,20 +462,6 @@ SELECT context.plant_id, 'MOLD-01', '사출 금형 1호', 1, 'IN_SERVICE', 'MOLD
 FROM pw_context context
 ON CONFLICT (plant_id, mold_code) DO NOTHING;
 
--- 자격에는 유니크 제약이 없다 — 같은 공정 자격이 이미 유효하면 넣지 않는다.
-INSERT INTO mdm.worker_qualification (worker_id, qualification_type_code, process_id, valid_from, created_by)
-SELECT worker.worker_id, 'PROCESS_OPERATION', process.process_id, context.business_date, context.admin_user_id
-FROM pw_process source
-CROSS JOIN pw_context context
-JOIN mdm.worker worker ON worker.plant_id = context.plant_id AND worker.worker_no = '901463'
-JOIN mdm.process process ON process.process_code = source.process_code
-WHERE NOT EXISTS (
-  SELECT 1 FROM mdm.worker_qualification existing
-  WHERE existing.worker_id = worker.worker_id
-    AND existing.qualification_type_code = 'PROCESS_OPERATION'
-    AND existing.process_id = process.process_id
-)
-ORDER BY source.seq;
 \endif
 
 \echo 'PLAN-WO-01 seed: 검증'

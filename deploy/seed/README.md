@@ -172,7 +172,7 @@ SQL_FILE=seed/mes-scenario-data.sql seed/load-mes-initial-data.sh
 
 ### C. 4M 보조 (선택)
 
-교대 `DAY`·`NIGHT`, 금형 `MOLD-01`(IN_SERVICE·MOLD), 작업자 `901463`의 사출·조립 공정 자격.
+교대 `DAY`·`NIGHT`, 금형 `MOLD-01`(IN_SERVICE·MOLD).
 `-v with_4m_extras=false`로 끄면 A·B만 넣는다.
 
 ### 실행

@@ -96,17 +96,6 @@ const SEED: CodeGroupSeed[] = [
     ],
   },
   {
-    // 기존 2값이 설계 4값에 그대로 들어 있다. 순수 추가라 내릴 값이 없다.
-    groupCode: 'QUALIFICATION_TYPE',
-    groupName: '작업자 자격 유형',
-    values: [
-      { code: 'PROCESS_OPERATION', codeName: '공정수행자격', order: 10 },
-      { code: 'INSPECTOR', codeName: '검사자자격', order: 20 },
-      { code: 'SAFETY', codeName: '안전자격', order: 30 },
-      { code: 'EQUIPMENT_OPERATION', codeName: '설비운전자격', order: 40 },
-    ],
-  },
-  {
     // 계측기 계열이 INSTRUMENT_TYPE 으로 분리되면서 이 그룹은 설비 계열만 남는다.
     // 우리 3값(MACHINE·INSPECTION·UTILITY)은 두 계열이 섞여 있던 것이라 전부 내린다.
     // INSPECTION 계열은 새로 세운 INSTRUMENT_TYPE 이 받는다.
