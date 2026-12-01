@@ -745,6 +745,8 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
       `DELETE FROM production.production_result_lot_allocation WHERE lot_id IN (${OUR_LOTS})`,
       `DELETE FROM production.production_result WHERE work_order_id IN (${OUR_WOS})`,
       `DELETE FROM production.material_consumption WHERE work_order_id IN (${OUR_WOS})`,
+      // 최종 마감 줄(LEGACY · 피처 017) — W/O 보다 먼저 지운다.
+      `DELETE FROM production.work_order_final_close WHERE work_order_id IN (${OUR_WOS})`,
       // ⛔ W/O 는 지운다 — 계획 없는 W/O 가 남으면 W/O 목록 e2e 의 계약 검증(productionPlanId 필수)이 깨진다.
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`,
       // 마스터(LOT·품목·창고·파트너·작업자)는 남겨 다음 실행이 `ensure()` 로 다시 쓴다.

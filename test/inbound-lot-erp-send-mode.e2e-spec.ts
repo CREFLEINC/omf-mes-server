@@ -24,6 +24,7 @@ import { InboundAllocationService } from '../src/logistics/inbound-receipt/inbou
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InboundLotFixture, IssuedMaterialLot, issueAndReceive, passInboundLotIqc, sessionAuth, terminalAuth } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const PREFIX = 'E12E';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -275,6 +276,8 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-A`, item_name: 'ERP제외자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
+    // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366·4e0ff033) — 없으면 마감이 생략(SKIPPED)을 남긴다.
+    await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
     for (let index = 1; index <= 3; index += 1) {
       ids[`s${String(index)}`] = (await prisma.partner.create({
         data: { partner_code: `${PREFIX}-S${String(index)}`, partner_name: `${PREFIX} 공급사 ${String(index)}`, erp_partner_code: `S000${String(index)}` },
@@ -339,6 +342,8 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
       `DELETE FROM quality.inspection_result_lot WHERE inspection_result_id IN (${results})`,
       `DELETE FROM quality.inspection_result WHERE inspection_result_id IN (${results})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE item_id IN (${items}))`,
+      `DELETE FROM quality.inspection_plan WHERE item_id IN (${items})`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (${inboundLots})`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot_status_event WHERE lot_id IN (${lots})`,

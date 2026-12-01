@@ -44,7 +44,8 @@ const APPROVER_ROLE = 'E2E_PRODUCTION_RESULT_APPROVER';
  */
 const PERMISSIONS = ['W-02-03', 'W-02-05', 'P-02-04', 'W-02-07', 'P-02-06'];
 /** 결재함 상세 GET 과 `:approve`/`:reject` 가 같은 한 벌을 쓴다(`derived-permissions.ts:17·143`). */
-const APPROVER_PERMISSIONS = ['W-03-09'];
+// 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
+const APPROVER_PERMISSIONS = ['W-CO-09'];
 /** 승인 다형 축 — 서버가 채우는 값 그대로다(계약 x-internal-note). */
 const CORRECT_APPROVAL_TYPE = 'PRODUCTION_RESULT_CORRECT';
 const LOT_SOURCE = 'WORK_ORDER';
@@ -1525,6 +1526,9 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       where: { approval_route: { approval_type_code: CORRECT_APPROVAL_TYPE } },
     });
     await prisma.approval_route.deleteMany({ where: { approval_type_code: CORRECT_APPROVAL_TYPE } });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await prisma.inspection_result.deleteMany({ where: { inspection_request: { work_order: orderScope } } });
+    await prisma.inspection_request.deleteMany({ where: { work_order: orderScope } });
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
     // 실적이 검사대기 → 정상으로 올린 기록(#105) — 남으면 LOT 을 못 지워 다음 회차 준비부터 깨진다.
     await prisma.lot_status_event.deleteMany({ where: { lot: plantScope } });

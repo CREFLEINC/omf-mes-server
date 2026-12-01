@@ -18,6 +18,7 @@ import { LogisticsHandoverNotifier } from '../src/logistics/logistics-handover';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderHandoverNotifier } from '../src/production/work-order/work-order-handover';
 import { InboundLotFixture, closeInboundLotFixture, issueAndReceive, sessionAuth } from './support/inbound-lot-fixture';
+import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const ROOT = 'E2EHOPQ';
 const PREFIX = `${ROOT}${randomUUID().slice(0, 6).toUpperCase()}`;
@@ -378,6 +379,8 @@ describe('인계 작업 알림 — 생산·품질 (e2e)', () => {
     ids.itemFg = await item(`${PREFIX}FG`, 'FINISHED');
     ids.itemA = await item(`${PREFIX}A`, 'RAW_MATERIAL');
     ids.itemIqc = await item(`${PREFIX}IQC`, 'RAW_MATERIAL', true);
+    // 품목 전용 IQC 기준이 있어야 입하 마감이 IQC 요청(REQUESTED)과 T10 을 세운다(#366(4e0ff033)) — 없으면 생략(SKIPPED)이라 알림이 없다.
+    await createItemInspectionPlan(prisma, ids.itemIqc, `${PREFIX}-IQC-${String(ids.itemIqc)}`);
     ids.itemOqc1 = await item(`${PREFIX}O1`, 'FINISHED');
     ids.itemOqc2 = await item(`${PREFIX}O2`, 'FINISHED');
     for (const itemId of [ids.itemOqc1, ids.itemOqc2]) {
@@ -566,6 +569,8 @@ describe('인계 작업 알림 — 생산·품질 (e2e)', () => {
     for (const statement of [
       `DELETE FROM quality.inspection_request_event WHERE inspection_request_id IN (SELECT inspection_request_id FROM quality.inspection_request WHERE inbound_lot_id IN (${inboundLots}))`,
       `DELETE FROM quality.inspection_request WHERE (target_type_code = 'SHIPMENT_REQUEST' AND target_id IN (${requests})) OR lot_id IN (${lots}) OR inbound_lot_id IN (${inboundLots})`,
+      `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${ROOT}%-IQC-%')`,
+      `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${ROOT}%-IQC-%'`,
       `DELETE FROM logistics.shipment_request_line WHERE shipment_request_id IN (${requests})`,
       `DELETE FROM logistics.shipment_request WHERE shipment_request_id IN (${requests})`,
     ]) {

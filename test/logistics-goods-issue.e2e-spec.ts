@@ -47,9 +47,10 @@ const AT = '2026-05-04T02:00:00.000Z';
 /**
  * 입고(잔액 세우기) + 출고 전기·치환·상신 + 결재. `:post`·`:request-approval` 은
  * `derived-permissions.ts:170·171`, 치환은 `manual-permissions.ts` 가 `W-01-06` 으로 갖는다.
- * `W-03-09` 는 결재함(`:approve`·`:reject` 와 그 상세 GET) 몫이다 — 승인자에게만 필요하다.
+ * `W-CO-09` 는 결재함(`:approve`·`:reject` 와 그 상세 GET) 몫이다 — 승인자에게만 필요하다.
+ * (W-03-09 는 22c95db1 · #1128 · omf-all-around#352 가 없앴다.)
  */
-const PERMISSIONS = ['W-01-10', 'W-01-06', 'W-03-09'];
+const PERMISSIONS = ['W-01-10', 'W-01-06', 'W-CO-09'];
 /** 계약이 「승인 유형은 서버가 낸다 … 언제나 GOODS_ISSUE_DISPOSAL」이라 못박았다. */
 const APPROVAL_TYPE = 'GOODS_ISSUE_DISPOSAL';
 
@@ -901,7 +902,7 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
       .send({ reason: '폐기 승인 요청' });
   }
 
-  /** 결재함(`W-03-09`)의 두 오퍼레이션 — 승인자 계정으로 부른다(단계의 주인이라야 통한다). */
+  /** 결재함(`W-CO-09`)의 두 오퍼레이션 — 승인자 계정으로 부른다(단계의 주인이라야 통한다). */
   async function decide(
     action: 'approve' | 'reject',
     approvalRequestId: number,

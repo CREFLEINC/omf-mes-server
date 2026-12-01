@@ -26,7 +26,9 @@ const NOPERM_ID = 'e2e-ipimp-noperm';
 const PASSWORD = '검사기준-올리기-비밀번호';
 const PREFIX = 'E2E_IPIMP';
 const ROLE = 'E2E_IPIMP_ROLE';
-const HEADER = ['기준코드', '기준명', '검사유형', '유효시작일', '샘플링방식', '샘플비율', '검사주기', '순서', '항목코드', '항목명', '데이터유형', '단위', '하한', '상한'];
+// 기준에는 품목이 꼭 있어야 한다(4e0ff033 · omf-all-around#366) — 모든 행에 품목코드를 싣는다.
+const ITEM_CODE = `${PREFIX}-ITEM`;
+const HEADER = ['기준코드', '기준명', '검사유형', '품목코드', '유효시작일', '샘플링방식', '샘플비율', '검사주기', '순서', '항목코드', '항목명', '데이터유형', '단위', '하한', '상한'];
 
 const key = (): string => randomUUID();
 /** 1×1 PNG — 도면 칸 안의 동그라미 번호·측정 기호 자리. 도면으로 붙지 않는다(#208). */
@@ -62,6 +64,10 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
     cookie = await login(LOGIN_ID);
     noPermCookie = await login(NOPERM_ID);
+    const uom = await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'EA' } });
+    await prisma.item.create({
+      data: { item_code: ITEM_CODE, item_name: '올리기 품목', item_type_code: 'FINISHED', base_uom_id: uom.uom_id },
+    });
   });
 
   afterAll(async () => {
@@ -126,18 +132,9 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
   /* 사용자 결정 2026-11-30 — 적용 기간은 서버가 정한다. 예전 양식의 유효시작일 열이 남아 있어도 읽지 않는다. */
   it('⭐ 유효시작일 열은 읽지 않는다 — 비어도 올라가고, 적혀 있어도 올린 날이 시작일이다', async () => {
     const before = siteToday();
-    // 기준에는 품목이 꼭 있어야 한다(#1170) — 공용 행 도우미에 품목 열이 없어 이 시험만 품목 열을 붙인다.
-    const uom = await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'EA' } });
-    await prisma.item.create({
-      data: { item_code: `${PREFIX}-ITEM`, item_name: '올리기 품목', item_type_code: 'FINISHED', base_uom_id: uom.uom_id },
-    });
-    const withItem = (cells: unknown[], value: unknown = `${PREFIX}-ITEM`): unknown[] => [...cells.slice(0, 3), value, ...cells.slice(3)];
     const blank = row('NODATE', 1, 'A', 'NUMERIC', 1, 2);
-    blank[3] = null;
-    const result = await upload(
-      [withItem(row('DATED', 1, 'A', 'NUMERIC', 1, 2)), withItem(blank)],
-      withItem(HEADER, '품목코드'),
-    );
+    blank[4] = null; // 유효시작일
+    const result = await upload([row('DATED', 1, 'A', 'NUMERIC', 1, 2), blank]);
     expect(result).toMatchObject({ succeeded: 2, failed: [] });
 
     const versions = await prisma.inspection_plan_version.findMany({
@@ -180,7 +177,7 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
   it('⭐ 샘플 비율이 없어도 작성중으로 들어가고, 확정이 비율을 요구하며, 다시 올리면 확정 버전의 비율을 이어 쓴다', async () => {
     const noRatio = (seq: number, item: string): unknown[] => {
       const r = row('NORATIO', seq, item, 'NUMERIC', 1, 2);
-      r[5] = null;
+      r[6] = null; // 샘플비율
       return r;
     };
     expect(await upload([noRatio(1, 'A')])).toMatchObject({ succeeded: 1, failed: [] });
@@ -214,7 +211,7 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     const sheet = book.addWorksheet('TCKT');
     Object.entries({
       A1: 'Số quản lý', B1: `${PREFIX}-DRW`, D1: 'Ngày ban hành', E1: '2026.07.13', H1: 'BẢNG TIÊU CHUẨN KIỂM TRA NHẬP HÀNG',
-      F5: 'Tên sản phẩm', G5: 'PLUG PIN', A7: 'Bản vẽ', J7: 'Hạng mục kiểm tra', L7: 'Quy cách', R7: 'Thiết bị đo lường', S7: 'Số mẫu', T7: 'Ghi chú',
+      F5: 'Tên sản phẩm', G5: 'PLUG PIN', H5: 'Code No.', I5: ITEM_CODE, A7: 'Bản vẽ', J7: 'Hạng mục kiểm tra', L7: 'Quy cách', R7: 'Thiết bị đo lường', S7: 'Số mẫu', T7: 'Ghi chú',
       J8: '1.Bề ngoài', L8: 'Yêu cầu tốt', R8: 'Mắt nhìn', S8: 'AQL GII 0.4', T8: 'Mỗi LOT',
       J9: '2. Kích thước', L9: '① 6.76±0.10', R9: '3D', S9: 'n=5c=0', T9: 'Mỗi LOT',
       L10: '② 2.32±0.1', R10: '3D', S10: 'n=5c=1', T10: 'Mỗi LOT',
@@ -293,7 +290,7 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     upper: number | null,
     uom: string | null = null,
   ): unknown[] {
-    return [`${PREFIX}-${code}`, `올리기 ${code}`, 'IQC', '2026-10-01', 'SAMPLE_BY_LOT', 10, 'PRODUCTION_LOT', sequenceNo, `${PREFIX}-${itemCode}`, itemCode, dataType, uom, lower, upper];
+    return [`${PREFIX}-${code}`, `올리기 ${code}`, 'IQC', ITEM_CODE, '2026-10-01', 'SAMPLE_BY_LOT', 10, 'PRODUCTION_LOT', sequenceNo, `${PREFIX}-${itemCode}`, itemCode, dataType, uom, lower, upper];
   }
 
   async function workbook(rows: unknown[][], header: unknown[] = HEADER): Promise<Buffer> {

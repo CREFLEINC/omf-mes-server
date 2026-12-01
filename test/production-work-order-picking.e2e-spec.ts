@@ -293,6 +293,8 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
     await prisma.inventory_balance.deleteMany({ where: plantScope });
     await prisma.lot_hold.deleteMany({ where: { lot: plantScope } });
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
+    // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
+    await prisma.inspection_request.deleteMany({ where: workOrderScope });
     await prisma.lot.deleteMany({ where: plantScope });
     await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
     await prisma.production_plan.deleteMany({ where: { plan_no: { startsWith: PREFIX } } });

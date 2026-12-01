@@ -515,11 +515,10 @@ describe('출하작업지시 편성 (e2e)', () => {
   });
 
   /**
-   * ⛔ 마스터 결손을 조용히 넘기지 않는다. 라인의 `shippingInspectionRequired` 가 이미
-   * 「검사 불요」를 뜻하므로, 필수라고 해 놓고 기준이 없는 것은 고쳐야 할 결손이다.
-   * 넘기면 결과가 영영 안 생겨 그 출하의 검사 판정이 `PENDING` 에 갇힌다.
+   * #366(4e0ff033 · 서버 #1170) — 품목 전용 OQC 기준이 없으면 편성을 막지 않고 의뢰를 «생략»(SKIPPED · 기준 없음)으로 세운다.
+   * 생략 기록이 있어야 출하 관문이 통과로 읽는다(예전에는 400 STATE_LOCKED 로 막았다). 기준이 둘 이상이면 여전히 400 이다.
    */
-  it('W-31 ⭐ 검사 필수인데 유효한 OQC 기준이 없으면 400 STATE_LOCKED 로 편성을 막는다', async () => {
+  it('W-31 ⭐ 검사 필수인데 품목 전용 OQC 기준이 없으면 편성은 되고 의뢰가 생략(SKIPPED)으로 선다', async () => {
     const orphan = await prisma.item.create({
       data: {
         item_code: `${PREFIX}-NOPLAN`,
@@ -528,20 +527,16 @@ describe('출하작업지시 편성 (e2e)', () => {
         base_uom_id: BigInt(ids.uom1),
       },
     });
-    const before = await countOurs();
 
-    const response = await request(app.getHttpServer())
-      .post(BASE)
-      .set('Cookie', cookie)
-      .set('Idempotency-Key', randomUUID())
-      .send(payload({
-        lines: [line({ itemId: Number(orphan.item_id), shippingInspectionRequired: true })],
-      }))
-      .expect(400);
+    const body = await create(payload({
+      lines: [line({ itemId: Number(orphan.item_id), shippingInspectionRequired: true })],
+    }));
 
-    expect(response.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
-    // ⛔ 전표도 남지 않는다 — 기준 검사는 트랜잭션을 열기 «전»이다.
-    await expect(countOurs()).resolves.toBe(before);
+    const requests = await prisma.inspection_request.findMany({
+      where: { inspection_type_code: 'OQC', target_type_code: 'SHIPMENT_REQUEST', target_id: BigInt(body.shipmentRequestId) },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ item_id: orphan.item_id, status_code: 'SKIPPED', inspection_plan_version_id: null, lot_id: null });
   });
 
   it('W-24 shipmentRequestNo 가 SR-{YYYYMMDD}-{SEQ4} 다', async () => {
