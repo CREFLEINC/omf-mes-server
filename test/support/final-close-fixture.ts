@@ -36,8 +36,8 @@ export class FinalCloseFixture {
     itemB: 0n, itemQ: 0n, operationQ: 0n, planQ: 0n, g: 0n, gLocation: 0n, defectCode: 0n,
   };
 
-  constructor(private readonly app: INestApplication, private readonly prisma: PrismaService, readonly prefix: string) {
-    this.wip = new WipLotFixture(app, prisma, prefix, FINAL_PERMISSIONS);
+  constructor(private readonly app: INestApplication, private readonly prisma: PrismaService, readonly prefix: string, extraPermissions: string[] = []) {
+    this.wip = new WipLotFixture(app, prisma, prefix, [...FINAL_PERMISSIONS, ...extraPermissions]);
   }
 
   get cookie(): string[] { return this.wip.cookie; }

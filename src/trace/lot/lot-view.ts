@@ -46,6 +46,12 @@ export interface LotView {
   producedOperation?: WipLotView['producedOperation'];
   wipProducedQty?: number | null;
   wipRemainingQty?: number | null;
+  /** 반제품 수량 내역(피처 018 FR-019) — 단건 조회의 반제품만. */
+  wipInputQty?: number;
+  wipInputByPath?: { SCAN: number; LIST: number; ADMIN_CONFIRM: number; LEGACY: number };
+  wipChainedQty?: number;
+  wipAdjustedQty?: number;
+  producedOn?: string | null;
   /** 4M 변경품(장부 P-86 · omf-all-around#63) — 목록 조회만 싣는다. 변경품이 아니면 키가 없다. POP 투입 스캔이 읽는다. */
   fourMChange?: { changeTypeCode?: string; remarks?: string };
 }

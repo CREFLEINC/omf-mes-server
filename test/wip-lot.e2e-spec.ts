@@ -92,7 +92,8 @@ describe('공정 반제품 LOT — 배포 유형 (피처 016, e2e)', () => {
     const expected = {
       lotTypeCode: 'WIP',
       statusCode: 'NORMAL',
-      producedOperation: { workOrderId: Number(workOrderId), operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' },
+      // 피처 018 — 만든 W/O 번호도 싣는다(이야기 1-4).
+      producedOperation: { workOrderId: Number(workOrderId), workOrderNo: expect.any(String), operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' },
       wipProducedQty: 100,
       wipRemainingQty: 100,
     };

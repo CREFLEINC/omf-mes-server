@@ -150,7 +150,8 @@ describe('계약 커버리지', () => {
     // 통째 지시서 LOT 집기·집기 취소 2 오퍼레이션(피처 021 · omf-all-around#374): 675 → 677.
     // 반제품 후보 1 오퍼레이션(피처 018 · omf-all-around#365): 679 → 680.
     // 관리자 반제품 투입 확인 1 오퍼레이션(피처 018 · omf-all-around#365): 680 → 681.
-    expect(registry.size).toBe(681);
+    // 반제품 수량 이력·조정 2 오퍼레이션(피처 018 · omf-all-around#365): 681 → 683.
+    expect(registry.size).toBe(683);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

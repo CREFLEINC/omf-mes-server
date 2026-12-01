@@ -25,21 +25,26 @@ export function wipRemaining(quantity: WipQuantity): Prisma.Decimal {
 }
 
 /**
- * 반제품 LOT `lotId`(SQL 식) 하나의 넷과 `remaining` — LATERAL 로 붙여 쓰는 한 조각(R-1). 투입 막기·LOT 조회·W-03-01 목록·후보 목록·
- * 옛 자동 연결 상한이 모두 이 조각을 쓴다 — 셈이 두 곳에 흩어지지 않게.
+ * 반제품 LOT `lotRef`(SQL 열 이름 — 상수만, 요청 값 금지) 하나의 넷과 `remaining` — LATERAL 로 붙여 쓰는 한 조각(R-1). 투입 막기·LOT 조회·
+ * W-03-01 목록(원시 SQL 문자열)·후보 목록·옛 자동 연결 상한이 모두 이 조각을 쓴다 — 셈이 두 곳에 흩어지지 않게. 파라미터가 없다.
  */
-export function wipQuantitySql(lotId: Prisma.Sql): Prisma.Sql {
-  return Prisma.sql`SELECT w.produced, w.consumed, w.chained, w.adjusted,
+export function wipQuantitySqlText(lotRef: string): string {
+  return `SELECT w.produced, w.consumed, w.chained, w.adjusted,
            GREATEST(0, w.produced - w.consumed - w.chained + w.adjusted) AS remaining
       FROM (SELECT
-        COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = ${lotId}), 0) AS produced,
+        COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = ${lotRef}), 0) AS produced,
         COALESCE((SELECT SUM(mc.input_qty) FROM production.material_consumption mc
-                   WHERE mc.lot_id = ${lotId}
+                   WHERE mc.lot_id = ${lotRef}
                      AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx
                                       WHERE cx.corrects_consumption_id = mc.material_consumption_id)), 0) AS consumed,
         COALESCE((SELECT SUM(r.material_qty) FROM trace.lot_relation r
-                   WHERE r.source_lot_id = ${lotId} AND r.allocation_method_code = ${WIP_CHAIN_METHOD}), 0) AS chained,
-        COALESCE((SELECT SUM(j.adjust_qty) FROM production.wip_lot_adjustment j WHERE j.lot_id = ${lotId}), 0) AS adjusted) w`;
+                   WHERE r.source_lot_id = ${lotRef} AND r.allocation_method_code = '${WIP_CHAIN_METHOD}'), 0) AS chained,
+        COALESCE((SELECT SUM(j.adjust_qty) FROM production.wip_lot_adjustment j WHERE j.lot_id = ${lotRef}), 0) AS adjusted) w`;
+}
+
+/** `wipQuantitySqlText` 의 Prisma 판 — `lotId` 는 열 참조(`Prisma.sql\`l.lot_id\``)만 받는다. */
+export function wipQuantitySql(lotId: Prisma.Sql): Prisma.Sql {
+  return Prisma.raw(wipQuantitySqlText(lotId.sql));
 }
 
 /** LOT 들의 수량 넷을 한 번에 — 투입 등록(잠금 안 재계산)과 LOT 조회가 같은 셈을 쓴다. 없는 LOT 은 키가 없다. */

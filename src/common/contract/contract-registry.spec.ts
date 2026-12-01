@@ -80,8 +80,9 @@ describe('ContractRegistry', () => {
   // 통째 지시서 LOT 집기·집기 취소 둘(피처 021 · omf-all-around#374): 677.
   // 반제품 후보 하나(피처 018 · omf-all-around#365): 680.
   // 관리자 반제품 투입 확인 하나(피처 018 · omf-all-around#365): 681.
-  it('계약 7파일에서 오퍼레이션 681건을 적재한다', () => {
-    expect(registry.size).toBe(681);
+  // 반제품 수량 이력·조정 둘(피처 018 · omf-all-around#365): 683.
+  it('계약 7파일에서 오퍼레이션 683건을 적재한다', () => {
+    expect(registry.size).toBe(683);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

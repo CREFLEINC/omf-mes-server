@@ -35,6 +35,9 @@ import { bool } from './lot-rules';
 import { ExternalIdentifierView, HoldView, LotView } from './lot-view';
 import { LotCreate, LotQuery, LotService, LotUpdate } from './lot.service';
 import { lotWriteActorOf } from './lot-write-actor';
+import { WipAdjustmentCreate, WipAdjustmentService, WipAdjustmentView } from './wip-adjustment.service';
+import { WipHistoryRow, wipHistory } from './wip-history';
+import { PrismaService } from '../../prisma/prisma.service';
 
 /** LOT. 화면은 `M-01-02`·`P-01-01` 이 만들고 여러 화면이 읽는다. */
 @Controller('trace/lots')
@@ -47,7 +50,25 @@ export class LotController {
     private readonly holdList: LotHoldListService,
     private readonly impacts: LotImpactService,
     private readonly genealogy: LotGenealogyQueryService,
+    private readonly wipAdjustments: WipAdjustmentService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** 반제품 수량 이력(피처 018 FR-019) — 실적 배분·투입(길)·옛 자동 연결·조정, 최신이 위. 반제품이 아니면 404. */
+  @Get(':lotId/wip-history')
+  @Contract('GET /trace/lots/{lotId}/wip-history')
+  wipHistoryOf(@Param('lotId', ParseIntPipe) lotId: number, @Query() query: { page?: number; size?: number }): Promise<PagedResponse<WipHistoryRow>> {
+    return wipHistory(this.prisma, lotId, query);
+  }
+
+  /** 반제품 조정(피처 018 FR-010~013) — W-03-01-WIP-ADJ. 취소 없음(늘리는 조정으로 되돌린다). */
+  @Post(':lotId/wip-adjustments')
+  @Contract('POST /trace/lots/{lotId}/wip-adjustments')
+  createWipAdjustment(
+    @Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: WipAdjustmentCreate,
+  ): Promise<WipAdjustmentView> {
+    return this.wipAdjustments.create(request, lotId, body);
+  }
 
   @Get()
   @Contract('GET /trace/lots')
