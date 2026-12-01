@@ -229,6 +229,7 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
   /** 자가 치유 `deleteMany`(역순). `beforeAll`·`afterAll` 둘 다 부른다. */
   async function cleanup(): Promise<void> {
     await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
+    await prisma.worker_qualification.deleteMany({ where: { worker: { worker_no: { startsWith: PREFIX } } } });
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.production_line.deleteMany({ where: { line_code: { startsWith: PREFIX } } });

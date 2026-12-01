@@ -10892,7 +10892,7 @@
      "lookup"
     ],
     "summary": "공정 목록",
-    "description": "공정 목록. 선택 목록으로도 쓰고 W-06-01 《공정 마스터》 탭의 목록으로도 쓴다. 유효성 판정은 서버가 하며 기본은 유효한 것만 내린다 — 공유계약 G-8. 과거 데이터 표시용은 includeInactive=true 로 켜고 isActive 표식을 함께 본다. 선택 목록으로 «읽는» 화면이 쓰는 것은 processId·processName 이다. 근거: W-06-01 §4-D 공정 마스터(소유) · W-06-01 §4-B 공정 · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C 공정 · W-06-05 §4-F 실제 사용 공정.",
+    "description": "공정 목록. 선택 목록으로도 쓰고 W-06-01 《공정 마스터》 탭의 목록으로도 쓴다. 유효성 판정은 서버가 하며 기본은 유효한 것만 내린다 — 공유계약 G-8. 과거 데이터 표시용은 includeInactive=true 로 켜고 isActive 표식을 함께 본다. 선택 목록으로 «읽는» 화면이 쓰는 것은 processId·processName 이다. 근거: W-06-01 §4-D 공정 마스터(소유) · W-06-01 §4-B 공정 · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C 공정 · W-06-05 §4-F 실제 사용 공정 · W-06-06 §4-E 자격 대상 공정.",
     "parameters": [
      {
       "name": "q",
@@ -11111,7 +11111,7 @@
       }
      }
     },
-    "x-internal-note": "참조처(전부 FK) — planning.routing_operation.process_id(W-06-01 §4-B) · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C · W-06-05 §4-F"
+    "x-internal-note": "참조처(전부 FK) — planning.routing_operation.process_id(W-06-01 §4-B) · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C · W-06-05 §4-F · W-06-06 §4-E 자격 대상 공정"
    },
    "put": {
     "tags": [
@@ -26015,7 +26015,7 @@
      "processTypeCode",
      "isActive"
     ],
-    "description": "공정 마스터 — **MES 정본**이다(REQ-PR-0026 「ERP 에 공정 정보가 없는 경우가 전제」 · 개념데이터모델 「공정(Routing)·툴은 ERP 연계 대상에서 제외」). 관리 화면은 W-06-01 《공정 마스터》 탭이다(2026-09-03 사용자 확정 — 최상위 탭 2개로 Routing 축과 나눴다). 유효성 판정은 서버가 하며 기본은 유효한 것만 내린다 — 공유계약 G-8. 과거 데이터 표시용은 includeInactive=true 로 켜고 isActive 표식을 함께 본다. 선택 목록으로 «읽는» 화면이 쓰는 것은 processId·processName 이다. 근거: W-06-01 §4-D 공정 마스터(소유·CRUD) · W-06-01 §4-B 공정 라인 · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C 공정 · W-06-05 §4-F 실제 사용 공정.",
+    "description": "공정 마스터 — **MES 정본**이다(REQ-PR-0026 「ERP 에 공정 정보가 없는 경우가 전제」 · 개념데이터모델 「공정(Routing)·툴은 ERP 연계 대상에서 제외」). 관리 화면은 W-06-01 《공정 마스터》 탭이다(2026-09-03 사용자 확정 — 최상위 탭 2개로 Routing 축과 나눴다). 유효성 판정은 서버가 하며 기본은 유효한 것만 내린다 — 공유계약 G-8. 과거 데이터 표시용은 includeInactive=true 로 켜고 isActive 표식을 함께 본다. 선택 목록으로 «읽는» 화면이 쓰는 것은 processId·processName 이다. 근거: W-06-01 §4-D 공정 마스터(소유·CRUD) · W-06-01 §4-B 공정 라인 · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C 공정 · W-06-05 §4-F 실제 사용 공정 · W-06-06 §4-E 자격 대상 공정.",
     "properties": {
      "processId": {
       "x-source-column": "process_id",

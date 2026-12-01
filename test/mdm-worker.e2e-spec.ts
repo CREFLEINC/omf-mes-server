@@ -297,6 +297,13 @@ describe('작업자 마스터 (e2e)', () => {
   }
 
   async function cleanup(): Promise<void> {
+    const workers = await prisma.worker.findMany({
+      where: { worker_no: { startsWith: PREFIX } },
+      select: { worker_id: true },
+    });
+    await prisma.worker_qualification.deleteMany({
+      where: { worker_id: { in: workers.map((w) => w.worker_id) } },
+    });
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
