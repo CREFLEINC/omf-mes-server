@@ -18008,6 +18008,198 @@
      }
     }
    }
+  },
+  "/logistics/picking-orders/{pickingOrderId}/completion-preview": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "출고 완료 미리보기",
+    "description": "통째 지시서(wholeLot)의 출고 완료 확인 창 — 나갈 LOT·자재별 요청/출고/초과/부족·막힘·token. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "미리보기",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingCompletionPreview"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-16",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "ALREADY_COMPLETED · STATE_LOCKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/picking-orders/{pickingOrderId}:complete": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "출고 완료",
+    "description": "통째 지시서를 한 번에 출고한다. 피킹 0건이면 미리보기 목록(추천 LOT)을 통째로 집어 출고(confirmUnpicked 필요), 1건 이상이면 모든 자재를 다 집어야 하고 집은 LOT 만 출고한다. 집지 않은 추천 줄은 지운다. 출고 전표는 서버가 만든다 — 원천 PICKING_ORDER, 유형 PRODUCTION, 즉시 전기, 줄마다 pickingLineId, 분할 LOT 없음. 요청은 모든 줄이 요청 이상 나가면 닫히고 부족이 남으면 열린 채다. 오프라인 대기열에 넣지 않는다. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingCompletion"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "출고함",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingCompletionResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-16",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "ALREADY_COMPLETED · COMPLETION_CHANGED · PICKING_INCOMPLETE · LOT_HELD · STATE_LOCKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "UNPICKED_CONFIRM_REQUIRED — 피킹 없는 출고인데 confirmUnpicked 가 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -25903,6 +26095,17 @@
        "$ref": "#/components/schemas/PickingItem"
       },
       "description": "통째 지시서(pickingOrder.wholeLot)만 싣는다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     },
+     "completion": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/PickingCompletionRecord"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "통째 지시서만 — 완료 전 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      }
     }
    },
@@ -34340,9 +34543,13 @@
        "NOT_IN_WAREHOUSE",
        "LOT_NOT_PICKABLE",
        "LOT_PICKED_ELSEWHERE",
-       "LOT_NOT_PICKED"
+       "LOT_NOT_PICKED",
+       "ALREADY_COMPLETED",
+       "COMPLETION_CHANGED",
+       "PICKING_INCOMPLETE",
+       "LOT_HELD"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음."
      },
      "meta": {
       "type": "object",
@@ -34355,8 +34562,24 @@
        "pickingOrderNo": {
         "type": "string",
         "example": "PK-20261201-0001"
+       },
+       "completedByName": {
+        "type": "string"
+       },
+       "completedAt": {
+        "type": "string",
+        "format": "date-time"
        }
       }
+     },
+     "blockers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingCompletionBlocker"
+      }
+     },
+     "preview": {
+      "$ref": "#/components/schemas/PickingCompletionPreview"
      }
     }
    },
@@ -34421,6 +34644,269 @@
       }
      }
     ]
+   },
+   "PickingCompletionRecord": {
+    "type": "object",
+    "required": [
+     "modeCode",
+     "completedAt",
+     "completedByName",
+     "workerName",
+     "terminalCode",
+     "goodsIssueNo"
+    ],
+    "description": "통째 지시서 출고 완료 기록(FR-017). 피킹 없는 출고(UNPICKED)면 「피킹 기록 없음」 — completedByName 이 확인 완료를 누른 사람이다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "modeCode": {
+      "type": "string",
+      "enum": [
+       "PICKED",
+       "UNPICKED"
+      ],
+      "description": "PICKED 피킹 출고(집은 LOT 만) · UNPICKED 피킹 없는 출고(추천 LOT, 작업자 확인)"
+     },
+     "completedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "completedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "계정 이름, 단말이면 작업자 이름"
+     },
+     "workerName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "단말 작업자(X-Worker-No) 이름"
+     },
+     "terminalCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "goodsIssueNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "완료가 만든 출고 번호"
+     }
+    }
+   },
+   "PickingCompletionLot": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "lotNo",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "locationId",
+     "locationCode",
+     "qty",
+     "uomCode",
+     "recommended"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number",
+      "description": "LOT 통째 수량(그 위치)"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "recommended": {
+      "type": "boolean",
+      "description": "지금 추천 줄의 LOT·위치인가 — 거짓이면 다시 배정이 채운 LOT 또는 추천 외 집은 LOT"
+     }
+    }
+   },
+   "PickingCompletionItem": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "requestedQty",
+     "issueQty",
+     "excessQty",
+     "shortageQty"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "requestedQty": {
+      "type": "number"
+     },
+     "issueQty": {
+      "type": "number",
+      "description": "나갈 수량"
+     },
+     "excessQty": {
+      "type": "number",
+      "description": "max(나갈 − 요청, 0)"
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "max(요청 − 나갈, 0) — 채울 LOT 이 없는 양(부족으로 남는다)"
+     }
+    }
+   },
+   "PickingCompletionBlocker": {
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "enum": [
+       "PICKING_INCOMPLETE",
+       "LOT_HELD"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "PICKING_INCOMPLETE — 그 자재의 집을 양"
+     },
+     "lotNo": {
+      "type": "string",
+      "description": "LOT_HELD — 보류된 집은 LOT"
+     },
+     "reasonCode": {
+      "type": "string",
+      "description": "LOT_HELD — 보류 사유(LOT_HOLD_REASON)"
+     }
+    }
+   },
+   "PickingCompletionPreview": {
+    "type": "object",
+    "required": [
+     "mode",
+     "lots",
+     "items",
+     "blockers",
+     "token"
+    ],
+    "description": "출고 완료 미리보기. UNPICKED(피킹 0건) — 그 순간 재고로 추천을 다시 배정한 목록(다른 지시서가 집은 LOT 제외, FR-013). PICKED — 집은 LOT. token 은 목록·방식·지시서 version 의 해시로 :complete 에 그대로 보낸다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "UNPICKED",
+       "PICKED"
+      ]
+     },
+     "lots": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingCompletionLot"
+      }
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingCompletionItem"
+      }
+     },
+     "blockers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingCompletionBlocker"
+      }
+     },
+     "token": {
+      "type": "string"
+     }
+    }
+   },
+   "PickingCompletion": {
+    "type": "object",
+    "required": [
+     "token",
+     "businessDate"
+    ],
+    "description": "출고 완료. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "properties": {
+     "token": {
+      "type": "string",
+      "description": "미리보기의 token"
+     },
+     "confirmUnpicked": {
+      "type": "boolean",
+      "description": "피킹 없는 출고(UNPICKED)의 「확인 완료」 — 없으면 422 UNPICKED_CONFIRM_REQUIRED"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "출고 원장 업무일 — 단말이 보낸다(공유계약 C-8)",
+      "example": "2026-12-01"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "출고 시각(없으면 서버 수신 시각). 근거: 공유계약 C-1"
+     }
+    }
+   },
+   "PickingCompletionResult": {
+    "type": "object",
+    "required": [
+     "pickingOrder",
+     "goodsIssueId",
+     "goodsIssueNo"
+    ],
+    "properties": {
+     "pickingOrder": {
+      "$ref": "#/components/schemas/PickingOrderDetailResponse"
+     },
+     "goodsIssueId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "goodsIssueNo": {
+      "type": "string"
+     }
+    }
    }
   },
   "securitySchemes": {

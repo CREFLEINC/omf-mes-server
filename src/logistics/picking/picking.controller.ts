@@ -22,6 +22,8 @@ import { terminalListScope } from '../terminal-list-scope';
 import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
+import { CompletionPreview } from './whole-lot/completion-preview';
+import { PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
 import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
 
 /**
@@ -36,6 +38,7 @@ export class PickingController {
     private readonly queries: PickingQueryService,
     private readonly picks: PickingPickService,
     private readonly lots: PickLotService,
+    private readonly completions: PickingCompletionService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -50,7 +53,8 @@ export class PickingController {
   get(
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
   ): Promise<PickingOrderDetail> {
-    return this.queries.get(pickingOrderId);
+    // 통째 지시서의 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다 — 집기 응답과 같은 되읽기.
+    return this.lots.detail(this.queries.db, { picking_order_id: BigInt(pickingOrderId) });
   }
 
   /**
@@ -105,5 +109,25 @@ export class PickingController {
   ): Promise<PickingOrderDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot');
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lots.unpickLot(pickingOrderId, body, actor));
+  }
+
+  /** 출고 완료 미리보기(피처 021 R-6) — 나갈 LOT·품목 요청/출고/초과/부족·막힘·token. */
+  @Get(':pickingOrderId/completion-preview')
+  @Contract('GET /logistics/picking-orders/{pickingOrderId}/completion-preview')
+  preview(@Param('pickingOrderId', ParseIntPipe) pickingOrderId: number): Promise<CompletionPreview> {
+    return this.completions.preview(pickingOrderId);
+  }
+
+  /** 출고 완료(피처 021 FR-011~FR-017) — 지시서 한 번. 온라인 전용(FR-018). */
+  @Post(':pickingOrderId\\:complete')
+  @Contract('POST /logistics/picking-orders/{pickingOrderId}:complete')
+  @HttpCode(HttpStatus.OK)
+  complete(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: PickingCompletionBody,
+  ): Promise<PickingCompletionResult> {
+    const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:complete');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.completions.complete(pickingOrderId, body, actor));
   }
 }

@@ -89,6 +89,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   // 생산창고 출고(피처 021 · M-01-16) — 통째 지시서 LOT 집기·집기 취소. 지시서는 단말 공장의 것만.
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['MOBILE'],
+  'GET /logistics/picking-orders/{pickingOrderId}/completion-preview': ['MOBILE'],
+  'POST /logistics/picking-orders/{pickingOrderId}:complete': ['MOBILE'],
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete': ['MOBILE'],
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary': ['MOBILE'],
   'POST /logistics/recycle-entries': ['MOBILE'],
@@ -220,6 +222,8 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/picking-orders/{pickingOrderId}':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':
+    case 'GET /logistics/picking-orders/{pickingOrderId}/completion-preview':
+    case 'POST /logistics/picking-orders/{pickingOrderId}:complete':
       await pickOrder(p.pickingOrderId); break;
     case 'GET /logistics/purchase-orders/{purchaseOrderId}':
       await check(await prisma.purchase_order.findFirst({ where: { purchase_order_id: id(p.purchaseOrderId), plant_id: plant }, select: { purchase_order_id: true } })); break;

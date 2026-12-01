@@ -94,6 +94,7 @@ import { ReplenishmentSettingService } from './replenishment/replenishment-setti
 import { PickingPickService } from './picking/picking-pick.service';
 import { PickingQueryService } from './picking/picking-query.service';
 import { PickLotService } from './picking/whole-lot/pick-lot.service';
+import { PickingCompletionService } from './picking/whole-lot/completion.service';
 import { PutawayCompleteService } from './putaway/putaway-complete.service';
 import { PutawayDirectController } from './putaway-direct/putaway-direct.controller';
 import { PutawayDirectQueryService } from './putaway-direct/putaway-direct.query.service';
@@ -298,6 +299,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     PickingPickService,
     PickingQueryService,
     PickLotService,
+    PickingCompletionService,
     PutawayCompleteService,
     PutawayTaskService,
     PutawayDirectQueryService,

@@ -100,7 +100,7 @@ export class PickLotService {
   }
 
   /** 검사 ①~⑤(contracts §1 표 순서) 뒤 위치마다 (LOT, 위치) 줄을 맞추고 집는다. */
-  private async pickWhole(
+  async pickWhole(
     tx: Prisma.TransactionClient,
     order: LockedOrder,
     lot: { lot_id: bigint; item_id: bigint; status_code: string },
@@ -167,10 +167,10 @@ export class PickLotService {
 }
 
 /** 지시서 헤더를 잠그고 통째·열림을 본다 — 404 · 409 STATE_LOCKED. 완료(:complete)도 이것으로 시작한다. */
-export async function lockWholeLotOrder(tx: Prisma.TransactionClient, pickingOrderId: number): Promise<LockedOrder> {
+export async function lockWholeLotOrder(tx: Prisma.TransactionClient, pickingOrderId: number, lock = true): Promise<LockedOrder> {
   const [order] = await tx.$queryRaw<LockedOrder[]>`
     SELECT picking_order_id, picking_order_no, source_document_id, warehouse_id, status_code, version_no
-      FROM logistics.picking_order WHERE picking_order_id = ${pickingOrderId} FOR UPDATE`;
+      FROM logistics.picking_order WHERE picking_order_id = ${pickingOrderId} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
   if (order === undefined) throw new NotFoundException('없는 피킹 지시입니다.');
   if (!(await isWholeLotOrder(tx, order.picking_order_id))) throw stateLocked('생산 창고 W/O 출고 지시서가 아닙니다.');
   return order;
@@ -191,9 +191,14 @@ async function touch(tx: Prisma.TransactionClient, order: LockedOrder, actor: Lo
   });
 }
 
-/** 409 — 계약 `PickingConflictResponse`(code · meta). */
-export function conflict(code: string, message: string, meta?: Record<string, string | number | object[]>): ConflictException {
-  return new ConflictException('user', message, { code, ...(meta === undefined ? {} : { meta }) });
+/** 409 — 계약 `PickingConflictResponse`(code · meta · 완료의 blockers·preview). */
+export function conflict(
+  code: string,
+  message: string,
+  meta?: Record<string, string | number | object[]>,
+  extra: { blockers?: object[]; preview?: object } = {},
+): ConflictException {
+  return new ConflictException('user', message, { code, ...(meta === undefined ? {} : { meta }), ...(extra as object) });
 }
 
 function notPickable(reason: string): ConflictException {

@@ -450,6 +450,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 생산창고 출고(피처 021 · PDA M-01-16 · omf-all-around#374) — 통째 지시서는 그 화면만 집고 완료한다(FR-019).
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['M-01-16'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['M-01-16'],
+  'GET /logistics/picking-orders/{pickingOrderId}/completion-preview': ['M-01-16'],
+  'POST /logistics/picking-orders/{pickingOrderId}:complete': ['M-01-16'],
 
   // `M-01-06` 입하 오류 등록 — 그 화면이 이 자원의 유일한 소유자다(계약 description 근거).
   'POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances': ['M-01-06'],

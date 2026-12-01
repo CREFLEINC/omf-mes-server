@@ -41,12 +41,12 @@ describe('terminal logistics scope', () => {
     // 생산 LOT 분리 스캔 조회·분리·목록(피처 013 · omf-all-around#303): 61 → 64.
     // PDA 분리 확인(피처 013 S3): 64 → 65.
     // 생산창고 출고 LOT 집기·집기 취소(피처 021 · omf-all-around#374): 65 → 67.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(67);
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(69);
     // ⛔ 쓰기는 `DELETE` 도 센다 — 상자 제거가 첫 DELETE 다(SHIP-UNIT-02). 작업자 사번을
     //    요구하는 집합이 곧 이 집합이라, 동사 목록이 어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
       (key) => key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('DELETE '),
-    )).toHaveLength(33);
+    )).toHaveLength(34);
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
   });
