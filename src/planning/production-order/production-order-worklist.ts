@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { CONFIRMED_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
+import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 
 /**
  * 「작업지시 목록」(W-02-01) 칩의 판정 — 조회 때 «저장된» 계획·W/O 로 계산한다. 자동 계획 시도 기록은 보지 않는다.
@@ -84,6 +84,7 @@ export function worklistReasonCountsSql(): Prisma.Sql {
     ${HAS_PLAN} AS has_plan,
     ${HAS_DRAFT} AS has_draft,
     (${AUTO_PLAN_DONE_SQL}) AS done,
+    (${CONFIRMED_PLAN_QTY_SQL} + ${DRAFT_PLAN_QTY_SQL} < o.order_qty) AS has_unplanned,
     (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${LIVE})::int AS live,
     (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING})::int AS pending,
     (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${LINE_MISSING})::int AS line_missing,
@@ -97,6 +98,7 @@ export interface WorklistReasonCounts {
   has_plan: boolean;
   has_draft: boolean;
   done: boolean;
+  has_unplanned: boolean;
   live: number;
   pending: number;
   line_missing: number;
@@ -119,7 +121,7 @@ export function worklistReasonsOf(state: WorklistState, counts: WorklistReasonCo
   if (state !== 'ACTION_REQUIRED') return undefined;
   const reasons: WorklistReason[] = [];
   if (counts.has_draft) reasons.push({ code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 });
-  if (!counts.done) reasons.push({ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 });
+  if (counts.has_unplanned) reasons.push({ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 });
   if (counts.done && counts.live === 0) reasons.push({ code: 'NO_LIVE_WORK_ORDER', workOrderCount: 0 });
   if (counts.line_missing > 0) reasons.push({ code: 'WORK_ORDER_LINE_MISSING', workOrderCount: counts.line_missing });
   if (counts.location_missing > 0) reasons.push({ code: 'WORK_ORDER_LOCATION_MISSING', workOrderCount: counts.location_missing });

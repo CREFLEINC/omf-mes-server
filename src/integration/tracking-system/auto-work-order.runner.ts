@@ -131,6 +131,7 @@ export class AutoWorkOrderRunner implements OnApplicationBootstrap, OnApplicatio
         FROM planning.production_order o
        WHERE o.plant_id = ${plantId}
          AND o.status_code <> 'CANCELLED'
+         AND NOT o.is_mes_internal AND o.linked_internal_order_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM planning.production_plan p
                           WHERE p.production_order_id = o.production_order_id AND NOT p.created_automatically)
          AND (NOT EXISTS (SELECT 1 FROM planning.production_plan p WHERE p.production_order_id = o.production_order_id)

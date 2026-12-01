@@ -1,3 +1,4 @@
+import { OrderPlanUnconfirmService } from './order-plan-unconfirm.service';
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -6,14 +7,16 @@ import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
+import { OPERATION_PERMISSIONS } from '../../common/permissions/operation-permissions';
 import type { PagedResponse } from '../../common/pagination';
 import { AcknowledgeService, ProductionOrderAcknowledge } from './acknowledge.service';
 import { AutoPlanResult, AutoPlanService } from './auto-plan.service';
 import type { AuditEventView } from '../../audit/audit-event-view';
 import { ProductionOrderAuditQuery, ProductionOrderAuditService } from './production-order-audit.service';
-import { ProductionOrderCreate, ProductionOrderCreateService } from './production-order-create.service';
+import { InternalProductionOrderCreate, ProductionOrderCreate, ProductionOrderCreateService } from './production-order-create.service';
 import { ProductionOrderDetailQuery, ProductionOrderListQuery, ProductionOrderService } from './production-order.service';
 import { ProductionOrderView } from './production-order-view';
+import { ErpLinkRequest, InternalOrderLinkService } from './internal-order-link.service';
 import { ResyncService } from './resync.service';
 
 /** ERP W/O 조회 2건(PR ①) + `:acknowledge`·`:resync`(PR ④) + 테스트용 등록(P-30). */
@@ -27,12 +30,20 @@ export class ProductionOrderController {
     private readonly autoPlans: AutoPlanService,
     private readonly idempotency: IdempotencyService,
     private readonly audits: ProductionOrderAuditService,
+    private readonly internalLinks: InternalOrderLinkService,
+    private readonly planUnconfirm: OrderPlanUnconfirmService,
   ) {}
 
   @Get()
   @Contract('GET /planning/production-orders')
-  list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
-    return this.queries.list(query, userOf(request));
+  async list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
+    const actor = userOf(request);
+    const { linkTargetFor, ...filters } = query;
+    if (linkTargetFor !== undefined) {
+      const candidates = await this.internalLinks.candidateWhere(linkTargetFor, actor);
+      return this.queries.list({ q: filters.q, page: filters.page, size: filters.size }, actor, candidates);
+    }
+    return this.queries.list(filters, actor);
   }
 
   /**
@@ -48,6 +59,51 @@ export class ProductionOrderController {
     return (await this.queries.detailOf(created.productionOrderId, {})).view;
   }
 
+  @Post('internal')
+  @Contract('POST /planning/production-orders/internal')
+  @HttpCode(HttpStatus.CREATED)
+  async createInternal(@Req() request: Request, @Body() body: InternalProductionOrderCreate) {
+    const actor = userOf(request);
+    const created = await runIdempotent(this.idempotency, request, HttpStatus.CREATED,
+      (tx) => this.creates.createInternal(body, actor, tx), FAMILY_CONFLICT_CODE);
+    return (await this.queries.detailOf(created.productionOrderId, {})).view;
+  }
+
+  @Post(':productionOrderId\\:unconfirm-plans')
+  @Contract('POST /planning/production-orders/{productionOrderId}:unconfirm-plans')
+  @HttpCode(HttpStatus.OK)
+  unconfirmPlans(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number, @Body() body: { reason: string }) {
+    const actor = userOf(request);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK,
+      (tx) => this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? ''), FAMILY_CONFLICT_CODE);
+  }
+
+  @Get(':productionOrderId/erp-link')
+  @Contract('GET /planning/production-orders/{productionOrderId}/erp-link')
+  reviewErpLink(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number) {
+    return this.internalLinks.review(id, userOf(request));
+  }
+
+  @Post(':productionOrderId/erp-link')
+  @Contract('POST /planning/production-orders/{productionOrderId}/erp-link')
+  @HttpCode(HttpStatus.OK)
+  async connectErp(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number,
+    @Body() body: ErpLinkRequest) {
+    const actor = userOf(request);
+    await this.internalLinks.connect(id, body, actor);
+    return this.internalLinks.review(id, actor);
+  }
+
+  @Post(':productionOrderId/erp-link/receipts')
+  @Contract('POST /planning/production-orders/{productionOrderId}/erp-link/receipts')
+  @HttpCode(HttpStatus.OK)
+  async sendLinkedReceipts(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number,
+    @Body() body: { workOrderIds: number[] }) {
+    const actor = userOf(request);
+    await this.internalLinks.queueReceipts(id, body.workOrderIds, actor);
+    return this.internalLinks.review(id, actor);
+  }
+
   @Get(':productionOrderId')
   @Contract('GET /planning/production-orders/{productionOrderId}')
   async detail(
@@ -55,10 +111,16 @@ export class ProductionOrderController {
     @Param('productionOrderId', ParseIntPipe) productionOrderId: number,
     @Query() query: ProductionOrderDetailQuery,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<ProductionOrderView> {
+  ): Promise<ProductionOrderView & { canUnconfirmPlans: boolean }> {
     const { view, versionNo } = await this.queries.detail(productionOrderId, query, userOf(request));
     setEtag(response, versionNo);
-    return view;
+    const permissions = currentSession(request)?.permissions ?? [];
+    return {
+      ...view,
+      canUnconfirmPlans: view.canUnconfirmPlans &&
+        OPERATION_PERMISSIONS['POST /planning/production-orders/{productionOrderId}:unconfirm-plans']
+          .some((permission) => permissions.includes(permission)),
+    };
   }
 
   /** 이 ERP W/O 의 감사 기록 — 범위 밖·없는 ERP W/O 는 404. */

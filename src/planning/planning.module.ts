@@ -1,3 +1,4 @@
+import { OrderPlanUnconfirmService } from './production-order/order-plan-unconfirm.service';
 import { Module } from '@nestjs/common';
 
 import { IdempotencyModule } from '../common/idempotency';
@@ -14,6 +15,7 @@ import { MaterialAvailabilityController } from './bom/material-availability.cont
 import { AcknowledgeService } from './production-order/acknowledge.service';
 import { AutoPlanService } from './production-order/auto-plan.service';
 import { ProductionOrderController } from './production-order/production-order.controller';
+import { InternalOrderLinkService } from './production-order/internal-order-link.service';
 import { ProductionOrderCreateService } from './production-order/production-order-create.service';
 import { ProductionOrderAuditService } from './production-order/production-order-audit.service';
 import { ProductionOrderService } from './production-order/production-order.service';
@@ -43,6 +45,8 @@ import { WorkingDayController } from './working-day/working-day.controller';
     ProductionOrderService,
     ProductionOrderAuditService,
     ProductionOrderCreateService,
+    InternalOrderLinkService,
+    OrderPlanUnconfirmService,
     AutoPlanService,
     AcknowledgeService,
     ResyncService,

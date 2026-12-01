@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   const port = Number(config.get('PORT')) || 3100;
   // ⛔ 호스트를 «명시로» 준다. 인자를 안 주면 Node 기본값에 기대게 되는데, 그 기본이
   //    루프백으로 바뀌면 LAN 접근이 조용히 끊긴다.
-  await app.listen(port, '0.0.0.0');
+  await app.listen(port, config.get<string>('LISTEN_HOST') || '0.0.0.0');
 
   const { implemented, total } = contract['x-coverage'];
   // eslint-disable-next-line no-console

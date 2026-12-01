@@ -67,6 +67,7 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     productionOrderId: Number(row.production_order_id),
     productionOrderNo: row.production_order_no,
     erpOrderNo: row.erp_order_no ?? undefined,
+    ...(row.is_mes_internal ? { isMesInternal: true } : {}),
     parentProductionOrderId: id(row.parent_production_order_id),
     bomLevel: row.bom_level,
     businessUnitId: Number(row.business_unit_id),

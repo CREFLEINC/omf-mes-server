@@ -10,7 +10,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlannableRouting } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
-import { assertDefaultBom } from './master-choice';
+import { assertOrderBom } from './master-choice';
 import { cycleTimeEstimate, cycleTimeWindow } from './standard-cycle-time';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, timeOfColumn } from './plan-window';
 import { assertWithinOrder } from './plan-quantity';
@@ -139,8 +139,11 @@ export class PlanConfirmService {
     // ⛔ 400 이다 — 409 는 If-Match 저장 충돌이 쓴다(계약 `statusCode` 설명).
     const transition = this.documentState.assertTransition(STATUS_COLUMN, 'plan-confirm', locked.status_code, HttpStatus.BAD_REQUEST);
     // 저장한 뒤 ERP 가 BOM 판을 바꿨을 수 있다 — 확정 직전에 다시 본다. 확정된 계획은 위 전이가 이미 막았다.
-    const { bom_id: bomId } = await tx.production_plan.findUniqueOrThrow({ where: { production_plan_id: productionPlanId }, select: { bom_id: true } });
-    await assertDefaultBom(tx, bomId, plan.itemId);
+    const currentPlan = await tx.production_plan.findUniqueOrThrow({
+      where: { production_plan_id: productionPlanId },
+      select: { bom_id: true, production_order: { select: { item_id: true, plant_id: true, is_mes_internal: true } } },
+    });
+    await assertOrderBom(tx, currentPlan.bom_id, currentPlan.production_order);
     // 계획 제안 확정은 공정마다 완제품 위치를 본문으로 받아 이미 같은 판정으로 검증했다 — 직접 확정만 여기서 다시 판정한다.
     // 읽은 뒤 창고가 꺼지거나 SL_CD 가 바뀌었을 수 있어 잠근 트랜잭션에서 새로 푼다.
     let fg = plan.fg;

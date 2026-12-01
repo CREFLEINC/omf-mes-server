@@ -41,8 +41,8 @@ export const productionOrderTable: RowTable = {
     };
     const cancel = isCancel(row);
 
-    const [locked] = await tx.$queryRaw<{ production_order_id: bigint }[]>`
-      SELECT production_order_id FROM planning.production_order
+    const [locked] = await tx.$queryRaw<{ production_order_id: bigint; linked_internal_order_id: bigint | null }[]>`
+      SELECT production_order_id, linked_internal_order_id FROM planning.production_order
        WHERE production_order_no = ${orderNo} FOR UPDATE`;
     if (locked === undefined) {
       await tx.production_order.create({
@@ -57,8 +57,11 @@ export const productionOrderTable: RowTable = {
       });
       return;
     }
+    if (locked.linked_internal_order_id !== null) {
+      await tx.$queryRaw`SELECT production_order_id FROM planning.production_order WHERE production_order_id = ${locked.linked_internal_order_id} FOR UPDATE`;
+    }
     const current = await tx.production_order.findUniqueOrThrow({
-      where: { production_order_id: locked.production_order_id },
+      where: { production_order_id: locked.linked_internal_order_id ?? locked.production_order_id },
     });
     if (current.erp_order_no !== orderNo) {
       throw new Error(`ERP W/O ${orderNo} 이 MES 에서 만든 ERP W/O 와 번호가 겹친다`);

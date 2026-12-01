@@ -9,7 +9,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { scopeWhere } from '../production-order/production-order-scope';
 import { assertPlannableRouting } from '../routing/routing.service';
-import { assertDefaultBom } from './master-choice';
+import { assertOrderBom } from './master-choice';
 import { assertWithinOrder, precheckWithinOrder } from './plan-quantity';
 import { ProductionPlanView, planViews } from './production-plan-view';
 
@@ -149,13 +149,13 @@ export class ProductionPlanService {
     // ⛔ 404 가 아니다(계약 미선언) — 없는 ERP W/O 는 필드 오류로 낸다.
     const order = await this.prisma.production_order.findFirst({
       where: { production_order_id: BigInt(body.productionOrderId), ...scopeWhere(scope ?? null) },
-      select: { plant_id: true, item_id: true },
+      select: { plant_id: true, item_id: true, is_mes_internal: true },
     });
     if (!order) {
       throw one(field('productionOrderId', ERROR_CODE.INVALID, '없는 ERP W/O 입니다.'));
     }
     await assertPlannableRouting(this.prisma, body.routingId, order.item_id, order.plant_id);
-    await assertDefaultBom(this.prisma, body.bomId, order.item_id);
+    await assertOrderBom(this.prisma, body.bomId, order);
     await precheckWithinOrder(this.prisma, BigInt(body.productionOrderId), new Prisma.Decimal(body.plannedQty), 'plannedQty');
 
     for (let attempt = 0; ; attempt += 1) {
@@ -228,13 +228,13 @@ export class ProductionPlanService {
       if (body.routingId !== undefined || body.bomId !== undefined) {
         const current = await tx.production_plan.findUniqueOrThrow({
           where: { production_plan_id: BigInt(productionPlanId) },
-          select: { routing_id: true, production_order: { select: { item_id: true, plant_id: true } } },
+          select: { routing_id: true, production_order: { select: { item_id: true, plant_id: true, is_mes_internal: true } } },
         });
         // 전체 본문을 싣는 호출자가 같은 값을 다시 보내도 «바꾼» 것이 아니다.
         if (body.routingId !== undefined && current.routing_id !== BigInt(body.routingId)) {
           await assertPlannableRouting(tx, body.routingId, current.production_order.item_id, current.production_order.plant_id);
         }
-        if (body.bomId !== undefined) await assertDefaultBom(tx, body.bomId, current.production_order.item_id);
+        if (body.bomId !== undefined) await assertOrderBom(tx, body.bomId, current.production_order);
       }
       // 출처는 날짜를 바꿀 때만 바뀐다 — 전체 본문을 싣는 호출자가 같은 날짜를 다시 보내도 바꾼 것이 아니다.
       const dateChanged = body.planDate !== undefined && body.planDate !== toDateString(locked.plan_date);

@@ -1,6 +1,8 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
+import { localDate } from '../production-plan/plan-window';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { filter } from '../../common/master';
 import { fgKey, resolveFgLocations } from '../../core/erp-warehouse/fg-location';
@@ -53,6 +55,7 @@ export interface ProductionOrderListQuery {
   businessUnitId?: number;
   plantId?: number;
   itemId?: number;
+  linkTargetFor?: number;
   dueDateFrom?: string;
   dueDateTo?: string;
   /** 날짜 형식은 계약 검증에 더해 여기서도 본다 — `2026-02-30` 처럼 달력에 없는 날짜를 거른다. */
@@ -87,7 +90,7 @@ export class ProductionOrderService {
   ) {}
 
   /** 사용자 데이터 범위 밖 공장의 오더는 보이지 않는다 — `plantId` 를 범위 밖으로 고르면 403 이다. */
-  async list(query: ProductionOrderListQuery, actorUserId: number): Promise<PagedResponse<ProductionOrderView>> {
+  async list(query: ProductionOrderListQuery, actorUserId: number, extraWhere?: Prisma.production_orderWhereInput): Promise<PagedResponse<ProductionOrderView>> {
     const scope = await plantScopeFor(this.prisma, actorUserId, query.plantId);
     const page = pageRequest(query);
     const withLastChange = query.withLastChange === true;
@@ -97,7 +100,7 @@ export class ProductionOrderService {
       const extra = sqlFilters(query.autoPlanStatus, worklistState, query.planStatusCode);
       return this.listBySql(query, scope, extra, sort, page, withLastChange);
     }
-    const base: Prisma.production_orderWhereInput = { AND: [buildWhere(query), scopeWhere(scope)] };
+    const base: Prisma.production_orderWhereInput = { AND: [buildWhere(query), scopeWhere(scope), { linked_internal_order_id: null }, ...(extraWhere ? [extraWhere] : [])] };
     const where = query.unacknowledgedOnly === true ? await this.excludeAcknowledged(base) : base;
     if (query.includeChildren === true) return this.listWithChildren(where, scope, sort, page, withLastChange);
 
@@ -109,11 +112,36 @@ export class ProductionOrderService {
   }
 
   /** 없거나 범위 밖이면 404 다(계약 선언) — 범위 밖 오더의 존재를 드러내지 않는다. */
-  async detail(id: number, query: ProductionOrderDetailQuery, actorUserId: number): Promise<{ view: ProductionOrderView; versionNo: number }> {
+  async detail(id: number, query: ProductionOrderDetailQuery, actorUserId: number) {
     const ids = await scopedPlantIds(this.prisma, actorUserId);
-    const row = await this.prisma.production_order.findFirst({ where: { production_order_id: id, ...scopeWhere(ids) } });
+    const row = await this.prisma.production_order.findFirst({
+      where: { production_order_id: id, ...scopeWhere(ids) },
+      include: { plant: { select: { timezone_code: true } } },
+    });
     if (!row) throw new NotFoundException('없는 ERP W/O 입니다.');
-    return this.rowDetail(row, query);
+    const detail = await this.rowDetail(row, query);
+    const canUnconfirmPlans =
+      row.status_code !== 'CANCELLED' &&
+      row.linked_internal_order_id === null &&
+      await this.prisma.production_order.count({
+        where: {
+          production_order_id: id,
+          production_plan: {
+            some: { status_code: 'CONFIRMED' },
+            none: {
+              OR: [
+                { status_code: 'CONFIRMED', created_automatically: true },
+                { work_order: { some: { OR: [
+                  { released_at: { not: null } },
+                  { status_code: { notIn: ['PLANNED', 'CANCELLED'] } },
+                ] } } },
+              ],
+            },
+          },
+        },
+      }) > 0 &&
+      !await isAutoWorkOrderPlant(this.prisma, row.plant_id, localDate(new Date(), row.plant.timezone_code));
+    return { ...detail, view: { ...detail.view, canUnconfirmPlans } };
   }
 
   /** 범위 밖이면 404 — 단건을 다루는 쓰기 진입점(`:auto-plan`·`:acknowledge`·`:resync`)이 멱등 처리보다 먼저 부른다. */
@@ -211,7 +239,7 @@ export class ProductionOrderService {
     page: PageRequest,
     withLastChange: boolean,
   ): Promise<PagedResponse<ProductionOrderView>> {
-    const conditions = [...filterSql(query), ...scopeSql(scope), ...extra];
+    const conditions = [Prisma.sql`o.linked_internal_order_id IS NULL`, ...filterSql(query), ...scopeSql(scope), ...extra];
     if (query.includeChildren === true) conditions.push(Prisma.sql`o.parent_production_order_id IS NULL`);
     const where = Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
     const [counted, idRows] = await Promise.all([
@@ -422,7 +450,7 @@ function filterSql(query: ProductionOrderListQuery): Prisma.Sql[] {
   if (query.itemGroupCode !== undefined) {
     conditions.push(Prisma.sql`o.item_id IN (SELECT i.item_id FROM mdm.item i WHERE i.erp_item_group_code = ${query.itemGroupCode})`);
   }
-  if (query.q !== undefined) conditions.push(Prisma.sql`strpos(lower(o.production_order_no), lower(${query.q})) > 0`);
+  if (query.q !== undefined) conditions.push(Prisma.sql`(strpos(lower(o.production_order_no), lower(${query.q})) > 0 OR (o.is_mes_internal AND strpos(lower(o.erp_order_no), lower(${query.q})) > 0))`);
   if (query.unacknowledgedOnly === true) {
     conditions.push(Prisma.sql`NOT EXISTS (
       SELECT 1 FROM production.production_order_acknowledgement a
@@ -458,7 +486,10 @@ function buildWhere(query: ProductionOrderListQuery): Prisma.production_orderWhe
     ...dueDateWhere(query.dueDateFrom, query.dueDateTo),
     ...plannedStartDateWhere(query.plannedStartDateFrom, query.plannedStartDateTo),
     // 「P/O 번호 검색」(계약) — 부분일치.
-    ...(query.q === undefined ? {} : { production_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } }),
+    ...(query.q === undefined ? {} : { OR: [
+      { production_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+      { is_mes_internal: true, erp_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+    ] }),
     ...progressWhere(query.progress),
   };
 }
