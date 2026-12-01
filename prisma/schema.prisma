@@ -2923,7 +2923,7 @@ model worker {
 model worker_qualification {
   worker_qualification_id BigInt    @id @default(autoincrement())
   worker_id               BigInt
-  qualification_type_code String    @db.VarChar(50)
+  qualification_type_code String    @default("PENDING") @db.VarChar(50)
   process_id              BigInt?
   certificate_no          String?   @db.VarChar(100)
   valid_from              DateTime  @db.Date
