@@ -85,7 +85,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
   const order: Record<string, bigint> = {};
   const planStart = shiftDays(localToday(), 3);
   /** 동시성 라운드가 쓰는 작성중 계획 하나짜리 오더(수량 100 · 계획 50). */
-  let draftOrder: (key: string) => Promise<{ orderId: bigint; planId: bigint }>;
+  let draftOrder: (key: string, date?: string) => Promise<{ orderId: bigint; planId: bigint }>;
   /** 작성중 계획 50 + 60 이 오더 100 을 넘는 오더. */
   let overOrder: (key: string) => Promise<{ orderId: bigint }>;
   let overRound = 0;
@@ -99,16 +99,14 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     await cleanup();
+  }, 120_000);
+
+  beforeEach(async () => {
     await fixtures();
   }, 120_000);
 
-  afterAll(async () => {
-    try {
-      await cleanup();
-    } finally {
-      await app.close();
-    }
-  });
+  afterEach(cleanup);
+  afterAll(async () => { await app.close(); });
 
   const propose = (...orderIds: (bigint | number)[]) =>
     request(app.getHttpServer()).get(PROPOSALS).query({ productionOrderIds: orderIds.map(String).join(',') }).set('Cookie', cookie);
@@ -253,19 +251,11 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
   });
 
   describe('선택 확정', () => {
-    let firstResponse: Record<string, unknown>;
-    let firstBody: unknown;
-    let firstKey = '';
-
     it('제안과 보완 4M 으로 계획을 확정하고 공정별 W/O·의존을 만든다 — 교대를 고르면 그 교대 시각(자정 넘기면 다음 날)', async () => {
       const proposal = await proposalOf(order.A);
       const body = bodyOf(proposal);
       Object.assign(body.plans[0].workOrders[0], { plannedShiftId: Number(id.nightShift), responsibleWorkerId: Number(id.worker) });
-      firstKey = randomUUID();
-      firstBody = body;
-
-      const response = await confirm(order.A, body, firstKey).expect(200);
-      firstResponse = response.body as Record<string, unknown>;
+      const response = await confirm(order.A, body).expect(200);
 
       expect(validator(response200('/planning/production-orders/{productionOrderId}:confirm-plan-proposal', 'post'))(response.body)).toBe(true);
       expect(response.body).toMatchObject({ productionOrderId: Number(order.A), outcome: 'CONFIRMED' });
@@ -290,6 +280,9 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     });
 
     it('같은 키 재전송은 처음 응답 그대로이고 아무것도 더 만들지 않는다', async () => {
+      const firstBody = bodyOf(await proposalOf(order.A));
+      const firstKey = randomUUID();
+      const firstResponse = (await confirm(order.A, firstBody, firstKey).expect(200)).body;
       const before = await snapshot();
       const again = await confirm(order.A, firstBody, firstKey).expect(200);
       expect(again.body).toEqual(firstResponse);
@@ -297,6 +290,8 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     });
 
     it('다른 키로 다시 누르면 저장하지 않고 ALREADY_PROCESSED 와 기존 결과다', async () => {
+      const firstBody = bodyOf(await proposalOf(order.A));
+      const firstResponse = (await confirm(order.A, firstBody).expect(200)).body;
       const { plans, workOrders, counters } = await snapshot();
       const again = await confirm(order.A, firstBody).expect(200);
 
@@ -452,7 +447,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
 
     it('제안 확정과 계획 수정·확정이 동시에 와도 5xx 가 없고 결과가 한쪽으로 맞는다 — 여러 라운드', async () => {
       for (let round = 0; round < 6; round += 1) {
-        const { orderId, planId } = await draftOrder(`RACE${round}`);
+        const { orderId, planId } = await draftOrder(`RACE${round}`, shiftDays(planStart, round));
         const body = bodyOf(await proposalOf(orderId, 'CONTINUE'));
         const rival = round % 2 === 0
           ? request(app.getHttpServer()).put(`/api/planning/production-plans/${planId}`).set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', '1').send({ plannedQty: 40 })
@@ -614,23 +609,38 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       await confirm(orderId, body).expect(400);
     });
 
-    it('교대를 바꾸면 계획 시각을 다시 계산하고, 같은 설비를 겹치게 고르면 본문 안의 다른 공정과도 시간 중복 경고다', async () => {
+    it('교대를 바꾸면 계획 시각을 다시 계산하고, 같은 설비를 겹치게 고르면 본문 안의 다른 공정과 시간이 겹쳐 확정이 차단된다', async () => {
       const orderId = await newOrder('RV-WARN', planStart);
       const body = bodyOf(await proposalOf(orderId));
       Object.assign(body.plans[0].workOrders[0], { plannedShiftId: Number(id.nightShift) });
       for (const workOrder of body.plans[0].workOrders) workOrder.plannedEquipmentId = Number(id.eq1);
 
       const result = revalidated(await revalidate(orderId, body).expect(200));
-      expect(result.confirmable).toBe(true);
+      expect(result.confirmable).toBe(false);
+      expect((await confirm(orderId, body).expect(400)).body.errors).toEqual(result.errors);
       const night = result.plans[0].workOrders[0];
       expect([night.plannedStartAt, night.plannedEndAt]).toEqual([
         new Date(`${planStart}T19:00:00+07:00`).toISOString(),
         new Date(`${shiftDays(planStart, 1)}T07:00:00+07:00`).toISOString(),
       ]);
-      expect(result.warnings.filter((warning) => warning.code === 'EQUIPMENT_DOUBLE_BOOKED').map((warning) => warning.field)).toEqual([
+      expect(result.errors.filter((error) => error.code === 'EQUIPMENT_DOUBLE_BOOKED').map((error) => error.field)).toEqual([
         'plans[0].workOrders[0].plannedEquipmentId',
         'plans[0].workOrders[1].plannedEquipmentId',
       ]);
+    });
+
+    it('수량 초과와 설비 중복을 재검증과 확정에서 같은 필드 오류로 반환한다', async () => {
+      const orderId = await newOrder('RV-QTY-OCCUPIED', planStart);
+      const body = bodyOf(await proposalOf(orderId));
+      body.plans[0].plannedQty = 101;
+      for (const row of body.plans[0].workOrders) row.plannedEquipmentId = Number(id.eq1);
+      const before = await snapshot();
+      const result = revalidated(await revalidate(orderId, body).expect(200));
+      expect(result.errors.map(({ code }) => code)).toEqual([
+        'PLAN_QTY_EXCEEDS_ORDER', 'EQUIPMENT_DOUBLE_BOOKED', 'EQUIPMENT_DOUBLE_BOOKED',
+      ]);
+      expect((await confirm(orderId, body).expect(400)).body.errors).toEqual(result.errors);
+      expect(await snapshot()).toEqual(before);
     });
 
     it('기준이 바뀌었으면 proposalChanges·currentProposal 이고 확정 가능이 아니다 — 응답 basis 로 확정하면 저장된다', async () => {
@@ -648,6 +658,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
 
     it('이미 처리된 ERP W/O 는 alreadyProcessed, 취소는 STATE_LOCKED, 범위 밖·없는 ERP W/O 는 404', async () => {
       const body = bodyOf(await proposalOf(order.J));
+      await confirm(order.A, bodyOf(await proposalOf(order.A))).expect(200);
       expect(revalidated(await revalidate(order.A, body).expect(200))).toMatchObject({ confirmable: false, alreadyProcessed: true, errors: [], plans: [] });
       expect(revalidated(await revalidate(order.G, body).expect(200)).errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED' })]);
       await revalidate(order.OUT, body).expect(404);
@@ -685,7 +696,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       (await prisma.production_plan.findMany({ where: { production_order_id: orderId }, select: { plan_date: true, plan_date_source_code: true } }))
         .map((row) => [row.plan_date.toISOString().slice(0, 10), row.plan_date_source_code]);
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       calendarId = (await prisma.work_calendar.create({ data: { calendar_code: `${PREFIX}-CAL`, calendar_name: PREFIX } })).work_calendar_id;
       await prisma.work_calendar_application.create({ data: {
         work_calendar_id: calendarId, target_type_code: 'PLANT', target_id: id.plant, effective_from: new Date('2026-01-01T00:00:00.000Z'),
@@ -713,11 +724,12 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     });
 
     it('날짜 출처는 본문 값을 저장한다 — 제안 날짜 그대로면 SYSTEM, 고친 날짜를 SYSTEM 으로 보내면 400, USER 면 휴일이어도 저장하고 기록을 남긴다', async () => {
-      const kept = await proposalOf(order['HOL-NEW']);
-      const response = await confirm(order['HOL-NEW'], bodyOf(kept)).expect(200);
+      const keptOrder = await newOrder('HOL-KEEP', H);
+      const kept = await proposalOf(keptOrder);
+      const response = await confirm(keptOrder, bodyOf(kept)).expect(200);
       expect(response.body.plans[0].planDateCalendar).toMatchObject({ date: shiftDays(H, 2), statusCode: 'WORKING' });
       expect(validator(response200('/planning/production-orders/{productionOrderId}:confirm-plan-proposal', 'post'))(response.body)).toBe(true);
-      expect(await savedSource(order['HOL-NEW'])).toEqual([[shiftDays(H, 2), 'SYSTEM']]);
+      expect(await savedSource(keptOrder)).toEqual([[shiftDays(H, 2), 'SYSTEM']]);
 
       const changedOrder = await newOrder('HOL-EDIT', H);
       const body = bodyOf(await proposalOf(changedOrder));
@@ -940,7 +952,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       const { orderId, planId } = await draftOrder('KEY-SPLIT');
       const body = bodyOf(await proposalOf(orderId, 'CONTINUE'));
       body.plans[0].plannedQty = 30;
-      body.plans.push({ ...body.plans[0], proposalPlanKey: 'new-1', plannedQty: 20, savedVersionNo: undefined, splitFromPlanKey: `plan-${planId}` } as (typeof body.plans)[number]);
+      body.plans.push({ ...body.plans[0], proposalPlanKey: 'new-1', planDate: shiftDays(planStart, 1), planDateSourceCode: 'USER', plannedQty: 20, savedVersionNo: undefined, splitFromPlanKey: `plan-${planId}` } as (typeof body.plans)[number]);
 
       const checked = await revalidateBody(orderId, body).expect(200);
       expect(checked.body).toMatchObject({ confirmable: true, errors: [] });
@@ -958,7 +970,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     it('이어서 — 작성중 계획을 빼거나 판을 빼면 400, 판이 다르면 409, 더한 계획이 수량을 넘으면 400', async () => {
       const { orderId, planId } = await draftOrder('KEY-CONT-BAD');
       const body = bodyOf(await proposalOf(orderId, 'CONTINUE'));
-      const extra = { ...body.plans[0], proposalPlanKey: 'new-1', plannedQty: 60, savedVersionNo: undefined } as (typeof body.plans)[number];
+      const extra = { ...body.plans[0], proposalPlanKey: 'new-1', planDate: shiftDays(planStart, 1), planDateSourceCode: 'USER', plannedQty: 60, savedVersionNo: undefined } as (typeof body.plans)[number];
       await confirm(orderId, { ...body, plans: [extra] }).expect(400).expect(({ body: error }) => {
         expect(error.errors).toEqual([expect.objectContaining({ field: 'plans', code: 'INVALID' })]);
       });
@@ -1273,7 +1285,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     overOrder = async (key: string) => {
       await makeOrder(key, id.itemOk);
       await plan(order[key], `${key}-1`, 50, 'DRAFT');
-      await plan(order[key], `${key}-2`, 60, 'DRAFT');
+      await plan(order[key], `${key}-2`, 60, 'DRAFT', null, shiftDays(planStart, 1));
       return { orderId: order[key] };
     };
     await makeOrder('U', id.itemOk);
@@ -1281,9 +1293,9 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     await plan(order.U, 'U2', 50, 'DRAFT');
     await makeOrder('Q', id.itemOk);
     await plan(order.Q, 'Q', 100, 'DRAFT', null, shiftDays(localToday(), -2));
-    draftOrder = async (key: string) => {
+    draftOrder = async (key: string, date = planStart) => {
       await makeOrder(key, id.itemOk);
-      return { orderId: order[key], planId: (await plan(order[key], key, 50, 'DRAFT')).production_plan_id };
+      return { orderId: order[key], planId: (await plan(order[key], key, 50, 'DRAFT', null, date)).production_plan_id };
     };
     id.draftE = (await plan(order.E, 'E', 60, 'DRAFT')).production_plan_id;
     await plan(order.F, 'F', 100, 'CONFIRMED');

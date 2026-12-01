@@ -56,7 +56,7 @@ export async function proposalFor(client: Prisma.TransactionClient, orderId: big
 }
 
 /** 「새로 한다」면 지울 작성중 계획의 수량 — 수량 한도는 대체 «후» 기준이다. */
-export function replacedQtyOf(proposal: Proposal, body: ProposalConfirmBody): Prisma.Decimal {
+function replacedQtyOf(proposal: Proposal, body: ProposalConfirmBody): Prisma.Decimal {
   if (body.existingDraftAction !== 'REPLACE') return new Prisma.Decimal(0);
   return proposal.drafts.reduce((sum, { row }) => sum.plus(row.planned_qty), new Prisma.Decimal(0));
 }
@@ -102,22 +102,18 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
   if (proposal.kind === 'AUTO_WORK_ORDER') return { ...head, ...nothing, alreadyProcessed: false, errors: [AUTO_WORK_ORDER_PLANT_ERROR] };
   if (proposal.kind === 'KEEP_CONFIRMED') return { ...head, ...nothing, alreadyProcessed: true, errors: [] };
 
-  const { resolved, errors, warnings: timeWarnings, corrections } = await judgeConfirm(client, proposal, facts, body, now);
+  const { resolved, errors, warnings: planWarnings, corrections } = await validatePlanInputs(client, proposal, facts, body, now);
   const pinned = splitChildConflict(proposal, body.existingDraftAction);
   if (pinned !== null) errors.unshift({ scope: 'screen', code: 'INVALID_STATE', message: pinned });
-  if (resolved.length > 0) errors.push(...(await quantityErrors(client, orderId, resolved, replacedQtyOf(proposal, body))));
   const days = await calendarsOfPlans(client, resolved.map((plan) => ({
     production_order_id: orderId,
     planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
     plan_date: new Date(`${plan.body.planDate}T00:00:00.000Z`),
   })));
-  const resourceWarnings = await workOrderWarnings(client, proposal.order, facts, resolved, now);
-  errors.push(...resourceWarnings.filter(finding => finding.code === 'EQUIPMENT_DOUBLE_BOOKED').map(finding => ({...finding, scope:'field' as const})));
   const warnings = [
     ...resolved.flatMap((plan, at) => planDayIssues(plan.body.planDate, days[at]).map((issue) => ({ code: issue.code, field: `plans[${plan.index}].planDate`, message: issue.message }))),
-    ...timeWarnings,
+    ...planWarnings,
     ...resolved.flatMap((plan) => fgOverrideWarning(`plans[${plan.index}]`, proposal.fg, plan.fgOverride)),
-    ...resourceWarnings.filter(finding => finding.code !== 'EQUIPMENT_DOUBLE_BOOKED'),
   ];
   const arrivalOf = (warehouseId: bigint) => findArrivalLocationId(client, warehouseId);
   const fgWarehouses = await Promise.all(resolved.map((plan) => fgWarehouseView(proposal.fg, { sent: plan.fgOverrideSent, applied: plan.fgOverride }, arrivalOf)));
@@ -130,6 +126,17 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
     corrections,
     plans: resolved.map((plan, at) => ({ ...planView(facts, plan, days[at]), fgWarehouse: fgWarehouses[at] })),
   };
+}
+
+export async function validatePlanInputs(client: Prisma.TransactionClient, proposal: Proposal, facts: ProposalFacts, body: ProposalConfirmBody, now: Date) {
+  const result = await judgeConfirm(client, proposal, facts, body, now);
+  if (result.resolved.length === 0) return result;
+  result.errors.push(...await quantityErrors(client, proposal.order.production_order_id, result.resolved, replacedQtyOf(proposal, body)));
+  for (const finding of await workOrderWarnings(client, proposal.order, facts, result.resolved, now)) {
+    if (finding.code === 'EQUIPMENT_DOUBLE_BOOKED') result.errors.push({ ...finding, scope: 'field' });
+    else result.warnings.push(finding);
+  }
+  return result;
 }
 
 /** 확정의 미리 검사(`precheckWithinOrder`)를 그대로 부르고 그 400 을 오류로 받는다 — 같은 문장·같은 칸. */
