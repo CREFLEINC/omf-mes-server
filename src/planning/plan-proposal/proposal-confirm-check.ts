@@ -1,7 +1,6 @@
-import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
+import { ERROR_CODE, ErrorItem } from '../../common/errors';
 import { FgPlace, FgRule, LOCATION_FACT_SELECT } from '../../core/erp-warehouse/fg-location';
 import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
@@ -84,21 +83,8 @@ export interface ConfirmJudgment {
   corrections: TimeCorrection[];
 }
 
-/** 확정 — 판정에 오류가 하나라도 있으면 모아 한 번에 400(field 는 본문 경로)이다. */
-export async function resolveConfirm(
-  client: Prisma.TransactionClient,
-  proposal: Proposal,
-  facts: ProposalFacts,
-  body: ProposalConfirmBody,
-  now: Date,
-): Promise<ResolvedPlan[]> {
-  const { resolved, errors } = await judgeConfirm(client, proposal, facts, body, now);
-  if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-  return resolved;
-}
-
 /**
- * 확정 본문을 수기 등록·확정과 같은 규칙으로 판정한다 — 던지지 않고 오류를 모은다. 확정(`resolveConfirm`)과 재검증이 이 한 판정을 쓴다.
+ * 확정 본문을 수기 등록·확정과 같은 규칙으로 판정한다 — 던지지 않고 오류를 모은다. 확정과 재검증이 이 한 판정을 쓴다.
  * 제안과 값이 달라도 된다(사람이 고칠 수 있다). 변경 감지는 호출자가 basis·`draftsChanged` 로 한다. `now` 가 공장 현지 「오늘」을 정한다.
  * 기존 작성중 계획 선택·계획 구성(`plan-set-rules.ts`)이 틀리면 계획별 판정을 하지 않는다.
  */

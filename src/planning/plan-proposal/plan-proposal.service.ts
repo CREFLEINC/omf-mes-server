@@ -12,12 +12,12 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/plan-confirm.service';
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
-import { assertWithinOrder, isPlanCancelled, precheckWithinOrder } from '../production-plan/plan-quantity';
+import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
 import { Proposal, buildProposals } from './proposal-builder';
 import { AuditContext, FgOverride, recordDraftsReplaced, recordFgOverrides, recordUserHolidayDates } from './proposal-audit';
-import { ProposalConfirmBody, ResolvedPlan, draftRefsOf, quantityDelta, resolveConfirm, systemDateOf } from './proposal-confirm-check';
+import { ProposalConfirmBody, ResolvedPlan, draftRefsOf, quantityDelta, systemDateOf } from './proposal-confirm-check';
 import { readProposalFacts } from './proposal-reader';
 import {
   AUTO_WORK_ORDER_PLANT_ERROR,
@@ -25,7 +25,7 @@ import {
   ProposalRevalidation,
   proposalChangesOf,
   proposalFor,
-  replacedQtyOf,
+  validatePlanInputs,
   revalidateProposal,
 } from './proposal-revalidate';
 import { ProposalView, proposalView } from './proposal-view';
@@ -121,11 +121,9 @@ export class PlanProposalService {
 
     const orderId = BigInt(productionOrderId);
     for (let attempt = 0; ; attempt += 1) {
-      const precheck = await this.check(this.prisma, orderId, body);
-      if (!precheck.already) {
-        const { delta, field } = quantityDelta(precheck.resolved, replacedQtyOf(precheck.proposal, body));
-        await precheckWithinOrder(this.prisma, orderId, delta, field, true);
-      }
+      const precheck = await this.prisma.$transaction((tx) => this.check(tx, orderId, body), {
+        ...TRANSACTION_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
       const numbers = precheck.already ? { planNos: [], workOrderNos: [] } : await this.drawNumbers(precheck.proposal, precheck.resolved);
       try {
         const outcome = await this.idempotency.run(context, (tx) => this.confirmLocked(tx, orderId, body, numbers, appUserId, context.key), TRANSACTION_OPTIONS);
@@ -258,7 +256,9 @@ export class PlanProposalService {
     assertUnchanged(proposal, body);
     const pinned = splitChildConflict(proposal, body.existingDraftAction);
     if (pinned !== null) throw new ConflictException('user', pinned, { code: 'INVALID_STATE' });
-    return { already: false, proposal, resolved: await resolveConfirm(client, proposal, facts, body, now) };
+    const { resolved, errors } = await validatePlanInputs(client, proposal, facts, body, now);
+    if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+    return { already: false, proposal, resolved };
   }
 
   private async drawNumbers(proposal: Proposal, resolved: readonly ResolvedPlan[]): Promise<Numbers> {
