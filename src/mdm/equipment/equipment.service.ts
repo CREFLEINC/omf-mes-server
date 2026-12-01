@@ -322,10 +322,13 @@ export class EquipmentService {
     ]);
   }
 
-  /** 유형 코드가 속한 계열 그룹 — 계측기 계열 값이면 INSTRUMENT_TYPE, 아니면 EQUIPMENT_TYPE. */
+  /**
+   * 유형 코드가 속한 계열 그룹 — 계측기 계열 값이면 INSTRUMENT_TYPE, 아니면 EQUIPMENT_TYPE.
+   * 사용 중지 여부는 여기서 보지 않는다 — 중지된 계측기 유형도 제 그룹으로 검사해야 오류가 바른 그룹을 말한다.
+   */
   private async typeGroupOf(typeCode: string): Promise<'INSTRUMENT_TYPE' | 'EQUIPMENT_TYPE'> {
     const instrument = await this.prisma.code_value.count({
-      where: { code: typeCode, is_active: true, code_group: { group_code: 'INSTRUMENT_TYPE' } },
+      where: { code: typeCode, code_group: { group_code: 'INSTRUMENT_TYPE' } },
     });
     return instrument > 0 ? 'INSTRUMENT_TYPE' : 'EQUIPMENT_TYPE';
   }
