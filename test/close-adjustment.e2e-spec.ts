@@ -78,7 +78,8 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
     // 연동 W/O = 연동이 사람 없이 세운 계획(`created_automatically`)의 W/O — 이 W/O 만 그런 계획으로 옮긴다(픽스처 계획은 다른 시험과 함께 쓴다).
     const wo = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, include: { production_plan: true } });
-    const source = wo.production_plan!;
+    const source = wo.production_plan;
+    if (!source) throw new Error(`검증용 작업지시 ${workOrderId}에 연결된 생산계획이 없습니다.`);
     const plan = await prisma.production_plan.create({ data: {
       production_order_id: source.production_order_id, plan_no: `${source.plan_no}-TS${workOrderId}`, plan_date: source.plan_date,
       planned_qty: source.planned_qty, uom_id: source.uom_id, bom_id: source.bom_id, routing_id: source.routing_id, status_code: source.status_code,
