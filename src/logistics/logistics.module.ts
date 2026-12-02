@@ -36,6 +36,7 @@ import { MaterialLotBatchQueryService } from './material-lot-batch/material-lot-
 import { MaterialLotBatchService } from './material-lot-batch/material-lot-batch.service';
 import { MaterialLotPairService } from './material-lot-batch/material-lot-pair.service';
 import { MaterialLotPurchaseOrderService } from './material-lot-batch/material-lot-purchase-order.service';
+import { MaterialLotDivideService } from './material-lot-batch/material-lot-divide.service';
 import { MaterialLotReviseService } from './material-lot-batch/material-lot-revise.service';
 import { MaterialLotTabService } from './material-lot-batch/material-lot-tab.service';
 import { AsnController } from './asn/asn.controller';
@@ -221,6 +222,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     MaterialLotPairService,
     MaterialLotPurchaseOrderService,
     MaterialLotReviseService,
+    MaterialLotDivideService,
     InboundLotReceiveService,
     InboundLotLotsService,
     InboundLotQueryService,

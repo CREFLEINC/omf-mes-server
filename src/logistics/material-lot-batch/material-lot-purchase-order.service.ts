@@ -163,7 +163,7 @@ export class MaterialLotPurchaseOrderService {
     };
   }
 
-  /** 라인마다 미출력·출력됨(그 라인 몫 대기 자동 LOT) · 만들 수 있는 수(조합 몫 계산 — 공급사를 주면 그 공급사 조합만 계산). */
+  /** 라인마다 미출력·출력됨(그 라인 몫 대기 자동 LOT) · 만들 수 있는 수(몫 계산 — 공급사를 주면 그 공급사 조합만 계산 · 기본값 없는 품목은 라인에 하나). */
   private async lineCounts(plantId: number, businessDate: string, lineIds: bigint[], supplierId?: number): Promise<Map<bigint, LineCounts>> {
     if (lineIds.length === 0) return new Map();
     const [lots, plans] = await Promise.all([
@@ -186,7 +186,6 @@ export class MaterialLotPurchaseOrderService {
       count.printedCount = row.printed;
     }
     for (const plan of plans.values()) {
-      if (plan.status !== 'OK') continue;
       for (const lot of plan.lots) {
         const count = counts.get(lot.purchaseOrderLineId);
         if (count !== undefined) count.creatableCount += 1;

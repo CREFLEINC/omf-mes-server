@@ -17,6 +17,7 @@ import {
   WaitingMaterialLotQuery,
 } from './material-lot-batch-query.service';
 import { MaterialLotBatchCreate, MaterialLotBatchCreated, MaterialLotBatchService } from './material-lot-batch.service';
+import { MaterialLotDivide, MaterialLotDivideService } from './material-lot-divide.service';
 import { MaterialLotPairQuery, MaterialLotPairService } from './material-lot-pair.service';
 import { MaterialLotPurchaseOrderQuery, MaterialLotPurchaseOrderService } from './material-lot-purchase-order.service';
 import { MaterialLotRevise, MaterialLotReviseService } from './material-lot-revise.service';
@@ -33,6 +34,7 @@ export class MaterialLotBatchController {
     private readonly pairList: MaterialLotPairService,
     private readonly revisions: MaterialLotReviseService,
     private readonly purchaseOrderList: MaterialLotPurchaseOrderService,
+    private readonly divisions: MaterialLotDivideService,
   ) {}
 
   @Post('material-lot-batches')
@@ -109,6 +111,15 @@ export class MaterialLotBatchController {
   revise(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotRevise) {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:revise');
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.revisions.revise(lotId, body, actor));
+  }
+
+  /** 대기 LOT 나누기(사용자 2026-12-02) — 포장 단위로 나눈다. 원래 LOT 이 첫 조각이다. */
+  @Post('material-lots/:lotId\\:divide')
+  @HttpCode(HttpStatus.OK)
+  @Contract('POST /logistics/material-lots/{lotId}:divide')
+  divide(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotDivide) {
+    const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:divide');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.divisions.divide(lotId, body, actor));
   }
 }
 

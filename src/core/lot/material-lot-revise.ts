@@ -43,21 +43,35 @@ interface LockedLot {
   source_type_code: string;
   source_id: bigint;
   initial_qty: Prisma.Decimal;
+  package_uom_id: bigint | null;
+  qty_per_package: Prisma.Decimal | null;
 }
 
-export async function reviseMaterialLotWithin(tx: Tx, lotId: bigint, revision: MaterialLotRevision): Promise<MaterialLotRevised> {
-  assertRevisionShape(revision);
+/** 잠근 「입하 전 대기 · 미출력」 자재 관리 LOT 과 그 묶음의 공급사. */
+export type UnprintedMaterialLot = LockedLot & { supplierId: bigint };
+
+/**
+ * (공장·공급사·품목) 자물쇠 → LOT 행 잠금 → 「입하 전 대기 · 미출력」 검사. 출력 전 수정과 나누기가 같이 쓴다 — `verb` 는 오류 문장의 동사다.
+ */
+export async function lockUnprintedMaterialLotWithin(tx: Tx, lotId: bigint, verb: '고칠' | '나눌'): Promise<UnprintedMaterialLot> {
   const supplierId = await lockPlanOfLotWithin(tx, lotId);
   const [lot] = await tx.$queryRaw<LockedLot[]>`
-    SELECT lot_id, lot_no, plant_id, item_id, lot_type_code, lifecycle_status_code, source_type_code, source_id, initial_qty
+    SELECT lot_id, lot_no, plant_id, item_id, lot_type_code, lifecycle_status_code, source_type_code, source_id, initial_qty,
+           package_uom_id, qty_per_package
       FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
   if (lot === undefined) throw new NotFoundException('없는 LOT 입니다.');
   if (lot.lot_type_code !== 'MATERIAL' || lot.lifecycle_status_code !== PREISSUED_LIFECYCLE
     || lot.source_type_code !== MATERIAL_LOT_BATCH_SOURCE || supplierId === null) {
-    throw conflict(ERROR_CODE.STATE_LOCKED, '입하 전 대기 자재 관리 LOT 만 고칠 수 있습니다.');
+    throw conflict(ERROR_CODE.STATE_LOCKED, `입하 전 대기 자재 관리 LOT 만 ${verb} 수 있습니다.`);
   }
   const printed = await tx.document_issue_log.count({ where: { lot_id: lotId, document_type_code: MATERIAL_LOT_LABEL } });
-  if (printed > 0) throw conflict(ALREADY_PRINTED, '이미 출력한 LOT 은 수량·패키징을 고칠 수 없습니다.');
+  if (printed > 0) throw conflict(ALREADY_PRINTED, verb === '고칠' ? '이미 출력한 LOT 은 수량·패키징을 고칠 수 없습니다.' : '이미 출력한 LOT 은 나눌 수 없습니다.');
+  return { ...lot, supplierId };
+}
+
+export async function reviseMaterialLotWithin(tx: Tx, lotId: bigint, revision: MaterialLotRevision): Promise<MaterialLotRevised> {
+  assertRevisionShape(revision);
+  const lot = await lockUnprintedMaterialLotWithin(tx, lotId, '고칠');
   const pack = revision.package;
   if (pack !== null && await tx.uom.findUnique({ where: { uom_id: pack.uomId }, select: { uom_id: true } }) === null) {
     throw new ContractException(HttpStatus.BAD_REQUEST, [field('package.uomId', ERROR_CODE.INVALID, '없는 단위입니다.')]);
@@ -68,7 +82,7 @@ export async function reviseMaterialLotWithin(tx: Tx, lotId: bigint, revision: M
   if (renumbered) {
     [lotNo] = await nextMaterialLotNos(tx, {
       plantId: Number(lot.plant_id), itemId: Number(lot.item_id), receivedQty: revision.qty,
-      supplierId: Number(supplierId), businessDate: revision.businessDate,
+      supplierId: Number(lot.supplierId), businessDate: revision.businessDate,
     }, 1, 'qty');
   }
   await tx.lot.update({
