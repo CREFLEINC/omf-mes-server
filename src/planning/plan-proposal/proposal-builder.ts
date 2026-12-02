@@ -6,7 +6,7 @@ import { FgResolution, FgSource, fgLocationOf } from '../../core/erp-warehouse/f
 import { checkCalibration, checkDoubleBooked, checkMoldLife, localToday } from '../../production/work-order/validation';
 import { defaultBomOf } from '../production-plan/master-choice';
 import { cycleTimeEstimate, cycleTimeWindow } from '../production-plan/standard-cycle-time';
-import { PlanWindow, dayStartOf, dayWindow, localDate, timeOfColumn } from '../production-plan/plan-window';
+import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
 import { PlanQuantities, isPlanCancelled, planQuantities, sumPlanQty } from '../production-plan/plan-quantity';
 import { OperationNeed, assignResources, pairKey } from '../production-plan/resource-assign';
 import {
@@ -59,6 +59,8 @@ export interface ProposalPlan {
   bom: { id: bigint; code: string; version: number };
   routing: { id: bigint; code: string; version: number };
   plannedLineId: bigint | null;
+  /** 계획 교대 — 라인을 정한 작성중 계획의 저장값. 새 계획은 라인이 없어 null 이다(사용자 2026-12-02). */
+  plannedShiftId: bigint | null;
   workOrders: ProposalWorkOrder[];
   issues: ProposalIssue[];
 }
@@ -149,7 +151,7 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
   const today = localDate(now, order.plant.timezone_code);
   const newTarget = {
     key: newPlanKey(0), saved: undefined, ...datedOf(facts, order, null, proposedPlanDate(toDateString(order.planned_start_date), today), 'SYSTEM'),
-    qty: order.order_qty.minus(confirmedQty), lineId: null,
+    qty: order.order_qty.minus(confirmedQty), lineId: null, shiftId: null,
   };
   const targets = choice.kind === 'NEW_PLAN'
     ? [newTarget]
@@ -158,7 +160,10 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
         const savedDate = toDateString(plan.plan_date) as string;
         const start = draftPlanDate(savedDate, today);
         const source = start !== savedDate || plan.plan_date_source_code === 'SYSTEM' ? 'SYSTEM' : 'USER';
-        return { key: draftPlanKey(plan.production_plan_id), saved: plan, ...datedOf(facts, order, plan.planned_line_id, start, source), qty: plan.planned_qty, lineId: plan.planned_line_id };
+        return {
+          key: draftPlanKey(plan.production_plan_id), saved: plan, ...datedOf(facts, order, plan.planned_line_id, start, source), qty: plan.planned_qty,
+          lineId: plan.planned_line_id, shiftId: plan.planned_line_id === null ? null : plan.planned_shift_id,
+        };
       });
 
   const routed = targets.map((target) => ({ target, routing: routingFor(facts, order, target.saved?.routing_id ?? null) }));
@@ -171,11 +176,12 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
   const bom = bomRows[0];
   const toPlan = ({ target, routing }: (typeof routed)[number]): ProposalPlan => {
     const routingRow = facts.routings.get(routing.routingId as bigint);
-    const workOrders = workOrdersOf(facts, order, routing.routingId as bigint, target.planDate, target.qty, target.lineId, now);
+    const workOrders = workOrdersOf(facts, order, routing.routingId as bigint, target.planDate, target.qty, target.lineId, target.shiftId, now);
     const issues = [
       ...(choice.kind === 'REVIEW_DRAFT' && quantities.remainingQty.lt(0)
         ? [blockIssue('PLAN_QTY_EXCEEDS_ORDER', `작성중 계획을 더하면 ERP W/O 수량을 넘습니다 — 잔량 ${quantities.remainingQty.toString()}. 계획 수량을 줄이세요.`, 'plannedQty')]
         : []),
+      ...slotIssues(facts, target),
       ...planDateIssues(target.dated),
     ];
     return {
@@ -190,6 +196,7 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
       bom: { id: bom.bom_id, code: bom.bom_code, version: bom.bom_version },
       routing: { id: routing.routingId as bigint, code: routingRow?.routing_code ?? '', version: routingRow?.routing_version ?? 0 },
       plannedLineId: target.lineId,
+      plannedShiftId: target.shiftId,
       workOrders,
       issues,
     };
@@ -197,6 +204,18 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
   const plans = routed.map(toPlan);
   warnSiblingDoubleBooking(plans);
   return result(choice.kind, plans, [], choice.kind === 'NEW_PLAN' ? plans[0] : templateOf(facts, order, newTarget, toPlan));
+}
+
+/**
+ * 한 칸(라인·계획일·교대)에 계획 하나 — 작성중 계획이 제안하는 칸에 살아 있는 다른 계획이 있으면 보완 필요로 낸다. 빈 칸을 대신 고르지 않는다
+ * (어느 교대·날로 옮길지는 사람이 정한다). 확정의 판정(`proposal-confirm-check.ts` · `plan-slot.ts`)과 같은 칸·같은 「살아 있음」이다.
+ */
+function slotIssues(facts: ProposalFacts, target: { saved?: PlanRow; planDate: string; lineId: bigint | null; shiftId: bigint | null }): ProposalIssue[] {
+  if (target.lineId === null || target.shiftId === null) return [];
+  const occupant = facts.slotPlans.find((plan) => plan.planned_line_id === target.lineId && plan.planned_shift_id === target.shiftId
+    && toDateString(plan.plan_date) === target.planDate && plan.production_plan_id !== target.saved?.production_plan_id);
+  if (occupant === undefined) return [];
+  return [blockIssue('LINE_SHIFT_OCCUPIED', `그 라인·날짜·교대에는 이미 계획(${occupant.plan_no})이 있습니다. 다른 교대나 날짜를 고르세요.`, 'plannedShiftId')];
 }
 
 /** 이어서 할 때 사람이 더하는 새 계획의 기준 — 새 계획 제안과 같은 날짜·Routing 규칙. Routing 을 정하지 못하면 새 계획을 받지 않는다. */
@@ -229,7 +248,10 @@ function existingDraftOf(facts: ProposalFacts, row: PlanRow, drafts: readonly Pl
   };
 }
 
-/** 공정마다 W/O 제안 — 라인·설비·금형은 확정 전개(`expand.ts`)와 같은 배정, 창은 근무일 하루(교대는 제안하지 않는다). */
+/**
+ * 공정마다 W/O 제안 — 라인·설비·금형은 확정 전개(`expand.ts`)와 같은 배정이다. 창은 계획에 교대가 있으면 그 교대의 시작~끝, 없으면 근무일 하루다
+ * (공정마다의 교대는 제안하지 않는다 — 확정이 「공정이 고른 교대, 없으면 계획의 교대」로 정하는 것과 같은 창).
+ */
 function workOrdersOf(
   facts: ProposalFacts,
   order: OrderRow,
@@ -237,6 +259,7 @@ function workOrdersOf(
   planDate: string,
   qty: Prisma.Decimal,
   planLineId: bigint | null,
+  planShiftId: bigint | null,
   now: Date,
 ): ProposalWorkOrder[] {
   const operations = facts.operations.get(routingId) ?? [];
@@ -248,8 +271,13 @@ function workOrdersOf(
   }));
   const maps = (facts.maps.get(pairKey(order.plant_id, order.item_id)) ?? []).map((row) => row.map);
   const resources = assignResources(needs, maps);
-  const activeStarts = (facts.shifts.get(order.plant_id) ?? []).filter((shift) => shift.is_active).map((shift) => timeOfColumn(shift.start_time));
-  const available = dayWindow(planDate, dayStartOf(activeStarts), order.plant.timezone_code);
+  const shifts = facts.shifts.get(order.plant_id) ?? [];
+  const activeStarts = shifts.filter((shift) => shift.is_active).map((shift) => timeOfColumn(shift.start_time));
+  // 저장된 계획 교대는 그 뒤 사용 중지됐어도 그 시각을 쓴다(확정과 같다).
+  const planShift = planShiftId === null ? undefined : shifts.find((shift) => shift.shift_id === planShiftId);
+  const available = planShift === undefined
+    ? dayWindow(planDate, dayStartOf(activeStarts), order.plant.timezone_code)
+    : shiftWindow(planDate, { startTime: timeOfColumn(planShift.start_time), endTime: timeOfColumn(planShift.end_time) }, order.plant.timezone_code);
   const dependencies = facts.dependencies.get(routingId) ?? [];
   const today = localToday(now, order.plant.timezone_code);
   const fg = fgOf(facts, order);

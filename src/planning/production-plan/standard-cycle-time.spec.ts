@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { cycleTimeCapacity, cycleTimeEstimate, cycleTimeWindow } from './standard-cycle-time';
-import { shiftWindow, workingSeconds } from './plan-window';
+import { shiftWindow } from './plan-window';
 
 describe('standard cycle time in production planning', () => {
   const night = shiftWindow('2026-11-25', { startTime: '22:00:00', endTime: '06:00:00' }, 'Asia/Seoul');
@@ -20,14 +20,6 @@ describe('standard cycle time in production planning', () => {
       expect(estimate).toMatchObject({ expectedDurationSec: null, cycleTimeSource: 'UNSET' });
       expect(cycleTimeWindow(night, estimate.expectedDurationSec)).toBe(night);
     }
-  });
-
-  it('counts overlapping shifts once, including overnight carryover', () => {
-    expect(workingSeconds('2026-11-25', 'Asia/Seoul', [
-      { startTime: '07:00:00', endTime: '08:00:00' },
-      { startTime: '23:00:00', endTime: '10:00:00' },
-    ])).toBe(11 * 3600);
-    expect(workingSeconds('2026-11-25', 'Asia/Seoul', [])).toBe(24 * 3600);
   });
 
   it('rounds the maximum quantity down at the quantity unit precision', () => {

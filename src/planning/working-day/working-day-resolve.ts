@@ -5,21 +5,49 @@ import { resolveWorkingDays } from '../../app/policy/working-day-resolver';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PlanningCalendarDay, daysBetween } from '../../core/calendar/working-day';
 
-import { timeOfColumn, workingSeconds } from '../production-plan/plan-window';
+import { timeOfColumn } from '../production-plan/plan-window';
 import { cycleTimeCapacity } from '../production-plan/standard-cycle-time';
+import { Changeover, LastPlan, changeoverOf, lastPlansBefore, lineMaps } from './line-changeover';
+import { CapacityShift, dayAvailableSeconds, shiftAvailableSeconds } from './shift-capacity';
 
 /** 묶음 하나의 기간 상한(양 끝 포함) — 계약과 같은 값. 묶음 수 상한은 계약 maxItems 가 막는다. */
 const MAX_DAYS = 92;
 
 export interface WorkingDayResolveBody {
-  targets: { plantId: number; productionLineId?: number | null; from: string; to: string; capacity?: { cycleTimeSec: number; decimalScale: number } }[];
+  targets: {
+    plantId: number;
+    productionLineId?: number | null;
+    from: string;
+    to: string;
+    capacity?: { cycleTimeSec: number; decimalScale: number };
+    itemIds?: number[];
+  }[];
 }
+
+interface ShiftCapacity {
+  shiftId: number;
+  availableSeconds: number;
+  capacityQty: number;
+}
+
+type ResolvedDay = PlanningCalendarDay & { capacityQty?: number; shifts?: ShiftCapacity[] };
 
 export interface WorkingDayResolveResult {
-  items: { plantId: number; productionLineId: number | null; from: string; to: string; days: (PlanningCalendarDay & { capacityQty?: number })[] }[];
+  items: {
+    plantId: number;
+    productionLineId: number | null;
+    from: string;
+    to: string;
+    days: ResolvedDay[];
+    changeovers?: Changeover[];
+    lastPlanBefore?: LastPlan | null;
+  }[];
 }
 
-/** 없는 공장·기간·라인은 400, 그다음 데이터 범위 밖 공장은 403 — 공장을 고르는 다른 조회(`plantScopeFor`)와 같은 모양이다. */
+type Target = WorkingDayResolveBody['targets'][number];
+type PlantShift = CapacityShift & { shiftId: bigint };
+
+/** 없는 공장·기간·라인·품목은 400, 그다음 데이터 범위 밖 공장은 403 — 공장을 고르는 다른 조회(`plantScopeFor`)와 같은 모양이다. */
 export async function resolveTargets(
   client: Prisma.TransactionClient,
   body: WorkingDayResolveBody,
@@ -27,72 +55,133 @@ export async function resolveTargets(
 ): Promise<WorkingDayResolveResult> {
   const plantIds = [...new Set(body.targets.map((target) => BigInt(target.plantId)))];
   const lineIds = [...new Set(body.targets.flatMap((target) => (target.productionLineId == null ? [] : [BigInt(target.productionLineId)])))];
-  const [plants, lines] = await Promise.all([
+  const itemIds = [...new Set(body.targets.flatMap((target) => (target.itemIds ?? []).map(BigInt)))];
+  const [plants, lines, items] = await Promise.all([
     client.plant.findMany({ where: { plant_id: { in: plantIds } }, select: { plant_id: true, timezone_code: true } }),
     lineIds.length === 0 ? [] : client.production_line.findMany({ where: { production_line_id: { in: lineIds } }, select: { production_line_id: true, plant_id: true } }),
+    itemIds.length === 0 ? [] : client.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true } }),
   ]);
   const timezones = new Map(plants.map((plant) => [plant.plant_id, plant.timezone_code]));
   const plantOfLine = new Map(lines.map((line) => [line.production_line_id, line.plant_id]));
+  const knownItems = new Set(items.map((item) => item.item_id));
 
-  const errors: ErrorItem[] = [];
-  body.targets.forEach((target, index) => {
-    const path = `targets[${index}]`;
-    if (target.from > target.to) errors.push({ scope: 'field', field: `${path}.to`, code: ERROR_CODE.RANGE, message: '종료일이 시작일보다 앞입니다.' });
-    else if (daysBetween(target.from, target.to) > MAX_DAYS) errors.push({ scope: 'field', field: `${path}.to`, code: ERROR_CODE.RANGE, message: `기간은 ${MAX_DAYS}일 이하로 나눠 물으세요.` });
-    if (!timezones.has(BigInt(target.plantId))) errors.push({ scope: 'field', field: `${path}.plantId`, code: ERROR_CODE.INVALID, message: '없는 공장입니다.' });
-    else if (target.productionLineId != null && plantOfLine.get(BigInt(target.productionLineId)) !== BigInt(target.plantId)) {
-      errors.push({ scope: 'field', field: `${path}.productionLineId`, code: ERROR_CODE.INVALID, message: '그 공장의 생산 라인이 아닙니다.' });
-    }
-  });
+  const errors = body.targets.flatMap((target, index) => targetErrors(target, `targets[${index}]`, timezones, plantOfLine, knownItems));
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   const denied: ErrorItem[] = body.targets.flatMap((target, index) => (scope === null || scope.includes(BigInt(target.plantId))
     ? []
     : [{ scope: 'field' as const, field: `targets[${index}].plantId`, code: ERROR_CODE.PERMISSION_DENIED, message: '이 공장에 대한 데이터 권한이 없습니다.' }]));
   if (denied.length > 0) throw new ContractException(HttpStatus.FORBIDDEN, denied);
 
-  const capacityPlants = [...new Set(body.targets.flatMap((target) =>
-    target.capacity === undefined ? [] : [BigInt(target.plantId)],
-  ))];
-  const [shifts, days] = await Promise.all([
-    capacityPlants.length === 0 ? [] : client.shift.findMany({
-      where: { plant_id: { in: capacityPlants }, is_active: true },
-      select: { plant_id: true, start_time: true, end_time: true },
-    }),
+  // 기간 직전 계획과 전환 시간은 최대 수량을 물은 라인 묶음만 본다 — 자동 분배가 그 칸의 가동 시간에서 뺀다.
+  const lineTargets = body.targets.map((target) => (target.capacity !== undefined && target.productionLineId != null
+    ? { plantId: BigInt(target.plantId), lineId: BigInt(target.productionLineId), from: target.from, itemIds: (target.itemIds ?? []).map(BigInt) }
+    : null));
+  const asked = lineTargets.flatMap((target) => (target === null ? [] : [target]));
+  const [shiftsByPlant, days, lastPlanList] = await Promise.all([
+    capacityShifts(client, body.targets),
     resolveWorkingDays(client, body.targets.map((target) => ({
       plantId: BigInt(target.plantId),
       lineId: target.productionLineId == null ? null : BigInt(target.productionLineId),
       from: target.from,
       to: target.to,
     }))),
+    lastPlansBefore(client, asked),
   ]);
-  const shiftsByPlant = new Map<bigint, { startTime: string; endTime: string }[]>();
-  for (const shift of shifts) {
-    const times = shiftsByPlant.get(shift.plant_id) ?? [];
-    times.push({ startTime: timeOfColumn(shift.start_time), endTime: timeOfColumn(shift.end_time) });
-    shiftsByPlant.set(shift.plant_id, times);
-  }
+  const lastPlans = new Map(asked.map((target, index) => [target, lastPlanList[index]]));
+  const mapOf = await lineMaps(client, asked.map((target) => {
+    const last = lastPlans.get(target);
+    return { plantId: target.plantId, lineId: target.lineId, itemIds: last == null ? target.itemIds : [...target.itemIds, last.itemId] };
+  }));
+
   return {
     items: body.targets.map((target, index) => {
-      const plantId = BigInt(target.plantId);
-      const timezone = timezones.get(plantId);
-      const shiftTimes = shiftsByPlant.get(plantId) ?? [];
-      const capacity = target.capacity;
+      const lineTarget = lineTargets[index];
+      const changeover = (itemId: bigint): Changeover => changeoverOf(itemId, lineTarget === null ? undefined : mapOf(lineTarget.lineId, itemId));
+      const last = lineTarget === null ? null : lastPlans.get(lineTarget);
       return {
         plantId: target.plantId,
         productionLineId: target.productionLineId ?? null,
         from: target.from,
         to: target.to,
-        days: capacity === undefined || timezone === undefined
+        days: target.capacity === undefined
           ? days[index]
-          : days[index].map((day) => ({
-              ...day,
-              capacityQty: cycleTimeCapacity(
-                workingSeconds(day.date, timezone, shiftTimes),
-                capacity.cycleTimeSec,
-                capacity.decimalScale,
-              ),
-            })),
+          : withCapacity(days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [], target.capacity),
+        ...(lineTarget === null || target.itemIds === undefined ? {} : { changeovers: lineTarget.itemIds.map(changeover) }),
+        ...(lineTarget === null ? {} : {
+          lastPlanBefore: last == null ? null : {
+            planDate: last.planDate,
+            shiftId: last.shiftId === null ? null : Number(last.shiftId),
+            itemId: Number(last.itemId),
+            moldId: changeover(last.itemId).moldId,
+          },
+        }),
       };
     }),
   };
+}
+
+function targetErrors(
+  target: Target,
+  path: string,
+  timezones: Map<bigint, string>,
+  plantOfLine: Map<bigint, bigint>,
+  knownItems: Set<bigint>,
+): ErrorItem[] {
+  const errors: ErrorItem[] = [];
+  const invalid = (field: string, message: string): void => {
+    errors.push({ scope: 'field', field: `${path}.${field}`, code: ERROR_CODE.INVALID, message });
+  };
+  if (target.from > target.to) errors.push({ scope: 'field', field: `${path}.to`, code: ERROR_CODE.RANGE, message: '종료일이 시작일보다 앞입니다.' });
+  else if (daysBetween(target.from, target.to) > MAX_DAYS) errors.push({ scope: 'field', field: `${path}.to`, code: ERROR_CODE.RANGE, message: `기간은 ${MAX_DAYS}일 이하로 나눠 물으세요.` });
+  if (!timezones.has(BigInt(target.plantId))) invalid('plantId', '없는 공장입니다.');
+  else if (target.productionLineId != null && plantOfLine.get(BigInt(target.productionLineId)) !== BigInt(target.plantId)) {
+    invalid('productionLineId', '그 공장의 생산 라인이 아닙니다.');
+  }
+  if (target.itemIds !== undefined) {
+    if (target.productionLineId == null || target.capacity === undefined) invalid('itemIds', '품목 전환 시간은 생산 라인과 최대 수량(capacity)을 함께 물을 때만 받습니다.');
+    target.itemIds.forEach((itemId, at) => {
+      if (!knownItems.has(BigInt(itemId))) invalid(`itemIds[${at}]`, '없는 품목입니다.');
+    });
+  }
+  return errors;
+}
+
+/** 최대 수량을 물은 공장의 사용 중 교대와 그 휴식 — 시작 시각 순(근무일은 가장 이른 교대에서 시작하므로 그대로 근무일 안의 순서다). */
+async function capacityShifts(client: Prisma.TransactionClient, targets: readonly Target[]): Promise<Map<bigint, PlantShift[]>> {
+  const plantIds = [...new Set(targets.flatMap((target) => (target.capacity === undefined ? [] : [BigInt(target.plantId)])))];
+  const rows = plantIds.length === 0 ? [] : await client.shift.findMany({
+    where: { plant_id: { in: plantIds }, is_active: true },
+    select: { shift_id: true, plant_id: true, start_time: true, end_time: true, shift_break: { select: { start_time: true, end_time: true } } },
+    orderBy: [{ start_time: 'asc' }, { shift_id: 'asc' }],
+  });
+  const result = new Map<bigint, PlantShift[]>();
+  for (const row of rows) {
+    result.set(row.plant_id, [...(result.get(row.plant_id) ?? []), {
+      shiftId: row.shift_id,
+      startTime: timeOfColumn(row.start_time),
+      endTime: timeOfColumn(row.end_time),
+      breaks: row.shift_break.map((item) => ({ startTime: timeOfColumn(item.start_time), endTime: timeOfColumn(item.end_time) })),
+    }]);
+  }
+  return result;
+}
+
+function withCapacity(
+  days: readonly PlanningCalendarDay[],
+  timezone: string,
+  shifts: readonly PlantShift[],
+  capacity: { cycleTimeSec: number; decimalScale: number },
+): ResolvedDay[] {
+  const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale);
+  return days.map((day) => {
+    const partial = day.statusCode === 'PARTIAL' && day.startTime !== null && day.endTime !== null ? { startTime: day.startTime, endTime: day.endTime } : null;
+    return {
+      ...day,
+      capacityQty: quantity(dayAvailableSeconds(day.date, timezone, shifts, partial)),
+      shifts: shifts.map((shift) => {
+        const availableSeconds = shiftAvailableSeconds(day.date, timezone, shift, partial);
+        return { shiftId: Number(shift.shiftId), availableSeconds, capacityQty: quantity(availableSeconds) };
+      }),
+    };
+  });
 }
