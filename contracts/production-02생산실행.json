@@ -2251,6 +2251,36 @@
       }
      },
      {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획의 공장(ERP W/O 의 공장)으로 거른다. 사용자 데이터 범위 밖 공장이면 빈 목록이다. 근거: 사용자 2026-12-02"
+     },
+     {
+      "name": "plannedLineId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획 라인으로 거른다 — 라인 없는 계획은 빠진다"
+     },
+     {
+      "name": "plannedShiftId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획 교대로 거른다 — 교대 없는 계획은 빠진다. plannedLineId · planDateFrom · planDateTo 와 함께 주면 한 칸(라인·날·교대)의 계획이다"
+     },
+     {
       "name": "statusCode",
       "in": "query",
       "schema": {
@@ -13222,6 +13252,11 @@
       "format": "int64",
       "example": 1001
      },
+     "productionOrderNo": {
+      "type": "string",
+      "example": "값",
+      "description": "계획이 속한 ERP W/O 의 번호(MES) — 목록·단건·등록·수정·확정 응답에 모두 싣는다. 근거: 사용자 2026-12-02"
+     },
      "planNo": {
       "type": "string",
       "example": "값"
@@ -13291,6 +13326,7 @@
     "required": [
      "productionPlanId",
      "productionOrderId",
+     "productionOrderNo",
      "planNo",
      "planDate",
      "plannedQty",

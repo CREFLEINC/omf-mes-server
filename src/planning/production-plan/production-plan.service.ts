@@ -18,6 +18,10 @@ import { ProductionPlanView, planViews } from './production-plan-view';
 /** 조회 2 + CRUD 3(PR ①a·②) — `:confirm` 은 PR ③ 몫이다. */
 export interface ProductionPlanListQuery {
   productionOrderId?: number;
+  /** 계획의 공장(ERP W/O 의 공장) · 계획 라인 · 계획 교대 — 라인·교대별 계획판이 한 칸을 찾는다(사용자 2026-12-02). */
+  plantId?: number;
+  plannedLineId?: number;
+  plannedShiftId?: number;
   statusCode?: string;
   planDateFrom?: string;
   planDateTo?: string;
@@ -95,8 +99,11 @@ export class ProductionPlanService {
   async list(query: ProductionPlanListQuery, scope: bigint[] | null): Promise<PagedResponse<ProductionPlanView>> {
     const page = pageRequest(query);
     const where: Prisma.production_planWhereInput = {
-      ...planScopeWhere(scope),
+      // 데이터 범위와 공장 조건은 둘 다 ERP W/O 의 공장을 본다 — 겹쳐 쓰지 않게 AND 로 묶는다(범위 밖 공장을 주면 빈 목록).
+      AND: [planScopeWhere(scope), query.plantId === undefined ? {} : { production_order: { plant_id: BigInt(query.plantId) } }],
       ...filter('production_order_id', query.productionOrderId),
+      ...filter('planned_line_id', query.plannedLineId),
+      ...filter('planned_shift_id', query.plannedShiftId),
       // `statusCode` 는 값 목록 검사를 하지 않는다(조회 전용 · ERP W/O 목록 선례).
       ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
       ...planDateWhere(query.planDateFrom, query.planDateTo),

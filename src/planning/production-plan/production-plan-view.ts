@@ -13,13 +13,18 @@ export type ProductionPlanView = ReturnType<typeof productionPlanView>;
 /** 계획일 판정은 응답마다 그때의 캘린더로 다시 한다 — 휴일·판정 불가는 경고 정보다. */
 export async function planViews(client: Prisma.TransactionClient, rows: readonly ProductionPlanRow[]): Promise<ProductionPlanView[]> {
   if (rows.length === 0) return [];
-  const [days, operations] = await Promise.all([
+  const [days, operations, orders] = await Promise.all([
     calendarsOfPlans(client, rows),
     client.routing_operation.findMany({
       where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] } },
       select: { routing_id: true, standard_cycle_time_sec: true },
     }),
+    client.production_order.findMany({
+      where: { production_order_id: { in: [...new Set(rows.map((row) => row.production_order_id))] } },
+      select: { production_order_id: true, production_order_no: true },
+    }),
   ]);
+  const orderNoOf = new Map(orders.map((order) => [order.production_order_id, order.production_order_no]));
   const byRouting = new Map<bigint, (Prisma.Decimal | null)[]>();
   for (const operation of operations) {
     const times = byRouting.get(operation.routing_id) ?? [];
@@ -31,14 +36,15 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
     const bottleneck = times.length > 0 && times.every((time): time is Prisma.Decimal => standardCycleTimeSeconds(time) !== null)
       ? times.reduce((max, time) => time.gt(max) ? time : max)
       : null;
-    return productionPlanView(row, days[index], bottleneck);
+    return productionPlanView(row, days[index], orderNoOf.get(row.production_order_id) as string, bottleneck);
   });
 }
 
-export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, bottleneck: Prisma.Decimal | null = null) {
+export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, productionOrderNo: string, bottleneck: Prisma.Decimal | null = null) {
   return omitEmpty({
     productionPlanId: Number(row.production_plan_id),
     productionOrderId: Number(row.production_order_id),
+    productionOrderNo,
     planNo: row.plan_no,
     planDate: toDateString(row.plan_date) as string,
     plannedQty: Number(row.planned_qty),

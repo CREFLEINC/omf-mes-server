@@ -1073,6 +1073,60 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     });
   });
 
+  describe('목록 거르기 — 공장·라인·교대 · ERP W/O 번호(사용자 2026-12-02)', () => {
+    const DAY = '2027-04-01';
+    const post = (body: object) => request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+      .send({ productionOrderId: orderWId, planDate: DAY, plannedQty: 1, uomId, bomId, routingId, ...body });
+    const list = (query: object) => request(app.getHttpServer()).get('/api/planning/production-plans').set('Cookie', cookie)
+      .query({ planDateFrom: DAY, planDateTo: DAY, size: 200, ...query });
+    const idsOf = async (query: object): Promise<number[]> =>
+      ((await list(query).expect(200)).body.items as { productionPlanId: number }[]).map((row) => row.productionPlanId).sort((a, b) => a - b);
+
+    it('공장·라인·교대로 걸러진다 — 라인·날·교대를 함께 주면 한 칸의 계획이다', async () => {
+      const night = Number((await prisma.shift.findFirstOrThrow({ where: { plant_id: plantId, shift_code: `${PREFIX}-NIGHT` } })).shift_id);
+      const onDay = (await post({ plannedLineId: lineId, plannedShiftId: shiftId }).expect(201)).body.productionPlanId as number;
+      const onNight = (await post({ plannedLineId: lineId, plannedShiftId: night }).expect(201)).body.productionPlanId as number;
+      const noLine = (await post({}).expect(201)).body.productionPlanId as number;
+      // 다른 공장의 계획 — API 는 품목·Routing 이 그 공장 것이어야 해 직접 넣는다.
+      const otherPlant = await prisma.plant.findFirstOrThrow({ where: { plant_code: `${PREFIX}-PX` } });
+      const base = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: BigInt(orderWId) } });
+      const otherOrder = await prisma.production_order.create({ data: {
+        production_order_no: `${PREFIX}-PO-PX`, business_unit_id: base.business_unit_id, plant_id: otherPlant.plant_id, item_id: base.item_id,
+        order_qty: 10, uom_id: base.uom_id, status_code: 'RECEIVED',
+      } });
+      const elsewhere = Number((await prisma.production_plan.create({ data: {
+        production_order_id: otherOrder.production_order_id, plan_no: `${PREFIX}-PP-PX`, plan_date: new Date(`${DAY}T00:00:00.000Z`), planned_qty: 1,
+        uom_id: BigInt(uomId), bom_id: BigInt(bomId), routing_id: BigInt(routingId), status_code: 'DRAFT',
+      } })).production_plan_id);
+      const sorted = (...ids: number[]): number[] => [...ids].sort((a, b) => a - b);
+
+      const all = await list({}).expect(200);
+      expect(validator('GET /planning/production-plans')(all.body)).toBe(true);
+      expect(await idsOf({})).toEqual(sorted(onDay, onNight, noLine, elsewhere));
+      expect(await idsOf({ plantId: Number(plantId) })).toEqual(sorted(onDay, onNight, noLine));
+      expect(await idsOf({ plantId: Number(otherPlant.plant_id) })).toEqual([elsewhere]);
+      expect(await idsOf({ plannedLineId: lineId })).toEqual(sorted(onDay, onNight));
+      expect(await idsOf({ plannedShiftId: night })).toEqual([onNight]);
+      expect(await idsOf({ plantId: Number(plantId), plannedLineId: lineId, plannedShiftId: shiftId })).toEqual([onDay]);
+      // 조건이 서로 어긋나면 빈 목록이다.
+      expect(await idsOf({ plantId: Number(otherPlant.plant_id), plannedLineId: lineId })).toEqual([]);
+    });
+
+    it('응답에 ERP W/O 번호가 온다 — 등록·단건·목록', async () => {
+      const created = await post({}).expect(201);
+      expect(validator('POST /planning/production-plans', '201')(created.body)).toBe(true);
+      expect(created.body.productionOrderNo).toBe(`${PREFIX}-PO-W`);
+      const detail = await request(app.getHttpServer()).get(`/api/planning/production-plans/${created.body.productionPlanId as number}`).set('Cookie', cookie).expect(200);
+      expect(detail.body.productionOrderNo).toBe(`${PREFIX}-PO-W`);
+      const rows = (await list({}).expect(200)).body.items as { productionOrderId: number; productionOrderNo: string }[];
+      const numbers = new Map((await prisma.production_order.findMany({ where: { production_order_id: { in: rows.map((row) => BigInt(row.productionOrderId)) } } }))
+        .map((order) => [Number(order.production_order_id), order.production_order_no]));
+      // 다른 공장 ERP W/O 의 계획도 자기 번호를 싣는다.
+      expect(rows.map((row) => row.productionOrderNo)).toEqual(rows.map((row) => numbers.get(row.productionOrderId)));
+      expect(new Set(rows.map((row) => row.productionOrderNo)).size).toBeGreaterThan(1);
+    });
+  });
+
   describe('잔량 · 부분 확정 · 오더 수량 초과 차단', () => {
     let seq = 0;
 
