@@ -760,6 +760,35 @@
       "description": "heldLotCount 가 0 보다 큰 줄만. 근거: W-01-07 §3 필터"
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       "RAW_MATERIAL",
+       "SUBSIDIARY_MATERIAL"
+      ],
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "품목 유형으로 거른다 — 값 여럿을 쉼표로 이어 보낸다. LOT 유무와 관계없이 품목 마스터의 품목 유형으로 가른다. 자재 재고 관리는 원자재(RAW_MATERIAL)·부자재(SUBSIDIARY_MATERIAL), 제품 재고 관리는 제품(FINISHED)·상품(MERCHANDISE)을 보내고 반제품은 어느 쪽에도 보내지 않는다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
+     },
+     {
+      "name": "actionPendingOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "처리가 남은 처분 판정이 있는 LOT 의 줄만(「처리 대기만」). 처리 대기 = 정상·특채는 재등록 잔량(정상: 판정 수량 · 특채: 특채 승인 수량 − 재등록한 수량)이 남은 것, 폐기는 살아 있는 폐기 요청이 없고 전기된 폐기 출고가 판정 수량에 못 미친 것. GET /quality/disposition-decisions 의 actionPending 과 같은 판정이다. LOT 이 없는 줄은 빠진다. 근거: omf-all-around#375"
+     },
+     {
       "name": "mesCategoryCode",
       "in": "query",
       "schema": {

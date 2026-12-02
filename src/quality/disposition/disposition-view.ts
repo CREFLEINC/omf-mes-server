@@ -30,6 +30,10 @@ export interface DispositionDecisionRow {
   /** 선별 판정이 만든 새 부적합(omf-all-around#352) — 선별이 아니면 NULL. */
   new_nonconformance_id?: bigint | number | null;
   new_nonconformance_no?: string | null;
+  /** 재등록 잔량 — 정상 · 특채만(`disposition-pending.ts`). */
+  reinstate_remaining_qty?: unknown;
+  /** 살아 있는 폐기 요청이 있는가. */
+  disposal_requested?: boolean | null;
 }
 
 /** 계약 `DispositionDecision` 과 동형(required 10 / 프로퍼티 18). */
@@ -56,6 +60,8 @@ export interface DispositionDecisionView {
   sortDefectQty: number | null;
   newNonconformanceId?: number;
   newNonconformanceNo?: string;
+  reinstateRemainingQty?: number;
+  disposalRequested: boolean;
 }
 
 export interface DispositionDecisionRendered {
@@ -104,6 +110,8 @@ export function dispositionDecisionView(row: DispositionDecisionRow): Dispositio
     sortDefectQty: qtyOrNull(row.sort_defect_qty),
     newNonconformanceId: row.new_nonconformance_id == null ? undefined : Number(row.new_nonconformance_id),
     newNonconformanceNo: row.new_nonconformance_no ?? undefined,
+    reinstateRemainingQty: qtyOrNull(row.reinstate_remaining_qty) ?? undefined,
+    disposalRequested: row.disposal_requested === true,
   });
   return { view, followUp };
 }
