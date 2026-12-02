@@ -17,6 +17,7 @@ export interface WorkOrderListQuery {
   productionLineId?: number;
   plannedEquipmentId?: number;
   includeUnplannedEquipment?: boolean;
+  plannedMoldId?: number;
   workOrderTypeCode?: string;
   /** 이 유형을 뺀다 — 「전체 작업지시」가 긴급을 빼고 묻는다(omf-all-around#330). */
   excludeWorkOrderTypeCode?: string;
@@ -125,6 +126,10 @@ export function buildWorkOrderWhere(query: WorkOrderListQuery): Prisma.work_orde
     query.processId === undefined ? {} : { routing_operation: { process_id: query.processId } },
     eq('production_line_id', query.productionLineId),
     plannedEquipmentWhere(query.plannedEquipmentId, query.includeUnplannedEquipment),
+    query.plannedMoldId === undefined ? {} : { OR: [
+      { planned_mold_id: query.plannedMoldId },
+      { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: BigInt(query.plannedMoldId) } } },
+    ] },
     eq('work_order_type_code', query.workOrderTypeCode),
     query.excludeWorkOrderTypeCode === undefined ? {} : { work_order_type_code: { not: query.excludeWorkOrderTypeCode } },
     plannedStartWhere(query.plannedStartFrom, query.plannedStartTo),

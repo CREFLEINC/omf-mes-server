@@ -835,6 +835,55 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       expect(await snapshot()).toEqual(before);
     });
 
+    it('금형 중복 — 다른 라인끼리는 재검증 오류·확정 409·제안 BLOCK 이고 같은 라인은 된다(사용자 2026-12-02)', async () => {
+      const free = (await prisma.equipment.create({ data: {
+        plant_id: id.plant, equipment_code: `${PREFIX}-EQFREE`, equipment_name: PREFIX, equipment_type_code: 'PRESS', status_code: 'IN_SERVICE',
+      } })).equipment_id;
+      const orderId = await newOrder('RV-MOLD', planStart);
+      let rival: bigint | null = null;
+      try {
+        const proposal = await proposalOf(orderId);
+        const body = bodyOf(proposal);
+        const [first, second] = body.plans[0].workOrders;
+        expect(first).toMatchObject({ plannedMoldId: Number(id.mold), productionLineId: Number(id.line) });
+        Object.assign(second, { productionLineId: Number(id.line2), plannedEquipmentId: Number(free), plannedMoldId: Number(id.mold) });
+
+        const result = revalidated(await revalidate(orderId, body).expect(200));
+        expect(result.confirmable).toBe(false);
+        expect(result.errors.filter((error) => error.code === 'MOLD_DOUBLE_BOOKED').map((error) => error.field)).toEqual([
+          'plans[0].workOrders[0].plannedMoldId',
+          'plans[0].workOrders[1].plannedMoldId',
+        ]);
+        const before = await snapshot();
+        const conflict = await confirm(orderId, body).expect(409);
+        // 번호를 뽑기 전에 막는다 — 상대가 이 본문의 다른 공정이면 그 칸을 otherField 로 싣는다.
+        expect(conflict.body).toMatchObject({ code: 'MOLD_DOUBLE_BOOKED', meta: {
+          field: 'plans[0].workOrders[0].plannedMoldId', otherField: 'plans[0].workOrders[1].plannedMoldId', moldId: Number(id.mold), productionLineId: Number(id.line2),
+        } });
+        expect(conflict.body.meta).not.toHaveProperty('workOrderId');
+        expect(conflict.body).not.toHaveProperty('conflictCause');
+        expect(validator(response200('/planning/production-orders/{productionOrderId}:confirm-plan-proposal', 'post').replace('/200/', '/409/'))(conflict.body)).toBe(true);
+        expect(await snapshot()).toEqual(before);
+
+        // 같은 라인이면 막지 않는다.
+        second.productionLineId = Number(id.line);
+        expect(revalidated(await revalidate(orderId, body).expect(200)).errors.map((error) => error.code)).not.toContain('MOLD_DOUBLE_BOOKED');
+
+        // 저장된 다른 라인의 W/O 가 같은 시간에 같은 금형을 쓰면 제안이 BLOCK 으로 보인다.
+        const window = proposal.plans[0].workOrders[0];
+        rival = (await prisma.work_order.create({ data: {
+          work_order_no: `${PREFIX}-WO-MOLD`, routing_operation_id: id.op10, item_id: id.itemOk, order_qty: 1, uom_id: id.uom, status_code: 'PLANNED',
+          production_line_id: id.line2, planned_mold_id: id.mold, planned_start_at: new Date(window.plannedStartAt), planned_end_at: new Date(window.plannedEndAt),
+        } })).work_order_id;
+        const blocked = await proposalOf(orderId);
+        expect(blocked.plans[0].workOrders[0].issues).toContainEqual(expect.objectContaining({ severity: 'BLOCK', code: 'MOLD_DOUBLE_BOOKED', field: 'plannedMoldId' }));
+        expect(blocked.reasons).toContainEqual({ code: 'MOLD_DOUBLE_BOOKED', category: 'INPUT' });
+      } finally {
+        if (rival !== null) await prisma.work_order.delete({ where: { work_order_id: rival } });
+        await prisma.equipment.delete({ where: { equipment_id: free } });
+      }
+    });
+
     it('기준이 바뀌었으면 proposalChanges·currentProposal 이고 확정 가능이 아니다 — 응답 basis 로 확정하면 저장된다', async () => {
       const orderId = await newOrder('RV-BASIS', planStart);
       const body = bodyOf(await proposalOf(orderId));

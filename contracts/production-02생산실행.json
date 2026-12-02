@@ -1,5 +1,5 @@
 {
- "x-equipment-occupancy-policy": "설비 시간 중복은 BLOCK 및 400 EQUIPMENT_DOUBLE_BOOKED. 저장·계획 확정·배포·추가 설비 배정·ERP 일정 조정에서 트랜잭션 내 잠금 후 재검증한다. 자기 W/O와 취소·완료·마감은 제외하고 [시작,종료)로 비교한다. 설비 배정의 작성중 시간 미등록은 허용하되 배포 시 시간이 없거나, 배정 시 종료가 시작 이후가 아니면 400 EQUIPMENT_WINDOW_REQUIRED. 기존 중복 자료는 조회 유지하며 해소 변경 가능.",
+ "x-equipment-occupancy-policy": "설비 시간 중복은 BLOCK 및 400 EQUIPMENT_DOUBLE_BOOKED. 저장·계획 확정·배포·추가 설비 배정·ERP 일정 조정에서 트랜잭션 내 잠금 후 재검증한다. 자기 W/O와 취소·완료·마감은 제외하고 [시작,종료)로 비교한다. 설비 배정의 작성중 시간 미등록은 허용하되 배포 시 시간이 없거나, 배정 시 종료가 시작 이후가 아니면 400 EQUIPMENT_WINDOW_REQUIRED. 기존 중복 자료는 조회 유지하며 해소 변경 가능. 금형은 다른 생산 라인끼리만 409 MOLD_DOUBLE_BOOKED(같은 다섯 경로 · 같은 잠금 · 사용자 2026-12-02) — 금형 배정에는 시간 필수 규칙이 없다.",
  "openapi": "3.1.0",
  "info": {
   "title": "omf-mes 02 생산실행 도메인 API (초안)",
@@ -4999,6 +4999,15 @@
       "description": "plannedEquipmentId 와 함께 쓴다 — 참이면 그 설비의 W/O 와 아직 설비가 정해지지 않은 W/O 를 함께 낸다(그 설비에서 시작할 수 있다). plannedEquipmentId 가 없으면 무시한다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-84)"
      },
      {
+      "name": "plannedMoldId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "계획 금형 또는 MOLD 추가 자원 배정으로 거른다(plannedEquipmentId 와 같은 방식). 4M 배정 화면이 저장 전에 「그 금형을 그 시간에 쓰는 다른 라인 W/O」를 미리 보이는 데 쓴다 — 시간은 plannedStartFrom·plannedStartTo 로 함께 건다(사용자 2026-12-02)"
+     },
+     {
       "name": "workOrderTypeCode",
       "in": "query",
       "schema": {
@@ -5577,11 +5586,18 @@
       }
      },
      "409": {
-      "description": "이미 같은 자원이 배정돼 있다",
+      "description": "이미 같은 자원이 배정돼 있다(ErrorResponse) · MOLD_DOUBLE_BOOKED — 다른 라인의 W/O 가 같은 시간에 이 금형을 쓴다(ProductionConflictResponse · 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ProductionConflictResponse"
+          }
+         ]
         }
        }
       }
@@ -10604,9 +10620,10 @@
      "FG_LOCATION_OUTSIDE_WAREHOUSE",
      "PLAN_QTY_EXCEEDS_ORDER",
      "EQUIPMENT_DOUBLE_BOOKED",
+     "MOLD_DOUBLE_BOOKED",
      "LINE_SHIFT_OCCUPIED"
     ],
-    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). · LINE_SHIFT_OCCUPIED(INPUT) 작성중 계획의 라인·계획일·교대에 살아 있는 다른 생산계획이 있다 — 한 칸에 계획 하나(사용자 2026-12-02). 계획 교대나 계획일을 바꾸면 풀린다. 확정은 같은 판정을 409 LINE_SHIFT_OCCUPIED 로 낸다. ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
+    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). · LINE_SHIFT_OCCUPIED(INPUT) 작성중 계획의 라인·계획일·교대에 살아 있는 다른 생산계획이 있다 — 한 칸에 계획 하나(사용자 2026-12-02). 계획 교대나 계획일을 바꾸면 풀린다. 확정은 같은 판정을 409 LINE_SHIFT_OCCUPIED 로 낸다. · MOLD_DOUBLE_BOOKED(INPUT) 공정 W/O 의 금형을 다른 생산 라인의 W/O 가 겹치는 계획 시간에 쓴다(저장된 MES W/O 와 이 제안의 다른 공정 W/O 를 함께 본다 · 같은 라인끼리는 보지 않는다 · 사용자 2026-12-02). 금형이나 계획일·교대를 바꾸면 풀린다. 확정은 같은 판정을 409 MOLD_DOUBLE_BOOKED 로 낸다. ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
    },
    "ProductionPlanProposalReason": {
     "type": "object",
@@ -10683,11 +10700,12 @@
        "EQUIPMENT_CALIBRATION_EXPIRED",
        "MOLD_LIFE_EXCEEDED",
        "EQUIPMENT_DOUBLE_BOOKED",
+       "MOLD_DOUBLE_BOOKED",
        "PLAN_DATE_HOLIDAY",
        "PLAN_DATE_UNDETERMINED",
        "LINE_SHIFT_OCCUPIED"
       ],
-      "description": "BLOCK 은 ProductionPlanProposalReasonCode 의 값. WARN 은 4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 코드와 같은 판정이다. 예외로 PLAN_DATE_HOLIDAY(계획일이 휴일)·PLAN_DATE_UNDETERMINED(계획일 판정 불가)는 계획 단위 WARN 이고 field 는 planDate 다 — 확정을 막지 않는다. EQUIPMENT_DOUBLE_BOOKED 는 BLOCK이며 저장된 다른 MES W/O(단일/N 설비 배정)와 이 제안의 다른 공정 W/O 를 함께 본다(재검증과 같은 비교)",
+      "description": "BLOCK 은 ProductionPlanProposalReasonCode 의 값. WARN 은 4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 코드와 같은 판정이다. 예외로 PLAN_DATE_HOLIDAY(계획일이 휴일)·PLAN_DATE_UNDETERMINED(계획일 판정 불가)는 계획 단위 WARN 이고 field 는 planDate 다 — 확정을 막지 않는다. EQUIPMENT_DOUBLE_BOOKED 는 BLOCK이며 저장된 다른 MES W/O(단일/N 설비 배정)와 이 제안의 다른 공정 W/O 를 함께 본다(재검증과 같은 비교). MOLD_DOUBLE_BOOKED 도 BLOCK 이고 같은 비교에 다른 생산 라인끼리만 본다(사용자 2026-12-02)",
       "example": "WORK_ORDER_LINE_REQUIRED"
      },
      "field": {
@@ -13203,7 +13221,7 @@
        "FG_WAREHOUSE_DIFFERS_FROM_ERP"
       ],
       "example": "EQUIPMENT_DOUBLE_BOOKED",
-      "description": "4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 과 같은 판정·같은 문장 — 본문이 고른 설비·금형과 계획 시각으로 본다. EQUIPMENT_DOUBLE_BOOKED 는 WARN 목록 대신 errors에 반환해 확정을 막으며, 저장된 다른 MES W/O(단일/N 설비 배정)와 «이 본문의 다른 공정 W/O» 를 함께 본다. PLAN_DATE_HOLIDAY·PLAN_DATE_UNDETERMINED 는 본문 계획일·계획 라인의 근무일 판정(제안의 계획 단위 WARN 과 같은 문장). 제안 조회의 공정 W/O 경고도 같은 비교다(저장된 W/O 와 같은 ERP W/O 의 다른 공정 W/O). PLAN_TIME_OUTSIDE_SHIFT 사람이 정한(USER) 시각이 고른 교대 창 밖 · PLAN_TIME_PRECEDENCE 후행 공정이 선행 공정(FINISH_TO_START)이 끝나기 전에 시작한다(둘 중 하나라도 USER 일 때) — 둘 다 field 는 그 공정 W/O 의 plannedStartAt. FG_WAREHOUSE_DIFFERS_FROM_ERP 입고 창고를 ERP(SL_CD)와 다르게 바꿨다 — 확인 응답을 받았어도 알린다(field plans[i].fgWarehouseOverride)"
+      "description": "4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 과 같은 판정·같은 문장 — 본문이 고른 설비·금형과 계획 시각으로 본다. EQUIPMENT_DOUBLE_BOOKED 는 WARN 목록 대신 errors에 반환해 확정을 막으며, 저장된 다른 MES W/O(단일/N 설비 배정)와 «이 본문의 다른 공정 W/O» 를 함께 본다. 금형 중복(다른 생산 라인끼리 · 사용자 2026-12-02)도 errors 에 code MOLD_DOUBLE_BOOKED(field …plannedMoldId)로 싣는다 — 확정은 같은 판정을 409 MOLD_DOUBLE_BOOKED 로 낸다. PLAN_DATE_HOLIDAY·PLAN_DATE_UNDETERMINED 는 본문 계획일·계획 라인의 근무일 판정(제안의 계획 단위 WARN 과 같은 문장). 제안 조회의 공정 W/O 경고도 같은 비교다(저장된 W/O 와 같은 ERP W/O 의 다른 공정 W/O). PLAN_TIME_OUTSIDE_SHIFT 사람이 정한(USER) 시각이 고른 교대 창 밖 · PLAN_TIME_PRECEDENCE 후행 공정이 선행 공정(FINISH_TO_START)이 끝나기 전에 시작한다(둘 중 하나라도 USER 일 때) — 둘 다 field 는 그 공정 W/O 의 plannedStartAt. FG_WAREHOUSE_DIFFERS_FROM_ERP 입고 창고를 ERP(SL_CD)와 다르게 바꿨다 — 확인 응답을 받았어도 알린다(field plans[i].fgWarehouseOverride)"
      },
      "field": {
       "type": "string",
@@ -16127,9 +16145,10 @@
        "NOT_SHORT",
        "STOCK_UNCONFIRMED",
        "FINAL_CLOSE_BLOCKED",
-       "LINE_SHIFT_OCCUPIED"
+       "LINE_SHIFT_OCCUPIED",
+       "MOLD_DOUBLE_BOOKED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다.",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -16155,7 +16174,7 @@
      },
      "meta": {
       "type": "object",
-      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획",
+      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획, MOLD_DOUBLE_BOOKED 일 때 금형과 겹친 W/O",
       "properties": {
        "pendingCount": {
         "type": "integer",
@@ -16167,13 +16186,13 @@
        },
        "field": {
         "type": "string",
-        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId)",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId). MOLD_DOUBLE_BOOKED — plannedMoldId(계획 제안 확정은 plans[i].workOrders[j].plannedMoldId)",
         "example": "plannedShiftId"
        },
        "productionLineId": {
         "type": "integer",
         "format": "int64",
-        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 생산 라인"
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 생산 라인. MOLD_DOUBLE_BOOKED — 겹친 W/O 의 생산 라인(라인이 비면 키가 없다)"
        },
        "planDate": {
         "type": "string",
@@ -16207,9 +16226,33 @@
         "type": "string",
         "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O 번호(ERP). 없으면 키가 없다"
        },
+       "moldId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "MOLD_DOUBLE_BOOKED — 겹친 금형"
+       },
+       "workOrderId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "MOLD_DOUBLE_BOOKED — 같은 금형을 쓰는 다른 라인의 MES W/O(상대가 같은 본문의 공정이면 키가 없다)"
+       },
+       "workOrderNo": {
+        "type": "string",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 번호"
+       },
+       "plannedStartAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 의 계획 시작"
+       },
+       "plannedEndAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 의 계획 종료"
+       },
        "otherField": {
         "type": "string",
-        "description": "LINE_SHIFT_OCCUPIED — 계획 제안 확정에서 같은 요청의 다른 계획과 칸이 겹쳤을 때 그 다른 계획의 본문 칸(plans[i].plannedShiftId). 이때는 먼저 있는 계획 칸(productionPlanId 등)이 없다",
+        "description": "LINE_SHIFT_OCCUPIED — 계획 제안 확정에서 같은 요청의 다른 계획과 칸이 겹쳤을 때 그 다른 계획의 본문 칸(plans[i].plannedShiftId). 이때는 먼저 있는 계획 칸(productionPlanId 등)이 없다. MOLD_DOUBLE_BOOKED — 계획 제안 확정에서 같은 본문의 다른 공정 W/O 와 겹쳤을 때 그 칸(plans[i].workOrders[j].plannedMoldId). 이때는 workOrderId·workOrderNo 가 없다",
         "example": "plans[0].plannedShiftId"
        },
        "reasons": {

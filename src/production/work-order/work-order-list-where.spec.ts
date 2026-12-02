@@ -14,6 +14,12 @@ describe('work-order-list-where', () => {
       expect(buildWorkOrderWhere({ includeUnplannedEquipment: true })).toEqual({});
     });
 
+    it('where — plannedMoldId 는 계획 금형 또는 MOLD 추가 배정이다(사용자 2026-12-02)', () => {
+      expect(buildWorkOrderWhere({ plannedMoldId: 7 })).toEqual({
+        AND: [{ OR: [{ planned_mold_id: 7 }, { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: 7n } } }] }],
+      });
+    });
+
     it('where — excludeWorkOrderTypeCode 는 그 유형을 빼고, workOrderTypeCode 와 함께 걸린다(omf-all-around#330)', () => {
       expect(buildWorkOrderWhere({ excludeWorkOrderTypeCode: 'EMERGENCY' })).toEqual({ AND: [{ work_order_type_code: { not: 'EMERGENCY' } }] });
       expect(buildWorkOrderWhere({ open: true, excludeWorkOrderTypeCode: 'EMERGENCY' }).AND).toContainEqual({ work_order_type_code: { not: 'EMERGENCY' } });
