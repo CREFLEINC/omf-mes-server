@@ -19,6 +19,7 @@ import {
 } from '../../common/master';
 
 const INSPECTION_SHEET_SCREEN = 'P-02-15';
+const STOCK_VIEW_SCREEN = 'P-06-02';
 
 /** 계약 `Terminal` 과 동형. 설비 코드·명을 함께 실어 왕복 한 번을 없앤다(계약). */
 interface TerminalView {
@@ -419,10 +420,11 @@ export class TerminalService {
         can_input_inspection: true, can_print_label: true, can_complete_work: true, can_return_material: true,
       },
     });
-    const codes = accessibleScreenCodes(rows);
+    const terminal = await this.prisma.terminal.findUnique({ where: { terminal_id: terminalId }, select: { plant_id: true, warehouse_id: true } });
+    // 재고 조회(P-06-02)는 창고가 지정된 단말에만(사용자 결정 2026-12-02) — 공정 플래그와 무관하다.
+    const codes = accessibleScreenCodes(rows).filter((code) => code !== STOCK_VIEW_SCREEN || (terminal?.warehouse_id ?? null) !== null);
     // 제품 검사표 입력(P-02-15)은 OA 공장 단말에만(omf-all-around#89 · 장부 P-102 · 담당자 결정 2026-10-21).
     if (!codes.includes(INSPECTION_SHEET_SCREEN)) return codes;
-    const terminal = await this.prisma.terminal.findUnique({ where: { terminal_id: terminalId }, select: { plant_id: true } });
     const oa = terminal !== null && (await oaPlantIds(this.prisma)).includes(terminal.plant_id);
     return oa ? codes : codes.filter((code) => code !== INSPECTION_SHEET_SCREEN);
   }

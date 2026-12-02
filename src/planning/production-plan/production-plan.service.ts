@@ -11,11 +11,17 @@ import { scopeWhere } from '../production-order/production-order-scope';
 import { assertPlannableRouting } from '../routing/routing.service';
 import { assertOrderBom } from './master-choice';
 import { assertWithinOrder, precheckWithinOrder } from './plan-quantity';
+import { assertPlanShift } from './plan-shift';
+import { assertSlotFree, planSlotOf, sameSlot } from './plan-slot';
 import { ProductionPlanView, planViews } from './production-plan-view';
 
 /** 조회 2 + CRUD 3(PR ①a·②) — `:confirm` 은 PR ③ 몫이다. */
 export interface ProductionPlanListQuery {
   productionOrderId?: number;
+  /** 계획의 공장(ERP W/O 의 공장) · 계획 라인 · 계획 교대 — 라인·교대별 계획판이 한 칸을 찾는다(사용자 2026-12-02). */
+  plantId?: number;
+  plannedLineId?: number;
+  plannedShiftId?: number;
   statusCode?: string;
   planDateFrom?: string;
   planDateTo?: string;
@@ -38,6 +44,8 @@ export interface ProductionPlanCreate {
   bomId: number;
   routingId: number;
   plannedLineId?: number;
+  /** 라인을 정하면 필수 — 그 공장의 사용 중 교대(사용자 2026-12-02). */
+  plannedShiftId?: number;
   splitOfPlanId?: ProductionPlanSplitRef;
   remarks?: string;
   planDateSourceCode?: PlanDateSource;
@@ -46,13 +54,14 @@ export interface ProductionPlanCreate {
 /** 계획일을 시스템이 정했나(자동 분배·분할 순차 생성) 사람이 정했나 — 생략하면 사람이다. */
 type PlanDateSource = 'SYSTEM' | 'USER';
 
-/** 계약 `ProductionPlanUpdate` — required 0. 뒤 둘만 명시적 null = 해제. */
+/** 계약 `ProductionPlanUpdate` — required 0. 뒤 셋만 명시적 null = 해제. 라인을 비우면 교대도 비운다. */
 export interface ProductionPlanUpdate {
   planDate?: string;
   plannedQty?: number;
   bomId?: number;
   routingId?: number;
   plannedLineId?: number | null;
+  plannedShiftId?: number | null;
   remarks?: string | null;
   planDateSourceCode?: PlanDateSource;
 }
@@ -75,6 +84,8 @@ interface LockedPlan {
   production_order_id: bigint;
   planned_qty: Prisma.Decimal;
   plan_date: Date;
+  planned_line_id: bigint | null;
+  planned_shift_id: bigint | null;
 }
 
 @Injectable()
@@ -88,8 +99,11 @@ export class ProductionPlanService {
   async list(query: ProductionPlanListQuery, scope: bigint[] | null): Promise<PagedResponse<ProductionPlanView>> {
     const page = pageRequest(query);
     const where: Prisma.production_planWhereInput = {
-      ...planScopeWhere(scope),
+      // 데이터 범위와 공장 조건은 둘 다 ERP W/O 의 공장을 본다 — 겹쳐 쓰지 않게 AND 로 묶는다(범위 밖 공장을 주면 빈 목록).
+      AND: [planScopeWhere(scope), query.plantId === undefined ? {} : { production_order: { plant_id: BigInt(query.plantId) } }],
       ...filter('production_order_id', query.productionOrderId),
+      ...filter('planned_line_id', query.plannedLineId),
+      ...filter('planned_shift_id', query.plannedShiftId),
       // `statusCode` 는 값 목록 검사를 하지 않는다(조회 전용 · ERP W/O 목록 선례).
       ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
       ...planDateWhere(query.planDateFrom, query.planDateTo),
@@ -154,6 +168,7 @@ export class ProductionPlanService {
     if (!order) {
       throw one(field('productionOrderId', ERROR_CODE.INVALID, '없는 ERP W/O 입니다.'));
     }
+    await assertPlanShift(this.prisma, order.plant_id, { lineId: idOf(body.plannedLineId) ?? null, shiftId: idOf(body.plannedShiftId) ?? null }, true);
     await assertPlannableRouting(this.prisma, body.routingId, order.item_id, order.plant_id);
     await assertOrderBom(this.prisma, body.bomId, order);
     await precheckWithinOrder(this.prisma, BigInt(body.productionOrderId), new Prisma.Decimal(body.plannedQty), 'plannedQty');
@@ -167,6 +182,10 @@ export class ProductionPlanService {
             await tx.$queryRaw`SELECT 1 FROM planning.production_plan WHERE production_plan_id = ${BigInt(body.splitOfPlanId.sourcePlanId)} FOR KEY SHARE`;
           }
           await assertWithinOrder(tx, BigInt(body.productionOrderId), new Prisma.Decimal(body.plannedQty), 'plannedQty');
+          // ERP W/O 행 잠금 뒤에 칸을 잠근다 — `plan-slot.ts` 의 잠금 순서.
+          await assertSlotFree(tx, planSlotOf({
+            lineId: idOf(body.plannedLineId) ?? null, planDate: new Date(`${body.planDate}T00:00:00.000Z`), shiftId: idOf(body.plannedShiftId) ?? null,
+          }), null);
           return tx.production_plan.create({
             data: {
               production_order_id: BigInt(body.productionOrderId),
@@ -177,6 +196,7 @@ export class ProductionPlanService {
               bom_id: BigInt(body.bomId),
               routing_id: BigInt(body.routingId),
               planned_line_id: idOf(body.plannedLineId),
+              planned_shift_id: idOf(body.plannedShiftId),
               status_code: DRAFT,
               ...optional('split_of_plan_id', idOf(body.splitOfPlanId?.sourcePlanId)),
               ...optional('split_reason_code', body.splitOfPlanId?.reasonCode),
@@ -236,8 +256,22 @@ export class ProductionPlanService {
         }
         if (body.bomId !== undefined) await assertOrderBom(tx, body.bomId, current.production_order);
       }
+      // 교대(사용자 2026-12-02) — 라인을 비우면 교대도 비운다. 라인·교대를 «바꿀 때만» 본다(같은 값을 다시 보내는 것은 바꾼 것이 아니다).
+      const lineId = body.plannedLineId === undefined ? locked.planned_line_id : idOf(body.plannedLineId) ?? null;
+      const shiftId = body.plannedShiftId !== undefined ? idOf(body.plannedShiftId) ?? null : lineId === null ? null : locked.planned_shift_id;
+      const shiftChanged = shiftId !== locked.planned_shift_id;
+      if (shiftChanged || lineId !== locked.planned_line_id) {
+        const { plant_id: plantId } = await tx.production_order.findUniqueOrThrow({
+          where: { production_order_id: locked.production_order_id }, select: { plant_id: true },
+        });
+        await assertPlanShift(tx, plantId, { lineId, shiftId }, shiftChanged);
+      }
       // 출처는 날짜를 바꿀 때만 바뀐다 — 전체 본문을 싣는 호출자가 같은 날짜를 다시 보내도 바꾼 것이 아니다.
       const dateChanged = body.planDate !== undefined && body.planDate !== toDateString(locked.plan_date);
+      // 칸(라인·날·교대)을 «바꿀 때만» 본다 — 이미 겹쳐 있던 옛 계획도 수량·비고는 고칠 수 있다(확정이 막는다).
+      const slot = planSlotOf({ lineId, planDate: dateChanged ? new Date(`${body.planDate as string}T00:00:00.000Z`) : locked.plan_date, shiftId });
+      const oldSlot = planSlotOf({ lineId: locked.planned_line_id, planDate: locked.plan_date, shiftId: locked.planned_shift_id });
+      if (!sameSlot(slot, oldSlot)) await assertSlotFree(tx, slot, BigInt(productionPlanId));
       const updated = await tx.production_plan.update({
         where: { production_plan_id: BigInt(productionPlanId) },
         data: {
@@ -246,6 +280,7 @@ export class ProductionPlanService {
           ...optional('bom_id', idOf(body.bomId)),
           ...optional('routing_id', idOf(body.routingId)),
           ...optional('planned_line_id', idOf(body.plannedLineId)),
+          ...(shiftChanged ? { planned_shift_id: shiftId } : {}),
           ...optional('remarks', body.remarks),
           ...(dateChanged ? { plan_date_source_code: body.planDateSourceCode ?? 'USER' } : {}),
           updated_by: appUserId ?? null,
@@ -289,7 +324,7 @@ export function planScopeWhere(scope: bigint[] | null): Prisma.production_planWh
 /** ⛔ `SELECT … FOR UPDATE` — 읽고 판정하고 쓰는 사이 재확정이 끼는 것을 막는다. */
 export async function lockPlan(tx: Prisma.TransactionClient, productionPlanId: number): Promise<LockedPlan> {
   const rows = await tx.$queryRaw<LockedPlan[]>`
-    SELECT status_code, version_no, production_order_id, planned_qty, plan_date
+    SELECT status_code, version_no, production_order_id, planned_qty, plan_date, planned_line_id, planned_shift_id
       FROM planning.production_plan
      WHERE production_plan_id = ${BigInt(productionPlanId)}
        FOR UPDATE`;

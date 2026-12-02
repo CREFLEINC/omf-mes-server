@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceQuery, filter, referencePage, referenceWhere } from '../../common/master';
+import { SHIFT_INCLUDE, shiftView } from '../shift/shift.service';
 
 /**
  * 조회 전용 기준정보 7종. 계약이 이들에 **403 을 선언하지 않았다** — 다른 화면이
@@ -182,6 +183,7 @@ export class ReferenceService {
     const [rows, total] = await Promise.all([
       this.prisma.shift.findMany({
         where,
+        include: SHIFT_INCLUDE,
         orderBy: { shift_code: 'asc' },
         skip: page.skip,
         take: page.take,
@@ -189,20 +191,6 @@ export class ReferenceService {
       this.prisma.shift.count({ where }),
     ]);
 
-    return pagedResponse(
-      rows.map((row) => ({
-        shiftId: Number(row.shift_id),
-        plantId: Number(row.plant_id),
-        shiftCode: row.shift_code,
-        shiftName: row.shift_name,
-        // 계약이 `time` 을 문자열로 받는다. Prisma 가 Date 로 주므로 HH:MM:SS 만 낸다.
-        startTime: row.start_time.toISOString().slice(11, 19),
-        endTime: row.end_time.toISOString().slice(11, 19),
-        crossesMidnight: row.crosses_midnight,
-        isActive: row.is_active,
-      })),
-      total,
-      page,
-    );
+    return pagedResponse(rows.map(shiftView), total, page);
   }
 }

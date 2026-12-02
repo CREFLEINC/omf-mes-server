@@ -167,12 +167,16 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
 
     it('6. 계획 라인을 고른 뒤 같은 키로 다시 보내도 그 작성중 계획을 확정하고 이번 결과를 받는다', async () => {
       const [draft] = await plansOf(moldOrderId);
+      // 라인을 정하면 교대도 정한다(사용자 2026-12-02). 08:00 시작이라 교대 없는 공장의 계획 창(08:00 부터)을 바꾸지 않는다.
+      const shift = await prisma.shift.create({
+        data: { plant_id: plantId, shift_code: `${PREFIX}-S1`, shift_name: '주간', start_time: new Date('1970-01-01T08:00:00.000Z'), end_time: new Date('1970-01-01T20:00:00.000Z') },
+      });
       await request(app.getHttpServer())
         .put(`/api/planning/production-plans/${draft.production_plan_id}`)
         .set('Cookie', cookie)
         .set('Idempotency-Key', randomUUID())
         .set('If-Match', String(draft.version_no))
-        .send({ plannedLineId: Number(lineId) })
+        .send({ plannedLineId: Number(lineId), plannedShiftId: Number(shift.shift_id) })
         .expect(200);
 
       const response = await autoPlan(moldOrderId, retryKey).expect(200);
@@ -739,6 +743,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
     await prisma.production_line.deleteMany({ where: { line_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
+    await prisma.shift.deleteMany({ where: { plant: { plant_code: { startsWith: PREFIX } } } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     await prisma.business_unit.deleteMany({ where: { business_unit_code: { startsWith: PREFIX } } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });

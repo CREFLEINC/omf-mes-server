@@ -47,6 +47,7 @@ export class InventoryAdjustmentUpdateService {
     version: number,
     items: InventoryAdjustmentLineCreate[],
     appUserId: number,
+    itemTypeCode?: string[],
   ): Promise<{ items: InventoryAdjustmentLineView[]; versionNo: number }> {
     // ⚠ 헤더의 실사 축·사유는 어느 오퍼레이션도 바꾸지 않는다 — 잠그기 «전»에 읽어도 잠근
     //   값과 같다. 없는 id 를 그냥 넘기면 FK 위반이 500 으로 샌다(등록과 같은 순서).
@@ -60,7 +61,12 @@ export class InventoryAdjustmentUpdateService {
     //    못박은 400 `STATE_LOCKED` 가 도달 불가능해진다(§6-3 1행 · 상신도 같은 순서다).
     assertRegistered(header.status_code, '라인을 고칠');
     const count = header.inventory_count_id;
-    const dimensions = await assertReplaceable(this.prisma, items, count === null ? null : Number(count));
+    const dimensions = await assertReplaceable(
+      this.prisma,
+      items,
+      count === null ? null : Number(count),
+      itemTypeCode,
+    );
     const targetId = BigInt(inventoryAdjustmentId);
 
     return this.prisma.$transaction(async (tx) => {

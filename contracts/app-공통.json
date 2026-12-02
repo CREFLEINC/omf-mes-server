@@ -10302,7 +10302,7 @@
          "null"
         ],
         "format": "double",
-        "description": "Σ(세션 가동 시간 ÷ 작업지시 표준 C/T × 세션 금형 캐비티 — 금형 없으면 1) 내림. 재작업 W/O 세션은 넣지 않는다. 셀 세션이 없으면 null"
+        "description": "Σ(세션 가동 시간 ÷ 작업지시 표준 C/T × 세션 금형의 사용 캐비티(activeCavityCount) — 금형 없으면 1) 내림(사용자 2026-12-02). 재작업 W/O 세션은 넣지 않는다. 셀 세션이 없으면 null"
        },
        "differenceQty": {
         "type": [

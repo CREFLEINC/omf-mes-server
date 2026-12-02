@@ -30,6 +30,9 @@ export interface MoldView {
   moldName: string;
   toolTypeCode: string;
   cavityCount: number;
+  /** NULL(전부 사용)이면 캐비티 수. */
+  activeCavityCount: number;
+  activeCavityReason: string | null;
   guaranteedShotCount: number | null;
   currentShotCount: number;
   statusCode: string;
@@ -133,6 +136,8 @@ export function view(row: MoldRow, today: string): MoldView {
     moldName: row.mold_name,
     toolTypeCode: row.tool_type_code,
     cavityCount: row.cavity_count,
+    activeCavityCount: row.active_cavity_count ?? row.cavity_count,
+    activeCavityReason: row.active_cavity_reason,
     guaranteedShotCount: guaranteed,
     currentShotCount: current,
     statusCode: row.status_code,

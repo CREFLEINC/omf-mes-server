@@ -86,7 +86,7 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
     const plain = await post({ equipmentId, moldId: moldB, priorityNo: 10 }).expect(201);
     expect(validator('POST /mdm/item-resource-maps', '201')(plain.body)).toBe(true);
     const preferred = await post({ equipmentId, moldId: moldA, isDefault: true, priorityNo: 50 }).expect(201);
-    expect(preferred.body).toMatchObject({ equipmentCode: `${PREFIX}-EQ`, moldCode: `${PREFIX}-MOLD-A`, isDefault: true, versionNo: 1 });
+    expect(preferred.body).toMatchObject({ equipmentCode: `${PREFIX}-EQ`, moldCode: `${PREFIX}-MOLD-A`, moldCavityCount: 1, moldActiveCavityCount: 1, isDefault: true, versionNo: 1 });
 
     const list = await request(app.getHttpServer()).get(PATH).query({ itemId }).set('Cookie', cookie).expect(200);
     expect(validator('GET /mdm/item-resource-maps')(list.body)).toBe(true);
@@ -130,6 +130,23 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
       .send({ equipmentId: null, moldId: null })
       .expect(400);
     expect(response.body.errors[0]).toMatchObject({ field: 'equipmentId', code: 'REQUIRED' });
+  });
+
+  it('⭐ 전환 시간 — 수정에서 넣고, 생략하면 유지하고, null 이면 비운다 (사용자 2026-12-02)', async () => {
+    const target = (await listOf()).find((row) => row.moldId === moldB);
+    const put = async (body: object) =>
+      request(app.getHttpServer())
+        .put(`${PATH}/${target?.itemResourceMapId}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .set('If-Match', await etagOf(target?.itemResourceMapId ?? 0))
+        .send(body)
+        .expect(200);
+    expect((await put({ moldChangeMinutes: 45, purgeMinutes: 20 })).body).toMatchObject({ moldChangeMinutes: 45, purgeMinutes: 20 });
+    expect((await put({ priorityNo: 5 })).body).toMatchObject({ moldChangeMinutes: 45, purgeMinutes: 20 });
+    const cleared = await put({ purgeMinutes: null });
+    expect(validator('PUT /mdm/item-resource-maps/{itemResourceMapId}')(cleared.body)).toBe(true);
+    expect(cleared.body).toMatchObject({ moldChangeMinutes: 45, purgeMinutes: null });
   });
 
   it('⭐ 사용 중지하면 기본 목록에서 빠지고, 낡은 If-Match 는 409 다', async () => {

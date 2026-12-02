@@ -5,6 +5,7 @@
  * 불변식으로 적은 것을 계약 경로로 못 박는다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
@@ -318,6 +319,79 @@ describe('재고 잔액 (e2e)', () => {
     expect(body.items[0].onHandQty).toBe(body.summary.onHandQty);
   });
 
+  describe('창고 POP 단말 — 재고 조회(P-06-02 · 사용자 결정 2026-12-02)', () => {
+    let warehousePop: { terminalId: bigint; token: string };
+    let linePop: { terminalId: bigint; token: string };
+    let pda: { terminalId: bigint; token: string };
+    let foreignWarehouseId: number;
+    const terminalOf = async (code: string, type: 'POP' | 'MOBILE', plant: bigint | number, warehouseId: number | null) => {
+      const terminal = await prisma.terminal.create({ data: {
+        terminal_code: `${PREFIX}-${code}`, plant_id: BigInt(plant), terminal_type_code: type, status_code: 'RUNNING',
+        warehouse_id: warehouseId === null ? null : BigInt(warehouseId),
+      } });
+      return {
+        terminalId: terminal.terminal_id,
+        token: app.get(JwtService).sign({
+          sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plant),
+        }),
+      };
+    };
+    const asTerminal = (terminal: { token: string }, query: string) =>
+      request(app.getHttpServer()).get(`/api/inventory/balances?${query}`).set('Authorization', `Bearer ${terminal.token}`);
+    const screensOf = async (terminal: { terminalId: bigint; token: string }): Promise<string[]> =>
+      (await request(app.getHttpServer()).get(`/api/mdm/terminals/${String(terminal.terminalId)}/accessible-screens`)
+        .set('Authorization', `Bearer ${terminal.token}`).expect(200)).body.screenCodes as string[];
+
+    beforeAll(async () => {
+      // 다른 공장에도 같은 품목 재고 3 — 단말이 자기 공장 것만 보는지 가른다.
+      const own = await prisma.plant.findUniqueOrThrow({ where: { plant_id: BigInt(plantId) } });
+      const otherPlant = await prisma.plant.create({ data: {
+        legal_entity_id: own.legal_entity_id, plant_code: `${PREFIX}-P2`, plant_name: '잔액검사다른공장', timezone_code: 'Asia/Ho_Chi_Minh',
+      } });
+      const unit = await prisma.business_unit.findFirstOrThrow({ where: { business_unit_code: `${PREFIX}-BU` } });
+      const there = await makeEndpoint(unit.business_unit_id, otherPlant.plant_id, 'X');
+      foreignWarehouseId = there.warehouseId;
+      const otherLot = await makeLot(BigInt(itemId), otherPlant.plant_id, BigInt(uomId), 'X', null);
+      await post({
+        transactionNo: `${PREFIX}-GRX`, plantId: Number(otherPlant.plant_id),
+        lines: [{ itemId, lotId: otherLot, qty: 3, uomId, to: there, ownershipTypeCode: 'OWNED' }],
+      });
+      warehousePop = await terminalOf('POP-WH', 'POP', plantId, hereA.warehouseId);
+      linePop = await terminalOf('POP-LINE', 'POP', plantId, null);
+      pda = await terminalOf('PDA', 'MOBILE', plantId, null);
+    });
+
+    it('⭐ 창고 POP 단말이 품목별·위치별 재고를 읽는다 — 같은 공장의 다른 창고도 읽고, 다른 공장 재고는 섞이지 않는다', async () => {
+      const byItem = await asTerminal(warehousePop, `warehouseId=${hereA.warehouseId}&groupBy=ITEM&includeZero=true&page=1&size=50`).expect(200);
+      expect(validate(byItem.body)).toBe(true);
+      const mine = (byItem.body as BalanceBody).items.filter((row) => row.itemId === itemId);
+      expect(mine).toHaveLength(1);
+      // 단말에 지정된 창고가 아닌, 같은 공장의 다른 창고(B)도 위치별로 읽는다.
+      const otherWarehouse = `warehouseId=${hereB.warehouseId}&itemId=${itemId}&groupBy=LOCATION&size=200`;
+      const byLocation = (await asTerminal(warehousePop, otherWarehouse).expect(200)).body as BalanceBody;
+      expect(byLocation.items.length).toBeGreaterThan(0);
+      expect(new Set(byLocation.items.map((row) => row.locationCode))).toEqual(new Set([`${PREFIX}-LOCB`]));
+      // 같은 공장 안에서는 계정이 보는 것과 같다.
+      expect(byLocation.items.map((row) => row.onHandQty)).toEqual((await list(otherWarehouse)).items.map((row) => row.onHandQty));
+
+      // 품목만 주면(창고 없이) 계정은 두 공장 합을 보지만 단말은 자기 공장 것만 본다.
+      const whole = await list(`itemId=${itemId}`);
+      const scoped = (await asTerminal(warehousePop, `itemId=${itemId}`).expect(200)).body as BalanceBody;
+      expect(whole.summary.onHandQty - scoped.summary.onHandQty).toBe(3);
+      // 다른 공장의 창고를 물으면 401 이다.
+      await asTerminal(warehousePop, `warehouseId=${foreignWarehouseId}&groupBy=ITEM`).expect(401);
+    });
+
+    it('창고가 없는 POP 단말은 화면 목록에 P-06-02 가 없고 조회도 401 이다 — 창고 POP 은 공정 매핑 없이도 화면이 보이고, PDA 는 지금처럼 읽는다', async () => {
+      expect(await prisma.terminal_process.count({ where: { terminal_id: { in: [warehousePop.terminalId, linePop.terminalId] } } })).toBe(0);
+      expect(await screensOf(warehousePop)).toContain('P-06-02');
+      expect(await screensOf(linePop)).not.toContain('P-06-02');
+      const refused = await asTerminal(linePop, `warehouseId=${hereA.warehouseId}&groupBy=ITEM`).expect(401);
+      expect(refused.body.errors[0]).toMatchObject({ code: 'PERMISSION_DENIED' });
+      await asTerminal(pda, `warehouseId=${hereA.warehouseId}&groupBy=ITEM`).expect(200);
+    });
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   async function list(query: string, status = 200): Promise<BalanceBody> {
@@ -501,6 +575,7 @@ describe('재고 잔액 (e2e)', () => {
       DELETE FROM trace.lot_hold
        WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`);
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.item WHERE item_code LIKE '${PREFIX}%'`);

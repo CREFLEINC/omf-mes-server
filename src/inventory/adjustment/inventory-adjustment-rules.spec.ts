@@ -6,6 +6,7 @@ import {
   InventoryAdjustmentLineCreate,
   LocationOrg,
   assertSinglePlant,
+  itemScopeErrors,
   lineTargetErrors,
   resolveLineDimensions,
 } from './inventory-adjustment-rules';
@@ -315,5 +316,32 @@ describe('resolveLineDimensions — 잔액 행이 라인의 두 상태 칸을 �
     const dimensions = await resolveLineDimensions(prisma, [line()], orgs, 'lines');
 
     expect(dimensions[0].inventoryStatusCode).toBe('AVAILABLE');
+  });
+});
+
+describe('itemScopeErrors — 메뉴 범위 밖 품목(#375)', () => {
+  const prisma = {
+    item: {
+      findMany: jest.fn().mockResolvedValue([
+        { item_id: BigInt(ITEM), item_type_code: 'RAW_MATERIAL' },
+        { item_id: BigInt(OTHER_ITEM), item_type_code: 'FINISHED' },
+      ]),
+    },
+  } as unknown as PrismaService;
+
+  it('범위 밖 품목의 라인만 제 첨자로 짚는다', async () => {
+    const errors: ErrorItem[] = [];
+    await itemScopeErrors(prisma, [line(), line({ itemId: OTHER_ITEM })], ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL'], 'lines', errors);
+    expect(errors).toEqual([
+      expect.objectContaining({ field: 'lines[1].itemId', code: 'INVALID', message: '이 메뉴에서 다루지 않는 품목입니다.' }),
+    ]);
+  });
+
+  it('범위를 비우면 품목을 읽지도 않는다(지금과 같다)', async () => {
+    const errors: ErrorItem[] = [];
+    const findMany = jest.fn();
+    await itemScopeErrors({ item: { findMany } } as unknown as PrismaService, [line()], undefined, 'items', errors);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
   });
 });

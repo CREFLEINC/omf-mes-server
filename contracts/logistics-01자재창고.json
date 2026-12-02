@@ -81,6 +81,22 @@
       "description": "전기일 종료"
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 건만 — 값 여럿을 쉼표로 이어 보낸다. 범위는 DB 에 적지 않고 담긴 품목으로 가른다 — 자재와 제품이 섞인 건은 두 범위 모두에 나온다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -361,6 +377,16 @@
           "items": {
            "$ref": "#/components/schemas/InventoryAdjustmentLineUpsert"
           }
+         },
+         "itemTypeCode": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+           "type": "string",
+           "maxLength": 50
+          },
+          "x-code-key": "CD-ITEM-TYPE",
+          "description": "자재 / 제품 재고 관리의 범위 — 라인 품목이 모두 이 유형이어야 한다. 아니면 400 INVALID(items[n].itemId). 비우면 검사하지 않는다. 근거: omf-all-around#375"
          }
         }
        }
@@ -633,7 +659,7 @@
      "inventory"
     ],
     "summary": "재고 잔액 조회",
-    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
+    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다",
     "parameters": [
      {
       "name": "warehouseId",
@@ -760,6 +786,35 @@
       "description": "heldLotCount 가 0 보다 큰 줄만. 근거: W-01-07 §3 필터"
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       "RAW_MATERIAL",
+       "SUBSIDIARY_MATERIAL"
+      ],
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "품목 유형으로 거른다 — 값 여럿을 쉼표로 이어 보낸다. LOT 유무와 관계없이 품목 마스터의 품목 유형으로 가른다. 자재 재고 관리는 원자재(RAW_MATERIAL)·부자재(SUBSIDIARY_MATERIAL), 제품 재고 관리는 제품(FINISHED)·상품(MERCHANDISE)을 보내고 반제품은 어느 쪽에도 보내지 않는다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
+     },
+     {
+      "name": "actionPendingOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "처리가 남은 처분 판정이 있는 LOT 의 줄만(「처리 대기만」). 처리 대기 = 정상·특채는 재등록 잔량(정상: 판정 수량 · 특채: 특채 승인 수량 − 재등록한 수량)이 남은 것, 폐기는 살아 있는 폐기 요청이 없고 전기된 폐기 출고가 판정 수량에 못 미친 것. GET /quality/disposition-decisions 의 actionPending 과 같은 판정이다. LOT 이 없는 줄은 빠진다. 근거: omf-all-around#375"
+     },
+     {
       "name": "mesCategoryCode",
       "in": "query",
       "schema": {
@@ -864,7 +919,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 PDA 이거나 창고가 지정된 POP 이어야 하고(창고 없는 POP 은 401), 질의의 warehouseId·locationId·lotId 가 단말 공장의 것이어야 한다",
       "content": {
        "application/json": {
         "schema": {
@@ -937,6 +992,22 @@
        "default": false
       },
       "description": "진행 중인 실사만. 근거: M-01-11 §5-6"
+     },
+     {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 건만 — 값 여럿을 쉼표로 이어 보낸다. 범위는 DB 에 적지 않고 담긴 품목으로 가른다 — 자재와 제품이 섞인 건은 두 범위 모두에 나온다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
      },
      {
       "name": "page",
@@ -2857,6 +2928,31 @@
       "x-code-key": "CD-ISSUE-TYPE"
      },
      {
+      "name": "sourceDocumentTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "원천 문서 유형으로 거른다 — 처분 판정에서 온 폐기 출고는 `DISPOSITION_DECISION`. 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 전표만 — 값 여럿을 쉼표로 이어 보낸다. 자재 재고 관리 · 제품 재고 관리의 폐기 처리 이력이 쓴다. 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
       "name": "sourceWarehouseId",
       "in": "query",
       "schema": {
@@ -3069,7 +3165,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · code=DISPOSAL_ALREADY_REQUESTED — 원천이 처분 판정(DISPOSITION_DECISION)이고 그 판정에 살아 있는 폐기 요청이 이미 있다(결재 반려된 등록 전표는 빼고 · omf-all-around#375)",
       "content": {
        "application/json": {
         "schema": {
@@ -14656,7 +14752,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT P/O 라인 목록(POP 발주 품목 표)",
-    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록) — 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음·있음. creatableCount 는 (공장·공급사·품목) 몫 계산에서 그 라인에 떨어지는 LOT 수 — 받은 양에 아직 들어가지 않은 자동 LOT 은 자기 라인부터 덮고, 넘는 양만 발주일 순으로 다음 라인을 덮는다. 계산만 하고 만들지 않는다",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록) — 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음·있음. creatableCount 는 그 라인에 더 만들 LOT 수 — 라인마다 따로 센다: 그 라인의 남은 양에서 그 라인 몫 자동 LOT(받은 양에 아직 들어가지 않은 것)을 뺀 양을 기본 크기로 나눈 수이고, 나머지 LOT 은 남은 만큼만(올리지 않는다). 다른 라인의 LOT 은 보지 않는다(사용자 2026-12-02). 계산만 하고 만들지 않는다",
     "parameters": [
      {
       "name": "plantId",
@@ -14755,7 +14851,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 탭 목록(오른쪽) — 미출력은 P/O 몫을 만들면서",
-    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 몫(라인 남은 양 − 받은 양에 아직 들어가지 않은 자동 LOT, 발주일 순)을 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음). purchaseOrderLineId 를 주면 그 라인 몫 자동 LOT 만 보이고 만든다 — 몫 계산·잠금은 여전히 (공장·공급사·품목) 전체다(받은 양에 아직 들어가지 않은 자동 LOT 은 자기 라인부터 덮는다).",
+    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 라인마다 몫(그 라인의 남은 양 − 그 라인 몫 자동 LOT 중 받은 양에 아직 들어가지 않은 합)을 발주일 순으로 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. 라인마다 기본 크기 LOT 과 나머지 LOT 하나이고 나머지는 남은 만큼만이다(올리지 않는다 — 라인의 LOT 합 = 남은 양 · 사용자 2026-12-02). 나머지 LOT 의 패키징은 패키징 크기의 배수면 그 수, 패키징 하나보다 작으면 1 × 나머지, 그 밖은 없다(null). 품목 LOT 기본값이 없거나 환산이 없으면(generation.status NO_DEFAULT·NO_CONVERSION) 라인마다 만들 양 전체를 패키징 없는 LOT 하나로 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음). purchaseOrderLineId 를 주면 그 라인 몫 자동 LOT 만 보이고 만든다 — 잠금은 여전히 (공장·공급사·품목)이다.",
     "x-internal-note": "조회가 만든다 — 같은 요청을 몇 번 보내도 결과가 같다(이미 만든 것을 다시 계산에 넣는다). GET 이라 POP 단말은 작업자 번호·멱등 키 없이 부른다. 자동 묶음은 creation_mode_code=AUTO, 만든 사람 = 요청 계정(단말이면 비움). 번호 충돌은 트랜잭션을 3번까지 다시 한다",
     "parameters": [
      {
@@ -15095,6 +15191,117 @@
      },
      "400": {
       "description": "검증 실패 — qty ≤ 0(RANGE) · qty ≠ count × qtyPerPackage(INVALID) · 없는 패키징 단위(INVALID)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다. 단말은 POP 이고 작업자(X-Worker-No)·멱등 키가 있어야 하며 LOT 이 단말 공장의 것이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "ALREADY_PRINTED(한 번이라도 출력한 LOT) · STATE_LOCKED(대기 아님 — 입하·폐기, 또는 자재 관리 LOT 이 아님) · LOT_NO_CONFLICT(번호 충돌이 거듭됨 — 다시 부르면 풀린다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-lots/{lotId}:divide": {
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "대기 자재 관리 LOT 나누기",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-12-02). 미출력(대기 · 자재 관리 LOT 라벨 발행 기록 없음) LOT 하나를 포장 단위(lotQty — 조각 하나의 수량)로 나눈다 — 품목 LOT 기본값이 없어 P/O 라인 전체로 만든 LOT(MaterialLotGeneration.status NO_DEFAULT·NO_CONVERSION)을 사람이 나누는 길이고, 자동·수동 모두 받는다. 원래 LOT 이 첫 조각이 되고(lotId 그대로 · lotNo 는 새 수량 접두사의 다음 일련) 나머지 조각은 새 LOT 이다: lotQty 조각들과, 남는 양이 있으면 그 양의 조각 하나. 조각 합 = 원래 수량이라 P/O 라인의 만들 양은 바뀌지 않는다. 새 조각은 원래 LOT 의 P/O 라인(purchaseOrderLine)·공급사 LOT 번호·만든 방식을 물려받아 입하 마감이 그 P/O 라인부터 채운다. 패키징이 있던 LOT 은 조각마다 같은 패키징당 수량으로 다시 센다(배수면 그 수 · 패키징 하나보다 작으면 1 × 수량 · 그 밖은 null). 넣은 포장 단위는 품목 기준정보에 저장하지 않는다. 나눈 사실은 감사(audit_event MATERIAL_LOT_DIVIDED — 옛 번호·수량, 조각 번호들)에 남는다",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "name": "X-Worker-No",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "POP 단말에서는 필수(활성 작업자 사번 — 단말 공장). 웹(W-01-14)은 보내지 않는다 — 계정이 행위자다."
+     },
+     {
+      "name": "lotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "자재 관리 LOT"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MaterialLotDivide"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "나눈 조각 전부 — 원래 LOT(첫 조각)이 맨 앞",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialLotDivided"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — lotQty(RANGE): 0 이하 · 소수 6자리 초과 · LOT 수량 이상 · 조각이 200개를 넘음",
       "content": {
        "application/json": {
         "schema": {
@@ -18964,7 +19171,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — P-06-02 가 필요하다",
+      "description": "권한 없음 — P-06-03 이 필요하다",
       "content": {
        "application/json": {
         "schema": {
@@ -23669,6 +23876,16 @@
       "description": "ERP 송신 여부. 화면의 송신 토글이 이 값이다. ⭐ 전역 송신 설정과 논리곱이다 — 전역이 꺼져 있으면 이 값이 참이어도 보내지 않고, 전역이 켜져 있을 때 이 값으로 이 건만 끈다. 켜고 끄기의 정본은 전역 설정이다.",
       "example": true
      },
+     "itemTypeCode": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "자재 / 제품 재고 관리의 범위 — 라인 품목이 모두 이 유형이어야 한다. 아니면 400 INVALID(lines[n].itemId · 이 메뉴에서 다루지 않는 품목입니다). 비우면 검사하지 않는다. 근거: omf-all-around#375"
+     },
      "lines": {
       "type": "array",
       "items": {
@@ -24303,6 +24520,16 @@
       "type": "boolean",
       "default": false,
       "example": false
+     },
+     "itemTypeCode": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "자재 / 제품 재고 관리의 범위 — 이 품목 유형의 재고만 담는다. 범위를 주었는데 담을 재고가 없으면 400(이 창고에는 담을 재고가 없습니다). 비우면 창고 전체(지금과 같다). 근거: omf-all-around#375"
      }
     }
    },
@@ -34392,7 +34619,7 @@
      },
      "creatableCount": {
       "type": "integer",
-      "description": "P/O 몫으로 아직 만들 수 있는 LOT 수 — 계산만 하고 만들지 않는다(기본값 없음·환산 없음이면 0)"
+      "description": "P/O 몫으로 아직 만들 수 있는 LOT 수 — 계산만 하고 만들지 않는다. 기본값 없음·환산 없음이면 만들 양이 남은 P/O 라인마다 1(사용자 2026-12-02)"
      },
      "defaultsStatus": {
       "type": "string",
@@ -34563,7 +34790,7 @@
        "NO_CONVERSION",
        "NO_OPEN_PO"
       ],
-      "description": "NO_DEFAULT 「기본 단위 설정이 안되어있습니다. 직접 생성해 주세요.」 · NO_CONVERSION 「품목 단위 환산이 없어 LOT 을 만들 수 없습니다. 관리자에게 문의하세요」 · NO_OPEN_PO(기본값은 있고 미출력·만들 수 있는 몫이 모두 0) 「입하 예정 계획이 없습니다. 관리자에게 문의하세요」. NO_* 여도 수동으로 만든 미출력 LOT 은 목록에 나온다"
+      "description": "NO_DEFAULT(품목에 보관 단위·기본크기 없음) · NO_CONVERSION(보관 단위 → 기본 단위 환산 없음) — 둘 다 LOT 크기를 몰라 P/O 라인마다 그 라인의 만들 양 전체를 패키징 없는 LOT 하나로 만든다(AUTO · P/O 라인을 기억한다 · 사용자 2026-12-02). 화면은 사람이 포장 단위를 넣어 그 LOT 을 나누게 한다. NO_OPEN_PO(기본값은 있고 미출력·만들 수 있는 몫이 모두 0) 「입하 예정 계획이 없습니다. 관리자에게 문의하세요」. NO_* 여도 수동으로 만든 미출력 LOT 은 목록에 나온다"
      },
      "createdNow": {
       "type": "integer",
@@ -34618,6 +34845,35 @@
        }
       ],
       "description": "null = 패키징 없음. 있으면 qty = count × qtyPerPackage 여야 한다"
+     }
+    }
+   },
+   "MaterialLotDivide": {
+    "type": "object",
+    "required": [
+     "lotQty"
+    ],
+    "description": "대기 자재 관리 LOT 나누기(사용자 2026-12-02)",
+    "properties": {
+     "lotQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "포장 단위 — 조각 하나의 수량(품목 기본 단위 · 소수 6자리까지). LOT 수량보다 작아야 하고, 조각은 한 번에 200개까지다"
+     }
+    }
+   },
+   "MaterialLotDivided": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "description": "나눈 결과 — 원래 LOT(첫 조각)이 맨 앞이고 그 뒤가 새 조각이다(포장 단위 조각 → 남는 양 조각). seq 는 이 응답 안의 차례",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialLotTabRow"
+      }
      }
     }
    },
@@ -35863,7 +36119,7 @@
      },
      "creatableCount": {
       "type": "integer",
-      "description": "이 라인 몫으로 아직 만들 수 있는 LOT 수 — 계산만 한다(기본값 없음·환산 없음·단위 다름이면 0)"
+      "description": "이 라인 몫으로 아직 만들 수 있는 LOT 수 — 계산만 한다. 기본값 없음·환산 없음이면 만들 양이 남았을 때 1(라인 전체가 LOT 하나 · 사용자 2026-12-02), 단위 다름이면 0"
      },
      "defaultsStatus": {
       "type": "string",
@@ -36034,9 +36290,10 @@
        "ALREADY_COMPLETED",
        "COMPLETION_CHANGED",
        "PICKING_INCOMPLETE",
-       "LOT_HELD"
+       "LOT_HELD",
+       "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375."
      },
      "meta": {
       "type": "object",

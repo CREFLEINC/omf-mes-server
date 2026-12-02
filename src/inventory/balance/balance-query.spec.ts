@@ -30,3 +30,24 @@ describe('inventory balance availability follows the LOT judgment (omf-all-aroun
     expect(sql).toContain(`${judged}\n  ELSE b.quality_status_code END) = $`);
   });
 });
+
+describe('inventory balance scope by item type and pending disposition (omf-all-around#375)', () => {
+  const filters = { warehouseId: 1, today: '2026-12-02', includeZero: false, heldOnly: false };
+
+  it('leaves the query unchanged when neither new filter is given', () => {
+    const { sql } = balanceRowsQuery('LOT', filters);
+    expect(sql).not.toContain('item_type_code');
+    expect(sql).not.toContain('quality.disposition_decision');
+  });
+
+  it('filters by the item master type regardless of LOT and binds the types as one array', () => {
+    const { sql, params } = balanceRowsQuery('LOT', { ...filters, itemTypeCode: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL'] });
+    expect(sql).toMatch(/i\.item_type_code = ANY\(\$\d+::text\[\]\)/);
+    expect(params).toContainEqual(['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL']);
+  });
+
+  it('keeps only rows whose LOT has a pending disposition', () => {
+    const { sql } = balanceRowsQuery('LOT', { ...filters, actionPendingOnly: true });
+    expect(sql).toContain('pnl.lot_id = b.lot_id');
+  });
+});

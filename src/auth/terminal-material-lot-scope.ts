@@ -32,6 +32,7 @@ export const TERMINAL_MATERIAL_LOT_OPERATIONS: Readonly<Record<string, readonly 
   'POST /logistics/material-lot-batches': ['POP'],
   'POST /trace/lots:void': ['POP'],
   'POST /logistics/material-lots/{lotId}:revise': ['POP'],
+  'POST /logistics/material-lots/{lotId}:divide': ['POP'],
 };
 
 const WORKER = Symbol('terminalMaterialLotWorkerId');
@@ -81,7 +82,7 @@ export async function assertTerminalMaterialLotScope(
   if (!worker) throw denied();
   if (key === 'POST /logistics/material-lot-batches') {
     if (id(body.plantId) !== terminal.plantId) throw denied();
-  } else if (key === 'POST /logistics/material-lots/{lotId}:revise') {
+  } else if (key === 'POST /logistics/material-lots/{lotId}:revise' || key === 'POST /logistics/material-lots/{lotId}:divide') {
     const lotId = id(request.params.lotId);
     if (lotId === -1n || await prisma.lot.count({ where: { lot_id: lotId, plant_id: terminal.plantId } }) === 0) throw denied();
   } else {

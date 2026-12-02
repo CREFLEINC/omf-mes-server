@@ -17706,7 +17706,7 @@
      "mdm"
     ],
     "summary": "교대 등록",
-    "description": "공장별 교대(주간·야간 등)를 등록한다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 근거: omf-all-around#318",
+    "description": "공장별 교대(주간·야간 등)를 등록한다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 휴식(breaks)은 교대 시간 안이고 서로 겹치지 않아야 한다 — 교대 밖 400 breaks[i].startTime RANGE · 겹침 400 breaks[i].startTime INVALID · 시작=끝 400 breaks[i].endTime INVALID · 이름 공백 400 breaks[i].breakName REQUIRED. 근거: omf-all-around#318 · 휴식 사용자 2026-12-02",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -17840,7 +17840,7 @@
      "mdm"
     ],
     "summary": "교대 수정",
-    "description": "이름·시작·끝 시각을 고친다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 공장은 바꿀 수 없다. 근거: omf-all-around#318",
+    "description": "이름·시작·끝 시각을 고친다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 공장은 바꿀 수 없다. 휴식(breaks) 검사는 등록과 같고, breaks 를 생략해도 지금 휴식을 새 시각으로 다시 검사한다. 근거: omf-all-around#318 · 휴식 사용자 2026-12-02",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -28014,6 +28014,8 @@
      "moldName",
      "toolTypeCode",
      "cavityCount",
+     "activeCavityCount",
+     "activeCavityReason",
      "currentShotCount",
      "statusCode",
      "isActive"
@@ -28060,6 +28062,20 @@
       "minimum": 1,
       "default": 1,
       "x-source-column": "cavity_count"
+     },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "example": 3,
+      "description": "사용 캐비티 수 — 한쪽이 막혀 줄여 쓰는 수. 줄이지 않았으면 cavityCount 와 같다. 계획의 기준 수량(표준 C/T 동안 만드는 수량)이 이 값을 쓴다(사용자 2026-12-02)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "4번 캐비티 막힘",
+      "description": "사용 캐비티를 줄인 까닭"
      },
      "guaranteedShotCount": {
       "type": [
@@ -28217,6 +28233,19 @@
       "default": 1,
       "description": "캐비티 수. 금형이 아니면 뜻이 없다"
      },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "사용 캐비티 수 — cavityCount 보다 크면 400(activeCavityCount RANGE). cavityCount 와 같은 값은 「전부 사용」으로 저장해 뒤에 cavityCount 를 고치면 따라간다. 등록에서 생략하면 전부 사용, 수정에서 생략하면 유지(cavityCount 를 줄여 지금 사용 캐비티보다 작아져도 400)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "사용 캐비티를 줄인 까닭. 수정에서 생략하면 유지, null 이면 비움"
+     },
      "guaranteedShotCount": {
       "type": [
        "integer",
@@ -28289,6 +28318,19 @@
       "minimum": 1,
       "default": 1,
       "description": "캐비티 수. 금형이 아니면 뜻이 없다"
+     },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "사용 캐비티 수 — cavityCount 보다 크면 400(activeCavityCount RANGE). cavityCount 와 같은 값은 「전부 사용」으로 저장해 뒤에 cavityCount 를 고치면 따라간다. 등록에서 생략하면 전부 사용, 수정에서 생략하면 유지(cavityCount 를 줄여 지금 사용 캐비티보다 작아져도 400)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "사용 캐비티를 줄인 까닭. 수정에서 생략하면 유지, null 이면 비움"
      },
      "guaranteedShotCount": {
       "type": [
@@ -29422,7 +29464,8 @@
      "startTime",
      "endTime",
      "crossesMidnight",
-     "isActive"
+     "isActive",
+     "breaks"
     ],
     "properties": {
      "shiftId": {
@@ -29463,6 +29506,43 @@
      "isActive": {
       "type": "boolean",
       "example": true
+     },
+     "breaks": {
+      "type": "array",
+      "description": "휴식 — 교대 시작에 가까운 것부터. 없으면 빈 배열. 자동 분배의 교대별 최대 수량이 이 시간을 뺀다(사용자 2026-12-02)",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
+     }
+    }
+   },
+   "ShiftBreak": {
+    "type": "object",
+    "description": "교대 휴식(점심·휴식·야식 등) — mdm.shift_break. 교대 시간 안이고 휴식끼리 겹치지 않는다(맞닿는 것은 된다). 자정을 넘는 교대는 교대 시작 기준으로 본다 — 야간 20:00~08:00 의 23:30~00:30 휴식은 교대 안이다",
+    "required": [
+     "breakName",
+     "startTime",
+     "endTime"
+    ],
+    "properties": {
+     "breakName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "자유 입력 — 공백만은 400 REQUIRED",
+      "example": "점심"
+     },
+     "startTime": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+      "description": "공장 현지 시각 HH:MM:SS",
+      "example": "12:00:00"
+     },
+     "endTime": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+      "description": "공장 현지 시각 HH:MM:SS — 시작과 같으면 400 INVALID",
+      "example": "13:00:00"
      }
     }
    },
@@ -29505,6 +29585,14 @@
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
+     },
+     "breaks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "생략하면 휴식 없음",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
      }
     }
    },
@@ -29539,6 +29627,14 @@
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
+     },
+     "breaks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "생략하면 지금 휴식을 그대로 둔다 — 시각만 바꿔 지금 휴식이 교대 밖으로 나가면 400(breaks[i].startTime RANGE). 보내면 통째로 바꾼다([] 는 모두 지운다)",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
      }
     }
    },
@@ -29616,7 +29712,9 @@
      "isDefault",
      "priorityNo",
      "isActive",
-     "versionNo"
+     "versionNo",
+     "moldChangeMinutes",
+     "purgeMinutes"
     ],
     "properties": {
      "itemResourceMapId": {
@@ -29708,6 +29806,34 @@
       ],
       "description": "금형 이름(표시용)"
      },
+     "moldCavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 캐비티 수(표시용) — 금형 없는 연결은 null"
+     },
+     "moldActiveCavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 사용 캐비티 수(표시용) — 금형 없는 연결은 null. 계획의 기준 수량이 기본 연결의 이 값을 쓴다"
+     },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 교체 시간(분) — 이 금형을 이 설비에 거는 데 걸리는 시간. null 은 미등록. 자동 분배가 앞 칸과 기본 금형이 다를 때 그 교대 가동 시간에서 뺀다(안내 값 · 사용자 2026-12-02)"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "퍼징 시간(분) — 이 설비에서 이 품목으로 바꿀 때 수지를 빼내는 시간. null 은 미등록. 자동 분배가 앞 칸과 품목이 다를 때 그 교대 가동 시간에서 뺀다(교대 시작마다 빼지 않는다 · 사용자 2026-12-02)"
+     },
      "isDefault": {
       "type": "boolean",
       "description": "자동 배정에 쓰는 기본 — 품목·공정마다 하나"
@@ -29774,6 +29900,24 @@
       "format": "int64",
       "description": "금형"
      },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "금형 교체 시간(분) — null 은 미등록"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "퍼징 시간(분) — null 은 미등록"
+     },
      "isDefault": {
       "type": "boolean",
       "default": false
@@ -29819,6 +29963,24 @@
       ],
       "format": "int64",
       "description": "금형"
+     },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "금형 교체 시간(분) — null 은 미등록"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "퍼징 시간(분) — null 은 미등록"
      },
      "isDefault": {
       "type": "boolean"

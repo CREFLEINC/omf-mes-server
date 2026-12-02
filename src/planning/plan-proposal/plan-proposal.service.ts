@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/plan-confirm.service';
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
+import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
 import { Proposal, buildProposals } from './proposal-builder';
@@ -211,6 +212,8 @@ export class PlanProposalService {
       bom_id: BigInt(plan.body.bomId),
       routing_id: BigInt(plan.body.routingId),
       planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
+      // 판정(`judgeConfirm`)을 지난 계획 교대 — 라인이 없으면 null 이다.
+      planned_shift_id: plan.shiftId,
       plan_date_source_code: plan.body.planDateSourceCode,
       ...(plan.body.remarks === undefined ? {} : { remarks: plan.body.remarks }),
       updated_by: appUserId ?? null,
@@ -240,7 +243,8 @@ export class PlanProposalService {
   }
 
   /**
-   * 취소 400 → OA 자동 W/O 공장 400 → 이미 처리됨 → 기존 작성중 계획 선택 없음 400 → basis·작성중 계획 판 409 → 지울 작성중 계획의 분할 자식 409 → 본문 검증 400 순.
+   * 취소 400 → OA 자동 W/O 공장 400 → 이미 처리됨 → 기존 작성중 계획 선택 없음 400 → basis·작성중 계획 판 409 → 지울 작성중 계획의 분할 자식 409 → 본문 검증 400
+   * → 한 칸에 계획 하나 409(`LINE_SHIFT_OCCUPIED`) 순.
    * 같은 판정을 잠그지 않고(채번 전) 한 번, 잠근 트랜잭션에서 한 번 한다.
    */
   private async check(client: Prisma.TransactionClient, orderId: bigint, body: ProposalConfirmBody): Promise<Checked> {
@@ -256,8 +260,10 @@ export class PlanProposalService {
     assertUnchanged(proposal, body);
     const pinned = splitChildConflict(proposal, body.existingDraftAction);
     if (pinned !== null) throw new ConflictException('user', pinned, { code: 'INVALID_STATE' });
-    const { resolved, errors } = await validatePlanInputs(client, proposal, facts, body, now);
+    const { resolved, errors, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+    // 고칠 값이 아니라 다른 계획과의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
+    if (slotConflicts.length > 0) throw new ConflictException('user', slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
     return { already: false, proposal, resolved };
   }
 

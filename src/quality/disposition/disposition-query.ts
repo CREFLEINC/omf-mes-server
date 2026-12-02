@@ -1,3 +1,4 @@
+import { actionPendingSql, disposalRequestedSql, reinstateRemainingSql } from './disposition-pending';
 import { CONCESSION, NORMAL, POSTED, SCRAP } from './disposition-rollup';
 
 /**
@@ -21,6 +22,10 @@ export interface DispositionFilters {
   warehouseId?: number;
   reinstatable?: boolean;
   followUpPending?: boolean;
+  /** 품목 유형(여럿) — 재고 현황의 자재 · 제품 범위(omf-all-around#375). */
+  itemTypeCode?: string[];
+  /** 처리가 남은 판정만(`disposition-pending.ts`). */
+  actionPending?: boolean;
 }
 
 export interface BuiltQuery {
@@ -77,7 +82,9 @@ const SELECT_COLUMNS = `
       d.uom_id, d.reason, d.decided_by, d.decided_at, d.approval_request_id, d.sort_good_qty, d.sort_defect_qty,
       nc.nonconformance_no, nc.item_id, i.item_code, i.item_name, u.user_name AS decided_by_name,
       lotinfo.lot_id, lotinfo.lot_no, fu.posted_qty, derived.new_nonconformance_id, derived.new_nonconformance_no,
-      ${CONCESSION_DEFECT_STOCK} AS concession_defect_stock`;
+      ${CONCESSION_DEFECT_STOCK} AS concession_defect_stock,
+      ${reinstateRemainingSql('d')} AS reinstate_remaining_qty,
+      ${disposalRequestedSql('d')} AS disposal_requested`;
 
 /**
  * ⭐⭐ `reinstatable`(= 정상이거나, 특채이고 그 LOT 에 불량창고 재고가 남은 것)과 `followUpPending`(= `SCRAP` 이고
@@ -120,6 +127,9 @@ function conditionsOf(filters: DispositionFilters): { where: string; params: unk
       SCRAP,
     );
   }
+
+  if (filters.itemTypeCode !== undefined) add('i.item_type_code = ANY(?::text[])', filters.itemTypeCode);
+  if (filters.actionPending !== undefined) parts.push(filters.actionPending ? actionPendingSql('d') : `NOT ${actionPendingSql('d')}`);
 
   return { where: parts.length === 0 ? 'TRUE' : parts.join('\n   AND '), params };
 }

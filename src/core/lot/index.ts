@@ -24,6 +24,7 @@ export * from './material-lot-label-qty';
 export * from './lot-registry-batch';
 export * from './material-lot-po-plan';
 export * from './material-lot-revise';
+export * from './material-lot-divide';
 export * from './lot-split';
 export * from './inbound-lot-register';
 export * from './trace-graph';

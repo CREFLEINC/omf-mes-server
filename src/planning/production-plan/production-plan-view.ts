@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { toDateString } from '../../common/master';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { PlanningCalendarDay } from '../../core/calendar/working-day';
-import { cycleTimeEstimate, standardCycleTimeSeconds } from './standard-cycle-time';
+import { DefaultMap, assignResources, pairKey, readDefaultMapsOf } from './resource-assign';
+import { cycleTimeEstimate, standardCycleQty, standardCycleTimeSeconds } from './standard-cycle-time';
 import { calendarsOfPlans } from './plan-date-calendar';
 
 /** 계약 `ProductionPlan` 매퍼. ⛔ `splitOfPlanId` 는 응답에 없다(쓰기 전용, A11). */
@@ -13,40 +14,72 @@ export type ProductionPlanView = ReturnType<typeof productionPlanView>;
 /** 계획일 판정은 응답마다 그때의 캘린더로 다시 한다 — 휴일·판정 불가는 경고 정보다. */
 export async function planViews(client: Prisma.TransactionClient, rows: readonly ProductionPlanRow[]): Promise<ProductionPlanView[]> {
   if (rows.length === 0) return [];
-  const [days, operations] = await Promise.all([
+  const orders = await client.production_order.findMany({
+    where: { production_order_id: { in: [...new Set(rows.map((row) => row.production_order_id))] } },
+    select: { production_order_id: true, production_order_no: true, plant_id: true, item_id: true },
+  });
+  const [days, operations, maps] = await Promise.all([
     calendarsOfPlans(client, rows),
     client.routing_operation.findMany({
       where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] } },
-      select: { routing_id: true, standard_cycle_time_sec: true },
+      orderBy: [{ routing_id: 'asc' }, { operation_seq: 'asc' }],
+      select: { routing_id: true, routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true, standard_cycle_time_sec: true },
     }),
+    readDefaultMapsOf(client, orders.map((order) => ({ plantId: order.plant_id, itemId: order.item_id }))),
   ]);
-  const byRouting = new Map<bigint, (Prisma.Decimal | null)[]>();
-  for (const operation of operations) {
-    const times = byRouting.get(operation.routing_id) ?? [];
-    times.push(operation.standard_cycle_time_sec);
-    byRouting.set(operation.routing_id, times);
-  }
+  const orderOf = new Map(orders.map((order) => [order.production_order_id, order]));
+  const byRouting = new Map<bigint, typeof operations>();
+  for (const operation of operations) byRouting.set(operation.routing_id, [...(byRouting.get(operation.routing_id) ?? []), operation]);
   return rows.map((row, index) => {
-    const times = byRouting.get(row.routing_id) ?? [];
-    const bottleneck = times.length > 0 && times.every((time): time is Prisma.Decimal => standardCycleTimeSeconds(time) !== null)
-      ? times.reduce((max, time) => time.gt(max) ? time : max)
-      : null;
-    return productionPlanView(row, days[index], bottleneck);
+    const order = orderOf.get(row.production_order_id);
+    const routingOperations = byRouting.get(row.routing_id) ?? [];
+    const bottleneck = bottleneckOf(routingOperations, order === undefined ? [] : maps.get(pairKey(order.plant_id, order.item_id)) ?? []);
+    return productionPlanView(row, days[index], order?.production_order_no as string, bottleneck);
   });
 }
 
-export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, bottleneck: Prisma.Decimal | null = null) {
+/**
+ * 병목 — 1개당 시간(표준 C/T ÷ 기준 수량)이 가장 긴 공정. 기준 수량은 확정이 배정할 기본 금형의 사용 캐비티다(사용자 2026-12-02).
+ * C/T 가 빈 공정이 하나라도 있으면 병목을 정하지 않는다.
+ */
+export function bottleneckOf(
+  operations: readonly { routing_operation_id: bigint; process_id: bigint; equipment_required: boolean; mold_required: boolean; standard_cycle_time_sec: Prisma.Decimal | null }[],
+  maps: readonly DefaultMap[],
+): Bottleneck | null {
+  if (operations.length === 0 || !operations.every((operation) => standardCycleTimeSeconds(operation.standard_cycle_time_sec) !== null)) return null;
+  const resources = assignResources(operations.map((operation) => ({
+    routingOperationId: operation.routing_operation_id,
+    processId: operation.process_id,
+    equipmentRequired: operation.equipment_required,
+    moldRequired: operation.mold_required,
+  })), maps);
+  return operations
+    .map((operation) => ({
+      cycleTime: operation.standard_cycle_time_sec as Prisma.Decimal,
+      cycleQty: standardCycleQty(operation.mold_required, resources.get(operation.routing_operation_id)?.moldActiveCavity),
+    }))
+    .reduce((max, next) => (next.cycleTime.div(next.cycleQty).gt(max.cycleTime.div(max.cycleQty)) ? next : max));
+}
+
+interface Bottleneck {
+  cycleTime: Prisma.Decimal;
+  cycleQty: number;
+}
+
+export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, productionOrderNo: string, bottleneck: Bottleneck | null = null) {
   return omitEmpty({
     productionPlanId: Number(row.production_plan_id),
     productionOrderId: Number(row.production_order_id),
+    productionOrderNo,
     planNo: row.plan_no,
     planDate: toDateString(row.plan_date) as string,
     plannedQty: Number(row.planned_qty),
-    ...cycleTimeEstimate(row.planned_qty, bottleneck),
+    ...cycleTimeEstimate(row.planned_qty, bottleneck?.cycleTime ?? null, bottleneck?.cycleQty ?? 1),
     uomId: Number(row.uom_id),
     bomId: Number(row.bom_id),
     routingId: Number(row.routing_id),
     plannedLineId: id(row.planned_line_id),
+    plannedShiftId: id(row.planned_shift_id),
     statusCode: row.status_code,
     confirmedAt: at(row.confirmed_at),
     confirmedBy: id(row.confirmed_by),

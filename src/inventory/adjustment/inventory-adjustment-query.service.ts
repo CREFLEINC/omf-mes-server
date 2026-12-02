@@ -5,6 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { codeList } from '../count/inventory-count-query.service';
 import {
   InventoryAdjustmentDetail,
   InventoryAdjustmentLineView,
@@ -19,9 +20,16 @@ export interface InventoryAdjustmentQuery {
   reasonCode?: string;
   adjustedAtFrom?: string;
   adjustedAtTo?: string;
+  itemTypeCode?: string[] | string;
   page?: unknown;
   size?: unknown;
 }
+
+/** 범위는 DB 에 적지 않는다(omf-all-around#375 결정 12-02) — 담긴 품목의 유형으로 가른다. 섞인 옛 조정은 두 메뉴에 다 보인다. */
+const itemTypeWhere = (codes: string[] | undefined): Prisma.inventory_adjustmentWhereInput =>
+  codes === undefined
+    ? {}
+    : { inventory_adjustment_line: { some: { item: { item_type_code: { in: codes } } } } };
 
 /** 조회 3건. 화면은 `W-01-12` 가 소유한다(등록·치환·상신·전기는 다른 PR). */
 @Injectable()
@@ -38,6 +46,7 @@ export class InventoryAdjustmentQueryService {
       // 헤더 사유만 본다 — 라인 사유로는 안 번진다(I-14.md §1-2).
       ...(query.reasonCode === undefined ? {} : { reason_code: query.reasonCode }),
       ...adjustedAtWhere(query.adjustedAtFrom, query.adjustedAtTo),
+      ...itemTypeWhere(codeList(query.itemTypeCode)),
     };
 
     const [rows, total] = await Promise.all([

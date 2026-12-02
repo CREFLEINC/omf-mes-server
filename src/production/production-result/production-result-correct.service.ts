@@ -124,6 +124,8 @@ export class ProductionResultCorrectService {
         ...inherited('work_session_id', original.work_session_id),
         ...inherited('equipment_id', original.equipment_id),
         ...inherited('mold_id', original.mold_id),
+        // 정정은 같은 사건이라 그때의 사용 캐비티를 잇는다 — 금형의 지금 값으로 다시 읽지 않는다.
+        ...optional('mold_active_cavity_count', original.mold_active_cavity_count ?? undefined),
         ...inherited('shift_id', original.shift_id),
         ...inherited('terminal_id', original.terminal_id),
         result_sequence: (max._max.result_sequence ?? 0) + 1,

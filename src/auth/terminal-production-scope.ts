@@ -128,6 +128,26 @@ export async function assertTerminalProductionScope(
     if (!row) throw message === undefined ? denied() : scopeDenied(message);
   };
   /**
+   * 세션 종료 — 이 단말이 연 세션, 또는 그 W/O 공정 매핑에서 이 단말이 「작업 완료」(`can_complete_work`)를 켠 세션이다.
+   * 단말 분리(피처 017)에서는 작업 시작 단말이 세션을 열고 실적·완료 단말이 마지막 LOT 을 마감하므로, 완료 단말이 시작 단말의
+   * 세션을 닫아야 W/O 마감이 막히지 않는다(omf-all-around#381). 사건 쓰기·참여자는 지금처럼 자기 세션만이다.
+   * 남의 공장·없는 세션·완료 권한 없는 단말의 남의 세션은 같은 401 이다. 상태(이미 종료 등)는 서비스가 가른다.
+   */
+  const endableSession = async (value: unknown): Promise<void> => {
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_session.findFirst({
+      where: { work_session_id: id, work_order: { production_line: { plant_id: terminal.plantId } },
+        OR: [
+          { terminal_id: terminal.terminalId },
+          { work_order: { routing_operation: { process: { terminal_process: { some: {
+            terminal_id: terminal.terminalId, can_complete_work: true,
+          } } } } } },
+        ] },
+      select: { work_session_id: true },
+    });
+    if (!row) throw denied();
+  };
+  /**
    * 투입이 싣는 세션 — 다른 단말이 연 세션이어도 본문 W/O 의 세션이고 단말 공장 안이면 받는다. 투입 단말은 작업 시작 단말과
    * 따로라(피처 017 Q1·US1-1), P-02-03 은 그 W/O 에 열린 세션이 꼭 하나면 그 세션 id 를 싣는다. 열림 여부는 `ownSession` 처럼
    * 보지 않는다(오프라인 큐). 다른 W/O 의 세션·남의 공장 세션·없는 세션은 같은 401 이다.
@@ -177,8 +197,10 @@ export async function assertTerminalProductionScope(
       break;
     case 'POST /production/work-sessions/{workSessionId}/events':
     case 'POST /production/work-sessions/{workSessionId}/workers/{workSessionWorkerId}:leave':
-    case 'POST /production/work-sessions/{workSessionId}:end':
       await ownSession(request.params.workSessionId);
+      break;
+    case 'POST /production/work-sessions/{workSessionId}:end':
+      await endableSession(request.params.workSessionId);
       break;
     case 'POST /production/work-sessions/{workSessionId}/workers':
       await ownSession(request.params.workSessionId);

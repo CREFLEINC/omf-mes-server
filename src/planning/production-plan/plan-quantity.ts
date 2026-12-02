@@ -51,7 +51,7 @@ export function planQuantities(orderQty: Prisma.Decimal, confirmedQty: Prisma.De
 }
 
 /** 계획 별칭 `p`. */
-const PLAN_CANCELLED_SQL = Prisma.sql`(EXISTS (SELECT 1 FROM production.work_order w WHERE w.production_plan_id = p.production_plan_id)
+export const PLAN_CANCELLED_SQL = Prisma.sql`(EXISTS (SELECT 1 FROM production.work_order w WHERE w.production_plan_id = p.production_plan_id)
   AND NOT EXISTS (SELECT 1 FROM production.work_order w WHERE w.production_plan_id = p.production_plan_id AND w.status_code <> 'CANCELLED'))`;
 
 /** 오더 별칭 `o`. */

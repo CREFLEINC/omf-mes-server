@@ -108,7 +108,7 @@ export class InventoryAdjustmentController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Param('inventoryAdjustmentId', ParseIntPipe) inventoryAdjustmentId: number,
-    @Body() body: { items: InventoryAdjustmentLineCreate[] },
+    @Body() body: { items: InventoryAdjustmentLineCreate[]; itemTypeCode?: string[] },
   ): Promise<{ items: InventoryAdjustmentLineView[] }> {
     const appUserId = userOf(request);
     const items = await runVersioned<InventoryAdjustmentLineView[], 'items'>(
@@ -116,7 +116,7 @@ export class InventoryAdjustmentController {
       request,
       response,
       'items',
-      (version) => this.updates.replaceLines(inventoryAdjustmentId, version, body.items, appUserId),
+      (version) => this.updates.replaceLines(inventoryAdjustmentId, version, body.items, appUserId, body.itemTypeCode),
     );
     return { items };
   }

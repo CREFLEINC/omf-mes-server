@@ -27,6 +27,7 @@ export interface BalanceQuery {
   qualityStatusCode?: string; inventoryStatusCode?: string;
   ownershipTypeCode?: string; mesCategoryCode?: string;
   includeZero?: boolean | string; heldOnly?: boolean | string;
+  itemTypeCode?: string[] | string; actionPendingOnly?: boolean | string;
   expiryDateTo?: string; expiryWithinDays?: number;
   sort?: string;
   page?: number; size?: number;
@@ -160,6 +161,8 @@ export class InventoryBalanceService {
       ...pick(query, 'inboundLotNo', 'qualityStatusCode', 'inventoryStatusCode', 'ownershipTypeCode', 'mesCategoryCode'),
       includeZero: bool(query.includeZero),
       heldOnly: bool(query.heldOnly),
+      itemTypeCode: list(query.itemTypeCode),
+      actionPendingOnly: bool(query.actionPendingOnly),
       ...(query.expiryDateTo === undefined
         ? {}
         : { expiryDateTo: assertDateString('expiryDateTo', query.expiryDateTo) }),
@@ -291,6 +294,12 @@ function pick<T extends object, K extends keyof T>(source: T, ...keys: K[]): Par
   const out: Partial<T> = {};
   for (const key of keys) if (source[key] !== undefined) out[key] = source[key];
   return out;
+}
+
+function list(value: string[] | string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const codes = (Array.isArray(value) ? value : value.split(',')).filter((code) => code !== '');
+  return codes.length === 0 ? undefined : codes;
 }
 
 function bool(value: boolean | string | undefined): boolean | undefined {

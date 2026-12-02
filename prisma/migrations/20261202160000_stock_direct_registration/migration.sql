@@ -80,7 +80,7 @@ SELECT cg.code_group_id, 'STOCK_DIRECT_REGISTRATION', '재고 직접 등록', 80
 ON CONFLICT (code_group_id, code) DO NOTHING;
 
 -- ③ 권한 — 배포 때 시스템 관리자에게만 준다(현장 관리자에게 넘길 때는 권한 관리 화면에서 더한다).
---    W-01-17 관리웹 재고 직접 등록 · P-06-02 POP 직접 등록 LOT 라벨(단말은 공정 플래그로 연다).
+--    W-01-17 관리웹 재고 직접 등록 · P-06-03 POP 직접 등록 LOT 라벨(단말은 공정 플래그로 연다).
 INSERT INTO app.role_permission (role_id, permission_code)
 SELECT r.role_id, 'W-01-17' FROM app.role r WHERE r.role_code = 'ROLE_SYS_ADMIN'
 ON CONFLICT (role_id, permission_code) DO NOTHING;

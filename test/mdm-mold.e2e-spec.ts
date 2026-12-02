@@ -447,6 +447,38 @@ describe('툴 마스터 (e2e)', () => {
     expect(stale.body.conflictCause).toBe('user');
   });
 
+  it('⭐ 사용 캐비티 — 줄이면 그 값, 캐비티 수와 같으면 전부 사용이라 뒤에 캐비티 수를 따라간다 · 캐비티보다 크면 400 (사용자 2026-12-02)', async () => {
+    const { id } = await create(`${PREFIX}-AC`);
+    const put = async (extra: object, status = 200) => {
+      const current = await request(app.getHttpServer()).get(`/api/mdm/molds/${id}`).set('Cookie', cookie).expect(200);
+      const { plantId: _plant, moldCode: _code, ...update } = body(`${PREFIX}-AC`, extra);
+      return request(app.getHttpServer())
+        .put(`/api/mdm/molds/${id}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .set('If-Match', current.headers.etag)
+        .send(update)
+        .expect(status);
+    };
+    const reduced = await put({ activeCavityCount: 3, activeCavityReason: '4번 캐비티 막힘' });
+    expect(validator('PUT /mdm/molds/{moldId}', 200)(reduced.body)).toBe(true);
+    expect(reduced.body).toMatchObject({ cavityCount: 4, activeCavityCount: 3, activeCavityReason: '4번 캐비티 막힘' });
+    /* 생략하면 지금 사용 캐비티(3)를 유지한다 — 캐비티 수를 그보다 줄이면 400. */
+    expect((await put({ cavityCount: 2 }, 400)).body.errors[0]).toMatchObject({ field: 'activeCavityCount', code: 'RANGE' });
+    expect((await put({ cavityCount: 6 })).body).toMatchObject({ cavityCount: 6, activeCavityCount: 3 });
+    /* 캐비티 수와 같은 값은 전부 사용 — 캐비티 수를 고치면 따라간다. */
+    await put({ cavityCount: 6, activeCavityCount: 6, activeCavityReason: null });
+    expect((await put({ cavityCount: 8 })).body).toMatchObject({ cavityCount: 8, activeCavityCount: 8, activeCavityReason: null });
+
+    const over = await request(app.getHttpServer())
+      .post('/api/mdm/molds')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-AC2`, { activeCavityCount: 5 }))
+      .expect(400);
+    expect(over.body.errors[0]).toMatchObject({ field: 'activeCavityCount', code: 'RANGE' });
+  });
+
   it('⛔ 같은 공장에 같은 코드를 두 번 넣을 수 없다 — 409 가 아니라 400 이다', async () => {
     await create(`${PREFIX}-DUP`);
     const rejected = await request(app.getHttpServer())

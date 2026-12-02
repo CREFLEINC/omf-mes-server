@@ -733,6 +733,35 @@
       "description": "후속 처리가 남은 결정만. ⭐ W-04-10(폐기 요청)·W-04-11(재고 재등록)의 진입 목록이 이 오퍼레이션이다 — 처리한 건이 계속 남으면 같은 건을 두 번 처리한다. P-04-03(재작업 실적)은 진입이 02 W/O 목록이고 이 값을 상세의 「미처리 수량」으로 쓴다(P-04-03 §3 ④·§6). 근거: W-04-07 §5-5(부분 처분이 정상)"
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       "RAW_MATERIAL",
+       "SUBSIDIARY_MATERIAL"
+      ],
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "품목 유형으로 거른다 — 값 여럿을 쉼표로 이어 보낸다. 판정 부적합의 품목으로 가른다(재고 현황의 자재 · 제품 범위와 같은 축). 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
+      "name": "actionPending",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "example": true
+      },
+      "description": "처리가 남은 결정만 — 재고 현황 「처리 대기만」과 같은 판정이다. 정상·특채: 재등록 잔량 > 0(한도는 정상이면 판정 수량, 특채면 적용된 특채의 승인 수량). 폐기: 살아 있는 폐기 요청(등록·전기완료·취소요청 상태의 폐기 출고 — 결재가 반려된 등록 전표는 빼고)이 없고 전기된 폐기 출고가 판정 수량에 못 미친다. 그 밖의 처분은 대상이 아니다. ⛔ reinstatable·followUpPending 의 뜻은 바꾸지 않는다. 근거: omf-all-around#375 결정 2026-12-02"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -6239,7 +6268,16 @@
        "null"
       ],
       "description": "판정 저장 응답의 선별만 — 새 입하 LOT 에 불합격으로 확정된 IQC 검사 번호(원래 검사와 연결, 옮긴 LOT 에만 매칭된 결과를 복사). 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254"
-     }
+      },
+      "reinstateRemainingQty": {
+       "type": "number",
+       "format": "double",
+       "description": "재등록 잔량 — 정상 · 특채만 싣는다(그 밖의 처분은 키 생략). 한도(정상: 판정 수량 · 특채: 적용된 특채의 승인 수량) − 이 결정으로 재등록한 수량 합. 재등록 입력의 최대 수량이다. 근거: omf-all-around#375"
+      },
+      "disposalRequested": {
+       "type": "boolean",
+       "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
+      }
     },
     "required": [
      "dispositionDecisionId",
