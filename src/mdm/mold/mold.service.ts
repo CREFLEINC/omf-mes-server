@@ -78,6 +78,9 @@ export interface MoldWrite {
   moldName: string;
   toolTypeCode: string;
   cavityCount: number;
+  /** 사용 캐비티 수 — 등록에서 생략하면 전부, 수정에서 생략하면 유지. */
+  activeCavityCount?: number;
+  activeCavityReason?: string | null;
   guaranteedShotCount?: number | null;
   pmTriggerTypeCode?: string;
   pmCycleInterval?: number | null;
@@ -172,6 +175,8 @@ export class MoldService {
         mold_name: input.moldName,
         tool_type_code: input.toolTypeCode,
         cavity_count: input.cavityCount,
+        active_cavity_count: activeCavityColumn(input.cavityCount, input.activeCavityCount ?? null),
+        ...optional('active_cavity_reason', input.activeCavityReason),
         // 새 툴은 운용 중이다 — 폐기는 `:dispose` 로만 간다(공유계약 B-16).
         status_code: 'IN_SERVICE',
         // 계약이 이 칸에 기본값 NONE 을 선언했다 — 안 보내면 예방보전을 하지 않는 툴이다.
@@ -192,6 +197,9 @@ export class MoldService {
       // 「검사 뒤 코드 변경」과 「코드 변경 뒤 발행」이 한쪽 순서로 완결된다.
       const current = await lockMoldForWrite(tx, moldId);
       assertNotDisposed(current.status_code);
+      // 생략하면 지금 사용 캐비티를 유지한다 — 캐비티 수를 그보다 작게 줄이면 400 이다.
+      const activeCavity = input.activeCavityCount ?? current.active_cavity_count;
+      assertActiveCavity(input.cavityCount, activeCavity);
 
       if (input.moldCode !== undefined && input.moldCode !== current.mold_code) {
         const [referenceCount, labelIssueCount] = await Promise.all([
@@ -221,6 +229,8 @@ export class MoldService {
           mold_name: input.moldName,
           tool_type_code: input.toolTypeCode,
           cavity_count: input.cavityCount,
+          active_cavity_count: activeCavityColumn(input.cavityCount, activeCavity),
+          ...optional('active_cavity_reason', input.activeCavityReason),
           // ⚠ 수정은 통째로 바꾸는 자리다 — 안 보낸 판정 기준은 계약이 선언한 기본값
           // NONE 으로 되돌린다. 옛 값을 남기면 「끄려고 지웠다」가 조용히 무시된다.
           pm_trigger_type_code: input.pmTriggerTypeCode ?? 'NONE',
@@ -376,6 +386,7 @@ export class MoldService {
   }
 
   private async assertWritable(input: MoldWrite): Promise<void> {
+    if (input.cavityCount >= 1 && input.activeCavityCount !== undefined) assertActiveCavity(input.cavityCount, input.activeCavityCount);
     const errors: ErrorItem[] = [];
     if (input.cavityCount < 1) {
       errors.push({
@@ -534,4 +545,21 @@ function plantNotResolved(plantCode: string | null): ErrorItem {
         ? '공장 열이 없고 공장이 여럿이라 어느 공장인지 정할 수 없습니다.'
         : `없는 공장 코드입니다: ${plantCode}`,
   };
+}
+
+/** 사용 캐비티는 캐비티 수를 넘지 못한다. null 은 전부 사용이라 언제나 맞다. */
+function assertActiveCavity(cavityCount: number, activeCavityCount: number | null): void {
+  if (activeCavityCount !== null && activeCavityCount > cavityCount) {
+    throw new ContractException(HttpStatus.BAD_REQUEST, [{
+      scope: 'field',
+      field: 'activeCavityCount',
+      code: ERROR_CODE.RANGE,
+      message: `사용 캐비티 수는 캐비티 수(${cavityCount}) 이하입니다.`,
+    }]);
+  }
+}
+
+/** 캐비티 수와 같으면 전부 사용(NULL)으로 둔다 — 줄이지 않은 금형은 뒤에 캐비티 수를 고치면 따라간다. */
+function activeCavityColumn(cavityCount: number, activeCavityCount: number | null): number | null {
+  return activeCavityCount === null || activeCavityCount === cavityCount ? null : activeCavityCount;
 }
