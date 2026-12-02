@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
+import { STOCK_DIRECT_REGISTRATION_SOURCE, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 
 /** 반제품 LOT 의 생산 공정 — LOT 에 복사하지 않고 원천 W/O 에서 읽는다(피처 016 R-1). */
@@ -23,6 +23,9 @@ export interface WipLotView {
   wipRemainingQty: number | null;
 }
 
+/** 반제품 수량을 세는 원천 — W/O 가 만든 것과 재고 직접 등록(omf-all-around#376 · 만든 W/O 가 없어 생산 공정은 null). */
+const WIP_SOURCES: readonly string[] = [WORK_ORDER_LOT_SOURCE, STOCK_DIRECT_REGISTRATION_SOURCE];
+
 export const NOT_WIP: WipLotView = { producedOperation: null, wipProducedQty: null, wipRemainingQty: null };
 
 interface WipLotRow {
@@ -34,11 +37,11 @@ interface WipLotRow {
 
 /** 목록·단건이 LOT 들을 한 번에 — W/O → 공정 → 공정 마스터 한 질의, 실적·투입 합 한 질의. 반제품이 아니면 키가 없다. */
 export async function wipLotViews(prisma: PrismaService, rows: readonly WipLotRow[]): Promise<Map<bigint, WipLotView>> {
-  const wips = rows.filter((row) => row.lot_type_code === WIP_LOT_TYPE && row.source_type_code === WORK_ORDER_LOT_SOURCE);
+  const wips = rows.filter((row) => row.lot_type_code === WIP_LOT_TYPE && WIP_SOURCES.includes(row.source_type_code));
   if (wips.length === 0) return new Map();
   const [workOrders, quantities] = await Promise.all([
     prisma.work_order.findMany({
-      where: { work_order_id: { in: [...new Set(wips.map((row) => row.source_id))] } },
+      where: { work_order_id: { in: [...new Set(wips.filter((row) => row.source_type_code === WORK_ORDER_LOT_SOURCE).map((row) => row.source_id))] } },
       select: {
         work_order_id: true,
         work_order_no: true,
@@ -49,7 +52,7 @@ export async function wipLotViews(prisma: PrismaService, rows: readonly WipLotRo
   ]);
   const byWorkOrder = new Map(workOrders.map((row) => [row.work_order_id, row]));
   return new Map(wips.map((row) => {
-    const workOrder = byWorkOrder.get(row.source_id);
+    const workOrder = row.source_type_code === WORK_ORDER_LOT_SOURCE ? byWorkOrder.get(row.source_id) : undefined;
     const quantity = quantities.get(row.lot_id);
     return [row.lot_id, {
       producedOperation: workOrder === undefined ? null : {
@@ -76,7 +79,7 @@ export interface WipLotDetailView {
 }
 
 export async function wipLotDetail(prisma: PrismaService, row: WipLotRow & { plant_id: bigint }): Promise<WipLotDetailView | null> {
-  if (row.lot_type_code !== WIP_LOT_TYPE || row.source_type_code !== WORK_ORDER_LOT_SOURCE) return null;
+  if (row.lot_type_code !== WIP_LOT_TYPE || !WIP_SOURCES.includes(row.source_type_code)) return null;
   const [quantity, paths, first, plant] = await Promise.all([
     wipQuantities(prisma, [row.lot_id]).then((map) => map.get(row.lot_id)),
     prisma.$queryRaw<{ path: string | null; qty: Prisma.Decimal }[]>`

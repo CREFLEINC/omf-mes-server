@@ -16283,8 +16283,6 @@
      "lotId",
      "lotNo",
      "producedOn",
-     "workOrderId",
-     "workOrderNo",
      "remainingQty",
      "uomId",
      "uomCode"
@@ -16308,7 +16306,7 @@
      "workOrderId": {
       "type": "integer",
       "format": "int64",
-      "description": "그 반제품을 만든 W/O",
+      "description": "그 반제품을 만든 W/O. 재고 직접 등록 반제품은 만든 W/O 가 없어 이 키와 workOrderNo 가 없다(omf-all-around#376)",
       "example": 1001
      },
      "workOrderNo": {
