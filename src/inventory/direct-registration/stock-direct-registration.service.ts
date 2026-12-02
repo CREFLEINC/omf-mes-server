@@ -25,6 +25,7 @@ const NUMBER_RETRY = 3;
 const OWNED = 'OWNED';
 const AVAILABLE = 'AVAILABLE';
 const NORMAL = 'NORMAL';
+const INSPECTION_REQUEST = 'INSPECTION_REQUEST';
 
 /** 반영 시점 — 영업일은 공장 오늘(C-8 의 단말 값이 없는 서버 처리), 발생 시각은 마지막 승인 시각이다. */
 interface PostMoment {
@@ -33,7 +34,7 @@ interface PostMoment {
 }
 
 type Tx = Prisma.TransactionClient;
-interface LockedRow {
+export interface LockedRow {
   status_code: string;
   version_no: number;
 }
@@ -70,12 +71,14 @@ export class StockDirectRegistrationService implements OnModuleInit {
       // ⛔ 채번은 트랜잭션을 열기 «전»에 — 채번이 자기 트랜잭션을 연다(커넥션 둘 쥐기 방지).
       const registrationNo = await this.numbering.next(STOCK_DIRECT_REGISTRATION, null, today);
       const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
+      const inspectionRequestNo = await this.numbering.next(INSPECTION_REQUEST, checked.plantId, today);
       try {
         const id = await this.prisma.$transaction(async (tx) => {
           const row = await tx.stock_direct_registration.create({
             data: {
               registration_no: registrationNo,
               ...registrationColumns(checked),
+              inspection_request_no: inspectionRequestNo,
               status_code: REGISTERED,
               created_by: BigInt(appUserId),
               updated_by: BigInt(appUserId),
@@ -102,7 +105,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
   ): Promise<StockDirectRegistrationView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
     // 채번 기간키는 등록과 같은 UTC 관례다. 없는 등록은 아래 `lockRow` 가 404 로 낸다.
-    const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, new Date().toISOString().slice(0, 10));
+    const today = new Date().toISOString().slice(0, 10);
+    const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
+    // 고치면서 공장이 바뀔 수 있어 검사 생략 기록 번호도 새로 받는다(앞 번호는 결번).
+    const inspectionRequestNo = await this.numbering.next(INSPECTION_REQUEST, checked.plantId, today);
     await this.prisma.$transaction(async (tx) => {
       const locked = await lockRow(tx, id, version);
       assertRegistered(locked.status_code, '고칠');
@@ -114,6 +120,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
         where: { stock_direct_registration_id: id },
         data: {
           ...registrationColumns(checked),
+          inspection_request_no: inspectionRequestNo,
           updated_by: BigInt(appUserId), updated_at: new Date(), version_no: { increment: 1 },
         },
       });
@@ -138,7 +145,12 @@ export class StockDirectRegistrationService implements OnModuleInit {
     const checked = await checkRegistration(tx, storedInput(row), businessDate);
     // LOT 번호는 같은 트랜잭션에서 센다 — 작업지시 확정과 동시에 돌아 부딪히면(P2002) 승인째 되돌리고 다시 누르라고 알린다.
     const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
-    await this.postWithin(tx, id, row.registration_no, checked, lotNo, { businessDate, occurredAt: decidedAt }, appUserId);
+    // ⚠ 번호 없이 등록된 옛 행(#383 이전 등록)만 여기서 채번한다 — 트랜잭션 안 채번(커넥션 둘)은 이 한 번뿐이다.
+    const inspectionRequestNo = row.inspection_request_no ??
+      await this.numbering.next(INSPECTION_REQUEST, checked.plantId, decidedAt.toISOString().slice(0, 10));
+    await this.postWithin(
+      tx, id, row.registration_no, checked, { lotNo, inspectionRequestNo }, { businessDate, occurredAt: decidedAt }, appUserId,
+    );
   }
 
   private async postWithin(
@@ -146,13 +158,13 @@ export class StockDirectRegistrationService implements OnModuleInit {
     id: bigint,
     registrationNo: string,
     checked: CheckedRegistration,
-    lotNo: string,
+    numbers: { lotNo: string; inspectionRequestNo: string },
     moment: PostMoment,
     appUserId: number,
   ): Promise<void> {
     const occurredAt = moment.occurredAt;
     const lot = await this.lots.createWithin(tx, {
-      lotNo,
+      lotNo: numbers.lotNo,
       itemId: Number(checked.itemId),
       lotTypeCode: checked.lotTypeCode,
       plantId: Number(checked.plantId),
@@ -181,6 +193,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
         ...(produced ? { lifecycle_status_code: 'ACTIVE' } : {}),
       },
     });
+    await skipInspection(tx, checked, lot.lot_id, numbers.inspectionRequestNo, occurredAt, appUserId);
     // 반제품은 창고 재고를 거치지 않는다 — 생산 실적으로 생길 때와 같다.
     if (checked.lotTypeCode !== 'WIP') {
       await this.posting.post(tx, {
@@ -241,6 +254,32 @@ export class StockDirectRegistrationService implements OnModuleInit {
 
 }
 
+/**
+ * 검사 생략 기록 — 직접 등록은 검사를 마친 물건이라 검사 기준과 상관없이 늘 생략(SKIPPED · DEFAULT)으로 남긴다
+ * (사용자 결정 · omf-all-around#383). 자재는 IQC, 생산 · 반제품은 W/O 없이 LOT 을 대상으로 한 PQC 다.
+ */
+async function skipInspection(
+  tx: Tx, checked: CheckedRegistration, lotId: bigint, requestNo: string, at: Date, appUserId: number,
+): Promise<void> {
+  await tx.inspection_request.create({
+    data: {
+      inspection_request_no: requestNo,
+      inspection_type_code: checked.lotTypeCode === 'MATERIAL' ? 'IQC' : 'PQC',
+      inspection_plan_version_id: null,
+      target_type_code: 'LOT',
+      target_id: lotId,
+      item_id: checked.itemId,
+      lot_id: lotId,
+      target_qty: checked.qty,
+      uom_id: checked.uomId,
+      status_code: 'SKIPPED',
+      skip_basis_code: 'DEFAULT',
+      requested_at: at,
+      created_by: BigInt(appUserId),
+    },
+  });
+}
+
 /** 저장된 행을 등록 본문 모양으로 — 반영 때 같은 검사를 다시 돌기 위해서다. */
 function storedInput(row: Prisma.stock_direct_registrationGetPayload<object>): StockDirectRegistrationCreate {
   const num = (v: bigint | null) => (v === null ? null : Number(v));
@@ -261,7 +300,7 @@ function storedInput(row: Prisma.stock_direct_registrationGetPayload<object>): S
   };
 }
 
-async function lockRow(tx: Tx, id: number, version: number): Promise<LockedRow> {
+export async function lockRow(tx: Tx, id: number, version: number): Promise<LockedRow> {
   const [locked] = await tx.$queryRaw<LockedRow[]>`
     SELECT status_code, version_no FROM inventory.stock_direct_registration
      WHERE stock_direct_registration_id = ${BigInt(id)} FOR UPDATE`;
