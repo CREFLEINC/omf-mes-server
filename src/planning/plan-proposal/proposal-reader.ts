@@ -8,6 +8,7 @@ import { toDateString } from '../../common/master';
 import { PLAN_DATE_SEARCH_LIMIT_DAYS, PlanningCalendarDay, addDays } from '../../core/calendar/working-day';
 import type { EquipmentFacts, MoldFacts, RivalWindow } from '../../production/work-order/validation';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
+import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
 import { localDate } from '../production-plan/plan-window';
 import { DefaultMap, pairKey, toDefaultMap } from '../production-plan/resource-assign';
 import { calendarKey, draftPlanDate, proposedPlanDate } from './proposal-policy';
@@ -133,6 +134,19 @@ export interface ProposalFacts {
   autoPlants: Set<bigint>;
   /** 작성중 계획의 요약 이름과 분할 자식 — 변경 감지(basis)에는 넣지 않는다. */
   draftFacts: DraftFacts;
+  /**
+   * 작성중 계획과 같은 라인·교대에 있는 살아 있는 계획(작성중 계획 자신도 든다) — 「한 칸에 계획 하나」 사유를 낸다(`plan-slot.ts`).
+   * 변경 감지(basis)에는 넣지 않는다 — 다른 ERP W/O 의 계획이 드나드는 것은 수시로 바뀐다. 확정이 잠그고 다시 본다.
+   */
+  slotPlans: SlotPlanRow[];
+}
+
+export interface SlotPlanRow {
+  production_plan_id: bigint;
+  plan_no: string;
+  planned_line_id: bigint;
+  planned_shift_id: bigint;
+  plan_date: Date;
 }
 
 export interface DraftFacts {
@@ -272,7 +286,22 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     calendar: await readCalendar(client, orders, planRows, now),
     autoPlants: await readAutoPlants(client, orders, now),
     draftFacts: await readDraftFacts(client, planRows.filter((plan) => plan.status_code !== CONFIRMED)),
+    slotPlans: await readSlotPlans(client, planRows.filter((plan) => plan.status_code !== CONFIRMED)),
   };
+}
+
+async function readSlotPlans(client: Prisma.TransactionClient, drafts: readonly PlanRow[]): Promise<SlotPlanRow[]> {
+  const lineIds = unique(drafts.map((plan) => (plan.planned_shift_id === null ? null : plan.planned_line_id)));
+  const shiftIds = unique(drafts.map((plan) => (plan.planned_line_id === null ? null : plan.planned_shift_id)));
+  if (lineIds.length === 0 || shiftIds.length === 0) return [];
+  return client.$queryRaw<SlotPlanRow[]>`
+    SELECT p.production_plan_id, p.plan_no, p.planned_line_id, p.planned_shift_id, p.plan_date
+      FROM planning.production_plan p
+      JOIN planning.production_order o ON o.production_order_id = p.production_order_id
+     WHERE p.planned_line_id = ANY(${lineIds}::bigint[]) AND p.planned_shift_id = ANY(${shiftIds}::bigint[])
+       AND o.status_code <> 'CANCELLED'
+       AND NOT (p.status_code = 'CONFIRMED' AND ${PLAN_CANCELLED_SQL})
+     ORDER BY p.production_plan_id`;
 }
 
 async function readDraftFacts(client: Prisma.TransactionClient, drafts: readonly PlanRow[]): Promise<DraftFacts> {

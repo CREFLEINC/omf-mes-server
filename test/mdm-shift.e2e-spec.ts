@@ -1,6 +1,6 @@
 /**
  * 교대 관리(W-06-26 · omf-all-around#318) — 등록·상세·수정·사용 중지·재사용을 실 DB 로 본다.
- * 유일 제약(공장·코드), 자정 넘김, 같은 시각 거절, 공장 데이터 범위, 낙관적 잠금, 기존 조회와의 호환.
+ * 유일 제약(공장·코드), 자정 넘김, 같은 시각 거절, 공장 데이터 범위, 낙관적 잠금, 기존 조회와의 호환, 휴식(사용자 2026-12-02).
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -150,6 +150,30 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
     expect(on.body.isActive).toBe(true);
     expect(await codes({})).toContain('N');
     await send('post', `${PATH}/${night}:activate`, undefined, { 'If-Match': current.headers.etag }).expect(409);
+  });
+
+  it('휴식 — 등록에 싣고 상세·목록이 교대 시작에 가까운 것부터 돌려준다 · 수정에서 생략하면 유지, [] 면 지운다', async () => {
+    const breaks = [
+      { breakName: '휴식', startTime: '02:00:00', endTime: '02:10:00' },
+      { breakName: '야식', startTime: '23:30:00', endTime: '00:30:00' },
+    ];
+    /* 교대 밖 휴식이 있으면 교대도 만들지 않는다. */
+    const outside = await create({ plantId: Number(ids.P2), shiftCode: 'BR', breaks: [...breaks, { breakName: '밖', startTime: '08:00:00', endTime: '08:30:00' }] }).expect(400);
+    expect(outside.body.errors[0]).toMatchObject({ field: 'breaks[2].startTime', code: 'RANGE' });
+
+    const created = await create({ plantId: Number(ids.P2), shiftCode: 'BR', breaks }).expect(201);
+    const order = ['23:30:00', '02:00:00'];
+    expect(created.body.breaks.map((item: { startTime: string }) => item.startTime)).toEqual(order);
+    const listed = await request(app.getHttpServer()).get(PATH).query({ plantId: Number(ids.P2), q: 'BR' }).set('Cookie', cookies.manager).expect(200);
+    expect(validator('/mdm/shifts', 'get', 200)(listed.body)).toBe(true);
+    expect(listed.body.items[0].breaks).toEqual([breaks[1], breaks[0]]);
+
+    let current = await detail(created.body.shiftId).expect(200);
+    const kept = await send('put', `${PATH}/${created.body.shiftId}`, { shiftName: '야간 휴식', startTime: '20:00:00', endTime: '08:00:00' }, { 'If-Match': current.headers.etag }).expect(200);
+    expect(kept.body.breaks.map((item: { startTime: string }) => item.startTime)).toEqual(order);
+    current = await detail(created.body.shiftId).expect(200);
+    const cleared = await send('put', `${PATH}/${created.body.shiftId}`, { shiftName: '야간 휴식', startTime: '20:00:00', endTime: '08:00:00', breaks: [] }, { 'If-Match': current.headers.etag }).expect(200);
+    expect(cleared.body.breaks).toEqual([]);
   });
 
   it('범위 밖 공장의 교대는 중지·재사용할 수 없다', async () => {

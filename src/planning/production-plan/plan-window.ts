@@ -1,15 +1,15 @@
 import { crossesMidnight } from '../../core/calendar/shift-crossing';
 
 /**
- * W/O 계획 창 — 계획일의 «근무일 하루».
+ * W/O 계획 창 — 계획에 교대가 있으면 그 교대의 시작~끝(`shiftWindow`), 없으면 계획일의 «근무일 하루»(`dayWindow`).
  *
  * 근무일은 그 생산(주간 + 야간)이 시작한 날이다. 그래서 하루는 가장 이른 활성 교대의 시작부터
  * 24시간이고, 자정을 넘긴 야간도 계획일에 든다. 교대가 없는 공장은 08:00 부터다.
- * 교대는 W/O 에 정하지 않는다 — ERP W/O 에도 교대가 없고, 현장이 4M 에서 고른다.
+ * 라인을 정한 계획은 교대를 가지고 그 교대가 W/O 로 이어진다(사용자 2026-12-02) — 라인 없는 계획의 W/O 는 교대가 비고 현장이 4M 에서 고른다.
  */
 export const DEFAULT_DAY_START = '08:00:00';
 
-export const PLAN_DAY_SECONDS = 24 * 60 * 60;
+const PLAN_DAY_SECONDS = 24 * 60 * 60;
 const DAY_MS = PLAN_DAY_SECONDS * 1000;
 
 export interface PlanWindow {
@@ -59,25 +59,6 @@ export function dayStartOf(activeShiftStarts: readonly string[]): string {
 
 function addDays(date: string, days: number): string {
   return new Date(new Date(`${date}T00:00:00.000Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** 등록된 활성 교대가 겹치면 겹친 시간은 한 번만 센다. */
-export function workingSeconds(planDate: string, timezone: string, shifts: readonly ShiftTimes[]): number {
-  if (shifts.length === 0) return PLAN_DAY_SECONDS;
-  const day = dayWindow(planDate, dayStartOf(shifts.map((shift) => shift.startTime)), timezone);
-  const until = day.plannedEndAt.getTime();
-  const previousDate = addDays(planDate, -1);
-  const windows = shifts.flatMap((shift) => [shiftWindow(previousDate, shift, timezone), shiftWindow(planDate, shift, timezone)])
-    .sort((left, right) => left.plannedStartAt.getTime() - right.plannedStartAt.getTime());
-  let time = 0;
-  let previousEnd = day.plannedStartAt.getTime();
-  for (const window of windows) {
-    const start = Math.max(previousEnd, window.plannedStartAt.getTime());
-    const end = Math.min(until, window.plannedEndAt.getTime());
-    time += Math.max(0, end - start);
-    previousEnd = Math.max(previousEnd, end);
-  }
-  return time / 1000;
 }
 
 /** 그 순간 `timezone` 의 벽시계 날짜(`YYYY-MM-DD`). */

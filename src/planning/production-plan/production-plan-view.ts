@@ -16,7 +16,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
   if (rows.length === 0) return [];
   const orders = await client.production_order.findMany({
     where: { production_order_id: { in: [...new Set(rows.map((row) => row.production_order_id))] } },
-    select: { production_order_id: true, plant_id: true, item_id: true },
+    select: { production_order_id: true, production_order_no: true, plant_id: true, item_id: true },
   });
   const [days, operations, maps] = await Promise.all([
     calendarsOfPlans(client, rows),
@@ -33,7 +33,8 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
   return rows.map((row, index) => {
     const order = orderOf.get(row.production_order_id);
     const routingOperations = byRouting.get(row.routing_id) ?? [];
-    return productionPlanView(row, days[index], bottleneckOf(routingOperations, order === undefined ? [] : maps.get(pairKey(order.plant_id, order.item_id)) ?? []));
+    const bottleneck = bottleneckOf(routingOperations, order === undefined ? [] : maps.get(pairKey(order.plant_id, order.item_id)) ?? []);
+    return productionPlanView(row, days[index], order?.production_order_no as string, bottleneck);
   });
 }
 
@@ -65,10 +66,11 @@ interface Bottleneck {
   cycleQty: number;
 }
 
-export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, bottleneck: Bottleneck | null = null) {
+export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, productionOrderNo: string, bottleneck: Bottleneck | null = null) {
   return omitEmpty({
     productionPlanId: Number(row.production_plan_id),
     productionOrderId: Number(row.production_order_id),
+    productionOrderNo,
     planNo: row.plan_no,
     planDate: toDateString(row.plan_date) as string,
     plannedQty: Number(row.planned_qty),

@@ -10,7 +10,8 @@ type TerminalType = 'POP' | 'MOBILE';
 
 /** Only inventory operations reached by a terminal caller. Writes are deliberately enumerated. */
 export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  'GET /inventory/balances': ['MOBILE'],
+  // POP 은 창고가 지정된 단말만 — 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이 읽는다.
+  'GET /inventory/balances': ['POP', 'MOBILE'],
   'GET /inventory/counts': ['MOBILE'],
   'GET /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
   'PUT /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
@@ -64,6 +65,9 @@ export async function assertTerminalInventoryScope(
 
   switch (key) {
     case 'GET /inventory/balances':
+      // 화면(P-06-02)이 보이는 단말과 같은 기준이다 — 창고 없는 POP(생산 라인 단말)이 주소만으로 재고를 읽지 못한다.
+      // 같은 공장의 다른 창고는 본다(지정 창고로 묶지 않는다).
+      if (terminal.terminalTypeCode === 'POP' && (terminal.warehouseId ?? null) === null) throw denied();
       await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
       break;
     case 'GET /inventory/counts':
