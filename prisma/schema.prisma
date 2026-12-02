@@ -2122,6 +2122,8 @@ model item_resource_map {
   priority_no          Int        @default(100)
   is_active            Boolean    @default(true)
   remarks              String?
+  mold_change_minutes  Int?
+  purge_minutes        Int?
   created_at           DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by           BigInt?
   updated_at           DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
