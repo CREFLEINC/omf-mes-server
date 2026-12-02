@@ -14,6 +14,7 @@ import { assertOrderBom } from './master-choice';
 import { cycleTimeEstimate, cycleTimeWindow } from './standard-cycle-time';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, timeOfColumn } from './plan-window';
 import { assertWithinOrder } from './plan-quantity';
+import { assertSlotFree, planSlotOf } from './plan-slot';
 import { assertPlanVersion, lockPlan } from './production-plan.service';
 import { assignResources, readDefaultMaps } from './resource-assign';
 import { ProductionPlanView, planViews } from './production-plan-view';
@@ -158,6 +159,8 @@ export class PlanConfirmService {
 
     // 작성 → 확정은 합계를 바꾸지 않는다 — 오더 수량이 줄어 이미 넘은 계획이 확정되는 것을 막는다.
     await assertWithinOrder(tx, locked.production_order_id, new Prisma.Decimal(0));
+    // 이관 전부터 겹쳐 있던 작성중 계획은 여기서 걸린다 — 그 칸의 다른 계획을 옮기거나 지운 뒤 확정한다.
+    await assertSlotFree(tx, planSlotOf({ lineId: locked.planned_line_id, planDate: locked.plan_date, shiftId: locked.planned_shift_id }), productionPlanId);
 
     const created = await tx.work_order.createManyAndReturn({
       data: workOrderRows({ ...plan, fg }, workOrderNos, appUserId, supplements),
