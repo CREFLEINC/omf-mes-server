@@ -415,6 +415,25 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       })).toBe(0);
     });
 
+    it('계획 제안 확정도 한 칸에 계획 하나를 지킨다 — 그 라인·날·교대에 다른 계획이 있으면 409 LINE_SHIFT_OCCUPIED(사용자 2026-12-02)', async () => {
+      const day = await prisma.shift.findFirstOrThrow({ where: { plant_id: id.plant, shift_code: `${PREFIX}-D` } });
+      // 다른 ERP W/O 의 작성중 계획이 같은 라인·같은 날·첫 교대 칸에 먼저 있다.
+      const holder = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.M } });
+      await prisma.production_plan.update({
+        where: { production_plan_id: holder.production_plan_id }, data: { planned_line_id: id.line2, planned_shift_id: day.shift_id },
+      });
+      const body = bodyOf(await proposalOf(order.N, 'CONTINUE'));
+      body.plans[0].workOrders.forEach((workOrder) => { workOrder.plannedEquipmentId = null; });
+
+      const refused = await confirm(order.N, body).expect(409);
+      expect(refused.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED', meta: {
+        productionLineId: Number(id.line2), planDate: planStart, shiftId: Number(day.shift_id), productionPlanId: Number(holder.production_plan_id),
+      } });
+      // 저장하지 않았다 — 계획은 작성중 그대로이고 W/O 가 서지 않았다.
+      expect(await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.N } })).toMatchObject({ status_code: 'DRAFT', planned_shift_id: null });
+      expect(await prisma.work_order.count({ where: { production_plan: { production_order_id: order.N } } })).toBe(0);
+    });
+
     it('과거 라인 기본 WIP 위치가 자재창고여도 제안과 확정을 막지 않는다', async () => {
       const proposal = await proposalOf(order.P);
       expect(proposal).toMatchObject({ status: 'CONFIRMABLE', reasons: [] });
