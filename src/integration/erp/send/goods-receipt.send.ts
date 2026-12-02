@@ -9,6 +9,7 @@ import {
   erpReceiptLinesOf,
   receiptShares,
 } from '../../../logistics/goods-receipt/erp-receipt';
+import { STOCK_DIRECT_REGISTRATION } from '../../../inventory/direct-registration/stock-direct-registration-rules';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CustomsClearance, CustomsClearances } from '../customs-clearance';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
@@ -80,6 +81,7 @@ export function goodsReceiptBuilder(
 async function build(prisma: PrismaService, customs: CustomsClearances, message: OutboundMessage): Promise<RowDraft[]> {
   if (message.targetTypeCode === ALLOCATION_TARGET) return allocationRows(prisma, customs, message.targetId);
   if (message.targetTypeCode === RECEIPT_CANCEL_TARGET) return cancelRows(prisma, message.targetId);
+  if (message.targetTypeCode === STOCK_DIRECT_REGISTRATION) return directRegistrationRows(prisma, customs, message.targetId);
   const receipt = await prisma.goods_receipt.findUniqueOrThrow({
     where: { goods_receipt_id: message.targetId },
     select: {
@@ -214,6 +216,36 @@ async function allocationRows(prisma: PrismaService, customs: CustomsClearances,
     qty: mine,
     inspected: inbound.inspection_required,
   };
+  return [rowOf(receipt, share, await customs.forReceipt(orderLine))];
+}
+
+/**
+ * 재고 직접 등록을 [발주 연결]한 것(omf-all-around#383) — 이은 ERP P/O 라인 한 행. 입고 전표가 없어 등록번호가 인터페이스 키이고,
+ * 입고 일시는 «이은 시각»이다(ERP 가 이 입고를 아는 때 · 반영 시각은 연결 전이라 이미 지난 날일 수 있다).
+ * 검사는 직접 등록이 늘 생략으로 남겨 INSPECT_FLAG 는 N 이다.
+ */
+async function directRegistrationRows(prisma: PrismaService, customs: CustomsClearances, id: bigint): Promise<RowDraft[]> {
+  const registration = await prisma.stock_direct_registration.findUniqueOrThrow({
+    where: { stock_direct_registration_id: id },
+    select: { registration_no: true, plant_id: true, item_id: true, qty: true, uom_id: true, purchase_order_line_id: true, linked_at: true },
+  });
+  const at = `재고 직접 등록 ${registration.registration_no}`;
+  if (registration.purchase_order_line_id === null || registration.linked_at === null) throw new Error(`${at} — 이은 P/O 라인이 없다`);
+  if (registration.registration_no.length > POP_INF_KEY_LENGTH) {
+    throw new Error(`${at} — 등록번호가 인터페이스 키 칸(${POP_INF_KEY_LENGTH}자)보다 길다`);
+  }
+  const [orderLine, item, uom, plant] = await Promise.all([
+    prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: registration.purchase_order_line_id }, select: ORDER_LINE }),
+    prisma.item.findUniqueOrThrow({ where: { item_id: registration.item_id }, select: { item_code: true, base_uom_id: true } }),
+    prisma.uom.findUniqueOrThrow({ where: { uom_id: registration.uom_id }, select: { uom_code: true } }),
+    prisma.plant.findUniqueOrThrow({ where: { plant_id: registration.plant_id }, select: { plant_code: true, timezone_code: true } }),
+  ]);
+  if (orderLine.purchase_order.erp_purchase_order_no === null) return [];
+  if (registration.uom_id !== item.base_uom_id || orderLine.uom_id !== registration.uom_id) {
+    throw new Error(`${at} — 단위가 품목 기본단위·발주 라인과 달라 환산이 필요하다`);
+  }
+  const receipt: Receipt = { goods_receipt_no: registration.registration_no, receipt_datetime: registration.linked_at, plant };
+  const share: Share = { orderLine, itemCode: item.item_code, uomCode: uom.uom_code, qty: registration.qty, inspected: false };
   return [rowOf(receipt, share, await customs.forReceipt(orderLine))];
 }
 
