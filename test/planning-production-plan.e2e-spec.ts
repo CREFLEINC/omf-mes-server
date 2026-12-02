@@ -813,8 +813,11 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
   });
 
   describe('계획 교대 — 라인을 정한 계획은 교대를 가진다(사용자 2026-12-02)', () => {
+    // 한 칸(라인·날·교대)에 계획 하나라 계획마다 날을 달리 준다.
+    let day = 0;
+    const nextDate = (): string => `2026-12-${String(day += 1).padStart(2, '0')}`;
     const post = (body: object) => request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie)
-      .set('Idempotency-Key', randomUUID()).send({ productionOrderId: orderWId, planDate: '2026-11-25', plannedQty: 3, uomId, bomId, routingId, ...body });
+      .set('Idempotency-Key', randomUUID()).send({ productionOrderId: orderWId, planDate: nextDate(), plannedQty: 3, uomId, bomId, routingId, ...body });
     const put = async (planId: number, body: object) => request(app.getHttpServer()).put(`/api/planning/production-plans/${planId}`).set('Cookie', cookie)
       .set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(planId)).send(body);
     const errorsOf = (response: request.Response) => (response.body.errors as { field?: string; code: string }[]).map((error) => [error.field, error.code]);
@@ -832,7 +835,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       expect(validator('GET /planning/production-plans/{productionPlanId}')(detail.body)).toBe(true);
       expect(detail.body.plannedShiftId).toBe(shiftId);
       const list = await request(app.getHttpServer()).get('/api/planning/production-plans').set('Cookie', cookie)
-        .query({ productionOrderId: orderWId, planDateFrom: '2026-11-25', planDateTo: '2026-11-25' }).expect(200);
+        .query({ productionOrderId: orderWId, planDateFrom: created.body.planDate as string, planDateTo: created.body.planDate as string }).expect(200);
       expect((list.body.items as { productionPlanId: number; plannedShiftId?: number }[]).find((row) => row.productionPlanId === planId)?.plannedShiftId).toBe(shiftId);
 
       const bare = await post({}).expect(201);
@@ -902,6 +905,171 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       const refused = await shifts.update(undefined, freeId, free.version_no, { ...body, shiftCode: `${PREFIX}-FREE2` }).catch((error: unknown) => error);
       expect((refused as { getResponse: () => { errors: { field: string; code: string }[] } }).getResponse().errors).toMatchObject([{ field: 'shiftCode', code: 'INVALID' }]);
       expect((await prisma.shift.findUniqueOrThrow({ where: { shift_id: free.shift_id } })).shift_code).toBe(`${PREFIX}-FREE`);
+    });
+  });
+
+  describe('W/O 에 계획 교대 잇기(사용자 2026-12-02)', () => {
+    const D = (day: number): string => `2027-03-${String(day).padStart(2, '0')}`;
+    const confirmed = async (planDate: string, plannedShiftId: number, plannedQty = 5) => {
+      const created = await request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ productionOrderId: orderWId, planDate, plannedQty, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId }).expect(201);
+      await confirmPlan(created.body.productionPlanId as number);
+      return (await workOrdersOf(created.body.productionPlanId as number))
+        .map((workOrder) => [Number(workOrder.planned_shift_id), workOrder.planned_start_at?.toISOString(), workOrder.planned_end_at?.toISOString()]);
+    };
+
+    it('교대가 있는 계획을 확정하면 W/O 의 교대와 시각이 그 교대다 — 근무일 하루(07:00 부터 24시간)가 아니다', async () => {
+      // 픽스처 교대 09:00~21:00(공장 시각 +07:00) — 가장 이른 활성 교대는 07:00 주간이다.
+      expect(await confirmed(D(1), shiftId)).toEqual(Array.from({ length: 3 }, () => [shiftId, `${D(1)}T02:00:00.000Z`, `${D(1)}T14:00:00.000Z`]));
+    });
+
+    it('야간 교대는 다음 날 끝난다', async () => {
+      const night = Number((await prisma.shift.findFirstOrThrow({ where: { plant_id: plantId, shift_code: `${PREFIX}-NIGHT` } })).shift_id);
+      // 야간 19:00~07:00.
+      expect(await confirmed(D(2), night)).toEqual(Array.from({ length: 3 }, () => [night, `${D(2)}T12:00:00.000Z`, `${D(3)}T00:00:00.000Z`]));
+    });
+
+    it('표준 C/T 가 있는 공정은 교대 시작 + 예상 소요시간에 끝난다 — 없는 공정은 교대 끝까지다', async () => {
+      await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: 60 } });
+      try {
+        // 수량 5 × 60초 = 5분.
+        expect(await confirmed(D(4), shiftId)).toEqual([
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T02:05:00.000Z`],
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
+        ]);
+      } finally {
+        await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: null } });
+      }
+    });
+
+    it('저장한 뒤 사용 중지된 교대여도 확정은 그 교대의 시각을 쓴다', async () => {
+      const created = await request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ productionOrderId: orderWId, planDate: D(5), plannedQty: 5, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId }).expect(201);
+      const planId = created.body.productionPlanId as number;
+      await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: false } });
+      try {
+        await confirmPlan(planId);
+      } finally {
+        await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: true } });
+      }
+      const [workOrder] = await workOrdersOf(planId);
+      expect([Number(workOrder.planned_shift_id), workOrder.planned_start_at?.toISOString()]).toEqual([shiftId, `${D(5)}T02:00:00.000Z`]);
+    });
+  });
+
+  describe('한 칸에 계획 하나 — 라인·날·교대(사용자 2026-12-02)', () => {
+    const D = (day: number): string => `2027-02-${String(day).padStart(2, '0')}`;
+    let night = 0;
+    let line3 = 0;
+    const orderOf = async (key: string): Promise<number> => {
+      const base = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: BigInt(orderWId) } });
+      return Number((await prisma.production_order.create({ data: {
+        production_order_no: `${PREFIX}-PO-SL-${key}`, business_unit_id: base.business_unit_id, plant_id: base.plant_id, item_id: base.item_id,
+        order_qty: 1000, uom_id: base.uom_id, status_code: 'RECEIVED',
+      } })).production_order_id);
+    };
+    const post = (planDate: string, body: object = {}, productionOrderId = orderWId) => request(app.getHttpServer()).post('/api/planning/production-plans')
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+      .send({ productionOrderId, planDate, plannedQty: 1, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId, ...body });
+    const put = async (planId: number, body: object) => request(app.getHttpServer()).put(`/api/planning/production-plans/${planId}`).set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(planId)).send(body);
+    const created = async (planDate: string, body: object = {}): Promise<number> => (await post(planDate, body).expect(201)).body.productionPlanId as number;
+    /** 이관 전부터 그 칸에 겹쳐 있던 작성중 계획 — API 는 이제 못 만들어 직접 넣는다. */
+    const legacy = async (key: string, planDate: string): Promise<number> => Number((await prisma.production_plan.create({ data: {
+      production_order_id: BigInt(orderWId), plan_no: `${PREFIX}-PP-LEG-${key}`, plan_date: new Date(`${planDate}T00:00:00.000Z`), planned_qty: 1,
+      uom_id: BigInt(uomId), bom_id: BigInt(bomId), routing_id: BigInt(routingId), planned_line_id: BigInt(lineId), planned_shift_id: BigInt(shiftId), status_code: 'DRAFT',
+    } })).production_plan_id);
+    const occupied = (response: request.Response) => [response.status, response.body.code, response.body.meta?.productionPlanId];
+
+    beforeAll(async () => {
+      night = Number((await prisma.shift.findFirstOrThrow({ where: { plant_id: plantId, shift_code: `${PREFIX}-NIGHT` } })).shift_id);
+      line3 = Number((await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN3`, line_name: '계획조회검사셋째라인' } })).production_line_id);
+    });
+
+    it('같은 라인·날·교대에 둘째 계획을 등록하면 409 LINE_SHIFT_OCCUPIED — meta 에 먼저 있는 계획이 온다', async () => {
+      const first = (await post(D(1)).expect(201)).body as { productionPlanId: number; planNo: string };
+      const other = await orderOf('A');
+      const refused = await post(D(1), {}, other).expect(409);
+      expect(validator('POST /planning/production-plans', '409')(refused.body)).toBe(true);
+      expect(refused.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED' });
+      expect(refused.body.meta).toEqual({
+        field: 'plannedShiftId', productionLineId: lineId, planDate: D(1), shiftId,
+        productionPlanId: first.productionPlanId, planNo: first.planNo, productionOrderId: orderWId, productionOrderNo: `${PREFIX}-PO-W`,
+      });
+      expect(await prisma.production_plan.count({ where: { production_order_id: BigInt(other) } })).toBe(0);
+    });
+
+    it('라인·날·교대 중 하나만 달라도 등록된다 — 라인 없는 계획은 칸이 없어 몇 개든 된다', async () => {
+      await post(D(2)).expect(201);
+      await post(D(3)).expect(201);
+      await post(D(2), { plannedShiftId: night }).expect(201);
+      await post(D(2), { plannedLineId: line3 }).expect(201);
+      await post(D(2), { plannedLineId: undefined, plannedShiftId: undefined }).expect(201);
+      await post(D(2), { plannedLineId: undefined, plannedShiftId: undefined }).expect(201);
+    });
+
+    it('수정으로 남의 칸에 옮기면 409, 칸을 안 바꾸는 수정은 겹친 옛 계획도 된다', async () => {
+      const holder = await created(D(4));
+      const mover = await created(D(5));
+      const nightPlan = await created(D(4), { plannedShiftId: night });
+      const otherLine = await created(D(4), { plannedLineId: line3 });
+      // 날·교대·라인 어느 쪽으로 옮겨도 그 칸이 차 있으면 409 다.
+      expect(occupied(await put(mover, { planDate: D(4) }))).toEqual([409, 'LINE_SHIFT_OCCUPIED', holder]);
+      expect(occupied(await put(nightPlan, { plannedShiftId: shiftId }))).toEqual([409, 'LINE_SHIFT_OCCUPIED', holder]);
+      expect(occupied(await put(otherLine, { plannedLineId: lineId }))).toEqual([409, 'LINE_SHIFT_OCCUPIED', holder]);
+      expect(await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: BigInt(mover) } }))
+        .toMatchObject({ plan_date: new Date(`${D(5)}T00:00:00.000Z`), version_no: 1 });
+      // 빈 칸으로는 옮긴다.
+      expect((await put(mover, { planDate: D(6) })).status).toBe(200);
+
+      // 이관 전부터 겹쳐 있던 계획 — 칸을 그대로 두는 수정(같은 값을 다시 보내도)은 된다.
+      const overlapped = await legacy('1', D(4));
+      const kept = await put(overlapped, { plannedQty: 2, planDate: D(4), plannedLineId: lineId, plannedShiftId: shiftId });
+      expect([kept.status, kept.body.plannedQty]).toEqual([200, 2]);
+    });
+
+    it('겹친 작성중 계획은 확정이 409 — 그 칸의 다른 계획이 비키면 확정된다', async () => {
+      const holder = await created(D(7));
+      const overlapped = await legacy('2', D(7));
+      const refused = await request(app.getHttpServer()).post(`/api/planning/production-plans/${overlapped}:confirm`).set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(overlapped));
+      expect(occupied(refused)).toEqual([409, 'LINE_SHIFT_OCCUPIED', holder]);
+      expect(validator('POST /planning/production-plans/{productionPlanId}:confirm', '409')(refused.body)).toBe(true);
+      expect(await workOrdersOf(overlapped)).toHaveLength(0);
+
+      expect((await put(holder, { planDate: D(8) })).status).toBe(200);
+      // 그 칸에 자기 자신만 남았다 — 자기 자신은 겹침이 아니다.
+      expect((await confirmPlan(overlapped)).body.statusCode).toBe('CONFIRMED');
+    });
+
+    it('W/O 가 모두 취소된 계획과 취소된 ERP W/O 의 계획은 칸을 비운다', async () => {
+      const other = await orderOf('B');
+      const confirmed = await created(D(9));
+      await confirmPlan(confirmed);
+      expect(occupied(await post(D(9), {}, other))).toEqual([409, 'LINE_SHIFT_OCCUPIED', confirmed]);
+      const [firstWorkOrder] = await workOrdersOf(confirmed);
+      await prisma.work_order.update({ where: { work_order_id: firstWorkOrder.work_order_id }, data: { status_code: 'CANCELLED' } });
+      // W/O 가 하나라도 살아 있으면 아직 그 칸의 계획이다.
+      expect(occupied(await post(D(9), {}, other))).toEqual([409, 'LINE_SHIFT_OCCUPIED', confirmed]);
+      await prisma.work_order.updateMany({ where: { production_plan_id: BigInt(confirmed) }, data: { status_code: 'CANCELLED' } });
+      await post(D(9), {}, other).expect(201);
+
+      const dead = await orderOf('C');
+      const deadPlan = (await post(D(10), {}, dead).expect(201)).body.productionPlanId as number;
+      expect(occupied(await post(D(10), {}, other))).toEqual([409, 'LINE_SHIFT_OCCUPIED', deadPlan]);
+      await prisma.production_order.update({ where: { production_order_id: BigInt(dead) }, data: { status_code: 'CANCELLED' } });
+      await post(D(10), {}, other).expect(201);
+    });
+
+    it('⭐ 같은 칸에 동시에 5건을 등록해도 1건만 통과한다 — ERP W/O 가 서로 달라도', async () => {
+      const orders = await Promise.all(['R1', 'R2', 'R3', 'R4', 'R5'].map((key) => orderOf(key)));
+      const responses = await Promise.all(orders.map((order) => post(D(11), {}, order)));
+      expect(responses.map((response) => response.status).sort()).toEqual([201, 409, 409, 409, 409]);
+      expect(responses.filter((response) => response.status === 409).every((response) => response.body.code === 'LINE_SHIFT_OCCUPIED')).toBe(true);
+      expect(await prisma.production_plan.count({
+        where: { planned_line_id: BigInt(lineId), plan_date: new Date(`${D(11)}T00:00:00.000Z`), planned_shift_id: BigInt(shiftId) },
+      })).toBe(1);
     });
   });
 
@@ -1197,10 +1365,15 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       return (ifMatch === undefined ? call : call.set('If-Match', ifMatch)).send(body);
     };
     const put = async (planId: number, body: object) => (await send('put', `/${planId}`, body, await etagOf(planId)).expect(200)).body;
-    const create = async (extra: object) =>
-      (await send('post', '', {
-        productionOrderId: orderId, planDate: HOLIDAY, plannedQty: 1, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId, ...extra,
+    // 같은 날·같은 교대의 계획 여럿 — 한 칸에 계획 하나라 계획마다 라인을 새로 만든다(캘린더는 공장에 걸려 라인이 달라도 판정이 같다).
+    let lines = 0;
+    const create = async (extra: object) => {
+      const line = await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-HL${String(lines += 1)}`, line_name: '계획조회검사휴일라인' } });
+      return (await send('post', '', {
+        productionOrderId: orderId, planDate: HOLIDAY, plannedQty: 1, uomId, bomId, routingId,
+        plannedLineId: Number(line.production_line_id), plannedShiftId: shiftId, ...extra,
       }).expect(201)).body;
+    };
 
     beforeAll(async () => {
       const base = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: BigInt(orderWId) } });

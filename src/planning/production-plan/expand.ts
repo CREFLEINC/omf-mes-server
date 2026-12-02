@@ -13,7 +13,9 @@ export interface PlanToExpand {
   plannedQty: Prisma.Decimal;
   uomId: bigint;
   operationIds: bigint[];
-  /** 계획일의 근무일 하루 — 전개분 전부가 같은 창을 갖는다. */
+  /** 계획의 교대(사용자 2026-12-02) — 전개분의 교대가 된다. 라인 없는 계획·교대 없는 옛 계획은 null. */
+  shiftId: bigint | null;
+  /** 계획 교대의 시작~끝, 교대가 없으면 계획일의 근무일 하루 — 전개분 전부가 같은 창을 갖는다. */
   window: PlanWindow;
   operationWindows?: ReadonlyMap<bigint, PlanWindow>;
   /** 계획의 라인과 그 라인의 기본 위치 셋. 계획에 라인이 없으면 넷 다 비운다. */
@@ -82,6 +84,7 @@ export function workOrderRows(
       default_scrap_location_id: null,
       planned_equipment_id: resource?.equipmentId ?? null,
       planned_mold_id: resource?.moldId ?? null,
+      planned_shift_id: plan.shiftId,
       work_order_type_code: WORK_ORDER_DEFAULT_TYPE,
       priority_no: WORK_ORDER_DEFAULT_PRIORITY,
       status_code: WORK_ORDER_INITIAL_STATUS,
@@ -99,7 +102,8 @@ export function workOrderRows(
       planned_equipment_id: supplement.equipmentId,
       planned_mold_id: supplement.moldId,
       responsible_worker_id: supplement.workerId,
-      planned_shift_id: supplement.shiftId,
+      // 공정마다 고른 교대가 먼저고, 고르지 않은 공정은 계획의 교대를 따른다(4M 에서 바꿀 수 있다).
+      planned_shift_id: supplement.shiftId ?? plan.shiftId,
     };
   });
 }
