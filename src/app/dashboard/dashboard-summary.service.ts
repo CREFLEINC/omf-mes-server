@@ -174,7 +174,8 @@ export class DashboardSummaryService {
         FROM (
           SELECT ro.standard_cycle_time_sec AS cycle_sec,
             pr.good_qty + pr.defect_qty + pr.hold_qty + pr.scrap_qty + pr.rework_qty AS qty,
-            COALESCE(NULLIF(m.cavity_count, 0), 1) AS cavity,
+            -- 사용 캐비티(사용자 2026-12-02) — 실적에 남긴 그때 값, 없으면(이 칸 전 실적) 금형의 지금 사용 캐비티.
+            COALESCE(pr.mold_active_cavity_count, m.active_cavity_count, NULLIF(m.cavity_count, 0), 1) AS cavity,
             (ro.standard_cycle_time_sec > 0 AND pr.equipment_id IS NOT NULL) IS TRUE AS measurable
           FROM production.production_result pr
           JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id

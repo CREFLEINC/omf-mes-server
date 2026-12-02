@@ -21,6 +21,12 @@ export interface ItemResourceMapView {
   moldId: number | null;
   moldCode: string | null;
   moldName: string | null;
+  /** 금형 캐비티·사용 캐비티(표시용) — 계획의 기준 수량이 기본 연결의 사용 캐비티를 쓴다. */
+  moldCavityCount: number | null;
+  moldActiveCavityCount: number | null;
+  /** 생산 전환 시간(분) — null 은 미등록. 자동 분배의 교대별 최대 수량이 뺀다(사용자 2026-12-02). */
+  moldChangeMinutes: number | null;
+  purgeMinutes: number | null;
   isDefault: boolean;
   priorityNo: number;
   isActive: boolean;
@@ -35,6 +41,8 @@ export interface ItemResourceMapCreate {
   processId?: number | null;
   equipmentId?: number | null;
   moldId?: number | null;
+  moldChangeMinutes?: number | null;
+  purgeMinutes?: number | null;
   isDefault?: boolean;
   priorityNo?: number;
   remarks?: string | null;
@@ -45,6 +53,8 @@ export interface ItemResourceMapUpdate {
   processId?: number | null;
   equipmentId?: number | null;
   moldId?: number | null;
+  moldChangeMinutes?: number | null;
+  purgeMinutes?: number | null;
   isDefault?: boolean;
   priorityNo?: number;
   isActive?: boolean;
@@ -62,7 +72,7 @@ export interface ItemResourceMapQuery {
 const INCLUDE = {
   process: { select: { process_code: true, process_name: true } },
   equipment: { select: { equipment_code: true, equipment_name: true, production_line_id: true } },
-  mold: { select: { mold_code: true, mold_name: true } },
+  mold: { select: { mold_code: true, mold_name: true, cavity_count: true, active_cavity_count: true } },
 } as const;
 
 type MapRow = Prisma.item_resource_mapGetPayload<{ include: typeof INCLUDE }>;
@@ -125,6 +135,8 @@ export class ItemResourceMapService {
           process_id: target.processId,
           equipment_id: target.equipmentId,
           mold_id: target.moldId,
+          mold_change_minutes: input.moldChangeMinutes ?? null,
+          purge_minutes: input.purgeMinutes ?? null,
           is_default: input.isDefault ?? false,
           priority_no: input.priorityNo ?? 100,
           remarks: input.remarks ?? null,
@@ -165,6 +177,8 @@ export class ItemResourceMapService {
           process_id: target.processId,
           equipment_id: target.equipmentId,
           mold_id: target.moldId,
+          ...(input.moldChangeMinutes === undefined ? {} : { mold_change_minutes: input.moldChangeMinutes }),
+          ...(input.purgeMinutes === undefined ? {} : { purge_minutes: input.purgeMinutes }),
           ...(input.isDefault === undefined ? {} : { is_default: input.isDefault }),
           ...(input.priorityNo === undefined ? {} : { priority_no: input.priorityNo }),
           ...(input.isActive === undefined ? {} : { is_active: input.isActive }),
@@ -256,6 +270,10 @@ function view(row: MapRow): ItemResourceMapView {
     moldId: num(row.mold_id),
     moldCode: row.mold?.mold_code ?? null,
     moldName: row.mold?.mold_name ?? null,
+    moldCavityCount: row.mold?.cavity_count ?? null,
+    moldActiveCavityCount: row.mold === null ? null : (row.mold.active_cavity_count ?? row.mold.cavity_count),
+    moldChangeMinutes: row.mold_change_minutes,
+    purgeMinutes: row.purge_minutes,
     isDefault: row.is_default,
     priorityNo: row.priority_no,
     isActive: row.is_active,

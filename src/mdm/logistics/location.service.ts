@@ -89,6 +89,8 @@ export interface LocationQuery extends ReferenceQuery {
   locationCode?: string;
   parentLocationId?: number;
   locationLevelCode?: string;
+  /** 그 품목을 지정 품목으로 둔 위치만 — 창고 없이 받는다(재고 직접 등록 자동 채움 · omf-all-around#376). */
+  itemId?: number;
 }
 
 type LocationRow = Prisma.locationGetPayload<object>;
@@ -111,7 +113,7 @@ export class LocationService {
 
   async list(query: LocationQuery): Promise<PagedResponse<LocationView>> {
     // 「Location 은 창고를 고른 뒤에 본다」(G-8) — 코드 스캔 한 건만 창고 없이 받는다(#292).
-    if (query.warehouseId === undefined && query.locationCode === undefined) {
+    if (query.warehouseId === undefined && query.locationCode === undefined && query.itemId === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         { scope: 'field', field: 'warehouseId', code: ERROR_CODE.REQUIRED, message: '창고를 고르세요 — 위치 코드로 한 건을 찾을 때만 창고 없이 받습니다.' },
       ]);
@@ -125,6 +127,7 @@ export class LocationService {
       // 수천 건인 창고를 구역 → 랙 → 층·셀 순으로 펼쳐 받는다.
       ...(query.parentLocationId === undefined ? {} : { parent_location_id: query.parentLocationId }),
       ...(query.locationLevelCode === undefined ? {} : { location_level_code: query.locationLevelCode }),
+      ...(query.itemId === undefined ? {} : { location_item: { some: { item_id: query.itemId } } }),
     });
     const [rows, total] = await Promise.all([
       this.prisma.location.findMany({

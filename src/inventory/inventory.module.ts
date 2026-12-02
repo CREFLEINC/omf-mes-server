@@ -4,6 +4,7 @@ import { IdempotencyModule } from '../common/idempotency';
 import { ApprovalModule } from '../core/approval';
 import { DocumentStateModule } from '../core/document-state';
 import { InventoryPostingModule } from '../core/inventory-posting';
+import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
 import { PrismaModule } from '../prisma/prisma.module';
 import { InventoryAdjustmentController } from './adjustment/inventory-adjustment.controller';
@@ -13,6 +14,11 @@ import { InventoryAdjustmentService } from './adjustment/inventory-adjustment.se
 import { InventoryBalanceController } from './balance/inventory-balance.controller';
 import { InventoryBalanceService } from './balance/inventory-balance.service';
 import { InventoryCountController } from './count/inventory-count.controller';
+import { DirectRegistrationLotController } from './direct-registration/direct-registration-lot.controller';
+import { DirectRegistrationLotQueryService } from './direct-registration/direct-registration-lot-query.service';
+import { StockDirectRegistrationController } from './direct-registration/stock-direct-registration.controller';
+import { StockDirectRegistrationQueryService } from './direct-registration/stock-direct-registration-query.service';
+import { StockDirectRegistrationService } from './direct-registration/stock-direct-registration.service';
 import { InventoryCountCloseService } from './count/inventory-count-close.service';
 import { InventoryCountCreateService } from './count/inventory-count-create.service';
 import { InventoryCountQueryService } from './count/inventory-count-query.service';
@@ -44,6 +50,8 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     ApprovalModule,
     InventoryPostingModule,
     DocumentStateModule,
+    // 재고 직접 등록(omf-all-around#376) — 반영이 LOT 을 만든다.
+    LotRegistryModule,
   ],
   controllers: [
     InventoryTransactionController,
@@ -52,6 +60,8 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryAdjustmentController,
     InventoryCountController,
     HandlingUnitController,
+    StockDirectRegistrationController,
+    DirectRegistrationLotController,
   ],
   providers: [
     InventoryTransactionService,
@@ -69,6 +79,9 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     HandlingUnitService,
     HandlingUnitContentService,
     HandlingUnitPackService,
+    StockDirectRegistrationQueryService,
+    DirectRegistrationLotQueryService,
+    StockDirectRegistrationService,
   ],
 })
 export class InventoryModule {}

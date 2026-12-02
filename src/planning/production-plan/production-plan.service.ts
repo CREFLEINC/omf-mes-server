@@ -9,14 +9,20 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { scopeWhere } from '../production-order/production-order-scope';
 import { assertPlannableRouting } from '../routing/routing.service';
+import { detachCancelledWorkOrders } from './detach-cancelled-work-orders';
 import { assertOrderBom } from './master-choice';
 import { assertWithinOrder, precheckWithinOrder } from './plan-quantity';
 import { assertPlanShift } from './plan-shift';
+import { assertSlotFree, planSlotOf, sameSlot } from './plan-slot';
 import { ProductionPlanView, planViews } from './production-plan-view';
 
 /** 조회 2 + CRUD 3(PR ①a·②) — `:confirm` 은 PR ③ 몫이다. */
 export interface ProductionPlanListQuery {
   productionOrderId?: number;
+  /** 계획의 공장(ERP W/O 의 공장) · 계획 라인 · 계획 교대 — 라인·교대별 계획판이 한 칸을 찾는다(사용자 2026-12-02). */
+  plantId?: number;
+  plannedLineId?: number;
+  plannedShiftId?: number;
   statusCode?: string;
   planDateFrom?: string;
   planDateTo?: string;
@@ -94,8 +100,11 @@ export class ProductionPlanService {
   async list(query: ProductionPlanListQuery, scope: bigint[] | null): Promise<PagedResponse<ProductionPlanView>> {
     const page = pageRequest(query);
     const where: Prisma.production_planWhereInput = {
-      ...planScopeWhere(scope),
+      // 데이터 범위와 공장 조건은 둘 다 ERP W/O 의 공장을 본다 — 겹쳐 쓰지 않게 AND 로 묶는다(범위 밖 공장을 주면 빈 목록).
+      AND: [planScopeWhere(scope), query.plantId === undefined ? {} : { production_order: { plant_id: BigInt(query.plantId) } }],
       ...filter('production_order_id', query.productionOrderId),
+      ...filter('planned_line_id', query.plannedLineId),
+      ...filter('planned_shift_id', query.plannedShiftId),
       // `statusCode` 는 값 목록 검사를 하지 않는다(조회 전용 · ERP W/O 목록 선례).
       ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
       ...planDateWhere(query.planDateFrom, query.planDateTo),
@@ -174,6 +183,10 @@ export class ProductionPlanService {
             await tx.$queryRaw`SELECT 1 FROM planning.production_plan WHERE production_plan_id = ${BigInt(body.splitOfPlanId.sourcePlanId)} FOR KEY SHARE`;
           }
           await assertWithinOrder(tx, BigInt(body.productionOrderId), new Prisma.Decimal(body.plannedQty), 'plannedQty');
+          // ERP W/O 행 잠금 뒤에 칸을 잠근다 — `plan-slot.ts` 의 잠금 순서.
+          await assertSlotFree(tx, planSlotOf({
+            lineId: idOf(body.plannedLineId) ?? null, planDate: new Date(`${body.planDate}T00:00:00.000Z`), shiftId: idOf(body.plannedShiftId) ?? null,
+          }), null);
           return tx.production_plan.create({
             data: {
               production_order_id: BigInt(body.productionOrderId),
@@ -256,6 +269,10 @@ export class ProductionPlanService {
       }
       // 출처는 날짜를 바꿀 때만 바뀐다 — 전체 본문을 싣는 호출자가 같은 날짜를 다시 보내도 바꾼 것이 아니다.
       const dateChanged = body.planDate !== undefined && body.planDate !== toDateString(locked.plan_date);
+      // 칸(라인·날·교대)을 «바꿀 때만» 본다 — 이미 겹쳐 있던 옛 계획도 수량·비고는 고칠 수 있다(확정이 막는다).
+      const slot = planSlotOf({ lineId, planDate: dateChanged ? new Date(`${body.planDate as string}T00:00:00.000Z`) : locked.plan_date, shiftId });
+      const oldSlot = planSlotOf({ lineId: locked.planned_line_id, planDate: locked.plan_date, shiftId: locked.planned_shift_id });
+      if (!sameSlot(slot, oldSlot)) await assertSlotFree(tx, slot, BigInt(productionPlanId));
       const updated = await tx.production_plan.update({
         where: { production_plan_id: BigInt(productionPlanId) },
         data: {
@@ -295,6 +312,7 @@ export class ProductionPlanService {
       if (children > 0) {
         throw new ConflictException('user', '분할 계획이 매달려 있습니다.', { code: INVALID_STATE });
       }
+      await detachCancelledWorkOrders(tx, [BigInt(productionPlanId)]);
       await tx.production_plan.delete({ where: { production_plan_id: BigInt(productionPlanId) } });
     });
   }

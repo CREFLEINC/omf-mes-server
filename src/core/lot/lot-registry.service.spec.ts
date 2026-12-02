@@ -219,6 +219,16 @@ describe('LotRegistryService', () => {
     expect(calls).toContain('lot_hold.create');
   });
 
+  it('LOT 코어 — 재고 직접 등록 원천은 보류 없이 정상으로 서고 라인을 만지지 않는다(omf-all-around#376)', async () => {
+    const { tx, calls, created } = fake({});
+
+    await service.createWithin(tx, input({ sourceTypeCode: 'STOCK_DIRECT_REGISTRATION', lotTypeCode: 'WIP' }), 7);
+
+    expect(created[0].status_code).toBe('NORMAL');
+    expect(calls).not.toContain('lot_hold.create');
+    expect(calls).not.toContain('line.updateMany');
+  });
+
   it('LOT 코어 — 입하 라인이 아닌 원천은 라인을 만지지 않는다', async () => {
     const { tx, calls } = fake({});
 

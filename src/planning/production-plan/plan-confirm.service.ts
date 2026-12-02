@@ -11,9 +11,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlannableRouting } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
-import { cycleTimeEstimate, cycleTimeWindow } from './standard-cycle-time';
-import { DEFAULT_DAY_START, PlanWindow, dayWindow, timeOfColumn } from './plan-window';
+import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from './standard-cycle-time';
+import { DEFAULT_DAY_START, PlanWindow, dayWindow, shiftWindow, timeOfColumn } from './plan-window';
 import { assertWithinOrder } from './plan-quantity';
+import { assertSlotFree, planSlotOf } from './plan-slot';
 import { assertPlanVersion, lockPlan } from './production-plan.service';
 import { assignResources, readDefaultMaps } from './resource-assign';
 import { ProductionPlanView, planViews } from './production-plan-view';
@@ -62,7 +63,7 @@ export class PlanConfirmService {
     const plan = await client.production_plan.findUnique({
       where: { production_plan_id: BigInt(productionPlanId) },
       select: {
-        planned_qty: true, routing_id: true, status_code: true, uom_id: true, plan_date: true, planned_line_id: true, created_automatically: true,
+        planned_qty: true, routing_id: true, status_code: true, uom_id: true, plan_date: true, planned_line_id: true, planned_shift_id: true, created_automatically: true,
         production_order: { select: { item_id: true, plant_id: true, erp_storage_location_code: true } },
       },
     });
@@ -82,7 +83,7 @@ export class PlanConfirmService {
       select: { predecessor_operation_id: true, successor_operation_id: true, dependency_type_code: true },
     });
     const { item_id: itemId, plant_id: plantId } = plan.production_order;
-    const window = await planWindow(client, plantId, plan.plan_date);
+    const window = await planWindow(client, plantId, plan.plan_date, plan.planned_shift_id);
     const line = await planLine(client, plan.planned_line_id);
     const fg = await resolveFgLocation(client, { plantId, erpCode: plan.production_order.erp_storage_location_code });
     const needs = operations.map((operation) => ({
@@ -95,10 +96,14 @@ export class PlanConfirmService {
     const equipmentLines = await equipmentLinesOf(client, [...resources.values()].map((resource) => resource.equipmentLineId));
     return {
       productionPlanId, statusCode: plan.status_code, itemId, plannedQty: plan.planned_qty, uomId: plan.uom_id,
-      operationIds, window, line, fg, resources, equipmentLines, dependencies,
+      operationIds, shiftId: plan.planned_shift_id, window, line, fg, resources, equipmentLines, dependencies,
       operationWindows: plan.created_automatically ? undefined : new Map(operations.map((operation) => [
         operation.routing_operation_id,
-        cycleTimeWindow(window, cycleTimeEstimate(plan.planned_qty, operation.standard_cycle_time_sec).expectedDurationSec),
+        cycleTimeWindow(window, cycleTimeEstimate(
+          plan.planned_qty,
+          operation.standard_cycle_time_sec,
+          standardCycleQty(operation.mold_required, resources.get(operation.routing_operation_id)?.moldActiveCavity),
+        ).expectedDurationSec),
       ])),
     };
   }
@@ -158,6 +163,8 @@ export class PlanConfirmService {
 
     // 작성 → 확정은 합계를 바꾸지 않는다 — 오더 수량이 줄어 이미 넘은 계획이 확정되는 것을 막는다.
     await assertWithinOrder(tx, locked.production_order_id, new Prisma.Decimal(0));
+    // 이관 전부터 겹쳐 있던 작성중 계획은 여기서 걸린다 — 그 칸의 다른 계획을 옮기거나 지운 뒤 확정한다.
+    await assertSlotFree(tx, planSlotOf({ lineId: locked.planned_line_id, planDate: locked.plan_date, shiftId: locked.planned_shift_id }), productionPlanId);
 
     const created = await tx.work_order.createManyAndReturn({
       data: workOrderRows({ ...plan, fg }, workOrderNos, appUserId, supplements),
@@ -205,12 +212,20 @@ async function planLine(client: Prisma.TransactionClient, lineId: bigint | null)
   };
 }
 
-/** 근무일 하루 — 가장 이른 활성 교대 시작부터 24시간. 교대가 없으면 08:00 부터다. */
-async function planWindow(client: Prisma.TransactionClient, plantId: bigint, planDate: Date): Promise<PlanWindow> {
-  const [plant, firstShift] = await Promise.all([
+/**
+ * 계획에 교대가 있으면 그 교대의 시작~끝이다(자정을 넘는 교대는 다음 날 끝난다 · 사용자 2026-12-02) — 저장한 뒤 사용 중지된 교대여도 그 시각을 쓴다.
+ * 교대가 없으면 근무일 하루 — 가장 이른 활성 교대 시작부터 24시간이고, 활성 교대가 없으면 08:00 부터다.
+ */
+async function planWindow(client: Prisma.TransactionClient, plantId: bigint, planDate: Date, shiftId: bigint | null): Promise<PlanWindow> {
+  const [plant, shift, firstShift] = await Promise.all([
     client.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } }),
+    shiftId === null ? null : client.shift.findUnique({ where: { shift_id: shiftId }, select: { start_time: true, end_time: true } }),
     client.shift.findFirst({ where: { plant_id: plantId, is_active: true }, orderBy: { start_time: 'asc' }, select: { start_time: true } }),
   ]);
+  const date = planDate.toISOString().slice(0, 10);
+  if (shift !== null) {
+    return shiftWindow(date, { startTime: timeOfColumn(shift.start_time), endTime: timeOfColumn(shift.end_time) }, plant.timezone_code);
+  }
   const dayStart = firstShift === null ? DEFAULT_DAY_START : timeOfColumn(firstShift.start_time);
-  return dayWindow(planDate.toISOString().slice(0, 10), dayStart, plant.timezone_code);
+  return dayWindow(date, dayStart, plant.timezone_code);
 }

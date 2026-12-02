@@ -2,7 +2,13 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { NO_WIP_QUANTITY, WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
+import {
+  NO_WIP_QUANTITY,
+  STOCK_DIRECT_REGISTRATION_SOURCE,
+  WORK_ORDER_LOT_SOURCE,
+  wipQuantities,
+  wipRemaining,
+} from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isPreviousOperation } from './wip-input-rules';
 
@@ -29,21 +35,41 @@ export interface WipInputLot {
 export async function assertWipInput(prisma: PrismaService, workOrder: WipInputWorkOrder, lot: WipInputLot): Promise<void> {
   if (lot.item_id !== workOrder.item_id) throw one(field('lotId', ERROR_CODE.INVALID, '다른 품목의 반제품입니다.'));
   const { routing_id, operation_seq } = workOrder.routing_operation;
-  const [produced, before] = await Promise.all([
-    lot.source_type_code === WORK_ORDER_LOT_SOURCE
-      ? prisma.work_order.findUnique({
-          where: { work_order_id: lot.source_id },
-          select: { routing_operation: { select: { process_id: true } } },
-        })
-      : null,
+  const [producedProcessId, before] = await Promise.all([
+    producedProcessOf(prisma, lot),
     prisma.routing_operation.findMany({
       where: { routing_id, operation_seq: { lt: operation_seq } },
       select: { operation_seq: true, process_id: true },
     }),
   ]);
-  if (produced === null || !isPreviousOperation(before, operation_seq, produced.routing_operation.process_id)) {
+  if (producedProcessId === null || !isPreviousOperation(before, operation_seq, producedProcessId)) {
     throw one(field('lotId', ERROR_CODE.INVALID, '이 W/O 의 앞 공정 반제품이 아닙니다.'));
   }
+}
+
+/**
+ * 반제품을 만든 공정(공정 마스터) — W/O 가 만든 것은 그 W/O 공정, 재고 직접 등록은 등록 기록의 출처 공정(투입할 공정의
+ * 바로 앞 공정 · omf-all-around#376)이다. 다른 원천은 반제품 투입을 받지 않는다(null).
+ */
+export async function producedProcessOf(
+  prisma: Pick<PrismaService, 'work_order' | 'stock_direct_registration'>,
+  lot: Pick<WipInputLot, 'source_type_code' | 'source_id'>,
+): Promise<bigint | null> {
+  if (lot.source_type_code === WORK_ORDER_LOT_SOURCE) {
+    const workOrder = await prisma.work_order.findUnique({
+      where: { work_order_id: lot.source_id },
+      select: { routing_operation: { select: { process_id: true } } },
+    });
+    return workOrder?.routing_operation.process_id ?? null;
+  }
+  if (lot.source_type_code === STOCK_DIRECT_REGISTRATION_SOURCE) {
+    const registration = await prisma.stock_direct_registration.findUnique({
+      where: { stock_direct_registration_id: lot.source_id },
+      select: { source_process_id: true },
+    });
+    return registration?.source_process_id ?? null;
+  }
+  return null;
 }
 
 /**

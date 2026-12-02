@@ -15,6 +15,7 @@ export {
   LOT_SPLIT_SOURCE,
   MATERIAL_LOT_BATCH_SOURCE,
   PRODUCT_LOT_SPLIT_SOURCE,
+  STOCK_DIRECT_REGISTRATION_SOURCE,
   WORK_ORDER_LOT_SOURCE,
 } from './lot-source';
 export * from './production-root';

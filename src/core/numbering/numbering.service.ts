@@ -83,6 +83,8 @@ const DEFAULT_PREFIX: Record<string, string> = {
   SERIAL_NUMBER: 'SN',
   /** 규칙 미등재 — `RC-{YYYYMMDD}-{SEQ4}`. ⭐ 기간 축은 «본문 businessDate» 다(I-17 §6). */
   RECYCLE_ENTRY: 'RC',
+  // 재고 직접 등록(omf-all-around#376).
+  STOCK_DIRECT_REGISTRATION: 'SDR',
   /**
    * 규칙 미등재 — `SH-{YYYYMMDD}-{SEQ4}`.
    * ⚠ 계약 example `SH-2026-0813-0031` 은 형식이 다르다(`-{YYYY}-{MMDD}-`). 저장소 기본 패턴을

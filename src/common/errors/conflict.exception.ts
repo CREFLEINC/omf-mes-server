@@ -78,15 +78,20 @@ export interface OpenSessionView {
 }
 
 export interface ConflictResponse extends ConflictExtra {
-  conflictCause: ConflictCause;
+  conflictCause?: ConflictCause;
   message: string;
 }
 
 export class ConflictException extends HttpException {
   readonly conflict: ConflictResponse;
 
-  constructor(conflictCause: ConflictCause, message: string, extra: ConflictExtra = {}) {
-    super({ conflictCause, message, ...extra }, HttpStatus.CONFLICT);
-    this.conflict = { conflictCause, message, ...extra };
+  /**
+   * `conflictCause` 는 공유계약 G-1 에서 「다시 불러오면 풀리는 충돌」이다 — 다시 불러도 풀리지 않는 업무 거부
+   * (`LINE_SHIFT_OCCUPIED`)는 `null` 을 넘겨 칸을 뺀다. 화면이 그 칸을 보고 「최신 불러오기」를 안내한다.
+   */
+  constructor(conflictCause: ConflictCause | null, message: string, extra: ConflictExtra = {}) {
+    const body: ConflictResponse = { ...(conflictCause === null ? {} : { conflictCause }), message, ...extra };
+    super(body, HttpStatus.CONFLICT);
+    this.conflict = body;
   }
 }

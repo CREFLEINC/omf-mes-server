@@ -1,0 +1,267 @@
+/**
+ * 재고 직접 등록(omf-all-around#376) — 실제 DB 에서 상신 → 결재 → 반영까지 한 번에 돈다(PR #1225 리뷰).
+ * 단위 검사는 Prisma 를 목으로 바꿔 «DB 제약»(`ck_lot_package` 등)과 «한 트랜잭션 반영»을 못 본다 — 그 두 가지가 이 스위트의 몫이다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { hashPassword } from '../src/auth/password';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { seedRoute } from './approval-request.fixture';
+
+const LOGIN_ID = 'e2e-sdr-probe';
+const APPROVER_ID = 'e2e-sdr-approver';
+const PASSWORD = '직접-등록-비밀번호';
+const PREFIX = 'SDRE2E';
+const ROLE = 'E2E_SDR';
+const APPROVER_ROLE = 'E2E_SDR_APPROVER';
+const PERMISSIONS = ['W-01-17'];
+const APPROVER_PERMISSIONS = ['W-CO-09'];
+const APPROVAL_TYPE = 'STOCK_DIRECT_REGISTRATION';
+
+describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let cookie: string[];
+  let approverCookie: string[];
+  let approverUserId: bigint;
+  const routeIds: bigint[] = [];
+
+  let warehouseId: number;
+  let locationId: number;
+  let itemId: number;
+  let packageUomId: number;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+
+    await cleanup();
+    await makeMasters();
+    await makeUsers();
+    // 결재선은 `prisma/seed.ts` 에 0건이라 공통본으로 한 벌 심는다 — 이 상신은 사업부를 싣지 않아 공통본을 고른다.
+    routeIds.push(await seedRoute(prisma, APPROVAL_TYPE, [approverUserId]));
+  });
+
+  afterAll(async () => {
+    await cleanup();
+    await app.close();
+  });
+
+  it('⭐ 자재 등록을 승인하면 같은 트랜잭션에서 LOT · 재고가 생긴다 — 포장 칸이 DB 제약(ck_lot_package)을 통과한다', async () => {
+    const created = await register({ quantity: 10, packageUomId, packageCount: 4, qtyPerPackage: 2.5 }).expect(201);
+    expect(created.body).toMatchObject({ statusCode: 'REGISTERED', lotId: null });
+
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const posted = await detail(created.body.stockDirectRegistrationId);
+    expect(posted.statusCode).toBe('POSTED');
+    expect(posted.lotNo).toEqual(expect.any(String));
+
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(posted.lotId) } });
+    expect(lot.initial_qty.toNumber()).toBe(10);
+    expect(lot.package_count).toBe(4);
+    expect(lot.qty_per_package?.toNumber()).toBe(2.5);
+    expect(lot.source_type_code).toBe(APPROVAL_TYPE);
+
+    const balance = await prisma.inventory_balance.findMany({ where: { lot_id: lot.lot_id } });
+    expect(balance).toHaveLength(1);
+    expect(balance[0]).toMatchObject({ warehouse_id: BigInt(warehouseId), location_id: BigInt(locationId) });
+    expect(balance[0].on_hand_qty.toNumber()).toBe(10);
+  });
+
+  it('포장 수로 나누어떨어지지 않는 수량(10 ÷ 3)은 상신 때 400 이다 — 받아 두면 승인이 DB 제약에 매번 막힌다', async () => {
+    const rejected = await register({ quantity: 10, packageUomId, packageCount: 3, qtyPerPackage: 3.333333 }).expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'qtyPerPackage', code: 'INVALID' });
+  });
+
+  it('반려하면 LOT · 재고 없이 반려로 남고, 고쳐 재상신한 뒤 승인하면 고친 수량으로 반영된다', async () => {
+    const created = await register({ quantity: 7 }).expect(201);
+    await decide(created.body.approvalRequestId, 'reject', { comment: '수량 확인' });
+
+    const rejected = await detail(created.body.stockDirectRegistrationId);
+    // 반려는 결재 상태에 남고 등록은 «등록»인 채다 — 고쳐 재상신할 수 있는 상태다.
+    expect(rejected).toMatchObject({ statusCode: 'REGISTERED', approvalStatusCode: 'REJECTED', lotId: null });
+
+    const current = await request(app.getHttpServer())
+      .get(`/api/inventory/stock-direct-registrations/${created.body.stockDirectRegistrationId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const resubmitted = await request(app.getHttpServer())
+      .put(`/api/inventory/stock-direct-registrations/${created.body.stockDirectRegistrationId}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
+      .set('If-Match', current.headers.etag as string)
+      .send(body({ quantity: 8 }))
+      .expect(200);
+    expect(resubmitted.body).toMatchObject({ statusCode: 'REGISTERED', quantity: 8 });
+
+    await decide(resubmitted.body.approvalRequestId, 'approve');
+    const posted = await detail(created.body.stockDirectRegistrationId);
+    expect(posted.statusCode).toBe('POSTED');
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(posted.lotId) } });
+    expect(lot.initial_qty.toNumber()).toBe(8);
+  });
+
+  function body(over: Record<string, unknown>): Record<string, unknown> {
+    return { lotTypeCode: 'MATERIAL', itemId, warehouseId, locationId, quantity: 1, reasonCode: 'OPENING_STOCK', ...over };
+  }
+
+  function register(over: Record<string, unknown>): request.Test {
+    return request(app.getHttpServer())
+      .post('/api/inventory/stock-direct-registrations')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
+      .send(body(over));
+  }
+
+  async function detail(
+    id: number,
+  ): Promise<{ statusCode: string; approvalStatusCode: string | null; lotId: number; lotNo: string | null }> {
+    const response = await request(app.getHttpServer())
+      .get(`/api/inventory/stock-direct-registrations/${id}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    return response.body;
+  }
+
+  async function decide(approvalRequestId: number, action: 'approve' | 'reject', payload: object = {}): Promise<void> {
+    const current = await request(app.getHttpServer())
+      .get(`/api/app/approval-requests/${approvalRequestId}`)
+      .set('Cookie', approverCookie)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post(`/api/app/approval-requests/${approvalRequestId}:${action}`)
+      .set('Cookie', approverCookie)
+      .set('Idempotency-Key', randomUUID())
+      .set('If-Match', current.headers.etag as string)
+      .send(payload)
+      .expect(200);
+  }
+
+  async function makeMasters(): Promise<void> {
+    const entity = await prisma.legal_entity.create({
+      data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '직접등록검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    const unit = await prisma.business_unit.create({
+      data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: '직접등록검사사업부' },
+    });
+    const plant = await prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P`, plant_name: '직접등록검사공장', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    const warehouse = await prisma.warehouse.create({
+      data: {
+        plant_id: plant.plant_id,
+        business_unit_id: unit.business_unit_id,
+        warehouse_code: `${PREFIX}-WH`,
+        warehouse_name: '직접등록검사창고',
+        warehouse_type_code: 'RAW',
+        management_level_code: 'LOCATION',
+      },
+    });
+    const location = await prisma.location.create({
+      data: { warehouse_id: warehouse.warehouse_id, location_code: `${PREFIX}-LOC`, location_name: '직접등록검사위치', location_type_code: 'BIN' },
+    });
+    warehouseId = Number(warehouse.warehouse_id);
+    locationId = Number(location.location_id);
+
+    const uom = await prisma.uom.findFirstOrThrow();
+    packageUomId = Number(uom.uom_id);
+    const item = await prisma.item.create({
+      data: {
+        item_code: `${PREFIX}-IT`,
+        item_name: '직접등록검사품목',
+        item_type_code: 'RAW_MATERIAL',
+        base_uom_id: uom.uom_id,
+        lot_controlled: true,
+        negative_stock_allowed: false,
+      },
+    });
+    itemId = Number(item.item_id);
+  }
+
+  async function makeUsers(): Promise<void> {
+    const makeUser = async (loginId: string, name: string, roleCode: string, permissions: string[]): Promise<bigint> => {
+      const user = await prisma.app_user.create({ data: { login_id: loginId, user_name: name, status_code: 'EMPLOYED' } });
+      await prisma.user_credential.create({
+        data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) },
+      });
+      const role = await prisma.role.create({ data: { role_code: roleCode, role_name: name } });
+      await prisma.role_permission.createMany({
+        data: permissions.map((permission_code) => ({ role_id: role.role_id, permission_code })),
+      });
+      await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+      return user.app_user_id;
+    };
+    await makeUser(LOGIN_ID, '직접등록상신', ROLE, PERMISSIONS);
+    // 결재는 «단계의 주인»이라야 통한다 — 상신자와 다른 계정이 필요하다.
+    approverUserId = await makeUser(APPROVER_ID, '직접등록결재', APPROVER_ROLE, APPROVER_PERMISSIONS);
+    cookie = await login(LOGIN_ID);
+    approverCookie = await login(APPROVER_ID);
+  }
+
+  async function login(loginId: string): Promise<string[]> {
+    const response = await request(app.getHttpServer())
+      .post('/api/app/sessions')
+      .set('Idempotency-Key', randomUUID())
+      .send({ loginId, password: PASSWORD })
+      .expect(200);
+    const raw: unknown = response.headers['set-cookie'];
+    return Array.isArray(raw) ? (raw as string[]) : [String(raw)];
+  }
+
+  /** 우리 접두어 공장 · 우리 계정이 남긴 것만 지운다 — 다른 스위트의 흔적은 건드리지 않는다. */
+  async function cleanup(): Promise<void> {
+    const plants = `SELECT plant_id FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`;
+    const owners = `SELECT app_user_id FROM app.app_user WHERE login_id IN ('${LOGIN_ID}', '${APPROVER_ID}')`;
+    await prisma.$executeRawUnsafe(`DELETE FROM inventory.inventory_balance WHERE plant_id IN (${plants})`);
+    // 재고원장 줄은 트리거가 DELETE 를 막는다 — 다른 재고 스위트(`inventory-adjustment` 등)와 같은 TRUNCATE 로 비운다.
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE inventory.inventory_transaction_line, inventory.inventory_transaction CASCADE`,
+    );
+    await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM app.approval_step WHERE approval_request_id IN
+        (SELECT approval_request_id FROM app.approval_request WHERE requested_by IN (${owners}))`,
+    );
+    await prisma.$executeRawUnsafe(`DELETE FROM app.approval_request WHERE requested_by IN (${owners})`);
+    // 앞 회차가 중간에 멈춰 남긴 결재선도 짚는다 — 단계가 우리 결재자를 가리키는 결재선이다.
+    const ourRoutes = await prisma.$queryRawUnsafe<{ approval_route_id: bigint }[]>(
+      `SELECT DISTINCT approval_route_id FROM app.approval_route_step WHERE approver_user_id IN (${owners})`,
+    );
+    routeIds.push(...ourRoutes.map((route) => route.approval_route_id));
+    await prisma.$executeRawUnsafe(`DELETE FROM app.approval_route_step WHERE approver_user_id IN (${owners})`);
+    if (routeIds.length > 0) {
+      await prisma.approval_route.deleteMany({ where: { approval_route_id: { in: routeIds } } });
+      routeIds.length = 0;
+    }
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.item WHERE item_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`);
+    for (const loginId of [LOGIN_ID, APPROVER_ID]) {
+      const target = await prisma.app_user.findUnique({ where: { login_id: loginId } });
+      if (!target) continue;
+      await prisma.idempotency_record.deleteMany({ where: { app_user_id: target.app_user_id } });
+      await prisma.user_role.deleteMany({ where: { app_user_id: target.app_user_id } });
+      await prisma.user_credential.deleteMany({ where: { app_user_id: target.app_user_id } });
+      await prisma.app_user.delete({ where: { app_user_id: target.app_user_id } });
+    }
+    for (const code of [ROLE, APPROVER_ROLE]) {
+      const role = await prisma.role.findUnique({ where: { role_code: code } });
+      if (!role) continue;
+      await prisma.role_permission.deleteMany({ where: { role_id: role.role_id } });
+      await prisma.role.delete({ where: { role_id: role.role_id } });
+    }
+  }
+});

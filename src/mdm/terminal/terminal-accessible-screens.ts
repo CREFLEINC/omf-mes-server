@@ -98,6 +98,8 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   //    보인다 — 그 거르기는 단말 행(`terminal.warehouse_id`)을 읽는 `TerminalService.accessibleScreenCodes` 가 한다. 서버의 재고 잔액
   //    조회도 같은 기준으로 POP 을 받는다(`terminal-inventory-scope.ts`).
   { code: 'P-06-02', flag: null },
+  // ⭐ 직접 등록 LOT 라벨(omf-all-around#376) — 생산 · 반제품 라벨이 섞여 나오고 서버가 그 라벨을 라벨 공정 단말에만 낸다.
+  { code: 'P-06-03', flag: 'can_print_label' },
 ];
 
 /** 판정에 들어가는 한 행 — 단말의 공정 하나가 가진 플래그들. */
