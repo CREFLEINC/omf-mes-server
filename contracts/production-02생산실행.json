@@ -10573,9 +10573,10 @@
      "FG_WAREHOUSE_NOT_ALLOWED",
      "FG_LOCATION_OUTSIDE_WAREHOUSE",
      "PLAN_QTY_EXCEEDS_ORDER",
-     "EQUIPMENT_DOUBLE_BOOKED"
+     "EQUIPMENT_DOUBLE_BOOKED",
+     "LINE_SHIFT_OCCUPIED"
     ],
-    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
+    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). · LINE_SHIFT_OCCUPIED(INPUT) 작성중 계획의 라인·계획일·교대에 살아 있는 다른 생산계획이 있다 — 한 칸에 계획 하나(사용자 2026-12-02). 계획 교대나 계획일을 바꾸면 풀린다. 확정은 같은 판정을 409 LINE_SHIFT_OCCUPIED 로 낸다. ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
    },
    "ProductionPlanProposalReason": {
     "type": "object",
@@ -10653,7 +10654,8 @@
        "MOLD_LIFE_EXCEEDED",
        "EQUIPMENT_DOUBLE_BOOKED",
        "PLAN_DATE_HOLIDAY",
-       "PLAN_DATE_UNDETERMINED"
+       "PLAN_DATE_UNDETERMINED",
+       "LINE_SHIFT_OCCUPIED"
       ],
       "description": "BLOCK 은 ProductionPlanProposalReasonCode 의 값. WARN 은 4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 코드와 같은 판정이다. 예외로 PLAN_DATE_HOLIDAY(계획일이 휴일)·PLAN_DATE_UNDETERMINED(계획일 판정 불가)는 계획 단위 WARN 이고 field 는 planDate 다 — 확정을 막지 않는다. EQUIPMENT_DOUBLE_BOOKED 는 BLOCK이며 저장된 다른 MES W/O(단일/N 설비 배정)와 이 제안의 다른 공정 W/O 를 함께 본다(재검증과 같은 비교)",
       "example": "WORK_ORDER_LINE_REQUIRED"
@@ -10689,6 +10691,7 @@
      "routingCode",
      "routingVersion",
      "plannedLineId",
+     "plannedShiftId",
      "workOrders",
      "issues"
     ],
@@ -10790,6 +10793,15 @@
       "format": "int64",
       "example": 1001,
       "description": "NEW 는 null — 라인은 공정 W/O 마다 정한다. EXISTING_DRAFT 는 저장값"
+     },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). EXISTING_DRAFT 는 라인을 정한 작성중 계획의 저장값, NEW 와 라인 없는 계획은 null. 제안은 교대를 대신 고르지 않는다 — 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 issues 에 LINE_SHIFT_OCCUPIED(field plannedShiftId)를 싣는다. 확정 본문의 같은 칸(plans[].plannedShiftId)에 싣는다"
      },
      "saved": {
       "$ref": "#/components/schemas/ProductionPlanProposalSaved"
@@ -11023,7 +11035,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "제안하지 않는다(늘 null — 계획 시각은 근무일 하루). 사람이 고르면 확정 본문에 싣고, 서버가 그 교대로 계획 시각을 정한다"
+      "description": "제안하지 않는다(늘 null). 제안의 계획 시각은 계획 교대(plans[].plannedShiftId)가 있으면 그 교대의 시작~끝, 없으면 근무일 하루다. 사람이 공정의 교대를 고르면 확정 본문에 싣고, 서버가 그 교대로 계획 시각을 정한다"
      },
      "defaultFgLocationId": {
       "type": [

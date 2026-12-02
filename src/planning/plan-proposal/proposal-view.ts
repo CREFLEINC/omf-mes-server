@@ -85,6 +85,7 @@ function planView(plan: ProposalPlan) {
     routingCode: plan.routing.code,
     routingVersion: plan.routing.version,
     plannedLineId: id(plan.plannedLineId),
+    plannedShiftId: id(plan.plannedShiftId),
     ...(saved === undefined
       ? {}
       : {
