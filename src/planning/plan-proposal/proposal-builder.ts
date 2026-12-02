@@ -5,7 +5,7 @@ import { AdjustedPlanDate, PlanningCalendarDay, adjustPlanDate, keepUserDate } f
 import { FgResolution, FgSource, fgLocationOf } from '../../core/erp-warehouse/fg-location';
 import { checkCalibration, checkDoubleBooked, checkMoldLife, localToday } from '../../production/work-order/validation';
 import { defaultBomOf } from '../production-plan/master-choice';
-import { cycleTimeEstimate, cycleTimeWindow } from '../production-plan/standard-cycle-time';
+import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
 import { PlanQuantities, isPlanCancelled, planQuantities, sumPlanQty } from '../production-plan/plan-quantity';
 import { OperationNeed, assignResources, pairKey } from '../production-plan/resource-assign';
@@ -35,6 +35,8 @@ export interface ProposalWorkOrder {
   operation: OperationRow;
   predecessors: { routingOperationId: bigint; dependencyTypeCode: string }[];
   proposedQty: Prisma.Decimal;
+  /** 기준 수량 — 배정한 금형의 사용 캐비티(금형이 필요한 공정만), 그 밖은 1. */
+  cycleQty: number;
   window: PlanWindow;
   productionLineId: bigint | null;
   equipmentId: bigint | null;
@@ -283,8 +285,9 @@ function workOrdersOf(
   const fg = fgOf(facts, order);
 
   return operations.map((operation) => {
-    const window = cycleTimeWindow(available, cycleTimeEstimate(qty, operation.standard_cycle_time_sec).expectedDurationSec);
     const resource = resources.get(operation.routing_operation_id);
+    const cycleQty = standardCycleQty(operation.mold_required, resource?.moldActiveCavity);
+    const window = cycleTimeWindow(available, cycleTimeEstimate(qty, operation.standard_cycle_time_sec, cycleQty).expectedDurationSec);
     const lineId = planLineId ?? resource?.equipmentLineId ?? null;
     const line = lineId === null ? undefined : facts.lines.get(lineId);
     const fgPick = fgLocationOf(fg, line?.default_fg_location_id ?? null);
@@ -308,6 +311,7 @@ function workOrdersOf(
         .filter((dependency) => dependency.successor_operation_id === operation.routing_operation_id)
         .map((dependency) => ({ routingOperationId: dependency.predecessor_operation_id, dependencyTypeCode: dependency.dependency_type_code })),
       proposedQty: qty,
+      cycleQty,
       window,
       ...values,
       defaultFgLocationSource: fgPick.source,

@@ -58,7 +58,7 @@ describe('expand — 계획 확정 전개 조립(순수)', () => {
     const equipmentLine = { productionLineId: 22n, defaultFgLocationId: 42n, defaultScrapLocationId: 43n };
     const rows = workOrderRows(
       plan({
-        resources: new Map([[101n, { equipmentId: 51n, moldId: 61n, equipmentLineId: 22n }]]),
+        resources: new Map([[101n, { equipmentId: 51n, moldId: 61n, moldActiveCavity: 1, equipmentLineId: 22n }]]),
         equipmentLines: new Map([[22n, equipmentLine]]),
       }),
       ['WO-A', 'WO-B', 'WO-C'],
@@ -72,7 +72,7 @@ describe('expand — 계획 확정 전개 조립(순수)', () => {
   it('계획 라인이 있으면 설비의 라인보다 계획 라인이 이긴다', () => {
     const line = { productionLineId: 21n, defaultFgLocationId: 32n, defaultScrapLocationId: null };
     const rows = workOrderRows(
-      plan({ line, resources: new Map([[101n, { equipmentId: 51n, moldId: null, equipmentLineId: 22n }]]) }),
+      plan({ line, resources: new Map([[101n, { equipmentId: 51n, moldId: null, moldActiveCavity: null, equipmentLineId: 22n }]]) }),
       ['WO-A', 'WO-B', 'WO-C'],
       9,
     );
