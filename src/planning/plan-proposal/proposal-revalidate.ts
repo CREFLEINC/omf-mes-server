@@ -6,6 +6,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PlanningCalendarDay } from '../../core/calendar/working-day';
 import { calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { precheckWithinOrder } from '../production-plan/plan-quantity';
+import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
 import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, buildProposals, planDayIssues } from './proposal-builder';
 import { ProposalConfirmBody, ResolvedPlan, draftRefsOf, judgeConfirm, quantityDelta } from './proposal-confirm-check';
@@ -17,7 +18,7 @@ import { draftsChanged } from './plan-set-rules';
 import { AUTO_WORK_ORDER_PLANT } from './proposal-policy';
 import { ProposalFacts, readProposalFacts } from './proposal-reader';
 import { ExistingDraftView, ProposalView, existingDraftView, proposalView } from './proposal-view';
-import { RevalidationWarning, workOrderWarnings } from './proposal-warnings';
+import { MoldConflict, RevalidationWarning, workOrderWarnings } from './proposal-warnings';
 
 const BASIS_LABEL: Record<keyof ProposalBasis, string> = {
   productionOrder: 'ERP W/O 가 바뀌었습니다(수량·상태·계획 시작일).',
@@ -103,11 +104,12 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
   if (proposal.kind === 'AUTO_WORK_ORDER') return { ...head, ...nothing, alreadyProcessed: false, errors: [AUTO_WORK_ORDER_PLANT_ERROR] };
   if (proposal.kind === 'KEEP_CONFIRMED') return { ...head, ...nothing, alreadyProcessed: true, errors: [] };
 
-  const { resolved, errors, warnings: planWarnings, corrections, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
+  const { resolved, errors, warnings: planWarnings, corrections, slotConflicts, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
   const pinned = splitChildConflict(proposal, body.existingDraftAction);
   if (pinned !== null) errors.unshift({ scope: 'screen', code: 'INVALID_STATE', message: pinned });
   // 확정은 409 로 내는 것 — 재검증은 고를 칸(계획 교대)의 오류로 싣는다.
   errors.push(...slotConflicts.map((conflict) => ({ scope: 'field' as const, field: conflict.field, code: LINE_SHIFT_OCCUPIED, message: conflict.message })));
+  errors.push(...moldConflicts.map((conflict) => ({ scope: 'field' as const, field: conflict.field, code: MOLD_DOUBLE_BOOKED, message: conflict.message })));
   const days = await calendarsOfPlans(client, resolved.map((plan) => ({
     production_order_id: orderId,
     planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
@@ -132,13 +134,16 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
 }
 
 export async function validatePlanInputs(client: Prisma.TransactionClient, proposal: Proposal, facts: ProposalFacts, body: ProposalConfirmBody, now: Date) {
-  const result = await judgeConfirm(client, proposal, facts, body, now);
+  const result = { ...await judgeConfirm(client, proposal, facts, body, now), moldConflicts: [] as MoldConflict[] };
   if (result.resolved.length === 0) return result;
   result.errors.push(...await quantityErrors(client, proposal.order.production_order_id, result.resolved, replacedQtyOf(proposal, body)));
-  for (const finding of await workOrderWarnings(client, proposal.order, result.resolved, now)) {
+  const { warnings, moldConflicts } = await workOrderWarnings(client, proposal.order, result.resolved, now);
+  for (const finding of warnings) {
     if (finding.code === 'EQUIPMENT_DOUBLE_BOOKED') result.errors.push({ ...finding, scope: 'field' });
     else result.warnings.push(finding);
   }
+  // 확정은 이것을 409 MOLD_DOUBLE_BOOKED 로 낸다(번호를 뽑기 전) — 재검증은 그 칸의 오류로 싣는다.
+  result.moldConflicts.push(...moldConflicts);
   return result;
 }
 

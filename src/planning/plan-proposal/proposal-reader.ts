@@ -1,4 +1,4 @@
-import { rivalWindows } from '../../production/work-order/validation';
+import { moldRivalWindows, rivalWindows } from '../../production/work-order/validation';
 import { Prisma } from '@prisma/client';
 
 import { FgResolution, LOCATION_FACT_SELECT, LocationFact, fgKey, resolveFgLocations } from '../../core/erp-warehouse/fg-location';
@@ -6,7 +6,7 @@ import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { resolveWorkingDays } from '../../app/policy/working-day-resolver';
 import { toDateString } from '../../common/master';
 import { PLAN_DATE_SEARCH_LIMIT_DAYS, PlanningCalendarDay, addDays } from '../../core/calendar/working-day';
-import type { EquipmentFacts, MoldFacts, RivalWindow } from '../../production/work-order/validation';
+import type { EquipmentFacts, MoldFacts, MoldRivalWindow, RivalWindow } from '../../production/work-order/validation';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
 import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
 import { localDate } from '../production-plan/plan-window';
@@ -128,6 +128,8 @@ export interface ProposalFacts {
   /** ERP W/O 마다 완제품 위치 판정 — 키는 `fgKey`. */
   fg: Map<string, FgResolution>;
   rivals: RivalWindow[];
+  /** 같은 금형을 쓰는 저장된 W/O — 라인을 견주는 것은 공정 W/O 마다 한다. */
+  moldRivals: MoldRivalWindow[];
   /** 계획일 후보마다 그날부터 보정 한도까지의 근무일 판정 — 키는 `calendarKey`. */
   calendar: Map<string, PlanningCalendarDay[]>;
   /** OA 자동 W/O 공장 — 공장 현지 오늘로 판정했다. */
@@ -223,7 +225,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
 
   const equipmentIds = unique(mapRows.map((row) => row.equipment?.equipment_id ?? null));
   const moldIds = unique(mapRows.map((row) => row.mold?.mold_id ?? null));
-  const [equipments, molds, rivals] = await Promise.all([
+  const [equipments, molds, rivals, moldRivals] = await Promise.all([
     equipmentIds.length === 0 ? [] : client.equipment.findMany({
       where: { equipment_id: { in: equipmentIds } },
       orderBy: { equipment_id: 'asc' },
@@ -235,6 +237,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
       select: { mold_id: true, plant_id: true, status_code: true, is_active: true, guaranteed_shot_count: true, current_shot_count: true, version_no: true },
     }),
     rivalWindows(client, 0, equipmentIds),
+    moldRivalWindows(client, null, moldIds),
   ]);
 
   const lineIds = unique([
@@ -283,6 +286,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     locations: new Map(locationRows.map((row) => [row.location_id, row])),
     fg,
     rivals,
+    moldRivals,
     calendar: await readCalendar(client, orders, planRows, now),
     autoPlants: await readAutoPlants(client, orders, now),
     draftFacts: await readDraftFacts(client, planRows.filter((plan) => plan.status_code !== CONFIRMED)),
