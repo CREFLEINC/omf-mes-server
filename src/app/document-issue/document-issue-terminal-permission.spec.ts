@@ -85,6 +85,18 @@ describe("발행 생산 단말 권한 (I-27 C3a)", () => {
     }
   });
 
+  it("재고 직접 등록 LOT 은 라벨 공정이 하나라도 있는 단말이 낸다, 없으면 403 (omf-all-around#376)", async () => {
+    for (const [count, ok] of [[1, true], [0, false]] as const) {
+      const tx = {
+        $queryRaw: jest.fn(),
+        terminal_process: { count: jest.fn().mockResolvedValue(count) },
+      } as unknown as Prisma.TransactionClient;
+      const run = assertDocumentIssueTerminalPermission(tx, "PRODUCTION_LOT_LABEL", 7n, [lot(1n, 11n, "STOCK_DIRECT_REGISTRATION")]);
+      if (ok) await expect(run).resolves.toBeUndefined();
+      else await expect(run).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
   it("없는 대상 facts는 권한을 지어내지 않고 후속 미존재 판정에 맡긴다", async () => {
     const setup = fake([]);
     await expect(

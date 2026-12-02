@@ -97,7 +97,8 @@ export class DocumentIssueRenditionService {
       allocation: {
         // 라벨 수량 = LOT 수량 − 제품 분리로 떼어 낸 수량(R-4). 위치별이 아니다.
         qty: labelQty.get(lot.lot_id) ?? null,
-        occurredAt: latest?.production_result.occurred_at ?? null,
+        // 실적이 없는 재고 직접 등록 LOT(omf-all-around#376)은 등록한 생산일을 쓴다.
+        occurredAt: latest?.production_result.occurred_at ?? lot.manufactured_at ?? null,
       },
       workOrderNo: workOrder?.work_order_no ?? '',
     });

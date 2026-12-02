@@ -95,6 +95,8 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   //    않는다. ⛔ 「창고 단말」로 가를 축도 없다: 단말에 창고 속성이 없고, `terminal.location_id`
   //    는 선택값인 설치 위치라 축으로 쓰지 않는다.
   { code: 'P-06-01', flag: null },
+  // ⭐ 직접 등록 LOT 라벨(omf-all-around#376) — 생산 · 반제품 라벨이 섞여 나오고 서버가 그 라벨을 라벨 공정 단말에만 낸다.
+  { code: 'P-06-02', flag: 'can_print_label' },
 ];
 
 /** 판정에 들어가는 한 행 — 단말의 공정 하나가 가진 플래그들. */

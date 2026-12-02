@@ -2,6 +2,7 @@ import { HttpStatus } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 
 import { ContractException, ERROR_CODE } from "../../common/errors";
+import { STOCK_DIRECT_REGISTRATION_SOURCE } from "../../core/lot";
 import {
   DocumentIssueDocumentType,
   DocumentIssueTargetFacts,
@@ -36,10 +37,18 @@ export async function assertDocumentIssueTerminalPermission(
     (lot) => lot.sourceTypeCode === "WORK_ORDER" && lot.sourceId !== undefined,
   );
   const allowed = await workOrderGate(tx, terminalId, workOrderLots);
-  const rest = lots.filter((lot) => !allowed.has(lot.targetId));
+  const notWorkOrder = lots.filter((lot) => !allowed.has(lot.targetId));
+  // 재고 직접 등록 LOT(omf-all-around#376)은 만든 W/O 공정이 없다 — 라벨 공정을 하나라도 가진 단말이 낸다(분리 가족과 같은 축).
+  const direct = notWorkOrder.filter((lot) => lot.sourceTypeCode === STOCK_DIRECT_REGISTRATION_SOURCE);
+  if (direct.length > 0 && !(await anyLabelProcess(tx, terminalId))) throw denied();
+  const rest = notWorkOrder.filter((lot) => lot.sourceTypeCode !== STOCK_DIRECT_REGISTRATION_SOURCE);
   if (rest.length === 0) return;
   if (!(await splitFamilyGate(tx, terminalId, rest.map((lot) => lot.targetId))))
     throw denied();
+}
+
+async function anyLabelProcess(tx: Prisma.TransactionClient, terminalId: bigint): Promise<boolean> {
+  return (await tx.terminal_process.count({ where: { terminal_id: terminalId, can_print_label: true } })) > 0;
 }
 
 /** W/O 공정 단말 규칙 — 통과한 LOT id. */

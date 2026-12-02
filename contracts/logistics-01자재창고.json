@@ -18870,6 +18870,132 @@
      }
     }
    }
+  },
+  "/inventory/stock-direct-registration-lots": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "직접 등록 LOT 라벨 목록",
+    "description": "재고 직접 등록으로 만든 LOT 과 그 라벨 발행 요약. 자재는 자재 LOT 라벨(MATERIAL_LOT_LABEL), 생산 · 반제품은 생산 LOT 라벨(PRODUCTION_LOT_LABEL)을 본다(documentTypeCode). 미출력 = 그 라벨 발행 기록이 없거나 마지막 인쇄 결과가 FAILED. labelState=UNPRINTED(기본)는 반영 오래된 순, PRINTED 는 최근 발행 순. lotNo 는 부분 일치. 라벨 발행 · 재발행은 POST /app/document-issues 를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: omf-all-around#376",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "UNPRINTED",
+        "PRINTED"
+       ],
+       "default": "UNPRINTED"
+      }
+     },
+     {
+      "name": "lotNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "LOT 번호 부분 일치"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page",
+          "unprintedCount"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/DirectRegistrationLot"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          },
+          "unprintedCount": {
+           "type": "integer",
+           "minimum": 0,
+           "description": "이 공장의 미출력 직접 등록 LOT 수"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 공장 범위 밖이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-06-02 가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -18930,6 +19056,136 @@
    }
   },
   "schemas": {
+   "DirectRegistrationLot": {
+    "type": "object",
+    "description": "직접 등록 LOT 라벨 한 줄(omf-all-around#376)",
+    "required": [
+     "lotId",
+     "lotNo",
+     "lotTypeCode",
+     "statusCode",
+     "documentTypeCode",
+     "item",
+     "qty",
+     "uomCode",
+     "registrationNo",
+     "manufacturedOn",
+     "place",
+     "postedAt",
+     "labelIssue"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "lotTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       "WIP"
+      ]
+     },
+     "statusCode": {
+      "type": "string"
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL_LOT_LABEL",
+       "PRODUCTION_LOT_LABEL"
+      ],
+      "description": "이 LOT 에 찍는 라벨"
+     },
+     "item": {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       }
+      }
+     },
+     "qty": {
+      "type": "number",
+      "description": "등록 수량"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "registrationNo": {
+      "type": "string"
+     },
+     "manufacturedOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "창고 / 위치(자재 · 생산) 또는 투입할 공정(반제품)"
+     },
+     "postedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "반영 시각"
+     },
+     "labelIssue": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "object",
+        "required": [
+         "issueCount",
+         "lastIssueSeq",
+         "lastPrintOutcomeCode",
+         "lastIssuedAt"
+        ],
+        "properties": {
+         "issueCount": {
+          "type": "integer"
+         },
+         "lastIssueSeq": {
+          "type": "integer"
+         },
+         "lastPrintOutcomeCode": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "lastIssuedAt": {
+          "type": "string",
+          "format": "date-time"
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
    "StockDirectRegistrationCreate": {
     "type": "object",
     "required": [

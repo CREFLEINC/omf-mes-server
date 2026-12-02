@@ -14,6 +14,8 @@ import { InventoryAdjustmentService } from './adjustment/inventory-adjustment.se
 import { InventoryBalanceController } from './balance/inventory-balance.controller';
 import { InventoryBalanceService } from './balance/inventory-balance.service';
 import { InventoryCountController } from './count/inventory-count.controller';
+import { DirectRegistrationLotController } from './direct-registration/direct-registration-lot.controller';
+import { DirectRegistrationLotQueryService } from './direct-registration/direct-registration-lot-query.service';
 import { StockDirectRegistrationController } from './direct-registration/stock-direct-registration.controller';
 import { StockDirectRegistrationQueryService } from './direct-registration/stock-direct-registration-query.service';
 import { StockDirectRegistrationService } from './direct-registration/stock-direct-registration.service';
@@ -59,6 +61,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryCountController,
     HandlingUnitController,
     StockDirectRegistrationController,
+    DirectRegistrationLotController,
   ],
   providers: [
     InventoryTransactionService,
@@ -77,6 +80,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     HandlingUnitContentService,
     HandlingUnitPackService,
     StockDirectRegistrationQueryService,
+    DirectRegistrationLotQueryService,
     StockDirectRegistrationService,
   ],
 })

@@ -142,6 +142,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/material-lots/{lotId}:revise': ['P-01-01', 'W-01-14'],
   // 분할 LOT 라벨(피처 008 · omf-all-around#289) — POP P-01-02 가 출고 QR 대신 부분 출고 분할 LOT 의 자재 LOT 라벨을 찍는다.
   'GET /logistics/split-material-lots': ['P-01-02'],
+  'GET /inventory/stock-direct-registration-lots': ['P-06-02'],
   'POST /trace/lots:void': ['P-01-01', 'W-01-14'],
   // PDA 입하 받기·해제·공급사 LOT(피처 005 §3) — 받기와 공급사 LOT 입력은 스캔 화면 M-01-01 뿐이고(M-01-03 에는 입력
   // 화면이 없다), 해제는 스캔 화면 카드와 입하 마감 화면 M-01-03 둘 다 한다.
@@ -265,7 +266,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   //    (장부 P-28). 설계 화면 목록에 없는 화면이라 도출표가 줄 수 없다.
   //    ⚠ 이 줄 말고는 넣지 않는다. `PermissionGuard` 는 세션이 없으면 보지 않는데 이 화면은
   //      POP 전용이다 — 다른 경로에 넣어도 단말에는 효과가 없고, 이 권한을 가진 «계정»에게만 열린다.
-  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-04-05', 'P-06-01'],
+  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-04-05', 'P-06-01', 'P-06-02'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
   'POST /app/roles/{roleId}:deactivate': ['W-CO-02'],
   'PUT /app/roles/{roleId}/permissions': ['W-CO-02'],
