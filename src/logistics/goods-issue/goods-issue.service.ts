@@ -26,6 +26,7 @@ import {
   goodsIssueView,
 } from './goods-issue-view';
 import { IssueDestination, resolveIssueDestination } from './issue-destination';
+import { assertNoLiveDisposal } from './disposal-duplicate';
 import { followUpIssue } from './issue-followup';
 import { GoodsIssueLineWriteInput, postIssue } from './issue-posting';
 
@@ -104,6 +105,7 @@ export class GoodsIssueService {
     // ⭐ 도착지가 비고 자재 피킹 출고면 서버가 푼다(P-15) — 전표가 「어디로 갔는지」를 담아야
     //    `postImmediately` 경로와 `:post` 경로가 한 값을 본다.
     const destination = await resolveIssueDestination(tx, input);
+    if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION') await assertNoLiveDisposal(tx, input.sourceDocumentId);
     const issue = await tx.goods_issue.create({
       data: {
         goods_issue_no: issueNo,

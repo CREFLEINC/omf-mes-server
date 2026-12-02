@@ -1,3 +1,7 @@
+import type { JwtService } from '@nestjs/jwt';
+
+import type { PrismaService } from '../../prisma/prisma.service';
+import { TerminalService } from './terminal.service';
 import {
   POP_SCREEN_REQUIREMENTS,
   TerminalProcessFlags,
@@ -14,8 +18,11 @@ const NONE: TerminalProcessFlags = {
   can_return_material: false,
 };
 
-/** 축이 없어 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다. */
-const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01'];
+/**
+ * 공정 플래그 축이 없어 이 표에서는 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다.
+ * P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
+ */
+const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02'];
 
 const flags = (on: Partial<TerminalProcessFlags>): TerminalProcessFlags => ({ ...NONE, ...on });
 
@@ -82,7 +89,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     expect(codes).not.toContain('P-02-14');
   });
 
-  it('표가 카탈로그와 같은 22 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
+  it('표가 카탈로그와 같은 23 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
     const codes = POP_SCREEN_REQUIREMENTS.map((row) => row.code);
 
     // SHIP-UNIT-01 이 `P-04-05`(출하 단위 구성)를 더했다: 16 → 17.
@@ -95,10 +102,26 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // 피처 013(omf-all-around#303)이 `P-04-08`(생산 LOT 분리)을 `P-04-07` 뒤에 더했다: 19 → 20.
     // 피처 019(omf-all-around#367)가 `P-01-03`(반납 입고)을 `P-01-02` 뒤에 더했다: 20 → 21.
     // 피처 020(omf-all-around#370)이 `P-02-16`(반납 처리)을 `P-02-15` 뒤에 더했다: 21 → 22.
-    expect(codes).toHaveLength(22);
-    expect(new Set(codes).size).toBe(22);
+    // 사용자 결정 2026-12-02 가 `P-06-02`(창고 POP 재고 조회)를 `P-06-01` 뒤에 더했다: 22 → 23.
+    expect(codes).toHaveLength(23);
+    expect(new Set(codes).size).toBe(23);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13']) expect(codes).not.toContain(retired);
-    expect(codes.at(-1)).toBe('P-06-01');
+    expect(codes.at(-1)).toBe('P-06-02');
     expect(codes).not.toContain('P-CO-01');
+  });
+});
+
+describe('재고 조회(P-06-02)는 창고가 지정된 POP 단말에만 보인다(사용자 결정 2026-12-02)', () => {
+  const service = (warehouseId: bigint | null, rows: TerminalProcessFlags[] = []) => new TerminalService({
+    terminal_process: { findMany: async () => rows },
+    terminal: { findUnique: async () => ({ plant_id: 1n, warehouse_id: warehouseId }) },
+  } as unknown as PrismaService, {} as JwtService);
+
+  it('창고가 지정된 POP 단말에만 P-06-02 가 화면 목록에 있다 — 공정 설정과 무관', async () => {
+    // 공정 매핑이 0행이어도 창고가 있으면 보이고, 공정 플래그를 켜도 창고가 없으면 안 보인다.
+    expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);
+    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => code !== 'P-06-02'));
+    expect(await service(null, [flags({ can_start_work: true, can_complete_work: true })]).accessibleScreenCodes(1)).not.toContain('P-06-02');
+    expect((await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).at(-1)).toBe('P-06-02');
   });
 });
