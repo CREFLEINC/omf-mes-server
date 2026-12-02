@@ -30,7 +30,7 @@ export interface EquipmentFacts extends Usable { equipment_id: bigint; calibrati
 export interface MoldFacts extends Usable { mold_id: bigint; guaranteed_shot_count: bigint | null; current_shot_count: bigint }
 export interface PlanWindow { planned_start_at: Date | null; planned_end_at: Date | null }
 export interface RivalWindow extends PlanWindow { planned_equipment_id: bigint | null }
-export interface MoldRivalWindow extends PlanWindow { mold_id: bigint; production_line_id: bigint | null }
+export interface MoldRivalWindow extends PlanWindow { mold_id: bigint; production_line_id: bigint | null; work_order_id?: bigint; work_order_no?: string }
 
 /** #1 설비 가동 상태. */
 export function checkEquipment(ids: bigint[], facts: Map<bigint, EquipmentFacts>): ValidationFinding[] {
@@ -93,17 +93,23 @@ export function checkDoubleBooked(ids: bigint[], self: PlanWindow, rivals: Rival
  * #7 금형 중복 배정 — 다른 라인의 W/O 가 겹치는 시간에 같은 금형을 쓴다(사용자 2026-12-02). 같은 라인끼리는 보지 않는다.
  * 라인이 빈 쪽은 라인이 있는 상대와 다른 라인이다 — 저장의 409(`mold-occupancy.ts`)와 같은 판정이다.
  */
-export function checkMoldDoubleBooked(ids: bigint[], self: PlanWindow & { production_line_id: bigint | null }, rivals: MoldRivalWindow[]): ValidationFinding[] {
-  const { planned_start_at: start, planned_end_at: end, production_line_id: line } = self;
-  if (start === null || end === null) return [];
-  const overlaps = (rival: MoldRivalWindow, id: bigint): boolean =>
-    rival.mold_id === id && rival.production_line_id !== line &&
+export function checkMoldDoubleBooked(ids: bigint[], self: MoldSelf, rivals: MoldRivalWindow[]): ValidationFinding[] {
+  return ids
+    .filter((id) => rivals.some((rival) => moldOverlaps(self, rival, id)))
+    .map((id) => finding('BLOCK', MOLD_DOUBLE_BOOKED, 'plannedMoldId', moldMessage(id)));
+}
+
+export type MoldSelf = PlanWindow & { production_line_id: bigint | null };
+
+export function moldOverlaps(self: MoldSelf, rival: MoldRivalWindow, id: bigint): boolean {
+  const { planned_start_at: start, planned_end_at: end } = self;
+  return start !== null && end !== null &&
+    rival.mold_id === id && rival.production_line_id !== self.production_line_id &&
     rival.planned_start_at !== null && rival.planned_end_at !== null &&
     start < rival.planned_end_at && rival.planned_start_at < end;
-  return ids
-    .filter((id) => rivals.some((rival) => overlaps(rival, id)))
-    .map((id) => finding('BLOCK', MOLD_DOUBLE_BOOKED, 'plannedMoldId', `금형(${id})이 같은 시간대의 다른 라인 MES W/O 에 배정돼 있습니다.`));
 }
+
+export const moldMessage = (id: bigint): string => `금형(${id})이 같은 시간대의 다른 라인 MES W/O 에 배정돼 있습니다.`;
 
 /** 목록 `withValidation`·상세가 쓰는 요약 — 같은 report 를 세고 `findings` 만 버린다(PR ② `releasable` ⓒ). */
 export function summarize(report: ValidationReport): ValidationSummary {
@@ -175,17 +181,20 @@ export function rivalWindows(prisma: Pick<Prisma.TransactionClient, 'work_order'
     .map(id => ({ planned_equipment_id: id, planned_start_at: row.planned_start_at, planned_end_at: row.planned_end_at })))));
 }
 
-/** 금형 중복 상대 후보 — 같은 금형을 쓰는 다른 라인의 끝나지 않은 W/O. 계획 제안도 이 조회를 쓴다. */
-export function moldRivalWindows(prisma: Pick<Prisma.TransactionClient, 'work_order'>, workOrderId: number | null, moldIds: bigint[], lineId: bigint | null): Promise<MoldRivalWindow[]> | MoldRivalWindow[] {
+/** 금형 중복 상대 후보 — 같은 금형을 쓰는 다른 라인의 끝나지 않은 W/O. 계획 제안은 공정마다 라인이 달라 라인을 넘기지 않고(`undefined`) 다 받는다. */
+export function moldRivalWindows(prisma: Pick<Prisma.TransactionClient, 'work_order'>, workOrderId: number | null, moldIds: bigint[], lineId?: bigint | null): Promise<MoldRivalWindow[]> | MoldRivalWindow[] {
   return when(moldIds, () => prisma.work_order.findMany({
     where: { AND: [
       { ...(workOrderId === null ? {} : { work_order_id: { not: BigInt(workOrderId) } }), planned_start_at: { not: null }, planned_end_at: { not: null }, status_code: { notIn: RELEASED_WORK_ORDER_STATUSES } },
-      moldWhere(moldIds), otherLineWhere(lineId),
+      moldWhere(moldIds), lineId === undefined ? {} : otherLineWhere(lineId),
     ] },
-    select: { planned_start_at: true, planned_end_at: true, production_line_id: true, planned_mold_id: true,
+    select: { work_order_id: true, work_order_no: true, planned_start_at: true, planned_end_at: true, production_line_id: true, planned_mold_id: true,
       work_order_resource_assignment: { where: { resource_type_code: 'MOLD' }, select: { mold_id: true } } },
-  }).then((rows) => rows.flatMap((row) => moldIdsOf(row)
-    .map((moldId) => ({ mold_id: moldId, production_line_id: row.production_line_id, planned_start_at: row.planned_start_at, planned_end_at: row.planned_end_at })))));
+    orderBy: { work_order_id: 'asc' },
+  }).then((rows) => rows.flatMap((row) => moldIdsOf(row).map((moldId) => ({
+    mold_id: moldId, production_line_id: row.production_line_id, planned_start_at: row.planned_start_at, planned_end_at: row.planned_end_at,
+    work_order_id: row.work_order_id, work_order_no: row.work_order_no,
+  })))));
 }
 
 /**

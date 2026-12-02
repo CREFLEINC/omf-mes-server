@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/plan-confirm.service';
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
+import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
 import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
@@ -260,10 +261,11 @@ export class PlanProposalService {
     assertUnchanged(proposal, body);
     const pinned = splitChildConflict(proposal, body.existingDraftAction);
     if (pinned !== null) throw new ConflictException('user', pinned, { code: 'INVALID_STATE' });
-    const { resolved, errors, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
+    const { resolved, errors, slotConflicts, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-    // 고칠 값이 아니라 다른 계획과의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
+    // 고칠 값이 아니라 다른 계획·W/O 와의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
     if (slotConflicts.length > 0) throw new ConflictException(null, slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
+    if (moldConflicts.length > 0) throw new ConflictException(null, moldConflicts[0].message, { code: MOLD_DOUBLE_BOOKED, meta: moldConflicts[0].meta });
     return { already: false, proposal, resolved };
   }
 

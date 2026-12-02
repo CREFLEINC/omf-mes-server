@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { toDateString } from '../../common/master';
 import { AdjustedPlanDate, PlanningCalendarDay, adjustPlanDate, keepUserDate } from '../../core/calendar/working-day';
 import { FgResolution, FgSource, fgLocationOf } from '../../core/erp-warehouse/fg-location';
-import { checkCalibration, checkDoubleBooked, checkMoldLife, localToday } from '../../production/work-order/validation';
+import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
+import { checkCalibration, checkDoubleBooked, checkMoldDoubleBooked, checkMoldLife, localToday } from '../../production/work-order/validation';
 import { defaultBomOf } from '../production-plan/master-choice';
 import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
@@ -13,6 +14,7 @@ import {
   ProposalIssue,
   ProposalKind,
   ProposalReason,
+  ProposalReasonCode,
   ProposalStatus,
   basisHash,
   blockIssue,
@@ -227,14 +229,20 @@ function templateOf<T extends { saved?: PlanRow }>(facts: ProposalFacts, order: 
   return toPlan({ target, routing });
 }
 
-/** 같은 ERP W/O 의 다른 공정 W/O 와 설비 시간이 겹치는가 — 재검증(`proposal-warnings.ts`)과 같은 비교. 저장된 W/O 와 겹친 것은 이미 냈다. */
+/** 같은 ERP W/O 의 다른 공정 W/O 와 설비·금형 시간이 겹치는가 — 재검증(`proposal-warnings.ts`)과 같은 비교. 저장된 W/O 와 겹친 것은 이미 냈다. */
 function warnSiblingDoubleBooking(plans: readonly ProposalPlan[]): void {
   const rows = plans.flatMap((plan) => plan.workOrders);
   const windowOf = (row: ProposalWorkOrder) => ({ planned_start_at: row.window.plannedStartAt, planned_end_at: row.window.plannedEndAt });
   rows.forEach((row, index) => {
-    if (row.equipmentId === null || row.issues.some((issue) => issue.code === 'EQUIPMENT_DOUBLE_BOOKED')) return;
-    const rivals = rows.filter((other, at) => at !== index && other.equipmentId !== null).map((other) => ({ planned_equipment_id: other.equipmentId, ...windowOf(other) }));
-    for (const finding of checkDoubleBooked([row.equipmentId], windowOf(row), rivals)) row.issues.push(finding.code === 'EQUIPMENT_DOUBLE_BOOKED' ? blockIssue('EQUIPMENT_DOUBLE_BOOKED', finding.message, finding.field) : warnIssue(finding.code, finding.message, finding.field));
+    const others = rows.filter((_, at) => at !== index);
+    if (row.equipmentId !== null && !row.issues.some((issue) => issue.code === 'EQUIPMENT_DOUBLE_BOOKED')) {
+      const rivals = others.filter((other) => other.equipmentId !== null).map((other) => ({ planned_equipment_id: other.equipmentId, ...windowOf(other) }));
+      for (const finding of checkDoubleBooked([row.equipmentId], windowOf(row), rivals)) row.issues.push(blockIssue('EQUIPMENT_DOUBLE_BOOKED', finding.message, finding.field));
+    }
+    if (row.moldId !== null && !row.issues.some((issue) => issue.code === MOLD_DOUBLE_BOOKED)) {
+      const rivals = others.flatMap((other) => other.moldId === null ? [] : [{ mold_id: other.moldId, production_line_id: other.productionLineId, ...windowOf(other) }]);
+      for (const finding of checkMoldDoubleBooked([row.moldId], { ...windowOf(row), production_line_id: row.productionLineId }, rivals)) row.issues.push(blockIssue(MOLD_DOUBLE_BOOKED, finding.message, finding.field));
+    }
   });
 }
 
@@ -304,6 +312,7 @@ function workOrdersOf(
       ...checkCalibration(equipmentIds, facts.equipments, today),
       ...checkMoldLife(moldIds, facts.molds),
       ...checkDoubleBooked(equipmentIds, { planned_start_at: window.plannedStartAt, planned_end_at: window.plannedEndAt }, facts.rivals),
+      ...checkMoldDoubleBooked(moldIds, { planned_start_at: window.plannedStartAt, planned_end_at: window.plannedEndAt, production_line_id: lineId }, facts.moldRivals),
     ];
     return {
       operation,
@@ -317,7 +326,7 @@ function workOrdersOf(
       defaultFgLocationSource: fgPick.source,
       issues: [
         ...resourceFindings(order.plant_id, values, facts, fg).map((finding) => blockIssue(finding.code, finding.message, finding.field)),
-        ...findings.map((finding) => finding.code === 'EQUIPMENT_DOUBLE_BOOKED' ? blockIssue('EQUIPMENT_DOUBLE_BOOKED', finding.message, finding.field) : warnIssue(finding.code, finding.message, finding.field)),
+        ...findings.map((finding) => finding.severity === 'BLOCK' ? blockIssue(finding.code as ProposalReasonCode, finding.message, finding.field) : warnIssue(finding.code, finding.message, finding.field)),
       ],
     };
   });
