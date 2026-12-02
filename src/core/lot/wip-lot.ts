@@ -1,11 +1,16 @@
 import { Prisma } from '@prisma/client';
 
+import { STOCK_DIRECT_REGISTRATION_SOURCE } from './lot-source';
+
 /** 옛 자동 연결(피처 017 `WIP_CHAIN`) 계보의 매칭 방식 — 그 `material_qty` 가 반제품 LOT 의 투입으로 센다(018 FR-007). */
 const WIP_CHAIN_METHOD = 'FINAL_CLOSE_WIP_CHAIN';
 
 /** 반제품 LOT 하나의 수량 넷(피처 016 R-3 · 018 R-1). 원장 없이 실적·투입·옛 자동 연결·조정에서 센다(FR-003). */
 export interface WipQuantity {
-  /** 그 LOT 에 배분된 실적 양품 합 — LOT 진척(`:complete`·`withProgress`)과 같은 셈이다. */
+  /**
+   * 그 LOT 에 배분된 실적 양품 합 — LOT 진척(`:complete`·`withProgress`)과 같은 셈이다. 재고 직접 등록 반제품은 실적이 없어
+   * 등록 수량(`initial_qty`)을 이 자리에 더한다(omf-all-around#376).
+   */
   produced: Prisma.Decimal;
   /** 그 LOT 의 투입 합 — 정정된 원 투입은 빼고 정정 투입을 넣는다. 길(스캔·목록·관리자 확인·길 없음)은 가리지 않는다. */
   consumed: Prisma.Decimal;
@@ -17,7 +22,7 @@ export interface WipQuantity {
 
 /**
  * 남은 수량 = 실적 − 투입 − 옛 자동 연결 + 조정, 0 아래로 내려가지 않는다(018 FR-001).
- * ⛔ `initial_qty` 가 아니다 — 슬롯 계획 수량이라 실적과 다르다. 반제품은 원장을 지나지 않는다.
+ * ⛔ `initial_qty` 가 아니다 — 슬롯 계획 수량이라 실적과 다르다(재고 직접 등록만 등록 수량이 실적 자리). 반제품은 원장을 지나지 않는다.
  */
 export function wipRemaining(quantity: WipQuantity): Prisma.Decimal {
   const remaining = quantity.produced.minus(quantity.consumed).minus(quantity.chained).plus(quantity.adjusted);
@@ -32,7 +37,9 @@ export function wipQuantitySqlText(lotRef: string): string {
   return `SELECT w.produced, w.consumed, w.chained, w.adjusted,
            GREATEST(0, w.produced - w.consumed - w.chained + w.adjusted) AS remaining
       FROM (SELECT
-        COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = ${lotRef}), 0) AS produced,
+        COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = ${lotRef}), 0)
+          + COALESCE((SELECT d.initial_qty FROM trace.lot d
+                       WHERE d.lot_id = ${lotRef} AND d.source_type_code = '${STOCK_DIRECT_REGISTRATION_SOURCE}'), 0) AS produced,
         COALESCE((SELECT SUM(mc.input_qty) FROM production.material_consumption mc
                    WHERE mc.lot_id = ${lotRef}
                      AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx
