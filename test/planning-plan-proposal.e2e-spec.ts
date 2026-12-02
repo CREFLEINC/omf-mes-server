@@ -405,6 +405,14 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       const fixed = bodyOf(proposal);
       fixed.plans[0].workOrders.forEach((workOrder) => { workOrder.plannedEquipmentId = null; });
       await confirm(order.N, fixed).expect(200);
+
+      // 계획 제안 본문에는 아직 계획 교대가 없다 — 라인을 정한 계획에는 공장의 첫 교대(07:00 주간)가 들어가고, 라인 없는 계획에는 교대가 없다(사용자 2026-12-02).
+      const day = await prisma.shift.findFirstOrThrow({ where: { plant_id: id.plant, shift_code: `${PREFIX}-D` } });
+      expect(await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.N } }))
+        .toMatchObject({ status_code: 'CONFIRMED', planned_line_id: id.line2, planned_shift_id: day.shift_id });
+      expect(await prisma.production_plan.count({
+        where: { production_order: { production_order_no: { startsWith: PREFIX } }, planned_line_id: null, planned_shift_id: { not: null } },
+      })).toBe(0);
     });
 
     it('과거 라인 기본 WIP 위치가 자재창고여도 제안과 확정을 막지 않는다', async () => {

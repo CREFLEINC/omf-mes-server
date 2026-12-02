@@ -18,6 +18,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { ShiftService } from '../src/mdm/shift/shift.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const LOGIN_ID = 'e2e-pp24-probe';
@@ -55,6 +56,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
   let locationId = 0;
   let operationIds: number[] = []; // seq 10·20·30 순
   let lineId = 0;
+  let shiftId = 0; // 공장의 사용 중 교대 — 라인을 정한 계획이 쓴다(사용자 2026-12-02)
+  let foreignShiftId = 0; // 다른 공장의 교대
 
   let planAId = 0; // productionOrderA · DRAFT · plan_date 2026-09-01
   let planBId = 0; // productionOrderA · CONFIRMED · plan_date 2026-09-10
@@ -257,14 +260,17 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
           bomId,
           routingId,
           plannedLineId: lineId,
+          plannedShiftId: shiftId,
           remarks: '수정 메모',
         })
         .expect(200);
 
-      expect(response.body).toMatchObject({ planDate: '2026-09-27', plannedQty: 22, plannedLineId: lineId, remarks: '수정 메모', versionNo: 2 });
+      expect(response.body).toMatchObject({
+        planDate: '2026-09-27', plannedQty: 22, plannedLineId: lineId, plannedShiftId: shiftId, remarks: '수정 메모', versionNo: 2,
+      });
     });
 
-    it('14. plannedLineId:null·remarks:null 은 해제, 생략은 유지다', async () => {
+    it('14. plannedLineId:null·remarks:null 은 해제(라인을 비우면 교대도 비운다), 생략은 유지다', async () => {
       const version = await etagOf(planPutId);
 
       const response = await request(app.getHttpServer())
@@ -276,6 +282,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         .expect(200);
 
       expect(response.body.plannedLineId).toBeUndefined();
+      expect(response.body.plannedShiftId).toBeUndefined();
       expect(response.body.remarks).toBeUndefined();
       // planDate·plannedQty 는 생략했으니 test13 값을 유지한다.
       expect(response.body).toMatchObject({ planDate: '2026-09-27', plannedQty: 22, versionNo: 3 });
@@ -470,7 +477,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         .post('/api/planning/production-plans')
         .set('Cookie', cookie)
         .set('Idempotency-Key', randomUUID())
-        .send({ productionOrderId: orderWId, planDate: '2026-11-04', plannedQty: 40, uomId, bomId, routingId, plannedLineId: lineId })
+        .send({ productionOrderId: orderWId, planDate: '2026-11-04', plannedQty: 40, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId })
         .expect(201);
       const planId = response.body.productionPlanId as number;
       await confirmPlan(planId);
@@ -767,9 +774,15 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       };
     }
 
-    it('31. 교대가 없는 공장은 계획일 08:00 부터 24시간(공장 시각)이고 교대는 비운다', async () => {
+    it('31. 사용 중 교대가 없는 공장은 계획일 08:00 부터 24시간(공장 시각)이고 교대는 비운다', async () => {
       const planId = await createPlan('2026-11-20', 5);
-      await confirmPlan(planId);
+      // 픽스처 교대(09:00 시작)를 잠시 사용 중지한다 — 켜 두면 09:00 부터다.
+      await prisma.shift.updateMany({ where: { plant_id: plantId }, data: { is_active: false } });
+      try {
+        await confirmPlan(planId);
+      } finally {
+        await prisma.shift.updateMany({ where: { plant_id: plantId }, data: { is_active: true } });
+      }
 
       // Asia/Ho_Chi_Minh = UTC+7 — 현지 08:00 은 UTC 01:00.
       expect(await windowOf(planId)).toEqual({
@@ -796,6 +809,99 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         end: '2026-11-22T00:00:00.000Z',
         shiftId: null,
       });
+    });
+  });
+
+  describe('계획 교대 — 라인을 정한 계획은 교대를 가진다(사용자 2026-12-02)', () => {
+    const post = (body: object) => request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).send({ productionOrderId: orderWId, planDate: '2026-11-25', plannedQty: 3, uomId, bomId, routingId, ...body });
+    const put = async (planId: number, body: object) => request(app.getHttpServer()).put(`/api/planning/production-plans/${planId}`).set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(planId)).send(body);
+    const errorsOf = (response: request.Response) => (response.body.errors as { field?: string; code: string }[]).map((error) => [error.field, error.code]);
+    const lined = async (): Promise<number> => (await post({ plannedLineId: lineId, plannedShiftId: shiftId }).expect(201)).body.productionPlanId as number;
+    const shiftOf = async (code: string): Promise<number> =>
+      Number((await prisma.shift.findFirstOrThrow({ where: { plant_id: plantId, shift_code: `${PREFIX}-${code}` } })).shift_id);
+    const rowOf = (planId: number) => prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: BigInt(planId) } });
+
+    it('라인과 교대를 함께 보내면 저장되고 조회에 plannedShiftId 가 온다 — 라인 없는 계획에는 키가 없다', async () => {
+      const created = await post({ plannedLineId: lineId, plannedShiftId: shiftId }).expect(201);
+      expect(validator('POST /planning/production-plans', '201')(created.body)).toBe(true);
+      expect(created.body).toMatchObject({ plannedLineId: lineId, plannedShiftId: shiftId });
+      const planId = created.body.productionPlanId as number;
+      const detail = await request(app.getHttpServer()).get(`/api/planning/production-plans/${planId}`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /planning/production-plans/{productionPlanId}')(detail.body)).toBe(true);
+      expect(detail.body.plannedShiftId).toBe(shiftId);
+      const list = await request(app.getHttpServer()).get('/api/planning/production-plans').set('Cookie', cookie)
+        .query({ productionOrderId: orderWId, planDateFrom: '2026-11-25', planDateTo: '2026-11-25' }).expect(200);
+      expect((list.body.items as { productionPlanId: number; plannedShiftId?: number }[]).find((row) => row.productionPlanId === planId)?.plannedShiftId).toBe(shiftId);
+
+      const bare = await post({}).expect(201);
+      expect('plannedLineId' in bare.body || 'plannedShiftId' in bare.body).toBe(false);
+    });
+
+    it('라인이 있는데 교대가 없으면 400 REQUIRED, 라인 없이 교대만 보내면 400 INVALID — 수정은 고친 뒤의 모습으로 본다', async () => {
+      expect(errorsOf(await post({ plannedLineId: lineId }).expect(400))).toEqual([['plannedShiftId', 'REQUIRED']]);
+      expect(errorsOf(await post({ plannedShiftId: shiftId }).expect(400))).toEqual([['plannedShiftId', 'INVALID']]);
+
+      const bare = (await post({}).expect(201)).body.productionPlanId as number;
+      expect(errorsOf((await put(bare, { plannedLineId: lineId })))).toEqual([['plannedShiftId', 'REQUIRED']]);
+      expect(errorsOf((await put(bare, { plannedShiftId: shiftId })))).toEqual([['plannedShiftId', 'INVALID']]);
+      // 라인과 교대를 함께 보내면 붙는다.
+      expect((await put(bare, { plannedLineId: lineId, plannedShiftId: shiftId })).body).toMatchObject({ plannedLineId: lineId, plannedShiftId: shiftId });
+
+      const planId = await lined();
+      expect(errorsOf((await put(planId, { plannedShiftId: null })))).toEqual([['plannedShiftId', 'REQUIRED']]);
+      // 거부된 수정은 아무것도 바꾸지 않는다.
+      expect(await rowOf(planId)).toMatchObject({ planned_line_id: BigInt(lineId), planned_shift_id: BigInt(shiftId), version_no: 1 });
+    });
+
+    it('다른 공장 교대·사용 중지 교대는 400 INVALID — 고치지 않고 다시 보낸 교대는 통과', async () => {
+      const [old, night] = [await shiftOf('OLD'), await shiftOf('NIGHT')];
+      for (const bad of [foreignShiftId, old, 999999999]) {
+        expect(errorsOf(await post({ plannedLineId: lineId, plannedShiftId: bad }).expect(400))).toEqual([['plannedShiftId', 'INVALID']]);
+      }
+      const planId = await lined();
+      // 저장한 뒤 그 교대가 사용 중지됐다 — 전체 본문을 다시 보내는 화면이 수량만 고친다.
+      await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: false } });
+      try {
+        const resent = await put(planId, { plannedQty: 4, plannedLineId: lineId, plannedShiftId: shiftId });
+        expect([resent.status, resent.body.plannedQty, resent.body.plannedShiftId]).toEqual([200, 4, shiftId]);
+        // 라인만 바꾸는 수정도 교대는 바꾼 것이 아니다.
+        const line2 = Number((await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN2`, line_name: '계획조회검사둘째라인' } })).production_line_id);
+        const moved = await put(planId, { plannedLineId: line2, plannedShiftId: shiftId });
+        expect([moved.status, moved.body.plannedLineId, moved.body.plannedShiftId]).toEqual([200, line2, shiftId]);
+        // 사용 중지된 교대로 «바꾸는» 것은 막는다.
+        expect(errorsOf(await put(planId, { plannedShiftId: old }))).toEqual([['plannedShiftId', 'INVALID']]);
+        expect(errorsOf(await post({ plannedLineId: lineId, plannedShiftId: shiftId }).expect(400))).toEqual([['plannedShiftId', 'INVALID']]);
+      } finally {
+        await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: true } });
+      }
+      expect((await put(planId, { plannedLineId: lineId, plannedShiftId: night })).body).toMatchObject({ plannedLineId: lineId, plannedShiftId: night });
+    });
+
+    it('수정으로 라인을 비우면 교대도 비워진다 — 비우면서 교대를 보내면 400 INVALID', async () => {
+      const planId = await lined();
+      expect(errorsOf(await put(planId, { plannedLineId: null, plannedShiftId: shiftId }))).toEqual([['plannedShiftId', 'INVALID']]);
+      const cleared = await put(planId, { plannedLineId: null });
+      expect(cleared.status).toBe(200);
+      expect('plannedLineId' in cleared.body || 'plannedShiftId' in cleared.body).toBe(false);
+      expect(await rowOf(planId)).toMatchObject({ planned_line_id: null, planned_shift_id: null });
+    });
+
+    it('계획이 쓰는 교대는 코드를 바꾸지 못한다', async () => {
+      const shifts = app.get(ShiftService);
+      const free = await prisma.shift.create({
+        data: { plant_id: plantId, shift_code: `${PREFIX}-FREE`, shift_name: '안쓰는', start_time: new Date('1970-01-01T10:00:00.000Z'), end_time: new Date('1970-01-01T22:00:00.000Z') },
+      });
+      const freeId = Number(free.shift_id);
+      const body = { shiftName: '안쓰는', startTime: '10:00:00', endTime: '22:00:00' };
+      expect((await shifts.get(freeId)).editability).toMatchObject({ codeEditable: true, referenceCount: 0 });
+
+      await post({ plannedLineId: lineId, plannedShiftId: freeId }).expect(201);
+      expect((await shifts.get(freeId)).editability).toMatchObject({ codeEditable: false, reason: 'REFERENCED', referenceCount: 1 });
+      const refused = await shifts.update(undefined, freeId, free.version_no, { ...body, shiftCode: `${PREFIX}-FREE2` }).catch((error: unknown) => error);
+      expect((refused as { getResponse: () => { errors: { field: string; code: string }[] } }).getResponse().errors).toMatchObject([{ field: 'shiftCode', code: 'INVALID' }]);
+      expect((await prisma.shift.findUniqueOrThrow({ where: { shift_id: free.shift_id } })).shift_code).toBe(`${PREFIX}-FREE`);
     });
   });
 
@@ -1092,7 +1198,9 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     };
     const put = async (planId: number, body: object) => (await send('put', `/${planId}`, body, await etagOf(planId)).expect(200)).body;
     const create = async (extra: object) =>
-      (await send('post', '', { productionOrderId: orderId, planDate: HOLIDAY, plannedQty: 1, uomId, bomId, routingId, plannedLineId: lineId, ...extra }).expect(201)).body;
+      (await send('post', '', {
+        productionOrderId: orderId, planDate: HOLIDAY, plannedQty: 1, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId, ...extra,
+      }).expect(201)).body;
 
     beforeAll(async () => {
       const base = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: BigInt(orderWId) } });
@@ -1284,6 +1392,12 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       data: { plant_id: plant.plant_id, line_code: `${PREFIX}-LN`, line_name: '계획조회검사라인' },
     });
     lineId = Number(line.production_line_id);
+    const nine = { start_time: new Date('1970-01-01T09:00:00.000Z'), end_time: new Date('1970-01-01T21:00:00.000Z') };
+    shiftId = Number((await prisma.shift.create({ data: { plant_id: plant.plant_id, shift_code: `${PREFIX}-S1`, shift_name: '기본', ...nine } })).shift_id);
+    const otherPlant = await prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-PX`, plant_name: '계획조회검사다른공장', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    foreignShiftId = Number((await prisma.shift.create({ data: { plant_id: otherPlant.plant_id, shift_code: `${PREFIX}-F1`, shift_name: '다른공장', ...nine } })).shift_id);
     const warehouse = await prisma.warehouse.create({
       data: {
         plant_id: plant.plant_id,
