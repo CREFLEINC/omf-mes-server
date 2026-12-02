@@ -7,6 +7,7 @@ import { PlanningCalendarDay, daysBetween } from '../../core/calendar/working-da
 
 import { timeOfColumn } from '../production-plan/plan-window';
 import { cycleTimeCapacity } from '../production-plan/standard-cycle-time';
+import { Changeover, LastPlan, changeoverOf, lastPlansBefore, lineMaps } from './line-changeover';
 import { CapacityShift, dayAvailableSeconds, shiftAvailableSeconds } from './shift-capacity';
 
 /** 묶음 하나의 기간 상한(양 끝 포함) — 계약과 같은 값. 묶음 수 상한은 계약 maxItems 가 막는다. */
@@ -19,6 +20,7 @@ export interface WorkingDayResolveBody {
     from: string;
     to: string;
     capacity?: { cycleTimeSec: number; decimalScale: number };
+    itemIds?: number[];
   }[];
 }
 
@@ -37,13 +39,15 @@ export interface WorkingDayResolveResult {
     from: string;
     to: string;
     days: ResolvedDay[];
+    changeovers?: Changeover[];
+    lastPlanBefore?: LastPlan | null;
   }[];
 }
 
 type Target = WorkingDayResolveBody['targets'][number];
 type PlantShift = CapacityShift & { shiftId: bigint };
 
-/** 없는 공장·기간·라인은 400, 그다음 데이터 범위 밖 공장은 403 — 공장을 고르는 다른 조회(`plantScopeFor`)와 같은 모양이다. */
+/** 없는 공장·기간·라인·품목은 400, 그다음 데이터 범위 밖 공장은 403 — 공장을 고르는 다른 조회(`plantScopeFor`)와 같은 모양이다. */
 export async function resolveTargets(
   client: Prisma.TransactionClient,
   body: WorkingDayResolveBody,
@@ -51,21 +55,29 @@ export async function resolveTargets(
 ): Promise<WorkingDayResolveResult> {
   const plantIds = [...new Set(body.targets.map((target) => BigInt(target.plantId)))];
   const lineIds = [...new Set(body.targets.flatMap((target) => (target.productionLineId == null ? [] : [BigInt(target.productionLineId)])))];
-  const [plants, lines] = await Promise.all([
+  const itemIds = [...new Set(body.targets.flatMap((target) => (target.itemIds ?? []).map(BigInt)))];
+  const [plants, lines, items] = await Promise.all([
     client.plant.findMany({ where: { plant_id: { in: plantIds } }, select: { plant_id: true, timezone_code: true } }),
     lineIds.length === 0 ? [] : client.production_line.findMany({ where: { production_line_id: { in: lineIds } }, select: { production_line_id: true, plant_id: true } }),
+    itemIds.length === 0 ? [] : client.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true } }),
   ]);
   const timezones = new Map(plants.map((plant) => [plant.plant_id, plant.timezone_code]));
   const plantOfLine = new Map(lines.map((line) => [line.production_line_id, line.plant_id]));
+  const knownItems = new Set(items.map((item) => item.item_id));
 
-  const errors = body.targets.flatMap((target, index) => targetErrors(target, `targets[${index}]`, timezones, plantOfLine));
+  const errors = body.targets.flatMap((target, index) => targetErrors(target, `targets[${index}]`, timezones, plantOfLine, knownItems));
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   const denied: ErrorItem[] = body.targets.flatMap((target, index) => (scope === null || scope.includes(BigInt(target.plantId))
     ? []
     : [{ scope: 'field' as const, field: `targets[${index}].plantId`, code: ERROR_CODE.PERMISSION_DENIED, message: '이 공장에 대한 데이터 권한이 없습니다.' }]));
   if (denied.length > 0) throw new ContractException(HttpStatus.FORBIDDEN, denied);
 
-  const [shiftsByPlant, days] = await Promise.all([
+  // 기간 직전 계획과 전환 시간은 최대 수량을 물은 라인 묶음만 본다 — 자동 분배가 그 칸의 가동 시간에서 뺀다.
+  const lineTargets = body.targets.map((target) => (target.capacity !== undefined && target.productionLineId != null
+    ? { plantId: BigInt(target.plantId), lineId: BigInt(target.productionLineId), from: target.from, itemIds: (target.itemIds ?? []).map(BigInt) }
+    : null));
+  const asked = lineTargets.flatMap((target) => (target === null ? [] : [target]));
+  const [shiftsByPlant, days, lastPlanList] = await Promise.all([
     capacityShifts(client, body.targets),
     resolveWorkingDays(client, body.targets.map((target) => ({
       plantId: BigInt(target.plantId),
@@ -73,17 +85,38 @@ export async function resolveTargets(
       from: target.from,
       to: target.to,
     }))),
+    lastPlansBefore(client, asked),
   ]);
+  const lastPlans = new Map(asked.map((target, index) => [target, lastPlanList[index]]));
+  const mapOf = await lineMaps(client, asked.map((target) => {
+    const last = lastPlans.get(target);
+    return { plantId: target.plantId, lineId: target.lineId, itemIds: last == null ? target.itemIds : [...target.itemIds, last.itemId] };
+  }));
+
   return {
-    items: body.targets.map((target, index) => ({
-      plantId: target.plantId,
-      productionLineId: target.productionLineId ?? null,
-      from: target.from,
-      to: target.to,
-      days: target.capacity === undefined
-        ? days[index]
-        : withCapacity(days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [], target.capacity),
-    })),
+    items: body.targets.map((target, index) => {
+      const lineTarget = lineTargets[index];
+      const changeover = (itemId: bigint): Changeover => changeoverOf(itemId, lineTarget === null ? undefined : mapOf(lineTarget.lineId, itemId));
+      const last = lineTarget === null ? null : lastPlans.get(lineTarget);
+      return {
+        plantId: target.plantId,
+        productionLineId: target.productionLineId ?? null,
+        from: target.from,
+        to: target.to,
+        days: target.capacity === undefined
+          ? days[index]
+          : withCapacity(days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [], target.capacity),
+        ...(lineTarget === null || target.itemIds === undefined ? {} : { changeovers: lineTarget.itemIds.map(changeover) }),
+        ...(lineTarget === null ? {} : {
+          lastPlanBefore: last == null ? null : {
+            planDate: last.planDate,
+            shiftId: last.shiftId === null ? null : Number(last.shiftId),
+            itemId: Number(last.itemId),
+            moldId: changeover(last.itemId).moldId,
+          },
+        }),
+      };
+    }),
   };
 }
 
@@ -92,6 +125,7 @@ function targetErrors(
   path: string,
   timezones: Map<bigint, string>,
   plantOfLine: Map<bigint, bigint>,
+  knownItems: Set<bigint>,
 ): ErrorItem[] {
   const errors: ErrorItem[] = [];
   const invalid = (field: string, message: string): void => {
@@ -102,6 +136,12 @@ function targetErrors(
   if (!timezones.has(BigInt(target.plantId))) invalid('plantId', '없는 공장입니다.');
   else if (target.productionLineId != null && plantOfLine.get(BigInt(target.productionLineId)) !== BigInt(target.plantId)) {
     invalid('productionLineId', '그 공장의 생산 라인이 아닙니다.');
+  }
+  if (target.itemIds !== undefined) {
+    if (target.productionLineId == null || target.capacity === undefined) invalid('itemIds', '품목 전환 시간은 생산 라인과 최대 수량(capacity)을 함께 물을 때만 받습니다.');
+    target.itemIds.forEach((itemId, at) => {
+      if (!knownItems.has(BigInt(itemId))) invalid(`itemIds[${at}]`, '없는 품목입니다.');
+    });
   }
   return errors;
 }
