@@ -67,6 +67,7 @@ interface LineRow extends Counts {
   receivedQty: number;
   remainingQty: number;
   defaultsStatus: string;
+  lotDefaults: { lotQty: number } | null;
   lastIssuedAt: string | null;
 }
 
@@ -110,8 +111,9 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
   it('공급사를 비우면 공장의 남은 P/O 전부 — 할 일 먼저 · 납기 순(없으면 뒤) · 공급사 코드 · 발주번호 순, 조회는 LOT 을 만들지 않는다', async () => {
     const body = (await popGet(ORDERS).query({ plantId: Number(ids.plant) }).expect(200)).body as { items: OrderRow[]; page: { total: number } };
     expectShape('/logistics/material-lot-purchase-orders', body);
-    // p2·p8 은 납기 12-05 로 같아 공급사 코드(S1 < S2) 순. p4 는 기본값 없는 품목뿐이라 할 일이 없어 납기가 가장 빨라도 뒤.
-    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p2.no, po.p8.no, po.p1.no, po.p3.no, po.p4.no]);
+    // p4 는 기본값 없는 품목뿐이어도 라인에 LOT 하나를 만들 수 있어 할 일이다(사용자 2026-12-02) — 납기가 가장 빨라 맨 앞.
+    // p2·p8 은 납기 12-05 로 같아 공급사 코드(S1 < S2) 순.
+    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p4.no, po.p2.no, po.p8.no, po.p1.no, po.p3.no]);
     expect(body.page.total).toBe(5);
     expect(body.items.find((row) => row.purchaseOrderNo === po.p1.no)).toMatchObject({
       supplier: { supplierId: Number(ids.s1), code: `${PREFIX}-S1` }, lineCount: 2, unprintedCount: 0, creatableCount: 3, printedCount: 0,
@@ -119,7 +121,7 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     expect(await prisma.lot.count({ where: { plant_id: ids.plant } })).toBe(0);
 
     const second = (await popGet(ORDERS).query({ plantId: Number(ids.plant), page: 2, size: 2 }).expect(200)).body as { items: OrderRow[] };
-    expect(second.items.map((row) => row.purchaseOrderNo)).toEqual([po.p1.no, po.p3.no]);
+    expect(second.items.map((row) => row.purchaseOrderNo)).toEqual([po.p8.no, po.p1.no]);
   });
 
   it('라인 목록 — 남은 라인만(취소·다 받은 라인 빼고) 라인 번호 순, 수는 라인 몫 · P/O 표의 수는 라인 값의 합이다', async () => {
@@ -127,7 +129,8 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     expectShape('/logistics/material-lot-purchase-order-lines', { items: lines });
     expect(lines.map((row) => [row.lineNo, row.item.code, row.orderedQty, row.receivedQty, row.remainingQty, row.creatableCount, row.defaultsStatus]))
       .toEqual([[1, `${PREFIX}-A`, 200, 0, 200, 2, 'OK'], [2, `${PREFIX}-B`, 100, 0, 100, 1, 'OK']]);
-    expect((await linesOf(po.p4.orderId)).map((row) => [row.defaultsStatus, row.creatableCount])).toEqual([['NO_DEFAULT', 0]]);
+    // 기본값 없는 품목 — 라인의 남은 양 전체가 LOT 하나라 만들 수 있는 수는 1 이다(사용자 2026-12-02).
+    expect((await linesOf(po.p4.orderId)).map((row) => [row.defaultsStatus, row.lotDefaults, row.remainingQty, row.creatableCount])).toEqual([['NO_DEFAULT', null, 50, 1]]);
     expect(await linesOf(po.closed.orderId)).toEqual([]);
     expect(await linesOf(po.done.orderId)).toEqual([]);
 
@@ -164,7 +167,7 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
 
   it('supplierId 를 주면 그 공급사 P/O 만', async () => {
     const body = (await popGet(ORDERS).query({ plantId: Number(ids.plant), supplierId: Number(ids.s2) }).expect(200)).body as { items: OrderRow[] };
-    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p8.no, po.p3.no, po.p4.no]);
+    expect(body.items.map((row) => row.purchaseOrderNo)).toEqual([po.p4.no, po.p8.no, po.p3.no]);
   });
 
   it('q 는 MES·ERP 발주번호 · 공급사 코드·이름 · 남은 라인의 품목 코드·이름을 찾는다', async () => {
