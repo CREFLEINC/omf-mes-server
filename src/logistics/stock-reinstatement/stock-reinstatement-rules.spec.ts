@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException } from '../../common/errors';
-import { assertWithinDecision, planHoldRelease } from './stock-reinstatement-rules';
+import { assertWarehouseFitsItem, assertWithinDecision, expectedWarehouseType, planHoldRelease } from './stock-reinstatement-rules';
 
 const dec = (value: number): Prisma.Decimal => new Prisma.Decimal(value);
 
@@ -54,5 +54,25 @@ describe('재등록 — 처분 수량 한도', () => {
   it('⛔ 남은 한도를 넘기면 400 RANGE 다(409 가 아니다 — 아직 전량이 아니다)', () => {
     const failure = caught<ContractException>(() => assertWithinDecision(dec(4), dec(10), dec(7)));
     expect(failure.errors[0]).toMatchObject({ field: 'qty', code: 'RANGE' });
+  });
+});
+
+describe('재등록 — 도착 창고는 품목 유형에 맞아야 한다 (omf-all-around#375)', () => {
+  it('원자재 · 부자재는 자재창고, 제품은 제품창고, 상품 · 반제품은 제한 없다', () => {
+    expect(expectedWarehouseType('RAW_MATERIAL')).toBe('MATERIAL');
+    expect(expectedWarehouseType('SUBSIDIARY_MATERIAL')).toBe('MATERIAL');
+    expect(expectedWarehouseType('FINISHED')).toBe('PRODUCT');
+    expect(expectedWarehouseType('MERCHANDISE')).toBeNull();
+    expect(expectedWarehouseType('SEMI_FINISHED')).toBeNull();
+  });
+
+  it('맞는 창고는 통과한다 — 자재를 자재창고로', () => {
+    expect(() => assertWarehouseFitsItem('RAW_MATERIAL', 'MATERIAL')).not.toThrow();
+    expect(() => assertWarehouseFitsItem('MERCHANDISE', 'PRODUCT')).not.toThrow();
+  });
+
+  it('⛔ 자재를 제품창고로, 제품을 자재창고로 보내면 400 이다', () => {
+    expect(() => assertWarehouseFitsItem('RAW_MATERIAL', 'PRODUCT')).toThrow(ContractException);
+    expect(() => assertWarehouseFitsItem('FINISHED', 'MATERIAL')).toThrow(ContractException);
   });
 });

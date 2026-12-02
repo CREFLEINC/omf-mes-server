@@ -148,7 +148,8 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-02-16(POP 반납 처리 · 피처 020 · omf-all-around#370) — 148.
     // M-01-16(PDA 생산창고 출고 · 피처 021 · omf-all-around#374) — 149.
     // W-03-01-WIP-ADJ(W-03-01 반제품 조정 · 피처 018 · omf-all-around#365) — 150.
-    expect(response.body.items).toHaveLength(150);
+    // P-06-02(창고 POP 재고 조회 · 사용자 결정 2026-12-02) — 151.
+    expect(response.body.items).toHaveLength(151);
     for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }

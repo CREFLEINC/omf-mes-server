@@ -170,6 +170,46 @@ describe('재고 실사 생성', () => {
     expect(tx.inventory_count.create).not.toHaveBeenCalled();
   });
 
+  it('범위(#375)를 주면 그 품목 유형만 담고, 담을 재고가 없으면 시작하지 않는다', async () => {
+    const { service, tx } = fixture();
+    const queryRaw = jest.fn().mockResolvedValue([]);
+    tx.$queryRaw = queryRaw;
+
+    await expect(
+      service.create({ ...INPUT, itemTypeCode: ['FINISHED', 'MERCHANDISE'] }, CONTEXT),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        errors: [
+          expect.objectContaining({
+            field: 'warehouseId',
+            code: 'INVALID',
+            message: '이 창고에는 담을 재고가 없습니다.',
+          }),
+        ],
+      },
+    });
+    expect(queryRaw.mock.calls[0]).toContainEqual(['FINISHED', 'MERCHANDISE']);
+    expect(tx.inventory_count.create).not.toHaveBeenCalled();
+  });
+
+  it('범위(#375) 스냅샷 SQL은 품목 마스터의 유형으로 거르고 나머지 축은 같다', async () => {
+    let sql = '';
+    let values: unknown[] = [];
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray, ...parameters: unknown[]) => {
+        sql = strings.join('?').replace(/\s+/g, ' ').trim();
+        values = parameters;
+        return [];
+      },
+    } as unknown as Prisma.TransactionClient;
+
+    await snapshotOf(tx, 41n, ['RAW_MATERIAL']);
+    expect(sql).toContain('item_type_code = ANY(?::text[])');
+    expect(sql).toContain('HAVING SUM(on_hand_qty) <> 0');
+    expect(values).toEqual([41n, ['RAW_MATERIAL']]);
+  });
+
   it('스냅샷 SQL은 네 축 합계·0 제외·결정적 순서를 한 문장으로 고정한다', async () => {
     let sql = '';
     let values: unknown[] = [];
