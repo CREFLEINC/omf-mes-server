@@ -91,6 +91,12 @@ describe('planMaterialLotShares', () => {
     expect(shape(planMaterialLotShares([line(1, 100), line(2, 100, 150)], bare))).toEqual([[1, 100, null, null]]);
   });
 
+  it('⭐ 기본값이 없으면 라인마다 만들 양 전체가 LOT 하나 — 패키징 없음, 그 라인 몫 LOT 은 뺀다(사용자 2026-12-02)', () => {
+    expect(shape(planMaterialLotShares([line(1, 300), line(2, 120.5), line(3, 80, 80), line(4, 50, 20)], null))).toEqual([
+      [1, 300, null, null], [2, 120.5, null, null], [4, 30, null, null],
+    ]);
+  });
+
   it('FR-006 T049 옛 데이터 — 봉지당 양이 6자리 안에서 떨어지지 않으면(100 ÷ 3) 패키징 없이 만든다', () => {
     expect(shape(planMaterialLotShares([line(1, 250)], { lotQty: d(100), packageCount: 3 }))).toEqual([
       [1, 100, null, null], [1, 100, null, null], [1, 50, null, null],
@@ -133,7 +139,7 @@ describe('materialLotDefaultsOf', () => {
 describe('ensureMaterialLotsWithin', () => {
   const issue = issueMaterialLotBatchWithin as jest.MockedFunction<typeof issueMaterialLotBatchWithin>;
   /** `outstanding` = P/O 라인 id → 그 라인 몫 자동 LOT 중 받은 양에 아직 들어가지 않은 합. 남은 라인은 11(250)·12(100). */
-  const tx = (outstanding: Record<number, number> = {}) => {
+  const tx = (outstanding: Record<number, number> = {}, itemDefaults: Record<string, unknown> = {}) => {
     let next = 500n;
     issue.mockReset().mockImplementation(async (_tx, input) => ({
       batchId: 1n, lotIds: Array.from({ length: input.lotCount }, () => (next += 1n)),
@@ -156,7 +162,7 @@ describe('ensureMaterialLotsWithin', () => {
       }),
       item: {
         findMany: jest.fn().mockResolvedValue([{ item_id: 7n, item_code: 'A', base_uom_id: 1n, default_lot_storage_uom_id: 1n,
-          default_production_lot_size: new Prisma.Decimal(100), default_package_count: 10, default_package_uom_id: 31n }]),
+          default_production_lot_size: new Prisma.Decimal(100), default_package_count: 10, default_package_uom_id: 31n, ...itemDefaults }]),
       },
       uom: { findMany: jest.fn().mockResolvedValue([{ uom_id: 1n, uom_code: 'EA', decimal_scale: 0 }]) },
       item_uom_conversion: { findMany: jest.fn().mockResolvedValue([]) },
@@ -194,6 +200,19 @@ describe('ensureMaterialLotsWithin', () => {
     const { client, plans } = tx({ 11: 350 });
     expect(await ensureMaterialLotsWithin(client, input, actor)).toEqual({ status: 'OK', createdLotIds: [501n], creatableRemaining: 0 });
     expect(plans).toEqual([{ lot_id: 501n, purchase_order_line_id: 12n }]);
+  });
+
+  it('⭐ 기본값 없는 품목 — 라인마다 AUTO LOT 하나(패키징 없음)를 만들고 몫 기록을 남긴다, 상태는 NO_DEFAULT 그대로(사용자 2026-12-02)', async () => {
+    const { client, plans } = tx({}, { default_lot_storage_uom_id: null, default_production_lot_size: null });
+    const result = await ensureMaterialLotsWithin(client, input, actor);
+    expect(issue.mock.calls.map(([, batch, , mode]) => [batch.lotQty, batch.lotCount, batch.package, mode])).toEqual([
+      [250, 1, null, 'AUTO'], [100, 1, null, 'AUTO'],
+    ]);
+    expect(plans).toEqual([{ lot_id: 501n, purchase_order_line_id: 11n }, { lot_id: 502n, purchase_order_line_id: 12n }]);
+    expect(result).toEqual({ status: 'NO_DEFAULT', createdLotIds: [501n, 502n], creatableRemaining: 0 });
+    // 이미 만든 뒤에는 더 만들지 않는다.
+    expect(await ensureMaterialLotsWithin(tx({ 11: 250, 12: 100 }, { default_production_lot_size: null }).client, input, actor))
+      .toEqual({ status: 'NO_DEFAULT', createdLotIds: [], creatableRemaining: 0 });
   });
 
   it('P/O 라인을 주면 그 라인 몫만 만든다 — 다른 라인 몫은 남은 수에도 넣지 않는다', async () => {
