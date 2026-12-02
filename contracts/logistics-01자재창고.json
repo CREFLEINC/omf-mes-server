@@ -18434,7 +18434,7 @@
      "inventory"
     ],
     "summary": "재고 직접 등록 처리 이력",
-    "description": "최근 등록이 위. 근거: omf-all-around#376 명세서 2안",
+    "description": "기본은 최근 등록이 위(sort). statusCounts 는 상태 조건만 빼고 같은 조건으로 센 상태 칩 건수. 근거: omf-all-around#376 명세서 2안",
     "parameters": [
      {
       "name": "plantId",
@@ -18454,6 +18454,69 @@
         "PRODUCTION",
         "WIP"
        ]
+      }
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "POSTED"
+       ]
+      }
+     },
+     {
+      "name": "registrationNo",
+      "in": "query",
+      "description": "등록번호 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      }
+     },
+     {
+      "name": "item",
+      "in": "query",
+      "description": "품목코드 · 품목명 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     {
+      "name": "place",
+      "in": "query",
+      "description": "창고 코드 · 이름, 위치 코드, 반제품의 투입할 공정 이름 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     {
+      "name": "lotNo",
+      "in": "query",
+      "description": "LOT 번호 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "등록 시각 정렬",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "createdAt,desc",
+        "createdAt,asc"
+       ],
+       "default": "createdAt,desc"
       }
      },
      {
@@ -18487,7 +18550,8 @@
          "type": "object",
          "required": [
           "items",
-          "page"
+          "page",
+          "statusCounts"
          ],
          "properties": {
           "items": {
@@ -18498,6 +18562,30 @@
           },
           "page": {
            "$ref": "#/components/schemas/PageMeta"
+          },
+          "statusCounts": {
+           "type": "object",
+           "description": "상태 칩 건수",
+           "required": [
+            "PENDING",
+            "APPROVED",
+            "REJECTED",
+            "POSTED"
+           ],
+           "properties": {
+            "PENDING": {
+             "type": "integer"
+            },
+            "APPROVED": {
+             "type": "integer"
+            },
+            "REJECTED": {
+             "type": "integer"
+            },
+            "POSTED": {
+             "type": "integer"
+            }
+           }
           }
          }
         }

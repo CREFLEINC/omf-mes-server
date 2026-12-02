@@ -22,6 +22,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import {
+  StockDirectRegistrationList,
   StockDirectRegistrationQuery,
   StockDirectRegistrationQueryService,
   StockDirectRegistrationView,
@@ -42,7 +43,9 @@ export class StockDirectRegistrationController {
 
   @Get()
   @Contract('GET /inventory/stock-direct-registrations')
-  async list(@Query() query: StockDirectRegistrationQuery): Promise<PagedResponse<Body>> {
+  async list(
+    @Query() query: StockDirectRegistrationQuery,
+  ): Promise<PagedResponse<Body> & Pick<StockDirectRegistrationList, 'statusCounts'>> {
     const result = await this.queries.list(query);
     return { ...result, items: result.items.map(withoutVersion) };
   }

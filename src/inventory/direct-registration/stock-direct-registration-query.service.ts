@@ -47,9 +47,25 @@ export interface StockDirectRegistrationView {
 export interface StockDirectRegistrationQuery {
   plantId?: number;
   lotTypeCode?: string;
+  /** 처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(화면 칩과 같은 계산). */
+  statusCode?: string;
+  registrationNo?: string;
+  /** 품목코드 · 품목명 부분 일치. */
+  item?: string;
+  /** 창고 코드 · 이름, 위치 코드, 반제품의 투입할 공정 이름 부분 일치. */
+  place?: string;
+  lotNo?: string;
+  sort?: string;
   page?: number;
   size?: number;
 }
+
+export const ROW_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'POSTED'] as const;
+
+export type StockDirectRegistrationList = PagedResponse<StockDirectRegistrationView> & {
+  /** 상태 칩 건수 — 상태 조건만 빼고 같은 조건으로 센다. */
+  statusCounts: Record<(typeof ROW_STATUSES)[number], number>;
+};
 
 interface Row {
   stock_direct_registration_id: bigint; registration_no: string; plant_id: bigint; lot_type_code: string;
@@ -64,22 +80,65 @@ interface Row {
   posted_at: Date | null; created_at: Date; created_by_name: string | null; version_no: number;
 }
 
+const LAST_APPROVAL = Prisma.sql`(SELECT ar.status_code FROM app.approval_request ar
+  WHERE ar.target_type_code = ${STOCK_DIRECT_REGISTRATION} AND ar.target_id = r.stock_direct_registration_id
+    AND ar.approval_type_code = ${STOCK_DIRECT_REGISTRATION}
+  ORDER BY ar.approval_request_id DESC LIMIT 1)`;
+
+const ROW_STATUS = Prisma.sql`(CASE WHEN r.status_code = 'POSTED' THEN 'POSTED' ELSE ${LAST_APPROVAL} END)`;
+
+/** 목록 · 건수 · 상세가 같이 쓰는 FROM — 검색 조건이 품목 · 창고 · 위치 · 공정 · LOT 칸을 본다. */
+const FROM = Prisma.sql`FROM inventory.stock_direct_registration r
+  JOIN mdm.item i ON i.item_id = r.item_id
+  JOIN mdm.uom u ON u.uom_id = r.uom_id
+  LEFT JOIN mdm.warehouse w ON w.warehouse_id = r.warehouse_id
+  LEFT JOIN mdm.location lc ON lc.location_id = r.location_id
+  LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = r.target_routing_operation_id
+  LEFT JOIN mdm.process tp ON tp.process_id = ro.process_id
+  LEFT JOIN mdm.process sp ON sp.process_id = r.source_process_id
+  LEFT JOIN mdm.uom pu ON pu.uom_id = r.package_uom_id
+  LEFT JOIN trace.lot l ON l.lot_id = r.lot_id
+  LEFT JOIN app.app_user au ON au.app_user_id = r.created_by`;
+
 @Injectable()
 export class StockDirectRegistrationQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** 처리 이력 — 최근 등록이 위. */
-  async list(query: StockDirectRegistrationQuery): Promise<PagedResponse<StockDirectRegistrationView>> {
+  /** 처리 이력 — 기본은 최근 등록이 위, `sort=createdAt,asc` 면 오래된 등록이 위. */
+  async list(query: StockDirectRegistrationQuery): Promise<StockDirectRegistrationList> {
     const page = Math.max(1, query.page ?? 1);
     const size = Math.min(200, Math.max(1, query.size ?? 50));
-    const where = Prisma.sql`WHERE TRUE
+    const like = (value: string | undefined) => {
+      const text = value?.trim();
+      return text ? `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : undefined;
+    };
+    const no = like(query.registrationNo);
+    const item = like(query.item);
+    const place = like(query.place);
+    const lotNo = like(query.lotNo);
+    const base = Prisma.sql`WHERE TRUE
       ${query.plantId === undefined ? Prisma.empty : Prisma.sql`AND r.plant_id = ${BigInt(query.plantId)}`}
-      ${query.lotTypeCode === undefined ? Prisma.empty : Prisma.sql`AND r.lot_type_code = ${query.lotTypeCode}`}`;
-    const [{ total }] = await this.prisma.$queryRaw<{ total: bigint }[]>`
-      SELECT count(*)::bigint AS total FROM inventory.stock_direct_registration r ${where}`;
-    const rows = await this.rows(Prisma.sql`${where} ORDER BY r.created_at DESC, r.stock_direct_registration_id DESC
-      LIMIT ${size} OFFSET ${(page - 1) * size}`);
-    return { items: rows.map(view), page: { page, size, total: Number(total) } };
+      ${query.lotTypeCode === undefined ? Prisma.empty : Prisma.sql`AND r.lot_type_code = ${query.lotTypeCode}`}
+      ${no === undefined ? Prisma.empty : Prisma.sql`AND r.registration_no ILIKE ${no}`}
+      ${item === undefined ? Prisma.empty : Prisma.sql`AND (i.item_code ILIKE ${item} OR i.item_name ILIKE ${item})`}
+      ${place === undefined ? Prisma.empty : Prisma.sql`AND (w.warehouse_code ILIKE ${place} OR w.warehouse_name ILIKE ${place}
+            OR lc.location_code ILIKE ${place} OR tp.process_name ILIKE ${place})`}
+      ${lotNo === undefined ? Prisma.empty : Prisma.sql`AND l.lot_no ILIKE ${lotNo}`}`;
+    const where = query.statusCode === undefined ? base : Prisma.sql`${base} AND ${ROW_STATUS} = ${query.statusCode}`;
+    const order = query.sort === 'createdAt,asc'
+      ? Prisma.sql`ORDER BY r.created_at ASC, r.stock_direct_registration_id ASC`
+      : Prisma.sql`ORDER BY r.created_at DESC, r.stock_direct_registration_id DESC`;
+    const [[{ total }], counts, rows] = await Promise.all([
+      this.prisma.$queryRaw<{ total: bigint }[]>`SELECT count(*)::bigint AS total ${FROM} ${where}`,
+      this.prisma.$queryRaw<{ status: string | null; n: bigint }[]>`
+        SELECT ${ROW_STATUS} AS status, count(*)::bigint AS n ${FROM} ${base} GROUP BY 1`,
+      this.rows(Prisma.sql`${where} ${order} LIMIT ${size} OFFSET ${(page - 1) * size}`),
+    ]);
+    const statusCounts = { PENDING: 0, APPROVED: 0, REJECTED: 0, POSTED: 0 };
+    for (const { status, n } of counts) {
+      if (status !== null && status in statusCounts) statusCounts[status as keyof typeof statusCounts] = Number(n);
+    }
+    return { items: rows.map(view), page: { page, size, total: Number(total) }, statusCounts };
   }
 
   async get(id: bigint | number): Promise<StockDirectRegistrationView> {
@@ -97,22 +156,9 @@ export class StockDirectRegistrationQueryService {
              sp.process_name AS source_process_name, r.manufactured_on,
              r.package_uom_id, pu.uom_code AS package_uom_code, r.package_count, r.qty_per_package,
              r.reason_code, r.remarks, r.status_code, r.approval_request_id,
-             (SELECT ar.status_code FROM app.approval_request ar
-               WHERE ar.target_type_code = ${STOCK_DIRECT_REGISTRATION} AND ar.target_id = r.stock_direct_registration_id
-                 AND ar.approval_type_code = ${STOCK_DIRECT_REGISTRATION}
-               ORDER BY ar.approval_request_id DESC LIMIT 1) AS approval_status_code,
+             ${LAST_APPROVAL} AS approval_status_code,
              r.lot_id, l.lot_no, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no
-        FROM inventory.stock_direct_registration r
-        JOIN mdm.item i ON i.item_id = r.item_id
-        JOIN mdm.uom u ON u.uom_id = r.uom_id
-        LEFT JOIN mdm.warehouse w ON w.warehouse_id = r.warehouse_id
-        LEFT JOIN mdm.location lc ON lc.location_id = r.location_id
-        LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = r.target_routing_operation_id
-        LEFT JOIN mdm.process tp ON tp.process_id = ro.process_id
-        LEFT JOIN mdm.process sp ON sp.process_id = r.source_process_id
-        LEFT JOIN mdm.uom pu ON pu.uom_id = r.package_uom_id
-        LEFT JOIN trace.lot l ON l.lot_id = r.lot_id
-        LEFT JOIN app.app_user au ON au.app_user_id = r.created_by
+        ${FROM}
       ${tail}`;
   }
 }
