@@ -1,4 +1,5 @@
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from './equipment-occupancy';
+import { assertMoldOccupancy } from './mold-occupancy';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -200,6 +201,7 @@ export class WorkOrderWriteService {
         },
       });
       await assertEquipmentOccupancy(tx, workOrderId);
+      await assertMoldOccupancy(tx, workOrderId);
     });
   }
 }
