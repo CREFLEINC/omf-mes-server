@@ -33,7 +33,7 @@ export type BalanceSortField = (typeof SORT_FIELDS)[number];
  * 열만 주면 그 열의 기본 방향이고, `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379 — 머리글로 오름 · 내림을
  * 바꾼다). 열만 주던 종전 요청은 그대로 같은 순서다.
  */
-export const SORTS: readonly string[] = SORT_FIELDS.flatMap((field) => [field, `${field},asc`, `${field},desc`]);
+const SORTS: readonly string[] = SORT_FIELDS.flatMap((field) => [field, `${field},asc`, `${field},desc`]);
 
 export interface BalanceSort {
   field: BalanceSortField;
