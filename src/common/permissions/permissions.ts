@@ -172,6 +172,8 @@ export const PERMISSIONS: readonly Permission[] = [
   //   클라이언트 화면이라 손으로 넣었다(사용자 지시 · 장부 P-28). 설계가 등재하면 생성기
   //   결과로 바꿔 옮긴다.
   { code: 'P-06-01', name: '창고 적재 위치 라벨 발행', groupCode: '06' },
+  // P-06-02(재고 조회)도 설계 화면 목록에 없는 클라이언트 화면이다 — 창고 POP 단말의 조회 전용 화면(사용자 결정 2026-12-02).
+  { code: 'P-06-02', name: '재고 조회', groupCode: '06' },
   { code: 'W-06-01', name: 'Routing(공정) 등록·관리', groupCode: '06' },
   { code: 'W-06-02', name: '검사기준 등록 (IQC/PQC/OQC) — **검사정책 포함**', groupCode: '06' },
   { code: 'W-06-03', name: '불량·원인코드 2계층 마스터', groupCode: '06' },
