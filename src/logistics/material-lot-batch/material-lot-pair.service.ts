@@ -154,7 +154,7 @@ export class MaterialLotPairService {
 
   /**
    * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
-   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·최근 발행·수입검사·할 일(미출력 · 받기 전 자동 LOT 보다 많은 남은 양).
+   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·최근 발행·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
    */
   private pairSql(plant: number, q: string | undefined, supplierId?: number): Prisma.Sql {
     const needle = q?.trim() ? `%${q.trim()}%` : null;
@@ -177,34 +177,28 @@ export class MaterialLotPairService {
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NOT NULL)::int AS printed
           FROM batch_lots GROUP BY 1, 2
       ), last_issue AS (${lastIssueSql(plant)}
-      ), remaining AS (
-        SELECT po.supplier_id, pol.item_id, sum(pol.ordered_qty - pol.received_qty) AS qty
+      ), short_lines AS (
+        SELECT DISTINCT po.supplier_id, pol.item_id
           FROM logistics.purchase_order_line pol
           JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
           JOIN mdm.item i ON i.item_id = pol.item_id AND i.base_uom_id = pol.uom_id
-         WHERE po.plant_id = ${plant} AND po.status_code NOT IN ('CLOSED', 'CANCELLED')
-           AND pol.cancelled_at IS NULL AND pol.received_qty < pol.ordered_qty
-         GROUP BY 1, 2
-      ), outstanding AS (
-        SELECT po.supplier_id, l.item_id, sum(l.initial_qty) AS qty
-          FROM trace.material_lot_po_plan p JOIN trace.lot l ON l.lot_id = p.lot_id
-          JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = p.purchase_order_line_id
-          JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
-          LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
-         WHERE l.plant_id = ${plant}
-           AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))
-         GROUP BY 1, 2
+         WHERE po.plant_id = ${plant} AND po.status_code NOT IN ('CLOSED', 'CANCELLED') AND pol.cancelled_at IS NULL
+           AND pol.ordered_qty - pol.received_qty > coalesce((
+                 SELECT sum(l.initial_qty)
+                   FROM trace.material_lot_po_plan p JOIN trace.lot l ON l.lot_id = p.lot_id
+                   LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
+                  WHERE p.purchase_order_line_id = pol.purchase_order_line_id
+                    AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))), 0)
       )
       SELECT c.supplier_id, c.item_id, coalesce(s.unprinted, 0) AS unprinted, coalesce(s.printed, 0) AS printed,
              li.last_issued_at, i.inspection_required, p.partner_code, i.item_code,
-             (coalesce(s.unprinted, 0) > 0 OR coalesce(r.qty, 0) > coalesce(o.qty, 0)) AS busy
+             (coalesce(s.unprinted, 0) > 0 OR n.supplier_id IS NOT NULL) AS busy
         FROM combos c
         JOIN mdm.partner p ON p.partner_id = c.supplier_id
         JOIN mdm.item i ON i.item_id = c.item_id
         LEFT JOIN stats s ON s.supplier_id = c.supplier_id AND s.item_id = c.item_id
         LEFT JOIN last_issue li ON li.supplier_id = c.supplier_id AND li.item_id = c.item_id
-        LEFT JOIN remaining r ON r.supplier_id = c.supplier_id AND r.item_id = c.item_id
-        LEFT JOIN outstanding o ON o.supplier_id = c.supplier_id AND o.item_id = c.item_id
+        LEFT JOIN short_lines n ON n.supplier_id = c.supplier_id AND n.item_id = c.item_id
        WHERE ${supplierId === undefined ? Prisma.sql`TRUE` : Prisma.sql`c.supplier_id = ${supplierId}`}
          AND ${needle === null ? Prisma.sql`TRUE` : Prisma.sql`(p.partner_code ILIKE ${needle} OR p.partner_name ILIKE ${needle}
              OR i.item_code ILIKE ${needle} OR i.item_name ILIKE ${needle})`}`;

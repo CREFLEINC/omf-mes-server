@@ -133,21 +133,23 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     expect(plans).toHaveLength(4);
   });
 
-  it('Q1 US1-6 라인 245 → 나머지 45 를 50·패키징 5개로 올리고, 초과 5 는 다음 라인 몫에서 빠진다(100 → 95 → 100)', async () => {
+  it('Q1 US1-6 라인 245 → 나머지 45 는 올리지 않는다(패키징 없는 LOT) — 다음 라인 몫 100 도 그대로(사용자 2026-12-02)', async () => {
     await makeOrder(ids.itemA2, '2026-11-01', [245]);
     await makeOrder(ids.itemA2, '2026-11-05', [100]);
     const body = (await lotsOf(ids.itemA2, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody;
-    expect(body.items.map((row) => [row.lotQty, row.package?.count])).toEqual([[100, 10], [100, 10], [50, 5], [100, 10]]);
+    expect(body.items.map((row) => [row.lotQty, row.package?.count ?? null])).toEqual([[100, 10], [100, 10], [45, null], [100, 10]]);
   });
 
-  it('Q1 US5-3 T047 봉지당 양 소수 — 기본크기 2.5·패키징 5 에 남은 6.3 → 2.5(0.5×5)·2.5·1.5(0.5×3)', async () => {
+  it('Q1 US5-3 T047 봉지당 양 소수 — 기본크기 2.5·패키징 5 에 남은 6.3 → 2.5(0.5×5)·2.5·1.3(올리지 않음 · 패키징 없음)', async () => {
     await makeOrder(ids.itemQ, '2026-11-01', [6.3]);
     const body = (await lotsOf(ids.itemQ, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody;
     expect(body.generation).toMatchObject({ status: 'OK', createdNow: 3 });
-    expect(body.items.map((row) => [row.lotQty, row.package?.count, row.package?.qtyPerPackage])).toEqual([[2.5, 5, 0.5], [2.5, 5, 0.5], [1.5, 3, 0.5]]);
-    expect(body.items.map((row) => row.lotNo)).toEqual([lotNo('Q', 2.5, 1), lotNo('Q', 2.5, 2), lotNo('Q', 1.5, 1)]);
+    expect(body.items.map((row) => [row.lotQty, row.package?.count ?? null, row.package?.qtyPerPackage ?? null]))
+      .toEqual([[2.5, 5, 0.5], [2.5, 5, 0.5], [1.3, null, null]]);
+    expect(body.items.map((row) => row.lotNo)).toEqual([lotNo('Q', 2.5, 1), lotNo('Q', 2.5, 2), lotNo('Q', 1.3, 1)]);
     const lots = await prisma.lot.findMany({ where: { item_id: ids.itemQ }, orderBy: { lot_id: 'asc' } });
-    expect(lots.map((lot) => [Number(lot.initial_qty), lot.package_count, Number(lot.qty_per_package)])).toEqual([[2.5, 5, 0.5], [2.5, 5, 0.5], [1.5, 3, 0.5]]);
+    expect(lots.map((lot) => [Number(lot.initial_qty), lot.package_count, lot.qty_per_package?.toNumber() ?? null]))
+      .toEqual([[2.5, 5, 0.5], [2.5, 5, 0.5], [1.3, null, null]]);
   });
 
   it('Q2 US1-2 다시 골라도 새로 만들지 않는다 — 같은 LOT·같은 차례', async () => {
@@ -475,6 +477,35 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     expect((await lineLots(early.lineIds[0])).generation).toEqual({ status: 'OK', createdNow: 1, creatableRemaining: 0 });
   });
 
+  it('⭐ 남은 양이 있는 줄은 언제나 만들 라벨이 있다 — 앞 P/O 라벨이 남아도 뒤 P/O 만들 양은 줄지 않고, 라벨 합이 줄의 남은 양과 같다(사용자 2026-12-02)', async () => {
+    const early = await makeOrder(ids.itemZ, '2026-11-01', [245]);
+    const late = await makeOrder(ids.itemZ, '2026-11-05', [105]);
+    const lineLots = async (line: bigint): Promise<LotsBody> => (await lotsOf(ids.itemZ, 'UNPRINTED', 1, 20).query({ purchaseOrderLineId: Number(line) }).expect(200)).body as LotsBody;
+    const lineOf = async (orderId: bigint) => ((await popGet(LINES).query({ plantId: Number(ids.plant), purchaseOrderId: Number(orderId) }).expect(200))
+      .body as { items: { remainingQty: number; unprintedCount: number; printedCount: number; creatableCount: number }[] }).items[0];
+
+    const made = (await lineLots(early.lineIds[0])).items;
+    expect(made.map((row) => [row.lotQty, row.package?.count ?? null])).toEqual([[100, 10], [100, 10], [45, null]]);
+    for (const row of made) await print(row.lotId);
+    // 앞 P/O 를 100 으로 줄였다 — 그 P/O 라벨 245 가 남은 양을 145 넘는다. 예전에는 이 145 가 뒤 P/O 를 덮어 「남음 105 · 라벨 0 · 만들 수 0」이 됐다.
+    await prisma.purchase_order_line.update({ where: { purchase_order_line_id: early.lineIds[0] }, data: { ordered_qty: 100 } });
+    expect(await lineOf(early.orderId)).toMatchObject({ remainingQty: 100, unprintedCount: 0, printedCount: 3, creatableCount: 0 });
+    expect(await lineOf(late.orderId)).toMatchObject({ remainingQty: 105, unprintedCount: 0, creatableCount: 2 });
+
+    // W-01-14 조합 목록 — 미출력은 없지만 뒤 P/O 가 모자라 할 일 있는 조합이다(할 일 없는 N 보다 앞, 품목 코드는 Z 가 뒤).
+    const pairs = ((await popGet(PAIRS).query({ plantId: Number(ids.plant), size: 200 }).expect(200))
+      .body as { items: { supplier: { supplierId: number }; item: { itemId: number }; unprintedCount: number; creatableCount: number }[] }).items
+      .filter((pair) => pair.supplier.supplierId === Number(ids.supplier));
+    const indexOf = (item: bigint) => pairs.findIndex((pair) => pair.item.itemId === Number(item));
+    expect(pairs[indexOf(ids.itemZ)]).toMatchObject({ unprintedCount: 0, creatableCount: 2 });
+    expect(indexOf(ids.itemZ)).toBeLessThan(indexOf(ids.itemN));
+
+    const lots = await lineLots(late.lineIds[0]);
+    expect(lots.generation).toEqual({ status: 'OK', createdNow: 2, creatableRemaining: 0 });
+    // 나머지 5 는 봉지 하나(1 × 5) — 라벨 합 105 = 줄의 남은 양.
+    expect(lots.items.map((row) => [row.lotQty, row.package?.count ?? null, row.package?.qtyPerPackage ?? null])).toEqual([[100, 10, 10], [5, 1, 5]]);
+  });
+
   it('Q16b P-01-01·W-01-14 가 없으면 403, 단말은 자기 공장 POP 만 — 쓰기 아닌 조회라 작업자 번호 없이 부른다', async () => {
     const narrow = (path: string) => request(app.getHttpServer()).get(path).set('Cookie', narrowCookie);
     const combo = { plantId: Number(ids.plant), supplierId: Number(ids.supplier), itemId: Number(ids.itemA), tab: 'UNPRINTED' };
@@ -553,6 +584,7 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       ['itemF', 'F', {}], ['itemI', 'I', {}], ['itemD', 'D', { default_package_uom_id: null, default_package_count: null }],
       ['itemJ', 'J', {}], ['itemK', 'K', { default_package_uom_id: null, default_package_count: null }],
       ['itemL', 'L', { default_package_uom_id: null, default_package_count: null }],
+      ['itemZ', 'Z', {}],
       ['itemQ', 'Q', { default_production_lot_size: 2.5, default_package_count: 5 }],
       ['itemB', 'B', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemC', 'C', { default_lot_storage_uom_id: ids.box, default_production_lot_size: 1, default_package_uom_id: null, default_package_count: null }],
