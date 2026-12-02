@@ -84,3 +84,8 @@ ON CONFLICT (code_group_id, code) DO NOTHING;
 INSERT INTO app.role_permission (role_id, permission_code)
 SELECT r.role_id, 'W-01-17' FROM app.role r WHERE r.role_code = 'ROLE_SYS_ADMIN'
 ON CONFLICT (role_id, permission_code) DO NOTHING;
+
+-- ④ 엔티티 유형 — LOT 원천(source_type_code)이 이 표의 행을 가리킨다. 배포는 migrate 만 돌아 seed 와 같은 값을 여기서도 넣는다.
+INSERT INTO app.entity_type_registry (entity_type_code, schema_name, table_name, id_column_name)
+VALUES ('STOCK_DIRECT_REGISTRATION', 'inventory', 'stock_direct_registration', 'stock_direct_registration_id')
+ON CONFLICT DO NOTHING;
