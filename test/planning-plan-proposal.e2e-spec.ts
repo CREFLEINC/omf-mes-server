@@ -415,6 +415,21 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       })).toBe(0);
     });
 
+    it('계획 제안이 공정에 고른 교대가 계획 교대보다 먼저다 — 고르지 않은 공정의 W/O 는 계획의 교대를 받는다(사용자 2026-12-02)', async () => {
+      const day = await prisma.shift.findFirstOrThrow({ where: { plant_id: id.plant, shift_code: `${PREFIX}-D` } });
+      const body = bodyOf(await proposalOf(order.N, 'CONTINUE'));
+      body.plans[0].workOrders.forEach((workOrder) => { workOrder.plannedEquipmentId = null; });
+      Object.assign(body.plans[0].workOrders[0], { plannedShiftId: Number(id.nightShift) });
+      await confirm(order.N, body).expect(200);
+
+      // 라인을 정한 계획이라 계획 교대는 공장의 첫 교대(주간)다 — 야간을 고른 첫 공정만 야간이고 둘째 공정은 계획 교대를 따른다.
+      const plan = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.N } });
+      expect(Number(plan.planned_shift_id)).toBe(Number(day.shift_id));
+      const workOrders = await prisma.work_order.findMany({ where: { production_plan_id: plan.production_plan_id }, orderBy: { routing_operation: { operation_seq: 'asc' } } });
+      // 숫자로 견준다 — bigint 그대로면 실패 문구를 jest 일꾼이 옮기지 못한다.
+      expect(workOrders.map((workOrder) => Number(workOrder.planned_shift_id))).toEqual([Number(id.nightShift), Number(day.shift_id)]);
+    });
+
     it('계획 제안 확정도 한 칸에 계획 하나를 지킨다 — 그 라인·날·교대에 다른 계획이 있으면 409 LINE_SHIFT_OCCUPIED(사용자 2026-12-02)', async () => {
       const day = await prisma.shift.findFirstOrThrow({ where: { plant_id: id.plant, shift_code: `${PREFIX}-D` } });
       // 다른 ERP W/O 의 작성중 계획이 같은 라인·같은 날·첫 교대 칸에 먼저 있다.
