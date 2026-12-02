@@ -2422,6 +2422,8 @@ model mold {
   mold_code                      String                           @db.VarChar(50)
   mold_name                      String                           @db.VarChar(200)
   cavity_count                   Int                              @default(1)
+  active_cavity_count            Int?
+  active_cavity_reason           String?                          @db.VarChar(200)
   guaranteed_shot_count          BigInt?
   current_shot_count             BigInt                           @default(0)
   status_code                    String                           @db.VarChar(50)

@@ -28005,6 +28005,8 @@
      "moldName",
      "toolTypeCode",
      "cavityCount",
+     "activeCavityCount",
+     "activeCavityReason",
      "currentShotCount",
      "statusCode",
      "isActive"
@@ -28051,6 +28053,20 @@
       "minimum": 1,
       "default": 1,
       "x-source-column": "cavity_count"
+     },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "example": 3,
+      "description": "사용 캐비티 수 — 한쪽이 막혀 줄여 쓰는 수. 줄이지 않았으면 cavityCount 와 같다. 계획의 기준 수량(표준 C/T 동안 만드는 수량)이 이 값을 쓴다(사용자 2026-12-02)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "4번 캐비티 막힘",
+      "description": "사용 캐비티를 줄인 까닭"
      },
      "guaranteedShotCount": {
       "type": [
@@ -28208,6 +28224,19 @@
       "default": 1,
       "description": "캐비티 수. 금형이 아니면 뜻이 없다"
      },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "사용 캐비티 수 — cavityCount 보다 크면 400(activeCavityCount RANGE). cavityCount 와 같은 값은 「전부 사용」으로 저장해 뒤에 cavityCount 를 고치면 따라간다. 등록에서 생략하면 전부 사용, 수정에서 생략하면 유지(cavityCount 를 줄여 지금 사용 캐비티보다 작아져도 400)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "사용 캐비티를 줄인 까닭. 수정에서 생략하면 유지, null 이면 비움"
+     },
      "guaranteedShotCount": {
       "type": [
        "integer",
@@ -28280,6 +28309,19 @@
       "minimum": 1,
       "default": 1,
       "description": "캐비티 수. 금형이 아니면 뜻이 없다"
+     },
+     "activeCavityCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "사용 캐비티 수 — cavityCount 보다 크면 400(activeCavityCount RANGE). cavityCount 와 같은 값은 「전부 사용」으로 저장해 뒤에 cavityCount 를 고치면 따라간다. 등록에서 생략하면 전부 사용, 수정에서 생략하면 유지(cavityCount 를 줄여 지금 사용 캐비티보다 작아져도 400)"
+     },
+     "activeCavityReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "사용 캐비티를 줄인 까닭. 수정에서 생략하면 유지, null 이면 비움"
      },
      "guaranteedShotCount": {
       "type": [
@@ -29754,6 +29796,20 @@
        "null"
       ],
       "description": "금형 이름(표시용)"
+     },
+     "moldCavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 캐비티 수(표시용) — 금형 없는 연결은 null"
+     },
+     "moldActiveCavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 사용 캐비티 수(표시용) — 금형 없는 연결은 null. 계획의 기준 수량이 기본 연결의 이 값을 쓴다"
      },
      "moldChangeMinutes": {
       "type": [
