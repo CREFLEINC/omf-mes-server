@@ -19227,7 +19227,7 @@
        "null"
       ],
       "format": "date",
-      "description": "제조일(자재) · 생산일(생산 · 반제품). 공장 오늘 이후면 400(manufacturedOn · RANGE)"
+      "description": "제조일(자재) · 생산일(생산 · 반제품)"
      },
      "packageUomId": {
       "type": [

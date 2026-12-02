@@ -95,10 +95,6 @@ export async function checkRegistration(
       errors.push(field('qtyPerPackage', ERROR_CODE.INVALID, '포장 수 × 포장당 수량이 수량과 맞지 않습니다.'));
     }
   }
-  // 제조일 · 생산일은 공장 오늘을 넘을 수 없다.
-  if (input.manufacturedOn != null && input.manufacturedOn > siteToday) {
-    errors.push(field('manufacturedOn', ERROR_CODE.RANGE, '제조일 · 생산일은 오늘 이후일 수 없습니다.'));
-  }
   if (input.remarks != null && input.remarks.length > REMARKS_MAX) {
     errors.push(field('remarks', ERROR_CODE.RANGE, `비고는 ${REMARKS_MAX}자까지입니다.`));
   }

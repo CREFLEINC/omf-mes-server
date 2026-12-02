@@ -74,11 +74,6 @@ describe('재고 직접 등록 검사 (omf-all-around#376)', () => {
     expect(rounded.packageCount).toBe(3);
   });
 
-  it('제조일 · 생산일은 공장 오늘을 넘을 수 없다', async () => {
-    expect(await errorsOf(checkRegistration(db({}), material({ manufacturedOn: '2026-12-03' }), '2026-12-02'))).toEqual(['manufacturedOn']);
-    expect(await errorsOf(checkRegistration(db({}), wip({ manufacturedOn: '2026-12-03' }), '2026-12-02'))).toEqual(['manufacturedOn']);
-  });
-
   it('수량 0 · 소수 7자리는 막는다', async () => {
     expect(await errorsOf(checkRegistration(db({}), material({ quantity: 0 }), '2026-12-02'))).toEqual(['quantity']);
     expect(await errorsOf(checkRegistration(db({}), material({ quantity: 1.1234567 }), '2026-12-02'))).toEqual(['quantity']);
