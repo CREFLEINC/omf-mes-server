@@ -435,7 +435,6 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 기준정보 · 사유 코드 · 결재 진행 조회다(도출표와 합집합이라 기존 화면은 그대로 부른다).
   'POST /inventory/stock-direct-registrations': ['W-01-17'],
   'PUT /inventory/stock-direct-registrations/{stockDirectRegistrationId}': ['W-01-17'],
-  'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:post': ['W-01-17'],
   'GET /mdm/code-values': ['W-01-17'],
   'GET /mdm/items': ['W-01-17'],
   'GET /mdm/warehouses': ['W-01-17'],

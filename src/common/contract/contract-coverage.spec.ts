@@ -151,7 +151,8 @@ describe('계약 커버리지', () => {
     // 반제품 후보 1 오퍼레이션(피처 018 · omf-all-around#365): 679 → 680.
     // 관리자 반제품 투입 확인 1 오퍼레이션(피처 018 · omf-all-around#365): 680 → 681.
     // 반제품 수량 이력·조정 2 오퍼레이션(피처 018 · omf-all-around#365): 681 → 683.
-    expect(registry.size).toBe(683);
+    // 재고 직접 등록 4 + 직접 등록 LOT 라벨 목록 1 오퍼레이션(omf-all-around#376): 683 → 688.
+    expect(registry.size).toBe(688);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

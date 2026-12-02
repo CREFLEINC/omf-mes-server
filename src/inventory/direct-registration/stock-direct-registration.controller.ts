@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  HttpCode,
   HttpStatus,
   Param,
   ParseIntPipe,
@@ -28,7 +27,7 @@ import {
   StockDirectRegistrationView,
 } from './stock-direct-registration-query.service';
 import { StockDirectRegistrationCreate } from './stock-direct-registration-rules';
-import { PostRegistrationRequest, StockDirectRegistrationService } from './stock-direct-registration.service';
+import { StockDirectRegistrationService } from './stock-direct-registration.service';
 
 type Body = Omit<StockDirectRegistrationView, 'versionNo'>;
 
@@ -44,19 +43,21 @@ export class StockDirectRegistrationController {
   @Get()
   @Contract('GET /inventory/stock-direct-registrations')
   async list(
+    @Req() request: Request,
     @Query() query: StockDirectRegistrationQuery,
   ): Promise<PagedResponse<Body> & Pick<StockDirectRegistrationList, 'statusCounts'>> {
-    const result = await this.queries.list(query);
+    const result = await this.queries.list(query, userOf(request));
     return { ...result, items: result.items.map(withoutVersion) };
   }
 
   @Get(':stockDirectRegistrationId')
   @Contract('GET /inventory/stock-direct-registrations/{stockDirectRegistrationId}')
   async get(
+    @Req() request: Request,
     @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
     @Res({ passthrough: true }) response: Response,
   ): Promise<Body> {
-    return answer(response, await this.queries.get(id));
+    return answer(response, await this.queries.get(id, userOf(request)));
   }
 
   /** [등록 · 결재 상신] — 등록 기록과 결재 요청을 한 번에 만든다. */
@@ -87,24 +88,6 @@ export class StockDirectRegistrationController {
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.registrations.resubmit(id, version, body, appUserId),
-    );
-    return answer(response, result);
-  }
-
-  /** [반영] — 승인된 등록의 LOT · 재고를 만든다. */
-  @Post(':stockDirectRegistrationId\\:post')
-  @Contract('POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:post')
-  @HttpCode(HttpStatus.OK)
-  async post(
-    @Req() request: Request,
-    @Res({ passthrough: true }) response: Response,
-    @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
-    @Body() body: PostRegistrationRequest,
-  ): Promise<Body> {
-    const version = versionOf(request);
-    const appUserId = userOf(request);
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.registrations.post(id, version, body, appUserId),
     );
     return answer(response, result);
   }

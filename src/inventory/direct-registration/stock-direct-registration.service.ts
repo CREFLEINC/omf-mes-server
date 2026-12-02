@@ -1,7 +1,7 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
+import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { InventoryPostingService } from '../../core/inventory-posting';
@@ -26,10 +26,10 @@ const OWNED = 'OWNED';
 const AVAILABLE = 'AVAILABLE';
 const NORMAL = 'NORMAL';
 
-/** 계약 `PostRequest` — 재고가 움직이는 순간이라 영업일과 발생 시각을 받는다(C-8). */
-export interface PostRegistrationRequest {
+/** 반영 시점 — 영업일은 공장 오늘(C-8 의 단말 값이 없는 서버 처리), 발생 시각은 마지막 승인 시각이다. */
+interface PostMoment {
   businessDate: string;
-  occurredAt: string;
+  occurredAt: Date;
 }
 
 type Tx = Prisma.TransactionClient;
@@ -39,13 +39,13 @@ interface LockedRow {
 }
 
 /**
- * 재고 직접 등록(omf-all-around#376). [등록 · 결재 상신] 한 번에 등록 기록과 결재 요청을 같이 만들고, 승인되면
- * [반영]이 LOT(정상 · 원천 STOCK_DIRECT_REGISTRATION)을 만든다. 자재 · 생산은 원장으로 재고를 늘리고, 반제품은
- * 창고 재고 없이 LOT 만 만든다(남은 수량은 `wipQuantitySqlText` 가 등록 수량부터 센다).
- * 결재 승인은 반영을 하지 않는다 — 재고조정과 같은 구조다(`ApprovalService.decide`).
+ * 재고 직접 등록(omf-all-around#376). [등록 · 결재 상신] 한 번에 등록 기록과 결재 요청을 같이 만들고, **마지막 승인
+ * 트랜잭션 안에서 바로 반영**한다(사용자 결정 2026-12-02 — 따로 누르는 [반영] 없음). 반영은 LOT(정상 · 원천
+ * STOCK_DIRECT_REGISTRATION)을 만들고, 자재 · 생산은 원장으로 재고를 늘리며, 반제품은 창고 재고 없이 LOT 만 만든다
+ * (남은 수량은 `wipQuantitySqlText` 가 등록 수량부터 센다). 반영할 수 없으면 승인도 되돌아간다.
  */
 @Injectable()
-export class StockDirectRegistrationService {
+export class StockDirectRegistrationService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
@@ -54,6 +54,12 @@ export class StockDirectRegistrationService {
     private readonly posting: InventoryPostingService,
     private readonly queries: StockDirectRegistrationQueryService,
   ) {}
+
+  onModuleInit(): void {
+    this.approvals.onFinalApproval(STOCK_DIRECT_REGISTRATION, (tx, id, actor, decidedAt) =>
+      this.postApproved(tx, id, Number(actor), decidedAt),
+    );
+  }
 
   /** 등록 + 결재 상신. 결재선이 없으면 등록도 남기지 않는다(한 트랜잭션). */
   async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationView> {
@@ -78,7 +84,7 @@ export class StockDirectRegistrationService {
           await this.requestApproval(tx, row.stock_direct_registration_id, checked, approvalRequestNo, appUserId);
           return row.stock_direct_registration_id;
         });
-        return await this.queries.get(id);
+        return await this.queries.get(id, appUserId);
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) throw new ConflictException('user', '등록 번호를 매기지 못했습니다. 다시 시도해 주세요.');
@@ -112,39 +118,25 @@ export class StockDirectRegistrationService {
       });
       await this.requestApproval(tx, BigInt(id), checked, approvalRequestNo, appUserId);
     });
-    return this.queries.get(BigInt(id));
+    return this.queries.get(BigInt(id), appUserId);
   }
 
   /**
-   * 반영 — 승인된 등록만. 결재 중 기준정보(Routing · 위치)가 바뀌었을 수 있어 저장된 값으로 검사를 다시 돈다.
-   * 투입할 공정이 없어졌거나 위치를 못 쓰게 됐으면 반영하지 않고 이유를 돌려준다.
+   * 마지막 승인과 같은 트랜잭션의 반영. 결재 중 기준정보(Routing · 위치)가 바뀌었을 수 있어 저장된 값으로 검사를 다시
+   * 돈다 — 투입할 공정이 없어졌거나 위치를 못 쓰게 됐으면 던져 승인째 되돌리고, 결재자에게 이유가 간다.
    */
-  async post(
-    id: number,
-    version: number,
-    body: PostRegistrationRequest,
-    appUserId: number,
-  ): Promise<StockDirectRegistrationView> {
-    const row = await this.findOrThrow(id);
-    assertRegistered(row.status_code, '반영할');
-    const checked = await checkRegistration(this.prisma, storedInput(row), siteToday());
-    for (let attempt = 0; ; attempt += 1) {
-      const [lotNo] = await nextMesLotNos(this.prisma, Number(checked.plantId), body.businessDate, 1);
-      try {
-        await this.prisma.$transaction(async (tx) => {
-          const locked = await lockRow(tx, id, version);
-          assertRegistered(locked.status_code, '반영할');
-          const last = await lastApproval(tx, BigInt(id));
-          if (last === 'PENDING') throw badRequest(ERROR_CODE.APPROVAL_IN_PROGRESS, '결재가 끝나지 않았습니다.');
-          if (last !== 'APPROVED') throw badRequest(ERROR_CODE.APPROVAL_REQUIRED, '승인이 필요합니다. 고쳐서 다시 상신하세요.');
-          await this.postWithin(tx, BigInt(id), row.registration_no, checked, lotNo, body, appUserId);
-        });
-        return await this.queries.get(BigInt(id));
-      } catch (error) {
-        if (!isDuplicateNo(error)) throw error;
-        if (attempt >= NUMBER_RETRY) throw new ConflictException('user', 'LOT 번호를 매기지 못했습니다. 다시 시도해 주세요.');
-      }
-    }
+  private async postApproved(tx: Tx, id: bigint, appUserId: number, decidedAt: Date): Promise<void> {
+    const [locked] = await tx.$queryRaw<LockedRow[]>`
+      SELECT status_code, version_no FROM inventory.stock_direct_registration
+       WHERE stock_direct_registration_id = ${id} FOR UPDATE`;
+    if (locked === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
+    assertRegistered(locked.status_code, '반영할');
+    const row = await tx.stock_direct_registration.findUniqueOrThrow({ where: { stock_direct_registration_id: id } });
+    const businessDate = siteToday();
+    const checked = await checkRegistration(tx, storedInput(row), businessDate);
+    // LOT 번호는 같은 트랜잭션에서 센다 — 부딪히면(P2002) 승인이 되돌아가고 결재자가 다시 누른다.
+    const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
+    await this.postWithin(tx, id, row.registration_no, checked, lotNo, { businessDate, occurredAt: decidedAt }, appUserId);
   }
 
   private async postWithin(
@@ -153,10 +145,10 @@ export class StockDirectRegistrationService {
     registrationNo: string,
     checked: CheckedRegistration,
     lotNo: string,
-    body: PostRegistrationRequest,
+    body: PostMoment,
     appUserId: number,
   ): Promise<void> {
-    const occurredAt = new Date(body.occurredAt);
+    const occurredAt = body.occurredAt;
     const lot = await this.lots.createWithin(tx, {
       lotNo,
       itemId: Number(checked.itemId),
@@ -297,8 +289,4 @@ function isDuplicateNo(error: unknown): boolean {
   const target = (error.meta ?? {}).target;
   return Array.isArray(target) &&
     target.some((column) => ['registration_no', 'lot_no', 'transaction_no', 'approval_request_no'].includes(String(column)));
-}
-
-function badRequest(code: string, message: string): ContractException {
-  return new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code, message }]);
 }

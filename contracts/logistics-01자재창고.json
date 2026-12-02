@@ -18459,12 +18459,11 @@
      {
       "name": "statusCode",
       "in": "query",
-      "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태",
+      "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(마지막 승인이 곧 반영이라 승인 상태는 없다)",
       "schema": {
        "type": "string",
        "enum": [
         "PENDING",
-        "APPROVED",
         "REJECTED",
         "POSTED"
        ]
@@ -18568,15 +18567,11 @@
            "description": "상태 칩 건수",
            "required": [
             "PENDING",
-            "APPROVED",
             "REJECTED",
             "POSTED"
            ],
            "properties": {
             "PENDING": {
-             "type": "integer"
-            },
-            "APPROVED": {
              "type": "integer"
             },
             "REJECTED": {
@@ -18777,119 +18772,6 @@
     "responses": {
      "200": {
       "description": "다시 상신됨",
-      "headers": {
-       "ETag": {
-        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
-        "schema": {
-         "type": "string"
-        }
-       }
-      },
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
-        }
-       }
-      }
-     },
-     "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "403": {
-      "description": "권한 없음",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "404": {
-      "description": "대상 없음",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ConflictResponse"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/inventory/stock-direct-registrations/{stockDirectRegistrationId}:post": {
-   "parameters": [
-    {
-     "name": "stockDirectRegistrationId",
-     "in": "path",
-     "required": true,
-     "schema": {
-      "type": "integer",
-      "format": "int64"
-     }
-    }
-   ],
-   "post": {
-    "tags": [
-     "inventory"
-    ],
-    "summary": "재고 직접 등록 반영",
-    "description": "승인된 등록만. 정상 LOT(원천 STOCK_DIRECT_REGISTRATION)을 만들고, 자재 · 생산은 재고를 늘린다(원장). 반제품은 창고 재고 없이 LOT 만 만든다. 결재 중 Routing · 위치가 바뀌어 검사를 통과하지 못하면 400 이다.",
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/IdempotencyKey"
-     },
-     {
-      "$ref": "#/components/parameters/IfMatchVersion"
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/PostRequest"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "omfSession": []
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "반영됨",
       "headers": {
        "ETag": {
         "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
@@ -19387,7 +19269,8 @@
      "uomCode",
      "reasonCode",
      "statusCode",
-     "createdAt"
+     "createdAt",
+     "canDecide"
     ],
     "properties": {
      "stockDirectRegistrationId": {
@@ -19569,6 +19452,10 @@
        "string",
        "null"
       ]
+     },
+     "canDecide": {
+      "type": "boolean",
+      "description": "보는 사람이 이 등록의 지금 차례 결재자인가 — 화면 팝업의 [승인] · [반려]를 이 값으로 보인다. 마지막 승인이 곧 반영이다(사용자 결정 2026-12-02)"
      }
     }
    },

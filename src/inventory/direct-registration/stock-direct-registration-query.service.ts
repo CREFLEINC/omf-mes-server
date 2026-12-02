@@ -41,6 +41,8 @@ export interface StockDirectRegistrationView {
   postedAt: string | null;
   createdAt: string;
   createdByName: string | null;
+  /** 보는 사람이 이 등록의 지금 차례 결재자인가 — 화면 팝업의 [승인] · [반려]가 이 값으로 보인다. */
+  canDecide: boolean;
   versionNo: number;
 }
 
@@ -60,7 +62,8 @@ export interface StockDirectRegistrationQuery {
   size?: number;
 }
 
-export const ROW_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'POSTED'] as const;
+/** 승인하면 바로 반영되므로 「승인」 상태는 따로 없다(마지막 승인 = 반영). */
+export const ROW_STATUSES = ['PENDING', 'REJECTED', 'POSTED'] as const;
 
 export type StockDirectRegistrationList = PagedResponse<StockDirectRegistrationView> & {
   /** 상태 칩 건수 — 상태 조건만 빼고 같은 조건으로 센다. */
@@ -77,7 +80,7 @@ interface Row {
   package_uom_id: bigint | null; package_uom_code: string | null; package_count: number | null; qty_per_package: Prisma.Decimal | null;
   reason_code: string; remarks: string | null; status_code: string;
   approval_request_id: bigint | null; approval_status_code: string | null; lot_id: bigint | null; lot_no: string | null;
-  posted_at: Date | null; created_at: Date; created_by_name: string | null; version_no: number;
+  posted_at: Date | null; created_at: Date; created_by_name: string | null; version_no: number; can_decide: boolean;
 }
 
 const LAST_APPROVAL = Prisma.sql`(SELECT ar.status_code FROM app.approval_request ar
@@ -105,7 +108,7 @@ export class StockDirectRegistrationQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** 처리 이력 — 기본은 최근 등록이 위, `sort=createdAt,asc` 면 오래된 등록이 위. */
-  async list(query: StockDirectRegistrationQuery): Promise<StockDirectRegistrationList> {
+  async list(query: StockDirectRegistrationQuery, actorId: number | null = null): Promise<StockDirectRegistrationList> {
     const page = Math.max(1, query.page ?? 1);
     const size = Math.min(200, Math.max(1, query.size ?? 50));
     const like = (value: string | undefined) => {
@@ -132,22 +135,30 @@ export class StockDirectRegistrationQueryService {
       this.prisma.$queryRaw<{ total: bigint }[]>`SELECT count(*)::bigint AS total ${FROM} ${where}`,
       this.prisma.$queryRaw<{ status: string | null; n: bigint }[]>`
         SELECT ${ROW_STATUS} AS status, count(*)::bigint AS n ${FROM} ${base} GROUP BY 1`,
-      this.rows(Prisma.sql`${where} ${order} LIMIT ${size} OFFSET ${(page - 1) * size}`),
+      this.rows(Prisma.sql`${where} ${order} LIMIT ${size} OFFSET ${(page - 1) * size}`, actorId),
     ]);
-    const statusCounts = { PENDING: 0, APPROVED: 0, REJECTED: 0, POSTED: 0 };
+    const statusCounts = { PENDING: 0, REJECTED: 0, POSTED: 0 };
     for (const { status, n } of counts) {
       if (status !== null && status in statusCounts) statusCounts[status as keyof typeof statusCounts] = Number(n);
     }
     return { items: rows.map(view), page: { page, size, total: Number(total) }, statusCounts };
   }
 
-  async get(id: bigint | number): Promise<StockDirectRegistrationView> {
-    const [row] = await this.rows(Prisma.sql`WHERE r.stock_direct_registration_id = ${BigInt(id)}`);
+  async get(id: bigint | number, actorId: number | null = null): Promise<StockDirectRegistrationView> {
+    const [row] = await this.rows(Prisma.sql`WHERE r.stock_direct_registration_id = ${BigInt(id)}`, actorId);
     if (row === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
     return view(row);
   }
 
-  private rows(tail: Prisma.Sql): Promise<Row[]> {
+  private rows(tail: Prisma.Sql, actorId: number | null): Promise<Row[]> {
+    /* 지금 차례 = 결재 중 요청에서 아직 판정 없는 가장 앞 단계. 그 단계 결재자가 보는 사람이면 참. */
+    const canDecide = actorId === null ? Prisma.sql`FALSE` : Prisma.sql`EXISTS (
+      SELECT 1 FROM app.approval_request ar
+        JOIN app.approval_step s ON s.approval_request_id = ar.approval_request_id
+       WHERE ar.approval_request_id = r.approval_request_id AND ar.status_code = 'PENDING'
+         AND s.decision_code IS NULL AND s.approver_id = ${BigInt(actorId)}
+         AND s.step_no = (SELECT min(s2.step_no) FROM app.approval_step s2
+                           WHERE s2.approval_request_id = ar.approval_request_id AND s2.decision_code IS NULL))`;
     return this.prisma.$queryRaw<Row[]>`
       SELECT r.stock_direct_registration_id, r.registration_no, r.plant_id, r.lot_type_code,
              r.item_id, i.item_code, i.item_name, r.qty, r.uom_id, u.uom_code,
@@ -157,7 +168,8 @@ export class StockDirectRegistrationQueryService {
              r.package_uom_id, pu.uom_code AS package_uom_code, r.package_count, r.qty_per_package,
              r.reason_code, r.remarks, r.status_code, r.approval_request_id,
              ${LAST_APPROVAL} AS approval_status_code,
-             r.lot_id, l.lot_no, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no
+             r.lot_id, l.lot_no, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no,
+             ${canDecide} AS can_decide
         ${FROM}
       ${tail}`;
   }
@@ -200,6 +212,7 @@ function view(row: Row): StockDirectRegistrationView {
     postedAt: row.posted_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
     createdByName: row.created_by_name,
+    canDecide: row.can_decide,
     versionNo: row.version_no,
   };
 }
