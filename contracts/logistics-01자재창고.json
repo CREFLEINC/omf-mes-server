@@ -18479,21 +18479,30 @@
       }
      },
      {
-      "name": "item",
+      "name": "itemId",
       "in": "query",
-      "description": "품목코드 · 품목명 부분 일치",
+      "description": "품목(조회 상자 선택칸)",
       "schema": {
-       "type": "string",
-       "maxLength": 200
+       "type": "integer",
+       "format": "int64"
       }
      },
      {
-      "name": "place",
+      "name": "warehouseId",
       "in": "query",
-      "description": "창고 코드 · 이름, 위치 코드, 반제품의 투입할 공정 이름 부분 일치",
+      "description": "창고(조회 상자 창고/위치 선택칸) — 반제품은 창고가 없어 빠진다",
       "schema": {
-       "type": "string",
-       "maxLength": 200
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "locationId",
+      "in": "query",
+      "description": "위치(조회 상자 창고/위치 선택칸)",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
       }
      },
      {

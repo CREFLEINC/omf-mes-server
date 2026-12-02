@@ -52,10 +52,9 @@ export interface StockDirectRegistrationQuery {
   /** 처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(화면 칩과 같은 계산). */
   statusCode?: string;
   registrationNo?: string;
-  /** 품목코드 · 품목명 부분 일치. */
-  item?: string;
-  /** 창고 코드 · 이름, 위치 코드, 반제품의 투입할 공정 이름 부분 일치. */
-  place?: string;
+  itemId?: number;
+  warehouseId?: number;
+  locationId?: number;
   lotNo?: string;
   sort?: string;
   page?: number;
@@ -90,7 +89,7 @@ const LAST_APPROVAL = Prisma.sql`(SELECT ar.status_code FROM app.approval_reques
 
 const ROW_STATUS = Prisma.sql`(CASE WHEN r.status_code = 'POSTED' THEN 'POSTED' ELSE ${LAST_APPROVAL} END)`;
 
-/** 목록 · 건수 · 상세가 같이 쓰는 FROM — 검색 조건이 품목 · 창고 · 위치 · 공정 · LOT 칸을 본다. */
+/** 목록 · 건수 · 상세가 같이 쓰는 FROM. */
 const FROM = Prisma.sql`FROM inventory.stock_direct_registration r
   JOIN mdm.item i ON i.item_id = r.item_id
   JOIN mdm.uom u ON u.uom_id = r.uom_id
@@ -116,16 +115,18 @@ export class StockDirectRegistrationQueryService {
       return text ? `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : undefined;
     };
     const no = like(query.registrationNo);
-    const item = like(query.item);
-    const place = like(query.place);
     const lotNo = like(query.lotNo);
+    const id = (value: number | undefined) => (value === undefined ? undefined : BigInt(value));
+    const itemId = id(query.itemId);
+    const warehouseId = id(query.warehouseId);
+    const locationId = id(query.locationId);
     const base = Prisma.sql`WHERE TRUE
       ${query.plantId === undefined ? Prisma.empty : Prisma.sql`AND r.plant_id = ${BigInt(query.plantId)}`}
       ${query.lotTypeCode === undefined ? Prisma.empty : Prisma.sql`AND r.lot_type_code = ${query.lotTypeCode}`}
       ${no === undefined ? Prisma.empty : Prisma.sql`AND r.registration_no ILIKE ${no}`}
-      ${item === undefined ? Prisma.empty : Prisma.sql`AND (i.item_code ILIKE ${item} OR i.item_name ILIKE ${item})`}
-      ${place === undefined ? Prisma.empty : Prisma.sql`AND (w.warehouse_code ILIKE ${place} OR w.warehouse_name ILIKE ${place}
-            OR lc.location_code ILIKE ${place} OR tp.process_name ILIKE ${place})`}
+      ${itemId === undefined ? Prisma.empty : Prisma.sql`AND r.item_id = ${itemId}`}
+      ${warehouseId === undefined ? Prisma.empty : Prisma.sql`AND r.warehouse_id = ${warehouseId}`}
+      ${locationId === undefined ? Prisma.empty : Prisma.sql`AND r.location_id = ${locationId}`}
       ${lotNo === undefined ? Prisma.empty : Prisma.sql`AND l.lot_no ILIKE ${lotNo}`}`;
     const where = query.statusCode === undefined ? base : Prisma.sql`${base} AND ${ROW_STATUS} = ${query.statusCode}`;
     const order = query.sort === 'createdAt,asc'
