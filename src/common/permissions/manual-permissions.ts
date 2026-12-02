@@ -430,6 +430,19 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 쓴다」로 부모를 지목하고, 부모의 화면이 곧 이 오퍼레이션의 화면이다.
   'PUT /inventory/adjustments/{inventoryAdjustmentId}/lines': ['W-01-12'],
 
+  // 재고 직접 등록(omf-all-around#376) — 설계 밖 화면 `W-01-17`. 등록 · 고쳐 다시 상신 · 반영과, 입력 팝업이 부르는
+  // 기준정보 · 사유 코드 · 결재 진행 조회다(도출표와 합집합이라 기존 화면은 그대로 부른다).
+  'POST /inventory/stock-direct-registrations': ['W-01-17'],
+  'PUT /inventory/stock-direct-registrations/{stockDirectRegistrationId}': ['W-01-17'],
+  'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:post': ['W-01-17'],
+  'GET /mdm/code-values': ['W-01-17'],
+  'GET /mdm/items': ['W-01-17'],
+  'GET /mdm/warehouses': ['W-01-17'],
+  'GET /mdm/locations': ['W-01-17'],
+  'GET /planning/routings': ['W-01-17'],
+  'GET /planning/routings/{routingId}/operations': ['W-01-17'],
+  'GET /app/approval-requests/{approvalRequestId}': ['W-01-17'],
+
   // 실사 — 계약이 403을 선언했지만 화면 액션 도출표에는 빠진 두 자리다.
   // 모바일은 한 위치의 실물 카운트(M-01-11), 관리웹은 마감(W-01-04)을 소유한다.
   'PUT /inventory/counts/{inventoryCountId}/lines': ['M-01-11'],
