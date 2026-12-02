@@ -7,7 +7,7 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { findInspectionPlanVersion, inspectionPlanMissing, planDefaultSkip } from '../quality/inspection-plan-version';
 import { LotHoldService } from './lot-hold.service';
 import { MaterialLotFormatError, materialLotPrefix, materialMesLotNo, mesLotNo } from './lot-number';
-import { WORK_ORDER_LOT_SOURCE } from './lot-source';
+import { STOCK_DIRECT_REGISTRATION_SOURCE, WORK_ORDER_LOT_SOURCE } from './lot-source';
 import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from './lot-type';
 
 /**
@@ -104,8 +104,10 @@ export class LotRegistryService {
         (iqcPlanVersionId === null || iqcPlanVersionId === undefined
           ? await inspectionPlanMissing(tx, 'IQC', input.itemId, input.incomingIqc.effectiveDate)
           : await planDefaultSkip(tx, iqcPlanVersionId)));
+    // 재고 직접 등록은 검사를 마친 물건을 넣는 기능이라 보류 없이 정상으로 세운다(omf-all-around#376).
     const awaitsInspection =
-      (input.incomingIqc !== undefined && !iqcDefaultSkipped) || input.sourceTypeCode !== INBOUND_RECEIPT_LINE;
+      (input.incomingIqc !== undefined && !iqcDefaultSkipped) ||
+      (input.sourceTypeCode !== INBOUND_RECEIPT_LINE && input.sourceTypeCode !== STOCK_DIRECT_REGISTRATION_SOURCE);
     const lot = await tx.lot.create({
       data: {
         lot_no: input.lotNo,

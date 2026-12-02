@@ -4704,6 +4704,41 @@ model work_order_close_adjustment {
 }
 
 /// 반제품 조정(피처 018) — 반제품 LOT 남은 수량을 사유와 함께 줄이거나 되돌린다. 추가만 한다(취소 없음).
+/// 재고 직접 등록(omf-all-around#376) — 등록 → 결재 → 반영. 관계는 선언하지 않는다(wip_lot_adjustment 선례 · FK 는 마이그레이션에 있다).
+model stock_direct_registration {
+  stock_direct_registration_id BigInt    @id @default(autoincrement())
+  registration_no              String    @unique(map: "uq_stock_direct_registration_no") @db.VarChar(100)
+  plant_id                     BigInt
+  lot_type_code                String    @db.VarChar(50)
+  item_id                      BigInt
+  qty                          Decimal   @db.Decimal(20, 6)
+  uom_id                       BigInt
+  warehouse_id                 BigInt?
+  location_id                  BigInt?
+  target_routing_operation_id  BigInt?
+  source_process_id            BigInt?
+  manufactured_on              DateTime? @db.Date
+  package_uom_id               BigInt?
+  package_count                Int?
+  qty_per_package              Decimal?  @db.Decimal(20, 6)
+  reason_code                  String    @db.VarChar(50)
+  remarks                      String?   @db.VarChar(500)
+  status_code                  String    @db.VarChar(50)
+  approval_request_id          BigInt?
+  lot_id                       BigInt?
+  posted_at                    DateTime? @db.Timestamptz(6)
+  posted_by                    BigInt?
+  created_at                   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                   BigInt?
+  updated_at                   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by                   BigInt?
+  version_no                   Int       @default(1)
+
+  @@index([plant_id, created_at(sort: Desc)], map: "ix_stock_direct_registration_plant")
+  @@index([lot_id], map: "ix_stock_direct_registration_lot")
+  @@schema("inventory")
+}
+
 model wip_lot_adjustment {
   wip_lot_adjustment_id BigInt   @id @default(autoincrement())
   lot_id                BigInt

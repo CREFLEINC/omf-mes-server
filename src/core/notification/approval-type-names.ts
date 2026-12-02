@@ -11,6 +11,7 @@ export const APPROVAL_TYPE_NAMES: Readonly<Record<string, string>> = {
   GOODS_ISSUE_CANCEL: '출고 취소',
   SHIPMENT_CANCEL: '출하 취소',
   PRODUCTION_RESULT_CORRECT: '생산 실적 정정',
+  STOCK_DIRECT_REGISTRATION: '재고 직접 등록',
 };
 
 export function approvalTypeName(code: string): string {
@@ -29,6 +30,7 @@ export const APPROVAL_TYPE_NAMES_EN: Readonly<Record<string, string>> = {
   GOODS_ISSUE_CANCEL: 'Goods issue cancel',
   SHIPMENT_CANCEL: 'Shipment cancel',
   PRODUCTION_RESULT_CORRECT: 'Production result correction',
+  STOCK_DIRECT_REGISTRATION: 'Stock direct registration',
 };
 
 export function approvalTypeNameEn(code: string): string {

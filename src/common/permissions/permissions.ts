@@ -63,6 +63,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-01-14', name: '자재 관리 LOT 발행', groupCode: '01' },
   { code: 'W-01-15', name: 'IQC 판정 확정', groupCode: '01' },
   { code: 'W-01-16', name: '입하/입고 작업 기록', groupCode: '01' },
+  // 설계 밖 화면 — 재고 직접 등록(omf-all-around#376). 마이그 20261202160000 이 시스템 관리자에게만 준다.
+  { code: 'W-01-17', name: '재고 직접 등록', groupCode: '01' },
   // 02 생산 실행
   { code: 'M-02-01', name: 'WIP 공정 이동 스캔', groupCode: '02' },
   { code: 'M-02-02', name: '수리 왕복 투입·반출 스캔', groupCode: '02' },
@@ -174,6 +176,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-06-01', name: '창고 적재 위치 라벨 발행', groupCode: '06' },
   // P-06-02(재고 조회)도 설계 화면 목록에 없는 클라이언트 화면이다 — 창고 POP 단말의 조회 전용 화면(사용자 결정 2026-12-02).
   { code: 'P-06-02', name: '재고 조회', groupCode: '06' },
+  // 설계 밖 POP 화면 — 직접 등록 LOT 라벨(omf-all-around#376). 단말은 공정 플래그(can_print_label)로 연다.
+  { code: 'P-06-03', name: '직접 등록 LOT 라벨 발행', groupCode: '06' },
   { code: 'W-06-01', name: 'Routing(공정) 등록·관리', groupCode: '06' },
   { code: 'W-06-02', name: '검사기준 등록 (IQC/PQC/OQC) — **검사정책 포함**', groupCode: '06' },
   { code: 'W-06-03', name: '불량·원인코드 2계층 마스터', groupCode: '06' },

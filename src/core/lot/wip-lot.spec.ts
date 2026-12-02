@@ -63,6 +63,11 @@ describe('반제품 남은 수량 (피처 016 FR-011 · 018 FR-001)', () => {
       expect(wipQuantitySql(Prisma.sql`l.lot_id`).values).toEqual([]);
     });
 
+    it('#376 produced — 재고 직접 등록 반제품만 등록 수량(initial_qty)을 실적 자리에 더한다', () => {
+      expect(text).toContain('production.production_result_lot_allocation');
+      expect(text).toMatch(/SELECT d\.initial_qty FROM trace\.lot d\s+WHERE d\.lot_id = l\.lot_id AND d\.source_type_code = 'STOCK_DIRECT_REGISTRATION'/);
+    });
+
     it('FR-001 adjusted·remaining — 조정 합과 0 아래 없는 남은 수량 칸을 낸다', () => {
       expect(text).toContain('production.wip_lot_adjustment');
       expect(text).toMatch(/GREATEST\(0,/);

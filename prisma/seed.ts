@@ -1173,6 +1173,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'GOODS_ISSUE_SPLIT', codeName: '분할 출고', order: 60 },
       // POP 생산 LOT 분리가 떼어 낸 자식 LOT — source_id 는 분리 기록(trace.product_lot_split)이다(피처 013).
       { code: 'PRODUCT_LOT_SPLIT', codeName: '생산 LOT 분리', order: 70 },
+      // 재고 직접 등록이 만든 LOT — source_id 는 등록 기록(inventory.stock_direct_registration)이다(omf-all-around#376 · 마이그 20261202160000).
+      { code: 'STOCK_DIRECT_REGISTRATION', codeName: '재고 직접 등록', order: 80 },
     ],
   },
   {
@@ -1459,6 +1461,17 @@ const SEED: CodeGroupSeed[] = [
     ],
   },
   {
+    // inventory.stock_direct_registration.reason_code — 재고 직접 등록 사유(omf-all-around#376). 마이그 `20261202160000_stock_direct_registration` 에도
+    // 같은 값(베트남어 이름 포함)이 있다. 고객이 값을 늘릴 수 있다.
+    groupCode: 'STOCK_DIRECT_REGISTRATION_REASON',
+    groupName: '재고 직접 등록 사유',
+    values: [
+      { code: 'OPENING_STOCK', codeName: '기초재고 이관', order: 10 },
+      { code: 'MISSING_ENTRY', codeName: '전산 누락 보정', order: 20 },
+      { code: 'OTHER', codeName: '기타', order: 30 },
+    ],
+  },
+  {
     groupCode: 'STOCK_REINSTATEMENT_REASON',
     groupName: '재고 재등록 사유',
     values: [],
@@ -1597,6 +1610,12 @@ const ENTITY_TYPES = [
   },
   // trace.lot.source_type_code 의 나머지 확정값. sourceId 는 등록 건 자체를 가리킨다.
   { code: 'RECYCLE_ENTRY', schema: 'logistics', table: 'recycle_entry', idColumn: 'recycle_entry_id' },
+  {
+    code: 'STOCK_DIRECT_REGISTRATION',
+    schema: 'inventory',
+    table: 'stock_direct_registration',
+    idColumn: 'stock_direct_registration_id',
+  },
   {
     code: 'MAINTENANCE_ORDER',
     schema: 'maintenance',
@@ -1828,6 +1847,8 @@ const ROLES = [
       'W-02-05-FINAL',
       // 반제품 조정(피처 018 · omf-all-around#365) — 설계 밖 권한. 남은 수량을 줄이는 일이라 마이그 20261202100000 도 시스템 관리자에게만 준다.
       'W-03-01-WIP-ADJ',
+      // 재고 직접 등록(omf-all-around#376) — 설계 밖 화면. 마이그 20261202160000 도 시스템 관리자에게만 준다.
+      'W-01-17',
     ],
   },
 ];

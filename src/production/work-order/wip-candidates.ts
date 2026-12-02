@@ -1,7 +1,13 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { HOLD_STATUS, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, wipQuantitySql } from '../../core/lot';
+import {
+  HOLD_STATUS,
+  STOCK_DIRECT_REGISTRATION_SOURCE,
+  WIP_LOT_TYPE,
+  WORK_ORDER_LOT_SOURCE,
+  wipQuantitySql,
+} from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { wipSourceOperations, wipSourceOperationView } from './wip-source-operation';
@@ -19,11 +25,12 @@ export interface WipCandidateQuery {
 export interface CandidateRow {
   lotId: bigint;
   lotNo: string;
-  /** 첫 실적 배분일(공장 현지). */
+  /** 첫 실적 배분일(공장 현지). 재고 직접 등록 반제품은 생산일(없으면 등록 시각)이다. */
   producedOn: string;
   seq: number | null;
-  workOrderId: bigint;
-  workOrderNo: string;
+  /** 재고 직접 등록 반제품은 null(omf-all-around#376). */
+  workOrderId: bigint | null;
+  workOrderNo: string | null;
   productionPlanNo: string | null;
   remainingQty: number;
   uomId: bigint;
@@ -59,20 +66,24 @@ export async function wipCandidates(prisma: PrismaService, workOrderId: number, 
   const plant = wo.production_plan?.production_order ?? wo.production_line;
   if (source === null || plant === null || plant === undefined) return empty;
   const rows = await prisma.$queryRaw<{
-    lot_id: bigint; lot_no: string; uom_id: bigint; uom_code: string; seq: number | null; work_order_id: bigint; work_order_no: string;
+    lot_id: bigint; lot_no: string; uom_id: bigint; uom_code: string; seq: number | null; work_order_id: bigint | null; work_order_no: string | null;
     plan_no: string | null; remaining: Prisma.Decimal; first_at: Date | null;
   }[]>`
     SELECT l.lot_id, l.lot_no, l.uom_id, u.uom_code, l.work_order_lot_seq AS seq, wo.work_order_id, wo.work_order_no, pp.plan_no, q.remaining,
-           (SELECT MIN(pr.occurred_at) FROM production.production_result_lot_allocation a
-              JOIN production.production_result pr ON pr.production_result_id = a.production_result_id WHERE a.lot_id = l.lot_id) AS first_at
+           COALESCE((SELECT MIN(pr.occurred_at) FROM production.production_result_lot_allocation a
+              JOIN production.production_result pr ON pr.production_result_id = a.production_result_id WHERE a.lot_id = l.lot_id),
+             l.manufactured_at, l.created_at) AS first_at
       FROM trace.lot l
-      JOIN production.work_order wo ON wo.work_order_id = l.source_id
-      JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
+      LEFT JOIN production.work_order wo ON l.source_type_code = ${WORK_ORDER_LOT_SOURCE} AND wo.work_order_id = l.source_id
+      LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
+      -- 재고 직접 등록 반제품(omf-all-around#376) — W/O 대신 등록 기록의 출처 공정을 본다.
+      LEFT JOIN inventory.stock_direct_registration dr
+             ON l.source_type_code = ${STOCK_DIRECT_REGISTRATION_SOURCE} AND dr.stock_direct_registration_id = l.source_id
       JOIN mdm.uom u ON u.uom_id = l.uom_id
       LEFT JOIN planning.production_plan pp ON pp.production_plan_id = wo.production_plan_id
       CROSS JOIN LATERAL (${wipQuantitySql(Prisma.sql`l.lot_id`)}) q
-     WHERE l.source_type_code = ${WORK_ORDER_LOT_SOURCE} AND l.lot_type_code = ${WIP_LOT_TYPE}
-       AND l.item_id = ${wo.item_id} AND l.plant_id = ${plant.plant_id} AND ro.process_id = ${source.processId}
+     WHERE l.source_type_code IN (${WORK_ORDER_LOT_SOURCE}, ${STOCK_DIRECT_REGISTRATION_SOURCE}) AND l.lot_type_code = ${WIP_LOT_TYPE}
+       AND l.item_id = ${wo.item_id} AND l.plant_id = ${plant.plant_id} AND COALESCE(ro.process_id, dr.source_process_id) = ${source.processId}
        AND l.status_code = ${LOT_NORMAL} AND q.remaining > 0
        AND NOT EXISTS (SELECT 1 FROM trace.lot_hold h WHERE h.lot_id = l.lot_id AND h.status_code = ${HOLD_STATUS})`;
   const timezone = plant.plant.timezone_code;
@@ -84,7 +95,9 @@ export async function wipCandidates(prisma: PrismaService, workOrderId: number, 
   return {
     ...empty,
     items: items.map((item) => ({
-      lotId: Number(item.lotId), lotNo: item.lotNo, producedOn: item.producedOn, workOrderId: Number(item.workOrderId), workOrderNo: item.workOrderNo,
+      lotId: Number(item.lotId), lotNo: item.lotNo, producedOn: item.producedOn,
+      // 재고 직접 등록 반제품은 만든 W/O 가 없어 두 키가 없다(omf-all-around#376).
+      ...(item.workOrderId === null ? {} : { workOrderId: Number(item.workOrderId), workOrderNo: item.workOrderNo }),
       ...(item.productionPlanNo === null ? {} : { productionPlanNo: item.productionPlanNo }),
       remainingQty: item.remainingQty, uomId: Number(item.uomId), uomCode: item.uomCode,
     })),

@@ -18634,6 +18634,554 @@
      }
     }
    }
+  },
+  "/inventory/stock-direct-registrations": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 처리 이력",
+    "description": "기본은 최근 등록이 위(sort). statusCounts 는 상태 조건만 빼고 같은 조건으로 센 상태 칩 건수. 근거: omf-all-around#376 명세서 2안",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "lotTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "MATERIAL",
+        "PRODUCTION",
+        "WIP"
+       ]
+      }
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(마지막 승인이 곧 반영이라 승인 상태는 없다)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "PENDING",
+        "REJECTED",
+        "POSTED"
+       ]
+      }
+     },
+     {
+      "name": "registrationNo",
+      "in": "query",
+      "description": "등록번호 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      }
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "description": "품목(조회 상자 선택칸)",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "description": "창고(조회 상자 창고/위치 선택칸) — 반제품은 창고가 없어 빠진다",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "locationId",
+      "in": "query",
+      "description": "위치(조회 상자 창고/위치 선택칸)",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "lotNo",
+      "in": "query",
+      "description": "LOT 번호 부분 일치",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "등록 시각 정렬",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "createdAt,desc",
+        "createdAt,asc"
+       ],
+       "default": "createdAt,desc"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page",
+          "statusCounts"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/StockDirectRegistration"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          },
+          "statusCounts": {
+           "type": "object",
+           "description": "상태 칩 건수",
+           "required": [
+            "PENDING",
+            "REJECTED",
+            "POSTED"
+           ],
+           "properties": {
+            "PENDING": {
+             "type": "integer"
+            },
+            "REJECTED": {
+             "type": "integer"
+            },
+            "POSTED": {
+             "type": "integer"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 · 결재 상신",
+    "description": "등록 기록과 결재 요청을 한 트랜잭션으로 만든다. 결재선이 없으면 400(code=ROUTE_NOT_FOUND)이고 등록도 남지 않는다. 재고는 반영(:post) 때만 움직인다. 근거: omf-all-around#376",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록 · 상신됨",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-direct-registrations/{stockDirectRegistrationId}": {
+   "parameters": [
+    {
+     "name": "stockDirectRegistrationId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 상세",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "상세",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistration"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "반려된 재고 직접 등록 고쳐 다시 상신",
+    "description": "가장 최근 결재가 반려된 등록만 고칠 수 있다. 고친 값으로 새 결재 요청을 만든다.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "다시 상신됨",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-direct-registration-lots": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "직접 등록 LOT 라벨 목록",
+    "description": "재고 직접 등록으로 만든 LOT 과 그 라벨 발행 요약. 자재는 자재 LOT 라벨(MATERIAL_LOT_LABEL), 생산 · 반제품은 생산 LOT 라벨(PRODUCTION_LOT_LABEL)을 본다(documentTypeCode). 미출력 = 그 라벨 발행 기록이 없거나 마지막 인쇄 결과가 FAILED. labelState=UNPRINTED(기본)는 반영 오래된 순, PRINTED 는 최근 발행 순. lotNo 는 부분 일치. 라벨 발행 · 재발행은 POST /app/document-issues 를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: omf-all-around#376",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "UNPRINTED",
+        "PRINTED"
+       ],
+       "default": "UNPRINTED"
+      }
+     },
+     {
+      "name": "lotNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "LOT 번호 부분 일치"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page",
+          "unprintedCount"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/DirectRegistrationLot"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          },
+          "unprintedCount": {
+           "type": "integer",
+           "minimum": 0,
+           "description": "이 공장의 미출력 직접 등록 LOT 수"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 공장 범위 밖이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-06-03 이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -18694,6 +19242,440 @@
    }
   },
   "schemas": {
+   "DirectRegistrationLot": {
+    "type": "object",
+    "description": "직접 등록 LOT 라벨 한 줄(omf-all-around#376)",
+    "required": [
+     "lotId",
+     "lotNo",
+     "lotTypeCode",
+     "statusCode",
+     "documentTypeCode",
+     "item",
+     "qty",
+     "uomCode",
+     "registrationNo",
+     "manufacturedOn",
+     "place",
+     "postedAt",
+     "labelIssue"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "lotTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       "WIP"
+      ]
+     },
+     "statusCode": {
+      "type": "string"
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL_LOT_LABEL",
+       "PRODUCTION_LOT_LABEL"
+      ],
+      "description": "이 LOT 에 찍는 라벨"
+     },
+     "item": {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       }
+      }
+     },
+     "qty": {
+      "type": "number",
+      "description": "등록 수량"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "registrationNo": {
+      "type": "string"
+     },
+     "manufacturedOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "창고 / 위치(자재 · 생산) 또는 투입할 공정(반제품)"
+     },
+     "postedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "반영 시각"
+     },
+     "labelIssue": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "object",
+        "required": [
+         "issueCount",
+         "lastIssueSeq",
+         "lastPrintOutcomeCode",
+         "lastIssuedAt"
+        ],
+        "properties": {
+         "issueCount": {
+          "type": "integer"
+         },
+         "lastIssueSeq": {
+          "type": "integer"
+         },
+         "lastPrintOutcomeCode": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "lastIssuedAt": {
+          "type": "string",
+          "format": "date-time"
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "StockDirectRegistrationCreate": {
+    "type": "object",
+    "required": [
+     "lotTypeCode",
+     "itemId",
+     "quantity",
+     "reasonCode"
+    ],
+    "description": "재고 직접 등록. 자재 · 생산은 창고 · 위치, 반제품은 공장 · 투입할 공정을 받는다. 포장은 자재만 셋 다 넣거나 다 비운다. 단위는 품목 기본 단위로 서버가 정한다. 근거: omf-all-around#376",
+    "properties": {
+     "lotTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       "WIP"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "quantity": {
+      "type": "number",
+      "exclusiveMinimum": 0
+     },
+     "warehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "locationId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "plantId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "반제품만 — LOT 의 공장"
+     },
+     "targetRoutingOperationId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "반제품만 — 이 LOT 을 넣을 공정(첫 공정 제외)"
+     },
+     "manufacturedOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "제조일(자재) · 생산일(생산 · 반제품)"
+     },
+     "packageUomId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "packageCount": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "qtyPerPackage": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "포장 수 × 포장당 수량이 수량과 정확히 같지 않으면 400(qtyPerPackage · INVALID) — LOT 의 포장 칸이 그 곱을 요구한다. 포장당 수량은 소수 6자리 · 정수 14자리까지"
+     },
+     "reasonCode": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "공통코드 STOCK_DIRECT_REGISTRATION_REASON(OPENING_STOCK · MISSING_ENTRY · OTHER)"
+     },
+     "remarks": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 500
+     }
+    }
+   },
+   "StockDirectRegistration": {
+    "x-source-table": "inventory.stock_direct_registration",
+    "type": "object",
+    "required": [
+     "stockDirectRegistrationId",
+     "registrationNo",
+     "plantId",
+     "lotTypeCode",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "quantity",
+     "uomId",
+     "uomCode",
+     "reasonCode",
+     "statusCode",
+     "createdAt",
+     "canDecide"
+    ],
+    "properties": {
+     "stockDirectRegistrationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "registrationNo": {
+      "type": "string"
+     },
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotTypeCode": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "number"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "warehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "warehouseCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "warehouseName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "locationId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "targetRoutingOperationId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "targetOperationSeq": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "targetProcessName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sourceProcessName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "manufacturedOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date"
+     },
+     "packageUomId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "packageUomCode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "packageCount": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "qtyPerPackage": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "reasonCode": {
+      "type": "string"
+     },
+     "remarks": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "statusCode": {
+      "type": "string",
+      "description": "REGISTERED 등록(반영 전) · POSTED 반영"
+     },
+     "approvalRequestId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "approvalStatusCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "가장 최근 결재 요청 — PENDING · APPROVED · REJECTED"
+     },
+     "lotId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "postedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "createdByName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "canDecide": {
+      "type": "boolean",
+      "description": "보는 사람이 이 등록의 지금 차례 결재자인가 — 화면 팝업의 [승인] · [반려]를 이 값으로 보인다. 마지막 승인이 곧 반영이다(사용자 결정 2026-12-02)"
+     }
+    }
+   },
    "WipHistoryRow": {
     "type": "object",
     "required": [

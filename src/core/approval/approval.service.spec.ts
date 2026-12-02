@@ -444,6 +444,28 @@ describe('ApprovalService', () => {
       expect(last.writes.requestUpdates[0].data).not.toHaveProperty('decided_at');
     });
 
+    it('마지막 승인 후처리 — 등록한 결재 종류의 «마지막» 승인에서만 같은 트랜잭션으로 부른다(#376)', async () => {
+      const withHook = new ApprovalService(new DocumentStateService(), NOTIFIER);
+      const calls: [unknown, bigint, bigint][] = [];
+      withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async (t, targetId, actor) => {
+        calls.push([t, targetId, actor]);
+      });
+      const request = { status_code: 'PENDING', approval_type_code: 'STOCK_DIRECT_REGISTRATION', target_id: 11n };
+      const middle = fake({ request: { ...request, version_no: 3 }, steps: [pending(1, KIM), pending(2, LEE)] });
+      const last = fake({
+        request: { ...request, version_no: 4 },
+        steps: [{ ...pending(1, KIM), decision_code: 'APPROVED' }, pending(2, LEE)],
+      });
+      const rejected = fake({ request: { ...request, version_no: 3 }, steps: [pending(1, KIM), pending(2, LEE)] });
+
+      await withHook.approve(middle.tx, REQUEST_ID, 3, KIM);
+      await withHook.reject(rejected.tx, REQUEST_ID, 3, KIM, '근거 없음');
+      expect(calls).toHaveLength(0);
+      await withHook.approve(last.tx, REQUEST_ID, 4, LEE);
+      expect(calls).toEqual([[last.tx, 11n, LEE]]);
+      expect(() => withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async () => {})).toThrow(/이미 있다/);
+    });
+
     it('반려 — 마지막 단계가 아니어도 한 단계 반려로 요청이 REJECTED 가 된다(J-6)', async () => {
       const { tx, writes } = fake(twoSteps);
 

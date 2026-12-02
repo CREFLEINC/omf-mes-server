@@ -143,6 +143,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/material-lots/{lotId}:divide': ['P-01-01', 'W-01-14'],
   // 분할 LOT 라벨(피처 008 · omf-all-around#289) — POP P-01-02 가 출고 QR 대신 부분 출고 분할 LOT 의 자재 LOT 라벨을 찍는다.
   'GET /logistics/split-material-lots': ['P-01-02'],
+  'GET /inventory/stock-direct-registration-lots': ['P-06-03'],
   'POST /trace/lots:void': ['P-01-01', 'W-01-14'],
   // PDA 입하 받기·해제·공급사 LOT(피처 005 §3) — 받기와 공급사 LOT 입력은 스캔 화면 M-01-01 뿐이고(M-01-03 에는 입력
   // 화면이 없다), 해제는 스캔 화면 카드와 입하 마감 화면 M-01-03 둘 다 한다.
@@ -266,7 +267,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   //    (장부 P-28). 설계 화면 목록에 없는 화면이라 도출표가 줄 수 없다.
   //    ⚠ 이 줄 말고는 넣지 않는다. `PermissionGuard` 는 세션이 없으면 보지 않는데 이 화면은
   //      POP 전용이다 — 다른 경로에 넣어도 단말에는 효과가 없고, 이 권한을 가진 «계정»에게만 열린다.
-  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-04-05', 'P-06-01'],
+  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-04-05', 'P-06-01', 'P-06-03'],
   // ⭐ P-06-02(재고 조회)는 설계 밖 창고 POP 화면이라 도출표가 주지 않는다(사용자 결정 2026-12-02) — 품목별·위치별 잔액을 읽는다.
   //    조회는 계약이 403 을 선언하지 않아 가드가 보지 않지만, 화면 → 오퍼레이션 근거로 남긴다.
   'GET /inventory/balances': ['P-06-02'],
@@ -433,6 +434,18 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 편집 그리드」. 계약은 이 경로에 화면을 안 적었으나 「부모 자원 GET 의 ETag 를 If-Match 로
   // 쓴다」로 부모를 지목하고, 부모의 화면이 곧 이 오퍼레이션의 화면이다.
   'PUT /inventory/adjustments/{inventoryAdjustmentId}/lines': ['W-01-12'],
+
+  // 재고 직접 등록(omf-all-around#376) — 설계 밖 화면 `W-01-17`. 등록 · 고쳐 다시 상신 · 반영과, 입력 팝업이 부르는
+  // 기준정보 · 사유 코드 · 결재 진행 조회다(도출표와 합집합이라 기존 화면은 그대로 부른다).
+  'POST /inventory/stock-direct-registrations': ['W-01-17'],
+  'PUT /inventory/stock-direct-registrations/{stockDirectRegistrationId}': ['W-01-17'],
+  'GET /mdm/code-values': ['W-01-17'],
+  'GET /mdm/items': ['W-01-17'],
+  'GET /mdm/warehouses': ['W-01-17'],
+  'GET /mdm/locations': ['W-01-17'],
+  'GET /planning/routings': ['W-01-17'],
+  'GET /planning/routings/{routingId}/operations': ['W-01-17'],
+  'GET /app/approval-requests/{approvalRequestId}': ['W-01-17'],
 
   // 실사 — 계약이 403을 선언했지만 화면 액션 도출표에는 빠진 두 자리다.
   // 모바일은 한 위치의 실물 카운트(M-01-11), 관리웹은 마감(W-01-04)을 소유한다.

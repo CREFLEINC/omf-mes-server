@@ -600,6 +600,15 @@
       "description": "그 단계만 낸다(예: ZONE 이면 창고의 구역 목록)"
      },
      {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "그 품목을 지정 품목(위치 지정 품목)으로 둔 위치만. 주면 warehouseId 없이 받는다 — 재고 직접 등록의 창고 · 위치 자동 채움(omf-all-around#376)"
+     },
+     {
       "name": "includeInactive",
       "in": "query",
       "schema": {

@@ -42,6 +42,13 @@ export interface DecisionResult {
 }
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * 마지막 승인과 «같은 트랜잭션»에서 대상 문서를 처리하는 후처리. 처리가 던지면 승인도 되돌아간다.
+ * 결재 종류마다 하나 — 대상 도메인이 자기 모듈 시작 때 등록한다(코어는 대상 표를 모른다).
+ */
+export type FinalApprovalHandler = (tx: Tx, targetId: bigint, actorUserId: bigint, decidedAt: Date) => Promise<void>;
+
 const STATUS_COLUMN = 'app.approval_request.status_code';
 
 function badRequest(code: string, message: string): ContractException {
@@ -55,9 +62,21 @@ function badRequest(code: string, message: string): ContractException {
  *
  * ⛔ 승인은 **자물쇠만 푼다**(공유계약 J-8) — 대상 문서의 어떤 행도 건드리지 않는다.
  * 전기·출고·조정은 대상 화면의 `:post` 가 승인 상태를 «읽고» 따로 한다.
+ * ⭐ 예외: `onFinalApproval` 로 후처리를 등록한 결재 종류는 마지막 승인 때 그 처리가 같이 돈다
+ *    (재고 직접 등록 — 승인하면 바로 반영 · 사용자 결정 2026-12-02 · omf-all-around#376).
  */
 @Injectable()
 export class ApprovalService {
+  private readonly finalApprovalHandlers = new Map<string, FinalApprovalHandler>();
+
+  /** 결재 종류의 마지막 승인 후처리를 등록한다. 같은 종류를 두 번 등록하면 앞의 것을 덮지 않고 던진다. */
+  onFinalApproval(approvalTypeCode: string, handler: FinalApprovalHandler): void {
+    if (this.finalApprovalHandlers.has(approvalTypeCode)) {
+      throw new Error(`마지막 승인 후처리가 이미 있다: ${approvalTypeCode}`);
+    }
+    this.finalApprovalHandlers.set(approvalTypeCode, handler);
+  }
+
   constructor(
     private readonly documentState: DocumentStateService,
     private readonly notifier: ApprovalNotifier,
@@ -262,7 +281,7 @@ export class ApprovalService {
   ): Promise<DecisionResult> {
     const request = await tx.approval_request.findUnique({
       where: { approval_request_id: id },
-      select: { status_code: true, version_no: true },
+      select: { status_code: true, version_no: true, approval_type_code: true, target_id: true },
     });
     if (!request) throw new NotFoundException('없는 승인 요청입니다.');
 
@@ -308,6 +327,9 @@ export class ApprovalService {
       data: { version_no: { increment: 1 }, ...(closes ? decided : {}) },
     });
     assertUpdated(updated.count);
+    if (closes && decisionCode === 'APPROVED') {
+      await this.finalApprovalHandlers.get(request.approval_type_code)?.(tx, request.target_id, actorUserId, decidedAt);
+    }
     // 중간 승인이면 다음 단계 결재자 차례가 됐다 — 마지막 승인·반려 뒤에는 더 알리지 않는다.
     if (!closes) await this.notifier.notifyCurrentStep(tx, id, decidedAt);
 
