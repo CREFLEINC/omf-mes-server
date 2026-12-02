@@ -133,6 +133,65 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     }
   });
 
+  it('금형 중복 — 다른 라인의 W/O 가 같은 시간에 쓰면 409 MOLD_DOUBLE_BOOKED, 같은 라인은 된다(사용자 2026-12-02)', async () => {
+    const targets: bigint[] = [];
+    const mold = await prisma.mold.create({
+      data: { plant_id: ids.plant, mold_code: `${PREFIX}-MD-${randomUUID().slice(0, 8)}`, mold_name: '중복검사금형', status_code: 'ACTIVE', tool_type_code: 'MOLD', cavity_count: 2 },
+    });
+    try {
+      for (const line of [ids.productionLine, ids.otherPlantLine, ids.productionLine]) {
+        const row = await prisma.work_order.create({ data: {
+          work_order_no: `WO-MOLD-${randomUUID()}`, production_plan_id: ids.productionPlan,
+          routing_operation_id: ids.routingOperation, item_id: ids.item, uom_id: ids.uom, production_line_id: line,
+          order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+          planned_start_at: new Date('2036-12-02T00:00:00Z'), planned_end_at: new Date('2036-12-02T13:00:00Z'),
+        }});
+        targets.push(row.work_order_id);
+      }
+      const [held, otherLine, sameLine] = targets;
+      await prisma.work_order.update({ where: { work_order_id: held }, data: { planned_mold_id: mold.mold_id } });
+      const put = (id: bigint, version: number) => request(app.getHttpServer())
+        .put(`/api/production/work-orders/${id}`).set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version))
+        .send({ plannedMoldId: Number(mold.mold_id) });
+
+      const conflict = await put(otherLine, 1).expect(409);
+      expect(conflict.body).toEqual({
+        message: expect.any(String),
+        code: 'MOLD_DOUBLE_BOOKED',
+        meta: {
+          field: 'plannedMoldId', moldId: Number(mold.mold_id), workOrderId: Number(held),
+          workOrderNo: expect.stringMatching(/^WO-MOLD-/), productionLineId: Number(ids.productionLine),
+          plannedStartAt: '2036-12-02T00:00:00.000Z', plannedEndAt: '2036-12-02T13:00:00.000Z',
+        },
+      });
+      expect(validator('PUT /production/work-orders/{workOrderId}', 409)(conflict.body)).toBe(true);
+      expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: otherLine } })).planned_mold_id).toBeNull();
+      // 금형 추가 배정도 같은 판정이다.
+      await request(app.getHttpServer()).post(`/api/production/work-orders/${otherLine}/resource-plans`).set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID()).send({ resourceTypeCode: 'MOLD', resourceId: Number(mold.mold_id) }).expect(409);
+      // 같은 라인은 막지 않는다.
+      await put(sameLine, 1).expect(200);
+
+      // 저장 전 미리 보기 — 금형으로 거른 목록.
+      const listed = await request(app.getHttpServer()).get('/api/production/work-orders').set('Cookie', cookie)
+        .query({ plannedMoldId: Number(mold.mold_id), size: 100 }).expect(200);
+      expect((listed.body.items as { workOrderId: number }[]).map((item) => item.workOrderId).sort()).toEqual([Number(held), Number(sameLine)].sort());
+
+      // 이미 겹친 자료는 4M 점검이 BLOCK 으로 보인다.
+      await prisma.work_order.update({ where: { work_order_id: otherLine }, data: { planned_mold_id: mold.mold_id } });
+      const report = await request(app.getHttpServer()).get(`/api/production/work-orders/${otherLine}/validation`).set('Cookie', cookie).expect(200);
+      expect(report.body.passed).toBe(false);
+      expect(report.body.findings).toContainEqual(expect.objectContaining({ severity: 'BLOCK', code: 'MOLD_DOUBLE_BOOKED', field: 'plannedMoldId' }));
+      const sameLineReport = await request(app.getHttpServer()).get(`/api/production/work-orders/${sameLine}/validation`).set('Cookie', cookie).expect(200);
+      // 같은 라인(held)과는 겹침이 아니고, 다른 라인(otherLine)과 겹친다.
+      expect(sameLineReport.body.findings.filter((item: { code: string }) => item.code === 'MOLD_DOUBLE_BOOKED')).toHaveLength(1);
+    } finally {
+      await prisma.work_order_resource_assignment.deleteMany({ where: { work_order_id: { in: targets } } });
+      await prisma.work_order.deleteMany({ where: { work_order_id: { in: targets } } });
+      await prisma.mold.delete({ where: { mold_id: mold.mold_id } });
+    }
+  });
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();

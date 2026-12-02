@@ -1,5 +1,5 @@
 {
- "x-equipment-occupancy-policy": "설비 시간 중복은 BLOCK 및 400 EQUIPMENT_DOUBLE_BOOKED. 저장·계획 확정·배포·추가 설비 배정·ERP 일정 조정에서 트랜잭션 내 잠금 후 재검증한다. 자기 W/O와 취소·완료·마감은 제외하고 [시작,종료)로 비교한다. 설비 배정의 작성중 시간 미등록은 허용하되 배포 시 시간이 없거나, 배정 시 종료가 시작 이후가 아니면 400 EQUIPMENT_WINDOW_REQUIRED. 기존 중복 자료는 조회 유지하며 해소 변경 가능.",
+ "x-equipment-occupancy-policy": "설비 시간 중복은 BLOCK 및 400 EQUIPMENT_DOUBLE_BOOKED. 저장·계획 확정·배포·추가 설비 배정·ERP 일정 조정에서 트랜잭션 내 잠금 후 재검증한다. 자기 W/O와 취소·완료·마감은 제외하고 [시작,종료)로 비교한다. 설비 배정의 작성중 시간 미등록은 허용하되 배포 시 시간이 없거나, 배정 시 종료가 시작 이후가 아니면 400 EQUIPMENT_WINDOW_REQUIRED. 기존 중복 자료는 조회 유지하며 해소 변경 가능. 금형은 다른 생산 라인끼리만 409 MOLD_DOUBLE_BOOKED(같은 다섯 경로 · 같은 잠금 · 사용자 2026-12-02) — 금형 배정에는 시간 필수 규칙이 없다.",
  "openapi": "3.1.0",
  "info": {
   "title": "omf-mes 02 생산실행 도메인 API (초안)",
@@ -5586,11 +5586,18 @@
       }
      },
      "409": {
-      "description": "이미 같은 자원이 배정돼 있다",
+      "description": "이미 같은 자원이 배정돼 있다(ErrorResponse) · MOLD_DOUBLE_BOOKED — 다른 라인의 W/O 가 같은 시간에 이 금형을 쓴다(ProductionConflictResponse · 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ProductionConflictResponse"
+          }
+         ]
         }
        }
       }
@@ -16136,9 +16143,10 @@
        "NOT_SHORT",
        "STOCK_UNCONFIRMED",
        "FINAL_CLOSE_BLOCKED",
-       "LINE_SHIFT_OCCUPIED"
+       "LINE_SHIFT_OCCUPIED",
+       "MOLD_DOUBLE_BOOKED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다.",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -16164,7 +16172,7 @@
      },
      "meta": {
       "type": "object",
-      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획",
+      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획, MOLD_DOUBLE_BOOKED 일 때 금형과 겹친 W/O",
       "properties": {
        "pendingCount": {
         "type": "integer",
@@ -16176,13 +16184,13 @@
        },
        "field": {
         "type": "string",
-        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId)",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId). MOLD_DOUBLE_BOOKED — plannedMoldId",
         "example": "plannedShiftId"
        },
        "productionLineId": {
         "type": "integer",
         "format": "int64",
-        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 생산 라인"
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 생산 라인. MOLD_DOUBLE_BOOKED — 겹친 W/O 의 생산 라인(라인이 비면 키가 없다)"
        },
        "planDate": {
         "type": "string",
@@ -16215,6 +16223,30 @@
        "erpOrderNo": {
         "type": "string",
         "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O 번호(ERP). 없으면 키가 없다"
+       },
+       "moldId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "MOLD_DOUBLE_BOOKED — 겹친 금형"
+       },
+       "workOrderId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "MOLD_DOUBLE_BOOKED — 같은 금형을 쓰는 다른 라인의 MES W/O"
+       },
+       "workOrderNo": {
+        "type": "string",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 번호"
+       },
+       "plannedStartAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 의 계획 시작"
+       },
+       "plannedEndAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "MOLD_DOUBLE_BOOKED — 그 W/O 의 계획 종료"
        },
        "otherField": {
         "type": "string",

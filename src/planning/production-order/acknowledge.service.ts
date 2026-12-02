@@ -1,4 +1,5 @@
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from '../../production/work-order/equipment-occupancy';
+import { assertMoldOccupancy } from '../../production/work-order/mold-occupancy';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -116,7 +117,10 @@ export class AcknowledgeService {
       assertUpdated(updated.count, 'user', { code: VERSION_CONFLICT });
     }
 
-    for (const adjustment of adjustments) await assertEquipmentOccupancy(tx, adjustment.workOrderId);
+    for (const adjustment of adjustments) {
+      await assertEquipmentOccupancy(tx, adjustment.workOrderId);
+      await assertMoldOccupancy(tx, adjustment.workOrderId);
+    }
     await this.markMismatch(tx, impacted, body.decisionCode, adjustments);
     await this.upsertAcknowledgement(tx, orderId, receivedAt, body, appUserId);
   }

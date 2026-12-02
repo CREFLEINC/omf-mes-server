@@ -1,4 +1,5 @@
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from '../../production/work-order/equipment-occupancy';
+import { assertMoldOccupancy } from '../../production/work-order/mold-occupancy';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -170,7 +171,10 @@ export class PlanConfirmService {
       data: workOrderRows({ ...plan, fg }, workOrderNos, appUserId, supplements),
       select: { work_order_id: true, routing_operation_id: true },
     });
-    for (const row of created) await assertEquipmentOccupancy(tx, row.work_order_id);
+    for (const row of created) {
+      await assertEquipmentOccupancy(tx, row.work_order_id);
+      await assertMoldOccupancy(tx, row.work_order_id);
+    }
     if (plan.dependencies.length > 0) {
       const workOrderIdOf = new Map(created.map((row) => [row.routing_operation_id, row.work_order_id]));
       await tx.work_order_dependency.createMany({ data: dependencyRows(plan, workOrderIdOf, appUserId) });
