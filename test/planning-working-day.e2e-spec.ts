@@ -281,4 +281,114 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
   it('계획 화면 권한이 없으면 403', async () => {
     await resolve([{ plantId: Number(id.P), from: '2027-03-01', to: '2027-03-01' }], deniedCookie).expect(403);
   });
+
+  /** 자동 분배 교대 달력(사용자 2026-12-02) — 앞 칸과 품목이 다르면 퍼징, 기본 금형이 다르면 금형 교체를 뺀다(화면 몫). */
+  describe('품목 전환 시간 · 기간 직전 계획', () => {
+    const co: Record<string, bigint> = {};
+    const capacity = { cycleTimeSec: 60, decimalScale: 0 };
+    const target = (extra: object = {}) => ({ plantId: Number(id.P), productionLineId: Number(co.line), from: '2027-03-03', to: '2027-03-03', capacity, ...extra });
+
+    beforeAll(async () => {
+      const time = (value: string) => new Date(`1970-01-01T${value}Z`);
+      const uom = (await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'EA' } })).uom_id;
+      const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: id.P } });
+      co.line = (await prisma.production_line.create({ data: { plant_id: id.P, line_code: `${PREFIX}_CO`, line_name: 'CO' } })).production_line_id;
+      for (const key of ['IA', 'IB', 'IC']) {
+        co[key] = (await prisma.item.create({ data: { item_code: `${PREFIX}_${key}`, item_name: key, item_type_code: 'FINISHED', base_uom_id: uom } })).item_id;
+      }
+      const equipment = (code: string, lineId: bigint) => prisma.equipment.create({
+        data: { plant_id: id.P, production_line_id: lineId, equipment_code: `${PREFIX}_${code}`, equipment_name: code, equipment_type_code: 'PRESS', status_code: 'IN_SERVICE' },
+      });
+      co.EQ = (await equipment('EQ', co.line)).equipment_id;
+      co.EQ_OTHER = (await equipment('EQ2', id.OFF)).equipment_id;
+      const mold = (code: string) => prisma.mold.create({ data: { plant_id: id.P, mold_code: `${PREFIX}_${code}`, mold_name: code, status_code: 'ACTIVE', tool_type_code: 'MOLD' } });
+      co.MA = (await mold('MA')).mold_id;
+      co.MB = (await mold('MB')).mold_id;
+      const map = (itemId: bigint, equipmentId: bigint, moldId: bigint, extra: object) => prisma.item_resource_map.create({
+        data: { plant_id: id.P, item_id: itemId, equipment_id: equipmentId, mold_id: moldId, ...extra },
+      });
+      // IA — 기본(우선순위 50)이 우선순위 10 보다 앞선다.
+      await map(co.IA, co.EQ, co.MB, { priority_no: 10, mold_change_minutes: 30, purge_minutes: 10 });
+      await map(co.IA, co.EQ, co.MA, { is_default: true, priority_no: 50, mold_change_minutes: 45, purge_minutes: 20 });
+      // IB — 다른 라인 설비에만 걸려 있다. IC — 같은 금형 MA, 시간은 미등록.
+      await map(co.IB, co.EQ_OTHER, co.MB, { is_default: true, purge_minutes: 5 });
+      await map(co.IC, co.EQ, co.MA, { is_default: true });
+
+      for (const [key, start, end] of [['D', '08:00:00', '20:00:00'], ['N', '20:00:00', '08:00:00']] as const) {
+        co[key] = (await prisma.shift.create({
+          data: { plant_id: id.P, shift_code: `${PREFIX}_${key}`, shift_name: key, start_time: time(start), end_time: time(end), crosses_midnight: end < start },
+        })).shift_id;
+      }
+      co.process = (await prisma.process.create({ data: { process_code: `${PREFIX}_P`, process_name: '사출', process_type_code: 'MACHINING' } })).process_id;
+      co.routing = (await prisma.routing.create({ data: { item_id: co.IA, routing_code: `${PREFIX}_RT`, routing_version: 1, status_code: 'CONFIRMED' } })).routing_id;
+      co.operation = (await prisma.routing_operation.create({ data: { routing_id: co.routing, operation_seq: 10, process_id: co.process, operation_name: '사출' } })).routing_operation_id;
+      co.bom = (await prisma.bom.create({ data: {
+        parent_item_id: co.IA, bom_code: `${PREFIX}_BOM`, bom_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01'), base_qty: 1, base_uom_id: uom,
+      } })).bom_id;
+      let seq = 0;
+      const plan = async (itemId: bigint, planDate: string, shiftId: bigint, status: string, orderStatus = 'RECEIVED') => {
+        seq += 1;
+        const order = await prisma.production_order.create({ data: {
+          production_order_no: `${PREFIX}_PO${seq}`, business_unit_id: plant.business_unit_id as bigint, plant_id: id.P, item_id: itemId, order_qty: 100, uom_id: uom, status_code: orderStatus,
+        } });
+        return (await prisma.production_plan.create({ data: {
+          production_order_id: order.production_order_id, plan_no: `${PREFIX}_PP${seq}`, plan_date: new Date(planDate), planned_qty: 100, uom_id: uom,
+          bom_id: co.bom, routing_id: co.routing, planned_line_id: co.line, planned_shift_id: shiftId, status_code: status,
+        } })).production_plan_id;
+      };
+      // 03-01 은 주간 IB, 야간 IA — 같은 날은 늦은 교대가 마지막이다(야간을 먼저 만들어 계획 id 순과 갈리게 한다).
+      await plan(co.IA, '2027-03-01', co.N, 'DRAFT');
+      await plan(co.IB, '2027-03-01', co.D, 'DRAFT');
+      // 03-02 — W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획은 살아 있지 않다.
+      const cancelledPlan = await plan(co.IC, '2027-03-02', co.D, 'CONFIRMED');
+      await prisma.work_order.create({ data: {
+        work_order_no: `${PREFIX}_WO1`, production_plan_id: cancelledPlan, routing_operation_id: co.operation, item_id: co.IC, order_qty: 100, uom_id: uom, status_code: 'CANCELLED',
+      } });
+      await plan(co.IB, '2027-03-02', co.N, 'DRAFT', 'CANCELLED');
+      // 03-03 은 기간 첫날 — 직전이 아니다.
+      await plan(co.IC, '2027-03-03', co.D, 'DRAFT');
+    });
+
+    afterAll(async () => {
+      const plans = { production_order: { production_order_no: { startsWith: PREFIX } } };
+      await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
+      await prisma.production_plan.deleteMany({ where: plans });
+      await prisma.production_order.deleteMany({ where: { production_order_no: { startsWith: PREFIX } } });
+      await prisma.bom.deleteMany({ where: { bom_id: co.bom } });
+      await prisma.routing_operation.deleteMany({ where: { routing_id: co.routing } });
+      await prisma.routing.deleteMany({ where: { routing_id: co.routing } });
+      await prisma.process.deleteMany({ where: { process_id: co.process } });
+      await prisma.shift.deleteMany({ where: { shift_id: { in: [co.D, co.N].filter(Boolean) } } });
+      await prisma.item_resource_map.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC] } } });
+      await prisma.mold.deleteMany({ where: { mold_id: { in: [co.MA, co.MB] } } });
+      await prisma.equipment.deleteMany({ where: { equipment_id: { in: [co.EQ, co.EQ_OTHER] } } });
+      await prisma.item.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC] } } });
+      await prisma.production_line.deleteMany({ where: { production_line_id: co.line } });
+    });
+
+    it('itemIds 마다 그 라인 설비의 연결에서 기본 금형·전환 시간(초)을 낸다 — 기본이 먼저, 다른 라인 설비뿐이면 null', async () => {
+      const response = await resolve([target({ itemIds: [Number(co.IA), Number(co.IB), Number(co.IC)] })]).expect(200);
+      expect(resultValidator()(response.body)).toBe(true);
+      expect(response.body.items[0].changeovers).toEqual([
+        { itemId: Number(co.IA), moldId: Number(co.MA), moldChangeSeconds: 2700, purgeSeconds: 1200 },
+        { itemId: Number(co.IB), moldId: null, moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.IC), moldId: Number(co.MA), moldChangeSeconds: null, purgeSeconds: null },
+      ]);
+    });
+
+    it('lastPlanBefore 는 기간 직전 그 라인의 살아 있는 마지막 계획 — 같은 날은 늦은 교대, 취소된 계획은 건너뛴다', async () => {
+      const response = await resolve([target(), { ...target(), productionLineId: Number(id.OFF) }, { ...target(), capacity: undefined }]).expect(200);
+      expect(resultValidator()(response.body)).toBe(true);
+      expect(response.body.items[0].lastPlanBefore).toEqual({ planDate: '2027-03-01', shiftId: Number(co.N), itemId: Number(co.IA), moldId: Number(co.MA) });
+      expect(response.body.items[1].lastPlanBefore).toBeNull();
+      expect(response.body.items[2]).not.toHaveProperty('lastPlanBefore');
+    });
+
+    it('itemIds 는 라인과 capacity 를 함께 보낼 때만 받고, 없는 품목은 400 이다', async () => {
+      const fields = async (targets: object[]) => (await resolve(targets).expect(400)).body.errors.map((error: { field: string; code: string }) => [error.field, error.code]);
+      expect(await fields([{ ...target({ itemIds: [Number(co.IA)] }), capacity: undefined }])).toEqual([['targets[0].itemIds', 'INVALID']]);
+      expect(await fields([{ ...target({ itemIds: [Number(co.IA)] }), productionLineId: null }])).toEqual([['targets[0].itemIds', 'INVALID']]);
+      expect(await fields([target({ itemIds: [Number(co.IA), 999999999] })])).toEqual([['targets[0].itemIds[1]', 'INVALID']]);
+    });
+  });
 });

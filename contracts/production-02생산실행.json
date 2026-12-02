@@ -2107,7 +2107,7 @@
      "planning"
     ],
     "summary": "공장·생산 라인·기간 묶음의 근무일 판정",
-    "description": "묶음(targets)마다 기간의 날짜별 근무일 판정(PlanningCalendarDay)을 돌려준다. 판정 규칙은 PlanningCalendarDay 설명에 있다 — 설비 가동 정지 요약과 같은 캘린더 규칙에 공장 근무일 정책을 더한 것이다.\n\n화면의 자동 분배·계획 분할(순차 생성)은 이 응답으로 날짜를 고른다 — statusCode 가 HOLIDAY 인 날만 건너뛴다. UNDETERMINED(판정 불가)는 건너뛰지 않고 그대로 쓰되 판정 불가로 표시한다(제안 계획일 보정과 같은 규칙). 「다음 N 근무일」 같은 서버 탐색은 따로 없다 — 기간이 모자라면 다음 기간으로 다시 부른다.\n\n⛔ 한도 — targets 는 1~50개, 묶음마다 from ≤ to 이고 기간은 92일 이하(양 끝 포함). 넘으면 400 RANGE.\n없는 공장은 400 { field: targets[i].plantId, code: INVALID }, productionLineId 가 그 공장의 라인이 아니면 400 { field: targets[i].productionLineId, code: INVALID } 다. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이 있으면 403 { field: targets[i].plantId, code: PERMISSION_DENIED } 다(공장을 고르는 다른 조회와 같은 모양).\n⭐ 자동 분배 교대 달력(사용자 2026-12-02) — capacity 를 보내면 날마다 교대별 가동 시간·최대 수량(days[].shifts)을 함께 낸다. 교대 시간에서 휴식을 빼고, 부분 가동일은 가동 시각과 겹친 만큼만 센다. 최대 수량은 안내 값이라 저장·확정을 막지 않는다.\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.",
+    "description": "묶음(targets)마다 기간의 날짜별 근무일 판정(PlanningCalendarDay)을 돌려준다. 판정 규칙은 PlanningCalendarDay 설명에 있다 — 설비 가동 정지 요약과 같은 캘린더 규칙에 공장 근무일 정책을 더한 것이다.\n\n화면의 자동 분배·계획 분할(순차 생성)은 이 응답으로 날짜를 고른다 — statusCode 가 HOLIDAY 인 날만 건너뛴다. UNDETERMINED(판정 불가)는 건너뛰지 않고 그대로 쓰되 판정 불가로 표시한다(제안 계획일 보정과 같은 규칙). 「다음 N 근무일」 같은 서버 탐색은 따로 없다 — 기간이 모자라면 다음 기간으로 다시 부른다.\n\n⛔ 한도 — targets 는 1~50개, 묶음마다 from ≤ to 이고 기간은 92일 이하(양 끝 포함). 넘으면 400 RANGE.\n없는 공장은 400 { field: targets[i].plantId, code: INVALID }, productionLineId 가 그 공장의 라인이 아니면 400 { field: targets[i].productionLineId, code: INVALID } 다. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이 있으면 403 { field: targets[i].plantId, code: PERMISSION_DENIED } 다(공장을 고르는 다른 조회와 같은 모양).\n⭐ 자동 분배 교대 달력(사용자 2026-12-02) — capacity 를 보내면 날마다 교대별 가동 시간·최대 수량(days[].shifts)을, 라인도 보내면 기간 직전 마지막 계획(lastPlanBefore)을, itemIds 까지 보내면 품목별 기본 금형·전환 시간(changeovers)을 함께 낸다. 앞 칸과 품목이 다르면 퍼징, 기본 금형이 다르면 금형 교체를 그 칸 가동 시간에서 빼는 계산은 화면이 한다. 최대 수량은 안내 값이라 저장·확정을 막지 않는다.\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.",
     "requestBody": {
      "required": true,
      "content": {
@@ -11218,6 +11218,18 @@
        }
       }
      },
+     "itemIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "품목 전환 시간을 물을 품목 — 응답 changeovers 가 같은 순서로 그 라인의 기본 금형과 전환 시간을 낸다. 기간 안 다른 계획의 품목도 함께 보내면 금형이 같은지 비교할 수 있다. productionLineId·capacity 와 함께만 받는다(아니면 400 targets[i].itemIds INVALID). 없는 품목은 400 targets[i].itemIds[j] INVALID"
+     },
      "plantId": {
       "type": "integer",
       "format": "int64",
@@ -11445,6 +11457,24 @@
          "items": {
           "$ref": "#/components/schemas/PlanningCalendarDay"
          }
+        },
+        "changeovers": {
+         "type": "array",
+         "description": "itemIds 를 보낸 묶음만 — itemIds 와 같은 순서·같은 수",
+         "items": {
+          "$ref": "#/components/schemas/PlanningItemChangeover"
+         }
+        },
+        "lastPlanBefore": {
+         "description": "capacity 와 productionLineId 를 보낸 묶음만 — from 직전 그 라인의 살아 있는 마지막 계획(계획일 → 교대 시작 → 계획 순으로 가장 늦은 것). 살아 있는 계획은 작성중·확정에서 W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획을 뺀 것이다. 없으면 null. 자동 분배가 기간 첫 칸의 전환 시간을 정할 때 앞 칸으로 쓴다",
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/PlanningLastPlan"
+          },
+          {
+           "type": "null"
+          }
+         ]
         }
        }
       }
@@ -11475,6 +11505,83 @@
       "type": "number",
       "minimum": 0,
       "description": "availableSeconds ÷ C/T(decimalScale 자리 버림) — 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
+     }
+    }
+   },
+   "PlanningItemChangeover": {
+    "type": "object",
+    "description": "그 라인에서 그 품목의 기본 금형과 생산 전환 시간 — 그 라인 설비에 걸린 사용 중 품목 설비·금형 연결 가운데 기본 → 우선순위 → id 순 첫 줄. 연결이 없으면 moldId 와 두 시간이 모두 null, 연결은 있는데 시간 칸이 비면 그 시간만 null. W/O 에서 바꾼 금형은 보지 않는다(안내 값 · 사용자 2026-12-02)",
+    "required": [
+     "itemId",
+     "moldId",
+     "moldChangeSeconds",
+     "purgeSeconds"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "moldId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "기본 금형 — 앞 칸 품목의 moldId 와 다르면 금형 교체 시간을 뺀다"
+     },
+     "moldChangeSeconds": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "금형 교체 시간(초) — 연결의 moldChangeMinutes × 60"
+     },
+     "purgeSeconds": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "퍼징 시간(초) — 연결의 purgeMinutes × 60. 앞 칸과 품목이 다를 때만 뺀다(교대 시작마다 빼지 않는다)"
+     }
+    }
+   },
+   "PlanningLastPlan": {
+    "type": "object",
+    "required": [
+     "planDate",
+     "shiftId",
+     "itemId",
+     "moldId"
+    ],
+    "properties": {
+     "planDate": {
+      "type": "string",
+      "format": "date",
+      "example": "2026-11-30"
+     },
+     "shiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "계획 교대 — 교대 칸 전의 옛 계획은 null 일 수 있다"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "그 계획 ERP W/O 의 품목"
+     },
+     "moldId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "그 품목의 그 라인 기본 금형 — PlanningItemChangeover.moldId 와 같은 규칙"
      }
     }
    },
