@@ -132,7 +132,7 @@ export class InboundLotCloseService {
     if (iqc !== null && input.iqcRequestNo === null) throw new IqcRequestNoNeeded();
 
     const by = input.actor?.appUserId === undefined ? null : BigInt(input.actor.appUserId);
-    const allocation = allocateByOrderAge(line.received_qty, await lockCandidates(tx, locked));
+    const allocation = allocateByOrderAge(line.received_qty, await lockCandidates(tx, locked), await plannedQtyByLine(tx, locked.inbound_lot_id));
     for (const row of allocation.allocations) {
       await tx.purchase_order_line.update({
         where: { purchase_order_line_id: row.purchaseOrderLineId }, data: { received_qty: { increment: row.qty }, updated_by: by },
@@ -230,6 +230,16 @@ async function lockForClose(tx: Prisma.TransactionClient, inboundLotId: bigint):
        FOR UPDATE`;
   if (rows.length === 0) throw new NotFoundException('없는 입하 LOT 입니다.');
   return rows[0];
+}
+
+/** 이 입하 LOT 에 받은 자재 관리 LOT 을 만들 때 정한 P/O 라인별 합 — 몫 기록이 없는 LOT(수동·공급사 라벨)은 들지 않는다. */
+async function plannedQtyByLine(tx: Prisma.TransactionClient, inboundLotId: bigint): Promise<Map<bigint, Prisma.Decimal>> {
+  const rows = await tx.$queryRaw<{ purchase_order_line_id: bigint; qty: Prisma.Decimal }[]>`
+    SELECT p.purchase_order_line_id, sum(l.initial_qty) AS qty
+      FROM trace.lot l JOIN trace.material_lot_po_plan p ON p.lot_id = l.lot_id
+     WHERE l.inbound_lot_id = ${inboundLotId}
+     GROUP BY p.purchase_order_line_id`;
+  return new Map(rows.map((row) => [row.purchase_order_line_id, new Prisma.Decimal(row.qty)]));
 }
 
 /**
