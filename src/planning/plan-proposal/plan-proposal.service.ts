@@ -13,7 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/plan-confirm.service';
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
-import { firstShiftIdOf } from '../production-plan/plan-shift';
+import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
 import { Proposal, buildProposals } from './proposal-builder';
@@ -169,9 +169,7 @@ export class PlanProposalService {
     // 아직 고치지 않은 계획을 옛 수량으로 세어, 본문 순서에 따라 같은 요청이 400 이 된다.
     const planNos = [...numbers.planNos];
     const saved: { plan: ResolvedPlan; productionPlanId: bigint; version: number }[] = [];
-    // 계획 제안 본문에는 아직 계획 교대가 없다 — 라인을 정한 계획은 저장된 교대를 두고, 없으면 공장의 첫 교대를 넣는다(옛 계획 이관과 같은 규칙 · 사용자 2026-12-02).
-    const firstShiftId = await firstShiftIdOf(tx, checked.proposal.order.plant_id);
-    for (const plan of checked.resolved) saved.push({ plan, ...(await this.savePlan(tx, checked.proposal, plan, planNos, appUserId, firstShiftId)) });
+    for (const plan of checked.resolved) saved.push({ plan, ...(await this.savePlan(tx, checked.proposal, plan, planNos, appUserId)) });
     await assertWithinOrder(tx, orderId, new Prisma.Decimal(0), quantityDelta(checked.resolved).field);
 
     const workOrderNos = [...numbers.workOrderNos];
@@ -207,7 +205,6 @@ export class PlanProposalService {
     plan: ResolvedPlan,
     planNos: string[],
     appUserId: number | undefined,
-    firstShiftId: bigint | null,
   ): Promise<{ productionPlanId: bigint; version: number }> {
     const values = {
       plan_date: new Date(`${plan.body.planDate}T00:00:00.000Z`),
@@ -215,7 +212,8 @@ export class PlanProposalService {
       bom_id: BigInt(plan.body.bomId),
       routing_id: BigInt(plan.body.routingId),
       planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
-      planned_shift_id: plan.body.plannedLineId === null ? null : plan.proposal.saved?.planned_shift_id ?? firstShiftId,
+      // 판정(`judgeConfirm`)을 지난 계획 교대 — 라인이 없으면 null 이다.
+      planned_shift_id: plan.shiftId,
       plan_date_source_code: plan.body.planDateSourceCode,
       ...(plan.body.remarks === undefined ? {} : { remarks: plan.body.remarks }),
       updated_by: appUserId ?? null,
@@ -245,7 +243,8 @@ export class PlanProposalService {
   }
 
   /**
-   * 취소 400 → OA 자동 W/O 공장 400 → 이미 처리됨 → 기존 작성중 계획 선택 없음 400 → basis·작성중 계획 판 409 → 지울 작성중 계획의 분할 자식 409 → 본문 검증 400 순.
+   * 취소 400 → OA 자동 W/O 공장 400 → 이미 처리됨 → 기존 작성중 계획 선택 없음 400 → basis·작성중 계획 판 409 → 지울 작성중 계획의 분할 자식 409 → 본문 검증 400
+   * → 한 칸에 계획 하나 409(`LINE_SHIFT_OCCUPIED`) 순.
    * 같은 판정을 잠그지 않고(채번 전) 한 번, 잠근 트랜잭션에서 한 번 한다.
    */
   private async check(client: Prisma.TransactionClient, orderId: bigint, body: ProposalConfirmBody): Promise<Checked> {
@@ -261,8 +260,10 @@ export class PlanProposalService {
     assertUnchanged(proposal, body);
     const pinned = splitChildConflict(proposal, body.existingDraftAction);
     if (pinned !== null) throw new ConflictException('user', pinned, { code: 'INVALID_STATE' });
-    const { resolved, errors } = await validatePlanInputs(client, proposal, facts, body, now);
+    const { resolved, errors, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+    // 고칠 값이 아니라 다른 계획과의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
+    if (slotConflicts.length > 0) throw new ConflictException('user', slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
     return { already: false, proposal, resolved };
   }
 
