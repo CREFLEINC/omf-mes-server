@@ -29607,7 +29607,9 @@
      "isDefault",
      "priorityNo",
      "isActive",
-     "versionNo"
+     "versionNo",
+     "moldChangeMinutes",
+     "purgeMinutes"
     ],
     "properties": {
      "itemResourceMapId": {
@@ -29699,6 +29701,20 @@
       ],
       "description": "금형 이름(표시용)"
      },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "금형 교체 시간(분) — 이 금형을 이 설비에 거는 데 걸리는 시간. null 은 미등록. 자동 분배가 앞 칸과 기본 금형이 다를 때 그 교대 가동 시간에서 뺀다(안내 값 · 사용자 2026-12-02)"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "퍼징 시간(분) — 이 설비에서 이 품목으로 바꿀 때 수지를 빼내는 시간. null 은 미등록. 자동 분배가 앞 칸과 품목이 다를 때 그 교대 가동 시간에서 뺀다(교대 시작마다 빼지 않는다 · 사용자 2026-12-02)"
+     },
      "isDefault": {
       "type": "boolean",
       "description": "자동 배정에 쓰는 기본 — 품목·공정마다 하나"
@@ -29765,6 +29781,24 @@
       "format": "int64",
       "description": "금형"
      },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "금형 교체 시간(분) — null 은 미등록"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "퍼징 시간(분) — null 은 미등록"
+     },
      "isDefault": {
       "type": "boolean",
       "default": false
@@ -29810,6 +29844,24 @@
       ],
       "format": "int64",
       "description": "금형"
+     },
+     "moldChangeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "금형 교체 시간(분) — null 은 미등록"
+     },
+     "purgeMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "퍼징 시간(분) — null 은 미등록"
      },
      "isDefault": {
       "type": "boolean"
