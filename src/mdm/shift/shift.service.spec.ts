@@ -20,6 +20,7 @@ const row = (over: object = {}) => ({
   crosses_midnight: true,
   is_active: true,
   version_no: 3,
+  shift_break: [{ break_name: '야식', start_time: time('00:00:00'), end_time: time('00:30:00') }],
   ...over,
 });
 
@@ -29,9 +30,13 @@ describe('ShiftService', () => {
     const tx = {
       plant: { findUnique: jest.fn().mockResolvedValue({ plant_id: 2n }) },
       shift: {
-        create: jest.fn().mockImplementation(({ data }) => Promise.resolve(row(data))),
+        create: jest.fn().mockImplementation(({ data }) => Promise.resolve(row({ ...data, shift_break: [] }))),
         findUnique: jest.fn().mockResolvedValue(row()),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      shift_break: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       $queryRawUnsafe: jest.fn().mockResolvedValue([{ total: BigInt(references) }]),
     };
@@ -125,6 +130,27 @@ describe('ShiftService', () => {
     });
     tx.shift.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(service.activate(1, 7, 2)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('휴식을 생략한 수정은 휴식에 손대지 않지만, 바뀐 시각 밖으로 나간 지금 휴식은 400 이고 저장하지 않는다', async () => {
+    const { tx, service } = setup();
+    await service.update(1, 7, 3, { shiftName: '야간', startTime: '21:00:00', endTime: '07:00:00' });
+    expect(tx.shift_break.deleteMany).not.toHaveBeenCalled();
+    /* 지금 휴식 00:00~00:30 이 새 교대 01:00~09:00 밖이다. */
+    await expect(service.update(1, 7, 3, { shiftName: '야간', startTime: '01:00:00', endTime: '09:00:00' })).rejects.toMatchObject({ status: 400 });
+    expect(tx.shift.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('휴식을 보낸 수정은 지금 휴식을 지우고 보낸 것으로 다시 넣는다 — [] 는 지우기만 한다', async () => {
+    const { tx, service } = setup();
+    await service.update(1, 7, 3, { shiftName: '야간', startTime: '20:00:00', endTime: '08:00:00', breaks: [{ breakName: ' 야식 ', startTime: '23:30:00', endTime: '00:30:00' }] });
+    expect(tx.shift_break.deleteMany).toHaveBeenCalledWith({ where: { shift_id: 7 } });
+    expect(tx.shift_break.createMany).toHaveBeenCalledWith({
+      data: [{ shift_id: 7, break_name: '야식', start_time: time('23:30:00'), end_time: time('00:30:00') }],
+    });
+    await service.update(1, 7, 3, { shiftName: '야간', startTime: '20:00:00', endTime: '08:00:00', breaks: [] });
+    expect(tx.shift_break.deleteMany).toHaveBeenCalledTimes(2);
+    expect(tx.shift_break.createMany).toHaveBeenLastCalledWith({ data: [] });
   });
 
   it('없는 교대는 404 다', async () => {
