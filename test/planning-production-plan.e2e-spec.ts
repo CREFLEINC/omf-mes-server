@@ -564,8 +564,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         for (const workOrder of rest) {
           expect(workOrder).toMatchObject({ planned_equipment_id: null, planned_mold_id: null, production_line_id: null });
         }
-        // 40개 × 30초 ÷ 사용 캐비티 2 = 600초.
-        expect((injection.planned_end_at?.getTime() ?? 0) - (injection.planned_start_at?.getTime() ?? 0)).toBe(600_000);
+        // 표준 C/T 가 있어도 계획 시각은 늘이지 않는다 — 교대 없는 계획은 근무일 하루다(사용자 2026-12-02).
+        expect((injection.planned_end_at?.getTime() ?? 0) - (injection.planned_start_at?.getTime() ?? 0)).toBe(24 * 3600_000);
 
         const recommended = await request(app.getHttpServer())
           .get(`/api/production/work-orders/${injection.work_order_id}/resource-recommendations`)
@@ -964,15 +964,13 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       expect(await confirmed(D(2), night)).toEqual(Array.from({ length: 3 }, () => [night, `${D(2)}T12:00:00.000Z`, `${D(3)}T00:00:00.000Z`]));
     });
 
-    it('표준 C/T 가 있는 공정은 교대 시작 + 예상 소요시간에 끝난다 — 없는 공정은 교대 끝까지다', async () => {
-      await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: 60 } });
+    it('표준 C/T 가 있는 공정도 교대 시작~끝이다 — 예상 소요시간으로 줄이거나 늘이지 않는다(사용자 2026-12-02)', async () => {
+      // 수량 5 × 60초 = 5분 · 5 × 10시간 = 50시간(교대 12시간을 넘는다) — 둘 다 교대 창 그대로다.
       try {
-        // 수량 5 × 60초 = 5분.
-        expect(await confirmed(D(4), shiftId)).toEqual([
-          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T02:05:00.000Z`],
-          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
-          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
-        ]);
+        for (const [cycleTime, day] of [[60, D(4)], [36_000, D(6)]] as const) {
+          await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: cycleTime } });
+          expect(await confirmed(day, shiftId)).toEqual(Array.from({ length: 3 }, () => [shiftId, `${day}T02:00:00.000Z`, `${day}T14:00:00.000Z`]));
+        }
       } finally {
         await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: null } });
       }

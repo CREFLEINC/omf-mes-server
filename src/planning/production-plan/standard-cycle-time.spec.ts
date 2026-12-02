@@ -1,24 +1,23 @@
 import { Prisma } from '@prisma/client';
-import { cycleTimeCapacity, cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from './standard-cycle-time';
+import { cycleTimeCapacity, cycleTimeEstimate, exceedsWindow, standardCycleQty } from './standard-cycle-time';
 import { shiftWindow } from './plan-window';
 
 describe('standard cycle time in production planning', () => {
   const night = shiftWindow('2026-11-25', { startTime: '22:00:00', endTime: '06:00:00' }, 'Asia/Seoul');
 
-  it('uses precise decimal quantity and a cycle-time duration across midnight', () => {
+  it('예상 소요시간은 소수 수량 그대로 계산하고, 창(야간 8시간)을 넘을 때만 넘는다고 본다 (사용자 2026-12-02)', () => {
     const estimate = cycleTimeEstimate(new Prisma.Decimal('120.5'), new Prisma.Decimal('120'));
     expect(estimate.expectedDurationSec).toBe(14460);
-    expect(cycleTimeWindow(night, estimate.expectedDurationSec)).toEqual({
-      plannedStartAt: new Date('2026-11-25T13:00:00.000Z'),
-      plannedEndAt: new Date('2026-11-25T17:01:00.000Z'),
-    });
+    expect(exceedsWindow(night, estimate.expectedDurationSec)).toBe(false);
+    expect(exceedsWindow(night, 8 * 3600)).toBe(false);
+    expect(exceedsWindow(night, 8 * 3600 + 0.001)).toBe(true);
   });
 
-  it('retains the full available window for unset or zero C/T', () => {
+  it('C/T 가 없거나 0 이면 예상 소요시간이 없고 창을 넘지 않는다', () => {
     for (const value of [null, new Prisma.Decimal(0)]) {
       const estimate = cycleTimeEstimate(100, value);
       expect(estimate).toMatchObject({ expectedDurationSec: null, cycleTimeSource: 'UNSET' });
-      expect(cycleTimeWindow(night, estimate.expectedDurationSec)).toBe(night);
+      expect(exceedsWindow(night, estimate.expectedDurationSec)).toBe(false);
     }
   });
 

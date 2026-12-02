@@ -6,7 +6,7 @@ import { FgResolution, FgSource, fgLocationOf } from '../../core/erp-warehouse/f
 import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
 import { checkCalibration, checkDoubleBooked, checkMoldDoubleBooked, checkMoldLife, localToday } from '../../production/work-order/validation';
 import { defaultBomOf } from '../production-plan/master-choice';
-import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
+import { standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
 import { PlanQuantities, isPlanCancelled, planQuantities, sumPlanQty } from '../production-plan/plan-quantity';
 import { OperationNeed, assignResources, pairKey } from '../production-plan/resource-assign';
@@ -295,7 +295,7 @@ function workOrdersOf(
   return operations.map((operation) => {
     const resource = resources.get(operation.routing_operation_id);
     const cycleQty = standardCycleQty(operation.mold_required, resource?.moldActiveCavity);
-    const window = cycleTimeWindow(available, cycleTimeEstimate(qty, operation.standard_cycle_time_sec, cycleQty).expectedDurationSec);
+    const window = available;
     const lineId = planLineId ?? resource?.equipmentLineId ?? null;
     const line = lineId === null ? undefined : facts.lines.get(lineId);
     const fgPick = fgLocationOf(fg, line?.default_fg_location_id ?? null);
