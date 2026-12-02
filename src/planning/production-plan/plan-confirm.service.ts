@@ -11,7 +11,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlannableRouting } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
-import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from './standard-cycle-time';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, shiftWindow, timeOfColumn } from './plan-window';
 import { assertWithinOrder } from './plan-quantity';
 import { assertSlotFree, planSlotOf } from './plan-slot';
@@ -63,7 +62,7 @@ export class PlanConfirmService {
     const plan = await client.production_plan.findUnique({
       where: { production_plan_id: BigInt(productionPlanId) },
       select: {
-        planned_qty: true, routing_id: true, status_code: true, uom_id: true, plan_date: true, planned_line_id: true, planned_shift_id: true, created_automatically: true,
+        planned_qty: true, routing_id: true, status_code: true, uom_id: true, plan_date: true, planned_line_id: true, planned_shift_id: true,
         production_order: { select: { item_id: true, plant_id: true, erp_storage_location_code: true } },
       },
     });
@@ -97,14 +96,6 @@ export class PlanConfirmService {
     return {
       productionPlanId, statusCode: plan.status_code, itemId, plannedQty: plan.planned_qty, uomId: plan.uom_id,
       operationIds, shiftId: plan.planned_shift_id, window, line, fg, resources, equipmentLines, dependencies,
-      operationWindows: plan.created_automatically ? undefined : new Map(operations.map((operation) => [
-        operation.routing_operation_id,
-        cycleTimeWindow(window, cycleTimeEstimate(
-          plan.planned_qty,
-          operation.standard_cycle_time_sec,
-          standardCycleQty(operation.mold_required, resources.get(operation.routing_operation_id)?.moldActiveCavity),
-        ).expectedDurationSec),
-      ])),
     };
   }
 

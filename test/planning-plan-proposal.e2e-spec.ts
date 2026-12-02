@@ -1271,7 +1271,8 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
           plannedStartAt: shown.plannedStartAt,
           plannedEndAt: shown.plannedEndAt,
         });
-        expect(Date.parse(times.plannedEndAt) - Date.parse(times.plannedStartAt)).toBe(expectedSeconds * 1000);
+        // 시각은 C/T 로 늘이지 않는다 — 교대 없는 새 계획은 근무일 하루다(사용자 2026-12-02).
+        expect(Date.parse(times.plannedEndAt) - Date.parse(times.plannedStartAt)).toBe(24 * 3600 * 1000);
         const confirmed = await confirm(orderId, body).expect(200);
         const stored = await prisma.work_order.findFirstOrThrow({
           where: {
@@ -1288,6 +1289,28 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
           data: { standard_cycle_time_sec: null },
         });
         await prisma.mold.update({ where: { mold_id: id.mold }, data: { cavity_count: 1, active_cavity_count: null } });
+      }
+    });
+
+    it('고른 교대보다 예상 소요시간이 길어도 시각은 그 교대 시작~끝이고 PLAN_CYCLE_TIME_CAPACITY_EXCEEDED 경고만 낸다(사용자 2026-12-02)', async () => {
+      const orderId = await newOrder('TIME-CAPACITY', shiftDays(planStart, 26));
+      // 1개에 1시간 — 야간 12시간을 넘는다.
+      await prisma.routing_operation.update({ where: { routing_operation_id: id.op10 }, data: { standard_cycle_time_sec: 3600 } });
+      try {
+        const proposal = await proposalOf(orderId);
+        const planDate = proposal.plans[0].planDate;
+        const body = bodyOf(proposal);
+        Object.assign(body.plans[0].workOrders[0], { plannedShiftId: Number(id.nightShift) });
+        const checked = await revalidate(orderId, body).expect(200);
+        expect(checked.body.plans[0].workOrders[0]).toMatchObject({ plannedStartAt: local(planDate, '19:00:00'), plannedEndAt: local(shiftDays(planDate, 1), '07:00:00') });
+        expect(checked.body.warnings).toContainEqual(expect.objectContaining({ code: 'PLAN_CYCLE_TIME_CAPACITY_EXCEEDED', field: 'plans[0].workOrders[0].plannedEndAt' }));
+        const confirmed = await confirm(orderId, body).expect(200);
+        const stored = await prisma.work_order.findFirstOrThrow({
+          where: { production_plan_id: BigInt(confirmed.body.plans[0].productionPlanId), routing_operation_id: id.op10 },
+        });
+        expect(stored.planned_end_at?.toISOString()).toBe(new Date(local(shiftDays(planDate, 1), '07:00:00')).toISOString());
+      } finally {
+        await prisma.routing_operation.update({ where: { routing_operation_id: id.op10 }, data: { standard_cycle_time_sec: null } });
       }
     });
 
