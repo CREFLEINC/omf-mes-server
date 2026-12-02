@@ -81,6 +81,22 @@
       "description": "전기일 종료"
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 건만 — 값 여럿을 쉼표로 이어 보낸다. 범위는 DB 에 적지 않고 담긴 품목으로 가른다 — 자재와 제품이 섞인 건은 두 범위 모두에 나온다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -361,6 +377,16 @@
           "items": {
            "$ref": "#/components/schemas/InventoryAdjustmentLineUpsert"
           }
+         },
+         "itemTypeCode": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+           "type": "string",
+           "maxLength": 50
+          },
+          "x-code-key": "CD-ITEM-TYPE",
+          "description": "자재 / 제품 재고 관리의 범위 — 라인 품목이 모두 이 유형이어야 한다. 아니면 400 INVALID(items[n].itemId). 비우면 검사하지 않는다. 근거: omf-all-around#375"
          }
         }
        }
@@ -966,6 +992,22 @@
        "default": false
       },
       "description": "진행 중인 실사만. 근거: M-01-11 §5-6"
+     },
+     {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 건만 — 값 여럿을 쉼표로 이어 보낸다. 범위는 DB 에 적지 않고 담긴 품목으로 가른다 — 자재와 제품이 섞인 건은 두 범위 모두에 나온다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
      },
      {
       "name": "page",
@@ -2884,6 +2926,31 @@
       },
       "description": "출고 유형 값 = `PRODUCTION`·`SUPPLIER_RETURN`·`OTHER`·`SHIPMENT`. 값 목록은 `GET /mdm/code-values?codeGroupCode=ISSUE_TYPE` 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. ⭐ 고객이 늘린다 — 위 값은 초기 시드다(공유계약 G-31).",
       "x-code-key": "CD-ISSUE-TYPE"
+     },
+     {
+      "name": "sourceDocumentTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "원천 문서 유형으로 거른다 — 처분 판정에서 온 폐기 출고는 `DISPOSITION_DECISION`. 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 전표만 — 값 여럿을 쉼표로 이어 보낸다. 자재 재고 관리 · 제품 재고 관리의 폐기 처리 이력이 쓴다. 비우면 거르지 않는다. 근거: omf-all-around#375"
      },
      {
       "name": "sourceWarehouseId",
@@ -22827,6 +22894,16 @@
       "description": "ERP 송신 여부. 화면의 송신 토글이 이 값이다. ⭐ 전역 송신 설정과 논리곱이다 — 전역이 꺼져 있으면 이 값이 참이어도 보내지 않고, 전역이 켜져 있을 때 이 값으로 이 건만 끈다. 켜고 끄기의 정본은 전역 설정이다.",
       "example": true
      },
+     "itemTypeCode": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "자재 / 제품 재고 관리의 범위 — 라인 품목이 모두 이 유형이어야 한다. 아니면 400 INVALID(lines[n].itemId · 이 메뉴에서 다루지 않는 품목입니다). 비우면 검사하지 않는다. 근거: omf-all-around#375"
+     },
      "lines": {
       "type": "array",
       "items": {
@@ -23461,6 +23538,16 @@
       "type": "boolean",
       "default": false,
       "example": false
+     },
+     "itemTypeCode": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "자재 / 제품 재고 관리의 범위 — 이 품목 유형의 재고만 담는다. 범위를 주었는데 담을 재고가 없으면 400(이 창고에는 담을 재고가 없습니다). 비우면 창고 전체(지금과 같다). 근거: omf-all-around#375"
      }
     }
    },

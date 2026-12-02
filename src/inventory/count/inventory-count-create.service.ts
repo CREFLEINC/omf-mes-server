@@ -14,6 +14,8 @@ export interface InventoryCountCreate {
   warehouseId: number;
   plannedDate: string;
   blindCount?: boolean;
+  /** 자재 / 제품 재고 관리의 범위(omf-all-around#375) — 그 품목 유형의 재고만 담는다. 비우면 창고 전체. */
+  itemTypeCode?: string[];
 }
 
 interface SnapshotRow {
@@ -91,7 +93,14 @@ export class InventoryCountCreateService {
     inventoryCountNo: string,
     appUserId: number,
   ): Promise<{ detail: InventoryCountDetail; versionNo: number }> {
-    const snapshot = await snapshotOf(tx, warehouseId);
+    const scoped = input.itemTypeCode !== undefined && input.itemTypeCode.length > 0;
+    const snapshot = await snapshotOf(tx, warehouseId, scoped ? input.itemTypeCode : undefined);
+    // 범위는 DB 에 적지 않고 담긴 품목으로 가린다(#375 결정 12-02) — 빈 실사는 어느 메뉴의 것인지 알 수 없어 만들지 않는다.
+    if (scoped && snapshot.length === 0) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        field('warehouseId', ERROR_CODE.INVALID, '이 창고에는 담을 재고가 없습니다.'),
+      ]);
+    }
     const negative = snapshot.find((row) => row.system_qty.isNegative());
     if (negative !== undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
@@ -138,7 +147,18 @@ export class InventoryCountCreateService {
 export async function snapshotOf(
   tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
   warehouseId: bigint,
+  itemTypeCodes?: string[],
 ): Promise<SnapshotRow[]> {
+  if (itemTypeCodes !== undefined) {
+    return tx.$queryRaw<SnapshotRow[]>`
+      SELECT location_id, item_id, lot_id, uom_id, SUM(on_hand_qty) AS system_qty
+        FROM inventory.inventory_balance
+       WHERE warehouse_id = ${warehouseId}
+         AND item_id IN (SELECT item_id FROM mdm.item WHERE item_type_code = ANY(${itemTypeCodes}::text[]))
+       GROUP BY location_id, item_id, lot_id, uom_id
+      HAVING SUM(on_hand_qty) <> 0
+       ORDER BY location_id ASC, item_id ASC, lot_id ASC NULLS FIRST, uom_id ASC`;
+  }
   return tx.$queryRaw<SnapshotRow[]>`
     SELECT location_id, item_id, lot_id, uom_id, SUM(on_hand_qty) AS system_qty
       FROM inventory.inventory_balance
