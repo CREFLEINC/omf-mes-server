@@ -82,5 +82,5 @@ export async function assertSlotFree(tx: Prisma.TransactionClient, slot: PlanSlo
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`production-plan-slot:${slotKey(slot)}`}, 0))::text`;
   const occupant = await findSlotOccupant(tx, slot, selfPlanId === null ? [] : [selfPlanId]);
   if (occupant === null) return;
-  throw new ConflictException('user', slotMessage(occupant), { code: LINE_SHIFT_OCCUPIED, meta: slotMeta(slot, occupant) });
+  throw new ConflictException(null, slotMessage(occupant), { code: LINE_SHIFT_OCCUPIED, meta: slotMeta(slot, occupant) });
 }

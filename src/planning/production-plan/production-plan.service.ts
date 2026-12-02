@@ -9,6 +9,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { scopeWhere } from '../production-order/production-order-scope';
 import { assertPlannableRouting } from '../routing/routing.service';
+import { detachCancelledWorkOrders } from './detach-cancelled-work-orders';
 import { assertOrderBom } from './master-choice';
 import { assertWithinOrder, precheckWithinOrder } from './plan-quantity';
 import { assertPlanShift } from './plan-shift';
@@ -311,6 +312,7 @@ export class ProductionPlanService {
       if (children > 0) {
         throw new ConflictException('user', '분할 계획이 매달려 있습니다.', { code: INVALID_STATE });
       }
+      await detachCancelledWorkOrders(tx, [BigInt(productionPlanId)]);
       await tx.production_plan.delete({ where: { production_plan_id: BigInt(productionPlanId) } });
     });
   }
