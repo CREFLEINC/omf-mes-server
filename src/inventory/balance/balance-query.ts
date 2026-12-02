@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { inboundLotFamilySql, inboundLotOfSql } from '../../core/lot';
+import { lotActionPendingSql } from '../../quality/disposition/disposition-pending';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL, QUALITY_NORMAL } from '../../core/picking/picking-generation';
 
 /**
@@ -71,6 +72,10 @@ export interface BalanceFilters {
   mesCategoryCode?: string;
   includeZero?: boolean;
   heldOnly?: boolean;
+  /** 품목 유형(여럿) — 자재 · 제품 재고 관리의 범위(omf-all-around#375). LOT 유무와 관계없이 품목 마스터로 가른다. */
+  itemTypeCode?: string[];
+  /** 처리가 남은 처분 판정이 있는 LOT 의 줄만(「처리 대기만」). */
+  actionPendingOnly?: boolean;
   /** 유효기한 축 — 이 둘은 「판정 불가」 계수와 짝이라 따로 둔다. */
   expiryDateTo?: string;
   expiryWithinDays?: number;
@@ -165,6 +170,8 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   if (filters.mesCategoryCode !== undefined) c.add((p) => `i.mes_category_code = ${p}`, filters.mesCategoryCode);
   // 「잔액이 0 인 줄도 내릴지」 — 기본은 감춘다(계약).
   if (filters.heldOnly === true) c.raw('hh.held IS NOT NULL');
+  if (filters.itemTypeCode !== undefined) c.add((p) => `i.item_type_code = ANY(${p}::text[])`, filters.itemTypeCode);
+  if (filters.actionPendingOnly === true) c.raw(lotActionPendingSql('b.lot_id'));
   if (filters.includeZero !== true) c.raw('b.on_hand_qty <> 0');
 
   // ⚠ 유효기한 축은 유효기한이 «있는» LOT 만 판정할 수 있다. 없는 LOT 은 여기서 빠지고
