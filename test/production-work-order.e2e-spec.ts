@@ -475,6 +475,36 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(validator('GET /production/work-orders')(response.body)).toBe(true);
     });
 
+    it('목록 — itemQ·plannedShiftId 가 쪽 수·요약까지 같은 조건으로 좁힌다(#1232)', async () => {
+      // 같은 계획 아래 품목만 다른 W/O 둘 — 하나만 교대가 있다.
+      const extra = await Promise.all([ids.shift, null].map((shiftId) => prisma.work_order.create({ data: {
+        work_order_no: `WO-ITQ-${randomUUID()}`, production_plan_id: ids.productionPlan,
+        routing_operation_id: ids.routingOperation, item_id: ids.componentItemA, uom_id: ids.uom, planned_shift_id: shiftId,
+        order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+      }})));
+      try {
+        const list = (query: Record<string, unknown>) => request(app.getHttpServer()).get('/api/production/work-orders')
+          .query({ productionPlanId: Number(ids.productionPlan), withSummary: true, size: 1, ...query })
+          .set('Cookie', cookie).expect(200);
+
+        // 코드 일부(대소문자 다름) · 이름 일부 모두 이 두 건만 — 원래 두 W/O 의 품목(-IT · 작업지시검사품목)은 빠진다.
+        for (const itemQ of [`${PREFIX}-ci`.toLowerCase(), '원자재갑']) {
+          const byItem = await list({ itemQ });
+          expect(byItem.body.page.total).toBe(2);
+          expect(byItem.body.summary.totalCount).toBe(2);
+          expect(byItem.body.summary.statusCounts.PLANNED).toBe(2);
+        }
+
+        const both = await list({ itemQ: `${PREFIX}-CIA`, plannedShiftId: Number(ids.shift) });
+        expect(both.body.items.map((item: { workOrderId: number }) => item.workOrderId)).toEqual([Number(extra[0].work_order_id)]);
+        expect(both.body.page.total).toBe(1);
+        expect(both.body.summary.totalCount).toBe(1);
+        expect(validator('GET /production/work-orders')(both.body)).toBe(true);
+      } finally {
+        await prisma.work_order.deleteMany({ where: { work_order_id: { in: extra.map((row) => row.work_order_id) } } });
+      }
+    });
+
     it('목록 — successorOfWorkOrderId 가 의존 표를 푼다', async () => {
       const response = await request(app.getHttpServer())
         .get(`/api/production/work-orders?successorOfWorkOrderId=${workOrderId}`)

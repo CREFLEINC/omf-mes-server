@@ -5008,6 +5008,23 @@
       "description": "계획 금형 또는 MOLD 추가 자원 배정으로 거른다(plannedEquipmentId 와 같은 방식). 4M 배정 화면이 저장 전에 「그 금형을 그 시간에 쓰는 다른 라인 W/O」를 미리 보이는 데 쓴다 — 시간은 plannedStartFrom·plannedStartTo 로 함께 건다(사용자 2026-12-02)"
      },
      {
+      "name": "plannedShiftId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "계획 교대로 거른다 — 교대가 비어 있는 W/O 는 빠진다. 선택지는 GET /mdm/shifts. W/O 진행현황 조회의 교대 칸(omf-mes-server#1232)"
+     },
+     {
+      "name": "itemQ",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "품목 코드·이름 부분 일치(대소문자 무시). 앞뒤 공백은 떼고, 비면 걸지 않는다. W/O 진행현황 조회의 품목 검색 칸(omf-mes-server#1232)"
+     },
+     {
       "name": "workOrderTypeCode",
       "in": "query",
       "schema": {
