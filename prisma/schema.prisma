@@ -3448,6 +3448,7 @@ model production_result {
   worker_id                        BigInt
   equipment_id                     BigInt?
   mold_id                          BigInt?
+  mold_active_cavity_count         Int?
   shift_id                         BigInt?
   terminal_id                      BigInt?
   status_code                      String                             @db.VarChar(50)

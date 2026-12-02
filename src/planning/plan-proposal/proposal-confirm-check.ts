@@ -4,8 +4,9 @@ import { ERROR_CODE, ErrorItem } from '../../common/errors';
 import { FgPlace, FgRule, LOCATION_FACT_SELECT } from '../../core/erp-warehouse/fg-location';
 import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
-import { cycleTimeEstimate, cycleTimeWindow } from '../production-plan/standard-cycle-time';
+import { activeCavityOf, cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
+import { PlanSlot, findSlotOccupant, planSlotOf, slotKey, slotMessage, slotMeta } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, ProposalPlan } from './proposal-builder';
 import { DraftRef, ExistingDraftAction, draftActionOf, draftChoiceErrors, planSetErrors } from './plan-set-rules';
 import { TimeCorrection, TimeSource, TimedOperation, judgeTime, precedenceWarnings } from './plan-times';
@@ -36,6 +37,8 @@ export interface ProposalConfirmPlan {
   bomId: number;
   routingId: number;
   plannedLineId: number | null;
+  /** 계획 교대 — 계획 라인이 있으면 필수, 없으면 비운다(사용자 2026-12-02). 공정이 교대를 고르지 않으면 W/O 가 이 교대를 따른다. */
+  plannedShiftId?: number | null;
   remarks?: string;
   /** 완제품 입고 창고 수동 변경 — 없으면 SL_CD 규칙 그대로(`fg-override.ts`). */
   fgWarehouseOverride?: FgOverrideBody | null;
@@ -61,12 +64,16 @@ export interface ResolvedPlan {
   index: number;
   body: ProposalConfirmPlan;
   proposal: ProposalPlan;
+  /** 저장할 계획 교대 — 라인이 없거나 판정이 거부했으면 null. */
+  shiftId: bigint | null;
   operationCount: number;
   /** 생산 라인·생산품 입고 위치가 다 찬 공정만 — 빈 칸이 있으면 오류가 있어 저장하지 않는다. */
   supplements: Map<bigint, WorkOrderSupplement>;
   locations?: Map<bigint, WorkOrderResources>;
   /** 공정마다 저장할 계획 시각 — SYSTEM 은 계획일과 교대로 정했고 USER 는 본문 그대로다. */
   windows: Map<bigint, PlanWindow>;
+  /** 공정마다 기준 수량 — 본문이 고른 금형의 사용 캐비티(금형이 필요한 공정만), 그 밖은 1. */
+  cycleQtys: Map<bigint, number>;
   /** 사람이 ERP 와 다르게 고른 입고 창고 — 받아들인 것만(보내지 않았거나 거부했으면 null). */
   fgOverride: FgPlace | null;
   /** 본문에 변경이 실렸다 — 거부됐어도 참이다. */
@@ -81,6 +88,14 @@ export interface ConfirmJudgment {
   warnings: RevalidationWarning[];
   /** SYSTEM 시각을 다시 계산해 본문과 달라진 칸 — 확정은 다시 계산한 값을 저장한다. */
   corrections: TimeCorrection[];
+  /** 한 칸(라인·날·교대)에 계획 하나를 어긴 계획 — 확정은 409 `LINE_SHIFT_OCCUPIED`, 재검증은 오류로 낸다. */
+  slotConflicts: SlotConflict[];
+}
+
+export interface SlotConflict {
+  field: string;
+  message: string;
+  meta: Record<string, number | string>;
 }
 
 /**
@@ -97,9 +112,9 @@ export async function judgeConfirm(
 ): Promise<ConfirmJudgment> {
   const drafts = draftRefsOf(proposal);
   const choice = draftChoiceErrors(drafts, body);
-  if (choice.length > 0) return { resolved: [], errors: choice, warnings: [], corrections: [] };
+  if (choice.length > 0) return { resolved: [], errors: choice, warnings: [], corrections: [], slotConflicts: [] };
   const planSet = planSetErrors(proposal.plans.length > 0, drafts, draftActionOf(drafts, body), body);
-  if (planSet.length > 0) return { resolved: [], errors: planSet, warnings: [], corrections: [] };
+  if (planSet.length > 0) return { resolved: [], errors: planSet, warnings: [], corrections: [], slotConflicts: [] };
   const { order } = proposal;
   const refs = await readReferences(client, body);
   const usable = new Set((facts.usableRoutings.get(pairKey(order.plant_id, order.item_id)) ?? []).map((row) => row.routing_id));
@@ -137,6 +152,19 @@ export async function judgeConfirm(
     if (plan.plannedLineId !== null && !lineUsable(refs.lines.get(BigInt(plan.plannedLineId)), order.plant_id)) {
       error(`${path}.plannedLineId`, 'LINE_PLANT_MISMATCH', '이 ERP W/O 공장의 사용 중인 라인이 아닙니다.');
     }
+    // 계획 교대(사용자 2026-12-02) — 라인을 정한 계획은 교대를 정해야 하고 라인이 없으면 교대도 없다. 저장된 교대를 그대로 둔 것은
+    // 그 뒤 사용 중지됐어도 받는다(생산계획 수정과 같은 규칙).
+    const planShiftId = idOf(plan.plannedShiftId);
+    let planShift: (typeof shifts)[number] | undefined;
+    if (plan.plannedLineId === null) {
+      if (planShiftId !== null) error(`${path}.plannedShiftId`, ERROR_CODE.INVALID, '라인이 없는 계획에는 교대를 정할 수 없습니다.');
+    } else if (planShiftId === null) {
+      error(`${path}.plannedShiftId`, ERROR_CODE.REQUIRED, '라인을 정한 계획은 교대를 정해야 합니다.');
+    } else {
+      const savedShiftId = proposed.saved?.planned_shift_id ?? null;
+      planShift = shifts.find((candidate) => candidate.shift_id === planShiftId && (candidate.is_active || candidate.shift_id === savedShiftId));
+      if (planShift === undefined) error(`${path}.plannedShiftId`, ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.');
+    }
     const operations = facts.operations.get(routingId) ?? [];
     const operationIds = operations.map((operation) => operation.routing_operation_id);
     const sent = plan.workOrders.map((workOrder) => BigInt(workOrder.routingOperationId));
@@ -149,6 +177,7 @@ export async function judgeConfirm(
     const supplements = new Map<bigint, WorkOrderSupplement>();
     const locations = new Map<bigint, WorkOrderResources>();
     const windows = new Map<bigint, PlanWindow>();
+    const cycleQtys = new Map<bigint, number>();
     const timed: TimedOperation[] = [];
     const day = dayWindow(plan.planDate, dayStart, timezone);
     plan.workOrders.forEach((workOrder, at) => {
@@ -174,14 +203,19 @@ export async function judgeConfirm(
         if (worker === undefined || worker.plant_id !== order.plant_id || !worker.is_active) error(field('responsibleWorkerId'), ERROR_CODE.INVALID, '이 공장의 사용 중인 작업자가 아닙니다.');
       }
       const shiftId = idOf(workOrder.plannedShiftId);
-      const shift = shiftId === null ? undefined : shifts.find((candidate) => candidate.shift_id === shiftId && candidate.is_active);
-      if (shiftId !== null && shift === undefined) error(field('plannedShiftId'), ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.');
+      const ownShift = shiftId === null ? undefined : shifts.find((candidate) => candidate.shift_id === shiftId && candidate.is_active);
+      if (shiftId !== null && ownShift === undefined) error(field('plannedShiftId'), ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.');
+      // 공정이 고른 교대가 먼저고, 고르지 않은 공정은 계획의 교대를 따른다 — W/O 의 교대(`expand.ts`)와 같은 차례다.
+      const shift = shiftId === null ? planShift : ownShift;
       const shiftTimes = shift === undefined
         ? null
         : shiftWindow(plan.planDate, { startTime: timeOfColumn(shift.start_time), endTime: timeOfColumn(shift.end_time) }, timezone);
       const operationId = BigInt(workOrder.routingOperationId);
       const operation = operations.find((candidate) => candidate.routing_operation_id === operationId);
-      const estimate = cycleTimeEstimate(plan.plannedQty, operation?.standard_cycle_time_sec);
+      const mold = resources.moldId === null ? undefined : refs.molds.get(resources.moldId);
+      const cycleQty = standardCycleQty(operation?.mold_required ?? false, mold === undefined ? null : activeCavityOf(mold));
+      cycleQtys.set(operationId, cycleQty);
+      const estimate = cycleTimeEstimate(plan.plannedQty, operation?.standard_cycle_time_sec, cycleQty);
       const available = shiftTimes ?? day;
       const system = cycleTimeWindow(available, estimate.expectedDurationSec);
       if (system.plannedEndAt > available.plannedEndAt) {
@@ -200,10 +234,51 @@ export async function judgeConfirm(
       }
     });
     warnings.push(...precedenceWarnings(timed, facts.dependencies.get(routingId) ?? [], timezone));
-    return [{ index, body: plan, proposal: proposed, operationCount: operationIds.length, supplements, locations, windows, fgOverride: override.applied, fgOverrideSent: override.sent }];
+    return [{
+      index, body: plan, proposal: proposed, shiftId: planShift?.shift_id ?? null, operationCount: operationIds.length, supplements, locations, windows, cycleQtys,
+      fgOverride: override.applied, fgOverrideSent: override.sent,
+    }];
   });
 
-  return { resolved, errors, warnings, corrections };
+  return { resolved, errors, warnings, corrections, slotConflicts: await slotConflictsOf(client, proposal, body, resolved) };
+}
+
+/**
+ * 한 칸(라인·계획일·교대)에 계획 하나 — 같은 요청의 계획끼리 겹친 것(`meta.otherField`)과, 그 칸에 이미 있는 다른 살아 있는 계획.
+ * 이 요청이 고치는 작성중 계획과 「새로」가 지울 작성중 계획은 자리를 비운 것으로 본다. 잠그지 않고 읽는다 — 잠근 판정은 확정 전개(`assertSlotFree`)가 한다.
+ */
+async function slotConflictsOf(
+  client: Prisma.TransactionClient,
+  proposal: Proposal,
+  body: ProposalConfirmBody,
+  resolved: readonly ResolvedPlan[],
+): Promise<SlotConflict[]> {
+  const leaving = [
+    ...resolved.flatMap((plan) => (plan.proposal.saved === undefined ? [] : [plan.proposal.saved.production_plan_id])),
+    ...(body.existingDraftAction === 'REPLACE' ? proposal.drafts.map(({ row }) => row.production_plan_id) : []),
+  ];
+  const conflicts: SlotConflict[] = [];
+  const firstOf = new Map<string, number>();
+  for (const plan of resolved) {
+    const slot: PlanSlot | null = planSlotOf({
+      lineId: idOf(plan.body.plannedLineId), planDate: new Date(`${plan.body.planDate}T00:00:00.000Z`), shiftId: plan.shiftId,
+    });
+    if (slot === null) continue;
+    const field = `plans[${plan.index}].plannedShiftId`;
+    const first = firstOf.get(slotKey(slot));
+    if (first !== undefined) {
+      conflicts.push({
+        field,
+        message: '같은 요청의 다른 계획과 라인·날짜·교대가 같습니다. 한 칸에는 계획 하나만 둘 수 있습니다.',
+        meta: { field, otherField: `plans[${first}].plannedShiftId`, productionLineId: Number(slot.lineId), planDate: plan.body.planDate, shiftId: Number(slot.shiftId) },
+      });
+      continue;
+    }
+    firstOf.set(slotKey(slot), plan.index);
+    const occupant = await findSlotOccupant(client, slot, leaving);
+    if (occupant !== null) conflicts.push({ field, message: slotMessage(occupant), meta: slotMeta(slot, occupant, field) });
+  }
+  return conflicts;
 }
 
 export const PLAN_DATE_SOURCE_MISMATCH = 'PLAN_DATE_SOURCE_MISMATCH';
@@ -257,7 +332,7 @@ async function readReferences(client: Prisma.TransactionClient, body: ProposalCo
   const warehouseIds = ids(body.plans.map((plan) => plan.fgWarehouseOverride?.warehouseId));
   const [equipments, molds, workers, locations, warehouses] = await Promise.all([
     client.equipment.findMany({ where: { equipment_id: { in: equipmentIds } }, select: { equipment_id: true, plant_id: true, status_code: true, is_active: true, production_line_id: true } }),
-    client.mold.findMany({ where: { mold_id: { in: moldIds } }, select: { mold_id: true, plant_id: true, status_code: true, is_active: true } }),
+    client.mold.findMany({ where: { mold_id: { in: moldIds } }, select: { mold_id: true, plant_id: true, status_code: true, is_active: true, cavity_count: true, active_cavity_count: true } }),
     client.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, plant_id: true, is_active: true } }),
     client.location.findMany({
       where: { location_id: { in: locationIds } },

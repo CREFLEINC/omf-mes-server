@@ -140,6 +140,21 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     expect(card(cards, 'OEE').value).toBeCloseTo(0.75 * (5550 / 21600) * (1010 / 1100) * 100, 6);
   });
 
+  it('성능률의 캐비티는 사용 캐비티 — 실적에 남긴 그때 값이 금형의 지금 값보다 먼저다 (사용자 2026-12-02)', async () => {
+    const performance = async () => card((await read({ baseDate: BASE_DATE, plantId: ids.plant.toString() })).cards, 'PERFORMANCE_RATE').value;
+    try {
+      // 남긴 값이 없는 실적은 금형의 지금 사용 캐비티(1) — 10초 × 1110 ÷ 1.
+      await prisma.mold.update({ where: { mold_id: ids.mold }, data: { active_cavity_count: 1 } });
+      expect(await performance()).toBeCloseTo((11100 / 21600) * 100, 6);
+      // 실적에 그때 값 2 를 남겼으면 금형을 바꿔도 그 값 — 10초 × 1110 ÷ 2.
+      await prisma.production_result.updateMany({ where: { mold_id: ids.mold }, data: { mold_active_cavity_count: 2 } });
+      expect(await performance()).toBeCloseTo((5550 / 21600) * 100, 6);
+    } finally {
+      await prisma.production_result.updateMany({ where: { mold_id: ids.mold }, data: { mold_active_cavity_count: null } });
+      await prisma.mold.update({ where: { mold_id: ids.mold }, data: { active_cavity_count: null } });
+    }
+  });
+
   it('시간가동률은 근무 시간 밖 작업을 세지 않아 100% 를 넘지 않는다 — 성능률 분모도 같은 가동시간이다', async () => {
     const { cards } = await read({ baseDate: '2026-08-31', plantId: ids.plant.toString() });
 

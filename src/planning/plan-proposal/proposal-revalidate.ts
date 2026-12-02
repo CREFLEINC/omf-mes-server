@@ -6,6 +6,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PlanningCalendarDay } from '../../core/calendar/working-day';
 import { calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { precheckWithinOrder } from '../production-plan/plan-quantity';
+import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, buildProposals, planDayIssues } from './proposal-builder';
 import { ProposalConfirmBody, ResolvedPlan, draftRefsOf, judgeConfirm, quantityDelta } from './proposal-confirm-check';
 import { TimeCorrection } from './plan-times';
@@ -102,9 +103,11 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
   if (proposal.kind === 'AUTO_WORK_ORDER') return { ...head, ...nothing, alreadyProcessed: false, errors: [AUTO_WORK_ORDER_PLANT_ERROR] };
   if (proposal.kind === 'KEEP_CONFIRMED') return { ...head, ...nothing, alreadyProcessed: true, errors: [] };
 
-  const { resolved, errors, warnings: planWarnings, corrections } = await validatePlanInputs(client, proposal, facts, body, now);
+  const { resolved, errors, warnings: planWarnings, corrections, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
   const pinned = splitChildConflict(proposal, body.existingDraftAction);
   if (pinned !== null) errors.unshift({ scope: 'screen', code: 'INVALID_STATE', message: pinned });
+  // 확정은 409 로 내는 것 — 재검증은 고를 칸(계획 교대)의 오류로 싣는다.
+  errors.push(...slotConflicts.map((conflict) => ({ scope: 'field' as const, field: conflict.field, code: LINE_SHIFT_OCCUPIED, message: conflict.message })));
   const days = await calendarsOfPlans(client, resolved.map((plan) => ({
     production_order_id: orderId,
     planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
@@ -169,6 +172,7 @@ function planView(facts: ProposalFacts, plan: ResolvedPlan, day: PlanningCalenda
     bomId: body.bomId,
     routingId: body.routingId,
     plannedLineId: body.plannedLineId,
+    plannedShiftId: body.plannedShiftId ?? null,
     remarks: body.remarks ?? null,
     workOrders: body.workOrders.map((workOrder) => {
       const operationId = BigInt(workOrder.routingOperationId);
@@ -185,7 +189,7 @@ function planView(facts: ProposalFacts, plan: ResolvedPlan, day: PlanningCalenda
         predecessors: dependencies
           .filter((dependency) => dependency.successor_operation_id === operationId)
           .map((dependency) => ({ routingOperationId: Number(dependency.predecessor_operation_id), dependencyTypeCode: dependency.dependency_type_code })),
-        ...cycleTimeEstimate(plan.body.plannedQty, operation?.standard_cycle_time_sec),
+        ...cycleTimeEstimate(plan.body.plannedQty, operation?.standard_cycle_time_sec, plan.cycleQtys.get(operationId) ?? 1),
         plannedStartAt: window?.plannedStartAt.toISOString() ?? null,
         plannedEndAt: window?.plannedEndAt.toISOString() ?? null,
         plannedTimeSourceCode: workOrder.plannedTimeSourceCode,
