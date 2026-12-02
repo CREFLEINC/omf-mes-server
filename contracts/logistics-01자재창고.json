@@ -2886,6 +2886,31 @@
       "x-code-key": "CD-ISSUE-TYPE"
      },
      {
+      "name": "sourceDocumentTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "원천 문서 유형으로 거른다 — 처분 판정에서 온 폐기 출고는 `DISPOSITION_DECISION`. 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "그 품목 유형의 라인이 하나라도 있는 전표만 — 값 여럿을 쉼표로 이어 보낸다. 자재 재고 관리 · 제품 재고 관리의 폐기 처리 이력이 쓴다. 비우면 거르지 않는다. 근거: omf-all-around#375"
+     },
+     {
       "name": "sourceWarehouseId",
       "in": "query",
       "schema": {
