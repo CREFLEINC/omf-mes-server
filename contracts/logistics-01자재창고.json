@@ -19227,7 +19227,7 @@
        "null"
       ],
       "format": "date",
-      "description": "제조일(자재) · 생산일(생산 · 반제품)"
+      "description": "제조일(자재) · 생산일(생산 · 반제품). 공장 오늘 이후면 400(manufacturedOn · RANGE)"
      },
      "packageUomId": {
       "type": [
@@ -19246,7 +19246,8 @@
       "type": [
        "number",
        "null"
-      ]
+      ],
+      "description": "포장 수 × 포장당 수량이 수량과 (포장 수 × 0.000001 넘게) 어긋나면 400(qtyPerPackage · INVALID)"
      },
      "reasonCode": {
       "type": "string",
