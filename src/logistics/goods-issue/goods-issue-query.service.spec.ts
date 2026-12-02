@@ -24,6 +24,26 @@ function listStub(overrides: { rows?: Args[] } = {}) {
 
 describe('GoodsIssueQueryService', () => {
   describe('list', () => {
+    it('폐기 처리 이력(#375) — 원천 유형과 품목 유형(쉼표 이음)으로 거르고, LOT 축과 함께 걸려도 둘 다 남는다', async () => {
+      const { prisma, calls } = listStub();
+      await new GoodsIssueQueryService(prisma).list({
+        sourceDocumentTypeCode: 'DISPOSITION_DECISION',
+        itemTypeCode: 'RAW_MATERIAL,SUBSIDIARY_MATERIAL',
+        lotId: 7,
+      });
+      expect(calls.where?.source_document_type_code).toBe('DISPOSITION_DECISION');
+      expect(calls.where?.goods_issue_line).toEqual({ some: { lot_id: 7 } });
+      expect(calls.where?.AND).toEqual([
+        { goods_issue_line: { some: { item: { item_type_code: { in: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL'] } } } } },
+      ]);
+    });
+
+    it('폐기 처리 이력(#375) — 두 조건을 비우면 지금과 같은 조건이다', async () => {
+      const { prisma, calls } = listStub();
+      await new GoodsIssueQueryService(prisma).list({ issueTypeCode: 'OTHER' });
+      expect(calls.where).toEqual({ issue_type_code: 'OTHER' });
+    });
+
     it('목록 — supplierId 는 destinationTypeCode 가 PARTNER·DISPOSAL_SITE 인 건만 건다', async () => {
       const { prisma, calls } = listStub();
       await new GoodsIssueQueryService(prisma).list({ supplierId: 1001 });

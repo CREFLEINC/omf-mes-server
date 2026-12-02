@@ -18,6 +18,8 @@ export interface GoodsIssueQuery {
   issuedAtFrom?: string;
   issuedAtTo?: string;
   issueTypeCode?: string;
+  sourceDocumentTypeCode?: string;
+  itemTypeCode?: string[] | string;
   sourceWarehouseId?: unknown;
   statusCode?: string;
   reasonCode?: string;
@@ -44,6 +46,18 @@ const AWAITING_SHOPFLOOR_RECEIPT: Prisma.goods_issueWhereInput = {
   shopfloor_receipt: { none: {} },
 };
 
+/** 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표. `lotId` 축과 겹치지 않게 AND 로 묶는다. */
+const itemTypeWhere = (codes: string[] | undefined): Prisma.goods_issueWhereInput =>
+  codes === undefined
+    ? {}
+    : { AND: [{ goods_issue_line: { some: { item: { item_type_code: { in: codes } } } } }] };
+
+const codeList = (raw: string[] | string | undefined): string[] | undefined => {
+  if (raw === undefined) return undefined;
+  const codes = (Array.isArray(raw) ? raw : raw.split(',')).filter((code) => code !== '');
+  return codes.length === 0 ? undefined : codes;
+};
+
 /** 조회 3건. 화면은 `W-01-05`·`W-01-06`·`P-01-02` 가 소유한다(등록·전기·상신은 다른 PR). */
 @Injectable()
 export class GoodsIssueQueryService {
@@ -61,6 +75,9 @@ export class GoodsIssueQueryService {
       ...filter('source_warehouse_id', sourceWarehouseId),
       ...(terminalPlantId === undefined ? {} : { warehouse: { plant_id: terminalPlantId } }),
       ...(query.issueTypeCode === undefined ? {} : { issue_type_code: query.issueTypeCode }),
+      ...(query.sourceDocumentTypeCode === undefined
+        ? {}
+        : { source_document_type_code: query.sourceDocumentTypeCode }),
       ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
       ...(query.reasonCode === undefined ? {} : { reason_code: query.reasonCode }),
       ...supplierWhere(supplierId),
@@ -73,6 +90,7 @@ export class GoodsIssueQueryService {
       // 「출고번호 검색」(계약) — goodsIssueLineId 축과 갈린다(라인 QR 은 이 축으로 안 풀린다).
       ...(query.q === undefined ? {} : { goods_issue_no: { contains: query.q, mode: 'insensitive' } }),
       ...issuedAtWhere(query.issuedAtFrom, query.issuedAtTo),
+      ...itemTypeWhere(codeList(query.itemTypeCode)),
     };
 
     const [rows, total] = await Promise.all([

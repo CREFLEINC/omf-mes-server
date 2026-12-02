@@ -41,6 +41,8 @@ export interface InventoryAdjustmentCreate {
   /** ⛔ 받아서 «버린다» — 담을 칸이 없다. `erpMessageQueued` 는 늘 false 다. */
   sendToErp?: boolean | null;
   lines: InventoryAdjustmentLineCreate[];
+  /** 자재 / 제품 재고 관리의 범위(omf-all-around#375) — 라인 품목이 모두 이 유형이어야 한다. 비우면 검사하지 않는다. */
+  itemTypeCode?: string[];
 }
 
 /** 라인이 «저장할» 잔액 차원 두 칸. 계약이 안 싣는데 물리는 NOT NULL 이다. */
@@ -119,6 +121,7 @@ export async function assertCreatable(
     if (found === 0) errors.push(field('inventoryCountId', ERROR_CODE.INVALID, '없는 실사입니다.'));
   }
   assertSinglePlant(input.lines, orgs, 'lines', errors);
+  await itemScopeErrors(prisma, input.lines, input.itemTypeCode, 'lines', errors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
   await assertCodeValues(prisma, [
@@ -141,6 +144,7 @@ export async function assertReplaceable(
   prisma: PrismaService,
   items: InventoryAdjustmentLineCreate[],
   inventoryCountId: number | null,
+  itemTypeCode?: string[],
 ): Promise<LineDimension[]> {
   const errors: ErrorItem[] = [];
   // 계약이 등록 쪽에만 「최소 1행」을 적었으나 같은 자원이라 치환도 0행을 막는다.
@@ -156,6 +160,7 @@ export async function assertReplaceable(
 
   const orgs = await lineTargetErrors(prisma, items, 'items', inventoryCountId, errors);
   assertSinglePlant(items, orgs, 'items', errors);
+  await itemScopeErrors(prisma, items, itemTypeCode, 'items', errors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
   await assertCodeValues(
@@ -167,6 +172,31 @@ export async function assertReplaceable(
     })),
   );
   return resolveLineDimensions(prisma, items, orgs, 'items');
+}
+
+/**
+ * 메뉴 범위 밖 품목(omf-all-around#375) — 범위는 DB 에 적지 않고(결정 12-02) 화면이 보낸 유형으로 라인마다 가린다.
+ * 없는 품목은 `lineTargetErrors` 가 이미 짚으므로 건너뛴다.
+ */
+export async function itemScopeErrors(
+  prisma: Pick<PrismaService, 'item'>,
+  lines: { itemId: number }[],
+  itemTypeCode: string[] | undefined,
+  array: 'lines' | 'items',
+  errors: ErrorItem[],
+): Promise<void> {
+  if (itemTypeCode === undefined || itemTypeCode.length === 0 || lines.length === 0) return;
+  const items = await prisma.item.findMany({
+    where: { item_id: { in: [...new Set(lines.map((line) => line.itemId))] } },
+    select: { item_id: true, item_type_code: true },
+  });
+  const typeOf = new Map(items.map((row) => [Number(row.item_id), row.item_type_code]));
+  lines.forEach((line, index) => {
+    const type = typeOf.get(line.itemId);
+    if (type !== undefined && !itemTypeCode.includes(type)) {
+      errors.push(field(`${array}[${index}].itemId`, ERROR_CODE.INVALID, '이 메뉴에서 다루지 않는 품목입니다.'));
+    }
+  });
 }
 
 /**

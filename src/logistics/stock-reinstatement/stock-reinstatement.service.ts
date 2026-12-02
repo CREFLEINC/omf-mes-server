@@ -15,6 +15,7 @@ import {
   StockReinstatementView,
   postStockReinstatement,
 } from './stock-reinstatement-posting';
+import { assertWarehouseFitsItem } from './stock-reinstatement-rules';
 
 export type { StockReinstatementCreate, StockReinstatementView } from './stock-reinstatement-posting';
 
@@ -69,12 +70,18 @@ export class StockReinstatementService {
   private async resolveTarget(body: StockReinstatementCreate): Promise<ReinstatementTarget> {
     const warehouse = await this.prisma.warehouse.findFirst({
       where: { warehouse_id: BigInt(body.toWarehouseId), is_active: true },
-      select: { plant_id: true, business_unit_id: true, is_defect: true },
+      select: { plant_id: true, business_unit_id: true, is_defect: true, warehouse_type_code: true },
     });
     if (warehouse === null) throw badRequest('toWarehouseId', ERROR_CODE.INVALID, '쓸 수 있는 창고가 아닙니다.');
     if (warehouse.is_defect) {
       throw badRequest('toWarehouseId', ERROR_CODE.INVALID, '불량창고로는 재등록할 수 없습니다 — 판매 가능 재고로 되돌리는 경로입니다.');
     }
+    // 품목 유형에 맞는 창고만(#375). LOT 이 없으면 여기서는 넘긴다 — 트랜잭션 안의 LOT 검사가 거절한다.
+    const lot = await this.prisma.lot.findUnique({
+      where: { lot_id: BigInt(body.lot.lotId) },
+      select: { item: { select: { item_type_code: true } } },
+    });
+    if (lot !== null) assertWarehouseFitsItem(lot.item.item_type_code, warehouse.warehouse_type_code);
     const locationId = await resolveDestinationLocation(this.prisma, {
       warehouseId: body.toWarehouseId,
       requestedLocationId: body.toLocationId,
