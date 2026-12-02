@@ -11694,6 +11694,15 @@
       "example": 1001,
       "description": "계획 라인. null 이면 라인을 공정 W/O 마다 정한다"
      },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+     },
      "fgWarehouseOverride": {
       "type": [
        "object",
@@ -11790,7 +11799,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "생략·null = 근무일 하루. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -12314,6 +12323,15 @@
       "example": 1001,
       "description": "계획 라인. null 이면 라인을 공정 W/O 마다 정한다"
      },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+     },
      "fgWarehouseOverride": {
       "type": [
        "object",
@@ -12412,7 +12430,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "생략·null = 근무일 하루. 그 공장의 활성 교대가 아니면 400 INVALID"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -12513,7 +12531,7 @@
       "items": {
        "$ref": "#/components/schemas/ErrorItem"
       },
-      "description": "확정이 400 으로 낼 오류 — 같은 code·같은 field(본문 경로)·같은 문장. 확정은 첫 단계에서 멈추지만 재검증은 본문 검증과 수량 합계(PLAN_QTY_EXCEEDS_ORDER)를 함께 낸다. 취소된 ERP W/O 는 screen STATE_LOCKED, OA 자동 W/O 공장의 ERP W/O 는 screen AUTO_WORK_ORDER_PLANT 하나다. 비면 검증을 통과했다. 생산 라인·생산품 입고 위치이 비었으면 그 칸 REQUIRED(확정 본문은 계약 가드가 막는다). 확정이 409 INVALID_STATE 로 낼 「지울 작성중 계획에 분할 계획이 매달림」도 같은 문장의 screen INVALID_STATE 로 싣는다"
+      "description": "확정이 400 으로 낼 오류 — 같은 code·같은 field(본문 경로)·같은 문장. 확정은 첫 단계에서 멈추지만 재검증은 본문 검증과 수량 합계(PLAN_QTY_EXCEEDS_ORDER)를 함께 낸다. 취소된 ERP W/O 는 screen STATE_LOCKED, OA 자동 W/O 공장의 ERP W/O 는 screen AUTO_WORK_ORDER_PLANT 하나다. 비면 검증을 통과했다. 생산 라인·생산품 입고 위치이 비었으면 그 칸 REQUIRED(확정 본문은 계약 가드가 막는다). 확정이 409 INVALID_STATE 로 낼 「지울 작성중 계획에 분할 계획이 매달림」도 같은 문장의 screen INVALID_STATE 로 싣는다 확정이 409 로 내는 한 칸에 계획 하나(LINE_SHIFT_OCCUPIED)도 여기에 싣는다 — field 는 plans[i].plannedShiftId."
      },
      "warnings": {
       "type": "array",
@@ -12657,6 +12675,7 @@
      "plannedQty",
      "routingId",
      "plannedLineId",
+      "plannedShiftId",
      "workOrders",
      "splitFromPlanKey",
      "bomId",
@@ -12717,6 +12736,15 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "본문의 계획 교대 그대로(없으면 null)"
      },
      "workOrders": {
       "type": "array",
@@ -15913,7 +15941,7 @@
        },
        "field": {
         "type": "string",
-        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId)",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId)",
         "example": "plannedShiftId"
        },
        "productionLineId": {
@@ -15952,6 +15980,11 @@
        "erpOrderNo": {
         "type": "string",
         "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O 번호(ERP). 없으면 키가 없다"
+       },
+       "otherField": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 계획 제안 확정에서 같은 요청의 다른 계획과 칸이 겹쳤을 때 그 다른 계획의 본문 칸(plans[i].plannedShiftId). 이때는 먼저 있는 계획 칸(productionPlanId 등)이 없다",
+        "example": "plans[0].plannedShiftId"
        },
        "reasons": {
         "type": "array",
