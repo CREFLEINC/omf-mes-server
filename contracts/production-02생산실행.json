@@ -11079,7 +11079,7 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대마다 휴식을 뺀 가동 시간의 합집합 ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
+      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대마다 휴식을 뺀 가동 시간의 합집합 × cycleQty ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
      },
      "shifts": {
       "type": "array",
@@ -11215,6 +11215,12 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 6
+       },
+       "cycleQty": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "default": 1,
+        "description": "기준 수량 — 표준 C/T 동안 만드는 수량(사용자 2026-12-02). 최대 수량 = 가동 초 × cycleQty ÷ cycleTimeSec(decimalScale 자리 버림). 화면은 1개당 시간을 소수로 보내지 말고 C/T 와 이 값을 따로 보낸다 — 나누어떨어지지 않아도 버림이 틀리지 않게. 기본값은 changeovers[].activeCavityCount"
        }
       }
      },
@@ -11504,7 +11510,7 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "availableSeconds ÷ C/T(decimalScale 자리 버림) — 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
+      "description": "availableSeconds × cycleQty ÷ C/T(decimalScale 자리 버림) — 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
      }
     }
    },
@@ -11514,6 +11520,8 @@
     "required": [
      "itemId",
      "moldId",
+     "cavityCount",
+     "activeCavityCount",
      "moldChangeSeconds",
      "purgeSeconds"
     ],
@@ -11529,6 +11537,20 @@
       ],
       "format": "int64",
       "description": "기본 금형 — 앞 칸 품목의 moldId 와 다르면 금형 교체 시간을 뺀다"
+     },
+     "cavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "기본 금형의 캐비티 수(표시용) — 금형이 없으면 null"
+     },
+     "activeCavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "기본 금형의 사용 캐비티 수 — 자동 분배 기준 수량(capacity.cycleQty)의 기본값. 금형이 없으면 null(기준 수량 1)"
      },
      "moldChangeSeconds": {
       "type": [

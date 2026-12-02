@@ -6,6 +6,9 @@ import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
 export interface Changeover {
   itemId: number;
   moldId: number | null;
+  /** 기본 금형의 캐비티·사용 캐비티 — 화면이 자동 분배 기준 수량의 기본값으로 쓴다(사용자 2026-12-02). */
+  cavityCount: number | null;
+  activeCavityCount: number | null;
   moldChangeSeconds: number | null;
   purgeSeconds: number | null;
 }
@@ -20,6 +23,8 @@ export interface LastPlan {
 
 interface LineMap {
   moldId: bigint | null;
+  cavityCount: number | null;
+  activeCavityCount: number | null;
   moldChangeMinutes: number | null;
   purgeMinutes: number | null;
 }
@@ -40,13 +45,24 @@ export async function lineMaps(
       is_active: true,
       OR: wanted.map((pair) => ({ plant_id: pair.plantId, item_id: { in: [...pair.itemIds] }, equipment: { production_line_id: pair.lineId } })),
     },
-    select: { item_id: true, mold_id: true, mold_change_minutes: true, purge_minutes: true, equipment: { select: { production_line_id: true } } },
+    select: {
+      item_id: true, mold_id: true, mold_change_minutes: true, purge_minutes: true,
+      equipment: { select: { production_line_id: true } },
+      mold: { select: { cavity_count: true, active_cavity_count: true } },
+    },
     orderBy: [{ is_default: 'desc' }, { priority_no: 'asc' }, { item_resource_map_id: 'asc' }],
   });
   const first = new Map<string, LineMap>();
   for (const row of rows) {
     const key = lineKey(row.equipment?.production_line_id as bigint, row.item_id);
-    if (!first.has(key)) first.set(key, { moldId: row.mold_id, moldChangeMinutes: row.mold_change_minutes, purgeMinutes: row.purge_minutes });
+    if (first.has(key)) continue;
+    first.set(key, {
+      moldId: row.mold_id,
+      cavityCount: row.mold?.cavity_count ?? null,
+      activeCavityCount: row.mold === null ? null : (row.mold.active_cavity_count ?? row.mold.cavity_count),
+      moldChangeMinutes: row.mold_change_minutes,
+      purgeMinutes: row.purge_minutes,
+    });
   }
   return (lineId, itemId) => first.get(lineKey(lineId, itemId));
 }
@@ -55,6 +71,8 @@ export function changeoverOf(itemId: bigint, map: LineMap | undefined): Changeov
   return {
     itemId: Number(itemId),
     moldId: map?.moldId == null ? null : Number(map.moldId),
+    cavityCount: map?.cavityCount ?? null,
+    activeCavityCount: map?.activeCavityCount ?? null,
     moldChangeSeconds: map?.moldChangeMinutes == null ? null : map.moldChangeMinutes * 60,
     purgeSeconds: map?.purgeMinutes == null ? null : map.purgeMinutes * 60,
   };

@@ -176,6 +176,7 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       const response = await resolve([
         { ...period, capacity: { cycleTimeSec: 60, decimalScale: 0 } },
         period,
+        { ...period, capacity: { cycleTimeSec: 60, decimalScale: 0, cycleQty: 2 } },
       ]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
       const shifts = (dayShifts: { shiftId: number; availableSeconds: number; capacityQty: number }[]) => dayShifts.map((item) => [item.shiftId, item.availableSeconds, item.capacityQty]);
@@ -190,6 +191,9 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       expect(shifts(partial.shifts)).toEqual([[Number(day.shift_id), 14400, 240], [Number(night.shift_id), 0, 0]]);
       expect(response.body.items[1].days[0]).not.toHaveProperty('capacityQty');
       expect(response.body.items[1].days[0]).not.toHaveProperty('shifts');
+      /* 기준 수량 2 — C/T 동안 2개라 최대 수량이 두 배다. */
+      expect(response.body.items[2].days[0]).toMatchObject({ capacityQty: 1740 });
+      expect(shifts(response.body.items[2].days[0].shifts)).toEqual([[Number(day.shift_id), 25200, 840], [Number(night.shift_id), 27000, 900]]);
     } finally {
       await prisma.shift.deleteMany({ where: { shift_id: { in: [day.shift_id, night.shift_id] } } });
     }
@@ -301,8 +305,9 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       });
       co.EQ = (await equipment('EQ', co.line)).equipment_id;
       co.EQ_OTHER = (await equipment('EQ2', id.OFF)).equipment_id;
-      const mold = (code: string) => prisma.mold.create({ data: { plant_id: id.P, mold_code: `${PREFIX}_${code}`, mold_name: code, status_code: 'ACTIVE', tool_type_code: 'MOLD' } });
-      co.MA = (await mold('MA')).mold_id;
+      const mold = (code: string, extra: object = {}) => prisma.mold.create({ data: { plant_id: id.P, mold_code: `${PREFIX}_${code}`, mold_name: code, status_code: 'ACTIVE', tool_type_code: 'MOLD', ...extra } });
+      // MA — 캐비티 4개 중 3개 사용(자동 분배 기준 수량의 기본값).
+      co.MA = (await mold('MA', { cavity_count: 4, active_cavity_count: 3 })).mold_id;
       co.MB = (await mold('MB')).mold_id;
       const map = (itemId: bigint, equipmentId: bigint, moldId: bigint, extra: object) => prisma.item_resource_map.create({
         data: { plant_id: id.P, item_id: itemId, equipment_id: equipmentId, mold_id: moldId, ...extra },
@@ -370,9 +375,9 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       const response = await resolve([target({ itemIds: [Number(co.IA), Number(co.IB), Number(co.IC)] })]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
       expect(response.body.items[0].changeovers).toEqual([
-        { itemId: Number(co.IA), moldId: Number(co.MA), moldChangeSeconds: 2700, purgeSeconds: 1200 },
-        { itemId: Number(co.IB), moldId: null, moldChangeSeconds: null, purgeSeconds: null },
-        { itemId: Number(co.IC), moldId: Number(co.MA), moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.IA), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 2700, purgeSeconds: 1200 },
+        { itemId: Number(co.IB), moldId: null, cavityCount: null, activeCavityCount: null, moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: null, purgeSeconds: null },
       ]);
     });
 

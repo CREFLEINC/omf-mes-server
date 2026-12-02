@@ -19,7 +19,7 @@ export interface WorkingDayResolveBody {
     productionLineId?: number | null;
     from: string;
     to: string;
-    capacity?: { cycleTimeSec: number; decimalScale: number };
+    capacity?: { cycleTimeSec: number; decimalScale: number; cycleQty?: number };
     itemIds?: number[];
   }[];
 }
@@ -170,9 +170,9 @@ function withCapacity(
   days: readonly PlanningCalendarDay[],
   timezone: string,
   shifts: readonly PlantShift[],
-  capacity: { cycleTimeSec: number; decimalScale: number },
+  capacity: { cycleTimeSec: number; decimalScale: number; cycleQty?: number },
 ): ResolvedDay[] {
-  const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale);
+  const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale, capacity.cycleQty ?? 1);
   return days.map((day) => {
     const partial = day.statusCode === 'PARTIAL' && day.startTime !== null && day.endTime !== null ? { startTime: day.startTime, endTime: day.endTime } : null;
     return {
