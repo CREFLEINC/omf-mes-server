@@ -47,6 +47,8 @@ interface SessionRow {
   mold_code: string | null;
   mold_name: string | null;
   cavity_count: number | null;
+  /** 금형의 지금 사용 캐비티 — 표준 C/T 기준 생산량이 쓴다. 표시(`mold.cavityCount`)는 명목 캐비티 그대로. */
+  active_cavity: number | null;
 }
 
 const PRODUCED = Prisma.sql`pr.good_qty + pr.defect_qty + pr.hold_qty + pr.scrap_qty + pr.rework_qty`;
@@ -131,7 +133,7 @@ export class DashboardEquipmentDetailService {
     return tx.$queryRaw<SessionRow[]>(Prisma.sql`
       SELECT ws.work_session_id, ws.started_at, ws.ended_at, wo.work_order_id, wo.work_order_no, wo.order_qty::text AS order_qty,
         wo.work_order_type_code = 'REWORK' AS rework, ro.standard_cycle_time_sec::text AS cycle_sec,
-        m.mold_code, m.mold_name, m.cavity_count
+        m.mold_code, m.mold_name, m.cavity_count, COALESCE(m.active_cavity_count, m.cavity_count) AS active_cavity
       FROM production.work_session ws
       JOIN production.work_order wo ON wo.work_order_id = ws.work_order_id
       LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
@@ -262,11 +264,11 @@ function toDetailSession(row: SessionRow): DetailSession {
 }
 
 /**
- * 표준 C/T 기준 생산량 = Σ(세션 가동 시간 ÷ 그 작업지시 표준 C/T × 세션 금형 캐비티, 금형 없으면 1). 수량 칸과 맞추려고
+ * 표준 C/T 기준 생산량 = Σ(세션 가동 시간 ÷ 그 작업지시 표준 C/T × 세션 금형 사용 캐비티, 금형 없으면 1). 수량 칸과 맞추려고
  * 재작업 W/O 세션은 넣지 않는다. 표준 C/T 가 없는 세션은 빼고 건수를 센다. 하나도 못 세면 null.
  */
 export function standardOutput(
-  sessions: readonly Pick<SessionRow, 'work_session_id' | 'rework' | 'cycle_sec' | 'cavity_count'>[],
+  sessions: readonly Pick<SessionRow, 'work_session_id' | 'rework' | 'cycle_sec' | 'active_cavity'>[],
   runningBySession: ReadonlyMap<bigint, number>,
   actualQty: number,
 ): DashboardEquipmentDetail['standardOutput'] {
@@ -281,7 +283,7 @@ export function standardOutput(
       excludedSessionCount += 1;
       continue;
     }
-    expected += (running / 1000 / cycle) * Math.max(1, row.cavity_count ?? 1);
+    expected += (running / 1000 / cycle) * Math.max(1, row.active_cavity ?? 1);
     included += 1;
   }
   if (included === 0) return { expectedQty: null, differenceQty: null, excludedSessionCount };

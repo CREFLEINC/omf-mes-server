@@ -261,8 +261,12 @@ export class ProductionResultService {
     );
   }
 
-  private insertHeader(tx: Tx, prepared: PreparedResult, resultSequence: number) {
+  private async insertHeader(tx: Tx, prepared: PreparedResult, resultSequence: number) {
     const { body, context } = prepared;
+    // 그때 금형의 사용 캐비티를 남긴다 — 금형을 고쳐 값을 되돌려도 지난 OEE 가 바뀌지 않게(사용자 2026-12-02).
+    const mold = body.moldId == null
+      ? null
+      : await tx.mold.findUnique({ where: { mold_id: BigInt(body.moldId) }, select: { cavity_count: true, active_cavity_count: true } });
     return tx.production_result.create({
       data: {
         production_result_no: prepared.productionResultNo,
@@ -278,6 +282,7 @@ export class ProductionResultService {
         worker_id: prepared.workerId,
         ...ref('equipment_id', body.equipmentId),
         ...ref('mold_id', body.moldId),
+        ...(mold === null ? {} : { mold_active_cavity_count: mold.active_cavity_count ?? mold.cavity_count }),
         ...ref('work_session_id', body.workSessionId),
         // `shift_id`·`terminal_id` 는 비운다 — 검증은 `src/auth/terminal-token.ts` 가 지지만 실적은 안 읽는다(D1).
         status_code: RESULT_STATUS,

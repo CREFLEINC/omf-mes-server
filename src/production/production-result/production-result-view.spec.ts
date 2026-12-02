@@ -27,6 +27,7 @@ function row(overrides: Partial<ProductionResultRow> = {}): ProductionResultRow 
     worker_id: 11n,
     equipment_id: null,
     mold_id: null,
+    mold_active_cavity_count: null,
     shift_id: null,
     terminal_id: null,
     status_code: 'CONFIRMED',
