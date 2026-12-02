@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { toDateString } from '../../common/master';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTransactionSort, transactionOrderBy } from './inventory-transaction-sort';
 
 /**
  * 수불 이력 — **재고 원장을 밖에서 보는 유일한 창**이다.
@@ -28,6 +29,7 @@ export interface TransactionQuery {
   locationId?: number;
   transactionTypeCode?: string;
   sourceDocumentTypeCode?: SourceDocumentType;
+  sort?: string;
   page?: number;
   size?: number;
 }
@@ -87,6 +89,7 @@ export class InventoryTransactionService {
 
   async list(query: TransactionQuery): Promise<PagedResponse<TransactionView>> {
     const range = assertBusinessDateRange(query);
+    const sort = assertTransactionSort(query.sort);
     const page = pageRequest({ page: loose(query.page), size: loose(query.size) });
     // ⛔ 숫자 축은 여기서 «가른다». 질의 문자열을 그대로 Prisma 에 넘기면 글자가 섞였을 때
     // PrismaClientValidationError 가 나는데, 그것은 «알려진» 오류가 아니라 오류 필터의
@@ -108,9 +111,8 @@ export class InventoryTransactionService {
     const [rows, total] = await Promise.all([
       this.prisma.inventory_transaction.findMany({
         where,
-        // 최신이 먼저다. 영업일이 같으면 채번 역순 — 같은 날 안에서도 순서가 흔들리지
-        // 않게 두 번째 축을 둔다(쪽을 넘길 때 행이 겹치거나 빠지는 것을 막는다).
-        orderBy: [{ business_date: 'desc' }, { inventory_transaction_id: 'desc' }],
+        // 기본은 최신이 먼저다(영업일 → 채번 역순). 두 번째 축이 쪽 넘김 때 행이 겹치거나 빠지는 것을 막는다.
+        orderBy: transactionOrderBy(sort),
         skip: page.skip,
         take: page.take,
       }),
