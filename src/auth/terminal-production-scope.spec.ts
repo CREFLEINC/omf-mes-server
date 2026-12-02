@@ -247,6 +247,27 @@ describe('POP production terminal scope', () => {
       'POST /production/work-sessions/{workSessionId}/events', terminal)).rejects.toMatchObject({ status: 401 });
   });
 
+  // omf-all-around#381 — 단말 분리(017): 작업 시작 단말이 연 세션을 실적·완료 단말이 닫는다.
+  it('ends its own session or a session on a W/O where this terminal may complete work', async () => {
+    await assertTerminalProductionScope(prisma,
+      request({ endedAt: '2026-12-02T10:00:00Z' }, { workSessionId: '29' }, '900028'),
+      'POST /production/work-sessions/{workSessionId}:end', terminal);
+    expect(prisma.work_session.findFirst).toHaveBeenLastCalledWith({
+      where: { work_session_id: 29n, work_order: { production_line: { plant_id: 3n } },
+        OR: [
+          { terminal_id: 7n },
+          { work_order: { routing_operation: { process: { terminal_process: { some: {
+            terminal_id: 7n, can_complete_work: true,
+          } } } } } },
+        ] },
+      select: { work_session_id: true },
+    });
+    (prisma.work_session.findFirst as jest.Mock).mockResolvedValueOnce(null);
+    await expect(assertTerminalProductionScope(prisma,
+      request({ endedAt: '2026-12-02T10:00:00Z' }, { workSessionId: '29' }, '900028'),
+      'POST /production/work-sessions/{workSessionId}:end', terminal)).rejects.toMatchObject({ status: 401 });
+  });
+
   it('rejects another-plant LOT allocation and serial creation', async () => {
     (prisma.lot.findFirst as jest.Mock).mockResolvedValueOnce(null);
     await expect(assertTerminalProductionScope(prisma,
