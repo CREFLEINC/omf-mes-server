@@ -561,6 +561,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
 
       const refused = await confirm(order.N, body).expect(409);
       expect(refused.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED' });
+      expect(refused.body).not.toHaveProperty('conflictCause');
       expect(refused.body.meta).toEqual({
         field: 'plans[1].plannedShiftId', otherField: 'plans[0].plannedShiftId', productionLineId: Number(id.line2), planDate: planStart, shiftId: day,
       });
@@ -1095,6 +1096,22 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       })]);
       await confirm(orderId, body, key).expect(200);
       expect(await prisma.audit_event.count({ where: { target_type_code: 'PRODUCTION_ORDER', target_id: orderId } })).toBe(1);
+    });
+
+    it('새로 — 확정을 취소한 작성중 계획도 갈아 끼운다 · 취소 W/O 는 남고 계획 연결이 빈다(사용자 2026-12-02)', async () => {
+      const { orderId, planId } = await draftOrder('KEY-UNCONFIRMED');
+      // 확정 취소가 남기는 모양 — 작성중 계획을 CANCELLED W/O 가 가리킨다.
+      const cancelled = await prisma.work_order.create({ data: {
+        work_order_no: `${PREFIX}-WO-UNCONFIRMED`, production_plan_id: planId, routing_operation_id: id.op10, item_id: id.itemOk,
+        order_qty: 50, uom_id: id.uom, status_code: 'CANCELLED',
+      } });
+      try {
+        await confirm(orderId, bodyOf(await proposalOf(orderId))).expect(200);
+        expect(await prisma.production_plan.findUnique({ where: { production_plan_id: planId } })).toBeNull();
+        expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: cancelled.work_order_id } })).toMatchObject({ status_code: 'CANCELLED', production_plan_id: null });
+      } finally {
+        await prisma.work_order.delete({ where: { work_order_id: cancelled.work_order_id } });
+      }
     });
 
     it('새로 — 사람이 본 작성중 계획의 판이 지금과 다르면 409 plans 이고 아무것도 지우지 않는다', async () => {

@@ -427,6 +427,38 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       expect(response.body).toMatchObject({ conflictCause: 'user', code: 'INVALID_STATE' });
       expect(response.body.message).toContain('분할');
     });
+
+    /** 확정 취소(`:unconfirm-plans`)가 남기는 모양 — 계획은 작성중, 전개한 W/O 는 CANCELLED 로 계획을 가리킨 채 남는다. */
+    const unconfirmed = async (planDate: string): Promise<{ planId: number; workOrderIds: bigint[] }> => {
+      const planId = await createPlan(planDate, 8);
+      await confirmPlan(planId);
+      await prisma.work_order.updateMany({ where: { production_plan_id: BigInt(planId) }, data: { status_code: 'CANCELLED' } });
+      await prisma.production_plan.update({ where: { production_plan_id: BigInt(planId) }, data: { status_code: 'DRAFT', confirmed_at: null, confirmed_by: null } });
+      return { planId, workOrderIds: (await workOrdersOf(planId)).map((row) => row.work_order_id) };
+    };
+    const remove = async (planId: number) => request(app.getHttpServer()).delete(`/api/planning/production-plans/${planId}`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(planId));
+
+    it('20-1. 확정을 취소한 계획을 지우면 204 · 취소 W/O 는 남고 계획 연결이 빈다(사용자 2026-12-02)', async () => {
+      const { planId, workOrderIds } = await unconfirmed('2026-10-04');
+      expect(workOrderIds).toHaveLength(3);
+
+      await remove(planId).then((response) => expect(response.status).toBe(204));
+
+      expect(await prisma.production_plan.count({ where: { production_plan_id: BigInt(planId) } })).toBe(0);
+      const left = await prisma.work_order.findMany({ where: { work_order_id: { in: workOrderIds } } });
+      expect(left.map((row) => [row.status_code, row.production_plan_id, row.version_no])).toEqual(workOrderIds.map(() => ['CANCELLED', null, 2]));
+    });
+
+    it('20-2. 작성중 계획에 취소되지 않은 W/O 가 있으면 409 INVALID_STATE 이고 아무것도 바꾸지 않는다', async () => {
+      const { planId, workOrderIds } = await unconfirmed('2026-10-05');
+      await prisma.work_order.update({ where: { work_order_id: workOrderIds[0] }, data: { status_code: 'PLANNED' } });
+
+      const response = await remove(planId);
+
+      expect([response.status, response.body.code, response.body.message]).toEqual([409, 'INVALID_STATE', '작업지시가 남아 있어 지울 수 없습니다.']);
+      expect(await prisma.work_order.count({ where: { production_plan_id: BigInt(planId) } })).toBe(3);
+    });
   });
 
 
@@ -990,12 +1022,14 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       line3 = Number((await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN3`, line_name: '계획조회검사셋째라인' } })).production_line_id);
     });
 
-    it('같은 라인·날·교대에 둘째 계획을 등록하면 409 LINE_SHIFT_OCCUPIED — meta 에 먼저 있는 계획이 온다', async () => {
+    it('같은 라인·날·교대에 둘째 계획을 등록하면 409 LINE_SHIFT_OCCUPIED — meta 에 먼저 있는 계획이 오고 conflictCause 는 없다', async () => {
       const first = (await post(D(1)).expect(201)).body as { productionPlanId: number; planNo: string };
       const other = await orderOf('A');
       const refused = await post(D(1), {}, other).expect(409);
       expect(validator('POST /planning/production-plans', '409')(refused.body)).toBe(true);
       expect(refused.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED' });
+      // conflictCause 는 「다시 불러오면 풀리는 충돌」이다(공유계약 G-1) — 이 거부는 다시 불러도 안 풀린다.
+      expect(refused.body).not.toHaveProperty('conflictCause');
       expect(refused.body.meta).toEqual({
         field: 'plannedShiftId', productionLineId: lineId, planDate: D(1), shiftId,
         productionPlanId: first.productionPlanId, planNo: first.planNo, productionOrderId: orderWId, productionOrderNo: `${PREFIX}-PO-W`,
@@ -1756,7 +1790,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     const plans = await prisma.production_plan.findMany({ where: scope, select: { production_plan_id: true } });
     const planIds = plans.map((row) => row.production_plan_id);
     const workOrders = await prisma.work_order.findMany({
-      where: { production_plan_id: { in: planIds } },
+      // 계획 삭제가 계획 연결을 비운 취소 W/O 도 지운다.
+      where: { OR: [{ production_plan_id: { in: planIds } }, { production_plan_id: null, item: { item_code: { startsWith: PREFIX } } }] },
       select: { work_order_id: true },
     });
     const workOrderIds = workOrders.map((row) => row.work_order_id);
