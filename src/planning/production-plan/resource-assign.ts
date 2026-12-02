@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { unusable } from '../../core/work-order';
+import { activeCavityOf } from './standard-cycle-time';
 
 /** 전개가 공정마다 읽는 Routing 공정의 칸. 공정 순서대로 넘긴다. */
 export interface OperationNeed {
@@ -16,11 +17,14 @@ export interface DefaultMap {
   equipmentId: bigint | null;
   equipmentLineId: bigint | null;
   moldId: bigint | null;
+  /** 그 금형의 사용 캐비티 — 기준 수량(`standardCycleQty`)이 쓴다. */
+  moldActiveCavity: number | null;
 }
 
 export interface OperationResource {
   equipmentId: bigint | null;
   moldId: bigint | null;
+  moldActiveCavity: number | null;
   /** 배정된 설비의 라인 — 계획에 라인이 없을 때만 W/O 라인으로 쓴다. */
   equipmentLineId: bigint | null;
 }
@@ -30,7 +34,7 @@ export interface OperationResource {
  * 품목 공통 매핑은 그 칸이 필요한(`equipment_required`·`mold_required`) «첫» 공정에만 준다 —
  * 사출 품목의 조립 공정에 사출 금형이 붙지 않게, 같은 설비가 같은 계획 시간대의 W/O 여럿에 겹쳐 붙지 않게.
  */
-export function assignResources(operations: OperationNeed[], maps: DefaultMap[]): Map<bigint, OperationResource> {
+export function assignResources(operations: readonly OperationNeed[], maps: readonly DefaultMap[]): Map<bigint, OperationResource> {
   const common = maps.find((map) => map.processId === null);
   let commonEquipmentUsed = false;
   let commonMoldUsed = false;
@@ -48,11 +52,15 @@ export function assignResources(operations: OperationNeed[], maps: DefaultMap[])
       commonEquipmentUsed = true;
     }
     let moldId = own?.moldId ?? null;
+    let moldActiveCavity = own?.moldId == null ? null : own.moldActiveCavity;
     if (operation.moldRequired && !commonMoldUsed) {
-      if (moldId === null && common?.moldId != null) moldId = common.moldId;
+      if (moldId === null && common?.moldId != null) {
+        moldId = common.moldId;
+        moldActiveCavity = common.moldActiveCavity;
+      }
       commonMoldUsed = true;
     }
-    result.set(operation.routingOperationId, { equipmentId, moldId, equipmentLineId });
+    result.set(operation.routingOperationId, { equipmentId, moldId, moldActiveCavity, equipmentLineId });
   }
   return result;
 }
@@ -89,13 +97,13 @@ export const pairKey = (plantId: bigint, itemId: bigint): string => `${String(pl
 const DEFAULT_MAP_SELECT = {
   process_id: true,
   equipment: { select: { equipment_id: true, status_code: true, is_active: true, production_line_id: true } },
-  mold: { select: { mold_id: true, status_code: true, is_active: true } },
+  mold: { select: { mold_id: true, status_code: true, is_active: true, cavity_count: true, active_cavity_count: true } },
 } as const;
 
 export function toDefaultMap(row: {
   process_id: bigint | null;
   equipment: { equipment_id: bigint; status_code: string; is_active: boolean; production_line_id: bigint | null } | null;
-  mold: { mold_id: bigint; status_code: string; is_active: boolean } | null;
+  mold: { mold_id: bigint; status_code: string; is_active: boolean; cavity_count: number; active_cavity_count: number | null } | null;
 }): DefaultMap {
   const equipment = row.equipment !== null && !unusable(row.equipment) ? row.equipment : null;
   const mold = row.mold !== null && !unusable(row.mold) ? row.mold : null;
@@ -104,5 +112,6 @@ export function toDefaultMap(row: {
     equipmentId: equipment?.equipment_id ?? null,
     equipmentLineId: equipment?.production_line_id ?? null,
     moldId: mold?.mold_id ?? null,
+    moldActiveCavity: mold === null ? null : activeCavityOf(mold),
   };
 }

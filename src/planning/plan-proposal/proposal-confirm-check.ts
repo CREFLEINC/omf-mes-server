@@ -4,7 +4,7 @@ import { ERROR_CODE, ErrorItem } from '../../common/errors';
 import { FgPlace, FgRule, LOCATION_FACT_SELECT } from '../../core/erp-warehouse/fg-location';
 import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
-import { cycleTimeEstimate, cycleTimeWindow } from '../production-plan/standard-cycle-time';
+import { activeCavityOf, cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
 import { Proposal, ProposalBasis, ProposalPlan } from './proposal-builder';
 import { DraftRef, ExistingDraftAction, draftActionOf, draftChoiceErrors, planSetErrors } from './plan-set-rules';
@@ -67,6 +67,8 @@ export interface ResolvedPlan {
   locations?: Map<bigint, WorkOrderResources>;
   /** 공정마다 저장할 계획 시각 — SYSTEM 은 계획일과 교대로 정했고 USER 는 본문 그대로다. */
   windows: Map<bigint, PlanWindow>;
+  /** 공정마다 기준 수량 — 본문이 고른 금형의 사용 캐비티(금형이 필요한 공정만), 그 밖은 1. */
+  cycleQtys: Map<bigint, number>;
   /** 사람이 ERP 와 다르게 고른 입고 창고 — 받아들인 것만(보내지 않았거나 거부했으면 null). */
   fgOverride: FgPlace | null;
   /** 본문에 변경이 실렸다 — 거부됐어도 참이다. */
@@ -149,6 +151,7 @@ export async function judgeConfirm(
     const supplements = new Map<bigint, WorkOrderSupplement>();
     const locations = new Map<bigint, WorkOrderResources>();
     const windows = new Map<bigint, PlanWindow>();
+    const cycleQtys = new Map<bigint, number>();
     const timed: TimedOperation[] = [];
     const day = dayWindow(plan.planDate, dayStart, timezone);
     plan.workOrders.forEach((workOrder, at) => {
@@ -181,7 +184,10 @@ export async function judgeConfirm(
         : shiftWindow(plan.planDate, { startTime: timeOfColumn(shift.start_time), endTime: timeOfColumn(shift.end_time) }, timezone);
       const operationId = BigInt(workOrder.routingOperationId);
       const operation = operations.find((candidate) => candidate.routing_operation_id === operationId);
-      const estimate = cycleTimeEstimate(plan.plannedQty, operation?.standard_cycle_time_sec);
+      const mold = resources.moldId === null ? undefined : refs.molds.get(resources.moldId);
+      const cycleQty = standardCycleQty(operation?.mold_required ?? false, mold === undefined ? null : activeCavityOf(mold));
+      cycleQtys.set(operationId, cycleQty);
+      const estimate = cycleTimeEstimate(plan.plannedQty, operation?.standard_cycle_time_sec, cycleQty);
       const available = shiftTimes ?? day;
       const system = cycleTimeWindow(available, estimate.expectedDurationSec);
       if (system.plannedEndAt > available.plannedEndAt) {
@@ -200,7 +206,7 @@ export async function judgeConfirm(
       }
     });
     warnings.push(...precedenceWarnings(timed, facts.dependencies.get(routingId) ?? [], timezone));
-    return [{ index, body: plan, proposal: proposed, operationCount: operationIds.length, supplements, locations, windows, fgOverride: override.applied, fgOverrideSent: override.sent }];
+    return [{ index, body: plan, proposal: proposed, operationCount: operationIds.length, supplements, locations, windows, cycleQtys, fgOverride: override.applied, fgOverrideSent: override.sent }];
   });
 
   return { resolved, errors, warnings, corrections };
@@ -257,7 +263,7 @@ async function readReferences(client: Prisma.TransactionClient, body: ProposalCo
   const warehouseIds = ids(body.plans.map((plan) => plan.fgWarehouseOverride?.warehouseId));
   const [equipments, molds, workers, locations, warehouses] = await Promise.all([
     client.equipment.findMany({ where: { equipment_id: { in: equipmentIds } }, select: { equipment_id: true, plant_id: true, status_code: true, is_active: true, production_line_id: true } }),
-    client.mold.findMany({ where: { mold_id: { in: moldIds } }, select: { mold_id: true, plant_id: true, status_code: true, is_active: true } }),
+    client.mold.findMany({ where: { mold_id: { in: moldIds } }, select: { mold_id: true, plant_id: true, status_code: true, is_active: true, cavity_count: true, active_cavity_count: true } }),
     client.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, plant_id: true, is_active: true } }),
     client.location.findMany({
       where: { location_id: { in: locationIds } },

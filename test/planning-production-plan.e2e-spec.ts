@@ -500,8 +500,9 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       const equipment = await prisma.equipment.create({
         data: { plant_id: plantId, equipment_code: `${PREFIX}-EQ`, equipment_name: '계획검사사출기', equipment_type_code: 'PRESS', status_code: 'IN_SERVICE', production_line_id: BigInt(lineId) },
       });
+      // 캐비티 4개 중 2개만 쓴다 — W/O 계획 시각의 기준 수량은 2(사용자 2026-12-02).
       const mold = await prisma.mold.create({
-        data: { plant_id: plantId, mold_code: `${PREFIX}-MOLD`, mold_name: '계획검사금형', status_code: 'IN_SERVICE', tool_type_code: 'MOLD' },
+        data: { plant_id: plantId, mold_code: `${PREFIX}-MOLD`, mold_name: '계획검사금형', status_code: 'IN_SERVICE', tool_type_code: 'MOLD', cavity_count: 4, active_cavity_count: 2 },
       });
       const other = await prisma.mold.create({
         data: { plant_id: plantId, mold_code: `${PREFIX}-MOLD-2`, mold_name: '계획검사예비금형', status_code: 'IN_SERVICE', tool_type_code: 'MOLD' },
@@ -515,7 +516,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       });
       await prisma.routing_operation.update({
         where: { routing_operation_id: BigInt(operationIds[0]) },
-        data: { equipment_required: true, mold_required: true },
+        data: { equipment_required: true, mold_required: true, standard_cycle_time_sec: 30 },
       });
       try {
         const planId = await createPlan('2026-11-05', 40);
@@ -531,6 +532,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         for (const workOrder of rest) {
           expect(workOrder).toMatchObject({ planned_equipment_id: null, planned_mold_id: null, production_line_id: null });
         }
+        // 40개 × 30초 ÷ 사용 캐비티 2 = 600초.
+        expect((injection.planned_end_at?.getTime() ?? 0) - (injection.planned_start_at?.getTime() ?? 0)).toBe(600_000);
 
         const recommended = await request(app.getHttpServer())
           .get(`/api/production/work-orders/${injection.work_order_id}/resource-recommendations`)
@@ -581,7 +584,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       } finally {
         await prisma.routing_operation.update({
           where: { routing_operation_id: BigInt(operationIds[0]) },
-          data: { equipment_required: false, mold_required: false },
+          data: { equipment_required: false, mold_required: false, standard_cycle_time_sec: null },
         });
       }
     });

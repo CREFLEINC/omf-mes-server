@@ -198,7 +198,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     select: {
       item_resource_map_id: true, plant_id: true, item_id: true, version_no: true, process_id: true,
       equipment: { select: { equipment_id: true, status_code: true, is_active: true, production_line_id: true } },
-      mold: { select: { mold_id: true, status_code: true, is_active: true } },
+      mold: { select: { mold_id: true, status_code: true, is_active: true, cavity_count: true, active_cavity_count: true } },
     },
   });
   const maps = new Map<string, MapRow[]>();

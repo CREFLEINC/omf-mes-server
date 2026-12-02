@@ -1046,23 +1046,28 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       expect(first.planned_start_at?.toISOString()).toBe(local(planStart, '19:00:00'));
     });
 
-    it('표준 C/T를 제안, 재검증과 확정에 같은 방식으로 적용한다', async () => {
+    it('표준 C/T를 제안, 재검증과 확정에 같은 방식으로 적용한다 — 금형 공정은 C/T ÷ 금형 사용 캐비티 (사용자 2026-12-02)', async () => {
       const orderId = await newOrder('TIME-CYCLE', shiftDays(planStart, 25));
       await prisma.routing_operation.update({
         where: { routing_operation_id: id.op10 },
         data: { standard_cycle_time_sec: 12 },
       });
+      // 조립(금형 없음) 5초/개 — 사출은 12초 ÷ 3 = 4초/개라 계획 행의 병목은 조립이다.
+      await prisma.routing_operation.update({ where: { routing_operation_id: id.op20 }, data: { standard_cycle_time_sec: 5 } });
+      // 캐비티 4개 중 하나가 막혀 3개만 쓴다 — 기준 수량은 명목 캐비티가 아니라 3.
+      await prisma.mold.update({ where: { mold_id: id.mold }, data: { cavity_count: 4, active_cavity_count: 3 } });
       try {
         const proposal = await proposalOf(orderId);
         const shown = proposal.plans[0].workOrders[0];
         const body = bodyOf(proposal);
-        const expectedSeconds = proposal.plans[0].proposedQty * 12;
-        expect(shown).toMatchObject({ expectedDurationSec: expectedSeconds, cycleTimeSource: 'ROUTING_OPERATION' });
-        expect(proposal.plans[0].workOrders[1]).toMatchObject({ expectedDurationSec: null, cycleTimeSource: 'UNSET' });
+        const expectedSeconds = (proposal.plans[0].proposedQty * 12) / 3;
+        expect(shown).toMatchObject({ expectedDurationSec: expectedSeconds, standardCycleQty: 3, cycleTimeSource: 'ROUTING_OPERATION' });
+        expect(proposal.plans[0].workOrders[1]).toMatchObject({ expectedDurationSec: proposal.plans[0].proposedQty * 5, standardCycleQty: 1 });
         const checked = await revalidate(orderId, body).expect(200);
         const times = checked.body.plans[0].workOrders[0];
         expect(times).toMatchObject({
           expectedDurationSec: expectedSeconds,
+          standardCycleQty: 3,
           plannedStartAt: shown.plannedStartAt,
           plannedEndAt: shown.plannedEndAt,
         });
@@ -1075,11 +1080,14 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
           },
         });
         expect(stored.planned_end_at?.toISOString()).toBe(times.plannedEndAt);
+        const plan = await request(app.getHttpServer()).get(`/api/planning/production-plans/${confirmed.body.plans[0].productionPlanId}`).set('Cookie', cookie).expect(200);
+        expect(plan.body).toMatchObject({ standardCycleTimeSec: 5, standardCycleQty: 1, expectedDurationSec: proposal.plans[0].proposedQty * 5 });
       } finally {
-        await prisma.routing_operation.update({
-          where: { routing_operation_id: id.op10 },
+        await prisma.routing_operation.updateMany({
+          where: { routing_operation_id: { in: [id.op10, id.op20] } },
           data: { standard_cycle_time_sec: null },
         });
+        await prisma.mold.update({ where: { mold_id: id.mold }, data: { cavity_count: 1, active_cavity_count: null } });
       }
     });
 

@@ -11,7 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlannableRouting } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
-import { cycleTimeEstimate, cycleTimeWindow } from './standard-cycle-time';
+import { cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from './standard-cycle-time';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, timeOfColumn } from './plan-window';
 import { assertWithinOrder } from './plan-quantity';
 import { assertPlanVersion, lockPlan } from './production-plan.service';
@@ -98,7 +98,11 @@ export class PlanConfirmService {
       operationIds, window, line, fg, resources, equipmentLines, dependencies,
       operationWindows: plan.created_automatically ? undefined : new Map(operations.map((operation) => [
         operation.routing_operation_id,
-        cycleTimeWindow(window, cycleTimeEstimate(plan.planned_qty, operation.standard_cycle_time_sec).expectedDurationSec),
+        cycleTimeWindow(window, cycleTimeEstimate(
+          plan.planned_qty,
+          operation.standard_cycle_time_sec,
+          standardCycleQty(operation.mold_required, resources.get(operation.routing_operation_id)?.moldActiveCavity),
+        ).expectedDurationSec),
       ])),
     };
   }

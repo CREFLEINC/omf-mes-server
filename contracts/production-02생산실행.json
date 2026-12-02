@@ -10887,7 +10887,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "표준 C/T로 계산한 예상 소요시간(초). 계획 행은 병목 공정 기준."
+      "description": "표준 C/T로 계산한 예상 소요시간(초) = 수량 × 표준 C/T ÷ 기준 수량(standardCycleQty). 계획 행은 병목 공정(1개당 시간 = 표준 C/T ÷ 기준 수량이 가장 긴 공정) 기준."
      },
      "standardCycleTimeSec": {
       "type": [
@@ -10895,6 +10895,11 @@
        "null"
       ],
       "exclusiveMinimum": 0
+     },
+     "standardCycleQty": {
+      "type": "number",
+      "minimum": 1,
+      "description": "기준 수량 — 표준 C/T 동안 만드는 수량. 금형이 필요한 공정은 그 W/O 금형(제안·계획 행은 확정이 배정할 기본 금형, 제안 확정·재검증은 본문 금형)의 사용 캐비티 수, 그 밖은 1(사용자 2026-12-02). 계획 행은 병목 공정의 값"
      },
      "cycleTimeSource": {
       "type": "string",
@@ -12780,7 +12785,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "표준 C/T로 계산한 예상 소요시간(초). 계획 행은 병목 공정 기준."
+      "description": "표준 C/T로 계산한 예상 소요시간(초) = 수량 × 표준 C/T ÷ 기준 수량(standardCycleQty). 계획 행은 병목 공정(1개당 시간 = 표준 C/T ÷ 기준 수량이 가장 긴 공정) 기준."
      },
      "standardCycleTimeSec": {
       "type": [
@@ -12788,6 +12793,11 @@
        "null"
       ],
       "exclusiveMinimum": 0
+     },
+     "standardCycleQty": {
+      "type": "number",
+      "minimum": 1,
+      "description": "기준 수량 — 표준 C/T 동안 만드는 수량. 금형이 필요한 공정은 그 W/O 금형(제안·계획 행은 확정이 배정할 기본 금형, 제안 확정·재검증은 본문 금형)의 사용 캐비티 수, 그 밖은 1(사용자 2026-12-02). 계획 행은 병목 공정의 값"
      },
      "cycleTimeSource": {
       "type": "string",
@@ -13138,7 +13148,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "표준 C/T로 계산한 예상 소요시간(초). 계획 행은 병목 공정 기준."
+      "description": "표준 C/T로 계산한 예상 소요시간(초) = 수량 × 표준 C/T ÷ 기준 수량(standardCycleQty). 계획 행은 병목 공정(1개당 시간 = 표준 C/T ÷ 기준 수량이 가장 긴 공정) 기준."
      },
      "standardCycleTimeSec": {
       "type": [
@@ -13146,6 +13156,11 @@
        "null"
       ],
       "exclusiveMinimum": 0
+     },
+     "standardCycleQty": {
+      "type": "number",
+      "minimum": 1,
+      "description": "기준 수량 — 표준 C/T 동안 만드는 수량. 금형이 필요한 공정은 그 W/O 금형(제안·계획 행은 확정이 배정할 기본 금형, 제안 확정·재검증은 본문 금형)의 사용 캐비티 수, 그 밖은 1(사용자 2026-12-02). 계획 행은 병목 공정의 값"
      },
      "cycleTimeSource": {
       "type": "string",
