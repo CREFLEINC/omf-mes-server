@@ -17,7 +17,7 @@ import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL, QUALITY_NORMAL }
 
 export type GroupBy = 'ITEM' | 'LOT' | 'LOCATION';
 
-export const SORTS = [
+export const SORT_FIELDS = [
   'itemCode',
   'lotNo',
   'locationCode',
@@ -25,8 +25,33 @@ export const SORTS = [
   'availableQty',
   'earliestExpiryDate',
   'manufacturedAt',
+  'lastTransactionAt',
 ] as const;
-export type BalanceSort = (typeof SORTS)[number];
+export type BalanceSortField = (typeof SORT_FIELDS)[number];
+
+/**
+ * 열만 주면 그 열의 기본 방향이고, `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379 — 머리글로 오름 · 내림을
+ * 바꾼다). 열만 주던 종전 요청은 그대로 같은 순서다.
+ */
+export const SORTS: readonly string[] = SORT_FIELDS.flatMap((field) => [field, `${field},asc`, `${field},desc`]);
+
+export interface BalanceSort {
+  field: BalanceSortField;
+  descending: boolean;
+}
+
+/** 열만 줄 때 큰 것 · 최근 것이 먼저인 열. 나머지는 오름차순이 기본이다. */
+const DESCENDING_BY_DEFAULT: ReadonlySet<BalanceSortField> = new Set(['onHandQty', 'availableQty', 'lastTransactionAt']);
+
+export function parseBalanceSort(value: string): BalanceSort | null {
+  if (!SORTS.includes(value)) return null;
+  const [name, direction] = value.split(',');
+  const field = name as BalanceSortField;
+  return {
+    field,
+    descending: direction === undefined ? DESCENDING_BY_DEFAULT.has(field) : direction === 'desc',
+  };
+}
 
 /**
  * 묶는 키. ⛔ 소유 구분(`ownership_type_code`·`owner_partner_id`)은 **어떤 축에서도 합치지
