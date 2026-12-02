@@ -91,15 +91,17 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
       lotTypeCode: 'MATERIAL', sourceTypeCode: 'STOCK_DIRECT_REGISTRATION', sourceId: 11, initialQty: 100,
     }), 7);
     expect(lotUpdates[0]).toMatchObject({ package_uom_id: 9n, package_count: 4, completed_at: null });
+    expect(lotUpdates[0]).not.toHaveProperty('lifecycle_status_code');
     const line = (posting.post.mock.calls[0] as unknown as [unknown, { lines: { to: Row }[] }])[1].lines[0];
     expect(line.to).toEqual({ warehouseId: 3, locationId: 31, qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' });
     expect(rowUpdates[0]).toMatchObject({ status_code: 'POSTED', lot_id: 900n });
   });
 
-  it('반영 — 생산은 마감(완료 시각)으로 만든다', async () => {
+  it('반영 — 생산은 마감(완료 시각) · 실적 반영(ACTIVE)으로 만든다 — 분리한 자식 LOT 도 라벨을 받는다', async () => {
     const { service, lotUpdates, posting } = setup({ itemType: 'FINISHED', row: { lot_type_code: 'PRODUCTION', package_uom_id: null, package_count: null, qty_per_package: null } });
     await service.post(11, 1, POST, 7);
     expect(lotUpdates[0].completed_at).toEqual(new Date(POST.occurredAt));
+    expect(lotUpdates[0].lifecycle_status_code).toBe('ACTIVE');
     expect(posting.post).toHaveBeenCalled();
   });
 

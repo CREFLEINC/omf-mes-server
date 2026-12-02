@@ -169,13 +169,17 @@ export class StockDirectRegistrationService {
       sourceId: Number(id),
     }, appUserId);
     // 포장 칸은 자재 LOT 라벨의 포장 줄, 완료 시각은 생산 LOT 라벨 발행 규칙(「마감된 LOT」)이 본다.
+    // 생산 · 반제품은 「실적 반영(ACTIVE)」으로 태어난다 — 생산 LOT 분리의 자식은 완료 시각 없이 이 값만 물려받아
+    // 라벨 발행 규칙을 통과한다(입하 받기도 ACTIVE 로 바로 만든다).
+    const produced = checked.lotTypeCode !== 'MATERIAL';
     await tx.lot.update({
       where: { lot_id: lot.lot_id },
       data: {
         package_uom_id: checked.packageUomId,
         package_count: checked.packageCount,
         qty_per_package: checked.qtyPerPackage,
-        completed_at: checked.lotTypeCode === 'MATERIAL' ? null : occurredAt,
+        completed_at: produced ? occurredAt : null,
+        ...(produced ? { lifecycle_status_code: 'ACTIVE' } : {}),
       },
     });
     // 반제품은 창고 재고를 거치지 않는다 — 생산 실적으로 생길 때와 같다.
