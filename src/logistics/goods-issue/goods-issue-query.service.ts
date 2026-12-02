@@ -52,7 +52,7 @@ const itemTypeWhere = (codes: string[] | undefined): Prisma.goods_issueWhereInpu
     ? {}
     : { AND: [{ goods_issue_line: { some: { item: { item_type_code: { in: codes } } } } }] };
 
-const list = (raw: string[] | string | undefined): string[] | undefined => {
+const codeList = (raw: string[] | string | undefined): string[] | undefined => {
   if (raw === undefined) return undefined;
   const codes = (Array.isArray(raw) ? raw : raw.split(',')).filter((code) => code !== '');
   return codes.length === 0 ? undefined : codes;
@@ -90,7 +90,7 @@ export class GoodsIssueQueryService {
       // 「출고번호 검색」(계약) — goodsIssueLineId 축과 갈린다(라인 QR 은 이 축으로 안 풀린다).
       ...(query.q === undefined ? {} : { goods_issue_no: { contains: query.q, mode: 'insensitive' } }),
       ...issuedAtWhere(query.issuedAtFrom, query.issuedAtTo),
-      ...itemTypeWhere(list(query.itemTypeCode)),
+      ...itemTypeWhere(codeList(query.itemTypeCode)),
     };
 
     const [rows, total] = await Promise.all([
