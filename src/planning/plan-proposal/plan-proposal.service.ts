@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/plan-confirm.service';
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
+import { firstShiftIdOf } from '../production-plan/plan-shift';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
 import { Proposal, buildProposals } from './proposal-builder';
@@ -168,7 +169,9 @@ export class PlanProposalService {
     // 아직 고치지 않은 계획을 옛 수량으로 세어, 본문 순서에 따라 같은 요청이 400 이 된다.
     const planNos = [...numbers.planNos];
     const saved: { plan: ResolvedPlan; productionPlanId: bigint; version: number }[] = [];
-    for (const plan of checked.resolved) saved.push({ plan, ...(await this.savePlan(tx, checked.proposal, plan, planNos, appUserId)) });
+    // 계획 제안 본문에는 아직 계획 교대가 없다 — 라인을 정한 계획은 저장된 교대를 두고, 없으면 공장의 첫 교대를 넣는다(옛 계획 이관과 같은 규칙 · 사용자 2026-12-02).
+    const firstShiftId = await firstShiftIdOf(tx, checked.proposal.order.plant_id);
+    for (const plan of checked.resolved) saved.push({ plan, ...(await this.savePlan(tx, checked.proposal, plan, planNos, appUserId, firstShiftId)) });
     await assertWithinOrder(tx, orderId, new Prisma.Decimal(0), quantityDelta(checked.resolved).field);
 
     const workOrderNos = [...numbers.workOrderNos];
@@ -204,6 +207,7 @@ export class PlanProposalService {
     plan: ResolvedPlan,
     planNos: string[],
     appUserId: number | undefined,
+    firstShiftId: bigint | null,
   ): Promise<{ productionPlanId: bigint; version: number }> {
     const values = {
       plan_date: new Date(`${plan.body.planDate}T00:00:00.000Z`),
@@ -211,6 +215,7 @@ export class PlanProposalService {
       bom_id: BigInt(plan.body.bomId),
       routing_id: BigInt(plan.body.routingId),
       planned_line_id: plan.body.plannedLineId === null ? null : BigInt(plan.body.plannedLineId),
+      planned_shift_id: plan.body.plannedLineId === null ? null : plan.proposal.saved?.planned_shift_id ?? firstShiftId,
       plan_date_source_code: plan.body.planDateSourceCode,
       ...(plan.body.remarks === undefined ? {} : { remarks: plan.body.remarks }),
       updated_by: appUserId ?? null,

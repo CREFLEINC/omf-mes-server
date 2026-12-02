@@ -47,6 +47,7 @@ export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendar
     bomId: Number(row.bom_id),
     routingId: Number(row.routing_id),
     plannedLineId: id(row.planned_line_id),
+    plannedShiftId: id(row.planned_shift_id),
     statusCode: row.status_code,
     confirmedAt: at(row.confirmed_at),
     confirmedBy: id(row.confirmed_by),

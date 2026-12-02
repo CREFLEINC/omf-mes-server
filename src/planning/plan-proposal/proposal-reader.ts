@@ -46,6 +46,7 @@ export interface PlanRow {
   bom_id: bigint;
   routing_id: bigint;
   planned_line_id: bigint | null;
+  planned_shift_id: bigint | null;
   plan_date_source_code: string;
   remarks: string | null;
   created_by: bigint | null;
@@ -157,7 +158,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     orderBy: { production_plan_id: 'asc' },
     select: {
       production_plan_id: true, production_order_id: true, plan_no: true, status_code: true, version_no: true, plan_date: true,
-      planned_qty: true, uom_id: true, bom_id: true, routing_id: true, planned_line_id: true, plan_date_source_code: true, remarks: true,
+      planned_qty: true, uom_id: true, bom_id: true, routing_id: true, planned_line_id: true, planned_shift_id: true, plan_date_source_code: true, remarks: true,
       created_by: true, created_at: true, updated_at: true, created_automatically: true,
       work_order: { select: { status_code: true }, orderBy: { work_order_id: 'asc' } },
     },
