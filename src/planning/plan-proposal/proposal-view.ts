@@ -85,6 +85,7 @@ function planView(plan: ProposalPlan) {
     routingCode: plan.routing.code,
     routingVersion: plan.routing.version,
     plannedLineId: id(plan.plannedLineId),
+    plannedShiftId: id(plan.plannedShiftId),
     ...(saved === undefined
       ? {}
       : {
@@ -116,7 +117,7 @@ function workOrderView(workOrder: ProposalWorkOrder) {
       routingOperationId: Number(predecessor.routingOperationId),
       dependencyTypeCode: predecessor.dependencyTypeCode,
     })),
-    ...cycleTimeEstimate(workOrder.proposedQty, workOrder.operation.standard_cycle_time_sec),
+    ...cycleTimeEstimate(workOrder.proposedQty, workOrder.operation.standard_cycle_time_sec, workOrder.cycleQty),
     plannedStartAt: workOrder.window.plannedStartAt.toISOString(),
     plannedEndAt: workOrder.window.plannedEndAt.toISOString(),
     equipmentRequired: operation.equipment_required,

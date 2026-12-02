@@ -8,7 +8,7 @@ const qty = (value: number) => new Prisma.Decimal(value);
 const attempted = (orderQty: Prisma.Decimal, plans: PlanFact[], unplanned: AutoPlanReason[]) => autoPlanView(orderQty, plans, unplanned, true);
 const plan = (overrides: Partial<PlanFact>): PlanFact => ({ confirmed: false, cancelled: false, plannedQty: qty(100), lineKnown: true, ...overrides });
 const injection: OperationNeed = { routingOperationId: 101n, processId: 1n, equipmentRequired: true, moldRequired: true };
-const map = (overrides: Partial<DefaultMap>): DefaultMap => ({ processId: null, equipmentId: null, equipmentLineId: null, moldId: null, ...overrides });
+const map = (overrides: Partial<DefaultMap>): DefaultMap => ({ processId: null, equipmentId: null, equipmentLineId: null, moldId: null, moldActiveCavity: null, ...overrides });
 
 describe('chooseMasters — 자동 계획의 BOM·Routing 선택(W-02-02 자동 선택과 같은 규칙)', () => {
   it('기본 BOM 하나와 쓸 수 있는 Routing 하나면 그 둘을 고른다', () => {
