@@ -157,25 +157,41 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
     return user.app_user_id;
   }
 
-  it('표준 C/T가 주어지면 등록된 활성 교대 시간으로 일별 상한을 계산한다', async () => {
-    const shift = await prisma.shift.create({
+  it('표준 C/T가 주어지면 교대마다 휴식을 뺀 가동 시간으로 교대별·일별 상한을 계산한다 — 휴일도 같은 값, 부분 가동일은 겹친 만큼 (사용자 2026-12-02)', async () => {
+    const time = (value: string) => new Date(`1970-01-01T${value}Z`);
+    const day = await prisma.shift.create({
       data: {
-        plant_id: id.P, shift_code: 'AA322', shift_name: 'AA322',
-        start_time: new Date('1970-01-01T08:00:00Z'),
-        end_time: new Date('1970-01-01T16:00:00Z'),
+        plant_id: id.P, shift_code: 'AA322', shift_name: 'AA322', start_time: time('08:00:00'), end_time: time('16:00:00'),
+        shift_break: { create: [{ break_name: '점심', start_time: time('12:00:00'), end_time: time('13:00:00') }] },
+      },
+    });
+    const night = await prisma.shift.create({
+      data: {
+        plant_id: id.P, shift_code: 'AA322N', shift_name: 'AA322N', start_time: time('20:00:00'), end_time: time('04:00:00'), crosses_midnight: true,
+        shift_break: { create: [{ break_name: '야식', start_time: time('23:45:00'), end_time: time('00:15:00') }] },
       },
     });
     try {
-      const period = { plantId: Number(id.P), from: '2027-03-01', to: '2027-03-01' };
+      const period = { plantId: Number(id.P), from: '2027-03-01', to: '2027-03-03' };
       const response = await resolve([
-        { ...period, capacity: { cycleTimeSec: 31, decimalScale: 0 } },
+        { ...period, capacity: { cycleTimeSec: 60, decimalScale: 0 } },
         period,
       ]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
-      expect(response.body.items[0].days[0].capacityQty).toBe(929);
+      const shifts = (dayShifts: { shiftId: number; availableSeconds: number; capacityQty: number }[]) => dayShifts.map((item) => [item.shiftId, item.availableSeconds, item.capacityQty]);
+      const [working, holiday, partial] = response.body.items[0].days;
+      /* 주간 8h − 점심 1h, 야간 8h − 자정을 넘는 야식 30분 — 하루는 둘의 합집합. */
+      expect(working).toMatchObject({ statusCode: 'WORKING', capacityQty: 870 });
+      expect(shifts(working.shifts)).toEqual([[Number(day.shift_id), 25200, 420], [Number(night.shift_id), 27000, 450]]);
+      expect(holiday).toMatchObject({ statusCode: 'HOLIDAY', capacityQty: 870 });
+      expect(shifts(holiday.shifts)).toEqual(shifts(working.shifts));
+      /* 부분 가동 08:00~12:00 — 주간은 점심 전 4시간, 야간은 겹치지 않아 0. */
+      expect(partial).toMatchObject({ statusCode: 'PARTIAL', capacityQty: 240 });
+      expect(shifts(partial.shifts)).toEqual([[Number(day.shift_id), 14400, 240], [Number(night.shift_id), 0, 0]]);
       expect(response.body.items[1].days[0]).not.toHaveProperty('capacityQty');
+      expect(response.body.items[1].days[0]).not.toHaveProperty('shifts');
     } finally {
-      await prisma.shift.delete({ where: { shift_id: shift.shift_id } });
+      await prisma.shift.deleteMany({ where: { shift_id: { in: [day.shift_id, night.shift_id] } } });
     }
   });
 
