@@ -21,7 +21,10 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     uom: { findUnique: async () => ({ uom_id: 9n }) },
     warehouse: { findUnique: async () => ({ plant_id: 2n, is_active: true }) },
     location: { findFirst: async () => ({ location_id: 31n }) },
-    plant: { findUnique: async () => ({ plant_id: 2n }) },
+    plant: {
+      findUnique: async () => ({ plant_id: 2n }),
+      findUniqueOrThrow: async () => ({ timezone_code: 'Asia/Ho_Chi_Minh' }),
+    },
     routing_operation: {
       findFirst: async () => ({ routing_id: 70n, operation_seq: 20 }),
       findMany: async () => [
@@ -32,7 +35,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   };
   const tx = {
     ...lookups,
-    $queryRaw: async () => [{ status_code: row.status_code, version_no: 1 }],
+    $queryRaw: async () => [{ status_code: row.status_code, version_no: row.version_no }],
     approval_request: { findFirst: async () => (seed.lastApproval === null ? null : { status_code: seed.lastApproval ?? 'APPROVED' }) },
     stock_direct_registration: {
       create: async () => ({ stock_direct_registration_id: 11n }),
@@ -54,7 +57,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     request: jest.fn(async () => ({ approvalRequestId: 501n })),
     onFinalApproval: jest.fn((_type: string, handler: typeof onApproved) => { onApproved = handler; }),
   };
-  const lots = { createWithin: jest.fn(async () => ({ lot_id: 900n })) };
+  const lots = { createWithin: jest.fn(async (): Promise<{ lot_id: bigint }> => ({ lot_id: 900n })) };
   const posting = { post: jest.fn(async () => ({})) };
   const queries = { get: jest.fn(async () => ({ stockDirectRegistrationId: 11 })) };
   const service = new StockDirectRegistrationService(
@@ -138,5 +141,29 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
     const rejected = setup({ lastApproval: 'REJECTED' });
     await rejected.service.resubmit(11, 1, input, 7);
     expect(rejected.approvals.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('고쳐 다시 상신 — 반영된 등록은 STATE_LOCKED, 다른 사람이 먼저 고쳤으면(버전 다름) 409', async () => {
+    const input = { lotTypeCode: 'MATERIAL' as const, itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' };
+    const posted = setup({ row: { status_code: 'POSTED' }, lastApproval: 'APPROVED' });
+    expect(await codeOf(posted.service.resubmit(11, 1, input, 7))).toBe('STATE_LOCKED');
+    const stale = setup({ row: { version_no: 2 }, lastApproval: 'REJECTED' });
+    await expect(stale.service.resubmit(11, 1, input, 7)).rejects.toMatchObject({ status: 409 });
+    expect(stale.approvals.request).not.toHaveBeenCalled();
+  });
+
+  it('승인 반영 — LOT 번호가 동시에 매겨져 겹치면(P2002 lot_no) 409 로 알려 승인째 되돌린다', async () => {
+    const { lots, posting, approve } = setup({});
+    lots.createWithin.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test', meta: { target: ['lot_no'] } }),
+    );
+    await expect(approve()).rejects.toMatchObject({ status: 409 });
+    expect(posting.post).not.toHaveBeenCalled();
+  });
+
+  it('승인 반영 — 업무일은 그 공장의 오늘(plant.timezone_code)이다', async () => {
+    const { posting, approve } = setup({});
+    await approve();
+    expect(posting.post).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ businessDate: '2026-12-02' }));
   });
 });

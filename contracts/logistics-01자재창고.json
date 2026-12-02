@@ -19454,7 +19454,7 @@
        "number",
        "null"
       ],
-      "description": "포장 수 × 포장당 수량이 수량과 (포장 수 × 0.000001 넘게) 어긋나면 400(qtyPerPackage · INVALID)"
+      "description": "포장 수 × 포장당 수량이 수량과 정확히 같지 않으면 400(qtyPerPackage · INVALID) — LOT 의 포장 칸이 그 곱을 요구한다. 포장당 수량은 소수 6자리 · 정수 14자리까지"
      },
      "reasonCode": {
       "type": "string",

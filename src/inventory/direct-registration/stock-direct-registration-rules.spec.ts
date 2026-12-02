@@ -68,10 +68,17 @@ describe('재고 직접 등록 검사 (omf-all-around#376)', () => {
     expect([full.packageCount, String(full.qtyPerPackage)]).toEqual([4, '25']);
   });
 
-  it('포장 수 × 포장당 수량이 수량과 어긋나면 거절한다(나누어떨어지지 않는 반올림은 받는다)', async () => {
+  it('포장 수 × 포장당 수량이 수량과 정확히 같아야 한다 — 반올림 차이도 거절한다(LOT 의 ck_lot_package)', async () => {
     expect(await errorsOf(checkRegistration(db({}), material({ quantity: 6, packageUomId: 9, packageCount: 2, qtyPerPackage: 4 }), '2026-12-02'))).toEqual(['qtyPerPackage']);
-    const rounded = await checkRegistration(db({}), material({ quantity: 10, packageUomId: 9, packageCount: 3, qtyPerPackage: 3.333333 }), '2026-12-02');
-    expect(rounded.packageCount).toBe(3);
+    expect(await errorsOf(checkRegistration(db({}), material({ quantity: 10, packageUomId: 9, packageCount: 3, qtyPerPackage: 3.333333 }), '2026-12-02'))).toEqual(['qtyPerPackage']);
+    const exact = await checkRegistration(db({}), material({ quantity: 10, packageUomId: 9, packageCount: 4, qtyPerPackage: 2.5 }), '2026-12-02');
+    expect([exact.packageCount, String(exact.qtyPerPackage)]).toEqual([4, '2.5']);
+  });
+
+  it('포장당 수량 소수 7자리 · 정수 15자리, 포장 수 int4 초과는 막는다', async () => {
+    expect(await errorsOf(checkRegistration(db({}), material({ quantity: 0.000001, packageUomId: 9, packageCount: 10, qtyPerPackage: 0.0000001 }), '2026-12-02'))).toEqual(['qtyPerPackage']);
+    expect(await errorsOf(checkRegistration(db({}), material({ quantity: 10, packageUomId: 9, packageCount: 1, qtyPerPackage: 1e15 }), '2026-12-02'))).toEqual(['qtyPerPackage']);
+    expect(await errorsOf(checkRegistration(db({}), material({ quantity: 10, packageUomId: 9, packageCount: 3_000_000_000, qtyPerPackage: 1 }), '2026-12-02'))).toEqual(['packageCount']);
   });
 
   it('수량 0 · 소수 7자리는 막는다', async () => {

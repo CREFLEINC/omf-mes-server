@@ -30,6 +30,8 @@ const ITEM_TYPE_MESSAGE: Readonly<Record<DirectLotType, string>> = {
 /** `app.qty_t` = `numeric(20,6)` — 스케일 6 · 정수부 14(재생재 등록과 같은 판정 · 조용한 반올림 금지). */
 const QTY_SCALE = 6;
 const QTY_INT_LIMIT = '100000000000000';
+/** 포장 수 칸(int4) 상한. */
+const PACKAGE_COUNT_MAX = 2_147_483_647;
 const REMARKS_MAX = 500;
 
 /** 계약 `StockDirectRegistrationCreate`. 반제품은 창고 · 위치 대신 공장 · 투입할 공정을 받는다. */
@@ -88,10 +90,10 @@ export async function checkRegistration(
   }
   const qty = quantityOf(input.quantity, errors);
   const pack = packageOf(input, errors);
-  // 포장당 수량은 화면이 수량 ÷ 포장 수를 소수 6자리로 반올림해 보낸다 — 곱이 수량과 어긋나면 라벨의 포장 줄이 틀린다.
+  // 포장 수 × 포장당 수량은 수량과 «정확히» 같아야 한다 — LOT 표의 `ck_lot_package` 가 그렇게 요구해서, 반올림 차이를 받아 두면
+  // 마지막 승인의 반영이 CHECK 위반(500)으로 매번 되돌아가 그 등록은 반려 말고는 풀 길이 없다(PR #1225 리뷰).
   if (pack.packageCount !== null && pack.qtyPerPackage !== null && errors.length === 0) {
-    const gap = pack.qtyPerPackage.mul(pack.packageCount).minus(qty).abs();
-    if (gap.gt(new Prisma.Decimal('0.000001').mul(pack.packageCount))) {
+    if (!pack.qtyPerPackage.mul(pack.packageCount).eq(qty)) {
       errors.push(field('qtyPerPackage', ERROR_CODE.INVALID, '포장 수 × 포장당 수량이 수량과 맞지 않습니다.'));
     }
   }
@@ -249,11 +251,18 @@ function packageOf(
   } else if (given < 3) {
     errors.push(field('packageUomId', ERROR_CODE.INVALID, '포장 단위 · 포장 수 · 포장당 수량은 셋 다 넣거나 다 비우세요.'));
   } else {
-    if (!Number.isInteger(input.packageCount) || (input.packageCount as number) <= 0) {
+    // 포장 수는 int4 칸이다 — 넘치면 DB 가 500 으로 낸다.
+    if (!Number.isInteger(input.packageCount) || (input.packageCount as number) <= 0 || (input.packageCount as number) > PACKAGE_COUNT_MAX) {
       errors.push(field('packageCount', ERROR_CODE.RANGE, '포장 수는 1 이상 정수입니다.'));
     }
-    if ((input.qtyPerPackage as number) <= 0) {
+    // 포장당 수량은 수량과 같은 칸(소수 6자리 · 정수 14자리) — 말없이 반올림되거나 0 으로 깎여 CHECK 위반이 나지 않게.
+    const perPackage = new Prisma.Decimal(input.qtyPerPackage as number);
+    if (!perPackage.isFinite() || perPackage.lte(0)) {
       errors.push(field('qtyPerPackage', ERROR_CODE.RANGE, '포장당 수량은 0보다 커야 합니다.'));
+    } else if (perPackage.decimalPlaces() > QTY_SCALE) {
+      errors.push(field('qtyPerPackage', ERROR_CODE.RANGE, `포장당 수량은 소수점 ${QTY_SCALE}자리까지입니다.`));
+    } else if (perPackage.gte(QTY_INT_LIMIT)) {
+      errors.push(field('qtyPerPackage', ERROR_CODE.RANGE, '포장당 수량은 정수 14자리를 넘을 수 없습니다.'));
     }
   }
   if (errors.length > 0) return { packageUomId: null, packageCount: null, qtyPerPackage: null };
@@ -265,7 +274,9 @@ function packageOf(
 }
 
 /** 표 한 행에 옮겨 쓰는 값 — 등록 · 고치기가 같은 칸을 쓴다. */
-export function registrationColumns(checked: CheckedRegistration) {
+export function registrationColumns(
+  checked: CheckedRegistration,
+): Omit<Prisma.stock_direct_registrationUncheckedCreateInput, 'registration_no' | 'status_code'> {
   return {
     plant_id: checked.plantId,
     lot_type_code: checked.lotTypeCode,

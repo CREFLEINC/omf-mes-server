@@ -7,7 +7,7 @@ import { ApprovalService } from '../../core/approval';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotRegistryService, nextMesLotNos } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
-import { siteToday } from '../../planning/routing/routing.service';
+import { plantToday, siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CheckedRegistration,
@@ -64,6 +64,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
   /** 등록 + 결재 상신. 결재선이 없으면 등록도 남기지 않는다(한 트랜잭션). */
   async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
+    // ⚠ 채번 기간키는 UTC 다 — 다른 결재 문서(재고조정 등)와 같은 관례라 하노이 00:00–07:00 의 상신은 «전날» 번호를 받는다.
     const today = new Date().toISOString().slice(0, 10);
     for (let attempt = 0; ; attempt += 1) {
       // ⛔ 채번은 트랜잭션을 열기 «전»에 — 채번이 자기 트랜잭션을 연다(커넥션 둘 쥐기 방지).
@@ -99,8 +100,8 @@ export class StockDirectRegistrationService implements OnModuleInit {
     input: StockDirectRegistrationCreate,
     appUserId: number,
   ): Promise<StockDirectRegistrationView> {
-    await this.findOrThrow(id);
     const checked = await checkRegistration(this.prisma, input, siteToday());
+    // 채번 기간키는 등록과 같은 UTC 관례다. 없는 등록은 아래 `lockRow` 가 404 로 낸다.
     const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, new Date().toISOString().slice(0, 10));
     await this.prisma.$transaction(async (tx) => {
       const locked = await lockRow(tx, id, version);
@@ -132,9 +133,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
     if (locked === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
     assertRegistered(locked.status_code, '반영할');
     const row = await tx.stock_direct_registration.findUniqueOrThrow({ where: { stock_direct_registration_id: id } });
-    const businessDate = siteToday();
+    // 반영의 업무일 · LOT 번호 날짜는 그 공장의 오늘이다.
+    const businessDate = await plantToday(tx, row.plant_id, decidedAt);
     const checked = await checkRegistration(tx, storedInput(row), businessDate);
-    // LOT 번호는 같은 트랜잭션에서 센다 — 부딪히면(P2002) 승인이 되돌아가고 결재자가 다시 누른다.
+    // LOT 번호는 같은 트랜잭션에서 센다 — 작업지시 확정과 동시에 돌아 부딪히면(P2002) 승인째 되돌리고 다시 누르라고 알린다.
     const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
     await this.postWithin(tx, id, row.registration_no, checked, lotNo, { businessDate, occurredAt: decidedAt }, appUserId);
   }
@@ -145,10 +147,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
     registrationNo: string,
     checked: CheckedRegistration,
     lotNo: string,
-    body: PostMoment,
+    moment: PostMoment,
     appUserId: number,
   ): Promise<void> {
-    const occurredAt = body.occurredAt;
+    const occurredAt = moment.occurredAt;
     const lot = await this.lots.createWithin(tx, {
       lotNo,
       itemId: Number(checked.itemId),
@@ -159,7 +161,12 @@ export class StockDirectRegistrationService implements OnModuleInit {
       manufacturedAt: checked.manufacturedOn?.toISOString() ?? null,
       sourceTypeCode: STOCK_DIRECT_REGISTRATION,
       sourceId: Number(id),
-    }, appUserId);
+    }, appUserId).catch((error: unknown) => {
+      if (isDuplicateLotNo(error)) {
+        throw new ConflictException('user', 'LOT 번호가 다른 작업과 겹쳐 반영하지 못했습니다. 잠시 후 다시 승인해 주세요.');
+      }
+      throw error;
+    });
     // 포장 칸은 자재 LOT 라벨의 포장 줄, 완료 시각은 생산 LOT 라벨 발행 규칙(「마감된 LOT」)이 본다.
     // 생산 · 반제품은 「실적 반영(ACTIVE)」으로 태어난다 — 생산 LOT 분리의 자식은 완료 시각 없이 이 값만 물려받아
     // 라벨 발행 규칙을 통과한다(입하 받기도 ACTIVE 로 바로 만든다).
@@ -177,7 +184,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
     // 반제품은 창고 재고를 거치지 않는다 — 생산 실적으로 생길 때와 같다.
     if (checked.lotTypeCode !== 'WIP') {
       await this.posting.post(tx, {
-        businessDate: body.businessDate,
+        businessDate: moment.businessDate,
         occurredAt,
         transactionTypeCode: STOCK_DIRECT_REGISTRATION,
         transactionNo: registrationNo,
@@ -232,11 +239,6 @@ export class StockDirectRegistrationService implements OnModuleInit {
     });
   }
 
-  private async findOrThrow(id: number) {
-    const row = await this.prisma.stock_direct_registration.findUnique({ where: { stock_direct_registration_id: id } });
-    if (row === null) throw new NotFoundException('없는 재고 직접 등록입니다.');
-    return row;
-  }
 }
 
 /** 저장된 행을 등록 본문 모양으로 — 반영 때 같은 검사를 다시 돌기 위해서다. */
@@ -282,6 +284,12 @@ function assertRegistered(statusCode: string, what: string): void {
   if (statusCode !== REGISTERED) {
     throw one(field('statusCode', ERROR_CODE.STATE_LOCKED, `반영 전 등록만 ${what} 수 있습니다.`));
   }
+}
+
+function isDuplicateLotNo(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false;
+  const target = (error.meta ?? {}).target;
+  return Array.isArray(target) && target.some((column) => String(column) === 'lot_no');
 }
 
 function isDuplicateNo(error: unknown): boolean {

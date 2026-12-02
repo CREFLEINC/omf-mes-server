@@ -80,7 +80,7 @@ export class DirectRegistrationLotQueryService {
            ORDER BY d.issued_at DESC, d.document_issue_log_id DESC LIMIT 1
         ) x ON true
        WHERE l.source_type_code = ${STOCK_DIRECT_REGISTRATION_SOURCE} AND l.plant_id = ${BigInt(query.plantId)}
-         ${lotNo ? Prisma.sql`AND l.lot_no ILIKE ${`%${lotNo}%`}` : Prisma.empty}`;
+         ${lotNo ? Prisma.sql`AND l.lot_no ILIKE ${`%${lotNo.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}` : Prisma.empty}`;
     const order = state === 'UNPRINTED' ? Prisma.sql`posted_at ASC, lot_id ASC` : Prisma.sql`last_issued_at DESC, lot_id DESC`;
     const [rows, [counts]] = await Promise.all([
       this.prisma.$queryRaw<Row[]>`
