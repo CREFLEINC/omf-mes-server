@@ -3098,7 +3098,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · code=DISPOSAL_ALREADY_REQUESTED — 원천이 처분 판정(DISPOSITION_DECISION)이고 그 판정에 살아 있는 폐기 요청이 이미 있다(결재 반려된 등록 전표는 빼고 · omf-all-around#375)",
       "content": {
        "application/json": {
         "schema": {
@@ -35081,9 +35081,10 @@
        "ALREADY_COMPLETED",
        "COMPLETION_CHANGED",
        "PICKING_INCOMPLETE",
-       "LOT_HELD"
+       "LOT_HELD",
+       "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375."
      },
      "meta": {
       "type": "object",
