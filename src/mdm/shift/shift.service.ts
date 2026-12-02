@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 /** 교대를 FK 로 가리키는 자리. 하나라도 있으면 코드를 바꾸지 못한다(공유계약 B-4). */
 export const SHIFT_REFERRERS: readonly Referrer[] = [
+  ['planning.production_plan', 'planned_shift_id'],
   ['production.work_order', 'planned_shift_id'],
   ['production.work_order_resource_assignment', 'shift_id'],
   ['production.work_session', 'shift_id'],

@@ -2637,6 +2637,7 @@ model shift {
   updated_by                     BigInt?
   version_no                     Int                              @default(1)
   plant                          plant                            @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+  production_plan                production_plan[]
   production_result              production_result[]
   work_order                     work_order[]
   work_order_resource_assignment work_order_resource_assignment[]
@@ -3087,6 +3088,7 @@ model production_plan {
   bom_id              BigInt
   routing_id          BigInt
   planned_line_id     BigInt?
+  planned_shift_id    BigInt?
   status_code         String           @db.VarChar(50)
   confirmed_at        DateTime?        @db.Timestamptz(6)
   confirmed_by        BigInt?
@@ -3103,6 +3105,7 @@ model production_plan {
   app_user            app_user?        @relation(fields: [confirmed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_production_plan_confirmed_by")
   bom                 bom              @relation(fields: [bom_id], references: [bom_id], onDelete: NoAction, onUpdate: NoAction)
   production_line     production_line? @relation(fields: [planned_line_id], references: [production_line_id], onDelete: NoAction, onUpdate: NoAction)
+  shift               shift?           @relation(fields: [planned_shift_id], references: [shift_id], onDelete: NoAction, onUpdate: NoAction)
   production_order    production_order @relation(fields: [production_order_id], references: [production_order_id], onDelete: NoAction, onUpdate: NoAction)
   routing             routing          @relation(fields: [routing_id], references: [routing_id], onDelete: NoAction, onUpdate: NoAction)
   uom                 uom              @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
@@ -3112,6 +3115,7 @@ model production_plan {
 
   @@index([split_of_plan_id], map: "ix_production_plan_split_of")
   @@index([production_order_id], map: "ix_production_plan_order")
+  @@index([planned_line_id, plan_date, planned_shift_id], map: "ix_production_plan_line_shift")
   @@schema("planning")
 }
 

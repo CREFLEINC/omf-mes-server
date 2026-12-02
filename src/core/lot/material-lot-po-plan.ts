@@ -4,9 +4,9 @@ import { loadStockUomTable, toStockUom, type StockUomTable } from '../bom/stock-
 import { issueMaterialLotBatchWithin, type MaterialLotBatchActor, type MaterialPackageInput } from './lot-registry-batch';
 import type { Tx } from './lot-registry.service';
 
-// 자재 관리 LOT 을 P/O 몫만큼 미리 만든다(피처 014 · data-model §4 · R-2·R-3). ⭐ 「받은 양에 아직 들어가지 않은 자동 LOT」은 먼저 자기 라인을
-// 덮는다 — P/O 별로 골라 발행해도 라인마다 수가 맞는다(사용자 2026-11-30). 자기 라인을 넘는 양만 (공장·공급사·품목) 안에서 발주일 순으로
-// 다음 라인을 덮는다 — 입하 마감이 LOT 의 라인을 보지 않고 발주일 순으로 배정해도 만들 양의 합은 조합 합과 같다(FR-020).
+// 자재 관리 LOT 을 P/O 몫만큼 미리 만든다(피처 014 · data-model §4 · R-2·R-3). ⭐ P/O 라인마다 따로 센다(사용자 2026-12-02) —
+// 라인의 만들 양 = 그 라인의 남은 양 − 그 라인 몫 자동 LOT 중 받은 양에 아직 들어가지 않은 합. 다른 라인의 LOT 은 보지 않고 나머지를
+// 패키징 크기로 올리지도 않아, 라인마다 LOT 합이 남은 양과 같다. 입하 마감도 LOT 의 라인부터 채운다(`allocateByOrderAge`).
 export type MaterialLotDefaultsStatus = 'OK' | 'NO_DEFAULT' | 'NO_CONVERSION';
 
 /** LOT 하나의 수량(품목 기본 단위)과 LOT 당 패키징 수량(없으면 패키징 없는 LOT). */
@@ -49,40 +49,44 @@ export function materialLotDefaultsOf(
 }
 
 /**
- * 라인마다 기본 크기 LOT 과 나머지 LOT 하나. 패키징이 있으면 나머지는 패키징 크기(크기 ÷ 수)로 올린다(FR-004) — 그 초과분은
- * 덮은 양에 더해 다음 라인 몫에서 빠진다. 그래서 앞쪽 몇 개를 만든 뒤 다시 계산해도 같은 차례의 나머지가 나온다.
- * `outstandingQty` 는 남은 라인 어디에도 붙지 않은 자동 LOT(닫힌 라인 몫) — 자기 라인을 넘는 양과 함께 발주일 순으로 덮는다.
+ * 라인마다 기본 크기 LOT 과 나머지 LOT 하나 — 나머지는 남은 만큼만이다(올리지 않는다). 그 라인 몫 자동 LOT 이 남은 양을 넘어도
+ * (P/O 감량·넘는 양의 다른 라인 입하 배정) 다른 라인의 만들 양은 줄지 않는다.
+ * ⭐ `defaults` 가 없으면(품목 LOT 기본값·환산 없음) 라인마다 모자란 양 전체를 패키징 없는 LOT 하나로 만든다 — 크기를 모르니
+ * 일단 하나로 두고 사람이 포장 단위를 넣어 나눈다(사용자 2026-12-02). 이 LOT 도 P/O 라인을 기억해 입하 마감이 그 라인부터 채운다.
  */
-export function planMaterialLotShares(
-  lines: readonly PoPlanLine[],
-  outstandingQty: Prisma.Decimal,
-  defaults: MaterialLotDefaults,
-): PlannedLot[] {
-  const size = defaults.lotQty;
-  const packSize = packageSizeOf(defaults);
+export function planMaterialLotShares(lines: readonly PoPlanLine[], defaults: MaterialLotDefaults | null): PlannedLot[] {
+  const packSize = defaults === null ? null : packageSizeOf(defaults);
   const planned: PlannedLot[] = [];
-  const remainingOf = (line: PoPlanLine) => Prisma.Decimal.max(ZERO, line.remainingQty);
-  let covered = lines.reduce((sum, line) => sum.plus(Prisma.Decimal.max(ZERO, (line.ownQty ?? ZERO).minus(remainingOf(line)))), outstandingQty);
   for (const line of lines) {
-    const open = Prisma.Decimal.max(ZERO, remainingOf(line).minus(line.ownQty ?? ZERO));
-    const take = Prisma.Decimal.min(covered, open);
-    covered = covered.minus(take);
-    const need = open.minus(take);
+    const need = Prisma.Decimal.max(ZERO, line.remainingQty).minus(line.ownQty ?? ZERO);
     if (need.lessThanOrEqualTo(0)) continue;
+    if (defaults === null) {
+      planned.push(lotOf(line.purchaseOrderLineId, need, null, null));
+      continue;
+    }
+    const size = defaults.lotQty;
     const full = need.dividedToIntegerBy(size).toNumber();
     for (let i = 0; i < full; i += 1) planned.push(lotOf(line.purchaseOrderLineId, size, defaults.packageCount, packSize));
     const rest = need.minus(size.times(full));
-    if (rest.lessThanOrEqualTo(0)) continue;
-    if (packSize === null) {
-      planned.push(lotOf(line.purchaseOrderLineId, rest, null, null));
-      continue;
-    }
-    const packs = rest.dividedBy(packSize).ceil().toNumber();
-    const qty = packSize.times(packs);
-    planned.push(lotOf(line.purchaseOrderLineId, qty, packs, packSize));
-    covered = covered.plus(qty.minus(rest));
+    if (rest.greaterThan(0)) planned.push(restLotOf(line.purchaseOrderLineId, rest, packSize));
   }
   return planned;
+}
+
+/**
+ * 수량 하나의 패키징 — 봉지 크기의 배수면 그 봉지 수, 봉지 하나보다 작으면 봉지 하나(1 × 수량), 봉지 여럿에 낱개가 섞이면
+ * 패키징 없음(null)이다(`ck_lot_package` 가 「수 × 봉지당 양 = 수량」을 요구한다). 봉지째 오면 출력 전 수정(FR-016)으로 고친다.
+ */
+export function packagingOf(qty: Prisma.Decimal, packSize: Prisma.Decimal | null): { count: number; qtyPerPackage: Prisma.Decimal } | null {
+  if (packSize === null) return null;
+  if (qty.lessThan(packSize)) return { count: 1, qtyPerPackage: qty };
+  const packs = qty.dividedBy(packSize);
+  return packs.isInteger() ? { count: packs.toNumber(), qtyPerPackage: packSize } : null;
+}
+
+function restLotOf(lineId: bigint, rest: Prisma.Decimal, packSize: Prisma.Decimal | null): PlannedLot {
+  const pack = packagingOf(rest, packSize);
+  return lotOf(lineId, rest, pack?.count ?? null, pack?.qtyPerPackage ?? null);
 }
 
 /**
@@ -107,7 +111,7 @@ export interface EnsureMaterialLotsInput {
   itemId: number;
   upTo: number; // 이번에 만들 수 있는 최대 개수(쪽 단위)
   businessDate: string;
-  /** 주면 그 P/O 라인 몫만 만든다 — P/O 별 라벨 발행(사용자 2026-11-30). 계산은 여전히 조합 전체다. */
+  /** 주면 그 P/O 라인 몫만 만든다 — P/O 별 라벨 발행(사용자 2026-11-30). */
   purchaseOrderLineId?: number;
 }
 
@@ -128,7 +132,6 @@ export async function ensureMaterialLotsWithin(
 ): Promise<EnsureMaterialLotsResult> {
   await lockMaterialLotPlanWithin(tx, input);
   const plan = await planMaterialLotsWithin(tx, input);
-  if (plan.status !== 'OK') return { status: plan.status, createdLotIds: [], creatableRemaining: 0 };
   const lineId = input.purchaseOrderLineId === undefined ? undefined : BigInt(input.purchaseOrderLineId);
   const lots = lineId === undefined ? plan.lots : plan.lots.filter((lot) => lot.purchaseOrderLineId === lineId);
   const toMake = lots.slice(0, Math.max(0, input.upTo));
@@ -146,7 +149,7 @@ export async function ensureMaterialLotsWithin(
     });
     createdLotIds.push(...created.lotIds);
   }
-  return { status: 'OK', createdLotIds, creatableRemaining: lots.length - toMake.length };
+  return { status: plan.status, createdLotIds, creatableRemaining: lots.length - toMake.length };
 }
 
 /** 같은 라인·같은 수량이 이어지면 한 묶음 — 묶음은 수량·패키징이 하나다(`ck_material_lot_batch_package`). */
@@ -166,9 +169,12 @@ export async function lockMaterialLotPlanWithin(tx: Tx, combo: { plantId: number
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
 }
 
-export type MaterialLotComboPlan =
-  | { status: 'OK'; lots: PlannedLot[]; packageUomId: bigint | null }
-  | { status: 'NO_DEFAULT' | 'NO_CONVERSION' };
+/** 기본값이 없어도(`NO_DEFAULT`·`NO_CONVERSION`) `lots` 가 있다 — 라인마다 LOT 하나. */
+export interface MaterialLotComboPlan {
+  status: MaterialLotDefaultsStatus;
+  lots: PlannedLot[];
+  packageUomId: bigint | null;
+}
 
 export function materialLotComboKey(supplierId: bigint | number, itemId: bigint | number): string {
   return `${String(supplierId)}:${String(itemId)}`;
@@ -191,9 +197,7 @@ interface ComboLineRow {
   remaining_qty: Prisma.Decimal;
 }
 
-interface ComboOutstandingRow {
-  supplier_id: bigint;
-  item_id: bigint;
+interface LineOutstandingRow {
   purchase_order_line_id: bigint;
   qty: Prisma.Decimal;
 }
@@ -219,8 +223,8 @@ export async function planMaterialLotCombosWithin(
              ${narrow(Prisma.sql`po.supplier_id`, Prisma.sql`pol.item_id`)}
        ORDER BY po.order_date, po.purchase_order_no, pol.line_no`,
     // 받은 양에 아직 들어가지 않은 자동 LOT — 대기(미출력·출력됨), 또는 받았지만 입하 마감 전. 마감되면 `received_qty` 로 넘어간다.
-    tx.$queryRaw<ComboOutstandingRow[]>`
-      SELECT po.supplier_id, l.item_id, p.purchase_order_line_id, sum(l.initial_qty) AS qty
+    tx.$queryRaw<LineOutstandingRow[]>`
+      SELECT p.purchase_order_line_id, sum(l.initial_qty) AS qty
         FROM trace.material_lot_po_plan p
         JOIN trace.lot l ON l.lot_id = p.lot_id
         JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = p.purchase_order_line_id
@@ -228,12 +232,12 @@ export async function planMaterialLotCombosWithin(
         LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
        WHERE l.plant_id = ${scope.plantId} ${narrow(Prisma.sql`po.supplier_id`, Prisma.sql`l.item_id`)}
          AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))
-       GROUP BY 1, 2, 3`,
+       GROUP BY 1`,
   ]);
-  const combos = new Map<string, { itemId: bigint; lines: PoPlanLine[]; outside: Prisma.Decimal }>();
+  const combos = new Map<string, { itemId: bigint; lines: PoPlanLine[] }>();
   const comboOf = (supplierId: bigint, itemId: bigint) => {
     const key = materialLotComboKey(supplierId, itemId);
-    const combo = combos.get(key) ?? { itemId, lines: [], outside: ZERO };
+    const combo = combos.get(key) ?? { itemId, lines: [] };
     combos.set(key, combo);
     return combo;
   };
@@ -243,11 +247,6 @@ export async function planMaterialLotCombosWithin(
     comboOf(row.supplier_id, row.item_id).lines.push({
       purchaseOrderLineId: row.purchase_order_line_id, remainingQty: row.remaining_qty, ownQty: ownOf.get(row.purchase_order_line_id),
     });
-  }
-  const open = new Set(lines.map((row) => row.purchase_order_line_id));
-  for (const row of outstanding.filter((r) => !open.has(r.purchase_order_line_id))) {
-    const combo = comboOf(row.supplier_id, row.item_id);
-    combo.outside = combo.outside.plus(row.qty);
   }
   const itemIds = [...new Set([...combos.values()].map((combo) => combo.itemId))];
   if (itemIds.length === 0) return new Map();
@@ -264,7 +263,7 @@ export async function planMaterialLotCombosWithin(
     const item = itemOf.get(combo.itemId);
     if (item === undefined) throw new Error('조합의 품목이 없다');
     const defaults = materialLotDefaultsOf(item, table);
-    if (defaults.status !== 'OK') return [key, defaults];
-    return [key, { status: 'OK', lots: planMaterialLotShares(combo.lines, combo.outside, defaults.defaults), packageUomId: item.default_package_uom_id }];
+    const lots = planMaterialLotShares(combo.lines, defaults.status === 'OK' ? defaults.defaults : null);
+    return [key, { status: defaults.status, lots, packageUomId: item.default_package_uom_id }];
   }));
 }

@@ -149,12 +149,18 @@ export class MaterialLotTabService {
 
   /** LOT 하나의 화면 행 — 번호 스캔 찾기가 쓴다. */
   async lotRow(lotId: bigint): Promise<MaterialLotTabRowView> {
+    return (await this.lotRows([lotId]))[0];
+  }
+
+  /** LOT 여럿의 화면 행 — 준 차례 그대로이고 `seq` 는 그 차례다. 나누기 응답이 쓴다. */
+  async lotRows(lotIds: readonly bigint[]): Promise<MaterialLotTabRowView[]> {
     const rows = await this.prisma.$queryRaw<TabIdRow[]>`
       SELECT l.lot_id,
              (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'ACTIVE') AS received_at,
              (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'VOIDED') AS voided_at
-        FROM trace.lot l WHERE l.lot_id = ${lotId}`;
-    return (await this.rowViews(rows, 0))[0];
+        FROM trace.lot l WHERE l.lot_id IN (${Prisma.join(lotIds)})`;
+    const rowOf = new Map(rows.map((row) => [row.lot_id, row]));
+    return this.rowViews(lotIds.flatMap((lotId) => rowOf.get(lotId) ?? []), 0);
   }
 
   /** id 차례 그대로 화면 행으로 — 요약·만든 방식·P/O 라인을 모아 읽는다. */
