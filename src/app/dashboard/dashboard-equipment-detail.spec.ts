@@ -74,10 +74,10 @@ describe('설비 상세 — 표준 C/T 기준 생산량(standardOutput)', () => 
     work_session_id: id,
     rework,
     cycle_sec: cycle,
-    cavity_count: cavity,
+    active_cavity: cavity,
   });
 
-  it('세션마다 자기 C/T·캐비티로 내서 더하고(내림), 차이 = 실적 − 기준', () => {
+  it('세션마다 자기 C/T·사용 캐비티로 내서 더하고(내림), 차이 = 실적 − 기준', () => {
     const running = new Map([
       [1n, H],
       [2n, H],

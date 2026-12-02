@@ -414,6 +414,26 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       });
       expect(validator('logistics-01자재창고.json', 'GET /trace/lot-lifecycle-events')(response.body)).toBe(true);
     });
+
+    it('등록 — 금형을 고르면 그때 금형의 사용 캐비티를 남기고, 정정은 금형이 바뀌어도 그 값을 잇는다 (사용자 2026-12-02)', async () => {
+      const mold = await prisma.mold.create({ data: {
+        plant_id: ids.plant, mold_code: `${PREFIX}-MOLD`, mold_name: PREFIX, status_code: 'IN_SERVICE', tool_type_code: 'MOLD', cavity_count: 4, active_cavity_count: 3,
+      } });
+      const created = await register(resultBody({ moldId: Number(mold.mold_id), goodQty: 3 })).expect(201);
+      const stored = await prisma.production_result.findUniqueOrThrow({ where: { production_result_id: BigInt(created.body.productionResultId) } });
+      expect(stored.mold_active_cavity_count).toBe(3);
+
+      // 금형을 고쳐 캐비티 전부를 다시 쓴다 — 지난 실적과 그 정정은 그때 값 3 을 지킨다.
+      await prisma.mold.update({ where: { mold_id: mold.mold_id }, data: { active_cavity_count: null } });
+      const corrected = await request(app.getHttpServer())
+        .post(`${RESULTS}/${created.body.productionResultId}:correct`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .send({ reasonCode: 'MISCOUNT', note: '금형 수리 뒤 정정' })
+        .expect(201);
+      const correction = await prisma.production_result.findUniqueOrThrow({ where: { production_result_id: BigInt(corrected.body.productionResultId) } });
+      expect(correction.mold_active_cavity_count).toBe(3);
+    });
   });
 
   describe('정정 · 상신 (PR ③)', () => {
@@ -1543,6 +1563,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       where: { production_result: { work_order: orderScope } },
     });
     await prisma.production_result.deleteMany({ where: { work_order: orderScope } });
+    await prisma.mold.deleteMany({ where: { mold_code: { startsWith: PREFIX } } });
     await prisma.lot.deleteMany({ where: plantScope });
     // 최종 마감 줄(피처 017) — 계보 시험이 최종 마감한 W/O 를 지우기 전에.
     await prisma.work_order_final_close.deleteMany({ where: { work_order: orderScope } });
