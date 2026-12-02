@@ -908,6 +908,56 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     });
   });
 
+  describe('W/O 에 계획 교대 잇기(사용자 2026-12-02)', () => {
+    const D = (day: number): string => `2027-03-${String(day).padStart(2, '0')}`;
+    const confirmed = async (planDate: string, plannedShiftId: number, plannedQty = 5) => {
+      const created = await request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ productionOrderId: orderWId, planDate, plannedQty, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId }).expect(201);
+      await confirmPlan(created.body.productionPlanId as number);
+      return (await workOrdersOf(created.body.productionPlanId as number))
+        .map((workOrder) => [Number(workOrder.planned_shift_id), workOrder.planned_start_at?.toISOString(), workOrder.planned_end_at?.toISOString()]);
+    };
+
+    it('교대가 있는 계획을 확정하면 W/O 의 교대와 시각이 그 교대다 — 근무일 하루(07:00 부터 24시간)가 아니다', async () => {
+      // 픽스처 교대 09:00~21:00(공장 시각 +07:00) — 가장 이른 활성 교대는 07:00 주간이다.
+      expect(await confirmed(D(1), shiftId)).toEqual(Array.from({ length: 3 }, () => [shiftId, `${D(1)}T02:00:00.000Z`, `${D(1)}T14:00:00.000Z`]));
+    });
+
+    it('야간 교대는 다음 날 끝난다', async () => {
+      const night = Number((await prisma.shift.findFirstOrThrow({ where: { plant_id: plantId, shift_code: `${PREFIX}-NIGHT` } })).shift_id);
+      // 야간 19:00~07:00.
+      expect(await confirmed(D(2), night)).toEqual(Array.from({ length: 3 }, () => [night, `${D(2)}T12:00:00.000Z`, `${D(3)}T00:00:00.000Z`]));
+    });
+
+    it('표준 C/T 가 있는 공정은 교대 시작 + 예상 소요시간에 끝난다 — 없는 공정은 교대 끝까지다', async () => {
+      await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: 60 } });
+      try {
+        // 수량 5 × 60초 = 5분.
+        expect(await confirmed(D(4), shiftId)).toEqual([
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T02:05:00.000Z`],
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
+          [shiftId, `${D(4)}T02:00:00.000Z`, `${D(4)}T14:00:00.000Z`],
+        ]);
+      } finally {
+        await prisma.routing_operation.update({ where: { routing_operation_id: BigInt(operationIds[0]) }, data: { standard_cycle_time_sec: null } });
+      }
+    });
+
+    it('저장한 뒤 사용 중지된 교대여도 확정은 그 교대의 시각을 쓴다', async () => {
+      const created = await request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ productionOrderId: orderWId, planDate: D(5), plannedQty: 5, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId }).expect(201);
+      const planId = created.body.productionPlanId as number;
+      await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: false } });
+      try {
+        await confirmPlan(planId);
+      } finally {
+        await prisma.shift.update({ where: { shift_id: BigInt(shiftId) }, data: { is_active: true } });
+      }
+      const [workOrder] = await workOrdersOf(planId);
+      expect([Number(workOrder.planned_shift_id), workOrder.planned_start_at?.toISOString()]).toEqual([shiftId, `${D(5)}T02:00:00.000Z`]);
+    });
+  });
+
   describe('한 칸에 계획 하나 — 라인·날·교대(사용자 2026-12-02)', () => {
     const D = (day: number): string => `2027-02-${String(day).padStart(2, '0')}`;
     let night = 0;
