@@ -39,6 +39,8 @@ const SOURCE_TYPE = 'DISPOSITION_DECISION';
 const STATUS_COLUMN = 'quality.nonconformance.status_code';
 const DECIDED = 'DECIDED';
 const SORT = 'SORT';
+/** 특채는 특채 등록(`ConcessionWriteService`)이 처분 판정을 함께 남긴다 — 이 경로에는 전이표(`MOVE_ACTION`)가 없다(omf-all-around#385). */
+const CONCESSION = 'CONCESSION';
 
 /** 잠금 «안»에서 한 번에 읽는 판정의 원천. */
 interface Target {
@@ -95,6 +97,9 @@ export class DispositionWriteService {
       // 옛 수량 분할 본문(`lotIds` 없음)은 지금처럼 막는다(FR-038).
       if (body.lotIds === undefined) await this.refuseSort(id);
       return this.sorts.create(nonconformanceId, version, { ...body, lotIds: body.lotIds as number[] }, appUserId);
+    }
+    if (body.dispositionTypeCode === CONCESSION) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [field('dispositionTypeCode', ERROR_CODE.INVALID, '특채는 특채 등록으로 처리합니다.')]);
     }
     return this.prisma.$transaction(async (tx) => {
       const locked = await lockNonconformance(tx, id);
