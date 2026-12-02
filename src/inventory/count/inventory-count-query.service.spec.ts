@@ -32,6 +32,16 @@ describe('재고 실사 조회 규칙', () => {
     });
   });
 
+  it('범위(#375) — 담긴 품목의 유형으로 거르고 진행 중 조건과 함께 AND 로 묶는다', () => {
+    expect(inventoryCountWhere({ itemTypeCode: 'RAW_MATERIAL,SUBSIDIARY_MATERIAL', inProgressOnly: true })).toEqual({
+      AND: [
+        { status_code: 'IN_PROGRESS' },
+        { inventory_count_line: { some: { item: { item_type_code: { in: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL'] } } } } },
+      ],
+    });
+    expect(inventoryCountWhere({})).toEqual({});
+  });
+
   it('라인 필터는 미실사와 차이를 counted 축으로 각각 좁힌다', () => {
     expect(
       inventoryCountLineWhere(9n, {

@@ -63,3 +63,21 @@ export function assertWithinDecision(
 
 const rangeError = (message: string): ContractException =>
   new ContractException(HttpStatus.BAD_REQUEST, [field('qty', ERROR_CODE.RANGE, message)]);
+
+/**
+ * 품목 유형에 맞는 도착 창고 유형 — PDA 적치의 창고 허용 규칙(사용자 지시 2026-11-23 · 클라이언트 `putaway/direct.ts`)과 같다.
+ * 원자재 · 부자재는 자재창고, 제품은 제품창고, 그 밖(상품 · 반제품)은 제한하지 않는다(omf-all-around#375).
+ */
+export function expectedWarehouseType(itemTypeCode: string): 'MATERIAL' | 'PRODUCT' | null {
+  if (itemTypeCode === 'RAW_MATERIAL' || itemTypeCode === 'SUBSIDIARY_MATERIAL') return 'MATERIAL';
+  if (itemTypeCode === 'FINISHED') return 'PRODUCT';
+  return null;
+}
+
+/** 도착 창고가 품목 유형에 맞지 않으면 400 — 자재 LOT 이 제품창고로 가는 일을 막는다. */
+export function assertWarehouseFitsItem(itemTypeCode: string, warehouseTypeCode: string): void {
+  const expected = expectedWarehouseType(itemTypeCode);
+  if (expected === null || expected === warehouseTypeCode) return;
+  const message = expected === 'MATERIAL' ? '자재는 자재창고에만 재등록할 수 있습니다.' : '제품은 제품창고에만 재등록할 수 있습니다.';
+  throw new ContractException(HttpStatus.BAD_REQUEST, [field('toWarehouseId', ERROR_CODE.INVALID, message)]);
+}
