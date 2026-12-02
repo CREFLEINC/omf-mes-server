@@ -74,14 +74,19 @@ export function planMaterialLotShares(lines: readonly PoPlanLine[], defaults: Ma
 }
 
 /**
- * 나머지 LOT 의 패키징 — 봉지 크기의 배수면 그 봉지 수, 봉지 하나보다 작으면 봉지 하나(1 × 나머지), 봉지 여럿에 낱개가 섞이면
- * 패키징 없는 LOT 이다(`ck_lot_package` 가 「수 × 봉지당 양 = 수량」을 요구한다). 봉지째 오면 출력 전 수정(FR-016)으로 고친다.
+ * 수량 하나의 패키징 — 봉지 크기의 배수면 그 봉지 수, 봉지 하나보다 작으면 봉지 하나(1 × 수량), 봉지 여럿에 낱개가 섞이면
+ * 패키징 없음(null)이다(`ck_lot_package` 가 「수 × 봉지당 양 = 수량」을 요구한다). 봉지째 오면 출력 전 수정(FR-016)으로 고친다.
  */
+export function packagingOf(qty: Prisma.Decimal, packSize: Prisma.Decimal | null): { count: number; qtyPerPackage: Prisma.Decimal } | null {
+  if (packSize === null) return null;
+  if (qty.lessThan(packSize)) return { count: 1, qtyPerPackage: qty };
+  const packs = qty.dividedBy(packSize);
+  return packs.isInteger() ? { count: packs.toNumber(), qtyPerPackage: packSize } : null;
+}
+
 function restLotOf(lineId: bigint, rest: Prisma.Decimal, packSize: Prisma.Decimal | null): PlannedLot {
-  if (packSize === null) return lotOf(lineId, rest, null, null);
-  if (rest.lessThan(packSize)) return lotOf(lineId, rest, 1, rest);
-  const packs = rest.dividedBy(packSize);
-  return packs.isInteger() ? lotOf(lineId, rest, packs.toNumber(), packSize) : lotOf(lineId, rest, null, null);
+  const pack = packagingOf(rest, packSize);
+  return lotOf(lineId, rest, pack?.count ?? null, pack?.qtyPerPackage ?? null);
 }
 
 /**
