@@ -17697,7 +17697,7 @@
      "mdm"
     ],
     "summary": "교대 등록",
-    "description": "공장별 교대(주간·야간 등)를 등록한다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 근거: omf-all-around#318",
+    "description": "공장별 교대(주간·야간 등)를 등록한다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 휴식(breaks)은 교대 시간 안이고 서로 겹치지 않아야 한다 — 교대 밖 400 breaks[i].startTime RANGE · 겹침 400 breaks[i].startTime INVALID · 시작=끝 400 breaks[i].endTime INVALID · 이름 공백 400 breaks[i].breakName REQUIRED. 근거: omf-all-around#318 · 휴식 사용자 2026-12-02",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -17831,7 +17831,7 @@
      "mdm"
     ],
     "summary": "교대 수정",
-    "description": "이름·시작·끝 시각을 고친다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 공장은 바꿀 수 없다. 근거: omf-all-around#318",
+    "description": "이름·시작·끝 시각을 고친다. 자정 넘김(crossesMidnight)은 서버가 시각으로 정한다(끝 < 시작이면 자정 넘김). 시작과 끝이 같으면 400(endTime INVALID). 공장은 바꿀 수 없다. 휴식(breaks) 검사는 등록과 같고, breaks 를 생략해도 지금 휴식을 새 시각으로 다시 검사한다. 근거: omf-all-around#318 · 휴식 사용자 2026-12-02",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -29413,7 +29413,8 @@
      "startTime",
      "endTime",
      "crossesMidnight",
-     "isActive"
+     "isActive",
+     "breaks"
     ],
     "properties": {
      "shiftId": {
@@ -29454,6 +29455,43 @@
      "isActive": {
       "type": "boolean",
       "example": true
+     },
+     "breaks": {
+      "type": "array",
+      "description": "휴식 — 교대 시작에 가까운 것부터. 없으면 빈 배열. 자동 분배의 교대별 최대 수량이 이 시간을 뺀다(사용자 2026-12-02)",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
+     }
+    }
+   },
+   "ShiftBreak": {
+    "type": "object",
+    "description": "교대 휴식(점심·휴식·야식 등) — mdm.shift_break. 교대 시간 안이고 휴식끼리 겹치지 않는다(맞닿는 것은 된다). 자정을 넘는 교대는 교대 시작 기준으로 본다 — 야간 20:00~08:00 의 23:30~00:30 휴식은 교대 안이다",
+    "required": [
+     "breakName",
+     "startTime",
+     "endTime"
+    ],
+    "properties": {
+     "breakName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "자유 입력 — 공백만은 400 REQUIRED",
+      "example": "점심"
+     },
+     "startTime": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+      "description": "공장 현지 시각 HH:MM:SS",
+      "example": "12:00:00"
+     },
+     "endTime": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+      "description": "공장 현지 시각 HH:MM:SS — 시작과 같으면 400 INVALID",
+      "example": "13:00:00"
      }
     }
    },
@@ -29496,6 +29534,14 @@
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
+     },
+     "breaks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "생략하면 휴식 없음",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
      }
     }
    },
@@ -29530,6 +29576,14 @@
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
+     },
+     "breaks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "생략하면 지금 휴식을 그대로 둔다 — 시각만 바꿔 지금 휴식이 교대 밖으로 나가면 400(breaks[i].startTime RANGE). 보내면 통째로 바꾼다([] 는 모두 지운다)",
+      "items": {
+       "$ref": "#/components/schemas/ShiftBreak"
+      }
      }
     }
    },
