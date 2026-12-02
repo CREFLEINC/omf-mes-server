@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ConflictException } from '../../common/errors';
+import { detachCancelledWorkOrders } from '../production-plan/detach-cancelled-work-orders';
 import { ExistingDraft, Proposal } from './proposal-builder';
 
 const SPLIT_CHILD_MESSAGE = '지울 작성중 계획에 분할 계획이 매달려 있습니다. 계획 화면에서 먼저 정리하세요.';
@@ -23,5 +24,6 @@ export async function deleteDrafts(tx: Prisma.TransactionClient, drafts: readonl
   const ids = drafts.map(({ row }) => row.production_plan_id);
   const children = await tx.production_plan.count({ where: { split_of_plan_id: { in: ids }, production_plan_id: { notIn: ids } } });
   if (children > 0) throw new ConflictException('user', SPLIT_CHILD_MESSAGE, { code: 'INVALID_STATE' });
+  await detachCancelledWorkOrders(tx, ids);
   await tx.production_plan.deleteMany({ where: { production_plan_id: { in: ids }, status_code: { not: 'CONFIRMED' } } });
 }

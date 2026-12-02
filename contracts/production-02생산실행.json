@@ -2621,7 +2621,7 @@
      "planning"
     ],
     "summary": "생산 계획 삭제",
-    "description": "확정 전 계획만 지운다. 확정 뒤에는 W/O 가 매달려 있어 지우지 않는다. 근거: W-02-02 §5 · 공유계약 B-4",
+    "description": "확정 전 계획만 지운다. 확정 뒤에는 W/O 가 매달려 있어 지우지 않는다. 확정을 취소해(:unconfirm-plans) 작성중이 된 계획은 지운다 — 남은 취소 W/O 는 지우지 않고 계획 연결(productionPlanId)만 비운다(사용자 2026-12-02). 근거: W-02-02 §5 · 공유계약 B-4",
     "parameters": [
      {
       "name": "productionPlanId",
@@ -2680,7 +2680,7 @@
       }
      },
      "409": {
-      "description": "충돌",
+      "description": "충돌 · INVALID_STATE — 확정된 계획 · 분할 계획이 매달렸다 · 취소되지 않은 W/O 가 매달렸다 · VERSION_CONFLICT — 판이 다르다",
       "content": {
        "application/json": {
         "schema": {

@@ -263,7 +263,7 @@ export class PlanProposalService {
     const { resolved, errors, slotConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
     // 고칠 값이 아니라 다른 계획과의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
-    if (slotConflicts.length > 0) throw new ConflictException('user', slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
+    if (slotConflicts.length > 0) throw new ConflictException(null, slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
     return { already: false, proposal, resolved };
   }
 
