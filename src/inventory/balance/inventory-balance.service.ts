@@ -298,7 +298,8 @@ function pick<T extends object, K extends keyof T>(source: T, ...keys: K[]): Par
 
 function list(value: string[] | string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
-  return Array.isArray(value) ? value : value.split(',');
+  const codes = (Array.isArray(value) ? value : value.split(',')).filter((code) => code !== '');
+  return codes.length === 0 ? undefined : codes;
 }
 
 function bool(value: boolean | string | undefined): boolean | undefined {
