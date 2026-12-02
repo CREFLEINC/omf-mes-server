@@ -4999,6 +4999,15 @@
       "description": "plannedEquipmentId 와 함께 쓴다 — 참이면 그 설비의 W/O 와 아직 설비가 정해지지 않은 W/O 를 함께 낸다(그 설비에서 시작할 수 있다). plannedEquipmentId 가 없으면 무시한다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-84)"
      },
      {
+      "name": "plannedMoldId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "계획 금형 또는 MOLD 추가 자원 배정으로 거른다(plannedEquipmentId 와 같은 방식). 4M 배정 화면이 저장 전에 「그 금형을 그 시간에 쓰는 다른 라인 W/O」를 미리 보이는 데 쓴다 — 시간은 plannedStartFrom·plannedStartTo 로 함께 건다(사용자 2026-12-02)"
+     },
+     {
       "name": "workOrderTypeCode",
       "in": "query",
       "schema": {
