@@ -2107,7 +2107,7 @@
      "planning"
     ],
     "summary": "공장·생산 라인·기간 묶음의 근무일 판정",
-    "description": "묶음(targets)마다 기간의 날짜별 근무일 판정(PlanningCalendarDay)을 돌려준다. 판정 규칙은 PlanningCalendarDay 설명에 있다 — 설비 가동 정지 요약과 같은 캘린더 규칙에 공장 근무일 정책을 더한 것이다.\n\n화면의 자동 분배·계획 분할(순차 생성)은 이 응답으로 날짜를 고른다 — statusCode 가 HOLIDAY 인 날만 건너뛴다. UNDETERMINED(판정 불가)는 건너뛰지 않고 그대로 쓰되 판정 불가로 표시한다(제안 계획일 보정과 같은 규칙). 「다음 N 근무일」 같은 서버 탐색은 따로 없다 — 기간이 모자라면 다음 기간으로 다시 부른다.\n\n⛔ 한도 — targets 는 1~50개, 묶음마다 from ≤ to 이고 기간은 92일 이하(양 끝 포함). 넘으면 400 RANGE.\n없는 공장은 400 { field: targets[i].plantId, code: INVALID }, productionLineId 가 그 공장의 라인이 아니면 400 { field: targets[i].productionLineId, code: INVALID } 다. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이 있으면 403 { field: targets[i].plantId, code: PERMISSION_DENIED } 다(공장을 고르는 다른 조회와 같은 모양).\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.",
+    "description": "묶음(targets)마다 기간의 날짜별 근무일 판정(PlanningCalendarDay)을 돌려준다. 판정 규칙은 PlanningCalendarDay 설명에 있다 — 설비 가동 정지 요약과 같은 캘린더 규칙에 공장 근무일 정책을 더한 것이다.\n\n화면의 자동 분배·계획 분할(순차 생성)은 이 응답으로 날짜를 고른다 — statusCode 가 HOLIDAY 인 날만 건너뛴다. UNDETERMINED(판정 불가)는 건너뛰지 않고 그대로 쓰되 판정 불가로 표시한다(제안 계획일 보정과 같은 규칙). 「다음 N 근무일」 같은 서버 탐색은 따로 없다 — 기간이 모자라면 다음 기간으로 다시 부른다.\n\n⛔ 한도 — targets 는 1~50개, 묶음마다 from ≤ to 이고 기간은 92일 이하(양 끝 포함). 넘으면 400 RANGE.\n없는 공장은 400 { field: targets[i].plantId, code: INVALID }, productionLineId 가 그 공장의 라인이 아니면 400 { field: targets[i].productionLineId, code: INVALID } 다. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이 있으면 403 { field: targets[i].plantId, code: PERMISSION_DENIED } 다(공장을 고르는 다른 조회와 같은 모양).\n⭐ 자동 분배 교대 달력(사용자 2026-12-02) — capacity 를 보내면 날마다 교대별 가동 시간·최대 수량(days[].shifts)을 함께 낸다. 교대 시간에서 휴식을 빼고, 부분 가동일은 가동 시각과 겹친 만큼만 센다. 최대 수량은 안내 값이라 저장·확정을 막지 않는다.\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.",
     "requestBody": {
      "required": true,
      "content": {
@@ -11121,7 +11121,14 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "C/T를 요청한 경우 활성 교대 가동 시간의 합집합 기준 최대 수량. 활성 교대 미설정 공장은 기존 24시간을 사용한다. 휴일 포함 여부는 계획 화면에서 선택한다."
+      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대마다 휴식을 뺀 가동 시간의 합집합 ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
+     },
+     "shifts": {
+      "type": "array",
+      "description": "C/T를 요청한 경우만 — 공장의 사용 중 교대마다 그 계획일의 가동 시간과 최대 수량. 교대 시작 시각 순. 자동 분배 교대 달력이 칸마다 쓴다(사용자 2026-12-02)",
+      "items": {
+       "$ref": "#/components/schemas/PlanningShiftCapacity"
+      }
      },
      "date": {
       "type": "string",
@@ -11137,7 +11144,7 @@
        "PARTIAL",
        "UNDETERMINED"
       ],
-      "description": "WORKING 가동 · HOLIDAY 휴일 · PARTIAL 부분 가동(가동일이다 — 시각만 startTime·endTime 으로 보인다, 수량 환산은 하지 않는다) · UNDETERMINED 판정 불가(캘린더에 날짜가 없고 공장 근무일 정책이 없다). 시스템이 날짜를 고를 때는 HOLIDAY 만 건너뛴다",
+      "description": "WORKING 가동 · HOLIDAY 휴일 · PARTIAL 부분 가동(가동일이다 — 시각을 startTime·endTime 으로 보인다. 최대 수량(capacityQty·shifts)은 그 시각과 겹친 가동 시간만 센다) · UNDETERMINED 판정 불가(캘린더에 날짜가 없고 공장 근무일 정책이 없다). 시스템이 날짜를 고를 때는 HOLIDAY 만 건너뛴다",
       "example": "HOLIDAY"
      },
      "sourceCode": {
@@ -11483,6 +11490,33 @@
         }
        }
       }
+     }
+    }
+   },
+   "PlanningShiftCapacity": {
+    "type": "object",
+    "description": "계획일 한 교대의 가동 시간과 최대 수량(사용자 2026-12-02)",
+    "required": [
+     "shiftId",
+     "availableSeconds",
+     "capacityQty"
+    ],
+    "properties": {
+     "shiftId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1
+     },
+     "availableSeconds": {
+      "type": "number",
+      "minimum": 0,
+      "example": 39600,
+      "description": "교대 시간 − 휴식. 자정을 넘는 교대는 다음 날 끝난다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼(야간이 안 겹치면 0). 휴일·판정 불가도 교대 시간 그대로다"
+     },
+     "capacityQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "availableSeconds ÷ C/T(decimalScale 자리 버림) — 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
      }
     }
    },
