@@ -1,4 +1,4 @@
-import { assertScoped, balanceRowsQuery } from './balance-query';
+import { assertScoped, balanceRowsQuery, parseBalanceSort } from './balance-query';
 
 describe('inventory balance scope', () => {
   it('accepts a location-only mobile hopper query and binds that location', () => {
@@ -49,5 +49,23 @@ describe('inventory balance scope by item type and pending disposition (omf-all-
   it('keeps only rows whose LOT has a pending disposition', () => {
     const { sql } = balanceRowsQuery('LOT', { ...filters, actionPendingOnly: true });
     expect(sql).toContain('pnl.lot_id = b.lot_id');
+  });
+});
+
+describe('inventory balance sort direction (omf-all-around#379)', () => {
+  it('keeps the column default when no direction is given', () => {
+    expect(parseBalanceSort('itemCode')).toEqual({ field: 'itemCode', descending: false });
+    expect(parseBalanceSort('onHandQty')).toEqual({ field: 'onHandQty', descending: true });
+    expect(parseBalanceSort('lastTransactionAt')).toEqual({ field: 'lastTransactionAt', descending: true });
+  });
+
+  it('follows an explicit ,asc or ,desc', () => {
+    expect(parseBalanceSort('itemCode,desc')).toEqual({ field: 'itemCode', descending: true });
+    expect(parseBalanceSort('lastTransactionAt,asc')).toEqual({ field: 'lastTransactionAt', descending: false });
+  });
+
+  it('rejects unknown columns and directions', () => {
+    expect(parseBalanceSort('itemName')).toBeNull();
+    expect(parseBalanceSort('itemCode,up')).toBeNull();
   });
 });

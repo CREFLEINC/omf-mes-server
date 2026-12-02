@@ -38,4 +38,14 @@ describe('DispositionWriteService — 선별(SORT)은 저장 없이 막는다', 
     await expect(service.create(1, 1, body as never, 1)).rejects.toBeInstanceOf(NotFoundException);
     expect(transaction).not.toHaveBeenCalled();
   });
+
+  it('#385 특채(CONCESSION)는 이 경로가 아니다 — 저장·트랜잭션 없이 400', async () => {
+    const error = await service
+      .create(1, 1, { dispositionTypeCode: 'CONCESSION', decisionQty: 30, uomId: 1, reason: '특채' }, 1)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContractException);
+    expect(JSON.stringify((error as ContractException).getResponse())).toContain('특채는 특채 등록으로 처리합니다');
+    expect(transaction).not.toHaveBeenCalled();
+  });
 });

@@ -6,11 +6,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   BalanceFilters,
   BalanceSort,
+  BalanceSortField,
   GroupBy,
-  SORTS,
+  SORT_FIELDS,
   assertScoped,
   balanceRowsQuery,
   balanceSummaryQuery,
+  parseBalanceSort,
 } from './balance-query';
 
 /**
@@ -95,7 +97,7 @@ type SortableRow = BalanceView & { manufacturedAt: string | null };
 /** 정렬 축이 붙는 칸 — 접힌 줄에서는 비어 있을 수 있어 전부 「없으면 뒤」로 다룬다. */
 type SortKey = { of: (row: SortableRow) => string | number | null; text: boolean };
 
-const SORT_KEYS: Record<BalanceSort, SortKey> = {
+const SORT_KEYS: Record<BalanceSortField, SortKey> = {
   itemCode: { of: (r) => r.itemCode, text: true },
   lotNo: { of: (r) => r.lotNo, text: true },
   locationCode: { of: (r) => r.locationCode, text: true },
@@ -103,6 +105,8 @@ const SORT_KEYS: Record<BalanceSort, SortKey> = {
   availableQty: { of: (r) => r.availableQty, text: false },
   earliestExpiryDate: { of: (r) => r.earliestExpiryDate, text: true },
   manufacturedAt: { of: (r) => r.manufacturedAt, text: true },
+  // ISO 시각 글자라 글자 순서가 곧 시간 순서다.
+  lastTransactionAt: { of: (r) => r.lastTransactionAt, text: true },
 };
 
 type RawRow = Record<string, unknown> & { manufactured_at: Date | null };
@@ -201,8 +205,8 @@ function sorter(sort: BalanceSort | undefined): (a: SortableRow, b: SortableRow)
     (a.locationCode ?? '').localeCompare(b.locationCode ?? '');
   if (sort === undefined) return byCode;
 
-  const key = SORT_KEYS[sort];
-  const descending = sort === 'onHandQty' || sort === 'availableQty';
+  const key = SORT_KEYS[sort.field];
+  const descending = sort.descending;
   return (a, b) => {
     const left = key.of(a);
     const right = key.of(b);
@@ -266,9 +270,10 @@ function assertGroupBy(value: string | undefined): GroupBy {
 
 function assertSort(value: string | undefined): BalanceSort | undefined {
   if (value === undefined) return undefined;
-  if ((SORTS as readonly string[]).includes(value)) return value as BalanceSort;
+  const parsed = parseBalanceSort(value);
+  if (parsed !== null) return parsed;
   // 「지정된 열만 받는다」(계약 · 공유계약 L-4) — 임의 열 정렬은 인덱스가 없다.
-  throw badRequest('sort', `${SORTS.join(' · ')} 중 하나입니다.`);
+  throw badRequest('sort', `${SORT_FIELDS.join(' · ')} 중 하나이고, 뒤에 ,asc · ,desc 를 붙일 수 있습니다.`);
 }
 
 function assertDateString(field: string, value: string): string {
