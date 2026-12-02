@@ -15146,6 +15146,117 @@
     }
    }
   },
+  "/logistics/material-lots/{lotId}:divide": {
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "대기 자재 관리 LOT 나누기",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-12-02). 미출력(대기 · 자재 관리 LOT 라벨 발행 기록 없음) LOT 하나를 포장 단위(lotQty — 조각 하나의 수량)로 나눈다 — 품목 LOT 기본값이 없어 P/O 라인 전체로 만든 LOT(MaterialLotGeneration.status NO_DEFAULT·NO_CONVERSION)을 사람이 나누는 길이고, 자동·수동 모두 받는다. 원래 LOT 이 첫 조각이 되고(lotId 그대로 · lotNo 는 새 수량 접두사의 다음 일련) 나머지 조각은 새 LOT 이다: lotQty 조각들과, 남는 양이 있으면 그 양의 조각 하나. 조각 합 = 원래 수량이라 P/O 라인의 만들 양은 바뀌지 않는다. 새 조각은 원래 LOT 의 P/O 라인(purchaseOrderLine)·공급사 LOT 번호·만든 방식을 물려받아 입하 마감이 그 P/O 라인부터 채운다. 패키징이 있던 LOT 은 조각마다 같은 패키징당 수량으로 다시 센다(배수면 그 수 · 패키징 하나보다 작으면 1 × 수량 · 그 밖은 null). 넣은 포장 단위는 품목 기준정보에 저장하지 않는다. 나눈 사실은 감사(audit_event MATERIAL_LOT_DIVIDED — 옛 번호·수량, 조각 번호들)에 남는다",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "name": "X-Worker-No",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "POP 단말에서는 필수(활성 작업자 사번 — 단말 공장). 웹(W-01-14)은 보내지 않는다 — 계정이 행위자다."
+     },
+     {
+      "name": "lotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "자재 관리 LOT"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MaterialLotDivide"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "나눈 조각 전부 — 원래 LOT(첫 조각)이 맨 앞",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialLotDivided"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — lotQty(RANGE): 0 이하 · 소수 6자리 초과 · LOT 수량 이상 · 조각이 200개를 넘음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다. 단말은 POP 이고 작업자(X-Worker-No)·멱등 키가 있어야 하며 LOT 이 단말 공장의 것이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "ALREADY_PRINTED(한 번이라도 출력한 LOT) · STATE_LOCKED(대기 아님 — 입하·폐기, 또는 자재 관리 LOT 이 아님) · LOT_NO_CONFLICT(번호 충돌이 거듭됨 — 다시 부르면 풀린다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/trace/lots:void": {
    "post": {
     "tags": [
@@ -33636,6 +33747,35 @@
        }
       ],
       "description": "null = 패키징 없음. 있으면 qty = count × qtyPerPackage 여야 한다"
+     }
+    }
+   },
+   "MaterialLotDivide": {
+    "type": "object",
+    "required": [
+     "lotQty"
+    ],
+    "description": "대기 자재 관리 LOT 나누기(사용자 2026-12-02)",
+    "properties": {
+     "lotQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "포장 단위 — 조각 하나의 수량(품목 기본 단위 · 소수 6자리까지). LOT 수량보다 작아야 하고, 조각은 한 번에 200개까지다"
+     }
+    }
+   },
+   "MaterialLotDivided": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "description": "나눈 결과 — 원래 LOT(첫 조각)이 맨 앞이고 그 뒤가 새 조각이다(포장 단위 조각 → 남는 양 조각). seq 는 이 응답 안의 차례",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialLotTabRow"
+      }
      }
     }
    },
