@@ -3,7 +3,9 @@ import { Prisma } from '@prisma/client';
 
 import { pageRequest, type PageMeta } from '../../common/pagination';
 import { loadStockUomTable, type StockUomTable } from '../../core/bom/stock-uom';
-import { MATERIAL_LOT_BATCH_SOURCE, materialLotDefaultsOf, planMaterialLotsWithin, type MaterialLotDefaultsStatus } from '../../core/lot';
+import {
+  MATERIAL_LOT_BATCH_SOURCE, materialLotComboKey, materialLotDefaultsOf, planMaterialLotCombosWithin, type MaterialLotDefaultsStatus,
+} from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialLotTabService, type MaterialLotTab, type MaterialLotTabRowView } from './material-lot-tab.service';
 
@@ -207,36 +209,36 @@ export class MaterialLotPairService {
   private async pairViews(plantId: number, rows: PairRow[]): Promise<MaterialLotPairView[]> {
     if (rows.length === 0) return [];
     const businessDate = await this.tabs.plantToday(plantId);
-    const [suppliers, items] = await Promise.all([
-      this.prisma.partner.findMany({ where: { partner_id: { in: rows.map((row) => row.supplier_id) } },
+    const supplierIds = [...new Set(rows.map((row) => row.supplier_id))];
+    const [suppliers, items, plans] = await Promise.all([
+      this.prisma.partner.findMany({ where: { partner_id: { in: supplierIds } },
         select: { partner_id: true, partner_code: true, partner_name: true } }),
       this.prisma.item.findMany({ where: { item_id: { in: rows.map((row) => row.item_id) } },
         select: { item_id: true, item_code: true, item_name: true, default_lot_storage_uom_id: true, default_production_lot_size: true,
           default_package_count: true, default_package_uom_id: true, uom: { select: { uom_code: true } },
           default_package_uom: { select: { uom_code: true } } } }),
+      // 기본값 없는 조합도 라인마다 LOT 하나를 만들 수 있어 모든 줄을 계산한다 — 줄마다 따로 읽지 않고 한 번에(공급사 하나면 그 공급사만).
+      planMaterialLotCombosWithin(this.prisma, { plantId, businessDate, supplierId: supplierIds.length === 1 ? Number(supplierIds[0]) : undefined }),
     ]);
     const table = await loadStockUomTable(this.prisma, items.map((item) => item.item_id), businessDate);
     const supplierOf = new Map(suppliers.map((row) => [row.partner_id, row]));
     const itemOf = new Map(items.map((row) => [row.item_id, row]));
-    return Promise.all(rows.map(async (row) => {
+    return rows.map((row) => {
       const supplier = supplierOf.get(row.supplier_id);
       const item = itemOf.get(row.item_id);
       if (supplier === undefined || item === undefined) throw new Error('조합의 공급사·품목이 없다');
-      const defaults = materialLotDefaultsView(item, table);
-      const plan = defaults.defaultsStatus === 'OK'
-        ? await planMaterialLotsWithin(this.prisma, { plantId, supplierId: Number(row.supplier_id), itemId: Number(row.item_id), businessDate })
-        : null;
       return {
         supplier: { supplierId: Number(supplier.partner_id), code: supplier.partner_code, name: supplier.partner_name },
         item: { itemId: Number(item.item_id), code: item.item_code, name: item.item_name, baseUomCode: item.uom.uom_code },
         unprintedCount: Number(row.unprinted),
-        creatableCount: plan?.status === 'OK' ? plan.lots.length : 0,
+        // 남은 P/O 라인이 없는 조합은 계산에 없다 — 만들 것이 없다.
+        creatableCount: plans.get(materialLotComboKey(row.supplier_id, row.item_id))?.lots.length ?? 0,
         printedCount: Number(row.printed),
         inspectionRequired: row.inspection_required,
         lastIssuedAt: row.last_issued_at,
-        ...defaults,
+        ...materialLotDefaultsView(item, table),
       };
-    }));
+    });
   }
 
   /** 번호 스캔 찾기(FR-021) — 공장 안 자재 관리 LOT 하나와 그 공급사·품목·탭. */
