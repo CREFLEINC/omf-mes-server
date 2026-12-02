@@ -21,6 +21,7 @@ export interface InventoryCountQuery {
   countTypeCode?: string;
   statusCode?: string;
   inProgressOnly?: unknown;
+  itemTypeCode?: string[] | string;
   page?: unknown;
   size?: unknown;
 }
@@ -123,12 +124,20 @@ export class InventoryCountQueryService {
 
 export function inventoryCountWhere(query: InventoryCountQuery, terminalPlantId?: bigint): Prisma.inventory_countWhereInput {
   const warehouseId = numeric('warehouseId', query.warehouseId);
+  const itemTypes = codeList(query.itemTypeCode);
+  const and: Prisma.inventory_countWhereInput[] = [
+    ...(boolean(query.inProgressOnly) ? [{ status_code: 'IN_PROGRESS' }] : []),
+    // 범위는 DB 에 적지 않는다(#375 결정 12-02) — 담긴 품목의 유형으로 가른다. 섞인 옛 실사는 두 메뉴에 다 보인다.
+    ...(itemTypes === undefined
+      ? []
+      : [{ inventory_count_line: { some: { item: { item_type_code: { in: itemTypes } } } } }]),
+  ];
   return {
     ...(terminalPlantId === undefined ? {} : { warehouse: { plant_id: terminalPlantId } }),
     ...filter('warehouse_id', warehouseId),
     ...(query.countTypeCode === undefined ? {} : { count_type_code: query.countTypeCode }),
     ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
-    ...(boolean(query.inProgressOnly) ? { AND: [{ status_code: 'IN_PROGRESS' }] } : {}),
+    ...(and.length === 0 ? {} : { AND: and }),
     ...plannedDateWhere(query.plannedDateFrom, query.plannedDateTo),
   };
 }
@@ -218,6 +227,12 @@ function number(value: unknown): number | undefined {
   if (value === undefined || value === '') return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function codeList(raw: string[] | string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const codes = (Array.isArray(raw) ? raw : raw.split(',')).filter((code) => code !== '');
+  return codes.length === 0 ? undefined : codes;
 }
 
 function boolean(value: unknown): boolean {
