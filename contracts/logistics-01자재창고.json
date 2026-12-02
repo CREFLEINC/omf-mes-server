@@ -659,7 +659,7 @@
      "inventory"
     ],
     "summary": "재고 잔액 조회",
-    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
+    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다",
     "parameters": [
      {
       "name": "warehouseId",
@@ -919,7 +919,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 PDA 이거나 창고가 지정된 POP 이어야 하고(창고 없는 POP 은 401), 질의의 warehouseId·locationId·lotId 가 단말 공장의 것이어야 한다",
       "content": {
        "application/json": {
         "schema": {

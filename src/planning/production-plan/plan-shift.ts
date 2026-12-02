@@ -22,11 +22,3 @@ export async function assertPlanShift(
   const shift = await client.shift.findFirst({ where: { shift_id: plan.shiftId, plant_id: plantId, is_active: true }, select: { shift_id: true } });
   if (shift === null) throw one(field('plannedShiftId', ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.'));
 }
-
-/** 공장의 첫 교대 — 사용 중이고 시작 시각이 가장 이른 것. 교대를 모르는 라인 계획(옛 계획 이관 · 계획 제안)에 넣는 값이다. */
-export async function firstShiftIdOf(client: Prisma.TransactionClient, plantId: bigint): Promise<bigint | null> {
-  const shift = await client.shift.findFirst({
-    where: { plant_id: plantId, is_active: true }, orderBy: [{ start_time: 'asc' }, { shift_id: 'asc' }], select: { shift_id: true },
-  });
-  return shift?.shift_id ?? null;
-}

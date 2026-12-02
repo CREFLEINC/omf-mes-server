@@ -2641,11 +2641,26 @@ model shift {
   plant                          plant                            @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
   production_plan                production_plan[]
   production_result              production_result[]
+  shift_break                    shift_break[]
   work_order                     work_order[]
   work_order_resource_assignment work_order_resource_assignment[]
   work_session                   work_session[]
 
   @@unique([plant_id, shift_code], map: "uq_shift")
+  @@schema("mdm")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model shift_break {
+  shift_break_id BigInt   @id @default(autoincrement())
+  shift_id       BigInt
+  break_name     String   @db.VarChar(100)
+  start_time     DateTime @db.Time(6)
+  end_time       DateTime @db.Time(6)
+  created_at     DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  shift          shift    @relation(fields: [shift_id], references: [shift_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([shift_id], map: "ix_shift_break_shift")
   @@schema("mdm")
 }
 

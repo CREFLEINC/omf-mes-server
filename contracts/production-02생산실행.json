@@ -1634,7 +1634,7 @@
       }
      },
      "409": {
-      "description": "충돌 — 저장하지 않았다. 검토한 뒤 기준이 바뀌었거나 사람이 본 작성중 계획의 id·판이 지금과 다르다(PROPOSAL_CHANGED — 다시 검토하고 새 키로 보낸다) · 지울 작성중 계획에 분할 계획이 매달렸다(INVALID_STATE) · 같은 키의 처리가 진행 중(INVALID_STATE) · 같은 키로 다른 본문 또는 번호 채번 실패(DUPLICATE_KEY)",
+      "description": "충돌 — 저장하지 않았다. 검토한 뒤 기준이 바뀌었거나 사람이 본 작성중 계획의 id·판이 지금과 다르다(PROPOSAL_CHANGED — 다시 검토하고 새 키로 보낸다) · 지울 작성중 계획에 분할 계획이 매달렸다(INVALID_STATE) · 같은 키의 처리가 진행 중(INVALID_STATE) · 같은 키로 다른 본문 또는 번호 채번 실패(DUPLICATE_KEY) · LINE_SHIFT_OCCUPIED — 그 라인·날짜·교대에 살아 있는 다른 계획이 있다(meta — 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
@@ -2251,6 +2251,36 @@
       }
      },
      {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획의 공장(ERP W/O 의 공장)으로 거른다. 사용자 데이터 범위 밖 공장이면 빈 목록이다. 근거: 사용자 2026-12-02"
+     },
+     {
+      "name": "plannedLineId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획 라인으로 거른다 — 라인 없는 계획은 빠진다"
+     },
+     {
+      "name": "plannedShiftId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "계획 교대로 거른다 — 교대 없는 계획은 빠진다. plannedLineId · planDateFrom · planDateTo 와 함께 주면 한 칸(라인·날·교대)의 계획이다"
+     },
+     {
       "name": "statusCode",
       "in": "query",
       "schema": {
@@ -2406,7 +2436,7 @@
       }
      },
      "409": {
-      "description": "충돌",
+      "description": "충돌 · LINE_SHIFT_OCCUPIED — 그 라인·날짜·교대에 살아 있는 다른 계획이 있다(meta — 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
@@ -2575,7 +2605,7 @@
       }
      },
      "409": {
-      "description": "충돌",
+      "description": "충돌 · LINE_SHIFT_OCCUPIED — 그 라인·날짜·교대에 살아 있는 다른 계획이 있다(meta — 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
@@ -2745,7 +2775,7 @@
       }
      },
      "409": {
-      "description": "충돌",
+      "description": "충돌 · LINE_SHIFT_OCCUPIED — 그 라인·날짜·교대에 살아 있는 다른 계획이 있다(meta — 사용자 2026-12-02)",
       "content": {
        "application/json": {
         "schema": {
@@ -10573,9 +10603,10 @@
      "FG_WAREHOUSE_NOT_ALLOWED",
      "FG_LOCATION_OUTSIDE_WAREHOUSE",
      "PLAN_QTY_EXCEEDS_ORDER",
-     "EQUIPMENT_DOUBLE_BOOKED"
+     "EQUIPMENT_DOUBLE_BOOKED",
+     "LINE_SHIFT_OCCUPIED"
     ],
-    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
+    "description": "BLOCK 사유. 분류 BLOCKED(제안 불가 — 이 화면에서 풀 수 없다. 표시 분류라 plans 를 비우는지는 별개다): ORDER_CANCELLED 취소된 ERP W/O · BOM_DEFAULT_REQUIRED 기본 BOM 지정 필요(품목의 ERP 기본 BOM 이 없거나 둘 이상) · ROUTING_REQUIRED 공정 등록 필요(확정·유효 기간 안 Routing 이 없다) · ROUTING_DEFAULT_REQUIRED 기본 공정 지정 필요(쓸 수 있는 Routing 이 여럿인데 기본이 하나로 정해지지 않는다) · ROUTING_OPERATION_REQUIRED 고른 Routing 에 공정이 한 줄도 없다 · DRAFT_PLAN_EXCEEDS_ORDER 확정 계획이 이미 수량을 채웠는데 작성중 계획이 남았다(계획 화면에서 작성중 계획을 줄이거나 삭제한다) · FG_WAREHOUSE_UNMAPPED·FG_WAREHOUSE_INACTIVE·FG_WAREHOUSE_OTHER_PLANT·FG_WAREHOUSE_NOT_ALLOWED ERP W/O 의 SL_CD 와 코드가 같은 MES 창고가 없다·꺼져 있다·다른 공장에 있다·자재/불량/외부 창고다 — 라인 기본 위치로 대체하지 않고 완제품 위치(defaultFgLocationId)를 막는다. 위치를 골라도 풀리지 않고 창고 기준정보나 ERP 의 SL_CD 를 고친 뒤 제안을 다시 조회하면 풀린다. 분류 INPUT(보완 필요 — 화면에서 골라 확정 본문에 실으면 풀린다): WORK_ORDER_LINE_REQUIRED 공정 W/O 의 생산 라인이 정해지지 않는다(계획 라인도 없고 배정 설비도 라인에 속하지 않는다) · LINE_PLANT_MISMATCH 라인이 ERP W/O 공장의 사용 중인 라인이 아니다 · RESOURCE_PLANT_MISMATCH 설비·금형이 ERP W/O 공장 것이 아니다 · EQUIPMENT_NOT_IN_SERVICE 가동 상태가 아닌 설비 · EQUIPMENT_LINE_MISMATCH 설비가 W/O 라인이 아닌 다른 라인에 속한다(라인이 없는 설비는 된다) · MOLD_NOT_IN_SERVICE 가동 상태가 아닌 금형 · WORK_ORDER_LOCATION_REQUIRED 공정 W/O 의 기본 위치(WIP·완제품·스크랩) 가운데 빈 것이 있다 · LOCATION_INVALID 기본 위치가 이 공장의, 자재·생산창고가 아닌 사용 중인 창고의 사용 중인 위치가 아니다(완제품 위치는 SL_CD 가 없을 때 외부창고·불량창고도 아니어야 한다) · FG_LOCATION_OUTSIDE_WAREHOUSE 확정 본문 전용 — 완제품 위치가 SL_CD 창고 안이 아니다(제안은 늘 그 창고의 위치를 낸다) · PLAN_QTY_EXCEEDS_ORDER 작성중 계획 수량을 더하면 ERP W/O 수량을 넘는다(수량을 줄인다). · LINE_SHIFT_OCCUPIED(INPUT) 작성중 계획의 라인·계획일·교대에 살아 있는 다른 생산계획이 있다 — 한 칸에 계획 하나(사용자 2026-12-02). 계획 교대나 계획일을 바꾸면 풀린다. 확정은 같은 판정을 409 LINE_SHIFT_OCCUPIED 로 낸다. ⭐ 라인·설비·금형·위치 사유는 확정(POST …:confirm-plan-proposal)의 400 과 같은 판정·같은 코드다 — CONFIRMABLE 제안을 그대로 확정하면 이 판정으로 막히지 않는다."
    },
    "ProductionPlanProposalReason": {
     "type": "object",
@@ -10653,7 +10684,8 @@
        "MOLD_LIFE_EXCEEDED",
        "EQUIPMENT_DOUBLE_BOOKED",
        "PLAN_DATE_HOLIDAY",
-       "PLAN_DATE_UNDETERMINED"
+       "PLAN_DATE_UNDETERMINED",
+       "LINE_SHIFT_OCCUPIED"
       ],
       "description": "BLOCK 은 ProductionPlanProposalReasonCode 의 값. WARN 은 4M 점검(GET /production/work-orders/{workOrderId}/validation)의 WARN 코드와 같은 판정이다. 예외로 PLAN_DATE_HOLIDAY(계획일이 휴일)·PLAN_DATE_UNDETERMINED(계획일 판정 불가)는 계획 단위 WARN 이고 field 는 planDate 다 — 확정을 막지 않는다. EQUIPMENT_DOUBLE_BOOKED 는 BLOCK이며 저장된 다른 MES W/O(단일/N 설비 배정)와 이 제안의 다른 공정 W/O 를 함께 본다(재검증과 같은 비교)",
       "example": "WORK_ORDER_LINE_REQUIRED"
@@ -10689,6 +10721,7 @@
      "routingCode",
      "routingVersion",
      "plannedLineId",
+     "plannedShiftId",
      "workOrders",
      "issues"
     ],
@@ -10790,6 +10823,15 @@
       "format": "int64",
       "example": 1001,
       "description": "NEW 는 null — 라인은 공정 W/O 마다 정한다. EXISTING_DRAFT 는 저장값"
+     },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). EXISTING_DRAFT 는 라인을 정한 작성중 계획의 저장값, NEW 와 라인 없는 계획은 null. 제안은 교대를 대신 고르지 않는다 — 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 issues 에 LINE_SHIFT_OCCUPIED(field plannedShiftId)를 싣는다. 확정 본문의 같은 칸(plans[].plannedShiftId)에 싣는다"
      },
      "saved": {
       "$ref": "#/components/schemas/ProductionPlanProposalSaved"
@@ -11023,7 +11065,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "제안하지 않는다(늘 null — 계획 시각은 근무일 하루). 사람이 고르면 확정 본문에 싣고, 서버가 그 교대로 계획 시각을 정한다"
+      "description": "제안하지 않는다(늘 null). 제안의 계획 시각은 계획 교대(plans[].plannedShiftId)가 있으면 그 교대의 시작~끝, 없으면 근무일 하루다. 사람이 공정의 교대를 고르면 확정 본문에 싣고, 서버가 그 교대로 계획 시각을 정한다"
      },
      "defaultFgLocationId": {
       "type": [
@@ -11694,6 +11736,15 @@
       "example": 1001,
       "description": "계획 라인. null 이면 라인을 공정 W/O 마다 정한다"
      },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+     },
      "fgWarehouseOverride": {
       "type": [
        "object",
@@ -11790,7 +11841,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "생략·null = 근무일 하루. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -12314,6 +12365,15 @@
       "example": 1001,
       "description": "계획 라인. null 이면 라인을 공정 W/O 마다 정한다"
      },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+     },
      "fgWarehouseOverride": {
       "type": [
        "object",
@@ -12412,7 +12472,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "생략·null = 근무일 하루. 그 공장의 활성 교대가 아니면 400 INVALID"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -12513,7 +12573,7 @@
       "items": {
        "$ref": "#/components/schemas/ErrorItem"
       },
-      "description": "확정이 400 으로 낼 오류 — 같은 code·같은 field(본문 경로)·같은 문장. 확정은 첫 단계에서 멈추지만 재검증은 본문 검증과 수량 합계(PLAN_QTY_EXCEEDS_ORDER)를 함께 낸다. 취소된 ERP W/O 는 screen STATE_LOCKED, OA 자동 W/O 공장의 ERP W/O 는 screen AUTO_WORK_ORDER_PLANT 하나다. 비면 검증을 통과했다. 생산 라인·생산품 입고 위치이 비었으면 그 칸 REQUIRED(확정 본문은 계약 가드가 막는다). 확정이 409 INVALID_STATE 로 낼 「지울 작성중 계획에 분할 계획이 매달림」도 같은 문장의 screen INVALID_STATE 로 싣는다"
+      "description": "확정이 400 으로 낼 오류 — 같은 code·같은 field(본문 경로)·같은 문장. 확정은 첫 단계에서 멈추지만 재검증은 본문 검증과 수량 합계(PLAN_QTY_EXCEEDS_ORDER)를 함께 낸다. 취소된 ERP W/O 는 screen STATE_LOCKED, OA 자동 W/O 공장의 ERP W/O 는 screen AUTO_WORK_ORDER_PLANT 하나다. 비면 검증을 통과했다. 생산 라인·생산품 입고 위치이 비었으면 그 칸 REQUIRED(확정 본문은 계약 가드가 막는다). 확정이 409 INVALID_STATE 로 낼 「지울 작성중 계획에 분할 계획이 매달림」도 같은 문장의 screen INVALID_STATE 로 싣는다 확정이 409 로 내는 한 칸에 계획 하나(LINE_SHIFT_OCCUPIED)도 여기에 싣는다 — field 는 plans[i].plannedShiftId."
      },
      "warnings": {
       "type": "array",
@@ -12657,6 +12717,7 @@
      "plannedQty",
      "routingId",
      "plannedLineId",
+      "plannedShiftId",
      "workOrders",
      "splitFromPlanKey",
      "bomId",
@@ -12717,6 +12778,15 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "plannedShiftId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "본문의 계획 교대 그대로(없으면 null)"
      },
      "workOrders": {
       "type": "array",
@@ -13182,6 +13252,11 @@
       "format": "int64",
       "example": 1001
      },
+     "productionOrderNo": {
+      "type": "string",
+      "example": "값",
+      "description": "계획이 속한 ERP W/O 의 번호(MES) — 목록·단건·등록·수정·확정 응답에 모두 싣는다. 근거: 사용자 2026-12-02"
+     },
      "planNo": {
       "type": "string",
       "example": "값"
@@ -13251,6 +13326,7 @@
     "required": [
      "productionPlanId",
      "productionOrderId",
+     "productionOrderNo",
      "planNo",
      "planDate",
      "plannedQty",
@@ -15872,9 +15948,10 @@
        "ALREADY_CANCELLED",
        "NOT_SHORT",
        "STOCK_UNCONFIRMED",
-       "FINAL_CLOSE_BLOCKED"
+       "FINAL_CLOSE_BLOCKED",
+       "LINE_SHIFT_OCCUPIED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons).",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다.",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -15900,7 +15977,7 @@
      },
      "meta": {
       "type": "object",
-      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020)",
+      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획",
       "properties": {
        "pendingCount": {
         "type": "integer",
@@ -15909,6 +15986,53 @@
        "availableQty": {
         "type": "number",
         "example": 5
+       },
+       "field": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸을 고를 본문 칸(plannedShiftId · 계획 제안 확정은 plans[i].plannedShiftId)",
+        "example": "plannedShiftId"
+       },
+       "productionLineId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 생산 라인"
+       },
+       "planDate": {
+        "type": "string",
+        "format": "date",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 계획일"
+       },
+       "shiftId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "LINE_SHIFT_OCCUPIED — 겹친 칸의 교대"
+       },
+       "productionPlanId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "LINE_SHIFT_OCCUPIED — 그 칸에 먼저 있는 계획"
+       },
+       "planNo": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 번호"
+       },
+       "productionOrderId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O"
+       },
+       "productionOrderNo": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O 번호(MES)"
+       },
+       "erpOrderNo": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 먼저 있는 계획의 ERP W/O 번호(ERP). 없으면 키가 없다"
+       },
+       "otherField": {
+        "type": "string",
+        "description": "LINE_SHIFT_OCCUPIED — 계획 제안 확정에서 같은 요청의 다른 계획과 칸이 겹쳤을 때 그 다른 계획의 본문 칸(plans[i].plannedShiftId). 이때는 먼저 있는 계획 칸(productionPlanId 등)이 없다",
+        "example": "plans[0].plannedShiftId"
        },
        "reasons": {
         "type": "array",
