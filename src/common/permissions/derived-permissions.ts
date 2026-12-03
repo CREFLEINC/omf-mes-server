@@ -37,6 +37,8 @@
  * ⚠ 2026-12-01 — 피처 021(omf-all-around#374)이 PDA 생산창고 출고(M-01-16)를 더했다 — 피킹 지시 목록을 함께 쓴다(질의
  * wholeLot). 목록은 계약이 403 을 선언하지 않아 가드가 보지 않지만 화면 → 오퍼레이션 근거로 손으로 더했다. 다시 돌리면 빠진다.
  *
+ * ⚠ 2026-12-03 — 제품 폐기 요청(W-04-10) 화면을 없앴다(omf-all-around#395 · 재고 현황 관리의 「폐기」 탭 · [일괄 폐기]로 옮김).
+ * 그 화면 몫을 재고 현황 관리(W-01-07 — 자재 · 제품 현황 관리 탭이 함께 쓰는 권한)로 옮겼다. 다시 돌리면 되살아난다.
  * ⚠ 2026-12-03 — 재고조정(W-01-12) 탭을 없애고 조정을 재고 현황 관리(W-01-07)로 옮겼다(사용자 결정 · omf-all-around#394).
  * 권한 설정에서도 그 화면을 뺐다 — 조정 등록 · 상신과 결재 상세 조회 몫을 W-01-07 로 손으로 옮겼다. 다시 돌리면 되살아난다.
  */
@@ -44,8 +46,8 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'DELETE /app/sessions/current': ['W-CO-01'],
   'DELETE /planning/production-plans/{productionPlanId}': ['W-02-02'],
   'GET /app/approval-requests': ['W-01-13', 'W-CO-09'],
-  'GET /app/approval-requests/{approvalRequestId}': ['W-01-06', 'W-01-07', 'W-01-13', 'W-04-02', 'W-04-10', 'W-CO-09'],
-  'GET /app/approval-routes': ['W-01-06', 'W-04-10'],
+  'GET /app/approval-requests/{approvalRequestId}': ['W-01-06', 'W-01-07', 'W-01-13', 'W-04-02', 'W-CO-09'],
+  'GET /app/approval-routes': ['W-01-06', 'W-01-07'],
   'GET /app/attachments/{attachmentId}/content': ['W-CO-08'],
   'GET /app/document-issues': ['P-04-02', 'P-04-04', 'W-05-13'],
   'GET /app/document-issues/summary': ['P-02-05', 'P-04-02', 'W-05-13'],
@@ -107,7 +109,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'GET /maintenance/orders': ['W-05-03', 'W-05-06'],
   'GET /mdm/business-units': ['W-06-23'],
   'GET /mdm/code-groups': ['W-06-20'],
-  'GET /mdm/code-values': ['M-01-01', 'M-01-04', 'M-01-05', 'M-01-06', 'M-01-07', 'M-01-08', 'M-01-09', 'M-01-10', 'M-01-11', 'M-04-03', 'M-04-04', 'M-05-02', 'M-CO-01', 'P-01-01', 'P-02-01', 'P-02-02', 'P-02-03', 'P-02-04', 'P-02-06', 'P-02-07', 'P-02-10', 'P-02-11', 'P-04-01', 'P-04-04', 'P-05-01', 'P-05-02', 'W-01-01', 'W-01-03', 'W-01-04', 'W-01-05', 'W-01-06', 'W-01-07', 'W-01-10', 'W-01-13', 'W-02-01', 'W-02-02', 'W-02-04', 'W-02-05', 'W-02-06', 'W-02-07', 'W-02-08', 'W-02-10', 'W-03-01', 'W-03-02', 'W-03-03', 'W-03-05', 'W-04-01', 'W-04-02', 'W-04-03', 'W-04-06', 'W-04-07', 'W-04-08', 'W-04-10', 'W-04-11', 'W-04-12', 'W-05-04', 'W-05-05', 'W-05-06', 'W-05-09', 'W-05-11', 'W-05-12', 'W-05-13', 'W-06-01', 'W-06-02', 'W-06-04', 'W-06-05', 'W-06-06', 'W-06-07', 'W-06-09', 'W-06-10', 'W-06-11', 'W-06-17', 'W-06-18', 'W-06-20', 'W-06-21', 'W-06-22', 'W-06-23', 'W-CO-02', 'W-CO-06', 'W-CO-09'],
+  'GET /mdm/code-values': ['M-01-01', 'M-01-04', 'M-01-05', 'M-01-06', 'M-01-07', 'M-01-08', 'M-01-09', 'M-01-10', 'M-01-11', 'M-04-03', 'M-04-04', 'M-05-02', 'M-CO-01', 'P-01-01', 'P-02-01', 'P-02-02', 'P-02-03', 'P-02-04', 'P-02-06', 'P-02-07', 'P-02-10', 'P-02-11', 'P-04-01', 'P-04-04', 'P-05-01', 'P-05-02', 'W-01-01', 'W-01-03', 'W-01-04', 'W-01-05', 'W-01-06', 'W-01-07', 'W-01-10', 'W-01-13', 'W-02-01', 'W-02-02', 'W-02-04', 'W-02-05', 'W-02-06', 'W-02-07', 'W-02-08', 'W-02-10', 'W-03-01', 'W-03-02', 'W-03-03', 'W-03-05', 'W-04-01', 'W-04-02', 'W-04-03', 'W-04-06', 'W-04-07', 'W-04-08', 'W-04-11', 'W-04-12', 'W-05-04', 'W-05-05', 'W-05-06', 'W-05-09', 'W-05-11', 'W-05-12', 'W-05-13', 'W-06-01', 'W-06-02', 'W-06-04', 'W-06-05', 'W-06-06', 'W-06-07', 'W-06-09', 'W-06-10', 'W-06-11', 'W-06-17', 'W-06-18', 'W-06-20', 'W-06-21', 'W-06-22', 'W-06-23', 'W-CO-02', 'W-CO-06', 'W-CO-09'],
   'GET /mdm/equipment-inspection-items': ['W-05-12'],
   'GET /mdm/equipments': ['M-05-01', 'M-05-02', 'W-05-10', 'W-05-11'],
   'GET /mdm/equipments/{equipmentId}': ['W-05-12'],
@@ -118,7 +120,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'GET /mdm/locations/{locationId}': ['P-04-04'],
   'GET /mdm/molds': ['P-02-03', 'P-05-01', 'W-05-02'],
   'GET /mdm/molds/{moldId}': ['P-02-03', 'P-02-11', 'P-04-04', 'P-05-01', 'W-05-01'],
-  'GET /mdm/partners': ['M-01-01', 'W-01-06', 'W-04-10', 'W-06-19', 'W-06-21', 'W-06-22'],
+  'GET /mdm/partners': ['M-01-01', 'W-01-06', 'W-01-07', 'W-06-19', 'W-06-21', 'W-06-22'],
   'GET /mdm/partners/{partnerId}': ['M-01-04', 'W-06-19'],
   'GET /mdm/partners/{partnerId}/roles': ['W-06-19'],
   'GET /mdm/plants': ['W-06-21', 'W-06-23'],
@@ -150,7 +152,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'GET /quality/defect-records': ['M-02-02'],
   'GET /quality/defect-records/distribution': ['W-03-05'],
   'GET /quality/disposition-candidates': ['W-04-07'],
-  'GET /quality/disposition-decisions': ['W-04-07', 'W-04-10', 'W-04-11'],
+  'GET /quality/disposition-decisions': ['W-01-07', 'W-04-07', 'W-04-11'],
   'GET /quality/disposition-decisions/{dispositionDecisionId}': ['W-04-11'],
   'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items': ['W-01-01'],
   'GET /quality/inspection-requests': ['P-02-04', 'W-01-01', 'W-01-13', 'W-04-03'],
@@ -195,9 +197,9 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'POST /inventory/handling-units/{handlingUnitId}:pack': ['P-04-01'],
   'POST /logistics/document-progress/{documentTypeCode}/{documentId}:cancel': ['W-01-13'],
   'POST /logistics/document-progress/{documentTypeCode}/{documentId}:request-cancel': ['W-01-13'],
-  'POST /logistics/goods-issues': ['M-01-08', 'W-01-05', 'W-01-06', 'W-04-10'],
-  'POST /logistics/goods-issues/{goodsIssueId}:post': ['W-01-06', 'W-04-10'],
-  'POST /logistics/goods-issues/{goodsIssueId}:request-approval': ['W-01-06', 'W-04-10'],
+  'POST /logistics/goods-issues': ['M-01-08', 'W-01-05', 'W-01-06', 'W-01-07'],
+  'POST /logistics/goods-issues/{goodsIssueId}:post': ['W-01-06', 'W-01-07'],
+  'POST /logistics/goods-issues/{goodsIssueId}:request-approval': ['W-01-06', 'W-01-07'],
   'POST /logistics/goods-receipts': ['M-04-04', 'W-01-10', 'W-04-06'],
   'POST /logistics/inbound-receipts': ['M-01-01'],
   'POST /logistics/inbound-receipts:split': ['W-01-03'],
