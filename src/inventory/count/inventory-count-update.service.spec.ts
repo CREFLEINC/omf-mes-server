@@ -247,6 +247,24 @@ describe('위치별 재고 실사 입력', () => {
     expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
   });
 
+  it('이미 저장된 자릿수 초과 값을 그대로 다시 보내는 줄은 막지 않는다', async () => {
+    const { service, tx } = fixture({ uomScale: 0 });
+    const old = existingLine(101n, 1, 21n, 31n, 10);
+    old.counted = true;
+    old.counted_qty = new Prisma.Decimal(200.5);
+    old.variance_reason_code = 'COUNT_ERROR';
+    mockOf(tx.inventory_count_line.findMany).mockResolvedValue([old]);
+
+    await expect(service.replaceWithin(tx, 91,
+      body([line({ countedQty: 200.5, varianceReasonCode: undefined })]), { appUserId: 71 }))
+      .resolves.toEqual(RESPONSE);
+    await expect(service.replaceWithin(tx, 91,
+      body([line({ countedQty: 200.25, varianceReasonCode: 'COUNT_ERROR' })]), { appUserId: 71 }))
+      .rejects.toMatchObject({ response: { errors: [expect.objectContaining({
+        field: 'lines.0.countedQty', code: 'RANGE',
+      })] } });
+  });
+
   it('단위 소수 자릿수 안의 countedQty는 통과한다', async () => {
     const { service, tx } = fixture({ uomScale: 2 });
 
@@ -456,8 +474,25 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
 
     await expect(service.replaceWithin(tx, 91, body([
       line({ countedQty: 8, varianceReasonCode: 'MISPLACED' }),
-    ]), { appUserId: 71 })).rejects.toMatchObject({ status: 400 });
+    ]), { appUserId: 71 })).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({
+        field: 'lines.0.varianceReasonCode', code: 'STATE_LOCKED',
+        message: expect.stringContaining('차이 사유를 바꿀 수 없습니다'),
+      })] },
+    });
     expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+  });
+
+  it('같은 수량에 사유를 생략하고 계수 시각만 새로 보내면 저장된 사유 유지로 보고 통과한다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+
+    await expect(service.replaceWithin(tx, 91, body([
+      line({ countedQty: 8, varianceReasonCode: undefined, countedAt: LATER }),
+    ]), { appUserId: 71 })).resolves.toEqual(RESPONSE);
+    const updated = mockOf(tx.inventory_count_line.update).mock.calls
+      .map(([arg]) => (arg as { where: { inventory_count_line_id: bigint } }).where.inventory_count_line_id);
+    expect(updated).toEqual([]);
   });
 
   it('그 줄을 빼고 보내 미실사로 되돌리려 하면 거절한다', async () => {
