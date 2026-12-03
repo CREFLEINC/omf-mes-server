@@ -94,6 +94,7 @@ export class InventoryCountCreateService {
     appUserId: number,
   ): Promise<{ detail: InventoryCountDetail; versionNo: number }> {
     const scoped = input.itemTypeCode !== undefined && input.itemTypeCode.length > 0;
+    await assertNoOpenCount(tx, warehouseId, scoped ? input.itemTypeCode : undefined);
     const snapshot = await snapshotOf(tx, warehouseId, scoped ? input.itemTypeCode : undefined);
     // 범위는 DB 에 적지 않고 담긴 품목으로 가린다(#375 결정 12-02) — 빈 실사는 어느 메뉴의 것인지 알 수 없어 만들지 않는다.
     if (scoped && snapshot.length === 0) {
@@ -140,6 +141,44 @@ export class InventoryCountCreateService {
       select: { inventory_count_id: true },
     });
     return this.queries.getWithin(tx, Number(created.inventory_count_id));
+  }
+}
+
+/**
+ * 한 창고에 진행 중인 실사는 하나다(omf-all-around#393). 범위(#375)는 DB 에 없어 담긴 품목으로 겹침을
+ * 가린다 — 자재 실사와 제품 실사는 같은 창고에서 함께 열 수 있고, 라인이 없거나 범위 없는 실사는 창고 전체다.
+ * 운영에 이미 겹친 실사가 있을 수 있어 유일 색인 대신 창고별 advisory 잠금으로 동시 개시를 줄 세운다.
+ */
+async function assertNoOpenCount(
+  tx: Prisma.TransactionClient,
+  warehouseId: bigint,
+  itemTypeCodes: string[] | undefined,
+): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`inventory-count-open:${warehouseId}`}, 0))::text`;
+  const open = await tx.inventory_count.findFirst({
+    where: {
+      warehouse_id: warehouseId,
+      status_code: { in: ['PLANNED', 'IN_PROGRESS'] },
+      ...(itemTypeCodes === undefined
+        ? {}
+        : {
+            OR: [
+              { inventory_count_line: { none: {} } },
+              { inventory_count_line: { some: { item: { item_type_code: { in: itemTypeCodes } } } } },
+            ],
+          }),
+    },
+    orderBy: { inventory_count_id: 'asc' },
+    select: { inventory_count_no: true },
+  });
+  if (open !== null) {
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      field(
+        'warehouseId',
+        ERROR_CODE.STATE_LOCKED,
+        `진행 중인 실사가 있는 창고입니다. 그 실사를 마감한 뒤 여세요. (${open.inventory_count_no})`,
+      ),
+    ]);
   }
 }
 

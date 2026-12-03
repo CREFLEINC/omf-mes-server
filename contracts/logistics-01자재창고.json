@@ -1160,7 +1160,7 @@
      "inventory"
     ],
     "summary": "실사 개시",
-    "description": "라인은 서버가 장부에서 만든다 — 화면이 대상을 열거하지 않는다. 근거: W-01-04 §5-7",
+    "description": "라인은 서버가 장부에서 만든다 — 화면이 대상을 열거하지 않는다. 근거: W-01-04 §5-7\n\n한 창고에 진행 중인 실사(PLANNED·IN_PROGRESS)는 하나다(omf-all-around#393) — 이미 있으면 400 `STATE_LOCKED`(field `warehouseId`, 「진행 중인 실사가 있는 창고입니다. 그 실사를 마감한 뒤 여세요. (실사번호)」). itemTypeCode 범위를 주면 그 유형 품목이 담긴 실사·라인 없는 실사와만 겹친 것으로 본다 — 자재 실사와 제품 실사는 같은 창고에서 함께 열 수 있다. 범위 없이 열면 진행 중인 실사 전부와 겹친다. 동시에 연 요청도 창고 단위로 줄 세워 하나만 통과한다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
