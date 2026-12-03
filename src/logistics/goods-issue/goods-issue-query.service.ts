@@ -28,6 +28,8 @@ export interface GoodsIssueQuery {
   lotId?: unknown;
   awaitingShopfloorReceiptOnly?: unknown;
   q?: string;
+  /** 출고일시 정렬(omf-all-around#395) — `issuedAt,asc` 면 오래된 출고가 위, 그 밖은 최신순. */
+  sort?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -96,8 +98,11 @@ export class GoodsIssueQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.goods_issue.findMany({
         where,
-        // 계약 침묵 — 입고·P/O 선례(최신 우선 · tie-break 는 PK).
-        orderBy: [{ issued_at: 'desc' }, { goods_issue_id: 'desc' }],
+        // 기본 최신 우선(입고·P/O 선례 · tie-break 는 PK). `issuedAt,asc` 면 오래된 순(omf-all-around#395).
+        orderBy:
+          query.sort === 'issuedAt,asc'
+            ? [{ issued_at: 'asc' }, { goods_issue_id: 'asc' }]
+            : [{ issued_at: 'desc' }, { goods_issue_id: 'desc' }],
         skip: page.skip,
         take: page.take,
       }),
