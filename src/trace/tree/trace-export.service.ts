@@ -24,7 +24,7 @@ export const TRACE_EXPORT_ROW_CAP = 100_000;
 
 type Cell = string | number | null;
 /* eslint-disable @typescript-eslint/no-explicit-any -- 항목 칸은 종류마다 다르다(계약 TraceGraphNode) */
-const numberOf = (node: any): string => node.lot?.lotNo ?? node.workOrder?.workOrderNo ?? node.shipment?.shipmentNo ?? node.handlingUnitNo ?? node.serialNo
+const numberOf = (node: any): string => node.lot?.lotNo ?? node.workOrder?.workOrderNo ?? node.shipment?.shipmentNo ?? node.serialNo
   ?? node.inboundLot?.inboundLotNo ?? (node.location === undefined ? node.nodeKey : `${named(node.warehouse)} / ${named(node.location)}`);
 
 /** 시트 문맥 — 언어 문구와 LOT 상태 코드 이름(LOT_STATUS 공통코드). */

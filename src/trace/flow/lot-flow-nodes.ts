@@ -49,12 +49,9 @@ export interface MaterialSide {
 export interface ProductSide {
   /** 생산입고(취소 제외), 입고 일시순. */
   productionReceipts: ReceiptNode[];
-  /** 열린 상자(포장 중)도 싣는다 — 단계·포장 수는 확정(PACKED)만 센다. */
-  packages: { handlingUnitId: number; handlingUnitNo: string; handlingUnitTypeCode: string; statusCode: string; qty: number;
-    shippingUnit: { shippingUnitId: number; shippingUnitNo: string } | null }[];
-  /** 출하(취소 제외) — 출하·취급 단위마다 한 줄, 출하 일시순. 포장 없이 LOT 을 직접 배분했으면 취급 단위 번호가 null. */
+  /** 출하(취소 제외) — 출하마다 한 줄, 출하 일시순. */
   shipments: { shipmentId: number; shipmentNo: string; shippedAt: string | null; statusCode: string; customer: Named;
-    qty: number; handlingUnitNo: string | null }[];
+    qty: number }[];
 }
 
 /** 같은 id 묶음으로 읽은 표에서 꺼낸다 — 비면 조회끼리 어긋난 것이라 구현 오류다. */
@@ -145,52 +142,30 @@ export async function materialSides(prisma: PrismaService, lotIds: readonly bigi
 
 export async function productSides(prisma: PrismaService, lotIds: readonly bigint[]): Promise<Map<bigint, ProductSide>> {
   if (lotIds.length === 0) return new Map();
-  const [receipts, packages, shipments] = await Promise.all([
+  const [receipts, shipments] = await Promise.all([
     receiptsOf(prisma, lotIds, 'PRODUCT'),
     prisma.$queryRawUnsafe<{
-      lot_id: bigint; handling_unit_id: bigint; handling_unit_no: string; handling_unit_type_code: string; status_code: string; qty: unknown;
-      shipping_unit_id: bigint | null; shipping_unit_no: string | null;
-    }[]>(
-      `SELECT hc.lot_id, hu.handling_unit_id, hu.handling_unit_no, hu.handling_unit_type_code, hu.status_code, SUM(hc.qty) AS qty,
-              su.shipping_unit_id, su.shipping_unit_no
-         FROM inventory.handling_unit_content hc
-         JOIN inventory.handling_unit hu ON hu.handling_unit_id = hc.handling_unit_id
-         LEFT JOIN logistics.shipping_unit_handling_unit suh ON suh.handling_unit_id = hu.handling_unit_id
-         LEFT JOIN logistics.shipping_unit su ON su.shipping_unit_id = suh.shipping_unit_id
-        WHERE hc.lot_id = ANY($1::bigint[])
-        GROUP BY hc.lot_id, hu.handling_unit_id, su.shipping_unit_id
-        ORDER BY hu.handling_unit_no`, [...lotIds],
-    ),
-    prisma.$queryRawUnsafe<{
       lot_id: bigint; shipment_id: bigint; shipment_no: string; shipped_at: Date | null; status_code: string;
-      partner_id: bigint; partner_code: string; partner_name: string; qty: unknown; handling_unit_no: string | null;
+      partner_id: bigint; partner_code: string; partner_name: string; qty: unknown;
     }[]>(
       `SELECT a.lot_id, s.shipment_id, s.shipment_no, s.shipped_at, s.status_code,
-              c.partner_id, c.partner_code, c.partner_name, SUM(a.allocated_qty) AS qty, hu.handling_unit_no
+              c.partner_id, c.partner_code, c.partner_name, SUM(a.allocated_qty) AS qty
          FROM logistics.shipment_lot_allocation a
          JOIN logistics.shipment_line sl ON sl.shipment_line_id = a.shipment_line_id
          JOIN logistics.shipment s ON s.shipment_id = sl.shipment_id
          JOIN logistics.shipment_request sr ON sr.shipment_request_id = s.shipment_request_id
          JOIN mdm.partner c ON c.partner_id = sr.customer_id
-         LEFT JOIN inventory.handling_unit hu ON hu.handling_unit_id = a.handling_unit_id
         WHERE a.lot_id = ANY($1::bigint[]) AND s.status_code <> ${SHIPMENT_CANCELLED}
-        GROUP BY a.lot_id, s.shipment_id, c.partner_id, hu.handling_unit_no
-        ORDER BY s.shipped_at, s.shipment_id, hu.handling_unit_no`, [...lotIds],
+        GROUP BY a.lot_id, s.shipment_id, c.partner_id
+        ORDER BY s.shipped_at, s.shipment_id`, [...lotIds],
     ),
   ]);
-  const packOf = groupBy(packages, (row) => ({
-    handlingUnitId: Number(row.handling_unit_id), handlingUnitNo: row.handling_unit_no, handlingUnitTypeCode: row.handling_unit_type_code,
-    statusCode: row.status_code,
-    qty: Number(row.qty),
-    shippingUnit: row.shipping_unit_id === null ? null : { shippingUnitId: Number(row.shipping_unit_id), shippingUnitNo: row.shipping_unit_no ?? '' },
-  }));
   const shipOf = groupBy(shipments, (row) => ({
     shipmentId: Number(row.shipment_id), shipmentNo: row.shipment_no, shippedAt: row.shipped_at?.toISOString() ?? null,
     statusCode: row.status_code, customer: named(row.partner_id, row.partner_code, row.partner_name), qty: Number(row.qty),
-    handlingUnitNo: row.handling_unit_no,
   }));
   return new Map(lotIds.map((lotId) => [lotId, {
-    productionReceipts: receipts.get(lotId) ?? [], packages: packOf.get(lotId) ?? [], shipments: shipOf.get(lotId) ?? [],
+    productionReceipts: receipts.get(lotId) ?? [], shipments: shipOf.get(lotId) ?? [],
   }]));
 }
 

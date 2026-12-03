@@ -2,7 +2,7 @@
  * LOT 추적 정방향·역방향(장부 P-119) — 사슬 하나로 목록 둘과 LOT 하나의 사슬 둘을 본다.
  *
  * 자재 LOT M1 ─ 입하(공급사 LOT)·자재입고
- *   ├ W/O G(계보) → 생산 LOT G1 ─ 생산입고(+취소 완료 1)·포장(확정 HU1 · 열린 HU2)·출하(HU1 로 · LOT 직접 · 취소 1)
+ *   ├ W/O G(계보) → 생산 LOT G1 ─ 생산입고(+취소 완료 1)·출하(둘 · 취소 1)
  *   │                               (G2 는 실적 없는 선발행 슬롯 — 안 보여야 한다)
  *   ├ W/O L(계보 없음) → L1 (W/O 단위 추정)
  *   ├ W/O N(실적 없음) → 이은 LOT 없음(linkBasis null)
@@ -92,15 +92,15 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
 
       conforms('/trace/material-lot-flows', body);
       expect(no(body.items)).toEqual([`${PREFIX}-M2`, `${PREFIX}-M1`]);
-      expect(body.stageCounts).toEqual({ RECEIVED: 1, CONSUMED: 0, PRODUCED: 0, PRODUCTION_RECEIVED: 0, PACKED: 0, SHIPPED: 1 });
+      expect(body.stageCounts).toEqual({ RECEIVED: 1, CONSUMED: 0, PRODUCED: 0, PRODUCTION_RECEIVED: 0, SHIPPED: 1 });
       const m1 = body.items[1];
       expect(m1).toMatchObject({
         currentStageCode: 'SHIPPED', basis: 'WORK_ORDER_ESTIMATE', receivedQty: 100, consumedQty: 50,
         inbound: { inboundReceiptNo: `${PREFIX}-IR`, supplierLotNo: 'SUP-LOT-1', supplier: { code: `${PREFIX}-SUP` } },
-        // 포장은 확정(PACKED) 상자만, 출하는 취소를 빼고 HU 로 나간 것과 LOT 직접 배분을 함께 센다.
+        // 출하는 취소를 빼고 센다.
         stages: {
           received: { count: 1 }, consumed: { workOrderCount: 5 }, produced: { lotCount: 3 },
-          productionReceived: { lotCount: 1 }, packed: { lotCount: 1, handlingUnitCount: 1 }, shipped: { lotCount: 1, shipmentCount: 2 },
+          productionReceived: { lotCount: 1 }, shipped: { lotCount: 1, shipmentCount: 2 },
         },
       });
       // 투입 없음 — 추정 이음이 없으니 근거도 없다(화면이 「추정 포함」을 띄우지 않는다).
@@ -108,7 +108,7 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
     });
 
     it('단계로 거르면 그 단계만 오지만 단계별 건수는 그대로다', async () => {
-      const body = (await get('material-lot-flows', { ...query(), currentStageCode: 'RECEIVED,PACKED' }).expect(200)).body as Body;
+      const body = (await get('material-lot-flows', { ...query(), currentStageCode: 'RECEIVED,PRODUCED' }).expect(200)).body as Body;
 
       expect(no(body.items)).toEqual([`${PREFIX}-M2`]);
       expect(body.page.total).toBe(1);
@@ -119,7 +119,7 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
       const body = (await get('material-lot-flows', { ...query(), supplierId: Number(ids.supplier) }).expect(200)).body as Body;
 
       expect(no(body.items)).toEqual([`${PREFIX}-M1`]);
-      expect(body.stageCounts).toEqual({ RECEIVED: 0, CONSUMED: 0, PRODUCED: 0, PRODUCTION_RECEIVED: 0, PACKED: 0, SHIPPED: 1 });
+      expect(body.stageCounts).toEqual({ RECEIVED: 0, CONSUMED: 0, PRODUCED: 0, PRODUCTION_RECEIVED: 0, SHIPPED: 1 });
     });
 
     it('입하 번호로 집으면 기간 없이도 된다', async () => {
@@ -170,12 +170,11 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
       expect(no(byNo[`${PREFIX}-WO-G`].productionLots)).toEqual([`${PREFIX}-G1`]);
       expect(byNo[`${PREFIX}-WO-G`].productionLots[0]).toMatchObject({
         linkBasis: 'LOT_GENEALOGY_ESTIMATE', goodQty: 40, consumedFurther: 0, cyclic: false,
-        // 취소 완료 입고·취소 출하는 빠지고, 한 LOT 이 상자 둘·출하 둘로 나뉜다.
+        // 취소 완료 입고·취소 출하는 빠지고, 한 LOT 이 출하 둘로 나뉜다.
         productionReceipts: [{ goodsReceiptNo: `${PREFIX}-GR-G1`, qty: 40 }],
-        packages: [{ handlingUnitNo: `${PREFIX}-HU1`, statusCode: 'PACKED', qty: 30 }, { handlingUnitNo: `${PREFIX}-HU2`, statusCode: 'OPEN', qty: 5 }],
         shipments: [
-          { shipmentNo: `${PREFIX}-SH1`, qty: 30, handlingUnitNo: `${PREFIX}-HU1`, customer: { code: `${PREFIX}-CUS` } },
-          { shipmentNo: `${PREFIX}-SH2`, qty: 5, handlingUnitNo: null },
+          { shipmentNo: `${PREFIX}-SH1`, qty: 30, customer: { code: `${PREFIX}-CUS` } },
+          { shipmentNo: `${PREFIX}-SH2`, qty: 5 },
         ],
       });
       expect(byNo[`${PREFIX}-WO-G`].productionLots[0].productionReceipts).toHaveLength(1);
@@ -217,12 +216,12 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
 
       conforms('/trace/product-lot-flows', body);
       expect(no(body.items).sort()).toEqual([`${PREFIX}-G1`, `${PREFIX}-L1`]);
-      expect(body.stageCounts).toEqual({ PRODUCED: 1, PRODUCTION_RECEIVED: 0, PACKED: 0, SHIPPED: 1 });
+      expect(body.stageCounts).toEqual({ PRODUCED: 1, PRODUCTION_RECEIVED: 0, SHIPPED: 1 });
       const g1 = body.items.find((row: Body) => row.lotNo === `${PREFIX}-G1`);
       expect(g1).toMatchObject({
         currentStageCode: 'SHIPPED', basis: 'LOT_GENEALOGY_ESTIMATE', inputMaterialLotCount: 2, producedQty: 40,
         workOrder: { workOrderNo: `${PREFIX}-WO-G` },
-        stages: { productionReceived: { count: 1, qty: 40 }, packed: { handlingUnitCount: 1, qty: 30 },
+        stages: { productionReceived: { count: 1, qty: 40 },
           shipped: { shipmentCount: 2, qty: 35, customerCount: 1, customers: [{ code: `${PREFIX}-CUS` }] } },
       });
       expect(body.items.find((row: Body) => row.lotNo === `${PREFIX}-L1`)).toMatchObject({
@@ -260,7 +259,7 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
   });
 
   describe('역방향 사슬 GET /trace/lots/{lotId}/backward-flow', () => {
-    it('출하·포장·생산입고와 W/O 실적, 투입 자재의 입하(입하 번호·공급사 LOT)를 싣고 반제품은 만든 W/O 를 짚는다', async () => {
+    it('출하·생산입고와 W/O 실적, 투입 자재의 입하(입하 번호·공급사 LOT)를 싣고 반제품은 만든 W/O 를 짚는다', async () => {
       const body = (await get(`lots/${ids.g1}/backward-flow`).expect(200)).body as Body;
 
       conforms('/trace/lots/{lotId}/backward-flow', body);
@@ -268,7 +267,6 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
         basis: 'LOT_GENEALOGY_ESTIMATE', goodQty: 40,
         workOrder: { workOrderNo: `${PREFIX}-WO-G`, results: { count: 1, goodQty: 40 } },
         shipments: [{ shipmentNo: `${PREFIX}-SH1` }, { shipmentNo: `${PREFIX}-SH2` }],
-        packages: [{ handlingUnitNo: `${PREFIX}-HU1` }, { handlingUnitNo: `${PREFIX}-HU2` }],
         productionReceipts: [{ goodsReceiptNo: `${PREFIX}-GR-G1` }],
       });
       // 첫 투입 시각이 같으면 LOT 번호순.
@@ -593,31 +591,21 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
 
     await receive('G1', 'PRODUCT', ids.g1, ids.product, 40, await local(DAY, '12:00'));
     await receive('G1-CXL', 'PRODUCT', ids.g1, ids.product, 9, await local(DAY, '12:30'), undefined, 'CANCELLED');
-    // 구성 줄 생성 시각이 포장 시각이다(기간별 이력의 포장 줄 · 장부 P-151).
-    const packedAt = await local(DAY, '13:00');
-    const box = await prisma.handling_unit.create({ data: { handling_unit_no: `${PREFIX}-HU1`, handling_unit_type_code: 'BOX', status_code: 'PACKED',
-      handling_unit_content: { create: [{ item_id: ids.product, lot_id: ids.g1, qty: 30, uom_id: ids.uom, created_at: packedAt }] } } });
-    // 아직 확정 안 된 상자 — packages 에는 「포장 중」으로 실리지만 포장 단계·수에는 들지 않는다.
-    await prisma.handling_unit.create({ data: { handling_unit_no: `${PREFIX}-HU2`, handling_unit_type_code: 'BOX', status_code: 'OPEN',
-      handling_unit_content: { create: [{ item_id: ids.product, lot_id: ids.g1, qty: 5, uom_id: ids.uom, created_at: packedAt }] } } });
     const shipmentRequest = await prisma.shipment_request.create({
       data: { shipment_request_no: `${PREFIX}-SR`, customer_id: ids.customer, ship_to_partner_id: ids.customer, requested_ship_date: new Date(`${DAY}T00:00:00.000Z`),
         status_code: 'CONFIRMED', shipment_request_line: { create: [{ line_no: 1, item_id: ids.product, requested_qty: 30, uom_id: ids.uom }] } },
       include: { shipment_request_line: true },
     });
-    const ship = async (suffix: string, status: string, time: string, qty: number, handlingUnitId: bigint | null) => prisma.shipment.create({ data: {
+    const ship = async (suffix: string, status: string, time: string, qty: number) => prisma.shipment.create({ data: {
       shipment_no: `${PREFIX}-${suffix}`, shipment_request_id: shipmentRequest.shipment_request_id, warehouse_id: ids.warehouse, status_code: status,
       shipped_at: await local(DAY, time),
       shipment_line: { create: [{ line_no: 1, shipment_request_line_id: shipmentRequest.shipment_request_line[0].shipment_request_line_id, item_id: ids.product,
-        shipped_qty: qty, uom_id: ids.uom, shipment_lot_allocation: { create: [{ lot_id: ids.g1, allocated_qty: qty, uom_id: ids.uom, handling_unit_id: handlingUnitId }] } }] },
+        shipped_qty: qty, uom_id: ids.uom, shipment_lot_allocation: { create: [{ lot_id: ids.g1, allocated_qty: qty, uom_id: ids.uom }] } }] },
     } });
-    await ship('SH1', 'CONFIRMED', '15:00', 30, box.handling_unit_id);
-    // 포장 없이 LOT 을 직접 배분한 출하 · 취소된 출하.
-    const sh1 = await prisma.shipment.findFirstOrThrow({ where: { shipment_no: `${PREFIX}-SH1` } });
-    await prisma.shipping_unit.create({ data: { shipping_unit_no: `${PREFIX}-SU1`, shipment_id: sh1.shipment_id, shipping_unit_type_code: 'PALLET',
-      status_code: 'OPEN', shipping_unit_handling_unit: { create: [{ handling_unit_id: box.handling_unit_id, seq: 1 }] } } });
-    await ship('SH2', 'CONFIRMED', '16:00', 5, null);
-    await ship('SH-CXL', 'CANCELLED', '17:00', 7, null);
+    await ship('SH1', 'CONFIRMED', '15:00', 30);
+    // 취소된 출하는 빠진다.
+    await ship('SH2', 'CONFIRMED', '16:00', 5);
+    await ship('SH-CXL', 'CANCELLED', '17:00', 7);
   }
 
   /** 부분 출고 분할 사슬 — SA(입하) → SA-S1(60) → SA-S1-S1(30), SA-S1-S1 을 W/O P 가 투입해 P1 을 만든다. */
@@ -698,15 +686,10 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
     for (const sql of [
       `DELETE FROM logistics.shipment_lot_allocation WHERE lot_id IN (${OUR_LOTS})`,
       `DELETE FROM logistics.shipment_line WHERE shipment_id IN (SELECT shipment_id FROM logistics.shipment WHERE shipment_no LIKE '${PREFIX}%')`,
-      `DELETE FROM logistics.shipping_unit_handling_unit WHERE shipping_unit_id IN (
-         SELECT shipping_unit_id FROM logistics.shipping_unit WHERE shipping_unit_no LIKE '${PREFIX}%')`,
-      `DELETE FROM logistics.shipping_unit WHERE shipping_unit_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.shipment WHERE shipment_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.shipment_request_line WHERE shipment_request_id IN (
          SELECT shipment_request_id FROM logistics.shipment_request WHERE shipment_request_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.shipment_request WHERE shipment_request_no LIKE '${PREFIX}%'`,
-      `DELETE FROM inventory.handling_unit_content WHERE lot_id IN (${OUR_LOTS})`,
-      `DELETE FROM inventory.handling_unit WHERE handling_unit_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.goods_receipt_line WHERE goods_receipt_id IN (
          SELECT goods_receipt_id FROM logistics.goods_receipt WHERE goods_receipt_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.goods_receipt WHERE goods_receipt_no LIKE '${PREFIX}%'`,

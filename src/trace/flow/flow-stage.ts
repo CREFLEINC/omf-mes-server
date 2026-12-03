@@ -2,9 +2,9 @@
  * LOT 추적의 단계 — 앞에서 뒤로. 한 LOT 의 「현재 단계」는 하위 사슬에서 가장 멀리 간 단계다
  * (생산 LOT 하나라도 출하됐으면 그 자재 LOT 은 출하 단계).
  */
-export const FORWARD_STAGES = ['RECEIVED', 'CONSUMED', 'PRODUCED', 'PRODUCTION_RECEIVED', 'PACKED', 'SHIPPED'] as const;
+export const FORWARD_STAGES = ['RECEIVED', 'CONSUMED', 'PRODUCED', 'PRODUCTION_RECEIVED', 'SHIPPED'] as const;
 /** 생산 LOT 은 생산에서 시작한다 — 입고·투입은 그 LOT 의 단계가 아니다. */
-export const BACKWARD_STAGES = ['PRODUCED', 'PRODUCTION_RECEIVED', 'PACKED', 'SHIPPED'] as const;
+export const BACKWARD_STAGES = ['PRODUCED', 'PRODUCTION_RECEIVED', 'SHIPPED'] as const;
 export type StageCode = (typeof FORWARD_STAGES)[number];
 
 /**

@@ -51,9 +51,7 @@ export function forwardEndRows(graph: { nodes: readonly { nodeKey: string; kind:
     return incoming.filter((edge) => edge.kind === 'SPLIT').flatMap((edge) => viaWorkOrders(edge.from, seen));
   };
   const shipmentsOf = (key: string) => (out.get(key) ?? []).flatMap((edge) => {
-    // 옛 흐름 — 포장 상자로 나갔으면 이 LOT 이 그 상자에 담은 양을 출하량으로 본다.
-    const legs = edge.kind === 'SHIPPED' ? [{ to: edge.to, qty: edge.qty }]
-      : edge.kind === 'PACKED' ? (out.get(edge.to) ?? []).filter((next) => next.kind === 'SHIPPED').map((next) => ({ to: next.to, qty: edge.qty })) : [];
+    const legs = edge.kind === 'SHIPPED' ? [{ to: edge.to, qty: edge.qty }] : [];
     return legs.flatMap((leg) => {
       const shipment = nodes.get(leg.to)?.shipment as { shipmentNo: string; customer: Named; shippedAt: string | null } | undefined;
       return shipment === undefined ? [] : [{ shipmentNo: shipment.shipmentNo, customer: shipment.customer, shippedAt: shipment.shippedAt, qty: leg.qty ?? 0 }];

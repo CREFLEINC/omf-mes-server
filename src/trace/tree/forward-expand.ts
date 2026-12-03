@@ -1,7 +1,7 @@
 import { GraphStep, SPLIT_RELATION, StepEdge, liveAllocatedSumSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.service';
-import { HU_PACKED, LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
+import { LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
 import { NOT_FINALIZED } from '../lot/final-close-state';
 import { lotKey } from './trace-node-facts';
 
@@ -38,7 +38,7 @@ const iso = (at: Date | null) => at?.toISOString() ?? null;
 export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Promise<GraphStep<TraceOtherNode, TraceEdge>> {
   return async (frontier) => {
     const lots = ids(frontier);
-    const [consumed, links, splits, packs, ships, stocks, matched] = await Promise.all([
+    const [consumed, links, splits, ships, stocks, matched] = await Promise.all([
       prisma.$queryRawUnsafe<{ lot_id: bigint; work_order_id: bigint; qty: unknown; first_at: Date; last_at: Date }[]>(
         `SELECT mc.lot_id, mc.work_order_id, SUM(mc.input_qty) AS qty, MIN(mc.occurred_at) AS first_at, MAX(mc.occurred_at) AS last_at
            FROM production.material_consumption mc WHERE mc.lot_id = ANY($1::bigint[]) AND ${LIVE_CONSUMPTION}
@@ -53,16 +53,11 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
         `SELECT r.source_lot_id, r.target_lot_id, r.relation_qty AS qty FROM trace.lot_relation r
           WHERE r.source_lot_id = ANY($1::bigint[]) AND r.relation_type_code = '${SPLIT_RELATION}' ORDER BY r.occurred_at, r.target_lot_id`, lots,
       ),
-      prisma.$queryRawUnsafe<{ lot_id: bigint; handling_unit_id: bigint; handling_unit_no: string; qty: unknown }[]>(
-        `SELECT hc.lot_id, hu.handling_unit_id, hu.handling_unit_no, SUM(hc.qty) AS qty FROM inventory.handling_unit_content hc
-           JOIN inventory.handling_unit hu ON hu.handling_unit_id = hc.handling_unit_id AND hu.status_code = ${HU_PACKED}
-          WHERE hc.lot_id = ANY($1::bigint[]) GROUP BY hc.lot_id, hu.handling_unit_id ORDER BY hu.handling_unit_no`, lots,
-      ),
       prisma.$queryRawUnsafe<{
-        lot_id: bigint; handling_unit_id: bigint | null; shipment_id: bigint; shipment_no: string; shipped_at: Date | null; status_code: string;
+        lot_id: bigint; shipment_id: bigint; shipment_no: string; shipped_at: Date | null; status_code: string;
         partner_id: bigint; partner_code: string; partner_name: string; qty: unknown;
       }[]>(
-        `SELECT a.lot_id, a.handling_unit_id, s.shipment_id, s.shipment_no, s.shipped_at, s.status_code,
+        `SELECT a.lot_id, s.shipment_id, s.shipment_no, s.shipped_at, s.status_code,
                 c.partner_id, c.partner_code, c.partner_name, SUM(a.allocated_qty) AS qty
            FROM logistics.shipment_lot_allocation a
            JOIN logistics.shipment_line sl ON sl.shipment_line_id = a.shipment_line_id
@@ -70,7 +65,7 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
            JOIN logistics.shipment_request sr ON sr.shipment_request_id = s.shipment_request_id
            JOIN mdm.partner c ON c.partner_id = sr.customer_id
           WHERE a.lot_id = ANY($1::bigint[]) AND s.status_code <> ${SHIPMENT_CANCELLED}
-          GROUP BY a.lot_id, a.handling_unit_id, s.shipment_id, c.partner_id ORDER BY s.shipped_at, s.shipment_id`, lots,
+          GROUP BY a.lot_id, s.shipment_id, c.partner_id ORDER BY s.shipped_at, s.shipment_id`, lots,
       ),
       stockRows(prisma, lots),
       // 최종 마감 매칭(피처 017) — 이 LOT 이 그 W/O 생산 LOT 들에 덜어 준 자재 양. 매칭 줄만 자재 양이 있다.
@@ -108,21 +103,13 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
       edges.push({ from: `W:${row.work_order_id}`, to: lotKey(row.target_lot_id), kind: 'PRODUCED', qty: row.qty === null ? null : Number(row.qty), basis: row.basis });
     }
     for (const row of splits) edges.push({ from: lotKey(row.source_lot_id), to: lotKey(row.target_lot_id), kind: 'SPLIT', qty: Number(row.qty), basis: 'RECORDED' });
-    const packed = new Set<string>();
-    for (const row of packs) {
-      packed.add(`${row.lot_id}:${row.handling_unit_id}`);
-      add({ key: `H:${row.handling_unit_id}`, nodeKey: `H:${row.handling_unit_id}`, kind: 'PACKAGE', handlingUnitNo: row.handling_unit_no });
-      edges.push({ from: lotKey(row.lot_id), to: `H:${row.handling_unit_id}`, kind: 'PACKED', qty: Number(row.qty), basis: 'RECORDED' });
-    }
     for (const row of ships) {
       const key = `S:${row.shipment_id}`;
       add({ key, nodeKey: key, kind: 'SHIPMENT', shipment: {
         shipmentId: Number(row.shipment_id), shipmentNo: row.shipment_no, shippedAt: iso(row.shipped_at), statusCode: row.status_code,
         customer: { partnerId: Number(row.partner_id), code: row.partner_code, name: row.partner_name },
       } });
-      // 옛 흐름(010 이전) — 포장한 상자로 나갔으면 생산 LOT → 포장 → 출하, 아니면 생산 LOT → 출하.
-      const via = row.handling_unit_id !== null && packed.has(`${row.lot_id}:${row.handling_unit_id}`) ? `H:${row.handling_unit_id}` : lotKey(row.lot_id);
-      edges.push({ from: via, to: key, kind: 'SHIPPED', qty: Number(row.qty), basis: 'RECORDED' });
+      edges.push({ from: lotKey(row.lot_id), to: key, kind: 'SHIPPED', qty: Number(row.qty), basis: 'RECORDED' });
     }
     for (const row of stocks) {
       add(row.node);
