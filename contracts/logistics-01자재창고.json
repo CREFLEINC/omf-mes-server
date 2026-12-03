@@ -25068,29 +25068,12 @@
      },
      "wipInputByPath": {
       "type": "object",
-      "required": [
-       "SCAN",
-       "LIST",
-       "ADMIN_CONFIRM",
-       "LEGACY"
-      ],
+      "required": ["SCAN", "LIST", "ADMIN_CONFIRM", "LEGACY"],
       "properties": {
-       "SCAN": {
-        "type": "number",
-        "description": "POP 스캔"
-       },
-       "LIST": {
-        "type": "number",
-        "description": "POP 「반제품 목록에서 고르기」"
-       },
-       "ADMIN_CONFIRM": {
-        "type": "number",
-        "description": "관리자 반제품 투입 확인(W-02-05)"
-       },
-       "LEGACY": {
-        "type": "number",
-        "description": "길 없는 018 전 투입·백플러시"
-       }
+       "SCAN": { "type": "number", "description": "POP 스캔" },
+       "LIST": { "type": "number", "description": "POP 「반제품 목록에서 고르기」" },
+       "ADMIN_CONFIRM": { "type": "number", "description": "관리자 반제품 투입 확인(W-02-05)" },
+       "LEGACY": { "type": "number", "description": "길 없는 018 전 투입·백플러시" }
       },
       "description": "⭐ 반제품 단건 조회만 — 투입 길별 합. 근거: 피처 018 FR-019"
      },
@@ -25105,10 +25088,7 @@
       "example": -15
      },
      "producedOn": {
-      "type": [
-       "string",
-       "null"
-      ],
+      "type": ["string", "null"],
       "format": "date",
       "description": "⭐ 반제품 단건 조회만 — 생산일(첫 실적 배분일, 공장 현지). 실적이 없으면 null. 근거: 피처 018 R-6",
       "example": "2026-12-01"
