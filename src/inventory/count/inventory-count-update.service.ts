@@ -8,6 +8,7 @@ import { PagedResponse } from '../../common/pagination';
 import { InventoryCountQueryService } from './inventory-count-query.service';
 import { snapshotOf } from './inventory-count-create.service';
 import { InventoryCountLineView } from './inventory-count-view';
+import { AdjustedLines, adjustedLinesOf, guardAdjustedLines } from './inventory-count-adjusted-guard';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 
@@ -70,13 +71,15 @@ export class InventoryCountUpdateService {
       orderBy: [{ line_no: 'asc' }, { inventory_count_line_id: 'asc' }],
     });
     const countedActor = await countedByOf(tx, context);
-    await assertReferences(tx, input.lines);
+    await assertReferences(tx, input.lines, existing);
     const snapshot = input.lines.some((line) => line.inventoryCountLineId === undefined)
       ? await snapshotOf(tx, count.warehouse_id)
       : [];
+    const adjusted = await adjustedLinesOf(tx, existing);
     const prepared = prepareLines(existing, input.lines, snapshot, countedActor,
-      context.appUserId ?? null, count.blind_count);
+      context.appUserId ?? null, count.blind_count, adjusted);
     await assertCodeValues(tx, prepared.codeChecks);
+    const updates = guardAdjustedLines(existing, input.lines, prepared, adjusted);
 
     if (prepared.omittedIds.length > 0) {
       await tx.inventory_count_line.updateMany({
@@ -90,7 +93,7 @@ export class InventoryCountUpdateService {
         },
       });
     }
-    for (const update of prepared.updates) {
+    for (const update of updates) {
       await tx.inventory_count_line.update({
         where: { inventory_count_line_id: update.inventoryCountLineId },
         data: update.data,
@@ -190,7 +193,10 @@ async function countedByOf(
 async function assertReferences(
   tx: Prisma.TransactionClient,
   lines: InventoryCountLineUpsert[],
+  existing: ExistingLine[],
 ): Promise<void> {
+  const storedQty = new Map(existing.flatMap((line) =>
+    line.counted ? [[Number(line.inventory_count_line_id), line.counted_qty] as const] : []));
   const itemIds = [...new Set(lines.map((line) => line.itemId))];
   const lotIds = [...new Set(lines.flatMap((line) => (line.lotId == null ? [] : [line.lotId])))];
   const uomIds = [...new Set(lines.map((line) => line.uomId))];
@@ -200,11 +206,14 @@ async function assertReferences(
       where: { lot_id: { in: lotIds } },
       select: { lot_id: true, item_id: true },
     }),
-    tx.uom.findMany({ where: { uom_id: { in: uomIds } }, select: { uom_id: true } }),
+    tx.uom.findMany({
+      where: { uom_id: { in: uomIds } },
+      select: { uom_id: true, uom_code: true, decimal_scale: true },
+    }),
   ]);
   const knownItems = new Set(items.map((row) => Number(row.item_id)));
   const knownLots = new Map(lots.map((row) => [Number(row.lot_id), Number(row.item_id)]));
-  const knownUoms = new Set(uoms.map((row) => Number(row.uom_id)));
+  const knownUoms = new Map(uoms.map((row) => [Number(row.uom_id), row]));
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
     if (!knownItems.has(line.itemId)) {
@@ -213,14 +222,24 @@ async function assertReferences(
     if (line.lotId != null && knownLots.get(line.lotId) !== line.itemId) {
       errors.push(field(`lines.${index}.lotId`, ERROR_CODE.INVALID, '품목에 속한 LOT이 아닙니다.'));
     }
-    if (!knownUoms.has(line.uomId)) {
+    const uom = knownUoms.get(line.uomId);
+    if (uom === undefined) {
       errors.push(field(`lines.${index}.uomId`, ERROR_CODE.INVALID, '없는 단위입니다.'));
+    } else if (
+      new Prisma.Decimal(line.countedQty).decimalPlaces() > uom.decimal_scale &&
+      !(line.inventoryCountLineId !== undefined &&
+        storedQty.get(line.inventoryCountLineId)?.eq(line.countedQty) === true)
+    ) {
+      // 단위 자릿수를 넘는 수량은 조정 · 재고로 그대로 흘러간다 — 조용히 반올림하지 않고 막는다.
+      // 이미 저장된 값을 그대로 다시 보내는 줄은 넘기지 않는다 — 옛 값 하나가 위치 전체 저장을 막지 않게.
+      errors.push(field(`lines.${index}.countedQty`, ERROR_CODE.RANGE,
+        `이 품목 단위(${uom.uom_code})는 소수 ${uom.decimal_scale}자리까지 입력할 수 있습니다.`));
     }
   });
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 
-interface PreparedLines {
+export interface PreparedLines {
   omittedIds: bigint[];
   updates: {
     inventoryCountLineId: bigint;
@@ -240,6 +259,7 @@ function prepareLines(
   countedActor: { appUserId: bigint | null; workerId: bigint | null },
   appUserId: number | null,
   blindCount: boolean,
+  adjusted: AdjustedLines,
 ): PreparedLines {
   const byId = new Map(existing.map((line) => [Number(line.inventory_count_line_id), line]));
   const suppliedIds = new Set(
@@ -300,13 +320,14 @@ function prepareLines(
     const unchanged = existingLine?.counted === true
       && existingLine.counted_qty.eq(countedQty)
       && existingLine.counted_at.getTime() === new Date(line.countedAt).getTime();
-    const reason = line.varianceReasonCode === undefined && unchanged
+    // 조정이 걸린 줄은 수량이 같으면 계수 시각이 달라도 생략한 사유를 «유지»로 본다 — 그 줄은 쓰지 않는다.
+    const adjustedSameQty = existingLine !== undefined && existingLine.counted
+      && adjusted.has(existingLine.inventory_count_line_id) && existingLine.counted_qty.eq(countedQty);
+    const reason = line.varianceReasonCode === undefined && (unchanged || adjustedSameQty)
       ? existingLine?.variance_reason_code ?? null : line.varianceReasonCode ?? null;
-    // 블라인드 첫 계수는 장부 차이를 보지 못한다. 아직 사유를 보완하지 않은
-    // 라인을 그대로 동봉할 때만 예외를 유지하며, 기존 수량/시각 변경은 다시 사유를 요구한다.
-    const blindException = blindCount &&
-      (existingLine === undefined || !existingLine.counted || unchanged && existingLine.variance_reason_code === null);
-    if (!variance.isZero() && !reason?.trim() && !blindException) {
+    // 블라인드 계수자는 장부를 보지 않으므로 저장(첫 계수 · 재저장 모두)에서 사유를 요구하지 않는다.
+    // 사유는 재고조정에서 다룬다(omf-all-around#393).
+    if (!variance.isZero() && !reason?.trim() && !blindCount) {
       errors.push(
         field(
           `lines.${index}.varianceReasonCode`,

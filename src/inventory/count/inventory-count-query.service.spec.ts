@@ -123,4 +123,27 @@ describe('재고 실사 조회 규칙', () => {
       take: 3,
     });
   });
+
+  it.each([
+    ['plannedDate,asc', 'asc'],
+    ['plannedDate,desc', 'desc'],
+    ['plannedDate', 'desc'],
+  ] as const)('목록 정렬 %s 는 계획일과 PK 를 %s 로 잇는다(#393)', async (sort, direction) => {
+    let find: Record<string, unknown> | undefined;
+    const prisma = {
+      inventory_count: {
+        findMany: async (input: Record<string, unknown>) => {
+          find = input;
+          return [];
+        },
+        count: async () => 0,
+      },
+    } as unknown as PrismaService;
+
+    await new InventoryCountQueryService(prisma).list({ sort });
+
+    expect(find).toMatchObject({
+      orderBy: [{ planned_date: direction }, { inventory_count_id: direction }],
+    });
+  });
 });

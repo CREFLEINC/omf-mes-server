@@ -1082,6 +1082,20 @@
       "description": "그 품목 유형의 라인이 하나라도 있는 건만 — 값 여럿을 쉼표로 이어 보낸다. 범위는 DB 에 적지 않고 담긴 품목으로 가른다 — 자재와 제품이 섞인 건은 두 범위 모두에 나온다. 비우면 거르지 않는다(지금과 같다). 근거: omf-all-around#375"
      },
      {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "plannedDate",
+        "plannedDate,asc",
+        "plannedDate,desc"
+       ],
+       "default": "plannedDate,desc"
+      },
+      "description": "정렬 — 계획일, `,asc` · `,desc` 로 방향을 정한다. 열만 주거나 없으면 내림차순(최근 먼저)이다. 같은 계획일은 실사 id 가 같은 방향으로 뒤를 잇는다(쪽 넘김에서 행이 겹치거나 빠지지 않게). 근거: omf-all-around#393"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -1146,7 +1160,7 @@
      "inventory"
     ],
     "summary": "실사 개시",
-    "description": "라인은 서버가 장부에서 만든다 — 화면이 대상을 열거하지 않는다. 근거: W-01-04 §5-7",
+    "description": "라인은 서버가 장부에서 만든다 — 화면이 대상을 열거하지 않는다. 근거: W-01-04 §5-7\n\n한 창고에 진행 중인 실사(PLANNED·IN_PROGRESS)는 하나다(omf-all-around#393) — 이미 있으면 400 `STATE_LOCKED`(field `warehouseId`, 「진행 중인 실사가 있는 창고입니다. 그 실사를 마감한 뒤 여세요. (실사번호)」). 범위는 저장하지 않으므로 기존 실사는 범위를 주고 열었든 아니든 «담긴 품목 유형»으로만 겹침을 판정한다. itemTypeCode 범위를 주면 그 유형 품목이 담긴 실사·라인 없는 실사와만 겹친 것으로 본다 — 자재 실사와 제품 실사는 같은 창고에서 함께 열 수 있다. 범위 없이 열면 진행 중인 실사 전부와 겹친다. 한계: 범위 없이 연 실사에 그때 제품만 담겼다면 자재 범위 개시와 겹치지 않는 것으로 보고, 그 뒤 현장 신규 라인으로 자재가 들어오면 두 실사가 겹친다. 동시에 연 요청도 창고 단위로 줄 세워 하나만 통과한다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1390,7 +1404,7 @@
      "inventory"
     ],
     "summary": "한 위치의 실사 라인 치환",
-    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3",
+    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3 · 취소되지 않은 재고조정 줄이 걸린 실사 라인의 실물 수량·차이 사유를 바꾸거나 그 라인을 빼고 보내면 400 STATE_LOCKED(요청 전체 거절 · 수량을 바꾸면 field lines.{i}.countedQty, 사유를 바꾸면 lines.{i}.varianceReasonCode, 빼고 보내면 lines · 같은 수량 재전송은 통과하고 사유를 생략하면 저장된 사유를 유지한 것으로 본다 · omf-all-around#393)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23917,6 +23931,7 @@
       "x-source-column": "counted_qty",
       "type": "number",
       "minimum": 0,
+      "description": "실물 수량. 소수 자릿수는 그 줄 단위(uomId)의 decimal_scale 까지다 — 넘으면 400 `RANGE`(field `lines.{i}.countedQty`, 「이 품목 단위(EA)는 소수 0자리까지 입력할 수 있습니다.」 · omf-all-around#393). 반올림하지 않는다.",
       "example": 98
      },
      "uomId": {
@@ -23932,7 +23947,7 @@
        "null"
       ],
       "maxLength": 50,
-      "description": "차이가 0이 아니면 활성 사유가 필수다. 단, 블라인드 미실사 라인의 최초 계수 제출(현장 신규 라인 포함)에서는 사유를 생략할 수 있고, 계수 후 관리 화면에서 보완한다. 제공한 사유는 최초 제출 예외에서도 활성값인지 검증한다. 값 = MISPLACED·DAMAGED_IN_TRANSIT·SPILL·COUNT_ERROR·THEFT_LOSS·EVAPORATION_LOSS (2026-09-03 코드 사전 등재) — ⭐ 고객이 늘린다 — 위 값은 초기 시드다(공유계약 G-31) ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=VARIANCE_REASON 로 받는다(공유계약 G-32 · omf-mes#198 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. 기존 블라인드 라인의 수량·계수시각을 바꾸지 않고 전량 치환에 그대로 포함하는 경우에는 사후 보완 대기 중인 미입력 사유를 유지할 수 있다. 계수값을 수정하는 경우에는 최초 제출 예외를 다시 적용하지 않는다.",
+      "description": "차이가 0이 아니면 활성 사유가 필수다. 단, 블라인드 실사는 저장(최초 계수 · 재저장 모두, 현장 신규 라인 포함)에서 사유를 생략할 수 있다 — 계수자는 장부를 보지 않으므로 사유는 재고조정에서 다룬다(omf-all-around#393). 제공한 사유는 블라인드에서도 활성값인지 검증한다. 값 = MISPLACED·DAMAGED_IN_TRANSIT·SPILL·COUNT_ERROR·THEFT_LOSS·EVAPORATION_LOSS (2026-09-03 코드 사전 등재) — ⭐ 고객이 늘린다 — 위 값은 초기 시드다(공유계약 G-31) ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=VARIANCE_REASON 로 받는다(공유계약 G-32 · omf-mes#198 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. 블라인드 라인의 계수값을 수정해도 같은 예외가 적용된다(omf-all-around#393 — 수정 시 사유를 다시 요구하던 규칙을 대신한다). 수량·계수시각을 바꾸지 않고 사유를 생략해 다시 보내면 저장된 사유를 유지한다.",
       "example": "MISPLACED",
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-VARIANCE-REASON"

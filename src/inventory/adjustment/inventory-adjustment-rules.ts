@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
@@ -17,6 +18,25 @@ const REASON_GROUP = 'INVENTORY_ADJUSTMENT_REASON';
  *  ⛔ 상신과 `:post` 게이트가 한 벌을 나눠 써야 한다 — 갈리면 상신한 전표를 게이트가 못 찾는다. */
 export const APPROVAL_TYPE = 'INVENTORY_ADJUSTMENT';
 export const TARGET_TYPE = 'INVENTORY_ADJUSTMENT';
+
+/**
+ * 실사 줄을 가리키는 조정 줄을 쓰기 «전»에 그 실사 헤더를 잠근다(omf-all-around#393). 실사 저장도
+ * 헤더를 `FOR UPDATE` 로 잡고 조정 줄을 읽으므로, 둘이 줄을 서야 「조정이 걸린 줄은 수량을 못 바꾼다」가
+ * 경합에서도 지켜진다 — READ COMMITTED 라 뒤에 온 실사 저장은 앞서 커밋된 조정을 본다.
+ * 조정 줄은 헤더가 가리키는 실사의 줄만 가리킬 수 있어(lineTargetErrors) 잠글 헤더는 하나다.
+ */
+export async function lockLinkedCount(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  inventoryCountId: bigint | number | null | undefined,
+  lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
+): Promise<void> {
+  if (inventoryCountId == null || !lines.some((line) => line.inventoryCountLineId != null)) return;
+  await tx.$queryRaw`
+    SELECT inventory_count_id
+      FROM inventory.inventory_count
+     WHERE inventory_count_id = ${BigInt(inventoryCountId)}
+       FOR UPDATE`;
+}
 
 /** 계약 `InventoryAdjustmentLineUpsert` — required 4. */
 export interface InventoryAdjustmentLineCreate {
