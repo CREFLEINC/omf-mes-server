@@ -193,7 +193,7 @@ describe('POP 작업지시 마감 (e2e)', () => {
     expect(sessions.body.items[0]).toMatchObject({ terminalCode: `${PREFIX}-POP-1`, workerNo, workerName: WORKER_NAME });
   });
 
-  it('단말 공정 매핑 저장은 canCloseWorkOrder 를 생략하면 켜고, false 면 끈다', async () => {
+  it('단말 공정 매핑 저장은 1단계(omf-all-around#402)부터 canCloseWorkOrder 를 생략해도, false 로 보내도 켠다', async () => {
     const terminal = await prisma.terminal.findUniqueOrThrow({ where: { terminal_id: open.terminalId } });
     const put = (items: Record<string, unknown>[], version: number) => request(app.getHttpServer())
       .put(`/api/mdm/terminals/${String(open.terminalId)}/processes`)
@@ -206,7 +206,7 @@ describe('POP 작업지시 마감 (e2e)', () => {
     expect(omitted.body.items[0]).toMatchObject({ canStartWork: true, canCloseWorkOrder: true });
     const after = await prisma.terminal.findUniqueOrThrow({ where: { terminal_id: open.terminalId } });
     const off = await put([{ processId: Number(ids.process), canStartWork: true, canInputResult: true, canCloseWorkOrder: false }], after.version_no).expect(200);
-    expect(off.body.items[0]).toMatchObject({ canCloseWorkOrder: false });
+    expect(off.body.items[0]).toMatchObject({ canCloseWorkOrder: true });
   });
 
   describe('관리웹 작업 세션 강제 종료', () => {

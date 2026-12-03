@@ -26379,7 +26379,8 @@
      "plantId",
      "terminalTypeCode",
      "statusCode",
-     "isActive"
+     "isActive",
+     "isAnyProcess"
     ],
     "description": "설치된 단말 하나. 근거: W-CO-06 §4",
     "properties": {
@@ -26470,6 +26471,12 @@
       "type": "boolean",
       "example": true
      },
+     "isAnyProcess": {
+      "x-source-column": "is_any_process",
+      "type": "boolean",
+      "example": false,
+      "description": "어디서든 사용 가능한 단말(POP). 켜져 있으면 공정을 고르지 않고 모든 공정에서 모든 기능을 쓴다 — 나중에 새로 생기는 공정도 자동으로 포함된다(서버가 공정 구성 줄을 채워 둔다). 근거: omf-all-around#402(1단계)"
+     },
      "tokenIssuedAt": {
       "type": "string",
       "format": "date-time",
@@ -26544,6 +26551,11 @@
       "x-no-example": true,
       "x-code-key": "CD-TERMINAL-STATUS",
       "description": "값 = `RUNNING`·`STOPPED`. 값 목록은 `GET /mdm/code-values?codeGroupCode=TERMINAL_STATUS` 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+     },
+     "isAnyProcess": {
+      "type": "boolean",
+      "example": false,
+      "description": "어디서든 사용 가능한 단말로 만든다(POP 만 — 다른 유형이면 400 isAnyProcess INVALID). 생략하면 false. 켜면 모든 공정의 구성 줄을 모든 기능 켬으로 채운다. 근거: omf-all-around#402"
      }
     }
    },
@@ -26596,6 +26608,11 @@
       "x-no-example": true,
       "x-code-key": "CD-TERMINAL-STATUS",
       "description": "값 = `RUNNING`·`STOPPED`. 값 목록은 `GET /mdm/code-values?codeGroupCode=TERMINAL_STATUS` 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+     },
+     "isAnyProcess": {
+      "type": "boolean",
+      "example": false,
+      "description": "어디서든 사용 가능한 단말(POP 만 — 다른 유형이면 400 isAnyProcess INVALID). 생략하면 지금 값을 둔다. 켜면 모든 공정의 구성 줄을 모든 기능 켬으로 채운다. 끄면 채워 둔 줄이 그대로 남는다 — 공정 구성 저장으로 줄인다. 근거: omf-all-around#402"
      }
     }
    },
@@ -26711,7 +26728,7 @@
     "required": [
      "items"
     ],
-    "description": "단말 하나의 공정 구성을 통째로 바꾼다 — 화면의 저장이 단말 단위 한 트랜잭션이기 때문이다. 빠진 공정은 지워진다. 근거: W-CO-06 §5-3",
+    "description": "단말 하나의 공정 구성을 통째로 바꾼다 — 화면의 저장이 단말 단위 한 트랜잭션이기 때문이다. 빠진 공정은 지워진다. 근거: W-CO-06 §5-3\n\n⭐ 1단계(omf-all-around#402): 단말은 «쓰는 공정»만 고른다 — 줄의 기능 값(can*)은 받되 무시하고 모든 기능 켬으로 저장한다. 어디서든 사용 가능한 단말(isAnyProcess)은 공정을 고르지 않으므로 400 isAnyProcess INVALID 다.",
     "properties": {
      "items": {
       "type": "array",

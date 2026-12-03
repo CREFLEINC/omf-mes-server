@@ -38,6 +38,8 @@ interface TerminalView {
   terminalTypeCode: string;
   statusCode: string;
   isActive: boolean;
+  /** 어디서든 사용 가능한 단말(omf-all-around#402) — 모든 공정에서 모든 기능. */
+  isAnyProcess: boolean;
   tokenIssuedAt?: string;
   tokenVersion: number;
   registrationStatusCode: 'UNREGISTERED' | 'REGISTERED';
@@ -81,6 +83,7 @@ export interface TerminalCreate {
   equipmentId?: number | null;
   terminalTypeCode: string;
   statusCode: string;
+  isAnyProcess?: boolean;
 }
 
 export interface TerminalUpdate {
@@ -90,6 +93,8 @@ export interface TerminalUpdate {
   equipmentId?: number | null;
   terminalTypeCode: string;
   statusCode: string;
+  /** 생략하면 지금 값을 둔다. */
+  isAnyProcess?: boolean;
 }
 
 export interface TerminalQuery extends ReferenceQuery {
@@ -189,17 +194,23 @@ export class TerminalService {
   async create(input: TerminalCreate): Promise<TerminalView> {
     await this.assertCodes(input);
     await this.assertWarehouse(input);
-    const created = await this.prisma.terminal.create({
-      data: {
-        terminal_code: input.terminalCode,
-        plant_id: input.plantId,
-        terminal_type_code: input.terminalTypeCode,
-        status_code: input.statusCode,
-        ...optional('location_id', input.locationId),
-        ...optional('warehouse_id', input.warehouseId),
-        ...optional('equipment_id', input.equipmentId),
-      },
-      include: WITH_EQUIPMENT,
+    assertAnyProcess(input.terminalTypeCode, input.isAnyProcess);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.terminal.create({
+        data: {
+          terminal_code: input.terminalCode,
+          plant_id: input.plantId,
+          terminal_type_code: input.terminalTypeCode,
+          status_code: input.statusCode,
+          is_any_process: input.isAnyProcess === true,
+          ...optional('location_id', input.locationId),
+          ...optional('warehouse_id', input.warehouseId),
+          ...optional('equipment_id', input.equipmentId),
+        },
+        include: WITH_EQUIPMENT,
+      });
+      if (row.is_any_process) await assignAllProcesses(tx, row.terminal_id);
+      return row;
     });
     return view(created);
   }
@@ -213,24 +224,33 @@ export class TerminalService {
     await this.assertCodes(input);
     await this.assertWarehouse(input);
     const current = await this.prisma.terminal.findUnique({
-      where: { terminal_id: terminalId }, select: { terminal_type_code: true },
+      where: { terminal_id: terminalId }, select: { terminal_type_code: true, is_any_process: true },
     });
+    // 생략하면 지금 값을 둔다. 유형을 POP 밖으로 바꾸면 함께 끈다 — 공정 구성은 POP 만 뜻이 있다.
+    const anyProcess = input.isAnyProcess ?? ((current?.is_any_process ?? false) && input.terminalTypeCode === POP_TYPE);
+    assertAnyProcess(input.terminalTypeCode, anyProcess);
     // 유형이 바뀌면 옛 토큰을 끊는다 — 토큰에 유형이 없고 요청마다 행의 유형으로 판정하므로, 두면 옛 기기가 새 유형의 권한을 얻는다.
     //   읽은 뒤 바뀐 유형은 아래 version_no 조건이 0행으로 막는다.
     const typeChanged = current !== null && current.terminal_type_code !== input.terminalTypeCode;
-    const updated = await this.prisma.terminal.updateMany({
-      // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
-      where: { terminal_id: terminalId, version_no: version },
-      data: {
-        plant_id: input.plantId,
-        terminal_type_code: input.terminalTypeCode,
-        status_code: input.statusCode,
-        ...optional('location_id', input.locationId),
-        ...optional('warehouse_id', input.warehouseId),
-        ...optional('equipment_id', input.equipmentId),
-        ...(typeChanged ? { token_version: { increment: 1 } } : {}),
-        version_no: { increment: 1 },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.terminal.updateMany({
+        // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
+        where: { terminal_id: terminalId, version_no: version },
+        data: {
+          plant_id: input.plantId,
+          terminal_type_code: input.terminalTypeCode,
+          status_code: input.statusCode,
+          is_any_process: anyProcess,
+          ...optional('location_id', input.locationId),
+          ...optional('warehouse_id', input.warehouseId),
+          ...optional('equipment_id', input.equipmentId),
+          ...(typeChanged ? { token_version: { increment: 1 } } : {}),
+          version_no: { increment: 1 },
+        },
+      });
+      // 켤 때마다 다시 채운다 — 이미 켜져 있었어도 빠진 줄이 없게(멱등).
+      if (result.count > 0 && anyProcess) await assignAllProcesses(tx, BigInt(terminalId));
+      return result;
     });
     await this.assertExists(terminalId, updated.count);
     return this.get(terminalId);
@@ -368,6 +388,13 @@ export class TerminalService {
     appUserId?: number,
   ): Promise<{ items: TerminalProcessView[]; versionNo: number }> {
     assertProcesses(items);
+    const target = await this.prisma.terminal.findUnique({
+      where: { terminal_id: terminalId }, select: { is_any_process: true },
+    });
+    if (target?.is_any_process) {
+      throw one(field('isAnyProcess', ERROR_CODE.INVALID,
+        '어디서든 사용 가능한 단말은 공정을 고르지 않습니다. 끈 뒤에 공정을 고르세요.'));
+    }
 
     await this.prisma.$transaction(async (tx) => {
       const bumped = await tx.terminal.updateMany({
@@ -389,17 +416,8 @@ export class TerminalService {
         data: items.map((item) => ({
           terminal_id: terminalId,
           process_id: item.processId,
-          // 기본은 «닫힘»이다(계약). 안 보낸 권한은 열지 않는다.
-          can_start_work: item.canStartWork ?? false,
-          can_complete_work: item.canCompleteWork ?? false,
-          can_input_material: item.canInputMaterial ?? false,
-          can_input_result: item.canInputResult ?? false,
-          can_input_inspection: item.canInputInspection ?? false,
-          can_print_label: item.canPrintLabel ?? false,
-          can_cancel_input: item.canCancelInput ?? false,
-          can_return_material: item.canReturnMaterial ?? false,
-          // ⭐ 이 권한만 기본 «열림»이다 — 사용자 결정(장부 P-108). 끄려면 false 를 보낸다.
-          can_close_work_order: item.canCloseWorkOrder ?? true,
+          // ⭐ 1단계(omf-all-around#402) — 배정 = 모든 기능 켬. 줄의 기능 값은 받되 무시한다(컬럼은 2단계에서 걷는다).
+          ...ALL_CAPABILITIES_ON,
           ...(appUserId === undefined ? {} : { created_by: appUserId }),
         })),
       });
@@ -485,30 +503,54 @@ export class TerminalService {
   }
 }
 
-/** ⛔ `canCloseWorkOrder` 는 넣지 않는다 — 기본 열림이라 넣으면 아무것도 안 켠 빈 줄이 통과한다. */
-const CAPABILITY_FLAGS = [
-  'canStartWork',
-  'canCompleteWork',
-  'canInputMaterial',
-  'canInputResult',
-  'canInputInspection',
-  'canPrintLabel',
-  'canCancelInput',
-  'canReturnMaterial',
-] as const satisfies readonly (keyof TerminalProcessInput)[];
+const POP_TYPE = 'POP';
+
+/** 1단계(omf-all-around#402) — 배정된 공정에서는 모든 기능을 쓴다. */
+const ALL_CAPABILITIES_ON = {
+  can_start_work: true,
+  can_complete_work: true,
+  can_input_material: true,
+  can_input_result: true,
+  can_input_inspection: true,
+  can_print_label: true,
+  can_cancel_input: true,
+  can_return_material: true,
+  can_close_work_order: true,
+} as const;
+
+/** 어디서든 사용 가능은 POP 만 — 공정 구성은 POP 에서만 뜻이 있다(창고 단말은 공정 행 0건이 정상). */
+function assertAnyProcess(terminalTypeCode: string, isAnyProcess: boolean | undefined): void {
+  if (isAnyProcess === true && terminalTypeCode !== POP_TYPE) {
+    throw one(field('isAnyProcess', ERROR_CODE.INVALID, '어디서든 사용 가능한 단말은 POP 만 지정할 수 있습니다.'));
+  }
+}
+
+/**
+ * 어디서든 사용 가능한 단말에 모든 공정을 모든 기능 켬으로 배정한다 — 있는 줄도 모두 켠다.
+ * 배정을 읽는 판정들을 고치지 않고 「모든 공정」이 된다. 나중에 생기는 공정은 DB 트리거
+ * (`mdm.assign_process_to_any_process_terminals`)가 같은 줄을 더한다.
+ */
+async function assignAllProcesses(tx: Prisma.TransactionClient, terminalId: bigint): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO mdm.terminal_process (terminal_id, process_id,
+      can_start_work, can_complete_work, can_input_material, can_input_result, can_input_inspection,
+      can_print_label, can_cancel_input, can_return_material, can_close_work_order)
+    SELECT ${terminalId}, process_id, true, true, true, true, true, true, true, true, true FROM mdm.process
+    ON CONFLICT (terminal_id, process_id) DO UPDATE SET
+      can_start_work = true, can_complete_work = true, can_input_material = true, can_input_result = true,
+      can_input_inspection = true, can_print_label = true, can_cancel_input = true,
+      can_return_material = true, can_close_work_order = true`;
+}
 
 /**
  * 매핑 줄 검사 — 걸린 줄을 모두 짚어 한 번에 낸다.
- * ① 기능 플래그를 하나도 켜지 않은 줄은 그 공정에서 아무것도 못 하므로 받지 않는다(`items[i]`).
- * ② `uq_terminal_process` — 같은 공정이 두 줄이면 앞 줄 번호를 짚는다(`items[i].processId`).
+ * `uq_terminal_process` — 같은 공정이 두 줄이면 앞 줄 번호를 짚는다(`items[i].processId`).
+ * 1단계(omf-all-around#402)부터 기능 값은 보지 않는다 — 배정하면 모든 기능이 켜진다.
  */
 export function assertProcesses(items: TerminalProcessInput[]): void {
   const seen = new Map<number, number>();
   const errors = items.flatMap((item, index) => {
     const found: ErrorItem[] = [];
-    if (!CAPABILITY_FLAGS.some((flag) => item[flag] === true)) {
-      found.push({ scope: 'field', field: `items[${index}]`, code: ERROR_CODE.INVALID, message: '기능을 하나 이상 켜야 합니다.' });
-    }
     const first = seen.get(item.processId);
     if (first === undefined) {
       seen.set(item.processId, index);
@@ -544,6 +586,7 @@ function view(row: TerminalRow): TerminalView {
     terminalTypeCode: row.terminal_type_code,
     statusCode: row.status_code,
     isActive: row.is_active,
+    isAnyProcess: row.is_any_process,
     ...(row.token_issued_at === null
       ? {}
       : { tokenIssuedAt: row.token_issued_at.toISOString() }),
