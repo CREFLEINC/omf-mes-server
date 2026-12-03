@@ -27,14 +27,59 @@ SELECT ar.status_code, count(*) AS requests
  GROUP BY ar.status_code;
 
 -- ③ 양품을 바꾼 옛 정정본이 잎(최신)인 실적과 그 LOT — 배포 뒤에도 LOT 수량이 정정 전 값으로 남는 자리.
-SELECT wo.work_order_no, wo.status_code AS work_order_status, pr.production_result_no, src.good_qty AS original_good_qty,
-       pr.good_qty AS corrected_good_qty, l.lot_no, a.allocated_qty AS lot_allocated_qty
+--    배분은 «배분 행을 가진 가장 가까운 조상»의 것이다(옛 정정본이 여러 단이어도).
+WITH RECURSIVE leaf AS (
+  SELECT pr.production_result_id, pr.work_order_id, pr.production_result_no, pr.good_qty
+    FROM production.production_result pr
+   WHERE pr.corrects_production_result_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM production.production_result_lot_allocation x WHERE x.production_result_id = pr.production_result_id)
+     AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = pr.production_result_id)
+), up AS (
+  SELECT l.production_result_id AS leaf_id, p.production_result_id AS ancestor_id, p.corrects_production_result_id, 1 AS depth,
+         EXISTS (SELECT 1 FROM production.production_result_lot_allocation a WHERE a.production_result_id = p.production_result_id) AS allocated
+    FROM leaf l
+    JOIN production.production_result s ON s.production_result_id = l.production_result_id
+    JOIN production.production_result p ON p.production_result_id = s.corrects_production_result_id
+  UNION ALL
+  SELECT u.leaf_id, p.production_result_id, p.corrects_production_result_id, u.depth + 1,
+         EXISTS (SELECT 1 FROM production.production_result_lot_allocation a WHERE a.production_result_id = p.production_result_id)
+    FROM up u
+    JOIN production.production_result p ON p.production_result_id = u.corrects_production_result_id
+   WHERE NOT u.allocated
+), origin AS (
+  SELECT DISTINCT ON (u.leaf_id) u.leaf_id, u.ancestor_id
+    FROM up u WHERE u.allocated
+   ORDER BY u.leaf_id, u.depth
+)
+SELECT wo.work_order_no, wo.status_code AS work_order_status, l.production_result_no, src.good_qty AS origin_good_qty,
+       l.good_qty AS corrected_good_qty, lt.lot_no, a.allocated_qty AS lot_allocated_qty
+  FROM leaf l
+  JOIN origin o ON o.leaf_id = l.production_result_id
+  JOIN production.production_result src ON src.production_result_id = o.ancestor_id
+  JOIN production.work_order wo ON wo.work_order_id = l.work_order_id
+  JOIN production.production_result_lot_allocation a ON a.production_result_id = o.ancestor_id
+  JOIN trace.lot lt ON lt.lot_id = a.lot_id
+ WHERE l.good_qty <> src.good_qty
+ ORDER BY wo.work_order_no, l.production_result_no;
+
+-- ④ 양품 일부만 LOT 에 배분한 최신 실적(배분 합 < 양품) 수 — 양품을 바꾸는 정정은 정정 양품 «전부»를 배분하므로 이 실적들은
+--    정정하면 LOT 수량이 배분하지 않았던 양품만큼 늘어난다. W/O 상태별.
+SELECT wo.status_code AS work_order_status, count(*) AS partially_allocated_results
   FROM production.production_result pr
-  JOIN production.production_result src ON src.production_result_id = pr.corrects_production_result_id
   JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
-  LEFT JOIN production.production_result_lot_allocation a ON a.production_result_id = src.production_result_id
-  LEFT JOIN trace.lot l ON l.lot_id = a.lot_id
- WHERE pr.good_qty <> src.good_qty
-   AND NOT EXISTS (SELECT 1 FROM production.production_result_lot_allocation x WHERE x.production_result_id = pr.production_result_id)
-   AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = pr.production_result_id)
- ORDER BY wo.work_order_no, pr.production_result_no;
+ WHERE NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = pr.production_result_id)
+   AND EXISTS (SELECT 1 FROM production.production_result_lot_allocation a WHERE a.production_result_id = pr.production_result_id)
+   AND (SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a
+         WHERE a.production_result_id = pr.production_result_id) < pr.good_qty
+ GROUP BY wo.status_code
+ ORDER BY 1;
+
+-- ⑤ 정정 사유 그룹에 이미 있던 값 — 마이그레이션이 그룹을 시스템 코드로 바꾸고 5값을 넣는다. 그 밖의 값(고객이 넣은 값)이 있으면
+--    서버 대조는 통과하지만 시스템 코드라 화면에서 고치거나 끌 수 없다 — 쓸지 정한다. 이미 그 값을 쓴 정정본 수도 함께 본다.
+SELECT cv.code, cv.code_name, cv.is_active,
+       (SELECT count(*) FROM production.production_result pr WHERE pr.correct_reason_code = cv.code) AS used_by_corrections
+  FROM mdm.code_value cv
+  JOIN mdm.code_group cg ON cg.code_group_id = cv.code_group_id
+ WHERE cg.group_code = 'PRODUCTION_RESULT_CORRECT_REASON'
+   AND cv.code NOT IN ('MISENTRY', 'ACTUAL_QTY_DIFF', 'REJUDGE', 'DUPLICATE_ENTRY', 'OTHER')
+ ORDER BY cv.display_order, cv.code;
