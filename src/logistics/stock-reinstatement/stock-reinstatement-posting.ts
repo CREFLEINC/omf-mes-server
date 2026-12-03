@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
+import { lockBalancesByItemLot, withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
 import { LockedLot, LotHoldService, LotQualityStatusService } from '../../core/lot';
 import { assertWithinDecision, planHoldRelease } from './stock-reinstatement-rules';
 
@@ -392,7 +392,8 @@ async function findDefectSource(tx: Tx, itemId: bigint, lotId: bigint): Promise<
     select: { warehouse_id: true, is_defect: true, plant_id: true, business_unit_id: true },
   });
   const defect = new Map(warehouses.filter((w) => w.is_defect).map((w) => [w.warehouse_id.toString(), w]));
-  const candidates = rows.filter((row) => defect.has(row.warehouseId.toString()));
+  // 재고 이동 도착이 남긴 보유 0 「이동 중」 행은 낼 것이 없다 — 세면 「둘 이상」으로 막힌다(omf-all-around#396).
+  const candidates = withoutEmptyBalances(rows.filter((row) => defect.has(row.warehouseId.toString())));
   if (candidates.length === 0) {
     throw new ConflictException('user', '이 LOT 의 재고가 불량창고에 없습니다.', { code: 'INVALID_STATE' });
   }
