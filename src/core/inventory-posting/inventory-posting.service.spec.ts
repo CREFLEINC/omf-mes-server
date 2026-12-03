@@ -211,7 +211,7 @@ describe('역트랜잭션 코어', () => {
 
   it('reverse — 원 라인의 item·lot·uom·소유 칸을 그대로 복사한다', async () => {
     const { tx, args, service } = fake({
-      lines: [ledgerLine({ owner_partner_id: 55n, handling_unit_id: 66n })],
+      lines: [ledgerLine({ owner_partner_id: 55n })],
       balances: [balanceRow({ owner_partner_id: 55n })],
     });
 
@@ -223,7 +223,6 @@ describe('역트랜잭션 코어', () => {
       uom_id: Number(UOM),
       ownership_type_code: 'OWNED',
       owner_partner_id: 55,
-      handling_unit_id: 66,
       line_no: 1,
     });
   });

@@ -17,7 +17,6 @@ export interface PostingLine {
   to?: PostingEndpoint;
   ownershipTypeCode: string;
   ownerPartnerId?: number;
-  handlingUnitId?: number;
 }
 
 export interface PostingInput {

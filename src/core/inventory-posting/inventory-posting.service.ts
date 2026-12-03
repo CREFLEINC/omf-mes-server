@@ -219,7 +219,6 @@ export class InventoryPostingService {
         ...this.endpointColumns('to', line.to),
         ownership_type_code: line.ownershipTypeCode,
         ...(line.ownerPartnerId === undefined ? {} : { owner_partner_id: line.ownerPartnerId }),
-        ...(line.handlingUnitId === undefined ? {} : { handling_unit_id: line.handlingUnitId }),
         ...(fromAfter === null ? {} : { from_qty_after_transaction: fromAfter }),
         ...(toAfter === null ? {} : { to_qty_after_transaction: toAfter }),
         ...(input.createdBy === undefined ? {} : { created_by: input.createdBy }),

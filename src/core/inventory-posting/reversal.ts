@@ -33,7 +33,6 @@ export function reversedLine(row: inventory_transaction_line): PostingLine {
     ...(wasFrom === undefined ? {} : { to: wasFrom }),
     ownershipTypeCode: row.ownership_type_code,
     ...(row.owner_partner_id === null ? {} : { ownerPartnerId: Number(row.owner_partner_id) }),
-    ...(row.handling_unit_id === null ? {} : { handlingUnitId: Number(row.handling_unit_id) }),
   };
 }
 
