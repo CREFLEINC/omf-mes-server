@@ -18,6 +18,8 @@ export interface WorkOrderListQuery {
   plannedEquipmentId?: number;
   includeUnplannedEquipment?: boolean;
   plannedMoldId?: number;
+  plannedShiftId?: number;
+  itemQ?: string;
   workOrderTypeCode?: string;
   /** 이 유형을 뺀다 — 「전체 작업지시」가 긴급을 빼고 묻는다(omf-all-around#330). */
   excludeWorkOrderTypeCode?: string;
@@ -130,6 +132,8 @@ export function buildWorkOrderWhere(query: WorkOrderListQuery): Prisma.work_orde
       { planned_mold_id: query.plannedMoldId },
       { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: BigInt(query.plannedMoldId) } } },
     ] },
+    eq('planned_shift_id', query.plannedShiftId),
+    itemWhere(query.itemQ),
     eq('work_order_type_code', query.workOrderTypeCode),
     query.excludeWorkOrderTypeCode === undefined ? {} : { work_order_type_code: { not: query.excludeWorkOrderTypeCode } },
     plannedStartWhere(query.plannedStartFrom, query.plannedStartTo),
@@ -151,6 +155,19 @@ function plannedEquipmentWhere(equipmentId?: number, includeUnplanned?: boolean)
     { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: BigInt(equipmentId) } } },
   ];
   return { OR: includeUnplanned === true ? [...assigned, { planned_equipment_id: null }] : assigned };
+}
+
+function itemWhere(itemQ?: string): Prisma.work_orderWhereInput {
+  const q = itemQ?.trim();
+  if (!q) return {};
+  return {
+    item: {
+      OR: [
+        { item_code: { contains: q, mode: Prisma.QueryMode.insensitive } },
+        { item_name: { contains: q, mode: Prisma.QueryMode.insensitive } },
+      ],
+    },
+  };
 }
 
 /** «계획 시작 시각» 반열림(From 이상·To 미만) — 비워도 400 이 아니다(계약 자인 · `plan.md` §5 규칙 11). */

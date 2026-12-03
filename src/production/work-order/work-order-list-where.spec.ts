@@ -20,6 +20,14 @@ describe('work-order-list-where', () => {
       });
     });
 
+    it('where — itemQ 는 품목 코드·이름 부분 일치이고, 공백뿐이면 걸지 않는다(#1232)', () => {
+      const contains = { contains: 'ab-1', mode: 'insensitive' };
+      expect(buildWorkOrderWhere({ itemQ: ' ab-1 ' })).toEqual({
+        AND: [{ item: { OR: [{ item_code: contains }, { item_name: contains }] } }],
+      });
+      expect(buildWorkOrderWhere({ itemQ: '  ' })).toEqual({});
+    });
+
     it('where — excludeWorkOrderTypeCode 는 그 유형을 빼고, workOrderTypeCode 와 함께 걸린다(omf-all-around#330)', () => {
       expect(buildWorkOrderWhere({ excludeWorkOrderTypeCode: 'EMERGENCY' })).toEqual({ AND: [{ work_order_type_code: { not: 'EMERGENCY' } }] });
       expect(buildWorkOrderWhere({ open: true, excludeWorkOrderTypeCode: 'EMERGENCY' }).AND).toContainEqual({ work_order_type_code: { not: 'EMERGENCY' } });
