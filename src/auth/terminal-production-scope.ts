@@ -333,7 +333,7 @@ const FLAG_NAME: Record<WorkOrderFlag, string> = {
   can_input_result: '실적 입력',
 };
 
-function flagDenied(name: string): ContractException {
+export function flagDenied(name: string): ContractException {
   return new ContractException(HttpStatus.UNAUTHORIZED, [{
     scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED,
     message: `이 단말에는 이 W/O 공정의 ${name} 권한이 없습니다. 관리웹 시스템 관리 › 단말기-공정 매핑에서 해당 공정의 「${name}」을 켜세요.`,

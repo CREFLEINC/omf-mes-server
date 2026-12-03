@@ -4217,6 +4217,16 @@
        }
       }
      },
+     "400": {
+      "description": "검증 실패 — POP 단말이 workOrderId 없이 읽으면 { field: workOrderId, code: REQUIRED }",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
      "401": {
       "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
       "content": {

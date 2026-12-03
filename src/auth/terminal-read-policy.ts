@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
-import { IN_SERVICE, NEIGHBOR_EQUIPMENT, workOrderOutOfScope } from './terminal-production-scope';
+import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
 const RECENT_FINISHED_MS = 48 * 3_600_000;
@@ -114,6 +114,7 @@ export async function assertTerminalReadScope(
   /**
    * POP 실적 목록 — W/O 하나로 묶어 읽는다. 단말 공장의 W/O 이고 그 공정 매핑의 「실적 입력」이 켜져 있어야 한다(정정 POST 와 같은 축).
    * 마감·완료 W/O 도 읽는다 — 읽기 전용이고, 정정 화면이 실적을 보이며 「마감되어 정정할 수 없습니다」를 띄운다.
+   * 범위 밖 문구는 쓰기 경로와 같다 — 남의 공장·매핑 없음은 일반 문구, 취소·배포 전은 그 까닭, 플래그만 꺼졌으면 켤 곳.
    */
   const resultWorkOrder = async (value: unknown): Promise<void> => {
     if (value === undefined || value === '') {
@@ -123,11 +124,15 @@ export async function assertTerminalReadScope(
     }
     const id = positiveId(value);
     const row = id === null ? null : await prisma.work_order.findFirst({
-      where: { work_order_id: id, production_line: { plant_id: plantId }, released_at: { not: null }, NOT: { status_code: 'CANCELLED' },
-        routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId, can_input_result: true } } } } },
-      select: { work_order_id: true },
+      where: { work_order_id: id, production_line: { plant_id: plantId } },
+      select: { status_code: true, released_at: true, routing_operation: { select: { process: { select: { terminal_process: {
+        where: { terminal_id: terminal.terminalId }, select: { can_input_result: true },
+      } } } } } },
     });
-    if (!row) throw denied();
+    const mapping = row?.routing_operation.process.terminal_process[0];
+    if (!row || mapping === undefined) throw denied();
+    if (row.status_code === 'CANCELLED' || row.released_at === null) throw await workOrderOutOfScope(prisma, terminal, id);
+    if (!mapping.can_input_result) throw flagDenied('실적 입력');
   };
   /** POP 반제품 후보 — 단말 공장의 진행 중 W/O 이고 그 공정 매핑이 「자재 투입」인 단말만(투입 POST 와 같은 축 · 피처 018 R-6). */
   const inputWorkOrder = async (value: unknown): Promise<void> => {

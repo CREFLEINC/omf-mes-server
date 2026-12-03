@@ -358,8 +358,12 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     expect(own.body.items.map((item: { productionResultId: number }) => item.productionResultId)).toEqual([original.body.productionResultId]);
     const missing = await read(pop, '?latestOnly=true').expect(400);
     expect(missing.body.errors).toEqual([expect.objectContaining({ field: 'workOrderId', code: 'REQUIRED' })]);
-    await read(await fx.pop(`RC-${fx.wip.next()}`, { can_start_work: true }), `?workOrderId=${workOrderId}`).expect(401);
-    await read(await fx.pop(`RC-${fx.wip.next()}`, { can_input_result: true }, fx.wip.ids.p20), `?workOrderId=${workOrderId}`).expect(401);
+    // 매핑은 있는데 「실적 입력」만 꺼졌으면 켤 곳을 알린다 — 쓰기 경로와 같은 문구.
+    const flagOff = await read(await fx.pop(`RC-${fx.wip.next()}`, { can_start_work: true }), `?workOrderId=${workOrderId}`).expect(401);
+    expect(flagOff.body.errors[0].message).toContain('단말기-공정 매핑에서 해당 공정의 「실적 입력」을 켜세요');
+    // 매핑이 없는 공정의 단말은 일반 문구다.
+    const unmapped = await read(await fx.pop(`RC-${fx.wip.next()}`, { can_input_result: true }, fx.wip.ids.p20), `?workOrderId=${workOrderId}`).expect(401);
+    expect(unmapped.body.errors[0].message).toBe('단말 인증 범위 밖입니다.');
 
     expect((await fx.close(workOrderId)).status).toBe(200);
     const closed = await read(pop, `?workOrderId=${workOrderId}&latestOnly=true`).expect(200);
