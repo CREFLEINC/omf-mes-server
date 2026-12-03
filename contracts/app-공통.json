@@ -1252,8 +1252,7 @@
         "IDENTIFICATION_TAG",
         "CERTIFICATE_OF_ANALYSIS",
         "TOOL_LABEL",
-        "LOCATION_LABEL",
-        "IQC_LABEL"
+        "LOCATION_LABEL"
        ]
       },
       "description": "출력물 종류로 거른다. 값은 DocumentIssue.documentTypeCode 와 같은 9종이다.",
@@ -1536,7 +1535,7 @@
     ],
     "operationId": "getDocumentRendition",
     "summary": "출력물 이미지 · 문서",
-    "description": "서버가 그린 결과를 돌려준다. 클라이언트는 레이아웃을 그리지 않는다 — 단말마다 출력물이 달라지지 않게 하기 위함이다.\n\n회차를 인쇄면에 넣어 그린다. 데이터에만 회차가 있으면 현장에서 몇 번째 출력물인지 구분할 수 없다.\n\n미리보기와 인쇄가 같은 경로다. 미리 보고 인쇄한 것과 실제 인쇄물이 다르면 안 된다.\n\n서버 구현 기준: MATERIAL_LOT_LABEL·IQC_LABEL·PRODUCTION_LOT_LABEL·LOCATION_LABEL 네 유형만 그린다(PNG·TSPL 둘 다). 다른 문서 유형은 422다. 산출물을 저장하지 않으므로 호출할 때마다 다시 그린다. 피처 013(omf-all-around#303): 생산 LOT 라벨 수량 = LOT 수량(배분 누계, 없으면 처음 수량) − 제품 분리(PRODUCT_LOT_SPLIT)로 떼어 낸 수량 — 위치별이 아니라 LOT 하나의 값이다. 분리 자식 LOT 의 W/O·생산일은 분할 뿌리(원천 W/O LOT)의 것이다.",
+    "description": "서버가 그린 결과를 돌려준다. 클라이언트는 레이아웃을 그리지 않는다 — 단말마다 출력물이 달라지지 않게 하기 위함이다.\n\n회차를 인쇄면에 넣어 그린다. 데이터에만 회차가 있으면 현장에서 몇 번째 출력물인지 구분할 수 없다.\n\n미리보기와 인쇄가 같은 경로다. 미리 보고 인쇄한 것과 실제 인쇄물이 다르면 안 된다.\n\n서버 구현 기준: MATERIAL_LOT_LABEL·PRODUCTION_LOT_LABEL·LOCATION_LABEL 세 유형만 그린다(PNG·TSPL 둘 다). 다른 문서 유형은 422다. 산출물을 저장하지 않으므로 호출할 때마다 다시 그린다. 피처 013(omf-all-around#303): 생산 LOT 라벨 수량 = LOT 수량(배분 누계, 없으면 처음 수량) − 제품 분리(PRODUCT_LOT_SPLIT)로 떼어 낸 수량 — 위치별이 아니라 LOT 하나의 값이다. 분리 자식 LOT 의 W/O·생산일은 분할 뿌리(원천 W/O LOT)의 것이다.",
     "parameters": [
      {
       "name": "format",
@@ -1730,8 +1729,7 @@
         "IDENTIFICATION_TAG",
         "CERTIFICATE_OF_ANALYSIS",
         "TOOL_LABEL",
-        "LOCATION_LABEL",
-        "IQC_LABEL"
+        "LOCATION_LABEL"
        ]
       },
       "description": "이 종류를 찍을 수 있는 프린터만 거른다.",
@@ -1833,8 +1831,7 @@
         "IDENTIFICATION_TAG",
         "CERTIFICATE_OF_ANALYSIS",
         "TOOL_LABEL",
-        "LOCATION_LABEL",
-        "IQC_LABEL"
+        "LOCATION_LABEL"
        ]
       },
       "example": "MATERIAL_LOT_LABEL",
@@ -6740,8 +6737,7 @@
        "IDENTIFICATION_TAG",
        "CERTIFICATE_OF_ANALYSIS",
        "TOOL_LABEL",
-       "LOCATION_LABEL",
-       "IQC_LABEL"
+       "LOCATION_LABEL"
       ],
       "description": "출력물 종류. 라벨 4종·검사성적서·툴 QR·Location 라벨 — 값마다 «찍는 화면»과 «서버가 그리는 렌디션»이 다르다(공유계약 K-5). ⛔ 고객이 늘리는 공통코드 그룹이 아니다 — 값을 늘려도 렌디션이 없어 안 찍힌다(A-16 「가르는 물음 넷」: 가 거짓 + 다 참 ⇒ 설계가 정하는 업무 코드). MATERIAL_LOT_LABEL=자재 LOT 라벨(P-01-01) · GOODS_ISSUE_QR=출고 QR(P-01-02) · PRODUCTION_LOT_LABEL=생산 LOT 라벨(P-02-07) · IDENTIFICATION_TAG=인식표(P-02-05·P-02-09) · CERTIFICATE_OF_ANALYSIS=검사성적서(W-04-03) · TOOL_LABEL=툴 QR 라벨(W-05-13) · LOCATION_LABEL=Location 코드 라벨(W-06-07)",
       "example": "MATERIAL_LOT_LABEL",
@@ -6873,8 +6869,7 @@
        "IDENTIFICATION_TAG",
        "CERTIFICATE_OF_ANALYSIS",
        "TOOL_LABEL",
-       "LOCATION_LABEL",
-       "IQC_LABEL"
+       "LOCATION_LABEL"
       ],
       "description": "찍을 출력물 종류. 값 ↔ 발행 화면 대응은 06-API-요구서-app공통출력물.md §3-8 이 정본이다.",
       "example": "MATERIAL_LOT_LABEL",
@@ -7073,8 +7068,7 @@
         "IDENTIFICATION_TAG",
         "CERTIFICATE_OF_ANALYSIS",
         "TOOL_LABEL",
-        "LOCATION_LABEL",
-        "IQC_LABEL"
+        "LOCATION_LABEL"
        ]
       },
       "description": "이 프린터가 찍을 수 있는 출력물 종류. 값 집합은 DocumentIssue.documentTypeCode 와 같다.",

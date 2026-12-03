@@ -31222,7 +31222,7 @@
      },
      "inspectionRequired": {
       "type": "boolean",
-      "description": "IQC 대상 품목 — 자재 관리 LOT 라벨 뒤에 IQC 라벨을 함께 찍는다"
+      "description": "IQC 대상 품목"
      },
      "waitingCount": {
       "type": "integer"
