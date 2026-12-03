@@ -112,7 +112,10 @@ describe('POP 실적 수량 정정 (e2e)', () => {
 
   describe('이력이 있는 LOT 은 수량 정정을 막고 안내한다 — 사유만 정정은 된다', () => {
     type History = 'received' | 'packed' | 'shipped' | 'split' | 'consumed';
-    const LABEL: Record<History, string> = { received: '입고', packed: '포장', shipped: '출하', split: '제품 분리', consumed: '다음 공정 투입' };
+    const LABEL: Record<History, [string, string]> = {
+      received: ['입고', '입고를'], packed: ['포장', '포장을'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
+      consumed: ['다음 공정 투입', '다음 공정 투입을'],
+    };
 
     async function withHistory(kind: History, lotId: bigint, other: bigint, workOrderId: bigint): Promise<void> {
       const n = `${fx.prefix}-${fx.run}-${fx.wip.next()}`;
@@ -168,12 +171,24 @@ describe('POP 실적 수량 정정 (e2e)', () => {
 
       expect(rejected.body.errors).toEqual([expect.objectContaining({
         scope: 'screen', code: 'STATE_LOCKED',
-        message: `이 LOT은 이미 ${LABEL[kind]}되어 수량을 정정할 수 없습니다. ${LABEL[kind]}을 취소한 뒤 정정해 주세요.`,
+        message: `이 LOT은 이미 ${LABEL[kind][0]}되어 수량을 정정할 수 없습니다. ${LABEL[kind][1]} 취소한 뒤 정정해 주세요.`,
       })]);
       expect(await prisma.production_result.count({ where: { corrects_production_result_id: BigInt(original.body.productionResultId) } })).toBe(0);
       // LOT 수량이 그대로인 정정(사유만)은 받는다.
       await correct(original.body.productionResultId, { note: '사유만' }).expect(201);
       expect(await lotQty(lot)).toBe(10);
+    });
+
+    it('양품 일부만 배분한 실적(양품 100 · 배분 60)의 사유만 정정 — 지금 배분 60 을 그대로 옮기고 이력이 있어도 받는다', async () => {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+      const lot = slots[0].lot_id;
+      const original = await record(workOrderId, 100, [[lot, 60]]);
+      await withHistory('received', lot, lot, workOrderId);
+
+      const corrected = await correct(original.body.productionResultId, { note: '사유만' }).expect(201);
+
+      expect(await allocationsOf(corrected.body.productionResultId)).toEqual([[lot, 60]]);
+      expect(await lotQty(lot)).toBe(60);
     });
 
     it('취소된 입고는 이력이 아니다', async () => {
@@ -252,6 +267,21 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     expect(await allocationsOf(corrected.body.productionResultId)).toEqual([[lot, 8]]);
     expect(await lotQty(lot)).toBe(8);
     expect(await labelQty([lot])).toEqual([8]);
+  });
+
+  it('마감된 W/O 에 POP 이 실적을 보내면(오프라인 큐의 늦은 재전송) 400 이다 — 401 이 아니다', async () => {
+    const { workOrderId, slots } = await fx.released('q_10', 100, 2);
+    await record(workOrderId, 100, [[slots[0].lot_id, 100]]);
+    await record(workOrderId, 100, [[slots[1].lot_id, 100]], AT(3));
+    expect((await fx.close(workOrderId)).status).toBe(200);
+
+    const late = await fx.asPop(fx.http().post(RESULTS).set('Idempotency-Key', randomUUID()), pop).send({
+      workOrderId: Number(workOrderId), uomId: Number(fx.uom), resultSourceCode: 'MANUAL', occurredAt: AT(4), goodQty: 5,
+    }).expect(400);
+
+    expect(late.body.errors).toEqual([expect.objectContaining({
+      field: 'workOrderId', code: 'STATE_LOCKED', message: '마감된 작업지시에는 실적을 추가할 수 없습니다.',
+    })]);
   });
 
   it('단말 범위 — 그 공정의 「실적 입력」이 꺼진 단말은 정정하지 못한다', async () => {

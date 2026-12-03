@@ -18,24 +18,28 @@ interface AllocationRow {
 }
 
 /**
- * 정정본의 LOT 배분 — 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나눈다(합 = 정정 양품). 원본 배분 행은 고치지 않는다.
- * 비율은 체인에서 배분 합이 0 보다 큰 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게.
- * 그런 실적이 없으면 배분 행을 가진 가장 가까운 실적의 LOT 에 0 을 쓴다. 배분이 아예 없는 체인이면 아무것도 쓰지 않는다.
+ * 정정본의 LOT 배분. 원본 배분 행은 고치지 않는다. 배분이 아예 없는 체인이면 아무것도 쓰지 않는다.
+ * 양품이 그대로면(사유만·불량만 정정) 지금 배분을 그대로 옮긴다 — LOT 수량이 바뀌지 않는다.
+ * 양품이 바뀌면 `correctedAllocationTotal` 을 원본이 배분한 LOT 에 같은 비율로 나눈다. 비율은 체인에서 배분 합이 0 보다 큰
+ * 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게. 그런 실적이 없으면 지금 LOT 에 0 을 쓴다.
  * `changed` 는 수량이 바뀌는 LOT — 지금 센 현재 배분과 비교한다.
  */
 export async function planAllocations(
   tx: Tx,
   productionResultId: bigint,
-  goodQty: Prisma.Decimal,
+  goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
 ): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
   const chain = await allocationChain(tx, productionResultId);
   const current = chain.find((rows) => rows.length > 0);
   if (current === undefined) return { rows: [], changed: [] };
+  if (goodQty.after.equals(goodQty.before)) {
+    return { rows: current.map((row) => ({ lotId: row.lot_id, qty: row.allocated_qty, uomId: row.uom_id })), changed: [] };
+  }
   const weighted = chain.find((rows) => rows.some((row) => row.allocated_qty.greaterThan(0)));
   const scale = await decimalScale(tx, current[0].uom_id);
   const rows: PlannedAllocation[] = weighted === undefined
     ? current.map((row) => ({ lotId: row.lot_id, qty: new Prisma.Decimal(0), uomId: row.uom_id }))
-    : distributeByRatio(goodQty, weighted.map((row) => row.allocated_qty), scale)
+    : distributeByRatio(correctedAllocationTotal(goodQty.after), weighted.map((row) => row.allocated_qty), scale)
       .map((qty, index) => ({ lotId: weighted[index].lot_id, qty, uomId: weighted[index].uom_id }));
   // 지금 배분된 LOT 은 빠짐없이 행을 받는다 — 빠지면 그 LOT 의 현재 배분이 사라져 라벨 수량이 계획 수량으로 되돌아간다.
   for (const row of current) {
@@ -44,6 +48,14 @@ export async function planAllocations(
   const before = new Map(current.map((row) => [row.lot_id, row.allocated_qty]));
   const changed = rows.filter((row) => !(before.get(row.lotId)?.equals(row.qty) ?? row.qty.isZero())).map((row) => row.lotId);
   return { rows, changed };
+}
+
+/**
+ * 양품이 바뀐 정정의 LOT 배분 합 — 정정 양품 전부다. 원본이 양품 일부만 배분했어도 정정본은 전부를 배분한다.
+ * ⚠ 이 규칙은 한 자리에서만 정한다 — 바꿀 때 여기만 고친다.
+ */
+function correctedAllocationTotal(correctedGoodQty: Prisma.Decimal): Prisma.Decimal {
+  return correctedGoodQty;
 }
 
 /** 정정 대상에서 원본 쪽으로 — 각 실적의 배분 행(LOT id 순). */
@@ -94,11 +106,11 @@ export function distributeByRatio(total: Prisma.Decimal, weights: readonly Prism
 
 /** 수량 정정을 막는 LOT 이력 — 앞선 것이 더 뒤 단계라 먼저 취소해야 한다. */
 const HISTORY_LABELS = [
-  ['shipped', '출하'],
-  ['packed', '포장'],
-  ['split', '제품 분리'],
-  ['received', '입고'],
-  ['consumed', '다음 공정 투입'],
+  ['shipped', '출하', '출하를'],
+  ['packed', '포장', '포장을'],
+  ['split', '제품 분리', '제품 분리를'],
+  ['received', '입고', '입고를'],
+  ['consumed', '다음 공정 투입', '다음 공정 투입을'],
 ] as const;
 
 type HistoryFlags = Record<(typeof HISTORY_LABELS)[number][0], boolean>;
@@ -127,11 +139,11 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
       FROM trace.lot l
      WHERE l.lot_id = ANY(${[...lotIds]}::bigint[])
      ORDER BY l.lot_id`;
-  for (const [key, label] of HISTORY_LABELS) {
+  for (const [key, label, object] of HISTORY_LABELS) {
     if (rows.some((row) => row[key])) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{
         scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
-        message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${label}을 취소한 뒤 정정해 주세요.`,
+        message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${object} 취소한 뒤 정정해 주세요.`,
       }]);
     }
   }

@@ -4265,7 +4265,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말은 범위 검사에서 같은 문구의 401 을 받는다.",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말도 같은 400 이다 — 단말 범위 검사는 자기 공장·공정 매핑의 마감 W/O 를 통과시킨다(401 은 인증 실패라 쓰지 않는다).",
       "content": {
        "application/json": {
         "schema": {
@@ -4372,7 +4372,7 @@
      "production"
     ],
     "summary": "실적 정정",
-    "description": "POP 실적 정정(P-02-04·P-04-03) — W/O 마감(:close) 전까지만, 승인 없이 사유 코드를 받아 기록한다. 원본을 고치지 않고 정정 레코드를 덧붙이며, 정정본은 늘 LOT 배분을 새로 쓴다(사유만·불량만 정정도) — 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나누고(합 = 정정 양품, 재고 단위 소수 자릿수 끝수는 최대 잔여), 양품이 0 이 된 LOT 은 0 으로 남는다. LOT 수량·라벨 수량은 정정 체인의 현재 배분만 센다. 이미 완료된 LOT 의 양품이 0 이 되거나 미달이 됐는데 W/O 미달 사유가 없으면 완료가 풀린다(다시 완료). 수행자는 X-Worker-No 작업자이고 단말이면 단말 감사(audit_event · CORRECTED)에 남는다. 근거: 공유계약 G-18 · 사용자 결정 2026-12-02",
+    "description": "POP 실적 정정(P-02-04·P-04-03) — W/O 마감(:close) 전까지만, 승인 없이 사유 코드를 받아 기록한다. 원본을 고치지 않고 정정 레코드를 덧붙이며, 정정본은 늘 LOT 배분을 새로 쓴다(사유만·불량만 정정도) — 양품이 그대로면 지금 배분을 그대로 옮기고, 양품이 바뀌면 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나누며(합 = 정정 양품, 재고 단위 소수 자릿수 끝수는 최대 잔여) 양품이 0 이 된 LOT 은 0 으로 남는다. LOT 수량·라벨 수량은 정정 체인의 현재 배분만 센다. 이미 완료된 LOT 의 양품이 0 이 되거나 미달이 됐는데 W/O 미달 사유가 없으면 완료가 풀린다(다시 완료). 수행자는 X-Worker-No 작업자이고 단말이면 단말 감사(audit_event · CORRECTED)에 남는다. 근거: 공유계약 G-18 · 사용자 결정 2026-12-02",
     "parameters": [
      {
       "name": "productionResultId",
@@ -4418,7 +4418,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 · reasonCode 가 PRODUCTION_RESULT_CORRECT_REASON 에 없으면 { field: reasonCode, code: INVALID } · reasonCode=OTHER 인데 note 가 비면 { field: note, code: REQUIRED } · X-Worker-No 가 없으면 { field: X-Worker-No, code: REQUIRED } · 최종 마감된 W/O 면 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」 · 마감(:close)된 W/O 면 { scope: screen, code: STATE_LOCKED } 「이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.」 · 이미 정정된 실적이면 { scope: screen, code: STATE_LOCKED } · 수량이 바뀌는 LOT 에 이력이 있으면 { scope: screen, code: STATE_LOCKED } 「이 LOT은 이미 ○○되어 수량을 정정할 수 없습니다. ○○을 취소한 뒤 정정해 주세요.」 — ○○ 는 출하(취소 안 된 출하 배분)·포장(포장 내용)·제품 분리·입고(취소 안 된 입고)·다음 공정 투입(정정 반영 투입) 중 앞선 것. 사유만·불량만 바꾸는 정정은 LOT 수량이 그대로라 이 검사를 받지 않는다.",
+      "description": "검증 실패. 고쳐야 풀린다 · reasonCode 가 PRODUCTION_RESULT_CORRECT_REASON 에 없으면 { field: reasonCode, code: INVALID } · reasonCode=OTHER 인데 note 가 비면 { field: note, code: REQUIRED } · X-Worker-No 가 없으면 { field: X-Worker-No, code: REQUIRED } · 최종 마감된 W/O 면 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」 · 마감(:close)된 W/O 면 { scope: screen, code: STATE_LOCKED } 「이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.」 · 이미 정정된 실적이면 { scope: screen, code: STATE_LOCKED } · 수량이 바뀌는 LOT 에 이력이 있으면 { scope: screen, code: STATE_LOCKED } 「이 LOT은 이미 ○○되어 수량을 정정할 수 없습니다. ○○를 취소한 뒤 정정해 주세요.」 — ○○ 는 출하(취소 안 된 출하 배분)·포장(포장 내용)·제품 분리·입고(취소 안 된 입고)·다음 공정 투입(정정 반영 투입) 중 앞선 것이고 조사는 이력마다 「출하를·포장을·제품 분리를·입고를·다음 공정 투입을」이다. 양품이 그대로인 정정(사유만·불량만)은 지금 배분을 그대로 옮겨 LOT 수량이 그대로라 이 검사를 받지 않는다.",
       "content": {
        "application/json": {
         "schema": {

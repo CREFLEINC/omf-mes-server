@@ -34,12 +34,14 @@ export async function assertTerminalProductionScope(
    * 단말 범위 안의 W/O 면 그 계획 설비를 돌려준다. 그 W/O 공정의 이 단말 매핑에서 그 일의 기능 플래그를 본다 —
    * 화면 후보(`terminal-accessible-screens.ts`)와 같은 플래그라, 화면에 들어갈 수 있으면 저장도 된다(장부 P-113).
    * 매핑이 없으면 범위 밖, 매핑은 있는데 플래그만 꺼졌으면 켤 곳을 알려 준다.
+   * `closedAllowed` 면 마감된 W/O 도 범위다 — 실적 등록은 마감 거절을 서비스의 400 으로 내야 한다(401 은 인증 실패로 읽힌다).
    */
-  const ownWorkOrder = async (value: unknown, flag: WorkOrderFlag, closedMessage?: string): Promise<bigint | null> => {
+  const ownWorkOrder = async (value: unknown, flag: WorkOrderFlag, closedAllowed = false): Promise<bigint | null> => {
     const id = positiveId(value);
+    const open = { completed_at: null, closed_at: null };
     const row = id === null ? null : await prisma.work_order.findFirst({
       where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
-        released_at: { not: null }, completed_at: null, closed_at: null,
+        released_at: { not: null }, ...(closedAllowed ? { OR: [open, { closed_at: { not: null } }] } : open),
         NOT: { status_code: 'CANCELLED' },
       },
       select: {
@@ -49,7 +51,7 @@ export async function assertTerminalProductionScope(
         } } } } },
       },
     });
-    if (!row) throw await outOfScope(id, closedMessage);
+    if (!row) throw await outOfScope(id);
     const mapping = row.routing_operation.process.terminal_process[0] as Partial<Record<WorkOrderFlag, boolean>> | undefined;
     if (mapping === undefined) throw denied();
     if (mapping[flag] !== true) throw flagDenied(FLAG_NAME[flag]);
@@ -97,8 +99,7 @@ export async function assertTerminalProductionScope(
       where: { equipment_id: id, plant_id: terminal.plantId }, select: { equipment_id: true },
     })) throw scopeDenied(FOREIGN_EQUIPMENT);
   };
-  const outOfScope = (id: bigint | null, closedMessage?: string): Promise<ContractException> =>
-    workOrderOutOfScope(prisma, terminal, id, closedMessage);
+  const outOfScope = (id: bigint | null): Promise<ContractException> => workOrderOutOfScope(prisma, terminal, id);
   /**
    * 세션 사건·참여자 «읽기»는 다른 단말이 연 세션도 읽는다 — 같은 W/O 를 고른 단말이 「누가 이미 작업 중인지」를 보여야 한다.
    * 기준은 W/O 단위 조회와 같다(그 W/O 공정에 작업 시작·자재 투입·실적 입력 중 하나라도 켠 매핑 · 장부 P-113). 쓰기는 자기 세션만이다.
@@ -242,7 +243,7 @@ export async function assertTerminalProductionScope(
       await closableWorkOrder(request.params.workOrderId);
       break;
     case 'POST /production/production-results':
-      if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result', CLOSED_RESULT_MESSAGE);
+      if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result', true);
       if (given(body.equipmentId)) await plantEquipment(body.equipmentId);
       for (const allocation of array(body.lotAllocations)) {
         const lotId = object(allocation).lotId;
@@ -277,7 +278,7 @@ export async function assertTerminalProductionScope(
  * 먼저 거절되므로, 그 자리에서도 「마감됐습니다」가 나와야 한다(피처 017 P-02-03).
  */
 export async function workOrderOutOfScope(
-  prisma: PrismaService, terminal: TerminalContext, id: bigint | null, closedMessage = '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.',
+  prisma: PrismaService, terminal: TerminalContext, id: bigint | null,
 ): Promise<ContractException> {
   const row = id === null ? null : await prisma.work_order.findFirst({
     where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
@@ -286,7 +287,7 @@ export async function workOrderOutOfScope(
   });
   const reason = row === null ? undefined
     : row.status_code === 'CANCELLED' ? '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
-    : row.closed_at !== null ? closedMessage
+    : row.closed_at !== null ? '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
     : row.completed_at !== null ? '이 W/O 는 완료됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
     : row.released_at === null ? '이 W/O 는 배포 전입니다 — 관리웹에서 배포한 뒤 작업하세요.'
     : undefined;
@@ -338,8 +339,6 @@ function flagDenied(name: string): ContractException {
   }]);
 }
 
-/** 마감된 W/O 의 실적 등록(오프라인 큐의 늦은 재전송 포함) — 서비스의 `assertNotClosed` 와 같은 문구다. */
-const CLOSED_RESULT_MESSAGE = '마감된 작업지시에는 실적을 추가할 수 없습니다.';
 const FOREIGN_MOLD = '고른 금형이 이 단말 공장의 금형이 아닙니다. 관리웹 기준정보 관리 › 툴·금형 › 툴/금형/지그 마스터에서 금형의 공장을 확인하거나 다른 금형을 고르세요.';
 const FOREIGN_SESSION = '고른 작업 세션은 이 단말이 연 세션이 아닙니다 — 이 단말의 작업 시작 화면에서 세션을 다시 연 뒤 실적을 다시 등록하세요.';
 const FOREIGN_EQUIPMENT = '고른 설비가 이 단말 공장의 설비가 아닙니다. 관리웹 기준정보 관리 › 설비 › 설비·설비그룹 마스터에서 설비의 공장을 확인하거나 다른 설비를 고르세요.';

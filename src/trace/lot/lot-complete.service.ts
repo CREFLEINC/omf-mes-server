@@ -64,6 +64,7 @@ export class LotCompleteService {
     body: LotComplete,
     context: LotCompleteContext,
   ): Promise<LotView> {
+    await lockSourceWorkOrder(tx, lotId);
     const locked = await lockLot(tx, lotId);
     // 계약이 ⌜**생산** LOT 을 완료로 옮긴다⌝ 라 적었다 — 자재·재생재 LOT 은 대상이 아니다.
     if (locked.source_type_code !== WORK_ORDER_LOT_SOURCE) {
@@ -121,6 +122,19 @@ interface LockedLot {
   source_id: bigint;
   completed_at: Date | null;
   version_no: number;
+}
+
+/**
+ * 원천 W/O 를 LOT 보다 «먼저» 잠근다 — 실적 정정이 W/O → 실적 → LOT 순으로 잠그므로, LOT 을 먼저 잡고 미달 사유를 쓰려 W/O 를
+ * 기다리면 교착한다. 생산 LOT 이 아니면 잡을 W/O 가 없다(뒤에서 거절된다).
+ */
+async function lockSourceWorkOrder(tx: Tx, lotId: number): Promise<void> {
+  await tx.$queryRaw`
+    SELECT w.work_order_id
+      FROM production.work_order w
+      JOIN trace.lot l ON l.source_id = w.work_order_id AND l.source_type_code = ${WORK_ORDER_LOT_SOURCE}
+     WHERE l.lot_id = ${BigInt(lotId)}
+       FOR UPDATE OF w`;
 }
 
 /** ⛔ `SELECT … FOR UPDATE` — 읽고 판정하고 쓰는 사이에 같은 LOT 이 완료되면 재완료 게이트가 옛 값을 본다. */

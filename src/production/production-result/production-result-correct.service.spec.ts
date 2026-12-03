@@ -295,19 +295,19 @@ describe('생산 실적 정정 (POP · 마감 전)', () => {
   });
 
   it.each([
-    ['shipped', '출하'],
-    ['packed', '포장'],
-    ['split', '제품 분리'],
-    ['received', '입고'],
-    ['consumed', '다음 공정 투입'],
-  ] as const)('정정 — 수량이 바뀌는 LOT 에 %s 이력이 있으면 거절한다', async (flag, label) => {
+    ['shipped', '출하', '출하를'],
+    ['packed', '포장', '포장을'],
+    ['split', '제품 분리', '제품 분리를'],
+    ['received', '입고', '입고를'],
+    ['consumed', '다음 공정 투입', '다음 공정 투입을'],
+  ] as const)('정정 — 수량이 바뀌는 LOT 에 %s 이력이 있으면 거절한다', async (flag, label, object) => {
     const harness = stub({ originalAllocations: [allocation(501n, 10)], history: { [flag]: true } });
 
     const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 8 }), context()).catch((e: unknown) => e);
 
     expect(errorsOf(caught)).toMatchObject([{
       scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
-      message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${label}을 취소한 뒤 정정해 주세요.`,
+      message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${object} 취소한 뒤 정정해 주세요.`,
     }]);
     expect(harness.created).toEqual([]);
   });

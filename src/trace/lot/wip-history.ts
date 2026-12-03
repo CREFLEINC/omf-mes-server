@@ -28,7 +28,8 @@ const LIVE_ALLOCATION = Prisma.raw(liveAllocationSqlText('a'));
 /**
  * `GET /trace/lots/{lotId}/wip-history`(피처 018 FR-019 · contracts §9) — 반제품 LOT 의 실적 배분·투입(정정 반영, 길)·옛 자동 연결 계보·조정을
  * 한 목록으로, 최신이 위. 남은 수량 셈(`wipQuantitySqlText`)과 같은 네 원천이다. 반제품이 아니면 404.
- * 실적은 정정 반영 현재 배분만 싣고, 정정본이면 사유 칸에 정정 사유 코드(PRODUCTION_RESULT_CORRECT_REASON)를 실어 「정정됨」을 알린다.
+ * 실적은 정정 반영 현재 배분만 싣고(정정으로 0 이 된 배분은 싣지 않는다), 정정본이면 사유 칸에 정정 사유 코드
+ * (PRODUCTION_RESULT_CORRECT_REASON)를 실어 「정정됨」을 알린다.
  */
 export async function wipHistory(prisma: PrismaService, lotId: number, query: { page?: number; size?: number }): Promise<PagedResponse<WipHistoryRow>> {
   const lot = await prisma.lot.findUnique({ where: { lot_id: lotId }, select: { lot_type_code: true } });
@@ -42,7 +43,7 @@ export async function wipHistory(prisma: PrismaService, lotId: number, query: { 
       JOIN production.production_result pr ON pr.production_result_id = a.production_result_id
       JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
       LEFT JOIN mdm.worker w ON w.worker_id = pr.worker_id
-     WHERE a.lot_id = ${id} AND ${LIVE_ALLOCATION}
+     WHERE a.lot_id = ${id} AND a.allocated_qty > 0 AND ${LIVE_ALLOCATION}
     UNION ALL
     SELECT mc.occurred_at, 'INPUT', -mc.input_qty, mc.input_path_code, mc.work_order_id, wo.work_order_no,
            COALESCE(w.worker_name, u.user_name), NULL, CASE WHEN mc.input_path_code = 'ADMIN_CONFIRM' THEN mc.remarks END, mc.material_consumption_id
