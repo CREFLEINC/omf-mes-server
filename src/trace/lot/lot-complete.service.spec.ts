@@ -55,15 +55,14 @@ function stub(options: StubOptions = {}) {
   };
 
   const tx = {
-    $queryRaw: () => Promise.resolve(options.missing === true ? [] : [locked]),
-    production_result_lot_allocation: {
-      aggregate: ({ where }: { where: Row }) => {
-        allocationWheres.push(where);
-        const value = options.allocated === undefined ? 50 : options.allocated;
-        return Promise.resolve({
-          _sum: { allocated_qty: value === null ? null : new Prisma.Decimal(value) },
-        });
-      },
+    // 잠금은 LOT 행, 누적은 현재 배분 합(정정 반영 · `liveAllocatedQty`)이다 — LOT id 배열로 묻는다.
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (!strings.join('').includes('production_result_lot_allocation')) {
+        return Promise.resolve(options.missing === true ? [] : [locked]);
+      }
+      allocationWheres.push({ lot_id: (values[0] as bigint[])[0] });
+      const value = options.allocated === undefined ? 50 : options.allocated;
+      return Promise.resolve(value === null ? [] : [{ lot_id: BigInt(LOT_ID), qty: new Prisma.Decimal(value) }]);
     },
     production_result: {
       aggregate: ({ where }: { where: Row }) => {

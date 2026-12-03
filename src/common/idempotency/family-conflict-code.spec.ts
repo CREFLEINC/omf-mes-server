@@ -127,7 +127,7 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     expect(extra).toEqual([]);
   });
 
-  it('계열 충돌 응답을 넘기는 호출부가 67건이다', () => {
+  it('계열 충돌 응답을 넘기는 호출부가 66건이다', () => {
     // ⭐ I-23 이 `POST /logistics/shipments` 를 더했다. 이 슬라이스는 계열 오퍼레이션이 넷
     //    더 온다(`:confirm`·`:request-cancel`·`:cancel`·재등록) ⇒ 그때마다 여기가 먼저 빨개진다.
     //    ⛔ 그것이 이 표의 뜻이다 — 넘기는 것을 잊으면 409 봉투에서 required `code` 가 빠지고
@@ -156,7 +156,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // 반납 입고 등록 — 409 가 미지정 위치 확인(ErrorResponse)이 되어 계열에서 빠진다(피처 019): 65 → 64.
     // W/O 최종 마감 `:finalize` 1건(피처 017 · omf-all-around#363): 64 → 65.
     // MES 직접 등록과 배포 전 확정 취소가 추가된다.
-    expect(sites.filter((site) => site.passes)).toHaveLength(67);
+    // 실적 정정 상신 `:request-approval` 1건을 뺐다(실적 정정 POP 전환 · 사용자 2026-12-02): 67 → 66.
+    expect(sites.filter((site) => site.passes)).toHaveLength(66);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {

@@ -58,7 +58,7 @@ export interface ConflictExtra {
   /** `ShipmentConflictResponse.warehouses` — `LOT_NOT_IN_LINE_WAREHOUSE` 일 때 LOT 이 있는 창고(피처 012). */
   warehouses?: { warehouseId: number; warehouseCode: string; warehouseName: string; plantId: number; plantName: string }[];
   /**
-   * `ProductionConflictResponse.meta` — 거부 사유의 수치(피처 017 `APPROVAL_IN_PROGRESS` 의 `pendingCount`)와
+   * `ProductionConflictResponse.meta` — 거부 사유의 수치와
    * 최종 마감 막힘 사유(피처 020 `FINAL_CLOSE_BLOCKED` 의 `reasons`).
    */
   meta?: Record<string, number | string | object[]>;

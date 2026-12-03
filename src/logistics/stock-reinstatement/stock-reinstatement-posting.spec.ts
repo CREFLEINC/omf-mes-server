@@ -42,6 +42,8 @@ interface Seed {
   hold?: { lot_id?: bigint; hold_qty?: number | null; released?: boolean } | null;
   otherOpen?: number;
   defectRows?: number;
+  /** 재고 이동 도착이 남긴 보유 0 「이동 중」 행 수(omf-all-around#396). */
+  emptyRows?: number;
   available?: number;
   sourceLocation?: bigint;
   openAfter?: number;
@@ -84,8 +86,20 @@ function build(seed: Seed = {}) {
         return Promise.resolve([{ reinstated: seed.reinstated == null ? null : new Prisma.Decimal(seed.reinstated) }]);
       }
       order.push('lockBalances');
-      return Promise.resolve(
-        Array.from({ length: seed.defectRows ?? 1 }, (_, index) => ({
+      const empty = Array.from({ length: seed.emptyRows ?? 0 }, () => ({
+        warehouseId: DEFECT_WH,
+        locationId: DEFECT_LOC + 5n,
+        lotId: LOT,
+        quality_status_code: 'DEFECTIVE',
+        inventory_status_code: 'IN_TRANSIT',
+        ownership_type_code: 'OWNED',
+        owner_partner_id: null,
+        on_hand_qty: new Prisma.Decimal(0),
+        available_qty: new Prisma.Decimal(0),
+      }));
+      return Promise.resolve([
+        ...empty,
+        ...Array.from({ length: seed.defectRows ?? 1 }, (_, index) => ({
           warehouseId: DEFECT_WH,
           locationId: index === 0 ? (seed.sourceLocation ?? DEFECT_LOC) : DEFECT_LOC + 1n,
           lotId: LOT,
@@ -93,9 +107,10 @@ function build(seed: Seed = {}) {
           inventory_status_code: 'AVAILABLE',
           ownership_type_code: 'OWNED',
           owner_partner_id: null,
+          on_hand_qty: new Prisma.Decimal(seed.available ?? 10),
           available_qty: new Prisma.Decimal(seed.available ?? 10),
         })),
-      );
+      ]);
     },
     concession: {
       findFirst: (args: { where: Row }) => {
@@ -381,6 +396,23 @@ describe('postStockReinstatement — 한 트랜잭션', () => {
     expect(none.conflict.code).toBe('INVALID_STATE');
     expect(two.errors[0]).toMatchObject({ field: 'lot.lotId', code: 'RANGE' });
     expect(short.errors[0]).toMatchObject({ field: 'qty', code: 'NEGATIVE_BALANCE' });
+  });
+
+  it('⭐ 재고 이동 도착이 남긴 보유 0 「이동 중」 행은 후보에서 빼고 남은 한 줄로 재등록한다(omf-all-around#396)', async () => {
+    const { tx, deps, posted } = build({ emptyRows: 1 });
+
+    await postStockReinstatement(tx, deps, write());
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].lines[0]).toMatchObject({ from: { locationId: Number(DEFECT_LOC) } });
+  });
+
+  it('⛔ 보유 0 행을 빼도 판정은 그대로 — 전부 0 이 둘이면 400 RANGE · 보유 행이 둘이면 400 RANGE', async () => {
+    const allEmpty = await caught<ContractException>(() => { const b = build({ emptyRows: 2, defectRows: 0 }); return postStockReinstatement(b.tx, b.deps, write()); });
+    const twoHeld = await caught<ContractException>(() => { const b = build({ emptyRows: 1, defectRows: 2 }); return postStockReinstatement(b.tx, b.deps, write()); });
+
+    expect(allEmpty.errors[0]).toMatchObject({ field: 'lot.lotId', code: 'RANGE' });
+    expect(twoHeld.errors[0]).toMatchObject({ field: 'lot.lotId', code: 'RANGE' });
   });
 
   it('⛔ 출발과 도착 위치가 같으면 400 RANGE(toLocationId) — ck_stock_transfer_locations 를 앞당긴다', async () => {

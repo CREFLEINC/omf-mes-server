@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
+import { lockBalancesByItemLot, withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
 import { LockedLot, LotHoldService, LotQualityStatusService } from '../../core/lot';
 import { assertWithinDecision, planHoldRelease } from './stock-reinstatement-rules';
 
@@ -384,6 +384,7 @@ const notReinstatable = (): ConflictException =>
  * ⭐ 그 LOT 의 잔액 행 전건을 코어 순서로 잠그고(`lockBalancesByItemLot`) **불량창고**(`mdm.warehouse.is_defect`)
  * 행만 남긴다 — 「불량창고」를 코드군으로 찾지 않는다(통보 089 §8). 정확히 하나여야 한다.
  * 0행 → 409 `INVALID_STATE`(재고가 불량창고에 없다) · 2행+ → 400 `RANGE`(어느 것을 뺄지 정할 수 없다).
+ * 셀 때 보유 0 행(재고 이동 도착이 남긴 `IN_TRANSIT`)은 뺀다 — 전부 0 이면 그대로 둔다(`withoutEmptyBalances` · omf-all-around#396).
  */
 async function findDefectSource(tx: Tx, itemId: bigint, lotId: bigint): Promise<DefectSource> {
   const rows = await lockBalancesByItemLot(tx, itemId, lotId);
@@ -392,7 +393,8 @@ async function findDefectSource(tx: Tx, itemId: bigint, lotId: bigint): Promise<
     select: { warehouse_id: true, is_defect: true, plant_id: true, business_unit_id: true },
   });
   const defect = new Map(warehouses.filter((w) => w.is_defect).map((w) => [w.warehouse_id.toString(), w]));
-  const candidates = rows.filter((row) => defect.has(row.warehouseId.toString()));
+  // 재고 이동 도착이 남긴 보유 0 「이동 중」 행은 낼 것이 없다 — 세면 「둘 이상」으로 막힌다(omf-all-around#396).
+  const candidates = withoutEmptyBalances(rows.filter((row) => defect.has(row.warehouseId.toString())));
   if (candidates.length === 0) {
     throw new ConflictException('user', '이 LOT 의 재고가 불량창고에 없습니다.', { code: 'INVALID_STATE' });
   }

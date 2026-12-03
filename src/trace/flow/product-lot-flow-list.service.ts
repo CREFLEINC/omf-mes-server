@@ -4,6 +4,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { localPeriodSql, periodUnlessPinned, plantToday, utcMarginSql } from '../../common/period/plant-local-period';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot/lot-source';
+import { liveAllocationSqlText } from '../../core/lot/result-allocation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TraceBasis } from '../lot/lot-genealogy-query.service';
 import { BACKWARD_STAGES, stageCaseSql, stageFilter } from './flow-stage';
@@ -108,7 +109,7 @@ export function stagedSql(query: ProductLotFlowQuery, bind: (value: unknown) => 
   return `
     WITH produced AS (
       SELECT lt.lot_id, lt.plant_id, lt.source_id AS work_order_id, MIN(pr.occurred_at) AS first_produced_at,
-             MAX(pr.occurred_at) AS last_produced_at, SUM(pa.allocated_qty) AS produced_qty
+             MAX(pr.occurred_at) AS last_produced_at, SUM(CASE WHEN ${liveAllocationSqlText('pa')} THEN pa.allocated_qty END) AS produced_qty
         FROM trace.lot lt
         JOIN production.production_result_lot_allocation pa ON pa.lot_id = lt.lot_id
         JOIN production.production_result pr ON pr.production_result_id = pa.production_result_id

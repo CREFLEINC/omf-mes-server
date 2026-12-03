@@ -15,7 +15,11 @@ const ORDER_QTY = 100;
 
 type Row = Record<string, unknown>;
 
-function stub(options: { status?: string; goodSum?: number; openSession?: boolean; slots?: bigint[] } = {}) {
+function stub(options: {
+  status?: string; goodSum?: number; openSession?: boolean; slots?: bigint[];
+  /** 활성 슬롯과 그 현재 배분 — 정정으로 0 이 된 슬롯이 폐번 대상인지 본다. */
+  activeSlots?: { lotId: bigint; liveQty: number }[];
+} = {}) {
   const updates: Row[] = [];
   const creates: Row[] = [];
   const resultWheres: Row[] = [];
@@ -24,8 +28,9 @@ function stub(options: { status?: string; goodSum?: number; openSession?: boolea
   const enqueued: OutboxEnqueueInput[] = [];
 
   const tx = {
-    $queryRaw: () =>
-      Promise.resolve([
+    $queryRaw: (strings: TemplateStringsArray) => strings.join('').includes('production_result_lot_allocation')
+      ? Promise.resolve((options.activeSlots ?? []).map((slot) => ({ lot_id: slot.lotId, qty: new Prisma.Decimal(slot.liveQty) })))
+      : Promise.resolve([
         {
           status_code: options.status ?? 'IN_PROGRESS',
           released_at: new Date('2026-09-06T00:00:00.000Z'),
@@ -71,7 +76,10 @@ function stub(options: { status?: string; goodSum?: number; openSession?: boolea
     lot: {
       findMany: ({ where }: { where: Row }) => {
         lotWheres.push(where);
-        return Promise.resolve((options.slots ?? []).map((lot_id) => ({ lot_id })));
+        return Promise.resolve([
+          ...(options.slots ?? []).map((lot_id) => ({ lot_id, lifecycle_status_code: 'WAITING' })),
+          ...(options.activeSlots ?? []).map((slot) => ({ lot_id: slot.lotId, lifecycle_status_code: 'ACTIVE' })),
+        ]);
       },
     },
   };
@@ -250,8 +258,8 @@ describe('W/O 마감·취소 (I-6 PR ⑥b)', () => {
     expect(harness.updates[0]).toMatchObject({ status_code: 'CLOSED' });
   });
 
-  it('마감 — 슬롯 대상이 실적 없는 `WAITING` 뿐이고 빈 목록이면 코어를 부르지 않는다', async () => {
-    const harness = stub({ goodSum: ORDER_QTY });
+  it('마감 — 슬롯 대상이 현재 배분 없는 슬롯뿐이고 빈 목록이면 코어를 부르지 않는다', async () => {
+    const harness = stub({ goodSum: ORDER_QTY, activeSlots: [{ lotId: 12n, liveQty: 5 }] });
 
     await harness.close.close(WORK_ORDER, 1, {}, { appUserId: 7 });
 
@@ -259,8 +267,7 @@ describe('W/O 마감·취소 (I-6 PR ⑥b)', () => {
       {
         source_type_code: 'WORK_ORDER',
         source_id: BigInt(WORK_ORDER),
-        lifecycle_status_code: 'WAITING',
-        production_result_lot_allocation: { none: {} },
+        lifecycle_status_code: { in: ['WAITING', 'ACTIVE'] },
       },
     ]);
     expect(harness.moves).toEqual([]);
@@ -283,6 +290,17 @@ describe('W/O 마감·취소 (I-6 PR ⑥b)', () => {
     expect(harness.moves[0]).toMatchObject({ sourceDocumentTypeCode: 'WORK_ORDER_CLOSING' });
     // ⛔ 아웃박스는 «승인 다형 축»이라 그대로 `WORK_ORDER` 다 — 두 축이 한 상수를 쓰고 있었다.
     expect(harness.enqueued[0]).toMatchObject({ targetTypeCode: 'WORK_ORDER' });
+  });
+
+  it('마감 — 정정으로 현재 배분이 0 이 된 활성 슬롯은 따로 L2 로 폐번한다', async () => {
+    const harness = stub({ goodSum: ORDER_QTY, slots: [10n], activeSlots: [{ lotId: 12n, liveQty: 0 }, { lotId: 13n, liveQty: 4 }] });
+
+    await harness.close.close(WORK_ORDER, 1, {}, { appUserId: 7 });
+
+    expect(harness.moves.map((move) => [move.action, move.lotIds])).toEqual([
+      ['work-order-close', [10n]],
+      ['work-order-close-zeroed', [12n]],
+    ]);
   });
 
   it('취소 — 대상 집합이 `WAITING`·`ACTIVE` 전건이고 마감의 집합보다 넓다', async () => {

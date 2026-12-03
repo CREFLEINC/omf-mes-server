@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
-import { IN_SERVICE, NEIGHBOR_EQUIPMENT, workOrderOutOfScope } from './terminal-production-scope';
+import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
 const RECENT_FINISHED_MS = 48 * 3_600_000;
@@ -76,6 +76,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /trace/lots/{lotId}/holds': ['MOBILE'],
   'GET /trace/serial-numbers': ['POP'],
   'GET /production/material-consumptions': ['POP'],
+  // POP 실적 정정(P-02-04·P-04-03)이 정정할 실적을 고른다 — 정정 POST 와 같은 플래그(「실적 입력」).
+  'GET /production/production-results': ['POP'],
 };
 
 export async function assertTerminalReadScope(
@@ -108,6 +110,29 @@ export async function assertTerminalReadScope(
     if (returnable && id !== null && terminal.terminalTypeCode === 'POP' && await returnableWorkOrder(prisma, terminal, id)) return;
     // POP 은 범위 밖 까닭이 W/O 상태뿐이면 그것을 알린다(저장 범위와 같은 문구) — 마감된 W/O 로 P-02-03 을 열 때 「마감됐습니다」.
     throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
+  };
+  /**
+   * POP 실적 목록 — W/O 하나로 묶어 읽는다. 단말 공장의 W/O 이고 그 공정 매핑의 「실적 입력」이 켜져 있어야 한다(정정 POST 와 같은 축).
+   * 마감·완료 W/O 도 읽는다 — 읽기 전용이고, 정정 화면이 실적을 보이며 「마감되어 정정할 수 없습니다」를 띄운다.
+   * 범위 밖 문구는 쓰기 경로와 같다 — 남의 공장·매핑 없음은 일반 문구, 취소·배포 전은 그 까닭, 플래그만 꺼졌으면 켤 곳.
+   */
+  const resultWorkOrder = async (value: unknown): Promise<void> => {
+    if (value === undefined || value === '') {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [{
+        scope: 'field', field: 'workOrderId', code: ERROR_CODE.REQUIRED, message: '단말은 W/O 를 골라 실적을 읽습니다 — workOrderId 가 필요합니다.',
+      }]);
+    }
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_order.findFirst({
+      where: { work_order_id: id, production_line: { plant_id: plantId } },
+      select: { status_code: true, released_at: true, routing_operation: { select: { process: { select: { terminal_process: {
+        where: { terminal_id: terminal.terminalId }, select: { can_input_result: true },
+      } } } } } },
+    });
+    const mapping = row?.routing_operation.process.terminal_process[0];
+    if (!row || mapping === undefined) throw denied();
+    if (row.status_code === 'CANCELLED' || row.released_at === null) throw await workOrderOutOfScope(prisma, terminal, id);
+    if (!mapping.can_input_result) throw flagDenied('실적 입력');
   };
   /** POP 반제품 후보 — 단말 공장의 진행 중 W/O 이고 그 공정 매핑이 「자재 투입」인 단말만(투입 POST 와 같은 축 · 피처 018 R-6). */
   const inputWorkOrder = async (value: unknown): Promise<void> => {
@@ -189,6 +214,9 @@ export async function assertTerminalReadScope(
     case 'GET /logistics/shopfloor-receipts':
     case 'GET /production/material-consumptions':
       await ownWorkOrder(query.workOrderId);
+      break;
+    case 'GET /production/production-results':
+      await resultWorkOrder(query.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
       await ownWorkOrder(request.params.workOrderId, true);
