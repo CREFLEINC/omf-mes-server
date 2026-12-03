@@ -384,6 +384,7 @@ const notReinstatable = (): ConflictException =>
  * ⭐ 그 LOT 의 잔액 행 전건을 코어 순서로 잠그고(`lockBalancesByItemLot`) **불량창고**(`mdm.warehouse.is_defect`)
  * 행만 남긴다 — 「불량창고」를 코드군으로 찾지 않는다(통보 089 §8). 정확히 하나여야 한다.
  * 0행 → 409 `INVALID_STATE`(재고가 불량창고에 없다) · 2행+ → 400 `RANGE`(어느 것을 뺄지 정할 수 없다).
+ * 셀 때 보유 0 행(재고 이동 도착이 남긴 `IN_TRANSIT`)은 뺀다 — 전부 0 이면 그대로 둔다(`withoutEmptyBalances` · omf-all-around#396).
  */
 async function findDefectSource(tx: Tx, itemId: bigint, lotId: bigint): Promise<DefectSource> {
   const rows = await lockBalancesByItemLot(tx, itemId, lotId);
