@@ -28,7 +28,6 @@ import { assertLocationPrefixFormat, assertLocationPrefixKept, locationPrefixTak
  */
 export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
   ['integration.tracking_transmission_shortage', 'warehouse_id'],
-  ['inventory.handling_unit', 'warehouse_id'],
   ['inventory.inventory_balance', 'warehouse_id'],
   ['inventory.inventory_count', 'warehouse_id'],
   ['inventory.inventory_reservation', 'warehouse_id'],
