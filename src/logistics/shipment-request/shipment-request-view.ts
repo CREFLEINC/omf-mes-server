@@ -29,6 +29,7 @@ import {
 
 /** 계약이 `x-no-code-key` 로 닫은 칸인데 물리는 NOT NULL 이다 — 저장값을 읽지 않는다(§1-4-1). */
 const REGISTERED = 'REGISTERED';
+const UNPICKED = 'UNPICKED';
 
 export type ShipmentRequestRow = Prisma.shipment_requestGetPayload<{
   include: { shipment_request_line: true };
@@ -53,6 +54,7 @@ export type ShipmentRequestLotRow = Prisma.shipment_request_lotGetPayload<{
     lot: { select: { lot_no: true; item_id: true } };
     picked_worker: { select: { worker_no: true; worker_name: true } };
     replaced_worker: { select: { worker_no: true; worker_name: true } };
+    unpicked_worker: { select: { worker_no: true; worker_name: true } };
     replace_inspection_result: { select: { inspection_result_no: true; inspection_round: true; inspected_at: true; overall_judgment_code: true } };
     replace_nonconformance: { select: { nonconformance_no: true } };
   };
@@ -204,6 +206,21 @@ export interface ShipmentRequestLotView {
   replacement: ShipmentLotReplacementView | null;
 }
 
+/** 피킹에서 뺀 LOT(UNPICKED · omf-all-around#403) — 누가·언제·사유. 라인 `lots` 에는 싣지 않는다. */
+export interface ShipmentLotUnpickView {
+  shipmentRequestLotId: number;
+  lotId: number;
+  lotNo: string;
+  pickedQty: number;
+  uomId: number;
+  managementCode: string | null;
+  pickedAt: string;
+  unpickedAt: string;
+  worker: { workerId: number; workerNo: string; workerName: string } | null;
+  reasonCode: string;
+  reasonText: string | null;
+}
+
 export interface ShipmentPickingWarehouseView {
   warehouseId: number;
   warehouseCode: string;
@@ -242,6 +259,8 @@ export interface ShipmentRequestLineView {
   /** 초과 = 피킹 − 목표(배정). 목표에 못 미치면 0. */
   overQty: number;
   lots: ShipmentRequestLotView[];
+  /** 피킹에서 뺀 LOT 이력(omf-all-around#403) — 오래된 것부터. */
+  unpickedLots: ShipmentLotUnpickView[];
 }
 
 export interface ShipmentRequestView {
@@ -408,8 +427,27 @@ export function shipmentRequestLineView(
     warehouse: row.warehouse_id === null ? null : display.warehouses?.get(String(row.warehouse_id)) ?? null,
     picks: picks.map(shipmentLinePickedLotView),
     overQty: over.greaterThan(0) ? Number(over) : 0,
-    lots: lots.map((lot) => shipmentRequestLotView(lot, picks, oqcStatuses)),
+    lots: lots.filter((lot) => lot.status_code !== UNPICKED).map((lot) => shipmentRequestLotView(lot, picks, oqcStatuses)),
+    unpickedLots: lots.filter((lot) => lot.status_code === UNPICKED).map(shipmentLotUnpickView),
   });
+}
+
+export function shipmentLotUnpickView(row: ShipmentRequestLotRow): ShipmentLotUnpickView {
+  return {
+    shipmentRequestLotId: Number(row.shipment_request_lot_id),
+    lotId: Number(row.lot_id),
+    lotNo: row.lot.lot_no,
+    pickedQty: Number(row.picked_qty),
+    uomId: Number(row.uom_id),
+    managementCode: row.management_code,
+    pickedAt: row.picked_at.toISOString(),
+    unpickedAt: (row.unpicked_at ?? row.updated_at).toISOString(),
+    worker: row.unpicked_worker === null || row.unpicked_worker_id === null
+      ? null
+      : { workerId: Number(row.unpicked_worker_id), workerNo: row.unpicked_worker.worker_no, workerName: row.unpicked_worker.worker_name },
+    reasonCode: row.unpick_reason_code ?? '',
+    reasonText: row.unpick_reason_text,
+  };
 }
 
 /** 대표 출하 — 취소 안 된 출하 중 가장 최근, 모두 취소면 가장 최근. `REQUEST_ERP_SEND_STATUS_SQL` 과 같은 순서다. */

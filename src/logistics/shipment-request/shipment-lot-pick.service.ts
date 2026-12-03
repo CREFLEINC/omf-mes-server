@@ -60,7 +60,8 @@ const RESERVATION_TYPE_SHIPMENT = 'SHIPMENT';
 const RESERVATION_REGISTERED = 'REGISTERED';
 const INVENTORY_RESERVATION = 'INVENTORY_RESERVATION';
 const PICKED = 'PICKED';
-const REPLACED = 'REPLACED';
+/** 살아 있는 피킹 LOT 행 — 교체(REPLACED)·뺀(UNPICKED) 행은 이력이다. */
+const LIVE = ['PICKED', 'SHIPPED'];
 const ZERO = new Prisma.Decimal(0);
 const DAY_MS = 86_400_000;
 
@@ -290,12 +291,12 @@ async function assertLineItem(tx: Prisma.TransactionClient, line: LineRow, lot: 
   throw one(field('lotId', ERROR_CODE.INVALID, `이 라인의 품목이 아닌 LOT 입니다. (라인 ${other.line_no} 의 품목)`));
 }
 
-/** 같은 지시서에 살아 있는(교체 아님) 피킹 LOT 이면 409 — 라인이 달라도 같다. */
+/** 같은 지시서에 살아 있는(피킹·출하 — 교체·뺀 행 아님) 피킹 LOT 이면 409 — 라인이 달라도 같다. */
 async function assertNotPicked(tx: Prisma.TransactionClient, line: LineRow, lot: LotRow): Promise<void> {
   const found = await tx.shipment_request_lot.findFirst({
     where: {
       lot_id: lot.lot_id,
-      status_code: { not: REPLACED },
+      status_code: { in: LIVE },
       shipment_request_line: { shipment_request_id: line.shipment_request_id },
     },
     select: { shipment_request_lot_id: true },

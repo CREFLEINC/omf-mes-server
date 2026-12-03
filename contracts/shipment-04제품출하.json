@@ -2826,6 +2826,111 @@
     "x-internal-note": "단말은 PDA(MOBILE)만 — 소유는 지시서 이행 공장 = 단말 공장. 세션은 M-04-01."
    }
   },
+  "/logistics/shipment-request-lots/{shipmentRequestLotId}:unpick": {
+   "post": {
+    "tags": [
+     "shipment"
+    ],
+    "summary": "피킹 LOT 빼기",
+    "description": "PDA [빼기](M-04-01) — 잘못 집은 LOT 을 지시서에서 뺀다. 한 트랜잭션에서 그 LOT 의 예약을 모두 풀고(잔액 피킹분 → 가용, 예약 released) 피킹 LOT 행을 UNPICKED(시각·작업자·사유)로 둔다. LOT 품질 상태·OQC 결과·출하 관리 코드는 바꾸지 않는다 — 같은 LOT 을 같은 지시서에 다시 집으면 그 판정이 다시 적용된다. 라인은 다시 피킹을 받는다. 근거: omf-all-around#403",
+    "parameters": [
+     {
+      "name": "shipmentRequestLotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "뺌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ShipmentLotUnpickResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "본문이 잘못됐다 — 사유 없음·기타인데 글 없음·200자 초과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한이 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "피킹 LOT 이 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "충돌 — LOT_NOT_UNPICKABLE(PICKED 아님 · OQC 불합격 → [교체])",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ShipmentConflictResponse"
+        }
+       }
+      }
+     }
+    },
+    "x-internal-note": "단말은 PDA(MOBILE)만 — 소유는 지시서 이행 공장 = 단말 공장. 세션은 M-04-01.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShipmentLotUnpick"
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/shipment-request-lots/{shipmentRequestLotId}/management-code": {
    "put": {
     "tags": [
@@ -5582,6 +5687,13 @@
       },
       "description": "피킹 LOT 행(교체 이력 포함 · 피처 010). picks 는 예약 행 그대로다."
      },
+     "unpickedLots": {
+      "type": "array",
+      "description": "피킹에서 뺀 LOT 이력(omf-all-around#403) — 오래된 것부터. 관리웹 지시서 상세가 읽기 전용으로 보인다.",
+      "items": {
+       "$ref": "#/components/schemas/ShipmentLotUnpickRecord"
+      }
+     },
      "itemCode": {
       "type": "string",
       "example": "FG-A100",
@@ -5688,6 +5800,7 @@
      "picks",
      "overQty",
      "lots",
+     "unpickedLots",
      "itemCode",
      "itemName",
      "uomCode",
@@ -5779,6 +5892,7 @@
        "LOT_ALREADY_PICKED",
        "NO_LINE_FOR_ITEM",
        "LOT_NOT_REJECTED",
+       "LOT_NOT_UNPICKABLE",
        "COMPLETION_BLOCKED",
        "ALREADY_COMPLETED",
        "ERP_ALREADY_SENT",
@@ -5792,7 +5906,7 @@
        "NOT_PRODUCT_WAREHOUSE",
        "MIXED_STOCK_STATUS"
       ],
-      "description": "ALREADY_CONFIRMED 는 이미 확정된 출하라는 뜻이다 — 확정 취소 경로가 없으므로 되돌릴 수 없다(W-04-12 §5-3). CANCEL_IN_PROGRESS 는 취소 결재가 진행 중이라 확정할 수 없다는 뜻이다(J-7). 근거: W-04-12 §5-8 피처 010(omf-all-around#305): USE_PICK_LOT 는 옛 수량 피킹(:pick)이 닫혔다는 뜻이다 — LOT 통째 피킹(:pick-lot)을 쓴다. LOT_TARGET_REACHED 는 라인 피킹 합이 이미 목표(배정) 이상이다. LOT_ALREADY_RESERVED 는 그 LOT 의 잔액 행에 다른 예약·피킹·차단이 걸려 통째로 잡을 수 없다. LOT_ALREADY_PICKED 는 이미 이 지시서에 피킹한 LOT 이다. NO_LINE_FOR_ITEM 은 이 지시서에 그 LOT 품목의 라인이 없다. LOT_NOT_REJECTED 는 교체할 수 없는 피킹 LOT 이다 — OQC 판정이 불합격이 아니거나(교체 전에 재검 합격이 들어온 경우 포함) 이미 교체·출하됐다. COMPLETION_BLOCKED 는 출하 완료를 막는 이유가 있다(blockers 에 실린다). ALREADY_COMPLETED 는 이미 POP 에서 출하 완료한 지시서다(다시 스캔·동시 완료). ERP_ALREADY_SENT 는 ERP 로 이미 보낸(또는 보내는 중인) POP 완료 출하라 취소할 수 없다 — ERP 에서 처리한다. 피처 012(omf-all-around#338): LOT_NOT_IN_LINE_WAREHOUSE 는 스캔한 LOT 의 가용 잔액이 이 기기 범위 안 같은 품목 줄의 출고 창고 어디에도 없다 — `warehouses` 에 LOT 이 있는 창고(공장)를 싣는다. LINE_WAREHOUSE_UNAVAILABLE 은 고른 줄의 출고 창고가 비활성이거나 지시서 사업부의 창고가 아니다(「출고 창고를 쓸 수 없습니다」). 창고 맞는 줄 찾기가 먼저이고, 맞는 줄이 모두 목표를 채웠을 때만 LOT_TARGET_REACHED 다. 피처 013(omf-all-around#303) 생산 LOT 분리: NOT_PRODUCTION_LOT 는 생산 LOT 이 아니다. SPLIT_SERIAL_LOT 는 시리얼 관리 품목 LOT 이다. LOT_SPLIT_UNCONFIRMED 는 PDA 확인 전인 분리의 원래·자식 LOT 이다(재분리·출하 피킹 거절). PUTAWAY_PENDING 은 적치 대기 자리이거나 그 자리에서 출발하는 열린 적치 지시가 있다. NOT_PRODUCT_WAREHOUSE 는 제품 창고(불량 창고 제외) 위치가 아니다. MIXED_STOCK_STATUS 는 그 위치에 품질·재고 상태가 다른 잔액이 섞여 있다. 분리의 INVALID_STATE 는 보류·불량·폐기·무효, LOT_ALREADY_RESERVED 는 그 LOT 의 어느 잔액에든 예약·피킹·차단이 걸렸다는 뜻이다. 분리 확인(:confirm)의 ALREADY_CONFIRMED 는 이미 확인된 분리다. 피처 016(omf-all-around#359): SEMI_FINISHED_LOT 는 공정 반제품 LOT(유형 WIP)이라 출하 피킹·생산 LOT 분리를 받지 않는다는 뜻이다 — 다음 공정에 투입한다.",
+      "description": "ALREADY_CONFIRMED 는 이미 확정된 출하라는 뜻이다 — 확정 취소 경로가 없으므로 되돌릴 수 없다(W-04-12 §5-3). CANCEL_IN_PROGRESS 는 취소 결재가 진행 중이라 확정할 수 없다는 뜻이다(J-7). 근거: W-04-12 §5-8 피처 010(omf-all-around#305): USE_PICK_LOT 는 옛 수량 피킹(:pick)이 닫혔다는 뜻이다 — LOT 통째 피킹(:pick-lot)을 쓴다. LOT_TARGET_REACHED 는 라인 피킹 합이 이미 목표(배정) 이상이다. LOT_ALREADY_RESERVED 는 그 LOT 의 잔액 행에 다른 예약·피킹·차단이 걸려 통째로 잡을 수 없다. LOT_ALREADY_PICKED 는 이미 이 지시서에 피킹한 LOT 이다. NO_LINE_FOR_ITEM 은 이 지시서에 그 LOT 품목의 라인이 없다. LOT_NOT_REJECTED 는 교체할 수 없는 피킹 LOT 이다 — OQC 판정이 불합격이 아니거나(교체 전에 재검 합격이 들어온 경우 포함) 이미 교체·출하됐다. COMPLETION_BLOCKED 는 출하 완료를 막는 이유가 있다(blockers 에 실린다). ALREADY_COMPLETED 는 이미 POP 에서 출하 완료한 지시서다(다시 스캔·동시 완료). ERP_ALREADY_SENT 는 ERP 로 이미 보낸(또는 보내는 중인) POP 완료 출하라 취소할 수 없다 — ERP 에서 처리한다. 피처 012(omf-all-around#338): LOT_NOT_IN_LINE_WAREHOUSE 는 스캔한 LOT 의 가용 잔액이 이 기기 범위 안 같은 품목 줄의 출고 창고 어디에도 없다 — `warehouses` 에 LOT 이 있는 창고(공장)를 싣는다. LINE_WAREHOUSE_UNAVAILABLE 은 고른 줄의 출고 창고가 비활성이거나 지시서 사업부의 창고가 아니다(「출고 창고를 쓸 수 없습니다」). 창고 맞는 줄 찾기가 먼저이고, 맞는 줄이 모두 목표를 채웠을 때만 LOT_TARGET_REACHED 다. 피처 013(omf-all-around#303) 생산 LOT 분리: NOT_PRODUCTION_LOT 는 생산 LOT 이 아니다. SPLIT_SERIAL_LOT 는 시리얼 관리 품목 LOT 이다. LOT_SPLIT_UNCONFIRMED 는 PDA 확인 전인 분리의 원래·자식 LOT 이다(재분리·출하 피킹 거절). PUTAWAY_PENDING 은 적치 대기 자리이거나 그 자리에서 출발하는 열린 적치 지시가 있다. NOT_PRODUCT_WAREHOUSE 는 제품 창고(불량 창고 제외) 위치가 아니다. MIXED_STOCK_STATUS 는 그 위치에 품질·재고 상태가 다른 잔액이 섞여 있다. 분리의 INVALID_STATE 는 보류·불량·폐기·무효, LOT_ALREADY_RESERVED 는 그 LOT 의 어느 잔액에든 예약·피킹·차단이 걸렸다는 뜻이다. 분리 확인(:confirm)의 ALREADY_CONFIRMED 는 이미 확인된 분리다. 피처 016(omf-all-around#359): SEMI_FINISHED_LOT 는 공정 반제품 LOT(유형 WIP)이라 출하 피킹·생산 LOT 분리를 받지 않는다는 뜻이다 — 다음 공정에 투입한다. omf-all-around#403: LOT_NOT_UNPICKABLE 는 뺄 수 없는 피킹 LOT 이다 — 출하·교체·이미 뺌이거나, OQC 판정이 불합격이다(불합격은 [교체]로 바꾼다).",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -7899,6 +8013,156 @@
     },
     "required": [
      "lotIds"
+    ]
+   },
+   "ShipmentLotUnpick": {
+    "type": "object",
+    "description": "피킹 빼기 본문(omf-all-around#403) — 사유는 늘 보낸다. PDA 는 「잘못 스캔」을 미리 골라 둔다. 기타(OTHER)는 사유 글 필수.",
+    "properties": {
+     "reasonCode": {
+      "type": "string",
+      "enum": [
+       "WRONG_SCAN",
+       "FIFO_VIOLATION",
+       "CUSTOMER_LOT_MISMATCH",
+       "OTHER"
+      ],
+      "description": "WRONG_SCAN 잘못 스캔 · FIFO_VIOLATION 선입선출 어김 · CUSTOMER_LOT_MISMATCH 고객 지정 LOT 아님 · OTHER 기타. ⛔ 고객이 늘리는 공통코드가 아니다(설계가 정하는 업무 코드).",
+      "example": "WRONG_SCAN"
+     },
+     "reasonText": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "사유 글(≤200자) — 기타일 때 필수, 다른 사유엔 덧붙임",
+      "example": "값"
+     }
+    },
+    "required": [
+     "reasonCode"
+    ]
+   },
+   "ShipmentLotUnpickRecord": {
+    "type": "object",
+    "description": "피킹에서 뺀 LOT(logistics.shipment_request_lot · UNPICKED) — 누가·언제·사유. 라인 `lots` 에는 싣지 않는다.",
+    "properties": {
+     "shipmentRequestLotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "LOT-0001"
+     },
+     "pickedQty": {
+      "type": "number",
+      "format": "double",
+      "description": "뺄 때까지 잡혀 있던 수량(피킹 때 통째 수량)",
+      "example": 40
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "managementCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "뺄 때의 출하 관리 코드(이력) — 다시 집으면 새 행은 빈칸",
+      "example": "값"
+     },
+     "pickedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-03T03:00:00Z"
+     },
+     "unpickedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-03T03:10:00Z"
+     },
+     "worker": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "workerId": {
+        "type": "integer",
+        "format": "int64",
+        "example": 1001
+       },
+       "workerNo": {
+        "type": "string",
+        "example": "W-001"
+       },
+       "workerName": {
+        "type": "string",
+        "example": "작업자"
+       }
+      },
+      "required": [
+       "workerId",
+       "workerNo",
+       "workerName"
+      ]
+     },
+     "reasonCode": {
+      "type": "string",
+      "enum": [
+       "WRONG_SCAN",
+       "FIFO_VIOLATION",
+       "CUSTOMER_LOT_MISMATCH",
+       "OTHER"
+      ],
+      "example": "WRONG_SCAN"
+     },
+     "reasonText": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "값"
+     }
+    },
+    "required": [
+     "shipmentRequestLotId",
+     "lotId",
+     "lotNo",
+     "pickedQty",
+     "uomId",
+     "managementCode",
+     "pickedAt",
+     "unpickedAt",
+     "worker",
+     "reasonCode",
+     "reasonText"
+    ]
+   },
+   "ShipmentLotUnpickResult": {
+    "type": "object",
+    "description": "피킹 빼기 결과 — 뺀 행(이력)과 다시 피킹을 받는 라인.",
+    "properties": {
+     "unpickedLot": {
+      "$ref": "#/components/schemas/ShipmentLotUnpickRecord"
+     },
+     "line": {
+      "$ref": "#/components/schemas/ShipmentRequestLine"
+     }
+    },
+    "required": [
+     "unpickedLot",
+     "line"
     ]
    }
   },

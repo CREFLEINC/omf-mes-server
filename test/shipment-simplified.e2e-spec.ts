@@ -480,6 +480,110 @@ describe('출하 공정 단순화 (e2e)', () => {
     });
   });
 
+  describe('피킹 빼기(:unpick · omf-all-around#403)', () => {
+    it('#403-1 합격 LOT 을 빼면 예약이 풀려 가용으로 돌고 라인 합계가 준다 — LOT 품질·OQC 결과는 그대로, 이력은 unpickedLots', async () => {
+      const { lotIds, lots } = await judgedThree();
+      await f.saveCode(lots[0].shipmentRequestLotId, 'BOX-1').expect(200);
+
+      const unpicked = await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'FIFO_VIOLATION' }).expect(200);
+
+      expect(unpicked.body.unpickedLot).toMatchObject({
+        shipmentRequestLotId: lots[0].shipmentRequestLotId, lotId: lotIds[0], pickedQty: 40, managementCode: 'BOX-1',
+        reasonCode: 'FIFO_VIOLATION', reasonText: null, worker: { workerNo: f.pda.workerNo },
+      });
+      expect(unpicked.body.line).toMatchObject({ pickedQty: 70, overQty: 0 });
+      expect(unpicked.body.line.lots.map((lot: { lotId: number }) => lot.lotId)).toEqual([lotIds[1], lotIds[2]]);
+      expect(unpicked.body.line.unpickedLots).toHaveLength(1);
+      const reservations = await prisma.inventory_reservation.findMany({ where: { source_document_type_code: 'SHIPMENT_REQUEST_LINE', lot_id: BigInt(lotIds[0]) } });
+      expect(reservations.map((row) => [Number(row.reserved_qty), Number(row.released_qty), Number(row.consumed_qty)])).toEqual([[40, 40, 0]]);
+      const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: BigInt(lotIds[0]) } });
+      expect([Number(balance.picked_qty), Number(balance.available_qty)]).toEqual([0, 40]);
+      expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotIds[0]) } })).status_code).toBe('NORMAL');
+      expect(await prisma.lot_status_event.count({ where: { lot_id: BigInt(lotIds[0]) } })).toBe(0);
+      expect(await prisma.inspection_result_lot.count({ where: { lot_id: BigInt(lotIds[0]) } })).toBe(1);
+    });
+
+    it('#403-2 같은 LOT 을 다시 집으면 새 행·빈 관리 코드로 서고 그 지시서의 합격 판정이 다시 적용된다', async () => {
+      const { made, lotIds, lots } = await judgedThree();
+      await f.saveCode(lots[0].shipmentRequestLotId, 'BOX-1').expect(200);
+      await f.unpickLot(lots[0].shipmentRequestLotId).expect(200);
+
+      const repicked = await f.pickLot(made, 0, { lotId: lotIds[0] }).expect(200);
+
+      expect(repicked.body.pickedLot).toMatchObject({ lotId: lotIds[0], managementCode: null, oqcLotStatus: 'ACCEPTED' });
+      expect(repicked.body.pickedLot.shipmentRequestLotId).not.toBe(lots[0].shipmentRequestLotId);
+      expect(repicked.body.line).toMatchObject({ pickedQty: 110 });
+    });
+
+    it('#403-3 뺀 자리를 다른 LOT 으로 채우고 출하 완료까지 간다 — 뺀 LOT 은 출고되지 않는다', async () => {
+      const made = await f.request([{ allocated: 100, salesOrdered: 100 }]);
+      const wrong = await f.lot({ balances: [{ warehouse: 'wh1', qty: 60 }] });
+      const kept = await f.lot({ balances: [{ warehouse: 'wh1', qty: 50 }] });
+      await f.pickLot(made, 0, { lotId: wrong.lotId }).expect(200);
+      await f.pickLot(made, 0, { lotId: kept.lotId }).expect(200);
+      const wrongRow = (await f.lotsOf(made)).find((lot) => lot.lotId === wrong.lotId);
+
+      await f.unpickLot(wrongRow?.shipmentRequestLotId ?? 0).expect(200);
+      const right = await f.lot({ balances: [{ warehouse: 'wh1', qty: 50 }] });
+      await f.pickLot(made, 0, { lotId: right.lotId }).expect(200);
+      await f.oqcResult(made.oqcRequestIds.A, { matchedLotIds: [kept.lotId, right.lotId], overallJudgmentCode: 'ACCEPTED' }).expect(201);
+      const done = await f.complete(made).expect(200);
+
+      const allocations = await prisma.shipment_lot_allocation.findMany({ where: { shipment_line: { shipment_id: BigInt(done.body.shipmentId) } } });
+      expect(allocations.map((row) => Number(row.lot_id)).sort()).toEqual([kept.lotId, right.lotId].sort());
+      const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: BigInt(wrong.lotId) } });
+      expect([Number(balance.on_hand_qty), Number(balance.picked_qty)]).toEqual([60, 0]);
+      expect((await prisma.shipment_request_lot.findUniqueOrThrow({ where: { shipment_request_lot_id: BigInt(wrongRow?.shipmentRequestLotId ?? 0) } })).status_code)
+        .toBe('UNPICKED');
+    });
+
+    it('#403-4 불합격·교체·이미 뺌·출하 완료 LOT 은 409 LOT_NOT_UNPICKABLE 이고 이유를 말한다', async () => {
+      const { lots } = await judgedThree();
+
+      const rejected = await f.unpickLot(lots[2].shipmentRequestLotId).expect(409);
+      expect(rejected.body).toMatchObject({ code: 'LOT_NOT_UNPICKABLE' });
+      expect(rejected.body.message).toContain('[교체]');
+      await f.replaceLot(lots[2].shipmentRequestLotId).expect(200);
+      expect((await f.unpickLot(lots[2].shipmentRequestLotId).expect(409)).body.message).toContain('교체한 LOT');
+      await f.unpickLot(lots[0].shipmentRequestLotId).expect(200);
+      expect((await f.unpickLot(lots[0].shipmentRequestLotId).expect(409)).body.message).toContain('이미 피킹에서 뺀');
+
+      const ready = await readyRequest();
+      const done = await f.lotsOf(ready.made);
+      await f.complete(ready.made).expect(200);
+      expect((await f.unpickLot(done[0].shipmentRequestLotId).expect(409)).body.message).toContain('출하가 완료된');
+    });
+
+    it('#403-5 사유는 필수 — 없거나 모르는 값·기타인데 글 없음·200자 넘음은 400, 기타 + 글은 저장된다', async () => {
+      const { lots } = await judgedThree();
+
+      await f.unpickLot(lots[0].shipmentRequestLotId, {}).expect(400);
+      await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'NOPE' }).expect(400);
+      await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'OTHER', reasonText: '  ' }).expect(400);
+      await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'OTHER', reasonText: 'x'.repeat(201) }).expect(400);
+      const ok = await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'OTHER', reasonText: ' 고객 요청 ' }).expect(200);
+
+      expect(ok.body.unpickedLot).toMatchObject({ reasonCode: 'OTHER', reasonText: '고객 요청' });
+    });
+
+    it('#403-6 뺀 LOT 은 OQC 매칭 대상·의뢰 상세 LOT 목록에서 빠진다', async () => {
+      const { lotIds, oqc, lots } = await judgedThree();
+      await f.unpickLot(lots[0].shipmentRequestLotId).expect(200);
+
+      await f.oqcResult(oqc, { matchedLotIds: [lotIds[0]], overallJudgmentCode: 'ACCEPTED' }).expect(400);
+      const detail = await f.asSession(f.http().get(`/api/quality/inspection-requests/${oqc}`)).expect(200);
+
+      expect(detail.body.lots.map((lot: { lotId: number }) => lot.lotId)).toEqual([lotIds[1], lotIds[2]]);
+    });
+
+    it('#403-7 POP·남의 공장 PDA 는 피킹 빼기를 부를 수 없다(401)', async () => {
+      const { lots } = await judgedThree();
+
+      await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'WRONG_SCAN' }, f.pop).expect(401);
+      await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'WRONG_SCAN' }, f.foreignPda).expect(401);
+    });
+  });
+
   describe('출하 관리 코드(US5)', () => {
     it('US5-1·US5-3·US5-4·Q12 스캔·입력한 코드가 저장되고, 같은 코드를 다른 LOT 에 넣어도 되며, 고치거나 지울 수 있다', async () => {
       const ids = await pickedLotRowIds();

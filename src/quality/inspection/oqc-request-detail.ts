@@ -79,7 +79,8 @@ async function itemDisplaysOf(prisma: PrismaService, rows: readonly Row[]): Prom
 
 const lotsOf = (prisma: PrismaService, shipmentRequestIds: bigint[], itemIds: bigint[]) =>
   prisma.shipment_request_lot.findMany({
-    where: { shipment_request_line: { shipment_request_id: { in: shipmentRequestIds }, item_id: { in: itemIds } } },
+    // 피킹에서 뺀 행(UNPICKED · #403)은 매칭 대상도 LOT 목록도 아니다 — 교체된 행은 이력으로 싣는다.
+    where: { status_code: { not: 'UNPICKED' }, shipment_request_line: { shipment_request_id: { in: shipmentRequestIds }, item_id: { in: itemIds } } },
     orderBy: { shipment_request_lot_id: 'asc' },
     select: {
       shipment_request_lot_id: true, lot_id: true, picked_qty: true, status_code: true, management_code: true,

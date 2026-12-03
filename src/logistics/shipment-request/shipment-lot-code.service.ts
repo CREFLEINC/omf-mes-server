@@ -43,7 +43,8 @@ export class ShipmentLotCodeService {
       if (lot.status_code !== 'PICKED') {
         throw new ConflictException('user', lot.status_code === 'SHIPPED'
           ? '출하가 완료된 LOT 의 출하 관리 코드는 고칠 수 없습니다.'
-          : '교체한 LOT 의 출하 관리 코드는 고칠 수 없습니다.', { code: 'INVALID_STATE' });
+          : lot.status_code === 'UNPICKED' ? '피킹에서 뺀 LOT 의 출하 관리 코드는 고칠 수 없습니다.'
+            : '교체한 LOT 의 출하 관리 코드는 고칠 수 없습니다.', { code: 'INVALID_STATE' });
       }
       await tx.shipment_request_lot.update({
         where: { shipment_request_lot_id: BigInt(shipmentRequestLotId) },

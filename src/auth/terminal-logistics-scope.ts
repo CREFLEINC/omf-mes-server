@@ -87,6 +87,7 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['MOBILE'],
   'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace': ['MOBILE'],
+  'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick': ['MOBILE'],
   'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code': ['MOBILE'],
   'POST /logistics/shopfloor-receipts': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
@@ -263,6 +264,7 @@ export async function assertTerminalLogisticsScope(
       await check(await prisma.shipment_request.findFirst({ where: { shipment_request_id: id(p.shipmentRequestId) }, select: { shipment_request_id: true } })); break;
     // 피킹 LOT 행 → 그 줄이 단말 범위 안(피처 012 R-2 · 010 은 지시서 이행 공장).
     case 'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace':
+    case 'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick':
     case 'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code':
       await check(await prisma.shipment_request_lot.findFirst({ where: {
         shipment_request_lot_id: id(p.shipmentRequestLotId), shipment_request_line: lineScope,
