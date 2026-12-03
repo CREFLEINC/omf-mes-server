@@ -202,11 +202,14 @@ async function assertReferences(
       where: { lot_id: { in: lotIds } },
       select: { lot_id: true, item_id: true },
     }),
-    tx.uom.findMany({ where: { uom_id: { in: uomIds } }, select: { uom_id: true } }),
+    tx.uom.findMany({
+      where: { uom_id: { in: uomIds } },
+      select: { uom_id: true, uom_code: true, decimal_scale: true },
+    }),
   ]);
   const knownItems = new Set(items.map((row) => Number(row.item_id)));
   const knownLots = new Map(lots.map((row) => [Number(row.lot_id), Number(row.item_id)]));
-  const knownUoms = new Set(uoms.map((row) => Number(row.uom_id)));
+  const knownUoms = new Map(uoms.map((row) => [Number(row.uom_id), row]));
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
     if (!knownItems.has(line.itemId)) {
@@ -215,8 +218,13 @@ async function assertReferences(
     if (line.lotId != null && knownLots.get(line.lotId) !== line.itemId) {
       errors.push(field(`lines.${index}.lotId`, ERROR_CODE.INVALID, '품목에 속한 LOT이 아닙니다.'));
     }
-    if (!knownUoms.has(line.uomId)) {
+    const uom = knownUoms.get(line.uomId);
+    if (uom === undefined) {
       errors.push(field(`lines.${index}.uomId`, ERROR_CODE.INVALID, '없는 단위입니다.'));
+    } else if (new Prisma.Decimal(line.countedQty).decimalPlaces() > uom.decimal_scale) {
+      // 단위 자릿수를 넘는 수량은 조정 · 재고로 그대로 흘러간다 — 조용히 반올림하지 않고 막는다.
+      errors.push(field(`lines.${index}.countedQty`, ERROR_CODE.RANGE,
+        `이 품목 단위(${uom.uom_code})는 소수 ${uom.decimal_scale}자리까지 입력할 수 있습니다.`));
     }
   });
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);

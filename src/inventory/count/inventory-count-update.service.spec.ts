@@ -225,6 +225,37 @@ describe('위치별 재고 실사 입력', () => {
     },
   );
 
+  it('단위 소수 자릿수를 넘는 countedQty는 줄마다 RANGE로 거부하고 아무것도 쓰지 않는다(#393)', async () => {
+    const { service, tx } = fixture({ uomScale: 0 });
+
+    await expect(
+      service.replaceWithin(tx, 91, body([
+        line({ countedQty: 10 }),
+        line({ inventoryCountLineId: undefined, itemId: 22, lotId: 32, countedQty: 200.5, varianceReasonCode: 'COUNT_ERROR' }),
+      ]), { appUserId: 71 }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        errors: [expect.objectContaining({
+          field: 'lines.1.countedQty',
+          code: 'RANGE',
+          message: '이 품목 단위(EA)는 소수 0자리까지 입력할 수 있습니다.',
+        })],
+      },
+    });
+    expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('단위 소수 자릿수 안의 countedQty는 통과한다', async () => {
+    const { service, tx } = fixture({ uomScale: 2 });
+
+    await expect(
+      service.replaceWithin(tx, 91, body([line({ countedQty: 9.25, varianceReasonCode: 'COUNT_ERROR' })]),
+        { appUserId: 71 }),
+    ).resolves.toEqual(RESPONSE);
+  });
+
   it('기존 라인의 차원을 바꾸거나 다른 위치의 ID를 제출하면 INVALID다', async () => {
     const { service, tx } = fixture();
     await expect(
@@ -435,6 +466,7 @@ function line(
 
 function fixture(options: {
   statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; adjusted101?: boolean;
+  uomScale?: number;
 } = {}): {
   service: InventoryCountUpdateService;
   tx: Prisma.TransactionClient;
@@ -495,7 +527,9 @@ function fixture(options: {
         { lot_id: 32n, item_id: 22n },
       ]),
     },
-    uom: { findMany: jest.fn().mockResolvedValue([{ uom_id: 41n }]) },
+    uom: { findMany: jest.fn().mockResolvedValue([
+      { uom_id: 41n, uom_code: options.uomScale === undefined ? 'KG' : 'EA', decimal_scale: options.uomScale ?? 6 },
+    ]) },
     code_value: {
       findMany: jest.fn().mockResolvedValue([
         { code: 'COUNT_ERROR', code_group: { group_code: 'VARIANCE_REASON' } },

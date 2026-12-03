@@ -25221,6 +25221,7 @@
       "x-source-column": "counted_qty",
       "type": "number",
       "minimum": 0,
+      "description": "실물 수량. 소수 자릿수는 그 줄 단위(uomId)의 decimal_scale 까지다 — 넘으면 400 `RANGE`(field `lines.{i}.countedQty`, 「이 품목 단위(EA)는 소수 0자리까지 입력할 수 있습니다.」 · omf-all-around#393). 반올림하지 않는다.",
       "example": 98
      },
      "uomId": {
