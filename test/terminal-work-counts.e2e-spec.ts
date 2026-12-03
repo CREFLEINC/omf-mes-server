@@ -91,16 +91,14 @@ describe('단말 작업 수 (e2e)', () => {
       + await total('M3', '/api/logistics/putaway-pending-lots', { size: 100 }));
   });
 
-  it('US3-6 SC-003 POP P1 — 여섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
+  it('US3-6 SC-003 POP P1 — 다섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
     const counts = await countsOf('P1');
     // 피처 010 이 P-04-07 출하 완료(완료 대기 지시서)를 더했다: 5 → 6.
-    expect(Object.keys(counts).sort()).toEqual(['emergencyWorkOrder', 'oqcInspection', 'reworkResult', 'shipmentCompletion', 'shipmentPacking', 'workStart']);
+    // P-04-01 출하 포장(shipmentPacking)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 6 → 5.
+    expect(Object.keys(counts).sort()).toEqual(['emergencyWorkOrder', 'oqcInspection', 'reworkResult', 'shipmentCompletion', 'workStart']);
     expect(counts.shipmentCompletion).toBe(
       // 검증 1회차 — 찾기 「완료 대기만」과 같은 범위(오늘 −30일부터 끝 없이).
       await total('P1', '/api/logistics/shipment-requests', { completionReadyOnly: 'true', shipDateFrom: daysBefore(TODAY, 30), size: 100 }),
-    );
-    expect(counts.shipmentPacking).toBe(
-      await total('P1', '/api/logistics/shipments', { pickedOnly: 'true', shipDateFrom: TODAY, shipDateTo: TODAY, size: 100 }),
     );
     expect(counts.workStart).toBe(
       await total('P1', '/api/production/work-orders', { open: 'true', withProgress: 'true', plannedEquipmentId: Number(ids.equipment), includeUnplannedEquipment: 'true', size: 20 }),
@@ -433,20 +431,5 @@ describe('단말 작업 수 — 피처 012 사업부 POP (e2e)', () => {
     };
     expect(after.POP_P2.shipmentCompletion).toBe(ready.page.total);
     expect(ready.items.map((row) => row.shipmentRequestId)).toContain(made.requestId);
-  });
-
-  it('SC-005 FR-017(#331) 창고 A 지정 POP 의 「출하 포장」 배지(shipmentPacking)가 새 흐름 출하를 센다, 다른 사업부 POP(P3)은 세지 않는다', async () => {
-    const terminals: TerminalKey[] = ['POP_P1A', 'POP_P3'];
-    const made = await readyRequest();
-    const before = await countsOfAll(terminals);
-    await f.asTerminal(f.http().post(`/api/logistics/shipment-requests/${made.requestId}:complete`), 'POP_P2')
-      .set('Idempotency-Key', randomUUID()).send({ businessDate: TODAY, occurredAt: new Date().toISOString() }).expect(200);
-    const after = await countsOfAll(terminals);
-    expect(after.POP_P1A.shipmentPacking - before.POP_P1A.shipmentPacking).toBe(1);
-    expect(after.POP_P3.shipmentPacking).toBe(before.POP_P3.shipmentPacking);
-    // 배지 = P-04-01 출하 포장 목록 건수(같은 단말 · pickedOnly · 오늘).
-    const packing = (await f.asTerminal(f.http().get('/api/logistics/shipments'), 'POP_P1A')
-      .query({ pickedOnly: 'true', shipDateFrom: TODAY, shipDateTo: TODAY, size: 100 }).expect(200)).body as { page: { total: number } };
-    expect(after.POP_P1A.shipmentPacking).toBe(packing.page.total);
   });
 });

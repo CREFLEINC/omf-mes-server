@@ -310,9 +310,8 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
     });
   });
 
-  describe('기간별 이력 GET /trace/material-input-lines · /trace/packing-lines', () => {
+  describe('기간별 이력 GET /trace/material-input-lines', () => {
     const inputs = (query: Record<string, string | number>) => get('material-input-lines', { inputDateFrom: DAY, inputDateTo: DAY, ...query });
-    const packings = (query: Record<string, string | number>) => get('packing-lines', { packedDateFrom: DAY, packedDateTo: DAY, ...query });
 
     it('투입: 기간 안의 투입 기록을 LOT·품목·W/O·수량과 함께 싣고, 합계는 필터 전체다', async () => {
       const body = (await inputs({ lotNo: `${PREFIX}-M1` }).expect(200)).body as Body;
@@ -340,40 +339,19 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
         .expect(200)).body.items).toEqual([]);
     });
 
-    it('포장: 확정된 상자의 구성 줄만 — 취급 단위·출하 단위·W/O 번호를 싣는다', async () => {
-      const body = (await packings({ lotNo: `${PREFIX}-G1` }).expect(200)).body as Body;
-
-      conforms('/trace/packing-lines', body);
-      expect(body.items).toHaveLength(1);
-      expect(body.items[0]).toMatchObject({
-        handlingUnitNo: `${PREFIX}-HU1`, lotId: Number(ids.g1), lotNo: `${PREFIX}-G1`, item: { code: `${PREFIX}-FG` }, qty: 30,
-        workOrder: { workOrderNo: `${PREFIX}-WO-G` }, shippingUnit: { shippingUnitNo: `${PREFIX}-SU1` },
-      });
-      expect(body.totals).toMatchObject({ lineCount: 1, qtyByUom: [{ qty: 30 }] });
-      expect((await packings({ q: `${PREFIX}-HU2` }).expect(200)).body.items).toEqual([]);
-    });
-
-    it('집는 번호(LOT·W/O·입하·출하 번호)가 있으면 기간 없이도 되고, 공급사·고객으로도 거른다', async () => {
+    it('집는 번호(LOT·W/O·입하 번호)가 있으면 기간 없이도 되고, 공급사로도 거른다', async () => {
       const count = async (path: string, query: Record<string, string | number>) => ((await get(path, query).expect(200)).body as Body).page.total as number;
 
       expect(await count('material-input-lines', { lotNo: `${PREFIX}-M1` })).toBe(5);
       expect(await count('material-input-lines', { workOrderNo: `${PREFIX}-WO-G` })).toBe(2);
       expect(await count('material-input-lines', { inboundReceiptNo: `${PREFIX}-IR` })).toBe(5);
       expect(await count('material-input-lines', { inputDateFrom: DAY, inputDateTo: DAY, supplierId: Number(ids.supplier) })).toBe(5);
-
-      const bySh = (await get('packing-lines', { shipmentNo: `${PREFIX}-SH1` }).expect(200)).body as Body;
-      expect(bySh.items.map((row: Body) => [row.handlingUnitNo, row.handlingUnitStatusCode])).toEqual([[`${PREFIX}-HU1`, 'PACKED']]);
-      expect(await count('packing-lines', { workOrderNo: `${PREFIX}-WO-G` })).toBe(1);
-      expect(await count('packing-lines', { packedDateFrom: DAY, packedDateTo: DAY, customerId: Number(ids.customer) })).toBe(1);
     });
 
     it('기간도 집는 번호도 없으면 그 칸을 짚는 400, 권한이 없으면 403 이다', async () => {
       expect((await get('material-input-lines', { supplierId: Number(ids.supplier) }).expect(400)).body.errors[0])
         .toMatchObject({ field: 'inputDateFrom', code: 'REQUIRED' });
-      expect((await get('packing-lines', { customerId: Number(ids.customer) }).expect(400)).body.errors[0])
-        .toMatchObject({ field: 'packedDateFrom', code: 'REQUIRED' });
       await get('material-input-lines', { inputDateFrom: DAY }, 'denied').expect(403);
-      await get('packing-lines', { packedDateFrom: DAY }, 'denied').expect(403);
     });
   });
 

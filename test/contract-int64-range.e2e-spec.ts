@@ -76,8 +76,7 @@ describe('int64 범위 (e2e)', () => {
 
   /** 일곱 도메인의 경로 파라미터. 계약이 일곱 다 400 을 «선언하지 않았다»(통보 210). */
   const pathCases: [string, string, string][] = [
-    ['재고 · 취급 단위', `/api/inventory/handling-units/${OVER}`, 'handlingUnitId'],
-    ['재고 · 취급 단위 구성', `/api/inventory/handling-units/${OVER}/contents`, 'handlingUnitId'],
+    ['재고 · 실사 라인', `/api/inventory/counts/${OVER}/lines`, 'inventoryCountId'],
     ['물류 · 입하', `/api/logistics/asns/${OVER}`, 'asnId'],
     ['물류 · 구매 발주', `/api/logistics/purchase-orders/${OVER}`, 'purchaseOrderId'],
     ['품질 · LOT 보류', `/api/quality/lot-holds/${OVER}`, 'lotHoldId'],
@@ -97,10 +96,10 @@ describe('int64 범위 (e2e)', () => {
     },
   );
 
-  /** 질의 축. 취급 단위 목록은 리뷰가 실제로 짚은 자리다(`?warehouseId=`). */
+  /** 질의 축. 리뷰가 실제로 짚은 자리는 `?warehouseId=` 였다(취급 단위 목록 · 그 경로는 포장 폐지로 없앴다). */
   const queryCases: [string, string, string][] = [
-    ['재고 · 취급 단위 목록', `/api/inventory/handling-units?warehouseId=${OVER}`, 'warehouseId'],
-    ['재고 · 취급 단위 목록(위치)', `/api/inventory/handling-units?locationId=${OVER}`, 'locationId'],
+    ['재고 · 잔액 목록', `/api/inventory/balances?warehouseId=${OVER}`, 'warehouseId'],
+    ['재고 · 잔액 목록(위치)', `/api/inventory/balances?locationId=${OVER}`, 'locationId'],
     ['재고 · 예약', `/api/inventory/reservations?itemId=${OVER}`, 'itemId'],
     ['물류 · 입하 목록', `/api/logistics/asns?supplierId=${OVER}`, 'supplierId'],
   ];
@@ -116,9 +115,9 @@ describe('int64 범위 (e2e)', () => {
   );
 
   it('음수 쪽도 막는다 — 경로는 `numeric()` 의 `>= 0` 이 없어 여기서만 걸린다', async () => {
-    const response = await get(`/api/inventory/handling-units/-${OVER}`).expect(400);
+    const response = await get(`/api/mdm/items/-${OVER}`).expect(400);
     expect(response.body.errors).toEqual([
-      expect.objectContaining({ field: 'handlingUnitId', code: 'INVALID' }),
+      expect.objectContaining({ field: 'itemId', code: 'INVALID' }),
     ]);
   });
 
@@ -130,7 +129,7 @@ describe('int64 범위 (e2e)', () => {
     ['가장 큰', LARGEST_VALID],
     ['가장 작은', SMALLEST_VALID],
   ])('표현 가능한 %s int64 는 통과한다 — 400 이 아니라 404 다', async (_label, value) => {
-    const response = await get(`/api/inventory/handling-units/${value}`).expect(404);
+    const response = await get(`/api/mdm/items/${value}`).expect(404);
     expect(response.body.errors[0]).toMatchObject({ code: 'NOT_FOUND' });
   });
 
@@ -140,28 +139,28 @@ describe('int64 범위 (e2e)', () => {
    * 닫아 두면 배정도로 이 값이 되는 513개가 전부 500 으로 샌다.
    */
   it('int64 최솟값 -(2^63) 은 500 이 아니라 400 이다 — 하한도 «열린» 구간이다', async () => {
-    const response = await get(`/api/inventory/handling-units/${INT64_MIN}`).expect(400);
+    const response = await get(`/api/mdm/items/${INT64_MIN}`).expect(400);
     expect(response.body.errors).toEqual([
-      expect.objectContaining({ scope: 'field', field: 'handlingUnitId', code: 'INVALID' }),
+      expect.objectContaining({ scope: 'field', field: 'itemId', code: 'INVALID' }),
     ]);
     expect(response.body.errors[0].message).toBe(
-      'handlingUnitId 칸은 너무 크거나 작은 정수입니다. 대략 ±9.22×10^18 미만의 정수로 보내세요.',
+      'itemId 칸은 너무 크거나 작은 정수입니다. 대략 ±9.22×10^18 미만의 정수로 보내세요.',
     );
   });
 
   it('평범한 id 는 그대로 404 다 · 정상 목록은 200 이다', async () => {
-    await get('/api/inventory/handling-units/999999999').expect(404);
-    await get('/api/inventory/handling-units?page=2&size=10').expect(200);
+    await get('/api/mdm/items/999999999').expect(404);
+    await get('/api/mdm/items?page=2&size=10').expect(200);
   });
 
   it('문자·소수는 예전 그대로 400 `INVALID` 다 — 이 변경이 기존 400 을 안 건드린다', async () => {
     for (const bad of ['abc', '1.5']) {
-      const response = await get(`/api/inventory/handling-units/${bad}`).expect(400);
+      const response = await get(`/api/mdm/items/${bad}`).expect(400);
       expect(response.body.errors).toEqual([
-        expect.objectContaining({ field: 'handlingUnitId', code: 'INVALID' }),
+        expect.objectContaining({ field: 'itemId', code: 'INVALID' }),
       ]);
       expect(response.body.errors[0].message).toBe(
-        'handlingUnitId 칸은 정수여야 합니다. 정수로 보내세요.',
+        'itemId 칸은 정수여야 합니다. 정수로 보내세요.',
       );
     }
   });
@@ -172,14 +171,14 @@ describe('int64 범위 (e2e)', () => {
    * 검증기만 되돌려도 이 단언이 남아 초록이 된다.
    */
   it('page 가 안전 정수를 넘기면 400 `RANGE` 다 — int64 format 이 아니라 쪽 계산이 막는다', async () => {
-    const response = await get(`/api/inventory/handling-units?page=${OVER}`).expect(400);
+    const response = await get(`/api/mdm/items?page=${OVER}`).expect(400);
     expect(response.body.errors).toEqual([
       expect.objectContaining({ scope: 'field', field: 'page', code: 'RANGE' }),
     ]);
   });
 
   it('size 는 예전처럼 잘린다 — 거절이 아니다(`MAX_SIZE`)', async () => {
-    const response = await get(`/api/inventory/handling-units?size=${OVER}`).expect(200);
+    const response = await get(`/api/mdm/items?size=${OVER}`).expect(200);
     expect(response.body.page.size).toBe(200);
   });
 });

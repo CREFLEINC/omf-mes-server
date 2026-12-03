@@ -56,7 +56,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary': ['MOBILE'],
   // 적치 기록(피처 011 · M-01-14) — 결과는 서비스가 단말 공장·단말·사번 작업자로 좁힌다. 질의에 id 가 없다.
   'GET /logistics/putaway-records': ['MOBILE'],
-  'GET /logistics/shipment-lot-allocations': ['POP', 'MOBILE'],
   // POP 출하 완료 찾기(P-04-07 · 피처 010)도 같은 목록을 쓴다 — 공장은 컨트롤러가 단말 공장으로 건다.
   'GET /logistics/shipment-requests': ['MOBILE', 'POP'],
   'GET /logistics/shipment-requests:lookup': ['POP', 'MOBILE'],
@@ -64,16 +63,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /logistics/shipment-requests/{shipmentRequestId}': ['POP'],
   'POST /logistics/shipment-requests/{shipmentRequestId}:complete': ['POP'],
   'GET /logistics/shipments': ['POP'],
-  // ⭐ 출하 단위(P-04-05) — POP 전용이다. 모바일은 이 화면을 갖지 않는다.
-  //    공장 강제는 서비스가 단말의 `plantId` 로 좁힌다(목록·상세·생성 모두).
-  // ⛔ **쓰기 셋을 반드시 함께 둔다.** 이 화면은 「열고 → 담고 → 마감」이 한 흐름이라 읽기와
-  //    생성만 열어 두면 첫 상자 스캔에서 401 로 막힌다 — 실제로 그렇게 났다(SHIP-FINAL-01 D2).
-  'GET /logistics/shipping-units': ['POP'],
-  'GET /logistics/shipping-units/{shippingUnitId}': ['POP'],
-  'POST /logistics/shipping-units': ['POP'],
-  'POST /logistics/shipping-units/{shippingUnitId}:add-box': ['POP'],
-  'DELETE /logistics/shipping-units/{shippingUnitId}/boxes/{handlingUnitId}': ['POP'],
-  'POST /logistics/shipping-units/{shippingUnitId}:close': ['POP'],
   'GET /logistics/shipments/{shipmentId}': ['POP'],
   'GET /logistics/shopfloor-receipts': ['POP', 'MOBILE'],
   'GET /logistics/shopfloor-receipts/{shopfloorReceiptId}': ['POP'],
@@ -102,7 +91,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/shopfloor-receipts': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
-  'PUT /logistics/shipment-lot-allocations/{shipmentLotAllocationId}': ['POP'],
   // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 아래 본문 검사.
   'GET /logistics/product-lot-splits:lookup': ['POP'],
   'POST /logistics/product-lot-splits': ['POP'],
@@ -156,7 +144,6 @@ export async function assertTerminalLogisticsScope(
   const goodsIssueLine = async (v: unknown) => check(await prisma.goods_issue_line.findFirst({ where: { goods_issue_line_id: id(v), goods_issue: { warehouse: { plant_id: plant } } }, select: { goods_issue_line_id: true } }));
   const pickingLine = async (v: unknown) => check(await prisma.picking_line.findFirst({ where: { picking_line_id: id(v), picking_order: { warehouse: { plant_id: plant } } }, select: { picking_line_id: true } }));
   const shipmentLine = async (v: unknown) => check(await prisma.shipment_line.findFirst({ where: { shipment_line_id: id(v), shipment: { warehouse: { plant_id: plant } } }, select: { shipment_line_id: true } }));
-  const shippingUnit = async (v: unknown) => check(await prisma.shipping_unit.findFirst({ where: { shipping_unit_id: id(v), shipment: { warehouse: { plant_id: plant } } }, select: { shipping_unit_id: true } }));
   const shipmentAllocation = async (v: unknown) => check(await prisma.shipment_lot_allocation.findFirst({ where: { shipment_lot_allocation_id: id(v), shipment_line: { shipment: { warehouse: { plant_id: plant } } } }, select: { shipment_lot_allocation_id: true } }));
   const stockTransferLine = async (v: unknown) => check(await prisma.stock_transfer_line.findFirst({ where: { stock_transfer_line_id: id(v), stock_transfer: { warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: plant }, warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plant } } }, select: { stock_transfer_line_id: true } }));
 
@@ -187,10 +174,8 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/putaway-pending-lots:lookup':
     case 'GET /logistics/putaway-pending-lots/{lotId}/location-check':
     case 'GET /logistics/putaway-records':
-    case 'GET /logistics/shipment-lot-allocations':
     case 'GET /logistics/shipment-requests':
     case 'GET /logistics/shipment-requests:lookup': // 지시서 코드 해석 — 서비스가 단말 공장 지시서만 찾는다(남의 공장은 404).
-    case 'GET /logistics/shipping-units':
     case 'GET /logistics/shipments':
     case 'GET /logistics/shopfloor-receipts':
     case 'GET /logistics/stock-transfers':
@@ -229,23 +214,6 @@ export async function assertTerminalLogisticsScope(
       await check(await prisma.purchase_order.findFirst({ where: { purchase_order_id: id(p.purchaseOrderId), plant_id: plant }, select: { purchase_order_id: true } })); break;
     case 'GET /logistics/putaway-tasks/{putawayTaskId}': await putaway(p.putawayTaskId); break;
     case 'GET /logistics/shipments/{shipmentId}': await shipment(p.shipmentId); break;
-    // 출하 단위의 소유는 그 출하 전표의 창고 공장이다(배분 PUT 과 같은 축).
-    case 'GET /logistics/shipping-units/{shippingUnitId}':
-      await shippingUnit(p.shippingUnitId); break;
-    // ⛔ 본문의 `shipmentId` 는 아래 `checkBodyResources` 가 `issue` 가 아니라 `shipment` 로
-    //   판정한다 — 이름이 같아도 다른 표다(`names` 표에 `shipmentId: 'shipment'`).
-    case 'POST /logistics/shipping-units': break;
-    // 쓰기 셋의 소유도 상세와 «같은 축»이다 — 출하 단위 → 출하 전표 → 창고의 공장.
-    case 'POST /logistics/shipping-units/{shippingUnitId}:add-box':
-    case 'POST /logistics/shipping-units/{shippingUnitId}:close':
-      await shippingUnit(p.shippingUnitId); break;
-    // ⛔ 상자 제거는 한 단계 더 본다 — 그 상자가 «이 단위의» 자식인지까지. 공장만 맞으면
-    //   남의 단위에 든 상자를 빼낼 수 있고, 링크 표는 상자 하나에 한 행뿐이라 되돌릴 수 없다.
-    case 'DELETE /logistics/shipping-units/{shippingUnitId}/boxes/{handlingUnitId}':
-      await shippingUnit(p.shippingUnitId);
-      await check(await prisma.shipping_unit_handling_unit.findFirst({ where: {
-        handling_unit_id: id(p.handlingUnitId), shipping_unit_id: id(p.shippingUnitId),
-      }, select: { handling_unit_id: true } })); break;
     case 'GET /logistics/shopfloor-receipts/{shopfloorReceiptId}':
       // 창고 보충 출고 수령(피처 004)은 W/O 가 없다 — 도착 위치 창고의 공장으로 본다.
       await check(await prisma.shopfloor_receipt.findFirst({ where: { shopfloor_receipt_id: id(p.shopfloorReceiptId), OR: [
@@ -306,8 +274,6 @@ export async function assertTerminalLogisticsScope(
       await Promise.all([warehouse(b.fromWarehouseId), warehouse(b.toWarehouseId)]); break;
     case 'POST /logistics/stock-transfers/{stockTransferId}:arrive':
       await Promise.all([transfer(p.stockTransferId)]); break;
-    case 'PUT /logistics/shipment-lot-allocations/{shipmentLotAllocationId}':
-      await check(await prisma.shipment_lot_allocation.findFirst({ where: { shipment_lot_allocation_id: id(p.shipmentLotAllocationId), shipment_line: { shipment: { warehouse: { plant_id: plant } } } }, select: { shipment_lot_allocation_id: true } })); break;
     default: throw denied();
   }
 

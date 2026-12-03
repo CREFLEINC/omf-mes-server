@@ -27,7 +27,6 @@ const TYPE_CODES = [
   'MATERIAL_PICKING_REQUESTED',
   'STOCK_TRANSFER_ARRIVAL_PENDING',
   'SHIPMENT_PICKING_REQUESTED',
-  'SHIPMENT_PACKING_REQUESTED',
   'WORK_ORDER_RELEASED',
   'EMERGENCY_WORK_ORDER_RELEASED',
   'OQC_INSPECTION_REQUESTED',
@@ -156,7 +155,7 @@ describe('인계작업 알림 설정 (e2e)', () => {
     expect(validate(response.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
     expect(response.body.plantId).toBe(plantId);
-    expect(response.body.items).toHaveLength(12);
+    expect(response.body.items).toHaveLength(11);
     for (const item of response.body.items) {
       expect(item).toMatchObject({ enabled: false, zaloEnabled: false, recipientCount: 0, noPhoneCount: 0, inactiveCount: 0 });
     }

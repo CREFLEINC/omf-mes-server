@@ -60,7 +60,7 @@ describe("발행 등록 context (I-27 C3a)", () => {
       }),
       createRequest({ query: { source: "retry" }, workerNo: "W-017" }),
       createRequest({
-        body: { documentTypeCode: "PACKING_LABEL" },
+        body: { documentTypeCode: "MATERIAL_LOT_LABEL" },
         workerNo: "W-017",
       }),
     ]) {

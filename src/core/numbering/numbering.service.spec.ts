@@ -125,15 +125,6 @@ describe('채번 코어', () => {
     expect(await service.next('NONCONFORMANCE', null, DAY)).toBe('NC-20260906-0001');
   });
 
-  it('채번 — 취급 단위는 HU 기본 접두어를 쓰고 공장 축이 없다(plantId=null) // 결정 — 통보 144', async () => {
-    const { service, inserted } = fake();
-
-    expect(await service.next('HANDLING_UNIT', null, DAY)).toBe('HU-20260906-0001');
-    expect(inserted).toEqual([
-      { documentTypeCode: 'HANDLING_UNIT', pattern: 'HU-{YYYYMMDD}-{SEQ4}' },
-    ]);
-  });
-
   it('채번 — 재고 실사는 IC 기본 접두어와 창고의 공장 축을 쓴다 // 결정 — 통보 272', async () => {
     const { service, inserted } = fake();
 

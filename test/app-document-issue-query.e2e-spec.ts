@@ -77,7 +77,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
   let lotId: bigint;
   let longLotId: bigint;
   let serialId: bigint;
-  let handlingUnitId: bigint;
   let issueLineId: bigint;
   let moldId: bigint;
   let locationId: bigint;
@@ -206,13 +205,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
           }),
         ],
         [
-          'HANDLING_UNIT',
-          expect.objectContaining({
-            displayName: `${PREFIX}-HU`,
-            screenId: 'P-04-02',
-          }),
-        ],
-        [
           'GOODS_ISSUE_LINE',
           expect.objectContaining({
             displayName: `${PREFIX}-GI #1`,
@@ -260,7 +252,7 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
     expect(lot && 'terminalName' in lot).toBe(false);
   });
 
-  it('LOT 필터는 저장 lot_id만 보고 HU 내용물을 역추적하지 않는다', async () => {
+  it('LOT 필터는 저장 lot_id로 거른다', async () => {
     const response = await list({
       lotId: Number(lotId),
       issuedFrom: JAN_FROM,
@@ -269,7 +261,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
     const types = response.items.map((item) => item.target.targetTypeCode);
     expect(types).toContain('SERIAL_NUMBER');
     expect(types).toContain('GOODS_ISSUE_LINE');
-    expect(types).not.toContain('HANDLING_UNIT');
   });
 
   it('삭제된 대상은 TYPE #id fallback이고 screenId를 생략한다', async () => {
@@ -512,17 +503,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
         },
       })
     ).serial_number_id;
-    handlingUnitId = (
-      await prisma.handling_unit.create({
-        data: {
-          handling_unit_no: `${PREFIX}-HU`,
-          handling_unit_type_code: 'PALLET',
-          warehouse_id: warehouse.warehouse_id,
-          location_id: locationId,
-          status_code: 'ACTIVE',
-        },
-      })
-    ).handling_unit_id;
     const goodsIssue = await prisma.goods_issue.create({
       data: {
         goods_issue_no: `${PREFIX}-GI`,
@@ -674,12 +654,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
       issuedAt: '2090-01-01T00:00:01Z',
     });
     await createLog({
-      documentType: 'PACKING_LABEL',
-      targetType: 'HANDLING_UNIT',
-      targetId: handlingUnitId,
-      issuedAt: '2090-01-01T00:00:02Z',
-    });
-    await createLog({
       documentType: 'GOODS_ISSUE_QR',
       targetType: 'GOODS_ISSUE_LINE',
       targetId: issueLineId,
@@ -808,9 +782,6 @@ describe('발행 이력 목록·상세 (I-27 P1 e2e)', () => {
     });
     await prisma.serial_number.deleteMany({
       where: { serial_no: `${PREFIX}-SERIAL` },
-    });
-    await prisma.handling_unit.deleteMany({
-      where: { handling_unit_no: `${PREFIX}-HU` },
     });
     await prisma.mold.deleteMany({ where: { mold_code: PREFIX } });
     await prisma.location.deleteMany({ where: { location_code: PREFIX } });

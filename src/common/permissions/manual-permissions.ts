@@ -239,9 +239,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /trace/product-lot-flows': ['W-02-09'],
   'GET /trace/lots/{lotId}/forward-flow': ['W-02-09'],
   'GET /trace/lots/{lotId}/backward-flow': ['W-02-09'],
-  // 같은 화면의 기간별 이력 중 투입·포장(장부 P-151).
+  // 같은 화면의 기간별 이력 중 투입(장부 P-151).
   'GET /trace/material-input-lines': ['W-02-09'],
-  'GET /trace/packing-lines': ['W-02-09'],
   // 자재 기준 생산 추적(W-02-13)·제품 기준 역추적(W-02-14) — 피처 015 · omf-all-around#355. 설계 밖 화면이라 그 화면만 연다.
   // 번호 풀기는 두 화면이 함께 쓰고 서비스가 direction 에 맞는 권한을 다시 본다(contracts 머리).
   'GET /trace/material-trace-lots': ['W-02-13'],
@@ -258,16 +257,14 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /app/notices/{noticeId}:publish': ['W-CO-04'],
   'POST /app/notices/{noticeId}:close': ['W-CO-04'],
   'GET /app/notices/{noticeId}/acknowledgements': ['W-CO-04'],
-  // 라벨·출력물 발행 — 도출표에는 기존 여덟 화면이 있지만 재구성 라벨(`P-04-04`)과
-  // 검사성적서(`W-04-03`) 호출 셸이 빠졌다. 둘 다 같은 발행 POST를 사용한다(I-27 R11).
+  // 라벨·출력물 발행 — 도출표에는 기존 여덟 화면이 있지만 검사성적서(`W-04-03`) 호출 셸이
+  // 빠졌다. 같은 발행 POST를 사용한다(I-27 R11).
   // GET·결과보고에는 계약상 403이 없으므로 이 권한을 확대하지 않는다. // 결정 — 통보(레인 B)
-  // ⭐ `P-04-05`(출하 단위 구성)를 더한다 — 마감 직후 그 화면이 «스스로» 납품 라벨을
-  //    발행한다(SHIP-UNIT-01). `P-04-02` 는 «재»발행 화면이라 다른 자리다.
   // ⭐ P-06-01(창고 적재 위치 라벨 발행)을 더한다 — 그 화면이 «스스로» 위치 라벨을 발행한다
   //    (장부 P-28). 설계 화면 목록에 없는 화면이라 도출표가 줄 수 없다.
   //    ⚠ 이 줄 말고는 넣지 않는다. `PermissionGuard` 는 세션이 없으면 보지 않는데 이 화면은
   //      POP 전용이다 — 다른 경로에 넣어도 단말에는 효과가 없고, 이 권한을 가진 «계정»에게만 열린다.
-  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-04-05', 'P-06-01', 'P-06-03'],
+  'POST /app/document-issues': ['W-04-03', 'P-06-01', 'P-06-03'],
   // ⭐ P-06-02(재고 조회)는 설계 밖 창고 POP 화면이라 도출표가 주지 않는다(사용자 결정 2026-12-02) — 품목별·위치별 잔액을 읽는다.
   //    조회는 계약이 403 을 선언하지 않아 가드가 보지 않지만, 화면 → 오퍼레이션 근거로 남긴다.
   'GET /inventory/balances': ['P-06-02'],
@@ -560,21 +557,6 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 결정 — I-17 R-3
   'POST /logistics/recycle-entries': ['M-01-12'],
 
-  // `P-04-05` 출하 단위 구성 — ⭐ 도출표가 이 셋을 못 준다. 요구서 §3 은 «설계가 적은»
-  // 화면 액션에서 나오는데, 이 경로들은 설계 정본에 아직 없고 우리가 사본에 먼저 적었다
-  // (장부 P-24). 소유 화면은 하나뿐이라 지어낸 것이 아니다 — 이 셋을 부르는 화면이
-  // `P-04-05` 말고 없다.
-  // ⛔ 설계팀이 정본에 실어 오면 `derive-map.py` 가 같은 짝을 낼 것이고, 그때 이 세 줄은
-  //   도출표와 겹쳐 검사가 막는다 — 그 시점에 여기서 지운다.
-  // ⚠ 뒤 셋은 아직 컨트롤러가 없다(상자 넣기·빼기·마감은 다음 커밋이다). 그래도 여기
-  //   적는다 — 계약이 403 을 선언한 자리는 «전건» 등록돼야 한다는 검사가 있고, 라우트가
-  //   없는 동안에는 이 줄이 아무 일도 하지 않는다.
-  'GET /logistics/shipping-units': ['P-04-05'],
-  'GET /logistics/shipping-units/{shippingUnitId}': ['P-04-05'],
-  'POST /logistics/shipping-units': ['P-04-05'],
-  'POST /logistics/shipping-units/{shippingUnitId}:add-box': ['P-04-05'],
-  'DELETE /logistics/shipping-units/{shippingUnitId}/boxes/{handlingUnitId}': ['P-04-05'],
-  'POST /logistics/shipping-units/{shippingUnitId}:close': ['P-04-05'],
   // `W-03-11` PQC 검사 등록·조회(설계 밖 관리웹 화면 · 장부 P-51) — 그 화면이 «스스로» PQC 판정을
   // 확정한다. 도출표에 있던 `P-02-13`(POP)은 #293 에서 없앴다. ⭐ 같은 화면이 부르는 조회(의뢰·회차·기준 항목·
   // 코드)는 계약에 403 이 없어 권한표가 보지 않으므로 적지 않는다.
