@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { STOCK_DIRECT_REGISTRATION_SOURCE } from './lot-source';
+import { liveAllocatedSumSqlText } from './result-allocation';
 
 /** 옛 자동 연결(피처 017 `WIP_CHAIN`) 계보의 매칭 방식 — 그 `material_qty` 가 반제품 LOT 의 투입으로 센다(018 FR-007). */
 const WIP_CHAIN_METHOD = 'FINAL_CLOSE_WIP_CHAIN';
@@ -37,7 +38,7 @@ export function wipQuantitySqlText(lotRef: string): string {
   return `SELECT w.produced, w.consumed, w.chained, w.adjusted,
            GREATEST(0, w.produced - w.consumed - w.chained + w.adjusted) AS remaining
       FROM (SELECT
-        COALESCE((SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a WHERE a.lot_id = ${lotRef}), 0)
+        COALESCE(${liveAllocatedSumSqlText(lotRef)}, 0)
           + COALESCE((SELECT d.initial_qty FROM trace.lot d
                        WHERE d.lot_id = ${lotRef} AND d.source_type_code = '${STOCK_DIRECT_REGISTRATION_SOURCE}'), 0) AS produced,
         COALESCE((SELECT SUM(mc.input_qty) FROM production.material_consumption mc

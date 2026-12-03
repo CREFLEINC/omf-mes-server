@@ -18,14 +18,23 @@ import { WorkerAllocationView } from './worker-allocation';
 export type ProductionResultRow = Prisma.production_resultGetPayload<object>;
 export type ProductionResultView = ReturnType<typeof productionResultView>;
 
+/** 계약 `ProductionResultLotAllocation` — 이 실적 행이 쓴 LOT 배분(정정본이면 정정본의 행, 0 행 포함). */
+export interface ResultLotAllocationView {
+  lotId: number;
+  lotNo: string;
+  allocatedQty: number;
+}
+
 /**
  * `workerAllocations` 는 배분이 없어도 늘 싣는다(빈 배열) — 화면이 그때 실적의 `workerId` 로 센다.
  * `defects` 도 늘 싣는다 — 유형 없이 불량수량만 남은 실적이 있어 합이 `defectQty` 보다 작을 수 있다.
+ * `lotAllocations` 도 늘 싣는다 — POP 정정 뒤 라벨 재출력이 수량이 바뀐 LOT 을 고른다.
  */
 export function productionResultView(
   row: ProductionResultRow,
   workerAllocations: WorkerAllocationView[],
   defects: ResultDefectView[],
+  lotAllocations: ResultLotAllocationView[],
 ) {
   return omitEmpty({
     productionResultId: Number(row.production_result_id),
@@ -55,7 +64,27 @@ export function productionResultView(
     remarks: row.remarks ?? undefined,
     workerAllocations,
     defects,
+    lotAllocations,
   });
+}
+
+/** 실적 행마다 그 행의 LOT 배분(LOT id 순). 배분이 없는 실적은 키가 없다. */
+export async function loadLotAllocations(
+  db: Pick<Prisma.TransactionClient, 'production_result_lot_allocation'>,
+  productionResultIds: readonly bigint[],
+): Promise<Map<bigint, ResultLotAllocationView[]>> {
+  const rows = await db.production_result_lot_allocation.findMany({
+    where: { production_result_id: { in: [...productionResultIds] } },
+    orderBy: [{ production_result_id: 'asc' }, { lot_id: 'asc' }],
+    select: { production_result_id: true, lot_id: true, allocated_qty: true, lot: { select: { lot_no: true } } },
+  });
+  const byResult = new Map<bigint, ResultLotAllocationView[]>();
+  for (const row of rows) {
+    const list = byResult.get(row.production_result_id) ?? [];
+    list.push({ lotId: Number(row.lot_id), lotNo: row.lot.lot_no, allocatedQty: row.allocated_qty.toNumber() });
+    byResult.set(row.production_result_id, list);
+  }
+  return byResult;
 }
 
 const id = (value: bigint | null): number | undefined => (value === null ? undefined : Number(value));

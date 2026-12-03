@@ -890,6 +890,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'QUANTITY_CHANGE', codeName: '재구성으로 수량 변경', order: 50 },
       // 생산 LOT 분리가 원래 LOT 라벨을 다시 낼 때 서버가 붙이는 사유 — 사람이 고르는 목록에서 뺀다(피처 013 · 마이그 20261120120000).
       { code: 'LOT_SPLIT', codeName: 'LOT 분리', order: 60 },
+      // POP 실적 정정 화면의 라벨 재출력 기본 사유(마이그 20261203100000).
+      { code: 'RESULT_CORRECTION', codeName: '수량 정정', order: 70 },
     ],
   },
   {
@@ -1341,9 +1343,17 @@ const SEED: CodeGroupSeed[] = [
     ],
   },
   {
+    // 서버가 대조하고 OTHER 에만 자유 입력을 강제한다(마이그 20261203100000).
     groupCode: 'PRODUCTION_RESULT_CORRECT_REASON',
     groupName: '실적 정정 사유',
-    values: [],
+    isSystemOwned: true,
+    values: [
+      { code: 'MISENTRY', codeName: '오기입', order: 10 },
+      { code: 'ACTUAL_QTY_DIFF', codeName: '실수량 차이', order: 20 },
+      { code: 'REJUDGE', codeName: '양품·불량 재판정', order: 30 },
+      { code: 'DUPLICATE_ENTRY', codeName: '중복 입력', order: 40 },
+      { code: 'OTHER', codeName: '기타', order: 50 },
+    ],
   },
   {
     // 임시 적치는 사유(PUTAWAY_TASK_TEMPORARY_REASON)가 함께 필수다.

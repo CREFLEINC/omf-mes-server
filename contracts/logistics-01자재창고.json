@@ -20088,7 +20088,7 @@
        "string",
        "null"
       ],
-      "description": "ADJUST 의 사유(공통코드 WIP_ADJUST_REASON)"
+      "description": "ADJUST 의 사유(공통코드 WIP_ADJUST_REASON). RESULT 는 정정된 실적이면 그 정정 사유(공통코드 PRODUCTION_RESULT_CORRECT_REASON — 「정정됨」), 아니면 null. RESULT 는 정정 반영 현재 배분만 싣고 0 이 된 배분은 싣지 않는다"
      },
      "memo": {
       "type": [
