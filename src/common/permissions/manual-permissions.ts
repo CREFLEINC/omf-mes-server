@@ -452,8 +452,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
 
   // 실사 — 계약이 403을 선언했지만 화면 액션 도출표에는 빠진 두 자리다.
   // 모바일은 한 위치의 실물 카운트(M-01-11), 관리웹은 마감을 소유한다 — 재고실사 화면(W-01-04)을
-  // 현황 관리(W-01-07)로 합쳐 마감도 그 화면 몫이다(omf-all-around#393).
-  'PUT /inventory/counts/{inventoryCountId}/lines': ['M-01-11'],
+  // 현황 관리(W-01-07)로 합쳐 마감도 그 화면 몫이다(omf-all-around#393). 현황 관리는 실물 수량도 입력하므로
+  // 치환도 함께 연다 — 없으면 PDA 권한(M-01-11)이 없는 관리웹 역할이 [실사 수량 저장]에서 403 이다.
+  'PUT /inventory/counts/{inventoryCountId}/lines': ['M-01-11', 'W-01-07'],
   'POST /inventory/counts/{inventoryCountId}:close': ['W-01-07'],
 
   // `W-01-06`·`W-04-10` 폐기 요청 — 부르는 화면이 실제로 0건이나 `PermissionGuard` 가 등록을

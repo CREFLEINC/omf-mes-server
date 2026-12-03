@@ -347,9 +347,10 @@ describe('오퍼레이션 권한 매핑', () => {
     expect(missing).toEqual([]);
   });
 
-  it('⛔ 실사 치환과 마감은 서로 다른 소유 화면을 쓴다 — I-15 통보 274·275', () => {
+  it('⛔ 실사 치환은 PDA(M-01-11)와 현황 관리(W-01-07), 마감은 현황 관리 — I-15 통보 274·275 · omf-all-around#393', () => {
     expect(OPERATION_PERMISSIONS['PUT /inventory/counts/{inventoryCountId}/lines']).toEqual([
       'M-01-11',
+      'W-01-07',
     ]);
     expect(OPERATION_PERMISSIONS['POST /inventory/counts/{inventoryCountId}:close']).toEqual([
       'W-01-07',
