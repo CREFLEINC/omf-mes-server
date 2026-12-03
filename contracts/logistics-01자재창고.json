@@ -19,7 +19,7 @@
   },
   {
    "name": "inventory",
-   "description": "실사·조정·재고 잔액·수불 원장·예약·취급 단위"
+   "description": "실사·조정·재고 잔액·수불 원장·예약"
   },
   {
    "name": "trace",
@@ -8354,7 +8354,7 @@
      "logistics"
     ],
     "summary": "위치 이동 — 같은 창고 안에서 한 번에 확정",
-    "description": "400: 위치가 그 창고의 켜진 위치가 아니거나 출발 = 도착(lines[i].fromLocationId·toLocationId INVALID) · 옮길 수 있는 수량(예약·피킹·보류를 뺀 수량)보다 많음(lines[i].qty NEGATIVE_BALANCE) · HU 에 담긴 재고(lines[i].lotId STATE_LOCKED) · 도착에 켜진 하위가 있음(STATE_LOCKED, 화면 오류)",
+    "description": "400: 위치가 그 창고의 켜진 위치가 아니거나 출발 = 도착(lines[i].fromLocationId·toLocationId INVALID) · 옮길 수 있는 수량(예약·피킹·보류를 뺀 수량)보다 많음(lines[i].qty NEGATIVE_BALANCE) · 도착에 켜진 하위가 있음(STATE_LOCKED, 화면 오류)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -24325,15 +24325,6 @@
       "format": "int64",
       "example": 1001
      },
-     "handlingUnitId": {
-      "x-source-column": "handling_unit_id",
-      "type": [
-       "integer",
-       "null"
-      ],
-      "format": "int64",
-      "example": 1001
-     },
      "fromQtyAfterTransaction": {
       "x-source-column": "from_qty_after_transaction",
       "type": [
@@ -28669,15 +28660,6 @@
       "type": "integer",
       "format": "int64",
       "example": 1001
-     },
-     "handlingUnitId": {
-      "type": [
-       "integer",
-       "null"
-      ],
-      "format": "int64",
-      "description": "파렛트 단위로 옮긴 경우의 취급 단위",
-      "example": 1001
      }
     }
    },
@@ -28748,14 +28730,6 @@
      "toLocationId": {
       "x-source-column": "to_location_id",
       "type": "integer",
-      "format": "int64",
-      "example": 1001
-     },
-     "handlingUnitId": {
-      "type": [
-       "integer",
-       "null"
-      ],
       "format": "int64",
       "example": 1001
      }

@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
  * ⛔ **저장 칸 여섯을 싣지 않는다**(`recycleEntryNo`·`remarks`·`statusCode`·`recycleTypeCode`·
  * `processedAt`·`sourceDocument*`) — 계약에 그 프로퍼티가 없다.
  * ⛔ 선택 칸은 널일 때 **키를 생략**한다 — 계약이 `[integer,null]` 이 아니라 `integer` 라 널을
- * 실으면 ajv 가 깨진다(`handling-unit-view.ts` 는 계약이 널을 명시해 갈린다).
+ * 실으면 ajv 가 깨진다.
  * ⛔ **계보를 싣지 않는다** — DR-006 이 「추적 불필요」로 확정했고, 일부만 채워진 계보가 빈
  * 계보보다 위험하다(계약 `x-internal-note`).
  */

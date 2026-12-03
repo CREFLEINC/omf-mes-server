@@ -36,7 +36,6 @@ export interface StockTransferLineCreate {
   uomId: number;
   fromLocationId: number;
   toLocationId: number;
-  handlingUnitId?: number | null;
   /** ⛔ 무시한다 — 신규 전표라 짚을 기존 행이 없다(계약이 치환 스키마를 함께 써서 남은 칸). */
   stockTransferLineId?: number | null;
 }
@@ -125,7 +124,6 @@ export class StockTransferService {
             uom_id: line.uomId,
             from_location_id: line.fromLocationId,
             to_location_id: line.toLocationId,
-            handling_unit_id: line.handlingUnitId ?? null,
             created_by: actor.appUserId ?? null,
           })),
         },
@@ -147,7 +145,6 @@ export class StockTransferService {
       uomId: BigInt(line.uomId),
       fromLocationId: BigInt(line.fromLocationId),
       toLocationId: BigInt(line.toLocationId),
-      handlingUnitId: line.handlingUnitId == null ? null : BigInt(line.handlingUnitId),
     }));
 
     const ledgerLineIds = await postTransferIssue(
@@ -241,14 +238,11 @@ export class StockTransferService {
     for (const [index, line] of input.lines.entries()) {
       const at = `lines[${index}]`;
       // 위치 그물 셋 — 존재 · `is_active` · 짝 창고 소속(적치 §3-3 그대로).
-      const [from, to, lot, uom, handlingUnit] = await Promise.all([
+      const [from, to, lot, uom] = await Promise.all([
         this.activeLocation(line.fromLocationId, input.fromWarehouseId),
         this.activeLocation(line.toLocationId, input.toWarehouseId),
         this.prisma.lot.findUnique({ where: { lot_id: line.lotId }, select: { item_id: true } }),
         this.prisma.uom.findUnique({ where: { uom_id: line.uomId }, select: { uom_id: true } }),
-        line.handlingUnitId == null
-          ? Promise.resolve(1)
-          : this.prisma.handling_unit.count({ where: { handling_unit_id: line.handlingUnitId } }),
       ]);
       const bad = (name: string, message: string): number =>
         errors.push(field(`${at}.${name}`, ERROR_CODE.INVALID, message));
@@ -257,7 +251,6 @@ export class StockTransferService {
       // CHECK `ck_stock_transfer_locations` 를 앞질러 낸다 — 그냥 넘기면 500 이다.
       if (line.fromLocationId === line.toLocationId) bad('toLocationId', '출발 위치와 도착 위치가 같을 수 없습니다.');
       if (!uom) bad('uomId', '없는 단위입니다.');
-      if (handlingUnit === 0) bad('handlingUnitId', '없는 취급 단위입니다.');
       // LOT 과 품목이 어긋나면 원장이 거짓을 적는다 — 계보가 그 두 축으로 이어진다.
       if (!lot) bad('lotId', '없는 LOT 입니다.');
       else if (Number(lot.item_id) !== line.itemId) bad('itemId', '이 LOT 의 품목이 아닙니다.');

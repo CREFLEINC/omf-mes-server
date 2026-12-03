@@ -55,9 +55,7 @@ interface AllocationBody {
   itemCode: string;
   warehouseId: number;
   lotId: number;
-  handlingUnitId: number | null;
   allocatedQty: number;
-  packedQty: number;
   oqcPassed: boolean;
 }
 interface LineBody {
@@ -1359,16 +1357,6 @@ describe('출하 목록 (e2e)', () => {
     expect(inspected.body.lines[0].allocations[0].oqcPassed).toBe(false);
   });
 
-  it('D-6 packedQty 는 HU 가 없으면 0 · 있으면 배정 «전량»이다', async () => {
-    const { body } = await detail(made.shipmentA);
-    const [packed, unpacked] = body.lines[0].allocations;
-
-    expect(packed).toMatchObject({ packedQty: 5, allocatedQty: 5 });
-    expect(packed.handlingUnitId).not.toBeNull();
-    expect(unpacked).toMatchObject({ packedQty: 0, allocatedQty: 5 });
-    expect(unpacked.handlingUnitId).toBeNull();
-  });
-
   it('D-7 goodsIssueLineId 는 널을 «받는» 칸이다 — 키가 있고 값이 null 이다', async () => {
     const { body } = await detail(made.shipmentA);
     // ⭐ 이 슬라이스의 판정(§3-2 ⓐ)에서는 출하 처리가 값을 채운다 — PR ④ e2e 가 그것을 본다.
@@ -1717,7 +1705,7 @@ describe('출하 목록 (e2e)', () => {
         status: 'UNCONFIRMED',
         shippedAt: new Date('2026-08-20T01:00:00.000Z'),
         // 라인 둘 — 1번에 배분 둘(첫째가 포장됨) · 2번에 배분 하나.
-        lines: [{ lots: [ids.lotA, ids.lotC], packedIndex: 0 }, { lots: [ids.lotD] }],
+        lines: [{ lots: [ids.lotA, ids.lotC] }, { lots: [ids.lotD] }],
         vehicleNo: '51C-00001',
       }),
     );
@@ -1808,10 +1796,10 @@ describe('출하 목록 (e2e)', () => {
       status: string;
       shippedAt: Date | null;
       /**
-       * 라인마다 배분 LOT 목록. ⭐ 라인 둘 · 배분 수 갈림(2·1) · HU 있음/없음이 모두 이 축에서
-       * 선다 — 「첫 라인만 본다」·「배분을 한 라인에 모은다」·「packedQty 를 늘 0 으로」가 드러난다.
+       * 라인마다 배분 LOT 목록. ⭐ 라인 둘 · 배분 수 갈림(2·1)이 이 축에서 선다 — 「첫 라인만 본다」·
+       * 「배분을 한 라인에 모은다」가 드러난다.
        */
-      lines?: { lots: bigint[]; packedIndex?: number }[];
+      lines?: { lots: bigint[] }[];
       expedited?: boolean;
       expediteReason?: string;
       vehicleNo?: string;
@@ -1844,33 +1832,18 @@ describe('출하 목록 (e2e)', () => {
           uom_id: ids.uom,
         },
       });
-      for (const [lotIndex, lotId] of spec.lots.entries()) {
+      for (const lotId of spec.lots) {
         await prisma.shipment_lot_allocation.create({
           data: {
             shipment_line_id: line.shipment_line_id,
             lot_id: lotId,
             allocated_qty: 5,
             uom_id: ids.uom,
-            handling_unit_id: lotIndex === spec.packedIndex ? await makeHandlingUnit() : null,
           },
         });
       }
     }
     return shipment.shipment_id;
-  }
-
-  /** 포장된 배분 한 개를 위한 HU — `packedQty` 가 0 / 배정 전량 두 갈래로 갈리는 축이다. */
-  async function makeHandlingUnit(): Promise<bigint> {
-    made.hu = (made.hu ?? 0) + 1;
-    const unit = await prisma.handling_unit.create({
-      data: {
-        handling_unit_no: `${PREFIX}-HU${made.hu}`,
-        handling_unit_type_code: 'PALLET',
-        status_code: 'OPEN',
-        warehouse_id: ids.warehouse,
-      },
-    });
-    return unit.handling_unit_id;
   }
 
   async function makeUser(): Promise<void> {
@@ -1946,7 +1919,6 @@ describe('출하 목록 (e2e)', () => {
       `DELETE FROM logistics.sales_order_line WHERE sales_order_id IN (
          SELECT sales_order_id FROM logistics.sales_order WHERE sales_order_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.sales_order WHERE sales_order_no LIKE '${PREFIX}%'`,
-      `DELETE FROM inventory.handling_unit WHERE handling_unit_no LIKE '${PREFIX}%'`,
       `DELETE FROM inventory.inventory_balance WHERE location_id IN (
          SELECT location_id FROM mdm.location WHERE location_code LIKE '${PREFIX}%')`,
       // ⛔ 마스터(위치·LOT·창고·품목·파트너)는 «안» 지운다 — 지울 수 없는 원장이 FK 로 잡고 있다.

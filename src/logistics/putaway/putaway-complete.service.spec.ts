@@ -23,7 +23,6 @@ const ledgerEnd = {
   to_inventory_status_code: 'AVAILABLE',
   ownership_type_code: 'OWNED',
   owner_partner_id: null,
-  handling_unit_id: null,
 };
 
 /** 잠금 조회가 내리는 출발 위치 잔액 행 — 기본은 가용 100 한 행. */

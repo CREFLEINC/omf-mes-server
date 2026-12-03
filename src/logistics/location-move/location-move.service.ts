@@ -4,7 +4,6 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
-import { HU_STATUS_OPEN, HU_STATUS_PACKED } from '../../inventory/handling-unit/handling-unit-status';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateNo } from '../stock-reinstatement/stock-reinstatement.service';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from '../stock-transfer/stock-transfer-view';
@@ -201,14 +200,6 @@ export class LocationMoveService {
       if (balance === undefined || new Prisma.Decimal(balance.available_qty).lessThan(line.qty)) {
         errors.push(field(`lines[${index}].qty`, ERROR_CODE.NEGATIVE_BALANCE, '옮길 수 있는 수량(예약·피킹·보류를 뺀 수량)보다 많습니다.'));
       }
-      const boxed = await tx.handling_unit_content.findFirst({
-        where: {
-          lot_id: lot.lot_id,
-          handling_unit: { location_id: BigInt(line.fromLocationId), status_code: { in: [HU_STATUS_OPEN, HU_STATUS_PACKED] } },
-        },
-        select: { handling_unit_id: true },
-      });
-      if (boxed !== null) errors.push(field(`lines[${index}].lotId`, ERROR_CODE.STATE_LOCKED, 'HU 에 담긴 재고는 위치 이동으로 옮기지 않습니다.'));
     }
     if (errors.length > 0) throw invalid(errors);
     return body.lines.map((line) => lotOf.get(line.lotId) as { lot_id: bigint; item_id: bigint; uom_id: bigint });

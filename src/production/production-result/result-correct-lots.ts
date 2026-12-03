@@ -142,7 +142,6 @@ export function distributeByRatio(total: Prisma.Decimal, weights: readonly Prism
 /** 수량 정정을 막는 LOT 이력 — 앞선 것이 더 뒤 단계라 먼저 취소해야 한다. */
 const HISTORY_LABELS = [
   ['shipped', '출하', '출하를'],
-  ['packed', '포장', '포장을'],
   ['split', '제품 분리', '제품 분리를'],
   ['received', '입고', '입고를'],
   ['consumed', '다음 공정 투입', '다음 공정 투입을'],
@@ -151,7 +150,7 @@ const HISTORY_LABELS = [
 type HistoryFlags = Record<(typeof HISTORY_LABELS)[number][0], boolean>;
 
 /**
- * 수량이 바뀌는 LOT 에 이력이 있으면 400 — 정정하면 이미 일어난 일(입고·포장·출하·제품 분리·다음 공정 투입)의 수량과 LOT 수량이
+ * 수량이 바뀌는 LOT 에 이력이 있으면 400 — 정정하면 이미 일어난 일(입고·출하·제품 분리·다음 공정 투입)의 수량과 LOT 수량이
  * 어긋난다. 그 일을 먼저 취소하라고 안내한다. 사유만·불량만 바꾸는 정정은 LOT 수량이 그대로라 여기 오지 않는다.
  */
 export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
@@ -162,7 +161,6 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
                      JOIN logistics.shipment_line sl ON sl.shipment_line_id = sa.shipment_line_id
                      JOIN logistics.shipment s ON s.shipment_id = sl.shipment_id
                     WHERE sa.lot_id = l.lot_id AND s.status_code <> 'CANCELLED') AS shipped,
-           EXISTS (SELECT 1 FROM inventory.handling_unit_content hc WHERE hc.lot_id = l.lot_id) AS packed,
            EXISTS (SELECT 1 FROM trace.product_lot_split ps WHERE ps.parent_lot_id = l.lot_id) AS split,
            EXISTS (SELECT 1 FROM logistics.goods_receipt_line gl
                      JOIN logistics.goods_receipt g ON g.goods_receipt_id = gl.goods_receipt_id

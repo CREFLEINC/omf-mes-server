@@ -214,7 +214,6 @@ function fake(options: FakeOptions) {
     },
     lot: { findMany: jest.fn(async () => []) },
     serial_number: { findMany: jest.fn(async () => []) },
-    handling_unit: { findMany: jest.fn(async () => []) },
     goods_issue_line: { findMany: jest.fn(async () => []) },
     mold: { findMany: jest.fn(async () => []) },
     location: {

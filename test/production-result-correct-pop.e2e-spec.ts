@@ -61,9 +61,9 @@ describe('POP 실적 수량 정정 (e2e)', () => {
       where: { production_result_id: BigInt(resultId) }, orderBy: { lot_id: 'asc' },
     })).map((row) => [row.lot_id, row.allocated_qty.toNumber()]);
 
-  type History = 'received' | 'packed' | 'shipped' | 'split' | 'consumed';
+  type History = 'received' | 'shipped' | 'split' | 'consumed';
   const LABEL: Record<History, [string, string]> = {
-    received: ['입고', '입고를'], packed: ['포장', '포장을'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
+    received: ['입고', '입고를'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
     consumed: ['다음 공정 투입', '다음 공정 투입을'],
   };
 
@@ -80,9 +80,6 @@ describe('POP 실적 수량 정정 (e2e)', () => {
         goods_receipt_id: receipt.goods_receipt_id, line_no: 1, item_id: item, lot_id: lotId, receipt_qty: 10, uom_id: fx.uom,
         quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', destination_location_id: location.location_id,
       } });
-    } else if (kind === 'packed') {
-      const unit = await prisma.handling_unit.create({ data: { handling_unit_no: n, handling_unit_type_code: 'BOX', status_code: 'PACKED' } });
-      await prisma.handling_unit_content.create({ data: { handling_unit_id: unit.handling_unit_id, item_id: item, lot_id: lotId, qty: 10, uom_id: fx.uom } });
     } else if (kind === 'shipped') {
       const partner = await prisma.partner.create({ data: { partner_code: n, partner_name: n } });
       const shipmentRequest = await prisma.shipment_request.create({ data: {
@@ -176,7 +173,7 @@ describe('POP 실적 수량 정정 (e2e)', () => {
   });
 
   describe('이력이 있는 LOT 은 수량 정정을 막고 안내한다 — 사유만 정정은 된다', () => {
-    it.each(['received', 'packed', 'shipped', 'split', 'consumed'] as const)('%s', async (kind) => {
+    it.each(['received', 'shipped', 'split', 'consumed'] as const)('%s', async (kind) => {
       const { workOrderId, slots } = await fx.released('q_10', 100, 2);
       const lot = slots[0].lot_id;
       const original = await record(workOrderId, 10, [[lot, 10]]);

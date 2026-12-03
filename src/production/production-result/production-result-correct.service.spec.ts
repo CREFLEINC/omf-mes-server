@@ -54,7 +54,7 @@ interface StubOptions {
   /** 원본의 LOT 배분(LOT id 순). 없으면 0건이다. */
   originalAllocations?: { lot_id: bigint; allocated_qty: Prisma.Decimal; uom_id: bigint }[];
   /** LOT 이력 검사가 돌려줄 깃발. 없으면 모두 거짓이다. */
-  history?: Partial<Record<'shipped' | 'packed' | 'split' | 'received' | 'consumed', boolean>>;
+  history?: Partial<Record<'shipped' | 'split' | 'received' | 'consumed', boolean>>;
   /** 재고 단위의 소수 자릿수. */
   decimalScale?: number;
   /** 고른 LOT 의 슬롯 조회 결과 — null 이면 이 W/O 의 슬롯이 아니다. */
@@ -94,7 +94,7 @@ function stub(options: StubOptions = {}) {
       if (sql.includes('shipment_lot_allocation')) {
         order.push('lot-history');
         return Promise.resolve((values[0] as bigint[]).map((lot_id) => ({
-          lot_id, shipped: false, packed: false, split: false, received: false, consumed: false, ...options.history,
+          lot_id, shipped: false, split: false, received: false, consumed: false, ...options.history,
         })));
       }
       const workOrderLock = sql.includes('production.work_order');
@@ -309,7 +309,6 @@ describe('생산 실적 정정 (POP · 마감 전)', () => {
 
   it.each([
     ['shipped', '출하', '출하를'],
-    ['packed', '포장', '포장을'],
     ['split', '제품 분리', '제품 분리를'],
     ['received', '입고', '입고를'],
     ['consumed', '다음 공정 투입', '다음 공정 투입을'],

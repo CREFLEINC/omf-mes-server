@@ -70,7 +70,6 @@ interface TransactionLineView {
   toInventoryStatusCode: string | null;
   ownershipTypeCode: string;
   ownerPartnerId: number | null;
-  handlingUnitId: number | null;
   fromQtyAfterTransaction: number | null;
   toQtyAfterTransaction: number | null;
 }
@@ -276,7 +275,6 @@ function lineView(row: LineRow): TransactionLineView {
     toInventoryStatusCode: row.to_inventory_status_code,
     ownershipTypeCode: row.ownership_type_code,
     ownerPartnerId: id(row.owner_partner_id),
-    handlingUnitId: id(row.handling_unit_id),
     fromQtyAfterTransaction: row.from_qty_after_transaction === null ? null : qty(row.from_qty_after_transaction),
     toQtyAfterTransaction: row.to_qty_after_transaction === null ? null : qty(row.to_qty_after_transaction),
   };
