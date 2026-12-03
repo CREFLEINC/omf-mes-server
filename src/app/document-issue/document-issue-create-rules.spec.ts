@@ -21,7 +21,6 @@ const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
   ["PRODUCTION_LOT_LABEL", ["LOT"]],
   ["IDENTIFICATION_TAG", ["SERIAL_NUMBER"]],
   ["PACKING_LABEL", ["HANDLING_UNIT"]],
-  ["DELIVERY_LABEL", ["SHIPPING_UNIT"]],
   ["CERTIFICATE_OF_ANALYSIS", ["INSPECTION_RESULT"]],
   ["TOOL_LABEL", ["MOLD"]],
   ["LOCATION_LABEL", ["LOCATION"]],
@@ -29,7 +28,7 @@ const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
 ];
 
 describe("발행 요청 규칙 (I-27 C1)", () => {
-  it("10개 문서와 8개 대상의 짝을 정확히 닫는다", () => {
+  it("9개 문서와 8개 대상의 짝을 정확히 닫는다", () => {
     for (const [documentTypeCode, allowed] of PAIRS) {
       for (const targetTypeCode of DOCUMENT_TARGET_TYPES) {
         const run = () =>
@@ -348,23 +347,6 @@ describe("발행 요청 규칙 (I-27 C1)", () => {
       ERROR_CODE.PAIR,
       "targets[0].lotId",
     );
-  });
-
-  /**
-   * ⭐ 납품 라벨의 주인이 출하 LOT 배분에서 **출하 단위**로 옮겨갔다(SHIP-UNIT-01).
-   * 종전에는 상자 하나에 라벨이 여러 장 나왔다 — 단위 하나에 한 장이 된다.
-   * ⛔ OQC 자격 검사를 **뺐다** — 출하 처리 관문이 이미 걸러서 여기서 또 보면 두 곳이 갈린다.
-   * ⛔ LOT 을 짝짓지 «않는다» — 한 단위에 LOT 이 여럿이라 하나를 고를 수 없다.
-   */
-  it("납품 라벨은 마감된 출하 단위에만 붙고 LOT 을 짝짓지 않는다", () => {
-    const target = prepared("SHIPPING_UNIT");
-    const facts: DocumentIssueTargetFacts = {
-      targetTypeCode: "SHIPPING_UNIT", targetId: target.targetId,
-      plantId: 1n, statusCode: "CLOSED",
-    };
-    expect(qualifyDocumentIssueTarget("DELIVERY_LABEL", target, facts)).toBeNull();
-    expectFailure(() => qualifyDocumentIssueTarget("DELIVERY_LABEL", target,
-      { ...facts, statusCode: "OPEN" }), ERROR_CODE.STATE_LOCKED, "targets[0].targetId");
   });
 
   it("재발행이면 비공백 활성 사유가 필수이고 원문을 보존한다", () => {

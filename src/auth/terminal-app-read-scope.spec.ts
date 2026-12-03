@@ -160,12 +160,7 @@ describe('POP app read scope', () => {
       'GET /app/document-issues', terminal)).rejects.toMatchObject({ status: 401 });
   });
 
-  it('allows only an owned delivery allocation rendition', async () => {
-    (prisma.document_issue_log.findUnique as jest.Mock).mockResolvedValueOnce({
-      document_type_code: 'DELIVERY_LABEL', target_type_code: 'SHIPMENT_LOT_ALLOCATION', target_id: 71n,
-    });
-    await expect(assertTerminalAppReadScope(prisma, request({}, { documentIssueLogId: '10' }),
-      'GET /app/document-issues/{documentIssueLogId}/rendition', terminal)).resolves.toBeUndefined();
+  it('rejects a delivery allocation of another plant', async () => {
     (prisma.shipment_lot_allocation.findFirst as jest.Mock).mockResolvedValueOnce(null);
     await expect(assertTerminalAppReadScope(prisma,
       request({ targetTypeCode: 'SHIPMENT_LOT_ALLOCATION', targetId: '71' }),

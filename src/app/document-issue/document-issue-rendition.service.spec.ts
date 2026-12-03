@@ -4,12 +4,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DocumentIssueRenditionService } from './document-issue-rendition.service';
 
 describe('DocumentIssueRenditionService', () => {
-  // ⭐ 종전에는 서버가 배분의 `delivery_label_no` 로 납품 라벨 PNG 를 그렸다. 주인이 출하
-  //    단위로 옮겨가며(SHIP-UNIT-01) 그 그리기를 걷었다 — POP 이 상세 값으로 그린다.
-  it('납품 라벨은 서버가 그리지 않는다 — 422다', async () => {
+  it('서버가 그리지 않는 출력물(검사성적서)은 422다', async () => {
     const prisma = {
       document_issue_log: { findUnique: jest.fn()
-        .mockResolvedValue({ document_type_code: 'DELIVERY_LABEL' }) },
+        .mockResolvedValue({ document_type_code: 'CERTIFICATE_OF_ANALYSIS' }) },
     } as unknown as PrismaService;
     await expect(new DocumentIssueRenditionService(prisma).rendition(7)).rejects.toMatchObject({
       status: 422,

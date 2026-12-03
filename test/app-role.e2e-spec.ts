@@ -151,8 +151,10 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-06-02(창고 POP 재고 조회 · 사용자 결정 2026-12-02) — 151.
     // W-01-17·P-06-03(재고 직접 등록 · 직접 등록 LOT 라벨 · omf-all-around#376) — 153.
     // W-01-12(재고조정)는 없앴다 — 조정을 재고 현황 관리로 옮겼다(omf-all-around#394) — 152.
-    expect(response.body.items).toHaveLength(152);
-    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12']) {
+    // W-04-10(제품 폐기 요청)은 없앴다 — 현황 관리(W-01-07)로 옮겼다(omf-all-around#395) — 151.
+    // P-04-05(출하 단위 구성)는 없앴다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03) — 150.
+    expect(response.body.items).toHaveLength(150);
+    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'P-04-05']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }
     // 이 화면 자신의 권한이 목록에 있어야 격자에서 관리자를 만들 수 있다.
