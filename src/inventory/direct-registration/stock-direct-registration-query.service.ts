@@ -2,8 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PagedResponse } from '../../common/pagination';
+import { IF_GOODS_RECEIPT, IF_WO_CLOSE } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
-import { STOCK_DIRECT_REGISTRATION } from './stock-direct-registration-rules';
+import { STOCK_DIRECT_REGISTRATION, linkMessageKey } from './stock-direct-registration-rules';
 
 /** 계약 `StockDirectRegistration` — 처리 이력 한 줄. 결재 상태는 가장 최근 결재 요청의 값이다. */
 export interface StockDirectRegistrationView {
@@ -41,6 +42,16 @@ export interface StockDirectRegistrationView {
   postedAt: string | null;
   createdAt: string;
   createdByName: string | null;
+  /** [발주 연결] 한 ERP P/O 라인(자재 · omf-all-around#383). */
+  purchaseOrderLineId: number | null;
+  erpPurchaseOrderNo: string | null;
+  purchaseOrderLineNo: number | null;
+  /** [작업지시 연결] 한 ERP W/O(생산). */
+  productionOrderId: number | null;
+  erpOrderNo: string | null;
+  linkedAt: string | null;
+  /** 연결이 적재한 ERP 메시지의 상태(PENDING · PROCESSING · DONE · FAILED) — 연결 전이면 비어 있다. */
+  erpMessageStatusCode: string | null;
   /** 보는 사람이 이 등록의 지금 차례 결재자인가 — 화면 팝업의 [승인] · [반려]가 이 값으로 보인다. */
   canDecide: boolean;
   versionNo: number;
@@ -80,7 +91,15 @@ interface Row {
   reason_code: string; remarks: string | null; status_code: string;
   approval_request_id: bigint | null; approval_status_code: string | null; lot_id: bigint | null; lot_no: string | null;
   posted_at: Date | null; created_at: Date; created_by_name: string | null; version_no: number; can_decide: boolean;
+  purchase_order_line_id: bigint | null; erp_purchase_order_no: string | null; purchase_order_line_no: number | null;
+  production_order_id: bigint | null; erp_order_no: string | null; linked_at: Date | null; erp_message_status_code: string | null;
 }
+
+/** 연결이 적재한 메시지 — 키가 등록번호로 정해져(`linkMessageKey`) 유일 색인으로 찾는다. */
+const ERP_MESSAGE_STATUS = Prisma.sql`(SELECT im.status_code FROM integration.integration_message im
+  WHERE im.message_key IN (${linkMessageKey(IF_GOODS_RECEIPT, '')} || r.registration_no,
+                           ${linkMessageKey(IF_WO_CLOSE, '')} || r.registration_no)
+  ORDER BY im.integration_message_id DESC LIMIT 1)`;
 
 const LAST_APPROVAL = Prisma.sql`(SELECT ar.status_code FROM app.approval_request ar
   WHERE ar.target_type_code = ${STOCK_DIRECT_REGISTRATION} AND ar.target_id = r.stock_direct_registration_id
@@ -100,6 +119,9 @@ const FROM = Prisma.sql`FROM inventory.stock_direct_registration r
   LEFT JOIN mdm.process sp ON sp.process_id = r.source_process_id
   LEFT JOIN mdm.uom pu ON pu.uom_id = r.package_uom_id
   LEFT JOIN trace.lot l ON l.lot_id = r.lot_id
+  LEFT JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = r.purchase_order_line_id
+  LEFT JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
+  LEFT JOIN planning.production_order pdo ON pdo.production_order_id = r.production_order_id
   LEFT JOIN app.app_user au ON au.app_user_id = r.created_by`;
 
 @Injectable()
@@ -170,7 +192,9 @@ export class StockDirectRegistrationQueryService {
              r.reason_code, r.remarks, r.status_code, r.approval_request_id,
              ${LAST_APPROVAL} AS approval_status_code,
              r.lot_id, l.lot_no, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no,
-             ${canDecide} AS can_decide
+             ${canDecide} AS can_decide,
+             r.purchase_order_line_id, po.erp_purchase_order_no, pol.line_no AS purchase_order_line_no,
+             r.production_order_id, pdo.erp_order_no, r.linked_at, ${ERP_MESSAGE_STATUS} AS erp_message_status_code
         ${FROM}
       ${tail}`;
   }
@@ -213,6 +237,13 @@ function view(row: Row): StockDirectRegistrationView {
     postedAt: row.posted_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
     createdByName: row.created_by_name,
+    purchaseOrderLineId: num(row.purchase_order_line_id),
+    erpPurchaseOrderNo: row.erp_purchase_order_no,
+    purchaseOrderLineNo: row.purchase_order_line_no,
+    productionOrderId: num(row.production_order_id),
+    erpOrderNo: row.erp_order_no,
+    linkedAt: row.linked_at?.toISOString() ?? null,
+    erpMessageStatusCode: row.erp_message_status_code,
     canDecide: row.can_decide,
     versionNo: row.version_no,
   };

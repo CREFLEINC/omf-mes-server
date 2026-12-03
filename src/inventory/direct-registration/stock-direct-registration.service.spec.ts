@@ -11,10 +11,12 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     item_id: 1n, qty: new Prisma.Decimal(100), uom_id: 5n, warehouse_id: 3n, location_id: 31n,
     target_routing_operation_id: null, source_process_id: null, manufactured_on: new Date('2026-12-02'),
     package_uom_id: 9n, package_count: 4, qty_per_package: new Prisma.Decimal(25), reason_code: 'OTHER', remarks: null,
-    status_code: 'REGISTERED', version_no: 1, ...seed.row,
+    status_code: 'REGISTERED', version_no: 1, inspection_request_no: 'IRQ-20261202-0007', ...seed.row,
   };
   const lotUpdates: Row[] = [];
   const rowUpdates: Row[] = [];
+  const rowCreates: Row[] = [];
+  const inspectionRequests: Row[] = [];
   const lookups = {
     code_value: { findMany: async () => [{ code: 'OTHER', code_group: { group_code: 'STOCK_DIRECT_REGISTRATION_REASON' } }] },
     item: { findUnique: async () => ({ is_active: true, item_type_code: seed.itemType ?? 'RAW_MATERIAL', base_uom_id: 5n }) },
@@ -38,11 +40,12 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     $queryRaw: async () => [{ status_code: row.status_code, version_no: row.version_no }],
     approval_request: { findFirst: async () => (seed.lastApproval === null ? null : { status_code: seed.lastApproval ?? 'APPROVED' }) },
     stock_direct_registration: {
-      create: async () => ({ stock_direct_registration_id: 11n }),
+      create: async (a: { data: Row }) => { rowCreates.push(a.data); return { stock_direct_registration_id: 11n }; },
       update: async (a: { data: Row }) => { rowUpdates.push(a.data); return {}; },
       findUniqueOrThrow: async () => row,
     },
     lot: { update: async (a: { data: Row }) => { lotUpdates.push(a.data); return {}; }, count: async () => 0 },
+    inspection_request: { create: async (a: { data: Row }) => { inspectionRequests.push(a.data); return {}; } },
     code_value: { ...lookups.code_value, findFirst: async () => ({ code_name: '기타' }) },
   };
   const prisma = {
@@ -66,7 +69,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   service.onModuleInit();
   /** 마지막 승인 — 결재 코어가 같은 트랜잭션에서 부르는 후처리를 그대로 부른다. */
   const approve = () => onApproved!(tx, 11n, 7n, APPROVED_AT);
-  return { service, approvals, lots, posting, lotUpdates, rowUpdates, approve };
+  return { service, approvals, lots, posting, numbering, lotUpdates, rowUpdates, rowCreates, inspectionRequests, approve };
 }
 
 const APPROVED_AT = new Date('2026-12-02T03:00:00.000Z');
@@ -159,6 +162,47 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
     );
     await expect(approve()).rejects.toMatchObject({ status: 409 });
     expect(posting.post).not.toHaveBeenCalled();
+  });
+
+  it('등록 — 검사 생략 기록 번호를 트랜잭션 밖에서 미리 받아 등록 행에 둔다(omf-all-around#383)', async () => {
+    const { service, numbering, rowCreates } = setup({});
+    await service.create({ lotTypeCode: 'MATERIAL', itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' }, 7);
+    expect(numbering.next).toHaveBeenCalledWith('INSPECTION_REQUEST', 2n, expect.any(String));
+    expect(rowCreates[0]).toMatchObject({ inspection_request_no: 'INSPECTION_REQUEST-1' });
+  });
+
+  it('승인 반영 — 자재는 IQC 생략(SKIPPED · DEFAULT) 기록을 LOT 대상으로 남긴다(기준과 상관없이)', async () => {
+    const { inspectionRequests, numbering, approve } = setup({});
+    await approve();
+    expect(inspectionRequests).toEqual([expect.objectContaining({
+      inspection_request_no: 'IRQ-20261202-0007', inspection_type_code: 'IQC', inspection_plan_version_id: null,
+      target_type_code: 'LOT', target_id: 900n, lot_id: 900n, item_id: 1n, uom_id: 5n,
+      status_code: 'SKIPPED', skip_basis_code: 'DEFAULT', requested_at: APPROVED_AT, created_by: 7n,
+    })]);
+    expect((inspectionRequests[0].target_qty as Prisma.Decimal).toNumber()).toBe(100);
+    // 미리 받아 둔 번호를 쓴다 — 결재 트랜잭션 안에서 채번하지 않는다.
+    expect(numbering.next).not.toHaveBeenCalled();
+  });
+
+  it('승인 반영 — 생산 · 반제품은 W/O 없는 PQC 생략 기록이다', async () => {
+    const production = setup({ itemType: 'FINISHED', row: { lot_type_code: 'PRODUCTION', package_uom_id: null, package_count: null, qty_per_package: null } });
+    await production.approve();
+    expect(production.inspectionRequests[0]).toMatchObject({ inspection_type_code: 'PQC', target_type_code: 'LOT', status_code: 'SKIPPED' });
+    expect(production.inspectionRequests[0]).not.toHaveProperty('work_order_id');
+    const wip = setup({
+      itemType: 'FINISHED',
+      row: { lot_type_code: 'WIP', warehouse_id: null, location_id: null, target_routing_operation_id: 77n, source_process_id: 101n,
+        package_uom_id: null, package_count: null, qty_per_package: null },
+    });
+    await wip.approve();
+    expect(wip.inspectionRequests[0]).toMatchObject({ inspection_type_code: 'PQC', skip_basis_code: 'DEFAULT' });
+  });
+
+  it('승인 반영 — 번호 없이 등록된 옛 행은 그때 채번한다', async () => {
+    const { inspectionRequests, numbering, approve } = setup({ row: { inspection_request_no: null } });
+    await approve();
+    expect(numbering.next).toHaveBeenCalledWith('INSPECTION_REQUEST', 2n, '2026-12-02');
+    expect(inspectionRequests[0].inspection_request_no).toBe('INSPECTION_REQUEST-1');
   });
 
   it('승인 반영 — 업무일은 그 공장의 오늘(plant.timezone_code)이다', async () => {

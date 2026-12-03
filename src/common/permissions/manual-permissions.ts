@@ -439,6 +439,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 기준정보 · 사유 코드 · 결재 진행 조회다(도출표와 합집합이라 기존 화면은 그대로 부른다).
   'POST /inventory/stock-direct-registrations': ['W-01-17'],
   'PUT /inventory/stock-direct-registrations/{stockDirectRegistrationId}': ['W-01-17'],
+  // 반영 뒤 [발주 연결] · [작업지시 연결](omf-all-around#383) — 같은 화면의 처리 이력 팝업에서 한 번 잇는다.
+  'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-purchase-order': ['W-01-17'],
+  'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-production-order': ['W-01-17'],
   'GET /mdm/code-values': ['W-01-17'],
   'GET /mdm/items': ['W-01-17'],
   'GET /mdm/warehouses': ['W-01-17'],

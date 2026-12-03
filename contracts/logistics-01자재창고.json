@@ -19091,6 +19091,232 @@
     }
    }
   },
+  "/inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-purchase-order": {
+   "parameters": [
+    {
+     "name": "stockDirectRegistrationId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 발주 연결",
+    "description": "자재 등록을 ERP P/O 라인에 잇는다(omf-all-around#383). 반영(POSTED)된 등록만, 한 번만 잇는다 — 이미 이었거나 반영 전이면 400 STATE_LOCKED, 버전이 다르면 409. 결재 없이 바로 잇는다. 후보는 GET /logistics/purchase-order-lines?itemId=&plantId= 에서 erpPurchaseOrderNo 가 있는 라인을 고른다. 같은 공장 · 품목 · 단위, 취소 · 닫힘이 아닌 ERP P/O 라인이어야 하고 등록 수량이 발주 + 초과 허용치 − 받은 수량을 넘으면 400 QTY_EXCEEDS_ORDERED. 효과(한 트랜잭션): P/O 라인 받은 수량 += 등록 수량, ERP 구매입고(IF-GR-SEND · POP_INF_KEY=등록번호) 적재. 생산 · 반제품 등록은 400.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationPurchaseOrderLink"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "연결됨",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-production-order": {
+   "parameters": [
+    {
+     "name": "stockDirectRegistrationId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 작업지시 연결",
+    "description": "생산 등록을 ERP W/O 에 잇는다(omf-all-around#383). 반영(POSTED)된 등록만, 한 번만 잇는다 — 이미 이었거나 반영 전이면 400 STATE_LOCKED, 버전이 다르면 409. 결재 없이 바로 잇는다. 후보는 GET /planning/production-orders?itemId=&plantId= 에서 erpOrderNo · erpOperationNo 가 있는 행을 고른다. 같은 공장 · 품목, 단위가 품목 기본단위, 취소가 아니고 공정번호가 있어야 한다. 효과(한 트랜잭션): ERP 생산입고(IF-WO-CLOSE-SEND · 양품 1행 · REMARK=등록번호) 적재. MES W/O 진척 · 수량은 바꾸지 않는다. 자재 · 반제품 등록은 400.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationProductionOrderLink"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "연결됨",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다. 본문 필드로는 내리지 않는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistration"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/stock-direct-registration-lots": {
    "get": {
     "tags": [
@@ -19504,6 +19730,34 @@
      }
     }
    },
+   "StockDirectRegistrationPurchaseOrderLink": {
+    "type": "object",
+    "required": [
+     "purchaseOrderLineId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "ERP P/O 라인(erpPurchaseOrderNo 가 있는 발주의 라인)"
+     }
+    }
+   },
+   "StockDirectRegistrationProductionOrderLink": {
+    "type": "object",
+    "required": [
+     "productionOrderId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "productionOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "ERP W/O(erpOrderNo 가 있는 production_order)"
+     }
+    }
+   },
    "StockDirectRegistration": {
     "x-source-table": "inventory.stock_direct_registration",
     "type": "object",
@@ -19703,6 +19957,55 @@
        "string",
        "null"
       ]
+     },
+     "purchaseOrderLineId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "[발주 연결]한 ERP P/O 라인(자재 · omf-all-around#383)"
+     },
+     "erpPurchaseOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "purchaseOrderLineNo": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "productionOrderId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "[작업지시 연결]한 ERP W/O(생산)"
+     },
+     "erpOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "linkedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "연결 시각 — 비어 있으면 아직 잇지 않았다"
+     },
+     "erpMessageStatusCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "연결이 적재한 ERP 메시지 상태 — PENDING · PROCESSING · DONE · FAILED. 연결 전이면 null"
      },
      "canDecide": {
       "type": "boolean",
