@@ -7,7 +7,6 @@ const EXPECTED: Record<string, string> = {
   MATERIAL_PICKING_REQUESTED: 'PICKING_ORDER',
   STOCK_TRANSFER_ARRIVAL_PENDING: 'STOCK_TRANSFER',
   SHIPMENT_PICKING_REQUESTED: 'SHIPMENT_REQUEST',
-  SHIPMENT_PACKING_REQUESTED: 'SHIPMENT',
   WORK_ORDER_RELEASED: 'WORK_ORDER',
   EMERGENCY_WORK_ORDER_RELEASED: 'WORK_ORDER',
   OQC_INSPECTION_REQUESTED: 'SHIPMENT_REQUEST',
@@ -21,7 +20,8 @@ const EXPECTED: Record<string, string> = {
 describe('인계 작업 알림 종류', () => {
   it('FR-021 FR-034 12종 코드·대상 유형이 data-model §3 표(+ 피처 009 적치 대기)와 같다', () => {
     expect(Object.fromEntries(HANDOVER_ALERT_TYPES.map((t) => [t.alertTypeCode, t.aggregateTypeCode]))).toEqual(EXPECTED);
-    expect(HANDOVER_ALERT_TYPES).toHaveLength(12);
+    // 출하 포장(SHIPMENT_PACKING_REQUESTED)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 12 → 11.
+    expect(HANDOVER_ALERT_TYPES).toHaveLength(11);
   });
 
   it('FR-021 이름·베트남어 이름·설명이 비어 있지 않다', () => {

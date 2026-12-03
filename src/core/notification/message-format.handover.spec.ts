@@ -6,7 +6,6 @@ const TEMPLATES: Record<string, string[]> = {
   MATERIAL_PICKING_REQUESTED: ['picking_no', 'wo_no', 'item_count', 'warehouse', 'required_at', 'event_time'],
   STOCK_TRANSFER_ARRIVAL_PENDING: ['transfer_no', 'from_warehouse', 'to_warehouse', 'item_count', 'event_time', 'actor'],
   SHIPMENT_PICKING_REQUESTED: ['request_no', 'customer', 'item_count', 'ship_date', 'event_time'],
-  SHIPMENT_PACKING_REQUESTED: ['shipment_no', 'warehouse', 'ship_date', 'event_time', 'actor'],
   WORK_ORDER_RELEASED: ['wo_no', 'item', 'plan_qty', 'process', 'equipment', 'event_time'],
   EMERGENCY_WORK_ORDER_RELEASED: ['wo_no', 'item', 'plan_qty', 'process', 'equipment', 'event_time'],
   OQC_INSPECTION_REQUESTED: ['request_no', 'request_count', 'ship_date', 'event_time'],
@@ -46,9 +45,9 @@ describe('인계 작업 알림 메시지', () => {
       supplier: 'ABCDE',
       event_time: '28/10',
     });
-    expect(templateData('SHIPMENT_PACKING_REQUESTED', { shipment_no: 'SH-1' }, AT, 100)).toMatchObject({
-      warehouse: '-',
-      ship_date: '-',
+    expect(templateData('STOCK_TRANSFER_ARRIVAL_PENDING', { transfer_no: 'ST-1' }, AT, 100)).toMatchObject({
+      from_warehouse: '-',
+      to_warehouse: '-',
       actor: '-',
     });
   });

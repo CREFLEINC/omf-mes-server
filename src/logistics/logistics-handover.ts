@@ -139,33 +139,6 @@ export class LogisticsHandoverNotifier {
     }
   }
 
-  /** T5 — 출하가 생겼다(긴급 직행 포함). 공장 = 출하 창고의 공장. */
-  async shipmentPacking(tx: Tx, shipmentId: bigint, appUserId: number): Promise<void> {
-    await this.emitter.guarded(tx, `SHIPMENT_PACKING_REQUESTED ${shipmentId}`, async () => {
-      const shipment = await tx.shipment.findUniqueOrThrow({
-        where: { shipment_id: shipmentId },
-        select: {
-          shipment_no: true,
-          warehouse: { select: { warehouse_name: true, plant_id: true } },
-          shipment_request: { select: { requested_ship_date: true, fulfillment_plant_id: true } },
-        },
-      });
-      await this.emitter.emitHandover(tx, {
-        alertTypeCode: 'SHIPMENT_PACKING_REQUESTED',
-        // 출하 처리(W-04-04·긴급 직행)만 부른다 — 창고가 늘 있다. 없으면 지시서 공장이다(omf-all-around#305).
-        plantId: shipment.warehouse?.plant_id ?? (shipment.shipment_request.fulfillment_plant_id as bigint),
-        aggregateTypeCode: 'SHIPMENT',
-        aggregateId: shipmentId,
-        occurredAt: new Date(),
-        values: {
-          shipment_no: shipment.shipment_no,
-          warehouse: shipment.warehouse?.warehouse_name ?? '',
-          ship_date: formatCalendarDate(shipment.shipment_request.requested_ship_date),
-          actor: await actorName(tx, { appUserId }),
-        },
-      });
-    }, undefined);
-  }
 }
 
 function uniqueIds(ids: bigint[]): bigint[] {
