@@ -13,6 +13,7 @@ import {
   INITIAL_LOT_STATUS,
   IqcHandoverNotifier,
   LotRegistryService,
+  liveAllocatedQty,
   nextInboundMaterialLotNo,
   optionalDay,
   optionalInstant,
@@ -301,11 +302,8 @@ export class LotService {
    * 계산한다 — 배분이 0건이라 `UNDER` 로 나온다.
    */
   private async progress(row: LotRow): Promise<LotProgressView> {
-    const sum = await this.prisma.production_result_lot_allocation.aggregate({
-      where: { lot_id: row.lot_id },
-      _sum: { allocated_qty: true },
-    });
-    return lotProgress(row.initial_qty, sum._sum.allocated_qty ?? new Prisma.Decimal(0));
+    const live = await liveAllocatedQty(this.prisma, [row.lot_id]);
+    return lotProgress(row.initial_qty, live.get(row.lot_id) ?? new Prisma.Decimal(0));
   }
 
   /** 원장이 그 LOT 을 건드린 적이 있는가 — A1 이 세운 표를 되읽는 자리다. */

@@ -5,7 +5,7 @@ import { StockUomTable, loadStockUomTable } from '../../core/bom';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
   MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
-  wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
+  allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
@@ -148,7 +148,7 @@ async function loadFills(db: Db, workOrderId: bigint): Promise<SourceRow[]> {
   }));
 }
 
-/** 정정 반영 잎 실적마다 양품·불량과 배분(없으면 처음 배분을 가진 조상의 것), 그 W/O 의 선발행 슬롯. */
+/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. */
 async function loadResults(db: Db, workOrderId: bigint) {
   const [rows, slotRows] = await Promise.all([
     db.production_result.findMany({
@@ -169,15 +169,13 @@ async function loadResults(db: Db, workOrderId: bigint) {
   const results: ResultFacts[] = [];
   let producedTotal = ZERO;
   for (const row of rows.filter((r) => !corrected.has(r.production_result_id))) {
-    let origin: (typeof rows)[number] | undefined = row;
-    while (origin !== undefined && origin.production_result_lot_allocation.length === 0 && origin.corrects_production_result_id !== null) {
-      origin = byId.get(origin.corrects_production_result_id);
-    }
+    const origin = allocationOrigin(row, byId);
     const otherQty = row.defect_qty.plus(row.hold_qty).plus(row.scrap_qty).plus(row.rework_qty);
     producedTotal = producedTotal.plus(row.good_qty).plus(otherQty);
     results.push({
       goodQty: row.good_qty, otherQty, occurredAt: (origin ?? row).occurred_at,
-      allocations: (origin?.production_result_lot_allocation ?? []).map((a) => ({ lotId: a.lot_id, qty: a.allocated_qty })),
+      allocations: (origin?.production_result_lot_allocation ?? []).filter((a) => !a.allocated_qty.isZero())
+        .map((a) => ({ lotId: a.lot_id, qty: a.allocated_qty })),
     });
   }
   const slots = slotRows.map((slot) => ({ lotId: slot.lot_id, lotNo: slot.lot_no, seq: slot.work_order_lot_seq }));

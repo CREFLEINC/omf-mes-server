@@ -4,7 +4,7 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertCodeValues, assertWorkerNoPresent } from '../../common/master';
-import { Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
+import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { COMPLETION_REASON, assertCompletionReason } from './lot-rules';
 import { lotProgress } from './lot-progress';
@@ -134,13 +134,10 @@ async function lockLot(tx: Tx, lotId: number): Promise<LockedLot> {
   return rows[0];
 }
 
-/** ⛔ `production_result.good_qty` 의 합이 «아니다» — 그건 W/O 축이다(§3-3). */
+/** ⛔ `production_result.good_qty` 의 합이 «아니다» — 그건 W/O 축이다(§3-3). 정정된 실적의 배분은 세지 않는다. */
 async function allocatedSum(tx: Tx, lotId: number): Promise<Prisma.Decimal> {
-  const sum = await tx.production_result_lot_allocation.aggregate({
-    where: { lot_id: BigInt(lotId) },
-    _sum: { allocated_qty: true },
-  });
-  return sum._sum.allocated_qty ?? new Prisma.Decimal(0);
+  const live = await liveAllocatedQty(tx, [BigInt(lotId)]);
+  return live.get(BigInt(lotId)) ?? new Prisma.Decimal(0);
 }
 
 /**
