@@ -56,7 +56,7 @@ const lineAxesWhere = (axes: LineAxes): Prisma.inventory_adjustmentWhereInput =>
   return Object.keys(line).length === 0 ? {} : { inventory_adjustment_line: { some: line } };
 };
 
-/** 조회 3건. 화면은 `W-01-12` 가 소유한다(등록·치환·상신·전기는 다른 PR). */
+/** 조회 3건. 화면은 재고 현황 관리 `W-01-07` 이 소유한다(재고조정 `W-01-12` 탭을 합쳤다 · omf-all-around#394). */
 @Injectable()
 export class InventoryAdjustmentQueryService {
   constructor(private readonly prisma: PrismaService) {}
