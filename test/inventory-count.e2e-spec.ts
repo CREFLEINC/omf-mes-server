@@ -604,7 +604,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       data: { role_code: ROLE, role_name: '재고 실사 E2E' },
     });
     await prisma.role_permission.createMany({
-      data: ['W-01-04', 'M-01-11'].map((permission_code) => ({
+      data: ['W-01-07', 'M-01-11'].map((permission_code) => ({
         role_id: role.role_id,
         permission_code,
       })),

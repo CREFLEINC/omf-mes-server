@@ -451,9 +451,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /app/approval-requests/{approvalRequestId}': ['W-01-17'],
 
   // 실사 — 계약이 403을 선언했지만 화면 액션 도출표에는 빠진 두 자리다.
-  // 모바일은 한 위치의 실물 카운트(M-01-11), 관리웹은 마감(W-01-04)을 소유한다.
+  // 모바일은 한 위치의 실물 카운트(M-01-11), 관리웹은 마감을 소유한다 — 재고실사 화면(W-01-04)을
+  // 현황 관리(W-01-07)로 합쳐 마감도 그 화면 몫이다(omf-all-around#393).
   'PUT /inventory/counts/{inventoryCountId}/lines': ['M-01-11'],
-  'POST /inventory/counts/{inventoryCountId}:close': ['W-01-04'],
+  'POST /inventory/counts/{inventoryCountId}:close': ['W-01-07'],
 
   // `W-01-06`·`W-04-10` 폐기 요청 — 부르는 화면이 실제로 0건이나 `PermissionGuard` 가 등록을
   // 요구한다(미등록이면 500). 소유자를 폐기 두 화면으로 둔다 — 두 화면의 §3 액션표에 라인

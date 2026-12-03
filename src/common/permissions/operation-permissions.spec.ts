@@ -352,7 +352,7 @@ describe('오퍼레이션 권한 매핑', () => {
       'M-01-11',
     ]);
     expect(OPERATION_PERMISSIONS['POST /inventory/counts/{inventoryCountId}:close']).toEqual([
-      'W-01-04',
+      'W-01-07',
     ]);
   });
 
