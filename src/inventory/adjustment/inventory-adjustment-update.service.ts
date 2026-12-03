@@ -12,6 +12,7 @@ import {
   REGISTERED,
   TARGET_TYPE,
   assertReplaceable,
+  lockLinkedCount,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentLineView, inventoryAdjustmentLineView } from './inventory-adjustment-view';
 
@@ -76,6 +77,7 @@ export class InventoryAdjustmentUpdateService {
       //    조정은 취소 경로가 아예 없어 원장을 되돌릴 방법이 0 이다(출고보다 강한 이유다).
       await this.approvals.assertNoOpenRequest(tx, TARGET_TYPE, targetId, APPROVAL_TYPE);
       await assertNotApproved(tx, targetId);
+      await lockLinkedCount(tx, count, items);
       const existing = await tx.inventory_adjustment_line.findMany({
         where: { inventory_adjustment_id: inventoryAdjustmentId },
         select: { inventory_adjustment_line_id: true },

@@ -4,6 +4,7 @@ import { ContractException, ERROR_CODE } from '../../common/errors';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProductionResultCorrect, ProductionResultCorrectService } from './production-result-correct.service';
+import { ProductionResultService } from './production-result.service';
 
 const ORIGINAL_ID = 7000;
 const WORK_ORDER = 900;
@@ -48,8 +49,16 @@ function originalRow(overrides: Row = {}): Row {
 
 interface StubOptions {
   original?: Row;
-  /** `approval_request` 다형 조회가 돌려줄 상태들. 없으면 0건이다. */
-  requests?: { status_code: string }[];
+  /** W/O 상태 — 없으면 진행 중이다. */
+  workOrderStatus?: string;
+  /** 원본의 LOT 배분(LOT id 순). 없으면 0건이다. */
+  originalAllocations?: { lot_id: bigint; allocated_qty: Prisma.Decimal; uom_id: bigint }[];
+  /** LOT 이력 검사가 돌려줄 깃발. 없으면 모두 거짓이다. */
+  history?: Partial<Record<'shipped' | 'packed' | 'split' | 'received' | 'consumed', boolean>>;
+  /** 재고 단위의 소수 자릿수. */
+  decimalScale?: number;
+  /** 고른 LOT 의 슬롯 조회 결과 — null 이면 이 W/O 의 슬롯이 아니다. */
+  slot?: { lifecycle_status_code: string } | null;
   maxSequence?: number | null;
   missing?: boolean;
   /** 원본을 가리키는 정정본 수. 없으면 0 이다. */
@@ -64,19 +73,29 @@ function stub(options: StubOptions = {}) {
   const updated: Row[] = [];
   const allocated: Row[] = [];
   const defectsWritten: Row[] = [];
-  const approvalWheres: Row[] = [];
+  const audits: Row[] = [];
   const sequenceWheres: Row[] = [];
   const numbered: unknown[][] = [];
   /** 부른 «차례» — 자물쇠 순서와 채번 위치가 판정 대상이다. */
   const order: string[] = [];
 
   const tx = {
-    $queryRaw: (strings: TemplateStringsArray) => {
+    $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('');
       // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전 W/O 다.
       if (sql.includes('work_order_final_close')) {
         order.push('final-close-check');
         return Promise.resolve([{ finalized: false }]);
+      }
+      if (sql.includes('FROM trace.lot WHERE')) {
+        order.push('lock-lots');
+        return Promise.resolve([]);
+      }
+      if (sql.includes('shipment_lot_allocation')) {
+        order.push('lot-history');
+        return Promise.resolve((values[0] as bigint[]).map((lot_id) => ({
+          lot_id, shipped: false, packed: false, split: false, received: false, consumed: false, ...options.history,
+        })));
       }
       const workOrderLock = sql.includes('production.work_order');
       order.push(workOrderLock ? 'lock-work-order' : 'lock-result');
@@ -84,7 +103,7 @@ function stub(options: StubOptions = {}) {
         workOrderLock
           ? [
               {
-                status_code: 'IN_PROGRESS',
+                status_code: options.workOrderStatus ?? 'IN_PROGRESS',
                 released_at: new Date('2026-09-06T00:00:00.000Z'),
                 version_no: 1,
                 order_qty: new Prisma.Decimal(100),
@@ -95,14 +114,12 @@ function stub(options: StubOptions = {}) {
           : [{ production_result_id: BigInt(ORIGINAL_ID) }],
       );
     },
-    approval_request: {
-      findMany: ({ where }: { where: Row }) => {
-        approvalWheres.push(where);
-        return Promise.resolve(options.requests ?? []);
-      },
-    },
     production_result: {
-      findUniqueOrThrow: () => Promise.resolve(original),
+      // 배분 체인은 `select` 로 묻는다 — 원본은 정정 대상의 첫 고리다.
+      findUniqueOrThrow: ({ select }: { select?: Row }) =>
+        Promise.resolve(select === undefined ? original : {
+          corrects_production_result_id: null, production_result_lot_allocation: options.originalAllocations ?? [],
+        }),
       count: () => Promise.resolve(options.correctedCount ?? 0),
       aggregate: ({ where }: { where: Row }) => {
         sequenceWheres.push(where);
@@ -130,7 +147,21 @@ function stub(options: StubOptions = {}) {
         allocated.push(...data);
         return Promise.resolve({ count: data.length });
       },
+      // 응답의 LOT 배분 — 방금 쓴 행을 그대로 돌려준다.
+      findMany: () => Promise.resolve(allocated.map((row) => ({
+        production_result_id: row.production_result_id, lot_id: row.lot_id,
+        allocated_qty: new Prisma.Decimal(row.allocated_qty as number), lot: { lot_no: `LOT-${String(row.lot_id)}` },
+      }))),
     },
+    uom: { findUniqueOrThrow: () => Promise.resolve({ decimal_scale: options.decimalScale ?? 0 }) },
+    // 완료된 LOT 이 없다 — 재판정은 읽기만 한다.
+    lot: {
+      findMany: () => Promise.resolve([]),
+      findFirst: () => Promise.resolve(options.slot === undefined ? { lifecycle_status_code: 'WAITING' } : options.slot),
+    },
+    audit_event: { create: ({ data }: { data: Row }) => { audits.push(data); return Promise.resolve({}); } },
+    worker: { findFirst: () => Promise.resolve({ worker_id: 55n }) },
+    terminal: { findFirst: () => Promise.resolve({ terminal_id: 70n }) },
     // 세션 없는 실적은 작업자 배분이 없다 — 읽기만 한다.
     production_result_worker_allocation: { findMany: () => Promise.resolve([]) },
     defect_record: {
@@ -145,6 +176,12 @@ function stub(options: StubOptions = {}) {
   };
 
   const prisma = {
+    code_value: {
+      findMany: ({ where }: { where: { OR: { code: string }[] } }) =>
+        Promise.resolve(where.OR.filter((c) => REASONS.includes(c.code))
+          .map((c) => ({ code: c.code, code_group: { group_code: 'PRODUCTION_RESULT_CORRECT_REASON' } }))),
+    },
+    worker: { findUnique: () => Promise.resolve({ worker_id: 77n }) },
     production_result: {
       findUnique: () =>
         Promise.resolve(
@@ -169,6 +206,7 @@ function stub(options: StubOptions = {}) {
     },
   } as unknown as PrismaService;
 
+  const activateLotsWithin = jest.fn(() => Promise.resolve());
   const next = jest.fn((...args: unknown[]) => {
     order.push('numbering');
     numbered.push(args);
@@ -176,12 +214,13 @@ function stub(options: StubOptions = {}) {
   });
 
   return {
-    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService),
+    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService, { activateLotsWithin } as unknown as ProductionResultService),
+    activateLotsWithin,
     created,
     updated,
     allocated,
     defectsWritten,
-    approvalWheres,
+    audits,
     sequenceWheres,
     numbered,
     order,
@@ -189,84 +228,169 @@ function stub(options: StubOptions = {}) {
   };
 }
 
+const REASONS = ['MISENTRY', 'ACTUAL_QTY_DIFF', 'REJUDGE', 'DUPLICATE_ENTRY', 'OTHER'];
+
 const body = (overrides: Partial<ProductionResultCorrect> = {}): ProductionResultCorrect => ({
-  reasonCode: 'MISCOUNT',
+  reasonCode: 'MISENTRY',
   ...overrides,
 });
 
-const context = () => ({ idempotencyKey: 'idem-correct', appUserId: 9 });
+const context = () => ({ workerNo: '100027', idempotencyKey: 'idem-correct', appUserId: 9 });
+const allocation = (lotId: bigint, qty: number) => ({ lot_id: lotId, allocated_qty: new Prisma.Decimal(qty), uom_id: 3n });
 
 function errorsOf(caught: unknown) {
   expect(caught).toBeInstanceOf(ContractException);
   return (caught as ContractException).errors;
 }
 
-const approved = [{ status_code: 'APPROVED' }];
 
-describe('생산 실적 정정 (I-7 PR ③)', () => {
-  it('정정 — 승계 뒤 다섯 칸 중 하나라도 원본과 다르면 A급이다(R-9)', async () => {
-    const harness = stub({ requests: approved });
-
-    await harness.service.correct(ORIGINAL_ID, body({ goodQty: 12 }), context());
-
-    // 양품 하나만 바꿔도 A급이라 승인 게이트를 «본다» — 다형 축 세 칸으로 찾는다.
-    expect(harness.approvalWheres).toEqual([
-      {
-        target_type_code: 'PRODUCTION_RESULT',
-        target_id: BigInt(ORIGINAL_ID),
-        approval_type_code: 'PRODUCTION_RESULT_CORRECT',
-      },
-    ]);
-    expect(harness.created[0]).toMatchObject({ good_qty: 12, defect_qty: 2 });
-  });
-
-  it('정정 — 다섯이 다 같으면 B급이라 승인을 안 본다', async () => {
+describe('생산 실적 정정 (POP · 마감 전)', () => {
+  it('정정 — 사유 코드를 대조한다', async () => {
     const harness = stub();
 
-    // 사유·비고만 고치는 정정이다 — 승인 흔적이 0건이어도 통과한다.
+    const caught = await harness.service.correct(ORIGINAL_ID, body({ reasonCode: 'MISCOUNT' }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{ field: 'reasonCode', code: ERROR_CODE.INVALID }]);
+    expect(harness.created).toEqual([]);
+  });
+
+  it('정정 — 기타(OTHER)는 자유 입력이 필수다', async () => {
+    const harness = stub();
+
+    const caught = await harness.service.correct(ORIGINAL_ID, body({ reasonCode: 'OTHER', note: '  ' }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{ field: 'note', code: ERROR_CODE.REQUIRED }]);
+    await harness.service.correct(ORIGINAL_ID, body({ reasonCode: 'OTHER', note: '라벨 재부착' }), context());
+    expect(harness.created[0]).toMatchObject({ correct_reason_code: 'OTHER', remarks: '라벨 재부착' });
+  });
+
+  it('정정 — 작업자 사번이 없으면 400 이다', async () => {
+    const harness = stub();
+
+    const caught = await harness.service
+      .correct(ORIGINAL_ID, body(), { ...context(), workerNo: undefined }).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{ field: 'X-Worker-No', code: ERROR_CODE.REQUIRED }]);
+  });
+
+  it('정정 — 마감(:close)된 W/O 는 승인 없이도 거절한다', async () => {
+    const harness = stub({ workOrderStatus: 'CLOSED' });
+
+    const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 12 }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{
+      scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
+      message: '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.',
+    }]);
+    expect(harness.created).toEqual([]);
+  });
+
+  it('정정 — 승인 없이 수량을 바꾸고, 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나눈다', async () => {
+    const harness = stub({ originalAllocations: [allocation(501n, 6), allocation(502n, 4)] });
+
+    await harness.service.correct(ORIGINAL_ID, body({ goodQty: 7 }), context());
+
+    expect(harness.created[0]).toMatchObject({ good_qty: 7, defect_qty: 2 });
+    // 7 × 0.6 = 4.2, 7 × 0.4 = 2.8 — 정수 단위라 4·2 를 먼저 주고 남은 1 은 끝수가 큰 502 가 받는다.
+    expect(harness.allocated.map((row) => [row.lot_id, Number(row.allocated_qty)])).toEqual([[501n, 4], [502n, 3]]);
+    expect(harness.order).toEqual([
+      'numbering', 'transaction', 'lock-work-order', 'final-close-check', 'lock-result', 'lock-lots', 'lot-history',
+    ]);
+  });
+
+  it('정정 — 사유만 고쳐도 같은 수량의 배분 행을 새로 쓰고 이력 검사를 하지 않는다', async () => {
+    const harness = stub({ originalAllocations: [allocation(501n, 10)], history: { received: true } });
+
     await harness.service.correct(ORIGINAL_ID, body({ note: '집계 오기' }), context());
 
-    expect(harness.approvalWheres).toEqual([]);
-    expect(harness.created[0]).toMatchObject({ correct_reason_code: 'MISCOUNT', remarks: '집계 오기' });
+    expect(harness.allocated.map((row) => [row.lot_id, Number(row.allocated_qty)])).toEqual([[501n, 10]]);
+    expect(harness.order).not.toContain('lot-history');
   });
 
-  it('정정 — 생략한 칸은 원본 값을 승계한 뒤 비교한다(그래서 B급이다)', async () => {
+  it.each([
+    ['shipped', '출하', '출하를'],
+    ['packed', '포장', '포장을'],
+    ['split', '제품 분리', '제품 분리를'],
+    ['received', '입고', '입고를'],
+    ['consumed', '다음 공정 투입', '다음 공정 투입을'],
+  ] as const)('정정 — 수량이 바뀌는 LOT 에 %s 이력이 있으면 거절한다', async (flag, label, object) => {
+    const harness = stub({ originalAllocations: [allocation(501n, 10)], history: { [flag]: true } });
+
+    const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 8 }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{
+      scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
+      message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${object} 취소한 뒤 정정해 주세요.`,
+    }]);
+    expect(harness.created).toEqual([]);
+  });
+
+  it('정정 — 양품이 0 이 되면 0 배분 행을 남긴다', async () => {
+    const harness = stub({ originalAllocations: [allocation(501n, 10)] });
+
+    await harness.service.correct(ORIGINAL_ID, body({ goodQty: 0 }), context());
+
+    expect(harness.allocated.map((row) => [row.lot_id, Number(row.allocated_qty)])).toEqual([[501n, 0]]);
+  });
+
+  describe('양품 0 원본(배분 없음)에 양품을 넣는 정정 — 고른 LOT 에 전량', () => {
+    const zeroOriginal = () => originalRow({ good_qty: new Prisma.Decimal(0), defect_qty: new Prisma.Decimal(5) });
+
+    it('LOT 을 고르면 그 LOT 에 정정 양품 전량을 배분하고 슬롯을 살린다', async () => {
+      const harness = stub({ original: zeroOriginal() });
+
+      await harness.service.correct(ORIGINAL_ID, body({ reasonCode: 'REJUDGE', goodQty: 3, defectQty: 2, lotId: 501 }), context());
+
+      expect(harness.allocated.map((row) => [row.lot_id, Number(row.allocated_qty)])).toEqual([[501n, 3]]);
+      expect(harness.order).toContain('lot-history');
+      expect(harness.activateLotsWithin).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ lotIds: [501n], workOrderId: WORK_ORDER }));
+    });
+
+    it('LOT 을 고르지 않으면 400 REQUIRED 다', async () => {
+      const harness = stub({ original: zeroOriginal() });
+
+      const caught = await harness.service.correct(ORIGINAL_ID, body({ reasonCode: 'REJUDGE', goodQty: 3 }), context()).catch((e: unknown) => e);
+
+      expect(errorsOf(caught)).toMatchObject([{ field: 'lotId', code: ERROR_CODE.REQUIRED }]);
+      expect(harness.created).toEqual([]);
+    });
+
+    it('이 W/O 의 슬롯이 아니면 400 INVALID, 폐번된 슬롯이면 400 STATE_LOCKED 다', async () => {
+      const foreign = await stub({ original: zeroOriginal(), slot: null }).service
+        .correct(ORIGINAL_ID, body({ goodQty: 3, lotId: 999 }), context()).catch((e: unknown) => e);
+      expect(errorsOf(foreign)).toMatchObject([{ field: 'lotId', code: ERROR_CODE.INVALID }]);
+      const voided = await stub({ original: zeroOriginal(), slot: { lifecycle_status_code: 'VOIDED' } }).service
+        .correct(ORIGINAL_ID, body({ goodQty: 3, lotId: 501 }), context()).catch((e: unknown) => e);
+      expect(errorsOf(voided)).toMatchObject([{ field: 'lotId', code: ERROR_CODE.STATE_LOCKED }]);
+    });
+
+    it('양품이 0 그대로인데 LOT 을 고르면 400 INVALID 다', async () => {
+      const caught = await stub({ original: zeroOriginal() }).service
+        .correct(ORIGINAL_ID, body({ note: '사유만', lotId: 501 }), context()).catch((e: unknown) => e);
+      expect(errorsOf(caught)).toMatchObject([{ field: 'lotId', code: ERROR_CODE.INVALID }]);
+    });
+  });
+
+  it('정정 — 이미 배분된 실적에 LOT 을 고르면 400 INVALID 다(무시하지 않는다)', async () => {
+    const harness = stub({ originalAllocations: [allocation(501n, 10)] });
+
+    const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 8, lotId: 501 }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{ field: 'lotId', code: ERROR_CODE.INVALID }]);
+    expect(harness.created).toEqual([]);
+    expect(harness.activateLotsWithin).not.toHaveBeenCalled();
+  });
+
+  it('정정 — 단말이면 정정한 작업자·단말을 감사에 남긴다', async () => {
     const harness = stub();
 
-    // 원본과 «같은» 값을 명시로 보냈다 — 「준 칸만 비교」로 가르면 여기서 A급이 된다(R-9).
-    await harness.service.correct(ORIGINAL_ID, body({ goodQty: 10 }), context());
+    await harness.service.correct(ORIGINAL_ID, body(), {
+      ...context(), appUserId: undefined,
+      terminalAudit: { workerNo: '100027', terminalId: 70n, plantId: 1n, correlationId: 'idem-correct', operationKey: 'POST correct' },
+    });
 
-    expect(harness.approvalWheres).toEqual([]);
-    expect(harness.created[0]).toMatchObject({ good_qty: 10, defect_qty: 2, hold_qty: 0, scrap_qty: 0, rework_qty: 0 });
-  });
-
-  it('정정 — A급인데 승인 0건이면 400 `APPROVAL_REQUIRED` 다(코어 `assertApproved` 와 다르다)', async () => {
-    const harness = stub({ requests: [] });
-
-    const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 20 }), context()).catch((e: unknown) => e);
-
-    // ⭐ 코어 `assertApproved` 는 ⌜0건이면 통과⌝ 다 — 그것을 그대로 쓰면 상신을 한 번도 안 한
-    //    A급 정정이 열린다. 계약은 이 자리를 400 으로 못박았다(§5-5).
-    expect(errorsOf(caught)).toMatchObject([{ code: ERROR_CODE.APPROVAL_REQUIRED }]);
-    expect(harness.created).toEqual([]);
-  });
-
-  it('정정 — `PENDING` 이면 400 `APPROVAL_IN_PROGRESS` 다', async () => {
-    const harness = stub({ requests: [{ status_code: 'REJECTED' }, { status_code: 'PENDING' }] });
-
-    const caught = await harness.service.correct(ORIGINAL_ID, body({ scrapQty: 3 }), context()).catch((e: unknown) => e);
-
-    // 섞여 있으면 `PENDING` 이 이긴다 — 「기다려라」가 「다시 올려라」보다 정확하다.
-    expect(errorsOf(caught)).toMatchObject([{ code: ERROR_CODE.APPROVAL_IN_PROGRESS }]);
-    expect(harness.created).toEqual([]);
-  });
-
-  it('정정 — 반려만 있으면 `APPROVAL_REQUIRED` 다', async () => {
-    const harness = stub({ requests: [{ status_code: 'REJECTED' }] });
-
-    const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 1 }), context()).catch((e: unknown) => e);
-
-    expect(errorsOf(caught)).toMatchObject([{ code: ERROR_CODE.APPROVAL_REQUIRED }]);
+    expect(harness.audits[0]).toMatchObject({ target_type_code: 'PRODUCTION_RESULT', event_type_code: 'CORRECTED', terminal_id: 70n });
+    expect(harness.created[0]).toMatchObject({ worker_id: 55n });
   });
 
   it('정정 — 사건 칸 열은 원본을 승계한다', async () => {
@@ -305,18 +429,16 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
     expect(harness.sequenceWheres).toEqual([{ work_order_id: BigInt(WORK_ORDER) }]);
   });
 
-  it('정정 — 배분을 만들지 않는다', async () => {
+  it('정정 — 배분이 없는 실적이면 배분 행을 쓰지 않는다', async () => {
     const harness = stub();
 
     await harness.service.correct(ORIGINAL_ID, body({ note: '비고만' }), context());
 
-    // 계약 `ProductionResultCorrect` 에 `lotAllocations` 칸이 없다. 원본 배분도 «복사하지 않는다» —
-    // 복사하면 `:complete` 의 누적 양품이 두 배가 된다(§5-6 · 문의 044).
     expect(harness.allocated).toEqual([]);
   });
 
   it('정정 — 원본의 `version_no` 를 안 올린다', async () => {
-    const harness = stub({ requests: approved });
+    const harness = stub();
 
     await harness.service.correct(ORIGINAL_ID, body({ goodQty: 30 }), context());
 
@@ -335,7 +457,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
   });
 
   it('정정 — 이미 정정된 원본은 다시 정정할 수 없다(형제가 서면 누계가 두 배다 · R-21)', async () => {
-    const harness = stub({ correctedCount: 1, requests: approved });
+    const harness = stub({ correctedCount: 1 });
 
     const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 7 }), context()).catch((e: unknown) => e);
 
@@ -344,7 +466,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
   });
 
   it('정정 — 정정 뒤 합이 0 이면 400 이다', async () => {
-    const harness = stub({ original: originalRow({ defect_qty: new Prisma.Decimal(0) }), requests: approved });
+    const harness = stub({ original: originalRow({ defect_qty: new Prisma.Decimal(0) }) });
 
     const caught = await harness.service.correct(ORIGINAL_ID, body({ goodQty: 0 }), context()).catch((e: unknown) => e);
 
@@ -387,7 +509,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
     });
 
     it('불량수량을 바꾸고 defects 가 없으면 내역 없이 수량만 정정한다 — 원본에 유형 기록이 있어도', async () => {
-      const { service, defectsWritten, created } = stub({ originalDefects: [fieldRecord(4n, 2)], requests: approved });
+      const { service, defectsWritten, created } = stub({ originalDefects: [fieldRecord(4n, 2)] });
 
       await service.correct(ORIGINAL_ID, body({ defectQty: 3 }), context());
 
@@ -404,7 +526,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
     });
 
     it('defects 만 실은 정정은 그 합이 불량수량이고 그 내역을 정정본에 남긴다', async () => {
-      const { service, defectsWritten, created } = stub({ originalDefects: [fieldRecord(4n, 2)], requests: approved });
+      const { service, defectsWritten, created } = stub({ originalDefects: [fieldRecord(4n, 2)] });
 
       await service.correct(ORIGINAL_ID, body({ defects: [{ defectCodeId: 6, qty: 1 }, { defectCodeId: 7, qty: 2 }] }), context());
 
@@ -412,7 +534,7 @@ describe('생산 실적 정정 (I-7 PR ③)', () => {
       expect(defectsWritten.map((row) => row.defect_code_id)).toEqual([6n, 7n]);
     });
 
-    it('수량은 같고 유형 구성만 바꾸는 정정은 승인 없이 된다', async () => {
+    it('수량은 같고 유형 구성만 바꾸는 정정도 된다', async () => {
       const { service, defectsWritten } = stub({ originalDefects: [fieldRecord(4n, 2)] });
 
       await service.correct(ORIGINAL_ID, body({ defects: [{ defectCodeId: 6, qty: 2 }] }), context());

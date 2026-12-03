@@ -158,6 +158,16 @@ export const TRANSITIONS: TransitionRegistry = {
       sourceOperation: 'POST /production/work-orders/{workOrderId}:close',
     },
     /**
+     * W/O 마감 — 실적 정정으로 현재 배분이 0 이 된 활성 슬롯도 실적 없는 슬롯이다(`R82`). 같은 L2 다.
+     * 위 전이와 나눈 것은 활성 슬롯을 마감 L2 에 넘기는 자리를 이것 하나로 좁히려는 것이다.
+     */
+    'work-order-close-zeroed': {
+      from: ['ACTIVE'],
+      to: 'VOIDED',
+      transitionCode: 'L2',
+      sourceOperation: 'POST /production/work-orders/{workOrderId}:close',
+    },
+    /**
      * W/O 취소. ⭐ `R82` 와 **대상 집합이 다르다** — `:cancel` 은 선발행 슬롯을 «전건»
      * 즉시 폐번한다(`DR-007` · `W-02-06` §5-5). 그래서 `ACTIVE` 도 들어온다.
      * ⚠ `02-SW설계사양서` §4.4 는 「활성→폐번 없음」이라 적었는데 그것은 `PLOT`(2026-07-29)

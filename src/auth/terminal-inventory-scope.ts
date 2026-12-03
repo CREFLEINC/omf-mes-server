@@ -3,7 +3,6 @@ import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
-import { handlingUnitInPlant } from './handling-unit-plant';
 import { TerminalContext } from './terminal-context';
 
 type TerminalType = 'POP' | 'MOBILE';
@@ -15,13 +14,6 @@ export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /inventory/counts': ['MOBILE'],
   'GET /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
   'PUT /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
-  'GET /inventory/handling-units': ['POP', 'MOBILE'],
-  'GET /inventory/handling-units/{handlingUnitId}': ['POP', 'MOBILE'],
-  'GET /inventory/handling-units/{handlingUnitId}/contents': ['POP', 'MOBILE'],
-  'PUT /inventory/handling-units/{handlingUnitId}/contents': ['MOBILE'],
-  'GET /inventory/handling-units/{handlingUnitId}/repack-events': ['POP', 'MOBILE'],
-  'POST /inventory/handling-units': ['POP', 'MOBILE'],
-  'POST /inventory/handling-units/{handlingUnitId}:pack': ['POP', 'MOBILE'],
   'POST /inventory/adjustments': ['MOBILE'],
 };
 
@@ -35,7 +27,7 @@ export interface TerminalInventoryScope {
 const ATTACHED_INVENTORY_SCOPE = Symbol('terminalInventoryScope');
 
 /**
- * Inventory list queries do not all expose a plantId parameter (HU scan uses q only).
+ * Inventory list queries do not all expose a plantId parameter.
  * The controller/service must consume this attached constraint before it queries rows;
  * accepting the request without that consumer would expose another plant's inventory.
  */
@@ -57,7 +49,6 @@ export async function assertTerminalInventoryScope(
   const ownWarehouse = (value: unknown) => assertWarehouse(prisma, value, plantId);
   const ownLocation = (value: unknown) => assertLocation(prisma, value, plantId);
   const ownLot = (value: unknown) => assertLot(prisma, value, plantId);
-  const ownHandlingUnit = (value: unknown) => assertHandlingUnit(prisma, value, plantId);
   const ownCount = (value: unknown) => assertCount(prisma, value, plantId);
   const workerId = key.startsWith('POST ') || key.startsWith('PUT ')
     ? await assertActiveWorker(prisma, request.header('X-Worker-No'), plantId)
@@ -82,31 +73,6 @@ export async function assertTerminalInventoryScope(
         ownLocation(body.locationId),
         ...array(body.lines).flatMap((line) => [ownLocation(object(line).locationId), optional(ownLot, object(line).lotId)]),
       ]);
-      break;
-    case 'GET /inventory/handling-units':
-      await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId)]);
-      break;
-    case 'GET /inventory/handling-units/{handlingUnitId}':
-    case 'GET /inventory/handling-units/{handlingUnitId}/contents':
-    case 'GET /inventory/handling-units/{handlingUnitId}/repack-events':
-      await ownHandlingUnit(request.params.handlingUnitId);
-      break;
-    case 'PUT /inventory/handling-units/{handlingUnitId}/contents':
-      await Promise.all([
-        ownHandlingUnit(request.params.handlingUnitId),
-        ...array(body.items).map((line) => ownLot(object(line).lotId)),
-      ]);
-      break;
-    case 'POST /inventory/handling-units':
-      await Promise.all([
-        optional(ownHandlingUnit, body.parentHandlingUnitId),
-        optional(ownWarehouse, body.warehouseId),
-        optional(ownLocation, body.locationId),
-        ...array(body.contents).map((line) => ownLot(object(line).lotId)),
-      ]);
-      break;
-    case 'POST /inventory/handling-units/{handlingUnitId}:pack':
-      await ownHandlingUnit(request.params.handlingUnitId);
       break;
     case 'POST /inventory/adjustments':
       if (body.reasonCode !== 'HOPPER_MEASUREMENT') throw denied();
@@ -143,11 +109,6 @@ async function assertLot(prisma: PrismaService, value: unknown, plantId: bigint)
 async function assertCount(prisma: PrismaService, value: unknown, plantId: bigint): Promise<void> {
   const id = positiveId(value);
   if (id === null || !await prisma.inventory_count.findFirst({ where: { inventory_count_id: id, warehouse: { plant_id: plantId } }, select: { inventory_count_id: true } })) throw denied();
-}
-
-async function assertHandlingUnit(prisma: PrismaService, value: unknown, plantId: bigint): Promise<void> {
-  const id = positiveId(value);
-  if (id === null || !await handlingUnitInPlant(prisma, id, plantId)) throw denied();
 }
 
 async function assertActiveWorker(prisma: PrismaService, workerNo: string | undefined, plantId: bigint): Promise<bigint> {

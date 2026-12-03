@@ -33,7 +33,7 @@ const PREFIX = 'IAE2E';
 const ROLE = 'E2E_IA';
 const APPROVER_ROLE = 'E2E_IA_APPROVER';
 // `W-01-10` 은 잔액을 세우는 입고 API 를 부르려고 든다(잔액은 손으로 넣지 않는다).
-const PERMISSIONS = ['W-01-12', 'W-01-10'];
+const PERMISSIONS = ['W-01-07', 'W-01-10'];
 /** 결재함(`:approve`·`:reject` 와 그 상세 GET) 몫 — 승인자에게만 필요하다. */
 // 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
 const APPROVER_PERMISSIONS = ['W-CO-09'];
@@ -171,6 +171,47 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
 
     const outOfRange = await list('adjustedAtFrom=2026-06-02&adjustedAtTo=2026-06-02');
     expect(outOfRange.items).toHaveLength(0);
+  });
+
+  it('⭐ 목록이 창고 · 위치 · 품목 · LOT 으로 걸러진다 — 한 라인이 축을 모두 맞춰야 한다(#394)', async () => {
+    const ids = async (query: string): Promise<number[]> =>
+      (await list(query)).items.map((i) => i.inventoryAdjustmentId).sort((a, b) => a - b);
+
+    expect(await ids(`locationId=${locationId}`)).toEqual([postedId]);
+    expect(await ids(`locationId=${dualLocationId}`)).toEqual([registeredId]);
+    expect(await ids(`itemId=${itemId}`)).toEqual([postedId, registeredId].sort((a, b) => a - b));
+    expect(await ids(`warehouseId=${warehouseId}`)).toEqual([postedId, registeredId].sort((a, b) => a - b));
+    expect(await ids(`warehouseId=${otherUnitWarehouseId}`)).toEqual([]);
+    expect(await ids(`lotId=${lotId}`)).toEqual([]);
+    // 같은 전표의 «다른» 라인끼리 짝지어지지 않는다.
+    expect(await ids(`locationId=${dualLocationId}&itemId=${itemId}`)).toEqual([]);
+    expect(await ids(`locationId=${dualLocationId}&itemId=${negItemId}`)).toEqual([registeredId]);
+    // 기존 축과 함께 쓴다.
+    expect(await ids(`itemId=${itemId}&statusCode=REGISTERED`)).toEqual([registeredId]);
+
+    const rejected = await request(app.getHttpServer())
+      .get('/api/inventory/adjustments?locationId=abc')
+      .set('Cookie', cookie)
+      .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'locationId' });
+  });
+
+  it('⭐ 목록이 sort 로 정렬된다 — 전기일시는 미전기가 내림차순 맨 위 · 오름차순 맨 아래(#394)', async () => {
+    const order = async (sort: string): Promise<number[]> =>
+      (await list(`itemId=${itemId}&sort=${encodeURIComponent(sort)}`)).items.map((i) => i.inventoryAdjustmentId);
+
+    expect(await order('adjustedAt,desc')).toEqual([registeredId, postedId]);
+    expect(await order('adjustedAt')).toEqual([registeredId, postedId]);
+    expect(await order('adjustedAt,asc')).toEqual([postedId, registeredId]);
+
+    const byNoAsc = await order('inventoryAdjustmentNo,asc');
+    expect(await order('inventoryAdjustmentNo,desc')).toEqual([...byNoAsc].reverse());
+
+    const rejected = await request(app.getHttpServer())
+      .get('/api/inventory/adjustments?sort=createdAt,asc')
+      .set('Cookie', cookie)
+      .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'sort' });
   });
 
   it('⭐ 숫자 축에 글자가 섞이면 400 이다', async () => {
@@ -1310,6 +1351,23 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       },
     });
     registeredId = Number(registered.inventory_adjustment_id);
+    // ⭐ 라인 둘이 위치 · 품목을 «엇갈려» 가진다 — 축마다 따로 거르면 (dual, item) 이 잘못 잡힌다(#394).
+    await prisma.inventory_adjustment_line.createMany({
+      data: [
+        { location: emptyLocationId, item: itemId },
+        { location: dualLocationId, item: negItemId },
+      ].map((line, index) => ({
+        inventory_adjustment_id: registered.inventory_adjustment_id,
+        line_no: index + 1,
+        location_id: line.location,
+        item_id: line.item,
+        quality_status_code: 'NORMAL',
+        inventory_status_code: 'AVAILABLE',
+        adjustment_qty: 1,
+        uom_id: uomId,
+        reason_code: 'SYSTEM_ERROR_CORRECTION',
+      })),
+    });
   }
 
   async function makeUsers(): Promise<void> {

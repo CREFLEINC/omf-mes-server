@@ -56,7 +56,6 @@ export class ShipmentService {
             appUserId,
           });
           await this.rollUp(tx, input);
-          await this.handover.shipmentPacking(tx, created, appUserId);
           return created;
         });
         return (await this.queries.get(Number(shipmentId))).view;

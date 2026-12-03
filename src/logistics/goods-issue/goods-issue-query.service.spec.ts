@@ -8,11 +8,12 @@ type Args = Record<string, unknown>;
 
 /** `list()` 하나가 필요로 하는 만큼만 답하는 최소 prisma 스텁 — 넘어온 `where` 를 그대로 잡는다. */
 function listStub(overrides: { rows?: Args[] } = {}) {
-  const calls: { where?: Args } = {};
+  const calls: { where?: Args; orderBy?: unknown } = {};
   const prisma = {
     goods_issue: {
-      findMany: async ({ where }: { where: Args }) => {
+      findMany: async ({ where, orderBy }: { where: Args; orderBy: unknown }) => {
         calls.where = where;
+        calls.orderBy = orderBy;
         return overrides.rows ?? [];
       },
       count: async () => (overrides.rows ?? []).length,
@@ -42,6 +43,17 @@ describe('GoodsIssueQueryService', () => {
       const { prisma, calls } = listStub();
       await new GoodsIssueQueryService(prisma).list({ issueTypeCode: 'OTHER' });
       expect(calls.where).toEqual({ issue_type_code: 'OTHER' });
+    });
+
+    it('출고일시 정렬(#395) — 기본은 최신순, issuedAt,asc 면 오래된 순(같은 시각은 PK 같은 방향)', async () => {
+      const { prisma, calls } = listStub();
+      const service = new GoodsIssueQueryService(prisma);
+      await service.list({});
+      expect(calls.orderBy).toEqual([{ issued_at: 'desc' }, { goods_issue_id: 'desc' }]);
+      await service.list({ sort: 'issuedAt,asc' });
+      expect(calls.orderBy).toEqual([{ issued_at: 'asc' }, { goods_issue_id: 'asc' }]);
+      await service.list({ sort: 'issuedAt,desc' });
+      expect(calls.orderBy).toEqual([{ issued_at: 'desc' }, { goods_issue_id: 'desc' }]);
     });
 
     it('목록 — supplierId 는 destinationTypeCode 가 PARTNER·DISPOSAL_SITE 인 건만 건다', async () => {

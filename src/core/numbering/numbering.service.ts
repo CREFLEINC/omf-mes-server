@@ -48,10 +48,6 @@ const DEFAULT_PREFIX: Record<string, string> = {
   INVENTORY_ADJUSTMENT: 'IA',
   /** 규칙 미등재 — `IC-{YYYYMMDD}-{SEQ4}` · 기간 축은 요청 plannedDate, 공장 축은 창고에서 푼다(통보 272). */
   INVENTORY_COUNT: 'IC',
-  /** 규칙 미등재 — `HU-{YYYYMMDD}-{SEQ4}` · 계약 example `HU-2026-000058` 은 형식만 준다.
-   *  기간 축은 «서버 시각 UTC 날짜» — `HandlingUnitCreate` 에 날짜 칸이 0개다(통보 144ⓒ).
-   *  `plantId` 는 null — `inventory.handling_unit` 에 공장 축이 0개다(I-16 §4-2). */
-  HANDLING_UNIT: 'HU',
   /** 결정 — 통보 098: 설비 점검 번호는 공장별 EQI 기본 접두어를 쓴다. */
   EQUIPMENT_INSPECTION: 'EQI',
   /** 결정 — 통보 098: 설비 고장 번호는 공장별 MLF 기본 접두어를 쓴다. */
@@ -93,15 +89,6 @@ const DEFAULT_PREFIX: Record<string, string> = {
    * 한 번 더 만들지 않는다.
    */
   SHIPMENT: 'SH',
-  /**
-   * 규칙 미등재 — `SU-{YYYYMMDD}-{SEQ4}`(SHIP-UNIT-01).
-   * ⭐ 이 번호가 **납품 라벨 번호로 그대로 쓰인다** — 출하 단위 : 납품 라벨이 1:1 이라 별도
-   * 번호를 두지 않는다. 배분의 `delivery_label_no`(`DL-…`)를 대신한다.
-   * ⛔ 그 옛 채번은 일자 키가 **KST** 였고 공용 서비스를 거치지 않았다(`document-issue-delivery.ts`).
-   * 이 자리로 옮기면서 그 예외가 사라진다 — 기간 축은 다른 형제와 같이 서버 UTC 날짜다.
-   * ⚠ `SU` 는 실측으로 비어 있었다(겹친 것은 `SR` 뿐 · 통보 191).
-   */
-  SHIPPING_UNIT: 'SU',
 };
 
 /** 규칙이 없는 문서 유형의 기본 패턴은 `{PREFIX}-{YYYYMMDD}-{SEQ4}` 다(`plan.md` §0 #3) —

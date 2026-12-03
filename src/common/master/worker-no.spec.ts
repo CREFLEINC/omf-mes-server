@@ -48,7 +48,6 @@ const SHARED = 'common/master/worker-no.ts';
 /** **형식만 본다** — `mdm.worker` 를 조회하지 않는다. */
 const PRESENCE_ONLY = [
   'logistics/picking/picking-pick.service.ts',
-  'logistics/shipment-allocation/allocation-packing.service.ts',
   'logistics/shopfloor-receipt/shopfloor-receipt.service.ts',
   // 반납(피처 019)은 단말 범위(`terminal-material-return-scope.ts`)가 작업자를 찾아 심는다 — 서비스가 사번을 따로 보지 않는다.
   'trace/lot/lot-complete.service.ts',
@@ -56,9 +55,6 @@ const PRESENCE_ONLY = [
 
 /** **실재까지 본다** — 형식 + `mdm.worker` 조회 한 번. 고르는 근거는 위 주석에 있다. */
 const EXISTENCE_CHECKED = [
-  'inventory/handling-unit/handling-unit-content.service.ts',
-  'inventory/handling-unit/handling-unit-pack.service.ts',
-  'inventory/handling-unit/handling-unit.service.ts',
   'logistics/putaway/putaway-complete.service.ts',
   'logistics/recycle-entry/recycle-entry.service.ts',
   'logistics/stock-transfer/stock-transfer.service.ts',
@@ -78,6 +74,8 @@ const ID_RESOLVED = [
   'app/document-issue/document-issue-report.service.ts',
   'maintenance/tool-usage/tool-usage-create.service.ts',
   'production/material-consumption/material-consumption.service.ts',
+  // POP 실적 정정의 수행자 — 단말 감사에 남는다.
+  'production/production-result/production-result-correct.service.ts',
   'production/production-result/production-result.service.ts',
   // POP 마감의 주체 작업자(P-108).
   'production/work-order/work-order-close.service.ts',
@@ -135,10 +133,7 @@ const HEADER_LENGTH_JUDGES: Record<string, 'RANGE' | 'INVALID'> = {
 const WORKER_TABLE_READERS = [
   // 관리웹 계정 ↔ 작업자 연결(omf-all-around#104 · P-38) — 활성·중복 연결을 확인한다. 사번 헤더 판정이 아니다.
   'app/access/user-worker-link.service.ts',
-  // 발급 대상의 현장 작업자와 감사 재검증 — 둘 다 활성·동일 공장을 확인한다.
-  'app/document-issue/document-issue-delivery.ts',
-  // 납품 라벨의 새 주인 — 배분과 «같은» 판정을 한다(POP 전용 · 작업자와 단말의 공장 일치).
-  'app/document-issue/document-issue-shipping-unit.ts',
+  // 발급 기록에 남길 현장 작업자를 찾는다.
   'app/document-issue/document-issue-write.service.ts',
   'audit/terminal-worker-audit.ts',
   // 단말 경계의 사번/ID 판정. 활성·공장 검사는 각각의 정확한 오퍼레이션 범위에 묶인다.
@@ -318,7 +313,11 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // PDA 분리 확인 :confirm(피처 013 · MOBILE 전용) — 판정은 `splitActorOf`: 42 → 43.
     // 긴급 IQC 생략 요청 `:request-iqc-skip` 을 없앴다(omf-all-around#353): 43 → 42.
     // 생산창고 출고 :pick-lot·:unpick-lot(피처 021 · MOBILE 전용) — 판정은 `logisticsWriteActorOf`: 42 → 44.
-    expect(required).toBe(45);
+    // POP 실적 정정 `:correct`(실적 정정 POP 전환 · 사용자 2026-12-02) — 판정은 `resolveWorkerId`: 45 → 46.
+    // 출하 단위 쓰기 셋(생성·상자 넣기·마감)을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 46 → 43.
+    // 취급 단위 쓰기 셋(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 43 → 40.
+    // 배분 포장 PUT 을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 40 → 39.
+    expect(required).toBe(39);
   });
 });
 

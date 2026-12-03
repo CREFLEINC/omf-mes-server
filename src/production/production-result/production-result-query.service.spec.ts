@@ -34,6 +34,14 @@ describe('생산 실적 목록 질의 (I-7 PR ①)', () => {
     });
   });
 
+  it('where — latestOnly 면 정정된 실적을 빼고(누계와 같은 잎 규칙), 거짓·생략이면 원본·정정본이 다 보인다', () => {
+    expect(buildProductionResultWhere({ workOrderId: 900, latestOnly: true })).toEqual({
+      corrected_by_production_results: { none: {} }, work_order_id: 900,
+    });
+    expect(buildProductionResultWhere({ latestOnly: 'true' })).toEqual({ corrected_by_production_results: { none: {} } });
+    expect(buildProductionResultWhere({ latestOnly: false })).toEqual({});
+  });
+
   it('정렬 — 기본이 `occurred_at desc` 이고 동률은 PK 로 닫는다', () => {
     // 정렬 질의가 계약에 없어 서버가 고정한다 — 400 갈래도 없다.
     expect(PRODUCTION_RESULT_ORDER_BY).toEqual([{ occurred_at: 'desc' }, { production_result_id: 'desc' }]);

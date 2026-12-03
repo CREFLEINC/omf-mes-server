@@ -46,6 +46,10 @@ describe('재고 실사 조회·생성 (e2e)', () => {
   let noPermCookie: string[];
   let userId: bigint;
   let warehouseId: number;
+  /** 열린 실사가 없는 창고 — 한 창고에 진행 중 실사는 하나라(#393) 개시 검사는 따로 쓴다. */
+  let openWarehouseId: number;
+  let negativeWarehouseId: number;
+  let negativeLocationId: number;
   let legalEntityId: bigint;
   let businessUnitId: bigint;
   let plantId: bigint;
@@ -119,6 +123,19 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       ]);
     expect((await list('page=2&size=2')).items.map((row) => row.inventoryCountId))
       .toEqual([plannedId, lockedId]);
+  });
+
+  it('sort=plannedDate,asc 는 계획일·PK 오름차순이다(#393)', async () => {
+    expect((await list('sort=plannedDate,asc')).items.map((row) => row.inventoryCountId)).toEqual([
+      uncountedCloseId,
+      postedCloseId,
+      zeroCloseId,
+      registeredAdjustedId,
+      lockedId,
+      plannedId,
+      completedId,
+      blindId,
+    ]);
   });
 
   it('상세은 ETag와 전체 요약을 내리고 차단 사유 우선순위를 지킨다', async () => {
@@ -200,7 +217,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     const key = randomUUID();
     const body = {
       countTypeCode: 'CYCLE',
-      warehouseId,
+      warehouseId: openWarehouseId,
       plannedDate: '2026-09-10',
       blindCount: false,
     };
@@ -216,7 +233,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       inventoryCount: {
         inventoryCountNo: expect.stringMatching(/^IC-20260910-/),
         countTypeCode: 'CYCLE',
-        warehouseId,
+        warehouseId: openWarehouseId,
         plannedDate: '2026-09-10',
         blindCount: false,
         statusCode: 'IN_PROGRESS',
@@ -263,8 +280,8 @@ describe('재고 실사 조회·생성 (e2e)', () => {
         legal_entity_id: legalEntityId,
         business_unit_id: businessUnitId,
         plant_id: plantId,
-        warehouse_id: warehouseId,
-        location_id: location2Id,
+        warehouse_id: negativeWarehouseId,
+        location_id: negativeLocationId,
         item_id: negativeItemId,
         lot_id: negativeLotId,
         quality_status_code: 'NORMAL',
@@ -278,11 +295,30 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       .post('/api/inventory/counts')
       .set('Cookie', cookie)
       .set('Idempotency-Key', randomUUID())
-      .send({ countTypeCode: 'CYCLE', warehouseId, plannedDate: '2026-09-10' })
+      .send({ countTypeCode: 'CYCLE', warehouseId: negativeWarehouseId, plannedDate: '2026-09-10' })
       .expect(400);
     expect(response.body.errors).toEqual([
       expect.objectContaining({ field: 'warehouseId', code: 'INVALID' }),
     ]);
+    expect(await prisma.inventory_count.count({ where: { created_by: userId } })).toBe(1);
+  });
+
+  it('진행 중인 실사가 있는 창고는 새 실사를 열지 않는다(#393)', async () => {
+    for (const target of [warehouseId, openWarehouseId]) {
+      const response = await request(app.getHttpServer())
+        .post('/api/inventory/counts')
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .send({ countTypeCode: 'CYCLE', warehouseId: target, plannedDate: '2026-09-11' })
+        .expect(400);
+      expect(response.body.errors).toEqual([
+        expect.objectContaining({
+          field: 'warehouseId',
+          code: 'STATE_LOCKED',
+          message: expect.stringContaining('진행 중인 실사가 있는 창고입니다.'),
+        }),
+      ]);
+    }
     expect(await prisma.inventory_count.count({ where: { created_by: userId } })).toBe(1);
   });
 
@@ -449,30 +485,103 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     ).expect(400);
 
     const existing = await prisma.inventory_count_line.findFirstOrThrow({
-      where: { inventory_count_id: blindId, location_id: location2Id },
+      where: { inventory_count_id: zeroCloseId, location_id: location1Id },
     });
     const missingReason = await putLines(
-      blindId,
-      {
-        ...base,
-        locationId: location2Id,
-        lines: [
-          {
-            inventoryCountLineId: Number(existing.inventory_count_line_id),
-            locationId: location2Id,
-            itemId,
-            lotId: Number(existing.lot_id),
-            countedQty: 9,
-            uomId: Number(uomId),
-            countedAt: '2026-09-09T10:15:00.000Z',
-          },
-        ],
-      },
+      zeroCloseId,
+      { ...base, lines: [savedLine(existing, 9)] },
       randomUUID(),
     ).expect(400);
     expect(missingReason.body.errors).toEqual([
       expect.objectContaining({ field: 'lines.0.varianceReasonCode', code: 'REQUIRED' }),
     ]);
+  });
+
+  it('블라인드는 저장한 줄의 수량을 바꿔 다시 저장해도 차이 사유를 요구하지 않는다(#393)', async () => {
+    const base = {
+      locationId: location1Id,
+      businessDate: '2026-09-09',
+      occurredAt: '2026-09-09T10:16:00.000Z',
+    };
+    const existing = await prisma.inventory_count_line.findFirstOrThrow({
+      where: { inventory_count_id: blindId, location_id: location1Id },
+    });
+    await putLines(blindId, { ...base, lines: [savedLine(existing, 100)] }, randomUUID()).expect(200);
+    const resaved = await putLines(
+      blindId,
+      { ...base, occurredAt: '2026-09-09T10:17:00.000Z', lines: [savedLine(existing, 90)] },
+      randomUUID(),
+    ).expect(200);
+    expect(resaved.body.items).toEqual([
+      expect.objectContaining({ countedQty: 90, varianceQty: -10, varianceReasonCode: null, counted: true }),
+    ]);
+    expect(resaved.body.items[0]).not.toHaveProperty('systemQty');
+  });
+
+  it('차이 조정이 등록된 줄은 수량을 바꾸면 400 STATE_LOCKED 이고 같은 수량 재전송은 통과한다(#393)', async () => {
+    const base = {
+      locationId: location1Id,
+      businessDate: '2026-09-09',
+      occurredAt: '2026-09-09T10:18:00.000Z',
+    };
+    const adjusted = await prisma.inventory_count_line.findFirstOrThrow({
+      where: { inventory_count_id: registeredAdjustedId, location_id: location1Id },
+    });
+    const refused = await putLines(
+      registeredAdjustedId,
+      { ...base, lines: [{ ...savedLine(adjusted, 9), varianceReasonCode: 'COUNT_ERROR' }] },
+      randomUUID(),
+    ).expect(400);
+    expect(refused.body.errors).toEqual([
+      expect.objectContaining({
+        field: 'lines.0.countedQty',
+        code: 'STATE_LOCKED',
+        message: expect.stringContaining(`${PREFIX}-ITEM · ${PREFIX}-LOT`),
+      }),
+    ]);
+    // 같은 수량 · 사유 생략 · 새 계수 시각 — 저장된 사유를 유지한 것으로 보고 그 줄은 쓰지 않는다.
+    await putLines(
+      registeredAdjustedId,
+      { ...base, lines: [{ ...savedLine(adjusted, 8), countedAt: '2026-09-09T10:18:00.000Z' }] },
+      randomUUID(),
+    ).expect(200);
+    const after = await prisma.inventory_count_line.findUniqueOrThrow({
+      where: { inventory_count_line_id: adjusted.inventory_count_line_id },
+    });
+    expect(after.counted_qty.toNumber()).toBe(8);
+    expect(after.variance_reason_code).toBe('COUNT_ERROR');
+    expect(after.counted_at).toEqual(AT);
+  });
+
+  it('단위 소수 자릿수를 넘는 수량은 400 RANGE 다(#393)', async () => {
+    const whole = await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } });
+    const lotId = Number((await prisma.lot.findFirstOrThrow({ where: { lot_no: `${PREFIX}-LOT` } })).lot_id);
+    const response = await putLines(
+      zeroCloseId,
+      {
+        locationId: location2Id,
+        businessDate: '2026-09-09',
+        occurredAt: '2026-09-09T10:19:00.000Z',
+        lines: [{
+          locationId: location2Id,
+          itemId,
+          lotId,
+          countedQty: 200.5,
+          uomId: Number(whole.uom_id),
+          varianceReasonCode: 'COUNT_ERROR',
+          countedAt: '2026-09-09T10:19:00.000Z',
+        }],
+      },
+      randomUUID(),
+    ).expect(400);
+    expect(response.body.errors).toEqual([
+      expect.objectContaining({
+        field: 'lines.0.countedQty',
+        code: 'RANGE',
+        message: `이 품목 단위(${whole.uom_code})는 소수 0자리까지 입력할 수 있습니다.`,
+      }),
+    ]);
+    expect(await prisma.inventory_count_line.count({ where: { inventory_count_id: zeroCloseId } })).toBe(1);
   });
 
   it('마감은 차이 없음과 POSTED 조정을 허용하고 멱등 재생하며 원장을 쓰지 않는다', async () => {
@@ -561,6 +670,21 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     return response.body;
   }
 
+  function savedLine(
+    line: { inventory_count_line_id: bigint; location_id: bigint; lot_id: bigint | null },
+    countedQty: number,
+  ): Record<string, unknown> {
+    return {
+      inventoryCountLineId: Number(line.inventory_count_line_id),
+      locationId: Number(line.location_id),
+      itemId,
+      lotId: line.lot_id === null ? null : Number(line.lot_id),
+      countedQty,
+      uomId: Number(uomId),
+      countedAt: '2026-09-09T10:15:00.000Z',
+    };
+  }
+
   function putLines(
     id: number,
     body: Record<string, unknown>,
@@ -604,7 +728,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       data: { role_code: ROLE, role_name: '재고 실사 E2E' },
     });
     await prisma.role_permission.createMany({
-      data: ['W-01-04', 'M-01-11'].map((permission_code) => ({
+      data: ['W-01-07', 'M-01-11'].map((permission_code) => ({
         role_id: role.role_id,
         permission_code,
       })),
@@ -686,6 +810,45 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     });
     location1Id = Number(location1.location_id);
     location2Id = Number(location2.location_id);
+    const openWarehouse = await prisma.warehouse.create({
+      data: {
+        plant_id: plant.plant_id,
+        business_unit_id: unit.business_unit_id,
+        warehouse_code: `${PREFIX}-WH-OPEN`,
+        warehouse_name: '실사 개시 창고',
+        warehouse_type_code: 'RAW',
+        management_level_code: 'LOCATION',
+      },
+    });
+    openWarehouseId = Number(openWarehouse.warehouse_id);
+    const [openLocation, openZeroLocation] = await Promise.all(['L3', 'L4'].map((code) =>
+      prisma.location.create({
+        data: {
+          warehouse_id: openWarehouse.warehouse_id,
+          location_code: `${PREFIX}-${code}`,
+          location_name: `실사 개시 위치 ${code}`,
+          location_type_code: 'BIN',
+        },
+      })));
+    const negativeWarehouse = await prisma.warehouse.create({
+      data: {
+        plant_id: plant.plant_id,
+        business_unit_id: unit.business_unit_id,
+        warehouse_code: `${PREFIX}-WH-NEG`,
+        warehouse_name: '음수 장부 창고',
+        warehouse_type_code: 'RAW',
+        management_level_code: 'LOCATION',
+      },
+    });
+    negativeWarehouseId = Number(negativeWarehouse.warehouse_id);
+    negativeLocationId = Number((await prisma.location.create({
+      data: {
+        warehouse_id: negativeWarehouse.warehouse_id,
+        location_code: `${PREFIX}-L5`,
+        location_name: '음수 장부 위치',
+        location_type_code: 'BIN',
+      },
+    })).location_id);
     const uom = await prisma.uom.findFirstOrThrow();
     uomId = uom.uom_id;
     const item = await prisma.item.create({
@@ -790,6 +953,21 @@ describe('재고 실사 조회·생성 (e2e)', () => {
           on_hand_qty: 0,
           uom_id: uom.uom_id,
         },
+        ...([[openLocation, 6, 'AVAILABLE'], [openLocation, 4, 'BLOCKED'], [openZeroLocation, 0, 'AVAILABLE']] as const)
+          .map(([location, qty, status]) => ({
+            legal_entity_id: entity.legal_entity_id,
+            business_unit_id: unit.business_unit_id,
+            plant_id: plant.plant_id,
+            warehouse_id: openWarehouse.warehouse_id,
+            location_id: location.location_id,
+            item_id: item.item_id,
+            lot_id: lot.lot_id,
+            quality_status_code: 'NORMAL',
+            inventory_status_code: status,
+            ownership_type_code: 'OWNED',
+            on_hand_qty: qty,
+            uom_id: uom.uom_id,
+          })),
       ],
     });
 

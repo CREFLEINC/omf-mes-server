@@ -170,6 +170,57 @@ describe('재고 실사 생성', () => {
     expect(tx.inventory_count.create).not.toHaveBeenCalled();
   });
 
+  it('진행 중인 실사가 있는 창고는 창고 잠금 뒤 확인해 400 STATE_LOCKED로 막는다(#393)', async () => {
+    const { service, tx } = fixture();
+    const queryRaw = jest.fn().mockResolvedValue([]);
+    tx.$queryRaw = queryRaw;
+    tx.inventory_count.findFirst = jest
+      .fn()
+      .mockResolvedValue({ inventory_count_no: 'IC-20260910-0003' });
+
+    await expect(service.create(INPUT, CONTEXT)).rejects.toMatchObject({
+      status: 400,
+      response: {
+        errors: [
+          expect.objectContaining({
+            field: 'warehouseId',
+            code: 'STATE_LOCKED',
+            message: '진행 중인 실사가 있는 창고입니다. 그 실사를 마감한 뒤 여세요. (IC-20260910-0003)',
+          }),
+        ],
+      },
+    });
+    const lockSql = (queryRaw.mock.calls[0][0] as string[]).join('?');
+    expect(lockSql).toContain('pg_advisory_xact_lock');
+    expect(queryRaw.mock.calls[0]).toContain('inventory-count-open:41');
+    expect(tx.inventory_count.findFirst).toHaveBeenCalledWith({
+      where: { warehouse_id: 41n, status_code: { in: ['PLANNED', 'IN_PROGRESS'] } },
+      orderBy: { inventory_count_id: 'asc' },
+      select: { inventory_count_no: true },
+    });
+    expect(tx.inventory_count.create).not.toHaveBeenCalled();
+  });
+
+  it('범위(#375)를 주면 그 유형 품목이 담긴 실사나 빈 실사와만 겹친 것으로 본다', async () => {
+    const { service, tx } = fixture();
+
+    await expect(
+      service.create({ ...INPUT, itemTypeCode: ['RAW_MATERIAL'] }, CONTEXT),
+    ).resolves.toEqual(RESULT);
+    expect(tx.inventory_count.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          warehouse_id: 41n,
+          status_code: { in: ['PLANNED', 'IN_PROGRESS'] },
+          OR: [
+            { inventory_count_line: { none: {} } },
+            { inventory_count_line: { some: { item: { item_type_code: { in: ['RAW_MATERIAL'] } } } } },
+          ],
+        },
+      }),
+    );
+  });
+
   it('범위(#375)를 주면 그 품목 유형만 담고, 담을 재고가 없으면 시작하지 않는다', async () => {
     const { service, tx } = fixture();
     const queryRaw = jest.fn().mockResolvedValue([]);
@@ -189,7 +240,7 @@ describe('재고 실사 생성', () => {
         ],
       },
     });
-    expect(queryRaw.mock.calls[0]).toContainEqual(['FINISHED', 'MERCHANDISE']);
+    expect(queryRaw.mock.calls[1]).toContainEqual(['FINISHED', 'MERCHANDISE']);
     expect(tx.inventory_count.create).not.toHaveBeenCalled();
   });
 
@@ -259,6 +310,7 @@ function fixture(): {
     ]),
     inventory_count: {
       create: jest.fn().mockResolvedValue({ inventory_count_id: 91n }),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
   } as unknown as Prisma.TransactionClient;
   const numbering = {

@@ -21,6 +21,11 @@ export interface InventoryAdjustmentQuery {
   adjustedAtFrom?: string;
   adjustedAtTo?: string;
   itemTypeCode?: string[] | string;
+  warehouseId?: unknown;
+  locationId?: unknown;
+  itemId?: unknown;
+  lotId?: unknown;
+  sort?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -31,7 +36,27 @@ const itemTypeWhere = (codes: string[] | undefined): Prisma.inventory_adjustment
     ? {}
     : { inventory_adjustment_line: { some: { item: { item_type_code: { in: codes } } } } };
 
-/** 조회 3건. 화면은 `W-01-12` 가 소유한다(등록·치환·상신·전기는 다른 PR). */
+/**
+ * 현황 관리 상세 박스의 조정 이력(omf-all-around#394) — 한 라인이 주어진 축을 «모두» 맞춰야 한다.
+ * ⛔ 축마다 `some` 을 따로 걸지 않는다 — 라인 1 의 위치와 라인 2 의 품목이 짝지어져 다른 재고의 전표가 섞인다.
+ */
+interface LineAxes {
+  warehouseId?: number;
+  locationId?: number;
+  itemId?: number;
+  lotId?: number;
+}
+const lineAxesWhere = (axes: LineAxes): Prisma.inventory_adjustmentWhereInput => {
+  const line: Prisma.inventory_adjustment_lineWhereInput = {
+    ...(axes.locationId === undefined ? {} : { location_id: BigInt(axes.locationId) }),
+    ...(axes.itemId === undefined ? {} : { item_id: BigInt(axes.itemId) }),
+    ...(axes.lotId === undefined ? {} : { lot_id: BigInt(axes.lotId) }),
+    ...(axes.warehouseId === undefined ? {} : { location: { warehouse_id: BigInt(axes.warehouseId) } }),
+  };
+  return Object.keys(line).length === 0 ? {} : { inventory_adjustment_line: { some: line } };
+};
+
+/** 조회 3건. 화면은 재고 현황 관리 `W-01-07` 이 소유한다(재고조정 `W-01-12` 탭을 합쳤다 · omf-all-around#394). */
 @Injectable()
 export class InventoryAdjustmentQueryService {
   constructor(private readonly prisma: PrismaService) {}
@@ -39,6 +64,12 @@ export class InventoryAdjustmentQueryService {
   async list(query: InventoryAdjustmentQuery): Promise<PagedResponse<InventoryAdjustmentView>> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const inventoryCountId = numeric('inventoryCountId', query.inventoryCountId);
+    const axes: LineAxes = {
+      warehouseId: numeric('warehouseId', query.warehouseId),
+      locationId: numeric('locationId', query.locationId),
+      itemId: numeric('itemId', query.itemId),
+      lotId: numeric('lotId', query.lotId),
+    };
 
     const where: Prisma.inventory_adjustmentWhereInput = {
       ...filter('inventory_count_id', inventoryCountId),
@@ -46,14 +77,15 @@ export class InventoryAdjustmentQueryService {
       // 헤더 사유만 본다 — 라인 사유로는 안 번진다(I-14.md §1-2).
       ...(query.reasonCode === undefined ? {} : { reason_code: query.reasonCode }),
       ...adjustedAtWhere(query.adjustedAtFrom, query.adjustedAtTo),
-      ...itemTypeWhere(codeList(query.itemTypeCode)),
+      // 품목유형과 재고 축은 «다른» 라인이어도 된다 — 범위(메뉴)와 대상(고른 재고)은 따로 묻는 질문이다.
+      AND: [itemTypeWhere(codeList(query.itemTypeCode)), lineAxesWhere(axes)],
     };
 
     const [rows, total] = await Promise.all([
       this.prisma.inventory_adjustment.findMany({
         where,
-        // 계약 침묵 — `adjusted_at` 은 미전기 전표가 NULL 이라 정렬축으로 못 쓴다(I-14.md §1-2).
-        orderBy: [{ created_at: 'desc' }, { inventory_adjustment_id: 'desc' }],
+        // 기본은 최근 등록이 위(I-14.md §1-2). `sort` 는 현황 관리 조정 이력의 열 정렬(omf-all-around#394).
+        orderBy: adjustmentOrder(query.sort),
         skip: page.skip,
         take: page.take,
       }),
@@ -117,6 +149,36 @@ function adjustedAtWhere(from?: string, to?: string): Prisma.inventory_adjustmen
 
 /** 숫자 축에 글자가 섞이면 400 이다 — 그냥 넘기면 Prisma 검증 오류가 500 으로 샌다
  *  (출고 목록 선례 · 계약은 400 미선언 · I-4.md R-9 ⓒ). */
+const SORT_FIELDS = ['inventoryAdjustmentNo', 'reasonCode', 'adjustedAt'] as const;
+
+/**
+ * 목록 정렬(계약 `sort` · omf-all-around#394). 열만 주면 내림차순. 같은 값끼리는 최근 등록이 위.
+ * `adjustedAt` 은 미전기(NULL)를 내림차순에서 맨 위, 오름차순에서 맨 아래에 둔다 — 「아직 반영 안 됨」이 가장 최근 쪽이다.
+ */
+function adjustmentOrder(sort: string | undefined): Prisma.inventory_adjustmentOrderByWithRelationInput[] {
+  const latest: Prisma.inventory_adjustmentOrderByWithRelationInput[] = [
+    { created_at: 'desc' },
+    { inventory_adjustment_id: 'desc' },
+  ];
+  if (sort === undefined || sort === '') return latest;
+
+  const [name, direction = 'desc', extra] = sort.split(',');
+  const sortField = SORT_FIELDS.find((candidate) => candidate === name);
+  if (sortField === undefined || extra !== undefined || (direction !== 'asc' && direction !== 'desc')) {
+    throw one(
+      field('sort', ERROR_CODE.INVALID, `${SORT_FIELDS.join(' · ')} 중 하나이고, 뒤에 ,asc · ,desc 를 붙일 수 있습니다.`),
+    );
+  }
+
+  const head: Prisma.inventory_adjustmentOrderByWithRelationInput =
+    sortField === 'inventoryAdjustmentNo'
+      ? { inventory_adjustment_no: direction }
+      : sortField === 'reasonCode'
+        ? { reason_code: direction }
+        : { adjusted_at: { sort: direction, nulls: direction === 'desc' ? 'first' : 'last' } };
+  return [head, ...latest];
+}
+
 function numeric(name: string, value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const parsed = Number(value);

@@ -170,7 +170,12 @@ describe('오퍼레이션 권한 매핑', () => {
     // 대기 자재 관리 LOT 나누기 1 — `P-01-01`·`W-01-14`(사용자 2026-12-02): 426.
     // 재고 직접 등록 · 고쳐 다시 상신 2 — `W-01-17`(omf-all-around#376 · 반영은 마지막 승인이 한다): 428.
     // 직접 등록 LOT 라벨 목록 1 — `P-06-03`(omf-all-around#376): 429.
-    expect(declares403).toHaveLength(429);
+    // 재고 직접 등록 발주 연결 · 작업지시 연결 2 — `W-01-17`(omf-all-around#383): 431.
+    // 실적 정정 상신 `:request-approval` 1 을 뺐다(실적 정정 POP 전환 · 사용자 2026-12-02): 430.
+    // 출하 단위 6 — `P-04-05` 를 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 424.
+    // 취급 단위 쓰기 3(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 421.
+    // 배분 포장 PUT · 포장 이력 조회를 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 419.
+    expect(declares403).toHaveLength(419);
     // ⭐ 2026-09-09 — 미등록이 0 이 됐다. 옛 단언은 `covered.length >= 152` 하한이라 «되돌려도
     // 안 깨지는» 절이 됐다. 전건 일치로 조인다 — 새 오퍼레이션이 403 을 선언하면서 권한을
     // 안 등록하면 여기서 **이름째** 드러난다.
@@ -228,9 +233,9 @@ describe('오퍼레이션 권한 매핑', () => {
     }
   });
 
-  it('⛔ 발행 POST에 재구성 라벨과 검사성적서 호출 셸이 모두 있다 — I-27 R11', () => {
+  it('⛔ 발행 POST에 검사성적서 호출 셸이 있다 — I-27 R11', () => {
     expect(OPERATION_PERMISSIONS['POST /app/document-issues']).toEqual(
-      expect.arrayContaining(['P-04-04', 'W-04-03']),
+      expect.arrayContaining(['W-04-03']),
     );
   });
 
@@ -346,12 +351,13 @@ describe('오퍼레이션 권한 매핑', () => {
     expect(missing).toEqual([]);
   });
 
-  it('⛔ 실사 치환과 마감은 서로 다른 소유 화면을 쓴다 — I-15 통보 274·275', () => {
+  it('⛔ 실사 치환은 PDA(M-01-11)와 현황 관리(W-01-07), 마감은 현황 관리 — I-15 통보 274·275 · omf-all-around#393', () => {
     expect(OPERATION_PERMISSIONS['PUT /inventory/counts/{inventoryCountId}/lines']).toEqual([
       'M-01-11',
+      'W-01-07',
     ]);
     expect(OPERATION_PERMISSIONS['POST /inventory/counts/{inventoryCountId}:close']).toEqual([
-      'W-01-04',
+      'W-01-07',
     ]);
   });
 

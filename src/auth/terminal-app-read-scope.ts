@@ -20,7 +20,6 @@ export const TERMINAL_APP_READ_OPERATIONS: Readonly<Record<string, readonly ('PO
 const RENDITION_DOCUMENT_TYPES: readonly string[] = [
   'MATERIAL_LOT_LABEL',
   'PRODUCTION_LOT_LABEL',
-  'DELIVERY_LABEL',
   // P-06-01(창고 적재 위치 라벨 발행)이 발행한 뒤 tspl 로 받아 찍는다(장부 P-28).
   // 대상 `LOCATION` 의 소유는 `assertOwnedTarget` 이 위치의 창고 공장으로 본다.
   'LOCATION_LABEL',
@@ -98,14 +97,6 @@ export async function assertOwnedTarget(
     case 'SERIAL_NUMBER':
       owned = !!await prisma.serial_number.findFirst({ where: { serial_number_id: id, lot: { plant_id: plantId } }, select: { serial_number_id: true } });
       break;
-    case 'HANDLING_UNIT': {
-      const row = await prisma.handling_unit.findUnique({ where: { handling_unit_id: id },
-        select: { warehouse: { select: { plant_id: true } }, location: { select: { warehouse: { select: { plant_id: true } } } } } });
-      owned = !!row && !!(row.warehouse || row.location)
-        && (row.warehouse === null || row.warehouse.plant_id === plantId)
-        && (row.location === null || row.location.warehouse.plant_id === plantId);
-      break;
-    }
     case 'GOODS_ISSUE_LINE':
       owned = !!await prisma.goods_issue_line.findFirst({ where: {
         goods_issue_line_id: id, location: { warehouse: { plant_id: plantId } },
@@ -121,18 +112,6 @@ export async function assertOwnedTarget(
       owned = !!await prisma.inspection_result.findFirst({ where: {
         inspection_result_id: id, inspection_request: { work_order: { production_line: { plant_id: plantId } } },
       }, select: { inspection_result_id: true } });
-      break;
-    case 'SHIPPING_UNIT':
-      // 소유는 그 출하 전표의 창고 공장이다(배분과 같은 축).
-      owned = !!await prisma.shipping_unit.findFirst({ where: {
-        shipping_unit_id: id, shipment: { warehouse: { plant_id: plantId } },
-      }, select: { shipping_unit_id: true } });
-      break;
-    case 'SHIPMENT_LOT_ALLOCATION':
-      owned = !!await prisma.shipment_lot_allocation.findFirst({ where: {
-        shipment_lot_allocation_id: id,
-        shipment_line: { shipment: { warehouse: { plant_id: plantId } } },
-      }, select: { shipment_lot_allocation_id: true } });
       break;
     default:
       throw denied();

@@ -6,6 +6,7 @@ import { DocumentStateModule } from '../core/document-state';
 import { InventoryPostingModule } from '../core/inventory-posting';
 import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
+import { OutboxModule } from '../core/outbox';
 import { PrismaModule } from '../prisma/prisma.module';
 import { InventoryAdjustmentController } from './adjustment/inventory-adjustment.controller';
 import { InventoryAdjustmentQueryService } from './adjustment/inventory-adjustment-query.service';
@@ -18,6 +19,7 @@ import { DirectRegistrationLotController } from './direct-registration/direct-re
 import { DirectRegistrationLotQueryService } from './direct-registration/direct-registration-lot-query.service';
 import { StockDirectRegistrationController } from './direct-registration/stock-direct-registration.controller';
 import { StockDirectRegistrationQueryService } from './direct-registration/stock-direct-registration-query.service';
+import { StockDirectRegistrationLinkService } from './direct-registration/stock-direct-registration-link.service';
 import { StockDirectRegistrationService } from './direct-registration/stock-direct-registration.service';
 import { InventoryCountCloseService } from './count/inventory-count-close.service';
 import { InventoryCountCreateService } from './count/inventory-count-create.service';
@@ -25,12 +27,6 @@ import { InventoryCountQueryService } from './count/inventory-count-query.servic
 import { InventoryCountUpdateService } from './count/inventory-count-update.service';
 import { InventoryReservationController } from './balance/inventory-reservation.controller';
 import { InventoryReservationService } from './balance/inventory-reservation.service';
-import { HandlingUnitContentService } from './handling-unit/handling-unit-content.service';
-import { HandlingUnitController } from './handling-unit/handling-unit.controller';
-import { HandlingUnitPackService } from './handling-unit/handling-unit-pack.service';
-import { HandlingUnitQueryService } from './handling-unit/handling-unit-query.service';
-import { HandlingUnitService } from './handling-unit/handling-unit.service';
-import { RepackEventService } from './handling-unit/repack-event.service';
 import { InventoryTransactionController } from './transaction/inventory-transaction.controller';
 import { InventoryTransactionService } from './transaction/inventory-transaction.service';
 
@@ -52,6 +48,8 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     DocumentStateModule,
     // 재고 직접 등록(omf-all-around#376) — 반영이 LOT 을 만든다.
     LotRegistryModule,
+    // 반영 뒤 ERP 문서 연결이 구매입고 · 생산입고를 적재한다(omf-all-around#383).
+    OutboxModule,
   ],
   controllers: [
     InventoryTransactionController,
@@ -59,7 +57,6 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryReservationController,
     InventoryAdjustmentController,
     InventoryCountController,
-    HandlingUnitController,
     StockDirectRegistrationController,
     DirectRegistrationLotController,
   ],
@@ -74,14 +71,10 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryCountCloseService,
     InventoryCountCreateService,
     InventoryCountUpdateService,
-    HandlingUnitQueryService,
-    RepackEventService,
-    HandlingUnitService,
-    HandlingUnitContentService,
-    HandlingUnitPackService,
     StockDirectRegistrationQueryService,
     DirectRegistrationLotQueryService,
     StockDirectRegistrationService,
+    StockDirectRegistrationLinkService,
   ],
 })
 export class InventoryModule {}

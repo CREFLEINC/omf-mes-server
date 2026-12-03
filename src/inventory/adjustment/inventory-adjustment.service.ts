@@ -25,6 +25,7 @@ import {
   REGISTERED,
   TARGET_TYPE,
   assertCreatable,
+  lockLinkedCount,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentDetail, InventoryAdjustmentView, inventoryAdjustmentView } from './inventory-adjustment-view';
 
@@ -203,6 +204,7 @@ export class InventoryAdjustmentService {
     adjustmentNo: string,
     actor: InventoryWriteActor,
   ): Promise<bigint> {
+    await lockLinkedCount(tx, input.inventoryCountId, input.lines);
     const header = await tx.inventory_adjustment.create({
       data: {
         inventory_adjustment_no: adjustmentNo,

@@ -29,7 +29,6 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
 
     const facts = await lockSimpleDocumentIssueTargets(
       setup.tx,
-      "MATERIAL_LOT_LABEL",
       [target("LOT", 7n), target("LOT", 3n)],
     );
 
@@ -54,7 +53,6 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
 
     const facts = await lockSimpleDocumentIssueTargets(
       setup.tx,
-      "LOCATION_LABEL",
       [
         target("SERIAL_NUMBER", 11n),
         target("MOLD", 12n),
@@ -74,54 +72,11 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
     expect(facts.has(targetKey("LOCATION", 13n))).toBe(true);
   });
 
-  it("출고 QR의 HU는 부모 뒤 내용물을 SHARE 잠그고 존재 여부를 기록한다", async () => {
-    const setup = fake({
-      units: [{ target_id: 21n }, { target_id: 22n }],
-      contents: [{ handling_unit_id: 22n }, { handling_unit_id: 22n }],
-    });
-
-    const facts = await lockSimpleDocumentIssueTargets(
-      setup.tx,
-      "GOODS_ISSUE_QR",
-      [target("HANDLING_UNIT", 22n), target("HANDLING_UNIT", 21n)],
-    );
-
-    expect(setup.sql[0]).toMatch(
-      /inventory\.handling_unit[\s\S]*ORDER BY handling_unit_id FOR NO KEY UPDATE/,
-    );
-    expect(setup.sql[1]).toMatch(
-      /handling_unit_content[\s\S]*ORDER BY handling_unit_id,handling_unit_content_id FOR SHARE/,
-    );
-    expect(facts.get(targetKey("HANDLING_UNIT", 21n))).toMatchObject({
-      hasContent: false,
-    });
-    expect(facts.get(targetKey("HANDLING_UNIT", 22n))).toMatchObject({
-      hasContent: true,
-    });
-  });
-
-  it("포장 라벨은 내용물을 자격으로 쓰거나 잠그지 않는다", async () => {
-    const setup = fake({ units: [{ target_id: 21n }] });
-
-    const facts = await lockSimpleDocumentIssueTargets(
-      setup.tx,
-      "PACKING_LABEL",
-      [target("HANDLING_UNIT", 21n)],
-    );
-
-    expect(setup.sql).toHaveLength(1);
-    expect(setup.sql[0]).not.toContain("handling_unit_content");
-    expect(facts.get(targetKey("HANDLING_UNIT", 21n))).not.toHaveProperty(
-      "hasContent",
-    );
-  });
-
   it("없는 부모를 가짜 사실로 채우지 않는다", async () => {
     const setup = fake();
 
     const facts = await lockSimpleDocumentIssueTargets(
       setup.tx,
-      "LOCATION_LABEL",
       [target("LOCATION", 404n)],
     );
 
@@ -132,7 +87,7 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
     const setup = fake();
 
     await expect(
-      lockSimpleDocumentIssueTargets(setup.tx, "LOCATION_LABEL", []),
+      lockSimpleDocumentIssueTargets(setup.tx, []),
     ).resolves.toEqual(new Map());
     expect(setup.sql).toEqual([]);
   });
@@ -141,8 +96,6 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
 interface FakeRows {
   lots?: unknown[];
   serials?: unknown[];
-  units?: unknown[];
-  contents?: unknown[];
   molds?: unknown[];
   locations?: unknown[];
 }
@@ -157,10 +110,6 @@ function fake(rows: FakeRows = {}) {
       values.push(query.values);
       if (text.includes("FROM trace.lot")) return rows.lots ?? [];
       if (text.includes("FROM trace.serial_number")) return rows.serials ?? [];
-      if (text.includes("FROM inventory.handling_unit\n"))
-        return rows.units ?? [];
-      if (text.includes("FROM inventory.handling_unit_content"))
-        return rows.contents ?? [];
       if (text.includes("FROM mdm.mold")) return rows.molds ?? [];
       if (text.includes("FROM mdm.location")) return rows.locations ?? [];
       return [];

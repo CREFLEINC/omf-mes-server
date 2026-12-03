@@ -1,4 +1,4 @@
-import { CONSUMED_RELATION, GraphStep, SPLIT_RELATION, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
+import { CONSUMED_RELATION, GraphStep, SPLIT_RELATION, WORK_ORDER_LOT_SOURCE, liveAllocatedSumSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
 import { LIVE_CONSUMPTION, tracedSql } from '../flow/flow-sql';
@@ -24,7 +24,7 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
         `SELECT lt.lot_id, lt.parent_lot_id, CASE WHEN lt.source_type_code = '${WORK_ORDER_LOT_SOURCE}' AND lt.parent_lot_id IS NULL THEN lt.source_id END AS work_order_id,
                 (SELECT r.relation_qty FROM trace.lot_relation r WHERE r.target_lot_id = lt.lot_id AND r.source_lot_id = lt.parent_lot_id
                     AND r.relation_type_code = '${SPLIT_RELATION}' LIMIT 1) AS split_qty,
-                (SELECT SUM(pa.allocated_qty) FROM production.production_result_lot_allocation pa WHERE pa.lot_id = lt.lot_id) AS made_qty
+                ${liveAllocatedSumSqlText('lt.lot_id')} AS made_qty
            FROM trace.lot lt WHERE lt.lot_id = ANY($1::bigint[]) ORDER BY lt.lot_id`, lots,
       ),
       prisma.$queryRawUnsafe<{

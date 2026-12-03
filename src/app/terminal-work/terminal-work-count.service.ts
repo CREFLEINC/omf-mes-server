@@ -4,8 +4,6 @@ import type { TerminalContext } from '../../auth/terminal-context';
 import { pickingOrderWhere } from '../../logistics/picking/picking-query.service';
 import { putawayTaskWhere } from '../../logistics/putaway/putaway-task.service';
 import { pendingLotsOfPlant } from '../../logistics/putaway-direct/pending-lot-query';
-import { FROM_SQL as SHIPMENT_FROM_SQL } from '../../logistics/shipment/shipment-query.sql';
-import { shipmentWhereSql } from '../../logistics/shipment/shipment-query.service';
 import { FROM_SQL as REQUEST_FROM_SQL } from '../../logistics/shipment-request/shipment-request-query.sql';
 import { shipmentRequestWhereSql } from '../../logistics/shipment-request/shipment-request-query.service';
 import { requestHasOpenLineInScopeSql } from '../../logistics/shipment-request/shipment-request-terminal-view';
@@ -26,7 +24,6 @@ export interface MobileWorkCounts {
 }
 
 export interface PopWorkCounts {
-  shipmentPacking: number;
   workStart: number;
   emergencyWorkOrder: number;
   reworkResult: number;
@@ -84,14 +81,11 @@ export class TerminalWorkCountService {
   }
 
   private async pop(terminal: TerminalContext, scope: TerminalListScope, today: string): Promise<PopWorkCounts> {
-    const packing = shipmentWhereSql({ pickedOnly: true, shipDateFrom: today, shipDateTo: today }, scope);
     // P-02-01 작업 시작: 설비가 있으면 그 설비 + 설비 미정 W/O(화면 기본 보기)
     const equipment = terminal.equipmentId === null ? {} : { plannedEquipmentId: Number(terminal.equipmentId), includeUnplannedEquipment: true };
     const workOrders = (query: Parameters<typeof workOrderListWhere>[1]) =>
       workOrderListWhere(this.prisma, query, terminal).then((where) => this.prisma.work_order.count({ where }));
-    const [shipmentPacking, workStart, emergencyWorkOrder, reworkResult, oqcInspection, shipmentCompletion] = await Promise.all([
-      // P-04-01 출하 포장: pickedOnly=true, 오늘
-      this.rawCount(`SELECT count(*)::int AS total FROM ${SHIPMENT_FROM_SQL} WHERE ${packing.sql}`, packing.params),
+    const [workStart, emergencyWorkOrder, reworkResult, oqcInspection, shipmentCompletion] = await Promise.all([
       workOrders({ open: true, ...equipment }),
       // P-02-12 긴급 W/O: workOrderTypeCode=EMERGENCY, open=true
       workOrders({ workOrderTypeCode: 'EMERGENCY', open: true }),
@@ -105,7 +99,7 @@ export class TerminalWorkCountService {
       }).then((where) => this.prisma.inspection_request.count({ where })),
       this.shipmentCompletion(scope.plantId, today),
     ]);
-    return { shipmentPacking, workStart, emergencyWorkOrder, reworkResult, oqcInspection, shipmentCompletion };
+    return { workStart, emergencyWorkOrder, reworkResult, oqcInspection, shipmentCompletion };
   }
 
   /**

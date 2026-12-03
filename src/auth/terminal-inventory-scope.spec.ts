@@ -17,21 +17,12 @@ describe('TERMINAL_INVENTORY_OPERATIONS', () => {
       'GET /inventory/counts',
       'GET /inventory/counts/{inventoryCountId}/lines',
       'PUT /inventory/counts/{inventoryCountId}/lines',
-      'GET /inventory/handling-units',
-      'GET /inventory/handling-units/{handlingUnitId}',
-      'GET /inventory/handling-units/{handlingUnitId}/contents',
-      'PUT /inventory/handling-units/{handlingUnitId}/contents',
-      'GET /inventory/handling-units/{handlingUnitId}/repack-events',
-      'POST /inventory/handling-units',
-      'POST /inventory/handling-units/{handlingUnitId}:pack',
       'POST /inventory/adjustments',
     ]);
     expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/counts']).toBeUndefined();
     expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/adjustments/{inventoryAdjustmentId}:post']).toBeUndefined();
-    expect(TERMINAL_INVENTORY_OPERATIONS['GET /inventory/handling-units']).toEqual(['POP', 'MOBILE']);
     // 재고 잔액은 창고 POP 의 재고 조회 화면(P-06-02)도 읽는다(사용자 결정 2026-12-02).
     expect(TERMINAL_INVENTORY_OPERATIONS['GET /inventory/balances']).toEqual(['POP', 'MOBILE']);
-    expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/handling-units']).toEqual(['POP', 'MOBILE']);
   });
 });
 
@@ -83,42 +74,47 @@ describe('assertTerminalInventoryScope', () => {
       : name === 'Idempotency-Key' ? 'inventory-test-key' : undefined,
   }) as unknown as Request;
 
-  it('allows a plant-owned HU detail and attaches a concrete scope for the controller', async () => {
-    const prisma = { handling_unit: { findFirst: jest.fn().mockResolvedValue({ handling_unit_id: 7n }) } } as unknown as PrismaService;
-    const req = request({ handlingUnitId: '7' });
-    await expect(assertTerminalInventoryScope(prisma, req, 'GET /inventory/handling-units/{handlingUnitId}', terminal)).resolves.toBeUndefined();
+  const COUNT_WRITE = 'PUT /inventory/counts/{inventoryCountId}/lines';
+  const countBody = { locationId: 5, lines: [] };
+
+  it('allows a plant-owned count and attaches a concrete scope for the controller', async () => {
+    const prisma = { inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) } } as unknown as PrismaService;
+    const req = request({ inventoryCountId: '7' });
+    await expect(assertTerminalInventoryScope(prisma, req, 'GET /inventory/counts/{inventoryCountId}/lines', terminal)).resolves.toBeUndefined();
     expect(currentTerminalInventoryScope(req)).toMatchObject({ plantId: 1n, terminalId: 11n });
-    expect((prisma.handling_unit.findFirst as jest.Mock).mock.calls[0][0].where).toMatchObject({ handling_unit_id: 7n });
+    expect((prisma.inventory_count.findFirst as jest.Mock).mock.calls[0][0].where).toMatchObject({ inventory_count_id: 7n });
   });
 
-  it('requires both a plant-owned HU and active worker for a terminal pack write', async () => {
+  it('requires both a plant-owned count and active worker for a terminal count write', async () => {
     const prisma = {
-      handling_unit: { findFirst: jest.fn().mockResolvedValue({ handling_unit_id: 7n }) },
+      inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) },
+      location: { findFirst: jest.fn().mockResolvedValue({ location_id: 5n }) },
       worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 3n }) },
     } as unknown as PrismaService;
-    const req = request({ handlingUnitId: '7' });
-    await expect(assertTerminalInventoryScope(prisma, req, 'POST /inventory/handling-units/{handlingUnitId}:pack', terminal)).resolves.toBeUndefined();
+    const req = request({ inventoryCountId: '7' }, countBody);
+    await expect(assertTerminalInventoryScope(prisma, req, COUNT_WRITE, terminal)).resolves.toBeUndefined();
     expect((prisma.worker.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ worker_no: '900028', plant_id: 1n, is_active: true });
-    expect(inventoryWriteActorOf(req, 'POST /inventory/handling-units/{handlingUnitId}:pack')).toEqual({
+    expect(inventoryWriteActorOf(req, COUNT_WRITE)).toEqual({
       workerId: 3n,
       terminalAudit: { workerId: 3n, workerNo: '900028', terminalId: 11n,
         plantId: 1n, correlationId: 'inventory-test-key',
-        operationKey: 'POST /inventory/handling-units/{handlingUnitId}:pack' },
+        operationKey: COUNT_WRITE },
     });
   });
 
   it('rejects a worker missing from the terminal plant before attaching an actor', async () => {
     const prisma = {
-      handling_unit: { findFirst: jest.fn().mockResolvedValue({ handling_unit_id: 7n }) },
+      inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) },
+      location: { findFirst: jest.fn().mockResolvedValue({ location_id: 5n }) },
       worker: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
-    const req = request({ handlingUnitId: '7' });
-    await expect(assertTerminalInventoryScope(prisma, req, 'POST /inventory/handling-units/{handlingUnitId}:pack', terminal)).rejects.toBeInstanceOf(ContractException);
+    const req = request({ inventoryCountId: '7' }, countBody);
+    await expect(assertTerminalInventoryScope(prisma, req, COUNT_WRITE, terminal)).rejects.toBeInstanceOf(ContractException);
     expect(currentTerminalInventoryScope(req)).toBeUndefined();
   });
 
-  it('rejects a detail outside the terminal plant', async () => {
-    const prisma = { handling_unit: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
-    await expect(assertTerminalInventoryScope(prisma, request({ handlingUnitId: '9' }), 'GET /inventory/handling-units/{handlingUnitId}', terminal)).rejects.toBeInstanceOf(ContractException);
+  it('rejects a count outside the terminal plant', async () => {
+    const prisma = { inventory_count: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
+    await expect(assertTerminalInventoryScope(prisma, request({ inventoryCountId: '9' }), 'GET /inventory/counts/{inventoryCountId}/lines', terminal)).rejects.toBeInstanceOf(ContractException);
   });
 });

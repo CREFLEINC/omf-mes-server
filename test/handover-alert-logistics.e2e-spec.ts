@@ -192,25 +192,8 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
     expect(await prisma.notification.count({ where: { notification_event_id: { in: events.map((row) => row.notification_event_id) } } })).toBe(2);
   });
 
-  it('US1-5 T5 출하가 생기면 출하 창고 공장의 담당자에게 포장 알림 1건', async () => {
-    await configure(ids.plant1, 'SHIPMENT_PACKING_REQUESTED', [users.U1, users.U2], true);
-    const requestId = await createShipmentRequest();
-    const shipment = await prisma.shipment.create({
-      data: { shipment_no: `${PREFIX}-SH`, shipment_request_id: requestId, warehouse_id: ids.whA, status_code: 'REGISTERED' },
-    });
-
-    await prisma.$transaction((tx) =>
-      app.get(LogisticsHandoverNotifier).shipmentPacking(tx, shipment.shipment_id, Number(users.ADMIN)),
-    );
-
-    const [event] = await eventsOf('SHIPMENT_PACKING_REQUESTED', 'SHIPMENT', shipment.shipment_id);
-    expect(event.payload).toMatchObject({ shipment_no: `${PREFIX}-SH`, warehouse: `${PREFIX} 창고A`, ship_date: '30/10/2026' });
-    expect(await prisma.notification.count({ where: { notification_event_id: event.notification_event_id } })).toBe(2);
-    expect(await prisma.zalo_delivery.count({ where: { notification_event_id: event.notification_event_id, priority: 1 } })).toBe(1);
-  });
-
-  it('US1-5 T5 긴급 직행 출하도 포장 알림 1건이고, 직행이 장부상 만든 입고에는 적치 알림(T1)이 없다', async () => {
-    await configure(ids.plant1, 'SHIPMENT_PACKING_REQUESTED', [users.U1], false);
+  // T5 출하 포장 알림은 포장 폐지로 없앴다(사용자 결정 2026-12-03).
+  it('US1-5 긴급 직행이 장부상 만든 입고에는 적치 알림(T1)이 없다', async () => {
     await configure(ids.plant1, 'PUTAWAY_REQUESTED', [users.U1], false);
     const unit = ids.businessUnit;
     // 관리수준 WAREHOUSE 창고는 서버가 「창고 전체」 자리를 둔다(장부 P-145) — 직행 입고가 그 자리로 간다.
@@ -245,7 +228,6 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
       .expect(201);
     const shipmentId = BigInt(response.body.shipmentId);
 
-    expect(await eventsOf('SHIPMENT_PACKING_REQUESTED', 'SHIPMENT', shipmentId)).toHaveLength(1);
     const receipt = await prisma.goods_receipt.findFirstOrThrow({ where: { source_document_type_code: 'SHIPMENT', source_document_id: shipmentId } });
     expect(await eventsOf('PUTAWAY_REQUESTED', 'GOODS_RECEIPT', receipt.goods_receipt_id)).toHaveLength(0);
   });

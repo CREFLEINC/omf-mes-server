@@ -1,5 +1,4 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -156,10 +155,8 @@ export class ShipmentQueryService {
    */
   private async views(ids: bigint[]): Promise<ShipmentView[]> {
     if (ids.length === 0) return [];
-    const [rows, unassigned, unpacked, facts] = await Promise.all([
+    const [rows, facts] = await Promise.all([
       this.prisma.shipment.findMany({ where: { shipment_id: { in: ids } } }),
-      this.unassignedPackedBoxCounts(ids),
-      this.unpackedLotCounts(ids),
       shipmentHistoryFacts(this.prisma, ids),
     ]);
     const byId = new Map(rows.map((row) => [row.shipment_id.toString(), row]));
@@ -168,54 +165,13 @@ export class ShipmentQueryService {
       const row = byId.get(key);
       return row === undefined
         ? []
-        : [shipmentView(row, unassigned.get(key) ?? 0, facts.get(key), unpacked.get(key) ?? 0)];
+        : [shipmentView(row, facts.get(key))];
     });
-  }
-
-  /**
-   * 포장이 끝났는데 아직 어느 출하 단위에도 안 들어간 상자 수(SHIP-UNIT-01 · 장부 P-24).
-   *
-   * ⭐ 한 상자가 배분 여럿에 걸릴 수 있어 **`DISTINCT` 로 센다** — 안 세면 배분 수만큼
-   * 부풀어 「구성할 것이 남았다」가 과장된다.
-   * ⛔ 0 건인 출하도 키를 갖는다(호출부가 `?? 0` 으로 메운다) — 키가 없으면 화면이 「0」과
-   * 「모른다」를 가를 수 없다.
-   */
-  private async unassignedPackedBoxCounts(ids: bigint[]): Promise<Map<string, number>> {
-    const rows = await this.prisma.$queryRaw<{ shipment_id: bigint; count: number }[]>(Prisma.sql`
-      SELECT sl.shipment_id, count(DISTINCT hu.handling_unit_id)::int AS count
-        FROM logistics.shipment_line sl
-        JOIN logistics.shipment_lot_allocation a ON a.shipment_line_id = sl.shipment_line_id
-        JOIN inventory.handling_unit hu ON hu.handling_unit_id = a.handling_unit_id
-       WHERE sl.shipment_id IN (${Prisma.join(ids)})
-         AND hu.status_code = 'PACKED'
-         AND NOT EXISTS (SELECT 1 FROM logistics.shipping_unit_handling_unit link
-                          WHERE link.handling_unit_id = hu.handling_unit_id)
-       GROUP BY sl.shipment_id
-    `);
-    return new Map(rows.map((row) => [row.shipment_id.toString(), row.count]));
-  }
-
-  /**
-   * 아직 포장하지 않은 LOT 배분 수(omf-all-around#329) — POP 출하 포장이 0 인 출하를 목록에서 바로
-   * 「확정 불가」로 보인다. ⭐ 배분 목록 `unpackedOnly=true`(`a.handling_unit_id IS NULL`)와 «같은
-   * 기준»이다 — 갈리면 목록은 고를 수 있다는데 눌러 보면 담을 LOT 이 없다.
-   * 0 건인 출하는 행이 없다 — 호출부가 `?? 0` 으로 메운다.
-   */
-  private async unpackedLotCounts(ids: bigint[]): Promise<Map<string, number>> {
-    const rows = await this.prisma.$queryRaw<{ shipment_id: bigint; count: number }[]>(Prisma.sql`
-      SELECT sl.shipment_id, count(*)::int AS count
-        FROM logistics.shipment_line sl
-        JOIN logistics.shipment_lot_allocation a ON a.shipment_line_id = sl.shipment_line_id
-       WHERE sl.shipment_id IN (${Prisma.join(ids)})
-         AND a.handling_unit_id IS NULL
-       GROUP BY sl.shipment_id
-    `);
-    return new Map(rows.map((row) => [row.shipment_id.toString(), row.count]));
   }
 }
 
 /**
- * 출하 목록의 조건 + 단말 범위 — 단말 작업 수(POP 출하 포장)가 같은 함수로 센다(omf-all-around#190).
+ * 출하 목록의 조건 + 단말 범위.
  * 범위(피처 012 R-5 · omf-all-around#331): 창고 있는 출하(옛 흐름·긴급 직행)는 출하 창고가 단말 공장(창고 지정 단말은 그 창고),
  * 창고 없는 POP 완료 출하는 그 출하의 «출고 전표» 창고 중 하나라도 단말 공장(창고 지정 단말은 그 창고)이면 보인다 —
  * 재고는 출고 전표 창고에서 빠진다. 「출하 창고 = 단말 창고」만 보던 때 창고 지정 단말에서 새 흐름 출하가 빠졌다.

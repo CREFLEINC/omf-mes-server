@@ -34,7 +34,7 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
     mold: { findFirst: jest.fn().mockResolvedValue({ mold_id: 31n }) },
     location: { findFirst: jest.fn().mockResolvedValue({ location_id: 37n }) },
     lot: { findFirst: jest.fn().mockResolvedValue({ lot_id: 43n }) },
-    handling_unit: { findFirst: jest.fn().mockResolvedValue({ handling_unit_id: 47n }) },
+    inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 47n }) },
     inspection_request: { findFirst: jest.fn().mockResolvedValue({ inspection_request_id: 61n }) },
     shipment_request: { findMany: jest.fn().mockResolvedValue([]) },
     plant: { findUnique: jest.fn().mockResolvedValue({ business_unit_id: null }) },
@@ -113,12 +113,13 @@ describe('FR-004/005 terminal bearer authentication', () => {
   // 품질 +2 — POP 시리얼 OQC 스캔·의뢰의 시리얼 판정(omf-all-around#68 · 장부 P-101): 44 → 46.
   // +1 — PDA 제품 입고·적치의 위치 지정 품목(omf-all-around#293): 46 → 47.
   // +1 — POP 반제품 후보(피처 018 · omf-all-around#365): 47 → 48.
-  it('keeps the 48 reviewed generic and quality read keys disjoint', () => {
+  // +1 — POP 실적 정정 화면의 실적 목록(GET /production/production-results).
+  it('keeps the 49 reviewed generic and quality read keys disjoint', () => {
     const generic = Object.keys(TERMINAL_READ_OPERATIONS);
     const quality = Object.keys(TERMINAL_QUALITY_READ_OPERATIONS);
-    expect(generic).toHaveLength(34);
+    expect(generic).toHaveLength(35);
     expect(quality).toHaveLength(14);
-    expect(new Set([...generic, ...quality]).size).toBe(48);
+    expect(new Set([...generic, ...quality]).size).toBe(49);
     expect([...generic, ...quality].every((key) => key.startsWith('GET '))).toBe(true);
   });
 
@@ -178,10 +179,10 @@ describe('FR-004/005 terminal bearer authentication', () => {
 
   it('a terminal of the wrong type gets 401 that names the right device and screen, not a login prompt', async () => {
     const { guard, token } = setup('POP');
-    const error = await guard.canActivate(context('PUT /inventory/handling-units/{handlingUnitId}/contents', {}, { handlingUnitId: '9' }, `Bearer ${token}`).execution)
+    const error = await guard.canActivate(context('GET /inventory/counts', {}, {}, `Bearer ${token}`).execution)
       .catch((caught: unknown) => caught) as ContractException;
     expect(error.getStatus()).toBe(401);
-    expect(error.errors[0].message).toContain('PDA(모바일 단말) 포장 재구성 스캔(M-04-03)에서 하세요');
+    expect(error.errors[0].message).toContain('PDA(모바일 단말) 실물 카운트(M-01-11)에서 하세요');
   });
 
   it('denies cross-plant, reissued, inactive, and session-typed bearer tokens', async () => {
@@ -233,15 +234,20 @@ describe('FR-004/005 terminal bearer authentication', () => {
 
   it('allows reviewed inventory reads and a real-worker terminal write', async () => {
     const { guard, token } = setup('MOBILE');
-    const detail = context('GET /inventory/handling-units/{handlingUnitId}', {},
-      { handlingUnitId: '47' }, `Bearer ${token}`);
+    const detail = context('GET /inventory/counts/{inventoryCountId}/lines', {},
+      { inventoryCountId: '47' }, `Bearer ${token}`);
     expect(await guard.canActivate(detail.execution)).toBe(true);
     expect(currentTerminalInventoryScope(detail.request)).toMatchObject({ plantId: 3n, terminalId: 7n });
-    const create = context('POST /inventory/handling-units', {}, {}, `Bearer ${token}`);
-    create.request.headers['x-worker-no'] = '900028';
+    const write = (workerNo?: string) => {
+      const made = context('PUT /inventory/counts/{inventoryCountId}/lines', {}, { inventoryCountId: '47' }, `Bearer ${token}`);
+      made.request.body = { locationId: 37, lines: [] };
+      if (workerNo !== undefined) made.request.headers['x-worker-no'] = workerNo;
+      return made;
+    };
+    const create = write('900028');
     expect(await guard.canActivate(create.execution)).toBe(true);
     expect(currentTerminalInventoryScope(create.request)).toMatchObject({ workerId: 19n, plantId: 3n });
-    expect(await statusOf(guard.canActivate(context('POST /inventory/handling-units', {}, {}, `Bearer ${token}`).execution))).toBe(401);
+    expect(await statusOf(guard.canActivate(write().execution))).toBe(401);
   });
 
   it('links POP quality details to its mapped W/O before exposing a plan or nonconformance', async () => {

@@ -3480,6 +3480,7 @@ model production_result {
 
   @@unique([work_order_id, result_sequence], map: "uq_production_result_seq")
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_production_result_work_order")
+  @@index([corrects_production_result_id], map: "ix_production_result_corrects")
   @@schema("production")
 }
 
@@ -4735,6 +4736,11 @@ model stock_direct_registration {
   updated_at                   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by                   BigInt?
   version_no                   Int       @default(1)
+  inspection_request_no        String?   @db.VarChar(100)
+  purchase_order_line_id       BigInt?
+  production_order_id          BigInt?
+  linked_at                    DateTime? @db.Timestamptz(6)
+  linked_by                    BigInt?
 
   @@index([plant_id, created_at(sort: Desc)], map: "ix_stock_direct_registration_plant")
   @@index([lot_id], map: "ix_stock_direct_registration_lot")
