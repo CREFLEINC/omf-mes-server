@@ -314,7 +314,7 @@ describe('위치별 재고 실사 입력', () => {
     expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
   });
 
-  it('블라인드라도 기존 계수 수량이나 시각을 바꾸면 사유를 요구한다', async () => {
+  it('블라인드는 기존 계수 수량이나 시각을 바꿔도 사유 없이 다시 저장한다(#393)', async () => {
     const { service, tx } = fixture({ blindCount: true });
     const old = existingLine(101n, 1, 21n, 31n, 10);
     old.counted = true;
@@ -323,14 +323,45 @@ describe('위치별 재고 실사 입력', () => {
     for (const submitted of [line({ countedQty: 7, varianceReasonCode: undefined }),
       line({ countedQty: 8, countedAt: '2026-09-09T04:04:05.000Z', varianceReasonCode: undefined })]) {
       await expect(service.replaceWithin(tx, 91, body([submitted]), { appUserId: 71 }))
-        .rejects.toMatchObject({ response: { errors: [expect.objectContaining({
-          field: 'lines.0.varianceReasonCode', code: 'REQUIRED',
-        })] } });
+        .resolves.toEqual(RESPONSE);
     }
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(expect.objectContaining({
+      where: { inventory_count_line_id: 101n },
+      data: expect.objectContaining({ counted_qty: new Prisma.Decimal(7), variance_reason_code: null }),
+    }));
   });
 
-  it('기존 차이 사유를 명시적으로 null로 지우면 무변경 계수라도 거부한다', async () => {
+  it('블라인드 재저장은 사유가 있던 줄의 수량을 바꿔도 사유 없이 저장한다(#393)', async () => {
     const { service, tx } = fixture({ blindCount: true });
+    const old = existingLine(101n, 1, 21n, 31n, 10);
+    old.counted = true;
+    old.counted_qty = new Prisma.Decimal(8);
+    old.variance_reason_code = 'COUNT_ERROR';
+    mockOf(tx.inventory_count_line.findMany).mockResolvedValue([old]);
+    await expect(service.replaceWithin(tx, 91,
+      body([line({ countedQty: 200, varianceReasonCode: undefined })]), { appUserId: 71 }))
+      .resolves.toEqual(RESPONSE);
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ counted_qty: new Prisma.Decimal(200), variance_reason_code: null }),
+    }));
+  });
+
+  it('비블라인드는 기존 계수 수량을 바꾸면 사유를 요구한다', async () => {
+    const { service, tx } = fixture();
+    const old = existingLine(101n, 1, 21n, 31n, 10);
+    old.counted = true;
+    old.counted_qty = new Prisma.Decimal(8);
+    old.variance_reason_code = 'COUNT_ERROR';
+    mockOf(tx.inventory_count_line.findMany).mockResolvedValue([old]);
+    await expect(service.replaceWithin(tx, 91,
+      body([line({ countedQty: 7, varianceReasonCode: undefined })]), { appUserId: 71 }))
+      .rejects.toMatchObject({ response: { errors: [expect.objectContaining({
+        field: 'lines.0.varianceReasonCode', code: 'REQUIRED',
+      })] } });
+  });
+
+  it('비블라인드는 기존 차이 사유를 명시적으로 null로 지우면 무변경 계수라도 거부한다', async () => {
+    const { service, tx } = fixture();
     const old = existingLine(101n, 1, 21n, 31n, 10);
     old.counted = true;
     old.counted_qty = new Prisma.Decimal(8);

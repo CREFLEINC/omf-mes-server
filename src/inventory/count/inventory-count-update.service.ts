@@ -312,11 +312,9 @@ function prepareLines(
       && existingLine.counted_at.getTime() === new Date(line.countedAt).getTime();
     const reason = line.varianceReasonCode === undefined && unchanged
       ? existingLine?.variance_reason_code ?? null : line.varianceReasonCode ?? null;
-    // 블라인드 첫 계수는 장부 차이를 보지 못한다. 아직 사유를 보완하지 않은
-    // 라인을 그대로 동봉할 때만 예외를 유지하며, 기존 수량/시각 변경은 다시 사유를 요구한다.
-    const blindException = blindCount &&
-      (existingLine === undefined || !existingLine.counted || unchanged && existingLine.variance_reason_code === null);
-    if (!variance.isZero() && !reason?.trim() && !blindException) {
+    // 블라인드 계수자는 장부를 보지 않으므로 저장(첫 계수 · 재저장 모두)에서 사유를 요구하지 않는다.
+    // 사유는 재고조정에서 다룬다(omf-all-around#393).
+    if (!variance.isZero() && !reason?.trim() && !blindCount) {
       errors.push(
         field(
           `lines.${index}.varianceReasonCode`,
