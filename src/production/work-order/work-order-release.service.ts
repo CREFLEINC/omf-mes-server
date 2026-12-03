@@ -1,4 +1,5 @@
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from './equipment-occupancy';
+import { assertMoldOccupancy } from './mold-occupancy';
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { DocumentStateService } from '../../core/document-state';
@@ -123,6 +124,7 @@ export class WorkOrderReleaseService {
     );
 
     await assertEquipmentOccupancy(tx, workOrderId, true);
+    await assertMoldOccupancy(tx, workOrderId);
 
     // 출고요청보다 먼저 — 같은 트랜잭션이라 배포가 실패하면 넣은 환산도 남지 않는다.
     await saveEnteredConversions(tx, plan.materials.entered, {

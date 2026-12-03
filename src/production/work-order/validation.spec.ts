@@ -6,6 +6,7 @@ import {
   checkCalibration,
   checkDoubleBooked,
   checkEquipment,
+  checkMoldDoubleBooked,
   checkMoldLife,
   rivalWindows,
   rivalWindowsWhere,
@@ -146,5 +147,21 @@ describe('4M 유효성 점검', () => {
     findMany.mockClear();
     expect(rivalWindows(prisma, 7, [])).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('점검 — 금형 중복은 다른 라인끼리만 BLOCK 이고 라인이 빈 쪽은 다른 라인으로 본다(사용자 2026-12-02)', () => {
+    const window = { planned_start_at: new Date('2026-12-02T00:00:00.000Z'), planned_end_at: new Date('2026-12-02T13:00:00.000Z') };
+    const rival = { ...window, mold_id: 9n, production_line_id: 2n };
+    const self = { ...window, production_line_id: 1n };
+
+    expect(codes(checkMoldDoubleBooked([9n], self, [rival]))).toEqual(['MOLD_DOUBLE_BOOKED']);
+    expect(checkMoldDoubleBooked([9n], self, [rival])[0].field).toBe('plannedMoldId');
+    // 같은 라인은 막지 않는다 — 라인 단위 일괄 적용.
+    expect(checkMoldDoubleBooked([9n], self, [{ ...rival, production_line_id: 1n }])).toEqual([]);
+    // 한쪽만 라인이 비면 다른 라인, 둘 다 비면 같은 라인으로 본다.
+    expect(codes(checkMoldDoubleBooked([9n], self, [{ ...rival, production_line_id: null }]))).toEqual(['MOLD_DOUBLE_BOOKED']);
+    expect(checkMoldDoubleBooked([9n], { ...self, production_line_id: null }, [{ ...rival, production_line_id: null }])).toEqual([]);
+    // 맞닿기만 하면 겹침이 아니다.
+    expect(checkMoldDoubleBooked([9n], { ...self, planned_start_at: window.planned_end_at, planned_end_at: new Date('2026-12-03T00:00:00.000Z') }, [rival])).toEqual([]);
   });
 });

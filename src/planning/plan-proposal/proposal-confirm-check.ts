@@ -4,7 +4,7 @@ import { ERROR_CODE, ErrorItem } from '../../common/errors';
 import { FgPlace, FgRule, LOCATION_FACT_SELECT } from '../../core/erp-warehouse/fg-location';
 import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
-import { activeCavityOf, cycleTimeEstimate, cycleTimeWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
+import { activeCavityOf, cycleTimeEstimate, exceedsWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
 import { PlanSlot, findSlotOccupant, planSlotOf, slotKey, slotMessage, slotMeta } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, ProposalPlan } from './proposal-builder';
@@ -217,8 +217,9 @@ export async function judgeConfirm(
       cycleQtys.set(operationId, cycleQty);
       const estimate = cycleTimeEstimate(plan.plannedQty, operation?.standard_cycle_time_sec, cycleQty);
       const available = shiftTimes ?? day;
-      const system = cycleTimeWindow(available, estimate.expectedDurationSec);
-      if (system.plannedEndAt > available.plannedEndAt) {
+      // 시스템 시각은 교대(없으면 근무일 하루) 그대로다 — C/T 로 늘이지 않는다(사용자 2026-12-02).
+      const system = available;
+      if (exceedsWindow(available, estimate.expectedDurationSec)) {
         warnings.push({ code: 'PLAN_CYCLE_TIME_CAPACITY_EXCEEDED', field: field('plannedEndAt'), message: '예상 소요시간이 가동 시간을 초과합니다.' });
       }
       const time = judgeTime(`${path}.workOrders[${at}]`, workOrder, { system, day, shift: shiftTimes, planDate: plan.planDate, timezone });

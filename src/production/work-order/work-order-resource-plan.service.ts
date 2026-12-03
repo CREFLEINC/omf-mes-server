@@ -1,4 +1,5 @@
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from './equipment-occupancy';
+import { assertMoldOccupancy } from './mold-occupancy';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -54,6 +55,7 @@ export class WorkOrderResourcePlanService {
         },
       });
       if (body.resourceTypeCode === 'EQUIPMENT') await assertEquipmentOccupancy(tx, workOrderId);
+      if (body.resourceTypeCode === 'MOLD') await assertMoldOccupancy(tx, workOrderId);
       return workOrderResourcePlanView(row);
     } catch (error) {
       // 손검사와 INSERT 사이에 낀 동시 요청 — 같은 409 로 흡수한다.

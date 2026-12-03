@@ -841,15 +841,32 @@
        "type": "string",
        "enum": [
         "itemCode",
+        "itemCode,asc",
+        "itemCode,desc",
         "lotNo",
+        "lotNo,asc",
+        "lotNo,desc",
         "locationCode",
+        "locationCode,asc",
+        "locationCode,desc",
         "onHandQty",
+        "onHandQty,asc",
+        "onHandQty,desc",
         "availableQty",
+        "availableQty,asc",
+        "availableQty,desc",
         "earliestExpiryDate",
-        "manufacturedAt"
+        "earliestExpiryDate,asc",
+        "earliestExpiryDate,desc",
+        "manufacturedAt",
+        "manufacturedAt,asc",
+        "manufacturedAt,desc",
+        "lastTransactionAt",
+        "lastTransactionAt,asc",
+        "lastTransactionAt,desc"
        ]
       },
-      "description": "정렬. 지정된 열만 받는다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2)"
+      "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2)"
      },
      {
       "name": "page",
@@ -2273,6 +2290,23 @@
       },
       "x-code-key": "CD-INVENTORY-TRANSACTION-SOURCE-DOCUMENT-TYPE",
       "description": "원천 문서 유형으로 거른다. 원천 문서 유형. **A-10 다형 참조 판별자**이고 값은 «대상 테이블 이름»이다 — sourceDocumentId 는 그 표의 식별자다. ⛔ 공통코드 그룹으로 받지 않는다 — 고객이 늘릴 수 있는 값이 아니고, 가리킬 표가 늘면 계약을 고친다. 다섯이다 — 입고(GOODS_RECEIPT) · 출고(GOODS_ISSUE) · 재고조정(INVENTORY_ADJUSTMENT) · 재고이동(STOCK_TRANSFER) · 재생재(RECYCLE_ENTRY). ⭐⭐ RECYCLE_ENTRY 는 2026-09-10 설계팀 합의로 «설계 변동 공지 전에 선반영»한 값이다(질의 213) — 다음 contracts:update 때 공지에 실렸는지 반드시 확인한다. contract-recycle-entry-enum.spec.ts 가 이 값의 부재를 즉시 잡는다. ⭐ 근거 — W-04-05 가 「입고·출고 전기 각 1건」을 명시하고, W-01-12 §5-2 가 「inventory_transaction.source_document_type_code 에 「재고조정」 값이 있으면 source_document_id = inventory_adjustment_id 로 잇는다」로 적었다. ⚠ STOCK_TRANSFER 는 «재고를 움직이므로 원장을 남긴다»는 추론이다 — 다른 셋보다 근거가 얕다. ⭐ 이 축이 원장 한 줄의 «성격»을 말한다 — 방향(입고·출고·이동)은 라인의 from*/to* 가 이미 말하므로 transactionTypeCode 를 따로 두지 않는다(L-2-1 · 2026-09-02 판정)."
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "businessDate",
+        "businessDate,asc",
+        "businessDate,desc",
+        "occurredAt",
+        "occurredAt,asc",
+        "occurredAt,desc"
+       ],
+       "default": "businessDate,desc"
+      },
+      "description": "정렬 — 영업일 · 발생 일시, `,asc` · `,desc` 로 방향을 정한다. 열만 주거나 없으면 내림차순(최신 먼저)이다. 같은 값끼리는 거래 id 가 같은 방향으로 뒤를 잇는다(쪽 넘김에서 행이 겹치거나 빠지지 않게 · omf-all-around#379)."
      },
      {
       "name": "page",
