@@ -23,7 +23,7 @@ interface AllocationRow {
  * 양품이 바뀌면 `correctedAllocationTotal` 을 원본이 배분한 LOT 에 같은 비율로 나눈다. 비율은 체인에서 배분 합이 0 보다 큰
  * 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게. 그런 실적이 없으면 지금 LOT 에 0 을 쓴다.
  * 체인에 배분이 하나도 없고 양품 0 이던 실적에 양품이 생기면 `chosenLotId`(그 W/O 의 슬롯)에 정정 양품 전량을 배분한다 — 그때만 받는다.
- * 양품이 있었는데 배분하지 않은 실적은 예전처럼 배분 없이 둔다.
+ * 양품이 있었는데 배분하지 않은 실적은 배분 없이 둔다.
  * `changed` 는 수량이 바뀌는 LOT — 지금 센 현재 배분과 비교한다.
  */
 export async function planAllocations(

@@ -135,8 +135,9 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     expect(wo.body.progress.goodQty).toBe(11);
 
     // 목록 latestOnly — 정정 체인의 끝만. 끄면 원본·정정본 셋이 다 보이고 각 행이 자기 배분을 싣는다.
-    const list = (latestOnly: boolean) => fx.http().get(`${RESULTS}?workOrderId=${workOrderId}&latestOnly=${String(latestOnly)}`)
-      .set('Cookie', fx.cookie).expect(200);
+    // POP 정정 화면이 단말 토큰으로 읽는다.
+    const list = (latestOnly: boolean) => fx.asPop(fx.http().get(`${RESULTS}?workOrderId=${workOrderId}&latestOnly=${String(latestOnly)}`), pop)
+      .expect(200);
     const latest = await list(true);
     expect(latest.body.items.map((item: { productionResultId: number }) => item.productionResultId)).toEqual([second.body.productionResultId]);
     expect(latest.body.page.total).toBe(1);
@@ -346,6 +347,23 @@ describe('POP 실적 수량 정정 (e2e)', () => {
       expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID' })]);
       expect(await lotQty(slots[0].lot_id)).toBe(10);
     });
+  });
+
+  it('POP 단말의 실적 목록 — W/O 필수 · 「실적 입력」 매핑 · 마감 W/O 도 읽는다', async () => {
+    const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+    const original = await record(workOrderId, 100, [[slots[0].lot_id, 100]]);
+    const read = (terminal: PopTerminal, query: string) => fx.asPop(fx.http().get(`${RESULTS}${query}`), terminal);
+
+    const own = await read(pop, `?workOrderId=${workOrderId}&latestOnly=true`).expect(200);
+    expect(own.body.items.map((item: { productionResultId: number }) => item.productionResultId)).toEqual([original.body.productionResultId]);
+    const missing = await read(pop, '?latestOnly=true').expect(400);
+    expect(missing.body.errors).toEqual([expect.objectContaining({ field: 'workOrderId', code: 'REQUIRED' })]);
+    await read(await fx.pop(`RC-${fx.wip.next()}`, { can_start_work: true }), `?workOrderId=${workOrderId}`).expect(401);
+    await read(await fx.pop(`RC-${fx.wip.next()}`, { can_input_result: true }, fx.wip.ids.p20), `?workOrderId=${workOrderId}`).expect(401);
+
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    const closed = await read(pop, `?workOrderId=${workOrderId}&latestOnly=true`).expect(200);
+    expect(closed.body.page.total).toBe(1);
   });
 
   it('단말 범위 — 그 공정의 「실적 입력」이 꺼진 단말은 정정하지 못한다', async () => {
