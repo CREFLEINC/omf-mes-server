@@ -154,8 +154,9 @@ describe('역할·기능 권한 (e2e)', () => {
     // W-04-10(제품 폐기 요청)은 없앴다 — 현황 관리(W-01-07)로 옮겼다(omf-all-around#395) — 151.
     // P-04-05(출하 단위 구성)는 없앴다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03) — 150.
     // P-04-04(재구성 신규 라벨 발행)·M-04-03(포장 재구성 스캔)은 없앴다(포장 폐지 · 2026-12-03) — 148.
-    expect(response.body.items).toHaveLength(148);
-    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'P-04-05', 'P-04-04', 'M-04-03']) {
+    // P-04-01(출하 포장)·P-04-02(납품·포장 라벨 출력)도 없앴다(포장 폐지 · 2026-12-03) — 146.
+    expect(response.body.items).toHaveLength(146);
+    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }
     // 이 화면 자신의 권한이 목록에 있어야 격자에서 관리자를 만들 수 있다.

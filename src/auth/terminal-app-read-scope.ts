@@ -113,12 +113,6 @@ export async function assertOwnedTarget(
         inspection_result_id: id, inspection_request: { work_order: { production_line: { plant_id: plantId } } },
       }, select: { inspection_result_id: true } });
       break;
-    case 'SHIPMENT_LOT_ALLOCATION':
-      owned = !!await prisma.shipment_lot_allocation.findFirst({ where: {
-        shipment_lot_allocation_id: id,
-        shipment_line: { shipment: { warehouse: { plant_id: plantId } } },
-      }, select: { shipment_lot_allocation_id: true } });
-      break;
     default:
       throw denied();
   }

@@ -155,7 +155,8 @@ describe('계약 커버리지', () => {
     // 실적 정정 상신 `:request-approval` 1 을 뺐다(실적 정정 POP 전환 · 사용자 2026-12-02): 691 → 690.
     // 출하 단위 6 오퍼레이션을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 690 → 684.
     // 취급 단위 7 오퍼레이션을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 684 → 677.
-    expect(registry.size).toBe(677);
+    // 배분 목록·배분 포장·포장 이력 3 오퍼레이션을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 677 → 674.
+    expect(registry.size).toBe(674);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

@@ -84,13 +84,6 @@ export type DocumentIssueTargetFacts =
       lotId: bigint | null;
       statusCode: string;
       confirmedAt: Date | null;
-    }
-  | {
-      targetTypeCode: "SHIPMENT_LOT_ALLOCATION";
-      targetId: bigint;
-      lotId: bigint;
-      plantId: bigint;
-      oqcPassed: boolean;
     };
 
 export function prepareDocumentIssueTargets(

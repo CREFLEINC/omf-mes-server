@@ -56,7 +56,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary': ['MOBILE'],
   // 적치 기록(피처 011 · M-01-14) — 결과는 서비스가 단말 공장·단말·사번 작업자로 좁힌다. 질의에 id 가 없다.
   'GET /logistics/putaway-records': ['MOBILE'],
-  'GET /logistics/shipment-lot-allocations': ['POP', 'MOBILE'],
   // POP 출하 완료 찾기(P-04-07 · 피처 010)도 같은 목록을 쓴다 — 공장은 컨트롤러가 단말 공장으로 건다.
   'GET /logistics/shipment-requests': ['MOBILE', 'POP'],
   'GET /logistics/shipment-requests:lookup': ['POP', 'MOBILE'],
@@ -92,7 +91,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/shopfloor-receipts': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
-  'PUT /logistics/shipment-lot-allocations/{shipmentLotAllocationId}': ['POP'],
   // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 아래 본문 검사.
   'GET /logistics/product-lot-splits:lookup': ['POP'],
   'POST /logistics/product-lot-splits': ['POP'],
@@ -176,7 +174,6 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/putaway-pending-lots:lookup':
     case 'GET /logistics/putaway-pending-lots/{lotId}/location-check':
     case 'GET /logistics/putaway-records':
-    case 'GET /logistics/shipment-lot-allocations':
     case 'GET /logistics/shipment-requests':
     case 'GET /logistics/shipment-requests:lookup': // 지시서 코드 해석 — 서비스가 단말 공장 지시서만 찾는다(남의 공장은 404).
     case 'GET /logistics/shipments':
@@ -277,8 +274,6 @@ export async function assertTerminalLogisticsScope(
       await Promise.all([warehouse(b.fromWarehouseId), warehouse(b.toWarehouseId)]); break;
     case 'POST /logistics/stock-transfers/{stockTransferId}:arrive':
       await Promise.all([transfer(p.stockTransferId)]); break;
-    case 'PUT /logistics/shipment-lot-allocations/{shipmentLotAllocationId}':
-      await check(await prisma.shipment_lot_allocation.findFirst({ where: { shipment_lot_allocation_id: id(p.shipmentLotAllocationId), shipment_line: { shipment: { warehouse: { plant_id: plant } } } }, select: { shipment_lot_allocation_id: true } })); break;
     default: throw denied();
   }
 

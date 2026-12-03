@@ -7,7 +7,6 @@ export const DOCUMENT_TARGET_TYPES = [
   'MOLD',
   'LOCATION',
   'INSPECTION_RESULT',
-  'SHIPMENT_LOT_ALLOCATION',
 ] as const;
 
 export type DocumentTargetType = (typeof DOCUMENT_TARGET_TYPES)[number];
@@ -36,7 +35,7 @@ export async function loadDocumentIssueTargets(
         .map((row) => row.target_id),
     ),
   ];
-  const [lots, serials, issueLines, molds, locations, inspections, allocations] =
+  const [lots, serials, issueLines, molds, locations, inspections] =
     await Promise.all([
       tx.lot.findMany({
         where: { lot_id: { in: ids('LOT') } },
@@ -65,12 +64,6 @@ export async function loadDocumentIssueTargets(
       tx.inspection_result.findMany({
         where: { inspection_result_id: { in: ids('INSPECTION_RESULT') } },
         select: { inspection_result_id: true, inspection_result_no: true },
-      }),
-      ids('SHIPMENT_LOT_ALLOCATION').length === 0
-        ? Promise.resolve([] as Array<{ shipment_lot_allocation_id: bigint }>)
-        : tx.shipment_lot_allocation.findMany({
-        where: { shipment_lot_allocation_id: { in: ids('SHIPMENT_LOT_ALLOCATION') } },
-        select: { shipment_lot_allocation_id: true },
       }),
     ]);
 
@@ -107,14 +100,5 @@ export async function loadDocumentIssueTargets(
       'W-04-03',
     ),
   );
-  // ⛔ 배분 분기를 «남긴다» — 납품 라벨의 주인은 출하 단위로 옮겨갔지만(SHIP-UNIT-01),
-  //    그전에 발행된 이력이 이 대상을 가리키고 그 표시명을 여기서 푼다. 지우면 과거 이력이
-  //    「TYPE #id」 로 떨어진다. 빠지는 것은 발행 «허용 쌍»(쓰기)에서뿐이다.
-  // ⚠ 표시명이 「출하 LOT 배분 #id」 로 고정된다 — 종전에는 배분의 `delivery_label_no` 를
-  //    먼저 썼는데 그 칸을 폐기한다(P-27). 그 이름을 갖던 기록은 0행이라 잃는 것이 없다.
-  allocations.forEach((row) => add(
-    'SHIPMENT_LOT_ALLOCATION', row.shipment_lot_allocation_id,
-    `출하 LOT 배분 #${row.shipment_lot_allocation_id}`, 'P-04-02',
-  ));
   return targets;
 }

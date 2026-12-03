@@ -115,9 +115,6 @@ import { RecycleEntryController } from './recycle-entry/recycle-entry.controller
 import { RecycleEntryService } from './recycle-entry/recycle-entry.service';
 import { SalesOrderQueryService } from './sales-order/sales-order-query.service';
 import { SalesOrderController } from './sales-order/sales-order.controller';
-import { AllocationPackingService } from './shipment-allocation/allocation-packing.service';
-import { ShipmentAllocationQueryService } from './shipment-allocation/shipment-allocation-query.service';
-import { ShipmentAllocationController } from './shipment-allocation/shipment-allocation.controller';
 import { ShipmentLineListController } from './shipment/shipment-line-list.controller';
 import { ShipmentLineListService } from './shipment/shipment-line-list.service';
 import { ShipmentQueryService } from './shipment/shipment-query.service';
@@ -190,7 +187,6 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     PurchaseOrderLineListController,
     InboundStageCountController,
     SalesOrderController,
-    ShipmentAllocationController,
     ShipmentRequestController,
     ShipmentRequestLotController,
     ShipmentController,
@@ -307,8 +303,6 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     PurchaseOrderLineListService,
     InboundProgressService,
     SalesOrderQueryService,
-    AllocationPackingService,
-    ShipmentAllocationQueryService,
     ShipmentLotPickService,
     ShipmentLotReplaceService,
     ShipmentLotCodeService,
