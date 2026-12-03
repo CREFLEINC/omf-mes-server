@@ -21,6 +21,10 @@ export interface InventoryAdjustmentQuery {
   adjustedAtFrom?: string;
   adjustedAtTo?: string;
   itemTypeCode?: string[] | string;
+  warehouseId?: unknown;
+  locationId?: unknown;
+  itemId?: unknown;
+  lotId?: unknown;
   page?: unknown;
   size?: unknown;
 }
@@ -31,6 +35,26 @@ const itemTypeWhere = (codes: string[] | undefined): Prisma.inventory_adjustment
     ? {}
     : { inventory_adjustment_line: { some: { item: { item_type_code: { in: codes } } } } };
 
+/**
+ * 현황 관리 상세 박스의 조정 이력(omf-all-around#394) — 한 라인이 주어진 축을 «모두» 맞춰야 한다.
+ * ⛔ 축마다 `some` 을 따로 걸지 않는다 — 라인 1 의 위치와 라인 2 의 품목이 짝지어져 다른 재고의 전표가 섞인다.
+ */
+interface LineAxes {
+  warehouseId?: number;
+  locationId?: number;
+  itemId?: number;
+  lotId?: number;
+}
+const lineAxesWhere = (axes: LineAxes): Prisma.inventory_adjustmentWhereInput => {
+  const line: Prisma.inventory_adjustment_lineWhereInput = {
+    ...(axes.locationId === undefined ? {} : { location_id: BigInt(axes.locationId) }),
+    ...(axes.itemId === undefined ? {} : { item_id: BigInt(axes.itemId) }),
+    ...(axes.lotId === undefined ? {} : { lot_id: BigInt(axes.lotId) }),
+    ...(axes.warehouseId === undefined ? {} : { location: { warehouse_id: BigInt(axes.warehouseId) } }),
+  };
+  return Object.keys(line).length === 0 ? {} : { inventory_adjustment_line: { some: line } };
+};
+
 /** 조회 3건. 화면은 `W-01-12` 가 소유한다(등록·치환·상신·전기는 다른 PR). */
 @Injectable()
 export class InventoryAdjustmentQueryService {
@@ -39,6 +63,12 @@ export class InventoryAdjustmentQueryService {
   async list(query: InventoryAdjustmentQuery): Promise<PagedResponse<InventoryAdjustmentView>> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const inventoryCountId = numeric('inventoryCountId', query.inventoryCountId);
+    const axes: LineAxes = {
+      warehouseId: numeric('warehouseId', query.warehouseId),
+      locationId: numeric('locationId', query.locationId),
+      itemId: numeric('itemId', query.itemId),
+      lotId: numeric('lotId', query.lotId),
+    };
 
     const where: Prisma.inventory_adjustmentWhereInput = {
       ...filter('inventory_count_id', inventoryCountId),
@@ -46,7 +76,8 @@ export class InventoryAdjustmentQueryService {
       // 헤더 사유만 본다 — 라인 사유로는 안 번진다(I-14.md §1-2).
       ...(query.reasonCode === undefined ? {} : { reason_code: query.reasonCode }),
       ...adjustedAtWhere(query.adjustedAtFrom, query.adjustedAtTo),
-      ...itemTypeWhere(codeList(query.itemTypeCode)),
+      // 품목유형과 재고 축은 «다른» 라인이어도 된다 — 범위(메뉴)와 대상(고른 재고)은 따로 묻는 질문이다.
+      AND: [itemTypeWhere(codeList(query.itemTypeCode)), lineAxesWhere(axes)],
     };
 
     const [rows, total] = await Promise.all([
