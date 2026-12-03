@@ -25,7 +25,7 @@ import {
   assertSlots,
   resultQuantities,
 } from './production-result-rules';
-import { ProductionResultView, productionResultView } from './production-result-view';
+import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { allocateBySession, loadAllocations } from './worker-allocation';
 
@@ -203,7 +203,10 @@ export class ProductionResultService {
     const ids = [row.production_result_id];
     const workers = await loadAllocations(tx, ids);
     const defects = await loadDefects(tx, ids);
-    return productionResultView(row, workers.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? []);
+    const lots = await loadLotAllocations(tx, ids);
+    return productionResultView(
+      row, workers.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
+    );
   }
 
   /**

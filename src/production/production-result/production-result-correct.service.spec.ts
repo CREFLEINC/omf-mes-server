@@ -144,6 +144,11 @@ function stub(options: StubOptions = {}) {
         allocated.push(...data);
         return Promise.resolve({ count: data.length });
       },
+      // 응답의 LOT 배분 — 방금 쓴 행을 그대로 돌려준다.
+      findMany: () => Promise.resolve(allocated.map((row) => ({
+        production_result_id: row.production_result_id, lot_id: row.lot_id,
+        allocated_qty: new Prisma.Decimal(row.allocated_qty as number), lot: { lot_no: `LOT-${String(row.lot_id)}` },
+      }))),
     },
     uom: { findUniqueOrThrow: () => Promise.resolve({ decimal_scale: options.decimalScale ?? 0 }) },
     // 완료된 LOT 이 없다 — 재판정은 읽기만 한다.

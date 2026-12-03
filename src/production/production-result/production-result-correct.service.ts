@@ -11,7 +11,7 @@ import { assertNotFinalized } from '../work-order/final-close-guard';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, RESULT_STATUS } from './production-result.service';
-import { ProductionResultView, productionResultView } from './production-result-view';
+import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
 import { allocateLikeOriginal, loadAllocations } from './worker-allocation';
@@ -178,7 +178,10 @@ export class ProductionResultCorrectService {
     const ids = [row.production_result_id];
     const allocations = await loadAllocations(tx, ids);
     const defects = await loadDefects(tx, ids);
-    return productionResultView(row, allocations.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? []);
+    const lots = await loadLotAllocations(tx, ids);
+    return productionResultView(
+      row, allocations.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
+    );
   }
 
   /** 단말 정정은 누가·어느 단말에서 했는지 감사에 남는다 — 정정본의 `worker_id` 는 원본의 귀속 그대로다. */

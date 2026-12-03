@@ -69,6 +69,8 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     // 7 × 0.4 = 2.8 · 7 × 0.3 = 2.1 · 2.1 — 2·2·2 를 주고 남은 1 은 끝수가 큰 a 가 받는다.
     const first = await correct(original.body.productionResultId, { goodQty: 7 }).expect(201);
     expect(await allocationsOf(first.body.productionResultId)).toEqual([[a, 3], [b, 2], [c, 2]]);
+    // 응답에 정정본의 LOT 배분이 실린다 — 재출력 화면이 바뀐 LOT 을 고른다.
+    expect(first.body.lotAllocations).toEqual(slots.map((slot, index) => ({ lotId: Number(slot.lot_id), lotNo: slot.lot_no, allocatedQty: [3, 2, 2][index] })));
     expect([await lotQty(a), await lotQty(b), await lotQty(c)]).toEqual([3, 2, 2]);
     expect(await labelQty([a, b, c])).toEqual([3, 2, 2]);
 
@@ -81,6 +83,18 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     expect(await allocationsOf(original.body.productionResultId)).toEqual([[a, 4], [b, 3], [c, 3]]);
     const wo = await fx.http().get(`/api/production/work-orders/${workOrderId}`).set('Cookie', fx.cookie).expect(200);
     expect(wo.body.progress.goodQty).toBe(11);
+
+    // 목록 latestOnly — 정정 체인의 끝만. 끄면 원본·정정본 셋이 다 보이고 각 행이 자기 배분을 싣는다.
+    const list = (latestOnly: boolean) => fx.http().get(`${RESULTS}?workOrderId=${workOrderId}&latestOnly=${String(latestOnly)}`)
+      .set('Cookie', fx.cookie).expect(200);
+    const latest = await list(true);
+    expect(latest.body.items.map((item: { productionResultId: number }) => item.productionResultId)).toEqual([second.body.productionResultId]);
+    expect(latest.body.page.total).toBe(1);
+    expect(latest.body.items[0].lotAllocations.map((row: { allocatedQty: number }) => row.allocatedQty)).toEqual([5, 3, 3]);
+    const all = await list(false);
+    expect(all.body.page.total).toBe(3);
+    const originalRow = all.body.items.find((item: { productionResultId: number }) => item.productionResultId === original.body.productionResultId);
+    expect(originalRow.lotAllocations.map((row: { allocatedQty: number }) => row.allocatedQty)).toEqual([4, 3, 3]);
   });
 
   it('사유만·불량만 바꾸는 정정도 정정본에 같은 수량의 배분 행을 쓴다 — LOT 수량은 그대로', async () => {
@@ -234,7 +248,9 @@ describe('POP 실적 수량 정정 (e2e)', () => {
       const second = await record(workOrderId, 50, [[zeroed, 50]], AT(3));
       await complete(zeroed, 'MATERIAL_SHORTAGE').expect(200);
 
-      await correct(second.body.productionResultId, { reasonCode: 'DUPLICATE_ENTRY', goodQty: 0, defectQty: 50 }).expect(201);
+      const zeroedResult = await correct(second.body.productionResultId, { reasonCode: 'DUPLICATE_ENTRY', goodQty: 0, defectQty: 50 }).expect(201);
+      // 0 이 된 LOT 도 응답 배분에 0 으로 실린다.
+      expect(zeroedResult.body.lotAllocations).toEqual([expect.objectContaining({ lotId: Number(zeroed), allocatedQty: 0 })]);
       expect(await completedAt(zeroed)).toBeNull();
       expect(await lotQty(zeroed)).toBe(0);
       expect(await labelQty([zeroed])).toEqual([0]);
