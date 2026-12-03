@@ -105,13 +105,6 @@ export const HANDOVER_ALERT_TYPES: readonly HandoverAlertType[] = [
     nameVi: 'Lấy hàng xuất thành phẩm',
     description: '출하지시가 공장이 정해진 채 등록되거나 공장이 처음 정해질 때',
   },
-  {
-    alertTypeCode: 'SHIPMENT_PACKING_REQUESTED',
-    aggregateTypeCode: 'SHIPMENT',
-    name: '출하 포장',
-    nameVi: 'Đóng gói xuất hàng',
-    description: '출하 처리로 출하가 생길 때',
-  },
 ];
 
 export function handoverAlertType(alertTypeCode: string): HandoverAlertType | undefined {

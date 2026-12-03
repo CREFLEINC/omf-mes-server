@@ -17,7 +17,7 @@ export const EVENT_PARAMS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * 인계 작업 12종의 Zalo 파라미터 — 템플릿마다 «전부»를 적는다(omf-all-around#190 · specs/002 zalo-templates.md).
+ * 인계 작업 11종의 Zalo 파라미터 — 템플릿마다 «전부»를 적는다(omf-all-around#190 · specs/002 zalo-templates.md).
  * 6종과 달리 `event_time`·`actor` 를 덧붙이지 않는다 — 템플릿에 없는 파라미터를 실으면 키 집합이 표와 달라진다(SC-006).
  * `EVENT_PARAMS`(6종) 키 집합은 그대로다.
  */
@@ -26,7 +26,6 @@ export const HANDOVER_PARAMS: Readonly<Record<string, readonly string[]>> = {
   MATERIAL_PICKING_REQUESTED: ['picking_no', 'wo_no', 'item_count', 'warehouse', 'required_at', 'event_time'],
   STOCK_TRANSFER_ARRIVAL_PENDING: ['transfer_no', 'from_warehouse', 'to_warehouse', 'item_count', 'event_time', 'actor'],
   SHIPMENT_PICKING_REQUESTED: ['request_no', 'customer', 'item_count', 'ship_date', 'event_time'],
-  SHIPMENT_PACKING_REQUESTED: ['shipment_no', 'warehouse', 'ship_date', 'event_time', 'actor'],
   WORK_ORDER_RELEASED: ['wo_no', 'item', 'plan_qty', 'process', 'equipment', 'event_time'],
   EMERGENCY_WORK_ORDER_RELEASED: ['wo_no', 'item', 'plan_qty', 'process', 'equipment', 'event_time'],
   OQC_INSPECTION_REQUESTED: ['request_no', 'request_count', 'ship_date', 'event_time'],
