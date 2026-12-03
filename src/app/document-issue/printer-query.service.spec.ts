@@ -67,10 +67,10 @@ describe("프린터 조회 (I-27)", () => {
           },
           {
             is_default: false,
-            supported_document_type_codes: ["DELIVERY_LABEL"],
+            supported_document_type_codes: ["LOCATION_LABEL"],
             printer: {
               printer_code: "LABEL-B",
-              printer_name: "출하 라벨 B",
+              printer_name: "위치 라벨 B",
               status_code: "BUSY",
               status_message: "인쇄 중",
             },
@@ -91,11 +91,11 @@ describe("프린터 조회 (I-27)", () => {
         },
         {
           printerName: "LABEL-B",
-          displayName: "출하 라벨 B",
+          displayName: "위치 라벨 B",
           status: "BUSY",
           statusMessage: "인쇄 중",
           isDefault: false,
-          supportedDocumentTypeCodes: ["DELIVERY_LABEL"],
+          supportedDocumentTypeCodes: ["LOCATION_LABEL"],
         },
       ],
     });

@@ -75,10 +75,6 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-04-01', flag: 'can_complete_work' },
   { code: 'P-04-03', flag: 'can_input_result' },
   { code: 'P-04-04', flag: 'can_print_label' },
-  // ⭐ 출하 단위 구성 — 마감하면 **납품 라벨이 나온다.** 그래서 `can_print_label` 이다
-  //    (`P-04-04` 재구성 라벨과 같은 축). 포장(`P-04-01`)의 `can_complete_work` 와 갈린다 —
-  //    이 화면은 실적을 닫지 않고 라벨을 낸다.
-  { code: 'P-04-05', flag: 'can_print_label' },
   // ⭐ OQC 출하검사 판정(장부 P-80) — 검사 입력 공정 단말에만 연다(사용자 결정 2026-10-16).
   //    생산 단말에 출하검사가 보이지 않게 하려는 것이라 «항상»이 아니다.
   { code: 'P-04-06', flag: 'can_input_inspection' },

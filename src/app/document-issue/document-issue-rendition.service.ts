@@ -43,11 +43,6 @@ export class DocumentIssueRenditionService {
       return format === 'tspl' ? locationTspl(values) : locationLabelPng(values);
     }
     if (format === 'tspl') throw new UnprocessableEntityException('이 출력물의 TSPL 렌디션은 지원하지 않습니다.');
-    // ⛔ 납품 라벨은 **서버가 그리지 않는다**(SHIP-UNIT-01 · 통보 277 §4 의 원칙). POP 이
-    //    출하 단위 상세의 값으로 그린다 — 여기 오면 422 다.
-    //    ⚠ 종전에는 출하 LOT 배분을 대상으로 서버가 PNG 를 그렸는데, 그 대상이 발행 허용
-    //      쌍에서 빠져(④) 새 기록이 설 수 없고 기존 기록도 0행이라 도달 불가 코드가 됐다.
-    //      그 그리기가 배분의 `delivery_label_no` 를 읽던 마지막 자리이기도 하다(P-27).
     throw new UnprocessableEntityException('이 출력물의 PNG 렌디션은 아직 지원하지 않습니다.');
   }
 

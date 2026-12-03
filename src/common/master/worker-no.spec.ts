@@ -139,8 +139,6 @@ const WORKER_TABLE_READERS = [
   'app/access/user-worker-link.service.ts',
   // 발급 대상의 현장 작업자와 감사 재검증 — 둘 다 활성·동일 공장을 확인한다.
   'app/document-issue/document-issue-delivery.ts',
-  // 납품 라벨의 새 주인 — 배분과 «같은» 판정을 한다(POP 전용 · 작업자와 단말의 공장 일치).
-  'app/document-issue/document-issue-shipping-unit.ts',
   'app/document-issue/document-issue-write.service.ts',
   'audit/terminal-worker-audit.ts',
   // 단말 경계의 사번/ID 판정. 활성·공장 검사는 각각의 정확한 오퍼레이션 범위에 묶인다.
@@ -321,7 +319,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 긴급 IQC 생략 요청 `:request-iqc-skip` 을 없앴다(omf-all-around#353): 43 → 42.
     // 생산창고 출고 :pick-lot·:unpick-lot(피처 021 · MOBILE 전용) — 판정은 `logisticsWriteActorOf`: 42 → 44.
     // POP 실적 정정 `:correct`(실적 정정 POP 전환 · 사용자 2026-12-02) — 판정은 `resolveWorkerId`: 45 → 46.
-    expect(required).toBe(46);
+    // 출하 단위 쓰기 셋(생성·상자 넣기·마감)을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 46 → 43.
+    expect(required).toBe(43);
   });
 });
 

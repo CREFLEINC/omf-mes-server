@@ -131,7 +131,6 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-04-02', name: '납품·포장 라벨 출력', groupCode: '04' },
   { code: 'P-04-03', name: '재작업 실적 등록', groupCode: '04' },
   { code: 'P-04-04', name: '재구성 신규 라벨 발행', groupCode: '04' },
-  { code: 'P-04-05', name: '출하 단위 구성', groupCode: '04' },
   // ⚠ 생성기 산출물이 아니다 — 설계 밖 POP 화면이라 손으로 넣었다(사용자 결정 · 장부 P-80).
   { code: 'P-04-06', name: 'OQC 출하검사 판정', groupCode: '04' },
   // ⚠ 생성기 산출물이 아니다 — 피처 010 POP 출하 완료 화면(omf-all-around#305).

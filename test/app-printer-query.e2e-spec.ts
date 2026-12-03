@@ -101,7 +101,7 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
           status: "OFFLINE",
           statusMessage: null,
           isDefault: true,
-          supportedDocumentTypeCodes: ["PACKING_LABEL", "DELIVERY_LABEL"],
+          supportedDocumentTypeCodes: ["PACKING_LABEL", "LOCATION_LABEL"],
         },
         {
           printerName: `${PREFIX}_A`,
@@ -109,7 +109,7 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
           status: "READY",
           statusMessage: "대기 중",
           isDefault: false,
-          supportedDocumentTypeCodes: ["DELIVERY_LABEL"],
+          supportedDocumentTypeCodes: ["LOCATION_LABEL"],
         },
       ],
     });
@@ -233,13 +233,13 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
         {
           terminal_id: firstTerminalId,
           printer_id: printers[0].printer_id,
-          supported_document_type_codes: ["DELIVERY_LABEL"],
+          supported_document_type_codes: ["LOCATION_LABEL"],
         },
         {
           terminal_id: firstTerminalId,
           printer_id: printers[1].printer_id,
           is_default: true,
-          supported_document_type_codes: ["PACKING_LABEL", "DELIVERY_LABEL"],
+          supported_document_type_codes: ["PACKING_LABEL", "LOCATION_LABEL"],
         },
         {
           terminal_id: firstTerminalId,
@@ -250,7 +250,7 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
           terminal_id: secondTerminalId,
           printer_id: printers[3].printer_id,
           is_default: true,
-          supported_document_type_codes: ["DELIVERY_LABEL"],
+          supported_document_type_codes: ["LOCATION_LABEL"],
         },
       ],
     });
