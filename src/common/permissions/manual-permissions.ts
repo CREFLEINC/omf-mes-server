@@ -429,11 +429,12 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
 
   // `W-01-12` 재고조정 §5-6 액션 표 「전기 — 승인 후(또는 승인 불요 시 상신 즉시)」.
   // 도출표는 화면 «액션»만 긁어 「조정 상신」만 들어왔고 전기가 빠졌다.
-  'POST /inventory/adjustments/{inventoryAdjustmentId}:post': ['W-01-12'],
+  // ⚠ 2026-12-03 — 재고조정 탭을 없애고 조정을 재고 현황 관리로 옮겼다(omf-all-around#394) — 권한도 W-01-07 이다.
+  'POST /inventory/adjustments/{inventoryAdjustmentId}:post': ['W-01-07'],
   // `W-01-12` §5-6 「라인 추가·수정 — 직접 등록 시」 · §7 DS 매핑 「조정 라인 편집 표 —
   // 편집 그리드」. 계약은 이 경로에 화면을 안 적었으나 「부모 자원 GET 의 ETag 를 If-Match 로
   // 쓴다」로 부모를 지목하고, 부모의 화면이 곧 이 오퍼레이션의 화면이다.
-  'PUT /inventory/adjustments/{inventoryAdjustmentId}/lines': ['W-01-12'],
+  'PUT /inventory/adjustments/{inventoryAdjustmentId}/lines': ['W-01-07'],
 
   // 재고 직접 등록(omf-all-around#376) — 설계 밖 화면 `W-01-17`. 등록 · 고쳐 다시 상신 · 반영과, 입력 팝업이 부르는
   // 기준정보 · 사유 코드 · 결재 진행 조회다(도출표와 합집합이라 기존 화면은 그대로 부른다).
@@ -457,11 +458,11 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'PUT /inventory/counts/{inventoryCountId}/lines': ['M-01-11', 'W-01-07'],
   'POST /inventory/counts/{inventoryCountId}:close': ['W-01-07'],
 
-  // `W-01-06`·`W-04-10` 폐기 요청 — 부르는 화면이 실제로 0건이나 `PermissionGuard` 가 등록을
+  // `W-01-06`·`W-01-07`(옛 `W-04-10` · omf-all-around#395) 폐기 요청 — 부르는 화면이 실제로 0건이나 `PermissionGuard` 가 등록을
   // 요구한다(미등록이면 500). 소유자를 폐기 두 화면으로 둔다 — 두 화면의 §3 액션표에 라인
   // 편집이 없어(「승인 요청」·「기타출고 처리」뿐) 도출표에 치환이 안 들어왔다.
   // ⚠ `M-01-09` §8 #1 이 「⛔ 라인 치환은 쓸 수 없다」라 적었다(I-4.md §6-1 · R-8 · 문의 030).
-  'PUT /logistics/goods-issues/{goodsIssueId}/lines': ['W-01-06', 'W-04-10'],
+  'PUT /logistics/goods-issues/{goodsIssueId}/lines': ['W-01-06', 'W-01-07'],
 
   // `M-01-01` 입하 등록 — 도출표에 POST 만 들어왔다(§3 이 등록 액션만 적었다).
   // ⚠ 두 PUT 을 부르는 화면이 01 도메인 26장에 «없다»(문의 026) — 화면이 정해지기 전까지

@@ -56,7 +56,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-01-09', name: '입하 예정 조회', groupCode: '01' },
   { code: 'W-01-10', name: '정상품 입하 처리 (입고 확정·Release·G/R 송신)', groupCode: '01' },
   { code: 'W-01-11', name: '신규 P/O 등록', groupCode: '01' },
-  { code: 'W-01-12', name: '재고조정', groupCode: '01' },
+  // W-01-12 재고조정 — 탭을 없애고 조정을 재고 현황 관리(W-01-07)로 옮겼다(사용자 결정 · omf-all-around#394).
+  // 마이그레이션이 W-01-12 보유 역할에 W-01-07 을 덧붙이고 W-01-12 부여를 지운다.
   { code: 'W-01-13', name: '물류 문서 진행현황·취소', groupCode: '01' },
   // 피처 005(omf-all-around#254) — 설계 밖 화면·권한. W-01-15 는 화면이 아니라 W-01-01 안의 판정 확정·확정 취소 권한(선례 W-03-14).
   { code: 'W-01-14', name: '자재 관리 LOT 발행', groupCode: '01' },
@@ -145,7 +146,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-04-06', name: '반품·클레임 입고 등록', groupCode: '04' },
   { code: 'W-04-07', name: '재작업/폐기 판정 의뢰', groupCode: '04' },
   { code: 'W-04-08', name: '완제품 재고·Lot Status 조회', groupCode: '04' },
-  { code: 'W-04-10', name: '제품 폐기 요청', groupCode: '04' },
+  // omf-all-around#395 — 제품 폐기 요청 화면(W-04-10)을 없앴다. 폐기는 현황 관리의 「폐기」 탭 · [일괄 폐기]가 하고
+  // 권한은 그 탭의 권한(W-01-07)으로 본다. 역할의 옛 부여는 마이그레이션 20261203140000 이 W-01-07 로 옮기고 지운다.
   { code: 'W-04-11', name: '재고 재등록', groupCode: '04' },
   // 피처 012 R-6 — 출하 내역 화면(W-04-12)을 없앴다. 코드는 메뉴 없는 「출하 취소」 권한으로 남긴다(역할 저장값을 그대로 잇는다 · FR-024).
   //   W-04-02 상세 「출하」 칸이 이 권한으로 취소 요청·실행과 남은 미확정 출하 확정을 부른다.

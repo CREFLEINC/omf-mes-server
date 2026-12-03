@@ -39,7 +39,7 @@ import { InventoryAdjustmentUpdateService } from './inventory-adjustment-update.
 import { InventoryAdjustmentService, PostAdjustmentRequest } from './inventory-adjustment.service';
 
 /**
- * 재고 조정 7건 전부. 화면은 `W-01-12` 가 소유한다.
+ * 재고 조정 7건 전부. 화면은 재고 현황 관리 `W-01-07` 이 소유한다(재고조정 `W-01-12` 탭을 합쳤다 · omf-all-around#394).
  * 계약이 조회 3건에 403 을 선언하지 않아 `manual-permissions.ts` 에 없다(I-14.md §7).
  */
 @Controller('inventory/adjustments')
