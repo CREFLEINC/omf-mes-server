@@ -254,6 +254,7 @@ export async function assertTerminalProductionScope(
       break;
     case 'POST /production/production-results/{productionResultId}:correct':
       await correctableResult(request.params.productionResultId);
+      if (given(body.lotId)) await ownLot(body.lotId);
       break;
     case 'POST /trace/serial-numbers':
       if (given(body.lotId)) await ownLot(body.lotId);

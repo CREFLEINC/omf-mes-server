@@ -1,8 +1,8 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ContractException, ERROR_CODE } from '../../common/errors';
-import { Tx, liveAllocatedQty } from '../../core/lot';
+import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
+import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 
 /** 정정본이 쓸 LOT 배분 한 줄. */
 export interface PlannedAllocation {
@@ -22,16 +22,22 @@ interface AllocationRow {
  * 양품이 그대로면(사유만·불량만 정정) 지금 배분을 그대로 옮긴다 — LOT 수량이 바뀌지 않는다.
  * 양품이 바뀌면 `correctedAllocationTotal` 을 원본이 배분한 LOT 에 같은 비율로 나눈다. 비율은 체인에서 배분 합이 0 보다 큰
  * 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게. 그런 실적이 없으면 지금 LOT 에 0 을 쓴다.
+ * 체인에 배분이 하나도 없고 양품 0 이던 실적에 양품이 생기면 `chosenLotId`(그 W/O 의 슬롯)에 정정 양품 전량을 배분한다 — 그때만 받는다.
+ * 양품이 있었는데 배분하지 않은 실적은 예전처럼 배분 없이 둔다.
  * `changed` 는 수량이 바뀌는 LOT — 지금 센 현재 배분과 비교한다.
  */
 export async function planAllocations(
   tx: Tx,
-  productionResultId: bigint,
+  target: { productionResultId: bigint; workOrderId: bigint; uomId: bigint },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
+  chosenLotId: bigint | undefined,
 ): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
-  const chain = await allocationChain(tx, productionResultId);
+  const chain = await allocationChain(tx, target.productionResultId);
   const current = chain.find((rows) => rows.length > 0);
-  if (current === undefined) return { rows: [], changed: [] };
+  if (current === undefined) return firstAllocation(tx, target, goodQty, chosenLotId);
+  if (chosenLotId !== undefined) {
+    throw one(field('lotId', ERROR_CODE.INVALID, '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.'));
+  }
   if (goodQty.after.equals(goodQty.before)) {
     return { rows: current.map((row) => ({ lotId: row.lot_id, qty: row.allocated_qty, uomId: row.uom_id })), changed: [] };
   }
@@ -48,6 +54,35 @@ export async function planAllocations(
   const before = new Map(current.map((row) => [row.lot_id, row.allocated_qty]));
   const changed = rows.filter((row) => !(before.get(row.lotId)?.equals(row.qty) ?? row.qty.isZero())).map((row) => row.lotId);
   return { rows, changed };
+}
+
+/**
+ * 배분이 없던 체인의 첫 배분 — 양품 0 이던 실적에 양품이 생길 때만 LOT 을 받는다. 그 LOT 은 이 W/O 의 폐번되지 않은 슬롯이어야 한다
+ * (실적 등록과 같다).
+ */
+async function firstAllocation(
+  tx: Tx,
+  target: { workOrderId: bigint; uomId: bigint },
+  goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
+  chosenLotId: bigint | undefined,
+): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
+  if (!goodQty.before.isZero() || !goodQty.after.greaterThan(0)) {
+    if (chosenLotId !== undefined) {
+      throw one(field('lotId', ERROR_CODE.INVALID, 'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.'));
+    }
+    return { rows: [], changed: [] };
+  }
+  if (chosenLotId === undefined) {
+    throw one(field('lotId', ERROR_CODE.REQUIRED,
+      '양품이 없던 실적에 양품을 넣으려면 배분할 생산 LOT 을 골라야 합니다(예: 양품·불량 재판정으로 불량을 양품으로 돌릴 때).'));
+  }
+  const slot = await tx.lot.findFirst({
+    where: { lot_id: chosenLotId, source_type_code: WORK_ORDER_LOT_SOURCE, source_id: target.workOrderId },
+    select: { lifecycle_status_code: true },
+  });
+  if (slot === null) throw one(field('lotId', ERROR_CODE.INVALID, '이 MES W/O 의 선발행 LOT 이 아닙니다.'));
+  if (slot.lifecycle_status_code === 'VOIDED') throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '폐번된 LOT 에는 배분할 수 없습니다.'));
+  return { rows: [{ lotId: chosenLotId, qty: goodQty.after, uomId: target.uomId }], changed: [chosenLotId] };
 }
 
 /**

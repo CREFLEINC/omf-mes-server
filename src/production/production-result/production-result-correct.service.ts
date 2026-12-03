@@ -10,7 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
-import { NUMBERING_DOCUMENT, RESULT_STATUS } from './production-result.service';
+import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
 import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
@@ -32,6 +32,8 @@ export interface ProductionResultCorrect {
   scrapQty?: number;
   reworkQty?: number;
   defects?: ResultDefectInput[];
+  /** 배분 없던 실적(양품 0 원본)에 양품을 넣을 때만 — 정정 양품 전량을 받을 이 W/O 의 생산 LOT. */
+  lotId?: number;
 }
 
 /** 본문 밖에서 오는 것. 정정한 사람은 POP 작업자(`X-Worker-No`)이고 단말이면 단말 감사에 남는다. */
@@ -56,6 +58,7 @@ export class ProductionResultCorrectService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
+    private readonly results: ProductionResultService,
   ) {}
 
   async correct(
@@ -120,9 +123,12 @@ export class ProductionResultCorrectService {
       scrapQty: body.scrapQty ?? original.scrap_qty.toNumber(),
       reworkQty: body.reworkQty ?? original.rework_qty.toNumber(),
     });
-    const plan = await planAllocations(tx, original.production_result_id, {
-      before: original.good_qty, after: new Prisma.Decimal(quantities.good_qty),
-    });
+    const plan = await planAllocations(
+      tx,
+      { productionResultId: original.production_result_id, workOrderId: original.work_order_id, uomId: original.uom_id },
+      { before: original.good_qty, after: new Prisma.Decimal(quantities.good_qty) },
+      body.lotId === undefined ? undefined : BigInt(body.lotId),
+    );
     // 자물쇠 순서 W/O → 실적 → LOT — LOT 완료도 원천 W/O → LOT 순이다.
     await lockLots(tx, plan.changed);
     await assertNoLotHistory(tx, plan.changed);
@@ -165,6 +171,13 @@ export class ProductionResultCorrectService {
           production_result_id: row.production_result_id, lot_id: allocation.lotId, allocated_qty: allocation.qty,
           uom_id: allocation.uomId, created_by: context.appUserId,
         })),
+      });
+    }
+    // 고른 LOT(배분 없던 실적의 첫 배분)은 실적 등록처럼 활성·정상으로 올린다 — 이미 활성인 슬롯은 코어가 건너뛴다.
+    if (body.lotId !== undefined) {
+      await this.results.activateLotsWithin(tx, {
+        workOrderId, lotIds: plan.changed, productionResultId: row.production_result_id, occurredAt: original.occurred_at,
+        appUserId: context.appUserId, workerId: prepared.workerId,
       });
     }
     await rejudgeCompletedLots(tx, original.work_order_id, plan.changed, context.appUserId);

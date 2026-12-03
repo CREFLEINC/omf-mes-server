@@ -61,6 +61,56 @@ describe('POP 실적 수량 정정 (e2e)', () => {
       where: { production_result_id: BigInt(resultId) }, orderBy: { lot_id: 'asc' },
     })).map((row) => [row.lot_id, row.allocated_qty.toNumber()]);
 
+  type History = 'received' | 'packed' | 'shipped' | 'split' | 'consumed';
+  const LABEL: Record<History, [string, string]> = {
+    received: ['입고', '입고를'], packed: ['포장', '포장을'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
+    consumed: ['다음 공정 투입', '다음 공정 투입을'],
+  };
+
+  async function withHistory(kind: History, lotId: bigint, other: bigint, workOrderId: bigint): Promise<void> {
+    const n = `${fx.prefix}-${fx.run}-${fx.wip.next()}`;
+    const item = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).item_id;
+    const location = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.gLocation } });
+    if (kind === 'received') {
+      const receipt = await prisma.goods_receipt.create({ data: {
+        goods_receipt_no: n, receipt_type_code: 'PRODUCT', plant_id: fx.wip.ids.plant, warehouse_id: location.warehouse_id,
+        receipt_datetime: new Date(AT(3)), status_code: 'POSTED',
+      } });
+      await prisma.goods_receipt_line.create({ data: {
+        goods_receipt_id: receipt.goods_receipt_id, line_no: 1, item_id: item, lot_id: lotId, receipt_qty: 10, uom_id: fx.uom,
+        quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', destination_location_id: location.location_id,
+      } });
+    } else if (kind === 'packed') {
+      const unit = await prisma.handling_unit.create({ data: { handling_unit_no: n, handling_unit_type_code: 'BOX', status_code: 'PACKED' } });
+      await prisma.handling_unit_content.create({ data: { handling_unit_id: unit.handling_unit_id, item_id: item, lot_id: lotId, qty: 10, uom_id: fx.uom } });
+    } else if (kind === 'shipped') {
+      const partner = await prisma.partner.create({ data: { partner_code: n, partner_name: n } });
+      const shipmentRequest = await prisma.shipment_request.create({ data: {
+        shipment_request_no: n, customer_id: partner.partner_id, ship_to_partner_id: partner.partner_id,
+        requested_ship_date: new Date('2026-11-28T00:00:00.000Z'), status_code: 'REGISTERED',
+      } });
+      const requestLine = await prisma.shipment_request_line.create({ data: {
+        shipment_request_id: shipmentRequest.shipment_request_id, line_no: 1, item_id: item, requested_qty: 10, uom_id: fx.uom,
+      } });
+      const shipment = await prisma.shipment.create({ data: { shipment_no: n, shipment_request_id: shipmentRequest.shipment_request_id, status_code: 'CONFIRMED', warehouse_id: location.warehouse_id } });
+      const line = await prisma.shipment_line.create({ data: {
+        shipment_id: shipment.shipment_id, shipment_request_line_id: requestLine.shipment_request_line_id, line_no: 1, item_id: item, shipped_qty: 10, uom_id: fx.uom,
+      } });
+      await prisma.shipment_lot_allocation.create({ data: { shipment_line_id: line.shipment_line_id, lot_id: lotId, allocated_qty: 10, uom_id: fx.uom } });
+    } else if (kind === 'split') {
+      await prisma.product_lot_split.create({ data: {
+        plant_id: fx.wip.ids.plant, parent_lot_id: lotId, child_lot_id: other, warehouse_id: location.warehouse_id, location_id: location.location_id,
+        split_qty: 3, uom_id: fx.uom,
+      } });
+    } else {
+      await prisma.material_consumption.create({ data: {
+        consumption_no: n, work_order_id: workOrderId, item_id: item, lot_id: lotId, consumption_type_code: 'NORMAL', input_qty: 4, uom_id: fx.uom,
+        occurred_at: new Date(AT(3)), status_code: 'CONFIRMED', idempotency_key: n,
+        worker_id: (await prisma.worker.findUniqueOrThrow({ where: { worker_no: fx.wip.workerNo } })).worker_id,
+      } });
+    }
+  }
+
   it('여러 LOT 에 배분한 실적 — 같은 비율로 나누고 끝수는 최대 잔여, 정정의 정정(2단)도 정정 값이 LOT·라벨 수량이다', async () => {
     const { workOrderId, slots } = await fx.released('q_10', 100, 3);
     const [a, b, c] = slots.map((slot) => slot.lot_id);
@@ -125,56 +175,6 @@ describe('POP 실적 수량 정정 (e2e)', () => {
   });
 
   describe('이력이 있는 LOT 은 수량 정정을 막고 안내한다 — 사유만 정정은 된다', () => {
-    type History = 'received' | 'packed' | 'shipped' | 'split' | 'consumed';
-    const LABEL: Record<History, [string, string]> = {
-      received: ['입고', '입고를'], packed: ['포장', '포장을'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
-      consumed: ['다음 공정 투입', '다음 공정 투입을'],
-    };
-
-    async function withHistory(kind: History, lotId: bigint, other: bigint, workOrderId: bigint): Promise<void> {
-      const n = `${fx.prefix}-${fx.run}-${fx.wip.next()}`;
-      const item = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).item_id;
-      const location = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.gLocation } });
-      if (kind === 'received') {
-        const receipt = await prisma.goods_receipt.create({ data: {
-          goods_receipt_no: n, receipt_type_code: 'PRODUCT', plant_id: fx.wip.ids.plant, warehouse_id: location.warehouse_id,
-          receipt_datetime: new Date(AT(3)), status_code: 'POSTED',
-        } });
-        await prisma.goods_receipt_line.create({ data: {
-          goods_receipt_id: receipt.goods_receipt_id, line_no: 1, item_id: item, lot_id: lotId, receipt_qty: 10, uom_id: fx.uom,
-          quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', destination_location_id: location.location_id,
-        } });
-      } else if (kind === 'packed') {
-        const unit = await prisma.handling_unit.create({ data: { handling_unit_no: n, handling_unit_type_code: 'BOX', status_code: 'PACKED' } });
-        await prisma.handling_unit_content.create({ data: { handling_unit_id: unit.handling_unit_id, item_id: item, lot_id: lotId, qty: 10, uom_id: fx.uom } });
-      } else if (kind === 'shipped') {
-        const partner = await prisma.partner.create({ data: { partner_code: n, partner_name: n } });
-        const shipmentRequest = await prisma.shipment_request.create({ data: {
-          shipment_request_no: n, customer_id: partner.partner_id, ship_to_partner_id: partner.partner_id,
-          requested_ship_date: new Date('2026-11-28T00:00:00.000Z'), status_code: 'REGISTERED',
-        } });
-        const requestLine = await prisma.shipment_request_line.create({ data: {
-          shipment_request_id: shipmentRequest.shipment_request_id, line_no: 1, item_id: item, requested_qty: 10, uom_id: fx.uom,
-        } });
-        const shipment = await prisma.shipment.create({ data: { shipment_no: n, shipment_request_id: shipmentRequest.shipment_request_id, status_code: 'CONFIRMED', warehouse_id: location.warehouse_id } });
-        const line = await prisma.shipment_line.create({ data: {
-          shipment_id: shipment.shipment_id, shipment_request_line_id: requestLine.shipment_request_line_id, line_no: 1, item_id: item, shipped_qty: 10, uom_id: fx.uom,
-        } });
-        await prisma.shipment_lot_allocation.create({ data: { shipment_line_id: line.shipment_line_id, lot_id: lotId, allocated_qty: 10, uom_id: fx.uom } });
-      } else if (kind === 'split') {
-        await prisma.product_lot_split.create({ data: {
-          plant_id: fx.wip.ids.plant, parent_lot_id: lotId, child_lot_id: other, warehouse_id: location.warehouse_id, location_id: location.location_id,
-          split_qty: 3, uom_id: fx.uom,
-        } });
-      } else {
-        await prisma.material_consumption.create({ data: {
-          consumption_no: n, work_order_id: workOrderId, item_id: item, lot_id: lotId, consumption_type_code: 'NORMAL', input_qty: 4, uom_id: fx.uom,
-          occurred_at: new Date(AT(3)), status_code: 'CONFIRMED', idempotency_key: n,
-          worker_id: (await prisma.worker.findUniqueOrThrow({ where: { worker_no: fx.wip.workerNo } })).worker_id,
-        } });
-      }
-    }
-
     it.each(['received', 'packed', 'shipped', 'split', 'consumed'] as const)('%s', async (kind) => {
       const { workOrderId, slots } = await fx.released('q_10', 100, 2);
       const lot = slots[0].lot_id;
@@ -298,6 +298,54 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     expect(late.body.errors).toEqual([expect.objectContaining({
       field: 'workOrderId', code: 'STATE_LOCKED', message: '마감된 작업지시에는 실적을 추가할 수 없습니다.',
     })]);
+  });
+
+  describe('양품 0 원본을 양품 있게 정정 — 고른 LOT 에 전량 (사용자 결정 2026-12-03 (가))', () => {
+    /** 양품 0 · 불량 5 — LOT 배분이 없다. */
+    const defectOnly = (workOrderId: bigint) =>
+      fx.http().post(RESULTS).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
+        .send({ workOrderId: Number(workOrderId), uomId: Number(fx.uom), resultSourceCode: 'MANUAL', occurredAt: AT(2), goodQty: 0, defectQty: 5 })
+        .expect(201);
+
+    it('LOT 을 고르면 그 LOT 에 정정 양품 전량이 가고 LOT·라벨 수량에 반영된다 — 대기 슬롯은 활성이 된다', async () => {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+      const lot = slots[0].lot_id;
+      const original = await defectOnly(workOrderId);
+      expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot } })).lifecycle_status_code).toBe('WAITING');
+
+      const corrected = await correct(original.body.productionResultId, { reasonCode: 'REJUDGE', goodQty: 3, defectQty: 2, lotId: Number(lot) }).expect(201);
+
+      expect(corrected.body.lotAllocations).toEqual([{ lotId: Number(lot), lotNo: slots[0].lot_no, allocatedQty: 3 }]);
+      expect(await lotQty(lot)).toBe(3);
+      expect(await labelQty([lot])).toEqual([3]);
+      expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot } })).lifecycle_status_code).toBe('ACTIVE');
+    });
+
+    it('LOT 이 없으면 400 REQUIRED · 남의 W/O LOT 이면 400 INVALID · 이력 LOT 이면 이력 안내 400', async () => {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+      const other = await fx.released('q_10', 100, 1);
+      const original = await defectOnly(workOrderId);
+      const id = original.body.productionResultId;
+
+      const missing = await correct(id, { reasonCode: 'REJUDGE', goodQty: 3, defectQty: 2 }).expect(400);
+      expect(missing.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'REQUIRED' })]);
+      const foreign = await correct(id, { reasonCode: 'REJUDGE', goodQty: 3, defectQty: 2, lotId: Number(other.slots[0].lot_id) }).expect(400);
+      expect(foreign.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID' })]);
+      await withHistory('received', slots[0].lot_id, slots[0].lot_id, workOrderId);
+      const history = await correct(id, { reasonCode: 'REJUDGE', goodQty: 3, defectQty: 2, lotId: Number(slots[0].lot_id) }).expect(400);
+      expect(history.body.errors[0].message).toBe('이 LOT은 이미 입고되어 수량을 정정할 수 없습니다. 입고를 취소한 뒤 정정해 주세요.');
+      expect(await prisma.production_result.count({ where: { corrects_production_result_id: BigInt(id) } })).toBe(0);
+    });
+
+    it('이미 LOT 에 배분된 실적에 LOT 을 실으면 400 INVALID 다 — 무시하지 않는다', async () => {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 1);
+      const original = await record(workOrderId, 10, [[slots[0].lot_id, 10]]);
+
+      const rejected = await correct(original.body.productionResultId, { goodQty: 8, lotId: Number(slots[0].lot_id) }).expect(400);
+
+      expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID' })]);
+      expect(await lotQty(slots[0].lot_id)).toBe(10);
+    });
   });
 
   it('단말 범위 — 그 공정의 「실적 입력」이 꺼진 단말은 정정하지 못한다', async () => {
