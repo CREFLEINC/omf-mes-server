@@ -107,3 +107,49 @@ describe('InventoryAdjustmentService.post — 헤더 자물쇠', () => {
     expect(recorded.calls).toEqual([]);
   });
 });
+
+describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all-around#393)', () => {
+  it('실사 줄을 가리키는 조정 줄을 넣기 «전»에 실사 헤더를 FOR UPDATE 로 잠근다', async () => {
+    const order: string[] = [];
+    let lockSql = '';
+    let lockValues: unknown[] = [];
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        order.push('lock');
+        lockSql = strings.join('?');
+        lockValues = values;
+        return [];
+      },
+      inventory_adjustment: {
+        create: async () => {
+          order.push('create');
+          return { inventory_adjustment_id: 500n };
+        },
+      },
+    };
+    const service = new InventoryAdjustmentService(
+      {} as unknown as PrismaService,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+      new DocumentStateService(),
+    );
+    const write = (service as unknown as {
+      write: (...args: unknown[]) => Promise<bigint>;
+    }).write.bind(service);
+    const input = {
+      reasonCode: 'COUNT_VARIANCE',
+      inventoryCountId: 77,
+      lines: [{ locationId: 1, itemId: 2, adjustmentQty: -1, uomId: 3, inventoryCountLineId: 9 }],
+    };
+    const dimensions = [{ qualityStatusCode: 'GOOD', inventoryStatusCode: 'AVAILABLE' }];
+
+    await write(tx, input, dimensions, 'IA-1', { appUserId: 1 });
+
+    expect(order).toEqual(['lock', 'create']);
+    expect(lockSql).toContain('FROM inventory.inventory_count');
+    expect(lockSql).toContain('FOR UPDATE');
+    expect(lockValues).toEqual([77n]);
+  });
+});

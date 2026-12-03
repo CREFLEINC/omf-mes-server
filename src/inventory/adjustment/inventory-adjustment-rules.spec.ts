@@ -8,6 +8,7 @@ import {
   assertSinglePlant,
   itemScopeErrors,
   lineTargetErrors,
+  lockLinkedCount,
   resolveLineDimensions,
 } from './inventory-adjustment-rules';
 
@@ -343,5 +344,34 @@ describe('itemScopeErrors — 메뉴 범위 밖 품목(#375)', () => {
     await itemScopeErrors({ item: { findMany } } as unknown as PrismaService, [line()], undefined, 'items', errors);
     expect(findMany).not.toHaveBeenCalled();
     expect(errors).toEqual([]);
+  });
+});
+
+describe('lockLinkedCount — 실사 줄을 가리키는 조정은 실사 헤더를 잠근다 (omf-all-around#393)', () => {
+  const recorder = () => {
+    const calls: { sql: string; values: unknown[] }[] = [];
+    const tx = {
+      $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        calls.push({ sql: strings.join('?').replace(/\s+/g, ' ').trim(), values });
+        return [];
+      }),
+    } as unknown as Pick<Prisma.TransactionClient, '$queryRaw'>;
+    return { tx, calls };
+  };
+
+  it('실사 줄이 하나라도 있으면 그 실사 헤더를 FOR UPDATE 로 잠근다', async () => {
+    const { tx, calls } = recorder();
+    await lockLinkedCount(tx, COUNT, [line(), line({ inventoryCountLineId: COUNT_LINE })]);
+    expect(calls).toEqual([{
+      sql: 'SELECT inventory_count_id FROM inventory.inventory_count WHERE inventory_count_id = ? FOR UPDATE',
+      values: [BigInt(COUNT)],
+    }]);
+  });
+
+  it('실사 축이 없거나 실사 줄을 가리키지 않으면 잠그지 않는다', async () => {
+    const { tx, calls } = recorder();
+    await lockLinkedCount(tx, null, [line({ inventoryCountLineId: COUNT_LINE })]);
+    await lockLinkedCount(tx, COUNT, [line()]);
+    expect(calls).toEqual([]);
   });
 });
