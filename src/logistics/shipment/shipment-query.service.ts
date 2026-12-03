@@ -23,7 +23,7 @@ import {
  * `itemCode`·`warehouseId` 는 조인이 만드는 파생 칸이라 모양이 갈리면 두 화면이 다른 값을 그린다.
  */
 const ALLOCATION_SQL = `SELECT a.shipment_lot_allocation_id, a.shipment_line_id, a.lot_id,
-              a.handling_unit_id, a.allocated_qty, a.uom_id,
+              a.allocated_qty, a.uom_id,
               sl.shipment_id, sl.item_id, sl.shipment_request_line_id,
               COALESCE(s.warehouse_id, (SELECT gi.source_warehouse_id
                                           FROM logistics.goods_issue_line gil

@@ -43,8 +43,6 @@ export interface TransferLineWriteInput {
   uomId: bigint;
   fromLocationId: bigint;
   toLocationId: bigint;
-  /** A4 로 선 칸. 원장 라인(`PostingLine.handlingUnitId`)에 그대로 넘긴다. */
-  handlingUnitId: bigint | null;
 }
 
 export interface PostTransferIssueInput {
@@ -169,7 +167,6 @@ export async function postTransferIssue(
         },
         ownershipTypeCode: from.ownership_type_code,
         ...(from.owner_partner_id === null ? {} : { ownerPartnerId: Number(from.owner_partner_id) }),
-        ...(line.handlingUnitId === null ? {} : { handlingUnitId: Number(line.handlingUnitId) }),
       };
     }),
   });
@@ -232,7 +229,7 @@ export interface TransferArriveOrigin {
   /** 반출이 세운 값 — `IN_TRANSIT` 이다. */
   inventoryStatusCode: string;
   restoredInventoryStatusCode: string;
-  ownershipTypeCode: string; ownerPartnerId: bigint | null; handlingUnitId: bigint | null;
+  ownershipTypeCode: string; ownerPartnerId: bigint | null;
 }
 
 export interface TransferArriveLineInput {
@@ -328,7 +325,6 @@ export async function postTransferArrive(
       },
       ownershipTypeCode: origin.ownershipTypeCode,
       ...(origin.ownerPartnerId === null ? {} : { ownerPartnerId: Number(origin.ownerPartnerId) }),
-      ...(origin.handlingUnitId === null ? {} : { handlingUnitId: Number(origin.handlingUnitId) }),
     })),
   });
   if (posted.alreadyPosted) throw new Error(`도착 원장이 이미 있다: ${input.stockTransferNo}`);

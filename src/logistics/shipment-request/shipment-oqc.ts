@@ -12,7 +12,7 @@ import { SHIPMENT_REQUEST_LINE } from './shipment-progress';
  * `SHIPMENT_REQUEST_LINE`) — I-22 §5-2 정본이 `picks[].lotId` 라 못박았다. `shipment_lot_
  * allocation` 에서 세우면 라인이 피킹한 LOT 중 **이번 출하엔 배정되지 않은** LOT 의 불합격이
  * 안 보여, 검사 화면과 발행 대상 목록이 갈린다.
- * ⭐ 후보 «행»이 아니라 그 라인들의 예약 **전건**으로 센다 — 필터가 좁혀도(예: `handlingUnitId`)
+ * ⭐ 후보 «행»이 아니라 그 라인들의 예약 **전건**으로 센다 — 필터가 좁혀도
  * 같은 배분의 값이 필터에 따라 갈리면 안 된다.
  */
 

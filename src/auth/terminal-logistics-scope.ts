@@ -8,7 +8,6 @@ import {
   requestInBusinessUnitWhere,
 } from '../logistics/shipment-request/shipment-request-scope';
 import { PrismaService } from '../prisma/prisma.service';
-import { handlingUnitInPlant } from './handling-unit-plant';
 import { TerminalContext } from './terminal-context';
 import { currentSession } from './session-resolver.service';
 
@@ -138,7 +137,6 @@ export async function assertTerminalLogisticsScope(
   }));
   const transfer = async (v: unknown) => check(await prisma.stock_transfer.findFirst({ where: { stock_transfer_id: id(v), warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: plant }, warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plant } }, select: { stock_transfer_id: true } }));
   const workOrder = async (v: unknown) => check(await prisma.work_order.findFirst({ where: { work_order_id: id(v), production_line: { plant_id: plant } }, select: { work_order_id: true } }));
-  const handlingUnit = async (v: unknown) => check(await handlingUnitInPlant(prisma, id(v), plant));
   const purchaseOrderLine = async (v: unknown) => check(await prisma.purchase_order_line.findFirst({ where: { purchase_order_line_id: id(v), purchase_order: { plant_id: plant } }, select: { purchase_order_line_id: true } }));
   const goodsReceiptLine = async (v: unknown) => check(await prisma.goods_receipt_line.findFirst({ where: { goods_receipt_line_id: id(v), goods_receipt: { plant_id: plant } }, select: { goods_receipt_line_id: true } }));
   const goodsIssueLine = async (v: unknown) => check(await prisma.goods_issue_line.findFirst({ where: { goods_issue_line_id: id(v), goods_issue: { warehouse: { plant_id: plant } } }, select: { goods_issue_line_id: true } }));
@@ -155,7 +153,7 @@ export async function assertTerminalLogisticsScope(
     optional(warehouse, q.fromWarehouseId), optional(warehouse, q.toWarehouseId),
     optional(location, q.locationId), optional(lot, q.lotId), optional(worker, q.assignedWorkerId),
     optional(shipment, q.shipmentId), optional(issue, q.goodsIssueId), optional(workOrder, q.workOrderId),
-    optional(handlingUnit, q.handlingUnitId), optional(shipmentLine, q.shipmentLineId),
+    optional(shipmentLine, q.shipmentLineId),
   ]);
   if (q.plantId !== undefined && id(q.plantId) !== plant) throw denied();
 
@@ -277,7 +275,7 @@ export async function assertTerminalLogisticsScope(
     default: throw denied();
   }
 
-  if (isWrite(key)) await checkBodyResources(b, { warehouse, location, lot, worker, issue, inbound, inboundLine, pickOrder, putaway, shipment, transfer, workOrder, handlingUnit, purchaseOrderLine, goodsReceiptLine, goodsIssueLine, pickingLine, shipmentLine, stockTransferLine, shipmentAllocation }, plant);
+  if (isWrite(key)) await checkBodyResources(b, { warehouse, location, lot, worker, issue, inbound, inboundLine, pickOrder, putaway, shipment, transfer, workOrder, purchaseOrderLine, goodsReceiptLine, goodsIssueLine, pickingLine, shipmentLine, stockTransferLine, shipmentAllocation }, plant);
 }
 
 async function checkBodyResources(
@@ -292,7 +290,7 @@ async function checkBodyResources(
     assignedWorkerId: 'worker', goodsIssueId: 'issue', inboundReceiptId: 'inbound',
     inboundReceiptLineId: 'inboundLine', pickingOrderId: 'pickOrder', putawayTaskId: 'putaway',
     shipmentId: 'shipment', stockTransferId: 'transfer', workOrderId: 'workOrder',
-    handlingUnitId: 'handlingUnit', purchaseOrderLineId: 'purchaseOrderLine', goodsReceiptLineId: 'goodsReceiptLine',
+    purchaseOrderLineId: 'purchaseOrderLine', goodsReceiptLineId: 'goodsReceiptLine',
     goodsIssueLineId: 'goodsIssueLine', pickingLineId: 'pickingLine', shipmentLineId: 'shipmentLine',
     stockTransferLineId: 'stockTransferLine', originalShipmentLotAllocationId: 'shipmentAllocation',
   };

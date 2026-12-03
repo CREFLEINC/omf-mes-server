@@ -51,7 +51,7 @@ interface ArriveRow {
   to_warehouse_id: bigint | null; ledger_to_location_id: bigint | null;
   to_quality_status_code: string | null; to_inventory_status_code: string | null;
   from_inventory_status_code: string | null; ownership_type_code: string | null;
-  owner_partner_id: bigint | null; handling_unit_id: bigint | null;
+  owner_partner_id: bigint | null;
 }
 
 @Injectable()
@@ -184,7 +184,7 @@ function arriveRows(tx: Prisma.TransactionClient, stockTransferId: bigint): Prom
            l.from_location_id, l.to_location_id,
            il.to_warehouse_id, il.to_location_id AS ledger_to_location_id,
            il.to_quality_status_code, il.to_inventory_status_code, il.from_inventory_status_code,
-           il.ownership_type_code, il.owner_partner_id, il.handling_unit_id
+           il.ownership_type_code, il.owner_partner_id
       FROM logistics.stock_transfer_line l
       LEFT JOIN inventory.inventory_transaction_line il
              ON il.inventory_transaction_line_id = l.issue_transaction_line_id
@@ -246,7 +246,7 @@ function originOf(row: ArriveRow, transferNo: string): TransferArriveOrigin {
   return {
     warehouseId: wh, locationId: loc, qualityStatusCode: quality, inventoryStatusCode: inventory,
     restoredInventoryStatusCode: restored, ownershipTypeCode: ownership,
-    ownerPartnerId: row.owner_partner_id, handlingUnitId: row.handling_unit_id,
+    ownerPartnerId: row.owner_partner_id,
   };
 }
 

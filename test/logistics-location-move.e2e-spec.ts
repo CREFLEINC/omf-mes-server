@@ -90,23 +90,6 @@ describe('위치 이동 (e2e)', () => {
     await move([line(lot, ids.a, ids.b, 3)], 201);
   });
 
-  it('⛔ HU 에 담긴 LOT 은 400 STATE_LOCKED — 잔액만 옮기면 상자의 위치와 어긋난다', async () => {
-    const lot = await seedLot(10);
-    await prisma.handling_unit.create({
-      data: {
-        handling_unit_no: `${PREFIX}-HU-${RUN}-${seq}`,
-        handling_unit_type_code: 'PALLET',
-        status_code: 'PACKED',
-        location_id: ids.a,
-        handling_unit_content: { create: [{ item_id: ids.item, lot_id: lot, qty: 10, uom_id: ids.uom }] },
-      },
-    });
-
-    const rejected = await move([line(lot, ids.a, ids.b, 1)], 400);
-
-    expect(rejected.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'STATE_LOCKED' })]);
-  });
-
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   function line(lotId: bigint, from: bigint, to: bigint, qty: number): Record<string, unknown> {
@@ -248,9 +231,6 @@ describe('위치 이동 (e2e)', () => {
 
   async function cleanup(): Promise<void> {
     // ⛔ 원장·이동 전표·LOT 은 안 지운다 — 원장이 append-only 이고 그것들을 FK 로 잡는다.
-    await prisma.$executeRawUnsafe(`DELETE FROM inventory.handling_unit_content WHERE handling_unit_id IN (
-      SELECT handling_unit_id FROM inventory.handling_unit WHERE handling_unit_no LIKE '${PREFIX}%')`);
-    await prisma.$executeRawUnsafe(`DELETE FROM inventory.handling_unit WHERE handling_unit_no LIKE '${PREFIX}%'`);
     const target = await prisma.app_user.findUnique({ where: { login_id: LOGIN_ID } });
     if (target) {
       await prisma.idempotency_record.deleteMany({ where: { app_user_id: target.app_user_id } });

@@ -39,7 +39,6 @@ export interface StockTransferLineView {
   uomId: number;
   fromLocationId: number;
   toLocationId: number;
-  handlingUnitId: number | null;
 }
 
 export interface StockTransferDetail {
@@ -77,6 +76,5 @@ export function stockTransferLineView(row: StockTransferLineRow): StockTransferL
     uomId: Number(row.uom_id),
     fromLocationId: Number(row.from_location_id),
     toLocationId: Number(row.to_location_id),
-    handlingUnitId: row.handling_unit_id === null ? null : Number(row.handling_unit_id),
   };
 }

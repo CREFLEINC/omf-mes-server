@@ -20,11 +20,11 @@ const POSTED = 'POSTED';
 
 /**
  * 출발 끝점 — 입고 원장 라인의 `to_*` 를 **그대로 복제**한 것(지어내면 다른 차원을 깎는다).
- * ⭐ 앞 4칸은 `PostingEndpoint`, 뒤 3칸은 **라인 칸**이라 갈라 쓴다.
+ * ⭐ 앞 4칸은 `PostingEndpoint`, 뒤 2칸은 **라인 칸**이라 갈라 쓴다.
  */
 export interface PutawayOrigin {
   warehouseId: number; locationId: number; qualityStatusCode: string; inventoryStatusCode: string;
-  ownershipTypeCode: string; ownerPartnerId: number | null; handlingUnitId: number | null;
+  ownershipTypeCode: string; ownerPartnerId: number | null;
 }
 
 /** 출발 끝점 하나와 그 끝점에서 옮길 양 — 원장 한 줄이 된다. */
@@ -71,7 +71,6 @@ export async function postPutaway(
       },
       ownershipTypeCode: origin.ownershipTypeCode,
       ...(origin.ownerPartnerId === null ? {} : { ownerPartnerId: origin.ownerPartnerId }),
-      ...(origin.handlingUnitId === null ? {} : { handlingUnitId: origin.handlingUnitId }),
     })),
   });
   // 흡수가 오면 잔액은 안 옮겨졌는데 되짚기와 전이는 돈다 — 상태 자물쇠를 지나쳤다는 뜻이다.

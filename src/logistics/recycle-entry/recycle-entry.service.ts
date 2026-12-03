@@ -129,7 +129,7 @@ export class RecycleEntryService {
  *
  * ⚠ `Infinity`(JSON `1e400`)는 `decimalPlaces()` 가 `NaN` 이라 자릿수 검사를 **지나간다** —
  *   정수부 검사가 그것을 잡는다. 두 검사를 하나로 줄이면 그 갈래가 샌다.
- * ⭐ 선례 — `handling-unit.service.ts:292`(둘 다 막는다) · `shipment-pick.service.ts:183`(자릿수만).
+ * ⭐ 선례 — `shipment-pick.service.ts:183`(자릿수만).
  */
 function assertQuantity(quantity: number): void {
   const qty = new Prisma.Decimal(quantity);

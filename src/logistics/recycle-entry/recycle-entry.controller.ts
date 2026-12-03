@@ -18,8 +18,8 @@ export class RecycleEntryController {
   ) {}
 
   /**
-   * ⛔ **If-Match 를 안 받는다** — 새 자원이라 대조할 버전이 없다(C-9 · `handling-unit.controller.ts:79`
-   * 의 같은 판정). 가드는 `optional` 이라 헤더가 없으면 통과하고 있으면 기억만 해 무해하다.
+   * ⛔ **If-Match 를 안 받는다** — 새 자원이라 대조할 버전이 없다(C-9). 가드는 `optional` 이라
+   * 헤더가 없으면 통과하고 있으면 기억만 해 무해하다.
    * ⛔ **`setEtag` 를 부르지 않는다** — 계약 `responses['201'].headers` 가 «없다»(§1-1).
    */
   @Post()

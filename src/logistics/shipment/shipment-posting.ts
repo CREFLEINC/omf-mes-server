@@ -67,7 +67,6 @@ export interface ShipmentAllocationWrite {
   lotId: number;
   allocatedQty: number;
   uomId: number;
-  handlingUnitId?: number | null;
 }
 
 export interface ShipmentLineWrite {
@@ -325,8 +324,6 @@ async function writeShipmentLines(
           lot_id: BigInt(allocation.lotId),
           allocated_qty: allocation.allocatedQty,
           uom_id: BigInt(allocation.uomId),
-          handling_unit_id:
-            allocation.handlingUnitId == null ? null : BigInt(allocation.handlingUnitId),
         },
       });
       cursor += 1;

@@ -87,7 +87,6 @@ function fixture(
     document_issue_log: { update },
     lot: { findMany },
     serial_number: { findMany },
-    handling_unit: { findMany },
     goods_issue_line: { findMany },
     mold: { findMany },
     location: { findMany },

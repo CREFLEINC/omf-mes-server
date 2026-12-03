@@ -46,7 +46,7 @@ interface LockedTask {
   plant_id: bigint; warehouse_id: bigint; receipt_status_code: string | null;
   to_warehouse_id: bigint | null; to_location_id: bigint | null;
   to_quality_status_code: string | null; to_inventory_status_code: string | null;
-  ownership_type_code: string | null; owner_partner_id: bigint | null; handling_unit_id: bigint | null;
+  ownership_type_code: string | null; owner_partner_id: bigint | null;
 }
 
 /**
@@ -155,8 +155,7 @@ async function lockTask(tx: Tx, putawayTaskId: number): Promise<LockedTask> {
            COALESCE(r.plant_id, fw.plant_id) AS plant_id, COALESCE(r.warehouse_id, fw.warehouse_id) AS warehouse_id,
            r.status_code AS receipt_status_code,
            il.to_warehouse_id, il.to_location_id, il.to_quality_status_code,
-           il.to_inventory_status_code, il.ownership_type_code, il.owner_partner_id,
-           il.handling_unit_id
+           il.to_inventory_status_code, il.ownership_type_code, il.owner_partner_id
       FROM logistics.putaway_task t
       JOIN mdm.location fl ON fl.location_id = t.from_location_id
       JOIN mdm.warehouse fw ON fw.warehouse_id = fl.warehouse_id
@@ -202,7 +201,7 @@ function originOf(task: LockedTask): PutawayOrigin {
   return {
     warehouseId: Number(wh), locationId: Number(loc), qualityStatusCode: quality,
     inventoryStatusCode: inventory, ownershipTypeCode: ownership,
-    ownerPartnerId: id(task.owner_partner_id), handlingUnitId: id(task.handling_unit_id),
+    ownerPartnerId: id(task.owner_partner_id),
   };
 }
 
@@ -227,7 +226,7 @@ async function remainingAtOrigin(tx: Tx, task: LockedTask, actualLocationId: num
       origin: {
         warehouseId: Number(task.warehouse_id), locationId: Number(task.from_location_id),
         qualityStatusCode: row.quality_status_code, inventoryStatusCode: row.inventory_status_code,
-        ownershipTypeCode: row.ownership_type_code, ownerPartnerId: id(row.owner_partner_id), handlingUnitId: null,
+        ownershipTypeCode: row.ownership_type_code, ownerPartnerId: id(row.owner_partner_id),
       },
       qty,
     });

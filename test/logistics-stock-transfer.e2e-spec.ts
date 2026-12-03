@@ -51,7 +51,6 @@ interface LineBody {
   receivedQty: number;
   fromLocationId: number;
   toLocationId: number;
-  handlingUnitId: number | null;
 }
 interface DetailBody {
   stockTransfer: StockTransferBody & { stockTransferNo: string };
@@ -80,7 +79,6 @@ describe('재고 이동 조회 (e2e)', () => {
   let foreignLocationId: number;
   /** `warehouse2` 의 비활성 위치. */
   let inactiveLocationId: number;
-  let handlingUnitId: number;
 
   let srA: number;
   let srB: number;
@@ -231,9 +229,7 @@ describe('재고 이동 조회 (e2e)', () => {
 
   it('⭐ 원장 한 줄이 from=출발 위치 / to={도착 창고, 계획 도착 위치, IN_TRANSIT} 로 선다', async () => {
     const lot = await seedBalance(10);
-    // ⭐ A4 로 선 `handling_unit_id` 가 문서 라인 → 원장 라인까지 «관통»하는지 본다.
-    const body = await created({ ...draft(lot, 4), lines: [{ ...line(lot, 4), handlingUnitId }] });
-    expect(body.lines[0].handlingUnitId).toBe(handlingUnitId);
+    const body = await created(draft(lot, 4));
 
     const ledger = await ledgerLinesOf(body.stockTransfer.stockTransferNo);
     expect(ledger).toHaveLength(1);
@@ -245,7 +241,6 @@ describe('재고 이동 조회 (e2e)', () => {
       to_location_id: BigInt(location2Id),
       to_inventory_status_code: 'IN_TRANSIT',
       ownership_type_code: 'OWNED',
-      handling_unit_id: BigInt(handlingUnitId),
     });
     // 품질 상태는 서버가 고르지 않는다 — 잠근 잔액 행에서 되읽어 그대로 옮긴다.
     expect(ledger[0].to_quality_status_code).toBe(ledger[0].from_quality_status_code);
@@ -1471,16 +1466,6 @@ describe('재고 이동 조회 (e2e)', () => {
         status_code: 'EMPLOYED',
       },
     });
-    const handlingUnit = await prisma.handling_unit.create({
-      data: {
-        handling_unit_no: `${PREFIX}-HU1`,
-        handling_unit_type_code: 'PALLET',
-        warehouse_id: warehouse1.warehouse_id,
-        location_id: location1.location_id,
-        status_code: 'ACTIVE',
-      },
-    });
-    handlingUnitId = Number(handlingUnit.handling_unit_id);
   }
 
   async function makeUsers(): Promise<void> {
@@ -1557,9 +1542,6 @@ describe('재고 이동 조회 (e2e)', () => {
     await prisma.$executeRawUnsafe(`
       DELETE FROM inventory.inventory_balance
        WHERE warehouse_id IN (SELECT warehouse_id FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%')`);
-    await prisma.$executeRawUnsafe(
-      `DELETE FROM inventory.handling_unit WHERE handling_unit_no LIKE '${PREFIX}%'`,
-    );
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);

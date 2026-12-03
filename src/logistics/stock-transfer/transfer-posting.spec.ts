@@ -72,7 +72,6 @@ const line = (over: Partial<TransferLineWriteInput> = {}): TransferLineWriteInpu
   uomId: UOM,
   fromLocationId: FROM_LOC,
   toLocationId: TO_LOC,
-  handlingUnitId: null,
   ...over,
 });
 
@@ -163,16 +162,6 @@ describe('재고 이동 전기', () => {
     await postTransferIssue(tx, posting, input(), 1);
 
     expect(posted[0].lines[0].from).toMatchObject({ inventoryStatusCode: 'ON_HOLD' });
-  });
-
-  it('handlingUnitId 는 있을 때만 원장 라인에 실린다', async () => {
-    const { tx, posting, posted } = fake();
-    await postTransferIssue(tx, posting, input({ lines: [line({ handlingUnitId: 55n })] }), 1);
-    expect(posted[0].lines[0].handlingUnitId).toBe(55);
-
-    const plain = fake();
-    await postTransferIssue(plain.tx, plain.posting, input(), 1);
-    expect(plain.posted[0].lines[0]).not.toHaveProperty('handlingUnitId');
   });
 
   it('⭐ 도착 끝점 — from 은 반출 원장 라인의 to_* 복제고 to 의 inventory_status_code 는 반출 라인의 from_inventory_status_code 다', async () => {
@@ -295,7 +284,6 @@ const origin = (over: Partial<TransferArriveOrigin> = {}): TransferArriveOrigin 
   restoredInventoryStatusCode: 'ON_HOLD',
   ownershipTypeCode: 'CONSIGNMENT',
   ownerPartnerId: 9n,
-  handlingUnitId: null,
   ...over,
 });
 
