@@ -123,7 +123,7 @@ export class ProductionResultCorrectService {
     const plan = await planAllocations(tx, original.production_result_id, {
       before: original.good_qty, after: new Prisma.Decimal(quantities.good_qty),
     });
-    // 자물쇠 순서 W/O → 실적 → LOT — LOT 완료는 LOT 만 잡는다.
+    // 자물쇠 순서 W/O → 실적 → LOT — LOT 완료도 원천 W/O → LOT 순이다.
     await lockLots(tx, plan.changed);
     await assertNoLotHistory(tx, plan.changed);
 

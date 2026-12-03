@@ -74,12 +74,15 @@ SELECT wo.status_code AS work_order_status, count(*) AS partially_allocated_resu
  GROUP BY wo.status_code
  ORDER BY 1;
 
--- ⑤ 정정 사유 그룹에 이미 있던 값 — 마이그레이션이 그룹을 시스템 코드로 바꾸고 5값을 넣는다. 그 밖의 값(고객이 넣은 값)이 있으면
---    서버 대조는 통과하지만 시스템 코드라 화면에서 고치거나 끌 수 없다 — 쓸지 정한다. 이미 그 값을 쓴 정정본 수도 함께 본다.
-SELECT cv.code, cv.code_name, cv.is_active,
+-- ⑤ 정정 사유 그룹에 이미 있던 값 — 마이그레이션이 그룹을 시스템 코드로 바꾸고 5값을 넣는다(ON CONFLICT DO NOTHING).
+--    5값이 이미 있으면 옛 이름이 그대로 남는다 — expected_name 과 다르면 이름을 맞출지 정한다. 5값 밖의 값(고객이 넣은 값)은
+--    서버 대조는 통과하지만 시스템 코드라 화면에서 고치거나 끌 수 없다 — 쓸지 정한다. 그 값을 쓴 정정본 수도 함께 본다.
+SELECT cv.code, cv.code_name, cv.name_vi, cv.is_active, e.expected_name,
+       CASE WHEN e.code IS NULL THEN 'CUSTOMER' WHEN cv.code_name <> e.expected_name THEN 'NAME_DIFFERS' ELSE 'OK' END AS check_result,
        (SELECT count(*) FROM production.production_result pr WHERE pr.correct_reason_code = cv.code) AS used_by_corrections
   FROM mdm.code_value cv
   JOIN mdm.code_group cg ON cg.code_group_id = cv.code_group_id
+  LEFT JOIN (VALUES ('MISENTRY', '오기입'), ('ACTUAL_QTY_DIFF', '실수량 차이'), ('REJUDGE', '양품·불량 재판정'),
+                    ('DUPLICATE_ENTRY', '중복 입력'), ('OTHER', '기타')) AS e(code, expected_name) ON e.code = cv.code
  WHERE cg.group_code = 'PRODUCTION_RESULT_CORRECT_REASON'
-   AND cv.code NOT IN ('MISENTRY', 'ACTUAL_QTY_DIFF', 'REJUDGE', 'DUPLICATE_ENTRY', 'OTHER')
  ORDER BY cv.display_order, cv.code;

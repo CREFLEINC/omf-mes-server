@@ -126,7 +126,7 @@ interface LockedLot {
 
 /**
  * 원천 W/O 를 LOT 보다 «먼저» 잠근다 — 실적 정정이 W/O → 실적 → LOT 순으로 잠그므로, LOT 을 먼저 잡고 미달 사유를 쓰려 W/O 를
- * 기다리면 교착한다. 생산 LOT 이 아니면 잡을 W/O 가 없다(뒤에서 거절된다).
+ * 기다리면 교착한다. 생산 LOT 이 아니면 잡을 W/O 가 없다(뒤에서 거절된다). 바꾸는 칸이 키가 아닌 미달 사유뿐이라 NO KEY 다.
  */
 async function lockSourceWorkOrder(tx: Tx, lotId: number): Promise<void> {
   await tx.$queryRaw`
@@ -134,7 +134,7 @@ async function lockSourceWorkOrder(tx: Tx, lotId: number): Promise<void> {
       FROM production.work_order w
       JOIN trace.lot l ON l.source_id = w.work_order_id AND l.source_type_code = ${WORK_ORDER_LOT_SOURCE}
      WHERE l.lot_id = ${BigInt(lotId)}
-       FOR UPDATE OF w`;
+       FOR NO KEY UPDATE OF w`;
 }
 
 /** ⛔ `SELECT … FOR UPDATE` — 읽고 판정하고 쓰는 사이에 같은 LOT 이 완료되면 재완료 게이트가 옛 값을 본다. */
