@@ -239,9 +239,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /trace/product-lot-flows': ['W-02-09'],
   'GET /trace/lots/{lotId}/forward-flow': ['W-02-09'],
   'GET /trace/lots/{lotId}/backward-flow': ['W-02-09'],
-  // 같은 화면의 기간별 이력 중 투입·포장(장부 P-151).
+  // 같은 화면의 기간별 이력 중 투입(장부 P-151).
   'GET /trace/material-input-lines': ['W-02-09'],
-  'GET /trace/packing-lines': ['W-02-09'],
   // 자재 기준 생산 추적(W-02-13)·제품 기준 역추적(W-02-14) — 피처 015 · omf-all-around#355. 설계 밖 화면이라 그 화면만 연다.
   // 번호 풀기는 두 화면이 함께 쓰고 서비스가 direction 에 맞는 권한을 다시 본다(contracts 머리).
   'GET /trace/material-trace-lots': ['W-02-13'],

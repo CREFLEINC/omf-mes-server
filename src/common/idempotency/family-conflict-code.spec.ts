@@ -158,7 +158,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // MES 직접 등록과 배포 전 확정 취소가 추가된다.
     // 실적 정정 상신 `:request-approval` 1건을 뺐다(실적 정정 POP 전환 · 사용자 2026-12-02): 67 → 66.
     // 출하 단위 마감 `:close` 1건을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 66 → 65.
-    expect(sites.filter((site) => site.passes)).toHaveLength(65);
+    // 배분 포장 PUT 1건을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 65 → 64.
+    expect(sites.filter((site) => site.passes)).toHaveLength(64);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {

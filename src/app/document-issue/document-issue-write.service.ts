@@ -13,7 +13,6 @@ import {
 } from "./document-issue-create-rules";
 import { lockDocumentIssueGoodsIssueTargets } from "./document-issue-goods-issue-lock";
 import { lockDocumentIssueInspectionTargets } from "./document-issue-inspection-lock";
-import { lockDeliveryAllocations } from './document-issue-delivery';
 import { loadDocumentIssueReasons } from "./document-issue-query.service";
 import {
   DocumentIssueSequence,
@@ -64,7 +63,6 @@ export class DocumentIssueWriteService {
       await lockSimpleDocumentIssueTargets(tx, targets),
       await lockDocumentIssueGoodsIssueTargets(tx, targets),
       await lockDocumentIssueInspectionTargets(tx, targets),
-      await lockDeliveryAllocations(tx, targets, context.terminalId, context.workerNo),
     );
     const sequences = await nextDocumentIssueSequences(
       tx,

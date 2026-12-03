@@ -126,8 +126,6 @@ export const PERMISSIONS: readonly Permission[] = [
   // 04 제품 출하
   { code: 'M-04-01', name: '제품LOT 피킹 스캔', groupCode: '04' },
   { code: 'M-04-04', name: '제품입고·적치', groupCode: '04' },
-  { code: 'P-04-01', name: 'Packing(P&P) 실적 등록', groupCode: '04' },
-  { code: 'P-04-02', name: '납품·포장 라벨 출력', groupCode: '04' },
   { code: 'P-04-03', name: '재작업 실적 등록', groupCode: '04' },
   // ⚠ 생성기 산출물이 아니다 — 설계 밖 POP 화면이라 손으로 넣었다(사용자 결정 · 장부 P-80).
   { code: 'P-04-06', name: 'OQC 출하검사 판정', groupCode: '04' },
