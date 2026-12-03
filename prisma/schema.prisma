@@ -33,7 +33,6 @@ model app_user {
   document_issue_log                                     document_issue_log[]                 @relation("document_issue_log_issued_by")
   reported_document_issue_log                            document_issue_log[]                 @relation("document_issue_log_print_reported_by")
   exception_case                                         exception_case[]
-  handling_unit_repack_event                             handling_unit_repack_event[]
   idempotency_record                                     idempotency_record[]
   notice_notice_closed_byToapp_user                      notice[]                           @relation("notice_closed_byToapp_user")
   notice_notice_published_byToapp_user                   notice[]                           @relation("notice_published_byToapp_user")
@@ -48,7 +47,6 @@ model app_user {
   user_data_scope                                        user_data_scope[]
   user_role                                              user_role[]
   worker_lease                                           worker_lease[]
-  handling_unit_reconfiguration                          handling_unit_reconfiguration[]
   inventory_count_line                                   inventory_count_line[]
   goods_issue                                            goods_issue[]
   goods_issue_spare_line                                 goods_issue_spare_line[]
@@ -80,8 +78,6 @@ model app_user {
   lot_hold_lot_hold_held_byToapp_user                    lot_hold[]                         @relation("lot_hold_held_byToapp_user")
   lot_hold_lot_hold_released_byToapp_user                lot_hold[]                         @relation("lot_hold_released_byToapp_user")
   lot_status_event                                       lot_status_event[]
-  shipping_unit                                          shipping_unit[]
-  shipping_unit_handling_unit                            shipping_unit_handling_unit[]
   item_resource_map_created_byToapp_user item_resource_map[] @relation("item_resource_map_created_byToapp_user")
   item_resource_map_updated_byToapp_user item_resource_map[] @relation("item_resource_map_updated_byToapp_user")
   lot_four_m_change_created_byToapp_user lot_four_m_change[] @relation("lot_four_m_change_created_byToapp_user")
@@ -563,59 +559,6 @@ model erp_outbound_row {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model handling_unit {
-  handling_unit_id                                                                                   BigInt                          @id @default(autoincrement())
-  handling_unit_no                                                                                   String                          @unique @db.VarChar(100)
-  handling_unit_type_code                                                                            String                          @db.VarChar(50)
-  parent_handling_unit_id                                                                            BigInt?
-  warehouse_id                                                                                       BigInt?
-  location_id                                                                                        BigInt?
-  status_code                                                                                        String                          @db.VarChar(50)
-  created_at                                                                                         DateTime                        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by                                                                                         BigInt?
-  updated_at                                                                                         DateTime                        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  updated_by                                                                                         BigInt?
-  version_no                                                                                         Int                             @default(1)
-  location                                                                                           location?                       @relation(fields: [location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
-  parent_handling_unit                                                                               handling_unit?                  @relation("handling_unitTohandling_unit", fields: [parent_handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  child_handling_units                                                                               handling_unit[]                 @relation("handling_unitTohandling_unit")
-  warehouse                                                                                          warehouse?                      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
-  handling_unit_content                                                                              handling_unit_content[]
-  handling_unit_repack_event_line                                                                    handling_unit_repack_event_line[]
-  handling_unit_reconfiguration_handling_unit_reconfiguration_source_handling_unit_idTohandling_unit handling_unit_reconfiguration[] @relation("handling_unit_reconfiguration_source_handling_unit_idTohandling_unit")
-  handling_unit_reconfiguration_handling_unit_reconfiguration_target_handling_unit_idTohandling_unit handling_unit_reconfiguration[] @relation("handling_unit_reconfiguration_target_handling_unit_idTohandling_unit")
-  inventory_transaction_line                                                                         inventory_transaction_line[]
-  shipment_lot_allocation                                                                            shipment_lot_allocation[]
-  shipping_unit_handling_unit                                                                        shipping_unit_handling_unit?
-  stock_transfer_line                                                                                stock_transfer_line[]
-
-  @@index([warehouse_id], map: "ix_handling_unit_warehouse")
-  @@index([location_id], map: "ix_handling_unit_location")
-  @@schema("inventory")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model handling_unit_content {
-  handling_unit_content_id BigInt        @id @default(autoincrement())
-  handling_unit_id         BigInt
-  item_id                  BigInt
-  lot_id                   BigInt
-  qty                      Decimal       @db.Decimal(20, 6)
-  uom_id                   BigInt
-  created_at               DateTime      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by               BigInt?
-  handling_unit            handling_unit @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  item                     item          @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
-  lot                      lot           @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
-  uom                      uom           @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([handling_unit_id, item_id, lot_id], map: "uq_handling_unit_content")
-  @@index([lot_id], map: "ix_handling_unit_content_lot")
-  @@index([created_at], map: "ix_handling_unit_content_created_at")
-  @@schema("inventory")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model inventory_adjustment {
   inventory_adjustment_id   BigInt                      @id @default(autoincrement())
   inventory_adjustment_no   String                      @unique @db.VarChar(100)
@@ -818,14 +761,12 @@ model inventory_transaction_line {
   to_inventory_status_code                                                                        String?                     @db.VarChar(50)
   ownership_type_code                                                                             String                      @db.VarChar(50)
   owner_partner_id                                                                                BigInt?
-  handling_unit_id                                                                                BigInt?
   from_qty_after_transaction                                                                      Decimal?                    @db.Decimal(20, 6)
   to_qty_after_transaction                                                                        Decimal?                    @db.Decimal(20, 6)
   created_at                                                                                      DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                                                      BigInt?
   inventory_adjustment_line                                                                       inventory_adjustment_line[]
   inventory_transaction                                                                           inventory_transaction       @relation(fields: [inventory_transaction_id, business_date], references: [inventory_transaction_id, business_date], onDelete: NoAction, onUpdate: NoAction, map: "fk_inventory_transaction_line_header")
-  handling_unit                                                                                   handling_unit?              @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_inventory_transaction_line_hu")
   location_inventory_transaction_line_from_location_idTolocation                                  location?                   @relation("inventory_transaction_line_from_location_idTolocation", fields: [from_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse_inventory_transaction_line_from_warehouse_idTowarehouse                               warehouse?                  @relation("inventory_transaction_line_from_warehouse_idTowarehouse", fields: [from_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   item                                                                                            item                        @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
@@ -1542,46 +1483,9 @@ model shipment {
   completed_worker                         worker?          @relation("shipment_completed_worker", fields: [completed_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   shipment_request_lot                     shipment_request_lot[]
   shipment_line                            shipment_line[]
-  shipping_unit                            shipping_unit[]
 
   @@index([warehouse_id], map: "ix_shipment_warehouse")
   @@index([shipped_at], map: "ix_shipment_shipped_at")
-  @@schema("logistics")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model shipping_unit {
-  shipping_unit_id            BigInt                        @id @default(autoincrement())
-  shipping_unit_no            String                        @unique @db.VarChar(100)
-  shipment_id                 BigInt
-  shipping_unit_type_code     String                        @db.VarChar(50)
-  status_code                 String                        @db.VarChar(50)
-  closed_at                   DateTime?                     @db.Timestamptz(6)
-  closed_by                   BigInt?
-  created_at                  DateTime                      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by                  BigInt?
-  updated_at                  DateTime                      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  updated_by                  BigInt?
-  version_no                  Int                           @default(1)
-  app_user                    app_user?                     @relation(fields: [closed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
-  shipment                    shipment                      @relation(fields: [shipment_id], references: [shipment_id], onDelete: NoAction, onUpdate: NoAction)
-  shipping_unit_handling_unit shipping_unit_handling_unit[]
-
-  @@index([shipment_id], map: "ix_shipping_unit_shipment")
-  @@schema("logistics")
-}
-
-model shipping_unit_handling_unit {
-  handling_unit_id BigInt        @id
-  shipping_unit_id BigInt
-  seq              Int
-  added_at         DateTime      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  added_by         BigInt?
-  app_user         app_user?     @relation(fields: [added_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
-  handling_unit    handling_unit @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  shipping_unit    shipping_unit @relation(fields: [shipping_unit_id], references: [shipping_unit_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@index([shipping_unit_id, seq], map: "ix_shipping_unit_handling_unit_unit")
   @@schema("logistics")
 }
 
@@ -1610,23 +1514,20 @@ model shipment_line {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model shipment_lot_allocation {
   shipment_lot_allocation_id BigInt               @id @default(autoincrement())
   shipment_line_id           BigInt
   lot_id                     BigInt
-  handling_unit_id           BigInt?
-  delivery_label_no          String?              @unique(map: "uq_shipment_lot_allocation_delivery_label_no") @db.VarChar(50)
   allocated_qty              Decimal              @db.Decimal(20, 6)
   uom_id                     BigInt
   created_at                 DateTime             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                 BigInt?
   goods_receipt_line         goods_receipt_line[]
-  handling_unit              handling_unit?       @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
   lot                        lot                  @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
   shipment_line              shipment_line        @relation(fields: [shipment_line_id], references: [shipment_line_id], onDelete: NoAction, onUpdate: NoAction)
   uom                        uom                  @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@unique([shipment_line_id, lot_id], map: "uq_shipment_lot_allocation")
   @@index([lot_id, shipment_line_id], map: "ix_shipment_lot")
   @@schema("logistics")
 }
@@ -1834,8 +1735,6 @@ model stock_transfer_line {
   receipt_transaction_line_id                                                                            BigInt?
   created_at                                                                                             DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                                                             BigInt?
-  handling_unit_id                                                                                       BigInt?
-  handling_unit                                                                                          handling_unit?              @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
   location_stock_transfer_line_from_location_idTolocation                                                location                    @relation("stock_transfer_line_from_location_idTolocation", fields: [from_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   inventory_transaction_line_stock_transfer_line_issue_transaction_line_idToinventory_transaction_line   inventory_transaction_line? @relation("stock_transfer_line_issue_transaction_line_idToinventory_transaction_line", fields: [issue_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
   item                                                                                                   item                        @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
@@ -2178,9 +2077,6 @@ model item {
   default_package_count                                Int?
   operation_policy                                     operation_policy[]
   outbound_item_setting                                outbound_item_setting[]
-  handling_unit_content                                handling_unit_content[]
-  handling_unit_repack_event_line                      handling_unit_repack_event_line[]
-  handling_unit_reconfiguration_line                   handling_unit_reconfiguration_line[]
   inventory_adjustment_line                            inventory_adjustment_line[]
   inventory_balance                                    inventory_balance[]
   inventory_count_line                                 inventory_count_line[]
@@ -2348,7 +2244,6 @@ model location {
   item_restricted                                                                   Boolean                      @default(false)
   location_item                                                                     location_item[]
   material_return_line                                                              material_return_line[]
-  handling_unit                                                                     handling_unit[]
   inventory_adjustment_line                                                         inventory_adjustment_line[]
   inventory_balance                                                                 inventory_balance[]
   inventory_count_line                                                              inventory_count_line[]
@@ -2748,10 +2643,6 @@ model uom {
   updated_at                                                    DateTime                             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by                                                    BigInt?
   version_no                                                    Int                                  @default(1)
-  handling_unit_content                                         handling_unit_content[]
-  handling_unit_repack_event_line_uom_before                    handling_unit_repack_event_line[]    @relation("handling_unit_repack_event_line_uom_before")
-  handling_unit_repack_event_line_uom_after                     handling_unit_repack_event_line[]    @relation("handling_unit_repack_event_line_uom_after")
-  handling_unit_reconfiguration_line                            handling_unit_reconfiguration_line[]
   inventory_adjustment_line                                     inventory_adjustment_line[]
   inventory_balance                                             inventory_balance[]
   inventory_count_line                                          inventory_count_line[]
@@ -2846,7 +2737,6 @@ model warehouse {
   alias_name                                                                         String?                      @db.VarChar(200)
   /// 창고 위치 코드 — 위치 코드 앞에 붙는다({창고 위치 코드}-Z01). 모든 창고에서 유일, 등록 뒤 바꾸지 않는다(omf-all-around#292)
   location_prefix                                                                    String                       @unique(map: "uq_warehouse_location_prefix") @default(dbgenerated("mdm.new_location_prefix()")) @db.VarChar(6)
-  handling_unit                                                                      handling_unit[]
   inventory_balance                                                                  inventory_balance[]
   inventory_count                                                                    inventory_count[]
   inventory_reservation                                                              inventory_reservation[]
@@ -2910,7 +2800,6 @@ model worker {
   issued_document_issue_log      document_issue_log[]             @relation("document_issue_log_issued_worker")
   attachment                     attachment[]
   counted_inventory_lines         inventory_count_line[]
-  performed_repack_events         handling_unit_repack_event[]
   reported_document_issue_log    document_issue_log[]             @relation("document_issue_log_print_reported_worker")
   app_user                       app_user?                        @relation(fields: [app_user_id], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
   business_unit                  business_unit                    @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
@@ -4548,10 +4437,7 @@ model lot {
   lifecycle_status_code                            String?                              @db.VarChar(50)
   completed_at                                     DateTime?                            @db.Timestamptz(6)
   document_issue_log                               document_issue_log[]
-  handling_unit_content                            handling_unit_content[]
-  handling_unit_repack_event_line                  handling_unit_repack_event_line[]
   inbound_receipt_line                             inbound_receipt_line[]
-  handling_unit_reconfiguration_line               handling_unit_reconfiguration_line[]
   inventory_adjustment_line                        inventory_adjustment_line[]
   inventory_balance                                inventory_balance[]
   inventory_count_line                             inventory_count_line[]
@@ -5212,44 +5098,6 @@ model record_provenance {
   @@unique([entity_type_code, entity_id, source_system_code], map: "uq_record_provenance")
   @@index([integration_message_id], map: "ix_record_provenance_message")
   @@schema("integration")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model handling_unit_reconfiguration {
-  handling_unit_reconfiguration_id                                                   BigInt                               @id @default(autoincrement())
-  reconfiguration_no                                                                 String                               @unique @db.VarChar(100)
-  reconfiguration_type_code                                                          String                               @db.VarChar(50)
-  source_handling_unit_id                                                            BigInt
-  target_handling_unit_id                                                            BigInt
-  reason_code                                                                        String                               @db.VarChar(50)
-  performed_at                                                                       DateTime                             @db.Timestamptz(6)
-  performed_by                                                                       BigInt?
-  created_at                                                                         DateTime                             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  app_user                                                                           app_user?                            @relation(fields: [performed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
-  handling_unit_handling_unit_reconfiguration_source_handling_unit_idTohandling_unit handling_unit                        @relation("handling_unit_reconfiguration_source_handling_unit_idTohandling_unit", fields: [source_handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  handling_unit_handling_unit_reconfiguration_target_handling_unit_idTohandling_unit handling_unit                        @relation("handling_unit_reconfiguration_target_handling_unit_idTohandling_unit", fields: [target_handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  handling_unit_reconfiguration_line                                                 handling_unit_reconfiguration_line[]
-
-  @@schema("inventory")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model handling_unit_reconfiguration_line {
-  handling_unit_reconfiguration_line_id BigInt                        @id @default(autoincrement())
-  handling_unit_reconfiguration_id      BigInt
-  line_no                               Int
-  item_id                               BigInt
-  lot_id                                BigInt
-  moved_qty                             Decimal                       @db.Decimal(20, 6)
-  uom_id                                BigInt
-  created_at                            DateTime                      @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  handling_unit_reconfiguration         handling_unit_reconfiguration @relation(fields: [handling_unit_reconfiguration_id], references: [handling_unit_reconfiguration_id], onDelete: NoAction, onUpdate: NoAction, map: "handling_unit_reconfiguration_handling_unit_reconfiguratio_fkey")
-  item                                  item                          @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
-  lot                                   lot                           @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
-  uom                                   uom                           @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([handling_unit_reconfiguration_id, line_no], map: "uq_handling_unit_reconfiguration_line")
-  @@schema("inventory")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -6174,51 +6022,6 @@ model interface_column_mapping {
 
   @@unique([interface_definition_id, sequence_no], map: "uq_interface_column_mapping")
   @@schema("integration")
-}
-
-/// 계약 `HandlingUnitRepackEvent` — I-16. 헤더에 `handling_unit_id` 를 두지 않는다:
-/// `MERGE` 는 원본이 여럿이라 헤더 한 칸으로 못 가리키고, 라인이 이미 전건을 담는다.
-model handling_unit_repack_event {
-  handling_unit_repack_event_id BigInt                            @id @default(autoincrement())
-  repack_type_code              String                            @db.VarChar(50)
-  performed_by                  BigInt?
-  performed_worker_id           BigInt?
-  occurred_at                   DateTime                          @db.Timestamptz(6)
-  created_at                    DateTime                          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  app_user                      app_user?                         @relation(fields: [performed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
-  performed_worker              worker?                           @relation(fields: [performed_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
-  lines                         handling_unit_repack_event_line[]
-
-  @@index([performed_worker_id], map: "ix_handling_unit_repack_event_worker")
-  @@schema("inventory")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// 계약 `HandlingUnitRepackEventLine`. ⭐ `uom_id_before`·`uom_id_after` 는 계약에 «없는»
-/// 칸이다(통보 165) — 서버가 채우고 서버만 읽는다. ⛔ 응답 뷰에 싣지 않는다.
-model handling_unit_repack_event_line {
-  handling_unit_repack_event_line_id BigInt                     @id @default(autoincrement())
-  handling_unit_repack_event_id      BigInt
-  line_no                            Int
-  handling_unit_id                   BigInt
-  role_code                          String                     @db.VarChar(50)
-  item_id                            BigInt
-  lot_id                             BigInt
-  qty_before                         Decimal                    @db.Decimal(20, 6)
-  qty_after                          Decimal                    @db.Decimal(20, 6)
-  uom_id_before                      BigInt?
-  uom_id_after                       BigInt?
-  created_at                         DateTime                   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  handling_unit_repack_event         handling_unit_repack_event @relation(fields: [handling_unit_repack_event_id], references: [handling_unit_repack_event_id], onDelete: NoAction, onUpdate: NoAction, map: "handling_unit_repack_event_li_handling_unit_repack_event_i_fkey")
-  handling_unit                      handling_unit              @relation(fields: [handling_unit_id], references: [handling_unit_id], onDelete: NoAction, onUpdate: NoAction)
-  item                               item                       @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
-  lot                                lot                        @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
-  uom_before                         uom?                       @relation("handling_unit_repack_event_line_uom_before", fields: [uom_id_before], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-  uom_after                          uom?                       @relation("handling_unit_repack_event_line_uom_after", fields: [uom_id_after], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([handling_unit_repack_event_id, line_no], map: "uq_handling_unit_repack_event_line")
-  @@index([handling_unit_id, handling_unit_repack_event_id], map: "ix_handling_unit_repack_event_line_hu")
-  @@schema("inventory")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

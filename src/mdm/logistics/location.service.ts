@@ -15,7 +15,6 @@ import { Editability, PUTAWAY_STAGING, ReferenceQuery, Referrer, aliasOf, countR
  * e2e 가 같은 질의로 다시 뽑아 대조한다(#116 과 같은 장치).
  */
 export const LOCATION_REFERRERS: readonly Referrer[] = [
-  ['inventory.handling_unit', 'location_id'],
   ['inventory.inventory_adjustment_line', 'location_id'],
   ['inventory.inventory_balance', 'location_id'],
   ['inventory.inventory_count_line', 'location_id'],

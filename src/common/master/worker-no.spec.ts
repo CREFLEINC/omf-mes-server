@@ -41,8 +41,8 @@ const SHARED = 'common/master/worker-no.ts';
  * ⭐ **그때까지 새 자리를 넣는 규칙 — 「형제를 따른다」**: 같은 도메인의 같은 종류 쓰기가 쓰는
  * 갈래를 쓴다. `recycle-entry` 를 실재 쪽에 넣은 근거가 그것이다(재고를 늘리는 물류 쓰기
  * `putaway-complete`·`transfer-arrive`·`stock-transfer` 가 전부 실재까지 본다 · #576 리뷰 m-1).
- * ⛔ **「사번 칸이 있나」로 고르지 마라** — 실재 쪽 열여섯 중 `stock_transfer`·`handling_unit`·
- * `recycle_entry` 는 worker 칸이 **0개**다. 그 기준은 이미 표와 안 맞는다.
+ * ⛔ **「사번 칸이 있나」로 고르지 마라** — 실재 쪽의 `stock_transfer`·`recycle_entry` 는
+ * worker 칸이 **0개**다. 그 기준은 이미 표와 안 맞는다.
  */
 
 /** **형식만 본다** — `mdm.worker` 를 조회하지 않는다. */

@@ -40,7 +40,6 @@ function ledgerLine(over: Row = {}): Row {
     to_inventory_status_code: 'AVAILABLE',
     ownership_type_code: 'OWNED',
     owner_partner_id: null,
-    handling_unit_id: null,
     from_qty_after_transaction: null,
     to_qty_after_transaction: null,
     created_at: AT,
