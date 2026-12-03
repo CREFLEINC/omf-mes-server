@@ -248,7 +248,8 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
          SELECT im.integration_message_id FROM integration.integration_message im
           WHERE im.direction_code = ${OUTBOX_DIRECTION} AND im.status_code = ${MESSAGE_STATUS.PENDING}
             AND im.available_at <= ${now} AND im.interface_code = ANY(${[...this.builders.keys()]})
-            AND NOT (im.interface_code = ${IF_WO_CLOSE} AND im.sent_at IS NULL AND EXISTS (
+            -- MES W/O 대상만 본다 — 재고 직접 등록(STOCK_DIRECT_REGISTRATION)의 id 가 우연히 같은 W/O 를 가리키지 않게.
+            AND NOT (im.interface_code = ${IF_WO_CLOSE} AND im.target_type_code = 'WORK_ORDER' AND im.sent_at IS NULL AND EXISTS (
               SELECT 1 FROM production.work_order w
               JOIN planning.production_plan p USING (production_plan_id)
               JOIN planning.production_order o USING (production_order_id)

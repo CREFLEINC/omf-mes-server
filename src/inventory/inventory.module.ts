@@ -6,6 +6,7 @@ import { DocumentStateModule } from '../core/document-state';
 import { InventoryPostingModule } from '../core/inventory-posting';
 import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
+import { OutboxModule } from '../core/outbox';
 import { PrismaModule } from '../prisma/prisma.module';
 import { InventoryAdjustmentController } from './adjustment/inventory-adjustment.controller';
 import { InventoryAdjustmentQueryService } from './adjustment/inventory-adjustment-query.service';
@@ -18,6 +19,7 @@ import { DirectRegistrationLotController } from './direct-registration/direct-re
 import { DirectRegistrationLotQueryService } from './direct-registration/direct-registration-lot-query.service';
 import { StockDirectRegistrationController } from './direct-registration/stock-direct-registration.controller';
 import { StockDirectRegistrationQueryService } from './direct-registration/stock-direct-registration-query.service';
+import { StockDirectRegistrationLinkService } from './direct-registration/stock-direct-registration-link.service';
 import { StockDirectRegistrationService } from './direct-registration/stock-direct-registration.service';
 import { InventoryCountCloseService } from './count/inventory-count-close.service';
 import { InventoryCountCreateService } from './count/inventory-count-create.service';
@@ -52,6 +54,8 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     DocumentStateModule,
     // 재고 직접 등록(omf-all-around#376) — 반영이 LOT 을 만든다.
     LotRegistryModule,
+    // 반영 뒤 ERP 문서 연결이 구매입고 · 생산입고를 적재한다(omf-all-around#383).
+    OutboxModule,
   ],
   controllers: [
     InventoryTransactionController,
@@ -82,6 +86,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     StockDirectRegistrationQueryService,
     DirectRegistrationLotQueryService,
     StockDirectRegistrationService,
+    StockDirectRegistrationLinkService,
   ],
 })
 export class InventoryModule {}

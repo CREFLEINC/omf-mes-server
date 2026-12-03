@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Param,
   ParseIntPipe,
@@ -27,6 +28,7 @@ import {
   StockDirectRegistrationView,
 } from './stock-direct-registration-query.service';
 import { StockDirectRegistrationCreate } from './stock-direct-registration-rules';
+import { StockDirectRegistrationLinkService } from './stock-direct-registration-link.service';
 import { StockDirectRegistrationService } from './stock-direct-registration.service';
 
 type Body = Omit<StockDirectRegistrationView, 'versionNo'>;
@@ -37,6 +39,7 @@ export class StockDirectRegistrationController {
   constructor(
     private readonly queries: StockDirectRegistrationQueryService,
     private readonly registrations: StockDirectRegistrationService,
+    private readonly links: StockDirectRegistrationLinkService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -88,6 +91,42 @@ export class StockDirectRegistrationController {
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.registrations.resubmit(id, version, body, appUserId),
+    );
+    return answer(response, result);
+  }
+
+  /** [발주 연결] — 반영된 자재 등록을 ERP P/O 라인에 한 번 잇고 ERP 구매입고를 적재한다(omf-all-around#383). */
+  @Post(':stockDirectRegistrationId\\:link-purchase-order')
+  @Contract('POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-purchase-order')
+  @HttpCode(HttpStatus.OK)
+  async linkPurchaseOrder(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
+    @Body() body: { purchaseOrderLineId: number },
+  ): Promise<Body> {
+    const version = versionOf(request);
+    const appUserId = userOf(request);
+    const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.links.linkPurchaseOrder(id, version, body.purchaseOrderLineId, appUserId),
+    );
+    return answer(response, result);
+  }
+
+  /** [작업지시 연결] — 반영된 생산 등록을 ERP W/O 에 한 번 잇고 ERP 생산입고를 적재한다(omf-all-around#383). */
+  @Post(':stockDirectRegistrationId\\:link-production-order')
+  @Contract('POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-production-order')
+  @HttpCode(HttpStatus.OK)
+  async linkProductionOrder(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
+    @Body() body: { productionOrderId: number },
+  ): Promise<Body> {
+    const version = versionOf(request);
+    const appUserId = userOf(request);
+    const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.links.linkProductionOrder(id, version, body.productionOrderId, appUserId),
     );
     return answer(response, result);
   }

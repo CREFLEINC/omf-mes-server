@@ -83,8 +83,9 @@ describe('ContractRegistry', () => {
   // 반제품 수량 이력·조정 둘(피처 018 · omf-all-around#365): 683.
   // 대기 자재 관리 LOT 나누기 하나(사용자 2026-12-02): 684.
   // 재고 직접 등록 목록·상세·등록·다시 상신 넷 + 직접 등록 LOT 라벨 목록 하나(omf-all-around#376): 689.
-  it('계약 7파일에서 오퍼레이션 689건을 적재한다', () => {
-    expect(registry.size).toBe(689);
+  // 재고 직접 등록 발주 연결 · 작업지시 연결 둘(omf-all-around#383): 691.
+  it('계약 7파일에서 오퍼레이션 691건을 적재한다', () => {
+    expect(registry.size).toBe(691);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

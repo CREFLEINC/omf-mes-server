@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
+import { outboxMessageKey } from '../../core/outbox';
 import { usableWhere } from '../../planning/routing/routing.service';
 import { previousOperation } from '../../production/work-order/wip-source-operation';
 
@@ -11,6 +12,11 @@ export const STOCK_DIRECT_REGISTRATION = 'STOCK_DIRECT_REGISTRATION';
 export const REASON_GROUP = 'STOCK_DIRECT_REGISTRATION_REASON';
 export const REGISTERED = 'REGISTERED';
 export const POSTED = 'POSTED';
+
+/** 반영 뒤 연결이 ERP 로 보내는 메시지의 키(omf-all-around#383) — 등록번호는 유일하고 연결은 한 번뿐이라 평생 한 번 적재된다. */
+export function linkMessageKey(interfaceCode: string, registrationNo: string): string {
+  return outboxMessageKey(interfaceCode, `SDR:${registrationNo}`);
+}
 
 export type DirectLotType = 'MATERIAL' | 'PRODUCTION' | 'WIP';
 const LOT_TYPES: readonly DirectLotType[] = ['MATERIAL', 'PRODUCTION', 'WIP'];

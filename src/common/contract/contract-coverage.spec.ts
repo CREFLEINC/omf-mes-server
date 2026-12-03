@@ -153,7 +153,8 @@ describe('계약 커버리지', () => {
     // 반제품 수량 이력·조정 2 오퍼레이션(피처 018 · omf-all-around#365): 681 → 683.
     // 대기 자재 관리 LOT 나누기 1 오퍼레이션(사용자 2026-12-02): 683 → 684.
     // 재고 직접 등록 4 + 직접 등록 LOT 라벨 목록 1 오퍼레이션(omf-all-around#376): 684 → 689.
-    expect(registry.size).toBe(689);
+    // 재고 직접 등록 발주 연결 · 작업지시 연결 2(omf-all-around#383): 689 → 691.
+    expect(registry.size).toBe(691);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

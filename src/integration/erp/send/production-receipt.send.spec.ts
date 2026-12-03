@@ -161,3 +161,54 @@ describe('productionReceiptBuilder', () => {
     expect(row.values.REMARK).toBe('WO-20261022-PL11-000');
   });
 });
+
+describe('productionReceiptBuilder — 재고 직접 등록 [작업지시 연결](omf-all-around#383)', () => {
+  const REGISTRATION = {
+    registration_no: 'SDR-20261202-0001',
+    item_id: 3n,
+    qty: D(120),
+    uom_id: 1n,
+    // 하노이 2026-12-03 00:30 — UTC 로는 아직 2일이다.
+    linked_at: new Date('2026-12-02T17:30:00.000Z') as Date | null,
+    production_order_id: 60n as bigint | null,
+  };
+  const directOrder = { erp_order_no: 'PD2612020001', erp_operation_no: '020', status_code: 'RECEIVED', uom_id: 1n, plant: ORDER.plant };
+  const directBuild = (registration: Partial<typeof REGISTRATION> = {}, order: Partial<typeof directOrder> = {}) =>
+    productionReceiptBuilder({
+      stock_direct_registration: { findUniqueOrThrow: async () => ({ ...REGISTRATION, ...registration }) },
+      production_order: { findUniqueOrThrow: async () => ({ ...directOrder, ...order }) },
+      item: { findUniqueOrThrow: async () => ({ base_uom_id: 1n }) },
+    } as unknown as PrismaService).build({ ...MESSAGE, targetTypeCode: 'STOCK_DIRECT_REGISTRATION', targetId: 11n });
+
+  it('이은 ERP W/O 에 등록 수량을 양품 1행으로 — 실적일은 이은 날의 공장 현지 날짜, 근무조 D, REMARK 는 등록번호', async () => {
+    const rows = await directBuild();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].table.name).toBe('T_IF_RCV_PROD_RSLT_KO324');
+    expect(rows[0].values).toEqual({
+      PLANT_CD: 'PL11',
+      PRODT_ORDER_NO: 'PD2612020001',
+      OPR_NO: '020',
+      REPORT_DT: '2026-12-03',
+      SHIFT_CD: 'D',
+      REASON_CD: null,
+      LOT_NO: '',
+      LOT_SUB_NO: 0,
+      REMARK: 'SDR-20261202-0001',
+      JOB_STATUS: 'P',
+      INPUT_TYPE: 'D',
+      TRACKING_NO: '*',
+      SUBCONTRACT_PRC: 0,
+      MOLD_BASE_SEQ: '',
+      REPORT_TYPE: 'G',
+      PROD_QTY_IN_ORDER_UNIT: '120',
+      PROD_QTY_IN_BASE_UNIT: '120',
+    });
+  });
+
+  it('취소된 ERP W/O · 공정번호 없음 · 기본단위 아님 · 연결 없음은 던진다(송신 실패로 남는다)', async () => {
+    await expect(directBuild({}, { status_code: 'CANCELLED' })).rejects.toThrow('취소');
+    await expect(directBuild({}, { erp_operation_no: null as unknown as string })).rejects.toThrow('OPR_NO');
+    await expect(directBuild({}, { uom_id: 2n })).rejects.toThrow('환산');
+    await expect(directBuild({ production_order_id: null, linked_at: null })).rejects.toThrow('ERP W/O 가 없다');
+  });
+});
