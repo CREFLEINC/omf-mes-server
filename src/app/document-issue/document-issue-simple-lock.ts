@@ -1,7 +1,6 @@
 import { Prisma } from "@prisma/client";
 
 import {
-  DocumentIssueDocumentType,
   DocumentIssueTargetFacts,
   PreparedDocumentIssueTarget,
 } from "./document-issue-create-rules";
@@ -30,28 +29,17 @@ interface IdRow {
   target_id: bigint;
 }
 
-interface UnitContentRow {
-  handling_unit_id: bigint;
-}
-
 /**
  * 단일 표에서 끝나는 발행 대상을 ID 오름차순으로 잠근다.
  * 출고 라인과 검사 결과는 교차 writer 잠금 순서가 달라 후속 C2 조각이 소유한다.
  */
 export async function lockSimpleDocumentIssueTargets(
   tx: Tx,
-  documentTypeCode: DocumentIssueDocumentType,
   targets: PreparedDocumentIssueTarget[],
 ): Promise<FactsByTarget> {
   const facts: FactsByTarget = new Map();
   await lockLots(tx, idsOf(targets, "LOT"), facts);
   await lockSerials(tx, idsOf(targets, "SERIAL_NUMBER"), facts);
-  await lockUnits(
-    tx,
-    idsOf(targets, "HANDLING_UNIT"),
-    documentTypeCode === "GOODS_ISSUE_QR",
-    facts,
-  );
   await lockMolds(tx, idsOf(targets, "MOLD"), facts);
   await lockLocations(tx, idsOf(targets, "LOCATION"), facts);
   return facts;
@@ -99,40 +87,6 @@ async function lockSerials(
       targetTypeCode: "SERIAL_NUMBER",
       targetId: row.serial_number_id,
       lotId: row.lot_id,
-    }),
-  );
-}
-
-async function lockUnits(
-  tx: Tx,
-  ids: bigint[],
-  needsContents: boolean,
-  facts: FactsByTarget,
-): Promise<void> {
-  if (ids.length === 0) return;
-  const units = await tx.$queryRaw<IdRow[]>(Prisma.sql`
-    SELECT handling_unit_id AS target_id
-    FROM inventory.handling_unit
-    WHERE handling_unit_id IN (${joinedIds(ids)})
-    ORDER BY handling_unit_id FOR NO KEY UPDATE`);
-  let contentIds = new Set<string>();
-  if (needsContents) {
-    const contents = await tx.$queryRaw<UnitContentRow[]>(Prisma.sql`
-      SELECT handling_unit_id
-      FROM inventory.handling_unit_content
-      WHERE handling_unit_id IN (${joinedIds(ids)})
-      ORDER BY handling_unit_id,handling_unit_content_id FOR SHARE`);
-    contentIds = new Set(
-      contents.map((row) => row.handling_unit_id.toString()),
-    );
-  }
-  units.forEach((row) =>
-    facts.set(targetKey("HANDLING_UNIT", row.target_id), {
-      targetTypeCode: "HANDLING_UNIT",
-      targetId: row.target_id,
-      ...(needsContents
-        ? { hasContent: contentIds.has(row.target_id.toString()) }
-        : {}),
     }),
   );
 }

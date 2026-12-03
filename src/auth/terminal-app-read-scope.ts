@@ -97,14 +97,6 @@ export async function assertOwnedTarget(
     case 'SERIAL_NUMBER':
       owned = !!await prisma.serial_number.findFirst({ where: { serial_number_id: id, lot: { plant_id: plantId } }, select: { serial_number_id: true } });
       break;
-    case 'HANDLING_UNIT': {
-      const row = await prisma.handling_unit.findUnique({ where: { handling_unit_id: id },
-        select: { warehouse: { select: { plant_id: true } }, location: { select: { warehouse: { select: { plant_id: true } } } } } });
-      owned = !!row && !!(row.warehouse || row.location)
-        && (row.warehouse === null || row.warehouse.plant_id === plantId)
-        && (row.location === null || row.location.warehouse.plant_id === plantId);
-      break;
-    }
     case 'GOODS_ISSUE_LINE':
       owned = !!await prisma.goods_issue_line.findFirst({ where: {
         goods_issue_line_id: id, location: { warehouse: { plant_id: plantId } },

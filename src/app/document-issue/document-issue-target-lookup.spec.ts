@@ -4,7 +4,7 @@ import {
 } from './document-issue-target-lookup';
 
 describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
-  it('7종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
+  it('6종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
     const tx = {
       lot: {
         findMany: jest
@@ -15,13 +15,6 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
         findMany: jest
           .fn()
           .mockResolvedValue([{ serial_number_id: 2n, serial_no: 'SERIAL-2' }]),
-      },
-      handling_unit: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue([
-            { handling_unit_id: 3n, handling_unit_no: 'HU-3' },
-          ]),
       },
       goods_issue_line: {
         findMany: jest.fn().mockResolvedValue([
@@ -54,7 +47,6 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
       ['LOT', 1n],
       ['LOT', 1n],
       ['SERIAL_NUMBER', 2n],
-      ['HANDLING_UNIT', 3n],
       ['GOODS_ISSUE_LINE', 4n],
       ['MOLD', 5n],
       ['LOCATION', 6n],
@@ -69,10 +61,6 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
         [
           targetKey('SERIAL_NUMBER', 2n),
           { displayName: 'SERIAL-2', screenId: 'P-02-05' },
-        ],
-        [
-          targetKey('HANDLING_UNIT', 3n),
-          { displayName: 'HU-3', screenId: 'P-04-02' },
         ],
         // 결정 — 레인 B 번호 없는 통보(I-27): 전표 번호와 라인 번호를 함께 보존한다.
         [
@@ -102,7 +90,6 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
     const tx = {
       lot: { findMany: findMany() },
       serial_number: { findMany: findMany() },
-      handling_unit: { findMany: findMany() },
       goods_issue_line: { findMany: findMany() },
       mold: { findMany: findMany() },
       location: { findMany: findMany() },

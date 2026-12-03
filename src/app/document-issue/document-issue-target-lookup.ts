@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 export const DOCUMENT_TARGET_TYPES = [
   'LOT',
   'SERIAL_NUMBER',
-  'HANDLING_UNIT',
   'GOODS_ISSUE_LINE',
   'MOLD',
   'LOCATION',
@@ -37,7 +36,7 @@ export async function loadDocumentIssueTargets(
         .map((row) => row.target_id),
     ),
   ];
-  const [lots, serials, units, issueLines, molds, locations, inspections, allocations] =
+  const [lots, serials, issueLines, molds, locations, inspections, allocations] =
     await Promise.all([
       tx.lot.findMany({
         where: { lot_id: { in: ids('LOT') } },
@@ -46,10 +45,6 @@ export async function loadDocumentIssueTargets(
       tx.serial_number.findMany({
         where: { serial_number_id: { in: ids('SERIAL_NUMBER') } },
         select: { serial_number_id: true, serial_no: true },
-      }),
-      tx.handling_unit.findMany({
-        where: { handling_unit_id: { in: ids('HANDLING_UNIT') } },
-        select: { handling_unit_id: true, handling_unit_no: true },
       }),
       tx.goods_issue_line.findMany({
         where: { goods_issue_line_id: { in: ids('GOODS_ISSUE_LINE') } },
@@ -91,10 +86,6 @@ export async function loadDocumentIssueTargets(
   lots.forEach((row) => add('LOT', row.lot_id, row.lot_no, 'P-02-07'));
   serials.forEach((row) =>
     add('SERIAL_NUMBER', row.serial_number_id, row.serial_no, 'P-02-05'),
-  );
-  units.forEach((row) =>
-    // 포장 라벨 재출력(P-02-09)을 없앴다 — 포장 라벨은 납품·포장 라벨 출력(P-04-02)에서 다시 찍는다(omf-all-around#293).
-    add('HANDLING_UNIT', row.handling_unit_id, row.handling_unit_no, 'P-04-02'),
   );
   issueLines.forEach((row) =>
     add(

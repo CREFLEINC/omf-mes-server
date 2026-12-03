@@ -17,10 +17,9 @@ type DocumentType = DocumentIssueView["documentTypeCode"];
 
 const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
   ["MATERIAL_LOT_LABEL", ["LOT"]],
-  ["GOODS_ISSUE_QR", ["GOODS_ISSUE_LINE", "HANDLING_UNIT"]],
+  ["GOODS_ISSUE_QR", ["GOODS_ISSUE_LINE"]],
   ["PRODUCTION_LOT_LABEL", ["LOT"]],
   ["IDENTIFICATION_TAG", ["SERIAL_NUMBER"]],
-  ["PACKING_LABEL", ["HANDLING_UNIT"]],
   ["CERTIFICATE_OF_ANALYSIS", ["INSPECTION_RESULT"]],
   ["TOOL_LABEL", ["MOLD"]],
   ["LOCATION_LABEL", ["LOCATION"]],
@@ -28,7 +27,7 @@ const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
 ];
 
 describe("발행 요청 규칙 (I-27 C1)", () => {
-  it("9개 문서와 8개 대상의 짝을 정확히 닫는다", () => {
+  it("8개 문서와 7개 대상의 짝을 정확히 닫는다", () => {
     for (const [documentTypeCode, allowed] of PAIRS) {
       for (const targetTypeCode of DOCUMENT_TARGET_TYPES) {
         const run = () =>
@@ -208,29 +207,18 @@ describe("발행 요청 규칙 (I-27 C1)", () => {
     ).toBe(target.targetId);
   });
 
-  it.each([
-    ["GOODS_ISSUE_LINE", true, "POSTED", 31n],
-    ["HANDLING_UNIT", true, "POSTED", null],
-  ] as const)(
-    "출고 QR %s 정상 경로의 LOT 귀속을 보존한다",
-    (type, hasContent, status, lotId) => {
-      const target = prepared(type);
-      const facts: DocumentIssueTargetFacts =
-        type === "GOODS_ISSUE_LINE"
-          ? {
-              targetTypeCode: type,
-              targetId: target.targetId,
-              lotId: 31n,
-              goodsIssueStatusCode: status,
-            }
-          : { targetTypeCode: type, targetId: target.targetId, hasContent };
-      expect(qualifyDocumentIssueTarget("GOODS_ISSUE_QR", target, facts)).toBe(
-        lotId,
-      );
-    },
-  );
+  it("출고 QR 정상 경로의 LOT 귀속을 보존한다", () => {
+    const target = prepared("GOODS_ISSUE_LINE");
+    const facts: DocumentIssueTargetFacts = {
+      targetTypeCode: "GOODS_ISSUE_LINE",
+      targetId: target.targetId,
+      lotId: 31n,
+      goodsIssueStatusCode: "POSTED",
+    };
+    expect(qualifyDocumentIssueTarget("GOODS_ISSUE_QR", target, facts)).toBe(31n);
+  });
 
-  it("미전기 출고 라인과 빈 출고 포장을 거부한다", () => {
+  it("미전기 출고 라인을 거부한다", () => {
     const line = prepared("GOODS_ISSUE_LINE");
     expectFailure(
       () =>
@@ -242,27 +230,6 @@ describe("발행 요청 규칙 (I-27 C1)", () => {
         }),
       ERROR_CODE.STATE_LOCKED,
     );
-    const unit = prepared("HANDLING_UNIT");
-    expectFailure(
-      () =>
-        qualifyDocumentIssueTarget("GOODS_ISSUE_QR", unit, {
-          targetTypeCode: "HANDLING_UNIT",
-          targetId: unit.targetId,
-          hasContent: false,
-        }),
-      ERROR_CODE.STATE_LOCKED,
-    );
-  });
-
-  it("포장 라벨은 빈 포장도 허용하고 LOT을 연결하지 않는다", () => {
-    const target = prepared("HANDLING_UNIT");
-    expect(
-      qualifyDocumentIssueTarget("PACKING_LABEL", target, {
-        targetTypeCode: "HANDLING_UNIT",
-        targetId: target.targetId,
-        hasContent: false,
-      }),
-    ).toBeNull();
   });
 
   it("확정 시각이 있는 CONFIRMED 검사 결과만 nullable LOT 그대로 허용한다", () => {

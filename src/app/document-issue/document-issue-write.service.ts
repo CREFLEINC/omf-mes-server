@@ -61,7 +61,7 @@ export class DocumentIssueWriteService {
   ): Promise<DocumentIssueBatchResponse> {
     const targets = prepareDocumentIssueTargets(input);
     const facts = mergeFacts(
-      await lockSimpleDocumentIssueTargets(tx, input.documentTypeCode, targets),
+      await lockSimpleDocumentIssueTargets(tx, targets),
       await lockDocumentIssueGoodsIssueTargets(tx, targets),
       await lockDocumentIssueInspectionTargets(tx, targets),
       await lockDeliveryAllocations(tx, targets, context.terminalId, context.workerNo),

@@ -71,11 +71,6 @@ export type DocumentIssueTargetFacts =
       lotId: bigint;
     }
   | {
-      targetTypeCode: "HANDLING_UNIT";
-      targetId: bigint;
-      hasContent?: boolean;
-    }
-  | {
       targetTypeCode: "GOODS_ISSUE_LINE";
       targetId: bigint;
       lotId: bigint;
@@ -203,16 +198,7 @@ export function qualifyDocumentIssueTarget(
             "전기된 출고 라인만 발행할 수 있습니다.",
           );
         sourceLotId = facts.lotId;
-      } else if (facts.targetTypeCode === "HANDLING_UNIT") {
-        if (facts.hasContent !== true)
-          failTarget(
-            target,
-            ERROR_CODE.STATE_LOCKED,
-            "내용물이 있는 포장만 출고 QR을 발행할 수 있습니다.",
-          );
       }
-      break;
-    case "PACKING_LABEL":
       break;
     case "CERTIFICATE_OF_ANALYSIS":
       if (
@@ -280,10 +266,9 @@ function assertSupportedPair(
     Record<DocumentIssueDocumentType, readonly DocumentTargetType[]>
   > = {
     MATERIAL_LOT_LABEL: ["LOT"],
-    GOODS_ISSUE_QR: ["GOODS_ISSUE_LINE", "HANDLING_UNIT"],
+    GOODS_ISSUE_QR: ["GOODS_ISSUE_LINE"],
     PRODUCTION_LOT_LABEL: ["LOT"],
     IDENTIFICATION_TAG: ["SERIAL_NUMBER"],
-    PACKING_LABEL: ["HANDLING_UNIT"],
     CERTIFICATE_OF_ANALYSIS: ["INSPECTION_RESULT"],
     TOOL_LABEL: ["MOLD"],
     LOCATION_LABEL: ["LOCATION"],
