@@ -99,7 +99,13 @@ export class ProcessService {
     const row = await this.prisma.process.findUnique({ where: { process_id: processId } });
     if (!row) throw new NotFoundException('없는 공정입니다.');
 
-    const referenceCount = await countReferences(this.prisma, PROCESS_REFERRERS, row.process_id);
+    // 어디서든 사용 가능한 단말(omf-all-around#402)이 모든 공정에 채워 둔 구성 줄은 참조로 세지 않는다 —
+    // 세면 그런 단말이 하나만 있어도 모든 공정의 코드가 잠긴다.
+    const automatic = await this.prisma.terminal_process.count({
+      where: { process_id: row.process_id, terminal: { is_any_process: true } },
+    });
+    const referenceCount =
+      (await countReferences(this.prisma, PROCESS_REFERRERS, row.process_id)) - automatic;
     return {
       process: view(row),
       editability: {

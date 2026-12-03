@@ -421,7 +421,7 @@ describe('단말 마스터 (e2e)', () => {
 
   // ── 공정 구성 ───────────────────────────────────────────────────────────
 
-  it('⭐ 공정 구성을 통째로 바꾼다 — 안 보낸 권한은 닫힌다', async () => {
+  it('⭐ 공정 구성을 통째로 바꾼다 — 1단계(omf-all-around#402) 배정하면 모든 기능이 켜진다', async () => {
     const { id } = await create(`${PREFIX}-PROC`);
 
     const saved = await request(app.getHttpServer())
@@ -435,10 +435,12 @@ describe('단말 마스터 (e2e)', () => {
     const validate = validator('GET /mdm/terminals/{terminalId}/processes');
     expect(validate(saved.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
-    expect(saved.body.items[0].canStartWork).toBe(true);
-    // 「기본은 닫힘이다」(계약) — 안 보낸 권한이 열려 있으면 오조작이 열린다.
-    expect(saved.body.items[0].canCompleteWork).toBe(false);
-    expect(saved.body.items[0].canPrintLabel).toBe(false);
+    // 줄의 기능 값은 받되 무시한다 — 안 보낸 권한도, false 로 보낸 권한도 켜진다.
+    expect(saved.body.items[0]).toMatchObject({
+      canStartWork: true, canCompleteWork: true, canInputMaterial: true, canInputResult: true,
+      canInputInspection: true, canPrintLabel: true, canCancelInput: true, canReturnMaterial: true,
+      canCloseWorkOrder: true,
+    });
   });
 
   it('⭐ D3 — 화면 이동 후보가 공정 매핑 플래그를 따른다', async () => {
@@ -459,9 +461,6 @@ describe('단말 마스터 (e2e)', () => {
     for (const code of ['P-01-01', 'P-02-01', 'P-02-03', 'P-02-04']) {
       expect(screens.body.screenCodes).toContain(code);
     }
-    // 켜지 않은 축은 닫혀 있다.
-    expect(screens.body.screenCodes).not.toContain('P-04-01');
-    expect(screens.body.screenCodes).not.toContain('P-02-14');
   });
 
   it('⭐ 빠진 공정은 지워진다', async () => {
@@ -492,20 +491,82 @@ describe('단말 마스터 (e2e)', () => {
     });
   });
 
-  it('⛔ 기능을 하나도 켜지 않은 줄은 그 줄을 짚어 400 INVALID 다', async () => {
+  it('⭐ 기능을 하나도 켜지 않은 줄도 받는다 — 1단계(omf-all-around#402) 배정 = 모든 기능 켬', async () => {
     const { id } = await create(`${PREFIX}-PROC4`);
+
+    const saved = await putProcesses(id, [{ processId: processIds[0], canStartWork: false, canPrintLabel: false }]);
+    expect(saved.body.items[0]).toMatchObject({ processId: processIds[0], canStartWork: true, canPrintLabel: true });
+  });
+
+  // ── 어디서든 사용 가능한 단말(omf-all-around#402) ───────────────────────
+
+  it('⭐ 어디서든 사용 가능한 단말 — 만들면 모든 공정이 모든 기능 켬으로 배정되고, 새 공정도 자동으로 붙는다', async () => {
+    const { id } = await create(`${PREFIX}-ANY`, { isAnyProcess: true });
+
+    const detail = await request(app.getHttpServer()).get(`/api/mdm/terminals/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.isAnyProcess).toBe(true);
+    const total = await prisma.process.count();
+    const rows = await prisma.terminal_process.findMany({ where: { terminal_id: id } });
+    expect(rows).toHaveLength(total);
+    expect(rows.every((row) => row.can_close_work_order && row.can_return_material && row.can_start_work)).toBe(true);
+
+    // 새 공정 — DB 트리거가 줄을 더한다. 그 줄은 공정 코드 잠금(참조 건수)에 세지 않는다.
+    const created = await prisma.process.create({
+      data: { process_code: `${PREFIX}-ANYP`, process_name: '어디서든 새 공정', process_type_code: 'ASSEMBLY' },
+    });
+    try {
+      expect(await prisma.terminal_process.findFirst({ where: { terminal_id: id, process_id: created.process_id } }))
+        .toMatchObject({ can_input_material: true, can_close_work_order: true });
+      const process = await request(app.getHttpServer())
+        .get(`/api/mdm/processes/${String(created.process_id)}`).set('Cookie', cookie).expect(200);
+      expect(process.body.editability).toMatchObject({ codeEditable: true, referenceCount: 0 });
+    } finally {
+      await prisma.terminal_process.deleteMany({ where: { process_id: created.process_id } });
+      await prisma.process.delete({ where: { process_id: created.process_id } });
+    }
+  });
+
+  it('⛔ 어디서든 사용 가능한 단말은 공정을 고르지 않는다 — 공정 구성 저장은 400 isAnyProcess INVALID', async () => {
+    const { id } = await create(`${PREFIX}-ANY2`, { isAnyProcess: true });
 
     const rejected = await request(app.getHttpServer())
       .put(`/api/mdm/terminals/${id}/processes`)
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
       .set('If-Match', await processEtag(id))
-      .send({ items: [{ processId: processIds[0], canStartWork: false, canPrintLabel: false }] })
+      .send({ items: [{ processId: processIds[0] }] })
       .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'isAnyProcess', code: 'INVALID' });
+  });
 
-    expect(rejected.body.errors).toEqual([
-      expect.objectContaining({ scope: 'field', field: 'items[0]', code: 'INVALID', message: '기능을 하나 이상 켜야 합니다.' }),
-    ]);
+  it('⭐ 수정으로 켜고 끈다 — 끄면 채워 둔 줄이 남고, 생략하면 지금 값을 둔다', async () => {
+    const { id, etag } = await create(`${PREFIX}-ANY3`);
+    const on = await request(app.getHttpServer())
+      .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', etag)
+      .send(updateBody({ isAnyProcess: true })).expect(200);
+    expect(on.body.isAnyProcess).toBe(true);
+    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count());
+
+    const kept = await request(app.getHttpServer())
+      .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', on.headers.etag)
+      .send(updateBody()).expect(200);
+    expect(kept.body.isAnyProcess).toBe(true);
+
+    const off = await request(app.getHttpServer())
+      .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', kept.headers.etag)
+      .send(updateBody({ isAnyProcess: false })).expect(200);
+    expect(off.body.isAnyProcess).toBe(false);
+    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count());
+  });
+
+  it('⛔ 어디서든 사용 가능은 POP 만 — 다른 유형이면 400 isAnyProcess INVALID', async () => {
+    const rejected = await request(app.getHttpServer())
+      .post('/api/mdm/terminals')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-ANYM`, { terminalTypeCode: 'MOBILE', isAnyProcess: true }))
+      .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'isAnyProcess', code: 'INVALID' });
   });
 
   it('⭐ 창고 전용 단말은 공정 0건이 정상이다 — F-1 적용 범위', async () => {

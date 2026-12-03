@@ -22,6 +22,7 @@ export interface InventoryCountQuery {
   statusCode?: string;
   inProgressOnly?: unknown;
   itemTypeCode?: string[] | string;
+  sort?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -47,7 +48,7 @@ export class InventoryCountQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.inventory_count.findMany({
         where,
-        orderBy: [{ planned_date: 'desc' }, { inventory_count_id: 'desc' }],
+        orderBy: countOrderBy(query.sort),
         skip: page.skip,
         take: page.take,
       }),
@@ -237,4 +238,13 @@ export function codeList(raw: string[] | string | undefined): string[] | undefin
 
 function boolean(value: unknown): boolean {
   return value === true || value === 'true';
+}
+
+/**
+ * 실사 목록 정렬 — 계획일만, `,asc` · `,desc`(omf-all-around#393). 열만 주거나 없으면 내림차순(최근 먼저)이다.
+ * 값의 범위는 계약 입구 검사가 이미 거른다. 같은 계획일은 실사 id 가 같은 방향으로 뒤를 잇는다(쪽 넘김에서 겹치거나 빠지지 않게).
+ */
+function countOrderBy(sort: string | undefined): Prisma.inventory_countOrderByWithRelationInput[] {
+  const direction = sort === 'plannedDate,asc' ? 'asc' : 'desc';
+  return [{ planned_date: direction }, { inventory_count_id: direction }];
 }
