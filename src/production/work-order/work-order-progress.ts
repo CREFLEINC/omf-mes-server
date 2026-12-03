@@ -70,7 +70,7 @@ const qty = (sum: Prisma.Decimal | null): Prisma.Decimal => sum ?? new Prisma.De
 export type PreIssuedLotSummaryView = ReturnType<typeof preIssuedLotsOf>;
 
 /**
- * 「실적이 붙은 슬롯」은 `production_result_lot_allocation` 에 그 LOT 행이 있는가로 센다 —
+ * 「실적이 붙은 슬롯」은 그 LOT 의 현재 배분(정정 반영)이 0 보다 큰가로 센다 —
  * 슬롯 자신의 상태 칸이 아니다. 셋 다 required 라 슬롯 0 이면 `{0, 0, 0}` 이다.
  */
 export function preIssuedLotsOf(slotLotIds: bigint[], allocatedLotIds: bigint[]) {

@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, OpenSessionView } from '../../common/errors';
 import { assertCodeValues, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
-import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
+import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -18,6 +18,8 @@ import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 const STATUS_COLUMN = 'production.work_order.status_code';
 const CLOSE_ACTION = 'work-order-close';
+/** 정정으로 현재 배분이 0 이 된 활성 슬롯의 L2. */
+const CLOSE_ZEROED_ACTION = 'work-order-close-zeroed';
 /** 추적 시스템 연동이 세운 계획의 W/O 를 배포 상태에서 마감하는 전이 — `closeWithin` 만 쓴다. */
 const AUTO_CLOSE_ACTION = 'work-order-close-auto';
 const VARIANCE_REASON_GROUP = 'WORK_ORDER_COMPLETION_VARIANCE_REASON';
@@ -172,25 +174,24 @@ export class WorkOrderCloseService {
     }
   }
 
-  /** L2 — ⌜실적이 없는 슬롯만⌝(R82). `PreIssuedLotSummary.withResultCount` 와 «같은» EXISTS 다. */
+  /**
+   * L2 — ⌜실적이 없는 슬롯만⌝(R82). 현재 배분(정정 반영)이 0 인 슬롯이다 — `PreIssuedLotSummary.withResultCount` 와 «같은» 셈이다.
+   * 정정으로 0 이 된 슬롯은 이미 활성이라 활성도 대상이다.
+   */
   private async voidEmptySlots(tx: Tx, workOrderId: number, changedAt: Date): Promise<void> {
     const slots = await tx.lot.findMany({
-      where: {
-        source_type_code: WORK_ORDER_LOT_SOURCE,
-        source_id: BigInt(workOrderId),
-        lifecycle_status_code: 'WAITING',
-        production_result_lot_allocation: { none: {} },
-      },
-      select: { lot_id: true },
+      where: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: BigInt(workOrderId), lifecycle_status_code: { in: ['WAITING', 'ACTIVE'] } },
+      select: { lot_id: true, lifecycle_status_code: true },
     });
-    if (slots.length === 0) return;
-    await this.lots.moveWithin(tx, {
-      lotIds: slots.map((slot) => slot.lot_id),
-      action: CLOSE_ACTION,
-      sourceDocumentTypeCode: WORK_ORDER_CLOSING_DOCUMENT,
-      sourceDocumentId: BigInt(workOrderId),
-      changedAt,
-    });
+    const live = await liveAllocatedQty(tx, slots.map((slot) => slot.lot_id));
+    const empty = slots.filter((slot) => !(live.get(slot.lot_id)?.greaterThan(0) ?? false));
+    for (const [status, action] of [['WAITING', CLOSE_ACTION], ['ACTIVE', CLOSE_ZEROED_ACTION]] as const) {
+      const lotIds = empty.filter((slot) => slot.lifecycle_status_code === status).map((slot) => slot.lot_id);
+      if (lotIds.length === 0) continue;
+      await this.lots.moveWithin(tx, {
+        lotIds, action, sourceDocumentTypeCode: WORK_ORDER_CLOSING_DOCUMENT, sourceDocumentId: BigInt(workOrderId), changedAt,
+      });
+    }
   }
 }
 

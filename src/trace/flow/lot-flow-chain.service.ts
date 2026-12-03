@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { CONSUMED_RELATION, lotWithSplitDescendants, splitAncestors, splitDescendants, tracedWorkOrders } from '../../core/lot/lot-genealogy';
 import { productionRootOf } from '../../core/lot/production-root';
+import { liveAllocatedQty } from '../../core/lot/result-allocation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { workOrderTraceStates } from '../lot/final-close-state';
 import { TraceBasis } from '../lot/lot-genealogy-query.service';
@@ -264,10 +265,8 @@ export class LotFlowChainService {
   }
 
   private async goodQty(lotIds: bigint[]): Promise<Map<bigint, number>> {
-    const rows = await this.prisma.production_result_lot_allocation.groupBy({
-      by: ['lot_id'], where: { lot_id: { in: lotIds } }, _sum: { allocated_qty: true },
-    });
-    return new Map(rows.map((row) => [row.lot_id, Number(row._sum.allocated_qty ?? 0)]));
+    const live = await liveAllocatedQty(this.prisma, lotIds);
+    return new Map([...live].map(([lotId, qty]) => [lotId, qty.toNumber()]));
   }
 
   private async productionLots(lotIds: bigint[], queried: bigint): Promise<Map<bigint, Omit<ProductionLotNode, 'linkBasis'>>> {

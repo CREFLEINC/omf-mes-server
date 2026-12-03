@@ -40,6 +40,7 @@ export const QTY_COLUMNS = {
 export type ResultQuantityInput = Partial<Record<keyof typeof QTY_COLUMNS, number>>;
 
 const VOIDED = 'VOIDED';
+const CLOSED = 'CLOSED';
 /** 실적을 받지 않는 W/O 상태 — 선발행 슬롯이 «없는» 두 끝이다(§3-2). */
 const NO_SLOT_STATUS: readonly string[] = ['PLANNED', 'CONFIRMED', 'CANCELLED'];
 
@@ -91,13 +92,22 @@ export function assertAllocations(allocations: readonly ResultLotAllocation[], g
 
 /**
  * 실적을 받는 W/O 상태(§3-2). 기준은 하나 — 「선발행 슬롯이 서 있는가」(`:release` 가 만들고
- * `:cancel` 이 전건 폐번한다). ⭐ `CLOSED` 는 **허용** — 지연 실적을 덧붙이는 것이 확정된 업무이고
- * (`W-02-05` §5-4 규칙 3) `work_order` 를 UPDATE 하지 않아 마감 불변 트리거(BEFORE UPDATE)에 안
- * 걸린다. ⛔ `transitions.ts` 를 안 탄다 — 전이가 아니라 「받는가」의 잠금이다.
+ * `:cancel` 이 전건 폐번한다). ⛔ `transitions.ts` 를 안 탄다 — 전이가 아니라 「받는가」의 잠금이다.
+ * 마감(`CLOSED`)은 `assertNotClosed` 가 따로 막는다 — 최종 마감 문구가 먼저 나가야 해서 순서가 갈린다.
  */
 export function assertResultAccepted(statusCode: string): void {
   if (NO_SLOT_STATUS.includes(statusCode)) {
     throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, '실적을 받을 수 없는 MES W/O 상태입니다.'));
+  }
+}
+
+/**
+ * 마감(`:close`)된 W/O 는 지연 실적도 받지 않는다 — 마감이 ERP 생산입고를 송신 대기열에 쌓고 송신 때 실적 합계를 다시 세므로,
+ * 마감 뒤 실적은 ERP 와 어긋난다.
+ */
+export function assertNotClosed(statusCode: string): void {
+  if (statusCode === CLOSED) {
+    throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, '마감된 작업지시에는 실적을 추가할 수 없습니다.'));
   }
 }
 

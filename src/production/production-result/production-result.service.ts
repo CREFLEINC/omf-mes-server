@@ -20,11 +20,12 @@ import {
   ResultLotAllocation,
   SlotRow,
   assertAllocations,
+  assertNotClosed,
   assertResultAccepted,
   assertSlots,
   resultQuantities,
 } from './production-result-rules';
-import { ProductionResultView, productionResultView } from './production-result-view';
+import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { allocateBySession, loadAllocations } from './worker-allocation';
 
@@ -70,6 +71,17 @@ export interface ServerResult {
   workerId: bigint;
   idempotencyKey: string;
   productionResultNo: string;
+}
+
+/** 실적이 배분한 슬롯을 살리는 데 필요한 것 — 등록과 정정이 같이 쓴다. */
+export interface LotActivation {
+  workOrderId: number;
+  lotIds: bigint[];
+  productionResultId: bigint;
+  occurredAt: Date;
+  appUserId: number | undefined;
+  /** 계정이 없을 때(단말·연동) 이력의 주체. */
+  workerId: bigint;
 }
 
 interface PreparedResult {
@@ -163,8 +175,9 @@ export class ProductionResultService {
     // ⭐ 버전 대조가 상태 게이트보다 «먼저»다(형제 `:release`·`:close` 선례).
     assertVersion(locked, context.version);
     assertResultAccepted(locked.status_code);
-    // POP 마감만 된 W/O 는 지연 실적을 받지만(W-02-05 §5-4 규칙 3), 최종 마감된 W/O 는 받지 않는다(피처 017 FR-012).
+    // 최종 마감된 W/O 는 그 문구가 먼저다(피처 017 FR-012) — 최종 마감 전이라도 마감된 W/O 는 받지 않는다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
+    assertNotClosed(locked.status_code);
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
@@ -183,25 +196,43 @@ export class ProductionResultService {
         })),
       });
     }
-    // L1 — 배분한 슬롯«만». 이미 `ACTIVE` 인 슬롯은 코어가 건너뛰어 이력이 두 번 안 찍히고,
-    // 0건이면 빈 집합으로 그냥 부른다(§3-1).
-    await this.lots.moveWithin(tx, {
+    await this.activateLotsWithin(tx, {
+      workOrderId: body.workOrderId,
       lotIds: allocations.map((allocation) => BigInt(allocation.lotId)),
-      action: RECORD_ACTION,
-      sourceDocumentTypeCode: LOT_SOURCE_DOCUMENT,
-      sourceDocumentId: row.production_result_id,
-      // 전이 시각은 단말이 보낸 «사건» 시각 — 수신 시각을 쓰면 재전송이 하루 뒤 이력을 찍는다.
-      changedAt: occurredAt,
+      productionResultId: row.production_result_id,
+      occurredAt,
+      appUserId: context.appUserId,
+      workerId: prepared.workerId,
     });
-    // ⛔ 투입 자재 LOT → 생산 LOT 계보를 여기서 만들지 않는다 — 최종 마감 때 한 번에 만든다(피처 017 FR-004 · R-5).
-    //    투입·실적이 서로 다른 단말에서 어떤 순서로 와도 결과가 같아야 한다(FR-001·002).
-    await this.releaseUninspectedLots(tx, prepared);
     await allocateBySession(tx, row, context.appUserId);
     await writeDefects(tx, row, body.defects ?? [], prepared.defectProcessId, context.appUserId);
     const ids = [row.production_result_id];
     const workers = await loadAllocations(tx, ids);
     const defects = await loadDefects(tx, ids);
-    return productionResultView(row, workers.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? []);
+    const lots = await loadLotAllocations(tx, ids);
+    return productionResultView(
+      row, workers.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
+    );
+  }
+
+  /**
+   * 실적이 배분한 슬롯을 L1(대기 → 활성)로 옮기고 검사대기 → 정상으로 올린다. 실적 등록과, 배분 없던 실적에 LOT 을 처음 고른
+   * 정정이 같은 처리를 쓴다. 호출자의 트랜잭션 안에서 쓴다.
+   */
+  async activateLotsWithin(tx: Tx, input: LotActivation): Promise<void> {
+    // L1 — 배분한 슬롯«만». 이미 `ACTIVE` 인 슬롯은 코어가 건너뛰어 이력이 두 번 안 찍히고,
+    // 0건이면 빈 집합으로 그냥 부른다(§3-1).
+    await this.lots.moveWithin(tx, {
+      lotIds: input.lotIds,
+      action: RECORD_ACTION,
+      sourceDocumentTypeCode: LOT_SOURCE_DOCUMENT,
+      sourceDocumentId: input.productionResultId,
+      // 전이 시각은 단말이 보낸 «사건» 시각 — 수신 시각을 쓰면 재전송이 하루 뒤 이력을 찍는다.
+      changedAt: input.occurredAt,
+    });
+    // ⛔ 투입 자재 LOT → 생산 LOT 계보를 여기서 만들지 않는다 — 최종 마감 때 한 번에 만든다(피처 017 FR-004 · R-5).
+    //    투입·실적이 서로 다른 단말에서 어떤 순서로 와도 결과가 같아야 한다(FR-001·002).
+    await this.releaseUninspectedLots(tx, input);
   }
 
   /**
@@ -212,10 +243,10 @@ export class ProductionResultService {
    * ⚠ 이력 원천: C4 는 그 합격 검사 결과를 가리키고, C21 은 비운다 — 계약의 원천 유형 enum 에
    *   생산 실적이 없다(값을 늘리지 않는다 · 유형·id 는 함께 비는 것이 허용된다).
    */
-  private async releaseUninspectedLots(tx: Tx, prepared: PreparedResult): Promise<void> {
-    if (prepared.allocations.length === 0) return;
+  private async releaseUninspectedLots(tx: Tx, input: LotActivation): Promise<void> {
+    if (input.lotIds.length === 0) return;
     const requests = await tx.inspection_request.findMany({
-      where: { work_order_id: BigInt(prepared.body.workOrderId), inspection_type_code: PQC, status_code: { not: CANCELLED } },
+      where: { work_order_id: BigInt(input.workOrderId), inspection_type_code: PQC, status_code: { not: CANCELLED } },
       select: {
         status_code: true,
         inspection_plan_version: { select: { acceptance_number: true } },
@@ -244,20 +275,16 @@ export class ProductionResultService {
         ? {}
         : { sourceDocumentTypeCode: 'INSPECTION_RESULT', sourceDocumentId: pqc[0].inspection_result[0].inspection_result_id };
     const actor =
-      prepared.context.appUserId !== undefined
-        ? { changedBy: BigInt(prepared.context.appUserId) }
-        : { changedWorkerId: prepared.workerId };
+      input.appUserId !== undefined
+        ? { changedBy: BigInt(input.appUserId) }
+        : { changedWorkerId: input.workerId };
     // 다른 열린 보류(의심자재 등)가 있는 LOT 은 올리지 않는다 — IQC 확정과 같은 규율(#105 리뷰).
-    const free = await lotsFreeOfOpenHolds(
-      tx,
-      this.holds,
-      prepared.allocations.map((allocation) => BigInt(allocation.lotId)),
-    );
+    const free = await lotsFreeOfOpenHolds(tx, this.holds, input.lotIds);
     await this.qualities.moveWithin(
       tx,
       free,
       pqc.length > 0 ? 'inspection-accepted' : skippedOnly ? 'pqc-skipped' : 'inspection-not-required',
-      { ...actor, changedAt: prepared.occurredAt, ...source },
+      { ...actor, changedAt: input.occurredAt, ...source },
     );
   }
 

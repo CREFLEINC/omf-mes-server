@@ -1,4 +1,4 @@
-import { GraphStep, SPLIT_RELATION, StepEdge } from '../../core/lot';
+import { GraphStep, SPLIT_RELATION, StepEdge, liveAllocatedSumSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.service';
 import { HU_PACKED, LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
@@ -46,7 +46,7 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
       ),
       prisma.$queryRawUnsafe<{ target_lot_id: bigint; work_order_id: bigint; basis: TraceBasis; qty: unknown }[]>(
         `SELECT DISTINCT k.target_lot_id, k.work_order_id, k.basis,
-                (SELECT SUM(pa.allocated_qty) FROM production.production_result_lot_allocation pa WHERE pa.lot_id = k.target_lot_id) AS qty
+                ${liveAllocatedSumSqlText('k.target_lot_id')} AS qty
            FROM (${forwardLinksSql('SELECT unnest($1::bigint[])')}) k ORDER BY k.work_order_id, k.target_lot_id`, lots,
       ),
       prisma.$queryRawUnsafe<{ source_lot_id: bigint; target_lot_id: bigint; qty: unknown }[]>(
