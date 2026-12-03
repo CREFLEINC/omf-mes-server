@@ -77,6 +77,8 @@ export class InventoryCountUpdateService {
     const prepared = prepareLines(existing, input.lines, snapshot, countedActor,
       context.appUserId ?? null, count.blind_count);
     await assertCodeValues(tx, prepared.codeChecks);
+    prepared.updates = guardAdjustedLines(
+      existing, input.lines, prepared, await adjustedLinesOf(tx, existing));
 
     if (prepared.omittedIds.length > 0) {
       await tx.inventory_count_line.updateMany({
@@ -362,6 +364,69 @@ function prepareLines(
     creates,
     codeChecks,
   };
+}
+
+type AdjustedLines = Map<bigint, string>;
+
+/** 취소되지 않은 재고조정 줄이 걸린 실사 줄 → 「품목코드 · LOT」. */
+async function adjustedLinesOf(
+  tx: Prisma.TransactionClient,
+  existing: ExistingLine[],
+): Promise<AdjustedLines> {
+  if (existing.length === 0) return new Map();
+  const rows = await tx.inventory_adjustment_line.findMany({
+    where: {
+      inventory_count_line_id: { in: existing.map((line) => line.inventory_count_line_id) },
+      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+    },
+    select: {
+      inventory_count_line_id: true,
+      item: { select: { item_code: true } },
+      lot: { select: { lot_no: true } },
+    },
+  });
+  return new Map(rows.flatMap((row) => row.inventory_count_line_id === null ? [] : [[
+    row.inventory_count_line_id,
+    row.lot === null ? row.item.item_code : `${row.item.item_code} · ${row.lot.lot_no}`,
+  ] as const]));
+}
+
+/**
+ * 조정이 걸린 실사 줄은 수량 · 사유를 바꾸거나 빼고 보낼 수 없다 — 조정은 그 차이로 이미
+ * 재고를 움직였거나(전기) 움직일 것이라(등록 · 결재), 실사 값만 바뀌면 둘이 어긋난 채 마감된다.
+ * 위치 단위 저장이라 같은 값은 늘 함께 오므로 통과시키되, 쓰지 않아 계수 기록을 보존한다.
+ */
+function guardAdjustedLines(
+  existing: ExistingLine[],
+  input: InventoryCountLineUpsert[],
+  prepared: PreparedLines,
+  adjusted: AdjustedLines,
+): PreparedLines['updates'] {
+  if (adjusted.size === 0) return prepared.updates;
+  const message = (label: string): string =>
+    `차이 조정이 등록된 줄은 실사 수량을 바꿀 수 없습니다. 수량이 틀렸으면 재고조정에서 바로잡으세요. (${label})`;
+  const byId = new Map(existing.map((line) => [line.inventory_count_line_id, line]));
+  const errors: ErrorItem[] = [];
+  for (const id of prepared.omittedIds) {
+    const label = adjusted.get(id);
+    if (label !== undefined && byId.get(id)?.counted === true) {
+      errors.push(field('lines', ERROR_CODE.STATE_LOCKED, message(label)));
+    }
+  }
+  const kept = prepared.updates.filter((update) => {
+    const label = adjusted.get(update.inventoryCountLineId);
+    const before = byId.get(update.inventoryCountLineId);
+    if (label === undefined || before === undefined) return true;
+    const sameQty = before.counted
+      && before.counted_qty.eq(update.data.counted_qty as Prisma.Decimal);
+    if (sameQty && before.variance_reason_code === update.data.variance_reason_code) return false;
+    const index = input.findIndex(
+      (line) => line.inventoryCountLineId === Number(update.inventoryCountLineId));
+    errors.push(field(`lines.${index}.countedQty`, ERROR_CODE.STATE_LOCKED, message(label)));
+    return false;
+  });
+  if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+  return kept;
 }
 
 function assertMoments(input: InventoryCountLineReplace): void {

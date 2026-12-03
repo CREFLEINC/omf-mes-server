@@ -339,6 +339,76 @@ describe('위치별 재고 실사 입력', () => {
   });
 });
 
+describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
+  const LATER = '2026-09-09T05:00:00.000Z';
+
+  it('취소되지 않은 조정만 찾는다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+
+    await service.replaceWithin(tx, 91, body([
+      line({ countedQty: 8, varianceReasonCode: 'COUNT_ERROR' }),
+    ]), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_adjustment_line.findMany)).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        inventory_count_line_id: { in: [101n, 102n] },
+        inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      },
+    }));
+  });
+
+  it('같은 수량 · 사유를 다시 보내면 통과하고 그 줄의 계수 기록은 건드리지 않는다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+
+    await service.replaceWithin(tx, 91, body([
+      line({ countedQty: 8, varianceReasonCode: 'COUNT_ERROR', countedAt: LATER }),
+    ]), { appUserId: 71 });
+
+    const updated = mockOf(tx.inventory_count_line.update).mock.calls
+      .map(([arg]) => (arg as { where: { inventory_count_line_id: bigint } }).where.inventory_count_line_id);
+    expect(updated).toEqual([]);
+  });
+
+  it('수량을 바꾸면 STATE_LOCKED로 요청 전체를 거절한다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+
+    await expect(service.replaceWithin(tx, 91, body([
+      line({ countedQty: 9, varianceReasonCode: 'COUNT_ERROR' }),
+    ]), { appUserId: 71 })).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({
+        field: 'lines.0.countedQty', code: 'STATE_LOCKED', message: expect.stringContaining('A-21 · L-31'),
+      })] },
+    });
+    expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
+    expect(tx.inventory_count.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('사유만 바꿔도 거절한다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+    mockOf(tx.code_value.findMany).mockResolvedValue([
+      { code: 'COUNT_ERROR', code_group: { group_code: 'VARIANCE_REASON' } },
+      { code: 'MISPLACED', code_group: { group_code: 'VARIANCE_REASON' } },
+    ]);
+
+    await expect(service.replaceWithin(tx, 91, body([
+      line({ countedQty: 8, varianceReasonCode: 'MISPLACED' }),
+    ]), { appUserId: 71 })).rejects.toMatchObject({ status: 400 });
+    expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+  });
+
+  it('그 줄을 빼고 보내 미실사로 되돌리려 하면 거절한다', async () => {
+    const { service, tx } = fixture({ adjusted101: true });
+
+    await expect(service.replaceWithin(tx, 91, body([]), { appUserId: 71 })).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({ field: 'lines', code: 'STATE_LOCKED' })] },
+    });
+    expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 function body(lines: InventoryCountLineReplace['lines']): InventoryCountLineReplace {
   return {
     locationId: 11,
@@ -363,7 +433,9 @@ function line(
   };
 }
 
-function fixture(options: { statusCode?: string; snapshotQty?: number | null; blindCount?: boolean } = {}): {
+function fixture(options: {
+  statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; adjusted101?: boolean;
+} = {}): {
   service: InventoryCountUpdateService;
   tx: Prisma.TransactionClient;
   queries: jest.Mocked<InventoryCountQueryService>;
@@ -371,7 +443,10 @@ function fixture(options: { statusCode?: string; snapshotQty?: number | null; bl
 } {
   const events: string[] = [];
   const existing = [
-    existingLine(101n, 1, 21n, 31n, 10),
+    options.adjusted101 === true
+      ? { ...existingLine(101n, 1, 21n, 31n, 10), counted: true, counted_qty: new Prisma.Decimal(8),
+          variance_qty: new Prisma.Decimal(-2), variance_reason_code: 'COUNT_ERROR' }
+      : existingLine(101n, 1, 21n, 31n, 10),
     existingLine(102n, 2, 21n, 31n, 7),
   ];
   const tx = {
@@ -434,6 +509,11 @@ function fixture(options: { statusCode?: string; snapshotQty?: number | null; bl
       createMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     inventory_count: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    inventory_adjustment_line: {
+      findMany: jest.fn().mockResolvedValue(options.adjusted101 === true
+        ? [{ inventory_count_line_id: 101n, item: { item_code: 'A-21' }, lot: { lot_no: 'L-31' } }]
+        : []),
+    },
   } as unknown as Prisma.TransactionClient;
   const queries = {
     linesWithin: jest.fn().mockResolvedValue(RESPONSE),
