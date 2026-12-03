@@ -27,12 +27,6 @@ import { InventoryCountQueryService } from './count/inventory-count-query.servic
 import { InventoryCountUpdateService } from './count/inventory-count-update.service';
 import { InventoryReservationController } from './balance/inventory-reservation.controller';
 import { InventoryReservationService } from './balance/inventory-reservation.service';
-import { HandlingUnitContentService } from './handling-unit/handling-unit-content.service';
-import { HandlingUnitController } from './handling-unit/handling-unit.controller';
-import { HandlingUnitPackService } from './handling-unit/handling-unit-pack.service';
-import { HandlingUnitQueryService } from './handling-unit/handling-unit-query.service';
-import { HandlingUnitService } from './handling-unit/handling-unit.service';
-import { RepackEventService } from './handling-unit/repack-event.service';
 import { InventoryTransactionController } from './transaction/inventory-transaction.controller';
 import { InventoryTransactionService } from './transaction/inventory-transaction.service';
 
@@ -63,7 +57,6 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryReservationController,
     InventoryAdjustmentController,
     InventoryCountController,
-    HandlingUnitController,
     StockDirectRegistrationController,
     DirectRegistrationLotController,
   ],
@@ -78,11 +71,6 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryCountCloseService,
     InventoryCountCreateService,
     InventoryCountUpdateService,
-    HandlingUnitQueryService,
-    RepackEventService,
-    HandlingUnitService,
-    HandlingUnitContentService,
-    HandlingUnitPackService,
     StockDirectRegistrationQueryService,
     DirectRegistrationLotQueryService,
     StockDirectRegistrationService,

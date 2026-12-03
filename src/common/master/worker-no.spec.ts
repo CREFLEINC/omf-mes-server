@@ -56,9 +56,6 @@ const PRESENCE_ONLY = [
 
 /** **실재까지 본다** — 형식 + `mdm.worker` 조회 한 번. 고르는 근거는 위 주석에 있다. */
 const EXISTENCE_CHECKED = [
-  'inventory/handling-unit/handling-unit-content.service.ts',
-  'inventory/handling-unit/handling-unit-pack.service.ts',
-  'inventory/handling-unit/handling-unit.service.ts',
   'logistics/putaway/putaway-complete.service.ts',
   'logistics/recycle-entry/recycle-entry.service.ts',
   'logistics/stock-transfer/stock-transfer.service.ts',
@@ -320,7 +317,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 생산창고 출고 :pick-lot·:unpick-lot(피처 021 · MOBILE 전용) — 판정은 `logisticsWriteActorOf`: 42 → 44.
     // POP 실적 정정 `:correct`(실적 정정 POP 전환 · 사용자 2026-12-02) — 판정은 `resolveWorkerId`: 45 → 46.
     // 출하 단위 쓰기 셋(생성·상자 넣기·마감)을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 46 → 43.
-    expect(required).toBe(43);
+    // 취급 단위 쓰기 셋(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 43 → 40.
+    expect(required).toBe(40);
   });
 });
 

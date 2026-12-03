@@ -9,7 +9,7 @@ describe("프린터 조회 (I-27)", () => {
     } as never);
 
     await service.list(
-      { terminalId: 22, documentTypeCode: "PACKING_LABEL" },
+      { terminalId: 22, documentTypeCode: "MATERIAL_LOT_LABEL" },
       11n,
     );
 
@@ -19,7 +19,7 @@ describe("프린터 조회 (I-27)", () => {
           terminal_id: 22n,
           terminal: { is_active: true },
           printer: { is_active: true },
-          supported_document_type_codes: { has: "PACKING_LABEL" },
+          supported_document_type_codes: { has: "MATERIAL_LOT_LABEL" },
         },
         orderBy: [{ is_default: "desc" }, { printer: { printer_code: "asc" } }],
       }),
@@ -57,10 +57,10 @@ describe("프린터 조회 (I-27)", () => {
         findMany: jest.fn().mockResolvedValue([
           {
             is_default: true,
-            supported_document_type_codes: ["PACKING_LABEL"],
+            supported_document_type_codes: ["MATERIAL_LOT_LABEL"],
             printer: {
               printer_code: "LABEL-A",
-              printer_name: "포장 라벨 A",
+              printer_name: "자재 라벨 A",
               status_code: null,
               status_message: null,
             },
@@ -83,11 +83,11 @@ describe("프린터 조회 (I-27)", () => {
       items: [
         {
           printerName: "LABEL-A",
-          displayName: "포장 라벨 A",
+          displayName: "자재 라벨 A",
           status: "OFFLINE",
           statusMessage: null,
           isDefault: true,
-          supportedDocumentTypeCodes: ["PACKING_LABEL"],
+          supportedDocumentTypeCodes: ["MATERIAL_LOT_LABEL"],
         },
         {
           printerName: "LABEL-B",

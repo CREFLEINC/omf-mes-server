@@ -41,7 +41,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11']],
     ['can_input_result', ['P-02-01', 'P-02-04', 'P-04-03']],
     ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06']],
-    ['can_print_label', ['P-01-02', 'P-04-04', 'P-04-08', 'P-06-03']],
+    ['can_print_label', ['P-01-02', 'P-04-08', 'P-06-03']],
     ['can_complete_work', ['P-04-01']],
     // US1-6 반납 입고는 「반납 가능」을 켠 단말에만(피처 019).
     // US1-6 반납 처리(P-02-16 · 피처 020 T039)도 같은 플래그다.
@@ -89,7 +89,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     expect(codes).not.toContain('P-02-14');
   });
 
-  it('표가 카탈로그와 같은 23 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
+  it('표가 카탈로그와 같은 22 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
     const codes = POP_SCREEN_REQUIREMENTS.map((row) => row.code);
 
     // SHIP-UNIT-01 이 `P-04-05`(출하 단위 구성)를 더했다: 16 → 17.
@@ -105,9 +105,10 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // 사용자 결정 2026-12-02 가 `P-06-02`(창고 POP 재고 조회)를 `P-06-01` 뒤에 더했다: 22 → 23.
     // 직접 등록 LOT 라벨(omf-all-around#376)이 `P-06-03` 을 `P-06-02` 뒤에 더했다: 23 → 24.
     // `P-04-05`(출하 단위 구성)를 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 24 → 23.
-    expect(codes).toHaveLength(23);
-    expect(new Set(codes).size).toBe(23);
-    for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05']) expect(codes).not.toContain(retired);
+    // `P-04-04`(재구성 신규 라벨 발행)를 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 23 → 22.
+    expect(codes).toHaveLength(22);
+    expect(new Set(codes).size).toBe(22);
+    for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04']) expect(codes).not.toContain(retired);
     expect(codes.at(-1)).toBe('P-06-03');
     expect(codes).not.toContain('P-CO-01');
   });

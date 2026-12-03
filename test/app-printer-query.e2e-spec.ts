@@ -101,7 +101,7 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
           status: "OFFLINE",
           statusMessage: null,
           isDefault: true,
-          supportedDocumentTypeCodes: ["PACKING_LABEL", "LOCATION_LABEL"],
+          supportedDocumentTypeCodes: ["MATERIAL_LOT_LABEL", "LOCATION_LABEL"],
         },
         {
           printerName: `${PREFIX}_A`,
@@ -119,7 +119,7 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
   it("documentTypeCode는 명시 지원 목록으로만 필터링한다", async () => {
     const response = await call({
       terminalId: Number(firstTerminalId),
-      documentTypeCode: "PACKING_LABEL",
+      documentTypeCode: "MATERIAL_LOT_LABEL",
     }).expect(200);
 
     expect(
@@ -239,12 +239,12 @@ describe("단말 프린터 조회 (I-27 e2e)", () => {
           terminal_id: firstTerminalId,
           printer_id: printers[1].printer_id,
           is_default: true,
-          supported_document_type_codes: ["PACKING_LABEL", "LOCATION_LABEL"],
+          supported_document_type_codes: ["MATERIAL_LOT_LABEL", "LOCATION_LABEL"],
         },
         {
           terminal_id: firstTerminalId,
           printer_id: printers[2].printer_id,
-          supported_document_type_codes: ["PACKING_LABEL"],
+          supported_document_type_codes: ["MATERIAL_LOT_LABEL"],
         },
         {
           terminal_id: secondTerminalId,

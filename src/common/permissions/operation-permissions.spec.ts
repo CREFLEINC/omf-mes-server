@@ -173,7 +173,8 @@ describe('오퍼레이션 권한 매핑', () => {
     // 재고 직접 등록 발주 연결 · 작업지시 연결 2 — `W-01-17`(omf-all-around#383): 431.
     // 실적 정정 상신 `:request-approval` 1 을 뺐다(실적 정정 POP 전환 · 사용자 2026-12-02): 430.
     // 출하 단위 6 — `P-04-05` 를 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 424.
-    expect(declares403).toHaveLength(424);
+    // 취급 단위 쓰기 3(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 421.
+    expect(declares403).toHaveLength(421);
     // ⭐ 2026-09-09 — 미등록이 0 이 됐다. 옛 단언은 `covered.length >= 152` 하한이라 «되돌려도
     // 안 깨지는» 절이 됐다. 전건 일치로 조인다 — 새 오퍼레이션이 403 을 선언하면서 권한을
     // 안 등록하면 여기서 **이름째** 드러난다.
@@ -231,9 +232,9 @@ describe('오퍼레이션 권한 매핑', () => {
     }
   });
 
-  it('⛔ 발행 POST에 재구성 라벨과 검사성적서 호출 셸이 모두 있다 — I-27 R11', () => {
+  it('⛔ 발행 POST에 검사성적서 호출 셸이 있다 — I-27 R11', () => {
     expect(OPERATION_PERMISSIONS['POST /app/document-issues']).toEqual(
-      expect.arrayContaining(['P-04-04', 'W-04-03']),
+      expect.arrayContaining(['W-04-03']),
     );
   });
 

@@ -258,14 +258,14 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /app/notices/{noticeId}:publish': ['W-CO-04'],
   'POST /app/notices/{noticeId}:close': ['W-CO-04'],
   'GET /app/notices/{noticeId}/acknowledgements': ['W-CO-04'],
-  // 라벨·출력물 발행 — 도출표에는 기존 여덟 화면이 있지만 재구성 라벨(`P-04-04`)과
-  // 검사성적서(`W-04-03`) 호출 셸이 빠졌다. 둘 다 같은 발행 POST를 사용한다(I-27 R11).
+  // 라벨·출력물 발행 — 도출표에는 기존 여덟 화면이 있지만 검사성적서(`W-04-03`) 호출 셸이
+  // 빠졌다. 같은 발행 POST를 사용한다(I-27 R11).
   // GET·결과보고에는 계약상 403이 없으므로 이 권한을 확대하지 않는다. // 결정 — 통보(레인 B)
   // ⭐ P-06-01(창고 적재 위치 라벨 발행)을 더한다 — 그 화면이 «스스로» 위치 라벨을 발행한다
   //    (장부 P-28). 설계 화면 목록에 없는 화면이라 도출표가 줄 수 없다.
   //    ⚠ 이 줄 말고는 넣지 않는다. `PermissionGuard` 는 세션이 없으면 보지 않는데 이 화면은
   //      POP 전용이다 — 다른 경로에 넣어도 단말에는 효과가 없고, 이 권한을 가진 «계정»에게만 열린다.
-  'POST /app/document-issues': ['P-04-04', 'W-04-03', 'P-06-01', 'P-06-03'],
+  'POST /app/document-issues': ['W-04-03', 'P-06-01', 'P-06-03'],
   // ⭐ P-06-02(재고 조회)는 설계 밖 창고 POP 화면이라 도출표가 주지 않는다(사용자 결정 2026-12-02) — 품목별·위치별 잔액을 읽는다.
   //    조회는 계약이 403 을 선언하지 않아 가드가 보지 않지만, 화면 → 오퍼레이션 근거로 남긴다.
   'GET /inventory/balances': ['P-06-02'],
