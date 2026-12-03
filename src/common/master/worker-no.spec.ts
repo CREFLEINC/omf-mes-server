@@ -78,6 +78,8 @@ const ID_RESOLVED = [
   'app/document-issue/document-issue-report.service.ts',
   'maintenance/tool-usage/tool-usage-create.service.ts',
   'production/material-consumption/material-consumption.service.ts',
+  // POP 실적 정정의 수행자 — 단말 감사에 남는다.
+  'production/production-result/production-result-correct.service.ts',
   'production/production-result/production-result.service.ts',
   // POP 마감의 주체 작업자(P-108).
   'production/work-order/work-order-close.service.ts',
@@ -318,7 +320,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // PDA 분리 확인 :confirm(피처 013 · MOBILE 전용) — 판정은 `splitActorOf`: 42 → 43.
     // 긴급 IQC 생략 요청 `:request-iqc-skip` 을 없앴다(omf-all-around#353): 43 → 42.
     // 생산창고 출고 :pick-lot·:unpick-lot(피처 021 · MOBILE 전용) — 판정은 `logisticsWriteActorOf`: 42 → 44.
-    expect(required).toBe(45);
+    // POP 실적 정정 `:correct`(실적 정정 POP 전환 · 사용자 2026-12-02) — 판정은 `resolveWorkerId`: 45 → 46.
+    expect(required).toBe(46);
   });
 });
 

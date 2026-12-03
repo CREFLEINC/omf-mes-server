@@ -48,13 +48,11 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   }
 
   const correct = (resultId: number) => fx.http().post(`/api/production/production-results/${resultId}:correct`).set('Cookie', fx.cookie)
-    .set('Idempotency-Key', randomUUID()).send({ reasonCode: 'MISCOUNT', note: '집계 오기' });
-  const requestApproval = (resultId: number) => fx.http().post(`/api/production/production-results/${resultId}:request-approval`)
-    .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ reason: '수량 정정' });
+    .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'MISENTRY', note: '집계 오기' });
   const defect = (lotId: bigint) => fx.http().post('/api/quality/defect-records').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
     .send({ sourceCode: 'MATERIAL', defectCodeId: Number(fx.ids.defectCode), defectQty: 1, uomId: Number(fx.uom), detectedAt: AT(6), lotId: Number(lotId) });
 
-  it('Q7·US3-1·US3-2·FR-012·SC-004 최종 마감 W/O — 투입·투입 정정·실적·실적 정정·정정 상신·불량 모두 400 STATE_LOCKED 각 문구, 아무것도 남지 않는다', async () => {
+  it('Q7·US3-1·US3-2·FR-012·SC-004 최종 마감 W/O — 투입·투입 정정·실적·실적 정정·불량 모두 400 STATE_LOCKED 각 문구, 아무것도 남지 않는다', async () => {
     const wo = await closedWorkOrder();
     await fx.markFinalized(wo.workOrderId);
     const before = {
@@ -76,7 +74,6 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     const result = await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(5, 20)).expect(400);
     expect(result.body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 등록할 수 없습니다'));
     expect((await correct(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 정정할 수 없습니다'));
-    expect((await requestApproval(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 정정할 수 없습니다'));
     expect((await defect(wo.lot.lotId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 불량을 등록할 수 없습니다'));
 
     expect({
@@ -98,12 +95,17 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     expect(await prisma.material_consumption.count({ where: { work_order_id: wo.workOrderId } })).toBe(1);
   });
 
-  it('Q8·US3-3·FR-014 POP 마감만 된 W/O — 지연 실적·실적 정정·투입·반납 모두 받는다', async () => {
+  it('Q8·US3-3·FR-014 POP 마감만 된 W/O — 투입·반납·불량은 받고, 지연 실적·실적 정정은 받지 않는다(ERP 생산입고가 송신 대기 중)', async () => {
     const wo = await closedWorkOrder();
     await fx.issue(wo.lot.lotId, 150, wo.workOrderId, AT(0, 30));
     await fx.consume(wo.workOrderId, wo.lot, 10, AT(4)).expect(201);
-    await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(4, 10)).expect(201);
-    await correct(wo.resultId).expect(201);
+    const late = await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(4, 10)).expect(400);
+    expect(late.body.errors).toEqual(LOCKED('마감된 작업지시에는 실적을 추가할 수 없습니다.'));
+    const corrected = await correct(wo.resultId).expect(400);
+    expect(corrected.body.errors).toEqual([expect.objectContaining({
+      scope: 'screen', code: 'STATE_LOCKED', message: '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.',
+    })]);
+    expect(await prisma.production_result.count({ where: { work_order_id: wo.workOrderId } })).toBe(2);
     const returned = await fx.returnLot(wo.lot.lotId, 20).expect(201);
     expect(returned.body.lines[0]).toMatchObject({ workOrderId: Number(wo.workOrderId), attributionCode: 'AUTO_LATEST_ISSUE' });
     await defect(wo.lot.lotId).expect(201);

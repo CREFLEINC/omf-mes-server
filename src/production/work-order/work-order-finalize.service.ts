@@ -1,12 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
 import {
   CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
 } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CORRECT_APPROVAL_TARGET_TYPE, CORRECT_APPROVAL_TYPE } from '../production-result/production-result-approval.service';
 import { WorkOrderClose } from './close-rules';
 import { groupsOf, loadFinalCloseFacts } from './final-close-load';
 import { WorkOrderCloseService, assertNoOpenSession } from './work-order-close.service';
@@ -46,13 +44,12 @@ export class WorkOrderFinalizeService {
 
   /**
    * 마감된 W/O 를 호출자의 트랜잭션 안에서 최종 마감한다 — 관리웹·자동 러너·연동 마감이 같은 함수를 쓴다.
-   * 열린 세션·승인 대기 실적 정정이 있으면 409 다(자동은 건너뛴다). 만든 매칭 줄 수를 돌려준다.
+   * 열린 세션이 있으면 409 다(자동은 건너뛴다). 만든 매칭 줄 수를 돌려준다.
    */
   async finalizeWithin(tx: Tx, workOrderId: bigint, method: FinalizeMethod, appUserId?: number): Promise<number> {
     await lockWorkOrder(tx, Number(workOrderId));
     await assertNotYetFinalized(tx, workOrderId);
     await assertNoOpenSession(tx, Number(workOrderId));
-    await assertNoPendingCorrection(tx, workOrderId);
     const finalizedAt = new Date();
     // 배포 때 진행 중이던 W/O 의 옛 시각 창 계보(실적 때 만든 것)는 일괄 매칭으로 바꾼다(R-11).
     await tx.lot_relation.deleteMany({
@@ -130,20 +127,3 @@ async function assertNotYetFinalized(tx: Tx, workOrderId: bigint): Promise<void>
   if (row !== null) throw new ConflictException('user', '이미 최종 마감된 작업지시입니다', { code: 'ALREADY_FINALIZED' });
 }
 
-/** 승인 대기 중인 실적 정정이 있으면 최종 마감하지 않는다 — 승인되면 생산 수량이 바뀐다(명세 경계 상황). */
-export async function pendingCorrectionCount(db: Pick<Prisma.TransactionClient, '$queryRaw'>, workOrderId: bigint): Promise<number> {
-  const rows = await db.$queryRaw<{ n: bigint }[]>`
-    SELECT COUNT(*) AS n FROM app.approval_request ar
-      JOIN production.production_result pr ON pr.production_result_id = ar.target_id
-     WHERE ar.target_type_code = ${CORRECT_APPROVAL_TARGET_TYPE} AND ar.approval_type_code = ${CORRECT_APPROVAL_TYPE}
-       AND ar.status_code = 'PENDING' AND pr.work_order_id = ${workOrderId}`;
-  return Number(rows[0]?.n ?? 0);
-}
-
-async function assertNoPendingCorrection(tx: Tx, workOrderId: bigint): Promise<void> {
-  const pending = await pendingCorrectionCount(tx, workOrderId);
-  if (pending === 0) return;
-  throw new ConflictException('user', `승인 대기 중인 실적 정정이 ${pending}건 있습니다 — 승인·반려 뒤 최종 마감하세요`, {
-    code: ERROR_CODE.APPROVAL_IN_PROGRESS, meta: { pendingCount: pending },
-  });
-}

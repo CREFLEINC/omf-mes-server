@@ -27,7 +27,7 @@ const PASSWORD = 'WSE-작업세션-비밀번호';
 const ROLE = 'E2E_WORK_SESSION';
 /** 세션 열기 P-02-01 · `:end`·`:hold` P-02-10 · W/O 발행 W-02-02 · 배포 W-02-04 · 토큰 M-CO-01. */
 // 실적 등록(P-02-03)·정정(W-02-05)은 공동 작업자 실적 배분을 보려고 함께 준다.
-const PERMISSIONS = ['P-02-01', 'P-02-03', 'P-02-10', 'W-02-02', 'W-02-03', 'W-02-04', 'W-02-05', 'M-CO-01'];
+const PERMISSIONS = ['P-02-01', 'P-02-03', 'P-02-04', 'P-02-10', 'W-02-02', 'W-02-03', 'W-02-04', 'W-02-05', 'M-CO-01'];
 const PREFIX = 'WSE2E';
 const BASE = '/api/production/work-sessions';
 const WORK_ORDERS = '/api/production/work-orders';
@@ -923,24 +923,12 @@ describe('작업 세션 조회 4건 (e2e)', () => {
         });
 
         it('정정 실적은 원 실적의 비율로 정정 수량을 나눈다', async () => {
-          // 수량을 바꾸는 정정은 승인이 필요하다 — 승인된 요청을 심는다.
-          await prisma.approval_request.create({
-            data: {
-              approval_request_no: `${PREFIX}-AR-${firstResultId}`,
-              approval_type_code: 'PRODUCTION_RESULT_CORRECT',
-              target_type_code: 'PRODUCTION_RESULT',
-              target_id: BigInt(firstResultId),
-              requested_by: (await prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } })).app_user_id,
-              requested_at: new Date(START_AT),
-              status_code: 'APPROVED',
-              reason: '공동 작업자 배분 검사',
-            },
-          });
           const corrected = await request(app.getHttpServer())
             .post(`${RESULTS}/${firstResultId}:correct`)
             .set('Cookie', cookie)
             .set('Idempotency-Key', idem())
-            .send({ reasonCode: 'QTY_MISCOUNT', goodQty: 8 })
+            .set('X-Worker-No', `${PREFIX}-W1`)
+            .send({ reasonCode: 'ACTUAL_QTY_DIFF', goodQty: 8 })
             .expect(201);
           // 정정도 같은 정수 규칙 — 양품 8 → 4·2·2, 승계한 불량 1 → 1·0·0.
           expect(shapeOf(corrected.body.workerAllocations)).toEqual([

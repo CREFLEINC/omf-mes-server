@@ -4,7 +4,6 @@ import { ConfigService } from '@nestjs/config';
 import { AuthModule } from '../auth/auth.module';
 import { IdempotencyModule } from '../common/idempotency';
 import { InventoryPostingModule } from '../core/inventory-posting';
-import { ApprovalModule } from '../core/approval';
 import { DocumentStateModule } from '../core/document-state';
 import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
@@ -30,7 +29,6 @@ import { RepairExecutionQueryService } from './repair-execution/repair-execution
 import { RepairExecutionReturnService } from './repair-execution/repair-execution-return.service';
 import { RepairExecutionController } from './repair-execution/repair-execution.controller';
 import { RepairExecutionService } from './repair-execution/repair-execution.service';
-import { ProductionResultApprovalService } from './production-result/production-result-approval.service';
 import { ProductionResultCorrectService } from './production-result/production-result-correct.service';
 import { ProductionResultQueryService } from './production-result/production-result-query.service';
 import { ProductionResultService } from './production-result/production-result.service';
@@ -85,7 +83,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     DocumentStateModule,
     LotRegistryModule,
     OutboxModule,
-    ApprovalModule,
     NotificationCoreModule,
     // 반납 입고 원장(피처 019).
     InventoryPostingModule,
@@ -129,7 +126,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     ProductionResultQueryService,
     ProductionResultService,
     ProductionResultCorrectService,
-    ProductionResultApprovalService,
     MaterialConsumptionQueryService,
     MaterialConsumptionService,
     MaterialReturnQueryService,

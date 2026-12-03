@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
-import { WORK_ORDER_LOT_SOURCE } from '../../core/lot';
+import { WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadFinalCloseFacts } from './final-close-load';
@@ -260,12 +260,8 @@ export class WorkOrderQueryService {
     });
     if (slots.length === 0) return new Map();
 
-    const allocated = await this.prisma.production_result_lot_allocation.findMany({
-      where: { lot_id: { in: slots.map((slot) => slot.lot_id) } },
-      select: { lot_id: true },
-      distinct: ['lot_id'],
-    });
-    return preIssuedLotsOfMany(slots.map((slot) => ({ workOrderId: slot.source_id, lotId: slot.lot_id })), allocated.map((row) => row.lot_id));
+    const allocated = await withResultLots(this.prisma, slots.map((slot) => slot.lot_id));
+    return preIssuedLotsOfMany(slots.map((slot) => ({ workOrderId: slot.source_id, lotId: slot.lot_id })), allocated);
   }
 
   private async erpQueuedMany(workOrderIds: bigint[]): Promise<Set<bigint>> {
@@ -368,12 +364,7 @@ export class WorkOrderQueryService {
     const lotIds = slots.map((slot) => slot.lot_id);
     if (lotIds.length === 0) return preIssuedLotsOf([], []);
 
-    const allocated = await this.prisma.production_result_lot_allocation.findMany({
-      where: { lot_id: { in: lotIds } },
-      select: { lot_id: true },
-      distinct: ['lot_id'],
-    });
-    return preIssuedLotsOf(lotIds, allocated.map((row) => row.lot_id));
+    return preIssuedLotsOf(lotIds, await withResultLots(this.prisma, lotIds));
   }
 
   private async erpQueued(workOrderId: bigint): Promise<boolean> {
@@ -433,4 +424,10 @@ export async function workOrderListWhere(
         ...(terminalProcessIds === undefined ? []
           : [{ routing_operation: { process_id: { in: terminalProcessIds } } }]),
       ] };
+}
+
+/** 현재 배분이 0 보다 큰 슬롯 — 정정으로 0 이 된 슬롯은 마감 때 폐번되므로 실적 없는 슬롯으로 센다. */
+async function withResultLots(prisma: PrismaService, lotIds: bigint[]): Promise<bigint[]> {
+  const live = await liveAllocatedQty(prisma, lotIds);
+  return [...live].filter(([, qty]) => qty.greaterThan(0)).map(([lotId]) => lotId);
 }

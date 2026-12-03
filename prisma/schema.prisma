@@ -3478,6 +3478,7 @@ model production_result {
 
   @@unique([work_order_id, result_sequence], map: "uq_production_result_seq")
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_production_result_work_order")
+  @@index([corrects_production_result_id], map: "ix_production_result_corrects")
   @@schema("production")
 }
 

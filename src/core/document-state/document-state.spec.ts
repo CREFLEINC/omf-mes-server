@@ -112,6 +112,11 @@ describe('DocumentStateService', () => {
       );
     });
 
+    it('정정으로 현재 배분이 0 이 된 활성 슬롯만 따로 L2 로 폐번한다 — 대기 슬롯은 그 전이가 아니다', () => {
+      expect(service.assertTransition(LIFECYCLE, 'work-order-close-zeroed', 'ACTIVE')).toMatchObject({ to: 'VOIDED', transitionCode: 'L2' });
+      expect(() => service.assertTransition(LIFECYCLE, 'work-order-close-zeroed', 'WAITING')).toThrow(ConflictException);
+    });
+
     it('⛔ 폐번에서는 아무 데도 못 간다 — 재사용 금지', () => {
       for (const action of ['production-result-recorded', 'work-order-close', 'work-order-cancel']) {
         expect(() => service.assertTransition(LIFECYCLE, action, 'VOIDED')).toThrow(
@@ -606,7 +611,8 @@ describe('DocumentStateService', () => {
       // +1 — 추적 시스템 연동이 세운 계획의 W/O 를 배포 상태에서 마감(flowtrack 연동 결정 17).
       // +1 — POP 출하 완료 출하의 ERP 송신 전 취소 CONFIRMED→CANCELLED(피처 010 · omf-all-around#305).
       // −3 — 건별 IQC 생략 실행(C22)·생략 무효(C30)·PQC 생략 실행(C28)을 없앴다(omf-all-around#353).
-      expect(service.registered()).toHaveLength(72);
+      // +1 — 정정으로 현재 배분이 0 이 된 활성 슬롯의 마감 L2(실적 정정 POP 전환 · 사용자 2026-12-02).
+      expect(service.registered()).toHaveLength(73);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
