@@ -435,14 +435,16 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
     }
   });
 
-  it('상태 — `CLOSED` W/O 에도 들어간다(W-02-05 §5-4 규칙 3)', async () => {
+  it('상태 — 마감(`CLOSED`)된 W/O 는 지연 실적도 받지 않는다', async () => {
     const harness = stub({ status: 'CLOSED' });
 
-    await harness.service.create(body(), context());
+    const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
 
-    // ⭐ 마감 뒤 도착한 지연 실적을 덧붙이는 것이 확정된 업무다. `work_order` 를 UPDATE 하지
-    //    않으므로 마감 불변 트리거(BEFORE UPDATE)에 걸리지 않는다.
-    expect(harness.created).toHaveLength(1);
+    // 마감이 ERP 생산입고를 송신 대기열에 쌓는다 — 그 뒤 실적은 송신 합계와 어긋난다.
+    expect(errorsOf(caught)).toMatchObject([{
+      field: 'workOrderId', code: ERROR_CODE.STATE_LOCKED, message: '마감된 작업지시에는 실적을 추가할 수 없습니다.',
+    }]);
+    expect(harness.created).toEqual([]);
   });
 
   it('귀속 — `X-Worker-No` 가 없으면 400 `REQUIRED` 다', async () => {

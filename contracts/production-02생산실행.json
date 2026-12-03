@@ -4265,7 +4265,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014).",
+      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말은 범위 검사에서 같은 문구의 401 을 받는다.",
       "content": {
        "application/json": {
         "schema": {
@@ -4372,7 +4372,7 @@
      "production"
     ],
     "summary": "실적 정정",
-    "description": "원본을 고치지 않고 정정 레코드를 덧붙인다. 근거: 공유계약 G-18 · W-02-05 §5",
+    "description": "POP 실적 정정(P-02-04·P-04-03) — W/O 마감(:close) 전까지만, 승인 없이 사유 코드를 받아 기록한다. 원본을 고치지 않고 정정 레코드를 덧붙이며, 정정본은 늘 LOT 배분을 새로 쓴다(사유만·불량만 정정도) — 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나누고(합 = 정정 양품, 재고 단위 소수 자릿수 끝수는 최대 잔여), 양품이 0 이 된 LOT 은 0 으로 남는다. LOT 수량·라벨 수량은 정정 체인의 현재 배분만 센다. 이미 완료된 LOT 의 양품이 0 이 되거나 미달이 됐는데 W/O 미달 사유가 없으면 완료가 풀린다(다시 완료). 수행자는 X-Worker-No 작업자이고 단말이면 단말 감사(audit_event · CORRECTED)에 남는다. 근거: 공유계약 G-18 · 사용자 결정 2026-12-02",
     "parameters": [
      {
       "name": "productionResultId",
@@ -4386,7 +4386,10 @@
      },
      {
       "$ref": "#/components/parameters/IdempotencyKey"
-     }
+     },
+   {
+    "$ref": "#/components/parameters/WorkerNo"
+   }
     ],
     "requestBody": {
      "required": true,
@@ -4415,7 +4418,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014).",
+      "description": "검증 실패. 고쳐야 풀린다 · reasonCode 가 PRODUCTION_RESULT_CORRECT_REASON 에 없으면 { field: reasonCode, code: INVALID } · reasonCode=OTHER 인데 note 가 비면 { field: note, code: REQUIRED } · X-Worker-No 가 없으면 { field: X-Worker-No, code: REQUIRED } · 최종 마감된 W/O 면 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」 · 마감(:close)된 W/O 면 { scope: screen, code: STATE_LOCKED } 「이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.」 · 이미 정정된 실적이면 { scope: screen, code: STATE_LOCKED } · 수량이 바뀌는 LOT 에 이력이 있으면 { scope: screen, code: STATE_LOCKED } 「이 LOT은 이미 ○○되어 수량을 정정할 수 없습니다. ○○을 취소한 뒤 정정해 주세요.」 — ○○ 는 출하(취소 안 된 출하 배분)·포장(포장 내용)·제품 분리·입고(취소 안 된 입고)·다음 공정 투입(정정 반영 투입) 중 앞선 것. 사유만·불량만 바꾸는 정정은 LOT 수량이 그대로라 이 검사를 받지 않는다.",
       "content": {
        "application/json": {
         "schema": {
@@ -4465,109 +4468,7 @@
       }
      }
     },
-    "x-internal-note": "⛔ X-Worker-No 를 걷었다(2026-09-04) — 이 오퍼레이션을 부르는 화면이 관리웹 W-02-05 하나로 확정되면서(omf-mes#61) 사번을 보낼 주체가 없어졌다. 공유계약 D-5 의 귀속 헤더는 «현장 단말·모바일» 조항이고 관리웹은 지어낼 사번이 없다 — 형제인 :request-approval 도 같은 이유로 두지 않는다. 정정한 사람은 인증 주체로 남는다. ⚠ 뒤에 현장 단말이 이 경로를 부르게 되면 그때 선택판을 얹는다."
-   }
-  },
-  "/production/production-results/{productionResultId}:request-approval": {
-   "post": {
-    "tags": [
-     "production"
-    ],
-    "summary": "실적 정정 상신",
-    "description": "A급 보정(수불·기간업무시스템에 영향을 주는 정정)을 승인에 올린다. **등급은 서버가 정정 내용으로 판정한다** — 화면이 등급을 보내지 않는다. 결재선이 없으면 400(code=ROUTE_NOT_FOUND)이다 — 상신할 곳이 없는 요청을 만들지 않는다. 진행 중인 승인 요청이 이미 있으면 400 이다 — 한 실적에 살아 있는 요청은 하나다. 반려된 요청은 진행 중이 아니므로 다시 상신할 수 있고 그때는 새 요청이 만들어진다(공유계약 J-6). 승인이 끝나면 정정은 `POST /production/production-results/{productionResultId}:correct` 로 기록한다 — 이 오퍼레이션은 «승인 요청»만 만든다. 근거: W-02-05 §5-4 · 공유계약 J-4 · G-18 · 2026-08-31 사용자 확정(A급 보정부터 승인)",
-    "parameters": [
-     {
-      "name": "productionResultId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "format": "int64",
-       "example": 1001
-      }
-     },
-     {
-      "$ref": "#/components/parameters/IdempotencyKey"
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ApprovalRequestCreate"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "omfSession": []
-     }
-    ],
-    "responses": {
-     "202": {
-      "description": "상신됨",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ApprovalRequestRef"
-        }
-       }
-      }
-     },
-     "400": {
-      "description": "검증 실패. 고쳐야 풀린다 — 결재선 부재·진행 중 요청 존재·B급이라 승인이 필요 없는 정정 ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」. POP 마감만 된 W/O 는 지금처럼 받는다(FR-012·FR-014). — 정정할 수 없는 실적이라 상신도 받지 않는다.",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "403": {
-      "description": "권한 없음",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "404": {
-      "description": "없다 — 원본 실적이 없다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      }
-     },
-     "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ProductionConflictResponse"
-        }
-       }
-      }
-     }
-    },
-    "x-internal-note": "⛔ If-Match 를 받지 않는다 — 원본 실적을 고치지 않으므로 잠글 것이 없다(:correct 와 같은 이유). ⛔ X-Worker-No 를 받지 않는다 — 이 오퍼레이션을 부르는 것은 관리웹 W-02-05 다(2026-09-04 사용자 결정). 서버가 approval_type_code=PRODUCTION_RESULT_CORRECT · target_type_code=PRODUCTION_RESULT 를 채운다. 누가 승인하는지는 결재선 정의(W-06-15)가 정한다 — 계약은 요청 생성까지만 덮는다."
+    "x-internal-note": "2026-12-03 POP 정정으로 바뀌었다(사용자 결정 2026-12-02) — 관리웹 정정 화면(W-02-05)과 승인 상신(:request-approval)·A급 승인 게이트를 없앴다. 단말은 그 실적 W/O 공정 매핑에 「실적 입력」이 켜져 있어야 하고, 마감·완료 W/O 는 범위로 거르지 않아 서비스가 마감 안내로 거절한다."
    }
   },
   "/production/repair-executions": {
@@ -6855,7 +6756,7 @@
      "production"
     ],
     "summary": "W/O 최종 마감 — 잠금 + 자재 LOT 매칭",
-    "description": "관리웹 「최종 마감」(피처 017 FR-006~011·015~021). 한 트랜잭션에서 W/O 를 잠그고(FOR UPDATE) ① 이미 최종 마감이면 409 ALREADY_FINALIZED ② 마감 안 된 W/O(진행·완료·중단)면 :close 와 같은 마감을 먼저 한다(판정·미달 처분·슬롯 폐번·출고 요청 정리·ERP 아웃박스 IF_WO_CLOSE·알림 — 본문은 :close 와 같은 칸이고 이미 마감된 W/O 면 쓰지 않는다) ③ 열린 작업 세션 409 OPEN_SESSION_EXISTS · 승인 대기 실적 정정 409 APPROVAL_IN_PROGRESS(meta.pendingCount) ③-2 대조 대상 W/O(consumptionReconcile ∧ 연동 아님)면 소모 대조 — 품목마다 기대 소모 ≠ 실제 소모(환산 불가 포함)이거나 투입 확인 안 된 출고 LOT(투입 스캔 사용 공정 · 남은 양 > 0 · 스캔·투입 확인·채움 없음)이 있으면 409 FINAL_CLOSE_BLOCKED meta.reasons(CONSUMPTION_MISMATCH items · INPUT_UNCONFIRMED lotNos, 둘이면 둘 다) — 「자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.」 「투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (LOT 번호)」. 같은 트랜잭션이라 「마감하고 최종 마감」의 마감도 되돌려진다. 자동·연동 경로도 같은 판정이다(피처 020) ④ 옛 시각 창 계보(INPUT_TIME_WINDOW)를 지우고 ⑤ 자재 LOT ↔ 생산 LOT 매칭을 만들고(trace.lot_relation CONSUMED · source_event_type_code=WORK_ORDER_FINAL_CLOSE · 방식 FINAL_CLOSE_INPUT_ORDER|FINAL_CLOSE_ISSUE_ORDER|FINAL_CLOSE_WIP_CHAIN · 정확도 ESTIMATED · material_qty 채움) ⑥ 최종 마감 줄을 넣는다. W/O 상태는 CLOSED 그대로다(FR-008). 매칭 — 재료 품목마다 재료 LOT 을 순서(자재는 공정과 상관없이 W/O 출고 시각 순 + 채움 등록 순, LOT 마다 반영 반납 + 폐기를 그 LOT 출고 덩이 뒤부터 덜어 냄 · 반제품은 투입 스캔 순서, 스캔 미사용 공정은 앞 공정 반제품 생산 순서 · 연동 W/O 는 백플러시 투입 순서 — 피처 020 FR-019·020·017)대로 놓고 생산 LOT(선발행 순번 순)마다 몫(그 품목 쓴 양 합 × 생산 수량 비율, 끝수는 마지막 생산 LOT)만큼 덜어 낸다. 쓴 양 = 스캔 사용 공정 min(투입 스캔, 그 W/O 출고 − 그 W/O 반납) · 출고 없는 LOT 은 투입 스캔 · 스캔 미사용 공정 출고 − 반납. 반납은 RECEIVED 줄만 센다. BOM 소요량과 단위 환산은 매칭에 쓰지 않는다. ⛔ 최종 마감을 취소하는 오퍼레이션은 없다(FR-011). 최종 마감 뒤에는 투입·실적·실적 정정·정정 상신·불량을 400 STATE_LOCKED 로 받지 않고, 반납은 귀속 없음(NONE_FINALIZED)으로 받는다. ⛔ 단말 토큰으로는 부를 수 없다 — 관리웹 계정만(단말은 401). 근거: 피처 017 contracts §1 · omf-all-around#363",
+    "description": "관리웹 「최종 마감」(피처 017 FR-006~011·015~021). 한 트랜잭션에서 W/O 를 잠그고(FOR UPDATE) ① 이미 최종 마감이면 409 ALREADY_FINALIZED ② 마감 안 된 W/O(진행·완료·중단)면 :close 와 같은 마감을 먼저 한다(판정·미달 처분·슬롯 폐번·출고 요청 정리·ERP 아웃박스 IF_WO_CLOSE·알림 — 본문은 :close 와 같은 칸이고 이미 마감된 W/O 면 쓰지 않는다) ③ 열린 작업 세션 409 OPEN_SESSION_EXISTS ③-2 대조 대상 W/O(consumptionReconcile ∧ 연동 아님)면 소모 대조 — 품목마다 기대 소모 ≠ 실제 소모(환산 불가 포함)이거나 투입 확인 안 된 출고 LOT(투입 스캔 사용 공정 · 남은 양 > 0 · 스캔·투입 확인·채움 없음)이 있으면 409 FINAL_CLOSE_BLOCKED meta.reasons(CONSUMPTION_MISMATCH items · INPUT_UNCONFIRMED lotNos, 둘이면 둘 다) — 「자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.」 「투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (LOT 번호)」. 같은 트랜잭션이라 「마감하고 최종 마감」의 마감도 되돌려진다. 자동·연동 경로도 같은 판정이다(피처 020) ④ 옛 시각 창 계보(INPUT_TIME_WINDOW)를 지우고 ⑤ 자재 LOT ↔ 생산 LOT 매칭을 만들고(trace.lot_relation CONSUMED · source_event_type_code=WORK_ORDER_FINAL_CLOSE · 방식 FINAL_CLOSE_INPUT_ORDER|FINAL_CLOSE_ISSUE_ORDER|FINAL_CLOSE_WIP_CHAIN · 정확도 ESTIMATED · material_qty 채움) ⑥ 최종 마감 줄을 넣는다. W/O 상태는 CLOSED 그대로다(FR-008). 매칭 — 재료 품목마다 재료 LOT 을 순서(자재는 공정과 상관없이 W/O 출고 시각 순 + 채움 등록 순, LOT 마다 반영 반납 + 폐기를 그 LOT 출고 덩이 뒤부터 덜어 냄 · 반제품은 투입 스캔 순서, 스캔 미사용 공정은 앞 공정 반제품 생산 순서 · 연동 W/O 는 백플러시 투입 순서 — 피처 020 FR-019·020·017)대로 놓고 생산 LOT(선발행 순번 순)마다 몫(그 품목 쓴 양 합 × 생산 수량 비율, 끝수는 마지막 생산 LOT)만큼 덜어 낸다. 쓴 양 = 스캔 사용 공정 min(투입 스캔, 그 W/O 출고 − 그 W/O 반납) · 출고 없는 LOT 은 투입 스캔 · 스캔 미사용 공정 출고 − 반납. 반납은 RECEIVED 줄만 센다. BOM 소요량과 단위 환산은 매칭에 쓰지 않는다. ⛔ 최종 마감을 취소하는 오퍼레이션은 없다(FR-011). 최종 마감 뒤에는 투입·실적·실적 정정·정정 상신·불량을 400 STATE_LOCKED 로 받지 않고, 반납은 귀속 없음(NONE_FINALIZED)으로 받는다. ⛔ 단말 토큰으로는 부를 수 없다 — 관리웹 계정만(단말은 401). 근거: 피처 017 contracts §1 · omf-all-around#363",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6941,7 +6842,7 @@
       }
      },
      "409": {
-      "description": "소모 대조 막힘(FINAL_CLOSE_BLOCKED, meta.reasons · 피처 020) · 이미 최종 마감(ALREADY_FINALIZED 「이미 최종 마감된 작업지시입니다」) · 열린 작업 세션(OPEN_SESSION_EXISTS, openSessions) · 승인 대기 실적 정정(APPROVAL_IN_PROGRESS 「승인 대기 중인 실적 정정이 {n}건 있습니다 — 승인·반려 뒤 최종 마감하세요」, meta.pendingCount) · If-Match 충돌(VERSION_CONFLICT)",
+      "description": "소모 대조 막힘(FINAL_CLOSE_BLOCKED, meta.reasons · 피처 020) · 이미 최종 마감(ALREADY_FINALIZED 「이미 최종 마감된 작업지시입니다」) · 열린 작업 세션(OPEN_SESSION_EXISTS, openSessions) · If-Match 충돌(VERSION_CONFLICT)",
       "content": {
        "application/json": {
         "schema": {
@@ -14017,11 +13918,12 @@
       "type": "string",
       "example": "값",
       "x-code-key": "CD-PRODUCTION-RESULT-CORRECT-REASON",
-      "description": "실적 정정 사유. ⭐ 「정정이 몇 건이고 왜인가」를 세려면 자유 텍스트가 아니라 코드 축이어야 한다 — 사유 코드 17자리가 이미 같은 형태다(스키마별 전용 그룹 + 고객이 늘림). 값 목록은 GET /mdm/code-values?codeGroupCode=PRODUCTION_RESULT_CORRECT_REASON 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+      "description": "실적 정정 사유 — 시스템 코드 PRODUCTION_RESULT_CORRECT_REASON 5값(MISENTRY 오기입 · ACTUAL_QTY_DIFF 실수량 차이 · REJUDGE 양품·불량 재판정 · DUPLICATE_ENTRY 중복 입력 · OTHER 기타). 서버가 대조한다. OTHER 면 note 가 필수다. 값 목록은 GET /mdm/code-values?codeGroupCode=PRODUCTION_RESULT_CORRECT_REASON 로 받는다(공유계약 G-32)."
      },
      "note": {
       "type": "string",
-      "example": "값"
+      "description": "정정 내용 자유 입력 — reasonCode=OTHER 면 필수(공백만은 빈 값). 정정본의 remarks 로 남는다.",
+   "example": "값"
      },
      "goodQty": {
       "type": "number",
@@ -15087,7 +14989,7 @@
      "finalizedAt": {
       "type": "string",
       "format": "date-time",
-      "description": "최종 마감 시각(피처 017 FR-008). 최종 마감 전에는 키가 없다. W/O 상태는 CLOSED 그대로다 — 최종 마감됐으면 투입·실적·실적 정정·정정 상신·불량을 받지 않는다(FR-012)",
+      "description": "최종 마감 시각(피처 017 FR-008). 최종 마감 전에는 키가 없다. W/O 상태는 CLOSED 그대로다 — 최종 마감됐으면 투입·실적·실적 정정·불량을 받지 않는다(FR-012)",
       "example": "2026-11-30T09:00:00+07:00"
      },
      "finalizedByName": {
@@ -16148,7 +16050,7 @@
        "LINE_SHIFT_OCCUPIED",
        "MOLD_DOUBLE_BOOKED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 승인 대기 실적 정정이 있어 최종 마감하지 않았다는 뜻이다(meta.pendingCount · 피처 017). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
+      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 더 이상 내지 않는다(실적 정정 승인이 없어졌다 · 사용자 결정 2026-12-02). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -16174,7 +16076,7 @@
      },
      "meta": {
       "type": "object",
-      "description": "거부 사유의 수치 — APPROVAL_IN_PROGRESS 일 때 pendingCount(승인 대기 실적 정정 수 · 피처 017), QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획, MOLD_DOUBLE_BOOKED 일 때 금형과 겹친 W/O",
+      "description": "거부 사유의 수치 — QTY_EXCEEDED 일 때 availableQty(더 등록할 수 있는 양 · 피처 020), LINE_SHIFT_OCCUPIED 일 때 겹친 칸과 먼저 있는 계획, MOLD_DOUBLE_BOOKED 일 때 금형과 겹친 W/O",
       "properties": {
        "pendingCount": {
         "type": "integer",
@@ -16404,7 +16306,6 @@
      "closed",
      "finalized",
      "openSessionCount",
-     "pendingCorrectionCount",
      "autoFinalizeOn",
      "materialInputScan",
      "reconcileTarget",
@@ -16432,11 +16333,6 @@
      "openSessionCount": {
       "type": "integer",
       "description": "열린 작업 세션 수 — 0 이 아니면 최종 마감이 409",
-      "example": 0
-     },
-     "pendingCorrectionCount": {
-      "type": "integer",
-      "description": "승인 대기 실적 정정 수 — 0 이 아니면 최종 마감이 409",
       "example": 0
      },
      "autoFinalizeOn": {
@@ -17397,36 +17293,6 @@
      "withResultCount",
      "withoutResultCount"
     ]
-   },
-   "ApprovalRequestCreate": {
-    "type": "object",
-    "required": [
-     "reason"
-    ],
-    "description": "승인 요청. 사유는 비울 수 없다 — 데이터가 NOT NULL 로 강제하고, 결재함 목록에서 이 문장이 요약을 겸한다(approval_request 에 업무 값이 reason 하나뿐이다). 승인 진행 상태를 읽고 결재하는 경로는 app-공통 파일이 갖는다. 근거: W-02-05 §5-4 · 공유계약 J-4 · A-12 보강",
-    "properties": {
-     "reason": {
-      "type": "string",
-      "description": "이 정정을 왜 하는가. 결재함(W-CO-09)에 보이는 «유일한 업무 값»이라 승인자가 이 문장만으로 판단한다. 화면이 필수로 만든다(공유계약 A-12)",
-      "example": "교대 종료 후 집계에서 양품 150 EA 누락이 확인됨",
-      "minLength": 1
-     }
-    },
-    "x-internal-note": "app.approval_request 계약은 app-공통 파일 소관(01-리소스도출 §1-1). 이 오퍼레이션은 요청 생성만 하고 요청 식별자를 돌려준다."
-   },
-   "ApprovalRequestRef": {
-    "type": "object",
-    "required": [
-     "approvalRequestId"
-    ],
-    "properties": {
-     "approvalRequestId": {
-      "x-source-column": "approval_request_id",
-      "type": "integer",
-      "format": "int64",
-      "example": 1001
-     }
-    }
    }
   },
   "securitySchemes": {

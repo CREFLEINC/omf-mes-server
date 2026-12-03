@@ -20,6 +20,7 @@ import {
   ResultLotAllocation,
   SlotRow,
   assertAllocations,
+  assertNotClosed,
   assertResultAccepted,
   assertSlots,
   resultQuantities,
@@ -163,8 +164,9 @@ export class ProductionResultService {
     // ⭐ 버전 대조가 상태 게이트보다 «먼저»다(형제 `:release`·`:close` 선례).
     assertVersion(locked, context.version);
     assertResultAccepted(locked.status_code);
-    // POP 마감만 된 W/O 는 지연 실적을 받지만(W-02-05 §5-4 규칙 3), 최종 마감된 W/O 는 받지 않는다(피처 017 FR-012).
+    // 최종 마감된 W/O 는 그 문구가 먼저다(피처 017 FR-012) — 최종 마감 전이라도 마감된 W/O 는 받지 않는다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
+    assertNotClosed(locked.status_code);
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({

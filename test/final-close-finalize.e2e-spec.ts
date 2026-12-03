@@ -76,30 +76,30 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     expect([rejected.status, rejected.body.errors]).toEqual([400, [expect.objectContaining({ code: 'STATE_LOCKED', message: '최종 마감할 수 없는 작업지시 상태입니다' })]]);
   });
 
-  it('Q12·US4-2 열린 작업 세션 409 OPEN_SESSION_EXISTS · 승인 대기 실적 정정 409 APPROVAL_IN_PROGRESS(meta.pendingCount) — 아무것도 바뀌지 않는다', async () => {
+  it('Q12·US4-2 열린 작업 세션 409 OPEN_SESSION_EXISTS — 아무것도 바뀌지 않는다', async () => {
     const open = await inProgress();
     const pop = await fx.pop(`Q12-${fx.wip.next()}`, { can_start_work: true });
     await fx.asPop(fx.http().post('/api/production/work-sessions').set('Idempotency-Key', randomUUID()), pop)
       .send({ workOrderId: Number(open.workOrderId), startedAt: AT(3) }).expect(201);
     const blocked = await fx.finalize(open.workOrderId, FinalCloseFixture.UNDER);
     expect([blocked.status, blocked.body.code, blocked.body.openSessions?.length]).toEqual([409, 'OPEN_SESSION_EXISTS', 1]);
+    expect(await prisma.work_order_final_close.count({ where: { work_order_id: open.workOrderId } })).toBe(0);
+    expect(await fx.relationsOf(open.workOrderId)).toEqual([]);
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: open.workOrderId } })).status_code).toBe('IN_PROGRESS');
+  });
 
+  it('실적 정정 승인이 없어졌다 — 배포 전에 남은 승인 대기 정정 요청이 있어도 최종 마감하고 미리보기에 그 수가 없다', async () => {
     const pending = await inProgress();
     expect((await fx.close(pending.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
     await prisma.approval_request.create({ data: {
       approval_request_no: `${fx.prefix}-${fx.run}-AP-${fx.wip.next()}`, approval_type_code: 'PRODUCTION_RESULT_CORRECT', target_type_code: 'PRODUCTION_RESULT',
       target_id: pending.resultId, requested_at: new Date(), status_code: 'PENDING', reason: '수량 정정', requested_by: fx.wip.ids.userId,
     } });
-    const waiting = await fx.finalize(pending.workOrderId);
-    expect([waiting.status, waiting.body.code, waiting.body.meta, waiting.body.message])
-      .toEqual([409, 'APPROVAL_IN_PROGRESS', { pendingCount: 1 }, '승인 대기 중인 실적 정정이 1건 있습니다 — 승인·반려 뒤 최종 마감하세요']);
     const preview = await fx.preview(pending.workOrderId).expect(200);
-    expect(preview.body).toMatchObject({ pendingCorrectionCount: 1, openSessionCount: 0 });
-    for (const id of [open.workOrderId, pending.workOrderId]) {
-      expect(await prisma.work_order_final_close.count({ where: { work_order_id: id } })).toBe(0);
-      expect(await fx.relationsOf(id)).toEqual([]);
-    }
-    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: open.workOrderId } })).status_code).toBe('IN_PROGRESS');
+    expect(preview.body).toMatchObject({ openSessionCount: 0 });
+    expect(preview.body).not.toHaveProperty('pendingCorrectionCount');
+    expect((await fx.finalize(pending.workOrderId)).status).toBe(200);
+    expect(await prisma.work_order_final_close.count({ where: { work_order_id: pending.workOrderId } })).toBe(1);
   });
 
   it('Q13·FR-009 미리보기 자동 최종 마감 날짜 — POP 마감일 + 정책 일수 + 1, 정책 0 이면 null', async () => {

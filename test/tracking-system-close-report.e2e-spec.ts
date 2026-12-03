@@ -90,37 +90,23 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     expect(await prisma.production_result.count({ where: { work_order_id: target.workOrderId } })).toBe(1);
   });
 
-  it('T057·FR-024 — 승인 대기 실적 정정이 있으면 마감까지만 하고 최종 마감은 건너뛴다 · 정정 처리 뒤 자동 러너가 마무리한다', async () => {
+  it('FR-024 — 배포 전에 남은 승인 대기 실적 정정이 있어도 연동 마감이 곧 최종 마감이다(실적 정정 승인이 없어졌다)', async () => {
     const target = await released('fru');
-    // 앞서 남은 실적(불량 1) 하나에 승인 대기 정정이 걸려 있다.
     const earlier = await prisma.production_result.create({ data: {
       production_result_no: `${PREFIX}-PR-${++seq}`, work_order_id: target.workOrderId, result_sequence: 1, good_qty: 0, defect_qty: 1, uom_id: ids.uom,
       result_source_code: 'MANUAL', occurred_at: OCCURRED, worker_id: ids.worker, status_code: 'CONFIRMED', idempotency_key: randomUUID(),
     } });
     const requester = await prisma.app_user.create({ data: { login_id: `${PREFIX}-AP-${seq}`, user_name: PREFIX, status_code: 'EMPLOYED' } });
-    const approval = await prisma.approval_request.create({ data: {
+    await prisma.approval_request.create({ data: {
       approval_request_no: `${PREFIX}-AP-${seq}`, approval_type_code: 'PRODUCTION_RESULT_CORRECT', target_type_code: 'PRODUCTION_RESULT',
       target_id: earlier.production_result_id, requested_at: new Date(), status_code: 'PENDING', reason: '수량 정정', requested_by: requester.app_user_id,
     } });
 
     expect(await reports.receive(report(target, 10), ids.plant)).toEqual({ replayed: false });
 
-    const closed = await workOrder(target);
-    expect(closed).toMatchObject({ status_code: 'CLOSED', close_judgment_code: 'NORMAL', closed_worker_id: ids.worker });
-    expect(await prisma.work_order_final_close.findUnique({ where: { work_order_id: target.workOrderId } })).toBeNull();
-    expect(await prisma.production_result.count({ where: { work_order_id: target.workOrderId, result_source_code: 'TRACKING_SYSTEM' } })).toBe(1);
-    expect((await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: target.lotId, location_id: ids.location } })).on_hand_qty.toNumber()).toBe(10);
-    expect(await prisma.tracking_transmission_document.count({
-      where: { tracking_transmission: { work_order_id: target.workOrderId }, document_type_code: 'GOODS_ISSUE' },
-    })).toBe(1);
-
-    // 정정이 반려되면 자동 최종 마감 러너가 정책 일수(기본 2)대로 마무리한다 — 연동 W/O 도 대상이다.
-    await prisma.approval_request.update({ where: { approval_request_id: approval.approval_request_id }, data: { status_code: 'REJECTED', decided_at: new Date() } });
-    const runner = new WorkOrderAutoFinalizeRunner(true, prisma, { acquire: async () => true, release: async () => undefined }, app.get(WorkOrderFinalizeService));
-    const later = new Date((closed.closed_at as Date).getTime() + 4 * 86_400_000);
-    expect(await runner.tick(later, [ids.plant])).toBe(1);
+    expect(await workOrder(target)).toMatchObject({ status_code: 'CLOSED', close_judgment_code: 'NORMAL', closed_worker_id: ids.worker });
     expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))
-      .toMatchObject({ method_code: 'AUTO', finalized_by: null });
+      .toMatchObject({ method_code: 'TRACKING', finalized_by: null });
   });
 
   describe('Q15·US5-2·FR-017 연동 W/O 는 소모 대조 없이 최종 마감 — 020 뒤 배포(consumption_reconcile=true)이고 소모가 맞지 않아도', () => {
@@ -157,27 +143,22 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
 
     it('미리보기 reconcileTarget=false·trackingSystem=true·blockers=[] (대조 줄은 모자람) → 자동 러너가 409 없이 최종 마감(AUTO)', async () => {
       const target = await mismatched();
-      // 승인 대기 정정이 있어야 연동 마감이 최종 마감을 건너뛴다(T057) — 그 뒤를 자동 러너가 맡는다.
-      const earlier = await prisma.production_result.create({ data: {
+      await prisma.production_result.create({ data: {
         production_result_no: `${PREFIX}-PR-${++seq}`, work_order_id: target.workOrderId, result_sequence: 1, good_qty: 0, defect_qty: 1, uom_id: ids.uom,
         result_source_code: 'MANUAL', occurred_at: OCCURRED, worker_id: ids.worker, status_code: 'CONFIRMED', idempotency_key: randomUUID(),
       } });
-      const requester = await prisma.app_user.create({ data: { login_id: `${PREFIX}-AP-${seq}`, user_name: PREFIX, status_code: 'EMPLOYED' } });
-      const approval = await prisma.approval_request.create({ data: {
-        approval_request_no: `${PREFIX}-AP-${seq}`, approval_type_code: 'PRODUCTION_RESULT_CORRECT', target_type_code: 'PRODUCTION_RESULT',
-        target_id: earlier.production_result_id, requested_at: new Date(), status_code: 'PENDING', reason: '수량 정정', requested_by: requester.app_user_id,
-      } });
       await reports.receive(report(target, 10), ids.plant);
+      // 연동 마감이 최종 마감까지 한다 — 마감만 되고 최종 마감 전인 연동 W/O(배포 전 자료)를 만들려고 최종 마감 줄·매칭을 걷는다.
+      await prisma.lot_relation.deleteMany({ where: { target_lot_id: target.lotId, relation_type_code: 'CONSUMED' } });
+      await prisma.work_order_final_close.delete({ where: { work_order_id: target.workOrderId } });
       const closed = await workOrder(target);
       expect(closed.status_code).toBe('CLOSED');
-      expect(await prisma.work_order_final_close.findUnique({ where: { work_order_id: target.workOrderId } })).toBeNull();
 
       const preview = await finalClosePreview(prisma, Number(target.workOrderId));
       expect(preview).toMatchObject({ finalized: false, reconcileTarget: false, trackingSystem: true, blockers: [] });
       // 대조 대상이었다면 막혔을 W/O 다 — 기대 11(양품 10 + 앞 실적 불량 1) · 출고 0 · 차이 −11.
       expect(preview.materials).toEqual([expect.objectContaining({ itemId: Number(ids.material), expectedQty: 11, issuedQty: 0, diffQty: -11, judgement: 'SHORTAGE' })]);
 
-      await prisma.approval_request.update({ where: { approval_request_id: approval.approval_request_id }, data: { status_code: 'REJECTED', decided_at: new Date() } });
       const runner = new WorkOrderAutoFinalizeRunner(true, prisma, { acquire: async () => true, release: async () => undefined }, app.get(WorkOrderFinalizeService));
       expect(await runner.tick(new Date((closed.closed_at as Date).getTime() + 4 * 86_400_000), [ids.plant])).toBe(1);
       expect(await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } }))

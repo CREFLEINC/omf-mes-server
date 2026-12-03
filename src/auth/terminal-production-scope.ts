@@ -18,6 +18,7 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /production/work-orders/{workOrderId}:close': ['POP'],
   'POST /production/work-sessions/{workSessionId}/events': ['POP'],
   'POST /production/production-results': ['POP'],
+  'POST /production/production-results/{productionResultId}:correct': ['POP'],
   'POST /trace/serial-numbers': ['POP'],
   'POST /production/material-consumptions': ['POP'],
   'POST /trace/lots/{lotId}:complete': ['POP'],
@@ -34,7 +35,7 @@ export async function assertTerminalProductionScope(
    * 화면 후보(`terminal-accessible-screens.ts`)와 같은 플래그라, 화면에 들어갈 수 있으면 저장도 된다(장부 P-113).
    * 매핑이 없으면 범위 밖, 매핑은 있는데 플래그만 꺼졌으면 켤 곳을 알려 준다.
    */
-  const ownWorkOrder = async (value: unknown, flag: WorkOrderFlag): Promise<bigint | null> => {
+  const ownWorkOrder = async (value: unknown, flag: WorkOrderFlag, closedMessage?: string): Promise<bigint | null> => {
     const id = positiveId(value);
     const row = id === null ? null : await prisma.work_order.findFirst({
       where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
@@ -48,7 +49,7 @@ export async function assertTerminalProductionScope(
         } } } } },
       },
     });
-    if (!row) throw await outOfScope(id);
+    if (!row) throw await outOfScope(id, closedMessage);
     const mapping = row.routing_operation.process.terminal_process[0] as Partial<Record<WorkOrderFlag, boolean>> | undefined;
     if (mapping === undefined) throw denied();
     if (mapping[flag] !== true) throw flagDenied(FLAG_NAME[flag]);
@@ -96,7 +97,8 @@ export async function assertTerminalProductionScope(
       where: { equipment_id: id, plant_id: terminal.plantId }, select: { equipment_id: true },
     })) throw scopeDenied(FOREIGN_EQUIPMENT);
   };
-  const outOfScope = (id: bigint | null): Promise<ContractException> => workOrderOutOfScope(prisma, terminal, id);
+  const outOfScope = (id: bigint | null, closedMessage?: string): Promise<ContractException> =>
+    workOrderOutOfScope(prisma, terminal, id, closedMessage);
   /**
    * 세션 사건·참여자 «읽기»는 다른 단말이 연 세션도 읽는다 — 같은 W/O 를 고른 단말이 「누가 이미 작업 중인지」를 보여야 한다.
    * 기준은 W/O 단위 조회와 같다(그 W/O 공정에 작업 시작·자재 투입·실적 입력 중 하나라도 켠 매핑 · 장부 P-113). 쓰기는 자기 세션만이다.
@@ -181,6 +183,23 @@ export async function assertTerminalProductionScope(
     });
     if (found !== unique.length) throw denied();
   };
+  /**
+   * 정정할 실적 — 단말 공장의 W/O 이고 그 공정 매핑에 「실적 입력」이 켜져 있어야 한다. 마감·완료는 범위로 거르지 않는다 —
+   * 마감된 W/O 는 서비스가 「마감되어 정정할 수 없습니다」로 거절해야 POP 이 그 안내를 띄운다. 없는 실적·남의 공장은 같은 401 이다.
+   */
+  const correctableResult = async (value: unknown): Promise<void> => {
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.production_result.findFirst({
+      where: { production_result_id: id, work_order: { production_line: { plant_id: terminal.plantId } } },
+      select: { work_order: { select: { routing_operation: { select: { process: { select: { terminal_process: {
+        where: { terminal_id: terminal.terminalId }, select: { can_input_result: true },
+      } } } } } } } },
+    });
+    if (!row) throw denied();
+    const mapping = row.work_order.routing_operation.process.terminal_process[0];
+    if (mapping === undefined) throw denied();
+    if (!mapping.can_input_result) throw flagDenied(FLAG_NAME.can_input_result);
+  };
   const ownLot = async (value: unknown): Promise<void> => {
     const id = positiveId(value);
     const row = id === null ? null : await prisma.lot.findFirst({
@@ -223,7 +242,7 @@ export async function assertTerminalProductionScope(
       await closableWorkOrder(request.params.workOrderId);
       break;
     case 'POST /production/production-results':
-      if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result');
+      if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result', CLOSED_RESULT_MESSAGE);
       if (given(body.equipmentId)) await plantEquipment(body.equipmentId);
       for (const allocation of array(body.lotAllocations)) {
         const lotId = object(allocation).lotId;
@@ -231,6 +250,9 @@ export async function assertTerminalProductionScope(
       }
       if (given(body.moldId)) await ownMold(body.moldId);
       if (given(body.workSessionId)) await ownSession(body.workSessionId, FOREIGN_SESSION);
+      break;
+    case 'POST /production/production-results/{productionResultId}:correct':
+      await correctableResult(request.params.productionResultId);
       break;
     case 'POST /trace/serial-numbers':
       if (given(body.lotId)) await ownLot(body.lotId);
@@ -255,7 +277,7 @@ export async function assertTerminalProductionScope(
  * 먼저 거절되므로, 그 자리에서도 「마감됐습니다」가 나와야 한다(피처 017 P-02-03).
  */
 export async function workOrderOutOfScope(
-  prisma: PrismaService, terminal: TerminalContext, id: bigint | null,
+  prisma: PrismaService, terminal: TerminalContext, id: bigint | null, closedMessage = '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.',
 ): Promise<ContractException> {
   const row = id === null ? null : await prisma.work_order.findFirst({
     where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
@@ -264,7 +286,7 @@ export async function workOrderOutOfScope(
   });
   const reason = row === null ? undefined
     : row.status_code === 'CANCELLED' ? '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
-    : row.closed_at !== null ? '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
+    : row.closed_at !== null ? closedMessage
     : row.completed_at !== null ? '이 W/O 는 완료됐습니다 — W/O 목록을 새로 고쳐 확인하세요.'
     : row.released_at === null ? '이 W/O 는 배포 전입니다 — 관리웹에서 배포한 뒤 작업하세요.'
     : undefined;
@@ -316,6 +338,8 @@ function flagDenied(name: string): ContractException {
   }]);
 }
 
+/** 마감된 W/O 의 실적 등록(오프라인 큐의 늦은 재전송 포함) — 서비스의 `assertNotClosed` 와 같은 문구다. */
+const CLOSED_RESULT_MESSAGE = '마감된 작업지시에는 실적을 추가할 수 없습니다.';
 const FOREIGN_MOLD = '고른 금형이 이 단말 공장의 금형이 아닙니다. 관리웹 기준정보 관리 › 툴·금형 › 툴/금형/지그 마스터에서 금형의 공장을 확인하거나 다른 금형을 고르세요.';
 const FOREIGN_SESSION = '고른 작업 세션은 이 단말이 연 세션이 아닙니다 — 이 단말의 작업 시작 화면에서 세션을 다시 연 뒤 실적을 다시 등록하세요.';
 const FOREIGN_EQUIPMENT = '고른 설비가 이 단말 공장의 설비가 아닙니다. 관리웹 기준정보 관리 › 설비 › 설비·설비그룹 마스터에서 설비의 공장을 확인하거나 다른 설비를 고르세요.';

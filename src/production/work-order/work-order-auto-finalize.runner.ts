@@ -20,7 +20,7 @@ const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
 /**
  * 자동 최종 마감 러너(피처 017 FR-022·023 · R-9) — 회차마다 공장 현지 오늘을 구해, 공장 정책 일수(기본 2, 0 = 끔)가 지난 POP 마감
  * W/O 를 건마다 한 트랜잭션으로 시스템이 최종 마감한다(방식 AUTO · 한 사람 없음). 관리웹 최종 마감과 같은 코어(`finalizeWithin`)다.
- * 공장마다 하루 한 번이다(T038 · FR-023) — 마지막으로 다 돈 현지 날짜를 기억해 날짜가 바뀐 공장만 돈다. 열린 세션·승인 대기 정정이
+ * 공장마다 하루 한 번이다(T038 · FR-023) — 마지막으로 다 돈 현지 날짜를 기억해 날짜가 바뀐 공장만 돈다. 열린 세션이
  * 있어 건너뛴 W/O 는 다음 날 다시 본다(매 분 다시 시도하지 않는다). 기억은 인스턴스 메모리라 서버를 다시 띄우면 첫 회차에 그날 한 번
  * 더 돈다. 여러 인스턴스는 SyncLease 로 한 곳만 돈다. 공장을 다 돌기 전에 멈추거나 리스를 잃으면 그 공장은 기억하지 않아 다음 회차에
  * 다시 돈다. 다른 트랜잭션이 잡고 있으면 기다리지 않는다.
@@ -114,7 +114,7 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
     return true;
   }
 
-  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션·승인 대기 정정이면 거짓(다음 날 다시). */
+  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션이면 거짓(다음 날 다시). */
   private async finalizeOne(workOrderId: bigint): Promise<boolean> {
     try {
       return await this.prisma.$transaction(async (tx) => {

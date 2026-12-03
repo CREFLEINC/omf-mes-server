@@ -6,7 +6,6 @@ import { autoFinalizeDays, autoFinalizeOn } from './auto-finalize-date';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
 import { wipReconcileView } from './wip-reconcile-load';
-import { pendingCorrectionCount } from './work-order-finalize.service';
 
 /** 계약 `WorkOrderFinalClosePreviewMaterial` — 품목 하나의 대조 줄(피처 020 FR-005). 수량은 재고 단위다. */
 export interface FinalClosePreviewMaterial {
@@ -36,9 +35,8 @@ const orNull = (value: Prisma.Decimal | null) => (value === null ? null : value.
 export async function finalClosePreview(prisma: PrismaService, workOrderId: number) {
   const id = BigInt(workOrderId);
   const facts = await loadFinalCloseFacts(prisma, id);
-  const [openSessionCount, pendingCount, finalized] = await Promise.all([
+  const [openSessionCount, finalized] = await Promise.all([
     prisma.work_session.count({ where: { work_order_id: id, ended_at: null } }),
-    pendingCorrectionCount(prisma, id),
     prisma.work_order_final_close.findUnique({ where: { work_order_id: id }, select: { work_order_id: true } }),
   ]);
   const days = await autoFinalizeDays(prisma, facts.plantId, localDate(new Date(), facts.timezone));
@@ -75,7 +73,6 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     closed: facts.closedAt !== null,
     finalized: finalized !== null,
     openSessionCount,
-    pendingCorrectionCount: pendingCount,
     autoFinalizeOn: autoFinalizeOn(facts.closedAt, facts.timezone, days),
     materialInputScan: facts.inputScan,
     wipReconcile: await wipReconcileView(prisma, facts.wipReconcile),

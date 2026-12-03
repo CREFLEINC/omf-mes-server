@@ -30,6 +30,9 @@
  * 손으로 뺐다. 승인·반려·결재 상세는 그 화면만 적혀 있었다 — 실제로 부르는 결재함(W-CO-09)과 결재 상세를 읽는
  * 화면들(W-01-06·W-01-12·W-01-13·W-04-02·W-04-10)로 옮겼다. 다시 돌리면 되살아난다.
  *
+ * ⚠ 2026-12-03 — 실적 정정을 POP 마감 전 정정으로 바꿨다(사용자 결정 2026-12-02) — `:correct` 는 POP 실적 화면(P-02-04·P-04-03)만
+ * 부르고 관리웹 정정(W-02-05)·정정 상신(`:request-approval`)을 뺐다. 다시 돌리면 되살아난다.
+ *
  * ⚠ 2026-12-01 — 피처 021(omf-all-around#374)이 PDA 생산창고 출고(M-01-16)를 더했다 — 피킹 지시 목록을 함께 쓴다(질의
  * wholeLot). 목록은 계약이 403 을 선언하지 않아 가드가 보지 않지만 화면 → 오퍼레이션 근거로 손으로 더했다. 다시 돌리면 빠진다.
  */
@@ -251,8 +254,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'POST /production/operation-handovers': ['M-02-01'],
   'POST /production/precheck-decisions': ['P-02-02'],
   'POST /production/production-results': ['P-02-03', 'P-02-04', 'P-02-12', 'P-04-03'],
-  'POST /production/production-results/{productionResultId}:correct': ['P-04-03', 'W-02-05'],
-  'POST /production/production-results/{productionResultId}:request-approval': ['W-02-05'],
+  'POST /production/production-results/{productionResultId}:correct': ['P-02-04', 'P-04-03'],
   'POST /production/repair-executions': ['M-02-02'],
   'POST /production/repair-executions/{repairExecutionId}:return': ['M-02-02'],
   'POST /production/work-orders': ['W-02-02', 'W-02-07'],

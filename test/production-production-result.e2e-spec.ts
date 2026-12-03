@@ -2,7 +2,7 @@
  * 생산 실적 조회 — 목록 `GET /production/production-results` · 단건 `GET …/{id}` +
  * LOT 생명주기 변경이력 `GET /trace/lot-lifecycle-events`(I-7 PR ①) +
  * 등록 `POST /production/production-results` + LOT 배분 + L1(PR ②) +
- * 정정 `POST …/{id}:correct` · 상신 `POST …/{id}:request-approval`(PR ③).
+ * 정정 `POST …/{id}:correct`(POP · 마감 전 · 승인 없음).
  * 생산 LOT 완료 `POST /trace/lots/{lotId}:complete` + `Lot.progress`(PR ④ — LOT 완료도 실적
  * 픽스처가 필요해 같은 스위트에 둔다).
  *
@@ -28,7 +28,6 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
-import { seedRoute } from './approval-request.fixture';
 import { deleteIssuesByPrefix, ensureIssuedToWorkOrder } from './support/work-order-issue';
 
 const LOGIN_ID = 'e2e-pr-probe';
@@ -39,21 +38,17 @@ const PREFIX = 'PRE2E';
 const ROLE = 'E2E_PRODUCTION_RESULT';
 const APPROVER_ROLE = 'E2E_PRODUCTION_RESULT_APPROVER';
 /**
- * 403 을 선언한 것은 `:close`(`W-02-05`) · 실적 등록(POP 화면 넷 중 하나면 된다) · 정정·상신(`W-02-05`)
- * 넷이다 — 조회 셋은 미선언이라 가드가 아예 안 본다(`permission.guard.ts:37-41`).
+ * 403 을 선언한 것은 `:close`(`W-02-05`) · 실적 등록(POP 화면 넷 중 하나면 된다) · 정정(POP 실적 화면 `P-02-04`·`P-04-03`)
+ * 셋이다 — 조회 셋은 미선언이라 가드가 아예 안 본다(`permission.guard.ts:37-41`).
  */
 const PERMISSIONS = ['W-02-03', 'W-02-05', 'P-02-04', 'W-02-07', 'P-02-06'];
-/** 결재함 상세 GET 과 `:approve`/`:reject` 가 같은 한 벌을 쓴다(`derived-permissions.ts:17·143`). */
-// 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
-const APPROVER_PERMISSIONS = ['W-CO-09'];
-/** 승인 다형 축 — 서버가 채우는 값 그대로다(계약 x-internal-note). */
+/** 정정 승인이 있던 때의 실행이 남긴 승인 행 — 정리만 한다. */
 const CORRECT_APPROVAL_TYPE = 'PRODUCTION_RESULT_CORRECT';
 const LOT_SOURCE = 'WORK_ORDER';
 const RESULTS = '/api/production/production-results';
 const EVENTS = '/api/trace/lot-lifecycle-events';
 const WORK_ORDERS = '/api/production/work-orders';
 const LOTS = '/api/trace/lots';
-const APPROVAL_REQUESTS = '/api/app/approval-requests';
 const OCCURRED_EARLY = '2026-09-06T01:00:00.000Z';
 const OCCURRED_LATE = '2026-09-06T05:00:00.000Z';
 
@@ -86,7 +81,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
   let secondSlotId: bigint;
   let voidedSlotId: bigint;
   let noPermCookie: string[];
-  /** 정정 대상 넷 — 상신(A) · B급 정정(B) · A급 정정(C) · 자유 사유 코드(D). */
+  /** 정정 대상 넷 — 상신 경로 없음(A) · 사유만 정정(B) · 수량 정정(C) · 사유 코드 대조(D). */
   let correctingWorkOrderId: number;
   let resultAId: number;
   let resultBId: number;
@@ -97,11 +92,8 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
   /** 정정이 `:close` 3분류를 바꾸는 것을 보는 W/O — 지시 100 · 실적 100. */
   let correctClosableWorkOrderId: number;
   let closingResultId: number;
-  /** ①에서 만든 정정본 — 「정정본도 상신할 수 있다」가 이 id 를 쓴다. */
+  /** ①에서 만든 정정본 — 체인 정정이 이 id 를 쓴다. */
   let correctionOfBId: number;
-  let approverCookie: string[];
-  let approverUserId: bigint;
-  let correctRouteId: bigint;
   const ids = { plant: 0n, productionLine: 0n, uom: 0n, item: 0n, worker: 0n, shift: 0n, productionPlan: 0n, routingOperation: 0n, wipLocation: 0n, fgLocation: 0n, scrapLocation: 0n };
 
   beforeAll(async () => {
@@ -114,8 +106,6 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     await cleanup();
     await makeFixtures();
     await makeUser();
-    // ⭐ 개발 DB `approval_route` 는 0행이다 — 안 심으면 상신이 늘 400 `ROUTE_NOT_FOUND` 다.
-    correctRouteId = await seedRoute(prisma, CORRECT_APPROVAL_TYPE, [approverUserId]);
   });
 
   afterAll(async () => {
@@ -429,42 +419,22 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .post(`${RESULTS}/${created.body.productionResultId}:correct`)
         .set('Cookie', cookie)
         .set('Idempotency-Key', randomUUID())
-        .send({ reasonCode: 'MISCOUNT', note: '금형 수리 뒤 정정' })
+        .set('X-Worker-No', `${PREFIX}-WK`)
+        .send({ reasonCode: 'MISENTRY', note: '금형 수리 뒤 정정' })
         .expect(201);
       const correction = await prisma.production_result.findUniqueOrThrow({ where: { production_result_id: BigInt(corrected.body.productionResultId) } });
       expect(correction.mold_active_cavity_count).toBe(3);
     });
   });
 
-  describe('정정 · 상신 (PR ③)', () => {
+  describe('정정 (POP · 마감 전 · 승인 없음)', () => {
     const correct = (productionResultId: number, payload: object, options: { cookie?: string[] } = {}) =>
       request(app.getHttpServer())
         .post(`${RESULTS}/${productionResultId}:correct`)
         .set('Cookie', options.cookie ?? cookie)
         .set('Idempotency-Key', randomUUID())
+        .set('X-Worker-No', `${PREFIX}-WK`)
         .send(payload);
-
-    const submit = (productionResultId: number, reason: string) =>
-      request(app.getHttpServer())
-        .post(`${RESULTS}/${productionResultId}:request-approval`)
-        .set('Cookie', cookie)
-        .set('Idempotency-Key', randomUUID())
-        .send({ reason });
-
-    /** 결재함 상세의 ETag 는 `:approve`·`:reject` 가 함께 쓰는 토큰이다. */
-    async function decide(action: 'approve' | 'reject', approvalRequestId: number, comment: string): Promise<void> {
-      const detail = await request(app.getHttpServer())
-        .get(`${APPROVAL_REQUESTS}/${approvalRequestId}`)
-        .set('Cookie', approverCookie)
-        .expect(200);
-      await request(app.getHttpServer())
-        .post(`${APPROVAL_REQUESTS}/${approvalRequestId}:${action}`)
-        .set('Cookie', approverCookie)
-        .set('Idempotency-Key', randomUUID())
-        .set('If-Match', detail.headers.etag as string)
-        .send({ comment })
-        .expect(200);
-    }
 
     const goodQtyOf = async (workOrderId: number): Promise<number> => {
       const response = await request(app.getHttpServer())
@@ -474,11 +444,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       return response.body.progress.goodQty as number;
     };
 
-    it('정정 — 사유만 바꾸면 201 이고 승인 없이 통과한다', async () => {
-      const response = await correct(resultBId, { reasonCode: 'MISCOUNT', note: '집계 오기' }).expect(201);
+    it('정정 — 사유만 바꾸면 201 이다', async () => {
+      const response = await correct(resultBId, { reasonCode: 'MISENTRY', note: '집계 오기' }).expect(201);
 
       correctionOfBId = response.body.productionResultId;
-      // B급(다섯 수량이 원본과 같다)이라 승인 흔적이 0건이어도 통과한다.
       expect(response.body).toMatchObject({
         correctsProductionResultId: resultBId,
         workOrderId: correctingWorkOrderId,
@@ -497,7 +466,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
           response.body,
         ),
       ).toBe(true);
-      // ⛔ 원본은 그대로다 — 배분도 하나 안 생긴다.
+      // ⛔ 원본은 그대로다. 원본에 LOT 배분이 없으니 정정본도 배분 행이 없다.
       const original = await prisma.production_result.findUniqueOrThrow({
         where: { production_result_id: BigInt(resultBId) },
       });
@@ -510,40 +479,48 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     });
 
     it('정정 — 권한 없으면 403 이고, 없는 실적이면 404 다', async () => {
-      await correct(resultBId, { reasonCode: 'MISCOUNT' }, { cookie: noPermCookie }).expect(403);
-      await correct(999_999_999, { reasonCode: 'MISCOUNT' }).expect(404);
+      await correct(resultBId, { reasonCode: 'MISENTRY' }, { cookie: noPermCookie }).expect(403);
+      await correct(999_999_999, { reasonCode: 'MISENTRY' }).expect(404);
     });
 
-    it('정정 — 사유 코드는 아무 문자열이나 통과한다(그룹 0값 · 대조 안 걺 · R-20)', async () => {
-      // `PRODUCTION_RESULT_CORRECT_REASON` 그룹은 값이 0건이라 대조를 걸면 모든 값이 400 이 된다.
-      const response = await correct(resultDId, { reasonCode: '아무-값이나-통과-2026' }).expect(201);
+    it('정정 — 사유 코드는 PRODUCTION_RESULT_CORRECT_REASON 과 대조하고, 기타는 자유 입력이 필수다', async () => {
+      const unknown = await correct(resultDId, { reasonCode: '아무-값이나-2026' }).expect(400);
+      expect(unknown.body.errors[0]).toMatchObject({ field: 'reasonCode', code: 'INVALID' });
+      await correct(resultDId, { reasonCode: '   ' }).expect(400);
+      const blank = await correct(resultDId, { reasonCode: 'OTHER', note: ' ' }).expect(400);
+      expect(blank.body.errors[0]).toMatchObject({ field: 'note', code: 'REQUIRED' });
 
-      expect(response.body).toMatchObject({ correctsProductionResultId: resultDId, goodQty: 5 });
+      const response = await correct(resultDId, { reasonCode: 'OTHER', note: '라벨 재부착 뒤 재집계' }).expect(201);
       const row = await prisma.production_result.findUniqueOrThrow({
         where: { production_result_id: BigInt(response.body.productionResultId) },
       });
-      expect(row.correct_reason_code).toBe('아무-값이나-통과-2026');
-      // 공백만은 여전히 막는다 — required 를 「있기만 하면」으로 풀지 않는다.
-      await correct(resultDId, { reasonCode: '   ' }).expect(400);
+      expect(row).toMatchObject({ correct_reason_code: 'OTHER', remarks: '라벨 재부착 뒤 재집계' });
     });
 
-    it('정정 — 수량을 바꾸면 400 이고, 상신·승인 뒤 같은 요청이 201 이 된다', async () => {
-      const payload = { reasonCode: 'MISCOUNT', goodQty: 50 };
+    it('정정 — 작업자 사번이 없으면 400 이다', async () => {
+      const response = await request(app.getHttpServer())
+        .post(`${RESULTS}/${resultAId}:correct`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .send({ reasonCode: 'MISENTRY' })
+        .expect(400);
+      expect(response.body.errors[0]).toMatchObject({ field: 'X-Worker-No', code: 'REQUIRED' });
+    });
 
-      const rejected = await correct(resultCId, payload).expect(400);
-
-      // ⭐ 코어 `assertApproved` 는 ⌜요청 0건이면 통과⌝ 라 이 자리를 열어 준다 — 도메인 게이트가 막는다.
-      expect(rejected.body.errors[0]).toMatchObject({ code: 'APPROVAL_REQUIRED' });
-
-      const submitted = await submit(resultCId, '집계에서 양품 20 EA 누락').expect(202);
-      // 승인 «전»에는 진행 중이라 코드가 갈린다.
-      const pending = await correct(resultCId, payload).expect(400);
-      expect(pending.body.errors[0]).toMatchObject({ code: 'APPROVAL_IN_PROGRESS' });
-
-      await decide('approve', submitted.body.approvalRequestId, '수량 확인함');
-      const accepted = await correct(resultCId, payload).expect(201);
+    it('정정 — 수량을 바꾸는 정정도 승인 없이 201 이다', async () => {
+      const accepted = await correct(resultCId, { reasonCode: 'ACTUAL_QTY_DIFF', goodQty: 50 }).expect(201);
 
       expect(accepted.body).toMatchObject({ correctsProductionResultId: resultCId, goodQty: 50, defectQty: 0 });
+      expect(await prisma.approval_request.count({ where: { target_type_code: 'PRODUCTION_RESULT', target_id: BigInt(resultCId) } })).toBe(0);
+    });
+
+    it('정정 — 상신 경로는 없다', async () => {
+      await request(app.getHttpServer())
+        .post(`${RESULTS}/${resultAId}:request-approval`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .send({ reason: '없는 경로' })
+        .expect(404);
     });
 
     it('정정 — 정정본이 목록에 원본과 «둘 다» 보인다', async () => {
@@ -569,11 +546,11 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
 
     it('정정 — 이미 정정된 원본을 다시 정정하면 400 `STATE_LOCKED` 다(형제가 서면 누계가 두 배다 · R-21)', async () => {
       const before = await goodQtyOf(correctingWorkOrderId);
-      const rejected = await correct(resultBId, { reasonCode: 'MISCOUNT', note: '두 번째' }).expect(400);
+      const rejected = await correct(resultBId, { reasonCode: 'MISENTRY', note: '두 번째' }).expect(400);
 
       expect(rejected.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
       // 체인은 열려 있다 — 막는 것은 «이미 정정된 행»이고 잎(정정본)은 계속 정정된다(§5-4).
-      const chained = await correct(correctionOfBId, { reasonCode: 'MISCOUNT', note: '잎을 정정' }).expect(201);
+      const chained = await correct(correctionOfBId, { reasonCode: 'MISENTRY', note: '잎을 정정' }).expect(201);
       expect(chained.body).toMatchObject({ correctsProductionResultId: correctionOfBId });
       expect(await goodQtyOf(correctingWorkOrderId)).toBe(before);
     });
@@ -585,17 +562,14 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         where: { work_order_id: BigInt(progressWorkOrderId) },
         select: { production_result_id: true },
       });
-      await correct(Number(only.production_result_id), { reasonCode: 'MISCOUNT', note: '사유만' }).expect(201);
+      await correct(Number(only.production_result_id), { reasonCode: 'MISENTRY', note: '사유만' }).expect(201);
 
       // 정정본이 «대체값»이라 원본이 합에서 빠진다 — 그냥 더하면 80 이다.
       expect(await goodQtyOf(progressWorkOrderId)).toBe(40);
     });
 
-    it('정정 — 정정 뒤 `:close` 3분류가 정정 후 값으로 갈린다', async () => {
-      const payload = { reasonCode: 'MISCOUNT', goodQty: 60 };
-      const submitted = await submit(closingResultId, '실측 60 EA 로 정정').expect(202);
-      await decide('approve', submitted.body.approvalRequestId, '실측 확인함');
-      await correct(closingResultId, payload).expect(201);
+    it('정정 — 정정 뒤 `:close` 3분류가 정정 후 값으로 갈리고, 마감 뒤에는 정정을 받지 않는다', async () => {
+      const corrected = await correct(closingResultId, { reasonCode: 'ACTUAL_QTY_DIFF', goodQty: 60 }).expect(201);
 
       const close = (body: object) =>
         request(app.getHttpServer())
@@ -622,114 +596,14 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         goodQty: 60,
         completionJudgmentCode: 'UNDER',
       });
-    });
 
-    it('상신 — 결재선을 심으면 202 이고 `approvalRequestId` 가 온다', async () => {
-      const response = await submit(resultAId, '교대 종료 후 집계에서 양품 누락 확인').expect(202);
-
-      expect(typeof response.body.approvalRequestId).toBe('number');
-      expect(
-        validator(
-          'production-02생산실행.json',
-          'POST /production/production-results/{productionResultId}:request-approval',
-          202,
-        )(response.body),
-      ).toBe(true);
-      const row = await prisma.approval_request.findUniqueOrThrow({
-        where: { approval_request_id: BigInt(response.body.approvalRequestId) },
+      // 마감이 ERP 생산입고를 송신 대기열에 쌓았다 — 사유만 바꾸는 정정도 받지 않는다.
+      const closed = await correct(corrected.body.productionResultId, { reasonCode: 'MISENTRY', note: '마감 뒤' }).expect(400);
+      expect(closed.body.errors[0]).toMatchObject({
+        scope: 'screen', code: 'STATE_LOCKED',
+        message: '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.',
       });
-      // 서버가 다형 축 두 칸을 채운다 — 화면은 등급도 유형도 보내지 않는다.
-      expect(row).toMatchObject({
-        approval_type_code: CORRECT_APPROVAL_TYPE,
-        target_type_code: 'PRODUCTION_RESULT',
-        target_id: BigInt(resultAId),
-        status_code: 'PENDING',
-      });
-      // ⛔ 원본은 그대로다 — 상신이 `version_no` 를 안 올린다.
-      const original = await prisma.production_result.findUniqueOrThrow({
-        where: { production_result_id: BigInt(resultAId) },
-      });
-      expect(original.version_no).toBe(1);
     });
-
-    it('상신 — 진행 중 요청이 있으면 400 이다', async () => {
-      const rejected = await submit(resultAId, '두 번째 상신').expect(400);
-
-      // 한 실적에 살아 있는 요청은 하나다 — 코어 `assertNoOpenRequest` 가 던지는 그대로 흘린다.
-      expect(rejected.body.errors[0]).toMatchObject({ code: 'APPROVAL_IN_PROGRESS' });
-    });
-
-    it('상신 — 반려 뒤 다시 상신하면 새 요청이 선다', async () => {
-      const open = await prisma.approval_request.findFirstOrThrow({
-        where: { approval_type_code: CORRECT_APPROVAL_TYPE, target_id: BigInt(resultAId), status_code: 'PENDING' },
-      });
-
-      await decide('reject', Number(open.approval_request_id), '근거 자료가 없다');
-      const again = await submit(resultAId, '근거 붙여 다시 올린다').expect(202);
-
-      // 반려는 진행 중이 아니다(J-6) — 옛 요청을 되살리지 않고 «새» 행이 선다.
-      expect(again.body.approvalRequestId).not.toBe(Number(open.approval_request_id));
-      expect(
-        await prisma.approval_request.count({
-          where: { approval_type_code: CORRECT_APPROVAL_TYPE, target_id: BigInt(resultAId) },
-        }),
-      ).toBe(2);
-    });
-
-    it('상신 — 정정본도 상신할 수 있다(R-10)', async () => {
-      // 다형 축(`targetId`)이라 「원본인지 정정본인지」를 볼 근거가 없고 계약이 안 막았다.
-      const response = await submit(correctionOfBId, '정정본을 다시 고친다').expect(202);
-
-      expect(typeof response.body.approvalRequestId).toBe('number');
-    });
-
-    it('상신 — 결재선이 없으면 400 `ROUTE_NOT_FOUND` 다', async () => {
-      await prisma.approval_route.update({ where: { approval_route_id: correctRouteId }, data: { is_active: false } });
-      try {
-        const rejected = await submit(resultDId, '결재선이 없는 상태').expect(400);
-
-        // 상신할 곳이 없는 요청을 만들지 않는다 — 코어 `selectRoute` 가 던진다.
-        expect(rejected.body.errors[0]).toMatchObject({ code: 'ROUTE_NOT_FOUND' });
-      } finally {
-        await prisma.approval_route.update({ where: { approval_route_id: correctRouteId }, data: { is_active: true } });
-      }
-    });
-
-    it('상신 — 활성 결재선 둘은 물리가 막아 `ROUTE_AMBIGUOUS` 가 안 난다(R-8 정정)', async () => {
-      // ⚠ I-7.md R-8 은 ⌜`approval_route` 에 유일 제약이 없어 실제로 나는 갈래⌝ 라 적었는데
-      //   I-1 A6 이 `uq_approval_route_active(approval_type_code, COALESCE(business_unit_id,0))
-      //   WHERE is_active` 를 이미 깔았다. 상신자가 `businessUnitId=null` 이라 `selectRoute` 는
-      //   공통본만 보고, 활성 공통본은 이 인덱스가 한 벌로 묶는다 ⇒ 이 도메인에서 그 갈래는 «도달 불가»다.
-      await expect(seedRoute(prisma, CORRECT_APPROVAL_TYPE, [approverUserId])).rejects.toThrow();
-
-      // 결재선은 여전히 한 벌이라 상신이 그대로 선다 — 코드는 그대로 두고(코어 소관) 사실만 못박는다.
-      const response = await submit(resultDId, '결재선은 한 벌뿐이다').expect(202);
-      expect(typeof response.body.approvalRequestId).toBe('number');
-    });
-
-    it('상신 — 없는 실적이면 404 이고 AP 번호가 안 나간다', async () => {
-      const before = await approvalCounter();
-
-      await request(app.getHttpServer())
-        .post(`${RESULTS}/999999999:request-approval`)
-        .set('Cookie', cookie)
-        .set('Idempotency-Key', randomUUID())
-        .send({ reason: '없는 실적' })
-        .expect(404);
-
-      // 존재 확인이 채번보다 «앞»이라 결번이 안 생긴다(I-5 R-12).
-      expect(await approvalCounter()).toEqual(before);
-    });
-
-    /** `APPROVAL_REQUEST` 채번 카운터의 현재값 — 결번 여부를 이 숫자로 본다. */
-    async function approvalCounter(): Promise<bigint> {
-      const counter = await prisma.numbering_counter.findFirst({
-        where: { numbering_rule: { document_type_code: 'APPROVAL_REQUEST' } },
-        orderBy: { numbering_counter_id: 'desc' },
-        select: { last_value: true },
-      });
-      return counter?.last_value ?? 0n;
-    }
   });
 
   describe('LOT 완료 :complete · 진척 (PR ④)', () => {
@@ -1486,31 +1360,15 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     await prisma.user_credential.create({
       data: { app_user_id: other.app_user_id, password_hash: await hashPassword(PASSWORD) },
     });
-    // 결재자 — 결재선의 유일한 단계다. A급 정정을 실제로 «승인»해 게이트가 열리는 것을 본다.
-    const approver = await prisma.app_user.create({
-      data: { login_id: APPROVER_ID, user_name: '생산실적결재자', status_code: 'EMPLOYED' },
-    });
-    await prisma.user_credential.create({
-      data: { app_user_id: approver.app_user_id, password_hash: await hashPassword(PASSWORD) },
-    });
-    approverUserId = approver.app_user_id;
     // ⚠ 역할을 «먼저» 붙이고 로그인한다 — 세션이 그때의 권한을 담는다.
     const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '생산실적검사용' } });
     await prisma.role_permission.createMany({
       data: PERMISSIONS.map((permission_code) => ({ role_id: role.role_id, permission_code })),
     });
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
-    const approverRole = await prisma.role.create({
-      data: { role_code: APPROVER_ROLE, role_name: '생산실적결재용' },
-    });
-    await prisma.role_permission.createMany({
-      data: APPROVER_PERMISSIONS.map((permission_code) => ({ role_id: approverRole.role_id, permission_code })),
-    });
-    await prisma.user_role.create({ data: { app_user_id: approverUserId, role_id: approverRole.role_id } });
 
     cookie = await login(LOGIN_ID);
     noPermCookie = await login(NOPERM_ID);
-    approverCookie = await login(APPROVER_ID);
   }
 
   async function login(loginId: string): Promise<string[]> {

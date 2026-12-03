@@ -1,0 +1,171 @@
+import { HttpStatus } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { Tx, liveAllocatedQty } from '../../core/lot';
+
+/** 정정본이 쓸 LOT 배분 한 줄. */
+export interface PlannedAllocation {
+  lotId: bigint;
+  qty: Prisma.Decimal;
+  uomId: bigint;
+}
+
+interface AllocationRow {
+  lot_id: bigint;
+  allocated_qty: Prisma.Decimal;
+  uom_id: bigint;
+}
+
+/**
+ * 정정본의 LOT 배분 — 원본이 배분한 LOT 에 같은 비율로 정정 양품을 나눈다(합 = 정정 양품). 원본 배분 행은 고치지 않는다.
+ * 비율은 체인에서 배분 합이 0 보다 큰 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게.
+ * 그런 실적이 없으면 배분 행을 가진 가장 가까운 실적의 LOT 에 0 을 쓴다. 배분이 아예 없는 체인이면 아무것도 쓰지 않는다.
+ * `changed` 는 수량이 바뀌는 LOT — 지금 센 현재 배분과 비교한다.
+ */
+export async function planAllocations(
+  tx: Tx,
+  productionResultId: bigint,
+  goodQty: Prisma.Decimal,
+): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
+  const chain = await allocationChain(tx, productionResultId);
+  const current = chain.find((rows) => rows.length > 0);
+  if (current === undefined) return { rows: [], changed: [] };
+  const weighted = chain.find((rows) => rows.some((row) => row.allocated_qty.greaterThan(0)));
+  const scale = await decimalScale(tx, current[0].uom_id);
+  const rows: PlannedAllocation[] = weighted === undefined
+    ? current.map((row) => ({ lotId: row.lot_id, qty: new Prisma.Decimal(0), uomId: row.uom_id }))
+    : distributeByRatio(goodQty, weighted.map((row) => row.allocated_qty), scale)
+      .map((qty, index) => ({ lotId: weighted[index].lot_id, qty, uomId: weighted[index].uom_id }));
+  // 지금 배분된 LOT 은 빠짐없이 행을 받는다 — 빠지면 그 LOT 의 현재 배분이 사라져 라벨 수량이 계획 수량으로 되돌아간다.
+  for (const row of current) {
+    if (!rows.some((planned) => planned.lotId === row.lot_id)) rows.push({ lotId: row.lot_id, qty: new Prisma.Decimal(0), uomId: row.uom_id });
+  }
+  const before = new Map(current.map((row) => [row.lot_id, row.allocated_qty]));
+  const changed = rows.filter((row) => !(before.get(row.lotId)?.equals(row.qty) ?? row.qty.isZero())).map((row) => row.lotId);
+  return { rows, changed };
+}
+
+/** 정정 대상에서 원본 쪽으로 — 각 실적의 배분 행(LOT id 순). */
+async function allocationChain(tx: Tx, productionResultId: bigint): Promise<AllocationRow[][]> {
+  const chain: AllocationRow[][] = [];
+  let id: bigint | null = productionResultId;
+  while (id !== null) {
+    const row: { corrects_production_result_id: bigint | null; production_result_lot_allocation: AllocationRow[] } =
+      await tx.production_result.findUniqueOrThrow({
+        where: { production_result_id: id },
+        select: {
+          corrects_production_result_id: true,
+          production_result_lot_allocation: { select: { lot_id: true, allocated_qty: true, uom_id: true }, orderBy: { lot_id: 'asc' } },
+        },
+      });
+    chain.push(row.production_result_lot_allocation);
+    id = row.corrects_production_result_id;
+  }
+  return chain;
+}
+
+async function decimalScale(tx: Tx, uomId: bigint): Promise<number> {
+  const uom = await tx.uom.findUniqueOrThrow({ where: { uom_id: uomId }, select: { decimal_scale: true } });
+  return uom.decimal_scale;
+}
+
+/**
+ * `total` 을 `weights` 비율로 나눈다 — 단위(10^-scale) 아래를 버리고, 남은 단위는 버린 끝수가 큰 순(같으면 앞 순)으로 하나씩 준다(최대 잔여).
+ * 합은 늘 `total` 이다 — `total` 자체가 단위의 배수가 아니면 남는 끝수를 첫 순위 몫에 붙인다.
+ */
+export function distributeByRatio(total: Prisma.Decimal, weights: readonly Prisma.Decimal[], scale: number): Prisma.Decimal[] {
+  const sum = weights.reduce((acc, weight) => acc.plus(weight), new Prisma.Decimal(0));
+  const unit = new Prisma.Decimal(10).pow(-scale);
+  const exact = weights.map((weight) => total.times(weight).dividedBy(sum));
+  const shares = exact.map((value) => value.dividedBy(unit).floor().times(unit));
+  const order = exact.map((value, index) => ({ index, rest: value.minus(shares[index]) }))
+    .sort((a, b) => b.rest.comparedTo(a.rest) || a.index - b.index)
+    .map((entry) => entry.index);
+  let rest = total.minus(shares.reduce((acc, share) => acc.plus(share), new Prisma.Decimal(0)));
+  for (const index of order) {
+    if (rest.lessThan(unit)) break;
+    shares[index] = shares[index].plus(unit);
+    rest = rest.minus(unit);
+  }
+  if (!rest.isZero()) shares[order[0]] = shares[order[0]].plus(rest);
+  return shares;
+}
+
+/** 수량 정정을 막는 LOT 이력 — 앞선 것이 더 뒤 단계라 먼저 취소해야 한다. */
+const HISTORY_LABELS = [
+  ['shipped', '출하'],
+  ['packed', '포장'],
+  ['split', '제품 분리'],
+  ['received', '입고'],
+  ['consumed', '다음 공정 투입'],
+] as const;
+
+type HistoryFlags = Record<(typeof HISTORY_LABELS)[number][0], boolean>;
+
+/**
+ * 수량이 바뀌는 LOT 에 이력이 있으면 400 — 정정하면 이미 일어난 일(입고·포장·출하·제품 분리·다음 공정 투입)의 수량과 LOT 수량이
+ * 어긋난다. 그 일을 먼저 취소하라고 안내한다. 사유만·불량만 바꾸는 정정은 LOT 수량이 그대로라 여기 오지 않는다.
+ */
+export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
+  if (lotIds.length === 0) return;
+  const rows = await tx.$queryRaw<(HistoryFlags & { lot_id: bigint })[]>`
+    SELECT l.lot_id,
+           EXISTS (SELECT 1 FROM logistics.shipment_lot_allocation sa
+                     JOIN logistics.shipment_line sl ON sl.shipment_line_id = sa.shipment_line_id
+                     JOIN logistics.shipment s ON s.shipment_id = sl.shipment_id
+                    WHERE sa.lot_id = l.lot_id AND s.status_code <> 'CANCELLED') AS shipped,
+           EXISTS (SELECT 1 FROM inventory.handling_unit_content hc WHERE hc.lot_id = l.lot_id) AS packed,
+           EXISTS (SELECT 1 FROM trace.product_lot_split ps WHERE ps.parent_lot_id = l.lot_id) AS split,
+           EXISTS (SELECT 1 FROM logistics.goods_receipt_line gl
+                     JOIN logistics.goods_receipt g ON g.goods_receipt_id = gl.goods_receipt_id
+                    WHERE gl.lot_id = l.lot_id AND g.status_code <> 'CANCELLED') AS received,
+           EXISTS (SELECT 1 FROM production.material_consumption mc
+                    WHERE mc.lot_id = l.lot_id AND mc.input_qty > 0
+                      AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx
+                                       WHERE cx.corrects_consumption_id = mc.material_consumption_id)) AS consumed
+      FROM trace.lot l
+     WHERE l.lot_id = ANY(${[...lotIds]}::bigint[])
+     ORDER BY l.lot_id`;
+  for (const [key, label] of HISTORY_LABELS) {
+    if (rows.some((row) => row[key])) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [{
+        scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
+        message: `이 LOT은 이미 ${label}되어 수량을 정정할 수 없습니다. ${label}을 취소한 뒤 정정해 주세요.`,
+      }]);
+    }
+  }
+}
+
+/** 수량이 바뀌는 LOT 을 잠근다 — LOT 완료(`:complete`)가 같은 LOT 을 잠그고 배분을 센다. id 오름차순. */
+export async function lockLots(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
+  if (lotIds.length === 0) return;
+  await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${[...lotIds]}::bigint[]) ORDER BY lot_id FOR UPDATE`;
+}
+
+/**
+ * 이미 완료된 LOT 의 재판정 — 정정 뒤 현재 배분으로 다시 본다. 미달·초과 판정 자체는 조회가 현재 배분으로 내므로 바로 바뀐다.
+ * 완료를 푸는 것은 둘이다: 배분이 0 이 됐거나(그대로 두면 마감이 폐번해 「완료된 폐번 LOT」이 남는다), 미달이 됐는데 W/O 에
+ * 미달 사유가 없을 때(`:complete` 는 미달이면 사유를 받는다) — POP 에서 다시 완료하며 사유를 고른다.
+ */
+export async function rejudgeCompletedLots(tx: Tx, workOrderId: bigint, lotIds: readonly bigint[], appUserId: number | undefined): Promise<void> {
+  if (lotIds.length === 0) return;
+  const completed = await tx.lot.findMany({
+    where: { lot_id: { in: [...lotIds] }, completed_at: { not: null } },
+    select: { lot_id: true, initial_qty: true },
+  });
+  if (completed.length === 0) return;
+  const live = await liveAllocatedQty(tx, completed.map((lot) => lot.lot_id));
+  const workOrder = await tx.work_order.findUniqueOrThrow({
+    where: { work_order_id: workOrderId }, select: { completion_variance_reason_code: true },
+  });
+  const reopen = completed.filter((lot) => {
+    const qty = live.get(lot.lot_id) ?? new Prisma.Decimal(0);
+    return qty.isZero() || (qty.lessThan(lot.initial_qty) && workOrder.completion_variance_reason_code === null);
+  });
+  if (reopen.length === 0) return;
+  await tx.lot.updateMany({
+    where: { lot_id: { in: reopen.map((lot) => lot.lot_id) } },
+    data: { completed_at: null, updated_by: appUserId ?? null, version_no: { increment: 1 } },
+  });
+}

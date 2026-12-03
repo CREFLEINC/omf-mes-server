@@ -238,13 +238,6 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
 
     it('불량수량만 바꾼 정정은 유형 내역 없이 수량만 남긴다', async () => {
       const original = await record({ goodQty: 5, defects: [{ defectCodeId: Number(ids.scratch), qty: 1 }] }).expect(201);
-      // 수량을 바꾸는 정정은 승인이 필요하다 — 승인된 요청을 심는다.
-      await prisma.approval_request.create({ data: {
-        approval_request_no: `${PREFIX}-AR-${String(original.body.productionResultId)}`, approval_type_code: 'PRODUCTION_RESULT_CORRECT',
-        target_type_code: 'PRODUCTION_RESULT', target_id: BigInt(original.body.productionResultId),
-        requested_by: (await prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } })).app_user_id, requested_at: new Date(OCCURRED_AT), status_code: 'APPROVED', reason: 'e2e',
-      } });
-
       const corrected = await correct(original.body.productionResultId, { defectQty: 3 }).expect(201);
 
       expect(corrected.body).toMatchObject({ defectQty: 3, defects: [] });
@@ -282,12 +275,10 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
     };
   }
 
+  /** 정정은 POP 실적 화면이 부른다 — 단말 토큰 + 작업자 사번이다. */
   function correct(resultId: number, body: Record<string, unknown>): request.Test {
-    return request(app.getHttpServer())
-      .post(`${RESULTS}/${String(resultId)}:correct`)
-      .set('Cookie', cookie)
-      .set('Idempotency-Key', newKey())
-      .send({ reasonCode: 'MISCOUNT', ...body });
+    return asPop(request(app.getHttpServer()).post(`${RESULTS}/${String(resultId)}:correct`).set('Idempotency-Key', newKey()))
+      .send({ reasonCode: 'MISENTRY', ...body });
   }
 
   function record(body: Record<string, unknown>, key = newKey()): request.Test {
