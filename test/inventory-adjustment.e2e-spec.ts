@@ -196,6 +196,24 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'locationId' });
   });
 
+  it('⭐ 목록이 sort 로 정렬된다 — 전기일시는 미전기가 내림차순 맨 위 · 오름차순 맨 아래(#394)', async () => {
+    const order = async (sort: string): Promise<number[]> =>
+      (await list(`itemId=${itemId}&sort=${encodeURIComponent(sort)}`)).items.map((i) => i.inventoryAdjustmentId);
+
+    expect(await order('adjustedAt,desc')).toEqual([registeredId, postedId]);
+    expect(await order('adjustedAt')).toEqual([registeredId, postedId]);
+    expect(await order('adjustedAt,asc')).toEqual([postedId, registeredId]);
+
+    const byNoAsc = await order('inventoryAdjustmentNo,asc');
+    expect(await order('inventoryAdjustmentNo,desc')).toEqual([...byNoAsc].reverse());
+
+    const rejected = await request(app.getHttpServer())
+      .get('/api/inventory/adjustments?sort=createdAt,asc')
+      .set('Cookie', cookie)
+      .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'sort' });
+  });
+
   it('⭐ 숫자 축에 글자가 섞이면 400 이다', async () => {
     const rejected = await request(app.getHttpServer())
       .get('/api/inventory/adjustments?inventoryCountId=abc')

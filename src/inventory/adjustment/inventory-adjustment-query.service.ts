@@ -25,6 +25,7 @@ export interface InventoryAdjustmentQuery {
   locationId?: unknown;
   itemId?: unknown;
   lotId?: unknown;
+  sort?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -83,8 +84,8 @@ export class InventoryAdjustmentQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.inventory_adjustment.findMany({
         where,
-        // 계약 침묵 — `adjusted_at` 은 미전기 전표가 NULL 이라 정렬축으로 못 쓴다(I-14.md §1-2).
-        orderBy: [{ created_at: 'desc' }, { inventory_adjustment_id: 'desc' }],
+        // 기본은 최근 등록이 위(I-14.md §1-2). `sort` 는 현황 관리 조정 이력의 열 정렬(omf-all-around#394).
+        orderBy: adjustmentOrder(query.sort),
         skip: page.skip,
         take: page.take,
       }),
@@ -148,6 +149,36 @@ function adjustedAtWhere(from?: string, to?: string): Prisma.inventory_adjustmen
 
 /** 숫자 축에 글자가 섞이면 400 이다 — 그냥 넘기면 Prisma 검증 오류가 500 으로 샌다
  *  (출고 목록 선례 · 계약은 400 미선언 · I-4.md R-9 ⓒ). */
+const SORT_FIELDS = ['inventoryAdjustmentNo', 'reasonCode', 'adjustedAt'] as const;
+
+/**
+ * 목록 정렬(계약 `sort` · omf-all-around#394). 열만 주면 내림차순. 같은 값끼리는 최근 등록이 위.
+ * `adjustedAt` 은 미전기(NULL)를 내림차순에서 맨 위, 오름차순에서 맨 아래에 둔다 — 「아직 반영 안 됨」이 가장 최근 쪽이다.
+ */
+function adjustmentOrder(sort: string | undefined): Prisma.inventory_adjustmentOrderByWithRelationInput[] {
+  const latest: Prisma.inventory_adjustmentOrderByWithRelationInput[] = [
+    { created_at: 'desc' },
+    { inventory_adjustment_id: 'desc' },
+  ];
+  if (sort === undefined || sort === '') return latest;
+
+  const [name, direction = 'desc', extra] = sort.split(',');
+  const sortField = SORT_FIELDS.find((candidate) => candidate === name);
+  if (sortField === undefined || extra !== undefined || (direction !== 'asc' && direction !== 'desc')) {
+    throw one(
+      field('sort', ERROR_CODE.INVALID, `${SORT_FIELDS.join(' · ')} 중 하나이고, 뒤에 ,asc · ,desc 를 붙일 수 있습니다.`),
+    );
+  }
+
+  const head: Prisma.inventory_adjustmentOrderByWithRelationInput =
+    sortField === 'inventoryAdjustmentNo'
+      ? { inventory_adjustment_no: direction }
+      : sortField === 'reasonCode'
+        ? { reason_code: direction }
+        : { adjusted_at: { sort: direction, nulls: direction === 'desc' ? 'first' : 'last' } };
+  return [head, ...latest];
+}
+
 function numeric(name: string, value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const parsed = Number(value);
