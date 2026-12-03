@@ -1,7 +1,6 @@
 import { PageRequest } from '../../common/pagination';
 import { CONSUMED_RELATION } from '../../core/lot/lot-genealogy';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot/lot-source';
-import { HU_STATUS_PACKED } from '../../inventory/handling-unit/handling-unit-status';
 import { PrismaService } from '../../prisma/prisma.service';
 import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
@@ -16,8 +15,6 @@ import { StageCode, stageCounts } from './flow-stage';
 /** 입고는 취소 완료만 뺀다 — 취소 요청 중인 입고는 재고가 그대로이고 반려되면 남는다(입고 줄 현황과 같은 기준). */
 export const RECEIPT_CANCELLED = `'CANCELLED'`;
 export const SHIPMENT_CANCELLED = `'CANCELLED'`;
-/** 포장 단계는 확정(`:pack`)된 취급 단위만 센다 — 아직 열린 상자는 「포장 중」이다. */
-export const HU_PACKED = `'${HU_STATUS_PACKED}'`;
 /** 정정된 원 투입은 빼고 정정 투입을 넣는다 — 계보의 투입 구간(`inputWindows`)과 같은 셈. */
 export const LIVE_CONSUMPTION = `NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
 const WO = `'${WORK_ORDER_LOT_SOURCE}'`;
@@ -86,7 +83,7 @@ export function inputCountSql(lot: string, workOrder: string): string {
           END`;
 }
 
-/** 생산 LOT 하나의 뒤 단계 — 생산입고 줄 수·수량, 포장(취급 단위) 수·수량, 출하 수·수량·마지막 출하 일시. */
+/** 생산 LOT 하나의 뒤 단계 — 생산입고 줄 수·수량, 출하 수·수량·마지막 출하 일시. */
 export function downstreamLateralSql(lot: string): string {
   return `
     LEFT JOIN LATERAL (
@@ -95,12 +92,6 @@ export function downstreamLateralSql(lot: string): string {
         JOIN logistics.goods_receipt dg ON dg.goods_receipt_id = dl.goods_receipt_id
        WHERE dl.lot_id = ${lot} AND dg.receipt_type_code = 'PRODUCT' AND dg.status_code <> ${RECEIPT_CANCELLED}
     ) dr ON true
-    LEFT JOIN LATERAL (
-      SELECT COUNT(DISTINCT hc.handling_unit_id) AS hu_count, COALESCE(SUM(hc.qty), 0) AS packed_qty
-        FROM inventory.handling_unit_content hc
-        JOIN inventory.handling_unit hh ON hh.handling_unit_id = hc.handling_unit_id AND hh.status_code = ${HU_PACKED}
-       WHERE hc.lot_id = ${lot}
-    ) dp ON true
     LEFT JOIN LATERAL (
       SELECT COUNT(DISTINCT ds.shipment_id) AS shipment_count, COALESCE(SUM(da.allocated_qty), 0) AS shipped_qty,
              MAX(ds.shipped_at) AS last_shipped_at

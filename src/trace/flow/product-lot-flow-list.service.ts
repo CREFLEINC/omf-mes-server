@@ -38,7 +38,6 @@ export interface ProductLotFlowRow extends LotHead {
   basis: TraceBasis | null;
   stages: {
     productionReceived: { count: number; qty: number };
-    packed: { handlingUnitCount: number; qty: number };
     shipped: { shipmentCount: number; qty: number; lastShippedAt: string | null; customers: Named[]; customerCount: number };
   };
   currentStageCode: string;
@@ -57,8 +56,6 @@ interface StagedRow {
   produced_qty: unknown;
   received_count: bigint;
   received_qty: unknown;
-  hu_count: bigint;
-  packed_qty: unknown;
   shipment_count: bigint;
   shipped_qty: unknown;
   last_shipped_at: Date | null;
@@ -104,7 +101,7 @@ export function stagedSql(query: ProductLotFlowQuery, bind: (value: unknown) => 
       WHERE xa.lot_id = lt.lot_id AND ${shipped.join(' AND ')})`);
   }
   const stage = stageCaseSql(BACKWARD_STAGES, {
-    PRODUCTION_RECEIVED: 'dr.received_count', PACKED: 'dp.hu_count', SHIPPED: 'dsh.shipment_count',
+    PRODUCTION_RECEIVED: 'dr.received_count', SHIPPED: 'dsh.shipment_count',
   });
   return `
     WITH produced AS (
@@ -120,7 +117,7 @@ export function stagedSql(query: ProductLotFlowQuery, bind: (value: unknown) => 
        ${period === undefined || axis !== 'PRODUCED' ? '' : `WHERE ${localPeriodSql('f.first_produced_at', 'p.timezone_code', period, bind)}`}
     ), staged AS (
       SELECT b.lot_id, b.work_order_id, b.first_produced_at, b.last_produced_at, b.produced_qty,
-             dr.received_count, dr.received_qty, dp.hu_count, dp.packed_qty, dsh.shipment_count, dsh.shipped_qty, dsh.last_shipped_at,
+             dr.received_count, dr.received_qty, dsh.shipment_count, dsh.shipped_qty, dsh.last_shipped_at,
              ${inputCountSql('b.lot_id', 'b.work_order_id')} AS input_count, ${traceBasisSql('b.work_order_id')} AS link_basis,
              ${stage} AS stage
         FROM base b ${downstreamLateralSql('b.lot_id')}
@@ -154,7 +151,6 @@ export class ProductLotFlowListService {
         basis: Number(row.input_count) > 0 ? row.link_basis : null,
         stages: {
           productionReceived: { count: Number(row.received_count), qty: Number(row.received_qty) },
-          packed: { handlingUnitCount: Number(row.hu_count), qty: Number(row.packed_qty) },
           shipped: {
             shipmentCount: Number(row.shipment_count), qty: Number(row.shipped_qty),
             lastShippedAt: row.last_shipped_at?.toISOString() ?? null,
