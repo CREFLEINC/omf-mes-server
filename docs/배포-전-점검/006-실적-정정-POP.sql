@@ -62,15 +62,15 @@ SELECT wo.work_order_no, wo.status_code AS work_order_status, l.production_resul
  WHERE l.good_qty <> src.good_qty
  ORDER BY wo.work_order_no, l.production_result_no;
 
--- ④ 양품 일부만 LOT 에 배분한 최신 실적(배분 합 < 양품) 수 — 양품을 바꾸는 정정은 정정 양품 «전부»를 배분하므로 이 실적들은
---    정정하면 LOT 수량이 배분하지 않았던 양품만큼 늘어난다. W/O 상태별.
-SELECT wo.status_code AS work_order_status, count(*) AS partially_allocated_results
+-- ④ LOT 배분 합이 양품과 다른 최신 실적 수 — 양품을 바꾸는 정정은 정정 양품 «전부»를 배분하므로 이 실적들은 정정하면 LOT 수량이
+--    배분 합이 아니라 정정 양품을 따른다. 있으면 그때 처리를 다시 정한다. W/O 상태별.
+SELECT wo.status_code AS work_order_status, count(*) AS allocation_differs_results
   FROM production.production_result pr
   JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
  WHERE NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = pr.production_result_id)
    AND EXISTS (SELECT 1 FROM production.production_result_lot_allocation a WHERE a.production_result_id = pr.production_result_id)
    AND (SELECT SUM(a.allocated_qty) FROM production.production_result_lot_allocation a
-         WHERE a.production_result_id = pr.production_result_id) < pr.good_qty
+         WHERE a.production_result_id = pr.production_result_id) <> pr.good_qty
  GROUP BY wo.status_code
  ORDER BY 1;
 
