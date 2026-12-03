@@ -42,7 +42,7 @@ describe('결재 알림 (e2e)', () => {
     for (const key of ['deptOn', 'deptOff']) {
       ids[key] = (await prisma.department.create({ data: { department_code: `${PREFIX}-${key}`, department_name: `결재${key}` } })).department_id;
     }
-    await makeUser('requester', '상신자', ['W-01-12', 'W-01-10']);
+    await makeUser('requester', '상신자', ['W-01-07', 'W-01-10']);
     await makeUser('first', '1단계결재자', ['W-CO-09'], { department_id: ids.deptOn, phone_number: '84911111111' });
     await makeUser('second', '2단계결재자', ['W-CO-09'], { department_id: ids.deptOn });
     await makeUser('offApprover', '꺼진부서결재자', ['W-CO-09'], { department_id: ids.deptOff });

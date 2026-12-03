@@ -33,7 +33,7 @@ const PREFIX = 'IAE2E';
 const ROLE = 'E2E_IA';
 const APPROVER_ROLE = 'E2E_IA_APPROVER';
 // `W-01-10` 은 잔액을 세우는 입고 API 를 부르려고 든다(잔액은 손으로 넣지 않는다).
-const PERMISSIONS = ['W-01-12', 'W-01-10'];
+const PERMISSIONS = ['W-01-07', 'W-01-10'];
 /** 결재함(`:approve`·`:reject` 와 그 상세 GET) 몫 — 승인자에게만 필요하다. */
 // 결재함 권한은 W-CO-09 다 — W-03-09 는 22c95db1(#1128, omf-all-around#352)이 없앴다.
 const APPROVER_PERMISSIONS = ['W-CO-09'];
