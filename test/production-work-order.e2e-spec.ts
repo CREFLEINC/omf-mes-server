@@ -505,6 +505,56 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
+    it('목록 — includeBomChildren 은 쓸 수 있는 BOM 의 모든 단계 하위 품목 W/O 를 더하고, 순환 BOM 에서도 멈춘다(#1252)', async () => {
+      const uomId = ids.uom;
+      const items = await Promise.all(['BG', 'BO'].map((suffix) => prisma.item.create({ data: {
+        item_code: `${PREFIX}-${suffix}`, item_name: `하위품목${suffix}`, item_type_code: 'RAW_MATERIAL', base_uom_id: uomId,
+      } })));
+      const [grandchild, obsoleteChild] = items.map((row) => row.item_id);
+      const bom = (parentItemId: bigint, code: string, statusCode: string, components: bigint[]) => prisma.bom.create({ data: {
+        parent_item_id: parentItemId, bom_code: `${PREFIX}-${code}`, bom_version: 1, status_code: statusCode,
+        effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: uomId,
+        bom_component: { create: components.map((componentItemId, index) => ({
+          component_item_id: componentItemId, required_qty: 1, uom_id: uomId, sequence_no: index + 1,
+        })) },
+      } });
+      // 품목(-IT) → 갑 → 하위품목BG, 갑 → 품목(-IT) 로 순환. 폐기 개정의 자식(BO)과 ACTIVE 픽스처 BOM 의 을은 펼치지 않는다.
+      const boms = [
+        await bom(ids.item, 'BC1', 'CONFIRMED', [ids.componentItemA]),
+        await bom(ids.componentItemA, 'BC2', 'CONFIRMED', [grandchild, ids.item]),
+        await bom(ids.item, 'BC3', 'OBSOLETE', [obsoleteChild]),
+      ];
+      const extra = await Promise.all([ids.componentItemA, ids.componentItemB, grandchild, obsoleteChild].map((itemId) =>
+        prisma.work_order.create({ data: {
+          work_order_no: `WO-BOM-${randomUUID()}`, production_plan_id: ids.productionPlan, routing_operation_id: ids.routingOperation,
+          item_id: itemId, uom_id: uomId, order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+        } })));
+      try {
+        const list = async (query: Record<string, unknown>) => (await request(app.getHttpServer()).get('/api/production/work-orders')
+          .query({ productionPlanId: Number(ids.productionPlan), withSummary: true, size: 100, ...query })
+          .set('Cookie', cookie).expect(200)).body as { items: { itemId: number }[]; page: { total: number }; summary: { totalCount: number } };
+        const itemIdsOf = (body: { items: { itemId: number }[] }) => [...new Set(body.items.map((row) => row.itemId))].sort((a, b) => a - b);
+
+        const plain = await list({ itemQ: `${PREFIX}-it` });
+        expect(itemIdsOf(plain)).toEqual([Number(ids.item)]);
+        const expanded = await list({ itemQ: `${PREFIX}-it`, includeBomChildren: true });
+        expect(itemIdsOf(expanded)).toEqual([ids.item, ids.componentItemA, grandchild].map(Number).sort((a, b) => a - b));
+        expect(expanded.page.total).toBe(plain.page.total + 2);
+        expect(expanded.summary.totalCount).toBe(expanded.page.total);
+
+        // 다른 조건과 AND — 상태로 좁히면 하위 품목 W/O 도 함께 좁혀진다.
+        const cancelled = await list({ itemQ: `${PREFIX}-it`, includeBomChildren: true, statusCode: 'CANCELLED' });
+        expect(cancelled.items.filter((row) => row.itemId !== Number(ids.item))).toEqual([]);
+        // itemQ 가 없으면 무시한다.
+        expect((await list({ includeBomChildren: true })).page.total).toBe((await list({})).page.total);
+      } finally {
+        await prisma.work_order.deleteMany({ where: { work_order_id: { in: extra.map((row) => row.work_order_id) } } });
+        await prisma.bom_component.deleteMany({ where: { bom_id: { in: boms.map((row) => row.bom_id) } } });
+        await prisma.bom.deleteMany({ where: { bom_id: { in: boms.map((row) => row.bom_id) } } });
+        await prisma.item.deleteMany({ where: { item_id: { in: [grandchild, obsoleteChild] } } });
+      }
+    });
+
     it('목록 — successorOfWorkOrderId 가 의존 표를 푼다', async () => {
       const response = await request(app.getHttpServer())
         .get(`/api/production/work-orders?successorOfWorkOrderId=${workOrderId}`)

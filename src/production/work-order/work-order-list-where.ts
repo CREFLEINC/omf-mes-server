@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { itemMatchWhere } from './work-order-bom-items';
 
 /** 질의 23건 중 20건 → Prisma where(순수 함수). `releasable`ⓒ 는 DB 호출이 필요해 서비스가 좁힌다(§7-5). */
 export interface WorkOrderListQuery {
@@ -20,6 +21,8 @@ export interface WorkOrderListQuery {
   plannedMoldId?: number;
   plannedShiftId?: number;
   itemQ?: string;
+  /** `itemQ` 품목의 BOM 하위 품목 W/O 도 낸다 — 하위 품목은 `workOrderListWhere` 가 DB 로 모아 넘긴다(#1252). */
+  includeBomChildren?: boolean;
   workOrderTypeCode?: string;
   /** 이 유형을 뺀다 — 「전체 작업지시」가 긴급을 빼고 묻는다(omf-all-around#330). */
   excludeWorkOrderTypeCode?: string;
@@ -103,7 +106,11 @@ export function achievementOrderedIds(
 }
 
 /** `releasable` 자신은 뺀 나머지 전부 — 서비스가 후보 집합을 좁힌 뒤 `work_order_id` 필터를 얹는다. */
-export function buildWorkOrderWhere(query: WorkOrderListQuery): Prisma.work_orderWhereInput {
+export function buildWorkOrderWhere(
+  query: WorkOrderListQuery,
+  /** `includeBomChildren` 일 때 `itemQ` 품목의 BOM 하위 품목 — 비어 있지 않으면 품목 조건에 OR 로 더한다. */
+  bomChildItemIds: readonly bigint[] = [],
+): Prisma.work_orderWhereInput {
   const clauses: Prisma.work_orderWhereInput[] = [
     eq('production_plan_id', query.productionPlanId),
     // ⚠ 직접 칸이 없다 — 계획을 경유해 잇는다(계약 ⌜서버가 계획을 경유해 잇는다⌝).
@@ -133,7 +140,7 @@ export function buildWorkOrderWhere(query: WorkOrderListQuery): Prisma.work_orde
       { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: BigInt(query.plannedMoldId) } } },
     ] },
     eq('planned_shift_id', query.plannedShiftId),
-    itemWhere(query.itemQ),
+    itemWhere(query.itemQ, bomChildItemIds),
     eq('work_order_type_code', query.workOrderTypeCode),
     query.excludeWorkOrderTypeCode === undefined ? {} : { work_order_type_code: { not: query.excludeWorkOrderTypeCode } },
     plannedStartWhere(query.plannedStartFrom, query.plannedStartTo),
@@ -157,17 +164,11 @@ function plannedEquipmentWhere(equipmentId?: number, includeUnplanned?: boolean)
   return { OR: includeUnplanned === true ? [...assigned, { planned_equipment_id: null }] : assigned };
 }
 
-function itemWhere(itemQ?: string): Prisma.work_orderWhereInput {
+function itemWhere(itemQ: string | undefined, bomChildItemIds: readonly bigint[]): Prisma.work_orderWhereInput {
   const q = itemQ?.trim();
   if (!q) return {};
-  return {
-    item: {
-      OR: [
-        { item_code: { contains: q, mode: Prisma.QueryMode.insensitive } },
-        { item_name: { contains: q, mode: Prisma.QueryMode.insensitive } },
-      ],
-    },
-  };
+  const matched = { item: itemMatchWhere(q) };
+  return bomChildItemIds.length === 0 ? matched : { OR: [matched, { item_id: { in: [...bomChildItemIds] } }] };
 }
 
 /** «계획 시작 시각» 반열림(From 이상·To 미만) — 비워도 400 이 아니다(계약 자인 · `plan.md` §5 규칙 11). */
