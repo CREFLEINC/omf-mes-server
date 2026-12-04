@@ -45,6 +45,7 @@ describe('위치별 재고 실사 입력', () => {
     expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith({
       where: { inventory_count_line_id: 101n },
       data: {
+        system_qty: new Prisma.Decimal(10),
         counted_qty: new Prisma.Decimal(10),
         variance_reason_code: null,
         counted_by: 81n,
@@ -78,6 +79,39 @@ describe('위치별 재고 실사 입력', () => {
       data: { status_code: 'IN_PROGRESS', version_no: { increment: 1 }, updated_by: 71 },
     });
     expect(queries.linesWithin).toHaveBeenCalledWith(tx, 91, { locationId: 11 });
+  });
+
+  it('개시 뒤 재고가 움직였으면 다시 센 줄의 장부를 지금 재고로 바꿔 차이를 낸다(omf-all-around#411)', async () => {
+    const { service, tx } = fixture({ liveQty101: 7 });
+
+    await service.replaceWithin(tx, 91, body([line({ countedQty: 4, varianceReasonCode: 'COUNT_ERROR' })]), {
+      appUserId: 71,
+    });
+
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { inventory_count_line_id: 101n },
+        data: expect.objectContaining({ system_qty: new Prisma.Decimal(7), counted_qty: new Prisma.Decimal(4) }),
+      }),
+    );
+  });
+
+  it('같은 수량·시각의 재전송은 사유만 바뀌어도 처음 센 때의 장부를 지킨다(omf-all-around#411)', async () => {
+    const { service, tx } = fixture({ liveQty101: 7, counted101: true });
+    mockOf(tx.code_value.findMany).mockResolvedValue([
+      { code: 'MISPLACED', code_group: { group_code: 'VARIANCE_REASON' } },
+    ]);
+
+    await service.replaceWithin(
+      tx, 91, body([line({ countedQty: 8, varianceReasonCode: 'MISPLACED' })]), { appUserId: 71 },
+    );
+
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { inventory_count_line_id: 101n },
+        data: expect.objectContaining({ system_qty: new Prisma.Decimal(10), variance_reason_code: 'MISPLACED' }),
+      }),
+    );
   });
 
   it('If-Match가 없으면 통과하고 사번이 없을 때 세션 사용자를 기록한다', async () => {
@@ -532,7 +566,7 @@ function line(
 
 function fixture(options: {
   statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; adjusted101?: boolean;
-  uomScale?: number;
+  uomScale?: number; liveQty101?: number; counted101?: boolean;
 } = {}): {
   service: InventoryCountUpdateService;
   tx: Prisma.TransactionClient;
@@ -544,7 +578,10 @@ function fixture(options: {
     options.adjusted101 === true
       ? { ...existingLine(101n, 1, 21n, 31n, 10), counted: true, counted_qty: new Prisma.Decimal(8),
           variance_qty: new Prisma.Decimal(-2), variance_reason_code: 'COUNT_ERROR' }
-      : existingLine(101n, 1, 21n, 31n, 10),
+      : options.counted101 === true
+        ? { ...existingLine(101n, 1, 21n, 31n, 10), counted: true, counted_qty: new Prisma.Decimal(8),
+            counted_at: NOW, variance_reason_code: 'COUNT_ERROR' }
+        : existingLine(101n, 1, 21n, 31n, 10),
     existingLine(102n, 2, 21n, 31n, 7),
   ];
   const tx = {
@@ -566,7 +603,7 @@ function fixture(options: {
       if (options.snapshotQty === null) return [];
       return options.snapshotQty === undefined
         ? [
-            { location_id: 11n, item_id: 21n, lot_id: 31n, uom_id: 41n, system_qty: new Prisma.Decimal(10) },
+            { location_id: 11n, item_id: 21n, lot_id: 31n, uom_id: 41n, system_qty: new Prisma.Decimal(options.liveQty101 ?? 10) },
             { location_id: 11n, item_id: 22n, lot_id: 32n, uom_id: 41n, system_qty: new Prisma.Decimal(5) },
           ]
         : [

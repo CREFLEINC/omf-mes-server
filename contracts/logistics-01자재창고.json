@@ -534,7 +534,7 @@
      "inventory"
     ],
     "summary": "재고 조정 전기",
-    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6",
+    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다 — 반영 뒤 재고가 실사 수량과 같아지게 줄 수량을 고치면 통과한다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23831,7 +23831,7 @@
       "x-source-column": "system_qty",
       "type": "number",
       "minimum": 0,
-      "description": "장부 수량. 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
+      "description": "장부 수량. 실사 수량을 새로 저장하거나 바꿀 때 그 순간의 재고로 다시 읽는다 — 개시 뒤 재고가 움직여도 차이가 맞다(omf-all-around#411). 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
       "example": 100
      },
      "countedQty": {

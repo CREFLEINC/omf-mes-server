@@ -72,9 +72,8 @@ export class InventoryCountUpdateService {
     });
     const countedActor = await countedByOf(tx, context);
     await assertReferences(tx, input.lines, existing);
-    const snapshot = input.lines.some((line) => line.inventoryCountLineId === undefined)
-      ? await snapshotOf(tx, count.warehouse_id)
-      : [];
+    // 새 줄뿐 아니라 다시 센 줄도 장부를 지금 재고로 읽는다(omf-all-around#411).
+    const snapshot = input.lines.length > 0 ? await snapshotOf(tx, count.warehouse_id) : [];
     const adjusted = await adjustedLinesOf(tx, existing);
     const prepared = prepareLines(existing, input.lines, snapshot, countedActor,
       context.appUserId ?? null, count.blind_count, adjusted);
@@ -301,10 +300,18 @@ function prepareLines(
       );
       return;
     }
-    const systemQty =
-      existingLine?.system_qty ??
-      snapshotByDimension.get(dimensionKey(line.locationId, line.itemId, line.lotId, line.uomId)) ??
-      new Prisma.Decimal(0);
+    const countedQty = new Prisma.Decimal(line.countedQty);
+    const unchanged = existingLine?.counted === true
+      && existingLine.counted_qty.eq(countedQty)
+      && existingLine.counted_at.getTime() === new Date(line.countedAt).getTime();
+    // 장부는 «센 순간»의 재고다(omf-all-around#411) — 개시 뒤 재고가 움직였으면 개시 값과 비교하면 차이가 틀린다.
+    // 같은 값 재전송·조정이 걸린 줄은 이미 그 장부로 차이를 냈으므로 그대로 둔다.
+    const keepsBook = existingLine !== undefined
+      && (unchanged || adjusted.has(existingLine.inventory_count_line_id));
+    const systemQty = keepsBook
+      ? existingLine.system_qty
+      : snapshotByDimension.get(dimensionKey(line.locationId, line.itemId, line.lotId, line.uomId))
+        ?? new Prisma.Decimal(0);
     if (systemQty.isNegative()) {
       errors.push(
         field(
@@ -315,11 +322,7 @@ function prepareLines(
       );
       return;
     }
-    const countedQty = new Prisma.Decimal(line.countedQty);
     const variance = countedQty.minus(systemQty);
-    const unchanged = existingLine?.counted === true
-      && existingLine.counted_qty.eq(countedQty)
-      && existingLine.counted_at.getTime() === new Date(line.countedAt).getTime();
     // 조정이 걸린 줄은 수량이 같으면 계수 시각이 달라도 생략한 사유를 «유지»로 본다 — 그 줄은 쓰지 않는다.
     const adjustedSameQty = existingLine !== undefined && existingLine.counted
       && adjusted.has(existingLine.inventory_count_line_id) && existingLine.counted_qty.eq(countedQty);
@@ -351,6 +354,7 @@ function prepareLines(
       });
     }
     const data = {
+      system_qty: systemQty,
       counted_qty: countedQty,
       variance_reason_code: reason ?? null,
       counted_by: countedActor.appUserId,
@@ -367,7 +371,6 @@ function prepareLines(
         location_id: line.locationId,
         item_id: line.itemId,
         lot_id: line.lotId ?? null,
-        system_qty: systemQty,
         uom_id: line.uomId,
         created_by: appUserId,
         ...data,
