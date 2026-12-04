@@ -216,7 +216,7 @@
      "inventory"
     ],
     "summary": "재고 조정 등록",
-    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6",
+    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1352,7 +1352,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "차이가 있는 라인만"
+      "description": "차이가 있고 아직 조정 전표(취소 제외)에 담기지 않은 라인만(omf-all-around#411)"
      },
      {
       "name": "page",
@@ -23831,7 +23831,7 @@
       "x-source-column": "system_qty",
       "type": "number",
       "minimum": 0,
-      "description": "장부 수량. 실사 수량을 새로 저장하거나 바꿀 때 그 순간의 재고로 다시 읽는다 — 개시 뒤 재고가 움직여도 차이가 맞다(omf-all-around#411). 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
+      "description": "장부 수량. 아직 세지 않은 줄은 지금 재고를 보이고, 실사 수량을 새로 저장하거나 바꿀 때 그 순간의 재고로 다시 읽는다 — 개시 뒤 재고가 움직여도 차이가 맞다(omf-all-around#411). 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
       "example": 100
      },
      "countedQty": {

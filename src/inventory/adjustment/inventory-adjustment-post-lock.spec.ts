@@ -120,6 +120,12 @@ describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all
         lockValues = values;
         return [];
       },
+      inventory_adjustment_line: {
+        findMany: async () => {
+          order.push('free');
+          return [];
+        },
+      },
       inventory_adjustment: {
         create: async () => {
           order.push('create');
@@ -147,7 +153,7 @@ describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all
 
     await write(tx, input, dimensions, 'IA-1', { appUserId: 1 });
 
-    expect(order).toEqual(['lock', 'create']);
+    expect(order).toEqual(['lock', 'free', 'create']);
     expect(lockSql).toContain('FROM inventory.inventory_count');
     expect(lockSql).toContain('FOR UPDATE');
     expect(lockValues).toEqual([77n]);

@@ -17,7 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { postAdjustment } from './adjustment-posting';
-import { assertCountBookCurrent } from './count-book-guard';
+import { assertCountBookCurrent, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
 import {
   APPROVAL_TYPE,
@@ -25,6 +25,7 @@ import {
   LineDimension,
   REGISTERED,
   TARGET_TYPE,
+  assertCountLinesFree,
   assertCreatable,
   lockLinkedCount,
 } from './inventory-adjustment-rules';
@@ -65,6 +66,7 @@ export class InventoryAdjustmentService {
     actor: InventoryWriteActor,
   ): Promise<{ detail: InventoryAdjustmentDetail; versionNo: number }> {
     const dimensions = await assertCreatable(this.prisma, input);
+    await refreshStaleCountBooks(this.prisma, input);
     const terminalAudit = actor.terminalAudit;
     const terminalPost = terminalAudit === undefined ? undefined : terminalHopperPost(input);
 
@@ -215,6 +217,7 @@ export class InventoryAdjustmentService {
     actor: InventoryWriteActor,
   ): Promise<bigint> {
     await lockLinkedCount(tx, input.inventoryCountId, input.lines);
+    await assertCountLinesFree(tx, input.lines, 'lines');
     const header = await tx.inventory_adjustment.create({
       data: {
         inventory_adjustment_no: adjustmentNo,

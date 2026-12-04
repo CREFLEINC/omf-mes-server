@@ -12,6 +12,7 @@ import {
   REGISTERED,
   TARGET_TYPE,
   assertReplaceable,
+  assertCountLinesFree,
   lockLinkedCount,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentLineView, inventoryAdjustmentLineView } from './inventory-adjustment-view';
@@ -78,6 +79,7 @@ export class InventoryAdjustmentUpdateService {
       await this.approvals.assertNoOpenRequest(tx, TARGET_TYPE, targetId, APPROVAL_TYPE);
       await assertNotApproved(tx, targetId);
       await lockLinkedCount(tx, count, items);
+      await assertCountLinesFree(tx, items, 'items', inventoryAdjustmentId);
       const existing = await tx.inventory_adjustment_line.findMany({
         where: { inventory_adjustment_id: inventoryAdjustmentId },
         select: { inventory_adjustment_line_id: true },
