@@ -4,7 +4,8 @@ import type { DocumentIssueWriteService } from '../../app/document-issue/documen
 import type { DocumentIssueWriteContext } from '../../app/document-issue/document-issue-write-context';
 import { ContractException } from '../../common/errors';
 import { AdjustedLotLabelIssueService, remarksOf } from './adjusted-lot-label-issue.service';
-import { AdjustedLotRow, adjustedLotLabelView } from './adjusted-lot-label-query.service';
+import { AdjustedLotLabelQueryService, AdjustedLotRow, adjustedLotLabelView } from './adjusted-lot-label-query.service';
+import type { PrismaService } from '../../prisma/prisma.service';
 
 const row = (over: Partial<AdjustedLotRow> = {}): AdjustedLotRow => ({
   lot_id: 500n, lot_no: 'L-500', lot_type_code: 'MATERIAL',
@@ -14,7 +15,7 @@ const row = (over: Partial<AdjustedLotRow> = {}): AdjustedLotRow => ({
   reason_code: 'TRANSPORT_DAMAGE', reason_name: '운반 파손',
   posted_at: new Date('2026-12-04T03:00:01Z'),
   last_issue_seq: 1, last_outcome: 'SUCCEEDED', last_issued_at: new Date('2026-12-01T00:00:00Z'),
-  printed_issued_at: new Date('2026-12-01T00:00:00Z'), printed_reason: null,
+  printed_issued_at: new Date('2026-12-01T00:00:00Z'), printed_own: false,
   pending: true,
   ...over,
 });
@@ -94,5 +95,20 @@ describe('수량 변경 라벨 발행(omf-all-around#408)', () => {
       response: { errors: [expect.objectContaining({ code: 'INVALID' })] },
     });
     expect(empty.issueWithin).not.toHaveBeenCalled();
+  });
+});
+
+describe('예전 라벨 수량(omf-all-around#408)', () => {
+  it('사유를 골라 다시 찍은 이 화면 라벨도 그때 창고 재고로 다시 센다 — 처음 입고 라벨 수량으로 돌아가지 않는다', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ lot_id: 500n, delta: new Prisma.Decimal(-10) }]);
+    const service = new AdjustedLotLabelQueryService({ $queryRaw: queryRaw } as unknown as PrismaService);
+    const previousQtyOf = (service as unknown as {
+      previousQtyOf: (rows: AdjustedLotRow[], warehouseId: bigint) => Promise<Map<bigint, Prisma.Decimal>>;
+    }).previousQtyOf.bind(service);
+
+    const previous = await previousQtyOf([row({ qty: new Prisma.Decimal(460), printed_own: true })], 12n);
+
+    expect(previous.get(500n)?.toNumber()).toBe(470);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 });

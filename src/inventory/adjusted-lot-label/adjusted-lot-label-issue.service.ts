@@ -6,6 +6,7 @@ import { DocumentIssueWriteContext } from '../../app/document-issue/document-iss
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import {
   AdjustedLotRow,
+  ADJUSTED_LABEL_REMARK,
   STOCK_ADJUSTMENT_REISSUE_REASON,
   adjustedLotsSql,
   documentTypeOf,
@@ -79,7 +80,7 @@ export class AdjustedLotLabelIssueService {
 /** 출력 이력에 남길 실제 조정 사유 — 「수량 변경 라벨 · 운반 파손 · IA-…」. */
 export function remarksOf(row: Pick<AdjustedLotRow, 'reason_code' | 'reason_name' | 'inventory_adjustment_no' | 'inventory_count_id'>): string {
   const reason = row.reason_name ?? row.reason_code;
-  return ['수량 변경 라벨', row.inventory_count_id === null ? reason : `실사 · ${reason}`, row.inventory_adjustment_no].join(' · ');
+  return [ADJUSTED_LABEL_REMARK, row.inventory_count_id === null ? reason : `실사 · ${reason}`, row.inventory_adjustment_no].join(' · ');
 }
 
 /** 목록에 없는 LOT — 이 창고 재고가 0 이면 그 사유를, 아니면 「조정된 LOT 아님」을 말한다. */

@@ -9,6 +9,8 @@ import { PRODUCED_LOT_TYPES } from '../../core/lot/lot-type';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export const STOCK_ADJUSTMENT_REISSUE_REASON = 'STOCK_ADJUSTMENT';
+/** 이 화면이 낸 라벨의 비고 머리 — 사람이 사유를 골라 다시 찍은 라벨도 이 화면 것이다(사유 코드로는 못 가른다). */
+export const ADJUSTED_LABEL_REMARK = '수량 변경 라벨';
 const LABEL_STATES = ['PENDING', 'DONE'] as const;
 type LabelState = (typeof LABEL_STATES)[number];
 /** 라벨을 낼 수 있는 품질 상태 — 자재·생산 LOT 라벨 발행 자격과 같다(`document-issue-create-rules`). */
@@ -53,7 +55,7 @@ export interface AdjustedLotRow {
   adjusted_at: Date; posted_at: Date; inventory_adjustment_no: string; inventory_count_id: bigint | null; reason_code: string; reason_name: string | null;
   last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
   /** 실제로 찍힌(인쇄 실패가 아닌) 마지막 라벨 — 예전 수량을 다시 셀 기준. */
-  printed_issued_at: Date | null; printed_reason: string | null;
+  printed_issued_at: Date | null; printed_own: boolean | null;
   pending: boolean;
 }
 
@@ -92,7 +94,7 @@ export function adjustedLotsSql(plantId: bigint, warehouseId: bigint, lotId?: bi
            bal.qty, bal.locations, adj.adjusted_at, adj.posted_at, adj.inventory_adjustment_no, adj.inventory_count_id, adj.reason_code,
            (SELECT cv.code_name FROM mdm.code_value cv JOIN mdm.code_group cg ON cg.code_group_id = cv.code_group_id
              WHERE cg.group_code = 'INVENTORY_ADJUSTMENT_REASON' AND cv.code = adj.reason_code LIMIT 1) AS reason_name,
-           x.last_issue_seq, x.last_outcome, x.last_issued_at, y.printed_issued_at, y.printed_reason,
+           x.last_issue_seq, x.last_outcome, x.last_issued_at, y.printed_issued_at, y.printed_own,
            (x.last_issued_at IS NULL OR x.last_issued_at < adj.posted_at OR x.last_outcome = 'FAILED') AS pending
       FROM adj
       JOIN bal ON bal.lot_id = adj.lot_id
@@ -106,7 +108,7 @@ export function adjustedLotsSql(plantId: bigint, warehouseId: bigint, lotId?: bi
          ORDER BY d.issued_at DESC, d.document_issue_log_id DESC LIMIT 1
       ) x ON true
       LEFT JOIN LATERAL (
-        SELECT d.issued_at AS printed_issued_at, d.reissue_reason_code AS printed_reason
+        SELECT d.issued_at AS printed_issued_at, COALESCE(d.remarks LIKE ${`${ADJUSTED_LABEL_REMARK} · %`}, false) AS printed_own
           FROM app.document_issue_log d
          WHERE d.target_type_code = 'LOT' AND d.target_id = l.lot_id AND d.document_type_code = ${LABEL_TYPE_SQL}
            AND d.print_outcome_code IS DISTINCT FROM 'FAILED'
@@ -159,14 +161,14 @@ export class AdjustedLotLabelQueryService {
 
   /**
    * 예전 라벨(인쇄 실패가 아닌 마지막 라벨)에 찍힌 수량. 찍은 수량은 기록하지 않으므로 다시 계산한다.
-   *  - 마지막 라벨이 이 화면에서 낸 것(`STOCK_ADJUSTMENT`) → 그때의 창고 재고 = 지금 재고 − 그 뒤 이 창고 원장 증감.
+   *  - 마지막 라벨이 이 화면에서 낸 것(비고 「수량 변경 라벨 · …」 — 사유를 골라 다시 찍은 것 포함) → 그때의 창고 재고 = 지금 재고 − 그 뒤 이 창고 원장 증감.
    *  - 다른 라벨 → 그 라벨이 찍는 식(자재 `materialLotLabelQty` · 생산 `productionLotLabelQty`).
    *  - 라벨이 없으면 없다.
    */
   private async previousQtyOf(rows: AdjustedLotRow[], warehouseId: bigint): Promise<Map<bigint, Prisma.Decimal>> {
     const labeled = rows.filter((row) => row.printed_issued_at !== null);
-    const own = labeled.filter((row) => row.printed_reason === STOCK_ADJUSTMENT_REISSUE_REASON);
-    const other = labeled.filter((row) => row.printed_reason !== STOCK_ADJUSTMENT_REISSUE_REASON);
+    const own = labeled.filter((row) => row.printed_own === true);
+    const other = labeled.filter((row) => row.printed_own !== true);
     const [material, produced, deltas] = await Promise.all([
       materialLotLabelQty(this.prisma, other.filter((row) => row.lot_type_code === 'MATERIAL').map((row) => row.lot_id)),
       productionLotLabelQty(this.prisma, other.filter((row) => row.lot_type_code !== 'MATERIAL').map((row) => row.lot_id)),
