@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { MATERIAL_LOT_BATCH_SOURCE } from '../../core/lot';
+import { MATERIAL_LOT_BATCH_SOURCE, materialLotLabelQty } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `MaterialPackage` — 패키징 세 칸은 셋 다 있거나 다 없다(`ck_lot_package`). */
@@ -19,6 +19,8 @@ export interface MaterialLotSummaryView {
   lotId: number;
   lotNo: string;
   lotQty: number;
+  /** 라벨에 찍을 수량 — 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 떼어 낸 적 없으면 `lotQty` 와 같다. */
+  labelQty: number;
   package: MaterialPackageView | null;
   supplierLotNo: string | null;
   lifecycleStatusCode: string;
@@ -76,6 +78,7 @@ export function packageView(row: {
 export function materialLotSummaryView(
   row: MaterialLotSummaryRow,
   channels: ReadonlyMap<bigint, string>,
+  labelQty?: Prisma.Decimal,
 ): MaterialLotSummaryView {
   const label = row.document_issue_log[0];
   const fromBatch = row.source_type_code === MATERIAL_LOT_BATCH_SOURCE ? channels.get(row.source_id) : undefined;
@@ -83,6 +86,7 @@ export function materialLotSummaryView(
     lotId: Number(row.lot_id),
     lotNo: row.lot_no,
     lotQty: Number(row.initial_qty),
+    labelQty: Number(labelQty ?? row.initial_qty),
     package: packageView(row),
     supplierLotNo: row.lot_external_identifier[0]?.external_identifier ?? null,
     lifecycleStatusCode: row.lifecycle_status_code ?? 'ACTIVE',
@@ -109,5 +113,6 @@ export async function loadMaterialLotSummaries(
     select: { material_lot_batch_id: true, created_channel_code: true },
   });
   const channels = new Map(batches.map((batch) => [batch.material_lot_batch_id, batch.created_channel_code]));
-  return rows.map((row) => materialLotSummaryView(row, channels));
+  const labelQty = await materialLotLabelQty(prisma, rows.map((row) => row.lot_id));
+  return rows.map((row) => materialLotSummaryView(row, channels, labelQty.get(row.lot_id)));
 }

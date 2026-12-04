@@ -12,6 +12,8 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
+import { materialLotLabelQty } from '../src/core/lot';
+import { loadMaterialLotSummaries } from '../src/logistics/material-lot-batch/material-lot-view';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = 'E8SL';
@@ -23,7 +25,8 @@ interface Row {
   lotNo: string;
   qty: number;
   supplier: { supplierCode: string } | null;
-  parentLot: { lotId: number; lotNo: string };
+  rowKind: 'SPLIT' | 'REMAINING_PARENT';
+  parentLot: { lotId: number; lotNo: string } | null;
   goodsIssue: { goodsIssueNo: string; lineNo: number };
   destination: { warehouseCode: string; locationCode: string } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null } | null;
@@ -149,13 +152,136 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     expect(foreign.body).toMatchObject({ items: [], unprintedCount: 0 });
   });
 
+  describe('omf-all-around#407 부분 출고 뒤 창고에 남은 원래 LOT', () => {
+    const ISSUES = '/api/app/document-issues';
+    const issue = (lotId: bigint, reason?: string) => request(app.getHttpServer())
+      .post(ISSUES).set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+      .send({
+        documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: Number(lotId) }],
+        ...(reason === undefined ? {} : { reissueReasonCode: reason }),
+      });
+    const rowOf = async (lotId: bigint, state = 'UNPRINTED'): Promise<Row | undefined> =>
+      ((await list(`plantId=${String(ids.plant)}&labelState=${state}&size=200`)).items as Row[]).find((row) => row.lotId === Number(lotId));
+
+    it('라벨 뒤 300 중 100 을 부분 출고하면 분할(100)과 남은 원래(200) 두 줄이 같은 출고로 이어 나온다', async () => {
+      const root = await rootLot('R1', 300, 200);
+      await labelAt(root, DAY(-3));
+      const child = await split(100, DAY(-2), root);
+
+      const items = (await list(`plantId=${String(ids.plant)}&size=200`)).items as Row[];
+      const at = items.findIndex((row) => row.lotId === Number(child.lotId));
+      expect(items[at]).toMatchObject({ rowKind: 'SPLIT', qty: 100 });
+      expect(items[at + 1]).toMatchObject({
+        rowKind: 'REMAINING_PARENT', lotId: Number(root), lotNo: `${PREFIX}-A|300|260731|SUP|R1`, qty: 200,
+        parentLot: null, destination: null, goodsIssue: { goodsIssueNo: items[at].goodsIssue.goodsIssueNo },
+        labelIssue: { issueCount: 1, lastPrintOutcomeCode: 'SUCCEEDED' },
+      });
+    });
+
+    it('남은 원래 LOT 은 사유 없이 재발행되고 서버가 LOT_SPLIT 을 붙인다 — 찍으면 찍음으로, 다시 부분 출고하면 150 으로 돌아온다', async () => {
+      const root = await rootLot('R2', 300, 200);
+      await labelAt(root, DAY(-3));
+      await split(100, DAY(-2), root);
+
+      const issued = await issue(root);
+      expect(issued.status).toBe(201);
+      const log = await prisma.document_issue_log.findFirstOrThrow({
+        where: { target_id: root, document_type_code: 'MATERIAL_LOT_LABEL' }, orderBy: { issue_seq: 'desc' },
+      });
+      expect(log).toMatchObject({ issue_seq: 2, reissue_reason_code: 'LOT_SPLIT' });
+      expect(await rowOf(root)).toBeUndefined();
+      expect(await rowOf(root, 'PRINTED')).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 200 });
+
+      await split(50, new Date(Date.now() + 60_000), root);
+      expect(await rowOf(root)).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 150 });
+    });
+
+    it('인쇄 실패 뒤 다시 찍으면 사유를 사람이 고른다 — 사유 없으면 422, LOT_SPLIT 을 실어도 422', async () => {
+      const root = await rootLot('R3', 300, 200);
+      await labelAt(root, DAY(-3));
+      await split(100, DAY(-2), root);
+      await prisma.document_issue_log.create({
+        data: {
+          document_type_code: 'MATERIAL_LOT_LABEL', target_type_code: 'LOT', target_id: root, lot_id: root, issue_seq: 2,
+          print_outcome_code: 'FAILED', issued_at: DAY(-1.5), issued_by: ids.user, reissue_reason_code: 'LOT_SPLIT',
+          print_reported_at: DAY(-1.5), print_reported_worker_id: ids.worker, print_failure_reason: '용지 걸림',
+        },
+      });
+      expect(await rowOf(root)).toMatchObject({ rowKind: 'REMAINING_PARENT', labelIssue: { lastPrintOutcomeCode: 'FAILED' } });
+
+      expect((await issue(root)).status).toBe(422);
+      expect((await issue(root, 'LOT_SPLIT')).status).toBe(422);
+    });
+
+    it('재고가 남지 않은 원래 LOT 은 발행 대기에 두지 않는다', async () => {
+      const root = await rootLot('R4', 300, 0);
+      await labelAt(root, DAY(-3));
+      await split(100, DAY(-2), root);
+      expect(await rowOf(root)).toBeUndefined();
+    });
+
+    it('라벨을 찍은 분할 LOT 이 다시 부분 출고되면 한 줄 — 남은 원래로 바뀐다', async () => {
+      const root = await rootLot('R5', 300, 0);
+      const first = await split(200, DAY(-3), root);
+      await labelAt(first.lotId, DAY(-2));
+      await balance(first.lotId, 150);
+      await split(50, DAY(-1), first.lotId);
+
+      const rows = ((await list(`plantId=${String(ids.plant)}&size=200`)).items as Row[]).filter((row) => row.lotId === Number(first.lotId));
+      expect(rows).toEqual([expect.objectContaining({ rowKind: 'REMAINING_PARENT', qty: 150, parentLot: { lotId: Number(root), lotNo: expect.any(String) } })]);
+    });
+
+    it('라벨 수량은 렌디션·P-01-01 요약(labelQty)이 같다 — 부분 출고 없는 LOT 은 처음 수량 그대로', async () => {
+      const root = await rootLot('R6', 300, 300);
+      await labelAt(root, DAY(-3));
+      const untouched = await rootLot('R7', 80, 80);
+      await split(100, DAY(-2), root);
+      const qty = await materialLotLabelQty(prisma, [root, untouched]);
+      expect(Number(qty.get(root))).toBe(200);
+      expect(Number(qty.get(untouched))).toBe(80);
+      const [summary] = await loadMaterialLotSummaries(prisma, { lot_id: root });
+      expect(summary).toMatchObject({ lotQty: 300, labelQty: 200 });
+    });
+  });
+
+  async function labelAt(lotId: bigint, at: Date): Promise<void> {
+    await prisma.document_issue_log.create({
+      data: {
+        document_type_code: 'MATERIAL_LOT_LABEL', target_type_code: 'LOT', target_id: lotId, lot_id: lotId, issue_seq: 1,
+        print_outcome_code: 'SUCCEEDED', issued_at: at, issued_by: ids.user, print_reported_at: at, print_reported_worker_id: ids.worker,
+      },
+    });
+  }
+
+  /** 입하 줄 없이 원조 LOT 하나 — `onHand` 가 0 보다 크면 재고 잔액 한 줄을 둔다. */
+  async function rootLot(tag: string, qty: number, onHand: number): Promise<bigint> {
+    const lot = await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-A|${String(qty)}|260731|SUP|${tag}`, item_id: ids.item, lot_type_code: 'MATERIAL', plant_id: ids.plant,
+        initial_qty: qty, uom_id: ids.uom, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 0, status_code: 'NORMAL',
+      },
+    });
+    if (onHand > 0) await balance(lot.lot_id, onHand);
+    return lot.lot_id;
+  }
+
+  async function balance(lotId: bigint, onHand: number): Promise<void> {
+    await prisma.inventory_balance.create({
+      data: {
+        legal_entity_id: ids.entity, business_unit_id: ids.unit, plant_id: ids.plant, warehouse_id: ids.warehouse,
+        location_id: ids.location, item_id: ids.item, lot_id: lotId, quality_status_code: 'NORMAL',
+        inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWN', on_hand_qty: onHand, uom_id: ids.uom,
+      },
+    });
+  }
+
   async function list(query: string) {
     const response = await request(app.getHttpServer()).get(`${LIST}?${query}`).set('Cookie', cookie).expect(200);
     return response.body;
   }
 
   /** 원조 LOT 에서 `qty` 를 부분 출고한 분할 LOT — 출고 라인 → 분할 LOT(원천) → 라인 LOT 교체 순서로 넣는다. */
-  async function split(qty: number, at: Date): Promise<{ lotId: bigint }> {
+  async function split(qty: number, at: Date, parent: bigint = ids.root): Promise<{ lotId: bigint }> {
     splitSeq += 1;
     const seq = splitSeq;
     const issue = await prisma.goods_issue.create({
@@ -167,7 +293,7 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     });
     const line = await prisma.goods_issue_line.create({
       data: {
-        goods_issue_id: issue.goods_issue_id, line_no: 1, item_id: ids.item, lot_id: ids.root, issue_qty: qty,
+        goods_issue_id: issue.goods_issue_id, line_no: 1, item_id: ids.item, lot_id: parent, issue_qty: qty,
         uom_id: ids.uom, source_location_id: ids.location,
       },
     });
@@ -175,12 +301,12 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       data: {
         lot_no: `${PREFIX}-A|${String(qty)}|260731|SUP|0001-S${String(seq)}`, item_id: ids.item, lot_type_code: 'MATERIAL',
         plant_id: ids.plant, initial_qty: qty, uom_id: ids.uom, source_type_code: 'GOODS_ISSUE_SPLIT',
-        source_id: line.goods_issue_line_id, parent_lot_id: ids.root, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
+        source_id: line.goods_issue_line_id, parent_lot_id: parent, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
       },
     });
     await prisma.lot_relation.create({
       data: {
-        source_lot_id: ids.root, target_lot_id: lot.lot_id, relation_type_code: 'SPLIT', relation_qty: qty, uom_id: ids.uom,
+        source_lot_id: parent, target_lot_id: lot.lot_id, relation_type_code: 'SPLIT', relation_qty: qty, uom_id: ids.uom,
         source_event_type_code: 'GOODS_ISSUE_LINE', source_event_id: line.goods_issue_line_id,
         allocation_method_code: 'EXACT', trace_accuracy_code: 'EXACT', occurred_at: at,
       },
@@ -219,6 +345,8 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     const unit = await prisma.business_unit.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: '분할라벨사업부' },
     });
+    ids.entity = entity.legal_entity_id;
+    ids.unit = unit.business_unit_id;
     for (const [name, code] of [['plant', 'P'], ['foreignPlant', 'PF']] as const) {
       ids[name] = (await prisma.plant.create({
         data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-${code}`, plant_name: `분할라벨공장 ${code}`, timezone_code: 'Asia/Ho_Chi_Minh' },
@@ -284,6 +412,7 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     for (const sql of [
       `DELETE FROM app.document_issue_log WHERE lot_id IN (${lots}) OR (target_type_code = 'LOT' AND target_id IN (${lots}))`,
       `DELETE FROM trace.lot_relation WHERE target_lot_id IN (${lots})`,
+      `DELETE FROM inventory.inventory_balance WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM logistics.goods_issue WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (SELECT inbound_receipt_id FROM logistics.inbound_receipt WHERE inbound_receipt_no LIKE '${PREFIX}%')`,

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { STOCK_DIRECT_REGISTRATION_SOURCE } from '../../core/lot';
+import { STOCK_DIRECT_REGISTRATION_SOURCE, materialLotLabelQtySql } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const FAILED = 'FAILED';
@@ -27,6 +27,8 @@ export interface DirectRegistrationLotView {
   documentTypeCode: 'MATERIAL_LOT_LABEL' | 'PRODUCTION_LOT_LABEL';
   item: { itemId: number; itemCode: string; itemName: string };
   qty: number;
+  /** 라벨에 찍을 수량 — 자재는 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 생산·반제품은 `qty`. */
+  labelQty: number;
   uomCode: string;
   registrationNo: string;
   manufacturedOn: string | null;
@@ -39,7 +41,7 @@ export type DirectRegistrationLotList = PagedResponse<DirectRegistrationLotView>
 
 interface Row {
   lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string;
-  item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; uom_code: string;
+  item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; label_qty: Prisma.Decimal; uom_code: string;
   registration_no: string; manufactured_on: Date | null; place: string | null; posted_at: Date;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
@@ -60,7 +62,8 @@ export class DirectRegistrationLotQueryService {
     const lotNo = query.lotNo?.trim();
     const base = Prisma.sql`
       SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, i.item_id, i.item_code, i.item_name,
-             l.initial_qty AS qty, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
+             l.initial_qty AS qty,
+             CASE WHEN l.lot_type_code = 'MATERIAL' THEN ${materialLotLabelQtySql('l')} ELSE l.initial_qty END AS label_qty, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
              COALESCE(w.warehouse_name || ' / ' || lc.location_code, tp.process_name) AS place,
              x.issue_count, x.last_issue_seq, x.last_outcome, x.last_issued_at
         FROM trace.lot l
@@ -101,6 +104,7 @@ function view(row: Row): DirectRegistrationLotView {
     documentTypeCode: row.lot_type_code === 'MATERIAL' ? 'MATERIAL_LOT_LABEL' : 'PRODUCTION_LOT_LABEL',
     item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
     qty: Number(row.qty),
+    labelQty: Number(row.label_qty),
     uomCode: row.uom_code,
     registrationNo: row.registration_no,
     manufacturedOn: row.manufactured_on?.toISOString().slice(0, 10) ?? null,

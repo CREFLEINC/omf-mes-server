@@ -24,6 +24,7 @@ import {
   loadDocumentIssueTargets,
 } from "./document-issue-target-lookup";
 import { assertDocumentIssueTerminalPermission } from "./document-issue-terminal-permission";
+import { lotsSplitSinceLastLabel } from "./remaining-lot-relabel";
 import {
   DOCUMENT_ISSUE_INCLUDE,
   DocumentIssueView,
@@ -205,6 +206,7 @@ async function resolveReason(
 ): Promise<string | null> {
   const raw = input.reissueReasonCode;
   const present = typeof raw === "string" && raw.trim() !== "";
+  if (!present && (await isRemainingLotRelabel(tx, input, qualified))) return "LOT_SPLIT";
   const system = present && (SYSTEM_REISSUE_REASONS as readonly string[]).includes(raw);
   if (system && raw !== systemReason)
     throw new ContractException(HttpStatus.UNPROCESSABLE_ENTITY, [
@@ -225,6 +227,20 @@ async function resolveReason(
     raw,
     active,
   );
+}
+
+/** 사유 없는 자재 LOT 라벨 재발행이 모두 부분 출고 뒤 남은 원래 LOT 이다(omf-all-around#407). */
+async function isRemainingLotRelabel(
+  tx: Prisma.TransactionClient,
+  input: DocumentIssueCreateInput,
+  qualified: QualifiedTarget[],
+): Promise<boolean> {
+  if (input.documentTypeCode !== "MATERIAL_LOT_LABEL") return false;
+  const reissued = qualified.filter(({ sequence }) => sequence.current > 0);
+  if (reissued.length === 0 || reissued.some(({ lotId }) => lotId === null)) return false;
+  const lotIds = reissued.map(({ lotId }) => lotId as bigint);
+  const remaining = await lotsSplitSinceLastLabel(tx, lotIds);
+  return lotIds.every((lotId) => remaining.has(lotId));
 }
 
 function createdIds(
