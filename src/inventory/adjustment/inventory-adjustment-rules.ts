@@ -38,6 +38,47 @@ export async function lockLinkedCount(
        FOR UPDATE`;
 }
 
+/**
+ * 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다(omf-all-around#411) — 두 번 담기면 같은 실사 차이가
+ * 재고에 두 번 반영된다. 치환은 자기 전표(`exceptAdjustmentId`)에 이미 담긴 줄을 다시 보낼 수 있다.
+ */
+export async function assertCountLinesFree(
+  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line'>,
+  lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
+  array: 'lines' | 'items',
+  exceptAdjustmentId?: number,
+): Promise<void> {
+  const ids = lines.flatMap((line) => line.inventoryCountLineId == null ? [] : [BigInt(line.inventoryCountLineId)]);
+  if (ids.length === 0) return;
+  const taken = await tx.inventory_adjustment_line.findMany({
+    where: {
+      inventory_count_line_id: { in: ids },
+      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      ...(exceptAdjustmentId === undefined ? {} : { inventory_adjustment_id: { not: BigInt(exceptAdjustmentId) } }),
+    },
+    select: {
+      inventory_count_line_id: true,
+      inventory_adjustment: { select: { inventory_adjustment_no: true } },
+      item: { select: { item_code: true } },
+      lot: { select: { lot_no: true } },
+    },
+  });
+  if (taken.length === 0) return;
+  const byLine = new Map(taken.map((row) => [Number(row.inventory_count_line_id), row]));
+  const errors: ErrorItem[] = [];
+  lines.forEach((line, index) => {
+    const row = line.inventoryCountLineId == null ? undefined : byLine.get(line.inventoryCountLineId);
+    if (row === undefined) return;
+    const label = row.lot === null ? row.item.item_code : `${row.item.item_code} · ${row.lot.lot_no}`;
+    errors.push(field(
+      `${array}[${index}].inventoryCountLineId`,
+      ERROR_CODE.STATE_LOCKED,
+      `이미 조정 전표 ${row.inventory_adjustment.inventory_adjustment_no}에 담긴 실사 차이입니다. (${label})`,
+    ));
+  });
+  throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+}
+
 /** 계약 `InventoryAdjustmentLineUpsert` — required 4. */
 export interface InventoryAdjustmentLineCreate {
   /** ⛔ 등록에서는 «무시한다» — 신규 전표라 짚을 기존 행이 없다(치환에서만 뜻이 있다). */

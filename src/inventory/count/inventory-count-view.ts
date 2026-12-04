@@ -66,10 +66,14 @@ export function inventoryCountView(row: InventoryCountRow): InventoryCountView {
   };
 }
 
-/** 블라인드이면 systemQty를 언제나 생략한다. 미실사는 차이에서도 장부가 역산되지 않게 0이다. */
+/**
+ * 블라인드이면 systemQty를 언제나 생략한다. 미실사는 차이에서도 장부가 역산되지 않게 0이다.
+ * `liveBook` — 아직 세지 않은 줄의 지금 재고(omf-all-around#411). 주면 개시 때 장부 대신 이 값을 보인다.
+ */
 export function inventoryCountLineView(
   row: InventoryCountLineRow,
   blindCount: boolean,
+  liveBook?: Prisma.Decimal,
 ): InventoryCountLineView {
   return {
     inventoryCountLineId: Number(row.inventory_count_line_id),
@@ -78,7 +82,7 @@ export function inventoryCountLineView(
     locationId: Number(row.location_id),
     itemId: Number(row.item_id),
     lotId: row.lot_id === null ? null : Number(row.lot_id),
-    ...(blindCount ? {} : { systemQty: Number(row.system_qty) }),
+    ...(blindCount ? {} : { systemQty: Number(liveBook ?? row.system_qty) }),
     countedQty: row.counted ? Number(row.counted_qty) : 0,
     varianceQty: row.counted ? Number(row.variance_qty) : 0,
     uomId: Number(row.uom_id),

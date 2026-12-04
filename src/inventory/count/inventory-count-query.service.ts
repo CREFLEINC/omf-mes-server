@@ -36,7 +36,7 @@ export interface InventoryCountLineQuery {
   size?: unknown;
 }
 
-type CountClient = Pick<Prisma.TransactionClient, 'inventory_count' | 'inventory_count_line'>;
+type CountClient = Pick<Prisma.TransactionClient, 'inventory_count' | 'inventory_count_line' | 'inventory_balance'>;
 
 @Injectable()
 export class InventoryCountQueryService {
@@ -115,12 +115,40 @@ export class InventoryCountQueryService {
       }),
       prisma.inventory_count_line.count({ where }),
     ]);
+    const live = header.blind_count ? new Map<string, Prisma.Decimal>() : await liveBookOf(prisma, rows);
     return pagedResponse(
-      rows.map((row) => inventoryCountLineView(row, header.blind_count)),
+      rows.map((row) => inventoryCountLineView(
+        row, header.blind_count, row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0))),
       total,
       page,
     );
   }
+}
+
+type Dimension = { location_id: bigint; item_id: bigint; lot_id: bigint | null; uom_id: bigint };
+
+const dimensionOf = (row: Dimension): string =>
+  `${String(row.location_id)}:${String(row.item_id)}:${String(row.lot_id)}:${String(row.uom_id)}`;
+
+/**
+ * 아직 세지 않은 줄의 장부는 «지금 재고»다(omf-all-around#411) — 개시 때 찍은 값을 보이면 그 사이 움직인 재고와
+ * 다른 차이를 화면이 계산한다. 저장할 때도 서버가 그 순간 재고로 다시 읽는다.
+ */
+async function liveBookOf(
+  prisma: CountClient,
+  rows: (Dimension & { counted: boolean })[],
+): Promise<Map<string, Prisma.Decimal>> {
+  const uncounted = rows.filter((row) => !row.counted);
+  if (uncounted.length === 0) return new Map();
+  const sums = await prisma.inventory_balance.groupBy({
+    by: ['location_id', 'item_id', 'lot_id', 'uom_id'],
+    where: {
+      location_id: { in: [...new Set(uncounted.map((row) => row.location_id))] },
+      item_id: { in: [...new Set(uncounted.map((row) => row.item_id))] },
+    },
+    _sum: { on_hand_qty: true },
+  });
+  return new Map(sums.map((sum) => [dimensionOf(sum), sum._sum.on_hand_qty ?? new Prisma.Decimal(0)]));
 }
 
 export function inventoryCountWhere(query: InventoryCountQuery, terminalPlantId?: bigint): Prisma.inventory_countWhereInput {
@@ -152,7 +180,12 @@ export function inventoryCountLineWhere(
   const filters: Prisma.inventory_count_lineWhereInput[] = [];
   if (boolean(query.uncountedOnly)) filters.push({ counted: false });
   if (boolean(query.varianceOnly)) {
-    filters.push({ counted: true, variance_qty: { not: 0 } });
+    // 조정 전표에 이미 담긴 차이는 뺀다(omf-all-around#411) — 실사 차이 조정 창이 같은 차이를 다시 싣지 않게.
+    filters.push({
+      counted: true,
+      variance_qty: { not: 0 },
+      inventory_adjustment_line: { none: { inventory_adjustment: { status_code: { not: 'CANCELLED' } } } },
+    });
   }
   return {
     inventory_count_id: inventoryCountId,

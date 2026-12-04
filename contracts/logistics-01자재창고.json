@@ -216,7 +216,7 @@
      "inventory"
     ],
     "summary": "재고 조정 등록",
-    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6",
+    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -534,7 +534,7 @@
      "inventory"
     ],
     "summary": "재고 조정 전기",
-    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6",
+    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다 — 반영 뒤 재고가 실사 수량과 같아지게 줄 수량을 고치면 통과한다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1352,7 +1352,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "차이가 있는 라인만"
+      "description": "차이가 있고 아직 조정 전표(취소 제외)에 담기지 않은 라인만(omf-all-around#411)"
      },
      {
       "name": "page",
@@ -18574,6 +18574,216 @@
      }
     }
    }
+  },
+  "/inventory/adjusted-lot-labels": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "수량 변경 라벨 목록(창고 POP)",
+    "description": "창고가 지정된 POP 단말의 창고에서 재고 조정(실사 차이 조정 포함 · 반영된 POSTED 조정 줄)으로 수량이 바뀐 LOT 과 그 라벨 상태. 창고는 단말의 것만 쓴다(질의로 받지 않는다). labelState=PENDING(기본) 출력 대기 = 그 LOT 라벨(자재 MATERIAL_LOT_LABEL · 생산 · 반제품 PRODUCTION_LOT_LABEL)의 마지막 발행이 없거나 마지막 조정 반영보다 앞이거나 마지막 인쇄가 FAILED — 최근 조정 순. DONE 출력 완료 = 그 밖 — 최근 발행 순. 이 창고 재고 합이 0 이하인 LOT 과 품질 상태가 INSPECTION_PENDING·NORMAL 이 아닌 LOT 은 빠진다. 기간 제한은 없다. lotNo 는 부분 일치. 근거: omf-all-around#408",
+    "parameters": [
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "PENDING",
+        "DONE"
+       ],
+       "default": "PENDING"
+      }
+     },
+     {
+      "name": "lotNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "LOT 번호 부분 일치"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page",
+          "pendingCount"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/AdjustedLotLabel"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          },
+          "pendingCount": {
+           "type": "integer",
+           "minimum": 0,
+           "description": "이 창고의 출력 대기 LOT 수(lotNo 와 무관)"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다. 단말은 창고가 지정된 POP 이어야 한다(창고 없는 POP 은 401)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "창고가 지정된 POP 단말 전용이다 — 관리웹 세션은 쓸 수 없다(P-06-04)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/adjusted-lot-labels/{lotId}:issue": {
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "수량 변경 라벨 발행(창고 POP)",
+    "description": "단말 창고에서 조정이 반영된 LOT 하나의 라벨 발행 기록을 만든다 — 자재 LOT 은 MATERIAL_LOT_LABEL, 생산 · 반제품 LOT 은 PRODUCTION_LOT_LABEL(회차는 서버가 매긴다). 수량은 발행 순간의 이 창고 재고 합으로 다시 읽어 qty 로 돌려준다 — 라벨에 그 값을 찍는다(발행 기록에는 수량을 남기지 않는다). reissueReasonCode 를 비우면 출력 대기 LOT 에만 낼 수 있고 재발행 사유는 서버 사유 STOCK_ADJUSTMENT(재고 조정·실사), 비고(remarks)는 「수량 변경 라벨 · [실사 · ]{조정 사유 이름} · {조정 번호}」다. 출력 완료 LOT 을 다시 찍을 때는 사람이 고른 재발행 사유(REISSUE_REASON · 서버 사유 제외)를 싣는다. 생산 LOT 라벨의 W/O 공정 단말 검사는 하지 않는다 — 단말 창고 범위가 대신한다. 인쇄 결과는 POST /app/document-issues/{documentIssueLogId}:report-print 로 보고한다. 근거: omf-all-around#408",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     },
+     {
+      "name": "lotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "LOT"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AdjustedLotLabelIssueCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "발행 기록과 찍을 수량",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdjustedLotLabelIssue"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — X-Worker-No(없는 사번)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다. 단말은 창고가 지정된 POP 이고 작업자(X-Worker-No)·멱등 키가 있어야 하며 LOT 이 단말 공장의 것이어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "창고가 지정된 POP 단말 전용이다 — 관리웹 세션은 쓸 수 없다(P-06-04)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "lotId: STATE_LOCKED(이 창고 재고가 0 — 출력하지 않는다) · INVALID(이 창고에서 조정된 LOT 이 아니거나 라벨을 낼 수 없는 상태). reissueReasonCode: REQUIRED(이미 출력 완료인 LOT) · INVALID(사용할 수 없는 사유 · 서버 사유)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -23621,7 +23831,7 @@
       "x-source-column": "system_qty",
       "type": "number",
       "minimum": 0,
-      "description": "장부 수량. 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
+      "description": "장부 수량. 아직 세지 않은 줄은 지금 재고를 보이고, 실사 수량을 새로 저장하거나 바꿀 때 그 순간의 재고로 다시 읽는다 — 개시 뒤 재고가 움직여도 차이가 맞다(omf-all-around#411). 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
       "example": 100
      },
      "countedQty": {
@@ -24627,12 +24837,29 @@
      },
      "wipInputByPath": {
       "type": "object",
-      "required": ["SCAN", "LIST", "ADMIN_CONFIRM", "LEGACY"],
+      "required": [
+       "SCAN",
+       "LIST",
+       "ADMIN_CONFIRM",
+       "LEGACY"
+      ],
       "properties": {
-       "SCAN": { "type": "number", "description": "POP 스캔" },
-       "LIST": { "type": "number", "description": "POP 「반제품 목록에서 고르기」" },
-       "ADMIN_CONFIRM": { "type": "number", "description": "관리자 반제품 투입 확인(W-02-05)" },
-       "LEGACY": { "type": "number", "description": "길 없는 018 전 투입·백플러시" }
+       "SCAN": {
+        "type": "number",
+        "description": "POP 스캔"
+       },
+       "LIST": {
+        "type": "number",
+        "description": "POP 「반제품 목록에서 고르기」"
+       },
+       "ADMIN_CONFIRM": {
+        "type": "number",
+        "description": "관리자 반제품 투입 확인(W-02-05)"
+       },
+       "LEGACY": {
+        "type": "number",
+        "description": "길 없는 018 전 투입·백플러시"
+       }
       },
       "description": "⭐ 반제품 단건 조회만 — 투입 길별 합. 근거: 피처 018 FR-019"
      },
@@ -24647,7 +24874,10 @@
       "example": -15
      },
      "producedOn": {
-      "type": ["string", "null"],
+      "type": [
+       "string",
+       "null"
+      ],
       "format": "date",
       "description": "⭐ 반제품 단건 조회만 — 생산일(첫 실적 배분일, 공장 현지). 실적이 없으면 null. 근거: 피처 018 R-6",
       "example": "2026-12-01"
@@ -35630,6 +35860,241 @@
      },
      "goodsIssueNo": {
       "type": "string"
+     }
+    }
+   },
+   "AdjustedLotLabel": {
+    "type": "object",
+    "description": "수량 변경 라벨 한 줄(창고 POP · omf-all-around#408)",
+    "required": [
+     "lotId",
+     "lotNo",
+     "lotTypeCode",
+     "documentTypeCode",
+     "item",
+     "qty",
+     "previousQty",
+     "uomCode",
+     "locationCode",
+     "adjustment",
+     "supplier",
+     "workOrderNo",
+     "labelIssue"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "lotTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       "WIP"
+      ]
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL_LOT_LABEL",
+       "PRODUCTION_LOT_LABEL"
+      ],
+      "description": "이 LOT 에 찍는 라벨"
+     },
+     "item": {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       }
+      }
+     },
+     "qty": {
+      "type": "number",
+      "description": "지금 이 창고의 그 LOT 재고 합 — 새 라벨에 찍을 수량"
+     },
+     "previousQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "예전 라벨에 찍힌 수량(다시 계산한 값) — 마지막 라벨이 이 화면에서 낸 것이면 그때의 창고 재고(지금 재고 − 그 뒤 이 창고 원장 증감), 다른 라벨이면 그 라벨이 찍는 수량. 라벨이 없거나 DONE 이면 null"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "locationCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "재고가 있는 위치 코드(여럿이면 쉼표로 잇는다)"
+     },
+     "adjustment": {
+      "type": "object",
+      "description": "이 창고에서 가장 최근에 반영된 그 LOT 의 조정 줄",
+      "required": [
+       "inventoryAdjustmentNo",
+       "reasonCode",
+       "reasonName",
+       "fromCount",
+       "adjustedAt"
+      ],
+      "properties": {
+       "inventoryAdjustmentNo": {
+        "type": "string"
+       },
+       "reasonCode": {
+        "type": "string",
+        "description": "조정 줄 사유(INVENTORY_ADJUSTMENT_REASON)"
+       },
+       "reasonName": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "fromCount": {
+        "type": "boolean",
+        "description": "실사 차이 조정(inventoryCountId 연결)인가"
+       },
+       "adjustedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "반영 시각"
+       }
+      }
+     },
+     "supplier": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "object",
+        "required": [
+         "supplierCode",
+         "supplierName"
+        ],
+        "properties": {
+         "supplierCode": {
+          "type": "string"
+         },
+         "supplierName": {
+          "type": "string"
+         }
+        }
+       }
+      ],
+      "description": "자재 LOT 의 공급사(원조 입하) — 생산 LOT · 모르면 null"
+     },
+     "workOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "생산 LOT 라벨의 W/O(분리 자식은 뿌리의 W/O) — 자재 LOT · 모르면 null"
+     },
+     "labelIssue": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "object",
+        "required": [
+         "lastIssueSeq",
+         "lastPrintOutcomeCode",
+         "lastIssuedAt"
+        ],
+        "properties": {
+         "lastIssueSeq": {
+          "type": "integer"
+         },
+         "lastPrintOutcomeCode": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "lastIssuedAt": {
+          "type": "string",
+          "format": "date-time"
+         }
+        }
+       }
+      ],
+      "description": "그 LOT 라벨의 마지막 발행"
+     }
+    }
+   },
+   "AdjustedLotLabelIssueCreate": {
+    "type": "object",
+    "properties": {
+     "printerName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200
+     },
+     "reissueReasonCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "출력 완료 LOT 을 다시 찍을 때만 — REISSUE_REASON(서버 사유 제외). 출력 대기 LOT 은 비운다"
+     }
+    }
+   },
+   "AdjustedLotLabelIssue": {
+    "type": "object",
+    "required": [
+     "documentIssueLogId",
+     "documentTypeCode",
+     "issueSeq",
+     "lotNo",
+     "qty"
+    ],
+    "properties": {
+     "documentIssueLogId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "MATERIAL_LOT_LABEL",
+       "PRODUCTION_LOT_LABEL"
+      ]
+     },
+     "issueSeq": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number",
+      "description": "발행 순간의 이 창고 재고 합 — 라벨에 찍는다"
      }
     }
    }

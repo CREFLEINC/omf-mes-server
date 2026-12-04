@@ -144,6 +144,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 분할 LOT 라벨(피처 008 · omf-all-around#289) — POP P-01-02 가 출고 QR 대신 부분 출고 분할 LOT 의 자재 LOT 라벨을 찍는다.
   'GET /logistics/split-material-lots': ['P-01-02'],
   'GET /inventory/stock-direct-registration-lots': ['P-06-03'],
+  // 수량 변경 라벨(P-06-04 · omf-all-around#408) — 창고 POP 단말 전용. 계약이 403 을 선언하지 않지만 화면 → 오퍼레이션 근거로 남긴다.
+  'GET /inventory/adjusted-lot-labels': ['P-06-04'],
+  'POST /inventory/adjusted-lot-labels/{lotId}:issue': ['P-06-04'],
   'POST /trace/lots:void': ['P-01-01', 'W-01-14'],
   // PDA 입하 받기·해제·공급사 LOT(피처 005 §3) — 받기와 공급사 LOT 입력은 스캔 화면 M-01-01 뿐이고(M-01-03 에는 입력
   // 화면이 없다), 해제는 스캔 화면 카드와 입하 마감 화면 M-01-03 둘 다 한다.

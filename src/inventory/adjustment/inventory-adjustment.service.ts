@@ -17,6 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { postAdjustment } from './adjustment-posting';
+import { assertCountBookCurrent, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
 import {
   APPROVAL_TYPE,
@@ -24,6 +25,7 @@ import {
   LineDimension,
   REGISTERED,
   TARGET_TYPE,
+  assertCountLinesFree,
   assertCreatable,
   lockLinkedCount,
 } from './inventory-adjustment-rules';
@@ -64,6 +66,7 @@ export class InventoryAdjustmentService {
     actor: InventoryWriteActor,
   ): Promise<{ detail: InventoryAdjustmentDetail; versionNo: number }> {
     const dimensions = await assertCreatable(this.prisma, input);
+    await refreshStaleCountBooks(this.prisma, input);
     const terminalAudit = actor.terminalAudit;
     const terminalPost = terminalAudit === undefined ? undefined : terminalHopperPost(input);
 
@@ -153,6 +156,7 @@ export class InventoryAdjustmentService {
           uom_id: true,
           quality_status_code: true,
           inventory_status_code: true,
+          inventory_count_line_id: true,
         },
       });
       // 라인 0건은 잠금·손검사 0건으로 지나 빈 원장을 세운다 — 등록·치환이 막지만 여기서도 막는다.
@@ -161,6 +165,14 @@ export class InventoryAdjustmentService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '조정 라인이 1건 이상이어야 합니다.'),
         ]);
       }
+      await assertCountBookCurrent(tx, lines.map((line) => ({
+        inventoryCountLineId: line.inventory_count_line_id ?? null,
+        locationId: line.location_id,
+        itemId: line.item_id,
+        lotId: line.lot_id,
+        uomId: line.uom_id,
+        adjustmentQty: line.adjustment_qty,
+      })));
       await postAdjustment(
         tx,
         this.posting,
@@ -205,6 +217,7 @@ export class InventoryAdjustmentService {
     actor: InventoryWriteActor,
   ): Promise<bigint> {
     await lockLinkedCount(tx, input.inventoryCountId, input.lines);
+    await assertCountLinesFree(tx, input.lines, 'lines');
     const header = await tx.inventory_adjustment.create({
       data: {
         inventory_adjustment_no: adjustmentNo,

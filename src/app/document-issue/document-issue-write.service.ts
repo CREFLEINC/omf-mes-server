@@ -38,11 +38,16 @@ interface QualifiedTarget {
 }
 
 /** 서버가 스스로 붙이는 재발행 사유(피처 013 R-7) — 고객이 코드를 꺼도 쓴다. 사람 요청은 이 값을 보낼 수 없다. */
-export const SYSTEM_REISSUE_REASONS = ['LOT_SPLIT'] as const;
+export const SYSTEM_REISSUE_REASONS = ['LOT_SPLIT', 'STOCK_ADJUSTMENT'] as const;
 export type SystemReissueReason = (typeof SYSTEM_REISSUE_REASONS)[number];
 
 export interface DocumentIssueWriteOptions {
   systemReissueReason?: SystemReissueReason;
+  /**
+   * 부른 쪽이 단말 범위를 이미 가렸다 — 생산 LOT 라벨의 W/O 공정 단말 검사를 건너뛴다.
+   * 창고 POP 「수량 변경 라벨」(omf-all-around#408)은 단말 창고에서 조정된 LOT 만 받는데, 창고 POP 은 W/O 공정에 매핑돼 있지 않다.
+   */
+  terminalScopeChecked?: boolean;
 }
 
 export interface DocumentIssueBatchResponse {
@@ -78,12 +83,13 @@ export class DocumentIssueWriteService {
       ),
       sequence: requiredSequence(sequences, target),
     }));
-    await assertDocumentIssueTerminalPermission(
-      tx,
-      input.documentTypeCode,
-      context.terminalId,
-      facts.values(),
-    );
+    if (options.terminalScopeChecked !== true)
+      await assertDocumentIssueTerminalPermission(
+        tx,
+        input.documentTypeCode,
+        context.terminalId,
+        facts.values(),
+      );
     const workerId = await resolveWorker(tx, context.workerNo);
     const reason = await resolveReason(tx, input, qualified, options.systemReissueReason);
     const now = new Date();
@@ -94,7 +100,8 @@ export class DocumentIssueWriteService {
         target_id: target.targetId,
         lot_id: lotId,
         issue_seq: sequence.next,
-        reissue_reason_code: sequence.current === 0 ? null : reason,
+        // 수량 변경 라벨(omf-all-around#408)은 1회차에도 사유를 남긴다 — 다음 목록이 「이 화면이 낸 라벨」을 알아야 예전 수량을 다시 센다.
+        reissue_reason_code: sequence.current === 0 && options.systemReissueReason !== 'STOCK_ADJUSTMENT' ? null : reason,
         issued_by: context.appUserId === undefined ? null : BigInt(context.appUserId),
         issued_at: now,
         terminal_id: context.terminalId,
