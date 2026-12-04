@@ -872,6 +872,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'LOT_SPLIT', codeName: 'LOT 분리', order: 60 },
       // POP 실적 정정 화면의 라벨 재출력 기본 사유(마이그 20261203100000).
       { code: 'RESULT_CORRECTION', codeName: '수량 정정', order: 70 },
+      // 창고 POP 「수량 변경 라벨」이 조정·실사 뒤 라벨을 다시 낼 때 서버가 붙이는 사유 — 사람이 고르는 목록에서 뺀다(omf-all-around#408 · 마이그 20261204120000).
+      { code: 'STOCK_ADJUSTMENT', codeName: '재고 조정·실사', order: 80 },
     ],
   },
   {
