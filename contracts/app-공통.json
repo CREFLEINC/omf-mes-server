@@ -6775,7 +6775,7 @@
        "null"
       ],
       "maxLength": 40,
-      "description": "재발행 사유. 회차가 2 이상이면 반드시 있다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=REISSUE_REASON 로 받는다. ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
+      "description": "재발행 사유. 회차가 2 이상이면 반드시 있다. ⭐ 예외: MATERIAL_LOT_LABEL 재발행 대상이 모두 마지막 라벨 뒤 부분 출고로 분할된 LOT(창고에 남은 원래 LOT)이면 비워 보내도 되고, 서버가 LOT_SPLIT 을 붙인다(omf-all-around#407). LOT_SPLIT 은 서버만 붙이는 값이라 요청에 실으면 422 다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=REISSUE_REASON 로 받는다. ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "x-no-example": true,
       "x-code-key": "CD-REISSUE-REASON"
      },
