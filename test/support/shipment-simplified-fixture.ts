@@ -288,6 +288,14 @@ export class ShipmentSimplifiedFixture {
     return session === 'session' ? this.asSession(test) : this.asTerminal(test, session);
   }
 
+  /** PDA 피킹 빼기(omf-all-around#403 · 기본은 잘못 스캔 · 자기 공장 PDA). */
+  unpickLot(
+    shipmentRequestLotId: number, body: Record<string, unknown> = { reasonCode: 'WRONG_SCAN' }, session: TerminalSession | 'session' = this.pda,
+  ): request.Test {
+    const test = this.http().post(`/api/logistics/shipment-request-lots/${shipmentRequestLotId}:unpick`).set('Idempotency-Key', randomUUID()).send(body);
+    return session === 'session' ? this.asSession(test) : this.asTerminal(test, session);
+  }
+
   /** 출하 관리 코드 저장(기본은 자기 공장 PDA). */
   saveCode(shipmentRequestLotId: number, managementCode: string | null, session: TerminalSession | 'session' = this.pda): request.Test {
     const test = this.http().put(`/api/logistics/shipment-request-lots/${shipmentRequestLotId}/management-code`)

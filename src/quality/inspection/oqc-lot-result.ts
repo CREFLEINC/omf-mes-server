@@ -17,6 +17,7 @@ const CONFIRMED = 'CONFIRMED';
 const SKIPPED = 'SKIPPED';
 const CANCELLED = 'CANCELLED';
 const REPLACED = 'REPLACED';
+const UNPICKED = 'UNPICKED';
 
 type Db = Pick<Prisma.TransactionClient, 'shipment_request_lot' | 'inspection_request' | 'inspection_result'>;
 
@@ -55,7 +56,7 @@ export function isShipmentOqc(row: { inspection_type_code: string; target_type_c
 }
 
 /**
- * 한 지시서·품목 묶음의 살아 있는 피킹 LOT 판정. `lots` 는 교체되지 않은 피킹 LOT 이다(교체된 LOT 은 대상 밖 — US3-5).
+ * 한 지시서·품목 묶음의 살아 있는 피킹 LOT 판정. `lots` 는 교체·빼지 않은 피킹 LOT 이다(교체된 LOT 은 대상 밖 — US3-5 · 뺀 LOT 은 #403).
  * 위에서부터: 검사 불필요 → `NOT_REQUIRED` · 생략된 의뢰 → `SKIPPED` · 마지막 매칭 결과의 판정 · 없으면 `NOT_INSPECTED`.
  */
 export function oqcLotStatuses(
@@ -110,7 +111,7 @@ export async function oqcLotDecisionsOf(db: Db, shipmentRequestIds: readonly big
   if (shipmentRequestIds.length === 0) return new Map();
   const [lots, requests] = await Promise.all([
     db.shipment_request_lot.findMany({
-      where: { status_code: { not: REPLACED }, shipment_request_line: { shipment_request_id: { in: [...shipmentRequestIds] } } },
+      where: { status_code: { notIn: [REPLACED, UNPICKED] }, shipment_request_line: { shipment_request_id: { in: [...shipmentRequestIds] } } },
       select: {
         shipment_request_lot_id: true, lot_id: true,
         shipment_request_line: { select: { shipment_request_id: true, item_id: true, shipping_inspection_required: true } },

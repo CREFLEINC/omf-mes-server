@@ -226,7 +226,7 @@ export class ShipmentRequestQueryService {
     });
   }
 
-  /** 피킹 LOT 행(피처 010) — 라인 id 를 모아 한 방으로 읽는다. 교체된 행도 이력으로 싣는다. */
+  /** 피킹 LOT 행(피처 010) — 라인 id 를 모아 한 방으로 읽는다. 교체·뺀 행도 이력으로 싣는다(뺀 행은 라인 `unpickedLots` 로). */
   private async lotsByLine(lineIds: bigint[], db: Db): Promise<ShipmentLotsByLine> {
     const rows = await db.shipment_request_lot.findMany({
       where: { shipment_request_line_id: { in: lineIds } },
@@ -234,6 +234,7 @@ export class ShipmentRequestQueryService {
         lot: { select: { lot_no: true, item_id: true } },
         picked_worker: { select: { worker_no: true, worker_name: true } },
         replaced_worker: { select: { worker_no: true, worker_name: true } },
+        unpicked_worker: { select: { worker_no: true, worker_name: true } },
         replace_inspection_result: { select: { inspection_result_no: true, inspection_round: true, inspected_at: true, overall_judgment_code: true } },
         replace_nonconformance: { select: { nonconformance_no: true } },
       },

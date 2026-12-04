@@ -1437,6 +1437,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'PICKED', codeName: '피킹', order: 10 },
       { code: 'REPLACED', codeName: '교체됨', order: 20 },
       { code: 'SHIPPED', codeName: '출하됨', order: 30 },
+      { code: 'UNPICKED', codeName: '피킹 뺌', order: 40 },
     ],
   },
   {

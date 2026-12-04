@@ -12,11 +12,13 @@ import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { ShipmentLotManagementCode, ShipmentLotCodeService } from './shipment-lot-code.service';
 import { ShipmentLotPick, ShipmentLotPickResult, ShipmentLotPickService } from './shipment-lot-pick.service';
 import { ShipmentLotReplaceResult, ShipmentLotReplaceService } from './shipment-lot-replace.service';
+import { ShipmentLotUnpick, ShipmentLotUnpickResult, ShipmentLotUnpickService } from './shipment-lot-unpick.service';
 import { TerminalShipmentScope } from './shipment-request-scope';
 import { ShipmentRequestLotView } from './shipment-request-view';
 
 const PICK_LOT = 'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot';
 const REPLACE = 'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace';
+const UNPICK = 'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick';
 const MANAGEMENT_CODE = 'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code';
 const COMPLETE = 'POST /logistics/shipment-requests/{shipmentRequestId}:complete';
 
@@ -35,6 +37,7 @@ export class ShipmentRequestLotController {
   constructor(
     private readonly picks: ShipmentLotPickService,
     private readonly replaces: ShipmentLotReplaceService,
+    private readonly unpicks: ShipmentLotUnpickService,
     private readonly codes: ShipmentLotCodeService,
     private readonly completions: ShipmentCompletionService,
     private readonly idempotency: IdempotencyService,
@@ -71,6 +74,24 @@ export class ShipmentRequestLotController {
       request,
       HttpStatus.OK,
       () => this.replaces.replace(shipmentRequestLotId, logisticsWriteActorOf(request, REPLACE)),
+      FAMILY_CONFLICT_CODE,
+    );
+  }
+
+  /** 피킹 빼기(PDA [빼기] · omf-all-around#403) — 예약만 풀고 LOT 품질 상태는 그대로. 사유 필수. */
+  @Post('shipment-request-lots/:shipmentRequestLotId\\:unpick')
+  @Contract('POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick')
+  @HttpCode(HttpStatus.OK)
+  unpick(
+    @Req() request: Request,
+    @Param('shipmentRequestLotId', ParseIntPipe) shipmentRequestLotId: number,
+    @Body() body: ShipmentLotUnpick,
+  ): Promise<ShipmentLotUnpickResult> {
+    return runIdempotent(
+      this.idempotency,
+      request,
+      HttpStatus.OK,
+      () => this.unpicks.unpick(shipmentRequestLotId, body, logisticsWriteActorOf(request, UNPICK)),
       FAMILY_CONFLICT_CODE,
     );
   }

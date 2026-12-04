@@ -1,26 +1,23 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
-// ⛔ 코어 파일은 import 만 한다(R-4) — 전용 「피킹 빼기」 함수 없이 Δ<0 피킹과 예약 해제를 잇는다.
-import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
-import { releaseReservation } from '../../core/inventory-posting/reservation-qty';
 import { LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { createIqcNonconformanceWithin } from '../../quality/inspection/iqc-nonconformance';
 import { oqcLotDecidingResult, oqcLotStatusesOf } from '../../quality/inspection/oqc-lot-result';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
-import { SHIPMENT_REQUEST_LINE } from './shipment-progress';
+import { LockedLot, lockLot, releaseLotPicks } from './shipment-lot-release';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestLineView, ShipmentRequestLotView } from './shipment-request-view';
 
 export const LOT_NOT_REJECTED = 'LOT_NOT_REJECTED';
 const PICKED = 'PICKED';
 const REPLACED = 'REPLACED';
-const ZERO = new Prisma.Decimal(0);
+const UNPICKED = 'UNPICKED';
 
 export interface ShipmentLotReplaceResult {
   replacedLot: ShipmentRequestLotView;
@@ -28,16 +25,6 @@ export interface ShipmentLotReplaceResult {
   line: ShipmentRequestLineView;
 }
 
-interface LockedLot {
-  shipment_request_lot_id: bigint;
-  shipment_request_line_id: bigint;
-  shipment_request_id: bigint;
-  lot_id: bigint;
-  item_id: bigint;
-  uom_id: bigint;
-  picked_qty: Prisma.Decimal;
-  status_code: string;
-}
 
 /**
  * OQC 불합격 피킹 LOT 교체(PDA [교체] · 피처 010 R-4·R-6 · FR-013·014). 한 트랜잭션에서:
@@ -62,7 +49,7 @@ export class ShipmentLotReplaceService {
     const { requestId, lineId, created } = await this.prisma.$transaction(async (tx) => {
       const lot = await lockLot(tx, shipmentRequestLotId);
       const judged = await assertRejected(tx, lot);
-      await this.unpick(tx, lot);
+      await releaseLotPicks(tx, this.posting, lot);
       const ncId = await createIqcNonconformanceWithin(tx, {
         nonconformanceNo,
         inspectionResultId: judged.inspectionResultId,
@@ -100,53 +87,16 @@ export class ShipmentLotReplaceService {
     if (line === undefined || replacedLot === undefined) throw new Error('교체한 피킹 LOT 을 다시 읽지 못했다');
     return { replacedLot, nonconformanceNo: created ? nonconformanceNo : null, line };
   }
-
-  /**
-   * 그 라인·LOT 의 예약 행마다 남은 몫(reserved − released)을 되돌린다 — 잔액 `picked −q`(가용으로), 예약 `consumed −q · released +q`.
-   * 잔액 행은 코어 순서로 잠그고 예약의 창고·위치로 고른다(예약은 차원 4칸만 담는다).
-   */
-  private async unpick(tx: Prisma.TransactionClient, lot: LockedLot): Promise<void> {
-    const reservations = await tx.inventory_reservation.findMany({
-      where: { source_document_type_code: SHIPMENT_REQUEST_LINE, source_document_id: lot.shipment_request_line_id, lot_id: lot.lot_id },
-      orderBy: { inventory_reservation_id: 'asc' },
-    });
-    const balances = await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id);
-    for (const reservation of reservations) {
-      const qty = new Prisma.Decimal(reservation.reserved_qty).minus(reservation.released_qty);
-      if (!qty.greaterThan(ZERO)) continue;
-      const balance = balances.find((row) => row.warehouseId === reservation.warehouse_id && row.locationId === reservation.location_id);
-      if (balance === undefined) throw new Error(`교체할 피킹분의 잔액 행이 없다: 예약 ${String(reservation.inventory_reservation_id)}`);
-      const dimension = {
-        legalEntityId: balance.legalEntityId, businessUnitId: balance.businessUnitId, plantId: balance.plantId,
-        warehouseId: balance.warehouseId, locationId: balance.locationId, itemId: balance.itemId, lotId: balance.lotId,
-        qualityStatusCode: balance.quality_status_code, inventoryStatusCode: balance.inventory_status_code,
-        ownershipTypeCode: balance.ownership_type_code, ownerPartnerId: balance.owner_partner_id,
-      };
-      await this.posting.pick(tx, [{ dimension, delta: qty.negated(), inventoryReservationId: null, field: 'shipmentRequestLotId' }]);
-      await releaseReservation(tx, reservation.inventory_reservation_id, lot.item_id, qty, 'shipmentRequestLotId');
-    }
-  }
 }
 
-/** 피킹 LOT 행·라인을 잠근다 — 같은 행의 교체·코드 저장·출하 완료가 서로를 기다린다. */
-async function lockLot(tx: Prisma.TransactionClient, shipmentRequestLotId: number): Promise<LockedLot> {
-  const [lot] = await tx.$queryRaw<LockedLot[]>`
-    SELECT srl.shipment_request_lot_id, srl.shipment_request_line_id, l.shipment_request_id, srl.lot_id,
-           l.item_id, l.uom_id, srl.picked_qty, srl.status_code
-      FROM logistics.shipment_request_lot srl
-      JOIN logistics.shipment_request_line l ON l.shipment_request_line_id = srl.shipment_request_line_id
-     WHERE srl.shipment_request_lot_id = ${shipmentRequestLotId}
-       FOR UPDATE OF srl, l`;
-  if (lot === undefined) throw new NotFoundException('없는 피킹 LOT 입니다.');
-  return lot;
-}
 
 async function assertRejected(
   tx: Prisma.TransactionClient,
   lot: LockedLot,
 ): Promise<{ inspectionResultId: bigint; inspectionRequestId: bigint }> {
   if (lot.status_code !== PICKED) {
-    throw conflict(lot.status_code === REPLACED ? '이미 교체한 LOT 입니다.' : '출하가 완료된 LOT 은 교체할 수 없습니다.');
+    throw conflict(lot.status_code === REPLACED ? '이미 교체한 LOT 입니다.'
+      : lot.status_code === UNPICKED ? '피킹에서 뺀 LOT 입니다.' : '출하가 완료된 LOT 은 교체할 수 없습니다.');
   }
   const status = (await oqcLotStatusesOf(tx, [lot.shipment_request_id])).get(lot.shipment_request_lot_id);
   const judged = await oqcLotDecidingResult(tx, lot.shipment_request_id, lot.item_id, lot.lot_id);

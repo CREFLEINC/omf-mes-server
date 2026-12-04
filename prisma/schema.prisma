@@ -1615,6 +1615,10 @@ model shipment_request_lot {
   replaced_worker_id           BigInt?
   replace_inspection_result_id BigInt?
   replace_nonconformance_id    BigInt?
+  unpicked_at                  DateTime?             @db.Timestamptz(6)
+  unpicked_worker_id           BigInt?
+  unpick_reason_code           String?               @db.VarChar(30)
+  unpick_reason_text           String?               @db.VarChar(200)
   shipment_id                  BigInt?
   created_at                   DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                   BigInt?
@@ -1626,6 +1630,7 @@ model shipment_request_lot {
   uom                          uom                   @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   picked_worker                worker?               @relation("shipment_request_lot_picked_worker", fields: [picked_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   replaced_worker              worker?               @relation("shipment_request_lot_replaced_worker", fields: [replaced_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  unpicked_worker              worker?               @relation("shipment_request_lot_unpicked_worker", fields: [unpicked_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   replace_inspection_result    inspection_result?    @relation(fields: [replace_inspection_result_id], references: [inspection_result_id], onDelete: NoAction, onUpdate: NoAction)
   replace_nonconformance       nonconformance?       @relation(fields: [replace_nonconformance_id], references: [nonconformance_id], onDelete: NoAction, onUpdate: NoAction)
   shipment                     shipment?             @relation(fields: [shipment_id], references: [shipment_id], onDelete: NoAction, onUpdate: NoAction)
@@ -2835,6 +2840,7 @@ model worker {
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
   shipment_request_lot_picked   shipment_request_lot[] @relation("shipment_request_lot_picked_worker")
   shipment_request_lot_replaced shipment_request_lot[] @relation("shipment_request_lot_replaced_worker")
+  shipment_request_lot_unpicked shipment_request_lot[] @relation("shipment_request_lot_unpicked_worker")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

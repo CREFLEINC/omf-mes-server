@@ -184,4 +184,27 @@ describe('ShipmentRequest 뷰', () => {
     // 출하 완료 뒤(모두 SHIPPED)에도 합격 2 — 예전에는 PICKED 만 세어 0 이었고 목록이 「—」였다.
     expect(view.lotJudgmentSummary).toEqual({ notInspected: 0, accepted: 2, rejected: 0, held: 0 });
   });
+  it('#403 피킹에서 뺀 LOT 은 lots·검사 요약에서 빠지고 unpickedLots 에 사유·작업자로 남는다', () => {
+    const lotRow = (id: bigint, status: 'PICKED' | 'UNPICKED') => ({
+      shipment_request_lot_id: id, shipment_request_line_id: 501n, lot_id: id, lot: { lot_no: `LOT-${id}`, item_id: 41n },
+      picked_qty: new Prisma.Decimal(10), uom_id: 21n, status_code: status, management_code: status === 'UNPICKED' ? 'BOX-9' : null, picked_at: T,
+      picked_worker: null, picked_worker_id: null, shipment_id: null, updated_at: T,
+      replaced_at: null, replaced_worker: null, replace_inspection_result: null, replace_inspection_result_id: null, replace_nonconformance: null,
+      unpicked_at: status === 'UNPICKED' ? T : null, unpicked_worker_id: status === 'UNPICKED' ? 7n : null,
+      unpicked_worker: status === 'UNPICKED' ? { worker_no: 'W-7', worker_name: '작업자' } : null,
+      unpick_reason_code: status === 'UNPICKED' ? 'WRONG_SCAN' : null, unpick_reason_text: null,
+    }) as unknown as ShipmentRequestLotRow;
+    const lots: ShipmentLotsByLine = new Map([['501', [lotRow(1n, 'UNPICKED'), lotRow(2n, 'PICKED')]]]);
+    const oqc = new Map([[2n, { status: 'ACCEPTED', result: null }]]) as unknown as OqcLotStatusByLot;
+
+    const view = shipmentRequestView(header(), picksOf(pick()), [], lots, oqc);
+
+    expect(lineOf(view).lots.map((lot) => lot.lotNo)).toEqual(['LOT-2']);
+    expect(lineOf(view).unpickedLots).toEqual([{
+      shipmentRequestLotId: 1, lotId: 1, lotNo: 'LOT-1', pickedQty: 10, uomId: 21, managementCode: 'BOX-9',
+      pickedAt: T.toISOString(), unpickedAt: T.toISOString(), worker: { workerId: 7, workerNo: 'W-7', workerName: '작업자' },
+      reasonCode: 'WRONG_SCAN', reasonText: null,
+    }]);
+    expect(view.lotJudgmentSummary).toEqual({ notInspected: 0, accepted: 1, rejected: 0, held: 0 });
+  });
 });

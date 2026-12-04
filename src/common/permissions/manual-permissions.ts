@@ -172,6 +172,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['M-04-01'],
   // OQC 불합격 LOT 교체·출하 관리 코드 — 같은 PDA 피킹 화면의 조작이다(피처 010).
   'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace': ['M-04-01'],
+  'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick': ['M-04-01'],
   'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code': ['M-04-01'],
   // 출하 완료 — POP P-04-07 전용 화면이다. 계정 세션은 서비스가 403 으로 막는다(단말만 완료한다).
   'POST /logistics/shipment-requests/{shipmentRequestId}:complete': ['P-04-07'],
