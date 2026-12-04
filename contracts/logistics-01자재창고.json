@@ -534,7 +534,7 @@
      "inventory"
     ],
     "summary": "재고 조정 전기",
-    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다 — 반영 뒤 재고가 실사 수량과 같아지게 줄 수량을 고치면 통과한다(omf-all-around#411).",
+    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다(omf-all-around#411). 결재를 거치지 않은 전표는 그때 실사 줄 장부를 지금 재고로, 그 조정 줄 수량을 «실사 수량 − 지금 재고»로 다시 맞춰 저장하고(0 이면 그 줄을 뺀다 · 버전이 오른다) 다시 반영하라고 알린다. 결재가 걸린 전표는 고치지 않고 결재받은 수량 그대로 반영한다(omf-all-around#412).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

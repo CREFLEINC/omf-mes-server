@@ -64,7 +64,8 @@ describe('InventoryAdjustmentService.post — 헤더 자물쇠', () => {
 
     await thrown(() => service.post(500, 3, body, 1));
 
-    expect(recorded.calls).toEqual(['transaction', 'lock']);
+    // 앞의 한 쌍은 등록 전표 재맞춤(omf-all-around#412)이 따로 잠근 것이다 — 반영은 뒤의 한 쌍이다.
+    expect(recorded.calls).toEqual(['transaction', 'lock', 'transaction', 'lock']);
     expect(recorded.lockSql).toContain('FOR UPDATE');
     expect(recorded.lockSql).toContain('inventory.inventory_adjustment');
     expect(recorded.lockSql).toContain('WHERE inventory_adjustment_id =');

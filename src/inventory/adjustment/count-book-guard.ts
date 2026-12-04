@@ -3,7 +3,13 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
-import { InventoryAdjustmentCreate, assertCountLinesFree, lockLinkedCount } from './inventory-adjustment-rules';
+import {
+  APPROVAL_TYPE,
+  InventoryAdjustmentCreate,
+  TARGET_TYPE,
+  assertCountLinesFree,
+  lockLinkedCount,
+} from './inventory-adjustment-rules';
 
 export interface CountLinkedLine {
   inventoryCountLineId: bigint | null;
@@ -71,7 +77,8 @@ async function staleCountBooks(
 }
 
 /**
- * 반영 직전 — 장부가 달라졌으면 반영하지 않는다(전표는 등록 상태로 남고 실사 줄을 잠그므로 줄 수량을 고치는 길을 알린다).
+ * 반영 직전(같은 트랜잭션) — 장부가 달라졌으면 반영하지 않는다. 보통은 `realignStaleDraft` 가 먼저 다시 맞춰 두므로
+ * 여기 걸리는 것은 그 사이 재고가 또 움직인 경우뿐이다 — 다시 반영하면 다시 맞춘다(omf-all-around#412).
  */
 export async function assertCountBookCurrent(
   tx: Prisma.TransactionClient,
@@ -82,8 +89,7 @@ export async function assertCountBookCurrent(
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => field(
     `lines[${book.index}].adjustmentQty`,
     ERROR_CODE.STATE_LOCKED,
-    `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 반영하지 않았습니다. `
-      + `실사 수량 ${book.counted.toString()}에 맞추려면 조정 수량을 ${book.counted.minus(book.onHand).toString()}(으)로 고친 뒤 반영하세요. (${book.label})`,
+    `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. (${book.label})`,
   )));
 }
 
@@ -125,4 +131,100 @@ export async function refreshStaleCountBooks(prisma: PrismaService, input: Inven
       `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 ${result} (${book.label})`,
     );
   }));
+}
+
+type DraftLine = Prisma.inventory_adjustment_lineGetPayload<{
+  select: {
+    inventory_adjustment_line_id: true; inventory_count_line_id: true; location_id: true; item_id: true;
+    lot_id: true; uom_id: true; adjustment_qty: true;
+  };
+}>;
+
+/**
+ * 반영 직전(별도 트랜잭션) — 결재를 거치지 않은 등록 전표의 실사 줄 장부가 지금 재고와 달라졌으면, 실사 줄 장부를 지금 재고로,
+ * 조정 줄 수량을 실사 수량에 맞는 값으로 다시 맞춰 «저장»하고 반영하지 않는다(omf-all-around#412). 차이가 없어진 줄은 뺀다.
+ * 화면에 등록 전표의 수량을 고치는 곳이 없어, 거절만 하면 전표가 실사 줄을 잠근 채 남아 실사를 마감할 수 없다.
+ * ⛔ 결재가 걸린 전표는 손대지 않는다 — 승인자가 본 수량을 바꾸지 않는다(결재받은 수량 그대로 반영된다).
+ */
+export async function realignStaleDraft(prisma: PrismaService, inventoryAdjustmentId: number): Promise<void> {
+  const stale = await prisma.$transaction(async (tx) => {
+    const [header] = await tx.$queryRaw<{ status_code: string; inventory_count_id: bigint | null }[]>`
+      SELECT status_code, inventory_count_id FROM inventory.inventory_adjustment
+       WHERE inventory_adjustment_id = ${inventoryAdjustmentId} FOR UPDATE`;
+    if (header === undefined || header.status_code !== 'REGISTERED' || header.inventory_count_id == null) return [];
+    if (await hasApprovalRequest(tx, inventoryAdjustmentId)) return [];
+    const lines = await tx.inventory_adjustment_line.findMany({
+      where: { inventory_adjustment_id: inventoryAdjustmentId },
+      orderBy: { line_no: 'asc' },
+      select: {
+        inventory_adjustment_line_id: true, inventory_count_line_id: true, location_id: true, item_id: true,
+        lot_id: true, uom_id: true, adjustment_qty: true,
+      },
+    });
+    if (!lines.some((line) => line.inventory_count_line_id !== null)) return [];
+    // 실사 저장과 줄을 세운다 — 실사 저장도 헤더를 `FOR UPDATE` 로 잡는다(lockLinkedCount 와 같은 자물쇠).
+    await tx.$queryRaw`SELECT inventory_count_id FROM inventory.inventory_count WHERE inventory_count_id = ${header.inventory_count_id} FOR UPDATE`;
+    const found = await staleCountBooks(tx, lines.map(linkedOf));
+    for (const book of found) await realignLine(tx, lines, book);
+    if (found.length > 0) {
+      await tx.inventory_adjustment.update({
+        where: { inventory_adjustment_id: inventoryAdjustmentId },
+        data: { version_no: { increment: 1 } },
+      });
+    }
+    return found;
+  });
+  if (stale.length === 0) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => {
+    const variance = book.counted.minus(book.onHand);
+    const result = variance.isZero()
+      ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.`
+      : `조정 수량을 ${variance.toString()}(으)로 다시 맞췄습니다. 확인한 뒤 다시 반영하세요.`;
+    return field(
+      `lines[${book.index}].adjustmentQty`,
+      ERROR_CODE.STATE_LOCKED,
+      `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 ${result} (${book.label})`,
+    );
+  }));
+}
+
+/** 결재 요청이 하나라도 걸렸는가 — 진행 중·승인·반려 모두. */
+export async function hasApprovalRequest(
+  tx: Pick<Prisma.TransactionClient, 'approval_request'>,
+  inventoryAdjustmentId: number | bigint,
+): Promise<boolean> {
+  const request = await tx.approval_request.findFirst({
+    where: { target_type_code: TARGET_TYPE, target_id: BigInt(inventoryAdjustmentId), approval_type_code: APPROVAL_TYPE },
+    select: { approval_request_id: true },
+  });
+  return request !== null;
+}
+
+const linkedOf = (line: DraftLine): CountLinkedLine => ({
+  inventoryCountLineId: line.inventory_count_line_id,
+  locationId: line.location_id,
+  itemId: line.item_id,
+  lotId: line.lot_id,
+  uomId: line.uom_id,
+  adjustmentQty: line.adjustment_qty,
+});
+
+/** 실사 줄 하나에 걸린 조정 줄을 한 줄로 — 수량은 실사 수량 − 지금 재고, 0 이면 뺀다. 실사 줄 장부는 지금 재고로. */
+async function realignLine(tx: Prisma.TransactionClient, lines: DraftLine[], book: StaleBook): Promise<void> {
+  const variance = book.counted.minus(book.onHand);
+  const [first, ...rest] = lines.filter((line) => line.inventory_count_line_id === book.countLineId);
+  const removed = [...rest, ...(variance.isZero() ? [first] : [])].map((line) => line.inventory_adjustment_line_id);
+  if (removed.length > 0) {
+    await tx.inventory_adjustment_line.deleteMany({ where: { inventory_adjustment_line_id: { in: removed } } });
+  }
+  if (!variance.isZero()) {
+    await tx.inventory_adjustment_line.update({
+      where: { inventory_adjustment_line_id: first.inventory_adjustment_line_id },
+      data: { adjustment_qty: variance },
+    });
+  }
+  await tx.inventory_count_line.update({
+    where: { inventory_count_line_id: book.countLineId },
+    data: { system_qty: book.onHand },
+  });
 }
