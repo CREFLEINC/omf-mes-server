@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   InventoryAdjustmentLineCreate,
   LocationOrg,
+  assertCountLinesFree,
   assertSinglePlant,
   itemScopeErrors,
   lineTargetErrors,
@@ -373,5 +374,38 @@ describe('lockLinkedCount — 실사 줄을 가리키는 조정은 실사 헤더
     await lockLinkedCount(tx, null, [line({ inventoryCountLineId: COUNT_LINE })]);
     await lockLinkedCount(tx, COUNT, [line()]);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('assertCountLinesFree — 실사 줄 하나는 조정 전표 하나에만(omf-all-around#411)', () => {
+  const txWith = (taken: Row[]) => {
+    const findMany = jest.fn().mockResolvedValue(taken);
+    return { tx: { inventory_adjustment_line: { findMany } } as unknown as Prisma.TransactionClient, findMany };
+  };
+
+  it('실사 줄을 가리키지 않으면 묻지 않는다', async () => {
+    const { tx, findMany } = txWith([]);
+    await expect(assertCountLinesFree(tx, [line({ inventoryCountLineId: null })], 'lines')).resolves.toBeUndefined();
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('치환은 자기 전표를 빼고 묻고, 남의 전표에 담긴 줄은 그 첨자와 전표 번호로 짚는다', async () => {
+    const { tx, findMany } = txWith([{
+      inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment: { inventory_adjustment_no: 'IA-9' },
+      item: { item_code: 'ITEM' }, lot: null,
+    }]);
+
+    const error = await assertCountLinesFree(
+      tx, [line({ inventoryCountLineId: null }), line({ inventoryCountLineId: COUNT_LINE })], 'items', 55,
+    ).catch((caught: unknown) => caught);
+
+    expect(findMany.mock.calls[0][0].where).toMatchObject({
+      inventory_count_line_id: { in: [BigInt(COUNT_LINE)] },
+      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      inventory_adjustment_id: { not: 55n },
+    });
+    const [item] = ((error as ContractException).getResponse() as { errors: ErrorItem[] }).errors;
+    expect(item).toMatchObject({ field: 'items[1].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(item.message).toContain('IA-9');
   });
 });
