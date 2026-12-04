@@ -28,6 +28,14 @@ describe('work-order-list-where', () => {
       expect(buildWorkOrderWhere({ itemQ: '  ' })).toEqual({});
     });
 
+    it('where — BOM 하위 품목은 itemQ 품목 조건에 OR 로 더하고, itemQ 가 없으면 걸지 않는다(#1252)', () => {
+      const contains = { contains: 'ab', mode: 'insensitive' };
+      expect(buildWorkOrderWhere({ itemQ: 'ab' }, [7n, 8n])).toEqual({
+        AND: [{ OR: [{ item: { OR: [{ item_code: contains }, { item_name: contains }] } }, { item_id: { in: [7n, 8n] } }] }],
+      });
+      expect(buildWorkOrderWhere({}, [7n])).toEqual({});
+    });
+
     it('where — excludeWorkOrderTypeCode 는 그 유형을 빼고, workOrderTypeCode 와 함께 걸린다(omf-all-around#330)', () => {
       expect(buildWorkOrderWhere({ excludeWorkOrderTypeCode: 'EMERGENCY' })).toEqual({ AND: [{ work_order_type_code: { not: 'EMERGENCY' } }] });
       expect(buildWorkOrderWhere({ open: true, excludeWorkOrderTypeCode: 'EMERGENCY' }).AND).toContainEqual({ work_order_type_code: { not: 'EMERGENCY' } });

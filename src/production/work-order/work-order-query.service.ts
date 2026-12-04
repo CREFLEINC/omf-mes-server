@@ -12,6 +12,7 @@ import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { CLOSE_TOLERANCE } from './completion';
 import { ValidationSummary, summarize, validateWorkOrder } from './validation';
+import { bomChildItemIds } from './work-order-bom-items';
 import {
   RELEASABLE_ELIGIBLE_WHERE,
   WorkOrderListQuery,
@@ -418,9 +419,12 @@ export async function workOrderListWhere(
         select: { process_id: true },
       })).map((row) => row.process_id)
     : undefined;
+  const itemQ = query.itemQ?.trim();
+  const where = buildWorkOrderWhere(query,
+    query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : []);
   return terminal === undefined
-    ? buildWorkOrderWhere(query)
-    : { AND: [buildWorkOrderWhere(query), terminalPlantWhere(terminal.plantId),
+    ? where
+    : { AND: [where, terminalPlantWhere(terminal.plantId),
         ...(terminalProcessIds === undefined ? []
           : [{ routing_operation: { process_id: { in: terminalProcessIds } } }]),
       ] };
