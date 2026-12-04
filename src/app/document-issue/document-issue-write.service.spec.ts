@@ -101,6 +101,23 @@ describe("발행 배치 작성 (I-27 C3b)", () => {
     expect(system.created[0]).toMatchObject({ issue_seq: 2, reissue_reason_code: "LOT_SPLIT" });
   });
 
+  it("수량 변경 라벨(#408) 서버 사유 STOCK_ADJUSTMENT 는 사람이 보낼 수 없고, 서버가 내면 1회차에도 남는다", async () => {
+    const human = fake({ sequences: [sequence(10n, 1)], reasonActive: true });
+    await expect(
+      service.issueWithin(human.tx, input([10], "STOCK_ADJUSTMENT"), context()),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(human.created).toEqual([]);
+
+    const first = fake({ sequences: [sequence(10n, 0)] });
+    await service.issueWithin(first.tx, input([10], "STOCK_ADJUSTMENT"), context(), { systemReissueReason: "STOCK_ADJUSTMENT" });
+    expect(first.created[0]).toMatchObject({ issue_seq: 1, reissue_reason_code: "STOCK_ADJUSTMENT" });
+
+    // 다른 서버 사유는 지금처럼 1회차에 사유를 비운다.
+    const split = fake({ sequences: [sequence(10n, 0)] });
+    await service.issueWithin(split.tx, input([10], "LOT_SPLIT"), context(), { systemReissueReason: "LOT_SPLIT" });
+    expect(split.created[0]).toMatchObject({ issue_seq: 1, reissue_reason_code: null });
+  });
+
   it("미존재 대상은 로그를 만들지 않고 422다", async () => {
     const setup = fake({
       sequences: [sequence(10n, 0)],

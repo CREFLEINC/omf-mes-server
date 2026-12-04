@@ -15,6 +15,9 @@ export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
   'PUT /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
   'POST /inventory/adjustments': ['MOBILE'],
+  // 창고 POP 「수량 변경 라벨」(P-06-04 · omf-all-around#408) — 창고가 지정된 POP 만, 단말 창고의 LOT 만.
+  'GET /inventory/adjusted-lot-labels': ['POP'],
+  'POST /inventory/adjusted-lot-labels/{lotId}:issue': ['POP'],
 };
 
 export interface TerminalInventoryScope {
@@ -80,6 +83,13 @@ export async function assertTerminalInventoryScope(
         optional(ownCount, body.inventoryCountId),
         ...array(body.lines).flatMap((line) => [ownLocation(object(line).locationId), optional(ownLot, object(line).lotId)]),
       ]);
+      break;
+    case 'GET /inventory/adjusted-lot-labels':
+      if ((terminal.warehouseId ?? null) === null) throw denied();
+      break;
+    case 'POST /inventory/adjusted-lot-labels/{lotId}:issue':
+      if ((terminal.warehouseId ?? null) === null) throw denied();
+      await ownLot(request.params.lotId);
       break;
     default:
       throw denied();

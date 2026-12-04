@@ -174,6 +174,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-06-02', name: '재고 조회', groupCode: '06' },
   // 설계 밖 POP 화면 — 직접 등록 LOT 라벨(omf-all-around#376). 단말은 공정 플래그(can_print_label)로 연다.
   { code: 'P-06-03', name: '직접 등록 LOT 라벨 발행', groupCode: '06' },
+  // P-06-04(수량 변경 라벨)도 설계 밖 창고 POP 화면이다 — 재고 조정·실사로 수량이 바뀐 LOT 라벨을 다시 낸다(omf-all-around#408).
+  { code: 'P-06-04', name: '수량 변경 라벨 발행', groupCode: '06' },
   { code: 'W-06-01', name: 'Routing(공정) 등록·관리', groupCode: '06' },
   { code: 'W-06-02', name: '검사기준 등록 (IQC/PQC/OQC) — **검사정책 포함**', groupCode: '06' },
   { code: 'W-06-03', name: '불량·원인코드 2계층 마스터', groupCode: '06' },
