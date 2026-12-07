@@ -3864,6 +3864,7 @@ model inspection_plan {
   simple_judgment_allowed Boolean                   @default(false)
   name_ko                 String?                   @db.VarChar(200)
   name_vi                 String?                   @db.VarChar(200)
+  rohs_flag               Boolean                   @default(true)
   item                    item?                     @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
   process                 process?                  @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   routing                 routing?                  @relation(fields: [routing_id], references: [routing_id], onDelete: NoAction, onUpdate: NoAction)
@@ -3898,6 +3899,7 @@ model inspection_plan_version {
   guide_text_vi               String?                @db.VarChar(3000)
   guide_text                  String?                @db.VarChar(3000)
   aql_inspection_level_code   String?                @db.VarChar(50)
+  inspection_method_text      String?                @db.VarChar(200)
   inspection_item_spec        inspection_item_spec[]
   inspection_plan             inspection_plan        @relation(fields: [inspection_plan_id], references: [inspection_plan_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_request          inspection_request[]
