@@ -23162,6 +23162,7 @@
      "inspectionPlanCode",
      "inspectionPlanName",
      "inspectionTypeCode",
+     "rohsFlag",
      "isActive"
     ],
     "description": "approved_by 와 approved_at 은 짝이어야 하나 CHECK 제약이 없다 — 서버가 검사한다(A-9). item_id·process_id·routing_id 가 모두 NULL 허용이라 적용 우선순위 규칙이 필요하다 — W-06-02 §8-4",
@@ -23258,6 +23259,13 @@
       "default": false,
       "description": "⚠ 호환용 — defaultSkip 과 같은 값이다(omf-all-around#212 · 장부 P-152). 새 화면은 defaultSkip 을 쓴다. PQC 생략 허용 — QA #4 「품목·공정 단위 생략 설정」(itemId·processId와 함께 축을 이룬다). Routing에 PQC 공정 미명시 시 생략(RoutingOperation.inspectionManaged)과는 다른 축이다. 2026-08-30 되살림. 물리 컬럼은 quality.inspection_plan 헤더에 이미 있다(omf-mes-server#42 2026-08-28 확인). 근거: W-06-02 §4-A",
       "example": false
+     },
+     "rohsFlag": {
+      "x-source-column": "rohs_flag",
+      "type": "boolean",
+      "default": true,
+      "description": "RoHS 대상(Y/N) — 기준 단위. 기본 Y(true). 기록용이고 판정에 쓰지 않는다. 근거: 사용자 결정 2026-12-07",
+      "example": true
      },
      "isActive": {
       "x-source-column": "is_active",
@@ -23359,6 +23367,12 @@
       "type": "boolean",
       "example": false,
       "description": "⚠ 호환용 — defaultSkip 과 같은 값이다(omf-all-around#212 · 장부 P-152). 새 화면은 defaultSkip 을 쓴다. PQC 생략 허용 — QA #4. 2026-08-30 되살림"
+     },
+     "rohsFlag": {
+      "x-source-column": "rohs_flag",
+      "type": "boolean",
+      "description": "RoHS 대상(Y/N) — 기준 단위. 기록용이고 판정에 쓰지 않는다. 등록 · 복사에서 빠지면 true(Y)다. 근거: 사용자 결정 2026-12-07",
+      "example": true
      }
     }
    },
@@ -23497,6 +23511,12 @@
       "example": false,
       "description": "⚠ 호환용 — defaultSkip 과 같은 값이다(omf-all-around#212 · 장부 P-152). 새 화면은 defaultSkip 을 쓴다. PQC 생략 허용 — QA #4. 2026-08-30 되살림"
      },
+     "rohsFlag": {
+      "x-source-column": "rohs_flag",
+      "type": "boolean",
+      "description": "RoHS 대상(Y/N) — 기준 단위. 기록용이고 판정에 쓰지 않는다. 생략 = 그대로. 근거: 사용자 결정 2026-12-07",
+      "example": true
+     },
      "inspectionLevelCode": {
       "type": "string",
       "enum": [
@@ -23554,7 +23574,8 @@
      "inspectionFrequencyCode",
      "statusCode",
      "guideText",
-     "aqlInspectionLevelCode"
+     "aqlInspectionLevelCode",
+     "inspectionMethodText"
     ],
     "description": "샘플 비율(%)이 정본이다(samplingRatio) — 확정 문구가 「샘플 비율(%)」이고 수량은 로트 크기를 알아야 나오는 파생값이라 두지 않는다(A-8). 2026-08-30 되살림.",
     "properties": {
@@ -23608,7 +23629,7 @@
        "number",
        "null"
       ],
-      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식이면 표시용이다.",
+      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다.",
       "example": 1.0,
       "x-internal-note": "SQL 1766 주석"
      },
@@ -23721,8 +23742,18 @@
        "S-4",
        null
       ],
-      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. `:new-revision` · 복사가 그대로 옮긴다.",
+      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다. `:new-revision` · 복사가 그대로 옮긴다.",
       "example": "G-II"
+     },
+     "inspectionMethodText": {
+      "x-source-column": "inspection_method_text",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "검사 방법 글(예: Kiểm tra bằng mắt) — 버전 단위. 항목별 inspectionMethodCode 와 다른 칸이다. 작성중 버전에서만 고치고, `:new-revision` · 기준 복사가 새 버전에 옮긴다. 생략 = 그대로(등록이면 비움). 공백만이면 비운다(null). 근거: 사용자 결정 2026-12-07",
+      "example": "Kiểm tra bằng mắt"
      }
     },
     "x-internal-note": "미착지 셋: PQC 생략 허용·생략 근거·검사기준 미비 시 단순 선택 허용 — #64"
@@ -23757,7 +23788,7 @@
        "null"
       ],
       "example": 1.0,
-      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식이면 표시용이다."
+      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다."
      },
      "acceptanceNumber": {
       "x-source-column": "acceptance_number",
@@ -23856,8 +23887,18 @@
        "S-4",
        null
       ],
-      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. `:new-revision` · 복사가 그대로 옮긴다.",
+      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다. `:new-revision` · 복사가 그대로 옮긴다.",
       "example": "G-II"
+     },
+     "inspectionMethodText": {
+      "x-source-column": "inspection_method_text",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "검사 방법 글(예: Kiểm tra bằng mắt) — 버전 단위. 항목별 inspectionMethodCode 와 다른 칸이다. 작성중 버전에서만 고치고, `:new-revision` · 기준 복사가 새 버전에 옮긴다. 생략 = 그대로(등록이면 비움). 공백만이면 비운다(null). 근거: 사용자 결정 2026-12-07",
+      "example": "Kiểm tra bằng mắt"
      }
     }
    },
@@ -23884,7 +23925,7 @@
        "null"
       ],
       "example": 1.0,
-      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식이면 표시용이다."
+      "description": "AQL(합격 품질 한계, %). 검사 방식이 AQL 이면 필수이고 표준값(0.01 · 0.015 · 0.025 · 0.04 · 0.065 · 0.1 · 0.15 · 0.25 · 0.4 · 0.65 · 1 · 1.5 · 2.5 · 4 · 6.5 · 10) 중 하나다 — 그때 시료 수 · 합격/불합격 판정 수는 의뢰 수량으로 표에서 정한다(omf-all-around#264). 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다."
      },
      "acceptanceNumber": {
       "x-source-column": "acceptance_number",
@@ -23983,8 +24024,18 @@
        "S-4",
        null
       ],
-      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. `:new-revision` · 복사가 그대로 옮긴다.",
+      "description": "AQL 검사 수준(KS Q ISO 2859-1 일반 G-I~G-III · 특별 S-1~S-4 · omf-all-around#264). 검사 방식이 AQL 이면 필수다. ⛔ 품목별 IQC 검사 수준(무검사 · 수월 · 보통 · 엄격)과 다른 축이다. 다른 방식(전수 · 샘플링)에서는 참고값이다 — 저장만 하고 시료 수 · 판정에 쓰지 않는다. `:new-revision` · 복사가 그대로 옮긴다.",
       "example": "G-II"
+     },
+     "inspectionMethodText": {
+      "x-source-column": "inspection_method_text",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "검사 방법 글(예: Kiểm tra bằng mắt) — 버전 단위. 항목별 inspectionMethodCode 와 다른 칸이다. 작성중 버전에서만 고치고, `:new-revision` · 기준 복사가 새 버전에 옮긴다. 생략 = 그대로(등록이면 비움). 공백만이면 비운다(null). 근거: 사용자 결정 2026-12-07",
+      "example": "Kiểm tra bằng mắt"
      }
     }
    },

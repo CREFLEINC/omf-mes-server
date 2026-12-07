@@ -58,6 +58,7 @@ export class InspectionPlanCopyService {
           frequencyIntervalUomCode: source.frequencyIntervalUomCode,
           guideText: source.guideText,
           aqlInspectionLevelCode: source.aqlInspectionLevelCode,
+          inspectionMethodText: source.inspectionMethodText,
         },
         { allowMissingRatio: true },
         actorId,

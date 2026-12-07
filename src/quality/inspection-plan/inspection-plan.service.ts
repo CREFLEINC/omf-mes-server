@@ -43,6 +43,8 @@ interface InspectionPlanView {
   defaultSkip: boolean;
   /** ⚠ 호환용 — `defaultSkip` 과 같은 값이다(#212 전 화면·POP 가 읽는다). */
   pqcSkipAllowed: boolean;
+  /** RoHS 대상(Y/N) — 기록용이고 판정에 쓰지 않는다(사용자 결정 2026-12-07). */
+  rohsFlag: boolean;
   isActive: boolean;
 }
 
@@ -59,6 +61,8 @@ export interface InspectionPlanWrite {
   defaultSkip?: boolean;
   /** 호환용 — `defaultSkip` 이 없을 때만 그 값으로 쓴다. */
   pqcSkipAllowed?: boolean;
+  /** 생략 — 등록 · 복사는 Y(true), 수정은 그대로. */
+  rohsFlag?: boolean;
   /** IQC 기준 품목의 검사 수준 — 기본 정보와 한 트랜잭션에서 저장한다(omf-all-around#357). 생략 = 그대로. */
   inspectionLevelCode?: InspectionLevelCode;
   /** 검사 수준 변경 사유(선택) — 이력에 남는다. */
@@ -161,6 +165,7 @@ export class InspectionPlanService {
             ...processData(input),
             ...optional('routing_id', input.routingId),
             ...defaultSkipData(input),
+            ...optional('rohs_flag', input.rohsFlag),
           },
         });
         await syncItemInspectionRequired(tx, input);
@@ -191,6 +196,7 @@ export class InspectionPlanService {
           ...processData(input),
           ...optional('routing_id', input.routingId),
           ...defaultSkipData(input),
+          ...optional('rohs_flag', input.rohsFlag),
           version_no: { increment: 1 },
         },
       });
@@ -376,6 +382,7 @@ function view(row: PlanRow): InspectionPlanView {
     inspectionTypeCode: row.inspection_type_code,
     defaultSkip: row.default_skip,
     pqcSkipAllowed: row.default_skip,
+    rohsFlag: row.rohs_flag,
     isActive: row.is_active,
   };
 }

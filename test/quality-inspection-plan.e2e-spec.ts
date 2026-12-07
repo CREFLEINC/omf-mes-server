@@ -161,6 +161,66 @@ describe('검사기준 헤더 (e2e)', () => {
     expect(detail.body.inspectionPlan).not.toHaveProperty('approvedAt');
   });
 
+  it('⭐ RoHS — 등록에서 빠지면 Y, 수정에서 빠지면 그대로, 보내면 바뀐다 · 목록에도 싣는다(사용자 결정 2026-12-07)', async () => {
+    const id = await create('ROHS');
+    const rohsOf = async (): Promise<boolean> =>
+      (await request(app.getHttpServer()).get(`/api/quality/inspection-plans/${id}`).set('Cookie', cookie).expect(200))
+        .body.inspectionPlan.rohsFlag;
+    expect(await rohsOf()).toBe(true);
+
+    const header = { inspectionPlanCode: `${PREFIX}-ROHS`, inspectionPlanName: 'ROHS', inspectionTypeCode: 'OQC' };
+    expect((await put(id, { ...header, rohsFlag: false }, 200)).body.rohsFlag).toBe(false);
+    expect((await put(id, header, 200)).body.rohsFlag).toBe(false);
+
+    const list = await request(app.getHttpServer())
+      .get(`/api/quality/inspection-plans?q=${PREFIX}-ROHS`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(list.body.items).toEqual([expect.objectContaining({ inspectionPlanId: id, rohsFlag: false })]);
+
+    const off = await request(app.getHttpServer())
+      .post('/api/quality/inspection-plans')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({ inspectionPlanCode: `${PREFIX}-ROHS-N`, inspectionPlanName: 'N', inspectionTypeCode: 'OQC', itemId: hostItemId, rohsFlag: false })
+      .expect(201);
+    expect(off.body.rohsFlag).toBe(false);
+  });
+
+  it('⭐ 복사 — RoHS 는 본문 값(빠지면 Y), 검사 방법 글은 원본 버전에서 옮긴다(사용자 결정 2026-12-07)', async () => {
+    const sourceId = await create('COPY-SRC');
+    await put(sourceId, { inspectionPlanCode: `${PREFIX}-COPY-SRC`, inspectionPlanName: 'COPY-SRC', inspectionTypeCode: 'OQC', rohsFlag: false }, 200);
+    await addVersion(sourceId, REVISION_STATUS.CONFIRMED);
+    const source = await prisma.inspection_plan_version.findFirstOrThrow({ where: { inspection_plan_id: sourceId } });
+    await prisma.inspection_plan_version.update({
+      where: { inspection_plan_version_id: source.inspection_plan_version_id },
+      data: { inspection_method_text: 'Kiểm tra bằng mắt' },
+    });
+
+    const copied = await request(app.getHttpServer())
+      .post(`/api/quality/inspection-plans/${sourceId}:copy`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({
+        inspectionPlanCode: `${PREFIX}-COPY-DST`,
+        inspectionPlanName: 'COPY-DST',
+        inspectionTypeCode: 'OQC',
+        itemId: hostItemId,
+        sourceVersionId: Number(source.inspection_plan_version_id),
+      })
+      .expect(201);
+    const plan = await request(app.getHttpServer())
+      .get(`/api/quality/inspection-plans/${copied.body.inspectionPlanId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(plan.body.inspectionPlan.rohsFlag).toBe(true);
+    const version = await request(app.getHttpServer())
+      .get(`/api/quality/inspection-plan-versions/${copied.body.inspectionPlanVersionId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(version.body.inspectionPlanVersion.inspectionMethodText).toBe('Kiểm tra bằng mắt');
+  });
+
   it('⭐ 버전이 붙으면 코드가 잠긴다', async () => {
     const id = await create('P2');
     await addVersion(id, REVISION_STATUS.DRAFT);

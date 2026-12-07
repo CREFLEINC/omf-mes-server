@@ -390,6 +390,56 @@ describe('검사기준 버전 (e2e)', () => {
     );
   });
 
+  it('⭐ 검사 방법 글 — 등록 · 수정하고 신규 버전이 옮긴다, 생략은 그대로 · 공백은 비움 · 200자 넘으면 400(사용자 결정 2026-12-07)', async () => {
+    const planId = await createPlan();
+    const versionId = await createVersion(planId, { inspectionMethodText: 'Kiểm tra bằng mắt' });
+    const put = (etag: number, extra: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .put(`/api/quality/inspection-plan-versions/${versionId}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .set('If-Match', String(etag))
+        .send({ ...versionBody(planId), ...extra });
+
+    expect((await put(1, {}).expect(200)).body.inspectionMethodText).toBe('Kiểm tra bằng mắt');
+    expect((await put(2, { inspectionMethodText: '   ' }).expect(200)).body.inspectionMethodText).toBeNull();
+    const tooLong = await put(3, { inspectionMethodText: 'x'.repeat(201) }).expect(400);
+    expect(tooLong.body.errors[0]).toMatchObject({ field: 'inspectionMethodText' });
+    expect((await put(3, { inspectionMethodText: '치수 측정' }).expect(200)).body.inspectionMethodText).toBe('치수 측정');
+
+    await putItems(versionId, [item(versionId, 1, 'A')]);
+    await confirm(versionId);
+    const created = await request(app.getHttpServer())
+      .post(`/api/quality/inspection-plan-versions/${versionId}:new-revision`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .expect(201);
+    expect(created.body.inspectionMethodText).toBe('치수 측정');
+  });
+
+  it('⭐ AQL 이 아닌 방식에도 AQL 값 · 검사 수준을 참고값으로 저장한다 — 판정에는 쓰지 않는다(inspection-aql-plan.spec)', async () => {
+    const planId = await createPlan();
+    const versionId = await createVersion(planId, {
+      samplingMethodCode: 'SAMPLE_BY_UNIT',
+      samplingRatio: null,
+      samplingQty: 5,
+      acceptanceNumber: 0,
+      aqlValue: 0.65,
+      aqlInspectionLevelCode: 'S-2',
+    });
+    const detail = await request(app.getHttpServer())
+      .get(`/api/quality/inspection-plan-versions/${versionId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(detail.body.inspectionPlanVersion).toMatchObject({
+      samplingMethodCode: 'SAMPLE_BY_UNIT',
+      samplingQty: 5,
+      acceptanceNumber: 0,
+      aqlValue: 0.65,
+      aqlInspectionLevelCode: 'S-2',
+    });
+  });
+
   it('⭐ 사용 중지는 확정에서만 되고, 재사용(omf-all-around#258)으로만 확정에 돌아온다', async () => {
     const versionId = await createVersion(await createPlan());
     await putItems(versionId, [item(versionId, 1, 'A')]);
