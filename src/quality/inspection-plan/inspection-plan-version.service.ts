@@ -48,6 +48,8 @@ interface VersionView {
   guideText: string | null;
   /** AQL 검사 수준(G-I~G-III · S-1~S-4 · omf-all-around#264) — 품목별 IQC 검사 수준(엄격도)과 다른 축이다. */
   aqlInspectionLevelCode: string | null;
+  /** 검사 방법 글(사용자 결정 2026-12-07) — 항목별 `inspectionMethodCode` 와 따로 버전에 한 줄 적는다. */
+  inspectionMethodText: string | null;
 }
 
 /** 적용 시작일·종료일은 받지 않는다 — 서버가 처음 저장한 날·사용 중지한 날로 정한다(사용자 결정 2026-11-30). */
@@ -66,6 +68,8 @@ export interface VersionWrite {
   guideText?: string | null;
   /** AQL 검사 수준(omf-all-around#264) — 생략하면 그대로 둔다. */
   aqlInspectionLevelCode?: string | null;
+  /** 검사 방법 글 — 생략하면 그대로 둔다. 공백만이면 비운다. */
+  inspectionMethodText?: string | null;
 }
 
 /**
@@ -554,6 +558,7 @@ export class InspectionPlanVersionService {
           frequency_interval_uom_code: source.frequency_interval_uom_code,
           guide_text: source.guide_text,
           aql_inspection_level_code: source.aql_inspection_level_code,
+          inspection_method_text: source.inspection_method_text,
         },
       });
 
@@ -792,13 +797,14 @@ function writeData(input: VersionWrite): VersionColumns {
     // ⛔ 백분율이다(0 초과 100 이하) — 비율이 아니다. 선행 마이그레이션이 CHECK 를 고쳤다.
     ...optional('sampling_ratio', input.samplingRatio),
     ...optional('sampling_qty', input.samplingQty),
-    ...optional('guide_text', guideTextOf(input.guideText)),
+    ...optional('guide_text', blankToNull(input.guideText)),
     ...optional('aql_inspection_level_code', input.aqlInspectionLevelCode),
+    ...optional('inspection_method_text', blankToNull(input.inspectionMethodText)),
   } as VersionColumns;
 }
 
-/** 안내 문구 — 공백만이면 비운다(null). 생략(undefined)은 그대로 둔다. */
-function guideTextOf(value: string | null | undefined): string | null | undefined {
+/** 글 칸 — 공백만이면 비운다(null). 생략(undefined)은 그대로 둔다. */
+function blankToNull(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null) return value;
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
@@ -808,7 +814,7 @@ const GUIDE_TEXT_MAX = 3000;
 
 /** 계약의 maxLength 와 같다 — 엑셀 올리기처럼 계약 검사를 거치지 않는 길도 막는다. */
 function assertGuideText(input: VersionWrite): void {
-  if ((guideTextOf(input.guideText)?.length ?? 0) > GUIDE_TEXT_MAX) {
+  if ((blankToNull(input.guideText)?.length ?? 0) > GUIDE_TEXT_MAX) {
     throw new ContractException(HttpStatus.BAD_REQUEST, [
       invalid('guideText', `안내 문구는 ${GUIDE_TEXT_MAX}자까지 적을 수 있습니다.`),
     ]);
@@ -953,6 +959,7 @@ function view(row: VersionRow): VersionView {
     samplingQty: row.sampling_qty === null ? null : Number(row.sampling_qty),
     guideText: row.guide_text,
     aqlInspectionLevelCode: row.aql_inspection_level_code,
+    inspectionMethodText: row.inspection_method_text,
   };
 }
 

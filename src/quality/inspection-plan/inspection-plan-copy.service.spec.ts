@@ -21,6 +21,7 @@ const SOURCE_VERSION = {
   frequencyIntervalValue: null,
   frequencyIntervalUomCode: null,
   guideText: '라벨 위치 확인',
+  inspectionMethodText: 'Kiểm tra bằng mắt',
   statusCode: 'CONFIRMED',
 };
 
@@ -80,6 +81,7 @@ describe('InspectionPlanCopyService', () => {
         samplingRatio: 10,
         inspectionFrequencyCode: 'LOT',
         guideText: '라벨 위치 확인',
+        inspectionMethodText: 'Kiểm tra bằng mắt',
       }),
       { allowMissingRatio: true },
       7,
