@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { GOODS_ISSUE_SPLIT_SOURCE, SPLIT_RELATION, inboundLineLotSql, materialLotLabelQtySql } from '../../core/lot';
+import { GOODS_ISSUE_SPLIT_SOURCE, SPLIT_RELATION, inboundLineLotSql, labelQtyChangedSql, materialLotLabelQtySql } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const LABEL = 'MATERIAL_LOT_LABEL';
@@ -61,6 +61,8 @@ export interface SplitMaterialLotView {
   uomId: number;
   uomCode: string;
   qty: number;
+  /** 마지막 라벨 뒤에 재고 조정으로 수량이 바뀌었다 — 화면의 「수량 변경」 표시(omf-all-around#458). */
+  labelQtyChanged: boolean;
   supplier: { supplierId: number; supplierCode: string; supplierName: string } | null;
   parentLot: { lotId: number; lotNo: string } | null;
   splitAt: string;
@@ -74,7 +76,7 @@ export type SplitMaterialLotList = PagedResponse<SplitMaterialLotView> & { unpri
 interface Row {
   row_kind: SplitMaterialLotRowKind;
   lot_id: bigint; lot_no: string; status_code: string; lifecycle_status_code: string | null;
-  item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal;
+  item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint; goods_issue_no: string; goods_issue_line_id: bigint; line_no: number;
   warehouse_code: string | null; location_code: string | null;
@@ -155,6 +157,7 @@ function view(row: Row, supplier: Named | null): SplitMaterialLotView {
     uomCode: row.uom_code,
     // 라벨 수량 — `materialLotLabelQtySql`(반납 LOT 은 실물, 아니면 처음 수량 − 부분 출고로 떼어 낸 양 · 피처 019 · #407).
     qty: Number(row.label_qty),
+    labelQtyChanged: row.label_qty_changed,
     supplier: supplier === null ? null : { supplierId: supplier.id, supplierCode: supplier.code, supplierName: supplier.name },
     parentLot: row.parent_lot_id === null || row.parent_lot_no === null ? null : { lotId: Number(row.parent_lot_id), lotNo: row.parent_lot_no },
     splitAt: row.split_at.toISOString(),
@@ -180,6 +183,7 @@ function view(row: Row, supplier: Named | null): SplitMaterialLotView {
  *   (그 라벨 수량이 처음 수량이다). 분할 LOT 이 라벨을 찍은 뒤 다시 부분 출고되면 이 줄로 바뀐다. 출고·분할 시각은
  *   마지막 분할의 것이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 실패) 이고 재고가 남아 있음 —
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
+ * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
  */
 function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
   return Prisma.sql`
@@ -202,7 +206,7 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
         ) r ON true
        WHERE l.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE} AND l.plant_id = ${plantId}
     ), kinded AS (
-      SELECT l.*, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
+      SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
              ch.goods_issue_line_id AS child_line_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
              CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN 'REMAINING_PARENT'
                   WHEN own.lot_id IS NOT NULL THEN 'SPLIT' END AS row_kind
@@ -214,7 +218,8 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
     )
     SELECT l.row_kind, CASE l.row_kind WHEN 'SPLIT' THEN 0 ELSE 1 END AS kind_order,
            l.lot_id, l.lot_no, l.status_code, l.lifecycle_status_code, i.item_id, i.item_code, i.item_name,
-           u.uom_id, u.uom_code, ${materialLotLabelQtySql('l')} AS label_qty, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
+           u.uom_id, u.uom_code, ${materialLotLabelQtySql('l')} AS label_qty,
+           l.label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
            CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END AS split_at,
            gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no, gi.issued_at,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
@@ -224,7 +229,10 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
              WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})
              ELSE (l.last_issued_at < l.child_split_at OR l.last_outcome = ${FAILED})
                   AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0
-           END AS unprinted
+           END
+           -- 「수량 변경」(#458)도 다시 찍을 LOT 이다 — 붙일 실물이 남아 있으면 발행 대기에 둔다(찍음 보기는 출고일로 걸러 숨는다).
+           OR (l.label_qty_changed
+               AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0) AS unprinted
       FROM kinded l
       JOIN mdm.item i ON i.item_id = l.item_id
       JOIN mdm.uom u ON u.uom_id = l.uom_id

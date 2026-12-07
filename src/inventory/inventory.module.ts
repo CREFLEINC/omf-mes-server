@@ -8,10 +8,6 @@ import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
 import { OutboxModule } from '../core/outbox';
 import { PrismaModule } from '../prisma/prisma.module';
-import { DocumentIssueWriteService } from '../app/document-issue/document-issue-write.service';
-import { AdjustedLotLabelController } from './adjusted-lot-label/adjusted-lot-label.controller';
-import { AdjustedLotLabelIssueService } from './adjusted-lot-label/adjusted-lot-label-issue.service';
-import { AdjustedLotLabelQueryService } from './adjusted-lot-label/adjusted-lot-label-query.service';
 import { InventoryAdjustmentController } from './adjustment/inventory-adjustment.controller';
 import { InventoryAdjustmentQueryService } from './adjustment/inventory-adjustment-query.service';
 import { InventoryAdjustmentUpdateService } from './adjustment/inventory-adjustment-update.service';
@@ -63,7 +59,6 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryCountController,
     StockDirectRegistrationController,
     DirectRegistrationLotController,
-    AdjustedLotLabelController,
   ],
   providers: [
     InventoryTransactionService,
@@ -80,10 +75,6 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     DirectRegistrationLotQueryService,
     StockDirectRegistrationService,
     StockDirectRegistrationLinkService,
-    // 창고 POP 「수량 변경 라벨」(omf-all-around#408) — 발행 기록은 발행 트랜잭션 안에서 쓴다(`DocumentIssueWriteService` 는 의존이 없다).
-    AdjustedLotLabelQueryService,
-    AdjustedLotLabelIssueService,
-    DocumentIssueWriteService,
   ],
 })
 export class InventoryModule {}

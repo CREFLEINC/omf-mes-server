@@ -20,10 +20,9 @@ const NONE: TerminalProcessFlags = {
 
 /**
  * 공정 플래그 축이 없어 이 표에서는 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다.
- * P-06-02(재고 조회)·P-06-04(수량 변경 라벨)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
+ * P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
  */
-const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02', 'P-06-04'];
-const WAREHOUSE_ONLY = ['P-06-02', 'P-06-04'];
+const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02'];
 
 const flags = (on: Partial<TerminalProcessFlags>): TerminalProcessFlags => ({ ...NONE, ...on });
 
@@ -89,7 +88,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     expect(codes).not.toContain('P-02-14');
   });
 
-  it('표가 카탈로그와 같은 22 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
+  it('표가 카탈로그와 같은 21 화면을 덮는다 — 진입 화면 P-CO-01 은 담지 않는다', () => {
     const codes = POP_SCREEN_REQUIREMENTS.map((row) => row.code);
 
     // SHIP-UNIT-01 이 `P-04-05`(출하 단위 구성)를 더했다: 16 → 17.
@@ -107,27 +106,25 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // `P-04-05`(출하 단위 구성)를 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 24 → 23.
     // `P-04-04`(재구성 신규 라벨 발행)를 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 23 → 22.
     // `P-04-01`(출하 포장)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 22 → 21.
-    // 수량 변경 라벨(omf-all-around#408)이 `P-06-04` 를 `P-06-03` 뒤에 더했다: 21 → 22.
-    expect(codes).toHaveLength(22);
-    expect(new Set(codes).size).toBe(22);
+    expect(codes).toHaveLength(21);
+    expect(new Set(codes).size).toBe(21);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04', 'P-04-01']) expect(codes).not.toContain(retired);
-    expect(codes.at(-1)).toBe('P-06-04');
+    expect(codes.at(-1)).toBe('P-06-03');
     expect(codes).not.toContain('P-CO-01');
   });
 });
 
-describe('재고 조회(P-06-02)·수량 변경 라벨(P-06-04)은 창고가 지정된 POP 단말에만 보인다(사용자 결정 2026-12-02 · #408)', () => {
+describe('재고 조회(P-06-02)는 창고가 지정된 POP 단말에만 보인다(사용자 결정 2026-12-02)', () => {
   const service = (warehouseId: bigint | null, rows: TerminalProcessFlags[] = []) => new TerminalService({
     terminal_process: { findMany: async () => rows },
     terminal: { findUnique: async () => ({ plant_id: 1n, warehouse_id: warehouseId }) },
   } as unknown as PrismaService, {} as JwtService);
 
-  it('창고가 지정된 POP 단말에만 P-06-02·P-06-04 가 화면 목록에 있다 — 공정 설정과 무관', async () => {
+  it('창고가 지정된 POP 단말에만 P-06-02 가 화면 목록에 있다 — 공정 설정과 무관', async () => {
     // 공정 매핑이 0행이어도 창고가 있으면 보이고, 공정 플래그를 켜도 창고가 없으면 안 보인다.
     expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);
-    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => !WAREHOUSE_ONLY.includes(code)));
-    const noWarehouse = await service(null, [flags({ can_start_work: true, can_complete_work: true })]).accessibleScreenCodes(1);
-    for (const code of WAREHOUSE_ONLY) expect(noWarehouse).not.toContain(code);
-    expect((await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).slice(-2)).toEqual(WAREHOUSE_ONLY);
+    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => code !== 'P-06-02'));
+    expect(await service(null, [flags({ can_start_work: true, can_complete_work: true })]).accessibleScreenCodes(1)).not.toContain('P-06-02');
+    expect((await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).at(-1)).toBe('P-06-02');
   });
 });

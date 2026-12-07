@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { MATERIAL_LOT_BATCH_SOURCE, materialLotLabelQty } from '../../core/lot';
+import { MATERIAL_LOT_BATCH_SOURCE, materialLabelQtyChangedLotIds, materialLotLabelQty } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `MaterialPackage` — 패키징 세 칸은 셋 다 있거나 다 없다(`ck_lot_package`). */
@@ -21,6 +21,8 @@ export interface MaterialLotSummaryView {
   lotQty: number;
   /** 라벨에 찍을 수량 — 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 떼어 낸 적 없으면 `lotQty` 와 같다. */
   labelQty: number;
+  /** 마지막 라벨 뒤에 재고 조정으로 수량이 바뀌었다 — 화면의 「수량 변경」 표시(omf-all-around#458). */
+  labelQtyChanged: boolean;
   package: MaterialPackageView | null;
   supplierLotNo: string | null;
   lifecycleStatusCode: string;
@@ -79,6 +81,7 @@ export function materialLotSummaryView(
   row: MaterialLotSummaryRow,
   channels: ReadonlyMap<bigint, string>,
   labelQty?: Prisma.Decimal,
+  labelQtyChanged = false,
 ): MaterialLotSummaryView {
   const label = row.document_issue_log[0];
   const fromBatch = row.source_type_code === MATERIAL_LOT_BATCH_SOURCE ? channels.get(row.source_id) : undefined;
@@ -87,6 +90,7 @@ export function materialLotSummaryView(
     lotNo: row.lot_no,
     lotQty: Number(row.initial_qty),
     labelQty: Number(labelQty ?? row.initial_qty),
+    labelQtyChanged,
     package: packageView(row),
     supplierLotNo: row.lot_external_identifier[0]?.external_identifier ?? null,
     lifecycleStatusCode: row.lifecycle_status_code ?? 'ACTIVE',
@@ -113,6 +117,9 @@ export async function loadMaterialLotSummaries(
     select: { material_lot_batch_id: true, created_channel_code: true },
   });
   const channels = new Map(batches.map((batch) => [batch.material_lot_batch_id, batch.created_channel_code]));
-  const labelQty = await materialLotLabelQty(prisma, rows.map((row) => row.lot_id));
-  return rows.map((row) => materialLotSummaryView(row, channels, labelQty.get(row.lot_id)));
+  const lotIds = rows.map((row) => row.lot_id);
+  const [labelQty, changed] = await Promise.all([
+    materialLotLabelQty(prisma, lotIds), materialLabelQtyChangedLotIds(prisma, lotIds),
+  ]);
+  return rows.map((row) => materialLotSummaryView(row, channels, labelQty.get(row.lot_id), changed.has(row.lot_id)));
 }

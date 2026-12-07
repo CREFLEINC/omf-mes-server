@@ -3,12 +3,13 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { STOCK_DIRECT_REGISTRATION_SOURCE, materialLotLabelQtySql } from '../../core/lot';
+import { STOCK_DIRECT_REGISTRATION_SOURCE, labelQtyChangedSql, lotAdjustedQtySql, materialLotLabelQtySql } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const FAILED = 'FAILED';
 const LABEL_STATES = ['UNPRINTED', 'PRINTED'] as const;
 type LabelState = (typeof LABEL_STATES)[number];
+const LABEL_TYPE_SQL = Prisma.sql`CASE WHEN l.lot_type_code = 'MATERIAL' THEN 'MATERIAL_LOT_LABEL' ELSE 'PRODUCTION_LOT_LABEL' END`;
 
 export interface DirectRegistrationLotQuery {
   plantId: number;
@@ -27,8 +28,10 @@ export interface DirectRegistrationLotView {
   documentTypeCode: 'MATERIAL_LOT_LABEL' | 'PRODUCTION_LOT_LABEL';
   item: { itemId: number; itemCode: string; itemName: string };
   qty: number;
-  /** 라벨에 찍을 수량 — 자재는 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 생산·반제품은 `qty`. */
+  /** 라벨에 찍을 수량 — 자재는 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 재고 조정 증감은 더한다(#458). */
   labelQty: number;
+  /** 마지막 라벨 뒤에 재고 조정으로 수량이 바뀌었다 — 화면의 「수량 변경」 표시(omf-all-around#458). */
+  labelQtyChanged: boolean;
   uomCode: string;
   registrationNo: string;
   manufacturedOn: string | null;
@@ -41,7 +44,7 @@ export type DirectRegistrationLotList = PagedResponse<DirectRegistrationLotView>
 
 interface Row {
   lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string;
-  item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; label_qty: Prisma.Decimal; uom_code: string;
+  item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; label_qty: Prisma.Decimal; label_qty_changed: boolean; uom_code: string;
   registration_no: string; manufactured_on: Date | null; place: string | null; posted_at: Date;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
@@ -63,7 +66,8 @@ export class DirectRegistrationLotQueryService {
     const base = Prisma.sql`
       SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, i.item_id, i.item_code, i.item_name,
              l.initial_qty AS qty,
-             CASE WHEN l.lot_type_code = 'MATERIAL' THEN ${materialLotLabelQtySql('l')} ELSE l.initial_qty END AS label_qty, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
+             CASE WHEN l.lot_type_code = 'MATERIAL' THEN ${materialLotLabelQtySql('l')} ELSE l.initial_qty + ${lotAdjustedQtySql('l')} END AS label_qty,
+             ${labelQtyChangedSql('l', LABEL_TYPE_SQL)} AS label_qty_changed, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
              COALESCE(w.warehouse_name || ' / ' || lc.location_code, tp.process_name) AS place,
              x.issue_count, x.last_issue_seq, x.last_outcome, x.last_issued_at
         FROM trace.lot l
@@ -79,7 +83,7 @@ export class DirectRegistrationLotQueryService {
                  d.print_outcome_code AS last_outcome, d.issued_at AS last_issued_at
             FROM app.document_issue_log d
            WHERE d.target_type_code = 'LOT' AND d.target_id = l.lot_id
-             AND d.document_type_code = CASE WHEN l.lot_type_code = 'MATERIAL' THEN 'MATERIAL_LOT_LABEL' ELSE 'PRODUCTION_LOT_LABEL' END
+             AND d.document_type_code = ${LABEL_TYPE_SQL}
            ORDER BY d.issued_at DESC, d.document_issue_log_id DESC LIMIT 1
         ) x ON true
        WHERE l.source_type_code = ${STOCK_DIRECT_REGISTRATION_SOURCE} AND l.plant_id = ${BigInt(query.plantId)}
@@ -105,6 +109,7 @@ function view(row: Row): DirectRegistrationLotView {
     item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
     qty: Number(row.qty),
     labelQty: Number(row.label_qty),
+    labelQtyChanged: row.label_qty_changed,
     uomCode: row.uom_code,
     registrationNo: row.registration_no,
     manufacturedOn: row.manufactured_on?.toISOString().slice(0, 10) ?? null,

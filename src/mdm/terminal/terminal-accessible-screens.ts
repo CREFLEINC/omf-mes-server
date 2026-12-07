@@ -94,8 +94,6 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-06-02', flag: null },
   // ⭐ 직접 등록 LOT 라벨(omf-all-around#376) — 생산 · 반제품 라벨이 섞여 나오고 서버가 그 라벨을 라벨 공정 단말에만 낸다.
   { code: 'P-06-03', flag: 'can_print_label' },
-  // ⭐ 수량 변경 라벨(omf-all-around#408)도 P-06-02 처럼 «창고가 지정된» POP 에만 — 거르기는 `TerminalService.accessibleScreenCodes`.
-  { code: 'P-06-04', flag: null },
 ];
 
 /** 판정에 들어가는 한 행 — 단말의 공정 하나가 가진 플래그들. */

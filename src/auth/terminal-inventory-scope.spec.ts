@@ -18,8 +18,6 @@ describe('TERMINAL_INVENTORY_OPERATIONS', () => {
       'GET /inventory/counts/{inventoryCountId}/lines',
       'PUT /inventory/counts/{inventoryCountId}/lines',
       'POST /inventory/adjustments',
-      'GET /inventory/adjusted-lot-labels',
-      'POST /inventory/adjusted-lot-labels/{lotId}:issue',
     ]);
     expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/counts']).toBeUndefined();
     expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/adjustments/{inventoryAdjustmentId}:post']).toBeUndefined();
@@ -64,37 +62,6 @@ describe('재고 잔액 조회 — 창고 POP 단말(P-06-02 · 사용자 결정
   it('PDA 는 지금처럼 창고가 지정되지 않아도 읽는다', async () => {
     const mobile: TerminalContext = { terminalId: 11n, terminalCode: 'M-1', plantId: 1n, terminalTypeCode: 'MOBILE', equipmentId: null, warehouseId: null };
     await expect(read(mobile, { warehouseId: '5' })).resolves.toMatchObject({ plantId: 1n, terminalTypeCode: 'MOBILE' });
-  });
-});
-
-describe('수량 변경 라벨 — 창고가 지정된 POP 단말만(P-06-04 · omf-all-around#408)', () => {
-  const pop = (warehouseId: bigint | null): TerminalContext => ({
-    terminalId: 21n, terminalCode: 'POP-WH', plantId: 1n, terminalTypeCode: 'POP', equipmentId: null, warehouseId,
-  });
-  /** LOT 500 · 작업자 901545 만 단말 공장(1)의 것이다. */
-  const prisma = () => ({
-    lot: { findFirst: jest.fn(async ({ where }: { where: { lot_id: bigint } }) => (where.lot_id === 500n ? { lot_id: 500n } : null)) },
-    worker: { findFirst: jest.fn(async ({ where }: { where: { worker_no: string } }) => (where.worker_no === '901545' ? { worker_id: 7n } : null)) },
-  }) as unknown as PrismaService;
-  const request = (params: Record<string, string>, workerNo?: string) =>
-    ({ params, query: {}, body: {}, header: (name: string) => (name === 'X-Worker-No' ? workerNo : undefined) }) as unknown as Request;
-  const LIST = 'GET /inventory/adjusted-lot-labels';
-  const ISSUE = 'POST /inventory/adjusted-lot-labels/{lotId}:issue';
-
-  it('창고가 지정된 POP 은 목록을 읽고, 자기 공장 LOT 을 작업자와 함께 발행한다', async () => {
-    await expect(assertTerminalInventoryScope(prisma(), request({}), LIST, pop(5n))).resolves.toBeUndefined();
-    const req = request({ lotId: '500' }, '901545');
-    await assertTerminalInventoryScope(prisma(), req, ISSUE, pop(5n));
-    expect(currentTerminalInventoryScope(req)).toMatchObject({ plantId: 1n, workerId: 7n });
-  });
-
-  it('창고 없는 POP · PDA · 다른 공장 LOT · 없는 작업자는 401 이다', async () => {
-    const mobile: TerminalContext = { ...pop(5n), terminalTypeCode: 'MOBILE' };
-    await expect(assertTerminalInventoryScope(prisma(), request({}), LIST, pop(null))).rejects.toBeInstanceOf(ContractException);
-    await expect(assertTerminalInventoryScope(prisma(), request({}), LIST, mobile)).rejects.toBeInstanceOf(ContractException);
-    await expect(assertTerminalInventoryScope(prisma(), request({ lotId: '500' }, '901545'), ISSUE, pop(null))).rejects.toBeInstanceOf(ContractException);
-    await expect(assertTerminalInventoryScope(prisma(), request({ lotId: '999' }, '901545'), ISSUE, pop(5n))).rejects.toBeInstanceOf(ContractException);
-    await expect(assertTerminalInventoryScope(prisma(), request({ lotId: '500' }, '000000'), ISSUE, pop(5n))).rejects.toBeInstanceOf(ContractException);
   });
 });
 
