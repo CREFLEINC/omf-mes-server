@@ -377,11 +377,21 @@ describe('lockLinkedCount — 실사 줄을 가리키는 조정은 실사 헤더
   });
 });
 
-describe('assertCountLinesFree — 실사 줄 하나는 조정 전표 하나에만(omf-all-around#411)', () => {
-  const txWith = (taken: Row[]) => {
+describe('assertCountLinesFree — 실사 줄은 그 줄을 잡은 조정 전표 하나에만(omf-all-around#411 · #451)', () => {
+  const txWith = (taken: Row[], requests: Row[] = []) => {
     const findMany = jest.fn().mockResolvedValue(taken);
-    return { tx: { inventory_adjustment_line: { findMany } } as unknown as Prisma.TransactionClient, findMany };
+    const approvals = jest.fn().mockResolvedValue(requests);
+    return {
+      tx: { inventory_adjustment_line: { findMany }, approval_request: { findMany: approvals } } as unknown as Prisma.TransactionClient,
+      findMany,
+    };
   };
+  const taken = (adjustmentId: bigint, no: string): Row => ({
+    inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment_id: adjustmentId,
+    inventory_adjustment: { inventory_adjustment_no: no }, item: { item_code: 'ITEM' }, lot: null,
+  });
+  const errorOf = (promise: Promise<unknown>) => promise.then(() => null, (caught: unknown) =>
+    ((caught as ContractException).getResponse() as { errors: ErrorItem[] }).errors);
 
   it('실사 줄을 가리키지 않으면 묻지 않는다', async () => {
     const { tx, findMany } = txWith([]);
@@ -389,23 +399,38 @@ describe('assertCountLinesFree — 실사 줄 하나는 조정 전표 하나에�
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it('치환은 자기 전표를 빼고 묻고, 남의 전표에 담긴 줄은 그 첨자와 전표 번호로 짚는다', async () => {
-    const { tx, findMany } = txWith([{
-      inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment: { inventory_adjustment_no: 'IA-9' },
-      item: { item_code: 'ITEM' }, lot: null,
-    }]);
+  it('치환은 자기 전표를 빼고 등록 상태 전표만 묻고, 결재 전 전표에 담긴 줄은 그 첨자와 전표 번호로 짚는다', async () => {
+    const { tx, findMany } = txWith([taken(9n, 'IA-9')]);
 
-    const error = await assertCountLinesFree(
+    const errors = await errorOf(assertCountLinesFree(
       tx, [line({ inventoryCountLineId: null }), line({ inventoryCountLineId: COUNT_LINE })], 'items', 55,
-    ).catch((caught: unknown) => caught);
+    ));
 
     expect(findMany.mock.calls[0][0].where).toMatchObject({
       inventory_count_line_id: { in: [BigInt(COUNT_LINE)] },
-      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      inventory_adjustment: { status_code: 'REGISTERED' },
       inventory_adjustment_id: { not: 55n },
     });
-    const [item] = ((error as ContractException).getResponse() as { errors: ErrorItem[] }).errors;
-    expect(item).toMatchObject({ field: 'items[1].inventoryCountLineId', code: 'STATE_LOCKED' });
-    expect(item.message).toContain('IA-9');
+    expect(errors?.[0]).toMatchObject({ field: 'items[1].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(errors?.[0].message).toContain('IA-9');
+  });
+
+  it.each([['PENDING'], ['APPROVED']])('결재가 %s 인 전표도 줄을 잡는다', async (status) => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [{ target_id: 9n, status_code: status }]);
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors?.[0].message).toContain('IA-9');
+  });
+
+  it('반려로만 끝난 전표는 줄을 놓아 준다 — 새 전표에 담을 수 있다(#451)', async () => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [{ target_id: 9n, status_code: 'REJECTED' }]);
+    await expect(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines')).resolves.toBeUndefined();
+  });
+
+  it('반려 뒤 다시 올려 결재 중이면 다시 잡는다', async () => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [
+      { target_id: 9n, status_code: 'REJECTED' }, { target_id: 9n, status_code: 'PENDING' },
+    ]);
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors).toHaveLength(1);
   });
 });

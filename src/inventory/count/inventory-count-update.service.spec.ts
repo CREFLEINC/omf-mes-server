@@ -31,7 +31,8 @@ describe('위치별 재고 실사 입력', () => {
       }),
     ).resolves.toEqual(RESPONSE);
 
-    expect(events[0]).toBe('lock');
+    // 실사 저장이 손댈 등록 전표를 실사 헤더보다 먼저 잠근다(omf-all-around#451 — 조정 쪽과 같은 순서).
+    expect(events.slice(0, 2)).toEqual(['adjustment-lock', 'lock']);
     expect(mockOf(tx.inventory_count_line.updateMany)).toHaveBeenCalledWith({
       where: { inventory_count_line_id: { in: [102n] } },
       data: {
@@ -453,11 +454,11 @@ describe('위치별 재고 실사 입력', () => {
   });
 });
 
-describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
+describe('결재 중인 차이 조정이 걸린 실사 줄 (omf-all-around#393 · #451)', () => {
   const LATER = '2026-09-09T05:00:00.000Z';
 
-  it('취소되지 않은 조정만 찾는다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+  it('등록 상태의 조정만 찾는다(반영 · 취소된 조정은 줄을 잡지 않는다 · #451)', async () => {
+    const { service, tx } = fixture({ hold101: 'PENDING' });
 
     await service.replaceWithin(tx, 91, body([
       line({ countedQty: 8, varianceReasonCode: 'COUNT_ERROR' }),
@@ -466,13 +467,13 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
     expect(mockOf(tx.inventory_adjustment_line.findMany)).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         inventory_count_line_id: { in: [101n, 102n] },
-        inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+        inventory_adjustment: { status_code: 'REGISTERED' },
       },
     }));
   });
 
   it('같은 수량 · 사유를 다시 보내면 통과하고 그 줄의 계수 기록은 건드리지 않는다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+    const { service, tx } = fixture({ hold101: 'PENDING' });
 
     await service.replaceWithin(tx, 91, body([
       line({ countedQty: 8, varianceReasonCode: 'COUNT_ERROR', countedAt: LATER }),
@@ -484,7 +485,7 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
   });
 
   it('수량을 바꾸면 STATE_LOCKED로 요청 전체를 거절한다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+    const { service, tx } = fixture({ hold101: 'PENDING' });
 
     await expect(service.replaceWithin(tx, 91, body([
       line({ countedQty: 9, varianceReasonCode: 'COUNT_ERROR' }),
@@ -500,7 +501,7 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
   });
 
   it('사유만 바꿔도 거절한다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+    const { service, tx } = fixture({ hold101: 'PENDING' });
     mockOf(tx.code_value.findMany).mockResolvedValue([
       { code: 'COUNT_ERROR', code_group: { group_code: 'VARIANCE_REASON' } },
       { code: 'MISPLACED', code_group: { group_code: 'VARIANCE_REASON' } },
@@ -519,7 +520,7 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
   });
 
   it('같은 수량에 사유를 생략하고 계수 시각만 새로 보내면 저장된 사유 유지로 보고 통과한다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+    const { service, tx } = fixture({ hold101: 'PENDING' });
 
     await expect(service.replaceWithin(tx, 91, body([
       line({ countedQty: 8, varianceReasonCode: undefined, countedAt: LATER }),
@@ -530,13 +531,110 @@ describe('차이 조정이 걸린 실사 줄 (omf-all-around#393)', () => {
   });
 
   it('그 줄을 빼고 보내 미실사로 되돌리려 하면 거절한다', async () => {
-    const { service, tx } = fixture({ adjusted101: true });
+    const { service, tx } = fixture({ hold101: 'PENDING' });
 
     await expect(service.replaceWithin(tx, 91, body([]), { appUserId: 71 })).rejects.toMatchObject({
       status: 400,
       response: { errors: [expect.objectContaining({ field: 'lines', code: 'STATE_LOCKED' })] },
     });
     expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+type Hold = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT' | 'POSTED';
+
+describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
+  // 101: 장부 10 · 센 수량 8 · 차이 -2 로 조정이 걸렸다. 반영됐으면 지금 재고는 8 이다.
+  const LATER = '2026-09-09T05:00:00.000Z';
+  const recount = (countedQty: number, varianceReasonCode?: string) =>
+    body([line({ countedQty, varianceReasonCode, countedAt: LATER })]);
+
+  it('승인됐지만 반영 전이면 결재 중과 같이 잠근다', async () => {
+    const { service, tx } = fixture({ hold101: 'APPROVED' });
+
+    await expect(service.replaceWithin(tx, 91, recount(9, 'COUNT_ERROR'), { appUserId: 71 })).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({ field: 'lines.0.countedQty', code: 'STATE_LOCKED' })] },
+    });
+    expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+  });
+
+  it('반영된 조정은 줄을 잡지 않는다 — 장부를 지금 재고로 다시 읽고 전표는 건드리지 않는다', async () => {
+    const { service, tx } = fixture({ hold101: 'POSTED', liveQty101: 8 });
+
+    await service.replaceWithin(tx, 91, recount(9, 'COUNT_ERROR'), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(expect.objectContaining({
+      where: { inventory_count_line_id: 101n },
+      data: expect.objectContaining({
+        system_qty: new Prisma.Decimal(8), counted_qty: new Prisma.Decimal(9), counted_at: new Date(LATER),
+      }),
+    }));
+    expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_adjustment.update).not.toHaveBeenCalled();
+  });
+
+  it('반려된 조정은 줄을 잡지 않는다 — 다시 세도 반려 전표는 그대로 둔다', async () => {
+    const { service, tx } = fixture({ hold101: 'REJECTED' });
+
+    await service.replaceWithin(tx, 91, recount(7, 'COUNT_ERROR'), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(expect.objectContaining({
+      where: { inventory_count_line_id: 101n },
+      data: expect.objectContaining({ counted_qty: new Prisma.Decimal(7) }),
+    }));
+    expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_adjustment_line.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('결재 전 등록 전표는 다시 센 차이로 조정 수량을 맞추고 전표 버전을 올린다', async () => {
+    const { service, tx } = fixture({ hold101: 'DRAFT', liveQty101: 10 });
+
+    await service.replaceWithin(tx, 91, recount(7, 'COUNT_ERROR'), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith(expect.objectContaining({
+      where: { inventory_count_line_id: 101n },
+      data: expect.objectContaining({ system_qty: new Prisma.Decimal(10), counted_qty: new Prisma.Decimal(7) }),
+    }));
+    expect(mockOf(tx.inventory_adjustment_line.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_line_id: 601n },
+      data: { adjustment_qty: new Prisma.Decimal(-3) },
+    });
+    expect(tx.inventory_adjustment_line.deleteMany).not.toHaveBeenCalled();
+    expect(mockOf(tx.inventory_adjustment.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_id: 501n },
+      data: { version_no: { increment: 1 } },
+    });
+  });
+
+  it('결재 전 등록 전표는 다시 센 차이가 0 이면 그 줄을 전표에서 뺀다', async () => {
+    const { service, tx } = fixture({ hold101: 'DRAFT', liveQty101: 10 });
+
+    await service.replaceWithin(tx, 91, recount(10), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_adjustment_line.deleteMany)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_line_id: { in: [601n] } },
+    });
+    expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_adjustment.update).toHaveBeenCalled();
+  });
+
+  it('결재 전 등록 전표가 잡은 줄도 빼고 보내 미실사로 되돌릴 수는 없다', async () => {
+    const { service, tx } = fixture({ hold101: 'DRAFT' });
+
+    await expect(service.replaceWithin(tx, 91, body([]), { appUserId: 71 })).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({ field: 'lines', code: 'STATE_LOCKED' })] },
+    });
+  });
+
+  it('결재 전 등록 전표라도 같은 값의 재전송이면 전표를 건드리지 않는다', async () => {
+    const { service, tx } = fixture({ hold101: 'DRAFT' });
+
+    await service.replaceWithin(tx, 91, body([line({ countedQty: 8, varianceReasonCode: 'COUNT_ERROR' })]), { appUserId: 71 });
+
+    expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
+    expect(tx.inventory_adjustment.update).not.toHaveBeenCalled();
   });
 });
 
@@ -565,7 +663,7 @@ function line(
 }
 
 function fixture(options: {
-  statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; adjusted101?: boolean;
+  statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; hold101?: Hold;
   uomScale?: number; liveQty101?: number; counted101?: boolean;
 } = {}): {
   service: InventoryCountUpdateService;
@@ -574,8 +672,9 @@ function fixture(options: {
   events: string[];
 } {
   const events: string[] = [];
+  const hold = options.hold101;
   const existing = [
-    options.adjusted101 === true
+    hold !== undefined
       ? { ...existingLine(101n, 1, 21n, 31n, 10), counted: true, counted_qty: new Prisma.Decimal(8),
           variance_qty: new Prisma.Decimal(-2), variance_reason_code: 'COUNT_ERROR' }
       : options.counted101 === true
@@ -587,6 +686,10 @@ function fixture(options: {
   const tx = {
     $queryRaw: jest.fn(async (strings: TemplateStringsArray) => {
       const sql = strings.join('?');
+      if (sql.includes('FOR UPDATE OF a')) {
+        events.push('adjustment-lock');
+        return [];
+      }
       if (sql.includes('FROM inventory.inventory_count\n')) {
         events.push('lock');
         return [
@@ -647,10 +750,25 @@ function fixture(options: {
     },
     inventory_count: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     inventory_adjustment_line: {
-      findMany: jest.fn().mockResolvedValue(options.adjusted101 === true
-        ? [{ inventory_count_line_id: 101n, item: { item_code: 'A-21' }, lot: { lot_no: 'L-31' } }]
-        : []),
+      // 실사 줄을 잡은 조정 찾기(등록 상태만) · 전표 줄 읽기(재맞춤) 두 갈래다.
+      findMany: jest.fn(async (args: { where: { inventory_adjustment_id?: bigint } }) => {
+        if (args.where.inventory_adjustment_id !== undefined) {
+          return [{ inventory_adjustment_line_id: 601n, inventory_count_line_id: 101n }];
+        }
+        return hold === undefined || hold === 'POSTED' ? [] : [{
+          inventory_count_line_id: 101n, inventory_adjustment_id: 501n,
+          inventory_adjustment: { inventory_adjustment_no: 'IA-501' },
+          item: { item_code: 'A-21' }, lot: { lot_no: 'L-31' },
+        }];
+      }),
+      update: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    approval_request: {
+      findMany: jest.fn().mockResolvedValue(hold === undefined || hold === 'POSTED' || hold === 'DRAFT'
+        ? [] : [{ target_id: 501n, status_code: hold }]),
+    },
+    inventory_adjustment: { update: jest.fn().mockResolvedValue({}) },
   } as unknown as Prisma.TransactionClient;
   const queries = {
     linesWithin: jest.fn().mockResolvedValue(RESPONSE),

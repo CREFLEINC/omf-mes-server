@@ -518,7 +518,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     expect(resaved.body.items[0]).not.toHaveProperty('systemQty');
   });
 
-  it('차이 조정이 등록된 줄은 수량을 바꾸면 400 STATE_LOCKED 이고 같은 수량 재전송은 통과한다(#393)', async () => {
+  it('결재 중인 차이 조정이 걸린 줄은 수량을 바꾸면 400 STATE_LOCKED 이고 같은 수량 재전송은 통과한다(#393 · #451)', async () => {
     const base = {
       locationId: location1Id,
       businessDate: '2026-09-09',
@@ -1135,6 +1135,19 @@ describe('재고 실사 조회·생성 (e2e)', () => {
         reason_code: 'COUNT_VARIANCE',
       },
     });
+    // 결재 중인 조정만 실사 줄을 잠근다 — 결재 전 등록 전표는 다시 세면 수량을 맞춘다(omf-all-around#451).
+    await prisma.approval_request.create({
+      data: {
+        approval_request_no: `${PREFIX}-AP-REGISTERED`,
+        approval_type_code: 'INVENTORY_ADJUSTMENT',
+        target_type_code: 'INVENTORY_ADJUSTMENT',
+        target_id: registeredAdjustment.inventory_adjustment_id,
+        requested_by: userId,
+        requested_at: AT,
+        status_code: 'PENDING',
+        reason: '실사 차이 조정',
+      },
+    });
 
     const zeroClose = await prisma.inventory_count.create({
       data: {
@@ -1239,6 +1252,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
   }
 
   async function cleanup(): Promise<void> {
+    await prisma.approval_request.deleteMany({ where: { approval_request_no: { startsWith: PREFIX } } });
     await prisma.$executeRawUnsafe(
       `DELETE FROM inventory.inventory_adjustment_line WHERE inventory_adjustment_id IN
        (SELECT inventory_adjustment_id FROM inventory.inventory_adjustment

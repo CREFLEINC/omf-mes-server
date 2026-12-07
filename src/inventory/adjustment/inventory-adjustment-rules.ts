@@ -38,42 +38,91 @@ export async function lockLinkedCount(
        FOR UPDATE`;
 }
 
+/** 실사 줄을 잡은 조정 — 결재 중 · 승인됨(반영 전)은 `LOCKED`, 결재를 올리지 않은 등록 전표는 `DRAFT`. */
+export interface CountLineHold {
+  state: 'LOCKED' | 'DRAFT';
+  inventoryAdjustmentId: bigint;
+  inventoryAdjustmentNo: string;
+  label: string;
+}
+
 /**
- * 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다(omf-all-around#411) — 두 번 담기면 같은 실사 차이가
- * 재고에 두 번 반영된다. 치환은 자기 전표(`exceptAdjustmentId`)에 이미 담긴 줄을 다시 보낼 수 있다.
+ * 실사 줄을 «잡고 있는» 조정 전표(omf-all-around#451) — 등록 상태이고 결재가 반려로 끝나지 않은 것만 잡는다.
+ * 반영된 전표는 이미 재고를 맞췄고, 반려된 전표는 다시 올리기 전까지 반영될 수 없어 그 줄을 놓아 준다.
+ * 결재 판정은 `assertApproved` 와 같이 요청 전부를 본다 — 진행 중이나 승인이 하나라도 있으면 `LOCKED`.
+ * 한 줄을 여럿이 잡으면 `LOCKED` 가 이긴다.
  */
-export async function assertCountLinesFree(
-  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line'>,
-  lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
-  array: 'lines' | 'items',
+export async function countLineHolds(
+  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line' | 'approval_request'>,
+  countLineIds: bigint[],
   exceptAdjustmentId?: number,
-): Promise<void> {
-  const ids = lines.flatMap((line) => line.inventoryCountLineId == null ? [] : [BigInt(line.inventoryCountLineId)]);
-  if (ids.length === 0) return;
-  const taken = await tx.inventory_adjustment_line.findMany({
+): Promise<Map<bigint, CountLineHold>> {
+  if (countLineIds.length === 0) return new Map();
+  const rows = await tx.inventory_adjustment_line.findMany({
     where: {
-      inventory_count_line_id: { in: ids },
-      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      inventory_count_line_id: { in: countLineIds },
+      inventory_adjustment: { status_code: REGISTERED },
       ...(exceptAdjustmentId === undefined ? {} : { inventory_adjustment_id: { not: BigInt(exceptAdjustmentId) } }),
     },
     select: {
       inventory_count_line_id: true,
+      inventory_adjustment_id: true,
       inventory_adjustment: { select: { inventory_adjustment_no: true } },
       item: { select: { item_code: true } },
       lot: { select: { lot_no: true } },
     },
   });
-  if (taken.length === 0) return;
-  const byLine = new Map(taken.map((row) => [Number(row.inventory_count_line_id), row]));
+  if (rows.length === 0) return new Map();
+  const requests = await tx.approval_request.findMany({
+    where: {
+      target_type_code: TARGET_TYPE,
+      approval_type_code: APPROVAL_TYPE,
+      target_id: { in: [...new Set(rows.map((row) => row.inventory_adjustment_id))] },
+    },
+    select: { target_id: true, status_code: true },
+  });
+  const stateOf = (adjustmentId: bigint): CountLineHold['state'] | null => {
+    const statuses = requests.filter((request) => request.target_id === adjustmentId).map((request) => request.status_code);
+    if (statuses.length === 0) return 'DRAFT';
+    return statuses.some((status) => status === 'PENDING' || status === 'APPROVED') ? 'LOCKED' : null;
+  };
+  const holds = new Map<bigint, CountLineHold>();
+  for (const row of rows) {
+    const state = stateOf(row.inventory_adjustment_id);
+    if (state === null || row.inventory_count_line_id === null) continue;
+    if (holds.get(row.inventory_count_line_id)?.state === 'LOCKED') continue;
+    holds.set(row.inventory_count_line_id, {
+      state,
+      inventoryAdjustmentId: row.inventory_adjustment_id,
+      inventoryAdjustmentNo: row.inventory_adjustment.inventory_adjustment_no,
+      label: row.lot === null ? row.item.item_code : `${row.item.item_code} · ${row.lot.lot_no}`,
+    });
+  }
+  return holds;
+}
+
+/**
+ * 실사 줄 하나는 그 줄을 잡은 조정 전표 하나에만 담긴다(omf-all-around#411 · #451) — 두 번 담기면 같은 실사 차이가
+ * 재고에 두 번 반영된다. 반영 · 반려된 전표는 잡지 않는다(`countLineHolds`). 치환은 자기 전표(`exceptAdjustmentId`)에
+ * 이미 담긴 줄을 다시 보낼 수 있다.
+ */
+export async function assertCountLinesFree(
+  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line' | 'approval_request'>,
+  lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
+  array: 'lines' | 'items',
+  exceptAdjustmentId?: number,
+): Promise<void> {
+  const ids = lines.flatMap((line) => line.inventoryCountLineId == null ? [] : [BigInt(line.inventoryCountLineId)]);
+  const holds = await countLineHolds(tx, ids, exceptAdjustmentId);
+  if (holds.size === 0) return;
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
-    const row = line.inventoryCountLineId == null ? undefined : byLine.get(line.inventoryCountLineId);
-    if (row === undefined) return;
-    const label = row.lot === null ? row.item.item_code : `${row.item.item_code} · ${row.lot.lot_no}`;
+    const hold = line.inventoryCountLineId == null ? undefined : holds.get(BigInt(line.inventoryCountLineId));
+    if (hold === undefined) return;
     errors.push(field(
       `${array}[${index}].inventoryCountLineId`,
       ERROR_CODE.STATE_LOCKED,
-      `이미 조정 전표 ${row.inventory_adjustment.inventory_adjustment_no}에 담긴 실사 차이입니다. (${label})`,
+      `이미 조정 전표 ${hold.inventoryAdjustmentNo}에 담긴 실사 차이입니다. (${hold.label})`,
     ));
   });
   throw new ContractException(HttpStatus.BAD_REQUEST, errors);

@@ -8,7 +8,13 @@ import { PagedResponse } from '../../common/pagination';
 import { InventoryCountQueryService } from './inventory-count-query.service';
 import { snapshotOf } from './inventory-count-create.service';
 import { InventoryCountLineView } from './inventory-count-view';
-import { AdjustedLines, adjustedLinesOf, guardAdjustedLines } from './inventory-count-adjusted-guard';
+import { realignDraftsToCount } from '../adjustment/count-book-guard';
+import {
+  AdjustedLines,
+  adjustedLinesOf,
+  guardAdjustedLines,
+  lockRegisteredAdjustmentsAt,
+} from './inventory-count-adjusted-guard';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 
@@ -60,6 +66,7 @@ export class InventoryCountUpdateService {
   ): Promise<PagedResponse<InventoryCountLineView>> {
     assertMoments(input);
     assertRequestDimensions(input);
+    await lockRegisteredAdjustmentsAt(tx, inventoryCountId, input.locationId);
     const count = await lockCount(tx, inventoryCountId, context.version);
     assertWritableStatus(count.status_code);
     await assertLocation(tx, input.locationId, count.warehouse_id);
@@ -76,7 +83,7 @@ export class InventoryCountUpdateService {
     const snapshot = input.lines.length > 0 ? await snapshotOf(tx, count.warehouse_id) : [];
     const adjusted = await adjustedLinesOf(tx, existing);
     const prepared = prepareLines(existing, input.lines, snapshot, countedActor,
-      context.appUserId ?? null, count.blind_count, adjusted);
+      context.appUserId ?? null, count.blind_count, adjusted.locked);
     await assertCodeValues(tx, prepared.codeChecks);
     const updates = guardAdjustedLines(existing, input.lines, prepared, adjusted);
 
@@ -98,6 +105,13 @@ export class InventoryCountUpdateService {
         data: update.data,
       });
     }
+    // 결재 전 전표가 잡은 줄을 다시 셌으면 그 전표 수량을 새 차이로 맞춘다(omf-all-around#451).
+    await realignDraftsToCount(tx, updates.flatMap((update) => {
+      const hold = adjusted.drafts.get(update.inventoryCountLineId);
+      if (hold === undefined) return [];
+      const variance = (update.data.counted_qty as Prisma.Decimal).minus(update.data.system_qty as Prisma.Decimal);
+      return [{ countLineId: update.inventoryCountLineId, inventoryAdjustmentId: hold.inventoryAdjustmentId, variance }];
+    }));
     if (prepared.creates.length > 0) {
       const last = await tx.inventory_count_line.aggregate({
         where: { inventory_count_id: count.inventory_count_id },

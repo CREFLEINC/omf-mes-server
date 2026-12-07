@@ -2,7 +2,13 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ErrorItem } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertCountBookCurrent, CountLinkedLine, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
+import {
+  assertCountBookCurrent,
+  assertResubmittable,
+  CountLinkedLine,
+  realignStaleDraft,
+  refreshStaleCountBooks,
+} from './count-book-guard';
 
 const line = (overrides: Partial<CountLinkedLine> = {}): CountLinkedLine => ({
   inventoryCountLineId: 7n,
@@ -73,6 +79,7 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
           on_hand_qty: new Prisma.Decimal(onHandQty), item_code: 'ITEM-21', lot_no: 'LOT-31',
         }]),
       inventory_adjustment_line: { findMany: jest.fn().mockResolvedValue(taken) },
+      approval_request: { findMany: jest.fn().mockResolvedValue([]) },
       inventory_count_line: { update },
     };
     const prisma = { $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx) } as unknown as PrismaService;
@@ -101,7 +108,7 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
 
   it('이미 다른 조정 전표에 담긴 실사 줄이면 장부를 건드리지 않고 막는다', async () => {
     const { prisma, update } = prismaWith(472, [{
-      inventory_count_line_id: 3n, inventory_adjustment: { inventory_adjustment_no: 'IA-1' },
+      inventory_count_line_id: 3n, inventory_adjustment_id: 11n, inventory_adjustment: { inventory_adjustment_no: 'IA-1' },
       item: { item_code: 'ITEM-21' }, lot: { lot_no: 'LOT-31' },
     }]);
 
@@ -195,3 +202,61 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
     expect(calls.headerUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe('반려 뒤 다시 상신 — 실사 차이가 바뀌었으면 막는다(omf-all-around#451)', () => {
+  /** 전표 11 · 실사 줄 7 에 -5 를 담았다. */
+  const setup = ({ requests, variance = -5, newer = [] }: { requests: string[]; variance?: number; newer?: unknown[] }) => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      approval_request: { findMany: jest.fn().mockResolvedValue(requests.map((status_code) => ({ status_code }))) },
+      inventory_adjustment_line: {
+        findMany: jest.fn()
+          .mockResolvedValueOnce([{
+            inventory_count_line_id: 7n, adjustment_qty: new Prisma.Decimal(-5),
+            item: { item_code: 'ITEM-21' }, lot: { lot_no: 'LOT-31' },
+            inventory_count_line: { inventory_count_id: 1n, variance_qty: new Prisma.Decimal(-5) },
+          }])
+          .mockResolvedValueOnce(newer),
+      },
+      inventory_count_line: {
+        findMany: jest.fn().mockResolvedValue([{ inventory_count_line_id: 7n, variance_qty: new Prisma.Decimal(variance) }]),
+      },
+    } as unknown as Prisma.TransactionClient;
+    return tx;
+  };
+
+  it('처음 상신 · 결재 중 · 승인이 걸린 전표는 묻지 않는다', async () => {
+    for (const requests of [[], ['PENDING'], ['REJECTED', 'APPROVED']]) {
+      const tx = setup({ requests, variance: -2 });
+      await expect(assertResubmittable(tx, 11)).resolves.toBeUndefined();
+      expect(tx.inventory_adjustment_line.findMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('반려 뒤 실사 차이가 그대로면 다시 올릴 수 있다 — 실사 헤더를 잠그고 본다', async () => {
+    const tx = setup({ requests: ['REJECTED'] });
+    await expect(assertResubmittable(tx, 11)).resolves.toBeUndefined();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('반려 뒤 다시 세어 차이가 바뀌었으면 막는다', async () => {
+    await expect(assertResubmittable(setup({ requests: ['REJECTED'], variance: -2 }), 11)).rejects.toMatchObject({
+      status: 400,
+      response: { errors: [expect.objectContaining({
+        field: 'lines', code: 'STATE_LOCKED', message: expect.stringContaining('ITEM-21 · LOT-31'),
+      })] },
+    });
+  });
+
+  it('반려 뒤 다른 전표가 그 차이를 담았으면 막는다 — 같은 차이가 두 번 반영되지 않게', async () => {
+    const tx = setup({ requests: ['REJECTED'], newer: [{ inventory_count_line_id: 7n }] });
+    await expect(assertResubmittable(tx, 11)).rejects.toMatchObject({ status: 400 });
+    expect(mockCall(tx.inventory_adjustment_line.findMany, 1).where).toMatchObject({
+      inventory_count_line_id: { in: [7n] }, inventory_adjustment_id: { gt: 11n },
+    });
+  });
+});
+
+function mockCall(fn: unknown, index: number): { where: unknown } {
+  return (fn as jest.Mock).mock.calls[index][0] as { where: unknown };
+}
