@@ -105,7 +105,7 @@ export class InventoryCountUpdateService {
         data: update.data,
       });
     }
-    // 결재 전 전표가 잡은 줄을 다시 셌으면 그 전표 수량을 새 차이로 맞춘다(omf-all-around#451).
+    // 결재 전 · 반려 전표가 잡은 줄을 다시 셌으면 그 전표 수량을 새 차이로 맞춘다(omf-all-around#451).
     await realignDraftsToCount(tx, updates.flatMap((update) => {
       const hold = adjusted.drafts.get(update.inventoryCountLineId);
       if (hold === undefined) return [];

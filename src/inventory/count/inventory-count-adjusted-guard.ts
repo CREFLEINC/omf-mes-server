@@ -11,12 +11,12 @@ export type AdjustedLines = Map<bigint, string>;
 export interface CountLineHoldsByState {
   /** 결재 중 · 승인됨(반영 전) 조정이 잡은 줄 → 「품목코드 · LOT」. 종전대로 잠근다. */
   locked: AdjustedLines;
-  /** 결재를 올리지 않은 등록 전표가 잡은 줄 → 그 전표. 다시 셀 수 있고, 그 전표 수량을 새 차이로 맞춘다. */
+  /** 결재를 올리지 않았거나 반려된 등록 전표가 잡은 줄 → 그 전표. 다시 셀 수 있고, 그 전표 수량을 새 차이로 맞춘다. */
   drafts: Map<bigint, CountLineHold>;
 }
 
 /**
- * 실사 줄을 잡은 조정을 상태별로 가른다(omf-all-around#451). 반영 · 반려된 조정은 줄을 잡지 않아 어느 쪽에도 없다 —
+ * 실사 줄을 잡은 조정을 상태별로 가른다(omf-all-around#451). 반영된 조정은 줄을 잡지 않아 어느 쪽에도 없다 —
  * 그 줄은 다른 줄처럼 다시 셀 수 있다(장부는 지금 재고로 다시 읽는다 · #411).
  */
 export async function adjustedLinesOf(
@@ -75,7 +75,7 @@ export function guardAdjustedLines(
     `차이 조정이 등록된 줄은 차이 사유를 바꿀 수 없습니다. 사유는 재고조정에서 바로잡으세요. (${label})`;
   const byId = new Map(existing.map((line) => [line.inventory_count_line_id, line]));
   const errors: ErrorItem[] = [];
-  // 결재 전 전표가 잡은 줄도 빼고 보낼 수는 없다 — 전표가 세지 않은 줄의 차이를 들고 남는다.
+  // 결재 전 · 반려 전표가 잡은 줄도 빼고 보낼 수는 없다 — 전표가 세지 않은 줄의 차이를 들고 남는다.
   for (const id of prepared.omittedIds) {
     const label = adjusted.get(id) ?? drafts.get(id)?.label;
     if (label !== undefined && byId.get(id)?.counted === true) {

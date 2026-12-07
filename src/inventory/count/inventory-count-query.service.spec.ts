@@ -93,7 +93,7 @@ describe('재고 실사 조회 규칙', () => {
     });
   });
 
-  it('차이 줄 상태 — 센 뒤 반영되고 그 수량이 지금 차이와 같아야 끝난 것으로 보고, 반려만 있는 전표는 잡지 않는다(#451)', async () => {
+  it('차이 줄 상태 — 센 뒤 반영되고 그 수량이 지금 차이와 같아야 끝난 것으로 보고, 등록 상태 전표는 결재와 상관없이 잡는다(#451)', async () => {
     const $queryRaw = jest.fn().mockResolvedValue([]);
 
     await varianceLineStates({ $queryRaw } as unknown as Prisma.TransactionClient, 19n);
@@ -103,7 +103,7 @@ describe('재고 실사 조회 규칙', () => {
     expect(sql).toContain("a.status_code = 'POSTED'");
     expect(sql).toContain('a.updated_at >= c.counted_at');
     expect(sql).toContain('SUM(same.adjustment_qty)');
-    expect(sql).toContain("r.status_code IN ('PENDING', 'APPROVED')");
+    expect(sql).not.toContain('approval_request');
     expect(sql).toContain('c.variance_qty <> 0');
     expect(values).toEqual([19n]);
   });

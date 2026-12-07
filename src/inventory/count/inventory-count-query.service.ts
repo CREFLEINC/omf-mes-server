@@ -235,7 +235,7 @@ export interface VarianceLineState {
   inventory_count_line_id: bigint;
   /** 마지막으로 센 뒤 반영된 조정이 지금 차이만큼을 맞췄다 — 그 차이는 끝났다. */
   done: boolean;
-  /** 결재 전 · 결재 중 · 승인된(반영 전) 등록 조정이 잡고 있다(반려로 끝난 전표는 잡지 않는다). */
+  /** 등록 상태(결재 전 · 결재 중 · 승인 · 반려)의 조정이 잡고 있다. */
   held: boolean;
 }
 
@@ -246,7 +246,7 @@ export interface VarianceLineState {
  * 업무 시각(분 단위)이라 쓰지 않는다. 그 전표가 이 줄에 실은 수량이 지금 차이와 같아야 한다 — 시각이 어긋나도 옛 반영이
  * 새 차이를 끝낸 것으로 보이지 않게. 아니라고 잘못 보면 그 줄이 조정 창에 다시 실리고, 등록 직전 장부 검사가 장부를 지금
  * 재고로 다시 맞춰 차이를 없앤다(`refreshStaleCountBooks`) — 두 번 반영되지는 않는다.
- * 결재 판정은 `countLineHolds` 와 같다 — 진행 중 · 승인이 하나라도 있거나 결재가 없으면 잡고, 반려만 있으면 놓는다.
+ * 등록 상태 전표는 결재와 상관없이 잡는다(`countLineHolds` 와 같다).
  */
 export async function varianceLineStates(
   prisma: Pick<Prisma.TransactionClient, '$queryRaw'>,
@@ -268,16 +268,7 @@ export async function varianceLineStates(
                      FROM inventory.inventory_adjustment_line al
                      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
                     WHERE al.inventory_count_line_id = c.inventory_count_line_id
-                      AND a.status_code = 'REGISTERED'
-                      AND (NOT EXISTS (SELECT 1 FROM app.approval_request r
-                                        WHERE r.target_type_code = 'INVENTORY_ADJUSTMENT'
-                                          AND r.approval_type_code = 'INVENTORY_ADJUSTMENT'
-                                          AND r.target_id = a.inventory_adjustment_id)
-                           OR EXISTS (SELECT 1 FROM app.approval_request r
-                                       WHERE r.target_type_code = 'INVENTORY_ADJUSTMENT'
-                                         AND r.approval_type_code = 'INVENTORY_ADJUSTMENT'
-                                         AND r.target_id = a.inventory_adjustment_id
-                                         AND r.status_code IN ('PENDING', 'APPROVED')))) AS held
+                      AND a.status_code = 'REGISTERED') AS held
       FROM inventory.inventory_count_line c
      WHERE c.inventory_count_id = ${inventoryCountId}
        AND c.counted

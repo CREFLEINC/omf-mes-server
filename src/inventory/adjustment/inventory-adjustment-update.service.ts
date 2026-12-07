@@ -15,7 +15,6 @@ import {
   assertCountLinesFree,
   lockLinkedCount,
 } from './inventory-adjustment-rules';
-import { assertResubmittable } from './count-book-guard';
 import { InventoryAdjustmentLineView, inventoryAdjustmentLineView } from './inventory-adjustment-view';
 
 /** 1↔2 맞바꾸기가 `uq_inventory_adjustment_line`(`condeferrable=f`)을 «중간 상태»에서 깬다 —
@@ -179,7 +178,6 @@ export class InventoryAdjustmentUpdateService {
       // ⚠ 계약이 `:request-approval` 에 상태 조건을 «안 적었다» — 전기된 전표의 상신은
       //   무의미하므로 막는다(README §2 2단계 기준 2 「거부하는 쪽」).
       assertRegistered(locked.status_code, '상신할');
-      await assertResubmittable(tx, inventoryAdjustmentId);
       // 「진행 중인 요청이 이미 있으면 400」·결재선 선택·단계 전개를 코어가 한 번에 한다.
       const created = await this.approvals.request(tx, {
         approvalRequestNo,

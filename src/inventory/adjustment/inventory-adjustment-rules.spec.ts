@@ -421,9 +421,10 @@ describe('assertCountLinesFree — 실사 줄은 그 줄을 잡은 조정 전표
     expect(errors?.[0].message).toContain('IA-9');
   });
 
-  it('반려로만 끝난 전표는 줄을 놓아 준다 — 새 전표에 담을 수 있다(#451)', async () => {
+  it('반려된 전표도 줄을 잡는다 — 다시 센 수량으로 맞춰 다시 상신하므로 새 전표에 담지 않는다(#451)', async () => {
     const { tx } = txWith([taken(9n, 'IA-9')], [{ target_id: 9n, status_code: 'REJECTED' }]);
-    await expect(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines')).resolves.toBeUndefined();
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors?.[0].message).toContain('IA-9');
   });
 
   it('반려 뒤 다시 올려 결재 중이면 다시 잡는다', async () => {

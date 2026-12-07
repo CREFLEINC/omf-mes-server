@@ -574,8 +574,8 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
     expect(tx.inventory_adjustment.update).not.toHaveBeenCalled();
   });
 
-  it('반려된 조정은 줄을 잡지 않는다 — 다시 세도 반려 전표는 그대로 둔다', async () => {
-    const { service, tx } = fixture({ hold101: 'REJECTED' });
+  it('반려된 등록 전표도 결재 전과 같이 다시 센 차이로 조정 수량을 맞춘다 — 그 수량으로 다시 상신한다', async () => {
+    const { service, tx } = fixture({ hold101: 'REJECTED', liveQty101: 10 });
 
     await service.replaceWithin(tx, 91, recount(7, 'COUNT_ERROR'), { appUserId: 71 });
 
@@ -583,8 +583,14 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
       where: { inventory_count_line_id: 101n },
       data: expect.objectContaining({ counted_qty: new Prisma.Decimal(7) }),
     }));
-    expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
-    expect(tx.inventory_adjustment_line.deleteMany).not.toHaveBeenCalled();
+    expect(mockOf(tx.inventory_adjustment_line.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_line_id: 601n },
+      data: { adjustment_qty: new Prisma.Decimal(-3) },
+    });
+    expect(mockOf(tx.inventory_adjustment.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_id: 501n },
+      data: { version_no: { increment: 1 } },
+    });
   });
 
   it('결재 전 등록 전표는 다시 센 차이로 조정 수량을 맞추고 전표 버전을 올린다', async () => {

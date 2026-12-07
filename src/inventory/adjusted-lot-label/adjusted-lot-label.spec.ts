@@ -4,7 +4,12 @@ import type { DocumentIssueWriteService } from '../../app/document-issue/documen
 import type { DocumentIssueWriteContext } from '../../app/document-issue/document-issue-write-context';
 import { ContractException } from '../../common/errors';
 import { AdjustedLotLabelIssueService, remarksOf } from './adjusted-lot-label-issue.service';
-import { AdjustedLotLabelQueryService, AdjustedLotRow, adjustedLotLabelView } from './adjusted-lot-label-query.service';
+import {
+  AdjustedLotLabelQueryService,
+  AdjustedLotRow,
+  adjustedLotLabelView,
+  adjustedLotsSql,
+} from './adjusted-lot-label-query.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 
 const row = (over: Partial<AdjustedLotRow> = {}): AdjustedLotRow => ({
@@ -110,5 +115,34 @@ describe('예전 라벨 수량(omf-all-around#408)', () => {
 
     expect(previous.get(500n)?.toNumber()).toBe(470);
     expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('실사로 다시 맞춘 조정 뒤 수량 변경 라벨(omf-all-around#451)', () => {
+  it('LOT 마다 가장 나중에 원장에 반영된 조정 하나를 싣고, 그 뒤 라벨이 없으면 출력 대기다', () => {
+    const sql = adjustedLotsSql(1n, 12n);
+    const text = sql.strings.join('?');
+
+    // 반영(POSTED)만 본다 — 등록 · 반려 전표의 수량을 고쳐도 반영 전에는 줄이 서지 않는다.
+    expect(text).toContain("a.status_code = 'POSTED'");
+    expect(text).toContain('ORDER BY al.lot_id, COALESCE(t.created_at, a.updated_at) DESC');
+    expect(text).toContain('x.last_issued_at < adj.posted_at');
+    // 수량은 조정 수량이 아니라 지금 창고 재고 합이다 — 다시 맞춘 전표를 반영하면 실사 수량이 된다.
+    expect(text).toContain('SUM(b.on_hand_qty) AS qty');
+  });
+
+  it('이 화면 라벨을 찍은 뒤 남은 차이 조정이 또 반영되면 예전 수량은 그때 재고, 수량은 지금 재고다', async () => {
+    // 495 로 반영 → 라벨 → 다시 세어 493, 새 조정 -2 반영. 라벨 뒤 원장 증감 -2.
+    const queryRaw = jest.fn().mockResolvedValue([{ lot_id: 500n, delta: new Prisma.Decimal(-2) }]);
+    const service = new AdjustedLotLabelQueryService({ $queryRaw: queryRaw } as unknown as PrismaService);
+    const previousQtyOf = (service as unknown as {
+      previousQtyOf: (rows: AdjustedLotRow[], warehouseId: bigint) => Promise<Map<bigint, Prisma.Decimal>>;
+    }).previousQtyOf.bind(service);
+    const latest = row({ qty: new Prisma.Decimal(493), printed_own: true, inventory_adjustment_no: 'IA-NEW', inventory_count_id: 3n });
+
+    const previous = await previousQtyOf([latest], 12n);
+    const view = adjustedLotLabelView(latest, { suppliers: new Map(), workOrders: new Map(), previous });
+
+    expect(view).toMatchObject({ qty: 493, previousQty: 495, adjustment: { inventoryAdjustmentNo: 'IA-NEW', fromCount: true } });
   });
 });

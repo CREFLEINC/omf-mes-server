@@ -38,7 +38,7 @@ export async function lockLinkedCount(
        FOR UPDATE`;
 }
 
-/** 실사 줄을 잡은 조정 — 결재 중 · 승인됨(반영 전)은 `LOCKED`, 결재를 올리지 않은 등록 전표는 `DRAFT`. */
+/** 실사 줄을 잡은 조정 — 결재 중 · 승인됨(반영 전)은 `LOCKED`, 결재를 올리지 않았거나 반려된 등록 전표는 `DRAFT`. */
 export interface CountLineHold {
   state: 'LOCKED' | 'DRAFT';
   inventoryAdjustmentId: bigint;
@@ -47,9 +47,9 @@ export interface CountLineHold {
 }
 
 /**
- * 실사 줄을 «잡고 있는» 조정 전표(omf-all-around#451) — 등록 상태이고 결재가 반려로 끝나지 않은 것만 잡는다.
- * 반영된 전표는 이미 재고를 맞췄고, 반려된 전표는 다시 올리기 전까지 반영될 수 없어 그 줄을 놓아 준다.
- * 결재 판정은 `assertApproved` 와 같이 요청 전부를 본다 — 진행 중이나 승인이 하나라도 있으면 `LOCKED`.
+ * 실사 줄을 «잡고 있는» 조정 전표(omf-all-around#451) — 등록 상태의 전표다. 반영된 전표는 이미 재고를 맞춰 잡지 않는다.
+ * 결재 판정은 `assertApproved` 와 같이 요청 전부를 본다 — 진행 중이나 승인이 하나라도 있으면 `LOCKED`, 없거나 반려뿐이면
+ * `DRAFT`(다시 세면 그 전표 수량을 맞추고, 반려 전표는 맞춘 수량으로 다시 상신한다).
  * 한 줄을 여럿이 잡으면 `LOCKED` 가 이긴다.
  */
 export async function countLineHolds(
@@ -81,15 +81,13 @@ export async function countLineHolds(
     },
     select: { target_id: true, status_code: true },
   });
-  const stateOf = (adjustmentId: bigint): CountLineHold['state'] | null => {
-    const statuses = requests.filter((request) => request.target_id === adjustmentId).map((request) => request.status_code);
-    if (statuses.length === 0) return 'DRAFT';
-    return statuses.some((status) => status === 'PENDING' || status === 'APPROVED') ? 'LOCKED' : null;
-  };
+  const stateOf = (adjustmentId: bigint): CountLineHold['state'] =>
+    requests.some((request) => request.target_id === adjustmentId
+      && (request.status_code === 'PENDING' || request.status_code === 'APPROVED')) ? 'LOCKED' : 'DRAFT';
   const holds = new Map<bigint, CountLineHold>();
   for (const row of rows) {
     const state = stateOf(row.inventory_adjustment_id);
-    if (state === null || row.inventory_count_line_id === null) continue;
+    if (row.inventory_count_line_id === null) continue;
     if (holds.get(row.inventory_count_line_id)?.state === 'LOCKED') continue;
     holds.set(row.inventory_count_line_id, {
       state,
@@ -103,7 +101,7 @@ export async function countLineHolds(
 
 /**
  * 실사 줄 하나는 그 줄을 잡은 조정 전표 하나에만 담긴다(omf-all-around#411 · #451) — 두 번 담기면 같은 실사 차이가
- * 재고에 두 번 반영된다. 반영 · 반려된 전표는 잡지 않는다(`countLineHolds`). 치환은 자기 전표(`exceptAdjustmentId`)에
+ * 재고에 두 번 반영된다. 반영된 전표는 잡지 않는다(`countLineHolds`). 치환은 자기 전표(`exceptAdjustmentId`)에
  * 이미 담긴 줄을 다시 보낼 수 있다.
  */
 export async function assertCountLinesFree(

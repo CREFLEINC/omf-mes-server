@@ -246,10 +246,10 @@ async function realignAdjustmentLines(
 }
 
 /**
- * 실사 저장(같은 트랜잭션) — 결재를 올리지 않은 등록 전표가 잡은 줄을 다시 셌으면, 그 전표의 조정 수량을 새 차이
+ * 실사 저장(같은 트랜잭션) — 결재를 올리지 않았거나 반려된 등록 전표가 잡은 줄을 다시 셌으면, 그 전표의 조정 수량을 새 차이
  * (실사 수량 − 다시 읽은 장부)로 맞춘다. 차이가 없어진 줄은 전표에서 뺀다(omf-all-around#451 · #412 와 같은 규칙).
  * 줄이 모두 빠진 전표는 `realignStaleDraft` 와 같이 빈 등록 전표로 남는다 — 반영은 「라인 1건 이상」에서 막히고 실사 줄을 잡지 않는다.
- * 전표 버전을 올린다 — 낡은 화면의 반영 · 상신은 409 로 다시 읽게 한다.
+ * 전표 버전을 올린다 — 낡은 화면의 반영 · 상신은 409 로 다시 읽게 한다. 반려 전표는 맞춘 수량으로 다시 상신한다.
  */
 export async function realignDraftsToCount(
   tx: Prisma.TransactionClient,
@@ -273,61 +273,3 @@ export async function realignDraftsToCount(
   }
 }
 
-/**
- * 반려 뒤 다시 상신(같은 트랜잭션) — 반려된 전표는 실사 줄을 놓아 주므로(omf-all-around#451) 그 사이 줄을 다시 세었거나
- * 다른 전표가 그 차이를 담았을 수 있다. 그런 전표를 다시 올려 승인되면 옛 차이가 그대로(또는 두 번) 반영된다 — 막는다.
- * 반려로만 끝난 전표만 묻는다 — 처음 상신 · 결재 중 · 승인된 전표는 줄을 잡고 있어 바뀔 수 없었다.
- */
-export async function assertResubmittable(
-  tx: Prisma.TransactionClient,
-  inventoryAdjustmentId: number,
-): Promise<void> {
-  const requests = await tx.approval_request.findMany({
-    where: { target_type_code: TARGET_TYPE, target_id: BigInt(inventoryAdjustmentId), approval_type_code: APPROVAL_TYPE },
-    select: { status_code: true },
-  });
-  if (requests.length === 0 || requests.some((request) => request.status_code !== 'REJECTED')) return;
-  const lines = await tx.inventory_adjustment_line.findMany({
-    where: { inventory_adjustment_id: BigInt(inventoryAdjustmentId), inventory_count_line_id: { not: null } },
-    orderBy: { line_no: 'asc' },
-    select: {
-      inventory_count_line_id: true,
-      adjustment_qty: true,
-      item: { select: { item_code: true } },
-      lot: { select: { lot_no: true } },
-      inventory_count_line: { select: { inventory_count_id: true, variance_qty: true } },
-    },
-  });
-  const countId = lines[0]?.inventory_count_line?.inventory_count_id;
-  if (countId === undefined) return;
-  // 실사 저장과 줄을 세운다 — 전표 → 실사 순서(치환 · 반영과 같다).
-  await tx.$queryRaw`SELECT inventory_count_id FROM inventory.inventory_count WHERE inventory_count_id = ${countId} FOR UPDATE`;
-  const countLineIds = [...new Set(lines.flatMap((line) => line.inventory_count_line_id === null ? [] : [line.inventory_count_line_id]))];
-  const [newer, fresh] = await Promise.all([
-    tx.inventory_adjustment_line.findMany({
-      where: {
-        inventory_count_line_id: { in: countLineIds },
-        inventory_adjustment_id: { gt: BigInt(inventoryAdjustmentId) },
-        inventory_adjustment: { status_code: { not: 'CANCELLED' } },
-      },
-      select: { inventory_count_line_id: true },
-    }),
-    tx.inventory_count_line.findMany({
-      where: { inventory_count_line_id: { in: countLineIds } },
-      select: { inventory_count_line_id: true, variance_qty: true },
-    }),
-  ]);
-  const taken = new Set(newer.map((row) => row.inventory_count_line_id));
-  const varianceOf = new Map(fresh.map((row) => [row.inventory_count_line_id, row.variance_qty]));
-  const errors: ErrorItem[] = [];
-  for (const countLineId of countLineIds) {
-    const own = lines.filter((line) => line.inventory_count_line_id === countLineId);
-    const qty = own.reduce((sum, line) => sum.plus(line.adjustment_qty), new Prisma.Decimal(0));
-    const variance = varianceOf.get(countLineId);
-    if (!taken.has(countLineId) && variance != null && qty.eq(variance)) continue;
-    const [{ item, lot }] = own;
-    errors.push(field('lines', ERROR_CODE.STATE_LOCKED,
-      `실사 차이가 바뀌어 이 전표는 다시 상신할 수 없습니다. 남은 차이는 새 재고 조정으로 반영하세요. (${lot === null ? item.item_code : `${item.item_code} · ${lot.lot_no}`})`));
-  }
-  if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-}
