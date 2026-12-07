@@ -12,6 +12,14 @@ import { PrismaService } from '../../prisma/prisma.service';
  */
 export const DRAWING_TARGET = 'INSPECTION_PLAN_VERSION';
 
+/**
+ * 검사기준 버전의 근거 원본 파일(고객 기준서 .xlsx·.pdf 등) — 엑셀 올리기를 대신해 붙여만 둔다(사용자 결정 2026-12-07).
+ * 도면과 대상 유형을 나눈다 — 부품 IQC 화면은 도면만 그린다.
+ */
+export const FILE_TARGET = 'INSPECTION_PLAN_VERSION_FILE';
+
+const VERSION_TARGETS = [DRAWING_TARGET, FILE_TARGET];
+
 export interface Drawing {
   bytes: Buffer;
   mime: 'image/png' | 'image/jpeg';
@@ -90,15 +98,15 @@ export async function replaceDrawings(prisma: PrismaService, versionId: number, 
   }
 }
 
-/** 신규 버전 발행 — 원본 버전의 도면 행을 새 버전으로 복사한다(같은 파일). */
-export async function copyDrawings(tx: Tx, fromVersionId: number, toVersionId: bigint): Promise<void> {
+/** 신규 버전 발행 — 원본 버전의 도면·원본 파일 행을 새 버전으로 복사한다(같은 파일). */
+export async function copyVersionAttachments(tx: Tx, fromVersionId: number, toVersionId: bigint): Promise<void> {
   const rows = await tx.attachment.findMany({
-    where: { target_type_code: DRAWING_TARGET, target_id: BigInt(fromVersionId) },
+    where: { target_type_code: { in: VERSION_TARGETS }, target_id: BigInt(fromVersionId) },
     orderBy: { attachment_id: 'asc' },
   });
   for (const row of rows) {
     await tx.attachment.create({ data: {
-      target_type_code: DRAWING_TARGET,
+      target_type_code: row.target_type_code,
       target_id: toVersionId,
       file_name: row.file_name,
       storage_key: row.storage_key,
@@ -111,7 +119,7 @@ export async function copyDrawings(tx: Tx, fromVersionId: number, toVersionId: b
   }
 }
 
-/** 작성 취소 — 버전 행과 함께 그 버전을 가리키는 도면 행을 지운다(파일은 앞 버전이 같이 쓸 수 있어 남긴다). */
-export async function dropDrawings(tx: Tx, versionId: number): Promise<void> {
-  await tx.attachment.deleteMany({ where: { target_type_code: DRAWING_TARGET, target_id: BigInt(versionId) } });
+/** 작성 취소 — 버전 행과 함께 그 버전을 가리키는 도면·원본 파일 행을 지운다(파일은 앞 버전이 같이 쓸 수 있어 남긴다). */
+export async function dropVersionAttachments(tx: Tx, versionId: number): Promise<void> {
+  await tx.attachment.deleteMany({ where: { target_type_code: { in: VERSION_TARGETS }, target_id: BigInt(versionId) } });
 }

@@ -157,7 +157,8 @@ describe('계약 커버리지', () => {
     // 취급 단위 7 오퍼레이션을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 684 → 677.
     // 배분 목록·배분 포장·포장 이력 3 오퍼레이션을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 677 → 674.
     // 출하 피킹 빼기 `:unpick`(omf-all-around#403): 674 → 675.
-    expect(registry.size).toBe(675);
+    // 검사기준 버전 원본 파일 붙이기·빼기(사용자 결정 2026-12-07): 675 → 677.
+    expect(registry.size).toBe(677);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

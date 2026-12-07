@@ -10,6 +10,8 @@ import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
@@ -56,8 +58,12 @@ describe('검사기준 버전 (e2e)', () => {
   let planCounter = 0;
   /** 수치 항목의 단위 — 수치(NUMERIC) 항목은 단위가 필수다(728969e6 · #1016). */
   let uomId = 0;
+  const previousRoot = process.env.ATTACHMENT_STORAGE_ROOT;
+  let root: string;
 
   beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'e2e-iver-file-'));
+    process.env.ATTACHMENT_STORAGE_ROOT = root;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
@@ -93,6 +99,9 @@ describe('검사기준 버전 (e2e)', () => {
   afterAll(async () => {
     await cleanup();
     await app.close();
+    await rm(root, { recursive: true, force: true });
+    if (previousRoot === undefined) delete process.env.ATTACHMENT_STORAGE_ROOT;
+    else process.env.ATTACHMENT_STORAGE_ROOT = previousRoot;
   });
 
   it('⭐ 참조 목록이 DB 의 FK 와 정확히 같다', async () => {
@@ -697,7 +706,91 @@ describe('검사기준 버전 (e2e)', () => {
       .expect(404);
   });
 
+  it('⭐ 원본 파일 — 작성중 버전에만 붙이고 빼며, 목록·내려받기는 공통 첨부 경로다. 신규 버전이 이어받는다', async () => {
+    const XLSX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('[Content_Types].xml')]);
+    const planId = await createPlan();
+    const versionId = await createVersion(planId);
+
+    const added = await attach(versionId, XLSX, 'TCKT 기준서.xlsx').expect(201);
+    const addValidate = validator('POST /quality/inspection-plan-versions/{inspectionPlanVersionId}/attachments', '201');
+    expect(addValidate(added.body)).toBe(true);
+    expect(addValidate.errors ?? []).toEqual([]);
+    expect(added.body).toMatchObject({ targetTypeCode: 'INSPECTION_PLAN_VERSION_FILE', targetId: versionId, fileName: 'TCKT 기준서.xlsx' });
+    const rejected = await attach(versionId, Buffer.from('MZ\x90\x00'), 'virus.xlsx').expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ code: 'INVALID' });
+    expect(await files(versionId)).toEqual(['TCKT 기준서.xlsx']);
+
+    const download = await request(app.getHttpServer())
+      .get(`/api/app/attachments/${String(added.body.attachmentId)}/content`)
+      .set('Cookie', cookie)
+      .buffer(true)
+      .parse((stream, callback) => {
+        const chunks: Buffer[] = [];
+        stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+        stream.on('end', () => callback(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(download.body).toEqual(XLSX);
+    expect(download.headers['content-disposition']).toContain(`filename*=UTF-8''${encodeURIComponent('TCKT 기준서.xlsx')}`);
+
+    await putItems(versionId, [item(versionId, 1, 'A')]);
+    await confirm(versionId);
+    const locked = await attach(versionId, XLSX, 'b.xlsx').expect(400);
+    expect(locked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
+    await detach(versionId, 'attachments', added.body.attachmentId as number).expect(400);
+
+    const next = await request(app.getHttpServer())
+      .post(`/api/quality/inspection-plan-versions/${versionId}:new-revision`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .expect(201);
+    const nextId = next.body.inspectionPlanVersionId as number;
+    expect(await files(nextId)).toEqual(['TCKT 기준서.xlsx']);
+    const copied = await prisma.attachment.findFirstOrThrow({
+      where: { target_type_code: 'INSPECTION_PLAN_VERSION_FILE', target_id: nextId },
+    });
+    // 도면 경로로는 원본 파일을 뺄 수 없다.
+    await detach(nextId, 'drawings', Number(copied.attachment_id)).expect(404);
+    await detach(nextId, 'attachments', Number(copied.attachment_id)).expect(204);
+    expect(await files(nextId)).toEqual([]);
+    expect(await files(versionId)).toEqual(['TCKT 기준서.xlsx']);
+
+    // 작성 취소는 그 버전의 원본 파일 행도 지운다.
+    await attach(nextId, Buffer.from('%PDF-1.7'), '고객 기준서.pdf').expect(201);
+    await request(app.getHttpServer())
+      .delete(`/api/quality/inspection-plan-versions/${nextId}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .expect(204);
+    expect(await prisma.attachment.count({
+      where: { target_type_code: { in: ['INSPECTION_PLAN_VERSION', 'INSPECTION_PLAN_VERSION_FILE'] }, target_id: nextId },
+    })).toBe(0);
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
+
+  function attach(versionId: number, bytes: Buffer, filename: string): request.Test {
+    return request(app.getHttpServer())
+      .post(`/api/quality/inspection-plan-versions/${versionId}/attachments`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .attach('file', bytes, { filename, contentType: 'application/octet-stream' });
+  }
+
+  function detach(versionId: number, kind: 'attachments' | 'drawings', attachmentId: number): request.Test {
+    return request(app.getHttpServer())
+      .delete(`/api/quality/inspection-plan-versions/${versionId}/${kind}/${attachmentId}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key());
+  }
+
+  async function files(versionId: number): Promise<string[]> {
+    const response = await request(app.getHttpServer())
+      .get(`/api/app/attachments?targetTypeCode=INSPECTION_PLAN_VERSION_FILE&targetId=${versionId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    return (response.body.items as { fileName: string }[]).map((row) => row.fileName);
+  }
 
   function versionBody(inspectionPlanId: number): Record<string, unknown> {
     return {
@@ -811,6 +904,9 @@ describe('검사기준 버전 (e2e)', () => {
       select: { inspection_plan_version_id: true },
     });
     const versionIds = versions.map((row) => row.inspection_plan_version_id);
+    await prisma.attachment.deleteMany({
+      where: { target_type_code: { in: ['INSPECTION_PLAN_VERSION', 'INSPECTION_PLAN_VERSION_FILE'] }, target_id: { in: versionIds } },
+    });
     await prisma.inspection_item_spec.deleteMany({
       where: { inspection_plan_version_id: { in: versionIds } },
     });

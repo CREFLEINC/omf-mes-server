@@ -18,7 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { REVISION_STATUS } from '../../planning/revision-status';
 import { siteToday } from '../../planning/routing/routing.service';
-import { copyDrawings, dropDrawings } from './inspection-plan-drawing';
+import { copyVersionAttachments, dropVersionAttachments } from './inspection-plan-drawing';
 import { changedFields, itemChanges, recordPlanVersionAudit } from './inspection-plan-version-audit';
 
 /** `quality.inspection_plan_version` 을 FK 로 가리키는 자리 전부. e2e 가 대조한다. */
@@ -505,7 +505,7 @@ export class InspectionPlanVersionService {
       }
 
       await tx.inspection_item_spec.deleteMany({ where: specs });
-      await dropDrawings(tx, versionId);
+      await dropVersionAttachments(tx, versionId);
       await tx.inspection_plan_version.delete({ where: specs });
       await recordPlanVersionAudit(tx, {
         versionId,
@@ -571,7 +571,7 @@ export class InspectionPlanVersionService {
           data: { ...specData(item), inspection_plan_version_id: created.inspection_plan_version_id },
         });
       }
-      await copyDrawings(tx, versionId, created.inspection_plan_version_id);
+      await copyVersionAttachments(tx, versionId, created.inspection_plan_version_id);
 
       await recordPlanVersionAudit(tx, {
         versionId: Number(created.inspection_plan_version_id),

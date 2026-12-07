@@ -370,6 +370,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings': ['W-06-02'],
   'PUT /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings/{attachmentId}': ['W-06-02'],
   'DELETE /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings/{attachmentId}': ['W-06-02'],
+  // 검사기준 버전 원본 파일 붙이기·빼기(사용자 결정 2026-12-07) — 같은 화면 버전 상세다.
+  'POST /quality/inspection-plan-versions/{inspectionPlanVersionId}/attachments': ['W-06-02'],
+  'DELETE /quality/inspection-plan-versions/{inspectionPlanVersionId}/attachments/{attachmentId}': ['W-06-02'],
 
   // `M-01-05` 적치·입고 완료 — ⭐ 도출표에 «이미 있는» 키에 화면을 더하는 둘째 자리다
   // (`GET /app/users` 선례). 도출표는 제품 입고(`M-04-04`)만 적었는데 자재 적치를 소유한
