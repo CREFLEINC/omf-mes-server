@@ -919,6 +919,47 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(again.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
   });
 
+  it('⭐ 반영으로 LOT 재고가 수량 지정 보류 합 밑으로 내려가면 나중 보류부터 줄이고, 재고 0 이면 줄이지 않는다(#451)', async () => {
+    const holdLot = await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-LOT-HOLD`, item_id: itemId, lot_type_code: 'MATERIAL', plant_id: plantId,
+        initial_qty: 130, uom_id: uomId, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1,
+        status_code: 'INSPECTION_PENDING',
+      },
+    });
+    const holdLotId = Number(holdLot.lot_id);
+    await receive(postGeneralLocationId, 130, 'AVAILABLE', warehouseId, itemId, holdLotId);
+    const holdOf = (qty: number, heldAt: string) => prisma.lot_hold.create({
+      data: {
+        lot_id: holdLot.lot_id, hold_qty: qty, uom_id: uomId, reason_code: 'FOREIGN_MATTER_SUSPECTED',
+        status_code: 'HELD', held_by: approverUserId, held_at: new Date(heldAt),
+      },
+    });
+    const older = await holdOf(80, '2026-06-01T00:00:00.000Z');
+    const newer = await holdOf(40, '2026-06-01T00:30:00.000Z');
+    const openHolds = () => prisma.lot_hold.findMany({
+      where: { lot_id: holdLot.lot_id, released_at: null }, orderBy: { lot_hold_id: 'asc' },
+    });
+
+    // 130 → 100: 넘침 20 을 나중 보류(40)에서 뺀다 — 80 + 20.
+    await post(await registered([lineAt({ locationId: postGeneralLocationId, lotId: holdLotId, adjustmentQty: -30 })]))
+      .expect(200);
+    expect((await openHolds()).map((row) => Number(row.hold_qty))).toEqual([80, 20]);
+    const closed = await prisma.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: newer.lot_hold_id } });
+    expect(closed.released_at).not.toBeNull();
+    expect(closed.release_reason_code).toBe('STOCK_ADJUSTED');
+    expect(closed.remarks).toBeNull();
+    expect((await prisma.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: older.lot_hold_id } })).released_at)
+      .toBeNull();
+    expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: holdLot.lot_id } })).status_code)
+      .toBe('INSPECTION_PENDING');
+
+    // 100 → 0: 줄이지 않는다 — 열린 보류를 모두 닫으면 LOT 이 보류 상태로 갇힌다(사용 가능은 조회에서 0 으로 보인다).
+    await post(await registered([lineAt({ locationId: postGeneralLocationId, lotId: holdLotId, adjustmentQty: -100 })]))
+      .expect(200);
+    expect((await openHolds()).map((row) => Number(row.hold_qty))).toEqual([80, 20]);
+  });
+
   it('⭐ 보유보다 많이 빼면 400 NEGATIVE_BALANCE — 단 negative_stock_allowed 품목은 전기된다', async () => {
     const blocked = await registered([lineAt({ locationId: postGeneralLocationId, adjustmentQty: -600 })]);
     const refused = await post(blocked);
@@ -1579,6 +1620,9 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     await prisma.$executeRawUnsafe(
       `DELETE FROM inventory.inventory_balance WHERE warehouse_id IN
         (SELECT warehouse_id FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%')`,
+    );
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM trace.lot_hold WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`,
     );
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);

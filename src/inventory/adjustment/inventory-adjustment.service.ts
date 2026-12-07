@@ -12,10 +12,12 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { LotHoldService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
+import { trimPartialHolds } from './adjustment-hold-trim';
 import { postAdjustment } from './adjustment-posting';
 import { assertCountBookCurrent, hasApprovalRequest, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
@@ -59,6 +61,7 @@ export class InventoryAdjustmentService {
     private readonly posting: InventoryPostingService,
     private readonly approvals: ApprovalService,
     private readonly documentState: DocumentStateService,
+    private readonly holds: LotHoldService,
   ) {}
 
   async create(
@@ -194,6 +197,13 @@ export class InventoryAdjustmentService {
           businessDate: input.businessDate,
           occurredAt,
         },
+        actor,
+      );
+      // 줄인 LOT 의 수량 지정 보류가 남은 재고를 넘지 않게 줄인다(omf-all-around#451).
+      await trimPartialHolds(
+        tx,
+        this.holds,
+        lines.flatMap((line) => (line.lot_id !== null && line.adjustment_qty.isNegative() ? [line.lot_id] : [])),
         actor,
       );
 

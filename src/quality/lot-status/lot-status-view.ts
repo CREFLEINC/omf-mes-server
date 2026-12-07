@@ -67,7 +67,9 @@ export function lotStatusView(row: LotStatusRow): LotStatusView {
   const onHandQty = row.on_hand_qty === null || row.on_hand_qty === undefined ? undefined : num(row.on_hand_qty);
   const fullyHeld = Boolean(row.fully_held);
   const heldQty = onHandQty === undefined && fullyHeld ? undefined : fullyHeld ? onHandQty : num(row.partial_hold_qty ?? 0);
-  const availableQty = onHandQty === undefined || heldQty === undefined ? undefined : onHandQty - heldQty;
+  // 수량 지정 보류는 LOT 단위 기록이라 재고가 0 으로 줄면 보류 합이 보유를 넘을 수 있다(omf-all-around#451 — 조정 반영은
+  // 남은 재고가 있을 때만 보류를 줄인다). 사용 가능은 0 밑으로 보이지 않는다 — 보류 수량은 기록 그대로 둔다.
+  const availableQty = onHandQty === undefined || heldQty === undefined ? undefined : Math.max(0, onHandQty - heldQty);
 
   return omitEmpty({
     lotId: Number(row.lot_id),

@@ -101,11 +101,13 @@ export async function countLineHolds(
 
 /**
  * 「마지막으로 센 뒤 반영된 조정 `a` 가 실사 줄 `c` 의 지금 차이를 맞췄다」(omf-all-around#451) — 그 차이는 끝났다.
+ * 두 시각 모두 서버(DB) 시계다 — 반영은 조정 헤더 `updated_at`(반영이 등록 전표의 마지막 쓰기), 센 때는 실사 줄 `updated_at`
+ * (서버가 다시 센 시각 · `counted_at` 은 단말이 보낸 업무 시각이라 쓰지 않는다).
  * 차이 조정 목록(`varianceLineStates.done`)과 등록 · 치환 검사(`assertCountLinesFree`)가 같은 조건을 쓴다.
  */
 export const POSTED_SINCE_COUNT = Prisma.sql`
   a.status_code = 'POSTED'
-  AND a.updated_at >= c.counted_at
+  AND a.updated_at >= c.updated_at
   AND (SELECT SUM(same.adjustment_qty)
          FROM inventory.inventory_adjustment_line same
         WHERE same.inventory_adjustment_id = a.inventory_adjustment_id

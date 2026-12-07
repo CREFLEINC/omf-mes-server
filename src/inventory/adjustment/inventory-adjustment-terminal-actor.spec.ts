@@ -62,7 +62,7 @@ function fixture(options: { auditFails?: boolean; workerActive?: boolean; termin
   const service = new InventoryAdjustmentService(
     prisma, queries as unknown as InventoryAdjustmentQueryService,
     { next: jest.fn().mockResolvedValue('IA-001') } as unknown as NumberingService,
-    undefined as never, undefined as never, undefined as never,
+    undefined as never, undefined as never, undefined as never, undefined as never,
   );
   // Ledger posting itself is covered by adjustment-posting.spec; this test
   // enforces create → post → worker audit inside the same transaction client.

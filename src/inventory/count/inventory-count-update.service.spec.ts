@@ -577,6 +577,26 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
     expect(tx.inventory_count_line.update).not.toHaveBeenCalled();
   });
 
+  it('다시 센 줄만 서버 계수 시각(updated_at)을 DB 시계로 올린다 — 사유만 고친 줄은 올리지 않는다', async () => {
+    const recounted = fixture({ hold101: 'POSTED', liveQty101: 8 });
+    await recounted.service.replaceWithin(recounted.tx, 91, recount(9, 'COUNT_ERROR'), { appUserId: 71 });
+    const [strings, ids] = mockOf(recounted.tx.$executeRaw).mock.calls[0] as [TemplateStringsArray, bigint[]];
+    expect(strings.join('?')).toContain('SET updated_at = clock_timestamp()');
+    expect(ids).toContain(101n);
+
+    const reasonOnly = fixture({ counted101: true });
+    mockOf(reasonOnly.tx.code_value.findMany).mockResolvedValue([
+      { code: 'COUNT_ERROR', code_group: { group_code: 'VARIANCE_REASON' } },
+      { code: 'MISPLACED', code_group: { group_code: 'VARIANCE_REASON' } },
+    ]);
+    await reasonOnly.service.replaceWithin(reasonOnly.tx, 91, body([
+      line({ countedQty: 8, varianceReasonCode: 'MISPLACED', countedAt: NOW.toISOString() }),
+    ]), { appUserId: 71 });
+    expect(mockOf(reasonOnly.tx.inventory_count_line.update)).toHaveBeenCalled();
+    const stamped = mockOf(reasonOnly.tx.$executeRaw).mock.calls.flatMap(([, lineIds]) => lineIds as bigint[]);
+    expect(stamped).not.toContain(101n);
+  });
+
   it('반영된 조정은 줄을 잡지 않는다 — 장부를 지금 재고로 다시 읽고 전표는 건드리지 않는다', async () => {
     const { service, tx } = fixture({ hold101: 'POSTED', liveQty101: 8 });
 
@@ -765,6 +785,7 @@ function fixture(options: {
             },
           ];
     }),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     location: { findUnique: jest.fn().mockResolvedValue({ warehouse_id: 51n }) },
     worker: { findUnique: jest.fn().mockResolvedValue({ worker_id: 8n, app_user_id: 81n }),
       findFirst: jest.fn().mockResolvedValue({ worker_id: 8n }) },
@@ -853,6 +874,7 @@ function existingLine(
     counted: false,
     created_at: NOW,
     created_by: null,
+    updated_at: NOW,
   };
 }
 

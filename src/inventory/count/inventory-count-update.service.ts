@@ -109,6 +109,10 @@ export class InventoryCountUpdateService {
         data: update.data,
       });
     }
+    await stampRecounted(tx, [
+      ...prepared.omittedIds,
+      ...updates.filter((update) => update.recounted).map((update) => update.inventoryCountLineId),
+    ]);
     // 결재 전 · 반려 전표가 잡은 줄을 다시 셌으면 그 전표 수량을 새 차이로 맞춘다(omf-all-around#451).
     await realignDraftsToCount(tx, this.documentState, updates.flatMap((update) => {
       const hold = adjusted.drafts.get(update.inventoryCountLineId);
@@ -261,12 +265,26 @@ export interface PreparedLines {
   updates: {
     inventoryCountLineId: bigint;
     data: Prisma.inventory_count_lineUpdateInput;
+    /** 수량 · 계수 시각이 바뀌었다(사유만 고친 쓰기가 아니다) — 서버 계수 시각(`updated_at`)을 올린다. */
+    recounted: boolean;
   }[];
   creates: Omit<
     Prisma.inventory_count_lineCreateManyInput,
     'inventory_count_id' | 'line_no'
   >[];
   codeChecks: { field: string; value: string; groupCode: string }[];
+}
+
+/**
+ * 다시 센 줄(수량 · 계수 시각이 바뀜 · 미실사로 되돌림)의 서버 계수 시각을 DB 시계로 올린다(omf-all-around#451) — 반영된
+ * 조정이 센 뒤인지 조정 헤더 `updated_at`(DB 시계)과 견준다. 사유만 고친 줄 · 새 줄(기본값)은 쓰지 않는다.
+ */
+async function stampRecounted(tx: Prisma.TransactionClient, lineIds: bigint[]): Promise<void> {
+  if (lineIds.length === 0) return;
+  await tx.$executeRaw`
+    UPDATE inventory.inventory_count_line
+       SET updated_at = clock_timestamp()
+     WHERE inventory_count_line_id = ANY(${lineIds}::bigint[])`;
 }
 
 function prepareLines(
@@ -383,7 +401,7 @@ function prepareLines(
     if (existingLine !== undefined) {
       // 같은 줄의 재전송은 최초 계수자/작업자 귀속을 덮어쓰지 않는다.
       if (!unchanged || reason !== existingLine.variance_reason_code)
-        updates.push({ inventoryCountLineId: existingLine.inventory_count_line_id, data });
+        updates.push({ inventoryCountLineId: existingLine.inventory_count_line_id, data, recounted: !unchanged });
     } else {
       creates.push({
         location_id: line.locationId,

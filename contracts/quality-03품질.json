@@ -7873,7 +7873,7 @@
      "availableQty": {
       "type": "number",
       "format": "double",
-      "description": "⛔ inventory_balance 를 정본으로 쓰지 않는다 — lot_hold 가 정본이고 잔액은 파생이다(W-03-03 §5-6)",
+      "description": "⛔ inventory_balance 를 정본으로 쓰지 않는다 — lot_hold 가 정본이고 잔액은 파생이다(W-03-03 §5-6). 0 밑으로 내리지 않는다 — 재고가 0 으로 줄어 보류 합이 보유를 넘어도 0(omf-all-around#451)",
       "example": 30.0
      },
      "uomId": {

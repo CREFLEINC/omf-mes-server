@@ -448,7 +448,7 @@ describe('assertCountLinesFree — 실사 줄은 그 줄을 잡은 조정 전표
     // 차이 조정 목록(varianceLineStates.done)과 같은 조건을 건다.
     const sql = (queryRaw.mock.calls[0][2] as Prisma.Sql).sql;
     expect(sql).toContain("a.status_code = 'POSTED'");
-    expect(sql).toContain('a.updated_at >= c.counted_at');
+    expect(sql).toContain('a.updated_at >= c.updated_at');
   });
 
   it('반영된 조정이 있어도 다시 센 줄(조건에 걸리지 않는 줄)은 새 전표에 담는다', async () => {

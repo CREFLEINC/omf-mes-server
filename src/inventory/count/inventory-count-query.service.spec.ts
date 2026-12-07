@@ -104,7 +104,7 @@ describe('재고 실사 조회 규칙', () => {
     // done 은 등록 · 치환 검사와 같은 조건(POSTED_SINCE_COUNT)을 건다.
     expect(values[0]).toBe(POSTED_SINCE_COUNT);
     expect(POSTED_SINCE_COUNT.sql).toContain("a.status_code = 'POSTED'");
-    expect(POSTED_SINCE_COUNT.sql).toContain('a.updated_at >= c.counted_at');
+    expect(POSTED_SINCE_COUNT.sql).toContain('a.updated_at >= c.updated_at');
     expect(POSTED_SINCE_COUNT.sql).toContain('SUM(same.adjustment_qty)');
     expect(sql).not.toContain('approval_request');
     expect(sql).toContain('c.variance_qty <> 0');
