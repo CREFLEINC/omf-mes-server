@@ -76,7 +76,7 @@ describe('재고 재등록 (e2e)', () => {
         business_unit_id: unit.business_unit_id,
         warehouse_code: `${PREFIX}-${code}`,
         warehouse_name: `재등록검사창고${code}`,
-        warehouse_type_code: 'FINISHED',
+        warehouse_type_code: 'PRODUCT',
         management_level_code: 'WAREHOUSE',
         is_defect: isDefect,
       });
