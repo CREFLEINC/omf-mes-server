@@ -621,12 +621,18 @@ export const TRANSITIONS: TransitionRegistry = {
     /**
      * 시스템 취소(omf-all-around#451) — 실사를 다시 세어 결재 전 · 반려된 등록 전표의 줄을 맞추다가 마지막 줄까지 빠지면
      * 같은 트랜잭션에서 빈 전표를 취소완료로 닫는다(반영은 「라인 1건 이상」에서 막히므로 남겨 두지 않는다).
-     * 사용자 취소 경로(`DocumentProgress` 취소)는 여전히 없다 — 이 전이는 실사 줄 저장만 연다.
+     * 사용자 취소 경로(`DocumentProgress` 취소)는 여전히 없다 — 시스템 취소는 실사 줄 저장과 반영 직전 재맞춤만 연다.
      */
     'adjustment-system-cancel': {
       from: ['REGISTERED'],
       to: 'CANCELLED',
       sourceOperation: 'PUT /inventory/counts/{inventoryCountId}/lines',
+    },
+    /** 같은 시스템 취소 — 반영 직전 재고가 움직여 결재 없는 전표를 다시 맞추다 마지막 줄이 빠졌을 때(#412 · #451). */
+    'adjustment-system-cancel-on-post': {
+      from: ['REGISTERED'],
+      to: 'CANCELLED',
+      sourceOperation: 'POST /inventory/adjustments/{inventoryAdjustmentId}:post',
     },
   },
 

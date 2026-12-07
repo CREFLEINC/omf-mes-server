@@ -149,9 +149,11 @@ type DraftLine = Prisma.inventory_adjustment_lineGetPayload<{
  */
 export async function realignStaleDraft(
   prisma: PrismaService,
+  documentState: DocumentStateService,
   inventoryAdjustmentId: number,
   version: number,
 ): Promise<void> {
+  let cancelled = false;
   const stale = await prisma.$transaction(async (tx) => {
     const [header] = await tx.$queryRaw<{ status_code: string; inventory_count_id: bigint | null; version_no: number }[]>`
       SELECT status_code, inventory_count_id, version_no FROM inventory.inventory_adjustment
@@ -174,9 +176,14 @@ export async function realignStaleDraft(
     const found = await staleCountBooks(tx, lines.map(linkedOf));
     for (const book of found) await realignLine(tx, lines, book);
     if (found.length > 0) {
+      // 줄이 모두 빠지면 빈 전표로 남기지 않고 같은 트랜잭션에서 취소완료로 닫는다(omf-all-around#451).
+      cancelled = (await tx.inventory_adjustment_line.count({ where: { inventory_adjustment_id: inventoryAdjustmentId } })) === 0;
       await tx.inventory_adjustment.update({
         where: { inventory_adjustment_id: inventoryAdjustmentId },
-        data: { version_no: { increment: 1 } },
+        data: {
+          version_no: { increment: 1 },
+          ...(cancelled ? { status_code: cancelTarget(documentState, 'adjustment-system-cancel-on-post') } : {}),
+        },
       });
     }
     return found;
@@ -185,7 +192,7 @@ export async function realignStaleDraft(
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => {
     const variance = book.counted.minus(book.onHand);
     const result = variance.isZero()
-      ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.`
+      ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.${cancelled ? ' 남은 줄이 없어 전표를 취소했습니다.' : ''}`
       : `조정 수량을 ${variance.toString()}(으)로 다시 맞췄습니다. 확인한 뒤 다시 반영하세요.`;
     return field(
       `lines[${book.index}].adjustmentQty`,
@@ -273,13 +280,13 @@ export async function realignDraftsToCount(
       where: { inventory_adjustment_id: inventoryAdjustmentId },
       data: {
         version_no: { increment: 1 },
-        ...(remaining === 0 ? { status_code: cancelTarget(documentState) } : {}),
+        ...(remaining === 0 ? { status_code: cancelTarget(documentState, 'adjustment-system-cancel') } : {}),
       },
     });
   }
 }
 
-/** 빈 전표 시스템 취소의 다음 상태 — 실사 저장 앞에서 등록 전표만 고르므로 출발 상태는 늘 REGISTERED 다. */
-const cancelTarget = (documentState: DocumentStateService): string =>
-  documentState.assertTransition('inventory.inventory_adjustment.status_code', 'adjustment-system-cancel', 'REGISTERED').to;
+/** 빈 전표 시스템 취소의 다음 상태 — 두 길 모두 등록 전표만 다시 맞추므로 출발 상태는 늘 REGISTERED 다. */
+const cancelTarget = (documentState: DocumentStateService, action: string): string =>
+  documentState.assertTransition('inventory.inventory_adjustment.status_code', action, 'REGISTERED').to;
 
