@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import type { AdjustmentLockCode } from '../adjustment/count-line-state';
+
 export type InventoryCountRow = Prisma.inventory_countGetPayload<object>;
 export type InventoryCountLineRow = Prisma.inventory_count_lineGetPayload<{
   include: {
@@ -38,6 +40,8 @@ export interface InventoryCountLineView {
   itemName: string;
   lotNo: string | null;
   locationCode: string;
+  /** 결재 중 · 승인됨(반영 전) 조정이 잡아 다시 셀 수 없는 줄의 까닭. 다시 셀 수 있으면 `null`(omf-all-around#451). */
+  adjustmentLockCode: AdjustmentLockCode | null;
 }
 
 export interface InventoryCountSummary {
@@ -69,11 +73,13 @@ export function inventoryCountView(row: InventoryCountRow): InventoryCountView {
 /**
  * 블라인드이면 systemQty를 언제나 생략한다. 미실사는 차이에서도 장부가 역산되지 않게 0이다.
  * `liveBook` — 아직 세지 않은 줄의 지금 재고(omf-all-around#411). 주면 개시 때 장부 대신 이 값을 보인다.
+ * `lockCode` — 실사 저장이 이 줄의 수정을 거절하는 까닭(`countLineHolds` 의 `LOCKED` · #451).
  */
 export function inventoryCountLineView(
   row: InventoryCountLineRow,
   blindCount: boolean,
   liveBook?: Prisma.Decimal,
+  lockCode: AdjustmentLockCode | null = null,
 ): InventoryCountLineView {
   return {
     inventoryCountLineId: Number(row.inventory_count_line_id),
@@ -94,5 +100,6 @@ export function inventoryCountLineView(
     itemName: row.item.item_name,
     lotNo: row.lot?.lot_no ?? null,
     locationCode: row.location.location_code,
+    adjustmentLockCode: lockCode,
   };
 }

@@ -1,14 +1,35 @@
 import { Prisma } from '@prisma/client';
 
-import { LotHoldActor, LotHoldService } from '../../core/lot';
+import { LockedLot, LotHoldActor, LotHoldService } from '../../core/lot';
 import { InventoryWriteActor } from '../inventory-write-actor';
 
 /** 재고 조정 반영으로 수량 지정 보류를 남은 재고까지 줄일 때의 해제 사유(LOT_HOLD_RELEASE_REASON). */
 export const HOLD_TRIM_REASON = 'STOCK_ADJUSTED';
 
 /**
+ * 조정 반영 전에 줄어들 LOT 중 열린 수량 지정 보류가 있는 LOT 을 잠근다(omf-all-around#451).
+ * ⭐ `postAdjustment`(재고 잔액 `FOR UPDATE`) **전에** 부른다 — 재고 복원 반영과 같은 LOT → 잔액 순서로
+ * 잠가야 같은 LOT 에 둘이 겹칠 때 교착이 나지 않는다. 대상이 없으면 아무것도 잠그지 않는다.
+ */
+export async function lockHeldLots(
+  tx: Prisma.TransactionClient,
+  holds: LotHoldService,
+  reducedLotIds: bigint[],
+): Promise<LockedLot[]> {
+  const lotIds = [...new Set(reducedLotIds)];
+  if (lotIds.length === 0) return [];
+  const candidates = await tx.lot_hold.findMany({
+    where: { lot_id: { in: lotIds }, released_at: null, hold_qty: { not: null } },
+    select: { lot_id: true },
+  });
+  if (candidates.length === 0) return [];
+  return holds.lockLotsWithin(tx, [...new Set(candidates.map((row) => row.lot_id))]);
+}
+
+/**
  * 조정 반영(같은 트랜잭션)으로 LOT 재고가 수량 지정 보류의 합보다 적어졌으면, 넘친 만큼 보류를 줄인다(omf-all-around#451).
  * 품질 보류의 부분 해제와 같은 길(`releaseWithin` — 원 행을 닫고 잔량 행을 세운다)이라 이력이 그대로 남는다.
+ * `locked` 는 반영 전에 `lockHeldLots` 로 잠근 LOT 이다 — 여기서는 새로 잠그지 않는다.
  *
  * - 전량 보류(`hold_qty IS NULL`)는 건드리지 않는다.
  * - 나중에 건 보류부터 줄인다 — 오래된 보류의 근거(검사 · 처분)를 먼저 지우지 않는다.
@@ -19,18 +40,11 @@ export const HOLD_TRIM_REASON = 'STOCK_ADJUSTED';
 export async function trimPartialHolds(
   tx: Prisma.TransactionClient,
   holds: LotHoldService,
-  reducedLotIds: bigint[],
+  locked: LockedLot[],
   actor: InventoryWriteActor,
 ): Promise<void> {
-  const lotIds = [...new Set(reducedLotIds)];
-  if (lotIds.length === 0) return;
-  const candidates = await tx.lot_hold.findMany({
-    where: { lot_id: { in: lotIds }, released_at: null, hold_qty: { not: null } },
-    select: { lot_id: true },
-  });
-  if (candidates.length === 0) return;
-  const locked = await holds.lockLotsWithin(tx, [...new Set(candidates.map((row) => row.lot_id))]);
-  // 잠근 뒤 다시 읽는다 — 그 사이 품질 쪽이 풀거나 걸었을 수 있다.
+  if (locked.length === 0) return;
+  // 잠근 뒤 다시 읽는다 — 잠그기 전 품질 쪽이 풀거나 걸었을 수 있다.
   const open = await tx.lot_hold.findMany({
     where: { lot_id: { in: locked.map((lot) => lot.lot_id) }, released_at: null, hold_qty: { not: null } },
     orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }],

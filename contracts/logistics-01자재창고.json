@@ -1503,7 +1503,7 @@
      "inventory"
     ],
     "summary": "실사 마감",
-    "description": "미실사가 0 이고 차이가 없거나 모두 조정된 뒤에만 통과한다. 조건을 못 채우면 400 으로 무엇이 남았는지 돌려준다. 근거: W-01-04 §5-5",
+    "description": "미실사가 0 이고 차이가 없거나 모두 조정된 뒤에만 통과한다. 조건을 못 채우면 400 으로 무엇이 남았는지 돌려준다. 「조정됨」은 마지막으로 센 뒤 반영된 조정이 그 줄의 지금 차이만큼을 맞춘 것이다 — 반영된 조정이 있어도 그 뒤 다시 세어 생긴 차이, 반영 수량이 지금 차이와 다른 줄, 등록 상태(반영 전) 전표에만 담긴 줄은 차이 미조정(VARIANCE_UNADJUSTED)이다(omf-all-around#451). 근거: W-01-04 §5-5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23925,6 +23925,21 @@
       "example": "A-01-03",
       "description": "화면이 보이는 값. 근거: M-01-11 §3",
       "x-no-code-key": "코드 그룹이 아니다 — 개체 «식별자»다(공유계약 A-16 · 2026-09-02 판정). 위치 마스터의 행을 가리킨다 — Location.locationCode 가 같은 판정으로 닫혔다. ⛔ 코드 사전 키를 붙이지 않는다 — 값의 목록을 공통코드가 갖는다는 뜻이 되어, 실제로 마스터 표가 갖는 행 목록과 두 벌이 된다(L-2-1)."
+     },
+     "adjustmentLockCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "readOnly": true,
+      "enum": [
+       "APPROVAL_PENDING",
+       "APPROVED_NOT_POSTED",
+       null
+      ],
+      "description": "이 줄을 다시 셀 수 없게 잠근 까닭 — 이 줄을 담은 등록 상태 조정 전표가 결재 중(APPROVAL_PENDING)이거나 승인됐지만 아직 반영 전(APPROVED_NOT_POSTED)이다. 결재 전 · 반려 전표만 담았거나 반영된 전표만 걸린 줄, 아무 전표에도 안 담긴 줄은 null 이다(다시 셀 수 있다). ⭐ 실사 라인 치환(PUT)이 수량 · 사유 변경을 STATE_LOCKED 로 거절하는 판정과 같다 — 화면은 결재 상세를 따로 읽지 않고 이 값으로 잠근다(omf-all-around#451)",
+      "example": null,
+      "x-no-code-key": "서버 판정 값이다 — 공통코드 그룹이 아니다. 값 둘은 결재 요청 상태(PENDING · APPROVED)에서 서버가 정한다"
      }
     },
     "x-internal-note": "블라인드 실사에서 systemQty 를 내려보내지 않는 것은 W-01-04 §5-2. 계약은 필드를 두되 서버가 생략한다."
@@ -24099,7 +24114,7 @@
        "string",
        "null"
       ],
-      "description": "closable 이 «거짓인 이유» — 미실사 잔여(COUNT_REMAINING) · 차이 미조정(VARIANCE_UNADJUSTED) · 이미 마감(ALREADY_CLOSED) · 상태 잠김(STATE_LOCKED). ⭐ 화면은 이 값으로 안내 문구와 「조정 등록」 경로를 가른다(G-3). ⛔ 서버가 판정한다 — 화면이 조건을 따로 조합하면 화면마다 갈린다",
+      "description": "closable 이 «거짓인 이유» — 미실사 잔여(COUNT_REMAINING) · 차이 미조정(VARIANCE_UNADJUSTED — 마지막으로 센 뒤 반영된 조정이 지금 차이만큼을 맞추지 않은 차이 줄이 남음. 반영 뒤 다시 세어 생긴 차이 · 반영 수량이 차이와 다른 줄도 포함한다 · omf-all-around#451) · 이미 마감(ALREADY_CLOSED) · 상태 잠김(STATE_LOCKED). ⭐ 화면은 이 값으로 안내 문구와 「조정 등록」 경로를 가른다(G-3). ⛔ 서버가 판정한다 — 화면이 조건을 따로 조합하면 화면마다 갈린다",
       "example": "COUNT_REMAINING",
       "x-code-key": "CD-INVENTORY-COUNT-CLOSE-BLOCKED-REASON",
       "enum": [

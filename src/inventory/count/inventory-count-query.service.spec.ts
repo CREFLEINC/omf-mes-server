@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { POSTED_SINCE_COUNT } from '../adjustment/inventory-adjustment-rules';
+import { POSTED_SINCE_COUNT } from '../adjustment/count-line-state';
 import {
   InventoryCountQueryService,
   blockedReason,
@@ -229,10 +229,47 @@ describe('재고 실사 조회 규칙', () => {
           { location_id: 70n, item_id: 21n, lot_id: 31n, uom_id: 1n, _sum: { on_hand_qty: new Prisma.Decimal(485) } },
         ],
       },
+      inventory_adjustment_line: { findMany: async () => [] },
     } as unknown as PrismaService;
 
     const result = await new InventoryCountQueryService(prisma).lines(1, {});
 
     expect(result.items.map((item) => item.systemQty)).toEqual([485, 500, 0]);
+  });
+
+  it('잠김 까닭은 실사 저장이 거절하는 판정과 같다 — 결재 중 · 승인됨만 잠그고 결재 전 · 반려는 null(omf-all-around#451)', async () => {
+    const line = (id: bigint) => ({
+      inventory_count_line_id: id, inventory_count_id: 1n, line_no: Number(id), location_id: 70n, item_id: 21n,
+      lot_id: null, uom_id: 1n, system_qty: new Prisma.Decimal(5), counted_qty: new Prisma.Decimal(4),
+      variance_qty: new Prisma.Decimal(-1), variance_reason_code: 'COUNT_ERROR', counted_by: null,
+      counted_at: new Date('2026-12-03T00:00:00Z'), counted: true,
+      item: { item_code: 'ITEM-21', item_name: '합성' }, lot: null, location: { location_code: 'L-70' },
+    });
+    // 줄 1 → 전표 11(결재 중), 2 → 12(승인됨), 3 → 13(반려), 4 → 14(결재 안 올림), 5 → 안 담김.
+    const held = (countLineId: bigint, adjustmentId: bigint) => ({
+      inventory_count_line_id: countLineId, inventory_adjustment_id: adjustmentId,
+      inventory_adjustment: { inventory_adjustment_no: `IA-${String(adjustmentId)}` }, item: { item_code: 'ITEM-21' }, lot: null,
+    });
+    const findHolds = jest.fn().mockResolvedValue([held(1n, 11n), held(2n, 12n), held(3n, 13n), held(4n, 14n)]);
+    const prisma = {
+      inventory_count: { findUnique: async () => ({ inventory_count_id: 1n, blind_count: false }) },
+      inventory_count_line: { findMany: async () => [1n, 2n, 3n, 4n, 5n].map(line), count: async () => 5 },
+      inventory_balance: { groupBy: async () => [] },
+      inventory_adjustment_line: { findMany: findHolds },
+      approval_request: {
+        findMany: async () => [
+          { target_id: 11n, status_code: 'REJECTED' }, { target_id: 11n, status_code: 'PENDING' },
+          { target_id: 12n, status_code: 'APPROVED' },
+          { target_id: 13n, status_code: 'REJECTED' },
+        ],
+      },
+    } as unknown as PrismaService;
+
+    const result = await new InventoryCountQueryService(prisma).lines(1, {});
+
+    expect(result.items.map((item) => item.adjustmentLockCode))
+      .toEqual(['APPROVAL_PENDING', 'APPROVED_NOT_POSTED', null, null, null]);
+    // 등록 상태 전표만 본다 — 반영 · 취소 전표는 줄을 잡지 않는다.
+    expect(findHolds.mock.calls[0][0]).toMatchObject({ where: { inventory_adjustment: { status_code: 'REGISTERED' } } });
   });
 });

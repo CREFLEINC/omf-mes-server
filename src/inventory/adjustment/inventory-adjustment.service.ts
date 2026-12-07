@@ -17,7 +17,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
-import { trimPartialHolds } from './adjustment-hold-trim';
+import { lockHeldLots, trimPartialHolds } from './adjustment-hold-trim';
 import { postAdjustment } from './adjustment-posting';
 import { assertCountBookCurrent, hasApprovalRequest, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
@@ -178,6 +178,12 @@ export class InventoryAdjustmentService {
         uomId: line.uom_id,
         adjustmentQty: line.adjustment_qty,
       })));
+      // ⭐ LOT → 잔액 순서로 잠근다(재고 복원 반영과 같은 순서) — 보류를 줄일 LOT 을 반영 전에 잡는다(omf-all-around#451).
+      const heldLots = await lockHeldLots(
+        tx,
+        this.holds,
+        lines.flatMap((line) => (line.lot_id !== null && line.adjustment_qty.isNegative() ? [line.lot_id] : [])),
+      );
       await postAdjustment(
         tx,
         this.posting,
@@ -200,12 +206,7 @@ export class InventoryAdjustmentService {
         actor,
       );
       // 줄인 LOT 의 수량 지정 보류가 남은 재고를 넘지 않게 줄인다(omf-all-around#451).
-      await trimPartialHolds(
-        tx,
-        this.holds,
-        lines.flatMap((line) => (line.lot_id !== null && line.adjustment_qty.isNegative() ? [line.lot_id] : [])),
-        actor,
-      );
+      await trimPartialHolds(tx, this.holds, heldLots, actor);
 
       const moved = await tx.inventory_adjustment.updateMany({
         where: { inventory_adjustment_id: header.inventory_adjustment_id, version_no: version },

@@ -5,7 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { POSTED_SINCE_COUNT } from '../adjustment/inventory-adjustment-rules';
+import { POSTED_SINCE_COUNT, countLineHolds } from '../adjustment/count-line-state';
 import {
   InventoryCountDetail,
   InventoryCountLineView,
@@ -37,7 +37,10 @@ export interface InventoryCountLineQuery {
   size?: unknown;
 }
 
-type CountClient = Pick<Prisma.TransactionClient, 'inventory_count' | 'inventory_count_line' | 'inventory_balance' | '$queryRaw'>;
+type CountClient = Pick<
+  Prisma.TransactionClient,
+  'inventory_count' | 'inventory_count_line' | 'inventory_balance' | 'inventory_adjustment_line' | 'approval_request' | '$queryRaw'
+>;
 
 @Injectable()
 export class InventoryCountQueryService {
@@ -122,9 +125,15 @@ export class InventoryCountQueryService {
       prisma.inventory_count_line.count({ where }),
     ]);
     const live = header.blind_count ? new Map<string, Prisma.Decimal>() : await liveBookOf(prisma, rows);
+    // 잠김은 실사 저장이 거절하는 판정(`countLineHolds` 의 LOCKED)을 그대로 내린다 — 화면이 결재 상세를 따로 읽지 않는다(#451).
+    const holds = await countLineHolds(prisma, rows.map((row) => row.inventory_count_line_id));
     return pagedResponse(
       rows.map((row) => inventoryCountLineView(
-        row, header.blind_count, row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0))),
+        row,
+        header.blind_count,
+        row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0),
+        holds.get(row.inventory_count_line_id)?.lockCode ?? null,
+      )),
       total,
       page,
     );

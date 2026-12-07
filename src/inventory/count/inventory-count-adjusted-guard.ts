@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
-import { CountLineHold, countLineHolds } from '../adjustment/inventory-adjustment-rules';
+import { CountLineHold, countLineHolds } from '../adjustment/count-line-state';
 import type { InventoryCountLineUpsert, PreparedLines } from './inventory-count-update.service';
 
 type ExistingLine = Prisma.inventory_count_lineGetPayload<object>;

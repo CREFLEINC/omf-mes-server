@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { LotHoldService } from '../../core/lot';
-import { HOLD_TRIM_REASON, trimPartialHolds } from './adjustment-hold-trim';
+import { HOLD_TRIM_REASON, lockHeldLots, trimPartialHolds } from './adjustment-hold-trim';
 
 const D = (value: number) => new Prisma.Decimal(value);
 const hold = (id: bigint, qty: number | null, heldAt: string) => ({
@@ -20,7 +20,9 @@ function fixture(open: ReturnType<typeof hold>[], onHand: number) {
     lockLotsWithin: jest.fn().mockResolvedValue([{ lot_id: 7n }]),
     releaseWithin: jest.fn().mockResolvedValue({ released: [], openAfter: 1 }),
   };
-  return { tx, holds, run: () => trimPartialHolds(tx, holds as unknown as LotHoldService, [7n, 7n], { appUserId: 5 }) };
+  const service = holds as unknown as LotHoldService;
+  const run = async () => trimPartialHolds(tx, service, await lockHeldLots(tx, service, [7n, 7n]), { appUserId: 5 });
+  return { tx, holds, run };
 }
 
 describe('trimPartialHolds — 조정 반영으로 줄어든 LOT 의 수량 지정 보류(omf-all-around#451)', () => {
