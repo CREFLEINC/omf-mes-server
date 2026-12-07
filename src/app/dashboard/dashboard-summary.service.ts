@@ -207,7 +207,7 @@ export class DashboardSummaryService {
     ]);
     const card: DashboardCard = {
       cardCode: 'UNHANDLED_ALARM',
-      label: '미처리 알람',
+      label: '미처리 알림',
       value: count,
       unit: '건',
       note: '내가 읽지 않은 알림 기준입니다 — 공장 조건은 적용되지 않습니다.',
