@@ -13,6 +13,8 @@ import { GOODS_ISSUE_SPLIT_SOURCE } from './lot-source';
  * 반납 줄이 없는 LOT 에서는 부분 출고로 떼어 낸 «직속» 분할 자식(원천 `GOODS_ISSUE_SPLIT`) 수량을 뺀다(omf-all-around#407) —
  * 창고에 남은 원래 LOT 을 남은 수량으로 다시 찍는다. 재고 합을 쓰지 않는다(이동·적치마다 라벨 숫자가 흔들린다 · 피처 013 R-4 와
  * 같은 원칙). 반납 LOT 의 재고 값에는 분할로 나간 양이 이미 빠져 있어 다시 빼지 않는다.
+ * 재고 조정·실사로 반영된 증감(`lotAdjustedQtySql`)은 더한다(omf-all-around#458) — 원래 라벨 화면이 현재 기준 수량으로 찍는다.
+ * 반납 LOT 의 재고 값에는 조정도 이미 들어 있어 다시 더하지 않는다.
  *
  * P-01-02 분할 LOT 라벨 목록의 `qty`(클라가 라벨 수량으로 그대로 쓴다)·P-01-01 의 `labelQty`·서버 자재 LOT 라벨 렌디션이 같은 식을 쓴다.
  */
@@ -20,7 +22,7 @@ export function materialLotLabelQtySql(lotAlias: string): Prisma.Sql {
   const l = Prisma.raw(lotAlias);
   return Prisma.sql`(
     CASE
-      WHEN NOT EXISTS (SELECT 1 FROM production.material_return_line mrl WHERE mrl.lot_id = ${l}.lot_id) THEN ${l}.initial_qty - ${issueSplitQtySql(lotAlias)}
+      WHEN NOT EXISTS (SELECT 1 FROM production.material_return_line mrl WHERE mrl.lot_id = ${l}.lot_id) THEN ${l}.initial_qty - ${issueSplitQtySql(lotAlias)} + ${lotAdjustedQtySql(lotAlias)}
       WHEN COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = ${l}.lot_id), 0) > 0
         THEN (SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = ${l}.lot_id)
       ELSE (SELECT mrl.return_qty FROM production.material_return_line mrl WHERE mrl.lot_id = ${l}.lot_id
@@ -45,4 +47,45 @@ export function issueSplitQtySql(lotAlias: string): Prisma.Sql {
     SELECT SUM(r.relation_qty) FROM trace.lot_relation r JOIN trace.lot c ON c.lot_id = r.target_lot_id
      WHERE r.source_lot_id = ${l}.lot_id AND r.relation_type_code = ${SPLIT_RELATION}
        AND c.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE}), 0)`;
+}
+
+/**
+ * LOT `l` 에 반영된 재고 조정 증감의 합(없으면 0 · omf-all-around#458) — 실사 차이 조정 포함, 원장에 반영된 전표만.
+ * 자재·생산 LOT 라벨 수량에 더한다. 출고·이동은 라벨 숫자를 흔들지 않고 조정만 반영된다.
+ */
+export function lotAdjustedQtySql(lotAlias: string): Prisma.Sql {
+  const l = Prisma.raw(lotAlias);
+  return Prisma.sql`COALESCE((
+    SELECT SUM(al.adjustment_qty) FROM inventory.inventory_adjustment_line al
+      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
+     WHERE al.lot_id = ${l}.lot_id AND a.status_code = 'POSTED' AND al.inventory_transaction_line_id IS NOT NULL), 0)`;
+}
+
+/**
+ * 「수량 변경」 표시 — LOT `l` 에 마지막으로 제대로 찍힌 `documentTypeCode` 라벨(인쇄 실패 제외) 뒤에 반영된 재고 조정이 있다
+ * (omf-all-around#458 · 옛 「수량 변경 라벨」 화면의 출력 대기와 같은 판정). 라벨을 찍은 적 없으면 조정이 있기만 하면 참이다.
+ * 비교는 조정 반영 시각(지난 날로 적힐 수 있다)이 아니라 원장 줄이 생긴 순간이다.
+ */
+export function labelQtyChangedSql(lotAlias: string, documentTypeCode: Prisma.Sql): Prisma.Sql {
+  const l = Prisma.raw(lotAlias);
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM inventory.inventory_adjustment_line al
+      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
+      JOIN inventory.inventory_transaction_line t ON t.inventory_transaction_line_id = al.inventory_transaction_line_id
+     WHERE al.lot_id = ${l}.lot_id AND a.status_code = 'POSTED'
+       AND t.created_at > COALESCE((
+         SELECT MAX(d.issued_at) FROM app.document_issue_log d
+          WHERE d.target_type_code = 'LOT' AND d.target_id = ${l}.lot_id AND d.document_type_code = ${documentTypeCode}
+            AND d.print_outcome_code IS DISTINCT FROM 'FAILED'), '-infinity'::timestamptz))`;
+}
+
+/** `labelQtyChangedSql` 가 참인 LOT — 자재 LOT 라벨 기준. */
+export async function materialLabelQtyChangedLotIds(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>, lotIds: readonly bigint[],
+): Promise<Set<bigint>> {
+  if (lotIds.length === 0) return new Set();
+  const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
+    SELECT l.lot_id FROM trace.lot l
+     WHERE l.lot_id = ANY(${[...new Set(lotIds)]}::bigint[]) AND ${labelQtyChangedSql('l', Prisma.sql`'MATERIAL_LOT_LABEL'`)}`;
+  return new Set(rows.map((row) => row.lot_id));
 }
