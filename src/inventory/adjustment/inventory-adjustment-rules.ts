@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { assertCodeValues } from '../../common/master';
 import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
 import { PrismaService } from '../../prisma/prisma.service';
+import { countLineHolds, postedCountLines } from './count-line-state';
 
 /**
  * 재고 조정 «등록»·«치환»의 트랜잭션 밖 검증. 출고 `goods-issue-rules.ts` 의 거울상이다.
@@ -39,42 +40,42 @@ export async function lockLinkedCount(
 }
 
 /**
- * 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다(omf-all-around#411) — 두 번 담기면 같은 실사 차이가
- * 재고에 두 번 반영된다. 치환은 자기 전표(`exceptAdjustmentId`)에 이미 담긴 줄을 다시 보낼 수 있다.
+ * 실사 줄 하나는 그 줄을 잡은 조정 전표 하나에만 담긴다(omf-all-around#411 · #451) — 두 번 담기면 같은 실사 차이가
+ * 재고에 두 번 반영된다. 반영된 전표는 잡지 않는다(`countLineHolds`). 치환은 자기 전표(`exceptAdjustmentId`)에
+ * 이미 담긴 줄을 다시 보낼 수 있다.
  */
 export async function assertCountLinesFree(
-  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line'>,
+  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line' | 'approval_request' | '$queryRaw'>,
   lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
   array: 'lines' | 'items',
   exceptAdjustmentId?: number,
 ): Promise<void> {
   const ids = lines.flatMap((line) => line.inventoryCountLineId == null ? [] : [BigInt(line.inventoryCountLineId)]);
   if (ids.length === 0) return;
-  const taken = await tx.inventory_adjustment_line.findMany({
-    where: {
-      inventory_count_line_id: { in: ids },
-      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
-      ...(exceptAdjustmentId === undefined ? {} : { inventory_adjustment_id: { not: BigInt(exceptAdjustmentId) } }),
-    },
-    select: {
-      inventory_count_line_id: true,
-      inventory_adjustment: { select: { inventory_adjustment_no: true } },
-      item: { select: { item_code: true } },
-      lot: { select: { lot_no: true } },
-    },
-  });
-  if (taken.length === 0) return;
-  const byLine = new Map(taken.map((row) => [Number(row.inventory_count_line_id), row]));
+  const holds = await countLineHolds(tx, ids, exceptAdjustmentId);
+  // 센 뒤 반영된 조정이 이미 맞춘 차이를 새 전표에 또 담으면 같은 차이가 두 번 반영된다 — 다시 센 줄만 새 전표에 담는다.
+  // 재고가 장부 값으로 돌아왔거나(장부 검사가 못 가른다) 치환 · 승인 전표의 반영처럼 장부 검사가 없는 길도 여기서 막는다.
+  const posted = await postedCountLines(tx, ids);
+  if (holds.size === 0 && posted.size === 0) return;
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
-    const row = line.inventoryCountLineId == null ? undefined : byLine.get(line.inventoryCountLineId);
-    if (row === undefined) return;
-    const label = row.lot === null ? row.item.item_code : `${row.item.item_code} · ${row.lot.lot_no}`;
-    errors.push(field(
-      `${array}[${index}].inventoryCountLineId`,
-      ERROR_CODE.STATE_LOCKED,
-      `이미 조정 전표 ${row.inventory_adjustment.inventory_adjustment_no}에 담긴 실사 차이입니다. (${label})`,
-    ));
+    if (line.inventoryCountLineId == null) return;
+    const id = BigInt(line.inventoryCountLineId);
+    const hold = holds.get(id);
+    const done = posted.get(id);
+    if (hold !== undefined) {
+      errors.push(field(
+        `${array}[${index}].inventoryCountLineId`,
+        ERROR_CODE.STATE_LOCKED,
+        `이미 조정 전표 ${hold.inventoryAdjustmentNo}에 담긴 실사 차이입니다. (${hold.label})`,
+      ));
+    } else if (done !== undefined) {
+      errors.push(field(
+        `${array}[${index}].inventoryCountLineId`,
+        ERROR_CODE.STATE_LOCKED,
+        `이미 조정 전표 ${done.inventoryAdjustmentNo}로 반영된 실사 차이입니다. 다시 센 뒤에 조정하세요. (${done.label})`,
+      ));
+    }
   });
   throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }

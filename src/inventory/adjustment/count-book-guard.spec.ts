@@ -1,8 +1,14 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ErrorItem } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertCountBookCurrent, CountLinkedLine, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
+import {
+  assertCountBookCurrent,
+  CountLinkedLine,
+  realignStaleDraft,
+  refreshStaleCountBooks,
+} from './count-book-guard';
 
 const line = (overrides: Partial<CountLinkedLine> = {}): CountLinkedLine => ({
   inventoryCountLineId: 7n,
@@ -67,12 +73,14 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
     const update = jest.fn().mockResolvedValue({});
     const tx = {
       $queryRaw: jest.fn()
-        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]) // 실사 헤더 잠금
+        .mockResolvedValueOnce([]) // 센 뒤 반영된 조정이 맞춘 줄 없음
         .mockResolvedValue([{
           system_qty: new Prisma.Decimal(475), counted_qty: new Prisma.Decimal(470),
           on_hand_qty: new Prisma.Decimal(onHandQty), item_code: 'ITEM-21', lot_no: 'LOT-31',
         }]),
       inventory_adjustment_line: { findMany: jest.fn().mockResolvedValue(taken) },
+      approval_request: { findMany: jest.fn().mockResolvedValue([]) },
       inventory_count_line: { update },
     };
     const prisma = { $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx) } as unknown as PrismaService;
@@ -101,7 +109,7 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
 
   it('이미 다른 조정 전표에 담긴 실사 줄이면 장부를 건드리지 않고 막는다', async () => {
     const { prisma, update } = prismaWith(472, [{
-      inventory_count_line_id: 3n, inventory_adjustment: { inventory_adjustment_no: 'IA-1' },
+      inventory_count_line_id: 3n, inventory_adjustment_id: 11n, inventory_adjustment: { inventory_adjustment_no: 'IA-1' },
       item: { item_code: 'ITEM-21' }, lot: { lot_no: 'LOT-31' },
     }]);
 
@@ -135,6 +143,8 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
         }]),
         update: calls.lineUpdate,
         deleteMany: calls.lineDelete,
+        // 전표 줄은 하나뿐 — 지웠으면 남은 줄이 0 이다.
+        count: jest.fn(async () => (calls.lineDelete.mock.calls.length > 0 ? 0 : 1)),
       },
       inventory_count_line: { update: calls.countUpdate },
       inventory_adjustment: { update: calls.headerUpdate },
@@ -148,7 +158,7 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
   it('결재 없는 전표 — 줄 수량을 실사 수량에 맞게(-3), 장부를 지금 재고로 저장하고 다시 반영하라고 알린다', async () => {
     const { prisma, calls } = setup(458);
 
-    const error = await realignStaleDraft(prisma, 11, 2).catch((caught: unknown) => caught);
+    const error = await realignStaleDraft(prisma, new DocumentStateService(), 11, 2).catch((caught: unknown) => caught);
 
     expect(calls.lineUpdate).toHaveBeenCalledWith({
       where: { inventory_adjustment_line_id: 90n }, data: { adjustment_qty: new Prisma.Decimal(-3) },
@@ -165,17 +175,22 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
   it('실사 수량과 같아졌으면 그 줄을 뺀다', async () => {
     const { prisma, calls } = setup(455);
 
-    const error = await realignStaleDraft(prisma, 11, 2).catch((caught: unknown) => caught);
+    const error = await realignStaleDraft(prisma, new DocumentStateService(), 11, 2).catch((caught: unknown) => caught);
 
     expect(calls.lineDelete).toHaveBeenCalledWith({ where: { inventory_adjustment_line_id: { in: [90n] } } });
     expect(calls.lineUpdate).not.toHaveBeenCalled();
     expect(messageOf(error)).toContain('이 줄을 전표에서 뺐습니다');
+    // 마지막 줄이 빠지면 빈 전표로 남기지 않고 같은 트랜잭션에서 취소완료로 닫는다(omf-all-around#451).
+    expect(calls.headerUpdate).toHaveBeenCalledWith({
+      where: { inventory_adjustment_id: 11 }, data: { version_no: { increment: 1 }, status_code: 'CANCELLED' },
+    });
+    expect(messageOf(error)).toContain('남은 줄이 없어 전표를 취소했습니다');
   });
 
   it('결재가 걸린 전표는 손대지 않는다 — 결재받은 수량 그대로 반영된다', async () => {
     const { prisma, calls } = setup(458, { approval_request_id: 3n });
 
-    await expect(realignStaleDraft(prisma, 11, 2)).resolves.toBeUndefined();
+    await expect(realignStaleDraft(prisma, new DocumentStateService(), 11, 2)).resolves.toBeUndefined();
     expect(calls.lineUpdate).not.toHaveBeenCalled();
     expect(calls.countUpdate).not.toHaveBeenCalled();
   });
@@ -183,7 +198,7 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
   it('버전이 어긋나면 손대지 않는다 — 반영 쪽이 409 로 돌려보낸다', async () => {
     const { prisma, calls } = setup(458);
 
-    await expect(realignStaleDraft(prisma, 11, 1)).resolves.toBeUndefined();
+    await expect(realignStaleDraft(prisma, new DocumentStateService(), 11, 1)).resolves.toBeUndefined();
     expect(calls.lineUpdate).not.toHaveBeenCalled();
     expect(calls.countUpdate).not.toHaveBeenCalled();
   });
@@ -191,7 +206,7 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
   it('장부가 그대로면 아무것도 고치지 않고 반영을 잇는다', async () => {
     const { prisma, calls } = setup(460);
 
-    await expect(realignStaleDraft(prisma, 11, 2)).resolves.toBeUndefined();
+    await expect(realignStaleDraft(prisma, new DocumentStateService(), 11, 2)).resolves.toBeUndefined();
     expect(calls.headerUpdate).not.toHaveBeenCalled();
   });
 });

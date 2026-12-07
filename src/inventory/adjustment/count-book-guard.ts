@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   APPROVAL_TYPE,
@@ -148,9 +149,11 @@ type DraftLine = Prisma.inventory_adjustment_lineGetPayload<{
  */
 export async function realignStaleDraft(
   prisma: PrismaService,
+  documentState: DocumentStateService,
   inventoryAdjustmentId: number,
   version: number,
 ): Promise<void> {
+  let cancelled = false;
   const stale = await prisma.$transaction(async (tx) => {
     const [header] = await tx.$queryRaw<{ status_code: string; inventory_count_id: bigint | null; version_no: number }[]>`
       SELECT status_code, inventory_count_id, version_no FROM inventory.inventory_adjustment
@@ -173,9 +176,14 @@ export async function realignStaleDraft(
     const found = await staleCountBooks(tx, lines.map(linkedOf));
     for (const book of found) await realignLine(tx, lines, book);
     if (found.length > 0) {
+      // 줄이 모두 빠지면 빈 전표로 남기지 않고 같은 트랜잭션에서 취소완료로 닫는다(omf-all-around#451).
+      cancelled = (await tx.inventory_adjustment_line.count({ where: { inventory_adjustment_id: inventoryAdjustmentId } })) === 0;
       await tx.inventory_adjustment.update({
         where: { inventory_adjustment_id: inventoryAdjustmentId },
-        data: { version_no: { increment: 1 } },
+        data: {
+          version_no: { increment: 1 },
+          ...(cancelled ? { status_code: cancelTarget(documentState, 'adjustment-system-cancel-on-post') } : {}),
+        },
       });
     }
     return found;
@@ -184,7 +192,7 @@ export async function realignStaleDraft(
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => {
     const variance = book.counted.minus(book.onHand);
     const result = variance.isZero()
-      ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.`
+      ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.${cancelled ? ' 남은 줄이 없어 전표를 취소했습니다.' : ''}`
       : `조정 수량을 ${variance.toString()}(으)로 다시 맞췄습니다. 확인한 뒤 다시 반영하세요.`;
     return field(
       `lines[${book.index}].adjustmentQty`,
@@ -217,8 +225,22 @@ const linkedOf = (line: DraftLine): CountLinkedLine => ({
 
 /** 실사 줄 하나에 걸린 조정 줄을 한 줄로 — 수량은 실사 수량 − 지금 재고, 0 이면 뺀다. 실사 줄 장부는 지금 재고로. */
 async function realignLine(tx: Prisma.TransactionClient, lines: DraftLine[], book: StaleBook): Promise<void> {
-  const variance = book.counted.minus(book.onHand);
-  const [first, ...rest] = lines.filter((line) => line.inventory_count_line_id === book.countLineId);
+  await realignAdjustmentLines(tx, lines, book.countLineId, book.counted.minus(book.onHand));
+  await tx.inventory_count_line.update({
+    where: { inventory_count_line_id: book.countLineId },
+    data: { system_qty: book.onHand },
+  });
+}
+
+/** 한 전표에서 실사 줄 하나에 걸린 조정 줄을 첫 줄 하나로 — 수량은 `variance`, 0 이면 그 줄도 뺀다. */
+async function realignAdjustmentLines(
+  tx: Prisma.TransactionClient,
+  lines: Pick<DraftLine, 'inventory_adjustment_line_id' | 'inventory_count_line_id'>[],
+  countLineId: bigint,
+  variance: Prisma.Decimal,
+): Promise<void> {
+  const [first, ...rest] = lines.filter((line) => line.inventory_count_line_id === countLineId);
+  if (first === undefined) return;
   const removed = [...rest, ...(variance.isZero() ? [first] : [])].map((line) => line.inventory_adjustment_line_id);
   if (removed.length > 0) {
     await tx.inventory_adjustment_line.deleteMany({ where: { inventory_adjustment_line_id: { in: removed } } });
@@ -229,8 +251,72 @@ async function realignLine(tx: Prisma.TransactionClient, lines: DraftLine[], boo
       data: { adjustment_qty: variance },
     });
   }
-  await tx.inventory_count_line.update({
-    where: { inventory_count_line_id: book.countLineId },
-    data: { system_qty: book.onHand },
-  });
 }
+
+/**
+ * 실사 저장(같은 트랜잭션) — 결재를 올리지 않았거나 반려된 등록 전표가 잡은 줄을 다시 셌으면, 그 전표의 조정 수량을 새 차이
+ * (실사 수량 − 다시 읽은 장부)로 맞춘다. 차이가 없어진 줄은 전표에서 뺀다(omf-all-around#451 · #412 와 같은 규칙).
+ * 줄이 모두 빠진 전표는 같은 트랜잭션에서 취소완료(CANCELLED)로 닫는다 — 빈 전표는 반영이 「라인 1건 이상」에서 막히기만 한다.
+ * 전표 버전을 올린다 — 낡은 화면의 반영 · 상신은 409 로 다시 읽게 한다. 반려 전표는 맞춘 수량으로 다시 상신한다.
+ */
+export async function realignDraftsToCount(
+  tx: Prisma.TransactionClient,
+  documentState: DocumentStateService,
+  recounted: { countLineId: bigint; inventoryAdjustmentId: bigint; variance: Prisma.Decimal }[],
+): Promise<void> {
+  const byAdjustment = new Map<bigint, typeof recounted>();
+  for (const entry of recounted) {
+    byAdjustment.set(entry.inventoryAdjustmentId, [...(byAdjustment.get(entry.inventoryAdjustmentId) ?? []), entry]);
+  }
+  for (const [inventoryAdjustmentId, entries] of byAdjustment) {
+    await assertStillDraft(tx, inventoryAdjustmentId);
+    const lines = await tx.inventory_adjustment_line.findMany({
+      where: { inventory_adjustment_id: inventoryAdjustmentId },
+      orderBy: { line_no: 'asc' },
+      select: { inventory_adjustment_line_id: true, inventory_count_line_id: true },
+    });
+    for (const entry of entries) await realignAdjustmentLines(tx, lines, entry.countLineId, entry.variance);
+    const remaining = await tx.inventory_adjustment_line.count({ where: { inventory_adjustment_id: inventoryAdjustmentId } });
+    await tx.inventory_adjustment.update({
+      where: { inventory_adjustment_id: inventoryAdjustmentId },
+      data: {
+        version_no: { increment: 1 },
+        ...(remaining === 0 ? { status_code: cancelTarget(documentState, 'adjustment-system-cancel') } : {}),
+      },
+    });
+  }
+}
+
+/**
+ * 수량을 맞추기 직전에 전표를 잠그고 다시 본다 — 줄 상태를 읽은 뒤 그 사이 상신 · 반영됐으면 승인자가 본 수량이나 반영한
+ * 수량을 바꾸게 된다. 그런 전표는 맞추지 않고 저장을 막는다(다시 읽고 저장하면 그 줄은 잠김 · 반영으로 갈린다).
+ */
+async function assertStillDraft(tx: Prisma.TransactionClient, inventoryAdjustmentId: bigint): Promise<void> {
+  const [header] = await tx.$queryRaw<{ inventory_adjustment_no: string; status_code: string }[]>`
+    SELECT inventory_adjustment_no, status_code
+      FROM inventory.inventory_adjustment
+     WHERE inventory_adjustment_id = ${inventoryAdjustmentId}
+       FOR UPDATE`;
+  const open = header?.status_code === 'REGISTERED'
+    ? await tx.approval_request.findFirst({
+      where: {
+        target_type_code: TARGET_TYPE,
+        approval_type_code: APPROVAL_TYPE,
+        target_id: inventoryAdjustmentId,
+        status_code: { in: ['PENDING', 'APPROVED'] },
+      },
+      select: { approval_request_id: true },
+    })
+    : null;
+  if (header?.status_code === 'REGISTERED' && open === null) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [field(
+    'lines',
+    ERROR_CODE.STATE_LOCKED,
+    `조정 전표 ${header?.inventory_adjustment_no ?? ''}의 상태가 바뀌어 실사 수량을 바꿀 수 없습니다. 다시 조회한 뒤 저장하세요.`,
+  )]);
+}
+
+/** 빈 전표 시스템 취소의 다음 상태 — 두 길 모두 등록 전표만 다시 맞추므로 출발 상태는 늘 REGISTERED 다. */
+const cancelTarget = (documentState: DocumentStateService, action: string): string =>
+  documentState.assertTransition('inventory.inventory_adjustment.status_code', action, 'REGISTERED').to;
+

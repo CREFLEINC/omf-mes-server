@@ -12,10 +12,12 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { LotHoldService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
+import { lockHeldLots, trimPartialHolds } from './adjustment-hold-trim';
 import { postAdjustment } from './adjustment-posting';
 import { assertCountBookCurrent, hasApprovalRequest, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
@@ -59,6 +61,7 @@ export class InventoryAdjustmentService {
     private readonly posting: InventoryPostingService,
     private readonly approvals: ApprovalService,
     private readonly documentState: DocumentStateService,
+    private readonly holds: LotHoldService,
   ) {}
 
   async create(
@@ -116,7 +119,7 @@ export class InventoryAdjustmentService {
     // ⚠ 형식 검증이 트랜잭션 «밖»이라 「없는 전표 + 잘못된 businessDate」는 404 가 아니라
     //    400 이다(입고·출고와 같은 형상 — §3-9).
     assertPostRequest(input);
-    await realignStaleDraft(this.prisma, inventoryAdjustmentId, version);
+    await realignStaleDraft(this.prisma, this.documentState, inventoryAdjustmentId, version);
     return this.prisma.$transaction((tx) =>
       this.postWithin(tx, inventoryAdjustmentId, version, input, { appUserId }),
     TRANSACTION_OPTIONS);
@@ -175,6 +178,12 @@ export class InventoryAdjustmentService {
         uomId: line.uom_id,
         adjustmentQty: line.adjustment_qty,
       })));
+      // ⭐ LOT → 잔액 순서로 잠근다(재고 복원 반영과 같은 순서) — 보류를 줄일 LOT 을 반영 전에 잡는다(omf-all-around#451).
+      const heldLots = await lockHeldLots(
+        tx,
+        this.holds,
+        lines.flatMap((line) => (line.lot_id !== null && line.adjustment_qty.isNegative() ? [line.lot_id] : [])),
+      );
       await postAdjustment(
         tx,
         this.posting,
@@ -196,6 +205,8 @@ export class InventoryAdjustmentService {
         },
         actor,
       );
+      // 줄인 LOT 의 수량 지정 보류가 남은 재고를 넘지 않게 줄인다(omf-all-around#451).
+      await trimPartialHolds(tx, this.holds, heldLots, actor);
 
       const moved = await tx.inventory_adjustment.updateMany({
         where: { inventory_adjustment_id: header.inventory_adjustment_id, version_no: version },

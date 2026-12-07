@@ -1,5 +1,6 @@
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
+import { LotHoldService } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryAdjustmentService } from './inventory-adjustment.service';
 
@@ -43,6 +44,7 @@ function fake(row: { status_code: string; version_no: number } | undefined) {
     undefined as never,
     undefined as never,
     new DocumentStateService(),
+    new LotHoldService(),
   );
   return { service, recorded };
 }
@@ -116,8 +118,14 @@ describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all
     let lockValues: unknown[] = [];
     const tx = {
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join('?');
+        // 센 뒤 반영된 조정이 맞춘 줄 확인(assertCountLinesFree · #451)은 잠금이 아니다.
+        if (sql.includes('inventory_adjustment_no')) {
+          order.push('posted');
+          return [];
+        }
         order.push('lock');
-        lockSql = strings.join('?');
+        lockSql = sql;
         lockValues = values;
         return [];
       },
@@ -141,6 +149,7 @@ describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all
       undefined as never,
       undefined as never,
       new DocumentStateService(),
+      new LotHoldService(),
     );
     const write = (service as unknown as {
       write: (...args: unknown[]) => Promise<bigint>;
@@ -154,7 +163,7 @@ describe('InventoryAdjustmentService.create — 실사 헤더 자물쇠 (omf-all
 
     await write(tx, input, dimensions, 'IA-1', { appUserId: 1 });
 
-    expect(order).toEqual(['lock', 'free', 'create']);
+    expect(order).toEqual(['lock', 'free', 'posted', 'create']);
     expect(lockSql).toContain('FROM inventory.inventory_count');
     expect(lockSql).toContain('FOR UPDATE');
     expect(lockValues).toEqual([77n]);

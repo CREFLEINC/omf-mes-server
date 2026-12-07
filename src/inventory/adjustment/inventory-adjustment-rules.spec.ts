@@ -377,11 +377,30 @@ describe('lockLinkedCount — 실사 줄을 가리키는 조정은 실사 헤더
   });
 });
 
-describe('assertCountLinesFree — 실사 줄 하나는 조정 전표 하나에만(omf-all-around#411)', () => {
-  const txWith = (taken: Row[]) => {
+describe('assertCountLinesFree — 실사 줄은 그 줄을 잡은 조정 전표 하나에만(omf-all-around#411 · #451)', () => {
+  const txWith = (taken: Row[], requests: Row[] = [], posted: Row[] = []) => {
     const findMany = jest.fn().mockResolvedValue(taken);
-    return { tx: { inventory_adjustment_line: { findMany } } as unknown as Prisma.TransactionClient, findMany };
+    const approvals = jest.fn().mockResolvedValue(requests);
+    const queryRaw = jest.fn().mockResolvedValue(posted);
+    return {
+      tx: {
+        inventory_adjustment_line: { findMany },
+        approval_request: { findMany: approvals },
+        $queryRaw: queryRaw,
+      } as unknown as Prisma.TransactionClient,
+      findMany,
+      queryRaw,
+    };
   };
+  const postedRow = (no: string): Row => ({
+    inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment_no: no, item_code: 'ITEM', lot_no: 'LOT-1',
+  });
+  const taken = (adjustmentId: bigint, no: string): Row => ({
+    inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment_id: adjustmentId,
+    inventory_adjustment: { inventory_adjustment_no: no }, item: { item_code: 'ITEM' }, lot: null,
+  });
+  const errorOf = (promise: Promise<unknown>) => promise.then(() => null, (caught: unknown) =>
+    ((caught as ContractException).getResponse() as { errors: ErrorItem[] }).errors);
 
   it('실사 줄을 가리키지 않으면 묻지 않는다', async () => {
     const { tx, findMany } = txWith([]);
@@ -389,23 +408,59 @@ describe('assertCountLinesFree — 실사 줄 하나는 조정 전표 하나에�
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it('치환은 자기 전표를 빼고 묻고, 남의 전표에 담긴 줄은 그 첨자와 전표 번호로 짚는다', async () => {
-    const { tx, findMany } = txWith([{
-      inventory_count_line_id: BigInt(COUNT_LINE), inventory_adjustment: { inventory_adjustment_no: 'IA-9' },
-      item: { item_code: 'ITEM' }, lot: null,
-    }]);
+  it('치환은 자기 전표를 빼고 등록 상태 전표만 묻고, 결재 전 전표에 담긴 줄은 그 첨자와 전표 번호로 짚는다', async () => {
+    const { tx, findMany } = txWith([taken(9n, 'IA-9')]);
 
-    const error = await assertCountLinesFree(
+    const errors = await errorOf(assertCountLinesFree(
       tx, [line({ inventoryCountLineId: null }), line({ inventoryCountLineId: COUNT_LINE })], 'items', 55,
-    ).catch((caught: unknown) => caught);
+    ));
 
     expect(findMany.mock.calls[0][0].where).toMatchObject({
       inventory_count_line_id: { in: [BigInt(COUNT_LINE)] },
-      inventory_adjustment: { status_code: { not: 'CANCELLED' } },
+      inventory_adjustment: { status_code: 'REGISTERED' },
       inventory_adjustment_id: { not: 55n },
     });
-    const [item] = ((error as ContractException).getResponse() as { errors: ErrorItem[] }).errors;
-    expect(item).toMatchObject({ field: 'items[1].inventoryCountLineId', code: 'STATE_LOCKED' });
-    expect(item.message).toContain('IA-9');
+    expect(errors?.[0]).toMatchObject({ field: 'items[1].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(errors?.[0].message).toContain('IA-9');
+  });
+
+  it.each([['PENDING'], ['APPROVED']])('결재가 %s 인 전표도 줄을 잡는다', async (status) => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [{ target_id: 9n, status_code: status }]);
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors?.[0].message).toContain('IA-9');
+  });
+
+  it('반려된 전표도 줄을 잡는다 — 다시 센 수량으로 맞춰 다시 상신하므로 새 전표에 담지 않는다(#451)', async () => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [{ target_id: 9n, status_code: 'REJECTED' }]);
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors?.[0].message).toContain('IA-9');
+  });
+
+  it('센 뒤 반영된 조정이 이미 맞춘 줄은 새 전표에 담지 않는다 — 같은 차이가 두 번 반영된다(#451)', async () => {
+    const { tx, queryRaw } = txWith([], [], [postedRow('IA-7')]);
+
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'items', 55));
+
+    expect(errors).toHaveLength(1);
+    expect(errors?.[0]).toMatchObject({ field: 'items[0].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(errors?.[0].message).toContain('IA-7');
+    expect(errors?.[0].message).toContain('ITEM · LOT-1');
+    // 차이 조정 목록(varianceLineStates.done)과 같은 조건을 건다.
+    const sql = (queryRaw.mock.calls[0][2] as Prisma.Sql).sql;
+    expect(sql).toContain("a.status_code = 'POSTED'");
+    expect(sql).toContain('a.updated_at >= c.updated_at');
+  });
+
+  it('반영된 조정이 있어도 다시 센 줄(조건에 걸리지 않는 줄)은 새 전표에 담는다', async () => {
+    const { tx } = txWith([], [], []);
+    await expect(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines')).resolves.toBeUndefined();
+  });
+
+  it('반려 뒤 다시 올려 결재 중이면 다시 잡는다', async () => {
+    const { tx } = txWith([taken(9n, 'IA-9')], [
+      { target_id: 9n, status_code: 'REJECTED' }, { target_id: 9n, status_code: 'PENDING' },
+    ]);
+    const errors = await errorOf(assertCountLinesFree(tx, [line({ inventoryCountLineId: COUNT_LINE })], 'lines'));
+    expect(errors).toHaveLength(1);
   });
 });

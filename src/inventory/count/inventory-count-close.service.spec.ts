@@ -32,7 +32,7 @@ describe('재고 실사 마감', () => {
     ).resolves.toEqual(DETAIL);
 
     expect(events[0]).toBe('lock');
-    expect(mockOf(tx.inventory_count_line.count)).toHaveBeenCalledTimes(4);
+    expect(mockOf(tx.inventory_count_line.count)).toHaveBeenCalledTimes(3);
     expect(mockOf(tx.inventory_count.updateMany)).toHaveBeenCalledWith({
       where: { inventory_count_id: 91n, status_code: 'IN_PROGRESS', version_no: 4 },
       data: { status_code: 'COMPLETED', version_no: { increment: 1 }, updated_by: 71 },
@@ -106,7 +106,13 @@ function fixture(
   const events: string[] = [];
   const counts = options.counts ?? [1, 1, 0, 0];
   const tx = {
-    $queryRaw: jest.fn(async () => {
+    $queryRaw: jest.fn(async (strings: TemplateStringsArray) => {
+      // 마감 조건의 「조정 끝나지 않은 차이 줄」은 줄마다 상태를 읽어 센다(omf-all-around#451).
+      if (!strings.join('?').includes('FOR UPDATE')) {
+        return Array.from({ length: counts[3] }, (_, index) => ({
+          inventory_count_line_id: BigInt(index + 1), done: false, held: false,
+        }));
+      }
       events.push('lock');
       return [
         {
@@ -120,8 +126,7 @@ function fixture(
       count: jest.fn()
         .mockResolvedValueOnce(counts[0])
         .mockResolvedValueOnce(counts[1])
-        .mockResolvedValueOnce(counts[2])
-        .mockResolvedValueOnce(counts[3]),
+        .mockResolvedValueOnce(counts[2]),
     },
     inventory_count: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   } as unknown as Prisma.TransactionClient;

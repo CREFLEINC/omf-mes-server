@@ -458,6 +458,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'CONCESSION_APPROVED', codeName: '특채 승인', order: 70 },
       // 입하 등록 해제가 닫는 검사 대기 보류(피처 005 · omf-all-around#254) — 마이그 20261112150000 에도 같은 줄이 있다.
       { code: 'LOT_UNREGISTERED', codeName: '입하 등록 해제', order: 80 },
+      // 재고 조정 반영이 수량 지정 보류를 남은 재고까지 줄인다(omf-all-around#451) — 마이그 20261207121000 에도 같은 줄이 있다.
+      { code: 'STOCK_ADJUSTED', codeName: '재고 조정 감소', order: 90 },
     ],
   },
   {

@@ -5,6 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { POSTED_SINCE_COUNT, countLineHolds } from '../adjustment/count-line-state';
 import {
   InventoryCountDetail,
   InventoryCountLineView,
@@ -36,7 +37,10 @@ export interface InventoryCountLineQuery {
   size?: unknown;
 }
 
-type CountClient = Pick<Prisma.TransactionClient, 'inventory_count' | 'inventory_count_line' | 'inventory_balance'>;
+type CountClient = Pick<
+  Prisma.TransactionClient,
+  'inventory_count' | 'inventory_count_line' | 'inventory_balance' | 'inventory_adjustment_line' | 'approval_request' | '$queryRaw'
+>;
 
 @Injectable()
 export class InventoryCountQueryService {
@@ -99,7 +103,12 @@ export class InventoryCountQueryService {
     if (header === null) throw new NotFoundException('없는 재고 실사입니다.');
 
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
-    const where = inventoryCountLineWhere(header.inventory_count_id, query);
+    const settled = boolean(query.varianceOnly)
+      ? (await varianceLineStates(prisma, header.inventory_count_id))
+        .filter((line) => line.done || line.held)
+        .map((line) => line.inventory_count_line_id)
+      : [];
+    const where = inventoryCountLineWhere(header.inventory_count_id, query, settled);
     const include = {
       item: { select: { item_code: true, item_name: true } },
       lot: { select: { lot_no: true } },
@@ -116,9 +125,15 @@ export class InventoryCountQueryService {
       prisma.inventory_count_line.count({ where }),
     ]);
     const live = header.blind_count ? new Map<string, Prisma.Decimal>() : await liveBookOf(prisma, rows);
+    // 잠김은 실사 저장이 거절하는 판정(`countLineHolds` 의 LOCKED)을 그대로 내린다 — 화면이 결재 상세를 따로 읽지 않는다(#451).
+    const holds = await countLineHolds(prisma, rows.map((row) => row.inventory_count_line_id));
     return pagedResponse(
       rows.map((row) => inventoryCountLineView(
-        row, header.blind_count, row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0))),
+        row,
+        header.blind_count,
+        row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0),
+        holds.get(row.inventory_count_line_id)?.lockCode ?? null,
+      )),
       total,
       page,
     );
@@ -171,20 +186,24 @@ export function inventoryCountWhere(query: InventoryCountQuery, terminalPlantId?
   };
 }
 
+/**
+ * `settled` — 차이를 더 조정하지 않을 줄(`varianceLineStates` 의 done · held). 차이만 볼 때 뺀다.
+ */
 export function inventoryCountLineWhere(
   inventoryCountId: bigint,
   query: InventoryCountLineQuery,
+  settled: bigint[] = [],
 ): Prisma.inventory_count_lineWhereInput {
   const locationId = numeric('locationId', query.locationId);
   const itemId = numeric('itemId', query.itemId);
   const filters: Prisma.inventory_count_lineWhereInput[] = [];
   if (boolean(query.uncountedOnly)) filters.push({ counted: false });
   if (boolean(query.varianceOnly)) {
-    // 조정 전표에 이미 담긴 차이는 뺀다(omf-all-around#411) — 실사 차이 조정 창이 같은 차이를 다시 싣지 않게.
+    // 조정이 잡았거나 이미 반영한 차이는 뺀다(omf-all-around#411 · #451) — 실사 차이 조정 창이 같은 차이를 다시 싣지 않게.
     filters.push({
       counted: true,
       variance_qty: { not: 0 },
-      inventory_adjustment_line: { none: { inventory_adjustment: { status_code: { not: 'CANCELLED' } } } },
+      ...(settled.length === 0 ? {} : { inventory_count_line_id: { notIn: settled } }),
     });
   }
   return {
@@ -203,19 +222,13 @@ export async function inventoryCountSummary(
 ): Promise<InventoryCountSummary> {
   const base = { inventory_count_id: inventoryCountId };
   const variance = { ...base, counted: true, variance_qty: { not: 0 } };
-  const [plannedCount, countedCount, varianceCount, unadjustedVarianceCount] = await Promise.all([
+  const [plannedCount, countedCount, varianceCount, states] = await Promise.all([
     prisma.inventory_count_line.count({ where: base }),
     prisma.inventory_count_line.count({ where: { ...base, counted: true } }),
     prisma.inventory_count_line.count({ where: variance }),
-    prisma.inventory_count_line.count({
-      where: {
-        ...variance,
-        inventory_adjustment_line: {
-          none: { inventory_adjustment: { status_code: 'POSTED' } },
-        },
-      },
-    }),
+    varianceLineStates(prisma, inventoryCountId),
   ]);
+  const unadjustedVarianceCount = states.filter((line) => !line.done).length;
   const uncountedCount = plannedCount - countedCount;
   const closeBlockedReasonCode = blockedReason(statusCode, uncountedCount, unadjustedVarianceCount);
   return {
@@ -226,6 +239,45 @@ export async function inventoryCountSummary(
     closable: closeBlockedReasonCode === null,
     closeBlockedReasonCode,
   };
+}
+
+export interface VarianceLineState {
+  inventory_count_line_id: bigint;
+  /** 마지막으로 센 뒤 반영된 조정이 지금 차이만큼을 맞췄다 — 그 차이는 끝났다. */
+  done: boolean;
+  /** 등록 상태(결재 전 · 결재 중 · 승인 · 반려)의 조정이 잡고 있다. */
+  held: boolean;
+}
+
+/**
+ * 차이 있는 센 줄마다 조정 상태(omf-all-around#451). 반영한 조정이 있어도 그 뒤 다시 세어 생긴 차이는 끝나지 않았다 —
+ * 다시 세면 장부를 지금 재고(반영 포함)로 다시 읽으므로, 남은 차이는 새 조정이 필요하다.
+ * 「센 뒤 반영」은 반영한 순간(`updated_at` — 반영이 등록 전표의 마지막 쓰기다)을 서버가 센 때(실사 줄 `updated_at`)와 대 본다. `adjusted_at` 은 사람이 고치는
+ * 업무 시각(분 단위)이라 쓰지 않는다. 그 전표가 이 줄에 실은 수량이 지금 차이와 같아야 한다 — 시각이 어긋나도 옛 반영이
+ * 새 차이를 끝낸 것으로 보이지 않게. 아니라고 잘못 보면 그 줄이 조정 창에 다시 실리고, 등록 직전 장부 검사가 장부를 지금
+ * 재고로 다시 맞춰 차이를 없앤다(`refreshStaleCountBooks`) — 두 번 반영되지는 않는다.
+ * 등록 상태 전표는 결재와 상관없이 잡는다(`countLineHolds` 와 같다).
+ */
+export async function varianceLineStates(
+  prisma: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  inventoryCountId: bigint,
+): Promise<VarianceLineState[]> {
+  return prisma.$queryRaw<VarianceLineState[]>`
+    SELECT c.inventory_count_line_id,
+           EXISTS (SELECT 1
+                     FROM inventory.inventory_adjustment_line al
+                     JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
+                    WHERE al.inventory_count_line_id = c.inventory_count_line_id
+                      AND ${POSTED_SINCE_COUNT}) AS done,
+           EXISTS (SELECT 1
+                     FROM inventory.inventory_adjustment_line al
+                     JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
+                    WHERE al.inventory_count_line_id = c.inventory_count_line_id
+                      AND a.status_code = 'REGISTERED') AS held
+      FROM inventory.inventory_count_line c
+     WHERE c.inventory_count_id = ${inventoryCountId}
+       AND c.counted
+       AND c.variance_qty <> 0`;
 }
 
 export function blockedReason(

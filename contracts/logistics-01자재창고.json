@@ -216,7 +216,7 @@
      "inventory"
     ],
     "summary": "재고 조정 등록",
-    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
+    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 등록 상태(반영 · 취소 전) 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 반영된 전표는 줄을 잡지 않는다 — 반영 뒤 다시 센 줄의 남은 차이는 새 전표로 담는다. 센 뒤 반영된 전표가 이미 그 차이를 맞춘 줄(다시 세지 않은 줄)은 400 STATE_LOCKED(같은 필드 · 같은 차이가 두 번 반영되지 않게)(omf-all-around#451). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -534,7 +534,7 @@
      "inventory"
     ],
     "summary": "재고 조정 전기",
-    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다(omf-all-around#411). 결재를 거치지 않은 전표는 그때 실사 줄 장부를 지금 재고로, 그 조정 줄 수량을 «실사 수량 − 지금 재고»로 다시 맞춰 저장하고(0 이면 그 줄을 뺀다 · 버전이 오른다) 다시 반영하라고 알린다. 결재가 걸린 전표는 고치지 않고 결재받은 수량 그대로 반영한다(omf-all-around#412).",
+    "description": "재고가 움직이는 순간이다. 승인이 필요한데 끝나지 않았으면 400 이다. 근거: W-01-12 §5-6 실사 차이로 만든 줄은 센 뒤 그 재고가 또 움직였으면 400 STATE_LOCKED(lines[n].adjustmentQty)로 반영하지 않는다(omf-all-around#411). 결재를 거치지 않은 전표는 그때 실사 줄 장부를 지금 재고로, 그 조정 줄 수량을 «실사 수량 − 지금 재고»로 다시 맞춰 저장하고(0 이면 그 줄을 뺀다 · 줄이 모두 빠지면 전표를 취소완료(CANCELLED)로 닫는다 · 버전이 오른다 · omf-all-around#451) 다시 반영하라고 알린다. 결재가 걸린 전표는 고치지 않고 결재받은 수량 그대로 반영한다(omf-all-around#412). 반영으로 LOT 재고가 그 LOT 의 수량 지정 보류 합보다 적어지면 같은 트랜잭션에서 나중에 건 보류부터 넘친 만큼 부분 해제한다(해제 사유 STOCK_ADJUSTED · 잔량 행을 새로 세운다 · LOT 상태는 옮기지 않는다). 전량 보류는 그대로고, 남은 재고가 0 이면 보류를 줄이지 않는다(omf-all-around#451).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1352,7 +1352,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "차이가 있고 아직 조정 전표(취소 제외)에 담기지 않은 라인만(omf-all-around#411)"
+      "description": "차이가 있고 아직 조정되지 않은 라인만 — 등록 상태(반영 · 취소 전) 전표에 담긴 라인은 빠진다. 반영된 전표만 걸린 라인은 마지막으로 센 뒤 반영된 수량이 차이와 같아야 빠진다(다시 세어 차이가 남으면 다시 나온다 · omf-all-around#411 · #451)"
      },
      {
       "name": "page",
@@ -1404,7 +1404,7 @@
      "inventory"
     ],
     "summary": "한 위치의 실사 라인 치환",
-    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3 · 취소되지 않은 재고조정 줄이 걸린 실사 라인의 실물 수량·차이 사유를 바꾸거나 그 라인을 빼고 보내면 400 STATE_LOCKED(요청 전체 거절 · 수량을 바꾸면 field lines.{i}.countedQty, 사유를 바꾸면 lines.{i}.varianceReasonCode, 빼고 보내면 lines · 같은 수량 재전송은 통과하고 사유를 생략하면 저장된 사유를 유지한 것으로 본다 · omf-all-around#393)",
+    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3 · 결재 중이거나 승인된(반영 전) 재고조정 줄이 걸린 실사 라인의 실물 수량·차이 사유를 바꾸거나 그 라인을 빼고 보내면 400 STATE_LOCKED(요청 전체 거절 · 수량을 바꾸면 field lines.{i}.countedQty, 사유를 바꾸면 lines.{i}.varianceReasonCode, 빼고 보내면 lines · 같은 수량 재전송은 통과하고 사유를 생략하면 저장된 사유를 유지한 것으로 본다 · omf-all-around#393). 결재를 올리지 않았거나 반려된 등록 전표가 잡은 라인은 다시 셀 수 있고(빼고 보내면 같은 400), 같은 트랜잭션에서 그 전표의 조정 수량을 새 차이(실물 수량 − 지금 재고)로 맞춘다 — 차이가 0 이면 그 줄을 빼고, 줄이 모두 빠진 전표는 취소완료(CANCELLED)로 닫는다. 반영된 전표만 걸린 라인은 장부를 지금 재고로 다시 읽어 저장한다(omf-all-around#451)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1503,7 +1503,7 @@
      "inventory"
     ],
     "summary": "실사 마감",
-    "description": "미실사가 0 이고 차이가 없거나 모두 조정된 뒤에만 통과한다. 조건을 못 채우면 400 으로 무엇이 남았는지 돌려준다. 근거: W-01-04 §5-5",
+    "description": "미실사가 0 이고 차이가 없거나 모두 조정된 뒤에만 통과한다. 조건을 못 채우면 400 으로 무엇이 남았는지 돌려준다. 「조정됨」은 마지막으로 센 뒤 반영된 조정이 그 줄의 지금 차이만큼을 맞춘 것이다 — 반영된 조정이 있어도 그 뒤 다시 세어 생긴 차이, 반영 수량이 지금 차이와 다른 줄, 등록 상태(반영 전) 전표에만 담긴 줄은 차이 미조정(VARIANCE_UNADJUSTED)이다(omf-all-around#451). 근거: W-01-04 §5-5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23925,6 +23925,21 @@
       "example": "A-01-03",
       "description": "화면이 보이는 값. 근거: M-01-11 §3",
       "x-no-code-key": "코드 그룹이 아니다 — 개체 «식별자»다(공유계약 A-16 · 2026-09-02 판정). 위치 마스터의 행을 가리킨다 — Location.locationCode 가 같은 판정으로 닫혔다. ⛔ 코드 사전 키를 붙이지 않는다 — 값의 목록을 공통코드가 갖는다는 뜻이 되어, 실제로 마스터 표가 갖는 행 목록과 두 벌이 된다(L-2-1)."
+     },
+     "adjustmentLockCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "readOnly": true,
+      "enum": [
+       "APPROVAL_PENDING",
+       "APPROVED_NOT_POSTED",
+       null
+      ],
+      "description": "이 줄을 다시 셀 수 없게 잠근 까닭 — 이 줄을 담은 등록 상태 조정 전표가 결재 중(APPROVAL_PENDING)이거나 승인됐지만 아직 반영 전(APPROVED_NOT_POSTED)이다. 결재 전 · 반려 전표만 담았거나 반영된 전표만 걸린 줄, 아무 전표에도 안 담긴 줄은 null 이다(다시 셀 수 있다). ⭐ 실사 라인 치환(PUT)이 수량 · 사유 변경을 STATE_LOCKED 로 거절하는 판정과 같다 — 화면은 결재 상세를 따로 읽지 않고 이 값으로 잠근다(omf-all-around#451)",
+      "example": null,
+      "x-no-code-key": "서버 판정 값이다 — 공통코드 그룹이 아니다. 값 둘은 결재 요청 상태(PENDING · APPROVED)에서 서버가 정한다"
      }
     },
     "x-internal-note": "블라인드 실사에서 systemQty 를 내려보내지 않는 것은 W-01-04 §5-2. 계약은 필드를 두되 서버가 생략한다."
@@ -24099,7 +24114,7 @@
        "string",
        "null"
       ],
-      "description": "closable 이 «거짓인 이유» — 미실사 잔여(COUNT_REMAINING) · 차이 미조정(VARIANCE_UNADJUSTED) · 이미 마감(ALREADY_CLOSED) · 상태 잠김(STATE_LOCKED). ⭐ 화면은 이 값으로 안내 문구와 「조정 등록」 경로를 가른다(G-3). ⛔ 서버가 판정한다 — 화면이 조건을 따로 조합하면 화면마다 갈린다",
+      "description": "closable 이 «거짓인 이유» — 미실사 잔여(COUNT_REMAINING) · 차이 미조정(VARIANCE_UNADJUSTED — 마지막으로 센 뒤 반영된 조정이 지금 차이만큼을 맞추지 않은 차이 줄이 남음. 반영 뒤 다시 세어 생긴 차이 · 반영 수량이 차이와 다른 줄도 포함한다 · omf-all-around#451) · 이미 마감(ALREADY_CLOSED) · 상태 잠김(STATE_LOCKED). ⭐ 화면은 이 값으로 안내 문구와 「조정 등록」 경로를 가른다(G-3). ⛔ 서버가 판정한다 — 화면이 조건을 따로 조합하면 화면마다 갈린다",
       "example": "COUNT_REMAINING",
       "x-code-key": "CD-INVENTORY-COUNT-CLOSE-BLOCKED-REASON",
       "enum": [

@@ -505,10 +505,31 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
   });
 
   it('⭐ 남의 실사 라인을 가리키면 400 INVALID — 헤더가 가리키는 실사의 라인만 받는다', async () => {
+    // 실사 줄 하나는 등록 전표 하나에만 담긴다(#411) — 앞 테스트가 쓴 줄과 겹치지 않게 제 줄을 따로 둔다.
+    // 장부는 지금 재고로 두어 「장부가 바뀌었다」 재맞춤 검사에 걸리지 않게 한다.
+    const onHand = await prisma.inventory_balance.aggregate({
+      _sum: { on_hand_qty: true },
+      where: { location_id: locationId, item_id: itemId, lot_id: lotId, uom_id: uomId },
+    });
+    const book = onHand._sum.on_hand_qty?.toNumber() ?? 0;
+    const ownLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: inventoryCountId,
+        line_no: 2,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        system_qty: book,
+        counted_qty: book - 2,
+        uom_id: uomId,
+        counted_at: new Date(AT),
+      },
+    });
+    const ownLineId = Number(ownLine.inventory_count_line_id);
     const created = await create({
       reasonCode: 'COUNT_VARIANCE',
       inventoryCountId,
-      lines: [{ ...line(-2), inventoryCountLineId }],
+      lines: [{ ...line(-2), inventoryCountLineId: ownLineId }],
     }).expect(201);
     const fixture: Fixture = {
       inventoryAdjustmentId: created.body.inventoryAdjustment.inventoryAdjustmentId,
@@ -525,7 +546,136 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       code: 'INVALID',
     });
     // 제 실사의 라인은 그대로 통과한다.
-    await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId }]).expect(200);
+    await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId: ownLineId }]).expect(200);
+  });
+
+  it('⭐ 센 뒤 반영된 조정이 이미 맞춘 실사 줄은 등록 · 치환 모두 400 STATE_LOCKED 다 — 두 번 반영 금지(#451)', async () => {
+    const onHand = await prisma.inventory_balance.aggregate({
+      _sum: { on_hand_qty: true },
+      where: { location_id: locationId, item_id: itemId, lot_id: lotId, uom_id: uomId },
+    });
+    const book = onHand._sum.on_hand_qty?.toNumber() ?? 0;
+    const doneLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: inventoryCountId,
+        line_no: 3,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        system_qty: book,
+        counted_qty: book - 2,
+        uom_id: uomId,
+        counted: true,
+        counted_at: new Date(AT),
+      },
+    });
+    const doneLineId = Number(doneLine.inventory_count_line_id);
+    // 센 뒤(updated_at ≥ counted_at) 반영된 전표가 이 줄의 차이(−2)를 맞췄다. 재고가 장부 값으로 돌아온 경우라 장부 검사는 못 가른다.
+    const posted = await prisma.inventory_adjustment.create({
+      data: {
+        inventory_adjustment_no: `IA-${PREFIX}-0451`,
+        inventory_count_id: inventoryCountId,
+        reason_code: 'COUNT_VARIANCE',
+        status_code: 'POSTED',
+        adjusted_at: new Date(AT),
+      },
+    });
+    await prisma.inventory_adjustment_line.create({
+      data: {
+        inventory_adjustment_id: posted.inventory_adjustment_id,
+        line_no: 1,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        quality_status_code: 'NORMAL',
+        inventory_status_code: 'AVAILABLE',
+        adjustment_qty: -2,
+        uom_id: uomId,
+        reason_code: 'COUNT_VARIANCE',
+        inventory_count_line_id: doneLineId,
+      },
+    });
+
+    const refused = await create({
+      reasonCode: 'COUNT_VARIANCE',
+      inventoryCountId,
+      lines: [{ ...line(-2), inventoryCountLineId: doneLineId }],
+    }).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ field: 'lines[0].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(refused.body.errors[0].message).toContain(`IA-${PREFIX}-0451`);
+
+    const own = await create({ reasonCode: 'COUNT_VARIANCE', inventoryCountId, lines: [line(-1)] }).expect(201);
+    const fixture: Fixture = {
+      inventoryAdjustmentId: own.body.inventoryAdjustment.inventoryAdjustmentId,
+      versionNo: Number(own.headers.etag),
+      lineIds: [],
+    };
+    const replaced = await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId: doneLineId }]).expect(400);
+    expect(replaced.body.errors[0]).toMatchObject({ field: 'items[0].inventoryCountLineId', code: 'STATE_LOCKED' });
+  });
+
+  // ── 실사 줄을 잡은 등록 전표 · 다시 세기(omf-all-around#451) ────────────────────
+
+  it('⭐ 결재 전 전표가 잡은 줄을 다시 세면 그 전표 수량을 맞추고, 차이가 0 이 되면 줄을 빼고 전표를 취소한다', async () => {
+    const draft = await draftOnCount('1', 8);
+    expect(await lockCodeOf(draft)).toBeNull();
+
+    await recount(draft, 7, 'COUNT_ERROR').expect(200);
+    const realigned = await prisma.inventory_adjustment_line.findMany({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId },
+    });
+    expect(realigned.map((row) => row.adjustment_qty.toNumber())).toEqual([-3]);
+    expect((await headerOf(draft)).status_code).toBe('REGISTERED');
+
+    await recount(draft, 10).expect(200);
+    expect(await prisma.inventory_adjustment_line.count({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId },
+    })).toBe(0);
+    expect((await headerOf(draft)).status_code).toBe('CANCELLED');
+  });
+
+  it('⭐ 결재 중 · 승인됨은 잠그고(adjustmentLockCode) 반려 전표는 다시 세어 수량을 맞춘 뒤 다시 상신한다', async () => {
+    const draft = await draftOnCount('2', 8);
+    const first = await requestApproval(draft.fixture).expect(202);
+    expect(await lockCodeOf(draft)).toBe('APPROVAL_PENDING');
+    const locked = await recount(draft, 7, 'COUNT_ERROR').expect(400);
+    expect(locked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
+
+    await decide('reject', first.body.approvalRequestId, { comment: '다시 세어 보세요' });
+    expect(await lockCodeOf(draft)).toBeNull();
+    await recount(draft, 7, 'COUNT_ERROR').expect(200);
+    const realigned = await prisma.inventory_adjustment_line.findMany({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId },
+    });
+    expect(realigned.map((row) => row.adjustment_qty.toNumber())).toEqual([-3]);
+
+    const version = (await headerOf(draft)).version_no;
+    const again = await requestApproval(draft.fixture, version).expect(202);
+    expect(await lockCodeOf(draft)).toBe('APPROVAL_PENDING');
+    await decide('approve', again.body.approvalRequestId);
+    expect(await lockCodeOf(draft)).toBe('APPROVED_NOT_POSTED');
+    await recount(draft, 6, 'COUNT_ERROR').expect(400);
+  });
+
+  it('⭐ 반영 직전 재고가 실사 수량과 같아졌으면 줄을 빼고 전표를 취소하며 반영하지 않는다', async () => {
+    const draft = await draftOnCount('3', 8);
+    // 다른 조정이 같은 자리를 8 로 만든다 — 실사 수량과 같아져 차이가 사라진다.
+    const other = await create({ reasonCode: 'COUNT_VARIANCE', lines: [lineAt({ locationId: draft.locationId })] }).expect(201);
+    await post({
+      inventoryAdjustmentId: other.body.inventoryAdjustment.inventoryAdjustmentId,
+      versionNo: Number(other.headers.etag),
+      lineIds: [],
+    }).expect(200);
+
+    const refused = await post(draft.fixture).expect(400);
+
+    expect(refused.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
+    expect(refused.body.errors[0].message).toContain('취소했습니다');
+    expect((await headerOf(draft)).status_code).toBe('CANCELLED');
+    expect(await prisma.inventory_adjustment_line.count({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId },
+    })).toBe(0);
+    expect(await onHand(draft.locationId)).toBe(8);
   });
 
   it('남의 전표 라인 id 를 실으면 400 INVALID 다', async () => {
@@ -833,6 +983,47 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(again.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
   });
 
+  it('⭐ 반영으로 LOT 재고가 수량 지정 보류 합 밑으로 내려가면 나중 보류부터 줄이고, 재고 0 이면 줄이지 않는다(#451)', async () => {
+    const holdLot = await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-LOT-HOLD`, item_id: itemId, lot_type_code: 'MATERIAL', plant_id: plantId,
+        initial_qty: 130, uom_id: uomId, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1,
+        status_code: 'INSPECTION_PENDING',
+      },
+    });
+    const holdLotId = Number(holdLot.lot_id);
+    await receive(postGeneralLocationId, 130, 'AVAILABLE', warehouseId, itemId, holdLotId);
+    const holdOf = (qty: number, heldAt: string) => prisma.lot_hold.create({
+      data: {
+        lot_id: holdLot.lot_id, hold_qty: qty, uom_id: uomId, reason_code: 'FOREIGN_MATTER_SUSPECTED',
+        status_code: 'HELD', held_by: approverUserId, held_at: new Date(heldAt),
+      },
+    });
+    const older = await holdOf(80, '2026-06-01T00:00:00.000Z');
+    const newer = await holdOf(40, '2026-06-01T00:30:00.000Z');
+    const openHolds = () => prisma.lot_hold.findMany({
+      where: { lot_id: holdLot.lot_id, released_at: null }, orderBy: { lot_hold_id: 'asc' },
+    });
+
+    // 130 → 100: 넘침 20 을 나중 보류(40)에서 뺀다 — 80 + 20.
+    await post(await registered([lineAt({ locationId: postGeneralLocationId, lotId: holdLotId, adjustmentQty: -30 })]))
+      .expect(200);
+    expect((await openHolds()).map((row) => Number(row.hold_qty))).toEqual([80, 20]);
+    const closed = await prisma.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: newer.lot_hold_id } });
+    expect(closed.released_at).not.toBeNull();
+    expect(closed.release_reason_code).toBe('STOCK_ADJUSTED');
+    expect(closed.remarks).toBeNull();
+    expect((await prisma.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: older.lot_hold_id } })).released_at)
+      .toBeNull();
+    expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: holdLot.lot_id } })).status_code)
+      .toBe('INSPECTION_PENDING');
+
+    // 100 → 0: 줄이지 않는다 — 열린 보류를 모두 닫으면 LOT 이 보류 상태로 갇힌다(사용 가능은 조회에서 0 으로 보인다).
+    await post(await registered([lineAt({ locationId: postGeneralLocationId, lotId: holdLotId, adjustmentQty: -100 })]))
+      .expect(200);
+    expect((await openHolds()).map((row) => Number(row.hold_qty))).toEqual([80, 20]);
+  });
+
   it('⭐ 보유보다 많이 빼면 400 NEGATIVE_BALANCE — 단 negative_stock_allowed 품목은 전기된다', async () => {
     const blocked = await registered([lineAt({ locationId: postGeneralLocationId, adjustmentQty: -600 })]);
     const refused = await post(blocked);
@@ -894,6 +1085,107 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
   });
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
+
+  interface CountDraft {
+    inventoryCountId: number;
+    inventoryCountLineId: number;
+    locationId: number;
+    fixture: Fixture;
+  }
+
+  /** 재고 10 인 새 위치 · 그 위치를 `counted` 로 센 실사 줄 · 그 차이를 담은 결재 전 등록 전표 한 벌(#451). */
+  async function draftOnCount(suffix: string, counted: number): Promise<CountDraft> {
+    const location = await prisma.location.create({
+      data: {
+        warehouse_id: BigInt(warehouseId),
+        location_code: `${PREFIX}-LOC-R${suffix}`,
+        location_name: `조정검사 재실사${suffix}`,
+        location_type_code: 'BIN',
+      },
+    });
+    const at = Number(location.location_id);
+    await receive(at, 10, 'AVAILABLE');
+    const count = await prisma.inventory_count.create({
+      data: {
+        inventory_count_no: `${PREFIX}-IC-R${suffix}`,
+        count_type_code: 'CYCLE',
+        warehouse_id: BigInt(warehouseId),
+        planned_date: new Date('2026-06-01T00:00:00.000Z'),
+        status_code: 'IN_PROGRESS',
+      },
+    });
+    const countLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: count.inventory_count_id,
+        line_no: 1,
+        location_id: location.location_id,
+        item_id: itemId,
+        lot_id: lotId,
+        system_qty: 10,
+        counted_qty: counted,
+        uom_id: uomId,
+        variance_reason_code: 'COUNT_ERROR',
+        counted: true,
+        counted_at: new Date(AT),
+      },
+    });
+    const created = await create({
+      reasonCode: 'COUNT_VARIANCE',
+      inventoryCountId: Number(count.inventory_count_id),
+      lines: [lineAt({
+        locationId: at,
+        adjustmentQty: counted - 10,
+        inventoryCountLineId: Number(countLine.inventory_count_line_id),
+      })],
+    }).expect(201);
+    return {
+      inventoryCountId: Number(count.inventory_count_id),
+      inventoryCountLineId: Number(countLine.inventory_count_line_id),
+      locationId: at,
+      fixture: {
+        inventoryAdjustmentId: created.body.inventoryAdjustment.inventoryAdjustmentId,
+        versionNo: Number(created.headers.etag),
+        lineIds: [],
+      },
+    };
+  }
+
+  /** 실사 위치 입력(PUT) — 그 위치의 줄 하나를 다시 센다. */
+  function recount(draft: CountDraft, countedQty: number, varianceReasonCode?: string): request.Test {
+    return request(app.getHttpServer())
+      .put(`/api/inventory/counts/${draft.inventoryCountId}/lines`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        locationId: draft.locationId,
+        businessDate: DAY,
+        occurredAt: '2026-06-01T03:00:00.000Z',
+        lines: [{
+          inventoryCountLineId: draft.inventoryCountLineId,
+          locationId: draft.locationId,
+          itemId,
+          lotId,
+          countedQty,
+          uomId,
+          countedAt: '2026-06-01T03:00:00.000Z',
+          ...(varianceReasonCode === undefined ? {} : { varianceReasonCode }),
+        }],
+      });
+  }
+
+  async function lockCodeOf(draft: CountDraft): Promise<unknown> {
+    const response = await request(app.getHttpServer())
+      .get(`/api/inventory/counts/${draft.inventoryCountId}/lines`)
+      .set('Cookie', cookie)
+      .expect(200);
+    return response.body.items[0].adjustmentLockCode;
+  }
+
+  function headerOf(draft: CountDraft) {
+    return prisma.inventory_adjustment.findUniqueOrThrow({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId },
+    });
+  }
 
   /** 치환 본문 한 줄 — 등록의 `line()` 과 칸은 같고 배열 이름만 `items` 다. */
   function item(adjustmentQty: number): Record<string, unknown> {
@@ -1493,6 +1785,9 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     await prisma.$executeRawUnsafe(
       `DELETE FROM inventory.inventory_balance WHERE warehouse_id IN
         (SELECT warehouse_id FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%')`,
+    );
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM trace.lot_hold WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`,
     );
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);

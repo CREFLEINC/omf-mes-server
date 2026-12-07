@@ -86,6 +86,7 @@ function line(over: Partial<InventoryCountLineRow>): InventoryCountLineRow {
     counted: true,
     created_at: at,
     created_by: 1n,
+    updated_at: at,
     item: { item_code: 'ITEM-1', item_name: '품목 1' },
     lot: { lot_no: 'LOT-1' },
     location: { location_code: 'A-01' },
