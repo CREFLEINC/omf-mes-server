@@ -116,7 +116,7 @@ export class InventoryAdjustmentService {
     // ⚠ 형식 검증이 트랜잭션 «밖»이라 「없는 전표 + 잘못된 businessDate」는 404 가 아니라
     //    400 이다(입고·출고와 같은 형상 — §3-9).
     assertPostRequest(input);
-    await realignStaleDraft(this.prisma, inventoryAdjustmentId);
+    await realignStaleDraft(this.prisma, inventoryAdjustmentId, version);
     return this.prisma.$transaction((tx) =>
       this.postWithin(tx, inventoryAdjustmentId, version, input, { appUserId }),
     TRANSACTION_OPTIONS);

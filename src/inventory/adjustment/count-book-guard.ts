@@ -146,12 +146,18 @@ type DraftLine = Prisma.inventory_adjustment_lineGetPayload<{
  * 화면에 등록 전표의 수량을 고치는 곳이 없어, 거절만 하면 전표가 실사 줄을 잠근 채 남아 실사를 마감할 수 없다.
  * ⛔ 결재가 걸린 전표는 손대지 않는다 — 승인자가 본 수량을 바꾸지 않는다(결재받은 수량 그대로 반영된다).
  */
-export async function realignStaleDraft(prisma: PrismaService, inventoryAdjustmentId: number): Promise<void> {
+export async function realignStaleDraft(
+  prisma: PrismaService,
+  inventoryAdjustmentId: number,
+  version: number,
+): Promise<void> {
   const stale = await prisma.$transaction(async (tx) => {
-    const [header] = await tx.$queryRaw<{ status_code: string; inventory_count_id: bigint | null }[]>`
-      SELECT status_code, inventory_count_id FROM inventory.inventory_adjustment
+    const [header] = await tx.$queryRaw<{ status_code: string; inventory_count_id: bigint | null; version_no: number }[]>`
+      SELECT status_code, inventory_count_id, version_no FROM inventory.inventory_adjustment
        WHERE inventory_adjustment_id = ${inventoryAdjustmentId} FOR UPDATE`;
-    if (header === undefined || header.status_code !== 'REGISTERED' || header.inventory_count_id == null) return [];
+    // 버전이 어긋나면 손대지 않는다 — 낡은 화면의 요청은 반영 쪽이 409 로 돌려보낸다.
+    if (header === undefined || header.version_no !== version) return [];
+    if (header.status_code !== 'REGISTERED' || header.inventory_count_id == null) return [];
     if (await hasApprovalRequest(tx, inventoryAdjustmentId)) return [];
     const lines = await tx.inventory_adjustment_line.findMany({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
