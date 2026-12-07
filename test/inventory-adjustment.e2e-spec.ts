@@ -549,6 +549,71 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId: ownLineId }]).expect(200);
   });
 
+  it('⭐ 센 뒤 반영된 조정이 이미 맞춘 실사 줄은 등록 · 치환 모두 400 STATE_LOCKED 다 — 두 번 반영 금지(#451)', async () => {
+    const onHand = await prisma.inventory_balance.aggregate({
+      _sum: { on_hand_qty: true },
+      where: { location_id: locationId, item_id: itemId, lot_id: lotId, uom_id: uomId },
+    });
+    const book = onHand._sum.on_hand_qty?.toNumber() ?? 0;
+    const doneLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: inventoryCountId,
+        line_no: 3,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        system_qty: book,
+        counted_qty: book - 2,
+        uom_id: uomId,
+        counted: true,
+        counted_at: new Date(AT),
+      },
+    });
+    const doneLineId = Number(doneLine.inventory_count_line_id);
+    // 센 뒤(updated_at ≥ counted_at) 반영된 전표가 이 줄의 차이(−2)를 맞췄다. 재고가 장부 값으로 돌아온 경우라 장부 검사는 못 가른다.
+    const posted = await prisma.inventory_adjustment.create({
+      data: {
+        inventory_adjustment_no: `IA-${PREFIX}-0451`,
+        inventory_count_id: inventoryCountId,
+        reason_code: 'COUNT_VARIANCE',
+        status_code: 'POSTED',
+        adjusted_at: new Date(AT),
+      },
+    });
+    await prisma.inventory_adjustment_line.create({
+      data: {
+        inventory_adjustment_id: posted.inventory_adjustment_id,
+        line_no: 1,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        quality_status_code: 'NORMAL',
+        inventory_status_code: 'AVAILABLE',
+        adjustment_qty: -2,
+        uom_id: uomId,
+        reason_code: 'COUNT_VARIANCE',
+        inventory_count_line_id: doneLineId,
+      },
+    });
+
+    const refused = await create({
+      reasonCode: 'COUNT_VARIANCE',
+      inventoryCountId,
+      lines: [{ ...line(-2), inventoryCountLineId: doneLineId }],
+    }).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ field: 'lines[0].inventoryCountLineId', code: 'STATE_LOCKED' });
+    expect(refused.body.errors[0].message).toContain(`IA-${PREFIX}-0451`);
+
+    const own = await create({ reasonCode: 'COUNT_VARIANCE', inventoryCountId, lines: [line(-1)] }).expect(201);
+    const fixture: Fixture = {
+      inventoryAdjustmentId: own.body.inventoryAdjustment.inventoryAdjustmentId,
+      versionNo: Number(own.headers.etag),
+      lineIds: [],
+    };
+    const replaced = await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId: doneLineId }]).expect(400);
+    expect(replaced.body.errors[0]).toMatchObject({ field: 'items[0].inventoryCountLineId', code: 'STATE_LOCKED' });
+  });
+
   it('남의 전표 라인 id 를 실으면 400 INVALID 다', async () => {
     const other = await registered();
     const fixture = await registered();

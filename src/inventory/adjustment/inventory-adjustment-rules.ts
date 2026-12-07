@@ -100,28 +100,81 @@ export async function countLineHolds(
 }
 
 /**
+ * 「마지막으로 센 뒤 반영된 조정 `a` 가 실사 줄 `c` 의 지금 차이를 맞췄다」(omf-all-around#451) — 그 차이는 끝났다.
+ * 차이 조정 목록(`varianceLineStates.done`)과 등록 · 치환 검사(`assertCountLinesFree`)가 같은 조건을 쓴다.
+ */
+export const POSTED_SINCE_COUNT = Prisma.sql`
+  a.status_code = 'POSTED'
+  AND a.updated_at >= c.counted_at
+  AND (SELECT SUM(same.adjustment_qty)
+         FROM inventory.inventory_adjustment_line same
+        WHERE same.inventory_adjustment_id = a.inventory_adjustment_id
+          AND same.inventory_count_line_id = c.inventory_count_line_id) = c.variance_qty`;
+
+/** 센 뒤 반영된 조정이 이미 차이를 맞춘 실사 줄 → 그 전표 번호 · 「품목코드 · LOT」. */
+async function postedCountLines(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  countLineIds: bigint[],
+): Promise<Map<bigint, { inventoryAdjustmentNo: string; label: string }>> {
+  const rows = await tx.$queryRaw<{
+    inventory_count_line_id: bigint;
+    inventory_adjustment_no: string;
+    item_code: string;
+    lot_no: string | null;
+  }[]>`
+    SELECT DISTINCT ON (c.inventory_count_line_id)
+           c.inventory_count_line_id, a.inventory_adjustment_no, i.item_code, l.lot_no
+      FROM inventory.inventory_count_line c
+      JOIN inventory.inventory_adjustment_line al ON al.inventory_count_line_id = c.inventory_count_line_id
+      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
+      JOIN mdm.item i ON i.item_id = c.item_id
+      LEFT JOIN trace.lot l ON l.lot_id = c.lot_id
+     WHERE c.inventory_count_line_id = ANY(${countLineIds}::bigint[])
+       AND ${POSTED_SINCE_COUNT}
+     ORDER BY c.inventory_count_line_id, a.inventory_adjustment_id DESC`;
+  return new Map(rows.map((row) => [row.inventory_count_line_id, {
+    inventoryAdjustmentNo: row.inventory_adjustment_no,
+    label: row.lot_no === null ? row.item_code : `${row.item_code} · ${row.lot_no}`,
+  }]));
+}
+
+/**
  * 실사 줄 하나는 그 줄을 잡은 조정 전표 하나에만 담긴다(omf-all-around#411 · #451) — 두 번 담기면 같은 실사 차이가
  * 재고에 두 번 반영된다. 반영된 전표는 잡지 않는다(`countLineHolds`). 치환은 자기 전표(`exceptAdjustmentId`)에
  * 이미 담긴 줄을 다시 보낼 수 있다.
  */
 export async function assertCountLinesFree(
-  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line' | 'approval_request'>,
+  tx: Pick<Prisma.TransactionClient, 'inventory_adjustment_line' | 'approval_request' | '$queryRaw'>,
   lines: Pick<InventoryAdjustmentLineCreate, 'inventoryCountLineId'>[],
   array: 'lines' | 'items',
   exceptAdjustmentId?: number,
 ): Promise<void> {
   const ids = lines.flatMap((line) => line.inventoryCountLineId == null ? [] : [BigInt(line.inventoryCountLineId)]);
+  if (ids.length === 0) return;
   const holds = await countLineHolds(tx, ids, exceptAdjustmentId);
-  if (holds.size === 0) return;
+  // 센 뒤 반영된 조정이 이미 맞춘 차이를 새 전표에 또 담으면 같은 차이가 두 번 반영된다 — 다시 센 줄만 새 전표에 담는다.
+  // 재고가 장부 값으로 돌아왔거나(장부 검사가 못 가른다) 치환 · 승인 전표의 반영처럼 장부 검사가 없는 길도 여기서 막는다.
+  const posted = await postedCountLines(tx, ids);
+  if (holds.size === 0 && posted.size === 0) return;
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
-    const hold = line.inventoryCountLineId == null ? undefined : holds.get(BigInt(line.inventoryCountLineId));
-    if (hold === undefined) return;
-    errors.push(field(
-      `${array}[${index}].inventoryCountLineId`,
-      ERROR_CODE.STATE_LOCKED,
-      `이미 조정 전표 ${hold.inventoryAdjustmentNo}에 담긴 실사 차이입니다. (${hold.label})`,
-    ));
+    if (line.inventoryCountLineId == null) return;
+    const id = BigInt(line.inventoryCountLineId);
+    const hold = holds.get(id);
+    const done = posted.get(id);
+    if (hold !== undefined) {
+      errors.push(field(
+        `${array}[${index}].inventoryCountLineId`,
+        ERROR_CODE.STATE_LOCKED,
+        `이미 조정 전표 ${hold.inventoryAdjustmentNo}에 담긴 실사 차이입니다. (${hold.label})`,
+      ));
+    } else if (done !== undefined) {
+      errors.push(field(
+        `${array}[${index}].inventoryCountLineId`,
+        ERROR_CODE.STATE_LOCKED,
+        `이미 조정 전표 ${done.inventoryAdjustmentNo}로 반영된 실사 차이입니다. 다시 센 뒤에 조정하세요. (${done.label})`,
+      ));
+    }
   });
   throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }

@@ -269,6 +269,7 @@ export async function realignDraftsToCount(
     byAdjustment.set(entry.inventoryAdjustmentId, [...(byAdjustment.get(entry.inventoryAdjustmentId) ?? []), entry]);
   }
   for (const [inventoryAdjustmentId, entries] of byAdjustment) {
+    await assertStillDraft(tx, inventoryAdjustmentId);
     const lines = await tx.inventory_adjustment_line.findMany({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
       orderBy: { line_no: 'asc' },
@@ -284,6 +285,35 @@ export async function realignDraftsToCount(
       },
     });
   }
+}
+
+/**
+ * 수량을 맞추기 직전에 전표를 잠그고 다시 본다 — 줄 상태를 읽은 뒤 그 사이 상신 · 반영됐으면 승인자가 본 수량이나 반영한
+ * 수량을 바꾸게 된다. 그런 전표는 맞추지 않고 저장을 막는다(다시 읽고 저장하면 그 줄은 잠김 · 반영으로 갈린다).
+ */
+async function assertStillDraft(tx: Prisma.TransactionClient, inventoryAdjustmentId: bigint): Promise<void> {
+  const [header] = await tx.$queryRaw<{ inventory_adjustment_no: string; status_code: string }[]>`
+    SELECT inventory_adjustment_no, status_code
+      FROM inventory.inventory_adjustment
+     WHERE inventory_adjustment_id = ${inventoryAdjustmentId}
+       FOR UPDATE`;
+  const open = header?.status_code === 'REGISTERED'
+    ? await tx.approval_request.findFirst({
+      where: {
+        target_type_code: TARGET_TYPE,
+        approval_type_code: APPROVAL_TYPE,
+        target_id: inventoryAdjustmentId,
+        status_code: { in: ['PENDING', 'APPROVED'] },
+      },
+      select: { approval_request_id: true },
+    })
+    : null;
+  if (header?.status_code === 'REGISTERED' && open === null) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [field(
+    'lines',
+    ERROR_CODE.STATE_LOCKED,
+    `조정 전표 ${header?.inventory_adjustment_no ?? ''}의 상태가 바뀌어 실사 수량을 바꿀 수 없습니다. 다시 조회한 뒤 저장하세요.`,
+  )]);
 }
 
 /** 빈 전표 시스템 취소의 다음 상태 — 두 길 모두 등록 전표만 다시 맞추므로 출발 상태는 늘 REGISTERED 다. */

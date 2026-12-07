@@ -73,7 +73,8 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
     const update = jest.fn().mockResolvedValue({});
     const tx = {
       $queryRaw: jest.fn()
-        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]) // 실사 헤더 잠금
+        .mockResolvedValueOnce([]) // 센 뒤 반영된 조정이 맞춘 줄 없음
         .mockResolvedValue([{
           system_qty: new Prisma.Decimal(475), counted_qty: new Prisma.Decimal(470),
           on_hand_qty: new Prisma.Decimal(onHandQty), item_code: 'ITEM-21', lot_no: 'LOT-31',

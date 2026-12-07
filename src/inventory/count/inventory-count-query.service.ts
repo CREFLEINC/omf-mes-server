@@ -5,6 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { POSTED_SINCE_COUNT } from '../adjustment/inventory-adjustment-rules';
 import {
   InventoryCountDetail,
   InventoryCountLineView,
@@ -258,12 +259,7 @@ export async function varianceLineStates(
                      FROM inventory.inventory_adjustment_line al
                      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id
                     WHERE al.inventory_count_line_id = c.inventory_count_line_id
-                      AND a.status_code = 'POSTED'
-                      AND a.updated_at >= c.counted_at
-                      AND (SELECT SUM(same.adjustment_qty)
-                             FROM inventory.inventory_adjustment_line same
-                            WHERE same.inventory_adjustment_id = a.inventory_adjustment_id
-                              AND same.inventory_count_line_id = c.inventory_count_line_id) = c.variance_qty) AS done,
+                      AND ${POSTED_SINCE_COUNT}) AS done,
            EXISTS (SELECT 1
                      FROM inventory.inventory_adjustment_line al
                      JOIN inventory.inventory_adjustment a ON a.inventory_adjustment_id = al.inventory_adjustment_id

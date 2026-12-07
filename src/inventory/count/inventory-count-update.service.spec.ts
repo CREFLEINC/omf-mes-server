@@ -550,6 +550,23 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
   const recount = (countedQty: number, varianceReasonCode?: string) =>
     body([line({ countedQty, varianceReasonCode, countedAt: LATER })]);
 
+  it.each([['PENDING'], ['POSTED']] as const)(
+    '줄 상태를 읽은 뒤 전표가 %s 로 바뀌었으면 전표를 잠그고 다시 보아 수량을 맞추지 않는다',
+    async (raced) => {
+      const { service, tx, events } = fixture({ hold101: 'DRAFT', liveQty101: 10, raced });
+
+      await expect(service.replaceWithin(tx, 91, recount(9, 'COUNT_ERROR'), { appUserId: 71 })).rejects.toMatchObject({
+        status: 400,
+        response: { errors: [expect.objectContaining({
+          field: 'lines', code: 'STATE_LOCKED', message: expect.stringContaining('IA-501'),
+        })] },
+      });
+      expect(events).toContain('realign-lock');
+      expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
+      expect(tx.inventory_adjustment.update).not.toHaveBeenCalled();
+    },
+  );
+
   it('승인됐지만 반영 전이면 결재 중과 같이 잠근다', async () => {
     const { service, tx } = fixture({ hold101: 'APPROVED' });
 
@@ -687,6 +704,8 @@ function line(
 function fixture(options: {
   statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; hold101?: Hold;
   uomScale?: number; liveQty101?: number; counted101?: boolean;
+  /** 줄 상태를 읽은 뒤 맞추기 직전 그 전표가 바뀌었다(경합). */
+  raced?: 'PENDING' | 'POSTED';
 } = {}): {
   service: InventoryCountUpdateService;
   tx: Prisma.TransactionClient;
@@ -712,6 +731,10 @@ function fixture(options: {
       if (sql.includes('FOR UPDATE OF a')) {
         events.push('adjustment-lock');
         return [];
+      }
+      if (sql.includes('SELECT inventory_adjustment_no, status_code')) {
+        events.push('realign-lock');
+        return [{ inventory_adjustment_no: 'IA-501', status_code: options.raced === 'POSTED' ? 'POSTED' : 'REGISTERED' }];
       }
       if (sql.includes('FROM inventory.inventory_count\n')) {
         events.push('lock');
@@ -795,6 +818,7 @@ function fixture(options: {
     approval_request: {
       findMany: jest.fn().mockResolvedValue(hold === undefined || hold === 'POSTED' || hold === 'DRAFT'
         ? [] : [{ target_id: 501n, status_code: hold }]),
+      findFirst: jest.fn().mockResolvedValue(options.raced === 'PENDING' ? { approval_request_id: 9n } : null),
     },
     inventory_adjustment: { update: jest.fn().mockResolvedValue({}) },
   } as unknown as Prisma.TransactionClient;
