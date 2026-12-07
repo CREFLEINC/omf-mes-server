@@ -15956,7 +15956,7 @@
      "logistics"
     ],
     "summary": "분할 LOT 라벨 목록",
-    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289)",
+    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289)",
     "parameters": [
      {
       "name": "plantId",
@@ -16046,7 +16046,7 @@
           "unprintedCount": {
            "type": "integer",
            "minimum": 0,
-           "description": "이 공장의 라벨 안 찍은 분할 LOT 수(기간 무관)"
+           "description": "이 공장의 라벨 안 찍은 줄 수(분할 LOT + 남은 원래 LOT · 기간 무관)"
           }
          }
         }
@@ -18855,6 +18855,7 @@
      "documentTypeCode",
      "item",
      "qty",
+     "labelQty",
      "uomCode",
      "registrationNo",
      "manufacturedOn",
@@ -18912,6 +18913,10 @@
      "qty": {
       "type": "number",
       "description": "등록 수량"
+     },
+     "labelQty": {
+      "type": "number",
+      "description": "라벨에 찍을 수량 — 자재 LOT 은 MaterialLotSummary.labelQty 와 같은 식(부분 출고로 떼어 낸 양을 뺀다), 생산·반제품 LOT 은 qty. 근거: omf-all-around#407"
      },
      "uomCode": {
       "type": "string"
@@ -31063,6 +31068,7 @@
      "lotId",
      "lotNo",
      "lotQty",
+     "labelQty",
      "package",
      "supplierLotNo",
      "lifecycleStatusCode",
@@ -31085,6 +31091,10 @@
      "lotQty": {
       "type": "number",
       "description": "자재 관리 LOT 하나의 재고 수량(품목 기본 단위)"
+     },
+     "labelQty": {
+      "type": "number",
+      "description": "라벨에 찍을 수량 — 반납이 없으면 lotQty − 부분 출고로 떼어 낸 직속 분할 자식(원천 GOODS_ISSUE_SPLIT) 수량, 반납 입고된 LOT 은 실물 수량(SplitMaterialLot.qty 와 같은 식). 부분 출고가 없으면 lotQty 와 같다. 근거: omf-all-around#407"
      },
      "package": {
       "oneOf": [
@@ -32944,8 +32954,9 @@
    },
    "SplitMaterialLot": {
     "type": "object",
-    "description": "부분 출고 분할 LOT 한 줄(P-01-02 라벨 대상). 라벨 면 값은 자재 LOT 라벨과 같다 — 수량은 qty(반납이 없으면 분할 수량 initial_qty, 반납 입고된 LOT 은 실물 수량), 패키징 줄은 없다.",
+    "description": "P-01-02 라벨 대상 한 줄 — 부분 출고 분할 LOT(rowKind SPLIT) 또는 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407). LOT 하나에 한 줄이다. 라벨 면 값은 자재 LOT 라벨과 같다 — 수량은 qty, 패키징 줄은 없다.",
     "required": [
+     "rowKind",
      "lotId",
      "lotNo",
      "statusCode",
@@ -32962,6 +32973,14 @@
      "labelIssue"
     ],
     "properties": {
+     "rowKind": {
+      "type": "string",
+      "enum": [
+       "SPLIT",
+       "REMAINING_PARENT"
+      ],
+      "description": "SPLIT = 부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT) · REMAINING_PARENT = 직속 분할 자식이 난 LOT 중 첫 자재 LOT 라벨이 마지막 분할보다 앞선 것(남은 수량으로 다시 찍어야 한다). 라벨을 찍은 분할 LOT 이 다시 부분 출고되면 REMAINING_PARENT 로 바뀐다. REMAINING_PARENT 의 splitAt·goodsIssue 는 마지막 분할의 것이고 destination 은 null 이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 FAILED) 이고 재고가 남아 있음. 근거: omf-all-around#407"
+     },
      "lotId": {
       "type": "integer",
       "format": "int64"
@@ -33008,7 +33027,7 @@
      },
      "qty": {
       "type": "number",
-      "description": "라벨 수량. 반납 줄(production.material_return_line)이 없는 LOT 은 분할 수량(initial_qty). 반납 입고된 LOT 은 실물 — 지금 재고(그 LOT 재고 잔액 위치 합) > 0 이면 그 값, 아니면 가장 최근 반납 줄의 반납 수량(예 출고 300 → 반납 40 이면 40). 자재 LOT 라벨 렌디션도 같은 수량을 찍는다. 근거: 피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정"
+      "description": "라벨 수량. 반납 줄(production.material_return_line)이 없는 LOT 은 initial_qty − 부분 출고로 떼어 낸 직속 분할 자식 수량(omf-all-around#407 — 분할 LOT 이면 분할 수량, 남은 원래 LOT 이면 남은 수량). 반납 입고된 LOT 은 실물 — 지금 재고(그 LOT 재고 잔액 위치 합) > 0 이면 그 값, 아니면 가장 최근 반납 줄의 반납 수량(예 출고 300 → 반납 40 이면 40). 자재 LOT 라벨 렌디션도 같은 수량을 찍는다. 근거: 피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정"
      },
      "supplier": {
       "type": [
@@ -33035,7 +33054,11 @@
       "description": "원조 LOT 의 입하 공급사 — 분할 LOT 은 입하 LOT 칸이 비어 있어 원조를 따라 올라간다"
      },
      "parentLot": {
-      "type": "object",
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "분할 LOT 의 부모 LOT. REMAINING_PARENT 줄은 그 LOT 의 부모(원천 LOT 이면 null)",
       "required": [
        "lotId",
        "lotNo"
