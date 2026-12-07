@@ -8,6 +8,7 @@ import { PagedResponse } from '../../common/pagination';
 import { InventoryCountQueryService } from './inventory-count-query.service';
 import { snapshotOf } from './inventory-count-create.service';
 import { InventoryCountLineView } from './inventory-count-view';
+import { DocumentStateService } from '../../core/document-state';
 import { realignDraftsToCount } from '../adjustment/count-book-guard';
 import {
   AdjustedLines,
@@ -56,7 +57,10 @@ const QTY_INT_LIMIT = '100000000000000';
 
 @Injectable()
 export class InventoryCountUpdateService {
-  constructor(private readonly queries: InventoryCountQueryService) {}
+  constructor(
+    private readonly queries: InventoryCountQueryService,
+    private readonly documentState: DocumentStateService,
+  ) {}
 
   async replaceWithin(
     tx: Prisma.TransactionClient,
@@ -106,7 +110,7 @@ export class InventoryCountUpdateService {
       });
     }
     // 결재 전 · 반려 전표가 잡은 줄을 다시 셌으면 그 전표 수량을 새 차이로 맞춘다(omf-all-around#451).
-    await realignDraftsToCount(tx, updates.flatMap((update) => {
+    await realignDraftsToCount(tx, this.documentState, updates.flatMap((update) => {
       const hold = adjusted.drafts.get(update.inventoryCountLineId);
       if (hold === undefined) return [];
       const variance = (update.data.counted_qty as Prisma.Decimal).minus(update.data.system_qty as Prisma.Decimal);

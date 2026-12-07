@@ -182,7 +182,8 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     expect(all.items[1]).not.toHaveProperty('systemQty');
 
     expect((await lines(blindId, 'uncountedOnly=true')).items.map((row) => row.lineNo)).toEqual([1]);
-    expect((await lines(blindId, 'varianceOnly=true')).items.map((row) => row.lineNo)).toEqual([2]);
+    // 2번 줄의 차이(-2)는 센 뒤 반영된 전표(-2)가 다 담았다 — 더 조정할 차이가 없어 빠진다(omf-all-around#411 · #451).
+    expect((await lines(blindId, 'varianceOnly=true')).items).toEqual([]);
     expect((await lines(blindId, 'uncountedOnly=true&varianceOnly=true')).items).toEqual([]);
     expect((await lines(blindId, `locationId=${location2Id}&itemId=${itemId}`)).items.map((row) => row.lineNo))
       .toEqual([2]);

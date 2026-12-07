@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { DocumentStateService } from '../../core/document-state';
 import { InventoryCountQueryService } from './inventory-count-query.service';
 import {
   InventoryCountLineReplace,
@@ -622,7 +623,22 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
       where: { inventory_adjustment_line_id: { in: [601n] } },
     });
     expect(tx.inventory_adjustment_line.update).not.toHaveBeenCalled();
-    expect(tx.inventory_adjustment.update).toHaveBeenCalled();
+    // 마지막 줄이 빠져 빈 전표가 되면 같은 트랜잭션에서 시스템 취소한다(omf-all-around#451).
+    expect(mockOf(tx.inventory_adjustment.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_id: 501n },
+      data: { version_no: { increment: 1 }, status_code: 'CANCELLED' },
+    });
+  });
+
+  it('반려 전표도 마지막 줄이 빠지면 취소완료로 닫는다 — 빈 전표를 남기지 않는다', async () => {
+    const { service, tx } = fixture({ hold101: 'REJECTED', liveQty101: 10 });
+
+    await service.replaceWithin(tx, 91, recount(10), { appUserId: 71 });
+
+    expect(mockOf(tx.inventory_adjustment.update)).toHaveBeenCalledWith({
+      where: { inventory_adjustment_id: 501n },
+      data: { version_no: { increment: 1 }, status_code: 'CANCELLED' },
+    });
   });
 
   it('결재 전 등록 전표가 잡은 줄도 빼고 보내 미실사로 되돌릴 수는 없다', async () => {
@@ -679,6 +695,7 @@ function fixture(options: {
 } {
   const events: string[] = [];
   const hold = options.hold101;
+  let removedLines = false;
   const existing = [
     hold !== undefined
       ? { ...existingLine(101n, 1, 21n, 31n, 10), counted: true, counted_qty: new Prisma.Decimal(8),
@@ -768,7 +785,12 @@ function fixture(options: {
         }];
       }),
       update: jest.fn().mockResolvedValue({}),
-      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      // 전표에 줄이 하나뿐이다 — 그 줄을 빼면 남은 줄이 0 이다.
+      deleteMany: jest.fn(async () => {
+        removedLines = true;
+        return { count: 1 };
+      }),
+      count: jest.fn(async () => (removedLines ? 0 : 1)),
     },
     approval_request: {
       findMany: jest.fn().mockResolvedValue(hold === undefined || hold === 'POSTED' || hold === 'DRAFT'
@@ -779,7 +801,7 @@ function fixture(options: {
   const queries = {
     linesWithin: jest.fn().mockResolvedValue(RESPONSE),
   } as unknown as jest.Mocked<InventoryCountQueryService>;
-  return { service: new InventoryCountUpdateService(queries), tx, queries, events };
+  return { service: new InventoryCountUpdateService(queries, new DocumentStateService()), tx, queries, events };
 }
 
 function existingLine(

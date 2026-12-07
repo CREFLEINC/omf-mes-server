@@ -216,7 +216,7 @@
      "inventory"
     ],
     "summary": "재고 조정 등록",
-    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 취소되지 않은 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
+    "description": "실사에서 불러오거나 직접 입력한다. 근거: W-01-12 §5-6 실사 줄 하나는 등록 상태(반영 · 취소 전) 조정 전표 하나에만 담긴다 — 이미 담겼으면 400 STATE_LOCKED(lines[n].inventoryCountLineId · 줄 치환도 같다 items[n]). 반영된 전표는 줄을 잡지 않는다 — 반영 뒤 다시 센 줄의 남은 차이는 새 전표로 담는다(omf-all-around#451). 센 뒤 그 재고가 움직였으면 실사 줄의 장부를 지금 재고로 다시 맞춰 저장하고 등록하지 않는다 — 400 STATE_LOCKED(lines[n].adjustmentQty, 새 차이 안내). 다시 불러오면 새 차이가 실린다(omf-all-around#411).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -1352,7 +1352,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "차이가 있고 아직 조정 전표(취소 제외)에 담기지 않은 라인만(omf-all-around#411)"
+      "description": "차이가 있고 아직 조정되지 않은 라인만 — 등록 상태(반영 · 취소 전) 전표에 담긴 라인은 빠진다. 반영된 전표만 걸린 라인은 마지막으로 센 뒤 반영된 수량이 차이와 같아야 빠진다(다시 세어 차이가 남으면 다시 나온다 · omf-all-around#411 · #451)"
      },
      {
       "name": "page",
@@ -1404,7 +1404,7 @@
      "inventory"
     ],
     "summary": "한 위치의 실사 라인 치환",
-    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3 · 취소되지 않은 재고조정 줄이 걸린 실사 라인의 실물 수량·차이 사유를 바꾸거나 그 라인을 빼고 보내면 400 STATE_LOCKED(요청 전체 거절 · 수량을 바꾸면 field lines.{i}.countedQty, 사유를 바꾸면 lines.{i}.varianceReasonCode, 빼고 보내면 lines · 같은 수량 재전송은 통과하고 사유를 생략하면 저장된 사유를 유지한 것으로 본다 · omf-all-around#393)",
+    "description": "위치 단위로 끊어 치환한다 — 화면이 「이 위치 완료」로 끊기 때문이다. 마감된 실사는 400 이다. 근거: M-01-11 §5-6 · 공유계약 C-3 · 결재 중이거나 승인된(반영 전) 재고조정 줄이 걸린 실사 라인의 실물 수량·차이 사유를 바꾸거나 그 라인을 빼고 보내면 400 STATE_LOCKED(요청 전체 거절 · 수량을 바꾸면 field lines.{i}.countedQty, 사유를 바꾸면 lines.{i}.varianceReasonCode, 빼고 보내면 lines · 같은 수량 재전송은 통과하고 사유를 생략하면 저장된 사유를 유지한 것으로 본다 · omf-all-around#393). 결재를 올리지 않았거나 반려된 등록 전표가 잡은 라인은 다시 셀 수 있고(빼고 보내면 같은 400), 같은 트랜잭션에서 그 전표의 조정 수량을 새 차이(실물 수량 − 지금 재고)로 맞춘다 — 차이가 0 이면 그 줄을 빼고, 줄이 모두 빠진 전표는 취소완료(CANCELLED)로 닫는다. 반영된 전표만 걸린 라인은 장부를 지금 재고로 다시 읽어 저장한다(omf-all-around#451)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   APPROVAL_TYPE,
@@ -248,11 +249,12 @@ async function realignAdjustmentLines(
 /**
  * 실사 저장(같은 트랜잭션) — 결재를 올리지 않았거나 반려된 등록 전표가 잡은 줄을 다시 셌으면, 그 전표의 조정 수량을 새 차이
  * (실사 수량 − 다시 읽은 장부)로 맞춘다. 차이가 없어진 줄은 전표에서 뺀다(omf-all-around#451 · #412 와 같은 규칙).
- * 줄이 모두 빠진 전표는 `realignStaleDraft` 와 같이 빈 등록 전표로 남는다 — 반영은 「라인 1건 이상」에서 막히고 실사 줄을 잡지 않는다.
+ * 줄이 모두 빠진 전표는 같은 트랜잭션에서 취소완료(CANCELLED)로 닫는다 — 빈 전표는 반영이 「라인 1건 이상」에서 막히기만 한다.
  * 전표 버전을 올린다 — 낡은 화면의 반영 · 상신은 409 로 다시 읽게 한다. 반려 전표는 맞춘 수량으로 다시 상신한다.
  */
 export async function realignDraftsToCount(
   tx: Prisma.TransactionClient,
+  documentState: DocumentStateService,
   recounted: { countLineId: bigint; inventoryAdjustmentId: bigint; variance: Prisma.Decimal }[],
 ): Promise<void> {
   const byAdjustment = new Map<bigint, typeof recounted>();
@@ -266,10 +268,18 @@ export async function realignDraftsToCount(
       select: { inventory_adjustment_line_id: true, inventory_count_line_id: true },
     });
     for (const entry of entries) await realignAdjustmentLines(tx, lines, entry.countLineId, entry.variance);
+    const remaining = await tx.inventory_adjustment_line.count({ where: { inventory_adjustment_id: inventoryAdjustmentId } });
     await tx.inventory_adjustment.update({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
-      data: { version_no: { increment: 1 } },
+      data: {
+        version_no: { increment: 1 },
+        ...(remaining === 0 ? { status_code: cancelTarget(documentState) } : {}),
+      },
     });
   }
 }
+
+/** 빈 전표 시스템 취소의 다음 상태 — 실사 저장 앞에서 등록 전표만 고르므로 출발 상태는 늘 REGISTERED 다. */
+const cancelTarget = (documentState: DocumentStateService): string =>
+  documentState.assertTransition('inventory.inventory_adjustment.status_code', 'adjustment-system-cancel', 'REGISTERED').to;
 
