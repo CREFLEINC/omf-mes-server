@@ -15956,7 +15956,7 @@
      "logistics"
     ],
     "summary": "분할 LOT 라벨 목록",
-    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289)",
+    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐 LOT(labelQtyChanged · omf-all-around#458)도 재고가 남아 있으면 미발행이다. labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289)",
     "parameters": [
      {
       "name": "plantId",

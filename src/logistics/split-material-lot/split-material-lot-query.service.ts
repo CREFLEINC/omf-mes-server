@@ -183,6 +183,7 @@ function view(row: Row, supplier: Named | null): SplitMaterialLotView {
  *   (그 라벨 수량이 처음 수량이다). 분할 LOT 이 라벨을 찍은 뒤 다시 부분 출고되면 이 줄로 바뀐다. 출고·분할 시각은
  *   마지막 분할의 것이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 실패) 이고 재고가 남아 있음 —
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
+ * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
  */
 function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
   return Prisma.sql`
@@ -228,7 +229,10 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
              WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})
              ELSE (l.last_issued_at < l.child_split_at OR l.last_outcome = ${FAILED})
                   AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0
-           END AS unprinted
+           END
+           -- 「수량 변경」(#458)도 다시 찍을 LOT 이다 — 붙일 실물이 남아 있으면 발행 대기에 둔다(찍음 보기는 출고일로 걸러 숨는다).
+           OR (${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)}
+               AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0) AS unprinted
       FROM kinded l
       JOIN mdm.item i ON i.item_id = l.item_id
       JOIN mdm.uom u ON u.uom_id = l.uom_id
