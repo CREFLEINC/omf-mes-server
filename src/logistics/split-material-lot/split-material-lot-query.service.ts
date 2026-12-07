@@ -206,7 +206,7 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
         ) r ON true
        WHERE l.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE} AND l.plant_id = ${plantId}
     ), kinded AS (
-      SELECT l.*, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
+      SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
              ch.goods_issue_line_id AS child_line_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
              CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN 'REMAINING_PARENT'
                   WHEN own.lot_id IS NOT NULL THEN 'SPLIT' END AS row_kind
@@ -219,7 +219,7 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
     SELECT l.row_kind, CASE l.row_kind WHEN 'SPLIT' THEN 0 ELSE 1 END AS kind_order,
            l.lot_id, l.lot_no, l.status_code, l.lifecycle_status_code, i.item_id, i.item_code, i.item_name,
            u.uom_id, u.uom_code, ${materialLotLabelQtySql('l')} AS label_qty,
-           ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
+           l.label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
            CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END AS split_at,
            gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no, gi.issued_at,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
@@ -231,7 +231,7 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
                   AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0
            END
            -- 「수량 변경」(#458)도 다시 찍을 LOT 이다 — 붙일 실물이 남아 있으면 발행 대기에 둔다(찍음 보기는 출고일로 걸러 숨는다).
-           OR (${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)}
+           OR (l.label_qty_changed
                AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0) AS unprinted
       FROM kinded l
       JOIN mdm.item i ON i.item_id = l.item_id
