@@ -344,7 +344,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       .expect(400);
   });
 
-  it('위치 입력은 선택 If-Match 없이 기존 스냅샷을 보존하고 멱등 재생한다', async () => {
+  it('위치 입력은 선택 If-Match 없이 장부를 지금 재고로 읽고 멱등 재생한다', async () => {
     const transactionCount = await prisma.inventory_transaction.count();
     const key = randomUUID();
     const input = {
@@ -378,7 +378,8 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       expect.objectContaining({
         locationId: location1Id,
         countedQty: 100,
-        varianceQty: 0,
+        // 장부는 개시 때 값(100)이 아니라 저장 순간 재고(10)로 다시 읽는다(#411).
+        varianceQty: 90,
         countedBy: Number(userId),
         counted: true,
       }),
@@ -388,7 +389,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     const stored = await prisma.inventory_count_line.findFirstOrThrow({
       where: { inventory_count_id: blindId, location_id: location1Id },
     });
-    expect(stored.system_qty.toNumber()).toBe(100);
+    expect(stored.system_qty.toNumber()).toBe(10);
     expect(stored.counted).toBe(true);
     expect((await prisma.inventory_count.findUniqueOrThrow({ where: { inventory_count_id: blindId } })).version_no)
       .toBe(2);
@@ -514,7 +515,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       randomUUID(),
     ).expect(200);
     expect(resaved.body.items).toEqual([
-      expect.objectContaining({ countedQty: 90, varianceQty: -10, varianceReasonCode: null, counted: true }),
+      expect.objectContaining({ countedQty: 90, varianceQty: 80, varianceReasonCode: null, counted: true }),
     ]);
     expect(resaved.body.items[0]).not.toHaveProperty('systemQty');
   });

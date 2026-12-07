@@ -505,10 +505,31 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
   });
 
   it('⭐ 남의 실사 라인을 가리키면 400 INVALID — 헤더가 가리키는 실사의 라인만 받는다', async () => {
+    // 실사 줄 하나는 등록 전표 하나에만 담긴다(#411) — 앞 테스트가 쓴 줄과 겹치지 않게 제 줄을 따로 둔다.
+    // 장부는 지금 재고로 두어 「장부가 바뀌었다」 재맞춤 검사에 걸리지 않게 한다.
+    const onHand = await prisma.inventory_balance.aggregate({
+      _sum: { on_hand_qty: true },
+      where: { location_id: locationId, item_id: itemId, lot_id: lotId, uom_id: uomId },
+    });
+    const book = onHand._sum.on_hand_qty?.toNumber() ?? 0;
+    const ownLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: inventoryCountId,
+        line_no: 2,
+        location_id: locationId,
+        item_id: itemId,
+        lot_id: lotId,
+        system_qty: book,
+        counted_qty: book - 2,
+        uom_id: uomId,
+        counted_at: new Date(AT),
+      },
+    });
+    const ownLineId = Number(ownLine.inventory_count_line_id);
     const created = await create({
       reasonCode: 'COUNT_VARIANCE',
       inventoryCountId,
-      lines: [{ ...line(-2), inventoryCountLineId }],
+      lines: [{ ...line(-2), inventoryCountLineId: ownLineId }],
     }).expect(201);
     const fixture: Fixture = {
       inventoryAdjustmentId: created.body.inventoryAdjustment.inventoryAdjustmentId,
@@ -525,7 +546,7 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       code: 'INVALID',
     });
     // 제 실사의 라인은 그대로 통과한다.
-    await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId }]).expect(200);
+    await replaceLines(fixture, [{ ...item(-2), inventoryCountLineId: ownLineId }]).expect(200);
   });
 
   it('남의 전표 라인 id 를 실으면 400 INVALID 다', async () => {
