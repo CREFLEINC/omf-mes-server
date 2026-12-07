@@ -463,7 +463,7 @@ describe('ApprovalService', () => {
       expect(calls).toHaveLength(0);
       await withHook.approve(last.tx, REQUEST_ID, 4, LEE);
       expect(calls).toEqual([[last.tx, 11n, LEE]]);
-      expect(() => withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async () => {})).toThrow(/이미 있다/);
+      expect(() => withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async () => undefined)).toThrow(/이미 있다/);
     });
 
     it('반려 — 마지막 단계가 아니어도 한 단계 반려로 요청이 REJECTED 가 된다(J-6)', async () => {

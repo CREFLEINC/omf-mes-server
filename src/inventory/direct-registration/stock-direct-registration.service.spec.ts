@@ -68,7 +68,10 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   );
   service.onModuleInit();
   /** 마지막 승인 — 결재 코어가 같은 트랜잭션에서 부르는 후처리를 그대로 부른다. */
-  const approve = () => onApproved!(tx, 11n, 7n, APPROVED_AT);
+  const approve = () => {
+    if (!onApproved) throw new Error('마지막 승인 후처리가 등록되지 않았습니다.');
+    return onApproved(tx, 11n, 7n, APPROVED_AT);
+  };
   return { service, approvals, lots, posting, numbering, lotUpdates, rowUpdates, rowCreates, inspectionRequests, approve };
 }
 
