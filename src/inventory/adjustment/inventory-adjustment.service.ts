@@ -17,7 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { postAdjustment } from './adjustment-posting';
-import { assertCountBookCurrent, refreshStaleCountBooks } from './count-book-guard';
+import { assertCountBookCurrent, hasApprovalRequest, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
 import {
   APPROVAL_TYPE,
@@ -116,6 +116,7 @@ export class InventoryAdjustmentService {
     // ⚠ 형식 검증이 트랜잭션 «밖»이라 「없는 전표 + 잘못된 businessDate」는 404 가 아니라
     //    400 이다(입고·출고와 같은 형상 — §3-9).
     assertPostRequest(input);
+    await realignStaleDraft(this.prisma, inventoryAdjustmentId, version);
     return this.prisma.$transaction((tx) =>
       this.postWithin(tx, inventoryAdjustmentId, version, input, { appUserId }),
     TRANSACTION_OPTIONS);
@@ -165,7 +166,8 @@ export class InventoryAdjustmentService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '조정 라인이 1건 이상이어야 합니다.'),
         ]);
       }
-      await assertCountBookCurrent(tx, lines.map((line) => ({
+      // 결재받은 전표는 결재받은 수량 그대로 반영한다(omf-all-around#412) — 승인자가 본 수량을 바꾸지 않는다.
+      if (!(await hasApprovalRequest(tx, header.inventory_adjustment_id))) await assertCountBookCurrent(tx, lines.map((line) => ({
         inventoryCountLineId: line.inventory_count_line_id ?? null,
         locationId: line.location_id,
         itemId: line.item_id,
