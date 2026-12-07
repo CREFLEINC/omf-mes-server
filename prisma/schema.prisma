@@ -662,6 +662,8 @@ model inventory_count_line {
   counted                 Boolean         @default(false)
   created_at              DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by              BigInt?
+  /// 서버가 마지막으로 다시 센 시각 — 트리거 없음, 수량 · 계수 시각이 바뀐 저장에서만 쓴다(omf-all-around#451).
+  updated_at              DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   app_user                app_user?       @relation(fields: [counted_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_inventory_count_line_counted_by")
   counted_worker          worker?         @relation(fields: [counted_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   inventory_adjustment_line inventory_adjustment_line[]
