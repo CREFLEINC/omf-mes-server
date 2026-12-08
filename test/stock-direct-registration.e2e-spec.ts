@@ -227,6 +227,10 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
       `TRUNCATE inventory.inventory_transaction_line, inventory.inventory_transaction CASCADE`,
     );
     await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration WHERE plant_id IN (${plants})`);
+    // 승인이 세운 검사 요청(생략 기록)이 LOT 을 가리킨다 — LOT 보다 먼저 지운다.
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM quality.inspection_request WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE plant_id IN (${plants}))`,
+    );
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE plant_id IN (${plants})`);
     await prisma.$executeRawUnsafe(
       `DELETE FROM app.approval_step WHERE approval_request_id IN
