@@ -23,6 +23,7 @@ export const DEFECT_CODE_REFERRERS: readonly Referrer[] = [
   ['quality.defect_code', 'parent_defect_code_id'],
   ['quality.defect_code_process', 'defect_code_id'],
   ['quality.defect_record', 'defect_code_id'],
+  ['quality.inspection_plan_defect_code', 'defect_code_id'],
 ];
 
 /** 계약 `DefectCode` 와 동형. */

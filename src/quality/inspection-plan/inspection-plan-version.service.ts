@@ -18,6 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { REVISION_STATUS } from '../../planning/revision-status';
 import { siteToday } from '../../planning/routing/routing.service';
+import { PlanDefectCodeView, readPlanDefectCodes } from './inspection-plan-defect-codes';
 import { copyVersionAttachments, dropVersionAttachments } from './inspection-plan-drawing';
 import { changedFields, itemChanges, recordPlanVersionAudit } from './inspection-plan-version-audit';
 
@@ -134,6 +135,8 @@ type SpecRow = Prisma.inspection_item_specGetPayload<object>;
 export interface VersionResult {
   inspectionPlanVersion: VersionView;
   editability: Editability;
+  /** 이 버전이 속한 «기준»의 불량코드 목록 — 의뢰가 가진 버전 id 로 결과 입력 화면이 한 번에 받는다. */
+  defectCodes: PlanDefectCodeView[];
   versionNo: number;
 }
 
@@ -165,6 +168,7 @@ export class InspectionPlanVersionService {
         reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
         referenceCount,
       },
+      defectCodes: await readPlanDefectCodes(this.prisma, row.inspection_plan_id),
       versionNo: row.version_no,
     };
   }

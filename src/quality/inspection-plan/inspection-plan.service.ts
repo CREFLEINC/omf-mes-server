@@ -22,11 +22,16 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { InspectionLevelCode } from '../inspection-level/inspection-level-rules';
 import { writeItemLevelInTx } from '../inspection-level/item-level-write';
+import { PlanDefectCodeView, assertPlanDefectCodes, readPlanDefectCodes, replacePlanDefectCodes } from './inspection-plan-defect-codes';
 
 /** `quality.inspection_plan` 을 FK 로 가리키는 자리 전부. 실측이고 e2e 가 대조한다. */
 export const INSPECTION_PLAN_REFERRERS: readonly Referrer[] = [
   ['quality.inspection_plan_version', 'inspection_plan_id'],
+  ['quality.inspection_plan_defect_code', 'inspection_plan_id'],
 ];
+
+/** 코드 잠금은 버전이 붙었을 때만이다 — 자기 불량코드 목록은 「쓰이고 있다」가 아니다. */
+const CODE_LOCKING_REFERRERS = INSPECTION_PLAN_REFERRERS.filter(([table]) => table !== 'quality.inspection_plan_defect_code');
 
 /** 계약 `InspectionPlan` 과 동형. */
 interface InspectionPlanView {
@@ -69,6 +74,8 @@ export interface InspectionPlanWrite {
   inspectionLevelReason?: string | null;
   /** 창을 열 때 본 검사 수준의 판 — 미지정이었으면 `null`. 그 사이 바뀌었으면 409. 생략 = 판을 견주지 않는다. */
   inspectionLevelVersionNo?: number | null;
+  /** 불량코드 목록(상세 코드 · 사용자 결정 2026-12-09) — 수정은 생략 = 그대로 · 빈 배열 = 모두 지움, 등록은 생략 = 빈 목록. */
+  defectCodeIds?: number[];
 }
 
 /** 등록 · 복사는 기준코드를 비우면(생략 · 공백) 서버가 `QP-{YYYYMMDD}-{SEQ4}` 로 붙인다(omf-all-around#262). */
@@ -85,6 +92,7 @@ type PlanRow = Prisma.inspection_planGetPayload<object>;
 export interface InspectionPlanResult {
   inspectionPlan: InspectionPlanView;
   editability: Editability;
+  defectCodes: PlanDefectCodeView[];
   versionNo: number;
 }
 
@@ -133,7 +141,7 @@ export class InspectionPlanService {
 
     const referenceCount = await countReferences(
       this.prisma,
-      INSPECTION_PLAN_REFERRERS,
+      CODE_LOCKING_REFERRERS,
       row.inspection_plan_id,
     );
     return {
@@ -143,11 +151,12 @@ export class InspectionPlanService {
         reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
         referenceCount,
       },
+      defectCodes: await readPlanDefectCodes(this.prisma, row.inspection_plan_id),
       versionNo: row.version_no,
     };
   }
 
-  async create(body: InspectionPlanCreate): Promise<InspectionPlanView> {
+  async create(body: InspectionPlanCreate, appUserId?: number): Promise<InspectionPlanView> {
     // 번호는 트랜잭션을 열기 «전»에 뽑는다(NumberingService 규약).
     const input = { ...body, inspectionPlanCode: await this.codeOrNext(body.inspectionPlanCode) };
     await this.assertWritable(input, null);
@@ -169,6 +178,7 @@ export class InspectionPlanService {
           },
         });
         await syncItemInspectionRequired(tx, input);
+        if (input.defectCodeIds?.length) await replacePlanDefectCodes(tx, row.inspection_plan_id, input.defectCodeIds, appUserId);
         return row;
       }),
     );
@@ -202,6 +212,7 @@ export class InspectionPlanService {
       });
       if (result.count > 0) {
         await syncItemInspectionRequired(tx, input);
+        if (input.defectCodeIds !== undefined) await replacePlanDefectCodes(tx, inspectionPlanId, input.defectCodeIds, appUserId);
         if (input.inspectionLevelCode !== undefined) {
           const after = await tx.inspection_plan.findUnique({ where: { inspection_plan_id: inspectionPlanId } });
           await writePlanLevel(tx, after, input.inspectionLevelCode, input.inspectionLevelReason, input.inspectionLevelVersionNo, appUserId);
@@ -270,6 +281,7 @@ export class InspectionPlanService {
     await this.assertCodeFree(input.inspectionPlanCode, self);
     await this.assertSinglePqc({ inspection_type_code: input.inspectionTypeCode, item_id: input.itemId }, self);
     await this.assertTargets(input, self);
+    await assertPlanDefectCodes(this.prisma, input.defectCodeIds);
   }
 
   /**
