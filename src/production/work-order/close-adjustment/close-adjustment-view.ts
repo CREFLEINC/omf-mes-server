@@ -9,7 +9,7 @@ export interface CloseAdjustmentNames {
   workers: ReadonlyMap<bigint, string>;
   /** 단말 등록 기록 → 그 단말 코드(등록 감사 기록). */
   terminals: ReadonlyMap<bigint, string>;
-  /** 채움 차감 원장 → 줄인 위치 이름(첫 줄). */
+  /** 채움 차감 원장 → 줄인 위치 이름(첫 줄). 되돌림 원장은 돌아간 재공 위치 이름. */
   stockLocations: ReadonlyMap<bigint, string>;
 }
 
@@ -62,12 +62,16 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
     }),
     postings.length === 0 ? [] : db.inventory_transaction_line.findMany({
       where: { OR: postings }, orderBy: { line_no: 'asc' },
-      select: { inventory_transaction_id: true, location_inventory_transaction_line_from_location_idTolocation: { select: { location_name: true } } },
+      select: {
+        inventory_transaction_id: true,
+        location_inventory_transaction_line_from_location_idTolocation: { select: { location_name: true } },
+        location_inventory_transaction_line_to_location_idTolocation: { select: { location_name: true } },
+      },
     }),
   ]);
   const stockLocations = new Map<bigint, string>();
   for (const line of ledger) {
-    const name = line.location_inventory_transaction_line_from_location_idTolocation?.location_name;
+    const name = (line.location_inventory_transaction_line_from_location_idTolocation ?? line.location_inventory_transaction_line_to_location_idTolocation)?.location_name;
     if (name !== undefined && !stockLocations.has(line.inventory_transaction_id)) stockLocations.set(line.inventory_transaction_id, name);
   }
   const codes = new Map((audits.length === 0 ? [] : await db.terminal.findMany({

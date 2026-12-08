@@ -7,6 +7,7 @@ import {
 const d = (value: number) => new Prisma.Decimal(value);
 const lot = (over: Partial<Record<keyof LotTally, number | boolean>> = {}): LotTally => ({
   issued: d(Number(over.issued ?? 100)), fieldReturn: d(Number(over.fieldReturn ?? 0)), warehouseReturn: d(Number(over.warehouseReturn ?? 0)),
+  stockReturn: d(Number(over.stockReturn ?? 0)),
   scrapped: d(Number(over.scrapped ?? 0)), filled: d(Number(over.filled ?? 0)), scanned: over.scanned === true, confirmed: over.confirmed === true,
 });
 const SCOPE = { inputScan: true, reconcileTarget: true };
@@ -17,6 +18,11 @@ describe('소모 조정 규칙 (피처 020 T018)', () => {
     expect(reflectedReturn(lot({ fieldReturn: 15, warehouseReturn: 15 })).toNumber()).toBe(15);
     expect(reflectedReturn(lot({ fieldReturn: 15, warehouseReturn: 20 })).toNumber()).toBe(20);
     expect(remainingQty(lot({ fieldReturn: 15, warehouseReturn: 20, scrapped: 5 })).toNumber()).toBe(75);
+  });
+
+  it('남은 생산 LOT 되돌림은 현장·창고 반납과 겹치지 않고 그대로 더해 남은 양을 줄인다', () => {
+    expect(reflectedReturn(lot({ fieldReturn: 15, warehouseReturn: 20, stockReturn: 3 })).toNumber()).toBe(23);
+    expect(remainingQty(lot({ issued: 10, stockReturn: 3 })).toNumber()).toBe(7);
   });
 
   it('I-1 max(현장, 창고) + 폐기 ≤ 출고 — 넘는 등록은 가능 양을 돌려준다', () => {

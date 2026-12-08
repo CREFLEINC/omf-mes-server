@@ -7,5 +7,8 @@ export const CLOSE_ADJUSTMENT_DOCUMENT = 'WORK_ORDER_CLOSE_ADJUSTMENT';
  */
 export const CLOSE_FILL_TRANSACTION = 'CLOSE_FILL';
 
+/** 남은 생산 LOT 되돌림 원장의 거래 유형 — 재공으로 돌아오는 줄(to 만). 원천은 그 조정 기록이다. */
+export const CLOSE_LOT_RETURN_TRANSACTION = 'CLOSE_PRODUCTION_LOT_RETURN';
+
 /** 관리웹 최종 마감 권한 — 폐기·채움·투입 확인 등록·취소(FR-026). */
 export const FINAL_PERMISSION = 'W-02-05-FINAL';

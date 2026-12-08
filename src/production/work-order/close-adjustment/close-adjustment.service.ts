@@ -17,7 +17,8 @@ import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, shapeError } from './close-adjustment-rules';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
-import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, FINAL_PERMISSION } from './close-adjustment.constants';
+import { LotReturnPlan, assertReturnStillInProcess, judgeLotReturn } from './close-adjustment-lot-return';
+import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, CLOSE_LOT_RETURN_TRANSACTION, FINAL_PERMISSION } from './close-adjustment.constants';
 
 /** 계약 `WorkOrderCloseAdjustmentCreate`. */
 export interface CloseAdjustmentCreate {
@@ -29,7 +30,7 @@ export interface CloseAdjustmentCreate {
   balanceId?: number;
   /** 채움 — 재고가 모자라도 「재고 미확인」으로 기록만 남긴다(확인 대화 뒤). */
   stockUnconfirmed?: boolean;
-  /** 채움 차감 원장 업무일(C-8) — 없으면 공장 현지 오늘. */
+  /** 채움 차감·되돌림 원장 업무일(C-8) — 없으면 공장 현지 오늘. */
   businessDate?: string;
 }
 
@@ -40,13 +41,15 @@ type Db = Prisma.TransactionClient;
 const MATERIAL_LOT = 'MATERIAL';
 
 /** 등록 판정이 돌려주는 것 — 그 LOT 과 단위, 채움이면 차감 계획. */
-interface Judged { lotId: bigint; itemId: bigint; uomId: bigint; plantId: bigint; issued: IssuedLot | undefined; fill?: FillStock; timezone: string }
+interface Judged {
+  lotId: bigint; itemId: bigint; uomId: bigint; plantId: bigint; issued: IssuedLot | undefined; fill?: FillStock; lotReturn?: LotReturnPlan; timezone: string;
+}
 
 /**
  * 최종 마감 소모 조정 기록(피처 020 FR-007·009·022a·025·026 · contracts §3) — 019 반납 입고 틀:
  * 형식 → 멱등 재생 → 트랜잭션 밖 판정(400·409 를 미리) → `idempotency.run` → W/O `FOR SHARE`(최종 마감과 줄 세우기)·LOT
  * `FOR NO KEY UPDATE`(같은 LOT 의 현장 반납·019 반납과 줄 세우기) → 다시 판정 → INSERT·감사.
- * ⛔ 현장 반납·폐기·투입 확인은 재고를 움직이지 않는다.
+ * ⛔ 현장 반납·폐기·투입 확인은 재고를 움직이지 않는다. 채움은 재고를 줄이고, 남은 생산 LOT 되돌림은 재고를 되돌린다.
  */
 @Injectable()
 export class CloseAdjustmentService {
@@ -80,11 +83,11 @@ export class CloseAdjustmentService {
       await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
       const judged = await this.judge(tx, id, body, true);
       const terminal = actor.terminalAudit !== undefined;
-      const posting = judged.fill?.lines ?? null;
-      // 채움 차감은 원장의 원천이 이 기록이라 id 를 먼저 받는다 — 「차감이면 원장 id 가 있다」 CHECK 를 INSERT 한 번에 채운다.
+      const posting = judged.fill?.lines ?? judged.lotReturn?.lines ?? null;
+      // 원장의 원천이 이 기록이라 id 를 먼저 받는다 — 「차감·되돌림이면 원장 id 가 있다」 CHECK 를 INSERT 한 번에 채운다.
       const [{ next }] = await tx.$queryRaw<{ next: bigint }[]>`
         SELECT nextval(pg_get_serial_sequence('production.work_order_close_adjustment', 'work_order_close_adjustment_id')) AS next`;
-      const ledger = posting === null ? null : await this.postFill(tx, next, judged, posting, body, actor);
+      const ledger = posting === null ? null : await this.postLedger(tx, next, judged, posting, body, actor);
       const created = await tx.work_order_close_adjustment.create({
         data: {
           work_order_close_adjustment_id: next, work_order_id: id, kind_code: body.kind, item_id: judged.itemId, lot_id: judged.lotId,
@@ -121,6 +124,8 @@ export class CloseAdjustmentService {
       });
       if (updated.count === 0) throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
       // 차감한 채움은 역전기로 재고를 되돌린다(FR-013 · I-6). 재고 미확인 채움은 기록만 취소한다.
+      // 되돌림 취소는 되돌린 양을 재공에서 다시 뺀다 — 재공에 남아 있어야 한다.
+      if (target.kind_code === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN) await assertReturnStillInProcess(tx, target.lot_id, target.qty as Prisma.Decimal);
       if (target.inventory_transaction_id !== null && target.posting_business_date !== null) {
         await this.posting.reverse(tx, {
           inventoryTransactionId: target.inventory_transaction_id, businessDate: target.posting_business_date.toISOString().slice(0, 10), occurredAt: new Date(),
@@ -142,14 +147,22 @@ export class CloseAdjustmentService {
     await assertNotFinalized(db, workOrderId, actionOf(body.kind));
     const lot = await db.lot.findUnique({
       where: { lot_id: BigInt(body.lotId) },
-      select: { lot_id: true, item_id: true, uom_id: true, plant_id: true, lot_type_code: true, uom: { select: { decimal_scale: true } } },
+      select: {
+        lot_id: true, item_id: true, uom_id: true, plant_id: true, lot_type_code: true, status_code: true, source_type_code: true, source_id: true,
+        uom: { select: { decimal_scale: true } },
+      },
     });
     if (lot === null) throw one(field('lotId', ERROR_CODE.INVALID, '없는 LOT 입니다.'));
-    if (lot.lot_type_code !== MATERIAL_LOT) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
+    const lotReturn = body.kind === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN;
+    if (!lotReturn && lot.lot_type_code !== MATERIAL_LOT) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
     if (body.qty !== undefined && new Prisma.Decimal(body.qty).decimalPlaces() > lot.uom.decimal_scale) {
       throw one(field('qty', ERROR_CODE.RANGE, `소수 ${lot.uom.decimal_scale}자리까지 적을 수 있습니다.`));
     }
     if (body.kind === ADJUSTMENT_KIND.FILL) return this.judgeFill(db, workOrderId, body, lot, lock);
+    if (lotReturn) {
+      const plan = await judgeLotReturn(db, workOrderId, lot, new Prisma.Decimal(body.qty as number));
+      return { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: plan.plantId, issued: undefined, lotReturn: plan, timezone: plan.timezone };
+    }
     const facts = await loadIssuedLots(db, workOrderId);
     const issued = facts.lots.find((row) => row.lotId === lot.lot_id);
     const judged = { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: lot.plant_id, issued, timezone: '' };
@@ -159,7 +172,7 @@ export class CloseAdjustmentService {
       if (inputStateOf(issued.tally) !== 'NONE') throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CONFIRMED, { code: 'ALREADY_CONFIRMED' });
       return judged;
     }
-    const available = exceeds(issued.tally, body.kind, new Prisma.Decimal(body.qty as number));
+    const available = exceeds(issued.tally, body.kind as 'FIELD_RETURN' | 'SCRAP', new Prisma.Decimal(body.qty as number));
     if (available !== null) {
       throw new ConflictException('user', ADJUSTMENT_MESSAGES.exceeded(available.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: available.toNumber() } });
     }
@@ -189,17 +202,21 @@ export class CloseAdjustmentService {
     };
   }
 
-  /** 채움 차감 원장 — 거래 유형 CLOSE_FILL, 원천 = 이 기록(R-7). 출고 전표를 만들지 않아 019 귀속·요청 출고량을 건드리지 않는다. */
-  private async postFill(
+  /**
+   * 채움 차감 원장(거래 유형 CLOSE_FILL · R-7) 또는 되돌림 원장(CLOSE_PRODUCTION_LOT_RETURN) — 원천 = 이 기록.
+   * 출고 전표를 만들지 않아 019 귀속·요청 출고량을 건드리지 않는다.
+   */
+  private async postLedger(
     tx: Db, adjustmentId: bigint, judged: Judged, lines: PostingLine[], body: CloseAdjustmentCreate, actor: CloseAdjustmentActor,
   ): Promise<{ id: bigint; businessDate: string }> {
     const businessDate = body.businessDate ?? localDate(new Date(), judged.timezone);
+    const [type, prefix] = judged.lotReturn === undefined ? [CLOSE_FILL_TRANSACTION, 'CF'] : [CLOSE_LOT_RETURN_TRANSACTION, 'CR'];
     const posted = await this.posting.post(tx, {
-      businessDate, occurredAt: new Date(), transactionTypeCode: CLOSE_FILL_TRANSACTION, transactionNo: `CF-${adjustmentId}`, statusCode: 'POSTED',
+      businessDate, occurredAt: new Date(), transactionTypeCode: type, transactionNo: `${prefix}-${adjustmentId}`, statusCode: 'POSTED',
       plantId: Number(judged.plantId), sourceDocumentTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, sourceDocumentId: Number(adjustmentId),
-      idempotencyKey: `${CLOSE_FILL_TRANSACTION}:${adjustmentId}`, ...(actor.appUserId === undefined ? {} : { createdBy: actor.appUserId }), lines,
+      idempotencyKey: `${type}:${adjustmentId}`, ...(actor.appUserId === undefined ? {} : { createdBy: actor.appUserId }), lines,
     });
-    if (posted.alreadyPosted) throw new Error(`채움 원장이 이미 있다: ${adjustmentId}`);
+    if (posted.alreadyPosted) throw new Error(`소모 조정 원장이 이미 있다: ${adjustmentId}`);
     return { id: posted.inventoryTransactionId, businessDate: posted.businessDate };
   }
 
