@@ -10,6 +10,12 @@ import { PUTAWAY_STAGING, WAREHOUSE_WHOLE } from '../../common/master';
 
 export const PRODUCTION_WAREHOUSE = 'PRODUCTION';
 
+/**
+ * 재공창고 — 창고에 넣기 전의 생산품이 머무는 자리(사용자 결정 2026-12-08). 실적이 재고를 잡고 투입 스캔·제품 입고가 꺼낸다.
+ * ⛔ 출고 요청·피킹·보충의 출발 창고가 아니다 — 출발 창고는 생산창고(위)·자재창고 글자로만 고른다.
+ */
+export const IN_PROCESS_WAREHOUSE = 'IN_PROCESS';
+
 type Db = Pick<Prisma.TransactionClient, 'warehouse' | 'location'>;
 
 /** 공장의 생산 창고 — 그 공장의 활성 생산창고(창고 번호 순). */
