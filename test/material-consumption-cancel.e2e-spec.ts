@@ -1,7 +1,7 @@
 /**
  * 자재 투입 취소 `POST /production/material-consumptions/{id}:cancel`(omf-all-around#479).
  * 원 투입은 상태만 CANCELLED, 취소 기록(CANCEL)을 덧붙인다 — 둘 다 목록·출고 LOT 투입 상태에서 빠진다.
- * 조건: 열린 작업 세션 · 최종 마감 전 · 투입 뒤 실적 없음. POP 은 「투입 취소」 켜진 단말만.
+ * 조건: 열린 작업 세션 · 최종 마감 전 · 투입 뒤 실적 없음. POP 은 투입할 수 있는 단말(「자재 투입」)이면 된다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -131,17 +131,17 @@ describe('자재 투입 취소 (e2e)', () => {
     expect(response.body.errors[0]).toMatchObject({ field: 'consumptionTypeCode', code: 'INVALID' });
   });
 
-  it('POP — 「투입 취소」가 꺼진 단말은 401(켤 곳 안내), 켜진 단말은 취소한다', async () => {
+  it('POP — 투입을 못 하는 단말은 401(「자재 투입」 안내), 투입할 수 있는 단말은 취소한다(따로 켜는 설정 없음)', async () => {
     const { consumptionId } = await consumed();
     const send = (pop: PopTerminal) => fx.asPop(
       fx.http().post(`/api/production/material-consumptions/${consumptionId}:cancel`).set('Idempotency-Key', randomUUID()), pop,
     ).send({ reasonCode: 'WRONG_QTY', occurredAt: AT(2) });
 
-    const off = await fx.pop('OFF', { can_input_material: true });
+    const off = await fx.pop('OFF', { can_start_work: true });
     const denied = await send(off).expect(401);
-    expect(denied.body.errors[0].message).toContain('「투입 취소」');
+    expect(denied.body.errors[0].message).toContain('「자재 투입」');
 
-    const on = await fx.pop('ON', { can_input_material: true, can_cancel_input: true });
+    const on = await fx.pop('ON', { can_input_material: true });
     const response = await send(on).expect(200);
     expect(response.body.statusCode).toBe('CANCELLED');
     const audit = await prisma.material_consumption.findFirstOrThrow({ where: { corrects_consumption_id: BigInt(consumptionId) } });

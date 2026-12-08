@@ -266,11 +266,12 @@ export async function assertTerminalProductionScope(
       if (given(body.workSessionId)) await workOrderSession(body.workSessionId, body.workOrderId);
       break;
     case 'POST /production/material-consumptions/{materialConsumptionId}:cancel': {
-      // 그 투입의 W/O 공정 매핑에서 「투입 취소」를 본다 — 없는 투입은 범위 밖(남의 공장 투입이 있는지 알리지 않는다).
+      // 투입과 같은 「자재 투입」으로 본다 — 투입 취소를 따로 켜는 설정은 두지 않는다(사용자 결정 2026-12-08).
+      // 없는 투입은 범위 밖(남의 공장 투입이 있는지 알리지 않는다).
       const id = positiveId(request.params.materialConsumptionId);
       const row = id === null ? null : await prisma.material_consumption.findUnique({ where: { material_consumption_id: id }, select: { work_order_id: true } });
       if (row === null) throw denied();
-      await ownWorkOrder(String(row.work_order_id), 'can_cancel_input');
+      await ownWorkOrder(String(row.work_order_id), 'can_input_material');
       break;
     }
     case 'POST /trace/lots/{lotId}:complete':
@@ -334,13 +335,12 @@ function object(value: unknown): Record<string, unknown> {
 }
 function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
 /** W/O 단위 일의 기능 플래그 — 마감(`can_close_work_order`)은 미완료 조건이 달라 `closableWorkOrder` 가 따로 본다. */
-type WorkOrderFlag = 'can_start_work' | 'can_input_material' | 'can_input_result' | 'can_cancel_input';
+type WorkOrderFlag = 'can_start_work' | 'can_input_material' | 'can_input_result';
 /** 관리웹 시스템 관리 › 단말기-공정 매핑 화면의 기능 이름 — 문구가 켤 칸을 짚는다. */
 const FLAG_NAME: Record<WorkOrderFlag, string> = {
   can_start_work: '작업 시작',
   can_input_material: '자재 투입',
   can_input_result: '실적 입력',
-  can_cancel_input: '투입 취소',
 };
 
 export function flagDenied(name: string): ContractException {
