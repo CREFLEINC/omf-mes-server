@@ -13,6 +13,7 @@ import { expectedConsumption } from './expected-consumption';
 import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
 } from './final-close-sources';
+import { inProcessInputLines } from './in-process-inputs';
 import { IssuedLotFacts, loadIssuedLots } from './issued-lots';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
 import { countedConsumption } from '../../core/lot/counted-consumption';
@@ -204,9 +205,10 @@ async function loadInputs(db: Db, workOrderId: bigint): Promise<(TypedRow & { ty
   return rows.map((row) => ({ ...sourceRow(row), typeCode: row.type_code }));
 }
 
-/** 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). */
+/** 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). 재공에서 바로 투입받은 줄이 투입 시각 자리에 함께 선다. */
 async function loadIssues(db: Db, workOrderId: bigint): Promise<TypedRow[]> {
-  return (await workOrderIssueLines(db, workOrderId)).map((row) => ({
+  const lines = (await Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)])).flat();
+  return lines.map((row) => ({
     id: row.goodsIssueLineId, itemId: row.itemId, lotId: row.lotId, lotNo: row.lotNo, lotUomId: row.lotUomId, qty: row.qty, uomId: row.uomId, at: row.issuedAt,
     lotTypeCode: row.lotTypeCode,
   }));
