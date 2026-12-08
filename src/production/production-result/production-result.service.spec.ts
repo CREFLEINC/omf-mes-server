@@ -144,8 +144,8 @@ function stub(options: StubOptions = {}) {
         return Promise.resolve({ count: data.length });
       },
     },
-    // 재공 위치가 없는 W/O — 실적이 원장을 지나지 않는다(재공 재고는 e2e 가 본다).
-    work_order: { findUniqueOrThrow: () => Promise.resolve({ item_id: 1n, in_process_location: null }) },
+    // 재공 위치가 없고(재공 재고를 잡지 않는다) 자동 차감 대상도 아닌 W/O 다 — 재공 흐름은 e2e(`in-process-*.e2e-spec.ts`)가 본다.
+    work_order: { findUniqueOrThrow: () => Promise.resolve({ item_id: 1n, in_process_location: null }), findUnique: () => Promise.resolve(null) },
     // 세션 없는 실적은 작업자 배분이 없다 — 읽기만 한다.
     production_result_worker_allocation: { findMany: () => Promise.resolve([]) },
     defect_record: { findMany: () => Promise.resolve([]) },

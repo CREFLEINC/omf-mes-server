@@ -214,7 +214,7 @@ function stub(options: StubOptions = {}) {
   });
 
   return {
-    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService, { activateLotsWithin, postInProcessWithin: () => Promise.resolve() } as unknown as ProductionResultService),
+    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService, { activateLotsWithin, postInProcessWithin: () => Promise.resolve(), syncAutoDeductionWithin: () => Promise.resolve() } as unknown as ProductionResultService),
     activateLotsWithin,
     created,
     updated,

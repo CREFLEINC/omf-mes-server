@@ -17,6 +17,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
+import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
 import { InProcessOutput, postInProcessStock } from './in-process-stock';
 import {
   ProductionResultCreate,
@@ -218,6 +219,10 @@ export class ProductionResultService {
       businessDate: body.businessDate,
       appUserId: context.appUserId,
     });
+    await this.syncAutoDeductionWithin(tx, {
+      workOrderId: body.workOrderId, productionResultId: row.production_result_id, productionResultNo: prepared.productionResultNo,
+      occurredAt, businessDate: body.businessDate, workerId: prepared.workerId, appUserId: context.appUserId,
+    });
     await allocateBySession(tx, row, context.appUserId);
     await writeDefects(tx, row, body.defects ?? [], prepared.defectProcessId, context.appUserId);
     const ids = [row.production_result_id];
@@ -252,6 +257,11 @@ export class ProductionResultService {
   /** 바뀐 LOT 배분만큼 재공 재고를 맞춘다 — 등록은 배분 전량, 정정은 차이다. 호출자의 트랜잭션 안에서 쓴다. */
   postInProcessWithin(tx: Tx, output: InProcessOutput): Promise<void> {
     return postInProcessStock(tx, this.posting, output);
+  }
+
+  /** 투입 스캔을 쓰지 않는 공정의 W/O 는 실적 합에 맞춰 재공의 BOM 자재를 뺀다 — 등록·정정 뒤에 부른다. */
+  syncAutoDeductionWithin(tx: Tx, input: AutoDeduction): Promise<void> {
+    return syncInProcessAutoDeduction(tx, this.posting, input);
   }
 
   /**
