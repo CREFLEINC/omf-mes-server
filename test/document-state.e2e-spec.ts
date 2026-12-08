@@ -119,6 +119,14 @@ describe('전표 상태기계 ↔ 시드 (실 DB)', () => {
     expect(missing).toEqual([]);
   });
 
+  /**
+   * 일부러 두 액션이 함께 쓰는 전이 코드 — W/O 마감은 대기 슬롯(`work-order-close`)과 실적 정정으로 0 이 된 활성 슬롯
+   * (`work-order-close-zeroed`)을 같은 L2 로 폐번한다(omf-all-around#389). 이 밖의 중복은 잡는다.
+   */
+  const SHARED_TRANSITION_CODES: Record<string, string[]> = {
+    'trace.lot.lifecycle_status_code': ['L2'],
+  };
+
   it('⭐ 전이 코드가 축마다의 코드 그룹에 전부 있고, 안 쓰는 코드는 적어 둔 것뿐이다', async () => {
     for (const [column, groupCode] of Object.entries(TRANSITION_CODE_GROUPS)) {
       const seeded = await activeCodes(groupCode);
@@ -130,7 +138,9 @@ describe('전표 상태기계 ↔ 시드 (실 DB)', () => {
 
       // ⭐ #292 리뷰 M-1 — 축별로 가르면서 «중복» 탐지를 잃었다. 옛 단언은 다중집합 비교라 한
       // 코드가 두 액션에 붙으면 깨졌는데, 아래 집합차는 중복을 못 본다.
-      expect([...new Set(used)]).toHaveLength(used.length);
+      const shared = SHARED_TRANSITION_CODES[column] ?? [];
+      const duplicated = used.filter((code, index) => used.indexOf(code) !== index);
+      expect(duplicated.filter((code) => !shared.includes(code))).toEqual([]);
       expect(used.filter((code) => !seeded.includes(code))).toEqual([]);
       // 시드된 셋을 다 쓴다 — 안 쓰는 것은 그 전이를 여는 자리가 없다는 뜻이라 위 표가 이름 적는다.
       expect(seeded.filter((code) => !used.includes(code))).toEqual(

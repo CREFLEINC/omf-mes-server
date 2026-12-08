@@ -442,22 +442,23 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
 
   describe('목록 GET (PR ②)', () => {
     it('목록 — 기간을 비워도 400 이 아니다', async () => {
-      const response = await request(app.getHttpServer())
+      await request(app.getHttpServer())
         .get('/api/production/work-orders')
         .set('Cookie', cookie)
         .expect(200);
 
-      const validate = validator('GET /production/work-orders');
-      const valid = validate(response.body);
-      if (!valid) throw new Error(JSON.stringify(validate.errors));
-      expect(valid).toBe(true);
       // 기본 쪽에 이 W/O 가 든다는 보장이 없다(공유 DB) — 번호로 좁혀 목록 항목의 공정 셋을 본다.
+      // 계약 검사도 좁힌 목록에 건다 — 다른 스위트가 공유 DB 에 직접 넣은 계획 없는 W/O 가 섞이면 깨진다(omf-all-around#473).
       const { work_order_no: workOrderNo } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } });
       const narrowed = await request(app.getHttpServer())
         .get('/api/production/work-orders')
         .query({ q: workOrderNo })
         .set('Cookie', cookie)
         .expect(200);
+      const validate = validator('GET /production/work-orders');
+      const valid = validate(narrowed.body);
+      if (!valid) throw new Error(JSON.stringify(validate.errors));
+      expect(valid).toBe(true);
       const mine = (narrowed.body.items as { workOrderId: number }[]).find((item) => item.workOrderId === workOrderId);
       expect(mine).toMatchObject({ processId: Number(ids.process), processCode: `${PREFIX}-PR`, processName: '사출공정' });
     });

@@ -506,14 +506,25 @@ describe('재고 이동 조회 (e2e)', () => {
     expect(await onHand(lot, foreignLocationId, 'IN_TRANSIT')).toBe(4);
   });
 
-  it('⛔ 보유가 있는 행이 둘이면(부분 도착 잔여) 지금처럼 400 INVALID 다 — 문의 031', async () => {
+  it('⭐ 부분 도착 잔여(IN_TRANSIT)가 같은 자리에 있어도 보유 재고에서 반출한다 — 이동 중 재고는 내지 않는다(omf-all-around#468)', async () => {
     const lot = await seedBalance(10);
     const transfer = await created(draft(lot, 4));
     await callArrive(transfer, arrival(transfer, 3)).expect(200);
 
-    const response = await callCreate(onward(lot, 1)).expect(400);
+    await created(onward(lot, 1));
+
+    expect(await onHand(lot, location2Id, 'AVAILABLE')).toBe(2);
+    expect(await onHand(lot, location2Id, 'IN_TRANSIT')).toBe(1);
+  });
+
+  it('⛔ 아직 도착하지 않은 이동 중 재고는 다시 반출하지 않는다 — 앞 이동의 도착이 뺄 재고를 잃는다(omf-all-around#468)', async () => {
+    const lot = await seedBalance(10);
+    await created(draft(lot, 4));
+
+    const response = await callCreate(onward(lot, 4)).expect(400);
 
     expect(response.body.errors[0]).toMatchObject({ field: 'lines[0].lotId', code: 'INVALID' });
+    expect(await onHand(lot, location2Id, 'IN_TRANSIT')).toBe(4);
   });
 
   it('receipt_transaction_line_id 가 되짚고 transactionNo 가 ST-…-A 다', async () => {
@@ -757,13 +768,11 @@ describe('재고 이동 조회 (e2e)', () => {
       lines: [line(lotA, 3), line(lotB, 5)],
     });
 
-    // ⚠ 운송중 잔액을 «다른 이동»이 먼저 걷어 간다 — 반출이 세운 잔액이라 그러지 않고는
-    //    도착의 하한 그물에 닿는 길이 없다(반출 원장 = 도착이 깎을 수량).
-    await created({
-      ...draft(lotB, 5),
-      fromWarehouseId: warehouse2Id,
-      toWarehouseId: warehouse3Id,
-      lines: [{ ...line(lotB, 5), fromLocationId: location2Id, toLocationId: foreignLocationId }],
+    // ⚠ 운송중 잔액을 직접 비운다 — 반출이 세운 잔액이라 API 로는 도착의 하한 그물에 닿는 길이 없다
+    //    (반출 원장 = 도착이 깎을 수량). 다른 이동이 걷어 가던 길은 #468 에서 막았다(이동 중 재고 반출 금지).
+    await prisma.inventory_balance.updateMany({
+      where: { lot_id: lotB, location_id: location2Id, inventory_status_code: 'IN_TRANSIT' },
+      data: { on_hand_qty: 0 },
     });
     expect(await onHand(lotB, location2Id, 'IN_TRANSIT')).toBe(0);
 
