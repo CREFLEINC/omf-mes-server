@@ -2282,6 +2282,7 @@ model location {
   work_order_work_order_default_fg_location_idTolocation                            work_order[]                 @relation("work_order_default_fg_location_idTolocation")
   work_order_work_order_default_scrap_location_idTolocation                         work_order[]                 @relation("work_order_default_scrap_location_idTolocation")
   work_order_work_order_default_wip_location_idTolocation                           work_order[]                 @relation("work_order_default_wip_location_idTolocation")
+  work_order_in_process                                                             work_order[]                 @relation("work_order_in_process_location_idTolocation")
   production_line_default_wip                                                       production_line[]            @relation("production_line_default_wip_location_idTolocation")
   production_line_default_fg                                                        production_line[]            @relation("production_line_default_fg_location_idTolocation")
   production_line_default_scrap                                                     production_line[]            @relation("production_line_default_scrap_location_idTolocation")
@@ -3454,6 +3455,7 @@ model work_order {
   closed_at                                                                         DateTime?                        @db.Timestamptz(6)
   consumption_reconcile                                                             Boolean                          @default(false)
   wip_reconcile                                                                     Boolean                          @default(false)
+  in_process_location_id                                                            BigInt?
   remarks                                                                           String?
   created_at                                                                        DateTime                         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                                        BigInt?
@@ -3487,6 +3489,7 @@ model work_order {
   location_work_order_default_fg_location_idTolocation                              location?                        @relation("work_order_default_fg_location_idTolocation", fields: [default_fg_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   location_work_order_default_scrap_location_idTolocation                           location?                        @relation("work_order_default_scrap_location_idTolocation", fields: [default_scrap_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   location_work_order_default_wip_location_idTolocation                             location?                        @relation("work_order_default_wip_location_idTolocation", fields: [default_wip_location_id], references: [location_id], onDelete: SetNull, onUpdate: NoAction)
+  in_process_location                                                               location?                        @relation("work_order_in_process_location_idTolocation", fields: [in_process_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   item                                                                              item                             @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
   work_order_work_order_parent_work_order_idTowork_order                            work_order?                      @relation("work_order_parent_work_order_idTowork_order", fields: [parent_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   other_work_order_work_order_parent_work_order_idTowork_order                      work_order[]                     @relation("work_order_parent_work_order_idTowork_order")
@@ -3517,6 +3520,7 @@ model work_order {
   @@index([default_fg_location_id], map: "ix_work_order_default_fg_location")
   @@index([default_scrap_location_id], map: "ix_work_order_default_scrap_location")
   @@index([default_wip_location_id], map: "ix_work_order_default_wip_location")
+  @@index([in_process_location_id], map: "ix_work_order_in_process_location")
   @@schema("production")
 }
 
