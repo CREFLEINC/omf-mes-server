@@ -6,6 +6,7 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FOUR_M_CHANGE_OF_LOT, MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 계약 질의 8 전건 — 필수는 하나도 없다. 형·기본값은 `@Contract` 가드가 이미 맞춰 둔다. */
 export interface MaterialConsumptionListQuery {
@@ -47,6 +48,9 @@ export class MaterialConsumptionQueryService {
       // 문자 그대로 건다 — `x-no-code-key` 라 대조할 값 목록이 아예 없다(I-10 §5-1).
       ...(query.consumptionTypeCode === undefined ? {} : { consumption_type_code: query.consumptionTypeCode }),
       ...(Object.keys(occurredAt).length === 0 ? {} : { occurred_at: occurredAt }),
+      // 취소된 투입·취소 기록은 목록에서 뺀다(#479) — 둘 다 보이는 곳은 투입 이력(trace)이다.
+      // 질의 consumptionTypeCode 와 키가 겹쳐 AND 로 건다.
+      AND: [COUNTED_CONSUMPTION],
     };
 
     const [rows, total] = await Promise.all([

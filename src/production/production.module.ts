@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MaterialConsumptionQueryService } from './material-consumption/material-consumption-query.service';
 import { MaterialConsumptionController } from './material-consumption/material-consumption.controller';
 import { MaterialConsumptionService } from './material-consumption/material-consumption.service';
+import { MaterialConsumptionCancelService } from './material-consumption/material-consumption-cancel.service';
 import { FinalCloseProbe } from './material-return/final-close';
 import { MaterialReturnQueryService } from './material-return/material-return-query.service';
 import { MaterialReturnController } from './material-return/material-return.controller';
@@ -127,7 +128,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     ProductionResultService,
     ProductionResultCorrectService,
     MaterialConsumptionQueryService,
-    MaterialConsumptionService,
+    MaterialConsumptionService, MaterialConsumptionCancelService,
     MaterialReturnQueryService,
     WorkSessionQueryService,
     WorkSessionService,

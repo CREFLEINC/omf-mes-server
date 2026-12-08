@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { STOCK_DIRECT_REGISTRATION_SOURCE, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, wipQuantities, wipRemaining } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
+import { countedConsumption } from '../../core/lot/counted-consumption';
 
 /** 반제품 LOT 의 생산 공정 — LOT 에 복사하지 않고 원천 W/O 에서 읽는다(피처 016 R-1). */
 export interface ProducedOperationView {
@@ -85,7 +86,7 @@ export async function wipLotDetail(prisma: PrismaService, row: WipLotRow & { pla
     prisma.$queryRaw<{ path: string | null; qty: Prisma.Decimal }[]>`
       SELECT mc.input_path_code AS path, SUM(mc.input_qty) AS qty FROM production.material_consumption mc
        WHERE mc.lot_id = ${row.lot_id}
-         AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)
+         AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}
        GROUP BY mc.input_path_code`,
     prisma.$queryRaw<{ at: Date | null }[]>`
       SELECT MIN(pr.occurred_at) AS at FROM production.production_result_lot_allocation a

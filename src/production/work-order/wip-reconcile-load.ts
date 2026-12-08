@@ -7,6 +7,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { converter } from './final-close-sources';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { WipSourceOperation, wipSourceOperations } from './wip-source-operation';
+import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
 
@@ -44,7 +45,7 @@ export async function wipReconcileOf(db: Db, workOrderId: bigint): Promise<WipRe
       SELECT mc.item_id, mc.input_qty AS qty, mc.uom_id
         FROM production.material_consumption mc JOIN trace.lot l ON l.lot_id = mc.lot_id
        WHERE mc.work_order_id = ${workOrderId} AND l.lot_type_code = ${WIP_LOT_TYPE}
-         AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`,
+         AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}`,
   ]);
   // 반제품은 W/O 와 같은 품목이라 단위도 보통 같다 — 다를 때만 환산표를 읽는다.
   const convert = inputs.some((row) => row.uom_id !== wo.uom_id)

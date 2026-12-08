@@ -15,11 +15,12 @@ import {
 } from './final-close-sources';
 import { IssuedLotFacts, loadIssuedLots } from './issued-lots';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
+import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
 /** 정정된 원 투입은 뺀다 — 계보·반제품 남은 수량과 같은 판정(`flow-sql.ts` `LIVE_CONSUMPTION`). */
-const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
+const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}`;
 const BACKFLUSH = 'BACKFLUSH';
 const ADMIN_CONFIRM = 'ADMIN_CONFIRM';
 

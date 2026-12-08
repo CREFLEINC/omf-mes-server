@@ -1,6 +1,7 @@
 import { CONSUMED_RELATION, GraphStep, SPLIT_RELATION, WORK_ORDER_LOT_SOURCE, liveAllocatedSumSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
+import { countedConsumptionSql } from '../../core/lot/counted-consumption';
 import { LIVE_CONSUMPTION, tracedSql } from '../flow/flow-sql';
 import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { TraceEdge, TraceOtherNode, workOrderNodes } from './forward-expand';
@@ -48,7 +49,7 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
            UNION ALL
            SELECT m.work_order_id, mc.lot_id, '${WORK_ORDER_BASIS}', NULL::numeric, NULL::bigint, NULL::varchar
              FROM made m JOIN production.material_consumption mc ON mc.work_order_id = m.work_order_id
-            WHERE m.legacy AND NOT m.traced
+            WHERE m.legacy AND NOT m.traced AND ${countedConsumptionSql('mc')}
             GROUP BY m.work_order_id, mc.lot_id
          )
          SELECT p.work_order_id, p.input_lot_id, p.basis, c.qty, c.first_at, c.last_at, p.material_qty, u.uom_code AS material_uom_code, p.method

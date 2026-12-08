@@ -26,7 +26,7 @@ const PLAIN_PASSWORD = '최종마감-권한없음';
 
 export interface PopTerminal { terminalId: bigint; token: string; workerNo: string }
 export type PopFlags = {
-  can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean; can_close_work_order?: boolean; can_return_material?: boolean;
+  can_start_work?: boolean; can_input_material?: boolean; can_input_result?: boolean; can_close_work_order?: boolean; can_return_material?: boolean; can_cancel_input?: boolean;
 };
 
 export class FinalCloseFixture {

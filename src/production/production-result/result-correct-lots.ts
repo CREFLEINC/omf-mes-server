@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
+import { countedConsumption } from '../../core/lot/counted-consumption';
 
 /** 정정본이 쓸 LOT 배분 한 줄. */
 export interface PlannedAllocation {
@@ -168,7 +169,8 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
            EXISTS (SELECT 1 FROM production.material_consumption mc
                     WHERE mc.lot_id = l.lot_id AND mc.input_qty > 0
                       AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx
-                                       WHERE cx.corrects_consumption_id = mc.material_consumption_id)) AS consumed
+                                       WHERE cx.corrects_consumption_id = mc.material_consumption_id)
+                      AND ${countedConsumption('mc')}) AS consumed
       FROM trace.lot l
      WHERE l.lot_id = ANY(${[...lotIds]}::bigint[])
      ORDER BY l.lot_id`;

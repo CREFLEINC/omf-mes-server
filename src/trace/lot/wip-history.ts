@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { WIP_LOT_TYPE, liveAllocationSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
+import { countedConsumption } from '../../core/lot/counted-consumption';
 
 /** 계약 `WipHistoryRow`(피처 018 data-model §3) — 늘면 +, 줄면 −. */
 export interface WipHistoryRow {
@@ -52,7 +53,7 @@ export async function wipHistory(prisma: PrismaService, lotId: number, query: { 
       LEFT JOIN mdm.worker w ON w.worker_id = mc.worker_id
       LEFT JOIN app.app_user u ON u.app_user_id = mc.created_by
      WHERE mc.lot_id = ${id}
-       AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)
+       AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}
     UNION ALL
     SELECT r.occurred_at, 'CHAIN', -r.material_qty, NULL, wo.work_order_id, wo.work_order_no, u.user_name, NULL, NULL, r.lot_relation_id
       FROM trace.lot_relation r

@@ -15,6 +15,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { fourMChangeView } from '../../quality/inspection/four-m-change';
 import { NOT_FINALIZED, workOrderTraceStates } from './final-close-state';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 투입 시각 기준 계보로 셌다(omf-all-around#166 · 장부 P-107) — 그래도 「추정」이다. */
 export const GENEALOGY_BASIS = 'LOT_GENEALOGY_ESTIMATE';
@@ -117,7 +118,7 @@ export class LotGenealogyQueryService {
     // 부분 출고 분할 LOT 은 이 LOT 의 일부다 — 자손이 들어간 시리얼도 낸다(피처 008 D-13).
     const family = new Set(await lotWithSplitDescendants(this.prisma, [BigInt(lotId)]));
     const [consumed, related] = await Promise.all([
-      this.prisma.material_consumption.findMany({ where: { lot_id: { in: [...family] } }, distinct: ['work_order_id'], select: { work_order_id: true } }),
+      this.prisma.material_consumption.findMany({ where: { lot_id: { in: [...family] }, ...COUNTED_CONSUMPTION }, distinct: ['work_order_id'], select: { work_order_id: true } }),
       this.prisma.lot_relation.findMany({
         where: { source_lot_id: { in: [...family] }, relation_type_code: CONSUMED_RELATION, lot_lot_relation_target_lot_idTolot: { source_type_code: WORK_ORDER_LOT_SOURCE } },
         select: { target_lot_id: true, lot_lot_relation_target_lot_idTolot: { select: { source_id: true } } },
@@ -186,7 +187,7 @@ export class LotGenealogyQueryService {
 
   private async inputLotIds(workOrderId: bigint): Promise<bigint[]> {
     const rows = await this.prisma.material_consumption.findMany({
-      where: { work_order_id: workOrderId },
+      where: { work_order_id: workOrderId, ...COUNTED_CONSUMPTION },
       distinct: ['lot_id'],
       select: { lot_id: true },
     });

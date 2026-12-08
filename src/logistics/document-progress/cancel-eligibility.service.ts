@@ -6,6 +6,7 @@ import { INBOUND_RECEIPT_LINE_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { INBOUND_LOT_FINALIZED, finalizedLotNosOf } from '../inbound-lot/inbound-lot-finalizable';
 import { DOCUMENT_TYPES, LogisticsDocumentType } from './document-type-registry';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 export type Tx = Prisma.TransactionClient | PrismaService;
 
@@ -226,8 +227,8 @@ export class CancelEligibilityService {
       branch(withRows, () => tx.inventory_transaction.count({ where: ledgerWhere }),
         () => tx.inventory_transaction.findMany({ where: ledgerWhere, select: { inventory_transaction_id: true, transaction_no: true, inventory_transaction_line: { where: usedLots, select: { qty: true } } } }),
         (r) => row('INVENTORY_TRANSACTION', r.inventory_transaction_id, r.transaction_no, r.inventory_transaction_line.map((l) => l.qty))),
-      branch(withRows, () => tx.material_consumption.count({ where: usedLots }),
-        () => tx.material_consumption.findMany({ where: usedLots, select: { material_consumption_id: true, consumption_no: true, input_qty: true } }),
+      branch(withRows, () => tx.material_consumption.count({ where: { ...usedLots, ...COUNTED_CONSUMPTION } }),
+        () => tx.material_consumption.findMany({ where: { ...usedLots, ...COUNTED_CONSUMPTION }, select: { material_consumption_id: true, consumption_no: true, input_qty: true } }),
         (r) => row('MATERIAL_CONSUMPTION', r.material_consumption_id, r.consumption_no, [r.input_qty])),
     ]);
   }

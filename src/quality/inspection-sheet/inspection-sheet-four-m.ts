@@ -1,5 +1,6 @@
 import { CONSUMED_RELATION, INPUT_ROW_SELECT, inputWindows, lotsAt, madeAt, tracedWorkOrders } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 계약 `InspectionSheet.fourMChanges` 한 줄 — 그 W/O 에 투입된 4M 변경품 자재 LOT. */
 export interface InspectionSheetFourMView {
@@ -59,6 +60,7 @@ export async function fourMChangesOf(
   const rows = await prisma.material_consumption.findMany({
     where: {
       work_order_id: workOrderId,
+      ...COUNTED_CONSUMPTION,
       lot: { lot_four_m_change: { isNot: null } },
       ...(lotIds === undefined ? {} : { lot_id: { in: lotIds } }),
     },

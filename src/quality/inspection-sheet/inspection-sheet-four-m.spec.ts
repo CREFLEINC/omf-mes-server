@@ -1,5 +1,6 @@
 import { PrismaService } from '../../prisma/prisma.service';
 import { fourMChangesOf } from './inspection-sheet-four-m';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** omf-all-around#89 S4 — 검사표 머리의 변경품 · #166 시리얼 계보 기준(W/O 에 계보가 없으면 W/O 단위). #133 변경 종류 선택. */
 const lot = (lotNo: string, change: { change_type_code: string | null; remarks: string | null } | null) => ({
@@ -51,7 +52,7 @@ describe('fourMChangesOf', () => {
       { lotNo: 'L-1', itemCode: 'F537', itemName: 'PCB ASSY', changeTypeCode: 'MATERIAL', remarks: '공급처 변경' },
     ] });
     expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { work_order_id: 70n, lot: { lot_four_m_change: { isNot: null } } } }),
+      expect.objectContaining({ where: { work_order_id: 70n, ...COUNTED_CONSUMPTION, lot: { lot_four_m_change: { isNot: null } } } }),
     );
   });
 
@@ -62,7 +63,7 @@ describe('fourMChangesOf', () => {
 
     expect(findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { work_order_id: 70n, lot: { lot_four_m_change: { isNot: null } }, lot_id: { in: [77n] } },
+        where: { work_order_id: 70n, ...COUNTED_CONSUMPTION, lot: { lot_four_m_change: { isNot: null } }, lot_id: { in: [77n] } },
       }),
     );
   });
