@@ -101,5 +101,6 @@ export const ADJUSTMENT_MESSAGES = {
   NOT_PRODUCTION_LOT: '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다',
   NOT_IN_PROCESS_INPUT: '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다',
   returnExceeded: (available: string) => `재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 ${available})`,
+  NO_FG_LOCATION: '이 LOT 을 만든 W/O 에 생산품 입고 위치가 없습니다 — 도착지를 재공으로 골라 주세요',
   returnNotInProcess: (left: string) => `재공에 남은 수량(${left})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요`,
 } as const;
