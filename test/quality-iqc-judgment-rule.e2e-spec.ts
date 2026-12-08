@@ -392,7 +392,11 @@ describe('IQC 판정 변경 사유 (e2e · #125)', () => {
     await planOf(withoutAn.item_id, 'NOAN', null);
     const supplier = await prisma.partner.create({ data: { partner_code: SUPPLIER_CODE, partner_name: 'IQC판정공급사' } });
     supplierId = Number(supplier.partner_id);
-    const code = await prisma.defect_code.create({ data: { defect_code: DEFECT_CODE, defect_name: 'IQC판정불량' } });
+    // IQC 불합격 사유는 상세 코드만 받는다(사용자 결정 2026-12-09) — 대분류를 세우고 그 아래에 둔다.
+    const group = await prisma.defect_code.create({ data: { defect_code: `${DEFECT_CODE}-G`, defect_name: 'IQC판정불량 대분류' } });
+    const code = await prisma.defect_code.create({
+      data: { defect_code: DEFECT_CODE, defect_name: 'IQC판정불량', parent_defect_code_id: group.defect_code_id },
+    });
     defectCodeId = Number(code.defect_code_id);
     await prisma.process.upsert({
       where: { process_code: 'IQC' },
@@ -462,7 +466,7 @@ describe('IQC 판정 변경 사유 (e2e · #125)', () => {
       `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
       `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%')`,
       `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%'`,
-      `DELETE FROM quality.defect_code WHERE defect_code = '${DEFECT_CODE}'`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${DEFECT_CODE}%'`,
       ...(keyList === '' ? [] : [`DELETE FROM app.idempotency_record WHERE idempotency_key IN (${keyList})`]),
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,

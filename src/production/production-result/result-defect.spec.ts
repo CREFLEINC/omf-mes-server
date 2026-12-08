@@ -7,12 +7,11 @@ import { assertDefectCodes, resolveDefectQty, writeDefects } from './result-defe
 
 const PROCESS_ID = 30n;
 
-function codes(rows: { id: number; active?: boolean; parent?: bigint | null; mapped?: boolean }[]) {
+function codes(rows: { id: number; active?: boolean; parent?: bigint | null }[]) {
   return rows.map((row) => ({
     defect_code_id: BigInt(row.id),
     is_active: row.active ?? true,
     parent_defect_code_id: row.parent === undefined ? 1n : row.parent,
-    defect_code_process: row.mapped === false ? [] : [{ defect_code_process_id: 9n }],
   }));
 }
 
@@ -63,19 +62,18 @@ describe('생산 실적 불량 유형', () => {
     expect(resolveDefectQty({ defects: [{ defectCodeId: 1, qty: 0.000001 }] })).toBe(0.000001);
   });
 
-  it('대분류·비활성·없는 코드·W/O 공정에 매핑되지 않은 코드는 400 — 줄마다 짚는다', async () => {
-    const prisma = prismaWith(codes([{ id: 1, parent: null }, { id: 2, active: false }, { id: 3, mapped: false }, { id: 4 }]));
-    const defects = [1, 2, 3, 4, 5].map((defectCodeId) => ({ defectCodeId, qty: 1 }));
+  it('대분류·비활성·없는 코드는 400 — 줄마다 짚는다', async () => {
+    const prisma = prismaWith(codes([{ id: 1, parent: null }, { id: 2, active: false }, { id: 4 }]));
+    const defects = [1, 2, 4, 5].map((defectCodeId) => ({ defectCodeId, qty: 1 }));
 
     expect(await errorFields(assertDefectCodes(prisma, 900, defects))).toEqual([
       'defects[0].defectCodeId',
       'defects[1].defectCodeId',
-      'defects[2].defectCodeId',
-      'defects[4].defectCodeId',
+      'defects[3].defectCodeId',
     ]);
   });
 
-  it('공정에 매핑된 상세 코드면 W/O 공정을 돌려준다', async () => {
+  it('사용 중인 상세 코드면 W/O 공정을 돌려준다', async () => {
     const prisma = prismaWith(codes([{ id: 4 }]));
     await expect(assertDefectCodes(prisma, 900, [{ defectCodeId: 4, qty: 1 }])).resolves.toBe(PROCESS_ID);
   });

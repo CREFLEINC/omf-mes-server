@@ -15,6 +15,7 @@ function harness(options: {
   result?: { lot_id: bigint | null; work_order_id: bigint | null } | null;
   consumption?: Row | null;
   finalized?: boolean;
+  defectCode?: { is_active: boolean; parent_defect_code_id: bigint | null };
 } = {}) {
   const created: Row[] = [];
   const prisma = {
@@ -30,7 +31,7 @@ function harness(options: {
             : { process_id: 70n, is_active: true }
           : { process_id: where.process_id },
     },
-    defect_code: { findUnique: async () => ({ is_active: true }) },
+    defect_code: { findUnique: async () => options.defectCode ?? { is_active: true, parent_defect_code_id: 3n } },
     uom: { findUnique: async () => ({ uom_id: 1n }) },
     lot: { findUnique: async () => ({ lot_id: 20n }) },
     worker: { findFirst: async () => ({ worker_id: 8n }) },
@@ -149,6 +150,14 @@ describe('DefectRecordWriteService', () => {
     });
     const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 0 }], 1).catch((e: unknown) => e);
     expect(firstError(error)).toMatchObject({ field: 'defects[0].defectQty', code: 'RANGE' });
+  });
+
+  it('검사 결과 본문의 사유에 대분류·사용 중지 코드를 실으면 400 defects[i].defectCodeId 다', async () => {
+    for (const defectCode of [{ is_active: true, parent_defect_code_id: null }, { is_active: false, parent_defect_code_id: 3n }]) {
+      const { service } = harness({ defectCode });
+      const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 1 }], 1).catch((e: unknown) => e);
+      expect(firstError(error)).toMatchObject({ field: 'defects[0].defectCodeId', code: 'INVALID' });
+    }
   });
 
   it('사유를 검사 결과·LOT 에 붙여 같은 트랜잭션에서 쓴다', async () => {

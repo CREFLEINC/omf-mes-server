@@ -8487,7 +8487,7 @@
      "defectCodeId",
      "defectQty"
     ],
-    "description": "IQC 불합격 사유 한 줄 — 확정으로 태어나는 저장(오프라인 큐)이 결과와 함께 싣는다(서버 선행 · 장부 P-42).",
+    "description": "IQC 불합격 사유 한 줄 — 확정으로 태어나는 저장(오프라인 큐)이 결과와 함께 싣는다(서버 선행 · 장부 P-42). defectCodeId 는 사용 중인 상세 코드다 — 대분류 · 사용 중지 코드는 400 defects[i].defectCodeId INVALID(사용자 결정 2026-12-09). 검사 기준의 불량코드 목록 밖 코드는 받는다.",
     "properties": {
      "defectCodeId": {
       "type": "integer",

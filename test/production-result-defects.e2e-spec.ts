@@ -1,7 +1,8 @@
 /**
  * POP 생산 실적의 불량 유형 — 양품과 불량을 한 번에 저장하면 유형별 불량 기록(원천 FIELD)이 실적과 함께 남는다(장부 P-95) (e2e).
  *
- * 불량 코드는 W/O 공정에 `defect_code_process` 로 매핑된 상세 코드만 받는다. `GET /quality/defect-codes?processId=` 가 같은 기준이다.
+ * 불량 코드는 사용 중인 상세 코드면 받는다 — W/O 공정 연결(`defect_code_process`)은 `GET /quality/defect-codes?processId=` 가
+ * 고를 코드를 좁히는 데만 쓰고 저장은 막지 않는다(사용자 결정 2026-12-09).
  * ⚠ 단말 토큰은 `terminal.service.ts` 가 서명하는 클레임 그대로 직접 낸다(다른 단말 e2e 와 같은 관례).
  */
 import { INestApplication } from '@nestjs/common';
@@ -50,7 +51,7 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
   const keys: string[] = [];
   const ids = {
     uom: 0n, worker: 0n, terminal: 0n, process: 0n, otherProcess: 0n, workOrder: 0n, equipment: 0n,
-    parent: 0n, scratch: 0n, dent: 0n, otherProcessCode: 0n, bubble: 0n, gas: 0n, oil: 0n, plant: 0n, session: 0n, mold: 0n,
+    parent: 0n, activeParent: 0n, scratch: 0n, dent: 0n, otherProcessCode: 0n, unlinked: 0n, retired: 0n, bubble: 0n, gas: 0n, oil: 0n, plant: 0n, session: 0n, mold: 0n,
   };
 
   beforeAll(async () => {
@@ -127,12 +128,36 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
     expect(response.body).toMatchObject({ defectQty: 2, defects: [] });
   });
 
-  it('⛔ 매핑되지 않은 코드·대분류·합 불일치는 400 이고 실적도 불량 기록도 남지 않는다', async () => {
+  it('⭐ 공정에 연결되지 않은 상세 코드로도 실적 불량 유형이 저장된다(사용자 결정 2026-12-09)', async () => {
+    // BRK 는 다른 공정에만 연결돼 있고 NOLINK 는 어느 공정에도 연결돼 있지 않다 — 기준정보가 비어도 현장 입력은 선다.
+    const response = await record({
+      goodQty: 1,
+      defects: [
+        { defectCodeId: Number(ids.otherProcessCode), qty: 1 },
+        { defectCodeId: Number(ids.unlinked), qty: 2 },
+      ],
+    }).expect(201);
+
+    expect(response.body).toMatchObject({ defectQty: 3 });
+    const rows = await prisma.defect_record.findMany({
+      where: { production_result_id: BigInt(response.body.productionResultId) },
+      orderBy: { defect_record_id: 'asc' },
+    });
+    // 발생·검출 공정은 코드가 연결된 공정이 아니라 W/O 공정이다.
+    expect(rows.map((row) => [row.defect_code_id, row.occurrence_process_id, Number(row.defect_qty)])).toEqual([
+      [ids.otherProcessCode, ids.process, 1],
+      [ids.unlinked, ids.process, 2],
+    ]);
+  });
+
+  it('⛔ 대분류·사용 중지 코드·합 불일치는 400 이고 실적도 불량 기록도 남지 않는다', async () => {
     const before = await counts();
 
-    const unmapped = await record({ goodQty: 1, defects: [{ defectCodeId: Number(ids.otherProcessCode), qty: 1 }] }).expect(400);
-    expect(unmapped.body.errors[0]).toMatchObject({ field: 'defects[0].defectCodeId', code: 'INVALID' });
-    const parent = await record({ goodQty: 1, defects: [{ defectCodeId: Number(ids.parent), qty: 1 }] }).expect(400);
+    // 사용 중지 코드는 이 공정에 연결돼 있어도 받지 않는다.
+    const retired = await record({ goodQty: 1, defects: [{ defectCodeId: Number(ids.retired), qty: 1 }] }).expect(400);
+    expect(retired.body.errors[0]).toMatchObject({ field: 'defects[0].defectCodeId', code: 'INVALID' });
+    // 사용 중인 대분류다(이 공정에 연결돼 있다) — 사용 중지라서가 아니라 대분류라서 막힌다.
+    const parent = await record({ goodQty: 1, defects: [{ defectCodeId: Number(ids.activeParent), qty: 1 }] }).expect(400);
     expect(parent.body.errors[0]).toMatchObject({ field: 'defects[0].defectCodeId', code: 'INVALID' });
     const mismatch = await record({ goodQty: 1, defectQty: 5, defects: [{ defectCodeId: Number(ids.scratch), qty: 1 }] }).expect(400);
     expect(mismatch.body.errors[0]).toMatchObject({ field: 'defects', code: 'INVALID' });
@@ -330,12 +355,16 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
     ids.scratch = await code('SCR', '긁힘', ids.parent);
     ids.dent = await code('DNT', '찍힘', ids.parent);
     ids.otherProcessCode = await code('BRK', '파손', ids.parent);
+    ids.unlinked = await code('NOLINK', '연결 없음', ids.parent);
+    ids.retired = await code('OLD', '옛 불량', ids.parent);
+    await prisma.defect_code.update({ where: { defect_code_id: ids.retired }, data: { is_active: false } });
     // 정정 집계 시험 전용 — 다른 시험의 기록과 섞이지 않게 따로 둔다.
     ids.bubble = await code('BUB', '기포', ids.parent);
     ids.gas = await code('GAS', '가스', ids.parent);
     ids.oil = await code('OIL', '유분', ids.parent);
     // 자기는 이 공정에 매핑됐지만 상세가 다른 공정에만 매핑된 대분류 — 고를 상세가 없어 조회에서 빠진다.
     const otherParent = await code('STR', '구조', null);
+    ids.activeParent = otherParent;
     const crack = await code('CRK', '균열', otherParent);
     await prisma.defect_code_process.createMany({ data: [
       { defect_code_id: ids.parent, process_id: ids.process },
@@ -345,6 +374,7 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
       { defect_code_id: ids.gas, process_id: ids.process },
       { defect_code_id: ids.oil, process_id: ids.process },
       { defect_code_id: ids.otherProcessCode, process_id: ids.otherProcess },
+      { defect_code_id: ids.retired, process_id: ids.process },
       { defect_code_id: otherParent, process_id: ids.process },
       { defect_code_id: crack, process_id: ids.otherProcess },
     ] });

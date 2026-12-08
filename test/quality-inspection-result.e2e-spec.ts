@@ -1218,10 +1218,16 @@ describe('검사 의뢰·결과 (e2e)', () => {
       update: {},
       create: { process_code: 'IQC', process_name: '수입검사', process_type_code: 'INSPECTION' },
     });
+    // IQC 불합격 사유는 상세 코드만 받는다(사용자 결정 2026-12-09) — 전에 대분류로 세운 행도 상세로 옮긴다.
+    const group = await prisma.defect_code.upsert({
+      where: { defect_code: 'E2E-IQC-DEFECT-G' },
+      update: {},
+      create: { defect_code: 'E2E-IQC-DEFECT-G', defect_name: 'e2e 수입검사 불량 대분류' },
+    });
     const code = await prisma.defect_code.upsert({
       where: { defect_code: 'E2E-IQC-DEFECT' },
-      update: {},
-      create: { defect_code: 'E2E-IQC-DEFECT', defect_name: 'e2e 수입검사 불량' },
+      update: { parent_defect_code_id: group.defect_code_id },
+      create: { defect_code: 'E2E-IQC-DEFECT', defect_name: 'e2e 수입검사 불량', parent_defect_code_id: group.defect_code_id },
     });
     return { processId: process.process_id, defectCodeId: code.defect_code_id };
   }
