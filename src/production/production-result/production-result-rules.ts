@@ -7,7 +7,7 @@ export interface ResultLotAllocation {
   allocatedQty: number;
 }
 
-/** required 넷. ⛔ `shiftId`·`workerId`·`businessDate` 칸이 계약에 없다(§1-3). */
+/** required 넷. ⛔ `shiftId`·`workerId` 칸이 계약에 없다(§1-3). `businessDate` 는 재공 재고 원장의 영업일로만 쓴다. */
 export interface ProductionResultCreate {
   workOrderId: number;
   workSessionId?: number;
@@ -19,6 +19,7 @@ export interface ProductionResultCreate {
   uomId: number;
   resultSourceCode: string;
   occurredAt: string;
+  businessDate?: string;
   lateEntryReasonCode?: string;
   equipmentId?: number;
   moldId?: number;

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import {
   LotHoldService,
@@ -15,6 +16,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
+import { postInProcessStock } from './in-process-stock';
 import {
   ProductionResultCreate,
   ResultLotAllocation,
@@ -97,9 +99,9 @@ interface PreparedResult {
 }
 
 /**
- * 생산 실적 등록 + LOT 배분 + L1(I-7 PR ②). 순서는 §4-1 그대로다. ⛔ 원장을 지나지 않고
- * (`plan.md` §5 #8) ⛔ `work_order` 를 UPDATE 하지 않으며(진행률은 실적을 «세어» 낸다)
- * ⛔ ETag 를 안 낸다(계약 미선언).
+ * 생산 실적 등록 + LOT 배분 + L1(I-7 PR ②). 순서는 §4-1 그대로다. ⛔ `work_order` 를 UPDATE 하지 않으며
+ * (진행률은 실적을 «세어» 낸다) ⛔ ETag 를 안 낸다(계약 미선언).
+ * 원장은 재공 위치가 있는 W/O 만 지난다 — 배분한 양품이 재공 재고가 된다(`in-process-stock.ts`). 그 밖의 W/O 는 원장을 지나지 않는다.
  */
 @Injectable()
 export class ProductionResultService {
@@ -109,6 +111,7 @@ export class ProductionResultService {
     private readonly lots: LotLifecycleService,
     private readonly qualities: LotQualityStatusService,
     private readonly holds: LotHoldService,
+    private readonly posting: InventoryPostingService,
   ) {}
 
   async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<ProductionResultView> {
@@ -203,6 +206,16 @@ export class ProductionResultService {
       occurredAt,
       appUserId: context.appUserId,
       workerId: prepared.workerId,
+    });
+    await postInProcessStock(tx, this.posting, {
+      workOrderId: body.workOrderId,
+      productionResultId: row.production_result_id,
+      productionResultNo: prepared.productionResultNo,
+      allocations,
+      uomId: body.uomId,
+      occurredAt,
+      businessDate: body.businessDate,
+      appUserId: context.appUserId,
     });
     await allocateBySession(tx, row, context.appUserId);
     await writeDefects(tx, row, body.defects ?? [], prepared.defectProcessId, context.appUserId);
