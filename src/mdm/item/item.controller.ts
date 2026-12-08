@@ -34,11 +34,11 @@ export class ItemController {
     @Param('itemId', ParseIntPipe) itemId: number,
     @Res({ passthrough: true }) response: Response,
   ): Promise<unknown> {
-    const { item, editability, versionNo } = await this.items.get(itemId);
+    const { item, editability, versionNo, iqcPlanReady } = await this.items.get(itemId);
     // 계약이 이 자리에 ETag 를 선언했다 — 다음 쓰기의 If-Match 가 이 값을 담는다.
     setEtag(response, versionNo);
     // ⛔ 상세만 래퍼다(`ItemDetailResponse`). 수정은 본체를 낸다.
-    return { item, editability };
+    return { item, editability, iqcPlanReady };
   }
 
   @Put(':itemId')

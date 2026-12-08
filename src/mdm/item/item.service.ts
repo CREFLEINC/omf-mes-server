@@ -7,6 +7,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { loadStockUomTable, toStockUom } from '../../core/bom/stock-uom';
 import { PrismaService } from '../../prisma/prisma.service';
+import { itemIqcReady } from '../../quality/inspection-plan/confirmed-version';
 import { ensureItemIqcPlan } from '../../quality/inspection-plan/item-iqc-plan-sync';
 import { Editability, ReferenceQuery, assertCodeValues, optional, referencePage, referenceWhere } from '../../common/master';
 import { itemPlantWhere } from './item-plant';
@@ -150,10 +151,14 @@ export class ItemService {
 
   async get(
     itemId: number,
-  ): Promise<{ item: ItemView; editability: Editability; versionNo: number }> {
+  ): Promise<{ item: ItemView; editability: Editability; versionNo: number; iqcPlanReady: boolean }> {
     const row = await this.prisma.item.findUnique({ where: { item_id: itemId } });
     if (!row) throw new NotFoundException('없는 품목입니다.');
-    return { item: view(row), editability: ITEM_EDITABILITY, versionNo: row.version_no };
+    return {
+      item: view(row), editability: ITEM_EDITABILITY, versionNo: row.version_no,
+      // 화면이 「IQC 대상인데 입하 때 검사가 생략된다」를 알린다(#475).
+      iqcPlanReady: await itemIqcReady(this.prisma as unknown as Prisma.TransactionClient, itemId),
+    };
   }
 
   /**
