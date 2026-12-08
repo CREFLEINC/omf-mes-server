@@ -110,7 +110,7 @@ export type LocationResult = {
 export class LocationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: LocationQuery): Promise<PagedResponse<LocationView>> {
+  async list(query: LocationQuery, terminalPlantId?: bigint): Promise<PagedResponse<LocationView>> {
     // 「Location 은 창고를 고른 뒤에 본다」(G-8) — 코드 스캔 한 건만 창고 없이 받는다(#292).
     if (query.warehouseId === undefined && query.locationCode === undefined && query.itemId === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
@@ -120,6 +120,8 @@ export class LocationService {
     const page = referencePage(query);
     const where = referenceWhere(query, { code: 'location_code', name: 'location_name', alias: 'alias_name' }, {
       ...(query.warehouseId === undefined ? {} : { warehouse_id: query.warehouseId }),
+      // 단말은 자기 공장 위치만 — 창고 없이 코드로 찾을 때 남의 공장 위치는 없는 코드와 같은 빈 목록이다(omf-all-around#468).
+      ...(terminalPlantId === undefined ? {} : { warehouse: { plant_id: terminalPlantId } }),
       // 스캔한 코드로 한 건을 집는 자리라 정확 일치다. 부분 일치는 `q` 가 맡는다 —
       // 계약이 「q 로 받은 페이지를 화면이 걸러 쓰는 것으로는 성립하지 않는다」로 적었다.
       ...(query.locationCode === undefined ? {} : { location_code: query.locationCode }),

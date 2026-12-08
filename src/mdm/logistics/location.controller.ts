@@ -16,6 +16,7 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -37,8 +38,8 @@ export class LocationController {
 
   @Get()
   @Contract('GET /mdm/locations')
-  list(@Query() query: LocationQuery): Promise<PagedResponse<unknown>> {
-    return this.locations.list(query);
+  list(@Req() request: Request, @Query() query: LocationQuery): Promise<PagedResponse<unknown>> {
+    return this.locations.list(query, currentTerminal(request)?.plantId);
   }
 
   @Get(':locationId')

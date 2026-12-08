@@ -8567,7 +8567,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 근거: M-01-10 §5-6",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). 근거: M-01-10 §5-6",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
