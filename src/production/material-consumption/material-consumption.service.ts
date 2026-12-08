@@ -5,13 +5,16 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
 import { BOM_COMPONENT_SELECT } from '../../core/bom';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
-import { WIP_LOT_TYPE } from '../../core/lot';
+import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { NumberingService } from '../../core/numbering';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
+import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock, postInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
@@ -70,6 +73,8 @@ interface Resolved {
   bomComponentId: bigint | null;
   /** 반제품 LOT 투입인가 — 그렇다면 트랜잭션 안에서 남은 수량을 다시 센다. */
   wip: boolean;
+  /** 재공에 있는 생산 LOT 을 출고 없이 투입하는가 — 그렇다면 트랜잭션 안에서 재공 재고를 뺀다. 그 영업일(투입 시각의 공장 현지 날짜). */
+  inProcessBusinessDate: string | null;
   actualUseProcessId: bigint | null;
   shopfloorReceiptLineId: bigint | null;
   plantId: bigint;
@@ -77,9 +82,9 @@ interface Resolved {
 }
 
 /**
- * 자재 투입 등록 — I-10 의 심장(§3). ⛔ 원장을 지나지 않고(`plan.md` §5 #8) ⛔ 배분
- * (`material_usage_allocation`)을 만들지 않으며 ⛔ `lot_lifecycle_history`·ETag 가 없다(§3-13). 잠금은 반제품 LOT 투입의
- * 남은 수량 재계산 하나뿐이다(피처 016).
+ * 자재 투입 등록 — I-10 의 심장(§3). ⛔ 배분(`material_usage_allocation`)을 만들지 않으며 ⛔ `lot_lifecycle_history`·ETag 가
+ * 없다(§3-13). 잠금은 반제품 LOT 투입의 남은 수량 재계산(피처 016)과 재공 투입의 재공 잔액 둘이다.
+ * 원장은 재공에 있는 생산 LOT 을 출고 없이 투입할 때만 지난다(`in-process-input.ts`) — 그 밖의 투입은 원장을 지나지 않는다.
  * 계보(`trace.lot_relation`)는 최종 마감이 만든다(피처 017 FR-004 — 투입·실적 때 만들지 않는다).
  * ⛔ 다른 전표의 service 를 부르지 않는다 — `resolveWorker` 는 **복제**한다(§3-7).
  */
@@ -88,6 +93,7 @@ export class MaterialConsumptionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
+    private readonly posting: InventoryPostingService,
   ) {}
 
   async create(body: MaterialConsumptionCreate, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
@@ -107,7 +113,7 @@ export class MaterialConsumptionService {
     return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo));
   }
 
-  /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → ⑨ 같은 tx 되읽기(§3-1). 원장은 없다. */
+  /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → (재공 투입이면 재공 차감) → ⑨ 같은 tx 되읽기(§3-1). */
   private async write(
     tx: Prisma.TransactionClient,
     body: MaterialConsumptionCreate,
@@ -154,6 +160,13 @@ export class MaterialConsumptionService {
       },
       select: { material_consumption_id: true },
     });
+    if (resolved.inProcessBusinessDate !== null) {
+      await postInProcessInput(tx, this.posting, {
+        materialConsumptionId: created.material_consumption_id, consumptionNo, plantId: resolved.plantId, itemId: BigInt(body.itemId),
+        lotId: BigInt(body.lotId), qty: new Prisma.Decimal(body.inputQty), uomId: BigInt(body.uomId), occurredAt: resolved.occurredAt,
+        businessDate: resolved.inProcessBusinessDate, appUserId: context.appUserId,
+      });
+    }
     // ⛔ 계보를 만들지 않는다 — 최종 마감이 투입 스캔 순서로 한 번에 잇는다(피처 017 FR-004). 실적보다 늦은 투입도 경고 없이 받는다(FR-002).
     if (context.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
       actor: { ...context.terminalAudit, workerId: resolved.workerId },
@@ -192,19 +205,29 @@ export class MaterialConsumptionService {
     // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
     // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
     // 자재 투입 스캔 끔 공정의 자재 LOT 은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
-    if (!wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
-      && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0) {
-      throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
+    const unissued = !wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
+      && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0;
+    // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
+    // 이 W/O 로 출고된 LOT 은 지금처럼 출고분으로 본다(재공을 빼지 않는다).
+    const inProcess = unissued && lot.lot_type_code === PRODUCTION_LOT_TYPE && (await hasInProcessStock(this.prisma, BigInt(body.lotId)));
+    if (unissued && !inProcess) {
+      throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? NO_IN_PROCESS_STOCK_MESSAGE : NOT_ISSUED_LOT_MESSAGE));
     }
+    // 재공 수량은 LOT 단위로 센다 — 다른 단위의 투입 수량을 그대로 빼면 틀린 양이 빠진다.
+    if (inProcess && lot.uom_id !== BigInt(body.uomId)) {
+      throw one(field('uomId', ERROR_CODE.INVALID, '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.'));
+    }
+    const occurredAt = new Date(body.occurredAt);
     return {
       workerId,
       bomComponentId,
       wip,
+      inProcessBusinessDate: inProcess ? localDate(occurredAt, plan.production_order.plant.timezone_code) : null,
       // 계약 ⌜서버가 이 W/O 의 공정으로 채운다⌝ — `routing_operation` 1홉이다(§3-6 ⓒ).
       actualUseProcessId: workOrder.routing_operation.process_id,
       shopfloorReceiptLineId: await this.receiptLineOf(body),
       plantId: plan.production_order.plant_id,
-      occurredAt: new Date(body.occurredAt),
+      occurredAt,
     };
   }
 
@@ -234,13 +257,13 @@ export class MaterialConsumptionService {
         select: {
           item_id: true,
           wip_reconcile: true,
-          production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true } } } },
+          production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
           routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
         },
       }),
       this.prisma.lot.findUnique({
         where: { lot_id: BigInt(body.lotId) },
-        select: { item_id: true, status_code: true, lot_type_code: true, source_type_code: true, source_id: true },
+        select: { item_id: true, status_code: true, lot_type_code: true, source_type_code: true, source_id: true, uom_id: true },
       }),
       this.prisma.item.count({ where: { item_id: BigInt(body.itemId) } }),
       // ⛔ `uom` 은 **존재만** 본다(I-10 R-7).

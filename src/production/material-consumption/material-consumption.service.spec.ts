@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -158,7 +159,8 @@ function stub(options: StubOptions = {}) {
   const numbering = { next } as unknown as NumberingService;
 
   return {
-    service: new MaterialConsumptionService(prisma, numbering),
+    // 재공과 무관한 투입만 본다 — 재공 차감은 e2e 가 본다.
+    service: new MaterialConsumptionService(prisma, numbering, {} as InventoryPostingService),
     created,
     componentArgs,
     receiptArgs,
