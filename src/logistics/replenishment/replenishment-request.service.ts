@@ -11,7 +11,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
 
-/** 계약 `ReplenishmentRequestCreate`. 줄의 출고 자재 창고를 비우면 관리 품목 값을 쓴다. */
+/** 계약 `ReplenishmentRequestCreate`. 줄 품목은 그 생산 창고의 관리 품목만, 출고 자재 창고를 비우면 관리 품목 값을 쓴다. */
 export interface ReplenishmentRequestCreate {
   productionWarehouseId: number;
   businessDate: string;
@@ -100,7 +100,10 @@ export class ReplenishmentRequestService {
     };
   }
 
-  /** 수량·품목·출고 자재 창고(비우면 관리 품목 값)·중복 줄. 틀린 줄을 모아 한 번에 400 으로 낸다. */
+  /**
+   * 수량·품목(그 생산 창고의 관리 품목만 · omf-all-around#474)·출고 자재 창고(비우면 관리 품목 값)·중복 줄.
+   * 틀린 줄을 모아 한 번에 400 으로 낸다.
+   */
   private async resolveLines(body: ReplenishmentRequestCreate, warehouseId: bigint, plantId: bigint): Promise<ReplenishmentLine[]> {
     const itemIds = [...new Set(body.lines.map((line) => BigInt(line.itemId)))];
     const [items, managed] = await Promise.all([
@@ -120,11 +123,13 @@ export class ReplenishmentRequestService {
         return;
       }
       if (!(input.requestedQty > 0)) errors.push(field(`lines[${index}].requestedQty`, ERROR_CODE.RANGE, '요청 수량은 0 보다 커야 합니다.'));
-      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : managedSource.get(itemId);
-      if (source === undefined) {
-        errors.push(field(`lines[${index}].sourceWarehouseId`, ERROR_CODE.REQUIRED, '관리 품목이 아니면 출고 자재 창고를 골라야 합니다.'));
+      // 보충은 생산 창고별 관리 품목 설정을 따른다 — 관리 품목이 아니면 받지 않는다(omf-all-around#474).
+      const managedSourceId = managedSource.get(itemId);
+      if (managedSourceId === undefined) {
+        errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '이 생산 창고의 보충 관리 품목이 아닙니다.'));
         return;
       }
+      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : managedSourceId;
       const key = `${source}:${itemId}`;
       if (seen.has(key)) errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '같은 품목·같은 출고 자재 창고의 줄이 이미 있습니다.'));
       seen.add(key);

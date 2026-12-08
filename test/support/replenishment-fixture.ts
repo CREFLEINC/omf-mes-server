@@ -83,6 +83,15 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
     ).location_id;
   }
 
+  /** 생산 창고의 보충 관리 품목으로 둔다 — 직접 요청은 관리 품목만 받는다(omf-all-around#474). 있으면 그대로. */
+  async manage(productionWarehouseId: bigint, item: ItemKey, source: bigint): Promise<void> {
+    await this.db.replenishment_item.upsert({
+      where: { warehouse_id_item_id: { warehouse_id: productionWarehouseId, item_id: this.items[item] } },
+      create: { warehouse_id: productionWarehouseId, item_id: this.items[item], reorder_point_qty: 1, target_qty: 2, source_warehouse_id: source },
+      update: {},
+    });
+  }
+
   create(
     body: {
       productionWarehouseId: bigint;

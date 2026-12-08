@@ -30381,7 +30381,7 @@
         "itemId": {
          "type": "integer",
          "format": "int64",
-         "description": "사용 중인 품목"
+         "description": "사용 중인 품목. 이 생산 창고의 보충 관리 품목(ReplenishmentItem)만 받는다 — 아니면 400 INVALID field=lines[i].itemId(omf-all-around#474)"
         },
         "requestedQty": {
          "type": "number",
@@ -30393,7 +30393,7 @@
           "null"
          ],
          "format": "int64",
-         "description": "출고 자재 창고. 비우면 관리 품목의 값, 관리 품목이 아니면 400 REQUIRED. 같은 공장 활성·생산 창고 자신 아님·불량창고 아님(아니면 400 INVALID). 같은 품목·같은 출고 자재 창고 줄이 둘이면 400 INVALID"
+         "description": "출고 자재 창고. 비우면 관리 품목의 값. 같은 공장 활성·생산 창고 자신 아님·불량창고 아님(아니면 400 INVALID). 같은 품목·같은 출고 자재 창고 줄이 둘이면 400 INVALID"
         }
        }
       }
