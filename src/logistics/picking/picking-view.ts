@@ -65,6 +65,11 @@ export interface PickingLineView {
   pickSequenceRank: number | null;
   /** 배정이 만든 추천 줄 — 통째 집기(`:pick-lot`)가 새로 넣은 줄은 거짓(「추천 LOT 외」). */
   recommended: boolean;
+  /**
+   * 통째 지시서만 — 그 LOT 을 지금 이 창고에서 집을 수 있는가(이 지시서가 집은 줄은 참). 거짓이면 PDA 가 추천 목록에서
+   * 숨긴다(다른 W/O 로 나감 · 다른 지시서가 집음 · 보류 등 · omf-all-around#469).
+   */
+  pickable?: boolean;
 }
 
 /** 통째 지시서 품목 요약(피처 021 FR-021). 집을 양은 음수일 수 있다 — 화면이 0 아래를 0 으로 보인다. */
@@ -79,6 +84,8 @@ export interface PickingItemView {
   plannedIssueQty: number;
   excessQty: number;
   fullyPicked: boolean;
+  /** 집을 LOT 없음 — 요청보다 덜 집었는데 이 창고에 더 집을 LOT 이 없다(omf-all-around#469). */
+  noLotLeft: boolean;
 }
 
 export interface PickingOrderDetail {

@@ -10,7 +10,7 @@ import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { assertMoments } from '../picking-pick.service';
 import { PickingQueryService } from '../picking-query.service';
 import { PickingOrderDetail } from '../picking-view';
-import { exhaustedItems, lockLotInWarehouse, lotBlockReason, pickedElsewhere } from './lot-balances';
+import { lockLotInWarehouse, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
 import { isWholeLotOrder, stateLocked } from './whole-lot-order';
 
 /** 계약 `PickingLotPick`. */
@@ -93,10 +93,10 @@ export class PickLotService {
     }, TRANSACTION_OPTIONS);
   }
 
-  /** 상세 되읽기 — 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다. */
+  /** 상세 되읽기 — 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정은 이 창고에서 지금 집을 수 있는 LOT 까지 본다(#469). */
   detail(db: Prisma.TransactionClient, order: { picking_order_id: bigint }): Promise<PickingOrderDetail> {
     return this.queries.get(Number(order.picking_order_id), db, (row, lines) =>
-      exhaustedItems(db, { warehouseId: row.warehouse_id, itemIds: [...new Set(lines.map((line) => line.item_id))], pickingOrderId: row.picking_order_id }));
+      pickableLots(db, { warehouseId: row.warehouse_id, itemIds: [...new Set(lines.map((line) => line.item_id))], pickingOrderId: row.picking_order_id }));
   }
 
   /** 검사 ①~⑤(contracts §1 표 순서) 뒤 위치마다 (LOT, 위치) 줄을 맞추고 집는다. */
