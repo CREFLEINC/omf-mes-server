@@ -4,9 +4,9 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FOUR_M_CHANGE_OF_LOT, MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
-import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 계약 질의 8 전건 — 필수는 하나도 없다. 형·기본값은 `@Contract` 가드가 이미 맞춰 둔다. */
 export interface MaterialConsumptionListQuery {
