@@ -7,3 +7,5 @@ export type {
   PostingResult,
 } from './posting.types';
 export type { BalanceDimension, ConsumeMove, PickMove, ReserveMove } from './reservation-qty';
+export { inProcessQty, lockInProcessRows, takeInProcess } from './in-process-balance';
+export type { InProcessRow, InProcessTake } from './in-process-balance';
