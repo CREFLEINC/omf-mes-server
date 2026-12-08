@@ -16726,6 +16726,11 @@
       "description": "MATCH 일치 · SURPLUS 남음 · SHORTAGE 모자람 · UOM_UNCONVERTIBLE 대조 불가(단위 환산을 등록하세요) · NOT_RECONCILED 반제품(대조 안 함 · 투입 스캔 기준)",
       "x-no-code-key": "서버 상수",
       "example": "MATCH"
+     },
+     "autoDeductedQty": {
+      "type": "number",
+      "description": "서버가 실적에 맞춰 재공에서 뺀 양(재공 자동 차감 · 투입 스캔을 쓰지 않는 공정). 이 키가 있으면 그 품목의 실제 사용 LOT 은 추정이다 — 화면이 경고로 보인다(사용자 결정 2026-12-09). 자동 차감이 없으면 키가 없다",
+      "example": 10
      }
     }
    },
