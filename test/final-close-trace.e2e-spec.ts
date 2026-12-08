@@ -141,7 +141,12 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     const opened = (await inputs(s.p1).expect(200)).body;
     expect(opened.items.map((row: { lotId: number }) => row.lotId)).toEqual([Number(s.a1.lotId)]);
     expect(opened).not.toHaveProperty('traceBlockedCode');
-    expect((await affected(s.a1.lotId).expect(200)).body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.p1) })] });
+    const hit = (await affected(s.a1.lotId).expect(200)).body;
+    conformsTo('/trace/lots/{lotId}/affected-production-lots', 'get', hit);
+    expect(hit).toMatchObject({
+      basis: 'FINAL_CLOSE_ESTIMATE',
+      items: [expect.objectContaining({ lotId: Number(s.p1), sourceLots: [{ lotId: Number(s.a1.lotId), lotNo: s.a1.lotNo }] })],
+    });
   });
 
   it('Q18·US7-1·US7-2·I-8·SC-006 시리얼 투입 자재·자재 LOT → 시리얼 — 최종 마감 전 NOT_FINALIZED 빈 목록, 뒤에는 시리얼 생산 LOT 의 계보(피처 020)', async () => {

@@ -79,6 +79,7 @@ describe('창고 보충 출고 수령 (e2e)', () => {
   });
 
   async function create(item: ItemKey, qty: number): Promise<bigint> {
+    await fx.manage(w.PROD.warehouseId, item, w.MAT.warehouseId);
     const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item, qty, source: w.MAT.warehouseId }] }).expect(201);
     return BigInt(res.body.requests[0].materialIssueRequestId);
   }

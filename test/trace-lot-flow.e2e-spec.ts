@@ -395,7 +395,11 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
 
     it('D-13 영향 생산 LOT·사용 시리얼·정방향 목록 단계는 원래 LOT 의 분할 자손 투입을 포함한다', async () => {
       const impact = (await get(`lots/${ids.sa}/affected-production-lots`).expect(200)).body as Body;
-      expect(impact.items.map((row: Body) => row.lotNo)).toEqual([`${PREFIX}-P1`]);
+      conforms('/trace/lots/{lotId}/affected-production-lots', impact);
+      // 원래 LOT 으로 물어도 그 줄에 실제로 들어간 건 분할 LOT 이다.
+      expect(impact.items.map((row: Body) => [row.lotNo, row.sourceLots])).toEqual([
+        [`${PREFIX}-P1`, [{ lotId: Number(ids.sa11), lotNo: `${PREFIX}-SA-S1-S1` }]],
+      ]);
       const serials = (await get(`lots/${ids.sa}/used-serials`).expect(200)).body as Body;
       expect(serials.items.map((row: Body) => row.serialNo)).toEqual([`${PREFIX}-SN-P1`]);
 

@@ -46,6 +46,7 @@ describe('품목 마스터 (e2e)', () => {
   let noPermCookie: string[];
   let plainItemId: number;
   let routedItemId: number;
+  let readyItemId: number;
   let baseUomId: bigint;
 
   beforeAll(async () => {
@@ -81,6 +82,7 @@ describe('품목 마스터 (e2e)', () => {
     baseUomId = (await prisma.uom.findFirstOrThrow()).uom_id;
     plainItemId = await createItem(`${PREFIX}-A`);
     routedItemId = await createItem(`${PREFIX}-R`);
+    readyItemId = await createItem(`${PREFIX}-Q`);
     await prisma.routing.create({
       data: {
         item_id: routedItemId,
@@ -344,6 +346,28 @@ describe('품목 마스터 (e2e)', () => {
       referenceCount: null,
     });
     expect(detail.headers.etag).toMatch(/^\d+$/);
+  });
+
+  it('#475 iqcPlanReady — 품목 전용 IQC 기준에 오늘 유효한 확정 버전이 있을 때만 참(작성중 · 끝난 버전은 치지 않는다)', async () => {
+    const readyOf = async (): Promise<boolean> =>
+      (await request(app.getHttpServer()).get(`/api/mdm/items/${readyItemId}`).set('Cookie', cookie).expect(200)).body.iqcPlanReady;
+    expect(await readyOf()).toBe(false);
+
+    const plan = await prisma.inspection_plan.create({ data: {
+      inspection_plan_code: `${PREFIX}-IQC-READY`, inspection_plan_name: '수입검사', inspection_type_code: 'IQC',
+      item_id: BigInt(readyItemId),
+    } });
+    const version = (planVersion: number, status: string, effectiveTo: Date | null) => prisma.inspection_plan_version.create({ data: {
+      inspection_plan_id: plan.inspection_plan_id, plan_version: planVersion, effective_from: new Date('2026-01-01T00:00:00.000Z'),
+      effective_to: effectiveTo, sampling_method_code: 'FULL', inspection_frequency_code: 'EVERY_LOT', status_code: status,
+    } });
+    await version(1, 'DRAFT', null);
+    await version(2, 'CONFIRMED', new Date('2026-01-31T00:00:00.000Z'));
+    expect(await readyOf()).toBe(false);
+    await version(3, 'CONFIRMED', null);
+    expect(await readyOf()).toBe(true);
+    await prisma.inspection_plan.update({ where: { inspection_plan_id: plan.inspection_plan_id }, data: { is_active: false } });
+    expect(await readyOf()).toBe(false);
   });
 
   it('⛔ 권한이 없으면 수정이 403 이다', async () => {
@@ -618,6 +642,7 @@ describe('품목 마스터 (e2e)', () => {
     await prisma.bom.deleteMany({ where: { parent_item_id: { in: ids } } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     // IQC 대상을 바꾸면 서버가 그 품목 전용 IQC 기준을 만든다(사용자 결정 2026-11-04).
+    await prisma.inspection_plan_version.deleteMany({ where: { inspection_plan: { item_id: { in: ids } } } });
     await prisma.inspection_plan.deleteMany({ where: { item_id: { in: ids } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
