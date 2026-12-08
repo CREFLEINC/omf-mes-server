@@ -93,10 +93,17 @@ export class PickLotService {
     }, TRANSACTION_OPTIONS);
   }
 
-  /** 상세 되읽기 — 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정은 이 창고에서 지금 집을 수 있는 LOT 까지 본다(#469). */
+  /**
+   * 상세 되읽기 — 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정은 이 창고에서 지금 집을 수 있는 LOT 까지 본다(#469).
+   * 품목은 **요청 줄**에서 잡는다 — 배정 때 추천 줄이 없던 자재도 나중에 들어온 LOT 이 있으면 집을 LOT 없음이 아니다.
+   */
   detail(db: Prisma.TransactionClient, order: { picking_order_id: bigint }): Promise<PickingOrderDetail> {
-    return this.queries.get(Number(order.picking_order_id), db, (row, lines) =>
-      pickableLots(db, { warehouseId: row.warehouse_id, itemIds: [...new Set(lines.map((line) => line.item_id))], pickingOrderId: row.picking_order_id }));
+    return this.queries.get(Number(order.picking_order_id), db, async (row) => {
+      const requested = await db.material_issue_request_line.findMany({
+        where: { material_issue_request_id: row.source_document_id }, select: { item_id: true },
+      });
+      return pickableLots(db, { warehouseId: row.warehouse_id, itemIds: [...new Set(requested.map((line) => line.item_id))], pickingOrderId: row.picking_order_id });
+    });
   }
 
   /** 검사 ①~⑤(contracts §1 표 순서) 뒤 위치마다 (LOT, 위치) 줄을 맞추고 집는다. */

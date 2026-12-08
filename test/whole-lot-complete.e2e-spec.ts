@@ -124,6 +124,15 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(none.body.lines.map((line: { pickable: boolean }) => line.pickable)).toEqual([false, false]);
   });
 
+  it('#469 추천 줄이 없는 요청 자재도 창고에 집을 LOT 이 있으면 집을 LOT 없음이 아니다', async () => {
+    const { orderId } = await q1(false);
+    // 배정이 추천 줄을 못 만든 자재와 같은 모양 — 요청 줄만 있고 피킹 줄은 없다.
+    await prisma.picking_line.deleteMany({ where: { picking_order_id: orderId } });
+    const detail = await fx.detail(orderId).expect(200);
+    expect(detail.body.lines).toEqual([]);
+    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 0, fullyPicked: false, noLotLeft: false });
+  });
+
   it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {
     const { a, b, orderId, requestId, s } = await q1(false);
     const other = await fx.released(s.lineId, 'X20');
