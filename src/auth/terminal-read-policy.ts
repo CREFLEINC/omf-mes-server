@@ -252,6 +252,8 @@ export async function assertTerminalReadScope(
       break;
     }
     case 'GET /mdm/locations': {
+      // 라벨 스캔은 창고 없이 코드 한 건으로 찾는다(#292 · omf-all-around#468) — 공장 좁힘은 목록 서비스가 단말 공장으로 한다.
+      if (query.warehouseId === undefined && nonempty(query.locationCode)) break;
       const warehouseId = positiveId(query.warehouseId);
       const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
         where: { warehouse_id: warehouseId, plant_id: plantId },
