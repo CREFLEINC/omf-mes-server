@@ -4,6 +4,10 @@ import { Prisma } from '@prisma/client';
  * 통째 지시서의 품목 단위 값(피처 021 data-model 「파생 값」) — 저장하지 않는다.
  * 집을 양 = 품목 요청 − 품목 집은 합(음수일 수 있다 — LOT 통째라 더 집는다). 출고 예정 = 피킹 0건이면 추천 줄 계획 합,
  * 아니면 집은 합(두 방식을 섞지 않는다 · FR-011). 다 집음 = 집을 양 ≤ 0, 또는 그 창고에 더 집을 LOT 이 없다(`exhausted`).
+ *
+ * omf-all-around#469 — 피킹 0건의 출고 예정은 **지금 이 창고에서 집을 수 있는 추천 줄**만 더한다(`available` 이 거짓인 줄 ·
+ * 다른 W/O 로 나갔거나 다른 지시서가 집었거나 보류 등으로 막힌 LOT 은 뺀다). 집을 LOT 없음 = 집을 양 > 0 인데 더 집을 LOT 이
+ * 없다 — 「다 집음」과 화면이 가르게 따로 낸다(`fullyPicked` 는 출고 완료 판정이라 그대로 둔다).
  */
 
 const ZERO = new Prisma.Decimal(0);
@@ -18,6 +22,8 @@ export interface NeedPickingLine {
   recommended: boolean;
   plannedQty: Prisma.Decimal;
   pickedQty: Prisma.Decimal;
+  /** 그 LOT 을 지금 이 창고에서 집을 수 있는가(#469). 모르면 생략 — 생략은 집을 수 있는 것으로 본다. */
+  available?: boolean;
 }
 
 export interface ItemNeed {
@@ -28,6 +34,8 @@ export interface ItemNeed {
   plannedIssueQty: Prisma.Decimal;
   excessQty: Prisma.Decimal;
   fullyPicked: boolean;
+  /** 집을 LOT 없음 — 요청보다 덜 집었는데 이 창고에 더 집을 LOT 이 없다(#469). */
+  noLotLeft: boolean;
 }
 
 /** 피킹이 하나라도 있으면 「피킹 출고」 방식이다(FR-011). */
@@ -48,7 +56,7 @@ export function itemNeeds(
     const own = pickingLines.filter((line) => line.itemId === itemId);
     const pickedQty = sum(own.map((line) => line.pickedQty));
     const remainingQty = requestedQty.minus(pickedQty);
-    const plannedIssueQty = picking ? pickedQty : sum(own.filter((line) => line.recommended).map((line) => line.plannedQty));
+    const plannedIssueQty = picking ? pickedQty : sum(own.filter((line) => line.recommended && line.available !== false).map((line) => line.plannedQty));
     return {
       itemId,
       requestedQty,
@@ -57,6 +65,7 @@ export function itemNeeds(
       plannedIssueQty,
       excessQty: excessOf(plannedIssueQty, requestedQty),
       fullyPicked: remainingQty.lte(0) || exhausted.has(itemId),
+      noLotLeft: remainingQty.gt(0) && exhausted.has(itemId),
     };
   });
 }

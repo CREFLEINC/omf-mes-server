@@ -26666,6 +26666,11 @@
       "type": "boolean",
       "description": "배정이 만든 추천 줄. 통째 집기(:pick-lot)가 새로 넣은 줄은 거짓 — 화면이 「추천 LOT 외」로 보인다. 통째 지시서의 pickSequenceRank 는 품목마다 추천 줄의 배정 순서(lineNo 순)이고 추천 밖 줄은 null 이다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
+     },
+     "pickable": {
+      "type": "boolean",
+      "description": "통째 지시서 상세에만 — 그 LOT 을 지금 이 생산 창고에서 집을 수 있는가(이 지시서가 집은 줄은 참). 거짓이면 다른 W/O 로 나갔거나 다른 지시서가 집었거나 보류 등으로 막힌 LOT 이다 — PDA 가 추천 목록에서 숨긴다. 근거: omf-all-around#469",
+      "example": true
      }
     },
     "x-internal-note": "held·holdReasonCode 는 trace.lot_hold 를 라인에 실어 내리는 파생 필드다 — 화면이 별도 호출로 세지 않게 한다(공유계약 B-4 와 같은 원리)."
@@ -35254,7 +35259,8 @@
      "remainingQty",
      "plannedIssueQty",
      "excessQty",
-     "fullyPicked"
+     "fullyPicked",
+     "noLotLeft"
     ],
     "properties": {
      "itemId": {
@@ -35294,7 +35300,7 @@
      "plannedIssueQty": {
       "type": "number",
       "minimum": 0,
-      "description": "출고 예정 — 지시서에 피킹이 0건이면 추천 줄 계획 합, 아니면 집은 합",
+      "description": "출고 예정 — 지시서에 피킹이 0건이면 지금 이 생산 창고에서 집을 수 있는 추천 줄의 계획 합(다른 W/O 로 나감 · 다른 지시서가 집음 · 보류 등으로 집을 수 없는 LOT 은 뺀다 · omf-all-around#469), 아니면 집은 합",
       "example": 200
      },
      "excessQty": {
@@ -35305,7 +35311,12 @@
      },
      "fullyPicked": {
       "type": "boolean",
-      "description": "다 집음 — 집을 양 ≤ 0, 또는 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다(다른 지시서가 집은 LOT 제외)",
+      "description": "다 집음 — 집을 양 ≤ 0, 또는 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다(다른 지시서가 집은 LOT 제외). 출고 완료 판정에 쓴다",
+      "example": false
+     },
+     "noLotLeft": {
+      "type": "boolean",
+      "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. 근거: omf-all-around#469",
       "example": false
      }
     }

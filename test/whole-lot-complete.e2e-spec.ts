@@ -108,13 +108,38 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(await issueLines(orderId)).toEqual([]);
   });
 
+  it('#469 집기 전 출고 예정은 지금 집을 수 있는 추천 LOT 만 · 집을 LOT 이 없으면 집을 LOT 없음(하나도 못 집음)', async () => {
+    const { a, b, orderId, s } = await q1(false);
+    const first = await fx.released(s.lineId, 'X20');
+    await fx.pickLot(first.orderId, b.lotNo).expect(200);
+
+    const half = await fx.detail(orderId).expect(200);
+    expect(half.body.items[0]).toMatchObject({ pickedQty: 0, remainingQty: 150, plannedIssueQty: 100, excessQty: 0, fullyPicked: false, noLotLeft: false });
+    expect(half.body.lines.map((line: { lotNo: string; pickable: boolean }) => [line.lotNo, line.pickable])).toEqual([[a.lotNo, true], [b.lotNo, false]]);
+
+    // A 는 다른 W/O 로 나갔다 — 이 창고 잔액이 0.
+    await prisma.inventory_balance.updateMany({ where: { lot_id: a.lotId, warehouse_id: s.wh }, data: { on_hand_qty: 0 } });
+    const none = await fx.detail(orderId).expect(200);
+    expect(none.body.items[0]).toMatchObject({ pickedQty: 0, remainingQty: 150, plannedIssueQty: 0, fullyPicked: true, noLotLeft: true });
+    expect(none.body.lines.map((line: { pickable: boolean }) => line.pickable)).toEqual([false, false]);
+  });
+
+  it('#469 추천 줄이 없는 요청 자재도 창고에 집을 LOT 이 있으면 집을 LOT 없음이 아니다', async () => {
+    const { orderId } = await q1(false);
+    // 배정이 추천 줄을 못 만든 자재와 같은 모양 — 요청 줄만 있고 피킹 줄은 없다.
+    await prisma.picking_line.deleteMany({ where: { picking_order_id: orderId } });
+    const detail = await fx.detail(orderId).expect(200);
+    expect(detail.body.lines).toEqual([]);
+    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 0, fullyPicked: false, noLotLeft: false });
+  });
+
   it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {
     const { a, b, orderId, requestId, s } = await q1(false);
     const other = await fx.released(s.lineId, 'X20');
     await fx.pickLot(other.orderId, b.lotNo).expect(200);
     await fx.pickLot(orderId, a.lotNo).expect(200);
     const detail = await fx.detail(orderId).expect(200);
-    expect(detail.body.items[0]).toMatchObject({ remainingQty: 50, fullyPicked: true });
+    expect(detail.body.items[0]).toMatchObject({ remainingQty: 50, fullyPicked: true, noLotLeft: true });
     const { preview, res } = await finish(orderId);
     expect(preview).toMatchObject({ mode: 'PICKED', blockers: [], items: [{ issueQty: 100, shortageQty: 50 }] });
     expect(res.status).toBe(200);

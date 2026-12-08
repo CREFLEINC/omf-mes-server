@@ -19,6 +19,7 @@ import {
   recommendedRanks,
 } from './picking-view';
 import { completionOf } from './whole-lot/completion-record';
+import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
 import { itemNeeds } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 
@@ -66,12 +67,13 @@ export class PickingQueryService {
 
   /**
    * 없으면 404 다(계약 선언). 라인은 **`line_no asc`** — 순위 정렬은 널 라인이 섞여 흔들린다(R-21).
-   * `db` — 통째 집기·완료가 같은 트랜잭션에서 되읽는다. `exhausted` — 더 집을 LOT 이 없는 품목(통째 지시서의 「다 집음」).
+   * `db` — 통째 집기·완료가 같은 트랜잭션에서 되읽는다. `pickableOf` — 이 창고에서 지금 집을 수 있는 LOT(통째 지시서의
+   * 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정 · 줄의 `pickable` · omf-all-around#469). 없으면 그 판정을 하지 않는다.
    */
   async get(
     pickingOrderId: number,
     db: Prisma.TransactionClient = this.prisma,
-    exhaustedOf?: (order: PickingOrderRow, lines: PickingLineRow[]) => Promise<ReadonlySet<bigint>>,
+    pickableOf?: (order: PickingOrderRow, lines: PickingLineRow[]) => Promise<readonly PickableLot[]>,
   ): Promise<PickingOrderDetail> {
     const order = await db.picking_order.findUnique({
       where: { picking_order_id: pickingOrderId },
@@ -86,15 +88,19 @@ export class PickingQueryService {
     const holds = await holdsOf(db, lines.map((line) => line.lot_id));
     const meta = (await orderMeta(db, [order]))(order);
     const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
+    const pickable = meta.wholeLot && pickableOf !== undefined ? await pickableOf(order, lines) : null;
+    const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
 
     return {
       pickingOrder: pickingOrderView(order, meta),
-      lines: lines.map((line) =>
-        pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null),
-      ),
+      lines: lines.map((line) => {
+        const view = pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null);
+        /* 이 지시서가 집은 줄은 가용이 0 이라 집합에 없다 — 집은 줄은 참으로 둔다. */
+        return pickableLotIds === null ? view : { ...view, pickable: line.picked_qty.gt(0) || pickableLotIds.has(line.lot_id) };
+      }),
       ...(meta.wholeLot
         ? {
-            items: await itemViews(db, order, lines, exhaustedOf === undefined ? new Set() : await exhaustedOf(order, lines)),
+            items: await itemViews(db, order, lines, pickable),
             completion: await completionOf(db, order),
           }
         : {}),
@@ -153,17 +159,22 @@ async function itemViews(
   db: Prisma.TransactionClient,
   order: PickingOrderRow,
   lines: readonly PickingLineRow[],
-  exhausted: ReadonlySet<bigint>,
+  pickable: readonly PickableLot[] | null,
 ): Promise<PickingItemView[]> {
   const requestLines = await db.material_issue_request_line.findMany({
     where: { material_issue_request_id: order.source_document_id },
     orderBy: { line_no: 'asc' },
     select: { item_id: true, requested_qty: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
   });
+  const itemIds = [...new Set(requestLines.map((line) => line.item_id))];
+  const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
   const needs = itemNeeds(
     requestLines.map((line) => ({ itemId: line.item_id, requestedQty: line.requested_qty })),
-    lines.map((line) => ({ itemId: line.item_id, recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty })),
-    exhausted,
+    lines.map((line) => ({
+      itemId: line.item_id, recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty,
+      ...(pickableLotIds === null ? {} : { available: pickableLotIds.has(line.lot_id) }),
+    })),
+    pickable === null ? new Set() : exhaustedOf(itemIds, pickable),
   );
   return needs.map((need) => {
     const line = requestLines.find((row) => row.item_id === need.itemId);
@@ -178,6 +189,7 @@ async function itemViews(
       plannedIssueQty: need.plannedIssueQty.toNumber(),
       excessQty: need.excessQty.toNumber(),
       fullyPicked: need.fullyPicked,
+      noLotLeft: need.noLotLeft,
     };
   });
 }

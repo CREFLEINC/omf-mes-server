@@ -44,17 +44,23 @@ export async function pickedElsewhere(tx: Prisma.TransactionClient, lotId: bigin
   return row?.picking_order_no ?? null;
 }
 
+/** 지금 이 창고에서 집을 수 있는 LOT(#469) — 품목과 함께. */
+export interface PickableLot {
+  itemId: bigint;
+  lotId: bigint;
+}
+
 /**
- * 더 집을 LOT 이 없는 품목(「다 집음」의 둘째 갈래 · FR-011) — 이 창고에 집을 수 있는 잔액(F-2)이 있는 LOT 이 없거나, 있는 LOT 이
- * 모두 다른 열린 지시서가 집은 것이다. 이 지시서가 이미 집은 LOT 은 가용이 0 이라 저절로 빠진다.
+ * 이 창고에서 **지금 집을 수 있는 LOT** — 집을 수 있는 잔액(F-2)이 있고, LOT 판정 정상 · 미해제 보류 없음 · 다른 열린 지시서가
+ * 집지 않았다. 이 지시서가 이미 집은 LOT 은 가용이 0 이라 저절로 빠진다.
  */
-export async function exhaustedItems(
+export async function pickableLots(
   db: Prisma.TransactionClient,
   input: { warehouseId: bigint; itemIds: bigint[]; pickingOrderId: bigint },
-): Promise<Set<bigint>> {
-  if (input.itemIds.length === 0) return new Set();
-  const rows = await db.$queryRaw<{ item_id: bigint }[]>`
-    SELECT DISTINCT b.item_id FROM inventory.inventory_balance b
+): Promise<PickableLot[]> {
+  if (input.itemIds.length === 0) return [];
+  const rows = await db.$queryRaw<{ item_id: bigint; lot_id: bigint }[]>`
+    SELECT DISTINCT b.item_id, b.lot_id FROM inventory.inventory_balance b
       JOIN trace.lot l ON l.lot_id = b.lot_id
      WHERE b.warehouse_id = ${input.warehouseId} AND b.item_id = ANY(${input.itemIds}::bigint[])
        AND b.quality_status_code = ANY(${LOT_JUDGED_QUALITIES}::text[]) AND b.inventory_status_code = ${INVENTORY_AVAILABLE}
@@ -66,6 +72,19 @@ export async function exhaustedItems(
               AND pl.picked_qty > COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
                     JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
                    WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0))`;
-  const stocked = new Set(rows.map((row) => row.item_id));
-  return new Set(input.itemIds.filter((itemId) => !stocked.has(itemId)));
+  return rows.map((row) => ({ itemId: row.item_id, lotId: row.lot_id }));
+}
+
+/** 더 집을 LOT 이 없는 품목(「다 집음」의 둘째 갈래 · FR-011) — `itemIds` 중 집을 수 있는 LOT 이 하나도 없는 품목. */
+export function exhaustedOf(itemIds: readonly bigint[], pickable: readonly PickableLot[]): Set<bigint> {
+  const stocked = new Set(pickable.map((lot) => lot.itemId));
+  return new Set(itemIds.filter((itemId) => !stocked.has(itemId)));
+}
+
+/** 더 집을 LOT 이 없는 품목 — 집을 수 있는 LOT(`pickableLots`)이 없는 품목. */
+export async function exhaustedItems(
+  db: Prisma.TransactionClient,
+  input: { warehouseId: bigint; itemIds: bigint[]; pickingOrderId: bigint },
+): Promise<Set<bigint>> {
+  return exhaustedOf(input.itemIds, await pickableLots(db, input));
 }
