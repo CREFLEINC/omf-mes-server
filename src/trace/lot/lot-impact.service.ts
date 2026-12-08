@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { estimateBasis, linkBasisOf } from '../flow/flow-sql';
 import { workOrderTraceStates } from './final-close-state';
 import { GENEALOGY_BASIS, TraceBasis } from './lot-genealogy-query.service';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 export interface AffectedProductionLot {
   lotId: number;
@@ -42,7 +43,7 @@ export class LotImpactService {
     // 부분 출고 분할 LOT 은 이 LOT 의 일부다 — 자손의 투입도 영향 범위다(피처 008 D-13).
     const family = await lotWithSplitDescendants(this.prisma, [BigInt(lotId)]);
     const consumptions = await this.prisma.material_consumption.findMany({
-      where: { lot_id: { in: family } },
+      where: { lot_id: { in: family }, ...COUNTED_CONSUMPTION },
       distinct: ['work_order_id'],
       select: { work_order: { select: { work_order_id: true, work_order_no: true } } },
       orderBy: { work_order_id: 'asc' },

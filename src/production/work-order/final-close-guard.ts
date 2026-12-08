@@ -4,7 +4,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 
 /** 최종 마감 뒤 막는 쓰기(피처 017 FR-012 · contracts §3). 정정 상신은 실적 정정과 같은 문구다. */
 /** 소모 조정(피처 020 FR-025) — 현장 반납은 「반납 처리」, 나머지는 「처리」다(contracts §3). */
-export type FinalizedWriteAction = 'INPUT' | 'RESULT' | 'CORRECT' | 'DEFECT' | 'ADJUST' | 'FIELD_RETURN';
+export type FinalizedWriteAction = 'INPUT' | 'RESULT' | 'CORRECT' | 'DEFECT' | 'ADJUST' | 'FIELD_RETURN' | 'CANCEL_INPUT';
 
 export const FINALIZED_MESSAGES: Readonly<Record<FinalizedWriteAction, string>> = {
   INPUT: '최종 마감된 작업지시라 투입할 수 없습니다',
@@ -13,6 +13,7 @@ export const FINALIZED_MESSAGES: Readonly<Record<FinalizedWriteAction, string>> 
   DEFECT: '최종 마감된 작업지시라 불량을 등록할 수 없습니다',
   ADJUST: '최종 마감된 작업지시라 처리할 수 없습니다.',
   FIELD_RETURN: '최종 마감된 작업지시라 반납 처리할 수 없습니다.',
+  CANCEL_INPUT: '최종 마감된 작업지시라 투입을 취소할 수 없습니다',
 };
 
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;

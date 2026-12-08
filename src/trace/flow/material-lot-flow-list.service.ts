@@ -8,6 +8,7 @@ import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from
 import { FORWARD_STAGES, stageCaseSql, stageFilter } from './flow-stage';
 import { LIVE_CONSUMPTION, RECEIPT_CANCELLED, SHIPMENT_CANCELLED, stagedPage, downstreamLateralSql, estimateBasis, forwardLinksSql } from './flow-sql';
 import { LotHead, MaterialSide, lotHeads, materialSides, pick } from './lot-flow-nodes';
+import { countedConsumptionSql } from '../../core/lot/counted-consumption';
 
 /** 정방향 목록 — 자재 LOT(자재입고가 있는 LOT). 기간 축은 첫 자재입고 일시(공장 현지 날짜). */
 export interface MaterialLotFlowQuery {
@@ -108,7 +109,7 @@ export function stagedSql(query: MaterialLotFlowQuery, bind: (value: unknown) =>
         FROM base b
         CROSS JOIN LATERAL (
           SELECT COUNT(DISTINCT mc.work_order_id) AS wo_count, COALESCE(SUM(mc.input_qty) FILTER (WHERE ${LIVE_CONSUMPTION}), 0) AS consumed_qty
-            FROM production.material_consumption mc WHERE mc.lot_id IN (${family})
+            FROM production.material_consumption mc WHERE mc.lot_id IN (${family}) AND ${countedConsumptionSql('mc')}
         ) c
         CROSS JOIN LATERAL (
           SELECT COUNT(DISTINCT k.target_lot_id) AS produced,

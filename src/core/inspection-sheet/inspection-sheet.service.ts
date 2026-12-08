@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { COUNTED_CONSUMPTION } from '../lot/counted-consumption';
 
 /** 검사표에 쓰는 사람 — POP 은 단말 사번의 작업자, 관리웹은 계정이다. */
 export interface SheetActor {
@@ -196,7 +197,7 @@ export async function lotCandidates(
 ): Promise<Map<string, string[]>> {
   if (sources.length === 0) return new Map();
   const rows = await tx.material_consumption.findMany({
-    where: { work_order_id: workOrderId, item_id: { in: sources.map((s) => s.item_id) } },
+    where: { work_order_id: workOrderId, item_id: { in: sources.map((s) => s.item_id) }, ...COUNTED_CONSUMPTION },
     select: { item_id: true, lot: { select: { lot_no: true } } },
     orderBy: { material_consumption_id: 'asc' },
   });

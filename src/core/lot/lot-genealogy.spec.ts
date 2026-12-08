@@ -39,6 +39,11 @@ describe('투입 시각 기준 계보 (omf-all-around#166)', () => {
     expect(lots(windows)).toEqual([78]);
   });
 
+  it('취소된 투입과 취소 기록은 둘 다 구간을 만들지 않는다(#479)', () => {
+    const windows = inputWindows([input(1, 41, 77, 1), { ...input(2, 41, 77, 2, 1), consumption_type_code: 'CANCEL' }, input(3, 41, 78, 3)]);
+    expect(windows.map((w) => Number(w.lotId))).toEqual([78]);
+  });
+
   it('실적 구간 안에서 LOT 이 바뀌었으면 둘 다 잇는다(교체 중 겹침)', () => {
     const windows = inputWindows([input(1, 41, 77, 1), input(2, 41, 78, 3)]);
 

@@ -9,6 +9,7 @@ import { TraceBasis } from '../lot/lot-genealogy-query.service';
 import { LIVE_CONSUMPTION, estimateBasis, forwardLinksSql, linkBasisOf } from './flow-sql';
 import { LotHead, MaterialSide, Named, ProductSide, lotHeads, materialSides, productSides, pick } from './lot-flow-nodes';
 import { SplitLink, splitLinks } from './split-links';
+import { COUNTED_CONSUMPTION, countedConsumptionSql } from '../../core/lot/counted-consumption';
 
 /** 한 호출이 싣는 생산 LOT 의 상한 — 넘으면 `truncated` 와 전체 수를 준다. */
 export const PRODUCTION_LOTS_SHOWN = 500;
@@ -163,7 +164,7 @@ export class LotFlowChainService {
           where: { target_lot_id: rootId, relation_type_code: CONSUMED_RELATION }, distinct: ['source_lot_id'], select: { source_lot_id: true },
         })).map((row) => row.source_lot_id)
       : (await this.prisma.material_consumption.findMany({
-          where: { work_order_id: workOrderId }, distinct: ['lot_id'], select: { lot_id: true },
+          where: { work_order_id: workOrderId, ...COUNTED_CONSUMPTION }, distinct: ['lot_id'], select: { lot_id: true },
         })).map((row) => row.lot_id);
     const linkBasis = linkBasisOf(state, traced);
     const [orders, results, heads, sides, consumptions, producers, ancestry] = await Promise.all([
@@ -202,7 +203,7 @@ export class LotFlowChainService {
       `SELECT DISTINCT ON (mc.work_order_id) mc.work_order_id, lt.lot_id, lt.lot_no
          FROM production.material_consumption mc JOIN trace.lot lt ON lt.lot_id = mc.lot_id
         WHERE mc.lot_id = ANY($1::bigint[]) AND ${LIVE_CONSUMPTION}
-          AND NOT EXISTS (SELECT 1 FROM production.material_consumption me WHERE me.work_order_id = mc.work_order_id AND me.lot_id = $2)
+          AND NOT EXISTS (SELECT 1 FROM production.material_consumption me WHERE me.work_order_id = mc.work_order_id AND me.lot_id = $2 AND ${countedConsumptionSql('me')})
         ORDER BY mc.work_order_id, mc.occurred_at, mc.material_consumption_id`, family, id,
     );
     return new Map(rows.map((row) => [row.work_order_id, { lotId: Number(row.lot_id), lotNo: row.lot_no }]));
@@ -277,7 +278,7 @@ export class LotFlowChainService {
       this.prisma.serial_number.groupBy({ by: ['lot_id'], where: { lot_id: { in: lotIds } }, _count: { _all: true } }),
       this.prisma.$queryRawUnsafe<{ lot_id: bigint; count: bigint }[]>(
         `SELECT lot_id, COUNT(DISTINCT work_order_id) AS count FROM production.material_consumption
-          WHERE lot_id = ANY($1::bigint[]) GROUP BY lot_id`, lotIds,
+          WHERE lot_id = ANY($1::bigint[]) AND ${countedConsumptionSql('material_consumption')} GROUP BY lot_id`, lotIds,
       ),
     ]);
     const serialOf = new Map(serials.map((row) => [row.lot_id, row._count._all]));

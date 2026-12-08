@@ -21,6 +21,7 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /production/production-results/{productionResultId}:correct': ['POP'],
   'POST /trace/serial-numbers': ['POP'],
   'POST /production/material-consumptions': ['POP'],
+  'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP'],
   'POST /trace/lots/{lotId}:complete': ['POP'],
   'POST /production/work-sessions/{workSessionId}:end': ['POP'],
 };
@@ -264,6 +265,15 @@ export async function assertTerminalProductionScope(
       if (given(body.lotId)) await ownLot(body.lotId);
       if (given(body.workSessionId)) await workOrderSession(body.workSessionId, body.workOrderId);
       break;
+    case 'POST /production/material-consumptions/{materialConsumptionId}:cancel': {
+      // 투입과 같은 「자재 투입」으로 본다 — 투입 취소를 따로 켜는 설정은 두지 않는다(사용자 결정 2026-12-08).
+      // 없는 투입은 범위 밖(남의 공장 투입이 있는지 알리지 않는다).
+      const id = positiveId(request.params.materialConsumptionId);
+      const row = id === null ? null : await prisma.material_consumption.findUnique({ where: { material_consumption_id: id }, select: { work_order_id: true } });
+      if (row === null) throw denied();
+      await ownWorkOrder(String(row.work_order_id), 'can_input_material');
+      break;
+    }
     case 'POST /trace/lots/{lotId}:complete':
       await ownLot(request.params.lotId);
       break;

@@ -5,6 +5,7 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
 import { BOM_COMPONENT_SELECT } from '../../core/bom';
+import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { WIP_LOT_TYPE } from '../../core/lot';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { NumberingService } from '../../core/numbering';
@@ -328,6 +329,10 @@ function assertShape(body: MaterialConsumptionCreate, errors: ErrorItem[]): void
     if (value !== undefined && value.trim() === '') {
       errors.push(field(name, ERROR_CODE.REQUIRED, '빈 값을 보낼 수 없습니다.'));
     }
+  }
+  // 취소 기록은 취소 오퍼레이션만 만든다(#479) — 등록으로 만들면 집계에서 빠지는 투입이 생긴다.
+  if (body.consumptionTypeCode === CONSUMPTION_TYPE_CANCEL) {
+    errors.push(field('consumptionTypeCode', ERROR_CODE.INVALID, '투입 취소는 취소 기능으로 하세요.'));
   }
 }
 

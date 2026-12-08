@@ -267,7 +267,8 @@ describe('CancelEligibilityService', () => {
 
     expect(result.successorCount).toBe(3);
     // 널인 라인(LOT 미발번)은 축에서 빠진다.
-    expect(where('material_consumption.count')).toEqual({ lot_id: { in: [9n] } });
+    // 취소된 투입·취소 기록은 후속이 아니다(#479).
+    expect(where('material_consumption.count')).toEqual({ lot_id: { in: [9n] }, status_code: { not: 'CANCELLED' }, consumption_type_code: { not: 'CANCEL' } });
     expect(where('inventory_transaction.count')).toMatchObject({
       inventory_transaction_line: { some: { lot_id: { in: [9n] } } },
     });

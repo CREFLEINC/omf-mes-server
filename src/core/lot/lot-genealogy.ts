@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { PRODUCT_LOT_SPLIT_SOURCE, WORK_ORDER_LOT_SOURCE } from './lot-source';
 import type { Tx } from './lot-registry.service';
+import { CONSUMPTION_TYPE_CANCEL } from './counted-consumption';
 
 /**
  * 투입 자재 LOT → 생산 LOT 계보(omf-all-around#166 · 장부 P-107 · 문의 052 결정 변경 2026-10-22).
@@ -21,6 +22,8 @@ export interface InputRow {
   lot_id: bigint;
   occurred_at: Date;
   corrects_consumption_id: bigint | null;
+  /** 취소 기록(`CANCEL`)은 구간을 만들지 않는다 — 원 투입은 `corrects_consumption_id` 로 빠진다(#479). */
+  consumption_type_code?: string;
 }
 
 /** 한 자재 LOT 이 쓰였다고 보는 구간 — [from, to). `to` 가 없으면 아직 쓰는 중이다. */
@@ -37,6 +40,7 @@ export const INPUT_ROW_SELECT = {
   lot_id: true,
   occurred_at: true,
   corrects_consumption_id: true,
+  consumption_type_code: true,
 } as const;
 
 /**
@@ -47,7 +51,7 @@ export const INPUT_ROW_SELECT = {
 export function inputWindows(rows: readonly InputRow[]): InputWindow[] {
   const corrected = new Set(rows.flatMap((row) => (row.corrects_consumption_id === null ? [] : [row.corrects_consumption_id])));
   const sorted = rows
-    .filter((row) => !corrected.has(row.material_consumption_id))
+    .filter((row) => !corrected.has(row.material_consumption_id) && row.consumption_type_code !== CONSUMPTION_TYPE_CANCEL)
     .sort(
       (a, b) =>
         a.occurred_at.getTime() - b.occurred_at.getTime() ||

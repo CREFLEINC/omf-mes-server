@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
 import { StageCode, stageCounts } from './flow-stage';
+import { countedConsumptionSql } from '../../core/lot/counted-consumption';
 
 // LOT 추적 목록·사슬이 함께 쓰는 SQL 조각. 값은 모두 코드 상수라 그대로 끼운다(사용자 값은 호출 쪽이 bind 한다).
 // 계보 규칙은 `lot-genealogy-query.service.ts`·`lot-impact.service.ts` 와 같다(피처 017 R-8) — W/O 마다 세 갈래:
@@ -16,7 +17,7 @@ import { StageCode, stageCounts } from './flow-stage';
 export const RECEIPT_CANCELLED = `'CANCELLED'`;
 export const SHIPMENT_CANCELLED = `'CANCELLED'`;
 /** 정정된 원 투입은 빼고 정정 투입을 넣는다 — 계보의 투입 구간(`inputWindows`)과 같은 셈. */
-export const LIVE_CONSUMPTION = `NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id)`;
+export const LIVE_CONSUMPTION = `NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumptionSql('mc')}`;
 const WO = `'${WORK_ORDER_LOT_SOURCE}'`;
 const CONSUMED = `'${CONSUMED_RELATION}'`;
 
@@ -70,7 +71,7 @@ export function forwardLinksSql(sources: string): string {
     SELECT DISTINCT mc.lot_id, pl.lot_id, mc.work_order_id, '${WORK_ORDER_BASIS}', NULL::numeric, NULL::bigint, NULL::varchar
       FROM production.material_consumption mc
       JOIN trace.lot pl ON pl.source_type_code = ${WO} AND pl.source_id = mc.work_order_id
-     WHERE mc.lot_id IN (${sources}) AND ${HAS_PRODUCTION('pl.lot_id')} AND NOT ${tracedSql('mc.work_order_id')} AND ${legacySql('mc.work_order_id')}`;
+     WHERE mc.lot_id IN (${sources}) AND ${countedConsumptionSql('mc')} AND ${HAS_PRODUCTION('pl.lot_id')} AND NOT ${tracedSql('mc.work_order_id')} AND ${legacySql('mc.work_order_id')}`;
 }
 
 /** 생산 LOT 하나에 들어간 자재 LOT 수 — 최종 마감 전 W/O 는 0, LEGACY 이고 계보가 없으면 그 W/O 의 투입 LOT 전부, 나머지는 계보. */
@@ -79,7 +80,7 @@ export function inputCountSql(lot: string, workOrder: string): string {
             WHEN ${tracedSql(workOrder)} OR NOT ${legacySql(workOrder)}
             THEN (SELECT COUNT(DISTINCT ir.source_lot_id) FROM trace.lot_relation ir
                    WHERE ir.target_lot_id = ${lot} AND ir.relation_type_code = ${CONSUMED})
-            ELSE (SELECT COUNT(DISTINCT im.lot_id) FROM production.material_consumption im WHERE im.work_order_id = ${workOrder})
+            ELSE (SELECT COUNT(DISTINCT im.lot_id) FROM production.material_consumption im WHERE im.work_order_id = ${workOrder} AND ${countedConsumptionSql('im')})
           END`;
 }
 

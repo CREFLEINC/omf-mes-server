@@ -1,0 +1,124 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
+import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
+import { optional, resolveWorkerId } from '../../common/master';
+import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
+import { NumberingService } from '../../core/numbering';
+import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotFinalized } from '../work-order/final-close-guard';
+import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
+import { MaterialConsumptionContext } from './material-consumption.service';
+import { CONSUMPTION_STATUS } from './material-consumption.constants';
+
+/** 취소 사유 — 기타는 내용(remarks)이 필수다(omf-all-around#479). */
+export const CANCEL_REASON_CODES = ['WRONG_LOT', 'WRONG_QTY', 'OTHER'] as const;
+
+export const CANCEL_MESSAGES = {
+  CANCEL_RECORD: '취소 기록은 취소할 수 없습니다.',
+  ALREADY_CANCELLED: '이미 취소된 투입입니다.',
+  NO_OPEN_SESSION: '작업이 진행 중일 때만 투입을 취소할 수 있습니다.',
+  RESULT_AFTER: '이 투입 뒤에 실적이 등록돼 취소할 수 없습니다 — 자재 반납으로 처리하세요.',
+} as const;
+
+/** 계약 `MaterialConsumptionCancel`. */
+export interface MaterialConsumptionCancel {
+  reasonCode: string;
+  remarks?: string | null;
+  occurredAt: string;
+}
+
+const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
+
+/**
+ * 투입 취소(omf-all-around#479 · omf-mes-server#828). 원 투입은 값을 그대로 두고 상태만 `CANCELLED` 로 바꾸고,
+ * 같은 표에 취소 기록(`CANCEL`, 원 투입을 `corrects_consumption_id` 로 가리킴)을 덧붙인다. 집계는 둘 다 뺀다(`counted-consumption.ts`).
+ * 투입은 재고·계보를 만들지 않으므로 되돌릴 원장이 없다 — 계보를 만드는 실적·최종 마감 뒤에는 취소를 막는다.
+ */
+@Injectable()
+export class MaterialConsumptionCancelService {
+  constructor(private readonly prisma: PrismaService, private readonly numbering: NumberingService) {}
+
+  async cancel(id: number, body: MaterialConsumptionCancel, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
+    const workerId = await resolveWorkerId(this.prisma, context.workerNo);
+    const errors: ErrorItem[] = [];
+    if (!(CANCEL_REASON_CODES as readonly string[]).includes(body.reasonCode)) {
+      errors.push(field('reasonCode', ERROR_CODE.INVALID, '취소 사유를 고르세요.'));
+    }
+    if (body.reasonCode === 'OTHER' && !body.remarks?.trim()) {
+      errors.push(field('remarks', ERROR_CODE.REQUIRED, '기타 사유의 내용을 입력하세요.'));
+    }
+    if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+
+    const original = await this.prisma.material_consumption.findUnique({
+      where: { material_consumption_id: BigInt(id) },
+      include: { work_order: { select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } } } },
+    });
+    if (original === null) throw new NotFoundException('없는 자재 투입입니다.');
+    if (original.consumption_type_code === CONSUMPTION_TYPE_CANCEL) {
+      throw one(field('materialConsumptionId', ERROR_CODE.INVALID, CANCEL_MESSAGES.CANCEL_RECORD));
+    }
+    const occurredAt = new Date(body.occurredAt);
+    const plantId = original.work_order.production_plan?.production_order.plant_id ?? null;
+    // 채번은 트랜잭션 밖(투입 등록과 같다 — 안에서 부르면 커넥션을 둘 쥔다). 결번은 허용한다.
+    const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, plantId, occurredAt.toISOString().slice(0, 10));
+
+    return this.prisma.$transaction(async (tx) => {
+      // W/O 를 FOR SHARE 로 잡는다 — 실적 등록·최종 마감은 FOR UPDATE 라, 아래 실적 판정과 줄을 세운다.
+      await assertNotFinalized(tx, original.work_order_id, 'CANCEL_INPUT');
+      await assertCancellable(tx, original);
+      const updated = await tx.material_consumption.updateMany({
+        where: { material_consumption_id: original.material_consumption_id, status_code: CONSUMPTION_STATUS },
+        data: { status_code: CONSUMPTION_CANCELLED, updated_at: new Date(), updated_by: context.appUserId ?? null, version_no: { increment: 1 } },
+      });
+      if (updated.count === 0) throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
+      await tx.material_consumption.create({
+        data: {
+          consumption_no: consumptionNo,
+          work_order_id: original.work_order_id,
+          work_session_id: original.work_session_id,
+          shopfloor_receipt_line_id: original.shopfloor_receipt_line_id,
+          bom_component_id: original.bom_component_id,
+          item_id: original.item_id,
+          lot_id: original.lot_id,
+          consumption_type_code: CONSUMPTION_TYPE_CANCEL,
+          corrects_consumption_id: original.material_consumption_id,
+          change_reason_code: body.reasonCode,
+          actual_use_process_id: original.actual_use_process_id,
+          input_qty: original.input_qty,
+          uom_id: original.uom_id,
+          occurred_at: occurredAt,
+          worker_id: workerId,
+          status_code: CONSUMPTION_STATUS,
+          idempotency_key: context.idempotencyKey,
+          ...optional('remarks', body.remarks?.trim() || undefined),
+          created_by: context.appUserId,
+        },
+      });
+      if (context.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
+        actor: { ...context.terminalAudit, workerId },
+        targetTypeCode: 'MATERIAL_CONSUMPTION', targetId: original.material_consumption_id,
+        eventTypeCode: 'CANCELLED',
+      });
+      const row = await tx.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: original.material_consumption_id } });
+      return materialConsumptionView(row);
+    });
+  }
+}
+
+/** 작업이 진행 중이고(열린 작업 세션) 그 투입 뒤 실적이 없어야 한다 — 실적이 계보에 그 투입을 이미 넣었을 수 있다. */
+async function assertCancellable(
+  tx: Prisma.TransactionClient,
+  original: { work_order_id: bigint; occurred_at: Date; status_code: string },
+): Promise<void> {
+  if (original.status_code === CONSUMPTION_CANCELLED) {
+    throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
+  }
+  const [openSessions, laterResults] = await Promise.all([
+    tx.work_session.count({ where: { work_order_id: original.work_order_id, ended_at: null } }),
+    tx.production_result.count({ where: { work_order_id: original.work_order_id, occurred_at: { gte: original.occurred_at } } }),
+  ]);
+  if (openSessions === 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.NO_OPEN_SESSION));
+  if (laterResults > 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.RESULT_AFTER));
+}

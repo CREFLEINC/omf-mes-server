@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../../production/work-order/final-close-guard';
 import { INBOUND_LOT_TARGET, iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
 import { DefectRecordView, defectRecordView } from './defect-view';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 계약 `DefectRecordCreate`(장부 P-42). 두 공정은 IQC 원천일 때만 생략할 수 있다. */
 export interface DefectRecordCreate {
@@ -198,7 +199,7 @@ export class DefectRecordWriteService {
     if (input.sourceCode !== MATERIAL_SOURCE) return null;
     if (input.lotId == null) throw one('lotId', ERROR_CODE.REQUIRED, '자재 불량은 자재 LOT 이 필요합니다.');
     const consumption = await this.prisma.material_consumption.findFirst({
-      where: { lot_id: BigInt(input.lotId) },
+      where: { lot_id: BigInt(input.lotId), ...COUNTED_CONSUMPTION },
       orderBy: [{ occurred_at: 'desc' }, { material_consumption_id: 'desc' }],
       select: {
         material_consumption_id: true,
