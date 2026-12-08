@@ -65,6 +65,9 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     await fx.stock(w.MAT2, 'X', 30);
     await fx.stock(w.DEF, 'Z', 10);
     await fx.stock(w.OTHER, 'Z', 10);
+    // 직접 요청은 생산 창고의 관리 품목만 받는다(omf-all-around#474) — Y 는 US1-2 가, Z 는 FR-002 가 스스로 둔다.
+    for (const item of ['X', 'V', 'W'] as const) await fx.manage(w.PROD.warehouseId, item, w.MAT.warehouseId);
+    await fx.manage(flat, 'W', w.MAT.warehouseId);
   });
 
   afterAll(async () => {
@@ -116,12 +119,17 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     expect(listed[0]).toMatchObject({ replenishmentStatus: 'COMPLETED', receiptSummary: { issuedCount: 1, receivedCount: 0 }, qtySummary: { requestedQty: 100, issuedQty: 100 } });
   });
 
-  it('US1-2 관리 품목이면 출고 자재 창고를 비워도 그 창고 · US1-3 관리 품목이 아니면 400 REQUIRED', async () => {
+  it('US1-2 관리 품목이면 출고 자재 창고를 비워도 그 창고 · #474 관리 품목이 아니면 출고 자재 창고를 줘도 400 INVALID', async () => {
     await prisma.replenishment_item.create({ data: { warehouse_id: w.PROD.warehouseId, item_id: fx.items.Y, reorder_point_qty: 10, target_qty: 50, source_warehouse_id: w.MAT.warehouseId } });
     const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty: 20 }] }).expect(201);
     expect(res.body.requests[0].sourceWarehouseId).toBe(Number(w.MAT.warehouseId));
-    const missing = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Z', qty: 5 }] }).expect(400);
-    expect(missing.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].sourceWarehouseId', code: 'REQUIRED' }));
+    for (const source of [undefined, w.MAT.warehouseId]) {
+      const unmanaged = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Z', qty: 5, ...(source === undefined ? {} : { source }) }] }).expect(400);
+      expect(unmanaged.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID' }));
+    }
+    // 다른 생산 창고의 관리 품목이어도 이 생산 창고의 관리 품목이 아니면 받지 않는다.
+    const elsewhere = await fx.create({ productionWarehouseId: flat, lines: [{ item: 'X', qty: 5, source: w.MAT.warehouseId }] }).expect(400);
+    expect(elsewhere.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID' }));
   });
 
   it('US1-5 같은 출고 자재 창고의 두 줄은 한 요청 — 두 품목이면 수량 합은 null', async () => {
@@ -156,6 +164,7 @@ describe('창고 보충 직접 요청 (e2e)', () => {
   });
 
   it('FR-002 출고 자재 창고 규칙·중복 줄·수량 — 400', async () => {
+    await fx.manage(w.PROD.warehouseId, 'Z', w.MAT.warehouseId);
     for (const source of [w.PROD.warehouseId, w.DEF.warehouseId, w.OTHER.warehouseId]) {
       const bad = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Z', qty: 1, source }] }).expect(400);
       expect(bad.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].sourceWarehouseId', code: 'INVALID' }));

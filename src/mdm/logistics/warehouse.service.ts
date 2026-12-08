@@ -33,6 +33,7 @@ export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
   ['inventory.inventory_reservation', 'warehouse_id'],
   ['inventory.inventory_transaction_line', 'from_warehouse_id'],
   ['inventory.inventory_transaction_line', 'to_warehouse_id'],
+  ['inventory.stock_direct_registration', 'warehouse_id'],
   ['logistics.goods_issue', 'source_warehouse_id'],
   ['logistics.goods_receipt', 'warehouse_id'],
   ['logistics.material_issue_request', 'source_warehouse_id'],

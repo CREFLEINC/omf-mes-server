@@ -61,6 +61,7 @@ describe('창고 보충 수령 적치 (e2e)', () => {
   });
 
   async function shipped(item: ItemKey, qty: number, warehouse: bigint = w.PROD.warehouseId): Promise<number> {
+    await fx.manage(warehouse, item, w.MAT.warehouseId);
     const res = await fx.create({ productionWarehouseId: warehouse, lines: [{ item, qty, source: w.MAT.warehouseId }] }).expect(201);
     const id = BigInt(res.body.requests[0].materialIssueRequestId);
     await fx.pick(id, qty);

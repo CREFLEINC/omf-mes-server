@@ -740,7 +740,7 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
     const warehouse = await prisma.warehouse.create({
       data: {
         plant_id: plant.plant_id, business_unit_id: unit.business_unit_id, warehouse_code: `${PREFIX}-WH`,
-        warehouse_name: 'IQC흐름창고', warehouse_type_code: 'RAW', management_level_code: 'LOCATION',
+        warehouse_name: 'IQC흐름창고', warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION',
       },
     });
     warehouseId = Number(warehouse.warehouse_id);

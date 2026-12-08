@@ -30,6 +30,7 @@ export interface ProcessQuery extends ReferenceQuery {
 
 export const PROCESS_REFERRERS: readonly Referrer[] = [
   ['app.operation_policy', 'process_id'],
+  ['inventory.stock_direct_registration', 'source_process_id'],
   ['logistics.subcontract_order', 'process_id'],
   ['maintenance.collection_channel', 'process_id'],
   ['mdm.equipment', 'process_id'],

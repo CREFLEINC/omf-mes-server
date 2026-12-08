@@ -60,6 +60,7 @@ describe('창고 보충 요청 취소·잔량 마감·수령 요약 (e2e)', () =
   });
 
   async function create(item: ItemKey, qty: number): Promise<bigint> {
+    await fx.manage(w.PROD.warehouseId, item, w.MAT.warehouseId);
     const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item, qty, source: w.MAT.warehouseId }] }).expect(201);
     return BigInt(res.body.requests[0].materialIssueRequestId);
   }
