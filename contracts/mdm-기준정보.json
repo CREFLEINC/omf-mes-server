@@ -22808,7 +22808,8 @@
     "type": "object",
     "required": [
      "item",
-     "editability"
+     "editability",
+     "iqcPlanReady"
     ],
     "properties": {
      "item": {
@@ -22816,6 +22817,10 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     },
+     "iqcPlanReady": {
+      "type": "boolean",
+      "description": "그 품목 전용 IQC 기준(사용 중)에 오늘 유효한 확정 버전(상태 CONFIRMED · 사용 중인 모든 공장의 현지 오늘이 적용 기간 안)이 있는가. 없으면 inspectionRequired 가 켜져 있어도 입하 IQC 는 생략(SKIPPED · DEFAULT)이다(omf-all-around#366) — 화면이 그 사실을 알리고 검사 기준 등록으로 보낸다. 설정은 막지 않는다(사용자 결정 2026-12-08). 근거: omf-all-around#475"
      }
     }
    },
