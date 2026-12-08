@@ -7,7 +7,7 @@ import { prepareConfirmDefects, syncConfirmDefectsWithin } from './inspection-re
 
 /** omf-all-around#121 — 한 회차의 불합격 사유는 확정 시점 입력 1벌, 합격·보류 회차엔 불량 기록이 없다(장부 P-47). */
 const ROW = { defectCodeId: 5, defectQty: 3, defectDescription: '찍힘' };
-const PREPARED: PreparedInspectionDefects = { rows: [ROW], processId: 77n, uomId: 2 };
+const PREPARED: PreparedInspectionDefects = { rows: [ROW], processId: 77n, uomId: 2, sourceCode: 'IQC' };
 
 function defectsService() {
   return {

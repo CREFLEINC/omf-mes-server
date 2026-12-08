@@ -11,6 +11,14 @@ import { omitEmpty } from '../../common/http/omit-empty';
 export const INSPECTION_RESULT_JOIN = {
   // 검사자 이름(omf-all-around#85 · 장부 P-76) — 목록이 행마다 작업자를 따로 읽지 않게 같은 쿼리로 묶는다.
   worker: { select: { worker_name: true } },
+  // 그 결과에 붙은 불량 기록(불합격 사유 · 사용자 결정 2026-12-09) — IQC·출하 OQC 결과 화면이 저장한 사유를 다시 읽는다.
+  defect_record: {
+    orderBy: { defect_record_id: 'asc' },
+    select: {
+      defect_record_id: true, defect_code_id: true, defect_qty: true, defect_description: true,
+      defect_code: { select: { defect_code: true, defect_name: true, name_ko: true, name_vi: true } },
+    },
+  },
   inspection_request: {
     select: {
       inspection_request_no: true,
@@ -65,6 +73,16 @@ export function inspectionResultView(row: InspectionResultRow) {
     previousResultId: row.previous_result_id === null ? undefined : Number(row.previous_result_id),
     reinspectionReasonCode: row.reinspection_reason_code ?? undefined,
     remarks: row.remarks ?? undefined,
+    defects: row.defect_record.map((defect) => omitEmpty({
+      defectRecordId: Number(defect.defect_record_id),
+      defectCodeId: Number(defect.defect_code_id),
+      defectCode: defect.defect_code.defect_code,
+      defectName: defect.defect_code.defect_name,
+      nameKo: defect.defect_code.name_ko ?? undefined,
+      nameVi: defect.defect_code.name_vi ?? undefined,
+      defectQty: Number(defect.defect_qty),
+      defectDescription: defect.defect_description ?? undefined,
+    })),
     versionNo: row.version_no,
     // ⭐ 계약 `[type,null]` 파생 3칸 — §5-7 기본(값 없으면 키 생략, 널 금지)을 따른다. 같은
     // 슬라이스의 `inspection-request-view.ts` 도 같은 선택 — 저장소 선례가 갈린 자리(#294 M-1)다.

@@ -6,6 +6,7 @@ import { ConflictException, ContractException, ERROR_CODE, field, one } from '..
 import { assertUpdated } from '../../common/optimistic-lock';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DefectRecordWriteService } from '../defect/defect-record-write.service';
 import { startInspectionRequestWithin } from './inspection-request-reopen';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { INSPECTION_RESULT_JOIN, InspectionResultView, inspectionResultView } from './inspection-result-view';
@@ -23,6 +24,7 @@ import {
 } from './iqc-inbound-lot-result';
 import { shipmentOqcConfirmConflict } from './oqc-flow-guard';
 import { isShipmentOqc } from './oqc-lot-result';
+import { prepareOqcDefects, syncOqcDefectsWithin } from './oqc-result-defects';
 import { prepareOqcSerials, recordOqcSerialsWithin } from './oqc-serials';
 
 const DRAFT = 'DRAFT';
@@ -50,13 +52,14 @@ interface MatchedLots {
  * ⭐ 매칭 LOT 1개 이상 필수(그 지시서·품목의 PICKED 피킹 LOT 만), 판정만 받고 수량은 서버가 채운다(검사 = 매칭 LOT 피킹 합,
  *    판정 칸 하나에 같은 값). 결과는 작성중(DRAFT)으로만 서고 확정은 출하 완료가 한다. 순번 = 최대 + 1, 재검 사유는 IQC 규칙 재사용.
  * ⭐ 검사 항목 측정은 지금처럼 받는다(FR-009 · T052) — IQC·PQC·OQC 와 같은 검사·저장 함수. 「판정만」은 수량을 받지 않는다는 뜻이다.
- * ⛔ 불량·4M 은 받지 않는다(계약 설명).
+ * ⭐ 불합격 사유(`defects`)는 불합격 판정일 때만 받는다(사용자 결정 2026-12-09 · `oqc-result-defects.ts`). 4M 은 받지 않는다(계약 설명).
  */
 @Injectable()
 export class OqcLotResultService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
+    private readonly defects: DefectRecordWriteService,
   ) {}
 
   /** 새 흐름 의뢰가 아니면 `null` — 부르는 쪽이 지금 흐름으로 간다. */
@@ -77,6 +80,7 @@ export class OqcLotResultService {
       seqNo, judgmentCode: judgment, lotIds: matched.lotIds, reasonCode: body.reinspectionReasonCode,
     });
     const serials = await prepareOqcSerials(this.prisma, body, matched.lotIds);
+    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id));
     const inspectorId = await resolveInspector(this.prisma, context);
     const inspectedAt = new Date(body.inspectedAt);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, inspectedAt.toISOString().slice(0, 10));
@@ -104,6 +108,10 @@ export class OqcLotResultService {
       });
       await replaceMatchedLotsWithin(tx, created.inspection_result_id, matched.lotIds);
       await writeMeasurementsWithin(tx, created.inspection_result_id, body.measurements, context.appUserId);
+      await syncOqcDefectsWithin(tx, this.defects, {
+        inspectionResultId: created.inspection_result_id, judgment, prepared: defects, lotIds: matched.lotIds,
+        detectedAt: inspectedAt, actor: { appUserId: context.appUserId, workerId: inspectorId },
+      });
       // 첫 결과가 의뢰를 «진행»으로 옮긴다(2026-11-18 결정 — 대기 → 진행 → 출하 완료 때 완료).
       await startInspectionRequestWithin(tx, request.inspection_request_id, context.appUserId);
       if (serials !== null) {
@@ -137,7 +145,7 @@ export class OqcLotResultService {
       where: { inspection_result_id: inspectionResultId },
       select: {
         inspection_request_id: true, inspection_round: true, status_code: true, version_no: true, overall_judgment_code: true,
-        reinspection_reason_code: true, inspection_result_lot: { select: { lot_id: true } },
+        inspected_at: true, reinspection_reason_code: true, inspection_result_lot: { select: { lot_id: true } },
       },
     });
     if (current === null) return null;
@@ -158,6 +166,7 @@ export class OqcLotResultService {
       resultId: BigInt(inspectionResultId), seqNo: current.inspection_round, judgmentCode: judgment, lotIds: matched.lotIds,
       reasonCode: body.reinspectionReasonCode ?? current.reinspection_reason_code,
     });
+    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id));
     const workerId = await resolveInspector(this.prisma, context);
 
     return this.prisma.$transaction(async (tx) => {
@@ -178,6 +187,11 @@ export class OqcLotResultService {
       assertUpdated(updated.count, 'user', { code: VERSION_CONFLICT, currentVersion: String(current.version_no) });
       await replaceMatchedLotsWithin(tx, BigInt(inspectionResultId), matched.lotIds);
       await replaceMeasurementsWithin(tx, BigInt(inspectionResultId), body.measurements, context.appUserId);
+      await syncOqcDefectsWithin(tx, this.defects, {
+        inspectionResultId: BigInt(inspectionResultId), judgment, prepared: defects, lotIds: matched.lotIds,
+        detectedAt: body.inspectedAt === undefined ? current.inspected_at : new Date(body.inspectedAt),
+        actor: { appUserId: context.appUserId, workerId },
+      });
       await startInspectionRequestWithin(tx, request.inspection_request_id, context.appUserId);
       const after = await resultSummaryWithin(tx, BigInt(inspectionResultId));
       await recordInspectionRequestEvent(tx, {

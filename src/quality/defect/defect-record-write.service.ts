@@ -35,11 +35,15 @@ export interface InspectionDefectInput {
   defectDescription?: string | null;
 }
 
+/** 검사 결과 본문으로 사유를 받는 원천 — 수입검사와 출하검사(출하 OQC · 사용자 결정 2026-12-09). */
+export type InspectionDefectSource = 'IQC' | 'OQC';
+
 /** 트랜잭션 «밖»에서 검증을 마친 사유 — 안에서는 쓰기만 한다. */
 export interface PreparedInspectionDefects {
   rows: InspectionDefectInput[];
   processId: bigint;
   uomId: number;
+  sourceCode: InspectionDefectSource;
 }
 
 const IQC_SOURCE = 'IQC';
@@ -50,8 +54,11 @@ const MATERIAL_SOURCE = 'MATERIAL';
  * 누가 기록했나. 관리웹은 계정 세션, POP(P-02-14)은 단말 사번이 정한 작업자다 — 단말 요청에는 계정이 없다.
  */
 export type DefectRecordActor = { appUserId: number; workerId?: never } | { appUserId?: never; workerId: bigint };
-/** 시드 `seedSystemProcesses` 의 수입검사 공정 — 같은 값이다. */
-const IQC_PROCESS_CODE = 'IQC';
+/**
+ * 검사 단계 불량의 발생·검출 공정 — 원천과 코드가 같은 시스템 공정이다(칸이 NOT NULL).
+ * 수입검사는 시드 `seedSystemProcesses`, 출하검사는 마이그 `20261209100000_oqc_system_process` 가 세운다.
+ */
+const SYSTEM_PROCESS_NAME: Record<InspectionDefectSource, string> = { IQC: '수입검사', OQC: '출하검사' };
 
 /**
  * 불량 기록 등록(omf-all-around#106 · 장부 P-42). 계약이 등록 경로를 두지 않았던 자리다
@@ -138,10 +145,14 @@ export class DefectRecordWriteService {
   }
 
   /**
-   * IQC 검사 결과 본문의 사유를 검증한다(오프라인 확정 `POST …/inspection-results` · omf-all-around#106).
+   * 검사 결과 본문의 사유를 검증한다(오프라인 확정 `POST …/inspection-results` · omf-all-around#106 · 출하 OQC 는 2026-12-09).
    * ⛔ 트랜잭션 «밖»이다 — 읽기 커넥션을 업무 트랜잭션이 쥐지 않는다(채번과 같은 규율).
    */
-  async prepareInspectionDefects(rows: InspectionDefectInput[], uomId: number): Promise<PreparedInspectionDefects> {
+  async prepareInspectionDefects(
+    rows: InspectionDefectInput[],
+    uomId: number,
+    sourceCode: InspectionDefectSource = IQC_SOURCE,
+  ): Promise<PreparedInspectionDefects> {
     const errors: ErrorItem[] = [];
     for (const [index, row] of rows.entries()) {
       if (!(row.defectQty > 0)) errors.push(field(`defects[${index}].defectQty`, ERROR_CODE.RANGE, '불량 수량은 0 보다 커야 합니다.'));
@@ -155,8 +166,7 @@ export class DefectRecordWriteService {
       }
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-    const { occurrence } = await this.resolveProcesses({ sourceCode: IQC_SOURCE } as DefectRecordCreate);
-    return { rows, processId: occurrence, uomId };
+    return { rows, processId: await this.systemProcess(sourceCode), uomId, sourceCode };
   }
 
   /** 검사 결과와 «같은 트랜잭션»에서 사유를 남긴다 — 결과만 서고 사유가 빠지는 부분 확정이 없다. */
@@ -170,7 +180,7 @@ export class DefectRecordWriteService {
     for (const row of prepared.rows) {
       await tx.defect_record.create({
         data: {
-          source_type_code: IQC_SOURCE,
+          source_type_code: prepared.sourceCode,
           defect_code_id: BigInt(row.defectCodeId),
           defect_qty: new Prisma.Decimal(row.defectQty),
           uom_id: BigInt(prepared.uomId),
@@ -262,23 +272,26 @@ export class DefectRecordWriteService {
       const name = input.occurrenceProcessId == null ? 'occurrenceProcessId' : 'detectionProcessId';
       throw one(name, ERROR_CODE.REQUIRED, '발생·검출 공정이 필요합니다.');
     }
-    const iqc = await this.prisma.process.findUnique({
-      where: { process_code: IQC_PROCESS_CODE },
+    const iqc = await this.systemProcess(IQC_SOURCE);
+    return {
+      occurrence: input.occurrenceProcessId == null ? iqc : BigInt(input.occurrenceProcessId),
+      detection: input.detectionProcessId == null ? iqc : BigInt(input.detectionProcessId),
+    };
+  }
+
+  private async systemProcess(sourceCode: InspectionDefectSource): Promise<bigint> {
+    const process = await this.prisma.process.findUnique({
+      where: { process_code: sourceCode },
       select: { process_id: true, is_active: true },
     });
-    if (iqc === null || !iqc.is_active) {
-      throw new ContractException(HttpStatus.BAD_REQUEST, [
-        {
-          scope: 'screen',
-          code: ERROR_CODE.STATE_LOCKED,
-          message: '기준정보에 수입검사(IQC) 공정이 없습니다. 관리자에게 공정 등록을 요청하세요.',
-        },
-      ]);
-    }
-    return {
-      occurrence: input.occurrenceProcessId == null ? iqc.process_id : BigInt(input.occurrenceProcessId),
-      detection: input.detectionProcessId == null ? iqc.process_id : BigInt(input.detectionProcessId),
-    };
+    if (process !== null && process.is_active) return process.process_id;
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      {
+        scope: 'screen',
+        code: ERROR_CODE.STATE_LOCKED,
+        message: `기준정보에 ${SYSTEM_PROCESS_NAME[sourceCode]}(${sourceCode}) 공정이 없습니다. 관리자에게 공정 등록을 요청하세요.`,
+      },
+    ]);
   }
 
   /** ⛔ 없는 id 를 그대로 넘기면 FK 위반이 500 으로 샌다 — 먼저 본다. */
