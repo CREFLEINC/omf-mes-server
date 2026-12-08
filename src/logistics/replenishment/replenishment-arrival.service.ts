@@ -13,6 +13,8 @@ export interface ArrivalQuery {
   productionWarehouseId?: unknown;
   goodsIssuedFrom?: string;
   goodsIssuedTo?: string;
+  /** 출고일시 정렬(omf-all-around#472) — `issuedAt,desc` 면 최신순, 그 밖은 지금처럼 오래된순. */
+  sort?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -90,7 +92,11 @@ export class ReplenishmentArrivalService {
                r.replenishment_origin_code, w.warehouse_id, w.warehouse_name, l.location_id AS destination_location_id,
                l.location_code, p.timezone_code
         ${ARRIVAL_FROM} WHERE ${where}
-        ORDER BY gi.issued_at, gi.goods_issue_id
+        ORDER BY ${
+          query.sort === 'issuedAt,desc'
+            ? Prisma.sql`gi.issued_at DESC, gi.goods_issue_id DESC`
+            : Prisma.sql`gi.issued_at, gi.goods_issue_id`
+        }
         LIMIT ${page.take} OFFSET ${page.skip}`,
       this.prisma.$queryRaw<{ total: number }[]>`SELECT count(*)::int AS total ${ARRIVAL_FROM} WHERE ${where}`,
     ]);
