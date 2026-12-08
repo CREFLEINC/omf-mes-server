@@ -28847,7 +28847,8 @@
         "itemId",
         "statusCode",
         "workOrderId",
-        "workOrderNo"
+        "workOrderNo",
+        "sourceLots"
        ],
        "properties": {
         "lotId": {
@@ -28871,6 +28872,26 @@
         },
         "workOrderNo": {
          "type": "string"
+        },
+        "sourceLots": {
+         "type": "array",
+         "description": "이 생산 LOT 에 이어진 투입 LOT — 요청 LOT 자신 또는 분할 자손(trace.lot_relation CONSUMED · lotId 오름차순). 한 생산 LOT 에 원래 LOT 과 분할 LOT 이 함께 실릴 수 있다. 계보가 없는 W/O(WORK_ORDER_ESTIMATE 폴백) 줄은 빈 목록이다.",
+         "items": {
+          "type": "object",
+          "required": [
+           "lotId",
+           "lotNo"
+          ],
+          "properties": {
+           "lotId": {
+            "type": "integer",
+            "format": "int64"
+           },
+           "lotNo": {
+            "type": "string"
+           }
+          }
+         }
         }
        }
       }
