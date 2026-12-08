@@ -252,6 +252,16 @@ export async function assertTerminalReadScope(
       break;
     }
     case 'GET /mdm/locations': {
+      // 라벨 스캔은 창고 없이 코드 한 건으로 찾는다(#292 · omf-all-around#468) — 코드는 전체에서 유일하다(uq_location_code).
+      //   남의 공장 위치만 막고, 없는 코드는 빈 목록으로 돌려 화면이 「찾지 못했습니다」를 보이게 한다.
+      if (query.warehouseId === undefined && nonempty(query.locationCode)) {
+        const location = await prisma.location.findFirst({
+          where: { location_code: String(query.locationCode) },
+          select: { warehouse: { select: { plant_id: true } } },
+        });
+        if (location !== null && location.warehouse.plant_id !== plantId) throw denied();
+        break;
+      }
       const warehouseId = positiveId(query.warehouseId);
       const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
         where: { warehouse_id: warehouseId, plant_id: plantId },
