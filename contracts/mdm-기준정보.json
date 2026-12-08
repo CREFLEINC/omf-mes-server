@@ -543,7 +543,7 @@
      "mdm"
     ],
     "summary": "Location 목록",
-    "description": "창고를 고른 뒤에만 조회한다. 근거: W-06-07 §3 우측 Location 탭 · 공유계약 G-8",
+    "description": "창고를 고른 뒤에만 조회한다. 단말(POP·MOBILE)은 단말 공장의 위치만 받는다 — 남의 공장 위치 코드는 없는 코드와 같은 빈 목록이다(omf-all-around#468). 근거: W-06-07 §3 우측 Location 탭 · 공유계약 G-8",
     "parameters": [
      {
       "name": "warehouseId",
