@@ -21,6 +21,7 @@ export const LOCATION_REFERRERS: readonly Referrer[] = [
   ['inventory.inventory_reservation', 'location_id'],
   ['inventory.inventory_transaction_line', 'from_location_id'],
   ['inventory.inventory_transaction_line', 'to_location_id'],
+  ['inventory.stock_direct_registration', 'location_id'],
   ['logistics.goods_issue_line', 'source_location_id'],
   ['logistics.goods_receipt_line', 'destination_location_id'],
   ['logistics.inbound_receipt', 'dock_location_id'],
