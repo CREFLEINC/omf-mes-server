@@ -13,6 +13,8 @@ export interface AffectedProductionLot {
   statusCode: string;
   workOrderId: number;
   workOrderNo: string;
+  /** 이 생산 LOT 에 이어진 투입 LOT — 요청 LOT 자신 또는 분할 자손. 계보 없는 W/O(LEGACY 폴백) 줄은 빈 목록. */
+  sourceLots: { lotId: number; lotNo: string }[];
 }
 
 export interface AffectedProductionLots {
@@ -57,15 +59,22 @@ export class LotImpactService {
     const byRelation = ids.filter((id) => states.get(id) === 'FINAL' || (states.get(id) === 'LEGACY' && traced.has(id)));
     const related = byRelation.length === 0 ? [] : await this.prisma.lot_relation.findMany({
       where: { source_lot_id: { in: family }, relation_type_code: CONSUMED_RELATION },
-      distinct: ['target_lot_id'],
-      select: { target_lot_id: true },
+      distinct: ['source_lot_id', 'target_lot_id'],
+      orderBy: [{ target_lot_id: 'asc' }, { source_lot_id: 'asc' }],
+      select: { source_lot_id: true, target_lot_id: true, lot_lot_relation_source_lot_idTolot: { select: { lot_no: true } } },
     });
+    const sourcesOf = new Map<bigint, { lotId: number; lotNo: string }[]>();
+    for (const row of related) {
+      const sources = sourcesOf.get(row.target_lot_id) ?? [];
+      sources.push({ lotId: Number(row.source_lot_id), lotNo: row.lot_lot_relation_source_lot_idTolot.lot_no });
+      sourcesOf.set(row.target_lot_id, sources);
+    }
     const lots = workOrders.length === 0 ? [] : await this.prisma.lot.findMany({
       where: {
         source_type_code: WORK_ORDER_LOT_SOURCE,
         OR: [
           { source_id: { in: legacy } },
-          { source_id: { in: byRelation }, lot_id: { in: related.map((row) => row.target_lot_id) } },
+          { source_id: { in: byRelation }, lot_id: { in: [...sourcesOf.keys()] } },
         ],
       },
       orderBy: [{ source_id: 'asc' }, { lot_id: 'asc' }],
@@ -82,6 +91,7 @@ export class LotImpactService {
         statusCode: row.status_code,
         workOrderId: Number(row.source_id),
         workOrderNo: noOf.get(Number(row.source_id)) ?? '',
+        sourceLots: sourcesOf.get(row.lot_id) ?? [],
       })),
     };
   }
