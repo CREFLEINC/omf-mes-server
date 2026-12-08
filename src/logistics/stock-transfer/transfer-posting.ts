@@ -113,10 +113,14 @@ export async function postTransferIssue(
   const errors: ErrorItem[] = [];
   const picked = new Map<string, LockedBalanceRow>();
   for (const [id, { qty, index }] of demanded) {
-    const rows = withoutEmptyBalances(found.get(id) ?? []);
+    const held = withoutEmptyBalances(found.get(id) ?? []);
+    // 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 내면 앞 이동의 도착이 뺄 잔액을 잃는다(omf-all-around#468).
+    const rows = held.filter((row) => row.inventory_status_code !== IN_TRANSIT);
     const at = `lines[${index}]`;
-    if (rows.length === 0) {
+    if (held.length === 0) {
       errors.push(field(`${at}.lotId`, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
+    } else if (rows.length === 0) {
+      errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '아직 도착하지 않은 이동 중인 재고입니다. 먼저 도착 처리하세요.'));
     } else if (rows.length > 1) {
       // 설계 미정 — 문의 031. 계약이 품질·재고 상태 칸을 안 실어 어느 잔액을 깎을지 모른다.
       errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));

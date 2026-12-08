@@ -5,18 +5,11 @@ import { assertTerminalReadScope } from './terminal-read-policy';
 
 const mobile = { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null };
 
-/** 단말 공장(3)의 창고는 29, 위치 코드 `WH29-A01` 은 그 창고에 있고 `WH40-A01` 은 다른 공장(4) 창고에 있다. */
-const PLANT_OF_CODE: Record<string, bigint> = { 'WH29-A01': 3n, 'WH40-A01': 4n };
+/** 단말 공장(3)의 창고는 29 다. */
 const prisma = {
   warehouse: {
     findFirst: jest.fn(async ({ where }: { where: { warehouse_id: bigint; plant_id: bigint } }) =>
       (where.warehouse_id === 29n && where.plant_id === 3n ? { warehouse_id: 29n } : null)),
-  },
-  location: {
-    findFirst: jest.fn(async ({ where }: { where: { location_code: string } }) => {
-      const plantId = PLANT_OF_CODE[where.location_code];
-      return plantId === undefined ? null : { warehouse: { plant_id: plantId } };
-    }),
   },
 } as unknown as PrismaService;
 
@@ -28,12 +21,9 @@ describe('단말 위치 목록 — 창고 없이 위치 코드로 찾기(omf-all
     await expect(read({ locationCode: 'WH29-A01' })).resolves.toBeUndefined();
   });
 
-  it('없는 위치 코드는 막지 않는다 — 빈 목록으로 「찾지 못했습니다」를 보인다', async () => {
+  it('없는 코드 · 남의 공장 위치 코드도 막지 않는다 — 목록 서비스가 단말 공장으로 좁혀 빈 목록(「등록되어 있지 않습니다」)이 된다', async () => {
     await expect(read({ locationCode: 'NOPE' })).resolves.toBeUndefined();
-  });
-
-  it('⛔ 다른 공장 위치 코드는 막는다', async () => {
-    await expect(read({ locationCode: 'WH40-A01' })).rejects.toMatchObject({ status: 401 });
+    await expect(read({ locationCode: 'WH40-A01' })).resolves.toBeUndefined();
   });
 
   it('⛔ 창고도 위치 코드도 없으면 막는다', async () => {

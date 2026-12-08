@@ -164,6 +164,21 @@ describe('재고 이동 전기', () => {
     expect(posted[0].lines[0].from).toMatchObject({ inventoryStatusCode: 'ON_HOLD' });
   });
 
+  it('⛔ 반출 — 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고만 있으면 내지 않는다(omf-all-around#468)', async () => {
+    const { tx, posting, posted } = fake({ balances: [balance({ inventory_status_code: 'IN_TRANSIT' })] });
+
+    await expect(postTransferIssue(tx, posting, input(), 1)).rejects.toMatchObject({ status: 400 });
+    expect(posted).toHaveLength(0);
+  });
+
+  it('반출 — 같은 자리에 이동 중 재고와 보유 재고가 같이 있으면 보유 재고에서 낸다(omf-all-around#468)', async () => {
+    const { tx, posting, posted } = fake({ balances: [balance({ inventory_status_code: 'IN_TRANSIT' }), balance()] });
+
+    await postTransferIssue(tx, posting, input(), 1);
+
+    expect(posted[0].lines[0].from).toMatchObject({ inventoryStatusCode: 'ON_HOLD' });
+  });
+
   it('⭐ 도착 끝점 — from 은 반출 원장 라인의 to_* 복제고 to 의 inventory_status_code 는 반출 라인의 from_inventory_status_code 다', async () => {
     // ⚠ 도착 위치에 «같은 품목·LOT 의 AVAILABLE 잔액»이 이미 서 있다 — 잠금 7칸에 두 행이
     //    걸린다. 11칸으로 고르지 않으면 두 번째 이동이 언제나 400 이 된다(재수립 R-6).
