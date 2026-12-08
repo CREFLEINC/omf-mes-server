@@ -26,6 +26,10 @@ function fake() {
   const tasks: Array<Record<string, unknown>> = [];
   const lines: Array<Record<string, unknown>> = [];
   const tx = {
+    // 재공과 무관한 입고 — 재공 W/O 의 LOT 이 없어 출발 끝이 서지 않는다(재공에서 꺼내는 것은 e2e 가 본다).
+    warehouse: { findUnique: async () => ({ warehouse_type_code: 'MATERIAL' }) },
+    lot: { findMany: async () => [] },
+    work_order: { findMany: async () => [] },
     goods_receipt: {
       create: async () => ({ goods_receipt_id: 10n, warehouse_id: 2n }),
     },

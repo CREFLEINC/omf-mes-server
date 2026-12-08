@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { inProcessSourcesWithin } from './in-process-source';
 
 /**
  * 입고 «처리» 한 트랜잭션 — 전표 · 라인 · 원장 전기 · 잔액 · 적치 지시.
@@ -77,6 +78,8 @@ export async function postReceipt(
   receiptNo: string,
   putawayNos: string[] | null,
 ): Promise<bigint> {
+  // 재공 W/O 의 생산 LOT 은 재공에서 꺼내 옮긴다 — 재공에 남은 만큼만(넘으면 400). 그 밖의 LOT 은 출발 끝이 없다.
+  const sources = await inProcessSourcesWithin(tx, input);
   const receipt = await tx.goods_receipt.create({
     data: {
       goods_receipt_no: receiptNo,
@@ -133,7 +136,9 @@ export async function postReceipt(
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${receiptNo}`,
     createdBy: appUserId,
     // 도착지만 있고 출발지가 없다 — 그것이 「들어왔다」의 표현이다(원장은 유형 표를 두지 않는다).
-    lines: input.lines.map((line) => ({
+    // 재공에 있던 LOT 만 출발지(재공)가 있다 — 「재공에서 창고로 옮겼다」.
+    lines: input.lines.map((line, index) => ({
+      ...(sources[index] === undefined ? {} : { from: sources[index] }),
       itemId: line.itemId,
       lotId: line.lotId,
       qty: line.receiptQty,
