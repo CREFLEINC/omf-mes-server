@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { arrivalLocationId, PRODUCTION_WAREHOUSE } from '../material-issue/production-warehouse';
+import { arrivalLocationId, IN_PROCESS_WAREHOUSE, PRODUCTION_WAREHOUSE } from '../material-issue/production-warehouse';
 import { matchErpWarehouse } from './erp-warehouse-match';
 
 /**
@@ -54,8 +54,11 @@ type Db = Pick<Prisma.TransactionClient, 'warehouse' | 'location'>;
 export const fgKey = (target: FgTarget): string => `${target.plantId}:${normalized(target.erpCode) ?? ''}`;
 const normalized = (code: string | null): string | null => (code === null || code.trim() === '' ? null : code.trim());
 
-/** 자재를 두는 창고(자재창고·생산창고)는 완제품 위치로 두지 않는다 — 라인 기본 위치와 같은 규칙(`equipment-group.service.ts`). */
-export const MATERIAL_STOCK_TYPES: readonly string[] = ['MATERIAL', PRODUCTION_WAREHOUSE];
+/**
+ * 자재를 두는 창고(자재창고·생산창고)와 재공창고는 완제품 위치로 두지 않는다 — 라인 기본 위치와 같은 규칙(`equipment-group.service.ts`).
+ * 재공창고는 창고에 «넣기 전»의 자리라, 제품을 넣을 창고가 될 수 없다(사용자 결정 2026-12-08).
+ */
+export const MATERIAL_STOCK_TYPES: readonly string[] = ['MATERIAL', PRODUCTION_WAREHOUSE, IN_PROCESS_WAREHOUSE];
 
 type WarehouseFacts = { plant_id: bigint | null; is_active: boolean; warehouse_type_code: string; is_defect: boolean; is_external: boolean };
 
@@ -181,7 +184,7 @@ export function locationFinding(plantId: bigint, location: LocationFact | undefi
     !location.is_active ||
     !location.warehouse.is_active
   ) {
-    return { code: 'LOCATION_INVALID', message: '이 공장의, 자재·생산창고가 아닌 사용 중인 위치여야 합니다.' };
+    return { code: 'LOCATION_INVALID', message: '이 공장의, 자재·생산·재공창고가 아닌 사용 중인 위치여야 합니다.' };
   }
   if (fg?.kind === 'MANUAL_WAREHOUSE' && location.warehouse_id !== fg.warehouse.id) {
     return { code: 'FG_LOCATION_OUTSIDE_WAREHOUSE', message: `완제품 위치는 고른 입고 창고(${fg.warehouse.code}, ${fg.warehouse.name}) 안의 위치여야 합니다.` };

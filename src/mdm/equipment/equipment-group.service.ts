@@ -274,7 +274,7 @@ export class EquipmentGroupService {
         throw locationError(field, '이 공장의 위치가 아닙니다.');
       }
       if (MATERIAL_STOCK_TYPES.includes(location.warehouse.warehouse_type_code)) {
-        throw locationError(field, '자재·생산창고 위치는 라인 기본 위치로 둘 수 없습니다.');
+        throw locationError(field, '자재·생산·재공창고 위치는 라인 기본 위치로 둘 수 없습니다.');
       }
     }
   }

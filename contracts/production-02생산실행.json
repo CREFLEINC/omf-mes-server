@@ -14231,6 +14231,11 @@
       "format": "date-time",
       "example": "2026-08-11T09:12:00+09:00"
      },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "재공 재고 원장의 업무일(C-8) — 재공 위치가 있는 W/O 의 실적만 쓴다(배분한 양품이 재공창고 재고가 된다). 없으면 occurredAt 의 공장 현지 날짜"
+     },
      "lateEntryReasonCode": {
       "type": "string",
       "example": "값",

@@ -50,6 +50,7 @@ describe('resolveFgLocations — SL_CD → 창고 → 완제품 위치', () => {
     warehouse(15n, 'S15', { is_defect: true }),
     warehouse(16n, 'S16', { is_external: true }),
     warehouse(17n, 'S17', { warehouse_type_code: 'PRODUCTION' }),
+    warehouse(18n, 'S18', { warehouse_type_code: 'IN_PROCESS' }),
   ];
   const locations = [
     location(100n, 10n, WAREHOUSE_WHOLE),
@@ -81,6 +82,8 @@ describe('resolveFgLocations — SL_CD → 창고 → 완제품 위치', () => {
     ['S15', 'FG_WAREHOUSE_NOT_ALLOWED'],
     ['S16', 'FG_WAREHOUSE_NOT_ALLOWED'],
     ['S17', 'FG_WAREHOUSE_NOT_ALLOWED'],
+    // 재공창고는 창고에 «넣기 전»의 자리다 — 제품을 넣을 창고가 될 수 없다(사용자 결정 2026-12-08).
+    ['S18', 'FG_WAREHOUSE_NOT_ALLOWED'],
   ])('SL_CD %s 는 연결 실패 %s — 다른 창고로 대체하지 않는다', async (code, reason) => {
     expect(await resolve(code)).toEqual({ kind: 'LINK_FAILED', erpCode: code, reason });
   });
@@ -129,6 +132,7 @@ describe('locationFinding — 사용자가 넣은 위치', () => {
     expect(locationFinding(1n, fact(10n, { plant_id: 2n }))?.code).toBe('LOCATION_INVALID');
     expect(locationFinding(1n, fact(10n, { warehouse_type_code: 'MATERIAL' }))?.code).toBe('LOCATION_INVALID');
     expect(locationFinding(1n, fact(10n, { warehouse_type_code: 'PRODUCTION' }))?.code).toBe('LOCATION_INVALID');
+    expect(locationFinding(1n, fact(10n, { warehouse_type_code: 'IN_PROCESS' }))?.code).toBe('LOCATION_INVALID');
     expect(locationFinding(1n, fact(10n, {}, false))?.code).toBe('LOCATION_INVALID');
     expect(locationFinding(1n, undefined)?.code).toBe('LOCATION_INVALID');
   });

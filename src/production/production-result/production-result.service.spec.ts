@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotHoldService, LotLifecycleService, LotMoveInput, LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -143,6 +144,8 @@ function stub(options: StubOptions = {}) {
         return Promise.resolve({ count: data.length });
       },
     },
+    // 재공 위치가 없는 W/O — 실적이 원장을 지나지 않는다(재공 재고는 e2e 가 본다).
+    work_order: { findUniqueOrThrow: () => Promise.resolve({ item_id: 1n, in_process_location: null }) },
     // 세션 없는 실적은 작업자 배분이 없다 — 읽기만 한다.
     production_result_worker_allocation: { findMany: () => Promise.resolve([]) },
     defect_record: { findMany: () => Promise.resolve([]) },
@@ -193,7 +196,7 @@ function stub(options: StubOptions = {}) {
   return {
     service: new ProductionResultService(prisma, numbering, lots, qualities, {
       lockLotsWithin: () => Promise.resolve([]),
-    } as unknown as LotHoldService),
+    } as unknown as LotHoldService, {} as InventoryPostingService),
     qualityMoves,
     created,
     allocated,

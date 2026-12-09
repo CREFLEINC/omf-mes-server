@@ -247,6 +247,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'SPARE_PART', codeName: '예비품창고', order: 30 },
       { code: 'GENERAL', codeName: '일반창고', order: 40 },
       { code: 'PRODUCTION', codeName: '생산창고', order: 50 },
+      // 재공창고 — 실적이 생산 LOT 재고를 잡는 자리(사용자 결정 2026-12-08 · 마이그레이션 `20261208190000_in_process_warehouse_type`).
+      { code: 'IN_PROCESS', codeName: '재공창고', order: 60 },
     ],
     retired: ['SEMI', 'MDSE', 'DEFECT', 'REWORK', 'SEMI_FINISHED', 'MERCHANDISE'],
   },
