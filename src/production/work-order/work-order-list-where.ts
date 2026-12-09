@@ -45,6 +45,49 @@ export interface WorkOrderListQuery {
   consumptionMismatch?: boolean;
   /** 마감 3분류 판정 — 저장 칸이 없는 계산값이라 서비스가 DB 로 좁힌다(장부 P-108). */
   completionJudgmentCode?: 'UNDER' | 'NORMAL' | 'OVER';
+  /** POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09) — `closedFrom`·`closedTo` 안에 마감된 W/O 와 지금 진행·중단 중인 W/O. */
+  workHistory?: boolean;
+  closedFrom?: string;
+  closedTo?: string;
+}
+
+/** 「작업 이력」의 「진행 중」 — 작업이 시작됐고 마감·취소되지 않은 상태. 배포만 된 W/O(RELEASED)는 이력이 아니다. */
+export const WORK_HISTORY_ACTIVE_STATUSES: readonly string[] = ['IN_PROGRESS', 'SUSPENDED'];
+
+/** 「작업 이력」의 정렬 — 진행 중(마감 시각 없음)이 먼저, 그다음 마감 최신순. 쪽이 흔들리지 않게 PK 로 닫는다. */
+export const WORK_HISTORY_ORDER_BY: Prisma.work_orderOrderByWithRelationInput[] = [
+  { closed_at: { sort: 'desc', nulls: 'first' } },
+  { work_order_id: 'desc' },
+];
+
+const WORK_HISTORY_MAX_MS = 92 * 86_400_000;
+
+/**
+ * 「작업 이력」 — 기간 안에 마감된 W/O 와 지금 진행·중단 중인 W/O(기간과 무관)를 한 조건으로 낸다. 화면이 두 조회를 합치면
+ * 쪽·총 건수가 맞지 않아서다. 끝난 W/O 는 쌓이기만 하므로 기간(92일 이하)이 꼭 있어야 한다.
+ */
+function workHistoryWhere(query: WorkOrderListQuery): Prisma.work_orderWhereInput {
+  if (query.workHistory !== true) {
+    const stray = query.closedFrom !== undefined ? 'closedFrom' : query.closedTo !== undefined ? 'closedTo' : undefined;
+    if (stray !== undefined) throw one(field(stray, ERROR_CODE.INVALID, '마감 기간은 workHistory=true 와 함께 씁니다.'));
+    return {};
+  }
+  if (query.sort !== undefined) throw one(field('sort', ERROR_CODE.INVALID, '작업 이력은 정렬이 정해져 있습니다 — sort 를 빼세요.'));
+  for (const name of ['closedFrom', 'closedTo'] as const) {
+    if (query[name] === undefined) throw one(field(name, ERROR_CODE.REQUIRED, '작업 이력은 마감 기간이 필요합니다 — closedFrom 과 closedTo 를 함께 주세요.'));
+  }
+  const from = new Date(query.closedFrom as string);
+  const to = new Date(query.closedTo as string);
+  if (!(to.getTime() > from.getTime()) || to.getTime() - from.getTime() > WORK_HISTORY_MAX_MS) {
+    throw one(field('closedTo', ERROR_CODE.RANGE, '마감 기간은 시작보다 뒤여야 하고 92일을 넘을 수 없습니다.'));
+  }
+  return {
+    released_at: { not: null },
+    OR: [
+      { status_code: 'CLOSED', closed_at: { gte: from, lt: to } },
+      { status_code: { in: [...WORK_HISTORY_ACTIVE_STATUSES] }, closed_at: null },
+    ],
+  };
 }
 
 /** `releasable` ⓐⓑ+유형 — ⓒ(4M 점검 BLOCK 0)만 DB 호출이 필요해 서비스가 후보를 좁힌다. */
@@ -147,6 +190,7 @@ export function buildWorkOrderWhere(
     query.updatedSince === undefined ? {} : { updated_at: { gte: new Date(query.updatedSince) } },
     // ⛔ ERP W/O 번호는 이 축으로 검색되지 않는다(계약 자인) — `work_order_no` 만 본다.
     query.q === undefined ? {} : { work_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+    workHistoryWhere(query),
   ].filter((clause) => Object.keys(clause).length > 0);
   return clauses.length === 0 ? {} : { AND: clauses };
 }

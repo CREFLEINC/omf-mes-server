@@ -72,6 +72,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   // ⭐ 반납 처리(피처 020 · omf-all-around#370) — 현장 반납은 「반납 가능」 단말에만(FR-014). 서버 현장 반납 API 도
   //    같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
   { code: 'P-02-16', flag: 'can_return_material' },
+  // ⭐ 작업 이력(사용자 결정 2026-12-09) — 설계 밖 클라이언트 화면이다. 마감된 W/O 와 진행 중 W/O 를 조회만 하고 생산 LOT 라벨을 다시 찍는다.
+  //    W/O 목록(P-02-01)이 보이는 단말에 함께 준다 — 서버의 이력 목록(`workHistory=true`)도 같은 세 플래그의 공정으로 POP 을 받는다(`workOrderListWhere`).
+  { code: 'P-02-17', flag: ['can_start_work', 'can_input_material', 'can_input_result'] },
   { code: 'P-04-03', flag: 'can_input_result' },
   // ⭐ OQC 출하검사 판정(장부 P-80) — 검사 입력 공정 단말에만 연다(사용자 결정 2026-10-16).
   //    생산 단말에 출하검사가 보이지 않게 하려는 것이라 «항상»이 아니다.

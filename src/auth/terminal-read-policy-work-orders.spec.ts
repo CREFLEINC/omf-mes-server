@@ -59,6 +59,15 @@ describe('POP MES W/O 목록 범위', () => {
     await expect(read(pop, { statusCode: 'CLOSED', updatedSince: old })).rejects.toMatchObject({ status: 401 });
   });
 
+  // 작업 이력(P-02-17 · 사용자 결정 2026-12-09) — 기간(92일 이하)·공정 매핑 범위는 목록 서비스가 건다.
+  it('작업 이력(workHistory=true)은 open=true 없이 본다 — false·중복 키(배열)는 막는다', async () => {
+    const period = { closedFrom: '2026-12-01T00:00:00Z', closedTo: '2026-12-08T00:00:00Z' };
+    await expect(read(popWithoutEquipment, { workHistory: 'true', ...period })).resolves.toBeUndefined();
+    await expect(read(pop, { workHistory: 'false', ...period })).rejects.toMatchObject({ status: 401 });
+    await expect(read(pop, { workHistory: ['true', 'true'], ...period })).rejects.toMatchObject({ status: 401 });
+    await expect(read(pop, period)).rejects.toMatchObject({ status: 401 });
+  });
+
   it('미래 시각·중복 키(배열)로 온 끝난 W/O 조회는 막는다', async () => {
     const recent = new Date(Date.now() - 3_600_000).toISOString();
     const future = new Date(Date.now() + 3_600_000).toISOString();

@@ -86,6 +86,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-02-15', name: '제품 검사표 입력', groupCode: '02' },
   // ⚠ 생성기 산출물이 아니다 — 최종 마감 소모 대조의 POP 현장 반납 화면이라 손으로 넣었다(피처 020 · omf-all-around#370).
   { code: 'P-02-16', name: '반납 처리', groupCode: '02' },
+  // ⚠ 생성기 산출물이 아니다 — 설계 밖 POP 화면이라 손으로 넣었다(사용자 결정 2026-12-09). 마감 W/O 조회 · 생산 LOT 라벨 재출력.
+  { code: 'P-02-17', name: '작업 이력', groupCode: '02' },
   // ⚠ 생성기 산출물과 이름이 다르다 — 화면 이름에 맞춰 손으로 고쳤다(omf-all-around#204 · 장부 P-74). 권한목록을 다시 옮길 때 되돌리지 않는다.
   { code: 'W-02-01', name: '작업지시 목록', groupCode: '02' },
   { code: 'W-02-02', name: 'W/O 전개·편성', groupCode: '02' },

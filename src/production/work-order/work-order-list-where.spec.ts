@@ -54,6 +54,24 @@ describe('work-order-list-where', () => {
       expect(buildWorkOrderWhere({ finalized: true })).toEqual({ AND: [{ work_order_final_close: { isNot: null } }] });
     });
 
+    // 작업 이력(P-02-17 · 사용자 결정 2026-12-09) — 끝난 W/O 는 쌓이기만 해서 기간 없이는 내지 않는다.
+    it('작업 이력 — 기간이 빠졌거나 거꾸로거나 92일을 넘으면 400 이고, 꼭 92일은 받는다', () => {
+      const history = (closedFrom?: string, closedTo?: string) => () => buildWorkOrderWhere({ workHistory: true, closedFrom, closedTo });
+      expect(history('2026-09-01T00:00:00Z', '2026-12-02T00:00:00Z')).not.toThrow();
+      expect(history('2026-09-01T00:00:00Z', '2026-12-02T00:00:00.001Z')).toThrow(ContractException);
+      expect(history('2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z')).toThrow(ContractException);
+      expect(history('2026-12-02T00:00:00Z', '2026-12-01T00:00:00Z')).toThrow(ContractException);
+      expect(history(undefined, '2026-12-02T00:00:00Z')).toThrow(ContractException);
+      expect(history('2026-12-01T00:00:00Z', undefined)).toThrow(ContractException);
+    });
+
+    it('작업 이력 — 정렬이 정해져 있어 sort 를 함께 못 쓰고, 이력이 아닌 목록에는 마감 기간을 못 건다', () => {
+      const period = { closedFrom: '2026-12-01T00:00:00Z', closedTo: '2026-12-02T00:00:00Z' };
+      expect(() => buildWorkOrderWhere({ workHistory: true, ...period, sort: 'workOrderNo' })).toThrow(ContractException);
+      expect(() => buildWorkOrderWhere({ ...period })).toThrow(ContractException);
+      expect(() => buildWorkOrderWhere({ open: true, closedTo: period.closedTo })).toThrow(ContractException);
+    });
+
     it('where — statusCode 는 쉼표로 여러 값을 받고, 값 하나면 그대로 일치다', () => {
       expect(buildWorkOrderWhere({ statusCode: 'IN_PROGRESS, COMPLETED' })).toEqual({ AND: [{ status_code: { in: ['IN_PROGRESS', 'COMPLETED'] } }] });
       expect(buildWorkOrderWhere({ statusCode: 'IN_PROGRESS' })).toEqual({ AND: [{ status_code: 'IN_PROGRESS' }] });

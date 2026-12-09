@@ -199,7 +199,9 @@ export async function assertTerminalReadScope(
         const recentFinished = isFinishedStatusList(query.statusCode) && isRecent(query.updatedSince, RECENT_FINISHED_MS);
         // 반납 처리(P-02-16)의 「마감 · 최종 마감 전」 — `fieldReturn=true` 를 붙인 「반납 가능」 단말만(피처 020 계약 §7).
         const returnableClosed = isReturnableClosedQuery(query) && isFieldReturnListQuery(query) && await canReturnMaterial(prisma, terminal);
-        if (query.open !== 'true' && !plannedRework && !recentFinished && !returnableClosed) throw denied();
+        // 작업 이력(P-02-17 · 사용자 결정 2026-12-09) — 기간 안에 마감된 W/O 와 진행 중 W/O. 기간(92일 이하)·공정 매핑 범위는 목록 서비스가 건다.
+        const workHistory = query.workHistory === 'true';
+        if (query.open !== 'true' && !plannedRework && !recentFinished && !returnableClosed && !workHistory) throw denied();
         // 설비를 걸면 단말 공장의 설비여야 한다 — 옆 설비의 W/O 도 찾는다(장부 P-123). 없는 설비와 남의 공장 설비는 같은 401 이다.
         if (query.plannedEquipmentId !== undefined) await plantEquipment(query.plannedEquipmentId);
         // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
