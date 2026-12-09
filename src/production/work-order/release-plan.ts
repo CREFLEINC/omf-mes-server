@@ -5,13 +5,14 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { issueWorkDate } from '../../core/calendar/issue-work-date';
 import { slotQtys } from '../../core/lot';
-import { plantInProcessLocationId } from '../../core/material-issue/production-warehouse';
+import { availableQty } from '../../core/material-issue/planned-stock';
+import { plantInProcessLocationId, plantInProcessWarehouses } from '../../core/material-issue/production-warehouse';
 import { resolveCandidates, usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { isLastOperation } from '../../core/work-order';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { BOM_COMPONENT_SELECT, BomComponentRow, skipsMaterialIssue } from './material-issue';
+import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, skipsMaterialIssue } from './material-issue';
 import { MaterialUomConfirmation, ReleaseMaterials, releaseMaterials } from './release-materials';
 
 /** 배포가 읽는 W/O — 공장은 계획을 거쳐 «한 축»으로만 푼다(R-7). */
@@ -134,9 +135,10 @@ export async function releasePlan(
   const plantToday = localDate(new Date(), plan.production_order.plant.timezone_code);
   // 채번보다 «앞»이다 — 단위 확인이 빠져 400 이 나면 번호를 안 뽑는다. 라인 없이 배포하는 자동 W/O 는 생산 현장이 없어
   // 출고요청을 만들지 않는다 — 담을 줄이 없으니 환산이 없는 자재로 배포를 막지 않는다.
-  const materials = lineless
+  const required = lineless
     ? { lines: [], entered: [] }
     : await releaseMaterials(prisma, { components, orderQty: row.order_qty, baseQty: plan.bom.base_qty, plantToday, ...uom });
+  const materials = { ...required, lines: await exceptInProcessStock(prisma, plantId, required.lines) };
   const waiting =
     components.length > 0 && row.production_line_id !== null && (await usesProductionWarehouses(prisma, plantId))
       ? await waitingPlan(prisma, numbering, { row, plantId, businessDate })
@@ -164,6 +166,27 @@ export async function releasePlan(
             businessDate,
           ),
   };
+}
+
+/**
+ * 재공에 있는 만큼은 출고요청에 담지 않는다(사용자 결정 2026-12-08) — 재공의 반제품은 출고 없이 투입 스캔으로 바로 받는다.
+ * 담으면 생산 창고에 재고가 없어 「재고 있는 생산 창고 없음」 부족으로 뜬다. 재공으로 덮이지 않는 나머지만 요청한다.
+ * 재공 재고를 예약하지는 않는다 — 가용 수량처럼 다른 W/O 의 몫을 빼지 않은 그 순간의 양이다.
+ */
+async function exceptInProcessStock(prisma: PrismaService, plantId: bigint, lines: MaterialIssueLine[]): Promise<MaterialIssueLine[]> {
+  const warehouseIds = lines.length === 0 ? [] : await plantInProcessWarehouses(prisma, plantId);
+  if (warehouseIds.length === 0) return lines;
+  const left = new Map<bigint, Prisma.Decimal>();
+  for (const [key, qty] of await availableQty(prisma as unknown as Prisma.TransactionClient, warehouseIds, lines.map((line) => line.item_id))) {
+    const itemId = BigInt(key.split(':')[1]);
+    left.set(itemId, (left.get(itemId) ?? new Prisma.Decimal(0)).plus(qty));
+  }
+  return lines.flatMap((line) => {
+    const covered = Prisma.Decimal.min(line.requested_qty, Prisma.Decimal.max(0, left.get(line.item_id) ?? 0));
+    left.set(line.item_id, (left.get(line.item_id) ?? new Prisma.Decimal(0)).minus(covered));
+    const rest = line.requested_qty.minus(covered);
+    return rest.greaterThan(0) ? [{ ...line, requested_qty: rest }] : [];
+  });
 }
 
 /**

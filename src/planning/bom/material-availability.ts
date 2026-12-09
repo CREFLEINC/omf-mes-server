@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { loadStockUomTable, materialRequirements, stockUomLines } from '../../core/bom';
 import { availableQty } from '../../core/material-issue/planned-stock';
-import { plantProductionWarehouses } from '../../core/material-issue/production-warehouse';
+import { plantInProcessWarehouses, plantProductionWarehouses } from '../../core/material-issue/production-warehouse';
 import { localDate } from '../production-plan/plan-window';
 
 const MATERIAL_WAREHOUSE = 'MATERIAL';
@@ -35,7 +35,8 @@ export interface MaterialAvailabilityLine {
  *
  * 필요 수량은 배포와 «같은 함수»(`materialRequirements` → `stockUomLines`)로 재고 단위까지 낸다 — 배포 확인의
  * 출고 기준 소요량과 어긋나지 않게. 가용은 피킹이 집을 수 있는 잔액 합(`availableQty`)이고, 다른 계획의
- * 출고 예정은 빼지 않는다(이슈 결정 3). 창고는 공장의 자재창고와 생산창고(`plantProductionWarehouses`)다.
+ * 출고 예정은 빼지 않는다(이슈 결정 3). 창고는 공장의 자재창고와 생산창고(`plantProductionWarehouses`), 그리고 재공창고다 —
+ * 재공에 있는 반제품은 출고 없이 바로 투입되므로 쓸 수 있는 양이다(사용자 결정 2026-12-08).
  */
 export async function materialAvailability(
   client: Prisma.TransactionClient,
@@ -114,16 +115,17 @@ export async function materialAvailability(
   };
 }
 
-/** 공장 자재창고 + 생산창고의 품목별 피킹 가능 잔액 합. 창고가 없으면 묻지 않는다. */
+/** 공장 자재창고 + 생산창고 + 재공창고의 품목별 쓸 수 있는 잔액 합(보류·불량 제외). 창고가 없으면 묻지 않는다. */
 async function plantAvailable(client: Prisma.TransactionClient, plantId: bigint, itemIds: bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
-  const [materialWarehouses, productionWarehouses] = await Promise.all([
+  const [materialWarehouses, productionWarehouses, inProcessWarehouses] = await Promise.all([
     client.warehouse.findMany({
       where: { plant_id: plantId, is_active: true, warehouse_type_code: MATERIAL_WAREHOUSE },
       select: { warehouse_id: true },
     }),
     plantProductionWarehouses(client, plantId),
+    plantInProcessWarehouses(client, plantId),
   ]);
-  const warehouseIds = [...new Set([...materialWarehouses.map((row) => row.warehouse_id), ...productionWarehouses])];
+  const warehouseIds = [...new Set([...materialWarehouses.map((row) => row.warehouse_id), ...productionWarehouses, ...inProcessWarehouses])];
   const available = new Map<bigint, Prisma.Decimal>();
   if (warehouseIds.length === 0) return available;
   for (const [key, qty] of await availableQty(client, warehouseIds, itemIds)) {
