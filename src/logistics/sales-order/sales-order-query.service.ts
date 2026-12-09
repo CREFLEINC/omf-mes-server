@@ -13,6 +13,7 @@ export interface SalesOrderQuery {
   orderDateFrom?: string;
   orderDateTo?: string;
   unassignedOnly?: boolean;
+  excludeCancelled?: boolean;
   /** 계약 밖 질의(장부 P-132) — 가드가 거르지 않아 서버가 값을 가른다. */
   progress?: string;
   q?: string;
@@ -24,6 +25,12 @@ export interface SalesOrderQuery {
 const WITH_LINES = {
   sales_order_line: { orderBy: { line_no: 'asc' } },
 } satisfies Prisma.sales_orderInclude;
+
+/** 응답 `shipStatusCode` 의 CANCELLED 판정(sales-order-view)과 같아야 한다 — 헤더 취소 또는 살아 있는 라인 0. */
+const NOT_CANCELLED = {
+  status_code: { not: 'CANCELLED' },
+  sales_order_line: { some: { cancelled_at: null } },
+} satisfies Prisma.sales_orderWhereInput;
 
 /**
  * 고객사 출하지시서 조회 2건. 화면 `W-04-01`(목록·상세)이 소유한다.
@@ -44,6 +51,8 @@ export class SalesOrderQueryService {
       ...orderDateWhere(query.orderDateFrom, query.orderDateTo),
       ...unassignedWhere(query.unassignedOnly),
       ...this.progressWhere(query.progress),
+      // AND 로 따로 건다 — 펼치면 `progress=OPEN`·`statusCode` 의 같은 키를 덮어쓴다.
+      ...(query.excludeCancelled === true ? { AND: [NOT_CANCELLED] } : {}),
       // 계약이 「지시서 번호 검색」으로 좁혔다 — `erp_sales_order_no` 는 안 본다.
       ...(query.q === undefined
         ? {}
