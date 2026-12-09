@@ -84,6 +84,8 @@ interface ProgressItem {
   successorCount: number;
   cancellable: boolean;
   cancelBlockedReasonCode?: string;
+  itemCode?: string;
+  itemCount: number;
 }
 
 describe('물류 문서 진행현황 목록 (e2e)', () => {
@@ -96,6 +98,7 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
   let locationId: number;
   let itemId: number;
   let uomId: number;
+  let uomCode: string;
   let businessUnitId: number;
 
   beforeAll(async () => {
@@ -153,6 +156,8 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
       plannedQty: 120,
       processedQty: 120,
       remainingQty: 0,
+      itemCode: ITEM_CODE,
+      itemCount: 1,
     });
   });
 
@@ -246,6 +251,8 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     const items = response.body.items as ProgressItem[];
     expect(items).toHaveLength(1);
     expect(items[0].documentNo).toBe(pair.goodsIssueNo);
+    // 외주 출고에는 줄 표가 없다 — 품목도 짝 출고의 줄에서 읽는다.
+    expect(items[0]).toMatchObject({ itemCode: ITEM_CODE, itemCount: 1 });
   });
 
   it('GET /{type}/{id} — 없는 id 면 404', async () => {
@@ -284,6 +291,10 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     expect(response.body.progress).toMatchObject({ documentTypeCode: 'GOODS_RECEIPT', documentId: receipt.goodsReceiptId });
     expect(response.body.successors).toHaveLength(1);
     expect(response.body.successors[0]).toMatchObject({ successorTypeCode: 'GOODS_ISSUE' });
+    // expected_qty 를 안 실은 픽스처 — 계획 = 처리.
+    expect(response.body.items).toEqual([
+      { itemCode: ITEM_CODE, itemName: '진행현황검사품목', plannedQty: 100, processedQty: 100, unitCode: uomCode },
+    ]);
   });
 
   it(':request-cancel — 202 와 approvalRequestId 를 낸다 · 문서가 CANCEL_REQUESTED 다', async () => {
@@ -1032,6 +1043,7 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     plantId = Number(plant.plant_id);
     const uom = await prisma.uom.findFirstOrThrow();
     uomId = Number(uom.uom_id);
+    uomCode = uom.uom_code;
 
     const item = await prisma.item.create({
       data: {
