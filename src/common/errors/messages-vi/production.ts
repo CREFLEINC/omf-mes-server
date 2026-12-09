@@ -1,0 +1,122 @@
+/**
+ * 생산 실행의 거절 문구 — 작업 시작(세션) · 실적 · 작업 전 확인 · 작업지시 중단/재개/마감.
+ * 낱말: 작업 세션 phiên làm việc · 중단 tạm dừng · 재개 tiếp tục · 마감 đóng · 최종 마감 chốt cuối · 양품 đạt · 불량 lỗi · 실적 kết quả · 정정 sửa.
+ */
+export const PRODUCTION_VI: Readonly<Record<string, string>> = {
+  // 작업 세션 · 작업자
+  '재직 중인 작업자가 아닙니다.': 'Không phải công nhân đang làm việc tại công ty.',
+  '시작 시각보다 앞설 수 없습니다.': 'Không được sớm hơn thời điểm bắt đầu.',
+  '참여 시각보다 앞설 수 없습니다.': 'Không được sớm hơn thời điểm tham gia.',
+  '강제 종료 사유를 입력하세요 — 누가 왜 세션을 닫았는지 기록으로 남습니다.': 'Hãy nhập lý do buộc kết thúc — ai đóng phiên và vì sao sẽ được lưu lại.',
+  '이미 종료된 작업 세션입니다. 작업 세션 목록을 새로 고쳐 확인하세요.': 'Phiên làm việc này đã kết thúc. Hãy làm mới danh sách phiên làm việc để kiểm tra.',
+  '이미 종료된 작업 세션입니다(관리웹에서 종료됐을 수 있습니다). 작업을 계속하려면 작업 시작을 다시 하세요.':
+    'Phiên làm việc này đã kết thúc (có thể đã bị kết thúc trên web quản trị). Muốn làm tiếp, hãy bắt đầu công việc lại.',
+  '없는 작업 세션입니다.': 'Phiên làm việc không tồn tại.',
+  '없는 세션 참여 기록입니다.': 'Không có ghi nhận tham gia phiên này.',
+  '없는 참조입니다.': 'Mục được tham chiếu không tồn tại.',
+  '숫자여야 합니다.': 'Phải là số.',
+  '재개에는 사유를 담지 않습니다.': 'Khi tiếp tục thì không nhập lý do.',
+  '중단 사유가 필요합니다.': 'Cần lý do tạm dừng.',
+  '작업 중에는 부작업자로만 참여합니다.': 'Trong lúc đang làm việc chỉ tham gia được với vai trò người phụ.',
+  '종료된 세션에는 참여할 수 없습니다.': 'Không thể tham gia phiên đã kết thúc.',
+  '이미 참여 중인 작업자입니다.': 'Công nhân này đang tham gia rồi.',
+  '이미 이탈한 작업자입니다.': 'Công nhân này đã rời phiên rồi.',
+  '주작업자는 작업 중에 이탈할 수 없습니다.': 'Người chính không thể rời phiên khi đang làm việc.',
+  '동시에 참여할 수 있는 작업자는 {0}명까지입니다.': 'Tối đa {0} công nhân tham gia cùng lúc.',
+  '같은 작업자를 두 번 넣을 수 없습니다.': 'Không thể thêm cùng một công nhân hai lần.',
+  '작업을 시작하는 작업자는 이미 주작업자로 참여합니다.': 'Công nhân bắt đầu công việc đã tham gia với vai trò người chính.',
+  '단말을 확인할 수 없어 작업을 시작할 수 없습니다.': 'Không xác nhận được máy nên không thể bắt đầu công việc.',
+  '이 단말은 이 공정의 작업을 시작할 수 없습니다.': 'Máy này không được bắt đầu công việc ở công đoạn này.',
+  '긴급 MES W/O 에서만 우회할 수 있습니다.': 'Chỉ được bỏ qua ở MES W/O khẩn.',
+  '이 MES W/O 에 이미 열린 작업 세션이 있습니다. 목록을 새로 고친 뒤 [재개] 또는 [작업 이어하기]로 그 세션을 이어 가세요 — 다른 단말의 세션이면 그 단말에서 재개·종료하거나 관리웹에서 강제 종료하세요.':
+    'MES W/O này đã có phiên làm việc đang mở. Hãy làm mới danh sách rồi dùng [Tiếp tục lại] hoặc [Tiếp tục công việc] để làm tiếp phiên đó — nếu là phiên của máy khác, hãy tiếp tục · kết thúc trên máy đó hoặc buộc kết thúc trên web quản trị.',
+
+  // 작업 시작 · 중단 · 재개를 막는 W/O 상태
+  '작업을 시작할 수 없는 W/O 입니다 — {0}': 'Không thể bắt đầu W/O này — {0}',
+  '{0} 상태입니다. W/O 상태를 확인하세요.': 'Đang ở trạng thái {0}. Hãy kiểm tra trạng thái W/O.',
+  '지금 상태({0})에서는 할 수 없습니다.': 'Không thực hiện được ở trạng thái hiện tại ({0}).',
+  '배포 전입니다. 관리웹에서 W/O 를 배포한 뒤 시작하세요.': 'W/O chưa được phát hành. Hãy phát hành W/O trên web quản trị rồi bắt đầu.',
+  '완료된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã hoàn thành. Hãy làm mới danh sách W/O để kiểm tra.',
+  '마감된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã đóng. Hãy làm mới danh sách W/O để kiểm tra.',
+  '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
+  '이미 중단된 W/O 입니다. 작업 시작 화면에서 [재개]하세요.': 'W/O này đã tạm dừng rồi. Hãy bấm [Tiếp tục lại] ở màn hình bắt đầu công việc.',
+  '배포 전 W/O 는 중단할 수 없습니다. 배포·작업 시작 뒤에 중단하세요.': 'Không thể tạm dừng W/O chưa phát hành. Hãy tạm dừng sau khi phát hành · bắt đầu công việc.',
+  '완료된 W/O 는 중단할 수 없습니다. W/O 목록을 새로 고쳐 확인하세요.': 'Không thể tạm dừng W/O đã hoàn thành. Hãy làm mới danh sách W/O để kiểm tra.',
+  '마감된 W/O 는 중단할 수 없습니다. W/O 목록을 새로 고쳐 확인하세요.': 'Không thể tạm dừng W/O đã đóng. Hãy làm mới danh sách W/O để kiểm tra.',
+  '취소된 W/O 는 중단할 수 없습니다. W/O 목록을 새로 고쳐 확인하세요.': 'Không thể tạm dừng W/O đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
+  '작업 중인 세션이 없어 W/O 를 중단할 수 없습니다. 작업을 시작한 뒤에 중단하세요.': 'Không có phiên đang làm việc nên không thể tạm dừng W/O. Hãy bắt đầu công việc rồi mới tạm dừng.',
+
+  // 작업지시 마감
+  '진행 중이거나 중단된 W/O 만 마감됩니다 — {0}': 'Chỉ đóng được W/O đang làm hoặc đang tạm dừng — {0}',
+  '편성 상태입니다. 배포·작업 시작 전의 W/O 는 마감하지 않고 취소합니다.': 'Đang ở trạng thái lập kế hoạch. W/O chưa phát hành · chưa bắt đầu thì không đóng mà hủy.',
+  '확정 상태입니다. 배포·작업 시작 전의 W/O 는 마감하지 않고 취소합니다.': 'Đang ở trạng thái đã xác nhận. W/O chưa phát hành · chưa bắt đầu thì không đóng mà hủy.',
+  '배포 상태입니다. 작업을 시작한 적 없는 W/O 는 마감하지 않고 취소합니다.': 'Đang ở trạng thái đã phát hành. W/O chưa từng bắt đầu thì không đóng mà hủy.',
+  '이미 마감된 W/O 입니다. 목록을 새로 고쳐 확인하세요.': 'W/O này đã đóng rồi. Hãy làm mới danh sách để kiểm tra.',
+  '취소된 W/O 입니다. 목록을 새로 고쳐 확인하세요.': 'W/O đã bị hủy. Hãy làm mới danh sách để kiểm tra.',
+  'OA 자동 W/O 는 flowtrack 에서 마감합니다 — 관리웹·POP 에서는 마감하지 않습니다.': 'W/O tự động OA được đóng trên flowtrack — không đóng trên web quản trị · POP.',
+  '열린 작업 세션이 있어 마감할 수 없습니다(단말 {0} 외 {1}건). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.':
+    'Còn phiên làm việc đang mở nên không thể đóng (máy {0} và {1} phiên khác). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên trên web quản trị rồi đóng lại.',
+  '열린 작업 세션이 있어 마감할 수 없습니다(단말 {0}). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.':
+    'Còn phiên làm việc đang mở nên không thể đóng (máy {0}). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên trên web quản trị rồi đóng lại.',
+  '(양품 {0} / 지시 {1})': ' (đạt {0} / lệnh {1})',
+  '미달 마감입니다{0}. 잔량 처분(이월 또는 소멸)을 골라 다시 마감하세요.':
+    'Đây là đóng thiếu{0}. Hãy chọn cách xử lý lượng còn lại (Chuyển sang kỳ sau hoặc Xóa bỏ) rồi đóng lại.',
+  '정상·초과 마감입니다{0}. 잔량 처분을 비우고 다시 마감하세요.': 'Đây là đóng bình thường · vượt{0}. Hãy để trống phần xử lý lượng còn lại rồi đóng lại.',
+  '미달·초과 마감은 사유가 필요합니다{0}. 미달·초과 사유를 골라 다시 마감하세요.': 'Đóng thiếu · vượt cần có lý do{0}. Hãy chọn lý do chênh lệch rồi đóng lại.',
+  '정상 마감에는 사유를 넣지 않습니다{0}. 사유를 비우고 다시 마감하세요.': 'Đóng bình thường thì không nhập lý do{0}. Hãy để trống lý do rồi đóng lại.',
+  '최종 마감된 작업지시라 투입할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể nạp vật tư',
+  '최종 마감된 작업지시라 실적을 등록할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể đăng ký kết quả',
+  '최종 마감된 작업지시라 실적을 정정할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể sửa kết quả',
+  '최종 마감된 작업지시라 불량을 등록할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể đăng ký lỗi',
+  '최종 마감된 작업지시라 처리할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể xử lý.',
+  '최종 마감된 작업지시라 반납 처리할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể xử lý trả lại.',
+  '최종 마감된 작업지시라 투입을 취소할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể hủy bỏ việc nạp vật tư',
+
+  // 실적 등록
+  '0보다 작을 수 없습니다.': 'Không được nhỏ hơn 0.',
+  '다섯 수량의 합이 0일 수 없습니다.': 'Tổng năm số lượng không được bằng 0.',
+  '배분 수량은 0보다 커야 합니다.': 'Số lượng phân bổ phải lớn hơn 0.',
+  '같은 LOT 을 두 번 배분할 수 없습니다.': 'Không thể phân bổ cùng một LOT hai lần.',
+  '배분 합계가 양품수량을 넘을 수 없습니다.': 'Tổng phân bổ không được vượt số lượng đạt.',
+  '실적을 받을 수 없는 MES W/O 상태입니다.': 'MES W/O ở trạng thái này không nhận được kết quả.',
+  '마감된 작업지시에는 실적을 추가할 수 없습니다.': 'Không thể thêm kết quả vào lệnh sản xuất đã đóng.',
+  '이 MES W/O 의 선발행 LOT 이 아닙니다.': 'Không phải LOT phát hành trước của MES W/O này.',
+  '폐번된 LOT 에는 배분할 수 없습니다.': 'Không thể phân bổ vào LOT đã hủy số.',
+  '이 작업 세션은 이 W/O 의 세션이 아닙니다 — 실적 화면에서 W/O 를 다시 고른 뒤 다시 등록하세요.':
+    'Phiên làm việc này không thuộc W/O này — hãy chọn lại W/O ở màn hình kết quả rồi đăng ký lại.',
+  '재공 재고를 잡는 W/O 의 실적 단위는 생산 LOT 의 단위와 같아야 합니다.': 'Đơn vị kết quả của W/O có tồn kho WIP phải giống đơn vị của LOT sản xuất.',
+  '불량 수량은 0보다 커야 합니다.': 'Số lượng lỗi phải lớn hơn 0.',
+  '불량 수량은 소수 여섯째 자리까지입니다.': 'Số lượng lỗi tối đa sáu chữ số thập phân.',
+  '같은 불량 코드를 두 번 실을 수 없습니다.': 'Không thể nhập cùng một mã lỗi hai lần.',
+  '불량 유형 수량의 합이 불량수량과 다릅니다.': 'Tổng số lượng theo loại lỗi khác với số lượng lỗi.',
+  '사용할 수 없는 불량 코드입니다 — 사용 중인 상세 코드여야 합니다.': 'Mã lỗi này không dùng được — phải là mã chi tiết đang dùng.',
+
+  // 실적 정정
+  '없는 생산 실적입니다.': 'Kết quả sản xuất không tồn tại.',
+  '이미 정정된 실적입니다. 최신 정정본을 정정하십시오.': 'Kết quả này đã được sửa. Hãy sửa trên bản sửa mới nhất.',
+  '사유가 기타이면 정정 내용을 입력해 주세요.': 'Nếu lý do là Khác, hãy nhập nội dung sửa.',
+  '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.':
+    'Lệnh sản xuất này đã đóng nên không thể sửa số lượng. Nhập kho sản xuất ERP đã ở hàng chờ gửi.',
+  '재공에 남은 수량({0})보다 많이 줄일 수 없습니다. 재공에서 옮긴 재고를 되돌린 뒤 정정해 주세요.':
+    'Không thể giảm nhiều hơn số lượng còn lại trong WIP ({0}). Hãy hoàn lại tồn kho đã chuyển khỏi WIP rồi sửa.',
+  '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.':
+    'Kết quả đã phân bổ vào LOT sẽ được chia theo cùng tỷ lệ cho các LOT đó — không chọn LOT.',
+  'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.': 'Chỉ chọn LOT khi thêm số lượng đạt vào kết quả chưa có số lượng đạt.',
+  '양품이 없던 실적에 양품을 넣으려면 배분할 생산 LOT 을 골라야 합니다(예: 양품·불량 재판정으로 불량을 양품으로 돌릴 때).':
+    'Muốn thêm số lượng đạt vào kết quả chưa có số lượng đạt thì phải chọn LOT sản xuất để phân bổ (ví dụ: khi đánh giá lại Đạt · Lỗi và chuyển lỗi thành đạt).',
+  '이 LOT은 이미 {0}되어 수량을 정정할 수 없습니다. {1} 취소한 뒤 정정해 주세요.': 'LOT này đã được {0} nên không thể sửa số lượng. Hãy hủy bỏ {1} rồi sửa.',
+  '출하': 'xuất hàng',
+  '출하를': 'việc xuất hàng',
+  '제품 분리': 'tách sản phẩm',
+  '제품 분리를': 'việc tách sản phẩm',
+  '입고': 'nhập kho',
+  '입고를': 'việc nhập kho',
+  '다음 공정 투입': 'nạp vào công đoạn sau',
+  '다음 공정 투입을': 'việc nạp vào công đoạn sau',
+
+  // 작업 전 확인
+  '없는 MES W/O 입니다.': 'MES W/O không tồn tại.',
+  '없는 설비입니다.': 'Thiết bị không tồn tại.',
+  '없는 점검 이력입니다.': 'Lịch sử kiểm tra không tồn tại.',
+  'OVERRIDDEN 판정은 사유가 필요합니다.': 'Quyết định OVERRIDDEN cần có lý do.',
+};

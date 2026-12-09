@@ -17,6 +17,10 @@ describe('거절 문구의 언어', () => {
       '{0} 은 {1} 뒤에 합니다': 'Sau {1} mới làm {0}',
       '{0} 권한이 없습니다': 'Không có quyền {0}',
       'W/O {0} 권한이 없습니다': 'Không có quyền với W/O {0}',
+      '시작할 수 없습니다 — {0}': 'Không thể bắt đầu — {0}',
+      '{0} 상태입니다. 상태를 확인하세요.': 'Đang ở trạng thái {0}. Hãy kiểm tra.',
+      '마감입니다{0}. 다시 마감하세요.': 'Đây là đóng{0}. Hãy đóng lại.',
+      '(양품 {0} / 지시 {1})': ' (đạt {0} / lệnh {1})',
     },
   ]);
 
@@ -33,5 +37,15 @@ describe('거절 문구의 언어', () => {
 
   it('두 모양에 다 맞으면 더 구체적인 문장을 쓴다', () => {
     expect(translate('W/O 26-001 권한이 없습니다')).toBe('Không có quyền với W/O 26-001');
+  });
+
+  it('끼워 넣은 문장도 바꾼다 — 값 자리로 시작하는 문장이 바깥 문장을 가로채지 않는다', () => {
+    expect(translate('시작할 수 없습니다 — SUSPENDED 상태입니다. 상태를 확인하세요.'))
+      .toBe('Không thể bắt đầu — Đang ở trạng thái SUSPENDED. Hãy kiểm tra.');
+    expect(translate('마감입니다(양품 5 / 지시 10). 다시 마감하세요.')).toBe('Đây là đóng (đạt 5 / lệnh 10). Hãy đóng lại.');
+  });
+
+  it('값이 비어도 문장 모양이 맞으면 바꾼다', () => {
+    expect(translate('마감입니다. 다시 마감하세요.')).toBe('Đây là đóng. Hãy đóng lại.');
   });
 });

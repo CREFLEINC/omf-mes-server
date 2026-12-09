@@ -219,14 +219,12 @@ export async function assertNoOpenSession(tx: Tx, workOrderId: number): Promise<
     };
   });
   const first = openSessions[0];
-  const who = first.workerName === undefined ? '' : `·${first.workerName}`;
-  const more = openSessions.length > 1 ? ` 외 ${openSessions.length - 1}건` : '';
-  throw new ConflictException(
-    'user',
-    `열린 작업 세션이 있어 마감할 수 없습니다(단말 ${first.terminalCode}${who}${more}). ` +
-      '그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.',
-    { code: ERROR_CODE.OPEN_SESSION_EXISTS, openSessions },
-  );
+  const terminal = first.workerName === undefined ? first.terminalCode : `${first.terminalCode}·${first.workerName}`;
+  // 두 문장을 통째로 둔다 — 베트남어 표(`messages-vi`)가 문장 하나를 통째로 찾는다.
+  const message = openSessions.length > 1
+    ? `열린 작업 세션이 있어 마감할 수 없습니다(단말 ${terminal} 외 ${openSessions.length - 1}건). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.`
+    : `열린 작업 세션이 있어 마감할 수 없습니다(단말 ${terminal}). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.`;
+  throw new ConflictException('user', message, { code: ERROR_CODE.OPEN_SESSION_EXISTS, openSessions });
 }
 
 /**

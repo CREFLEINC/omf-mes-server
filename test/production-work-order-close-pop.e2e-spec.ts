@@ -185,6 +185,11 @@ describe('POP 작업지시 마감 (e2e)', () => {
       }],
     });
     expect(response.body.message).toContain(`${PREFIX}-POP-1`);
+    // 베트남어 요청이면 같은 거절이 베트남어 문구로 나간다 — 단말 코드 · 작업자 이름은 그대로 끼운다.
+    const vi = await close(open, workOrderId, { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE' })
+      .set('Accept-Language', 'vi').expect(409);
+    expect(vi.body.message).toContain(`Còn phiên làm việc đang mở nên không thể đóng (máy ${PREFIX}-POP-1·${WORKER_NAME}).`);
+    expect(vi.body.code).toBe('OPEN_SESSION_EXISTS');
     const sessions = await request(app.getHttpServer())
       .get('/api/production/work-sessions')
       .query({ open: 'true', workOrderId: String(workOrderId) })

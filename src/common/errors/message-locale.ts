@@ -19,6 +19,11 @@ interface Shape {
   groupOf: Map<string, number>;
   /** 값 자리를 뺀 글자 수 — 여러 모양에 맞으면 글자가 많은(더 구체적인) 문장을 쓴다. */
   fixedLength: number;
+  /**
+   * 값 자리로 시작하는 문장은 맨 나중에 본다 — 「작업을 시작할 수 없는 W/O 입니다 — {0}」 에 끼워 넣는 「{0} 상태입니다. …」 가
+   * 바깥 문장 전체를 제 값으로 가로채지 않게.
+   */
+  startsWithSlot: boolean;
   vi: string;
 }
 
@@ -27,7 +32,8 @@ function shapeOf(ko: string, vi: string): Shape {
   const fixed = ko.split(/\{\d+\}/);
   const groupOf = new Map([...ko.matchAll(SLOT)].map((slot, index) => [slot[1], index + 1]));
   const escaped = fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return { match: new RegExp(`^${escaped.join('(.+?)')}$`, 's'), groupOf, fixedLength: fixed.join('').length, vi };
+  // 값은 빌 수도 있다(「미달 마감입니다${basis}.」 의 근거가 없을 때).
+  return { match: new RegExp(`^${escaped.join('(.*?)')}$`, 's'), groupOf, fixedLength: fixed.join('').length, startsWithSlot: fixed[0] === '', vi };
 }
 
 /** 표들로 「한국어 문장 → 베트남어 문장」 바꾸개를 만든다. 끼운 값도 표에 있으면(「작업 시작」 같은 한국어 이름) 함께 바꾼다. */
@@ -39,7 +45,7 @@ export function messageTranslator(tables: readonly Readonly<Record<string, strin
     // 값 자리뿐인 문장은 모든 문장에 맞아 끝없이 되풀이된다 — 표에 있어도 쓰지 않는다.
     else if (ko.replace(SLOT, '') !== '') shapes.push(shapeOf(ko, vi));
   }
-  shapes.sort((a, b) => b.fixedLength - a.fixedLength);
+  shapes.sort((a, b) => Number(a.startsWithSlot) - Number(b.startsWithSlot) || b.fixedLength - a.fixedLength);
 
   const translate = (message: string): string => {
     const whole = exact.get(message);
