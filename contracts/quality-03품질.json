@@ -7069,6 +7069,13 @@
       "type": "string",
       "example": "값"
      },
+     "defects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InspectionResultDefect"
+      },
+      "description": "이 결과에 붙은 불량 기록(불합격 사유) — IQC · 출하 OQC 결과 화면이 저장한 defects 를 다시 읽는다. 등록 순. 없으면 빈 배열. 근거: 사용자 결정 2026-12-09"
+     },
      "versionNo": {
       "type": "integer",
       "example": 1
@@ -7119,10 +7126,55 @@
      "overallJudgmentCode",
      "inspectorId",
      "inspectedAt",
-     "statusCode"
+     "statusCode",
+     "defects"
     ],
     "description": "검사 결과 — 3계층의 2층. ⭐ 라인이 아니라 문서다 — 자체 번호·상태·잠금·자식·멱등키를 갖는다.",
     "x-internal-note": " ⧉ 공개 설명에서 걷은 근거 표기(client#102 · 2026-08-12): 03 계약 1단계 §5"
+   },
+   "InspectionResultDefect": {
+    "type": "object",
+    "description": "검사 결과에 붙은 불량 기록 한 줄 — 저장 본문 InspectionDefectInput 의 세 칸에 기록 id 와 코드 이름을 더했다. 근거: 사용자 결정 2026-12-09",
+    "required": [
+     "defectRecordId",
+     "defectCodeId",
+     "defectCode",
+     "defectName",
+     "defectQty"
+    ],
+    "properties": {
+     "defectRecordId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 5001
+     },
+     "defectCodeId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "defectCode": {
+      "type": "string",
+      "example": "INJ-01"
+     },
+     "defectName": {
+      "type": "string",
+      "example": "가스"
+     },
+     "nameKo": {
+      "type": "string"
+     },
+     "nameVi": {
+      "type": "string"
+     },
+     "defectQty": {
+      "type": "number",
+      "example": 3
+     },
+     "defectDescription": {
+      "type": "string"
+     }
+    }
    },
    "InspectionResultConfirm": {
     "type": "object",
@@ -7258,7 +7310,7 @@
       "items": {
        "$ref": "#/components/schemas/InspectionDefectInput"
       },
-      "description": "⭐ 선택이다 — IQC 를 확정으로 저장해도 생략할 수 있다(사용자 결정 2026-11-10). 실으면 결과와 한 트랜잭션에서 불량 기록(원천 IQC · 수입검사 공정)으로 남는다. IQC 가 아닌 결과에 실으면 400 INVALID. 1줄 이상은 overallJudgmentCode=REJECTED 이거나 rejectedQty 가 0 보다 클 때만 받는다(아니면 400 INVALID · 장부 P-48 · omf-all-around#122 · #205). 확정으로 저장하면서 실으면 불량 수량 합계가 rejectedQty 와 같아야 한다(omf-all-around#205). 서버 선행 · 장부 P-42 · omf-all-around#106"
+      "description": "⭐ 선택이다 — IQC 를 확정으로 저장해도 생략할 수 있다(사용자 결정 2026-11-10). 실으면 결과와 한 트랜잭션에서 불량 기록(원천 IQC · 수입검사 공정)으로 남는다. IQC 가 아닌 결과에 실으면 400 INVALID. 1줄 이상은 overallJudgmentCode=REJECTED 이거나 rejectedQty 가 0 보다 클 때만 받는다(아니면 400 INVALID · 장부 P-48 · omf-all-around#122 · #205). 확정으로 저장하면서 실으면 불량 수량 합계가 rejectedQty 와 같아야 한다(omf-all-around#205). 서버 선행 · 장부 P-42 · omf-all-around#106 ⭐ 출하 OQC(지시서 대상 새 흐름)도 받는다(사용자 결정 2026-12-09) — 불량 기록(원천 OQC · 출하검사 공정)으로 남는다. overallJudgmentCode=REJECTED 일 때만(아니면 400 defects INVALID). 줄마다 defectQty 는 0 초과 · defectCodeId 는 사용 중인 상세 코드이고, 수량은 발견한 불량 개수라 합계를 불합격 · 검사 수량과 맞추지 않는다. LOT 은 매칭 LOT 이 하나일 때만 붙는다. 그 밖의 OQC · PQC 결과는 지금처럼 400 이다."
      },
      "judgmentChangeReason": {
       "type": "string",
@@ -7369,7 +7421,7 @@
       "items": {
        "$ref": "#/components/schemas/InspectionDefectInput"
       },
-      "description": "⭐ IQC 불합격 사유의 임시 저장. 실으면 그 회차의 IQC 불량 기록을 이 값으로 갈아 끼우고(빈 배열이면 지운다), 생략하면 손대지 않는다. 1줄 이상은 IQC 결과이면서 판정(본문, 없으면 저장값)이 REJECTED 이거나 불합격 수량(본문, 없으면 저장값)이 0 보다 클 때만 — 아니면 400 INVALID(합계는 확정이 맞춘다 · omf-all-around#205). 갈아 끼울 기록에 수리 이력(수리 결과·수리 실행)이 붙어 있으면 지우지 않고 400 STATE_LOCKED. 작성중 회차의 기록은 불량 집계·기간 목록에 잡히지 않는다(확정이 갈아 끼우거나 지운다). 서버 선행 · 장부 P-48 · omf-all-around#122"
+      "description": "⭐ IQC 불합격 사유의 임시 저장. 실으면 그 회차의 IQC 불량 기록을 이 값으로 갈아 끼우고(빈 배열이면 지운다), 생략하면 손대지 않는다. 1줄 이상은 IQC 결과이면서 판정(본문, 없으면 저장값)이 REJECTED 이거나 불합격 수량(본문, 없으면 저장값)이 0 보다 클 때만 — 아니면 400 INVALID(합계는 확정이 맞춘다 · omf-all-around#205). 갈아 끼울 기록에 수리 이력(수리 결과·수리 실행)이 붙어 있으면 지우지 않고 400 STATE_LOCKED. 작성중 회차의 기록은 불량 집계·기간 목록에 잡히지 않는다(확정이 갈아 끼우거나 지운다). 서버 선행 · 장부 P-48 · omf-all-around#122 ⭐ 출하 OQC(지시서 대상 새 흐름)도 같은 모양으로 받는다(사용자 결정 2026-12-09) — 실으면 그 결과의 OQC 불량 기록을 갈아 끼우고(빈 배열이면 지운다), 생략하면 그대로 둔다. 1줄 이상은 판정(본문, 없으면 저장값)이 REJECTED 일 때만(아니면 400 defects INVALID). 합계는 맞추지 않는다. 판정을 REJECTED 가 아닌 값으로 고치면 defects 를 싣지 않아도 남아 있던 기록을 지운다 — 출하 OQC 는 검사자가 확정하지 않고 출하 완료가 확정한다."
      },
      "fourMChange": {
       "type": [
@@ -8487,7 +8539,7 @@
      "defectCodeId",
      "defectQty"
     ],
-    "description": "IQC 불합격 사유 한 줄 — 확정으로 태어나는 저장(오프라인 큐)이 결과와 함께 싣는다(서버 선행 · 장부 P-42). defectCodeId 는 사용 중인 상세 코드다 — 대분류 · 사용 중지 코드는 400 defects[i].defectCodeId INVALID(사용자 결정 2026-12-09). 검사 기준의 불량코드 목록 밖 코드는 받는다.",
+    "description": "IQC 불합격 사유 한 줄 — 확정으로 태어나는 저장(오프라인 큐)이 결과와 함께 싣는다(서버 선행 · 장부 P-42). defectCodeId 는 사용 중인 상세 코드다 — 대분류 · 사용 중지 코드는 400 defects[i].defectCodeId INVALID(사용자 결정 2026-12-09). 검사 기준의 불량코드 목록 밖 코드는 받는다. 출하 OQC 불합격 사유도 이 모양이다.",
     "properties": {
      "defectCodeId": {
       "type": "integer",

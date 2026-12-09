@@ -30,6 +30,7 @@ function resultRow(overrides: Partial<InspectionResultRow> = {}): InspectionResu
     version_no: 1,
     confirm_cycle: null,
     worker: { worker_name: '검사원' },
+    defect_record: [],
     inspection_request: {
       inspection_request_no: 'IR-2026-0907-0001',
       inspection_type_code: 'IQC',
@@ -70,6 +71,19 @@ describe('InspectionResult 뷰', () => {
     expect(view).not.toHaveProperty('overallJudgmentCode');
     expect(view.statusCode).toBe('DRAFT');
     expect(view).not.toHaveProperty('confirmedAt');
+  });
+
+  it('defects 는 그 결과의 불량 기록이다 — 없으면 빈 배열, 비어 있는 이름·내용은 키를 생략한다', () => {
+    expect(inspectionResultView(resultRow()).defects).toEqual([]);
+
+    const view = inspectionResultView(resultRow({
+      defect_record: [{
+        defect_record_id: 9n, defect_code_id: 5n, defect_qty: new Prisma.Decimal(3), defect_description: null,
+        defect_code: { defect_code: 'INJ-01', defect_name: '가스', name_ko: null, name_vi: 'Gas' },
+      }],
+    }));
+
+    expect(view.defects).toEqual([{ defectRecordId: 9, defectCodeId: 5, defectCode: 'INJ-01', defectName: '가스', nameVi: 'Gas', defectQty: 3 }]);
   });
 
   it('inspectorName 은 검사자(작업자) 조인에서 파생한다(omf-all-around#85 · P-76)', () => {

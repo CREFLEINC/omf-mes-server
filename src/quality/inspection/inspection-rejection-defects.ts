@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   DefectRecordWriteService,
   InspectionDefectInput,
+  InspectionDefectSource,
   PreparedInspectionDefects,
 } from '../defect/defect-record-write.service';
 import type { InspectionResultCreate } from './inspection-result-write-input';
@@ -203,7 +204,7 @@ async function replaceIqcDefectsWithin(
     actor: { appUserId?: number; workerId?: bigint | null };
   },
 ): Promise<void> {
-  await removeIqcDefectsWithin(tx, input.inspectionResultId);
+  await removeResultDefectsWithin(tx, input.inspectionResultId, IQC);
   if (input.prepared === null) return;
   await defects.writeInspectionDefectsWithin(
     tx,
@@ -219,10 +220,17 @@ async function replaceIqcDefectsWithin(
   );
 }
 
-/** ⛔ 수리 이력이 붙은 기록은 지우지 않는다 — FK(`NoAction`)가 500 으로 새기 전에 400 으로 막는다. */
-async function removeIqcDefectsWithin(tx: Prisma.TransactionClient, inspectionResultId: bigint): Promise<void> {
+/**
+ * 그 결과에 본문 사유로 남긴 기록(원천 IQC · OQC)을 지운다 — 출하 OQC(`oqc-result-defects.ts`)도 쓴다.
+ * ⛔ 수리 이력이 붙은 기록은 지우지 않는다 — FK(`NoAction`)가 500 으로 새기 전에 400 으로 막는다.
+ */
+export async function removeResultDefectsWithin(
+  tx: Prisma.TransactionClient,
+  inspectionResultId: bigint,
+  sourceCode: InspectionDefectSource,
+): Promise<void> {
   const rows = await tx.defect_record.findMany({
-    where: { inspection_result_id: inspectionResultId, source_type_code: IQC },
+    where: { inspection_result_id: inspectionResultId, source_type_code: sourceCode },
     select: { defect_record_id: true },
   });
   if (rows.length === 0) return;

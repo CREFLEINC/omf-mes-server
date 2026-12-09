@@ -8,7 +8,7 @@ import { prepareDraftDefects, replaceDraftDefectsWithin } from './inspection-rej
 
 /** omf-all-around#122 — 작성중 저장(PUT)이 IQC 불합격 사유를 그 회차의 불량 기록으로 갈아 끼운다(장부 P-48). */
 const ROW = { defectCodeId: 5, defectQty: 3, defectDescription: '찍힘' };
-const PREPARED: PreparedInspectionDefects = { rows: [ROW], processId: 77n, uomId: 2 };
+const PREPARED: PreparedInspectionDefects = { rows: [ROW], processId: 77n, uomId: 2, sourceCode: 'IQC' };
 
 function defectsService() {
   return {

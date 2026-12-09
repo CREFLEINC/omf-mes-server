@@ -29,7 +29,9 @@ function harness(options: {
           ? options.iqcProcess === false
             ? null
             : { process_id: 70n, is_active: true }
-          : { process_id: where.process_id },
+          : where.process_code === 'OQC'
+            ? { process_id: 71n, is_active: true }
+            : { process_id: where.process_id },
     },
     defect_code: { findUnique: async () => options.defectCode ?? { is_active: true, parent_defect_code_id: 3n } },
     uom: { findUnique: async () => ({ uom_id: 1n }) },
@@ -152,6 +154,19 @@ describe('DefectRecordWriteService', () => {
     expect(firstError(error)).toMatchObject({ field: 'defects[0].defectQty', code: 'RANGE' });
   });
 
+  it('출하검사(OQC) 사유는 출하검사 공정과 OQC 원천으로 준비한다 — 원천을 안 주면 수입검사다', async () => {
+    const { service } = harness();
+
+    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1, 'OQC')).resolves.toMatchObject({
+      processId: 71n,
+      sourceCode: 'OQC',
+    });
+    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1)).resolves.toMatchObject({
+      processId: 70n,
+      sourceCode: 'IQC',
+    });
+  });
+
   it('검사 결과 본문의 사유에 대분류·사용 중지 코드를 실으면 400 defects[i].defectCodeId 다', async () => {
     for (const defectCode of [{ is_active: true, parent_defect_code_id: null }, { is_active: false, parent_defect_code_id: 3n }]) {
       const { service } = harness({ defectCode });
@@ -167,7 +182,7 @@ describe('DefectRecordWriteService', () => {
 
     await service.writeInspectionDefectsWithin(
       tx as never,
-      { rows: [{ defectCodeId: 5, defectQty: 2, defectDescription: '찍힘' }], processId: 70n, uomId: 1 },
+      { rows: [{ defectCodeId: 5, defectQty: 2, defectDescription: '찍힘' }], processId: 70n, uomId: 1, sourceCode: 'IQC' },
       { inspectionResultId: 40n, lotId: 20n, workOrderId: null, detectedAt: new Date('2026-10-16T02:00:00Z') },
       { workerId: 8n },
     );
