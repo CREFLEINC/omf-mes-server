@@ -107,11 +107,11 @@ export class WipLotFixture {
     this.ids.itemX = await item('X', 'FINISHED');
     this.ids.itemOth = await item('OTH', 'FINISHED');
 
-    const process = async (code: string, name: string) => (await ensure(
+    const process = async (code: string, name: string, nameVi: string | null = null) => (await ensure(
       () => p.process.findFirst({ where: { process_code: `${P}-${code}` } }),
-      () => p.process.create({ data: { process_code: `${P}-${code}`, process_name: name, process_type_code: 'MACHINING' } }),
+      () => p.process.create({ data: { process_code: `${P}-${code}`, process_name: name, name_vi: nameVi, process_type_code: 'MACHINING' } }),
     )).process_id;
-    this.ids.p10 = await process('P10', '가공');
+    this.ids.p10 = await process('P10', '가공', 'Gia công');
     this.ids.p20 = await process('P20', '조립');
     this.ids.p30 = await process('P30', '포장');
 

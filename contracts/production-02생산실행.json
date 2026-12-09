@@ -9704,11 +9704,25 @@
        "null"
       ]
      },
+     "processNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공정 베트남어 이름(공정 마스터 nameVi) — 베트남어 화면(POP 포함)이 processName 대신 보인다. 없으면 null 이고 화면은 processName 을 보인다. 사용자 결정 2026-12-10"
+     },
      "lineName": {
       "type": [
        "string",
        "null"
       ]
+     },
+     "lineNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "생산라인 베트남어 이름(설비 그룹 nameVi) — 없으면 null 이고 화면은 lineName 을 보인다. 사용자 결정 2026-12-10"
      },
      "lastIssuedAt": {
       "type": "string",
@@ -17211,6 +17225,14 @@
       "type": "string",
       "description": "앞 공정의 공정 마스터 이름",
       "example": "가공"
+     },
+     "processNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "앞 공정의 베트남어 이름(공정 마스터 nameVi) — 베트남어 화면(POP 마감의 재공 부족 안내 포함)이 processName 대신 보인다. 없으면 null 이고 화면은 processName 을 보인다. 사용자 결정 2026-12-10",
+      "example": "Gia công"
      }
     },
     "description": "W/O 공정의 바로 앞 공정(피처 018 FR-009a · K-3) — 반제품 후보·반제품 대조가 같은 판정을 쓴다"
