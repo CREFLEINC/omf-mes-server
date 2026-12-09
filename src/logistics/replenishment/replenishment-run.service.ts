@@ -1,8 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ReplenishmentExecution } from './replenishment-execution';
+import { productionWarehousePlant } from './replenishment-rules';
 
 export interface ReplenishmentRunQuery {
   plantId: unknown;
@@ -27,7 +30,25 @@ const RUN_INCLUDE = {
  */
 @Injectable()
 export class ReplenishmentRunService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly execution: ReplenishmentExecution,
+  ) {}
+
+  /**
+   * 지금 실행(관리웹) — 실행 시각·오늘 실행 여부와 상관없이 이 생산 창고 하나를 지금 시각으로 돌린다. 러너와 같은 판단·요청 생성이다.
+   * 실패도 러너처럼 `FAILED` 기록을 남기고 그 기록을 돌려준다.
+   */
+  async runNow(warehouseId: number, appUserId: number): Promise<ReplenishmentRunView> {
+    const id = BigInt(warehouseId);
+    const plantId = await productionWarehousePlant(this.prisma, id, 'warehouseId');
+    const plant = await this.prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
+    const now = new Date();
+    const runId = await this.execution.run(plantId, id, localDate(now, plant.timezone_code), now, { code: 'MANUAL', appUserId });
+    if (runId === undefined) throw new InternalServerErrorException('자동 보충 실행 기록을 남기지 못했습니다.');
+    const row = await this.prisma.replenishment_run.findUniqueOrThrow({ where: { replenishment_run_id: runId }, include: RUN_INCLUDE });
+    return runView(row, await triggerUserNames(this.prisma, [row]));
+  }
 
   async list(query: ReplenishmentRunQuery): Promise<PagedResponse<unknown>> {
     const page = pageRequest({ page: num(query.page), size: num(query.size) });
@@ -57,34 +78,41 @@ export class ReplenishmentRunService {
     ]);
     const names = await triggerUserNames(this.prisma, rows);
     return pagedResponse(
-      rows.map((row) => ({
-        replenishmentRunId: Number(row.replenishment_run_id),
-        productionWarehouseId: Number(row.warehouse_id),
-        productionWarehouseCode: row.warehouse.warehouse_code,
-        productionWarehouseName: row.warehouse.warehouse_name,
-        runDate: row.run_date.toISOString().slice(0, 10),
-        status: row.status_code,
-        startedAt: row.started_at.toISOString(),
-        finishedAt: row.finished_at?.toISOString() ?? null,
-        checkedItemCount: row.checked_item_count,
-        createdRequestCount: row.created_request_count,
-        errorText: row.error_text,
-        ...triggerView(row, names),
-        lines: row.replenishment_run_line.map((line) => ({
-          itemId: Number(line.item_id),
-          itemCode: line.item.item_code,
-          itemName: line.item.item_name,
-          resultCode: line.result_code,
-          usableQty: line.usable_qty.toNumber(),
-          requestedQty: line.requested_qty.toNumber(),
-          shortageQty: line.shortage_qty.toNumber(),
-          issueRequestNo: line.material_issue_request?.issue_request_no ?? null,
-        })),
-      })),
+      rows.map((row) => runView(row, names)),
       total,
       page,
     );
   }
+}
+
+export type ReplenishmentRunView = ReturnType<typeof runView>;
+
+/** 계약 `ReplenishmentRun` — 목록과 지금 실행 응답이 같이 쓴다. */
+function runView(row: Prisma.replenishment_runGetPayload<{ include: typeof RUN_INCLUDE }>, names: Map<bigint, string>) {
+  return {
+    replenishmentRunId: Number(row.replenishment_run_id),
+    productionWarehouseId: Number(row.warehouse_id),
+    productionWarehouseCode: row.warehouse.warehouse_code,
+    productionWarehouseName: row.warehouse.warehouse_name,
+    runDate: row.run_date.toISOString().slice(0, 10),
+    status: row.status_code,
+    startedAt: row.started_at.toISOString(),
+    finishedAt: row.finished_at?.toISOString() ?? null,
+    checkedItemCount: row.checked_item_count,
+    createdRequestCount: row.created_request_count,
+    errorText: row.error_text,
+    ...triggerView(row, names),
+    lines: row.replenishment_run_line.map((line) => ({
+      itemId: Number(line.item_id),
+      itemCode: line.item.item_code,
+      itemName: line.item.item_name,
+      resultCode: line.result_code,
+      usableQty: line.usable_qty.toNumber(),
+      requestedQty: line.requested_qty.toNumber(),
+      shortageQty: line.shortage_qty.toNumber(),
+      issueRequestNo: line.material_issue_request?.issue_request_no ?? null,
+    })),
+  };
 }
 
 /** 실행 방식 칸 — 목록과 설정의 `lastRun` 이 같이 쓴다. 지금 실행이면 실행한 계정 이름을 싣는다. */

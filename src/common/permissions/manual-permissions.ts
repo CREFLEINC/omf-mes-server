@@ -53,6 +53,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/material-issue-requests/{materialIssueRequestId}:close-remaining': ['W-02-12'],
   'GET /logistics/replenishment-settings': ['W-02-12'],
   'PUT /logistics/replenishment-settings/warehouses/{warehouseId}': ['W-02-12'],
+  'POST /logistics/replenishment-settings/warehouses/{warehouseId}:run': ['W-02-12'],
   // 쓸 수 있는 양 — W-02-10 품목 줄의 남은 수량(omf-all-around#232).
   'GET /logistics/material-issue-requests/free-stock': ['W-02-10'],
 

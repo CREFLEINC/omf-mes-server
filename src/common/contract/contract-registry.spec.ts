@@ -92,8 +92,9 @@ describe('ContractRegistry', () => {
   // 검사기준 버전 원본 파일 붙이기·빼기 둘(사용자 결정 2026-12-07): 677.
   // 자재 투입 취소 `:cancel`(omf-all-around#479): 678.
   // W/O 작업 기록 `work-log`(POP 작업 이력 · 사용자 결정 2026-12-09): 679.
-  it('계약 7파일에서 오퍼레이션 679건을 적재한다', () => {
-    expect(registry.size).toBe(679);
+  // 자동 보충 지금 실행 `:run`(omf-all-around#230 후속): 680.
+  it('계약 7파일에서 오퍼레이션 680건을 적재한다', () => {
+    expect(registry.size).toBe(680);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

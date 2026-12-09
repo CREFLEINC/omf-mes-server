@@ -105,7 +105,7 @@ export class ReplenishmentRunner implements OnApplicationBootstrap, OnApplicatio
       if (!isDue(clock, runTimeOf.get(warehouseId) ?? plantDefault.runTime, ranToday.has(warehouseId))) continue;
       // 30초마다 리스를 늘린다 — 남이 가져갔으면 이 회차를 접는다(다른 인스턴스가 이어 돈다).
       if (!(await this.keepLease())) break;
-      if (await this.execution.run(plantId, warehouseId, today, now)) ran += 1;
+      if ((await this.execution.run(plantId, warehouseId, today, now)) !== undefined) ran += 1;
     }
     return ran;
   }
