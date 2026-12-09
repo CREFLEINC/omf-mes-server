@@ -77,6 +77,15 @@
       "description": "아직 편성되지 않은 것만 — 「편성 여부」 필터"
      },
      {
+      "name": "excludeCancelled",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "example": true
+      },
+      "description": "취소된 수주를 뺀다 — 응답 shipStatusCode 가 CANCELLED 인 것(헤더 취소이거나 살아 있는 라인이 0). 없거나 false 면 거르지 않는다"
+     },
+     {
       "name": "q",
       "in": "query",
       "schema": {

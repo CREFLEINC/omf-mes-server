@@ -385,6 +385,36 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
     ]);
   });
 
+  // ── 취소 제외 · excludeCancelled(W-04-01 출하작업지시 생성) ─────────────────
+  it('⭐ excludeCancelled=true 는 헤더 취소·라인 전부 취소 수주를 뺀다', async () => {
+    const body = await list(`${PROGRESS}&excludeCancelled=true`);
+
+    expect(idsOf(body)).toEqual([pg.DONE, pg.PART, pg.NONE]);
+    expect(body.page.total).toBe(3);
+  });
+
+  it('⭐ excludeCancelled 는 progress 와 함께 걸린다', async () => {
+    const open = await list(`${PROGRESS}&progress=OPEN&excludeCancelled=true`);
+    const completed = await list(`${PROGRESS}&progress=COMPLETED&excludeCancelled=true`);
+
+    expect(idsOf(open)).toEqual([pg.PART, pg.NONE]);
+    expect(idsOf(completed)).toEqual([pg.DONE]);
+  });
+
+  it('⭐ excludeCancelled=false 는 거르지 않는다', async () => {
+    const body = await list(`${PROGRESS}&excludeCancelled=false`);
+
+    expect(idsOf(body)).toEqual([pg.ALLCXL, pg.CXL, pg.DONE, pg.PART, pg.NONE]);
+  });
+
+  it('⛔ excludeCancelled 가 true·false 가 아니면 400 이다', async () => {
+    const rejected = await request(app.getHttpServer())
+      .get(`${BASE}?${PROGRESS}&excludeCancelled=yes`)
+      .set('Cookie', cookie)
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'excludeCancelled' })]);
+  });
+
   // ── 헬퍼 ────────────────────────────────────────────────────────────────
   async function list(query: string): Promise<ListBody> {
     const response = await request(app.getHttpServer())
