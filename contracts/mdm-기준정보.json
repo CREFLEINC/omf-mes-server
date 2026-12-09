@@ -17806,7 +17806,7 @@
      "lookup"
     ],
     "summary": "교대 목록",
-    "description": "교대(mdm.shift) 선택 목록 — 4M 자원배정(W-02-03)의 plannedShiftId 원천. 교대는 공장 단위 정의라(uq_shift = plant_id + shift_code) 공장으로 거른다 — 라인·계획일시 축은 테이블에 없다. 근거: omf-mes#202",
+    "description": "교대(mdm.shift) 선택 목록 — 4M 자원배정(W-02-03)의 plannedShiftId 원천. 교대는 공장 단위 정의라(uq_shift = plant_id + shift_code) 공장으로 거른다 — 라인·계획일시 축은 테이블에 없다. 근거: omf-mes#202 · POP 단말도 읽는다 — 단말 공장의 사용 중인 교대만 답한다(plantId 는 생략할 수 있고 다른 공장이면 401, includeInactive 는 무시한다). 교대 시작 뒤 작업자 확인에 쓴다",
     "parameters": [
      {
       "name": "q",
