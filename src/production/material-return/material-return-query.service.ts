@@ -23,6 +23,8 @@ interface ItemRef { itemId: number; itemCode: string; itemName: string }
 /** 계약 `MaterialReturnWorkOrder`(§2). */
 export interface MaterialReturnWorkOrder {
   workOrderId: number; workOrderNo: string; item: ItemRef; processName: string | null; lineName: string | null;
+  /** 베트남어 화면이 한국어 이름 대신 보인다 — 없으면 null 이고 화면이 한국어 이름을 쓴다. */
+  processNameVi: string | null; lineNameVi: string | null;
   lastIssuedAt: string; finalized: boolean; returnableLotCount: number; unprintedLotCount: number;
   /** 나간 자재 요약 — 가장 최근 출고 LOT 의 자재 품목 + 나머지 자재 품목 수. */
   returnableMaterial: { item: ItemRef; otherItemCount: number };
@@ -87,7 +89,8 @@ export class MaterialReturnQueryService {
     const items = rows.map((row) => ({
       workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no,
       item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
-      processName: row.process_name, lineName: row.line_name, lastIssuedAt: row.last_issued_at.toISOString(),
+      processName: row.process_name, lineName: row.line_name, processNameVi: row.process_name_vi, lineNameVi: row.line_name_vi,
+      lastIssuedAt: row.last_issued_at.toISOString(),
       finalized: finalized.has(row.work_order_id), returnableLotCount: Number(row.lot_count), unprintedLotCount: unprinted.get(row.work_order_id) ?? 0,
       returnableMaterial: {
         item: { itemId: Number(row.material_item_id), itemCode: row.material_item_code, itemName: row.material_item_name },
@@ -174,7 +177,7 @@ export class MaterialReturnQueryService {
       item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName },
       uom: { uomId: Number(facts.uomId), uomCode: facts.uomCode, decimalScale: facts.decimalScale },
       returnableQty: facts.returnable.toNumber(),
-      workOrder: { workOrderId: Number(facts.issue.workOrderId), workOrderNo: facts.issue.workOrderNo, finalized: facts.finalized },
+      workOrder: { workOrderId: Number(facts.holder.workOrderId), workOrderNo: facts.holder.workOrderNo, finalized: facts.finalized },
       issueWarehouse: { warehouseId: Number(facts.issue.sourceWarehouseId), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
       labelUnprinted: unprinted.has(facts.lotId),
     };

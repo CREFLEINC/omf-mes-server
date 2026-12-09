@@ -1,0 +1,98 @@
+/**
+ * W/O 자재 넘김 × 피킹 지시서(W/O 배포 자재 부족 개편 ⑥-4 · 사용자 결정 2026-12-10).
+ *
+ * 넘겨받은 만큼 받은 W/O 의 지시서가 맡는 양이 준다. 요청이 다 채워지면 아무것도 집지 않은 지시서는 취소되고,
+ * 넘김을 취소하면 지시서가 다시 나온다. 이미 집은 지시서는 건드리지 않는다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { WholeLotFixture } from './support/whole-lot-fixture';
+
+const PREFIX = `WTP${randomUUID().slice(0, 6)}`;
+
+describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: WholeLotFixture;
+  let final: string;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new WholeLotFixture(app, prisma, PREFIX);
+    await fx.setup();
+    final = await fx.account('F', ['W-02-05', 'W-02-05-FINAL']);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  /** 같은 라인의 두 W/O(X 50 씩) — 보내는 W/O 는 LOT 하나(50)를 통째로 출고받았고, 받는 W/O 는 지시서가 열려 있다. 창고에는 LOT 하나(`stock`)가 남아 있다. */
+  async function pair(stock = 50) {
+    const s = await fx.scene();
+    const first = await fx.lot(s.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    const second = await fx.lot(s.l1, 'X', stock, '2026-10-02T00:00:00Z');
+    const from = await fx.released(s.lineId, 'X50');
+    await fx.pickLot(from.orderId, first.lotNo).expect(200);
+    const preview = await fx.preview(from.orderId).expect(200);
+    await fx.complete(from.orderId, { token: preview.body.token }).expect(200);
+    const to = await fx.released(s.lineId, 'X50');
+    return { from, to, sentLot: first, stockLot: second };
+  }
+  const adjustments = (workOrderId: bigint) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', final).set('Idempotency-Key', randomUUID());
+  const handOver = (from: bigint, to: bigint, lotId: bigint, qty: number) =>
+    adjustments(from).send({ kind: 'TRANSFER', lotId: Number(lotId), qty, toWorkOrderId: Number(to) });
+  const cancel = (workOrderId: bigint, adjustmentId: number) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments/${adjustmentId}:cancel`).set('Cookie', final).set('Idempotency-Key', randomUUID()).send();
+  /** 그 요청의 지시서 상태(만든 순서)와 그 지시서가 맡는 X 의 양. */
+  const orders = async (requestId: bigint) => (await fx.pickings(requestId)).sort((a, b) => (a.picking_order_id < b.picking_order_id ? -1 : 1));
+  const statuses = async (requestId: bigint) => (await orders(requestId)).map((order) => order.status_code);
+  const requested = async (orderId: bigint | number) => {
+    const detail = await fx.detail(Number(orderId)).expect(200);
+    return (detail.body.items as { itemId: number; requestedQty: number }[]).find((item) => item.itemId === Number(fx.items.X))?.requestedQty;
+  };
+
+  it('덜 채워졌으면 지시서는 남고 맡는 양만 준다(50 → 30) — 다 채워지면 아무것도 집지 않은 지시서는 취소되고, 넘김을 취소하면 지시서가 다시 나와 요청 전량을 맡는다', async () => {
+    const { from, to, sentLot } = await pair();
+    const requestId = to.request.material_issue_request_id;
+    expect(await requested(to.orderId)).toBe(50);
+
+    const part = await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 20).expect(201);
+    expect(await statuses(requestId)).toEqual(['REGISTERED']);
+    expect(await requested(to.orderId)).toBe(30);
+    await cancel(from.workOrderId, part.body.adjustmentId).expect(200);
+    // 열린 지시서가 그대로 남은 양을 맡는다 — 새 지시서를 내지 않는다.
+    expect(await statuses(requestId)).toEqual(['REGISTERED']);
+    expect(await requested(to.orderId)).toBe(50);
+
+    const whole = await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 50).expect(201);
+    expect(await statuses(requestId)).toEqual(['CANCELLED']);
+    // 요청은 닫지 않는다 — 넘김을 취소하면 다시 창고에서 나가야 한다.
+    expect((await fx.requests(to.workOrderId))[0]).toMatchObject({ status_code: 'REGISTERED', closed_at: null });
+
+    await cancel(from.workOrderId, whole.body.adjustmentId).expect(200);
+    expect(await statuses(requestId)).toEqual(['CANCELLED', 'REGISTERED']);
+    expect(await requested((await orders(requestId))[1].picking_order_id)).toBe(50);
+  });
+
+  it('이미 집은 지시서는 요청이 다 채워져도 취소하지 않는다 — 30 을 집은 뒤 남은 20 을 넘겨받으면 집은 양은 그대로이고 맡는 양이 집은 양(30)이 된다', async () => {
+    const { from, to, sentLot, stockLot } = await pair(30);
+    await fx.pickLot(to.orderId, stockLot.lotNo).expect(200);
+
+    await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 20).expect(201);
+
+    expect(await statuses(to.request.material_issue_request_id)).toEqual(['REGISTERED']);
+    expect((await fx.lines(to.orderId)).filter((line) => line.picked_qty.gt(0)).map((line) => line.picked_qty.toNumber())).toEqual([30]);
+    expect(await requested(to.orderId)).toBe(30);
+  });
+});

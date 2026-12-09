@@ -6,7 +6,7 @@ import { WIP_LOT_TYPE, WipReconcileFacts, isWipReconcileTarget, wipReconcileOfIn
 import { localDate } from '../../planning/production-plan/plan-window';
 import { converter } from './final-close-sources';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
-import { WipSourceOperation, wipSourceOperations } from './wip-source-operation';
+import { WipSourceOperation, wipSourceOperations, wipSourceOperationView } from './wip-source-operation';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
@@ -68,7 +68,7 @@ export async function wipReconcileView(db: Pick<Db, 'item' | 'uom'>, facts: WipR
   ]);
   return {
     target: facts.target,
-    sourceOperation: { operationSeq: facts.sourceOperation.operationSeq, processCode: facts.sourceOperation.processCode, processName: facts.sourceOperation.processName },
+    sourceOperation: wipSourceOperationView(facts.sourceOperation),
     itemId: Number(facts.itemId), itemCode: item?.item_code ?? '', itemName: item?.item_name ?? '',
     uomId: Number(facts.uomId), uomCode: uom?.uom_code ?? '',
     producedQty: facts.producedQty.toNumber(), wipInputQty: facts.wipInputQty.toNumber(), shortageQty: facts.shortageQty.toNumber(),

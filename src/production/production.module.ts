@@ -8,6 +8,7 @@ import { DocumentStateModule } from '../core/document-state';
 import { LotRegistryModule } from '../core/lot';
 import { NumberingModule } from '../core/numbering';
 import { NotificationCoreModule } from '../core/notification';
+import { MaterialIssueRepicker } from '../core/material-issue/repick';
 import { PickingHandoverNotifier } from '../core/picking';
 import { OutboxModule } from '../core/outbox';
 import { SyncLease } from '../integration/erp/sync-lease';
@@ -113,6 +114,8 @@ import { WorkSessionService } from './work-session/work-session.service';
         ),
     },
     PickingHandoverNotifier,
+    // 넘김 취소 뒤 받은 W/O 의 피킹 지시를 다시 낸다(W/O 배포 자재 부족 개편 ⑥).
+    MaterialIssueRepicker,
     WorkOrderHandoverNotifier,
     WorkOrderQueryService,
     WorkOrderWriteService,

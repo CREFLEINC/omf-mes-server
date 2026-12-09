@@ -6,12 +6,14 @@ export interface WipSourceOperation {
   processId: bigint;
   processCode: string;
   processName: string;
+  /** 베트남어 화면이 processName 대신 보인다 — 없으면 null. */
+  processNameVi: string | null;
 }
 
 interface OperationRow {
   operation_seq: number;
   is_subcontract: boolean;
-  process: { process_id: bigint; process_code: string; process_name: string };
+  process: { process_id: bigint; process_code: string; process_name: string; name_vi: string | null };
 }
 
 /**
@@ -25,7 +27,7 @@ export function previousOperation(operations: readonly OperationRow[], seq: numb
   if (previous.is_subcontract) return null;
   return {
     operationSeq: previous.operation_seq, processId: previous.process.process_id,
-    processCode: previous.process.process_code, processName: previous.process.process_name,
+    processCode: previous.process.process_code, processName: previous.process.process_name, processNameVi: previous.process.name_vi,
   };
 }
 
@@ -40,7 +42,7 @@ export async function wipSourceOperations(
   });
   const siblings = await db.routing_operation.findMany({
     where: { routing_id: { in: [...new Set(targets.map((row) => row.routing_id))] } },
-    select: { routing_id: true, operation_seq: true, is_subcontract: true, process: { select: { process_id: true, process_code: true, process_name: true } } },
+    select: { routing_id: true, operation_seq: true, is_subcontract: true, process: { select: { process_id: true, process_code: true, process_name: true, name_vi: true } } },
   });
   return new Map(targets.map((target) => [
     target.routing_operation_id,
@@ -50,5 +52,7 @@ export async function wipSourceOperations(
 
 /** 계약 `WipSourceOperation` — 응답 모양. */
 export function wipSourceOperationView(operation: WipSourceOperation | null) {
-  return operation === null ? null : { operationSeq: operation.operationSeq, processCode: operation.processCode, processName: operation.processName };
+  return operation === null ? null : {
+    operationSeq: operation.operationSeq, processCode: operation.processCode, processName: operation.processName, processNameVi: operation.processNameVi,
+  };
 }

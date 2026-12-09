@@ -86,6 +86,18 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect(finalized.body.items).toEqual([expect.objectContaining({ workOrderId: Number(old.workOrderId), finalized: true })]);
   });
 
+  it('베트남어 이름 — 목록 줄이 공정 · 라인의 베트남어 이름을 함께 싣는다', async () => {
+    const wo = await fx.workOrder();
+    await fx.issue((await fx.lot('A')).lotId, 5, wo.workOrderId, { at: '2026-11-27T07:00:00.000Z' });
+
+    const response = await workOrders(wo.workOrderNo).expect(200);
+
+    expect(contractValidator(CONTRACT, 'GET /production/material-returns/work-orders')(response.body)).toBe(true);
+    expect(response.body.items).toEqual([expect.objectContaining({
+      processName: '반납검사공정', processNameVi: 'Công đoạn kiểm tra', lineName: '반납검사라인', lineNameVi: 'Dây chuyền kiểm tra',
+    })]);
+  });
+
   it('목록 줄의 나간 자재 — 가장 최근 출고 LOT 의 자재 품목(같은 시각이면 품목 코드 순)·나머지 품목 수, 다 반납한 품목은 세지 않는다', async () => {
     const material = async (wo: { workOrderNo: string; workOrderId: bigint }) => {
       const response = await workOrders(wo.workOrderNo).expect(200);

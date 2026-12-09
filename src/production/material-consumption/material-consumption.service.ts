@@ -12,6 +12,7 @@ import { workOrderIssueLines } from '../../core/material-issue/work-order-issues
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock, postInProcessInput } from './in-process-input';
@@ -25,7 +26,7 @@ export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰
 export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
 /** 투입 길(피처 018 FR-009c) — POP 경로는 스캔·목록만 받는다. 관리자 확인은 `POST …/wip-inputs` 만 쓴다. */
 export const POP_INPUT_PATHS = ['SCAN', 'LIST'] as const;
-/** 그 W/O 로 출고되지 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
+/** 그 W/O 로 출고되지도 넘겨받지도 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
 export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 
 /** 채번 문서 유형 — 규칙 미등재라 `DEFAULT_PREFIX` 의 `MC` 로 자동 등재된다(§3-11). */
@@ -75,6 +76,8 @@ interface Resolved {
   wip: boolean;
   /** 재공에 있는 생산 LOT 을 출고 없이 투입하는가 — 그렇다면 트랜잭션 안에서 재공 재고를 뺀다. 그 영업일(투입 시각의 공장 현지 날짜). */
   inProcessBusinessDate: string | null;
+  /** 출고가 아니라 받은 넘김으로 가진 자재 LOT 인가 — 그렇다면 트랜잭션 안에서 LOT 을 잡고 넘김이 살아 있는지 다시 본다. */
+  receivedByTransfer: boolean;
   actualUseProcessId: bigint | null;
   shopfloorReceiptLineId: bigint | null;
   plantId: bigint;
@@ -124,6 +127,10 @@ export class MaterialConsumptionService {
     // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
     if (resolved.wip) await assertWipRemainingWithin(tx, BigInt(body.lotId), body.inputQty);
+    // 넘김 취소는 받은 W/O 가 그 LOT 을 투입하기 전에만 된다 — 같은 LOT 자물쇠로 줄을 서서 취소가 먼저면 여기서 거절한다.
+    if (resolved.receivedByTransfer && !(await holdsReceivedLot(tx, BigInt(body.workOrderId), BigInt(body.lotId), true))) {
+      throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
+    }
     const created = await tx.material_consumption.create({
       data: {
         consumption_no: consumptionNo,
@@ -205,8 +212,11 @@ export class MaterialConsumptionService {
     // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
     // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
     // 자재 투입 스캔 끔 공정의 자재 LOT 은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
-    const unissued = !wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
+    const noIssue = !wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
       && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0;
+    // 넘겨받은 LOT 도 받는다(사용자 결정 2026-12-10) — 출고도 받은 넘김도 없을 때만 거절한다.
+    const receivedByTransfer = noIssue && (await holdsReceivedLot(this.prisma, BigInt(body.workOrderId), BigInt(body.lotId)));
+    const unissued = noIssue && !receivedByTransfer;
     // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
     // 이 W/O 로 출고된 LOT 은 지금처럼 출고분으로 본다(재공을 빼지 않는다).
     const inProcess = unissued && lot.lot_type_code === PRODUCTION_LOT_TYPE && (await hasInProcessStock(this.prisma, BigInt(body.lotId)));
@@ -223,6 +233,7 @@ export class MaterialConsumptionService {
       bomComponentId,
       wip,
       inProcessBusinessDate: inProcess ? localDate(occurredAt, plan.production_order.plant.timezone_code) : null,
+      receivedByTransfer,
       // 계약 ⌜서버가 이 W/O 의 공정으로 채운다⌝ — `routing_operation` 1홉이다(§3-6 ⓒ).
       actualUseProcessId: workOrder.routing_operation.process_id,
       shopfloorReceiptLineId: await this.receiptLineOf(body),
