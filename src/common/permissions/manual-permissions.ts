@@ -371,6 +371,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'DELETE /quality/inspection-plan-versions/{inspectionPlanVersionId}': ['W-06-02'],
   // 검사기준 엑셀 올리기(장부 P-140) — 같은 화면 헤더의 [엑셀 올리기]다.
   'POST /quality/inspection-plans:import': ['W-06-02'],
+  // 검사 기준 준비 상태(사용자 결정 2026-12-09) — 출하작업지시 생성(W-04-01)이 편성 전에 「OQC 검사 생략」 품목을 알린다.
+  // 검사기준 화면 권한이 없는 영업·출하 담당이 부르므로 W-06-02 가 아니다.
+  'GET /quality/inspection-plans:readiness': ['W-04-01'],
   // 검사기준 버전 도면 추가·바꾸기·빼기(omf-all-around#227) — 같은 화면 버전 상세 「도면」 탭이다.
   'POST /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings': ['W-06-02'],
   'PUT /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings/{attachmentId}': ['W-06-02'],
