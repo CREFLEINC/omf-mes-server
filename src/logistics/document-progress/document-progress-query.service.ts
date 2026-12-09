@@ -7,9 +7,11 @@ import { DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './do
 import {
   DocumentProgress,
   DocumentProgressDetail,
+  DocumentProgressLineRow,
   DocumentProgressRow,
   DocumentProgressStep,
   DocumentProgressStepInputs,
+  documentProgressItemsView,
   documentProgressSteps,
   documentProgressView,
   documentSuccessorsView,
@@ -41,6 +43,12 @@ interface ListableDelegate {
 
 /** `lot_id` 칸 자체가 없는 라인 표 — 있으면 lotId 필터를 그냥 넘길 때 Prisma 가 500 을 던진다. */
 const LOT_LESS_LINES = new Set(['purchase_order_line', 'material_issue_request_line']);
+
+/** 줄 표 7개 모두 `item`·`uom` 관계를 가진다 — 대표 품목이 «첫 줄»이라 줄 번호 순으로 읽는다. */
+const LINE_READ = {
+  include: { item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
+  orderBy: { line_no: 'asc' },
+};
 
 /** 목록 1건 — PR ③a. 필터·정렬·페이징 + 유형별 한 형태로 맞추기(I-5.md §5). */
 @Injectable()
@@ -94,10 +102,12 @@ export class DocumentProgressQueryService {
     if (row === null) throw new NotFoundException('없는 문서입니다.');
 
     const eligibility = await this.eligibility.evaluate(this.prisma, typeCode, documentId, { withSuccessorRows: true });
+    const progressRow = this.toRow(mapping, row);
     return {
-      progress: documentProgressView(typeCode, this.toRow(mapping, row), eligibility),
+      progress: documentProgressView(typeCode, progressRow, eligibility),
       steps: await this.steps(typeCode, mapping, documentId, row),
       successors: documentSuccessorsView(eligibility.successors),
+      items: documentProgressItemsView(progressRow.lines),
     };
   }
 
@@ -118,10 +128,10 @@ export class DocumentProgressQueryService {
   private includeOf(mapping: DocumentTypeMapping): Row {
     if (mapping.derivedFrom !== null) {
       const source = this.sourceOf(mapping);
-      return { [source.delegate]: source.lineDelegate === null ? true : { include: { [source.lineDelegate]: true } } };
+      return { [source.delegate]: source.lineDelegate === null ? true : { include: { [source.lineDelegate]: LINE_READ } } };
     }
     // 비파생 7종은 전부 lineDelegate 를 가진다(표 실측) — null 가지는 도달 불가(Prisma 가 include:{} 를 던진다).
-    return { [mapping.lineDelegate as string]: true };
+    return { [mapping.lineDelegate as string]: LINE_READ };
   }
 
   private orderBy(mapping: DocumentTypeMapping): Row[] {
@@ -143,6 +153,20 @@ export class DocumentProgressQueryService {
       statusCode: row.status_code as string,
       plannedQty: source.plannedColumn === null ? null : this.sumNullable(lines, source.plannedColumn),
       processedQty: source.processedColumn === null ? 0 : this.sumOf(lines, source.processedColumn),
+      lines: lines.map((line) => this.lineOf(source, line)),
+    };
+  }
+
+  private lineOf(source: DocumentTypeMapping, line: Row): DocumentProgressLineRow {
+    const planned = source.plannedColumn === null ? null : line[source.plannedColumn];
+    const item = line.item as { item_code: string; item_name: string };
+    return {
+      itemId: line.item_id as bigint,
+      itemCode: item.item_code,
+      itemName: item.item_name,
+      plannedQty: planned === null || planned === undefined ? null : Number(planned),
+      processedQty: source.processedColumn === null ? 0 : Number(line[source.processedColumn]),
+      unitCode: (line.uom as { uom_code: string }).uom_code,
     };
   }
 

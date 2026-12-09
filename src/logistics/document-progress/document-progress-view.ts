@@ -7,7 +7,7 @@ import {
 } from './cancel-eligibility.service';
 import { LogisticsDocumentType } from './document-type-registry';
 
-/** 계약 `DocumentProgress`. required 10 · 선택 4(전부 `[…,null]`) — 형제 `goods-issue-view.ts` 관행. */
+/** 계약 `DocumentProgress`. required 11 · 선택 5(전부 `[…,null]`) — 형제 `goods-issue-view.ts` 관행. */
 export interface DocumentProgress {
   documentTypeCode: LogisticsDocumentType;
   documentId: number;
@@ -24,6 +24,28 @@ export interface DocumentProgress {
   cancelApprovalRequestId?: number;
   /** ⛔ 채울 표가 없다 — 언제나 생략(I-5.md §5-1 · R-7 ⓑ 8). */
   screenId?: string;
+  itemCode?: string;
+  itemCount: number;
+}
+
+/** 계약 `DocumentProgressItem` — 전표 줄 하나. */
+export interface DocumentProgressItem {
+  itemCode: string;
+  itemName: string;
+  plannedQty: number;
+  processedQty: number;
+  unitCode: string;
+}
+
+/** 질의가 줄 표에서 뽑은 한 줄 — `line_no` 오름차순으로 온다. */
+export interface DocumentProgressLineRow {
+  itemId: bigint;
+  itemCode: string;
+  itemName: string;
+  /** 계획 칸이 없는 유형이거나 그 줄의 계획이 비었으면 `null`. */
+  plannedQty: number | null;
+  processedQty: number;
+  unitCode: string;
 }
 
 /** 질의 서비스가 유형마다 다른 물리 표에서 뽑아 맞춘 한 형태. */
@@ -36,6 +58,7 @@ export interface DocumentProgressRow {
   /** 라인 합계. 계획 칸이 없으면(스키마에 없거나 합이 전부 NULL) `null` — R-7 ⓐ 가 처리한다. */
   plannedQty: number | null;
   processedQty: number;
+  lines: DocumentProgressLineRow[];
 }
 
 export function documentProgressView(
@@ -63,7 +86,20 @@ export function documentProgressView(
     cancelApprovalRequestId:
       eligibility.cancelApprovalRequestId === undefined ? undefined : Number(eligibility.cancelApprovalRequestId),
     screenId: undefined,
+    itemCode: row.lines[0]?.itemCode,
+    itemCount: new Set(row.lines.map((line) => line.itemId)).size,
   });
+}
+
+/** 상세 `items` — 계획이 없으면 목록 합계와 같은 규칙(R-7 ⓐ)으로 계획 = 처리. */
+export function documentProgressItemsView(lines: DocumentProgressLineRow[]): DocumentProgressItem[] {
+  return lines.map((line) => ({
+    itemCode: line.itemCode,
+    itemName: line.itemName,
+    plannedQty: line.plannedQty ?? line.processedQty,
+    processedQty: line.processedQty,
+    unitCode: line.unitCode,
+  }));
 }
 
 /** 계약 `DocumentProgressStep.stepCode` — 전표의 진행 상태 4값과 같은 값집합(I-5.md §1-4 ⓗ). */
@@ -86,11 +122,12 @@ export interface DocumentSuccessor {
   qty: number;
 }
 
-/** 계약 `DocumentProgressDetail`. required 3 — 화면이 두 번 부르지 않는다. */
+/** 계약 `DocumentProgressDetail`. required 4 — 화면이 두 번 부르지 않는다. */
 export interface DocumentProgressDetail {
   progress: DocumentProgress;
   steps: DocumentProgressStep[];
   successors: DocumentSuccessor[];
+  items: DocumentProgressItem[];
 }
 
 /** §4 함수가 준 행 그대로(중복 구현 금지) — bigint 만 JSON 가능한 number 로 바꾼다. */
