@@ -5419,7 +5419,7 @@
       "schema": {
        "type": "boolean"
       },
-      "description": "참이면 저장 부족(만들 때 줄인 양) 또는 동적 부족(예정 > 가용)이 있는 요청만 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "참이면 부족이 있는 요청만 — 저장 부족, 생산 창고에서 나가는 활성 줄의 준비 상태 부족(줄 shortageQty), 그 밖 줄의 동적 부족(예정 > 가용). 근거: 피처 003 계획 기반 출고 요청 · W/O 배포 자재 부족 개편"
      },
      {
       "name": "releaseFailed",
@@ -26120,7 +26120,7 @@
      "shortageQtyTotal": {
       "type": "number",
       "minimum": 0,
-      "description": "줄 shortageQty(만들 때 줄인 양)의 합 — 목록이 줄을 싣지 않으므로. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "줄 shortageQty 의 합 — 목록이 줄을 싣지 않으므로. 근거: 피처 003 계획 기반 출고 요청 · W/O 배포 자재 부족 개편"
      },
      "dynamicShortageQtyTotal": {
       "type": "number",
@@ -26486,7 +26486,12 @@
       "type": "number",
       "minimum": 0,
       "example": 20,
-      "description": "만들 때 생산 창고의 쓸 수 있는 양(가용 − 출고 예정)에 걸려 줄인 양. 소요 = requestedQty + shortageQty. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "부족 = 만들 때 줄인 양(저장 값) + 생산 창고에서 나가는 활성 요청 줄이면 자재창고에도 없어 채울 수 없는 양 + 채울 날(출고 작업일 직전 근무일 = 생산일 D-2)이 지났는데 아직 생산 창고에 없는 양(들어오는 중 포함). 뒤의 둘은 읽을 때 계산한다 — 출고 작업일이 이른 줄부터 생산 창고 가용 → 들어오는 중 → 공장 자재창고 여유(가용 − 예정) 순으로 덮는다. 근거: W/O 배포 자재 부족 개편(사용자 결정 2026-12-09)"
+     },
+     "incomingQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "생산 창고에서 나가는 활성 요청 줄만 — 그 생산 창고로 들어오는 중인 창고 보충(미출고) 가운데 이 줄 몫. 출고 작업일이 이른 줄부터 나눈다. 그 밖 줄은 0. 조회 응답(목록·상세)만 싣는다. 근거: W/O 배포 자재 부족 개편(사용자 결정 2026-12-09)"
      },
      "pickedQty": {
       "type": "number",
@@ -26501,7 +26506,7 @@
      "dynamicShortageQty": {
       "type": "number",
       "minimum": 0,
-      "description": "지금 예정이 가용을 넘어 이 줄에 배분된 부족(파생 · FR-018). 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "지금 예정이 가용을 넘어 이 줄에 배분된 부족(파생 · FR-018). 생산 창고에서 나가는 활성 요청 줄은 0 이다 — 소요 전량 요청이라 shortageQty 가 부족을 맡는다. 근거: 피처 003 계획 기반 출고 요청 · W/O 배포 자재 부족 개편"
      },
      "itemCode": {
       "type": "string",
