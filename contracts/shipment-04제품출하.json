@@ -3758,7 +3758,7 @@
      },
      "message": {
       "type": "string",
-      "description": "화면이 그대로 보여도 되는 문장. 「어떻게 풀 것인가」를 담는다. 근거: 공유계약 G-3",
+      "description": "화면이 그대로 보여도 되는 문장. 「어떻게 풀 것인가」를 담는다. 근거: 공유계약 G-3 · 요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "example": "값"
      }
     },
@@ -5894,6 +5894,7 @@
       "example": "VERSION_CONFLICT"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "값"
      },
@@ -6217,6 +6218,7 @@
       "example": "VERSION_CONFLICT"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "값"
      },
