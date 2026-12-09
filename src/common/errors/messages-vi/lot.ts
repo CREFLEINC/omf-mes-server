@@ -100,4 +100,10 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   '작업자를 확인할 수 없습니다.': 'Không xác nhận được công nhân.',
   '작업자 사번이 필요합니다.': 'Cần mã nhân viên của công nhân.',
   '작업자 사번은 50자 이하여야 합니다.': 'Mã nhân viên tối đa 50 ký tự.',
+
+  // 보류 · 부적합 · 특채를 걸 수 없는 자재 LOT — 상태 이름은 화면을 따른다(대기 Chờ · 입하됨 Đã nhập hàng · 폐기 Đã hủy)
+  '아직 입하되지 않은 LOT입니다.': 'LOT này chưa nhập hàng.',
+  '아직 입하되지 않은 LOT입니다. (LOT {0})': 'LOT này chưa nhập hàng. (LOT {0})',
+  '폐기된 LOT입니다.': 'LOT này đã hủy.',
+  '폐기된 LOT입니다. (LOT {0})': 'LOT này đã hủy. (LOT {0})',
 };
