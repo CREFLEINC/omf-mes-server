@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, HttpStatus, Injectable } from '@nestjs/c
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
-import { ContractException } from '../errors';
+import { ContractException, messageLocale } from '../errors';
 import { contractOperationOf } from './contract.decorator';
 import { ContractValidator } from './contract-validator';
 
@@ -46,7 +46,9 @@ export class ContractValidationGuard implements CanActivate {
       : [];
     for (const name of filled) query[name] = OPEN_PERIOD;
     const validatedQuery = forwardTspl ? { ...query, format: 'png' } : query;
-    const errors = this.validator.validate(key, { body: request.body, query: validatedQuery, params });
+    const errors = this.validator.validate(
+      key, { body: request.body, query: validatedQuery, params }, messageLocale(request.headers['accept-language']),
+    );
     if (forwardTspl) query.format = 'tspl';
     for (const name of filled) delete query[name];
     if (errors.length > 0) {

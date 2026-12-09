@@ -1,6 +1,7 @@
 import type { ErrorObject } from 'ajv';
 
 import { ERROR_CODE } from '../errors';
+import { translateMessage } from '../errors/message-locale';
 import { ContractRegistry } from './contract-registry';
 import { ContractValidator, OPENAPI_FORMATS } from './contract-validator';
 import { toErrorItems } from './validation-error.mapper';
@@ -145,6 +146,50 @@ describe('계약 검증 오류 문구', () => {
       .toBe('workOrderId 칸은 정수여야 합니다. 정수로 보내세요.');
     expect(validator.validate('GET /production/work-orders/{workOrderId}', { params: { workOrderId: '1'.padEnd(21, '0') } })[0].message)
       .toBe('workOrderId 칸은 너무 크거나 작은 정수입니다. 대략 ±9.22×10^18 미만의 정수로 보내세요.');
+  });
+
+  it('베트남어 요청이면 keyword 마다 베트남어 문구다 — 한글 · 줄표 · 낫표가 없고, 기본 문구로 떨어지지 않고, 응답 필터가 다시 바꾸지 않는다', () => {
+    const vi = (keyword: string, path: string, params: Record<string, unknown>) =>
+      toErrorItems([error(keyword, path, params)], 'vi')[0].message;
+    const fallback = vi('oneOf', '/qty', {});
+    const messages = [
+      ...Object.entries(PARAMS).flatMap(([keyword, params]) => [vi(keyword, '/qty', params), vi(keyword, '', params)]),
+      ...['date', 'uuid', 'int64', 'email'].map((format) => vi('format', '/day', { format })),
+      vi('type', '/qty', { type: ['integer', 'null'] }),
+      vi('type', '/qty', { type: 'null' }),
+      vi('enum', '/kind', { allowedValues: [null] }),
+      vi('enum', '/kind', { allowedValues: ['A', null] }),
+    ];
+
+    expect(fallback).toBe('Giá trị của trường qty không khớp với tài liệu API. Hãy kiểm tra giá trị đã gửi rồi gửi lại.');
+    expect(messages.filter((message) => /[가-힣—–「」]/.test(message))).toEqual([]);
+    expect(messages.filter((message) => message.includes('không khớp với tài liệu API'))).toEqual([]);
+    expect(messages.filter((message) => translateMessage(message, 'vi') !== message)).toEqual([]);
+  });
+
+  it('베트남어 문구는 칸 이름 · 한계값 · 허용 값을 그대로 싣는다', () => {
+    const vi = (keyword: string, path: string, params: Record<string, unknown>) =>
+      toErrorItems([error(keyword, path, params)], 'vi')[0];
+    expect(vi('required', '', { missingProperty: 'workOrderId' })).toEqual({
+      scope: 'field', field: 'workOrderId', code: ERROR_CODE.REQUIRED, message: 'Thiếu trường workOrderId. Hãy điền giá trị rồi gửi lại.',
+    });
+    expect(vi('type', '/moldId', { type: 'integer' }).message).toBe('Trường moldId phải là số nguyên. Hãy gửi số nguyên.');
+    expect(vi('type', '', { type: 'object' }).message).toBe('Nội dung yêu cầu phải là đối tượng. Hãy gửi đối tượng dạng JSON.');
+    expect(vi('type', '/qty', { type: ['number', 'null'] }).message)
+      .toBe('Trường qty phải là số hoặc null. Hãy gửi số, hoặc gửi null nếu không có giá trị.');
+    expect(vi('minimum', '/qty', { limit: 0 }).message).toBe('Trường qty phải lớn hơn hoặc bằng 0. Hãy kiểm tra và sửa giá trị.');
+    expect(vi('maxLength', '/lines/0/remarks', { limit: 200 }).message)
+      .toBe('Trường lines[0].remarks chỉ được tối đa 200 ký tự. Hãy rút ngắn rồi gửi lại.');
+    expect(vi('enum', '/statusCode', { allowedValues: ['OPEN', 'CLOSED'] }).message)
+      .toBe('Giá trị của trường statusCode không nằm trong các giá trị cho phép. Hãy chọn một trong các giá trị sau: OPEN, CLOSED.');
+    expect(vi('enum', '/code', { allowedValues: [...Array.from({ length: 12 }, (_, index) => `V${index + 1}`), null] }).message).toBe(
+      'Giá trị của trường code không nằm trong các giá trị cho phép. Hãy chọn một trong các giá trị sau, hoặc gửi null nếu không có giá trị: ' +
+        'V1, V2, V3, V4, V5, V6, V7, V8, V9, V10 (tổng cộng 12 giá trị).',
+    );
+    expect(vi('additionalProperties', '/lines/0', { additionalProperty: 'extra' }).message)
+      .toBe('Yêu cầu này không nhận trường lines[0].extra. Hãy bỏ trường đó rồi gửi lại.');
+    expect(new ContractValidator(ContractRegistry.load()).validate('GET /production/work-orders/{workOrderId}', { params: { workOrderId: 'abc' } }, 'vi')[0].message)
+      .toBe('Trường workOrderId phải là số nguyên. Hãy gửi số nguyên.');
   });
 
   it('계약에 쓰인 keyword·format 은 모두 전용 문구가 있다 — 기본 문구로 떨어지지 않는다', () => {

@@ -1,7 +1,7 @@
 import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 
-import { ErrorItem } from '../errors';
+import { ErrorItem, MessageLocale } from '../errors';
 import {
   ContractOperation,
   ContractRegistry,
@@ -224,24 +224,24 @@ export class ContractValidator {
     return this.compiled.size;
   }
 
-  validate(key: string, request: RequestParts): ErrorItem[] {
+  validate(key: string, request: RequestParts, locale: MessageLocale = 'ko'): ErrorItem[] {
     const compiled = this.compileOperation(key);
     if (!compiled) return [];
 
     const items: ErrorItem[] = [];
     if (compiled.path && !compiled.path(request.params ?? {})) {
-      items.push(...toErrorItems(compiled.path.errors ?? []));
+      items.push(...toErrorItems(compiled.path.errors ?? [], locale));
     }
     if (request.query) splitCsvQuery(request.query, compiled.csvQuery);
     if (compiled.query && !compiled.query(request.query ?? {})) {
-      items.push(...toErrorItems(compiled.query.errors ?? []));
+      items.push(...toErrorItems(compiled.query.errors ?? [], locale));
     }
     // 본문 없는 요청(`req.body === undefined` — body-parser 2)은 계약이
     // `requestBody.required: false` 로 연 자리에서만 통과한다. 스키마로 판정할 수
     // 없다 — `required: []` 인 객체 스키마도 `undefined` 는 「객체가 아니다」로 막는다.
     const bodyOmitted = request.body === undefined && compiled.bodyOptional === true;
     if (compiled.body && !bodyOmitted && !compiled.body(request.body)) {
-      items.push(...toErrorItems(compiled.body.errors ?? []));
+      items.push(...toErrorItems(compiled.body.errors ?? [], locale));
     }
     return items;
   }

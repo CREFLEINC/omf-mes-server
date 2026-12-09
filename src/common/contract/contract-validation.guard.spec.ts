@@ -15,12 +15,12 @@ describe('ContractValidationGuard', () => {
 
   function contextFor(
     key: string | undefined,
-    request: { body?: unknown; query?: unknown; params?: unknown },
+    request: { body?: unknown; query?: unknown; params?: unknown; headers?: Record<string, string> },
   ): { context: ExecutionContext; request: Record<string, unknown> } {
     const handler = (): void => undefined;
     if (key) Reflect.defineMetadata(CONTRACT_OPERATION, key, handler);
 
-    const held = { body: {}, query: {}, params: {}, ...request } as Record<string, unknown>;
+    const held = { body: {}, query: {}, params: {}, headers: {}, ...request } as Record<string, unknown>;
     const context = {
       getHandler: () => handler,
       switchToHttp: () => ({ getRequest: () => held }),
@@ -56,6 +56,17 @@ describe('ContractValidationGuard', () => {
       expect(contractError.errors).toMatchObject([
         { scope: 'field', field: 'roleName', code: ERROR_CODE.REQUIRED },
       ]);
+    }
+  });
+
+  it('요청 언어가 베트남어면 검증 문구도 베트남어로 만든다', () => {
+    const { context } = contextFor('POST /app/roles', { body: { roleCode: 'ROLE_X' }, headers: { 'accept-language': 'vi-VN,vi;q=0.9' } });
+
+    expect(() => guard.canActivate(context)).toThrow(ContractException);
+    try {
+      guard.canActivate(context);
+    } catch (error) {
+      expect((error as ContractException).errors[0].message).toBe('Thiếu trường roleName. Hãy điền giá trị rồi gửi lại.');
     }
   });
 
