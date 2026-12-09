@@ -27015,6 +27015,14 @@
       "example": "프레스 1호기",
       "description": "설비명. equipmentCode 와 짝이다."
      },
+     "equipmentNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "Máy ép số 1",
+      "description": "설비 베트남어 이름(설비 마스터 nameVi). 설비가 없거나 이름이 없으면 null 이고 화면은 equipmentName 을 보인다. 사용자 결정 2026-12-10"
+     },
      "terminalTypeCode": {
       "x-source-column": "terminal_type_code",
       "type": "string",
@@ -27228,6 +27236,14 @@
      "processName": {
       "type": "string",
       "example": "사출"
+     },
+     "processNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "Ép phun",
+      "description": "공정 베트남어 이름(공정 마스터 nameVi). 없으면 null 이고 화면은 processName 을 보인다. 사용자 결정 2026-12-10"
      },
      "canStartWork": {
       "x-source-column": "can_start_work",

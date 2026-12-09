@@ -35,6 +35,7 @@ interface TerminalView {
   equipmentId: number | null;
   equipmentCode: string | null;
   equipmentName: string | null;
+  equipmentNameVi: string | null;
   terminalTypeCode: string;
   statusCode: string;
   isActive: boolean;
@@ -51,6 +52,7 @@ interface TerminalView {
 interface TerminalProcessView {
   processId: number;
   processName: string;
+  processNameVi: string | null;
   canStartWork: boolean;
   canCompleteWork: boolean;
   canInputMaterial: boolean;
@@ -126,13 +128,13 @@ export interface RegistrationConfirmation {
 
 type TerminalRow = Prisma.terminalGetPayload<{
   include: {
-    equipment: { select: { equipment_code: true; equipment_name: true } };
+    equipment: { select: { equipment_code: true; equipment_name: true; name_vi: true } };
     warehouse: { select: { warehouse_name: true } };
   };
 }>;
 
 const WITH_EQUIPMENT = {
-  equipment: { select: { equipment_code: true, equipment_name: true } },
+  equipment: { select: { equipment_code: true, equipment_name: true, name_vi: true } },
   warehouse: { select: { warehouse_name: true } },
 } as const;
 
@@ -450,12 +452,13 @@ export class TerminalService {
   private async readProcesses(terminalId: number): Promise<TerminalProcessView[]> {
     const rows = await this.prisma.terminal_process.findMany({
       where: { terminal_id: terminalId },
-      include: { process: { select: { process_name: true } } },
+      include: { process: { select: { process_name: true, name_vi: true } } },
       orderBy: { process_id: 'asc' },
     });
     return rows.map((row) => ({
       processId: Number(row.process_id),
       processName: row.process.process_name,
+      processNameVi: row.process.name_vi,
       canStartWork: row.can_start_work,
       canCompleteWork: row.can_complete_work,
       canInputMaterial: row.can_input_material,
@@ -583,6 +586,7 @@ function view(row: TerminalRow): TerminalView {
     equipmentId: row.equipment_id === null ? null : Number(row.equipment_id),
     equipmentCode: row.equipment?.equipment_code ?? null,
     equipmentName: row.equipment?.equipment_name ?? null,
+    equipmentNameVi: row.equipment?.name_vi ?? null,
     terminalTypeCode: row.terminal_type_code,
     statusCode: row.status_code,
     isActive: row.is_active,

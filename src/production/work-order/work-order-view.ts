@@ -19,12 +19,12 @@ export const DISPLAY_JOIN = {
     production_order_id: true, production_order: { select: { production_order_no: true, erp_storage_location_code: true } },
   } },
   // 「자재 투입 스캔」(피처 017 · 018 FR-014 이름) — POP 투입 화면이 자재 LOT 을 미리 막고 안내한다. 반제품은 대조 대상 W/O 면 받는다.
-  routing_operation: { select: { operation_name: true, material_input_managed: true, process: { select: { process_id: true, process_code: true, process_name: true } } } },
+  routing_operation: { select: { operation_name: true, material_input_managed: true, process: { select: { process_id: true, process_code: true, process_name: true, name_vi: true } } } },
   item: { select: { item_code: true, item_name: true } },
   // 「ERP 입고 창고와 다름」을 읽을 때 판정한다 — 완제품 위치의 창고 코드를 ERP W/O 의 SL_CD 와 견준다.
   location_work_order_default_fg_location_idTolocation: { select: { warehouse: { select: { warehouse_code: true } } } },
   // 설비 없는 단말이 W/O 의 계획 설비로 작업 전 점검을 할 때 화면이 그 설비를 보인다.
-  equipment: { select: { equipment_code: true, equipment_name: true } },
+  equipment: { select: { equipment_code: true, equipment_name: true, name_vi: true } },
   // POP 마감의 주체 — 관리웹 마감은 비어 있다.
   closed_worker: { select: { worker_no: true, worker_name: true } },
   // 최종 마감(피처 017) — 줄이 없으면 최종 마감 전이다.
@@ -111,8 +111,11 @@ export function workOrderView(
     processId: Number(row.routing_operation.process.process_id),
     processCode: row.routing_operation.process.process_code,
     processName: row.routing_operation.process.process_name,
+    // 베트남어 화면이 한국어 이름 대신 보인다 — 없으면 null 이고 화면이 한국어 이름을 쓴다.
+    processNameVi: row.routing_operation.process.name_vi,
     plannedEquipmentCode: row.equipment?.equipment_code,
     plannedEquipmentName: row.equipment?.equipment_name,
+    plannedEquipmentNameVi: row.equipment?.name_vi ?? null,
     itemCode: row.item.item_code,
     itemName: row.item.item_name,
     poMismatch: row.po_mismatch,

@@ -68,6 +68,18 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     expect(foreign.body).toEqual(missing.body);
   });
 
+  it('베트남어 이름 — W/O 목록 · 단말 정보 · 단말 공정이 공정 · 설비의 베트남어 이름을 싣고, 이름을 안 넣은 설비는 null 이다', async () => {
+    const orders = await get('/production/work-orders', { open: 'true', plannedEquipmentId: Number(ids.e2), size: 100 }).expect(200);
+    expect(orders.body.items[0]).toMatchObject({ processNameVi: 'Ép phun', plannedEquipmentNameVi: null });
+    const own = await get('/production/work-orders', { open: 'true', plannedEquipmentId: Number(ids.e1), size: 100 }).expect(200);
+    expect(own.body.items[0]).toMatchObject({ plannedEquipmentNameVi: 'Máy ép 1' });
+
+    const terminal = await get(`/mdm/terminals/${ids.terminal}`).expect(200);
+    expect(terminal.body).toMatchObject({ equipmentNameVi: 'Máy ép 1' });
+    const processes = await get(`/mdm/terminals/${ids.terminal}/processes`).expect(200);
+    expect(processes.body.items).toMatchObject([{ processNameVi: 'Ép phun' }]);
+  });
+
   const start = (equipmentId: bigint) =>
     request(app.getHttpServer()).post('/api/production/work-sessions')
       .set('Authorization', `Bearer ${token}`).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-W1`)
@@ -127,6 +139,7 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
       is_active: active,
     } })).equipment_id;
     ids.e1 = await equipment('E1', ids.plant);
+    await prisma.equipment.update({ where: { equipment_id: ids.e1 }, data: { name_vi: 'Máy ép 1' } });
     ids.e2 = await equipment('E2', ids.plant);
     ids.retired = await equipment('E3', ids.plant, 'RETIRED');
     ids.foreign = await equipment('E4', ids.otherPlant);
@@ -136,7 +149,7 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     const item = await prisma.item.create({ data: {
       item_code: `${PREFIX}-ITEM`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: uom.uom_id,
     } });
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
+    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, name_vi: 'Ép phun', process_type_code: 'PRODUCTION' } });
     const line = await prisma.production_line.create({ data: { plant_id: ids.plant, line_code: `${PREFIX}-LINE`, line_name: PREFIX } });
     const routing = await prisma.routing.create({ data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({ data: {
