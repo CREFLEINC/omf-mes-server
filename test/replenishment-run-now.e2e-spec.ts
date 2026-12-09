@@ -92,11 +92,11 @@ describe('생산 창고 자동 보충 지금 실행 (e2e)', () => {
     expect(await runsOf(w.BROKEN)).toHaveLength(1);
   });
 
-  it('지금 실행 — 같은 날 여러 번 돌고, 진행 중 보충 품목은 IN_PROGRESS 로 건너뛴다', async () => {
+  it('지금 실행 — 같은 날 여러 번 돌고, 앞 실행이 만든 보충이 들어오는 중이면 다시 요청하지 않는다', async () => {
     const res = await runNow(w.PROD).send({}).expect(200);
 
     expect(res.body).toMatchObject({ triggerCode: 'MANUAL', createdRequestCount: 0 });
-    expect(res.body.lines).toEqual([expect.objectContaining({ itemId: Number(fx.items.X), resultCode: 'IN_PROGRESS' })]);
+    expect(res.body.lines).toEqual([]);
     expect(await runsOf(w.PROD)).toHaveLength(3);
   });
 

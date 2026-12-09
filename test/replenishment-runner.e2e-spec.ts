@@ -83,8 +83,8 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     await fx.stock(w.SMAT, 'X', 500);
     // PROD 가 출발지인 예정 40(보충 아닌 곳으로) — 쓸 수 있는 양 = 80 − 40 = 40.
     await insertRequest(w.PROD, w.MAT, 'X', 40);
-    // PROD2 로 들어오는 진행 중 보충(X) — 자동 보충은 건너뛴다.
-    await insertRequest(w.MAT, w.PROD2, 'X', 5);
+    // PROD2 로 들어오는 진행 중 보충(X) 60 — 들어오는 중을 더하면 보충 시점(50) 이상이라 요청하지 않는다.
+    await insertRequest(w.MAT, w.PROD2, 'X', 60);
 
     const managed = (warehouse: string, item: ItemKey, point: number, target: number, source: string) =>
       prisma.replenishment_item.create({
@@ -95,7 +95,7 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     await managed('PROD', 'Y', 50, 160, 'MAT2'); // 0 → 160, MAT2 에 100 → SHORTAGE 60
     await managed('PROD', 'V', 10, 50, 'MAT2'); // MAT2 에 없음 → NO_SOURCE_STOCK
     await managed('PROD', 'W', 10, 50, 'MAT'); // 60 ≥ 10 → 행 없음
-    await managed('PROD2', 'X', 50, 100, 'MAT'); // 진행 중 → IN_PROGRESS
+    await managed('PROD2', 'X', 50, 100, 'MAT'); // 들어오는 중 60 ≥ 50 → 행 없음
     await managed('PROD2', 'Y', 50, 100, 'OFF'); // 출고 자재 창고 사용 중지 → SOURCE_INACTIVE
     await managed('PROD3', 'Z', 50, 100, 'MAT'); // 창고 시각 07:00
     await managed('PROD4', 'Z', 50, 100, 'MAT');
@@ -176,11 +176,9 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     expect([...items].every((id) => [fx.items.X, fx.items.Z, fx.items.Y].includes(id))).toBe(true);
   });
 
-  it('US5-4 진행 중 보충 → IN_PROGRESS, 출고 자재 창고 사용 중지 → SOURCE_INACTIVE', async () => {
+  it('US5-4 들어오는 중을 더해 보충 시점 이상이면 줄이 없다, 출고 자재 창고 사용 중지 → SOURCE_INACTIVE', async () => {
     const [run] = await runsOf('PROD2');
-    expect(run.replenishment_run_line.map((l) => [l.item_id, l.result_code]).sort()).toEqual(
-      [[fx.items.X, 'IN_PROGRESS'], [fx.items.Y, 'SOURCE_INACTIVE']].sort(),
-    );
+    expect(run.replenishment_run_line.map((l) => [l.item_id, l.result_code])).toEqual([[fx.items.Y, 'SOURCE_INACTIVE']]);
     expect(await autoRequests('PROD2')).toEqual([]);
   });
 

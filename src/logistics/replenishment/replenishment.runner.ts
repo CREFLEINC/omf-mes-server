@@ -91,7 +91,7 @@ export class ReplenishmentRunner implements OnApplicationBootstrap, OnApplicatio
     const [plantDefault, settings, runs] = await Promise.all([
       plantReplenishmentRunTime(this.prisma, plantId, today),
       this.prisma.replenishment_warehouse_setting.findMany({ where: { warehouse_id: { in: warehouseIds } } }),
-      // 수동 실행(MANUAL)은 세지 않는다 — 그날 지금 실행을 했어도 정해진 시각 실행은 한 번 돈다(진행 중 품목은 decide 가 건너뛴다).
+      // 수동 실행(MANUAL)은 세지 않는다 — 그날 지금 실행을 했어도 정해진 시각 실행은 한 번 돈다(들어오는 중인 양은 decide 가 뺀다).
       this.prisma.replenishment_run.findMany({
         where: { warehouse_id: { in: warehouseIds }, run_date: dateOf(today), trigger_code: SCHEDULED },
         select: { warehouse_id: true },

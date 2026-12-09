@@ -111,6 +111,8 @@ function runView(row: Prisma.replenishment_runGetPayload<{ include: typeof RUN_I
       requestedQty: line.requested_qty.toNumber(),
       shortageQty: line.shortage_qty.toNumber(),
       issueRequestNo: line.material_issue_request?.issue_request_no ?? null,
+      basisCode: line.basis_code,
+      demandQty: line.demand_qty.toNumber(),
     })),
   };
 }

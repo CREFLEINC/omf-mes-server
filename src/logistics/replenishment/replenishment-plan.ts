@@ -6,30 +6,46 @@ import { Prisma } from '@prisma/client';
 
 export type RunLineResult = 'CREATED' | 'SHORTAGE' | 'IN_PROGRESS' | 'NO_SOURCE_STOCK' | 'SOURCE_INACTIVE';
 
-export interface ManagedItemState {
-  itemId: bigint;
+/** 관리 품목의 보충 시점·유지량. 관리 품목이 아니면 없다. */
+export interface ManagedRule {
   reorderPointQty: Prisma.Decimal;
   targetQty: Prisma.Decimal;
-  /** 쓸 수 있는 양 = 가용 − 출고 예정(음수일 수 있다). */
-  usableQty: Prisma.Decimal;
-  /** 같은 생산 창고·품목의 진행 중 창고 보충 요청 수. */
-  inProgressRequestCount: number;
   sourceActive: boolean;
 }
 
+export interface ItemState {
+  managed: ManagedRule | null;
+  /** 가용 — 피킹이 집을 수 있는 잔액. */
+  availableQty: Prisma.Decimal;
+  /** 쓸 수 있는 양 = 가용 − 출고 예정 전부(음수일 수 있다). */
+  usableQty: Prisma.Decimal;
+  /** 들어오는 중 — 이 생산 창고로 오는 활성 창고 보충 요청의 미출고 합. */
+  incomingQty: Prisma.Decimal;
+  /** 생산일이 3근무일 뒤까지인 배포된 W/O 의 출고 예정. */
+  demandQty: Prisma.Decimal;
+}
+
 export type ItemDecision =
-  /** 보충 시점 이상 — 실행 기록에 행을 남기지 않는다(머리의 검토 수로만 센다). */
+  /** 채울 것이 없다 — 실행 기록에 행을 남기지 않는다(머리의 검토 수로만 센다). */
   | { kind: 'ABOVE' }
-  | { kind: 'SKIP'; result: 'IN_PROGRESS' | 'SOURCE_INACTIVE' }
-  /** 유지량까지 — 쓸 수 있는 양이 음수면 유지량보다 많이 요청한다. */
+  | { kind: 'SKIP'; result: 'SOURCE_INACTIVE' }
   | { kind: 'REQUEST'; qty: Prisma.Decimal };
 
-/** 쓸 수 있는 양이 보충 시점 «미만»일 때만 보충한다(정확히 같으면 하지 않는다 — US5-3). */
-export function decide(item: ManagedItemState): ItemDecision {
-  if (item.usableQty.gte(item.reorderPointQty)) return { kind: 'ABOVE' };
-  if (item.inProgressRequestCount > 0) return { kind: 'SKIP', result: 'IN_PROGRESS' };
-  if (!item.sourceActive) return { kind: 'SKIP', result: 'SOURCE_INACTIVE' };
-  return { kind: 'REQUEST', qty: item.targetQty.minus(item.usableQty) };
+/**
+ * 채울 양(사용자 결정 2026-12-09) = 둘 중 큰 쪽.
+ * - 출고 예정: 가용 + 들어오는 중 − 출고 예정(3근무일 뒤까지)이 음수면 그만큼.
+ * - 관리 품목: 쓸 수 있는 양 + 들어오는 중이 보충 시점 «미만»이면 유지량까지(정확히 같으면 하지 않는다 — US5-3).
+ * 들어오는 중을 계산에 넣으므로 진행 중 보충이 있다고 건너뛰지 않는다.
+ */
+export function decide(item: ItemState): ItemDecision {
+  const zero = new Prisma.Decimal(0);
+  const demandNeed = item.demandQty.minus(item.availableQty).minus(item.incomingQty);
+  const covered = item.usableQty.plus(item.incomingQty);
+  const managedNeed = item.managed !== null && covered.lt(item.managed.reorderPointQty) ? item.managed.targetQty.minus(covered) : zero;
+  const qty = Prisma.Decimal.max(demandNeed, managedNeed);
+  if (qty.lte(0)) return { kind: 'ABOVE' };
+  if (item.managed !== null && !item.managed.sourceActive) return { kind: 'SKIP', result: 'SOURCE_INACTIVE' };
+  return { kind: 'REQUEST', qty };
 }
 
 /** 만든 줄의 결과 — 쓸 수 있는 양이 모자라 줄였으면 부족, 0 이라 못 만들었으면 재고 없음. */
