@@ -2,19 +2,19 @@
  * 자재 흐름의 거절 문구 — 자재 투입 · 투입 취소 · 반납 입고 · 현장 반납/넘김(소모 조정).
  * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 투입 đưa vào · 반납 trả · 반제품 bán thành phẩm · 소모 tiêu hao · 채움 Bổ sung ·
  * 투입 확인 Xác nhận nạp · 자재 투입 스캔 Quét nạp vật tư · 생산 창고 kho sản xuất · 자재 명세 BOM. 폐기는 취소와 같은 `hủy` 라 `hủy vật tư` 로 가른다.
- * 재공(WIP) · 넘김(chuyển vật tư)은 용어집에 아직 없다.
+ * 재공은 반제품과 같은 말 bán thành phẩm 으로 적고(`WIP` 로 두지 않는다), 넘김은 chuyển vật tư 다.
  */
 export const MATERIAL_VI: Readonly<Record<string, string>> = {
   // 자재 투입
   '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.': 'Không thể đưa vật tư này vào. LOT vật tư này không được xuất cho lệnh sản xuất này.',
   '투입할 수 없는 LOT 입니다 — 재공에 남은 수량이 없습니다. 창고에 넣은 LOT 은 이 작업지시로 출고해야 투입할 수 있습니다.':
-    'Không thể đưa LOT này vào. WIP không còn số lượng. LOT đã nhập kho thì phải xuất kho cho lệnh sản xuất này mới đưa vào được.',
-  '재공에 남은 수량({0})보다 많이 투입할 수 없습니다.': 'Không thể đưa vào nhiều hơn số lượng còn lại trong WIP ({0}).',
+    'Không thể đưa LOT này vào. Không còn số lượng bán thành phẩm. LOT đã nhập kho thì phải xuất kho cho lệnh sản xuất này mới đưa vào được.',
+  '재공에 남은 수량({0})보다 많이 투입할 수 없습니다.': 'Không thể đưa vào nhiều hơn số lượng bán thành phẩm còn lại ({0}).',
   '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다': 'Công đoạn này không dùng «Quét nạp vật tư». Vật tư được nối theo vật tư đã xuất kho',
   '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다':
     'Lệnh sản xuất này có từ trước bản cập nhật nên bán thành phẩm được tự động nối từ công đoạn trước khi chốt cuối',
   '자재 명세를 풀 계획이 없습니다(문의 040).': 'Không có kế hoạch sản xuất để xác định BOM (mục 040).',
-  '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.': 'LOT đưa vào thẳng từ WIP thì đưa vào theo đơn vị của LOT đó.',
+  '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.': 'LOT bán thành phẩm đưa vào thẳng thì đưa vào theo đơn vị của LOT đó.',
   '자재 명세에 없는 품목입니다.': 'Mặt hàng này không có trong BOM.',
   '없는 품목입니다.': 'Mặt hàng không tồn tại.',
   '없는 단위입니다.': 'Đơn vị không tồn tại.',
@@ -77,11 +77,11 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?': 'Chưa xác nhận được tồn kho thực tế. Vẫn đăng ký?',
   '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다':
     'Không phải LOT sản xuất. Việc trả lại LOT sản xuất còn lại chỉ nhận LOT sản xuất do W/O tạo ra',
-  '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다': 'Không phải LOT mà W/O này nhận thẳng từ WIP',
-  '재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 {0})': 'Không thể trả lại nhiều hơn lượng đã nhận thẳng từ WIP (tối đa {0})',
-  '이 LOT 을 만든 W/O 에 생산품 입고 위치가 없습니다 — 도착지를 재공으로 골라 주세요': 'W/O tạo ra LOT này không có vị trí nhập kho thành phẩm. Hãy chọn nơi đến là WIP',
+  '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다': 'Không phải LOT bán thành phẩm mà W/O này nhận thẳng',
+  '재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 {0})': 'Không thể trả lại nhiều hơn lượng bán thành phẩm đã nhận thẳng (tối đa {0})',
+  '이 LOT 을 만든 W/O 에 생산품 입고 위치가 없습니다 — 도착지를 재공으로 골라 주세요': 'W/O tạo ra LOT này không có vị trí nhập kho thành phẩm. Hãy chọn nơi đến là tồn kho bán thành phẩm',
   '재공에 남은 수량({0})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요':
-    'Số lượng còn lại trong WIP ({0}) ít hơn lượng đã trả lại nên không thể hủy. Hãy chuyển tồn kho đã rời WIP về lại WIP rồi hủy',
+    'Số lượng bán thành phẩm còn lại ({0}) ít hơn lượng đã trả lại nên không thể hủy. Hãy chuyển phần đã rời tồn kho bán thành phẩm về lại rồi hủy',
   '도착 창고가 바뀌었습니다. 다시 시도해 주세요.': 'Kho đến đã thay đổi. Hãy thử lại.',
   '최종 마감 권한(W-02-05-FINAL)이 없습니다.': 'Không có quyền chốt cuối (W-02-05-FINAL).',
 

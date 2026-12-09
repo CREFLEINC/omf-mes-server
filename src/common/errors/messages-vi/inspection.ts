@@ -8,7 +8,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   // 결과 저장
   '없는 검사 의뢰입니다.': 'Yêu cầu kiểm tra không tồn tại.',
   '검사를 생략한 의뢰입니다. 결과를 저장할 수 없습니다.': 'Yêu cầu này đã bỏ qua kiểm tra. Không lưu được kết quả.',
-  '이 계정에 지정된 작업자가 없어 판정을 저장할 수 없습니다 — 사용자 관리에서 작업자를 지정하세요.': 'Tài khoản này chưa được gán công nhân nên không lưu được đánh giá. Hãy gán công nhân ở «Người dùng» trên web quản lý.',
+  '이 계정에 지정된 작업자가 없어 판정을 저장할 수 없습니다 — 사용자 관리에서 작업자를 지정하세요.': 'Tài khoản này chưa được gán công nhân nên không lưu được đánh giá. Hãy gán công nhân ở «Người dùng» trên Web quản trị.',
   '검사자를 풀 수 없습니다 — 사번 헤더를 싣거나 계정에 작업자를 연결하세요.': 'Không xác định được người kiểm tra. Hãy gửi header mã nhân viên hoặc gán công nhân cho tài khoản.',
   '이 MES W/O 의 생산 실적이 아직 없습니다. 실적을 먼저 등록하세요.': 'MES W/O này chưa có kết quả sản xuất. Hãy đăng ký kết quả trước.',
   '같은 의뢰에 같은 회차가 이미 있습니다. 다시 불러온 뒤 저장하세요.': 'Yêu cầu này đã có lượt trùng. Hãy tải lại rồi lưu.',
