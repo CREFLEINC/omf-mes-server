@@ -44,6 +44,7 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
 export interface WorkOrderRow {
   work_order_id: bigint; work_order_no: string; item_id: bigint; item_code: string; item_name: string;
   process_name: string | null; line_name: string | null; last_issued_at: Date; lot_count: bigint; total: bigint;
+  process_name_vi: string | null; line_name_vi: string | null;
   /** 나간 자재 요약 — 가장 최근 출고 LOT 의 자재 품목(출고 시각이 같으면 품목 코드 오름차순 첫 품목)과 서로 다른 자재 품목 수. */
   material_item_id: bigint; material_item_code: string; material_item_name: string; material_item_count: bigint;
 }
@@ -61,6 +62,7 @@ export async function returnWorkOrders(
          top AS (SELECT DISTINCT ON (work_order_id) work_order_id, material_item_id, material_item_code, material_item_name
                    FROM o ORDER BY work_order_id, issued_at DESC, material_item_code ASC)
     SELECT wo.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
+           p.name_vi AS process_name_vi, ln.name_vi AS line_name_vi,
            wo.last_issued_at, wo.lot_count, COUNT(*) OVER () AS total,
            top.material_item_id, top.material_item_code, top.material_item_name, wo.material_item_count
       FROM wo

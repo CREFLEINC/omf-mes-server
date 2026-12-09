@@ -74,7 +74,7 @@ describe('반제품 후보·앞 공정 (피처 018 S2, e2e)', () => {
     const response = await candidates(target).expect(200);
 
     expect(contractValidator('production-02생산실행.json', 'GET /production/work-orders/{workOrderId}/wip-candidates')(response.body)).toBe(true);
-    expect(response.body.sourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' });
+    expect(response.body.sourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공', processNameVi: 'Gia công' });
     // 같은 날(11-22)은 생산 순번 → LOT id 도 내림차순: C2(순번 2) · C1 · B1(먼저 만든 LOT).
     expect(lotNos(response.body)).toEqual([lots.c2, lots.c1, lots.b1, lots.a1]);
     expect(response.body.truncated).toBe(false);
@@ -95,10 +95,10 @@ describe('반제품 후보·앞 공정 (피처 018 S2, e2e)', () => {
     expect((await candidates(first).expect(200)).body).toEqual({ workOrderId: Number(first), sourceOperation: null, items: [], truncated: false });
     const detail = (id: bigint) => fx.http().get(`/api/production/work-orders/${id}`).set('Cookie', fx.cookie).expect(200);
     expect((await detail(first)).body.wipSourceOperation).toBeNull();
-    expect((await detail(target)).body.wipSourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' });
+    expect((await detail(target)).body.wipSourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공', processNameVi: 'Gia công' });
     const list = await fx.http().get('/api/production/work-orders').query({ productionPlanId: Number(fx.wip.ids.planAbc1), size: 100 }).set('Cookie', fx.cookie).expect(200);
     const row = list.body.items.find((item: { workOrderId: number }) => item.workOrderId === Number(target));
-    expect(row?.wipSourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' });
+    expect(row?.wipSourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공', processNameVi: 'Gia công' });
   });
 
   it('R-6 — 관리웹 W-02-05 계정과 그 W/O 공정(P20)의 「자재 투입」 POP 은 읽고, 다른 공정·다른 기능 POP 은 범위 밖 401(단말 읽기 규칙)', async () => {
