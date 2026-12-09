@@ -425,6 +425,23 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       const correction = await prisma.production_result.findUniqueOrThrow({ where: { production_result_id: BigInt(corrected.body.productionResultId) } });
       expect(correction.mold_active_cavity_count).toBe(3);
     });
+
+    it('등록 — 201 의 workOrderProgress 가 이 실적까지 센 누계다 — 남은 수량을 한 번에 넣으면 그 응답이 바로 정상 판정이다 (W/O 20, 12-08)', async () => {
+      const progressOf = async () =>
+        (await request(app.getHttpServer()).get(`${WORK_ORDERS}/${recordingWorkOrderId}`).set('Cookie', cookie).expect(200)).body.progress;
+      const before = await progressOf();
+      expect(before.varianceQty).toBeGreaterThan(0);
+
+      const key = randomUUID();
+      const response = await register(resultBody({ goodQty: before.varianceQty }), { key }).expect(201);
+
+      expect(response.body.workOrderProgress).toMatchObject({ goodQty: before.goodQty + before.varianceQty, varianceQty: 0, completionJudgmentCode: 'NORMAL' });
+      // 화면이 다시 읽던 상세(`withProgress`)와 같은 계산이다.
+      expect(response.body.workOrderProgress).toEqual(await progressOf());
+      // 같은 키 재전송은 저장된 응답이다 — 칸이 빠지지 않는다.
+      const again = await register(resultBody({ goodQty: before.varianceQty }), { key }).expect(201);
+      expect(again.body.workOrderProgress).toEqual(response.body.workOrderProgress);
+    });
   });
 
   describe('정정 (POP · 마감 전 · 승인 없음)', () => {
@@ -568,8 +585,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(await goodQtyOf(progressWorkOrderId)).toBe(40);
     });
 
-    it('정정 — 정정 뒤 `:close` 3분류가 정정 후 값으로 갈리고, 마감 뒤에는 정정을 받지 않는다', async () => {
+    it('정정 — 정정 응답의 workOrderProgress 와 `:close` 3분류가 정정 후 값으로 갈리고, 마감 뒤에는 정정을 받지 않는다', async () => {
       const corrected = await correct(closingResultId, { reasonCode: 'ACTUAL_QTY_DIFF', goodQty: 60 }).expect(201);
+      // 지시 100 · 원본 100 → 60. 원본을 빼고 정정본만 센다(정정 전 값이면 100 정상, 둘 다 세면 160 초과).
+      expect(corrected.body.workOrderProgress).toMatchObject({ goodQty: 60, varianceQty: 40, completionJudgmentCode: 'UNDER' });
 
       const close = (body: object) =>
         request(app.getHttpServer())

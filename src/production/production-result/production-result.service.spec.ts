@@ -5,6 +5,7 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotHoldService, LotLifecycleService, LotMoveInput, LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NO_RESULTS } from '../work-order/work-order-progress';
 import { ProductionResultCreate } from './production-result-rules';
 import { ProductionResultContext, ProductionResultService } from './production-result.service';
 
@@ -101,7 +102,9 @@ function stub(options: StubOptions = {}) {
       },
     },
     production_result: {
-      aggregate: ({ where }: { where: Row }) => {
+      aggregate: ({ where, _sum }: { where: Row; _sum?: unknown }) => {
+        // 응답의 W/O 누계(`workOrderProgress`)는 합만 묻는다 — 순번 질의와 가른다.
+        if (_sum !== undefined) return Promise.resolve({ _sum: NO_RESULTS });
         order.push('sequence');
         resultWheres.push(where);
         return Promise.resolve({ _max: { result_sequence: options.maxSequence ?? null } });
@@ -145,7 +148,13 @@ function stub(options: StubOptions = {}) {
       },
     },
     // 재공 위치가 없고(재공 재고를 잡지 않는다) 자동 차감 대상도 아닌 W/O 다 — 재공 흐름은 e2e(`in-process-*.e2e-spec.ts`)가 본다.
-    work_order: { findUniqueOrThrow: () => Promise.resolve({ item_id: 1n, in_process_location: null }), findUnique: () => Promise.resolve(null) },
+    work_order: {
+      // 재공 재고는 품목·재공 위치를, 응답 누계는 지시 수량·계획 종료를 읽는다.
+      findUniqueOrThrow: () => Promise.resolve({
+        item_id: 1n, in_process_location: null, work_order_id: BigInt(WORK_ORDER), order_qty: new Prisma.Decimal(100), planned_end_at: null, completed_at: null,
+      }),
+      findUnique: () => Promise.resolve(null),
+    },
     // 세션 없는 실적은 작업자 배분이 없다 — 읽기만 한다.
     production_result_worker_allocation: { findMany: () => Promise.resolve([]) },
     defect_record: { findMany: () => Promise.resolve([]) },

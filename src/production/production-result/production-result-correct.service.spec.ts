@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NO_RESULTS } from '../work-order/work-order-progress';
 import { ProductionResultCorrect, ProductionResultCorrectService } from './production-result-correct.service';
 import { ProductionResultService } from './production-result.service';
 
@@ -123,7 +124,9 @@ function stub(options: StubOptions = {}) {
           corrects_production_result_id: null, production_result_lot_allocation: options.originalAllocations ?? [],
         }),
       count: () => Promise.resolve(options.correctedCount ?? 0),
-      aggregate: ({ where }: { where: Row }) => {
+      aggregate: ({ where, _sum }: { where: Row; _sum?: unknown }) => {
+        // 응답의 W/O 누계(`workOrderProgress`)는 합만 묻는다 — 순번 질의와 가른다.
+        if (_sum !== undefined) return Promise.resolve({ _sum: NO_RESULTS });
         sequenceWheres.push(where);
         return Promise.resolve({ _max: { result_sequence: options.maxSequence ?? null } });
       },
@@ -154,6 +157,9 @@ function stub(options: StubOptions = {}) {
         production_result_id: row.production_result_id, lot_id: row.lot_id,
         allocated_qty: new Prisma.Decimal(row.allocated_qty as number), lot: { lot_no: `LOT-${String(row.lot_id)}` },
       }))),
+    },
+    work_order: {
+      findUniqueOrThrow: () => Promise.resolve({ work_order_id: original.work_order_id, order_qty: new Prisma.Decimal(100), planned_end_at: null, completed_at: null }),
     },
     uom: { findUniqueOrThrow: () => Promise.resolve({ decimal_scale: options.decimalScale ?? 0 }) },
     // 완료된 LOT 이 없다 — 재판정은 읽기만 한다.
