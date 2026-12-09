@@ -112,4 +112,9 @@ export const SHIPMENT_VI: Readonly<Record<string, string>> = {
   '확정된 출하라 {0} — 확정 취소 경로가 없습니다.': 'Lô xuất hàng đã xác nhận nên {0}. Không có cách hủy xác nhận.',
   '취소를 요청할 수 없습니다': 'không thể yêu cầu hủy',
   '취소할 수 없습니다': 'không thể hủy',
+
+  // 출하 등록 · 전기 — 재고 부족(출고 코어 문장에 출하가 조치를 붙인다)
+  '보유 수량보다 많이 낼 수 없습니다.': 'Không thể xuất nhiều hơn số lượng đang giữ.',
+  '보유 수량보다 많이 낼 수 없습니다. 관리웹 제품 재고 관리에서 LOT {0} 의 이 창고 가용 수량을 확인하고 배분 수량을 줄이세요.':
+    'Không thể xuất nhiều hơn số lượng đang giữ. Hãy kiểm tra số lượng khả dụng của LOT {0} ở kho này tại «Quản lý tồn kho thành phẩm» trên Web quản trị rồi giảm số lượng phân bổ.',
 };
