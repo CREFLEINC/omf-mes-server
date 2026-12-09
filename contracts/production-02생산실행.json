@@ -5140,7 +5140,7 @@
        "type": "string",
        "example": "값"
       },
-      "description": "W/O 번호 검색. ⚠ P/O 번호는 이 축으로 검색되지 않는다 — P/O 는 productionOrderId 로 좁힌다"
+      "description": "W/O 번호 검색. ⚠ P/O 번호는 이 축으로 검색되지 않는다 — P/O 는 productionOrderId 로 좁힌다. 작업 이력(workHistory=true)에서는 그 W/O 가 만든 생산 LOT 번호와 전체가 같은 것도 찾는다 — POP 이 LOT 라벨을 스캔해 작업지시를 찾는다(사용자 결정 2026-12-09). 이때도 기간 조건은 그대로라 기간 밖에 마감된 W/O 는 나오지 않는다"
      },
      {
      "name": "sort",
