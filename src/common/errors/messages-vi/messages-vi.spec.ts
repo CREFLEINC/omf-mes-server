@@ -40,10 +40,10 @@ describe('베트남어 문구 표', () => {
     expect(entries.length).toBe(new Set(entries.map(([ko]) => ko)).size);
   });
 
-  it('베트남어 문장은 화면의 문장부호를 따른다 — 줄표로 잇거나 낫표로 싸지 않고, 관리웹은 web quản lý 로 적는다', () => {
+  it('베트남어 문장은 화면의 문장부호를 따른다 — 줄표로 잇거나 낫표로 싸지 않고, 관리웹은 Web quản trị 로 적고, 재공은 WIP 로 두지 않는다', () => {
     const values = MESSAGE_TABLES_VI.flatMap((table) => Object.values(table));
 
-    expect(values.filter((vi) => /[—–「」]|web quản trị/i.test(vi))).toEqual([]);
+    expect(values.filter((vi) => /[—–「」]|web quản lý|\bWIP\b/i.test(vi))).toEqual([]);
   });
 
   it('끼워 만든 거절 문구가 통째로 베트남어가 된다 — 표의 문장끼리 서로 가로채지 않는다', () => {

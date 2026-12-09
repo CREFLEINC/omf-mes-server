@@ -1,7 +1,7 @@
 /**
  * 생산 실행의 거절 문구 — 작업 시작(세션) · 실적 · 작업 전 확인 · 작업지시 중단/재개/마감.
  * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 작업 세션 phiên làm việc · 중단 tạm dừng · 재개 tiếp tục · 마감 đóng · 최종 마감 chốt cuối ·
- * 편성 lập · 확정 chốt · 배포 phát hành · 선발행 phát trước · 투입 đưa vào · 주/부작업자 công nhân chính/phụ. 재공은 용어집에 없어 WIP 로 둔다.
+ * 편성 lập · 확정 chốt · 배포 phát hành · 선발행 phát trước · 투입 đưa vào · 주/부작업자 công nhân chính/phụ. 재공은 bán thành phẩm 으로 적는다.
  */
 export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   // 작업 세션 · 작업자
@@ -11,7 +11,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '강제 종료 사유를 입력하세요 — 누가 왜 세션을 닫았는지 기록으로 남습니다.': 'Hãy nhập lý do buộc kết thúc. Hệ thống ghi lại ai đã đóng phiên và vì sao.',
   '이미 종료된 작업 세션입니다. 작업 세션 목록을 새로 고쳐 확인하세요.': 'Phiên làm việc này đã kết thúc. Hãy làm mới danh sách phiên làm việc để kiểm tra.',
   '이미 종료된 작업 세션입니다(관리웹에서 종료됐을 수 있습니다). 작업을 계속하려면 작업 시작을 다시 하세요.':
-    'Phiên làm việc này đã kết thúc (có thể đã bị kết thúc trên web quản lý). Muốn làm tiếp, hãy bắt đầu công việc lại.',
+    'Phiên làm việc này đã kết thúc (có thể đã bị kết thúc trên Web quản trị). Muốn làm tiếp, hãy bắt đầu công việc lại.',
   '없는 작업 세션입니다.': 'Phiên làm việc không tồn tại.',
   '없는 세션 참여 기록입니다.': 'Ghi nhận tham gia phiên không tồn tại.',
   '없는 참조입니다.': 'Mục được tham chiếu không tồn tại.',
@@ -30,13 +30,13 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '이 단말은 이 공정의 작업을 시작할 수 없습니다.': 'Máy này không được bắt đầu công việc ở công đoạn này.',
   '긴급 MES W/O 에서만 우회할 수 있습니다.': 'Chỉ MES W/O khẩn mới được bỏ qua.',
   '이 MES W/O 에 이미 열린 작업 세션이 있습니다. 목록을 새로 고친 뒤 [재개] 또는 [작업 이어하기]로 그 세션을 이어 가세요 — 다른 단말의 세션이면 그 단말에서 재개·종료하거나 관리웹에서 강제 종료하세요.':
-    'MES W/O này đã có phiên làm việc đang mở. Hãy làm mới danh sách rồi bấm [Tiếp tục lại] hoặc [Tiếp tục công việc] để làm tiếp phiên đó. Nếu là phiên của máy khác, hãy tiếp tục hoặc kết thúc trên máy đó, hoặc buộc kết thúc trên web quản lý.',
+    'MES W/O này đã có phiên làm việc đang mở. Hãy làm mới danh sách rồi bấm [Tiếp tục lại] hoặc [Tiếp tục công việc] để làm tiếp phiên đó. Nếu là phiên của máy khác, hãy tiếp tục hoặc kết thúc trên máy đó, hoặc buộc kết thúc trên Web quản trị.',
 
   // 작업 시작 · 중단 · 재개를 막는 W/O 상태
   '작업을 시작할 수 없는 W/O 입니다 — {0}': 'Không thể bắt đầu W/O này. {0}',
   '{0} 상태입니다. W/O 상태를 확인하세요.': 'W/O đang ở trạng thái {0}. Hãy kiểm tra trạng thái W/O.',
   '지금 상태({0})에서는 할 수 없습니다.': 'Không thực hiện được ở trạng thái hiện tại ({0}).',
-  '배포 전입니다. 관리웹에서 W/O 를 배포한 뒤 시작하세요.': 'W/O chưa được phát hành. Hãy phát hành W/O trên web quản lý rồi bắt đầu.',
+  '배포 전입니다. 관리웹에서 W/O 를 배포한 뒤 시작하세요.': 'W/O chưa được phát hành. Hãy phát hành W/O trên Web quản trị rồi bắt đầu.',
   '완료된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã hoàn thành. Hãy làm mới danh sách W/O để kiểm tra.',
   '마감된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã đóng. Hãy làm mới danh sách W/O để kiểm tra.',
   '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.': 'W/O đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
@@ -54,11 +54,11 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '배포 상태입니다. 작업을 시작한 적 없는 W/O 는 마감하지 않고 취소합니다.': 'W/O đang ở trạng thái đã phát hành. W/O chưa từng bắt đầu thì hủy chứ không đóng.',
   '이미 마감된 W/O 입니다. 목록을 새로 고쳐 확인하세요.': 'W/O này đã đóng rồi. Hãy làm mới danh sách để kiểm tra.',
   '취소된 W/O 입니다. 목록을 새로 고쳐 확인하세요.': 'W/O đã bị hủy. Hãy làm mới danh sách để kiểm tra.',
-  'OA 자동 W/O 는 flowtrack 에서 마감합니다 — 관리웹·POP 에서는 마감하지 않습니다.': 'W/O tự động OA được đóng trên flowtrack, không đóng trên web quản lý hay POP.',
+  'OA 자동 W/O 는 flowtrack 에서 마감합니다 — 관리웹·POP 에서는 마감하지 않습니다.': 'W/O tự động OA được đóng trên flowtrack, không đóng trên Web quản trị hay POP.',
   '열린 작업 세션이 있어 마감할 수 없습니다(단말 {0} 외 {1}건). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.':
-    'Còn phiên làm việc đang mở nên không thể đóng (máy {0} và {1} phiên khác). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên làm việc trên web quản lý rồi đóng lại.',
+    'Còn phiên làm việc đang mở nên không thể đóng (máy {0} và {1} phiên khác). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên làm việc trên Web quản trị rồi đóng lại.',
   '열린 작업 세션이 있어 마감할 수 없습니다(단말 {0}). 그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.':
-    'Còn phiên làm việc đang mở nên không thể đóng (máy {0}). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên làm việc trên web quản lý rồi đóng lại.',
+    'Còn phiên làm việc đang mở nên không thể đóng (máy {0}). Hãy kết thúc công việc trên máy đó hoặc buộc kết thúc phiên làm việc trên Web quản trị rồi đóng lại.',
   '(양품 {0} / 지시 {1})': ' (đạt {0} / số lượng lệnh {1})',
   '미달 마감입니다{0}. 잔량 처분(이월 또는 소멸)을 골라 다시 마감하세요.':
     'Lần đóng này thiếu{0}. Hãy chọn xử lý lượng còn lại (chuyển sang kỳ sau hoặc xóa bỏ) rồi đóng lại.',
@@ -85,7 +85,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '폐번된 LOT 에는 배분할 수 없습니다.': 'Không thể phân bổ vào LOT đã bị hủy số.',
   '이 작업 세션은 이 W/O 의 세션이 아닙니다 — 실적 화면에서 W/O 를 다시 고른 뒤 다시 등록하세요.':
     'Phiên làm việc này không thuộc W/O này. Hãy chọn lại W/O ở màn hình nhập kết quả rồi đăng ký lại.',
-  '재공 재고를 잡는 W/O 의 실적 단위는 생산 LOT 의 단위와 같아야 합니다.': 'Đơn vị kết quả của W/O có tồn kho WIP phải giống đơn vị của LOT sản xuất.',
+  '재공 재고를 잡는 W/O 의 실적 단위는 생산 LOT 의 단위와 같아야 합니다.': 'Đơn vị kết quả của W/O có tồn kho bán thành phẩm phải giống đơn vị của LOT sản xuất.',
   '불량 수량은 0보다 커야 합니다.': 'Số lượng lỗi phải lớn hơn 0.',
   '불량 수량은 소수 여섯째 자리까지입니다.': 'Số lượng lỗi tối đa sáu chữ số thập phân.',
   '같은 불량 코드를 두 번 실을 수 없습니다.': 'Không thể nhập cùng một mã lỗi hai lần.',
@@ -99,7 +99,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.':
     'Lệnh sản xuất này đã đóng nên không thể sửa số lượng. Nhập kho sản xuất ERP đã ở trạng thái chờ gửi.',
   '재공에 남은 수량({0})보다 많이 줄일 수 없습니다. 재공에서 옮긴 재고를 되돌린 뒤 정정해 주세요.':
-    'Không thể giảm nhiều hơn số lượng còn lại trong WIP ({0}). Hãy hoàn tác phần tồn kho đã chuyển khỏi WIP rồi sửa.',
+    'Không thể giảm nhiều hơn số lượng bán thành phẩm còn lại ({0}). Hãy hoàn tác phần đã chuyển khỏi tồn kho bán thành phẩm rồi sửa.',
   '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.':
     'Kết quả đã phân bổ vào LOT được chia cho các LOT đó theo cùng tỷ lệ, nên không chọn LOT.',
   'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.': 'Chỉ chọn LOT khi thêm số lượng đạt vào kết quả chưa có số lượng đạt.',
