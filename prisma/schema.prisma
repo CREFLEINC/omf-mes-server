@@ -2745,6 +2745,10 @@ model warehouse {
   alias_name                                                                         String?                      @db.VarChar(200)
   /// 창고 위치 코드 — 위치 코드 앞에 붙는다({창고 위치 코드}-Z01). 모든 창고에서 유일, 등록 뒤 바꾸지 않는다(omf-all-around#292)
   location_prefix                                                                    String                       @unique(map: "uq_warehouse_location_prefix") @default(dbgenerated("mdm.new_location_prefix()")) @db.VarChar(6)
+  /// 생산창고를 채워 주는 자재 창고(1:1 · 사용자 결정 2026-12-09). 생산창고만 둔다
+  replenish_source_warehouse_id   BigInt?    @unique(map: "uq_warehouse_replenish_source")
+  replenish_source_warehouse      warehouse? @relation("warehouse_replenish_source", fields: [replenish_source_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_warehouse_replenish_source")
+  replenished_warehouse           warehouse? @relation("warehouse_replenish_source")
   inventory_balance                                                                  inventory_balance[]
   inventory_count                                                                    inventory_count[]
   inventory_reservation                                                              inventory_reservation[]

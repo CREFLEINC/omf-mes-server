@@ -23,6 +23,7 @@ import {
 } from '../../common/master';
 import { assertErpWarehouse } from './erp-warehouse-rules';
 import { assertLocationPrefixFormat, assertLocationPrefixKept, locationPrefixTaken } from './location-prefix';
+import { replenishSourceToSave } from './warehouse-replenish-source';
 
 /**
  * 창고를 FK 로 가리키는 자리 전부. `pg_constraint` 에서 뽑았고, e2e 가 같은 질의로
@@ -51,6 +52,8 @@ export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
   ['logistics.stock_transfer', 'from_warehouse_id'],
   ['logistics.stock_transfer', 'to_warehouse_id'],
   ['mdm.location', 'warehouse_id'],
+  // 생산창고를 채워 주는 자재 창고(사용자 결정 2026-12-09).
+  ['mdm.warehouse', 'replenish_source_warehouse_id'],
   ['mdm.terminal', 'warehouse_id'],
   ['mdm.warehouse_layout', 'warehouse_id'],
   ['production.material_return', 'destination_warehouse_id'],
@@ -73,6 +76,7 @@ interface WarehouseView {
   aliasName: string | null;
   /** 창고 위치 코드 — 위치 코드 앞 조각(omf-all-around#292). */
   locationPrefix: string;
+  replenishSourceWarehouseId: number | null;
 }
 
 interface WarehouseCreate {
@@ -85,6 +89,7 @@ interface WarehouseCreate {
   isDefect?: boolean;
   /** 빼면 DB 가 쓰지 않은 무작위 4자를 채운다(`mdm.new_location_prefix()` · #292). */
   locationPrefix?: string;
+  replenishSourceWarehouseId?: number | null;
   /** 계약 밖이라 검증 가드가 보지 않는다 — `aliasOf` 가 본다. */
   aliasName?: unknown;
 }
@@ -98,6 +103,8 @@ interface WarehouseUpdate {
   isDefect: boolean;
   /** 등록한 뒤 바꾸지 않는다 — 빼거나 같은 값만 받는다(#292). */
   locationPrefix?: string;
+  /** 빼면 지금 값을 둔다. */
+  replenishSourceWarehouseId?: number | null;
   aliasName?: unknown;
 }
 
@@ -184,6 +191,9 @@ export class WarehouseService {
     await assertErpWarehouse(this.prisma, input, null);
     await this.assertLocationPrefixFree(input.locationPrefix);
     await this.assertSingleInProcess(input.warehouseTypeCode, BigInt(input.plantId), null);
+    const replenishSource = await replenishSourceToSave(this.prisma, {
+      typeCode: input.warehouseTypeCode, plantId: BigInt(input.plantId), selfId: null, sent: input.replenishSourceWarehouseId, current: null,
+    });
     return view(
       await this.prisma.warehouse.create({
         data: {
@@ -197,6 +207,7 @@ export class WarehouseService {
           ...optional('is_defect', input.isDefect),
           ...optional('alias_name', aliasName),
           ...optional('location_prefix', input.locationPrefix),
+          replenish_source_warehouse_id: replenishSource,
         },
       }),
     );
@@ -211,12 +222,16 @@ export class WarehouseService {
     await this.assertCodes(input);
     const current = await this.prisma.warehouse.findUnique({
       where: { warehouse_id: warehouseId },
-      select: { warehouse_code: true, location_prefix: true, plant_id: true, is_active: true },
+      select: { warehouse_code: true, location_prefix: true, plant_id: true, is_active: true, replenish_source_warehouse_id: true },
     });
     if (!current) throw new NotFoundException('없는 창고입니다.');
     assertLocationPrefixKept(current.location_prefix, input.locationPrefix);
     if (current.is_active) await this.assertSingleInProcess(input.warehouseTypeCode, current.plant_id, BigInt(warehouseId));
     await assertErpWarehouse(this.prisma, input, { warehouseId: BigInt(warehouseId), warehouseCode: current.warehouse_code });
+    const replenishSource = await replenishSourceToSave(this.prisma, {
+      typeCode: input.warehouseTypeCode, plantId: current.plant_id, selfId: BigInt(warehouseId),
+      sent: input.replenishSourceWarehouseId, current: current.replenish_source_warehouse_id,
+    });
     const updated = await this.prisma.warehouse.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
       where: { warehouse_id: warehouseId, version_no: version },
@@ -228,6 +243,7 @@ export class WarehouseService {
         is_external: input.isExternal,
         is_defect: input.isDefect,
         ...optional('alias_name', aliasName),
+        replenish_source_warehouse_id: replenishSource,
         version_no: { increment: 1 },
       },
     });
@@ -324,5 +340,6 @@ function view(row: WarehouseRow): WarehouseView {
     isActive: row.is_active,
     aliasName: row.alias_name,
     locationPrefix: row.location_prefix,
+    replenishSourceWarehouseId: row.replenish_source_warehouse_id === null ? null : Number(row.replenish_source_warehouse_id),
   };
 }

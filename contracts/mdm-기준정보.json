@@ -20094,7 +20094,8 @@
      "isExternal",
      "isDefect",
      "isActive",
-     "locationPrefix"
+     "locationPrefix",
+     "replenishSourceWarehouseId"
     ],
     "description": "창고.",
     "properties": {
@@ -20163,6 +20164,16 @@
       "pattern": "^[A-Z0-9]{2,6}$",
       "description": "창고 위치 코드 — 이 창고의 위치 코드 앞에 붙는다({locationPrefix}-Z01 · {locationPrefix}-SYS-STAGING). 모든 창고를 통틀어 유일하고, 등록한 뒤에는 바꾸지 않는다. 창고 코드와 따로다. 근거: 사용자 결정 2026-11-17 · omf-all-around#292",
       "example": "K7QX"
+     },
+     "replenishSourceWarehouseId": {
+      "x-source-column": "replenish_source_warehouse_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 생산창고를 채워 주는 자재 창고. 생산창고가 아니면 늘 null. W/O 출고 요청의 출발 생산 창고를 고를 때 쓴다 — 생산 창고에 그 자재 재고가 없으면 재고가 있는 자재 창고의 짝 생산 창고에서 나간다. 생산 창고 채우기(자동 보충)의 원천은 이 칸이 아니라 재고가 가장 많은 자재 창고다. 근거: 사용자 결정 2026-12-09",
+      "example": 1002
      }
     },
     "x-internal-note": "미착지: 다국어(한/베) 명칭 — #64"
@@ -20233,6 +20244,16 @@
       "pattern": "^[A-Z0-9]{2,6}$",
       "description": "창고 위치 코드 — 선택. 빼면 서버가 쓰지 않은 무작위 4자(영문 대문자·숫자, 헷갈리는 0/O·1/I/L 제외)를 채운다. 사람이 고칠 때는 대문자·숫자 2~6자. 형식이 틀리면 400 INVALID, 다른 창고가 쓰면 400 UNIQUE_VIOLATION(uniqueScope [locationPrefix]). 등록한 뒤에는 바꿀 수 없다. 근거: omf-all-around#292",
       "example": "K7QX"
+     },
+     "replenishSourceWarehouseId": {
+      "x-source-column": "replenish_source_warehouse_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 생산창고를 채워 주는 자재 창고 — 선택. 생산창고(warehouseTypeCode=PRODUCTION)만 둔다. 같은 공장의 사용 중인 자재창고(MATERIAL · 불량창고 아님)여야 하고, 자재 창고 하나는 생산창고 하나에만 짝이 된다(1:1). 어기면 400 INVALID, 다른 생산창고가 이미 짝으로 쓰면 400 UNIQUE_VIOLATION(uniqueScope [replenishSourceWarehouseId]). 근거: 사용자 결정 2026-12-09",
+      "example": 1002
      }
     }
    },
@@ -20295,6 +20316,16 @@
       "pattern": "^[A-Z0-9]{2,6}$",
       "description": "창고 위치 코드 — 등록한 뒤 바꿀 수 없다. 빼거나 지금 값과 같으면 통과하고, 다르면 400 STATE_LOCKED(바꾸면 그 창고의 위치 코드와 붙인 라벨이 어긋난다). 근거: omf-all-around#292",
       "example": "K7QX"
+     },
+     "replenishSourceWarehouseId": {
+      "x-source-column": "replenish_source_warehouse_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 생산창고를 채워 주는 자재 창고. 빼면 지금 값을 둔다(창고 유형을 생산창고가 아닌 것으로 바꾸면 비운다), null 이면 비운다. 생산창고(warehouseTypeCode=PRODUCTION)만 둔다. 같은 공장의 사용 중인 자재창고(MATERIAL · 불량창고 아님)여야 하고, 자재 창고 하나는 생산창고 하나에만 짝이 된다(1:1). 어기면 400 INVALID, 다른 생산창고가 이미 짝으로 쓰면 400 UNIQUE_VIOLATION(uniqueScope [replenishSourceWarehouseId]). 근거: 사용자 결정 2026-12-09",
+      "example": 1002
      }
     }
    },
