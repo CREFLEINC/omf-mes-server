@@ -103,6 +103,7 @@ describe('불량 실적 목록·분포 (e2e)', () => {
   const get = (url: string) => request(app.getHttpServer()).get(url).set('Cookie', cookie);
   const listPeriod = `detectedFrom=${LIST_FROM}&detectedTo=${LIST_TO}`;
   const distPeriod = `detectedFrom=${DIST_FROM}&detectedTo=${DIST_TO}`;
+  const itemPeriod = `detectedFrom=${ITEM_FILTER_FROM}&detectedTo=${ITEM_FILTER_TO}`;
 
   describe('목록 — `GET /quality/defect-records`', () => {
     it('⭐ 목록 — 기간 없이 부르면 400 REQUIRED', async () => {
@@ -167,6 +168,34 @@ describe('불량 실적 목록·분포 (e2e)', () => {
       const response = await get(`${RECORDS}?${listPeriod}&sourceCode=REPAIR`).expect(200);
 
       expect(response.body.items[0]).toMatchObject({ defectRecordId: listRowIds.repair, sourceCode: 'REPAIR' });
+    });
+
+    it('⭐ 목록 — itemId 는 분포와 같은 조건이다(LOT 이 없는 기록이 빠지고 page.total 도 따른다)', async () => {
+      const filtered = await get(`${RECORDS}?${itemPeriod}&itemId=${ids.item}`).expect(200);
+      const unfiltered = await get(`${RECORDS}?${itemPeriod}`).expect(200);
+      const distribution = await get(`${DISTRIBUTION}?${itemPeriod}&itemId=${ids.item}`).expect(200);
+
+      expect(filtered.body.items.map((item: { defectQty: number }) => item.defectQty)).toEqual([7]);
+      expect(filtered.body.page.total).toBe(1);
+      expect(unfiltered.body.page.total).toBe(2); // LOT 없는 행(9)이 실제로 빠진다
+      const distributionCount = distribution.body.nodes.reduce((sum: number, n: { recordCount: number }) => sum + n.recordCount, 0);
+      expect(filtered.body.page.total).toBe(distributionCount);
+    });
+
+    it('⭐ 목록 — LOT 번호·품목과 발생·검출 공정명을 함께 싣는다', async () => {
+      const itemRows = await get(`${RECORDS}?${itemPeriod}&itemId=${ids.item}`).expect(200);
+      const listRows = await get(`${RECORDS}?${listPeriod}`).expect(200);
+      const axisOcc = listRows.body.items.find((item: { defectRecordId: number }) => item.defectRecordId === listRowIds.axisOcc);
+
+      expect(itemRows.body.items[0]).toMatchObject({
+        lotNo: `${PREFIX}-LOT`,
+        itemId: Number(ids.item),
+        itemCode: `${PREFIX}-IT`,
+        itemName: `${PREFIX} 불량실적품목`,
+      });
+      // axisOcc 는 발생 A · 검출 B 다 — 두 공정명이 뒤바뀌면 잡힌다.
+      expect(axisOcc).toMatchObject({ occurrenceProcessName: `${PREFIX} 사출공정`, detectionProcessName: `${PREFIX} 포장공정` });
+      expect(validator('GET /quality/defect-records')(itemRows.body)).toBe(true);
     });
   });
 
@@ -261,13 +290,32 @@ describe('불량 실적 목록·분포 (e2e)', () => {
     });
 
     it('분포 — itemId 로 거른다(안 걸리는 행이 실제로 빠진다, PR #355 리뷰 Major 2 M5)', async () => {
-      const itemPeriod = `detectedFrom=${ITEM_FILTER_FROM}&detectedTo=${ITEM_FILTER_TO}`;
       const filtered = await get(`${DISTRIBUTION}?${itemPeriod}&itemId=${ids.item}`).expect(200);
       const unfiltered = await get(`${DISTRIBUTION}?${itemPeriod}`).expect(200);
 
       const sumQty = (nodes: Array<{ defectQty: number }>) => nodes.reduce((sum, n) => sum + n.defectQty, 0);
       expect(sumQty(filtered.body.nodes)).toBe(7); // lot(품목 연결) 행만
       expect(sumQty(unfiltered.body.nodes)).toBe(16); // lot 미연결 행(9)도 포함 — 안 걸리는 행이 실제로 빠진다
+    });
+
+    it('⭐ 분포 — 공정 축 노드의 processId 로 목록을 좁히면 그 노드의 건수와 같다', async () => {
+      const axes = [
+        { groupBy: 'occurrenceProcess', filter: 'occurrenceProcessId' },
+        { groupBy: 'detectionProcess', filter: 'detectionProcessId' },
+      ];
+      for (const axis of axes) {
+        const distribution = await get(`${DISTRIBUTION}?${distPeriod}&groupBy=${axis.groupBy}`).expect(200);
+        expect(validator('GET /quality/defect-records/distribution')(distribution.body)).toBe(true);
+        for (const node of distribution.body.nodes as Array<{ defectCodeId: number; processId: number; processName: string; label: string; recordCount: number }>) {
+          expect(node.label.startsWith(`${node.processName} · `)).toBe(true);
+          const list = await get(`${RECORDS}?${distPeriod}&${axis.filter}=${node.processId}&defectCodeId=${node.defectCodeId}`).expect(200);
+          expect(list.body.page.total).toBe(node.recordCount);
+        }
+      }
+      // 스크래치 첫 행은 발생 A · 검출 B 다 — 검출 축에서는 포장공정 노드 하나로 합쳐진다.
+      const byDetection = await get(`${DISTRIBUTION}?${distPeriod}&groupBy=detectionProcess`).expect(200);
+      const scratch = byDetection.body.nodes.find((n: { defectCodeId: number }) => n.defectCodeId === Number(ids.childA1));
+      expect(scratch).toMatchObject({ processId: Number(ids.processB), processName: `${PREFIX} 포장공정`, recordCount: 2 });
     });
   });
 
