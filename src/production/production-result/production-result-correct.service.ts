@@ -186,6 +186,10 @@ export class ProductionResultCorrectService {
       uomId: original.uom_id, occurredAt: original.occurred_at, businessDate: undefined, correctsResultId: original.production_result_id,
       appUserId: context.appUserId,
     });
+    await this.results.syncAutoDeductionWithin(tx, {
+      workOrderId, productionResultId: row.production_result_id, productionResultNo: prepared.productionResultNo,
+      occurredAt: original.occurred_at, businessDate: undefined, workerId: prepared.workerId, appUserId: context.appUserId,
+    });
     await rejudgeCompletedLots(tx, original.work_order_id, plan.changed, context.appUserId);
     await allocateLikeOriginal(tx, row, original.production_result_id, context.appUserId);
     // 유형을 실으면 그것이 정정본의 내역이다. 안 실으면 불량수량이 같을 때만 원본 내역을 옮긴다 — 수량이 바뀌면
