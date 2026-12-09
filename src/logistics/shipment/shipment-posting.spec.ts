@@ -117,7 +117,10 @@ function fake(seed: Seed = {}): {
     warehouse: {
       findUniqueOrThrow: () =>
         Promise.resolve({ business_unit_id: 2n, plant_id: 3n, plant: { legal_entity_id: 1n } }),
+      // 긴급 직행의 입고 — 재공창고가 아니고 재공 W/O 의 LOT 도 아니다(아래 `work_order`).
+      findUnique: () => Promise.resolve({ warehouse_type_code: 'PRODUCT' }),
     },
+    work_order: { findMany: () => Promise.resolve([]) },
     goods_issue: {
       create: ({ data }: { data: Row }) => {
         recorded.order.push('goods_issue.create');
