@@ -258,7 +258,6 @@ export class MaterialIssueFixture {
     await p.handover_alert_setting.deleteMany({ where: plant });
     await p.picking_line.deleteMany({ where: { picking_order: warehouse } });
     await p.picking_order.deleteMany({ where: warehouse });
-    await p.material_issue_unsourced_shortage.deleteMany({ where: workOrder });
     await p.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrder } });
     await p.material_issue_request.deleteMany({ where: workOrder });
     await p.inventory_balance.deleteMany({ where: plant });
