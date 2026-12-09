@@ -151,7 +151,11 @@ export function buildWorkOrderWhere(
   query: WorkOrderListQuery,
   /** `includeBomChildren` 일 때 `itemQ` 품목의 BOM 하위 품목 — 비어 있지 않으면 품목 조건에 OR 로 더한다. */
   bomChildItemIds: readonly bigint[] = [],
+  /** 작업 이력에서 `q` 와 번호가 같은 생산 LOT 을 만든 W/O — 비어 있지 않으면 번호 검색에 OR 로 더한다. */
+  lotWorkOrderIds: readonly bigint[] = [],
 ): Prisma.work_orderWhereInput {
+  const byNumber: Prisma.work_orderWhereInput | undefined = query.q === undefined ? undefined
+    : { work_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } };
   const clauses: Prisma.work_orderWhereInput[] = [
     eq('production_plan_id', query.productionPlanId),
     // ⚠ 직접 칸이 없다 — 계획을 경유해 잇는다(계약 ⌜서버가 계획을 경유해 잇는다⌝).
@@ -187,7 +191,7 @@ export function buildWorkOrderWhere(
     plannedStartWhere(query.plannedStartFrom, query.plannedStartTo),
     query.updatedSince === undefined ? {} : { updated_at: { gte: new Date(query.updatedSince) } },
     // ⛔ ERP W/O 번호는 이 축으로 검색되지 않는다(계약 자인) — `work_order_no` 만 본다.
-    query.q === undefined ? {} : { work_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } },
+    byNumber === undefined ? {} : lotWorkOrderIds.length === 0 ? byNumber : { OR: [byNumber, { work_order_id: { in: [...lotWorkOrderIds] } }] },
     workHistoryWhere(query),
   ].filter((clause) => Object.keys(clause).length > 0);
   return clauses.length === 0 ? {} : { AND: clauses };

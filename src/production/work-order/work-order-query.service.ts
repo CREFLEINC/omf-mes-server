@@ -423,8 +423,12 @@ export async function workOrderListWhere(
       })).map((row) => row.process_id)
     : undefined;
   const itemQ = query.itemQ?.trim();
+  // 작업 이력의 검색어는 생산 LOT 번호로도 찾는다(사용자 결정 2026-12-09) — POP 이 LOT 라벨을 스캔해 그 작업지시를 찾는다. 번호 전체가 같아야 한다.
+  const lotWorkOrderIds = query.workHistory === true && query.q !== undefined
+    ? (await prisma.lot.findMany({ where: { lot_no: query.q.trim(), source_type_code: WORK_ORDER_LOT_SOURCE }, select: { source_id: true } })).map((lot) => lot.source_id)
+    : [];
   const where = buildWorkOrderWhere(query,
-    query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : []);
+    query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : [], lotWorkOrderIds);
   return terminal === undefined
     ? where
     : { AND: [where, terminalPlantWhere(terminal.plantId),

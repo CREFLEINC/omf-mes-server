@@ -46,9 +46,8 @@ describe('POP 작업 이력 (e2e)', () => {
     return workOrderId;
   };
   /** 이 실행이 만든 W/O 만 보려고 번호 앞머리로 거른다 — 응답 순서 그대로의 id. */
-  const history = async (pop: PopTerminal, from: Date, to: Date, extra = ''): Promise<number[]> => {
-    const q = encodeURIComponent(`${fx.prefix}-${fx.wip.run}-WO`);
-    const path = `/api/production/work-orders?workHistory=true&closedFrom=${from.toISOString()}&closedTo=${to.toISOString()}&q=${q}&size=200${extra}`;
+  const history = async (pop: PopTerminal, from: Date, to: Date, extra = '', q = `${fx.prefix}-${fx.wip.run}-WO`): Promise<number[]> => {
+    const path = `/api/production/work-orders?workHistory=true&closedFrom=${from.toISOString()}&closedTo=${to.toISOString()}&q=${encodeURIComponent(q)}&size=200${extra}`;
     const response = await fx.asPop(fx.http().get(path), pop).expect(200);
     return (response.body.items as { workOrderId: number }[]).map((item) => item.workOrderId);
   };
@@ -82,6 +81,26 @@ describe('POP 작업 이력 (e2e)', () => {
     expect(await history(pop, ago(7), ago(0), '&fieldReturn=true&statusCode=CLOSED&finalized=false')).not.toContain(Number(other));
     // 기간 없는 이력은 단말에도 400 이다(401 이 아니다 — 범위 안의 잘못된 질의).
     await fx.asPop(fx.http().get('/api/production/work-orders?workHistory=true'), pop).expect(400);
+  });
+
+  it('이력 목록 — 검색어가 그 W/O 가 만든 생산 LOT 번호와 전체가 같으면 찾고, 기간 밖에 마감된 W/O 는 찾지 않는다', async () => {
+    const closedWithLots = async (at: Date) => {
+      const made = await fx.released('x_10', 100, 2);
+      await prisma.work_order.update({ where: { work_order_id: made.workOrderId }, data: { status_code: 'CLOSED', closed_at: at } });
+      return made;
+    };
+    const recent = await closedWithLots(ago(1));
+    const outside = await closedWithLots(ago(30));
+    const pop = await fx.pop(`Q-${fx.wip.next()}`, { can_input_result: true });
+    const lotNo = recent.slots[1].lot_no;
+    const found = (q: string) => history(pop, ago(7), ago(0), '', q);
+
+    expect(await found(lotNo)).toEqual([Number(recent.workOrderId)]);
+    expect(await found(lotNo.slice(1))).toEqual([]);
+    expect(await found(outside.slots[0].lot_no)).toEqual([]);
+    // 작업 이력이 아닌 목록의 검색은 W/O 번호만 본다.
+    const plain = await fx.http().get(`/api/production/work-orders?q=${encodeURIComponent(lotNo)}`).set('Cookie', fx.cookie).expect(200);
+    expect(plain.body.items).toEqual([]);
   });
 
   /** 자재 투입 · 실적을 올리고 API 로 마감한 W/O — 실적이 반영된 생산 LOT 하나와 투입 한 줄이 있다. */
