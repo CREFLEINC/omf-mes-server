@@ -97,7 +97,7 @@ export const SHIPMENT_VI: Readonly<Record<string, string>> = {
   '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.': 'Có từ hai dòng tồn kho trở lên nên không xác định được dòng nào để xuất.',
   'LOT {0}: 남은 피킹분이 없습니다(아직 피킹하지 않았거나 이미 출하에 썼습니다). {1}': 'LOT {0}: không còn lượng đã lấy hàng (chưa lấy hàng hoặc đã dùng cho xuất hàng). {1}',
   'LOT {0}: 피킹된 수량({1})보다 많이 배분했습니다(배분 {2}). {3}': 'LOT {0}: phân bổ nhiều hơn số lượng đã lấy hàng ({1}) (phân bổ {2}). {3}',
-  '모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 피킹하거나, 피킹된 LOT 으로 배분을 바꾸세요.': 'Hãy lấy hàng LOT này trước ở «Lấy hàng xuất thành phẩm» (M-04-01) trên PDA, hoặc đổi phân bổ sang LOT đã lấy hàng.',
+  '모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 피킹하거나, 피킹된 LOT 으로 배분을 바꾸세요.': 'Hãy lấy hàng LOT này trước ở «Lấy hàng thành phẩm» (M-04-01) trên máy quét (PDA), hoặc đổi phân bổ sang LOT đã lấy hàng.',
   '출하일 시작은 필수입니다.': 'Bắt buộc có ngày bắt đầu của ngày xuất hàng.',
 
   // 출하 확정 · 취소

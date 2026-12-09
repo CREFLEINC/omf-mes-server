@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import { contractOperationOf } from '../common/contract';
-import { ContractException, ERROR_CODE } from '../common/errors';
+import { ContractException, ERROR_CODE, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { SessionResolver, attachSession } from './session-resolver.service';
 import { attachTerminal } from './terminal-context';
@@ -126,7 +126,7 @@ export class AuthenticationGuard implements CanActivate {
     }
     if (!terminal) throw loginRequired();
     if (!(terminalTypes as readonly string[]).includes(terminal.terminalTypeCode)) {
-      throw wrongTerminalType(key, terminalTypes, terminal.terminalTypeCode);
+      throw wrongTerminalType(key, terminalTypes, terminal.terminalTypeCode, messageLocale(request.headers['accept-language']));
     }
     if (TERMINAL_LOGISTICS_OPERATIONS[key]) await assertTerminalLogisticsScope(this.prisma, request, key, terminal);
     else if (TERMINAL_QUALITY_READ_OPERATIONS[key]) await assertTerminalQualityReadScope(this.prisma, request, key, terminal);
