@@ -9,6 +9,7 @@ import { recordRequestAudit } from '../../core/material-issue/request-lifecycle'
 import { chooseSources, resolveCandidates } from '../../core/material-issue/source-warehouse';
 import { MaterialIssueLine } from './material-issue';
 import { WaitingPlan } from './release-plan';
+import { MaterialReadiness, materialReadiness } from './release-readiness';
 
 const WAITING = 'WAITING';
 const ZERO = new Prisma.Decimal(0);
@@ -26,8 +27,7 @@ export interface ReleasedRequest {
 
 export interface WaitingResult {
   materialIssueRequests: ReleasedRequest[];
-  /** ⛔ 늘 빈 배열 — 재고가 없어도 요청 줄을 만든다(사용자 결정 2026-12-09). 계약에서 빠질 때까지 칸만 둔다. */
-  unsourcedShortages: never[];
+  materialReadiness: MaterialReadiness;
 }
 
 type Draft = MaterialIssueLine & { shortage_qty: Prisma.Decimal };
@@ -66,6 +66,8 @@ export async function writeWaitingRequests(
     for (const line of materials) add(sources.chosen.get(line.item_id) as bigint, { ...line, shortage_qty: ZERO });
   }
   const products = lines.filter((line) => inProcessItems.has(line.item_id));
+  const pending = new Map<bigint, Prisma.Decimal>();
+  for (const line of products) pending.set(line.item_id, (pending.get(line.item_id) ?? ZERO).plus(line.requested_qty));
   if (products.length > 0 && waiting.productWarehouseIds.length > 0) {
     const choice = await chooseSources(tx, { warehouseIds: waiting.productWarehouseIds, itemIds: products.map((l) => l.item_id) });
     const freeLeft = new Map([...choice.chosen].map(([itemId, source]) => [itemId, source.freeQty]));
@@ -75,6 +77,7 @@ export async function writeWaitingRequests(
       const requested = Prisma.Decimal.min(line.requested_qty, free);
       if (source === undefined || requested.lte(0)) continue;
       freeLeft.set(line.item_id, free.minus(requested));
+      pending.set(line.item_id, (pending.get(line.item_id) as Prisma.Decimal).minus(requested));
       add(source.warehouseId, { ...line, requested_qty: requested, shortage_qty: ZERO });
     }
   }
@@ -118,7 +121,17 @@ export async function writeWaitingRequests(
     });
   }
 
-  return { materialIssueRequests, unsourcedShortages: [] };
+  return {
+    materialIssueRequests,
+    materialReadiness: await materialReadiness(tx, {
+      plantId: waiting.plantId,
+      requestIds: materialIssueRequests.map((r) => BigInt(r.materialIssueRequestId)),
+      uomOf: new Map(lines.map((line) => [line.item_id, line.uom_id])),
+      pending,
+      readyByDate: waiting.readyByDate,
+      readyByPassed: waiting.readyByPassed,
+    }),
+  };
 }
 
 /**

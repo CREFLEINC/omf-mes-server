@@ -84,6 +84,10 @@ export interface WaitingPlan {
   /** 라인의 생산 현장. */
   /** 생산일(공장 현지 `planned_start_at` 날짜)의 직전 근무일. 만들 때 한 번 계산한다(FR-033). */
   issueWorkDate: string;
+  /** 채울 날 — 생산일 D-2 근무일. 그날까지 생산 창고에 있어야 한다(사용자 결정 2026-12-09). */
+  readyByDate: string;
+  /** 채울 날이 공장 오늘보다 앞이다. */
+  readyByPassed: boolean;
   /** 출고 작업일이 공장 오늘 이하 — 같은 트랜잭션에서 배포한다(FR-003). */
   releaseNow: boolean;
   /** 요청은 창고마다 한 장 — 고를 수 있는 창고 수(생산창고 + 제품창고)만큼 미리 받는다. 안 쓴 번호는 결번이다. */
@@ -208,7 +212,9 @@ async function waitingPlan(
   // 계획 시작 시각이 없으면 생산일을 알 수 없다 — 오늘로 보아 바로 배포한다(지금 방식과 같은 결과).
   const productionDate =
     input.row.planned_start_at === null ? plantToday : localDate(input.row.planned_start_at, timezone);
-  const workDate = issueWorkDate(productionDate, await weeklyWorkingDays(prisma, input.plantId, plantToday));
+  const days = await weeklyWorkingDays(prisma, input.plantId, plantToday);
+  const workDate = issueWorkDate(productionDate, days);
+  const readyByDate = issueWorkDate(productionDate, days, 2);
   const releaseNow = workDate <= plantToday;
   const products = await prisma.warehouse.findMany({
     where: { plant_id: input.plantId, warehouse_type_code: PRODUCT_WAREHOUSE, is_active: true, is_defect: false },
@@ -222,6 +228,8 @@ async function waitingPlan(
     productWarehouseIds,
     plantId: input.plantId,
     issueWorkDate: workDate,
+    readyByDate,
+    readyByPassed: readyByDate < plantToday,
     releaseNow,
     issueRequestNos: await numbering.nextMany('MATERIAL_ISSUE_REQUEST', input.plantId, input.businessDate, count),
     pickingOrderNos: releaseNow

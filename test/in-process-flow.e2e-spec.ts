@@ -78,18 +78,20 @@ describe('재공 재고 — 반제품 완성에서 완제품 최종 마감까지
 
   it('반제품·제품 자재는 재공에 있든 없든 생산 창고 출고요청에 담지 않는다 — 재공에서 투입 스캔으로 받는다(사용자 결정 2026-12-09)', async () => {
     const none = await releaseConsumer();
-    expect(none.body.unsourcedShortages).toEqual([]);
+    // 재공에도 제품창고에도 없다 — 앞 공정 실적을 기다린다.
+    expect(none.body.materialReadiness.semiFinishedPending).toEqual([expect.objectContaining({ itemId: Number(itemX), qty: 10 })]);
     expect(await requestedX(none.workOrderId)).toBe(0);
 
     await semiProduct(4);
     const part = await releaseConsumer();
     expect(await requestedX(part.workOrderId)).toBe(0);
+    expect(part.body.materialReadiness.semiFinishedPending).toEqual([expect.objectContaining({ itemId: Number(itemX), qty: 6 })]);
   });
 
   it('반제품을 완성하고 그 품목을 쓰는 W/O 를 배포하면, 입고·출고 없이 투입 스캔과 최종 마감까지 된다', async () => {
     const semi = await semiProduct(10);
     const { workOrderId, body } = await releaseConsumer();
-    expect(body.unsourcedShortages).toEqual([]);
+    expect(body.materialReadiness.semiFinishedPending).toEqual([]);
     await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
     const [product] = await fx.wip.slots(workOrderId);
 
