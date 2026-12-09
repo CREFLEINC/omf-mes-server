@@ -22,6 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * 공장 현지 날짜 기간을 받는다. 시작은 필수, 종료는 선택(없으면 `today` 까지로 길이를 잰다), 양 끝 포함.
  * 형식(YYYY-MM-DD)은 계약 검증이 이미 봤다.
+ * 문구는 문장을 통째로 적는다 — 베트남어 표(`messages-vi`)가 문장 하나를 찾아 바꾼다.
  */
 export function localPeriod(from: string | undefined, to: string | undefined, fields: PeriodFields, today: string): LocalPeriod {
   if (from === undefined) {
@@ -36,8 +37,9 @@ export function localPeriod(from: string | undefined, to: string | undefined, fi
   const days = Math.round((Date.parse(end) - Date.parse(from)) / DAY_MS) + 1;
   if (days > MAX_PERIOD_DAYS) {
     throw one(field(to === undefined ? fields.from : fields.to, ERROR_CODE.RANGE,
-      `${fields.label} 기간이 ${days}일입니다. ${MAX_PERIOD_DAYS}일 이내로 줄여 다시 조회하세요` +
-        (to === undefined ? ' — 종료일을 넣지 않으면 오늘까지로 셉니다.' : '.')));
+      to === undefined
+        ? `${fields.label} 기간이 ${days}일입니다. ${MAX_PERIOD_DAYS}일 이내로 줄여 다시 조회하세요 — 종료일을 넣지 않으면 오늘까지로 셉니다.`
+        : `${fields.label} 기간이 ${days}일입니다. ${MAX_PERIOD_DAYS}일 이내로 줄여 다시 조회하세요.`));
   }
   return to === undefined ? { from } : { from, to };
 }
@@ -57,8 +59,7 @@ export function periodUnlessPinned(
   if (from === undefined) {
     if (pinned) return undefined;
     throw one(field(fields.from, ERROR_CODE.REQUIRED,
-      `조회 기간이 없습니다. ${fields.label} 시작(${fields.from})을 넣거나 ${pins} 중 하나를 넣어 다시 조회하세요. ` +
-        `기간은 최대 ${MAX_PERIOD_DAYS}일입니다.`));
+      `조회 기간이 없습니다. ${fields.label} 시작(${fields.from})을 넣거나 ${pins} 중 하나를 넣어 다시 조회하세요. 기간은 최대 ${MAX_PERIOD_DAYS}일입니다.`));
   }
   return localPeriod(from, to, fields, today);
 }

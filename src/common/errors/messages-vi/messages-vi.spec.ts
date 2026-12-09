@@ -2,7 +2,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { flagDenied } from '../../../auth/terminal-production-scope';
+import { localPeriod, periodUnlessPinned } from '../../period/plant-local-period';
+import { ContractException } from '../contract.exception';
 import { translateMessage } from '../message-locale';
+
+import { COMMON_VI } from './common';
 
 import { MESSAGE_TABLES_VI } from '.';
 
@@ -85,5 +89,40 @@ describe('베트남어 문구 표', () => {
     expect(translated[14]).toBe('Dòng 1·3 chưa lấy hàng xong. Hãy lấy hàng xong rồi thực hiện bỏ qua kiểm tra.');
     expect(translated[16]).toBe('Lô xuất hàng đã xác nhận nên không thể yêu cầu hủy. Không có cách hủy xác nhận.');
     expect(translated[17]).toBe('LOT này không có ở kho xuất của lệnh xuất hàng này. Kho đang có LOT: không có');
+  });
+
+  it('조회 기간 안내는 날짜 이름과 번호 목록까지 베트남어가 된다', () => {
+    const TODAY = '2026-12-10';
+    const fields = { from: 'shipDateFrom', to: 'shipDateTo', label: '출하일' };
+    const rejected = (run: () => unknown): string => {
+      try {
+        run();
+      } catch (error) {
+        return translateMessage((error as ContractException).errors[0].message, 'vi');
+      }
+      throw new Error('거절되지 않았다');
+    };
+    const pins = Object.keys(COMMON_VI).filter((key) => key.includes('(lotNo)'));
+    const translated = [
+      rejected(() => localPeriod('2026-02-01', '2026-01-01', fields, TODAY)),
+      rejected(() => localPeriod('2025-01-01', undefined, fields, TODAY)),
+      rejected(() => localPeriod('2025-01-01', TODAY, fields, TODAY)),
+      translateMessage('상대(partnerId)·입하일 시작(dateFrom)·종료(dateTo)는 함께 넣어야 합니다. dateTo 을 넣어 다시 찾으세요.', 'vi'),
+      ...['입고일', '입하일', '생산일', '투입일'].map((label) => rejected(() => localPeriod(undefined, undefined, { ...fields, label }, TODAY))),
+      ...pins.map((pin) => rejected(() => periodUnlessPinned(undefined, undefined, fields, false, pin, TODAY))),
+    ];
+
+    expect(pins).toHaveLength(5);
+    expect(translated.filter((message) => /[가-힣]/.test(message))).toEqual([]);
+    expect(translated[0]).toBe(
+      'Ở mục «Ngày xuất hàng», ngày kết thúc (2026-01-01) sớm hơn ngày bắt đầu (2026-02-01). Hãy sửa ngày kết thúc từ ngày bắt đầu trở đi rồi tra cứu lại.',
+    );
+    expect(translated[1]).toBe(
+      'Khoảng thời gian ở mục «Ngày xuất hàng» dài 709 ngày. Hãy rút ngắn còn tối đa 366 ngày rồi tra cứu lại. Nếu không nhập ngày kết thúc thì tính đến hôm nay.',
+    );
+    expect(translated).toContain(
+      'Chưa có khoảng thời gian tra cứu. Hãy nhập ngày bắt đầu ở mục «Ngày xuất hàng» (shipDateFrom) hoặc một trong các mục sau rồi tra cứu lại: ' +
+        'số LOT (lotNo), số phiếu xuất hàng (shipmentNo), số W/O (workOrderNo). Khoảng thời gian tối đa là 366 ngày.',
+    );
   });
 });
