@@ -6,13 +6,15 @@ import { PICKABLE_BALANCE } from '../picking/picking-generation';
  * 출고 예정 재고(피처 003 · research R-3·R-4). 표를 두지 않고 활성 요청 줄에서 계산한다 — 별도 표는
  * 요청·피킹·출고·취소 경로마다 증감을 맞춰야 하고 어긋나면 「미출고 합 = 예정」(SC-003)이 깨진다.
  *
- * 줄의 예정 = `requested_qty − 그 줄을 가리키는 취소 안 된 피킹 줄의 picked_qty 합`. 집은 양은 이미 잔액의
+ * 줄의 예정 = `requested_qty − 그 줄을 가리키는 취소 안 된 피킹 줄의 picked_qty 합 − 받은 넘김으로 채워진 양`. 집은 양은 이미 잔액의
  * `available_qty` 에서 빠지므로(피킹이 `picked_qty` 를 올리고 출고가 `on_hand` 를 내린다) 빼야 이중 차감이 없다.
+ * 받은 넘김(W/O 자재 넘김 · 사용자 결정 2026-12-10)은 다른 W/O 가 라인에 남긴 자재라 창고에서 더 나갈 것이 없다.
  * 출발 창고가 없는 요청(이 기능 전 · 생산 창고 없는 공장)과 닫힌 요청(W/O 취소·마감)은 넣지 않는다.
  */
 
 export const ACTIVE_REQUEST_STATUSES = ['WAITING', 'REGISTERED'];
 const PICKING_CANCELLED = 'CANCELLED';
+const TRANSFER = 'TRANSFER';
 const ZERO = new Prisma.Decimal(0);
 
 export interface PlannedLine {
@@ -45,6 +47,54 @@ export const pairKey = (warehouseId: bigint, itemId: bigint): string => `${wareh
 /** 한 줄의 예정. 더 집었으면(초과 피킹) 0 이다 — 음수로 다른 줄의 예정을 깎지 않는다. */
 export function openQty(requested: Prisma.Decimal, picked: Prisma.Decimal): Prisma.Decimal {
   return Prisma.Decimal.max(requested.minus(picked), ZERO);
+}
+
+/** (W/O, 품목, 단위) 열쇠 — 넘김 수량은 LOT 재고 단위라 요청 줄 단위와 같을 때만 견준다(배포가 요청 줄을 재고 단위로 만든다). */
+export const transferKey = (workOrderId: bigint, itemId: bigint, uomId: bigint | null): string => `${workOrderId}:${itemId}:${uomId}`;
+
+type TransferDb = Pick<Prisma.TransactionClient, 'work_order_close_adjustment' | 'material_issue_request_line'>;
+
+/** W/O 가 품목마다 넘겨받은 양(취소 안 된 넘김 합) — 열쇠는 `transferKey`. */
+export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
+  const ids = [...new Set(workOrderIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await db.work_order_close_adjustment.groupBy({
+    by: ['to_work_order_id', 'item_id', 'uom_id'],
+    where: { kind_code: TRANSFER, cancelled_at: null, to_work_order_id: { in: ids } },
+    _sum: { qty: true },
+  });
+  return new Map(rows.map((row) => [transferKey(row.to_work_order_id as bigint, row.item_id, row.uom_id), row._sum.qty ?? ZERO]));
+}
+
+/**
+ * 요청 줄마다 받은 넘김으로 채워진 양 — W/O 가 그 품목으로 넘겨받은 양을 그 W/O 의 활성 요청 줄에 줄 id 순으로, 줄마다
+ * 「아직 집지 않은 양」까지 나눈다. 이미 집었거나 출고한 양은 건드리지 않는다(넘치는 넘김은 초과로 남는다).
+ * ⭐ 부르는 쪽의 범위(창고·품목)와 상관없이 그 W/O 의 활성 줄 전부로 나눈다 — 어디서 불러도 같은 줄이 같은 몫을 받는다.
+ */
+export async function transferCoverage(db: TransferDb, workOrderIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
+  const left = await receivedTransferQty(db, workOrderIds);
+  const covered = new Map<bigint, Prisma.Decimal>();
+  if (left.size === 0) return covered;
+  const receivers = [...new Set([...left.keys()].map((key) => BigInt(key.split(':')[0])))];
+  const lines = await db.material_issue_request_line.findMany({
+    where: { material_issue_request: { work_order_id: { in: receivers }, status_code: { in: ACTIVE_REQUEST_STATUSES }, closed_at: null } },
+    orderBy: { material_issue_request_line_id: 'asc' },
+    select: {
+      material_issue_request_line_id: true, item_id: true, uom_id: true, requested_qty: true,
+      material_issue_request: { select: { work_order_id: true } },
+      picking_line: { where: { picking_order: { status_code: { not: PICKING_CANCELLED } } }, select: { picked_qty: true } },
+    },
+  });
+  for (const line of lines) {
+    const key = transferKey(line.material_issue_request.work_order_id as bigint, line.item_id, line.uom_id);
+    const rest = left.get(key);
+    if (rest === undefined || rest.lte(0)) continue;
+    const take = Prisma.Decimal.min(rest, openQty(line.requested_qty, line.picking_line.reduce((sum, pick) => sum.plus(pick.picked_qty), ZERO)));
+    if (take.lte(0)) continue;
+    covered.set(line.material_issue_request_line_id, take);
+    left.set(key, rest.minus(take));
+  }
+  return covered;
 }
 
 /**
@@ -89,7 +139,7 @@ export async function plannedLines(
       item_id: true,
       requested_qty: true,
       material_issue_request: {
-        select: { material_issue_request_id: true, source_warehouse_id: true, issue_work_date: true },
+        select: { material_issue_request_id: true, source_warehouse_id: true, issue_work_date: true, work_order_id: true },
       },
       picking_line: {
         where: { picking_order: { status_code: { not: PICKING_CANCELLED } } },
@@ -97,6 +147,7 @@ export async function plannedLines(
       },
     },
   });
+  const covered = await transferCoverage(db, rows.flatMap((row) => (row.material_issue_request.work_order_id == null ? [] : [row.material_issue_request.work_order_id])));
   return rows.map((row) => ({
     warehouseId: row.material_issue_request.source_warehouse_id as bigint,
     itemId: row.item_id,
@@ -106,7 +157,7 @@ export async function plannedLines(
     plannedQty: openQty(
       row.requested_qty,
       row.picking_line.reduce((sum, line) => sum.plus(line.picked_qty), ZERO),
-    ),
+    ).minus(covered.get(row.material_issue_request_line_id) ?? ZERO),
   }));
 }
 
