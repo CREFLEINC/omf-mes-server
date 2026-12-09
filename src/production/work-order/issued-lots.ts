@@ -156,6 +156,8 @@ export interface IssuedLotRow {
   returnedQty: number;
   scrappedQty: number;
   filledQty: number;
+  transferredInQty: number;
+  transferredOutQty: number;
   remainingQty: number;
   inputState: InputState;
   inputRequired: boolean;
@@ -169,6 +171,7 @@ export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputS
     uomId: Number(lot.uomId), uomCode: lot.uomCode,
     issuedQty: t.issued.toNumber(), fieldReturnQty: t.fieldReturn.toNumber(), warehouseReturnQty: t.warehouseReturn.toNumber(),
     returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), filledQty: t.filled.toNumber(),
+    transferredInQty: t.transferredIn.toNumber(), transferredOutQty: t.transferredOut.toNumber(),
     remainingQty: remainingQty(t).toNumber(), inputState: inputStateOf(t), inputRequired: inputRequired(t, facts),
     ...(lot.lastIssuedAt === null ? {} : { lastIssuedAt: lot.lastIssuedAt.toISOString() }),
   };

@@ -13,6 +13,8 @@ export interface CloseAdjustmentNames {
   stockLocations: ReadonlyMap<bigint, string>;
   /** 창고로 넣은 되돌림 기록 → 그 제품 입고 전표 번호와 입고 위치 이름. */
   receipts: ReadonlyMap<bigint, { no: string; locationName: string | undefined }>;
+  /** 보낸 W/O · 받은 W/O 번호. */
+  workOrders: ReadonlyMap<bigint, string>;
 }
 
 type Row = Prisma.work_order_close_adjustmentGetPayload<object>;
@@ -27,6 +29,10 @@ export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
   return {
     adjustmentId: Number(row.work_order_close_adjustment_id),
     workOrderId: Number(row.work_order_id),
+    workOrderNo: names.workOrders.get(row.work_order_id) ?? '',
+    // 넘김 — 조회한 W/O 가 `toWorkOrderId` 면 받은 넘김, `workOrderId` 면 보낸 넘김이다(자기 자신에게는 못 넘긴다).
+    ...opt('toWorkOrderId', row.to_work_order_id === null ? null : Number(row.to_work_order_id)),
+    ...opt('toWorkOrderNo', row.to_work_order_id === null ? null : names.workOrders.get(row.to_work_order_id)),
     kind: row.kind_code,
     lotId: Number(row.lot_id),
     lotNo: lot?.lotNo ?? '',
@@ -60,7 +66,8 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
   const postings = rows.flatMap((row) => (row.inventory_transaction_id === null || row.posting_business_date === null ? []
     : [{ inventory_transaction_id: row.inventory_transaction_id, business_date: row.posting_business_date }]));
   const returnIds = rows.filter((row) => row.kind_code === LOT_RETURN).map((row) => row.work_order_close_adjustment_id);
-  const [lots, users, workers, audits, ledger, receipts] = await Promise.all([
+  const workOrderIds = [...new Set(rows.flatMap((row) => (row.to_work_order_id === null ? [row.work_order_id] : [row.work_order_id, row.to_work_order_id])))];
+  const [lots, users, workers, audits, ledger, receipts, workOrders] = await Promise.all([
     db.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, lot_no: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } } }),
     userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: userIds } }, select: { app_user_id: true, user_name: true } }),
     workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, worker_name: true } }),
@@ -80,6 +87,7 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       where: { source_document_type_code: CLOSE_ADJUSTMENT_DOCUMENT, source_document_id: { in: returnIds } },
       select: { source_document_id: true, goods_receipt_no: true, goods_receipt_line: { select: { location: { select: { location_name: true } } }, take: 1 } },
     }),
+    db.work_order.findMany({ where: { work_order_id: { in: workOrderIds } }, select: { work_order_id: true, work_order_no: true } }),
   ]);
   const stockLocations = new Map<bigint, string>();
   for (const line of ledger) {
@@ -98,6 +106,7 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       return code === undefined ? [] : [[row.target_id, code] as const];
     })),
     stockLocations,
+    workOrders: new Map(workOrders.map((row) => [row.work_order_id, row.work_order_no])),
     receipts: new Map(receipts.map((row) => [row.source_document_id as bigint, { no: row.goods_receipt_no, locationName: row.goods_receipt_line[0]?.location.location_name }])),
   };
 }
