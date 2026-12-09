@@ -982,27 +982,18 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     expect(made.body.requests[0]).toMatchObject({ workOrderNo: expect.any(String), displayStatus: 'RELEASED' });
   });
 
-  it('US4-6 US2-12 부족 목록의 「재고 있는 생산 창고 없음」 행에서 보충 요청 → 보충 요청됨 · 「자동」인데 재고 없으면 409 noStockedWarehouse', async () => {
+  it('US4-6 「자동」인데 재고 있는 생산 창고가 없으면 409 noStockedWarehouse — 생산 창고를 채우면 만든다', async () => {
     const { lineId, warehouses } = await setup({ A: [['X', 100]] });
     const wo = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P1', 1) });
     await fx.release(wo).expect(200);
-    // 배포는 이제 부족 행을 만들지 않는다(사용자 결정 2026-12-09) — 그 전에 배포된 W/O 의 행을 직접 넣는다. 이 경로는 계약에서 빠질 때 함께 지운다.
-    const w = await prisma.material_issue_unsourced_shortage.create({ data: { work_order_id: wo, item_id: fx.items.W, uom_id: fx.ids.uom, shortage_qty: 20 } });
 
-    const none = await post({ workOrderId: Number(wo), reasonCode: 'SHORTAGE_SUPPLEMENT', unsourcedShortageId: Number(w.material_issue_unsourced_shortage_id), lines: [lineOf('W', 20)] }).expect(409);
+    const none = await post({ workOrderId: Number(wo), reasonCode: 'SHORTAGE_SUPPLEMENT', lines: [lineOf('W', 20)] }).expect(409);
     expect(none.body.plannedStockConflicts[0]).toMatchObject({ itemId: Number(fx.items.W), noStockedWarehouse: true, overridable: false });
 
     // 생산 창고를 채운 뒤 보충 요청 — 배포가 담은 W 20 의 예정을 넘도록 채운다.
     const location = await prisma.location.findFirstOrThrow({ where: { warehouse_id: warehouses.A } });
     await fx.stock({ warehouseId: warehouses.A, locationId: location.location_id }, 'W', 50);
-    const shortages = await request(app.getHttpServer()).get('/api/logistics/material-issue-requests/planned-stock').query({ plantId: Number(fx.ids.p1), onlyShortage: true }).set('Cookie', fx.cookie).expect(200);
-    expect(shortages.body.unsourced.map((u: { unsourcedShortageId: number }) => u.unsourcedShortageId)).toContain(Number(w.material_issue_unsourced_shortage_id));
-    const made = await post({ workOrderId: Number(wo), reasonCode: 'SHORTAGE_SUPPLEMENT', unsourcedShortageId: Number(w.material_issue_unsourced_shortage_id), lines: [lineOf('W', 20)] }).expect(201);
-    const resolved = await prisma.material_issue_unsourced_shortage.findUniqueOrThrow({ where: { material_issue_unsourced_shortage_id: w.material_issue_unsourced_shortage_id } });
-    expect(Number(resolved.resolved_request_id)).toBe(made.body.materialIssueRequest.materialIssueRequestId);
-    const after = await request(app.getHttpServer()).get('/api/logistics/material-issue-requests/planned-stock').query({ plantId: Number(fx.ids.p1), onlyShortage: true }).set('Cookie', fx.cookie).expect(200);
-    expect(after.body.unsourced.find((u: { unsourcedShortageId: number }) => u.unsourcedShortageId === Number(w.material_issue_unsourced_shortage_id))).toMatchObject({
-      resolvedRequestNo: made.body.materialIssueRequest.issueRequestNo,
-    });
+    const made = await post({ workOrderId: Number(wo), reasonCode: 'SHORTAGE_SUPPLEMENT', lines: [lineOf('W', 20)] }).expect(201);
+    expect(made.body.materialIssueRequest).toMatchObject({ sourceWarehouseId: Number(warehouses.A) });
   });
 });

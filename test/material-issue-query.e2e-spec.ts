@@ -181,7 +181,6 @@ describe('출고 요청 현황 조회 (e2e)', () => {
       [Number(late.row.material_issue_request_id), 10],
       [Number(early.row.material_issue_request_id), 0],
     ]);
-    expect(all.body.unsourced).toBeUndefined();
 
     const noStock = await made(lineId, 'WVX', fx.nextWeekday('P1', 2));
     const gone = await made(lineId, 'WVX', fx.nextWeekday('P1', 3));
@@ -193,6 +192,6 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     const shortOf = (code: string) => shortages.body.items.find((r: { itemCode: string }) => r.itemCode === `${PREFIX}-${code}`);
     expect(shortOf('W').requests.map((r: { workOrderId: number; shortageQty: number }) => [r.workOrderId, r.shortageQty])).toEqual([[Number(noStock.workOrderId), 20]]);
     expect(shortOf('V').requests.map((r: { workOrderId: number; shortageQty: number }) => [r.workOrderId, r.shortageQty])).toEqual([[Number(noStock.workOrderId), 10]]);
-    expect(shortages.body.unsourced).toEqual([]);
+    expect(shortages.body).not.toHaveProperty('unsourced');
   });
 });
