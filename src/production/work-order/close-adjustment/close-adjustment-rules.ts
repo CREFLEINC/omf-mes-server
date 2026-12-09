@@ -12,6 +12,8 @@ export const ADJUSTMENT_KIND = {
   INPUT_CONFIRM: 'INPUT_CONFIRM',
   /** 남은 생산 LOT 되돌림 — 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다(사용자 결정 2026-12-09). */
   PRODUCTION_LOT_RETURN: 'PRODUCTION_LOT_RETURN',
+  /** W/O 자재 넘김 — 라인에 남은 자재 LOT 을 같은 라인의 다음 W/O 로 넘긴다(사용자 결정 2026-12-10). 재고는 움직이지 않는다. */
+  TRANSFER: 'TRANSFER',
 } as const;
 export type AdjustmentKind = (typeof ADJUSTMENT_KIND)[keyof typeof ADJUSTMENT_KIND];
 
@@ -29,6 +31,10 @@ export interface LotTally {
   filled: Prisma.Decimal;
   scanned: boolean;
   confirmed: boolean;
+  /** 다른 W/O 에서 넘겨받은 양 — 출고처럼 이 W/O 가 가진 양에 든다. */
+  transferredIn: Prisma.Decimal;
+  /** 다른 W/O 로 넘긴 양 — 반납·폐기와 겹치지 않는다(넘긴 뒤의 반납은 받은 W/O 에 귀속된다). */
+  transferredOut: Prisma.Decimal;
 }
 
 const ZERO = new Prisma.Decimal(0);
@@ -42,9 +48,14 @@ export function reflectedReturn(lot: LotTally): Prisma.Decimal {
   return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn).plus(lot.stockReturn);
 }
 
-/** 남은 양 = 출고 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
+/** 이 W/O 가 가진 양 = 출고 + 받은 넘김 − 보낸 넘김. 반납·폐기 상한(I-1)의 기준이다. */
+export function heldQty(lot: LotTally): Prisma.Decimal {
+  return lot.issued.plus(lot.transferredIn).minus(lot.transferredOut);
+}
+
+/** 남은 양 = 가진 양 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
 export function remainingQty(lot: LotTally): Prisma.Decimal {
-  return nonNegative(lot.issued.minus(reflectedReturn(lot)).minus(lot.scrapped));
+  return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped));
 }
 
 export function inputStateOf(lot: LotTally): InputState {
@@ -68,8 +79,8 @@ export function inputUnconfirmed(lot: LotTally, scope: { inputScan: boolean; rec
  * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 현장 반납」, 폐기는 남은 양이다.
  */
 export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Prisma.Decimal {
-  if (reflectedReturn(lot).plus(lot.scrapped).greaterThan(lot.issued)) return ZERO;
-  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(lot.issued.minus(lot.scrapped).minus(lot.fieldReturn));
+  if (reflectedReturn(lot).plus(lot.scrapped).greaterThan(heldQty(lot))) return ZERO;
+  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(lot.scrapped).minus(lot.fieldReturn));
 }
 
 /** 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`. */

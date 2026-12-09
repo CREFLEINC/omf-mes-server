@@ -14,7 +14,7 @@ import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
 } from './final-close-sources';
 import { inProcessInputLines } from './in-process-inputs';
-import { IssuedLotFacts, loadIssuedLots } from './issued-lots';
+import { IssuedLotFacts, loadIssuedLots, receivedTransfers } from './issued-lots';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 
@@ -101,9 +101,9 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     materials = inputScan || backflushOnly ? inputMaterials(inputs, issues, returns, convert) : [...issueMaterials(issues, returns, convert), ...wip];
     wipMaterials = wip;
   } else {
-    // 자재 = 출고 순서 + 채움, LOT 마다 반영 반납 + 폐기를 덜어 낸다(FR-019). 반제품은 반제품 대조 대상이면 «늘» 투입 기록(관리자 확인은 뒤 ·
+    // 자재 = 출고·받은 넘김 순서 + 채움, LOT 마다 반영 반납 + 폐기 + 보낸 넘김을 덜어 낸다(FR-019). 반제품은 반제품 대조 대상이면 «늘» 투입 기록(관리자 확인은 뒤 ·
     // 018 FR-006·023 — 옛 자동 연결을 부르지 않는다), 아니면 지금 분기(020 FR-020 — 스캔 사용 = 투입, 미사용 = 옛 자동 연결).
-    const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped)]));
+    const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped).plus(lot.tally.transferredOut)]));
     const wipInputs = inputs.filter((row) => row.lotTypeCode === WIP_LOT_TYPE);
     wipMaterials = inputScan || wipTarget ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
     materials = [...issueFillMaterials(issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE), fills, cut, convert), ...wipMaterials];
@@ -130,6 +130,7 @@ function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: Issued
   const lots: ReconcileLot[] = facts.lots.map((lot) => ({
     lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
     filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
+    transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut,
   }));
   const rows = reconcileRows(expected, lots);
   return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };
@@ -205,13 +206,27 @@ async function loadInputs(db: Db, workOrderId: bigint): Promise<(TypedRow & { ty
   return rows.map((row) => ({ ...sourceRow(row), typeCode: row.type_code }));
 }
 
-/** 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). 재공에서 바로 투입받은 줄이 투입 시각 자리에 함께 선다. */
+/**
+ * 그 W/O 귀속 출고 — core 공용 조회(019 반납 귀속과 같은 경로). 재공에서 바로 투입받은 줄이 투입 시각 자리에 함께 선다.
+ * 넘겨받은 자재 LOT 도 넘김 시각 자리에 출고 덩이로 선다 — 받은 W/O 의 계보가 그 LOT 을 받은 양만큼 잇는다.
+ */
 async function loadIssues(db: Db, workOrderId: bigint): Promise<TypedRow[]> {
-  const lines = (await Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)])).flat();
-  return lines.map((row) => ({
+  const [issued, inProcess, received] = await Promise.all([
+    workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId), receivedTransfers(db, workOrderId),
+  ]);
+  const lots = new Map((await db.lot.findMany({
+    where: { lot_id: { in: received.map((row) => row.lotId) } }, select: { lot_id: true, lot_no: true, uom_id: true, lot_type_code: true },
+  })).map((lot) => [lot.lot_id, lot]));
+  const transfers: TypedRow[] = received.flatMap((row) => {
+    const lot = lots.get(row.lotId);
+    return lot === undefined ? [] : [{
+      id: row.id, itemId: row.itemId, lotId: row.lotId, lotNo: lot.lot_no, lotUomId: lot.uom_id, qty: row.qty, uomId: lot.uom_id, at: row.at, lotTypeCode: lot.lot_type_code,
+    }];
+  });
+  return [...[...issued, ...inProcess].map((row) => ({
     id: row.goodsIssueLineId, itemId: row.itemId, lotId: row.lotId, lotNo: row.lotNo, lotUomId: row.lotUomId, qty: row.qty, uomId: row.uomId, at: row.issuedAt,
     lotTypeCode: row.lotTypeCode,
-  }));
+  })), ...transfers];
 }
 
 /**

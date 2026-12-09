@@ -3487,7 +3487,8 @@ model work_order {
   precheck_decision                                                                 precheck_decision[]
   production_result                                                                 production_result[]
   work_order_final_close                                                            work_order_final_close?
-  work_order_close_adjustment                                                       work_order_close_adjustment[]
+  work_order_close_adjustment                                                       work_order_close_adjustment[] @relation("work_order_close_adjustment_work_order_idTowork_order")
+  work_order_close_adjustment_to                                                    work_order_close_adjustment[]    @relation("work_order_close_adjustment_to_work_order_idTowork_order")
   tracking_transmission                                                             tracking_transmission[]
   lot                                                                               lot?                             @relation(fields: [rework_source_lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_work_order_rework_lot")
   nonconformance_work_order_rework_source_nonconformance_idTononconformance         nonconformance?                  @relation("work_order_rework_source_nonconformance_idTononconformance", fields: [rework_source_nonconformance_id], references: [nonconformance_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_work_order_rework_nc")
@@ -4608,7 +4609,9 @@ model work_order_close_adjustment {
   created_by                     BigInt?
   cancelled_at                   DateTime?  @db.Timestamptz(6)
   cancelled_by                   BigInt?
-  work_order                     work_order @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  to_work_order_id               BigInt?
+  work_order                     work_order @relation("work_order_close_adjustment_work_order_idTowork_order", fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  to_work_order                  work_order? @relation("work_order_close_adjustment_to_work_order_idTowork_order", fields: [to_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([work_order_id, kind_code], map: "ix_wo_close_adjustment_live")
   @@index([lot_id], map: "ix_wo_close_adjustment_lot")
