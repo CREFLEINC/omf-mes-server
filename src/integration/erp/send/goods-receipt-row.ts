@@ -17,6 +17,8 @@ export const ORDER_LINE = {
   erp_customs_clearance_seq: true,
   purchase_order: {
     select: {
+      purchase_order_no: true,
+      order_date: true,
       erp_purchase_order_no: true,
       erp_order_type_code: true,
       erp_purchase_group_code: true,
