@@ -154,7 +154,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     const newer = await makeOrder(ids.s4, '2026-11-01', [15]);
     const older = await makeOrder(ids.s4, '2026-10-01', [10]);
     const passed = await passedLot(ids.s4, 3, 10);
-    // W-01-16 이 배정을 갈아 끼운다 — 새 발주를 먼저 적어 배정 id 순서가 발주일 순서와 어긋난다.
+    // W-01-16 으로 배정을 갈아 끼운다. 새 발주를 먼저 적어 배정 id 순서를 발주일 순서와 어긋나게 한다.
     await replaceAllocations(passed.inboundLotId, [[newer[0], 15], [older[0], 10]]);
     const [first, second, third] = receiptLots(passed);
     await receive([first]);
@@ -163,7 +163,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     const finalized = await finalize(passed.inboundLotId);
 
     const rows = await build('INBOUND_LOT', BigInt(passed.inboundLotId));
-    // 입고 합 20(불량창고 10 은 뺀다) — 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
+    // 입고 합은 20 이다(불량창고 10 은 뺀다). 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
     expect(summary(rows)).toEqual([[orderNoOf(older[0]), 1, '10'], [orderNoOf(newer[0]), 1, '10']]);
     const key = [finalized.inbound_lot_no, relayDateTime(finalized.finalized_at as Date, TZ)];
     expect(rows.map((row) => [row.values.POP_INF_KEY, row.values.RCPT_DT])).toEqual([key, key]);

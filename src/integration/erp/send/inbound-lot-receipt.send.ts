@@ -10,12 +10,12 @@ import { ORDER_LINE, POP_INF_KEY_LENGTH, rowOf } from './goods-receipt-row';
 const FINALIZED = 'FINALIZED';
 
 /**
- * 새 흐름 입하 LOT 의 구매입고(omf-all-around#265 · R-25) — 최종 마감한 입하 LOT 하나를 ERP 발주 라인마다 한 행으로 바꾼다.
- * - 인터페이스 키는 입하 LOT 번호, 입고 일시는 «최종 마감 시각»이다(사용자 결정 2026-12-10) — 입고가 여러 건이라 입고 시각이 하나가 아니다.
- * - 수량: ERP 로 가는 입고 합(`erpReceiptLinesOfInboundLot`)을 발주일·P/O 번호·라인 번호 순으로 배정에 채운다(`sharesByOrderAge`).
- *   MES 발주 몫은 자리만 차지하고 행이 없다. 「P/O 없음」은 채우고 남는 양이라 가지 않는다.
- * - 그 밖 칸(창고·공급처·구매그룹·수불유형·통관번호·검사 여부)은 입고별 구매입고와 같다(`rowOf`).
- * 최종 마감 뒤 입하 LOT 은 바뀌지 않아(R-24) 언제 바꿔도 같은 행이 나온다.
+ * 새 흐름 입하 LOT 의 구매입고(omf-all-around#265 · R-25). 최종 마감한 입하 LOT 하나를 ERP 발주 라인마다 한 행으로 바꾼다.
+ * - 인터페이스 키는 입하 LOT 번호, 입고 일시는 최종 마감 시각이다(사용자 결정 2026-12-10). 입고가 여러 건이라 입고 시각을 하나로 정할 수 없다.
+ * - ERP 로 가는 입고 합(`erpReceiptLinesOfInboundLot`)을 발주일·P/O 번호·라인 번호 순으로 배정에 채운다(`sharesByOrderAge`).
+ *   MES 발주 몫은 그 순서대로 수량만 채우고 행은 만들지 않는다. 배정을 다 채우고 남는 양(「P/O 없음」)도 가지 않는다.
+ * - 그 밖 칸(창고·공급사·구매그룹·수불유형·통관번호·검사 여부)은 입고별 구매입고와 같다(`rowOf`).
+ * 최종 마감 뒤 입하 LOT 은 바뀌지 않아(R-24) 다시 보내도 같은 행이 나온다.
  */
 export async function inboundLotReceiptRows(prisma: PrismaService, customs: CustomsClearances, inboundLotId: bigint): Promise<RowDraft[]> {
   const inboundLot = await prisma.inbound_lot.findUniqueOrThrow({
@@ -42,7 +42,7 @@ export async function inboundLotReceiptRows(prisma: PrismaService, customs: Cust
     throw new Error(`${at} — 번호가 인터페이스 키 칸(${POP_INF_KEY_LENGTH}자)보다 길다`);
   }
   const lines = await erpReceiptLinesOfInboundLot(prisma, inboundLotId);
-  // 수불은 품목 기본단위로 한다(9/3 고객 답) — 입고별 구매입고와 같다.
+  // 수불은 품목 기본단위로 한다(9/3 고객 답). 입고별 구매입고와 같다.
   if (inboundLot.uom_id !== inboundLot.item.base_uom_id || lines.some((line) => line.uomId !== inboundLot.uom_id)) {
     throw new Error(`${at} — 단위가 품목 기본단위와 달라 환산이 필요하다`);
   }
@@ -56,13 +56,13 @@ export async function inboundLotReceiptRows(prisma: PrismaService, customs: Cust
   }));
   const received = lines.reduce((sum, line) => sum.plus(line.receiptQty), new Prisma.Decimal(0));
   const shares = sharesByOrderAge(received, allocations);
-  const receipt = { goods_receipt_no: inboundLot.inbound_lot_no, receipt_datetime: inboundLot.finalized_at, plant: inboundLot.plant };
+  const receipt = { label: at, goods_receipt_no: inboundLot.inbound_lot_no, receipt_datetime: inboundLot.finalized_at, plant: inboundLot.plant };
 
   const rows: RowDraft[] = [];
   const done = new Set<bigint>();
   for (const { orderLine, purchaseOrderLineId } of [...allocations].sort(byOrderAge)) {
     const qty = shares.get(purchaseOrderLineId) ?? new Prisma.Decimal(0);
-    // 같은 P/O 라인의 배정이 둘이어도 몫은 합쳐 한 행이다 — 행의 키가 P/O 라인이다.
+    // 행의 키가 P/O 라인이라, 같은 P/O 라인의 배정이 둘이어도 몫을 합쳐 한 행으로 보낸다.
     if (done.has(purchaseOrderLineId) || orderLine.purchase_order.erp_purchase_order_no === null || qty.lessThanOrEqualTo(0)) continue;
     done.add(purchaseOrderLineId);
     if (orderLine.uom_id !== inboundLot.uom_id) throw new Error(`${at} — 단위가 발주 라인과 달라 환산이 필요하다`);

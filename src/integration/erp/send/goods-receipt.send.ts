@@ -37,7 +37,7 @@ const ALLOCATION = {
  * - 수불유형·창고·공급처·구매그룹은 발주에서 이어받는다(컬럼 정의서). 입고 일시는 공장 현지 시각이다.
  * - 통관번호는 외자 발주만 싣는다(`CustomsClearances`) — 그 밖은 빈 값, 순번 칸은 0 이다(NOT NULL).
  * 입고 취소 묶음(`GOODS_RECEIPT_CANCEL`)은 그 입고번호로 넣은 행(입고 행·배정 몫 행)마다 취소 행(C)이다.
- * 새 흐름 입하 LOT 은 입고별이 아니라 최종 마감 묶음(`INBOUND_LOT`) 하나로 간다 — `inbound-lot-receipt.send.ts`.
+ * 새 흐름 입하 LOT 의 구매입고는 최종 마감 묶음(`INBOUND_LOT`) 하나로 간다(`inbound-lot-receipt.send.ts`).
  */
 export function goodsReceiptBuilder(
   prisma: PrismaService,
