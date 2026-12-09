@@ -15065,43 +15065,132 @@
          }
         }
        },
-       "unsourcedShortages": {
-        "type": "array",
-        "description": "생산 창고 어디에도 가용 재고가 없어 요청에 넣지 못한 자재(FR-007a) — 배포는 성공이다. W-02-11 부족 목록에도 남는다. 생산 창고를 쓰는 공장에서만 싣는다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66",
-        "items": {
-         "type": "object",
-         "required": [
-          "itemId",
-          "itemCode",
-          "itemName",
-          "shortageQty",
-          "uomCode"
-         ],
-         "properties": {
-          "itemId": {
-           "type": "integer",
-           "format": "int64"
-          },
-          "itemCode": {
-           "type": "string"
-          },
-          "itemName": {
-           "type": "string"
-          },
-          "shortageQty": {
-           "type": "number",
-           "exclusiveMinimum": 0
-          },
-          "uomCode": {
-           "type": "string"
+       "materialReadiness": {
+        "type": "object",
+        "description": "생산 창고를 쓰는 공장에서만 싣는다 — 이 W/O 자재가 생산일까지 준비되는지 품목별 요약. 배포 순간의 값이다(요청 줄 incomingQty·shortageQty 는 읽을 때마다 다시 센다). 자재는 생산 창고 요청 줄의 준비 상태를 품목으로 모은 것 — 출고 작업일이 이른 요청부터 생산 창고 가용 → 들어오는 중 → 공장 자재창고 여유 순으로 덮는다. 근거: W/O 배포 자재 부족 개편(사용자 결정 2026-12-09)",
+        "required": [
+         "toReplenish",
+         "unavailable",
+         "semiFinishedPending",
+         "readyByDate",
+         "readyByPassed"
+        ],
+        "properties": {
+         "toReplenish": {
+          "type": "array",
+          "description": "생산 창고에 아직 없어 채울 자재 — 들어오는 중(창고 보충) + 자재창고에서 채울 수 있는 양. 생산 창고 채우기(자동 보충)가 생산일 3근무일 전부터 요청한다.",
+          "items": {
+           "type": "object",
+           "required": [
+            "itemId",
+            "itemCode",
+            "itemName",
+            "qty",
+            "uomCode"
+           ],
+           "properties": {
+            "itemId": {
+             "type": "integer",
+             "format": "int64"
+            },
+            "itemCode": {
+             "type": "string"
+            },
+            "itemName": {
+             "type": "string"
+            },
+            "qty": {
+             "type": "number",
+             "exclusiveMinimum": 0
+            },
+            "uomCode": {
+             "type": "string"
+            }
+           }
           }
+         },
+         "unavailable": {
+          "type": "array",
+          "description": "자재창고에도 없어 채울 수 없는 자재 — 구매·입고가 필요하다. 배포는 성공이다.",
+          "items": {
+           "type": "object",
+           "required": [
+            "itemId",
+            "itemCode",
+            "itemName",
+            "qty",
+            "uomCode"
+           ],
+           "properties": {
+            "itemId": {
+             "type": "integer",
+             "format": "int64"
+            },
+            "itemCode": {
+             "type": "string"
+            },
+            "itemName": {
+             "type": "string"
+            },
+            "qty": {
+             "type": "number",
+             "exclusiveMinimum": 0
+            },
+            "uomCode": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "semiFinishedPending": {
+          "type": "array",
+          "description": "반제품·제품 자재 가운데 재공 재고와 제품창고로 덮지 못한 양 — 생산 창고 요청에 담지 않는다. 앞 공정 실적으로 재공에 생기면 투입 스캔으로 받는다.",
+          "items": {
+           "type": "object",
+           "required": [
+            "itemId",
+            "itemCode",
+            "itemName",
+            "qty",
+            "uomCode"
+           ],
+           "properties": {
+            "itemId": {
+             "type": "integer",
+             "format": "int64"
+            },
+            "itemCode": {
+             "type": "string"
+            },
+            "itemName": {
+             "type": "string"
+            },
+            "qty": {
+             "type": "number",
+             "exclusiveMinimum": 0
+            },
+            "uomCode": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "readyByDate": {
+          "type": "string",
+          "format": "date",
+          "example": "2026-12-12",
+          "description": "채울 날 — 생산일 D-2 근무일(공장 주간 근무일 정책). 그날까지 생산 창고에 있어야 한다."
+         },
+         "readyByPassed": {
+          "type": "boolean",
+          "description": "채울 날이 공장 오늘보다 앞이다 — 생산 창고에 없는 양이 모두 부족으로 보인다."
          }
         }
        }
       }
      }
     ],
-    "description": "배포된 W/O 와, 생산 창고 공장이면 만든 출고 요청·미배정 자재. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+    "description": "배포된 W/O 와, 생산 창고 공장이면 만든 출고 요청 · 자재 준비 상태. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 · W/O 배포 자재 부족 개편"
    },
    "WorkOrder": {
     "type": "object",

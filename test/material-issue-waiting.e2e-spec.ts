@@ -87,7 +87,7 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     expect(response.body.materialIssueRequests).toEqual([
       { materialIssueRequestId: Number(only.material_issue_request_id), issueRequestNo: only.issue_request_no, sourceWarehouseId: Number(warehouses.A), statusCode: 'WAITING', issueWorkDate: friday },
     ]);
-    expect(response.body.unsourcedShortages).toEqual([]);
+    expect(response.body.materialReadiness).toMatchObject({ toReplenish: [], unavailable: [], semiFinishedPending: [], readyByDate: issueWorkDate(monday, 5, 2) });
   });
 
   it('US1-5 출고 요청 응답에 출고 작업일·출발 창고·상태가 실리고 도착 위치가 비어 있다', async () => {
@@ -219,7 +219,9 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     const rows = await fx.requests(workOrderId);
     expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([[warehouses.A, [['W', 20, 0], ['V', 10, 0], ['X', 30, 0]]]]);
     expect(await prisma.material_issue_unsourced_shortage.count({ where: { work_order_id: workOrderId } })).toBe(0);
-    expect(response.body.unsourcedShortages).toEqual([]);
+    // 자재창고가 없는 공장 — W·V 는 채울 곳이 없다.
+    expect(response.body.materialReadiness.toReplenish).toEqual([]);
+    expect(response.body.materialReadiness.unavailable.map((r: { itemId: number; qty: number }) => [r.itemId, r.qty])).toEqual([[Number(fx.items.V), 10], [Number(fx.items.W), 20]]);
     await expectEachMaterialOnce(workOrderId, 'WVX');
     await prisma.lot_hold.deleteMany({ where: { lot_id: vLot } });
   });
@@ -234,8 +236,15 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     await prisma.location_item.create({ data: { location_id: assigned.locationId, item_id: fx.items.V } });
     await prisma.warehouse.update({ where: { warehouse_id: warehouses.A }, data: { replenish_source_warehouse_id: small.warehouseId } });
     await prisma.warehouse.update({ where: { warehouse_id: warehouses.B }, data: { replenish_source_warehouse_id: large.warehouseId } });
-    const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P4', 2) });
-    await fx.release(workOrderId).expect(200);
+    const productionDate = fx.nextWeekday('P4', 2);
+    const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate });
+    const released = await fx.release(workOrderId).expect(200);
+    // W 는 자재 창고에서 채울 수 있고 V 는 어디에도 없다. 채울 날 = 생산일 D-2 근무일.
+    const pick = (rows: { itemId: number; qty: number }[]) => rows.map((r) => [r.itemId, r.qty]);
+    expect(pick(released.body.materialReadiness.toReplenish)).toEqual([[Number(fx.items.W), 20]]);
+    expect(pick(released.body.materialReadiness.unavailable)).toEqual([[Number(fx.items.V), 10]]);
+    const readyByDate = issueWorkDate(productionDate, 5, 2);
+    expect(released.body.materialReadiness).toMatchObject({ readyByDate, readyByPassed: readyByDate < localDate(new Date(), HANOI) });
     let rows = await fx.requests(workOrderId);
     // W: 자재 창고 중 큰 쪽(large)의 짝 B. V: 어디에도 없고 지정 위치의 창고(assigned)는 짝이 없다 → 코드순 첫 A.
     expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
@@ -262,7 +271,8 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
       const product = await fx.warehouse(fx.ids.p4, `G${scenarioSeq}`, 'PRODUCT');
       await fx.stock(product, 'Y', 4);
       const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'XYZ', productionDate: fx.nextWeekday('P4', 2) });
-      await fx.release(workOrderId).expect(200);
+      const released = await fx.release(workOrderId).expect(200);
+      expect(released.body.materialReadiness.semiFinishedPending).toEqual([expect.objectContaining({ itemId: Number(fx.items.Y), qty: 6 })]);
       const rows = await fx.requests(workOrderId);
       // Y 는 생산 창고 A 에 있어도 담지 않는다. 제품창고의 4 만 담고 나머지 6 은 재공에 생기길 기다린다.
       expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
@@ -382,7 +392,7 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
       .set('If-Match', '1')
       .send({ lotSize: 1, materialUomConfirmations: [{ bomComponentId: Number(component.bom_component_id), confirmed: true }] })
       .expect(200);
-    expect(response.body.unsourcedShortages).toEqual([]);
+    expect(response.body.materialReadiness).toMatchObject({ toReplenish: [], unavailable: [] });
     const [only] = await fx.requests(workOrderId);
     // 36.7 GR → 0.0367 KG → 재고 단위 3자리 올림 0.037 KG. 단위 없이 견주면 min(36.7, 25) = 25 · 부족 11.7 이 된다.
     expect(only.material_issue_request_line.map((line) => [line.uom_id, line.requested_qty.toNumber(), line.shortage_qty.toNumber()])).toEqual([[kg, 0.037, 0]]);

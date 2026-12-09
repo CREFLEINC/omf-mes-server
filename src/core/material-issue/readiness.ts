@@ -27,6 +27,7 @@ export interface ReadinessLine extends PlannedLine {
 
 export interface LineReadiness {
   requestId: bigint;
+  itemId: bigint;
   incomingQty: Prisma.Decimal;
   fillableQty: Prisma.Decimal;
   unavailableQty: Prisma.Decimal;
@@ -73,6 +74,7 @@ export function allocateReadiness(
     const unavailable = rest.minus(fillable);
     result.set(line.requestLineId, {
       requestId: line.requestId,
+      itemId: line.itemId,
       incomingQty: incoming,
       fillableQty: fillable,
       unavailableQty: unavailable,
