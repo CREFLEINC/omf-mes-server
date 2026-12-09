@@ -151,6 +151,8 @@ describe('출하 공정 단순화 (e2e)', () => {
       const response = await f.pickLot(made, 0, { lotNo: lot.lotNo }).expect(409);
 
       expect(response.body.code).toBe('LOT_ALREADY_PICKED');
+      const vi = await f.pickLot(made, 0, { lotNo: lot.lotNo }).set('Accept-Language', 'vi').expect(409);
+      expect(vi.body).toMatchObject({ code: 'LOT_ALREADY_PICKED', message: 'LOT này đã được lấy hàng cho lệnh xuất hàng này rồi.' });
     });
 
     it('FR-006·Q21 지시서에 그 품목 라인이 없으면 409 NO_LINE_FOR_ITEM 이다', async () => {
