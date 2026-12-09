@@ -149,7 +149,14 @@ describe('피처 005 S9 입하 LOT IQC 판정 확정 취소 (e2e)', () => {
     await receiveGoods(iqc.lots[1].lotId);
     const response = await cancel(iqc.requestId, 409);
     expectShape(schemaOf(CANCEL_PATH, 'post', 409), response.body);
-    expect(response.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'GOODS_RECEIVED', lotNos: [iqc.lots[1].lotNo] })]);
+    expect(response.body.errors).toEqual([
+      expect.objectContaining({
+        scope: 'screen',
+        code: 'GOODS_RECEIVED',
+        message: `입고된 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다 — ${iqc.lots[1].lotNo}`,
+        lotNos: [iqc.lots[1].lotNo],
+      }),
+    ]);
     expect(await lotStatuses(iqc)).toEqual(['NORMAL', 'NORMAL']);
     expect(await requestStatus(iqc.requestId)).toBe('COMPLETED');
   });
