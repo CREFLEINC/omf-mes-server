@@ -3,8 +3,15 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { omitEmpty } from '../../common/http/omit-empty';
 
-/** 계약 `DefectRecord`(19칸) 매퍼 — 결손 0, 물리와 1:1(§2-2). */
-export type DefectRecordRow = Prisma.defect_recordGetPayload<object>;
+/** 목록·등록 응답이 LOT 번호·품목·공정명을 함께 싣는다 — 화면이 기록마다 LOT·공정을 다시 부르지 않게 한다. */
+export const DEFECT_RECORD_INCLUDE = {
+  lot: { select: { lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } } } },
+  process_defect_record_occurrence_process_idToprocess: { select: { process_name: true } },
+  process_defect_record_detection_process_idToprocess: { select: { process_name: true } },
+} satisfies Prisma.defect_recordInclude;
+
+/** 계약 `DefectRecord` 매퍼 — 물리 19칸 + LOT·품목·공정명. */
+export type DefectRecordRow = Prisma.defect_recordGetPayload<{ include: typeof DEFECT_RECORD_INCLUDE }>;
 
 export type DefectRecordView = ReturnType<typeof defectRecordView>;
 
@@ -20,6 +27,10 @@ export function defectRecordView(row: DefectRecordRow) {
     // 계약 타입이 `[integer,null]` 이라 여기는 예외적으로 `null` 을 그대로 싣는다(키 생략이 아니다).
     workOrderId: row.work_order_id === null ? null : Number(row.work_order_id),
     lotId: row.lot_id === null ? undefined : Number(row.lot_id),
+    lotNo: row.lot?.lot_no,
+    itemId: row.lot === null ? undefined : Number(row.lot.item.item_id),
+    itemCode: row.lot?.item.item_code,
+    itemName: row.lot?.item.item_name,
     defectCodeId: Number(row.defect_code_id),
     responsibilityTypeCode: row.responsibility_type_code ?? undefined,
     responsibleDepartmentId: row.responsible_department_id === null ? undefined : Number(row.responsible_department_id),
@@ -28,7 +39,9 @@ export function defectRecordView(row: DefectRecordRow) {
     defectQty: Number(row.defect_qty),
     uomId: Number(row.uom_id),
     occurrenceProcessId: Number(row.occurrence_process_id),
+    occurrenceProcessName: row.process_defect_record_occurrence_process_idToprocess.process_name,
     detectionProcessId: Number(row.detection_process_id),
+    detectionProcessName: row.process_defect_record_detection_process_idToprocess.process_name,
     equipmentId: row.equipment_id === null ? undefined : Number(row.equipment_id),
     moldId: row.mold_id === null ? undefined : Number(row.mold_id),
     occurredAt: row.occurred_at?.toISOString(),
@@ -75,6 +88,11 @@ export const LATEST_RESULT_ONLY: Prisma.defect_recordWhereInput = {
     },
   ],
 };
+
+/** 목록·분포 공유 — 품목은 LOT 으로만 닿는다(`defect_record` 에 품목 칸이 없다). LOT 이 없는 기록은 빠진다. */
+export function itemWhere(itemId: number | undefined): Prisma.defect_recordWhereInput {
+  return itemId === undefined ? {} : { lot: { item_id: itemId } };
+}
 
 /** ⛔ 끝 경계는 «미만»이다(반열림 · 공유계약 L-3-1) — `detected_at >= from AND detected_at < to`. */
 export function detectedAtWhere(from: string, to: string): Prisma.defect_recordWhereInput {

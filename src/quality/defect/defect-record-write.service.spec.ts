@@ -52,6 +52,9 @@ function harness(options: {
           detected_at: data.detected_at,
           occurred_at: data.occurred_at,
           defect_qty: data.defect_qty,
+          lot: null,
+          process_defect_record_occurrence_process_idToprocess: { process_name: '사출' },
+          process_defect_record_detection_process_idToprocess: { process_name: '사출' },
         };
       },
     },
