@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { GOODS_ISSUE_SPLIT_SOURCE, SPLIT_RELATION, inboundLineLotSql, labelQtyChangedSql, materialLotLabelQtySql } from '../../core/lot';
+import { GOODS_ISSUE_SPLIT_SOURCE, SPLIT_RELATION, labelQtyChangedSql, materialLotLabelQtySql, materialLotSuppliers, type LotSupplier } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const LABEL = 'MATERIAL_LOT_LABEL';
@@ -46,7 +46,6 @@ export interface SplitMaterialLotQuery {
   size?: number;
 }
 
-interface Named { id: number; code: string; name: string }
 
 /** 줄 종류 — 분할 LOT(`SPLIT`) · 부분 출고 뒤 창고에 남은 원래 LOT(`REMAINING_PARENT` · omf-all-around#407). */
 export type SplitMaterialLotRowKind = 'SPLIT' | 'REMAINING_PARENT';
@@ -110,42 +109,15 @@ export class SplitMaterialLotQueryService {
         SELECT COUNT(*) FILTER (WHERE ${where}) AS total, COUNT(*) FILTER (WHERE x.unprinted) AS unprinted
           FROM (${base}) x`,
     ]);
-    const suppliers = await this.suppliersOf(rows.map((row) => row.lot_id));
+    const suppliers = await materialLotSuppliers(this.prisma, rows.map((row) => row.lot_id));
     return {
       ...pagedResponse(rows.map((row) => view(row, suppliers.get(row.lot_id) ?? null)), Number(counts.total), page),
       unprintedCount: Number(counts.unprinted),
     };
   }
-
-  /**
-   * 공급사는 원조 LOT 의 입하에서 — 분할 LOT 은 입하 LOT 칸이 비어 있다(FR-003). 원조의 입하 LOT 이 있으면 그 공급사,
-   * 없으면(옛 입하) 원조를 등록한 입하 줄의 공급사다.
-   */
-  private async suppliersOf(lotIds: bigint[]): Promise<Map<bigint, Named>> {
-    if (lotIds.length === 0) return new Map();
-    const rows = await this.prisma.$queryRaw<{ lot_id: bigint; partner_id: bigint; partner_code: string; partner_name: string }[]>`
-      WITH RECURSIVE up(lot_id, ancestor_id) AS (
-        SELECT l.lot_id, l.lot_id FROM trace.lot l WHERE l.lot_id = ANY(${lotIds}::bigint[])
-        UNION
-        SELECT up.lot_id, a.parent_lot_id FROM up JOIN trace.lot a ON a.lot_id = up.ancestor_id WHERE a.parent_lot_id IS NOT NULL
-      )
-      SELECT DISTINCT ON (up.lot_id) up.lot_id, sp.partner_id, sp.partner_code, sp.partner_name
-        FROM up
-        JOIN trace.lot rt ON rt.lot_id = up.ancestor_id AND rt.parent_lot_id IS NULL
-        LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = rt.inbound_lot_id
-        LEFT JOIN LATERAL (
-          SELECT ir.supplier_id FROM logistics.inbound_receipt_line irl
-            JOIN logistics.inbound_receipt ir ON ir.inbound_receipt_id = irl.inbound_receipt_id
-           WHERE ${Prisma.raw(inboundLineLotSql('rt', 'irl'))}
-           ORDER BY ir.receipt_datetime, irl.inbound_receipt_line_id LIMIT 1
-        ) ir ON true
-        JOIN mdm.partner sp ON sp.partner_id = COALESCE(il.supplier_id, ir.supplier_id)
-       ORDER BY up.lot_id`;
-    return new Map(rows.map((row) => [row.lot_id, { id: Number(row.partner_id), code: row.partner_code, name: row.partner_name }]));
-  }
 }
 
-function view(row: Row, supplier: Named | null): SplitMaterialLotView {
+function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
   return {
     rowKind: row.row_kind,
     lotId: Number(row.lot_id),

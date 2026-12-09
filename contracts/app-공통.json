@@ -6875,6 +6875,107 @@
       ],
       "description": "소속 LOT 의 품목 이름. LOT 이 없는 출력물은 null",
       "example": "샘플 원재료"
+     },
+     "reprintable": {
+      "type": "boolean",
+      "description": "지금 이 대상의 라벨을 다시 발행할 수 있는가 — 발행(POST /app/document-issues)과 같은 대상 자격 규칙으로 본다. 폐기·불량 LOT, 실적이 반영되지 않은 생산 LOT, 지워진 위치는 false 다. 단말의 라벨 공정 권한은 보지 않는다(발행 때 403 으로 갈린다). 대상 없이 부르는 단말의 기간 조회(「라벨 발행 이력」 P-06-04 · 사용자 결정 2026-12-09)에서만 싣는다 — 그 밖의 응답에는 키가 없다",
+      "example": true
+     },
+     "label": {
+      "type": "object",
+      "description": "단말이 라벨 면을 그릴 값 — 원래 화면이 읽는 값과 같은 식이다. 자재 LOT 라벨(MATERIAL_LOT_LABEL)은 labelQty · lotQty · uomCode · lotCreatedAt 과, 있을 때만 supplierCode · supplierName · supplierLotNo · package 를 싣는다. 위치 라벨(LOCATION_LABEL)은 warehouseCode · locationCode 와, 있을 때만 aliasName 을 싣는다. 생산 LOT 라벨은 이 블록이 없다(GET /trace/lots/{lotId} 로 그린다). reprintable 이 false 인 줄에도 없다. 대상 없이 부르는 단말의 기간 조회(「라벨 발행 이력」 P-06-04 · 사용자 결정 2026-12-09)에서만 싣는다 — 그 밖의 응답에는 키가 없다",
+      "properties": {
+       "labelQty": {
+        "type": "number",
+        "description": "라벨에 찍을 수량 — MaterialLotSummary.labelQty 와 같은 식(부분 출고로 떼어 낸 양을 뺀다 · 반납 입고된 LOT 은 실물 수량)",
+        "example": 100
+       },
+       "lotQty": {
+        "type": "number",
+        "description": "자재 관리 LOT 의 처음 수량(품목 기본 단위)",
+        "example": 100
+       },
+       "uomCode": {
+        "type": "string",
+        "description": "품목 기본 단위 코드",
+        "example": "EA"
+       },
+       "supplierCode": {
+        "type": "string",
+        "description": "공급사 코드 — 원조 LOT 의 입하에서 읽고, 입하 전이면 발행 묶음의 공급사다. 찾지 못하면 키가 없다",
+        "example": "SUP-0001"
+       },
+       "supplierName": {
+        "type": "string",
+        "description": "공급사 이름",
+        "example": "샘플 공급사"
+       },
+       "supplierLotNo": {
+        "type": "string",
+        "description": "공급사 LOT 번호. 없으면 키가 없다",
+        "example": "SLOT-0001"
+       },
+       "package": {
+        "type": "object",
+        "description": "패키징 — 자재 LOT 목록의 MaterialPackage 와 같은 꼴이다. 없으면 키가 없다",
+        "properties": {
+         "uomId": {
+          "type": "integer",
+          "format": "int64",
+          "description": "패키징 단위",
+          "example": 1001
+         },
+         "uomCode": {
+          "type": "string",
+          "description": "패키징 단위 코드",
+          "example": "BAG"
+         },
+         "uomName": {
+          "type": "string",
+          "description": "패키징 단위 이름(표시용)",
+          "example": "봉지"
+         },
+         "count": {
+          "type": "integer",
+          "description": "패키징 수",
+          "example": 10
+         },
+         "qtyPerPackage": {
+          "type": "number",
+          "description": "패키징 하나에 든 수량(품목 기본 단위)",
+          "example": 10
+         }
+        },
+        "required": [
+         "uomId",
+         "uomCode",
+         "uomName",
+         "count",
+         "qtyPerPackage"
+        ]
+       },
+       "lotCreatedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "LOT 생성 일시(서버 시각) — 라벨의 DATE",
+        "example": "2026-12-09T09:12:00+07:00"
+       },
+       "warehouseCode": {
+        "type": "string",
+        "description": "위치가 속한 창고 코드",
+        "example": "WH-01"
+       },
+       "locationCode": {
+        "type": "string",
+        "description": "위치 코드",
+        "example": "A-01-01"
+       },
+       "aliasName": {
+        "type": "string",
+        "description": "위치 별칭. 없으면 키가 없다",
+        "example": "1번 랙"
+       }
+      }
      }
     }
    },
