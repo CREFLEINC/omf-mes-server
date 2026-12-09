@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ErrorItem } from '../../common/errors';
 import { NumberingService } from '../../core/numbering';
+import { RepickService } from '../material-issue-request/repick.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ShopfloorReceiptCreate, ShopfloorReceiptService } from './shopfloor-receipt.service';
 
@@ -112,7 +113,7 @@ function stub(options: StubOptions = {}) {
   };
 
   return {
-    service: new ShopfloorReceiptService(prisma as unknown as PrismaService, numbering as unknown as NumberingService),
+    service: new ShopfloorReceiptService(prisma as unknown as PrismaService, numbering as unknown as NumberingService, { afterArrival: async () => undefined } as unknown as RepickService),
     created,
     calls,
     periods,

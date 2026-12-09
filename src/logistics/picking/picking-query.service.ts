@@ -22,6 +22,7 @@ import { completionOf } from './whole-lot/completion-record';
 import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
 import { itemNeeds } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
+import { forThisOrder, pickedOnOtherOrders } from './whole-lot/other-orders';
 
 export interface PickingOrderQuery {
   assignedWorkerId?: unknown;
@@ -161,11 +162,14 @@ async function itemViews(
   lines: readonly PickingLineRow[],
   pickable: readonly PickableLot[] | null,
 ): Promise<PickingItemView[]> {
-  const requestLines = await db.material_issue_request_line.findMany({
-    where: { material_issue_request_id: order.source_document_id },
-    orderBy: { line_no: 'asc' },
-    select: { item_id: true, requested_qty: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
-  });
+  const requestLines = forThisOrder(
+    await db.material_issue_request_line.findMany({
+      where: { material_issue_request_id: order.source_document_id },
+      orderBy: { line_no: 'asc' },
+      select: { material_issue_request_line_id: true, item_id: true, requested_qty: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
+    }),
+    await pickedOnOtherOrders(db, order),
+  );
   const itemIds = [...new Set(requestLines.map((line) => line.item_id))];
   const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
   const needs = itemNeeds(

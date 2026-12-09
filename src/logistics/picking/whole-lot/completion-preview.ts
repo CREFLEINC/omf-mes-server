@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { allocateStock } from '../../../core/picking';
 import { exhaustedItems } from './lot-balances';
 import { excessOf, hasPicking, itemNeeds } from './need';
+import { forThisOrder, pickedOnOtherOrders } from './other-orders';
 
 /**
  * 통째 지시서 출고 완료 미리보기(피처 021 R-6 · FR-011·FR-013·FR-014·FR-015). 같은 함수가 `:complete` 안에서 다시 돈다.
@@ -33,11 +34,13 @@ type Draft = { lotId: bigint; locationId: bigint; itemId: bigint; qty: Prisma.De
 const ZERO = new Prisma.Decimal(0);
 
 export async function completionPreview(db: Prisma.TransactionClient, order: OrderHead): Promise<CompletionPreview> {
-  const [requestLines, lines, warehouse] = await Promise.all([
+  const [allRequestLines, lines, warehouse, other] = await Promise.all([
     db.material_issue_request_line.findMany({ where: { material_issue_request_id: order.source_document_id }, orderBy: { line_no: 'asc' } }),
     db.picking_line.findMany({ where: { picking_order_id: order.picking_order_id }, orderBy: { line_no: 'asc' } }),
     db.warehouse.findUniqueOrThrow({ where: { warehouse_id: order.warehouse_id }, select: { plant_id: true } }),
+    pickedOnOtherOrders(db, order),
   ]);
+  const requestLines = forThisOrder(allRequestLines, other);
   const needLines = lines.map((l) => ({ itemId: l.item_id, recommended: l.recommended, plannedQty: l.planned_qty, pickedQty: l.picked_qty }));
   const requested = (itemId: bigint) => requestLines.filter((l) => l.item_id === itemId).reduce((s, l) => s.plus(l.requested_qty), ZERO);
   const itemIds = [...new Set(requestLines.map((l) => l.item_id))];

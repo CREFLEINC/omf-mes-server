@@ -26232,7 +26232,7 @@
      },
      "wholeLot": {
       "type": "boolean",
-      "description": "생산 창고 W/O 출고 지시서 — LOT 통째·지시서 한 번 완료. 만들 때 정하고 바꾸지 않는다(이 피처 전 요청·보충·생산 창고 없는 공장은 거짓). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "생산 창고 W/O 출고 지시서 — LOT 통째·지시서마다 한 번 완료. 첫 지시서가 덜 나갔으면, 열린 지시서가 없을 때 창고 보충을 수령하거나 앞 지시서를 출고 완료하면 서버가 남은 양으로 지시서를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤ · 집을 재고가 없으면 내지 않는다). 만들 때 정하고 바꾸지 않는다(이 피처 전 요청·보충·생산 창고 없는 공장은 거짓). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
      },
      "completion": {
@@ -35451,7 +35451,7 @@
      "requestedQty": {
       "type": "number",
       "minimum": 0,
-      "description": "품목 요청 — 요청 줄 requestedQty 합",
+      "description": "품목 요청 — 요청 줄 requestedQty 합. 같은 요청의 다른 지시서(취소 아님)가 집은 양은 뺀다 — 보충이 들어와 다시 낸 지시서는 남은 양만 맡는다(W/O 배포 자재 부족 개편 ⑤). 지시서가 한 장이면 요청 그대로",
       "example": 150
      },
      "pickedQty": {
