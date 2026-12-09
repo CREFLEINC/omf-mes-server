@@ -1,7 +1,7 @@
 import { documentProgressView } from './document-progress-view';
 
 const row = (plannedQty: number, processedQty: number) => ({
-  documentId: 1n, documentNo: 'D-1', documentDate: new Date('2026-12-01T00:00:00Z'), documentSubTypeCode: null, statusCode: 'POSTED', plannedQty, processedQty,
+  documentId: 1n, documentNo: 'D-1', documentDate: new Date('2026-12-01T00:00:00Z'), documentSubTypeCode: null, statusCode: 'POSTED', plannedQty, processedQty, lines: [],
 });
 const eligibility = { successorCount: 0, cancellable: false } as Parameters<typeof documentProgressView>[2];
 

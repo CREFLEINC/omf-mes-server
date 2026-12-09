@@ -19783,6 +19783,19 @@
       ],
       "description": "이 문서를 여는 화면 ID. 유형↔화면 표를 프런트가 갖지 않는다 — 공유계약 A-10 보강",
       "example": "W-01-10"
+     },
+     "itemCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "대표 품목코드 — 줄 번호가 가장 작은 줄의 품목. 줄이 없으면 비어 있다. 외주 출고·입고는 짝 출고·입고의 줄이다",
+      "example": "ABC-001"
+     },
+     "itemCount": {
+      "type": "integer",
+      "description": "전표 안 서로 다른 품목 수. 줄이 없으면 0",
+      "example": 3
      }
     }
    },
@@ -19792,7 +19805,8 @@
     "required": [
      "progress",
      "steps",
-     "successors"
+     "successors",
+     "items"
     ],
     "properties": {
      "progress": {
@@ -19809,6 +19823,48 @@
       "items": {
        "$ref": "#/components/schemas/DocumentSuccessor"
       }
+     },
+     "items": {
+      "type": "array",
+      "description": "전표의 줄 — 줄 번호 오름차순. 외주 출고·입고는 짝 출고·입고의 줄이다",
+      "items": {
+       "$ref": "#/components/schemas/DocumentProgressItem"
+      }
+     }
+    }
+   },
+   "DocumentProgressItem": {
+    "type": "object",
+    "description": "전표 줄 하나의 품목과 수량",
+    "required": [
+     "itemCode",
+     "itemName",
+     "plannedQty",
+     "processedQty",
+     "unitCode"
+    ],
+    "properties": {
+     "itemCode": {
+      "type": "string",
+      "example": "ABC-001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "PP 레진"
+     },
+     "plannedQty": {
+      "type": "number",
+      "description": "그 줄의 계획 수량. 계획 칸이 없는 유형(입하·출고)이나 계획이 비어 있는 줄은 처리 수량과 같다",
+      "example": 400
+     },
+     "processedQty": {
+      "type": "number",
+      "description": "그 줄의 처리 수량",
+      "example": 400
+     },
+     "unitCode": {
+      "type": "string",
+      "example": "KG"
      }
     }
    },
