@@ -40,6 +40,12 @@ describe('베트남어 문구 표', () => {
     expect(entries.length).toBe(new Set(entries.map(([ko]) => ko)).size);
   });
 
+  it('베트남어 문장은 화면의 문장부호를 따른다 — 줄표로 잇거나 낫표로 싸지 않고, 관리웹은 web quản lý 로 적는다', () => {
+    const values = MESSAGE_TABLES_VI.flatMap((table) => Object.values(table));
+
+    expect(values.filter((vi) => /[—–「」]|web quản trị/i.test(vi))).toEqual([]);
+  });
+
   it('끼워 만든 거절 문구가 통째로 베트남어가 된다 — 표의 문장끼리 서로 가로채지 않는다', () => {
     const TAIL = '그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.';
     const composed = [
@@ -56,8 +62,8 @@ describe('베트남어 문구 표', () => {
     const translated = composed.map((message) => translateMessage(message, 'vi'));
 
     expect(translated.filter((message) => /[가-힣]/.test(message))).toEqual([]);
-    expect(translated[2]).toBe('Không thể bắt đầu W/O này — Đang ở trạng thái SUSPENDED. Hãy kiểm tra trạng thái W/O.');
-    expect(translated[4]).toContain('Đây là đóng thiếu (đạt 5 / lệnh 10).');
+    expect(translated[2]).toBe('Không thể bắt đầu W/O này. W/O đang ở trạng thái SUSPENDED. Hãy kiểm tra trạng thái W/O.');
+    expect(translated[4]).toContain('Lần đóng này thiếu (đạt 5 / số lượng lệnh 10).');
     expect(translated[6]).toContain('(máy POP-01·Nguyen và 2 phiên khác)');
   });
 });
