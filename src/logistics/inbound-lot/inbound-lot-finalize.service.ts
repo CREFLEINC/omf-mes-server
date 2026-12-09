@@ -34,7 +34,8 @@ const BLOCKER_MESSAGE: Record<FinalizeBlockerCode, string> = {
 
 /**
  * 최종 마감(`:finalize` · R-24) — 「마감 승인 대기」일 때만 `FINALIZED`·최종 마감 사람·시각·이벤트 `RECEIPT_FINALIZED`.
- * ERP 구매입고 묶음 하나를 같은 트랜잭션에서 적재한다(R-25 · omf-all-around#265) — 새 흐름은 입고 때가 아니라 여기서 한 번 간다.
+ * ERP 구매입고 묶음 하나를 같은 트랜잭션에서 적재한다(R-25 · omf-all-around#265). 새 흐름 입하 LOT 의 구매입고는 입고 때
+ * 보내지 않아 여기서 한 번 보낸다.
  */
 @Injectable()
 export class InboundLotFinalizeService {

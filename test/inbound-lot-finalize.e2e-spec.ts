@@ -1,7 +1,7 @@
 /**
  * 피처 005 S12 — W-01-16 입하/입고 작업 기록: 목록 칸·「마감 승인 대기」·P/O 배정 수정·최종 마감·불변(omf-all-around#254 · T097).
  * 입하 LOT 은 도우미(발행 → `:receive` → 마감 → IQC 합격)로, 입고는 입고 API 로 만든다. 처분·반품·입고 취소 요청 같은 «끝남» 재료는
- * 쓰기 경로가 무거워 직접 세운다. 응답은 ajv 로 계약 대조. 최종 마감이 적재하는 ERP 구매입고 묶음(omf-all-around#265)은 적재까지 — 행은 `inbound-lot-erp-send-mode.e2e-spec.ts`.
+ * 쓰기 경로가 무거워 직접 세운다. 응답은 ajv 로 계약 대조. 최종 마감이 적재하는 ERP 구매입고 묶음(omf-all-around#265)은 여기서 적재까지 보고, 행은 `inbound-lot-erp-send-mode.e2e-spec.ts` 가 본다.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';

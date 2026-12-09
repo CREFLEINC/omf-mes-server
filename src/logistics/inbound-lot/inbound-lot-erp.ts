@@ -64,8 +64,8 @@ export function inboundLotMessageKey(inboundLotNo: string): string {
 }
 
 /**
- * 최종 마감한 입하 LOT 의 구매입고 묶음 하나를 적재한다. ERP 로 갈 행이 없는 입하 LOT(MES 발주 몫·P/O 없음뿐)도 적재한다 —
- * 보낼 때 행 없이 완료로 닫힌다. 여기서 가르면 「최종 마감했는데 왜 안 갔나」를 연동 이력에서 볼 수 없다.
+ * 최종 마감한 입하 LOT 의 구매입고 묶음 하나를 적재한다. ERP 로 갈 행이 없는 입하 LOT(MES 발주 몫·P/O 없음뿐)도 적재하고,
+ * 그 묶음은 보낼 때 행 없이 완료로 닫힌다. 여기서 걸러 내면 최종 마감했는데 왜 안 갔는지를 연동 이력에서 볼 수 없다.
  */
 export async function enqueueInboundLotReceipt(tx: Tx, outbox: OutboxService, inboundLot: { id: bigint; no: string }): Promise<void> {
   await outbox.enqueue(tx, {
@@ -78,10 +78,10 @@ export async function enqueueInboundLotReceipt(tx: Tx, outbox: OutboxService, in
 }
 
 /**
- * 묶음 없이 최종 마감된 입하 LOT 을 찾아 적재한다 — 최종 마감이 묶음을 적재하기 전(#265 전)에 마감한 것들이다.
+ * 묶음 없이 최종 마감된 입하 LOT 을 찾아 적재한다. 최종 마감이 묶음을 적재하기 전(omf-all-around#265 전)에 마감한 것들이다.
  * 이전 데이터(PER_RECEIPT)는 최종 마감될 수 없어(`ck_inbound_lot_per_receipt`) 전송 방식을 따로 거르지 않는다.
- * ⛔ 마이그레이션 INSERT 로 하지 않는다 — 블루-그린 전환 중 옛 보내기 실행기가 이 대상을 입고 id 로 읽는다. 보내기 실행기가
- *    리스를 잡은 첫 회차에 부른다(`ErpSendRunner`).
+ * ⛔ 마이그레이션 INSERT 로 하지 않는다. 블루-그린 전환 중 옛 보내기 실행기가 이 대상을 입고 id 로 읽는다. 그래서 새 보내기
+ *    실행기가 리스를 잡은 첫 회차에 부른다(`ErpSendRunner`).
  */
 export async function enqueueMissingInboundLotReceipts(prisma: PrismaService, outbox: OutboxService): Promise<number> {
   const missing = await prisma.$queryRaw<{ inbound_lot_id: bigint; inbound_lot_no: string }[]>`

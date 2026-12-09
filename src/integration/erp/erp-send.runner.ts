@@ -68,7 +68,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     builders: readonly OutboundBuilder[],
     /** 예약에 적힌 표 이름 → 표. 다시 잡힌 메시지는 바꾸지 않고 적은 행을 넣는다. */
     private readonly tables: readonly RcvTable[],
-    /** 이 버전 전에 생겨 묶음이 없는 것을 적재한다 — 적재한 건수. 리스를 잡은 첫 회차에 한 번 부른다(`catchUpOnce`). */
+    /** 이 버전이 뜨기 전에 생겨 묶음이 빠진 것을 적재하고 그 건수를 돌려준다. 리스를 잡은 첫 회차에 한 번 부른다(`catchUpOnce`). */
     private readonly catchUp: () => Promise<number>,
   ) {
     this.builders = new Map(builders.map((builder) => [builder.interfaceCode, builder]));
@@ -123,17 +123,17 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   /**
-   * 부팅 때가 아니라 리스를 잡은 첫 회차에 한다 — 블루-그린 전환 중에는 옛 실행기가 리스를 쥔 채 돈다. 그때 적재하면
-   * 새 대상을 모르는 옛 코드가 집는다. 실패하면 다음 회차에 다시 하고, 보내기는 막지 않는다.
+   * 빠진 묶음 적재는 리스를 잡은 첫 회차에 한다. 블루-그린 전환 중에는 옛 실행기가 리스를 쥔 채 돌아서, 부팅하자마자
+   * 적재하면 새 대상을 모르는 옛 코드가 그 묶음을 집는다. 실패해도 보내기는 그대로 하고 다음 회차에 다시 한다.
    */
   private async catchUpOnce(): Promise<void> {
     if (this.caughtUp) return;
     try {
       const queued = await this.catchUp();
       this.caughtUp = true;
-      if (queued > 0) this.logger.log(`묶음 없이 남아 있던 ${queued}건을 적재했다`);
+      if (queued > 0) this.logger.log(`빠진 묶음 ${queued}건을 적재했다`);
     } catch (error) {
-      this.logger.warn(`빠진 묶음 적재 실패 — 다음 회차에 다시 한다: ${messageOf(error)}`);
+      this.logger.warn(`빠진 묶음 적재 실패(다음 회차에 다시 한다) — ${messageOf(error)}`);
     }
   }
 
