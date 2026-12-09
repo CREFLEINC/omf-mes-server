@@ -256,6 +256,16 @@ describe('W/O 자재 넘김 (e2e)', () => {
     const created = await popSend(pop, `${a.workOrderId}/close-adjustments`, body).expect(201);
     expect(contractValidator(CONTRACT, CREATE, 201)(created.body)).toBe(true);
     expect(created.body).toMatchObject({ kind: 'TRANSFER', toWorkOrderId: Number(b.workOrderId), terminalKindCode: 'POP', workerName: expect.any(String) });
+    // 「반납 가능」 단말은 미착수 W/O 의 넘김 목록도 읽는다(보낸 쪽 · 받은 쪽) — 화면을 다시 열어도 자기 넘김을 찾아 취소한다.
+    const listed = (workOrderId: bigint, terminal: PopTerminal, flags = '') =>
+      fx.asPop(fx.http().get(`/api/production/work-orders/${workOrderId}/close-adjustments?kind=TRANSFER${flags}`), terminal);
+    await prisma.work_order.update({ where: { work_order_id: a.workOrderId }, data: { status_code: 'RELEASED' } });
+    for (const workOrderId of [a.workOrderId, b.workOrderId]) {
+      expect((await listed(workOrderId, pop).expect(200)).body.items.map((row: { adjustmentId: number }) => row.adjustmentId)).toEqual([created.body.adjustmentId]);
+    }
+    await listed(a.workOrderId, pop, '&workHistory=true').expect(200);
+    await listed(a.workOrderId, input).expect(401);
+    await listed(a.workOrderId, input, '&workHistory=true').expect(401);
     await popSend(other, `${a.workOrderId}/close-adjustments/${created.body.adjustmentId}:cancel`).expect(403);
     await popSend(pop, `${a.workOrderId}/close-adjustments/${created.body.adjustmentId}:cancel`).expect(200);
     expect(await lotRow(b.workOrderId, a.lot)).toBeUndefined();

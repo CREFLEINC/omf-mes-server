@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
-import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
+import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
 import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
 
@@ -249,10 +249,16 @@ export async function assertTerminalReadScope(
       await historyWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}/close-adjustments':
-    case 'GET /maintenance/tool-usages':
-      // 다른 화면이 쓰지 않는 읽기다 — 이력 표시 없이는 열지 않는다. 툴 사용실적은 W/O 를 정해야 한다(없으면 공장 전체가 나온다).
+      // 「반납 가능」 단말은 소모 조정을 등록하는 W/O 의 목록도 읽는다(이력 표시와 무관) — 이력 범위는 미착수 W/O 와 반납만 켠 단말을
+      //   빼므로, 거기서 넘긴 것을 다시 읽지 못해 취소할 수 없었다(W/O 자재 넘김 · 클라이언트 요청 2026-12-10).
+      if (await returnProcessingWorkOrder(prisma, terminal, request.params.workOrderId)) break;
       if (!workHistory) throw denied();
-      await historyWorkOrder(key === 'GET /maintenance/tool-usages' ? query.workOrderId : request.params.workOrderId);
+      await historyWorkOrder(request.params.workOrderId);
+      break;
+    case 'GET /maintenance/tool-usages':
+      // 다른 화면이 쓰지 않는 읽기다 — 이력 표시 없이는 열지 않는다. W/O 를 정해야 한다(없으면 공장 전체가 나온다).
+      if (!workHistory) throw denied();
+      await historyWorkOrder(query.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}/wip-candidates':
       await inputWorkOrder(request.params.workOrderId);

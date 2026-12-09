@@ -95,6 +95,14 @@ export async function canReturnMaterial(prisma: PrismaService, terminal: Termina
   return row !== null;
 }
 
+/**
+ * 반납 처리(P-02-16) 단말이 소모 조정을 등록할 수 있는 W/O 인가 — 「반납 가능」 POP ∧ 단말 공장의 배포된 W/O(출고 LOT 조회와 같다).
+ * 소모 조정 목록 읽기(`terminal-read-policy.ts`)가 등록과 같은 범위를 보게 한다 — 미착수 W/O 에서 넘긴 것도 다시 읽어 취소한다.
+ */
+export async function returnProcessingWorkOrder(prisma: PrismaService, terminal: TerminalContext, value: unknown): Promise<boolean> {
+  return (await findPlantWorkOrder(prisma, value, terminal)) !== null && await canReturnMaterial(prisma, terminal);
+}
+
 /** 반납 처리(P-02-16)가 묻는 「마감 · 최종 마감 전」 목록 — 정책(문자열)·목록 서비스(boolean)가 같이 쓴다. `statusCode=CLOSED&finalized=false` 그대로(중복 키·다른 상태는 아니다). */
 export function isReturnableClosedQuery(query: { statusCode?: unknown; finalized?: unknown }): boolean {
   return query.statusCode === 'CLOSED' && (query.finalized === 'false' || query.finalized === false);
@@ -125,12 +133,17 @@ function flagDenied(work: string): ContractException {
 
 /** 단말 공장의 배포된 W/O — 없는 W/O 와 남의 공장 W/O 가 같은 401 이다. */
 async function plantWorkOrder(prisma: PrismaService, value: unknown, terminal: TerminalContext): Promise<bigint> {
+  const id = await findPlantWorkOrder(prisma, value, terminal);
+  if (id === null) throw denied();
+  return id;
+}
+
+async function findPlantWorkOrder(prisma: PrismaService, value: unknown, terminal: TerminalContext): Promise<bigint | null> {
   const id = typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) ? BigInt(value) : null;
   const row = id === null ? null : await prisma.work_order.findFirst({
     where: { work_order_id: id, production_line: { plant_id: terminal.plantId }, released_at: { not: null } }, select: { work_order_id: true },
   });
-  if (row === null) throw denied();
-  return row.work_order_id;
+  return row?.work_order_id ?? null;
 }
 
 async function inputMapped(prisma: PrismaService, workOrderId: bigint, terminal: TerminalContext): Promise<boolean> {
