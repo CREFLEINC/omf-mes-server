@@ -274,6 +274,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /production/work-orders/{workOrderId}/work-log': ['P-02-17'],
   // ⭐ P-06-04(라벨 발행 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 대상 없이 기간으로 읽는다. 위와 같이 근거로 남긴다.
   'GET /app/document-issues': ['P-06-04'],
+  // ⭐ P-04-09(출하 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 출하 목록을 최신순(`sort=shippedAtDesc`)으로, 상세를 그대로 읽는다. 위와 같이 근거로 남긴다.
+  'GET /logistics/shipments': ['P-04-09'],
+  'GET /logistics/shipments/{shipmentId}': ['P-04-09'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
   'POST /app/roles/{roleId}:deactivate': ['W-CO-02'],
   'PUT /app/roles/{roleId}/permissions': ['W-CO-02'],

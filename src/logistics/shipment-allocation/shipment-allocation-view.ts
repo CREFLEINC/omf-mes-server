@@ -13,6 +13,7 @@ export interface ShipmentAllocationRow {
   shipment_line_id: bigint;
   item_id: bigint;
   item_code: string;
+  item_name: string;
   lot_id: bigint;
   lot_no: string | null;
   warehouse_id: bigint;
@@ -28,6 +29,7 @@ export interface ShipmentLotAllocationView {
   shipmentLineId: number;
   itemId: number;
   itemCode: string;
+  itemName: string;
   lotId: number;
   lotNo?: string;
   warehouseId: number;
@@ -52,6 +54,7 @@ export function shipmentLotAllocationView(
     shipmentLineId: Number(row.shipment_line_id),
     itemId: Number(row.item_id),
     itemCode: row.item_code,
+    itemName: row.item_name,
     lotId: Number(row.lot_id),
     lotNo: row.lot_no ?? undefined,
     warehouseId: Number(row.warehouse_id),

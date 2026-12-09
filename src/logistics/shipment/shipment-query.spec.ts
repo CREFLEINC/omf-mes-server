@@ -93,6 +93,8 @@ describe('출하 목록 SQL', () => {
     expect(orderBySql(undefined)).toBe('s.shipped_at ASC, s.shipment_id ASC');
     expect(orderBySql('shippedAt')).toBe('s.shipped_at ASC, s.shipment_id ASC');
     expect(orderBySql('shipmentNo')).toBe('s.shipment_no ASC, s.shipment_id ASC');
+    // 최신순도 2차 키를 같은 방향으로 건다 — 쪽 경계가 오름차순의 거울이다.
+    expect(orderBySql('shippedAtDesc')).toBe('s.shipped_at DESC, s.shipment_id DESC');
   });
 
   it('⛔ 화이트리스트 밖 정렬 키는 400 INVALID 다 — customerId 는 조인이라 없다', () => {

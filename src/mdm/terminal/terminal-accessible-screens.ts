@@ -84,6 +84,8 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-04-07', flag: null },
   // ⭐ 생산 LOT 분리(피처 013) — 분리하면 라벨 두 장이 나온다. 서버가 분리 가족 LOT 의 생산 LOT 라벨을 이 플래그로 낸다(D-7).
   { code: 'P-04-08', flag: 'can_print_label' },
+  // 출하 이력(사용자 결정 2026-12-09) — 조회만 한다. 출하 완료(P-04-07)와 같은 공장 축이라 «항상»이다.
+  { code: 'P-04-09', flag: null },
   // 공구·비가동은 공정 매핑과 무관한 설비 축이다.
   { code: 'P-05-01', flag: null },
   { code: 'P-05-02', flag: null },
