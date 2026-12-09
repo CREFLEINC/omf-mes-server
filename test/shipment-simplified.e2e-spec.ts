@@ -288,6 +288,51 @@ describe('출하 공정 단순화 (e2e)', () => {
       expect((await f.lotsOf(made))[0].oqcLotStatus).toBe('HELD');
     });
 
+    it('POP 검사 이력(P-04-10) — 마지막 검사 시각으로 기간을 거르고 최신순으로 낸다, 취소된 의뢰와 결과 없는 의뢰는 없다', async () => {
+      type Row = { inspectionRequestId: number; lastInspectedAt: string };
+      const history = (query: Record<string, unknown>) => f.asTerminal(f.http().get('/api/quality/inspection-requests')
+        .query({ inspectionTypeCode: 'OQC', inspectionHistory: true, size: 200, ...query }), f.pop);
+      const DAY = { inspectedFrom: '2026-11-21T00:00:00+07:00', inspectedTo: '2026-11-22T00:00:00+07:00' };
+      const judge = (oqc: number, lotId: number, code: string, inspectedAt: string) =>
+        f.oqcResult(oqc, { matchedLotIds: [lotId], overallJudgmentCode: code, inspectedAt }).expect(201);
+      // A: LOT 1 을 03시, LOT 3 을 09시(UTC)에 판정했다 — 마지막 검사는 09시다. LOT 2 는 판정하지 않았다.
+      const a = await pickedThree();
+      await judge(a.oqc, a.lotIds[0], 'ACCEPTED', '2026-11-21T03:00:00.000Z');
+      await judge(a.oqc, a.lotIds[2], 'REJECTED', '2026-11-21T09:00:00.000Z');
+      // B: 05시에 한 번. C: 판정했지만 취소된 의뢰. D: 결과가 없는 의뢰.
+      const b = await pickedThree();
+      await judge(b.oqc, b.lotIds[0], 'ACCEPTED', '2026-11-21T05:00:00.000Z');
+      const c = await pickedThree();
+      await judge(c.oqc, c.lotIds[0], 'ACCEPTED', '2026-11-21T06:00:00.000Z');
+      await prisma.inspection_request.update({ where: { inspection_request_id: BigInt(c.oqc) }, data: { status_code: 'CANCELLED' } });
+      const d = await pickedThree();
+      const mine = [a.oqc, b.oqc, c.oqc, d.oqc];
+      const rows = async (query: Record<string, unknown>) => ((await history(query).expect(200)).body.items as Row[]).filter((row) => mine.includes(row.inspectionRequestId));
+      const ids = async (query: Record<string, unknown>) => (await rows(query)).map((row) => row.inspectionRequestId);
+
+      const day = await rows(DAY);
+      expect(day.map((row) => [row.inspectionRequestId, row.lastInspectedAt])).toEqual([[a.oqc, '2026-11-21T09:00:00.000Z'], [b.oqc, '2026-11-21T05:00:00.000Z']]);
+      // 판정을 마쳐도 출하 완료 전에는 진행 중이다 — 그래도 이력에 나온다.
+      expect(day[0]).toMatchObject({ statusCode: 'IN_PROGRESS', shipmentRequestNo: a.made.requestNo, lotJudgmentSummary: { notInspected: 1, accepted: 1, rejected: 1, held: 0 } });
+      // 기간은 «마지막» 검사 시각으로 본다 — A 의 첫 검사(03시)만 든 구간에는 A 가 없다.
+      expect(await ids({ inspectedFrom: DAY.inspectedFrom, inspectedTo: '2026-11-21T06:00:00.000Z' })).toEqual([b.oqc]);
+
+      // 검색 — 지시서 번호는 일부만, LOT 번호는 전체가 같아야 하고 판정한 LOT 만 찾는다.
+      expect(await ids({ ...DAY, q: b.made.requestNo.slice(2).toLowerCase() })).toEqual([b.oqc]);
+      const lotNo = async (lotId: number) => (await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } })).lot_no;
+      expect(await ids({ ...DAY, q: await lotNo(a.lotIds[2]) })).toEqual([a.oqc]);
+      expect(await ids({ ...DAY, q: (await lotNo(a.lotIds[2])).slice(0, -1) })).toEqual([]);
+      expect(await ids({ ...DAY, q: await lotNo(a.lotIds[1]) })).toEqual([]);
+
+      const missing = await history({}).expect(400);
+      expect(missing.body.errors[0]).toMatchObject({ field: 'inspectedFrom', code: 'REQUIRED' });
+      const long = await history({ inspectedFrom: '2026-08-01T00:00:00+07:00', inspectedTo: DAY.inspectedTo }).expect(400);
+      expect(long.body.errors[0]).toMatchObject({ field: 'inspectedTo', code: 'RANGE' });
+      await f.asTerminal(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'OQC', inspectedFrom: DAY.inspectedFrom }), f.pop).expect(400);
+      const iqc = await f.asSession(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'IQC', inspectionHistory: true, ...DAY })).expect(400);
+      expect(iqc.body.errors[0]).toMatchObject({ field: 'inspectionTypeCode', code: 'INVALID' });
+    });
+
     it('FR-011·Q7 다른 지시서에서 그 LOT 을 합격시킨 결과는 잇지 않는다 — 이 지시서에서는 미검사다', async () => {
       const other = await f.request([{ allocated: 100 }]);
       const made = await f.request([{ allocated: 100 }]);

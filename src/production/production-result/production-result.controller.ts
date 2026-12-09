@@ -22,7 +22,7 @@ import { ProductionResultCorrect, ProductionResultCorrectService } from './produ
 import { ProductionResultListQuery, ProductionResultQueryService } from './production-result-query.service';
 import { ProductionResultCreate } from './production-result-rules';
 import { ProductionResultService } from './production-result.service';
-import { ProductionResultView } from './production-result-view';
+import { ProductionResultView, RecordedResultView } from './production-result-view';
 
 /**
  * 생산 실적 조회 — 목록·단건(I-7 PR ①) + 등록(PR ②) + 정정(POP). 질의·본문의 형·enum 검증은 계약 검증
@@ -59,7 +59,7 @@ export class ProductionResultController {
    */
   @Post()
   @Contract('POST /production/production-results')
-  create(@Req() request: Request, @Body() body: ProductionResultCreate): Promise<ProductionResultView> {
+  create(@Req() request: Request, @Body() body: ProductionResultCreate): Promise<RecordedResultView> {
     // ⛔ 헤더는 계약 검증 가드가 안 본다(`contract-validator.ts:206-207`) — 사번의 필수 판정은 서비스 몫이다.
     const workerNo = request.headers['x-worker-no'];
     const context = {
@@ -78,7 +78,7 @@ export class ProductionResultController {
     @Req() request: Request,
     @Param('productionResultId', ParseIntPipe) productionResultId: number,
     @Body() body: ProductionResultCorrect,
-  ): Promise<ProductionResultView> {
+  ): Promise<RecordedResultView> {
     // ⛔ 헤더는 계약 검증 가드가 안 본다 — 사번의 필수 판정은 서비스 몫이다.
     const workerNo = request.headers['x-worker-no'];
     const terminal = currentTerminal(request);

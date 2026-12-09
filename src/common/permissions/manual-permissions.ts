@@ -277,6 +277,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ⭐ P-04-09(출하 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 출하 목록을 최신순(`sort=shippedAtDesc`)으로, 상세를 그대로 읽는다. 위와 같이 근거로 남긴다.
   'GET /logistics/shipments': ['P-04-09'],
   'GET /logistics/shipments/{shipmentId}': ['P-04-09'],
+  // ⭐ P-04-10(검사 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — OQC 의뢰를 `inspectionHistory=true` 로, 상세와 옛 의뢰의 결과 목록을 그대로 읽는다. 위와 같이 근거로 남긴다.
+  'GET /quality/inspection-requests': ['P-04-10'],
+  'GET /quality/inspection-requests/{inspectionRequestId}': ['P-04-10'],
+  'GET /quality/inspection-results': ['P-04-10'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
   'POST /app/roles/{roleId}:deactivate': ['W-CO-02'],
   'PUT /app/roles/{roleId}/permissions': ['W-CO-02'],
@@ -374,6 +378,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'DELETE /quality/inspection-plan-versions/{inspectionPlanVersionId}': ['W-06-02'],
   // 검사기준 엑셀 올리기(장부 P-140) — 같은 화면 헤더의 [엑셀 올리기]다.
   'POST /quality/inspection-plans:import': ['W-06-02'],
+  // 검사 기준 준비 상태(사용자 결정 2026-12-09) — 출하작업지시 생성(W-04-01)이 편성 전에 「OQC 검사 생략」 품목을 알린다.
+  // 검사기준 화면 권한이 없는 영업·출하 담당이 부르므로 W-06-02 가 아니다.
+  'GET /quality/inspection-plans:readiness': ['W-04-01'],
   // 검사기준 버전 도면 추가·바꾸기·빼기(omf-all-around#227) — 같은 화면 버전 상세 「도면」 탭이다.
   'POST /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings': ['W-06-02'],
   'PUT /quality/inspection-plan-versions/{inspectionPlanVersionId}/drawings/{attachmentId}': ['W-06-02'],

@@ -898,7 +898,7 @@
      "quality"
     ],
     "summary": "검사 의뢰 목록",
-    "description": "W-01-01 검사 대기 큐가 부른다 — inspectionTypeCode+pendingOnly 로 큐를 그리고, LOT 스캔 뒤에는 lotId 로 한 건을 집는다. ⚠ W-03-05 검사 목록은 이 경로가 아니라 GET /quality/inspection-results 를 부른다 — 여기서 말한 「1층」은 의뢰가 결과의 상위 계층이라는 데이터 구조이지 호출이 아니다(그 문장이 기간 파라미터와 나란히 놓여 omf-mes#170 을 낳았다). 근거: W-01-01 §3 · 요구서 §3-1 · W-03-05 §5-1",
+    "description": "W-01-01 검사 대기 큐가 부른다 — inspectionTypeCode+pendingOnly 로 큐를 그리고, LOT 스캔 뒤에는 lotId 로 한 건을 집는다. ⚠ W-03-05 검사 목록은 이 경로가 아니라 GET /quality/inspection-results 를 부른다 — 여기서 말한 「1층」은 의뢰가 결과의 상위 계층이라는 데이터 구조이지 호출이 아니다(그 문장이 기간 파라미터와 나란히 놓여 omf-mes#170 을 낳았다). 근거: W-01-01 §3 · 요구서 §3-1 · W-03-05 §5-1 ⭐ POP 「검사 이력」(P-04-10 · 사용자 결정 2026-12-09)은 inspectionTypeCode=OQC&inspectionHistory=true 와 검사 기간으로 부른다 — 단말 범위는 OQC 목록과 같다.",
     "parameters": [
      {
       "name": "inspectionTypeCode",
@@ -1027,7 +1027,7 @@
        "type": "string",
        "example": "값"
       },
-      "description": "의뢰번호 검색. ⛔ 범위는 inspection_request_no «하나»다 — 공급사·품목은 훑지 않는다(넓히면 인덱스 없는 다형 조인이 검색어마다 돈다). 공급사로 좁히려면 supplierId 를, 품목은 itemId 를 쓴다. 근거: omf-mes#170 질문 2"
+      "description": "의뢰번호 검색. ⛔ 범위는 inspection_request_no «하나»다 — 공급사·품목은 훑지 않는다(넓히면 인덱스 없는 다형 조인이 검색어마다 돈다). 공급사로 좁히려면 supplierId 를, 품목은 itemId 를 쓴다. 근거: omf-mes#170 질문 2 ⭐ 검사 이력(inspectionHistory=true)에서는 넓게 찾는다 — 의뢰 번호·출하 지시서 번호는 부분 일치, LOT 번호는 전체 일치(라벨 스캔)다. LOT 은 그 LOT 을 판정한 결과가 있는 의뢰와 옛 의뢰의 대상 LOT 으로 찾는다(사용자 결정 2026-12-09)"
      },
      {
       "name": "page",
@@ -1046,6 +1046,35 @@
        "example": 1
       },
       "description": "기본 50"
+     },
+     {
+      "name": "inspectionHistory",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "example": true
+      },
+      "description": "POP 「검사 이력」(P-04-10 · 사용자 결정 2026-12-09)의 목록이다 — true 면 검사 결과가 하나라도 있는 출하검사(OQC) 의뢰 가운데 «마지막» 검사 시각이 inspectedFrom 이상 inspectedTo 미만인 것을 낸다. 작성중(DRAFT) 결과도 센다 — 출하 OQC 는 출하 완료 때 확정이라 판정을 마친 의뢰가 진행(IN_PROGRESS)으로 남는다. 취소된 의뢰(CANCELLED)는 내지 않는다. inspectionTypeCode=OQC 와 함께 써야 하고(아니면 400), inspectedFrom·inspectedTo 가 둘 다 있어야 하며 기간은 92일 이하다(어기면 400). 정렬은 마지막 검사 시각 최신순, 같으면 inspectionRequestId 큰 것부터다. 줄에 lastInspectedAt 을 싣는다. 생략하면 지금까지의 검사 대기 큐다"
+     },
+     {
+      "name": "inspectedFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time",
+       "example": "2026-12-01T00:00:00+07:00"
+      },
+      "description": "마지막 검사 시각 기간의 시작(이상). 공장 하루는 화면이 공장 시간대로 셈해 오프셋을 붙여 보낸다. inspectionHistory=true 와 함께만 쓴다 — 따로 주면 400 이다"
+     },
+     {
+      "name": "inspectedTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time",
+       "example": "2026-12-10T00:00:00+07:00"
+      },
+      "description": "마지막 검사 시각 기간의 끝(미만). inspectionHistory=true 와 함께만 쓴다 — 따로 주면 400 이다"
      }
     ],
     "security": [
@@ -1081,6 +1110,16 @@
      },
      "401": {
       "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청 오류 — 검사 이력의 기간 누락·92일 초과·OQC 가 아닌 유형, 오프셋 없는 시각 등 검증 실패",
       "content": {
        "application/json": {
         "schema": {
@@ -6923,6 +6962,12 @@
       "type": "string",
       "description": "출하 OQC 새 흐름 — 단위 코드",
       "example": "EA"
+     },
+     "lastInspectedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-08T08:12:00+07:00",
+      "description": "그 의뢰의 마지막 검사 시각(검사 결과 inspectedAt 의 가장 늦은 값) — 검사 이력(inspectionHistory=true) 목록의 줄에만 싣는다. 그 밖의 응답에는 키가 없다"
      }
     },
     "required": [

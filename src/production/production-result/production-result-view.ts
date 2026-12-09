@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
+import { WorkOrderProgressView } from '../work-order/work-order-progress';
 import { ResultDefectView } from './result-defect';
 import { WorkerAllocationView } from './worker-allocation';
 
@@ -17,6 +18,8 @@ import { WorkerAllocationView } from './worker-allocation';
  */
 export type ProductionResultRow = Prisma.production_resultGetPayload<object>;
 export type ProductionResultView = ReturnType<typeof productionResultView>;
+/** 등록·정정 201 — 이 실적까지 센 W/O 누계를 함께 싣는다. 목록·단건 조회에는 없다. */
+export type RecordedResultView = ProductionResultView & { workOrderProgress: WorkOrderProgressView };
 
 /** 계약 `ProductionResultLotAllocation` — 이 실적 행이 쓴 LOT 배분(정정본이면 정정본의 행, 0 행 포함). */
 export interface ResultLotAllocationView {
