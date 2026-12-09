@@ -70,7 +70,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 {0})': 'Không thể trả hoặc hủy vật tư nhiều hơn lượng đã xuất cho W/O này (tối đa {0})',
   '이미 투입 스캔·투입 확인·채움된 LOT 입니다': 'LOT này đã được quét nạp, xác nhận nạp hoặc bổ sung rồi',
   '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다': 'Công đoạn này không dùng «Quét nạp vật tư» nên không cần «Xác nhận nạp»',
-  '현장 POP 은 현장 반납과 넘김만 등록할 수 있습니다': 'POP tại xưởng chỉ đăng ký được trả tại xưởng và chuyển vật tư',
+  '현장 POP 은 현장 반납과 이관만 등록할 수 있습니다': 'POP tại xưởng chỉ đăng ký được trả tại xưởng và chuyển vật tư',
   '이 단말이 등록한 현장 반납만 취소할 수 있습니다': 'Chỉ hủy được lượt trả tại xưởng do máy này đăng ký',
   '이미 취소된 기록입니다': 'Ghi nhận này đã bị hủy rồi',
   '이 품목은 모자라지 않습니다': 'Mặt hàng này không thiếu',
@@ -86,16 +86,16 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '최종 마감 권한(W-02-05-FINAL)이 없습니다.': 'Không có quyền chốt cuối (W-02-05-FINAL).',
 
   // W/O 자재 넘김
-  '넘겨받을 작업지시를 고르세요': 'Hãy chọn lệnh sản xuất nhận vật tư',
-  '받는 작업지시는 넘김에만 적습니다': 'Lệnh sản xuất nhận chỉ nhập khi chuyển vật tư',
-  '같은 작업지시로는 넘길 수 없습니다': 'Không thể chuyển sang chính lệnh sản xuất này',
-  '같은 라인의 작업지시로만 넘길 수 있습니다': 'Chỉ chuyển được sang lệnh sản xuất cùng dây chuyền',
-  '배포된 작업지시로만 넘길 수 있습니다(배포 · 진행 · 중단)': 'Chỉ chuyển được sang lệnh sản xuất đã phát hành (đã phát hành, đang làm, tạm dừng)',
-  '추적 시스템 연동 작업지시는 자재를 넘기거나 받을 수 없습니다': 'Lệnh sản xuất liên kết hệ thống truy xuất không thể chuyển hoặc nhận vật tư',
+  '이관 받을 작업지시를 선택하세요': 'Hãy chọn lệnh sản xuất nhận vật tư',
+  '받는 작업지시는 이관에만 적습니다': 'Lệnh sản xuất nhận chỉ nhập khi chuyển vật tư',
+  '같은 작업지시로는 이관할 수 없습니다': 'Không thể chuyển sang chính lệnh sản xuất này',
+  '같은 라인의 작업지시로만 이관할 수 있습니다': 'Chỉ chuyển được sang lệnh sản xuất cùng dây chuyền',
+  '배포된 작업지시로만 이관할 수 있습니다(배포 · 진행 · 중단)': 'Chỉ chuyển được sang lệnh sản xuất đã phát hành (đã phát hành, đang làm, tạm dừng)',
+  '추적 시스템 연동 작업지시는 자재를 이관하거나 받을 수 없습니다': 'Lệnh sản xuất liên kết hệ thống truy xuất không thể chuyển hoặc nhận vật tư',
   '받는 작업지시의 자재 명세에 없는 품목입니다': 'Mặt hàng này không có trong BOM của lệnh sản xuất nhận',
-  '받는 작업지시가 최종 마감돼 넘길 수 없습니다': 'Lệnh sản xuất nhận đã chốt cuối nên không thể chuyển',
-  '이 LOT 은 이미 다른 작업지시로 넘겼습니다 — 취소한 뒤 다시 넘기세요': 'LOT này đã được chuyển sang lệnh sản xuất khác. Hãy hủy lượt chuyển đó rồi chuyển lại',
-  '남은 양보다 많이 넘길 수 없습니다 (가능 {0})': 'Không thể chuyển nhiều hơn lượng còn lại (tối đa {0})',
-  '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 넘겨 취소할 수 없습니다':
+  '받는 작업지시가 최종 마감돼 이관할 수 없습니다': 'Lệnh sản xuất nhận đã chốt cuối nên không thể chuyển',
+  '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요': 'LOT này đã được chuyển sang lệnh sản xuất khác. Hãy hủy lượt chuyển đó rồi chuyển lại',
+  '남은 양보다 많이 이관할 수 없습니다 (가능 {0})': 'Không thể chuyển nhiều hơn lượng còn lại (tối đa {0})',
+  '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 이관해 취소할 수 없습니다':
     'Lệnh sản xuất nhận đã đưa vào, trả, hủy vật tư hoặc chuyển tiếp LOT này nên không thể hủy lượt chuyển',
 };
