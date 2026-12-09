@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { IF_GOODS_RECEIPT, OutboxService, Tx, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { APPLIED_CONCESSION, LIVE_RECEIPT_STATUSES, MATERIAL_RECEIPT } from '../goods-receipt/erp-receipt';
 import { OrderAge, byOrderAge } from './po-auto-allocate';
@@ -55,4 +56,44 @@ export async function erpReceiptLinesOfInboundLot(
     select: { receipt_qty: true, uom_id: true },
   });
   return lines.map((line) => ({ receiptQty: line.receipt_qty, uomId: line.uom_id }));
+}
+
+/** 최종 마감 묶음의 키 — 입하 LOT 번호. 최종 마감은 되돌릴 수 없어(R-24) 한 입하 LOT 은 한 번만 적재된다. */
+export function inboundLotMessageKey(inboundLotNo: string): string {
+  return outboxMessageKey(IF_GOODS_RECEIPT, inboundLotNo);
+}
+
+/**
+ * 최종 마감한 입하 LOT 의 구매입고 묶음 하나를 적재한다. ERP 로 갈 행이 없는 입하 LOT(MES 발주 몫·P/O 없음뿐)도 적재하고,
+ * 그 묶음은 보낼 때 행 없이 완료로 닫힌다. 여기서 걸러 내면 최종 마감했는데 왜 안 갔는지를 연동 이력에서 볼 수 없다.
+ */
+export async function enqueueInboundLotReceipt(tx: Tx, outbox: OutboxService, inboundLot: { id: bigint; no: string }): Promise<void> {
+  await outbox.enqueue(tx, {
+    interfaceCode: IF_GOODS_RECEIPT,
+    messageKey: inboundLotMessageKey(inboundLot.no),
+    targetTypeCode: INBOUND_LOT_TARGET,
+    targetId: inboundLot.id,
+    payload: { inboundLotNo: inboundLot.no },
+  });
+}
+
+/**
+ * 묶음 없이 최종 마감된 입하 LOT 을 찾아 적재한다. 최종 마감이 묶음을 적재하기 전(omf-all-around#265 전)에 마감한 것들이다.
+ * 이전 데이터(PER_RECEIPT)는 최종 마감될 수 없어(`ck_inbound_lot_per_receipt`) 전송 방식을 따로 거르지 않는다.
+ * ⛔ 마이그레이션 INSERT 로 하지 않는다. 블루-그린 전환 중 옛 보내기 실행기가 이 대상을 입고 id 로 읽는다. 그래서 새 보내기
+ *    실행기가 리스를 잡은 첫 회차에 부른다(`ErpSendRunner`).
+ */
+export async function enqueueMissingInboundLotReceipts(prisma: PrismaService, outbox: OutboxService): Promise<number> {
+  const missing = await prisma.$queryRaw<{ inbound_lot_id: bigint; inbound_lot_no: string }[]>`
+    SELECT il.inbound_lot_id, il.inbound_lot_no
+      FROM trace.inbound_lot il
+     WHERE il.status_code = 'FINALIZED'
+       AND NOT EXISTS (SELECT 1 FROM integration.integration_message m
+                        WHERE m.target_type_code = ${INBOUND_LOT_TARGET} AND m.target_id = il.inbound_lot_id
+                          AND m.interface_code = ${IF_GOODS_RECEIPT})
+     ORDER BY il.finalized_at, il.inbound_lot_id`;
+  for (const row of missing) {
+    await enqueueInboundLotReceipt(prisma, outbox, { id: row.inbound_lot_id, no: row.inbound_lot_no });
+  }
+  return missing.length;
 }

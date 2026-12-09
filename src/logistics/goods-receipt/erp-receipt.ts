@@ -44,7 +44,7 @@ export interface ReceiptLineRef {
  *   MES 발주에만 다 배정된 줄은 가지 않는다. 선별로 떼어 낸 LOT 은 조상의 입하 줄을 따른다(P-56).
  * - 특채(한도승인)가 적용된 LOT 은 가지 않는다 — ERP G/R 은 합격품 한정이다(QA #1 · W-01-10 §5-5).
  *   처분 '정상'으로 풀린 LOT 은 합격으로 본다.
- * - 새 흐름(`ON_FINALIZE`) 입하 LOT 의 줄은 가지 않는다 — 입하 LOT 마다 최종 마감 때 한 번 간다(R-25 · 그 송신은 #265).
+ * - 새 흐름(`ON_FINALIZE`) 입하 LOT 의 줄은 가지 않는다 — 입하 LOT 마다 최종 마감 때 한 번 간다(R-25 · `inbound-lot-erp.ts`).
  *   그래서 줄이 모두 새 흐름인 입고는 묶음을 세우지 않고, 입고 취소의 C 행도 새 흐름 몫에는 생기지 않는다.
  */
 export async function erpInboundLines(db: Db, lines: readonly ReceiptLineRef[]): Promise<(bigint | null)[]> {

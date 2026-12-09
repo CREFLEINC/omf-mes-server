@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { OutboxModule, OutboxService } from '../../core/outbox';
+import { enqueueMissingInboundLotReceipts } from '../../logistics/inbound-lot/inbound-lot-erp';
 import { PrismaService } from '../../prisma/prisma.service';
 import { bomTable } from './apply/bom.apply';
 import { commonCodeTable } from './apply/common-code.apply';
@@ -31,6 +33,7 @@ import { SyncState } from './sync-state';
  * ERP 연동 — api 프로세스 안에서 돈다. ERP 가 느려 화면에 영향이 보이면 이 모듈만 띄우는 worker 로 떼어 낸다(2026-10-16 결정).
  */
 @Module({
+  imports: [OutboxModule],
   controllers: [ErpSyncController],
   providers: [
     {
@@ -89,8 +92,8 @@ import { SyncState } from './sync-state';
     CustomsClearanceService,
     {
       provide: ErpSendRunner,
-      inject: [ConfigService, PrismaService, CUSTOMS_LOOKUP],
-      useFactory: (config: ConfigService, prisma: PrismaService, customs: CustomsLookup | null): ErpSendRunner => {
+      inject: [ConfigService, PrismaService, CUSTOMS_LOOKUP, OutboxService],
+      useFactory: (config: ConfigService, prisma: PrismaService, customs: CustomsLookup | null, outbox: OutboxService): ErpSendRunner => {
         const settings = erpSyncConfig(config);
         // 연결 풀을 받기와 나눈다 — 한쪽의 긴 회차가 다른 쪽 연결을 붙들지 않게.
         return new ErpSendRunner(
@@ -104,6 +107,7 @@ import { SyncState } from './sync-state';
             goodsReceiptBuilder(prisma, new CustomsClearances(prisma, customs)),
           ],
           RCV_TABLES,
+          () => enqueueMissingInboundLotReceipts(prisma, outbox),
         );
       },
     },

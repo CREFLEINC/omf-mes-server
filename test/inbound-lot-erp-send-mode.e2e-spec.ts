@@ -17,10 +17,12 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { ContractException } from '../src/common/errors';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { RowDraft } from '../src/integration/erp/outbound-rows';
+import { OutboxService } from '../src/core/outbox';
 import { goodsReceiptBuilder } from '../src/integration/erp/send/goods-receipt.send';
 import { relayDateTime } from '../src/integration/erp/send/relay-time';
 import { DocumentCancelExecuteService } from '../src/logistics/document-progress/document-cancel-execute.service';
 import { GoodsReceiptService } from '../src/logistics/goods-receipt/goods-receipt.service';
+import { enqueueMissingInboundLotReceipts } from '../src/logistics/inbound-lot/inbound-lot-erp';
 import { InboundAllocationService } from '../src/logistics/inbound-receipt/inbound-allocation.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -162,7 +164,10 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     await receive([third], 'defect');
     const finalized = await finalize(passed.inboundLotId);
 
-    const rows = await build('INBOUND_LOT', BigInt(passed.inboundLotId));
+    // 최종 마감이 적재한 묶음을 그대로 바꾸개에 넣는다.
+    const queued = await messageOf(finalized.inbound_lot_no);
+    expect([queued?.target_type_code, String(queued?.target_id), queued?.status_code]).toEqual(['INBOUND_LOT', String(finalized.inbound_lot_id), 'PENDING']);
+    const rows = await build(queued?.target_type_code ?? '', queued?.target_id ?? 0n);
     // 입고 합은 20 이다(불량창고 10 은 뺀다). 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
     expect(summary(rows)).toEqual([[orderNoOf(older[0]), 1, '10'], [orderNoOf(newer[0]), 1, '10']]);
     const key = [finalized.inbound_lot_no, relayDateTime(finalized.finalized_at as Date, TZ)];
@@ -185,6 +190,27 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     await finalize(passed.inboundLotId);
 
     expect(summary(await build('INBOUND_LOT', BigInt(passed.inboundLotId)))).toEqual([[orderNoOf(order[0]), 1, '20']]);
+  });
+
+  it('#265 빠진 묶음 적재 — 묶음 없이 최종 마감된 입하 LOT 만 적재하고(최종 마감 전은 건너뛴다) 다시 불러도 늘지 않는다', async () => {
+    const outbox = app.get(OutboxService);
+    await makeOrder(ids.s6, '2026-10-01', [20]);
+    const before = await passedLot(ids.s6, 1, 10);
+    await receive(receiptLots(before));
+    const finalized = await finalize(before.inboundLotId);
+    // 최종 마감이 묶음을 적재하기 전에 마감한 입하 LOT 처럼 만든다.
+    await prisma.integration_message.delete({ where: { message_key: `IF-GR-SEND:${finalized.inbound_lot_no}` } });
+    const waiting = await passedLot(ids.s7, 1, 10);
+    await receive(receiptLots(waiting));
+
+    expect(await enqueueMissingInboundLotReceipts(prisma, outbox)).toBeGreaterThanOrEqual(1);
+    const queued = await messageOf(finalized.inbound_lot_no);
+    expect([queued?.target_type_code, String(queued?.target_id), queued?.status_code]).toEqual(['INBOUND_LOT', String(finalized.inbound_lot_id), 'PENDING']);
+    expect(await prisma.integration_message.count({ where: { target_type_code: 'INBOUND_LOT', target_id: BigInt(waiting.inboundLotId) } })).toBe(0);
+
+    const count = await outboxCount();
+    expect(await enqueueMissingInboundLotReceipts(prisma, outbox)).toBe(0);
+    expect(await outboxCount()).toBe(count);
   });
 
   // ── 도우미 ─────────────────────────────────────────────────────
@@ -357,7 +383,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     })).item_id;
     // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366·4e0ff033) — 없으면 마감이 생략(SKIPPED)을 남긴다.
     await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
-    for (let index = 1; index <= 5; index += 1) {
+    for (let index = 1; index <= 7; index += 1) {
       ids[`s${String(index)}`] = (await prisma.partner.create({
         data: { partner_code: `${PREFIX}-S${String(index)}`, partner_name: `${PREFIX} 공급사 ${String(index)}`, erp_partner_code: `S000${String(index)}` },
       })).partner_id;
@@ -397,7 +423,8 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     const results = `SELECT inspection_result_id FROM quality.inspection_result WHERE inspection_request_id IN (${requests})`;
     const goodsReceipts = `SELECT goods_receipt_id FROM logistics.goods_receipt WHERE plant_id IN (${plants})`;
     const allocationKeys = `SELECT 'IF-GR-SEND:ALLOC:' || inbound_receipt_po_allocation_id FROM logistics.inbound_receipt_po_allocation WHERE inbound_receipt_line_id IN (${lines})`;
-    const receiptKeys = `SELECT 'IF-GR-SEND:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})
+    const receiptKeys = `SELECT 'IF-GR-SEND:' || inbound_lot_no FROM trace.inbound_lot WHERE plant_id IN (${plants})
+      UNION ALL SELECT 'IF-GR-SEND:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})
       UNION ALL SELECT 'IF-GR-SEND:CANCEL:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})`;
     const events = `SELECT notification_event_id FROM app.notification_event
       WHERE (aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))
