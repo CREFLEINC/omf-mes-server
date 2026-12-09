@@ -91,6 +91,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/shopfloor-receipts': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
+  // 같은 창고 안 위치 이동(M-01-10) — PDA 는 «자기에게 지정된 창고» 안에서만 옮긴다(사용자 결정 2026-12-09).
+  'POST /logistics/location-moves': ['MOBILE'],
   // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 아래 본문 검사.
   'GET /logistics/product-lot-splits:lookup': ['POP'],
   'POST /logistics/product-lot-splits': ['POP'],
@@ -280,6 +282,10 @@ export async function assertTerminalLogisticsScope(
       await Promise.all([warehouse(b.fromWarehouseId), warehouse(b.toWarehouseId)]); break;
     case 'POST /logistics/stock-transfers/{stockTransferId}:arrive':
       await Promise.all([transfer(p.stockTransferId)]); break;
+    // 창고 이동 반출과 달리 단말 창고로 좁힌다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 창고도 못 옮긴다.
+    case 'POST /logistics/location-moves':
+      if (id(b.warehouseId) !== terminal.warehouseId) throw denied('이 기기에 지정된 창고의 자재만 위치를 옮길 수 있습니다.');
+      break;
     default: throw denied();
   }
 
@@ -329,6 +335,6 @@ function id(value: unknown): bigint {
 function isWrite(key: string): boolean {
   return key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('PATCH ') || key.startsWith('DELETE ');
 }
-function denied(): ContractException {
-  return new ContractException(HttpStatus.UNAUTHORIZED, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '단말 인증 범위 밖입니다.' }]);
+function denied(message = '단말 인증 범위 밖입니다.'): ContractException {
+  return new ContractException(HttpStatus.UNAUTHORIZED, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message }]);
 }

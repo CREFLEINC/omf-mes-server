@@ -4,6 +4,7 @@
  * ⚠ 원장은 지울 수 없어(append-only) LOT·위치·창고를 FK 로 잡는다 — 마스터는 코드로 찾아 다시 쓰고 LOT 은 시험마다 새로 세운다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -17,6 +18,9 @@ const LOGIN_ID = 'e2e-location-move-probe';
 const PASSWORD = '위치이동-검사-비밀번호';
 const PREFIX = 'LMVE2E';
 const ROLE = 'LMVE2E-ROLE';
+const WORKER_NO = `${PREFIX}-W1`;
+/** PDA 셋 — 이 창고에 지정 · 다른 창고에 지정 · 창고 지정 없음. */
+type Pda = 'own' | 'other' | 'none';
 const RUN = Date.now().toString(36).toUpperCase();
 const DAY = '2026-10-29';
 
@@ -29,6 +33,7 @@ describe('위치 이동 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cookie: string[];
+  const tokens = {} as Record<Pda, string>;
   const ids: Record<string, bigint> = {};
   let seq = 0;
 
@@ -40,6 +45,7 @@ describe('위치 이동 (e2e)', () => {
     prisma = app.get(PrismaService);
     await cleanup();
     await makeMasters();
+    await makeTerminals(app.get(JwtService));
     await makeUser();
   }, 120_000);
 
@@ -90,17 +96,71 @@ describe('위치 이동 (e2e)', () => {
     await move([line(lot, ids.a, ids.b, 3)], 201);
   });
 
+  it('⭐ MOBILE 단말이 사번으로 옮긴다 — 상태 칸 없이 · 잔액이 옮겨지고 감사 기록에 사번 · 단말이 남는다', async () => {
+    const lot = await seedLot(10);
+
+    const body = (await move([scan(lot, ids.a, ids.b, 4)], 201, 'own')) as unknown as MoveBody;
+
+    expect([await onHand(lot, ids.a), await onHand(lot, ids.b)]).toEqual([6, 4]);
+    const transferId = BigInt(body.stockTransfer.stockTransferId);
+    const transfer = await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: transferId }, select: { created_by: true } });
+    expect(transfer.created_by).toBeNull();
+    const audit = await prisma.audit_event.findMany({
+      where: { target_type_code: 'STOCK_TRANSFER', target_id: transferId },
+      select: { event_type_code: true, terminal_id: true, after_value: true },
+    });
+    expect(audit).toEqual([{
+      event_type_code: 'CREATE',
+      terminal_id: ids.ownTerminal,
+      after_value: expect.objectContaining({ workerNo: WORKER_NO, operationKey: 'POST /logistics/location-moves' }),
+    }]);
+  });
+
+  // 잔고 조회는 LOT 판정(정상)을 보여 주지만 원장 행은 검사 대기다 — PDA 가 조회 값을 실으면 그 행을 못 찾는다.
+  it('⭐ 검사 대기로 들어온 잔고도 상태 칸 없이 옮긴다 — 상태는 그대로 따라간다', async () => {
+    const lot = await seedLot(10, 0, 'INSPECTION_PENDING');
+
+    const asShown = await move([line(lot, ids.a, ids.b, 4)], 400, 'own');
+    expect(asShown.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'NEGATIVE_BALANCE' })]);
+    await move([scan(lot, ids.a, ids.b, 4)], 201, 'own');
+
+    expect([
+      await onHand(lot, ids.a, 'INSPECTION_PENDING'), await onHand(lot, ids.b, 'INSPECTION_PENDING'), await onHand(lot, ids.b),
+    ]).toEqual([6, 4, 0]);
+  });
+
+  it('⛔ 이동 중 재고 · 상태가 다른 잔고 둘은 400 INVALID — 잔액 그대로', async () => {
+    const transit = await seedLot(10, 0, 'NORMAL', 'IN_TRANSIT');
+    const split = await seedLot(10);
+    await seedBalance(split, 5, 0, 'INSPECTION_PENDING', 'AVAILABLE');
+
+    const moving = await move([scan(transit, ids.a, ids.b, 1)], 400, 'own');
+    const ambiguous = await move([scan(split, ids.a, ids.b, 1)], 400, 'own');
+
+    expect(moving.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'INVALID' })]);
+    expect(ambiguous.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'INVALID' })]);
+    expect([await onHand(transit, ids.a, 'NORMAL', 'IN_TRANSIT'), await onHand(split, ids.a)]).toEqual([10, 10]);
+  });
+
+  it('⛔ 지정된 창고가 아니거나 창고가 지정되지 않은 PDA 는 401 — 잔액 그대로', async () => {
+    const lot = await seedLot(10);
+
+    for (const pda of ['other', 'none'] as const) {
+      const rejected = await move([scan(lot, ids.a, ids.b, 1)], 401, pda);
+      expect(rejected.errors).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: expect.stringContaining('지정된 창고') })]);
+    }
+    expect(await onHand(lot, ids.a)).toBe(10);
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
+  /** PDA 가 아는 것만 — LOT · 출발 · 도착 · 수량. */
+  function scan(lotId: bigint, from: bigint, to: bigint, qty: number): Record<string, unknown> {
+    return { lotId: Number(lotId), fromLocationId: Number(from), toLocationId: Number(to), qty };
+  }
+
   function line(lotId: bigint, from: bigint, to: bigint, qty: number): Record<string, unknown> {
-    return {
-      lotId: Number(lotId),
-      fromLocationId: Number(from),
-      toLocationId: Number(to),
-      qualityStatusCode: 'NORMAL',
-      inventoryStatusCode: 'AVAILABLE',
-      qty,
-    };
+    return { ...scan(lotId, from, to, qty), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' };
   }
 
   // 피처 009(2026-11-18 결정) — 품목 지정은 안내다. 「지정 품목만 받기」를 켠 위치만 재고 코어가 막는다.
@@ -123,25 +183,26 @@ describe('위치 이동 (e2e)', () => {
     }
   });
 
-  async function move(lines: Record<string, unknown>[], expected: number): Promise<Record<string, unknown>> {
-    const response = await request(app.getHttpServer())
-      .post('/api/logistics/location-moves')
-      .set('Cookie', cookie)
-      .set('Idempotency-Key', randomUUID())
+  /** `pda` 를 주면 그 PDA 의 기기 토큰과 사번으로, 안 주면 세션으로 부른다. */
+  async function move(lines: Record<string, unknown>[], expected: number, pda?: Pda): Promise<Record<string, unknown>> {
+    const call = request(app.getHttpServer()).post('/api/logistics/location-moves').set('Idempotency-Key', randomUUID());
+    if (pda === undefined) void call.set('Cookie', cookie);
+    else void call.set('Authorization', `Bearer ${tokens[pda]}`).set('X-Worker-No', WORKER_NO);
+    const response = await call
       .send({ warehouseId: Number(ids.warehouse), businessDate: DAY, occurredAt: '2026-10-29T02:00:00Z', lines })
       .expect(expected);
     return response.body as Record<string, unknown>;
   }
 
-  async function onHand(lotId: bigint, locationId: bigint): Promise<number> {
+  async function onHand(lotId: bigint, locationId: bigint, quality = 'NORMAL', inventory = 'AVAILABLE'): Promise<number> {
     const row = await prisma.inventory_balance.findFirst({
-      where: { lot_id: lotId, location_id: locationId, quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE' },
+      where: { lot_id: lotId, location_id: locationId, quality_status_code: quality, inventory_status_code: inventory },
       select: { on_hand_qty: true },
     });
     return row === null ? 0 : Number(row.on_hand_qty);
   }
 
-  async function seedLot(qty: number, reserved = 0): Promise<bigint> {
+  async function seedLot(qty: number, reserved = 0, quality = 'NORMAL', inventory = 'AVAILABLE'): Promise<bigint> {
     seq += 1;
     const lot = await prisma.lot.create({
       data: {
@@ -156,6 +217,12 @@ describe('위치 이동 (e2e)', () => {
         status_code: 'NORMAL',
       },
     });
+    await seedBalance(lot.lot_id, qty, reserved, quality, inventory);
+    return lot.lot_id;
+  }
+
+  /** 출발 위치(A)에 잔액 한 줄 — 같은 LOT 에 상태가 다른 줄을 더 세울 때도 쓴다. */
+  async function seedBalance(lotId: bigint, qty: number, reserved: number, quality: string, inventory: string): Promise<void> {
     await prisma.inventory_balance.create({
       data: {
         legal_entity_id: ids.legal,
@@ -164,16 +231,15 @@ describe('위치 이동 (e2e)', () => {
         warehouse_id: ids.warehouse,
         location_id: ids.a,
         item_id: ids.item,
-        lot_id: lot.lot_id,
-        quality_status_code: 'NORMAL',
-        inventory_status_code: 'AVAILABLE',
+        lot_id: lotId,
+        quality_status_code: quality,
+        inventory_status_code: inventory,
         ownership_type_code: 'OWNED',
         uom_id: ids.uom,
         on_hand_qty: qty,
         reserved_qty: reserved,
       },
     });
-    return lot.lot_id;
   }
 
   async function ensure<T>(
@@ -206,12 +272,30 @@ describe('위치 이동 (e2e)', () => {
     ids.warehouse = (await warehouse(`${PREFIX}-WH`)).warehouse_id;
     ids.a = await location(ids.warehouse, `${PREFIX}-A`);
     ids.b = await location(ids.warehouse, `${PREFIX}-B`);
-    ids.foreign = await location((await warehouse(`${PREFIX}-WH2`)).warehouse_id, `${PREFIX}-X`);
+    ids.warehouse2 = (await warehouse(`${PREFIX}-WH2`)).warehouse_id;
+    ids.foreign = await location(ids.warehouse2, `${PREFIX}-X`);
     const uom = await prisma.uom.findFirstOrThrow({ orderBy: { uom_id: 'asc' } });
     ids.uom = uom.uom_id;
     ids.item = (await ensure(prisma.item, { item_code: `${PREFIX}-IT` }, {
       item_code: `${PREFIX}-IT`, item_name: '위치이동검사품목', item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id,
     })).item_id;
+  }
+
+  async function makeTerminals(jwt: JwtService): Promise<void> {
+    await ensure(prisma.worker, { worker_no: WORKER_NO }, {
+      worker_no: WORKER_NO, worker_name: '위치이동작업자', business_unit_id: ids.unit, plant_id: ids.plant, status_code: 'EMPLOYED',
+    });
+    const warehouseOf: Record<Pda, bigint | null> = { own: ids.warehouse, other: ids.warehouse2, none: null };
+    for (const pda of ['own', 'other', 'none'] as const) {
+      const code = `${PREFIX}-T-${pda}`;
+      const terminal = await ensure(prisma.terminal, { terminal_code: code }, {
+        terminal_code: code, plant_id: ids.plant, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseOf[pda],
+      });
+      ids[`${pda}Terminal`] = terminal.terminal_id;
+      tokens[pda] = jwt.sign({
+        sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(ids.plant),
+      });
+    }
   }
 
   async function makeUser(): Promise<void> {
