@@ -31,6 +31,7 @@ import { InspectionPlanDrawingController } from './inspection-plan/inspection-pl
 import { InspectionPlanDrawingService } from './inspection-plan/inspection-plan-drawing.service';
 import { InspectionPlanVersionService } from './inspection-plan/inspection-plan-version.service';
 import { InspectionPlanImportController } from './inspection-plan/inspection-plan-import.controller';
+import { InspectionPlanReadinessController } from './inspection-plan/inspection-plan-readiness.controller';
 import { InspectionPlanCopyService } from './inspection-plan/inspection-plan-copy.service';
 import { InspectionPlanImportService } from './inspection-plan/inspection-plan-import.service';
 import { InspectionPlanController } from './inspection-plan/inspection-plan.controller';
@@ -91,6 +92,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
   controllers: [
     DefectCodeController,
     InspectionPlanImportController, // `inspection-plans:import` — 리터럴 경로라 `:inspectionPlanId` 앞에 둔다.
+    InspectionPlanReadinessController, // `inspection-plans:readiness` — 같은 까닭.
     InspectionPlanController,
     InspectionSheetTemplateController,
     InspectionSheetController,
