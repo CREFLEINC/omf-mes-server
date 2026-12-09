@@ -14,15 +14,16 @@ export interface LotUsableFacts {
 }
 
 const MATERIAL_LOT_TYPE = 'MATERIAL';
-const BLOCKED: Readonly<Record<string, string>> = {
-  WAITING: '아직 입하되지 않은 LOT',
-  VOIDED: '폐기된 LOT',
+/** 문장을 통째로 적는다 — 베트남어 표(`messages-vi`)가 문장 하나를 찾아 바꾼다. */
+const BLOCKED: Readonly<Record<string, (lotNo: string | undefined) => string>> = {
+  WAITING: (lotNo) => (lotNo === undefined ? '아직 입하되지 않은 LOT입니다.' : `아직 입하되지 않은 LOT입니다. (LOT ${lotNo})`),
+  VOIDED: (lotNo) => (lotNo === undefined ? '폐기된 LOT입니다.' : `폐기된 LOT입니다. (LOT ${lotNo})`),
 };
 
 /** 막히면 그 까닭(문구), 쓸 수 있으면 null. */
 export function materialLotBlockReason(lot: LotUsableFacts): string | null {
   if (lot.lot_type_code !== MATERIAL_LOT_TYPE || lot.lifecycle_status_code === null) return null;
-  return BLOCKED[lot.lifecycle_status_code] ?? null;
+  return Object.hasOwn(BLOCKED, lot.lifecycle_status_code) ? BLOCKED[lot.lifecycle_status_code](lot.lot_no) : null;
 }
 
 /** 읽지 못한 LOT(`undefined`)은 건너뛴다 — 존재 판정은 호출자의 몫이다. */
@@ -34,7 +35,7 @@ export function assertMaterialLotsUsable(lots: readonly (LotUsableFacts | undefi
     throw new ContractException(HttpStatus.BAD_REQUEST, [{
       scope: 'screen',
       code: ERROR_CODE.STATE_LOCKED,
-      message: `${reason}입니다.${lot.lot_no === undefined ? '' : ` (LOT ${lot.lot_no})`}`,
+      message: reason,
     }]);
   }
 }

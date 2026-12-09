@@ -171,7 +171,11 @@ describe('피처 005 S3 — 자재 관리 LOT 발행 (e2e)', () => {
       const hold = await webPost('/api/quality/lot-holds').send({
         lots: [{ lotId: lot.lotId, versionNo: before.version_no }], reasonCode: 'FOREIGN_MATTER_SUSPECTED', targetLotStatusCode: 'INSPECTION_PENDING', releaseCondition: '재검',
       }).expect(400);
-      expect(message(hold)).toContain('아직 입하되지 않은 LOT');
+      expect(message(hold)).toBe(`아직 입하되지 않은 LOT입니다. (LOT ${lot.lotNo})`);
+      const holdVi = await webPost('/api/quality/lot-holds').set('Accept-Language', 'vi').send({
+        lots: [{ lotId: lot.lotId, versionNo: before.version_no }], reasonCode: 'FOREIGN_MATTER_SUSPECTED', targetLotStatusCode: 'INSPECTION_PENDING', releaseCondition: '재검',
+      }).expect(400);
+      expect(message(holdVi)).toBe(`LOT này chưa nhập hàng. (LOT ${lot.lotNo})`);
 
       const nc = await webPost('/api/quality/nonconformances').send({
         itemId: Number(ids.item), severityCode: 'MAJOR', description: `${PREFIX} 대기 LOT`,
