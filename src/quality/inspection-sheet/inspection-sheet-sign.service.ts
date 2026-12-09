@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ContractException, ERROR_CODE } from '../../common/errors';
+import { ContractException, ERROR_CODE, MessageLocale } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionSheetEntryService, SheetResult } from './inspection-sheet-entry.service';
@@ -69,7 +69,7 @@ export class InspectionSheetSignService {
    * 승인(양식 「승인」)·확인(양식 「확인」). 서명이 필요한 단계는 모두 서명돼 있어야 하고, 기록된 단계는 최종 판정이
    * 모두 OK 여야 한다(400 `STATE_LOCKED`). 둘 다 되면 완료로 바뀐다.
    */
-  async decide(id: number, decision: Decision, version: number, actorId: number): Promise<SheetResult> {
+  async decide(id: number, decision: Decision, version: number, actorId: number, locale: MessageLocale): Promise<SheetResult> {
     await this.prisma.$transaction(async (tx) => {
       const sheet = await tx.inspection_sheet.findUnique({
         where: { inspection_sheet_id: id },
@@ -78,7 +78,7 @@ export class InspectionSheetSignService {
           status_code: true,
           approved_by: true,
           checked_by: true,
-          template: { select: { steps: { select: { step_code: true, name_ko: true, sign_required: true } } } },
+          template: { select: { steps: { select: { step_code: true, name_ko: true, name_vi: true, sign_required: true } } } },
           step_results: { select: { step_code: true, source_code: true, final_judgment_code: true, signed_at: true } },
         },
       });
@@ -86,7 +86,7 @@ export class InspectionSheetSignService {
       if (sheet.status_code === 'COMPLETED') throw locked(null, '이미 완료된 검사표입니다.');
       const oqc = await oqcOf(tx, sheet.serial_number_id);
       const stepCodes = sheet.template.steps.map((step) => step.step_code);
-      assertDecidable(sheet.template.steps, effectiveResults(sheet.step_results, oqc, stepCodes));
+      assertDecidable(sheet.template.steps, effectiveResults(sheet.step_results, oqc, stepCodes), locale);
       const now = new Date();
       const approved = decision === 'APPROVE' || sheet.approved_by !== null;
       const checked = decision === 'CHECK' || sheet.checked_by !== null;
@@ -159,19 +159,27 @@ async function bumpInProgress(tx: Prisma.TransactionClient, id: number, version:
   return sheet.serial_number_id;
 }
 
-/** 문구는 단계 이름(기준의 한국어 이름)으로 — 화면이 서버 문구를 그대로 보인다. */
+/**
+ * 문구는 단계 이름(기준에 적은 이름)으로 — 화면이 서버 문구를 그대로 보인다. 베트남어 요청에는 베트남어 이름을 쓰고,
+ * 그 이름을 적지 않은 단계는 한국어 이름으로 둔다. 문장 틀은 응답 필터가 옮긴다.
+ */
 export function assertDecidable(
-  steps: readonly { step_code: string; name_ko: string; sign_required: boolean }[],
+  steps: readonly { step_code: string; name_ko: string; name_vi: string | null; sign_required: boolean }[],
   results: readonly { step_code: string; final_judgment_code: string; signed_at: Date | null }[],
+  locale: MessageLocale,
 ): void {
+  const label = (step: { name_ko: string; name_vi: string | null }) => (locale === 'vi' && step.name_vi) || step.name_ko;
   const unsigned = steps.filter(
     (step) => step.sign_required && !results.some((r) => r.step_code === step.step_code && r.signed_at !== null),
   );
   if (unsigned.length > 0) {
-    throw locked(null, `서명이 필요한 단계가 남아 있습니다: ${unsigned.map((step) => step.name_ko).join(', ')}`);
+    throw locked(null, `서명이 필요한 단계가 남아 있습니다: ${unsigned.map(label).join(', ')}`);
   }
   const ng = results.filter((r) => r.final_judgment_code !== 'OK');
-  const nameOf = (code: string) => steps.find((step) => step.step_code === code)?.name_ko ?? code;
+  const nameOf = (code: string) => {
+    const step = steps.find((candidate) => candidate.step_code === code);
+    return step === undefined ? code : label(step);
+  };
   if (ng.length > 0) throw locked(null, `최종 판정이 NG 인 단계가 있습니다: ${ng.map((r) => nameOf(r.step_code)).join(', ')}`);
 }
 
