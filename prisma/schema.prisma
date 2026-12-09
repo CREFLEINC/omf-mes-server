@@ -1130,7 +1130,6 @@ model material_issue_request {
   source_warehouse            warehouse?                    @relation(fields: [source_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   replenishment_run           replenishment_run?            @relation(fields: [replenishment_run_id], references: [replenishment_run_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request_line material_issue_request_line[]
-  material_issue_unsourced_shortage material_issue_unsourced_shortage[]
   replenishment_run_line      replenishment_run_line[]
 
   @@index([destination_location_id], map: "ix_material_issue_request_destination_location")
@@ -1161,24 +1160,6 @@ model material_issue_request_line {
   picking_line                   picking_line[]
 
   @@unique([material_issue_request_id, line_no], map: "uq_material_issue_request_line")
-  @@schema("logistics")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model material_issue_unsourced_shortage {
-  material_issue_unsourced_shortage_id BigInt                  @id @default(autoincrement())
-  work_order_id                        BigInt
-  item_id                              BigInt
-  uom_id                               BigInt
-  shortage_qty                         Decimal                 @db.Decimal(20, 6)
-  resolved_request_id                  BigInt?
-  created_at                           DateTime                @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  work_order                           work_order              @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
-  item                                 item                    @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
-  uom                                  uom                     @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-  resolved_request                     material_issue_request? @relation(fields: [resolved_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([work_order_id, item_id], map: "uq_material_issue_unsourced_shortage")
   @@schema("logistics")
 }
 
@@ -2096,7 +2077,6 @@ model item {
   goods_receipt_line                                   goods_receipt_line[]
   inbound_receipt_line                                 inbound_receipt_line[]
   material_issue_request_line                          material_issue_request_line[]
-  material_issue_unsourced_shortage                    material_issue_unsourced_shortage[]
   picking_line                                         picking_line[]
   purchase_order_line                                  purchase_order_line[]
   putaway_rule                                         putaway_rule[]
@@ -2666,7 +2646,6 @@ model uom {
   inbound_receipt_line                                          inbound_receipt_line[]
   inbound_variance                                              inbound_variance[]
   material_issue_request_line                                   material_issue_request_line[]
-  material_issue_unsourced_shortage                             material_issue_unsourced_shortage[]
   picking_line                                                  picking_line[]
   purchase_order_line                                           purchase_order_line[]
   putaway_rule                                                  putaway_rule[]
@@ -3478,7 +3457,6 @@ model work_order {
   notice                                                                            notice[]
   material_issue_request                                                            material_issue_request[]
   material_return_line                                                              material_return_line[]
-  material_issue_unsourced_shortage                                                 material_issue_unsourced_shortage[]
   shopfloor_receipt                                                                 shopfloor_receipt[]
   subcontract_order                                                                 subcontract_order[]
   tool_usage                                                                        tool_usage[]
