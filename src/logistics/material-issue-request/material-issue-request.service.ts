@@ -33,7 +33,6 @@ export interface MaterialIssueRequestCreate {
   /** 이하 셋은 생산 창고를 쓰는 공장만(피처 003 · FR-011·017 · US2-12). */
   sourceWarehouseId?: number | null;
   acceptPlannedOverride?: boolean;
-  unsourcedShortageId?: number | null;
   requiredAt?: string | null;
   reasonCode?: string | null;
   remarks?: string | null;

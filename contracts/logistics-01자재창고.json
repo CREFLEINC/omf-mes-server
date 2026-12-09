@@ -5715,7 +5715,7 @@
      "logistics"
     ],
     "summary": "생산 창고 출고 예정 재고·부족",
-    "description": "생산 창고의 출고 예정 재고(FR-015)와 부족(FR-016). 행 = (출발 창고, 품목) — 가용 · 예정 · 여유(가용 − 예정, 0 미만은 0) · 부족(예정 − 가용, 0 미만은 0) · 그 쌍을 잡은 요청 배분(부족은 출고 작업일이 늦은 요청부터). onlyShortage=true 면 부족 > 0 인 행만, 그리고 unsourced(재고 있는 생산 창고가 없어 요청에 넣지 못한 자재 — W/O 가 취소·마감이 아닌 것)를 함께 싣는다. 기존 …/shortage(W/O BOM 대비 부족)와 다르다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 출발 창고의 예정에 든다(requests[].requestTypeCode). 권한: W-02-10·W-02-11·W-02-12. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "생산 창고의 출고 예정 재고(FR-015)와 부족(FR-016). 행 = (출발 창고, 품목) — 가용 · 예정 · 여유(가용 − 예정, 0 미만은 0) · 부족(예정 − 가용, 0 미만은 0) · 그 쌍을 잡은 요청 배분(부족은 출고 작업일이 늦은 요청부터). onlyShortage=true 면 부족 > 0 인 행만. 기존 …/shortage(W/O BOM 대비 부족)와 다르다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 출발 창고의 예정에 든다(requests[].requestTypeCode). 권한: W-02-10·W-02-11·W-02-12. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "name": "plantId",
@@ -5752,7 +5752,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "부족 행만 + 미배정 자재 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "부족 행만. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
      },
      {
       "name": "includeUnplanned",
@@ -26338,14 +26338,6 @@
      "acceptPlannedOverride": {
       "type": "boolean",
       "description": "409 PLANNED_STOCK_CONFLICT(overridable=true)를 보고 다른 W/O 의 예정분을 가져가겠다고 확인했다 — 사유가 URGENT_WO_RESPONSE·SHORTAGE_SUPPLEMENT 일 때만 받는다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
-     },
-     "unsourcedShortageId": {
-      "type": [
-       "integer",
-       "null"
-      ],
-      "format": "int64",
-      "description": "「재고 있는 생산 창고 없음」 부족 행에서 연 보충 요청 — 만들면 그 행 resolvedRequestId 를 채운다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
      }
     }
    },
@@ -29897,13 +29889,6 @@
       "items": {
        "$ref": "#/components/schemas/PlannedStockRow"
       }
-     },
-     "unsourced": {
-      "type": "array",
-      "description": "onlyShortage=true 일 때만 — 재고 있는 생산 창고 없음(FR-007a).",
-      "items": {
-       "$ref": "#/components/schemas/UnsourcedShortage"
-      }
      }
     }
    },
@@ -30059,69 +30044,6 @@
      "freeQty": {
       "type": "number",
       "description": "쓸 수 있는 양 = 가용 − 예정, 0 미만은 0"
-     }
-    }
-   },
-   "UnsourcedShortage": {
-    "type": "object",
-    "required": [
-     "unsourcedShortageId",
-     "workOrderId",
-     "workOrderNo",
-     "itemId",
-     "itemCode",
-     "itemName",
-     "shortageQty",
-     "uomCode"
-    ],
-    "properties": {
-     "unsourcedShortageId": {
-      "type": "integer",
-      "format": "int64"
-     },
-     "workOrderId": {
-      "type": "integer",
-      "format": "int64"
-     },
-     "workOrderNo": {
-      "type": "string"
-     },
-     "productionDate": {
-      "type": [
-       "string",
-       "null"
-      ],
-      "format": "date"
-     },
-     "itemId": {
-      "type": "integer",
-      "format": "int64"
-     },
-     "itemCode": {
-      "type": "string"
-     },
-     "itemName": {
-      "type": "string"
-     },
-     "shortageQty": {
-      "type": "number"
-     },
-     "uomCode": {
-      "type": "string"
-     },
-     "resolvedRequestId": {
-      "type": [
-       "integer",
-       "null"
-      ],
-      "format": "int64"
-     },
-     "resolvedRequestNo": {
-      "type": [
-       "string",
-       "null"
-      ],
-      "description": "보충 요청을 만들었으면 그 요청 번호(「보충 요청됨」)"
      }
     }
    },

@@ -88,12 +88,6 @@ export class PlannedManualRequestCreator {
       }
       warehouseIds = [BigInt(input.sourceWarehouseId)];
     }
-    if (input.unsourcedShortageId != null) {
-      const row = await this.prisma.material_issue_unsourced_shortage.findUnique({ where: { material_issue_unsourced_shortage_id: input.unsourcedShortageId } });
-      if (row === null || row.work_order_id !== BigInt(input.workOrderId) || row.resolved_request_id !== null) {
-        throw new ContractException(HttpStatus.BAD_REQUEST, [field('unsourcedShortageId', ERROR_CODE.INVALID, '이 W/O 의 보충되지 않은 부족 행이 아닙니다.')]);
-      }
-    }
     return { warehouseIds, today: localDate(new Date(), timezone), chooseAuto: input.sourceWarehouseId == null };
   }
 
@@ -226,12 +220,6 @@ export class PlannedManualRequestCreator {
       }
       await this.releaser.release(tx, id, pickingNos[index], appUserId);
       ids.push(id);
-    }
-    if (input.unsourcedShortageId != null) {
-      await tx.material_issue_unsourced_shortage.update({
-        where: { material_issue_unsourced_shortage_id: input.unsourcedShortageId },
-        data: { resolved_request_id: ids[0] },
-      });
     }
     return ids;
   }
