@@ -3682,6 +3682,7 @@ model defect_code {
   process               process?              @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   defect_code_process   defect_code_process[]
   defect_record         defect_record[]
+  inspection_plan_defect_code inspection_plan_defect_code[]
 
   @@schema("quality")
 }
@@ -3869,6 +3870,7 @@ model inspection_plan {
   process                 process?                  @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   routing                 routing?                  @relation(fields: [routing_id], references: [routing_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_plan_version inspection_plan_version[]
+  inspection_plan_defect_code inspection_plan_defect_code[]
 
   @@schema("quality")
 }
@@ -6373,6 +6375,21 @@ model supplier_item_default {
 }
 
 /// IQC 결과 ↔ 자재 관리 LOT 매칭(피처 005).
+/// 검사 기준의 불량코드 목록 — 결과 입력 화면이 고를 코드를 좁힌다(저장 검증에는 쓰지 않는다).
+model inspection_plan_defect_code {
+  inspection_plan_defect_code_id BigInt          @id @default(autoincrement())
+  inspection_plan_id             BigInt
+  defect_code_id                 BigInt
+  created_at                     DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                     BigInt?
+  inspection_plan                inspection_plan @relation(fields: [inspection_plan_id], references: [inspection_plan_id], onDelete: Cascade, onUpdate: NoAction)
+  defect_code                    defect_code     @relation(fields: [defect_code_id], references: [defect_code_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([inspection_plan_id, defect_code_id], map: "uq_inspection_plan_defect_code")
+  @@index([defect_code_id], map: "ix_inspection_plan_defect_code_code")
+  @@schema("quality")
+}
+
 model inspection_result_lot {
   inspection_result_lot_id BigInt            @id @default(autoincrement())
   inspection_result_id     BigInt

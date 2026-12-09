@@ -49,9 +49,9 @@ export class InspectionPlanVersionController {
     @Param('inspectionPlanVersionId', ParseIntPipe) versionId: number,
     @Res({ passthrough: true }) response: Response,
   ): Promise<unknown> {
-    const { inspectionPlanVersion, editability, versionNo } = await this.versions.get(versionId, currentTerminalQualityReadScope(request));
+    const { versionNo, ...detail } = await this.versions.get(versionId, currentTerminalQualityReadScope(request));
     setEtag(response, versionNo);
-    return { inspectionPlanVersion, editability };
+    return detail;
   }
 
   @Post()
