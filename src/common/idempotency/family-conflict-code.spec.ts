@@ -74,6 +74,21 @@ function conflictSchemas(): Map<string, ConflictSchema> {
 }
 
 /**
+ * `@Contract(...)` 의 인자 → 오퍼레이션 키. 따옴표 문자열이거나, 같은 파일의 `const 이름 = '…'` 이다.
+ * ⛔ 못 읽으면 던진다 — 건너뛰면 그 핸들러 본문이 «앞» 오퍼레이션 구간에 붙어 엉뚱한 키로 판정된다
+ *    (자재 투입 `:cancel` 이 상세 GET 으로 읽혔다 · #1277).
+ */
+function operationKey(argument: string, text: string, file: string): string {
+  const literal = /^['"]([^'"]+)['"]$/.exec(argument)?.[1];
+  if (literal) return literal;
+  const constant = /^[A-Za-z_$][\w$]*$/.test(argument)
+    ? new RegExp(`\\bconst\\s+${argument.replace(/\$/g, '\\$')}\\s*=\\s*['"]([^'"]+)['"]`).exec(text)?.[1]
+    : undefined;
+  if (!constant) throw new Error(`${file} — @Contract(${argument}) 의 오퍼레이션 키를 읽지 못했다`);
+  return constant;
+}
+
+/**
  * 컨트롤러 소스를 `@Contract(...)` 로 끊어 「이 오퍼레이션의 핸들러 본문」 구간을 만든다.
  * 첫 `@Contract` 앞(= import 절)은 버린다 — 파일마다 `FAMILY_CONFLICT_CODE` 를 import 하므로
  * 그것까지 세면 전건이 「넘긴다」로 읽힌다.
@@ -87,13 +102,13 @@ function callSites(): { key: string; source: string; passes: boolean }[] {
   const sites: { key: string; source: string; passes: boolean }[] = [];
   for (const file of files) {
     const text = readFileSync(join(SRC, file), 'utf8');
-    const marks = [...text.matchAll(/@Contract\(\s*['"]([^'"]+)['"]\s*\)/g)];
+    const marks = [...text.matchAll(/@Contract\(\s*([^)]*?)\s*\)/g)];
 
     marks.forEach((mark, index) => {
       const start = mark.index ?? 0;
       const end = index + 1 < marks.length ? (marks[index + 1].index ?? text.length) : text.length;
       sites.push({
-        key: mark[1],
+        key: operationKey(mark[1], text, file),
         source: relative(SRC, join(SRC, file)),
         passes: text.slice(start, end).includes(MARKER),
       });
@@ -127,7 +142,7 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     expect(extra).toEqual([]);
   });
 
-  it('계열 충돌 응답을 넘기는 호출부가 66건이다', () => {
+  it('계열 충돌 응답을 넘기는 호출부가 68건이다', () => {
     // ⭐ I-23 이 `POST /logistics/shipments` 를 더했다. 이 슬라이스는 계열 오퍼레이션이 넷
     //    더 온다(`:confirm`·`:request-cancel`·`:cancel`·재등록) ⇒ 그때마다 여기가 먼저 빨개진다.
     //    ⛔ 그것이 이 표의 뜻이다 — 넘기는 것을 잊으면 409 봉투에서 required `code` 가 빠지고
@@ -160,7 +175,9 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // 출하 단위 마감 `:close` 1건을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 66 → 65.
     // 배분 포장 PUT 1건을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 65 → 64.
     // 출하 피킹 빼기 `:unpick` 1건(omf-all-around#403): 64 → 65.
-    expect(sites.filter((site) => site.passes)).toHaveLength(65);
+    // 자재 투입 취소 `:cancel` 1건(omf-all-around#479): 65 → 66. 등록과 취소를 `@Contract(상수)` 로 적어 그동안 상세 GET 구간에 붙어 한 건으로 세졌다.
+    // 소모 조정 등록·취소 2건(피처 020) — `@Contract(상수)` 라 이 표가 못 읽던 자리다. 서비스가 멱등 문맥을 만들어 컨트롤러가 넘겨 준다: 66 → 68.
+    expect(sites.filter((site) => site.passes)).toHaveLength(68);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {

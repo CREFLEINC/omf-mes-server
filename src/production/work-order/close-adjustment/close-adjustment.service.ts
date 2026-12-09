@@ -5,7 +5,7 @@ import type { Request } from 'express';
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
 import type { MaterialReturnActor } from '../../../auth/terminal-material-return-scope';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
-import { IdempotencyService } from '../../../common/idempotency';
+import { IdempotencyConflictCode, IdempotencyService } from '../../../common/idempotency';
 import { idempotencyContextOf } from '../../../common/master';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import type { PostingLine } from '../../../core/inventory-posting';
@@ -74,11 +74,13 @@ export class CloseAdjustmentService {
     return { items: rows.map((row) => closeAdjustmentView(row, names)) };
   }
 
-  async create(request: Request, workOrderId: number, input: CloseAdjustmentCreate, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
+  async create(
+    request: Request, workOrderId: number, input: CloseAdjustmentCreate, actor: CloseAdjustmentActor, conflictCode: IdempotencyConflictCode,
+  ): Promise<CloseAdjustmentView> {
     const shape = shapeError(input.kind, input.qty, input.reason);
     if (shape !== null) throw one(field(shape.field, ERROR_CODE.INVALID, shape.message));
     assertKindAllowed(input.kind, actor);
-    const context = idempotencyContextOf(request, HttpStatus.CREATED);
+    const context = idempotencyContextOf(request, HttpStatus.CREATED, conflictCode);
     const replay = await this.idempotency.replayExisting<CloseAdjustmentView>(context);
     if (replay !== undefined) return replay.body;
     const id = BigInt(workOrderId);
@@ -124,7 +126,9 @@ export class CloseAdjustmentService {
     })).body;
   }
 
-  async cancel(request: Request, workOrderId: number, adjustmentId: number, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
+  async cancel(
+    request: Request, workOrderId: number, adjustmentId: number, actor: CloseAdjustmentActor, conflictCode: IdempotencyConflictCode,
+  ): Promise<CloseAdjustmentView> {
     const id = BigInt(workOrderId);
     const target = await this.prisma.work_order_close_adjustment.findUnique({ where: { work_order_close_adjustment_id: BigInt(adjustmentId) } });
     if (target === null || target.work_order_id !== id) throw new NotFoundException('없는 소모 조정 기록입니다.');
@@ -132,7 +136,7 @@ export class CloseAdjustmentService {
     if (actor.terminalAudit !== undefined && !(await this.createdByTerminal(target.work_order_close_adjustment_id, actor.terminalAudit.terminalId))) {
       throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: ADJUSTMENT_MESSAGES.NOT_OWN }]);
     }
-    return (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK), async (tx) => {
+    return (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK, conflictCode), async (tx) => {
       await assertNotFinalized(tx, id, actionOf(target.kind_code as AdjustmentKind));
       const updated = await tx.work_order_close_adjustment.updateMany({
         where: { work_order_close_adjustment_id: target.work_order_close_adjustment_id, cancelled_at: null },
