@@ -4959,6 +4959,34 @@
       "description": "POP 반납 처리(P-02-16)의 W/O 고르기다(피처 020 계약 §7) — true 이고 단말이 「반납 가능」(can_return_material)이면 open=true(유형 조건 없음)·statusCode=CLOSED&finalized=false 목록을 단말 공정 매핑으로 좁히지 않고 단말 공장 전체로 낸다. 반납 가능 단말이 아니면 넓히지 않는다(CLOSED 목록은 401). 붙이지 않으면 지금 범위 그대로다. 관리웹 계정에는 뜻이 없다"
      },
      {
+      "name": "workHistory",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 목록이다 — true 면 ⓐ 마감 시각이 closedFrom 이상 closedTo 미만인 W/O 와 ⓑ 지금 진행·중단 중인 W/O(IN_PROGRESS·SUSPENDED · 기간과 무관)를 함께 낸다. 배포만 되고 시작하지 않은 W/O 와 취소는 내지 않는다. closedFrom·closedTo 가 둘 다 있어야 하고 기간은 92일 이하다(어기면 400). 정렬은 진행 중 먼저, 그다음 마감 시각 최신순으로 정해져 있어 sort 와 함께 쓰면 400 이다. q·withProgress·page·size 는 그대로 함께 쓴다. ⭐ 화면이 두 조회를 합치지 않고 한 번에 받는다 — 쪽·총 건수가 맞아야 해서다. POP 단말은 open=true 없이 이 조회를 쓸 수 있고 범위는 작업지시 목록과 같다(단말 공장 · 이 단말에 배정된 공정). fieldReturn 을 함께 붙여도 넓어지지 않는다"
+     },
+     {
+      "name": "closedFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time",
+       "example": "2026-12-01T00:00:00+07:00"
+      },
+      "description": "마감 시각 기간의 시작(이상). workHistory=true 와 함께만 쓴다 — 따로 주면 400 이다"
+     },
+     {
+      "name": "closedTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time",
+       "example": "2026-12-10T00:00:00+07:00"
+      },
+      "description": "마감 시각 기간의 끝(미만). workHistory=true 와 함께만 쓴다 — 따로 주면 400 이다"
+     },
+     {
       "name": "consumptionMismatch",
       "in": "query",
       "schema": {

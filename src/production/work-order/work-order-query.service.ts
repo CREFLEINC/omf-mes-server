@@ -15,6 +15,7 @@ import { ValidationSummary, summarize, validateWorkOrder } from './validation';
 import { bomChildItemIds } from './work-order-bom-items';
 import {
   RELEASABLE_ELIGIBLE_WHERE,
+  WORK_HISTORY_ORDER_BY,
   WorkOrderListQuery,
   achievementOrderedIds,
   achievementSortDirection,
@@ -71,7 +72,8 @@ export class WorkOrderQueryService {
     const page = pageRequest(query);
     const achievementDirection = achievementSortDirection(query);
     assertJudgmentScope(query);
-    const orderBy = achievementDirection === null ? buildOrderBy(query.sort) : undefined;
+    const orderBy = achievementDirection !== null ? undefined
+      : query.workHistory === true ? WORK_HISTORY_ORDER_BY : buildOrderBy(query.sort);
     const scopedWhere = await workOrderListWhere(this.prisma, query, terminal, true);
     const where = await this.mismatchWhere(
       await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode), query.consumptionMismatch,
@@ -409,7 +411,8 @@ export async function workOrderListWhere(
   returnScope = false,
 ): Promise<Prisma.work_orderWhereInput> {
   // 반납 처리(P-02-16 · `fieldReturn=true`)의 「진행 중」·「마감 · 최종 마감 전」 — 「반납 가능」 단말은 공정 매핑으로 좁히지 않는다(피처 020 계약 §7).
-  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && isFieldReturnListQuery(query)
+  //   「작업 이력」은 공정 매핑 범위 그대로다 — `fieldReturn` 을 함께 붙여도 공장 전체로 넓어지지 않는다.
+  const returnable = returnScope && terminal?.terminalTypeCode === 'POP' && query.workHistory !== true && isFieldReturnListQuery(query)
     && await canReturnMaterial(prisma, terminal);
   const terminalProcessIds = terminal?.terminalTypeCode === 'POP' && !returnable
     ? (await prisma.terminal_process.findMany({

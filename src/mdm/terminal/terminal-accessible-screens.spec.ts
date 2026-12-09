@@ -36,10 +36,11 @@ describe('POP 화면 이동 후보 (D3)', () => {
   });
 
   it.each([
-    ['can_start_work', ['P-02-01', 'P-02-10']],
+    // 작업 이력 P-02-17 은 W/O 목록 P-02-01 이 보이는 단말에 함께 보인다(사용자 결정 2026-12-09).
+    ['can_start_work', ['P-02-01', 'P-02-10', 'P-02-17']],
     // W/O 목록 P-02-01 은 투입만·실적만 켠 단말에도 보인다(피처 017 FR-001 · T056).
-    ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11']],
-    ['can_input_result', ['P-02-01', 'P-02-04', 'P-04-03']],
+    ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11', 'P-02-17']],
+    ['can_input_result', ['P-02-01', 'P-02-04', 'P-02-17', 'P-04-03']],
     ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06']],
     ['can_print_label', ['P-01-02', 'P-04-08', 'P-06-03']],
     // US1-6 반납 입고는 「반납 가능」을 켠 단말에만(피처 019).
@@ -106,8 +107,9 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // `P-04-05`(출하 단위 구성)를 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 24 → 23.
     // `P-04-04`(재구성 신규 라벨 발행)를 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 23 → 22.
     // `P-04-01`(출하 포장)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 22 → 21.
-    expect(codes).toHaveLength(21);
-    expect(new Set(codes).size).toBe(21);
+    // 사용자 결정 2026-12-09 가 `P-02-17`(작업 이력)을 `P-02-16` 뒤에 더했다: 21 → 22.
+    expect(codes).toHaveLength(22);
+    expect(new Set(codes).size).toBe(22);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04', 'P-04-01']) expect(codes).not.toContain(retired);
     expect(codes.at(-1)).toBe('P-06-03');
     expect(codes).not.toContain('P-CO-01');
