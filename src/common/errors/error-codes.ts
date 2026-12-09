@@ -108,6 +108,8 @@ export const ERROR_CODE = {
   HOLIDAY_ACK_REQUIRED: 'HOLIDAY_ACK_REQUIRED',
   // LOT 추적 내보내기 — 「LOT 계보」 시트가 줄 상한을 넘어 파일을 만들지 않는다(422 · 피처 015 contracts §5).
   TRACE_EXPORT_TOO_LARGE: 'TRACE_EXPORT_TOO_LARGE',
+  // 자동 보충 지금 실행 — 같은 생산 창고의 실행(정해진 시각·다른 지금 실행)이 돌고 있다(409 · 끝난 뒤 다시 누르면 된다).
+  REPLENISHMENT_RUNNING: 'REPLENISHMENT_RUNNING',
 } as const;
 
 /** 계약에 없는 응답이라 봉투만 맞춰 내보내는 자리. 근거: 계약에 5xx 정의가 없다. */

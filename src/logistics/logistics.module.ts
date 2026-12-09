@@ -85,6 +85,7 @@ import { ReplenishmentArrivalController } from './replenishment/replenishment-ar
 import { ReplenishmentArrivalService } from './replenishment/replenishment-arrival.service';
 import { ReplenishmentRunController } from './replenishment/replenishment-run.controller';
 import { ReplenishmentRunService } from './replenishment/replenishment-run.service';
+import { ReplenishmentExecution } from './replenishment/replenishment-execution';
 import { REPLENISHMENT_LEASE, ReplenishmentRunner } from './replenishment/replenishment.runner';
 import { ReplenishmentItemController } from './replenishment/replenishment-item.controller';
 import { ReplenishmentItemService } from './replenishment/replenishment-item.service';
@@ -243,6 +244,17 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
           releaser,
           numbering,
         ),
+    },
+    // 생산 창고 자동 보충 지금 실행(관리웹) — 러너와 같은 창고 한 개 실행이다. 환경값과 상관없이 쓴다.
+    {
+      provide: ReplenishmentExecution,
+      inject: [PrismaService, DocumentStateService, PickingHandoverNotifier, NumberingService],
+      useFactory: (
+        prisma: PrismaService,
+        documentState: DocumentStateService,
+        pickingNotices: PickingHandoverNotifier,
+        numbering: NumberingService,
+      ): ReplenishmentExecution => new ReplenishmentExecution(prisma, new ReplenishmentCreator(documentState, pickingNotices), numbering),
     },
     // 생산 창고 자동 보충(피처 004) — 운영 서버에서 REPLENISHMENT_ENABLED=true 여야 돈다(research R-13).
     {
