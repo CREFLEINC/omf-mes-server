@@ -8370,10 +8370,13 @@
      "logistics"
     ],
     "summary": "위치 이동 — 같은 창고 안에서 한 번에 확정",
-    "description": "400: 위치가 그 창고의 켜진 위치가 아니거나 출발 = 도착(lines[i].fromLocationId·toLocationId INVALID) · 옮길 수 있는 수량(예약·피킹·보류를 뺀 수량)보다 많음(lines[i].qty NEGATIVE_BALANCE) · 도착에 켜진 하위가 있음(STATE_LOCKED, 화면 오류)",
+    "description": "세션 또는 MOBILE 단말(기기 토큰 + X-Worker-No + Idempotency-Key)이 부른다. 단말은 «자기에게 지정된 창고» 안에서만 옮긴다 — 창고가 지정되지 않은 단말이거나 본문 창고가 그 창고가 아니면 401(사용자 결정 2026-12-09). 줄의 품질·재고 상태를 안 보내면 서버가 출발 위치의 그 LOT 잔고에서 읽는다. 400: 위치가 그 창고의 켜진 위치가 아니거나 출발 = 도착(lines[i].fromLocationId·toLocationId INVALID) · 출발 위치에 그 LOT 재고가 없음(lines[i].lotId NEGATIVE_BALANCE) · 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고이거나 상태가 다른 잔고가 둘 이상(lines[i].lotId INVALID) · 옮길 수 있는 수량(예약·피킹·보류를 뺀 수량)보다 많음(lines[i].qty NEGATIVE_BALANCE) · 도착에 켜진 하위가 있음(STATE_LOCKED, 화면 오류) · 도착이 지정 품목만 받는 위치(LOCATION_ITEM_RESTRICTED, 화면 오류)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
      }
     ],
     "requestBody": {
@@ -8413,7 +8416,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — 단말은 작업자 사번·멱등 키가 필요하고, 지정된 창고 안에서만 옮긴다",
       "content": {
        "application/json": {
         "schema": {
@@ -29680,8 +29683,6 @@
      "lotId",
      "fromLocationId",
      "toLocationId",
-     "qualityStatusCode",
-     "inventoryStatusCode",
      "qty"
     ],
     "description": "LOT 한 차원을 옮긴다 — 품목·단위는 LOT 에서 온다. 품질·재고 상태는 그대로 따라간다. 소유는 자사(OWNED) 재고만",
@@ -29705,12 +29706,14 @@
      "qualityStatusCode": {
       "type": "string",
       "maxLength": 50,
-      "example": "NORMAL"
+      "example": "NORMAL",
+      "description": "원장에 적힌 품질 상태. 안 보내면 서버가 출발 위치의 그 LOT 잔고에서 읽는다 — 잔고 조회(GET /inventory/balances)의 qualityStatusCode 는 LOT 판정을 따른 화면용 값이라 여기에 그대로 실으면 안 맞을 수 있다"
      },
      "inventoryStatusCode": {
       "type": "string",
       "maxLength": 50,
-      "example": "AVAILABLE"
+      "example": "AVAILABLE",
+      "description": "원장에 적힌 재고 상태. 안 보내면 서버가 잔고에서 읽는다. 이동 중(IN_TRANSIT) 재고는 옮기지 않는다"
      },
      "qty": {
       "type": "number",
