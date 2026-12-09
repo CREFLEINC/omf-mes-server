@@ -2818,6 +2818,7 @@ model worker {
   production_result              production_result[]
   work_order                     work_order[]                     @relation("work_order_responsible_worker")
   closed_work_order              work_order[]                     @relation("work_order_closed_worker")
+  performed_work_session_event   work_session_event[]             @relation("work_session_event_performed_worker")
   work_order_resource_assignment work_order_resource_assignment[]
   work_session_worker            work_session_worker[]
   production_result_worker_allocation production_result_worker_allocation[]
@@ -3584,7 +3585,9 @@ model work_session_event {
   terminal_id           BigInt?
   remarks               String?
   created_at            DateTime     @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  performed_worker_id   BigInt?
   app_user              app_user?    @relation(fields: [performed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_work_session_event_performed_by")
+  performed_worker      worker?      @relation("work_session_event_performed_worker", fields: [performed_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   terminal              terminal?    @relation(fields: [terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
   work_session          work_session @relation(fields: [work_session_id], references: [work_session_id], onDelete: NoAction, onUpdate: NoAction)
 
