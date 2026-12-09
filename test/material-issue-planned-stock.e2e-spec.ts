@@ -71,7 +71,7 @@ describe('출고 예정 재고 (e2e)', () => {
     }
   }
 
-  it('US4-1 US4-2 재고 100 → 70 요청(예정 70) → 50 소요는 30 요청 · 부족 20, 배포는 성공', async () => {
+  it('US4-1 US4-2 재고 100 → 70 요청(예정 70) → 50 소요도 전량 요청 · 예정이 가용을 넘는다(사용자 결정 2026-12-09)', async () => {
     const at = await warehouseWithX(100);
     const first = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X70', productionDate: fx.nextWeekday('P1', 1) });
     await fx.release(first).expect(200);
@@ -80,14 +80,8 @@ describe('출고 예정 재고 (e2e)', () => {
 
     const second = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 2) });
     await fx.release(second).expect(200);
-    expect(await lineQtys(second)).toEqual([[30, 20]]);
-    expect(await planned(at.warehouseId)).toBe(100);
-
-    // 예정이 다 찬 창고에서 바로 배포되는 요청은 요청 0 · 부족 전부이고, 수량 0 인 피킹 줄을 만들지 않는다.
-    const third = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X20', productionDate: localDate(new Date(), 'Asia/Ho_Chi_Minh') });
-    await fx.release(third).expect(200);
-    expect(await lineQtys(third)).toEqual([[0, 20]]);
-    expect(await prisma.picking_line.count({ where: { picking_order: { warehouse_id: at.warehouseId }, planned_qty: { lte: 0 } } })).toBe(0);
+    expect(await lineQtys(second)).toEqual([[50, 0]]);
+    expect(await planned(at.warehouseId)).toBe(120);
   });
 
   it('US4-3 70 요청을 배포해 30 을 출고하면 예정 40 · 가용 70', async () => {
@@ -158,14 +152,14 @@ describe('출고 예정 재고 (e2e)', () => {
     expect(await planned(at.warehouseId)).toBe(expected.toNumber());
   });
 
-  it('SC-004 같은 재고를 두 배포가 동시에 잡아도 예정이 가용을 넘지 않는다', async () => {
+  it('SC-004 같은 재고를 두 배포가 동시에 잡아도 둘 다 전량을 요청한다', async () => {
     const at = await warehouseWithX(100);
     const a = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X70', productionDate: fx.nextWeekday('P1', 1) });
     const b = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X70', productionDate: fx.nextWeekday('P1', 2) });
     await Promise.all([fx.release(a).expect(200), fx.release(b).expect(200)]);
 
     const quantities = [...(await lineQtys(a)), ...(await lineQtys(b))].sort((x, y) => y[0] - x[0]);
-    expect(quantities).toEqual([[70, 0], [30, 40]]);
-    expect(await planned(at.warehouseId)).toBe(100);
+    expect(quantities).toEqual([[70, 0], [70, 0]]);
+    expect(await planned(at.warehouseId)).toBe(140);
   });
 });

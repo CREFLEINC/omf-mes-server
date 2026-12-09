@@ -6,7 +6,7 @@ import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { issueWorkDate } from '../../core/calendar/issue-work-date';
 import { slotQtys } from '../../core/lot';
 import { availableQty } from '../../core/material-issue/planned-stock';
-import { plantInProcessLocationId, plantInProcessWarehouses } from '../../core/material-issue/production-warehouse';
+import { PRODUCT_WAREHOUSE, plantInProcessLocationId, plantInProcessWarehouses } from '../../core/material-issue/production-warehouse';
 import { resolveCandidates, usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { isLastOperation } from '../../core/work-order';
@@ -79,14 +79,16 @@ export interface WaitingPlan {
   plantId: bigint;
   /** 생산창고 D(W/O 공장의 활성 생산창고). */
   warehouseIds: bigint[];
+  /** 반제품·제품 자재가 나갈 수 있는 제품창고(활성 · 불량 아님 · 사용자 결정 2026-12-09). */
+  productWarehouseIds: bigint[];
   /** 라인의 생산 현장. */
   /** 생산일(공장 현지 `planned_start_at` 날짜)의 직전 근무일. 만들 때 한 번 계산한다(FR-033). */
   issueWorkDate: string;
   /** 출고 작업일이 공장 오늘 이하 — 같은 트랜잭션에서 배포한다(FR-003). */
   releaseNow: boolean;
-  /** 요청은 창고마다 한 장 — 고를 수 있는 창고 수(|D|)만큼 미리 받는다. 안 쓴 번호는 결번이다. */
+  /** 요청은 창고마다 한 장 — 고를 수 있는 창고 수(생산창고 + 제품창고)만큼 미리 받는다. 안 쓴 번호는 결번이다. */
   issueRequestNos: string[];
-  /** 즉시 배포면 요청마다 피킹 지시 한 장 — 역시 |D| 만큼. */
+  /** 즉시 배포면 요청마다 피킹 지시 한 장 — 역시 그만큼. */
   pickingOrderNos: string[];
 }
 
@@ -208,9 +210,16 @@ async function waitingPlan(
     input.row.planned_start_at === null ? plantToday : localDate(input.row.planned_start_at, timezone);
   const workDate = issueWorkDate(productionDate, await weeklyWorkingDays(prisma, input.plantId, plantToday));
   const releaseNow = workDate <= plantToday;
-  const count = scope.warehouseIds.length;
+  const products = await prisma.warehouse.findMany({
+    where: { plant_id: input.plantId, warehouse_type_code: PRODUCT_WAREHOUSE, is_active: true, is_defect: false },
+    select: { warehouse_id: true },
+    orderBy: { warehouse_id: 'asc' },
+  });
+  const productWarehouseIds = products.map((row) => row.warehouse_id);
+  const count = scope.warehouseIds.length + productWarehouseIds.length;
   return {
     ...scope,
+    productWarehouseIds,
     plantId: input.plantId,
     issueWorkDate: workDate,
     releaseNow,

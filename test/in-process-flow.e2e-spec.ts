@@ -76,19 +76,14 @@ describe('재공 재고 — 반제품 완성에서 완제품 최종 마감까지
     expect(await availability()).toMatchObject({ availableQty: 10, statusCode: 'ENOUGH' });
   });
 
-  it('재공에 있는 만큼은 배포의 출고요청과 부족 목록에서 빠진다 — 덮이지 않는 나머지만 부족으로 남는다', async () => {
+  it('반제품·제품 자재는 재공에 있든 없든 생산 창고 출고요청에 담지 않는다 — 재공에서 투입 스캔으로 받는다(사용자 결정 2026-12-09)', async () => {
     const none = await releaseConsumer();
-    expect(none.body.unsourcedShortages).toEqual([expect.objectContaining({ itemId: Number(itemX), shortageQty: 10 })]);
+    expect(none.body.unsourcedShortages).toEqual([]);
+    expect(await requestedX(none.workOrderId)).toBe(0);
 
     await semiProduct(4);
     const part = await releaseConsumer();
-    expect(part.body.unsourcedShortages).toEqual([expect.objectContaining({ itemId: Number(itemX), shortageQty: 6 })]);
-
-    await semiProduct(6);
-    const all = await releaseConsumer();
-    expect(all.body.unsourcedShortages).toEqual([]);
-    expect(all.body.materialIssueRequests).toEqual([]);
-    expect(await requestedX(all.workOrderId)).toBe(0);
+    expect(await requestedX(part.workOrderId)).toBe(0);
   });
 
   it('반제품을 완성하고 그 품목을 쓰는 W/O 를 배포하면, 입고·출고 없이 투입 스캔과 최종 마감까지 된다', async () => {

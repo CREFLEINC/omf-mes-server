@@ -211,9 +211,10 @@ describe('출고 요청 수정·취소 (e2e)', () => {
     }).expect(200);
     const after = await reload(row.material_issue_request_id);
     expect(after).toMatchObject({ source_warehouse_id: b.warehouseId, destination_location_id: other.locationId });
-    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[10, 10]]);
+    // W/O 출고 요청은 상한이 없다 — 새 창고에 10 뿐이어도 소요 20 그대로(사용자 결정 2026-12-09).
+    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[20, 0]]);
     expect(await planned(a.warehouseId)).toBe(0);
-    expect(await planned(b.warehouseId)).toBe(10);
+    expect(await planned(b.warehouseId)).toBe(20);
 
     const history = await request(app.getHttpServer()).get(`${BASE}/${row.material_issue_request_id}/history`).set('Cookie', fx.cookie).expect(200);
     // 바뀐 칸마다 한 줄(최근 것이 먼저) — 문장은 화면이 eventCode 로 만든다.
@@ -222,7 +223,6 @@ describe('출고 요청 수정·취소 (e2e)', () => {
     expect(history.body.items).toEqual([
       { occurredAt: expect.any(String), actorName: '출고요청시험', eventCode: 'DESTINATION_CHANGED', detail: { before: await locationName(a.locationId), after: await locationName(other.locationId) } },
       { occurredAt: expect.any(String), actorName: '출고요청시험', eventCode: 'SOURCE_CHANGED', detail: { before: await sourceName(a.warehouseId), after: await sourceName(b.warehouseId) } },
-      { occurredAt: expect.any(String), actorName: '출고요청시험', eventCode: 'QTY_CHANGED', detail: { itemCode: `${PREFIX}-X`, before: 20, after: 10, shortageBefore: 0, shortageAfter: 10 } },
       { occurredAt: expect.any(String), actorName: '출고요청시험', eventCode: 'CREATED', detail: {} },
     ]);
   });
@@ -245,17 +245,17 @@ describe('출고 요청 수정·취소 (e2e)', () => {
     expect((await cancel(old.material_issue_request_id, { versionNo: old.version_no })).status).toBe(409);
   });
 
-  it('US5-9 FR-012 진행 중 수량을 늘리면 상한을 건다 — 넘는 양은 부족, 이력에 부족 전·후', async () => {
+  it('US5-9 진행 중 수량을 가용보다 많이 늘려도 W/O 출고 요청은 그대로 받는다 — 이력에 전·후(사용자 결정 2026-12-09)', async () => {
     const { lineId } = await line([['X', 75]]);
     const { row } = await made(lineId, 'X70', today);
     await pick(row.material_issue_request_id, 40, true);
     const lineId0 = Number(row.material_issue_request_line[0].material_issue_request_line_id);
-    // 가용 35(75 − 출고 40) · 집은 40 → 요청은 많아야 75.
+    // 가용 35(75 − 출고 40) · 집은 40 → 옛 상한 75 를 넘는다.
     await put(row.material_issue_request_id, { versionNo: row.version_no, lines: [{ materialIssueRequestLineId: lineId0, requestedQty: 80 }] }).expect(200);
     const after = await reload(row.material_issue_request_id);
-    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[75, 5]]);
+    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[80, 0]]);
     const history = await request(app.getHttpServer()).get(`${BASE}/${row.material_issue_request_id}/history`).set('Cookie', fx.cookie).expect(200);
-    expect(history.body.items[0]).toMatchObject({ eventCode: 'QTY_CHANGED', detail: { before: 70, after: 75, shortageBefore: 0, shortageAfter: 5 } });
+    expect(history.body.items[0]).toMatchObject({ eventCode: 'QTY_CHANGED', detail: { before: 70, after: 80, shortageBefore: 0, shortageAfter: 0 } });
   });
 
   it('FR-025 진행 중 수량을 기출고까지 줄이면 미출고 0 — 완료(DONE)로 옮기고 피킹도 닫는다', async () => {
@@ -268,16 +268,16 @@ describe('출고 요청 수정·취소 (e2e)', () => {
     expect((await pickings(row.material_issue_request_id)).map((o) => [o.status_code, o.picking_line.map((l) => l.planned_qty.toNumber())])).toEqual([['POSTED', [40]]]);
   });
 
-  it('FR-027 대기 요청을 상한 넘게 늘려 요청은 그대로여도 부족이 바뀌면 QTY_CHANGED 가 남는다', async () => {
+  it('FR-027 대기 요청을 재고보다 많이 늘려도 그대로 받고 QTY_CHANGED 가 남는다', async () => {
     const { lineId } = await line([['X', 20]]);
     const { row } = await made(lineId, 'X20', fx.nextWeekday('P1', 1));
     const lineId0 = Number(row.material_issue_request_line[0].material_issue_request_line_id);
     await put(row.material_issue_request_id, { versionNo: row.version_no, lines: [{ materialIssueRequestLineId: lineId0, requestedQty: 25 }] }).expect(200);
     const after = await reload(row.material_issue_request_id);
-    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[20, 5]]);
+    expect(after.material_issue_request_line.map((l) => [l.requested_qty.toNumber(), l.shortage_qty.toNumber()])).toEqual([[25, 0]]);
     expect(after.version_no).toBe(row.version_no + 1);
     const history = await request(app.getHttpServer()).get(`${BASE}/${row.material_issue_request_id}/history`).set('Cookie', fx.cookie).expect(200);
-    expect(history.body.items[0]).toMatchObject({ eventCode: 'QTY_CHANGED', detail: { itemCode: `${PREFIX}-X`, before: 20, after: 20, shortageBefore: 0, shortageAfter: 5 } });
+    expect(history.body.items[0]).toMatchObject({ eventCode: 'QTY_CHANGED', detail: { itemCode: `${PREFIX}-X`, before: 20, after: 25, shortageBefore: 0, shortageAfter: 0 } });
   });
 
   it('본문에 없는 줄은 값도 이력도 그대로 — 재고가 줄어도 고친 줄만 다시 담는다', async () => {

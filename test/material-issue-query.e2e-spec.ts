@@ -114,7 +114,7 @@ describe('출고 요청 현황 조회 (e2e)', () => {
   it('displayStatus 다섯 — 대기·배포·진행 중·완료(닫힘 사유)·취소, 줄이 모두 0 인 배포 요청은 배포', async () => {
     const { a, lineId } = await line([['X', 50], ['Y', 100], ['Z', 100]]);
     const waiting = await made(lineId, 'X20', fx.nextWeekday('P1', 1));
-    // X 50 을 다 잡는다 — 아래 요청들의 X 줄은 요청 0 · 부족 전부다.
+    // X 50 을 다 잡는다 — 아래 요청들의 X 줄도 소요 전량이다(사용자 결정 2026-12-09).
     await made(lineId, 'X50', fx.nextWeekday('P1', 2));
     const zero = await made(lineId, 'X20', today);
     const started = await made(lineId, 'XYZ', today);
@@ -141,7 +141,7 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     const busy = await list({ sourceWarehouseId: Number(a.warehouseId), displayStatus: 'RELEASED,IN_PROGRESS' });
     expect(idsOf(busy.body)).toEqual([zero.row.material_issue_request_id, started.row.material_issue_request_id].map(Number).sort());
     const detail = await request(app.getHttpServer()).get(`${BASE}/${started.row.material_issue_request_id}`).set('Cookie', fx.cookie).expect(200);
-    expect(detail.body.lines).toEqual(expect.arrayContaining([expect.objectContaining({ pickedQty: 1, outstandingQty: 10, dynamicShortageQty: 0, uomCode: expect.any(String) })]));
+    expect(detail.body.lines).toEqual(expect.arrayContaining([expect.objectContaining({ pickedQty: 1, outstandingQty: 20, uomCode: expect.any(String) })]));
     expect(detail.body.lines.map((l: { itemCode: string }) => l.itemCode)).toEqual([`${PREFIX}-X`, `${PREFIX}-Y`, `${PREFIX}-Z`]);
     expect(detail.body.materialIssueRequest).toMatchObject({ workOrderNo: expect.any(String), versionNo: expect.any(Number) });
   });
@@ -151,7 +151,8 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     const full = await made(lineId, 'X50', fx.nextWeekday('P1', 1));
     // short 가 «늦은» 요청이어야 한다 — 요일만 다르게 주면 오늘이 화요일일 때 순서가 뒤집힌다(FR-015 와 같이 날짜를 벌린다).
     const short = await made(lineId, 'X20', fx.nextWeekday('P1', 1, 14));
-    expect(short.row.material_issue_request_line[0].shortage_qty.toNumber()).toBe(10);
+    // 요청은 소요 전량(20)이고 저장 부족은 0 — 예정 70 이 가용 60 을 넘는 10 은 늦은 요청의 동적 부족이다.
+    expect(short.row.material_issue_request_line[0].shortage_qty.toNumber()).toBe(0);
     let found = await list({ sourceWarehouseId: Number(a.warehouseId), hasShortage: true });
     expect(idsOf(found.body)).toEqual([Number(short.row.material_issue_request_id)]);
 
@@ -161,20 +162,20 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     found = await list({ sourceWarehouseId: Number(a.warehouseId), hasShortage: true });
     expect(idsOf(found.body)).toEqual([full.row.material_issue_request_id, short.row.material_issue_request_id].map(Number).sort());
     const shortRow = found.body.items.find((i: { materialIssueRequestId: number }) => i.materialIssueRequestId === Number(short.row.material_issue_request_id));
-    expect(shortRow).toMatchObject({ shortageQtyTotal: 10, dynamicShortageQtyTotal: 10 });
+    expect(shortRow).toMatchObject({ dynamicShortageQtyTotal: 20 });
 
     await prisma.material_issue_request.update({ where: { material_issue_request_id: full.row.material_issue_request_id }, data: { release_error_text: '시험 실패' } });
     found = await list({ sourceWarehouseId: Number(a.warehouseId), releaseFailed: true });
     expect(idsOf(found.body)).toEqual([Number(full.row.material_issue_request_id)]);
   });
 
-  it('FR-015 FR-016 FR-007a 생산 창고 예정·부족 — 요청 배분 · 재고 있는 생산 창고 없음(W/O 취소 제외)', async () => {
+  it('FR-015 FR-016 생산 창고 예정·부족 — 요청 배분 · 재고 없는 자재도 요청 줄의 부족으로 보인다', async () => {
     const { a, lineId } = await line([['X', 60]]);
     const early = await made(lineId, 'X50', fx.nextWeekday('P1', 1));
     const late = await made(lineId, 'X20', fx.nextWeekday('P1', 1, 14));
     const all = await request(app.getHttpServer()).get(`${BASE}/planned-stock`).query({ plantId: Number(fx.ids.p1), sourceWarehouseId: Number(a.warehouseId) }).set('Cookie', fx.cookie).expect(200);
     expect(all.body.items).toEqual([
-      expect.objectContaining({ itemCode: `${PREFIX}-X`, availableQty: 60, plannedQty: 60, freeQty: 0, shortageQty: 10 }),
+      expect.objectContaining({ itemCode: `${PREFIX}-X`, availableQty: 60, plannedQty: 70, freeQty: 0, shortageQty: 10 }),
     ]);
     expect(all.body.items[0].requests.map((r: { materialIssueRequestId: number; shortageQty: number }) => [r.materialIssueRequestId, r.shortageQty])).toEqual([
       [Number(late.row.material_issue_request_id), 10],
@@ -188,12 +189,10 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     await request(app.getHttpServer()).post(`/api/production/work-orders/${gone.workOrderId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version)).send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
     const shortages = await request(app.getHttpServer()).get(`${BASE}/planned-stock`).query({ plantId: Number(fx.ids.p1), onlyShortage: true }).set('Cookie', fx.cookie).expect(200);
     expect(shortages.body.items.every((r: { shortageQty: number }) => r.shortageQty > 0)).toBe(true);
-    const unsourcedWo = new Set(shortages.body.unsourced.map((u: { workOrderId: number }) => u.workOrderId));
-    expect(unsourcedWo.has(Number(noStock.workOrderId))).toBe(true);
-    expect(unsourcedWo.has(Number(gone.workOrderId))).toBe(false);
-    expect(shortages.body.unsourced.filter((u: { workOrderId: number }) => u.workOrderId === Number(noStock.workOrderId)).map((u: { itemCode: string; shortageQty: number; resolvedRequestNo: string | null }) => [u.itemCode, u.shortageQty, u.resolvedRequestNo]).sort()).toEqual([
-      [`${PREFIX}-V`, 10, null],
-      [`${PREFIX}-W`, 20, null],
-    ]);
+    // 재고 없는 W·V 는 요청 줄이 되어 (창고, 자재) 부족으로 보인다 — 취소된 W/O 의 요청은 닫혀 빠진다.
+    const shortOf = (code: string) => shortages.body.items.find((r: { itemCode: string }) => r.itemCode === `${PREFIX}-${code}`);
+    expect(shortOf('W').requests.map((r: { workOrderId: number; shortageQty: number }) => [r.workOrderId, r.shortageQty])).toEqual([[Number(noStock.workOrderId), 20]]);
+    expect(shortOf('V').requests.map((r: { workOrderId: number; shortageQty: number }) => [r.workOrderId, r.shortageQty])).toEqual([[Number(noStock.workOrderId), 10]]);
+    expect(shortages.body.unsourced).toEqual([]);
   });
 });
