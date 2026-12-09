@@ -48,7 +48,7 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     closed_worker_id: null,
     close_judgment_code: null,
     production_plan: null,
-    routing_operation: { operation_name: '사출', material_input_managed: true, process: { process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정' } },
+    routing_operation: { operation_name: '사출', material_input_managed: true, process: { process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정', name_vi: 'Ép phun' } },
     item: { item_code: 'ITM-0001', item_name: '품목 하나' },
     location_work_order_default_fg_location_idTolocation: null,
     equipment: null,
@@ -188,15 +188,17 @@ describe('WorkOrder 뷰', () => {
   it('뷰 — 공정 셋은 Routing 공정의 공정에서 낸다', () => {
     const view = workOrderView(workOrderRow(), { erpMessageQueued: false });
 
-    expect(view).toMatchObject({ processId: 41, processCode: 'PR-INJ', processName: '사출공정' });
+    expect(view).toMatchObject({ processId: 41, processCode: 'PR-INJ', processName: '사출공정', processNameVi: 'Ép phun' });
   });
 
   it('뷰 — 계획 설비의 코드·이름을 내고, 계획 설비가 없으면 키를 생략한다', () => {
     const planned = workOrderView(
-      workOrderRow({ planned_equipment_id: 51n, equipment: { equipment_code: 'EQ-INJ-01', equipment_name: '사출기 1호' } }),
+      workOrderRow({ planned_equipment_id: 51n, equipment: { equipment_code: 'EQ-INJ-01', equipment_name: '사출기 1호', name_vi: 'Máy ép 1' } }),
       { erpMessageQueued: false },
     );
-    expect(planned).toMatchObject({ plannedEquipmentId: 51, plannedEquipmentCode: 'EQ-INJ-01', plannedEquipmentName: '사출기 1호' });
+    expect(planned).toMatchObject({
+      plannedEquipmentId: 51, plannedEquipmentCode: 'EQ-INJ-01', plannedEquipmentName: '사출기 1호', plannedEquipmentNameVi: 'Máy ép 1',
+    });
 
     const unplanned = workOrderView(workOrderRow(), { erpMessageQueued: false });
     for (const key of ['plannedEquipmentId', 'plannedEquipmentCode', 'plannedEquipmentName']) {

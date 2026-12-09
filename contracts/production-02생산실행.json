@@ -15552,6 +15552,14 @@
       "example": "사출",
       "description": "공정명(공정 마스터). 장부 P-77"
      },
+     "processNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "Ép phun",
+      "description": "공정 베트남어 이름(공정 마스터 nameVi) — 베트남어 화면(POP 포함)이 processName 대신 보인다. 없으면 null 이고 화면은 processName 을 보인다. 사용자 결정 2026-12-10"
+     },
      "plannedEquipmentCode": {
       "type": [
        "string",
@@ -15567,6 +15575,14 @@
       ],
       "example": "사출기 1호",
       "description": "계획 설비의 설비명 — 계획 설비가 없으면 키가 없다(옛 응답 호환으로 null 도 허용). 장부 P-84"
+     },
+     "plannedEquipmentNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "Máy ép số 1",
+      "description": "계획 설비의 베트남어 이름(설비 마스터 nameVi). 계획 설비가 없거나 이름이 없으면 null 이고 화면은 plannedEquipmentName 을 보인다. 사용자 결정 2026-12-10"
      },
      "itemCode": {
       "type": "string",
