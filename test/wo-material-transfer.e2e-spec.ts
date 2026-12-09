@@ -134,7 +134,7 @@ describe('W/O 자재 넘김 (e2e)', () => {
     const c = await openWorkOrder(10);
     const over = await transfer(a.workOrderId, b.workOrderId, a.lot, 51).expect(409);
     expect(contractValidator(CONTRACT, CREATE, 409)(over.body)).toBe(true);
-    expect([over.body.code, over.body.message, over.body.meta]).toEqual(['QTY_EXCEEDED', '남은 양보다 많이 넘길 수 없습니다 (가능 50)', { availableQty: 50 }]);
+    expect([over.body.code, over.body.message, over.body.meta]).toEqual(['QTY_EXCEEDED', '남은 양보다 많이 이관할 수 없습니다 (가능 50)', { availableQty: 50 }]);
 
     const first = await transfer(a.workOrderId, b.workOrderId, a.lot, 20).expect(201);
     const again = await transfer(a.workOrderId, c.workOrderId, a.lot, 5).expect(409);
@@ -162,21 +162,21 @@ describe('W/O 자재 넘김 (e2e)', () => {
     expect(fieldError((await adjust(a.workOrderId, { kind: 'TRANSFER', lotId: Number(a.lot.lotId), qty: 5 }).expect(400)).body)).toEqual(['toWorkOrderId', 'INVALID']);
     expect(fieldError((await adjust(a.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lot.lotId), qty: 5, toWorkOrderId: Number(b.workOrderId) }).expect(400)).body))
       .toEqual(['toWorkOrderId', 'INVALID']);
-    expect(await rejected(a.workOrderId)).toEqual(['toWorkOrderId', 'INVALID', '같은 작업지시로는 넘길 수 없습니다']);
+    expect(await rejected(a.workOrderId)).toEqual(['toWorkOrderId', 'INVALID', '같은 작업지시로는 이관할 수 없습니다']);
     expect(await rejected(999_999_999n)).toEqual(['toWorkOrderId', 'INVALID', '없는 MES W/O 입니다.']);
     // 배포 전(편성) W/O 는 받지 않는다.
-    expect(await rejected(await fx.wip.plannedWorkOrder('x_10', 100))).toEqual(['toWorkOrderId', 'INVALID', '배포된 작업지시로만 넘길 수 있습니다(배포 · 진행 · 중단)']);
+    expect(await rejected(await fx.wip.plannedWorkOrder('x_10', 100))).toEqual(['toWorkOrderId', 'INVALID', '배포된 작업지시로만 이관할 수 있습니다(배포 · 진행 · 중단)']);
     // 자재 명세에 A 가 없는 W/O(품목 Q 는 B 만 쓴다).
     const q = await fx.released('q_10', 100, 2);
     expect(await rejected(q.workOrderId)).toEqual(['toWorkOrderId', 'INVALID', '받는 작업지시의 자재 명세에 없는 품목입니다']);
     // 다른 라인(라인이 빈 W/O 도 같다).
     const elsewhere = await openWorkOrder(10);
     await prisma.work_order.update({ where: { work_order_id: elsewhere.workOrderId }, data: { production_line_id: null } });
-    expect(await rejected(elsewhere.workOrderId)).toEqual(['toWorkOrderId', 'INVALID', '같은 라인의 작업지시로만 넘길 수 있습니다']);
+    expect(await rejected(elsewhere.workOrderId)).toEqual(['toWorkOrderId', 'INVALID', '같은 라인의 작업지시로만 이관할 수 있습니다']);
     // 받는 W/O 가 최종 마감됐다.
     const done = await openWorkOrder(10);
     await fx.markFinalized(done.workOrderId);
-    expect(await rejected(done.workOrderId)).toEqual(['toWorkOrderId', 'STATE_LOCKED', '받는 작업지시가 최종 마감돼 넘길 수 없습니다']);
+    expect(await rejected(done.workOrderId)).toEqual(['toWorkOrderId', 'STATE_LOCKED', '받는 작업지시가 최종 마감돼 이관할 수 없습니다']);
     // 이 W/O 가 가진 LOT 이 아니다.
     const foreign = await adjust(a.workOrderId, { ...body(b.workOrderId), lotId: Number(b.lot.lotId) }).expect(400);
     expect(fieldError(foreign.body)).toEqual(['lotId', 'INVALID']);
