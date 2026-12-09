@@ -18,6 +18,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { currentTerminalInspectionSheetWorkerId } from '../../auth/terminal-inspection-sheet-scope';
 import { Contract } from '../../common/contract';
+import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
@@ -90,7 +91,7 @@ export class InspectionSheetController {
       request,
       response,
       'inspectionSheet',
-      (version) => this.signs.decide(id, 'APPROVE', version, actorId),
+      (version) => this.signs.decide(id, 'APPROVE', version, actorId, messageLocale(request.headers['accept-language'])),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -110,7 +111,7 @@ export class InspectionSheetController {
       request,
       response,
       'inspectionSheet',
-      (version) => this.signs.decide(id, 'CHECK', version, actorId),
+      (version) => this.signs.decide(id, 'CHECK', version, actorId, messageLocale(request.headers['accept-language'])),
       FAMILY_CONFLICT_CODE,
     );
   }

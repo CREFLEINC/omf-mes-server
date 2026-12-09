@@ -4,5 +4,7 @@ export { ContractException } from './contract.exception';
 export { ERROR_CODE, INTERNAL_ERROR_CODE } from './error-codes';
 export { ErrorResponseFilter } from './error.filter';
 export { field, one } from './field';
+export { messageLocale } from './message-locale';
+export type { MessageLocale } from './message-locale';
 export type { ErrorItem, ErrorResponse, ErrorScope } from './error-response';
 export { prismaErrorResponse } from './prisma-error';

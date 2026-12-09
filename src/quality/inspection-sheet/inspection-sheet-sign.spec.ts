@@ -1,12 +1,13 @@
 import { ConflictException, ContractException } from '../../common/errors';
+import { translateMessage } from '../../common/errors/message-locale';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionSheetEntryService } from './inspection-sheet-entry.service';
 import { assertDecidable, InspectionSheetSignService } from './inspection-sheet-sign.service';
 
 /** omf-all-around#89 · 장부 P-102 — 단계 서명·승인·확인·승인 취소. */
 const STEPS = [
-  { step_code: 'PROCESS_1', name_ko: '공정검사1', sign_required: true },
-  { step_code: 'SHIPMENT', name_ko: '출하검사', sign_required: false },
+  { step_code: 'PROCESS_1', name_ko: '공정검사1', name_vi: 'Kiểm tra công đoạn 1', sign_required: true },
+  { step_code: 'SHIPMENT', name_ko: '출하검사', name_vi: null, sign_required: false },
 ];
 const signed = new Date('2026-10-21T03:00:00Z');
 
@@ -77,8 +78,8 @@ describe('InspectionSheetSignService', () => {
   });
 
   it('서명이 필요한 단계가 서명 전이면 승인할 수 없다', () => {
-    expect(thrown(() => assertDecidable(STEPS, [{ step_code: 'PROCESS_1', final_judgment_code: 'OK', signed_at: null }]))).toMatchObject({ code: 'STATE_LOCKED' });
-    expect(thrown(() => assertDecidable(STEPS, []))?.message).toContain('공정검사1');
+    expect(thrown(() => assertDecidable(STEPS, [{ step_code: 'PROCESS_1', final_judgment_code: 'OK', signed_at: null }], 'ko'))).toMatchObject({ code: 'STATE_LOCKED' });
+    expect(thrown(() => assertDecidable(STEPS, [], 'ko'))?.message).toContain('공정검사1');
   });
 
   it('기록된 단계의 최종 판정이 NG 면 승인할 수 없다', () => {
@@ -86,18 +87,30 @@ describe('InspectionSheetSignService', () => {
       assertDecidable(STEPS, [
         { step_code: 'PROCESS_1', final_judgment_code: 'OK', signed_at: signed },
         { step_code: 'SHIPMENT', final_judgment_code: 'NG', signed_at: null },
-      ]),
+      ], 'ko'),
     );
     expect(error?.message).toContain('출하검사');
   });
 
+  it('베트남어 요청에는 단계의 베트남어 이름을 쓰고, 그 이름을 적지 않은 단계는 한국어 이름으로 둔다', () => {
+    const vi = (results: Parameters<typeof assertDecidable>[1]) =>
+      translateMessage(thrown(() => assertDecidable(STEPS, results, 'vi'))?.message ?? '', 'vi');
+
+    expect(vi([])).toBe('Còn công đoạn cần ký: Kiểm tra công đoạn 1');
+    expect(vi([
+      { step_code: 'PROCESS_1', final_judgment_code: 'NG', signed_at: signed },
+      { step_code: 'SHIPMENT', final_judgment_code: 'NG', signed_at: null },
+    ])).toBe('Có công đoạn có đánh giá cuối cùng là NG: Kiểm tra công đoạn 1, 출하검사');
+    expect(thrown(() => assertDecidable(STEPS, [], 'ko'))?.message).toBe('서명이 필요한 단계가 남아 있습니다: 공정검사1');
+  });
+
   it('승인만 되면 작성중으로 남고, 확인까지 되면 완료다', async () => {
     const first = harness();
-    await first.service.decide(9, 'APPROVE', 3, 7);
+    await first.service.decide(9, 'APPROVE', 3, 7, 'ko');
     expect(first.tx.inspection_sheet.updateMany.mock.calls[0][0].data).toMatchObject({ approved_by: 7, status_code: 'IN_PROGRESS' });
 
     const second = harness({ approved_by: 7n });
-    await second.service.decide(9, 'CHECK', 4, 8);
+    await second.service.decide(9, 'CHECK', 4, 8, 'ko');
     expect(second.tx.inspection_sheet.updateMany.mock.calls[0][0].data).toMatchObject({ checked_by: 8, status_code: 'COMPLETED' });
     expect(second.tx.inspection_sheet_event.create).toHaveBeenCalledWith({ data: { inspection_sheet_id: 9, event_code: 'CHECK', acted_by: 8 } });
   });
@@ -105,7 +118,7 @@ describe('InspectionSheetSignService', () => {
   it('잠금 버전이 다르면 409 다', async () => {
     const { service } = harness({}, 0);
 
-    await expect(service.decide(9, 'APPROVE', 2, 7)).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.decide(9, 'APPROVE', 2, 7, 'ko')).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('승인 취소는 사유가 필수다 — 400 reason REQUIRED', async () => {
@@ -156,7 +169,7 @@ describe('InspectionSheetSignService', () => {
   it('승인 판단은 출하검사를 OQC 최종 판정으로 본다 — OQC 최종 NG 면 400', async () => {
     const { service } = harness({}, 1, 1, { ...OQC, final_judgment_code: 'NG' });
 
-    expect(await errorOf(service.decide(9, 'APPROVE', 3, 7))).toMatchObject({ code: 'STATE_LOCKED' });
+    expect(await errorOf(service.decide(9, 'APPROVE', 3, 7, 'ko'))).toMatchObject({ code: 'STATE_LOCKED' });
   });
 
   it('OQC 재검으로 기록이 서명보다 늦게 바뀌면 출하검사 서명은 풀린 것으로 본다', async () => {
@@ -171,6 +184,6 @@ describe('InspectionSheetSignService', () => {
       { ...OQC, updated_at: new Date('2026-10-21T05:00:00Z') },
     );
 
-    expect(await errorOf(service.decide(9, 'APPROVE', 3, 7))).toMatchObject({ code: 'STATE_LOCKED' });
+    expect(await errorOf(service.decide(9, 'APPROVE', 3, 7, 'ko'))).toMatchObject({ code: 'STATE_LOCKED' });
   });
 });
