@@ -36,11 +36,11 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     await app.close();
   });
 
-  /** 같은 라인의 두 W/O(X 50 씩) — 보내는 W/O 는 LOT 하나(50)를 통째로 출고받았고, 받는 W/O 는 지시서가 열려 있다. */
-  async function pair() {
+  /** 같은 라인의 두 W/O(X 50 씩) — 보내는 W/O 는 LOT 하나(50)를 통째로 출고받았고, 받는 W/O 는 지시서가 열려 있다. 창고에는 LOT 하나(`stock`)가 남아 있다. */
+  async function pair(stock = 50) {
     const s = await fx.scene();
     const first = await fx.lot(s.l1, 'X', 50, '2026-10-01T00:00:00Z');
-    const second = await fx.lot(s.l1, 'X', 50, '2026-10-02T00:00:00Z');
+    const second = await fx.lot(s.l1, 'X', stock, '2026-10-02T00:00:00Z');
     const from = await fx.released(s.lineId, 'X50');
     await fx.pickLot(from.orderId, first.lotNo).expect(200);
     const preview = await fx.preview(from.orderId).expect(200);
@@ -85,14 +85,14 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     expect(await requested((await orders(requestId))[1].picking_order_id)).toBe(50);
   });
 
-  it('이미 집은 지시서는 요청이 다 채워져도 취소하지 않는다 — 집은 양은 그대로 두고 맡는 양이 집은 양까지만 준다', async () => {
-    const { from, to, sentLot, stockLot } = await pair();
+  it('이미 집은 지시서는 요청이 다 채워져도 취소하지 않는다 — 30 을 집은 뒤 남은 20 을 넘겨받으면 집은 양은 그대로이고 맡는 양이 집은 양(30)이 된다', async () => {
+    const { from, to, sentLot, stockLot } = await pair(30);
     await fx.pickLot(to.orderId, stockLot.lotNo).expect(200);
 
-    await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 50).expect(201);
+    await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 20).expect(201);
 
     expect(await statuses(to.request.material_issue_request_id)).toEqual(['REGISTERED']);
-    expect((await fx.lines(to.orderId)).filter((line) => line.picked_qty.gt(0)).map((line) => line.picked_qty.toNumber())).toEqual([50]);
-    expect(await requested(to.orderId)).toBe(50);
+    expect((await fx.lines(to.orderId)).filter((line) => line.picked_qty.gt(0)).map((line) => line.picked_qty.toNumber())).toEqual([30]);
+    expect(await requested(to.orderId)).toBe(30);
   });
 });
