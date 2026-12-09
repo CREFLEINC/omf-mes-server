@@ -1,0 +1,82 @@
+import { Prisma } from '@prisma/client';
+
+import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import { loadIssuedLots } from '../issued-lots';
+import { bomComponents } from '../release-plan';
+import { inputStateOf } from './close-adjustment-rules';
+
+/**
+ * W/O 자재 넘김(사용자 결정 2026-12-10) — 라인에 남은 자재 LOT 을 같은 라인의 다음 W/O 로 넘긴다. 재고는 움직이지 않는다.
+ * 받는 W/O 는 같은 라인 · 배포됨 · 최종 마감 전 · 자재 명세에 그 품목이 있어야 한다. 추적 시스템 연동 W/O 는 출고 요청 경로가
+ * 없어 보내지도 받지도 않는다.
+ */
+
+type Db = Prisma.TransactionClient;
+/** 배포 전 W/O 는 라인·일정이 아직 바뀔 수 있어 받지 않는다. */
+export const RECEIVABLE: readonly string[] = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
+
+export const TRANSFER_MESSAGES = {
+  TARGET_REQUIRED: '넘겨받을 작업지시를 고르세요',
+  TARGET_ONLY_TRANSFER: '받는 작업지시는 넘김에만 적습니다',
+  TARGET_MISSING: '없는 MES W/O 입니다.',
+  SAME: '같은 작업지시로는 넘길 수 없습니다',
+  LINE: '같은 라인의 작업지시로만 넘길 수 있습니다',
+  STATUS: '배포된 작업지시로만 넘길 수 있습니다(배포 · 진행 · 중단)',
+  TRACKING: '추적 시스템 연동 작업지시는 자재를 넘기거나 받을 수 없습니다',
+  NOT_IN_BOM: '받는 작업지시의 자재 명세에 없는 품목입니다',
+  TARGET_FINALIZED: '받는 작업지시가 최종 마감돼 넘길 수 없습니다',
+  ALREADY: '이 LOT 은 이미 다른 작업지시로 넘겼습니다 — 취소한 뒤 다시 넘기세요',
+  exceeded: (available: string) => `남은 양보다 많이 넘길 수 없습니다 (가능 ${available})`,
+  IN_USE: '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 넘겨 취소할 수 없습니다',
+} as const;
+
+const invalid = (message: string) => one(field('toWorkOrderId', ERROR_CODE.INVALID, message));
+
+export const TARGET_SELECT = {
+  work_order_id: true, production_line_id: true, status_code: true, work_order_type_code: true, routing_operation_id: true,
+  production_plan: { select: { bom_id: true, created_automatically: true } },
+} satisfies Prisma.work_orderSelect;
+type TargetRow = Prisma.work_orderGetPayload<{ select: typeof TARGET_SELECT }>;
+
+/** 받을 수 없는 까닭(없으면 null) — 등록 판정과 후보 조회(`transfer-targets`)가 같이 쓴다. 최종 마감은 부르는 쪽이 본다. */
+export async function targetRefusal(db: Db, from: TargetRow, to: TargetRow, itemId: bigint): Promise<string | null> {
+  if (to.work_order_id === from.work_order_id) return TRANSFER_MESSAGES.SAME;
+  if (from.production_line_id === null || from.production_line_id !== to.production_line_id) return TRANSFER_MESSAGES.LINE;
+  if (!RECEIVABLE.includes(to.status_code)) return TRANSFER_MESSAGES.STATUS;
+  // 추적 시스템 연동 W/O(자동 생성 계획)는 출고 요청 경로가 없다 — `isTrackingSystemWorkOrder` 와 같은 뜻.
+  if (from.production_plan?.created_automatically === true || to.production_plan?.created_automatically === true) return TRANSFER_MESSAGES.TRACKING;
+  const components = to.production_plan === null ? [] : await bomComponents(db, to, to.production_plan.bom_id);
+  return components.some((component) => component.component_item_id === itemId) ? null : TRANSFER_MESSAGES.NOT_IN_BOM;
+}
+
+/** 받는 W/O 판정 — `lock` 이면 받는 W/O 행을 `FOR SHARE` 로 잡아 그 W/O 최종 마감과 줄을 세운다(`assertNotFinalized` 와 같은 방식). */
+export async function assertTransferTarget(db: Db, fromId: bigint, toId: bigint, itemId: bigint, lock: boolean): Promise<void> {
+  if (toId === fromId) throw invalid(TRANSFER_MESSAGES.SAME);
+  const rows = await db.work_order.findMany({ where: { work_order_id: { in: [fromId, toId] } }, select: TARGET_SELECT });
+  const from = rows.find((row) => row.work_order_id === fromId);
+  const to = rows.find((row) => row.work_order_id === toId);
+  if (from === undefined || to === undefined) throw invalid(TRANSFER_MESSAGES.TARGET_MISSING);
+  const refusal = await targetRefusal(db, from, to, itemId);
+  if (refusal !== null) throw invalid(refusal);
+  const finalized = lock
+    ? await db.$queryRaw<{ finalized: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = w.work_order_id) AS finalized
+          FROM production.work_order w WHERE w.work_order_id = ${toId} FOR SHARE OF w`
+    : [{ finalized: (await db.work_order_final_close.count({ where: { work_order_id: toId } })) > 0 }];
+  if (finalized[0]?.finalized === true) throw one(field('toWorkOrderId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.TARGET_FINALIZED));
+}
+
+/**
+ * 넘김 취소 판정 — 받은 W/O 가 그 LOT 을 아직 건드리지 않았어야 한다(투입 스캔·투입 확인·채움·반납·폐기·다시 넘김 없음).
+ * 쓴 뒤에 취소하면 받은 W/O 에 근거 없는 투입이 남는다. 받은 W/O 가 최종 마감됐어도 막는다.
+ */
+export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: bigint): Promise<void> {
+  const [{ finalized }] = await tx.$queryRaw<{ finalized: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = w.work_order_id) AS finalized
+      FROM production.work_order w WHERE w.work_order_id = ${toId} FOR SHARE OF w`;
+  if (finalized) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.TARGET_FINALIZED));
+  const tally = (await loadIssuedLots(tx, toId)).lots.find((lot) => lot.lotId === lotId)?.tally;
+  if (tally === undefined) return;
+  const touched = inputStateOf(tally) !== 'NONE' || [tally.fieldReturn, tally.warehouseReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
+  if (touched) throw new ConflictException('user', TRANSFER_MESSAGES.IN_USE, { code: 'TRANSFER_IN_USE' });
+}
