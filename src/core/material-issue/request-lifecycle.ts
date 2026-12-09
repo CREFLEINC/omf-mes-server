@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../document-state';
+import { openQty, transferCoverage } from './planned-stock';
 import { openWholeLotPicks, releasePickedLines } from './whole-lot-picks';
 
 /**
@@ -107,6 +108,51 @@ export async function closePickings(
     if (untouched.length > 0) await tx.picking_line.deleteMany({ where: { picking_line_id: { in: untouched } } });
     for (const line of order.picking_line.filter((l) => l.picked_qty.gt(0))) {
       await tx.picking_line.update({ where: { picking_line_id: line.picking_line_id }, data: { planned_qty: line.picked_qty } });
+    }
+  }
+}
+
+/**
+ * 받은 넘김으로 «다 채워진» 요청의 열린 피킹 지시 가운데 아무것도 집지 않은 것을 취소한다(W/O 자재 넘김 · 사용자 결정 2026-12-10).
+ * 집은 것이 있는 지시는 그대로 둔다 — 이미 집었거나 출고한 양은 되돌리지 않는다. 요청은 닫지 않는다 — 넘김을 취소하면
+ * 다시 집어야 한다(`MaterialIssueRepicker`). 줄 하나라도 더 나갈 양이 남았으면 지시를 건드리지 않는다.
+ */
+export async function cancelCoveredPickings(
+  tx: Prisma.TransactionClient,
+  documentState: DocumentStateService,
+  workOrderId: bigint,
+  appUserId: number | null,
+): Promise<void> {
+  const requests = await tx.material_issue_request.findMany({
+    where: { work_order_id: workOrderId, status_code: 'REGISTERED', closed_at: null },
+    select: {
+      material_issue_request_id: true,
+      material_issue_request_line: {
+        select: {
+          material_issue_request_line_id: true, requested_qty: true,
+          picking_line: { where: { picking_order: { status_code: { not: PICKING_CANCELLED } } }, select: { picked_qty: true } },
+        },
+      },
+    },
+  });
+  if (requests.length === 0) return;
+  const covered = await transferCoverage(tx, [workOrderId]);
+  if (covered.size === 0) return;
+  for (const request of requests) {
+    const lines = request.material_issue_request_line;
+    const left = (line: (typeof lines)[number]) =>
+      openQty(line.requested_qty, line.picking_line.reduce((sum, pick) => sum.plus(pick.picked_qty), ZERO)).minus(covered.get(line.material_issue_request_line_id) ?? ZERO);
+    if (lines.length === 0 || lines.some((line) => left(line).gt(0))) continue;
+    const orders = await tx.picking_order.findMany({
+      where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: request.material_issue_request_id, status_code: PICKING_REGISTERED },
+      select: { picking_order_id: true, status_code: true, picking_line: { select: { picked_qty: true } } },
+    });
+    for (const order of orders.filter((row) => row.picking_line.every((line) => line.picked_qty.lte(0)))) {
+      const transition = documentState.assertTransition(PICKING_STATUS, 'picking-cancel', order.status_code, HttpStatus.CONFLICT);
+      await tx.picking_order.update({
+        where: { picking_order_id: order.picking_order_id },
+        data: { status_code: transition.to, updated_by: appUserId, version_no: { increment: 1 } },
+      });
     }
   }
 }
