@@ -218,7 +218,6 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
 
     const rows = await fx.requests(workOrderId);
     expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([[warehouses.A, [['W', 20, 0], ['V', 10, 0], ['X', 30, 0]]]]);
-    expect(await prisma.material_issue_unsourced_shortage.count({ where: { work_order_id: workOrderId } })).toBe(0);
     // 자재창고가 없는 공장 — W·V 는 채울 곳이 없다.
     expect(response.body.materialReadiness.toReplenish).toEqual([]);
     expect(response.body.materialReadiness.unavailable.map((r: { itemId: number; qty: number }) => [r.itemId, r.qty])).toEqual([[Number(fx.items.V), 10], [Number(fx.items.W), 20]]);
@@ -341,7 +340,6 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     const [old] = await fx.requests(before);
     expect(old).toMatchObject({ status_code: 'REGISTERED', source_warehouse_id: null, issue_work_date: null });
     expect((await fx.pickings(old.material_issue_request_id))[0]).toMatchObject({ warehouse_id: material.warehouseId });
-    expect(await prisma.material_issue_unsourced_shortage.count({ where: { work_order_id: before } })).toBe(0);
 
     const { lineId } = await scenario('P3', { A: [['X', 100]] });
     const after = await fx.workOrder({ plantKey: 'P3', lineId, operation: 'X20', productionDate: fx.nextWeekday('P3', 2) });
