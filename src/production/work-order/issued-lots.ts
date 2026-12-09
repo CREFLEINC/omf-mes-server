@@ -42,7 +42,7 @@ export interface IssuedLotFacts {
   lots: IssuedLot[];
 }
 
-const blank = (): LotTally => ({ issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false });
+const blank = (): LotTally => ({ issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, stockReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false });
 
 /**
  * W/O 귀속 출고 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·폐기·채움·투입 스캔·투입 확인(피처 020 contracts §4).
@@ -92,6 +92,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     if (row.kind_code === ADJUSTMENT_KIND.FIELD_RETURN) lot.fieldReturn = lot.fieldReturn.plus(qty);
     else if (row.kind_code === ADJUSTMENT_KIND.SCRAP) lot.scrapped = lot.scrapped.plus(qty);
     else if (row.kind_code === ADJUSTMENT_KIND.FILL) lot.filled = lot.filled.plus(qty);
+    else if (row.kind_code === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN) lot.stockReturn = lot.stockReturn.plus(qty);
     else lot.confirmed = true;
   }
   const lotIds = [...tallies.keys()];

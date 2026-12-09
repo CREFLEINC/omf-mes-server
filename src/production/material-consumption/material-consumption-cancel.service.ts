@@ -9,6 +9,7 @@ import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/c
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { inProcessInputLines } from '../work-order/in-process-inputs';
 import { restoreInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { MaterialConsumptionContext } from './material-consumption.service';
@@ -22,6 +23,7 @@ export const CANCEL_MESSAGES = {
   ALREADY_CANCELLED: '이미 취소된 투입입니다.',
   NO_OPEN_SESSION: '작업이 진행 중일 때만 투입을 취소할 수 있습니다.',
   RESULT_AFTER: '이 투입 뒤에 실적이 등록돼 취소할 수 없습니다 — 자재 반납으로 처리하세요.',
+  LOT_RETURNED: '이 LOT 의 남은 수량을 되돌린 소모 조정이 있어 취소할 수 없습니다 — 그 조정을 먼저 취소하세요.',
 } as const;
 
 /** 계약 `MaterialConsumptionCancel`. */
@@ -80,6 +82,7 @@ export class MaterialConsumptionCancelService {
         data: { status_code: CONSUMPTION_CANCELLED, updated_at: new Date(), updated_by: context.appUserId ?? null, version_no: { increment: 1 } },
       });
       if (updated.count === 0) throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
+      await assertReturnsCovered(tx, original);
       await restoreInProcessInput(tx, this.posting, { materialConsumptionId: original.material_consumption_id, occurredAt, appUserId: context.appUserId });
       await tx.material_consumption.create({
         data: {
@@ -129,4 +132,19 @@ async function assertCancellable(
   ]);
   if (openSessions === 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.NO_OPEN_SESSION));
   if (laterResults > 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.RESULT_AFTER));
+}
+
+/**
+ * 남은 생산 LOT 되돌림(소모 조정)은 재공에서 바로 투입받은 양까지만 선다 — 투입을 취소해 그 양이 되돌린 양보다 작아지면 재공에
+ * 같은 재고가 두 번 돌아온다. LOT 을 잠가 같은 LOT 의 되돌림 등록과 줄을 세운다. 원 투입을 취소 상태로 바꾼 «뒤»에 부른다.
+ */
+async function assertReturnsCovered(tx: Prisma.TransactionClient, original: { work_order_id: bigint; lot_id: bigint }): Promise<void> {
+  await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${original.lot_id} FOR NO KEY UPDATE`;
+  const returned = (await tx.work_order_close_adjustment.aggregate({
+    where: { work_order_id: original.work_order_id, lot_id: original.lot_id, kind_code: 'PRODUCTION_LOT_RETURN', cancelled_at: null }, _sum: { qty: true },
+  }))._sum.qty;
+  if (returned === null) return;
+  const left = (await inProcessInputLines(tx, original.work_order_id)).filter((row) => row.lotId === original.lot_id)
+    .reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0));
+  if (left.lessThan(returned)) throw new ConflictException('user', CANCEL_MESSAGES.LOT_RETURNED, { code: ERROR_CODE.STATE_LOCKED });
 }

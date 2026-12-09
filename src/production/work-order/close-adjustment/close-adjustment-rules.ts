@@ -10,6 +10,8 @@ export const ADJUSTMENT_KIND = {
   SCRAP: 'SCRAP',
   FILL: 'FILL',
   INPUT_CONFIRM: 'INPUT_CONFIRM',
+  /** 남은 생산 LOT 되돌림 — 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다(사용자 결정 2026-12-09). */
+  PRODUCTION_LOT_RETURN: 'PRODUCTION_LOT_RETURN',
 } as const;
 export type AdjustmentKind = (typeof ADJUSTMENT_KIND)[keyof typeof ADJUSTMENT_KIND];
 
@@ -21,6 +23,8 @@ export interface LotTally {
   issued: Prisma.Decimal;
   fieldReturn: Prisma.Decimal;
   warehouseReturn: Prisma.Decimal;
+  /** 남은 생산 LOT 되돌림 — 재고가 실제로 돌아간 양이라 현장·창고 반납과 겹치지 않는다. */
+  stockReturn: Prisma.Decimal;
   scrapped: Prisma.Decimal;
   filled: Prisma.Decimal;
   scanned: boolean;
@@ -30,9 +34,12 @@ export interface LotTally {
 const ZERO = new Prisma.Decimal(0);
 const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
 
-/** 반영 반납 = max(현장 반납, 창고 반납 귀속) — 같은 반납을 현장·창고가 함께 등록해도 한 번만 뺀다(FR-003 · SC-004). */
+/**
+ * 반영 반납 = max(현장 반납, 창고 반납 귀속) + 남은 생산 LOT 되돌림 — 같은 반납을 현장·창고가 함께 등록해도 한 번만 뺀다(FR-003 · SC-004).
+ * 되돌림은 그 자체가 재고 이동이라 겹칠 짝이 없다.
+ */
 export function reflectedReturn(lot: LotTally): Prisma.Decimal {
-  return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn);
+  return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn).plus(lot.stockReturn);
 }
 
 /** 남은 양 = 출고 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
@@ -91,4 +98,8 @@ export const ADJUSTMENT_MESSAGES = {
   ALREADY_CANCELLED: '이미 취소된 기록입니다',
   NOT_SHORT: '이 품목은 모자라지 않습니다',
   STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',
+  NOT_PRODUCTION_LOT: '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다',
+  NOT_IN_PROCESS_INPUT: '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다',
+  returnExceeded: (available: string) => `재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 ${available})`,
+  returnNotInProcess: (left: string) => `재공에 남은 수량(${left})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요`,
 } as const;
