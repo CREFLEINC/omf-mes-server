@@ -9,6 +9,7 @@ import {
   erpReceiptLinesOf,
   receiptShares,
 } from '../../../logistics/goods-receipt/erp-receipt';
+import { INBOUND_LOT_TARGET } from '../../../logistics/inbound-lot/inbound-lot-erp';
 import { STOCK_DIRECT_REGISTRATION } from '../../../inventory/direct-registration/stock-direct-registration-rules';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CustomsClearances } from '../customs-clearance';
@@ -16,6 +17,7 @@ import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
 import { OUTBOUND_ROW_STATUS, OutboundRows, RowDraft } from '../outbound-rows';
 import { GR_INFOR } from '../rcv-tables';
 import { ORDER_LINE, POP_INF_KEY_LENGTH, Receipt, Share, rowOf } from './goods-receipt-row';
+import { inboundLotReceiptRows } from './inbound-lot-receipt.send';
 
 const CANCELLED = 'CANCELLED';
 
@@ -35,6 +37,7 @@ const ALLOCATION = {
  * - 수불유형·창고·공급처·구매그룹은 발주에서 이어받는다(컬럼 정의서). 입고 일시는 공장 현지 시각이다.
  * - 통관번호는 외자 발주만 싣는다(`CustomsClearances`) — 그 밖은 빈 값, 순번 칸은 0 이다(NOT NULL).
  * 입고 취소 묶음(`GOODS_RECEIPT_CANCEL`)은 그 입고번호로 넣은 행(입고 행·배정 몫 행)마다 취소 행(C)이다.
+ * 새 흐름 입하 LOT 의 구매입고는 최종 마감 묶음(`INBOUND_LOT`) 하나로 간다(`inbound-lot-receipt.send.ts`).
  */
 export function goodsReceiptBuilder(
   prisma: PrismaService,
@@ -47,6 +50,7 @@ async function build(prisma: PrismaService, customs: CustomsClearances, message:
   if (message.targetTypeCode === ALLOCATION_TARGET) return allocationRows(prisma, customs, message.targetId);
   if (message.targetTypeCode === RECEIPT_CANCEL_TARGET) return cancelRows(prisma, message.targetId);
   if (message.targetTypeCode === STOCK_DIRECT_REGISTRATION) return directRegistrationRows(prisma, customs, message.targetId);
+  if (message.targetTypeCode === INBOUND_LOT_TARGET) return inboundLotReceiptRows(prisma, customs, message.targetId);
   const receipt = await prisma.goods_receipt.findUniqueOrThrow({
     where: { goods_receipt_id: message.targetId },
     select: {

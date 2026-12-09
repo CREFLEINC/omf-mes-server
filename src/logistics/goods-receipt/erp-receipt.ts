@@ -9,9 +9,9 @@ import { inboundLineOfLot } from './lot-receivable';
 /** 자재 입고 — 입하(P/O)에서 온 자재를 받는다. ERP 구매입고는 이 유형만 간다. */
 export const MATERIAL_RECEIPT = 'MATERIAL';
 /** 특채가 적용된 상태(`quality.concession` · 장부 P-79). */
-const APPLIED_CONCESSION = 'APPROVED';
+export const APPLIED_CONCESSION = 'APPROVED';
 /** 아직 취소되지 않은 입고 — 취소 요청 중이어도 결재가 반려되면 그대로 남는다. */
-const LIVE_RECEIPT_STATUSES = ['POSTED', 'CANCEL_REQUESTED'];
+export const LIVE_RECEIPT_STATUSES = ['POSTED', 'CANCEL_REQUESTED'];
 const INBOUND_LOT_SOURCE = 'INBOUND_RECEIPT_LINE';
 /** 선별의 선별을 따라가는 깊이 — `inboundLineOfLot` 과 같다. */
 const MAX_DEPTH = 10;
