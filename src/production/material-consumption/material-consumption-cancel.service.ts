@@ -4,10 +4,12 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { restoreInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { MaterialConsumptionContext } from './material-consumption.service';
 import { CONSUMPTION_STATUS } from './material-consumption.constants';
@@ -34,11 +36,16 @@ const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
 /**
  * 투입 취소(omf-all-around#479 · omf-mes-server#828). 원 투입은 값을 그대로 두고 상태만 `CANCELLED` 로 바꾸고,
  * 같은 표에 취소 기록(`CANCEL`, 원 투입을 `corrects_consumption_id` 로 가리킴)을 덧붙인다. 집계는 둘 다 뺀다(`counted-consumption.ts`).
- * 투입은 재고·계보를 만들지 않으므로 되돌릴 원장이 없다 — 계보를 만드는 실적·최종 마감 뒤에는 취소를 막는다.
+ * 투입은 계보를 만들지 않는다 — 계보를 만드는 실적·최종 마감 뒤에는 취소를 막는다. 재고는 재공에서 바로 뺀 투입만 건드렸으므로
+ * 그 투입을 취소하면 뺀 재고를 재공의 같은 자리로 되돌린다(`in-process-input.ts`). 그 밖의 투입은 되돌릴 원장이 없다.
  */
 @Injectable()
 export class MaterialConsumptionCancelService {
-  constructor(private readonly prisma: PrismaService, private readonly numbering: NumberingService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly numbering: NumberingService,
+    private readonly posting: InventoryPostingService,
+  ) {}
 
   async cancel(id: number, body: MaterialConsumptionCancel, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
@@ -73,6 +80,7 @@ export class MaterialConsumptionCancelService {
         data: { status_code: CONSUMPTION_CANCELLED, updated_at: new Date(), updated_by: context.appUserId ?? null, version_no: { increment: 1 } },
       });
       if (updated.count === 0) throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
+      await restoreInProcessInput(tx, this.posting, { materialConsumptionId: original.material_consumption_id, occurredAt, appUserId: context.appUserId });
       await tx.material_consumption.create({
         data: {
           consumption_no: consumptionNo,
