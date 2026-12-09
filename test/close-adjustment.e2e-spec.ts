@@ -395,13 +395,17 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
       expect(wrong.body.errors).toEqual([expect.objectContaining({ field: 'balanceId' })]);
     });
 
-    it('US3-4·US3-5 모자라지 않은 품목 LOT 409 NOT_SHORT 「이 품목은 모자라지 않습니다」 · 반제품·제품 LOT 400 「자재 LOT 이 아닙니다」', async () => {
+    it('US3-4·US3-5 모자라지 않은 품목 LOT 409 NOT_SHORT 「이 품목은 모자라지 않습니다」(제품 LOT 도) · 공정 반제품 LOT 400', async () => {
       const wo = await shortage();
       const a = await fx.materialLot('A');
       const notShort = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(a.lotId), qty: 1 }).expect(409);
       expect([notShort.body.code, notShort.body.message]).toEqual(['NOT_SHORT', '이 품목은 모자라지 않습니다']);
-      const product = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(wo.slots[0].lot_id), qty: 1 }).expect(400);
-      expect(product.body.errors).toEqual([expect.objectContaining({ field: 'lotId', message: '자재 LOT 이 아닙니다' })]);
+      // 채움은 생산 LOT 도 받는다 — 이 W/O 가 만든 제품은 BOM 자재가 아니라 모자란 품목이 아니다.
+      const product = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(wo.slots[0].lot_id), qty: 1 }).expect(409);
+      expect(product.body.code).toBe('NOT_SHORT');
+      const { slots: wipSlots } = await fx.released('abc1_10', 10, 1);
+      const wip = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(wipSlots[0].lot_id), qty: 1 }).expect(400);
+      expect(wip.body.errors).toEqual([expect.objectContaining({ field: 'lotId', message: '채움은 자재 LOT 과 생산 LOT 만 받습니다' })]);
     });
 
     it('Q8·US3-6·FR-013·I-6 채움 취소 — 차감분은 역전기로 재고를 되돌리고, 재고 미확인은 기록만 취소, 대조에서 빠진다', async () => {

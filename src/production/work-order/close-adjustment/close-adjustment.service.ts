@@ -9,6 +9,7 @@ import { IdempotencyService } from '../../../common/idempotency';
 import { idempotencyContextOf } from '../../../common/master';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import type { PostingLine } from '../../../core/inventory-posting';
+import { PRODUCTION_LOT_TYPE } from '../../../core/lot';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -169,7 +170,13 @@ export class CloseAdjustmentService {
     });
     if (lot === null) throw one(field('lotId', ERROR_CODE.INVALID, '없는 LOT 입니다.'));
     const lotReturn = body.kind === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN;
-    if (!lotReturn && lot.lot_type_code !== MATERIAL_LOT) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
+    // 채움은 생산 LOT 도 받는다(사용자 결정 2026-12-09) — 재공이나 창고에 있는 반제품으로 모자란 소모를 채운다. 공정 반제품(WIP)은 재고가 없다.
+    if (body.kind === ADJUSTMENT_KIND.FILL && lot.lot_type_code !== MATERIAL_LOT && lot.lot_type_code !== PRODUCTION_LOT_TYPE) {
+      throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_FILLABLE_LOT));
+    }
+    if (!lotReturn && body.kind !== ADJUSTMENT_KIND.FILL && lot.lot_type_code !== MATERIAL_LOT) {
+      throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
+    }
     if (body.qty !== undefined && new Prisma.Decimal(body.qty).decimalPlaces() > lot.uom.decimal_scale) {
       throw one(field('qty', ERROR_CODE.RANGE, `소수 ${lot.uom.decimal_scale}자리까지 적을 수 있습니다.`));
     }

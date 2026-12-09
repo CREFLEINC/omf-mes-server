@@ -89,6 +89,7 @@ export function exceeds(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP', qty: Pris
 
 export const ADJUSTMENT_MESSAGES = {
   NOT_MATERIAL_LOT: '자재 LOT 이 아닙니다',
+  NOT_FILLABLE_LOT: '채움은 자재 LOT 과 생산 LOT 만 받습니다',
   NOT_ISSUED: '이 W/O 로 출고된 자재 LOT 이 아닙니다',
   exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
   ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
