@@ -6,12 +6,13 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 import { ConflictException } from './conflict.exception';
 import { ContractException } from './contract.exception';
 import { INTERNAL_ERROR_CODE } from './error-codes';
 import { ErrorItem, ErrorResponse } from './error-response';
+import { messageLocale, translateMessage } from './message-locale';
 import { prismaErrorResponse } from './prisma-error';
 
 /**
@@ -25,23 +26,29 @@ import { prismaErrorResponse } from './prisma-error';
  *
  * 5xx 는 계약에 정의가 없지만 `ErrorResponse` 를 쓴다 — 클라이언트가 알 수 없는 오류를
  * 다루는 분기를 하나로 둔다.
+ *
+ * 문구(`errors[].message` · 409 `message`)만 요청의 `Accept-Language` 에 맞춰 바꾼다 — 나머지 칸과 봉투는 그대로다.
  */
 @Catch()
 export class ErrorResponseFilter implements ExceptionFilter {
   private readonly logger = new Logger(ErrorResponseFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
-    const response = host.switchToHttp().getResponse<Response>();
+    const http = host.switchToHttp();
+    const response = http.getResponse<Response>();
+    const locale = messageLocale(http.getRequest<Request>().headers['accept-language']);
 
     // ⛔ 409 는 봉투가 다르다 — 여기서 씌우면 계약과 어긋난다.
     if (exception instanceof ConflictException) {
-      response.status(exception.getStatus()).json(exception.conflict);
+      const { conflict } = exception;
+      response.status(exception.getStatus()).json({ ...conflict, message: translateMessage(conflict.message, locale) });
       return;
     }
 
     const { status, errors } = this.toErrorResponse(exception);
     const extra = exception instanceof ContractException ? exception.extra : undefined;
-    response.status(status).json({ errors, ...extra } satisfies ErrorResponse);
+    const translated = errors.map((item) => ({ ...item, message: translateMessage(item.message, locale) }));
+    response.status(status).json({ errors: translated, ...extra } satisfies ErrorResponse);
   }
 
   private toErrorResponse(exception: unknown): { status: number; errors: ErrorItem[] } {
