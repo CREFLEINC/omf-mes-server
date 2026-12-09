@@ -53,4 +53,29 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
   'YYYY-MM-DD 형식입니다.': 'Phải theo định dạng YYYY-MM-DD.',
   '{0} 에 없거나 사용 중지된 코드입니다.': 'Mã không có trong {0} hoặc đã ngừng dùng.',
   '요청을 처리하지 못했습니다.': 'Không xử lý được yêu cầu.',
+
+  // 조회 기간 — 날짜 이름은 화면의 조회 조건 이름이다. 번호 목록은 호출 자리가 적은 글자열이 통째로 바뀐다.
+  '{0} 시작({1})이 비었습니다. 시작일을 넣어 다시 조회하세요 — 기간은 최대 {2}일입니다.':
+    'Chưa nhập ngày bắt đầu ở mục «{0}» ({1}). Hãy nhập ngày bắt đầu rồi tra cứu lại. Khoảng thời gian tối đa là {2} ngày.',
+  '{0} 종료({1})가 시작({2})보다 앞섭니다. 종료일을 시작일 이후로 고쳐 다시 조회하세요.':
+    'Ở mục «{0}», ngày kết thúc ({1}) sớm hơn ngày bắt đầu ({2}). Hãy sửa ngày kết thúc từ ngày bắt đầu trở đi rồi tra cứu lại.',
+  '{0} 기간이 {1}일입니다. {2}일 이내로 줄여 다시 조회하세요.':
+    'Khoảng thời gian ở mục «{0}» dài {1} ngày. Hãy rút ngắn còn tối đa {2} ngày rồi tra cứu lại.',
+  '{0} 기간이 {1}일입니다. {2}일 이내로 줄여 다시 조회하세요 — 종료일을 넣지 않으면 오늘까지로 셉니다.':
+    'Khoảng thời gian ở mục «{0}» dài {1} ngày. Hãy rút ngắn còn tối đa {2} ngày rồi tra cứu lại. Nếu không nhập ngày kết thúc thì tính đến hôm nay.',
+  '조회 기간이 없습니다. {0} 시작({1})을 넣거나 {2} 중 하나를 넣어 다시 조회하세요. 기간은 최대 {3}일입니다.':
+    'Chưa có khoảng thời gian tra cứu. Hãy nhập ngày bắt đầu ở mục «{0}» ({1}) hoặc một trong các mục sau rồi tra cứu lại: {2}. Khoảng thời gian tối đa là {3} ngày.',
+  '상대(partnerId)·{0} 시작(dateFrom)·종료(dateTo)는 함께 넣어야 합니다. {1} 을 넣어 다시 찾으세요.':
+    'Phải nhập cùng lúc đối tác (partnerId), ngày bắt đầu (dateFrom) và ngày kết thúc (dateTo) ở mục «{0}». Hãy nhập {1} rồi tìm lại.',
+  '입고일': 'Ngày nhập kho',
+  '입하일': 'Ngày nhập hàng',
+  '출하일': 'Ngày xuất hàng',
+  '생산일': 'Ngày sản xuất',
+  '투입일': 'Ngày đưa vào',
+  'LOT 번호(lotNo), W/O 번호(workOrderNo), 입하 번호(inboundReceiptNo)': 'số LOT (lotNo), số W/O (workOrderNo), số nhập hàng (inboundReceiptNo)',
+  '생산 LOT 번호(lotNo), 출하 번호(shipmentNo), W/O 번호(workOrderNo)': 'số LOT sản xuất (lotNo), số phiếu xuất hàng (shipmentNo), số W/O (workOrderNo)',
+  '자재 LOT 번호(lotNo), 입하 번호(inboundReceiptNo)': 'số LOT vật tư (lotNo), số nhập hàng (inboundReceiptNo)',
+  'LOT 번호(lotNo), 입하 번호(inboundReceiptNo), W/O 번호(workOrderNo), 입하 LOT 번호(inboundLotNo), 입하 LOT(inboundLotId)':
+    'số LOT (lotNo), số nhập hàng (inboundReceiptNo), số W/O (workOrderNo), số LOT nhập hàng (inboundLotNo), LOT nhập hàng (inboundLotId)',
+  'LOT 번호(lotNo), 출하 번호(shipmentNo), W/O 번호(workOrderNo)': 'số LOT (lotNo), số phiếu xuất hàng (shipmentNo), số W/O (workOrderNo)',
 };

@@ -255,6 +255,11 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
         scope: 'field', field: 'dateFrom', code: 'REQUIRED',
         message: '조회 기간이 없습니다. 출하일 시작(dateFrom)을 넣거나 생산 LOT 번호(lotNo), 출하 번호(shipmentNo), W/O 번호(workOrderNo) 중 하나를 넣어 다시 조회하세요. 기간은 최대 366일입니다.',
       }]);
+      const vi = await get('product-lot-flows', { itemId: Number(ids.product), dateAxis: 'SHIPPED' }).set('Accept-Language', 'vi').expect(400);
+      expect(vi.body.errors[0].message).toBe(
+        'Chưa có khoảng thời gian tra cứu. Hãy nhập ngày bắt đầu ở mục «Ngày xuất hàng» (dateFrom) hoặc một trong các mục sau rồi tra cứu lại: ' +
+          'số LOT sản xuất (lotNo), số phiếu xuất hàng (shipmentNo), số W/O (workOrderNo). Khoảng thời gian tối đa là 366 ngày.',
+      );
     });
   });
 
