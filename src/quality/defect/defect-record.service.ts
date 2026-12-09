@@ -8,10 +8,12 @@ import { TerminalQualityReadScope } from '../../auth/terminal-quality-read-scope
 import {
   assertDetectedPeriodRequired,
   CONFIRMED_INSPECTION_ONLY,
+  DEFECT_RECORD_INCLUDE,
   LATEST_RESULT_ONLY,
   DefectRecordView,
   defectRecordView,
   detectedAtWhere,
+  itemWhere,
 } from './defect-view';
 
 /**
@@ -24,6 +26,7 @@ export interface DefectRecordListQuery {
   lotId?: number;
   /** 그 검사 결과에 붙은 불량(omf-all-around#106 · P-42) — IQC 이력(S32)이 불합격 사유를 읽는다. */
   inspectionResultId?: number;
+  itemId?: number;
   defectCodeId?: number;
   occurrenceProcessId?: number;
   detectionProcessId?: number;
@@ -46,11 +49,14 @@ export class DefectRecordService {
     const viaResult = scope === undefined && query.lotId !== undefined;
     const where: Prisma.defect_recordWhereInput = {
       ...buildDefectRecordWhere(viaResult ? { ...query, lotId: undefined } : query),
-      ...(scope === undefined ? {} : { lot: { plant_id: scope.plantId } }),
       // 한 결과로 좁힌 조회는 작성중 회차의 사유도 돌려준다 — 판정 화면이 임시 저장한 사유를 되살린다(#122).
       ...(query.inspectionResultId === undefined ? CONFIRMED_INSPECTION_ONLY : {}),
-      // LOT 조건은 `OR` 이라 위 `OR` 과 부딪히지 않게 `AND` 로 함께 둔다.
-      AND: [...(LATEST_RESULT_ONLY.AND as Prisma.defect_recordWhereInput[]), ...(viaResult ? [lotWhere(query.lotId as number)] : [])],
+      // LOT 조건은 `OR` 이라 위 `OR` 과 부딪히지 않게 `AND` 로 함께 둔다. 단말 범위도 품목 조건과 같은 `lot` 키라 `AND` 에 둔다.
+      AND: [
+        ...(LATEST_RESULT_ONLY.AND as Prisma.defect_recordWhereInput[]),
+        ...(viaResult ? [lotWhere(query.lotId as number)] : []),
+        ...(scope === undefined ? [] : [{ lot: { plant_id: scope.plantId } }]),
+      ],
     };
     // 기본 정렬 detected_at DESC 고정 — 계약에 sort 질의가 없다. 동률은 defect_record_id 로
     // 깬다(R-10 자리) — 안 그러면 반환 순서가 보장되지 않는다(I-24 선례).
@@ -58,7 +64,7 @@ export class DefectRecordService {
 
     const [total, rows] = await Promise.all([
       this.prisma.defect_record.count({ where }),
-      this.prisma.defect_record.findMany({ where, orderBy, skip: page.skip, take: page.take }),
+      this.prisma.defect_record.findMany({ where, orderBy, skip: page.skip, take: page.take, include: DEFECT_RECORD_INCLUDE }),
     ]);
     return pagedResponse(rows.map(defectRecordView), total, page);
   }
@@ -96,6 +102,7 @@ export function buildDefectRecordWhere(query: DefectRecordListQuery): Prisma.def
     ...filter('work_order_id', query.workOrderId),
     ...filter('lot_id', query.lotId),
     ...filter('inspection_result_id', query.inspectionResultId),
+    ...itemWhere(query.itemId),
     ...filter('defect_code_id', query.defectCodeId),
     ...filter('occurrence_process_id', query.occurrenceProcessId),
     ...filter('detection_process_id', query.detectionProcessId),

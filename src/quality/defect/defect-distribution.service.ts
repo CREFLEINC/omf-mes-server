@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertDetectedPeriodRequired, CONFIRMED_INSPECTION_ONLY, detectedAtWhere, LATEST_RESULT_ONLY } from './defect-view';
+import { assertDetectedPeriodRequired, CONFIRMED_INSPECTION_ONLY, detectedAtWhere, itemWhere, LATEST_RESULT_ONLY } from './defect-view';
 
 export type DefectDistributionGroupBy = 'defectCode' | 'occurrenceProcess' | 'detectionProcess';
 
@@ -23,6 +23,8 @@ export interface DistributionNode {
   defectQty: number;
   share?: number;
   duplicateRisk: boolean;
+  processId?: number;
+  processName?: string;
 }
 
 /**
@@ -30,12 +32,12 @@ export interface DistributionNode {
  * 나온다」). enum 3값 밖은 계약이 이미 선언해 **ajv 가 400 INVALID 를 낸다** — 서비스에서
  * 다시 검증하지 않는다(R-19 · 중복 구현 금지).
  *
- * ⭐ R-14 — `DefectDistributionNode` 는 공정 칸이 0개이고 `defectCodeId` 가 required 다.
+ * ⭐ R-14 — `DefectDistributionNode` 는 `defectCodeId` 가 required 다.
  * 공정 축(기본값)의 «부모 노드»는 공정이라 required 를 채울 defectCodeId 가 없다 — 계약으로
  * 만들 수 없는 모양이다(§2 1-1 — 본질 아님 ⇒ 통보). 판정: **부모(공정) 노드를 `nodes` 에 넣지
  * 않고 결함코드 자식만 평평히 낸다**(§4-4 ⓐ) — ⓑ(부모 defectCodeId 에 공정 id)는 뜻이 바뀌어
  * 탈락, ⓒ(required 위반)보다 계약을 100% 지키는 이쪽이 §2 2단계 기준 4(값을 지어내지 않는다)에
- * 더 가깝다. 공정 맥락은 `label` 에 `"{공정명} · {결함명}"` 으로 묶어 남긴다.
+ * 더 가깝다. 공정 맥락은 `label`(`"{공정명} · {결함명}"`)과 자식 노드의 `processId`·`processName` 으로 남긴다.
  * `defectCode` 축은 `defect_code.parent_defect_code_id` 가 실물 2계층이라 부모·자식을 그대로 낸다.
  * // 결정 — 통보 082
  */
@@ -151,6 +153,8 @@ export class DefectDistributionService {
         defectQty,
         share: shareOf(defectQty, totalQty),
         duplicateRisk: (mappingCountById.get(g.defectCodeId.toString()) ?? 0) >= 2,
+        processId: Number(g.processId),
+        processName: processNameById.get(g.processId.toString()),
       };
     });
   }
@@ -159,9 +163,7 @@ export class DefectDistributionService {
 function buildDistributionWhere(query: DefectDistributionQuery): Prisma.defect_recordWhereInput {
   return {
     ...(query.sourceCode === undefined ? {} : { source_type_code: query.sourceCode }),
-    // itemId 는 defect_record 에 직접 칸이 없다 — LOT 이 품목의 유일한 직접 축이라 lot.item_id
-    // 로 판정한다(lot_id 가 없는 행은 이 필터가 오면 자연히 빠진다).
-    ...(query.itemId === undefined ? {} : { lot: { item_id: query.itemId } }),
+    ...itemWhere(query.itemId),
     ...detectedAtWhere(query.detectedFrom as string, query.detectedTo as string),
     ...CONFIRMED_INSPECTION_ONLY,
     ...LATEST_RESULT_ONLY,
