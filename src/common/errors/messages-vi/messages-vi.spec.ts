@@ -65,6 +65,9 @@ describe('베트남어 문구 표', () => {
       '불합격 수량이 합격판정개수(2)를 넘어 자동 판정은 불합격입니다. 다른 판정으로 확정하려면 변경 사유가 필요합니다.',
       '라인 1·3 의 피킹이 끝나지 않았습니다. 피킹을 마친 뒤 생략을 실행하세요.',
       '부적합에 특채가 있어 확정을 취소할 수 없습니다 — L-1, L-2',
+      '확정된 출하라 취소를 요청할 수 없습니다 — 확정 취소 경로가 없습니다.',
+      '이 지시서의 출고 창고에 없는 LOT 입니다. LOT 이 있는 창고: 없음',
+      'LOT L-9: 남은 피킹분이 없습니다(아직 피킹하지 않았거나 이미 출하에 썼습니다). 모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 피킹하거나, 피킹된 LOT 으로 배분을 바꾸세요.',
     ];
 
     const translated = composed.map((message) => translateMessage(message, 'vi'));
@@ -80,5 +83,7 @@ describe('베트남어 문구 표', () => {
       'Số lượng không đạt vượt số chấp nhận (2) nên đánh giá tự động là Không đạt. Muốn xác nhận với đánh giá khác thì cần lý do thay đổi.',
     );
     expect(translated[14]).toBe('Dòng 1·3 chưa lấy hàng xong. Hãy lấy hàng xong rồi thực hiện bỏ qua kiểm tra.');
+    expect(translated[16]).toBe('Lô xuất hàng đã xác nhận nên không thể yêu cầu hủy. Không có cách hủy xác nhận.');
+    expect(translated[17]).toBe('LOT này không có ở kho xuất của lệnh xuất hàng này. Kho đang có LOT: không có');
   });
 });
