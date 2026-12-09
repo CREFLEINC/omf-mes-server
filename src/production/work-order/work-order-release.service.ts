@@ -143,6 +143,8 @@ export class WorkOrderReleaseService {
         consumption_reconcile: true,
         // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 반제품 투입을 대조하고 옛 자동 연결을 하지 않는다(피처 018 R-3).
         wip_reconcile: true,
+        // 재공창고가 있는 공장의 마지막 공정 W/O 는 실적이 재공에 재고를 잡는다 — 다시 배포하면 그때의 공장 설정을 따른다.
+        in_process_location_id: plan.inProcessLocationId,
         version_no: { increment: 1 },
         updated_by: appUserId,
         operation_settings_snapshot: operationSettings(plan.row.routing_operation),

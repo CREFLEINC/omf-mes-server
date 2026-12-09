@@ -5,8 +5,10 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { issueWorkDate } from '../../core/calendar/issue-work-date';
 import { slotQtys } from '../../core/lot';
+import { plantInProcessLocationId } from '../../core/material-issue/production-warehouse';
 import { resolveCandidates, usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
+import { isLastOperation } from '../../core/work-order';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BOM_COMPONENT_SELECT, BomComponentRow, skipsMaterialIssue } from './material-issue';
@@ -60,6 +62,11 @@ export interface ReleasePlan {
   components: BomComponentRow[];
   /** 재고 단위로 바꾼 자재 줄과 배포 확인에서 넣은 환산. */
   materials: ReleaseMaterials;
+  /**
+   * 이 W/O 의 생산품이 실적 때 재고로 잡힐 재공 위치(사용자 결정 2026-12-08) — 공장에 재공창고가 있는 마지막 공정 W/O 만.
+   * 공정 반제품(마지막이 아닌 공정)은 재고를 잡지 않고(피처 016), 추적 시스템 연동 W/O 는 실적 때 제품 입고를 따로 전기한다.
+   */
+  inProcessLocationId: bigint | null;
   /** 담을 라인이 0건이면 뽑지 않는다 — 그때는 헤더도 만들지 않는다. */
   issueRequestNo: string | null;
   /** 생산 창고를 쓰는 공장(피처 003)이면 채운다. 비었으면 이 기능 전 경로 그대로다(FR-009a). */
@@ -135,10 +142,14 @@ export async function releasePlan(
       ? await waitingPlan(prisma, numbering, { row, plantId, businessDate })
       : null;
 
+  const inProcessLocationId =
+    plan.created_automatically || !(await isLastOperation(prisma, row.routing_operation)) ? null : await plantInProcessLocationId(prisma, plantId);
+
   return {
     row,
     plan,
     qtys,
+    inProcessLocationId,
     businessDate,
     plantToday,
     components,
