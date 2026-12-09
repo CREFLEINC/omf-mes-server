@@ -11,7 +11,7 @@ function orderLine(id: number, lineNo: number, orderDate: string, erpNo: string 
     purchase_order_line_id: BigInt(id),
     line_no: lineNo,
     uom_id: uomId,
-    erp_storage_location_code: 'S240',
+    erp_storage_location_code: 'S240' as string | null,
     erp_customs_clearance_no: null,
     erp_customs_clearance_seq: null,
     purchase_order: {
@@ -29,7 +29,7 @@ function orderLine(id: number, lineNo: number, orderDate: string, erpNo: string 
 const INBOUND_LOT = {
   inbound_lot_no: 'IL-20261201-0001',
   status_code: 'FINALIZED',
-  // 하노이 2026-12-03 00:30 — 입고는 그 전날들에 끝났다.
+  // UTC 12-02 17:30 = 하노이 12-03 00:30. 현지 시각으로는 날짜가 넘어간다.
   finalized_at: new Date('2026-12-02T17:30:00.000Z') as Date | null,
   uom_id: 1n,
   plant: { plant_code: 'PL11', timezone_code: 'Asia/Ho_Chi_Minh' },
@@ -85,7 +85,7 @@ describe('inboundLotReceiptRows — 최종 마감한 입하 LOT 의 구매입고
     });
   });
 
-  it('MES 발주 몫은 자리만 차지하고 행이 없다 · ERP 몫이 0이면 보낼 것이 없다', async () => {
+  it('MES 발주 몫은 수량만 채우고 행을 만들지 않는다 · ERP 발주 몫이 0이면 보낼 행이 없다', async () => {
     // 가장 오래된 MES 발주가 30 을 먼저 채워 ERP 라인에는 20 만 간다.
     const rows = await build([{ qty: 60, line: OLD }, { qty: 30, line: MES }], [50]);
     expect(rows.map((row) => [row.values.PO_NO, row.values.GR_QTY])).toEqual([['4500001234', '20']]);
@@ -93,8 +93,13 @@ describe('inboundLotReceiptRows — 최종 마감한 입하 LOT 의 구매입고
     expect(await build([{ qty: 60, line: OLD }], [])).toEqual([]);
   });
 
-  it('최종 마감되지 않은 입하 LOT이면 던진다', async () => {
+  it('최종 마감되지 않은 입하 LOT 이면 던진다', async () => {
     await expect(build([{ qty: 60, line: OLD }], [60], { status_code: 'RECEIVED', finalized_at: null })).rejects.toThrow('최종 마감되지 않았다');
+  });
+
+  it('ERP 발주 라인에 창고가 없으면 입하 LOT 번호를 적어 던진다', async () => {
+    const noStorage = { ...OLD, erp_storage_location_code: null };
+    await expect(build([{ qty: 60, line: noStorage }], [60])).rejects.toThrow('입하 LOT IL-20261201-0001 — ERP 발주 4500001234 라인 2 에 창고(SL_CD)가 없다');
   });
 
   it('단위가 품목 기본단위·발주 라인과 다르면 던진다', async () => {

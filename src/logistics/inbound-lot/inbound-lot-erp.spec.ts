@@ -13,7 +13,7 @@ function filled(qty: number, allocations: OrderAgeAllocation[]): [number, number
 }
 
 describe('sharesByOrderAge — 최종 마감 ERP 구매입고 몫(omf-all-around#265)', () => {
-  it('발주일 → P/O 번호 → 라인 번호 순으로 채운다 — 배정을 만든 순서와 상관없다', () => {
+  it('배정을 만든 순서와 달라도 발주일 → P/O 번호 → 라인 번호 순으로 채운다', () => {
     const allocations = [
       allocation(4, '2026-11-02', 'PO-A', 1, 10),
       allocation(3, '2026-11-01', 'PO-B', 1, 10),

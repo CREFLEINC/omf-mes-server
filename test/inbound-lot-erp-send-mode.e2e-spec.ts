@@ -156,7 +156,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     const newer = await makeOrder(ids.s4, '2026-11-01', [15]);
     const older = await makeOrder(ids.s4, '2026-10-01', [10]);
     const passed = await passedLot(ids.s4, 3, 10);
-    // W-01-16 이 배정을 갈아 끼운다 — 새 발주를 먼저 적어 배정 id 순서가 발주일 순서와 어긋난다.
+    // W-01-16 으로 배정을 갈아 끼운다. 새 발주를 먼저 적어 배정 id 순서를 발주일 순서와 어긋나게 한다.
     await replaceAllocations(passed.inboundLotId, [[newer[0], 15], [older[0], 10]]);
     const [first, second, third] = receiptLots(passed);
     await receive([first]);
@@ -164,11 +164,11 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     await receive([third], 'defect');
     const finalized = await finalize(passed.inboundLotId);
 
-    // 최종 마감이 적재한 묶음 그대로 바꾼다.
+    // 최종 마감이 적재한 묶음을 그대로 바꾸개에 넣는다.
     const queued = await messageOf(finalized.inbound_lot_no);
     expect([queued?.target_type_code, String(queued?.target_id), queued?.status_code]).toEqual(['INBOUND_LOT', String(finalized.inbound_lot_id), 'PENDING']);
     const rows = await build(queued?.target_type_code ?? '', queued?.target_id ?? 0n);
-    // 입고 합 20(불량창고 10 은 뺀다) — 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
+    // 입고 합은 20 이다(불량창고 10 은 뺀다). 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
     expect(summary(rows)).toEqual([[orderNoOf(older[0]), 1, '10'], [orderNoOf(newer[0]), 1, '10']]);
     const key = [finalized.inbound_lot_no, relayDateTime(finalized.finalized_at as Date, TZ)];
     expect(rows.map((row) => [row.values.POP_INF_KEY, row.values.RCPT_DT])).toEqual([key, key]);
@@ -192,7 +192,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     expect(summary(await build('INBOUND_LOT', BigInt(passed.inboundLotId)))).toEqual([[orderNoOf(order[0]), 1, '20']]);
   });
 
-  it('#265 보충 — 묶음 없이 최종 마감된 입하 LOT 을 한 번 적재한다. 최종 마감 전 입하 LOT 은 아니고, 다시 불러도 늘지 않는다', async () => {
+  it('#265 빠진 묶음 적재 — 묶음 없이 최종 마감된 입하 LOT 만 적재하고(최종 마감 전은 건너뛴다) 다시 불러도 늘지 않는다', async () => {
     const outbox = app.get(OutboxService);
     await makeOrder(ids.s6, '2026-10-01', [20]);
     const before = await passedLot(ids.s6, 1, 10);
