@@ -162,7 +162,8 @@ describe('계약 커버리지', () => {
     // W/O 작업 기록 `work-log`(POP 작업 이력 · 사용자 결정 2026-12-09): 678 → 679.
     // 검사 기준 준비 상태 `inspection-plans:readiness`(사용자 결정 2026-12-09): 679 → 680.
     // 자동 보충 지금 실행 `:run`(omf-all-around#230 후속): 680 → 681.
-    expect(registry.size).toBe(681);
+    // W/O 자재 넘김 받을 수 있는 W/O `transfer-targets`(사용자 결정 2026-12-10): 681 → 682.
+    expect(registry.size).toBe(682);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

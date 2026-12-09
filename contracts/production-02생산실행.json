@@ -6390,8 +6390,8 @@
     "tags": [
      "production"
     ],
-    "summary": "W/O 출고 LOT — 출고·반납·폐기·채움·남은 양·투입 상태",
-    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·남은 양(= 출고 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0). 채움으로만 들어온 LOT 도 줄이 있다(출고 0). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
+    "summary": "W/O 출고 LOT — 출고·반납·폐기·채움·넘김·남은 양·투입 상태",
+    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·넘김(받은 양 transferredInQty · 보낸 양 transferredOutQty · 사용자 결정 2026-12-10)·남은 양(= 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0). 채움으로만 들어온 LOT 도, 다른 W/O 에서 넘겨받기만 한 LOT 도 줄이 있다(출고 0 · 넘겨받은 LOT 은 넘겨받은 시각 자리에 선다). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6474,13 +6474,102 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/transfer-targets": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 자재 넘김 — 받을 수 있는 W/O",
+    "description": "경로의 W/O(보내는 쪽)가 가진 자재 LOT 하나를 넘겨받을 수 있는 W/O 목록이다(사용자 결정 2026-12-10). 넘김 등록(close-adjustments kind TRANSFER)의 받는 W/O 판정과 같은 조건으로 고른다 — 같은 생산 라인 · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세(그 공정 BOM 구성품)에 그 LOT 의 품목이 있는 W/O. 자기 자신과 추적 시스템 연동 W/O 는 빠지고, 보내는 W/O 에 라인이 없으면 빈 목록이다. 계획 시작이 이른 순(없으면 뒤). surplusQty 는 보내는 W/O 에서 그 품목이 계산상 남는 양(최종 마감 대조의 실제 − 기대, 0 아래는 0 · 환산할 수 없으면 null)이고 POP 넘김 수량의 기본값으로 쓴다 — 등록 상한은 이 값이 아니라 그 LOT 의 남은 양(issued-lots 의 remainingQty)이다. 이미 넘긴 LOT 도 목록은 그대로 낸다(등록은 409 ALREADY_TRANSFERRED). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있는 단말만 읽는다.",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "name": "lotId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 2001
+      },
+      "description": "넘길 자재 LOT — 이 W/O 로 출고됐거나 넘겨받은 LOT"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "받을 수 있는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderTransferTargets"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "경로·질의 형식이 틀렸다 · lotId 없음 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말은 단말 공장의 W/O 만 읽는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 계정은 W-02-05 · P-02-16 중 하나, POP 단말은 「반납 가능」 매핑",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/close-adjustments": {
    "get": {
     "tags": [
      "production"
     ],
     "summary": "W/O 소모 조정 기록 목록",
-    "description": "최종 마감 화면의 기록 목록(피처 020 FR-009·013·022a) — 현장 반납·사용 후 폐기·채움·투입 확인, 취소한 것도 함께(cancelledAt), 최근 등록이 앞. 근거: 피처 020 contracts §3 ⭐ POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 「반납」 탭도 workHistory=true 로 읽는다 — 마감된 W/O 까지.",
+    "description": "최종 마감 화면의 기록 목록(피처 020 FR-009·013·022a) — 현장 반납·사용 후 폐기·채움·투입 확인·넘김, 취소한 것도 함께(cancelledAt), 최근 등록이 앞. ⭐ 넘김(TRANSFER)은 이 W/O 가 보낸 것과 받은 것이 함께 나온다 — 받은 넘김은 toWorkOrderId 가 이 W/O 다(workOrderId 는 보낸 W/O). 근거: 피처 020 contracts §3 ⭐ POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 「반납」 탭도 workHistory=true 로 읽는다 — 마감된 W/O 까지.",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6502,11 +6591,12 @@
         "SCRAP",
         "FILL",
         "INPUT_CONFIRM",
-        "PRODUCTION_LOT_RETURN"
+        "PRODUCTION_LOT_RETURN",
+        "TRANSFER"
        ],
        "example": "FIELD_RETURN"
       },
-      "description": "종류 하나로 좁힌다 — 생략하면 전부다. POP 「작업 이력」의 「반납」 탭이 FIELD_RETURN 으로 부른다(사용자 결정 2026-12-09). 취소한 줄은 좁혀도 함께 나온다(cancelledAt)"
+      "description": "종류 하나로 좁힌다 — 생략하면 전부다. TRANSFER 는 보낸 넘김과 받은 넘김을 함께 낸다. POP 「작업 이력」의 「반납」 탭이 FIELD_RETURN 으로 부른다(사용자 결정 2026-12-09). 취소한 줄은 좁혀도 함께 나온다(cancelledAt)"
      },
      {
       "name": "workHistory",
@@ -6590,8 +6680,8 @@
     "tags": [
      "production"
     ],
-    "summary": "W/O 소모 조정 등록 — 현장 반납·사용 후 폐기·채움·투입 확인·남은 생산 LOT 되돌림",
-    "description": "최종 마감 전 W/O 의 소모를 실적과 맞춘다(피처 020 FR-007~009·014·022a·025·026). 현장 반납(FIELD_RETURN)·사용 후 폐기(SCRAP, 사유 필수)는 재고를 바꾸지 않고 최종 마감 대조의 실제 소모에서 빠진다. 투입 확인(INPUT_CONFIRM, 수량 없음·사유 필수)은 스캔하지 못한 출고 LOT 을 썼다고 확인한다 — 투입 스캔 사용 공정만(아니면 400 STATE_LOCKED), 이미 스캔·확인·채움된 LOT 이면 409 ALREADY_CONFIRMED. 채움(FILL)은 그 LOT 품목이 대조에서 모자랄 때만(아니면 409 NOT_SHORT 「이 품목은 모자라지 않습니다」) — 자재 LOT 과 생산 LOT 을 받고(사용자 결정 2026-12-09 · 재공이나 창고에 있는 반제품으로 모자란 소모를 채운다 · 공정 반제품 LOT 은 400 INVALID field lotId 「채움은 자재 LOT 과 생산 LOT 만 받습니다」) 출고 여부와 상관없다. 고른 잔액 행(balanceId · 없으면 생산 창고 행 먼저)의 가용 합 ≥ 수량이면 그만큼 줄이고 재고 이력에 원장(거래 유형 CLOSE_FILL · 원천 WORK_ORDER_CLOSE_ADJUSTMENT)을 남긴다(stockPosted=true). 모자라면 409 STOCK_UNCONFIRMED 「실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?」(meta.availableQty) — stockUnconfirmed=true 로 다시 보내면 재고를 줄이지 않고(있는 만큼도) 기록만(stockPosted=false). 현장 반납·폐기·투입 확인은 그 W/O 로 출고된 자재 LOT 만 받는다(400 INVALID field lotId 「이 W/O 로 출고된 자재 LOT 이 아닙니다」 · 반제품·제품 LOT 「자재 LOT 이 아닙니다」). LOT 마다 max(현장 반납, 창고 반납 귀속) + 폐기 ≤ 그 W/O 귀속 출고(I-1) — 넘으면 409 QTY_EXCEEDED 「이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 n)」, meta.availableQty(폐기는 남은 양, 현장 반납은 출고 − 폐기 − 현장 반납 — 창고 반납과 겹치는 몫은 max 가 흡수한다). 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId(「최종 마감된 작업지시라 처리할 수 없습니다.」, 현장 반납은 「최종 마감된 작업지시라 반납 처리할 수 없습니다.」). W/O 를 FOR SHARE · LOT 을 FOR NO KEY UPDATE 로 잡고 다시 판정한다 — 최종 마감과 겹치면 먼저 잡은 쪽이 이긴다. 누가: 관리웹 W-02-05-FINAL 은 넷 다, P-02-16(POP 반납 처리)만 있는 계정과 POP 단말(「반납 가능」 매핑 · 작업자 사번·멱등 키)은 현장 반납만(아니면 403). 남은 생산 LOT 되돌림(PRODUCTION_LOT_RETURN · 사용자 결정 2026-12-09 · W-02-05-FINAL 만)은 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다 — 이 W/O 가 재공에서 바로 투입받은 생산 LOT 만 받고(자재 LOT 은 400 INVALID field lotId 「생산 LOT 이 아닙니다…」, 재공 투입이 없는 LOT 은 「이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다」), 그 LOT 을 재공에서 투입받은 양 − 이미 되돌린 양까지다(넘으면 409 QTY_EXCEEDED 「재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 n)」, meta.availableQty). 되돌린 양은 실제 소모와 계보에서 빠지고, 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다(원장 거래 유형 CLOSE_PRODUCTION_LOT_RETURN · 원천 WORK_ORDER_CLOSE_ADJUSTMENT). 쓰다 남은 반제품의 정상 흐름은 원래 지정한 창고다(사용자 결정 2026-12-09) — destination 이 WAREHOUSE(기본)면 같은 트랜잭션에서 그 W/O 의 생산품 입고 위치로 제품 입고까지 한다(입고 전표 · 원천 = 이 기록 · 적치 지시 없음) — 생산품 입고 위치가 없으면 400 INVALID field destination. IN_PROCESS 면 재공에 그대로 둔다(다른 W/O 가 다시 투입할 수 있다). 근거: 피처 020 contracts §3 · omf-all-around#370",
+    "summary": "W/O 소모 조정 등록 — 현장 반납·사용 후 폐기·채움·투입 확인·남은 생산 LOT 되돌림·넘김",
+    "description": "최종 마감 전 W/O 의 소모를 실적과 맞춘다(피처 020 FR-007~009·014·022a·025·026). 현장 반납(FIELD_RETURN)·사용 후 폐기(SCRAP, 사유 필수)는 재고를 바꾸지 않고 최종 마감 대조의 실제 소모에서 빠진다. 투입 확인(INPUT_CONFIRM, 수량 없음·사유 필수)은 스캔하지 못한 출고 LOT 을 썼다고 확인한다 — 투입 스캔 사용 공정만(아니면 400 STATE_LOCKED), 이미 스캔·확인·채움된 LOT 이면 409 ALREADY_CONFIRMED. 채움(FILL)은 그 LOT 품목이 대조에서 모자랄 때만(아니면 409 NOT_SHORT 「이 품목은 모자라지 않습니다」) — 자재 LOT 과 생산 LOT 을 받고(사용자 결정 2026-12-09 · 재공이나 창고에 있는 반제품으로 모자란 소모를 채운다 · 공정 반제품 LOT 은 400 INVALID field lotId 「채움은 자재 LOT 과 생산 LOT 만 받습니다」) 출고 여부와 상관없다. 고른 잔액 행(balanceId · 없으면 생산 창고 행 먼저)의 가용 합 ≥ 수량이면 그만큼 줄이고 재고 이력에 원장(거래 유형 CLOSE_FILL · 원천 WORK_ORDER_CLOSE_ADJUSTMENT)을 남긴다(stockPosted=true). 모자라면 409 STOCK_UNCONFIRMED 「실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?」(meta.availableQty) — stockUnconfirmed=true 로 다시 보내면 재고를 줄이지 않고(있는 만큼도) 기록만(stockPosted=false). 현장 반납·폐기·투입 확인은 그 W/O 로 출고된 자재 LOT 만 받는다(400 INVALID field lotId 「이 W/O 로 출고된 자재 LOT 이 아닙니다」 · 반제품·제품 LOT 「자재 LOT 이 아닙니다」). LOT 마다 max(현장 반납, 창고 반납 귀속) + 폐기 ≤ 그 W/O 귀속 출고(I-1) — 넘으면 409 QTY_EXCEEDED 「이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 n)」, meta.availableQty(폐기는 남은 양, 현장 반납은 출고 − 폐기 − 현장 반납 — 창고 반납과 겹치는 몫은 max 가 흡수한다). 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId(「최종 마감된 작업지시라 처리할 수 없습니다.」, 현장 반납은 「최종 마감된 작업지시라 반납 처리할 수 없습니다.」). W/O 를 FOR SHARE · LOT 을 FOR NO KEY UPDATE 로 잡고 다시 판정한다 — 최종 마감과 겹치면 먼저 잡은 쪽이 이긴다. 누가: 관리웹 W-02-05-FINAL 은 넷 다, P-02-16(POP 반납 처리)만 있는 계정과 POP 단말(「반납 가능」 매핑 · 작업자 사번·멱등 키)은 현장 반납만(아니면 403). 남은 생산 LOT 되돌림(PRODUCTION_LOT_RETURN · 사용자 결정 2026-12-09 · W-02-05-FINAL 만)은 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다 — 이 W/O 가 재공에서 바로 투입받은 생산 LOT 만 받고(자재 LOT 은 400 INVALID field lotId 「생산 LOT 이 아닙니다…」, 재공 투입이 없는 LOT 은 「이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다」), 그 LOT 을 재공에서 투입받은 양 − 이미 되돌린 양까지다(넘으면 409 QTY_EXCEEDED 「재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 n)」, meta.availableQty). 되돌린 양은 실제 소모와 계보에서 빠지고, 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다(원장 거래 유형 CLOSE_PRODUCTION_LOT_RETURN · 원천 WORK_ORDER_CLOSE_ADJUSTMENT). 쓰다 남은 반제품의 정상 흐름은 원래 지정한 창고다(사용자 결정 2026-12-09) — destination 이 WAREHOUSE(기본)면 같은 트랜잭션에서 그 W/O 의 생산품 입고 위치로 제품 입고까지 한다(입고 전표 · 원천 = 이 기록 · 적치 지시 없음) — 생산품 입고 위치가 없으면 400 INVALID field destination. IN_PROCESS 면 재공에 그대로 둔다(다른 W/O 가 다시 투입할 수 있다). ⭐ 넘김(TRANSFER · 사용자 결정 2026-12-10)은 라인에 남은 자재 LOT 을 같은 생산 라인의 다음 W/O 로 넘긴다 — 재고를 움직이지 않는 기록이다(출고한 자재는 이미 재고에서 빠졌다). 경로의 W/O 가 보내는 쪽, toWorkOrderId 가 받는 쪽이다. 보낸 W/O 는 넘긴 양이 현장 반납·폐기처럼 실제 소모에서 빠지고, 받은 W/O 는 출고처럼 더해진다(실제 소모 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 + 채움). LOT 하나는 한 번에 W/O 한 곳으로만 넘긴다 — 같은 W/O·같은 LOT 에 살아 있는 넘김이 있으면 409 ALREADY_TRANSFERRED(수량을 고치려면 취소하고 다시 등록). 수량은 그 LOT 의 실제 남은 양을 적고 상한은 남은 양(issued-lots 의 remainingQty)이다 — 넘으면 409 QTY_EXCEEDED 「남은 양보다 많이 넘길 수 없습니다 (가능 n)」, meta.availableQty. 보내는 W/O 는 최종 마감 전이면 상태를 가리지 않는다. 받는 W/O 는 같은 생산 라인(라인이 빈 W/O 는 보내지도 받지도 못한다) · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세(그 공정 BOM 구성품)에 그 품목이 있어야 하고, 자기 자신·추적 시스템 연동 W/O 는 안 된다 — 400 INVALID field toWorkOrderId(받는 W/O 가 최종 마감됐으면 STATE_LOCKED field toWorkOrderId). 넘겨받은 LOT 은 받은 W/O 의 issued-lots 에 줄이 서고(issuedQty 0), 받은 W/O 가 다시 현장 반납·폐기·투입 확인·넘김을 등록할 수 있다. POP 단말(「반납 가능」 매핑)과 W-02-05-FINAL 계정이 등록한다. 근거: 피처 020 contracts §3 · omf-all-around#370",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6644,7 +6734,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고된 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination)",
+      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId)",
       "content": {
        "application/json": {
         "schema": {
@@ -6664,7 +6754,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납만), POP 단말은 「반납 가능」 매핑 · 현장 반납만",
+      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납만), POP 단말은 「반납 가능」 매핑 · 현장 반납과 넘김만",
       "content": {
        "application/json": {
         "schema": {
@@ -6684,7 +6774,7 @@
       }
      },
      "409": {
-      "description": "QTY_EXCEEDED(meta.availableQty) · ALREADY_CONFIRMED · NOT_SHORT · STOCK_UNCONFIRMED(meta.availableQty)",
+      "description": "QTY_EXCEEDED(meta.availableQty) · ALREADY_CONFIRMED · NOT_SHORT · STOCK_UNCONFIRMED(meta.availableQty) · ALREADY_TRANSFERRED(그 LOT 을 이미 넘겼다)",
       "content": {
        "application/json": {
         "schema": {
@@ -6702,7 +6792,7 @@
      "production"
     ],
     "summary": "W/O 소모 조정 취소",
-    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납만, POP 단말은 자기 단말이 등록한 현장 반납만(아니면 403). 근거: 피처 020 contracts §3",
+    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 넘김의 취소는 경로의 W/O 가 보낸 W/O 다 — 받은 W/O 가 그 LOT 을 이미 건드렸으면(투입 스캔·투입 확인·채움·반납·폐기·다시 넘김) 409 TRANSFER_IN_USE, 받은 W/O 가 최종 마감됐으면 400 STATE_LOCKED field workOrderId. 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납만, POP 단말은 자기 단말이 등록한 현장 반납·넘김만(아니면 403). 근거: 피처 020 contracts §3",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6775,7 +6865,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납만), POP 단말은 자기 단말이 등록한 현장 반납만",
+      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납만), POP 단말은 자기 단말이 등록한 현장 반납·넘김만",
       "content": {
        "application/json": {
         "schema": {
@@ -6795,7 +6885,7 @@
       }
      },
      "409": {
-      "description": "ALREADY_CANCELLED — 이미 취소된 기록",
+      "description": "ALREADY_CANCELLED — 이미 취소된 기록 · TRANSFER_IN_USE — 받은 W/O 가 그 LOT 을 이미 건드린 넘김",
       "content": {
        "application/json": {
         "schema": {
@@ -16524,11 +16614,13 @@
        "ALREADY_CANCELLED",
        "NOT_SHORT",
        "STOCK_UNCONFIRMED",
+       "ALREADY_TRANSFERRED",
+       "TRANSFER_IN_USE",
        "FINAL_CLOSE_BLOCKED",
        "LINE_SHIFT_OCCUPIED",
        "MOLD_DOUBLE_BOOKED"
       ],
-      "description": "HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 더 이상 내지 않는다(실적 정정 승인이 없어졌다 · 사용자 결정 2026-12-02). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
+      "description": "ALREADY_TRANSFERRED 는 그 W/O 가 그 자재 LOT 을 이미 다른 W/O 로 넘겼다는 뜻이다(취소한 뒤 다시 넘긴다 · 사용자 결정 2026-12-10). TRANSFER_IN_USE 는 넘김을 받은 W/O 가 그 LOT 을 이미 투입·반납·폐기했거나 다시 넘겨 넘김을 취소할 수 없다는 뜻이다. HANDOVER_RETIRED 는 공정 인계 등록을 닫았다는 뜻이다(반제품 투입으로 바뀜 · 피처 016). OPEN_SESSION_EXISTS 는 열린 구간이 이미 있다는 뜻이다. PROPOSAL_CHANGED 는 계획 제안을 검토한 뒤 기준(ERP W/O·계획·BOM·Routing·자원)이 바뀌어 확정하지 않았다는 뜻이다 — proposalChanges·currentProposal 을 함께 내린다. BATCH_DEPENDENCY_FAILED 는 선행 요청이 아직 없다는 뜻이며 큐가 묶음을 멈춰야 한다. 근거: 공유계약 C-2 · C-10 ALREADY_FINALIZED 는 이미 최종 마감된 W/O 이고, APPROVAL_IN_PROGRESS 는 더 이상 내지 않는다(실적 정정 승인이 없어졌다 · 사용자 결정 2026-12-02). QTY_EXCEEDED 는 소모 조정이 LOT 의 그 W/O 출고를 넘는다(meta.availableQty) · ALREADY_CONFIRMED 는 이미 스캔·투입 확인·채움된 LOT · ALREADY_CANCELLED 는 이미 취소된 소모 조정이다 · NOT_SHORT 는 채움 품목이 모자라지 않다 · STOCK_UNCONFIRMED 는 채움 LOT 가용이 모자라다(meta.availableQty) · FINAL_CLOSE_BLOCKED 는 소모 대조(피처 020) 또는 반제품 대조(피처 018 — 반제품 투입 합 < 실적 합)가 최종 마감을 막았다(meta.reasons). LINE_SHIFT_OCCUPIED 는 그 라인·계획일·교대에 살아 있는 다른 생산계획이 있다는 뜻이다 — 한 칸에 계획 하나(사용자 2026-12-02). 살아 있는 계획은 작성중·확정 전부에서 「W/O 가 모두 취소된 확정 계획」과 「취소된 ERP W/O 의 계획」만 뺀 것이고, meta 에 칸(productionLineId·planDate·shiftId)과 먼저 있는 계획(productionPlanId·planNo·productionOrderId·productionOrderNo·erpOrderNo)을 싣는다. 생산계획 등록 · 수정(라인·날짜·교대를 바꿀 때) · 확정 · 계획 제안 확정이 낸다. MOLD_DOUBLE_BOOKED 는 다른 생산 라인의 끝나지 않은 MES W/O 가 겹치는 계획 시간([시작, 끝))에 같은 금형(계획 금형 또는 MOLD 추가 배정)을 쓴다는 뜻이다(사용자 2026-12-02). 같은 라인끼리는 막지 않는다. 라인이 빈 W/O 는 라인이 있는 상대와 다른 라인으로 보고, 둘 다 비면 막지 않는다. 다시 불러도 풀리지 않아 conflictCause 를 싣지 않는다. meta 에 field(plannedMoldId)·moldId 와 겹친 W/O(workOrderId·workOrderNo·productionLineId·plannedStartAt·plannedEndAt)를 싣는다. W/O 수정 · 금형 추가 배정 · 배포 · 생산계획 확정 · 계획 제안 확정 · ERP 일정 조정이 낸다.",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -16981,6 +17073,8 @@
      "returnedQty",
      "scrappedQty",
      "filledQty",
+     "transferredInQty",
+     "transferredOutQty",
      "actualQty",
      "diffQty",
      "judgement"
@@ -17036,9 +17130,19 @@
       "description": "채움 합",
       "example": 200
      },
+     "transferredInQty": {
+      "type": "number",
+      "description": "다른 W/O 에서 넘겨받은 양 합 — 없으면 0(반제품 줄은 늘 0)",
+      "example": 0
+     },
+     "transferredOutQty": {
+      "type": "number",
+      "description": "다른 W/O 로 넘긴 양 합 — 없으면 0(반제품 줄은 늘 0)",
+      "example": 0
+     },
      "actualQty": {
       "type": "number",
-      "description": "실제 소모 = Σ LOT max(0, 출고 − 반영 반납 − 폐기) + 채움. 반제품은 쓴 양",
+      "description": "실제 소모 = Σ LOT max(0, 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기) + 채움. 반제품은 쓴 양",
       "example": 200
      },
      "diffQty": {
@@ -17303,6 +17407,8 @@
      "returnedQty",
      "scrappedQty",
      "filledQty",
+     "transferredInQty",
+     "transferredOutQty",
      "remainingQty",
      "inputState",
      "inputRequired"
@@ -17369,9 +17475,19 @@
       "description": "채움 합",
       "example": 15
      },
+     "transferredInQty": {
+      "type": "number",
+      "description": "다른 W/O 에서 넘겨받은 양(취소 안 된 넘김 합) — 없으면 0",
+      "example": 0
+     },
+     "transferredOutQty": {
+      "type": "number",
+      "description": "다른 W/O 로 넘긴 양(취소 안 된 넘김 · LOT 하나에 살아 있는 넘김은 하나) — 없으면 0",
+      "example": 0
+     },
      "remainingQty": {
       "type": "number",
-      "description": "남은 양 = 출고 − 반영 반납 − 폐기(0 아래는 0) — 현장 반납할 수 있는 양의 안내",
+      "description": "남은 양 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기(0 아래는 0) — 현장 반납·넘김할 수 있는 양의 안내",
       "example": 15
      },
      "inputState": {
@@ -17394,7 +17510,92 @@
      "lastIssuedAt": {
       "type": "string",
       "format": "date-time",
-      "description": "마지막 W/O 출고 시각 — 채움만 있는 LOT 은 키가 없다"
+      "description": "마지막 W/O 출고 또는 넘겨받은 시각 가운데 늦은 것 — 채움만 있는 LOT 은 키가 없다"
+     }
+    }
+   },
+   "WorkOrderTransferTargets": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "넘김을 받을 수 있는 W/O(사용자 결정 2026-12-10).",
+    "required": [
+     "surplusQty",
+     "uomCode",
+     "items"
+    ],
+    "properties": {
+     "surplusQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "보내는 W/O 에서 그 품목이 계산상 남는 양 = 실제 소모 − 기대 소모(0 아래는 0) — POP 넘김 수량의 기본값. 환산할 수 없거나 대조 줄이 없으면 null",
+      "example": 20
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "그 LOT 의 재고 단위",
+      "example": "KG"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "workOrderId",
+        "workOrderNo",
+        "statusCode",
+        "plannedStartAt",
+        "itemCode",
+        "itemName",
+        "requiredQty",
+        "unpickedQty"
+       ],
+       "properties": {
+        "workOrderId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1002
+        },
+        "workOrderNo": {
+         "type": "string",
+         "example": "WO-20261210-002"
+        },
+        "statusCode": {
+         "type": "string",
+         "description": "RELEASED · IN_PROGRESS · SUSPENDED",
+         "example": "RELEASED",
+         "x-no-code-key": "서버 상수"
+        },
+        "plannedStartAt": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "format": "date-time",
+         "description": "계획 시작 — 목록은 이른 순이다"
+        },
+        "itemCode": {
+         "type": "string",
+         "description": "받는 W/O 의 생산 품목 코드"
+        },
+        "itemName": {
+         "type": "string",
+         "description": "받는 W/O 의 생산 품목명"
+        },
+        "requiredQty": {
+         "type": "number",
+         "description": "그 W/O 가 이 자재를 요청한 양(취소 안 된 출고 요청 줄 합) — 요청이 없으면 0",
+         "example": 100
+        },
+        "unpickedQty": {
+         "type": "number",
+         "description": "창고가 아직 집지 않은 양(열린 출고 요청의 요청 − 집은 양) — 요청이 없거나 닫혔으면 0",
+         "example": 70
+        }
+       }
+      }
      }
     }
    },
@@ -17414,9 +17615,10 @@
        "SCRAP",
        "FILL",
        "INPUT_CONFIRM",
-       "PRODUCTION_LOT_RETURN"
+       "PRODUCTION_LOT_RETURN",
+       "TRANSFER"
       ],
-      "description": "FIELD_RETURN 현장 반납 · SCRAP 사용 후 폐기 · FILL 채움 · INPUT_CONFIRM 투입 확인 · PRODUCTION_LOT_RETURN 남은 생산 LOT 되돌림",
+      "description": "FIELD_RETURN 현장 반납 · SCRAP 사용 후 폐기 · FILL 채움 · INPUT_CONFIRM 투입 확인 · PRODUCTION_LOT_RETURN 남은 생산 LOT 되돌림 · TRANSFER 넘김(남은 자재 LOT 을 같은 라인의 다음 W/O 로 · toWorkOrderId 필수)",
       "example": "FIELD_RETURN",
       "x-no-code-key": "서버 상수"
      },
@@ -17459,6 +17661,12 @@
       ],
       "description": "남은 생산 LOT 되돌림만 — 되돌린 재고의 도착지. WAREHOUSE 그 LOT 을 만든 W/O 의 생산품 입고 위치로 제품 입고(보내지 않으면 이것) · IN_PROCESS 재공에 둔다",
       "x-no-code-key": "서버 상수"
+     },
+     "toWorkOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "넘김만(필수) — 받는 W/O. 경로의 W/O 가 보내는 쪽이다. 같은 생산 라인 · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세에 그 품목이 있는 W/O. 다른 종류에 보내면 400",
+      "example": 1002
      }
     }
    },
@@ -17485,7 +17693,24 @@
      "workOrderId": {
       "type": "integer",
       "format": "int64",
+      "description": "이 기록을 등록한 W/O — 넘김이면 보낸 W/O",
       "example": 1001
+     },
+     "workOrderNo": {
+      "type": "string",
+      "description": "그 W/O 번호",
+      "example": "WO-20261210-001"
+     },
+     "toWorkOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "넘김만 — 받은 W/O(그 밖의 종류는 키가 없다). ⭐ 목록을 조회한 W/O 가 이 값이면 「받은 넘김」, workOrderId 면 「보낸 넘김」이다 — 자기 자신에게는 넘길 수 없어 둘이 겹치지 않는다",
+      "example": 1002
+     },
+     "toWorkOrderNo": {
+      "type": "string",
+      "description": "넘김만 — 받은 W/O 번호",
+      "example": "WO-20261210-002"
      },
      "kind": {
       "type": "string",
@@ -17494,7 +17719,8 @@
        "SCRAP",
        "FILL",
        "INPUT_CONFIRM",
-       "PRODUCTION_LOT_RETURN"
+       "PRODUCTION_LOT_RETURN",
+       "TRANSFER"
       ],
       "example": "SCRAP",
       "x-no-code-key": "서버 상수"

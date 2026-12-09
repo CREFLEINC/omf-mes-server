@@ -16,6 +16,18 @@ function lot(itemId: bigint, lotNo: string, over: Partial<Record<'issued' | 'ret
 const nums = (row: object) =>
   Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value instanceof Prisma.Decimal ? value.toNumber() : value]));
 
+describe('소모 대조 — W/O 자재 넘김 (사용자 결정 2026-12-10)', () => {
+  it('넘김 합을 품목 줄에 싣고 실제는 남은 양으로 센다 — 출고 220 · 보냄 20 → 실제 200 MATCH, 출고 180 · 받음 20 → 실제 200 MATCH', () => {
+    const sent: ReconcileLot = { ...lot(A, 'A-LOT1', { issued: 220 }), remaining: d(200), transferredOut: d(20) };
+    const got: ReconcileLot[] = [lot(B, 'B-LOT1', { issued: 180 }), { ...lot(B, 'A-LOT1'), remaining: d(20), transferredIn: d(20) }];
+    const rows = reconcileRows(new Map([[A, d(200)], [B, d(200)]]), [sent, ...got]).map(nums);
+    expect(rows).toEqual([
+      expect.objectContaining({ itemId: A, issuedQty: 220, transferredInQty: 0, transferredOutQty: 20, actualQty: 200, diffQty: 0, judgement: 'MATCH' }),
+      expect.objectContaining({ itemId: B, issuedQty: 180, transferredInQty: 20, transferredOutQty: 0, actualQty: 200, diffQty: 0, judgement: 'MATCH' }),
+    ]);
+  });
+});
+
 describe('소모 대조 (피처 020 T026)', () => {
   it('US1-1 기대 = 실제 → MATCH, 막힘 없음', () => {
     const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 80 }), lot(B, 'B-LOT1', { issued: 100 })];
@@ -28,8 +40,8 @@ describe('소모 대조 (피처 020 T026)', () => {
     const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100 }), lot(B, 'B-LOT1', { issued: 90 })];
     const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots).map(nums);
     expect(rows).toEqual([
-      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS' },
-      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE' },
+      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS' },
+      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE' },
     ]);
   });
 

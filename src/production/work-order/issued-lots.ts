@@ -42,12 +42,16 @@ export interface IssuedLotFacts {
   lots: IssuedLot[];
 }
 
-const blank = (): LotTally => ({ issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, stockReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false });
+const blank = (): LotTally => ({
+  issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, stockReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false,
+  transferredIn: ZERO, transferredOut: ZERO,
+});
 
 /**
  * W/O 귀속 출고 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·폐기·채움·투입 스캔·투입 확인(피처 020 contracts §4).
  * 반제품 LOT 은 빼고, 채움 LOT 은 출고가 없어도 줄이 있다. 취소된 기록은 세지 않는다.
  * 재공에서 바로 투입받은 양은 출고량에 든다 — 출고 전표는 없지만 그만큼 재공 재고가 이 W/O 로 나갔다(`in-process-inputs.ts`).
+ * 넘김(사용자 결정 2026-12-10)은 보낸 W/O 에서 빠지고 받은 W/O 에 더해진다 — 넘김으로만 받은 LOT 도 출고 없이 줄이 있다.
  */
 export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<IssuedLotFacts> {
   const wo = await db.work_order.findUnique({
@@ -58,7 +62,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     },
   });
   if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
-  const [issues, returns, adjustments, trackingSystem] = await Promise.all([
+  const [issues, returns, adjustments, trackingSystem, received] = await Promise.all([
     Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)]).then((lines) => lines.flat()),
     db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal }[]>`
       SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty
@@ -69,6 +73,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
       where: { work_order_id: workOrderId, cancelled_at: null }, select: { lot_id: true, kind_code: true, qty: true },
     }),
     isTrackingSystemWorkOrder(db, workOrderId),
+    receivedTransfers(db, workOrderId),
   ]);
   const tallies = new Map<bigint, LotTally>();
   const lastIssued = new Map<bigint, Date>();
@@ -85,6 +90,11 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     if (qty !== null) lot.issued = lot.issued.plus(qty);
     lastIssued.set(row.lotId, row.issuedAt);
   }
+  for (const row of received) {
+    of(row.lotId).transferredIn = of(row.lotId).transferredIn.plus(row.qty);
+    const seen = lastIssued.get(row.lotId);
+    if (seen === undefined || seen < row.at) lastIssued.set(row.lotId, row.at);
+  }
   for (const row of returns) if (tallies.has(row.lot_id)) of(row.lot_id).warehouseReturn = new Prisma.Decimal(row.qty);
   for (const row of adjustments) {
     const lot = of(row.lot_id);
@@ -93,6 +103,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     else if (row.kind_code === ADJUSTMENT_KIND.SCRAP) lot.scrapped = lot.scrapped.plus(qty);
     else if (row.kind_code === ADJUSTMENT_KIND.FILL) lot.filled = lot.filled.plus(qty);
     else if (row.kind_code === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN) lot.stockReturn = lot.stockReturn.plus(qty);
+    else if (row.kind_code === ADJUSTMENT_KIND.TRANSFER) lot.transferredOut = lot.transferredOut.plus(qty);
     else lot.confirmed = true;
   }
   const lotIds = [...tallies.keys()];
@@ -120,6 +131,16 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   return { workOrderId, inputScan: wo.routing_operation.material_input_managed, reconcileTarget, trackingSystem, lots };
 }
 
+/** 그 W/O 가 넘겨받은 것(취소 안 된 넘김) — 등록 순서. 수량은 LOT 재고 단위다. */
+export async function receivedTransfers(db: Db, workOrderId: bigint): Promise<{ id: bigint; lotId: bigint; itemId: bigint; qty: Prisma.Decimal; at: Date }[]> {
+  const rows = await db.work_order_close_adjustment.findMany({
+    where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
+    orderBy: { work_order_close_adjustment_id: 'asc' },
+    select: { work_order_close_adjustment_id: true, lot_id: true, item_id: true, qty: true, created_at: true },
+  });
+  return rows.map((row) => ({ id: row.work_order_close_adjustment_id, lotId: row.lot_id, itemId: row.item_id, qty: row.qty ?? ZERO, at: row.created_at }));
+}
+
 /** 계약 `IssuedLotRow`. */
 export interface IssuedLotRow {
   lotId: number;
@@ -135,6 +156,8 @@ export interface IssuedLotRow {
   returnedQty: number;
   scrappedQty: number;
   filledQty: number;
+  transferredInQty: number;
+  transferredOutQty: number;
   remainingQty: number;
   inputState: InputState;
   inputRequired: boolean;
@@ -148,6 +171,7 @@ export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputS
     uomId: Number(lot.uomId), uomCode: lot.uomCode,
     issuedQty: t.issued.toNumber(), fieldReturnQty: t.fieldReturn.toNumber(), warehouseReturnQty: t.warehouseReturn.toNumber(),
     returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), filledQty: t.filled.toNumber(),
+    transferredInQty: t.transferredIn.toNumber(), transferredOutQty: t.transferredOut.toNumber(),
     remainingQty: remainingQty(t).toNumber(), inputState: inputStateOf(t), inputRequired: inputRequired(t, facts),
     ...(lot.lastIssuedAt === null ? {} : { lastIssuedAt: lot.lastIssuedAt.toISOString() }),
   };

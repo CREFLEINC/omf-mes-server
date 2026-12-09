@@ -94,8 +94,9 @@ describe('ContractRegistry', () => {
   // W/O 작업 기록 `work-log`(POP 작업 이력 · 사용자 결정 2026-12-09): 679.
   // 검사 기준 준비 상태 `inspection-plans:readiness`(사용자 결정 2026-12-09): 680.
   // 자동 보충 지금 실행 `:run`(omf-all-around#230 후속): 681.
-  it('계약 7파일에서 오퍼레이션 681건을 적재한다', () => {
-    expect(registry.size).toBe(681);
+  // W/O 자재 넘김 받을 수 있는 W/O `transfer-targets`(사용자 결정 2026-12-10): 682.
+  it('계약 7파일에서 오퍼레이션 682건을 적재한다', () => {
+    expect(registry.size).toBe(682);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
