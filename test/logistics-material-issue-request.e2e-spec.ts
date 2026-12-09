@@ -819,7 +819,7 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
       .send({ businessDate: '2026-11-04', occurredAt: '2026-11-04T03:00:00.000Z', ...body });
   const lineOf = (item: 'X' | 'Y' | 'Z' | 'W', qty: number) => ({ itemId: Number(fx.items[item]), requestedQty: qty, uomId: Number(fx.ids.uom) });
 
-  it('US4-7 긴급 대응 사유로 예정을 넘으면 409(가져갈 수 있음) → 확인하면 만들고, 다음 주 요청에 동적 부족 20 · 이력', async () => {
+  it('US4-7 긴급 대응 사유로 예정을 넘으면 409(가져갈 수 있음) → 확인하면 만들고, 다음 주 요청에 부족 20(자재창고에도 없음) · 이력', async () => {
     const { lineId, warehouses } = await setup({ A: [['X', 100]] });
     const nextWeek = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 1, 8) });
     await fx.release(nextWeek).expect(200);
@@ -839,7 +839,7 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     expect(made.body.materialIssueRequest).toMatchObject({ statusCode: 'REGISTERED', sourceWarehouseId: Number(warehouses.A) });
     const [later] = await fx.requests(nextWeek2);
     const detail = await request(app.getHttpServer()).get(`/api/logistics/material-issue-requests/${later.material_issue_request_id}`).set('Cookie', fx.cookie).expect(200);
-    expect(detail.body.lines[0].dynamicShortageQty).toBe(20);
+    expect(detail.body.lines[0]).toMatchObject({ shortageQty: 20, incomingQty: 0, dynamicShortageQty: 0 });
     const history = await request(app.getHttpServer()).get(`/api/logistics/material-issue-requests/${made.body.materialIssueRequest.materialIssueRequestId}/history`).set('Cookie', fx.cookie).expect(200);
     expect(history.body.items.map((i: { eventCode: string }) => i.eventCode)).toEqual(['RELEASED', 'PLANNED_OVERRIDE', 'CREATED']);
     expect(history.body.items[1]).toMatchObject({

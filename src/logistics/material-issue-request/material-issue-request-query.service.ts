@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { dynamicShortages } from '../../core/material-issue/planned-stock';
+import { lineReadiness } from '../../core/material-issue/readiness';
 import { zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -13,7 +14,7 @@ import {
   DisplayStatus,
   derive,
   displayStatusWhere,
-  lineDynamicShortages,
+  lineShortages,
 } from './material-issue-request-derived';
 import {
   MaterialIssueRequestDetail,
@@ -115,16 +116,26 @@ export class MaterialIssueRequestQueryService {
 
   /** 행마다 파생 값과 창고 보충 칸(피처 004) — 동적 부족·출고 전표는 한 쪽을 한 번에 읽는다. */
   private async views(rows: DerivedRow[]): Promise<MaterialIssueRequestView[]> {
-    const dynamic = await lineDynamicShortages(this.prisma, rows);
+    const shortages = await lineShortages(this.prisma, rows);
     const issues = await replenishmentGoodsIssues(this.prisma, replenishmentIds(rows));
     const completed = await issueCompletedDates(this.prisma, rows);
     return rows.map((row) => {
-      const derived = derive(row, dynamic);
+      const derived = derive(row, shortages);
       return {
         ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), false),
         issueCompletedDate: completed.get(row.material_issue_request_id) ?? null,
       };
     });
+  }
+
+  /** 부족이 있는 요청 — 저장 부족, 생산 창고에서 나가는 활성 줄의 준비 상태 부족, 그 밖 줄의 동적 부족(예정 > 가용). */
+  private async shortageWhere(scope: { plantId?: bigint }): Promise<Prisma.material_issue_requestWhereInput> {
+    const [dynamic, readiness] = await Promise.all([dynamicShortages(this.prisma, scope), lineReadiness(this.prisma, scope)]);
+    const ids = [
+      ...[...readiness.values()].filter((line) => line.shortageQty.gt(0)).map((line) => line.requestId),
+      ...dynamic.flatMap((s) => s.lines.filter((line) => !readiness.has(line.requestLineId)).map((line) => line.requestId)),
+    ];
+    return { OR: [{ material_issue_request_line: { some: { shortage_qty: { gt: 0 } } } }, { material_issue_request_id: { in: ids } }] };
   }
 
   private async where(query: MaterialIssueRequestQuery): Promise<Prisma.material_issue_requestWhereInput> {
@@ -159,9 +170,7 @@ export class MaterialIssueRequestQueryService {
     }
     if (bool(query.releaseFailed)) and.push({ status_code: 'WAITING', release_error_text: { not: null } });
     if (bool(query.hasShortage)) {
-      const ids = (await dynamicShortages(this.prisma, plantId === undefined ? {} : { plantId: BigInt(plantId) }))
-        .flatMap((s) => s.lines.map((line) => line.requestId));
-      and.push({ OR: [{ material_issue_request_line: { some: { shortage_qty: { gt: 0 } } } }, { material_issue_request_id: { in: ids } }] });
+      and.push(await this.shortageWhere(plantId === undefined ? {} : { plantId: BigInt(plantId) }));
     }
     if (query.issueCompletedDate !== undefined) {
       and.push({ material_issue_request_id: { in: await idsCompletedOn(this.prisma, query.issueCompletedDate) } });
@@ -222,8 +231,8 @@ export class MaterialIssueRequestQueryService {
       where: { material_issue_request_id: materialIssueRequestId },
       orderBy: { line_no: 'asc' },
     });
-    const [dynamic, issues] = await Promise.all([lineDynamicShortages(this.prisma, [row]), replenishmentGoodsIssues(this.prisma, replenishmentIds([row]))]);
-    const derived = derive(row, dynamic);
+    const [shortages, issues] = await Promise.all([lineShortages(this.prisma, [row]), replenishmentGoodsIssues(this.prisma, replenishmentIds([row]))]);
+    const derived = derive(row, shortages);
     // 통째 요청(피처 021 FR-021) — 줄 아래 LOT 줄과 요청의 출고 완료 기록.
     const whole = row.whole_lot ? await wholeLotDetail(this.prisma, row.material_issue_request_id) : null;
     const completed = await issueCompletedDates(this.prisma, [row]);

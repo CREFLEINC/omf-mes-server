@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { dynamicShortages } from '../../core/material-issue/planned-stock';
+import { LineReadiness, lineReadiness } from '../../core/material-issue/readiness';
 import { localDate } from '../../planning/production-plan/plan-window';
 
 /**
@@ -72,6 +73,13 @@ export interface LineDerived {
   uomCode: string;
   pickedQty: number;
   outstandingQty: number;
+  /**
+   * 저장 부족(만들 때 줄인 양) + 생산 창고에서 나가는 활성 줄이면 준비 상태의 부족(W/O 배포 자재 부족 개편 ·
+   * 자재창고에도 없는 양 + 채울 날이 지났는데 아직 안 온 양). 그 줄의 동적 부족은 0 이다.
+   */
+  shortageQty: number;
+  /** 그 생산 창고로 들어오는 중인 보충 가운데 이 줄 몫(출고 작업일 이른 줄부터). 그 밖 줄은 0. */
+  incomingQty: number;
   dynamicShortageQty: number;
   /** 통째 줄(피처 021 FR-021)만 — 출고 예정(출고 뒤에는 출고)·초과. 그 밖 줄은 null. */
   plannedIssueQty: number | null;
@@ -94,26 +102,35 @@ export interface RequestDerived {
   destinationWarehouseId?: number;
   destinationWarehouseName?: string;
   lineCount: number;
-  /** 줄 저장 부족(만들 때 줄인 양)의 합. */
+  /** 줄 shortageQty 의 합. */
   shortageQtyTotal: number;
   /** 줄에 배분된 동적 부족(예정 > 가용)의 합 — 「부족 N」 = 둘의 합. */
   dynamicShortageQtyTotal: number;
   lines: Map<bigint, LineDerived>;
 }
 
-/** 동적 부족을 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
-export async function lineDynamicShortages(db: Prisma.TransactionClient, rows: readonly DerivedRow[]): Promise<Map<bigint, Prisma.Decimal>> {
-  const map = new Map<bigint, Prisma.Decimal>();
-  if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
-    return map;
-  }
-  for (const shortage of await dynamicShortages(db, {})) {
-    for (const line of shortage.lines) map.set(line.requestLineId, (map.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
-  }
-  return map;
+export interface LineShortages {
+  dynamic: Map<bigint, Prisma.Decimal>;
+  readiness: Map<bigint, LineReadiness>;
 }
 
-export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Decimal>): RequestDerived {
+/** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
+export async function lineShortages(db: Prisma.TransactionClient, rows: readonly DerivedRow[]): Promise<LineShortages> {
+  const dynamic = new Map<bigint, Prisma.Decimal>();
+  if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
+    return { dynamic, readiness: new Map() };
+  }
+  const [shortages, readiness] = await Promise.all([dynamicShortages(db, {}), lineReadiness(db, {})]);
+  for (const shortage of shortages) {
+    for (const line of shortage.lines) {
+      if (readiness.has(line.requestLineId)) continue;
+      dynamic.set(line.requestLineId, (dynamic.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
+    }
+  }
+  return { dynamic, readiness };
+}
+
+export function derive(row: DerivedRow, shortages: LineShortages): RequestDerived {
   const lines = new Map<bigint, LineDerived>();
   const picking = row.material_issue_request_line.some((line) => line.picking_line.some((p) => p.picked_qty.gt(0)));
   let started = false;
@@ -121,9 +138,11 @@ export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Deci
   let dynamicTotal = ZERO;
   for (const line of row.material_issue_request_line) {
     const picked = line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO);
-    const dyn = dynamic.get(line.material_issue_request_line_id) ?? ZERO;
+    const dyn = shortages.dynamic.get(line.material_issue_request_line_id) ?? ZERO;
+    const ready = shortages.readiness.get(line.material_issue_request_line_id);
+    const shortage = line.shortage_qty.plus(ready?.shortageQty ?? ZERO);
     if (picked.gt(0) || line.issued_qty.gt(0)) started = true;
-    stored = stored.plus(line.shortage_qty);
+    stored = stored.plus(shortage);
     dynamicTotal = dynamicTotal.plus(dyn);
     lines.set(line.material_issue_request_line_id, {
       itemCode: line.item.item_code,
@@ -131,6 +150,8 @@ export function derive(row: DerivedRow, dynamic: ReadonlyMap<bigint, Prisma.Deci
       uomCode: line.uom.uom_code,
       pickedQty: picked.toNumber(),
       outstandingQty: Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), ZERO).toNumber(),
+      shortageQty: shortage.toNumber(),
+      incomingQty: (ready?.incomingQty ?? ZERO).toNumber(),
       dynamicShortageQty: dyn.toNumber(),
       ...plannedIssue(row.whole_lot, line, picking),
     });

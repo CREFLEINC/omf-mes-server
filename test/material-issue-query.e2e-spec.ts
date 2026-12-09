@@ -146,23 +146,23 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     expect(detail.body.materialIssueRequest).toMatchObject({ workOrderNo: expect.any(String), versionNo: expect.any(Number) });
   });
 
-  it('US6-2 부족 있는 요청만 — 저장 부족 · 동적 부족 · 배포 실패만', async () => {
+  it('US6-2 부족 있는 요청만 — 저장 부족 · 자재창고에도 없는 양 · 배포 실패만', async () => {
     const { a, lineId } = await line([['X', 60]]);
     const full = await made(lineId, 'X50', fx.nextWeekday('P1', 1));
     // short 가 «늦은» 요청이어야 한다 — 요일만 다르게 주면 오늘이 화요일일 때 순서가 뒤집힌다(FR-015 와 같이 날짜를 벌린다).
     const short = await made(lineId, 'X20', fx.nextWeekday('P1', 1, 14));
-    // 요청은 소요 전량(20)이고 저장 부족은 0 — 예정 70 이 가용 60 을 넘는 10 은 늦은 요청의 동적 부족이다.
+    // 요청은 소요 전량(20)이고 저장 부족은 0 — 예정 70 이 가용 60 을 넘는 10 은 자재창고에도 없어 늦은 요청의 부족이다.
     expect(short.row.material_issue_request_line[0].shortage_qty.toNumber()).toBe(0);
     let found = await list({ sourceWarehouseId: Number(a.warehouseId), hasShortage: true });
     expect(idsOf(found.body)).toEqual([Number(short.row.material_issue_request_id)]);
 
-    // 재고가 줄면 동적 부족 — 늦은 요청이 먼저 받는다.
+    // 재고가 줄면 이른 요청도 부족 — 가용은 이른 요청이 먼저 받는다. 생산 창고 줄의 동적 부족은 0 이다.
     const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: a.warehouseId } });
     await prisma.inventory_balance.update({ where: { inventory_balance_id: balance.inventory_balance_id }, data: { on_hand_qty: 40 } });
     found = await list({ sourceWarehouseId: Number(a.warehouseId), hasShortage: true });
     expect(idsOf(found.body)).toEqual([full.row.material_issue_request_id, short.row.material_issue_request_id].map(Number).sort());
     const shortRow = found.body.items.find((i: { materialIssueRequestId: number }) => i.materialIssueRequestId === Number(short.row.material_issue_request_id));
-    expect(shortRow).toMatchObject({ dynamicShortageQtyTotal: 20 });
+    expect(shortRow).toMatchObject({ shortageQtyTotal: 20, dynamicShortageQtyTotal: 0 });
 
     await prisma.material_issue_request.update({ where: { material_issue_request_id: full.row.material_issue_request_id }, data: { release_error_text: '시험 실패' } });
     found = await list({ sourceWarehouseId: Number(a.warehouseId), releaseFailed: true });
