@@ -12,6 +12,7 @@ import { PickingQueryService } from '../picking-query.service';
 import { PickingOrderDetail } from '../picking-view';
 import { lockLotInWarehouse, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
 import { isWholeLotOrder, stateLocked } from './whole-lot-order';
+import { forThisOrder, pickedOnOtherOrders } from './other-orders';
 
 /** 계약 `PickingLotPick`. */
 export interface PickingLotPick {
@@ -114,10 +115,13 @@ export class PickLotService {
     lines: Prisma.picking_lineGetPayload<object>[],
     actor: LogisticsWriteActor,
   ): Promise<void> {
-    const requestLines = await tx.material_issue_request_line.findMany({
-      where: { material_issue_request_id: order.source_document_id, item_id: lot.item_id },
-      orderBy: { line_no: 'asc' },
-    });
+    const requestLines = forThisOrder(
+      await tx.material_issue_request_line.findMany({
+        where: { material_issue_request_id: order.source_document_id, item_id: lot.item_id },
+        orderBy: { line_no: 'asc' },
+      }),
+      await pickedOnOtherOrders(tx, order),
+    );
     if (requestLines.length === 0) throw conflict('ITEM_NOT_REQUIRED', '이 지시서에 필요한 자재가 아닙니다.');
     const requested = requestLines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0));
     const picked = lines.filter((line) => line.item_id === lot.item_id).reduce((sum, line) => sum.plus(line.picked_qty), new Prisma.Decimal(0));

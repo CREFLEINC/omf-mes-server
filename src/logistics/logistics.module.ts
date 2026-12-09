@@ -11,6 +11,7 @@ import { NotificationCoreModule } from '../core/notification';
 import { NumberingModule, NumberingService } from '../core/numbering';
 import { OutboxModule } from '../core/outbox';
 import { MaterialIssueReleaser } from '../core/material-issue/release-request';
+import { MaterialIssueRepicker } from '../core/material-issue/repick';
 import { ReplenishmentCreator } from '../core/material-issue/replenishment-create';
 import { PickingHandoverNotifier } from '../core/picking';
 import { SyncLease } from '../integration/erp/sync-lease';
@@ -139,6 +140,7 @@ import { ShipmentRequestService } from './shipment-request/shipment-request.serv
 import { ShopfloorReceiptController } from './shopfloor-receipt/shopfloor-receipt.controller';
 import { ShopfloorReceiptQueryService } from './shopfloor-receipt/shopfloor-receipt-query.service';
 import { ShopfloorReceiptService } from './shopfloor-receipt/shopfloor-receipt.service';
+import { RepickService } from './material-issue-request/repick.service';
 import { StockTransferQueryService } from './stock-transfer/stock-transfer-query.service';
 import { StockTransferService } from './stock-transfer/stock-transfer.service';
 import { StockTransferController } from './stock-transfer/stock-transfer.controller';
@@ -227,6 +229,8 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     LogisticsHandoverNotifier,
     PickingHandoverNotifier,
     MaterialIssueReleaser,
+    MaterialIssueRepicker,
+    RepickService,
     // 출고 작업일 00:00 자동 배포(피처 003) — 운영 서버에서 MATERIAL_ISSUE_RELEASE_ENABLED=true 여야 돈다(확정 항목 7).
     {
       provide: MaterialIssueReleaseRunner,

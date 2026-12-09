@@ -7,6 +7,7 @@ import { DocumentStateService } from '../../../core/document-state';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { NumberingService } from '../../../core/numbering';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RepickService } from '../../material-issue-request/repick.service';
 import { resolveIssueDestination } from '../../goods-issue/issue-destination';
 import { followUpIssue } from '../../goods-issue/issue-followup';
 import { GoodsIssueLineWriteInput, postIssue } from '../../goods-issue/issue-posting';
@@ -48,6 +49,7 @@ export class PickingCompletionService {
     private readonly documentState: DocumentStateService,
     private readonly numbering: NumberingService,
     private readonly picks: PickLotService,
+    private readonly repicks: RepickService,
   ) {}
 
   async preview(pickingOrderId: number): Promise<CompletionPreview> {
@@ -102,6 +104,9 @@ export class PickingCompletionService {
       }
       return issueId;
     }, TRANSACTION_OPTIONS);
+    // 덜 나간 양이 남았고 그사이 재고가 들어왔으면 지시를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤).
+    const source = await this.prisma.picking_order.findUnique({ where: { picking_order_id: pickingOrderId }, select: { source_document_id: true } });
+    if (source !== null) await this.repicks.afterCompletion({ requestId: source.source_document_id, businessDate: body.businessDate, appUserId: actor.appUserId ?? null });
     return { pickingOrder: await this.picks.detail(this.prisma, { picking_order_id: BigInt(pickingOrderId) }), goodsIssueId: Number(goodsIssueId), goodsIssueNo };
   }
 

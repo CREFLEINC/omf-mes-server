@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { PUTAWAY_STAGING, assertCodeValues, assertWorkerNoPresent } from '../../common/master';
 import { NumberingService } from '../../core/numbering';
+import { RepickService } from '../material-issue-request/repick.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
@@ -68,6 +69,7 @@ export class ShopfloorReceiptService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
+    private readonly repicks: RepickService,
   ) {}
 
   async create(
@@ -90,7 +92,17 @@ export class ShopfloorReceiptService {
     //    둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2 R-2 · `material-issue-request.service.ts:62`
     //    그대로). 결번은 허용한다. 기간 축은 클라이언트가 준 `businessDate` 그대로다(C-8).
     const no = await this.numbering.next('SHOPFLOOR_RECEIPT', plantId, input.businessDate);
-    return this.prisma.$transaction((tx) => this.write(tx, input, no, actor, options, putawayNos));
+    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, no, actor, options, putawayNos));
+    // 창고 보충 수령(W/O 없음) — 생산 창고에 들어왔으면 덜 집은 배포 요청에 피킹 지시를 다시 낸다(W/O 배포 자재 부족 개편 ⑤).
+    if (input.workOrderId == null && input.destinationLocationId != null) {
+      await this.repicks.afterArrival({
+        destinationLocationId: BigInt(input.destinationLocationId),
+        itemIds: [...new Set(input.lines.filter((line) => line.receivedQty > 0).map((line) => BigInt(line.itemId)))],
+        businessDate: input.businessDate,
+        appUserId: actor.appUserId ?? null,
+      });
+    }
+    return detail;
   }
 
   /**
