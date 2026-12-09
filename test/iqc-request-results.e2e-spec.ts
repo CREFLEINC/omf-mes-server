@@ -525,7 +525,11 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     ids.otherItem = (await prisma.item.create({
       data: { item_code: `${PREFIX}-X`, item_name: '결과목록기준용', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: false },
     })).item_id;
-    ids.defectCode = (await prisma.defect_code.create({ data: { defect_code: `${PREFIX}-DEF`, defect_name: '결과목록불량' } })).defect_code_id;
+    // IQC 불합격 사유는 상세 코드만 받는다(사용자 결정 2026-12-09) — 대분류를 세우고 그 아래에 둔다.
+    const defectGroup = await prisma.defect_code.create({ data: { defect_code: `${PREFIX}-DEFG`, defect_name: '결과목록불량 대분류' } });
+    ids.defectCode = (await prisma.defect_code.create({
+      data: { defect_code: `${PREFIX}-DEF`, defect_name: '결과목록불량', parent_defect_code_id: defectGroup.defect_code_id },
+    })).defect_code_id;
     const reasonGroup = await prisma.code_group.findFirstOrThrow({ where: { group_code: 'REINSPECTION_REASON' } });
     await prisma.code_value.create({ data: { code_group_id: reasonGroup.code_group_id, code: REASON, code_name: REASON_NAME } });
     // 측정치의 항목 FK 만 필요하다 — 이 품목의 IQC 요청이 이 기준을 집지 않게 다른 품목에 둔다.

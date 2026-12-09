@@ -61,8 +61,9 @@ export function resolveDefectQty(body: { defectQty?: number; defects?: readonly 
 }
 
 /**
- * 불량 코드가 그 W/O 공정의 상세 코드인가 — 정본은 `defect_code_process` 매핑이다(`defect_code.process_id` 가 아니다).
- * `GET /quality/defect-codes?processId=` 가 같은 기준이라 그 목록에서 고른 코드는 여기를 통과한다.
+ * 불량 코드가 사용 중인 상세 코드인가.
+ * ⛔ W/O 공정에 연결됐는지(`defect_code_process`)는 보지 않는다 — 공정 연결은 화면이 고를 코드를 좁히는 데만 쓰고,
+ *    기준정보가 비어 있다고 현장 입력을 막지 않는다(사용자 결정 2026-12-09 · 그 전에는 연결된 코드만 받았다 · 장부 P-95).
  * ⛔ 트랜잭션 «밖»이다 — 읽기 커넥션을 업무 트랜잭션이 쥐지 않는다(채번과 같은 규율).
  * @returns 발생·검출 공정. 없는 W/O 면 `null` — 잠금(`lockWorkOrder`)이 404 로 답한다.
  */
@@ -80,12 +81,7 @@ export async function assertDefectCodes(
   const processId = workOrder.routing_operation.process_id;
   const codes = await prisma.defect_code.findMany({
     where: { defect_code_id: { in: defects.map((row) => BigInt(row.defectCodeId)) } },
-    select: {
-      defect_code_id: true,
-      is_active: true,
-      parent_defect_code_id: true,
-      defect_code_process: { where: { process_id: processId }, select: { defect_code_process_id: true } },
-    },
+    select: { defect_code_id: true, is_active: true, parent_defect_code_id: true },
   });
   const byId = new Map(codes.map((code) => [Number(code.defect_code_id), code]));
   const errors: ErrorItem[] = [];
@@ -94,8 +90,6 @@ export async function assertDefectCodes(
     const name = `defects[${index}].defectCodeId`;
     if (code === undefined || !code.is_active || code.parent_defect_code_id === null) {
       errors.push(field(name, ERROR_CODE.INVALID, '사용할 수 없는 불량 코드입니다 — 사용 중인 상세 코드여야 합니다.'));
-    } else if (code.defect_code_process.length === 0) {
-      errors.push(field(name, ERROR_CODE.INVALID, '이 MES W/O 의 공정에 매핑되지 않은 불량 코드입니다.'));
     }
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
@@ -145,7 +139,7 @@ export async function writeDefects(
 
 /**
  * 원본 실적의 유형별 내역(FIELD 기록)을 정정본에 옮겨 적는다 — 원본 기록은 이력으로 남고 집계는 정정본 것을 센다.
- * ⛔ 코드를 다시 검증하지 않는다 — 그 사이 코드가 비활성·매핑 해제됐어도 원본의 사실이다.
+ * ⛔ 코드를 다시 검증하지 않는다 — 그 사이 코드가 비활성이 됐어도 원본의 사실이다.
  */
 export async function copyDefects(
   tx: Prisma.TransactionClient,

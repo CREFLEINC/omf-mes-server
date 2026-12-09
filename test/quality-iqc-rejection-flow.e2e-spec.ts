@@ -49,6 +49,7 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
   let defectWarehouseId: number;
   let defectLocationId: number;
   let defectCodeId: number;
+  let defectGroupId: number;
   let supplierId: number;
   let legacySeq = 0;
   let fx: InboundLotFixture;
@@ -294,6 +295,20 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
 
     await saveDraft(resultId, 2, { overallJudgmentCode: 'ACCEPTED', defects: [] }).expect(200);
     expect(await reasonsOf(resultId)).toEqual([]);
+  });
+
+  it('⛔ IQC 불합격 사유에 대분류를 실으면 400 defects[i].defectCodeId 이고 먼저 둔 사유는 그대로다(사용자 결정 2026-12-09)', async () => {
+    const { requestId } = await registerIqcLot(10);
+    const resultId = await draft(requestId, { acceptedQty: 0, rejectedQty: 10 });
+    await saveDraft(resultId, 1, { overallJudgmentCode: 'REJECTED', defects: [{ defectCodeId, defectQty: 10, defectDescription: '상세' }] }).expect(200);
+
+    const rejected = await saveDraft(resultId, 2, {
+      overallJudgmentCode: 'REJECTED',
+      defects: [{ defectCodeId, defectQty: 4 }, { defectCodeId: defectGroupId, defectQty: 6, defectDescription: '대분류' }],
+    }).expect(400);
+
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'defects[1].defectCodeId', code: 'INVALID' })]);
+    expect(await reasonsOf(resultId)).toEqual(['상세']);
   });
 
   /* #122 리뷰 m3 — 단말에서 온 계정 저장(Bearer 단말 토큰 + 세션)도 불량 기록의 귀속 작업자를 POST 처럼 푼다. */
@@ -761,7 +776,12 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
     defectLocationId = Number(defectLocation.location_id);
     const supplier = await prisma.partner.create({ data: { partner_code: SUPPLIER_CODE, partner_name: 'IQC흐름공급사' } });
     supplierId = Number(supplier.partner_id);
-    const code = await prisma.defect_code.create({ data: { defect_code: DEFECT_CODE, defect_name: 'IQC흐름불량' } });
+    // IQC 불합격 사유는 상세 코드만 받는다(사용자 결정 2026-12-09) — 대분류를 세우고 그 아래에 둔다.
+    const group = await prisma.defect_code.create({ data: { defect_code: `${DEFECT_CODE}-G`, defect_name: 'IQC흐름불량 대분류' } });
+    const code = await prisma.defect_code.create({
+      data: { defect_code: DEFECT_CODE, defect_name: 'IQC흐름불량', parent_defect_code_id: group.defect_code_id },
+    });
+    defectGroupId = Number(group.defect_code_id);
     defectCodeId = Number(code.defect_code_id);
     // 수입검사 공정은 시드가 세운다(`seedSystemProcesses`) — 없으면 불량 기록이 400 이다.
     await prisma.process.upsert({
@@ -869,7 +889,7 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
       `DELETE FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (${receipts})`,
       `DELETE FROM logistics.inbound_receipt WHERE plant_id IN (${plants})`,
       `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
-      `DELETE FROM quality.defect_code WHERE defect_code = '${DEFECT_CODE}'`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${DEFECT_CODE}%'`,
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.partner WHERE partner_code = '${SUPPLIER_CODE}'`,
       `DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`,

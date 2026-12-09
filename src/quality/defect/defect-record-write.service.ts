@@ -147,10 +147,11 @@ export class DefectRecordWriteService {
       if (!(row.defectQty > 0)) errors.push(field(`defects[${index}].defectQty`, ERROR_CODE.RANGE, '불량 수량은 0 보다 커야 합니다.'));
       const code = await this.prisma.defect_code.findUnique({
         where: { defect_code_id: BigInt(row.defectCodeId) },
-        select: { is_active: true },
+        select: { is_active: true, parent_defect_code_id: true },
       });
-      if (code === null || !code.is_active) {
-        errors.push(field(`defects[${index}].defectCodeId`, ERROR_CODE.INVALID, '사용할 수 없는 불량 코드입니다.'));
+      // 대분류는 묶음 머리다 — 생산 실적(`result-defect.ts`)과 같은 기준으로 사용 중인 상세 코드만 받는다(사용자 결정 2026-12-09).
+      if (code === null || !code.is_active || code.parent_defect_code_id === null) {
+        errors.push(field(`defects[${index}].defectCodeId`, ERROR_CODE.INVALID, '사용할 수 없는 불량 코드입니다 — 사용 중인 상세 코드여야 합니다.'));
       }
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
