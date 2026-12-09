@@ -159,7 +159,8 @@ describe('계약 커버리지', () => {
     // 출하 피킹 빼기 `:unpick`(omf-all-around#403): 674 → 675.
     // 검사기준 버전 원본 파일 붙이기·빼기(사용자 결정 2026-12-07): 675 → 677.
     // 자재 투입 취소 `:cancel`(omf-all-around#479): 677 → 678.
-    expect(registry.size).toBe(678);
+    // W/O 작업 기록 `work-log`(POP 작업 이력 · 사용자 결정 2026-12-09): 678 → 679.
+    expect(registry.size).toBe(679);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

@@ -114,9 +114,9 @@ export class WorkSessionQueryService {
 
   /**
    * `reasonName` 을 이벤트 목록 한 번에 모아 찾는다(N+1 방지, §8 ⭐). `code_value` 는 그룹을
-   * `code_group.group_code` 관계로 갖는다 — 스칼라 칸이 아니다(`assertCodeValues` 실측).
+   * `code_group.group_code` 관계로 갖는다 — 스칼라 칸이 아니다(`assertCodeValues` 실측). W/O 작업 기록도 같이 쓴다.
    */
-  private async loadReasonNames(rows: WorkSessionEventRow[]): Promise<Map<string, string>> {
+  async loadReasonNames(rows: Pick<WorkSessionEventRow, 'event_type_code' | 'reason_code'>[]): Promise<Map<string, string>> {
     const keys = new Set(rows.map(reasonKey).filter((key): key is string => key !== undefined));
     if (keys.size === 0) return new Map();
 

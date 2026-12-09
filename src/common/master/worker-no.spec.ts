@@ -64,8 +64,6 @@ const EXISTENCE_CHECKED = [
   'production/precheck-decision/precheck-decision.service.ts',
   'production/repair-execution/repair-execution-return.service.ts',
   'production/repair-execution/repair-execution.service.ts',
-  'production/work-session/work-session-end.service.ts',
-  'production/work-session/work-session-event.service.ts',
   'trace/serial-number/serial-number-create.service.ts',
 ];
 
@@ -81,6 +79,9 @@ const ID_RESOLVED = [
   'production/production-result/production-result.service.ts',
   // POP 마감의 주체 작업자(P-108).
   'production/work-order/work-order-close.service.ts',
+  // 세션 사건(종료 · 중단·재개)을 한 작업자가 사건에 남는다(`performed_worker_id` · 사용자 결정 2026-12-09).
+  'production/work-session/work-session-end.service.ts',
+  'production/work-session/work-session-event.service.ts',
   // 작업을 시작한 사람이 세션의 주작업자 행이 된다(P-88).
   'production/work-session/work-session.service.ts',
 ];

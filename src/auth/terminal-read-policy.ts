@@ -44,6 +44,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /trace/lots': ['POP', 'MOBILE'],
   'GET /logistics/shopfloor-receipts': ['POP'],
   'GET /production/work-orders/{workOrderId}': ['POP'],
+  // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다(아래 case).
+  'GET /production/work-orders/{workOrderId}/work-log': ['POP'],
   // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
@@ -237,6 +239,9 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/work-orders/{workOrderId}':
       await (workHistory ? historyWorkOrder(request.params.workOrderId) : ownWorkOrder(request.params.workOrderId, true));
+      break;
+    case 'GET /production/work-orders/{workOrderId}/work-log':
+      await historyWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}/wip-candidates':
       await inputWorkOrder(request.params.workOrderId);

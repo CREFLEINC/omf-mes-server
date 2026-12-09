@@ -99,6 +99,7 @@ describe('POP 작업 이력 (e2e)', () => {
     `/api/production/material-consumptions?workOrderId=${workOrderId}`,
   ];
   const flagged = (path: string) => `${path}${path.includes('?') ? '&' : '?'}workHistory=true`;
+  const workLogPath = (workOrderId: bigint) => `/api/production/work-orders/${workOrderId}/work-log`;
 
   it('마감 W/O 읽기 — workHistory=true 를 붙이면 단건·LOT·투입을 읽고, 붙이지 않으면 「마감됐습니다」 그대로다', async () => {
     const { workOrderId, lot, material } = await closedWithRecords();
@@ -122,15 +123,16 @@ describe('POP 작업 이력 (e2e)', () => {
 
   it('마감 W/O 읽기 — 취소·시작 전 W/O 와 배정되지 않은 공정의 W/O 는 workHistory=true 여도 못 읽는다', async () => {
     const pop = await fx.pop(`X-${fx.wip.next()}`, { can_start_work: true });
+    const scoped = (workOrderId: bigint) => [...paths(workOrderId).map(flagged), workLogPath(workOrderId)];
     const denied = async (workOrderId: bigint) => {
-      for (const path of paths(workOrderId)) await fx.asPop(fx.http().get(flagged(path)), pop).expect(401);
+      for (const path of scoped(workOrderId)) await fx.asPop(fx.http().get(path), pop).expect(401);
     };
     await denied(await withStatus('CANCELLED'));
     await denied(await withStatus('RELEASED'));
     await denied(await closedAt('oth_20', ago(1)));
     // 진행 중 W/O 는 붙여도 읽는다 — 이력 목록에 나오는 W/O 다.
     const inProgress = await withStatus('IN_PROGRESS');
-    for (const path of paths(inProgress)) await fx.asPop(fx.http().get(flagged(path)), pop).expect(200);
+    for (const path of scoped(inProgress)) await fx.asPop(fx.http().get(path), pop).expect(200);
   });
 
   it('재출력 — 마감된 W/O 의 생산 LOT 라벨을 POP 이 다시 발행한다', async () => {
@@ -143,5 +145,72 @@ describe('POP 작업 이력 (e2e)', () => {
     expect(first.body.items[0]).toMatchObject({ issueSeq: 1 });
     const again = await issue({ reissueReasonCode: 'DAMAGED' }).expect(201);
     expect(again.body.items[0]).toMatchObject({ issueSeq: 2, lotNo: lot.lot_no });
+  });
+
+  describe('작업 기록', () => {
+    const WORKER = { performedByName: 'PWH 작업자', performedByWorkerNo: 'PWH-WK' };
+    const sessions = '/api/production/work-sessions';
+    const post = (pop: PopTerminal, path: string, body: Record<string, unknown>) =>
+      fx.asPop(fx.http().post(path).set('Idempotency-Key', randomUUID()), pop).send(body);
+    const workLog = async (pop: PopTerminal, workOrderId: bigint) =>
+      (await fx.asPop(fx.http().get(workLogPath(workOrderId)), pop).expect(200)).body as Record<string, unknown>[];
+    /** POP 이 세션을 열고 중단까지 한 W/O. */
+    const stopped = async (pop: PopTerminal) => {
+      const { workOrderId, slots } = await fx.released('x_10', 100, 1);
+      const opened = await post(pop, sessions, { workOrderId: Number(workOrderId), startedAt: AT(1) }).expect(201);
+      const sessionId = opened.body.workSessionId as number;
+      const reason = await prisma.code_value.findFirstOrThrow({ where: { code_group: { group_code: 'WORK_SESSION_EVENT_REASON' }, is_active: true } });
+      await post(pop, `${sessions}/${sessionId}/events`, { eventTypeCode: 'STOP', occurredAt: AT(2), reasonCode: reason.code }).expect(201);
+      return { workOrderId, lot: slots[0], sessionId, reason };
+    };
+
+    it('시작·중단·재개·종료·마감을 차례로 내고 줄마다 한 사람과 단말을 싣는다 — 마감은 사건 시각이 더 늦어도 맨 끝이다', async () => {
+      const pop = await fx.pop(`G-${fx.wip.next()}`, { can_start_work: true });
+      const terminal = await prisma.terminal.findUniqueOrThrow({ where: { terminal_id: pop.terminalId } });
+      const { workOrderId, lot, sessionId, reason } = await stopped(pop);
+      await post(pop, `${sessions}/${sessionId}/events`, { eventTypeCode: 'RESUME', occurredAt: AT(3) }).expect(201);
+      await post(pop, `${sessions}/${sessionId}:end`, { endedAt: AT(4) }).expect(200);
+
+      const event = { ...WORKER, workSessionId: sessionId, sessionNo: 1, terminalCode: terminal.terminal_code };
+      const events = [
+        { entryTypeCode: 'START', occurredAt: AT(1), ...event },
+        { entryTypeCode: 'STOP', occurredAt: AT(2), reasonCode: reason.code, reasonName: reason.code_name, ...event },
+        { entryTypeCode: 'RESUME', occurredAt: AT(3), ...event },
+        { entryTypeCode: 'END', occurredAt: AT(4), ...event },
+      ];
+      expect(await workLog(pop, workOrderId)).toEqual(events);
+      // 시작 사건도 작업자를 칸에 남긴다 — 응답만 보면 주작업자로 채운 것과 구분되지 않는다.
+      const worker = await prisma.worker.findUniqueOrThrow({ where: { worker_no: pop.workerNo } });
+      const recorded = await prisma.work_session_event.findMany({ where: { work_session_id: BigInt(sessionId) }, select: { performed_worker_id: true } });
+      expect(recorded.map((row) => row.performed_worker_id)).toEqual(Array(4).fill(worker.worker_id));
+
+      await fx.result(workOrderId, lot.lot_id, 100, AT(5)).expect(201);
+      await post(pop, `/api/production/work-orders/${workOrderId}:close`, {}).set('If-Match', String(await fx.version(workOrderId))).expect(200);
+      // 단말 시계가 앞서 간 종료 사건 — 마감 시각보다 늦게 적혔다.
+      await prisma.work_session_event.updateMany({ where: { work_session_id: BigInt(sessionId), event_type_code: 'END' }, data: { occurred_at: new Date('2099-01-01T00:00:00.000Z') } });
+      const closed = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+      expect(await workLog(pop, workOrderId)).toEqual([
+        ...events.slice(0, 3),
+        { ...events[3], occurredAt: '2099-01-01T00:00:00.000Z' },
+        { entryTypeCode: 'CLOSE', occurredAt: closed.closed_at?.toISOString(), ...WORKER },
+      ]);
+    });
+
+    it('작업자 칸이 없던 옛 사건은 시작만 주작업자로 채우고, 관리웹 강제 종료·마감은 계정 이름을 싣는다', async () => {
+      const pop = await fx.pop(`O-${fx.wip.next()}`, { can_start_work: true });
+      const { workOrderId, lot, sessionId } = await stopped(pop);
+      await prisma.work_session_event.updateMany({ where: { work_session_id: BigInt(sessionId) }, data: { performed_worker_id: null } });
+      await fx.http().post(`${sessions}/${sessionId}:force-end`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ reason: '단말 고장' }).expect(200);
+      await fx.result(workOrderId, lot.lot_id, 100, AT(5)).expect(201);
+      expect((await fx.close(workOrderId)).status).toBe(200);
+
+      const [start, stop, forceEnd, close] = await workLog(pop, workOrderId);
+      expect(start).toMatchObject({ entryTypeCode: 'START', ...WORKER });
+      expect(stop).toMatchObject({ entryTypeCode: 'STOP' });
+      expect(stop).not.toHaveProperty('performedByName');
+      expect(forceEnd).toMatchObject({ entryTypeCode: 'FORCE_END', performedByName: 'PWH 검사', remarks: '단말 고장' });
+      expect(close).toMatchObject({ entryTypeCode: 'CLOSE', performedByName: 'PWH 검사' });
+      for (const entry of [forceEnd, close]) expect(entry).not.toHaveProperty('performedByWorkerNo');
+    });
   });
 });
