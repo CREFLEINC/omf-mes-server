@@ -159,7 +159,8 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-02-17(POP 작업 이력 · 사용자 결정 2026-12-09) — 146.
     // P-06-04(POP 라벨 발행 이력 · 사용자 결정 2026-12-09) — 147.
     // P-04-09(POP 출하 이력 · 사용자 결정 2026-12-09) — 148.
-    expect(response.body.items).toHaveLength(148);
+    // P-04-10(POP 검사 이력 · 사용자 결정 2026-12-09) — 149.
+    expect(response.body.items).toHaveLength(149);
     for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }
