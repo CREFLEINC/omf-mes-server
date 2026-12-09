@@ -1,7 +1,7 @@
 export { aliasOf } from './alias';
 export { assertCodeValues } from './code-reference';
 export type { CodeCheck } from './code-reference';
-export { day, optional, optionalDate, toDateString } from './column';
+export { day, optional, optionalDate, optionalText, toDateString } from './column';
 export { ERP_WAREHOUSE_GROUP, erpWarehouseName } from './erp-warehouse';
 export type { Editability } from './editability';
 export { givenCode, nextPlantCode } from './master-code';

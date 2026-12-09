@@ -12,6 +12,12 @@ export function optional<T>(column: string, value: T | undefined): Record<string
   return value === undefined ? {} : { [column]: value };
 }
 
+/** 선택 글 칸 — 빈 글은 「없음」(null)으로 넣는다. 화면이 「없으면 다른 이름」으로 대신 보이는 칸이라 빈 글이 남으면 이름이 비어 보인다. */
+export function optionalText(column: string, value: string | null | undefined): Record<string, unknown> {
+  if (value === undefined) return {};
+  return { [column]: value === null || value.trim() === '' ? null : value.trim() };
+}
+
 /** `@db.Date` 칸. 계약은 `format: date` 문자열로 주고받는다. */
 export function optionalDate(
   column: string,

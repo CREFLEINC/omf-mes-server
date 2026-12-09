@@ -160,6 +160,7 @@ export class ReferenceService {
         parentLineId: row.parent_line_id === null ? null : Number(row.parent_line_id),
         lineCode: row.line_code,
         lineName: row.line_name,
+        nameVi: row.name_vi,
         lineTypeCode: row.line_type_code,
         isActive: row.is_active,
         // 4M 이 라인을 고를 때 W/O 기본 위치를 이 값으로 채운다.
