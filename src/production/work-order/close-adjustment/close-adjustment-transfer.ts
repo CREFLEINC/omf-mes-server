@@ -1,6 +1,11 @@
+import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
+import { NumberingService } from '../../../core/numbering';
+import { localDate } from '../../../planning/production-plan/plan-window';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { loadIssuedLots } from '../issued-lots';
 import { bomComponents } from '../release-plan';
 import { inputStateOf } from './close-adjustment-rules';
@@ -79,4 +84,36 @@ export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: big
   if (tally === undefined) return;
   const touched = inputStateOf(tally) !== 'NONE' || [tally.fieldReturn, tally.warehouseReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
   if (touched) throw new ConflictException('user', TRANSFER_MESSAGES.IN_USE, { code: 'TRANSFER_IN_USE' });
+}
+
+const logger = new Logger('TransferRepick');
+
+/**
+ * 넘김이 취소되면 받은 W/O 의 요청이 그만큼 다시 창고에서 나가야 한다 — 열린 지시가 없는 배포 요청마다 피킹 지시를 한 장 더
+ * 낸다(W/O 배포 자재 부족 개편 ⑤ 와 같은 방식 · 집을 LOT 이 없으면 아무것도 쓰지 않는다). 취소는 이미 끝난 뒤라 여기서
+ * 실패해도 되돌리지 않는다 — 로그만 남기고 다음 계기(보충 수령 · 지시서 완료)에 다시 본다. 요청마다 자기 트랜잭션이다(채번이 밖).
+ */
+export async function repickAfterTransferCancel(
+  deps: { prisma: PrismaService; numbering: NumberingService; repicker: MaterialIssueRepicker }, workOrderId: bigint, appUserId: number | null,
+): Promise<void> {
+  const requests = await deps.prisma.material_issue_request.findMany({
+    where: { work_order_id: workOrderId, status_code: 'REGISTERED', closed_at: null, whole_lot: true },
+    orderBy: { material_issue_request_id: 'asc' },
+    select: { material_issue_request_id: true, source_warehouse: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } },
+  });
+  for (const request of requests) {
+    const source = request.source_warehouse;
+    if (source === null) continue;
+    try {
+      // 열린 지시가 있으면 그 지시가 남은 양을 맡는다 — 번호를 받기 전에 걸러 결번을 줄인다.
+      const open = await deps.prisma.picking_order.count({
+        where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: request.material_issue_request_id, status_code: 'REGISTERED' },
+      });
+      if (open > 0) continue;
+      const no = await deps.numbering.next('PICKING_ORDER', source.plant_id, localDate(new Date(), source.plant.timezone_code));
+      await deps.prisma.$transaction((tx: Prisma.TransactionClient) => deps.repicker.repick(tx, request.material_issue_request_id, no, appUserId));
+    } catch (error) {
+      logger.warn(`넘김 취소 뒤 피킹 다시 내기 실패(요청 ${request.material_issue_request_id}) — ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
