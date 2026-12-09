@@ -50,7 +50,7 @@ export interface MaterialIssueRequestQuery {
   destinationWarehouseId?: unknown;
   itemId?: unknown;
   replenishmentStatus?: unknown;
-  // 피처 021 FR-023a — 출고 완료일 정렬(계약 enum 이 두 값만 받는다). 없으면 id 역순.
+  // 피처 021 FR-023a — 출고 완료일·출고 작업일 정렬(계약 enum 이 네 값만 받는다). 없으면 id 역순.
   sort?: string;
   // 피처 021 FR-023b — 출고 완료일 하나(YYYY-MM-DD). 없으면 거르지 않는다.
   issueCompletedDate?: string;
@@ -59,6 +59,15 @@ export interface MaterialIssueRequestQuery {
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 공장을 주지 않은 생산일 조건은 현장(하노이) 날짜로 푼다 — 지금 공장은 모두 UTC+7(계약 설명). */
 const SITE_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+/** 기본은 PK 역순(§8-1 · PK 가 유일해 페이지 경계가 흔들리지 않는다). 출고 작업일 정렬도 같은 날은 PK 역순으로 잇는다. */
+function orderOf(sort: string | undefined): Prisma.material_issue_requestOrderByWithRelationInput[] {
+  const byId = { material_issue_request_id: 'desc' } as const;
+  if (sort === 'issueWorkDate,desc' || sort === 'issueWorkDate,asc') {
+    return [{ issue_work_date: { sort: sort.endsWith('asc') ? 'asc' : 'desc', nulls: 'last' } }, byId];
+  }
+  return [byId];
+}
 
 /**
  * 자재 출고요청 목록·상세(화면 `M-01-08`).
@@ -79,8 +88,7 @@ export class MaterialIssueRequestQueryService {
       this.prisma.material_issue_request.findMany({
         where,
         include: DERIVED_INCLUDE,
-        // 계약 침묵 — PK 역순이다(§8-1 · PK 가 유일해 페이지 경계가 흔들리지 않는다).
-        orderBy: { material_issue_request_id: 'desc' },
+        orderBy: orderOf(query.sort),
         skip: page.skip,
         take: page.take,
       }),

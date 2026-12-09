@@ -85,6 +85,32 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     expect(idsOf(other.body)).not.toContain(Number(row.material_issue_request_id));
   });
 
+  it('출고 작업일 정렬 — desc/asc, 작업일 없는 요청은 맨 뒤, 같은 날은 id 역순, 쪽을 나눠도 이어진다 (W-02-11 · 12-09)', async () => {
+    const { a, lineId } = await line([['X', 100]]);
+    const early = fx.nextWeekday('P1', 2);
+    const late = fx.nextWeekday('P1', 2, 14);
+    const idOf = async (productionDate: string) => Number((await made(lineId, 'X20', productionDate)).row.material_issue_request_id);
+    const first = await idOf(early);
+    const sameA = await idOf(late);
+    const sameB = await idOf(late);
+    const undated = await idOf(early);
+    // 이 기능 전 요청처럼 출고 작업일이 없다.
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: BigInt(undated) }, data: { issue_work_date: null } });
+    const sorted = async (sort: string, page = 1, size = 100) => (await list({ sourceWarehouseId: Number(a.warehouseId), sort, page, size })).body;
+    const order = (body: { items: { materialIssueRequestId: number }[] }) => body.items.map((i) => i.materialIssueRequestId);
+
+    const desc = await sorted('issueWorkDate,desc');
+    expect(order(desc)).toEqual([sameB, sameA, first, undated]);
+    const dates = desc.items.map((i: { issueWorkDate: string | null }) => i.issueWorkDate);
+    expect(dates[0]).toBe(dates[1]);
+    expect(dates[1] > dates[2]).toBe(true);
+    expect(dates[3]).toBeNull();
+    expect(order(await sorted('issueWorkDate,asc'))).toEqual([first, sameB, sameA, undated]);
+
+    const paged = [...order(await sorted('issueWorkDate,asc', 1, 2)), ...order(await sorted('issueWorkDate,asc', 2, 2))];
+    expect(paged).toEqual([first, sameB, sameA, undated]);
+  });
+
   it('displayStatus 다섯 — 대기·배포·진행 중·완료(닫힘 사유)·취소, 줄이 모두 0 인 배포 요청은 배포', async () => {
     const { a, lineId } = await line([['X', 50], ['Y', 100], ['Z', 100]]);
     const waiting = await made(lineId, 'X20', fx.nextWeekday('P1', 1));
