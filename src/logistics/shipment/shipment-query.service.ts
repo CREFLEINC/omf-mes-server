@@ -31,7 +31,7 @@ const ALLOCATION_SQL = `SELECT a.shipment_lot_allocation_id, a.shipment_line_id,
                                          WHERE gi.source_document_type_code = 'SHIPMENT' AND gi.source_document_id = s.shipment_id
                                            AND gil.lot_id = a.lot_id AND gil.issue_qty = a.allocated_qty
                                          ORDER BY gil.goods_issue_line_id LIMIT 1)) AS warehouse_id,
-              i.item_code, lt.lot_no,
+              i.item_code, i.item_name, lt.lot_no,
               (SELECT x.management_code FROM logistics.shipment_request_lot x
                 WHERE x.shipment_id = s.shipment_id AND x.lot_id = a.lot_id LIMIT 1) AS management_code
          FROM logistics.shipment_lot_allocation a

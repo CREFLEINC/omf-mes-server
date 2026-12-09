@@ -1382,7 +1382,7 @@
      "shipment"
     ],
     "summary": "출하 목록",
-    "description": "W-04-02·W-04-04·W-04-12 가 함께 쓴다. 기간 필수(L-3) ⭐ 피처 012 D-11: W-04-02 「출하」 칸도 부른다(출하 내역 W-04-12 화면은 없앴다). ⭐ 피처 012 R-5(omf-all-around#331): 단말 범위 — 창고 있는 출하는 출하 창고가 단말 공장(창고 지정 단말은 그 창고), 창고 없는 POP 완료 출하는 «출고 전표» 창고 중 하나라도 단말 공장(창고 지정 단말은 그 창고)이면 보인다.",
+    "description": "W-04-02·W-04-04·W-04-12 가 함께 쓴다. 기간 필수(L-3) ⭐ 피처 012 D-11: W-04-02 「출하」 칸도 부른다(출하 내역 W-04-12 화면은 없앴다). ⭐ 피처 012 R-5(omf-all-around#331): 단말 범위 — 창고 있는 출하는 출하 창고가 단말 공장(창고 지정 단말은 그 창고), 창고 없는 POP 완료 출하는 «출고 전표» 창고 중 하나라도 단말 공장(창고 지정 단말은 그 창고)이면 보인다. ⭐ POP 「출하 이력」(P-04-09 · 사용자 결정 2026-12-09)도 이 목록을 sort=shippedAtDesc 로 읽는다.",
     "parameters": [
      {
       "name": "shipmentRequestId",
@@ -1486,10 +1486,11 @@
        "example": "shippedAt",
        "enum": [
         "shippedAt",
-        "shipmentNo"
+        "shipmentNo",
+        "shippedAtDesc"
        ]
       },
-      "description": "경과일 긴 순이 기본이다. 근거: W-04-12 §5-7\n\n서버 구현 기준 허용 키는 shippedAt·shipmentNo다(통보 219)."
+      "description": "경과일 긴 순이 기본이다. 근거: W-04-12 §5-7\n\n서버 구현 기준 허용 키는 shippedAt·shipmentNo·shippedAtDesc다(통보 219). shippedAt·shipmentNo 는 오름차순이고, shippedAtDesc 는 출하 시각 최신순이다 — POP 「출하 이력」(P-04-09 · 사용자 결정 2026-12-09)이 쓴다. 어느 쪽이든 같은 값은 shipmentId 로 같은 방향으로 가른다."
      },
      {
       "name": "page",
@@ -1691,7 +1692,7 @@
      "shipment"
     ],
     "summary": "출하 한 건",
-    "description": "라인과 LOT 배분을 함께 내린다 — genealogy 종결점이다 ⭐ 피처 012 D-11: W-04-02 상세 「출하」 칸이 이 상세를 그대로 쓴다.",
+    "description": "라인과 LOT 배분을 함께 내린다 — genealogy 종결점이다 ⭐ 피처 012 D-11: W-04-02 상세 「출하」 칸이 이 상세를 그대로 쓴다. ⭐ 단말 범위(사용자 결정 2026-12-09 · POP 「출하 이력」 P-04-09): 출하 창고가 단말 공장이면 읽는다. 창고 없는 POP 완료 출하는 목록과 같이 «출고 전표» 창고 중 하나라도 단말 공장(창고 지정 단말은 그 창고)이면 읽는다. 그 밖은 401 이다.",
     "security": [
      {
       "omfSession": []
@@ -5054,6 +5055,12 @@
       "description": "화면에 그대로 그리는 품목 코드. ⛔ 화면이 itemId→코드 대응을 따로 조회하지 않는다 — 계약이 표시 문자열까지 내려 준다(공유계약 A-10 보강 · W-02-06 ProductionOrderChangedField.label 과 같은 형태)",
       "x-no-code-key": "코드 그룹이 아니다 — 개체 «식별자»다(공유계약 A-16 · 2026-09-02 판정). 품목 마스터의 행을 가리킨다 — Item.itemCode 가 같은 판정으로 이미 닫혔다. ⛔ 코드 사전 키를 붙이지 않는다 — 값의 목록을 공통코드가 갖는다는 뜻이 되어, 실제로 마스터 표가 갖는 행 목록과 두 벌이 된다(L-2-1)."
      },
+     "itemName": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "화면에 그대로 그리는 품목 이름 — itemCode 와 같이 계약이 표시 문자열까지 내려 준다(POP 「출하 이력」 P-04-09 의 LOT 표 · 사용자 결정 2026-12-09)",
+      "example": "샘플 품목"
+     },
      "lotId": {
       "type": "integer",
       "format": "int64",
@@ -5103,7 +5110,8 @@
      "warehouseId",
      "allocatedQty",
      "uomId",
-     "oqcPassed"
+     "oqcPassed",
+     "itemName"
     ],
     "description": "출하 LOT 배분 — genealogy 종결점이다. ⛔ 등록 경로를 두지 않는다 — 출하 처리가 shipment·shipment_line 과 한 트랜잭션으로 만든다(W-04-04 §5 · 공유계약 B-8). shipment_line_id 가 NOT NULL 이라 출하보다 먼저 생길 수 없다"
    },

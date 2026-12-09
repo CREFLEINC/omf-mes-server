@@ -126,7 +126,13 @@ export async function assertTerminalLogisticsScope(
     { goods_receipt_line: { goods_receipt: { plant_id: plant } } },
     { goods_receipt_line_id: null, location_putaway_task_from_location_idTolocation: { warehouse: { plant_id: plant } } },
   ] }, select: { putaway_task_id: true } }));
-  const shipment = async (v: unknown) => check(await prisma.shipment.findFirst({ where: { shipment_id: id(v), warehouse: { plant_id: plant } }, select: { shipment_id: true } }));
+  // 창고 없는 POP 완료 출하(피처 012 R-5)는 목록(`shipmentWhereSql`)처럼 출고 전표 창고로 본다 — 창고 지정 단말은 그 창고의 전표만.
+  const shipment = async (v: unknown) => check(
+    await prisma.shipment.findFirst({ where: { shipment_id: id(v), warehouse: { plant_id: plant } }, select: { shipment_id: true } })
+    ?? await prisma.goods_issue.findFirst({
+      where: { source_document_type_code: 'SHIPMENT', source_document_id: id(v), warehouse: { plant_id: plant }, ...(terminal.warehouseId == null ? {} : { source_warehouse_id: terminal.warehouseId }) },
+      select: { goods_issue_id: true },
+    }));
   // 지시서 범위(피처 012 R-2) — 피킹은 줄 범위(줄 창고의 공장·단말 창고, 옛 줄은 이행 공장), POP 은 사업부 범위.
   const lineScope = lineInTerminalScopeWhere({ plantId: plant, warehouseId: terminal.warehouseId ?? null });
   const pickableLine = async (requestId: unknown, lineId: unknown) => check(await prisma.shipment_request_line.findFirst({

@@ -15,6 +15,7 @@ function row(overrides: Partial<ShipmentAllocationRow> = {}): ShipmentAllocation
     shipment_line_id: 201n,
     item_id: 41n,
     item_code: 'ABC-123',
+    item_name: '샘플 품목',
     lot_id: 61n,
     lot_no: 'LOT-0001',
     warehouse_id: 31n,

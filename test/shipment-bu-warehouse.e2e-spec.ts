@@ -508,6 +508,32 @@ describe('피처 012 출하 지시서 사업부·줄 출고 창고 (e2e)', () =>
       expect((listed.body.items as { shipmentId: number }[]).map((row) => row.shipmentId)).toContain(completed.shipmentId);
     });
 
+    it('POP 출하 이력(P-04-09) — 목록에 보이는 단말은 상세도 읽고 배분 줄에 품목명이 실린다, 최신순은 늦게 나간 출하가 위다', async () => {
+      // 창고 C(P1)에서만 나간 출하 — 앞 출하보다 한 시간 늦게 완료한다.
+      const made = await f.made([{ allocated: 5, warehouse: 'C', item: 'G' }]);
+      await pick(made, 0, (await f.lot([{ warehouse: 'C', qty: 5 }], 'G')).lotId, 'PDA_P1');
+      const later = (await f.asTerminal(f.http().post(`/api/logistics/shipment-requests/${made.requestId}:complete`), 'POP_P1')
+        .set('Idempotency-Key', randomUUID()).send({ businessDate: '2026-11-20', occurredAt: '2026-11-20T06:00:00.000Z' }).expect(200)).body.shipmentId as number;
+      const detail = (shipmentId: number, terminal: TerminalKey) => f.asTerminal(f.http().get(`/api/logistics/shipments/${shipmentId}`), terminal);
+
+      // 창고 A·B 에서 나간 출하 — 두 공장의 POP 과 창고 A 지정 POP 이 읽는다. 다른 사업부 POP 은 못 읽는다.
+      for (const terminal of ['POP_P1', 'POP_P1A'] as const) await detail(completed.shipmentId, terminal).expect(200);
+      await detail(completed.shipmentId, 'POP_P3').expect(401);
+      // 창고 C 에서만 나간 출하 — 창고 A 지정 POP 의 목록에 없으니 상세도 못 읽는다.
+      await detail(later, 'POP_P1').expect(200);
+      await detail(later, 'POP_P1A').expect(401);
+
+      const body = (await detail(completed.shipmentId, 'POP_P2').expect(200)).body as { lines: { allocations: { itemCode: string; itemName: string }[] }[] };
+      expect(body.lines.flatMap((line) => line.allocations.map((row) => [row.itemCode, row.itemName])))
+        .toEqual([['BWE2E-G', '사업부출하품목G'], ['BWE2E-G', '사업부출하품목G']]);
+
+      const order = async (sort?: string) => ((await f.asTerminal(f.http().get('/api/logistics/shipments'), 'POP_P1')
+        .query({ shipDateFrom: '2026-11-20', shipDateTo: '2026-11-20', size: 200, ...(sort === undefined ? {} : { sort }) }).expect(200)).body.items as { shipmentId: number }[])
+        .map((row) => row.shipmentId).filter((shipmentId) => [completed.shipmentId, later].includes(shipmentId));
+      expect(await order('shippedAtDesc')).toEqual([later, completed.shipmentId]);
+      expect(await order()).toEqual([completed.shipmentId, later]);
+    });
+
     it('US3-5 사업부 안 POP 은 OQC 화면에서 지시서(줄 창고·공장)를 열고, 다른 사업부 POP 은 열지도 결과를 넣지도 못한다', async () => {
       const made = await f.made([{ allocated: 10, warehouse: 'A' }, { allocated: 5, warehouse: 'B' }]);
       const body = (await f.asTerminal(f.http().get(`/api/logistics/shipment-requests/${made.requestId}`), 'POP_P2').expect(200)).body as RequestBody;

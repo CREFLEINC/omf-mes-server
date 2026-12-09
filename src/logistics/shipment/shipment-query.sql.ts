@@ -56,13 +56,15 @@ export const PICKED_ONLY_SQL = `(EXISTS (SELECT 1 FROM logistics.shipment_reques
 
 /**
  * 계약이 정렬 키 «목록»을 안 줬다 — 「경과일 긴 순이 기본이다」 한 문장뿐이다.
- * ⇒ 둘로 닫고 그 밖은 400 `INVALID`(§2 2단계 기준 2 — 거부하는 쪽).
+ * ⇒ 셋으로 닫고 그 밖은 400 `INVALID`(§2 2단계 기준 2 — 거부하는 쪽).
  * ⛔ `customerId` 를 넣지 않는다 — `shipment` 의 칸이 «아니라» `shipment_request` 조인이라
  * 정렬 축으로 열면 바깥 질의가 조인을 끌고 와야 한다(통보 219 ⓒ).
  */
-const SORT_COLUMNS: Record<string, string> = {
-  shippedAt: 's.shipped_at',
-  shipmentNo: 's.shipment_no',
+const SORT_ORDERS: Record<string, string> = {
+  shippedAt: 's.shipped_at ASC, s.shipment_id ASC',
+  shipmentNo: 's.shipment_no ASC, s.shipment_id ASC',
+  // POP 「출하 이력」(P-04-09 · 사용자 결정 2026-12-09) — 최근 출하가 위다.
+  shippedAtDesc: 's.shipped_at DESC, s.shipment_id DESC',
 };
 
 /**
@@ -167,10 +169,10 @@ export function whereSql(query: ShipmentFilters): BuiltWhere {
  */
 export function orderBySql(sort: string | undefined): string {
   const key = sort ?? 'shippedAt';
-  if (!Object.prototype.hasOwnProperty.call(SORT_COLUMNS, key)) {
+  if (!Object.prototype.hasOwnProperty.call(SORT_ORDERS, key)) {
     throw one(
-      field('sort', ERROR_CODE.INVALID, `정렬은 ${Object.keys(SORT_COLUMNS).join(' · ')} 둘뿐입니다.`),
+      field('sort', ERROR_CODE.INVALID, `정렬은 ${Object.keys(SORT_ORDERS).join(' · ')} 셋뿐입니다.`),
     );
   }
-  return `${SORT_COLUMNS[key]} ASC, s.shipment_id ASC`;
+  return SORT_ORDERS[key];
 }
