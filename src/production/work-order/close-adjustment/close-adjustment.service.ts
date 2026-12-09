@@ -16,7 +16,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
-import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, shapeError } from './close-adjustment-rules';
+import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, remainingQty, shapeError } from './close-adjustment-rules';
+import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
@@ -36,6 +37,8 @@ export interface CloseAdjustmentCreate {
   businessDate?: string;
   /** 남은 생산 LOT 되돌림 — 도착지. 없으면 그 LOT 을 만든 W/O 의 생산품 입고 위치(WAREHOUSE). */
   destination?: LotReturnDestination;
+  /** 넘김 — 받는 W/O(같은 라인 · 배포됨). 넘김에만 적는다. */
+  toWorkOrderId?: number;
 }
 
 /** 단말(POP 반납 처리) 또는 관리웹 계정 — 계정은 권한 목록을 함께 든다(현장 반납 화면 권한만 있으면 현장 반납만). */
@@ -53,7 +56,7 @@ interface Judged {
  * 최종 마감 소모 조정 기록(피처 020 FR-007·009·022a·025·026 · contracts §3) — 019 반납 입고 틀:
  * 형식 → 멱등 재생 → 트랜잭션 밖 판정(400·409 를 미리) → `idempotency.run` → W/O `FOR SHARE`(최종 마감과 줄 세우기)·LOT
  * `FOR NO KEY UPDATE`(같은 LOT 의 현장 반납·019 반납과 줄 세우기) → 다시 판정 → INSERT·감사.
- * ⛔ 현장 반납·폐기·투입 확인은 재고를 움직이지 않는다. 채움은 재고를 줄이고, 남은 생산 LOT 되돌림은 재고를 되돌린다.
+ * ⛔ 현장 반납·폐기·투입 확인·넘김은 재고를 움직이지 않는다. 채움은 재고를 줄이고, 남은 생산 LOT 되돌림은 재고를 되돌린다.
  */
 @Injectable()
 export class CloseAdjustmentService {
@@ -67,8 +70,10 @@ export class CloseAdjustmentService {
   async list(workOrderId: number, kind?: string): Promise<{ items: CloseAdjustmentView[] }> {
     const id = BigInt(workOrderId);
     if ((await this.prisma.work_order.count({ where: { work_order_id: id } })) === 0) throw new NotFoundException('없는 MES W/O 입니다.');
+    // 받은 넘김도 함께 낸다 — 그 줄은 `toWorkOrderId` 가 이 W/O 다.
     const rows = await this.prisma.work_order_close_adjustment.findMany({
-      where: { work_order_id: id, ...(kind === undefined ? {} : { kind_code: kind }) }, orderBy: { work_order_close_adjustment_id: 'desc' },
+      where: { OR: [{ work_order_id: id }, { to_work_order_id: id }], ...(kind === undefined ? {} : { kind_code: kind }) },
+      orderBy: { work_order_close_adjustment_id: 'desc' },
     });
     const names = await loadCloseAdjustmentNames(this.prisma as unknown as Db, rows);
     return { items: rows.map((row) => closeAdjustmentView(row, names)) };
@@ -79,6 +84,10 @@ export class CloseAdjustmentService {
   ): Promise<CloseAdjustmentView> {
     const shape = shapeError(input.kind, input.qty, input.reason);
     if (shape !== null) throw one(field(shape.field, ERROR_CODE.INVALID, shape.message));
+    const transfer = input.kind === ADJUSTMENT_KIND.TRANSFER;
+    if (transfer !== (input.toWorkOrderId !== undefined)) {
+      throw one(field('toWorkOrderId', ERROR_CODE.INVALID, transfer ? TRANSFER_MESSAGES.TARGET_REQUIRED : TRANSFER_MESSAGES.TARGET_ONLY_TRANSFER));
+    }
     assertKindAllowed(input.kind, actor);
     const context = idempotencyContextOf(request, HttpStatus.CREATED, conflictCode);
     const replay = await this.idempotency.replayExisting<CloseAdjustmentView>(context);
@@ -105,6 +114,7 @@ export class CloseAdjustmentService {
           ...(body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM ? {} : { qty: new Prisma.Decimal(body.qty as number), uom_id: judged.uomId }),
           reason_text: body.reason?.trim() === '' ? null : body.reason?.trim() ?? null,
           ...(body.kind === ADJUSTMENT_KIND.FILL ? { stock_posted: ledger !== null } : {}),
+          ...(body.toWorkOrderId === undefined ? {} : { to_work_order_id: BigInt(body.toWorkOrderId) }),
           ...(ledger === null ? {} : { inventory_transaction_id: ledger.id, posting_business_date: new Date(`${ledger.businessDate}T00:00:00.000Z`) }),
           terminal_kind_code: terminal ? 'POP' : null, worker_id: actor.workerId ?? null,
           created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
@@ -138,6 +148,10 @@ export class CloseAdjustmentService {
     }
     return (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK, conflictCode), async (tx) => {
       await assertNotFinalized(tx, id, actionOf(target.kind_code as AdjustmentKind));
+      if (target.to_work_order_id !== null) {
+        await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${target.lot_id} FOR NO KEY UPDATE`;
+        await assertTransferCancellable(tx, target.to_work_order_id, target.lot_id);
+      }
       const updated = await tx.work_order_close_adjustment.updateMany({
         where: { work_order_close_adjustment_id: target.work_order_close_adjustment_id, cancelled_at: null },
         data: { cancelled_at: new Date(), cancelled_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId) },
@@ -162,7 +176,7 @@ export class CloseAdjustmentService {
     })).body;
   }
 
-  /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 모자람·재고(409). */
+  /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 모자람·재고(409), 넘김은 상한 뒤 받는 W/O(400). */
   private async judge(db: Db, workOrderId: bigint, body: CloseAdjustmentCreate, lock: boolean): Promise<Judged> {
     await assertNotFinalized(db, workOrderId, actionOf(body.kind));
     const lot = await db.lot.findUnique({
@@ -192,10 +206,23 @@ export class CloseAdjustmentService {
     const facts = await loadIssuedLots(db, workOrderId);
     const issued = facts.lots.find((row) => row.lotId === lot.lot_id);
     const judged = { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: lot.plant_id, issued, timezone: '' };
-    if (issued === undefined || issued.tally.issued.lessThanOrEqualTo(0)) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_ISSUED));
+    // 넘겨받은 LOT 도 이 W/O 가 가진 것이다 — 출고가 없어도 반납·폐기·투입 확인·다시 넘김을 받는다.
+    if (issued === undefined || issued.tally.issued.plus(issued.tally.transferredIn).lessThanOrEqualTo(0)) {
+      throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_ISSUED));
+    }
     if (body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM) {
       if (!facts.inputScan) throw one(field('kind', ERROR_CODE.STATE_LOCKED, ADJUSTMENT_MESSAGES.INPUT_SCAN_OFF));
       if (inputStateOf(issued.tally) !== 'NONE') throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CONFIRMED, { code: 'ALREADY_CONFIRMED' });
+      return judged;
+    }
+    if (body.kind === ADJUSTMENT_KIND.TRANSFER) {
+      // LOT 하나는 한 번에 한 곳으로만 — 살아 있는 넘김이 있으면 보낸 넘김이 0 보다 크다.
+      if (issued.tally.transferredOut.greaterThan(0)) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
+      const left = remainingQty(issued.tally);
+      if (new Prisma.Decimal(body.qty as number).greaterThan(left)) {
+        throw new ConflictException('user', TRANSFER_MESSAGES.exceeded(left.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: left.toNumber() } });
+      }
+      await assertTransferTarget(db, workOrderId, BigInt(body.toWorkOrderId as number), lot.item_id, lock);
       return judged;
     }
     const available = exceeds(issued.tally, body.kind as 'FIELD_RETURN' | 'SCRAP', new Prisma.Decimal(body.qty as number));
@@ -258,9 +285,10 @@ export class CloseAdjustmentService {
 
 const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
 
-/** 현장 POP·현장 반납 화면 권한만 있는 계정은 현장 반납만(FR-026 · contracts §3). 최종 마감 권한은 넷 다. */
+/** 현장 POP 은 현장 반납과 넘김만, 현장 반납 화면 권한만 있는 계정은 현장 반납만(FR-026 · contracts §3). 최종 마감 권한은 전부. */
 function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentActor): void {
   if (kind === ADJUSTMENT_KIND.FIELD_RETURN) return;
+  if (kind === ADJUSTMENT_KIND.TRANSFER && actor.terminalAudit !== undefined) return;
   if (actor.terminalAudit === undefined && (actor.permissions ?? []).includes(FINAL_PERMISSION)) return;
   const message = actor.terminalAudit === undefined ? '최종 마감 권한(W-02-05-FINAL)이 없습니다.' : ADJUSTMENT_MESSAGES.TERMINAL_KIND;
   throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message }]);

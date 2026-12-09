@@ -105,7 +105,7 @@ export const ADJUSTMENT_MESSAGES = {
   exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
   ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
   INPUT_SCAN_OFF: '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다',
-  TERMINAL_KIND: '현장 POP 은 현장 반납만 등록할 수 있습니다',
+  TERMINAL_KIND: '현장 POP 은 현장 반납과 넘김만 등록할 수 있습니다',
   NOT_OWN: '이 단말이 등록한 현장 반납만 취소할 수 있습니다',
   ALREADY_CANCELLED: '이미 취소된 기록입니다',
   NOT_SHORT: '이 품목은 모자라지 않습니다',
