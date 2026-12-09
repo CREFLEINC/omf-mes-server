@@ -1,6 +1,6 @@
 /**
- * 재공 재고 e2e 의 바탕 — `WipLotFixture` 공장의 재공창고와, 재공 위치를 적은 X(공정 하나 · 생산 LOT) W/O.
- * 재공 위치는 배포가 채우기 전이라 여기서 직접 적는다 — 스위치(배포가 채움)가 들어오기 전의 대역이다.
+ * 재공 재고 e2e 의 바탕 — `WipLotFixture` 공장의 재공창고와, 그 공장에서 배포한 X(공정 하나 · 생산 LOT) W/O.
+ * 재공 위치는 배포가 적는다 — 재공창고가 있는 공장의 마지막 공정 W/O 다.
  */
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { WipLotFixture } from './wip-lot-fixture';
@@ -25,6 +25,7 @@ export async function ensureInProcessWarehouse(prisma: PrismaService, fx: WipLot
 
 export async function inProcessWorkOrder(prisma: PrismaService, fx: WipLotFixture, place: InProcessPlace, orderQty: number, lotSize: number) {
   const released = await fx.releasedWorkOrder('x_10', orderQty, lotSize);
-  await prisma.work_order.update({ where: { work_order_id: released.workOrderId }, data: { in_process_location_id: place.locationId } });
+  const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: released.workOrderId }, select: { in_process_location_id: true } });
+  if (row.in_process_location_id !== place.locationId) throw new Error(`배포가 재공 위치를 적지 않았다: W/O ${released.workOrderId}`);
   return released;
 }

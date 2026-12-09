@@ -60,6 +60,18 @@ export async function findArrivalLocationId(db: Db, warehouseId: bigint): Promis
   return (await arrivalOf(db, warehouseId)).locationId;
 }
 
+/**
+ * 공장의 재공 위치 — 활성 재공창고(공장에 하나 · 창고 등록이 지킨다)의 입고 위치. 재공창고가 없는 공장은 null 이다 — 재공창고를
+ * 만드는 것이 「이 공장의 생산품은 창고에 넣기 전까지 재공에 있다」의 스위치다(사용자 결정 2026-12-08).
+ */
+export async function plantInProcessLocationId(db: Db, plantId: bigint): Promise<bigint | null> {
+  const warehouse = await db.warehouse.findFirst({
+    where: { plant_id: plantId, warehouse_type_code: IN_PROCESS_WAREHOUSE, is_active: true },
+    select: { warehouse_id: true }, orderBy: { warehouse_id: 'asc' },
+  });
+  return warehouse === null ? null : findArrivalLocationId(db, warehouse.warehouse_id);
+}
+
 async function arrivalOf(db: Db, warehouseId: bigint): Promise<{ role: string; locationId: bigint | null }> {
   const role = (await isDividedWarehouse(db, warehouseId)) ? PUTAWAY_STAGING : WAREHOUSE_WHOLE;
   const row = await db.location.findFirst({

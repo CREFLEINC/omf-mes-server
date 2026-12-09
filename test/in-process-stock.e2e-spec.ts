@@ -92,8 +92,9 @@ describe('재공 재고 — 실적이 재공창고에 생산 LOT 재고를 잡�
     expect(await ledgerOf(second.body.productionResultId)).toHaveLength(1);
   });
 
-  it('재공 위치가 없는 W/O 는 재고를 만들지 않는다', async () => {
+  it('재공 위치가 없는 W/O(재공창고를 두기 전에 배포한 W/O)는 재고를 만들지 않는다', async () => {
     const { workOrderId, lots } = await fx.releasedWorkOrder('x_10', 10, 10);
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { in_process_location_id: null } });
 
     const response = await fx.result(workOrderId, lots[0].lot_id, 10, '2026-11-25T03:00:00.000Z').expect(201);
 

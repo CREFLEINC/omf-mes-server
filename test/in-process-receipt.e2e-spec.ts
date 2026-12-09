@@ -120,12 +120,12 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
   });
 
   it('재공창고로는 입고할 수 없다', async () => {
-    const { workOrderId, lots } = await fx.releasedWorkOrder('x_10', 10, 10);
+    const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     await fx.result(workOrderId, lots[0].lot_id, 10, '2026-11-25T03:00:00.000Z').expect(201);
 
     const response = await receipt(lots[0].lot_id, 10, inProcess).expect(400);
 
     expect(response.body.errors[0]).toMatchObject({ field: 'warehouseId', code: 'INVALID' });
-    expect(await stock(lots[0].lot_id)).toEqual([0, 0]);
+    expect(await stock(lots[0].lot_id)).toEqual([10, 0]);
   });
 });

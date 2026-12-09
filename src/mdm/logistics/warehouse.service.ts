@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { ERROR_CODE, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
+import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   Editability,
@@ -181,6 +183,7 @@ export class WarehouseService {
     await this.assertCodes(input);
     await assertErpWarehouse(this.prisma, input, null);
     await this.assertLocationPrefixFree(input.locationPrefix);
+    await this.assertSingleInProcess(input.warehouseTypeCode, BigInt(input.plantId), null);
     return view(
       await this.prisma.warehouse.create({
         data: {
@@ -208,10 +211,11 @@ export class WarehouseService {
     await this.assertCodes(input);
     const current = await this.prisma.warehouse.findUnique({
       where: { warehouse_id: warehouseId },
-      select: { warehouse_code: true, location_prefix: true },
+      select: { warehouse_code: true, location_prefix: true, plant_id: true, is_active: true },
     });
     if (!current) throw new NotFoundException('없는 창고입니다.');
     assertLocationPrefixKept(current.location_prefix, input.locationPrefix);
+    if (current.is_active) await this.assertSingleInProcess(input.warehouseTypeCode, current.plant_id, BigInt(warehouseId));
     await assertErpWarehouse(this.prisma, input, { warehouseId: BigInt(warehouseId), warehouseCode: current.warehouse_code });
     const updated = await this.prisma.warehouse.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
@@ -236,6 +240,10 @@ export class WarehouseService {
     version: number,
     isActive: boolean,
   ): Promise<WarehouseResult> {
+    if (isActive) {
+      const current = await this.prisma.warehouse.findUnique({ where: { warehouse_id: warehouseId }, select: { warehouse_type_code: true, plant_id: true } });
+      if (current !== null) await this.assertSingleInProcess(current.warehouse_type_code, current.plant_id, BigInt(warehouseId));
+    }
     const updated = await this.prisma.warehouse.updateMany({
       where: { warehouse_id: warehouseId, version_no: version },
       data: { is_active: isActive, version_no: { increment: 1 } },
@@ -257,6 +265,21 @@ export class WarehouseService {
       having: { location_id: { _count: { gt: 1 } } },
     });
     return rows.map((row) => row.warehouse_id);
+  }
+
+  /**
+   * 사용 중인 재공창고는 공장에 하나다(사용자 결정 2026-12-09) — 배포가 W/O 에 적는 재공 위치가 그 창고 하나에서 나온다.
+   * 둘이면 같은 품목의 재공 재고가 갈려 투입·자동 차감이 어느 쪽을 볼지 정할 수 없다. 공장이 없는 창고는 대상이 아니다.
+   */
+  private async assertSingleInProcess(typeCode: string, plantId: bigint | null, exceptId: bigint | null): Promise<void> {
+    if (typeCode !== IN_PROCESS_WAREHOUSE || plantId === null) return;
+    const other = await this.prisma.warehouse.findFirst({
+      where: { plant_id: plantId, warehouse_type_code: IN_PROCESS_WAREHOUSE, is_active: true, ...(exceptId === null ? {} : { warehouse_id: { not: exceptId } }) },
+      select: { warehouse_code: true },
+    });
+    if (other === null) return;
+    throw one(field('warehouseTypeCode', ERROR_CODE.INVALID,
+      `이 공장에는 사용 중인 재공창고(${other.warehouse_code})가 이미 있습니다 — 재공창고는 공장에 하나만 둡니다.`));
   }
 
   private assertCodes(input: { warehouseTypeCode: string }): Promise<void> {

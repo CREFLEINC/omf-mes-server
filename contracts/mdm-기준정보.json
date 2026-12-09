@@ -168,7 +168,7 @@
      "mdm"
     ],
     "summary": "창고 등록",
-    "description": "근거: W-06-07 §5-1 「창고 추가」 · 공유계약 A-1",
+    "description": "근거: W-06-07 §5-1 「창고 추가」 · 공유계약 A-1 사용 중인 재공창고(IN_PROCESS)는 공장에 하나다(사용자 결정 2026-12-09) — 같은 공장에 사용 중인 재공창고가 이미 있으면 400 INVALID field warehouseTypeCode.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -296,7 +296,7 @@
      "mdm"
     ],
     "summary": "창고 수정",
-    "description": "근거: W-06-07 §5-3 · 공유계약 B-1",
+    "description": "근거: W-06-07 §5-3 · 공유계약 B-1 사용 중인 재공창고(IN_PROCESS)는 공장에 하나다(사용자 결정 2026-12-09) — 같은 공장에 사용 중인 재공창고가 이미 있으면 400 INVALID field warehouseTypeCode.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -478,7 +478,7 @@
      "mdm"
     ],
     "summary": "창고 다시 사용",
-    "description": "사용 중지한 것을 다시 켠다. 물리 삭제를 두지 않으므로 되돌리는 경로가 이 하나다.",
+    "description": "사용 중지한 것을 다시 켠다. 물리 삭제를 두지 않으므로 되돌리는 경로가 이 하나다. 사용 중인 재공창고(IN_PROCESS)는 공장에 하나다(사용자 결정 2026-12-09) — 같은 공장에 사용 중인 재공창고가 이미 있으면 400 INVALID field warehouseTypeCode.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
