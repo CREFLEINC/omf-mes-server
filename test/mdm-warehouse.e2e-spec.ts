@@ -232,6 +232,67 @@ describe('창고 마스터 (e2e)', () => {
     });
   });
 
+  describe('채워 주는 자재 창고(replenishSourceWarehouseId · 사용자 결정 2026-12-09)', () => {
+    const put = async (id: number, ifMatch: string, typeCode: string, extra: Record<string, unknown>) => request(app.getHttpServer())
+      .put(`/api/mdm/warehouses/${id}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', ifMatch)
+      .send({
+        businessUnitId, warehouseCode: (await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: id } })).warehouse_code,
+        warehouseName: '짝', warehouseTypeCode: typeCode, isExternal: false, isDefect: false, ...extra,
+      });
+    const post = (code: string, typeCode: string, extra: Record<string, unknown> = {}) => request(app.getHttpServer())
+      .post('/api/mdm/warehouses')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-${code}${randomUUID().slice(0, 4)}`, { warehouseTypeCode: typeCode, ...extra }));
+    const etagOf = async (id: number): Promise<string> =>
+      (await request(app.getHttpServer()).get(`/api/mdm/warehouses/${id}`).set('Cookie', cookie).expect(200)).headers.etag;
+
+    it('⭐ 생산창고에 자재창고를 짝으로 두고 돌려준다 — 수정에서 빼면 그대로, null 이면 비운다', async () => {
+      const material = (await post('RM', 'MATERIAL').expect(201)).body.warehouseId;
+      const created = await post('RP', 'PRODUCTION', { replenishSourceWarehouseId: material }).expect(201);
+      expect(created.body.replenishSourceWarehouseId).toBe(material);
+      const id = created.body.warehouseId;
+      const detail = await request(app.getHttpServer()).get(`/api/mdm/warehouses/${id}`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /mdm/warehouses/{warehouseId}')(detail.body)).toBe(true);
+
+      const kept = await put(id, detail.headers.etag, 'PRODUCTION', {});
+      expect(kept.status).toBe(200);
+      expect(kept.body.replenishSourceWarehouseId).toBe(material);
+      const cleared = await put(id, kept.headers.etag, 'PRODUCTION', { replenishSourceWarehouseId: null });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.replenishSourceWarehouseId).toBeNull();
+    });
+
+    it('⛔ 자재 창고 하나는 생산창고 하나에만 짝이 된다 — 400 UNIQUE_VIOLATION', async () => {
+      const material = (await post('RM', 'MATERIAL').expect(201)).body.warehouseId;
+      await post('RP', 'PRODUCTION', { replenishSourceWarehouseId: material }).expect(201);
+      const taken = await post('RP', 'PRODUCTION', { replenishSourceWarehouseId: material }).expect(400);
+      expect(taken.body.errors).toEqual([
+        expect.objectContaining({ field: 'replenishSourceWarehouseId', code: 'UNIQUE_VIOLATION', uniqueScope: ['replenishSourceWarehouseId'] }),
+      ]);
+    });
+
+    it('⛔ 생산창고가 아닌 창고에 두거나, 자재창고가 아닌 창고를 고르면 400 INVALID', async () => {
+      const material = (await post('RM', 'MATERIAL').expect(201)).body.warehouseId;
+      const product = (await post('RG', 'PRODUCT').expect(201)).body.warehouseId;
+      for (const [typeCode, source] of [['MATERIAL', material], ['PRODUCTION', product]] as const) {
+        const rejected = await post('RX', typeCode, { replenishSourceWarehouseId: source }).expect(400);
+        expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'replenishSourceWarehouseId', code: 'INVALID' })]);
+      }
+    });
+
+    it('⭐ 생산창고가 아니게 바꾸면 짝을 비운다 — 짝은 생산창고에만 뜻이 있다', async () => {
+      const material = (await post('RM', 'MATERIAL').expect(201)).body.warehouseId;
+      const id = (await post('RP', 'PRODUCTION', { replenishSourceWarehouseId: material }).expect(201)).body.warehouseId;
+      const changed = await put(id, await etagOf(id), 'MATERIAL', {});
+      expect(changed.status).toBe(200);
+      expect(changed.body.replenishSourceWarehouseId).toBeNull();
+    });
+  });
+
   it('⛔ 창고코드가 공백만이면 400 이다 — 계약이 「공백만 불가」로 적었다', async () => {
     const rejected = await request(app.getHttpServer())
       .post('/api/mdm/warehouses')
