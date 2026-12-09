@@ -10,6 +10,7 @@ import {
 import type { TerminalContext } from '../../auth/terminal-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { historyIssueIds } from './document-issue-history';
+import { loadIssueReprints } from './document-issue-reprint';
 import { documentIssueTimeBoundary } from './document-issue-time-boundary';
 import {
   DocumentTargetType,
@@ -68,12 +69,13 @@ export class DocumentIssueQueryService {
         ]);
         if (!Number.isSafeInteger(total))
           throw new Error('Document issue count exceeds safe range');
-        const [targets, reasons] = await Promise.all([
+        const [targets, reasons, reprints] = await Promise.all([
           loadDocumentIssueTargets(tx, rows),
           loadDocumentIssueReasons(tx, rows),
+          picked === null ? undefined : loadIssueReprints(tx, rows),
         ]);
         return pagedResponse(
-          rows.map((row) => documentIssueView(row, targets, reasons)),
+          rows.map((row) => documentIssueView(row, targets, reasons, reprints?.get(row.document_issue_log_id))),
           total,
           page,
         );

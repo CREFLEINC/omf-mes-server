@@ -107,6 +107,64 @@ describe('POP 라벨 발행 이력 (e2e)', () => {
     expect(await found('%')).toEqual([]);
   });
 
+  it('재출력 — 줄마다 다시 발행할 수 있는지와, 자재 LOT · 위치 라벨에는 라벨 면의 값을 싣는다', async () => {
+    const w = fx.wip.ids;
+    const supplier = await prisma.partner.create({ data: { partner_code: `PLH-${fx.run}-S${fx.wip.next()}`, partner_name: 'PLH 공급사' } });
+    const batch = await prisma.material_lot_batch.create({ data: {
+      plant_id: w.plant, item_id: fx.itemA, supplier_id: supplier.partner_id, lot_qty: 100, lot_count: 1, created_channel_code: 'POP',
+    } });
+    const lot = (lifecycle: string, extra: Record<string, unknown> = {}) => prisma.lot.create({ data: {
+      lot_no: `PLH-${fx.run}-M${fx.wip.next()}`, item_id: fx.itemA, lot_type_code: 'MATERIAL', plant_id: w.plant, initial_qty: 100, uom_id: fx.uom,
+      source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'INSPECTION_PENDING', lifecycle_status_code: lifecycle, ...extra,
+    } });
+    // 입하 전의 대기 LOT — 공급사는 발행 묶음에서 온다. 패키징 · 공급사 LOT 번호가 있다.
+    const waiting = await lot('WAITING', {
+      source_type_code: 'MATERIAL_LOT_BATCH', source_id: batch.material_lot_batch_id, package_uom_id: fx.uom, package_count: 10, qty_per_package: 10,
+    });
+    await prisma.lot_external_identifier.create({ data: { lot_id: waiting.lot_id, identifier_type_code: 'SUPPLIER_LOT', external_identifier: 'SL-1' } });
+    const voided = await lot('VOIDED');
+    // 부분 출고로 30 을 떼어 낸 LOT — 라벨 수량은 남은 70 이다. 공급사를 찾을 입하가 없다.
+    const partial = await lot('ACTIVE');
+    const child = await lot('ACTIVE', { source_type_code: 'GOODS_ISSUE_SPLIT', source_id: partial.lot_id, parent_lot_id: partial.lot_id, initial_qty: 30 });
+    await prisma.lot_relation.create({ data: {
+      source_lot_id: partial.lot_id, target_lot_id: child.lot_id, relation_type_code: 'SPLIT', relation_qty: 30, uom_id: fx.uom,
+      allocation_method_code: 'EXACT', trace_accuracy_code: 'EXACT', occurred_at: ago(2), source_event_type_code: 'GOODS_ISSUE_LINE', source_event_id: 0n,
+    } });
+    const { slots } = await fx.released('x_10', 100, 2);
+    await prisma.lot.update({ where: { lot_id: slots[1].lot_id }, data: { lifecycle_status_code: 'ACTIVE' } });
+    const place = await prisma.location.update({ where: { location_id: (await location(ids.warehouse)).location_id }, data: { alias_name: '1번 랙' } });
+    const logs = {
+      waiting: await issued('MATERIAL_LOT_LABEL', { lotId: waiting.lot_id }, ago(1)),
+      voided: await issued('MATERIAL_LOT_LABEL', { lotId: voided.lot_id }, ago(1)),
+      partial: await issued('MATERIAL_LOT_LABEL', { lotId: partial.lot_id }, ago(1)),
+      noResult: await issued('PRODUCTION_LOT_LABEL', { lotId: slots[0].lot_id }, ago(1)),
+      produced: await issued('PRODUCTION_LOT_LABEL', { lotId: slots[1].lot_id }, ago(1)),
+      place: await issued('LOCATION_LABEL', { locationId: place.location_id }, ago(1)),
+    };
+
+    const items = await rows();
+    const row = (id: number) => items.find((item) => item.documentIssueLogId === id) as Row;
+    const uom = await prisma.uom.findUniqueOrThrow({ where: { uom_id: fx.uom } });
+    const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: ids.warehouse } });
+    expect(row(logs.waiting)).toMatchObject({ reprintable: true });
+    expect(row(logs.waiting).label).toEqual({
+      labelQty: 100, lotQty: 100, uomCode: uom.uom_code, supplierCode: supplier.partner_code, supplierName: 'PLH 공급사', supplierLotNo: 'SL-1',
+      package: { uomId: Number(fx.uom), uomCode: uom.uom_code, uomName: uom.uom_name, count: 10, qtyPerPackage: 10 },
+      lotCreatedAt: waiting.created_at.toISOString(),
+    });
+    expect(row(logs.partial).label).toEqual({ labelQty: 70, lotQty: 100, uomCode: uom.uom_code, lotCreatedAt: partial.created_at.toISOString() });
+    expect(row(logs.place)).toMatchObject({ reprintable: true });
+    expect(row(logs.place).label).toEqual({ warehouseCode: warehouse.warehouse_code, locationCode: place.location_code, aliasName: '1번 랙' });
+    // 폐기된 자재 LOT 과 실적이 없는 생산 LOT 은 다시 발행하지 못한다. 생산 LOT 라벨은 값을 싣지 않는다.
+    for (const id of [logs.voided, logs.noResult]) expect(row(id)).toMatchObject({ reprintable: false });
+    expect(row(logs.produced)).toMatchObject({ reprintable: true });
+    for (const id of [logs.voided, logs.noResult, logs.produced]) expect(row(id)).not.toHaveProperty('label');
+    // 대상을 주는 조회에는 두 칸이 없다.
+    const byTarget = await fx.asPop(fx.http().get(`${PATH}?targetTypeCode=LOT&targetId=${waiting.lot_id}`), pop).expect(200);
+    expect(byTarget.body.items[0]).not.toHaveProperty('reprintable');
+    expect(byTarget.body.items[0]).not.toHaveProperty('label');
+  });
+
   it('기간이 없거나 92일을 넘으면 400 이고, 대상을 주는 조회와 관리웹 조회는 지금과 같다', async () => {
     const mine = await three();
     const old = await issued('MATERIAL_LOT_LABEL', mine.material, ago(200));

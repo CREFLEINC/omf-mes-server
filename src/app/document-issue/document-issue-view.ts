@@ -24,6 +24,23 @@ export interface DocumentTargetView {
   displayName: string;
   screenId?: string;
 }
+/** 단말이 라벨 면을 그릴 값 — 자재 LOT 라벨은 위 여덟 칸, 위치 라벨은 아래 세 칸을 쓴다. 생산 LOT 라벨은 블록이 없다. */
+export interface DocumentIssueLabelView {
+  labelQty?: number;
+  lotQty?: number;
+  uomCode?: string;
+  supplierCode?: string;
+  supplierName?: string;
+  supplierLotNo?: string;
+  package?: { uomId: number; uomCode: string; uomName: string; count: number; qtyPerPackage: number };
+  lotCreatedAt?: string;
+  warehouseCode?: string;
+  locationCode?: string;
+  aliasName?: string;
+}
+/** 「라벨 발행 이력」의 줄에만 붙는다(`document-issue-reprint.ts`). */
+export interface DocumentIssueReprint { reprintable: boolean; label?: DocumentIssueLabelView }
+
 export interface DocumentIssueView {
   documentIssueLogId: number;
   documentTypeCode: (typeof DOCUMENT_TYPES)[number];
@@ -44,6 +61,8 @@ export interface DocumentIssueView {
   printerName: string | null;
   printOutcome: (typeof PRINT_OUTCOMES)[number];
   remarks: string | null;
+  reprintable?: boolean;
+  label?: DocumentIssueLabelView;
 }
 
 export const DOCUMENT_ISSUE_INCLUDE = {
@@ -60,6 +79,7 @@ export function documentIssueView(
   row: DocumentIssueRow,
   targets: TargetLookup,
   reasons: ReasonLookup,
+  reprint?: DocumentIssueReprint,
 ): DocumentIssueView {
   const documentTypeCode = enumValue(
     row.document_type_code,
@@ -120,6 +140,8 @@ export function documentIssueView(
       'printOutcome',
     ),
     remarks: row.remarks,
+    reprintable: reprint?.reprintable,
+    label: reprint?.label,
   });
 }
 
