@@ -119,6 +119,8 @@ describe('POP 작업 이력 (e2e)', () => {
   ];
   const flagged = (path: string) => `${path}${path.includes('?') ? '&' : '?'}workHistory=true`;
   const workLogPath = (workOrderId: bigint) => `/api/production/work-orders/${workOrderId}/work-log`;
+  const adjustmentsPath = (workOrderId: bigint) => `/api/production/work-orders/${workOrderId}/close-adjustments`;
+  const toolUsagesPath = (workOrderId: bigint) => `/api/maintenance/tool-usages?workOrderId=${workOrderId}`;
 
   it('마감 W/O 읽기 — workHistory=true 를 붙이면 단건·LOT·투입을 읽고, 붙이지 않으면 「마감됐습니다」 그대로다', async () => {
     const { workOrderId, lot, material } = await closedWithRecords();
@@ -142,7 +144,7 @@ describe('POP 작업 이력 (e2e)', () => {
 
   it('마감 W/O 읽기 — 취소·시작 전 W/O 와 배정되지 않은 공정의 W/O 는 workHistory=true 여도 못 읽는다', async () => {
     const pop = await fx.pop(`X-${fx.wip.next()}`, { can_start_work: true });
-    const scoped = (workOrderId: bigint) => [...paths(workOrderId).map(flagged), workLogPath(workOrderId)];
+    const scoped = (workOrderId: bigint) => [...[...paths(workOrderId), adjustmentsPath(workOrderId), toolUsagesPath(workOrderId)].map(flagged), workLogPath(workOrderId)];
     const denied = async (workOrderId: bigint) => {
       for (const path of scoped(workOrderId)) await fx.asPop(fx.http().get(path), pop).expect(401);
     };
@@ -152,6 +154,39 @@ describe('POP 작업 이력 (e2e)', () => {
     // 진행 중 W/O 는 붙여도 읽는다 — 이력 목록에 나오는 W/O 다.
     const inProgress = await withStatus('IN_PROGRESS');
     for (const path of scoped(inProgress)) await fx.asPop(fx.http().get(path), pop).expect(200);
+  });
+
+  it('탭 — 마감된 W/O 의 반납과 툴 사용실적을 workHistory=true 로만 읽는다, 반납은 취소한 줄도 낸다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 1);
+    const material = await fx.issuedLot(workOrderId, 100, AT(0));
+    const adjust = (body: Record<string, unknown>) =>
+      fx.http().post(adjustmentsPath(workOrderId)).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send(body);
+    const kept = await adjust({ kind: 'FIELD_RETURN', lotId: Number(material.lotId), qty: 15 }).expect(201);
+    await adjust({ kind: 'SCRAP', lotId: Number(material.lotId), qty: 5, reason: '공정 중 오염' }).expect(201);
+    const undone = await adjust({ kind: 'FIELD_RETURN', lotId: Number(material.lotId), qty: 10 }).expect(201);
+    await fx.http().post(`${adjustmentsPath(workOrderId)}/${undone.body.adjustmentId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send().expect(200);
+    const worker = await prisma.worker.findUniqueOrThrow({ where: { worker_no: fx.wip.workerNo } });
+    const mold = await prisma.mold.create({ data: {
+      plant_id: fx.wip.ids.plant, mold_code: `${fx.prefix}-${fx.wip.run}-M${fx.wip.next()}`, mold_name: '이력 금형', status_code: 'IN_USE', tool_type_code: 'MOLD',
+    } });
+    await prisma.tool_usage.create({ data: {
+      mold_id: mold.mold_id, work_order_id: workOrderId, shot_count: 1250n, collection_method_code: 'DIRECT', occurred_at: new Date(AT(1)), recorded_by: worker.worker_id,
+    } });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'CLOSED', closed_at: ago(1) } });
+    const pop = await fx.pop(`T-${fx.wip.next()}`, { can_start_work: true });
+
+    const returns = await fx.asPop(fx.http().get(`${flagged(adjustmentsPath(workOrderId))}&kind=FIELD_RETURN`), pop).expect(200);
+    expect((returns.body.items as { adjustmentId: number; qty: number; cancelledAt?: string }[]).map((row) => [row.adjustmentId, row.qty, typeof row.cancelledAt]))
+      .toEqual([[undone.body.adjustmentId, 10, 'string'], [kept.body.adjustmentId, 15, 'undefined']]);
+    const usages = await fx.asPop(fx.http().get(flagged(toolUsagesPath(workOrderId))), pop).expect(200);
+    expect(usages.body.items).toEqual([expect.objectContaining({
+      moldCode: mold.mold_code, shotCount: 1250, recordedByWorkerNo: worker.worker_no, recordedByWorkerName: worker.worker_name,
+    })]);
+
+    // 이력 표시가 없으면 POP 에 열리지 않는다 — 툴 사용실적은 W/O 를 정해야 한다.
+    await fx.asPop(fx.http().get(adjustmentsPath(workOrderId)), pop).expect(401);
+    await fx.asPop(fx.http().get(toolUsagesPath(workOrderId)), pop).expect(401);
+    await fx.asPop(fx.http().get('/api/maintenance/tool-usages?workHistory=true'), pop).expect(401);
   });
 
   it('재출력 — 마감된 W/O 의 생산 LOT 라벨을 POP 이 다시 발행한다', async () => {

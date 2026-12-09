@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { InspectionAqlPlanView, inspectionAqlPlan } from './inspection-aql-plan';
 import { InspectionGuideView, inspectionGuides } from './inspection-guide';
+import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearchWhere } from './inspection-request-history';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
 import { OqcRequestDetailView, OqcRequestSummary, oqcListSummaries, oqcRequestDetail } from './oqc-request-detail';
@@ -33,6 +34,10 @@ export interface InspectionRequestListQuery {
    */
   requestedAtFrom?: string;
   requestedAtTo?: string;
+  /** POP 「검사 이력」(P-04-10 · 사용자 결정 2026-12-09) — 마지막 검사 시각이 `[inspectedFrom, inspectedTo)` 안인 OQC 의뢰를 최신순으로. */
+  inspectionHistory?: boolean;
+  inspectedFrom?: string;
+  inspectedTo?: string;
   q?: string;
   page?: number;
   size?: number;
@@ -55,7 +60,7 @@ export type InspectionRequestDetailView = InspectionRequestView & {
 } & Partial<InboundLotRequestDetailView> & Partial<Omit<OqcRequestDetailView, 'lots'>> & { lots?: unknown[] };
 
 /** 목록 행 — 출하 OQC 새 흐름 의뢰는 지시서 번호·피킹 LOT 수·LOT 판정 수를 더한다(피처 010). */
-export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary>;
+export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & { lastInspectedAt?: string };
 
 @Injectable()
 export class InspectionRequestService {
@@ -63,6 +68,21 @@ export class InspectionRequestService {
 
   async list(query: InspectionRequestListQuery, scope?: TerminalQualityReadScope): Promise<PagedResponse<InspectionRequestListRow>> {
     const page = pageRequest(query);
+    const period = inspectionHistoryPeriod(query, instantOf('inspectedFrom', query.inspectedFrom), instantOf('inspectedTo', query.inspectedTo));
+    const { rows, total, lastInspectedAt } = period === null ? await this.queue(query, scope, page) : await inspectionHistoryPage(this.prisma, {
+      // 이력의 검색어는 지시서·LOT 번호까지 본다 — 의뢰 번호만 보는 큐의 `q` 조건은 뺀다.
+      AND: [await inspectionRequestListWhere(this.prisma, { ...query, q: undefined }, scope), await inspectionHistorySearchWhere(this.prisma, query.q)],
+    }, period, page);
+    const [levels, inboundLots, oqc] = await Promise.all([
+      iqcInspectionLevels(this.prisma, rows), inboundLotSummaries(this.prisma, rows), oqcListSummaries(this.prisma, rows),
+    ]);
+    return pagedResponse(rows.map((row, index) => ({
+      ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index],
+      ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
+    })), total, page);
+  }
+
+  private async queue(query: InspectionRequestListQuery, scope: TerminalQualityReadScope | undefined, page: { skip: number; take: number }) {
     const where = await inspectionRequestListWhere(this.prisma, query, scope);
     const [rows, total] = await Promise.all([
       this.prisma.inspection_request.findMany({
@@ -70,10 +90,7 @@ export class InspectionRequestService {
       }),
       this.prisma.inspection_request.count({ where }),
     ]);
-    const [levels, inboundLots, oqc] = await Promise.all([
-      iqcInspectionLevels(this.prisma, rows), inboundLotSummaries(this.prisma, rows), oqcListSummaries(this.prisma, rows),
-    ]);
-    return pagedResponse(rows.map((row, index) => ({ ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index] })), total, page);
+    return { rows, total, lastInspectedAt: undefined };
   }
 
   async detail(inspectionRequestId: number, scope?: TerminalQualityReadScope): Promise<InspectionRequestDetailView> {

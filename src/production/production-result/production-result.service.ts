@@ -16,6 +16,7 @@ import {
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
 import { InProcessOutput, postInProcessStock } from './in-process-stock';
@@ -29,7 +30,7 @@ import {
   assertSlots,
   resultQuantities,
 } from './production-result-rules';
-import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
+import { ProductionResultView, RecordedResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { allocateBySession, loadAllocations } from './worker-allocation';
 
@@ -116,7 +117,7 @@ export class ProductionResultService {
     private readonly posting: InventoryPostingService,
   ) {}
 
-  async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<ProductionResultView> {
+  async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<RecordedResultView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const quantities = resultQuantities({ ...body, defectQty: resolveDefectQty(body) });
     const allocations = body.lotAllocations ?? [];
@@ -143,7 +144,10 @@ export class ProductionResultService {
       productionResultNo,
       defectProcessId,
     };
-    return this.prisma.$transaction((tx) => this.commit(tx, prepared));
+    return this.prisma.$transaction(async (tx) => ({
+      ...(await this.commit(tx, prepared)),
+      workOrderProgress: await workOrderProgressWithin(tx, BigInt(body.workOrderId)),
+    }));
   }
 
   /**

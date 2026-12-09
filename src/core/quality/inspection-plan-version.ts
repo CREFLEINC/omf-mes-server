@@ -98,6 +98,25 @@ export async function planDefaultSkip(
   return row?.inspection_plan.default_skip === true;
 }
 
+/** 편성이 OQC 의뢰를 어떻게 세울지 — `prepareOqcRequests` 와 같은 판정(사용자 결정 2026-12-09). */
+export type InspectionPlanReadiness = 'READY' | 'MISSING' | 'DEFAULT_SKIP' | 'MULTIPLE';
+
+/**
+ * 편성 전에 화면이 「검사 생략」될 품목을 미리 알리는 판정. 편성과 어긋나지 않게 같은 두 함수
+ * (`candidatePlanVersions`·`planDefaultSkip`)만 쓴다 — 규칙을 따로 세우지 않는다.
+ */
+export async function inspectionPlanReadiness(
+  tx: Prisma.TransactionClient,
+  inspectionTypeCode: string,
+  itemId: number,
+  effectiveDate: string,
+): Promise<InspectionPlanReadiness> {
+  const plans = await candidatePlanVersions(tx, inspectionTypeCode, itemId, effectiveDate);
+  if (plans.length === 0) return 'MISSING';
+  if (plans.length > 1) return 'MULTIPLE';
+  return (await planDefaultSkip(tx, plans[0])) ? 'DEFAULT_SKIP' : 'READY';
+}
+
 /**
  * 한 기준에 그날 유효한 확정 버전이 여럿이면 최신(`plan_version` 이 가장 큰) 것만 남긴다(omf-all-around#208 · 사용자 결정 2026-10-30).
  * 엑셀 올리기는 새 버전을 바로 확정하고 앞 버전을 폐기하지 않는다 — 같은 기준의 옛 버전이 「여러 개」로 세지면 안 된다.

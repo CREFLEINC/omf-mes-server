@@ -30,9 +30,9 @@ import {
   WorkOrderProgressView,
   preIssuedLotsOf,
   preIssuedLotsOfMany,
-  progressOf,
   progressOfMany,
 } from './work-order-progress';
+import { workOrderProgressOf } from './work-order-progress-load';
 import { UNDETERMINABLE_DELAY_WHERE, WorkOrderListSummary, delayedWhere, workOrderListSummaryOf } from './work-order-summary';
 import {
   DISPLAY_JOIN,
@@ -288,7 +288,7 @@ export class WorkOrderQueryService {
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
     const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult] = await Promise.all([
-      query.withProgress === false ? undefined : this.progress(row),
+      query.withProgress === false ? undefined : workOrderProgressOf(this.prisma, row),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
       this.erpQueued(row.work_order_id),
       row.closed_at === null ? undefined : this.voidedLots(row.work_order_id),
@@ -320,24 +320,6 @@ export class WorkOrderQueryService {
       orderBy: { work_order_resource_assignment_id: 'asc' },
     });
     return rows.map(workOrderResourcePlanView);
-  }
-
-  /**
-   * ⛔ `status_code` 로 거르지 않는다 — `PRODUCTION_RESULT_STATUS` 그룹이 폐기돼 거를 값이 없다.
-   * 대신 정정된 원본을 합에서 «뺀다» — 정정본은 대체값이고 잎만 센다(`ACTIVE_RESULT_WHERE`).
-   */
-  private async progress(row: WorkOrderRow): Promise<WorkOrderProgressView> {
-    const { _sum } = await this.prisma.production_result.aggregate({
-      where: { work_order_id: row.work_order_id, ...ACTIVE_RESULT_WHERE },
-      _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
-    });
-    return progressOf({
-      orderQty: row.order_qty,
-      plannedEndAt: row.planned_end_at,
-      completedAt: row.completed_at,
-      sums: _sum,
-      now: new Date(),
-    });
   }
 
   /**

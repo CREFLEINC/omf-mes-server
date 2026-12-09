@@ -8,10 +8,11 @@ import { Tx } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
-import { ProductionResultView, loadLotAllocations, productionResultView } from './production-result-view';
+import { ProductionResultView, RecordedResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
 import { allocateLikeOriginal, loadAllocations } from './worker-allocation';
@@ -65,7 +66,7 @@ export class ProductionResultCorrectService {
     productionResultId: number,
     body: ProductionResultCorrect,
     context: CorrectContext,
-  ): Promise<ProductionResultView> {
+  ): Promise<RecordedResultView> {
     assertNotBlank([['reasonCode', body.reasonCode]]);
     await assertCodeValues(this.prisma, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CORRECT_REASON_GROUP }]);
     if (body.reasonCode === OTHER_REASON && (body.note ?? '').trim() === '') {
@@ -87,9 +88,11 @@ export class ProductionResultCorrectService {
     const workOrderId = Number(original.work_order_id);
     const defectQty = resolveDefectQty(body);
     const defectProcessId = await assertDefectCodes(this.prisma, workOrderId, body.defects ?? []);
-    return this.prisma.$transaction((tx) =>
-      this.commit(tx, { productionResultId, workOrderId, body, context, workerId, productionResultNo, defectQty, defectProcessId }),
-    );
+    return this.prisma.$transaction(async (tx) => ({
+      ...(await this.commit(tx, { productionResultId, workOrderId, body, context, workerId, productionResultNo, defectQty, defectProcessId })),
+      // 정정된 원본은 빠지고 정정본이 들어간 누계다(`ACTIVE_RESULT_WHERE`).
+      workOrderProgress: await workOrderProgressWithin(tx, BigInt(workOrderId)),
+    }));
   }
 
   private async commit(tx: Tx, prepared: PreparedCorrection): Promise<ProductionResultView> {

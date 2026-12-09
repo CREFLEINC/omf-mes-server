@@ -13,6 +13,7 @@ export interface ToolUsageProjection {
   conversion_ratio: Prisma.Decimal | null;
   occurred_epoch_microseconds: string | null;
   worker_no: string | null;
+  worker_name: string | null;
 }
 
 export interface ToolUsageView {
@@ -26,6 +27,7 @@ export interface ToolUsageView {
   conversionRatio: number | null;
   occurredAt: string;
   recordedByWorkerNo: string;
+  recordedByWorkerName: string;
 }
 
 export function toolUsageView(row: ToolUsageProjection): ToolUsageView {
@@ -55,6 +57,7 @@ export function toolUsageView(row: ToolUsageProjection): ToolUsageView {
       required(row.occurred_epoch_microseconds, "occurredAt"),
     ).utcIso,
     recordedByWorkerNo: required(row.worker_no, "recordedByWorkerNo"),
+    recordedByWorkerName: required(row.worker_name, "recordedByWorkerName"),
   };
 }
 

@@ -86,6 +86,8 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-04-08', flag: 'can_print_label' },
   // 출하 이력(사용자 결정 2026-12-09) — 조회만 한다. 출하 완료(P-04-07)와 같은 공장 축이라 «항상»이다.
   { code: 'P-04-09', flag: null },
+  // 검사 이력(사용자 결정 2026-12-09) — 출하검사(OQC) 판정을 다시 본다. OQC 출하검사(P-04-06)가 보이는 단말에 함께 연다.
+  { code: 'P-04-10', flag: 'can_input_inspection' },
   // 공구·비가동은 공정 매핑과 무관한 설비 축이다.
   { code: 'P-05-01', flag: null },
   { code: 'P-05-02', flag: null },
