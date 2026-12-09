@@ -68,8 +68,14 @@ describe('POP app read scope', () => {
       'GET /app/document-issues/summary', terminal)).rejects.toMatchObject({ status: 401 });
   });
 
-  it('requires a target for issue history and the owned target for a rendition', async () => {
-    await expect(assertTerminalAppReadScope(prisma, request(),
+  it('reads issue history without a target only for terminal label types, and the owned target for a rendition', async () => {
+    // 대상 없는 조회는 「라벨 발행 이력」(P-06-04)의 기간 조회다 — 공장·기간은 서비스가 좁힌다.
+    await expect(assertTerminalAppReadScope(prisma, request({ documentTypeCode: 'LOCATION_LABEL' }),
+      'GET /app/document-issues', terminal)).resolves.toBeUndefined();
+    await expect(assertTerminalAppReadScope(prisma, request({ documentTypeCode: 'GOODS_ISSUE_QR' }),
+      'GET /app/document-issues', terminal)).rejects.toMatchObject({ status: 401 });
+    // 대상 한쪽만 주면 기간 조회로 넘어가지 않는다.
+    await expect(assertTerminalAppReadScope(prisma, request({ targetId: '43' }),
       'GET /app/document-issues', terminal)).rejects.toMatchObject({ status: 401 });
     await expect(assertTerminalAppReadScope(prisma, request({}, { documentIssueLogId: '9' }),
       'GET /app/document-issues/{documentIssueLogId}/rendition', terminal)).resolves.toBeUndefined();

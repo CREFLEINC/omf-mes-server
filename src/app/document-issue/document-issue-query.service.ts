@@ -7,7 +7,9 @@ import {
   pageRequest,
   pagedResponse,
 } from '../../common/pagination';
+import type { TerminalContext } from '../../auth/terminal-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import { historyIssueIds } from './document-issue-history';
 import { documentIssueTimeBoundary } from './document-issue-time-boundary';
 import {
   DocumentTargetType,
@@ -29,31 +31,40 @@ export interface DocumentIssueListQuery {
   issuedFrom?: string;
   issuedTo?: string;
   printOutcome?: string;
+  q?: string;
   page?: number;
   size?: number;
 }
+
+const ISSUE_ORDER_BY: Prisma.document_issue_logOrderByWithRelationInput[] = [{ issued_at: 'desc' }, { document_issue_log_id: 'desc' }];
 
 @Injectable()
 export class DocumentIssueQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** 단말이 대상 없이 부르면 「라벨 발행 이력」(P-06-04)의 기간 조회다 — 그 단말 공장의 라벨만 낸다. */
   async list(
     query: DocumentIssueListQuery,
+    terminal: TerminalContext | null = null,
   ): Promise<PagedResponse<DocumentIssueView>> {
     assertQuery(query);
+    const history = terminal !== null && query.targetTypeCode === undefined;
+    if (query.q !== undefined && !history) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [field('q', ERROR_CODE.INVALID, '검색어는 단말의 라벨 발행 이력 조회에서만 씁니다.')]);
+    }
     const page = pageRequest(query);
-    const where = documentIssueWhere(query);
     return this.prisma.$transaction(
       async (tx) => {
+        const picked = history ? await historyIssueIds(tx, query, terminal.plantId, page) : null;
+        const where = picked === null ? documentIssueWhere(query) : { document_issue_log_id: { in: picked.ids } };
         const [rows, total] = await Promise.all([
           tx.document_issue_log.findMany({
             where,
             include: DOCUMENT_ISSUE_INCLUDE,
-            orderBy: [{ issued_at: 'desc' }, { document_issue_log_id: 'desc' }],
-            skip: page.skip,
-            take: page.take,
+            orderBy: ISSUE_ORDER_BY,
+            ...(picked === null ? { skip: page.skip, take: page.take } : {}),
           }),
-          tx.document_issue_log.count({ where }),
+          picked === null ? tx.document_issue_log.count({ where }) : picked.total,
         ]);
         if (!Number.isSafeInteger(total))
           throw new Error('Document issue count exceeds safe range');

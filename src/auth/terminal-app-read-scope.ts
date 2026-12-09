@@ -15,9 +15,9 @@ export const TERMINAL_APP_READ_OPERATIONS: Readonly<Record<string, readonly ('PO
 
 /**
  * 단말이 내려받을 수 있는 출력물(D5). ⛔ 자기 공장 소유 대상인지는 `assertOwnedTarget` 이
- * 따로 본다 — 이 목록은 「어떤 출력물이냐」만 가린다.
+ * 따로 본다 — 이 목록은 「어떤 출력물이냐」만 가린다. 「라벨 발행 이력」(P-06-04)도 이 셋만 낸다.
  */
-const RENDITION_DOCUMENT_TYPES: readonly string[] = [
+export const TERMINAL_LABEL_DOCUMENT_TYPES: readonly string[] = [
   'MATERIAL_LOT_LABEL',
   'PRODUCTION_LOT_LABEL',
   // P-06-01(창고 적재 위치 라벨 발행)이 발행한 뒤 tspl 로 받아 찍는다(장부 P-28).
@@ -34,6 +34,11 @@ export async function assertTerminalAppReadScope(
   const query = request.query as Record<string, unknown>;
   switch (key) {
     case 'GET /app/document-issues':
+      // 대상 없이 묻는 것은 「라벨 발행 이력」(P-06-04 · 사용자 결정 2026-12-09)의 기간 조회다 — 공장·기간·종류는 서비스가 좁힌다(`document-issue-history.ts`).
+      if (query.targetTypeCode === undefined && query.targetId === undefined) {
+        if (query.documentTypeCode !== undefined && !TERMINAL_LABEL_DOCUMENT_TYPES.includes(String(query.documentTypeCode))) throw denied();
+        break;
+      }
       await assertOwnedTarget(prisma, terminal, query.targetTypeCode, query.targetId);
       break;
     case 'GET /app/document-issues/summary': {
@@ -52,7 +57,7 @@ export async function assertTerminalAppReadScope(
       //    목록에 없어 401 이었다 — 셸이 인쇄 데이터를 못 받아 인쇄가 실패로 기록됐다.
       //    ⚠ 이 가드는 범위만 본다 — 그릴 수 있는지는 `document-issue-rendition.service.ts` 가
       //      가른다(납품 라벨은 서버가 그리지 않아 목록을 통과해도 422 다).
-      if (!issue || !RENDITION_DOCUMENT_TYPES.includes(issue.document_type_code)) throw denied();
+      if (!issue || !TERMINAL_LABEL_DOCUMENT_TYPES.includes(issue.document_type_code)) throw denied();
       await assertOwnedTarget(prisma, terminal, issue.target_type_code, issue.target_id);
       break;
     }

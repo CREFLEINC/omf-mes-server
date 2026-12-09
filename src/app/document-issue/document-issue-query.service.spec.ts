@@ -12,6 +12,8 @@ import {
 } from './document-issue-view';
 import { TargetLookup, targetKey } from './document-issue-target-lookup';
 
+const ITEM = { item_code: 'RM-1', item_name: '원재료' };
+
 function row(overrides: Partial<DocumentIssueRow> = {}): DocumentIssueRow {
   return {
     document_issue_log_id: 101n,
@@ -33,7 +35,7 @@ function row(overrides: Partial<DocumentIssueRow> = {}): DocumentIssueRow {
     print_reported_worker_id: 502n,
     print_reported_by: 302n,
     app_user: { user_name: '발행 계정' },
-    lot: { lot_no: 'LOT-201' },
+    lot: { lot_no: 'LOT-201', item: ITEM },
     ...overrides,
   } as DocumentIssueRow;
 }
@@ -131,6 +133,8 @@ describe('발행 이력 조회 (I-27 P1)', () => {
       },
       lotId: 201,
       lotNo: 'LOT-201',
+      itemCode: 'RM-1',
+      itemName: '원재료',
       issueSeq: 2,
       reissueReasonCode: 'PRINT_FAILURE',
       reissueReasonName: '인쇄 실패',
@@ -185,7 +189,7 @@ describe('발행 이력 조회 (I-27 P1)', () => {
       { app_user: { user_name: 'U'.repeat(201) } } as Partial<DocumentIssueRow>,
       'issuedByName',
     ],
-    [{ lot: { lot_no: 'L'.repeat(61) } } as Partial<DocumentIssueRow>, 'lotNo'],
+    [{ lot: { lot_no: 'L'.repeat(61), item: ITEM } } as Partial<DocumentIssueRow>, 'lotNo'],
   ])(
     '저장 required/범위 결손 %s는 조용히 보정하지 않고 Error 500 원인이다',
     (overrides, field) => {
@@ -223,7 +227,7 @@ describe('발행 이력 조회 (I-27 P1)', () => {
   it('lotNo 계약 상한 60자는 그대로 허용한다', () => {
     expect(
       documentIssueView(
-        row({ lot: { lot_no: 'L'.repeat(60) } } as Partial<DocumentIssueRow>),
+        row({ lot: { lot_no: 'L'.repeat(60), item: ITEM } } as Partial<DocumentIssueRow>),
         new Map(),
         new Map(),
       ).lotNo,

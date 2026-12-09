@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, R
 import { JwtService } from '@nestjs/jwt';
 import type { Request, Response } from 'express';
 
+import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { PagedResponse } from '../../common/pagination';
@@ -47,8 +48,8 @@ export class DocumentIssueController {
 
   @Get()
   @Contract('GET /app/document-issues')
-  list(@Query() query: DocumentIssueListQuery): Promise<PagedResponse<DocumentIssueView>> {
-    return this.documentIssues.list(query);
+  list(@Req() request: Request, @Query() query: DocumentIssueListQuery): Promise<PagedResponse<DocumentIssueView>> {
+    return this.documentIssues.list(query, currentTerminal(request));
   }
 
   @Get('summary')

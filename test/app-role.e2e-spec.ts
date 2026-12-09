@@ -157,7 +157,8 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-04-01(출하 포장)·P-04-02(납품·포장 라벨 출력)도 없앴다(포장 폐지 · 2026-12-03) — 146.
     // W-01-04(재고실사)는 현황 관리(W-01-07)로 합쳐 없앴다(omf-all-around#393) — 145.
     // P-02-17(POP 작업 이력 · 사용자 결정 2026-12-09) — 146.
-    expect(response.body.items).toHaveLength(146);
+    // P-06-04(POP 라벨 발행 이력 · 사용자 결정 2026-12-09) — 147.
+    expect(response.body.items).toHaveLength(147);
     for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }
