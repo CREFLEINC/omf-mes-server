@@ -2,7 +2,7 @@
  * 자재 흐름의 거절 문구 — 자재 투입 · 투입 취소 · 반납 입고 · 현장 반납/넘김(소모 조정).
  * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 투입 đưa vào · 반납 trả · 반제품 bán thành phẩm · 소모 tiêu hao · 채움 Bổ sung ·
  * 투입 확인 Xác nhận nạp · 자재 투입 스캔 Quét nạp vật tư · 생산 창고 kho sản xuất · 자재 명세 BOM. 폐기는 취소와 같은 `hủy` 라 `hủy vật tư` 로 가른다.
- * 재공은 반제품과 같은 말 bán thành phẩm 으로 적고(`WIP` 로 두지 않는다), 넘김은 chuyển vật tư 다.
+ * 재공은 반제품과 같은 말 bán thành phẩm 으로 적고(`WIP` 로 두지 않는다), 이관은 chuyển vật tư 다.
  */
 export const MATERIAL_VI: Readonly<Record<string, string>> = {
   // 자재 투입
