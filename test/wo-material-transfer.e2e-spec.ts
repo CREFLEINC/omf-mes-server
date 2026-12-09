@@ -8,12 +8,14 @@ import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { plannedLines } from '../src/core/material-issue/planned-stock';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
 const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
+const NOT_ISSUED = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 
 describe('W/O 자재 넘김 (e2e)', () => {
@@ -204,6 +206,28 @@ describe('W/O 자재 넘김 (e2e)', () => {
     expect(await lotRow(a.workOrderId, a.lot)).toMatchObject({ transferredOutQty: 0, remainingQty: 50 });
   });
 
+  it('넘겨받은 LOT 은 받은 W/O 가 투입 스캔한다 — 받지 않은 W/O 와 넘김이 취소된 W/O 는 400 「출고된 자재 LOT 아님」, 투입한 뒤에는 넘김을 취소할 수 없다', async () => {
+    const a = await openWorkOrder(50);
+    const b = await openWorkOrder(10);
+    const c = await openWorkOrder(10);
+    // 출고를 심지 않는 투입 — 받은 넘김만으로 받는지 본다.
+    const scan = (workOrderId: bigint, qty: number) => fx.wip.consumeOnly(workOrderId, a.lot, qty, AT(4));
+    const refused = async (workOrderId: bigint) => {
+      const response = await scan(workOrderId, 5).expect(400);
+      expect(response.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID', message: NOT_ISSUED })]);
+    };
+    await refused(b.workOrderId);
+    const sent = await transfer(a.workOrderId, b.workOrderId, a.lot, 30).expect(201);
+    await refused(c.workOrderId);
+    await cancel(a.workOrderId, sent.body.adjustmentId).expect(200);
+    await refused(b.workOrderId);
+
+    const again = await transfer(a.workOrderId, b.workOrderId, a.lot, 30).expect(201);
+    await scan(b.workOrderId, 30).expect(201);
+    expect(await lotRow(b.workOrderId, a.lot)).toMatchObject({ issuedQty: 0, transferredInQty: 30, inputState: 'SCANNED' });
+    expect((await cancel(a.workOrderId, again.body.adjustmentId).expect(409)).body.code).toBe('TRANSFER_IN_USE');
+  });
+
   it('보내는 W/O 나 받은 W/O 가 최종 마감되면 넘김도 취소도 400 STATE_LOCKED', async () => {
     const a = await openWorkOrder(50);
     const b = await openWorkOrder(10);
@@ -280,5 +304,38 @@ describe('W/O 자재 넘김 (e2e)', () => {
     const input = await fx.pop(`T-${fx.wip.next()}`, { can_input_material: true });
     await fx.asPop(fx.http().get(path(a.workOrderId, a.lot.lotId)), pop).expect(200);
     await fx.asPop(fx.http().get(path(a.workOrderId, a.lot.lotId)), input).expect(403);
+  });
+
+  it('받은 넘김만큼 받은 W/O 출고 요청의 예정(요청 − 집은 양)이 준다 — 요청 수량은 그대로이고 줄에 transferredInQty 가 실리며, 넘치는 넘김은 예정을 0 아래로 내리지 않고, 넘김을 취소하면 되돌아온다', async () => {
+    const a = await openWorkOrder(300);
+    const b = await openWorkOrder(10);
+    const targetOf = async () => {
+      const response = await fx.http().get(`/api/production/work-orders/${a.workOrderId}/transfer-targets?lotId=${a.lot.lotId}`).set('Cookie', fx.cookie).expect(200);
+      const row = (response.body.items as { workOrderId: number; requiredQty: number; unpickedQty: number }[]).find((item) => item.workOrderId === Number(b.workOrderId));
+      return [row?.requiredQty, row?.unpickedQty];
+    };
+    /** 배포가 세운 요청(200 · 아직 안 집음)의 그 품목 줄 — [요청, 받은 넘김]과 출고 예정 재고가 세는 예정. */
+    const openLine = async () => {
+      const list = await fx.http().get('/api/logistics/material-issue-requests').query({ workOrderId: Number(b.workOrderId), size: 50 }).set('Cookie', fx.cookie).expect(200);
+      expect(contractValidator('logistics-01자재창고.json', 'GET /logistics/material-issue-requests')(list.body)).toBe(true);
+      const ids = (list.body.items as { materialIssueRequestId: number }[]).map((item) => item.materialIssueRequestId);
+      const details = await Promise.all(ids.map((id) => fx.http().get(`/api/logistics/material-issue-requests/${id}`).set('Cookie', fx.cookie).expect(200)));
+      const lines = details.flatMap((detail) => detail.body.lines as { materialIssueRequestLineId: number; itemId: number; requestedQty: number; transferredInQty: number }[]);
+      const line = lines.find((row) => row.itemId === Number(a.lot.itemId) && row.requestedQty === 200);
+      const planned = await prisma.$transaction((tx) => plannedLines(tx, { itemIds: [a.lot.itemId] }));
+      return [line?.requestedQty, line?.transferredInQty, planned.find((row) => row.requestLineId === BigInt(line?.materialIssueRequestLineId ?? 0))?.plannedQty.toNumber()];
+    };
+    expect(await targetOf()).toEqual([210, 200]);
+    expect(await openLine()).toEqual([200, 0, 200]);
+
+    const sent = await transfer(a.workOrderId, b.workOrderId, a.lot, 30).expect(201);
+    expect(await targetOf()).toEqual([210, 170]);
+    expect(await openLine()).toEqual([200, 30, 170]);
+
+    await cancel(a.workOrderId, sent.body.adjustmentId).expect(200);
+    expect(await openLine()).toEqual([200, 0, 200]);
+    await transfer(a.workOrderId, b.workOrderId, a.lot, 250).expect(201);
+    expect(await targetOf()).toEqual([210, 0]);
+    expect(await openLine()).toEqual([200, 250, 0]);
   });
 });

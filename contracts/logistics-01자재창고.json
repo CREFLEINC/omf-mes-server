@@ -19757,6 +19757,7 @@
       "example": "user"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "다른 사용자가 먼저 수정했습니다."
      }
@@ -20098,6 +20099,7 @@
       "description": "code=UNIQUE_VIOLATION 일 때 어느 유일키 범위에서 중복인지. 근거: 공유계약 A-1"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "확정된 전표는 수정할 수 없습니다."
      }
@@ -26484,6 +26486,11 @@
       "type": "number",
       "minimum": 0,
       "description": "생산 창고에서 나가는 활성 요청 줄만 — 그 생산 창고로 들어오는 중인 창고 보충(미출고) 가운데 이 줄 몫. 출고 작업일이 이른 줄부터 나눈다. 그 밖 줄은 0. 조회 응답(목록·상세)만 싣는다. 근거: W/O 배포 자재 부족 개편(사용자 결정 2026-12-09)"
+     },
+     "transferredInQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "그 W/O 가 이 품목으로 넘겨받은 양(W/O 자재 넘김 — 소모 조정 TRANSFER · 취소 제외 · 파생). W/O · 품목 합이라 같은 W/O 의 같은 품목 줄은 같은 값이다. requestedQty 는 소요 전량 그대로 두고, 창고에서 더 나갈 양(예정 = requestedQty − pickedQty − 받은 넘김, 0 아래는 0)에서만 뺀다 — shortageQty · incomingQty · 출고 예정 재고 · 자동 보충 수요가 이 예정으로 계산된다. 이미 집었거나 출고한 양은 그대로 둔다. 넘김 수량은 LOT 재고 단위라 요청 줄 단위와 같을 때만 센다. 창고 보충 요청 줄은 0. 조회 응답(목록·상세)만 싣는다. 근거: W/O 배포 자재 부족 개편 ⑥(사용자 결정 2026-12-10)"
      },
      "pickedQty": {
       "type": "number",
@@ -35451,7 +35458,7 @@
      "requestedQty": {
       "type": "number",
       "minimum": 0,
-      "description": "품목 요청 — 요청 줄 requestedQty 합. 같은 요청의 다른 지시서(취소 아님)가 집은 양은 뺀다 — 보충이 들어와 다시 낸 지시서는 남은 양만 맡는다(W/O 배포 자재 부족 개편 ⑤). 지시서가 한 장이면 요청 그대로",
+      "description": "품목 요청 — 요청 줄 requestedQty 합. 같은 요청의 다른 지시서(취소 아님)가 집은 양은 뺀다 — 보충이 들어와 다시 낸 지시서는 남은 양만 맡는다(W/O 배포 자재 부족 개편 ⑤). 그 W/O 가 넘겨받은 양(W/O 자재 넘김 · 요청 줄 transferredInQty)으로 채워진 몫도 뺀다 — 집지 않은 양까지만이라 이미 집은 양 아래로는 내려가지 않는다(⑥ · 사용자 결정 2026-12-10). 지시서가 한 장이고 받은 넘김이 없으면 요청 그대로",
       "example": 150
      },
      "pickedQty": {
@@ -35507,6 +35514,7 @@
       "example": "user"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요."
      },

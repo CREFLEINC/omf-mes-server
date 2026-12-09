@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { PlannedLine, distributeShortage, openQty, plannedLines, sumPlanned } from './planned-stock';
+import { PlannedLine, distributeShortage, openQty, plannedLines, sumPlanned, transferCoverage } from './planned-stock';
 
 const d = (value: number) => new Prisma.Decimal(value);
 
@@ -47,6 +47,32 @@ describe('출고 예정 재고', () => {
     expect(findMany.mock.calls[0][0].select.picking_line.where).toEqual({
       picking_order: { status_code: { not: 'CANCELLED' } },
     });
+  });
+
+  it('받은 넘김은 그 W/O 의 활성 요청 줄에 줄 id 순으로 집지 않은 양까지만 채운다 — 넘치는 양은 남기고, 단위가 다른 줄과 다른 품목은 세지 않는다', async () => {
+    const requestLine = (id: bigint, item: bigint, uom: bigint, requested: number, picked: number) => ({
+      material_issue_request_line_id: id, item_id: item, uom_id: uom, requested_qty: d(requested),
+      material_issue_request: { work_order_id: 7n }, picking_line: [{ picked_qty: d(picked) }],
+    });
+    const db = {
+      work_order_close_adjustment: {
+        groupBy: jest.fn().mockResolvedValue([{ to_work_order_id: 7n, item_id: 10n, uom_id: 3n, _sum: { qty: d(80) } }]),
+      },
+      material_issue_request_line: {
+        findMany: jest.fn().mockResolvedValue([
+          requestLine(1n, 10n, 3n, 100, 70),
+          requestLine(2n, 10n, 3n, 100, 60),
+          requestLine(3n, 10n, 3n, 100, 0),
+          requestLine(4n, 10n, 9n, 100, 0),
+          requestLine(5n, 11n, 3n, 100, 0),
+        ]),
+      },
+    } as unknown as Prisma.TransactionClient;
+
+    const covered = await transferCoverage(db, [7n]);
+
+    // 80 = 줄 1 의 남은 30 + 줄 2 의 남은 40 + 줄 3 에 10.
+    expect([...covered].map(([id, qty]) => [id, qty.toNumber()])).toEqual([[1n, 30], [2n, 40], [3n, 10]]);
   });
 
   it('US4-9 예정은 (창고, 품목)별로 갈린다 — A 의 예정이 B 에 섞이지 않는다', () => {
