@@ -221,7 +221,7 @@ async function wipPlace(
     where: { routing_id: target.routing_id },
     select: {
       operation_seq: true, is_subcontract: true,
-      process: { select: { process_id: true, process_code: true, process_name: true } },
+      process: { select: { process_id: true, process_code: true, process_name: true, name_vi: true } },
     },
   });
   const source = previousOperation(siblings, target.operation_seq);

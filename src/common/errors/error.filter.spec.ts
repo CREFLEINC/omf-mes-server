@@ -4,6 +4,7 @@ import addFormats from 'ajv-formats';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ConflictException } from './conflict.exception';
 import { ContractException } from './contract.exception';
 import { ERROR_CODE, INTERNAL_ERROR_CODE } from './error-codes';
 import { ErrorResponseFilter } from './error.filter';
@@ -27,12 +28,14 @@ describe('ErrorResponseFilter', () => {
   let json: jest.Mock;
   let status: jest.Mock;
   let host: ArgumentsHost;
+  let headers: Record<string, string>;
 
   beforeEach(() => {
     json = jest.fn();
     status = jest.fn().mockReturnValue({ json });
+    headers = {};
     host = {
-      switchToHttp: () => ({ getResponse: () => ({ status }) }),
+      switchToHttp: () => ({ getResponse: () => ({ status }), getRequest: () => ({ headers }) }),
     } as unknown as ArgumentsHost;
 
     // 5xx 는 스택을 로그로 남긴다 — 테스트 출력이 그것으로 덮이지 않게 막는다.
@@ -106,6 +109,34 @@ describe('ErrorResponseFilter', () => {
       { scope: 'screen', code: INTERNAL_ERROR_CODE, message: '요청을 처리하지 못했습니다.' },
     ]);
     expect(JSON.stringify(body())).not.toContain('ECONNREFUSED');
+  });
+
+  it('베트남어 요청이면 errors[].message 만 베트남어로 바뀐다 — 표에 없는 문장과 나머지 칸은 그대로다', () => {
+    const errors = [
+      { scope: 'screen' as const, code: ERROR_CODE.PERMISSION_DENIED, message: '단말 인증 범위 밖입니다.' },
+      { scope: 'field' as const, field: 'orderQty', code: ERROR_CODE.RANGE, message: '표에 없는 문장입니다.' },
+    ];
+    headers['accept-language'] = 'vi-VN,vi;q=0.9';
+
+    filter.catch(new ContractException(HttpStatus.UNAUTHORIZED, errors, { hint: 1 }), host);
+
+    expect(json.mock.calls[0][0]).toEqual({
+      errors: [{ ...errors[0], message: 'Máy này không được phép dùng chức năng này.' }, errors[1]],
+      hint: 1,
+    });
+  });
+
+  it('409 도 message 만 바뀌고 conflictCause · code 는 그대로다 — 한국어 요청이면 글자 그대로 나간다', () => {
+    const conflict = () => new ConflictException('user', '다른 사용자가 먼저 저장했습니다. 다시 불러온 뒤 저장하세요.', { code: 'VERSION_CONFLICT' });
+    headers['accept-language'] = 'vi';
+    filter.catch(conflict(), host);
+    headers['accept-language'] = 'ko';
+    filter.catch(conflict(), host);
+
+    expect(json.mock.calls[0][0]).toEqual({
+      conflictCause: 'user', message: 'Người dùng khác đã lưu trước. Hãy tải nội dung mới nhất rồi lưu lại.', code: 'VERSION_CONFLICT',
+    });
+    expect(json.mock.calls[1][0]).toEqual(conflict().conflict);
   });
 
   it('계약 스키마 검증기가 실제로 거른다 — 위 검사가 헛통과가 아님을 보인다', () => {

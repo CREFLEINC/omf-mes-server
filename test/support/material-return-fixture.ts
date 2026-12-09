@@ -111,13 +111,13 @@ export class MaterialReturnFixture {
     ], skipDuplicates: true });
 
     this.ids.process = (await ensure(() => p.process.findFirst({ where: { process_code: `${X}-PR` } }),
-      () => p.process.create({ data: { process_code: `${X}-PR`, process_name: '반납검사공정', process_type_code: 'ASSEMBLY' } }))).process_id;
+      () => p.process.create({ data: { process_code: `${X}-PR`, process_name: '반납검사공정', name_vi: 'Công đoạn kiểm tra', process_type_code: 'ASSEMBLY' } }))).process_id;
     const routing = await ensure(() => p.routing.findFirst({ where: { routing_code: `${X}-RT` } }),
       () => p.routing.create({ data: { item_id: this.ids.product, routing_code: `${X}-RT`, routing_version: 1, status_code: 'ACTIVE' } }));
     this.ids.operation = (await ensure(() => p.routing_operation.findFirst({ where: { routing_id: routing.routing_id } }),
       () => p.routing_operation.create({ data: { routing_id: routing.routing_id, process_id: this.ids.process, operation_seq: 10, operation_name: '반납검사' } }))).routing_operation_id;
     this.ids.line = (await ensure(() => p.production_line.findFirst({ where: { line_code: `${X}-LN` } }),
-      () => p.production_line.create({ data: { plant_id: this.ids.plant, line_code: `${X}-LN`, line_name: '반납검사라인' } }))).production_line_id;
+      () => p.production_line.create({ data: { plant_id: this.ids.plant, line_code: `${X}-LN`, line_name: '반납검사라인', name_vi: 'Dây chuyền kiểm tra' } }))).production_line_id;
 
     await this.makeUser();
     this.pop = await this.terminal('POP1', 'POP', this.ids.plant, true);

@@ -6011,6 +6011,7 @@
       "description": "code=UNIQUE_VIOLATION 일 때 어느 유일키 범위에서 중복인지. 근거: 공유계약 A-1"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "앞 단계 결재를 기다리는 중입니다."
      }
@@ -6048,6 +6049,7 @@
       "example": "user"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "다른 사용자가 먼저 결재했습니다."
      }

@@ -10,6 +10,9 @@ import { idempotencyContextOf } from '../../../common/master';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import type { PostingLine } from '../../../core/inventory-posting';
 import { PRODUCTION_LOT_TYPE } from '../../../core/lot';
+import { DocumentStateService } from '../../../core/document-state';
+import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
+import { cancelCoveredPickings } from '../../../core/material-issue/request-lifecycle';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -17,7 +20,7 @@ import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, remainingQty, shapeError } from './close-adjustment-rules';
-import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget } from './close-adjustment-transfer';
+import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickAfterTransferCancel } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
@@ -65,6 +68,8 @@ export class CloseAdjustmentService {
     private readonly idempotency: IdempotencyService,
     private readonly posting: InventoryPostingService,
     private readonly numbering: NumberingService,
+    private readonly documentState: DocumentStateService,
+    private readonly repicker: MaterialIssueRepicker,
   ) {}
 
   async list(workOrderId: number, kind?: string): Promise<{ items: CloseAdjustmentView[] }> {
@@ -120,6 +125,8 @@ export class CloseAdjustmentService {
           created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
         },
       });
+      // 넘겨받아 요청이 다 채워졌으면 아직 아무것도 집지 않은 지시서는 더 볼 것이 없다.
+      if (body.toWorkOrderId !== undefined) await cancelCoveredPickings(tx, this.documentState, BigInt(body.toWorkOrderId), actor.appUserId ?? null);
       const fg = judged.lotReturn?.fg ?? null;
       if (judged.lotReturn !== undefined && fg !== null && ledger !== null) {
         if (receiptNo === null) throw new ConflictException('user', '도착 창고가 바뀌었습니다. 다시 시도해 주세요.');
@@ -146,7 +153,7 @@ export class CloseAdjustmentService {
     if (actor.terminalAudit !== undefined && !(await this.createdByTerminal(target.work_order_close_adjustment_id, actor.terminalAudit.terminalId))) {
       throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: ADJUSTMENT_MESSAGES.NOT_OWN }]);
     }
-    return (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK, conflictCode), async (tx) => {
+    const cancelled = (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK, conflictCode), async (tx) => {
       await assertNotFinalized(tx, id, actionOf(target.kind_code as AdjustmentKind));
       if (target.to_work_order_id !== null) {
         await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${target.lot_id} FOR NO KEY UPDATE`;
@@ -174,6 +181,11 @@ export class CloseAdjustmentService {
       const row = await tx.work_order_close_adjustment.findUniqueOrThrow({ where: { work_order_close_adjustment_id: target.work_order_close_adjustment_id } });
       return closeAdjustmentView(row, await loadCloseAdjustmentNames(tx, [row]));
     })).body;
+    // 넘김이 취소됐으니 받은 W/O 의 요청은 그만큼 다시 창고에서 나가야 한다 — 채번이 트랜잭션 밖이라 커밋 뒤에 한다.
+    if (target.to_work_order_id !== null) {
+      await repickAfterTransferCancel({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, target.to_work_order_id, actor.appUserId ?? null);
+    }
+    return cancelled;
   }
 
   /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 모자람·재고(409), 넘김은 상한 뒤 받는 W/O(400). */

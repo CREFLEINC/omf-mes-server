@@ -76,7 +76,7 @@ describe('반제품 대조 (피처 018 S3, e2e)', () => {
 
     expect(contractValidator('production-02생산실행.json', 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
     expect(preview.body.wipReconcile).toMatchObject({
-      target: true, sourceOperation: { operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공' },
+      target: true, sourceOperation: { operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공', processNameVi: 'Gia công' },
       itemId: Number(fx.wip.ids.itemAbc), uomCode: 'EA', producedQty: 75, wipInputQty: 60, shortageQty: 15,
     });
     expect(preview.body.blockers).toEqual(['WIP_INPUT_SHORTAGE']);

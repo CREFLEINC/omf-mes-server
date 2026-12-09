@@ -108,6 +108,17 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     expect(started.body).toMatchObject({ equipmentId: Number(ids.e2), terminalId: Number(ids.terminal) });
   });
 
+  it('거절 문구의 언어 — Accept-Language 가 vi 면 베트남어, ko 나 헤더가 없으면 한국어로 답하고 code 는 같다', async () => {
+    const vi = await start(ids.foreign).set('Accept-Language', 'vi').expect(401);
+    const ko = await start(ids.foreign).set('Accept-Language', 'ko').expect(401);
+    const none = await start(ids.foreign).expect(401);
+
+    expect(vi.body.errors[0].message).toContain('chỉ dùng được thiết bị đang hoạt động (IN_SERVICE)');
+    expect(ko.body.errors[0].message).toContain('가동 중(IN_SERVICE) 설비만');
+    expect(none.body).toEqual(ko.body);
+    expect(vi.body.errors[0].code).toBe(ko.body.errors[0].code);
+  });
+
   // 맞지 않는 단말 유형 — 「로그인이 필요합니다」가 아니라 맞는 단말·화면을 알린다(상태는 401 그대로).
   it('POP 단말로 PDA 전용 경로(실물 카운트 목록)를 부르면 401 이고 PDA 화면을 안내한다', async () => {
     const response = await request(app.getHttpServer())
