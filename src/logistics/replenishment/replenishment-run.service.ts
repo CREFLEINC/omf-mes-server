@@ -48,12 +48,14 @@ export class ReplenishmentRunService {
       this.prisma.replenishment_run.findMany({
         where,
         include: RUN_INCLUDE,
-        orderBy: [{ run_date: 'desc' }, { warehouse: { warehouse_code: 'asc' } }],
+        // 지금 실행은 같은 날 여러 번이다 — 같은 창고·날짜는 나중 실행이 먼저다.
+        orderBy: [{ run_date: 'desc' }, { warehouse: { warehouse_code: 'asc' } }, { replenishment_run_id: 'desc' }],
         skip: page.skip,
         take: page.take,
       }),
       this.prisma.replenishment_run.count({ where }),
     ]);
+    const names = await triggerUserNames(this.prisma, rows);
     return pagedResponse(
       rows.map((row) => ({
         replenishmentRunId: Number(row.replenishment_run_id),
@@ -67,6 +69,7 @@ export class ReplenishmentRunService {
         checkedItemCount: row.checked_item_count,
         createdRequestCount: row.created_request_count,
         errorText: row.error_text,
+        ...triggerView(row, names),
         lines: row.replenishment_run_line.map((line) => ({
           itemId: Number(line.item_id),
           itemCode: line.item.item_code,
@@ -82,6 +85,21 @@ export class ReplenishmentRunService {
       page,
     );
   }
+}
+
+/** 실행 방식 칸 — 목록과 설정의 `lastRun` 이 같이 쓴다. 지금 실행이면 실행한 계정 이름을 싣는다. */
+export function triggerView(row: { trigger_code: string; triggered_by: bigint | null }, names: Map<bigint, string>) {
+  return { triggerCode: row.trigger_code, triggeredByUserName: row.triggered_by === null ? null : (names.get(row.triggered_by) ?? null) };
+}
+
+export async function triggerUserNames(
+  db: Pick<Prisma.TransactionClient, 'app_user'>,
+  rows: readonly { triggered_by: bigint | null }[],
+): Promise<Map<bigint, string>> {
+  const ids = [...new Set(rows.flatMap((row) => (row.triggered_by === null ? [] : [row.triggered_by])))];
+  if (ids.length === 0) return new Map();
+  const users = await db.app_user.findMany({ where: { app_user_id: { in: ids } }, select: { app_user_id: true, user_name: true } });
+  return new Map(users.map((user) => [user.app_user_id, user.user_name]));
 }
 
 function num(value: unknown): number | undefined {

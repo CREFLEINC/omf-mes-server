@@ -6228,8 +6228,10 @@ model replenishment_warehouse_setting {
   @@schema("logistics")
 }
 
-/// 자동 보충 실행 기록(피처 004). (창고, 공장 현지 날짜) 하루 한 번.
+/// 자동 보충 실행 기록(피처 004). 정해진 시각 실행(SCHEDULED)은 (창고, 공장 현지 날짜) 하루 한 번 — 부분 유일
+/// `uq_replenishment_run_warehouse_date`(WHERE trigger_code = 'SCHEDULED'). 수동 실행(MANUAL)은 여러 번.
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains partial indexes which require additional setup for migrations. Visit https://pris.ly/d/indexes for more info.
 model replenishment_run {
   replenishment_run_id   BigInt                   @id @default(autoincrement())
   warehouse_id           BigInt
@@ -6240,11 +6242,12 @@ model replenishment_run {
   checked_item_count     Int                      @default(0)
   created_request_count  Int                      @default(0)
   error_text             String?                  @db.VarChar(1000)
+  trigger_code           String                   @default("SCHEDULED") @db.VarChar(10)
+  triggered_by           BigInt?
   warehouse              warehouse                @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request material_issue_request[]
   replenishment_run_line replenishment_run_line[]
 
-  @@unique([warehouse_id, run_date], map: "uq_replenishment_run_warehouse_date")
   @@schema("logistics")
 }
 
