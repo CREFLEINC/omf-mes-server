@@ -21,3 +21,14 @@ export function issueWorkDate(productionDate: string, weeklyWorkingDays: 5 | 6, 
   }
   return date.toISOString().slice(0, 10);
 }
+
+/** `date` 에서 근무일만 `n` 일 앞으로 간 날 — `issueWorkDate` 의 반대 방향이다. */
+export function workDateAfter(date: string, weeklyWorkingDays: 5 | 6, n: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`YYYY-MM-DD 가 아니다: ${date}`);
+  let at = new Date(`${date}T00:00:00.000Z`);
+  for (let counted = 0; counted < n; ) {
+    at = new Date(at.getTime() + DAY_MS);
+    if (isWorkingDay(at, weeklyWorkingDays)) counted += 1;
+  }
+  return at.toISOString().slice(0, 10);
+}

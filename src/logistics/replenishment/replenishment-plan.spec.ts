@@ -1,21 +1,20 @@
 import { Prisma } from '@prisma/client';
 
-import { ManagedItemState, createdResult, decide, isDue, localClock } from './replenishment-plan';
+import { ItemState, createdResult, decide, isDue, localClock } from './replenishment-plan';
 
 const d = (value: number) => new Prisma.Decimal(value);
-// 보충 시점 50 · 유지량 200(spec 예시).
-const item = (usable: number, over: Partial<ManagedItemState> = {}): ManagedItemState => ({
-  itemId: 1n,
-  reorderPointQty: d(50),
-  targetQty: d(200),
+// 보충 시점 50 · 유지량 200(spec 예시). 가용은 쓸 수 있는 양과 같게 둔다(출고 예정 없음).
+const item = (usable: number, over: Partial<ItemState> = {}): ItemState => ({
+  managed: { reorderPointQty: d(50), targetQty: d(200), sourceActive: true },
+  availableQty: d(Math.max(usable, 0)),
   usableQty: d(usable),
-  inProgressRequestCount: 0,
-  sourceActive: true,
+  incomingQty: d(0),
+  demandQty: d(0),
   ...over,
 });
 const qty = (decision: ReturnType<typeof decide>) => (decision.kind === 'REQUEST' ? decision.qty.toNumber() : decision);
 
-describe('자동 보충 판단 (피처 004 · US5)', () => {
+describe('자동 보충 판단 (피처 004 · US5 · 사용자 결정 2026-12-09)', () => {
   it('US5-1 가용 80·예정 40 → 쓸 수 있는 양 40 → 유지량까지 160', () => {
     expect(qty(decide(item(80 - 40)))).toBe(160);
   });
@@ -28,13 +27,29 @@ describe('자동 보충 판단 (피처 004 · US5)', () => {
     expect(decide(item(50))).toEqual({ kind: 'ABOVE' });
   });
 
-  it('US5-4 진행 중 요청이 있으면 건너뜀 IN_PROGRESS — 출고 자재 창고 비활성은 SOURCE_INACTIVE', () => {
-    expect(decide(item(10, { inProgressRequestCount: 1 }))).toEqual({ kind: 'SKIP', result: 'IN_PROGRESS' });
-    expect(decide(item(10, { sourceActive: false }))).toEqual({ kind: 'SKIP', result: 'SOURCE_INACTIVE' });
+  it('들어오는 중은 쓸 수 있는 양에 더한다 — 진행 중 보충이 있어도 건너뛰지 않고 모자란 만큼만', () => {
+    expect(decide(item(10, { incomingQty: d(40) }))).toEqual({ kind: 'ABOVE' });
+    expect(qty(decide(item(10, { incomingQty: d(30) })))).toBe(160);
+  });
+
+  it('출고 자재 창고가 사용 중지된 관리 품목은 SOURCE_INACTIVE', () => {
+    expect(decide(item(10, { managed: { reorderPointQty: d(50), targetQty: d(200), sourceActive: false } }))).toEqual({ kind: 'SKIP', result: 'SOURCE_INACTIVE' });
   });
 
   it('쓸 수 있는 양이 음수면 유지량보다 많이 요청한다', () => {
     expect(qty(decide(item(-30)))).toBe(230);
+  });
+
+  it('관리 품목이 아니면 가용 + 들어오는 중 − 출고 예정(3근무일)이 음수일 때만 그만큼', () => {
+    const plain = (available: number, incoming: number, demand: number) =>
+      decide({ managed: null, availableQty: d(available), usableQty: d(available - demand), incomingQty: d(incoming), demandQty: d(demand) });
+    expect(qty(plain(30, 10, 100))).toBe(60);
+    expect(plain(30, 70, 100)).toEqual({ kind: 'ABOVE' });
+  });
+
+  it('관리 품목이면 출고 예정 몫과 유지량 몫 가운데 큰 쪽', () => {
+    // 가용 100 · 출고 예정 400(전부 3근무일 안) → 예정 몫 300 · 쓸 수 있는 양 −300 → 유지량 몫 500.
+    expect(qty(decide(item(-300, { availableQty: d(100), demandQty: d(400) })))).toBe(500);
   });
 
   it('만든 줄 결과 — 그대로 CREATED, 줄였으면 SHORTAGE, 못 만들었으면 NO_SOURCE_STOCK', () => {

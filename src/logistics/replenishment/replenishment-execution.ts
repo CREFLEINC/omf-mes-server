@@ -4,13 +4,12 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
-import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
-import { lockPairs, pairKey } from '../../core/material-issue/planned-stock';
-import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
+import { ReplenishmentCreator, sourceGroups } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdZaloUntil } from '../material-issue-request/material-issue-release.runner';
-import { RunLineResult, createdResult, decide } from './replenishment-plan';
+import { LineMeta, decideItems, plantMaterialWarehouses } from './replenishment-decide';
+import { createdResult } from './replenishment-plan';
 
 /** 실행 방식 — 정해진 시각(러너) 또는 지금 실행(관리웹 · 실행한 계정). */
 export type RunTrigger = { code: 'SCHEDULED' } | { code: 'MANUAL'; appUserId: number };
@@ -23,15 +22,6 @@ class ReplenishmentRunning extends ContractException {
       { scope: 'screen', code: ERROR_CODE.REPLENISHMENT_RUNNING, message: '이 생산 창고의 자동 보충이 지금 돌고 있습니다. 끝난 뒤 다시 실행하세요.' },
     ]);
   }
-}
-
-interface RunLineRow {
-  itemId: bigint;
-  resultCode: RunLineResult;
-  usableQty: Prisma.Decimal;
-  requestedQty: Prisma.Decimal;
-  shortageQty: Prisma.Decimal;
-  requestId: bigint | null;
 }
 
 /**
@@ -57,8 +47,8 @@ export class ReplenishmentExecution {
         where: { warehouse_id: warehouseId },
         select: { source_warehouse_id: true },
       });
-      // ⛔ 번호는 트랜잭션 «밖»에서 — 출고 자재 창고 수만큼(상한). 쓰지 않으면 결번이다.
-      const reserved = sortedUnique(items.map((i) => i.source_warehouse_id));
+      // ⛔ 번호는 트랜잭션 «밖»에서 — 출고 자재 창고 수만큼(상한: 관리 품목의 창고 + 공장의 자재창고). 쓰지 않으면 결번이다.
+      const reserved = sortedUnique([...items.map((i) => i.source_warehouse_id), ...(await plantMaterialWarehouses(this.prisma, plantId))]);
       const count = reserved.length;
       const [requestNos, pickingNos] =
         count === 0
@@ -105,7 +95,7 @@ export class ReplenishmentExecution {
       data: { warehouse_id: warehouseId, run_date: dateOf(today), started_at: now, status_code: 'DONE', ...triggerColumns(trigger) },
       select: { replenishment_run_id: true },
     });
-    const { items, lines, requested } = await decideItems(tx, warehouseId);
+    const { checkedCount, lines, requested } = await decideItems(tx, warehouseId, today);
     let createdCount = 0;
     if (requested.length > 0) {
       const zaloNotBefore = holdZaloUntil(now);
@@ -125,13 +115,13 @@ export class ReplenishmentExecution {
         alignNumbers(numbers, sourceGroups(requested)),
       );
       createdCount = created.requests.length;
-      const usableOf = new Map(requested.map((r) => [r.itemId, r.usable]));
+      const metaOf = new Map<bigint, LineMeta>(requested.map((r) => [r.itemId, { usable: r.usable, basis: r.basis, demand: r.demand }]));
       for (const request of created.requests) {
         for (const row of request.lines) {
           lines.push({
             itemId: row.line.itemId,
             resultCode: createdResult(row.requested, row.shortage),
-            usableQty: usableOf.get(row.line.itemId) as Prisma.Decimal,
+            ...(metaOf.get(row.line.itemId) as LineMeta),
             requestedQty: row.requested,
             shortageQty: row.shortage,
             requestId: request.requestId,
@@ -139,7 +129,10 @@ export class ReplenishmentExecution {
         }
       }
       for (const row of created.skippedLines) {
-        lines.push({ ...skipped(row.line.itemId, 'NO_SOURCE_STOCK', usableOf.get(row.line.itemId) as Prisma.Decimal), shortageQty: row.line.requestedQty });
+        lines.push({
+          itemId: row.line.itemId, resultCode: 'NO_SOURCE_STOCK', ...(metaOf.get(row.line.itemId) as LineMeta),
+          requestedQty: new Prisma.Decimal(0), shortageQty: row.line.requestedQty, requestId: null,
+        });
       }
     }
     if (lines.length > 0) {
@@ -148,7 +141,9 @@ export class ReplenishmentExecution {
           replenishment_run_id: run.replenishment_run_id,
           item_id: l.itemId,
           result_code: l.resultCode,
-          usable_qty: l.usableQty,
+          usable_qty: l.usable,
+          basis_code: l.basis,
+          demand_qty: l.demand,
           requested_qty: l.requestedQty,
           shortage_qty: l.shortageQty,
           material_issue_request_id: l.requestId,
@@ -157,7 +152,7 @@ export class ReplenishmentExecution {
     }
     await tx.replenishment_run.update({
       where: { replenishment_run_id: run.replenishment_run_id },
-      data: { finished_at: now, checked_item_count: items.length, created_request_count: createdCount },
+      data: { finished_at: now, checked_item_count: checkedCount, created_request_count: createdCount },
     });
     return run.replenishment_run_id;
   }
@@ -182,45 +177,7 @@ async function lockWarehouse(tx: Prisma.TransactionClient, warehouseId: bigint, 
 }
 
 
-/**
- * 관리 품목마다 판단 — 건너뛴 품목은 결과 줄, 보충할 품목은 요청 줄. (출고 자재 창고, 품목) 쌍을 먼저 잠근다 —
- * 직접 요청도 같은 쌍을 잠그므로 「진행 중 보충 없음」을 읽은 뒤 직접 요청이 끼어들지 못한다(SC-004).
- */
-async function decideItems(tx: Prisma.TransactionClient, warehouseId: bigint) {
-  const items = await tx.replenishment_item.findMany({
-    where: { warehouse_id: warehouseId },
-    include: { item: { select: { base_uom_id: true } }, source_warehouse: { select: { is_active: true } } },
-    orderBy: { item_id: 'asc' },
-  });
-  await lockPairs(tx, items.map((i) => ({ warehouseId: i.source_warehouse_id, itemId: i.item_id })));
-  const stock = await replenishmentStock(tx, items.map((i) => ({ warehouseId, itemId: i.item_id })));
-  const lines: RunLineRow[] = [];
-  const requested: (ReplenishmentLine & { usable: Prisma.Decimal })[] = [];
-  for (const item of items) {
-    const s = stock.get(pairKey(warehouseId, item.item_id));
-    const usable = s?.usableQty ?? new Prisma.Decimal(0);
-    const decision = decide({
-      itemId: item.item_id,
-      reorderPointQty: item.reorder_point_qty,
-      targetQty: item.target_qty,
-      usableQty: usable,
-      inProgressRequestCount: s?.inProgressRequestCount ?? 0,
-      sourceActive: item.source_warehouse.is_active,
-    });
-    if (decision.kind === 'SKIP') lines.push(skipped(item.item_id, decision.result, usable));
-    if (decision.kind === 'REQUEST') {
-      requested.push({ itemId: item.item_id, uomId: item.item.base_uom_id, requestedQty: decision.qty, sourceWarehouseId: item.source_warehouse_id, usable });
-    }
-  }
-  return { items, lines, requested };
-}
-
-function skipped(itemId: bigint, resultCode: RunLineResult, usable: Prisma.Decimal): RunLineRow {
-  const zero = new Prisma.Decimal(0);
-  return { itemId, resultCode, usableQty: usable, requestedQty: zero, shortageQty: zero, requestId: null };
-}
-
-/** 트랜잭션 밖에서 받은 번호 — 그때 관리 품목의 출고 자재 창고(정렬)마다 한 쌍. */
+/** 트랜잭션 밖에서 받은 번호 — 그때 출고 자재 창고 후보(정렬)마다 한 쌍. */
 interface Reserved {
   reserved: bigint[];
   requestNos: string[];
