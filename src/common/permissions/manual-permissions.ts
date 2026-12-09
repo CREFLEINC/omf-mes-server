@@ -277,6 +277,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ⭐ P-04-09(출하 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 출하 목록을 최신순(`sort=shippedAtDesc`)으로, 상세를 그대로 읽는다. 위와 같이 근거로 남긴다.
   'GET /logistics/shipments': ['P-04-09'],
   'GET /logistics/shipments/{shipmentId}': ['P-04-09'],
+  // ⭐ P-04-10(검사 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — OQC 의뢰를 `inspectionHistory=true` 로, 상세와 옛 의뢰의 결과 목록을 그대로 읽는다. 위와 같이 근거로 남긴다.
+  'GET /quality/inspection-requests': ['P-04-10'],
+  'GET /quality/inspection-requests/{inspectionRequestId}': ['P-04-10'],
+  'GET /quality/inspection-results': ['P-04-10'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
   'POST /app/roles/{roleId}:deactivate': ['W-CO-02'],
   'PUT /app/roles/{roleId}/permissions': ['W-CO-02'],
