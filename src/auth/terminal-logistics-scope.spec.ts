@@ -44,12 +44,13 @@ describe('terminal logistics scope', () => {
     // 출하 단위 6건을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 69 → 63.
     // 배분 목록·배분 포장을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 63 → 61.
     // PDA 출하 피킹 빼기(omf-all-around#403): 61 → 62.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(62);
+    // PDA 같은 창고 안 위치 이동(M-01-10 · 사용자 결정 2026-12-09): 62 → 63.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(63);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
       (key) => key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('DELETE '),
-    )).toHaveLength(30); // 출하 피킹 빼기 `:unpick`(omf-all-around#403): 29 → 30.
+    )).toHaveLength(31); // 위치 이동(M-01-10): 30 → 31.
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
   });
