@@ -9,9 +9,9 @@ export const RETURN_RECEIVED = 'RECEIVED';
 
 /** 귀속 방법(데이터 모델 §2) — 017 최종 마감 계산·감사용이고 화면에 보이지 않는다(FR-013). */
 export const ATTRIBUTION = {
-  /** LOT 스캔 — 그 LOT 의 가장 최근 W/O 출고 W/O. */
+  /** LOT 스캔 — 그 LOT 을 지금 가진 W/O(가장 최근 W/O 출고 W/O · 그 뒤에 넘겼으면 받은 W/O). */
   AUTO_LATEST_ISSUE: 'AUTO_LATEST_ISSUE',
-  /** W/O 로 찾기 — 고른 W/O(가장 최근 출고 W/O 와 같아야 한다). */
+  /** W/O 로 찾기 — 고른 W/O(지금 가진 W/O 와 같아야 한다). */
   WORK_ORDER_PICKED: 'WORK_ORDER_PICKED',
   /** 그 W/O 가 최종 마감(017) — 재고는 받고 귀속하지 않는다(FR-011). */
   NONE_FINALIZED: 'NONE_FINALIZED',
