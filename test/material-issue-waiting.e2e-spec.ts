@@ -35,6 +35,7 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1', HANOI);
     fx.ids.p2 = await fx.plant('P2', 'Asia/Seoul');
+    fx.ids.p4 = await fx.plant('P4', HANOI);
     await prisma.operation_policy.create({
       data: { policy_code: 'WEEKLY_WORKING_DAYS', plant_id: fx.ids.p2, value_numeric: 6, effective_from: new Date('2026-01-01T00:00:00Z') },
     });
@@ -195,7 +196,7 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     expect(row.source_warehouse_id).toBe(warehouses.B);
   });
 
-  it('US2-11 가용은 있으나 예정이 다 잡은 창고 → 그 창고에 요청 0 · 부족 20', async () => {
+  it('US2-11 가용은 있으나 예정이 다 잡은 창고 → 그래도 그 창고에 소요 전량 · 부족 0(사용자 결정 2026-12-09)', async () => {
     const { lineId, warehouses } = await scenario('P1', { A: [['X', 50]] });
     const first = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 2) });
     await fx.release(first).expect(200);
@@ -203,19 +204,10 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     await fx.release(second).expect(200);
     const [row] = await fx.requests(second);
     expect(row.source_warehouse_id).toBe(warehouses.A);
-    expect(qtys(row.material_issue_request_line)).toEqual([['X', 0, 20]]);
-
-    // 같은 처지의 요청을 바로 배포해도 피킹은 요청 0 줄을 건너뛴다 — 수량 0 인 피킹 줄을 만들지 않는다.
-    const now = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X20', productionDate: localDate(new Date(), HANOI) });
-    await fx.release(now).expect(200);
-    const [released] = await fx.requests(now);
-    expect(released.status_code).toBe('REGISTERED');
-    expect(qtys(released.material_issue_request_line)).toEqual([['X', 0, 20]]);
-    expect(await fx.pickings(released.material_issue_request_id)).toEqual([]);
-    expect(await prisma.picking_line.count({ where: { picking_order: { warehouse_id: warehouses.A }, planned_qty: { lte: 0 } } })).toBe(0);
+    expect(qtys(row.material_issue_request_line)).toEqual([['X', 20, 0]]);
   });
 
-  it('US2-9 SC-007 어느 생산 창고에도 재고 없는 자재 → 요청 없음 · W/O 단위 부족 행 · 배포 성공', async () => {
+  it('US2-9 SC-007 어느 창고에도 재고 없는 자재도 줄을 만든다 — 짝이 없으면 코드순 첫 생산 창고 · 부족 행 없음', async () => {
     const { lineId, warehouses } = await scenario('P1', { A: [['X', 100]], B: [] });
     // V 는 B 에 있었으나 보류돼 집을 수 없다 — 재고가 없는 것과 같다.
     const vLot = await fx.stock({ warehouseId: warehouses.B, locationId: (await prisma.location.findFirstOrThrow({ where: { warehouse_id: warehouses.B } })).location_id }, 'V', 40);
@@ -225,26 +217,70 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     const response = await fx.release(workOrderId).expect(200);
 
     const rows = await fx.requests(workOrderId);
-    expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([[warehouses.A, [['X', 30, 0]]]]);
-    const unsourced = await prisma.material_issue_unsourced_shortage.findMany({ where: { work_order_id: workOrderId }, orderBy: { item_id: 'asc' } });
-    expect(unsourced.map((u) => [itemKey(u.item_id), u.shortage_qty.toNumber(), u.resolved_request_id])).toEqual(
-      [['W', 20, null], ['V', 10, null]].sort((a, b) => Number(fx.items[a[0] as ItemKey] - fx.items[b[0] as ItemKey])),
-    );
-    expect(response.body.unsourcedShortages.map((u: { itemCode: string; shortageQty: number }) => [u.itemCode, u.shortageQty]).sort()).toEqual([
-      [`${PREFIX}-V`, 10],
-      [`${PREFIX}-W`, 20],
-    ]);
+    expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([[warehouses.A, [['W', 20, 0], ['V', 10, 0], ['X', 30, 0]]]]);
+    expect(await prisma.material_issue_unsourced_shortage.count({ where: { work_order_id: workOrderId } })).toBe(0);
+    expect(response.body.unsourcedShortages).toEqual([]);
     await expectEachMaterialOnce(workOrderId, 'WVX');
     await prisma.lot_hold.deleteMany({ where: { lot_id: vLot } });
   });
 
-  it('같은 자재 줄이 여럿이면 자재 단위로 한 창고 — 상한은 두 줄의 합에 건다', async () => {
+  it('생산 창고에 없는 자재는 가장 많이 가진 자재 창고의 짝 생산 창고에서 나간다 — 자재 창고에도 없으면 위치 지정의 짝', async () => {
+    const { lineId, warehouses } = await scenario('P4', { A: [['X', 100]], B: [] });
+    const small = await fx.warehouse(fx.ids.p4, `M${scenarioSeq}-1`, 'MATERIAL');
+    const large = await fx.warehouse(fx.ids.p4, `M${scenarioSeq}-2`, 'MATERIAL');
+    const assigned = await fx.warehouse(fx.ids.p4, `M${scenarioSeq}-3`, 'MATERIAL');
+    await fx.stock(small, 'W', 5);
+    await fx.stock(large, 'W', 50);
+    await prisma.location_item.create({ data: { location_id: assigned.locationId, item_id: fx.items.V } });
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.A }, data: { replenish_source_warehouse_id: small.warehouseId } });
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.B }, data: { replenish_source_warehouse_id: large.warehouseId } });
+    const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P4', 2) });
+    await fx.release(workOrderId).expect(200);
+    let rows = await fx.requests(workOrderId);
+    // W: 자재 창고 중 큰 쪽(large)의 짝 B. V: 어디에도 없고 지정 위치의 창고(assigned)는 짝이 없다 → 코드순 첫 A.
+    expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
+      [warehouses.A, [['V', 10, 0], ['X', 30, 0]]],
+      [warehouses.B, [['W', 20, 0]]],
+    ]);
+
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.A }, data: { replenish_source_warehouse_id: null } });
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.B }, data: { replenish_source_warehouse_id: assigned.warehouseId } });
+    const again = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P4', 2) });
+    await fx.release(again).expect(200);
+    rows = await fx.requests(again);
+    // W: large 에 짝이 없다 → 코드순 첫 A. V: 지정 위치의 창고(assigned)의 짝 B.
+    expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
+      [warehouses.A, [['W', 20, 0], ['X', 30, 0]]],
+      [warehouses.B, [['V', 10, 0]]],
+    ]);
+  });
+
+  it('반제품·제품 자재는 생산 창고 요청에 담지 않고, 제품창고에 있는 만큼만 그 창고 출발 요청으로 담는다', async () => {
+    await prisma.item.update({ where: { item_id: fx.items.Y }, data: { item_type_code: 'SEMI_FINISHED' } });
+    try {
+      const { lineId, warehouses } = await scenario('P4', { A: [['X', 100], ['Y', 100], ['Z', 100]] });
+      const product = await fx.warehouse(fx.ids.p4, `G${scenarioSeq}`, 'PRODUCT');
+      await fx.stock(product, 'Y', 4);
+      const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'XYZ', productionDate: fx.nextWeekday('P4', 2) });
+      await fx.release(workOrderId).expect(200);
+      const rows = await fx.requests(workOrderId);
+      // Y 는 생산 창고 A 에 있어도 담지 않는다. 제품창고의 4 만 담고 나머지 6 은 재공에 생기길 기다린다.
+      expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
+        [warehouses.A, [['X', 20, 0], ['Z', 10, 0]]],
+        [product.warehouseId, [['Y', 4, 0]]],
+      ].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    } finally {
+      await prisma.item.update({ where: { item_id: fx.items.Y }, data: { item_type_code: 'RAW_MATERIAL' } });
+    }
+  });
+
+  it('같은 자재 줄이 여럿이면 자재 단위로 한 창고 — 상한 없이 줄마다 소요대로', async () => {
     const { lineId, warehouses } = await scenario('P1', { A: [['X', 20], ['Y', 50]], B: [['X', 18]] });
     const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'XX', productionDate: fx.nextWeekday('P1', 2) });
     await fx.release(workOrderId).expect(200);
     const rows = await fx.requests(workOrderId);
     expect(rows.map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
-      [warehouses.A, [['X', 10, 0], ['X', 10, 5], ['Y', 5, 0]]],
+      [warehouses.A, [['X', 10, 0], ['X', 15, 0], ['Y', 5, 0]]],
     ]);
   });
 
@@ -355,15 +391,13 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     expect(pickings.flatMap((order) => order.picking_line.map((line) => [line.lot_id, line.uom_id, line.planned_qty.toNumber()]))).toEqual([[lot.lot_id, kg, 25]]);
   });
 
-  /** SC-007 — BOM 의 자재마다 요청 줄 또는 미배정 부족 행 «한 곳»에만 있다. */
+  /** SC-007 — BOM 의 자재마다 요청 «한 장»에만 있다. */
   async function expectEachMaterialOnce(workOrderId: bigint, operation: string): Promise<void> {
     const rows = await fx.requests(workOrderId);
-    const unsourced = await prisma.material_issue_unsourced_shortage.findMany({ where: { work_order_id: workOrderId } });
     for (const item of new Set(OPERATIONS[operation].map(([key]) => key))) {
       const id = fx.items[item];
       const requestsWithItem = rows.filter((r) => r.material_issue_request_line.some((l) => l.item_id === id)).length;
-      const unsourcedRows = unsourced.filter((u) => u.item_id === id).length;
-      expect([item, requestsWithItem + unsourcedRows]).toEqual([item, 1]);
+      expect([item, requestsWithItem]).toEqual([item, 1]);
     }
   }
 });

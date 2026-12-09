@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
+import { chooseReleaseSources } from '../../core/material-issue/release-source';
 import { recordRequestAudit } from '../../core/material-issue/request-lifecycle';
 import { chooseSources, resolveCandidates } from '../../core/material-issue/source-warehouse';
 import { MaterialIssueLine } from './material-issue';
@@ -11,6 +12,8 @@ import { WaitingPlan } from './release-plan';
 
 const WAITING = 'WAITING';
 const ZERO = new Prisma.Decimal(0);
+/** 재공에서 투입 스캔으로 받는 품목 유형 — 생산 창고 요청에 담지 않는다(사용자 결정 2026-12-09). */
+const IN_PROCESS_ITEM_TYPES = ['SEMI_FINISHED', 'FINISHED'];
 
 /** 배포 응답의 요청 요약 — 창고별로 한 장씩(계약 `WorkOrderReleaseResult.materialIssueRequests`). */
 export interface ReleasedRequest {
@@ -21,27 +24,20 @@ export interface ReleasedRequest {
   issueWorkDate: string;
 }
 
-/** 재고 있는 생산 창고가 없어 요청에 넣지 못한 자재(FR-007a). */
-export interface UnsourcedShortage {
-  itemId: number;
-  itemCode: string;
-  itemName: string;
-  shortageQty: number;
-  uomCode: string;
-}
-
 export interface WaitingResult {
   materialIssueRequests: ReleasedRequest[];
-  unsourcedShortages: UnsourcedShortage[];
+  /** ⛔ 늘 빈 배열 — 재고가 없어도 요청 줄을 만든다(사용자 결정 2026-12-09). 계약에서 빠질 때까지 칸만 둔다. */
+  unsourcedShortages: never[];
 }
 
 type Draft = MaterialIssueLine & { shortage_qty: Prisma.Decimal };
 
 /**
- * 생산 창고 공장의 W/O 배포 — 출발 창고별 대기 요청(피처 003 · research R-5·R-7, FR-006~008·012).
+ * 생산 창고 공장의 W/O 배포 — 출발 창고별 대기 요청(피처 003 · 사용자 결정 2026-12-09).
  *
- * 자물쇠를 잡고 자재마다 창고를 고른 뒤, 그 창고의 쓸 수 있는 양을 넘는 소요는 줄여서 담고 줄인 양을 줄의
- * `shortage_qty` 에 남긴다(배포는 막지 않는다). 후보가 없는 자재는 요청에 넣지 않고 W/O 단위 부족 행에 남긴다.
+ * 자재는 재고와 상관없이 소요 전량을 담는다 — 출발 생산 창고는 `chooseReleaseSources` 가 늘 정한다. 모자란 양은 생산 창고
+ * 채우기(자동 보충)가 출고 예정으로 세어 채운다. 반제품·제품은 생산 창고 요청에 담지 않는다 — 재공에 없는 양(호출자가 이미 뺐다)
+ * 가운데 제품창고에 있는 만큼만 그 창고 출발 요청으로 담고, 나머지는 재공에 생기길 기다린다.
  * 출고 작업일이 이미 오늘 이하면 같은 트랜잭션에서 배포한다 — 00:00 러너와 같은 함수다.
  */
 export async function writeWaitingRequests(
@@ -51,19 +47,36 @@ export async function writeWaitingRequests(
 ): Promise<WaitingResult> {
   const { waiting, lines } = input;
   await assertSameCandidates(tx, waiting);
-  const choice = await chooseSources(tx, { warehouseIds: waiting.warehouseIds, itemIds: lines.map((l) => l.item_id) });
-
+  const inProcessItems = new Set(
+    (await tx.item.findMany({
+      where: { item_id: { in: lines.map((l) => l.item_id) }, item_type_code: { in: IN_PROCESS_ITEM_TYPES } },
+      select: { item_id: true },
+    })).map((row) => row.item_id),
+  );
+  const materials = lines.filter((line) => !inProcessItems.has(line.item_id));
   const byWarehouse = new Map<bigint, Draft[]>();
-  const freeLeft = new Map([...choice.chosen].map(([itemId, source]) => [itemId, source.freeQty]));
-  for (const line of lines) {
-    const source = choice.chosen.get(line.item_id);
-    if (source === undefined) continue;
-    const free = freeLeft.get(line.item_id) ?? ZERO;
-    const requested = Prisma.Decimal.min(line.requested_qty, free);
-    freeLeft.set(line.item_id, free.minus(requested));
-    const drafts = byWarehouse.get(source.warehouseId) ?? [];
-    drafts.push({ ...line, requested_qty: requested, shortage_qty: line.requested_qty.minus(requested) });
-    byWarehouse.set(source.warehouseId, drafts);
+  const add = (warehouseId: bigint, draft: Draft) => byWarehouse.set(warehouseId, [...(byWarehouse.get(warehouseId) ?? []), draft]);
+
+  if (materials.length > 0) {
+    const sources = await chooseReleaseSources(tx, {
+      plantId: waiting.plantId,
+      warehouseIds: waiting.warehouseIds,
+      itemIds: materials.map((line) => line.item_id),
+    });
+    for (const line of materials) add(sources.chosen.get(line.item_id) as bigint, { ...line, shortage_qty: ZERO });
+  }
+  const products = lines.filter((line) => inProcessItems.has(line.item_id));
+  if (products.length > 0 && waiting.productWarehouseIds.length > 0) {
+    const choice = await chooseSources(tx, { warehouseIds: waiting.productWarehouseIds, itemIds: products.map((l) => l.item_id) });
+    const freeLeft = new Map([...choice.chosen].map(([itemId, source]) => [itemId, source.freeQty]));
+    for (const line of products) {
+      const source = choice.chosen.get(line.item_id);
+      const free = freeLeft.get(line.item_id) ?? ZERO;
+      const requested = Prisma.Decimal.min(line.requested_qty, free);
+      if (source === undefined || requested.lte(0)) continue;
+      freeLeft.set(line.item_id, free.minus(requested));
+      add(source.warehouseId, { ...line, requested_qty: requested, shortage_qty: ZERO });
+    }
   }
 
   const materialIssueRequests: ReleasedRequest[] = [];
@@ -105,7 +118,7 @@ export async function writeWaitingRequests(
     });
   }
 
-  return { materialIssueRequests, unsourcedShortages: await writeUnsourced(tx, input.workOrderId, lines, choice.unsourced) };
+  return { materialIssueRequests, unsourcedShortages: [] };
 }
 
 /**
@@ -121,34 +134,4 @@ async function assertSameCandidates(tx: Prisma.TransactionClient, waiting: Waiti
   throw new ContractException(HttpStatus.BAD_REQUEST, [
     { scope: 'screen', code: ERROR_CODE.STALE_VERSION, message: '배포하는 사이 생산창고가 바뀌었습니다. 다시 배포하세요.' },
   ]);
-}
-
-/** 자재마다 한 행(소요 합). 같은 자재 줄이 여럿이어도 한 행이다 — UNIQUE (W/O, 자재). */
-async function writeUnsourced(
-  tx: Prisma.TransactionClient,
-  workOrderId: bigint,
-  lines: MaterialIssueLine[],
-  itemIds: bigint[],
-): Promise<UnsourcedShortage[]> {
-  if (itemIds.length === 0) return [];
-  const totals = itemIds.map((itemId) => {
-    const own = lines.filter((line) => line.item_id === itemId);
-    return { itemId, uomId: own[0].uom_id, qty: own.reduce((sum, line) => sum.plus(line.requested_qty), ZERO) };
-  });
-  await tx.material_issue_unsourced_shortage.createMany({
-    data: totals.map((row) => ({ work_order_id: workOrderId, item_id: row.itemId, uom_id: row.uomId, shortage_qty: row.qty })),
-  });
-  const [items, uoms] = await Promise.all([
-    tx.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true, item_code: true, item_name: true } }),
-    tx.uom.findMany({ where: { uom_id: { in: totals.map((row) => row.uomId) } }, select: { uom_id: true, uom_code: true } }),
-  ]);
-  const itemOf = new Map(items.map((item) => [item.item_id, item]));
-  const uomOf = new Map(uoms.map((uom) => [uom.uom_id, uom.uom_code]));
-  return totals.map((row) => ({
-    itemId: Number(row.itemId),
-    itemCode: itemOf.get(row.itemId)?.item_code ?? '',
-    itemName: itemOf.get(row.itemId)?.item_name ?? '',
-    shortageQty: row.qty.toNumber(),
-    uomCode: uomOf.get(row.uomId) ?? '',
-  }));
 }

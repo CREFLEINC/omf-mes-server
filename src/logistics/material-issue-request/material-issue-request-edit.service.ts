@@ -384,6 +384,19 @@ export class MaterialIssueRequestEditService {
     const lines = request.material_issue_request_line;
     const itemIds = [...new Set(lines.filter((l) => targets.has(l.material_issue_request_line_id)).map((l) => l.item_id))];
     if (itemIds.length === 0) return;
+    // W/O 출고 요청은 상한 없이 소요대로 둔다 — 모자란 양은 생산 창고 채우기가 출고 예정으로 세어 채운다(사용자 결정 2026-12-09).
+    if (request.work_order_id !== null) {
+      for (const line of lines) {
+        const need = targets.get(line.material_issue_request_line_id);
+        if (need === undefined || (need.eq(line.requested_qty) && line.shortage_qty.eq(0))) continue;
+        await tx.material_issue_request_line.update({
+          where: { material_issue_request_line_id: line.material_issue_request_line_id },
+          data: { requested_qty: need, shortage_qty: ZERO },
+        });
+        events.push(qtyChanged(line, need, ZERO));
+      }
+      return;
+    }
     await lockPairs(tx, itemIds.map((itemId) => ({ warehouseId: source, itemId })));
     const [available, planned] = await Promise.all([availableQty(tx, [source], itemIds), plannedLines(tx, { warehouseIds: [source], itemIds })]);
     const free = new Map<bigint, Prisma.Decimal>();

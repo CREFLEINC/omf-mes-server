@@ -10,6 +10,9 @@ import { PUTAWAY_STAGING, WAREHOUSE_WHOLE } from '../../common/master';
 
 export const PRODUCTION_WAREHOUSE = 'PRODUCTION';
 
+/** 제품창고 — 생산 창고 공장의 W/O 배포가 반제품·제품 자재를 이 창고에서 내보낸다(사용자 결정 2026-12-09). */
+export const PRODUCT_WAREHOUSE = 'PRODUCT';
+
 /**
  * 재공창고 — 창고에 넣기 전의 생산품이 머무는 자리(사용자 결정 2026-12-08). 실적이 재고를 잡고 투입 스캔·제품 입고가 꺼낸다.
  * ⛔ 출고 요청·피킹·보충의 출발 창고가 아니다 — 출발 창고는 생산창고(위)·자재창고 글자로만 고른다.
