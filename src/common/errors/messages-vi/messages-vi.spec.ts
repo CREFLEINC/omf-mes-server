@@ -57,6 +57,9 @@ describe('베트남어 문구 표', () => {
       '정상 마감에는 사유를 넣지 않습니다. 사유를 비우고 다시 마감하세요.',
       `열린 작업 세션이 있어 마감할 수 없습니다(단말 POP-01·Nguyen 외 2건). ${TAIL}`,
       '이 LOT은 이미 다음 공정 투입되어 수량을 정정할 수 없습니다. 다음 공정 투입을 취소한 뒤 정정해 주세요.',
+      'MES 에 이미 있는 시리얼입니다: SN-1, SN-2 외 3개',
+      '입하 전 대기 자재 관리 LOT 만 나눌 수 있습니다.',
+      '공급사 코드에는 구분자·빈 값·비ASCII·제어문자를 쓸 수 없습니다.',
     ];
 
     const translated = composed.map((message) => translateMessage(message, 'vi'));
@@ -65,5 +68,7 @@ describe('베트남어 문구 표', () => {
     expect(translated[2]).toBe('Không thể bắt đầu W/O này. W/O đang ở trạng thái SUSPENDED. Hãy kiểm tra trạng thái W/O.');
     expect(translated[4]).toContain('Lần đóng này thiếu (đạt 5 / số lượng lệnh 10).');
     expect(translated[6]).toContain('(máy POP-01·Nguyen và 2 phiên khác)');
+    expect(translated[8]).toBe('Số sê-ri đã có trong MES: SN-1, SN-2 và 3 số khác');
+    expect(translated[9]).toBe('Chỉ chia được LOT quản lý vật tư đang chờ trước khi nhập hàng.');
   });
 });
