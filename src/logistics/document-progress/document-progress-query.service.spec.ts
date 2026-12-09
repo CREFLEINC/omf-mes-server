@@ -46,7 +46,13 @@ const BASE_ROW: DocumentProgressRow = {
   statusCode: 'POSTED',
   plannedQty: 10,
   processedQty: 10,
+  lines: [],
 };
+
+/** 줄 스텁 — 질의가 줄과 함께 읽는 품목·단위 관계를 채운다. */
+function line(qty: Args, itemId = 1n, itemCode = 'ITEM-1'): Args {
+  return { item_id: itemId, item: { item_code: itemCode, item_name: `${itemCode} 이름` }, uom: { uom_code: 'EA' }, ...qty };
+}
 
 describe('DocumentProgressQueryService', () => {
   it('목록 — documentTypeCode 가 유형별 표 하나를 고른다(유니온을 짜지 않는다)', async () => {
@@ -91,7 +97,7 @@ describe('DocumentProgressQueryService', () => {
       inbound_receipt_no: 'IR-1',
       receipt_datetime: new Date('2026-08-01T01:00:00.000Z'),
       status_code: 'POSTED',
-      inbound_receipt_line: [{ received_qty: 30 }, { received_qty: 20 }],
+      inbound_receipt_line: [line({ received_qty: 30 }), line({ received_qty: 20 })],
     };
     const service = new DocumentProgressQueryService(
       fakePrisma({ inbound_receipt: delegateStub([row]) }),
@@ -111,7 +117,7 @@ describe('DocumentProgressQueryService', () => {
       status_code: 'POSTED',
       receipt_type_code: 'MATERIAL',
       // API 로 만든 입고는 expected_qty 가 언제나 NULL 이다(R-7 ⓐ).
-      goods_receipt_line: [{ expected_qty: null, receipt_qty: 100 }],
+      goods_receipt_line: [line({ expected_qty: null, receipt_qty: 100 })],
     };
     const service = new DocumentProgressQueryService(
       fakePrisma({ goods_receipt: delegateStub([row]) }),
@@ -129,7 +135,7 @@ describe('DocumentProgressQueryService', () => {
       purchase_order_no: 'PO-1',
       order_date: new Date('2026-08-01T00:00:00.000Z'),
       status_code: 'POSTED',
-      purchase_order_line: [{ ordered_qty: 10, received_qty: 15 }],
+      purchase_order_line: [line({ ordered_qty: 10, received_qty: 15 })],
     };
     const service = new DocumentProgressQueryService(
       fakePrisma({ purchase_order: delegateStub([row]) }),
@@ -158,6 +164,36 @@ describe('DocumentProgressQueryService', () => {
       { created_at: 'desc' },
       { picking_order_id: 'desc' },
     ]);
+  });
+
+  it('목록 — itemCode 는 줄 번호가 가장 작은 줄의 품목이고 itemCount 는 서로 다른 품목 수다', async () => {
+    const row = {
+      picking_order_id: 4n,
+      picking_order_no: 'PK-1',
+      created_at: new Date('2026-08-01T01:00:00.000Z'),
+      status_code: 'REGISTERED',
+      // 스텁은 받은 순서 그대로 돌려준다 — 줄 번호 순 정렬은 include 의 orderBy 가 DB 에 맡긴다.
+      picking_line: [
+        line({ planned_qty: 5, picked_qty: 0 }, 7n, 'ABC-001'),
+        line({ planned_qty: 3, picked_qty: 0 }, 8n, 'ABC-002'),
+        line({ planned_qty: 2, picked_qty: 0 }, 7n, 'ABC-001'),
+      ],
+    };
+    const pickingOrder = delegateStub([row]);
+    const service = new DocumentProgressQueryService(fakePrisma({ picking_order: pickingOrder }), fakeEligibility());
+
+    const result = await service.list({ documentTypeCode: 'PICKING_ORDER' as LogisticsDocumentType });
+
+    expect(result.items[0]).toMatchObject({ itemCode: 'ABC-001', itemCount: 2 });
+    const include = pickingOrder.findManyCalls[0].include as Record<string, Args>;
+    expect(include.picking_line.orderBy).toEqual({ line_no: 'asc' });
+  });
+
+  it('매퍼 — 줄이 없으면 itemCount 0 이고 itemCode 키를 생략한다', () => {
+    const view = documentProgressView('INBOUND_RECEIPT', BASE_ROW, BASE_ELIGIBILITY);
+
+    expect(view.itemCount).toBe(0);
+    expect(view).not.toHaveProperty('itemCode');
   });
 
   it('매퍼 — screenId 는 언제나 키를 생략한다(널을 보내지 않는다)', () => {
@@ -325,5 +361,24 @@ describe('DocumentProgressQueryService.detail — steps(I-5 PR ③b)', () => {
     const detail = await service.detail('GOODS_RECEIPT' as LogisticsDocumentType, 1n);
 
     expect(detail.steps.map((s) => s.stepCode)).toEqual(['REGISTERED', 'CANCEL_REQUESTED', 'POSTED']);
+  });
+
+  it('상세 — items 는 줄마다 한 줄이고 계획이 비면 계획 = 처리다', async () => {
+    const service = detailService({
+      row: {
+        ...DOC_ROW,
+        goods_receipt_line: [
+          line({ expected_qty: 50, receipt_qty: 40 }, 1n, 'A-1'),
+          line({ expected_qty: null, receipt_qty: 30 }, 2n, 'B-1'),
+        ],
+      },
+    });
+
+    const detail = await service.detail('GOODS_RECEIPT' as LogisticsDocumentType, 1n);
+
+    expect(detail.items).toEqual([
+      { itemCode: 'A-1', itemName: 'A-1 이름', plannedQty: 50, processedQty: 40, unitCode: 'EA' },
+      { itemCode: 'B-1', itemName: 'B-1 이름', plannedQty: 30, processedQty: 30, unitCode: 'EA' },
+    ]);
   });
 });

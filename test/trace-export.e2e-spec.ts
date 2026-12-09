@@ -176,12 +176,23 @@ describe('피처 015 엑셀 내보내기 (e2e)', () => {
     expect(end[0]).not.toContain('상위 항목');
   });
 
-  it('US4-1 D9 역방향 계보 단계 — 분리 자식이 가리키면 「분리된 원래 LOT」, 분할 자식이 가리키면 「분할된 원래 LOT」', async () => {
+  it('US4-1 D9 2026-12-09 역방향 계보 — 분리 자식이 가리키는 「분리된 원래 LOT」은 펴고, 분할 LOT 의 원래 LOT·입하 LOT 은 펴지 않는다', async () => {
     const response = await post('backward-exports', { lotIds: [Number(chain.p4S1)] }).expect(200);
-    const [lineHead, ...lines] = (await open(response.body as Buffer)).lineage;
+    const { end, lineage } = await open(response.body as Buffer);
+    const [lineHead, ...lines] = lineage;
     expect(lines.map((line) => [line[col(lineHead, '번호')], line[col(lineHead, '단계')]])).toEqual(expect.arrayContaining([
-      [fx.no('P4-S1'), '분리 LOT'], [fx.no('P4'), '분리된 원래 LOT'], [fx.no('A-S1'), '분할 LOT'], [fx.no('A'), '분할된 원래 LOT'],
+      [fx.no('P4-S1'), '분리 LOT'], [fx.no('P4'), '분리된 원래 LOT'], [fx.no('A-S1'), '분할 LOT'],
     ]));
+    expect(lines.map((line) => line[col(lineHead, '번호')])).not.toContain(fx.no('A'));
+    const stages = lines.map((line) => line[col(lineHead, '단계')]);
+    expect(stages).not.toContain('분할된 원래 LOT');
+    expect(stages).not.toContain('입하 LOT');
+    // 「최종 LOT」에는 입하 LOT 열이 없고, 분할 LOT 줄은 원래 LOT 의 공급사 LOT·입하일·IQC 를 그대로 싣는다.
+    const [head, ...rows] = end;
+    expect(head).not.toContain('입하 LOT');
+    const split = rows.find((row) => row[col(head, '자재 LOT')] === fx.no('A-S1')) as Row;
+    expect([split[col(head, '공급사 LOT')], split[col(head, 'IQC')]]).toEqual([fx.no('SUP-A'), '합격']);
+    expect(split[col(head, '입하일')]).toEqual(expect.any(String));
   });
 
   it('US4-1 D9 language vi 면 시트·머리·단계가 베트남어, LOT 상태는 공통코드 vi 이름', async () => {

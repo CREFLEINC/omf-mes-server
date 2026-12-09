@@ -126,6 +126,13 @@ function stageOf(node: any, edge: TraceEdge | null, out: Map<string, TraceEdge[]
   return node.kind as LineageStage;
 }
 
+/**
+ * 계보에 줄로 펴지 않는 이음(사용자 지시 2026-12-09 · 화면 `graph-rows` 와 같다) — 자재 LOT 의 입하 LOT(RECEIVED_FROM)과 008 분할 LOT 의
+ * 분할 전 원래 LOT(SPLIT_FROM). 분할 LOT 줄이 원래 LOT 의 공급사·입하일을 이미 싣는다. 013 분리의 원래 LOT 은 그 아래로 W/O 가 이어져 편다.
+ */
+const hiddenEdge = (edge: TraceEdge, parentStage: LineageStage): boolean =>
+  edge.kind === 'RECEIVED_FROM' || (edge.kind === 'SPLIT_FROM' && parentStage === 'SPLIT_LOT');
+
 /** 기준 하나의 계보 줄 — 깊이 우선, 줄 순서는 그래프 줄 순서(화면 `graph-rows` 와 같다). */
 function lineageRows(
   root: string, nodes: Map<string, TraceNode>, out: Map<string, TraceEdge[]>, base: string, partial: string | null, { labels, status }: SheetContext,
@@ -149,6 +156,7 @@ function lineageRows(
     path.add(key);
     const label = numberOf(nodes.get(key) ?? { nodeKey: key });
     for (const next of out.get(key) ?? []) {
+      if (hiddenEdge(next, stage)) continue;
       const childStage = stageOf(nodes.get(next.to), next, out, stage);
       if (path.has(next.to)) rows.push(line(next.to, depth + 1, next, label, childStage, labels.cycle));
       else if (expanded.has(next.to)) rows.push(line(next.to, depth + 1, next, label, childStage, labels.duplicate));
@@ -174,8 +182,8 @@ function forwardSheet(graph: TraceGraph, within: Set<string>, base: string, part
 
 function backwardSheet(graph: TraceGraph, within: Set<string>, base: string, partial: string | null, { labels, status, judgment }: SheetContext): Cell[][] {
   return backwardEndRows(graph, within).endRows.map((row) => [
-    base, row.lot.lotNo, row.item.code, row.item.name, row.supplier?.name ?? null, row.supplierLotNo, row.inboundLot?.inboundLotNo ?? null,
-    row.inboundLot?.receivedDate ?? null, judgment(row.inboundLot?.iqcJudgmentCode), row.workOrder.workOrderNo, row.productLots.join(', ') || null,
+    base, row.lot.lotNo, row.item.code, row.item.name, row.supplier?.name ?? null, row.supplierLotNo, row.inboundLot?.receivedDate ?? null,
+    judgment(row.inboundLot?.iqcJudgmentCode), row.workOrder.workOrderNo, row.productLots.join(', ') || null,
     row.consumedQty, row.uomCode, labels.basis[row.basis], status(row.lot.statusCode), partial,
   ]);
 }
