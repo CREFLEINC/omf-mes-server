@@ -64,11 +64,11 @@ export class CloseAdjustmentService {
     private readonly numbering: NumberingService,
   ) {}
 
-  async list(workOrderId: number): Promise<{ items: CloseAdjustmentView[] }> {
+  async list(workOrderId: number, kind?: string): Promise<{ items: CloseAdjustmentView[] }> {
     const id = BigInt(workOrderId);
     if ((await this.prisma.work_order.count({ where: { work_order_id: id } })) === 0) throw new NotFoundException('없는 MES W/O 입니다.');
     const rows = await this.prisma.work_order_close_adjustment.findMany({
-      where: { work_order_id: id }, orderBy: { work_order_close_adjustment_id: 'desc' },
+      where: { work_order_id: id, ...(kind === undefined ? {} : { kind_code: kind }) }, orderBy: { work_order_close_adjustment_id: 'desc' },
     });
     const names = await loadCloseAdjustmentNames(this.prisma as unknown as Db, rows);
     return { items: rows.map((row) => closeAdjustmentView(row, names)) };

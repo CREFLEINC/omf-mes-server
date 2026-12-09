@@ -2483,7 +2483,7 @@
      "maintenance"
     ],
     "summary": "툴 사용실적 목록",
-    "description": "툴별 타발수 입력 이력이다.",
+    "description": "툴별 타발수 입력 이력이다. ⭐ POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 「툴 사용실적」 탭도 workHistory=true&workOrderId= 로 읽는다 — 마감된 W/O 까지.",
     "parameters": [
      {
       "name": "moldId",
@@ -2538,6 +2538,14 @@
        "example": 50
       },
       "description": "기본 50"
+     },
+     {
+      "name": "workHistory",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 읽기다 — POP 단말은 이 값이 true 일 때만 읽는다(없으면 401). 이력 범위 = 단말 공장 · 이 단말에 배정된 공정 · 배포됨 · 마감됐거나 지금 진행·중단 중인 W/O. 관리웹 계정에는 뜻이 없다. workOrderId 와 함께 준다 — 그 W/O 의 타발수 입력 이력만 읽는다"
      }
     ],
     "security": [
@@ -5190,6 +5198,11 @@
       "type": "string",
       "example": "3391"
      },
+     "recordedByWorkerName": {
+      "type": "string",
+      "description": "입력한 작업자 이름 — 화면이 「이름 (사번)」으로 그린다(사용자 결정 2026-12-09)",
+      "example": "김작업"
+     },
      "cumulativeShotCount": {
       "type": "integer",
       "description": "서버가 더한 뒤의 누계다",
@@ -5209,7 +5222,8 @@
      "shotCount",
      "collectionMethodCode",
      "occurredAt",
-     "recordedByWorkerNo"
+     "recordedByWorkerNo",
+     "recordedByWorkerName"
     ]
    },
    "ToolUsageCreate": {

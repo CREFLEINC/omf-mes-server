@@ -151,7 +151,7 @@ describe("툴 사용실적 (e2e)", () => {
     await app.close();
   });
 
-  it("상세는 필수 일곱 칸과 µs를 보존하고 과거 누계를 지어내지 않는다", async () => {
+  it("상세는 필수 여덟 칸과 µs를 보존하고 과거 누계를 지어내지 않는다", async () => {
     const response = await request(app.getHttpServer())
       .get(`/api/maintenance/tool-usages/${usageId}`)
       .set("Cookie", cookie)
@@ -167,6 +167,7 @@ describe("툴 사용실적 (e2e)", () => {
       conversionRatio: null,
       occurredAt: "2026-09-09T01:02:03.123456Z",
       recordedByWorkerNo: WORKER_NO,
+      recordedByWorkerName: "툴 기록 작업자",
     });
     expect(response.body).not.toHaveProperty("cumulativeShotCount");
     expect(response.body).not.toHaveProperty("cumulativeAsOf");

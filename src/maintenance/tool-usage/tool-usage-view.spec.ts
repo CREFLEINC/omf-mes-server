@@ -15,6 +15,7 @@ describe("toolUsageView", () => {
       conversionRatio: null,
       occurredAt: "2026-09-09T01:02:03.123456Z",
       recordedByWorkerNo: "3391",
+      recordedByWorkerName: "김작업",
     });
   });
 
@@ -70,5 +71,6 @@ function projection(): ToolUsageProjection {
     conversion_ratio: null,
     occurred_epoch_microseconds: "1788915723123456",
     worker_no: "3391",
+    worker_name: "김작업",
   };
 }

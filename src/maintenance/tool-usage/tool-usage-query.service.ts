@@ -118,7 +118,7 @@ function project(client: ProjectionClient, condition: Prisma.Sql): Promise<ToolU
            CASE WHEN u.occurred_at IS NULL THEN NULL ELSE
              (extract(epoch FROM u.occurred_at) * 1000000)::numeric(30,0)::text END
              AS occurred_epoch_microseconds,
-           w.worker_no
+           w.worker_no, w.worker_name
     FROM maintenance.tool_usage u
     JOIN mdm.mold m ON m.mold_id = u.mold_id
     LEFT JOIN mdm.worker w ON w.worker_id = u.recorded_by

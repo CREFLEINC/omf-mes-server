@@ -46,6 +46,9 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /production/work-orders/{workOrderId}': ['POP'],
   // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다(아래 case).
   'GET /production/work-orders/{workOrderId}/work-log': ['POP'],
+  // 「작업 이력」의 탭(사용자 결정 2026-12-09) — 그 W/O 의 반납(마감 조정)·툴 사용실적. `workHistory=true` 로만 읽는다.
+  'GET /production/work-orders/{workOrderId}/close-adjustments': ['POP'],
+  'GET /maintenance/tool-usages': ['POP'],
   // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
@@ -242,6 +245,12 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/work-orders/{workOrderId}/work-log':
       await historyWorkOrder(request.params.workOrderId);
+      break;
+    case 'GET /production/work-orders/{workOrderId}/close-adjustments':
+    case 'GET /maintenance/tool-usages':
+      // 다른 화면이 쓰지 않는 읽기다 — 이력 표시 없이는 열지 않는다. 툴 사용실적은 W/O 를 정해야 한다(없으면 공장 전체가 나온다).
+      if (!workHistory) throw denied();
+      await historyWorkOrder(key === 'GET /maintenance/tool-usages' ? query.workOrderId : request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}/wip-candidates':
       await inputWorkOrder(request.params.workOrderId);
