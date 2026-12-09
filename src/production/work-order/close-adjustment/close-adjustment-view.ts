@@ -11,14 +11,19 @@ export interface CloseAdjustmentNames {
   terminals: ReadonlyMap<bigint, string>;
   /** 채움 차감 원장 → 줄인 위치 이름(첫 줄). 되돌림 원장은 돌아간 재공 위치 이름. */
   stockLocations: ReadonlyMap<bigint, string>;
+  /** 창고로 넣은 되돌림 기록 → 그 제품 입고 전표 번호와 입고 위치 이름. */
+  receipts: ReadonlyMap<bigint, { no: string; locationName: string | undefined }>;
 }
 
 type Row = Prisma.work_order_close_adjustmentGetPayload<object>;
+const LOT_RETURN = 'PRODUCTION_LOT_RETURN';
 
 /** 계약 `WorkOrderCloseAdjustment` — 값 없는 칸은 키를 생략한다. */
 export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
   const lot = names.lots.get(row.lot_id);
   const opt = <T>(key: string, value: T | null | undefined) => (value === null || value === undefined ? {} : { [key]: value });
+  const receipt = names.receipts.get(row.work_order_close_adjustment_id);
+  const stockLocation = row.inventory_transaction_id === null ? null : receipt?.locationName ?? names.stockLocations.get(row.inventory_transaction_id);
   return {
     adjustmentId: Number(row.work_order_close_adjustment_id),
     workOrderId: Number(row.work_order_id),
@@ -32,7 +37,9 @@ export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
     ...opt('uomCode', row.qty === null ? null : lot?.uomCode),
     ...opt('reason', row.reason_text),
     ...opt('stockPosted', row.stock_posted),
-    ...opt('stockLocationName', row.inventory_transaction_id === null ? null : names.stockLocations.get(row.inventory_transaction_id)),
+    ...opt('stockLocationName', stockLocation),
+    ...opt('destination', row.kind_code !== LOT_RETURN ? null : receipt === undefined ? 'IN_PROCESS' : 'WAREHOUSE'),
+    ...opt('goodsReceiptNo', receipt?.no),
     ...opt('terminalKindCode', row.terminal_kind_code),
     ...opt('terminalCode', names.terminals.get(row.work_order_close_adjustment_id)),
     ...opt('workerName', row.worker_id === null ? null : names.workers.get(row.worker_id)),
@@ -52,7 +59,8 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
   const terminalRows = rows.filter((row) => row.terminal_kind_code !== null).map((row) => row.work_order_close_adjustment_id);
   const postings = rows.flatMap((row) => (row.inventory_transaction_id === null || row.posting_business_date === null ? []
     : [{ inventory_transaction_id: row.inventory_transaction_id, business_date: row.posting_business_date }]));
-  const [lots, users, workers, audits, ledger] = await Promise.all([
+  const returnIds = rows.filter((row) => row.kind_code === LOT_RETURN).map((row) => row.work_order_close_adjustment_id);
+  const [lots, users, workers, audits, ledger, receipts] = await Promise.all([
     db.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, lot_no: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } } }),
     userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: userIds } }, select: { app_user_id: true, user_name: true } }),
     workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, worker_name: true } }),
@@ -67,6 +75,10 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
         location_inventory_transaction_line_from_location_idTolocation: { select: { location_name: true } },
         location_inventory_transaction_line_to_location_idTolocation: { select: { location_name: true } },
       },
+    }),
+    returnIds.length === 0 ? [] : db.goods_receipt.findMany({
+      where: { source_document_type_code: CLOSE_ADJUSTMENT_DOCUMENT, source_document_id: { in: returnIds } },
+      select: { source_document_id: true, goods_receipt_no: true, goods_receipt_line: { select: { location: { select: { location_name: true } } }, take: 1 } },
     }),
   ]);
   const stockLocations = new Map<bigint, string>();
@@ -86,5 +98,6 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       return code === undefined ? [] : [[row.target_id, code] as const];
     })),
     stockLocations,
+    receipts: new Map(receipts.map((row) => [row.source_document_id as bigint, { no: row.goods_receipt_no, locationName: row.goods_receipt_line[0]?.location.location_name }])),
   };
 }

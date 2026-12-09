@@ -1,6 +1,6 @@
 /**
- * 재공 재고 — 재공에서 바로 투입받고 쓰지 않은 반제품을 소모 조정(남은 생산 LOT 되돌림)으로 재공에 되돌린다(사용자 결정 2026-12-09).
- * 되돌린 양은 실제 소모·계보에서 빠진다.
+ * 재공 재고 — 재공에서 바로 투입받고 쓰지 않은 반제품을 소모 조정(남은 생산 LOT 되돌림)으로 재고에 되돌린다(사용자 결정 2026-12-09).
+ * 기본 도착지는 그 LOT 을 만든 W/O 의 생산품 입고 위치(제품 입고 전표), 고르면 재공이다. 되돌린 양은 실제 소모·계보에서 빠진다.
  * 바탕은 `in-process-final-close.e2e-spec.ts` 와 같다 — 받는 쪽 Q 는 투입 스캔을 쓰고 BOM 자재가 반제품 X(개당 1)다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -52,9 +52,10 @@ describe('재공 재고 — 남은 생산 LOT 되돌림 (e2e)', () => {
     return { workOrderId, product: slots[0].lot_id };
   };
   const consume = (workOrderId: bigint, lot: Lot, qty: number, at = AT(1)) => fx.wip.consumeOnly(workOrderId, lot, qty, at);
-  const giveBack = (workOrderId: bigint, lot: Lot, qty: number) =>
+  /** 도착지 기본값은 이 파일에서만 재공이다 — 창고로 넣는 시험은 도착지를 비워(`null`) 서버 기본값을 탄다. */
+  const giveBack = (workOrderId: bigint, lot: Lot, qty: number, destination: 'WAREHOUSE' | 'IN_PROCESS' | null = 'IN_PROCESS') =>
     fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
-      .send({ kind: 'PRODUCTION_LOT_RETURN', lotId: Number(lot.lotId), qty });
+      .send({ kind: 'PRODUCTION_LOT_RETURN', lotId: Number(lot.lotId), qty, ...(destination === null ? {} : { destination }) });
   const cancel = (workOrderId: bigint, id: number) =>
     fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments/${id}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send();
   const material = async (workOrderId: bigint) => (await fx.preview(workOrderId).expect(200)).body.materials[0];
@@ -69,7 +70,56 @@ describe('재공 재고 — 남은 생산 LOT 되돌림 (e2e)', () => {
     include: { inventory_transaction_line: true }, orderBy: { inventory_transaction_id: 'asc' },
   });
 
-  it('남은 반제품을 되돌리면 그만큼 실제 소모에서 빠지고 재공 재고로 돌아가, 최종 마감되고 다른 W/O 가 다시 투입할 수 있다', async () => {
+  it('도착지를 보내지 않으면 그 LOT 을 만든 W/O 의 생산품 입고 위치로 제품 입고되고, 그만큼 실제 소모에서 빠진다', async () => {
+    const lot = await inProcessLot(13);
+    const { workOrderId, product } = await consumer();
+    await consume(workOrderId, lot, 13).expect(201);
+    await fx.result(workOrderId, product, 10, AT(5)).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+
+    const created = await giveBack(workOrderId, lot, 3, null).expect(201);
+
+    expect(created.body).toMatchObject({ kind: 'PRODUCTION_LOT_RETURN', qty: 3, destination: 'WAREHOUSE' });
+    expect(await stockOf(lot.lotId)).toEqual([0, 3]);
+    // 재공으로 돌아온 원장(원천 = 이 조정) 다음에, 재공에서 창고로 옮긴 제품 입고 전표(원천 = 이 조정 · 적치 지시 없음)가 선다.
+    const [ledger] = await ledgerOf(created.body.adjustmentId);
+    expect(ledger.inventory_transaction_line.map((line) => [line.from_location_id, line.to_location_id, line.qty.toNumber()]))
+      .toEqual([[null, inProcess.locationId, 3]]);
+    const receipt = await prisma.goods_receipt.findFirstOrThrow({
+      where: { source_document_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT', source_document_id: BigInt(created.body.adjustmentId) },
+      include: { goods_receipt_line: true },
+    });
+    expect(receipt).toMatchObject({ receipt_type_code: 'PRODUCT', goods_receipt_no: created.body.goodsReceiptNo });
+    expect(receipt.goods_receipt_line.map((line) => [line.lot_id, line.receipt_qty.toNumber(), line.destination_location_id])).toEqual([[lot.lotId, 3, fx.wip.ids.location]]);
+    const moved = await prisma.inventory_transaction_line.findFirstOrThrow({ where: { inventory_transaction_line_id: receipt.goods_receipt_line[0].inventory_transaction_line_id as bigint } });
+    expect([moved.from_location_id, moved.to_location_id, moved.qty.toNumber()]).toEqual([inProcess.locationId, fx.wip.ids.location, 3]);
+    expect(await prisma.putaway_task.count({ where: { goods_receipt_line_id: receipt.goods_receipt_line[0].goods_receipt_line_id } })).toBe(0);
+
+    expect(await material(workOrderId)).toMatchObject({ issuedQty: 13, returnedQty: 3, actualQty: 10, diffQty: 0, judgement: 'MATCH' });
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+    expect((await fx.matches(workOrderId)).map(([target, source, qty]) => [target, source, qty])).toEqual([[product, lot.lotId, 10]]);
+  });
+
+  it('창고로 넣은 되돌림은 재공에 그만큼 없어 취소하지 못하고, 생산품 입고 위치가 없는 W/O 의 LOT 은 창고로 넣지 못한다', async () => {
+    const lot = await inProcessLot(13);
+    const { workOrderId } = await consumer();
+    await consume(workOrderId, lot, 13).expect(201);
+    const stored = await giveBack(workOrderId, lot, 3, 'WAREHOUSE').expect(201);
+
+    const refused = await cancel(workOrderId, stored.body.adjustmentId).expect(409);
+    expect(refused.body.code).toBe('STATE_LOCKED');
+    expect(await stockOf(lot.lotId)).toEqual([0, 3]);
+    expect((await material(workOrderId)).actualQty).toBe(10);
+
+    const source = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot.lotId } });
+    await prisma.work_order.update({ where: { work_order_id: source.source_id }, data: { default_fg_location_id: null } });
+    const noPlace = await giveBack(workOrderId, lot, 1, 'WAREHOUSE').expect(400);
+    expect(noPlace.body.errors[0]).toMatchObject({ field: 'destination', code: 'INVALID' });
+    await giveBack(workOrderId, lot, 1).expect(201);
+    expect(await stockOf(lot.lotId)).toEqual([1, 3]);
+  });
+
+  it('도착지를 재공으로 고르면 그만큼 실제 소모에서 빠지고 재공 재고로 돌아가, 최종 마감되고 다른 W/O 가 다시 투입할 수 있다', async () => {
     const lot = await inProcessLot(13);
     const { workOrderId, product } = await consumer();
     await consume(workOrderId, lot, 13).expect(201);
@@ -80,7 +130,8 @@ describe('재공 재고 — 남은 생산 LOT 되돌림 (e2e)', () => {
 
     const created = await giveBack(workOrderId, lot, 3).expect(201);
 
-    expect(created.body).toMatchObject({ kind: 'PRODUCTION_LOT_RETURN', qty: 3 });
+    expect(created.body).toMatchObject({ kind: 'PRODUCTION_LOT_RETURN', qty: 3, destination: 'IN_PROCESS' });
+    expect(created.body.goodsReceiptNo).toBeUndefined();
     expect(await stockOf(lot.lotId)).toEqual([3, 0]);
     // 원장의 원천은 이 조정 기록이다 — 입고 전표는 만들지 않는다(창고에 넣는 것은 사람이 하는 제품 입고다).
     const [ledger] = await ledgerOf(created.body.adjustmentId);

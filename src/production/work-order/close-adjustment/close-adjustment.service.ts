@@ -9,6 +9,7 @@ import { IdempotencyService } from '../../../common/idempotency';
 import { idempotencyContextOf } from '../../../common/master';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import type { PostingLine } from '../../../core/inventory-posting';
+import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertNotFinalized } from '../final-close-guard';
@@ -17,7 +18,7 @@ import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, shapeError } from './close-adjustment-rules';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
-import { LotReturnPlan, assertReturnStillInProcess, judgeLotReturn } from './close-adjustment-lot-return';
+import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
 import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, CLOSE_LOT_RETURN_TRANSACTION, FINAL_PERMISSION } from './close-adjustment.constants';
 
 /** 계약 `WorkOrderCloseAdjustmentCreate`. */
@@ -32,6 +33,8 @@ export interface CloseAdjustmentCreate {
   stockUnconfirmed?: boolean;
   /** 채움 차감·되돌림 원장 업무일(C-8) — 없으면 공장 현지 오늘. */
   businessDate?: string;
+  /** 남은 생산 LOT 되돌림 — 도착지. 없으면 그 LOT 을 만든 W/O 의 생산품 입고 위치(WAREHOUSE). */
+  destination?: LotReturnDestination;
 }
 
 /** 단말(POP 반납 처리) 또는 관리웹 계정 — 계정은 권한 목록을 함께 든다(현장 반납 화면 권한만 있으면 현장 반납만). */
@@ -57,6 +60,7 @@ export class CloseAdjustmentService {
     private readonly prisma: PrismaService,
     private readonly idempotency: IdempotencyService,
     private readonly posting: InventoryPostingService,
+    private readonly numbering: NumberingService,
   ) {}
 
   async list(workOrderId: number): Promise<{ items: CloseAdjustmentView[] }> {
@@ -69,15 +73,19 @@ export class CloseAdjustmentService {
     return { items: rows.map((row) => closeAdjustmentView(row, names)) };
   }
 
-  async create(request: Request, workOrderId: number, body: CloseAdjustmentCreate, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
-    const shape = shapeError(body.kind, body.qty, body.reason);
+  async create(request: Request, workOrderId: number, input: CloseAdjustmentCreate, actor: CloseAdjustmentActor): Promise<CloseAdjustmentView> {
+    const shape = shapeError(input.kind, input.qty, input.reason);
     if (shape !== null) throw one(field(shape.field, ERROR_CODE.INVALID, shape.message));
-    assertKindAllowed(body.kind, actor);
+    assertKindAllowed(input.kind, actor);
     const context = idempotencyContextOf(request, HttpStatus.CREATED);
     const replay = await this.idempotency.replayExisting<CloseAdjustmentView>(context);
     if (replay !== undefined) return replay.body;
     const id = BigInt(workOrderId);
-    await this.judge(this.prisma as unknown as Db, id, body, false);
+    const pre = await this.judge(this.prisma as unknown as Db, id, input, false);
+    // 창고로 넣는 되돌림은 제품 입고 전표가 선다 — 번호는 트랜잭션 밖에서 뽑고(안에서 부르면 커넥션을 둘 쥔다), 원장과 전표가 한 업무일을 쓴다.
+    const toWarehouse = pre.lotReturn !== undefined && pre.lotReturn.fg !== null;
+    const body: CloseAdjustmentCreate = toWarehouse ? { ...input, businessDate: input.businessDate ?? localDate(new Date(), pre.timezone) } : input;
+    const receiptNo = toWarehouse ? await this.numbering.next('GOODS_RECEIPT', pre.plantId, body.businessDate as string) : null;
     return (await this.idempotency.run(context, async (tx) => {
       await assertNotFinalized(tx, id, actionOf(body.kind));
       await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
@@ -99,6 +107,13 @@ export class CloseAdjustmentService {
           created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
         },
       });
+      const fg = judged.lotReturn?.fg ?? null;
+      if (judged.lotReturn !== undefined && fg !== null && ledger !== null) {
+        if (receiptNo === null) throw new ConflictException('user', '도착 창고가 바뀌었습니다. 다시 시도해 주세요.');
+        await receiveReturnedLot(tx, this.posting, {
+          adjustmentId: next, plan: judged.lotReturn, fg, businessDate: ledger.businessDate, receiptNo, appUserId: actor.appUserId,
+        });
+      }
       if (actor.terminalAudit !== undefined) {
         await recordTerminalWorkerAudit(tx, {
           actor: actor.terminalAudit, targetTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, targetId: created.work_order_close_adjustment_id, eventTypeCode: 'CREATE',
@@ -160,7 +175,7 @@ export class CloseAdjustmentService {
     }
     if (body.kind === ADJUSTMENT_KIND.FILL) return this.judgeFill(db, workOrderId, body, lot, lock);
     if (lotReturn) {
-      const plan = await judgeLotReturn(db, workOrderId, lot, new Prisma.Decimal(body.qty as number));
+      const plan = await judgeLotReturn(db, workOrderId, lot, new Prisma.Decimal(body.qty as number), body.destination ?? 'WAREHOUSE');
       return { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: plan.plantId, issued: undefined, lotReturn: plan, timezone: plan.timezone };
     }
     const facts = await loadIssuedLots(db, workOrderId);
