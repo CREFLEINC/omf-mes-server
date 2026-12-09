@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { translateMessage } from '../../common/errors/message-locale';
 import { HttpStatus } from '@nestjs/common';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PostingInput } from '../../core/inventory-posting/posting.types';
@@ -619,10 +620,13 @@ describe('postShipment — 피킹분 확인과 출하 본문 경로', () => {
     expect(failure.errors).toEqual([
       expect.objectContaining({
         field: 'lines[0].allocations[1].allocatedQty',
-        message: '보유 수량보다 많이 낼 수 없습니다. 재고 현황·상태 조회(W-01-07)에서 LOT LOT-502 의 이 창고 가용 수량을 확인하고 배분 수량을 줄이세요.',
+        message: '보유 수량보다 많이 낼 수 없습니다. 관리웹 제품 재고 관리에서 LOT LOT-502 의 이 창고 가용 수량을 확인하고 배분 수량을 줄이세요.',
       }),
       expect.objectContaining({ field: 'lines[0].allocations[0].lotId', message: '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.' }),
     ]);
+    expect(translateMessage(failure.errors[0].message, 'vi')).toBe(
+      'Không thể xuất nhiều hơn số lượng đang giữ. Hãy kiểm tra số lượng khả dụng của LOT LOT-502 ở kho này tại «Quản lý tồn kho thành phẩm» trên Web quản trị rồi giảm số lượng phân bổ.',
+    );
   });
 
   it('보유 수량 문구가 아닌 수량 칸 오류는 경로만 옮기고 문구는 그대로다', async () => {

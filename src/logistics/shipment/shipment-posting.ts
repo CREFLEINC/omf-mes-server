@@ -466,7 +466,7 @@ async function assertPicked(tx: Tx, input: ShipmentCreateWrite, lots: Map<string
 
 const ISSUE_LINE_FIELD = /^lines\[(\d+)\]\.(issueQty|lotId)$/;
 /** 출고 코어의 보유 수량 초과 문구 — 이 문구일 때만 확인 위치·조치를 붙인다. */
-const SHORT_ON_HAND = '보유 수량';
+const SHORT_ON_HAND = '보유 수량보다 많이 낼 수 없습니다.';
 
 /**
  * 출고 코어의 400 은 출고 전표 줄(`lines[i]`)을 짚는다 — 출고 줄은 배분마다 하나라 배분 경로로 옮긴다.
@@ -485,8 +485,9 @@ async function onShipmentPaths<T>(input: ShipmentCreateWrite, lots: Map<string, 
       const at = `lines[${entry.lineIndex}].allocations[${entry.allocationIndex}]`;
       if (match[2] === 'lotId') return { ...item, field: `${at}.lotId` };
       const lotNo = lots.get(String(entry.allocation.lotId))?.lot_no;
-      const message = item.message.startsWith(SHORT_ON_HAND) && lotNo !== undefined
-        ? `${item.message} 재고 현황·상태 조회(W-01-07)에서 LOT ${lotNo} 의 이 창고 가용 수량을 확인하고 배분 수량을 줄이세요.`
+      // 문장을 통째로 적는다 — 베트남어 표(`messages-vi`)가 문장 하나를 찾아 바꾼다. 제품 재고는 관리웹 「제품 재고 관리」가 보인다.
+      const message = item.message === SHORT_ON_HAND && lotNo !== undefined
+        ? `보유 수량보다 많이 낼 수 없습니다. 관리웹 제품 재고 관리에서 LOT ${lotNo} 의 이 창고 가용 수량을 확인하고 배분 수량을 줄이세요.`
         : item.message;
       return { ...item, field: `${at}.allocatedQty`, message };
     }));
