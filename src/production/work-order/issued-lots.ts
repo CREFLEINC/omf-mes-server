@@ -9,6 +9,7 @@ import {
   ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty,
 } from './close-adjustment/close-adjustment-rules';
 import { converter } from './final-close-sources';
+import { inProcessInputLines } from './in-process-inputs';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 
@@ -46,6 +47,7 @@ const blank = (): LotTally => ({ issued: ZERO, fieldReturn: ZERO, warehouseRetur
 /**
  * W/O 귀속 출고 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·폐기·채움·투입 스캔·투입 확인(피처 020 contracts §4).
  * 반제품 LOT 은 빼고, 채움 LOT 은 출고가 없어도 줄이 있다. 취소된 기록은 세지 않는다.
+ * 재공에서 바로 투입받은 양은 출고량에 든다 — 출고 전표는 없지만 그만큼 재공 재고가 이 W/O 로 나갔다(`in-process-inputs.ts`).
  */
 export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<IssuedLotFacts> {
   const wo = await db.work_order.findUnique({
@@ -57,7 +59,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   });
   if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
   const [issues, returns, adjustments, trackingSystem] = await Promise.all([
-    workOrderIssueLines(db, workOrderId),
+    Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)]).then((lines) => lines.flat()),
     db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal }[]>`
       SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty
         FROM production.material_return_line mrl JOIN production.material_return mr ON mr.material_return_id = mrl.material_return_id

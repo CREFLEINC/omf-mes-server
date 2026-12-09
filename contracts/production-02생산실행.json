@@ -17001,7 +17001,7 @@
      },
      "issuedQty": {
       "type": "number",
-      "description": "그 W/O 귀속 출고 합(채움만 있는 LOT 은 0)",
+      "description": "그 W/O 귀속 출고 합(채움만 있는 LOT 은 0). 재공에서 바로 투입받은 양도 여기 든다 — 출고 전표는 없지만 투입 스캔이 그만큼 재공 재고를 이 W/O 로 뺐다(사용자 결정 2026-12-08 · 취소한 투입은 뺀다)",
       "example": 15
      },
      "fieldReturnQty": {
