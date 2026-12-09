@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
 import { loadIssuedLots } from '../issued-lots';
 import { bomComponents } from '../release-plan';
-import { isTrackingSystemWorkOrder } from '../tracking-work-order';
 import { inputStateOf } from './close-adjustment-rules';
 
 /**
@@ -14,7 +13,7 @@ import { inputStateOf } from './close-adjustment-rules';
 
 type Db = Prisma.TransactionClient;
 /** 배포 전 W/O 는 라인·일정이 아직 바뀔 수 있어 받지 않는다. */
-const RECEIVABLE = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
+export const RECEIVABLE: readonly string[] = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
 
 export const TRANSFER_MESSAGES = {
   TARGET_REQUIRED: '넘겨받을 작업지시를 고르세요',
@@ -33,24 +32,32 @@ export const TRANSFER_MESSAGES = {
 
 const invalid = (message: string) => one(field('toWorkOrderId', ERROR_CODE.INVALID, message));
 
+export const TARGET_SELECT = {
+  work_order_id: true, production_line_id: true, status_code: true, work_order_type_code: true, routing_operation_id: true,
+  production_plan: { select: { bom_id: true, created_automatically: true } },
+} satisfies Prisma.work_orderSelect;
+type TargetRow = Prisma.work_orderGetPayload<{ select: typeof TARGET_SELECT }>;
+
+/** 받을 수 없는 까닭(없으면 null) — 등록 판정과 후보 조회(`transfer-targets`)가 같이 쓴다. 최종 마감은 부르는 쪽이 본다. */
+export async function targetRefusal(db: Db, from: TargetRow, to: TargetRow, itemId: bigint): Promise<string | null> {
+  if (to.work_order_id === from.work_order_id) return TRANSFER_MESSAGES.SAME;
+  if (from.production_line_id === null || from.production_line_id !== to.production_line_id) return TRANSFER_MESSAGES.LINE;
+  if (!RECEIVABLE.includes(to.status_code)) return TRANSFER_MESSAGES.STATUS;
+  // 추적 시스템 연동 W/O(자동 생성 계획)는 출고 요청 경로가 없다 — `isTrackingSystemWorkOrder` 와 같은 뜻.
+  if (from.production_plan?.created_automatically === true || to.production_plan?.created_automatically === true) return TRANSFER_MESSAGES.TRACKING;
+  const components = to.production_plan === null ? [] : await bomComponents(db, to, to.production_plan.bom_id);
+  return components.some((component) => component.component_item_id === itemId) ? null : TRANSFER_MESSAGES.NOT_IN_BOM;
+}
+
 /** 받는 W/O 판정 — `lock` 이면 받는 W/O 행을 `FOR SHARE` 로 잡아 그 W/O 최종 마감과 줄을 세운다(`assertNotFinalized` 와 같은 방식). */
 export async function assertTransferTarget(db: Db, fromId: bigint, toId: bigint, itemId: bigint, lock: boolean): Promise<void> {
   if (toId === fromId) throw invalid(TRANSFER_MESSAGES.SAME);
-  const rows = await db.work_order.findMany({
-    where: { work_order_id: { in: [fromId, toId] } },
-    select: {
-      work_order_id: true, production_line_id: true, status_code: true, work_order_type_code: true, routing_operation_id: true,
-      production_plan: { select: { bom_id: true } },
-    },
-  });
+  const rows = await db.work_order.findMany({ where: { work_order_id: { in: [fromId, toId] } }, select: TARGET_SELECT });
   const from = rows.find((row) => row.work_order_id === fromId);
   const to = rows.find((row) => row.work_order_id === toId);
-  if (to === undefined) throw invalid(TRANSFER_MESSAGES.TARGET_MISSING);
-  if (from === undefined || from.production_line_id === null || from.production_line_id !== to.production_line_id) throw invalid(TRANSFER_MESSAGES.LINE);
-  if (!RECEIVABLE.includes(to.status_code)) throw invalid(TRANSFER_MESSAGES.STATUS);
-  if ((await isTrackingSystemWorkOrder(db, fromId)) || (await isTrackingSystemWorkOrder(db, toId))) throw invalid(TRANSFER_MESSAGES.TRACKING);
-  const components = to.production_plan === null ? [] : await bomComponents(db, to, to.production_plan.bom_id);
-  if (!components.some((component) => component.component_item_id === itemId)) throw invalid(TRANSFER_MESSAGES.NOT_IN_BOM);
+  if (from === undefined || to === undefined) throw invalid(TRANSFER_MESSAGES.TARGET_MISSING);
+  const refusal = await targetRefusal(db, from, to, itemId);
+  if (refusal !== null) throw invalid(refusal);
   const finalized = lock
     ? await db.$queryRaw<{ finalized: boolean }[]>`
         SELECT EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = w.work_order_id) AS finalized

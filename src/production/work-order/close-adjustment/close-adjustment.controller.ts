@@ -9,6 +9,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { IssuedLotRow, issuedLotRow, loadIssuedLots } from '../issued-lots';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
+import { TransferTargetsView, transferTargets } from './transfer-targets';
 
 const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
 const CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
@@ -27,6 +28,12 @@ export class CloseAdjustmentController {
   async issuedLots(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: IssuedLotRow[] }> {
     const facts = await loadIssuedLots(this.prisma, BigInt(workOrderId));
     return { items: facts.lots.map((lot) => issuedLotRow(lot, facts)) };
+  }
+
+  @Get(':workOrderId/transfer-targets')
+  @Contract('GET /production/work-orders/{workOrderId}/transfer-targets')
+  transferTargets(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('lotId', ParseIntPipe) lotId: number): Promise<TransferTargetsView> {
+    return transferTargets(this.prisma, BigInt(workOrderId), BigInt(lotId));
   }
 
   @Get(':workOrderId/close-adjustments')

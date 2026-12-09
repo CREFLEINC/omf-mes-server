@@ -236,4 +236,49 @@ describe('W/O 자재 넘김 (e2e)', () => {
     await popSend(pop, `${a.workOrderId}/close-adjustments/${created.body.adjustmentId}:cancel`).expect(200);
     expect(await lotRow(b.workOrderId, a.lot)).toBeUndefined();
   });
+
+  it('받을 수 있는 W/O 조회 — 등록이 받는 W/O 만(같은 라인 · 배포됨 · 최종 마감 전 · 자재 명세에 그 품목) 계획 시작 순으로, 남는 양(surplusQty)과 요청·아직 집지 않은 양을 함께 낸다', async () => {
+    const a = await producedWorkOrder(220, true);
+    const b = await openWorkOrder(10);
+    const c = await openWorkOrder(10);
+    // 배포가 세운 요청 200(아직 안 집음)에 출고한 10 이 더해진다. c 는 아직 집지 않은 요청 100 이 더 있다.
+    const uomId = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: a.lot.lotId } })).uom_id;
+    await prisma.material_issue_request.create({ data: {
+      issue_request_no: `WMT6-OPEN-${fx.wip.next()}`, work_order_id: c.workOrderId, status_code: 'REGISTERED', request_type_code: 'WORK_ORDER', source_warehouse_id: fx.ids.g,
+      material_issue_request_line: { create: [{ line_no: 1, item_id: a.lot.itemId, requested_qty: 100, uom_id: uomId }] },
+    } });
+    const planned = await fx.wip.plannedWorkOrder('x_10', 100);
+    const q = await fx.released('q_10', 100, 2);
+    const elsewhere = await openWorkOrder(10);
+    await prisma.work_order.update({ where: { work_order_id: elsewhere.workOrderId }, data: { production_line_id: null } });
+    const done = await openWorkOrder(10);
+    await fx.markFinalized(done.workOrderId);
+    const path = (workOrderId: bigint, lotId: bigint) => `/api/production/work-orders/${workOrderId}/transfer-targets?lotId=${lotId}`;
+
+    const response = await fx.http().get(path(a.workOrderId, a.lot.lotId)).set('Cookie', fx.cookie).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/transfer-targets')(response.body)).toBe(true);
+    // a 는 220 을 받아 200 을 썼다 — 계산상 20 이 남는다.
+    expect([response.body.surplusQty, response.body.uomCode]).toEqual([20, 'EA']);
+    const items = response.body.items as { workOrderId: number; statusCode: string; plannedStartAt: string | null; requiredQty: number; unpickedQty: number }[];
+    const ids = items.map((item) => item.workOrderId);
+    expect(ids).toEqual(expect.arrayContaining([Number(b.workOrderId), Number(c.workOrderId)]));
+    for (const excluded of [a.workOrderId, planned, q.workOrderId, elsewhere.workOrderId, done.workOrderId]) expect(ids).not.toContain(Number(excluded));
+    expect(items.find((item) => item.workOrderId === Number(b.workOrderId))).toMatchObject({ statusCode: 'IN_PROGRESS', requiredQty: 210, unpickedQty: 200 });
+    expect(items.find((item) => item.workOrderId === Number(c.workOrderId))).toMatchObject({ requiredQty: 310, unpickedQty: 300 });
+    const starts = items.map((item) => (item.plannedStartAt === null ? Infinity : Date.parse(item.plannedStartAt)));
+    expect(starts).toEqual([...starts].sort((x, y) => x - y));
+    // 목록에 나온 W/O 는 등록도 받는다.
+    await transfer(a.workOrderId, BigInt(ids[0]), a.lot, 20).expect(201);
+
+    // 이 W/O 가 가진 LOT 이 아니면 400, lotId 가 없어도 400.
+    expect(fieldError((await fx.http().get(path(a.workOrderId, b.lot.lotId)).set('Cookie', fx.cookie).expect(400)).body)).toEqual(['lotId', 'INVALID']);
+    await fx.http().get(`/api/production/work-orders/${a.workOrderId}/transfer-targets`).set('Cookie', fx.cookie).expect(400);
+    // 라인이 없는 W/O 는 보낼 곳이 없다.
+    expect((await fx.http().get(path(elsewhere.workOrderId, elsewhere.lot.lotId)).set('Cookie', fx.cookie).expect(200)).body.items).toEqual([]);
+    // POP 은 「반납 가능」 단말만 읽는다.
+    const pop = await fx.pop(`T-${fx.wip.next()}`, { can_return_material: true });
+    const input = await fx.pop(`T-${fx.wip.next()}`, { can_input_material: true });
+    await fx.asPop(fx.http().get(path(a.workOrderId, a.lot.lotId)), pop).expect(200);
+    await fx.asPop(fx.http().get(path(a.workOrderId, a.lot.lotId)), input).expect(403);
+  });
 });
