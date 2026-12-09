@@ -6,7 +6,7 @@ import { assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../../production/work-order/final-close-guard';
 import { INBOUND_LOT_TARGET, iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
-import { DefectRecordView, defectRecordView } from './defect-view';
+import { DEFECT_RECORD_INCLUDE, DefectRecordView, defectRecordView } from './defect-view';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
 /** 계약 `DefectRecordCreate`(장부 P-42). 두 공정은 IQC 원천일 때만 생략할 수 있다. */
@@ -130,6 +130,7 @@ export class DefectRecordWriteService {
           worker_id: workerId,
           created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
         },
+        include: DEFECT_RECORD_INCLUDE,
       });
     });
     return defectRecordView(row);

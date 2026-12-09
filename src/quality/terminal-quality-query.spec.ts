@@ -42,10 +42,20 @@ describe('quality query terminal filters', () => {
       { ...scope, terminalTypeCode: 'MOBILE' });
     const where = findMany.mock.calls[0][0].where;
     expect(count.mock.calls[0][0].where).toEqual(where);
-    expect(where.lot).toEqual({ plant_id: 3n });
+    expect(where.AND).toContainEqual({ lot: { plant_id: 3n } });
     expect(where.lot_id).toBe(6);
     expect(where.detected_at).toEqual({
       gte: new Date('2026-09-01T00:00:00Z'), lt: new Date('2026-09-13T00:00:00Z'),
     });
+  });
+
+  it('단말 범위(LOT 의 공장)와 품목 조건(LOT 의 품목)이 같은 lot 키라도 둘 다 걸린다', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const count = jest.fn().mockResolvedValue(0);
+    const service = new DefectRecordService({ defect_record: { findMany, count } } as unknown as PrismaService);
+    await service.list({ itemId: 9, detectedFrom: '2026-09-01T00:00:00Z', detectedTo: '2026-09-13T00:00:00Z' }, scope);
+    const where = findMany.mock.calls[0][0].where;
+    expect(where.lot).toEqual({ item_id: 9 });
+    expect(where.AND).toContainEqual({ lot: { plant_id: 3n } });
   });
 });
