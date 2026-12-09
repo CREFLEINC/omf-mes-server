@@ -92,8 +92,16 @@ describe('InspectionSheetService.getOrCreateBySerial', () => {
 
     await run(client);
 
+    // 취소된 투입과 그 취소 기록은 LOT 후보가 아니다(omf-all-around#479).
     expect(client.material_consumption.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { work_order_id: 70n, item_id: { in: [31n, 32n] } } }),
+      expect.objectContaining({
+        where: {
+          work_order_id: 70n,
+          item_id: { in: [31n, 32n] },
+          status_code: { not: 'CANCELLED' },
+          consumption_type_code: { not: 'CANCEL' },
+        },
+      }),
     );
     expect(client.inspection_sheet.createMany.mock.calls[0][0].data[0]).toMatchObject({
       pcb_lot_no: 'PCB-1',

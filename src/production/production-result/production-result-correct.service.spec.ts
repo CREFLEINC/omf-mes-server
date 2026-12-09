@@ -93,7 +93,9 @@ function stub(options: StubOptions = {}) {
       }
       if (sql.includes('shipment_lot_allocation')) {
         order.push('lot-history');
-        return Promise.resolve((values[0] as bigint[]).map((lot_id) => ({
+        // LOT 목록은 «배열» 값이다 — 앞에 「센 투입」 조건 조각(`countedConsumption`)이 끼어 자리가 밀린다.
+        const lotIds = values.find((value): value is bigint[] => Array.isArray(value)) ?? [];
+        return Promise.resolve(lotIds.map((lot_id) => ({
           lot_id, shipped: false, split: false, received: false, consumed: false, ...options.history,
         })));
       }
