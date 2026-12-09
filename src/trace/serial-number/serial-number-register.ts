@@ -22,6 +22,8 @@ export async function registerSerialNumbers(
   if (inserted.length === input.serialNos.length) return;
   const added = new Set(inserted.map((row) => row.serial_no));
   const taken = input.serialNos.filter((serialNo) => !added.has(serialNo));
-  const more = taken.length > SHOWN ? ` 외 ${taken.length - SHOWN}개` : '';
-  throw one(field('serialNos', ERROR_CODE.UNIQUE_VIOLATION, `MES 에 이미 있는 시리얼입니다: ${taken.slice(0, SHOWN).join(', ')}${more}`));
+  const shown = taken.slice(0, SHOWN).join(', ');
+  // 문장을 통째로 적는다 — 베트남어 표(`messages-vi`)가 문장 하나를 찾아 바꾼다.
+  const message = taken.length > SHOWN ? `MES 에 이미 있는 시리얼입니다: ${shown} 외 ${taken.length - SHOWN}개` : `MES 에 이미 있는 시리얼입니다: ${shown}`;
+  throw one(field('serialNos', ERROR_CODE.UNIQUE_VIOLATION, message));
 }
