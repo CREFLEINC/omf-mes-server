@@ -40,6 +40,7 @@ import { WorkOrderCloseService } from './work-order/work-order-close.service';
 import { WORK_ORDER_AUTO_FINALIZE_LEASE, WorkOrderAutoFinalizeRunner } from './work-order/work-order-auto-finalize.runner';
 import { WorkOrderFinalizeService } from './work-order/work-order-finalize.service';
 import { WorkOrderDailyResultsService } from './work-order/work-order-daily-results.service';
+import { WorkOrderWorkLogService } from './work-order/work-order-work-log.service';
 import { WorkOrderNotifier } from './work-order/work-order-notice';
 import { WorkOrderQueryService } from './work-order/work-order-query.service';
 import { WorkOrderReleaseService } from './work-order/work-order-release.service';
@@ -121,6 +122,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkOrderFinalizeService,
     CloseAdjustmentService,
     WorkOrderDailyResultsService,
+    WorkOrderWorkLogService,
     WorkOrderNotifier,
     WorkOrderCancelService,
     WorkOrderResourcePlanService,

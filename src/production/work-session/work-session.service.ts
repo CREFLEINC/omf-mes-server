@@ -146,6 +146,7 @@ export class WorkSessionService {
       work_session_id: sessionId,
       occurred_at: startedAt,
       performed_by: context.appUserId === undefined ? null : BigInt(context.appUserId),
+      performed_worker_id: mainWorkerId,
       terminal_id: context.terminalId,
     };
     await tx.work_session_event.createMany({

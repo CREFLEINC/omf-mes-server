@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertWorkerNoExists } from '../../common/master';
+import { resolveWorkerId } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -43,7 +43,7 @@ export class WorkSessionEndService {
     body: WorkSessionEnd,
     context: Omit<WorkSessionContext, 'idempotencyKey'>,
   ): Promise<WorkSessionView> {
-    await assertWorkerNoExists(this.prisma, context.workerNo);
+    const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     return this.prisma.$transaction(async (tx: Tx) => {
       const locked = await lockSession(tx, workSessionId);
       // 이미 ENDED 면 400 `STATE_LOCKED` — 재로드해도 풀리지 않는다. 버전 대조보다 먼저다: 강제 종료가 버전을 올려
@@ -64,6 +64,7 @@ export class WorkSessionEndService {
         event_type_code: EVENT_TYPE.END,
         // `terminal_id` 는 토큰이 오면 채우고 없으면 비운다 — 게이팅은 안 건다(R-1 C).
         terminal_id: context.terminalId,
+        performed_worker_id: workerId,
       }, context.workerNo);
     });
   }
@@ -107,7 +108,7 @@ export class WorkSessionEndService {
     endedAt: Date,
     statusTo: string,
     appUserId: number | undefined,
-    event: { event_type_code: string; terminal_id: bigint | null; remarks?: string },
+    event: { event_type_code: string; terminal_id: bigint | null; remarks?: string; performed_worker_id?: bigint },
     workerNo?: string,
   ): Promise<WorkSessionView> {
     const row = await tx.work_session.update({

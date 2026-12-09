@@ -31,6 +31,7 @@ import { ValidationReport, validateWorkOrder } from './validation';
 import { WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseActor, WorkOrderCloseService } from './work-order-close.service';
 import { WorkOrderDailyResultsService } from './work-order-daily-results.service';
+import { WorkOrderWorkLogService } from './work-order-work-log.service';
 import { finalClosePreview } from './final-close-preview';
 import { WipCandidateQuery, wipCandidates } from './wip-candidates';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
@@ -68,6 +69,7 @@ export class WorkOrderController {
     private readonly cancels: WorkOrderCancelService,
     private readonly resourcePlans: WorkOrderResourcePlanService,
     private readonly dailyResults: WorkOrderDailyResultsService,
+    private readonly workLogs: WorkOrderWorkLogService,
     private readonly idempotency: IdempotencyService,
     // 점검은 서비스 클래스를 안 세운다 — `validation.ts` 의 함수가 정본이고 ② 목록도 그것을 부른다.
     private readonly prisma: PrismaService,
@@ -95,6 +97,12 @@ export class WorkOrderController {
   @Contract('GET /production/work-orders/{workOrderId}/daily-results')
   dailyResultsOf(@Param('workOrderId', ParseIntPipe) workOrderId: number) {
     return this.dailyResults.dailyResults(workOrderId);
+  }
+
+  @Get(':workOrderId/work-log')
+  @Contract('GET /production/work-orders/{workOrderId}/work-log')
+  workLogOf(@Param('workOrderId', ParseIntPipe) workOrderId: number) {
+    return this.workLogs.workLog(workOrderId);
   }
 
   /** ⭐ 201 에 ETag 를 싣는다 — 발행 직후 `:release`·`PUT` 이 그 토큰을 그대로 쓴다(계약). */

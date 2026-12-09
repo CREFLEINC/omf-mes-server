@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { assertWorkerNoExists } from '../../common/master';
+import { resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkOrderNotifier } from '../work-order/work-order-notice';
@@ -40,9 +40,9 @@ export class WorkSessionEventService {
     body: WorkSessionEventCreate,
     context: Omit<WorkSessionContext, 'idempotencyKey'>,
   ): Promise<WorkSessionEventView> {
-    await assertWorkerNoExists(this.prisma, context.workerNo);
+    const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const action = await assertEventPair(this.prisma, body.eventTypeCode, body.reasonCode);
-    return this.prisma.$transaction((tx: Tx) => this.commit(tx, workSessionId, body, context, action));
+    return this.prisma.$transaction((tx: Tx) => this.commit(tx, workSessionId, body, context, action, workerId));
   }
   private async commit(
     tx: Tx,
@@ -50,6 +50,7 @@ export class WorkSessionEventService {
     body: WorkSessionEventCreate,
     context: Omit<WorkSessionContext, 'idempotencyKey'>,
     action: string,
+    workerId: bigint,
   ): Promise<WorkSessionEventView> {
     // RESUME 은 W/O 도 되돌릴 수 있다 — 잠금 순서를 작업 시작과 같게 W/O → 세션으로 둔다(교착 방지).
     const workOrder = body.eventTypeCode === RESUME ? await lockSessionWorkOrder(tx, workSessionId) : null;
@@ -70,6 +71,7 @@ export class WorkSessionEventService {
         occurred_at: new Date(body.occurredAt),
         reason_code: body.reasonCode ?? null,
         performed_by: context.appUserId === undefined ? null : BigInt(context.appUserId),
+        performed_worker_id: workerId,
         terminal_id: context.terminalId,
       },
     });

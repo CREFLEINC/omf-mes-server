@@ -6036,6 +6036,77 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/work-log": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 작업 기록",
+    "description": "W/O 하나의 작업 기록 — 작업 세션 사건(시작 · 중단 · 재개 · 종료 · 강제 종료 · 통제 우회)과 W/O 마감을 시간 차례로 한 번에 낸다. POP 「작업 이력」(P-02-17)의 「작업 기록」 탭이 쓴다(사용자 결정 2026-12-09). 사건은 발생 시각 오름차순(같으면 기록 순)이고 마감(CLOSE)은 늘 맨 끝이다 — 마감은 열린 세션이 없어야 되고, 사건 시각은 단말 시계라 서버 시계의 마감 시각보다 늦게 적혔을 수 있다. 쪽 나눔이 없다. POP 단말은 이력 범위의 W/O 만 읽는다(단말 공장 · 이 단말에 배정된 공정 · 배포됨 · 마감됐거나 진행·중단 중) — 그 밖은 401 이다",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "작업 기록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/WorkLogEntry"
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "경로의 workOrderId 형식이 틀렸다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 이력 범위 밖의 W/O 도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O — 문구가 W/O 목록을 새로 고쳐 다시 고르라고 안내한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/final-close-preview": {
    "get": {
     "tags": [
@@ -16588,6 +16659,79 @@
       "$ref": "#/components/schemas/WorkOrderDailyResultTotals"
      }
     }
+   },
+   "WorkLogEntry": {
+    "type": "object",
+    "description": "W/O 작업 기록 한 줄 — 작업 세션 사건 하나 또는 W/O 마감. 값이 없는 칸은 키가 없다",
+    "properties": {
+     "entryTypeCode": {
+      "type": "string",
+      "enum": [
+       "START",
+       "STOP",
+       "RESUME",
+       "END",
+       "FORCE_END",
+       "CONTROL_OVERRIDE",
+       "CLOSE"
+      ],
+      "description": "세션 사건 유형(공통코드 WORK_SESSION_EVENT_TYPE) 그대로이고, W/O 마감 줄만 CLOSE 다",
+      "x-no-code-key": "세션 사건 유형 + 서버 상수 CLOSE",
+      "example": "STOP"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "세션 사건은 단말 시계의 발생 시각(강제 종료는 서버 시각), 마감 줄은 W/O 마감 시각",
+      "example": "2026-12-09T09:12:00+07:00"
+     },
+     "workSessionId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "사건이 속한 작업 세션. 마감 줄에는 없다",
+      "example": 1001
+     },
+     "sessionNo": {
+      "type": "integer",
+      "description": "그 W/O 안의 세션 순번. 마감 줄에는 없다",
+      "example": 1
+     },
+     "reasonCode": {
+      "type": "string",
+      "description": "중단(STOP) · 통제 우회(CONTROL_OVERRIDE) 사유 코드",
+      "x-no-code-key": "사건 유형에 따라 그룹이 다르다 — STOP 은 WORK_SESSION_EVENT_REASON, CONTROL_OVERRIDE 는 CONTROL_OVERRIDE_REASON",
+      "example": "MOLD_CHANGE"
+     },
+     "reasonName": {
+      "type": "string",
+      "description": "사유 이름. 공통코드에서 찾지 못하면 키가 없다",
+      "example": "금형 교체"
+     },
+     "performedByName": {
+      "type": "string",
+      "description": "한 사람의 이름 — POP 사건은 작업자, 관리웹 사건(강제 종료 · 관리웹 마감)은 계정 이름. 2026-12-09 전의 POP 사건은 작업자가 남지 않아 시작(START · CONTROL_OVERRIDE)만 그 세션의 주작업자로 채우고 나머지는 키가 없다. 자동 마감도 키가 없다",
+      "example": "샘플 작업자"
+     },
+     "performedByWorkerNo": {
+      "type": "string",
+      "description": "한 사람이 POP 작업자일 때의 사번. 관리웹 계정이면 키가 없다",
+      "example": "W0001"
+     },
+     "terminalCode": {
+      "type": "string",
+      "description": "사건을 보낸 단말. 관리웹 사건과 마감 줄에는 없다",
+      "example": "POP-01"
+     },
+     "remarks": {
+      "type": "string",
+      "description": "강제 종료(FORCE_END) 사유 — 그 사건에만 있다",
+      "example": "단말 고장으로 종료하지 못한 세션"
+     }
+    },
+    "required": [
+     "entryTypeCode",
+     "occurredAt"
+    ]
    },
    "WorkOrderFinalClosePreview": {
     "type": "object",
