@@ -103,6 +103,9 @@ describe('반납 입고 (e2e)', () => {
       await fx.receive([{ lotId: a.lotId, returnQty: 20 }]).expect(201);
       const response = await fx.receive([{ lotId: a.lotId, returnQty: 101 }]).expect(400);
       expect(response.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].returnQty', code: 'RANGE', message: OVER(100) })]);
+      // 베트남어 요청이면 같은 거절이 베트남어 문구로 나간다 — 반납 가능 수량은 그대로 끼운다.
+      const vi = await fx.receive([{ lotId: a.lotId, returnQty: 101 }]).set('Accept-Language', 'vi').expect(400);
+      expect(vi.body.errors[0]).toMatchObject({ code: 'RANGE', message: 'Không thể trả nhiều hơn lượng đã xuất kho (có thể trả 100)' });
       expect((await fx.lookup(a.lotNo).expect(200)).body.returnableQty).toBe(100);
       expect(await fx.onHand(a.lotId)).toEqual([[fx.ids.staging, 20, 'NORMAL', 'AVAILABLE']]);
     });
