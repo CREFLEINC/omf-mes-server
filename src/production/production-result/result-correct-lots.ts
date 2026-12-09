@@ -12,6 +12,13 @@ export interface PlannedAllocation {
   uomId: bigint;
 }
 
+/** 정정본의 배분과, 지금 배분에서 바뀌는 LOT·그 차이(정정 뒤 − 지금). 재공 재고는 이 차이만큼 움직인다. */
+export interface AllocationPlan {
+  rows: PlannedAllocation[];
+  changed: bigint[];
+  deltas: { lotId: bigint; qty: Prisma.Decimal }[];
+}
+
 interface AllocationRow {
   lot_id: bigint;
   allocated_qty: Prisma.Decimal;
@@ -32,7 +39,7 @@ export async function planAllocations(
   target: { productionResultId: bigint; workOrderId: bigint; uomId: bigint },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
   chosenLotId: bigint | undefined,
-): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
+): Promise<AllocationPlan> {
   const chain = await allocationChain(tx, target.productionResultId);
   const current = chain.find((rows) => rows.length > 0);
   if (current === undefined) return firstAllocation(tx, target, goodQty, chosenLotId);
@@ -40,7 +47,7 @@ export async function planAllocations(
     throw one(field('lotId', ERROR_CODE.INVALID, '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.'));
   }
   if (goodQty.after.equals(goodQty.before)) {
-    return { rows: current.map((row) => ({ lotId: row.lot_id, qty: row.allocated_qty, uomId: row.uom_id })), changed: [] };
+    return { rows: current.map((row) => ({ lotId: row.lot_id, qty: row.allocated_qty, uomId: row.uom_id })), changed: [], deltas: [] };
   }
   const weighted = chain.find((rows) => rows.some((row) => row.allocated_qty.greaterThan(0)));
   const scale = await decimalScale(tx, current[0].uom_id);
@@ -53,8 +60,10 @@ export async function planAllocations(
     if (!rows.some((planned) => planned.lotId === row.lot_id)) rows.push({ lotId: row.lot_id, qty: new Prisma.Decimal(0), uomId: row.uom_id });
   }
   const before = new Map(current.map((row) => [row.lot_id, row.allocated_qty]));
-  const changed = rows.filter((row) => !(before.get(row.lotId)?.equals(row.qty) ?? row.qty.isZero())).map((row) => row.lotId);
-  return { rows, changed };
+  const deltas = rows
+    .map((row) => ({ lotId: row.lotId, qty: row.qty.minus(before.get(row.lotId) ?? 0) }))
+    .filter((delta) => !delta.qty.isZero());
+  return { rows, changed: deltas.map((delta) => delta.lotId), deltas };
 }
 
 /**
@@ -66,12 +75,12 @@ async function firstAllocation(
   target: { workOrderId: bigint; uomId: bigint },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
   chosenLotId: bigint | undefined,
-): Promise<{ rows: PlannedAllocation[]; changed: bigint[] }> {
+): Promise<AllocationPlan> {
   if (!goodQty.before.isZero() || !goodQty.after.greaterThan(0)) {
     if (chosenLotId !== undefined) {
       throw one(field('lotId', ERROR_CODE.INVALID, 'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.'));
     }
-    return { rows: [], changed: [] };
+    return { rows: [], changed: [], deltas: [] };
   }
   if (chosenLotId === undefined) {
     throw one(field('lotId', ERROR_CODE.REQUIRED,
@@ -83,7 +92,7 @@ async function firstAllocation(
   });
   if (slot === null) throw one(field('lotId', ERROR_CODE.INVALID, '이 MES W/O 의 선발행 LOT 이 아닙니다.'));
   if (slot.lifecycle_status_code === 'VOIDED') throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '폐번된 LOT 에는 배분할 수 없습니다.'));
-  return { rows: [{ lotId: chosenLotId, qty: goodQty.after, uomId: target.uomId }], changed: [chosenLotId] };
+  return { rows: [{ lotId: chosenLotId, qty: goodQty.after, uomId: target.uomId }], changed: [chosenLotId], deltas: [{ lotId: chosenLotId, qty: goodQty.after }] };
 }
 
 /**

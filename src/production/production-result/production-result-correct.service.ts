@@ -180,6 +180,12 @@ export class ProductionResultCorrectService {
         appUserId: context.appUserId, workerId: prepared.workerId,
       });
     }
+    // 재공 W/O 는 바뀐 만큼 재공 재고를 맞춘다 — 재공에서 이미 나간 LOT(투입·제품 입고)은 위 이력 검사가 막았다.
+    await this.results.postInProcessWithin(tx, {
+      workOrderId, productionResultId: row.production_result_id, productionResultNo: prepared.productionResultNo, changes: plan.deltas,
+      uomId: original.uom_id, occurredAt: original.occurred_at, businessDate: undefined, correctsResultId: original.production_result_id,
+      appUserId: context.appUserId,
+    });
     await rejudgeCompletedLots(tx, original.work_order_id, plan.changed, context.appUserId);
     await allocateLikeOriginal(tx, row, original.production_result_id, context.appUserId);
     // 유형을 실으면 그것이 정정본의 내역이다. 안 실으면 불량수량이 같을 때만 원본 내역을 옮긴다 — 수량이 바뀌면

@@ -1,6 +1,6 @@
 /**
  * 재공 재고 — 재공 위치가 있는 W/O 의 실적이 재공창고에 생산 LOT 재고를 잡는다(사용자 결정 2026-12-08).
- * 바탕은 `support/wip-lot-fixture.ts` 의 공정 하나 품목 X(생산 LOT). 재공 위치는 배포가 채우기 전이라 여기서 직접 적는다.
+ * 바탕은 `support/wip-lot-fixture.ts` 의 공정 하나 품목 X(생산 LOT)와 `support/in-process-fixture.ts`(재공창고·재공 W/O).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -12,13 +12,14 @@ import { configureApp } from '../src/app.setup';
 import { plantProductionWarehouses } from '../src/core/material-issue/production-warehouse';
 import { PICKABLE_BALANCE, allocateStock } from '../src/core/picking/picking-generation';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { InProcessPlace, ensureInProcessWarehouse, inProcessWorkOrder as flagged } from './support/in-process-fixture';
 import { WipLotFixture } from './support/wip-lot-fixture';
 
 describe('재공 재고 — 실적이 재공창고에 생산 LOT 재고를 잡는다 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: WipLotFixture;
-  let inProcess: { warehouseId: bigint; locationId: bigint };
+  let inProcess: InProcessPlace;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -28,28 +29,14 @@ describe('재공 재고 — 실적이 재공창고에 생산 LOT 재고를 잡�
     prisma = app.get(PrismaService);
     fx = new WipLotFixture(app, prisma, 'INPROC');
     await fx.setup();
-    const code = `${fx.prefix}-IPW`;
-    const warehouse =
-      (await prisma.warehouse.findFirst({ where: { warehouse_code: code } })) ??
-      (await prisma.warehouse.create({ data: {
-        plant_id: fx.ids.plant, business_unit_id: fx.ids.unit, warehouse_code: code, warehouse_name: `${fx.prefix} 재공창고`,
-        warehouse_type_code: 'IN_PROCESS', management_level_code: 'WAREHOUSE',
-      } }));
-    // 창고마다 트리거가 「창고 전체」 위치를 만든다 — 나뉘지 않은 창고의 재고 자리다.
-    const whole = await prisma.location.findFirstOrThrow({ where: { warehouse_id: warehouse.warehouse_id, system_role_code: 'WAREHOUSE_WHOLE' } });
-    inProcess = { warehouseId: warehouse.warehouse_id, locationId: whole.location_id };
+    inProcess = await ensureInProcessWarehouse(prisma, fx);
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  /** 배포한 X 의 W/O 에 재공 위치를 적는다 — 스위치(배포가 채움)가 들어오기 전의 대역이다. */
-  async function inProcessWorkOrder(orderQty: number, lotSize: number) {
-    const released = await fx.releasedWorkOrder('x_10', orderQty, lotSize);
-    await prisma.work_order.update({ where: { work_order_id: released.workOrderId }, data: { in_process_location_id: inProcess.locationId } });
-    return released;
-  }
+  const inProcessWorkOrder = (orderQty: number, lotSize: number) => flagged(prisma, fx, inProcess, orderQty, lotSize);
 
   function post(body: Record<string, unknown>) {
     return fx.http()

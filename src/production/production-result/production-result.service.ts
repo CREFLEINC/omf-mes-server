@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
@@ -16,7 +17,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
-import { postInProcessStock } from './in-process-stock';
+import { InProcessOutput, postInProcessStock } from './in-process-stock';
 import {
   ProductionResultCreate,
   ResultLotAllocation,
@@ -207,12 +208,12 @@ export class ProductionResultService {
       appUserId: context.appUserId,
       workerId: prepared.workerId,
     });
-    await postInProcessStock(tx, this.posting, {
+    await this.postInProcessWithin(tx, {
       workOrderId: body.workOrderId,
       productionResultId: row.production_result_id,
       productionResultNo: prepared.productionResultNo,
-      allocations,
-      uomId: body.uomId,
+      changes: allocations.map((allocation) => ({ lotId: BigInt(allocation.lotId), qty: new Prisma.Decimal(allocation.allocatedQty) })),
+      uomId: BigInt(body.uomId),
       occurredAt,
       businessDate: body.businessDate,
       appUserId: context.appUserId,
@@ -246,6 +247,11 @@ export class ProductionResultService {
     // ⛔ 투입 자재 LOT → 생산 LOT 계보를 여기서 만들지 않는다 — 최종 마감 때 한 번에 만든다(피처 017 FR-004 · R-5).
     //    투입·실적이 서로 다른 단말에서 어떤 순서로 와도 결과가 같아야 한다(FR-001·002).
     await this.releaseUninspectedLots(tx, input);
+  }
+
+  /** 바뀐 LOT 배분만큼 재공 재고를 맞춘다 — 등록은 배분 전량, 정정은 차이다. 호출자의 트랜잭션 안에서 쓴다. */
+  postInProcessWithin(tx: Tx, output: InProcessOutput): Promise<void> {
+    return postInProcessStock(tx, this.posting, output);
   }
 
   /**
