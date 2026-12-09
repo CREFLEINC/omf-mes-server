@@ -269,12 +269,17 @@ function eq(column: string, value: unknown): Prisma.work_orderWhereInput {
   return value === undefined ? {} : ({ [column]: value } as Prisma.work_orderWhereInput);
 }
 
-/** 허용 키 넷 밖·방향 밖은 400 `INVALID` 다. 동률은 PK asc 로 닫는다(I-3 `inbound-receipt-query.service.ts` 선례). */
+/**
+ * 허용 키 넷 밖·방향 밖은 400 `INVALID` 다. 동률은 PK asc 로 닫는다(I-3 `inbound-receipt-query.service.ts` 선례).
+ * 계획 시작 시각이 없는 W/O 는 방향과 관계없이 맨 뒤다 — Postgres 는 desc 에서 빈 값을 맨 앞에 둔다(POP 목록 규칙 · 사용자 결정 2026-12-10).
+ */
 export function buildOrderBy(sort?: string): Prisma.work_orderOrderByWithRelationInput[] {
   const [key, direction] = (sort ?? 'priorityNo,asc').split(',');
   const dbField = Object.prototype.hasOwnProperty.call(SORT_FIELDS, key) ? SORT_FIELDS[key] : undefined;
   if (dbField === undefined || (direction !== undefined && direction !== 'asc' && direction !== 'desc')) {
     throw one(field('sort', ERROR_CODE.INVALID, `${Object.keys(SORT_FIELDS).join(' · ')} 중 하나이고 asc·desc 만 받는다.`));
   }
-  return [{ [dbField]: direction === 'desc' ? 'desc' : 'asc' }, { work_order_id: 'asc' }];
+  const dir = direction === 'desc' ? 'desc' : 'asc';
+  const primary: Prisma.work_orderOrderByWithRelationInput = dbField === 'planned_start_at' ? { planned_start_at: { sort: dir, nulls: 'last' } } : { [dbField]: dir };
+  return [primary, { work_order_id: 'asc' }];
 }

@@ -506,6 +506,32 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
+    it('목록 — sort=plannedStartAt 은 방향과 관계없이 계획 시작 시각이 없는 W/O 를 맨 뒤에 둔다', async () => {
+      // 만든 순서(id 순)와 기대 순서를 어긋나게 둔다. 빈 둘(B·D)끼리는 id 순이다.
+      const token = `WO-NL-${randomUUID().slice(0, 8)}`;
+      const rows: [string, string | null][] = [['A', '2026-10-05T00:00:00.000Z'], ['B', null], ['C', '2026-10-03T00:00:00.000Z'], ['D', null]];
+      const created: Record<string, number> = {};
+      for (const [suffix, plannedStartAt] of rows) {
+        const row = await prisma.work_order.create({ data: {
+          work_order_no: `${token}-${suffix}`, production_plan_id: ids.productionPlan, routing_operation_id: ids.routingOperation,
+          item_id: ids.item, uom_id: ids.uom, order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+          planned_start_at: plannedStartAt === null ? null : new Date(plannedStartAt),
+        } });
+        created[suffix] = Number(row.work_order_id);
+      }
+      try {
+        const idsOf = async (sort: string) => ((await request(app.getHttpServer()).get('/api/production/work-orders')
+          .query({ q: token, sort }).set('Cookie', cookie).expect(200)).body.items as { workOrderId: number }[])
+          .map((item) => item.workOrderId);
+        const expected = (...suffixes: string[]) => suffixes.map((suffix) => created[suffix]);
+
+        expect(await idsOf('plannedStartAt,asc')).toEqual(expected('C', 'A', 'B', 'D'));
+        expect(await idsOf('plannedStartAt,desc')).toEqual(expected('A', 'C', 'B', 'D'));
+      } finally {
+        await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: token } } });
+      }
+    });
+
     it('목록 — includeBomChildren 은 쓸 수 있는 BOM 의 모든 단계 하위 품목 W/O 를 더하고, 순환 BOM 에서도 멈춘다(#1252)', async () => {
       const uomId = ids.uom;
       const items = await Promise.all(['BG', 'BO'].map((suffix) => prisma.item.create({ data: {
