@@ -196,6 +196,8 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
       const mold = await begin(token, { moldId: null }).expect(400);
       expect(fieldOf(mold)).toEqual([['moldId', 'INVALID']]);
       expect(mold.body.errors[0].message).toBe('moldId 칸은 정수여야 합니다. 정수로 보내세요.');
+      const moldVi = await begin(token, { moldId: null }).set('Accept-Language', 'vi').expect(400);
+      expect(moldVi.body.errors[0].message).toBe('Trường moldId phải là số nguyên. Hãy gửi số nguyên.');
       expect(fieldOf(await begin(token, { equipmentId: null }).expect(400))).toEqual([['equipmentId', 'INVALID']]);
     });
 
