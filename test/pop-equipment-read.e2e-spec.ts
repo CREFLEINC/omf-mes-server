@@ -128,6 +128,14 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
 
     expect(response.body.errors[0].message)
       .toBe('이 기능은 PDA(모바일 단말)에서만 쓸 수 있습니다(지금 단말: POP 단말) — PDA(모바일 단말) 실물 카운트(M-01-11)에서 하세요.');
+    const vi = await request(app.getHttpServer())
+      .get('/api/inventory/counts')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Accept-Language', 'vi')
+      .expect(401);
+    expect(vi.body.errors[0].message).toBe(
+      'Chức năng này chỉ dùng được trên máy quét (PDA). Máy hiện tại là máy POP. Hãy thực hiện ở «Kiểm kê tồn kho» (M-01-11) trên máy quét (PDA).',
+    );
   });
 
   async function fixtures(): Promise<void> {

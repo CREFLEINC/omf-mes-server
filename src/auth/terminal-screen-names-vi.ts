@@ -1,0 +1,46 @@
+/**
+ * POP · PDA 화면의 베트남어 이름 — 단말 메뉴에 보이는 이름 그대로다(omf-mes-client 의 POP 화면 목록
+ * `pop-screen-catalog.ts` 와 PDA 화면 번역의 `title` · 2026-12-10 main a3dae031). 단말 종류 안내가 맞는 화면을
+ * 가리킬 때 쓴다. 단말 메뉴에 따로 없는 화면(M-01-02 · M-02-01 · P-02-02 · P-02-05 · P-02-06 · P-02-15)은 적지 않는다 —
+ * 그 화면은 번호만 보인다.
+ */
+export const SCREEN_NAME_VI: Readonly<Record<string, string>> = {
+  'M-01-01': 'Đăng ký nhập hàng',
+  'M-01-03': 'Chốt nhập hàng',
+  'M-01-04': 'Kiểm tra vị trí vật tư',
+  'M-01-05': 'Cất hàng',
+  'M-01-06': 'Đăng ký sai lệch nhập hàng',
+  'M-01-07': 'Cất hàng vào vị trí tạm',
+  'M-01-08': 'Xuất kho và lấy hàng vật tư',
+  'M-01-09': 'Nhập kho sản xuất',
+  'M-01-10': 'Chuyển tồn kho',
+  'M-01-11': 'Kiểm kê tồn kho',
+  'M-01-15': 'Nhập trả vật tư',
+  'M-01-16': 'Xuất kho sản xuất',
+  'M-02-02': 'Quét đưa vào và lấy ra sửa chữa',
+  'M-04-01': 'Lấy hàng thành phẩm',
+  'M-04-04': 'Nhập kho thành phẩm',
+  'M-04-05': 'Xác nhận tách',
+  'M-05-01': 'Kiểm tra định kỳ thiết bị',
+  'M-05-02': 'Báo hỏng thiết bị',
+  'M-CO-01': 'Đăng ký máy',
+  'P-01-01': 'Nhãn LOT quản lý vật tư',
+  'P-01-02': 'Nhãn LOT tách',
+  'P-02-01': 'Danh sách lệnh sản xuất',
+  'P-02-03': 'Đưa vật tư vào',
+  'P-02-04': 'Công việc sản xuất',
+  'P-02-10': 'Tạm dừng công việc',
+  'P-02-14': 'Đăng ký lỗi vật tư',
+  'P-02-16': 'Xử lý trả vật tư',
+  'P-02-17': 'Lịch sử công việc',
+  'P-04-03': 'Đăng ký kết quả làm lại',
+  'P-04-06': 'Kiểm tra xuất hàng OQC',
+  'P-04-07': 'Hoàn tất xuất hàng',
+  'P-04-08': 'Tách LOT sản xuất',
+  'P-04-09': 'Lịch sử xuất hàng',
+  'P-04-10': 'Lịch sử kiểm tra',
+  'P-05-01': 'Nhập kết quả sử dụng công cụ',
+  'P-05-02': 'Nhập kết quả dừng máy',
+  'P-06-03': 'Nhãn LOT đăng ký trực tiếp',
+  'P-06-04': 'Lịch sử phát hành nhãn',
+};
