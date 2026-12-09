@@ -6,7 +6,7 @@ import type { WipShortageBlocker } from './wip-reconcile';
  * 최종 마감 소모 대조(피처 020 FR-001~004·022b · state-model §3) — 자재 품목마다 기대 소모와 실제 소모를 견주고 막힘을 가른다.
  *
  * - 기대 = BOM 개당 소모량 × 실적 합(재고 단위, 줄마다 올림 뒤 합 — 호출자가 셈). 재고 단위로 못 바꾸면 `null` → 환산 불가.
- * - 실제 = Σ LOT 남은 양(출고 − 반영 반납 − 폐기, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
+ * - 실제 = Σ LOT 남은 양(출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
  * - 허용 오차 0 — 차이가 0 이 아니면 불일치다.
  * ⛔ 순수 함수다 — LOT 셈(반영 반납 max·투입 확인 대상)은 호출자가 정해 넘긴다.
  */
@@ -23,6 +23,9 @@ export interface ReconcileLot {
   filled: Prisma.Decimal;
   remaining: Prisma.Decimal;
   unconfirmed: boolean;
+  /** W/O 자재 넘김(사용자 결정 2026-12-10) — 없으면 0. `remaining` 은 이미 이것을 반영한 값이다. */
+  transferredIn?: Prisma.Decimal;
+  transferredOut?: Prisma.Decimal;
 }
 
 export interface ReconcileRow {
@@ -32,6 +35,8 @@ export interface ReconcileRow {
   returnedQty: Prisma.Decimal;
   scrappedQty: Prisma.Decimal;
   filledQty: Prisma.Decimal;
+  transferredInQty: Prisma.Decimal;
+  transferredOutQty: Prisma.Decimal;
   actualQty: Prisma.Decimal;
   diffQty: Prisma.Decimal | null;
   judgement: ReconcileJudgement;
@@ -66,7 +71,8 @@ export function reconcileRows(expected: ReadonlyMap<bigint, Prisma.Decimal | nul
     const { diff, judgement } = judge(expectedQty, actualQty);
     return {
       itemId, expectedQty, issuedQty: sum((lot) => lot.issued), returnedQty: sum((lot) => lot.returned), scrappedQty: sum((lot) => lot.scrapped),
-      filledQty: sum((lot) => lot.filled), actualQty, diffQty: diff, judgement,
+      filledQty: sum((lot) => lot.filled), transferredInQty: sum((lot) => lot.transferredIn ?? ZERO),
+      transferredOutQty: sum((lot) => lot.transferredOut ?? ZERO), actualQty, diffQty: diff, judgement,
     };
   });
 }

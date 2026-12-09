@@ -9,8 +9,29 @@ const lot = (over: Partial<Record<keyof LotTally, number | boolean>> = {}): LotT
   issued: d(Number(over.issued ?? 100)), fieldReturn: d(Number(over.fieldReturn ?? 0)), warehouseReturn: d(Number(over.warehouseReturn ?? 0)),
   stockReturn: d(Number(over.stockReturn ?? 0)),
   scrapped: d(Number(over.scrapped ?? 0)), filled: d(Number(over.filled ?? 0)), scanned: over.scanned === true, confirmed: over.confirmed === true,
+  transferredIn: d(Number(over.transferredIn ?? 0)), transferredOut: d(Number(over.transferredOut ?? 0)),
 });
 const SCOPE = { inputScan: true, reconcileTarget: true };
+
+describe('W/O 자재 넘김 셈 (사용자 결정 2026-12-10)', () => {
+  it('보낸 넘김은 남은 양에서 빠지고 받은 넘김은 더해진다 — 출고 100 · 보냄 40 → 60, 출고 0 · 받음 40 → 40', () => {
+    expect(remainingQty(lot({ transferredOut: 40 })).toNumber()).toBe(60);
+    expect(remainingQty(lot({ issued: 0, transferredIn: 40 })).toNumber()).toBe(40);
+    expect(remainingQty(lot({ issued: 0, transferredIn: 40, transferredOut: 10, warehouseReturn: 5, scrapped: 5 })).toNumber()).toBe(20);
+  });
+
+  it('반납·폐기 상한은 가진 양(출고 + 받음 − 보냄) 기준이다 — 받기만 한 LOT 도 반납·폐기할 수 있고, 다 넘긴 LOT 은 0', () => {
+    const received = lot({ issued: 0, transferredIn: 40, fieldReturn: 10 });
+    expect(availableQty(received, 'FIELD_RETURN').toNumber()).toBe(30);
+    expect(availableQty(received, 'SCRAP').toNumber()).toBe(30);
+    expect(exceeds(lot({ transferredOut: 100 }), 'SCRAP', d(1))?.toNumber()).toBe(0);
+  });
+
+  it('받은 LOT 도 투입 확인 대상이다 — 스캔 사용 공정 · 남은 양 > 0 · 스캔 없음', () => {
+    expect(inputUnconfirmed(lot({ issued: 0, transferredIn: 40 }), SCOPE)).toBe(true);
+    expect(inputRequired(lot({ transferredOut: 100 }), SCOPE)).toBe(false);
+  });
+});
 
 describe('소모 조정 규칙 (피처 020 T018)', () => {
   it('Q3·US4-4·SC-004 현장 15 → 창고 15 → 창고 5 더 = 반영 반납 15 · 15 · 20', () => {
