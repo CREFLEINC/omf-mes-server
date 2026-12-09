@@ -177,7 +177,7 @@ export class MaterialReturnQueryService {
       item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName },
       uom: { uomId: Number(facts.uomId), uomCode: facts.uomCode, decimalScale: facts.decimalScale },
       returnableQty: facts.returnable.toNumber(),
-      workOrder: { workOrderId: Number(facts.issue.workOrderId), workOrderNo: facts.issue.workOrderNo, finalized: facts.finalized },
+      workOrder: { workOrderId: Number(facts.holder.workOrderId), workOrderNo: facts.holder.workOrderNo, finalized: facts.finalized },
       issueWarehouse: { warehouseId: Number(facts.issue.sourceWarehouseId), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
       labelUnprinted: unprinted.has(facts.lotId),
     };

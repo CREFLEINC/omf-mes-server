@@ -2,7 +2,7 @@
  * 피처 005 S12 — ERP 구매입고의 입고 쪽 제외(R-25 · T098). 새 흐름(`ON_FINALIZE`) 입하 LOT 은 입고·입고 취소 때 ERP 로 아무것도 가지 않고,
  * 이전 데이터(`PER_RECEIPT`)는 지금 경로(입고별 묶음·입고 취소 C 행·줄 축 배정 `ALLOC` 묶음) 그대로다(FR-051).
  * 새 흐름 LOT 은 도우미(발행 → 받기 → 마감 → IQC 합격), 이전 데이터 줄·LOT 은 데이터 이전 1 모양으로 직접 세운다. 입고·취소·배정은 서비스로
- * 부르고 묶음 행은 빌더로 만든다(선례 `erp-send-goods-receipt.e2e-spec.ts`). ⛔ 최종 마감 때 보내는 묶음은 #265.
+ * 부르고 묶음 행은 빌더로 만든다(선례 `erp-send-goods-receipt.e2e-spec.ts`). 최종 마감 묶음(`INBOUND_LOT` · omf-all-around#265)의 행도 여기서 본다.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -17,13 +17,16 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { ContractException } from '../src/common/errors';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { RowDraft } from '../src/integration/erp/outbound-rows';
+import { OutboxService } from '../src/core/outbox';
 import { goodsReceiptBuilder } from '../src/integration/erp/send/goods-receipt.send';
+import { relayDateTime } from '../src/integration/erp/send/relay-time';
 import { DocumentCancelExecuteService } from '../src/logistics/document-progress/document-cancel-execute.service';
 import { GoodsReceiptService } from '../src/logistics/goods-receipt/goods-receipt.service';
+import { enqueueMissingInboundLotReceipts } from '../src/logistics/inbound-lot/inbound-lot-erp';
 import { InboundAllocationService } from '../src/logistics/inbound-receipt/inbound-allocation.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { InboundLotFixture, IssuedMaterialLot, issueAndReceive, passInboundLotIqc, sessionAuth, terminalAuth } from './support/inbound-lot-fixture';
+import { InboundLotFixture, IssuedMaterialLot, idempotencyKey, issueAndReceive, passInboundLotIqc, sessionAuth, terminalAuth } from './support/inbound-lot-fixture';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 
 const PREFIX = 'E12E';
@@ -149,6 +152,67 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     for (const row of newFlowAllocations) expect(await messageOf(`ALLOC:${String(row.inbound_receipt_po_allocation_id)}`)).toBeNull();
   });
 
+  it('#265 입고가 여러 건으로 나뉜 입하 LOT — 행 수량은 입고 합을 발주일 순으로 채운 몫이고 키는 입하 LOT 번호 하나다', async () => {
+    const newer = await makeOrder(ids.s4, '2026-11-01', [15]);
+    const older = await makeOrder(ids.s4, '2026-10-01', [10]);
+    const passed = await passedLot(ids.s4, 3, 10);
+    // W-01-16 으로 배정을 갈아 끼운다. 새 발주를 먼저 적어 배정 id 순서를 발주일 순서와 어긋나게 한다.
+    await replaceAllocations(passed.inboundLotId, [[newer[0], 15], [older[0], 10]]);
+    const [first, second, third] = receiptLots(passed);
+    await receive([first]);
+    await receive([second]);
+    await receive([third], 'defect');
+    const finalized = await finalize(passed.inboundLotId);
+
+    // 최종 마감이 적재한 묶음을 그대로 바꾸개에 넣는다.
+    const queued = await messageOf(finalized.inbound_lot_no);
+    expect([queued?.target_type_code, String(queued?.target_id), queued?.status_code]).toEqual(['INBOUND_LOT', String(finalized.inbound_lot_id), 'PENDING']);
+    const rows = await build(queued?.target_type_code ?? '', queued?.target_id ?? 0n);
+    // 입고 합은 20 이다(불량창고 10 은 뺀다). 오래된 발주 10 을 다 채우고 새 발주는 15 중 10 만 받는다.
+    expect(summary(rows)).toEqual([[orderNoOf(older[0]), 1, '10'], [orderNoOf(newer[0]), 1, '10']]);
+    const key = [finalized.inbound_lot_no, relayDateTime(finalized.finalized_at as Date, TZ)];
+    expect(rows.map((row) => [row.values.POP_INF_KEY, row.values.RCPT_DT])).toEqual([key, key]);
+  });
+
+  it('#265 불량창고 입고 · 특채 LOT · 취소된 입고 · 자재 입고가 아닌 입고는 수량에서 빠진다', async () => {
+    const order = await makeOrder(ids.s5, '2026-10-01', [50]);
+    const passed = await passedLot(ids.s5, 5, 10);
+    const [normal, rejected, conceded, redone, product] = receiptLots(passed);
+    await receive([normal]);
+    await receive([rejected], 'defect');
+    await concede(conceded.lotId);
+    await receive([conceded]);
+    const undone = await receive([redone]);
+    await requestCancel(undone.goodsReceipt.goodsReceiptId);
+    await cancels.cancel('GOODS_RECEIPT', BigInt(undone.goodsReceipt.goodsReceiptId), await receiptVersion(undone.goodsReceipt.goodsReceiptId), Number(ids.user));
+    await receive([redone]);
+    await receive([product], 'normal', 'PRODUCT');
+    await finalize(passed.inboundLotId);
+
+    expect(summary(await build('INBOUND_LOT', BigInt(passed.inboundLotId)))).toEqual([[orderNoOf(order[0]), 1, '20']]);
+  });
+
+  it('#265 빠진 묶음 적재 — 묶음 없이 최종 마감된 입하 LOT 만 적재하고(최종 마감 전은 건너뛴다) 다시 불러도 늘지 않는다', async () => {
+    const outbox = app.get(OutboxService);
+    await makeOrder(ids.s6, '2026-10-01', [20]);
+    const before = await passedLot(ids.s6, 1, 10);
+    await receive(receiptLots(before));
+    const finalized = await finalize(before.inboundLotId);
+    // 최종 마감이 묶음을 적재하기 전에 마감한 입하 LOT 처럼 만든다.
+    await prisma.integration_message.delete({ where: { message_key: `IF-GR-SEND:${finalized.inbound_lot_no}` } });
+    const waiting = await passedLot(ids.s7, 1, 10);
+    await receive(receiptLots(waiting));
+
+    expect(await enqueueMissingInboundLotReceipts(prisma, outbox)).toBeGreaterThanOrEqual(1);
+    const queued = await messageOf(finalized.inbound_lot_no);
+    expect([queued?.target_type_code, String(queued?.target_id), queued?.status_code]).toEqual(['INBOUND_LOT', String(finalized.inbound_lot_id), 'PENDING']);
+    expect(await prisma.integration_message.count({ where: { target_type_code: 'INBOUND_LOT', target_id: BigInt(waiting.inboundLotId) } })).toBe(0);
+
+    const count = await outboxCount();
+    expect(await enqueueMissingInboundLotReceipts(prisma, outbox)).toBe(0);
+    expect(await outboxCount()).toBe(count);
+  });
+
   // ── 도우미 ─────────────────────────────────────────────────────
 
   async function passedLot(supplier: bigint, lotCount: number, lotQty: number): Promise<{ inboundLotId: number; inboundLineId: bigint; lots: IssuedMaterialLot[] }> {
@@ -158,14 +222,55 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     return { inboundLotId: inboundLot.inboundLotId, inboundLineId: row.inbound_receipt_line_id, lots };
   }
 
-  function receive(lots: ReceiptLot[]) {
+  function receive(lots: ReceiptLot[], into: 'normal' | 'defect' = 'normal', receiptTypeCode = 'MATERIAL') {
+    const [warehouse, location] = into === 'normal' ? [ids.warehouse, ids.location] : [ids.defectWarehouse, ids.defectLocation];
     return receipts.create({
-      receiptTypeCode: 'MATERIAL', plantId: Number(ids.plant), warehouseId: Number(ids.warehouse), receiptDatetime: `${DAY}T07:00:00.000Z`, businessDate: DAY,
+      receiptTypeCode, plantId: Number(ids.plant), warehouseId: Number(warehouse), receiptDatetime: `${DAY}T07:00:00.000Z`, businessDate: DAY,
       lines: lots.map((lot) => ({
         inboundReceiptLineId: Number(lot.inboundLineId), itemId: Number(ids.item), lotId: Number(lot.lotId), receiptQty: lot.qty, uomId: Number(ids.ea),
-        qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(ids.location),
+        qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(location),
       })),
     }, Number(ids.user));
+  }
+
+  function receiptLots(passed: { inboundLineId: bigint; lots: IssuedMaterialLot[] }): ReceiptLot[] {
+    return passed.lots.map((lot) => ({ lotId: BigInt(lot.lotId), inboundLineId: passed.inboundLineId, qty: lot.lotQty }));
+  }
+
+  const lotPath = (inboundLotId: number): string => `/api/logistics/inbound-lots/${String(inboundLotId)}`;
+  async function versionOf(inboundLotId: number): Promise<number> {
+    return (await prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } })).version_no;
+  }
+
+  /** W-01-16 배정 전체 교체 — 적은 순서대로 배정 행이 선다. */
+  async function replaceAllocations(inboundLotId: number, allocations: [bigint, number][]): Promise<void> {
+    await request(app.getHttpServer()).put(`${lotPath(inboundLotId)}/po-allocations`).set('Cookie', cookie).send({
+      versionNo: await versionOf(inboundLotId), allocations: allocations.map(([line, qty]) => ({ purchaseOrderLineId: Number(line), qty })),
+    }).expect(200);
+  }
+
+  /** 최종 마감(`:finalize`) — P/O 없음은 확인하고 넘긴다. 마감한 입하 LOT 행을 돌려준다. */
+  async function finalize(inboundLotId: number) {
+    await request(app.getHttpServer()).post(`${lotPath(inboundLotId)}:finalize`).set('Cookie', cookie).set('Idempotency-Key', idempotencyKey(fx))
+      .send({ versionNo: await versionOf(inboundLotId), acknowledgeUnallocated: true }).expect(200);
+    return prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
+  }
+
+  /** 특채가 적용된 LOT — 부적합·결재 요청·특채(APPROVED)를 그대로 세운다(선례 `erp-send-goods-receipt.e2e-spec.ts`). */
+  async function concede(lotId: bigint): Promise<void> {
+    seq += 1;
+    const at = new Date();
+    const nonconformance = await prisma.nonconformance.create({
+      data: { nonconformance_no: `${PREFIX}-NC${String(seq)}`, item_id: ids.item, severity_code: 'MAJOR', description: 'IQC 불합격', status_code: 'CLOSED', opened_at: at },
+    });
+    const approval = await prisma.approval_request.create({
+      data: { approval_request_no: `${PREFIX}-AR${String(seq)}`, approval_type_code: 'CONCESSION', target_type_code: 'NONCONFORMANCE',
+        target_id: nonconformance.nonconformance_id, requested_by: ids.user, requested_at: at, status_code: 'APPROVED', reason: '특채' },
+    });
+    await prisma.concession.create({
+      data: { concession_no: `${PREFIX}-CN${String(seq)}`, nonconformance_id: nonconformance.nonconformance_id, lot_id: lotId, approved_qty: 10, uom_id: ids.ea,
+        valid_from: new Date('2026-10-01T00:00:00.000Z'), approval_request_id: approval.approval_request_id, status_code: 'APPROVED' },
+    });
   }
 
   /** 입고 취소 요청이 올라간 상태 — 결재선 없이 실행 경로를 보려고 상태만 세운다(승인 요청 0건이면 실행이 받는다). */
@@ -278,7 +383,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     })).item_id;
     // 검사 필요 품목은 품목 전용 IQC 기준이 있어야 검사가 선다(#366·4e0ff033) — 없으면 마감이 생략(SKIPPED)을 남긴다.
     await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
-    for (let index = 1; index <= 3; index += 1) {
+    for (let index = 1; index <= 7; index += 1) {
       ids[`s${String(index)}`] = (await prisma.partner.create({
         data: { partner_code: `${PREFIX}-S${String(index)}`, partner_name: `${PREFIX} 공급사 ${String(index)}`, erp_partner_code: `S000${String(index)}` },
       })).partner_id;
@@ -291,6 +396,11 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
         warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION' },
     })).warehouse_id;
     ids.location = (await prisma.location.create({ data: { warehouse_id: ids.warehouse, location_code: `${PREFIX}-L1`, location_name: 'ERP제외위치' } })).location_id;
+    ids.defectWarehouse = (await prisma.warehouse.create({
+      data: { plant_id: ids.plant, business_unit_id: ids.unit, warehouse_code: `${PREFIX}-NG`, warehouse_name: 'ERP제외불량창고',
+        warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION', is_defect: true },
+    })).warehouse_id;
+    ids.defectLocation = (await prisma.location.create({ data: { warehouse_id: ids.defectWarehouse, location_code: `${PREFIX}-L2`, location_name: 'ERP제외불량위치' } })).location_id;
   }
 
   async function makeUser(suffix: string, permissions: string[]): Promise<string> {
@@ -313,7 +423,8 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     const results = `SELECT inspection_result_id FROM quality.inspection_result WHERE inspection_request_id IN (${requests})`;
     const goodsReceipts = `SELECT goods_receipt_id FROM logistics.goods_receipt WHERE plant_id IN (${plants})`;
     const allocationKeys = `SELECT 'IF-GR-SEND:ALLOC:' || inbound_receipt_po_allocation_id FROM logistics.inbound_receipt_po_allocation WHERE inbound_receipt_line_id IN (${lines})`;
-    const receiptKeys = `SELECT 'IF-GR-SEND:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})
+    const receiptKeys = `SELECT 'IF-GR-SEND:' || inbound_lot_no FROM trace.inbound_lot WHERE plant_id IN (${plants})
+      UNION ALL SELECT 'IF-GR-SEND:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})
       UNION ALL SELECT 'IF-GR-SEND:CANCEL:' || goods_receipt_no FROM logistics.goods_receipt WHERE plant_id IN (${plants})`;
     const events = `SELECT notification_event_id FROM app.notification_event
       WHERE (aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))
@@ -332,6 +443,9 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
       `DELETE FROM app.notification WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.notification_event WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.document_cancellation WHERE document_id IN (${goodsReceipts}) AND document_type_code = 'GOODS_RECEIPT'`,
+      `DELETE FROM quality.concession WHERE concession_no LIKE '${PREFIX}%'`,
+      `DELETE FROM app.approval_request WHERE approval_request_no LIKE '${PREFIX}%'`,
+      `DELETE FROM quality.nonconformance WHERE nonconformance_no LIKE '${PREFIX}%'`,
       `DELETE FROM inventory.inventory_balance WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.putaway_task WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt_line WHERE lot_id IN (${lots})`,

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { dynamicShortages } from '../../core/material-issue/planned-stock';
+import { dynamicShortages, receivedTransferQty, transferKey } from '../../core/material-issue/planned-stock';
 import { LineReadiness, lineReadiness } from '../../core/material-issue/readiness';
 import { localDate } from '../../planning/production-plan/plan-window';
 
@@ -55,6 +55,8 @@ export const DERIVED_INCLUDE = {
   material_issue_request_line: {
     select: {
       material_issue_request_line_id: true,
+      item_id: true,
+      uom_id: true,
       requested_qty: true,
       issued_qty: true,
       shortage_qty: true,
@@ -81,6 +83,8 @@ export interface LineDerived {
   /** 그 생산 창고로 들어오는 중인 보충 가운데 이 줄 몫(출고 작업일 이른 줄부터). 그 밖 줄은 0. */
   incomingQty: number;
   dynamicShortageQty: number;
+  /** 그 W/O 가 이 품목으로 넘겨받은 양(취소 안 된 넘김 합 · W/O 자재 넘김) — 예정(요청 − 집은 양)에서 이만큼 빠진다. */
+  transferredInQty: number;
   /** 통째 줄(피처 021 FR-021)만 — 출고 예정(출고 뒤에는 출고)·초과. 그 밖 줄은 null. */
   plannedIssueQty: number | null;
   excessQty: number | null;
@@ -112,13 +116,16 @@ export interface RequestDerived {
 export interface LineShortages {
   dynamic: Map<bigint, Prisma.Decimal>;
   readiness: Map<bigint, LineReadiness>;
+  /** W/O 가 품목마다 넘겨받은 양 — 열쇠는 `transferKey`. */
+  received: Map<string, Prisma.Decimal>;
 }
 
 /** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
 export async function lineShortages(db: Prisma.TransactionClient, rows: readonly DerivedRow[]): Promise<LineShortages> {
   const dynamic = new Map<bigint, Prisma.Decimal>();
+  const received = await receivedTransferQty(db, rows.flatMap((row) => (row.work_order_id === null ? [] : [row.work_order_id])));
   if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
-    return { dynamic, readiness: new Map() };
+    return { dynamic, readiness: new Map(), received };
   }
   const [shortages, readiness] = await Promise.all([dynamicShortages(db, {}), lineReadiness(db, {})]);
   for (const shortage of shortages) {
@@ -127,7 +134,7 @@ export async function lineShortages(db: Prisma.TransactionClient, rows: readonly
       dynamic.set(line.requestLineId, (dynamic.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
     }
   }
-  return { dynamic, readiness };
+  return { dynamic, readiness, received };
 }
 
 export function derive(row: DerivedRow, shortages: LineShortages): RequestDerived {
@@ -153,6 +160,7 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
       shortageQty: shortage.toNumber(),
       incomingQty: (ready?.incomingQty ?? ZERO).toNumber(),
       dynamicShortageQty: dyn.toNumber(),
+      transferredInQty: (row.work_order_id === null ? ZERO : shortages.received.get(transferKey(row.work_order_id, line.item_id, line.uom_id)) ?? ZERO).toNumber(),
       ...plannedIssue(row.whole_lot, line, picking),
     });
   }

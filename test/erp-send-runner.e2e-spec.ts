@@ -77,6 +77,7 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
   let build: (message: OutboundMessage) => Promise<RowDraft[]>;
   let builds = 0;
   let openTransactions = 0;
+  let catchUp: () => Promise<number>;
   const builder: OutboundBuilder = {
     interfaceCode: CODE,
     build: (message) => {
@@ -99,7 +100,8 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
   beforeEach(async () => {
     await cleanup();
     relay = new FakeRelay(() => openTransactions);
-    runner = new ErpSendRunner(true, prisma, lease, relay, [builder], RCV_TABLES);
+    catchUp = async () => 0;
+    runner = new ErpSendRunner(true, prisma, lease, relay, [builder], RCV_TABLES, () => catchUp());
     builds = 0;
     build = async () => [];
   });
@@ -364,6 +366,30 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
     expect((await stateOf(mine)).status_code).toBe('PENDING');
   });
 
+  it('빠진 묶음 적재는 리스를 잡은 첫 회차에 한 번 — 남이 리스를 쥐면 하지 않고, 실패하면 보내기는 하되 다음 회차에 다시 한다', async () => {
+    let calls = 0;
+    catchUp = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('DB 끊김');
+      return 2;
+    };
+    const holder = new SyncLease(prisma, LEASE);
+    await prisma.$executeRaw`DELETE FROM integration.sync_lease WHERE lease_name = ${LEASE}`;
+    expect(await holder.acquire()).toBe(true);
+    await runner.tick();
+    await holder.release();
+    expect(calls).toBe(0);
+
+    const id = await message();
+    await runner.tick();
+    expect(calls).toBe(1);
+    expect((await stateOf(id)).status_code).toBe('DONE');
+
+    await runner.tick();
+    await runner.tick();
+    expect(calls).toBe(2);
+  });
+
   it('US6-3·Q14 취소 결재가 열린(상신 중·승인 뒤 미실행) 출하의 메시지는 잡지 않고 기다린다 — 반려되면 보낸다(피처 010)', async () => {
     // 없는 출하 id 를 쓴다 — 실행기는 결재만 본다(출하가 취소됐으면 메시지가 이미 CANCELLED 라 잡히지 않는다).
     const shipmentId = 900_000_000n + BigInt(Math.floor(Math.random() * 1_000_000));
@@ -406,7 +432,7 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
 
   it('종료 신호 뒤에는 잡은 메시지를 보내지 않고 대기로 돌려놓는다', async () => {
     const id = await message();
-    const stopped = new ErpSendRunner(false, prisma, lease, relay, [builder], RCV_TABLES);
+    const stopped = new ErpSendRunner(false, prisma, lease, relay, [builder], RCV_TABLES, () => catchUp());
     await stopped.onApplicationShutdown();
 
     await stopped.tick();
@@ -431,7 +457,7 @@ describeRelay('ERP 보내기 실행기 (e2e · 중계 DB)', () => {
     await createCopy(sa, COPY.name, PROD_RSLT.name);
     relay = new RelayClient(RELAY);
     const builder: OutboundBuilder = { interfaceCode: `${CODE}-RELAY`, build: async () => drafts };
-    runner = new ErpSendRunner(true, prisma, new SyncLease(prisma, `${LEASE}-relay`), relay, [builder], [COPY]);
+    runner = new ErpSendRunner(true, prisma, new SyncLease(prisma, `${LEASE}-relay`), relay, [builder], [COPY], async () => 0);
   });
 
   afterAll(async () => {

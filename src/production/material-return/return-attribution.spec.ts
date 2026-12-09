@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ATTRIBUTION } from './material-return.constants';
-import { IssueCandidate, attributionOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
+import { IssueCandidate, attributionOf, holdingOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
 
 const D = (value: number) => new Prisma.Decimal(value);
 
@@ -9,7 +9,7 @@ function candidate(over: Partial<IssueCandidate> & Pick<IssueCandidate, 'goodsIs
   return {
     lotId: 1n, issuedAt: new Date('2026-11-27T01:00:00Z'), issueQty: D(120), uomId: 9n,
     issueStatusCode: 'POSTED', cancelled: false, requestTypeCode: 'WORK_ORDER',
-    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null,
+    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null, transfer: null, returned: D(0),
     ...over,
   };
 }
@@ -59,10 +59,20 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
     });
   });
 
+  describe('지금 가진 W/O(W/O 자재 넘김)', () => {
+    it('출고 뒤에 넘긴 LOT 은 받은 W/O 가 받은 양만큼 가진다 — 넘기지 않았으면 출고 W/O 가 출고량만큼', () => {
+      const [issued] = [...latestWorkOrderIssues([candidate({ goodsIssueLineId: 1n })]).values()];
+      expect(holdingOf(issued)).toMatchObject({ workOrderId: 10n, workOrderNo: 'WO-10', qty: D(120) });
+
+      const at = new Date('2026-11-27T03:00:00Z');
+      const [handed] = [...latestWorkOrderIssues([candidate({ goodsIssueLineId: 1n, transfer: { workOrderId: 20n, workOrderNo: 'WO-20', qty: D(30), at } })]).values()];
+      expect(holdingOf(handed)).toEqual({ workOrderId: 20n, workOrderNo: 'WO-20', qty: D(30), since: at });
+    });
+  });
+
   describe('FR-003 반납 가능 양', () => {
     it('FR-003 출고 라인 수량 − 그 라인에 귀속된 반납 합', () => {
       expect(returnableQty(D(120), D(20)).toNumber()).toBe(100);
-      expect(returnableQty(D(120), undefined).toNumber()).toBe(120);
     });
 
     it('FR-003 0 아래로 내려가지 않는다', () => {

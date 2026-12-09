@@ -9,9 +9,9 @@ import { inboundLineOfLot } from './lot-receivable';
 /** 자재 입고 — 입하(P/O)에서 온 자재를 받는다. ERP 구매입고는 이 유형만 간다. */
 export const MATERIAL_RECEIPT = 'MATERIAL';
 /** 특채가 적용된 상태(`quality.concession` · 장부 P-79). */
-const APPLIED_CONCESSION = 'APPROVED';
+export const APPLIED_CONCESSION = 'APPROVED';
 /** 아직 취소되지 않은 입고 — 취소 요청 중이어도 결재가 반려되면 그대로 남는다. */
-const LIVE_RECEIPT_STATUSES = ['POSTED', 'CANCEL_REQUESTED'];
+export const LIVE_RECEIPT_STATUSES = ['POSTED', 'CANCEL_REQUESTED'];
 const INBOUND_LOT_SOURCE = 'INBOUND_RECEIPT_LINE';
 /** 선별의 선별을 따라가는 깊이 — `inboundLineOfLot` 과 같다. */
 const MAX_DEPTH = 10;
@@ -44,7 +44,7 @@ export interface ReceiptLineRef {
  *   MES 발주에만 다 배정된 줄은 가지 않는다. 선별로 떼어 낸 LOT 은 조상의 입하 줄을 따른다(P-56).
  * - 특채(한도승인)가 적용된 LOT 은 가지 않는다 — ERP G/R 은 합격품 한정이다(QA #1 · W-01-10 §5-5).
  *   처분 '정상'으로 풀린 LOT 은 합격으로 본다.
- * - 새 흐름(`ON_FINALIZE`) 입하 LOT 의 줄은 가지 않는다 — 입하 LOT 마다 최종 마감 때 한 번 간다(R-25 · 그 송신은 #265).
+ * - 새 흐름(`ON_FINALIZE`) 입하 LOT 의 줄은 가지 않는다 — 입하 LOT 마다 최종 마감 때 한 번 간다(R-25 · `inbound-lot-erp.ts`).
  *   그래서 줄이 모두 새 흐름인 입고는 묶음을 세우지 않고, 입고 취소의 C 행도 새 흐름 몫에는 생기지 않는다.
  */
 export async function erpInboundLines(db: Db, lines: readonly ReceiptLineRef[]): Promise<(bigint | null)[]> {

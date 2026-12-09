@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PickingHandoverNotifier, allocateStock, writePicking } from '../picking';
+import { transferCoverage } from './planned-stock';
 
 const REGISTERED = 'REGISTERED';
 const PICKING_CANCELLED = 'CANCELLED';
@@ -12,7 +13,7 @@ const ZERO = new Prisma.Decimal(0);
  * 생산 창고에 재고가 들어온 뒤 피킹 지시를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤ · 사용자 결정 2026-12-09).
  *
  * 요청은 소요 전량이라 배포 때 생산 창고에 있던 만큼만 첫 지시에 담긴다. 그 지시가 끝난 뒤 보충이 들어오면 남은 양을
- * 집을 지시가 없다 — 그래서 열린 지시가 없을 때만 「요청 − 지금까지 집은 양」으로 새 지시를 낸다. 열린 지시가 있으면
+ * 집을 지시가 없다 — 그래서 열린 지시가 없을 때만 「요청 − 지금까지 집은 양 − 받은 넘김으로 채워진 양」으로 새 지시를 낸다. 열린 지시가 있으면
  * 그 지시가 끝난 뒤 다시 본다(통째 지시서 완료가 부른다). 집을 LOT 이 없으면 아무것도 쓰지 않는다.
  *
  * ⛔ 채번은 하지 않는다 — 호출자가 트랜잭션 밖에서 받아 넘긴다. 못 쓴 번호는 결번이다.
@@ -51,8 +52,13 @@ export class MaterialIssueRepicker {
     const source = request.source_warehouse;
     if (source === null || !source.is_active) return false;
     const lines = request.material_issue_request_line;
+    // 다른 W/O 가 라인에 남겨 넘긴 자재는 창고에서 다시 집지 않는다(W/O 자재 넘김 · 사용자 결정 2026-12-10).
+    const covered = request.work_order_id === null ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(tx, [request.work_order_id]);
     const demands = lines
-      .map((line) => ({ line, rest: line.requested_qty.minus(line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO)) }))
+      .map((line) => ({
+        line,
+        rest: line.requested_qty.minus(line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO)).minus(covered.get(line.material_issue_request_line_id) ?? ZERO),
+      }))
       .filter(({ rest }) => rest.gt(0))
       .map(({ line, rest }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty: rest }));
     if (demands.length === 0) return false;

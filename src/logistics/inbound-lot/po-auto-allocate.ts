@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+export type OrderAge = Pick<AllocationCandidate, 'orderDate' | 'purchaseOrderNo' | 'lineNo'>;
+
 /** 자동 배정 후보 P/O 라인 — 같은 공장·공급사·품목·단위의 살아 있는 라인(R-22 의 1). */
 export interface AllocationCandidate {
   purchaseOrderLineId: bigint;
@@ -63,7 +65,8 @@ export function allocateByOrderAge(
   };
 }
 
-function byOrderAge(left: AllocationCandidate, right: AllocationCandidate): number {
+/** 발주일 → P/O 번호 → 라인 번호. 자동 배정과 최종 마감 ERP 몫(`sharesByOrderAge`)이 같은 순서를 쓴다. */
+export function byOrderAge(left: OrderAge, right: OrderAge): number {
   if (left.orderDate !== right.orderDate) return left.orderDate < right.orderDate ? -1 : 1;
   if (left.purchaseOrderNo !== right.purchaseOrderNo) return left.purchaseOrderNo < right.purchaseOrderNo ? -1 : 1;
   return left.lineNo - right.lineNo;

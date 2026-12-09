@@ -9,56 +9,23 @@ import {
   erpReceiptLinesOf,
   receiptShares,
 } from '../../../logistics/goods-receipt/erp-receipt';
+import { INBOUND_LOT_TARGET } from '../../../logistics/inbound-lot/inbound-lot-erp';
 import { STOCK_DIRECT_REGISTRATION } from '../../../inventory/direct-registration/stock-direct-registration-rules';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { CustomsClearance, CustomsClearances } from '../customs-clearance';
+import { CustomsClearances } from '../customs-clearance';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
 import { OUTBOUND_ROW_STATUS, OutboundRows, RowDraft } from '../outbound-rows';
 import { GR_INFOR } from '../rcv-tables';
-import { relayDateTime } from './relay-time';
+import { ORDER_LINE, POP_INF_KEY_LENGTH, Receipt, Share, rowOf } from './goods-receipt-row';
+import { inboundLotReceiptRows } from './inbound-lot-receipt.send';
 
-/** 인터페이스 키(POP_INF_KEY) 칸 길이. MES 입고번호를 그대로 쓴다. */
-const POP_INF_KEY_LENGTH = 25;
 const CANCELLED = 'CANCELLED';
-
-const ORDER_LINE = {
-  purchase_order_line_id: true,
-  line_no: true,
-  uom_id: true,
-  erp_storage_location_code: true,
-  erp_customs_clearance_no: true,
-  erp_customs_clearance_seq: true,
-  purchase_order: {
-    select: {
-      erp_purchase_order_no: true,
-      erp_order_type_code: true,
-      erp_purchase_group_code: true,
-      erp_io_type_code: true,
-      partner: { select: { erp_partner_code: true } },
-    },
-  },
-} satisfies Prisma.purchase_order_lineSelect;
-type OrderLine = Prisma.purchase_order_lineGetPayload<{ select: typeof ORDER_LINE }>;
 
 const ALLOCATION = {
   inbound_receipt_po_allocation_id: true,
   allocated_qty: true,
   purchase_order_line: { select: ORDER_LINE },
 } satisfies Prisma.inbound_receipt_po_allocationSelect;
-
-interface Receipt {
-  goods_receipt_no: string;
-  receipt_datetime: Date;
-  plant: { plant_code: string; timezone_code: string };
-}
-
-interface Share {
-  orderLine: OrderLine;
-  itemCode: string;
-  uomCode: string;
-  qty: Prisma.Decimal;
-  inspected: boolean;
-}
 
 /**
  * 구매입고(`T_IF_RCV_GR_INFOR_KO324`) — 입고 하나(`IF-GR-SEND`)를 ERP 발주 라인마다 한 행으로 바꾼다(장부 P-104).
@@ -70,6 +37,7 @@ interface Share {
  * - 수불유형·창고·공급처·구매그룹은 발주에서 이어받는다(컬럼 정의서). 입고 일시는 공장 현지 시각이다.
  * - 통관번호는 외자 발주만 싣는다(`CustomsClearances`) — 그 밖은 빈 값, 순번 칸은 0 이다(NOT NULL).
  * 입고 취소 묶음(`GOODS_RECEIPT_CANCEL`)은 그 입고번호로 넣은 행(입고 행·배정 몫 행)마다 취소 행(C)이다.
+ * 새 흐름 입하 LOT 의 구매입고는 최종 마감 묶음(`INBOUND_LOT`) 하나로 간다(`inbound-lot-receipt.send.ts`).
  */
 export function goodsReceiptBuilder(
   prisma: PrismaService,
@@ -82,6 +50,7 @@ async function build(prisma: PrismaService, customs: CustomsClearances, message:
   if (message.targetTypeCode === ALLOCATION_TARGET) return allocationRows(prisma, customs, message.targetId);
   if (message.targetTypeCode === RECEIPT_CANCEL_TARGET) return cancelRows(prisma, message.targetId);
   if (message.targetTypeCode === STOCK_DIRECT_REGISTRATION) return directRegistrationRows(prisma, customs, message.targetId);
+  if (message.targetTypeCode === INBOUND_LOT_TARGET) return inboundLotReceiptRows(prisma, customs, message.targetId);
   const receipt = await prisma.goods_receipt.findUniqueOrThrow({
     where: { goods_receipt_id: message.targetId },
     select: {
@@ -277,42 +246,4 @@ async function cancelRows(prisma: PrismaService, goodsReceiptId: bigint): Promis
     throw new Error(`입고 ${receiptNo} 의 구매입고를 넣는 중이다 — 넣은 뒤 취소를 다시 한다`);
   }
   return sent.map((row) => ({ table: GR_INFOR, values: row.values, cancels: row }));
-}
-
-function rowOf(receipt: Receipt, share: Share, customs: CustomsClearance): RowDraft {
-  const { orderLine } = share;
-  const order = orderLine.purchase_order;
-  const at = `입고 ${receipt.goods_receipt_no} — ERP 발주 ${order.erp_purchase_order_no} 라인 ${orderLine.line_no}`;
-  if (orderLine.erp_storage_location_code === null) throw new Error(`${at} 에 창고(SL_CD)가 없다`);
-  if (order.erp_purchase_group_code === null) throw new Error(`${at} — 발주에 구매그룹(PUR_GRP_CD)이 없다`);
-  if (order.partner.erp_partner_code === null) throw new Error(`${at} — 공급사에 ERP 거래처 코드가 없다`);
-  return {
-    table: GR_INFOR,
-    values: {
-      POP_INF_KEY: receipt.goods_receipt_no,
-      PLANT_CD: receipt.plant.plant_code,
-      ITEM_CD: share.itemCode,
-      PO_NO: order.erp_purchase_order_no,
-      PO_SEQ_NO: orderLine.line_no,
-      GR_QTY: share.qty.toFixed(),
-      GR_UNIT: share.uomCode,
-      SL_CD: orderLine.erp_storage_location_code,
-      TRACKING_NO: '',
-      LOT_NO: '',
-      LOT_SUB_NO: 0,
-      MAKER_LOT_NO: null,
-      MAKER_LOT_SUB_NO: 0,
-      RCPT_DT: relayDateTime(receipt.receipt_datetime, receipt.plant.timezone_code),
-      BP_CD: order.partner.erp_partner_code,
-      PUR_GRP_CD: order.erp_purchase_group_code,
-      IO_TYPE_CD: order.erp_io_type_code,
-      INSPECT_FLAG: share.inspected ? 'Y' : 'N',
-      INSPECT_METHOD_CD: null,
-      CC_NO: customs.no,
-      CC_SEQ_NO: customs.seq,
-      LLC_SEQ_NO: 0,
-      IV_SEQ_NO: 0,
-      GM_SUB_SEQ_NO: 0,
-    },
-  };
 }
