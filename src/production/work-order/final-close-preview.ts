@@ -1,7 +1,9 @@
 import { Prisma } from '@prisma/client';
 
+import { CONSUMPTION_CANCELLED } from '../../core/lot/counted-consumption';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { IN_PROCESS_AUTO_CONSUMPTION } from '../production-result/in-process-auto-deduction';
 import { autoFinalizeDays, autoFinalizeOn } from './auto-finalize-date';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
@@ -23,6 +25,8 @@ export interface FinalClosePreviewMaterial {
   diffQty: number | null;
   /** MATCH·SURPLUS·SHORTAGE·UOM_UNCONVERTIBLE, 반제품은 NOT_RECONCILED(반제품 대조 대상이 아닌 W/O 만 · 018 — 대상은 `wipReconcile` 줄). */
   judgement: string;
+  /** 서버가 실적에 맞춰 재공에서 뺀 양(자동 차감) — 있으면 실제 사용 LOT 은 추정이다. 없으면 키가 없다. */
+  autoDeductedQty?: number;
 }
 
 const num = (value: Prisma.Decimal) => value.toNumber();
@@ -35,10 +39,14 @@ const orNull = (value: Prisma.Decimal | null) => (value === null ? null : value.
 export async function finalClosePreview(prisma: PrismaService, workOrderId: number) {
   const id = BigInt(workOrderId);
   const facts = await loadFinalCloseFacts(prisma, id);
-  const [openSessionCount, finalized] = await Promise.all([
+  const [openSessionCount, finalized, autoRows] = await Promise.all([
     prisma.work_session.count({ where: { work_order_id: id, ended_at: null } }),
     prisma.work_order_final_close.findUnique({ where: { work_order_id: id }, select: { work_order_id: true } }),
+    prisma.material_consumption.groupBy({
+      by: ['item_id'], where: { work_order_id: id, consumption_type_code: IN_PROCESS_AUTO_CONSUMPTION, status_code: { not: CONSUMPTION_CANCELLED } }, _sum: { input_qty: true },
+    }),
   ]);
+  const autoDeducted = new Map(autoRows.map((row) => [row.item_id, row._sum.input_qty]));
   const days = await autoFinalizeDays(prisma, facts.plantId, localDate(new Date(), facts.timezone));
   // 반제품 대조 대상 W/O 는 반제품을 materials[] 가 아니라 반제품 대조 줄(wipReconcile)로 보인다(피처 018 FR-008a).
   const wipRows = facts.wipReconcile?.target === true ? [] : facts.wipMaterials;
@@ -60,6 +68,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     ...facts.reconcile.rows.map((row) => ({
       ...head(row.itemId, uomOf(row.itemId)), expectedQty: orNull(row.expectedQty), issuedQty: num(row.issuedQty), returnedQty: num(row.returnedQty),
       scrappedQty: num(row.scrappedQty), filledQty: num(row.filledQty), actualQty: num(row.actualQty), diffQty: orNull(row.diffQty), judgement: row.judgement,
+      ...(autoDeducted.get(row.itemId)?.greaterThan(0) ? { autoDeductedQty: num(autoDeducted.get(row.itemId) as Prisma.Decimal) } : {}),
     })),
     // 반제품은 대조하지 않는다 — 쓴 양만 실제로 보인다(FR-001 · US1-6).
     ...wipRows.map((m) => ({

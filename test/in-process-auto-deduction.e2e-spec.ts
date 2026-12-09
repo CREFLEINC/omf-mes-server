@@ -84,7 +84,8 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
     expect(ledger.inventory_transaction_line.map((line) => [line.from_location_id, line.to_location_id, line.qty.toNumber()])).toEqual([[inProcess.locationId, null, 4]]);
 
     expect((await fx.close(workOrderId)).status).toBe(200);
-    expect(await material(workOrderId)).toMatchObject({ expectedQty: 10, issuedQty: 10, actualQty: 10, judgement: 'MATCH' });
+    // 자동 차감한 양이 대조 줄에 실린다 — 화면이 「실제 사용 LOT 은 추정」 경고를 붙이는 표시다.
+    expect(await material(workOrderId)).toMatchObject({ expectedQty: 10, issuedQty: 10, actualQty: 10, judgement: 'MATCH', autoDeductedQty: 10 });
     expect((await fx.finalize(workOrderId)).status).toBe(200);
     // 어느 LOT 을 썼는지는 서버가 고른 것이다 — 계보는 «출고 순서» 방식(추정)으로 선다.
     expect(await fx.matches(workOrderId)).toEqual([[product, first, 6, 'FINAL_CLOSE_ISSUE_ORDER'], [product, second, 4, 'FINAL_CLOSE_ISSUE_ORDER']]);
@@ -118,6 +119,7 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
 
     expect(await inProcessQty(lot)).toBe(10);
     expect(await autos(workOrderId)).toEqual([]);
+    expect(await material(workOrderId)).not.toHaveProperty('autoDeductedQty');
   });
 
   it('검사 대기인 LOT 과 투입 스캔을 쓰는 공정은 자동으로 빼지 않는다', async () => {
@@ -157,6 +159,7 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
       where: { source_document_type_code: 'MATERIAL_CONSUMPTION', source_document_id: cancelled.material_consumption_id }, orderBy: { inventory_transaction_id: 'asc' },
     });
     expect(ledgers.map((ledger) => ledger.reversal_of_transaction_id)).toEqual([null, ledgers[0].inventory_transaction_id]);
+    expect((await material(workOrderId)).autoDeductedQty).toBe(5);
 
     await correct(down.body.productionResultId, 9).expect(201);
     expect(await inProcessQty(lot)).toBe(1);
