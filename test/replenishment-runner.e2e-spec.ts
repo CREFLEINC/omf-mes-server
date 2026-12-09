@@ -30,6 +30,7 @@ const DAY1 = '2026-12-01';
 const DAY2 = '2026-12-02';
 const DAY3 = '2026-12-03';
 const DAY4 = '2026-12-04';
+const DAY5 = '2026-12-05';
 
 const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object;
 const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -269,5 +270,41 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     const prod = settings.body.warehouses.find((x: { warehouseId: number }) => x.warehouseId === Number(w.PROD.warehouseId));
     expect(prod.lastRun).toMatchObject({ runDate: DAY4, status: 'DONE', createdRequestCount: 2 });
     await request(app.getHttpServer()).get('/api/logistics/replenishment-runs').query({ plantId: Number(fx.ids.p1) }).set('Cookie', fx.cookie).expect(403);
+  });
+
+  /** 관리웹 「지금 실행」이 남기는 기록 — 이 묶음은 러너만 보므로 행을 직접 넣는다. */
+  const manualRun = (warehouse: string, time: string) =>
+    prisma.replenishment_run.create({
+      data: {
+        warehouse_id: w[warehouse].warehouseId, run_date: new Date(`${DAY5}T00:00:00Z`), started_at: at(DAY5, time), finished_at: at(DAY5, time),
+        status_code: 'DONE', trigger_code: 'MANUAL', triggered_by: fx.ids.replenishmentUser,
+      },
+    });
+
+  it('지금 실행 기록이 있어도 정해진 시각 실행은 그날 한 번 돈다', async () => {
+    await manualRun('PROD', '00:30:00');
+    await runner().tick(at(DAY5, '01:00:30'));
+    await runner().tick(at(DAY5, '01:05:00'));
+    const runs = (await runsOf('PROD')).filter((r) => day(r.run_date) === DAY5);
+    expect(runs.map((r) => r.trigger_code).sort()).toEqual(['MANUAL', 'SCHEDULED']);
+  });
+
+  it('실행 기록 조회 — 실행 방식·실행한 사람이 실리고 같은 날은 나중 실행이 먼저, 설정의 마지막 실행은 수동 포함 가장 최근', async () => {
+    await manualRun('PROD', '02:00:00');
+    const res = await request(app.getHttpServer())
+      .get('/api/logistics/replenishment-runs')
+      .query({ plantId: Number(fx.ids.p1), productionWarehouseId: Number(w.PROD.warehouseId), runDateFrom: DAY5, runDateTo: DAY5 })
+      .set('Cookie', fx.replenishmentCookie)
+      .expect(200);
+    expect(runs200(res.body)).toBe(true);
+    expect(res.body.items.map((r: { triggerCode: string; triggeredByUserName: string | null }) => [r.triggerCode, r.triggeredByUserName])).toEqual([
+      ['MANUAL', '보충'],
+      ['SCHEDULED', null],
+      ['MANUAL', '보충'],
+    ]);
+
+    const settings = await request(app.getHttpServer()).get('/api/logistics/replenishment-settings').query({ plantId: Number(fx.ids.p1) }).set('Cookie', fx.replenishmentCookie).expect(200);
+    const prod = settings.body.warehouses.find((x: { warehouseId: number }) => x.warehouseId === Number(w.PROD.warehouseId));
+    expect(prod.lastRun).toMatchObject({ runDate: DAY5, triggerCode: 'MANUAL', triggeredByUserName: '보충', finishedAt: at(DAY5, '02:00:00').toISOString() });
   });
 });

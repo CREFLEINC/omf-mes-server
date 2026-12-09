@@ -9,6 +9,7 @@ import { plantProductionWarehouses } from '../../core/material-issue/production-
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { productionWarehousePlant, throwIfAny } from './replenishment-rules';
+import { triggerUserNames, triggerView } from './replenishment-run.service';
 
 /** 계약 `ReplenishmentWarehouseSettingUpdate`. 설정 행이 아직 없는 창고는 `versionNo` 0 으로 보낸다. */
 export interface ReplenishmentWarehouseSettingUpdate {
@@ -80,6 +81,7 @@ export class ReplenishmentSettingService {
     ]);
     const settingOf = new Map(settings.map((row) => [row.warehouse_id, row]));
     const runOf = new Map(runs.map((row) => [row.warehouse_id, row]));
+    const names = await triggerUserNames(db, runs);
     return warehouses.map((warehouse) => {
       const setting = settingOf.get(warehouse.warehouse_id);
       const run = runOf.get(warehouse.warehouse_id);
@@ -98,6 +100,7 @@ export class ReplenishmentSettingService {
                 status: run.status_code,
                 finishedAt: run.finished_at?.toISOString() ?? null,
                 createdRequestCount: run.created_request_count,
+                ...triggerView(run, names),
               },
       };
     });
