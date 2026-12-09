@@ -22,7 +22,7 @@ const NONE: TerminalProcessFlags = {
  * 공정 플래그 축이 없어 이 표에서는 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다.
  * P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
  */
-const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02'];
+const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02', 'P-06-04'];
 
 const flags = (on: Partial<TerminalProcessFlags>): TerminalProcessFlags => ({ ...NONE, ...on });
 
@@ -108,10 +108,11 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // `P-04-04`(재구성 신규 라벨 발행)를 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 23 → 22.
     // `P-04-01`(출하 포장)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 22 → 21.
     // 사용자 결정 2026-12-09 가 `P-02-17`(작업 이력)을 `P-02-16` 뒤에 더했다: 21 → 22.
-    expect(codes).toHaveLength(22);
-    expect(new Set(codes).size).toBe(22);
+    // 사용자 결정 2026-12-09 가 `P-06-04`(라벨 발행 이력)를 `P-06-03` 뒤에 더했다: 22 → 23.
+    expect(codes).toHaveLength(23);
+    expect(new Set(codes).size).toBe(23);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04', 'P-04-01']) expect(codes).not.toContain(retired);
-    expect(codes.at(-1)).toBe('P-06-03');
+    expect(codes.at(-1)).toBe('P-06-04');
     expect(codes).not.toContain('P-CO-01');
   });
 });
@@ -127,6 +128,6 @@ describe('재고 조회(P-06-02)는 창고가 지정된 POP 단말에만 보인�
     expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);
     expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => code !== 'P-06-02'));
     expect(await service(null, [flags({ can_start_work: true, can_complete_work: true })]).accessibleScreenCodes(1)).not.toContain('P-06-02');
-    expect((await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).at(-1)).toBe('P-06-02');
+    expect(await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).toContain('P-06-02');
   });
 });

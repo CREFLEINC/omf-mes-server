@@ -272,6 +272,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ⭐ P-02-17(작업 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 이력 목록(`workHistory=true`)을 읽는다. 위와 같이 근거로 남긴다.
   'GET /production/work-orders': ['P-02-17'],
   'GET /production/work-orders/{workOrderId}/work-log': ['P-02-17'],
+  // ⭐ P-06-04(라벨 발행 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 대상 없이 기간으로 읽는다. 위와 같이 근거로 남긴다.
+  'GET /app/document-issues': ['P-06-04'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
   'POST /app/roles/{roleId}:deactivate': ['W-CO-02'],
   'PUT /app/roles/{roleId}/permissions': ['W-CO-02'],

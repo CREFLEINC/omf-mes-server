@@ -382,7 +382,8 @@ describe('단말 마스터 (e2e)', () => {
     // ⭐ D3 — 공정 매핑이 0행인 단말은 «축 없는 화면»만 받는다. 전에는 `['P-01-01']` 고정이었다.
     //    P-06-01(창고 적재 위치 라벨 발행)도 공장 축이라 여기 든다(장부 P-28).
     //    P-04-07(출하 완료)도 공장 축이다 — 서버의 :complete 는 공정 플래그를 보지 않는다(피처 010).
-    expect(owned.body).toEqual({ screenCodes: ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01'] });
+    //    P-06-04(라벨 발행 이력 · 사용자 결정 2026-12-09)도 공장 축이다 — 서버가 단말 공장의 라벨만 낸다.
+    expect(owned.body).toEqual({ screenCodes: ['P-01-01', 'P-02-12', 'P-04-07', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-04'] });
     expect(owned.headers['cache-control']).toBe('private, no-store');
     await issueToken(id);
     await request(app.getHttpServer()).get(path)
