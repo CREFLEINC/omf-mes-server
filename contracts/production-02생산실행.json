@@ -6474,6 +6474,95 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/transfer-targets": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 자재 넘김 — 받을 수 있는 W/O",
+    "description": "경로의 W/O(보내는 쪽)가 가진 자재 LOT 하나를 넘겨받을 수 있는 W/O 목록이다(사용자 결정 2026-12-10). 넘김 등록(close-adjustments kind TRANSFER)의 받는 W/O 판정과 같은 조건으로 고른다 — 같은 생산 라인 · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세(그 공정 BOM 구성품)에 그 LOT 의 품목이 있는 W/O. 자기 자신과 추적 시스템 연동 W/O 는 빠지고, 보내는 W/O 에 라인이 없으면 빈 목록이다. 계획 시작이 이른 순(없으면 뒤). surplusQty 는 보내는 W/O 에서 그 품목이 계산상 남는 양(최종 마감 대조의 실제 − 기대, 0 아래는 0 · 환산할 수 없으면 null)이고 POP 넘김 수량의 기본값으로 쓴다 — 등록 상한은 이 값이 아니라 그 LOT 의 남은 양(issued-lots 의 remainingQty)이다. 이미 넘긴 LOT 도 목록은 그대로 낸다(등록은 409 ALREADY_TRANSFERRED). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있는 단말만 읽는다.",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "name": "lotId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 2001
+      },
+      "description": "넘길 자재 LOT — 이 W/O 로 출고됐거나 넘겨받은 LOT"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "받을 수 있는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderTransferTargets"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "경로·질의 형식이 틀렸다 · lotId 없음 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말은 단말 공장의 W/O 만 읽는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 계정은 W-02-05 · P-02-16 중 하나, POP 단말은 「반납 가능」 매핑",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/close-adjustments": {
    "get": {
     "tags": [
@@ -17422,6 +17511,91 @@
       "type": "string",
       "format": "date-time",
       "description": "마지막 W/O 출고 또는 넘겨받은 시각 가운데 늦은 것 — 채움만 있는 LOT 은 키가 없다"
+     }
+    }
+   },
+   "WorkOrderTransferTargets": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "넘김을 받을 수 있는 W/O(사용자 결정 2026-12-10).",
+    "required": [
+     "surplusQty",
+     "uomCode",
+     "items"
+    ],
+    "properties": {
+     "surplusQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "보내는 W/O 에서 그 품목이 계산상 남는 양 = 실제 소모 − 기대 소모(0 아래는 0) — POP 넘김 수량의 기본값. 환산할 수 없거나 대조 줄이 없으면 null",
+      "example": 20
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "그 LOT 의 재고 단위",
+      "example": "KG"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "workOrderId",
+        "workOrderNo",
+        "statusCode",
+        "plannedStartAt",
+        "itemCode",
+        "itemName",
+        "requiredQty",
+        "unpickedQty"
+       ],
+       "properties": {
+        "workOrderId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1002
+        },
+        "workOrderNo": {
+         "type": "string",
+         "example": "WO-20261210-002"
+        },
+        "statusCode": {
+         "type": "string",
+         "description": "RELEASED · IN_PROGRESS · SUSPENDED",
+         "example": "RELEASED",
+         "x-no-code-key": "서버 상수"
+        },
+        "plannedStartAt": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "format": "date-time",
+         "description": "계획 시작 — 목록은 이른 순이다"
+        },
+        "itemCode": {
+         "type": "string",
+         "description": "받는 W/O 의 생산 품목 코드"
+        },
+        "itemName": {
+         "type": "string",
+         "description": "받는 W/O 의 생산 품목명"
+        },
+        "requiredQty": {
+         "type": "number",
+         "description": "그 W/O 가 이 자재를 요청한 양(취소 안 된 출고 요청 줄 합) — 요청이 없으면 0",
+         "example": 100
+        },
+        "unpickedQty": {
+         "type": "number",
+         "description": "창고가 아직 집지 않은 양(열린 출고 요청의 요청 − 집은 양) — 요청이 없거나 닫혔으면 0",
+         "example": 70
+        }
+       }
+      }
      }
     }
    },
