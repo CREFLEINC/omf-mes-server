@@ -324,6 +324,23 @@ describe('설비 그룹 (e2e)', () => {
     expect(kept.body).toMatchObject({ groupName: '이름만', defaultScrapLocationId: null });
   });
 
+  it('베트남어 이름 — 등록에 싣고 생산라인 목록에도 나온다 · 수정에서 생략하면 그대로 두고 빈 글이면 지운다', async () => {
+    const { id, etag } = await create(`${PREFIX}-VI`, { nameVi: ' Dây chuyền A ' });
+    const lines = await request(app.getHttpServer())
+      .get(`/api/mdm/production-lines?q=${PREFIX}-VI`).set('Cookie', cookie)
+      .expect(200);
+    expect(lines.body.items.find((line: { productionLineId: number }) => line.productionLineId === id)).toMatchObject({ nameVi: 'Dây chuyền A' });
+    const put = (ifMatch: string, extra: object) => request(app.getHttpServer())
+      .put(`/api/mdm/equipment-groups/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', ifMatch)
+      .send({ ...updateBody(`${PREFIX}-VI`), ...extra })
+      .expect(200);
+
+    const kept = await put(etag, { groupName: '이름만' });
+    expect(kept.body).toMatchObject({ groupName: '이름만', nameVi: 'Dây chuyền A' });
+    const cleared = await put(kept.headers.etag, { nameVi: ' ' });
+    expect(cleared.body.nameVi).toBeNull();
+  });
+
   it.each([
     ['자재창고', 'M', 'MATERIAL'],
     ['생산창고', 'P', 'PRODUCTION'],

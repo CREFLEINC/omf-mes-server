@@ -1964,6 +1964,7 @@ model equipment {
   plant_id                             BigInt
   equipment_code                       String                                 @db.VarChar(50)
   equipment_name                       String                                 @db.VarChar(200)
+  name_vi                              String?                                @db.VarChar(200)
   equipment_type_code                  String                                 @db.VarChar(50)
   process_id                           BigInt?
   production_line_id                   BigInt?
@@ -2463,6 +2464,7 @@ model process {
   process_id                                                 BigInt                 @id @default(autoincrement())
   process_code                                               String                 @unique @db.VarChar(50)
   process_name                                               String                 @db.VarChar(200)
+  name_vi                                                    String?                @db.VarChar(200)
   process_type_code                                          String                 @db.VarChar(50)
   is_active                                                  Boolean                @default(true)
   created_at                                                 DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
@@ -2499,6 +2501,7 @@ model production_line {
   parent_line_id                  BigInt?
   line_code                       String                            @db.VarChar(50)
   line_name                       String                            @db.VarChar(200)
+  name_vi                         String?                           @db.VarChar(200)
   line_type_code                  String                            @default("LINE") @db.VarChar(50)
   is_active                       Boolean                           @default(true)
   default_wip_location_id         BigInt?

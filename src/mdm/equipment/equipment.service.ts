@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, referencePage, referenceWhere, toDateString } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere, toDateString } from '../../common/master';
 
 /** 설비를 FK 로 가리키는 자리 전부 — 스물두 곳이다. e2e 가 `pg_constraint` 로 대조한다. */
 export const EQUIPMENT_REFERRERS: readonly Referrer[] = [
@@ -45,6 +45,7 @@ interface EquipmentView {
   plantId: number;
   equipmentCode: string;
   equipmentName: string;
+  nameVi: string | null;
   equipmentTypeCode: string;
   locationId: number | null;
   processId: number | null;
@@ -71,6 +72,8 @@ interface Hierarchy {
 export interface EquipmentWrite {
   equipmentCode?: string;
   equipmentName: string;
+  /** 생략 = 유지(등록은 비움), null·빈 글 = 비움. */
+  nameVi?: string | null;
   equipmentTypeCode: string;
   productionLineId?: number | null;
   processId?: number | null;
@@ -169,6 +172,7 @@ export class EquipmentService {
             calibration_required: input.calibrationRequired,
             // 새 설비는 운용 중이다 — 폐기는 `:dispose` 로만 간다(B-16).
             status_code: 'IN_SERVICE',
+            ...optionalText('name_vi', input.nameVi),
             ...optional('production_line_id', input.productionLineId),
             ...optional('process_id', input.processId),
             ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
@@ -197,6 +201,7 @@ export class EquipmentService {
         equipment_type_code: input.equipmentTypeCode,
         calibration_required: input.calibrationRequired,
         ...optional('equipment_code', input.equipmentCode),
+        ...optionalText('name_vi', input.nameVi),
         ...optional('production_line_id', input.productionLineId),
         ...optional('process_id', input.processId),
         ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
@@ -380,6 +385,7 @@ function view(row: EquipmentRow): EquipmentView {
     plantId: Number(row.plant_id),
     equipmentCode: row.equipment_code,
     equipmentName: row.equipment_name,
+    nameVi: row.name_vi,
     equipmentTypeCode: row.equipment_type_code,
     locationId: row.location_id === null ? null : Number(row.location_id),
     processId: row.process_id === null ? null : Number(row.process_id),

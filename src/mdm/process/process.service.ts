@@ -8,6 +8,7 @@ import {
   Referrer,
   assertCodeValues,
   countReferences,
+  optionalText,
   referencePage,
   referenceWhere,
 } from '../../common/master';
@@ -55,14 +56,17 @@ interface ProcessView {
   processId: number;
   processCode: string;
   processName: string;
+  nameVi: string | null;
   processTypeCode: string;
   isActive: boolean;
 }
 
-/** 계약 `ProcessCreate`·`ProcessUpdate` — 같은 세 칸. `isActive` 는 받지 않는다. */
+/** 계약 `ProcessCreate`·`ProcessUpdate` — 같은 칸. `isActive` 는 받지 않는다. */
 export interface ProcessWrite {
   processCode: string;
   processName: string;
+  /** 생략 = 유지(등록은 비움), null·빈 글 = 비움. */
+  nameVi?: string | null;
   processTypeCode: string;
 }
 
@@ -127,6 +131,7 @@ export class ProcessService {
           process_code: input.processCode,
           process_name: input.processName,
           process_type_code: input.processTypeCode,
+          ...optionalText('name_vi', input.nameVi),
         },
       }),
     );
@@ -158,6 +163,7 @@ export class ProcessService {
         process_code: input.processCode,
         process_name: input.processName,
         process_type_code: input.processTypeCode,
+        ...optionalText('name_vi', input.nameVi),
         version_no: { increment: 1 },
       },
     });
@@ -216,6 +222,7 @@ function view(row: ProcessRow): ProcessView {
     processId: Number(row.process_id),
     processCode: row.process_code,
     processName: row.process_name,
+    nameVi: row.name_vi,
     processTypeCode: row.process_type_code,
     isActive: row.is_active,
   };

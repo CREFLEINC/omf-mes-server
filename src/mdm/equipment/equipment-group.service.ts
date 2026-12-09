@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { MATERIAL_STOCK_TYPES } from '../../core/erp-warehouse/fg-location';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, referencePage, referenceWhere } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere } from '../../common/master';
 
 /**
  * ⛔ 설비 그룹의 저장처는 `mdm.production_line` 이다 — `mdm.equipment_group` 이 아니다.
@@ -40,6 +40,7 @@ interface EquipmentGroupView {
   plantId: number;
   groupCode: string;
   groupName: string;
+  nameVi: string | null;
   groupTypeCode: string;
   parentGroupId: number | null;
   isActive: boolean;
@@ -65,6 +66,7 @@ export interface EquipmentGroupCreate extends LineDefaultLocations {
   /** 비우면 서버가 `LINE-{SEQ4}` 로 매긴다 — `nextPlantCode`. */
   groupCode?: string | null;
   groupName: string;
+  nameVi?: string | null;
   groupTypeCode: string;
   parentGroupId?: number | null;
   departmentId?: number | null;
@@ -73,6 +75,8 @@ export interface EquipmentGroupCreate extends LineDefaultLocations {
 export interface EquipmentGroupUpdate extends LineDefaultLocations {
   groupCode?: string;
   groupName: string;
+  /** 생략 = 유지, null·빈 글 = 비움. */
+  nameVi?: string | null;
   groupTypeCode: string;
   parentGroupId?: number | null;
   /** 생략 = 유지, null = 해제. */
@@ -159,6 +163,7 @@ export class EquipmentGroupService {
             line_code: givenCode(input.groupCode) ?? (await nextPlantCode(tx, 'LINE', input.plantId)),
             line_name: input.groupName,
             line_type_code: input.groupTypeCode,
+            ...optionalText('name_vi', input.nameVi),
             ...optional('parent_line_id', input.parentGroupId),
             ...optional('department_id', input.departmentId),
             ...defaultLocationData(input),
@@ -192,6 +197,7 @@ export class EquipmentGroupService {
       data: {
         line_name: input.groupName,
         line_type_code: input.groupTypeCode,
+        ...optionalText('name_vi', input.nameVi),
         ...optional('line_code', input.groupCode),
         ...optional('parent_line_id', input.parentGroupId),
         ...optional('department_id', input.departmentId),
@@ -340,6 +346,7 @@ function view(row: LineRow): EquipmentGroupView {
     plantId: Number(row.plant_id),
     groupCode: row.line_code,
     groupName: row.line_name,
+    nameVi: row.name_vi,
     groupTypeCode: row.line_type_code,
     parentGroupId: row.parent_line_id === null ? null : Number(row.parent_line_id),
     isActive: row.is_active,

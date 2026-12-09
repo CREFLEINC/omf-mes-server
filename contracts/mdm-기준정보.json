@@ -26463,6 +26463,16 @@
       "maxLength": 200,
       "example": "표시명"
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "생산라인 · 작업구역 베트남어 이름 — 베트남어 화면(POP 포함)이 lineName 대신 보인다. 없으면 null 이고 화면은 lineName 을 대신 보인다. 사용자 결정 2026-12-10",
+      "example": "Dây chuyền ép A"
+     },
      "lineTypeCode": {
       "x-source-column": "line_type_code",
       "type": "string",
@@ -26557,6 +26567,16 @@
       "maxLength": 200,
       "example": "사출"
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "공정 베트남어 이름 — 베트남어 화면(POP 포함)이 processName 대신 보인다. 없으면 null 이고 화면은 processName 을 대신 보인다. 사용자 결정 2026-12-10",
+      "example": "Ép phun"
+     },
      "processTypeCode": {
       "x-source-column": "process_type_code",
       "type": "string",
@@ -26598,6 +26618,16 @@
       "maxLength": 200,
       "example": "사출"
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "공정 베트남어 이름(선택). 생략하거나 null · 빈 글이면 비운다. 사용자 결정 2026-12-10",
+      "example": "Ép phun"
+     },
      "processTypeCode": {
       "x-source-column": "process_type_code",
       "type": "string",
@@ -26631,6 +26661,16 @@
       "type": "string",
       "maxLength": 200,
       "example": "사출"
+     },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "공정 베트남어 이름(선택). 생략하면 그대로 두고, null · 빈 글이면 지운다. 사용자 결정 2026-12-10",
+      "example": "Ép phun"
      },
      "processTypeCode": {
       "x-source-column": "process_type_code",
@@ -26697,6 +26737,16 @@
       "type": "string",
       "maxLength": 200,
       "example": "사출기 3호"
+     },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 베트남어 이름 — 베트남어 화면(POP 포함)이 equipmentName 대신 보인다. 없으면 null 이고 화면은 equipmentName 을 대신 보인다. 사용자 결정 2026-12-10",
+      "example": "Máy ép số 3"
      },
      "equipmentTypeCode": {
       "x-source-column": "equipment_type_code",
@@ -27509,6 +27559,16 @@
       "maxLength": 200,
       "x-source-column": "line_name"
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 그룹(생산라인 · 작업구역) 베트남어 이름 — 베트남어 화면(POP 포함)이 groupName 대신 보인다. 없으면 null 이고 화면은 groupName 을 대신 보인다. 사용자 결정 2026-12-10",
+      "example": "Dây chuyền ép A"
+     },
      "groupTypeCode": {
       "type": "string",
       "example": "LINE",
@@ -27608,6 +27668,16 @@
       "example": "프레스라인 A",
       "maxLength": 200
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 그룹(생산라인 · 작업구역) 베트남어 이름(선택). 생략하거나 null · 빈 글이면 비운다. 사용자 결정 2026-12-10",
+      "example": "Dây chuyền ép A"
+     },
      "groupTypeCode": {
       "type": "string",
       "example": "LINE",
@@ -27678,6 +27748,16 @@
       "type": "string",
       "example": "프레스라인 A",
       "maxLength": 200
+     },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 그룹(생산라인 · 작업구역) 베트남어 이름(선택). 생략하면 그대로 두고, null · 빈 글이면 지운다. 사용자 결정 2026-12-10",
+      "example": "Dây chuyền ép A"
      },
      "groupTypeCode": {
       "type": "string",
@@ -27782,6 +27862,16 @@
       "example": "프레스 1호기",
       "maxLength": 200
      },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 베트남어 이름(선택). 생략하거나 null · 빈 글이면 비운다. 사용자 결정 2026-12-10",
+      "example": "Máy ép số 3"
+     },
      "equipmentTypeCode": {
       "type": "string",
       "example": "CALIPER",
@@ -27873,6 +27963,16 @@
       "type": "string",
       "example": "프레스 1호기",
       "maxLength": 200
+     },
+     "nameVi": {
+      "x-source-column": "name_vi",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "설비 베트남어 이름(선택). 생략하면 그대로 두고, null · 빈 글이면 지운다. 사용자 결정 2026-12-10",
+      "example": "Máy ép số 3"
      },
      "equipmentTypeCode": {
       "type": "string",

@@ -206,6 +206,23 @@ describe('공정 마스터 (e2e)', () => {
     expect(stale.body.conflictCause).toBe('user');
   });
 
+  it('베트남어 이름 — 등록에 싣고, 수정에서 생략하면 그대로 두고 빈 글이면 지운다', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/mdm/processes').set('Cookie', cookie).set('Idempotency-Key', key())
+      .send({ ...body(`${PREFIX}-VI`), nameVi: ' Ép phun ' })
+      .expect(201);
+    const id = created.body.processId as number;
+    const put = (ifMatch: string, extra: object) => request(app.getHttpServer())
+      .put(`/api/mdm/processes/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', ifMatch)
+      .send({ ...body(`${PREFIX}-VI`), ...extra })
+      .expect(200);
+
+    const kept = await put((await detailOf(id)).etag, { processName: '이름만' });
+    expect(kept.body).toMatchObject({ processName: '이름만', nameVi: 'Ép phun' });
+    const cleared = await put(kept.headers.etag, { nameVi: ' ' });
+    expect(cleared.body.nameVi).toBeNull();
+  });
+
   it('중지·재개가 돌고, 중지된 것은 기본 목록에서 빠지고 includeInactive 로 보인다', async () => {
     const { id, etag } = await create(`${PREFIX}-D`);
 

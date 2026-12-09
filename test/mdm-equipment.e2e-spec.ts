@@ -336,6 +336,19 @@ describe('설비 마스터 (e2e)', () => {
     expect(stale.body.conflictCause).toBe('user');
   });
 
+  it('베트남어 이름 — 등록에 싣고, 수정에서 생략하면 그대로 두고 빈 글이면 지운다', async () => {
+    const { id, etag } = await create(`${PREFIX}-VI`, { nameVi: ' Máy ép 3 ' });
+    const put = (ifMatch: string, extra: object) => request(app.getHttpServer())
+      .put(`/api/mdm/equipments/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', ifMatch)
+      .send({ ...updateBody(`${PREFIX}-VI`), ...extra })
+      .expect(200);
+
+    const kept = await put(etag, { equipmentName: '이름만' });
+    expect(kept.body).toMatchObject({ equipmentName: '이름만', nameVi: 'Máy ép 3' });
+    const cleared = await put(kept.headers.etag, { nameVi: ' ' });
+    expect(cleared.body.nameVi).toBeNull();
+  });
+
   it('⭐ 참조가 붙으면 코드가 잠긴다', async () => {
     const { id } = await create(`${PREFIX}-REF`);
     await prisma.terminal.create({
