@@ -49,7 +49,11 @@ const SOURCE_ITEM = {
 const PLAN = { inspectionPlanCode: 'P-COPY', inspectionPlanName: '복사 기준', inspectionTypeCode: 'IQC', itemId: 8 };
 
 function harness() {
-  const prisma = { inspection_plan: { delete: jest.fn() } };
+  const prisma = {
+    inspection_plan: { delete: jest.fn() },
+    // 본문에 불량코드 목록이 없으면 원본 기준 것을 읽어 옮긴다 — 이 스위트의 원본은 목록이 비었다.
+    inspection_plan_defect_code: { findMany: jest.fn().mockResolvedValue([]) },
+  };
   const plans = { create: jest.fn().mockResolvedValue({ inspectionPlanId: 40 }) };
   const versions = {
     get: jest.fn().mockResolvedValue({ inspectionPlanVersion: SOURCE_VERSION }),
@@ -73,7 +77,7 @@ describe('InspectionPlanCopyService', () => {
     const result = await service.copy(3, { ...PLAN, sourceVersionId: 21 }, 7);
 
     expect(result).toEqual({ inspectionPlanId: 40, inspectionPlanVersionId: 41 });
-    expect(plans.create).toHaveBeenCalledWith(PLAN);
+    expect(plans.create).toHaveBeenCalledWith({ ...PLAN, defectCodeIds: [] }, 7);
     expect(versions.create).toHaveBeenCalledWith(
       expect.objectContaining({
         inspectionPlanId: 40,

@@ -53,6 +53,7 @@ describe('검사 기준 버전 안내 문구', () => {
     };
     const prisma = {
       inspection_plan_version: { findFirst: jest.fn(async () => row) },
+      inspection_plan_defect_code: { findMany: jest.fn(async () => []) },
       $queryRawUnsafe: jest.fn(async () => [{ total: 0n }]),
       $transaction: jest.fn(async (run: (client: typeof tx) => unknown) => run(tx)),
     } as unknown as PrismaService;
@@ -163,6 +164,7 @@ describe('검사 기준 버전 안내 문구', () => {
     const findFirst = jest.fn(async () => row);
     const prisma = {
       inspection_plan_version: { findFirst },
+      inspection_plan_defect_code: { findMany: jest.fn(async () => []) },
       shipment_request: { findMany: jest.fn(async () => [{ shipment_request_id: 31n }]) },
       plant: { findUnique: jest.fn(async () => ({ business_unit_id: null })) },
       $queryRawUnsafe: jest.fn(async () => [{ total: 1n }]),
