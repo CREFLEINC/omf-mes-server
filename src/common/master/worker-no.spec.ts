@@ -73,6 +73,8 @@ const EXISTENCE_CHECKED = [
 const ID_RESOLVED = [
   'app/document-issue/document-issue-report.service.ts',
   'maintenance/tool-usage/tool-usage-create.service.ts',
+  // 투입 취소(omf-all-around#479) — 형제인 투입 등록과 같은 갈래다.
+  'production/material-consumption/material-consumption-cancel.service.ts',
   'production/material-consumption/material-consumption.service.ts',
   // POP 실적 정정의 수행자 — 단말 감사에 남는다.
   'production/production-result/production-result-correct.service.ts',
@@ -317,7 +319,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 출하 단위 쓰기 셋(생성·상자 넣기·마감)을 뺐다(포장·출하 단위 폐지 · 사용자 결정 2026-12-03): 46 → 43.
     // 취급 단위 쓰기 셋(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 43 → 40.
     // 배분 포장 PUT 을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 40 → 39.
-    expect(required).toBe(39);
+    // 자재 투입 취소 `:cancel`(omf-all-around#479) — 판정은 등록과 같은 `resolveWorkerId`: 39 → 40.
+    expect(required).toBe(40);
   });
 });
 

@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../../auth/session-resolver.service';
 import { materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
 import { Contract } from '../../../common/contract';
+import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { IssuedLotRow, issuedLotRow, loadIssuedLots } from '../issued-lots';
 import { CloseAdjustmentView } from './close-adjustment-view';
@@ -37,7 +38,7 @@ export class CloseAdjustmentController {
   @Post(':workOrderId/close-adjustments')
   @Contract(CREATE)
   create(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Body() body: CloseAdjustmentCreate): Promise<CloseAdjustmentView> {
-    return this.adjustments.create(request, workOrderId, body, actorOf(request, CREATE));
+    return this.adjustments.create(request, workOrderId, body, actorOf(request, CREATE), FAMILY_CONFLICT_CODE);
   }
 
   @Post(':workOrderId/close-adjustments/:adjustmentId\\:cancel')
@@ -46,7 +47,7 @@ export class CloseAdjustmentController {
   cancel(
     @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Param('adjustmentId', ParseIntPipe) adjustmentId: number,
   ): Promise<CloseAdjustmentView> {
-    return this.adjustments.cancel(request, workOrderId, adjustmentId, actorOf(request, CANCEL));
+    return this.adjustments.cancel(request, workOrderId, adjustmentId, actorOf(request, CANCEL), FAMILY_CONFLICT_CODE);
   }
 }
 
