@@ -6266,6 +6266,10 @@ model replenishment_run_line {
   requested_qty             Decimal                 @default(0) @db.Decimal(20, 6)
   shortage_qty              Decimal                 @default(0) @db.Decimal(20, 6)
   material_issue_request_id BigInt?
+  /// MANAGED | DEMAND | BOTH — 관리 품목인가, 출고 예정 때문인가(사용자 결정 2026-12-09)
+  basis_code                String                  @default("MANAGED") @db.VarChar(10)
+  /// 생산일이 3근무일 뒤까지인 배포된 W/O 의 출고 예정
+  demand_qty                Decimal                 @default(0) @db.Decimal(20, 6)
   replenishment_run         replenishment_run       @relation(fields: [replenishment_run_id], references: [replenishment_run_id], onDelete: NoAction, onUpdate: NoAction)
   item                      item                    @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request    material_issue_request? @relation(fields: [material_issue_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)
