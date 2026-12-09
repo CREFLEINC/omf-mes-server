@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../../common/errors';
-import { ACTIVE_REQUEST_STATUSES, openQty } from '../../../core/material-issue/planned-stock';
+import { ACTIVE_REQUEST_STATUSES, openQty, transferCoverage } from '../../../core/material-issue/planned-stock';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { ADJUSTMENT_MESSAGES } from './close-adjustment-rules';
 import { RECEIVABLE, TARGET_SELECT, targetRefusal } from './close-adjustment-transfer';
@@ -56,11 +56,13 @@ export async function transferTargets(db: Db, workOrderId: bigint, lotId: bigint
       material_issue_request: { work_order_id: { in: targets.map((target) => target.work_order_id) }, status_code: { not: CANCELLED } },
     },
     select: {
-      requested_qty: true,
+      material_issue_request_line_id: true, requested_qty: true,
       material_issue_request: { select: { work_order_id: true, status_code: true, closed_at: true } },
       picking_line: { where: { picking_order: { status_code: { not: CANCELLED } } }, select: { picked_qty: true } },
     },
   });
+  // 이미 받은 넘김으로 채워진 양은 더 줄어들 것이 없다 — 출고 요청의 예정(`plannedLines`)과 같은 셈.
+  const covered = await transferCoverage(db, targets.map((target) => target.work_order_id));
   const sum = (id: bigint, qty: (line: (typeof lines)[number]) => Prisma.Decimal) =>
     lines.filter((line) => line.material_issue_request.work_order_id === id).reduce((total, line) => total.plus(qty(line)), ZERO).toNumber();
   return {
@@ -73,7 +75,8 @@ export async function transferTargets(db: Db, workOrderId: bigint, lotId: bigint
       unpickedQty: sum(target.work_order_id, (line) => {
         const request = line.material_issue_request;
         const open = ACTIVE_REQUEST_STATUSES.includes(request.status_code) && request.closed_at === null;
-        return open ? openQty(line.requested_qty, line.picking_line.reduce((total, pick) => total.plus(pick.picked_qty), ZERO)) : ZERO;
+        if (!open) return ZERO;
+        return openQty(line.requested_qty, line.picking_line.reduce((total, pick) => total.plus(pick.picked_qty), ZERO)).minus(covered.get(line.material_issue_request_line_id) ?? ZERO);
       }),
     })),
   };
