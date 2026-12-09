@@ -136,6 +136,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-04-08', name: '생산 LOT 분리', groupCode: '04' },
   // ⚠ 생성기 산출물이 아니다 — 설계 밖 POP 화면(사용자 결정 2026-12-09).
   { code: 'P-04-09', name: '출하 이력', groupCode: '04' },
+  // ⚠ 생성기 산출물이 아니다 — 설계 밖 POP 화면(사용자 결정 2026-12-09).
+  { code: 'P-04-10', name: '검사 이력', groupCode: '04' },
   { code: 'M-04-05', name: 'LOT 분리 확인', groupCode: '04' },
   { code: 'W-04-01', name: '출하작업지시 생성', groupCode: '04' },
   { code: 'W-04-02', name: '출하 예정 목록', groupCode: '04' },

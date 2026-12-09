@@ -548,6 +548,21 @@ describe('피처 012 출하 지시서 사업부·줄 출고 창고 (e2e)', () =>
       }).expect(401);
     });
 
+    it('POP 검사 이력(P-04-10)도 사업부 범위다 — 다른 사업부 POP 의 이력에는 없다', async () => {
+      const made = await f.made([{ allocated: 10, warehouse: 'A' }]);
+      const oqc = await prisma.inspection_request.findFirstOrThrow({ where: { target_type_code: 'SHIPMENT_REQUEST', target_id: BigInt(made.requestId) } });
+      await prisma.inspection_result.create({ data: {
+        inspection_result_no: `BWE2E-${f.run}-IRS-${randomUUID().slice(0, 8)}`, inspection_request_id: oqc.inspection_request_id, inspection_round: 1,
+        inspected_qty: 10, accepted_qty: 10, uom_id: f.uom, overall_judgment_code: 'ACCEPTED', inspector_id: f.terminal.POP_P2.workerId,
+        inspected_at: new Date('2026-11-20T03:00:00.000Z'), status_code: 'DRAFT', idempotency_key: randomUUID(),
+      } });
+      const ids = async (terminal: TerminalKey) => ((await f.asTerminal(f.http().get('/api/quality/inspection-requests'), terminal).query({
+        inspectionTypeCode: 'OQC', inspectionHistory: true, inspectedFrom: '2026-11-20T00:00:00+07:00', inspectedTo: '2026-11-21T00:00:00+07:00', size: 200,
+      }).expect(200)).body.items as { inspectionRequestId: number }[]).map((row) => row.inspectionRequestId);
+      expect(await ids('POP_P2')).toContain(Number(oqc.inspection_request_id));
+      expect(await ids('POP_P3')).not.toContain(Number(oqc.inspection_request_id));
+    });
+
     it('US4-3·US4-5·SC-004 W-04-12 만 가진 계정이 W-04-02 「출하」 칸에서 송신 전 출하를 취소 요청 → 승인 → 실행한다', async () => {
       const cookie = await f.account('e2e-bw-w0412c', [{ unit: f.unit.X }], ['W-04-12']);
       if ((await prisma.approval_route.findFirst({ where: { approval_type_code: 'SHIPMENT_CANCEL' } })) === null) {
