@@ -23574,6 +23574,15 @@
       "type": "boolean",
       "description": "RoHS 대상(Y/N) — 기준 단위. 기록용이고 판정에 쓰지 않는다. 등록 · 복사에서 빠지면 true(Y)다. 근거: 사용자 결정 2026-12-07",
       "example": true
+     },
+     "defectCodeIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 기준의 불량코드 목록(상세 코드) — IQC · OQC 결과 입력 화면이 고를 코드를 좁히는 데만 쓰고 저장 검증에는 쓰지 않는다. 등록에서 빠지면 빈 목록, 복사에서 빠지면 원본 기준의 목록을 옮긴다. 없는 코드 · 대분류 · 같은 코드 두 번은 400 defectCodeIds[i] INVALID. 사용 중지 코드는 받는다. 근거: 사용자 결정 2026-12-09"
      }
     }
    },
@@ -23745,6 +23754,15 @@
       "minimum": 1,
       "description": "창을 열 때 본 품목 검사 수준의 versionNo — 미지정 품목이면 null. 지금 판과 다르면 409(기본 정보도 저장 안 됨). 생략 = 견주지 않음. 근거: omf-all-around#357",
       "example": 3
+     },
+     "defectCodeIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 기준의 불량코드 목록(상세 코드)을 통째로 바꾼다 — 빠지면 그대로, 빈 배열이면 모두 지운다. 확정된 버전이 있어도 바꿀 수 있다(목록은 버전이 아니라 기준에 붙는다). 없는 코드 · 대분류 · 같은 코드 두 번은 400 defectCodeIds[i] INVALID. 사용 중지 코드는 받는다. 근거: 사용자 결정 2026-12-09"
      }
     }
    },
@@ -23752,7 +23770,8 @@
     "type": "object",
     "required": [
      "inspectionPlan",
-     "editability"
+     "editability",
+     "defectCodes"
     ],
     "properties": {
      "inspectionPlan": {
@@ -23760,6 +23779,71 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     },
+     "defectCodes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InspectionPlanDefectCode"
+      },
+      "description": "이 기준의 불량코드 목록 — 대분류 코드, 상세 코드 순. 사용 중지 코드도 싣는다(isActive). 근거: 사용자 결정 2026-12-09"
+     }
+    }
+   },
+   "InspectionPlanDefectCode": {
+    "type": "object",
+    "description": "검사 기준에 붙은 상세 불량코드 한 줄 — 대분류 이름을 함께 싣는다. 결과 입력 화면은 isActive 가 참인 줄만 고르게 한다. 근거: 사용자 결정 2026-12-09",
+    "required": [
+     "defectCodeId",
+     "defectCode",
+     "defectName",
+     "parentDefectCodeId",
+     "parentDefectCode",
+     "parentDefectName",
+     "isActive"
+    ],
+    "properties": {
+     "defectCodeId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "defectCode": {
+      "type": "string",
+      "example": "INJ-01"
+     },
+     "defectName": {
+      "type": "string",
+      "example": "가스"
+     },
+     "nameKo": {
+      "type": "string"
+     },
+     "nameVi": {
+      "type": "string"
+     },
+     "parentDefectCodeId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1000
+     },
+     "parentDefectCode": {
+      "type": "string",
+      "example": "INJ"
+     },
+     "parentDefectName": {
+      "type": "string",
+      "example": "사출"
+     },
+     "parentNameKo": {
+      "type": "string"
+     },
+     "parentNameVi": {
+      "type": "string"
+     },
+     "isActive": {
+      "type": "boolean",
+      "description": "상세 코드의 사용 여부 — 사용 중지된 코드도 목록에 남는다",
+      "example": true
      }
     }
    },
@@ -24244,7 +24328,8 @@
     "type": "object",
     "required": [
      "inspectionPlanVersion",
-     "editability"
+     "editability",
+     "defectCodes"
     ],
     "properties": {
      "inspectionPlanVersion": {
@@ -24252,6 +24337,13 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     },
+     "defectCodes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InspectionPlanDefectCode"
+      },
+      "description": "이 버전이 속한 «기준»의 불량코드 목록 — 버전마다 다르지 않다. 검사 의뢰의 inspectionPlanVersionId 로 결과 입력 화면이 한 번에 받는다. 근거: 사용자 결정 2026-12-09"
      }
     }
    },

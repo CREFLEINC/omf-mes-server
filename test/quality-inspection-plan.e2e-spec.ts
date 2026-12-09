@@ -523,6 +523,166 @@ describe('검사기준 헤더 (e2e)', () => {
       .expect(403);
   });
 
+  describe('불량코드 목록 — 버전이 아니라 기준에 붙는다(사용자 결정 2026-12-09)', () => {
+    let major = 0;
+    let gas = 0;
+    let burr = 0;
+    let retired = 0;
+    let carton = 0;
+
+    beforeAll(async () => {
+      const parent = await prisma.defect_code.create({
+        data: { defect_code: `${PREFIX}-INJ`, defect_name: '사출', name_ko: '사출' },
+      });
+      major = Number(parent.defect_code_id);
+      const packing = await prisma.defect_code.create({ data: { defect_code: `${PREFIX}-PKG`, defect_name: '포장재' } });
+      const detail = async (code: string, name: string, parentId = parent.defect_code_id, isActive = true): Promise<number> =>
+        Number(
+          (
+            await prisma.defect_code.create({
+              data: { defect_code: `${PREFIX}-${code}`, defect_name: name, parent_defect_code_id: parentId, is_active: isActive },
+            })
+          ).defect_code_id,
+        );
+      // 만든 순서(id)와 코드 순서를 어긋나게 둔다 — 정렬이 빠지면 id 순으로 나와 드러난다.
+      burr = await detail('INJ-02', '버');
+      gas = await detail('INJ-01', '가스');
+      retired = await detail('INJ-03', '옛 불량', parent.defect_code_id, false);
+      // 상세 코드만 보면 맨 앞이지만 대분류(PKG)가 뒤라 맨 뒤에 온다.
+      carton = await detail('A-CARTON', '찢어짐', packing.defect_code_id);
+    });
+
+    const detailOf = (id: number): Promise<request.Response> =>
+      request(app.getHttpServer()).get(`/api/quality/inspection-plans/${id}`).set('Cookie', cookie).expect(200);
+    const idsOf = async (id: number): Promise<number[]> =>
+      (await detailOf(id)).body.defectCodes.map((code: { defectCodeId: number }) => code.defectCodeId);
+    const planBody = (suffix: string): object => ({
+      inspectionPlanCode: `${PREFIX}-${suffix}`,
+      inspectionPlanName: suffix,
+      inspectionTypeCode: 'OQC',
+      itemId: hostItemId,
+    });
+    const createWith = async (suffix: string, defectCodeIds?: number[]): Promise<number> =>
+      (
+        await request(app.getHttpServer())
+          .post('/api/quality/inspection-plans')
+          .set('Cookie', cookie)
+          .set('Idempotency-Key', key())
+          .send({ ...planBody(suffix), ...(defectCodeIds === undefined ? {} : { defectCodeIds }) })
+          .expect(201)
+      ).body.inspectionPlanId;
+
+    it('⭐ 등록에 실은 불량코드 목록이 기준 상세와 버전 상세에 대분류 이름과 함께 실린다', async () => {
+      // 보낸 순서가 아니라 대분류 코드 · 상세 코드 순으로 내린다.
+      const id = await createWith('DC1', [carton, burr, gas]);
+
+      const detail = await detailOf(id);
+      const validate = validator('GET /quality/inspection-plans/{inspectionPlanId}');
+      expect(validate(detail.body)).toBe(true);
+      expect(validate.errors ?? []).toEqual([]);
+      const parent = { parentDefectCodeId: major, parentDefectCode: `${PREFIX}-INJ`, parentDefectName: '사출', parentNameKo: '사출' };
+      const expected = [
+        { defectCodeId: gas, defectCode: `${PREFIX}-INJ-01`, defectName: '가스', ...parent, isActive: true },
+        { defectCodeId: burr, defectCode: `${PREFIX}-INJ-02`, defectName: '버', ...parent, isActive: true },
+        {
+          defectCodeId: carton,
+          defectCode: `${PREFIX}-A-CARTON`,
+          defectName: '찢어짐',
+          parentDefectCodeId: expect.any(Number),
+          parentDefectCode: `${PREFIX}-PKG`,
+          parentDefectName: '포장재',
+          isActive: true,
+        },
+      ];
+      expect(detail.body.defectCodes).toEqual(expected);
+      // 자기 목록은 「쓰이고 있다」가 아니다 — 코드 잠금은 버전이 붙었을 때만이다.
+      expect(detail.body.editability).toMatchObject({ reason: 'EDITABLE', referenceCount: 0 });
+
+      await addVersion(id, REVISION_STATUS.CONFIRMED);
+      const version = await prisma.inspection_plan_version.findFirstOrThrow({ where: { inspection_plan_id: id } });
+      const versionDetail = await request(app.getHttpServer())
+        .get(`/api/quality/inspection-plan-versions/${version.inspection_plan_version_id}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      const validateVersion = validator('GET /quality/inspection-plan-versions/{inspectionPlanVersionId}');
+      expect(validateVersion(versionDetail.body)).toBe(true);
+      expect(validateVersion.errors ?? []).toEqual([]);
+      expect(versionDetail.body.defectCodes).toEqual(expected);
+    });
+
+    it('⭐ 수정 — 빠지면 그대로, 빈 배열이면 지우고, 보내면 통째로 바꾼다', async () => {
+      const id = await createWith('DC2', [gas]);
+
+      await put(id, planBody('DC2'), 200);
+      expect(await idsOf(id)).toEqual([gas]);
+
+      await put(id, { ...planBody('DC2'), defectCodeIds: [burr] }, 200);
+      expect(await idsOf(id)).toEqual([burr]);
+
+      await put(id, { ...planBody('DC2'), defectCodeIds: [] }, 200);
+      expect(await idsOf(id)).toEqual([]);
+    });
+
+    it('⭐ 확정된 버전이 있는 기준도 새 버전 없이 목록을 바꾼다', async () => {
+      const id = await createWith('DC3');
+      await addVersion(id, REVISION_STATUS.CONFIRMED);
+
+      await put(id, { ...planBody('DC3'), defectCodeIds: [gas] }, 200);
+
+      const versions = await prisma.inspection_plan_version.findMany({ where: { inspection_plan_id: id } });
+      expect(versions.map((row) => [row.plan_version, row.status_code])).toEqual([[1, REVISION_STATUS.CONFIRMED]]);
+      const versionDetail = await request(app.getHttpServer())
+        .get(`/api/quality/inspection-plan-versions/${versions[0].inspection_plan_version_id}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(versionDetail.body.defectCodes.map((code: { defectCodeId: number }) => code.defectCodeId)).toEqual([gas]);
+    });
+
+    it('⭐ 복사 — 본문에 없으면 원본 기준의 목록을 옮기고, 보내면 그 값이다', async () => {
+      const sourceId = await createWith('DC4', [gas, burr]);
+      await addVersion(sourceId, REVISION_STATUS.CONFIRMED);
+      const source = await prisma.inspection_plan_version.findFirstOrThrow({ where: { inspection_plan_id: sourceId } });
+      const copy = async (suffix: string, extra: object): Promise<number> =>
+        (
+          await request(app.getHttpServer())
+            .post(`/api/quality/inspection-plans/${sourceId}:copy`)
+            .set('Cookie', cookie)
+            .set('Idempotency-Key', key())
+            .send({ ...planBody(suffix), sourceVersionId: Number(source.inspection_plan_version_id), ...extra })
+            .expect(201)
+        ).body.inspectionPlanId;
+
+      expect(await idsOf(await copy('DC4-A', {}))).toEqual([gas, burr]);
+      expect(await idsOf(await copy('DC4-B', { defectCodeIds: [burr] }))).toEqual([burr]);
+      expect(await idsOf(await copy('DC4-C', { defectCodeIds: [] }))).toEqual([]);
+    });
+
+    it('⛔ 없는 코드·대분류·같은 코드 두 번은 400 이고 기준이 바뀌지 않는다', async () => {
+      const id = await createWith('DC5', [gas]);
+
+      const rejected = await put(id, { ...planBody('DC5'), inspectionPlanName: '바뀐 이름', defectCodeIds: [burr, major, 999999999, burr] }, 400);
+      expect(rejected.body.errors.map((error: { field: string; code: string }) => [error.field, error.code])).toEqual([
+        ['defectCodeIds[1]', 'INVALID'],
+        ['defectCodeIds[2]', 'INVALID'],
+        ['defectCodeIds[3]', 'INVALID'],
+      ]);
+
+      const after = await detailOf(id);
+      expect(after.body.inspectionPlan.inspectionPlanName).toBe('DC5');
+      expect(after.body.defectCodes.map((code: { defectCodeId: number }) => code.defectCodeId)).toEqual([gas]);
+    });
+
+    it('사용 중지된 코드는 목록에 남고 isActive=false 로 실린다', async () => {
+      const id = await createWith('DC6', [gas, retired]);
+
+      const detail = await detailOf(id);
+      expect(detail.body.defectCodes.map((code: { defectCodeId: number; isActive: boolean }) => [code.defectCodeId, code.isActive])).toEqual([
+        [gas, true],
+        [retired, false],
+      ]);
+    });
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   /** 기준 수정 — 상세의 ETag 로 잠근다. */
@@ -594,6 +754,9 @@ describe('검사기준 헤더 (e2e)', () => {
     await prisma.inspection_plan.deleteMany({
       where: { inspection_plan_code: { startsWith: PREFIX } },
     });
+    // 목록 행은 기준을 지울 때 함께 지워진다(CASCADE). 상세를 먼저 지워야 대분류가 지워진다.
+    await prisma.defect_code.deleteMany({ where: { defect_code: { startsWith: PREFIX }, parent_defect_code_id: { not: null } } });
+    await prisma.defect_code.deleteMany({ where: { defect_code: { startsWith: PREFIX } } });
     const items = { item: { item_code: { startsWith: PREFIX } } };
     await prisma.item_inspection_level_history.deleteMany({ where: items });
     await prisma.item_inspection_level.deleteMany({ where: items });

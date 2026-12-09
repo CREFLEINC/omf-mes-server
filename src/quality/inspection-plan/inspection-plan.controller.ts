@@ -51,16 +51,16 @@ export class InspectionPlanController {
     @Param('inspectionPlanId', ParseIntPipe) inspectionPlanId: number,
     @Res({ passthrough: true }) response: Response,
   ): Promise<unknown> {
-    const { inspectionPlan, editability, versionNo } = await this.plans.get(inspectionPlanId, currentTerminalQualityReadScope(request));
+    const { versionNo, ...detail } = await this.plans.get(inspectionPlanId, currentTerminalQualityReadScope(request));
     setEtag(response, versionNo);
-    return { inspectionPlan, editability };
+    return detail;
   }
 
   @Post()
   @Contract('POST /quality/inspection-plans')
   create(@Req() request: Request, @Body() body: InspectionPlanCreate): Promise<unknown> {
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.plans.create(body),
+      this.plans.create(body, currentSession(request)?.userId),
     );
   }
 
