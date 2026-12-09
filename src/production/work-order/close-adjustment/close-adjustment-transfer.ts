@@ -8,7 +8,7 @@ import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadIssuedLots } from '../issued-lots';
 import { bomComponents } from '../release-plan';
-import { inputStateOf } from './close-adjustment-rules';
+import { ADJUSTMENT_KIND, inputStateOf } from './close-adjustment-rules';
 
 /**
  * W/O 자재 넘김(사용자 결정 2026-12-10) — 라인에 남은 자재 LOT 을 같은 라인의 다음 W/O 로 넘긴다. 재고는 움직이지 않는다.
@@ -84,6 +84,18 @@ export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: big
   if (tally === undefined) return;
   const touched = inputStateOf(tally) !== 'NONE' || [tally.fieldReturn, tally.warehouseReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
   if (touched) throw new ConflictException('user', TRANSFER_MESSAGES.IN_USE, { code: 'TRANSFER_IN_USE' });
+}
+
+/**
+ * 그 W/O 가 그 LOT 을 넘겨받아 가지고 있는가(취소 안 된 넘김) — 투입 스캔이 출고 귀속 대신 본다.
+ * `lock` 이면 LOT 을 `FOR SHARE` 로 잡는다 — 넘김 취소(`FOR NO KEY UPDATE`)와 줄을 서서, 취소된 넘김에 투입이 남지 않는다.
+ */
+export async function holdsReceivedLot(db: Pick<Db, '$queryRaw' | 'work_order_close_adjustment'>, workOrderId: bigint, lotId: bigint, lock = false): Promise<boolean> {
+  if (lock) await db.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR SHARE`;
+  const live = await db.work_order_close_adjustment.count({
+    where: { to_work_order_id: workOrderId, lot_id: lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
+  });
+  return live > 0;
 }
 
 const logger = new Logger('TransferRepick');

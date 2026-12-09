@@ -19757,6 +19757,7 @@
       "example": "user"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "다른 사용자가 먼저 수정했습니다."
      }
@@ -20098,6 +20099,7 @@
       "description": "code=UNIQUE_VIOLATION 일 때 어느 유일키 범위에서 중복인지. 근거: 공유계약 A-1"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "확정된 전표는 수정할 수 없습니다."
      }
@@ -35512,6 +35514,7 @@
       "example": "user"
      },
      "message": {
+      "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)",
       "type": "string",
       "example": "생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요."
      },
