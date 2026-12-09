@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { WORK_HISTORY_ACTIVE_STATUSES } from '../../auth/terminal-work-history-scope';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { itemMatchWhere } from './work-order-bom-items';
 
@@ -50,9 +51,6 @@ export interface WorkOrderListQuery {
   closedFrom?: string;
   closedTo?: string;
 }
-
-/** 「작업 이력」의 「진행 중」 — 작업이 시작됐고 마감·취소되지 않은 상태. 배포만 된 W/O(RELEASED)는 이력이 아니다. */
-export const WORK_HISTORY_ACTIVE_STATUSES: readonly string[] = ['IN_PROGRESS', 'SUSPENDED'];
 
 /** 「작업 이력」의 정렬 — 진행 중(마감 시각 없음)이 먼저, 그다음 마감 최신순. 쪽이 흔들리지 않게 PK 로 닫는다. */
 export const WORK_HISTORY_ORDER_BY: Prisma.work_orderOrderByWithRelationInput[] = [

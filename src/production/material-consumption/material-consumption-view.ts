@@ -13,13 +13,22 @@ import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/f
  * ⛔ 물리에만 있는 `idempotency_key`·감사칸·`version_no` 는 계약에 칸이 없어 내지 않는다.
  */
 export type MaterialConsumptionRow = Prisma.material_consumptionGetPayload<object> & {
-  /** 투입 LOT 의 4M 변경품(장부 P-86 · omf-all-around#63 2단계) — 조회가 `FOUR_M_CHANGE_OF_LOT` 로 실을 때만. */
-  lot?: { lot_four_m_change: FourMChangeRow | null } | null;
+  /** 아래 넷은 조회가 `MATERIAL_CONSUMPTION_DISPLAY` 로 실을 때만 있다 — 등록·취소 응답에는 없다. */
+  lot?: { lot_no: string; lot_four_m_change: FourMChangeRow | null } | null;
+  item?: { item_code: string; item_name: string };
+  uom_material_consumption_uom_idTouom?: { uom_code: string };
+  worker?: { worker_no: string; worker_name: string } | null;
 };
 
-/** 투입 LOT 의 4M 변경품 한 줄 — 목록·단건이 같이 싣는다. */
-export const FOUR_M_CHANGE_OF_LOT = {
-  lot: { select: { lot_four_m_change: { select: { change_type_code: true, remarks: true } } } },
+/**
+ * 목록·단건이 같이 싣는 것 — 투입 LOT 의 4M 변경품(장부 P-86 · omf-all-around#63 2단계)과 화면 표시 칸(품목·LOT 번호·단위·작업자).
+ * 표시 칸은 POP 작업 이력 「자재 투입」 탭이 줄마다 품목·LOT·작업자를 따로 묻지 않게 싣는다(사용자 결정 2026-12-09).
+ */
+export const MATERIAL_CONSUMPTION_DISPLAY = {
+  lot: { select: { lot_no: true, lot_four_m_change: { select: { change_type_code: true, remarks: true } } } },
+  item: { select: { item_code: true, item_name: true } },
+  uom_material_consumption_uom_idTouom: { select: { uom_code: true } },
+  worker: { select: { worker_no: true, worker_name: true } },
 } satisfies Prisma.material_consumptionInclude;
 export type MaterialConsumptionView = ReturnType<typeof materialConsumptionView>;
 
@@ -32,7 +41,10 @@ export function materialConsumptionView(row: MaterialConsumptionRow) {
     shopfloorReceiptLineId: id(row.shopfloor_receipt_line_id),
     bomComponentId: id(row.bom_component_id),
     itemId: Number(row.item_id),
+    itemCode: row.item?.item_code,
+    itemName: row.item?.item_name,
     lotId: Number(row.lot_id),
+    lotNo: row.lot?.lot_no,
     // `x-no-code-key` — 값 목록이 없다. 저장된 문자를 그대로 낸다.
     consumptionTypeCode: row.consumption_type_code,
     correctsConsumptionId: id(row.corrects_consumption_id),
@@ -43,6 +55,7 @@ export function materialConsumptionView(row: MaterialConsumptionRow) {
     // DEFAULT 0 을 올리는 오퍼레이션이 계약에 0건이라 오늘은 언제나 0 이다(I-10 §3-6).
     actualConsumedQty: Number(row.actual_consumed_qty),
     uomId: Number(row.uom_id),
+    uomCode: row.uom_material_consumption_uom_idTouom?.uom_code,
     enteredQty: row.entered_qty === null ? undefined : Number(row.entered_qty),
     enteredUomId: id(row.entered_uom_id),
     occurredAt: row.occurred_at.toISOString(),
@@ -50,6 +63,8 @@ export function materialConsumptionView(row: MaterialConsumptionRow) {
     lateEntryReasonCode: row.late_entry_reason_code ?? undefined,
     // 관리자 반제품 투입 확인(피처 018 K-1)은 작업자가 없다 — 키는 남기고 null(계약 required · nullable).
     workerId: row.worker_id === null ? null : Number(row.worker_id),
+    workerNo: row.worker?.worker_no,
+    workerName: row.worker?.worker_name,
     terminalId: id(row.terminal_id),
     statusCode: row.status_code,
     remarks: row.remarks ?? undefined,

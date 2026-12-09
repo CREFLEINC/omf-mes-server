@@ -2864,6 +2864,14 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "workHistory",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 읽기다 — true 면 POP 단말이 workOrderId 가 마감된 W/O 여도 그 투입 목록을 읽는다. 이력 범위 = 단말 공장 · 이 단말에 배정된 공정 · 배포됨 · 마감됐거나 지금 진행·중단 중(배포만 되고 시작하지 않은 W/O 와 취소는 아니다). 붙이지 않으면 지금 범위 그대로다(마감된 W/O 는 「이 W/O 는 마감됐습니다」 401). 관리웹 계정에는 뜻이 없다"
      }
     ],
     "security": [
@@ -5397,6 +5405,14 @@
        "default": false
       },
       "description": "반제품 대조(wipReconcileResult)를 함께 받는다 — POP 마감 확인 창의 반제품 투입 부족 안내(피처 018 FR-008d). 없으면 셈도 칸도 없다"
+     },
+     {
+      "name": "workHistory",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 읽기다 — true 면 POP 단말이 마감된 W/O 도 읽는다. 이력 범위 = 단말 공장 · 이 단말에 배정된 공정 · 배포됨 · 마감됐거나 지금 진행·중단 중(배포만 되고 시작하지 않은 W/O 와 취소는 아니다). 붙이지 않으면 지금 범위 그대로다(마감된 W/O 는 「이 W/O 는 마감됐습니다」 401). 관리웹 계정에는 뜻이 없다"
      }
     ],
     "security": [
@@ -8892,6 +8908,36 @@
      "remarks": {
       "type": "string",
       "example": "값"
+     },
+     "itemCode": {
+      "type": "string",
+      "description": "투입 품목 코드. 화면 표시 칸이다 — 조회(목록·단건)만 싣고 등록·취소 응답에는 없다. POP 작업 이력 「자재 투입」 탭이 줄마다 따로 묻지 않게 한다(사용자 결정 2026-12-09)",
+      "example": "RM-0001"
+     },
+     "itemName": {
+      "type": "string",
+      "description": "투입 품목 이름. 화면 표시 칸이다",
+      "example": "샘플 원재료"
+     },
+     "lotNo": {
+      "type": "string",
+      "description": "투입 LOT 번호. 화면 표시 칸이다",
+      "example": "LOT-SAMPLE-0001"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "inputQty 의 단위 코드(uomId). 화면 표시 칸이다",
+      "example": "EA"
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "투입한 작업자의 사번. 작업자가 없는 줄(관리자 반제품 투입 확인)은 키가 없다. 화면 표시 칸이다",
+      "example": "W0001"
+     },
+     "workerName": {
+      "type": "string",
+      "description": "투입한 작업자의 이름. 작업자가 없는 줄은 키가 없다. 화면 표시 칸이다",
+      "example": "샘플 작업자"
      }
     },
     "required": [

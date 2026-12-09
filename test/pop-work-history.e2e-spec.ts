@@ -3,6 +3,7 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -10,6 +11,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 
 const DAY = 86_400_000;
+const AT = (hour: number) => `2026-12-08T${String(hour).padStart(2, '0')}:00:00.000Z`;
+const CLOSED_MESSAGE = '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.';
 
 describe('POP 작업 이력 (e2e)', () => {
   let app: INestApplication;
@@ -79,5 +82,66 @@ describe('POP 작업 이력 (e2e)', () => {
     expect(await history(pop, ago(7), ago(0), '&fieldReturn=true&statusCode=CLOSED&finalized=false')).not.toContain(Number(other));
     // 기간 없는 이력은 단말에도 400 이다(401 이 아니다 — 범위 안의 잘못된 질의).
     await fx.asPop(fx.http().get('/api/production/work-orders?workHistory=true'), pop).expect(400);
+  });
+
+  /** 자재 투입 · 실적을 올리고 API 로 마감한 W/O — 실적이 반영된 생산 LOT 하나와 투입 한 줄이 있다. */
+  const closedWithRecords = async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 1);
+    const material = await fx.issuedLot(workOrderId, 100, AT(0));
+    await fx.consume(workOrderId, material, 100, AT(1)).expect(201);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    return { workOrderId, lot: slots[0], material };
+  };
+  const paths = (workOrderId: bigint) => [
+    `/api/production/work-orders/${workOrderId}`,
+    `/api/trace/lots?workOrderId=${workOrderId}`,
+    `/api/production/material-consumptions?workOrderId=${workOrderId}`,
+  ];
+  const flagged = (path: string) => `${path}${path.includes('?') ? '&' : '?'}workHistory=true`;
+
+  it('마감 W/O 읽기 — workHistory=true 를 붙이면 단건·LOT·투입을 읽고, 붙이지 않으면 「마감됐습니다」 그대로다', async () => {
+    const { workOrderId, lot, material } = await closedWithRecords();
+    const pop = await fx.pop(`C-${fx.wip.next()}`, { can_input_material: true });
+
+    for (const path of paths(workOrderId)) {
+      const plain = await fx.asPop(fx.http().get(path), pop).expect(401);
+      expect(plain.body.errors[0].message).toBe(CLOSED_MESSAGE);
+    }
+    const [detail, lots, consumptions] = await Promise.all(paths(workOrderId).map((path) => fx.asPop(fx.http().get(flagged(path)), pop).expect(200)));
+    expect(detail.body).toMatchObject({ workOrderId: Number(workOrderId), statusCode: 'CLOSED' });
+    expect((lots.body.items as { lotId: number }[]).map((item) => item.lotId)).toContain(Number(lot.lot_id));
+    // 투입 줄에 화면 표시 칸이 실린다 — 줄마다 품목·LOT·작업자를 따로 묻지 않는다.
+    const item = await prisma.item.findUniqueOrThrow({ where: { item_id: material.itemId }, include: { uom: true } });
+    const worker = await prisma.worker.findUniqueOrThrow({ where: { worker_no: fx.wip.workerNo } });
+    expect(consumptions.body.items).toEqual([expect.objectContaining({
+      itemCode: item.item_code, itemName: item.item_name, lotNo: material.lotNo,
+      uomCode: expect.any(String), workerNo: worker.worker_no, workerName: worker.worker_name,
+    })]);
+  });
+
+  it('마감 W/O 읽기 — 취소·시작 전 W/O 와 배정되지 않은 공정의 W/O 는 workHistory=true 여도 못 읽는다', async () => {
+    const pop = await fx.pop(`X-${fx.wip.next()}`, { can_start_work: true });
+    const denied = async (workOrderId: bigint) => {
+      for (const path of paths(workOrderId)) await fx.asPop(fx.http().get(flagged(path)), pop).expect(401);
+    };
+    await denied(await withStatus('CANCELLED'));
+    await denied(await withStatus('RELEASED'));
+    await denied(await closedAt('oth_20', ago(1)));
+    // 진행 중 W/O 는 붙여도 읽는다 — 이력 목록에 나오는 W/O 다.
+    const inProgress = await withStatus('IN_PROGRESS');
+    for (const path of paths(inProgress)) await fx.asPop(fx.http().get(flagged(path)), pop).expect(200);
+  });
+
+  it('재출력 — 마감된 W/O 의 생산 LOT 라벨을 POP 이 다시 발행한다', async () => {
+    const { lot } = await closedWithRecords();
+    const pop = await fx.pop(`L-${fx.wip.next()}`, { can_input_result: true, can_print_label: true });
+    const issue = (body: Record<string, unknown> = {}) => fx.asPop(fx.http().post('/api/app/document-issues').set('Idempotency-Key', randomUUID()), pop)
+      .send({ documentTypeCode: 'PRODUCTION_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: Number(lot.lot_id) }], ...body });
+
+    const first = await issue().expect(201);
+    expect(first.body.items[0]).toMatchObject({ issueSeq: 1 });
+    const again = await issue({ reissueReasonCode: 'DAMAGED' }).expect(201);
+    expect(again.body.items[0]).toMatchObject({ issueSeq: 2, lotNo: lot.lot_no });
   });
 });

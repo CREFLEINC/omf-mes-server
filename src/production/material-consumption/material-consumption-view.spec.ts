@@ -67,8 +67,23 @@ describe('materialConsumptionView', () => {
     expect(
       materialConsumptionView({
         ...baseRow(),
-        lot: { lot_four_m_change: { change_type_code: 'MATERIAL', remarks: null } },
+        lot: { lot_no: 'LOT-1', lot_four_m_change: { change_type_code: 'MATERIAL', remarks: null } },
       }),
     ).toHaveProperty('fourMChange', { changeTypeCode: 'MATERIAL' });
+  });
+
+  /** POP 작업 이력 「자재 투입」 탭(사용자 결정 2026-12-09) — 조회가 실은 줄에만 표시 칸이 있다. */
+  it('표시 칸 — 작업자 없는 줄(관리자 투입 확인)은 사번·이름이 빠지고 workerId 는 null 로 남는다', () => {
+    const display = {
+      lot: { lot_no: 'LOT-1', lot_four_m_change: null },
+      item: { item_code: 'RM-1', item_name: '원재료' },
+      uom_material_consumption_uom_idTouom: { uom_code: 'KG' },
+    };
+    expect(materialConsumptionView({ ...baseRow(), ...display, worker: { worker_no: 'W1', worker_name: '김작업' } }))
+      .toMatchObject({ itemCode: 'RM-1', itemName: '원재료', lotNo: 'LOT-1', uomCode: 'KG', workerNo: 'W1', workerName: '김작업' });
+    const unmanned = materialConsumptionView({ ...baseRow({ worker_id: null }), ...display, worker: null });
+    expect(unmanned).toMatchObject({ workerId: null, lotNo: 'LOT-1' });
+    expect(unmanned).not.toHaveProperty('workerNo');
+    expect(unmanned).not.toHaveProperty('workerName');
   });
 });
