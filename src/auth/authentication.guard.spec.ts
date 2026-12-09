@@ -114,13 +114,14 @@ describe('FR-004/005 terminal bearer authentication', () => {
   // +1 — PDA 제품 입고·적치의 위치 지정 품목(omf-all-around#293): 46 → 47.
   // +1 — POP 반제품 후보(피처 018 · omf-all-around#365): 47 → 48.
   // +1 — POP 실적 정정 화면의 실적 목록(GET /production/production-results).
-  it('keeps the 52 reviewed generic and quality read keys disjoint', () => {
+  it('keeps the 53 reviewed generic and quality read keys disjoint', () => {
     const generic = Object.keys(TERMINAL_READ_OPERATIONS);
     const quality = Object.keys(TERMINAL_QUALITY_READ_OPERATIONS);
     // POP 「작업 이력」의 탭 둘(반납 · 툴 사용실적 · 사용자 결정 2026-12-09): 36 → 38.
-    expect(generic).toHaveLength(38);
+    // POP 교대 목록(교대 시작 뒤 작업자 확인 · 사용자 결정 2026-12-10): 38 → 39.
+    expect(generic).toHaveLength(39);
     expect(quality).toHaveLength(14);
-    expect(new Set([...generic, ...quality]).size).toBe(52);
+    expect(new Set([...generic, ...quality]).size).toBe(53);
     expect([...generic, ...quality].every((key) => key.startsWith('GET '))).toBe(true);
   });
 

@@ -66,6 +66,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   // TRACKING_SYSTEM 은 마감 사유(`WORK_ORDER_COMPLETION_VARIANCE_REASON`)를 읽는다(flowtrack 연동 제안 §3-5).
   'GET /mdm/code-values': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
   'GET /mdm/items/{itemId}': ['POP', 'MOBILE'],
+  // POP 은 교대 시작 시각을 읽어, 교대가 바뀐 뒤에도 앞 사람 사번이 남아 있으면 「작업자 확인」을 띄운다.
+  'GET /mdm/shifts': ['POP'],
   'GET /mdm/molds': ['POP'],
   'GET /mdm/molds/{moldId}': ['POP'],
   'GET /mdm/partners': ['POP', 'MOBILE'],
@@ -305,6 +307,11 @@ export async function assertTerminalReadScope(
     }
     case 'GET /mdm/molds':
       requirePlantQuery(request, plantId);
+      break;
+    case 'GET /mdm/shifts':
+      requirePlantQuery(request, plantId);
+      // 쓰지 않는 교대의 시각으로 확인 창이 뜨지 않게 — 단말은 사용 중인 교대만 읽는다.
+      forceQuery(request, { includeInactive: undefined });
       break;
     case 'GET /mdm/equipments':
       requirePlantQuery(request, plantId);

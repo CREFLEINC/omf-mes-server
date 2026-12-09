@@ -62,6 +62,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   afterAll(async () => {
     const plants = { in: [ids.P1, ids.P2] };
     await prisma.shift.deleteMany({ where: { plant_id: plants } });
+    await prisma.terminal.deleteMany({ where: { plant_id: plants } });
     const users = { app_user: { login_id: { startsWith: PREFIX } } };
     await prisma.idempotency_record.deleteMany({ where: users });
     await prisma.user_data_scope.deleteMany({ where: users });
@@ -181,5 +182,29 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
     const current = await detail(other).expect(200);
     await send('post', `${PATH}/${other}:deactivate`, undefined, { 'If-Match': current.headers.etag }, cookies.scoped).expect(403);
     await send('post', `${PATH}/${other}:activate`, undefined, { 'If-Match': current.headers.etag }, cookies.scoped).expect(403);
+  });
+
+  it('POP 단말은 자기 공장의 사용 중인 교대만 읽는다 — 공장을 안 보내도 되고, 중지된 교대는 달라고 해도 안 나온다', async () => {
+    const shift = (plantId: bigint, code: string, active = true) => prisma.shift.create({ data: {
+      plant_id: plantId, shift_code: code, shift_name: code, is_active: active,
+      start_time: new Date('1970-01-01T06:00:00Z'), end_time: new Date('1970-01-01T14:00:00Z'),
+    } });
+    await shift(ids.P1, 'POP-ON');
+    await shift(ids.P1, 'POP-OFF', false);
+    await shift(ids.P2, 'POP-P2');
+    const terminal = await prisma.terminal.create({ data: {
+      terminal_code: `${PREFIX}-POP`, plant_id: ids.P1, terminal_type_code: 'POP', status_code: 'RUNNING',
+    } });
+    const token = app.get(JwtService).sign({
+      sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version,
+      terminalCode: terminal.terminal_code, plantId: Number(ids.P1),
+    });
+    const list = (query: object) => request(app.getHttpServer()).get(PATH).query(query).set('Authorization', `Bearer ${token}`);
+
+    const response = await list({ includeInactive: true, size: 100 }).expect(200);
+    const items = response.body.items as { shiftCode: string; plantId: number; isActive: boolean }[];
+    expect(items.filter((item) => item.plantId !== Number(ids.P1) || !item.isActive)).toEqual([]);
+    expect(items.filter((item) => item.shiftCode.startsWith('POP-'))).toMatchObject([{ shiftCode: 'POP-ON', startTime: '06:00:00' }]);
+    await list({ plantId: Number(ids.P2) }).expect(401);
   });
 });
