@@ -1,7 +1,7 @@
 /**
  * LOT · 시리얼의 거절 문구 — LOT 등록 · 완료 · 반제품 조정 · 자재 LOT 번호 형식 · 자재 관리 LOT 발행/수정/나누기 · 시리얼 발번.
  * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 발번 cấp số · 완료 hoàn thành · 입하 라인 dòng nhập hàng · 자재 관리 LOT LOT quản lý vật tư ·
- * 패키징 수 số kiện đóng gói · 식별자 mã định danh · 시리얼 số sê-ri.
+ * 패키징 수 số kiện đóng gói · 식별자 mã định danh. 시리얼은 용어집대로 옮기지 않고 serial 로 적는다.
  */
 export const LOT_VI: Readonly<Record<string, string>> = {
   // LOT 등록 · 번호
@@ -32,7 +32,7 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   '없는 거래처입니다.': 'Đối tác không tồn tại.',
   '없는 공장입니다.': 'Nhà máy không tồn tại.',
   '없는 공급사입니다.': 'Nhà cung cấp không tồn tại.',
-  '없는 시리얼입니다.': 'Số sê-ri không tồn tại.',
+  '없는 시리얼입니다.': 'Serial không tồn tại.',
 
   // LOT 완료 · 반제품 조정
   '생산 LOT 만 완료할 수 있습니다.': 'Chỉ hoàn thành được LOT sản xuất.',
@@ -95,8 +95,8 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   '완료된 LOT에는 발번할 수 없습니다.': 'Không cấp số được cho LOT đã hoàn thành.',
   '생산 LOT의 MES W/O 를 찾을 수 없습니다.': 'Không tìm thấy MES W/O của LOT sản xuất.',
   '이 단말은 해당 생산 공정의 라벨을 출력할 수 없습니다.': 'Máy này không in được nhãn của công đoạn sản xuất đó.',
-  'MES 에 이미 있는 시리얼입니다: {0} 외 {1}개': 'Số sê-ri đã có trong MES: {0} và {1} số khác',
-  'MES 에 이미 있는 시리얼입니다: {0}': 'Số sê-ri đã có trong MES: {0}',
+  'MES 에 이미 있는 시리얼입니다: {0} 외 {1}개': 'Serial đã có trong MES: {0} và {1} serial khác',
+  'MES 에 이미 있는 시리얼입니다: {0}': 'Serial đã có trong MES: {0}',
   '작업자를 확인할 수 없습니다.': 'Không xác nhận được công nhân.',
   '작업자 사번이 필요합니다.': 'Cần mã nhân viên của công nhân.',
   '작업자 사번은 50자 이하여야 합니다.': 'Mã nhân viên tối đa 50 ký tự.',

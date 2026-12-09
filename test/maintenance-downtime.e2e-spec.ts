@@ -1250,6 +1250,13 @@ describe("설비 비가동 조회·쓰기 I-32 P1b/P3/P4 (e2e)", () => {
       field: "downtimeId",
       code: "STATE_LOCKED",
     });
+    const vi = await closeDowntime(created.body.downtimeId)
+      .set("Accept-Language", "vi")
+      .expect(400);
+    expect(vi.body.errors[0]).toMatchObject({
+      code: "STATE_LOCKED",
+      message: "Lần dừng máy này đã kết thúc rồi.",
+    });
     expect((await detail(BigInt(created.body.downtimeId))).headers.etag).toBe(
       "2",
     );
