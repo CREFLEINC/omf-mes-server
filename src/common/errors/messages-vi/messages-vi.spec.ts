@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { flagDenied } from '../../../auth/terminal-production-scope';
+import { translateMessage } from '../message-locale';
+
 import { MESSAGE_TABLES_VI } from '.';
 
 const SRC = join(__dirname, '../../..');
@@ -35,5 +38,32 @@ describe('베트남어 문구 표', () => {
   it('베트남어 문장은 한국어 문장에 있는 값 자리만 쓰고, 같은 한국어 문장을 두 표에 적지 않는다', () => {
     expect(entries.filter(([ko, vi]) => slots(vi).some((slot) => !slots(ko).includes(slot))).map(([ko]) => ko)).toEqual([]);
     expect(entries.length).toBe(new Set(entries.map(([ko]) => ko)).size);
+  });
+
+  it('베트남어 문장은 화면의 문장부호를 따른다 — 줄표로 잇거나 낫표로 싸지 않고, 관리웹은 web quản lý 로 적는다', () => {
+    const values = MESSAGE_TABLES_VI.flatMap((table) => Object.values(table));
+
+    expect(values.filter((vi) => /[—–「」]|web quản trị/i.test(vi))).toEqual([]);
+  });
+
+  it('끼워 만든 거절 문구가 통째로 베트남어가 된다 — 표의 문장끼리 서로 가로채지 않는다', () => {
+    const TAIL = '그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.';
+    const composed = [
+      flagDenied('작업 시작').errors[0].message,
+      '작업을 시작할 수 없는 W/O 입니다 — 마감된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.',
+      '작업을 시작할 수 없는 W/O 입니다 — SUSPENDED 상태입니다. W/O 상태를 확인하세요.',
+      '진행 중이거나 중단된 W/O 만 마감됩니다 — 배포 상태입니다. 작업을 시작한 적 없는 W/O 는 마감하지 않고 취소합니다.',
+      '미달 마감입니다(양품 5 / 지시 10). 잔량 처분(이월 또는 소멸)을 골라 다시 마감하세요.',
+      '정상 마감에는 사유를 넣지 않습니다. 사유를 비우고 다시 마감하세요.',
+      `열린 작업 세션이 있어 마감할 수 없습니다(단말 POP-01·Nguyen 외 2건). ${TAIL}`,
+      '이 LOT은 이미 다음 공정 투입되어 수량을 정정할 수 없습니다. 다음 공정 투입을 취소한 뒤 정정해 주세요.',
+    ];
+
+    const translated = composed.map((message) => translateMessage(message, 'vi'));
+
+    expect(translated.filter((message) => /[가-힣]/.test(message))).toEqual([]);
+    expect(translated[2]).toBe('Không thể bắt đầu W/O này. W/O đang ở trạng thái SUSPENDED. Hãy kiểm tra trạng thái W/O.');
+    expect(translated[4]).toContain('Lần đóng này thiếu (đạt 5 / số lượng lệnh 10).');
+    expect(translated[6]).toContain('(máy POP-01·Nguyen và 2 phiên khác)');
   });
 });

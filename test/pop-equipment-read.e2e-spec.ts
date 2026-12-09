@@ -113,7 +113,7 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     const ko = await start(ids.foreign).set('Accept-Language', 'ko').expect(401);
     const none = await start(ids.foreign).expect(401);
 
-    expect(vi.body.errors[0].message).toContain('chỉ dùng được thiết bị đang hoạt động (IN_SERVICE)');
+    expect(vi.body.errors[0].message).toContain('Chỉ dùng được thiết bị đang hoạt động (IN_SERVICE) thuộc nhà máy của máy này.');
     expect(ko.body.errors[0].message).toContain('가동 중(IN_SERVICE) 설비만');
     expect(none.body).toEqual(ko.body);
     expect(vi.body.errors[0].code).toBe(ko.body.errors[0].code);
