@@ -307,7 +307,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
       pages.push(...body.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
     }
     expect(pages).toEqual(desc.items.map((i: { materialIssueRequestId: number }) => i.materialIssueRequestId));
-    await fx.http().get('/api/logistics/material-issue-requests').query({ sort: 'issueWorkDate,desc' }).set('Cookie', fx.cookie).expect(400);
+    await fx.http().get('/api/logistics/material-issue-requests').query({ sort: 'productionDate,desc' }).set('Cookie', fx.cookie).expect(400);
 
     // FR-023b — 출고 완료일 하나로 거른다. 정렬과 함께 써도 된다. 날짜 아닌 값은 400.
     const on = async (date: string, sort?: string) =>
