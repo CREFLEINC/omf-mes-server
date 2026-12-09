@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery } from './terminal-material-return-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
+import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
 const RECENT_FINISHED_MS = 48 * 3_600_000;
@@ -112,6 +113,18 @@ export async function assertTerminalReadScope(
     throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
   };
   /**
+   * POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 W/O 단위 읽기 — `workHistory=true` 를 붙인 조회만 마감된 W/O 까지 읽는다.
+   * 붙이지 않은 조회는 `ownWorkOrder` 그대로라, 투입·실적 화면이 마감된 W/O 를 열면 지금처럼 「마감됐습니다」가 나온다.
+   */
+  const workHistory = terminal.terminalTypeCode === 'POP' && query.workHistory === 'true';
+  const historyWorkOrder = async (value: unknown): Promise<void> => {
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_order.findFirst({
+      where: { work_order_id: id, ...workHistoryWorkOrderWhere(terminal) }, select: { work_order_id: true },
+    });
+    if (!row) throw denied();
+  };
+  /**
    * POP 실적 목록 — W/O 하나로 묶어 읽는다. 단말 공장의 W/O 이고 그 공정 매핑의 「실적 입력」이 켜져 있어야 한다(정정 POST 와 같은 축).
    * 마감·완료 W/O 도 읽는다 — 읽기 전용이고, 정정 화면이 실적을 보이며 「마감되어 정정할 수 없습니다」를 띄운다.
    * 범위 밖 문구는 쓰기 경로와 같다 — 남의 공장·매핑 없음은 일반 문구, 취소·배포 전은 그 까닭, 플래그만 꺼졌으면 켤 곳.
@@ -214,14 +227,16 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/work-sessions':
     case 'GET /logistics/shopfloor-receipts':
-    case 'GET /production/material-consumptions':
       await ownWorkOrder(query.workOrderId);
+      break;
+    case 'GET /production/material-consumptions':
+      await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       break;
     case 'GET /production/production-results':
       await resultWorkOrder(query.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
-      await ownWorkOrder(request.params.workOrderId, true);
+      await (workHistory ? historyWorkOrder(request.params.workOrderId) : ownWorkOrder(request.params.workOrderId, true));
       break;
     case 'GET /production/work-orders/{workOrderId}/wip-candidates':
       await inputWorkOrder(request.params.workOrderId);
@@ -229,7 +244,7 @@ export async function assertTerminalReadScope(
     case 'GET /trace/lots':
       if (!nonempty(query.lotNo) && !nonempty(query.q) && positiveId(query.itemId) === null
         && positiveId(query.workOrderId) === null) throw denied();
-      if (query.workOrderId !== undefined) await ownWorkOrder(query.workOrderId);
+      if (query.workOrderId !== undefined) await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       requirePlantQuery(request, plantId);
       break;
     case 'GET /logistics/purchase-orders':

@@ -6,7 +6,7 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { PrismaService } from '../../prisma/prisma.service';
-import { FOUR_M_CHANGE_OF_LOT, MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
+import { MATERIAL_CONSUMPTION_DISPLAY, MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 
 /** 계약 질의 8 전건 — 필수는 하나도 없다. 형·기본값은 `@Contract` 가드가 이미 맞춰 둔다. */
 export interface MaterialConsumptionListQuery {
@@ -54,10 +54,10 @@ export class MaterialConsumptionQueryService {
     };
 
     const [rows, total] = await Promise.all([
-      // 표시 라벨은 싣지 않는다(I-10 §5-1). 투입 LOT 의 4M 변경품만 싣는다(장부 P-86 · #63 2단계).
+      // 투입 LOT 의 4M 변경품(장부 P-86 · #63 2단계)과 화면 표시 칸(품목·LOT 번호·단위·작업자 · 사용자 결정 2026-12-09)을 싣는다.
       this.prisma.material_consumption.findMany({
         where,
-        include: FOUR_M_CHANGE_OF_LOT,
+        include: MATERIAL_CONSUMPTION_DISPLAY,
         orderBy: MATERIAL_CONSUMPTION_ORDER_BY,
         skip: page.skip,
         take: page.take,
@@ -71,7 +71,7 @@ export class MaterialConsumptionQueryService {
   async detail(materialConsumptionId: number): Promise<MaterialConsumptionView> {
     const row = await this.prisma.material_consumption.findUnique({
       where: { material_consumption_id: BigInt(materialConsumptionId) },
-      include: FOUR_M_CHANGE_OF_LOT,
+      include: MATERIAL_CONSUMPTION_DISPLAY,
     });
     if (row === null) throw new NotFoundException('없는 자재 투입입니다.');
     return materialConsumptionView(row);
