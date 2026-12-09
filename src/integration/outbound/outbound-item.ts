@@ -43,7 +43,7 @@ export const OUTBOUND_ITEMS: readonly OutboundItem[] = [
     name: '입고 (G/R)',
     interfaceCode: IF_GOODS_RECEIPT,
     locked: false,
-    sendTimingNote: 'IQC 합격 직후 건별로 즉시 보냅니다 (QA #1).',
+    sendTimingNote: '입하 LOT 최종 마감 때 한 번 보냅니다.',
   },
   { code: 'SHIPMENT_PGI', name: '출하 (PGI)', interfaceCode: IF_SHIPMENT_PGI, locked: false },
   { code: 'RETURN', name: '반품', locked: false },

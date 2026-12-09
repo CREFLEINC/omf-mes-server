@@ -1,7 +1,7 @@
 /**
  * 피처 005 S12 — W-01-16 입하/입고 작업 기록: 목록 칸·「마감 승인 대기」·P/O 배정 수정·최종 마감·불변(omf-all-around#254 · T097).
  * 입하 LOT 은 도우미(발행 → `:receive` → 마감 → IQC 합격)로, 입고는 입고 API 로 만든다. 처분·반품·입고 취소 요청 같은 «끝남» 재료는
- * 쓰기 경로가 무거워 직접 세운다. 응답은 ajv 로 계약 대조. ⛔ 최종 마감 때 ERP 적재는 #265 — 여기서는 아웃박스 변화 없음까지.
+ * 쓰기 경로가 무거워 직접 세운다. 응답은 ajv 로 계약 대조. 최종 마감이 적재하는 ERP 구매입고 묶음(omf-all-around#265)은 적재까지 — 행은 `inbound-lot-erp-send-mode.e2e-spec.ts`.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -244,15 +244,19 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect(stale.body).toMatchObject({ conflictCause: 'user', code: 'VERSION_CONFLICT' });
   });
 
-  it('US8-4 :finalize — P/O 없음이 남으면 400 UNALLOCATED_REMAINS(details.unallocatedQty), 확인하면 FINALIZED·최종 마감 사람·시각·RECEIPT_FINALIZED, 두 번째 409, 앞뒤 ERP 아웃박스 변화 없음', async () => {
+  it('US8-4 :finalize — P/O 없음이 남으면 400 UNALLOCATED_REMAINS(details.unallocatedQty), 확인하면 FINALIZED·최종 마감 사람·시각·RECEIPT_FINALIZED, 두 번째 409 — ERP 구매입고 묶음은 성공한 최종 마감에만 하나(같은 Idempotency-Key 재전송에도 하나)', async () => {
     const outboxBefore = await prisma.integration_message.count();
     const version = await versionOf(full.inboundLotId);
     const unacknowledged = await post(finalizePath(full.inboundLotId)).send({ versionNo: version }).expect(400);
     expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}:finalize', 'post', 400), unacknowledged.body);
     expect(unacknowledged.body.errors).toEqual([expect.objectContaining({ code: 'UNALLOCATED_REMAINS' })]);
     expect(unacknowledged.body.details).toEqual({ unallocatedQty: 10 });
+    expect(await prisma.integration_message.count()).toBe(outboxBefore);
 
-    const response = await post(finalizePath(full.inboundLotId)).send({ versionNo: version, acknowledgeUnallocated: true }).expect(200);
+    const key = idempotencyKey(fx);
+    const finalize = (): request.Test => request(app.getHttpServer()).post(finalizePath(full.inboundLotId)).set('Cookie', cookie).set('Idempotency-Key', key)
+      .send({ versionNo: version, acknowledgeUnallocated: true });
+    const response = await finalize().expect(200);
     expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}:finalize', 'post', 200), response.body);
     expect(response.body).toMatchObject({
       statusCode: 'FINALIZED', versionNo: version + 1, finalizable: false, finalizeBlockers: [], finalizedByName: '작업기록 ALL',
@@ -263,11 +267,16 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect(response.body.finalizedAt).toBe(row.finalized_at?.toISOString());
     const event = await prisma.inbound_lot_event.findFirstOrThrow({ where: { inbound_lot_id: row.inbound_lot_id, event_type_code: 'RECEIPT_FINALIZED' } });
     expect(event).toMatchObject({ actor_user_id: ids.user, summary: expect.objectContaining({ unallocatedQty: '10', acknowledgeUnallocated: true }) });
-    expect(await prisma.integration_message.count()).toBe(outboxBefore);
+    expect((await finalize().expect(200)).body).toEqual(response.body);
+    const queued = await prisma.integration_message.findMany({ where: { target_type_code: 'INBOUND_LOT', target_id: row.inbound_lot_id } });
+    expect(queued.map((message) => [message.message_key, message.interface_code, message.direction_code, message.status_code])).toEqual([
+      [`IF-GR-SEND:${row.inbound_lot_no}`, 'IF-GR-SEND', 'OUTBOUND', 'PENDING'],
+    ]);
 
     const again = await post(finalizePath(full.inboundLotId)).send({ versionNo: version + 1, acknowledgeUnallocated: true }).expect(409);
     expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}:finalize', 'post', 409), again.body);
     expect(again.body.errors).toEqual([expect.objectContaining({ code: 'INBOUND_LOT_FINALIZED' })]);
+    expect(await prisma.integration_message.count()).toBe(outboxBefore + 1);
     const listed = await get(`${LOTS}?plantId=${String(ids.plant)}&statusCode=FINALIZED&erpSendModeCode=ON_FINALIZE`).expect(200);
     expect((listed.body.items as Row[]).map((item) => item.inboundLotId)).toEqual([full.inboundLotId]);
   });
@@ -679,6 +688,8 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     const users = `SELECT app_user_id FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`;
     const roles = `SELECT role_id FROM app.role WHERE role_code LIKE '${PREFIX}%'`;
     const keyList = [...keys].map((key) => `'${key}'`).join(',');
+    // 최종 마감이 적재한 묶음은 지운다 — 남기면 이 DB 에서 보내기를 켤 때 실제로 나간다.
+    await prisma.$executeRawUnsafe(`DELETE FROM integration.integration_message WHERE target_type_code = 'INBOUND_LOT' AND target_id IN (${inboundLots})`);
     await prisma.$executeRawUnsafe('TRUNCATE inventory.inventory_transaction_line, inventory.inventory_transaction CASCADE');
     for (const sql of [
       `DELETE FROM app.zalo_delivery WHERE notification_event_id IN (${events})`,

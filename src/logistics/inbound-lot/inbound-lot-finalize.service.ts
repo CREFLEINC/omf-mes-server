@@ -2,6 +2,8 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { OutboxService } from '../../core/outbox';
+import { enqueueInboundLotReceipt } from './inbound-lot-erp';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { FinalizeBlockerCode, assertVersion, finalizeFactsOf, inboundLotFinalized } from './inbound-lot-finalizable';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
@@ -13,6 +15,7 @@ export interface InboundLotFinalize {
 }
 
 interface LockedForFinalize {
+  inbound_lot_no: string;
   status_code: string;
   erp_send_mode_code: string;
   version_no: number;
@@ -31,14 +34,16 @@ const BLOCKER_MESSAGE: Record<FinalizeBlockerCode, string> = {
 
 /**
  * 최종 마감(`:finalize` · R-24) — 「마감 승인 대기」일 때만 `FINALIZED`·최종 마감 사람·시각·이벤트 `RECEIPT_FINALIZED`.
- * ⛔ ERP 구매입고 묶음은 적재하지 않는다 — 최종 마감 때 적재는 #265 가 이 자리에 붙인다(R-25).
+ * ERP 구매입고 묶음 하나를 같은 트랜잭션에서 적재한다(R-25 · omf-all-around#265) — 새 흐름은 입고 때가 아니라 여기서 한 번 간다.
  */
 @Injectable()
 export class InboundLotFinalizeService {
+  constructor(private readonly outbox: OutboxService) {}
+
   async finalize(tx: Prisma.TransactionClient, inboundLotId: number, body: InboundLotFinalize, appUserId: number): Promise<InboundLotView> {
     const id = BigInt(inboundLotId);
     const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
-      SELECT status_code, erp_send_mode_code, version_no, inbound_receipt_line_id
+      SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id
         FROM trace.inbound_lot WHERE inbound_lot_id = ${id} FOR UPDATE`;
     if (locked === undefined) throw new NotFoundException('없는 입하 LOT 입니다.');
     assertVersion(locked.version_no, body.versionNo);
@@ -91,6 +96,7 @@ export class InboundLotFinalizeService {
       unallocatedQty: unallocated.toString(),
       acknowledgeUnallocated: body.acknowledgeUnallocated === true,
     }, at);
+    await enqueueInboundLotReceipt(tx, this.outbox, { id, no: locked.inbound_lot_no });
     const [view] = await loadInboundLotViews(tx, { inbound_lot_id: id });
     return view;
   }
