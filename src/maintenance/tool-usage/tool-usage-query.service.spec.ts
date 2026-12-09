@@ -103,5 +103,6 @@ function projection(): ToolUsageProjection {
     conversion_ratio: null,
     occurred_epoch_microseconds: "1788915723123456",
     worker_no: "3391",
+    worker_name: "김작업",
   };
 }

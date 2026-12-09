@@ -272,6 +272,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ⭐ P-02-17(작업 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 이력 목록(`workHistory=true`)을 읽는다. 위와 같이 근거로 남긴다.
   'GET /production/work-orders': ['P-02-17'],
   'GET /production/work-orders/{workOrderId}/work-log': ['P-02-17'],
+  // 「툴 사용실적」 탭 — 그 W/O 의 타발수 입력 이력(`workHistory=true&workOrderId=`).
+  'GET /maintenance/tool-usages': ['P-02-17'],
   // ⭐ P-06-04(라벨 발행 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 대상 없이 기간으로 읽는다. 위와 같이 근거로 남긴다.
   'GET /app/document-issues': ['P-06-04'],
   // ⭐ P-04-09(출하 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 출하 목록을 최신순(`sort=shippedAtDesc`)으로, 상세를 그대로 읽는다. 위와 같이 근거로 남긴다.
@@ -523,7 +525,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /production/work-orders/{workOrderId}/final-close-preview': ['W-02-05'],
   // 최종 마감 소모 조정(피처 020 · omf-all-around#370) — 관리웹 최종 마감 구역(조회 W-02-05 · 등록·취소 W-02-05-FINAL)과
   // POP 반납 처리(P-02-16 · 현장 반납만 — 서비스가 종류를 가른다). POP 단말은 계정 권한이 아니라 단말 공정 매핑 can_return_material 로 연다.
-  'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05'],
+  // P-02-17(작업 이력)의 「반납」 탭이 `workHistory=true&kind=FIELD_RETURN` 으로 읽는다(사용자 결정 2026-12-09).
+  'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05', 'P-02-17'],
   'POST /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05-FINAL', 'P-02-16'],
   'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
   // W/O 출고 LOT — 최종 마감 LOT 표(W-02-05)·POP 투입 미투입 목록(P-02-03)·반납 처리(P-02-16).

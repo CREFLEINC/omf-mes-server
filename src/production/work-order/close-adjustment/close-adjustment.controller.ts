@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { currentSession } from '../../../auth/session-resolver.service';
@@ -31,8 +31,8 @@ export class CloseAdjustmentController {
 
   @Get(':workOrderId/close-adjustments')
   @Contract('GET /production/work-orders/{workOrderId}/close-adjustments')
-  list(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: CloseAdjustmentView[] }> {
-    return this.adjustments.list(workOrderId);
+  list(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('kind') kind?: string): Promise<{ items: CloseAdjustmentView[] }> {
+    return this.adjustments.list(workOrderId, kind);
   }
 
   @Post(':workOrderId/close-adjustments')
