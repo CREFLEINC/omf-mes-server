@@ -16207,7 +16207,7 @@
      "logistics"
     ],
     "summary": "적치 대기 LOT 목록",
-    "description": "적치 지시 없이 PDA 에서 적치할 구매 입하 자재 관리 LOT. 단말이면 단말 공장으로 고정한다(창고로는 거르지 않는다 — LOT 이 아직 창고에 없다). 정렬: 입하 마감 오래된 순(입하 LOT 없는 이전 흐름 LOT 먼저) → 입하 LOT → LOT 번호. page.total 은 PDA 배지에 더하는 수와 같다. 근거: M-01-05 · M-01-07 ·피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
+    "description": "적치 지시 없이 PDA 에서 적치할 구매 입하 자재 관리 LOT. 단말이면 단말 공장으로 고정한다. ⭐ 창고가 정해진 단말이면 그 창고에 둘 LOT 만 싣는다(현장 지적 2026-12-11 · 사용자 결정): LOT 을 둘 수 있는 창고(공장의 활성 창고 중 불량 LOT 은 불량창고, 정상 LOT 은 불량창고가 아니고 품목 유형에 맞는 창고 — 원자재·부자재(RAW_MATERIAL·SUBSIDIARY_MATERIAL)는 MATERIAL, 완제품(FINISHED·FINISHED_GOODS)은 PRODUCT, 그 밖 유형은 유형 무관) 가운데 그 품목의 지정 위치(:lookup 의 designated 와 같은 규칙)가 있는 창고가 있으면 그 창고들, 없으면 둘 수 있는 창고 전부 — 단말 창고가 그 안에 있을 때만. 창고 없는 단말·세션은 공장 전체. :lookup · location-check · :putaway 는 창고로 거르지 않는다. 정렬: 입하 마감 오래된 순(입하 LOT 없는 이전 흐름 LOT 먼저) → 입하 LOT → LOT 번호. page.total 은 PDA 배지에 더하는 수와 같다. 근거: M-01-05 · M-01-07 ·피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
     "parameters": [
      {
       "name": "plantId",

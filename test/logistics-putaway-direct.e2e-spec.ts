@@ -146,6 +146,21 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     await asMobile(request(app.getHttpServer()).get(LIST).query({ plantId: Number(ids.p2) })).expect(401);
   });
 
+  it('창고 단말은 그 창고에 둘 LOT 만 보고, 배지 수도 같은 기준이다(2026-12-11)', async () => {
+    const pendingOn = async (token: string) => {
+      const list = (await request(app.getHttpServer()).get(LIST).set('Authorization', `Bearer ${token}`).expect(200)).body as { items: PendingItem[]; page: { total: number } };
+      const tasks = (await request(app.getHttpServer()).get('/api/logistics/putaway-tasks').query({ statusCode: 'PENDING', size: 100 })
+        .set('Authorization', `Bearer ${token}`).expect(200)).body.page.total as number;
+      const badge = (await request(app.getHttpServer()).get('/api/app/terminal-work-counts').set('Authorization', `Bearer ${token}`).expect(200)).body as { putaway: number };
+      expect(badge.putaway).toBe(list.page.total + tasks);
+      return list.items.map((item) => item.lotNo).sort();
+    };
+    // A 는 X 를 R1 에 지정했다 — 정상 X LOT 만. Z(IL-5)는 나누지 않은 B 의 「창고 전체」가 지정이라 B 로, 불량(IL-2)은 불량창고 D 로.
+    expect(await pendingOn(await terminalToken('MOBILE', ids.p1, ids.a))).toEqual([...il1.map((lot) => lot.lotNo), extra.legacy.lotNo].sort());
+    expect(await pendingOn(await terminalToken('MOBILE', ids.p1, ids.b))).toEqual([...il1, ...il5].map((lot) => lot.lotNo).concat(extra.legacy.lotNo).sort());
+    expect(await pendingOn(await terminalToken('MOBILE', ids.p1, ids.d))).toEqual(il2.map((lot) => lot.lotNo).sort());
+  });
+
   it('US1-2 Q2 FR-014 LOT 확인 — 지정 위치는 A › R1 과 B 「창고 전체」, 불량창고 D·다른 공장 C 는 없다', async () => {
     const body = await lookup(il1[0].lotNo);
 
@@ -612,10 +627,10 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     return { lotId: lot.lot_id, lotNo };
   }
 
-  async function terminalToken(type: 'POP' | 'MOBILE', plant: bigint): Promise<string> {
+  async function terminalToken(type: 'POP' | 'MOBILE', plant: bigint, warehouseId: bigint | null = null): Promise<string> {
     terminalSeq += 1;
     const terminal = await prisma.terminal.create({
-      data: { terminal_code: `${PREFIX}-T${String(terminalSeq)}`, plant_id: plant, terminal_type_code: type, status_code: 'RUNNING' },
+      data: { terminal_code: `${PREFIX}-T${String(terminalSeq)}`, plant_id: plant, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
     });
     return jwt.sign({
       sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plant),
@@ -758,12 +773,12 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
       `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
       `DELETE FROM logistics.purchase_order_line WHERE purchase_order_id IN (SELECT purchase_order_id FROM logistics.purchase_order WHERE plant_id IN (${plants}))`,
       `DELETE FROM logistics.purchase_order WHERE plant_id IN (${plants})`,
+      `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
+      `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.location_item WHERE item_id IN (${items})`,
       `DELETE FROM mdm.location WHERE warehouse_id IN (${warehouses}) AND parent_location_id IS NOT NULL`,
       `DELETE FROM mdm.location WHERE warehouse_id IN (${warehouses})`,
       `DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`,
-      `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
-      `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`,
       ...(keyList === '' ? [] : [`DELETE FROM app.idempotency_record WHERE idempotency_key IN (${keyList})`]),
       `DELETE FROM app.idempotency_record WHERE app_user_id IN (${users})`,

@@ -28,7 +28,7 @@ export class PutawayDirectController {
     if (plantId === null) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'field', field: 'plantId', code: ERROR_CODE.REQUIRED, message: '공장이 필요합니다.' }]);
     }
-    return this.queries.list(plantId, query);
+    return this.queries.list(plantId, query, currentTerminal(request)?.warehouseId ?? null);
   }
 
   @Get('putaway-pending-lots\\:lookup')

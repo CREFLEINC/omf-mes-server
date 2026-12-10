@@ -64,8 +64,8 @@ export class TerminalWorkCountService {
     const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking] = await Promise.all([
       // M-01-05 적치: statusCode=PENDING
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
-      // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 공장 기준(LOT 은 아직 창고에 없다)
-      pendingLotsOfPlant(this.prisma, scope.plantId).then((rows) => rows.length),
+      // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 창고가 있으면 그 창고에 둘 LOT 만(2026-12-11)
+      pendingLotsOfPlant(this.prisma, scope.plantId, { warehouseId: scope.warehouseId }).then((rows) => rows.length),
       // M-01-08 자재 출고·피킹: statusCode=REGISTERED·wholeLot=false, 화면이 출처를 자재 출고 요청으로 거른다
       this.prisma.picking_order.count({
         where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },
