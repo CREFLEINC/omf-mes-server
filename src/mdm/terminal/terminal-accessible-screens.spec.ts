@@ -20,9 +20,9 @@ const NONE: TerminalProcessFlags = {
 
 /**
  * 공정 플래그 축이 없어 이 표에서는 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다.
- * P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
+ * P-01-02(분할 LOT 라벨)·P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
  */
-const ALWAYS = ['P-01-01', 'P-02-12', 'P-04-07', 'P-04-09', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02', 'P-06-04'];
+const ALWAYS = ['P-01-01', 'P-01-02', 'P-02-12', 'P-04-07', 'P-04-09', 'P-05-01', 'P-05-02', 'P-06-01', 'P-06-02', 'P-06-04'];
 
 const flags = (on: Partial<TerminalProcessFlags>): TerminalProcessFlags => ({ ...NONE, ...on });
 
@@ -42,7 +42,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11', 'P-02-17']],
     ['can_input_result', ['P-02-01', 'P-02-04', 'P-02-17', 'P-04-03']],
     ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06', 'P-04-10']],
-    ['can_print_label', ['P-01-02', 'P-04-08', 'P-06-03']],
+    ['can_print_label', ['P-04-08', 'P-06-03']],
     // US1-6 반납 입고는 「반납 가능」을 켠 단말에만(피처 019).
     // US1-6 반납 처리(P-02-16 · 피처 020 T039)도 같은 플래그다.
     ['can_return_material', ['P-01-03', 'P-02-16']],
@@ -119,17 +119,26 @@ describe('POP 화면 이동 후보 (D3)', () => {
   });
 });
 
-describe('재고 조회(P-06-02)는 창고가 지정된 POP 단말에만 보인다(사용자 결정 2026-12-02)', () => {
+describe('창고 화면 — 분할 LOT 라벨(P-01-02 · 사용자 결정 2026-12-10)·재고 조회(P-06-02 · 2026-12-02)는 창고가 지정된 POP 단말에만 보인다', () => {
   const service = (warehouseId: bigint | null, rows: TerminalProcessFlags[] = []) => new TerminalService({
     terminal_process: { findMany: async () => rows },
     terminal: { findUnique: async () => ({ plant_id: 1n, warehouse_id: warehouseId }) },
   } as unknown as PrismaService, {} as JwtService);
 
-  it('창고가 지정된 POP 단말에만 P-06-02 가 화면 목록에 있다 — 공정 설정과 무관', async () => {
-    // 공정 매핑이 0행이어도 창고가 있으면 보이고, 공정 플래그를 켜도 창고가 없으면 안 보인다.
+  it('공정이 0개인 창고 POP 에는 두 화면이 다 있고, 창고 없는 POP 에는 둘 다 없다', async () => {
     expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);
-    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => code !== 'P-06-02'));
-    expect(await service(null, [flags({ can_start_work: true, can_complete_work: true })]).accessibleScreenCodes(1)).not.toContain('P-06-02');
-    expect(await service(5n, [flags({ can_start_work: true })]).accessibleScreenCodes(1)).toContain('P-06-02');
+    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => code !== 'P-01-02' && code !== 'P-06-02'));
+  });
+
+  it.each(['P-01-02', 'P-06-02'])('%s 는 공정 설정과 무관하다 — 공정을 다 켜도 창고가 없으면 안 보이고, 창고가 있으면 공정과 함께 보인다', async (code) => {
+    const all = flags({ can_start_work: true, can_input_material: true, can_input_result: true, can_print_label: true, can_complete_work: true });
+    expect(await service(null, [all]).accessibleScreenCodes(1)).not.toContain(code);
+    expect(await service(5n, [all]).accessibleScreenCodes(1)).toContain(code);
+  });
+
+  it('⛔ 라벨 발행 공정이 있는 생산 POP 도 창고가 없으면 분할 LOT 라벨은 빠지고, 같은 플래그의 생산 라벨 화면은 남는다', async () => {
+    const codes = await service(null, [flags({ can_print_label: true })]).accessibleScreenCodes(1);
+    expect(codes).not.toContain('P-01-02');
+    expect(codes).toEqual(expect.arrayContaining(['P-04-08', 'P-06-03']));
   });
 });
