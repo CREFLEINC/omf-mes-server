@@ -72,11 +72,22 @@ export interface ProcessWrite {
 
 type ProcessRow = Prisma.processGetPayload<object>;
 
+/** 계약 `ProcessRoutingUsage` — 이 공정을 쓰는 라우팅(폐기 Rev 제외)의 건수와 예시. */
+export interface ProcessRoutingUsage {
+  routingCount: number;
+  examples: { routingId: number; routingCode: string; routingVersion: number; itemCode: string; statusCode: string }[];
+}
+
 export type ProcessResult = {
   process: ProcessView;
   editability: Editability;
+  routingUsage: ProcessRoutingUsage;
   versionNo: number;
 };
+
+/** 폐기된 Rev 는 다시 쓰이지 않아 「쓰는 라우팅」에서 뺀다 — 작성 중·확정 Rev 만 센다. */
+const OBSOLETE_ROUTING = 'OBSOLETE';
+const ROUTING_USAGE_EXAMPLES = 3;
 
 @Injectable()
 export class ProcessService {
@@ -118,7 +129,38 @@ export class ProcessService {
         reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
         referenceCount,
       },
+      routingUsage: await this.routingUsage(row.process_id),
       versionNo: row.version_no,
+    };
+  }
+
+  /**
+   * 사용 중지 확인 창이 「이 공정을 쓰는 라우팅이 N건」을 보이는 근거. 참조 건수(`editability`)는 단말·설비 등 다른 참조까지
+   * 세어 라우팅 건수로 쓸 수 없다. 중지는 막지 않는다 — 경고는 화면 몫이다.
+   */
+  private async routingUsage(processId: bigint): Promise<ProcessRoutingUsage> {
+    const where: Prisma.routingWhereInput = {
+      status_code: { not: OBSOLETE_ROUTING },
+      routing_operation: { some: { process_id: processId } },
+    };
+    const [routingCount, rows] = await Promise.all([
+      this.prisma.routing.count({ where }),
+      this.prisma.routing.findMany({
+        where,
+        orderBy: [{ routing_code: 'asc' }, { routing_version: 'asc' }],
+        take: ROUTING_USAGE_EXAMPLES,
+        select: { routing_id: true, routing_code: true, routing_version: true, status_code: true, item: { select: { item_code: true } } },
+      }),
+    ]);
+    return {
+      routingCount,
+      examples: rows.map((row) => ({
+        routingId: Number(row.routing_id),
+        routingCode: row.routing_code,
+        routingVersion: row.routing_version,
+        itemCode: row.item.item_code,
+        statusCode: row.status_code,
+      })),
     };
   }
 

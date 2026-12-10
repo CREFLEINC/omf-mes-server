@@ -183,6 +183,45 @@ describe('공정 마스터 (e2e)', () => {
     expect(renamed.body.processName).toBe('이름만 고침');
   });
 
+  it('상세가 이 공정을 쓰는 라우팅(폐기 Rev 제외) 건수와 예시를 준다 — 사용 중지 경고의 근거', async () => {
+    const { id } = await create(`${PREFIX}-RT`);
+    const unit = await prisma.uom.findFirstOrThrow({ select: { uom_id: true } });
+    const item = await prisma.item.create({
+      data: { item_code: `${PREFIX}-ITEM`, item_name: '라우팅 시험 품목', item_type_code: 'FINISHED', base_uom_id: unit.uom_id },
+    });
+    for (const [version, statusCode] of [[1, 'OBSOLETE'], [2, 'CONFIRMED'], [3, 'DRAFT']] as const) {
+      const routing = await prisma.routing.create({
+        data: { item_id: item.item_id, routing_code: `${PREFIX}-R`, routing_version: version, status_code: statusCode },
+      });
+      await prisma.routing_operation.create({
+        data: { routing_id: routing.routing_id, operation_seq: 10, process_id: id, operation_name: '시험 공정' },
+      });
+    }
+
+    const detail = await request(app.getHttpServer())
+      .get(`/api/mdm/processes/${id}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const validate = validator('GET /mdm/processes/{processId}');
+    expect(validate(detail.body)).toBe(true);
+    expect(detail.body.routingUsage).toEqual({
+      routingCount: 2,
+      examples: [
+        expect.objectContaining({ routingCode: `${PREFIX}-R`, routingVersion: 2, itemCode: `${PREFIX}-ITEM`, statusCode: 'CONFIRMED' }),
+        expect.objectContaining({ routingCode: `${PREFIX}-R`, routingVersion: 3, statusCode: 'DRAFT' }),
+      ],
+    });
+
+    // 중지는 막지 않는다 — 경고는 화면 몫이다.
+    const etag = (await detailOf(id)).etag;
+    await request(app.getHttpServer())
+      .post(`/api/mdm/processes/${id}:deactivate`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', etag)
+      .expect(200);
+  });
+
   it('⭐ 수정이 If-Match 를 쓰고, 낡은 값은 409 STALE_VERSION 이다', async () => {
     const { id, etag } = await create(`${PREFIX}-V`);
 
@@ -301,6 +340,9 @@ describe('공정 마스터 (e2e)', () => {
 
   async function cleanup(): Promise<void> {
     await prisma.cause_code.deleteMany({ where: { cause_code: { startsWith: PREFIX } } });
+    await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: { startsWith: PREFIX } } } });
+    await prisma.routing.deleteMany({ where: { routing_code: { startsWith: PREFIX } } });
+    await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
