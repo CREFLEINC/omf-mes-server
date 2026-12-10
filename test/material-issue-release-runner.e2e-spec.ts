@@ -149,7 +149,7 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
   it('US3-3 SC-002 두 인스턴스가 동시에 돌고 밀린 3일치가 있어도 요청마다 한 번만 배포', async () => {
     const stock = await line('P1', [['X', 1000]]);
     const made = [];
-    for (const weekday of [1, 2, 3, 4, 5, 1]) made.push(await waiting('P1', stock, 'X20', weekday));
+    for (const weekday of [1, 2, 3, 4, 5, 1]) made.push(await waiting('P1', { lineId: await fx.lineBeside(stock.lineId) }, 'X20', weekday));
     const ids = made.map((m) => m.requestId);
     // 출고 작업일을 사흘에 걸친 지난 날짜로 — 러너가 멈춰 있던 동안 밀린 것이다.
     const latest = made.map((m) => m.workDate).sort().at(-1) as string;
@@ -264,7 +264,7 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
     expect(first.deliveries.map((d) => d.next_attempt_at.toISOString())).toEqual([at(night.workDate, '07:00:00').toISOString()]);
 
     // 같은 출고 작업일의 요청이 07:00 이후에 배포되면(밀린 처리) Zalo 를 미루지 않는다 — 대기 행 기본값(쓴 순간)이다.
-    const late = await waiting('P1', stock, 'X20', 5);
+    const late = await waiting('P1', { lineId: await fx.lineBeside(stock.lineId) }, 'X20', 5);
     const writtenBefore = Date.now();
     await runner.tick(at(late.workDate, '07:30:00'));
     const second = await zalo(late.requestId);

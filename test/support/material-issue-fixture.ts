@@ -198,6 +198,20 @@ export class MaterialIssueFixture {
     ).production_line_id;
   }
 
+  /**
+   * 같은 부서(같은 생산창고)의 옆 라인. 같은 라인에 W/O 를 연달아 배포하면 뒤 W/O 가 앞 W/O 의 남는 봉지를 이관 예정으로
+   * 받는다(C안 · 사용자 결정 2026-12-10). 서로 따로 집는 W/O 가 필요한 시험이 쓴다.
+   */
+  async lineBeside(lineId: bigint): Promise<bigint> {
+    const line = await this.prisma.production_line.findUniqueOrThrow({ where: { production_line_id: lineId } });
+    return (await this.prisma.production_line.create({
+      data: {
+        plant_id: line.plant_id, line_code: `${line.line_code}-${++this.seq}`, line_name: line.line_name,
+        department_id: line.department_id, default_wip_location_id: line.default_wip_location_id,
+      },
+    })).production_line_id;
+  }
+
   /** 공장 현지 오늘에서 `days` 뒤의 다음 `weekday`(0 = 일). 출고 작업일이 미래가 되도록 7일 이상 띄운다. */
   nextWeekday(plantKey: string, weekday: number, atLeastDays = 7): string {
     const today = localDate(new Date(), this.plants[plantKey].timezone);

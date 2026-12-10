@@ -110,7 +110,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
 
   it('#469 집기 전 출고 예정은 지금 집을 수 있는 추천 LOT 만 · 집을 LOT 이 없으면 집을 LOT 없음(하나도 못 집음)', async () => {
     const { a, b, orderId, s } = await q1(false);
-    const first = await fx.released(s.lineId, 'X20');
+    const first = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     await fx.pickLot(first.orderId, b.lotNo).expect(200);
 
     const half = await fx.detail(orderId).expect(200);
@@ -135,7 +135,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
 
   it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {
     const { a, b, orderId, requestId, s } = await q1(false);
-    const other = await fx.released(s.lineId, 'X20');
+    const other = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     await fx.pickLot(other.orderId, b.lotNo).expect(200);
     await fx.pickLot(orderId, a.lotNo).expect(200);
     const detail = await fx.detail(orderId).expect(200);
@@ -161,7 +161,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
   it('Q13·US3-6 미리보기 뒤 B 를 다른 지시서가 집으면 409 COMPLETION_CHANGED + 새 목록(B 대신 C)', async () => {
     const { s, a, b, c, orderId } = await q1();
     const preview = await fx.preview(orderId).expect(200);
-    const other = await fx.released(s.lineId, 'X20');
+    const other = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     await fx.pickLot(other.orderId, b.lotNo).expect(200);
     const res = await fx.complete(orderId, { token: preview.body.token, confirmUnpicked: true }).expect(409);
     expect(res.body.code).toBe('COMPLETION_CHANGED');
@@ -238,7 +238,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
   });
   it('FR-016 · T044 출고 완료 뒤 수량 증량은 409 STATE_LOCKED — 출고 완료가 두 번 열리지 않는다', async () => {
     const { a, b, orderId, requestId, s } = await q1(false);
-    const other = await fx.released(s.lineId, 'X20');
+    const other = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     await fx.pickLot(other.orderId, b.lotNo).expect(200);
     await fx.pickLot(orderId, a.lotNo).expect(200);
     expect((await finish(orderId)).res.status).toBe(200);
@@ -262,7 +262,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(await listed(done.requestId)).toBe(fx.today);
 
     const short = await q1(false);
-    const other = await fx.released(short.s.lineId, 'X20');
+    const other = await fx.released(await fx.lineBeside(short.s.lineId), 'X20');
     await fx.pickLot(other.orderId, short.b.lotNo).expect(200);
     await fx.pickLot(short.orderId, short.a.lotNo).expect(200);
     await (await finish(short.orderId)).res;

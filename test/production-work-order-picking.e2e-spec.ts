@@ -357,6 +357,7 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
     await prisma.picking_line.deleteMany({ where: { picking_order: warehouseScope } });
     await prisma.picking_order.deleteMany({ where: warehouseScope });
     await prisma.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrderScope } });
+    await prisma.work_order_transfer_plan.deleteMany({ where: { to_work_order: workOrderScope.work_order } });
     await prisma.material_issue_request.deleteMany({ where: workOrderScope });
     await prisma.inventory_balance.deleteMany({ where: plantScope });
     await prisma.lot_hold.deleteMany({ where: { lot: plantScope } });

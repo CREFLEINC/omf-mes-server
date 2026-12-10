@@ -147,6 +147,7 @@ export class MaterialIssueReleaseRunner implements OnApplicationBootstrap, OnApp
 
   /**
    * 출고 작업일이 공장 오늘 이하인 대기 요청. 공장은 출발 창고의 공장이다. `retryBefore` 뒤에 실패한 건은 고르지 않는다.
+   * 같은 출고 작업일 안에서는 W/O 계획 시작 순이다 — 앞 W/O 봉지가 먼저 배정돼야 뒤 W/O 의 이관 예정을 잡는다(C안).
    * ⛔ 시간대 캐스팅이 없다 — 공장 오늘은 앱이 `timezone_code` 로 풀어 날짜 문자열로 넘긴다.
    */
   private async due(plantId: bigint, today: string, retryBefore: Date, tried: bigint[]): Promise<bigint[]> {
@@ -154,12 +155,13 @@ export class MaterialIssueReleaseRunner implements OnApplicationBootstrap, OnApp
       SELECT r.material_issue_request_id AS id
         FROM logistics.material_issue_request r
         JOIN mdm.warehouse w ON w.warehouse_id = r.source_warehouse_id
+        LEFT JOIN production.work_order wo ON wo.work_order_id = r.work_order_id
        WHERE r.status_code = 'WAITING'
          AND w.plant_id = ${plantId}
          AND r.issue_work_date <= ${today}::date
          AND (r.release_error_text IS NULL OR r.release_attempted_at IS NULL OR r.release_attempted_at < ${retryBefore})
          AND NOT (r.material_issue_request_id = ANY(${tried}::bigint[]))
-       ORDER BY r.issue_work_date, r.material_issue_request_id
+       ORDER BY r.issue_work_date, wo.planned_start_at NULLS LAST, r.material_issue_request_id
        LIMIT ${BATCH_SIZE}`;
     return rows.map((row) => row.id);
   }

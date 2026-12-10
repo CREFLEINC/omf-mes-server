@@ -1000,6 +1000,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     await prisma.picking_line.deleteMany({ where: { picking_order: warehouseScope } });
     await prisma.picking_order.deleteMany({ where: warehouseScope });
     await prisma.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrderScope } });
+    await prisma.work_order_transfer_plan.deleteMany({ where: { to_work_order: workOrderScope.work_order } });
     await prisma.material_issue_request.deleteMany({ where: workOrderScope });
     await prisma.inventory_balance.deleteMany({ where: plantScope });
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
