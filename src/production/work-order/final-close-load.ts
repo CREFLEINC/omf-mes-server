@@ -101,9 +101,9 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     materials = inputScan || backflushOnly ? inputMaterials(inputs, issues, returns, convert) : [...issueMaterials(issues, returns, convert), ...wip];
     wipMaterials = wip;
   } else {
-    // 자재 = 출고·받은 넘김 순서 + 채움, LOT 마다 반영 반납 + 폐기 + 보낸 넘김을 덜어 낸다(FR-019). 반제품은 반제품 대조 대상이면 «늘» 투입 기록(관리자 확인은 뒤 ·
+    // 자재 = 출고·받은 넘김 순서 + 채움, LOT 마다 반영 반납 + 폐기 + 퍼지 + 보낸 넘김을 덜어 낸다(FR-019). 반제품은 반제품 대조 대상이면 «늘» 투입 기록(관리자 확인은 뒤 ·
     // 018 FR-006·023 — 옛 자동 연결을 부르지 않는다), 아니면 지금 분기(020 FR-020 — 스캔 사용 = 투입, 미사용 = 옛 자동 연결).
-    const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped).plus(lot.tally.transferredOut)]));
+    const cut = new Map(issuedLots.lots.map((lot) => [lot.lotId, reflectedReturn(lot.tally).plus(lot.tally.scrapped).plus(lot.tally.purged ?? ZERO).plus(lot.tally.transferredOut)]));
     const wipInputs = inputs.filter((row) => row.lotTypeCode === WIP_LOT_TYPE);
     wipMaterials = inputScan || wipTarget ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
     materials = [...issueFillMaterials(issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE), fills, cut, convert), ...wipMaterials];
@@ -130,7 +130,7 @@ function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: Issued
   const lots: ReconcileLot[] = facts.lots.map((lot) => ({
     lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
     filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
-    transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut,
+    transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut, purged: lot.tally.purged ?? ZERO,
   }));
   const rows = reconcileRows(expected, lots, RETURN_TOLERANCE_PCT);
   return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };

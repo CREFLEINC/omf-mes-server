@@ -77,12 +77,13 @@ export function inputUnconfirmed(lot: LotTally, scope: { inputScan: boolean; rec
 }
 
 /**
- * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 ≤ 출고).
- * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 현장 반납」, 폐기는 남은 양이다.
+ * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 + 퍼지 ≤ 출고).
+ * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 퍼지 − 현장 반납」, 폐기는 남은 양이다.
  */
 export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Prisma.Decimal {
-  if (reflectedReturn(lot).plus(lot.scrapped).greaterThan(heldQty(lot))) return ZERO;
-  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(lot.scrapped).minus(lot.fieldReturn));
+  const discarded = lot.scrapped.plus(lot.purged ?? ZERO);
+  if (reflectedReturn(lot).plus(discarded).greaterThan(heldQty(lot))) return ZERO;
+  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(discarded).minus(lot.fieldReturn));
 }
 
 /** 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`. */

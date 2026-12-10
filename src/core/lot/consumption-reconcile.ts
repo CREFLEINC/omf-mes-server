@@ -6,7 +6,7 @@ import type { WipShortageBlocker } from './wip-reconcile';
  * 최종 마감 소모 대조(피처 020 FR-001~004·022b · state-model §3) — 자재 품목마다 기대 소모와 실제 소모를 견주고 막힘을 가른다.
  *
  * - 기대 = BOM 개당 소모량 × 실적 합(재고 단위, 줄마다 올림 뒤 합 — 호출자가 셈). 재고 단위로 못 바꾸면 `null` → 환산 불가.
- * - 실제 = Σ LOT 남은 양(출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
+ * - 실제 = Σ LOT 남은 양(출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 − 퍼지, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
  * - 판정은 허용 오차 0 이다 — 차이가 0 이 아니면 SURPLUS·SHORTAGE 다. 다만 모자람이 허용량(기대 × 자재 반납 허용 %) 안이면
  *   최종 마감을 막지 않는다(사용자 결정 2026-12-10) — 반납 입고가 허용 % 만큼 더 받으므로 대조도 그만큼 덜 쓴 것을 받는다.
  *   판정 값은 SHORTAGE 그대로 둔다 — 채움은 SHORTAGE 일 때만 받고, 화면은 차이를 그대로 보인다.
@@ -28,6 +28,8 @@ export interface ReconcileLot {
   /** W/O 자재 넘김(사용자 결정 2026-12-10) — 없으면 0. `remaining` 은 이미 이것을 반영한 값이다. */
   transferredIn?: Prisma.Decimal;
   transferredOut?: Prisma.Decimal;
+  /** POP 퍼지(사용자 결정 2026-12-11) — 없으면 0. `remaining` 은 이미 이것을 뺀 값이다. */
+  purged?: Prisma.Decimal;
 }
 
 export interface ReconcileRow {
@@ -36,6 +38,7 @@ export interface ReconcileRow {
   issuedQty: Prisma.Decimal;
   returnedQty: Prisma.Decimal;
   scrappedQty: Prisma.Decimal;
+  purgedQty: Prisma.Decimal;
   filledQty: Prisma.Decimal;
   transferredInQty: Prisma.Decimal;
   transferredOutQty: Prisma.Decimal;
@@ -83,6 +86,7 @@ export function reconcileRows(
     const { diff, judgement } = judge(expectedQty, actualQty);
     return {
       itemId, expectedQty, issuedQty: sum((lot) => lot.issued), returnedQty: sum((lot) => lot.returned), scrappedQty: sum((lot) => lot.scrapped),
+      purgedQty: sum((lot) => lot.purged ?? ZERO),
       filledQty: sum((lot) => lot.filled), transferredInQty: sum((lot) => lot.transferredIn ?? ZERO),
       transferredOutQty: sum((lot) => lot.transferredOut ?? ZERO), actualQty, diffQty: diff, judgement,
       toleranceQty: expectedQty === null ? ZERO : expectedQty.times(tolerancePct).dividedBy(100),
