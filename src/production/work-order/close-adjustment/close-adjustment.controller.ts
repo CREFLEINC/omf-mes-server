@@ -10,7 +10,7 @@ import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLotRow, issuedLotRow } from '../issued-lots';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
-import { leftoverByLot, surplusOf } from './leftover';
+import { leftoverByLot, surplusOf, transferPlanByLot } from './leftover';
 import { TransferPlanSettleService, TransferPlanSettledRow } from './transfer-plan-settle.service';
 import { TransferTargetsView, transferTargets } from './transfer-targets';
 
@@ -35,7 +35,13 @@ export class CloseAdjustmentController {
     // 남는 양(leftoverQty)은 최종 마감 대조의 품목 남는 양을 나눈 것이라 대조 셈을 함께 읽는다 — transfer-targets 의 surplusQty 와 같은 값이다.
     const { issuedLots, reconcile } = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
     const leftover = leftoverByLot(issuedLots.lots, (itemId) => surplusOf(reconcile, itemId));
-    return { items: issuedLots.lots.map((lot) => issuedLotRow(lot, issuedLots, leftover.get(lot.lotId))) };
+    const plans = await transferPlanByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
+    return {
+      items: issuedLots.lots.map((lot) => {
+        const plan = plans.get(lot.lotId);
+        return { ...issuedLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }) };
+      }),
+    };
   }
 
   @Get(':workOrderId/transfer-targets')

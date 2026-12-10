@@ -131,6 +131,18 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
     expect(await bags(enough.b)).toEqual([]);
   });
 
+  it('A 출고 LOT 줄에 이관 예정(받을 W/O · LOT 에 나눈 예정 양)이 실리고, [마침] 뒤에는 빠진다', async () => {
+    const { a, b } = await chain();
+    const lotId = await issue(a);
+    const lots = async () => (await fx.http().get(`/api/production/work-orders/${a}/issued-lots`).set('Cookie', final).expect(200)).body.items;
+    const no = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: b } })).work_order_no;
+    expect(await lots()).toEqual([expect.objectContaining({
+      lotId: Number(lotId), transferPlan: { transferPlanId: expect.any(Number), toWorkOrderId: Number(b), toWorkOrderNo: no, plannedQty: 30 },
+    })]);
+    await settle(a, final).expect(200);
+    expect((await lots())[0]).not.toHaveProperty('transferPlan');
+  });
+
   it('B 작업 시작 — [마침] 이 없어도 예정을 닫고 B 가 다시 집는다', async () => {
     const { b } = await chain();
     const terminal = await pop(b);
