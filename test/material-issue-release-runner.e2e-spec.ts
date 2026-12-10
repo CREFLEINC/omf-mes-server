@@ -5,11 +5,17 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import Ajv2020 from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { issueWorkDate } from '../src/core/calendar/issue-work-date';
+import { addDays } from '../src/core/calendar/working-day';
 import { dynamicShortages } from '../src/core/material-issue/planned-stock';
 import { MaterialIssueReleaser } from '../src/core/material-issue/release-request';
 import { NumberingService } from '../src/core/numbering';
@@ -18,7 +24,7 @@ import {
   MATERIAL_ISSUE_RELEASE_LEASE,
   MaterialIssueReleaseRunner,
 } from '../src/logistics/material-issue-request/material-issue-release.runner';
-import { zonedToUtc } from '../src/planning/production-plan/plan-window';
+import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ItemKey, MaterialIssueFixture } from './support/material-issue-fixture';
 
@@ -26,6 +32,15 @@ const PREFIX = `MIR${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
 const SEOUL = 'Asia/Seoul';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SETTINGS = '/api/logistics/material-issue-release-settings';
+
+const ajv = new Ajv2020({ strict: false, allErrors: true });
+addFormats(ajv);
+for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
+ajv.addSchema(JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object, 'https://omf-mes.invalid/contract');
+const settingSchema = (name: string) => ajv.compile({ $ref: `https://omf-mes.invalid/contract#/components/schemas/${name}` });
+const setting200 = settingSchema('MaterialIssueReleaseSetting');
+const result200 = settingSchema('MaterialIssueReleaseSettingResult');
 
 describe('00:00 출고 요청 배포 러너 (e2e)', () => {
   let app: INestApplication;
@@ -49,6 +64,16 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
     await prisma.operation_policy.create({
       data: { policy_code: 'WEEKLY_WORKING_DAYS', plant_id: fx.ids.p6, value_numeric: 6, effective_from: new Date('2026-01-01T00:00:00Z') },
     });
+    // 0시 자동 배포는 공장마다 켠다 — 위 공장들은 켜 두고, 아래 공장들은 켜고 끄기를 본다.
+    await prisma.material_issue_release_setting.createMany({
+      data: [fx.ids.p1, fx.ids.p2, fx.ids.p6].map((plant_id) => ({ plant_id, auto_enabled: true, auto_from: new Date('2026-01-01T00:00:00Z') })),
+    });
+    fx.ids.p3 = await fx.plant('P3', HANOI);
+    fx.ids.p4 = await fx.plant('P4', HANOI);
+    fx.ids.p5 = await fx.plant('P5', HANOI);
+    // 켜고 끄기는 생산 창고 보충 화면(W-02-12) 몫이다.
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-12' } });
   });
 
   afterAll(async () => {
@@ -246,5 +271,81 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
     expect(second.deliveries).toHaveLength(1);
     expect(second.deliveries[0].next_attempt_at.getTime()).toBeGreaterThanOrEqual(writtenBefore - 1000);
     expect(second.deliveries[0].next_attempt_at.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
+  it('켜지 않은 공장은 배포하지 않고, 켠 공장은 시작일 00:00 부터 배포한다', async () => {
+    const off = await waiting('P3', await line('P3', [['X', 100]]), 'X20', 3);
+    const later = await waiting('P4', await line('P4', [['X', 100]]), 'X20', 3);
+    const nextDay = addDays(later.workDate, 1);
+    await prisma.material_issue_release_setting.create({ data: { plant_id: fx.ids.p4, auto_enabled: true, auto_from: new Date(`${nextDay}T00:00:00Z`) } });
+
+    await runner.tick(at(later.workDate, '00:00:30'));
+    expect([await status(off.requestId), await status(later.requestId)]).toEqual(['WAITING', 'WAITING']);
+
+    await runner.tick(at(nextDay, '00:00:30'));
+    expect([await status(off.requestId), await status(later.requestId)]).toEqual(['WAITING', 'REGISTERED']);
+  });
+
+  describe('켜고 끄기 API', () => {
+    const today = () => localDate(new Date(), HANOI);
+    const read = async () => {
+      const res = await request(app.getHttpServer()).get(SETTINGS).query({ plantId: String(fx.ids.p5) }).set('Cookie', fx.cookie).expect(200);
+      expect(setting200(res.body)).toBe(true);
+      return res.body;
+    };
+    const put = (body: object) =>
+      request(app.getHttpServer()).put(`${SETTINGS}/plants/${fx.ids.p5}`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send(body);
+    /** 출고 작업일을 어제로 — 0시가 지나도록 꺼져 있던 공장의 밀린 요청이다. */
+    const overdue = async (at: { lineId: bigint }) => {
+      const made = await waiting('P5', at, 'X20', 2);
+      await prisma.material_issue_request.update({
+        where: { material_issue_request_id: made.requestId },
+        data: { issue_work_date: new Date(`${addDays(today(), -1)}T00:00:00Z`) },
+      });
+      return made.requestId;
+    };
+
+    it('NOW — 오늘부터 켜고 밀린 대기 요청을 지금 배포한다(최근 실패 건도 다시) · 실패는 세고 남긴다 · 작업일 전 요청은 그대로', async () => {
+      const good = await line('P5', [['X', 1000]]);
+      const fresh = await overdue(good);
+      const failedRecently = await overdue(good);
+      await prisma.material_issue_request.update({
+        where: { material_issue_request_id: failedRecently },
+        data: { release_error_text: '앞 회차 실패', release_attempted_at: new Date() },
+      });
+      const notYet = (await waiting('P5', good, 'X20', 4)).requestId;
+      // 둘째 라인이 생산 창고를 가져간 뒤 첫 창고를 사용 중지 — 그 창고에서 출발하는 요청은 배포에 실패한다.
+      const bad = await line('P5', [['X', 100]]);
+      const broken = await overdue(bad);
+      await prisma.warehouse.update({ where: { warehouse_id: bad.warehouseId }, data: { is_active: false } });
+
+      const before = await read();
+      expect(before).toMatchObject({ autoEnabled: false, autoFrom: null, versionNo: 0, changedByName: null, overdueWaitingCount: 3 });
+
+      const res = await put({ enabled: true, start: 'NOW', versionNo: 0 }).expect(200);
+
+      expect(result200(res.body)).toBe(true);
+      expect(res.body).toMatchObject({
+        autoEnabled: true, autoFrom: today(), versionNo: 1, changedByName: '출고요청시험',
+        release: { releasedCount: 2, failedCount: 1 }, overdueWaitingCount: 1,
+      });
+      expect([await status(fresh), await status(failedRecently), await status(broken), await status(notYet)]).toEqual(['REGISTERED', 'REGISTERED', 'WAITING', 'WAITING']);
+      expect((await fx.pickings(fresh))[0].created_by).toBe(fx.ids.user);
+      const failed = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: broken } });
+      expect(failed.release_error_text).toContain('사용 중지');
+      await prisma.warehouse.update({ where: { warehouse_id: bad.warehouseId }, data: { is_active: true } });
+    });
+
+    it('끄면 시작일이 지워지고, TOMORROW 는 내일부터 켜며 지금은 배포하지 않는다', async () => {
+      const off = await put({ enabled: false, versionNo: (await read()).versionNo }).expect(200);
+      expect(off.body).toMatchObject({ autoEnabled: false, autoFrom: null, release: null });
+      const pending = await overdue(await line('P5', [['X', 100]]));
+
+      const on = await put({ enabled: true, start: 'TOMORROW', versionNo: off.body.versionNo }).expect(200);
+
+      expect(on.body).toMatchObject({ autoEnabled: true, autoFrom: addDays(today(), 1), release: null });
+      await runner.tick(new Date());
+      expect(await status(pending)).toBe('WAITING');
+    });
   });
 });

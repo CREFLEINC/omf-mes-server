@@ -284,6 +284,7 @@ export class MaterialIssueFixture {
     await p.location.deleteMany({ where: warehouse });
     await p.warehouse.deleteMany({ where: { warehouse_code: { startsWith: prefix } } });
     await p.operation_policy.deleteMany({ where: plant });
+    await p.material_issue_release_setting.deleteMany({ where: plant });
     await p.bom_component.deleteMany({ where: { bom: { bom_code: { startsWith: prefix } } } });
     await p.bom.deleteMany({ where: { bom_code: { startsWith: prefix } } });
     await p.routing_operation.deleteMany({ where: { routing: { routing_code: { startsWith: prefix } } } });

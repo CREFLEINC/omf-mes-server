@@ -58,6 +58,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'PUT /logistics/replenishment-settings/warehouses/{warehouseId}/auto': ['W-02-12'],
   // 창고별 기록(실행 · 설정 변경) — 그 화면의 기록 창이다.
   'GET /logistics/replenishment-settings/warehouses/{warehouseId}/history': ['W-02-12'],
+  // 출고 요청 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10) — 출고 요청 현황(W-02-11)은 상태만 보고, 바꾸는 것은 생산 창고 보충 화면이다.
+  'GET /logistics/material-issue-release-settings': ['W-02-11', 'W-02-12'],
+  'PUT /logistics/material-issue-release-settings/plants/{plantId}': ['W-02-12'],
   // 쓸 수 있는 양 — W-02-10 품목 줄의 남은 수량(omf-all-around#232).
   'GET /logistics/material-issue-requests/free-stock': ['W-02-10'],
 

@@ -18888,6 +18888,193 @@
      }
     }
    }
+  },
+  "/logistics/material-issue-release-settings": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "출고 요청 0시 자동 배포 설정",
+    "description": "공장 하나의 0시 자동 배포 켜짐 · 시작일 · 서버 비상 스위치 · 밀린 대기 요청 수. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "설정",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialIssueReleaseSetting"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-11(출고 요청 현황) 또는 W-02-12(생산 창고 보충). 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-issue-release-settings/plants/{plantId}": {
+   "parameters": [
+    {
+     "name": "plantId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "put": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "출고 요청 0시 자동 배포 켜고 끄기",
+    "description": "공장마다 0시 자동 배포를 켜고 끈다. 환경값 MATERIAL_ISSUE_RELEASE_ENABLED 는 서버 전체 비상 스위치로 남는다(serverEnabled). 켜면 autoFrom 부터 공장 현지 00:00 에 출고 작업일이 된 대기 요청을 배포한다 — NOW 는 오늘, TOMORROW 는 내일. NOW 는 켜기를 저장하고 밀린 대기 요청을 지금 배포한다(비상 스위치와 상관없다). 실패한 요청은 그 요청의 배포 실패로 남는다. 끄면 autoFrom 이 null 이 된다. W/O 배포 · 수동 요청 · 출고 작업일을 오늘로 바꾸는 수정의 바로 배포는 이 설정과 상관없다. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MaterialIssueReleaseSettingUpdate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "저장한 설정과 지금 배포 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialIssueReleaseSettingResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "REQUIRED(start — 켤 때) · INVALID(start — 끌 때)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-12(생산 창고 보충). 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌(conflictCause — 다시 읽으면 풀림)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/ConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -36322,6 +36509,175 @@
      }
     },
     "description": "생산 창고 기록 창의 한 줄 — 실행 또는 설정 변경. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 · 자동 보충 켜고 끄기(사용자 결정 2026-12-10)"
+   },
+   "MaterialIssueReleaseSetting": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "autoEnabled",
+     "autoFrom",
+     "changedAt",
+     "changedByName",
+     "versionNo",
+     "serverEnabled",
+     "overdueWaitingCount"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "autoEnabled": {
+      "type": "boolean",
+      "description": "이 공장의 0시 자동 배포가 켜져 있는가. 설정을 한 번도 하지 않은 공장은 false"
+     },
+     "autoFrom": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "이 공장 현지 날짜부터 0시에 배포한다. 꺼져 있으면 null"
+     },
+     "changedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "마지막으로 켜거나 끈 일시"
+     },
+     "changedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "마지막으로 켜거나 끈 사람"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "저장 때 그대로 돌려보낸다. 설정을 한 번도 하지 않은 공장은 0"
+     },
+     "serverEnabled": {
+      "type": "boolean",
+      "description": "서버 전체 비상 스위치(환경값 MATERIAL_ISSUE_RELEASE_ENABLED). false 면 켠 공장도 0시에 배포하지 않는다 — 「지금 배포」는 상관없이 돈다"
+     },
+     "overdueWaitingCount": {
+      "type": "integer",
+      "description": "출고 작업일이 공장 오늘 이하인 대기(WAITING) 요청 수 — 출발 창고의 공장 기준. 켜면 배포될 밀린 요청이다"
+     }
+    },
+    "description": "공장 하나의 출고 요청 0시 자동 배포 설정. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)"
+   },
+   "MaterialIssueReleaseSettingUpdate": {
+    "type": "object",
+    "required": [
+     "enabled",
+     "versionNo"
+    ],
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "start": {
+      "type": "string",
+      "enum": [
+       "NOW",
+       "TOMORROW"
+      ],
+      "description": "켤 때만 보낸다(끌 때 보내면 400). NOW = 오늘부터 켜고 밀린 대기 요청을 지금 배포 · TOMORROW = 내일 0시부터(밀린 요청도 그때 함께 배포)"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "GET 의 versionNo. 설정을 한 번도 하지 않은 공장은 0"
+     }
+    },
+    "description": "0시 자동 배포 켜고 끄기. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)"
+   },
+   "MaterialIssueReleaseSettingResult": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "autoEnabled",
+     "autoFrom",
+     "changedAt",
+     "changedByName",
+     "versionNo",
+     "serverEnabled",
+     "overdueWaitingCount",
+     "release"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "autoEnabled": {
+      "type": "boolean",
+      "description": "이 공장의 0시 자동 배포가 켜져 있는가. 설정을 한 번도 하지 않은 공장은 false"
+     },
+     "autoFrom": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "이 공장 현지 날짜부터 0시에 배포한다. 꺼져 있으면 null"
+     },
+     "changedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "마지막으로 켜거나 끈 일시"
+     },
+     "changedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "마지막으로 켜거나 끈 사람"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "저장 때 그대로 돌려보낸다. 설정을 한 번도 하지 않은 공장은 0"
+     },
+     "serverEnabled": {
+      "type": "boolean",
+      "description": "서버 전체 비상 스위치(환경값 MATERIAL_ISSUE_RELEASE_ENABLED). false 면 켠 공장도 0시에 배포하지 않는다 — 「지금 배포」는 상관없이 돈다"
+     },
+     "overdueWaitingCount": {
+      "type": "integer",
+      "description": "출고 작업일이 공장 오늘 이하인 대기(WAITING) 요청 수 — 출발 창고의 공장 기준. 켜면 배포될 밀린 요청이다"
+     },
+     "release": {
+      "oneOf": [
+       {
+        "type": "object",
+        "required": [
+         "releasedCount",
+         "failedCount"
+        ],
+        "properties": {
+         "releasedCount": {
+          "type": "integer",
+          "description": "지금 배포한 요청 수"
+         },
+         "failedCount": {
+          "type": "integer",
+          "description": "배포에 실패한 요청 수 — 원인은 그 요청의 배포 실패(releaseErrorText)에 남는다"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "NOW 일 때만 — 밀린 대기 요청을 지금 배포한 결과. 다른 작업이 쥐고 있던 요청은 어느 쪽에도 세지 않는다(다음 회차가 고른다)"
+     }
+    },
+    "description": "저장한 설정(GET 과 같은 칸)과 지금 배포 결과. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)"
    }
   },
   "securitySchemes": {
