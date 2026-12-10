@@ -48,3 +48,25 @@ describe('창고 보충 요청 만들기 — 상한·분할 (피처 004)', () =>
     expect(skipped).toEqual([]);
   });
 });
+
+describe('창고 보충 요청 — 소포장 맞춤', () => {
+  const packages = new Map([[10n, { size: d(100), stockUomId: 1n, packageUomId: null }]]);
+
+  it('가용이 넉넉하면 소포장 배수로 맞춰 요청하고 부족은 없다', () => {
+    const { kept } = planLines([line(10n, 250, 1n)], new Map([[pairKey(1n, 10n), d(1000)]]), new Map(), packages);
+    expect(qty(kept)).toEqual([[10n, 1n, 300, 0]]);
+    expect(kept[0].packageQty?.toNumber()).toBe(100);
+  });
+
+  it('맞춘 양보다 가용이 작으면 가용까지 — 부족은 필요 수량 기준이라 맞춤 때문에 생기지 않는다', () => {
+    const { kept } = planLines([line(10n, 250, 1n)], new Map([[pairKey(1n, 10n), d(280)]]), new Map(), packages);
+    expect(qty(kept)).toEqual([[10n, 1n, 280, 0]]);
+    expect(kept[0].packageQty?.toNumber()).toBe(100);
+  });
+
+  it('가용이 필요 수량보다 작으면 가용까지, 모자란 양만 부족이고 맞춤 표시는 없다', () => {
+    const { kept } = planLines([line(10n, 250, 1n)], new Map([[pairKey(1n, 10n), d(200)]]), new Map(), packages);
+    expect(qty(kept)).toEqual([[10n, 1n, 200, 50]]);
+    expect(kept[0].packageQty ?? null).toBeNull();
+  });
+});

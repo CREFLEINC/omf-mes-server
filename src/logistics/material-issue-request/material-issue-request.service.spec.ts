@@ -38,7 +38,7 @@ function stub(options: { status?: string; reasonCodes?: string[] } = {}) {
     location: { count: async () => 1 },
     // 가용 재고가 없다 — 피킹 지시는 0건이다(피킹 규칙은 `core/picking` spec).
     inventory_balance: { findMany: async () => [] },
-    item: { findMany: async () => [{ item_id: 10n }] },
+    item: { findMany: async (args?: { where?: { default_package_count?: unknown } }) => (args?.where?.default_package_count === undefined ? [{ item_id: 10n }] : []) },
     uom: { findMany: async () => [{ uom_id: 20n }] },
     bom_component: { findMany: async () => [] },
     // 품목 기본 단위를 모르면 줄 단위를 그대로 둔다 — 단위 환산은 `core/bom/stock-uom.spec.ts` 가 본다.

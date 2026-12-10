@@ -333,6 +333,31 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
     expect(after - before).toBe(1);
   });
 
+  it('소포장으로 맞춘 양을 배정이 채우지 못하면 필요 수량으로 돌아간다 — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
+    // LOT 기본 크기 70 ÷ 패키징 7 = 소포장 10 — 7 은 10 으로 맞추지만 B 는 집을 재고가 없어 7 로 돌아간다.
+    await prisma.item.update({
+      where: { item_id: ids.componentItemB },
+      data: { default_production_lot_size: 70, default_lot_storage_uom_id: ids.uom, default_package_count: 7, default_package_uom_id: ids.uom },
+    });
+    try {
+      const response = await post(createBody()).expect(201);
+
+      expect(response.body.lines[0]).toMatchObject({ requestedQty: 12, requiredQty: null, packageQty: null });
+      expect(response.body.lines[1]).toMatchObject({ requestedQty: 7, requiredQty: null, packageQty: null });
+      const planned = await prisma.picking_line.aggregate({
+        where: { material_issue_request_line_id: BigInt(response.body.lines[1].materialIssueRequestLineId) },
+        _sum: { planned_qty: true },
+      });
+      // 피킹 계획은 요청을 넘지 않는다 — 출고 ≤ 요청 규칙을 건드리지 않는다.
+      expect(Number(planned._sum.planned_qty ?? 0)).toBeLessThanOrEqual(7);
+    } finally {
+      await prisma.item.update({
+        where: { item_id: ids.componentItemB },
+        data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+      });
+    }
+  });
+
   it('⛔ 요청 발행이 inventory_reservation 을 만들지 않는다', async () => {
     // 예약을 «거는» 자리를 계약이 정하지 않았다 — 지어내지 않는다(§5 · 문의 045).
     await post(createBody()).expect(201);

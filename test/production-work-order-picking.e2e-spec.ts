@@ -83,6 +83,74 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
       .expect(200);
   });
 
+  it('배포 — 소포장 정보가 있는 자재는 요청 수량을 소포장 배수로 맞추고 피킹 줄도 그 값을 낸다', async () => {
+    // B 소요 100, LOT 기본 크기 90 ÷ 패키징 3 = 소포장 30 → 요청 120.
+    await prisma.item.update({
+      where: { item_id: ids.itemB },
+      data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 3, default_package_uom_id: ids.uom },
+    });
+    try {
+      const workOrderId = await workOrder(ids.operation1);
+      await release(workOrderId).expect(200);
+
+      const [issue] = await prisma.material_issue_request.findMany({
+        where: { work_order_id: workOrderId },
+        include: { material_issue_request_line: true },
+      });
+      const lineB = issue.material_issue_request_line.find((line) => line.item_id === ids.itemB);
+      expect([lineB?.requested_qty.toNumber(), lineB?.required_qty?.toNumber(), lineB?.package_qty?.toNumber()]).toEqual([120, 100, 30]);
+      const lineA = issue.material_issue_request_line.find((line) => line.item_id === ids.itemA);
+      expect([lineA?.requested_qty.toNumber(), lineA?.required_qty, lineA?.package_qty]).toEqual([200, null, null]);
+
+      const order = await prisma.picking_order.findFirstOrThrow({
+        where: { source_document_id: issue.material_issue_request_id, warehouse_id: ids.materialWh2 },
+      });
+      const detail = await request(app.getHttpServer())
+        .get(`/api/logistics/picking-orders/${order.picking_order_id}`)
+        .set('Authorization', `Bearer ${mobileToken}`)
+        .expect(200);
+      const pickLines = detail.body.lines as { plannedQty: number; requiredQty: number | null; packageQty: number | null }[];
+      expect(pickLines.every((line) => line.requiredQty === 100 && line.packageQty === 30)).toBe(true);
+      expect(pickLines.reduce((sum, line) => sum + line.plannedQty, 0)).toBeLessThanOrEqual(120);
+    } finally {
+      await prisma.item.update({
+        where: { item_id: ids.itemB },
+        data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+      });
+    }
+  });
+
+  it('배포 — 재고가 맞춘 수량에 못 미치면 요청은 max(필요, 배정량) — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
+    // B 소요 100, 소포장 1000 → 맞춤 1000 이지만 B 재고는 그보다 적다.
+    await prisma.item.update({
+      where: { item_id: ids.itemB },
+      data: { default_production_lot_size: 1000, default_lot_storage_uom_id: ids.uom, default_package_count: 1, default_package_uom_id: ids.uom },
+    });
+    try {
+      const workOrderId = await workOrder(ids.operation1);
+      await release(workOrderId).expect(200);
+
+      const [issue] = await prisma.material_issue_request.findMany({
+        where: { work_order_id: workOrderId },
+        include: { material_issue_request_line: true },
+      });
+      const lineB = issue.material_issue_request_line.find((line) => line.item_id === ids.itemB);
+      const planned = await prisma.picking_line.aggregate({
+        where: { material_issue_request_line_id: lineB?.material_issue_request_line_id },
+        _sum: { planned_qty: true },
+      });
+      const allocated = Number(planned._sum.planned_qty ?? 0);
+      expect(allocated).toBeLessThan(1000);
+      expect(lineB?.requested_qty.toNumber()).toBe(Math.max(100, allocated));
+      expect(lineB?.required_qty?.toNumber() ?? null).toBe(allocated > 100 ? 100 : null);
+    } finally {
+      await prisma.item.update({
+        where: { item_id: ids.itemB },
+        data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+      });
+    }
+  });
+
   it('배포 — 모든 라인이 결품이면 출고요청만 서고 피킹 헤더는 없다', async () => {
     const workOrderId = await workOrder(ids.operation2);
     await release(workOrderId).expect(200);

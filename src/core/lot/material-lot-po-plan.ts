@@ -95,7 +95,7 @@ function restLotOf(lineId: bigint, rest: Prisma.Decimal, packSize: Prisma.Decima
  * 품목 저장(W-06-05 `assertPackageDefault`)이 환산까지 넣어 이런 기본값을 막으므로, 여기에 오는 것은 그 검사 전에 저장된 옛 데이터이거나
  * 저장 뒤 환산 비율이 바뀐 경우뿐이다. 그때도 생성을 멈추지 않고 작업자가 출력 전 수정(FR-016)으로 패키징을 붙인다.
  */
-function packageSizeOf(defaults: MaterialLotDefaults): Prisma.Decimal | null {
+export function packageSizeOf(defaults: MaterialLotDefaults): Prisma.Decimal | null {
   if (defaults.packageCount === null) return null;
   const packSize = defaults.lotQty.dividedBy(defaults.packageCount).toDecimalPlaces(6);
   return packSize.times(defaults.packageCount).equals(defaults.lotQty) ? packSize : null;

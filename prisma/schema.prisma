@@ -1167,6 +1167,8 @@ model material_issue_request_line {
   created_at                     DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                     BigInt?
   whole_lot                      Boolean                @default(false)
+  required_qty                   Decimal?               @db.Decimal(20, 6)
+  package_qty                    Decimal?               @db.Decimal(20, 6)
   bom_component                  bom_component?         @relation(fields: [bom_component_id], references: [bom_component_id], onDelete: NoAction, onUpdate: NoAction)
   item                           item                   @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request         material_issue_request @relation(fields: [material_issue_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)

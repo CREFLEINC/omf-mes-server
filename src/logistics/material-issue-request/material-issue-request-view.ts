@@ -82,6 +82,8 @@ export function materialIssueRequestLineView(
     bomComponentId: id(row.bom_component_id),
     itemId: Number(row.item_id),
     requestedQty: Number(row.requested_qty),
+    requiredQty: row.required_qty === null ? null : Number(row.required_qty),
+    packageQty: row.package_qty === null ? null : Number(row.package_qty),
     // 출고 전기가 올린다(P-16 · 문의 046 해소) — 피킹 라인이 요청 라인을 가리킬 때만이다.
     // `shortage` 의 기출고는 여전히 출고 전표 축으로 센다(축이 다르다 · `shortage.service.ts`).
     issuedQty: Number(row.issued_qty),
