@@ -9,12 +9,14 @@ import { PICKABLE_BALANCE } from '../picking/picking-generation';
  * 줄의 예정 = `requested_qty − 그 줄을 가리키는 취소 안 된 피킹 줄의 picked_qty 합 − 받은 넘김으로 채워진 양`. 집은 양은 이미 잔액의
  * `available_qty` 에서 빠지므로(피킹이 `picked_qty` 를 올리고 출고가 `on_hand` 를 내린다) 빼야 이중 차감이 없다.
  * 받은 넘김(W/O 자재 넘김 · 사용자 결정 2026-12-10)은 다른 W/O 가 라인에 남긴 자재라 창고에서 더 나갈 것이 없다.
+ * 받을 이관 예정(C안 · 같은 날 결정)도 같다 — 바로 앞 W/O 가 남길 양이라 아직 실제 이관으로 바뀌지 않은 만큼 뺀다.
  * 출발 창고가 없는 요청(이 기능 전 · 생산 창고 없는 공장)과 닫힌 요청(W/O 취소·마감)은 넣지 않는다.
  */
 
 export const ACTIVE_REQUEST_STATUSES = ['WAITING', 'REGISTERED'];
 const PICKING_CANCELLED = 'CANCELLED';
 const TRANSFER = 'TRANSFER';
+const PLAN_LIVE = 'PLANNED';
 const ZERO = new Prisma.Decimal(0);
 
 export interface PlannedLine {
@@ -52,7 +54,7 @@ export function openQty(requested: Prisma.Decimal, picked: Prisma.Decimal): Pris
 /** (W/O, 품목, 단위) 열쇠 — 넘김 수량은 LOT 재고 단위라 요청 줄 단위와 같을 때만 견준다(배포가 요청 줄을 재고 단위로 만든다). */
 export const transferKey = (workOrderId: bigint, itemId: bigint, uomId: bigint | null): string => `${workOrderId}:${itemId}:${uomId}`;
 
-type TransferDb = Pick<Prisma.TransactionClient, 'work_order_close_adjustment' | 'material_issue_request_line'>;
+type TransferDb = Pick<Prisma.TransactionClient, 'work_order_close_adjustment' | 'material_issue_request_line' | 'work_order_transfer_plan'>;
 
 /** W/O 가 품목마다 넘겨받은 양(취소 안 된 넘김 합) — 열쇠는 `transferKey`. */
 export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
@@ -67,12 +69,46 @@ export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close
 }
 
 /**
- * 요청 줄마다 받은 넘김으로 채워진 양 — W/O 가 그 품목으로 넘겨받은 양을 그 W/O 의 활성 요청 줄에 줄 id 순으로, 줄마다
+ * W/O 가 품목마다 받을 이관 예정 가운데 아직 실제 이관으로 바뀌지 않은 양 — 살아 있는 예정마다 「예정 − 같은 두 W/O · 품목의
+ * 실제 이관(취소 안 된 것)」, 0 아래는 0. 실제 이관은 `receivedTransferQty` 가 따로 세므로 둘을 더해도 겹치지 않는다. 열쇠는 `transferKey`.
+ */
+export async function plannedTransferQty(
+  db: Pick<TransferDb, 'work_order_close_adjustment' | 'work_order_transfer_plan'>, workOrderIds: readonly bigint[],
+): Promise<Map<string, Prisma.Decimal>> {
+  const ids = [...new Set(workOrderIds)];
+  if (ids.length === 0) return new Map();
+  const plans = await db.work_order_transfer_plan.findMany({
+    where: { to_work_order_id: { in: ids }, status_code: PLAN_LIVE },
+    select: { from_work_order_id: true, to_work_order_id: true, item_id: true, uom_id: true, planned_qty: true },
+  });
+  if (plans.length === 0) return new Map();
+  const done = await db.work_order_close_adjustment.groupBy({
+    by: ['work_order_id', 'to_work_order_id', 'item_id'],
+    where: {
+      kind_code: TRANSFER, cancelled_at: null,
+      work_order_id: { in: plans.map((plan) => plan.from_work_order_id) }, to_work_order_id: { in: plans.map((plan) => plan.to_work_order_id) },
+    },
+    _sum: { qty: true },
+  });
+  const sent = new Map(done.map((row) => [`${row.work_order_id}:${row.to_work_order_id}:${row.item_id}`, row._sum.qty ?? ZERO]));
+  const result = new Map<string, Prisma.Decimal>();
+  for (const plan of plans) {
+    const rest = plan.planned_qty.minus(sent.get(`${plan.from_work_order_id}:${plan.to_work_order_id}:${plan.item_id}`) ?? ZERO);
+    if (rest.lte(0)) continue;
+    const key = transferKey(plan.to_work_order_id, plan.item_id, plan.uom_id);
+    result.set(key, (result.get(key) ?? ZERO).plus(rest));
+  }
+  return result;
+}
+
+/**
+ * 요청 줄마다 받은 넘김·받을 예정으로 채워진 양 — W/O 가 그 품목으로 넘겨받은 양과 받을 이관 예정 몫을 그 W/O 의 활성 요청 줄에 줄 id 순으로, 줄마다
  * 「아직 집지 않은 양」까지 나눈다. 이미 집었거나 출고한 양은 건드리지 않는다(넘치는 넘김은 초과로 남는다).
  * ⭐ 부르는 쪽의 범위(창고·품목)와 상관없이 그 W/O 의 활성 줄 전부로 나눈다 — 어디서 불러도 같은 줄이 같은 몫을 받는다.
  */
 export async function transferCoverage(db: TransferDb, workOrderIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
-  const left = await receivedTransferQty(db, workOrderIds);
+  const [left, planned] = await Promise.all([receivedTransferQty(db, workOrderIds), plannedTransferQty(db, workOrderIds)]);
+  for (const [key, qty] of planned) left.set(key, (left.get(key) ?? ZERO).plus(qty));
   const covered = new Map<bigint, Prisma.Decimal>();
   if (left.size === 0) return covered;
   const receivers = [...new Set([...left.keys()].map((key) => BigInt(key.split(':')[0])))];

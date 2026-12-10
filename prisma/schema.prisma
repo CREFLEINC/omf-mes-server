@@ -1145,6 +1145,7 @@ model material_issue_request {
   replenishment_run           replenishment_run?            @relation(fields: [replenishment_run_id], references: [replenishment_run_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request_line material_issue_request_line[]
   replenishment_run_line      replenishment_run_line[]
+  work_order_transfer_plan    work_order_transfer_plan[]
 
   @@index([destination_location_id], map: "ix_material_issue_request_destination_location")
   @@index([status_code, issue_work_date], map: "ix_material_issue_request_status_work_date")
@@ -2141,6 +2142,7 @@ model item {
   material_lot_batch material_lot_batch[]
   supplier_item_default supplier_item_default[]
   tracking_transmission_shortage tracking_transmission_shortage[]
+  work_order_transfer_plan                             work_order_transfer_plan[]
   @@index([item_type_code, is_active], map: "ix_item_type")
   @@schema("mdm")
 }
@@ -2720,6 +2722,7 @@ model uom {
   supplier_item_default supplier_item_default[]
   tracking_transmission_shortage tracking_transmission_shortage[]
   product_lot_split product_lot_split[]
+  work_order_transfer_plan                                      work_order_transfer_plan[]
   @@schema("mdm")
   shipment_request_lot shipment_request_lot[]
 }
@@ -2843,6 +2846,7 @@ model worker {
 
   inbound_lot_event inbound_lot_event[]
   inspection_request_event inspection_request_event[]
+  work_order_transfer_plan       work_order_transfer_plan[]
   @@index([department_id], map: "ix_worker_department")
   @@schema("mdm")
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
@@ -3520,6 +3524,8 @@ model work_order {
   repair_result                                                                     repair_result[]
   serial_component_relation                                                         serial_component_relation[]
   inspection_sheet inspection_sheet[]
+  work_order_transfer_plan_from                                                     work_order_transfer_plan[]       @relation("work_order_transfer_plan_from_work_order_idTowork_order")
+  work_order_transfer_plan_to                                                       work_order_transfer_plan[]       @relation("work_order_transfer_plan_to_work_order_idTowork_order")
 
   @@index([production_plan_id, routing_operation_id], map: "ix_work_order_plan")
   @@index([default_fg_location_id], map: "ix_work_order_default_fg_location")
@@ -4614,6 +4620,31 @@ model work_order_close_adjustment {
 
   @@index([work_order_id, kind_code], map: "ix_wo_close_adjustment_live")
   @@index([lot_id], map: "ix_wo_close_adjustment_lot")
+  @@schema("production")
+}
+
+model work_order_transfer_plan {
+  work_order_transfer_plan_id BigInt                 @id @default(autoincrement())
+  from_work_order_id          BigInt
+  to_work_order_id            BigInt
+  item_id                     BigInt
+  uom_id                      BigInt
+  planned_qty                 Decimal                @db.Decimal(20, 6)
+  material_issue_request_id   BigInt
+  status_code                 String                 @default("PLANNED") @db.VarChar(30)
+  settled_at                  DateTime?              @db.Timestamptz(6)
+  settle_reason_code          String?                @db.VarChar(30)
+  settled_by                  BigInt?
+  settled_worker_id           BigInt?
+  created_at                  DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                  BigInt?
+  from_work_order             work_order             @relation("work_order_transfer_plan_from_work_order_idTowork_order", fields: [from_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  to_work_order               work_order             @relation("work_order_transfer_plan_to_work_order_idTowork_order", fields: [to_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  item                        item                   @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
+  uom                         uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  material_issue_request      material_issue_request @relation(fields: [material_issue_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)
+  worker                      worker?                @relation(fields: [settled_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+
   @@schema("production")
 }
 

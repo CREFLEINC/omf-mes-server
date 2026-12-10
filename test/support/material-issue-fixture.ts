@@ -259,6 +259,8 @@ export class MaterialIssueFixture {
     await p.picking_line.deleteMany({ where: { picking_order: warehouse } });
     await p.picking_order.deleteMany({ where: warehouse });
     await p.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrder } });
+    // 이관 예정(C안)은 요청·W/O 를 가리킨다 — 요청보다 먼저 지운다.
+    await p.work_order_transfer_plan.deleteMany({ where: { to_work_order: workOrder.work_order } });
     await p.material_issue_request.deleteMany({ where: workOrder });
     await p.inventory_balance.deleteMany({ where: plant });
     await p.lot_lifecycle_history.deleteMany({ where: { lot: plant } });
