@@ -539,6 +539,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05', 'P-02-17'],
   'POST /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05-FINAL', 'P-02-16'],
   'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
+  // 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — POP 「남은 자재」 단계 [마침]. 넘김 등록과 같은 사람(서비스가 P-02-16 만인 계정을 막는다).
+  'POST /production/work-orders/{workOrderId}/transfer-plans:settle': ['W-02-05-FINAL', 'P-02-16'],
   // W/O 출고 LOT — 최종 마감 LOT 표(W-02-05)·POP 투입 미투입 목록(P-02-03)·반납 처리(P-02-16).
   'GET /production/work-orders/{workOrderId}/issued-lots': ['W-02-05', 'P-02-03', 'P-02-16'],
   // 넘김을 받을 수 있는 W/O — 넘김 등록 화면(최종 마감 구역 W-02-05 · POP 반납 처리 P-02-16)이 읽는다.

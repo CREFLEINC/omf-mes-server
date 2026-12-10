@@ -11,10 +11,12 @@ import { IssuedLotRow, issuedLotRow } from '../issued-lots';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
 import { leftoverByLot, surplusOf } from './leftover';
+import { TransferPlanSettleService, TransferPlanSettledRow } from './transfer-plan-settle.service';
 import { TransferTargetsView, transferTargets } from './transfer-targets';
 
 const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
 const CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
+const SETTLE = 'POST /production/work-orders/{workOrderId}/transfer-plans:settle';
 
 /**
  * 최종 마감 소모 조정(피처 020 · omf-all-around#370 · contracts §3·§4) — 관리웹 W-02-05 최종 마감 구역과 POP 반납 처리(P-02-16).
@@ -23,7 +25,9 @@ const CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{ad
  */
 @Controller('production/work-orders')
 export class CloseAdjustmentController {
-  constructor(private readonly prisma: PrismaService, private readonly adjustments: CloseAdjustmentService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly adjustments: CloseAdjustmentService, private readonly settles: TransferPlanSettleService,
+  ) {}
 
   @Get(':workOrderId/issued-lots')
   @Contract('GET /production/work-orders/{workOrderId}/issued-lots')
@@ -59,6 +63,13 @@ export class CloseAdjustmentController {
     @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Param('adjustmentId', ParseIntPipe) adjustmentId: number,
   ): Promise<CloseAdjustmentView> {
     return this.adjustments.cancel(request, workOrderId, adjustmentId, actorOf(request, CANCEL), FAMILY_CONFLICT_CODE);
+  }
+
+  @Post(':workOrderId/transfer-plans\\:settle')
+  @HttpCode(HttpStatus.OK)
+  @Contract(SETTLE)
+  settle(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: TransferPlanSettledRow[] }> {
+    return this.settles.settleStepDone(request, workOrderId, actorOf(request, SETTLE), FAMILY_CONFLICT_CODE);
   }
 }
 

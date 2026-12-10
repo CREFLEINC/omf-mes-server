@@ -13,8 +13,9 @@ const ISSUED_LOTS = 'GET /production/work-orders/{workOrderId}/issued-lots';
 const TRANSFER_TARGETS = 'GET /production/work-orders/{workOrderId}/transfer-targets';
 const CLOSE_ADJUSTMENT_CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
 const CLOSE_ADJUSTMENT_CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
+const TRANSFER_PLAN_SETTLE = 'POST /production/work-orders/{workOrderId}/transfer-plans:settle';
 /** 경로에 W/O 가 있는 키 — 단말 공장의 W/O 만 연다. */
-const WORK_ORDER_KEYS = new Set([ISSUED_LOTS, TRANSFER_TARGETS, CLOSE_ADJUSTMENT_CREATE, CLOSE_ADJUSTMENT_CANCEL]);
+const WORK_ORDER_KEYS = new Set([ISSUED_LOTS, TRANSFER_TARGETS, CLOSE_ADJUSTMENT_CREATE, CLOSE_ADJUSTMENT_CANCEL, TRANSFER_PLAN_SETTLE]);
 
 /**
  * 반납 입고(피처 019 · POP P-01-03 · PDA M-01-15). 공장 범위 — LOT·W/O·위치는 서비스가 단말 공장으로 좁힌다.
@@ -35,6 +36,8 @@ export const TERMINAL_MATERIAL_RETURN_OPERATIONS: Readonly<Record<string, readon
   [TRANSFER_TARGETS]: ['POP'],
   [CLOSE_ADJUSTMENT_CREATE]: ['POP'],
   [CLOSE_ADJUSTMENT_CANCEL]: ['POP'],
+  // 「남은 자재」 단계 [마침] — 이관 예정 확정(C안).
+  [TRANSFER_PLAN_SETTLE]: ['POP'],
 };
 
 const WORKER = Symbol('terminalMaterialReturnWorkerId');

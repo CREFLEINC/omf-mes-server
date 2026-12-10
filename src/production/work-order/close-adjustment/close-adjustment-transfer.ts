@@ -101,11 +101,12 @@ export async function holdsReceivedLot(db: Pick<Db, '$queryRaw' | 'work_order_cl
 const logger = new Logger('TransferRepick');
 
 /**
- * 넘김이 취소되면 받은 W/O 의 요청이 그만큼 다시 창고에서 나가야 한다 — 열린 지시가 없는 배포 요청마다 피킹 지시를 한 장 더
- * 낸다(W/O 배포 자재 부족 개편 ⑤ 와 같은 방식 · 집을 LOT 이 없으면 아무것도 쓰지 않는다). 취소는 이미 끝난 뒤라 여기서
- * 실패해도 되돌리지 않는다 — 로그만 남기고 다음 계기(보충 수령 · 지시서 완료)에 다시 본다. 요청마다 자기 트랜잭션이다(채번이 밖).
+ * 받은 W/O 의 요청을 창고에서 다시 집게 한다 — 넘김이 취소됐거나 이관 예정이 모자란 채 확정됐을 때(C안). 열린 지시가 없는
+ * 배포 요청마다 피킹 지시를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤ 와 같은 방식 · 집을 LOT 이 없으면 아무것도 쓰지 않는다).
+ * 취소·확정은 이미 끝난 뒤라 여기서 실패해도 되돌리지 않는다 — 로그만 남기고 다음 계기(보충 수령 · 지시서 완료)에 다시 본다.
+ * 요청마다 자기 트랜잭션이다(채번이 밖).
  */
-export async function repickAfterTransferCancel(
+export async function repickWorkOrderRequests(
   deps: { prisma: PrismaService; numbering: NumberingService; repicker: MaterialIssueRepicker }, workOrderId: bigint, appUserId: number | null,
 ): Promise<void> {
   const requests = await deps.prisma.material_issue_request.findMany({
@@ -125,7 +126,7 @@ export async function repickAfterTransferCancel(
       const no = await deps.numbering.next('PICKING_ORDER', source.plant_id, localDate(new Date(), source.plant.timezone_code));
       await deps.prisma.$transaction((tx: Prisma.TransactionClient) => deps.repicker.repick(tx, request.material_issue_request_id, no, appUserId));
     } catch (error) {
-      logger.warn(`넘김 취소 뒤 피킹 다시 내기 실패(요청 ${request.material_issue_request_id}) — ${error instanceof Error ? error.message : String(error)}`);
+      logger.warn(`피킹 다시 내기 실패(요청 ${request.material_issue_request_id}) — ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }
