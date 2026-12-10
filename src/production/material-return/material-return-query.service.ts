@@ -16,6 +16,8 @@ import {
 } from './material-return-view';
 import { RETURN_MESSAGES } from './material-return.constants';
 import { loadReturnLots } from './return-lots';
+import { lotReturnRoom } from './return-room';
+import { loadItemRooms } from './return-room-load';
 import { returnWorkOrderLots, returnWorkOrders } from './return-work-orders';
 
 interface ItemRef { itemId: number; itemCode: string; itemName: string }
@@ -33,7 +35,7 @@ export interface MaterialReturnWorkOrder {
 /** 계약 `MaterialReturnWorkOrderLot`(§3). */
 export interface MaterialReturnWorkOrderLot {
   lotId: number; lotNo: string; item: ItemRef; uom: { uomId: number; uomCode: string; decimalScale: number };
-  goodsIssueLineId: number; issuedAt: string; issueQty: number; returnableQty: number; labelUnprinted: boolean;
+  goodsIssueLineId: number; issuedAt: string; issueQty: number; returnableQty: number; suggestedQty: number; labelUnprinted: boolean;
 }
 
 /** 계약 `MaterialReturnLotLookup`(§1). */
@@ -43,6 +45,8 @@ export interface MaterialReturnLotLookup {
   item: { itemId: number; itemCode: string; itemName: string };
   uom: { uomId: number; uomCode: string; decimalScale: number };
   returnableQty: number;
+  /** 기본 입력값 — 실적으로 쓴 양을 뺀 남은 양(허용 % 없이). `returnableQty` 는 허용 % 를 더한 받는 상한이다. */
+  suggestedQty: number;
   workOrder: { workOrderId: number; workOrderNo: string; finalized: boolean };
   issueWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   labelUnprinted: boolean;
@@ -114,17 +118,22 @@ export class MaterialReturnQueryService {
       select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true, decimal_scale: true } } },
     });
     const byId = new Map(facts.map((lot) => [lot.lot_id, lot]));
+    const rooms = await loadItemRooms(this.prisma, BigInt(workOrderId), facts.map((lot) => lot.item.item_id));
     return {
-      items: lots.map((lot) => {
+      items: lots.flatMap((lot) => {
         const fact = byId.get(lot.lot_id);
         if (fact === undefined) throw new Error(`LOT ${lot.lot_id} 를 다시 읽지 못했다`);
-        return {
+        // 실적으로 다 쓴 LOT 은 뺀다 — 고르면 반납할 양이 0 이다.
+        const { returnable, suggested } = lotReturnRoom(lot.returnable, rooms.get(fact.item.item_id) ?? null, fact.uom.decimal_scale);
+        if (returnable.lessThanOrEqualTo(0)) return [];
+        return [{
           lotId: Number(lot.lot_id), lotNo: fact.lot_no,
           item: { itemId: Number(fact.item.item_id), itemCode: fact.item.item_code, itemName: fact.item.item_name },
           uom: { uomId: Number(fact.uom.uom_id), uomCode: fact.uom.uom_code, decimalScale: fact.uom.decimal_scale },
           goodsIssueLineId: Number(lot.goods_issue_line_id), issuedAt: lot.issued_at.toISOString(),
-          issueQty: Number(lot.issue_qty), returnableQty: Number(lot.returnable), labelUnprinted: unprinted.has(lot.lot_id),
-        };
+          issueQty: Number(lot.issue_qty), returnableQty: returnable.toNumber(), suggestedQty: suggested.toNumber(),
+          labelUnprinted: unprinted.has(lot.lot_id),
+        }];
       }),
     };
   }
@@ -176,7 +185,7 @@ export class MaterialReturnQueryService {
       lotId: Number(facts.lotId), lotNo: facts.lotNo,
       item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName },
       uom: { uomId: Number(facts.uomId), uomCode: facts.uomCode, decimalScale: facts.decimalScale },
-      returnableQty: facts.returnable.toNumber(),
+      returnableQty: facts.returnable.toNumber(), suggestedQty: facts.suggested.toNumber(),
       workOrder: { workOrderId: Number(facts.holder.workOrderId), workOrderNo: facts.holder.workOrderNo, finalized: facts.finalized },
       issueWarehouse: { warehouseId: Number(facts.issue.sourceWarehouseId), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
       labelUnprinted: unprinted.has(facts.lotId),
