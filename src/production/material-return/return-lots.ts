@@ -21,7 +21,7 @@ export interface ReturnLotFacts {
   lotCap: Prisma.Decimal;
   /** 가진 W/O · 이 품목의 반납 여지 — 셀 수 없으면 `null`(LOT 상한만 본다). 같은 요청의 줄들이 함께 쓴다. */
   room: ItemRoom | null;
-  /** 이 LOT 하나만 볼 때의 받는 상한과 기본 입력값(`return-room.ts`). */
+  /** 이 LOT 하나만 볼 때의 받는 상한과 남은 양 참고값(`return-room.ts`). */
   returnable: Prisma.Decimal;
   suggested: Prisma.Decimal;
   /** 가진 W/O 가 최종 마감(017) — 반납은 귀속 없음이 된다. */

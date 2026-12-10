@@ -8,7 +8,7 @@ import { LotTally, heldQty } from '../work-order/close-adjustment/close-adjustme
  * - 쓴 양 = 최종 마감 대조의 기대 사용량(BOM × 실적 합, 재고 단위). 어느 LOT 을 먼저 썼는지는 기록이 없어 LOT 별로 나누지 않고
  *   «W/O · 품목» 하나로 센다 — 같은 품목 LOT 들이 남은 양을 함께 쓴다.
  * - 품목 남은 양 = Σ(가진 양 − 폐기 − 창고 반납) + Σ 채움 − 기대 사용량. 현장 반납은 기록일 뿐 실물이 아직 현장에 있어 빼지 않는다.
- * - 기본 입력값 = min(LOT 상한, 품목 남은 양), 받는 상한 = min(LOT 상한, 품목 남은 양 + 기대 사용량 × 허용 %).
+ * - 남은 양 참고값 = min(LOT 상한, 품목 남은 양), 받는 상한 = min(LOT 상한, 품목 남은 양 + 기대 사용량 × 허용 %).
  * - 기대 사용량을 재고 단위로 못 바꾸면(`null`) 셀 수 없다 — LOT 상한만 본다.
  * ⛔ 순수 함수다 — 기대 사용량·허용 %·창고 반납(귀속 없음 포함)은 호출자가 정한다.
  */
@@ -22,7 +22,7 @@ export interface RoomLot {
   warehouseReturned: Prisma.Decimal;
 }
 
-/** W/O · 품목 하나의 반납 여지 — 기본 입력값(`suggested`)과 받는 상한(`max`). */
+/** W/O · 품목 하나의 반납 여지 — 남은 양 참고값(`suggested`)과 받는 상한(`max`). */
 export interface ItemRoom {
   suggested: Prisma.Decimal;
   max: Prisma.Decimal;
@@ -39,7 +39,7 @@ export function itemReturnRoom(lots: readonly RoomLot[], expected: Prisma.Decima
   return { suggested: nonNegative(left), max: nonNegative(left.plus(expected.times(tolerancePct).dividedBy(100))) };
 }
 
-/** LOT 하나의 반납 가능 양과 기본 입력값 — LOT 단위 자릿수에서 버린다(적을 수 있는 값만 낸다). */
+/** LOT 하나의 반납 가능 양과 남은 양 참고값 — LOT 단위 자릿수에서 버린다(적을 수 있는 값만 낸다). */
 export interface LotRoom {
   returnable: Prisma.Decimal;
   suggested: Prisma.Decimal;
