@@ -171,6 +171,7 @@ export interface IssuedLotRow {
   inputRequired: boolean;
   lastIssuedAt?: string;
   leftoverQty?: number;
+  transferPlan?: { transferPlanId: number; toWorkOrderId: number; toWorkOrderNo: string; plannedQty: number };
 }
 
 /** `leftover` 는 issued-lots 만 싣는다(`leftover.ts`) — 최종 마감 미리보기의 LOT 줄에는 없다. */

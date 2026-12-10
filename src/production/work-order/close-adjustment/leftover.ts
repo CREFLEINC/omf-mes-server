@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import type { FinalCloseReconcile } from '../final-close-load';
-import type { IssuedLot } from '../issued-lots';
+import type { IssuedLot, IssuedLotRow } from '../issued-lots';
 import { remainingQty } from './close-adjustment-rules';
 
 const ZERO = new Prisma.Decimal(0);
@@ -36,6 +36,36 @@ export function leftoverByLot(lots: readonly IssuedLot[], surplus: (itemId: bigi
     const take = Prisma.Decimal.min(left, remainingQty(lot.tally));
     result.set(lot.lotId, take);
     rest.set(lot.itemId, left.minus(take));
+  }
+  return result;
+}
+
+/**
+ * 이 W/O 에서 나가는 살아 있는 이관 예정을 LOT 에 나눈다(C안 · 사용자 결정 2026-12-10) — 남는 양과 같은 순서로 예정 양을 나눈다.
+ * 화면이 처리 「이관」 · 받을 W/O 의 기본값으로 쓴다. 예정 단위와 LOT 단위가 다르면 싣지 않는다.
+ */
+export async function transferPlanByLot(
+  db: Prisma.TransactionClient, workOrderId: bigint, lots: readonly IssuedLot[],
+): Promise<Map<bigint, NonNullable<IssuedLotRow['transferPlan']>>> {
+  const plans = await db.work_order_transfer_plan.findMany({
+    where: { from_work_order_id: workOrderId, status_code: 'PLANNED' },
+    select: {
+      work_order_transfer_plan_id: true, to_work_order_id: true, item_id: true, uom_id: true, planned_qty: true,
+      to_work_order: { select: { work_order_no: true } },
+    },
+  });
+  const result = new Map<bigint, NonNullable<IssuedLotRow['transferPlan']>>();
+  if (plans.length === 0) return result;
+  const planOf = (lot: IssuedLot) => plans.find((plan) => plan.item_id === lot.itemId && plan.uom_id === lot.uomId);
+  const mine = lots.filter((lot) => planOf(lot) !== undefined);
+  const shares = leftoverByLot(mine, (itemId) => plans.find((plan) => plan.item_id === itemId)?.planned_qty ?? null);
+  for (const lot of mine) {
+    const plan = planOf(lot);
+    if (plan === undefined) continue;
+    result.set(lot.lotId, {
+      transferPlanId: Number(plan.work_order_transfer_plan_id), toWorkOrderId: Number(plan.to_work_order_id),
+      toWorkOrderNo: plan.to_work_order.work_order_no, plannedQty: (shares.get(lot.lotId) ?? ZERO).toNumber(),
+    });
   }
   return result;
 }
