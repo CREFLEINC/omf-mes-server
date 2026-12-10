@@ -633,6 +633,14 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         expect(pieces[0].lotNo).toMatch(SPLIT_NO(30));
         expect(pieces[3].lotNo).toMatch(SPLIT_NO(10));
         expect(new Set(pieces.map((piece) => piece.ledgerLine)).size).toBe(4);
+        // 조각 LOT 마다 자기 출고 라인을 원천·계보 사건으로 가리킨다.
+        const lines4 = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: BigInt(goodsIssueId) }, orderBy: { line_no: 'asc' } });
+        for (const issueLine of lines4) {
+          const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: issueLine.lot_id } });
+          expect(lot.source_id).toBe(issueLine.goods_issue_line_id);
+          const relation = await prisma.lot_relation.findFirstOrThrow({ where: { target_lot_id: issueLine.lot_id } });
+          expect(relation.source_event_id).toBe(issueLine.goods_issue_line_id);
+        }
         const split = await prisma.inventory_transaction_line.count({
           where: { inventory_transaction: { source_document_type_code: 'GOODS_ISSUE_SPLIT', source_document_id: BigInt(goodsIssueId) } },
         });

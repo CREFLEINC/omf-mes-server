@@ -317,7 +317,7 @@ async function writeIssuedPieces(
       nextLineNo = (last._max.line_no ?? 0) + 1;
     }
     for (const piece of rest) {
-      await tx.goods_issue_line.create({
+      const created = await tx.goods_issue_line.create({
         data: {
           goods_issue_id: goodsIssueId,
           line_no: nextLineNo,
@@ -330,6 +330,13 @@ async function writeIssuedPieces(
           inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
           created_by: appUserId == null ? null : BigInt(appUserId),
         },
+        select: { goods_issue_line_id: true },
+      });
+      // 조각 LOT 은 분할 때 원래 라인을 원천으로 받았다 — 자기 라인을 가리켜야 분할 추적·라벨 목록이 라인을 맞게 보인다.
+      await tx.lot.update({ where: { lot_id: piece.lotId }, data: { source_id: created.goods_issue_line_id } });
+      await tx.lot_relation.updateMany({
+        where: { target_lot_id: piece.lotId, source_event_type_code: 'GOODS_ISSUE_LINE' },
+        data: { source_event_id: created.goods_issue_line_id },
       });
       nextLineNo += 1;
       cursor += 1;
