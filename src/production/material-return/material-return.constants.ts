@@ -29,6 +29,8 @@ export const RETURN_MESSAGES = {
   NOT_RETURNABLE: '반납할 수 있는 자재 LOT 이 아닙니다',
   NOTHING_TO_RETURN: '반납할 양이 남지 않았습니다',
   overReturnable: (returnable: string) => `출고된 양보다 많이 반납할 수 없습니다 (반납 가능 ${returnable})`,
+  /** 실적으로 쓴 양(BOM × 실적)을 빼고 허용 % 를 더한 상한을 넘었다(사용자 결정 2026-12-10). 끝의 괄호 모양은 화면이 숫자를 읽는 자리다. */
+  overConsumed: (returnable: string) => `실적으로 쓴 양을 빼고 남은 양보다 많이 반납할 수 없습니다 (반납 가능 ${returnable})`,
   WORK_ORDER_MISMATCH: '고른 W/O 가 이 LOT 의 가장 최근 출고 W/O 가 아닙니다. 다시 찾아 고르세요',
   NOT_PRODUCTION_WAREHOUSE: '생산창고 위치가 아닙니다. 반납은 생산창고 위치로만 받습니다',
   LOCATION_NOT_FOUND: '찾을 수 없는 위치입니다',

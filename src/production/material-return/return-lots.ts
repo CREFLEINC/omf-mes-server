@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gate';
 import { FinalCloseProbe } from './final-close';
 import { Holding, WorkOrderIssue, holdingOf, issueCandidates, latestWorkOrderIssues, returnableQty } from './return-attribution';
+import { ItemRoom, lotReturnRoom } from './return-room';
+import { loadItemRooms } from './return-room-load';
 
 const MATERIAL_LOT = 'MATERIAL';
 
@@ -15,7 +17,13 @@ export interface ReturnLotFacts {
   issue: WorkOrderIssue;
   /** 그 LOT 을 지금 가진 W/O — 귀속 대상. 출고 뒤에 넘겼으면 받은 W/O 다. */
   holder: Holding;
+  /** LOT 상한 — 가진 양 − 그 뒤 반납. */
+  lotCap: Prisma.Decimal;
+  /** 가진 W/O · 이 품목의 반납 여지 — 셀 수 없으면 `null`(LOT 상한만 본다). 같은 요청의 줄들이 함께 쓴다. */
+  room: ItemRoom | null;
+  /** 이 LOT 하나만 볼 때의 받는 상한과 남은 양 참고값(`return-room.ts`). */
   returnable: Prisma.Decimal;
+  suggested: Prisma.Decimal;
   /** 가진 W/O 가 최종 마감(017) — 반납은 귀속 없음이 된다. */
   finalized: boolean;
 }
@@ -23,7 +31,7 @@ export interface ReturnLotFacts {
 /** 막힘 — 없음(단말이면 단말 공장 밖도) · 반납 대상 아님(FR-003·US1-4) · 남은 양 없음. */
 export type ReturnLotBlock = 'NOT_FOUND' | 'NOT_RETURNABLE' | 'NOTHING_TO_RETURN';
 
-type Db = Pick<Prisma.TransactionClient, '$queryRaw' | 'lot'>;
+type Db = Prisma.TransactionClient;
 
 /**
  * LOT 마다 반납 판정. `lock` 은 반납 등록 트랜잭션 안에서만 켠다 — 가진 W/O 를 `FOR SHARE` 로 읽는다(017 최종 마감과 줄 세우기). 반납 대상 = 자재 LOT 이고, 입고 상태가 정해지는 LOT 상태(정상·불량 — 적치 009 와 같은 표)이고,
@@ -43,6 +51,10 @@ export async function loadReturnLots(
   const latest = latestWorkOrderIssues(await issueCandidates(db, lots.map((lot) => lot.lot_id)));
   const holders = new Map([...latest].map(([lotId, issue]) => [lotId, holdingOf(issue)]));
   const finalized = await probe.finalizedWorkOrders(db, [...new Set([...holders.values()].map((holder) => holder.workOrderId))], { lock });
+  const rooms = await roomsByHolder(db, lots.flatMap((lot) => {
+    const holder = holders.get(lot.lot_id);
+    return holder === undefined || lot.lot_type_code !== MATERIAL_LOT ? [] : [{ workOrderId: holder.workOrderId, itemId: lot.item.item_id }];
+  }));
 
   const result = new Map<bigint, ReturnLotFacts | ReturnLotBlock>(lotIds.map((id) => [id, 'NOT_FOUND']));
   for (const lot of lots) {
@@ -52,7 +64,9 @@ export async function loadReturnLots(
       result.set(lot.lot_id, 'NOT_RETURNABLE');
       continue;
     }
-    const returnable = returnableQty(holder.qty, issue.returned);
+    const lotCap = returnableQty(holder.qty, issue.returned);
+    const room = rooms.get(roomKey(holder.workOrderId, lot.item.item_id)) ?? null;
+    const { returnable, suggested } = lotReturnRoom(lotCap, room, lot.uom.decimal_scale);
     if (returnable.lessThanOrEqualTo(0)) {
       result.set(lot.lot_id, 'NOTHING_TO_RETURN');
       continue;
@@ -61,8 +75,21 @@ export async function loadReturnLots(
       lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, statusCode: lot.status_code,
       itemId: lot.item.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name,
       uomId: lot.uom.uom_id, uomCode: lot.uom.uom_code, decimalScale: lot.uom.decimal_scale,
-      issue, holder, returnable, finalized: finalized.has(holder.workOrderId),
+      issue, holder, lotCap, room, returnable, suggested, finalized: finalized.has(holder.workOrderId),
     });
   }
   return result;
+}
+
+export const roomKey = (workOrderId: bigint, itemId: bigint) => `${workOrderId}:${itemId}`;
+
+/** 가진 W/O 마다 그 W/O 의 품목 여지를 한 번에 센다. */
+async function roomsByHolder(db: Db, pairs: readonly { workOrderId: bigint; itemId: bigint }[]): Promise<Map<string, ItemRoom | null>> {
+  const items = new Map<bigint, bigint[]>();
+  for (const { workOrderId, itemId } of pairs) items.set(workOrderId, [...(items.get(workOrderId) ?? []), itemId]);
+  const rooms = new Map<string, ItemRoom | null>();
+  for (const [workOrderId, itemIds] of items) {
+    for (const [itemId, room] of await loadItemRooms(db, workOrderId, itemIds)) rooms.set(roomKey(workOrderId, itemId), room);
+  }
+  return rooms;
 }

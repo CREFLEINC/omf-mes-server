@@ -50,6 +50,12 @@ export type ReconcileBlocker =
 
 const ZERO = new Prisma.Decimal(0);
 
+/**
+ * 자재 반납 허용 % — 반납 입고는 실적 기준 남은 양에 기대 사용량 × 이 % 를 더한 만큼까지 받는다(사용자 결정 2026-12-10).
+ * ⚠ 정할 화면이 없어 우선 상수다(사용자 지시 「지금은 일단 상수로 10%」). 품목·공장마다 달라야 하면 운영 정책으로 옮긴다.
+ */
+export const RETURN_TOLERANCE_PCT = new Prisma.Decimal(10);
+
 function judge(expected: Prisma.Decimal | null, actual: Prisma.Decimal): { diff: Prisma.Decimal | null; judgement: ReconcileJudgement } {
   if (expected === null) return { diff: null, judgement: 'UOM_UNCONVERTIBLE' };
   const diff = actual.minus(expected);
