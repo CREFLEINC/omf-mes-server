@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
 import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
-import { splitPartialIssueLines } from './issue-split';
+import { splitIssueLines, type IssuedPiece } from './issue-split';
 
 /**
  * 출고 «전기» — 잔액 선잠금 · 음수 손검사 · 원장 out · 되짚기. 입고 `receipt-posting.ts` 의
@@ -85,8 +85,8 @@ export interface PostIssueInput {
   /** ⛔ 본문 값 그대로다(C-1). 입고와 달리 `issued_at` 을 쓰지 않는다 — 본문이 직접 준다. */
   occurredAt: Date;
   /**
-   * 부분 출고면 줄마다 분할 LOT 을 만들어 그것을 낸다(피처 008). 원천 `PICKING_ORDER` 출고만 켠다 —
-   * 출하·폐기·반품은 끈다(FR-017). 출고 라인·원장은 분할 LOT, 피킹 라인·picked 소진은 원래 LOT 이다.
+   * 출고를 분할 LOT 조각으로 낸다(피처 008 · 규칙은 `splitIssueLines`). 원천 `PICKING_ORDER` 출고만 켠다 —
+   * 출하·폐기·반품은 끈다(FR-017). 출고 라인·원장은 조각, 피킹 라인·picked 소진은 원래 LOT 이다.
    */
   splitPartial?: boolean;
 }
@@ -195,7 +195,7 @@ export async function postIssue(
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
   const splits = input.splitPartial
-    ? await splitPartialIssueLines(
+    ? await splitIssueLines(
         tx,
         posting,
         {
@@ -210,8 +210,9 @@ export async function postIssue(
         },
         appUserId,
       )
-    : new Map<number, bigint>();
-  const issuedLotOf = (index: number): bigint => splits.get(index) ?? lines[index].lotId;
+    : new Map<number, IssuedPiece[]>();
+  const piecesOf = (index: number): IssuedPiece[] =>
+    splits.get(index) ?? [{ lotId: lines[index].lotId, qty: lines[index].issueQty }];
 
   const posted = await posting.post(tx, {
     businessDate: input.businessDate,
@@ -228,12 +229,12 @@ export async function postIssue(
     // 흡수는 «앞 전기가 이미 커밋됐다»는 뜻이고, 그때 헤더는 POSTED 라 상태 잠금이 먼저 막는다.
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${header.goodsIssueNo}`,
     createdBy: appUserId,
-    lines: lines.map((line, index) => {
+    lines: lines.flatMap((line, index) => piecesOf(index).map((piece) => {
       const from = picked.get(keyOf(fromKeys[index])) as BalanceRow;
       return {
         itemId: Number(line.itemId),
-        lotId: Number(issuedLotOf(index)),
-        qty: Number(line.issueQty),
+        lotId: Number(piece.lotId),
+        qty: Number(piece.qty),
         uomId: Number(line.uomId),
         // 출발지만 있고 도착지가 없다 — 그것이 「나갔다」의 표현이다.
         from: {
@@ -258,7 +259,7 @@ export async function postIssue(
         ownershipTypeCode: from.ownership_type_code,
         ...(from.owner_partner_id === null ? {} : { ownerPartnerId: Number(from.owner_partner_id) }),
       };
-    }),
+    })),
   });
 
   // 그래도 흡수가 오면 잔액은 안 깎였는데 되짚기와 상태 전이가 그대로 돈다 — 조용히 지나느니 되돌린다.
@@ -276,20 +277,64 @@ export async function postIssue(
     select: { inventory_transaction_line_id: true },
   });
   // 어긋나면 라인이 «남의 원장»을 가리키게 된다 — 조용히 어긋나느니 되돌린다.
-  if (ledger.length !== lines.length) {
-    throw new Error(`원장 라인 수가 출고 라인과 다르다: ${ledger.length} ≠ ${lines.length}`);
+  const pieceCount = lines.reduce((sum, _line, index) => sum + piecesOf(index).length, 0);
+  if (ledger.length !== pieceCount) {
+    throw new Error(`원장 라인 수가 출고 조각 수와 다르다: ${ledger.length} ≠ ${pieceCount}`);
   }
+  await writeIssuedPieces(tx, header.goodsIssueId, lines, piecesOf, ledger, appUserId);
+
+  await cancelFullyReturnedPutawayTasks(tx, input, demanded, picked, appUserId);
+}
+
+/**
+ * 출고 라인을 조각에 맞춘다 — 첫 조각은 원래 라인에 싣고, 나머지는 같은 피킹 라인·위치를 가리키는 라인을 덧붙인다.
+ * ⭐ 「출고 라인의 LOT = 나간 LOT」을 지킨다 — W/O 투입 스캔 검증·반납 귀속·분할 추적이 출고 라인 LOT 을 읽는다.
+ */
+async function writeIssuedPieces(
+  tx: Tx,
+  goodsIssueId: bigint,
+  lines: GoodsIssueLineWriteInput[],
+  piecesOf: (index: number) => IssuedPiece[],
+  ledger: { inventory_transaction_line_id: bigint }[],
+  appUserId: number | undefined,
+): Promise<void> {
+  let cursor = 0;
+  let nextLineNo: number | null = null;
   for (const [index, line] of lines.entries()) {
+    const pieces = piecesOf(index);
+    const [first, ...rest] = pieces;
     await tx.goods_issue_line.update({
       where: { goods_issue_line_id: line.goodsIssueLineId },
       data: {
-        inventory_transaction_line_id: ledger[index].inventory_transaction_line_id,
-        ...(splits.has(index) ? { lot_id: issuedLotOf(index) } : {}),
+        inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
+        ...(first.lotId === line.lotId ? {} : { lot_id: first.lotId, issue_qty: first.qty }),
       },
     });
+    cursor += 1;
+    if (rest.length === 0) continue;
+    if (nextLineNo === null) {
+      const last = await tx.goods_issue_line.aggregate({ where: { goods_issue_id: goodsIssueId }, _max: { line_no: true } });
+      nextLineNo = (last._max.line_no ?? 0) + 1;
+    }
+    for (const piece of rest) {
+      await tx.goods_issue_line.create({
+        data: {
+          goods_issue_id: goodsIssueId,
+          line_no: nextLineNo,
+          picking_line_id: line.pickingLineId ?? null,
+          item_id: line.itemId,
+          lot_id: piece.lotId,
+          issue_qty: piece.qty,
+          uom_id: line.uomId,
+          source_location_id: line.sourceLocationId,
+          inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
+          created_by: appUserId == null ? null : BigInt(appUserId),
+        },
+      });
+      nextLineNo += 1;
+      cursor += 1;
+    }
   }
-
-  await cancelFullyReturnedPutawayTasks(tx, input, demanded, picked, appUserId);
 }
 
 /**

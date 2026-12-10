@@ -560,6 +560,132 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     });
   });
 
+  describe('소포장 단위 분할', () => {
+    /** 품목 마스터 소포장 30 = LOT 기본 크기 90 ÷ 패키징 3. */
+    async function withItemPackage(run: () => Promise<void>): Promise<void> {
+      await prisma.item.update({
+        where: { item_id: ids.item },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 3, default_package_uom_id: ids.uom },
+      });
+      try {
+        await run();
+      } finally {
+        await prisma.item.update({
+          where: { item_id: ids.item },
+          data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+        });
+      }
+    }
+
+    /** 원래 LOT 재고를 출발 위치 `qty` 하나로 두고(다른 위치 0 · picked 0) 실행한 뒤 되돌린다. */
+    async function withParentStock(qty: number, run: () => Promise<void>): Promise<void> {
+      const rows = await prisma.inventory_balance.findMany({ where: { lot_id: ids.lot } });
+      for (const row of rows) {
+        await prisma.inventory_balance.update({
+          where: { inventory_balance_id: row.inventory_balance_id },
+          data: { on_hand_qty: row.location_id === ids.materialLocation ? qty : 0, picked_qty: 0, reserved_qty: 0 },
+        });
+      }
+      try {
+        await run();
+      } finally {
+        for (const row of rows) {
+          await prisma.inventory_balance.update({
+            where: { inventory_balance_id: row.inventory_balance_id },
+            data: { on_hand_qty: row.on_hand_qty, picked_qty: row.picked_qty, reserved_qty: row.reserved_qty },
+          });
+        }
+      }
+    }
+
+    async function issuedPieces(goodsIssueId: number) {
+      const rows = await prisma.goods_issue_line.findMany({
+        where: { goods_issue_id: BigInt(goodsIssueId) },
+        orderBy: { line_no: 'asc' },
+        include: { lot: { select: { lot_no: true, parent_lot_id: true, package_count: true, qty_per_package: true } } },
+      });
+      return rows.map((row) => ({
+        lineNo: row.line_no,
+        pickingLineId: row.picking_line_id,
+        qty: row.issue_qty.toNumber(),
+        lotNo: row.lot.lot_no,
+        parent: row.lot.parent_lot_id,
+        packaging: row.lot.qty_per_package === null ? null : [row.lot.package_count, row.lot.qty_per_package.toNumber()],
+        ledgerLine: row.inventory_transaction_line_id,
+      }));
+    }
+
+    it('부분 출고 100 은 소포장 30 셋과 나머지 10 으로 나뉘고 출고 라인·원장도 조각마다 하나다', async () => {
+      await withItemPackage(async () => {
+        const { order, lines, requestId } = await releaseAndPick(100);
+        const issuedBefore = (await prisma.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: requestId } })).issued_qty.toNumber();
+
+        const created = await issue(order, lines, 100).expect(201);
+        const goodsIssueId = created.body.goodsIssue.goodsIssueId as number;
+
+        const pieces = await issuedPieces(goodsIssueId);
+        expect(pieces.map((piece) => [piece.lineNo, piece.pickingLineId, piece.qty, piece.parent, piece.packaging])).toEqual([
+          [1, lines[0], 30, ids.lot, [1, 30]],
+          [2, lines[0], 30, ids.lot, [1, 30]],
+          [3, lines[0], 30, ids.lot, [1, 30]],
+          [4, lines[0], 10, ids.lot, [1, 10]],
+        ]);
+        expect(pieces[0].lotNo).toMatch(SPLIT_NO(30));
+        expect(pieces[3].lotNo).toMatch(SPLIT_NO(10));
+        expect(new Set(pieces.map((piece) => piece.ledgerLine)).size).toBe(4);
+        const split = await prisma.inventory_transaction_line.count({
+          where: { inventory_transaction: { source_document_type_code: 'GOODS_ISSUE_SPLIT', source_document_id: BigInt(goodsIssueId) } },
+        });
+        expect(split).toBe(8);
+        // 응답도 조각마다 한 줄이고, 기출고는 출고 수량 그대로 한 번 오른다.
+        expect(created.body.lines).toHaveLength(4);
+        const issuedAfter = (await prisma.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: requestId } })).issued_qty.toNumber();
+        expect(issuedAfter - issuedBefore).toBe(100);
+      });
+    });
+
+    it('전량 출고도 소포장으로 나눈다 — 원래 LOT 은 재고 0 이 된다', async () => {
+      await withItemPackage(() => withParentStock(100, async () => {
+        // 앞 시험이 창고로 돌려놓은 분할 LOT 도 배정에 잡힐 수 있다 — 원래 LOT 줄만 낸다.
+        const { order, lines } = await releaseAndPick(100);
+        const created = await issue(order, [lines[0]], 100).expect(201);
+
+        const pieces = await issuedPieces(created.body.goodsIssue.goodsIssueId);
+        expect(pieces.map((piece) => piece.qty)).toEqual([30, 30, 30, 10]);
+        expect(Object.values(await lotStock(ids.lot)).every((onHand) => onHand === 0)).toBe(true);
+      }));
+    });
+
+    it('LOT 전체가 소포장 하나 이하인 전량 출고는 나누지 않는다', async () => {
+      await withItemPackage(() => withParentStock(30, async () => {
+        const { order, lines } = await releaseAndPick(100, 30);
+        const created = await issue(order, [lines[0]], 30).expect(201);
+
+        expect(created.body.lines).toHaveLength(1);
+        expect(created.body.lines[0]).toMatchObject({ lotId: Number(ids.lot), splitFromLotId: null });
+      }));
+    });
+
+    it('LOT 에 적힌 봉지가 마스터와 다르면 LOT 봉지를 따른다', async () => {
+      const before = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot } });
+      await prisma.lot.update({ where: { lot_id: ids.lot }, data: { package_uom_id: ids.uom, package_count: 100, qty_per_package: 50 } });
+      try {
+        await withItemPackage(async () => {
+          const { order, lines } = await releaseAndPick(100, 70);
+          const created = await issue(order, lines, 70).expect(201);
+
+          const pieces = await issuedPieces(created.body.goodsIssue.goodsIssueId);
+          expect(pieces.map((piece) => [piece.qty, piece.packaging])).toEqual([[50, [1, 50]], [20, [1, 20]]]);
+        });
+      } finally {
+        await prisma.lot.update({
+          where: { lot_id: ids.lot },
+          data: { package_uom_id: before.package_uom_id, package_count: before.package_count, qty_per_package: before.qty_per_package },
+        });
+      }
+    });
+  });
+
   /** LOT 의 위치별 보유. */
   async function lotStock(lotId: bigint): Promise<Record<string, number>> {
     const rows = await prisma.inventory_balance.findMany({ where: { lot_id: lotId } });
