@@ -1,0 +1,62 @@
+import { Prisma } from '@prisma/client';
+
+import { IF_MAT_MOVE, IF_OTHER_ISSUE, OutboxService, outboxMessageKey } from '../outbox';
+
+/** ERP 재고 송신 메시지의 대상 — 원장 거래 하나. 원장 PK 가 복합이라 영업일은 payload 에 싣는다. */
+export const STOCK_SEND_TARGET = 'INVENTORY_TRANSACTION';
+
+/**
+ * ERP 로 재고 변동을 보내는 거래 유형(2026-12-11 사용자 결정) — 출고·재고이동·재고조정·W/O 마감 채움.
+ * 재공 투입·실적·입고·반납·LOT 분할은 ERP 재고를 바꾸지 않거나 받을 표가 없어 넣지 않는다.
+ * `CLOSE_FILL` 은 생산 도메인 상수(`close-adjustment.constants.ts`)와 같은 값이다 — 코어가 도메인을 부르지 않는다.
+ */
+const SENT_TRANSACTION_TYPES: ReadonlySet<string> = new Set([
+  'GOODS_ISSUE',
+  'STOCK_TRANSFER',
+  'INVENTORY_ADJUSTMENT',
+  'CLOSE_FILL',
+]);
+
+/** 원장 줄의 두 끝 창고. 없는 쪽은 입고·출고다. */
+export interface LineWarehouses {
+  fromWarehouseId?: number | bigint | null;
+  toWarehouseId?: number | bigint | null;
+}
+
+/**
+ * 이 거래를 어느 ERP 송신에 넣는가 — 창고에서 빠지기만 하는 줄이 있으면 기타출고, 다른 창고로 가는 줄이 있으면
+ * 재고이동. 같은 창고 안 이동·입고만 있으면 없다. 무엇을 실제로 보낼지(출하·공급사 반품 제외 등)는 보낼 때 정한다.
+ */
+export function stockSendInterfaces(transactionTypeCode: string, lines: readonly LineWarehouses[]): string[] {
+  if (!SENT_TRANSACTION_TYPES.has(transactionTypeCode)) return [];
+  const leaves = lines.some((line) => isSet(line.fromWarehouseId) && !isSet(line.toWarehouseId));
+  const crosses = lines.some(
+    (line) => isSet(line.fromWarehouseId) && isSet(line.toWarehouseId) &&
+      BigInt(line.fromWarehouseId) !== BigInt(line.toWarehouseId),
+  );
+  return [...(leaves ? [IF_OTHER_ISSUE] : []), ...(crosses ? [IF_MAT_MOVE] : [])];
+}
+
+function isSet(id: number | bigint | null | undefined): id is number | bigint {
+  return id !== undefined && id !== null;
+}
+
+/**
+ * 원장 거래 하나를 ERP 재고 송신에 넣는다 — 원장을 쓴 트랜잭션 안에서. 되돌린 거래는 «원 거래의 모양»으로
+ * 넣는다(역행은 두 끝이 맞바뀌어 있다) — 보낼 때 원 거래의 행마다 취소 행(C)을 만든다.
+ */
+export async function enqueueStockSend(
+  tx: Prisma.TransactionClient,
+  outbox: OutboxService,
+  transaction: { id: bigint; businessDate: string; typeCode: string; lines: readonly LineWarehouses[] },
+): Promise<void> {
+  for (const interfaceCode of stockSendInterfaces(transaction.typeCode, transaction.lines)) {
+    await outbox.enqueue(tx, {
+      interfaceCode,
+      messageKey: outboxMessageKey(interfaceCode, String(transaction.id)),
+      targetTypeCode: STOCK_SEND_TARGET,
+      targetId: transaction.id,
+      payload: { businessDate: transaction.businessDate },
+    });
+  }
+}

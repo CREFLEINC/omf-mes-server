@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { LockedBalanceRow, lockBalancesByItemLot, lockBalancesInOrder } from './balance-lock';
+import { OutboxService } from '../outbox';
 import { InventoryPostingService } from './inventory-posting.service';
 import {
   BalanceDimension,
@@ -108,7 +109,7 @@ function fake(rowCounts: number[] = [], reservationIds: bigint[] = []) {
   return {
     tx: tx as unknown as Prisma.TransactionClient,
     statements,
-    service: new InventoryPostingService(),
+    service: new InventoryPostingService(new OutboxService()),
   };
 }
 
@@ -296,7 +297,7 @@ describe('InventoryPostingService.reserve', () => {
     } as unknown as Prisma.TransactionClient;
 
     // ⛔ 삼켜서 400 으로 바꾸지 않는다 — 같은 번호가 둘이면 채번이 깨진 것이라 500 이 맞다.
-    await expect(new InventoryPostingService().reserve(tx, [reserveMove()])).rejects.toBe(unique);
+    await expect(new InventoryPostingService(new OutboxService()).reserve(tx, [reserveMove()])).rejects.toBe(unique);
   });
 
   it('reserve 가 만든 예약을 pick 이 그대로 물어 곧바로 푼다', async () => {
