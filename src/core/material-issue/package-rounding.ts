@@ -79,3 +79,23 @@ export async function fitLinesToPackage<T extends { item_id: bigint; uom_id: big
     return { ...line, requested_qty: fit.requestedQty, required_qty: fit.requiredQty, package_qty: fit.packageQty };
   });
 }
+
+/**
+ * 피킹 배정이 맞춘 요청을 다 채우지 못했으면 맞춤을 그만큼 되돌린다 — 요청 = max(필요 수량, 배정량).
+ * ⭐ 맞춤 때문에 부족이 생기거나 요청이 닫히지 않는 일을 막는다(배정량 < 맞춘 요청이면 출고가 요청에 못 미쳐 요청이 열린 채 남는다).
+ *    필요 수량에도 못 미치면 요청은 필요 수량이고, 모자란 양은 맞추기 전과 같이 배정의 결품으로 남는다.
+ */
+export function settleFitToAllocation(fit: PackageFit, shortQty: Prisma.Decimal): PackageFit {
+  if (fit.requiredQty === null || !shortQty.greaterThan(0)) return fit;
+  const requested = Prisma.Decimal.max(fit.requiredQty, fit.requestedQty.minus(shortQty));
+  return requested.greaterThan(fit.requiredQty)
+    ? { ...fit, requestedQty: requested }
+    : { requestedQty: fit.requiredQty, requiredQty: null, packageQty: null };
+}
+
+/** 배정 결품을 요청 라인 번호별로 합친다. */
+export function shortageByLine(shortages: readonly { requestLineNo: number; shortQty: Prisma.Decimal }[]): Map<number, Prisma.Decimal> {
+  const short = new Map<number, Prisma.Decimal>();
+  for (const row of shortages) short.set(row.requestLineNo, (short.get(row.requestLineNo) ?? new Prisma.Decimal(0)).plus(row.shortQty));
+  return short;
+}

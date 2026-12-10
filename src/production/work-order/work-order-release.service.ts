@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from './equipment-occupancy';
 import { assertMoldOccupancy } from './mold-occupancy';
 import { HttpStatus, Injectable } from '@nestjs/common';
@@ -6,7 +7,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { LotRegistryService, nextMesLotNos, PRODUCTION_LOT_TYPE, Tx, WIP_LOT_TYPE } from '../../core/lot';
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
 import { NumberingService } from '../../core/numbering';
-import { fitLinesToPackage } from '../../core/material-issue/package-rounding';
+import { fitLinesToPackage, settleFitToAllocation, shortageByLine } from '../../core/material-issue/package-rounding';
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
 import { isLastOperation } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -88,10 +89,10 @@ export class WorkOrderReleaseService {
 
   private async issuePlan(plan: ReleasePlan, issueRequestNo: string): Promise<IssuePlan> {
     // 통째 출고(대기 요청)는 이 길을 타지 않는다 — 통째로 나가 분할이 없어 소포장에 맞추지 않는다.
-    const lines = await fitLinesToPackage(this.prisma, plan.materials.lines, plan.plantToday);
+    const fitted = await fitLinesToPackage(this.prisma, plan.materials.lines, plan.plantToday);
     const picking = await planPicking(this.prisma, this.numbering, {
       plantId: plan.plan.production_order.plant_id,
-      demands: lines.map((line) => ({
+      demands: fitted.map((line) => ({
         lineNo: line.line_no,
         itemId: line.item_id,
         uomId: line.uom_id,
@@ -99,6 +100,14 @@ export class WorkOrderReleaseService {
       })),
       periodDate: plan.businessDate,
       assignedWorkerId: plan.row.responsible_worker_id,
+    });
+    const short = shortageByLine(picking.shortages);
+    const lines = fitted.map((line) => {
+      const fit = settleFitToAllocation(
+        { requestedQty: line.requested_qty, requiredQty: line.required_qty, packageQty: line.package_qty },
+        short.get(line.line_no) ?? new Prisma.Decimal(0),
+      );
+      return { ...line, requested_qty: fit.requestedQty, required_qty: fit.requiredQty, package_qty: fit.packageQty };
     });
     return { issueRequestNo, lines, picking };
   }
