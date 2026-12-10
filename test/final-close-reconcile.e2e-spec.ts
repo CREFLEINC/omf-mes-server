@@ -95,12 +95,12 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     expect(total).toBe(200);
   });
 
-  it('US1-5 화면을 연 뒤 다른 사람이 현장 반납을 등록하면 서버가 다시 세어 막는다(모자람 5)', async () => {
+  it('US1-5 화면을 연 뒤 다른 사람이 현장 반납을 등록하면 서버가 다시 세어 막는다(모자람 25 — 허용 20 을 넘는다)', async () => {
     const wo = await closedWorkOrder([{ qty: 120 }, { qty: 80 }]);
     expect((await fx.preview(wo.workOrderId).expect(200)).body.blockers).toEqual([]);
-    await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(wo.lots[1].lotId), qty: 5 }).expect(201);
+    await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(wo.lots[1].lotId), qty: 25 }).expect(201);
     const blocked = await fx.finalize(wo.workOrderId);
-    expect([blocked.status, blocked.body.meta.reasons]).toEqual([409, [{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -5, judgement: 'SHORTAGE' }] }]]);
+    expect([blocked.status, blocked.body.meta.reasons]).toEqual([409, [{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -25, judgement: 'SHORTAGE' }] }]]);
   });
 
   it('Q9·US6-5·US6-6·I-10·S6 A-LOT2 스캔 없음 → 409 INPUT_UNCONFIRMED(A-LOT2) → 투입 확인(사유) → 최종 마감, 계보는 출고 순서', async () => {
@@ -203,22 +203,17 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     expect([paged.ids.length, paged.total]).toEqual([1, yes.total]);
   });
 
-  it('자재 반납 허용 %(사용자 결정 2026-12-10) — 모자람 8 은 정책 없으면 409, 5%(허용 10)면 판정 SHORTAGE 그대로 최종 마감된다', async () => {
-    const blocked = await closedWorkOrder([{ qty: 200 }]);
-    await adjust(blocked.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(blocked.lots[0].lotId), qty: 8 }).expect(201);
-    expect((await fx.finalize(blocked.workOrderId)).status).toBe(409);
+  it('자재 반납 허용 10%(사용자 결정 2026-12-10) — 기대 200 이면 모자람 20 까지 판정 SHORTAGE 그대로 최종 마감되고, 21 은 409', async () => {
+    const within = await closedWorkOrder([{ qty: 200 }]);
+    await adjust(within.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(within.lots[0].lotId), qty: 20 }).expect(201);
+    const preview = await fx.preview(within.workOrderId).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
+    expect(preview.body.blockers).toEqual([]);
+    expect(preview.body.materials).toEqual([expect.objectContaining({ expectedQty: 200, actualQty: 180, diffQty: -20, judgement: 'SHORTAGE', toleranceQty: 20 })]);
+    expect((await fx.finalize(within.workOrderId)).status).toBe(200);
 
-    const policy = await prisma.operation_policy.create({ data: {
-      policy_code: 'MATERIAL_RETURN_TOLERANCE_PCT', item_id: fx.itemA, value_numeric: 5, effective_from: new Date('2026-01-01T00:00:00.000Z'),
-    } });
-    try {
-      const preview = await fx.preview(blocked.workOrderId).expect(200);
-      expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
-      expect(preview.body.blockers).toEqual([]);
-      expect(preview.body.materials).toEqual([expect.objectContaining({ expectedQty: 200, actualQty: 192, diffQty: -8, judgement: 'SHORTAGE', toleranceQty: 10 })]);
-      expect((await fx.finalize(blocked.workOrderId)).status).toBe(200);
-    } finally {
-      await prisma.operation_policy.delete({ where: { operation_policy_id: policy.operation_policy_id } });
-    }
+    const over = await closedWorkOrder([{ qty: 200 }]);
+    await adjust(over.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(over.lots[0].lotId), qty: 21 }).expect(201);
+    expect((await fx.finalize(over.workOrderId)).status).toBe(409);
   });
 });

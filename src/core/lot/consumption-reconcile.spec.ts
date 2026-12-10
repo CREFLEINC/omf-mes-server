@@ -81,7 +81,7 @@ describe('소모 대조 (피처 020 T026)', () => {
 });
 
 describe('소모 대조 — 자재 반납 허용 % (사용자 결정 2026-12-10)', () => {
-  const pct = (value: number) => new Map([[A, d(value)]]);
+  const pct = (value: number) => d(value);
 
   it('모자람이 허용량(기대 × %) 안이면 막지 않는다 — 판정은 SHORTAGE 그대로(채움은 SHORTAGE 일 때만 받는다)', () => {
     const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 220, returned: 30 })], pct(5));
@@ -99,7 +99,7 @@ describe('소모 대조 — 자재 반납 허용 % (사용자 결정 2026-12-10)
     expect([rows[0].judgement, reconcileBlockers(rows, []).length]).toEqual(['SURPLUS', 1]);
   });
 
-  it('정책이 없는 품목은 허용량 0 이다', () => {
+  it('허용 % 를 넘기지 않으면 허용량 0 이다', () => {
     const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 199 })]);
     expect([rows[0].toleranceQty.toNumber(), reconcileBlockers(rows, []).length]).toEqual([0, 1]);
   });

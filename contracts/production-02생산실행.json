@@ -17217,8 +17217,8 @@
      },
      "toleranceQty": {
       "type": "number",
-      "description": "모자람 허용량 = 기대 × 자재 반납 허용 %(운영 정책 MATERIAL_RETURN_TOLERANCE_PCT · 품목 › 공정 › 공장). 판정이 SHORTAGE 여도 모자란 양(−diffQty)이 이 안이면 최종 마감을 막지 않는다 — 판정 값은 SHORTAGE 그대로다(채움은 SHORTAGE 일 때만 받는다 · 사용자 결정 2026-12-10). 정책이 없거나 0 이면 키가 없다",
-      "example": 5
+      "description": "모자람 허용량 = 기대 × 자재 반납 허용 %(10 · 서버 상수 · 사용자 지시 2026-12-10). 판정이 SHORTAGE 여도 모자란 양(−diffQty)이 이 안이면 최종 마감을 막지 않는다 — 판정 값은 SHORTAGE 그대로다(채움은 SHORTAGE 일 때만 받는다 · 사용자 결정 2026-12-10). 기대가 0 이거나 환산 불가면 키가 없다",
+      "example": 20
      }
     }
    },

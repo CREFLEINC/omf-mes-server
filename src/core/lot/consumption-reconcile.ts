@@ -71,7 +71,7 @@ function judge(expected: Prisma.Decimal | null, actual: Prisma.Decimal): { diff:
  * 순서는 BOM 품목(넘긴 순서) 다음 나머지(LOT 이 나온 순서).
  */
 export function reconcileRows(
-  expected: ReadonlyMap<bigint, Prisma.Decimal | null>, lots: readonly ReconcileLot[], tolerancePct: ReadonlyMap<bigint, Prisma.Decimal> = new Map(),
+  expected: ReadonlyMap<bigint, Prisma.Decimal | null>, lots: readonly ReconcileLot[], tolerancePct: Prisma.Decimal = ZERO,
 ): ReconcileRow[] {
   const order = [...expected.keys()];
   for (const lot of lots) if (!order.includes(lot.itemId)) order.push(lot.itemId);
@@ -85,7 +85,7 @@ export function reconcileRows(
       itemId, expectedQty, issuedQty: sum((lot) => lot.issued), returnedQty: sum((lot) => lot.returned), scrappedQty: sum((lot) => lot.scrapped),
       filledQty: sum((lot) => lot.filled), transferredInQty: sum((lot) => lot.transferredIn ?? ZERO),
       transferredOutQty: sum((lot) => lot.transferredOut ?? ZERO), actualQty, diffQty: diff, judgement,
-      toleranceQty: expectedQty === null ? ZERO : expectedQty.times(tolerancePct.get(itemId) ?? ZERO).dividedBy(100),
+      toleranceQty: expectedQty === null ? ZERO : expectedQty.times(tolerancePct).dividedBy(100),
     };
   });
 }
