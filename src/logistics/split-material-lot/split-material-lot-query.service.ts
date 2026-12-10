@@ -152,7 +152,8 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
  * P-01-02 줄 — LOT 하나에 한 줄.
  * - 분할(`SPLIT`): 원천 `GOODS_ISSUE_SPLIT` LOT. 미발행 = 발행 기록 없음 또는 마지막 인쇄 실패.
  * - 남은 원래(`REMAINING_PARENT` · #407): 부분 출고로 직속 분할 자식이 난 LOT 중 **첫 라벨이 마지막 분할보다 앞선 것**
- *   (그 라벨 수량이 처음 수량이다). 분할 LOT 이 라벨을 찍은 뒤 다시 부분 출고되면 이 줄로 바뀐다. 출고·분할 시각은
+ *   (그 라벨 수량이 처음 수량이다). 재고가 0 이고 분할 뒤 다시 찍은 적이 없으면 줄이 없다 — 전량을 소포장으로 나눠
+ *   붙일 실물이 없다. 분할 LOT 이 라벨을 찍은 뒤 다시 부분 출고되면 이 줄로 바뀐다. 출고·분할 시각은
  *   마지막 분할의 것이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 실패) 이고 재고가 남아 있음 —
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
  * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
@@ -180,7 +181,12 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
     ), kinded AS (
       SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
              ch.goods_issue_line_id AS child_line_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
-             CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN 'REMAINING_PARENT'
+             CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at
+                       AND (x.last_issued_at > ch.split_at
+                            OR COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0)
+                  THEN 'REMAINING_PARENT'
+                  -- 숨긴 원래 LOT 이 그 자신 분할 LOT 이어도 분할 줄로 되살리지 않는다 — 붙일 실물이 없다.
+                  WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN NULL
                   WHEN own.lot_id IS NOT NULL THEN 'SPLIT' END AS row_kind
         FROM trace.lot l
         LEFT JOIN child ch ON ch.lot_id = l.lot_id

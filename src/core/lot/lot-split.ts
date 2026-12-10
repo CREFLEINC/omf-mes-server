@@ -19,6 +19,8 @@ export interface LotSplitInput {
   sourceEventId: bigint;
   occurredAt: Date;
   createdBy: bigint | null;
+  /** 떼어 낸 조각의 패키징 — 소포장 하나를 떼면 「1 × 조각 수량」이다. 없으면 패키징 없는 LOT. */
+  packaging?: { uomId: bigint; count: number; qtyPerPackage: Prisma.Decimal } | null;
 }
 
 export interface LotSplitResult {
@@ -81,7 +83,10 @@ export async function splitLotWithin(tx: Tx, input: LotSplitInput): Promise<LotS
       // ⛔ BOM 은 id·버전을 «함께» 옮긴다 — `ck_lot_bom_snapshot`((bom_id IS NULL) = (bom_version IS NULL)).
       bom_id: parent.bom_id,
       bom_version: parent.bom_version,
-      // 패키징은 옮기지 않는다 — 떼어 낸 수량은 패키징 곱과 맞지 않는다(R-4).
+      // 부모의 패키징은 옮기지 않는다 — 떼어 낸 수량은 부모 패키징 곱과 맞지 않는다. 조각의 패키징은 호출자가 준다.
+      package_uom_id: input.packaging?.uomId ?? null,
+      package_count: input.packaging?.count ?? null,
+      qty_per_package: input.packaging?.qtyPerPackage ?? null,
       created_by: input.createdBy,
     },
     select: { lot_id: true, lot_no: true },

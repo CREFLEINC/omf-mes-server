@@ -220,6 +220,14 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       expect(await rowOf(root)).toBeUndefined();
     });
 
+    it('전량을 나눠 재고가 0 이고 분할 뒤 다시 찍은 적 없는 원래 LOT 은 찍음 보기에도 줄이 없다', async () => {
+      const root = await rootLot('R7', 300, 0);
+      await labelAt(root, DAY(-3));
+      await split(100, DAY(-2), root);
+      expect(await rowOf(root)).toBeUndefined();
+      expect(await rowOf(root, 'PRINTED')).toBeUndefined();
+    });
+
     it('라벨을 찍은 분할 LOT 이 다시 부분 출고되면 한 줄 — 남은 원래로 바뀐다', async () => {
       const root = await rootLot('R5', 300, 0);
       const first = await split(200, DAY(-3), root);

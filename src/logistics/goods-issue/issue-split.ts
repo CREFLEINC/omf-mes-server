@@ -1,7 +1,10 @@
+import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { GOODS_ISSUE_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
+import { itemPackages } from '../../core/material-issue/package-rounding';
 
 type Tx = Prisma.TransactionClient;
 
@@ -9,6 +12,14 @@ type Tx = Prisma.TransactionClient;
 const LOT_SPLIT_TRANSACTION = 'LOT_SPLIT';
 const GOODS_ISSUE_LINE_EVENT = 'GOODS_ISSUE_LINE';
 const POSTED = 'POSTED';
+const ZERO = new Prisma.Decimal(0);
+/** 소포장 분할은 자재 LOT 만 — 제품·반제품 LOT 은 봉지 단위로 다루지 않는다. */
+const MATERIAL_LOT = 'MATERIAL';
+/**
+ * 한 출고가 만드는 분할 조각의 상한. 조각마다 LOT·계보·원장·출고 라인을 차례로 쓰므로 많으면 트랜잭션 제한 시간을 넘겨
+ * 출고가 매번 500 으로 끝난다 — 넘으면 400 으로 알려 품목 소포장 기준을 고치거나 나눠 내게 한다.
+ */
+const MAX_PIECES_PER_ISSUE = 100;
 
 export interface IssueSplitLine {
   goodsIssueLineId: bigint;
@@ -39,44 +50,64 @@ export interface IssueSplitInput {
   dimensions: IssueSplitDimension[];
 }
 
+/** 출고 줄 하나가 실제로 내는 LOT 조각 — 분할하지 않은 줄은 원래 LOT 한 조각이다. */
+export interface IssuedPiece {
+  lotId: bigint;
+  qty: Prisma.Decimal;
+}
+
+interface PlannedPiece {
+  qty: Prisma.Decimal;
+  packaging: { uomId: bigint; count: number; qtyPerPackage: Prisma.Decimal } | null;
+}
+
 /**
- * 부분 출고 분할(피처 008 R-1~R-3) — 출고해도 그 LOT 재고가 어디든 남는 줄마다 분할 LOT 을 만들고,
- * 분할 원장 한 건으로 출발 위치에서 부모 → 분할 LOT 으로 재고를 옮긴다. 돌려준 «라인 자리 → 분할 LOT» 으로
- * 호출자가 출고 원장과 출고 라인을 쓴다.
+ * 출고 분할(피처 008 R-1~R-3) — 줄마다 분할 LOT 조각을 만들고, 분할 원장 한 건으로 출발 위치에서 부모 → 조각으로 재고를 옮긴다.
+ * 돌려준 «라인 자리 → 조각들» 로 호출자가 출고 원장과 출고 라인을 쓴다.
+ *
+ * - 자재 LOT 에 소포장(LOT 봉지 → 없으면 품목 마스터 크기)이 있으면 전량·부분 모두 소포장 크기 조각 + 나머지 한 조각으로 나눈다.
+ *   라벨이 실물 봉지와 맞아야 해서 LOT 에 적힌 봉지를 먼저 쓴다. 단, LOT 전체가 소포장 하나 이하인 전량 출고는 나눠도
+ *   실물이 그대로라 나누지 않는다.
+ * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
  *
  * ⭐ 출고 원장과 «따로» 둔다 — 한 원장에 넣으면 출고 취소 역전기가 분할 LOT 을 부모로 되돌려 합친다(FR-015).
- * ⭐ 판정은 LOT 의 모든 창고·위치 재고 합 > 이 출고의 그 LOT 줄 합이다. picked 소진은 부모 행에서 이미 끝났다.
+ * ⭐ 전량 판정은 LOT 의 모든 창고·위치 재고 합 = 이 출고의 그 LOT 줄 합이다. picked 소진은 부모 행에서 이미 끝났다.
  */
-export async function splitPartialIssueLines(
+export async function splitIssueLines(
   tx: Tx,
   posting: InventoryPostingService,
   input: IssueSplitInput,
   appUserId: number | undefined,
-): Promise<Map<number, bigint>> {
-  const partial = await partialLineIndexes(tx, input.lines);
-  const splits = new Map<number, bigint>();
-  if (partial.length === 0) return splits;
+): Promise<Map<number, IssuedPiece[]>> {
+  const plans = await planPieces(tx, input);
+  const splits = new Map<number, IssuedPiece[]>();
+  if (plans.size === 0) return splits;
 
   const parents = await tx.lot.findMany({
-    where: { lot_id: { in: [...new Set(partial.map((index) => input.lines[index].lotId))] } },
+    where: { lot_id: { in: [...new Set([...plans.keys()].map((index) => input.lines[index].lotId))] } },
     select: { lot_no: true },
   });
   // 줄마다 잡기 전에 한꺼번에 정렬해 잡는다 — 두 출고가 가족 둘을 반대 순서로 잡는 교착을 막는다.
   await lockLotSplitFamilies(tx, parents.map((lot) => lot.lot_no));
   const createdBy = appUserId == null ? null : BigInt(appUserId);
-  for (const index of partial) {
+  for (const [index, pieces] of plans) {
     const line = input.lines[index];
-    const child = await splitLotWithin(tx, {
-      parentLotId: line.lotId,
-      qty: line.issueQty,
-      sourceTypeCode: GOODS_ISSUE_SPLIT_SOURCE,
-      sourceId: line.goodsIssueLineId,
-      sourceEventTypeCode: GOODS_ISSUE_LINE_EVENT,
-      sourceEventId: line.goodsIssueLineId,
-      occurredAt: input.occurredAt,
-      createdBy,
-    });
-    splits.set(index, child.lotId);
+    const made: IssuedPiece[] = [];
+    for (const piece of pieces) {
+      const child = await splitLotWithin(tx, {
+        parentLotId: line.lotId,
+        qty: piece.qty,
+        sourceTypeCode: GOODS_ISSUE_SPLIT_SOURCE,
+        sourceId: line.goodsIssueLineId,
+        sourceEventTypeCode: GOODS_ISSUE_LINE_EVENT,
+        sourceEventId: line.goodsIssueLineId,
+        occurredAt: input.occurredAt,
+        createdBy,
+        packaging: piece.packaging,
+      });
+      made.push({ lotId: child.lotId, qty: piece.qty });
+    }
+    splits.set(index, made);
   }
 
   const posted = await posting.post(tx, {
@@ -90,7 +121,7 @@ export async function splitPartialIssueLines(
     sourceDocumentId: Number(input.goodsIssueId),
     idempotencyKey: `${LOT_SPLIT_TRANSACTION}:${input.goodsIssueNo}`,
     createdBy: appUserId,
-    lines: partial.flatMap((index) => {
+    lines: [...splits].flatMap(([index, pieces]) => {
       const line = input.lines[index];
       const dimension = input.dimensions[index];
       const at = {
@@ -101,15 +132,14 @@ export async function splitPartialIssueLines(
       };
       const common = {
         itemId: Number(line.itemId),
-        qty: Number(line.issueQty),
         uomId: Number(line.uomId),
         ownershipTypeCode: dimension.ownership_type_code,
         ...(dimension.owner_partner_id === null ? {} : { ownerPartnerId: Number(dimension.owner_partner_id) }),
       };
-      return [
-        { ...common, lotId: Number(line.lotId), from: at },
-        { ...common, lotId: Number(splits.get(index)), to: at },
-      ];
+      return pieces.flatMap((piece) => [
+        { ...common, qty: Number(piece.qty), lotId: Number(line.lotId), from: at },
+        { ...common, qty: Number(piece.qty), lotId: Number(piece.lotId), to: at },
+      ]);
     }),
   });
   if (posted.alreadyPosted) {
@@ -118,19 +148,68 @@ export async function splitPartialIssueLines(
   return splits;
 }
 
-/** 출고 뒤에도 재고가 남는 LOT 의 줄 자리. 출고 줄 합이 재고 합과 같으면(전량) 분할하지 않는다(US1-6). */
-async function partialLineIndexes(tx: Tx, lines: IssueSplitLine[]): Promise<number[]> {
+/** 줄 자리 → 만들 조각. 나누지 않는 줄은 빠진다. */
+async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, PlannedPiece[]>> {
+  const { lines } = input;
   const issued = new Map<bigint, Prisma.Decimal>();
-  for (const line of lines) {
-    issued.set(line.lotId, (issued.get(line.lotId) ?? new Prisma.Decimal(0)).plus(line.issueQty));
+  for (const line of lines) issued.set(line.lotId, (issued.get(line.lotId) ?? ZERO).plus(line.issueQty));
+  const lotIds = [...issued.keys()];
+  const [stock, lots, masters] = await Promise.all([
+    tx.$queryRaw<{ lot_id: bigint; on_hand: Prisma.Decimal }[]>`
+      SELECT lot_id, SUM(on_hand_qty) AS on_hand
+        FROM inventory.inventory_balance
+       WHERE lot_id = ANY(${lotIds}::bigint[])
+       GROUP BY lot_id`,
+    tx.lot.findMany({
+      where: { lot_id: { in: lotIds } },
+      select: { lot_id: true, lot_type_code: true, uom_id: true, package_uom_id: true, qty_per_package: true },
+    }),
+    itemPackages(tx, lines.map((line) => line.itemId), input.businessDate),
+  ]);
+  const onHand = new Map(stock.map((row) => [row.lot_id, new Prisma.Decimal(row.on_hand)]));
+  const lotOf = new Map(lots.map((lot) => [lot.lot_id, lot]));
+
+  const plans = new Map<number, PlannedPiece[]>();
+  let pieceCount = 0;
+  for (const [index, line] of lines.entries()) {
+    const total = onHand.get(line.lotId) ?? ZERO;
+    const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
+    const lot = lotOf.get(line.lotId);
+    const master = lot?.lot_type_code === MATERIAL_LOT ? masters.get(line.itemId) : undefined;
+    const fromLot =
+      lot?.lot_type_code === MATERIAL_LOT && lot.uom_id === line.uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
+    const bag = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === line.uomId ? master.size : null;
+    const bagUomId = fromLot ? lot.package_uom_id : (master?.packageUomId ?? null);
+
+    if (bag === null) {
+      if (!full) plans.set(index, [{ qty: line.issueQty, packaging: null }]);
+      continue;
+    }
+    if (full && !total.greaterThan(bag)) continue;
+    // 조각 배열은 상한 안에서만 만든다 — 봉지가 아주 작으면 배열부터 터무니없이 커진다.
+    const fullBags = line.issueQty.dividedToIntegerBy(bag);
+    pieceCount += fullBags.toNumber() + (line.issueQty.minus(bag.times(fullBags)).greaterThan(0) ? 1 : 0);
+    if (pieceCount > MAX_PIECES_PER_ISSUE) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        field(
+          `lines[${index}].issueQty`,
+          ERROR_CODE.RANGE,
+          `소포장(${bag.toString()}) 단위로 나누면 이 출고의 LOT 이 ${String(MAX_PIECES_PER_ISSUE)}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
+        ),
+      ]);
+    }
+    plans.set(index, bagPieces(line.issueQty, bag).map((qty) => ({
+      qty,
+      packaging: bagUomId === null ? null : { uomId: bagUomId, count: 1, qtyPerPackage: qty },
+    })));
   }
-  const stock = await tx.$queryRaw<{ lot_id: bigint; on_hand: Prisma.Decimal }[]>`
-    SELECT lot_id, SUM(on_hand_qty) AS on_hand
-      FROM inventory.inventory_balance
-     WHERE lot_id = ANY(${[...issued.keys()]}::bigint[])
-     GROUP BY lot_id`;
-  const remains = new Set(
-    stock.filter((row) => new Prisma.Decimal(row.on_hand).greaterThan(issued.get(row.lot_id) ?? 0)).map((row) => row.lot_id),
-  );
-  return lines.flatMap((line, index) => (remains.has(line.lotId) ? [index] : []));
+  return plans;
+}
+
+/** 소포장 크기 조각들 + 나머지 한 조각(소포장보다 작다). */
+export function bagPieces(qty: Prisma.Decimal, bag: Prisma.Decimal): Prisma.Decimal[] {
+  const full = qty.dividedToIntegerBy(bag).toNumber();
+  const pieces = Array.from({ length: full }, () => bag);
+  const rest = qty.minus(bag.times(full));
+  return rest.greaterThan(0) ? [...pieces, rest] : pieces;
 }
