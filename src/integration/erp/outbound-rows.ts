@@ -108,6 +108,19 @@ export class OutboundRows {
     return rows.map(reservedRow);
   }
 
+  /** 그 메시지(키)가 넣은 생성 행(A) 중 아직 취소 행이 없는 것 — 원장 되돌림이 이것마다 C 를 보낸다. */
+  async uncancelledOf(messageKey: string): Promise<ReservedRow[]> {
+    const rows = await this.prisma.erp_outbound_row.findMany({
+      where: {
+        integration_message: { message_key: messageKey },
+        create_type_code: CREATE,
+        other_erp_outbound_row: { none: {} },
+      },
+      orderBy: { erp_outbound_row_id: 'asc' },
+    });
+    return rows.map(reservedRow);
+  }
+
   /** 그 메시지에 이미 적은 행. 없으면 []. */
   async of(messageId: bigint): Promise<ReservedRow[]> {
     const rows = await this.prisma.erp_outbound_row.findMany({
