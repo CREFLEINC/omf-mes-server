@@ -73,9 +73,12 @@ export interface WorkOrderRow {
   material_item_id: bigint; material_item_code: string; material_item_name: string; material_item_count: bigint;
 }
 
-/** §2 — 반납 남은 LOT 이 있는 W/O, 최근 출고 순(같으면 W/O id 역순). `q` 는 W/O 번호 일부. */
+/**
+ * §2 — 반납 남은 LOT 이 있는 W/O, 최근 출고 순(같으면 W/O id 역순). `q` 는 W/O 번호 일부.
+ * LOT 상한만 본 후보다 — 실적으로 다 쓴 W/O 는 서비스가 품목 여지로 한 번 더 거른다(#489). `page` 가 null 이면 전부.
+ */
 export async function returnWorkOrders(
-  db: Db, plantId: bigint | null, q: string | undefined, page: { skip: number; take: number },
+  db: Db, plantId: bigint | null, q: string | undefined, page: { skip: number; take: number } | null,
 ): Promise<{ rows: WorkOrderRow[]; unprinted: Map<bigint, number> }> {
   const rows = await db.$queryRaw<WorkOrderRow[]>`
     WITH o AS (${openLotsSql(plantId, Prisma.sql`true`)}),
@@ -98,7 +101,7 @@ export async function returnWorkOrders(
       LEFT JOIN mdm.production_line ln ON ln.production_line_id = w.production_line_id
      WHERE ${q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`w.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`}
      ORDER BY wo.last_issued_at DESC, wo.work_order_id DESC
-     LIMIT ${page.take} OFFSET ${page.skip}`;
+     ${page === null ? Prisma.empty : Prisma.sql`LIMIT ${page.take} OFFSET ${page.skip}`}`;
   const ids = rows.map((row) => row.work_order_id);
   const lots = ids.length === 0 ? [] : await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ANY(${ids}::bigint[])`)}`;
   const unprintedLots = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));
