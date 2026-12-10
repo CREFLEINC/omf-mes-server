@@ -22,6 +22,8 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /trace/serial-numbers': ['POP'],
   'POST /production/material-consumptions': ['POP'],
   'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP'],
+  'POST /production/purges': ['POP'],
+  'POST /production/purges/{purgeId}:cancel': ['POP'],
   'POST /trace/lots/{lotId}:complete': ['POP'],
   'POST /production/work-sessions/{workSessionId}:end': ['POP'],
   'POST /production/work-sessions/{workSessionId}:cancel-start': ['POP'],
@@ -274,6 +276,20 @@ export async function assertTerminalProductionScope(
       const row = id === null ? null : await prisma.material_consumption.findUnique({ where: { material_consumption_id: id }, select: { work_order_id: true } });
       if (row === null) throw denied();
       await ownWorkOrder(String(row.work_order_id), 'can_input_material');
+      break;
+    }
+    case 'POST /production/purges':
+      // 퍼지는 생산 작업(P-02-04)의 탭이다 — 화면과 같은 「실적 입력」으로 본다(사용자 결정 2026-12-11).
+      if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result');
+      if (given(body.lotId)) await ownLot(body.lotId);
+      if (given(body.workSessionId)) await workOrderSession(body.workSessionId, body.workOrderId);
+      break;
+    case 'POST /production/purges/{purgeId}:cancel': {
+      // 없는 퍼지는 범위 밖(남의 공장 퍼지가 있는지 알리지 않는다).
+      const id = positiveId(request.params.purgeId);
+      const row = id === null ? null : await prisma.material_purge.findUnique({ where: { material_purge_id: id }, select: { work_order_id: true } });
+      if (row === null) throw denied();
+      await ownWorkOrder(String(row.work_order_id), 'can_input_result');
       break;
     }
     case 'POST /trace/lots/{lotId}:complete':

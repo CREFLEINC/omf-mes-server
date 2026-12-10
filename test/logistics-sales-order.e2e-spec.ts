@@ -50,6 +50,7 @@ interface LineBody {
   uomId: number;
   requestedDeliveryDate?: string;
   shippedQty: number;
+  assignedQty: number;
 }
 interface OrderBody {
   salesOrderId: number;
@@ -73,7 +74,7 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
   let cookie: string[];
 
   const ids = { c1: 0, c2: 0, ship1: 0, ship2: 0, item1: 0, item2: 0, uom1: 0, uom2: 0 };
-  /** `SO1` 편성됨 · `SO2` 미편성 · `SO3` 널 작업지시가 «안» 가리킴 · `SO2L`·`SO3L` 라인 2·3 */
+  /** `SO1` 다 편성됨 · `SO2` 미편성 · `SO3` 널 작업지시가 «안» 가리킴 · `SO2L`·`SO3L` 라인 2·3 · `SO3L` 일부 편성 */
   const so = { SO1: 0, SO2: 0, SO3: 0, SO2L: 0, SO3L: 0 };
   /** 출하 진행(장부 P-132) — 번호가 `-PG` 라 `MINE` 에 안 걸린다. */
   const pg = { NONE: 0, PART: 0, DONE: 0, CXL: 0, ALLCXL: 0 };
@@ -160,11 +161,20 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
   });
 
   // ── S-8 ~ S-10 · unassignedOnly ────────────────────────────────────────
-  it('S-8 unassignedOnly=true 가 편성된 SO1 을 빼고 미편성 SO2 를 낸다', async () => {
+  it('S-8 unassignedOnly=true 가 다 편성된 SO1 을 빼고 일부만 편성된 SO3L 과 미편성 SO2 를 낸다', async () => {
     const body = await list(`${MINE}&unassignedOnly=true`);
 
     expect(idsOf(body)).not.toContain(so.SO1);
+    expect(idsOf(body)).toContain(so.SO3L);
     expect(idsOf(body)).toContain(so.SO2);
+  });
+
+  it('S-8b unassignedOnly=true 는 헤더 취소·줄 전부 취소 S/O 를 뺀다 — 편성할 것이 없다', async () => {
+    const body = await list(`${PROGRESS}&unassignedOnly=true`);
+
+    expect(idsOf(body)).toContain(pg.NONE);
+    expect(idsOf(body)).not.toContain(pg.CXL);
+    expect(idsOf(body)).not.toContain(pg.ALLCXL);
   });
 
   it('S-9 sales_order_id 가 NULL 인 작업지시가 있어도 목록이 비지 않는다(NOT IN 함정)', async () => {
@@ -238,7 +248,7 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
     expect((body.lines as LineBody[]).map((line) => line.lineNo)).toEqual([1, 2, 3]);
   });
 
-  it('S-17 SalesOrderLine 의 required 6칸이 «제 출처»에서 온다', async () => {
+  it('S-17 SalesOrderLine 의 required 7칸이 «제 출처»에서 온다 — assignedQty 는 지시서 둘의 배정 합이다', async () => {
     const body = await detail(so.SO3L);
     const lines = body.lines as LineBody[];
 
@@ -250,6 +260,7 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
       orderedQty: 120,
       uomId: ids.uom1,
       shippedQty: 30,
+      assignedQty: 50,
     });
     expect(lines[1]).toMatchObject({
       lineNo: 2,
@@ -257,8 +268,10 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
       orderedQty: 240,
       uomId: ids.uom2,
       shippedQty: 60,
+      assignedQty: 100,
     });
-    expect(lines[2]).toMatchObject({ lineNo: 3, orderedQty: 360, shippedQty: 90 });
+    // 편성이 없는 줄은 0 이다 — 키 생략이 아니다(계약 required).
+    expect(lines[2]).toMatchObject({ lineNo: 3, orderedQty: 360, shippedQty: 90, assignedQty: 0 });
     // ⛔ `Set(...).size` 로는 안 잠긴다 — 「서로 다르다」만 보므로 `line_no`(1·2·3)나
     //   `ordered_qty`(120·240·360)에서 가져와도 통과한다. 저장된 PK 와 통째로 맞춘다.
     const stored = await prisma.sales_order_line.findMany({
@@ -483,10 +496,14 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
     so.SO2L = await order('SO2L', ids.c2, ids.ship2, '2026-08-09', 'RECEIVED', `ERP-${PREFIX}-2`, 1, 2);
     so.SO3L = await order('SO3L', ids.c2, ids.ship1, '2026-08-10', 'RECEIVED', `ERP-${PREFIX}-3`, 1, 3);
 
-    // SO1 을 «편성된» 것으로 만든다(A13 링크).
-    await shipmentRequest('SR-ASSIGNED', so.SO1);
+    // SO1 은 주문 120 을 다 편성한다. SO3L 은 줄 1 을 지시서 둘로 20 + 30, 줄 2 를 100 편성한다(일부 편성).
+    const [so1Line] = await linesOf(so.SO1);
+    const [so3Line1, so3Line2] = await linesOf(so.SO3L);
+    await shipmentRequest('SR-ASSIGNED', so.SO1, [[so1Line, 120]]);
+    await shipmentRequest('SR-PART-A', so.SO3L, [[so3Line1, 20], [so3Line2, 100]]);
+    await shipmentRequest('SR-PART-B', so.SO3L, [[so3Line1, 30]]);
     // ⭐ `sales_order_id` 가 NULL 인 작업지시 — `NOT IN` 이면 목록이 통째로 빈다(S-9).
-    await shipmentRequest('SR-NULL', null);
+    await shipmentRequest('SR-NULL', null, []);
 
     // [주문, 출하, 라인 취소] — 취소 라인은 출하가 남았거나 일부 나가도 세지 않는다.
     pg.NONE = await progressOrder('PG-NONE', 'RECEIVED', [[100, 0], [50, 0], [100, 40, true]]);
@@ -560,7 +577,19 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
     return Number(created.sales_order_id);
   }
 
-  async function shipmentRequest(key: string, salesOrderId: number | null): Promise<void> {
+  async function linesOf(salesOrderId: number): Promise<{ sales_order_line_id: bigint; item_id: bigint; uom_id: bigint }[]> {
+    return prisma.sales_order_line.findMany({
+      where: { sales_order_id: BigInt(salesOrderId) },
+      orderBy: { line_no: 'asc' },
+      select: { sales_order_line_id: true, item_id: true, uom_id: true },
+    });
+  }
+
+  async function shipmentRequest(
+    key: string,
+    salesOrderId: number | null,
+    lines: [{ sales_order_line_id: bigint; item_id: bigint; uom_id: bigint }, number][],
+  ): Promise<void> {
     await prisma.shipment_request.create({
       data: {
         shipment_request_no: `${PREFIX}-${key}`,
@@ -569,6 +598,16 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
         requested_ship_date: new Date('2026-08-15T00:00:00.000Z'),
         status_code: 'REGISTERED',
         sales_order_id: salesOrderId === null ? null : BigInt(salesOrderId),
+        shipment_request_line: {
+          create: lines.map(([line, qty], index) => ({
+            line_no: index + 1,
+            sales_order_line_id: line.sales_order_line_id,
+            item_id: line.item_id,
+            uom_id: line.uom_id,
+            requested_qty: qty,
+            allocated_qty: qty,
+          })),
+        },
       },
     });
   }
@@ -592,6 +631,8 @@ describe('고객사 출하지시서 조회 (e2e)', () => {
 
   async function cleanup(): Promise<void> {
     for (const sql of [
+      `DELETE FROM logistics.shipment_request_line WHERE shipment_request_id IN (
+         SELECT shipment_request_id FROM logistics.shipment_request WHERE shipment_request_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.shipment_request WHERE shipment_request_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.sales_order_line WHERE sales_order_id IN (
          SELECT sales_order_id FROM logistics.sales_order WHERE sales_order_no LIKE '${PREFIX}%')`,

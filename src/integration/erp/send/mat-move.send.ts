@@ -1,0 +1,55 @@
+import { IF_MAT_MOVE } from '../../../core/outbox';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
+import { RowDraft } from '../outbound-rows';
+import { MAT_MOVE } from '../rcv-tables';
+import { relayDateTime } from './relay-time';
+import { cancelRows, readLedger, stockDrafts } from './stock-ledger';
+
+/**
+ * 재고이동(`T_IF_RCV_MAT_MOVE_KO324`) — 다른 창고로 옮긴 원장 거래 하나(`IF-MAT-MOVE-SEND`)를 품목마다 한 행으로.
+ * 수불유형(2026-12-11 사용자 결정): 자재창고 → 생산창고(창고 보충 출고) T02, 그 밖의 창고 간 이동(재고이동 반출 · 다른 창고로
+ * 보내는 출고 · 불량 재등록) T01. 창고 유형은 사람이 정한 MES 창고 유형이다.
+ * - 재공창고에서 나간 것은 보내지 않는다(반제품은 ERP 에 없다).
+ * - 이동유형(MOVE_TYPE)은 MES 가 정할 값이다 — 창고간이동 '1'(erp-mock 기본값). 품목은 바뀌지 않아 도착 품목은 빈 값.
+ * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
+ */
+export function matMoveBuilder(prisma: PrismaService): OutboundBuilder {
+  return { interfaceCode: IF_MAT_MOVE, build: (message) => build(prisma, message) };
+}
+
+async function build(prisma: PrismaService, message: OutboundMessage): Promise<RowDraft[]> {
+  const ledger = await readLedger(prisma, message);
+  if (ledger.reversalOf !== null) return cancelRows(prisma, MAT_MOVE, IF_MAT_MOVE, ledger.reversalOf);
+  if (ledger.reversed) return [];
+  const lines = ledger.lines.flatMap(({ from, to, ...line }) =>
+    from !== null && to !== null && from.id !== to.id && from.typeCode !== 'IN_PROCESS' ? [{ ...line, from, to }] : [],
+  );
+  if (lines.length === 0) return [];
+  if (lines.some((line) => !line.inBaseUnit)) throw new Error(`원장 ${ledger.transactionNo} 의 단위가 품목 기본단위와 달라 환산이 필요하다`);
+
+  return stockDrafts(
+    MAT_MOVE,
+    { documentNo: 'MAT_MOVE_NO', qty: 'MOVE_QTY' },
+    'MM',
+    ledger.id,
+    {
+      PLANT_CD: ledger.plantCode,
+      MOVE_TYPE: '1',
+      MOVE_DT: relayDateTime(ledger.occurredAt, ledger.timezone),
+      LOT_NO: '',
+      LOT_SUB_NO: 0,
+      TO_ITEM_CD: '',
+    },
+    lines.map((line) => ({
+      document: {
+        FROM_SL_CD: line.from.code,
+        TO_PLANT_CD: line.to.plantCode,
+        TO_SL_CD: line.to.code,
+        ERP_MOV_TYPE: line.from.typeCode === 'MATERIAL' && line.to.typeCode === 'PRODUCTION' ? 'T02' : 'T01',
+      },
+      itemCode: line.itemCode,
+      qty: line.qty,
+    })),
+  );
+}

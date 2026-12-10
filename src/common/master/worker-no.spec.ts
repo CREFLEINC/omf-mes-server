@@ -74,6 +74,8 @@ const ID_RESOLVED = [
   // 투입 취소(omf-all-around#479) — 형제인 투입 등록과 같은 갈래다.
   'production/material-consumption/material-consumption-cancel.service.ts',
   'production/material-consumption/material-consumption.service.ts',
+  // POP 퍼지 기록·취소(사용자 결정 2026-12-11) — 투입과 같은 갈래다.
+  'production/material-purge/material-purge.service.ts',
   // POP 실적 정정의 수행자 — 단말 감사에 남는다.
   'production/production-result/production-result-correct.service.ts',
   'production/production-result/production-result.service.ts',
@@ -179,6 +181,8 @@ const WORKER_TABLE_READERS = [
   'mdm/organization/worker.service.ts',
   // 계획 제안 확정의 보완 작업자 — 공장·활성만 본다. 사번 헤더 판정이 아니다.
   'planning/plan-proposal/proposal-confirm-check.ts',
+  // 퍼지 기록의 작업자 사번·이름 — 이미 판정된 작업자 id 로 읽는다. 사번 헤더 판정이 아니다.
+  'production/material-purge/material-purge-view.ts',
   // 소모 조정 기록의 등록 작업자 이름(피처 020) — 이미 판정된 작업자 id 로 이름만 읽는다. 사번 헤더 판정이 아니다.
   'production/work-order/close-adjustment/close-adjustment-view.ts',
   // 4M 작업자 추천(P-68) — 후보의 공장·활성만 본다. 사번 헤더 판정이 아니다.
@@ -324,7 +328,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 배분 포장 PUT 을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 40 → 39.
     // 자재 투입 취소 `:cancel`(omf-all-around#479) — 판정은 등록과 같은 `resolveWorkerId`: 39 → 40.
     // 작업 시작 취소 `:cancel-start`(omf-all-around#484) — 함께 취소하는 자재 투입의 취소 기록에 `resolveWorkerId`: 40 → 41.
-    expect(required).toBe(41);
+    // 퍼지 기록·취소(사용자 결정 2026-12-11) — 판정은 투입과 같은 `resolveWorkerId`: 41 → 43.
+    expect(required).toBe(43);
   });
 });
 

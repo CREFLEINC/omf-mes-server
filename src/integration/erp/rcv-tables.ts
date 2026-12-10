@@ -13,9 +13,10 @@ export interface RcvTable {
   documentColumns: readonly string[];
   /**
    * 한 번 보낼 때 IF_SEQ 를 매기는 법. 키에 IF_SEQ 말고 건 안의 행을 가를 칸이 없으면 행마다 올리고,
-   * 있으면 그 번호 하나를 같이 쓴다.
+   * 있으면 그 번호 하나를 같이 쓴다. `none` 은 IF_SEQ 칸이 없는 표다 — 같은 번호로 다시 보낼 수 없어
+   * 고친 건은 취소 행(C) 뒤 새 번호로 보낸다(고객 답 추가 확인 질문 14).
    */
-  ifSeq: 'perRow' | 'perSend';
+  ifSeq: 'perRow' | 'perSend' | 'none';
   /** 넣을 때의 처리 표시. ERP 가 반영하면서 바꾼다. */
   initialFlags: Readonly<Record<string, string>>;
   /** ERP 가 반영을 마치며 'Y' 로 올리는 칸. 오류는 어느 표나 `ERP_APPLY_ERROR` 에 적고 이 칸은 그대로 둔다. */
@@ -58,7 +59,29 @@ export const GR_INFOR: RcvTable = {
   replyColumn: 'GM_NO',
 };
 
-export const RCV_TABLES: readonly RcvTable[] = [PROD_RSLT, GOODS_ISSUE, GR_INFOR];
+/** 기타출고(자재 소모·폐기·재고조정 감소). 칸 이름 OTHRER 는 고객 DDL 의 오타 그대로다. 전표 안에서는 품목마다 한 행이다. */
+export const OTHER_ISSUE: RcvTable = {
+  name: 'T_IF_RCV_OTHER_ISSUE_KO324',
+  keyColumns: ['PLANT_CD', 'OTHRER_ISSUE_NO', 'ITEM_CD', 'CREATE_TYPE'],
+  documentColumns: ['PLANT_CD', 'OTHRER_ISSUE_NO'],
+  ifSeq: 'none',
+  initialFlags: { ERP_APPLY_FLAG: 'N' },
+  appliedFlag: 'ERP_APPLY_FLAG',
+  replyColumn: 'ITEM_DOCUMENT_NO',
+};
+
+/** 재고이동(창고 간). 전표 안에서는 품목마다 한 행이다. */
+export const MAT_MOVE: RcvTable = {
+  name: 'T_IF_RCV_MAT_MOVE_KO324',
+  keyColumns: ['PLANT_CD', 'MAT_MOVE_NO', 'ITEM_CD', 'CREATE_TYPE'],
+  documentColumns: ['PLANT_CD', 'MAT_MOVE_NO'],
+  ifSeq: 'none',
+  initialFlags: { ERP_APPLY_FLAG: 'N' },
+  appliedFlag: 'ERP_APPLY_FLAG',
+  replyColumn: 'ITEM_DOCUMENT_NO',
+};
+
+export const RCV_TABLES: readonly RcvTable[] = [PROD_RSLT, GOODS_ISSUE, GR_INFOR, OTHER_ISSUE, MAT_MOVE];
 
 /** 적어 둔 표 이름 → 표. */
 export function tableNamed(tables: readonly RcvTable[], name: string): RcvTable {

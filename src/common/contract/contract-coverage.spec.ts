@@ -168,7 +168,8 @@ describe('계약 커버리지', () => {
     // 0시 자동 배포 켜고 끄기 GET · PUT(사용자 결정 2026-12-10): 684 → 686.
     // 작업 시작 취소 `:cancel-start`(omf-all-around#484): 686 → 687.
     // 이관 예정 확정 `transfer-plans:settle`(C안 · 사용자 결정 2026-12-10): 687 → 688.
-    expect(registry.size).toBe(688);
+    // 퍼지 목록·기록·취소(사용자 결정 2026-12-11): 688 → 691.
+    expect(registry.size).toBe(691);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

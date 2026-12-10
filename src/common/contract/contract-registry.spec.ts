@@ -100,8 +100,9 @@ describe('ContractRegistry', () => {
   // 0시 자동 배포 켜고 끄기 GET · PUT(사용자 결정 2026-12-10): 686.
   // 작업 시작 취소 `:cancel-start`(omf-all-around#484): 687.
   // 이관 예정 확정 `transfer-plans:settle`(C안 · 사용자 결정 2026-12-10): 688.
-  it('계약 7파일에서 오퍼레이션 688건을 적재한다', () => {
-    expect(registry.size).toBe(688);
+  // 퍼지 목록·기록·취소(사용자 결정 2026-12-11): 691.
+  it('계약 7파일에서 오퍼레이션 691건을 적재한다', () => {
+    expect(registry.size).toBe(691);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

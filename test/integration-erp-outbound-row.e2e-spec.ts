@@ -3,7 +3,7 @@
  * 중계 DB 없이 Postgres 만으로 돈다.
  */
 import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
-import { GOODS_ISSUE, PROD_RSLT } from '../src/integration/erp/rcv-tables';
+import { GOODS_ISSUE, MAT_MOVE, PROD_RSLT } from '../src/integration/erp/rcv-tables';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const RUN = `E2E${Date.now().toString(36).toUpperCase()}`;
@@ -114,6 +114,22 @@ describe('ERP 보내기 행 예약 (e2e)', () => {
     );
 
     expect(await prisma.erp_outbound_row.count({ where: { integration_message_id: id } })).toBe(0);
+  });
+
+  it('IF_SEQ 없는 표는 순번 없이 키를 잡고, 취소 행은 처음 키에 CREATE_TYPE 만 C 다', async () => {
+    const no = `${RUN}-MM`;
+    const move: RowDraft = { table: MAT_MOVE, values: { PLANT_CD: 'PL11', MAT_MOVE_NO: no, ITEM_CD: 'ITEM-1', MOVE_QTY: '3' } };
+    const [first] = await rows.reserve(await message(), [move], () => 7);
+
+    const [cancel] = await rows.reserve(await message(), [{ table: MAT_MOVE, values: {}, cancels: first }], none);
+
+    expect([first.relayKey, cancel.relayKey]).toEqual([`PL11|${no}|ITEM-1|A`, `PL11|${no}|ITEM-1|C`]);
+    expect(first.values).toEqual({ PLANT_CD: 'PL11', MAT_MOVE_NO: no, ITEM_CD: 'ITEM-1', MOVE_QTY: '3', CREATE_TYPE: 'A', ERP_APPLY_FLAG: 'N' });
+    const stored = await prisma.erp_outbound_row.findMany({ where: { erp_outbound_row_id: { in: [first.id, cancel.id] } }, orderBy: { erp_outbound_row_id: 'asc' } });
+    expect(stored.map((row) => [row.document_no, row.if_seq, row.create_type_code, row.cancels_row_id])).toEqual([
+      [`PL11|${no}`, null, 'A', null],
+      [`PL11|${no}`, null, 'C', first.id],
+    ]);
   });
 
   it('보낼 행이 없으면 아무것도 적지 않는다', async () => {

@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertBusinessUnitAndWarehouses, assertSalesOrderRemaining } from './shipment-request-create-rules';
@@ -270,8 +272,8 @@ describe('출하작업지시 편성 — 사업부·줄 출고 창고·S/O 나누
       .toEqual({ status: 403, fields: ['lines[1].warehouseId'] });
   });
 
-  it('US1-5·Q4 같은 S/O 줄을 나눈 줄의 배정 합이 잔여(주문 − 출하) 이하면 통과, 넘으면 그 줄 모두 422', async () => {
-    const order = [{ sales_order_line_id: 41n, ordered_qty: 120, shipped_qty: 20 }];
+  it('US1-5·Q4 같은 S/O 줄을 나눈 줄의 배정 합이 잔여(주문 − 이미 편성한 배정 합) 이하면 통과, 넘으면 그 줄 모두 422', async () => {
+    const order = [{ salesOrderLineId: 41n, orderedQty: new Prisma.Decimal(120), assignedQty: new Prisma.Decimal(20) }];
     expect(() => assertSalesOrderRemaining([
       { salesOrderLineId: 41, allocatedQty: 60 }, { salesOrderLineId: 41, allocatedQty: 40 },
     ], order)).not.toThrow();

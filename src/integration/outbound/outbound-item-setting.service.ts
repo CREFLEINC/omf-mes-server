@@ -29,7 +29,7 @@ export interface SettingUpdate {
 /**
  * 송신 항목 설정. 화면은 `W-06-12`(MES→ERP 송신 I/F 정의 — 항목 on/off)가 소유한다.
  *
- * ⛔ 다섯 중 저장하는 것은 **둘뿐**이다(`enabled`·`interfaceDefinitionId`). 이름·잠금·
+ * ⛔ 항목마다 저장하는 것은 **둘뿐**이다(`enabled`·`interfaceDefinitionId`). 이름·잠금·
  *   사유·시점은 앱 상수라 표에 두지 않는다 — 표에 두면 고객이 잠금을 풀 수 있다.
  */
 @Injectable()
@@ -47,7 +47,7 @@ export class OutboundItemSettingService {
     return this.config.get<string>('ERP_SEND_ENABLED') === 'true';
   }
 
-  /** 「송신 항목 다섯의 켜짐·꺼짐과 잠금 여부」(계약). 저장된 줄이 없어도 다섯을 낸다. */
+  /** 「송신 항목 여섯의 켜짐·꺼짐과 잠금 여부」(계약). 저장된 줄이 없어도 여섯을 낸다. */
   async list(): Promise<SettingView[]> {
     const rows = await this.prisma.outbound_item_setting.findMany({
       where: { outbound_item_code: { in: [...OUTBOUND_ITEM_CODES] } },
@@ -99,7 +99,7 @@ export class OutboundItemSettingService {
    * ⛔ 「`locked` 인 항목을 끄려 하면 400 으로 거부한다 — **화면이 조작을 막는 것과 별개로
    *   계약도 막는다**」. 화면만 막으면 API 를 직접 부르는 쪽이 끌 수 있다.
    *
-   * ⚠ 계약이 저장 충돌 보호를 두지 않았다 — 「항목이 다섯인 고정 목록이고 행을 오가며
+   * ⚠ 계약이 저장 충돌 보호를 두지 않았다 — 「항목이 여섯인 고정 목록이고 행을 오가며
    *   편집하는 형태가 아니다」. 그래서 `If-Match` 가 없다.
    */
   async replace(items: SettingUpdate[], actorId?: number): Promise<SettingView[]> {

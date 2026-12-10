@@ -18,6 +18,8 @@ import { MaterialConsumptionQueryService } from './material-consumption/material
 import { MaterialConsumptionController } from './material-consumption/material-consumption.controller';
 import { MaterialConsumptionService } from './material-consumption/material-consumption.service';
 import { MaterialConsumptionCancelService } from './material-consumption/material-consumption-cancel.service';
+import { MaterialPurgeController } from './material-purge/material-purge.controller';
+import { MaterialPurgeService } from './material-purge/material-purge.service';
 import { FinalCloseProbe } from './material-return/final-close';
 import { MaterialReturnQueryService } from './material-return/material-return-query.service';
 import { MaterialReturnController } from './material-return/material-return.controller';
@@ -98,6 +100,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WipInputConfirmController,
     ProductionResultController,
     MaterialConsumptionController,
+    MaterialPurgeController,
     MaterialReturnController,
     WorkSessionController,
     PrecheckDecisionController,
@@ -137,6 +140,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     ProductionResultCorrectService,
     MaterialConsumptionQueryService,
     MaterialConsumptionService, MaterialConsumptionCancelService,
+    MaterialPurgeService,
     MaterialReturnQueryService,
     WorkSessionQueryService,
     WorkSessionService,

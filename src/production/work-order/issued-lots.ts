@@ -46,7 +46,7 @@ export interface IssuedLotFacts {
 
 const blank = (): LotTally => ({
   issued: ZERO, fieldReturn: ZERO, warehouseReturn: ZERO, stockReturn: ZERO, scrapped: ZERO, filled: ZERO, scanned: false, confirmed: false,
-  transferredIn: ZERO, transferredOut: ZERO,
+  transferredIn: ZERO, transferredOut: ZERO, purged: ZERO,
 });
 
 /**
@@ -64,7 +64,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     },
   });
   if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
-  const [issues, returns, adjustments, trackingSystem, received] = await Promise.all([
+  const [issues, returns, adjustments, trackingSystem, received, purges] = await Promise.all([
     Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)]).then((lines) => lines.flat()),
     db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal }[]>`
       SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty
@@ -76,6 +76,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     }),
     isTrackingSystemWorkOrder(db, workOrderId),
     receivedTransfers(db, workOrderId),
+    db.material_purge.groupBy({ by: ['lot_id'], where: { work_order_id: workOrderId, cancelled_at: null }, _sum: { purge_qty: true } }),
   ]);
   const tallies = new Map<bigint, LotTally>();
   const lastIssued = new Map<bigint, Date>();
@@ -99,6 +100,8 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     if (seen === undefined || seen < row.at) lastIssued.set(row.lotId, row.at);
   }
   for (const row of returns) if (tallies.has(row.lot_id)) of(row.lot_id).warehouseReturn = new Prisma.Decimal(row.qty);
+  // 퍼지는 출고·넘김으로 가진 LOT 에만 선다(등록이 막는다) — 가진 것이 없는 LOT 에 줄을 새로 만들지 않는다.
+  for (const row of purges) if (tallies.has(row.lot_id)) of(row.lot_id).purged = row._sum.purge_qty ?? ZERO;
   for (const row of adjustments) {
     const lot = of(row.lot_id);
     const qty = row.qty ?? ZERO;
@@ -163,6 +166,7 @@ export interface IssuedLotRow {
   warehouseReturnQty: number;
   returnedQty: number;
   scrappedQty: number;
+  purgedQty: number;
   filledQty: number;
   transferredInQty: number;
   transferredOutQty: number;
@@ -181,7 +185,7 @@ export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputS
     lotId: Number(lot.lotId), lotNo: lot.lotNo, itemId: Number(lot.itemId), itemCode: lot.itemCode, itemName: lot.itemName,
     uomId: Number(lot.uomId), uomCode: lot.uomCode,
     issuedQty: t.issued.toNumber(), fieldReturnQty: t.fieldReturn.toNumber(), warehouseReturnQty: t.warehouseReturn.toNumber(),
-    returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), filledQty: t.filled.toNumber(),
+    returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), purgedQty: (t.purged ?? ZERO).toNumber(), filledQty: t.filled.toNumber(),
     transferredInQty: t.transferredIn.toNumber(), transferredOutQty: t.transferredOut.toNumber(),
     remainingQty: remainingQty(t).toNumber(), inputState: inputStateOf(t), inputRequired: inputRequired(t, facts),
     ...(lot.lastIssuedAt === null ? {} : { lastIssuedAt: lot.lastIssuedAt.toISOString() }),

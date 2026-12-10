@@ -40,8 +40,8 @@ describe('소모 대조 (피처 020 T026)', () => {
     const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100 }), lot(B, 'B-LOT1', { issued: 90 })];
     const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots).map(nums);
     expect(rows).toEqual([
-      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS', toleranceQty: 0 },
-      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE', toleranceQty: 0 },
+      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, purgedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS', toleranceQty: 0 },
+      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, purgedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE', toleranceQty: 0 },
     ]);
   });
 

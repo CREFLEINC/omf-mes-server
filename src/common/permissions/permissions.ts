@@ -158,6 +158,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'M-05-02', name: '설비 고장 현장 보고', groupCode: '05' },
   { code: 'P-05-01', name: '툴 사용실적 입력 (타발수)', groupCode: '05' },
   { code: 'P-05-02', name: '비가동 실적 입력', groupCode: '05' },
+  // 설계 밖 POP 화면 — 금형 QR 라벨 발행(사용자 지시 2026-12-11). 툴 QR 라벨(TOOL_LABEL)을 금형에 찍는다.
+  { code: 'P-05-03', name: '금형 QR 라벨 발행', groupCode: '05' },
   { code: 'W-05-01', name: '타발수 환산 파라미터 설정', groupCode: '05' },
   { code: 'W-05-02', name: '툴 보전오더 생성 (PM 도래 조회)', groupCode: '05' },
   { code: 'W-05-03', name: '툴 PM 실적 등록', groupCode: '05' },

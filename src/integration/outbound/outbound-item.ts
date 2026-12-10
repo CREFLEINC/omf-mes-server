@@ -1,11 +1,14 @@
-import { IF_GOODS_RECEIPT, IF_SHIPMENT_PGI, IF_WO_CLOSE } from '../../core/outbox';
+import { IF_GOODS_RECEIPT, IF_MAT_MOVE, IF_OTHER_ISSUE, IF_SHIPMENT_PGI, IF_WO_CLOSE } from '../../core/outbox';
 
 /**
- * 송신 항목 다섯. **앱이 소유한다** — 고객이 늘리거나 지우지 않는다.
+ * 송신 항목 여섯. **앱이 소유한다** — 고객이 늘리거나 지우지 않는다.
  *
  * 근거는 요구사항명세 QA §3.2 다 — 「송신 = 생산 실적(**필수**·개발품 제외) · G/R
  * (IQC 합격 직후 건별) · 출하(PGI) · 반품 · 실사조정. 송신은 항목별 선택(on/off).
  * **검사 결과 비연계**」.
+ *
+ * 「실사조정」은 2026-12-11 사용자 결정으로 「자재 소모·기타출고」「재고이동」으로 바뀌었다 — ERP 가 백플러시하지
+ * 않아 MES 가 자재 소모를 보내고, 재고조정 감소는 기타출고(I91·I90)로 나간다.
  *
  * ⛔ 「검사 결과」는 이 목록에 **넣지 않는다.** 계약이 그 이유를 적었다 — 「연계하지
  *   않기로 확정돼 이 목록에 «나타나지 않는다» — 꺼진 채로도 보이지 않는다」. 값으로
@@ -47,7 +50,20 @@ export const OUTBOUND_ITEMS: readonly OutboundItem[] = [
   },
   { code: 'SHIPMENT_PGI', name: '출하 (PGI)', interfaceCode: IF_SHIPMENT_PGI, locked: false },
   { code: 'RETURN', name: '반품', locked: false },
-  { code: 'STOCK_ADJUSTMENT', name: '실사 조정', locked: false },
+  {
+    code: 'OTHER_ISSUE',
+    name: '자재 소모·기타출고',
+    interfaceCode: IF_OTHER_ISSUE,
+    locked: false,
+    sendTimingNote: 'W/O 출고·마감 채움·폐기·재고조정 감소를 전기할 때 거래마다 보냅니다.',
+  },
+  {
+    code: 'STOCK_TRANSFER',
+    name: '재고이동',
+    interfaceCode: IF_MAT_MOVE,
+    locked: false,
+    sendTimingNote: '다른 창고로 옮길 때 거래마다 보냅니다. 재공창고는 보내지 않습니다.',
+  },
 ];
 
 export const OUTBOUND_ITEM_CODES: ReadonlySet<string> = new Set(

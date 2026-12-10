@@ -153,6 +153,19 @@ export class RelayClient {
     return Number(result.recordset[0]?.LAST_IF_SEQ ?? 0);
   }
 
+  /** 그 건(`documentColumns`)의 행이 중계 표에 있는가 — IF_SEQ 없는 표(`ifSeq: 'none'`)가 번호 겹침을 본다. */
+  async documentExists(table: RcvTable, values: RelayValues): Promise<boolean> {
+    const request = (await this.connect()).request();
+    const where = table.documentColumns.map((column, index) => {
+      bind(request, `d${index}`, values[column] ?? null);
+      return `${column} = @d${index}`;
+    });
+    const result = await request.query<{ FOUND: number }>(
+      `SELECT TOP 1 1 AS FOUND FROM dbo.${table.name} WHERE ${where.join(' AND ')}`,
+    );
+    return result.recordset.length > 0;
+  }
+
   /**
    * 넣은 행의 ERP 처리 결과 — `relay_key` → 결과. 행마다 PK 로 찾는다: MES_INF_ID 에는 인덱스가 없어 그것으로 찾으면
    * 고객 표를 통째로 훑는다. 중계 표에서 사라진 행은 결과에 없다.

@@ -35,6 +35,8 @@ export interface LotTally {
   transferredIn: Prisma.Decimal;
   /** 다른 W/O 로 넘긴 양 — 반납·폐기와 겹치지 않는다(넘긴 뒤의 반납은 받은 W/O 에 귀속된다). */
   transferredOut: Prisma.Decimal;
+  /** POP 퍼지(사용자 결정 2026-12-11) — 사출기에서 빼내 버린 양. 폐기처럼 남은 양에서 빠진다. 없으면 0. */
+  purged?: Prisma.Decimal;
 }
 
 const ZERO = new Prisma.Decimal(0);
@@ -53,9 +55,9 @@ export function heldQty(lot: LotTally): Prisma.Decimal {
   return lot.issued.plus(lot.transferredIn).minus(lot.transferredOut);
 }
 
-/** 남은 양 = 가진 양 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
+/** 남은 양 = 가진 양 − 반영 반납 − 폐기 − 퍼지(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
 export function remainingQty(lot: LotTally): Prisma.Decimal {
-  return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped));
+  return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped).minus(lot.purged ?? ZERO));
 }
 
 export function inputStateOf(lot: LotTally): InputState {
@@ -75,12 +77,13 @@ export function inputUnconfirmed(lot: LotTally, scope: { inputScan: boolean; rec
 }
 
 /**
- * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 ≤ 출고).
- * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 현장 반납」, 폐기는 남은 양이다.
+ * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 + 퍼지 ≤ 출고).
+ * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 퍼지 − 현장 반납」, 폐기는 남은 양이다.
  */
 export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Prisma.Decimal {
-  if (reflectedReturn(lot).plus(lot.scrapped).greaterThan(heldQty(lot))) return ZERO;
-  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(lot.scrapped).minus(lot.fieldReturn));
+  const discarded = lot.scrapped.plus(lot.purged ?? ZERO);
+  if (reflectedReturn(lot).plus(discarded).greaterThan(heldQty(lot))) return ZERO;
+  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(discarded).minus(lot.fieldReturn));
 }
 
 /** 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`. */

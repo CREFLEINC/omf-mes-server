@@ -24,6 +24,8 @@ import { InboundCycle } from './inbound-cycle';
 import { RCV_TABLES } from './rcv-tables';
 import { goodsIssueBuilder } from './send/goods-issue.send';
 import { goodsReceiptBuilder } from './send/goods-receipt.send';
+import { matMoveBuilder } from './send/mat-move.send';
+import { otherIssueBuilder } from './send/other-issue.send';
 import { productionReceiptBuilder } from './send/production-receipt.send';
 import { RelayClient } from './relay-client';
 import { SyncLease } from './sync-lease';
@@ -105,6 +107,8 @@ import { SyncState } from './sync-state';
             productionReceiptBuilder(prisma),
             goodsIssueBuilder(prisma),
             goodsReceiptBuilder(prisma, new CustomsClearances(prisma, customs)),
+            otherIssueBuilder(prisma),
+            matMoveBuilder(prisma),
           ],
           RCV_TABLES,
           () => enqueueMissingInboundLotReceipts(prisma, outbox),
