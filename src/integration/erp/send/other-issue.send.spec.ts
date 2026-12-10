@@ -6,9 +6,9 @@ import { ReservedRow } from '../outbound-rows';
 import { otherIssueBuilder } from './other-issue.send';
 
 const D = (value: number): Prisma.Decimal => new Prisma.Decimal(value);
-const WH21 = { warehouse_id: 21n, warehouse_code: 'WH21', warehouse_type_code: 'PRODUCTION' };
-const WH31 = { warehouse_id: 31n, warehouse_code: 'WH31', warehouse_type_code: 'MATERIAL' };
-const WIP = { warehouse_id: 51n, warehouse_code: 'WH51', warehouse_type_code: 'IN_PROCESS' };
+const WH21 = { warehouse_id: 21n, warehouse_code: 'WH21', warehouse_type_code: 'PRODUCTION', plant: { plant_code: 'PL11' } };
+const WH31 = { warehouse_id: 31n, warehouse_code: 'WH31', warehouse_type_code: 'MATERIAL', plant: { plant_code: 'PL11' } };
+const WIP = { warehouse_id: 51n, warehouse_code: 'WH51', warehouse_type_code: 'IN_PROCESS', plant: { plant_code: 'PL11' } };
 
 type Row = Record<string, unknown>;
 

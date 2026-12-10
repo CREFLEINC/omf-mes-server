@@ -13,6 +13,7 @@ export interface StockWarehouse {
   id: bigint;
   code: string;
   typeCode: string;
+  plantCode: string;
 }
 
 export interface StockLine {
@@ -41,7 +42,9 @@ export interface StockLedger {
   lines: StockLine[];
 }
 
-const warehouse = { select: { warehouse_id: true, warehouse_code: true, warehouse_type_code: true } } as const;
+const warehouse = {
+  select: { warehouse_id: true, warehouse_code: true, warehouse_type_code: true, plant: { select: { plant_code: true } } },
+} as const;
 
 export async function readLedger(prisma: PrismaService, message: OutboundMessage): Promise<StockLedger> {
   const payload = message.payload as { businessDate?: unknown } | null;
@@ -96,9 +99,11 @@ export async function readLedger(prisma: PrismaService, message: OutboundMessage
 }
 
 function stockWarehouse(
-  row: { warehouse_id: bigint; warehouse_code: string; warehouse_type_code: string } | null,
+  row: { warehouse_id: bigint; warehouse_code: string; warehouse_type_code: string; plant: { plant_code: string } } | null,
 ): StockWarehouse | null {
-  return row === null ? null : { id: row.warehouse_id, code: row.warehouse_code, typeCode: row.warehouse_type_code };
+  return row === null
+    ? null
+    : { id: row.warehouse_id, code: row.warehouse_code, typeCode: row.warehouse_type_code, plantCode: row.plant.plant_code };
 }
 
 /**
