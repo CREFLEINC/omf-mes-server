@@ -79,6 +79,8 @@ const ID_RESOLVED = [
   'production/production-result/production-result.service.ts',
   // POP 마감의 주체 작업자(P-108).
   'production/work-order/work-order-close.service.ts',
+  // 작업 시작 취소(omf-all-around#484) — 함께 취소하는 투입의 취소 기록에 작업자를 적는다. 투입 취소와 같은 갈래.
+  'production/work-session/work-session-cancel-start.service.ts',
   // 세션 사건(종료 · 중단·재개)을 한 작업자가 사건에 남는다(`performed_worker_id` · 사용자 결정 2026-12-09).
   'production/work-session/work-session-end.service.ts',
   'production/work-session/work-session-event.service.ts',
@@ -321,7 +323,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 취급 단위 쓰기 셋(생성·:pack·구성 정정)을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 43 → 40.
     // 배분 포장 PUT 을 뺐다(포장 폐지 · 사용자 결정 2026-12-03): 40 → 39.
     // 자재 투입 취소 `:cancel`(omf-all-around#479) — 판정은 등록과 같은 `resolveWorkerId`: 39 → 40.
-    expect(required).toBe(40);
+    // 작업 시작 취소 `:cancel-start`(omf-all-around#484) — 함께 취소하는 자재 투입의 취소 기록에 `resolveWorkerId`: 40 → 41.
+    expect(required).toBe(41);
   });
 });
 

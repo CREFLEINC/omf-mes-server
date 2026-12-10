@@ -100,9 +100,10 @@ export class WorkSessionController {
   @Contract('POST /production/work-sessions/{workSessionId}:cancel-start')
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancelStart(@Req() request: Request, @Param('workSessionId', ParseIntPipe) workSessionId: number): Promise<void> {
-    const { appUserId, terminalId } = await this.contextOf(request);
+    const { appUserId, terminalId, workerNo } = await this.contextOf(request);
+    const idempotencyKey = String(request.headers['idempotency-key']);
     await runIdempotent(this.idempotency, request, HttpStatus.NO_CONTENT, () =>
-      this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId }), FAMILY_CONFLICT_CODE);
+      this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId, workerNo, idempotencyKey }), FAMILY_CONFLICT_CODE);
   }
   /** 관리웹 강제 종료 — 계정만 부른다(단말 범위에 없다). 계약 응답이 200 이다. */
   @Post(':workSessionId\\:force-end')

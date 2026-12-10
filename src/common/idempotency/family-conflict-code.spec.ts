@@ -177,7 +177,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // 출하 피킹 빼기 `:unpick` 1건(omf-all-around#403): 64 → 65.
     // 자재 투입 취소 `:cancel` 1건(omf-all-around#479): 65 → 66. 등록과 취소를 `@Contract(상수)` 로 적어 그동안 상세 GET 구간에 붙어 한 건으로 세졌다.
     // 소모 조정 등록·취소 2건(피처 020) — `@Contract(상수)` 라 이 표가 못 읽던 자리다. 서비스가 멱등 문맥을 만들어 컨트롤러가 넘겨 준다: 66 → 68.
-    expect(sites.filter((site) => site.passes)).toHaveLength(68);
+    // 작업 시작 취소 `:cancel-start` 1건(omf-all-around#484): 68 → 69.
+    expect(sites.filter((site) => site.passes)).toHaveLength(69);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {
