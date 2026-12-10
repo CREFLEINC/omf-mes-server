@@ -170,6 +170,7 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
   const lotOf = new Map(lots.map((lot) => [lot.lot_id, lot]));
 
   const plans = new Map<number, PlannedPiece[]>();
+  let pieceCount = 0;
   for (const [index, line] of lines.entries()) {
     const total = onHand.get(line.lotId) ?? ZERO;
     const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
@@ -185,13 +186,15 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
       continue;
     }
     if (full && !total.greaterThan(bag)) continue;
-    const count = line.issueQty.dividedToIntegerBy(bag).toNumber() + 1;
-    if (count > MAX_PIECES_PER_ISSUE) {
+    // 조각 배열은 상한 안에서만 만든다 — 봉지가 아주 작으면 배열부터 터무니없이 커진다.
+    const fullBags = line.issueQty.dividedToIntegerBy(bag);
+    pieceCount += fullBags.toNumber() + (line.issueQty.minus(bag.times(fullBags)).greaterThan(0) ? 1 : 0);
+    if (pieceCount > MAX_PIECES_PER_ISSUE) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         field(
           `lines[${index}].issueQty`,
           ERROR_CODE.RANGE,
-          `소포장(${bag.toString()}) 단위로 나누면 LOT 이 ${String(MAX_PIECES_PER_ISSUE)}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
+          `소포장(${bag.toString()}) 단위로 나누면 이 출고의 LOT 이 ${String(MAX_PIECES_PER_ISSUE)}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
         ),
       ]);
     }
