@@ -10049,7 +10049,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 연계 메시지 목록과 같은 권한",
+      "description": "권한 없음 — 연계 메시지 목록과 같은 권한 · ERP 목록 세 화면(W-01-09 · W-02-01 · W-04-01)도 본다",
       "content": {
        "application/json": {
         "schema": {
@@ -10134,7 +10134,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10)",
+      "description": "권한 없음 — W-06-10 은 모든 표 · ERP 목록 화면은 자기 표만(W-01-09 → IF-ERP-PO-RECV · W-02-01 → IF-ERP-PRODORD-RECV · W-04-01 → IF-ERP-SO-RECV). 다른 표를 고르면 403",
       "content": {
        "application/json": {
         "schema": {
