@@ -23,6 +23,8 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
     'Máy này không có quyền «{0}» ở công đoạn của W/O này. Hãy bật «{1}» của công đoạn đó ở Hệ thống › Quản lý thiết bị đầu cuối trên Web quản trị.',
   '이 단말에는 {0} 권한이 없습니다. 관리웹 시스템 관리 › 단말기-공정 매핑에서 이 단말 공정의 「반납 가능」을 켜세요.':
     'Máy này không có quyền «{0}». Hãy bật «Trả lại vật tư» của công đoạn gán cho máy này ở Hệ thống › Quản lý thiết bị đầu cuối trên Web quản trị.',
+  '이 단말에는 반납 입고 권한이 없습니다. 관리웹 시스템 관리 › 단말 관리에서 이 단말에 창고를 지정하세요.':
+    'Máy này không có quyền «Nhập trả vật tư». Hãy chỉ định kho cho máy này ở Hệ thống › Quản lý thiết bị đầu cuối trên Web quản trị.',
   '작업 시작': 'Bắt đầu công việc',
   '자재 투입': 'Đưa vật tư vào',
   '실적 입력': 'Nhập kết quả',

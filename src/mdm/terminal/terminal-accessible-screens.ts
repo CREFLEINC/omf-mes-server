@@ -52,9 +52,10 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   // ⭐ 분할 LOT 라벨(사용자 결정 2026-12-10)은 창고 화면이라 공정 플래그 축이 없다 — 창고 POP 은 공정이 0개다. 서버의 분할 LOT
   //    목록·자재 LOT 라벨 발행도 공정 플래그를 보지 않는다. 대신 «창고가 지정된» POP 단말에만 보인다 — 거르기는 P-06-02 와 같은 자리다.
   { code: 'P-01-02', flag: null },
-  // ⭐ 반납 입고(피처 019 · omf-all-around#367 · D-4) — 생산창고 POP 에 「반납 가능」을 켜야 보인다(FR-006).
-  //    서버 반납 API 도 같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
-  { code: 'P-01-03', flag: 'can_return_material' },
+  // ⭐ 반납 입고(피처 019)는 창고 화면이다(사용자 결정 2026-12-10) — 공정 플래그 축이 없고 «창고가 지정된» POP 단말에만 보인다
+  //    (P-01-02 와 같은 자리에서 거른다). 서버 반납 입고 API 도 같은 축이다(`terminal-material-return-scope.ts`).
+  //    ⛔ 반납 처리(P-02-16)는 생산 현장 화면이라 「반납 가능」 그대로다.
+  { code: 'P-01-03', flag: null },
   // ⭐ W/O 목록(작업 시작) — 작업 시작·자재 투입·실적 입력 중 «하나라도» 켠 단말에 보인다(피처 017 FR-001 · T056,
   //    사용자 결정 2026-11-30). 키오스크에서 투입만·실적만 켠 단말이 W/O 를 고를 길이 이 화면뿐이라서다.
   //    W/O 단위 조회(`terminal-read-policy.ts` 의 `ownWorkOrder`)·목록(`workOrderListWhere`)도 같은 세 플래그다.

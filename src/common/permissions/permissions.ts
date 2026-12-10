@@ -46,7 +46,7 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'M-01-16', name: '생산창고 출고', groupCode: '01' },
   { code: 'P-01-01', name: '자재LOT 등록·라벨 발행', groupCode: '01' },
   { code: 'P-01-02', name: '출고 QR 발행', groupCode: '01' },
-  // 피처 019 — POP 반납 입고. POP 단말은 단말 공정 매핑 can_return_material 로 연다. 마이그레이션이 P-01-02 보유 역할에 덧붙인다.
+  // 피처 019 — POP 반납 입고. POP 단말은 단말 창고 지정으로 연다(사용자 결정 2026-12-10). 마이그레이션이 P-01-02 보유 역할에 덧붙인다.
   { code: 'P-01-03', name: '반납 입고', groupCode: '01' },
   { code: 'W-01-01', name: 'IQC 수입검사·판정', groupCode: '01' },
   { code: 'W-01-03', name: '초과 입하 분리', groupCode: '01' },
