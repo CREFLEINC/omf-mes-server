@@ -1,0 +1,126 @@
+/**
+ * W/O 자재 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — 보내는 W/O 의 「남은 자재」 [마침] 이 살아 있는 예정을 닫는다.
+ * 닫은 뒤 받는 W/O 가 실제 이관만으로 모자라면 피킹을 다시 낸다.
+ * 같은 라인 A(X 소요 20 · 봉지 50 하나) → B(예정 30 · 출고 없음).
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { Pda, Scene, WholeLotFixture } from './support/whole-lot-fixture';
+
+const PREFIX = `WTPS${randomUUID().slice(0, 6)}`;
+
+describe('W/O 자재 이관 예정 확정 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: WholeLotFixture;
+  let final: string;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new WholeLotFixture(app, prisma, PREFIX);
+    await fx.setup();
+    final = await fx.account('F', ['W-02-05', 'W-02-05-FINAL']);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const day = (offset: number, hour: number) => {
+    const date = new Date(`${fx.today}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return new Date(date.getTime() + hour * 3_600_000).toISOString();
+  };
+  async function release(s: Scene, startAt: string) {
+    const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId: s.lineId, operation: 'X20', productionDate: fx.today });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { planned_start_at: new Date(startAt) } });
+    await fx.release(workOrderId).expect(200);
+    return workOrderId;
+  }
+  /** 창고에 봉지 셋 — A 가 하나 집고, 다시 집을 봉지가 남는다. A → B 예정 30. */
+  async function chain() {
+    const s = await fx.scene();
+    for (const created of ['2026-10-01', '2026-10-02', '2026-10-03']) await fx.lot(s.l1, 'X', 50, `${created}T00:00:00Z`);
+    const a = await release(s, day(0, 1));
+    const b = await release(s, day(0, 13));
+    expect(await plan(b)).toMatchObject({ from: a, status: 'PLANNED', reason: null });
+    expect(await bags(b)).toEqual([]);
+    return { a, b };
+  }
+  async function plan(to: bigint) {
+    const row = await prisma.work_order_transfer_plan.findFirstOrThrow({ where: { to_work_order_id: to } });
+    return { from: row.from_work_order_id, status: row.status_code, reason: row.settle_reason_code, workerId: row.settled_worker_id };
+  }
+  async function bags(workOrderId: bigint) {
+    const requestIds = (await fx.requests(workOrderId)).map((request) => request.material_issue_request_id);
+    const orders = await prisma.picking_order.findMany({
+      where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: { in: requestIds }, status_code: { not: 'CANCELLED' } },
+      orderBy: { picking_order_id: 'asc' },
+      include: { picking_line: { orderBy: { line_no: 'asc' } } },
+    });
+    return orders.map((order) => order.picking_line.map((line) => line.planned_qty.toNumber()));
+  }
+  /** W/O 공정에 매핑한 POP — 반납 가능·작업 시작 가능. */
+  async function pop(workOrderId: bigint): Promise<Pda> {
+    const terminal = await fx.terminal('POP');
+    const { routing_operation: operation } = await prisma.work_order.findUniqueOrThrow({
+      where: { work_order_id: workOrderId }, select: { routing_operation: { select: { process_id: true } } },
+    });
+    await prisma.terminal_process.create({ data: { terminal_id: terminal.terminalId, process_id: operation.process_id, can_return_material: true, can_start_work: true } });
+    return terminal;
+  }
+  const settle = (workOrderId: bigint, caller: Pda | string, key = randomUUID()) => {
+    const test = fx.http().post(`/api/production/work-orders/${workOrderId}/transfer-plans:settle`).set('Idempotency-Key', key);
+    return (typeof caller === 'string' ? test.set('Cookie', caller) : test.set('Authorization', `Bearer ${caller.token}`).set('X-Worker-No', caller.workerNo)).send();
+  };
+  async function issue(workOrderId: bigint) {
+    const [request] = await fx.requests(workOrderId);
+    const [order] = await fx.pickings(request.material_issue_request_id);
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: order.picking_line[0].lot_id } });
+    await fx.pickLot(Number(order.picking_order_id), lot.lot_no).expect(200);
+    const preview = await fx.preview(Number(order.picking_order_id)).expect(200);
+    await fx.complete(Number(order.picking_order_id), { token: preview.body.token }).expect(200);
+    return lot.lot_id;
+  }
+
+  it('[마침] — 넘긴 것이 없으면 예정을 닫고 B 가 창고에서 봉지를 집는다. 다시 불러도 닫은 것이 없다(빈 목록)', async () => {
+    const { a, b } = await chain();
+    const terminal = await pop(a);
+    // 현장 반납 화면 권한만 있는 계정은 넘김과 같이 막힌다.
+    await settle(a, await fx.account('R', ['P-02-16'])).expect(403);
+    const key = randomUUID();
+    const first = await settle(a, terminal, key).expect(200);
+    expect(first.body.items).toEqual([expect.objectContaining({
+      toWorkOrderId: Number(b), itemId: Number(fx.items.X), plannedQty: 30, transferredQty: 0, shortQty: 30,
+    })]);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE', workerId: terminal.workerId });
+    expect(await bags(b)).toEqual([[50]]);
+    // 같은 키는 같은 응답 · 새 키는 닫을 것이 없다.
+    expect((await settle(a, terminal, key).expect(200)).body).toEqual(first.body);
+    expect((await settle(a, terminal).expect(200)).body.items).toEqual([]);
+  });
+
+  it('[마침] — 일부만 넘기면 모자란 양 때문에 B 가 다시 집는다 · 소요만큼 넘겼으면 집지 않는다', async () => {
+    const short = await chain();
+    await fx.http().post(`/api/production/work-orders/${short.a}/close-adjustments`).set('Cookie', final).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'TRANSFER', lotId: Number(await issue(short.a)), qty: 10, toWorkOrderId: Number(short.b) }).expect(201);
+    const response = await settle(short.a, final).expect(200);
+    expect(response.body.items).toEqual([expect.objectContaining({ plannedQty: 30, transferredQty: 10, shortQty: 20 })]);
+    expect(await bags(short.b)).toEqual([[50]]);
+
+    const enough = await chain();
+    await fx.http().post(`/api/production/work-orders/${enough.a}/close-adjustments`).set('Cookie', final).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'TRANSFER', lotId: Number(await issue(enough.a)), qty: 20, toWorkOrderId: Number(enough.b) }).expect(201);
+    expect((await settle(enough.a, final).expect(200)).body.items).toEqual([expect.objectContaining({ transferredQty: 20, shortQty: 10 })]);
+    expect(await bags(enough.b)).toEqual([]);
+  });
+});

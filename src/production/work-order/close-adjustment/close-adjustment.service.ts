@@ -20,7 +20,7 @@ import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, remainingQty, shapeError } from './close-adjustment-rules';
-import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickAfterTransferCancel } from './close-adjustment-transfer';
+import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
@@ -183,7 +183,7 @@ export class CloseAdjustmentService {
     })).body;
     // 넘김이 취소됐으니 받은 W/O 의 요청은 그만큼 다시 창고에서 나가야 한다 — 채번이 트랜잭션 밖이라 커밋 뒤에 한다.
     if (target.to_work_order_id !== null) {
-      await repickAfterTransferCancel({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, target.to_work_order_id, actor.appUserId ?? null);
+      await repickWorkOrderRequests({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, target.to_work_order_id, actor.appUserId ?? null);
     }
     return cancelled;
   }
@@ -297,8 +297,11 @@ export class CloseAdjustmentService {
 
 const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
 
-/** 현장 POP 은 현장 반납과 넘김만, 현장 반납 화면 권한만 있는 계정은 현장 반납만(FR-026 · contracts §3). 최종 마감 권한은 전부. */
-function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentActor): void {
+/**
+ * 현장 POP 은 현장 반납과 넘김만, 현장 반납 화면 권한만 있는 계정은 현장 반납만(FR-026 · contracts §3). 최종 마감 권한은 전부.
+ * 이관 예정 확정(`transfer-plans:settle`)도 넘김과 같은 사람이 부른다.
+ */
+export function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentActor): void {
   if (kind === ADJUSTMENT_KIND.FIELD_RETURN) return;
   if (kind === ADJUSTMENT_KIND.TRANSFER && actor.terminalAudit !== undefined) return;
   if (actor.terminalAudit === undefined && (actor.permissions ?? []).includes(FINAL_PERMISSION)) return;
