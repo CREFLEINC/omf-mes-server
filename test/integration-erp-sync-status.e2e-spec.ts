@@ -64,6 +64,9 @@ describe('ERP 받기 표별 상태·지금 읽기 (e2e)', () => {
     for (const [name, permission] of [
       ['operator', 'W-06-10'],
       ['viewer', 'W-02-06'],
+      ['inbound', 'W-01-09'],
+      ['planning', 'W-02-01'],
+      ['shipping', 'W-04-01'],
       ['none', undefined],
     ] as const) {
       const user = await prisma.app_user.create({
@@ -107,6 +110,34 @@ describe('ERP 받기 표별 상태·지금 읽기 (e2e)', () => {
     expect(denied.body.errors[0]).toMatchObject({ scope: 'screen', code: 'PERMISSION_DENIED' });
     await request(app.getHttpServer()).get(PATH).set('Cookie', cookies.viewer).expect(200);
     await request(app.getHttpServer()).post(`${PATH}/${CODE}:run`).set('Cookie', cookies.viewer).expect(403);
+  });
+
+  it('⭐ ERP 목록 세 화면은 상태를 보고, 지금 읽기는 자기 표만 돈다 — 다른 표는 403', async () => {
+    enable();
+    const owns = ['IF-ERP-PO-RECV', 'IF-ERP-PRODORD-RECV', 'IF-ERP-SO-RECV'];
+    const before = await prisma.erp_sync_state.findMany({ where: { interface_code: { in: owns } } });
+    for (const [name, own] of [
+      ['inbound', 'IF-ERP-PO-RECV'],
+      ['planning', 'IF-ERP-PRODORD-RECV'],
+      ['shipping', 'IF-ERP-SO-RECV'],
+    ] as const) {
+      await request(app.getHttpServer()).get(PATH).set('Cookie', cookies[name]).expect(200);
+      await request(app.getHttpServer()).post(`${PATH}/${own}:run`).set('Cookie', cookies[name]).expect(202);
+      for (const other of CODES.filter((code) => code !== own)) {
+        const denied = await request(app.getHttpServer()).post(`${PATH}/${other}:run`).set('Cookie', cookies[name]).expect(403);
+        expect(denied.body.errors[0]).toMatchObject({ scope: 'screen', code: 'PERMISSION_DENIED' });
+      }
+    }
+    // 원본 DB 의 표 상태는 되돌린다 — 이 시험이 적은 요청만 걷는다.
+    await prisma.erp_sync_state.deleteMany({
+      where: { interface_code: { in: owns.filter((code) => !before.some((row) => row.interface_code === code)) } },
+    });
+    for (const row of before) {
+      await prisma.erp_sync_state.update({
+        where: { interface_code: row.interface_code },
+        data: { requested_at: row.requested_at, requested_by: row.requested_by },
+      });
+    }
   });
 
   it('⭐ 여덟 표를 묶음 순서(기준정보 → 전표)로 낸다 — 꺼진 서버는 enabled=false', async () => {
