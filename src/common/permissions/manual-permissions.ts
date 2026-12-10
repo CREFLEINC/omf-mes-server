@@ -277,6 +277,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ⭐ P-06-02(재고 조회)는 설계 밖 창고 POP 화면이라 도출표가 주지 않는다(사용자 결정 2026-12-02) — 품목별·위치별 잔액을 읽는다.
   //    조회는 계약이 403 을 선언하지 않아 가드가 보지 않지만, 화면 → 오퍼레이션 근거로 남긴다.
   'GET /inventory/balances': ['P-06-02'],
+  // ⭐ 퍼지는 설계 밖이다 — POP 생산 작업(P-02-04)의 퍼지 탭(사용자 결정 2026-12-11). 관리웹은 실적 조회(W-02-05)가 목록만 읽는다.
+  'GET /production/purges': ['P-02-04', 'W-02-05'],
+  'POST /production/purges': ['P-02-04'],
+  'POST /production/purges/{purgeId}:cancel': ['P-02-04'],
   // ⭐ P-02-17(작업 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — 이력 목록(`workHistory=true`)을 읽는다. 위와 같이 근거로 남긴다.
   'GET /production/work-orders': ['P-02-17'],
   'GET /production/work-orders/{workOrderId}/work-log': ['P-02-17'],

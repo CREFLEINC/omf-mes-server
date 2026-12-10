@@ -35,6 +35,8 @@ export interface LotTally {
   transferredIn: Prisma.Decimal;
   /** 다른 W/O 로 넘긴 양 — 반납·폐기와 겹치지 않는다(넘긴 뒤의 반납은 받은 W/O 에 귀속된다). */
   transferredOut: Prisma.Decimal;
+  /** POP 퍼지(사용자 결정 2026-12-11) — 사출기에서 빼내 버린 양. 폐기처럼 남은 양에서 빠진다. 없으면 0. */
+  purged?: Prisma.Decimal;
 }
 
 const ZERO = new Prisma.Decimal(0);
@@ -53,9 +55,9 @@ export function heldQty(lot: LotTally): Prisma.Decimal {
   return lot.issued.plus(lot.transferredIn).minus(lot.transferredOut);
 }
 
-/** 남은 양 = 가진 양 − 반영 반납 − 폐기(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
+/** 남은 양 = 가진 양 − 반영 반납 − 폐기 − 퍼지(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
 export function remainingQty(lot: LotTally): Prisma.Decimal {
-  return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped));
+  return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped).minus(lot.purged ?? ZERO));
 }
 
 export function inputStateOf(lot: LotTally): InputState {

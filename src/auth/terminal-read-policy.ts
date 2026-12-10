@@ -84,6 +84,7 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /trace/lots/{lotId}/holds': ['MOBILE'],
   'GET /trace/serial-numbers': ['POP'],
   'GET /production/material-consumptions': ['POP'],
+  'GET /production/purges': ['POP'],
   // POP 실적 정정(P-02-04·P-04-03)이 정정할 실적을 고른다 — 정정 POST 와 같은 플래그(「실적 입력」).
   'GET /production/production-results': ['POP'],
 };
@@ -238,6 +239,9 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/material-consumptions':
       await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
+      break;
+    case 'GET /production/purges':
+      await ownWorkOrder(query.workOrderId);
       break;
     case 'GET /production/production-results':
       await resultWorkOrder(query.workOrderId);

@@ -142,7 +142,7 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     expect(extra).toEqual([]);
   });
 
-  it('계열 충돌 응답을 넘기는 호출부가 70건이다', () => {
+  it('계열 충돌 응답을 넘기는 호출부가 72건이다', () => {
     // ⭐ I-23 이 `POST /logistics/shipments` 를 더했다. 이 슬라이스는 계열 오퍼레이션이 넷
     //    더 온다(`:confirm`·`:request-cancel`·`:cancel`·재등록) ⇒ 그때마다 여기가 먼저 빨개진다.
     //    ⛔ 그것이 이 표의 뜻이다 — 넘기는 것을 잊으면 409 봉투에서 required `code` 가 빠지고
@@ -179,7 +179,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // 소모 조정 등록·취소 2건(피처 020) — `@Contract(상수)` 라 이 표가 못 읽던 자리다. 서비스가 멱등 문맥을 만들어 컨트롤러가 넘겨 준다: 66 → 68.
     // 작업 시작 취소 `:cancel-start` 1건(omf-all-around#484): 68 → 69.
     // 이관 예정 확정 `transfer-plans:settle` 1건(C안): 69 → 70.
-    expect(sites.filter((site) => site.passes)).toHaveLength(70);
+    // 퍼지 기록·취소 2건(사용자 결정 2026-12-11): 70 → 72.
+    expect(sites.filter((site) => site.passes)).toHaveLength(72);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {
