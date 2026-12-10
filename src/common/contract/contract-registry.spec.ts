@@ -98,8 +98,9 @@ describe('ContractRegistry', () => {
   // 자동 보충 켜고 끄기 `…/auto`(사용자 결정 2026-12-10): 683.
   // 자동 보충 기록 `…/history`(사용자 결정 2026-12-10): 684.
   // 0시 자동 배포 켜고 끄기 GET · PUT(사용자 결정 2026-12-10): 686.
-  it('계약 7파일에서 오퍼레이션 686건을 적재한다', () => {
-    expect(registry.size).toBe(686);
+  // 작업 시작 취소 `:cancel-start`(omf-all-around#484): 687.
+  it('계약 7파일에서 오퍼레이션 687건을 적재한다', () => {
+    expect(registry.size).toBe(687);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

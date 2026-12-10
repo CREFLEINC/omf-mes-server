@@ -8480,6 +8480,93 @@
     }
    }
   },
+  "/production/work-sessions/{workSessionId}:cancel-start": {
+   "post": {
+    "tags": [
+     "production"
+    ],
+    "summary": "작업 시작 취소",
+    "description": "잘못 시작한 작업을 «시작 전»으로 되돌린다 — 세션·사건·참여 행을 지우고 W/O 를 IN_PROGRESS → RELEASED 로 옮긴다. 그 W/O 의 첫 세션이 작업 중(RUNNING)이고 그 W/O 에 현장 기록(실적·자재 투입·불량·손실·반납·툴 사용·시리얼 구성·현장 입고)이 하나도 없을 때만 된다 — 아니면 400 STATE_LOCKED(작업 중이 아님 · 전에 작업한 적 있음 · 기록 있음). 누가 언제 취소했는지는 감사 기록(audit_event · WORK_ORDER · WORK_SESSION_START_CANCELLED)에 남는다. 단말은 자기가 연 세션만 취소한다. 시작이 보낸 알림은 되돌리지 않는다. 온라인 전용이라 If-Match 를 받지 않는다(W/O·세션을 잠그고 상태로 판정). 근거: omf-all-around#484",
+    "parameters": [
+     {
+      "name": "workSessionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "취소함 — W/O 는 배포 상태로 돌아갔다"
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "단말·권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/trace/serial-numbers": {
    "get": {
     "tags": [

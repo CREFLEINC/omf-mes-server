@@ -24,6 +24,7 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP'],
   'POST /trace/lots/{lotId}:complete': ['POP'],
   'POST /production/work-sessions/{workSessionId}:end': ['POP'],
+  'POST /production/work-sessions/{workSessionId}:cancel-start': ['POP'],
 };
 
 export async function assertTerminalProductionScope(
@@ -218,6 +219,7 @@ export async function assertTerminalProductionScope(
       break;
     case 'POST /production/work-sessions/{workSessionId}/events':
     case 'POST /production/work-sessions/{workSessionId}/workers/{workSessionWorkerId}:leave':
+    case 'POST /production/work-sessions/{workSessionId}:cancel-start':
       await ownSession(request.params.workSessionId);
       break;
     case 'POST /production/work-sessions/{workSessionId}:end':

@@ -10,6 +10,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { WorkSessionCancelStartService } from './work-session-cancel-start.service';
 import { WorkSessionEnd, WorkSessionEndService, WorkSessionForceEnd } from './work-session-end.service';
 import { WorkSessionEventCreate, WorkSessionEventService } from './work-session-event.service';
 import {
@@ -37,6 +38,7 @@ export class WorkSessionController {
     private readonly queries: WorkSessionQueryService,
     private readonly sessions: WorkSessionService,
     private readonly ends: WorkSessionEndService,
+    private readonly cancelStarts: WorkSessionCancelStartService,
     private readonly eventWrites: WorkSessionEventService,
     private readonly workerWrites: WorkSessionWorkerService,
     private readonly idempotency: IdempotencyService,
@@ -92,6 +94,15 @@ export class WorkSessionController {
   ): Promise<WorkSessionView> {
     const context = await this.contextOf(request);
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.ends.end(workSessionId, body, context), FAMILY_CONFLICT_CODE);
+  }
+  /** 작업 시작 취소(omf-all-around#484) — 지운 세션을 돌려줄 것이 없어 204 다. */
+  @Post(':workSessionId\\:cancel-start')
+  @Contract('POST /production/work-sessions/{workSessionId}:cancel-start')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async cancelStart(@Req() request: Request, @Param('workSessionId', ParseIntPipe) workSessionId: number): Promise<void> {
+    const { appUserId, terminalId } = await this.contextOf(request);
+    await runIdempotent(this.idempotency, request, HttpStatus.NO_CONTENT, () =>
+      this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId }), FAMILY_CONFLICT_CODE);
   }
   /** 관리웹 강제 종료 — 계정만 부른다(단말 범위에 없다). 계약 응답이 200 이다. */
   @Post(':workSessionId\\:force-end')

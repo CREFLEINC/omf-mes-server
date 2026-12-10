@@ -177,6 +177,15 @@ describe('DocumentStateService', () => {
       }
     });
 
+    it('work-session-cancel-start 는 IN_PROGRESS 에서만 RELEASED 로 되돌린다 — omf-all-around#484', () => {
+      expect(service.assertTransition(WORK_ORDER_STATUS, 'work-session-cancel-start', 'IN_PROGRESS').to).toBe('RELEASED');
+      for (const from of ['RELEASED', 'SUSPENDED', 'COMPLETED', 'CLOSED']) {
+        expect(() =>
+          service.assertTransition(WORK_ORDER_STATUS, 'work-session-cancel-start', from, HttpStatus.BAD_REQUEST),
+        ).toThrow(ContractException);
+      }
+    });
+
     it('work-session-start 는 SUSPENDED 에서 던진다 — 재개는 같은 세션의 RESUME 뿐이다', () => {
       expect(() =>
         service.assertTransition(
@@ -612,7 +621,8 @@ describe('DocumentStateService', () => {
       // +1 — POP 출하 완료 출하의 ERP 송신 전 취소 CONFIRMED→CANCELLED(피처 010 · omf-all-around#305).
       // −3 — 건별 IQC 생략 실행(C22)·생략 무효(C30)·PQC 생략 실행(C28)을 없앴다(omf-all-around#353).
       // +1 — 정정으로 현재 배분이 0 이 된 활성 슬롯의 마감 L2(실적 정정 POP 전환 · 사용자 2026-12-02).
-      expect(service.registered()).toHaveLength(75);
+      // +1 — 작업 시작 취소 IN_PROGRESS→RELEASED(omf-all-around#484).
+      expect(service.registered()).toHaveLength(76);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
