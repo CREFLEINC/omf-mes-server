@@ -108,7 +108,7 @@ describe('송신 항목 설정 (e2e)', () => {
     await app.close();
   });
 
-  it('⭐ 저장한 적이 없어도 다섯을 낸다 — 「검사 결과」는 목록에 없다', async () => {
+  it('⭐ 저장한 적이 없어도 여섯을 낸다 — 「검사 결과」는 목록에 없다', async () => {
     const response = await request(app.getHttpServer())
       .get('/api/integration/outbound-item-settings')
       .set('Cookie', cookie)
@@ -123,12 +123,19 @@ describe('송신 항목 설정 (e2e)', () => {
       'GOODS_RECEIPT',
       'SHIPMENT_PGI',
       'RETURN',
-      'STOCK_ADJUSTMENT',
+      'OTHER_ISSUE',
+      'STOCK_TRANSFER',
     ]);
     // ⛔ 값으로 두고 끄면 누군가 켤 수 있다 — 아예 넣지 않는다(계약).
     expect(codes).not.toContain('INSPECTION_RESULT');
     // 저장된 줄이 없으면 「켜짐」이다(되돌림 §X-5).
     expect(response.body.items.every((i: Setting) => i.enabled)).toBe(true);
+    // 실어 나를 인터페이스가 없는 항목은 코드가 null 이고 0 이다.
+    expect(response.body.items.find((i: Setting) => i.outboundItemCode === 'RETURN')).toMatchObject({
+      interfaceCode: null,
+      pendingMessageCount: 0,
+      failedMessageCount: 0,
+    });
   });
 
   it('⭐ 보내기 실행기의 켜짐(ERP_SEND_ENABLED)을 조회·저장 응답에 함께 싣는다 (P-129)', async () => {
@@ -249,15 +256,9 @@ describe('송신 항목 설정 (e2e)', () => {
       pendingMessageCount: 1,
       failedMessageCount: 2,
     });
-
-    // 실어 나를 인터페이스가 없는 항목은 코드가 null 이고 0 이다.
-    const unlinked = response.body.items.find(
-      (i: Setting) => i.outboundItemCode === 'STOCK_ADJUSTMENT',
-    );
-    expect(unlinked).toMatchObject({ interfaceCode: null, pendingMessageCount: 0, failedMessageCount: 0 });
   });
 
-  it('⭐⭐ 보내기가 있는 세 항목은 연계 정의 없이도 인터페이스 코드를 알고 센다 (P-129)', async () => {
+  it('⭐⭐ 보내기가 있는 다섯 항목은 연계 정의 없이도 인터페이스 코드를 알고 센다 (P-129)', async () => {
     const counts = async (): Promise<Map<string, Setting>> => {
       const response = await request(app.getHttpServer())
         .get('/api/integration/outbound-item-settings')
@@ -270,6 +271,8 @@ describe('송신 항목 설정 (e2e)', () => {
     expect(before.get('PRODUCTION_RESULT')?.interfaceCode).toBe('IF-WO-CLOSE-SEND');
     expect(before.get('GOODS_RECEIPT')?.interfaceCode).toBe('IF-GR-SEND');
     expect(before.get('SHIPMENT_PGI')?.interfaceCode).toBe('IF-SHIPMENT-PGI-SEND');
+    expect(before.get('OTHER_ISSUE')?.interfaceCode).toBe('IF-OTHER-ISSUE-SEND');
+    expect(before.get('STOCK_TRANSFER')?.interfaceCode).toBe('IF-MAT-MOVE-SEND');
 
     await outboundMessage(`${PREFIX}-GR-P`, 'IF-GR-SEND', 'PENDING');
     await outboundMessage(`${PREFIX}-GR-F`, 'IF-GR-SEND', 'FAILED');
@@ -358,8 +361,8 @@ describe('송신 항목 설정 (e2e)', () => {
       .expect(200);
   });
 
-  it('앱 상수가 다섯이고 잠긴 것은 하나다', () => {
-    expect(OUTBOUND_ITEMS).toHaveLength(5);
+  it('앱 상수가 여섯이고 잠긴 것은 하나다', () => {
+    expect(OUTBOUND_ITEMS).toHaveLength(6);
     expect(OUTBOUND_ITEMS.filter((item) => item.locked)).toHaveLength(1);
   });
 
