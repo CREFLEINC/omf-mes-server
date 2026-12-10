@@ -5,7 +5,7 @@ import { PendingLotFacts, pendingReasonOf } from './pending-lot-query';
 /** research R-3 — 적치 대기 조건 (a)~(e) 와 숨김 이유 코드 7개. */
 const closed = { inboundLotId: 3n, inboundLotNo: 'IL-1', statusCode: 'RECEIVED', closedAt: new Date() };
 const facts: PendingLotFacts = {
-  lotId: 1n, lotNo: 'L-1', plantId: 1n, itemId: 10n, itemCode: 'X', itemName: 'X', uomId: 1n, uomCode: 'EA',
+  lotId: 1n, lotNo: 'L-1', plantId: 1n, itemId: 10n, itemCode: 'X', itemName: 'X', itemTypeCode: 'RAW_MATERIAL', uomId: 1n, uomCode: 'EA',
   statusCode: 'NORMAL', inboundLineId: 7n, inboundLot: closed,
   supplierName: 'S', receivableQty: new Prisma.Decimal(10), liveReceipt: null, pendingTaskIds: [],
 };
