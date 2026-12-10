@@ -84,6 +84,7 @@ describe('생산 창고 보충 관리 품목·실행 시각 (e2e)', () => {
     await prisma.audit_event.deleteMany({ where: { audit_event_id: { in: all.filter((a) => a.performed_by !== null && userIds.has(a.performed_by)).map((a) => a.audit_event_id) } } });
     await prisma.replenishment_item.deleteMany({ where: { replenishment_item_id: { in: items.map((i) => i.replenishment_item_id) } } });
     await prisma.replenishment_warehouse_setting.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });
+    await prisma.replenishment_setting_change.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });
     await fx.cleanup();
     await app.close();
   });

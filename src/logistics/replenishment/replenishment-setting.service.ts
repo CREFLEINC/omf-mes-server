@@ -85,7 +85,13 @@ export class ReplenishmentSettingService {
       throwIfAny([field('runTime', ERROR_CODE.RANGE, '실행 시각은 HH:MM(00:00~23:59)입니다.')]);
     }
     const now = new Date();
+    const before = (await tx.replenishment_warehouse_setting.findUnique({ where: { warehouse_id: id }, select: { run_time: true } }))?.run_time ?? null;
     await save(tx, id, body.versionNo, { run_time: body.runTime }, now, appUserId);
+    if (before !== body.runTime) {
+      await tx.replenishment_setting_change.create({
+        data: { warehouse_id: id, change_code: 'RUN_TIME', run_time_before: before, run_time_after: body.runTime, changed_at: now, changed_by: appUserId },
+      });
+    }
     const plant = await tx.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
     const plantDefault = await plantReplenishmentRunTime(tx, plantId, localDate(now, plant.timezone_code));
     return (await this.warehouseViews(tx, [id], plantDefault.runTime))[0];

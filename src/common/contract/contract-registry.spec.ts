@@ -96,8 +96,9 @@ describe('ContractRegistry', () => {
   // 자동 보충 지금 실행 `:run`(omf-all-around#230 후속): 681.
   // W/O 자재 넘김 받을 수 있는 W/O `transfer-targets`(사용자 결정 2026-12-10): 682.
   // 자동 보충 켜고 끄기 `…/auto`(사용자 결정 2026-12-10): 683.
-  it('계약 7파일에서 오퍼레이션 683건을 적재한다', () => {
-    expect(registry.size).toBe(683);
+  // 자동 보충 기록 `…/history`(사용자 결정 2026-12-10): 684.
+  it('계약 7파일에서 오퍼레이션 684건을 적재한다', () => {
+    expect(registry.size).toBe(684);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

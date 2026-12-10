@@ -83,7 +83,63 @@ export class ReplenishmentRunService {
       page,
     );
   }
+
+  /**
+   * 창고 하나의 실행 기록과 설정 변경을 시간 역순으로 섞는다(W-02-12 기록 창 · 사용자 결정 2026-12-10) — 「실행이 안 됐다」를 볼 때
+   * 그때 꺼져 있었는지가 한 목록에 보인다. 품목 결과 줄은 싣지 않는다(실행 기록 목록에 있다).
+   */
+  async history(warehouseId: number, query: { page?: unknown; size?: unknown }): Promise<PagedResponse<unknown>> {
+    const id = BigInt(warehouseId);
+    await productionWarehousePlant(this.prisma, id, 'warehouseId');
+    const page = pageRequest({ page: num(query.page), size: num(query.size) });
+    // 같은 순간이면 실행 줄이 먼저다 — 「지금 한 번 실행하고 내일부터」는 켬 기록 뒤에 실행이 시작된다.
+    const [rows, runCount, changeCount] = await Promise.all([
+      this.prisma.$queryRaw<{ kind: 'RUN' | 'SETTING'; id: bigint }[]>`
+        SELECT kind, id FROM (
+          SELECT 'RUN' AS kind, replenishment_run_id AS id, started_at AS at FROM logistics.replenishment_run WHERE warehouse_id = ${id}
+          UNION ALL
+          SELECT 'SETTING', replenishment_setting_change_id, changed_at FROM logistics.replenishment_setting_change WHERE warehouse_id = ${id}
+        ) history
+        ORDER BY at DESC, kind, id DESC
+        LIMIT ${page.take} OFFSET ${page.skip}`,
+      this.prisma.replenishment_run.count({ where: { warehouse_id: id } }),
+      this.prisma.replenishment_setting_change.count({ where: { warehouse_id: id } }),
+    ]);
+    const idsOf = (kind: 'RUN' | 'SETTING') => rows.filter((row) => row.kind === kind).map((row) => row.id);
+    const [runs, changes] = await Promise.all([
+      this.prisma.replenishment_run.findMany({ where: { replenishment_run_id: { in: idsOf('RUN') } } }),
+      this.prisma.replenishment_setting_change.findMany({ where: { replenishment_setting_change_id: { in: idsOf('SETTING') } } }),
+    ]);
+    const names = await triggerUserNames(this.prisma, [...runs, ...changes.map((change) => ({ triggered_by: change.changed_by }))]);
+    const runOf = new Map(runs.map((run) => [run.replenishment_run_id, run]));
+    const changeOf = new Map(changes.map((change) => [change.replenishment_setting_change_id, change]));
+    const nameOf = (userId: bigint | null) => (userId === null ? null : (names.get(userId) ?? null));
+    return pagedResponse(
+      rows.map((row) => {
+        if (row.kind === 'RUN') {
+          const run = runOf.get(row.id) as (typeof runs)[number];
+          return {
+            kind: row.kind, at: run.started_at.toISOString(), userName: nameOf(run.triggered_by), ...NO_SETTING,
+            replenishmentRunId: Number(run.replenishment_run_id), triggerCode: run.trigger_code, status: run.status_code,
+            createdRequestCount: run.created_request_count, checkedItemCount: run.checked_item_count, errorText: run.error_text,
+          };
+        }
+        const change = changeOf.get(row.id) as (typeof changes)[number];
+        return {
+          kind: row.kind, at: change.changed_at.toISOString(), userName: nameOf(change.changed_by), ...NO_RUN,
+          changeCode: change.change_code, startCode: change.start_code, autoFrom: change.auto_from?.toISOString().slice(0, 10) ?? null,
+          runTimeBefore: change.run_time_before, runTimeAfter: change.run_time_after,
+        };
+      }),
+      runCount + changeCount,
+      page,
+    );
+  }
 }
+
+/** 기록 줄은 두 종류가 칸을 다 싣는다 — 자기 몫이 아닌 칸은 null. */
+const NO_RUN = { replenishmentRunId: null, triggerCode: null, status: null, createdRequestCount: null, checkedItemCount: null, errorText: null };
+const NO_SETTING = { changeCode: null, startCode: null, autoFrom: null, runTimeBefore: null, runTimeAfter: null };
 
 export type ReplenishmentRunView = ReturnType<typeof runView>;
 
