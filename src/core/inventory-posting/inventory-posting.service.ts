@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { OutboxService } from '../outbox';
 import { BalanceLockKey, lockBalancesInOrder } from './balance-lock';
+import { enqueueStockSend } from './erp-stock-send';
 import { assertLeafDestinations } from './leaf-location';
 import { assertAllowedItems } from './location-item';
 import {
@@ -56,6 +58,8 @@ interface OrgAxis {
  */
 @Injectable()
 export class InventoryPostingService {
+  constructor(private readonly outbox: OutboxService) {}
+
   /** 호출자가 연 트랜잭션 «안»에서 돈다 — 한 오퍼레이션이 한 트랜잭션이다. */
   async post(tx: Prisma.TransactionClient, input: PostingInput): Promise<PostingResult> {
     const existing = await tx.inventory_transaction.findFirst({
@@ -101,6 +105,12 @@ export class InventoryPostingService {
     for (const [index, line] of input.lines.entries()) {
       await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1);
     }
+    await enqueueStockSend(tx, this.outbox, {
+      id: header.inventory_transaction_id,
+      businessDate: input.businessDate,
+      typeCode: input.transactionTypeCode,
+      lines: input.lines.map((line) => ({ fromWarehouseId: line.from?.warehouseId, toWarehouseId: line.to?.warehouseId })),
+    });
 
     return {
       inventoryTransactionId: header.inventory_transaction_id,
@@ -160,6 +170,12 @@ export class InventoryPostingService {
       const lineNo = rows[index].line_no;
       await this.writeLine(tx, header.inventory_transaction_id, input, line, lineNo);
     }
+    await enqueueStockSend(tx, this.outbox, {
+      id: header.inventory_transaction_id,
+      businessDate: input.businessDate,
+      typeCode: original.transaction_type_code,
+      lines: rows.map((row) => ({ fromWarehouseId: row.from_warehouse_id, toWarehouseId: row.to_warehouse_id })),
+    });
 
     return {
       inventoryTransactionId: header.inventory_transaction_id,
