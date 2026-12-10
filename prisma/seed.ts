@@ -1342,6 +1342,19 @@ const SEED: CodeGroupSeed[] = [
     ],
   },
   {
+    // POP 퍼지 사유 — 서버가 대조한다(마이그 20261211090000).
+    groupCode: 'PURGE_REASON',
+    groupName: '퍼지 사유',
+    isSystemOwned: true,
+    values: [
+      { code: 'ITEM_CHANGE', codeName: '품목 전환', order: 10 },
+      { code: 'COLOR_CHANGE', codeName: '색 교체', order: 20 },
+      { code: 'STARTUP', codeName: '가동 시작', order: 30 },
+      { code: 'AFTER_STOP', codeName: '설비 정지 뒤', order: 40 },
+      { code: 'ETC', codeName: '기타', order: 50 },
+    ],
+  },
+  {
     // 임시 적치는 사유(PUTAWAY_TASK_TEMPORARY_REASON)가 함께 필수다.
     groupCode: 'PUTAWAY_TASK_STATUS',
     groupName: '적치 작업 상태',
