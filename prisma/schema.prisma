@@ -1092,6 +1092,20 @@ model inbound_variance {
   @@schema("logistics")
 }
 
+/// 공장별 출고 요청 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10). 행이 없으면 꺼짐.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model material_issue_release_setting {
+  plant_id     BigInt    @id
+  auto_enabled Boolean   @default(false)
+  auto_from    DateTime? @db.Date
+  changed_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  changed_by   BigInt?
+  version_no   Int       @default(1)
+  plant        plant     @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@schema("logistics")
+}
+
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model material_issue_request {
   material_issue_request_id   BigInt                        @id @default(autoincrement())
@@ -2435,6 +2449,7 @@ model plant {
   supplier_item_default supplier_item_default[]
   tracking_transmission tracking_transmission[]
   product_lot_split product_lot_split[]
+  material_issue_release_setting material_issue_release_setting?
   @@unique([legal_entity_id, plant_code], map: "uq_plant")
   @@schema("mdm")
 }
