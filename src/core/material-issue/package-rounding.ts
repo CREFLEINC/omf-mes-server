@@ -5,6 +5,9 @@ import { materialLotDefaultsOf, packageSizeOf } from '../lot/material-lot-po-pla
 
 type Reader = Parameters<typeof loadStockUomTable>[0];
 
+/** 생산 LOT 으로 만드는 품목 — 소포장 분할은 자재 LOT 만이라 이 품목의 요청은 맞추지 않는다. */
+const PRODUCED_ITEM_TYPES = ['SEMI_FINISHED', 'FINISHED'];
+
 /** 품목 마스터의 소포장 — 크기는 재고 단위다. */
 export interface ItemPackage {
   size: Prisma.Decimal;
@@ -33,7 +36,7 @@ export async function itemPackages(
   const packages = new Map<bigint, ItemPackage>();
   if (ids.length === 0) return packages;
   const items = await db.item.findMany({
-    where: { item_id: { in: ids }, default_package_count: { gt: 0 } },
+    where: { item_id: { in: ids }, default_package_count: { gt: 0 }, item_type_code: { notIn: PRODUCED_ITEM_TYPES } },
     select: {
       item_id: true, default_lot_storage_uom_id: true, default_production_lot_size: true,
       default_package_count: true, default_package_uom_id: true,
