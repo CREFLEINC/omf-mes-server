@@ -6,6 +6,7 @@ import { ACTIVE_REQUEST_STATUSES, openQty, transferCoverage } from '../../../cor
 import { loadFinalCloseFacts } from '../final-close-load';
 import { ADJUSTMENT_MESSAGES } from './close-adjustment-rules';
 import { RECEIVABLE, TARGET_SELECT, targetRefusal } from './close-adjustment-transfer';
+import { surplusOf } from './leftover';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
@@ -34,8 +35,7 @@ export async function transferTargets(db: Db, workOrderId: bigint, lotId: bigint
     throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_ISSUED));
   }
   const lot = await db.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { item_id: true, uom: { select: { uom_code: true } } } });
-  const diff = facts.reconcile.rows.find((row) => row.itemId === lot.item_id)?.diffQty;
-  const surplusQty = diff === undefined || diff === null ? null : Prisma.Decimal.max(diff, ZERO).toNumber();
+  const surplusQty = surplusOf(facts.reconcile, lot.item_id)?.toNumber() ?? null;
 
   const candidates = from.production_line_id === null ? [] : await db.work_order.findMany({
     where: {

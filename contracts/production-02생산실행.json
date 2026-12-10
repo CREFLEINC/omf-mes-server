@@ -6391,7 +6391,7 @@
      "production"
     ],
     "summary": "W/O 출고 LOT — 출고·반납·폐기·채움·넘김·남은 양·투입 상태",
-    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·넘김(받은 양 transferredInQty · 보낸 양 transferredOutQty · 사용자 결정 2026-12-10)·남은 양(= 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0). 채움으로만 들어온 LOT 도, 다른 W/O 에서 넘겨받기만 한 LOT 도 줄이 있다(출고 0 · 넘겨받은 LOT 은 넘겨받은 시각 자리에 선다). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
+    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·넘김(받은 양 transferredInQty · 보낸 양 transferredOutQty · 사용자 결정 2026-12-10)·남은 양(= 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0)·실적 기준 남는 양의 기본값(leftoverQty · POP 「남은 자재」 단계 · 사용자 결정 2026-12-10). 채움으로만 들어온 LOT 도, 다른 W/O 에서 넘겨받기만 한 LOT 도 줄이 있다(출고 0 · 넘겨받은 LOT 은 넘겨받은 시각 자리에 선다). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
     "parameters": [
      {
       "name": "workOrderId",
@@ -17655,6 +17655,11 @@
       "type": "string",
       "format": "date-time",
       "description": "마지막 W/O 출고 또는 넘겨받은 시각 가운데 늦은 것 — 채움만 있는 LOT 은 키가 없다"
+     },
+     "leftoverQty": {
+      "type": "number",
+      "description": "실적 기준으로 이 LOT 에 남는 양의 기본값(POP 「남은 자재」 단계 · 사용자 결정 2026-12-10) — LOT 재고 단위. 그 품목이 계산상 남는 양(transfer-targets 의 surplusQty · 최종 마감 대조의 실제 − 기대, 0 아래는 0)을 LOT 에 나눈 몫이다. LOT 별 실제 소모는 기록이 없어 순서로 나눈다 — 투입 기록(스캔·관리자 투입 확인)이 없는 LOT 에 먼저 통째로(늦게 출고된 것부터), 나머지는 마지막 투입이 늦은 LOT 부터(투입 확인만 있는 LOT 은 투입한 LOT 의 맨 뒤). LOT 마다 remainingQty 를 넘지 않는다 — 그래서 한 품목의 합은 surplusQty 와 같고, 채움이 많아 surplusQty 가 그 품목 remainingQty 합보다 크면 remainingQty 합에서 멈춘다. 화면 기본값일 뿐 등록을 막지 않는다. 기대 소모를 구할 수 없는 품목(환산 불가 — surplusQty 가 null)은 키가 없다",
+      "example": 16
      }
     }
    },
