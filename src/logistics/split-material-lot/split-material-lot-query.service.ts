@@ -185,6 +185,8 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
                        AND (x.last_issued_at > ch.split_at
                             OR COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0)
                   THEN 'REMAINING_PARENT'
+                  -- 숨긴 원래 LOT 이 그 자신 분할 LOT 이어도 분할 줄로 되살리지 않는다 — 붙일 실물이 없다.
+                  WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN NULL
                   WHEN own.lot_id IS NOT NULL THEN 'SPLIT' END AS row_kind
         FROM trace.lot l
         LEFT JOIN child ch ON ch.lot_id = l.lot_id

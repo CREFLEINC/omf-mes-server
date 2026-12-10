@@ -1,5 +1,7 @@
+import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { GOODS_ISSUE_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
 import { itemPackages } from '../../core/material-issue/package-rounding';
@@ -11,6 +13,13 @@ const LOT_SPLIT_TRANSACTION = 'LOT_SPLIT';
 const GOODS_ISSUE_LINE_EVENT = 'GOODS_ISSUE_LINE';
 const POSTED = 'POSTED';
 const ZERO = new Prisma.Decimal(0);
+/** 소포장 분할은 자재 LOT 만 — 제품·반제품 LOT 은 봉지 단위로 다루지 않는다. */
+const MATERIAL_LOT = 'MATERIAL';
+/**
+ * 한 출고가 만드는 분할 조각의 상한. 조각마다 LOT·계보·원장·출고 라인을 차례로 쓰므로 많으면 트랜잭션 제한 시간을 넘겨
+ * 출고가 매번 500 으로 끝난다 — 넘으면 400 으로 알려 품목 소포장 기준을 고치거나 나눠 내게 한다.
+ */
+const MAX_PIECES_PER_ISSUE = 100;
 
 export interface IssueSplitLine {
   goodsIssueLineId: bigint;
@@ -56,7 +65,7 @@ interface PlannedPiece {
  * 출고 분할(피처 008 R-1~R-3) — 줄마다 분할 LOT 조각을 만들고, 분할 원장 한 건으로 출발 위치에서 부모 → 조각으로 재고를 옮긴다.
  * 돌려준 «라인 자리 → 조각들» 로 호출자가 출고 원장과 출고 라인을 쓴다.
  *
- * - 소포장(LOT 봉지 → 없으면 품목 마스터 크기)이 있으면 전량·부분 모두 소포장 크기 조각 + 나머지 한 조각으로 나눈다.
+ * - 자재 LOT 에 소포장(LOT 봉지 → 없으면 품목 마스터 크기)이 있으면 전량·부분 모두 소포장 크기 조각 + 나머지 한 조각으로 나눈다.
  *   라벨이 실물 봉지와 맞아야 해서 LOT 에 적힌 봉지를 먼저 쓴다. 단, LOT 전체가 소포장 하나 이하인 전량 출고는 나눠도
  *   실물이 그대로라 나누지 않는다.
  * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
@@ -151,7 +160,10 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
         FROM inventory.inventory_balance
        WHERE lot_id = ANY(${lotIds}::bigint[])
        GROUP BY lot_id`,
-    tx.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, package_uom_id: true, qty_per_package: true } }),
+    tx.lot.findMany({
+      where: { lot_id: { in: lotIds } },
+      select: { lot_id: true, lot_type_code: true, uom_id: true, package_uom_id: true, qty_per_package: true },
+    }),
     itemPackages(tx, lines.map((line) => line.itemId), input.businessDate),
   ]);
   const onHand = new Map(stock.map((row) => [row.lot_id, new Prisma.Decimal(row.on_hand)]));
@@ -162,8 +174,9 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
     const total = onHand.get(line.lotId) ?? ZERO;
     const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
     const lot = lotOf.get(line.lotId);
-    const master = masters.get(line.itemId);
-    const fromLot = lot?.qty_per_package != null && lot.qty_per_package.greaterThan(0);
+    const master = lot?.lot_type_code === MATERIAL_LOT ? masters.get(line.itemId) : undefined;
+    const fromLot =
+      lot?.lot_type_code === MATERIAL_LOT && lot.uom_id === line.uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
     const bag = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === line.uomId ? master.size : null;
     const bagUomId = fromLot ? lot.package_uom_id : (master?.packageUomId ?? null);
 
@@ -172,6 +185,16 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
       continue;
     }
     if (full && !total.greaterThan(bag)) continue;
+    const count = line.issueQty.dividedToIntegerBy(bag).toNumber() + 1;
+    if (count > MAX_PIECES_PER_ISSUE) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        field(
+          `lines[${index}].issueQty`,
+          ERROR_CODE.RANGE,
+          `소포장(${bag.toString()}) 단위로 나누면 LOT 이 ${String(MAX_PIECES_PER_ISSUE)}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
+        ),
+      ]);
+    }
     plans.set(index, bagPieces(line.issueQty, bag).map((qty) => ({
       qty,
       packaging: bagUomId === null ? null : { uomId: bagUomId, count: 1, qtyPerPackage: qty },

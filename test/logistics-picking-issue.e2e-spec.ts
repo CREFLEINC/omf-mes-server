@@ -674,6 +674,26 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       }));
     });
 
+    it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
+      // 소포장 0.5 = LOT 기본 크기 90 ÷ 패키징 180 → 100 은 200 조각.
+      await prisma.item.update({
+        where: { item_id: ids.item },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 180, default_package_uom_id: ids.uom },
+      });
+      try {
+        const { order, lines } = await releaseAndPick(100);
+        const before = await splitLedgerCount();
+        const rejected = await issue(order, [lines[0]], 100).expect(400);
+        expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].issueQty', code: 'RANGE' });
+        expect(await splitLedgerCount()).toBe(before);
+      } finally {
+        await prisma.item.update({
+          where: { item_id: ids.item },
+          data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+        });
+      }
+    });
+
     it('LOT 에 적힌 봉지가 마스터와 다르면 LOT 봉지를 따른다', async () => {
       const before = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot } });
       await prisma.lot.update({ where: { lot_id: ids.lot }, data: { package_uom_id: ids.uom, package_count: 100, qty_per_package: 50 } });
