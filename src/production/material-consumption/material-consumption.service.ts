@@ -20,6 +20,9 @@ import { MaterialConsumptionView, materialConsumptionView } from './material-con
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
 
+/** 투입 사이 작업 시작이 취소됐다(omf-all-around#484). */
+const SESSION_GONE_MESSAGE = '작업 시작이 취소된 W/O 입니다. 작업지시 목록에서 다시 시작하세요.';
+
 /** 「자재 투입 스캔」을 끈 공정의 자재 LOT 투입 거절 문구(피처 017 FR-028 · 018 FR-014·015 · contracts §1). 반제품 투입은 받는다. */
 export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
 /** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
@@ -126,6 +129,11 @@ export class MaterialConsumptionService {
   ): Promise<MaterialConsumptionView> {
     // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
+    // 위 잠금이 작업 시작 취소(W/O FOR UPDATE)와 줄을 세운다 — 취소가 먼저 끝났으면 세션이 없어 FK 500 대신 여기서 거절한다(omf-all-around#484).
+    if (body.workSessionId !== undefined
+      && (await tx.work_session.count({ where: { work_session_id: BigInt(body.workSessionId) } })) === 0) {
+      throw one(field('workSessionId', ERROR_CODE.STATE_LOCKED, SESSION_GONE_MESSAGE));
+    }
     if (resolved.wip) await assertWipRemainingWithin(tx, BigInt(body.lotId), body.inputQty);
     // 넘김 취소는 받은 W/O 가 그 LOT 을 투입하기 전에만 된다 — 같은 LOT 자물쇠로 줄을 서서 취소가 먼저면 여기서 거절한다.
     if (resolved.receivedByTransfer && !(await holdsReceivedLot(tx, BigInt(body.workOrderId), BigInt(body.lotId), true))) {

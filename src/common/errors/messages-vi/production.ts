@@ -17,6 +17,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '전에 작업한 적이 있는 W/O 라 시작을 취소할 수 없습니다. 생산 작업 화면에서 작업을 종료하세요.': 'W/O này đã từng được làm trước đó nên không thể hủy bắt đầu. Hãy kết thúc công việc ở màn hình Công việc sản xuất.',
   '이미 실적·불량 등 기록이 있어 시작을 취소할 수 없습니다. 생산 작업 화면에서 작업을 종료하세요.': 'Đã có ghi nhận (sản lượng, lỗi…) nên không thể hủy bắt đầu. Hãy kết thúc công việc ở màn hình Công việc sản xuất.',
   '그사이 자재 투입이 바뀌었습니다. 다시 시도하세요.': 'Vật tư đưa vào vừa thay đổi. Hãy thử lại.',
+  '작업 시작이 취소된 W/O 입니다. 작업지시 목록에서 다시 시작하세요.': 'W/O này đã bị hủy bắt đầu. Hãy bắt đầu lại từ danh sách lệnh sản xuất.',
   '없는 세션 참여 기록입니다.': 'Ghi nhận tham gia phiên không tồn tại.',
   '없는 참조입니다.': 'Mục được tham chiếu không tồn tại.',
   '숫자여야 합니다.': 'Phải là số.',
