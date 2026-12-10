@@ -45,7 +45,7 @@ export interface MaterialReturnLotLookup {
   item: { itemId: number; itemCode: string; itemName: string };
   uom: { uomId: number; uomCode: string; decimalScale: number };
   returnableQty: number;
-  /** 기본 입력값 — 실적으로 쓴 양을 뺀 남은 양(허용 % 없이). `returnableQty` 는 허용 % 를 더한 받는 상한이다. */
+  /** 남은 양 참고값 — 실적으로 쓴 양을 뺀 남은 양(허용 % 없이). 화면은 안내로만 보이고 수량 칸을 채우지 않는다. `returnableQty` 는 허용 % 를 더한 받는 상한이다. */
   suggestedQty: number;
   workOrder: { workOrderId: number; workOrderNo: string; finalized: boolean };
   issueWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
