@@ -27,7 +27,7 @@ export class OutboundItemSettingController {
     @Req() request: Request,
     @Body() body: { items: SettingUpdate[] },
   ): Promise<unknown> {
-    // ⚠ 계약이 저장 충돌 보호를 두지 않았다 — 「항목이 다섯인 고정 목록이고 행을 오가며
+    // ⚠ 계약이 저장 충돌 보호를 두지 않았다 — 「항목이 여섯인 고정 목록이고 행을 오가며
     // 편집하는 형태가 아니다」. 그래서 If-Match 가 없고 멱등 흡수만 탄다.
     return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => ({
       sendEnabled: this.settings.sendEnabled(),
