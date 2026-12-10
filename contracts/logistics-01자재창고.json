@@ -12517,7 +12517,7 @@
      "logistics"
     ],
     "summary": "생산 창고 실행 시각",
-    "description": "runTime null = 공장 기본. 오늘 이미 실행했으면 다음 정해진 시각 실행은 내일부터다 — 바로 돌리려면 지금 실행(POST …/warehouses/{warehouseId}:run). 생산 창고가 아니면 400 INVALID. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "runTime null = 공장 기본. 바꾸면 설정 변경 기록(RUN_TIME)에 남는다 — 같은 값이면 남기지 않는다. 오늘 이미 실행했으면 다음 정해진 시각 실행은 내일부터다 — 바로 돌리려면 지금 실행(POST …/warehouses/{warehouseId}:run). 생산 창고가 아니면 400 INVALID. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18782,6 +18782,106 @@
            "$ref": "#/components/schemas/ErrorResponse"
           }
          ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/replenishment-settings/warehouses/{warehouseId}/history": {
+   "parameters": [
+    {
+     "name": "warehouseId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "생산 창고 자동 보충 기록(실행 · 설정 변경)",
+    "description": "창고 하나의 실행 기록과 설정 변경(켬 · 끔 · 실행 시각 변경)을 시간 역순으로 섞는다. 같은 순간이면 실행 줄이 먼저다. 품목 결과 줄은 싣지 않는다 — 실행 기록 목록(GET /logistics/replenishment-runs)에 있다. 생산 창고가 아니면 400 INVALID. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 · 자동 보충 켜고 끄기(사용자 결정 2026-12-10)",
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ReplenishmentHistoryRow"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "INVALID(warehouseId — 없거나 사용 중인 생산창고가 아님)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-12(생산 창고 보충). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
         }
        }
       }
@@ -36081,6 +36181,147 @@
      }
     },
     "description": "근거: 피처 004 생산 창고 보충 · omf-all-around#230 · 자동 보충 켜고 끄기(사용자 결정 2026-12-10)"
+   },
+   "ReplenishmentHistoryRow": {
+    "type": "object",
+    "required": [
+     "kind",
+     "at",
+     "userName",
+     "replenishmentRunId",
+     "triggerCode",
+     "status",
+     "createdRequestCount",
+     "checkedItemCount",
+     "errorText",
+     "changeCode",
+     "startCode",
+     "autoFrom",
+     "runTimeBefore",
+     "runTimeAfter"
+    ],
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "RUN",
+       "SETTING"
+      ],
+      "description": "RUN 실행 · SETTING 설정 변경. 자기 몫이 아닌 칸은 null"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RUN = 실행 시작 일시 · SETTING = 바꾼 일시"
+     },
+     "userName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "RUN = 지금 실행한 사람(정해진 시각이면 null) · SETTING = 바꾼 사람"
+     },
+     "replenishmentRunId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "triggerCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "SCHEDULED",
+       "MANUAL",
+       null
+      ],
+      "description": "실행 방식 — SCHEDULED 정해진 시각 · MANUAL 지금 실행"
+     },
+     "status": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "DONE",
+       "FAILED",
+       null
+      ]
+     },
+     "createdRequestCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "만든 보충 요청 수. DONE 이고 0 이면 「보충할 품목 없음」"
+     },
+     "checkedItemCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "본 관리 품목 수"
+     },
+     "errorText": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "FAILED 일 때 오류 글"
+     },
+     "changeCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "AUTO_ON",
+       "AUTO_OFF",
+       "RUN_TIME",
+       null
+      ],
+      "description": "AUTO_ON 켬 · AUTO_OFF 끔 · RUN_TIME 실행 시각 변경"
+     },
+     "startCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "TODAY",
+       "TOMORROW",
+       "NOW",
+       null
+      ],
+      "description": "AUTO_ON 일 때 고른 시작 — NOW 는 「지금 한 번 실행하고 내일부터」"
+     },
+     "autoFrom": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "AUTO_ON 일 때 시작일(공장 현지)"
+     },
+     "runTimeBefore": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "RUN_TIME 일 때 바꾸기 전 창고 시각(HH:MM). null = 공장 기본"
+     },
+     "runTimeAfter": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "RUN_TIME 일 때 바꾼 뒤 창고 시각(HH:MM). null = 공장 기본"
+     }
+    },
+    "description": "생산 창고 기록 창의 한 줄 — 실행 또는 설정 변경. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 · 자동 보충 켜고 끄기(사용자 결정 2026-12-10)"
    }
   },
   "securitySchemes": {

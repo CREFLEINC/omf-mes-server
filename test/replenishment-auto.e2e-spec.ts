@@ -35,6 +35,9 @@ ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
 const auto200 = ajv.compile({
   $ref: 'https://omf-mes.invalid/contract#/paths/~1logistics~1replenishment-settings~1warehouses~1{warehouseId}~1auto/put/responses/200/content/application~1json/schema',
 });
+const history200 = ajv.compile({
+  $ref: 'https://omf-mes.invalid/contract#/paths/~1logistics~1replenishment-settings~1warehouses~1{warehouseId}~1history/get/responses/200/content/application~1json/schema',
+});
 const settings200 = ajv.compile({ $ref: 'https://omf-mes.invalid/contract#/paths/~1logistics~1replenishment-settings/get/responses/200/content/application~1json/schema' });
 
 describe('생산 창고 자동 보충 켜고 끄기 (e2e)', () => {
@@ -53,8 +56,8 @@ describe('생산 창고 자동 보충 켜고 끄기 (e2e)', () => {
     fx = new ReplenishmentFixture(app, prisma, PREFIX);
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1', HANOI);
-    for (const key of ['EARLY', 'LATE', 'NOW', 'BUSY', 'MAT']) w[key] = await fx.warehouse(fx.ids.p1, key);
-    await fx.department('D1', ['EARLY', 'LATE', 'NOW', 'BUSY'].map((key) => w[key].warehouseId));
+    for (const key of ['EARLY', 'LATE', 'NOW', 'BUSY', 'HIST', 'MAT']) w[key] = await fx.warehouse(fx.ids.p1, key);
+    await fx.department('D1', ['EARLY', 'LATE', 'NOW', 'BUSY', 'HIST'].map((key) => w[key].warehouseId));
     await fx.stock(w.MAT, 'X', 500);
     await prisma.replenishment_item.create({
       data: { warehouse_id: w.NOW.warehouseId, item_id: fx.items.X, reorder_point_qty: 50, target_qty: 100, source_warehouse_id: w.MAT.warehouseId },
@@ -171,5 +174,41 @@ describe('생산 창고 자동 보충 켜고 끄기 (e2e)', () => {
     expect(missing.body.errors[0]).toMatchObject({ field: 'start', code: 'REQUIRED' });
     expect(extra.body.errors[0]).toMatchObject({ field: 'start', code: 'INVALID' });
     expect(await versionOf(w.EARLY)).toBe(version);
+  });
+
+  it('기록 — 실행 줄과 설정 줄(실행 시각 변경 · 켬 · 끔)이 시간 역순으로 섞이고, 같은 시각으로 다시 저장하면 남기지 않는다', async () => {
+    const putRunTime = async (runTime: string) =>
+      request(app.getHttpServer())
+        .put(`/api/logistics/replenishment-settings/warehouses/${w.HIST.warehouseId}`)
+        .set('Cookie', fx.replenishmentCookie)
+        .set('Idempotency-Key', randomUUID())
+        // 설정 행이 아직 없으면 판 번호 0 으로 보낸다.
+        .send({ runTime, versionNo: (await prisma.replenishment_warehouse_setting.findUnique({ where: { warehouse_id: w.HIST.warehouseId } }))?.version_no ?? 0 })
+        .expect(200);
+    await putRunTime('10:00');
+    await putRunTime('10:00');
+    await setAuto(w.HIST, { enabled: true, start: 'NOW', versionNo: await versionOf(w.HIST) }).expect(200);
+    await setAuto(w.HIST, { enabled: false, versionNo: await versionOf(w.HIST) }).expect(200);
+    const history = (query: object) =>
+      request(app.getHttpServer())
+        .get(`/api/logistics/replenishment-settings/warehouses/${w.HIST.warehouseId}/history`)
+        .query(query)
+        .set('Cookie', fx.replenishmentCookie)
+        .expect(200);
+
+    const res = await history({});
+
+    expect(history200(res.body)).toBe(true);
+    expect(res.body.page.total).toBe(4);
+    expect(res.body.items.map((row: { kind: string; changeCode: string | null; triggerCode: string | null }) => [row.kind, row.changeCode ?? row.triggerCode])).toEqual([
+      ['SETTING', 'AUTO_OFF'],
+      ['RUN', 'MANUAL'],
+      ['SETTING', 'AUTO_ON'],
+      ['SETTING', 'RUN_TIME'],
+    ]);
+    expect(res.body.items[1]).toMatchObject({ userName: '보충', status: 'DONE', createdRequestCount: 0, changeCode: null });
+    expect(res.body.items[2]).toMatchObject({ userName: '보충', startCode: 'NOW', autoFrom: addDays(today, 1), replenishmentRunId: null });
+    expect(res.body.items[3]).toMatchObject({ runTimeBefore: null, runTimeAfter: '10:00' });
+    expect((await history({ page: 2, size: 3 })).body.items.map((row: { changeCode: string }) => row.changeCode)).toEqual(['RUN_TIME']);
   });
 });

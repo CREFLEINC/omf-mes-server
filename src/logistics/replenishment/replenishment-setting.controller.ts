@@ -26,6 +26,12 @@ export class ReplenishmentSettingController {
     return this.settings.get(plantId);
   }
 
+  @Get('warehouses/:warehouseId/history')
+  @Contract('GET /logistics/replenishment-settings/warehouses/{warehouseId}/history')
+  history(@Param('warehouseId', ParseIntPipe) warehouseId: number, @Query() query: { page?: unknown; size?: unknown }) {
+    return this.runs.history(warehouseId, query);
+  }
+
   @Put('warehouses/:warehouseId')
   @Contract('PUT /logistics/replenishment-settings/warehouses/{warehouseId}')
   update(
