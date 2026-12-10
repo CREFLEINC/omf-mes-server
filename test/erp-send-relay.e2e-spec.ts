@@ -4,12 +4,14 @@
 import * as mssql from 'mssql';
 
 import { RelayValues } from '../src/integration/erp/outbound-rows';
-import { GOODS_ISSUE, PROD_RSLT } from '../src/integration/erp/rcv-tables';
+import { GOODS_ISSUE, MAT_MOVE, OTHER_ISSUE, PROD_RSLT } from '../src/integration/erp/rcv-tables';
 import { RelayClient, RelayInsert } from '../src/integration/erp/relay-client';
 import { RELAY, connectSa, createCopy, describeRelay, dropCopy } from './erp-relay.fixture';
 
 const RESULT = { ...PROD_RSLT, name: 'E2E_IF_RCV_PROD_RSLT_KO324' };
 const ISSUE = { ...GOODS_ISSUE, name: 'E2E_IF_RCV_GOODS_ISSUE_KO324' };
+const OTHER = { ...OTHER_ISSUE, name: 'E2E_IF_RCV_OTHER_ISSUE_KO324' };
+const MOVE = { ...MAT_MOVE, name: 'E2E_IF_RCV_MAT_MOVE_KO324' };
 
 const result = (order: string, ifSeq: number, changes: RelayValues = {}): RelayInsert => ({
   table: RESULT,
@@ -39,6 +41,8 @@ describeRelay('ERP 보내기 — 중계 DB 넣기 (e2e · 중계 DB)', () => {
     sa = await connectSa();
     await createCopy(sa, RESULT.name, PROD_RSLT.name);
     await createCopy(sa, ISSUE.name, GOODS_ISSUE.name);
+    await createCopy(sa, OTHER.name, OTHER_ISSUE.name);
+    await createCopy(sa, MOVE.name, MAT_MOVE.name);
     // 고객 DB 의 받는 표에 트리거가 있어도 넣어져야 한다 — `OUTPUT` 절은 트리거가 있으면 실패한다.
     await sa
       .request()
@@ -50,6 +54,8 @@ describeRelay('ERP 보내기 — 중계 DB 넣기 (e2e · 중계 DB)', () => {
     await relay?.close();
     await dropCopy(sa, RESULT.name);
     await dropCopy(sa, ISSUE.name);
+    await dropCopy(sa, OTHER.name);
+    await dropCopy(sa, MOVE.name);
     await sa?.close();
   });
 
@@ -179,5 +185,31 @@ describeRelay('ERP 보내기 — 중계 DB 넣기 (e2e · 중계 DB)', () => {
   it('그 건의 마지막 IF_SEQ 를 읽는다 — 없으면 0', async () => {
     expect(await relay.lastIfSeq(RESULT, { PLANT_CD: 'PL11', PRODT_ORDER_NO: 'E2E-WO-1' })).toBe(2);
     expect(await relay.lastIfSeq(RESULT, { PLANT_CD: 'PL13', PRODT_ORDER_NO: 'E2E-WO-1' })).toBe(0);
+  });
+
+  it('IF_SEQ 없는 두 표(기타출고·재고이동)에 넣고 회신을 PK 로 읽는다 · 같은 번호의 건이 있는지 본다', async () => {
+    const other = { table: OTHER, values: {
+      PLANT_CD: 'PL11', OTHRER_ISSUE_NO: 'MI1-1', ITEM_CD: 'E2E-ITEM', CREATE_TYPE: 'A', MOVE_TYPE: '', SL_CD: 'WH21',
+      LOT_NO: '', LOT_SUB_NO: 0, ISSUE_DT: '2026-12-11 09:30:00', ISSUE_QTY: '2.5', PRODT_ORDER_NO: 'E2E-WO-1',
+      ERP_MOV_TYPE: 'I01', REMARK: 'GI-1', ERP_APPLY_FLAG: 'N',
+    } };
+    const move = { table: MOVE, values: {
+      PLANT_CD: 'PL11', MAT_MOVE_NO: 'MM1-1', ITEM_CD: 'E2E-ITEM', CREATE_TYPE: 'A', MOVE_TYPE: '1', MOVE_DT: '2026-12-11 09:30:00',
+      FROM_SL_CD: 'WH31', LOT_NO: '', LOT_SUB_NO: 0, TO_PLANT_CD: 'PL11', TO_SL_CD: 'WH21', TO_ITEM_CD: '', MOVE_QTY: '4',
+      ERP_MOV_TYPE: 'T02', ERP_APPLY_FLAG: 'N',
+    } };
+    expect(await relay.documentExists(OTHER, other.values)).toBe(false);
+
+    await relay.insertRows([other, move]);
+
+    expect(await relay.documentExists(OTHER, other.values)).toBe(true);
+    expect(await relay.documentExists(OTHER, { PLANT_CD: 'PL13', OTHRER_ISSUE_NO: 'MI1-1' })).toBe(false);
+    await sa.request().query(`UPDATE dbo.${MOVE.name} SET ERP_APPLY_FLAG = 'Y', ITEM_DOCUMENT_NO = 'IM2612110001'`);
+    expect((await relay.replies(MOVE, [move.values])).get('PL11|MM1-1|E2E-ITEM|A')).toEqual({
+      applied: true, documentNo: 'IM2612110001', error: null,
+    });
+    expect((await relay.replies(OTHER, [other.values])).get('PL11|MI1-1|E2E-ITEM|A')).toEqual({
+      applied: false, documentNo: null, error: null,
+    });
   });
 });

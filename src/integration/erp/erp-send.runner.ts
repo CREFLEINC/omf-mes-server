@@ -64,7 +64,9 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     private readonly enabled: boolean,
     private readonly prisma: PrismaService,
     private readonly lease: Pick<SyncLease, 'acquire' | 'release' | 'owner'>,
-    private readonly relay: Pick<RelayClient, 'insertRows' | 'updateRows' | 'lastIfSeq' | 'replies' | 'close'>,
+    private readonly relay: Pick<
+      RelayClient, 'insertRows' | 'updateRows' | 'lastIfSeq' | 'documentExists' | 'replies' | 'close'
+    >,
     builders: readonly OutboundBuilder[],
     /** 예약에 적힌 표 이름 → 표. 다시 잡힌 메시지는 바꾸지 않고 적은 행을 넣는다. */
     private readonly tables: readonly RcvTable[],
@@ -237,14 +239,26 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     return builder;
   }
 
-  /** 건마다 중계 표의 마지막 IF_SEQ — 예약이 MES 기록과 견준다. */
+  /**
+   * 건마다 중계 표의 마지막 IF_SEQ — 예약이 MES 기록과 견준다. IF_SEQ 없는 표는 같은 번호의 건이 이미 있으면
+   * 멈춘다 — 키에 순번이 없어 넣기가 그 행을 «이미 넣었다»로 건너뛰어 보낼 행이 사라진다(MES DB 를 새로 세운 경우).
+   */
   private async relayLast(drafts: RowDraft[]): Promise<RelayLastIfSeq> {
     const last = new Map<string, number>();
     for (const { table, values, cancels } of drafts) {
       // 취소 행은 처음 행의 IF_SEQ 를 쓴다.
       if (cancels !== undefined) continue;
-      const key = `${table.name}|${documentNoOf(table, values)}`;
-      if (!last.has(key)) last.set(key, await this.relay.lastIfSeq(table, values));
+      const documentNo = documentNoOf(table, values);
+      const key = `${table.name}|${documentNo}`;
+      if (last.has(key)) continue;
+      if (table.ifSeq === 'none') {
+        if (await this.relay.documentExists(table, values)) {
+          throw new Error(`중계 표 ${table.name} 에 같은 번호의 건(${documentNo})이 이미 있다`);
+        }
+        last.set(key, 0);
+      } else {
+        last.set(key, await this.relay.lastIfSeq(table, values));
+      }
     }
     return (table, documentNo) => last.get(`${table.name}|${documentNo}`) ?? 0;
   }
