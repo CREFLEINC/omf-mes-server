@@ -7,7 +7,9 @@ import type { WipShortageBlocker } from './wip-reconcile';
  *
  * - 기대 = BOM 개당 소모량 × 실적 합(재고 단위, 줄마다 올림 뒤 합 — 호출자가 셈). 재고 단위로 못 바꾸면 `null` → 환산 불가.
  * - 실제 = Σ LOT 남은 양(출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0) + Σ 채움. 반제품은 넣지 않는다(호출자가 거른다).
- * - 허용 오차 0 — 차이가 0 이 아니면 불일치다.
+ * - 판정은 허용 오차 0 이다 — 차이가 0 이 아니면 SURPLUS·SHORTAGE 다. 다만 모자람이 허용량(기대 × 자재 반납 허용 %) 안이면
+ *   최종 마감을 막지 않는다(사용자 결정 2026-12-10) — 반납 입고가 허용 % 만큼 더 받으므로 대조도 그만큼 덜 쓴 것을 받는다.
+ *   판정 값은 SHORTAGE 그대로 둔다 — 채움은 SHORTAGE 일 때만 받고, 화면은 차이를 그대로 보인다.
  * ⛔ 순수 함수다 — LOT 셈(반영 반납 max·투입 확인 대상)은 호출자가 정해 넘긴다.
  */
 
@@ -40,6 +42,8 @@ export interface ReconcileRow {
   actualQty: Prisma.Decimal;
   diffQty: Prisma.Decimal | null;
   judgement: ReconcileJudgement;
+  /** 모자람 허용량 = 기대 × 허용 % — 0 이면 허용 없음. */
+  toleranceQty: Prisma.Decimal;
 }
 
 export type ReconcileBlocker =
@@ -66,7 +70,9 @@ function judge(expected: Prisma.Decimal | null, actual: Prisma.Decimal): { diff:
  * 품목마다 대조 줄 — BOM 품목(기대)과 출고·채움 품목을 합친다. BOM 에 없는 품목은 기대 0(US1-4), 출고 없는 BOM 품목은 실제 0.
  * 순서는 BOM 품목(넘긴 순서) 다음 나머지(LOT 이 나온 순서).
  */
-export function reconcileRows(expected: ReadonlyMap<bigint, Prisma.Decimal | null>, lots: readonly ReconcileLot[]): ReconcileRow[] {
+export function reconcileRows(
+  expected: ReadonlyMap<bigint, Prisma.Decimal | null>, lots: readonly ReconcileLot[], tolerancePct: ReadonlyMap<bigint, Prisma.Decimal> = new Map(),
+): ReconcileRow[] {
   const order = [...expected.keys()];
   for (const lot of lots) if (!order.includes(lot.itemId)) order.push(lot.itemId);
   return order.map((itemId) => {
@@ -79,6 +85,7 @@ export function reconcileRows(expected: ReadonlyMap<bigint, Prisma.Decimal | nul
       itemId, expectedQty, issuedQty: sum((lot) => lot.issued), returnedQty: sum((lot) => lot.returned), scrappedQty: sum((lot) => lot.scrapped),
       filledQty: sum((lot) => lot.filled), transferredInQty: sum((lot) => lot.transferredIn ?? ZERO),
       transferredOutQty: sum((lot) => lot.transferredOut ?? ZERO), actualQty, diffQty: diff, judgement,
+      toleranceQty: expectedQty === null ? ZERO : expectedQty.times(tolerancePct.get(itemId) ?? ZERO).dividedBy(100),
     };
   });
 }
@@ -86,13 +93,18 @@ export function reconcileRows(expected: ReadonlyMap<bigint, Prisma.Decimal | nul
 /** 최종 마감을 막는 사유 — 불일치·환산 불가 품목, 투입 확인 안 된 LOT. 둘 다면 둘 다 싣는다(FR-004). */
 export function reconcileBlockers(rows: readonly ReconcileRow[], lots: readonly ReconcileLot[]): ReconcileBlocker[] {
   const blockers: ReconcileBlocker[] = [];
-  const mismatched = rows.filter((row) => row.judgement !== 'MATCH');
+  const mismatched = rows.filter((row) => row.judgement !== 'MATCH' && !withinTolerance(row));
   if (mismatched.length > 0) {
     blockers.push({ code: 'CONSUMPTION_MISMATCH', items: mismatched.map((row) => ({ itemId: row.itemId, diffQty: row.diffQty, judgement: row.judgement })) });
   }
   const unconfirmed = lots.filter((lot) => lot.unconfirmed).map((lot) => lot.lotNo);
   if (unconfirmed.length > 0) blockers.push({ code: 'INPUT_UNCONFIRMED', lotNos: unconfirmed });
   return blockers;
+}
+
+/** 허용량 안의 모자람 — 최종 마감을 막지 않는다. */
+export function withinTolerance(row: ReconcileRow): boolean {
+  return row.judgement === 'SHORTAGE' && row.diffQty !== null && row.diffQty.abs().lessThanOrEqualTo(row.toleranceQty);
 }
 
 /** BOM 소요 줄(재고 단위 환산 뒤)을 품목으로 합친다 — 한 줄이라도 환산이 안 되면 그 품목은 `null`(같은 품목 두 줄도 줄마다 올림 뒤 합). */
