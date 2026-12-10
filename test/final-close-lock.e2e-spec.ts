@@ -131,6 +131,10 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
     return { workOrderId, slots, lot };
   }
+  /** 현장 반납(소모 조정 FIELD_RETURN) — 실물은 아직 현장에 있고, 창고로 가져오면 반납 입고가 그만큼 받는다. */
+  const fieldReturn = (workOrderId: bigint, lotId: bigint, qty: number) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'FIELD_RETURN', lotId: Number(lotId), qty });
   /** 그 W/O 매칭에서 재료 LOT 하나의 자재 양 합. */
   const matchedOf = async (workOrderId: bigint, lotId: bigint) =>
     (await fx.relationsOf(workOrderId)).filter((row) => row.source_lot_id === lotId).reduce((acc, row) => acc + Number(row.material_qty), 0);
@@ -145,7 +149,9 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   });
 
   it('Q9·US3-4·FR-013 최종 마감 뒤 그 W/O 로 나간 LOT 반납 → 재고 들어옴·귀속 없음(W/O null)·매칭 그대로', async () => {
-    const wo = await issuedAndUsed(200, 200);
+    // 220 출고 · 실적 200 — 남은 20 은 현장 반납으로 적고 최종 마감, 실물은 그 뒤에 창고로 온다(반납 여지 · 사용자 결정 2026-12-10).
+    const wo = await issuedAndUsed(220, 220);
+    await fieldReturn(wo.workOrderId, wo.lot.lotId, 20).expect(201);
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
     const before = await fx.matches(wo.workOrderId);
     const response = await fx.returnLot(wo.lot.lotId, 20).expect(201);
@@ -174,7 +180,8 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   });
 
   it('Q22 ① 최종 마감이 W/O 를 잡은 사이 같은 W/O 로 나간 LOT 반납 → 반납은 기다렸다가 귀속 없음, 매칭은 반납 없이 · 마감 전 반납은 귀속되고 매칭 반납 합에 든다', async () => {
-    const held = await issuedAndUsed(200, 200);
+    const held = await issuedAndUsed(220, 220);
+    await fieldReturn(held.workOrderId, held.lot.lotId, 20).expect(201);
     expect((await fx.close(held.workOrderId)).status).toBe(200);
     let pending: Promise<unknown> | undefined;
     await prisma.$transaction(async (tx) => {

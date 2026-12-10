@@ -151,8 +151,8 @@ async function loadFills(db: Db, workOrderId: bigint): Promise<SourceRow[]> {
   }));
 }
 
-/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. */
-async function loadResults(db: Db, workOrderId: bigint) {
+/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. 반납 여지도 실적 합을 여기서 읽는다. */
+export async function loadResults(db: Db, workOrderId: bigint) {
   const [rows, slotRows] = await Promise.all([
     db.production_result.findMany({
       where: { work_order_id: workOrderId },

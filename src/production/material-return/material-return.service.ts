@@ -20,7 +20,9 @@ import { FinalCloseProbe } from './final-close';
 import { MATERIAL_RETURN_LINE_INCLUDE, MaterialReturnView, materialReturnView } from './material-return-view';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_MESSAGES, RETURN_RECEIVED } from './material-return.constants';
 import { attributionOf } from './return-attribution';
-import { ReturnLotFacts, loadReturnLots } from './return-lots';
+import { ReturnLotFacts, loadReturnLots, roomKey } from './return-lots';
+import { lotReturnRoom } from './return-room';
+import { lockReturnRooms } from './return-room-load';
 
 /** 계약 `MaterialReturnReceiveLine` — W/O 는 W/O 로 찾기 줄만, 위치는 PDA 만 싣는다. */
 export interface MaterialReturnReceiveLine {
@@ -106,6 +108,8 @@ export class MaterialReturnService {
     const lotIds = [...new Set(body.lines.map((line) => BigInt(line.lotId)))].sort((a, b) => (a < b ? -1 : 1));
     // 같은 LOT 동시 반납은 이 자물쇠로 줄을 서고, 뒤의 것은 아래 재계산의 반납 가능 양에 걸린다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${lotIds}::bigint[]) ORDER BY lot_id FOR NO KEY UPDATE`;
+    // 다른 LOT 이라도 같은 W/O 의 같은 품목이면 반납 여지를 함께 쓴다 — 가진 W/O 로 줄을 세운다.
+    await lockReturnRooms(tx, lotIds);
     const lines = await this.plan(tx, body, plantId, true);
     const occurredAt = new Date(body.occurredAt);
 
@@ -170,16 +174,22 @@ export class MaterialReturnService {
     const errors: ErrorItem[] = [];
     const planned: PlannedLine[] = [];
     let confirmNeeded: ErrorItem | null = null;
+    // 같은 W/O · 같은 품목 줄은 품목 여지를 앞 줄부터 나눠 쓴다.
+    const used = new Map<string, Prisma.Decimal>();
     for (const [index, line] of body.lines.entries()) {
       const at = `lines[${index}]`;
       const lot = facts.get(BigInt(line.lotId));
       if (lot === undefined || lot === 'NOT_FOUND') { errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.')); continue; }
       if (lot === 'NOT_RETURNABLE' || lot === 'NOTHING_TO_RETURN') { errors.push(field(`${at}.lotId`, lot, RETURN_MESSAGES[lot])); continue; }
       const qty = new Prisma.Decimal(line.returnQty);
-      if (qty.greaterThan(lot.returnable)) {
-        errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, RETURN_MESSAGES.overReturnable(lot.returnable.toString())));
+      const key = roomKey(lot.holder.workOrderId, lot.itemId);
+      const { returnable } = lotReturnRoom(lot.lotCap, lot.room, lot.decimalScale, used.get(key));
+      if (qty.greaterThan(returnable)) {
+        const message = qty.greaterThan(lot.lotCap) ? RETURN_MESSAGES.overReturnable : RETURN_MESSAGES.overConsumed;
+        errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, message(returnable.toString())));
         continue;
       }
+      used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(qty));
       if (qty.decimalPlaces() > lot.decimalScale) {
         errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, `소수 ${lot.decimalScale}자리까지 적을 수 있습니다.`));
         continue;
