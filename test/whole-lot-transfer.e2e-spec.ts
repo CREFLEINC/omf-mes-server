@@ -10,8 +10,10 @@ import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { MaterialIssueReleaser } from '../src/core/material-issue/release-request';
+import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { WholeLotFixture } from './support/whole-lot-fixture';
+import { HANOI, WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WTP${randomUUID().slice(0, 6)}`;
 
@@ -94,5 +96,45 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     expect(await statuses(to.request.material_issue_request_id)).toEqual(['REGISTERED']);
     expect((await fx.lines(to.orderId)).filter((line) => line.picked_qty.gt(0)).map((line) => line.picked_qty.toNumber())).toEqual([30]);
     expect(await requested(to.orderId)).toBe(30);
+  });
+
+  it('대기 중에 넘겨받은 양은 배포 때 빼고 배정한다 — X 50 중 30 을 받았으면 25 봉지 하나, 50 을 다 받았으면 지시서 없이 배포된다', async () => {
+    const s = await fx.scene();
+    /** 보내는 W/O — 창고에서 가장 오래된 LOT(100)을 통째로 출고받는다. */
+    const sender = async (created: string) => {
+      const lot = await fx.lot(s.l1, 'X', 100, created);
+      const from = await fx.released(s.lineId, 'X50');
+      await fx.pickLot(from.orderId, lot.lotNo).expect(200);
+      const preview = await fx.preview(from.orderId).expect(200);
+      await fx.complete(from.orderId, { token: preview.body.token }).expect(200);
+      return { workOrderId: from.workOrderId, lot };
+    };
+    /** 받는 W/O — 생산일이 멀어 출고 요청이 대기로 남는다. */
+    const later = localDate(new Date(Date.now() + 10 * 86_400_000), HANOI);
+    const waiting = async () => {
+      const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId: s.lineId, operation: 'X50', productionDate: later });
+      await fx.release(workOrderId).expect(200);
+      const [request] = await fx.requests(workOrderId);
+      expect(request.status_code).toBe('WAITING');
+      return { workOrderId, requestId: request.material_issue_request_id };
+    };
+    const release = (requestId: bigint) =>
+      prisma.$transaction((tx) => app.get(MaterialIssueReleaser).release(tx, requestId, `${PREFIX}-PK-${randomUUID().slice(0, 8)}`, null));
+
+    const first = await sender('2026-10-01T00:00:00Z');
+    await fx.lot(s.l1, 'X', 25, '2026-10-02T00:00:00Z');
+    await fx.lot(s.l1, 'X', 25, '2026-10-03T00:00:00Z');
+    const part = await waiting();
+    await handOver(first.workOrderId, part.workOrderId, first.lot.lotId, 30).expect(201);
+    expect(await release(part.requestId)).toBe(true);
+    const [order] = await orders(part.requestId);
+    expect((await fx.lines(Number(order.picking_order_id))).map((line) => line.planned_qty.toNumber())).toEqual([25]);
+
+    const second = await sender('2026-09-01T00:00:00Z');
+    const whole = await waiting();
+    await handOver(second.workOrderId, whole.workOrderId, second.lot.lotId, 50).expect(201);
+    expect(await release(whole.requestId)).toBe(true);
+    expect(await orders(whole.requestId)).toEqual([]);
+    expect((await fx.requests(whole.workOrderId))[0]).toMatchObject({ status_code: 'REGISTERED', closed_at: null });
   });
 });
