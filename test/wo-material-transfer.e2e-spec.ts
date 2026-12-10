@@ -316,6 +316,30 @@ describe('W/O 자재 넘김 (e2e)', () => {
     await fx.asPop(fx.http().get(path(a.workOrderId, a.lot.lotId)), input).expect(403);
   });
 
+  it('출고 LOT 줄의 남는 양(leftoverQty) — 스캔 안 한 LOT 이 통째로 먼저, 나머지는 마지막에 스캔한 LOT · 품목 합은 transfer-targets 의 surplusQty', async () => {
+    // 기대 A 200 · 가진 양 120 + 120 + 50 = 290 → 남는 90.
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const first = await fx.issuedLot(workOrderId, 120, AT(0, 10));
+    const second = await fx.issuedLot(workOrderId, 120, AT(0, 20));
+    const sealed = await fx.issuedLot(workOrderId, 50, AT(0, 30));
+    // first 는 처음과 마지막에 두 번 찍었다 — 마지막 투입이 가장 늦은 LOT 이다.
+    await fx.consume(workOrderId, first, 60, AT(1)).expect(201);
+    await fx.consume(workOrderId, second, 120, AT(1, 30)).expect(201);
+    await fx.consume(workOrderId, first, 60, AT(1, 45)).expect(201);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+    await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+
+    const leftover = new Map((await lots(workOrderId)).map((row) => [row.lotId, row.leftoverQty]));
+    expect([first, second, sealed].map((lot) => leftover.get(Number(lot.lotId)))).toEqual([40, 0, 50]);
+    const targets = await fx.http().get(`/api/production/work-orders/${workOrderId}/transfer-targets?lotId=${sealed.lotId}`).set('Cookie', fx.cookie).expect(200);
+    expect(targets.body.surplusQty).toBe(90);
+    // 마감했지만 정산 전 W/O 도 「반납 가능」 POP 이 읽는다.
+    const pop = await fx.pop(`T-${fx.wip.next()}`, { can_return_material: true });
+    const popRows = (await fx.asPop(fx.http().get(`/api/production/work-orders/${workOrderId}/issued-lots`), pop).expect(200)).body.items as { lotId: number; leftoverQty: number }[];
+    expect(popRows.find((row) => row.lotId === Number(sealed.lotId))?.leftoverQty).toBe(50);
+  });
+
   it('받은 넘김만큼 받은 W/O 출고 요청의 예정(요청 − 집은 양)이 준다 — 요청 수량은 그대로이고 줄에 transferredInQty 가 실리며, 넘치는 넘김은 예정을 0 아래로 내리지 않고, 넘김을 취소하면 되돌아온다', async () => {
     const a = await openWorkOrder(300);
     const b = await openWorkOrder(10);

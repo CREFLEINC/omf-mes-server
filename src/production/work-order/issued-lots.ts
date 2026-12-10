@@ -30,6 +30,8 @@ export interface IssuedLot {
   tally: LotTally;
   /** 마지막 W/O 출고 시각 — 채움으로만 들어온 LOT 은 `null`. */
   lastIssuedAt: Date | null;
+  /** 이 W/O 의 마지막 투입 시각(정정·취소된 투입은 뺀다) — 투입이 없으면 `null`. */
+  lastScannedAt: Date | null;
 }
 
 /** W/O 의 출고 LOT 사실 — 투입 확인 판정 범위(스캔 사용 공정 · 대조 대상)를 함께 든다. */
@@ -77,6 +79,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   ]);
   const tallies = new Map<bigint, LotTally>();
   const lastIssued = new Map<bigint, Date>();
+  const lastScanned = new Map<bigint, Date>();
   const of = (lotId: bigint) => tallies.get(lotId) ?? tallies.set(lotId, blank()).get(lotId) as LotTally;
   const materialIssues = issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE);
   const timezone = wo.production_plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
@@ -108,10 +111,14 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   }
   const lotIds = [...tallies.keys()];
   if (lotIds.length > 0) {
-    const scanned = await db.$queryRaw<{ lot_id: bigint }[]>`
-      SELECT DISTINCT mc.lot_id FROM production.material_consumption mc
-       WHERE mc.work_order_id = ${workOrderId} AND mc.lot_id = ANY(${lotIds}::bigint[]) AND ${LIVE}`;
-    for (const row of scanned) of(row.lot_id).scanned = true;
+    const scanned = await db.$queryRaw<{ lot_id: bigint; at: Date }[]>`
+      SELECT mc.lot_id, MAX(mc.occurred_at) AS at FROM production.material_consumption mc
+       WHERE mc.work_order_id = ${workOrderId} AND mc.lot_id = ANY(${lotIds}::bigint[]) AND ${LIVE}
+       GROUP BY mc.lot_id`;
+    for (const row of scanned) {
+      of(row.lot_id).scanned = true;
+      lastScanned.set(row.lot_id, row.at);
+    }
   }
   const info = new Map((await db.lot.findMany({
     where: { lot_id: { in: lotIds } },
@@ -123,6 +130,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     return [{
       lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name,
       uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: of(lotId), lastIssuedAt: lastIssued.get(lotId) ?? null,
+      lastScannedAt: lastScanned.get(lotId) ?? null,
     }];
   });
   // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
@@ -162,9 +170,11 @@ export interface IssuedLotRow {
   inputState: InputState;
   inputRequired: boolean;
   lastIssuedAt?: string;
+  leftoverQty?: number;
 }
 
-export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputScan' | 'reconcileTarget'>): IssuedLotRow {
+/** `leftover` 는 issued-lots 만 싣는다(`leftover.ts`) — 최종 마감 미리보기의 LOT 줄에는 없다. */
+export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputScan' | 'reconcileTarget'>, leftover?: Prisma.Decimal): IssuedLotRow {
   const t = lot.tally;
   return {
     lotId: Number(lot.lotId), lotNo: lot.lotNo, itemId: Number(lot.itemId), itemCode: lot.itemCode, itemName: lot.itemName,
@@ -174,5 +184,6 @@ export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputS
     transferredInQty: t.transferredIn.toNumber(), transferredOutQty: t.transferredOut.toNumber(),
     remainingQty: remainingQty(t).toNumber(), inputState: inputStateOf(t), inputRequired: inputRequired(t, facts),
     ...(lot.lastIssuedAt === null ? {} : { lastIssuedAt: lot.lastIssuedAt.toISOString() }),
+    ...(leftover === undefined ? {} : { leftoverQty: leftover.toNumber() }),
   };
 }

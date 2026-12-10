@@ -6,9 +6,11 @@ import { materialReturnActorOf } from '../../../auth/terminal-material-return-sc
 import { Contract } from '../../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { IssuedLotRow, issuedLotRow, loadIssuedLots } from '../issued-lots';
+import { loadFinalCloseFacts } from '../final-close-load';
+import { IssuedLotRow, issuedLotRow } from '../issued-lots';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
+import { leftoverByLot, surplusOf } from './leftover';
 import { TransferTargetsView, transferTargets } from './transfer-targets';
 
 const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
@@ -26,8 +28,10 @@ export class CloseAdjustmentController {
   @Get(':workOrderId/issued-lots')
   @Contract('GET /production/work-orders/{workOrderId}/issued-lots')
   async issuedLots(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: IssuedLotRow[] }> {
-    const facts = await loadIssuedLots(this.prisma, BigInt(workOrderId));
-    return { items: facts.lots.map((lot) => issuedLotRow(lot, facts)) };
+    // 남는 양(leftoverQty)은 최종 마감 대조의 품목 남는 양을 나눈 것이라 대조 셈을 함께 읽는다 — transfer-targets 의 surplusQty 와 같은 값이다.
+    const { issuedLots, reconcile } = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
+    const leftover = leftoverByLot(issuedLots.lots, (itemId) => surplusOf(reconcile, itemId));
+    return { items: issuedLots.lots.map((lot) => issuedLotRow(lot, issuedLots, leftover.get(lot.lotId))) };
   }
 
   @Get(':workOrderId/transfer-targets')
