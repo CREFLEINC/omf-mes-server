@@ -92,6 +92,8 @@ import { ReplenishmentItemController } from './replenishment/replenishment-item.
 import { ReplenishmentItemService } from './replenishment/replenishment-item.service';
 import { ReplenishmentRequestController } from './replenishment/replenishment-request.controller';
 import { ReplenishmentRequestService } from './replenishment/replenishment-request.service';
+import { MaterialIssueReleaseSettingController } from './material-issue-request/material-issue-release-setting.controller';
+import { MaterialIssueReleaseSettingService } from './material-issue-request/material-issue-release-setting.service';
 import { ReplenishmentSettingController } from './replenishment/replenishment-setting.controller';
 import { ReplenishmentSettingService } from './replenishment/replenishment-setting.service';
 import { PickingPickService } from './picking/picking-pick.service';
@@ -179,6 +181,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     ReplenishmentRunController,
     ReplenishmentArrivalController,
     ReplenishmentSettingController,
+    MaterialIssueReleaseSettingController,
     ReplenishmentRequestController,
     GoodsReceiptController,
     ReceiptDefaultsController,
@@ -352,6 +355,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     ReplenishmentRunService,
     ReplenishmentArrivalService,
     ReplenishmentSettingService,
+    MaterialIssueReleaseSettingService,
     ReplenishmentRequestService,
     MaterialIssueShortageService,
     MaterialIssueRequestService,

@@ -200,7 +200,8 @@ async function save(tx: Prisma.TransactionClient, id: bigint, versionNo: number,
   assertUpdated(updated.count);
 }
 
-function startErrors(body: ReplenishmentAutoUpdate): ErrorItem[] {
+/** 켤 때만 `start` — 0시 자동 배포 켜고 끄기도 같은 규칙이다. */
+export function startErrors(body: { enabled: boolean; start?: string }): ErrorItem[] {
   if (body.enabled && body.start === undefined) return [field('start', ERROR_CODE.REQUIRED, '켤 때는 시작(start)을 보내야 합니다.')];
   if (!body.enabled && body.start !== undefined) return [field('start', ERROR_CODE.INVALID, '끌 때는 시작(start)을 보내지 않습니다.')];
   return [];

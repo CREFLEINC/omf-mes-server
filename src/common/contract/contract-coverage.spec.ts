@@ -165,7 +165,8 @@ describe('계약 커버리지', () => {
     // W/O 자재 넘김 받을 수 있는 W/O `transfer-targets`(사용자 결정 2026-12-10): 681 → 682.
     // 자동 보충 켜고 끄기 `…/auto`(사용자 결정 2026-12-10): 682 → 683.
     // 자동 보충 기록 `…/history`(사용자 결정 2026-12-10): 683 → 684.
-    expect(registry.size).toBe(684);
+    // 0시 자동 배포 켜고 끄기 GET · PUT(사용자 결정 2026-12-10): 684 → 686.
+    expect(registry.size).toBe(686);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

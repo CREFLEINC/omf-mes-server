@@ -9,9 +9,12 @@ import {
 const HANOI = 'Asia/Ho_Chi_Minh';
 const SEOUL = 'Asia/Seoul';
 
-/** 공장 표·대기 요청 질의·트랜잭션·실패 기록을 메모리로. `due` 는 공장마다 고를 요청 id. */
+/** 공장 표·대기 요청 질의·트랜잭션·실패 기록을 메모리로. `due` 는 공장마다 고를 요청 id. `on` 은 켠 공장과 시작일 — 없으면 모든 공장이 켜져 있다. */
 function fake(
-  seed: { enabled?: boolean; lease?: () => boolean; plants?: [bigint, string][]; due?: Record<string, bigint[]>; fail?: bigint[]; onRelease?: () => void; locked?: bigint[] } = {},
+  seed: {
+    enabled?: boolean; lease?: () => boolean; plants?: [bigint, string][]; on?: [bigint, string][];
+    due?: Record<string, bigint[]>; fail?: bigint[]; onRelease?: () => void; locked?: bigint[];
+  } = {},
 ) {
   const asked: { plantId: bigint; today: string }[] = [];
   const recorded: { id: bigint; message: string }[] = [];
@@ -33,6 +36,11 @@ function fake(
   };
   const prisma = {
     plant: { findMany: jest.fn(async (_args?: { where: { is_active: boolean } }) => (seed.plants ?? []).map(([plant_id, timezone_code]) => ({ plant_id, timezone_code }))) },
+    material_issue_release_setting: {
+      findMany: jest.fn(async () =>
+        (seed.on ?? (seed.plants ?? []).map(([plantId]): [bigint, string] => [plantId, '2026-01-01'])).map(([plant_id, from]) => ({ plant_id, auto_from: new Date(`${from}T00:00:00Z`) })),
+      ),
+    },
     $queryRaw: jest.fn(async (_strings: TemplateStringsArray, plantId: bigint, today: string, _retry: Date, tried: bigint[]) => {
       asked.push({ plantId, today });
       return (seed.due?.[String(plantId)] ?? []).filter((id) => !released.includes(id) && !tried.includes(id)).map((id) => ({ id }));
@@ -42,7 +50,7 @@ function fake(
     } as unknown as PrismaService;
   const lease = { acquire: jest.fn(async () => (seed.lease ?? (() => true))()), release: jest.fn(async () => undefined) };
   const releaser = {
-    release: jest.fn(async (_tx: unknown, id: bigint) => {
+    release: jest.fn(async (_tx: unknown, id: bigint, _pickingOrderNo: string, _actorId: number | null) => {
       seed.onRelease?.();
       if (seed.fail?.includes(id)) throw new Error('출발 창고가 사용 중지되어 배포할 수 없습니다.');
       released.push(id);
@@ -103,6 +111,24 @@ describe('00:00 출고 요청 배포 러너', () => {
     const after = fake({ plants: [[1n, HANOI]] });
     await after.runner.tick(new Date('2026-11-12T17:00:00Z'));
     expect(after.asked).toEqual([{ plantId: 1n, today: '2026-11-13' }]);
+  });
+
+  it('공장마다 켠 것만, 시작일이 공장 현지 오늘이 된 공장부터 돈다', async () => {
+    // 2026-11-12 15:30Z = 하노이 12일 22:30 · 서울 13일 00:30
+    const { runner, asked } = fake({
+      plants: [[1n, HANOI], [2n, SEOUL], [3n, HANOI], [4n, HANOI]],
+      on: [[1n, '2026-11-13'], [2n, '2026-11-13'], [3n, '2026-11-12']],
+    });
+    await runner.tick(new Date('2026-11-12T15:30:00Z'));
+    expect(asked.map((row) => row.plantId)).toEqual([2n, 3n]);
+  });
+
+  it('지금 배포는 리스 없이 누른 사람으로 배포하고, 배포 · 실패를 따로 센다', async () => {
+    const { runner, lease, releaser, audits } = fake({ enabled: false, due: { '1': [11n, 12n, 13n] }, fail: [12n], locked: [13n] });
+    expect(await runner.releaseNow(1n, '2026-11-13', new Date('2026-11-13T02:00:00Z'), 7)).toEqual({ releasedCount: 1, failedCount: 1 });
+    expect(lease.acquire).not.toHaveBeenCalled();
+    expect(releaser.release.mock.calls.map((call) => call[3])).toEqual([7, 7]);
+    expect(audits).toEqual(['RELEASE_FAILED 출발 창고가 사용 중지되어 배포할 수 없습니다.']);
   });
 
   it('FR-022 한 건이 실패해도 나머지는 배포하고, 실패는 원인과 함께 따로 남긴다', async () => {
