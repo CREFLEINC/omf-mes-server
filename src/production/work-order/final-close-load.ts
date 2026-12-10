@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { StockUomTable, loadStockUomTable } from '../../core/bom';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
-  MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
+  MaterialGroup, ProducedLot, RETURN_TOLERANCE_PCT, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
   allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
@@ -132,7 +132,7 @@ function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: Issued
     filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
     transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut,
   }));
-  const rows = reconcileRows(expected, lots);
+  const rows = reconcileRows(expected, lots, RETURN_TOLERANCE_PCT);
   return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };
 }
 

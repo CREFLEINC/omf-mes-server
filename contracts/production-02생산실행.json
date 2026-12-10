@@ -7124,7 +7124,7 @@
      "production"
     ],
     "summary": "W/O 최종 마감 — 잠금 + 자재 LOT 매칭",
-    "description": "관리웹 「최종 마감」(피처 017 FR-006~011·015~021). 한 트랜잭션에서 W/O 를 잠그고(FOR UPDATE) ① 이미 최종 마감이면 409 ALREADY_FINALIZED ② 마감 안 된 W/O(진행·완료·중단)면 :close 와 같은 마감을 먼저 한다(판정·미달 처분·슬롯 폐번·출고 요청 정리·ERP 아웃박스 IF_WO_CLOSE·알림 — 본문은 :close 와 같은 칸이고 이미 마감된 W/O 면 쓰지 않는다) ③ 열린 작업 세션 409 OPEN_SESSION_EXISTS ③-2 대조 대상 W/O(consumptionReconcile ∧ 연동 아님)면 소모 대조 — 품목마다 기대 소모 ≠ 실제 소모(환산 불가 포함)이거나 투입 확인 안 된 출고 LOT(투입 스캔 사용 공정 · 남은 양 > 0 · 스캔·투입 확인·채움 없음)이 있으면 409 FINAL_CLOSE_BLOCKED meta.reasons(CONSUMPTION_MISMATCH items · INPUT_UNCONFIRMED lotNos, 둘이면 둘 다) — 「자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.」 「투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (LOT 번호)」. 같은 트랜잭션이라 「마감하고 최종 마감」의 마감도 되돌려진다. 자동·연동 경로도 같은 판정이다(피처 020) ④ 옛 시각 창 계보(INPUT_TIME_WINDOW)를 지우고 ⑤ 자재 LOT ↔ 생산 LOT 매칭을 만들고(trace.lot_relation CONSUMED · source_event_type_code=WORK_ORDER_FINAL_CLOSE · 방식 FINAL_CLOSE_INPUT_ORDER|FINAL_CLOSE_ISSUE_ORDER|FINAL_CLOSE_WIP_CHAIN · 정확도 ESTIMATED · material_qty 채움) ⑥ 최종 마감 줄을 넣는다. W/O 상태는 CLOSED 그대로다(FR-008). 매칭 — 재료 품목마다 재료 LOT 을 순서(자재는 공정과 상관없이 W/O 출고 시각 순 + 채움 등록 순, LOT 마다 반영 반납 + 폐기를 그 LOT 출고 덩이 뒤부터 덜어 냄 · 반제품은 투입 스캔 순서, 스캔 미사용 공정은 앞 공정 반제품 생산 순서 · 연동 W/O 는 백플러시 투입 순서 — 피처 020 FR-019·020·017)대로 놓고 생산 LOT(선발행 순번 순)마다 몫(그 품목 쓴 양 합 × 생산 수량 비율, 끝수는 마지막 생산 LOT)만큼 덜어 낸다. 쓴 양 = 스캔 사용 공정 min(투입 스캔, 그 W/O 출고 − 그 W/O 반납) · 출고 없는 LOT 은 투입 스캔 · 스캔 미사용 공정 출고 − 반납. 반납은 RECEIVED 줄만 센다. BOM 소요량과 단위 환산은 매칭에 쓰지 않는다. ⛔ 최종 마감을 취소하는 오퍼레이션은 없다(FR-011). 최종 마감 뒤에는 투입·실적·실적 정정·정정 상신·불량을 400 STATE_LOCKED 로 받지 않고, 반납은 귀속 없음(NONE_FINALIZED)으로 받는다. ⛔ 단말 토큰으로는 부를 수 없다 — 관리웹 계정만(단말은 401). 근거: 피처 017 contracts §1 · omf-all-around#363",
+    "description": "관리웹 「최종 마감」(피처 017 FR-006~011·015~021). 한 트랜잭션에서 W/O 를 잠그고(FOR UPDATE) ① 이미 최종 마감이면 409 ALREADY_FINALIZED ② 마감 안 된 W/O(진행·완료·중단)면 :close 와 같은 마감을 먼저 한다(판정·미달 처분·슬롯 폐번·출고 요청 정리·ERP 아웃박스 IF_WO_CLOSE·알림 — 본문은 :close 와 같은 칸이고 이미 마감된 W/O 면 쓰지 않는다) ③ 열린 작업 세션 409 OPEN_SESSION_EXISTS ③-2 대조 대상 W/O(consumptionReconcile ∧ 연동 아님)면 소모 대조 — 품목마다 기대 소모 ≠ 실제 소모(환산 불가 포함 · 단 모자람이 허용량 = 기대 × 자재 반납 허용 % 안이면 막지 않는다 — 사용자 결정 2026-12-10)이거나 투입 확인 안 된 출고 LOT(투입 스캔 사용 공정 · 남은 양 > 0 · 스캔·투입 확인·채움 없음)이 있으면 409 FINAL_CLOSE_BLOCKED meta.reasons(CONSUMPTION_MISMATCH items · INPUT_UNCONFIRMED lotNos, 둘이면 둘 다) — 「자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.」 「투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (LOT 번호)」. 같은 트랜잭션이라 「마감하고 최종 마감」의 마감도 되돌려진다. 자동·연동 경로도 같은 판정이다(피처 020) ④ 옛 시각 창 계보(INPUT_TIME_WINDOW)를 지우고 ⑤ 자재 LOT ↔ 생산 LOT 매칭을 만들고(trace.lot_relation CONSUMED · source_event_type_code=WORK_ORDER_FINAL_CLOSE · 방식 FINAL_CLOSE_INPUT_ORDER|FINAL_CLOSE_ISSUE_ORDER|FINAL_CLOSE_WIP_CHAIN · 정확도 ESTIMATED · material_qty 채움) ⑥ 최종 마감 줄을 넣는다. W/O 상태는 CLOSED 그대로다(FR-008). 매칭 — 재료 품목마다 재료 LOT 을 순서(자재는 공정과 상관없이 W/O 출고 시각 순 + 채움 등록 순, LOT 마다 반영 반납 + 폐기를 그 LOT 출고 덩이 뒤부터 덜어 냄 · 반제품은 투입 스캔 순서, 스캔 미사용 공정은 앞 공정 반제품 생산 순서 · 연동 W/O 는 백플러시 투입 순서 — 피처 020 FR-019·020·017)대로 놓고 생산 LOT(선발행 순번 순)마다 몫(그 품목 쓴 양 합 × 생산 수량 비율, 끝수는 마지막 생산 LOT)만큼 덜어 낸다. 쓴 양 = 스캔 사용 공정 min(투입 스캔, 그 W/O 출고 − 그 W/O 반납) · 출고 없는 LOT 은 투입 스캔 · 스캔 미사용 공정 출고 − 반납. 반납은 RECEIVED 줄만 센다. BOM 소요량과 단위 환산은 매칭에 쓰지 않는다. ⛔ 최종 마감을 취소하는 오퍼레이션은 없다(FR-011). 최종 마감 뒤에는 투입·실적·실적 정정·정정 상신·불량을 400 STATE_LOCKED 로 받지 않고, 반납은 귀속 없음(NONE_FINALIZED)으로 받는다. ⛔ 단말 토큰으로는 부를 수 없다 — 관리웹 계정만(단말은 401). 근거: 피처 017 contracts §1 · omf-all-around#363",
     "parameters": [
      {
       "name": "workOrderId",
@@ -17214,6 +17214,11 @@
       "type": "number",
       "description": "서버가 실적에 맞춰 재공에서 뺀 양(재공 자동 차감 · 투입 스캔을 쓰지 않는 공정). 이 키가 있으면 그 품목의 실제 사용 LOT 은 추정이다 — 화면이 경고로 보인다(사용자 결정 2026-12-09). 자동 차감이 없으면 키가 없다",
       "example": 10
+     },
+     "toleranceQty": {
+      "type": "number",
+      "description": "모자람 허용량 = 기대 × 자재 반납 허용 %(10 · 서버 상수 · 사용자 지시 2026-12-10). 판정이 SHORTAGE 여도 모자란 양(−diffQty)이 이 안이면 최종 마감을 막지 않는다 — 판정 값은 SHORTAGE 그대로다(채움은 SHORTAGE 일 때만 받는다 · 사용자 결정 2026-12-10). 기대가 0 이거나 환산 불가면 키가 없다",
+      "example": 20
      }
     }
    },

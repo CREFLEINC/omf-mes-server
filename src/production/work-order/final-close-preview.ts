@@ -27,6 +27,8 @@ export interface FinalClosePreviewMaterial {
   diffQty: number | null;
   /** MATCH·SURPLUS·SHORTAGE·UOM_UNCONVERTIBLE, 반제품은 NOT_RECONCILED(반제품 대조 대상이 아닌 W/O 만 · 018 — 대상은 `wipReconcile` 줄). */
   judgement: string;
+  /** 모자람 허용량(기대 × 자재 반납 허용 %) — 모자람이 이 안이면 최종 마감을 막지 않는다. 0 이면 키가 없다. */
+  toleranceQty?: number;
   /** 서버가 실적에 맞춰 재공에서 뺀 양(자동 차감) — 있으면 실제 사용 LOT 은 추정이다. 없으면 키가 없다. */
   autoDeductedQty?: number;
 }
@@ -71,6 +73,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
       ...head(row.itemId, uomOf(row.itemId)), expectedQty: orNull(row.expectedQty), issuedQty: num(row.issuedQty), returnedQty: num(row.returnedQty),
       scrappedQty: num(row.scrappedQty), filledQty: num(row.filledQty), transferredInQty: num(row.transferredInQty),
       transferredOutQty: num(row.transferredOutQty), actualQty: num(row.actualQty), diffQty: orNull(row.diffQty), judgement: row.judgement,
+      ...(row.toleranceQty.greaterThan(0) ? { toleranceQty: num(row.toleranceQty) } : {}),
       ...(autoDeducted.get(row.itemId)?.greaterThan(0) ? { autoDeductedQty: num(autoDeducted.get(row.itemId) as Prisma.Decimal) } : {}),
     })),
     // 반제품은 대조하지 않는다 — 쓴 양만 실제로 보인다(FR-001 · US1-6).
