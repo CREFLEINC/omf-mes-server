@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { LOT_SPLIT_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLineOfLot, receivableQtyOf } from '../goods-receipt/lot-receivable';
+import { showsOnTerminal, terminalWarehouseFacts } from './terminal-warehouse-fit';
 
 /**
  * 「적치 대기」 자재 관리 LOT(피처 009 research R-3) — 목록·LOT 확인·적치 쓰기·배지가 이 판정 하나를 쓴다.
@@ -28,7 +29,7 @@ const INSPECTION_STATUS = 'INSPECTION_PENDING';
 const LIVE_RECEIPT_STATUSES = ['POSTED', 'CANCEL_REQUESTED'];
 
 export interface PendingLotFacts {
-  lotId: bigint; lotNo: string; plantId: bigint; itemId: bigint; itemCode: string; itemName: string; uomId: bigint; uomCode: string;
+  lotId: bigint; lotNo: string; plantId: bigint; itemId: bigint; itemCode: string; itemName: string; itemTypeCode: string; uomId: bigint; uomCode: string;
   statusCode: string;
   inboundLineId: bigint | null;
   inboundLot: { inboundLotId: bigint; inboundLotNo: string; statusCode: string; closedAt: Date | null } | null;
@@ -62,7 +63,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[]): Promis
       where: { lot_id: { in: ids } },
       select: {
         lot_id: true, lot_no: true, plant_id: true, item_id: true, uom_id: true, status_code: true, source_type_code: true, source_id: true,
-        item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } },
+        item: { select: { item_code: true, item_name: true, item_type_code: true } }, uom: { select: { uom_code: true } },
         inbound_lot: { select: { inbound_lot_id: true, inbound_lot_no: true, status_code: true, received_closed_at: true, supplier: { select: { partner_name: true } } } },
       },
     }),
@@ -81,7 +82,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[]): Promis
       : lot.source_type_code === LOT_SPLIT_SOURCE ? await inboundLineOfLot(db, lot.lot_id) : null;
     const receipt = receipts.find((row) => row.lot_id === lot.lot_id);
     result.set(lot.lot_id, {
-      lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, itemId: lot.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name,
+      lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, itemId: lot.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name, itemTypeCode: lot.item.item_type_code,
       uomId: lot.uom_id, uomCode: lot.uom.uom_code, statusCode: lot.status_code, inboundLineId,
       inboundLot: lot.inbound_lot === null ? null : {
         inboundLotId: lot.inbound_lot.inbound_lot_id, inboundLotNo: lot.inbound_lot.inbound_lot_no,
@@ -105,9 +106,14 @@ async function supplierOfLine(db: Pick<PrismaService, 'inbound_receipt_line'>, i
 
 /**
  * 공장의 적치 대기 LOT — 후보를 SQL 로 좁힌 뒤(입하에서 옴·정상/불량·입하 LOT 마감·입고·지시 없음) 같은 판정으로 거른다.
+ * `warehouseId`(창고가 정해진 단말)가 있으면 그 창고에 둘 LOT 만 남긴다 — `showsOnTerminal`. 목록과 배지가 같이 부른다.
  * 정렬: 입하 마감 오래된 순(이전 흐름 LOT 먼저) → 입하 LOT 번호 → LOT 번호.
  */
-export async function pendingLotsOfPlant(db: Db, plantId: bigint, lotId?: bigint): Promise<PendingLotFacts[]> {
+export async function pendingLotsOfPlant(
+  db: Db & Pick<PrismaService, 'warehouse' | 'location' | 'location_item'>, plantId: bigint,
+  filter: { lotId?: bigint; warehouseId?: bigint | null } = {},
+): Promise<PendingLotFacts[]> {
+  const { lotId, warehouseId } = filter;
   const candidates = await db.lot.findMany({
     where: {
       plant_id: plantId, status_code: { in: PUTTABLE_STATUSES }, source_type_code: { in: [INBOUND_LOT_SOURCE, LOT_SPLIT_SOURCE] },
@@ -119,11 +125,19 @@ export async function pendingLotsOfPlant(db: Db, plantId: bigint, lotId?: bigint
     select: { lot_id: true },
   });
   const facts = await pendingLotFacts(db, candidates.map((row) => row.lot_id));
-  return [...facts.values()]
-    .filter((row) => pendingReasonOf(row, plantId) === null)
+  const pending = [...facts.values()].filter((row) => pendingReasonOf(row, plantId) === null);
+  const shown = warehouseId == null ? pending : await onTerminalWarehouse(db, plantId, warehouseId, pending);
+  return shown
     .sort((a, b) => compare(a.inboundLot?.closedAt?.getTime() ?? 0, b.inboundLot?.closedAt?.getTime() ?? 0)
       || compare(a.inboundLot?.inboundLotNo ?? '', b.inboundLot?.inboundLotNo ?? '')
       || compare(a.lotNo, b.lotNo));
+}
+
+async function onTerminalWarehouse(
+  db: Parameters<typeof terminalWarehouseFacts>[0], plantId: bigint, warehouseId: bigint, rows: PendingLotFacts[],
+): Promise<PendingLotFacts[]> {
+  const fit = await terminalWarehouseFacts(db, plantId, rows.map((row) => row.itemId));
+  return rows.filter((row) => showsOnTerminal({ itemId: row.itemId, itemTypeCode: row.itemTypeCode, defective: row.statusCode === 'DEFECTIVE' }, warehouseId, fit));
 }
 
 function compare<T extends number | string>(a: T, b: T): number {

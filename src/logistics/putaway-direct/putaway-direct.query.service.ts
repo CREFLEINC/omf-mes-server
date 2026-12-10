@@ -33,9 +33,10 @@ export interface LocationCheckView {
 export class PutawayDirectQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(plantId: bigint, query: PendingLotQuery): Promise<PagedResponse<PendingLotView>> {
+  /** `warehouseId` 는 창고가 정해진 단말의 창고 — 그 창고에 둘 LOT 만 싣는다(세션·창고 없는 단말은 `null`). */
+  async list(plantId: bigint, query: PendingLotQuery, warehouseId: bigint | null): Promise<PagedResponse<PendingLotView>> {
     const page = pageRequest({ page: query.page ?? 1, size: query.size ?? 100 });
-    const rows = await pendingLotsOfPlant(this.prisma, plantId, query.lotId === undefined ? undefined : BigInt(query.lotId));
+    const rows = await pendingLotsOfPlant(this.prisma, plantId, { lotId: query.lotId === undefined ? undefined : BigInt(query.lotId), warehouseId });
     return pagedResponse(rows.slice(page.skip, page.skip + page.take).map(pendingLotView), rows.length, page);
   }
 

@@ -121,6 +121,14 @@ export interface DesignatedLocationView { locationId: number; locationCode: stri
 export interface DesignatedGroupView { warehouseId: number; warehouseName: string; isDefect: boolean; locations: DesignatedLocationView[] }
 export interface TemporaryWarehouseView { warehouseId: number; warehouseName: string; isDefect: boolean; designatedCount: number }
 
+/** 품목을 지정할 수 있는 위치 — 켜진 맨 아래 위치, 적치 대기 자리는 아니다. LOT 확인의 지정 위치와 단말 창고 거르기가 같이 쓴다. */
+export function designatableLocationWhere(warehouseIds: readonly bigint[]): Prisma.locationWhereInput {
+  return {
+    warehouse_id: { in: [...warehouseIds] }, is_active: true, child_locations: { none: { is_active: true } },
+    OR: [{ system_role_code: null }, { system_role_code: { not: PUTAWAY_STAGING } }],
+  };
+}
+
 /**
  * 그 LOT 의 지정 위치(FR-014) — 공장 안 활성 창고 중 불량 규칙(6·7)에 맞는 창고에서 판정 8·9 에 맞는 위치를 창고별로.
  * 지정 위치가 없는 창고는 빠진다. 임시 적치 창고(US4-1)는 불량 규칙에 맞는 활성 창고 전부 — 지정 위치가 있는 창고가 위.
@@ -138,13 +146,7 @@ export async function designationsOf(db: Db, lot: VerdictLot): Promise<{ designa
   const select = { location_id: true, location_code: true, alias_name: true, warehouse_id: true } as const;
   const [held, whole] = await Promise.all([
     db.location_item.findMany({
-      where: {
-        item_id: lot.itemId,
-        location: {
-          warehouse_id: { in: ids }, is_active: true, child_locations: { none: { is_active: true } },
-          OR: [{ system_role_code: null }, { system_role_code: { not: PUTAWAY_STAGING } }],
-        },
-      },
+      where: { item_id: lot.itemId, location: designatableLocationWhere(ids) },
       select: { location: { select } },
       orderBy: { location: { location_code: 'asc' } },
     }),
