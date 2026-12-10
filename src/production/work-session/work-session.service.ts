@@ -4,7 +4,9 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { assertCodeValues, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
+import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TransferPlanSettleService } from '../work-order/close-adjustment/transfer-plan-settle.service';
 import { WorkOrderNotifier } from '../work-order/work-order-notice';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { EMPLOYED_WORKER, MAX_OPEN_WORKERS, NOT_EMPLOYED_MESSAGE, WORKER_ROLE } from './crew';
@@ -54,6 +56,7 @@ export class WorkSessionService {
     private readonly prisma: PrismaService,
     private readonly documentState: DocumentStateService,
     private readonly notifier: WorkOrderNotifier,
+    private readonly plans: TransferPlanSettleService,
   ) {}
   async create(body: WorkSessionCreate, context: WorkSessionContext): Promise<WorkSessionView> {
     // 작업을 시작하는 사람이 이 세션의 주작업자다.
@@ -64,9 +67,14 @@ export class WorkSessionService {
     await this.assertReferences(body, mainWorkerId);
     await this.assertControlOverride(body);
     // `runIdempotent` 가 tx 를 넘겨주지 않는다 — 서비스가 자기 트랜잭션을 연다(I-9 R-10).
-    return this.prisma.$transaction((tx) => this.commit(tx, body, context, mainWorkerId));
+    const settled: SettledPlan[] = [];
+    const view = await this.prisma.$transaction((tx) => this.commit(tx, body, context, mainWorkerId, settled));
+    await this.plans.repickReceivers(settled, context.appUserId ?? null);
+    return view;
   }
-  private async commit(tx: Tx, body: WorkSessionCreate, context: WorkSessionContext, mainWorkerId: bigint): Promise<WorkSessionView> {
+  private async commit(
+    tx: Tx, body: WorkSessionCreate, context: WorkSessionContext, mainWorkerId: bigint, settled: SettledPlan[],
+  ): Promise<WorkSessionView> {
     const workOrderId = BigInt(body.workOrderId);
     const locked = await lockWorkOrder(tx, body.workOrderId);
     assertVersion(locked, context.version);
@@ -119,6 +127,8 @@ export class WorkSessionService {
         data: { status_code: transition.to, version_no: { increment: 1 }, updated_by: context.appUserId ?? null },
       });
     }
+    // 받는 W/O 가 시작하면 들어오는 이관 예정을 닫는다(C안 안전망) — 앞 W/O 가 [마침] 을 안 눌렀어도 모자란 양을 창고에서 집게 한다.
+    settled.push(...await this.plans.within(tx, { to: workOrderId }, 'RECEIVER_STARTED', { appUserId: context.appUserId ?? null, workerId: mainWorkerId }));
     // 재시작마다 보낸다 — START 사건 시각이 달라 같은 W/O 의 여러 시작이 겹치지 않는다(research R-6).
     await this.notifier.notify(tx, 'WORK_SESSION_STARTED', workOrderId, startedAt, {
       appUserId: context.appUserId, workerNo: context.workerNo,

@@ -3,8 +3,10 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { assertCodeValues, assertNotBlank } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
+import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -36,6 +38,7 @@ export class WorkOrderCancelService {
     private readonly prisma: PrismaService,
     private readonly documentState: DocumentStateService,
     private readonly lots: LotLifecycleService,
+    private readonly plans: TransferPlanSettleService,
   ) {}
 
   async cancel(workOrderId: number, version: number, body: WorkOrderCancel, appUserId?: number): Promise<void> {
@@ -43,7 +46,8 @@ export class WorkOrderCancelService {
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP },
     ]);
-    await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId));
+    const settled = await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId));
+    await this.plans.repickReceivers(settled, appUserId ?? null);
   }
 
   /** 추적 시스템 연동의 취소 — 호출자의 트랜잭션 안에서 부른다. 계정이 없어 `updated_by` 는 비운다. */
@@ -58,7 +62,7 @@ export class WorkOrderCancelService {
     version: number | undefined,
     body: WorkOrderCancel,
     appUserId: number | undefined,
-  ): Promise<void> {
+  ): Promise<SettledPlan[]> {
     const locked = await lockWorkOrder(tx, workOrderId);
     assertVersion(locked, version);
     // ⛔ 400 이다 — `COMPLETED`·`CLOSED` 는 `from` 밖이라 여기서 `STATE_LOCKED` 로 걸린다.
@@ -77,6 +81,10 @@ export class WorkOrderCancelService {
       },
     });
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
+    // 이관 예정 — 보내는 쪽으로 잡힌 것은 받는 W/O 가 창고에서 다시 집게 돌려주고(커밋 뒤), 받는 쪽으로 잡힌 것은 닫기만 한다.
+    const actor = { appUserId: appUserId ?? null, workerId: null };
+    const sent = await this.plans.within(tx, { from: BigInt(workOrderId) }, 'SENDER_CANCELLED', actor);
+    await this.plans.within(tx, { to: BigInt(workOrderId) }, 'RECEIVER_CLOSED', actor);
 
     const slots = await tx.lot.findMany({
       where: {
@@ -86,7 +94,7 @@ export class WorkOrderCancelService {
       },
       select: { lot_id: true },
     });
-    if (slots.length === 0) return;
+    if (slots.length === 0) return sent;
     await this.lots.moveWithin(tx, {
       lotIds: slots.map((slot) => slot.lot_id),
       action: CANCEL_ACTION,
@@ -94,5 +102,6 @@ export class WorkOrderCancelService {
       sourceDocumentId: BigInt(workOrderId),
       changedAt,
     });
+    return sent;
   }
 }

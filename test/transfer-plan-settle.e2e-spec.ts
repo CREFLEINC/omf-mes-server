@@ -1,6 +1,6 @@
 /**
- * W/O 자재 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — 보내는 W/O 의 「남은 자재」 [마침] 이 살아 있는 예정을 닫는다.
- * 닫은 뒤 받는 W/O 가 실제 이관만으로 모자라면 피킹을 다시 낸다.
+ * W/O 자재 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — 보내는 W/O 의 「남은 자재」 [마침] · 받는 W/O 작업 시작 ·
+ * 보내는 W/O 취소·최종 마감 · 받는 W/O 취소·마감이 살아 있는 예정을 닫는다. 닫은 뒤 받는 W/O 가 실제 이관만으로 모자라면 피킹을 다시 낸다.
  * 같은 라인 A(X 소요 20 · 봉지 50 하나) → B(예정 30 · 출고 없음).
  */
 import { INestApplication } from '@nestjs/common';
@@ -13,12 +13,14 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { Pda, Scene, WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WTPS${randomUUID().slice(0, 6)}`;
+const UNDER = { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE' };
 
 describe('W/O 자재 이관 예정 확정 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: WholeLotFixture;
   let final: string;
+  let canceller: string;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -29,6 +31,7 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
     fx = new WholeLotFixture(app, prisma, PREFIX);
     await fx.setup();
     final = await fx.account('F', ['W-02-05', 'W-02-05-FINAL']);
+    canceller = await fx.account('C', ['W-02-06']);
   });
 
   afterAll(async () => {
@@ -91,6 +94,10 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
     await fx.complete(Number(order.picking_order_id), { token: preview.body.token }).expect(200);
     return lot.lot_id;
   }
+  const version = async (workOrderId: bigint) => String((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).version_no);
+  const action = async (workOrderId: bigint, name: 'cancel' | 'close' | 'finalize', cookie: string, body: Record<string, unknown>) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}:${name}`).set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+      .set('If-Match', await version(workOrderId)).send(body);
 
   it('[마침] — 넘긴 것이 없으면 예정을 닫고 B 가 창고에서 봉지를 집는다. 다시 불러도 닫은 것이 없다(빈 목록)', async () => {
     const { a, b } = await chain();
@@ -122,5 +129,40 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
       .send({ kind: 'TRANSFER', lotId: Number(await issue(enough.a)), qty: 20, toWorkOrderId: Number(enough.b) }).expect(201);
     expect((await settle(enough.a, final).expect(200)).body.items).toEqual([expect.objectContaining({ transferredQty: 20, shortQty: 10 })]);
     expect(await bags(enough.b)).toEqual([]);
+  });
+
+  it('B 작업 시작 — [마침] 이 없어도 예정을 닫고 B 가 다시 집는다', async () => {
+    const { b } = await chain();
+    const terminal = await pop(b);
+    await fx.http().post('/api/production/work-sessions').set('Authorization', `Bearer ${terminal.token}`).set('X-Worker-No', terminal.workerNo)
+      .set('Idempotency-Key', randomUUID()).send({ workOrderId: Number(b), startedAt: new Date().toISOString() }).expect(201);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED', workerId: terminal.workerId });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('A 취소 · A 최종 마감 — 나가는 예정을 닫고 B 가 다시 집는다', async () => {
+    const cancelled = await chain();
+    await action(cancelled.a, 'cancel', canceller, { reasonCode: 'PLAN_CHANGE' }).then((response) => expect(response.status).toBe(200));
+    expect(await plan(cancelled.b)).toMatchObject({ status: 'SETTLED', reason: 'SENDER_CANCELLED' });
+    expect(await bags(cancelled.b)).toEqual([[50]]);
+
+    const finalized = await chain();
+    await prisma.work_order.update({ where: { work_order_id: finalized.a }, data: { status_code: 'IN_PROGRESS' } });
+    await action(finalized.a, 'finalize', final, UNDER).then((response) => expect(response.status).toBe(200));
+    expect(await plan(finalized.b)).toMatchObject({ status: 'SETTLED', reason: 'SENDER_FINALIZED' });
+    expect(await bags(finalized.b)).toEqual([[50]]);
+  });
+
+  it('B 취소 · B 마감 — 들어오는 예정을 닫기만 한다', async () => {
+    const cancelled = await chain();
+    await action(cancelled.b, 'cancel', canceller, { reasonCode: 'PLAN_CHANGE' }).then((response) => expect(response.status).toBe(200));
+    expect(await plan(cancelled.b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_CLOSED' });
+
+    // 시작 뒤에 생긴 예정이 남은 채 마감하는 자리 — 진행 상태는 손으로 만든다(시작은 예정을 닫는다).
+    const closed = await chain();
+    await prisma.work_order.update({ where: { work_order_id: closed.b }, data: { status_code: 'IN_PROGRESS' } });
+    await action(closed.b, 'close', final, UNDER).then((response) => expect(response.status).toBe(200));
+    expect(await plan(closed.b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_CLOSED' });
+    expect(await bags(closed.b)).toEqual([]);
   });
 });

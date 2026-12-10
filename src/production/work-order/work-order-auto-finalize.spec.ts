@@ -39,7 +39,7 @@ describe('자동 최종 마감 러너 — 공장마다 현지 날짜가 바뀐 �
       $transaction: jest.fn().mockRejectedValue(new Error('승인 대기 정정')),
     };
     const runner = new WorkOrderAutoFinalizeRunner(true, prisma as never,
-      { acquire: async () => true, release: async () => undefined }, { finalizeWithin: jest.fn() });
+      { acquire: async () => true, release: async () => undefined }, { finalizeWithin: jest.fn(), repickReceivers: jest.fn() });
     return { prisma, runner };
   };
 
@@ -68,7 +68,7 @@ describe('자동 최종 마감 러너 — 공장마다 현지 날짜가 바뀐 �
     const { prisma } = setup();
     let lease = false;
     const runner = new WorkOrderAutoFinalizeRunner(true, prisma as never,
-      { acquire: async () => lease, release: async () => undefined }, { finalizeWithin: jest.fn() });
+      { acquire: async () => lease, release: async () => undefined }, { finalizeWithin: jest.fn(), repickReceivers: jest.fn() });
     expect(await runner.tick(new Date('2026-11-29T05:00:00.000Z'))).toBe(0);
     expect(prisma.work_order.findMany).not.toHaveBeenCalled();
     lease = true;

@@ -31,6 +31,7 @@ export interface TransferPlanSettledRow {
 
 /**
  * 이관 예정 확정(C안 · 사용자 결정 2026-12-10). API 는 POP 「남은 자재」 단계 [마침] — 이 W/O 에서 나가는 살아 있는 예정을 닫는다.
+ * 작업 시작·취소·마감·최종 마감은 자기 트랜잭션에서 `within` 으로 닫고 커밋 뒤 `repickReceivers` 를 부른다.
  * 닫은 뒤 받는 W/O 의 요청이 실제 이관만으로 모자라면 피킹 지시를 다시 낸다.
  */
 @Injectable()
