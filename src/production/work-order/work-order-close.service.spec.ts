@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseService } from './work-order-close.service';
 import { ACTIVE_RESULT_WHERE } from './work-order-progress';
+import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 
 const WORK_ORDER = 900;
 const ORDER_QTY = 100;
@@ -112,9 +113,10 @@ function stub(options: {
   } as unknown as OutboxService;
 
   const documentState = new DocumentStateService();
+  const plans = { within: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService;
   return {
-    close: new WorkOrderCloseService(prisma, documentState, lots, outbox, { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier),
-    cancel: new WorkOrderCancelService(prisma, documentState, lots),
+    close: new WorkOrderCloseService(prisma, documentState, lots, outbox, { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier, plans),
+    cancel: new WorkOrderCancelService(prisma, documentState, lots, plans),
     updates,
     creates,
     resultWheres,

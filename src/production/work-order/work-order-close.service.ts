@@ -9,6 +9,7 @@ import { settleWorkOrderRequests } from '../../core/material-issue/request-lifec
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
+import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { WorkOrderClose, assertCloseBody, closePayload } from './close-rules';
 import { judgeCompletion } from './completion';
 import { WorkOrderNotifier } from './work-order-notice';
@@ -56,6 +57,7 @@ export class WorkOrderCloseService {
     private readonly lots: LotLifecycleService,
     private readonly outbox: OutboxService,
     private readonly notifier: WorkOrderNotifier,
+    private readonly plans: TransferPlanSettleService,
   ) {}
 
   async close(workOrderId: number, version: number, body: WorkOrderClose, actor: WorkOrderCloseActor): Promise<void> {
@@ -139,6 +141,8 @@ export class WorkOrderCloseService {
     await this.voidEmptySlots(tx, workOrderId, closedAt);
     // 생산 창고 규칙의 출고 요청 정리 — 진행 없음 취소, 진행 있음 미출고분 닫기(피처 003 FR-028).
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CLOSED', appUserId: appUserId ?? null });
+    // 받는 쪽으로 잡힌 이관 예정은 닫기만 한다 — 더 쓸 데가 없어 피킹을 다시 내지 않는다(C안).
+    await this.plans.within(tx, { to: BigInt(workOrderId) }, 'RECEIVER_CLOSED', { appUserId: appUserId ?? null, workerId: closedWorkerId });
     // 자동 흐름의 W/O 는 ERP 생산입고를 보내지 않고(ERP 송신은 연동 범위 밖) 사람에게 마감을 알리지 않는다(flowtrack 연동 제안 §7-3 의 4).
     if (automatic) return;
     await this.outbox.enqueue(tx, {

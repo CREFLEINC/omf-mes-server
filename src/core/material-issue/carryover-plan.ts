@@ -26,10 +26,11 @@ export async function planCarryover(
   tx: Prisma.TransactionClient,
   input: { requestId: bigint; workOrderId: bigint; lines: readonly { itemId: bigint; uomId: bigint }[]; actorId: number | null },
 ): Promise<void> {
-  const receiver = await tx.work_order.findUnique({
-    where: { work_order_id: input.workOrderId },
-    select: { production_line_id: true, planned_start_at: true, status_code: true },
-  });
+  // 두 W/O 를 FOR SHARE 로 잡고 상태를 다시 읽는다 — 작업 시작·취소·마감·최종 마감(W/O FOR UPDATE 뒤 예정 확정)과 줄을 세워,
+  // 확정이 지나간 뒤에 살아 있는 예정이 새로 생기지 않게 한다.
+  const [receiver] = await tx.$queryRaw<{ production_line_id: bigint | null; planned_start_at: Date | null; status_code: string }[]>`
+    SELECT production_line_id, planned_start_at, status_code FROM production.work_order
+     WHERE work_order_id = ${input.workOrderId} FOR SHARE`;
   if (receiver?.production_line_id == null || receiver.planned_start_at === null || receiver.status_code !== RECEIVING) return;
   const start = receiver.planned_start_at;
   const before = await tx.work_order.findFirst({
@@ -38,10 +39,14 @@ export async function planCarryover(
       OR: [{ planned_start_at: { lt: start } }, { planned_start_at: start, work_order_id: { lt: input.workOrderId } }],
     },
     orderBy: [{ planned_start_at: 'desc' }, { work_order_id: 'desc' }],
-    select: { work_order_id: true, status_code: true, work_order_final_close: { select: { work_order_id: true } } },
+    select: { work_order_id: true },
   });
-  if (before === null || !SENDING.includes(before.status_code) || before.work_order_final_close !== null) return;
+  if (before === null) return;
   const fromId = before.work_order_id;
+  const [sender] = await tx.$queryRaw<{ status_code: string }[]>`
+    SELECT status_code FROM production.work_order WHERE work_order_id = ${fromId} FOR SHARE`;
+  // 최종 마감 줄은 잠금을 기다린 «뒤»의 새 문장으로 읽는다 — 같은 문장 안의 하위 질의는 기다리기 전 스냅숏을 본다.
+  if (!SENDING.includes(sender.status_code) || (await tx.work_order_final_close.count({ where: { work_order_id: fromId } })) > 0) return;
   // 같은 앞 W/O 를 두고 두 배포가 겹치면 하나만 잡는다 — 남길 양을 읽기 전에 줄을 세운다.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wotp:${fromId}`}, 0))::text`;
 

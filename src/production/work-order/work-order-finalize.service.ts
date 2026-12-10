@@ -4,7 +4,9 @@ import { ConflictException, ContractException, ERROR_CODE } from '../../common/e
 import {
   CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
 } from '../../core/lot';
+import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { WorkOrderClose } from './close-rules';
 import { groupsOf, loadFinalCloseFacts } from './final-close-load';
 import { WorkOrderCloseService, assertNoOpenSession } from './work-order-close.service';
@@ -24,11 +26,13 @@ const CLOSABLE = ['IN_PROGRESS', 'COMPLETED', 'SUSPENDED'];
  */
 @Injectable()
 export class WorkOrderFinalizeService {
-  constructor(private readonly prisma: PrismaService, private readonly closes: WorkOrderCloseService) {}
+  constructor(
+    private readonly prisma: PrismaService, private readonly closes: WorkOrderCloseService, private readonly plans: TransferPlanSettleService,
+  ) {}
 
   /** `POST /production/work-orders/{id}:finalize` — 관리웹 계정. 이미 마감된 W/O 면 본문(판정·처분·사유)은 쓰지 않는다. */
   async finalize(workOrderId: number, version: number, body: WorkOrderClose, appUserId: number): Promise<number> {
-    return this.prisma.$transaction(async (tx) => {
+    const done = await this.prisma.$transaction(async (tx) => {
       const locked = await lockWorkOrder(tx, workOrderId);
       assertVersion(locked, version);
       await assertNotYetFinalized(tx, BigInt(workOrderId));
@@ -40,13 +44,22 @@ export class WorkOrderFinalizeService {
       }
       return this.finalizeWithin(tx, BigInt(workOrderId), 'MANUAL', appUserId);
     }, { timeout: 30_000, maxWait: 10_000 });
+    await this.repickReceivers(done.settled, appUserId);
+    return done.matched;
+  }
+
+  /** 최종 마감 커밋 «뒤» — 닫힌 이관 예정의 받는 W/O 가 모자라면 피킹을 다시 낸다. */
+  repickReceivers(settled: readonly SettledPlan[], appUserId?: number): Promise<void> {
+    return this.plans.repickReceivers(settled, appUserId ?? null);
   }
 
   /**
    * 마감된 W/O 를 호출자의 트랜잭션 안에서 최종 마감한다 — 관리웹·자동 러너·연동 마감이 같은 함수를 쓴다.
-   * 열린 세션이 있으면 409 다(자동은 건너뛴다). 만든 매칭 줄 수를 돌려준다.
+   * 열린 세션이 있으면 409 다(자동은 건너뛴다). 만든 매칭 줄 수와 닫은 이관 예정(커밋 뒤 `repickReceivers` 로 넘긴다)을 돌려준다.
    */
-  async finalizeWithin(tx: Tx, workOrderId: bigint, method: FinalizeMethod, appUserId?: number): Promise<number> {
+  async finalizeWithin(
+    tx: Tx, workOrderId: bigint, method: FinalizeMethod, appUserId?: number,
+  ): Promise<{ matched: number; settled: SettledPlan[] }> {
     await lockWorkOrder(tx, Number(workOrderId));
     await assertNotYetFinalized(tx, workOrderId);
     await assertNoOpenSession(tx, Number(workOrderId));
@@ -79,7 +92,9 @@ export class WorkOrderFinalizeService {
       work_order_id: workOrderId, finalized_at: finalizedAt, finalized_by: appUserId === undefined ? null : BigInt(appUserId),
       method_code: method, matched_relation_count: matches.length,
     } });
-    return matches.length;
+    // 마감한 뒤에도 남은 자재 단계를 안 마쳤으면 여기서 나가는 이관 예정을 닫는다(C안) — 더 넘길 수 없다.
+    const settled = await this.plans.within(tx, { from: workOrderId }, 'SENDER_FINALIZED', { appUserId: appUserId ?? null, workerId: null });
+    return { matched: matches.length, settled };
   }
 }
 

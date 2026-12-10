@@ -39,7 +39,7 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
     private readonly enabled: boolean,
     private readonly prisma: PrismaService,
     private readonly lease: Pick<SyncLease, 'acquire' | 'release'>,
-    private readonly finalizer: Pick<WorkOrderFinalizeService, 'finalizeWithin'>,
+    private readonly finalizer: Pick<WorkOrderFinalizeService, 'finalizeWithin' | 'repickReceivers'>,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -117,11 +117,13 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
   /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션이면 거짓(다음 날 다시). */
   private async finalizeOne(workOrderId: bigint): Promise<boolean> {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        if (!(await lockFree(tx, workOrderId))) return false;
-        await this.finalizer.finalizeWithin(tx, workOrderId, 'AUTO');
-        return true;
+      const settled = await this.prisma.$transaction(async (tx) => {
+        if (!(await lockFree(tx, workOrderId))) return null;
+        return (await this.finalizer.finalizeWithin(tx, workOrderId, 'AUTO')).settled;
       }, TRANSACTION_OPTIONS);
+      if (settled === null) return false;
+      await this.finalizer.repickReceivers(settled);
+      return true;
     } catch (error) {
       this.logger.warn(`자동 최종 마감 건너뜀 — W/O ${String(workOrderId)}: ${messageOf(error).slice(0, 500)}`);
       return false;

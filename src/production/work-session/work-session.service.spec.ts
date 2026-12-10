@@ -5,6 +5,7 @@ import { ConflictException, ContractException } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkSessionContext, WorkSessionCreate, WorkSessionService } from './work-session.service';
+import { TransferPlanSettleService } from '../work-order/close-adjustment/transfer-plan-settle.service';
 
 type Row = Record<string, unknown>;
 
@@ -148,7 +149,10 @@ function stub(options: { status?: string; maxSessionNo?: number | null; openSess
     $transaction: (work: (client: unknown) => Promise<unknown>) => work(tx),
   } as unknown as PrismaService;
 
-  const service = new WorkSessionService(prisma, new DocumentStateService(), { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier);
+  const service = new WorkSessionService(
+    prisma, new DocumentStateService(), { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier,
+    { within: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService,
+  );
   return { service, created, events, workers, updates, calls, touched };
 }
 
