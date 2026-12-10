@@ -214,7 +214,7 @@ async function lockSession(tx: Tx, workSessionId: bigint): Promise<LockedSession
 }
 
 /**
- * 생산 작업 화면 쪽 현장 기록. 하나라도 있으면 «시작 전»으로 못 돌린다 — 정정된 실적도 기록이다. 자재 투입은 함께 취소하므로 보지 않는다.
+ * 생산 작업 화면 쪽 현장 기록. 하나라도 있으면 «시작 전»으로 못 돌린다 — 정정된 실적도 기록이다. 자재 투입은 함께 취소하므로, 라인 입고는 시작 전에도 하는 일이라 보지 않는다.
  * 배포 때 생기는 것(PQC 의뢰·선발행 LOT·자원 배정·보충 요청)과 시작 전 점검(`precheck_decision`)은 보지 않는다.
  */
 async function hasFieldRecords(tx: Tx, workOrderId: bigint): Promise<boolean> {
@@ -226,7 +226,6 @@ async function hasFieldRecords(tx: Tx, workOrderId: bigint): Promise<boolean> {
     tx.material_return.count({ where }),
     tx.tool_usage.count({ where }),
     tx.serial_component_relation.count({ where }),
-    tx.shopfloor_receipt.count({ where }),
   ]);
   return counts.some((count) => count > 0);
 }

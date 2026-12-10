@@ -30,7 +30,7 @@ interface Options {
 
 const RECORD_TABLES = [
   'production_result', 'defect_record', 'material_loss',
-  'material_return', 'tool_usage', 'serial_component_relation', 'shopfloor_receipt',
+  'material_return', 'tool_usage', 'serial_component_relation',
 ];
 
 function stub(options: Options = {}) {
