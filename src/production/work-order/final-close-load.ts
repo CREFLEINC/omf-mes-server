@@ -7,6 +7,7 @@ import {
   MaterialGroup, ProducedLot, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
   allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
 } from '../../core/lot';
+import { policyNumeric } from '../../app/policy/plant-policy-text';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
 import { expectedConsumption } from './expected-consumption';
@@ -73,7 +74,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     where: { work_order_id: workOrderId },
     select: {
       status_code: true, closed_at: true, routing_operation_id: true, work_order_type_code: true,
-      routing_operation: { select: { material_input_managed: true } },
+      routing_operation: { select: { material_input_managed: true, process_id: true } },
       production_line: { select: { plant_id: true } },
       production_plan: { select: { bom_id: true, bom: { select: { base_qty: true } }, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
     },
@@ -112,12 +113,14 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
     routingOperationId: wo.routing_operation_id, producedTotal, today,
   });
-  const reconcile = reconcileOf(expected, issuedLots);
+  const plantId = plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null;
+  const tolerance = await tolerancePct(db, [...expected.keys()], { plantId, processId: wo.routing_operation.process_id }, today);
+  const reconcile = reconcileOf(expected, issuedLots, tolerance);
   const wipBlocker = wipReconcile === null ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
   if (wipBlocker !== null) reconcile.blockers.push(wipBlocker);
   const products = producedLots(results, slots);
   return {
-    workOrderId, plantId: plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null, timezone, closedAt: wo.closed_at,
+    workOrderId, plantId, timezone, closedAt: wo.closed_at,
     statusCode: wo.status_code, inputScan, bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null,
     routingOperationId: wo.routing_operation_id, workOrderTypeCode: wo.work_order_type_code,
     products, productLotNos: new Map(slots.map((slot) => [slot.lotId, slot.lotNo])), producedTotal, materials, wipMaterials, table,
@@ -126,14 +129,28 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
 }
 
 /** 품목 대조 줄과 막힘 — 막힘은 대조 대상 W/O 만(연동·020 전 W/O 는 대조하지 않는다). */
-function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: IssuedLotFacts): FinalCloseReconcile {
+function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: IssuedLotFacts, tolerance: Map<bigint, Prisma.Decimal>): FinalCloseReconcile {
   const lots: ReconcileLot[] = facts.lots.map((lot) => ({
     lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
     filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
     transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut,
   }));
-  const rows = reconcileRows(expected, lots);
+  const rows = reconcileRows(expected, lots, tolerance);
   return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };
+}
+
+/** BOM 품목마다 자재 반납 허용 %(운영 정책 · 품목 › 공정 › 공장) — 정책이 없는 품목은 빠진다(0). */
+async function tolerancePct(
+  db: Db, itemIds: readonly bigint[], scope: { plantId: bigint | null; processId: bigint }, today: string,
+): Promise<Map<bigint, Prisma.Decimal>> {
+  const found = new Map<bigint, Prisma.Decimal>();
+  for (const itemId of itemIds) {
+    const pct = await policyNumeric(db, 'MATERIAL_RETURN_TOLERANCE_PCT', {
+      itemId: Number(itemId), processId: Number(scope.processId), ...(scope.plantId === null ? {} : { plantId: Number(scope.plantId) }),
+    }, today);
+    if (pct !== null) found.set(itemId, pct);
+  }
+  return found;
 }
 
 /** 채움(취소 안 된 것) — 등록 순서. 수량은 LOT 재고 단위다. */

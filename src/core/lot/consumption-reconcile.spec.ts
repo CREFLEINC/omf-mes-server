@@ -40,8 +40,8 @@ describe('소모 대조 (피처 020 T026)', () => {
     const lots = [lot(A, 'A-LOT1', { issued: 120 }), lot(A, 'A-LOT2', { issued: 100 }), lot(B, 'B-LOT1', { issued: 90 })];
     const rows = reconcileRows(new Map([[A, d(200)], [B, d(100)]]), lots).map(nums);
     expect(rows).toEqual([
-      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS' },
-      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE' },
+      { itemId: A, expectedQty: 200, issuedQty: 220, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 220, diffQty: 20, judgement: 'SURPLUS', toleranceQty: 0 },
+      { itemId: B, expectedQty: 100, issuedQty: 90, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: 90, diffQty: -10, judgement: 'SHORTAGE', toleranceQty: 0 },
     ]);
   });
 
@@ -77,5 +77,30 @@ describe('소모 대조 (피처 020 T026)', () => {
     const rows = reconcileRows(new Map([[A, d(200)]]), lots);
     expect(reconcileBlockers(rows, lots).map((blocker) => blocker.code)).toEqual(['CONSUMPTION_MISMATCH', 'INPUT_UNCONFIRMED']);
     expect(reconcileBlockers(rows, lots)[1]).toEqual({ code: 'INPUT_UNCONFIRMED', lotNos: ['A-LOT2'] });
+  });
+});
+
+describe('소모 대조 — 자재 반납 허용 % (사용자 결정 2026-12-10)', () => {
+  const pct = (value: number) => new Map([[A, d(value)]]);
+
+  it('모자람이 허용량(기대 × %) 안이면 막지 않는다 — 판정은 SHORTAGE 그대로(채움은 SHORTAGE 일 때만 받는다)', () => {
+    const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 220, returned: 30 })], pct(5));
+    expect([rows[0].judgement, rows[0].diffQty?.toNumber(), rows[0].toleranceQty.toNumber()]).toEqual(['SHORTAGE', -10, 10]);
+    expect(reconcileBlockers(rows, [])).toEqual([]);
+  });
+
+  it('허용량을 넘는 모자람은 막는다', () => {
+    const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 220, returned: 31 })], pct(5));
+    expect(reconcileBlockers(rows, []).map((blocker) => blocker.code)).toEqual(['CONSUMPTION_MISMATCH']);
+  });
+
+  it('남음(SURPLUS)은 허용량과 상관없이 막는다 — 허용 % 는 덜 쓴 쪽만 받는다', () => {
+    const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 205 })], pct(5));
+    expect([rows[0].judgement, reconcileBlockers(rows, []).length]).toEqual(['SURPLUS', 1]);
+  });
+
+  it('정책이 없는 품목은 허용량 0 이다', () => {
+    const rows = reconcileRows(new Map([[A, d(200)]]), [lot(A, 'A-LOT1', { issued: 199 })]);
+    expect([rows[0].toleranceQty.toNumber(), reconcileBlockers(rows, []).length]).toEqual([0, 1]);
   });
 });

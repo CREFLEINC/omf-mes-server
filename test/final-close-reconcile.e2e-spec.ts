@@ -202,4 +202,23 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     const paged = await list({ consumptionMismatch: true, size: 1 });
     expect([paged.ids.length, paged.total]).toEqual([1, yes.total]);
   });
+
+  it('자재 반납 허용 %(사용자 결정 2026-12-10) — 모자람 8 은 정책 없으면 409, 5%(허용 10)면 판정 SHORTAGE 그대로 최종 마감된다', async () => {
+    const blocked = await closedWorkOrder([{ qty: 200 }]);
+    await adjust(blocked.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(blocked.lots[0].lotId), qty: 8 }).expect(201);
+    expect((await fx.finalize(blocked.workOrderId)).status).toBe(409);
+
+    const policy = await prisma.operation_policy.create({ data: {
+      policy_code: 'MATERIAL_RETURN_TOLERANCE_PCT', item_id: fx.itemA, value_numeric: 5, effective_from: new Date('2026-01-01T00:00:00.000Z'),
+    } });
+    try {
+      const preview = await fx.preview(blocked.workOrderId).expect(200);
+      expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
+      expect(preview.body.blockers).toEqual([]);
+      expect(preview.body.materials).toEqual([expect.objectContaining({ expectedQty: 200, actualQty: 192, diffQty: -8, judgement: 'SHORTAGE', toleranceQty: 10 })]);
+      expect((await fx.finalize(blocked.workOrderId)).status).toBe(200);
+    } finally {
+      await prisma.operation_policy.delete({ where: { operation_policy_id: policy.operation_policy_id } });
+    }
+  });
 });
