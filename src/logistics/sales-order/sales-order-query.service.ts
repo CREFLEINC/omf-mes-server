@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SalesOrderView, salesOrderView } from './sales-order-view';
+import { AssignedQtyByLine, SalesOrderRow, SalesOrderView, salesOrderView } from './sales-order-view';
 
 export interface SalesOrderQuery {
   customerId?: number;
@@ -49,7 +49,7 @@ export class SalesOrderQueryService {
       // `statusCode` 는 `x-no-code-key` 로 닫힌 칸이라 값 목록이 없다 — 문자 그대로 건다.
       ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
       ...orderDateWhere(query.orderDateFrom, query.orderDateTo),
-      ...unassignedWhere(query.unassignedOnly),
+      ...(await this.assignableWhere(query.unassignedOnly)),
       ...this.progressWhere(query.progress),
       // AND 로 따로 건다 — 펼치면 `progress=OPEN`·`statusCode` 의 같은 키를 덮어쓴다.
       ...(query.excludeCancelled === true ? { AND: [NOT_CANCELLED] } : {}),
@@ -71,7 +71,8 @@ export class SalesOrderQueryService {
       }),
       this.prisma.sales_order.count({ where }),
     ]);
-    return pagedResponse(rows.map(salesOrderView), total, page);
+    const assigned = await this.assignedQty(rows);
+    return pagedResponse(rows.map((row) => salesOrderView(row, assigned)), total, page);
   }
 
   async get(salesOrderId: number): Promise<SalesOrderView> {
@@ -80,7 +81,36 @@ export class SalesOrderQueryService {
       include: WITH_LINES,
     });
     if (!row) throw new NotFoundException('없는 출하지시서입니다.');
-    return salesOrderView(row);
+    return salesOrderView(row, await this.assignedQty([row]));
+  }
+
+  private async assignedQty(rows: SalesOrderRow[]): Promise<AssignedQtyByLine> {
+    const ids = rows.flatMap((row) => row.sales_order_line.map((line) => line.sales_order_line_id));
+    if (ids.length === 0) return new Map();
+    const sums = await this.prisma.shipment_request_line.groupBy({
+      by: ['sales_order_line_id'],
+      where: { sales_order_line_id: { in: ids } },
+      _sum: { allocated_qty: true },
+    });
+    return new Map(sums.map((row) => [String(row.sales_order_line_id), row._sum.allocated_qty ?? new Prisma.Decimal(0)]));
+  }
+
+  /**
+   * 「편성할 수량이 남은 것만」 — 취소되지 않은 S/O 중 살아 있는 줄 하나라도 주문 > 배정 합인 것. 같은 S/O 를 남은
+   * 수량 안에서 여러 번 나눠 편성하므로 「지시서가 하나도 없는 것」으로 거르면 일부만 편성된 S/O 가 빠진다.
+   * 합계 비교는 Prisma where 로 못 적어 id 를 먼저 뽑는다 — 다 편성된 S/O 는 빠지므로 목록은 열린 주문만큼이다.
+   * `unassignedOnly=false` 는 필터를 «안 건다» — 계약이 한 방향만 적었다.
+   */
+  private async assignableWhere(unassignedOnly: boolean | undefined): Promise<Prisma.sales_orderWhereInput> {
+    if (unassignedOnly !== true) return {};
+    const rows = await this.prisma.$queryRaw<{ sales_order_id: bigint }[]>`
+      SELECT DISTINCT sol.sales_order_id
+      FROM logistics.sales_order_line sol
+      JOIN logistics.sales_order so ON so.sales_order_id = sol.sales_order_id
+      WHERE so.status_code <> 'CANCELLED' AND sol.cancelled_at IS NULL
+        AND sol.ordered_qty > COALESCE(
+          (SELECT SUM(l.allocated_qty) FROM logistics.shipment_request_line l WHERE l.sales_order_line_id = sol.sales_order_line_id), 0)`;
+    return { sales_order_id: { in: rows.map((row) => row.sales_order_id) } };
   }
 
   /**
@@ -103,20 +133,6 @@ export class SalesOrderQueryService {
     };
     return progress === 'OPEN' ? open : { NOT: open };
   }
-}
-
-/**
- * 「아직 편성되지 않은 것만」(계약) — A13 이 세운 `shipment_request.sales_order_id` 가
- * 이 지시서를 가리키는 작업지시가 하나도 없는 행.
- *
- * ⛔ **`NOT IN` 으로 쓰지 않는다.** 그 칸이 nullable 이라 널이 한 행만 있어도 SQL 3값
- * 논리로 결과가 통째로 빈다(README §6-3 ⑷ · e2e S-9). Prisma 의 `none` 은
- * `NOT EXISTS(… AND t0.sales_order_id IS NOT NULL)` 로 편다 — 확인했다.
- *
- * `unassignedOnly=false` 는 필터를 «안 건다» — 계약이 한 방향만 적었다.
- */
-function unassignedWhere(unassignedOnly: boolean | undefined): Prisma.sales_orderWhereInput {
-  return unassignedOnly === true ? { shipment_request: { none: {} } } : {};
 }
 
 /** `order_date` 는 `@db.Date` 다 — 타임존 캐스팅 없이 날짜끼리 비교한다(CLAUDE.md). */

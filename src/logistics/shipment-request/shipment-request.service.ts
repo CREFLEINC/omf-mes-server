@@ -8,7 +8,11 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
 import { prepareOqcRequests, writeOqcRequests } from './shipment-oqc-request';
-import { assertBusinessUnitAndWarehouses, assertSalesOrderRemaining } from './shipment-request-create-rules';
+import {
+  assertBusinessUnitAndWarehouses,
+  assertSalesOrderRemaining,
+  lockSalesOrderLineAssignments,
+} from './shipment-request-create-rules';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestView } from './shipment-request-view';
 import {
@@ -90,6 +94,8 @@ export class ShipmentRequestService {
     );
     const requestedAt = new Date();
     const shipmentRequestId = await this.prisma.$transaction(async (tx) => {
+      // 잔여 검사는 트랜잭션 안이다 — 같은 S/O 를 동시에 두 번 편성해도 줄 잠금 뒤에 세어 넘지 않는다.
+      assertSalesOrderRemaining(input.lines, await lockSalesOrderLineAssignments(tx, input.lines));
       const id = await this.write(tx, input, no, actor.appUserId);
       await writeOqcRequests(tx, id, oqc, actor.appUserId, requestedAt);
       await this.handover.shipmentPicking(tx, id);
@@ -211,7 +217,7 @@ export class ShipmentRequestService {
       this.prisma.uom.findMany({ where: { uom_id: { in: ids((l) => l.uomId) } }, select: { uom_id: true } }),
       this.prisma.sales_order_line.findMany({
         where: { sales_order_line_id: { in: ids((l) => l.salesOrderLineId) } },
-        select: { sales_order_line_id: true, sales_order_id: true, cancelled_at: true, ordered_qty: true, shipped_qty: true },
+        select: { sales_order_line_id: true, sales_order_id: true, cancelled_at: true },
       }),
     ]);
 
@@ -248,6 +254,5 @@ export class ShipmentRequestService {
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
     await assertBusinessUnitAndWarehouses(this.prisma, input, actor.scopes);
-    assertSalesOrderRemaining(input.lines, salesOrderLines);
   }
 }
