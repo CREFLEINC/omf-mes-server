@@ -25,6 +25,8 @@ export interface SalesOrderLineView {
   uomId: number;
   requestedDeliveryDate?: string;
   shippedQty: number;
+  /** 이 줄을 가리키는 출하작업지시 줄의 배정 합 — 남은 수량은 주문 − 이것이다(편성 잔여 검사와 같은 식). */
+  assignedQty: number;
   erpStorageLocationCode?: string;
   cancelledAt?: string;
 }
@@ -48,6 +50,9 @@ export interface SalesOrderView {
   openLineCount: number;
 }
 
+/** S/O 줄 id(문자열) → 배정 합. 편성이 없는 줄은 키가 없다. */
+export type AssignedQtyByLine = ReadonlyMap<string, Prisma.Decimal>;
+
 /** P/O 입하 진행(`purchase-order-receipt.ts`)과 같은 넷이다 — 출하 수량으로 판정한다. */
 export type ShipStatusCode = 'NOT_STARTED' | 'PARTIAL' | 'COMPLETED' | 'CANCELLED';
 
@@ -58,7 +63,7 @@ export type ShipStatusCode = 'NOT_STARTED' | 'PARTIAL' | 'COMPLETED' | 'CANCELLE
  * ⛔ `statusCode` 는 ERP 수신이 넣은 값을 그대로 내린다 — 이름은 공통코드 `SALES_ORDER_STATUS`
  * 에 있다(장부 P-72 · 계약은 `x-no-code-key`). 상수를 만들지 않는다.
  */
-export function salesOrderView(row: SalesOrderRow): SalesOrderView {
+export function salesOrderView(row: SalesOrderRow, assigned: AssignedQtyByLine): SalesOrderView {
   return omitEmpty({
     salesOrderId: Number(row.sales_order_id),
     salesOrderNo: row.sales_order_no,
@@ -67,7 +72,7 @@ export function salesOrderView(row: SalesOrderRow): SalesOrderView {
     shipToPartnerId: Number(row.ship_to_partner_id),
     orderDate: toDateString(row.order_date) as string,
     statusCode: row.status_code,
-    lines: row.sales_order_line.map(salesOrderLineView),
+    lines: row.sales_order_line.map((line) => salesOrderLineView(line, assigned)),
     versionNo: row.version_no,
     erpOrderTypeCode: row.erp_order_type_code ?? undefined,
     erpMovementTypeCode: row.erp_movement_type_code ?? undefined,
@@ -91,7 +96,7 @@ function shipStatus(statusCode: string, live: SalesOrderLineRow[], openLineCount
 }
 
 /** `shipped_qty` 는 `DEFAULT 0` 이라 생략된 적이 없다 — Decimal 0 을 그대로 낸다(널 아님). */
-export function salesOrderLineView(row: SalesOrderLineRow): SalesOrderLineView {
+export function salesOrderLineView(row: SalesOrderLineRow, assigned: AssignedQtyByLine): SalesOrderLineView {
   return omitEmpty({
     salesOrderLineId: Number(row.sales_order_line_id),
     lineNo: row.line_no,
@@ -100,6 +105,7 @@ export function salesOrderLineView(row: SalesOrderLineRow): SalesOrderLineView {
     uomId: Number(row.uom_id),
     requestedDeliveryDate: toDateString(row.requested_delivery_date) ?? undefined,
     shippedQty: Number(row.shipped_qty),
+    assignedQty: Number(assigned.get(row.sales_order_line_id.toString()) ?? 0),
     erpStorageLocationCode: row.erp_storage_location_code ?? undefined,
     cancelledAt: row.cancelled_at?.toISOString(),
   });

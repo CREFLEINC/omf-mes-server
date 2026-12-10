@@ -539,6 +539,36 @@ describe('출하작업지시 편성 (e2e)', () => {
     expect(requests[0]).toMatchObject({ item_id: orphan.item_id, status_code: 'SKIPPED', inspection_plan_version_id: null, lot_id: null });
   });
 
+  // ── W-32 · W-33 · S/O 잔여 = 주문 − 이미 편성한 배정 합(D-3) ─────────────
+  it('W-32 ⭐ 같은 S/O 줄을 남은 수량 안에서 나눠 편성하고, 남은 수량을 넘는 다음 편성은 422 다', async () => {
+    const [salesOrderId, salesOrderLineId] = await freshSalesOrder('SO-SPLIT', 100);
+    const split = (allocatedQty: number): Record<string, unknown> =>
+      payload({ salesOrderId, lines: [line({ salesOrderLineId, requestedQty: allocatedQty, allocatedQty })] });
+
+    await create(split(60));
+    // 남은 수량과 «같은» 값은 통과다.
+    await create(split(40));
+    const response = await post(split(1)).expect(422);
+
+    expect(response.body.errors).toEqual([
+      expect.objectContaining({ field: 'lines[0].allocatedQty', code: 'RANGE', message: 'S/O 잔여 수량을 넘습니다.' }),
+    ]);
+    const assigned = await prisma.shipment_request_line.aggregate({
+      where: { sales_order_line_id: BigInt(salesOrderLineId) },
+      _sum: { allocated_qty: true },
+    });
+    expect(Number(assigned._sum.allocated_qty)).toBe(100);
+  });
+
+  it('W-33 ⭐⭐ 같은 S/O 줄을 동시에 두 번 편성해도 하나만 201 이다 — S/O 줄을 잠그고 센다', async () => {
+    const [salesOrderId, salesOrderLineId] = await freshSalesOrder('SO-RACE', 100);
+    const body = payload({ salesOrderId, lines: [line({ salesOrderLineId, requestedQty: 60, allocatedQty: 60 })] });
+
+    const statuses = (await Promise.all([post(body), post(body), post(body)])).map((response) => response.status);
+
+    expect(statuses.sort()).toEqual([201, 422, 422]);
+  });
+
   it('W-24 shipmentRequestNo 가 SR-{YYYYMMDD}-{SEQ4} 다', async () => {
     const body = await create(payload());
 
@@ -718,6 +748,28 @@ describe('출하작업지시 편성 (e2e)', () => {
       .send(body)
       .expect(201);
     return response.body as RequestBody;
+  }
+
+  function post(body: Record<string, unknown>): request.Test {
+    return request(app.getHttpServer()).post(BASE).set('Cookie', cookie).set('Idempotency-Key', randomUUID()).send(body);
+  }
+
+  /** 잔여 시험마다 새 S/O(줄 하나) — 다른 시험의 편성이 잔여를 흔들지 않는다. */
+  async function freshSalesOrder(key: string, orderedQty: number): Promise<[number, number]> {
+    const created = await prisma.sales_order.create({
+      data: {
+        sales_order_no: `${PREFIX}-${key}`,
+        customer_id: BigInt(ids.customer),
+        ship_to_partner_id: BigInt(ids.shipTo),
+        order_date: new Date('2026-09-03T00:00:00.000Z'),
+        status_code: 'RECEIVED',
+        sales_order_line: {
+          create: [{ line_no: 1, item_id: BigInt(ids.item1), uom_id: BigInt(ids.uom1), ordered_qty: orderedQty }],
+        },
+      },
+      include: { sales_order_line: true },
+    });
+    return [Number(created.sales_order_id), Number(created.sales_order_line[0].sales_order_line_id)];
   }
 
   async function reject(
