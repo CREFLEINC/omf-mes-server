@@ -94,6 +94,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   // 공구·비가동은 공정 매핑과 무관한 설비 축이다.
   { code: 'P-05-01', flag: null },
   { code: 'P-05-02', flag: null },
+  // ⭐ P-05-03(금형 QR 라벨 발행 · 사용자 지시 2026-12-11)은 설계 밖 클라이언트 화면이다. 툴 QR 라벨(TOOL_LABEL · 대상 MOLD)을 찍는다.
+  //    공장 축이라 항상이다 — 서버는 툴 라벨 발행을 공정 플래그로 막지 않는다(P-06-01 과 같은 이유).
+  { code: 'P-05-03', flag: null },
   // ⭐ P-06-01(창고 적재 위치 라벨 발행)은 설계 밖 클라이언트 화면이다(장부 P-28). P-01-01(자재LOT
   //    등록·라벨 발행)처럼 **공장 축** → 항상이다 — 서버는 위치 라벨 발행을 공정 플래그로 막지
   //    않는다. `terminal.location_id` 는 선택값인 설치 위치라 축으로 쓰지 않는다.
