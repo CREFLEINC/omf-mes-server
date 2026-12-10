@@ -333,8 +333,8 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
     expect(after - before).toBe(1);
   });
 
-  it('소포장 정보가 있는 품목은 요청 수량을 소포장 배수로 맞추고 필요 수량·소포장 크기를 낸다', async () => {
-    // LOT 기본 크기 70 ÷ 패키징 7 = 소포장 10 — 7 은 10 으로, 12(소포장 없음)는 그대로다.
+  it('소포장으로 맞춘 양을 배정이 채우지 못하면 필요 수량으로 돌아간다 — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
+    // LOT 기본 크기 70 ÷ 패키징 7 = 소포장 10 — 7 은 10 으로 맞추지만 B 는 집을 재고가 없어 7 로 돌아간다.
     await prisma.item.update({
       where: { item_id: ids.componentItemB },
       data: { default_production_lot_size: 70, default_lot_storage_uom_id: ids.uom, default_package_count: 7, default_package_uom_id: ids.uom },
@@ -343,13 +343,13 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
       const response = await post(createBody()).expect(201);
 
       expect(response.body.lines[0]).toMatchObject({ requestedQty: 12, requiredQty: null, packageQty: null });
-      expect(response.body.lines[1]).toMatchObject({ requestedQty: 10, requiredQty: 7, packageQty: 10 });
+      expect(response.body.lines[1]).toMatchObject({ requestedQty: 7, requiredQty: null, packageQty: null });
       const planned = await prisma.picking_line.aggregate({
         where: { material_issue_request_line_id: BigInt(response.body.lines[1].materialIssueRequestLineId) },
         _sum: { planned_qty: true },
       });
-      // 피킹 계획은 맞춘 요청을 넘지 않는다 — 출고 ≤ 요청 규칙을 건드리지 않는다.
-      expect(Number(planned._sum.planned_qty ?? 0)).toBeLessThanOrEqual(10);
+      // 피킹 계획은 요청을 넘지 않는다 — 출고 ≤ 요청 규칙을 건드리지 않는다.
+      expect(Number(planned._sum.planned_qty ?? 0)).toBeLessThanOrEqual(7);
     } finally {
       await prisma.item.update({
         where: { item_id: ids.componentItemB },

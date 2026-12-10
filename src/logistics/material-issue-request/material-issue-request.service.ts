@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { loadStockUomTable, toStockUom } from '../../core/bom';
-import { fitToPackage, itemPackages, type PackageFit } from '../../core/material-issue/package-rounding';
+import { fitToPackage, itemPackages, settleFitToAllocation, shortageByLine, type PackageFit } from '../../core/material-issue/package-rounding';
 import { usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
@@ -75,25 +75,31 @@ export class MaterialIssueRequestService {
     if (this.planned !== undefined && (await usesProductionWarehouses(this.prisma, plantId))) {
       return this.planned.create(inStock, appUserId, plantId);
     }
-    const { input, fits } = await this.fittedToPackage(inStock, plantId);
-    if (input.destinationLocationId == null) {
+    const { input: fittedInput, fits: fitted } = await this.fittedToPackage(inStock, plantId);
+    if (fittedInput.destinationLocationId == null) {
       throw one(field('destinationLocationId', ERROR_CODE.REQUIRED, '도착 위치를 골라야 합니다.'));
     }
     // ⛔ 번호는 `$transaction` 을 «열기 전»에 뽑는다 — 안에서 부르면 한 요청이 커넥션을 둘 쥐어
     //    풀 고갈 시 `P2024` 로 죽는다(I-2 R-2 · `release-plan.ts:78-86`). 결번은 허용한다.
     //    기간 축은 클라이언트가 준 `businessDate` 그대로다(공유계약 C-8 · CLAUDE.md).
-    const no = await this.numbering.next('MATERIAL_ISSUE_REQUEST', plantId, input.businessDate);
+    const no = await this.numbering.next('MATERIAL_ISSUE_REQUEST', plantId, fittedInput.businessDate);
     const picking = await planPicking(this.prisma, this.numbering, {
       plantId,
-      demands: input.lines.map((line, index) => ({
+      demands: fittedInput.lines.map((line, index) => ({
         lineNo: index + 1,
         itemId: BigInt(line.itemId),
         uomId: BigInt(line.uomId),
         qty: new Prisma.Decimal(line.requestedQty),
       })),
-      periodDate: input.businessDate,
+      periodDate: fittedInput.businessDate,
       assignedWorkerId: responsibleWorkerId,
     });
+    const short = shortageByLine(picking.shortages);
+    const fits = fitted.map((fit, index) => settleFitToAllocation(fit, short.get(index + 1) ?? new Prisma.Decimal(0)));
+    const input = {
+      ...fittedInput,
+      lines: fittedInput.lines.map((line, index) => ({ ...line, requestedQty: fits[index].requestedQty.toNumber() })),
+    };
     const detail = await this.prisma.$transaction((tx) => this.write(tx, input, fits, no, picking, appUserId));
     return { ...detail, requests: [detail.materialIssueRequest] };
   }
