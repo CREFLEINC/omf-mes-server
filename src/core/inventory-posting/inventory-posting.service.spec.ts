@@ -2,8 +2,9 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { lockBalancesInOrder } from './balance-lock';
+import { IF_OTHER_ISSUE, OutboxService } from '../outbox';
 import { InventoryPostingService } from './inventory-posting.service';
-import { PostingInput, ReverseInput } from './posting.types';
+import { PostingInput, PostingLine, ReverseInput } from './posting.types';
 
 const TX_ID = 4100n;
 const DAY = '2026-09-06';
@@ -72,6 +73,8 @@ type Seed = {
   balances?: Row[];
   /** 선조회가 차례로 낼 역행 헤더 — 경합 재현에 두 값이 필요하다. */
   reversals?: (Row | null)[];
+  /** 되돌릴 원 거래의 유형 — 기본은 입고. */
+  typeCode?: string;
 };
 
 /**
@@ -98,7 +101,7 @@ function fake(seed: Seed = {}) {
       findFirst: record('header.findFirst', () => reversals.shift() ?? null),
       findUniqueOrThrow: record('header.findUniqueOrThrow', () => ({
         transaction_no: 'GR-20260906-0001',
-        transaction_type_code: 'GOODS_RECEIPT',
+        transaction_type_code: seed.typeCode ?? 'GOODS_RECEIPT',
         plant_id: PLANT,
         source_document_type_code: 'GOODS_RECEIPT',
         source_document_id: 77n,
@@ -106,6 +109,10 @@ function fake(seed: Seed = {}) {
         inventory_transaction_line: lines,
       })),
       create: record('header.create', () => ({ inventory_transaction_id: 9100n })),
+    },
+    integration_message: {
+      findUnique: record('outbox.findUnique', () => null),
+      create: record('outbox.create', () => ({ integration_message_id: 1n })),
     },
     inventory_transaction_line: {
       create: record('line.create', () => ({ inventory_transaction_line_id: BigInt(++created) })),
@@ -140,7 +147,7 @@ function fake(seed: Seed = {}) {
     calls,
     args,
     raws,
-    service: new InventoryPostingService(),
+    service: new InventoryPostingService(new OutboxService()),
   };
 }
 
@@ -479,5 +486,50 @@ describe('재고 전기 — 잔액 선잠금', () => {
       alreadyPosted: true,
     });
     expect(calls).toEqual([]);
+  });
+});
+
+describe('재고 전기 — ERP 재고 송신 적재', () => {
+  const outboxData = (args: Row[]): Row[] =>
+    args.filter((a) => 'data' in a && 'message_key' in (a.data as Row)).map((a) => a.data as Row);
+  const issueLine = (): PostingLine => ({
+    itemId: Number(ITEM), lotId: Number(LOT), qty: 100, uomId: Number(UOM), ownershipTypeCode: 'OWNED', from: endpoint(LOC),
+  });
+
+  it('post — 창고에서 빠지는 출고는 같은 트랜잭션에서 기타출고 송신을 원장 id 로 넣는다', async () => {
+    const { tx, args, service } = fake();
+    await service.post(tx, postInput({ transactionTypeCode: 'GOODS_ISSUE', lines: [issueLine()] }));
+
+    expect(outboxData(args)).toEqual([
+      expect.objectContaining({
+        message_key: `${IF_OTHER_ISSUE}:9100`,
+        interface_code: IF_OTHER_ISSUE,
+        direction_code: 'OUTBOUND',
+        target_type_code: 'INVENTORY_TRANSACTION',
+        target_id: 9100n,
+        payload: { businessDate: DAY },
+        status_code: 'PENDING',
+      }),
+    ]);
+  });
+
+  it('post — 입고는 넣지 않는다', async () => {
+    const { tx, calls, service } = fake();
+    await service.post(tx, postInput());
+
+    expect(calls).not.toContain('outbox.create');
+  });
+
+  it('reverse — 원 거래의 모양으로 역행 id 의 송신을 넣는다(역행은 두 끝이 맞바뀌어 입고 모양이다)', async () => {
+    const issued = ledgerLine({
+      from_warehouse_id: WH, from_location_id: LOC, from_quality_status_code: 'NORMAL', from_inventory_status_code: 'AVAILABLE',
+      to_warehouse_id: null, to_location_id: null, to_quality_status_code: null, to_inventory_status_code: null,
+    });
+    const { tx, args, service } = fake({ lines: [issued], typeCode: 'GOODS_ISSUE' });
+    await service.reverse(tx, reverseInput());
+
+    expect(outboxData(args)).toEqual([
+      expect.objectContaining({ message_key: `${IF_OTHER_ISSUE}:9100`, target_id: 9100n, payload: { businessDate: DAY } }),
+    ]);
   });
 });

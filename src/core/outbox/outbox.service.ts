@@ -31,6 +31,13 @@ export const IF_SHIPMENT_PGI = 'IF-SHIPMENT-PGI-SEND';
  * ⚠ `interface_definition` 0행. 키는 `outboxMessageKey()` 그대로다 — 입고번호는 유일하고 한 입고는 한 번 적재된다.
  */
 export const IF_GOODS_RECEIPT = 'IF-GR-SEND';
+/**
+ * 재고 송신 둘 — 원장 거래 하나가 한 묶음이다(2026-12-11 사용자 결정). 적재는 재고 전기 코어가 한다
+ * (`erp-stock-send.ts`). 키는 원장 id 다 — 원장 번호는 영업일 안에서만 유일하다.
+ * 기타출고(자재 소모·폐기·재고조정 감소) · 재고이동(창고 간).
+ */
+export const IF_OTHER_ISSUE = 'IF-OTHER-ISSUE-SEND';
+export const IF_MAT_MOVE = 'IF-MAT-MOVE-SEND';
 
 export type Tx = Prisma.TransactionClient;
 
