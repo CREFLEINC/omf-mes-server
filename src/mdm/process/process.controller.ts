@@ -41,9 +41,9 @@ export class ProcessController {
     @Param('processId', ParseIntPipe) processId: number,
     @Res({ passthrough: true }) response: Response,
   ): Promise<unknown> {
-    const { process, editability, versionNo } = await this.processes.get(processId);
+    const { process, editability, routingUsage, versionNo } = await this.processes.get(processId);
     setEtag(response, versionNo);
-    return { process, editability };
+    return { process, editability, routingUsage };
   }
 
   @Post()

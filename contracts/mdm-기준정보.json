@@ -26696,6 +26696,63 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     },
+     "routingUsage": {
+      "$ref": "#/components/schemas/ProcessRoutingUsage"
+     }
+    }
+   },
+   "ProcessRoutingUsage": {
+    "type": "object",
+    "required": [
+     "routingCount",
+     "examples"
+    ],
+    "description": "이 공정을 쓰는 라우팅 — 폐기(OBSOLETE) Rev 를 뺀 작성 중·확정 Rev. 공정 사용 중지 확인 창이 「이 공정을 쓰는 라우팅이 N건」을 보이는 근거다. 중지는 막지 않는다(경고는 화면 몫). editability.referenceCount 는 단말·설비 등 다른 참조까지 세어 라우팅 건수로 쓰지 않는다.",
+    "properties": {
+     "routingCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 2
+     },
+     "examples": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "라우팅 코드·Rev 순 앞 3건",
+      "items": {
+       "type": "object",
+       "required": [
+        "routingId",
+        "routingCode",
+        "routingVersion",
+        "itemCode",
+        "statusCode"
+       ],
+       "properties": {
+        "routingId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 3
+        },
+        "routingCode": {
+         "type": "string",
+         "example": "AA322-FIELD"
+        },
+        "routingVersion": {
+         "type": "integer",
+         "example": 1
+        },
+        "itemCode": {
+         "type": "string",
+         "example": "SMHAADTA865033"
+        },
+        "statusCode": {
+         "type": "string",
+         "example": "CONFIRMED",
+         "description": "DRAFT·CONFIRMED"
+        }
+       }
+      }
      }
     }
    },
