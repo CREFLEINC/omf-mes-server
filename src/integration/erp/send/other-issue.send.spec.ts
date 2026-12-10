@@ -26,7 +26,12 @@ function line(item: string, qty: number, from: Row | null, changes: Row = {}): R
 interface World {
   ledger?: Row;
   goodsIssue?: Row;
+  picking?: Row;
+  request?: Row;
+  result?: Row;
+  closeAdjustment?: Row;
   adjustment?: Row;
+  order?: Row | null;
   sent?: ReservedRow[];
 }
 
@@ -45,10 +50,25 @@ function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } 
     inventory_transaction_line: [line('RESIN-1', 2.5, WH21), line('RESIN-1', 1.5, WH21), line('LABEL-1', 10, WH21)],
     ...world.ledger,
   };
+  const order = world.order === undefined ? { erp_order_no: 'PD2612000001', status_code: 'CONFIRMED' } : world.order;
   const prisma = {
     inventory_transaction: { findUniqueOrThrow: async () => ledger },
-    goods_issue: { findUniqueOrThrow: async () => ({ issue_type_code: 'OTHER', destination_type_code: null, ...world.goodsIssue }) },
+    goods_issue: {
+      findUniqueOrThrow: async () => ({
+        issue_type_code: 'PRODUCTION', destination_type_code: null, source_document_type_code: 'PICKING_ORDER', source_document_id: 8n,
+        ...world.goodsIssue,
+      }),
+    },
+    picking_order: {
+      findUniqueOrThrow: async () => ({ source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: 9n, ...world.picking }),
+    },
+    material_issue_request: { findUniqueOrThrow: async () => ({ work_order_id: 100n, ...world.request }) },
+    production_result: { findUniqueOrThrow: async () => ({ work_order_id: 101n, ...world.result }) },
+    work_order_close_adjustment: { findUniqueOrThrow: async () => ({ work_order_id: 102n, ...world.closeAdjustment }) },
     inventory_adjustment: { findUniqueOrThrow: async () => ({ reason_code: 'COUNT_VARIANCE', ...world.adjustment }) },
+    work_order: {
+      findUniqueOrThrow: async () => ({ production_plan: order === null ? null : { production_order: order } }),
+    },
     erp_outbound_row: {
       findMany: async (args: { where: { integration_message: { message_key: string } } }) => {
         sentKeys.push(args.where.integration_message.message_key);
@@ -75,12 +95,12 @@ const shape = (rows: Awaited<ReturnType<typeof build>>) =>
   rows.map((row) => [row.values.OTHRER_ISSUE_NO, row.values.SL_CD, row.values.ITEM_CD, row.values.ISSUE_QTY, row.values.ERP_MOV_TYPE, row.values.PRODT_ORDER_NO]);
 
 describe('otherIssueBuilder', () => {
-  it('폐기 출고는 I96 — 같은 품목의 여러 LOT 은 한 행으로 합치고, 출고 일시는 공장 현지 시각', async () => {
+  it('W/O 출고는 I01 과 ERP W/O 번호 — 같은 품목의 여러 LOT 은 한 행으로 합치고, 출고 일시는 공장 현지 시각', async () => {
     const rows = await build();
 
     expect(shape(rows)).toEqual([
-      ['MI4100-1', 'WH21', 'RESIN-1', '4', 'I96', null],
-      ['MI4100-1', 'WH21', 'LABEL-1', '10', 'I96', null],
+      ['MI4100-1', 'WH21', 'RESIN-1', '4', 'I01', 'PD2612000001'],
+      ['MI4100-1', 'WH21', 'LABEL-1', '10', 'I01', 'PD2612000001'],
     ]);
     expect(rows[0].table.name).toBe('T_IF_RCV_OTHER_ISSUE_KO324');
     expect(rows[0].values).toEqual({
@@ -93,10 +113,10 @@ describe('otherIssueBuilder', () => {
       LOT_SUB_NO: 0,
       ISSUE_DT: '2026-12-11 01:30:05',
       ISSUE_QTY: '4',
-      PRODT_ORDER_NO: null,
+      PRODT_ORDER_NO: 'PD2612000001',
       COST_CD: null,
       REMARK: 'GI-20261211-0001',
-      ERP_MOV_TYPE: 'I96',
+      ERP_MOV_TYPE: 'I01',
     });
   });
 
@@ -109,11 +129,24 @@ describe('otherIssueBuilder', () => {
     ]);
   });
 
-  it('폐기장으로 나간 것도 폐기 I96 — 거래처로 나간 기타출고는 보내지 않는다', async () => {
-    const rows = await build({ goodsIssue: { destination_type_code: 'DISPOSAL_SITE' } });
+  it('flowtrack 백플러시(실적이 원천인 생산 출고)도 I01 — 그 실적의 W/O 로 ERP W/O 를 찾는다', async () => {
+    const rows = await build({ goodsIssue: { source_document_type_code: 'PRODUCTION_RESULT', source_document_id: 55n } });
 
-    expect(shape(rows)[0].slice(4)).toEqual(['I96', null]);
-    expect(await build({ goodsIssue: { destination_type_code: 'PARTNER' } })).toEqual([]);
+    expect(shape(rows)[0].slice(4)).toEqual(['I01', 'PD2612000001']);
+  });
+
+  it('W/O 마감 채움은 I03 과 ERP W/O 번호', async () => {
+    const rows = await build({ ledger: { transaction_type_code: 'CLOSE_FILL', source_document_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT' } });
+
+    expect(shape(rows)[0].slice(4)).toEqual(['I03', 'PD2612000001']);
+  });
+
+  it('폐기(도착지 없음·폐기장)는 I96 — 거래처로 나간 기타출고는 보내지 않는다', async () => {
+    for (const destination of [null, 'DISPOSAL_SITE']) {
+      const rows = await build({ goodsIssue: { issue_type_code: 'OTHER', destination_type_code: destination } });
+      expect(shape(rows)[0].slice(4)).toEqual(['I96', null]);
+    }
+    expect(await build({ goodsIssue: { issue_type_code: 'OTHER', destination_type_code: 'PARTNER' } })).toEqual([]);
   });
 
   it('재고조정 감소 — 정기 실사 차이는 I91, 그 밖의 사유는 I90', async () => {
@@ -128,6 +161,14 @@ describe('otherIssueBuilder', () => {
     expect(await build({ goodsIssue: { issue_type_code: 'SHIPMENT' } })).toEqual([]);
     expect(await build({ goodsIssue: { issue_type_code: 'SUPPLIER_RETURN' } })).toEqual([]);
     expect(await build({ ledger: { inventory_transaction_line: [line('SEMI-1', 3, WIP)] } })).toEqual([]);
+  });
+
+  it('ERP W/O 없는 W/O 의 소모는 보낼 행 없이 끝나고, ERP W/O 가 취소됐으면 실패로 남긴다', async () => {
+    expect(await build({ order: null })).toEqual([]);
+    expect(await build({ order: { erp_order_no: null, status_code: 'CONFIRMED' } })).toEqual([]);
+    await expect(build({ order: { erp_order_no: 'PD2612000001', status_code: 'CANCELLED' } })).rejects.toThrow(
+      'ERP W/O PD2612000001 가 취소되어 자재 소모 송신을 보류했습니다.',
+    );
   });
 
   it('품목 기본단위가 아닌 줄이 있으면 실패로 남긴다', async () => {
