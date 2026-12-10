@@ -105,4 +105,13 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
     'Đã qua giờ bổ sung tự động hôm nay ({0}). Hãy chọn chạy một lần ngay rồi bật từ ngày mai, hoặc bật từ ngày mai.',
   '켤 때는 시작(start)을 보내야 합니다.': 'Khi bật phải gửi cách bắt đầu (start).',
   '끌 때는 시작(start)을 보내지 않습니다.': 'Khi tắt thì không gửi cách bắt đầu (start).',
+
+  // 퍼지(사용자 결정 2026-12-11) — 퍼지 xả nhựa
+  '최종 마감된 작업지시라 퍼지를 기록할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể ghi xả nhựa.',
+  '최종 마감된 작업지시라 퍼지를 취소할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể hủy xả nhựa.',
+  '이 W/O 의 작업 세션이 아닙니다.': 'Không phải phiên làm việc của W/O này.',
+  'LOT 단위로 적어야 합니다.': 'Hãy nhập theo đơn vị của LOT.',
+  '이 W/O 에 남은 양보다 많이 퍼지할 수 없습니다 (가능 {0})': 'Không thể xả nhựa nhiều hơn lượng còn lại của W/O này (tối đa {0})',
+  '이미 취소된 퍼지입니다.': 'Lượt xả nhựa này đã bị hủy rồi.',
+  '없는 퍼지입니다.': 'Lượt xả nhựa không tồn tại.',
 };
