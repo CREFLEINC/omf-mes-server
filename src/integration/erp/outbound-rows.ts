@@ -75,7 +75,7 @@ export function rewriteRejected(
     const { table, values: fields } = drafts[index];
     const values: RelayValues = {
       ...fields,
-      IF_SEQ: row.values.IF_SEQ,
+      ...(table.ifSeq === 'none' ? {} : { IF_SEQ: row.values.IF_SEQ }),
       CREATE_TYPE: row.values.CREATE_TYPE,
       ...table.initialFlags,
     };
@@ -213,7 +213,7 @@ export class OutboundRows {
             relay_table_name: table.name,
             document_no: documentNoOf(table, values),
             relay_key: relayKeyOf(table, values),
-            if_seq: Number(cancels.values.IF_SEQ),
+            if_seq: table.ifSeq === 'none' ? null : Number(cancels.values.IF_SEQ),
             create_type_code: CANCEL,
             cancels_row_id: cancels.id,
             row_values: values,
@@ -222,16 +222,21 @@ export class OutboundRows {
           continue;
         }
         const documentNo = documentNoOf(table, fields);
-        const counter = `${table.name}|${documentNo}`;
-        const previous = issued.get(counter);
-        const ifSeq =
-          previous === undefined
-            ? Math.max(await lastIfSeq(tx, table, documentNo), relayLast(table, documentNo)) + 1
-            : table.ifSeq === 'perRow'
-              ? previous + 1
-              : previous;
-        issued.set(counter, ifSeq);
-        const values: RelayValues = { ...fields, IF_SEQ: ifSeq, CREATE_TYPE: CREATE, ...table.initialFlags };
+        let ifSeq: number | null = null;
+        if (table.ifSeq !== 'none') {
+          const counter = `${table.name}|${documentNo}`;
+          const previous = issued.get(counter);
+          ifSeq =
+            previous === undefined
+              ? Math.max(await lastIfSeq(tx, table, documentNo), relayLast(table, documentNo)) + 1
+              : table.ifSeq === 'perRow'
+                ? previous + 1
+                : previous;
+          issued.set(counter, ifSeq);
+        }
+        const values: RelayValues = {
+          ...fields, ...(ifSeq === null ? {} : { IF_SEQ: ifSeq }), CREATE_TYPE: CREATE, ...table.initialFlags,
+        };
         data.push({
           integration_message_id: messageId,
           relay_table_name: table.name,

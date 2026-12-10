@@ -7,7 +7,7 @@ import * as mssql from 'mssql';
 import { ErpSendRunner, LOCK_TTL_MS } from '../src/integration/erp/erp-send.runner';
 import { OutboundBuilder, OutboundMessage } from '../src/integration/erp/outbound-builder';
 import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
-import { GOODS_ISSUE, PROD_RSLT, RCV_TABLES } from '../src/integration/erp/rcv-tables';
+import { GOODS_ISSUE, OTHER_ISSUE, PROD_RSLT, RCV_TABLES } from '../src/integration/erp/rcv-tables';
 import { RelayClient, RelayInsert, RelayReply } from '../src/integration/erp/relay-client';
 import { SyncLease } from '../src/integration/erp/sync-lease';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -51,6 +51,14 @@ class FakeRelay {
   async lastIfSeq(): Promise<number> {
     this.calledInTransaction ||= this.openTransactions() > 0;
     return 0;
+  }
+
+  /** 중계 표에 이미 있는 건 — `{표}|{건 번호}`. */
+  existing = new Set<string>();
+
+  async documentExists(table: { name: string; documentColumns: readonly string[] }, values: Record<string, unknown>) {
+    this.calledInTransaction ||= this.openTransactions() > 0;
+    return this.existing.has(`${table.name}|${table.documentColumns.map((column) => String(values[column])).join('|')}`);
   }
 
   async replies(table: { keyColumns: readonly string[] }, rows: readonly Record<string, unknown>[]) {
@@ -245,6 +253,38 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
 
     expect((await rowsOf(id)).map((row) => row.status_code)).toEqual(['APPLIED', 'REJECTED']);
     expect((await stateOf(id)).status_code).toBe('PROCESSING');
+  });
+
+  const otherIssue = (no: string): RowDraft => ({
+    table: OTHER_ISSUE,
+    values: { PLANT_CD: 'PL11', OTHRER_ISSUE_NO: no, ITEM_CD: 'ITEM-1', ISSUE_QTY: '5' },
+  });
+
+  it('IF_SEQ 없는 표는 순번 없이 넣는다', async () => {
+    const id = await message();
+    build = async () => [otherIssue(`${RUN}-OI`)];
+
+    await runner.tick();
+
+    expect(relay.inserted[0].map((row) => row.values)).toEqual([
+      { PLANT_CD: 'PL11', OTHRER_ISSUE_NO: `${RUN}-OI`, ITEM_CD: 'ITEM-1', ISSUE_QTY: '5', CREATE_TYPE: 'A', ERP_APPLY_FLAG: 'N' },
+    ]);
+    expect(await stateOf(id)).toMatchObject({ status_code: 'PROCESSING' });
+  });
+
+  it('IF_SEQ 없는 표는 중계 표에 같은 번호의 건이 이미 있으면 넣지 않고 실패로 둔다', async () => {
+    const id = await message();
+    relay.existing.add(`${OTHER_ISSUE.name}|PL11|${RUN}-OI2`);
+    build = async () => [otherIssue(`${RUN}-OI2`)];
+
+    await runner.tick();
+
+    expect(await stateOf(id)).toMatchObject({
+      status_code: 'FAILED',
+      last_error_message: `중계 표 ${OTHER_ISSUE.name} 에 같은 번호의 건(PL11|${RUN}-OI2)이 이미 있다`,
+    });
+    expect(relay.inserted).toEqual([]);
+    expect(await rowsOf(id)).toEqual([]);
   });
 
   it('보낼 행이 없으면 바로 완료한다', async () => {
