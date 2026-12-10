@@ -163,7 +163,8 @@ describe('계약 커버리지', () => {
     // 검사 기준 준비 상태 `inspection-plans:readiness`(사용자 결정 2026-12-09): 679 → 680.
     // 자동 보충 지금 실행 `:run`(omf-all-around#230 후속): 680 → 681.
     // W/O 자재 넘김 받을 수 있는 W/O `transfer-targets`(사용자 결정 2026-12-10): 681 → 682.
-    expect(registry.size).toBe(682);
+    // 자동 보충 켜고 끄기 `…/auto`(사용자 결정 2026-12-10): 682 → 683.
+    expect(registry.size).toBe(683);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

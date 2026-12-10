@@ -6,7 +6,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { userOf } from './replenishment-item.controller';
 import { ReplenishmentRunService, ReplenishmentRunView } from './replenishment-run.service';
-import { ReplenishmentSettingService, ReplenishmentWarehouseSettingUpdate } from './replenishment-setting.service';
+import { ReplenishmentAutoUpdate, ReplenishmentSettingService, ReplenishmentWarehouseSettingUpdate } from './replenishment-setting.service';
 
 /** 지금 실행은 창고 하나지만 관리 품목·출고 자재 창고가 많으면 기본 5초를 넘을 수 있다. */
 const RUN_NOW_TRANSACTION = { timeout: 30_000, maxWait: 5_000 };
@@ -35,6 +35,19 @@ export class ReplenishmentSettingController {
   ) {
     const appUserId = userOf(request);
     return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.settings.update(tx, warehouseId, body, appUserId));
+  }
+
+  /** 정해진 시각 실행 켜고 끄기 — 「지금 한 번 실행하고 내일부터」는 지금 실행과 같은 시간을 쓴다. */
+  @Put('warehouses/:warehouseId/auto')
+  @Contract('PUT /logistics/replenishment-settings/warehouses/{warehouseId}/auto')
+  async setAuto(@Req() request: Request, @Param('warehouseId', ParseIntPipe) warehouseId: number, @Body() body: ReplenishmentAutoUpdate) {
+    const appUserId = userOf(request);
+    const outcome = await this.idempotency.run(
+      idempotencyContextOf(request, HttpStatus.OK),
+      (tx) => this.settings.setAuto(tx, warehouseId, body, appUserId),
+      RUN_NOW_TRANSACTION,
+    );
+    return outcome.body;
   }
 
   /**

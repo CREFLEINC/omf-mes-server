@@ -98,10 +98,15 @@ export class ReplenishmentRunner implements OnApplicationBootstrap, OnApplicatio
       }),
     ]);
     const runTimeOf = new Map(settings.map((s) => [s.warehouse_id, s.run_time]));
+    // 창고마다 켠 것만 돈다(사용자 결정 2026-12-10) — 설정 행이 없으면 꺼짐, 「내일부터」로 켠 창고는 오늘 돌지 않는다.
+    const switchedOn = new Set(
+      settings.filter((s) => s.auto_enabled && s.auto_from !== null && s.auto_from.toISOString().slice(0, 10) <= today).map((s) => s.warehouse_id),
+    );
     const ranToday = new Set(runs.map((r) => r.warehouse_id));
     let ran = 0;
     for (const warehouseId of warehouseIds) {
       if (this.stopping) break;
+      if (!switchedOn.has(warehouseId)) continue;
       if (!isDue(clock, runTimeOf.get(warehouseId) ?? plantDefault.runTime, ranToday.has(warehouseId))) continue;
       // 30초마다 리스를 늘린다 — 남이 가져갔으면 이 회차를 접는다(다른 인스턴스가 이어 돈다).
       if (!(await this.keepLease())) break;
