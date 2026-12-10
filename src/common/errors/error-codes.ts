@@ -110,6 +110,8 @@ export const ERROR_CODE = {
   TRACE_EXPORT_TOO_LARGE: 'TRACE_EXPORT_TOO_LARGE',
   // 자동 보충 지금 실행 — 같은 생산 창고의 실행(정해진 시각·다른 지금 실행)이 돌고 있다(409 · 끝난 뒤 다시 누르면 된다).
   REPLENISHMENT_RUNNING: 'REPLENISHMENT_RUNNING',
+  // 자동 보충을 「오늘부터」 켜려는데 오늘 실행 시각이 이미 지났다(409 · 「지금 한 번 실행하고 내일부터」나 「내일부터」를 고른다).
+  REPLENISHMENT_RUN_TIME_PASSED: 'REPLENISHMENT_RUN_TIME_PASSED',
 } as const;
 
 /** 계약에 없는 응답이라 봉투만 맞춰 내보내는 자리. 근거: 계약에 5xx 정의가 없다. */

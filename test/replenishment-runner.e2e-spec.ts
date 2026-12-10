@@ -66,10 +66,10 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1', HANOI);
     fx.ids.p2 = await fx.plant('P2', SEOUL);
-    for (const key of ['PROD', 'PROD2', 'PROD3', 'PROD4', 'BROKEN', 'MAT', 'MAT2', 'OFF']) w[key] = await fx.warehouse(fx.ids.p1, key);
+    for (const key of ['PROD', 'PROD2', 'PROD3', 'PROD4', 'PROD5', 'PROD6', 'PROD7', 'BROKEN', 'MAT', 'MAT2', 'OFF']) w[key] = await fx.warehouse(fx.ids.p1, key);
     for (const key of ['SPROD', 'SMAT']) w[key] = await fx.warehouse(fx.ids.p2, key);
     await prisma.warehouse.update({ where: { warehouse_id: w.OFF.warehouseId }, data: { is_active: false } });
-    await fx.department('D1', ['PROD', 'PROD2', 'PROD3', 'PROD4', 'BROKEN'].map((k) => w[k].warehouseId));
+    await fx.department('D1', ['PROD', 'PROD2', 'PROD3', 'PROD4', 'PROD5', 'PROD6', 'PROD7', 'BROKEN'].map((k) => w[k].warehouseId));
     await fx.department('D2', [w.SPROD.warehouseId]);
     // 생산창고가 아니게 된 창고(FR-036) — 관리 품목이 있어도 돌지 않는다.
     await prisma.warehouse.update({ where: { warehouse_id: w.PROD4.warehouseId }, data: { warehouse_type_code: 'GENERAL' } });
@@ -101,7 +101,15 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     await managed('PROD4', 'Z', 50, 100, 'MAT');
     await managed('BROKEN', 'Z', 50, 100, 'MAT');
     await managed('SPROD', 'X', 50, 100, 'SMAT');
-    await prisma.replenishment_warehouse_setting.create({ data: { warehouse_id: w.PROD3.warehouseId, run_time: '07:00' } });
+    // 정해진 시각 실행은 창고마다 켠다(사용자 결정 2026-12-10). PROD5 는 꺼 둔 행 · PROD6 은 3일부터 · PROD7 은 행이 없다(꺼짐).
+    const setting = (warehouse: string, from: string | null, runTime: string | null = null) =>
+      prisma.replenishment_warehouse_setting.create({
+        data: { warehouse_id: w[warehouse].warehouseId, run_time: runTime, auto_enabled: from !== null, auto_from: from === null ? null : new Date(`${from}T00:00:00Z`) },
+      });
+    for (const key of ['PROD', 'PROD2', 'PROD4', 'BROKEN', 'SPROD']) await setting(key, DAY1);
+    await setting('PROD3', DAY1, '07:00');
+    await setting('PROD5', null);
+    await setting('PROD6', DAY3);
     // 서울 공장 기본 시각 04:00(정책) — 하노이 01:00:30 은 서울 03:00:30 이라 아직이다.
     await prisma.operation_policy.create({
       data: { policy_code: 'REPLENISHMENT_RUN_TIME', plant_id: fx.ids.p2, value_text: '04:00', effective_from: new Date('2026-01-01T00:00:00Z') },
@@ -176,6 +184,10 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     expect([...items].every((id) => [fx.items.X, fx.items.Z, fx.items.Y].includes(id))).toBe(true);
   });
 
+  it('창고마다 켠 것만 돈다 — 꺼 둔 창고 · 설정 행이 없는 창고 · 시작일(3일)이 아직인 창고는 1일 실행 시각이 지나도 돌지 않는다', async () => {
+    for (const warehouse of ['PROD5', 'PROD6', 'PROD7']) expect(await runsOf(warehouse)).toEqual([]);
+  });
+
   it('US5-4 들어오는 중을 더해 보충 시점 이상이면 줄이 없다, 출고 자재 창고 사용 중지 → SOURCE_INACTIVE', async () => {
     const [run] = await runsOf('PROD2');
     expect(run.replenishment_run_line.map((l) => [l.item_id, l.result_code])).toEqual([[fx.items.Y, 'SOURCE_INACTIVE']]);
@@ -236,6 +248,11 @@ describe('생산 창고 자동 보충 러너 (e2e)', () => {
     await runner().tick(at(DAY3, '01:00:30'));
     expect((await runsOf('PROD')).map((r) => day(r.run_date))).toEqual([DAY1, DAY3]);
     expect((await runsOf('PROD')).map((r) => day(r.run_date))).not.toContain(DAY2);
+  });
+
+  it('시작일이 된 창고는 그날부터 돈다 — 3일부터로 켠 창고는 3일에 돌고, 꺼진 창고는 여전히 돌지 않는다', async () => {
+    expect((await runsOf('PROD6')).map((r) => day(r.run_date))).toEqual([DAY3]);
+    for (const warehouse of ['PROD5', 'PROD7']) expect(await runsOf(warehouse)).toEqual([]);
   });
 
   it('SC-005 두 러너가 같은 순간 tick — 창고마다 기록 하나, 요청 한 벌', async () => {

@@ -54,6 +54,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /logistics/replenishment-settings': ['W-02-12'],
   'PUT /logistics/replenishment-settings/warehouses/{warehouseId}': ['W-02-12'],
   'POST /logistics/replenishment-settings/warehouses/{warehouseId}:run': ['W-02-12'],
+  // 자동 보충 켜고 끄기 — 실행 시각과 같은 설정 행이다(사용자 결정 2026-12-10 · 권한은 W-02-12).
+  'PUT /logistics/replenishment-settings/warehouses/{warehouseId}/auto': ['W-02-12'],
   // 쓸 수 있는 양 — W-02-10 품목 줄의 남은 수량(omf-all-around#232).
   'GET /logistics/material-issue-requests/free-stock': ['W-02-10'],
 

@@ -16,7 +16,7 @@ export type RunTrigger = { code: 'SCHEDULED' } | { code: 'MANUAL'; appUserId: nu
 export const SCHEDULED_TRIGGER: RunTrigger = { code: 'SCHEDULED' };
 
 /** 같은 창고가 돌고 있을 때 지금 실행이 물러나는 409 — 실패 기록을 남기지 않는다(돈 적이 없다). */
-class ReplenishmentRunning extends ContractException {
+export class ReplenishmentRunning extends ContractException {
   constructor() {
     super(HttpStatus.CONFLICT, [
       { scope: 'screen', code: ERROR_CODE.REPLENISHMENT_RUNNING, message: '이 생산 창고의 자동 보충이 지금 돌고 있습니다. 끝난 뒤 다시 실행하세요.' },
