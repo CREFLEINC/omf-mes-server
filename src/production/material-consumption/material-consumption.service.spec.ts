@@ -64,6 +64,8 @@ interface StubOptions {
   lot?: { item_id: bigint; status_code: string } | null;
   receiptLines?: Row[];
   session?: Row | null;
+  /** 트랜잭션 안에서 세션이 이미 지워졌는가(작업 시작 취소가 먼저 끝남 · omf-all-around#484). */
+  sessionGoneInTx?: boolean;
   replaced?: Row | null;
   worker?: boolean;
   /** Routing 「투입 스캔 사용」(피처 017) — 기본 켜짐. */
@@ -94,6 +96,7 @@ function stub(options: StubOptions = {}) {
       return Promise.resolve([{ finalized: false }]);
     },
     work_order_close_adjustment: { count: () => Promise.resolve(options.received?.inTransaction ?? 0) },
+    work_session: { count: () => Promise.resolve(options.sessionGoneInTx === true ? 0 : 1) },
     // 지연 입력 계보(#166) — 이 시각 이후 실적이 없다.
     production_result: { findMany: () => Promise.resolve([]) },
     material_consumption: {
@@ -378,6 +381,23 @@ describe('자재 투입 등록 (I-10 PR ②)', () => {
     const caught = await harness.service.create(body({ workSessionId: 7 }), context()).catch((e: unknown) => e);
 
     expect(errorsOf(caught)).toMatchObject([{ field: 'workSessionId', code: ERROR_CODE.INVALID }]);
+  });
+
+  it('트랜잭션 안에서 세션이 이미 지워졌으면(작업 시작 취소가 먼저) 400 STATE_LOCKED 이고 넣지 않는다', async () => {
+    const harness = stub({ session: { work_order_id: BigInt(WORK_ORDER) }, sessionGoneInTx: true });
+
+    const caught = await harness.service.create(body({ workSessionId: 7 }), context()).catch((e: unknown) => e);
+
+    expect(errorsOf(caught)).toMatchObject([{ field: 'workSessionId', code: ERROR_CODE.STATE_LOCKED }]);
+    expect(harness.created).toEqual([]);
+  });
+
+  it('세션이 살아 있으면 그 세션으로 넣는다', async () => {
+    const harness = stub({ session: { work_order_id: BigInt(WORK_ORDER) } });
+
+    await harness.service.create(body({ workSessionId: 7 }), context());
+
+    expect(harness.created[0]).toMatchObject({ work_session_id: 7n });
   });
 
   it('idempotency_key 컬럼에 헤더 값을 그대로 넣는다', async () => {

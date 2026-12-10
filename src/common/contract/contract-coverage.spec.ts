@@ -166,7 +166,8 @@ describe('계약 커버리지', () => {
     // 자동 보충 켜고 끄기 `…/auto`(사용자 결정 2026-12-10): 682 → 683.
     // 자동 보충 기록 `…/history`(사용자 결정 2026-12-10): 683 → 684.
     // 0시 자동 배포 켜고 끄기 GET · PUT(사용자 결정 2026-12-10): 684 → 686.
-    expect(registry.size).toBe(686);
+    // 작업 시작 취소 `:cancel-start`(omf-all-around#484): 686 → 687.
+    expect(registry.size).toBe(687);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

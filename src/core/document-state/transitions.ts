@@ -387,6 +387,9 @@ export const TRANSITIONS: TransitionRegistry = {
     // 열린 세션 없이 중단된 W/O 는 작업 시작이 `work-order-resume` 을 먼저 적용한 뒤 이 전이를 탄다(`work-session.service.ts`).
     'work-session-start': { from: ['RELEASED', 'IN_PROGRESS'], to: 'IN_PROGRESS',
       sourceOperation: 'POST /production/work-sessions' },
+    // 잘못 시작한 첫 세션을 지우고 «시작 전»으로 되돌린다 — 기록이 없을 때만(omf-all-around#484 · `work-session-cancel-start.service.ts`).
+    'work-session-cancel-start': { from: ['IN_PROGRESS'], to: 'RELEASED',
+      sourceOperation: 'POST /production/work-sessions/{workSessionId}:cancel-start' },
   },
 
   /**

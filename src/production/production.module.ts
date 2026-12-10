@@ -53,6 +53,7 @@ import { CloseAdjustmentController } from './work-order/close-adjustment/close-a
 import { WipInputConfirmController } from './work-order/wip-input-confirm/wip-input-confirm.controller';
 import { WipInputConfirmService } from './work-order/wip-input-confirm/wip-input-confirm.service';
 import { CloseAdjustmentService } from './work-order/close-adjustment/close-adjustment.service';
+import { WorkSessionCancelStartService } from './work-session/work-session-cancel-start.service';
 import { WorkSessionEndService } from './work-session/work-session-end.service';
 import { WorkSessionEventService } from './work-session/work-session-event.service';
 import { WorkSessionQueryService } from './work-session/work-session-query.service';
@@ -138,6 +139,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkSessionQueryService,
     WorkSessionService,
     WorkSessionEndService,
+    WorkSessionCancelStartService,
     WorkSessionEventService,
     WorkSessionWorkerService,
     PrecheckDecisionQueryService,
