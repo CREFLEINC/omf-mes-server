@@ -17,6 +17,7 @@ export const PICKING_LINE_INCLUDE = {
   item: { select: { item_code: true, item_name: true, shelf_life_days: true } },
   lot: { select: { lot_no: true, expiry_date: true, manufactured_at: true } },
   location: { select: { location_code: true } },
+  material_issue_request_line: { select: { required_qty: true, package_qty: true } },
 } as const;
 
 export type PickingOrderRow = Prisma.picking_orderGetPayload<object>;
@@ -50,6 +51,8 @@ export interface PickingLineView {
   lotId: number;
   locationId: number;
   plannedQty: number;
+  requiredQty: number | null;
+  packageQty: number | null;
   pickedQty: number;
   uomId: number;
   inventoryReservationId: number | null;
@@ -133,6 +136,8 @@ export function pickingLineView(
     lotId: Number(row.lot_id),
     locationId: Number(row.location_id),
     plannedQty: Number(row.planned_qty),
+    requiredQty: optionalQty(row.material_issue_request_line?.required_qty ?? null),
+    packageQty: optionalQty(row.material_issue_request_line?.package_qty ?? null),
     pickedQty: Number(row.picked_qty),
     uomId: Number(row.uom_id),
     inventoryReservationId:
@@ -214,4 +219,8 @@ function sortKey(line: RankLine): number | null {
   const value =
     line.item.shelf_life_days === null ? line.lot.manufactured_at : line.lot.expiry_date;
   return value === null ? null : value.getTime();
+}
+
+function optionalQty(value: Prisma.Decimal | null): number | null {
+  return value === null ? null : Number(value);
 }

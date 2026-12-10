@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { DocumentStateService } from '../document-state';
 import { PickingHandoverNotifier } from '../picking';
 import { availableQty, lockPairs, pairKey, plannedLines, sumPlanned } from './planned-stock';
+import { fitToPackage, itemPackages, type ItemPackage } from './package-rounding';
 import { MaterialIssueReleaser } from './release-request';
 import { recordRequestAudit } from './request-lifecycle';
 
@@ -51,6 +52,8 @@ export interface CappedLine {
   requested: Prisma.Decimal;
   shortage: Prisma.Decimal;
   freeQty: Prisma.Decimal;
+  /** 소포장 배수로 맞춰 요청이 필요 수량보다 커진 줄만 — 요청 줄의 `required_qty`·`package_qty`. */
+  packageQty?: Prisma.Decimal | null;
 }
 
 export interface ReplenishmentCreated {
@@ -73,6 +76,7 @@ export function planLines(
   lines: readonly ReplenishmentLine[],
   available: ReadonlyMap<string, Prisma.Decimal>,
   planned: ReadonlyMap<string, Prisma.Decimal>,
+  packages: ReadonlyMap<bigint, ItemPackage> = new Map(),
 ): { kept: CappedLine[]; skipped: CappedLine[] } {
   const used = new Map<string, Prisma.Decimal>();
   const kept: CappedLine[] = [];
@@ -80,8 +84,12 @@ export function planLines(
   for (const line of lines) {
     const key = pairKey(line.sourceWarehouseId, line.itemId);
     const free = Prisma.Decimal.max((available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO).minus(used.get(key) ?? ZERO), ZERO);
-    const requested = Prisma.Decimal.min(line.requestedQty, free);
-    const row = { line, requested, shortage: line.requestedQty.minus(requested), freeQty: free };
+    // 소포장 배수로 맞춘 양을 가용에서 자른다. 부족은 필요 수량 기준이다 — 맞춤 때문에 부족이 생기지 않는다.
+    const fit = fitToPackage(line.requestedQty, line.uomId, packages.get(line.itemId));
+    const requested = Prisma.Decimal.min(fit.requestedQty, free);
+    const shortage = Prisma.Decimal.max(line.requestedQty.minus(requested), ZERO);
+    const packageQty = fit.packageQty !== null && requested.greaterThan(line.requestedQty) ? fit.packageQty : null;
+    const row = { line, requested, shortage, freeQty: free, packageQty };
     if (requested.lte(0)) {
       skipped.push(row);
       continue;
@@ -107,7 +115,8 @@ export class ReplenishmentCreator {
       availableQty(tx, sources, itemIds),
       plannedLines(tx, { warehouseIds: sources, itemIds }).then(sumPlanned),
     ]);
-    const { kept, skipped } = planLines(input.lines, available, planned);
+    const packages = await itemPackages(tx, itemIds, input.issueWorkDate);
+    const { kept, skipped } = planLines(input.lines, available, planned, packages);
 
     const result: ReplenishmentCreated = { requests: [], skippedLines: skipped };
     for (const [index, sourceWarehouseId] of sources.entries()) {
@@ -152,12 +161,14 @@ export class ReplenishmentCreator {
     });
     const id = header.material_issue_request_id;
     await tx.material_issue_request_line.createMany({
-      data: rows.map(({ line, requested, shortage }, index) => ({
+      data: rows.map(({ line, requested, shortage, packageQty }, index) => ({
         material_issue_request_id: id,
         line_no: index + 1,
         item_id: line.itemId,
         requested_qty: requested,
         shortage_qty: shortage,
+        required_qty: packageQty == null ? null : line.requestedQty,
+        package_qty: packageQty ?? null,
         uom_id: line.uomId,
         created_by: actor,
       })),

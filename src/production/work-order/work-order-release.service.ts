@@ -6,6 +6,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { LotRegistryService, nextMesLotNos, PRODUCTION_LOT_TYPE, Tx, WIP_LOT_TYPE } from '../../core/lot';
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
 import { NumberingService } from '../../core/numbering';
+import { fitLinesToPackage } from '../../core/material-issue/package-rounding';
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
 import { isLastOperation } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -86,7 +87,8 @@ export class WorkOrderReleaseService {
   }
 
   private async issuePlan(plan: ReleasePlan, issueRequestNo: string): Promise<IssuePlan> {
-    const lines = plan.materials.lines;
+    // 통째 출고(대기 요청)는 이 길을 타지 않는다 — 통째로 나가 분할이 없어 소포장에 맞추지 않는다.
+    const lines = await fitLinesToPackage(this.prisma, plan.materials.lines, plan.plantToday);
     const picking = await planPicking(this.prisma, this.numbering, {
       plantId: plan.plan.production_order.plant_id,
       demands: lines.map((line) => ({

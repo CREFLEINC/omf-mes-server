@@ -30,6 +30,9 @@ export interface MaterialIssueLine {
   item_id: bigint;
   requested_qty: Prisma.Decimal;
   uom_id: bigint;
+  /** 소포장 배수로 맞춘 줄만 — 맞추기 전 필요 수량과 쓴 소포장 크기(`core/material-issue/package-rounding`). */
+  required_qty?: Prisma.Decimal | null;
+  package_qty?: Prisma.Decimal | null;
 }
 
 /**

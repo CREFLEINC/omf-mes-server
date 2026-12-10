@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { loadStockUomTable, toStockUom } from '../../core/bom';
+import { fitToPackage, itemPackages, type PackageFit } from '../../core/material-issue/package-rounding';
 import { usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
@@ -69,11 +70,12 @@ export class MaterialIssueRequestService {
     appUserId: number,
   ): Promise<PlannedCreateResult> {
     const { plantId, responsibleWorkerId } = await this.assertCreatable(requested);
-    const input = await this.inStockUom(requested, plantId);
+    const inStock = await this.inStockUom(requested, plantId);
     // 생산 창고를 쓰는 공장은 생산 창고 → 생산 현장 요청이다(FR-011). 아니면 이 기능 전 경로 그대로(FR-009a).
     if (this.planned !== undefined && (await usesProductionWarehouses(this.prisma, plantId))) {
-      return this.planned.create(input, appUserId, plantId);
+      return this.planned.create(inStock, appUserId, plantId);
     }
+    const { input, fits } = await this.fittedToPackage(inStock, plantId);
     if (input.destinationLocationId == null) {
       throw one(field('destinationLocationId', ERROR_CODE.REQUIRED, '도착 위치를 골라야 합니다.'));
     }
@@ -92,7 +94,7 @@ export class MaterialIssueRequestService {
       periodDate: input.businessDate,
       assignedWorkerId: responsibleWorkerId,
     });
-    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, no, picking, appUserId));
+    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, fits, no, picking, appUserId));
     return { ...detail, requests: [detail.materialIssueRequest] };
   }
 
@@ -117,10 +119,30 @@ export class MaterialIssueRequestService {
     return { ...input, lines };
   }
 
+  /**
+   * 요청 수량을 품목 소포장 배수로 맞춘다 — 피킹 배정 «전»이라 계획·출고 수량이 맞춘 요청과 같아진다.
+   * 생산 창고 공장의 요청(통째 출고)은 이 앞에서 갈라져 맞추지 않는다.
+   */
+  private async fittedToPackage(
+    input: MaterialIssueRequestCreate,
+    plantId: bigint,
+  ): Promise<{ input: MaterialIssueRequestCreate; fits: PackageFit[] }> {
+    const plant = await this.prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
+    const packages = await itemPackages(this.prisma, input.lines.map((line) => BigInt(line.itemId)), localDate(new Date(), plant.timezone_code));
+    const fits = input.lines.map((line) =>
+      fitToPackage(new Prisma.Decimal(line.requestedQty), BigInt(line.uomId), packages.get(BigInt(line.itemId))),
+    );
+    return {
+      input: { ...input, lines: input.lines.map((line, index) => ({ ...line, requestedQty: fits[index].requestedQty.toNumber() })) },
+      fits,
+    };
+  }
+
   /** 헤더 → 라인 → 같은 트랜잭션에서 되읽기(§4-1 ②③④ · 상세 매퍼는 PR ② 것 그대로다). */
   private async write(
     tx: Prisma.TransactionClient,
     input: MaterialIssueRequestCreate,
+    fits: readonly PackageFit[],
     issueRequestNo: string,
     picking: PickingPlan,
     appUserId: number,
@@ -149,6 +171,8 @@ export class MaterialIssueRequestService {
         bom_component_id: line.bomComponentId ?? null,
         item_id: line.itemId,
         requested_qty: line.requestedQty,
+        required_qty: fits[index].requiredQty,
+        package_qty: fits[index].packageQty,
         // 발행은 0 으로 만든다 — 올리는 것은 출고 전기다(P-16 · 046 해소).
         uom_id: line.uomId,
         created_by: appUserId,

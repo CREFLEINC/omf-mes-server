@@ -26847,6 +26847,26 @@
       "minimum": 0,
       "description": "0 일 수 있다 — 생산 창고의 쓸 수 있는 양이 없어 전부 부족(shortageQty)으로 만든 줄. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
      },
+     "requiredQty": {
+      "x-source-column": "required_qty",
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 250,
+      "description": "요청 수량을 품목 소포장 배수로 맞추기 전 필요 수량(재고 단위). 맞춘 줄만 있고 맞추지 않은 줄(소포장 정보 없음·LOT 통째 출고·이전 줄)은 null — 화면이 「필요 250 EA → 요청 300 EA」를 보인다."
+     },
+     "packageQty": {
+      "x-source-column": "package_qty",
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 100,
+      "description": "요청 수량을 맞출 때 쓴 소포장 크기 = 품목 LOT 기본 크기 ÷ LOT 당 패키징 수량(재고 단위). requiredQty 와 함께 있거나 함께 null."
+     },
      "issuedQty": {
       "x-source-column": "issued_qty",
       "type": "number",
@@ -27117,6 +27137,24 @@
       "type": "number",
       "exclusiveMinimum": 0,
       "example": 100
+     },
+     "requiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 250,
+      "description": "이 줄이 나온 출고 요청 줄의 requiredQty — 소포장 배수로 맞추기 전 필요 수량. 맞추지 않은 요청이면 null. PDA 가 「소포장 단위 100 EA에 맞춘 수량입니다(필요 250 EA)」를 보인다."
+     },
+     "packageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 100,
+      "description": "이 줄이 나온 출고 요청 줄의 packageQty — 요청을 맞출 때 쓴 품목 소포장 크기. 실제 LOT 봉지 크기와 다를 수 있다(분할은 LOT 봉지를 따른다)."
      },
      "pickedQty": {
       "x-source-column": "picked_qty",
