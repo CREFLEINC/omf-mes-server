@@ -18,8 +18,10 @@ const WORK_ORDER_KEYS = new Set([ISSUED_LOTS, TRANSFER_TARGETS, CLOSE_ADJUSTMENT
 
 /**
  * 반납 입고(피처 019 · POP P-01-03 · PDA M-01-15). 공장 범위 — LOT·W/O·위치는 서비스가 단말 공장으로 좁힌다.
- * POP 은 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말만 연다(FR-006 · D-4) — 화면 목록
- * (`terminal-accessible-screens.ts` 의 P-01-03)과 같은 축이다. 꺼진 POP 은 403(조치를 알린다). PDA 는 단말 종류만 본다.
+ * POP 은 «창고가 지정된» 단말만 연다(사용자 결정 2026-12-10 · 화면 목록의 P-01-03 과 같은 축 · 창고 종류는 가리지 않는다).
+ * 받는 창고는 지금처럼 LOT 의 출고 생산창고다 — 단말 창고와 같을 필요가 없다(사용자 결정 2026-12-10 「가」). 창고 없는 POP 은
+ * 403(조치를 알린다). PDA 는 단말 종류만 본다.
+ * 반납 처리(피처 020 · P-02-16) 네 키는 생산 현장 화면이라 공정 매핑 「반납 가능」(`can_return_material`)으로 연다.
  * 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
  */
 export const TERMINAL_MATERIAL_RETURN_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
@@ -64,11 +66,13 @@ export async function assertTerminalMaterialReturnScope(
 ): Promise<void> {
   if (!TERMINAL_MATERIAL_RETURN_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
   const workOrderId = WORK_ORDER_KEYS.has(key) ? await plantWorkOrder(prisma, request.params.workOrderId, terminal) : null;
-  if (terminal.terminalTypeCode === 'POP') {
+  if (terminal.terminalTypeCode === 'POP' && !WORK_ORDER_KEYS.has(key)) {
+    if ((terminal.warehouseId ?? null) === null) throw warehouseDenied();
+  } else if (terminal.terminalTypeCode === 'POP') {
     const open = await canReturnMaterial(prisma, terminal);
     // 출고 LOT 조회는 그 W/O 공정 매핑의 「자재 투입」으로도 연다(P-02-03 미투입 목록 · 피처 020 FR-022).
     if (!open && !(key === ISSUED_LOTS && workOrderId !== null && await inputMapped(prisma, workOrderId, terminal))) {
-      throw flagDenied(WORK_ORDER_KEYS.has(key) ? '반납 처리' : '반납 입고');
+      throw flagDenied('반납 처리');
     }
   }
   if (key.startsWith('GET ')) return;
@@ -83,7 +87,7 @@ export async function assertTerminalMaterialReturnScope(
 }
 
 /**
- * 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말인가 — 반납 입고(P-01-03)·반납 처리(P-02-16)를 연다.
+ * 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말인가 — 반납 처리(P-02-16)를 연다.
  * 단말 단위 기능이다(공정마다 가르지 않는다 · 피처 020 spec FR-014). 마감 ∧ 최종 마감 전 W/O 읽기(`terminal-read-policy.ts`)와
  * W/O 목록(`workOrderListWhere`)도 같은 축으로 본다(피처 020 계약 §7).
  */
@@ -128,6 +132,14 @@ function flagDenied(work: string): ContractException {
   return new ContractException(HttpStatus.FORBIDDEN, [{
     scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED,
     message: `이 단말에는 ${work} 권한이 없습니다. 관리웹 시스템 관리 › 단말기-공정 매핑에서 이 단말 공정의 「반납 가능」을 켜세요.`,
+  }]);
+}
+
+/** 반납 입고(P-01-03)는 창고 화면이다 — 창고가 없는 POP 이면 관리자가 단말에 창고를 지정해야 한다. */
+function warehouseDenied(): ContractException {
+  return new ContractException(HttpStatus.FORBIDDEN, [{
+    scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED,
+    message: '이 단말에는 반납 입고 권한이 없습니다. 관리웹 시스템 관리 › 단말 관리에서 이 단말에 창고를 지정하세요.',
   }]);
 }
 

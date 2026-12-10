@@ -35,6 +35,8 @@ export class MaterialReturnFixture {
   cookie: string[] = [];
   pop!: TerminalSession;
   popOff!: TerminalSession;
+  /** 자재 창고가 지정된 POP · 공정 매핑 없음(창고 POP · 사용자 결정 2026-12-10). */
+  warehousePop!: TerminalSession;
   foreignPop!: TerminalSession;
   pda!: TerminalSession;
   readonly ids = {
@@ -120,18 +122,22 @@ export class MaterialReturnFixture {
       () => p.production_line.create({ data: { plant_id: this.ids.plant, line_code: `${X}-LN`, line_name: '반납검사라인', name_vi: 'Dây chuyền kiểm tra' } }))).production_line_id;
 
     await this.makeUser();
-    this.pop = await this.terminal('POP1', 'POP', this.ids.plant, true);
+    // 반납 입고는 창고가 지정된 POP 만 연다 — 「반납 가능」 POP 에도 창고를 둔다. POP2 는 창고 없음 · 「반납 가능」 꺼짐(반납 입고·처리 모두 403).
+    this.pop = await this.terminal('POP1', 'POP', this.ids.plant, true, this.ids.g);
     this.popOff = await this.terminal('POP2', 'POP', this.ids.plant, false);
-    this.foreignPop = await this.terminal('POP3', 'POP', this.ids.plant2, true);
+    this.foreignPop = await this.terminal('POP3', 'POP', this.ids.plant2, true, this.ids.foreignG);
+    this.warehousePop = await this.terminal('POP4', 'POP', this.ids.plant, null, this.ids.material);
     this.pda = await this.terminal('PDA1', 'MOBILE', this.ids.plant, false);
   }
 
-  /** 단말 하나 — POP 은 공정 매핑을 달고 `returnable` 이면 「반납 가능」을 켠다. */
-  async terminal(code: string, type: 'MOBILE' | 'POP', plantId: bigint, returnable: boolean): Promise<TerminalSession> {
+  /** 단말 하나 — POP 은 공정 매핑을 달고 `returnable` 이면 「반납 가능」을 켠다(`null` 이면 공정 매핑 없음). `warehouseId` 는 단말 창고. */
+  async terminal(code: string, type: 'MOBILE' | 'POP', plantId: bigint, returnable: boolean | null, warehouseId?: bigint): Promise<TerminalSession> {
     const p = this.prisma;
-    const terminal = (await p.terminal.findFirst({ where: { terminal_code: `${MR_PREFIX}-${code}` } }))
-      ?? await p.terminal.create({ data: { terminal_code: `${MR_PREFIX}-${code}`, plant_id: plantId, terminal_type_code: type, status_code: 'RUNNING' } });
-    if (type === 'POP' && (await p.terminal_process.findFirst({ where: { terminal_id: terminal.terminal_id } })) === null) {
+    const found = await p.terminal.findFirst({ where: { terminal_code: `${MR_PREFIX}-${code}` } });
+    const terminal = found !== null
+      ? await p.terminal.update({ where: { terminal_id: found.terminal_id }, data: { warehouse_id: warehouseId ?? null } })
+      : await p.terminal.create({ data: { terminal_code: `${MR_PREFIX}-${code}`, plant_id: plantId, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId ?? null } });
+    if (type === 'POP' && returnable !== null && (await p.terminal_process.findFirst({ where: { terminal_id: terminal.terminal_id } })) === null) {
       await p.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: this.ids.process, can_print_label: true, can_return_material: returnable } });
     }
     const worker = (await p.worker.findFirst({ where: { worker_no: `${MR_PREFIX}-W-${code}` } }))

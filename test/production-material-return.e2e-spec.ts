@@ -13,7 +13,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { allocateStock } from '../src/core/picking';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { MR_PREFIX as MR, MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
+import { MR_PREFIX as MR, MaterialReturnFixture, RETURNS, type TerminalSession } from './support/material-return-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
@@ -145,14 +145,32 @@ describe('반납 입고 (e2e)', () => {
       expect(response.body.lines.map((line: { putawayTaskId?: number }) => line.putawayTaskId)).toEqual(tasks.map((task) => Number(task.putaway_task_id)));
     });
 
-    it('US1-6·Q5 「반납 가능」이 꺼진 POP 은 403(조회·등록 모두), 남의 공장 POP 은 이 공장 LOT 을 못 찾는다', async () => {
+    it('US1-6·Q5 창고가 없는 POP 은 403(조회·등록 모두 · 「반납 가능」이 켜져 있어도), 남의 공장 POP 은 이 공장 LOT 을 못 찾는다', async () => {
       const a = await issued(40);
       const lookup = await fx.lookup(a.lotNo, fx.popOff).expect(403);
-      expect(lookup.body.errors[0].message).toContain('반납 가능');
+      expect(lookup.body.errors[0].message).toContain('창고를 지정하세요');
+      const flagOnly = await fx.terminal('POP5', 'POP', fx.ids.plant, true);
+      await fx.lookup(a.lotNo, flagOnly).expect(403);
       await fx.receive([{ lotId: a.lotId, returnQty: 1 }], fx.popOff).expect(403);
       await fx.lookup(a.lotNo, fx.foreignPop).expect(404);
       await fx.receive([{ lotId: a.lotId, returnQty: 1 }], fx.foreignPop).expect(400);
       expect(await fx.onHand(a.lotId)).toEqual([]);
+    });
+
+    it('창고 POP(자재 창고 · 공정 매핑 없음)은 반납 입고를 쓴다 — 받는 곳은 LOT 의 출고 생산창고 그대로, 반납 처리(P-02-16)는 「반납 가능」이 없어 403 (사용자 결정 2026-12-10)', async () => {
+      const a = await issued(40);
+      const screens = async (terminal: TerminalSession) => (await fx.http().get(`/api/mdm/terminals/${String(terminal.terminalId)}/accessible-screens`)
+        .set('Authorization', `Bearer ${terminal.token}`).expect(200)).body.screenCodes as string[];
+      expect(await screens(fx.warehousePop)).toContain('P-01-03');
+      expect(await screens(fx.warehousePop)).not.toContain('P-02-16');
+      expect(await screens(fx.popOff)).not.toContain('P-01-03');
+      await fx.lookup(a.lotNo, fx.warehousePop).expect(200);
+      const received = await fx.receive([{ lotId: a.lotId, returnQty: 5 }], fx.warehousePop).expect(201);
+      expect(received.body).toMatchObject({ terminalKindCode: 'POP', destinationWarehouseId: Number(fx.ids.g) });
+      // 반납 처리 키는 단말 공장의 배포된 W/O 만 본다 — 배포해 두고 플래그로 막히는지 본다.
+      await prisma.work_order.update({ where: { work_order_id: a.workOrderId }, data: { released_at: new Date() } });
+      const processing = await fx.as(fx.http().get(`/api/production/work-orders/${String(a.workOrderId)}/issued-lots`), fx.warehousePop).expect(403);
+      expect(processing.body.errors[0].message).toContain('「반납 가능」');
     });
 
     it('FR-007 품질·재고 상태는 LOT 의 지금 상태 그대로 — 불량 LOT 은 DEFECTIVE/ON_HOLD', async () => {
