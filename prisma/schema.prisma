@@ -2754,6 +2754,7 @@ model warehouse {
   replenishment_item              replenishment_item[]             @relation("replenishment_item_warehouse")
   replenishment_item_source       replenishment_item[]             @relation("replenishment_item_source_warehouse")
   replenishment_warehouse_setting replenishment_warehouse_setting?
+  replenishment_setting_change    replenishment_setting_change[]
   replenishment_run               replenishment_run[]
   tracking_transmission_shortage  tracking_transmission_shortage[]
   shipment_request_line           shipment_request_line[]
@@ -6204,15 +6205,38 @@ model replenishment_item {
 }
 
 /// 생산 창고별 자동 보충 실행 시각(피처 004). run_time NULL = 공장 정책, 그것도 없으면 01:00.
+/// auto_enabled · auto_from — 정해진 시각 실행을 창고마다 켜고 끈다(사용자 결정 2026-12-10). 행이 없으면 꺼짐.
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model replenishment_warehouse_setting {
-  warehouse_id BigInt    @id
-  run_time     String?   @db.VarChar(5)
-  updated_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  updated_by   BigInt?
-  version_no   Int       @default(1)
-  warehouse    warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse_id    BigInt    @id
+  run_time        String?   @db.VarChar(5)
+  updated_at      DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by      BigInt?
+  version_no      Int       @default(1)
+  auto_enabled    Boolean   @default(false)
+  auto_from       DateTime? @db.Date
+  auto_changed_at DateTime? @db.Timestamptz(6)
+  auto_changed_by BigInt?
+  warehouse       warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@schema("logistics")
+}
+
+/// 생산 창고 자동 보충 설정을 바꾼 기록 — 켬(AUTO_ON) · 끔(AUTO_OFF) · 실행 시각 변경(RUN_TIME).
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model replenishment_setting_change {
+  replenishment_setting_change_id BigInt    @id @default(autoincrement())
+  warehouse_id                    BigInt
+  change_code                     String    @db.VarChar(10)
+  start_code                      String?   @db.VarChar(10)
+  auto_from                       DateTime? @db.Date
+  run_time_before                 String?   @db.VarChar(5)
+  run_time_after                  String?   @db.VarChar(5)
+  changed_at                      DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  changed_by                      BigInt?
+  warehouse                       warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([warehouse_id, changed_at(sort: Desc)], map: "ix_replenishment_setting_change_warehouse")
   @@schema("logistics")
 }
 
