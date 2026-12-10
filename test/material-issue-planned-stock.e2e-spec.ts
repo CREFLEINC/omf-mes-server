@@ -123,7 +123,7 @@ describe('출고 예정 재고 (e2e)', () => {
     for (let round = 0; round < 8; round++) {
       const released = next() < 0.5;
       const workOrderId = await fx.workOrder({
-        plantKey: 'P1', lineId: at.lineId, operation: ops[Math.floor(next() * ops.length)],
+        plantKey: 'P1', lineId: await fx.lineBeside(at.lineId), operation: ops[Math.floor(next() * ops.length)],
         productionDate: released ? today : fx.nextWeekday('P1', 1 + Math.floor(next() * 5)),
       });
       await fx.release(workOrderId).expect(200);

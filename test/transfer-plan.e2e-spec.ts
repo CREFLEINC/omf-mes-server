@@ -1,6 +1,7 @@
 /**
- * W/O 자재 이관 예정(C안 · 사용자 결정 2026-12-10) — 받는 W/O 의 출고 예정·배포 피킹·보충 수요는 받을 이관 예정 몫
- * (예정 − 같은 두 W/O 의 실제 이관)을 뺀다. 예정을 만드는 쪽(출고 요청 배포)은 다음 PR 이라 여기서는 예정을 직접 넣는다.
+ * W/O 자재 이관 예정(C안 · 사용자 결정 2026-12-10) — 생산 창고 통째 W/O 출고 요청을 배포할 때 같은 라인 바로 앞 W/O 가 남길 양을
+ * 이 W/O 몫으로 잡고, 받는 W/O 의 출고 예정·배포 피킹·보충 수요는 그 몫(예정 − 같은 두 W/O 의 실제 이관)을 뺀다.
+ * X 소요 20 · 창고 봉지 50 이면 A 는 봉지 하나(30 남김) → B 는 출고 없음(10 남김) → C 는 봉지 하나.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -15,7 +16,7 @@ import { Scene, WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WTPL${randomUUID().slice(0, 6)}`;
 
-describe('W/O 자재 이관 예정 — 받는 W/O 충당 (e2e)', () => {
+describe('W/O 자재 이관 예정 — 같은 라인 연속 W/O 출고 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: WholeLotFixture;
@@ -59,6 +60,10 @@ describe('W/O 자재 이관 예정 — 받는 W/O 충당 (e2e)', () => {
     });
     return orders.map((order) => order.picking_line.map((line) => line.planned_qty.toNumber())).filter((order) => order.length > 0);
   }
+  const plans = (workOrderIds: bigint[]) => prisma.work_order_transfer_plan.findMany({
+    where: { to_work_order_id: { in: workOrderIds } }, orderBy: { work_order_transfer_plan_id: 'asc' },
+    select: { from_work_order_id: true, to_work_order_id: true, item_id: true, planned_qty: true, status_code: true },
+  }).then((rows) => rows.map((row) => [row.from_work_order_id, row.to_work_order_id, row.item_id, row.planned_qty.toNumber(), row.status_code]));
   /** 보내는 W/O 의 지시서를 집어 완료한다 — 그래야 실제 이관을 등록할 수 있다. */
   async function issue(workOrderId: bigint) {
     const [request] = await fx.requests(workOrderId);
@@ -78,12 +83,31 @@ describe('W/O 자재 이관 예정 — 받는 W/O 충당 (e2e)', () => {
     return new Date(date.getTime() + hour * 3_600_000).toISOString();
   };
 
+  it('주간 A · 야간 B · 다음 날 C(X 소요 20 · 봉지 50) — A 봉지 하나 · B 출고 없음(예정 30) · C 봉지 하나(예정 10). B 의 출고 예정은 0 이다', async () => {
+    const s = await fx.scene();
+    for (const [index, created] of ['2026-10-01', '2026-10-02', '2026-10-03'].entries()) await fx.lot(s.l1, 'X', 50, `${created}T0${index}:00:00Z`);
+    const a = await release(s, 'X20', day(0, 1));
+    const b = await release(s, 'X20', day(0, 13));
+    const c = await release(s, 'X20', day(1, 1));
+
+    expect(await bags(a)).toEqual([[50]]);
+    expect(await bags(b)).toEqual([]);
+    expect(await bags(c)).toEqual([[50]]);
+    expect(await plans([b, c])).toEqual([[a, b, fx.items.X, 30, 'PLANNED'], [b, c, fx.items.X, 10, 'PLANNED']]);
+    // B 요청은 배포됐고 창고에서 더 나갈 것이 없다 — 자동 보충 수요도 이 값을 쓴다.
+    const [requestB] = await fx.requests(b);
+    expect(requestB.status_code).toBe('REGISTERED');
+    const lines = await prisma.$transaction((tx) => plannedLines(tx, { itemIds: [fx.items.X] }));
+    expect(lines.find((line) => line.requestId === requestB.material_issue_request_id)?.plannedQty.toNumber()).toBe(0);
+  });
+
   it('받을 이관 예정 몫은 출고 예정과 배포 피킹에서 빠지고, 실제 이관이 등록되면 「예정 − 실제」로 준다 — 더해서 세지 않는다', async () => {
     const s = await fx.scene();
     for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(s.l1, 'X', 50, `${created}T00:00:00Z`);
     const a = await release(s, 'X20', day(0, 1));
     const b = await releaseWaiting(s, 'X20', day(0, 13));
     const [requestB] = await fx.requests(b);
+    // 예정은 직접 넣는다 — 배포가 예정을 잡는 셈은 아래 시험들이 본다.
     await prisma.work_order_transfer_plan.create({
       data: { from_work_order_id: a, to_work_order_id: b, item_id: fx.items.X, uom_id: fx.ids.uom, planned_qty: 30, material_issue_request_id: requestB.material_issue_request_id },
     });
@@ -106,8 +130,96 @@ describe('W/O 자재 이관 예정 — 받는 W/O 충당 (e2e)', () => {
     expect(await share()).toBe(10);
     expect(await planned()).toBe(0);
 
-    // 확정된 예정은 세지 않는다 — 그 뒤로는 실제 이관만이다(확정하는 쪽은 다음 PR).
+    // 확정된 예정은 세지 않는다 — 그 뒤로는 실제 이관만이다.
     await prisma.work_order_transfer_plan.updateMany({ where: { to_work_order_id: b }, data: { status_code: 'SETTLED', settled_at: new Date(), settle_reason_code: 'STEP_DONE' } });
     expect(await share()).toBeUndefined();
+  });
+  it('바로 앞 W/O 만 잇는다 — 사이 W/O 가 Y 를 쓰지 않으면 Y 는 끊기고(봉지 출고), 같은 라인이 아니면 잇지 않는다', async () => {
+    const s = await fx.scene();
+    for (let index = 0; index < 4; index += 1) {
+      await fx.lot(s.l1, 'X', 50, `2026-10-0${index + 1}T00:00:00Z`);
+      await fx.lot(s.l1, 'Y', 50, `2026-10-0${index + 1}T00:00:00Z`);
+      await fx.lot(s.l1, 'Z', 50, `2026-10-0${index + 1}T00:00:00Z`);
+    }
+    const a = await release(s, 'XYZ', day(0, 1));
+    const middle = await release(s, 'X20', day(0, 13));
+    const c = await release(s, 'XYZ', day(1, 1));
+    // A 의 X 30 남김 → 사이 W/O 출고 없음(10 남김) → C 는 X 예정 10. Y 는 사이 W/O 가 안 써서 C 가 봉지를 받는다.
+    expect(await plans([middle, c])).toEqual([[a, middle, fx.items.X, 30, 'PLANNED'], [middle, c, fx.items.X, 10, 'PLANNED']]);
+    expect(await bags(c, 'Y')).toEqual([[50]]);
+
+    const other = await fx.scene();
+    await fx.lot(other.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    const elsewhere = await release(other, 'X20', day(0, 14));
+    expect(await plans([elsewhere])).toEqual([]);
+  });
+
+  it('0시 배포는 같은 출고 작업일 안에서 W/O 계획 시작 순이다 — 요청 번호가 뒤여도 앞 W/O 봉지가 먼저 배정돼 뒤 W/O 예정이 잡힌다', async () => {
+    const s = await fx.scene();
+    await fx.lot(s.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    await fx.lot(s.l1, 'X', 50, '2026-10-02T00:00:00Z');
+    // 생산일이 멀어 둘 다 대기다. 뒤 W/O 를 먼저 배포해 요청 번호가 앞선다.
+    const later = day(10, 0).slice(0, 10);
+    const b = await release(s, 'X20', day(10, 13), later);
+    const a = await release(s, 'X20', day(10, 1), later);
+    const waiting = [...await fx.requests(b), ...await fx.requests(a)];
+    expect(waiting.map((request) => request.status_code)).toEqual(['WAITING', 'WAITING']);
+    await prisma.material_issue_request.updateMany({
+      where: { material_issue_request_id: { in: waiting.map((request) => request.material_issue_request_id) } },
+      data: { issue_work_date: new Date(`${fx.today}T00:00:00.000Z`) },
+    });
+
+    await app.get(MaterialIssueReleaseRunner).releaseNow(fx.ids.p1, fx.today, new Date(), 1);
+    expect(await bags(a)).toEqual([[50]]);
+    expect(await bags(b)).toEqual([]);
+    expect(await plans([b])).toEqual([[a, b, fx.items.X, 30, 'PLANNED']]);
+  });
+
+  it('앞 W/O 요청이 대기면 봉지가 정해지지 않아 예정이 없고, 앞 W/O 가 이미 다른 W/O 로 넘긴 양은 남길 양에서 뺀다', async () => {
+    const s = await fx.scene();
+    for (const created of ['2026-10-01', '2026-10-02', '2026-10-03']) await fx.lot(s.l1, 'X', 50, `${created}T00:00:00Z`);
+    const q = await releaseWaiting(s, 'X20', day(0, 0));
+    const a = await release(s, 'X20', day(0, 1));
+    expect(await plans([a])).toEqual([]);
+    expect(await bags(a)).toEqual([[50]]);
+
+    await handOver(a, q, await issue(a), 20).expect(201);
+    // A 가 가질 양 50 − 넘긴 20 − 요청 20 = 10 만 B 몫이다. B 는 나머지 10 때문에 봉지 하나를 받는다.
+    const b = await release(s, 'X20', day(0, 13));
+    expect(await plans([b])).toEqual([[a, b, fx.items.X, 10, 'PLANNED']]);
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('앞 W/O 가 이미 작업지시 마감됐거나 받는 W/O 가 이미 작업을 시작했으면 예정을 잡지 않는다', async () => {
+    const closed = await fx.scene();
+    for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(closed.l1, 'X', 50, `${created}T00:00:00Z`);
+    const a = await release(closed, 'X20', day(0, 1));
+    await prisma.work_order.update({ where: { work_order_id: a }, data: { status_code: 'CLOSED', closed_at: new Date() } });
+    const b = await release(closed, 'X20', day(0, 13));
+    expect(await plans([b])).toEqual([]);
+    expect(await bags(b)).toEqual([[50]]);
+
+    const started = await fx.scene();
+    for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(started.l1, 'X', 50, `${created}T00:00:00Z`);
+    await release(started, 'X20', day(0, 1));
+    const c = await releaseWaiting(started, 'X20', day(0, 13));
+    await prisma.work_order.update({ where: { work_order_id: c }, data: { status_code: 'IN_PROGRESS' } });
+    const [request] = await fx.requests(c);
+    await prisma.material_issue_request.update({
+      where: { material_issue_request_id: request.material_issue_request_id }, data: { issue_work_date: new Date(`${fx.today}T00:00:00.000Z`) },
+    });
+    await app.get(MaterialIssueReleaseRunner).releaseNow(fx.ids.p1, fx.today, new Date(), 1);
+    expect(await plans([c])).toEqual([]);
+    expect(await bags(c)).toEqual([[50]]);
+  });
+
+  it('A → C 예정이 있는데 사이에 B 를 끼워 넣으면 A 의 남길 양은 이미 C 몫이라 B 는 예정 없이 봉지를 받는다', async () => {
+    const s = await fx.scene();
+    for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(s.l1, 'X', 50, `${created}T00:00:00Z`);
+    const a = await release(s, 'X20', day(0, 1));
+    const c = await release(s, 'X20', day(1, 1));
+    const b = await release(s, 'X20', day(0, 13));
+    expect(await plans([b, c])).toEqual([[a, c, fx.items.X, 30, 'PLANNED']]);
+    expect(await bags(b)).toEqual([[50]]);
   });
 });

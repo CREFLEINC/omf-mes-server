@@ -2164,6 +2164,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     await prisma.material_issue_request_line.deleteMany({
       where: { material_issue_request: { work_order: orderScope } },
     });
+    await prisma.work_order_transfer_plan.deleteMany({ where: { to_work_order: orderScope } });
     await prisma.material_issue_request.deleteMany({ where: { work_order: orderScope } });
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
     await prisma.lot.deleteMany({ where: plantScope });

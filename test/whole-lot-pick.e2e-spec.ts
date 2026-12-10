@@ -104,7 +104,7 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     const s = await fx.scene();
     const a = await fx.lot(s.l1, 'X', 100);
     const x = await fx.released(s.lineId, 'X20');
-    const y = await fx.released(s.lineId, 'X20');
+    const y = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     const results = await Promise.all([fx.pickLot(x.orderId, a.lotNo), fx.pickLot(y.orderId, a.lotNo)]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     const winner = results[0].status === 200 ? x : y;
