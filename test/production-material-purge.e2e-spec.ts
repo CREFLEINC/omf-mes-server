@@ -45,6 +45,10 @@ describe('POP 퍼지 기록 (e2e)', () => {
     return (response.body.items as { lotId: number; remainingQty: number }[]).find((row) => row.lotId === Number(lotId))?.remainingQty;
   };
   const resultPop = () => fx.pop(`R-${fx.wip.next()}`, { can_input_result: true });
+  const adminPurge = (payload: Record<string, unknown>) =>
+    fx.http().post('/api/production/purges').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send(payload);
+  const adjust = (workOrderId: bigint, payload: Record<string, unknown>) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send(payload);
 
   it('퍼지를 기록하면 재고 원장은 그대로고 W/O 남은 양만 줄어든다 — 설비는 단말 설비', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
@@ -159,5 +163,55 @@ describe('POP 퍼지 기록 (e2e)', () => {
     const pop = await resultPop();
     await fx.http().post('/api/production/purges').set('Authorization', `Bearer ${pop.token}`).set('Idempotency-Key', randomUUID())
       .send(body(workOrderId, lot.lotId, 1)).expect(401);
+  });
+
+  it('퍼지는 최종 마감 대조의 실제 사용량에서 빠지고 purgedQty 로 보인다 — 출고 220 · 기대 200 · 퍼지 20 이면 MATCH 로 최종 마감', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const first = await fx.issuedLot(workOrderId, 120, AT(0, 10));
+    const second = await fx.issuedLot(workOrderId, 100, AT(0, 11));
+    await fx.consume(workOrderId, first, 120, AT(1)).expect(201);
+    await fx.consume(workOrderId, second, 100, AT(1, 1)).expect(201);
+    await adminPurge(body(workOrderId, first.lotId, 20)).expect(201);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(3)).expect(201);
+    await fx.result(workOrderId, slots[1].lot_id, 100, AT(4)).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+
+    const lots = await fx.http().get(`/api/production/work-orders/${workOrderId}/issued-lots`).set('Cookie', fx.cookie).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/issued-lots')(lots.body)).toBe(true);
+    expect(lots.body.items).toContainEqual(expect.objectContaining({ lotId: Number(first.lotId), purgedQty: 20, scrappedQty: 0, remainingQty: 100 }));
+    const preview = await fx.preview(workOrderId).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
+    expect(preview.body.materials).toEqual([expect.objectContaining({
+      itemId: Number(fx.itemA), expectedQty: 200, issuedQty: 220, scrappedQty: 0, purgedQty: 20, actualQty: 200, diffQty: 0, judgement: 'MATCH',
+    })]);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+    // 계보 매칭도 퍼지를 덜어 낸 양으로 잇는다 — 자재 합이 실제 사용량과 같다.
+    expect((await fx.matches(workOrderId)).reduce((sum, [, , qty]) => sum + qty, 0)).toBe(200);
+  });
+
+  it('현장 반납·반납 입고 상한과 넘김 취소도 퍼지를 본다 — 출고 20 · 퍼지 15 면 현장 반납 6 은 409(가능 5) · 반납 입고 6 은 400, 받은 W/O 가 퍼지하면 넘김 취소 409', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const lot = await fx.issuedLot(workOrderId, 20, AT(0, 10));
+    await adminPurge(body(workOrderId, lot.lotId, 15)).expect(201);
+    const over = await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 6 }).expect(409);
+    expect([over.body.code, over.body.meta]).toEqual(['QTY_EXCEEDED', { availableQty: 5 }]);
+    await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 5 }).expect(201);
+    // 반납 입고 상한도 퍼지를 뺀다 — 실적이 없어 기대 0 이면 남은 5 까지다.
+    const returnOver = await fx.returnLot(lot.lotId, 6).expect(400);
+    expect(returnOver.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].returnQty', code: 'RANGE' })]);
+    await fx.returnLot(lot.lotId, 5).expect(201);
+
+    const from = await fx.released('x_10', 100, 2);
+    const to = await fx.released('x_10', 100, 2);
+    const sentLot = await fx.issuedLot(from.workOrderId, 50, AT(0, 10));
+    const sent = await adjust(from.workOrderId, { kind: 'TRANSFER', lotId: Number(sentLot.lotId), qty: 30, toWorkOrderId: Number(to.workOrderId) }).expect(201);
+    const purged = await adminPurge(body(to.workOrderId, sentLot.lotId, 3)).expect(201);
+    const inUse = await fx.http().post(`/api/production/work-orders/${from.workOrderId}/close-adjustments/${sent.body.adjustmentId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send().expect(409);
+    expect(inUse.body.code).toBe('TRANSFER_IN_USE');
+    await fx.http().post(`/api/production/purges/${purged.body.purgeId}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send().expect(200);
+    await fx.http().post(`/api/production/work-orders/${from.workOrderId}/close-adjustments/${sent.body.adjustmentId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send().expect(200);
   });
 });

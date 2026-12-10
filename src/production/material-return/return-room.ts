@@ -32,7 +32,7 @@ export interface ItemRoom {
 export function itemReturnRoom(lots: readonly RoomLot[], expected: Prisma.Decimal | null, tolerancePct: Prisma.Decimal): ItemRoom | null {
   if (expected === null) return null;
   const supply = lots.reduce(
-    (acc, lot) => acc.plus(heldQty(lot.tally)).minus(lot.tally.scrapped).minus(lot.warehouseReturned).plus(lot.tally.filled),
+    (acc, lot) => acc.plus(heldQty(lot.tally)).minus(lot.tally.scrapped).minus(lot.tally.purged ?? ZERO).minus(lot.warehouseReturned).plus(lot.tally.filled),
     ZERO,
   );
   const left = supply.minus(expected);

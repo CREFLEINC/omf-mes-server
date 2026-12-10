@@ -72,7 +72,7 @@ export async function assertTransferTarget(db: Db, fromId: bigint, toId: bigint,
 }
 
 /**
- * 넘김 취소 판정 — 받은 W/O 가 그 LOT 을 아직 건드리지 않았어야 한다(투입 스캔·투입 확인·채움·반납·폐기·다시 넘김 없음).
+ * 넘김 취소 판정 — 받은 W/O 가 그 LOT 을 아직 건드리지 않았어야 한다(투입 스캔·투입 확인·채움·반납·폐기·퍼지·다시 넘김 없음).
  * 쓴 뒤에 취소하면 받은 W/O 에 근거 없는 투입이 남는다. 받은 W/O 가 최종 마감됐어도 막는다.
  */
 export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: bigint): Promise<void> {
@@ -82,7 +82,8 @@ export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: big
   if (finalized) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.TARGET_FINALIZED));
   const tally = (await loadIssuedLots(tx, toId)).lots.find((lot) => lot.lotId === lotId)?.tally;
   if (tally === undefined) return;
-  const touched = inputStateOf(tally) !== 'NONE' || [tally.fieldReturn, tally.warehouseReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
+  const touched = inputStateOf(tally) !== 'NONE' || tally.purged?.greaterThan(0) === true
+    || [tally.fieldReturn, tally.warehouseReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
   if (touched) throw new ConflictException('user', TRANSFER_MESSAGES.IN_USE, { code: 'TRANSFER_IN_USE' });
 }
 

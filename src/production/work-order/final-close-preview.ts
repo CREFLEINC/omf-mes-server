@@ -20,6 +20,8 @@ export interface FinalClosePreviewMaterial {
   issuedQty: number;
   returnedQty: number;
   scrappedQty: number;
+  /** POP 퍼지 합(사용자 결정 2026-12-11) — 폐기처럼 실제에서 빠진다. */
+  purgedQty: number;
   filledQty: number;
   transferredInQty: number;
   transferredOutQty: number;
@@ -71,14 +73,14 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
   const materials: FinalClosePreviewMaterial[] = [
     ...facts.reconcile.rows.map((row) => ({
       ...head(row.itemId, uomOf(row.itemId)), expectedQty: orNull(row.expectedQty), issuedQty: num(row.issuedQty), returnedQty: num(row.returnedQty),
-      scrappedQty: num(row.scrappedQty), filledQty: num(row.filledQty), transferredInQty: num(row.transferredInQty),
+      scrappedQty: num(row.scrappedQty), purgedQty: num(row.purgedQty), filledQty: num(row.filledQty), transferredInQty: num(row.transferredInQty),
       transferredOutQty: num(row.transferredOutQty), actualQty: num(row.actualQty), diffQty: orNull(row.diffQty), judgement: row.judgement,
       ...(row.toleranceQty.greaterThan(0) ? { toleranceQty: num(row.toleranceQty) } : {}),
       ...(autoDeducted.get(row.itemId)?.greaterThan(0) ? { autoDeductedQty: num(autoDeducted.get(row.itemId) as Prisma.Decimal) } : {}),
     })),
     // 반제품은 대조하지 않는다 — 쓴 양만 실제로 보인다(FR-001 · US1-6).
     ...wipRows.map((m) => ({
-      ...head(m.itemId, m.uomId), expectedQty: null, issuedQty: 0, returnedQty: 0, scrappedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: num(m.usedQty),
+      ...head(m.itemId, m.uomId), expectedQty: null, issuedQty: 0, returnedQty: 0, scrappedQty: 0, purgedQty: 0, filledQty: 0, transferredInQty: 0, transferredOutQty: 0, actualQty: num(m.usedQty),
       diffQty: null, judgement: 'NOT_RECONCILED',
     })),
   ];

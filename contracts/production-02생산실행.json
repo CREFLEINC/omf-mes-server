@@ -17426,6 +17426,7 @@
      "issuedQty",
      "returnedQty",
      "scrappedQty",
+     "purgedQty",
      "filledQty",
      "transferredInQty",
      "transferredOutQty",
@@ -17479,6 +17480,11 @@
       "description": "사용 후 폐기 합",
       "example": 200
      },
+     "purgedQty": {
+      "type": "number",
+      "description": "POP 퍼지 합(취소 안 된 것 · 사용자 결정 2026-12-11) — 사출기에서 빼내 버린 양. 폐기처럼 실제 소모에서 빠진다",
+      "example": 5
+     },
      "filledQty": {
       "type": "number",
       "description": "채움 합",
@@ -17496,7 +17502,7 @@
      },
      "actualQty": {
       "type": "number",
-      "description": "실제 소모 = Σ LOT max(0, 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기) + 채움. 반제품은 쓴 양",
+      "description": "실제 소모 = Σ LOT max(0, 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 − 퍼지) + 채움. 반제품은 쓴 양",
       "example": 200
      },
      "diffQty": {
@@ -17773,6 +17779,7 @@
      "warehouseReturnQty",
      "returnedQty",
      "scrappedQty",
+     "purgedQty",
      "filledQty",
      "transferredInQty",
      "transferredOutQty",
@@ -17837,6 +17844,11 @@
       "description": "사용 후 폐기 합",
       "example": 15
      },
+     "purgedQty": {
+      "type": "number",
+      "description": "POP 퍼지 합(취소 안 된 것 · 사용자 결정 2026-12-11) — 사출기에서 빼내 버린 양. 폐기처럼 실제 소모에서 빠진다",
+      "example": 5
+     },
      "filledQty": {
       "type": "number",
       "description": "채움 합",
@@ -17854,7 +17866,7 @@
      },
      "remainingQty": {
       "type": "number",
-      "description": "남은 양 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기(0 아래는 0) — 현장 반납·넘김할 수 있는 양의 안내",
+      "description": "남은 양 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 − 퍼지(0 아래는 0) — 현장 반납·넘김·퍼지할 수 있는 양의 안내",
       "example": 15
      },
      "inputState": {
