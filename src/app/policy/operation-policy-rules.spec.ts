@@ -93,6 +93,13 @@ describe('운영 정책 규칙', () => {
       expect(() => assertValues('SHOT_CONVERSION_RATIO', { valueNumeric: 0.5 })).not.toThrow();
     });
 
+    it('자재 반납 허용 % 는 0 이상이다 — 0 은 받는다(허용 없음)', () => {
+      expect(caught(() => assertValues('MATERIAL_RETURN_TOLERANCE_PCT', { valueNumeric: -0.1 })).errors[0]).toMatchObject(
+        { field: 'valueNumeric', code: 'RANGE' },
+      );
+      expect(() => assertValues('MATERIAL_RETURN_TOLERANCE_PCT', { valueNumeric: 0 })).not.toThrow();
+    });
+
     it('통제 수준 두 코드는 BLOCK·WARN·OFF 만 받는다', () => {
       for (const code of ['PRECHECK_CONTROL_LEVEL', 'FIFO_ENFORCEMENT_LEVEL'] as const) {
         expect(() => assertValues(code, { valueText: 'WARN' })).not.toThrow();

@@ -22,6 +22,8 @@ export const POLICY_CODES = [
   'BACKFLUSH_WAREHOUSE',
   // 피처 017 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감. 기본 2, 0 = 끔.
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
+  // 자재 반납 허용 % — 반납 입고 상한이 실적 기준 남은 양에 기대 사용량 × 이 % 를 더한다. 없으면 0(사용자 결정 2026-12-10).
+  'MATERIAL_RETURN_TOLERANCE_PCT',
 ] as const;
 export type PolicyCode = (typeof POLICY_CODES)[number];
 
@@ -40,6 +42,7 @@ const VALUE_SLOT: Record<PolicyCode, 'boolean' | 'numeric' | 'text'> = {
   AUTO_ROUTING_PROCESS: 'text',
   BACKFLUSH_WAREHOUSE: 'text',
   WORK_ORDER_AUTO_FINALIZE_DAYS: 'numeric',
+  MATERIAL_RETURN_TOLERANCE_PCT: 'numeric',
 };
 
 /** 통제 수준 두 코드가 함께 쓰는 값 — 계약이 셋으로 닫았다. */
@@ -220,6 +223,9 @@ export function assertValues(code: PolicyCode, input: PolicyValues): void {
   }
   if (code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
     errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
+  }
+  if (code === 'MATERIAL_RETURN_TOLERANCE_PCT' && filled.numeric !== null && filled.numeric < 0) {
+    errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '반납 허용 % 는 0 이상입니다.' });
   }
   if (code === 'REPLENISHMENT_RUN_TIME' && filled.text !== null && !RUN_TIME_PATTERN.test(filled.text)) {
     errors.push({ scope: 'field', field: 'valueText', code: ERROR_CODE.RANGE, message: '실행 시각은 HH:MM(00:00~23:59)입니다.' });

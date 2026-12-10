@@ -3721,7 +3721,8 @@
         "REPLENISHMENT_RUN_TIME",
         "AUTO_ROUTING_PROCESS",
         "BACKFLUSH_WAREHOUSE",
-        "WORK_ORDER_AUTO_FINALIZE_DAYS"
+        "WORK_ORDER_AUTO_FINALIZE_DAYS",
+        "MATERIAL_RETURN_TOLERANCE_PCT"
        ]
       },
       "x-code-key": "CD-POLICY"
@@ -3921,7 +3922,8 @@
         "REPLENISHMENT_RUN_TIME",
         "AUTO_ROUTING_PROCESS",
         "BACKFLUSH_WAREHOUSE",
-        "WORK_ORDER_AUTO_FINALIZE_DAYS"
+        "WORK_ORDER_AUTO_FINALIZE_DAYS",
+        "MATERIAL_RETURN_TOLERANCE_PCT"
        ]
       },
       "x-code-key": "CD-POLICY"
@@ -10704,9 +10706,10 @@
        "REPLENISHMENT_RUN_TIME",
        "AUTO_ROUTING_PROCESS",
        "BACKFLUSH_WAREHOUSE",
-       "WORK_ORDER_AUTO_FINALIZE_DAYS"
+       "WORK_ORDER_AUTO_FINALIZE_DAYS",
+       "MATERIAL_RETURN_TOLERANCE_PCT"
       ],
-      "description": "무엇을 정하는 정책인가. SHOT_CONVERSION_ENABLED = 생산 수량으로 타발수를 환산할지(valueBoolean). SHOT_CONVERSION_RATIO = 수량 대비 타발수 비율(valueNumeric · 0 보다 커야 한다). MINOR_STOP_THRESHOLD_MINUTES = 경미 정지로 볼 시간 임계(valueNumeric · 기본 5). PRECHECK_CONTROL_LEVEL = 작업 전 점검 통제 수준(valueText · BLOCK | WARN | OFF). ⭐ resolved 가 거짓이면 화면이 기본값을 지어내지 않고 WARN 으로 다룬다 — 통제 수준이 없다고 무통제로 열지 않는다(P-02-02 §6 확정). 코드는 화면이 붙인다 — 사용자가 만들지 않는다 FIFO_ENFORCEMENT_LEVEL = 선출(FEFO/FIFO) 위반을 어떻게 다루는가(valueText · BLOCK | WARN | OFF). 「선택적 적용 + 강제 옵션」 요구를 담고 화면은 기본 WARN 으로 시작한다. WEEKLY_WORKING_DAYS = 공장의 주간 근무일(valueNumeric · 5 = 월~금 | 6 = 월~토). 범위는 공장만 받는다 — plantId 를 주고 itemId·processId 는 비운다(아니면 400). ⭐ 이 코드만 예외로, 맞는 정책이 없으면 서버가 5 로 계산한다(출고 요청의 출고 작업일 = 생산일의 직전 근무일). effective 는 그대로 resolved=false 를 낸다. 설정 화면은 W-CO-15(공장 근무일 설정). 근거: 피처 003 · omf-all-around#66 REPLENISHMENT_RUN_TIME = 자동 보충 실행 시각(valueText · 공장 현지 HH:MM, 00:00~23:59 — 아니면 400 RANGE). 범위는 공장만 받는다. 맞는 정책이 없으면 서버가 01:00 으로 돈다(effective 는 그대로 resolved=false). 설정 화면은 W-02-12(생산 창고 보충) — W-02-12 권한은 이 코드 행만 읽고 쓴다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 AUTO_ROUTING_PROCESS = 라우팅이 없는 품목에 서버가 만드는 1공정 라우팅의 공정 코드(valueText · 사용 중인 공정이어야 한다 — 아니면 400 INVALID). BACKFLUSH_WAREHOUSE = 추적 시스템 연동이 자재를 빼는 창고 코드(valueText · 그 공장의 사용 중인 창고여야 한다 — 아니면 400 INVALID). 둘 다 범위는 공장만 받는다. 설정 화면은 없고 초기 데이터로 넣는다. 근거: flowtrack 연동(OA · PL13) · 사용자 결정 2026-11-12",
+      "description": "무엇을 정하는 정책인가. SHOT_CONVERSION_ENABLED = 생산 수량으로 타발수를 환산할지(valueBoolean). SHOT_CONVERSION_RATIO = 수량 대비 타발수 비율(valueNumeric · 0 보다 커야 한다). MINOR_STOP_THRESHOLD_MINUTES = 경미 정지로 볼 시간 임계(valueNumeric · 기본 5). PRECHECK_CONTROL_LEVEL = 작업 전 점검 통제 수준(valueText · BLOCK | WARN | OFF). ⭐ resolved 가 거짓이면 화면이 기본값을 지어내지 않고 WARN 으로 다룬다 — 통제 수준이 없다고 무통제로 열지 않는다(P-02-02 §6 확정). 코드는 화면이 붙인다 — 사용자가 만들지 않는다 FIFO_ENFORCEMENT_LEVEL = 선출(FEFO/FIFO) 위반을 어떻게 다루는가(valueText · BLOCK | WARN | OFF). 「선택적 적용 + 강제 옵션」 요구를 담고 화면은 기본 WARN 으로 시작한다. WEEKLY_WORKING_DAYS = 공장의 주간 근무일(valueNumeric · 5 = 월~금 | 6 = 월~토). 범위는 공장만 받는다 — plantId 를 주고 itemId·processId 는 비운다(아니면 400). ⭐ 이 코드만 예외로, 맞는 정책이 없으면 서버가 5 로 계산한다(출고 요청의 출고 작업일 = 생산일의 직전 근무일). effective 는 그대로 resolved=false 를 낸다. 설정 화면은 W-CO-15(공장 근무일 설정). 근거: 피처 003 · omf-all-around#66 REPLENISHMENT_RUN_TIME = 자동 보충 실행 시각(valueText · 공장 현지 HH:MM, 00:00~23:59 — 아니면 400 RANGE). 범위는 공장만 받는다. 맞는 정책이 없으면 서버가 01:00 으로 돈다(effective 는 그대로 resolved=false). 설정 화면은 W-02-12(생산 창고 보충) — W-02-12 권한은 이 코드 행만 읽고 쓴다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 AUTO_ROUTING_PROCESS = 라우팅이 없는 품목에 서버가 만드는 1공정 라우팅의 공정 코드(valueText · 사용 중인 공정이어야 한다 — 아니면 400 INVALID). BACKFLUSH_WAREHOUSE = 추적 시스템 연동이 자재를 빼는 창고 코드(valueText · 그 공장의 사용 중인 창고여야 한다 — 아니면 400 INVALID). 둘 다 범위는 공장만 받는다. 설정 화면은 없고 초기 데이터로 넣는다. 근거: flowtrack 연동(OA · PL13) · 사용자 결정 2026-11-12 MATERIAL_RETURN_TOLERANCE_PCT = 자재 반납 허용 %(valueNumeric · 0 이상 — 아니면 400 RANGE). 반납 입고의 받는 상한이 실적 기준 품목 남은 양에 기대 사용량 × 이 % 를 더한다. 범위는 품목 › 공정 › 공장. 맞는 정책이 없으면 0 이다. 근거: 사용자 결정 2026-12-10",
       "x-source-column": "policy_code",
       "x-code-key": "CD-POLICY"
      },
@@ -10811,9 +10814,10 @@
        "REPLENISHMENT_RUN_TIME",
        "AUTO_ROUTING_PROCESS",
        "BACKFLUSH_WAREHOUSE",
-       "WORK_ORDER_AUTO_FINALIZE_DAYS"
+       "WORK_ORDER_AUTO_FINALIZE_DAYS",
+       "MATERIAL_RETURN_TOLERANCE_PCT"
       ],
-      "description": "무엇을 정하는 정책인가. SHOT_CONVERSION_ENABLED = 생산 수량으로 타발수를 환산할지(valueBoolean). SHOT_CONVERSION_RATIO = 수량 대비 타발수 비율(valueNumeric · 0 보다 커야 한다). MINOR_STOP_THRESHOLD_MINUTES = 경미 정지로 볼 시간 임계(valueNumeric · 기본 5). PRECHECK_CONTROL_LEVEL = 작업 전 점검 통제 수준(valueText · BLOCK | WARN | OFF). ⭐ resolved 가 거짓이면 화면이 기본값을 지어내지 않고 WARN 으로 다룬다 — 통제 수준이 없다고 무통제로 열지 않는다(P-02-02 §6 확정). 코드는 화면이 붙인다 — 사용자가 만들지 않는다 FIFO_ENFORCEMENT_LEVEL = 선출(FEFO/FIFO) 위반을 어떻게 다루는가(valueText · BLOCK | WARN | OFF). 「선택적 적용 + 강제 옵션」 요구를 담고 화면은 기본 WARN 으로 시작한다. WEEKLY_WORKING_DAYS = 공장의 주간 근무일(valueNumeric · 5 = 월~금 | 6 = 월~토). 범위는 공장만 받는다 — plantId 를 주고 itemId·processId 는 비운다(아니면 400). ⭐ 이 코드만 예외로, 맞는 정책이 없으면 서버가 5 로 계산한다(출고 요청의 출고 작업일 = 생산일의 직전 근무일). effective 는 그대로 resolved=false 를 낸다. 설정 화면은 W-CO-15(공장 근무일 설정). 근거: 피처 003 · omf-all-around#66 REPLENISHMENT_RUN_TIME = 자동 보충 실행 시각(valueText · 공장 현지 HH:MM, 00:00~23:59 — 아니면 400 RANGE). 범위는 공장만 받는다. 맞는 정책이 없으면 서버가 01:00 으로 돈다(effective 는 그대로 resolved=false). 설정 화면은 W-02-12(생산 창고 보충) — W-02-12 권한은 이 코드 행만 읽고 쓴다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 AUTO_ROUTING_PROCESS = 라우팅이 없는 품목에 서버가 만드는 1공정 라우팅의 공정 코드(valueText · 사용 중인 공정이어야 한다 — 아니면 400 INVALID). BACKFLUSH_WAREHOUSE = 추적 시스템 연동이 자재를 빼는 창고 코드(valueText · 그 공장의 사용 중인 창고여야 한다 — 아니면 400 INVALID). 둘 다 범위는 공장만 받는다. 설정 화면은 없고 초기 데이터로 넣는다. 근거: flowtrack 연동(OA · PL13) · 사용자 결정 2026-11-12",
+      "description": "무엇을 정하는 정책인가. SHOT_CONVERSION_ENABLED = 생산 수량으로 타발수를 환산할지(valueBoolean). SHOT_CONVERSION_RATIO = 수량 대비 타발수 비율(valueNumeric · 0 보다 커야 한다). MINOR_STOP_THRESHOLD_MINUTES = 경미 정지로 볼 시간 임계(valueNumeric · 기본 5). PRECHECK_CONTROL_LEVEL = 작업 전 점검 통제 수준(valueText · BLOCK | WARN | OFF). ⭐ resolved 가 거짓이면 화면이 기본값을 지어내지 않고 WARN 으로 다룬다 — 통제 수준이 없다고 무통제로 열지 않는다(P-02-02 §6 확정). 코드는 화면이 붙인다 — 사용자가 만들지 않는다 FIFO_ENFORCEMENT_LEVEL = 선출(FEFO/FIFO) 위반을 어떻게 다루는가(valueText · BLOCK | WARN | OFF). 「선택적 적용 + 강제 옵션」 요구를 담고 화면은 기본 WARN 으로 시작한다. WEEKLY_WORKING_DAYS = 공장의 주간 근무일(valueNumeric · 5 = 월~금 | 6 = 월~토). 범위는 공장만 받는다 — plantId 를 주고 itemId·processId 는 비운다(아니면 400). ⭐ 이 코드만 예외로, 맞는 정책이 없으면 서버가 5 로 계산한다(출고 요청의 출고 작업일 = 생산일의 직전 근무일). effective 는 그대로 resolved=false 를 낸다. 설정 화면은 W-CO-15(공장 근무일 설정). 근거: 피처 003 · omf-all-around#66 REPLENISHMENT_RUN_TIME = 자동 보충 실행 시각(valueText · 공장 현지 HH:MM, 00:00~23:59 — 아니면 400 RANGE). 범위는 공장만 받는다. 맞는 정책이 없으면 서버가 01:00 으로 돈다(effective 는 그대로 resolved=false). 설정 화면은 W-02-12(생산 창고 보충) — W-02-12 권한은 이 코드 행만 읽고 쓴다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 AUTO_ROUTING_PROCESS = 라우팅이 없는 품목에 서버가 만드는 1공정 라우팅의 공정 코드(valueText · 사용 중인 공정이어야 한다 — 아니면 400 INVALID). BACKFLUSH_WAREHOUSE = 추적 시스템 연동이 자재를 빼는 창고 코드(valueText · 그 공장의 사용 중인 창고여야 한다 — 아니면 400 INVALID). 둘 다 범위는 공장만 받는다. 설정 화면은 없고 초기 데이터로 넣는다. 근거: flowtrack 연동(OA · PL13) · 사용자 결정 2026-11-12 MATERIAL_RETURN_TOLERANCE_PCT = 자재 반납 허용 %(valueNumeric · 0 이상 — 아니면 400 RANGE). 반납 입고의 받는 상한이 실적 기준 품목 남은 양에 기대 사용량 × 이 % 를 더한다. 범위는 품목 › 공정 › 공장. 맞는 정책이 없으면 0 이다. 근거: 사용자 결정 2026-12-10",
       "x-code-key": "CD-POLICY"
      },
      "businessUnitId": {
@@ -10967,7 +10971,8 @@
        "REPLENISHMENT_RUN_TIME",
        "AUTO_ROUTING_PROCESS",
        "BACKFLUSH_WAREHOUSE",
-       "WORK_ORDER_AUTO_FINALIZE_DAYS"
+       "WORK_ORDER_AUTO_FINALIZE_DAYS",
+       "MATERIAL_RETURN_TOLERANCE_PCT"
       ],
       "x-code-key": "CD-POLICY"
      },
