@@ -49,7 +49,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   //    실제로 서버는 자재 LOT 라벨을 공정 플래그로 막지 않는다(`can_print_label` 을 보는 자리는
   //    «생산» LOT 라벨과 개체 발번 둘뿐이다). 공정으로 막으면 화면 목록이 API 보다 엄격해진다.
   { code: 'P-01-01', flag: null },
-  { code: 'P-01-02', flag: 'can_print_label' },
+  // ⭐ 분할 LOT 라벨(사용자 결정 2026-12-10)은 창고 화면이라 공정 플래그 축이 없다 — 창고 POP 은 공정이 0개다. 서버의 분할 LOT
+  //    목록·자재 LOT 라벨 발행도 공정 플래그를 보지 않는다. 대신 «창고가 지정된» POP 단말에만 보인다 — 거르기는 P-06-02 와 같은 자리다.
+  { code: 'P-01-02', flag: null },
   // ⭐ 반납 입고(피처 019 · omf-all-around#367 · D-4) — 생산창고 POP 에 「반납 가능」을 켜야 보인다(FR-006).
   //    서버 반납 API 도 같은 플래그로 POP 을 막는다(`terminal-material-return-scope.ts`).
   { code: 'P-01-03', flag: 'can_return_material' },
