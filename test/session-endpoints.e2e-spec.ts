@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
@@ -154,6 +155,34 @@ describe('세션 엔드포인트 (e2e)', () => {
       // HTTP 헤더는 ASCII 다 — 한글을 넣으면 요청 자체가 안 나간다.
       .set('Cookie', `${SESSION_COOKIE}=not-a-valid-jwt`)
       .expect(401);
+  });
+
+  it('⛔ 세션을 읽다 DB 가 실패하면 500 이다 — 401 로 가리면 과부하 때 로그아웃된 것처럼 보인다', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/app/sessions')
+      .set('Idempotency-Key', randomUUID())
+      .send({ loginId: LOGIN_ID, password: PASSWORD })
+      .expect(200);
+    // 연결 풀이 마른 때 Prisma 가 던지는 오류(P2024)를 그대로 흉내 낸다.
+    const poolTimeout = new Prisma.PrismaClientKnownRequestError('Timed out fetching a new connection from the connection pool.', {
+      code: 'P2024',
+      clientVersion: Prisma.prismaVersion.client,
+    });
+    const failing = jest.spyOn(prisma, '$queryRaw').mockRejectedValueOnce(poolTimeout);
+    try {
+      await request(app.getHttpServer())
+        .get('/api/app/sessions/current')
+        .set('Cookie', login.headers['set-cookie'])
+        .expect(500);
+      expect(failing).toHaveBeenCalled();
+    } finally {
+      failing.mockRestore();
+    }
+
+    await request(app.getHttpServer())
+      .get('/api/app/sessions/current')
+      .set('Cookie', login.headers['set-cookie'])
+      .expect(200);
   });
 
   it('⭐ 로그아웃이 204 를 내고 쿠키를 지운 뒤에는 세션이 서지 않는다', async () => {

@@ -45,27 +45,24 @@ export class SessionResolver {
   /**
    * 쿠키에서 세션을 푼다. 없으면 `null` — 만료·위조·형식 오류를 가리지 않는다.
    * 어느 쪽이든 「로그인이 필요하다」로 같고, 가려 주면 토큰을 흔드는 쪽에 단서가 된다.
+   *
+   * ⛔ DB 오류는 `null` 로 삼키지 않고 그대로 던진다(→ 500). 삼키면 연결 풀이 마른 과부하 때
+   * 관리웹이 401 을 받아 로그아웃된 것처럼 보인다(성능 #1395 부하 시험).
    */
   async resolve(request: Request): Promise<Session | null> {
     const token = readSessionCookie(request.headers.cookie);
     if (!token) return null;
 
-    try {
-      const payload = await this.jwt.verifyAsync<SessionToken>(token);
-      // ⛔ 종류를 확인한다. 없으면 단말 등록 토큰(sub = 단말 번호)이 같은 번호의
-      // 사용자 세션으로 풀린다 — 비밀키가 하나라 서명은 유효하다.
-      if (payload.typ !== TOKEN_TYPE.SESSION) return null;
-      // ⛔ `iat` 가 없는 토큰은 받지 않는다 — 비밀번호 변경 전 발급인지 가를 수 없다.
-      // 이 서버가 서명한 세션 토큰에는 언제나 붙는다(`noTimestamp` 를 쓰지 않는다).
-      if (payload.iat === undefined) return null;
-      return await this.sessions.build(
-        payload.sub,
-        payload.lla ? new Date(payload.lla) : null,
-        payload.iat,
-      );
-    } catch {
-      return null;
-    }
+    const payload = await this.jwt.verifyAsync<SessionToken>(token).catch(() => null);
+    // ⛔ 종류를 확인한다. 없으면 단말 등록 토큰(sub = 단말 번호)이 같은 번호의
+    // 사용자 세션으로 풀린다 — 비밀키가 하나라 서명은 유효하다.
+    if (payload?.typ !== TOKEN_TYPE.SESSION || !Number.isSafeInteger(payload.sub)) return null;
+    // ⛔ `iat` 가 없는 토큰은 받지 않는다 — 비밀번호 변경 전 발급인지 가를 수 없다.
+    // 이 서버가 서명한 세션 토큰에는 언제나 붙는다(`noTimestamp` 를 쓰지 않는다).
+    if (payload.iat === undefined) return null;
+    const lastLoginAt = payload.lla ? new Date(payload.lla) : null;
+    if (lastLoginAt !== null && Number.isNaN(lastLoginAt.getTime())) return null;
+    return this.sessions.build(payload.sub, lastLoginAt, payload.iat);
   }
 
   /**
