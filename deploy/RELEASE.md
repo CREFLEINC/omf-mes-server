@@ -308,6 +308,14 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps -
 **측정 보기** — `./top-queries.sh`(총 시간 순) · `mean`(평균 순) · `calls`(호출 수 순) · `--reset`(0 으로 — 고치기 전후 견줄 때).
 0.5초 넘은 질의는 `docker compose ... logs postgres | grep duration:` 으로 봅니다(값은 앞 100자만 남깁니다).
 
+**API 요청 시간**(#1395 0-2) — api 로그에 JSON 한 줄씩 남습니다. 끄려면 `.env.prod` 에 `REQUEST_LOG=off`.
+
+```bash
+C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+$C logs --since 1h api-blue api-green | grep '"type":"http_minute"'   # 경로별 1분 요약: count·errors·p50·p95·max(ms)
+$C logs --since 1h api-blue api-green | grep '"type":"http_slow"'     # 1초 넘은·5xx·끊긴(499) 요청 한 줄씩
+```
+
 ---
 
 ## 마이그레이션 작성 규칙 (권장)

@@ -69,6 +69,9 @@ x-api: &api
     TZ: UTC
     # 상수다 — .env.prod 로 빼지 않는다. 빠지면 첨부 올리기·내려받기가 503 이다.
     ATTACHMENT_STORAGE_ROOT: *attachment-root
+    # 요청 시간 기록(#1395 0-2) — 기본 켜짐. 끄기 off · 한 줄 기준(ms) 기본 1000.
+    REQUEST_LOG: ${REQUEST_LOG:-on}
+    REQUEST_LOG_SLOW_MS: ${REQUEST_LOG_SLOW_MS:-1000}
     # ERP 연동. 기본은 꺼짐이고, 켜면 접속 정보가 비었을 때 api 가 기동하지 않는다.
     # ⛔ CORS_ORIGINS 와 같은 이유로 여기 적어야 컨테이너가 본다.
     ERP_SYNC_ENABLED: ${ERP_SYNC_ENABLED:-false}
