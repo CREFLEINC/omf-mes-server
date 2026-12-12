@@ -11,16 +11,19 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AutoPlanStatus } from './auto-plan';
 import { AutoPlanService } from './auto-plan.service';
 import { progressSql, progressStatusCode, progressWhere } from './production-order-progress';
-import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL, PLAN_STATUS_SQL, PlanQuantities, planQuantities } from '../production-plan/plan-quantity';
+import { PlanQuantities, planQuantities, planStatusSql } from '../production-plan/plan-quantity';
 import { plantScopeFor, scopeSql, scopeWhere, scopedPlantIds } from './production-order-scope';
 import { ProductionOrderSort, assertSort, orderByOf, orderSqlOf } from './production-order-sort';
 import {
   AUTO_PLAN_DONE_SQL,
   AUTO_PLAN_UNTOUCHED_SQL,
+  CONFIRMED_QTY_SQL,
+  DRAFT_QTY_SQL,
   WorklistReason,
   WorklistReasonCounts,
   WorklistState,
   assertWorklistState,
+  worklistFactsJoin,
   worklistReasonCountsSql,
   worklistReasonsOf,
   worklistStateOf,
@@ -248,11 +251,11 @@ export class ProductionOrderService {
   ): Promise<PagedResponse<ProductionOrderView>> {
     const conditions = [Prisma.sql`o.linked_internal_order_id IS NULL`, ...filterSql(query), ...scopeSql(scope), ...extra];
     if (query.includeChildren === true) conditions.push(Prisma.sql`o.parent_production_order_id IS NULL`);
-    const where = Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
+    const from = Prisma.sql`FROM planning.production_order o ${worklistFactsJoin()} WHERE ${Prisma.join(conditions, ' AND ')}`;
     const [counted, idRows] = await Promise.all([
-      this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total FROM planning.production_order o ${where}`),
+      this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total ${from}`),
       this.prisma.$queryRaw<{ production_order_id: bigint }[]>(Prisma.sql`
-        SELECT o.production_order_id FROM planning.production_order o ${where}
+        SELECT o.production_order_id ${from}
          ${orderSqlOf(sort)}
          LIMIT ${page.take} OFFSET ${page.skip}`),
     ]);
@@ -336,12 +339,13 @@ export class ProductionOrderService {
     return map;
   }
 
-  /** 확정 계획량·작성 수량은 목록 필터(`PLAN_STATUS_SQL`)와 같은 조각으로 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
+  /** 확정 계획량·작성 수량은 목록 필터(`planStatusSql`)와 같은 묶음에서 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
   private async quantitiesOf(rows: ProductionOrderRow[]): Promise<Map<bigint, PlanQuantities>> {
     if (rows.length === 0) return new Map();
+    const ids = rows.map((r) => r.production_order_id);
     const sums = await this.prisma.$queryRaw<{ production_order_id: bigint; confirmed: Prisma.Decimal; draft: Prisma.Decimal }[]>(Prisma.sql`
-      SELECT o.production_order_id, ${CONFIRMED_PLAN_QTY_SQL} AS confirmed, ${DRAFT_PLAN_QTY_SQL} AS draft
-        FROM planning.production_order o WHERE o.production_order_id IN (${Prisma.join(rows.map((r) => r.production_order_id))})`);
+      SELECT o.production_order_id, ${CONFIRMED_QTY_SQL} AS confirmed, ${DRAFT_QTY_SQL} AS draft
+        FROM planning.production_order o ${worklistFactsJoin(ids)} WHERE o.production_order_id IN (${Prisma.join(ids)})`);
     const orderQty = new Map(rows.map((row) => [row.production_order_id, row.order_qty]));
     return new Map(sums.map((sum) => [
       sum.production_order_id,
@@ -366,9 +370,10 @@ export class ProductionOrderService {
     rows: ProductionOrderRow[],
   ): Promise<Map<bigint, { state: WorklistState; reasons?: WorklistReason[]; masterDataReasons?: MasterReason[]; pending: number; live: number }>> {
     if (rows.length === 0) return new Map();
+    const ids = rows.map((row) => row.production_order_id);
     const counted = await this.prisma.$queryRaw<({ production_order_id: bigint } & WorklistReasonCounts)[]>(Prisma.sql`
       SELECT o.production_order_id, ${worklistReasonCountsSql()}
-        FROM planning.production_order o WHERE o.production_order_id IN (${Prisma.join(rows.map((row) => row.production_order_id))})`);
+        FROM planning.production_order o ${worklistFactsJoin(ids)} WHERE o.production_order_id IN (${Prisma.join(ids)})`);
     const states = new Map(counted.map((row) => [row.production_order_id, worklistStateOf(row)]));
     const rowOf = new Map(rows.map((row) => [row.production_order_id, row]));
     const targetOf = (orderId: bigint) => {
@@ -471,7 +476,7 @@ function filterSql(query: ProductionOrderListQuery): Prisma.Sql[] {
 
 function sqlFilters(autoPlanStatus: AutoPlanStatus | undefined, worklistState: WorklistState | undefined, planStatusCode: string | undefined): Prisma.Sql[] {
   return [
-    ...(planStatusCode === undefined ? [] : [Prisma.sql`(o.status_code <> 'CANCELLED' AND (${PLAN_STATUS_SQL}) = ${planStatusCode})`]),
+    ...(planStatusCode === undefined ? [] : [Prisma.sql`(o.status_code <> 'CANCELLED' AND (${planStatusSql(CONFIRMED_QTY_SQL, DRAFT_QTY_SQL)}) = ${planStatusCode})`]),
     ...(autoPlanStatus === undefined ? [] : [autoPlanStatusSql(autoPlanStatus)]),
     ...(worklistState === undefined ? [] : [Prisma.sql`(${worklistStateSql()}) = ${worklistState}`]),
   ];
