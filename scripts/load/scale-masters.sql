@@ -1,63 +1,74 @@
--- 부하 시험 기준정보를 현장 규모로 늘린다(성능 계획 #1395 0-3). ⛔ 부하 DB(scripts/load/load-db.sh) 전용.
--- 시나리오 시드(PL13 · plan-wo-01 · pick-wip-01)가 세운 한 대짜리 구성을 본떠 같은 모양으로 늘린다.
---   사출기 80 · 조립 7(설비마다 라인 하나) · POP 87(설비마다) · PDA 20 · 생산 품목 80(라우팅 1공정 · BOM 매핑)
---   · 구성품마다 자재 LOT 하나를 S230 에 넉넉히(1년 소모에도 마르지 않게)
+-- 부하 시험 기준정보를 현장(PL11) 모양으로 채운다(성능 계획 #1395 0-3). ⛔ 부하 DB(scripts/load/load-db.sh) 전용.
+-- PL11 의 라인·사출기·금형·작업자는 고객 자료 시드(mes-pl11-line-equipment-mold.sql)에 이미 있다. 여기서는
+-- 현장에서 사람이 화면으로 넣는 것만 채운다.
+--   · WH21·WH22 를 생산창고로(현장과 같게 — 그래야 W/O 배포가 현장과 같은 LOT 통째 피킹을 탄다)
+--   · 교대 S01 07:00~20:00 · S02 20:00~07:00
+--   · 라인 기본 위치(재공 WH20 · 제품 WH10 · 불량 WH99) — 비면 W/O 배포가 400 이다
+--   · POP 사출기마다 · PDA 20(생산창고 10 · 제품창고 5 · 자재창고 5)
+--   · 사출 품목 — 사출기 수만큼 반제품(BOM 구성품이 원자재 1~3개 · 단위가 BOM 과 같다)에 1공정(INJ) 라우팅
+--   · IQC 기준 — 사출 품목의 원자재마다(구매 입하가 실제 IQC 를 타게)
+--   · 시작 재고 —구성품마다 「W/O 하나 몫 × 1.5」 LOT 을 그 품목을 쓰는 W/O 수 × 4 + 4 개, 생산창고에
 \set ON_ERROR_STOP on
+\set wo_qty 680
 BEGIN;
 
 CREATE TEMP TABLE ld_context ON COMMIT DROP AS
-SELECT plant.plant_id, plant.legal_entity_id, plant.business_unit_id AS plant_business_unit_id,
-       material.warehouse_id AS material_warehouse_id, material.business_unit_id AS material_business_unit_id,
+SELECT plant.plant_id, plant.legal_entity_id,
        (now() AT TIME ZONE plant.timezone_code)::date AS business_date,
-       (SELECT app_user_id FROM app.app_user WHERE login_id = 'admin') AS admin_user_id,
-       line.default_wip_location_id, line.default_fg_location_id, line.default_scrap_location_id
+       (SELECT app_user_id FROM app.app_user WHERE login_id = 'admin') AS admin_user_id
 FROM mdm.plant plant
-JOIN mdm.warehouse material ON material.plant_id = plant.plant_id AND material.warehouse_code = 'S230'
-JOIN mdm.production_line line ON line.plant_id = plant.plant_id AND line.line_code = 'LINE-A'
-WHERE plant.plant_code = 'PL13';
+WHERE plant.plant_code = 'PL11';
+
+CREATE TEMP TABLE ld_whole ON COMMIT DROP AS
+SELECT warehouse.warehouse_code, warehouse.warehouse_id, warehouse.business_unit_id, location.location_id
+FROM mdm.warehouse warehouse
+JOIN ld_context c ON c.plant_id = warehouse.plant_id
+JOIN mdm.location location ON location.warehouse_id = warehouse.warehouse_id AND location.location_type_code = 'DEFAULT' AND location.is_active
+WHERE warehouse.warehouse_code IN ('WH10', 'WH20', 'WH21', 'WH22', 'WH31', 'WH99');
 
 DO $$
 BEGIN
-  IF (SELECT count(*) FROM ld_context) <> 1 THEN
-    RAISE EXCEPTION 'PL13 · S230 · LINE-A 가 없습니다 — 시나리오 시드를 먼저 넣으세요';
-  END IF;
+  IF (SELECT count(*) FROM ld_context) <> 1 THEN RAISE EXCEPTION 'PL11 이 없습니다'; END IF;
+  IF (SELECT count(*) FROM ld_whole) <> 6 THEN RAISE EXCEPTION 'PL11 창고 WH10·20·21·22·31·99 의 기본 위치가 모두 있어야 합니다'; END IF;
 END $$;
 
--- 설비 87대 — 사출 80 · 조립 7. 설비마다 라인 하나(현장 결정 2026-12-11).
-CREATE TEMP TABLE ld_equipment ON COMMIT DROP AS
-SELECT 'LD-INJ-' || lpad(n::text, 2, '0') AS code, '부하 사출기 ' || n AS name, 'INJECTION_MOLDING' AS type_code, 'INJ' AS process_code
-FROM generate_series(1, 80) n
-UNION ALL
-SELECT 'LD-ASM-' || lpad(n::text, 2, '0'), '부하 조립기 ' || n, 'PRESS', 'ASM'
-FROM generate_series(1, 7) n;
+-- 관리자 데이터 범위 — 공장만 넣으면 세션이 버리므로 사업부와 함께(mes-scenario-data.sql 과 같은 이유).
+INSERT INTO app.user_data_scope (app_user_id, business_unit_id, plant_id, created_by)
+SELECT c.admin_user_id, plant.business_unit_id, c.plant_id, c.admin_user_id
+FROM ld_context c JOIN mdm.plant plant ON plant.plant_id = c.plant_id
+WHERE NOT EXISTS (SELECT 1 FROM app.user_data_scope scope
+                   WHERE scope.app_user_id = c.admin_user_id AND scope.plant_id = c.plant_id AND scope.business_unit_id = plant.business_unit_id);
 
-INSERT INTO mdm.production_line
-  (plant_id, line_code, line_name, line_type_code, default_wip_location_id, default_fg_location_id, default_scrap_location_id, created_by)
-SELECT c.plant_id, e.code, e.name, 'LINE', c.default_wip_location_id, c.default_fg_location_id, c.default_scrap_location_id, c.admin_user_id
-FROM ld_equipment e CROSS JOIN ld_context c
-ON CONFLICT (plant_id, line_code) DO NOTHING;
+UPDATE mdm.warehouse SET warehouse_type_code = 'PRODUCTION', version_no = version_no + 1
+ WHERE warehouse_id IN (SELECT warehouse_id FROM ld_whole WHERE warehouse_code IN ('WH21', 'WH22'))
+   AND warehouse_type_code <> 'PRODUCTION';
 
-INSERT INTO mdm.equipment
-  (plant_id, equipment_code, equipment_name, equipment_type_code, status_code, production_line_id, process_id, created_by)
-SELECT c.plant_id, e.code, e.name, e.type_code, 'IN_SERVICE', line.production_line_id, process.process_id, c.admin_user_id
-FROM ld_equipment e
+INSERT INTO mdm.shift (plant_id, shift_code, shift_name, start_time, end_time, crosses_midnight, created_by)
+SELECT c.plant_id, s.code, s.name, s.start_time, s.end_time, s.crosses, c.admin_user_id
+FROM (VALUES ('S01', '주간', TIME '07:00', TIME '20:00', false), ('S02', '야간', TIME '20:00', TIME '07:00', true)) s(code, name, start_time, end_time, crosses)
 CROSS JOIN ld_context c
-JOIN mdm.production_line line ON line.plant_id = c.plant_id AND line.line_code = e.code
-JOIN mdm.process process ON process.process_code = e.process_code
-ON CONFLICT (plant_id, equipment_code) DO NOTHING;
+ON CONFLICT (plant_id, shift_code) DO NOTHING;
 
--- POP 87대(설비마다) · PDA 20대(창고 넷에 나눠).
+UPDATE mdm.production_line line
+   SET default_wip_location_id = (SELECT location_id FROM ld_whole WHERE warehouse_code = 'WH20'),
+       default_fg_location_id = (SELECT location_id FROM ld_whole WHERE warehouse_code = 'WH10'),
+       default_scrap_location_id = (SELECT location_id FROM ld_whole WHERE warehouse_code = 'WH99'),
+       version_no = line.version_no + 1
+  FROM ld_context c
+ WHERE line.plant_id = c.plant_id AND line.default_fg_location_id IS NULL;
+
+-- POP — 사출 공정 설비마다.
 INSERT INTO mdm.terminal (terminal_code, plant_id, terminal_type_code, status_code, equipment_id, created_by)
-SELECT 'LD-POP-' || substr(e.code, 4), c.plant_id, 'POP', 'RUNNING', equipment.equipment_id, c.admin_user_id
-FROM ld_equipment e
-CROSS JOIN ld_context c
-JOIN mdm.equipment equipment ON equipment.plant_id = c.plant_id AND equipment.equipment_code = e.code
+SELECT 'LD-POP-' || equipment.equipment_code, c.plant_id, 'POP', 'RUNNING', equipment.equipment_id, c.admin_user_id
+FROM mdm.equipment equipment
+JOIN ld_context c ON c.plant_id = equipment.plant_id
+JOIN mdm.process process ON process.process_id = equipment.process_id AND process.process_code = 'INJ'
 ON CONFLICT (terminal_code) DO NOTHING;
 
 INSERT INTO mdm.terminal_process
   (terminal_id, process_id, can_start_work, can_input_material, can_input_result, can_print_label, can_complete_work,
-   can_input_inspection, can_cancel_input, can_return_material, created_by)
-SELECT terminal.terminal_id, equipment.process_id, true, true, true, true, true, false, false, false, c.admin_user_id
+   can_input_inspection, can_cancel_input, can_return_material, can_close_work_order, created_by)
+SELECT terminal.terminal_id, equipment.process_id, true, true, true, true, true, false, false, false, true, c.admin_user_id
 FROM mdm.terminal terminal
 JOIN mdm.equipment equipment ON equipment.equipment_id = terminal.equipment_id
 CROSS JOIN ld_context c
@@ -65,34 +76,28 @@ WHERE terminal.terminal_code LIKE 'LD-POP-%'
 ON CONFLICT (terminal_id, process_id) DO NOTHING;
 
 INSERT INTO mdm.terminal (terminal_code, plant_id, terminal_type_code, status_code, warehouse_id, created_by)
-SELECT 'LD-PDA-' || lpad(n::text, 2, '0'), c.plant_id, 'MOBILE', 'RUNNING', warehouse.warehouse_id, c.admin_user_id
+SELECT 'LD-PDA-' || lpad(n::text, 2, '0'), c.plant_id, 'MOBILE', 'RUNNING', whole.warehouse_id, c.admin_user_id
 FROM generate_series(1, 20) n
 CROSS JOIN ld_context c
-JOIN mdm.warehouse warehouse
-  ON warehouse.plant_id = c.plant_id
- AND warehouse.warehouse_code = (ARRAY['S230', 'S230', 'S530', 'S210', 'S220'])[1 + n % 5]
+JOIN ld_whole whole ON whole.warehouse_code = CASE WHEN n <= 6 THEN 'WH21' WHEN n <= 10 THEN 'WH22' WHEN n <= 15 THEN 'WH10' ELSE 'WH31' END
 ON CONFLICT (terminal_code) DO NOTHING;
 
--- 생산 품목 80 — 확정 기본 BOM 이 있고 구성품이 모두 활성인 완제품 중 구성품 1~6개.
+-- 사출 품목 — 사출기 수만큼.
 CREATE TEMP TABLE ld_item ON COMMIT DROP AS
-SELECT item.item_id, item.item_code, bom.bom_id
+SELECT item.item_id, item.item_code, bom.bom_id, bom.base_qty
 FROM mdm.item item
 JOIN planning.bom bom ON bom.parent_item_id = item.item_id AND bom.is_default AND bom.status_code = 'CONFIRMED'
-WHERE item.item_type_code = 'FINISHED' AND item.is_active
+JOIN ld_context c ON c.plant_id = bom.plant_id
+WHERE item.item_type_code = 'SEMI_FINISHED' AND item.is_active
   AND NOT EXISTS (SELECT 1 FROM planning.routing routing WHERE routing.item_id = item.item_id AND routing.is_default)
-  AND (SELECT count(*) FROM planning.bom_component component WHERE component.bom_id = bom.bom_id) BETWEEN 1 AND 6
-  AND NOT EXISTS (SELECT 1 FROM planning.bom_component component
-        JOIN mdm.item part ON part.item_id = component.component_item_id
-       WHERE component.bom_id = bom.bom_id AND NOT part.is_active)
+  AND (SELECT count(*) FROM planning.bom_component component WHERE component.bom_id = bom.bom_id) BETWEEN 1 AND 3
+  AND NOT EXISTS (
+    SELECT 1 FROM planning.bom_component component
+    JOIN mdm.item part ON part.item_id = component.component_item_id
+    WHERE component.bom_id = bom.bom_id
+      AND (NOT part.is_active OR part.item_type_code <> 'RAW_MATERIAL' OR component.uom_id <> part.base_uom_id))
 ORDER BY item.item_code
-LIMIT 80;
-
-DO $$
-BEGIN
-  IF (SELECT count(*) FROM ld_item) < 80 THEN
-    RAISE EXCEPTION '생산 품목 후보가 80개 미만입니다(%)', (SELECT count(*) FROM ld_item);
-  END IF;
-END $$;
+LIMIT (SELECT count(*) FROM mdm.terminal WHERE terminal_code LIKE 'LD-POP-%');
 
 INSERT INTO planning.routing (item_id, routing_code, routing_version, status_code, is_default, effective_from, created_by)
 SELECT item.item_id, 'LD-RT-' || item.item_code, 1, 'CONFIRMED', true, DATE '2025-01-01', c.admin_user_id
@@ -113,26 +118,30 @@ ON CONFLICT (routing_id, operation_seq) DO NOTHING;
 UPDATE planning.bom_component component
    SET routing_operation_id = operation.routing_operation_id,
        actual_use_process_id = operation.process_id,
-       version_no = component.version_no + 1,
-       updated_by = c.admin_user_id
-  FROM ld_item item, ld_context c, planning.routing routing, planning.routing_operation operation
+       version_no = component.version_no + 1
+  FROM ld_item item, planning.routing routing, planning.routing_operation operation
  WHERE component.bom_id = item.bom_id
    AND routing.item_id = item.item_id AND routing.routing_code = 'LD-RT-' || item.item_code
    AND operation.routing_id = routing.routing_id AND operation.operation_seq = 1
    AND component.routing_operation_id IS DISTINCT FROM operation.routing_operation_id;
 
--- 시작 재고 — 구성품마다 LOT 하나(GR-LOAD-0001). 시나리오 시드의 시작 재고 전기와 같은 모양이다.
+-- 시작 재고(GR-LOAD-0001) — 생산창고 WH21·WH22 에 번갈아. 시나리오 시드의 시작 재고 전기와 같은 모양.
 CREATE TEMP TABLE ld_stock ON COMMIT DROP AS
-SELECT row_number() OVER (ORDER BY part.item_code) AS seq, part.item_id, part.base_uom_id,
-       'LD-S230-' || lpad((row_number() OVER (ORDER BY part.item_code))::text, 4, '0') AS lot_no
-FROM (SELECT DISTINCT component.component_item_id FROM ld_item item
-      JOIN planning.bom_component component ON component.bom_id = item.bom_id) parts
-JOIN mdm.item part ON part.item_id = parts.component_item_id;
+SELECT row_number() OVER (ORDER BY part.item_code, n) AS seq, part.item_id, part.base_uom_id,
+       'LD-STOCK-' || lpad((row_number() OVER (ORDER BY part.item_code, n))::text, 5, '0') AS lot_no,
+       ceil(need.per_wo * 1.5) AS qty,
+       CASE WHEN n % 2 = 0 THEN 'WH21' ELSE 'WH22' END AS warehouse_code
+FROM (
+  SELECT component.component_item_id, max(component.required_qty / item.base_qty * :wo_qty) AS per_wo, count(*) AS users
+  FROM ld_item item JOIN planning.bom_component component ON component.bom_id = item.bom_id
+  GROUP BY component.component_item_id
+) need
+JOIN mdm.item part ON part.item_id = need.component_item_id
+CROSS JOIN LATERAL generate_series(1, (need.users * 4 + 4)::int) n;
 
 DO $$
 DECLARE
   c ld_context%ROWTYPE;
-  target_location_id bigint;
   receipt_id bigint;
   transaction_id bigint;
 BEGIN
@@ -141,19 +150,16 @@ BEGIN
     RAISE NOTICE 'GR-LOAD-0001 이 이미 있어 시작 재고를 건너뜁니다';
     RETURN;
   END IF;
-  SELECT location_id INTO target_location_id FROM mdm.location
-   WHERE warehouse_id = c.material_warehouse_id AND is_active
-     AND location_code = (SELECT location_prefix FROM mdm.warehouse WHERE warehouse_id = c.material_warehouse_id) || '-S230-01';
-  IF target_location_id IS NULL THEN RAISE EXCEPTION 'S230-01 활성 위치가 없습니다'; END IF;
 
   INSERT INTO logistics.goods_receipt
     (goods_receipt_no, receipt_type_code, plant_id, warehouse_id, receipt_datetime, status_code, remarks, created_by)
-  VALUES ('GR-LOAD-0001', 'MATERIAL', c.plant_id, c.material_warehouse_id, now(), 'POSTED', '부하 시험 시작 재고', c.admin_user_id)
+  SELECT 'GR-LOAD-0001', 'MATERIAL', c.plant_id, whole.warehouse_id, now(), 'POSTED', '부하 시험 시작 재고', c.admin_user_id
+  FROM ld_whole whole WHERE whole.warehouse_code = 'WH21'
   RETURNING goods_receipt_id INTO receipt_id;
 
   INSERT INTO trace.lot
     (lot_no, item_id, lot_type_code, plant_id, initial_qty, uom_id, source_type_code, source_id, status_code, remarks, created_by)
-  SELECT stock.lot_no, stock.item_id, 'MATERIAL', c.plant_id, 100000000, stock.base_uom_id,
+  SELECT stock.lot_no, stock.item_id, 'MATERIAL', c.plant_id, stock.qty, stock.base_uom_id,
          'GOODS_RECEIPT', receipt_id, 'NORMAL', '부하 시험 시작 재고', c.admin_user_id
   FROM ld_stock stock;
 
@@ -169,17 +175,19 @@ BEGIN
      to_warehouse_id, to_location_id, to_quality_status_code, to_inventory_status_code,
      ownership_type_code, to_qty_after_transaction, created_by)
   SELECT transaction_id, c.business_date, stock.seq, lot.item_id, lot.lot_id, lot.initial_qty, lot.uom_id,
-         c.material_warehouse_id, target_location_id, 'NORMAL', 'AVAILABLE', 'OWNED', lot.initial_qty, c.admin_user_id
+         whole.warehouse_id, whole.location_id, 'NORMAL', 'AVAILABLE', 'OWNED', lot.initial_qty, c.admin_user_id
   FROM ld_stock stock
-  JOIN trace.lot lot ON lot.plant_id = c.plant_id AND lot.lot_no = stock.lot_no;
+  JOIN trace.lot lot ON lot.plant_id = c.plant_id AND lot.lot_no = stock.lot_no
+  JOIN ld_whole whole ON whole.warehouse_code = stock.warehouse_code;
 
   INSERT INTO inventory.inventory_balance
     (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id, lot_id,
      quality_status_code, inventory_status_code, ownership_type_code, on_hand_qty, uom_id, last_transaction_at)
-  SELECT c.legal_entity_id, c.material_business_unit_id, c.plant_id, line.to_warehouse_id, line.to_location_id,
+  SELECT c.legal_entity_id, whole.business_unit_id, c.plant_id, line.to_warehouse_id, line.to_location_id,
          line.item_id, line.lot_id, line.to_quality_status_code, line.to_inventory_status_code, line.ownership_type_code,
          line.qty, line.uom_id, now()
   FROM inventory.inventory_transaction_line line
+  JOIN ld_whole whole ON whole.warehouse_id = line.to_warehouse_id
   WHERE line.inventory_transaction_id = transaction_id AND line.business_date = c.business_date;
 
   INSERT INTO logistics.goods_receipt_line
@@ -191,10 +199,34 @@ BEGIN
   WHERE line.inventory_transaction_id = transaction_id AND line.business_date = c.business_date;
 END $$;
 
-SELECT 'equipment' AS kind, count(*) FROM mdm.equipment WHERE equipment_code LIKE 'LD-%'
-UNION ALL SELECT 'pop', count(*) FROM mdm.terminal WHERE terminal_code LIKE 'LD-POP-%'
+-- IQC — 사출 품목의 원자재마다 품목 전용 IQC 기준(전수 · 매 LOT). 없으면 입하 검사 요청이 SKIPPED 로만 생긴다.
+CREATE TEMP TABLE ld_part ON COMMIT DROP AS
+SELECT DISTINCT component.component_item_id AS item_id
+FROM ld_item item JOIN planning.bom_component component ON component.bom_id = item.bom_id;
+
+UPDATE mdm.item part SET inspection_required = true, version_no = part.version_no + 1
+  FROM ld_part used
+ WHERE part.item_id = used.item_id AND NOT part.inspection_required;
+
+INSERT INTO quality.inspection_plan (inspection_plan_code, inspection_plan_name, inspection_type_code, item_id, created_by)
+SELECT 'LD-IQC-' || part.item_code, '부하 시험 IQC ' || part.item_code, 'IQC', part.item_id, c.admin_user_id
+FROM ld_part used
+JOIN mdm.item part ON part.item_id = used.item_id
+CROSS JOIN ld_context c
+WHERE NOT EXISTS (SELECT 1 FROM quality.inspection_plan plan WHERE plan.inspection_plan_code = 'LD-IQC-' || part.item_code);
+
+INSERT INTO quality.inspection_plan_version
+  (inspection_plan_id, plan_version, effective_from, sampling_method_code, inspection_frequency_code, status_code, created_by)
+SELECT plan.inspection_plan_id, 1, DATE '2000-01-01', 'FULL', 'EVERY_LOT', 'CONFIRMED', c.admin_user_id
+FROM quality.inspection_plan plan CROSS JOIN ld_context c
+WHERE plan.inspection_plan_code LIKE 'LD-IQC-%'
+  AND NOT EXISTS (SELECT 1 FROM quality.inspection_plan_version version WHERE version.inspection_plan_id = plan.inspection_plan_id);
+
+SELECT 'pop' AS kind, count(*) FROM mdm.terminal WHERE terminal_code LIKE 'LD-POP-%'
+UNION ALL SELECT 'iqc-plan', count(*) FROM quality.inspection_plan WHERE inspection_plan_code LIKE 'LD-IQC-%'
 UNION ALL SELECT 'pda', count(*) FROM mdm.terminal WHERE terminal_code LIKE 'LD-PDA-%'
 UNION ALL SELECT 'routing', count(*) FROM planning.routing WHERE routing_code LIKE 'LD-RT-%'
-UNION ALL SELECT 'stock-lot', count(*) FROM trace.lot WHERE lot_no LIKE 'LD-S230-%';
+UNION ALL SELECT 'stock-lot', count(*) FROM trace.lot WHERE lot_no LIKE 'LD-STOCK-%'
+UNION ALL SELECT 'production-warehouse', count(*) FROM mdm.warehouse WHERE warehouse_type_code = 'PRODUCTION';
 
 COMMIT;
