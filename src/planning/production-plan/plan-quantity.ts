@@ -54,6 +54,12 @@ export function planQuantities(orderQty: Prisma.Decimal, confirmedQty: Prisma.De
 export const PLAN_CANCELLED_SQL = Prisma.sql`(EXISTS (SELECT 1 FROM production.work_order w WHERE w.production_plan_id = p.production_plan_id)
   AND NOT EXISTS (SELECT 1 FROM production.work_order w WHERE w.production_plan_id = p.production_plan_id AND w.status_code <> 'CANCELLED'))`;
 
+/**
+ * `PLAN_CANCELLED_SQL` 을 W/O 를 계획별로 모은 자리에서 — 별칭 `w`, `GROUP BY w.production_plan_id`. W/O 가 없는 계획은 묶음에 행이
+ * 없으니 붙이는 쪽에서 false 로 읽는다.
+ */
+export const PLAN_CANCELLED_AGG_SQL = Prisma.sql`bool_and(w.status_code = 'CANCELLED')`;
+
 /** 오더 별칭 `o`. */
 export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_qty) FROM planning.production_plan p
    WHERE p.production_order_id = o.production_order_id AND p.status_code = 'CONFIRMED' AND NOT ${PLAN_CANCELLED_SQL}), 0)`;
@@ -61,12 +67,14 @@ export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_
 export const DRAFT_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_qty) FROM planning.production_plan p
    WHERE p.production_order_id = o.production_order_id AND p.status_code <> 'CONFIRMED'), 0)`;
 
-/** 오더 별칭 `o` — `planQuantities().status` 와 같은 식. */
-export const PLAN_STATUS_SQL = Prisma.sql`CASE
-  WHEN (${CONFIRMED_PLAN_QTY_SQL}) + (${DRAFT_PLAN_QTY_SQL}) <= 0 THEN 'UNPLANNED'
-  WHEN o.order_qty - (${CONFIRMED_PLAN_QTY_SQL}) - (${DRAFT_PLAN_QTY_SQL}) <= 0 THEN 'PLANNED'
+/** 오더 별칭 `o` — `planQuantities().status` 와 같은 식. 두 수량은 이 파일의 정의로 센 값을 받는다. */
+export function planStatusSql(confirmedQty: Prisma.Sql, draftQty: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`CASE
+  WHEN (${confirmedQty}) + (${draftQty}) <= 0 THEN 'UNPLANNED'
+  WHEN o.order_qty - (${confirmedQty}) - (${draftQty}) <= 0 THEN 'PLANNED'
   ELSE 'PARTIAL'
 END`;
+}
 
 /**
  * 「확정 계획량 + 작성 수량 + 이번 변경분 ≤ 오더량」을 보장한다. ERP W/O 행을 먼저 잠가 같은 오더의 동시 등록·수정·확정이 줄을 선다 —
