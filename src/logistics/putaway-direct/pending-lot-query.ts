@@ -54,8 +54,8 @@ export function pendingReasonOf(facts: PendingLotFacts, plantId: bigint | null):
 
 type Db = Pick<PrismaService, 'lot' | 'goods_receipt_line' | 'inventory_transaction_line' | 'putaway_task' | 'inbound_receipt_line'>;
 
-/** LOT 마다 판정 재료. 없는 LOT 은 빠진다. */
-export async function pendingLotFacts(db: Db, lotIds: readonly bigint[]): Promise<Map<bigint, PendingLotFacts>> {
+/** LOT 마다 판정 재료. 없는 LOT 은 빠진다. `supplier: false`(개수만 셀 때)면 공급사 이름을 찾지 않아 `supplierName` 이 비었을 수 있다. */
+export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { supplier = true } = {}): Promise<Map<bigint, PendingLotFacts>> {
   if (lotIds.length === 0) return new Map();
   const ids = [...new Set(lotIds)];
   const [lots, receivable, receipts, tasks] = await Promise.all([
@@ -88,7 +88,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[]): Promis
         inboundLotId: lot.inbound_lot.inbound_lot_id, inboundLotNo: lot.inbound_lot.inbound_lot_no,
         statusCode: lot.inbound_lot.status_code, closedAt: lot.inbound_lot.received_closed_at,
       },
-      supplierName: lot.inbound_lot?.supplier.partner_name ?? (inboundLineId === null ? null : await supplierOfLine(db, inboundLineId)),
+      supplierName: lot.inbound_lot?.supplier.partner_name ?? (inboundLineId === null || !supplier ? null : await supplierOfLine(db, inboundLineId)),
       receivableQty: receivable.get(lot.lot_id) ?? new Prisma.Decimal(0),
       liveReceipt: receipt === undefined ? null : { goodsReceiptLineId: receipt.goods_receipt_line_id },
       pendingTaskIds: tasks.filter((task) => task.lot_id === lot.lot_id).map((task) => task.putaway_task_id),
@@ -104,33 +104,48 @@ async function supplierOfLine(db: Pick<PrismaService, 'inbound_receipt_line'>, i
   return line?.inbound_receipt.partner.partner_name ?? null;
 }
 
+type PlantDb = Db & Pick<PrismaService, 'warehouse' | 'location' | 'location_item' | '$queryRaw'>;
+type PlantFilter = { lotId?: bigint; warehouseId?: bigint | null };
+
 /**
  * 공장의 적치 대기 LOT — 후보를 SQL 로 좁힌 뒤(입하에서 옴·정상/불량·입하 LOT 마감·입고·지시 없음) 같은 판정으로 거른다.
  * `warehouseId`(창고가 정해진 단말)가 있으면 그 창고에 둘 LOT 만 남긴다 — `showsOnTerminal`. 목록과 배지가 같이 부른다.
  * 정렬: 입하 마감 오래된 순(이전 흐름 LOT 먼저) → 입하 LOT 번호 → LOT 번호.
  */
-export async function pendingLotsOfPlant(
-  db: Db & Pick<PrismaService, 'warehouse' | 'location' | 'location_item'>, plantId: bigint,
-  filter: { lotId?: bigint; warehouseId?: bigint | null } = {},
-): Promise<PendingLotFacts[]> {
-  const { lotId, warehouseId } = filter;
-  const candidates = await db.lot.findMany({
-    where: {
-      plant_id: plantId, status_code: { in: PUTTABLE_STATUSES }, source_type_code: { in: [INBOUND_LOT_SOURCE, LOT_SPLIT_SOURCE] },
-      ...(lotId === undefined ? {} : { lot_id: lotId }),
-      OR: [{ inbound_lot_id: null }, { inbound_lot: { status_code: 'RECEIVED' } }],
-      goods_receipt_line: { none: { goods_receipt: { status_code: { in: LIVE_RECEIPT_STATUSES } } } },
-      putaway_task: { none: { status_code: 'PENDING' } },
-    },
-    select: { lot_id: true },
-  });
-  const facts = await pendingLotFacts(db, candidates.map((row) => row.lot_id));
-  const pending = [...facts.values()].filter((row) => pendingReasonOf(row, plantId) === null);
-  const shown = warehouseId == null ? pending : await onTerminalWarehouse(db, plantId, warehouseId, pending);
-  return shown
+export async function pendingLotsOfPlant(db: PlantDb, plantId: bigint, filter: PlantFilter = {}): Promise<PendingLotFacts[]> {
+  return (await unsortedPendingLots(db, plantId, filter, true))
     .sort((a, b) => compare(a.inboundLot?.closedAt?.getTime() ?? 0, b.inboundLot?.closedAt?.getTime() ?? 0)
       || compare(a.inboundLot?.inboundLotNo ?? '', b.inboundLot?.inboundLotNo ?? '')
       || compare(a.lotNo, b.lotNo));
+}
+
+/** 배지(단말 작업 수)가 1분마다 센다 — 목록과 같은 판정이고, 공급사 찾기와 정렬만 건너뛴다. */
+export async function pendingLotCountOfPlant(db: PlantDb, plantId: bigint, warehouseId: bigint | null): Promise<number> {
+  return (await unsortedPendingLots(db, plantId, { warehouseId }, false)).length;
+}
+
+async function unsortedPendingLots(db: PlantDb, plantId: bigint, { lotId, warehouseId }: PlantFilter, supplier: boolean): Promise<PendingLotFacts[]> {
+  const facts = await pendingLotFacts(db, await pendingCandidateIds(db, plantId, lotId), { supplier });
+  const pending = [...facts.values()].filter((row) => pendingReasonOf(row, plantId) === null);
+  return warehouseId == null ? pending : onTerminalWarehouse(db, plantId, warehouseId, pending);
+}
+
+/**
+ * 후보 LOT — 입고 여부는 후보마다 `ix_goods_receipt_line_lot` 로 찾는다. `OFFSET 0` 이 없으면 플래너가 입고 줄 전체를
+ * 해시로 읽는다(제품 입고까지 쌓여 180일 치에 약 100만 줄 · 성능 #1395).
+ */
+async function pendingCandidateIds(db: Pick<PrismaService, '$queryRaw'>, plantId: bigint, lotId: bigint | undefined): Promise<bigint[]> {
+  const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
+    SELECT l.lot_id FROM trace.lot l
+      LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
+     WHERE l.plant_id = ${plantId} AND l.status_code = ANY(${PUTTABLE_STATUSES}::text[])
+       AND l.source_type_code IN (${INBOUND_LOT_SOURCE}, ${LOT_SPLIT_SOURCE})
+       ${lotId === undefined ? Prisma.empty : Prisma.sql`AND l.lot_id = ${lotId}`}
+       AND (l.inbound_lot_id IS NULL OR il.status_code = 'RECEIVED')
+       AND NOT EXISTS (SELECT 1 FROM logistics.goods_receipt_line g JOIN logistics.goods_receipt r ON r.goods_receipt_id = g.goods_receipt_id
+                        WHERE g.lot_id = l.lot_id AND r.status_code = ANY(${LIVE_RECEIPT_STATUSES}::text[]) OFFSET 0)
+       AND NOT EXISTS (SELECT 1 FROM logistics.putaway_task t WHERE t.lot_id = l.lot_id AND t.status_code = 'PENDING')`;
+  return rows.map((row) => row.lot_id);
 }
 
 async function onTerminalWarehouse(

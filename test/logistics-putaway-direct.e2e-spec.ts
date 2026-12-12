@@ -125,8 +125,10 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     expect(first).toMatchObject({ itemCode: `${PREFIX}-X`, qty: il1[0].lotQty, uomCode: 'EA', lotStatusCode: 'NORMAL', supplierName: `${PREFIX} 공급사 1` });
     expect(first.inboundLotNo).toEqual(expect.any(String));
     expect(first.inboundClosedAt).toEqual(expect.any(String));
-    // 이전 흐름(입하 LOT 없음)은 입하 LOT 칸이 없다.
-    expect(items.find((item) => item.lotNo === extra.legacy.lotNo)?.inboundLotNo).toBeUndefined();
+    // 이전 흐름(입하 LOT 없음)은 입하 LOT 칸이 없고, 공급사는 입하 라인의 입하 전표에서 온다.
+    const legacy = items.find((item) => item.lotNo === extra.legacy.lotNo) as PendingItem;
+    expect(legacy.inboundLotNo).toBeUndefined();
+    expect(legacy.supplierName).toBe(`${PREFIX} 공급사 1`);
   });
 
   it('US1-1 목록 정렬 — 입하 마감 오래된 순 → 입하 LOT → LOT 번호, lotId 로 한 LOT 만', async () => {
@@ -459,6 +461,34 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     const balance = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId) } });
     expect(balance.map((row) => [row.location_id, Number(row.on_hand_qty)])).toEqual([[ids.R1, 0]]);
     expect(await lookup(lot.lotNo)).toMatchObject({ eligible: true });
+    const listed = (await asMobile(request(app.getHttpServer()).get(LIST).query({ lotId: lot.lotId })).expect(200)).body.items as PendingItem[];
+    expect(listed.map((item) => item.lotNo)).toEqual([lot.lotNo]);
+  });
+
+  it('선별 자식 LOT — 입하에서 온 부모의 자식은 목록·배지에 들고(끝난 적치 지시는 막지 않는다), 입하와 무관한 부모의 자식은 없다', async () => {
+    const child = async (tag: string, parent: { lotId: bigint }) => prisma.lot.create({
+      data: { lot_no: `${PREFIX}-${tag}`, item_id: ids.x, lot_type_code: 'MATERIAL', plant_id: ids.p1, initial_qty: 4, uom_id: ids.ea,
+        source_type_code: 'LOT_SPLIT', source_id: 1n, parent_lot_id: parent.lotId, status_code: 'NORMAL' },
+    });
+    const sorted = await child('SORT-IN', extra.legacy);
+    const notInbound = await child('SORT-PROD', extra.product);
+    const cancelledLine = await prisma.goods_receipt_line.findFirstOrThrow({ where: { lot_id: BigInt(il1[9].lotId) } });
+    await prisma.putaway_task.create({
+      data: { putaway_task_no: `${PREFIX}-PT-DONE`, goods_receipt_line_id: cancelledLine.goods_receipt_line_id, item_id: ids.x, lot_id: sorted.lot_id,
+        task_qty: 4, uom_id: ids.ea, from_location_id: ids.ASTAGING, status_code: 'CANCELLED' },
+    });
+    try {
+      const list = (await asMobile(request(app.getHttpServer()).get(LIST)).expect(200)).body as { items: PendingItem[]; page: { total: number } };
+      const lotNos = list.items.map((item) => item.lotNo);
+      expect(lotNos).toContain(sorted.lot_no);
+      expect(lotNos).not.toContain(notInbound.lot_no);
+      const tasks = (await asMobile(request(app.getHttpServer()).get('/api/logistics/putaway-tasks').query({ statusCode: 'PENDING', size: 100 })).expect(200)).body.page.total as number;
+      const badge = (await request(app.getHttpServer()).get('/api/app/terminal-work-counts').set('Authorization', `Bearer ${mobile}`).expect(200)).body as { putaway: number };
+      expect(badge.putaway).toBe(list.page.total + tasks);
+    } finally {
+      await prisma.putaway_task.deleteMany({ where: { lot_id: sorted.lot_id } });
+      await prisma.lot.deleteMany({ where: { lot_id: { in: [sorted.lot_id, notInbound.lot_id] } } });
+    }
   });
 
   it('FR-031 Q18 PDA 적치로 입고된 LOT 이 있으면 IQC 확정 취소·입하 마감 취소는 지금처럼 409 GOODS_RECEIVED', async () => {

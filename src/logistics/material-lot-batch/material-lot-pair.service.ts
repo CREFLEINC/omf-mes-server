@@ -172,7 +172,7 @@ export class MaterialLotPairService {
         SELECT b.supplier_id, b.item_id, l.lifecycle_status_code,
                (SELECT max(d.issued_at) FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL}) AS issued_at
           FROM trace.lot l JOIN trace.material_lot_batch b ON b.material_lot_batch_id = l.source_id
-         WHERE b.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE}
+         WHERE b.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
       ), stats AS (
         SELECT supplier_id, item_id,
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NULL)::int AS unprinted,
