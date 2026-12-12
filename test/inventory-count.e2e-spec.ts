@@ -174,6 +174,8 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       varianceQty: 0,
       itemCode: `${PREFIX}-ITEM`,
       itemName: '실사 품목',
+      itemNameKo: null,
+      itemNameVi: 'Hàng kiểm kê',
       lotNo: `${PREFIX}-LOT`,
       locationCode: `${PREFIX}-L1`,
     });
@@ -857,6 +859,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
       data: {
         item_code: `${PREFIX}-ITEM`,
         item_name: '실사 품목',
+        name_vi: 'Hàng kiểm kê',
         item_type_code: 'RAW_MATERIAL',
         base_uom_id: uom.uom_id,
         lot_controlled: true,

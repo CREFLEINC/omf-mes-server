@@ -61,6 +61,8 @@ describe('재고 실사 응답 매핑', () => {
       counted: true,
       itemCode: 'ITEM-1',
       itemName: '품목 1',
+      itemNameKo: null,
+      itemNameVi: 'Hàng 1',
       lotNo: 'LOT-1',
       locationCode: 'A-01',
     });
@@ -87,7 +89,7 @@ function line(over: Partial<InventoryCountLineRow>): InventoryCountLineRow {
     created_at: at,
     created_by: 1n,
     updated_at: at,
-    item: { item_code: 'ITEM-1', item_name: '품목 1' },
+    item: { item_code: 'ITEM-1', item_name: '품목 1', name_ko: null, name_vi: 'Hàng 1' },
     lot: { lot_no: 'LOT-1' },
     location: { location_code: 'A-01' },
     ...over,
