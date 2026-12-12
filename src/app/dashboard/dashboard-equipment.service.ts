@@ -6,7 +6,7 @@ import { plannedSpans } from '../../maintenance/downtime/downtime-summary-planne
 import type { DashboardPlant } from './dashboard-availability.service';
 import { EquipmentSignals, equipmentStatus, pickDowntime } from './dashboard-equipment-status';
 import { Span, clip, subtract, union } from './dashboard-intervals';
-import { localToday, num } from './dashboard-scope';
+import { LEAF_RESULT, localToday, num } from './dashboard-scope';
 import { DashboardEquipment, DashboardEquipmentItem, EQUIPMENT_STATUSES } from './dashboard-sections';
 
 type Tx = Prisma.TransactionClient;
@@ -209,8 +209,7 @@ export class DashboardEquipmentService {
       JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
       WHERE pr.equipment_id IN (${Prisma.join(ids)}) AND wo.work_order_type_code <> 'REWORK'
         AND pr.occurred_at >= ${new Date(plant.day.start)} AND pr.occurred_at < ${new Date(plant.day.end)}
-        AND NOT EXISTS (SELECT 1 FROM production.production_result c
-          WHERE c.corrects_production_result_id = pr.production_result_id)
+        AND ${LEAF_RESULT}
       GROUP BY pr.equipment_id`);
     return new Map(rows.map((row) => [row.equipment_id, row]));
   }

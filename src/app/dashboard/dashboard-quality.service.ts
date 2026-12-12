@@ -24,7 +24,7 @@ import {
   lotSupplierName,
   pqcEquipmentCode,
 } from './dashboard-quality-status';
-import { DashboardPeriod, coarseRange, localDate, num, plantScope } from './dashboard-scope';
+import { DashboardPeriod, LEAF_RESULT, coarseRange, localDate, num, plantScope } from './dashboard-scope';
 import {
   DashboardQuality,
   DefectPhenomenon,
@@ -232,8 +232,7 @@ export class DashboardQualityService {
       WHERE ${PRODUCTION_EQUIPMENT} AND e.is_active AND e.status_code = 'IN_SERVICE' AND wo.work_order_type_code <> 'REWORK'
         AND ${coarseRange(Prisma.sql`pr.occurred_at`, period.from, period.to)}
         AND ${localDate(Prisma.sql`pr.occurred_at`)} BETWEEN ${period.from}::date AND ${period.to}::date
-        AND NOT EXISTS (SELECT 1 FROM production.production_result c
-          WHERE c.corrects_production_result_id = pr.production_result_id)
+        AND ${LEAF_RESULT}
       GROUP BY e.equipment_id`);
   }
 
