@@ -38,19 +38,22 @@ describe('SessionService.build — 비밀번호 변경 전 발급', () => {
 
   const serviceWith = (credential: { password_changed_at: Date } | null) => {
     const prisma = {
-      app_user: {
-        findFirst: jest.fn().mockResolvedValue({
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
           app_user_id: 1001n,
           login_id: 'SYN-LOGIN-01',
           user_name: '합성 사용자',
           department_id: null,
-          user_credential:
-            credential === null ? null : { must_change_password: true, ...credential },
-          user_data_scope: [],
-          user_role: [],
-          worker: [],
-        }),
-      },
+          must_change_password: credential === null ? null : true,
+          password_changed_at: credential?.password_changed_at ?? null,
+          scopes: [],
+          roles: [],
+          permissions: [],
+          worker_id: null,
+          worker_no: null,
+          worker_name: null,
+        },
+      ]),
     } as unknown as PrismaService;
     return new SessionService(prisma);
   };
@@ -109,6 +112,27 @@ describe('SessionResolver', () => {
 
     await expect(resolver.resolve(requestWith(token))).resolves.toBeNull();
     expect(build).not.toHaveBeenCalled();
+  });
+
+  it('위조·만료·종류가 다른 토큰은 null 이다(→ 401)', async () => {
+    const { sessions, build } = sessionsReturning();
+    const resolver = new SessionResolver(jwt, sessions);
+    const forged = await new JwtService({ secret: 'y'.repeat(32) }).signAsync({ sub: 1001, typ: TOKEN_TYPE.SESSION });
+    const expired = await jwt.signAsync({ sub: 1001, typ: TOKEN_TYPE.SESSION }, { expiresIn: -10 });
+    const terminal = await jwt.signAsync({ sub: 1001, typ: TOKEN_TYPE.TERMINAL }, { expiresIn: 600 });
+
+    for (const token of [forged, expired, terminal, 'not-a-jwt']) {
+      await expect(resolver.resolve(requestWith(token))).resolves.toBeNull();
+    }
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it('⛔ 세션 조립의 DB 오류는 null 로 삼키지 않고 던진다(→ 500)', async () => {
+    const build = jest.fn().mockRejectedValue(new Error('Timed out fetching a new connection from the connection pool'));
+    const resolver = new SessionResolver(jwt, { build } as unknown as SessionService);
+    const token = await jwt.signAsync({ sub: 1001, typ: TOKEN_TYPE.SESSION }, { expiresIn: 600 });
+
+    await expect(resolver.resolve(requestWith(token))).rejects.toThrow('connection pool');
   });
 
   it('재발급은 새 발급 시각을 주고 만료·직전 로그인 시각은 그대로 둔다', async () => {
