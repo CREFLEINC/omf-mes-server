@@ -37,6 +37,8 @@ const harness = (rows: ReturnType<typeof row>[]) => {
     item_inspection_level: {
       findMany: jest.fn().mockResolvedValue([{ item_id: 10n, inspection_level_code: 'TIGHTENED' }]),
     },
+    item: { findMany: jest.fn().mockResolvedValue([]) },
+    lot: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return { prisma, service: new InspectionRequestService(prisma as unknown as PrismaService) };
 };
