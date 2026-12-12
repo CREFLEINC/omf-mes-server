@@ -4,7 +4,9 @@ import { SyncLease } from '../../integration/erp/sync-lease';
 import { localClock } from '../../logistics/replenishment/replenishment-plan';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeExpiredIdempotency } from './retention-purge';
+import {
+  PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeExpiredIdempotency, purgeInboundMessages, purgeNotifications,
+} from './retention-purge';
 
 export const NIGHTLY_MAINTENANCE_LEASE = 'nightly-maintenance';
 /** 60초 주기 — 창에 든 뒤 1분 안에 돈다. 다른 러너와 같은 골격이다. */
@@ -20,6 +22,8 @@ const WINDOW_UNTIL = '06:00';
 /** 차례대로 부른다. 한 단계가 실패해도 다음 단계는 돈다. */
 const STEPS: readonly (readonly [string, (prisma: PrismaService, batchSize: number, proceed: Proceed) => Promise<StepOutcome>])[] = [
   ['purgeExpiredIdempotency', purgeExpiredIdempotency],
+  ['purgeNotifications', purgeNotifications],
+  ['purgeInboundMessages', purgeInboundMessages],
 ];
 
 export interface StepReport extends StepOutcome {

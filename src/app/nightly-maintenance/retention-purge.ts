@@ -4,6 +4,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 /** 한 묶음 — 짧은 트랜잭션으로 끊어 낮 업무와 잠금이 오래 겹치지 않게 한다. */
 export const PURGE_BATCH_SIZE = 2_000;
+/** 받기 완료 연동 메시지 보관 일수(사용자 결정 2026-12-12). */
+const INBOUND_RETENTION_DAYS = 90;
+/** 알림·Zalo 보관 일수(사용자 결정 2026-12-12). */
+const NOTIFICATION_RETENTION_DAYS = 180;
 const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
 
 export interface StepOutcome {
@@ -31,6 +35,55 @@ export function purgeExpiredIdempotency(prisma: PrismaService, batchSize: number
     if (rows.length > 0) {
       const keys = rows.map((row) => row.idempotency_key);
       await tx.$executeRaw`DELETE FROM app.idempotency_record WHERE idempotency_key = ANY(${keys}::uuid[])`;
+    }
+    return rows.length;
+  });
+}
+
+/**
+ * 받기(INBOUND) 완료·취소 연동 메시지 중 90일 지난 것. ⛔ 보내기(OUTBOUND)는 지우지 않는다 — 기록이 있는지로 「이미 보냄」을
+ * 가르는 코드가 있다. 이 메시지를 가리키는 행(FK · NO ACTION)이 있으면 건너뛴다.
+ * 방향·상태 조건은 글자 그대로 둔다 — 부분 색인 `ix_integration_message_inbound_finished` 와 맞아야 그 색인을 탄다.
+ */
+export function purgeInboundMessages(prisma: PrismaService, batchSize: number, proceed: Proceed): Promise<StepOutcome> {
+  return inBatches(prisma, batchSize, proceed, async (tx, limit) => {
+    const rows = await tx.$queryRaw<{ integration_message_id: bigint }[]>`
+      SELECT m.integration_message_id FROM integration.integration_message m
+       WHERE m.direction_code = 'INBOUND' AND m.status_code IN ('DONE', 'CANCELLED')
+         AND m.completed_at < now() - make_interval(days => ${INBOUND_RETENTION_DAYS}::int)
+         AND NOT EXISTS (SELECT 1 FROM integration.erp_outbound_row r WHERE r.integration_message_id = m.integration_message_id)
+         AND NOT EXISTS (SELECT 1 FROM integration.record_provenance p WHERE p.integration_message_id = m.integration_message_id)
+         AND NOT EXISTS (
+           SELECT 1 FROM production.production_order_acknowledgement a WHERE a.integration_message_id = m.integration_message_id)
+       ORDER BY m.completed_at LIMIT ${limit}
+         FOR UPDATE OF m SKIP LOCKED`;
+    if (rows.length > 0) {
+      const ids = rows.map((row) => row.integration_message_id);
+      await tx.$executeRaw`DELETE FROM integration.integration_message WHERE integration_message_id = ANY(${ids}::bigint[])`;
+    }
+    return rows.length;
+  });
+}
+
+/**
+ * 180일 지난 알림 이벤트와 그 받는 사람 알림·Zalo 발송 행. 아직 보내는 중(PENDING·SENDING)인 Zalo 가 걸린 이벤트는 남긴다.
+ * 이벤트를 가리키는 두 표(FK · NO ACTION)를 먼저 지운다 — 같은 묶음을 한 트랜잭션에서.
+ */
+export function purgeNotifications(prisma: PrismaService, batchSize: number, proceed: Proceed): Promise<StepOutcome> {
+  return inBatches(prisma, batchSize, proceed, async (tx, limit) => {
+    const rows = await tx.$queryRaw<{ notification_event_id: bigint }[]>`
+      SELECT e.notification_event_id FROM app.notification_event e
+       WHERE e.created_at < now() - make_interval(days => ${NOTIFICATION_RETENTION_DAYS}::int)
+         AND NOT EXISTS (
+           SELECT 1 FROM app.zalo_delivery z
+            WHERE z.notification_event_id = e.notification_event_id AND z.status_code IN ('PENDING', 'SENDING'))
+       ORDER BY e.created_at LIMIT ${limit}
+         FOR UPDATE OF e SKIP LOCKED`;
+    if (rows.length > 0) {
+      const ids = rows.map((row) => row.notification_event_id);
+      await tx.$executeRaw`DELETE FROM app.zalo_delivery WHERE notification_event_id = ANY(${ids}::bigint[])`;
+      await tx.$executeRaw`DELETE FROM app.notification WHERE notification_event_id = ANY(${ids}::bigint[])`;
+      await tx.$executeRaw`DELETE FROM app.notification_event WHERE notification_event_id = ANY(${ids}::bigint[])`;
     }
     return rows.length;
   });
