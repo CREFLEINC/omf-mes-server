@@ -66,6 +66,17 @@ describe('소모 조정 규칙 (피처 020 T018)', () => {
     expect(shapeError('FIELD_RETURN', 15, undefined)).toBeNull();
   });
 
+  it('폐기 사유 코드 — 폐기에만 · POP 단말 폐기는 필수 · 웹은 자유 입력 사유와 둘 중 하나', () => {
+    expect(shapeError('FIELD_RETURN', 1, undefined, 'CONTAMINATED')).toEqual({ field: 'reasonCode', message: '폐기 사유 코드는 폐기에만 적습니다' });
+    expect(shapeError('INPUT_CONFIRM', undefined, '스캔 누락', 'ETC')).toEqual({ field: 'reasonCode', message: '폐기 사유 코드는 폐기에만 적습니다' });
+    expect(shapeError('SCRAP', 1, '오염', undefined, true)).toEqual({ field: 'reasonCode', message: '폐기 사유를 고르세요' });
+    expect(shapeError('SCRAP', 1, undefined, 'DROPPED', true)).toBeNull();
+    expect(shapeError('SCRAP', 1, undefined, 'DROPPED')).toBeNull();
+    expect(shapeError('SCRAP', 1, '오염')).toBeNull();
+    expect(shapeError('SCRAP', 1, ' ', '')).toEqual({ field: 'reason', message: '사유를 입력하세요' });
+    expect(shapeError('INPUT_CONFIRM', undefined, '', undefined, true)).toEqual({ field: 'reason', message: '사유를 입력하세요' });
+  });
+
   it('US6-5·US6-7·US6-8 투입 상태·투입 확인 대상 — 스캔 > 확인 > 채움, 남은 양 0 이면 대상 아님, 스캔 미사용·대조 대상 아님도 아님', () => {
     expect(inputStateOf(lot({ scanned: true, confirmed: true }))).toBe('SCANNED');
     expect(inputStateOf(lot({ confirmed: true, filled: 4 }))).toBe('CONFIRMED');

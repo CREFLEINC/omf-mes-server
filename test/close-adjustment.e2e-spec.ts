@@ -217,7 +217,8 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(created.body).toMatchObject({ terminalKindCode: 'POP', terminalCode: expect.stringContaining('-R-'), workerName: expect.any(String), qty: 15 });
     expect(created.body).not.toHaveProperty('createdByName');
     expect(await balance(a.lotId)).toBe(stock);
-    expect((await popAdjust(pop, workOrderId, { kind: 'SCRAP', lotId: Number(a.lotId), qty: 1, reason: '오염' }).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
+    // 폐기는 사유 코드로 POP 도 한다(사용자 결정 2026-12-12 · pop-scrap e2e) — 투입 확인은 여전히 관리자만.
+    expect((await popAdjust(pop, workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(a.lotId), reason: '스캔 누락' }).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
     const elsewhere = await fx.materialLot('A');
     const notIssued = await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId: Number(elsewhere.lotId), qty: 1 }).expect(400);
     expect(notIssued.body.errors).toEqual([expect.objectContaining({ field: 'lotId', message: '이 W/O 로 출고된 자재 LOT 이 아닙니다' })]);

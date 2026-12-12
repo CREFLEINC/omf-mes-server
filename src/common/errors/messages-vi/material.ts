@@ -72,8 +72,11 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 {0})': 'Không thể trả hoặc hủy vật tư nhiều hơn lượng đã xuất cho W/O này (tối đa {0})',
   '이미 투입 스캔·투입 확인·채움된 LOT 입니다': 'LOT này đã được quét nạp, xác nhận nạp hoặc bổ sung rồi',
   '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다': 'Công đoạn này không dùng «Quét nạp vật tư» nên không cần «Xác nhận nạp»',
-  '현장 POP 은 현장 반납과 이관만 등록할 수 있습니다': 'POP tại xưởng chỉ đăng ký được trả tại xưởng và chuyển vật tư',
-  '이 단말이 등록한 현장 반납만 취소할 수 있습니다': 'Chỉ hủy được lượt trả tại xưởng do máy này đăng ký',
+  '현장 POP 은 현장 반납 · 이관 · 폐기 · 반제품 되돌림만 등록할 수 있습니다':
+    'POP tại xưởng chỉ đăng ký được trả tại xưởng, chuyển vật tư, hủy vật tư và trả lại bán thành phẩm',
+  '이 단말이 등록한 기록만 취소할 수 있습니다': 'Chỉ hủy được ghi nhận do máy này đăng ký',
+  '폐기 사유 코드는 폐기에만 적습니다': 'Mã lý do hủy vật tư chỉ dùng khi hủy vật tư',
+  '폐기 사유를 고르세요': 'Hãy chọn lý do hủy vật tư',
   '이미 취소된 기록입니다': 'Ghi nhận này đã bị hủy rồi',
   '이 품목은 모자라지 않습니다': 'Mặt hàng này không thiếu',
   '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?': 'Chưa xác nhận được tồn kho thực tế. Vẫn đăng ký?',
