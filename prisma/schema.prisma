@@ -5024,6 +5024,7 @@ model notification_event {
   zalo_delivery         zalo_delivery[]
 
   @@unique([event_type_code, aggregate_type_code, aggregate_id, occurred_at], map: "uq_notification_event")
+  @@index([created_at], map: "ix_notification_event_created")
   @@schema("app")
 }
 
@@ -5792,6 +5793,7 @@ model production_order_acknowledgement {
 
   @@unique([production_order_id, acknowledgement_type_code, received_at], map: "uq_production_order_ack")
   @@index([acknowledged_by], map: "ix_production_order_ack_user")
+  @@index([integration_message_id], map: "ix_production_order_ack_message")
   @@schema("production")
 }
 
