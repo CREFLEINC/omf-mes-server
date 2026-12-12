@@ -6250,7 +6250,7 @@
      "production"
     ],
     "summary": "W/O 최종 마감 미리보기(안내)",
-    "description": "최종 마감 화면의 소모 대조(피처 020 contracts §1 · FR-005). 저장하지 않는다. :finalize 와 같은 함수로 센다 — 품목마다 기대 소모·출고·반영 반납·폐기·채움·실제 소모·차이·판정, LOT 마다 출고 LOT 줄(lots), 대조 대상 여부(reconcileTarget·trackingSystem)와 지금의 막힘(blockers). 화면을 연 뒤의 등록은 :finalize 순간 서버가 다시 센다. 근거: 피처 017 contracts §2 · 피처 020 contracts §1",
+    "description": "최종 마감 화면의 소모 대조(피처 020 contracts §1 · FR-005). 저장하지 않는다. :finalize 와 같은 함수로 센다 — 품목마다 기대 소모·출고·반영 반납·폐기·채움·실제 소모·차이·판정, LOT 마다 출고 LOT 줄(lots), 대조 대상 여부(reconcileTarget·trackingSystem)와 지금의 막힘(blockers), 막힘을 푸는 조정안(adjustmentPlan — 채움·투입 확인 제안과 남음 표시 · 사용자 결정 2026-12-12). 화면을 연 뒤의 등록은 :finalize 순간 서버가 다시 센다. 근거: 피처 017 contracts §2 · 피처 020 contracts §1",
     "parameters": [
      {
       "name": "workOrderId",
@@ -17391,6 +17391,114 @@
      "occurredAt"
     ]
    },
+   "FinalCloseAdjustmentPlan": {
+    "type": "object",
+    "description": "최종 마감 조정안(사용자 결정 2026-12-12) — 서버가 대조로 뽑은 제안이고 저장하지 않는다. 화면은 줄을 고르거나 수량을 고쳐 소모 조정으로 등록한다. 대조 대상 W/O 의 최종 마감 전에만 줄이 있고, 아니면 세 칸 모두 빈 배열이다. 수량은 LOT 재고 단위다",
+    "required": [
+     "fills",
+     "inputConfirms",
+     "leftovers"
+    ],
+    "properties": {
+     "fills": {
+      "type": "array",
+      "description": "채움 제안 — 판정이 SHORTAGE 이고 모자란 양(−diffQty)이 toleranceQty 를 넘는 품목만. 이 W/O 로 출고된 같은 품목 LOT 중 가용 재고가 있는 것을 늦게 출고된 것부터 모자란 양만큼 나눠 담는다(LOT 마다 가용 합까지 · 줄일 행은 등록 때 생산 창고 행 먼저). 그래도 모자란 몫은 가장 늦게 출고된 LOT 의 stockUnconfirmed=true 한 줄이다(재고를 줄이지 않고 기록만 남는 채움 — 화면은 기본으로 고르지 않는다). 출고된 같은 품목 LOT 이 없으면 줄이 없다",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "lotId",
+        "lotNo",
+        "qty",
+        "availableQty",
+        "stockUnconfirmed"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number",
+         "description": "제안 채움 수량"
+        },
+        "availableQty": {
+         "type": "number",
+         "description": "그 LOT 의 지금 가용 합(행마다 0 아래는 0)"
+        },
+        "stockUnconfirmed": {
+         "type": "boolean",
+         "description": "true = 재고가 모자란 몫 — 등록하면 기록만 남는다(stockUnconfirmed=true 로 보낸다)"
+        }
+       }
+      }
+     },
+     "inputConfirms": {
+      "type": "array",
+      "description": "투입 확인 제안 — 투입 확인 안 된 LOT(blockers INPUT_UNCONFIRMED 와 같은 LOT). 채움을 제안한 LOT 은 뺀다(채움이 투입 상태를 채운다)",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "lotId",
+        "lotNo",
+        "reason"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string",
+         "description": "사유 기본값",
+         "example": "최종 마감 일괄 확인"
+        }
+       }
+      }
+     },
+     "leftovers": {
+      "type": "array",
+      "description": "남음 품목(판정 SURPLUS) — 자동으로 맞추지 않는다. 화면은 「현장 남은 자재 미처리 n」으로 보이고 현장 반납·폐기 등으로 처리한다",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "surplusQty",
+        "lotCount"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "surplusQty": {
+         "type": "number",
+         "description": "남은 양(diffQty)"
+        },
+        "lotCount": {
+         "type": "integer",
+         "description": "그 품목에서 남은 양(remainingQty)이 있는 LOT 수"
+        }
+       }
+      }
+     }
+    }
+   },
    "WorkOrderFinalClosePreview": {
     "type": "object",
     "required": [
@@ -17405,7 +17513,8 @@
      "blockers",
      "productionLots",
      "materials",
-     "lots"
+     "lots",
+     "adjustmentPlan"
     ],
     "description": "W/O 최종 마감 미리보기(피처 017 contracts §2 · 피처 020 contracts §1 — 소모 대조)",
     "properties": {
@@ -17505,6 +17614,9 @@
       "items": {
        "$ref": "#/components/schemas/IssuedLotRow"
       }
+     },
+     "adjustmentPlan": {
+      "$ref": "#/components/schemas/FinalCloseAdjustmentPlan"
      }
     }
    },

@@ -5,6 +5,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IN_PROCESS_AUTO_CONSUMPTION } from '../production-result/in-process-auto-deduction';
 import { autoFinalizeDays, autoFinalizeOn } from './auto-finalize-date';
+import { adjustmentPlan } from './close-adjustment/adjustment-plan';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
 import { wipReconcileView } from './wip-reconcile-load';
@@ -99,5 +100,6 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     productionLots: facts.products.map((p) => ({ lotId: Number(p.lotId), lotNo: facts.productLotNos.get(p.lotId) ?? '', producedQty: num(p.producedQty) })),
     materials,
     lots: facts.issuedLots.lots.map((lot) => issuedLotRow(lot, facts.issuedLots)),
+    adjustmentPlan: await adjustmentPlan(prisma, facts, finalized !== null),
   };
 }
