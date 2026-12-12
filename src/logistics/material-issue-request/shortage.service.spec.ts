@@ -25,6 +25,9 @@ function component(id: bigint, itemId: bigint, requiredQty: string): Component {
 function stub(components: Component[], issued: { item_id: bigint; issued_qty: string }[] = []) {
   const findManyCalls: Args[] = [];
   const prisma = {
+    routing_operation: {
+      findUnique: async () => ({ operation_seq: 10, process_id: 66n, routing: { item_id: 11n } }),
+    },
     work_order: {
       findUnique: async () => ({
         order_qty: new Prisma.Decimal(100),
@@ -88,13 +91,16 @@ describe('자재 출고요청 shortage', () => {
     expect(items[0]).toMatchObject({ requiredQty: 200, issuedQty: 250, shortageQty: 0 });
   });
 
-  it('routing_operation_id 가 다른 라인은 담지 않는다', async () => {
+  it('W/O 공정 줄과 순번·공정이 다른 라인은 담지 않는다', async () => {
     const { service, findManyCalls } = stub([component(1n, 10n, '2')]);
 
     await service.shortage({ workOrderId: 1 });
 
-    // `release-plan.ts:104` 와 같은 where — NULL 인 라인도 다른 공정의 라인도 안 담긴다.
-    expect(findManyCalls[0].where).toEqual({ bom_id: 3n, routing_operation_id: 7n });
+    // 배포(`bomComponents`)와 같은 공정 맞추기 — 공정 미지정 라인도 다른 공정의 라인도 안 담긴다.
+    expect(findManyCalls[0].where).toEqual({
+      bom_id: 3n,
+      routing_operation: { is: { operation_seq: 10, process_id: 66n, routing: { is: { item_id: 11n } } } },
+    });
   });
 
   it('합칠 라인이 없으면 빈 목록이다', () => {

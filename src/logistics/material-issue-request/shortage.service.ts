@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
-import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStockUomTable, materialRequirements, stockUomLines } from '../../core/bom';
+import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStockUomTable, materialRequirements, operationComponentWhere, stockUomLines } from '../../core/bom';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -48,10 +48,11 @@ export class MaterialIssueShortageService {
     }
     const plan = row.production_plan;
 
-    // `release-plan.ts:104` 와 **같은 where** — `routing_operation_id IS NULL` 인 라인은 담지
-    // 않는다(「공정 미지정 = 전 공정 공통」은 우리가 지어내는 뜻이다 · 문의 037).
-    const components = await this.prisma.bom_component.findMany({
-      where: { bom_id: plan.bom_id, routing_operation_id: row.routing_operation_id },
+    // 배포(`bomComponents`)와 **같은 공정 맞추기** — 공정 미지정 라인은 담지 않는다
+    // (「공정 미지정 = 전 공정 공통」은 우리가 지어내는 뜻이다 · 문의 037).
+    const sameOperation = await operationComponentWhere(this.prisma, row.routing_operation_id);
+    const components = sameOperation === null ? [] : await this.prisma.bom_component.findMany({
+      where: { bom_id: plan.bom_id, ...sameOperation },
       select: BOM_COMPONENT_SELECT,
       orderBy: { sequence_no: 'asc' },
     });
