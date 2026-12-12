@@ -1160,6 +1160,31 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       expect(rows.map((row) => row.productionOrderNo)).toEqual(rows.map((row) => numbers.get(row.productionOrderId)));
       expect(new Set(rows.map((row) => row.productionOrderNo)).size).toBeGreaterThan(1);
     });
+
+    it('S-2 계획 줄에 ERP W/O 상태 · 내부 여부 · 품목과 「W/O 가 모두 취소됨」이 온다 — W/O 가 하나라도 살아 있으면 false', async () => {
+      const day = '2027-04-02';
+      const planId = (await post({ planDate: day, plannedLineId: lineId, plannedShiftId: shiftId }).expect(201)).body.productionPlanId as number;
+      const row = async () => {
+        const listed = await list({ planDateFrom: day, planDateTo: day }).expect(200);
+        expect(validator('GET /planning/production-plans')(listed.body)).toBe(true);
+        return (listed.body.items as { productionPlanId: number; allWorkOrdersCancelled: boolean }[]).find((item) => item.productionPlanId === planId);
+      };
+      const item = await prisma.item.findFirstOrThrow({ where: { item_code: `${PREFIX}-IT` } });
+      expect(await row()).toMatchObject({
+        productionOrderNo: `${PREFIX}-PO-W`, productionOrderStatusCode: 'RECEIVED', isMesInternal: false, erpOrderNo: null,
+        itemId: Number(item.item_id), itemCode: `${PREFIX}-IT`, itemName: '계획조회검사품목', itemNameKo: null, itemNameVi: 'Hàng kế hoạch',
+        allWorkOrdersCancelled: false,
+      });
+
+      await confirmPlan(planId);
+      const [first] = await workOrdersOf(planId);
+      await prisma.work_order.update({ where: { work_order_id: first.work_order_id }, data: { status_code: 'CANCELLED' } });
+      expect((await row())?.allWorkOrdersCancelled).toBe(false);
+      await prisma.work_order.updateMany({ where: { production_plan_id: BigInt(planId) }, data: { status_code: 'CANCELLED' } });
+      expect((await row())?.allWorkOrdersCancelled).toBe(true);
+      const detail = await request(app.getHttpServer()).get(`/api/planning/production-plans/${planId}`).set('Cookie', cookie).expect(200);
+      expect(detail.body).toMatchObject({ allWorkOrdersCancelled: true, itemCode: `${PREFIX}-IT` });
+    });
   });
 
   describe('잔량 · 부분 확정 · 오더 수량 초과 차단', () => {
@@ -1591,7 +1616,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     const uom = await prisma.uom.findFirstOrThrow();
     uomId = Number(uom.uom_id);
     const item = await prisma.item.create({
-      data: { item_code: `${PREFIX}-IT`, item_name: '계획조회검사품목', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id, lot_controlled: true },
+      data: { item_code: `${PREFIX}-IT`, item_name: '계획조회검사품목', name_vi: 'Hàng kế hoạch', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id, lot_controlled: true },
     });
     const process = await prisma.process.create({
       data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
