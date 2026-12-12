@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import type { DashboardPlant } from './dashboard-availability.service';
 import { OPEN_NC_WHERE, SCOPED_NC_CTE } from './dashboard-quality-status';
-import { DashboardPeriod, coarseRange, localDate, num, plantScope } from './dashboard-scope';
+import { DashboardPeriod, LEAF_RESULT, coarseRange, localDate, num, plantScope } from './dashboard-scope';
 import { NonconformanceBlock } from './dashboard-sections';
 
 type Tx = Prisma.TransactionClient;
@@ -75,8 +75,7 @@ export class DashboardNonconformanceService {
           JOIN mdm.production_line pl ON pl.production_line_id = wo.production_line_id
           JOIN plant_scope ps ON ps.plant_id = pl.plant_id
           WHERE wo.work_order_type_code = 'REWORK' AND wo.rework_source_nonconformance_id IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM production.production_result c
-              WHERE c.corrects_production_result_id = pr.production_result_id)
+            AND ${LEAF_RESULT}
             AND ${inMonth(Prisma.sql`pr.occurred_at`)})::text AS rework_released_qty,
         (SELECT SUM(grl.receipt_qty) FROM logistics.goods_receipt gr
           JOIN logistics.goods_receipt_line grl ON grl.goods_receipt_id = gr.goods_receipt_id
