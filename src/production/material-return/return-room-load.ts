@@ -5,19 +5,20 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { expectedConsumption } from '../work-order/expected-consumption';
 import { loadResults } from '../work-order/final-close-load';
 import { loadIssuedLots } from '../work-order/issued-lots';
-import { issueCandidates, holdingOf, latestWorkOrderIssues } from './return-attribution';
+import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
+import { issueCandidates, holdingsOf, latestWorkOrderIssues } from './return-attribution';
 import { ItemRoom, RoomLot, itemReturnRoom } from './return-room';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
 
 /**
- * 반납 등록이 LOT 을 잠근 «뒤» 그 LOT 들을 지금 가진 W/O 마다 거는 자물쇠 — 다른 LOT 이라도 같은 W/O 의 품목 여지를 함께 쓴다.
+ * 반납 등록이 LOT 을 잠근 «뒤» 그 LOT 들을 지금 가진 W/O(넘겼으면 보낸 W/O·받은 W/O 모두)마다 거는 자물쇠 — 다른 LOT 이라도 같은 W/O 의 품목 여지를 함께 쓴다.
  * LOT 이 잠겨 있어 가진 W/O 가 그사이 바뀌지 않는다(넘김도 LOT 을 잠근다). 행 잠금이 아니라 advisory 라 소모 조정·최종 마감의
  * W/O 행 잠금과 엇갈리지 않는다.
  */
 export async function lockReturnRooms(db: Db, lotIds: readonly bigint[]): Promise<void> {
-  const holders = [...new Set([...latestWorkOrderIssues(await issueCandidates(db, lotIds)).values()].map((issue) => holdingOf(issue).workOrderId))]
+  const holders = [...new Set([...latestWorkOrderIssues(await issueCandidates(db, lotIds)).values()].flatMap((issue) => holdingsOf(issue).map((h) => h.workOrderId)))]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const workOrderId of holders) {
     await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`material-return-room:${workOrderId}`}, 0))::text`;
@@ -48,9 +49,13 @@ export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readon
   });
   const lots = issued.lots.filter((lot) => itemIds.includes(lot.itemId));
   const latest = latestWorkOrderIssues(await issueCandidates(db, lots.map((lot) => lot.lotId)));
+  const finalized = (await finalizedWorkOrderIds(db, [workOrderId])).has(workOrderId);
+  // 이 W/O 가 그 LOT 을 지금 가졌으면 그 출고 라인의 이 W/O 귀속 반납(최종 마감이면 귀속 없음 반납 포함).
   const held = (lotId: bigint) => {
     const issue = latest.get(lotId);
-    return issue !== undefined && holdingOf(issue).workOrderId === workOrderId ? issue.returned : ZERO;
+    if (issue === undefined || !holdingsOf(issue).some((h) => h.workOrderId === workOrderId)) return ZERO;
+    return issue.returns.filter((row) => row.workOrderId === workOrderId || (finalized && row.workOrderId === null))
+      .reduce((acc, row) => acc.plus(row.qty), ZERO);
   };
 
   const rooms = new Map<bigint, ItemRoom | null>();

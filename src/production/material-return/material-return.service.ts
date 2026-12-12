@@ -20,8 +20,7 @@ import { FinalCloseProbe } from './final-close';
 import { MATERIAL_RETURN_LINE_INCLUDE, MaterialReturnView, materialReturnView } from './material-return-view';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_MESSAGES, RETURN_RECEIVED } from './material-return.constants';
 import { attributionOf } from './return-attribution';
-import { ReturnLotFacts, loadReturnLots, roomKey } from './return-lots';
-import { lotReturnRoom } from './return-room';
+import { ReturnLotFacts, loadReturnLots, roomKey, shareRooms } from './return-lots';
 import { lockReturnRooms } from './return-room-load';
 
 /** 계약 `MaterialReturnReceiveLine` — W/O 는 W/O 로 찾기 줄만, 위치는 PDA 만 싣는다. */
@@ -46,8 +45,8 @@ interface Endpoint { warehouseId: bigint; locationId: bigint; quality: string; i
 interface PlannedLine {
   lot: ReturnLotFacts;
   qty: Prisma.Decimal;
-  workOrderId: bigint | null;
-  attributionCode: string;
+  /** 귀속 몫 — 넘긴 LOT 은 가진 W/O 마다 반납 줄 하나씩(가장 늦게 받은 W/O 먼저). 수량 합 = `qty`. */
+  parts: { workOrderId: bigint | null; attributionCode: string; qty: Prisma.Decimal }[];
   to: Endpoint;
   /** 미지정 위치에 받으면 그 위치 보관 품목에 더한다(피처 009 FR-017a 와 같다). */
   addDesignation: boolean;
@@ -126,21 +125,28 @@ export class MaterialReturnService {
     });
     const posting: PostingLine[] = [];
     const ledgerIndex: number[] = [];
-    const lineIds: bigint[] = [];
-    for (const [index, line] of lines.entries()) {
-      const created = await tx.material_return_line.create({
-        data: {
-          material_return_id: header.material_return_id, line_no: index + 1, item_id: line.lot.itemId, lot_id: line.lot.lotId,
-          return_qty: line.qty, uom_id: line.lot.uomId, work_order_id: line.workOrderId, goods_issue_line_id: line.lot.issue.goodsIssueLineId,
-          attribution_code: line.attributionCode, destination_location_id: line.to.locationId,
-          created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
-        },
-      });
-      lineIds.push(created.material_return_line_id);
+    // 요청 줄마다 만든 반납 줄 id(귀속 몫마다 하나) — 원장은 요청 줄 단위로 쓴다(R-3 의 도착 위치 재고를 두 번 빼지 않게).
+    const lineIds: bigint[][] = [];
+    let lineNo = 0;
+    for (const line of lines) {
+      const ids: bigint[] = [];
+      for (const part of line.parts) {
+        lineNo += 1;
+        const created = await tx.material_return_line.create({
+          data: {
+            material_return_id: header.material_return_id, line_no: lineNo, item_id: line.lot.itemId, lot_id: line.lot.lotId,
+            return_qty: part.qty, uom_id: line.lot.uomId, work_order_id: part.workOrderId, goods_issue_line_id: line.lot.issue.goodsIssueLineId,
+            attribution_code: part.attributionCode, destination_location_id: line.to.locationId,
+            created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
+          },
+        });
+        ids.push(created.material_return_line_id);
+      }
+      lineIds.push(ids);
       ledgerIndex.push(posting.length);
       posting.push(...(await postingLinesOf(tx, line)));
     }
-    await createPutawayTasks(tx, lines, lineIds, putawayNos, actor.appUserId);
+    await createPutawayTasks(tx, lines, lineIds.map((ids) => ids[0]), putawayNos, actor.appUserId);
 
     const posted = await this.posting.post(tx, {
       businessDate: body.businessDate, occurredAt, transactionTypeCode: MATERIAL_RETURN_DOCUMENT, transactionNo: no, statusCode: 'POSTED',
@@ -154,9 +160,9 @@ export class MaterialReturnService {
       orderBy: { line_no: 'asc' }, select: { inventory_transaction_line_id: true },
     });
     if (ledger.length !== posting.length) throw new Error(`원장 라인 수가 다르다: ${ledger.length} ≠ ${posting.length}`);
-    for (const [index, lineId] of lineIds.entries()) {
-      await tx.material_return_line.update({
-        where: { material_return_line_id: lineId }, data: { inventory_transaction_line_id: ledger[ledgerIndex[index]].inventory_transaction_line_id },
+    for (const [index, ids] of lineIds.entries()) {
+      await tx.material_return_line.updateMany({
+        where: { material_return_line_id: { in: ids } }, data: { inventory_transaction_line_id: ledger[ledgerIndex[index]].inventory_transaction_line_id },
       });
     }
     if (actor.terminalAudit !== undefined) {
@@ -182,27 +188,38 @@ export class MaterialReturnService {
       if (lot === undefined || lot === 'NOT_FOUND') { errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.')); continue; }
       if (lot === 'NOT_RETURNABLE' || lot === 'NOTHING_TO_RETURN') { errors.push(field(`${at}.lotId`, lot, RETURN_MESSAGES[lot])); continue; }
       const qty = new Prisma.Decimal(line.returnQty);
-      const key = roomKey(lot.holder.workOrderId, lot.itemId);
-      const { returnable } = lotReturnRoom(lot.lotCap, lot.room, lot.decimalScale, used.get(key));
+      // W/O 로 찾기 줄(FR-016) — 고른 W/O 는 그 LOT 을 지금 가진 W/O 중 하나여야 하고, 그 W/O 몫만 받는다.
+      const picked = line.workOrderId !== undefined && line.workOrderId !== null;
+      const shares = picked ? lot.shares.filter((share) => share.holding.workOrderId === BigInt(line.workOrderId as number)) : lot.shares;
+      if (shares.length === 0) {
+        errors.push(field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH));
+        continue;
+      }
+      const rooms = shareRooms(lot, shares, used);
+      const returnable = rooms.reduce((acc, room) => acc.plus(room.returnable), new Prisma.Decimal(0));
       if (qty.greaterThan(returnable)) {
-        const message = qty.greaterThan(lot.lotCap) ? RETURN_MESSAGES.overReturnable : RETURN_MESSAGES.overConsumed;
+        const lotCap = shares.reduce((acc, share) => acc.plus(share.lotCap), new Prisma.Decimal(0));
+        const message = qty.greaterThan(lotCap) ? RETURN_MESSAGES.overReturnable : RETURN_MESSAGES.overConsumed;
         errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, message(returnable.toString())));
         continue;
       }
-      used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(qty));
       if (qty.decimalPlaces() > lot.decimalScale) {
         errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, `소수 ${lot.decimalScale}자리까지 적을 수 있습니다.`));
         continue;
       }
-      // W/O 로 찾기 줄(FR-016) — 고른 W/O 는 그 LOT 을 지금 가진 W/O(가장 최근 출고 W/O, 그 뒤에 넘겼으면 받은 W/O)여야 한다(자동 귀속과 결과가 같다).
-      const picked = line.workOrderId !== undefined && line.workOrderId !== null;
-      if (picked && BigInt(line.workOrderId as number) !== lot.holder.workOrderId) {
-        errors.push(field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH));
-        continue;
+      // 가장 늦게 받은 W/O 부터 그 몫만큼 나눠 귀속한다.
+      const parts: PlannedLine['parts'] = [];
+      let left = qty;
+      for (const [index, share] of shares.entries()) {
+        const take = Prisma.Decimal.min(left, rooms[index].returnable);
+        if (take.lessThanOrEqualTo(0)) continue;
+        parts.push({ ...attributionOf(share.holding.workOrderId, share.finalized, picked), qty: take });
+        const key = roomKey(share.holding.workOrderId, lot.itemId);
+        used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(take));
+        left = left.minus(take);
       }
       const statuses = RECEIPT_STATUS_OF_LOT[lot.statusCode];
-      const attribution = attributionOf(lot.holder.workOrderId, lot.finalized, picked);
-      const base = { lot, qty, ...attribution };
+      const base = { lot, qty, parts };
       if (line.destinationLocationId === undefined || line.destinationLocationId === null) {
         const locationId = await arrivalLocationId(db, lot.issue.sourceWarehouseId);
         // M-01-09 와 같은 판정 — 받은 위치의 시스템 역할이 적치 대기일 때만 적치 지시(창고 전체는 둘 곳이 없어 지시도 없다).

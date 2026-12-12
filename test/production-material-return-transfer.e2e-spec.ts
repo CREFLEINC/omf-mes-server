@@ -1,5 +1,6 @@
 /**
- * 반납 입고 × W/O 자재 넘김(W/O 배포 자재 부족 개편 ⑥-3 · 사용자 결정 2026-12-10) — 넘긴 LOT 의 창고 반납은 그 LOT 을 지금 가진 W/O 에 귀속된다.
+ * 반납 입고 × W/O 자재 넘김(W/O 배포 자재 부족 개편 ⑥-3 · 사용자 결정 2026-12-10 · #489) — 일부만 넘긴 LOT 은 보낸 W/O 와 받은 W/O 가 함께 가지고,
+ * 반납은 가장 늦게 받은 W/O 부터 그 몫만큼 나눠 귀속된다.
  * 넘김 등록 규칙(같은 라인 · 자재 명세)은 `wo-material-transfer.e2e-spec.ts` 가 본다 — 여기서는 넘김 행을 직접 넣고 귀속만 본다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -65,7 +66,7 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     return row === undefined ? null : [row.issued, row.transferredIn, row.transferredOut, row.warehouseReturn, remainingQty(row)].map(Number);
   };
 
-  it('넘긴 LOT 의 창고 반납은 받은 W/O 에 귀속되고 반납 가능 양은 받은 양이다 — LOT 조회 · W/O 로 찾기 · 등록이 같은 W/O · 양을 내고, 넘기기 전 반납은 보낸 W/O 것으로 남는다', async () => {
+  it('일부만 넘기면 보낸 W/O 남은 양도 반납할 수 있다 — LOT 조회는 두 몫의 합, 반납은 받은 W/O 부터 나눠 귀속, 최종 마감 셈과 맞는다', async () => {
     const a = await fx.workOrder();
     const b = await fx.workOrder();
     const lot = await fx.lot('A');
@@ -74,44 +75,58 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 70]);
 
     await handOver(a, b, lot.lotId, 20);
-    expect(await holder(lot.lotNo)).toEqual([Number(b.workOrderId), 20]);
-    expect(await foundWorkOrders([a, b])).toEqual([Number(b.workOrderId)]);
-    expect(await lotsOf(a)).toEqual([]);
+    expect(await holder(lot.lotNo)).toEqual([Number(b.workOrderId), 70]);
+    expect((await foundWorkOrders([a, b])).sort()).toEqual([Number(a.workOrderId), Number(b.workOrderId)].sort());
+    expect(await lotsOf(a)).toEqual([[Number(lot.lotId), 80, 50, Number(goodsIssueLineId)]]);
     expect(await lotsOf(b)).toEqual([[Number(lot.lotId), 20, 20, Number(goodsIssueLineId)]]);
 
-    // 보낸 W/O 를 골라 반납할 수 없고, 받은 양보다 많이 반납할 수 없다.
-    const mismatch = await fx.receive([{ lotId: lot.lotId, returnQty: 5, workOrderId: a.workOrderId }]).expect(400);
-    expect(mismatch.body.errors[0]).toMatchObject({ field: 'lines[0].workOrderId', code: 'WORK_ORDER_MISMATCH' });
-    const over = await fx.receive([{ lotId: lot.lotId, returnQty: 21 }]).expect(400);
+    // 가진 양 합보다 많이는 못 받고, 고른 W/O 는 그 몫까지만 받는다.
+    const over = await fx.receive([{ lotId: lot.lotId, returnQty: 71 }]).expect(400);
     expect(over.body.errors[0]).toMatchObject({ field: 'lines[0].returnQty', code: 'RANGE' });
+    const overPicked = await fx.receive([{ lotId: lot.lotId, returnQty: 21, workOrderId: b.workOrderId }]).expect(400);
+    expect(overPicked.body.errors[0]).toMatchObject({ field: 'lines[0].returnQty', code: 'RANGE' });
+    const outsider = await fx.workOrder();
+    const mismatch = await fx.receive([{ lotId: lot.lotId, returnQty: 5, workOrderId: outsider.workOrderId }]).expect(400);
+    expect(mismatch.body.errors[0]).toMatchObject({ field: 'lines[0].workOrderId', code: 'WORK_ORDER_MISMATCH' });
 
-    const received = await fx.receive([{ lotId: lot.lotId, returnQty: 15, workOrderId: b.workOrderId }]).expect(201);
-    expect(await fx.returnLines(received.body.materialReturnId)).toEqual([expect.objectContaining({
+    const picked = await fx.receive([{ lotId: lot.lotId, returnQty: 15, workOrderId: b.workOrderId }]).expect(201);
+    expect(await fx.returnLines(picked.body.materialReturnId)).toEqual([expect.objectContaining({
       work_order_id: b.workOrderId, goods_issue_line_id: goodsIssueLineId, attribution_code: 'WORK_ORDER_PICKED',
     })]);
-    expect([await fx.attributedSum(a.workOrderId, lot.lotId), await fx.attributedSum(b.workOrderId, lot.lotId)]).toEqual([30, 15]);
-    expect(await holder(lot.lotNo)).toEqual([Number(b.workOrderId), 5]);
-    expect(await lotsOf(b)).toEqual([[Number(lot.lotId), 20, 5, Number(goodsIssueLineId)]]);
-    // 최종 마감 셈이 읽는 값 — 두 W/O 가 자기 반납만 뺀다.
-    expect(await tally(a, lot.lotId)).toEqual([100, 0, 20, 30, 50]);
-    expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 15, 5]);
+    // LOT 스캔 반납이 받은 W/O 몫(5)을 넘으면 나머지는 보낸 W/O 에 귀속된다 — 원장 한 줄을 두 반납 줄이 함께 가리킨다.
+    const split = await fx.receive([{ lotId: lot.lotId, returnQty: 25 }]).expect(201);
+    const lines = await fx.returnLines(split.body.materialReturnId);
+    expect(lines.map((line) => [line.work_order_id, Number(line.return_qty), line.attribution_code])).toEqual([
+      [b.workOrderId, 5, 'AUTO_LATEST_ISSUE'], [a.workOrderId, 20, 'AUTO_LATEST_ISSUE'],
+    ]);
+    expect(lines[0].inventory_transaction_line_id).not.toBeNull();
+    expect(lines[1].inventory_transaction_line_id).toBe(lines[0].inventory_transaction_line_id);
+    expect([await fx.attributedSum(a.workOrderId, lot.lotId), await fx.attributedSum(b.workOrderId, lot.lotId)]).toEqual([50, 20]);
+    expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 30]);
+    expect(await lotsOf(b)).toEqual([]);
+    // 최종 마감 셈이 읽는 값 — 두 W/O 가 자기 반납만 빼고, 남은 양 합이 PDA 반납 가능 양과 같다.
+    expect(await tally(a, lot.lotId)).toEqual([100, 0, 20, 50, 30]);
+    expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 20, 0]);
   });
 
-  it('받은 W/O 가 또 넘기면 마지막에 받은 W/O 가 가지고, 넘김이 취소되면 앞 W/O 로 돌아온다 — 다시 출고된 LOT 은 그 전 출고 때의 넘김을 보지 않는다', async () => {
+  it('받은 W/O 가 또 넘기면 세 W/O 가 함께 가지고, 넘김이 취소되면 앞 W/O 로 돌아온다 — 다시 출고된 LOT 은 그 전 출고 때의 넘김을 보지 않는다', async () => {
     const [a, b, c, d] = [await fx.workOrder(), await fx.workOrder(), await fx.workOrder(), await fx.workOrder()];
     const lot = await fx.lot('A');
     await fx.issue(lot.lotId, 100, a.workOrderId);
     await handOver(a, b, lot.lotId, 20);
     const onward = await handOver(b, c, lot.lotId, 5);
-    expect(await holder(lot.lotNo)).toEqual([Number(c.workOrderId), 5]);
-    expect(await foundWorkOrders([a, b, c])).toEqual([Number(c.workOrderId)]);
+    expect(await holder(lot.lotNo)).toEqual([Number(c.workOrderId), 100]);
+    expect((await foundWorkOrders([a, b, c])).sort()).toEqual([a, b, c].map((wo) => Number(wo.workOrderId)).sort());
+    expect(await lotsOf(b)).toEqual([[Number(lot.lotId), 15, 15, expect.any(Number)]]);
 
     await prisma.work_order_close_adjustment.update({
       where: { work_order_close_adjustment_id: onward.work_order_close_adjustment_id }, data: { cancelled_at: new Date() },
     });
-    expect(await holder(lot.lotNo)).toEqual([Number(b.workOrderId), 20]);
+    expect(await holder(lot.lotNo)).toEqual([Number(b.workOrderId), 100]);
+    expect(await lotsOf(c)).toEqual([]);
 
-    await fx.receive([{ lotId: lot.lotId, returnQty: 20 }]).expect(201);
+    await fx.receive([{ lotId: lot.lotId, returnQty: 100 }]).expect(201);
+    expect([await fx.attributedSum(a.workOrderId, lot.lotId), await fx.attributedSum(b.workOrderId, lot.lotId)]).toEqual([80, 20]);
     expect((await fx.lookup(lot.lotNo).expect(400)).body.errors[0].code).toBe('NOTHING_TO_RETURN');
     // 창고로 돌아온 LOT 이 다른 W/O 로 다시 나갔다 — 옛 넘김(A → B)은 이 출고와 무관하다.
     await fx.issue(lot.lotId, 20, d.workOrderId, { at: '2026-11-28T03:00:00.000Z' });
@@ -119,7 +134,7 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect(await foundWorkOrders([a, b, c, d])).toEqual([Number(d.workOrderId)]);
   });
 
-  it('받은 W/O 가 최종 마감됐으면 재고는 받고 귀속하지 않는다(NONE_FINALIZED) — 보낸 W/O 가 열려 있어도 보낸 W/O 로 가지 않는다', async () => {
+  it('받은 W/O 가 최종 마감됐으면 그 몫은 귀속 없음(NONE_FINALIZED)으로 받고, 넘는 양은 열린 보낸 W/O 에 귀속된다', async () => {
     const a = await fx.workOrder();
     const b = await fx.workOrder();
     const lot = await fx.lot('A');
@@ -129,10 +144,12 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
 
     const looked = await fx.lookup(lot.lotNo).expect(200);
     expect(looked.body.workOrder).toMatchObject({ workOrderId: Number(b.workOrderId), finalized: true });
-    const received = await fx.receive([{ lotId: lot.lotId, returnQty: 20 }]).expect(201);
-    expect(await fx.returnLines(received.body.materialReturnId)).toEqual([expect.objectContaining({ work_order_id: null, attribution_code: 'NONE_FINALIZED' })]);
-    expect(await fx.attributedSum(a.workOrderId, lot.lotId)).toBe(0);
-    // 귀속이 없어도 받은 양만큼만 받는다.
-    expect((await fx.lookup(lot.lotNo).expect(400)).body.errors[0].code).toBe('NOTHING_TO_RETURN');
+    expect(looked.body.returnableQty).toBe(100);
+    const received = await fx.receive([{ lotId: lot.lotId, returnQty: 30 }]).expect(201);
+    expect((await fx.returnLines(received.body.materialReturnId)).map((line) => [line.work_order_id, Number(line.return_qty), line.attribution_code])).toEqual([
+      [null, 20, 'NONE_FINALIZED'], [a.workOrderId, 10, 'AUTO_LATEST_ISSUE'],
+    ]);
+    // 마감 W/O 몫은 귀속이 없어도 받은 양만큼만 받는다 — 남은 것은 보낸 W/O 몫.
+    expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 70]);
   });
 });

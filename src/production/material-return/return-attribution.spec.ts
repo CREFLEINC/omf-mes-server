@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ATTRIBUTION } from './material-return.constants';
-import { IssueCandidate, attributionOf, holdingOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
+import { IssueCandidate, attributionOf, holdingCaps, holdingsOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
 
 const D = (value: number) => new Prisma.Decimal(value);
 
@@ -9,7 +9,7 @@ function candidate(over: Partial<IssueCandidate> & Pick<IssueCandidate, 'goodsIs
   return {
     lotId: 1n, issuedAt: new Date('2026-11-27T01:00:00Z'), issueQty: D(120), uomId: 9n,
     issueStatusCode: 'POSTED', cancelled: false, requestTypeCode: 'WORK_ORDER',
-    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null, transfer: null, returned: D(0),
+    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null, transfers: [], returns: [],
     ...over,
   };
 }
@@ -59,14 +59,32 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
     });
   });
 
-  describe('지금 가진 W/O(W/O 자재 넘김)', () => {
-    it('출고 뒤에 넘긴 LOT 은 받은 W/O 가 받은 양만큼 가진다 — 넘기지 않았으면 출고 W/O 가 출고량만큼', () => {
-      const [issued] = [...latestWorkOrderIssues([candidate({ goodsIssueLineId: 1n })]).values()];
-      expect(holdingOf(issued)).toMatchObject({ workOrderId: 10n, workOrderNo: 'WO-10', qty: D(120) });
+  describe('지금 가진 W/O(W/O 자재 넘김 · #489)', () => {
+    const at = (h: number) => new Date(`2026-11-27T0${h}:00:00Z`);
+    const transfer = (from: bigint, to: bigint, qty: number, h: number) => ({ fromWorkOrderId: from, toWorkOrderId: to, toWorkOrderNo: `WO-${to}`, qty: D(qty), at: at(h) });
+    const only = (over: Partial<IssueCandidate>) => [...latestWorkOrderIssues([candidate({ goodsIssueLineId: 1n, ...over })]).values()][0];
 
-      const at = new Date('2026-11-27T03:00:00Z');
-      const [handed] = [...latestWorkOrderIssues([candidate({ goodsIssueLineId: 1n, transfer: { workOrderId: 20n, workOrderNo: 'WO-20', qty: D(30), at } })]).values()];
-      expect(holdingOf(handed)).toEqual({ workOrderId: 20n, workOrderNo: 'WO-20', qty: D(30), since: at });
+    it('넘기지 않았으면 출고 W/O 가 출고량만큼 가진다', () => {
+      expect(holdingsOf(only({}))).toEqual([{ workOrderId: 10n, workOrderNo: 'WO-10', qty: D(120), since: new Date('2026-11-27T01:00:00Z') }]);
+    });
+
+    it('일부만 넘기면 보낸 W/O 와 받은 W/O 가 함께 가진다 — 늦게 받은 W/O 가 앞, 출고 W/O 가 맨 뒤', () => {
+      const issue = only({ transfers: [transfer(10n, 20n, 30, 3), transfer(20n, 30n, 5, 4)] });
+      expect(holdingsOf(issue).map((h) => [h.workOrderId, h.qty.toNumber()])).toEqual([[30n, 5], [20n, 25], [10n, 90]]);
+    });
+
+    it('다 넘긴 W/O 는 빠진다', () => {
+      expect(holdingsOf(only({ transfers: [transfer(10n, 20n, 120, 3)] })).map((h) => h.workOrderId)).toEqual([20n]);
+    });
+
+    it('W/O 마다 상한 = 가진 양 − 그 W/O 귀속 반납, 최종 마감 W/O 는 귀속 없음 반납도 뺀다', () => {
+      const issue = only({
+        transfers: [transfer(10n, 20n, 20, 3)],
+        returns: [{ workOrderId: 10n, qty: D(30) }, { workOrderId: 20n, qty: D(5) }, { workOrderId: null, qty: D(4) }],
+      });
+      const caps = (finalized: bigint[]) => holdingCaps(issue, holdingsOf(issue), new Set(finalized)).map((c) => [c.holding.workOrderId, c.cap.toNumber()]);
+      expect(caps([])).toEqual([[20n, 15], [10n, 66]]);
+      expect(caps([20n])).toEqual([[20n, 11], [10n, 70]]);
     });
   });
 
