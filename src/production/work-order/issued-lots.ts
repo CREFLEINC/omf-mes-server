@@ -25,6 +25,8 @@ export interface IssuedLot {
   itemId: bigint;
   itemCode: string;
   itemName: string;
+  /** LOT 유형 — 자재(MATERIAL) 또는 재공에서 바로 받은 생산 LOT(PRODUCTION). 반제품(WIP)은 줄이 없다. */
+  lotTypeCode: string;
   uomId: bigint;
   uomCode: string;
   tally: LotTally;
@@ -125,13 +127,13 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   }
   const info = new Map((await db.lot.findMany({
     where: { lot_id: { in: lotIds } },
-    select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true } } },
+    select: { lot_id: true, lot_no: true, lot_type_code: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true } } },
   })).map((row) => [row.lot_id, row]));
   const lots = lotIds.flatMap((lotId) => {
     const row = info.get(lotId);
     if (row === undefined) return [];
     return [{
-      lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name,
+      lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name, lotTypeCode: row.lot_type_code,
       uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: of(lotId), lastIssuedAt: lastIssued.get(lotId) ?? null,
       lastScannedAt: lastScanned.get(lotId) ?? null,
     }];
@@ -159,6 +161,7 @@ export interface IssuedLotRow {
   itemId: number;
   itemCode: string;
   itemName: string;
+  lotTypeCode: string;
   uomId: number;
   uomCode: string;
   issuedQty: number;
@@ -176,6 +179,9 @@ export interface IssuedLotRow {
   lastIssuedAt?: string;
   leftoverQty?: number;
   transferPlan?: { transferPlanId: number; toWorkOrderId: number; toWorkOrderNo: string; plannedQty: number };
+  returnWarehouse?: { warehouseId: number; warehouseCode: string; warehouseName: string };
+  productionLotReturnableQty?: number;
+  returnDestinationDefault?: 'IN_PROCESS' | 'WAREHOUSE';
 }
 
 /** `leftover` 는 issued-lots 만 싣는다(`leftover.ts`) — 최종 마감 미리보기의 LOT 줄에는 없다. */
@@ -183,7 +189,7 @@ export function issuedLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputS
   const t = lot.tally;
   return {
     lotId: Number(lot.lotId), lotNo: lot.lotNo, itemId: Number(lot.itemId), itemCode: lot.itemCode, itemName: lot.itemName,
-    uomId: Number(lot.uomId), uomCode: lot.uomCode,
+    lotTypeCode: lot.lotTypeCode, uomId: Number(lot.uomId), uomCode: lot.uomCode,
     issuedQty: t.issued.toNumber(), fieldReturnQty: t.fieldReturn.toNumber(), warehouseReturnQty: t.warehouseReturn.toNumber(),
     returnedQty: reflectedReturn(t).toNumber(), scrappedQty: t.scrapped.toNumber(), purgedQty: (t.purged ?? ZERO).toNumber(), filledQty: t.filled.toNumber(),
     transferredInQty: t.transferredIn.toNumber(), transferredOutQty: t.transferredOut.toNumber(),
