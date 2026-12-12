@@ -4,7 +4,7 @@
 --   · WH21·WH22 를 생산창고로(현장과 같게 — 그래야 W/O 배포가 현장과 같은 LOT 통째 피킹을 탄다)
 --   · 교대 S01 07:00~20:00 · S02 20:00~07:00
 --   · 라인 기본 위치(재공 WH20 · 제품 WH10 · 불량 WH99) — 비면 W/O 배포가 400 이다
---   · POP 사출기마다 · PDA 20(생산창고 10 · 제품창고 5 · 자재창고 5)
+--   · POP 사출기마다 · 창고 POP 3(WH21·WH22·WH31 — 분할 LOT 라벨·반납 입고 화면) · PDA 20(생산창고 10 · 제품창고 5 · 자재창고 5)
 --   · 사출 품목 — 사출기 수만큼 반제품(BOM 구성품이 원자재 1~3개 · 단위가 BOM 과 같다)에 1공정(INJ) 라우팅
 --   · IQC 기준 — 사출 품목의 원자재마다(구매 입하가 실제 IQC 를 타게)
 --   · 시작 재고 — 구성품마다 「W/O 하나 몫 × 1.5」 LOT 을 그 품목을 쓰는 W/O 수 × 4 + 4 개, 생산창고에(「하루 견본」의 첫 행)
@@ -74,6 +74,13 @@ JOIN mdm.equipment equipment ON equipment.equipment_id = terminal.equipment_id
 CROSS JOIN ld_context c
 WHERE terminal.terminal_code LIKE 'LD-POP-%'
 ON CONFLICT (terminal_id, process_id) DO NOTHING;
+
+-- 창고 POP — 공정 없이 창고만. 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03)는 창고가 지정된 POP 에만 열린다.
+INSERT INTO mdm.terminal (terminal_code, plant_id, terminal_type_code, status_code, warehouse_id, created_by)
+SELECT 'LD-POP-WH-' || whole.warehouse_code, c.plant_id, 'POP', 'RUNNING', whole.warehouse_id, c.admin_user_id
+FROM ld_whole whole CROSS JOIN ld_context c
+WHERE whole.warehouse_code IN ('WH21', 'WH22', 'WH31')
+ON CONFLICT (terminal_code) DO NOTHING;
 
 INSERT INTO mdm.terminal (terminal_code, plant_id, terminal_type_code, status_code, warehouse_id, created_by)
 SELECT 'LD-PDA-' || lpad(n::text, 2, '0'), c.plant_id, 'MOBILE', 'RUNNING', whole.warehouse_id, c.admin_user_id

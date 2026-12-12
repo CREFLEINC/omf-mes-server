@@ -8,6 +8,7 @@
 // 「한 라인·한 날·한 교대에 계획 하나」라서 W/O 수 = 사출기 라인 × 교대 2.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const API = process.env.LOAD_API ?? 'http://localhost:3196/api';
 const CONTAINER = process.env.LOAD_DB_CONTAINER ?? 'omf-mes-load-postgres-1';
@@ -16,6 +17,9 @@ const LOT_SIZE = 20;
 const LOTS_PER_WO = Number(process.env.LOAD_LOTS_PER_WO ?? 34);
 const CONCURRENCY = Number(process.env.LOAD_CONCURRENCY ?? 8);
 const VERBOSE = process.env.LOAD_VERBOSE === '1';
+// 부하 실행기(run.mjs)가 쓰기 몫으로 돌릴 때 — 계획일을 오늘 뒤로 미뤄(오늘 라인·교대는 견본이 이미 찼다) 천천히 쓴다.
+const PLAN_OFFSET_DAYS = Number(process.env.LOAD_PLAN_OFFSET_DAYS ?? 0);
+const PACE_MS = Number(process.env.LOAD_PACE_MS ?? 0);
 
 function sql(query) {
   return execFileSync('docker', ['exec', CONTAINER, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'omf', '-d', 'omf_mes', '-At', '-F', '\t', '-c', query], {
@@ -37,6 +41,7 @@ async function call(method, path, { as = 'admin', token, worker, ifMatch, body }
   if (worker) headers['x-worker-no'] = worker;
   if (ifMatch !== undefined && ifMatch !== null) headers['if-match'] = String(ifMatch);
   stats.calls += 1;
+  if (PACE_MS > 0) await new Promise((resolve) => setTimeout(resolve, PACE_MS));
   const response = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   if (VERBOSE) console.log(method, path, response.status, text.slice(0, 300));
@@ -90,7 +95,8 @@ function context() {
        AND i.item_code NOT LIKE '%|%' ORDER BY i.item_code`)).map(([itemId, code, uomId]) => ({ itemId: Number(itemId), code, uomId: Number(uomId) }));
   const [supplier, customer] = rows(sql(`SELECT partner_id, partner_code FROM mdm.partner WHERE is_active AND partner_code NOT LIKE '%|%' ORDER BY partner_code LIMIT 2`))
     .map(([id, code]) => ({ partnerId: Number(id), code }));
-  return { plantId: Number(plantId), today, businessUnitId: Number(businessUnitId), shifts, items, lines, workers, pdaByWarehouse, where, parts, supplier, customer };
+  const planDate = new Date(Date.parse(`${today}T00:00:00Z`) + PLAN_OFFSET_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return { plantId: Number(plantId), today, planDate, businessUnitId: Number(businessUnitId), shifts, items, lines, workers, pdaByWarehouse, where, parts, supplier, customer };
 }
 
 /** 동시에 CONCURRENCY 개씩 돌리고 실패는 모아 둔다. */
@@ -132,6 +138,10 @@ function receiveErpOrders(ctx, count) {
 }
 
 async function issueTokens(terminalIds) {
+  // 부하 실행기(run.mjs)와 같이 돌 때는 그쪽이 발급한 토큰을 쓴다 — 다시 발급하면 그쪽 토큰이 무효가 된다.
+  if (process.env.LOAD_TOKENS_FILE) {
+    return new Map(Object.entries(JSON.parse(readFileSync(process.env.LOAD_TOKENS_FILE, 'utf8'))).map(([id, token]) => [Number(id), token]));
+  }
   const tokens = new Map();
   for (const id of terminalIds) tokens.set(id, (await call('POST', `/mdm/terminals/${id}:issue-token`)).json.token);
   return tokens;
@@ -178,7 +188,7 @@ async function runWorkOrder(ctx, tokens, order, index) {
 
   const plan = await call('POST', '/planning/production-plans', {
     body: {
-      productionOrderId: order.productionOrderId, planDate: ctx.today, plannedQty: LOT_SIZE * LOTS_PER_WO, uomId: item.uomId,
+      productionOrderId: order.productionOrderId, planDate: ctx.planDate, plannedQty: LOT_SIZE * LOTS_PER_WO, uomId: item.uomId,
       bomId: item.bomId, routingId: item.routingId, plannedLineId: line.lineId, plannedShiftId: shiftId,
     },
   });
@@ -351,7 +361,7 @@ async function main() {
   const production = await runAll('W/O', orders, (order, index) => runWorkOrder(ctx, tokens, order, index), failures);
   // 원자재마다 입하 하나 — 같은 품목을 동시에 받으면 열린 입하 LOT 하나를 나눠 쓰게 된다.
   const perItem = Math.ceil(INBOUND_LOTS / ctx.parts.length);
-  const inbound = await runAll('입하', ctx.parts, (part, index) => runInbound(ctx, tokens, part, index, run, perItem), failures);
+  const inbound = await runAll('입하', INBOUND_LOTS > 0 ? ctx.parts : [], (part, index) => runInbound(ctx, tokens, part, index, run, perItem), failures);
   const outputs = production.results.filter((output) => output && output.lotIds.length >= SHIPMENT_LOTS).slice(0, shipments);
   const shipped = await runAll('출하', outputs, (output, index) => runShipment(ctx, tokens, output, index, run), failures);
 
