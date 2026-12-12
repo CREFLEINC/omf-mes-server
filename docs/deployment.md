@@ -306,6 +306,12 @@ git rev-parse origin/main                   # 로컬 — 같아야 함
 
 `api_image_id` 는 **config blob digest** 이고 Harbor·빌드 로그가 보여주는 것은 **manifest digest** 입니다. 같은 이미지인데도 값이 달라서 서로 대조하면 안 됩니다. Harbor 와 맞춰볼 값은 `image_digest` 입니다.
 
+**API 의 DB 연결에는 시간 제한이 걸립니다**(성능 #1395 1단계 A). 질의 30초 · 잠금 대기 10초 · api 한 대당 연결 20개.
+`prisma.service.ts` 가 `DATABASE_URL` 에 붙이므로 `.env.prod` 에 적을 것은 없습니다. 바꾸려면 compose 의 `DATABASE_URL` 에
+`connection_limit=…`·`options=-c statement_timeout=…` 를 적습니다 — 적힌 값이 이깁니다. migrate·psql·백업에는 걸리지 않습니다.
+배포 중 블루·그린이 함께 떠 있으면 api 연결이 40개까지 갑니다(PostgreSQL 한도 100).
+DB 서버 전체에는 `jit=off`·`idle_in_transaction_session_timeout=60s` 를 겁니다 — postgres 를 다시 만들어야 먹습니다(`deploy/RELEASE.md` 「postgres 설정 바꾸기」 · 약 6초 끊김).
+
 **헬스체크(`/api/health`)는 DB 까지 찌릅니다**(`SELECT 1`). Prisma 초기화 실패도 여기서 걸리고, 새 쪽이 걸리면 `deploy.sh` 는 전환하지 않습니다. 다만 업무 로직 정상까지 보장하지는 않습니다.
 
 **개발 서버 배포는 `workflow_run` 으로 연쇄됩니다.** 이 트리거는 기본 브랜치에 있는 워크플로 파일만 동작하므로, 브랜치에서 테스트해도 자동 실행은 안 걸립니다. `workflow_dispatch`(수동 버튼)로 시험하세요.
