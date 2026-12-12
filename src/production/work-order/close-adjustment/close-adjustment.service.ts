@@ -6,7 +6,7 @@ import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit'
 import type { MaterialReturnActor } from '../../../auth/terminal-material-return-scope';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
 import { IdempotencyConflictCode, IdempotencyService } from '../../../common/idempotency';
-import { idempotencyContextOf } from '../../../common/master';
+import { assertCodeValues, idempotencyContextOf } from '../../../common/master';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import type { PostingLine } from '../../../core/inventory-posting';
 import { PRODUCTION_LOT_TYPE } from '../../../core/lot';
@@ -24,7 +24,7 @@ import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, rep
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
-import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, CLOSE_LOT_RETURN_TRANSACTION, FINAL_PERMISSION } from './close-adjustment.constants';
+import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, CLOSE_LOT_RETURN_TRANSACTION, FINAL_PERMISSION, SCRAP_REASON_GROUP } from './close-adjustment.constants';
 
 /** 계약 `WorkOrderCloseAdjustmentCreate`. */
 export interface CloseAdjustmentCreate {
@@ -32,6 +32,8 @@ export interface CloseAdjustmentCreate {
   lotId: number;
   qty?: number;
   reason?: string;
+  /** 폐기 사유 코드(SCRAP_REASON) — 폐기에만. POP 단말 폐기는 필수(사용자 결정 2026-12-12). */
+  reasonCode?: string;
   /** 채움 — 줄일 잔액 행(없으면 생산 창고 행 먼저). */
   balanceId?: number;
   /** 채움 — 재고가 모자라도 「재고 미확인」으로 기록만 남긴다(확인 대화 뒤). */
@@ -87,8 +89,9 @@ export class CloseAdjustmentService {
   async create(
     request: Request, workOrderId: number, input: CloseAdjustmentCreate, actor: CloseAdjustmentActor, conflictCode: IdempotencyConflictCode,
   ): Promise<CloseAdjustmentView> {
-    const shape = shapeError(input.kind, input.qty, input.reason);
+    const shape = shapeError(input.kind, input.qty, input.reason, input.reasonCode, actor.terminalAudit !== undefined);
     if (shape !== null) throw one(field(shape.field, ERROR_CODE.INVALID, shape.message));
+    await assertCodeValues(this.prisma, [{ field: 'reasonCode', value: input.reasonCode, groupCode: SCRAP_REASON_GROUP }]);
     const transfer = input.kind === ADJUSTMENT_KIND.TRANSFER;
     if (transfer !== (input.toWorkOrderId !== undefined)) {
       throw one(field('toWorkOrderId', ERROR_CODE.INVALID, transfer ? TRANSFER_MESSAGES.TARGET_REQUIRED : TRANSFER_MESSAGES.TARGET_ONLY_TRANSFER));
@@ -118,6 +121,7 @@ export class CloseAdjustmentService {
           work_order_close_adjustment_id: next, work_order_id: id, kind_code: body.kind, item_id: judged.itemId, lot_id: judged.lotId,
           ...(body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM ? {} : { qty: new Prisma.Decimal(body.qty as number), uom_id: judged.uomId }),
           reason_text: body.reason?.trim() === '' ? null : body.reason?.trim() ?? null,
+          reason_code: body.reasonCode ?? null,
           ...(body.kind === ADJUSTMENT_KIND.FILL ? { stock_posted: ledger !== null } : {}),
           ...(body.toWorkOrderId === undefined ? {} : { to_work_order_id: BigInt(body.toWorkOrderId) }),
           ...(ledger === null ? {} : { inventory_transaction_id: ledger.id, posting_business_date: new Date(`${ledger.businessDate}T00:00:00.000Z`) }),
@@ -298,13 +302,13 @@ export class CloseAdjustmentService {
 const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
 
 /**
- * 현장 POP 은 현장 반납 · 넘김 · 남은 생산 LOT 되돌림만, 현장 반납 화면 권한만 있는 계정은 현장 반납 · 되돌림만(FR-026 · contracts §3).
+ * 현장 POP 은 현장 반납 · 넘김 · 폐기 · 남은 생산 LOT 되돌림만(폐기는 사유 코드로 · 사용자 결정 2026-12-12), 현장 반납 화면 권한만 있는 계정은 현장 반납 · 되돌림만(FR-026 · contracts §3).
  * 최종 마감 권한은 전부. 되돌림은 현장 반납과 같은 범위다 — POP 「남은 자재」 단계·반납 처리에서 작업자가 한다(사용자 결정 2026-12-12).
  * 이관 예정 확정(`transfer-plans:settle`)도 넘김과 같은 사람이 부른다.
  */
 export function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentActor): void {
   if (kind === ADJUSTMENT_KIND.FIELD_RETURN || kind === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN) return;
-  if (kind === ADJUSTMENT_KIND.TRANSFER && actor.terminalAudit !== undefined) return;
+  if ((kind === ADJUSTMENT_KIND.TRANSFER || kind === ADJUSTMENT_KIND.SCRAP) && actor.terminalAudit !== undefined) return;
   if (actor.terminalAudit === undefined && (actor.permissions ?? []).includes(FINAL_PERMISSION)) return;
   const message = actor.terminalAudit === undefined ? '최종 마감 권한(W-02-05-FINAL)이 없습니다.' : ADJUSTMENT_MESSAGES.TERMINAL_KIND;
   throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message }]);

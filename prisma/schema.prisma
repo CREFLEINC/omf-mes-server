@@ -4631,6 +4631,7 @@ model work_order_close_adjustment {
   qty                            Decimal?   @db.Decimal(20, 6)
   uom_id                         BigInt?
   reason_text                    String?    @db.VarChar(500)
+  reason_code                    String?    @db.VarChar(50)
   stock_posted                   Boolean?
   inventory_transaction_id       BigInt?
   posting_business_date          DateTime?  @db.Date

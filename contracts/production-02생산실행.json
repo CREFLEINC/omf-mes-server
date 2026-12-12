@@ -6839,7 +6839,7 @@
      "production"
     ],
     "summary": "W/O 소모 조정 등록 — 현장 반납·사용 후 폐기·채움·투입 확인·남은 생산 LOT 되돌림·넘김",
-    "description": "최종 마감 전 W/O 의 소모를 실적과 맞춘다(피처 020 FR-007~009·014·022a·025·026). 현장 반납(FIELD_RETURN)·사용 후 폐기(SCRAP, 사유 필수)는 재고를 바꾸지 않고 최종 마감 대조의 실제 소모에서 빠진다. 투입 확인(INPUT_CONFIRM, 수량 없음·사유 필수)은 스캔하지 못한 출고 LOT 을 썼다고 확인한다 — 투입 스캔 사용 공정만(아니면 400 STATE_LOCKED), 이미 스캔·확인·채움된 LOT 이면 409 ALREADY_CONFIRMED. 채움(FILL)은 그 LOT 품목이 대조에서 모자랄 때만(아니면 409 NOT_SHORT 「이 품목은 모자라지 않습니다」) — 자재 LOT 과 생산 LOT 을 받고(사용자 결정 2026-12-09 · 재공이나 창고에 있는 반제품으로 모자란 소모를 채운다 · 공정 반제품 LOT 은 400 INVALID field lotId 「채움은 자재 LOT 과 생산 LOT 만 받습니다」) 출고 여부와 상관없다. 고른 잔액 행(balanceId · 없으면 생산 창고 행 먼저)의 가용 합 ≥ 수량이면 그만큼 줄이고 재고 이력에 원장(거래 유형 CLOSE_FILL · 원천 WORK_ORDER_CLOSE_ADJUSTMENT)을 남긴다(stockPosted=true). 모자라면 409 STOCK_UNCONFIRMED 「실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?」(meta.availableQty) — stockUnconfirmed=true 로 다시 보내면 재고를 줄이지 않고(있는 만큼도) 기록만(stockPosted=false). 현장 반납·폐기·투입 확인은 그 W/O 로 출고된 자재 LOT 만 받는다(400 INVALID field lotId 「이 W/O 로 출고된 자재 LOT 이 아닙니다」 · 반제품·제품 LOT 「자재 LOT 이 아닙니다」). LOT 마다 max(현장 반납, 창고 반납 귀속) + 폐기 ≤ 그 W/O 귀속 출고(I-1) — 넘으면 409 QTY_EXCEEDED 「이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 n)」, meta.availableQty(폐기는 남은 양, 현장 반납은 출고 − 폐기 − 현장 반납 — 창고 반납과 겹치는 몫은 max 가 흡수한다). 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId(「최종 마감된 작업지시라 처리할 수 없습니다.」, 현장 반납은 「최종 마감된 작업지시라 반납 처리할 수 없습니다.」). W/O 를 FOR SHARE · LOT 을 FOR NO KEY UPDATE 로 잡고 다시 판정한다 — 최종 마감과 겹치면 먼저 잡은 쪽이 이긴다. 누가: 관리웹 W-02-05-FINAL 은 넷 다, P-02-16(POP 반납 처리)만 있는 계정은 현장 반납 · 남은 생산 LOT 되돌림만, POP 단말(「반납 가능」 매핑 · 작업자 사번·멱등 키)은 현장 반납 · 넘김 · 남은 생산 LOT 되돌림만(아니면 403). 남은 생산 LOT 되돌림(PRODUCTION_LOT_RETURN · 사용자 결정 2026-12-09 · W-02-05-FINAL · P-02-16 계정과 POP 「반납 가능」 단말 — 현장 반납과 같은 범위 · POP 「남은 자재」 단계·반납 처리에서 작업자가 한다 · 사용자 결정 2026-12-12)은 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다 — 이 W/O 가 재공에서 바로 투입받은 생산 LOT 만 받고(자재 LOT 은 400 INVALID field lotId 「생산 LOT 이 아닙니다…」, 재공 투입이 없는 LOT 은 「이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다」), 그 LOT 을 재공에서 투입받은 양 − 이미 되돌린 양까지다(넘으면 409 QTY_EXCEEDED 「재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 n)」, meta.availableQty). 되돌린 양은 실제 소모와 계보에서 빠지고, 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다(원장 거래 유형 CLOSE_PRODUCTION_LOT_RETURN · 원천 WORK_ORDER_CLOSE_ADJUSTMENT). 쓰다 남은 반제품의 정상 흐름은 원래 지정한 창고다(사용자 결정 2026-12-09) — destination 이 WAREHOUSE(기본)면 같은 트랜잭션에서 그 W/O 의 생산품 입고 위치로 제품 입고까지 한다(입고 전표 · 원천 = 이 기록 · 적치 지시 없음) — 생산품 입고 위치가 없으면 400 INVALID field destination. IN_PROCESS 면 재공에 그대로 둔다(다른 W/O 가 다시 투입할 수 있다). ⭐ 넘김(TRANSFER · 사용자 결정 2026-12-10)은 라인에 남은 자재 LOT 을 같은 생산 라인의 다음 W/O 로 넘긴다 — 재고를 움직이지 않는 기록이다(출고한 자재는 이미 재고에서 빠졌다). 경로의 W/O 가 보내는 쪽, toWorkOrderId 가 받는 쪽이다. 보낸 W/O 는 넘긴 양이 현장 반납·폐기처럼 실제 소모에서 빠지고, 받은 W/O 는 출고처럼 더해진다(실제 소모 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 + 채움). LOT 하나는 한 번에 W/O 한 곳으로만 넘긴다 — 같은 W/O·같은 LOT 에 살아 있는 넘김이 있으면 409 ALREADY_TRANSFERRED(수량을 고치려면 취소하고 다시 등록). 수량은 그 LOT 의 실제 남은 양을 적고 상한은 남은 양(issued-lots 의 remainingQty)이다 — 넘으면 409 QTY_EXCEEDED 「남은 양보다 많이 넘길 수 없습니다 (가능 n)」, meta.availableQty. 보내는 W/O 는 최종 마감 전이면 상태를 가리지 않는다. 받는 W/O 는 같은 생산 라인(라인이 빈 W/O 는 보내지도 받지도 못한다) · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세(그 공정 BOM 구성품)에 그 품목이 있어야 하고, 자기 자신·추적 시스템 연동 W/O 는 안 된다 — 400 INVALID field toWorkOrderId(받는 W/O 가 최종 마감됐으면 STATE_LOCKED field toWorkOrderId). 넘겨받은 LOT 은 받은 W/O 의 issued-lots 에 줄이 서고(issuedQty 0), 받은 W/O 가 다시 현장 반납·폐기·투입 확인·넘김을 등록할 수 있다. 받은 W/O 의 출고 요청은 받은 만큼 창고에서 더 나갈 양(예정)이 줄고(요청 줄 transferredInQty · 요청 수량은 그대로), 요청이 다 채워지면 아무것도 집지 않은 열린 피킹 지시서는 서버가 취소한다(집은 것이 있는 지시서와 요청 상태는 그대로). 넘김을 취소하면 열린 지시서가 없는 그 W/O 의 배포 요청에 피킹 지시서를 다시 낸다(집을 재고가 있을 때 · 취소 응답 뒤에 한다). POP 단말(「반납 가능」 매핑)과 W-02-05-FINAL 계정이 등록한다. 근거: 피처 020 contracts §3 · omf-all-around#370",
+    "description": "최종 마감 전 W/O 의 소모를 실적과 맞춘다(피처 020 FR-007~009·014·022a·025·026). 현장 반납(FIELD_RETURN)·사용 후 폐기(SCRAP, 사유 필수 — 자유 입력 reason 또는 사유 코드 reasonCode · POP 단말은 reasonCode 필수)는 재고를 바꾸지 않고 최종 마감 대조의 실제 소모에서 빠진다. 투입 확인(INPUT_CONFIRM, 수량 없음·사유 필수)은 스캔하지 못한 출고 LOT 을 썼다고 확인한다 — 투입 스캔 사용 공정만(아니면 400 STATE_LOCKED), 이미 스캔·확인·채움된 LOT 이면 409 ALREADY_CONFIRMED. 채움(FILL)은 그 LOT 품목이 대조에서 모자랄 때만(아니면 409 NOT_SHORT 「이 품목은 모자라지 않습니다」) — 자재 LOT 과 생산 LOT 을 받고(사용자 결정 2026-12-09 · 재공이나 창고에 있는 반제품으로 모자란 소모를 채운다 · 공정 반제품 LOT 은 400 INVALID field lotId 「채움은 자재 LOT 과 생산 LOT 만 받습니다」) 출고 여부와 상관없다. 고른 잔액 행(balanceId · 없으면 생산 창고 행 먼저)의 가용 합 ≥ 수량이면 그만큼 줄이고 재고 이력에 원장(거래 유형 CLOSE_FILL · 원천 WORK_ORDER_CLOSE_ADJUSTMENT)을 남긴다(stockPosted=true). 모자라면 409 STOCK_UNCONFIRMED 「실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?」(meta.availableQty) — stockUnconfirmed=true 로 다시 보내면 재고를 줄이지 않고(있는 만큼도) 기록만(stockPosted=false). 현장 반납·폐기·투입 확인은 그 W/O 로 출고된 자재 LOT 만 받는다(400 INVALID field lotId 「이 W/O 로 출고된 자재 LOT 이 아닙니다」 · 반제품·제품 LOT 「자재 LOT 이 아닙니다」). LOT 마다 max(현장 반납, 창고 반납 귀속) + 폐기 ≤ 그 W/O 귀속 출고(I-1) — 넘으면 409 QTY_EXCEEDED 「이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 n)」, meta.availableQty(폐기는 남은 양, 현장 반납은 출고 − 폐기 − 현장 반납 — 창고 반납과 겹치는 몫은 max 가 흡수한다). 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId(「최종 마감된 작업지시라 처리할 수 없습니다.」, 현장 반납은 「최종 마감된 작업지시라 반납 처리할 수 없습니다.」). W/O 를 FOR SHARE · LOT 을 FOR NO KEY UPDATE 로 잡고 다시 판정한다 — 최종 마감과 겹치면 먼저 잡은 쪽이 이긴다. 누가: 관리웹 W-02-05-FINAL 은 넷 다, P-02-16(POP 반납 처리)만 있는 계정은 현장 반납 · 남은 생산 LOT 되돌림만, POP 단말(「반납 가능」 매핑 · 작업자 사번·멱등 키)은 현장 반납 · 넘김 · 사용 후 폐기(사유 코드로 · 사용자 결정 2026-12-12) · 남은 생산 LOT 되돌림만(아니면 403 「현장 POP 은 현장 반납 · 이관 · 폐기 · 반제품 되돌림만 등록할 수 있습니다」). 남은 생산 LOT 되돌림(PRODUCTION_LOT_RETURN · 사용자 결정 2026-12-09 · W-02-05-FINAL · P-02-16 계정과 POP 「반납 가능」 단말 — 현장 반납과 같은 범위 · POP 「남은 자재」 단계·반납 처리에서 작업자가 한다 · 사용자 결정 2026-12-12)은 재공에서 바로 투입받고 쓰지 않은 반제품을 재고로 되돌린다 — 이 W/O 가 재공에서 바로 투입받은 생산 LOT 만 받고(자재 LOT 은 400 INVALID field lotId 「생산 LOT 이 아닙니다…」, 재공 투입이 없는 LOT 은 「이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다」), 그 LOT 을 재공에서 투입받은 양 − 이미 되돌린 양까지다(넘으면 409 QTY_EXCEEDED 「재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 n)」, meta.availableQty). 되돌린 양은 실제 소모와 계보에서 빠지고, 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다(원장 거래 유형 CLOSE_PRODUCTION_LOT_RETURN · 원천 WORK_ORDER_CLOSE_ADJUSTMENT). 쓰다 남은 반제품의 정상 흐름은 원래 지정한 창고다(사용자 결정 2026-12-09) — destination 이 WAREHOUSE(기본)면 같은 트랜잭션에서 그 W/O 의 생산품 입고 위치로 제품 입고까지 한다(입고 전표 · 원천 = 이 기록 · 적치 지시 없음) — 생산품 입고 위치가 없으면 400 INVALID field destination. IN_PROCESS 면 재공에 그대로 둔다(다른 W/O 가 다시 투입할 수 있다). ⭐ 넘김(TRANSFER · 사용자 결정 2026-12-10)은 라인에 남은 자재 LOT 을 같은 생산 라인의 다음 W/O 로 넘긴다 — 재고를 움직이지 않는 기록이다(출고한 자재는 이미 재고에서 빠졌다). 경로의 W/O 가 보내는 쪽, toWorkOrderId 가 받는 쪽이다. 보낸 W/O 는 넘긴 양이 현장 반납·폐기처럼 실제 소모에서 빠지고, 받은 W/O 는 출고처럼 더해진다(실제 소모 = 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기 + 채움). LOT 하나는 한 번에 W/O 한 곳으로만 넘긴다 — 같은 W/O·같은 LOT 에 살아 있는 넘김이 있으면 409 ALREADY_TRANSFERRED(수량을 고치려면 취소하고 다시 등록). 수량은 그 LOT 의 실제 남은 양을 적고 상한은 남은 양(issued-lots 의 remainingQty)이다 — 넘으면 409 QTY_EXCEEDED 「남은 양보다 많이 넘길 수 없습니다 (가능 n)」, meta.availableQty. 보내는 W/O 는 최종 마감 전이면 상태를 가리지 않는다. 받는 W/O 는 같은 생산 라인(라인이 빈 W/O 는 보내지도 받지도 못한다) · 배포됨(RELEASED·IN_PROGRESS·SUSPENDED) · 최종 마감 전 · 자재 명세(그 공정 BOM 구성품)에 그 품목이 있어야 하고, 자기 자신·추적 시스템 연동 W/O 는 안 된다 — 400 INVALID field toWorkOrderId(받는 W/O 가 최종 마감됐으면 STATE_LOCKED field toWorkOrderId). 넘겨받은 LOT 은 받은 W/O 의 issued-lots 에 줄이 서고(issuedQty 0), 받은 W/O 가 다시 현장 반납·폐기·투입 확인·넘김을 등록할 수 있다. 받은 W/O 의 출고 요청은 받은 만큼 창고에서 더 나갈 양(예정)이 줄고(요청 줄 transferredInQty · 요청 수량은 그대로), 요청이 다 채워지면 아무것도 집지 않은 열린 피킹 지시서는 서버가 취소한다(집은 것이 있는 지시서와 요청 상태는 그대로). 넘김을 취소하면 열린 지시서가 없는 그 W/O 의 배포 요청에 피킹 지시서를 다시 낸다(집을 재고가 있을 때 · 취소 응답 뒤에 한다). POP 단말(「반납 가능」 매핑)과 W-02-05-FINAL 계정이 등록한다. 근거: 피처 020 contracts §3 · omf-all-around#370",
     "parameters": [
      {
       "name": "workOrderId",
@@ -6892,7 +6892,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId)",
+      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId) · 폐기 사유 코드: 폐기가 아닌데 보냄·POP 폐기에 없음(「폐기 사유를 고르세요」)·SCRAP_REASON 밖(field reasonCode)",
       "content": {
        "application/json": {
         "schema": {
@@ -6912,7 +6912,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납 · 남은 생산 LOT 되돌림만), POP 단말은 「반납 가능」 매핑 · 현장 반납 · 넘김 · 남은 생산 LOT 되돌림만",
+      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납 · 남은 생산 LOT 되돌림만), POP 단말은 「반납 가능」 매핑 · 현장 반납 · 넘김 · 사용 후 폐기 · 남은 생산 LOT 되돌림만",
       "content": {
        "application/json": {
         "schema": {
@@ -6950,7 +6950,7 @@
      "production"
     ],
     "summary": "W/O 소모 조정 취소",
-    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 넘김의 취소는 경로의 W/O 가 보낸 W/O 다 — 받은 W/O 가 그 LOT 을 이미 건드렸으면(투입 스캔·투입 확인·채움·반납·폐기·다시 넘김) 409 TRANSFER_IN_USE, 받은 W/O 가 최종 마감됐으면 400 STATE_LOCKED field workOrderId. 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납·남은 생산 LOT 되돌림만, POP 단말은 자기 단말이 등록한 현장 반납·넘김·남은 생산 LOT 되돌림만(아니면 403). 근거: 피처 020 contracts §3",
+    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 넘김의 취소는 경로의 W/O 가 보낸 W/O 다 — 받은 W/O 가 그 LOT 을 이미 건드렸으면(투입 스캔·투입 확인·채움·반납·폐기·다시 넘김) 409 TRANSFER_IN_USE, 받은 W/O 가 최종 마감됐으면 400 STATE_LOCKED field workOrderId. 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납·남은 생산 LOT 되돌림만, POP 단말은 자기 단말이 등록한 현장 반납·넘김·폐기·남은 생산 LOT 되돌림만(아니면 403 「이 단말이 등록한 기록만 취소할 수 있습니다」). 근거: 피처 020 contracts §3",
     "parameters": [
      {
       "name": "workOrderId",
@@ -7023,7 +7023,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납·남은 생산 LOT 되돌림만), POP 단말은 자기 단말이 등록한 현장 반납·넘김·남은 생산 LOT 되돌림만",
+      "description": "권한 없음 — 계정은 W-02-05-FINAL · P-02-16(현장 반납·남은 생산 LOT 되돌림만), POP 단말은 자기 단말이 등록한 현장 반납·넘김·폐기·남은 생산 LOT 되돌림만",
       "content": {
        "application/json": {
         "schema": {
@@ -18272,8 +18272,14 @@
      "reason": {
       "type": "string",
       "maxLength": 500,
-      "description": "사유 — 사용 후 폐기·투입 확인은 필수(공백 아님)",
+      "description": "사유 — 투입 확인은 필수(공백 아님). 사용 후 폐기는 reason 과 reasonCode 중 하나가 필수다(POP 단말은 reasonCode 필수 · 사용자 결정 2026-12-12)",
       "example": "공정 중 오염"
+     },
+     "reasonCode": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "폐기 사유 코드 — 시스템 코드 SCRAP_REASON(CONTAMINATED 오염 · DROPPED 낙하 · DEGRADED 변질 · ETC 기타 · 값은 공통코드에서 고칠 수 있다). 사용 후 폐기(SCRAP)에만 적는다(다른 종류면 400 INVALID field reasonCode). POP 단말 폐기는 필수(없으면 400 INVALID field reasonCode 「폐기 사유를 고르세요」)이고 reason 은 덧붙이는 말이다. 사용 중인 값이 아니면 400 INVALID field reasonCode. 값 목록은 GET /mdm/code-values?codeGroupCode=SCRAP_REASON 로 받는다",
+      "example": "CONTAMINATED"
      },
      "balanceId": {
       "type": "integer",
@@ -18396,6 +18402,16 @@
      "reason": {
       "type": "string",
       "example": "공정 중 오염"
+     },
+     "reasonCode": {
+      "type": "string",
+      "description": "폐기 사유 코드(SCRAP_REASON) — 사유 코드로 등록한 폐기만 키가 있다",
+      "example": "CONTAMINATED"
+     },
+     "reasonName": {
+      "type": "string",
+      "description": "폐기 사유 코드의 이름(공통코드 code_name) — 화면 언어 이름은 GET /mdm/code-values 의 이름을 쓴다. reasonCode 와 같이 있다",
+      "example": "오염"
      },
      "stockPosted": {
       "type": "boolean",
