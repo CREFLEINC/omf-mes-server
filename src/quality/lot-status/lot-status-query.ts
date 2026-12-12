@@ -77,15 +77,27 @@ class Conditions {
 }
 
 /**
- * `FROM` 절 — LATERAL 셋.
+ * 거르기·세기·정렬용 `FROM` — 목록의 쪽 고르기·건수·요약이 같이 쓴다(WHERE 가 참조하는 별칭은 `l`·`trans` 뿐).
+ * `trans.event_at` 은 아래 `DETAIL_JOINS` ⓒ 의 맨 위 사건 시각과 같다 — 등록 시각은 늘 있고 `GREATEST` 는 NULL 을 건너뛴다.
+ * ⛔ LATERAL 이 아니라 `lot_id` 로 묶은 집계라야 `trans` 를 아무도 안 쓸 때 PostgreSQL 이 조인을 지운다(성능 #1395 1단계 D).
+ */
+export const FROM_FILTER = `
+    FROM trace.lot l
+    LEFT JOIN (
+      SELECT th.lot_id, max(GREATEST(th.held_at, th.released_at)) AS event_at
+        FROM trace.lot_hold th
+       GROUP BY th.lot_id
+    ) trans ON trans.lot_id = l.lot_id`;
+
+/**
+ * 목록 한 쪽의 LOT 에만 붙이는 칸 — LATERAL 넷.
  * ⓐ 잔액 접기(창고·위치·단위는 값이 하나일 때만 · `on_hand_qty` 는 합계)
  * ⓑ 열린 보류 집계(`hold_qty IS NULL` 인 전량 보류는 따로 센다 — `SUM` 이 NULL 을 건너뛰어
  *   전량 보류 하나뿐이면 `partial_hold_qty` 가 NULL 이 되는 함정을 뷰에서 가른다)
- * ⓒ 최근 전이 — 등록(`held_at`)과 해제(`released_at`)를 한 사건 목록으로 펴서 최댓값 1건.
+ * ⓒ 최근 전이 — 등록(`held_at`)과 해제(`released_at`)를 한 사건 목록으로 펴서 최댓값 1건(사유 코드까지).
  *   계약 문자 그대로 `lot_hold` 최대 시각이다(미발행 · I-20 §9-2 후보 076).
  */
-export const FROM = `
-    FROM trace.lot l
+const DETAIL_JOINS = `
     LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = ${inboundLotOfSql('l')}
     LEFT JOIN LATERAL (
       SELECT sum(b.on_hand_qty) AS on_hand_qty,          -- ⛔ 0 행도 그대로 더한다(선례 balance-query.ts:128 은 행을 통째로 빼지만, 여긴 접는 칸만 뺀다 — 전량 소진 LOT 의 onHandQty=0 을 잃으면 안 된다)
@@ -118,31 +130,8 @@ export const FROM = `
     ) trans ON TRUE
     LEFT JOIN LATERAL (
       SELECT x.remaining FROM (${wipQuantitySqlText('l.lot_id')}) x
-       WHERE l.lot_type_code = '${WIP_LOT_TYPE}'   -- 반제품 줄에만 센다(피처 018 R-8) — 다른 줄은 한 번 거르고 끝난다
+       WHERE l.lot_type_code = '${WIP_LOT_TYPE}'   -- 반제품 줄에만 낸다(피처 018 R-8) — 이 조건은 조인 거르기로 올라가 부분 질의는 줄마다 돈다. 한 쪽에만 붙여 버틴다
     ) wq ON TRUE`;
-
-/**
- * 요약(`lot-status.service.ts`) 전용 — `trans`(최근 전이) 만 붙인 갈래. ⭐ **m-4** — `bal`·
- * `hold` 는 목록의 SELECT 칸(창고·수량·보류 요약)에만 쓰이고 WHERE 절 어디도 그 별칭을 참조하지
- * 않는다(창고·위치·보류 필터는 전부 위 `FROM` 밖의 별도 `EXISTS`) — `LEFT JOIN LATERAL (집계
- * 서브쿼리)` 는 PostgreSQL 이 join removal 로 못 걷어내므로, 요약에 `FROM` 을 그대로 붙이면 LOT
- * 마다 «쓰지 않는» 잔액·보류 집계가 돈다. ⚠ 위 `FROM` 의 `trans` 블록과 **텍스트가 같다**(의도적
- * 중복 — 재배치하면 diff 예산을 크게 넘긴다). WHERE 절이 참조하는 것은 `trans` 뿐이라 필터
- * 동일성(§4-1)은 그대로다.
- */
-export const FROM_TRANS_ONLY = `
-    FROM trace.lot l
-    LEFT JOIN LATERAL (
-      SELECT e.event_at, e.reason_code
-        FROM (
-          SELECT he.held_at AS event_at, he.reason_code, he.lot_hold_id FROM trace.lot_hold he WHERE he.lot_id = l.lot_id
-          UNION ALL
-          SELECT hr.released_at, hr.reason_code, hr.lot_hold_id FROM trace.lot_hold hr
-           WHERE hr.lot_id = l.lot_id AND hr.released_at IS NOT NULL
-        ) e
-       ORDER BY e.event_at DESC, e.lot_hold_id DESC   -- ⛔ 동률 깨기(Minor-5) — 같은 시각 사건 둘이면 결과가 흔들린다
-       LIMIT 1
-    ) trans ON TRUE`;
 
 /**
  * ⭐ **§0 #5 · SQL 3값 논리** — `heldOnly`/`excludeFullyHeld` 는 `EXISTS`/`NOT EXISTS` 로 쓴다.
@@ -150,9 +139,9 @@ export const FROM_TRANS_ONLY = `
  * 접힌 칸(`bal.warehouse_id`)은 창고가 둘이면 NULL 이라 `NOT (…)` 로 걸면 그 LOT 이 통째로 사라진다.
  */
 // ⭐ **§4-1 필터 빌더 공유** — `lot-status.service.ts`(요약)가 이 함수를 그대로 부른다(WHERE 는
-// 목록·요약이 완전히 같다 — `FROM` 은 다르다 · m-4). 복붙하면 카드와 목록이 서로 다른 것을 센다
+// 목록·건수·요약이 완전히 같고 `FROM_FILTER` 위에 선다). 복붙하면 카드와 목록이 서로 다른 것을 센다
 // (#175). ⚠ I-19 R-17(「공용 헬퍼로 뭉치지 마라」)의 반대 자리다 — 저기는 기간 규칙이 갈렸고,
-// 여기는 계약·화면이 같은 질의를 요구한다(§4-1).
+// 여기는 계약·화면이 같은 질의를 요구한다(§4-1). ⛔ 여기서는 `l`·`trans` 별칭만 쓴다 — 나머지는 한 쪽을 고른 뒤에야 붙는다.
 export function conditionsOf(filters: LotStatusFilters): Conditions {
   const c = new Conditions();
   if (filters.lotStatusCode !== undefined) c.add((p) => `l.status_code = ${p}`, filters.lotStatusCode);
@@ -161,7 +150,7 @@ export function conditionsOf(filters: LotStatusFilters): Conditions {
   if (filters.plantId !== undefined) c.add((p) => `l.plant_id = ${p}::bigint`, filters.plantId);
   // 분할 LOT 은 원래 LOT 의 입하 LOT 으로 함께 걸린다(피처 008).
   if (filters.inboundLotId !== undefined) c.add((p) => `l.lot_id IN (${inboundLotFamilySql('ID', p)})`, filters.inboundLotId);
-  // 요약의 `FROM_TRANS_ONLY` 에는 `il` 이 없어 번호는 EXISTS 로 건다.
+  // `FROM_FILTER` 에는 `il` 이 없어 번호도 부분 질의로 건다.
   if (filters.inboundLotNo !== undefined) {
     c.add(
       (p) => `l.lot_id IN (${inboundLotFamilySql('NO', p)})`,
@@ -192,7 +181,7 @@ export function conditionsOf(filters: LotStatusFilters): Conditions {
   if (filters.transitionFrom !== undefined) c.add((p) => `trans.event_at >= ${p}::timestamptz`, filters.transitionFrom);
   if (filters.transitionTo !== undefined) c.add((p) => `trans.event_at < ${p}::timestamptz`, filters.transitionTo);
   if (filters.q !== undefined) c.add((p) => `l.lot_no ILIKE ${p}`, `%${filters.q}%`);
-  // 반제품 남은 수량 있는 것만(피처 018 FR-017) — 스칼라 부분 질의라 요약(`FROM_TRANS_ONLY`)도 같은 모집단을 센다.
+  // 반제품 남은 수량 있는 것만(피처 018 FR-017) — 스칼라 부분 질의라 목록·요약이 같은 모집단을 센다.
   if (filters.wipRemainingOnly === true) {
     c.raw(`l.lot_type_code = '${WIP_LOT_TYPE}' AND (SELECT x.remaining FROM (${wipQuantitySqlText('l.lot_id')}) x) > 0`);
   }
@@ -239,18 +228,26 @@ export function lotStatusRowsQuery(
   const offset = c.param(page.skip);
   // ⚠ Minor-3 — `sort` 검증은 계약 가드(ajv enum · R-19 #3)의 몫이다. 여긴 값 «검증»이 아니라 500 갈래를 막는 조회 기본값이다.
   const orderBy = ORDER_BY[sort] ?? ORDER_BY.latestTransitionDesc;
+  // 한 쪽(LOT id)을 먼저 고르고 그 줄에만 LATERAL 을 붙인다 — 모든 LOT 에 계산한 뒤 20개만 남기던 것(성능 #1395 1단계 D).
+  // 바깥 `trans` 의 시각은 안쪽과 같아 같은 정렬식으로 다시 줄 세운다.
   const sql = `
     SELECT ${SELECT_COLUMNS}
-      ${FROM}
-     WHERE ${c.where}
-     ORDER BY ${orderBy}
-     LIMIT ${limit} OFFSET ${offset}`;
+      FROM (
+        SELECT l.lot_id
+          ${FROM_FILTER}
+         WHERE ${c.where}
+         ORDER BY ${orderBy}
+         LIMIT ${limit} OFFSET ${offset}
+      ) pg
+      JOIN trace.lot l ON l.lot_id = pg.lot_id
+      ${DETAIL_JOINS}
+     ORDER BY ${orderBy}`;
   return { sql, params: c.params };
 }
 
 /** `page.total` 은 필터 «전체» 기준이다 — 페이지 안에서 세지 않는다. */
 export function lotStatusCountQuery(filters: LotStatusFilters): BuiltQuery {
   const c = conditionsOf(filters);
-  const sql = `SELECT count(*)::int AS total ${FROM} WHERE ${c.where}`;
+  const sql = `SELECT count(*)::int AS total ${FROM_FILTER} WHERE ${c.where}`;
   return { sql, params: c.params };
 }
