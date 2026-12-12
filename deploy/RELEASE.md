@@ -289,7 +289,7 @@ curl -s localhost:3100/api/health
 `deploy.sh` 는 postgres 를 **다시 만들지 않습니다**. `docker-compose.prod.yml` 의 postgres
 `command`·`logging` 을 바꾼 릴리스는 배포와 따로 postgres 를 한 번 다시 만들어야 설정이 먹습니다.
 
-| 언제 | 2026-12-12 측정 설정(`pg_stat_statements`·느린 질의 기록 · #1395 0-1) 처음 넣을 때 |
+| 언제 | 2026-12-12 측정 설정(`pg_stat_statements`·느린 질의 기록 · #1395 0-1) 처음 넣을 때 · `jit=off`·`idle_in_transaction_session_timeout=60s`(#1395 1단계 A) 처음 넣을 때 |
 |---|---|
 | 끊김 | 다시 만들어 healthy 까지 약 6초(노트북 실측). 그 사이 API 는 503·오류를 내고, DB 가 돌아오면 **스스로 다시 붙습니다**(API 재시작 불필요 · 실측) |
 | 창 | 공장이 24시간 돌므로 위 「배포 창 고르기」대로 교대 전환 시점에 합니다 |
@@ -300,6 +300,7 @@ cd /opt/services/omf-mes-server
 docker compose -f docker-compose.prod.yml --env-file .env.prod config postgres | grep -A2 shared_preload   # 바뀐 설정 확인
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps --wait postgres            # postgres 만 다시 만든다
 ./top-queries.sh                                                                                         # 표가 나오면 끝
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SHOW jit"'   # off 면 1단계 A 설정도 먹은 것
 ```
 
 > ⛔ 서비스 이름(`postgres`)을 빼지 않습니다 — 맨손 `up -d` 는 블루·그린 둘 다 띄웁니다(CLAUDE.md).
