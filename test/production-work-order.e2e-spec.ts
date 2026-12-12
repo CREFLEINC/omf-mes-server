@@ -651,6 +651,94 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
       expect(validator('GET /production/work-orders')(response.body)).toBe(true);
     });
+
+    it('목록 — 여러 W/O 를 한 번에 점검해도 W/O 마다 제 공장의 오늘·자기 제외·금형 라인으로 판정한다 (성능 #1395 H)', async () => {
+      // 현지 오늘 03:00(호찌민) = 로스앤젤레스 전날 12:00 — 어제가 기한인 교정은 호찌민 W/O 만 지났다.
+      const today = localDate(new Date(), 'Asia/Ho_Chi_Minh');
+      const yesterday = new Date(Date.parse(`${today}T00:00:00.000Z`) - 24 * 60 * 60 * 1000);
+      const window = { planned_start_at: new Date('2036-12-05T00:00:00Z'), planned_end_at: new Date('2036-12-05T12:00:00Z') };
+      const { legal_entity_id: legalEntityId } = await prisma.plant.findUniqueOrThrow({ where: { plant_id: ids.plant } });
+      const laPlant = await prisma.plant.create({
+        data: { legal_entity_id: legalEntityId, plant_code: `${PREFIX}-P3`, plant_name: '작업지시검사미국공장', timezone_code: 'America/Los_Angeles' },
+      });
+      const laLine = await prisma.production_line.create({ data: { plant_id: laPlant.plant_id, line_code: `${PREFIX}-LN3`, line_name: '작업지시검사미국라인' } });
+      const equipment = (code: string, extra: object = {}) => prisma.equipment.create({
+        data: { plant_id: ids.plant, equipment_code: `${PREFIX}-${code}`, equipment_name: code, equipment_type_code: 'PRESS', status_code: 'IN_SERVICE', ...extra },
+      });
+      const calibrated = await equipment('EQH-CAL', { calibration_required: true, calibration_due_date: yesterday });
+      const shared = await equipment('EQH-DUP');
+      const solo = await equipment('EQH-SOLO');
+      const mold = (code: string) => prisma.mold.create({
+        data: { plant_id: ids.plant, mold_code: `${PREFIX}-${code}`, mold_name: code, status_code: 'IN_SERVICE', tool_type_code: 'MOLD', cavity_count: 2 },
+      });
+      const crossLineMold = await mold('MDH-X');
+      const sameLineMold = await mold('MDH-S');
+      const created: bigint[] = [];
+      const make = async (name: string, data: object, resources: { type: 'EQUIPMENT' | 'MOLD'; id: bigint }[]): Promise<number> => {
+        const row = await prisma.work_order.create({ data: {
+          work_order_no: `${PREFIX}-HB-${name}`, production_plan_id: ids.productionPlan, routing_operation_id: ids.routingOperation,
+          item_id: ids.item, uom_id: ids.uom, order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100, ...data,
+        } });
+        created.push(row.work_order_id);
+        for (const { type, id } of resources) {
+          await prisma.work_order_resource_assignment.create({
+            data: { work_order_id: row.work_order_id, resource_type_code: type, ...(type === 'EQUIPMENT' ? { equipment_id: id } : { mold_id: id }) },
+          });
+        }
+        return Number(row.work_order_id);
+      };
+      try {
+        const expected = new Map<number, { blockCount: number; warnCount: number }>([
+          [await make('A', {}, [{ type: 'EQUIPMENT', id: calibrated.equipment_id }]), { blockCount: 0, warnCount: 1 }],
+          // 계획이 없으면 라인의 공장 시간대다.
+          [await make('B', { production_plan_id: null, production_line_id: laLine.production_line_id }, [{ type: 'EQUIPMENT', id: calibrated.equipment_id }]), { blockCount: 0, warnCount: 0 }],
+          [await make('C', { ...window, planned_equipment_id: shared.equipment_id }, [{ type: 'EQUIPMENT', id: shared.equipment_id }]), { blockCount: 1, warnCount: 0 }],
+          [await make('D', window, [{ type: 'EQUIPMENT', id: shared.equipment_id }]), { blockCount: 1, warnCount: 0 }],
+          // 혼자 쓰는 설비 — 자기 자신과는 겹침이 아니다.
+          [await make('E', { ...window, planned_equipment_id: solo.equipment_id }, [{ type: 'EQUIPMENT', id: solo.equipment_id }]), { blockCount: 0, warnCount: 0 }],
+          [await make('F', { ...window, production_line_id: ids.productionLine }, [{ type: 'MOLD', id: crossLineMold.mold_id }]), { blockCount: 1, warnCount: 0 }],
+          [await make('G', { ...window, production_line_id: ids.otherPlantLine, planned_mold_id: crossLineMold.mold_id }, [{ type: 'MOLD', id: crossLineMold.mold_id }]), { blockCount: 1, warnCount: 0 }],
+          [await make('H', { ...window, production_line_id: ids.productionLine }, [{ type: 'MOLD', id: sameLineMold.mold_id }]), { blockCount: 0, warnCount: 0 }],
+          [await make('I', { ...window, production_line_id: ids.productionLine }, [{ type: 'MOLD', id: sameLineMold.mold_id }]), { blockCount: 0, warnCount: 0 }],
+        ]);
+        jest.useFakeTimers({
+          now: new Date(`${yesterday.toISOString().slice(0, 10)}T20:00:00.000Z`),
+          doNotFake: [
+            'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+            'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval',
+            'setTimeout', 'clearTimeout',
+          ],
+        });
+        const list = (extra: object) => request(app.getHttpServer()).get('/api/production/work-orders').set('Cookie', cookie)
+          .query({ q: `${PREFIX}-HB-`, size: 100, ...extra }).expect(200);
+
+        const validated = await list({ withValidation: true });
+        const actual = new Map((validated.body.items as { workOrderId: number; validation: { blockCount: number; warnCount: number } }[])
+          .map((item) => [item.workOrderId, { blockCount: item.validation.blockCount, warnCount: item.validation.warnCount }]));
+        expect(actual).toEqual(expected);
+        // 단건 점검도 같은 답이다.
+        for (const [id, counts] of expected) {
+          const report = await request(app.getHttpServer()).get(`/api/production/work-orders/${id}/validation`).set('Cookie', cookie).expect(200);
+          const findings = report.body.findings as { severity: string }[];
+          expect({ id, blockCount: findings.filter((item) => item.severity === 'BLOCK').length, warnCount: findings.filter((item) => item.severity === 'WARN').length })
+            .toEqual({ id, ...counts });
+        }
+
+        const passing = [...expected].filter(([, counts]) => counts.blockCount === 0).map(([id]) => id).sort((a, b) => a - b);
+        const blocked = [...expected].filter(([, counts]) => counts.blockCount > 0).map(([id]) => id).sort((a, b) => a - b);
+        const listed = async (releasable: boolean) => ((await list({ releasable })).body.items as { workOrderId: number }[]).map((item) => item.workOrderId).sort((a, b) => a - b);
+        expect(await listed(true)).toEqual(passing);
+        expect(await listed(false)).toEqual(blocked);
+      } finally {
+        jest.useRealTimers();
+        await prisma.work_order_resource_assignment.deleteMany({ where: { work_order_id: { in: created } } });
+        await prisma.work_order.deleteMany({ where: { work_order_id: { in: created } } });
+        await prisma.mold.deleteMany({ where: { mold_id: { in: [crossLineMold.mold_id, sameLineMold.mold_id] } } });
+        await prisma.equipment.deleteMany({ where: { equipment_id: { in: [calibrated.equipment_id, shared.equipment_id, solo.equipment_id] } } });
+        await prisma.production_line.delete({ where: { production_line_id: laLine.production_line_id } });
+        await prisma.plant.delete({ where: { plant_id: laPlant.plant_id } });
+      }
+    });
   });
 
   describe('발행·수정·중단·재개 (PR ④)', () => {
