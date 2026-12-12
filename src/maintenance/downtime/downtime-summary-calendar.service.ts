@@ -92,12 +92,14 @@ export class DowntimeSummaryCalendarService {
         (equipment_id,plant_id,line_id,timezone,range_start_us,range_end_us) AS
         (VALUES ${Prisma.join(values)}),
       ${lineAncestors("scoped_equipment", "equipment_id")},
+      -- 날짜(시각) generate_series 는 행 수를 1000 으로 어림해 설비 수만큼 곱한 비용이 JIT 를 켠다.
+      -- 정수 열은 실제 일수로 어림한다. 날짜는 from-1 ~ to 그대로다.
       date_scope AS (
-        SELECT source.*,day::date AS calendar_date,
-          day::date < ${startedFrom}::date AS carryover
+        SELECT source.*,dates.day AS calendar_date,
+          dates.day < ${startedFrom}::date AS carryover
         FROM scoped_equipment source
-        CROSS JOIN generate_series(${startedFrom}::date-INTERVAL '1 day',
-          ${startedTo}::date,INTERVAL '1 day') day
+        CROSS JOIN (SELECT ${startedFrom}::date-1+n AS day
+          FROM generate_series(0,${startedTo}::date-${startedFrom}::date+1) n) dates
       )
       SELECT scope.equipment_id,to_char(scope.calendar_date,'YYYY-MM-DD') calendar_date,
         calendar.is_active AS calendar_active,day.day_type_code AS day_type,
