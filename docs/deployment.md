@@ -248,6 +248,10 @@ api 안에서 주기로 돈다(`src/integration/erp/`). 기본은 꺼져 있다.
 - **확인** — 로그 `[InboundCycle] <중계 표> 읽음 n · 반영 n · 실패 n · 보류 n`. 실패 사유는 중계 표의 `MES_APPLY_ERROR` 와
   연계 현황 화면(`GET /integration/messages?directionCode=INBOUND`)에 남는다. 다섯 번 실패한 행은 격리되고 `:retry` 로 푼다.
 
+## 새벽 유지 작업
+
+`NIGHTLY_MAINTENANCE_ENABLED`(기본 켬 · 끌 때만 `false`) — 공장 현지 03:00~06:00 에 하루 한 번, 리스(`nightly-maintenance`)를 쥔 api 한 대가 만료 중복 요청 기록을 2,000건씩 지운다. 로그 `[NightlyMaintenanceRunner] 새벽 유지 <단계> — n건 · ms`.
+
 ## 파일 지도
 
 | 파일 | 역할 |
