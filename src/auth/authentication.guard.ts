@@ -6,8 +6,11 @@ import type { Request } from 'express';
 import { contractOperationOf } from '../common/contract';
 import { ContractException, ERROR_CODE, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuthCache } from './auth-cache';
+import { readSessionCookie } from './session-cookie';
 import { SessionResolver, attachSession } from './session-resolver.service';
-import { attachTerminal } from './terminal-context';
+import { Session } from './session.types';
+import { TerminalContext, attachTerminal } from './terminal-context';
 import { TERMINAL_READ_OPERATIONS, assertTerminalReadScope } from './terminal-read-policy';
 import { TERMINAL_PRODUCTION_OPERATIONS, assertTerminalProductionScope } from './terminal-production-scope';
 import { TERMINAL_INVENTORY_OPERATIONS, assertTerminalInventoryScope } from './terminal-inventory-scope';
@@ -22,7 +25,7 @@ import { TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope } from './te
 import { TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope } from './terminal-material-lot-scope';
 import { TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope } from './terminal-material-return-scope';
 import { TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope } from './terminal-inspection-sheet-scope';
-import { resolveTerminalContext } from './terminal-token';
+import { bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_TRACKING_SYSTEM_OPERATIONS } from './terminal-tracking-system-scope';
 import { TERMINAL_WORK_OPERATIONS, assertTerminalWorkScope } from './terminal-work-scope';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
@@ -52,7 +55,20 @@ export class AuthenticationGuard implements CanActivate {
     private readonly resolver: SessionResolver,
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
+    private readonly cache: AuthCache,
   ) {}
+
+  private resolveSession(request: Request): Promise<Session | null> {
+    const load = () => this.resolver.resolve(request);
+    const token = readSessionCookie(request.headers.cookie);
+    return token ? this.cache.sessions.resolve(token, load) : load();
+  }
+
+  private resolveTerminal(request: Request): Promise<TerminalContext | null> {
+    const load = () => resolveTerminalContext(this.jwt, this.prisma, request);
+    const token = bearerToken(request);
+    return token === null ? load() : this.cache.terminals.resolve(token, load);
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     // Forward-only device navigation: a POP may read only its own current generation.
@@ -61,7 +77,7 @@ export class AuthenticationGuard implements CanActivate {
       if (!request.headers.authorization) throw loginRequired();
       let terminal;
       try {
-        terminal = await resolveTerminalContext(this.jwt, this.prisma, request);
+        terminal = await this.resolveTerminal(request);
       } catch (error) {
         if (!(error instanceof ContractException)) throw error;
         throw loginRequired();
@@ -83,7 +99,7 @@ export class AuthenticationGuard implements CanActivate {
       if (!request.headers.authorization) throw loginRequired();
       let terminal;
       try {
-        terminal = await resolveTerminalContext(this.jwt, this.prisma, request);
+        terminal = await this.resolveTerminal(request);
       } catch (error) {
         if (!(error instanceof ContractException)) throw error;
         throw loginRequired();
@@ -98,7 +114,7 @@ export class AuthenticationGuard implements CanActivate {
     if (!key || ANONYMOUS.has(key)) return true;
 
     const request = context.switchToHttp().getRequest<Request>();
-    const session = await this.resolver.resolve(request);
+    const session = await this.resolveSession(request);
     if (session) {
       attachSession(request, session);
       return true;
@@ -119,7 +135,7 @@ export class AuthenticationGuard implements CanActivate {
     if (!terminalTypes || !request.headers.authorization) throw loginRequired();
     let terminal;
     try {
-      terminal = await resolveTerminalContext(this.jwt, this.prisma, request);
+      terminal = await this.resolveTerminal(request);
     } catch (error) {
       if (!(error instanceof ContractException)) throw error;
       throw loginRequired();

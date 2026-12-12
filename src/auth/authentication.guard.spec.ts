@@ -14,6 +14,7 @@ import { currentTerminalInventoryScope } from './terminal-inventory-scope';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
 import { TERMINAL_READ_OPERATIONS } from './terminal-read-policy';
 import { TERMINAL_QUALITY_READ_OPERATIONS } from './terminal-quality-read-scope';
+import { AuthCache } from './auth-cache';
 
 const jwt = new JwtService({ secret: 'fr004-terminal-auth-test-secret-long-enough' });
 
@@ -42,7 +43,7 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
   } as unknown as PrismaService;
   const account = { userId: 1, permissions: ['W-CO-06'] };
   const resolver = { resolve: jest.fn().mockResolvedValue(options.account ? account : null) } as unknown as SessionResolver;
-  const guard = new AuthenticationGuard(new Reflector(), resolver, jwt, prisma);
+  const guard = new AuthenticationGuard(new Reflector(), resolver, jwt, prisma, new AuthCache());
   const token = jwt.sign({ sub: 7, typ: 'terminal', tv: 2, terminalCode: terminal.terminal_code, plantId: 3 });
   return { guard, prisma, token };
 }

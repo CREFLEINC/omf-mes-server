@@ -13,6 +13,7 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { AuthCache } from '../src/auth/auth-cache';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -382,11 +383,14 @@ describe('공통코드 마스터 (e2e)', () => {
     expect(response.body.items[0].code).toBe(`${PREFIX}-F1`);
   });
 
-  it('⭐ 권한은 요청마다 다시 푼다 — 회수하면 옛 쿠키로도 못 한다', async () => {
+  it('⭐ 권한을 회수하면 다음 요청부터 옛 쿠키로도 못 한다', async () => {
     const user = await prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } });
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: ROLE } });
+    // DB 를 직접 고치므로 앱의 쓰기 경로(`PUT /app/users/{id}/roles`)가 하는 세션 기억 지우기를 대신한다.
+    const forget = () => app.get(AuthCache).forgetUser(user.app_user_id);
 
     await prisma.user_role.deleteMany({ where: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    forget();
     await request(app.getHttpServer())
       .post('/api/mdm/code-groups')
       .set('Cookie', cookie)
@@ -395,6 +399,7 @@ describe('공통코드 마스터 (e2e)', () => {
       .expect(403);
 
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    forget();
     await request(app.getHttpServer())
       .post('/api/mdm/code-groups')
       .set('Cookie', cookie)

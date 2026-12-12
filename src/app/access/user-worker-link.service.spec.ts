@@ -1,3 +1,4 @@
+import { AuthCache } from '../../auth/auth-cache';
 import { ContractException } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UserWorkerLinkService } from './user-worker-link.service';
@@ -30,7 +31,7 @@ function harness(workers: WorkerRow[], userExists = true) {
     $transaction: (work: (tx: { worker: typeof worker; $queryRaw: () => Promise<unknown[]> }) => Promise<unknown>) =>
       work({ worker, $queryRaw: async () => [] }),
   } as unknown as PrismaService;
-  return { service: new UserWorkerLinkService(prisma), rows };
+  return { service: new UserWorkerLinkService(prisma, new AuthCache()), rows };
 }
 
 const W = (id: number, appUserId: bigint | null, isActive = true): WorkerRow => ({

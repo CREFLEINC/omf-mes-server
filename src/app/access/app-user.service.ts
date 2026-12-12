@@ -15,6 +15,7 @@ import {
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
+import { AuthCache } from '../../auth/auth-cache';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertAdminRemains } from './last-admin';
 import { readPhone } from './phone';
@@ -108,7 +109,10 @@ export interface AppUserResult {
 
 @Injectable()
 export class AppUserService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   async list(query: AppUserQuery): Promise<PagedResponse<AppUserView>> {
     const page = referencePage(query);
@@ -205,6 +209,7 @@ export class AppUserService {
         version_no: { increment: 1 },
       },
     });
+    this.authCache.forgetUser(appUserId);
     await this.assertExists(appUserId, updated.count);
     return this.get(appUserId);
   }
@@ -231,6 +236,7 @@ export class AppUserService {
       // 켜는 쪽은 관리자를 늘리기만 한다 — 볼 이유가 없다.
       if (!isActive) await assertAdminRemains(tx);
     });
+    this.authCache.forgetUser(appUserId);
 
     return this.get(appUserId);
   }

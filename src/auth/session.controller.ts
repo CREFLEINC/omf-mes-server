@@ -16,8 +16,9 @@ import type { Request, Response } from 'express';
 import { Contract } from '../common/contract';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { CredentialService } from './credential.service';
-import { clearSessionCookie, setSessionCookie } from './session-cookie';
-import { SessionResolver, SessionToken, TOKEN_TYPE } from './session-resolver.service';
+import { AuthCache } from './auth-cache';
+import { clearSessionCookie, readSessionCookie, setSessionCookie } from './session-cookie';
+import { SessionToken, TOKEN_TYPE, currentSession } from './session-resolver.service';
 import { SessionService } from './session.service';
 import { LoginFailure, Session } from './session.types';
 
@@ -33,7 +34,7 @@ export class SessionController {
     private readonly sessions: SessionService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-    private readonly resolver: SessionResolver,
+    private readonly cache: AuthCache,
   ) {}
 
   private get maxAgeSeconds(): number {
@@ -83,8 +84,9 @@ export class SessionController {
 
   @Get('current')
   @Contract('GET /app/sessions/current')
-  async current(@Req() request: Request): Promise<Session> {
-    const session = await this.resolver.resolve(request);
+  current(@Req() request: Request): Session {
+    // 인증 가드가 이 경로에서 세션을 이미 풀어 실어 두었다 — 다시 읽지 않는다.
+    const session = currentSession(request);
     if (!session) {
       // ⚠ 계약이 이 경로에 200 만 선언했다 — 미인증 응답을 정하지 않았다.
       // 401 로 낸다(설계팀 확인 대상). 봉투는 ErrorResponse 로 맞춘다.
@@ -98,10 +100,12 @@ export class SessionController {
   @Delete('current')
   @Contract('DELETE /app/sessions/current')
   @HttpCode(HttpStatus.NO_CONTENT)
-  logout(@Res({ passthrough: true }) response: Response): void {
+  logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): void {
     // ⚠ 서버에 세션 표가 없으므로(물리 모델 실측) 쿠키를 지우는 것이 로그아웃이다.
     // 이미 나간 토큰은 만료까지 유효하다 — 즉시 끊어야 하면 단말 토큰의 token_version
     // 같은 세대 번호가 계정 쪽에도 있어야 한다. 지금은 없다.
+    const token = readSessionCookie(request.headers.cookie);
+    if (token) this.cache.sessions.forgetToken(token);
     clearSessionCookie(response);
   }
 

@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuthCache } from './auth-cache';
 import { hashPassword, verifyPassword } from './password';
 
 export type CredentialResult =
@@ -10,7 +11,10 @@ export type CredentialResult =
 
 @Injectable()
 export class CredentialService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   /**
    * ⛔ 아이디가 틀렸는지 비밀번호가 틀렸는지 가려 주지 않는다 — 계정이 있는지가 새어 나간다
@@ -73,6 +77,7 @@ export class CredentialService {
         version_no: { increment: 1 },
       },
     });
+    this.authCache.forgetUser(appUserId);
   }
 }
 
