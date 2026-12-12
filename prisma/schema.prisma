@@ -458,6 +458,7 @@ model integration_message {
   production_order_acknowledgement production_order_acknowledgement[]
 
   @@index([target_type_code, target_id, created_at(sort: Desc)], map: "ix_integration_target")
+  @@index([interface_code, status_code], map: "ix_integration_message_interface_status")
   @@schema("integration")
 }
 
@@ -1388,6 +1389,7 @@ model putaway_task {
   @@index([actual_location_id], map: "ix_putaway_task_actual_location")
   @@index([from_location_id], map: "ix_putaway_task_from_location")
   @@index([recommended_location_id], map: "ix_putaway_task_recommended_location")
+  @@index([status_code, lot_id], map: "ix_putaway_task_status_lot")
   @@schema("logistics")
 }
 
@@ -3178,6 +3180,7 @@ model material_consumption {
   @@index([lot_id, occurred_at(sort: Desc)], map: "ix_material_consumption_lot")
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_material_consumption_work_order")
   @@index([occurred_at], map: "ix_material_consumption_occurred_at")
+  @@index([corrects_consumption_id], map: "ix_material_consumption_corrects")
   @@schema("production")
 }
 
@@ -3265,6 +3268,7 @@ model material_return_line {
   @@unique([material_return_id, line_no], map: "uq_material_return_line")
   @@index([goods_issue_line_id], map: "ix_material_return_line_goods_issue_line")
   @@index([work_order_id, lot_id], map: "ix_material_return_line_work_order_lot")
+  @@index([lot_id], map: "ix_material_return_line_lot")
   @@schema("production")
 }
 
@@ -3388,6 +3392,7 @@ model production_result {
   @@unique([work_order_id, result_sequence], map: "uq_production_result_seq")
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_production_result_work_order")
   @@index([corrects_production_result_id], map: "ix_production_result_corrects")
+  @@index([occurred_at], map: "ix_production_result_occurred_at")
   @@schema("production")
 }
 
@@ -5211,6 +5216,7 @@ model inventory_adjustment_line {
   @@unique([inventory_adjustment_id, line_no], map: "uq_inventory_adjustment_line")
   @@index([inventory_count_line_id], map: "ix_inventory_adjustment_line_count_line")
   @@index([inventory_adjustment_id], map: "ix_inventory_adjustment_line_header")
+  @@index([lot_id], map: "ix_inventory_adjustment_line_lot")
   @@schema("inventory")
 }
 
