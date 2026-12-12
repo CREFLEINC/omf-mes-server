@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { pickingOrderWhere } from '../../logistics/picking/picking-query.service';
 import { putawayTaskWhere } from '../../logistics/putaway/putaway-task.service';
-import { pendingLotsOfPlant } from '../../logistics/putaway-direct/pending-lot-query';
+import { pendingLotCountOfPlant } from '../../logistics/putaway-direct/pending-lot-query';
 import { FROM_SQL as REQUEST_FROM_SQL } from '../../logistics/shipment-request/shipment-request-query.sql';
 import { shipmentRequestWhereSql } from '../../logistics/shipment-request/shipment-request-query.service';
 import { requestHasOpenLineInScopeSql } from '../../logistics/shipment-request/shipment-request-terminal-view';
@@ -65,7 +65,7 @@ export class TerminalWorkCountService {
       // M-01-05 적치: statusCode=PENDING
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
       // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 창고가 있으면 그 창고에 둘 LOT 만(2026-12-11)
-      pendingLotsOfPlant(this.prisma, scope.plantId, { warehouseId: scope.warehouseId }).then((rows) => rows.length),
+      pendingLotCountOfPlant(this.prisma, scope.plantId, scope.warehouseId),
       // M-01-08 자재 출고·피킹: statusCode=REGISTERED·wholeLot=false, 화면이 출처를 자재 출고 요청으로 거른다
       this.prisma.picking_order.count({
         where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },

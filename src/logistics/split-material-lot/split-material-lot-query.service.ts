@@ -188,7 +188,9 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
                   -- 숨긴 원래 LOT 이 그 자신 분할 LOT 이어도 분할 줄로 되살리지 않는다 — 붙일 실물이 없다.
                   WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at THEN NULL
                   WHEN own.lot_id IS NOT NULL THEN 'SPLIT' END AS row_kind
-        FROM trace.lot l
+        -- 후보(분할 부모·분할 LOT)에서 출발한다 — 공장 LOT 전부를 읽고 거르면 LOT 이 쌓일수록 느려진다(성능 #1395).
+        FROM (SELECT lot_id FROM child UNION SELECT lot_id FROM own) k
+        JOIN trace.lot l ON l.lot_id = k.lot_id
         LEFT JOIN child ch ON ch.lot_id = l.lot_id
         LEFT JOIN own ON own.lot_id = l.lot_id
         ${LAST_LABEL}
