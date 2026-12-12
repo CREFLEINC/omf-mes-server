@@ -30,6 +30,11 @@ export async function resolveTerminalId(jwt: JwtService, prisma: PrismaService, 
   return terminal?.terminalId ?? null;
 }
 
+/** 헤더의 단말 토큰 글자. 없거나 모양이 틀리면 `null` — 그 판정은 `resolveTerminalContext` 가 한다. */
+export function bearerToken(request: Request): string | null {
+  return BEARER.exec(request.headers.authorization?.trim() ?? '')?.[1] ?? null;
+}
+
 export async function resolveTerminalContext(jwt: JwtService, prisma: PrismaService, request: Request): Promise<TerminalContext | null> {
   const raw = request.headers.authorization;
   if (raw === undefined || raw.trim() === '') return null;

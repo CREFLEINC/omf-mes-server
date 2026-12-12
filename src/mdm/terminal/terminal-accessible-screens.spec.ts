@@ -1,5 +1,6 @@
 import type { JwtService } from '@nestjs/jwt';
 
+import { AuthCache } from '../../auth/auth-cache';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { TerminalService } from './terminal.service';
 import {
@@ -123,7 +124,7 @@ describe('창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 ·
   const service = (warehouseId: bigint | null, rows: TerminalProcessFlags[] = []) => new TerminalService({
     terminal_process: { findMany: async () => rows },
     terminal: { findUnique: async () => ({ plant_id: 1n, warehouse_id: warehouseId }) },
-  } as unknown as PrismaService, {} as JwtService);
+  } as unknown as PrismaService, {} as JwtService, new AuthCache());
 
   it('공정이 0개인 창고 POP 에는 세 화면이 다 있고, 창고 없는 POP 에는 셋 다 없다', async () => {
     expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);

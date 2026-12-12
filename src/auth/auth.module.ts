@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 
+import { AuthCache } from './auth-cache';
 import { AuthenticationGuard } from './authentication.guard';
 import { CredentialService } from './credential.service';
 import { SessionController } from './session.controller';
@@ -27,6 +28,7 @@ import { SessionService } from './session.service';
   ],
   controllers: [SessionController],
   providers: [
+    AuthCache,
     CredentialService,
     SessionService,
     SessionResolver,
@@ -34,6 +36,6 @@ import { SessionService } from './session.service';
   ],
   // JwtModule 을 함께 내보낸다 — 단말 등록 토큰이 «같은 비밀키»로 서명돼야 한다.
   // 따로 등록하면 키가 갈릴 수 있고, 갈린 사실이 드러나지 않는다.
-  exports: [CredentialService, SessionService, SessionResolver, JwtModule],
+  exports: [AuthCache, CredentialService, SessionService, SessionResolver, JwtModule],
 })
 export class AuthModule {}

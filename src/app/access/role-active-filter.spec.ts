@@ -1,3 +1,4 @@
+import { AuthCache } from '../../auth/auth-cache';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RoleService } from './role.service';
 
@@ -7,7 +8,7 @@ function harness() {
   const prisma = {
     role: { findMany, count: jest.fn().mockResolvedValue(0) },
   } as unknown as PrismaService;
-  return { service: new RoleService(prisma), findMany };
+  return { service: new RoleService(prisma, new AuthCache()), findMany };
 }
 
 const whereOf = (findMany: jest.Mock): Record<string, unknown> =>

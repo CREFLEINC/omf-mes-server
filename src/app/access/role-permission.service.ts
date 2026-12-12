@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
+import { AuthCache } from '../../auth/auth-cache';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PERMISSION_CODES } from '../../common/permissions';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -27,7 +28,10 @@ const RETIRED_PERMISSION_CODES = ['W-CO-05', 'W-06-14', 'P-02-08', 'P-02-09', 'P
 
 @Injectable()
 export class RolePermissionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   async list(roleId: number): Promise<RolePermissionView[]> {
     await this.assertRole(roleId);
@@ -70,6 +74,7 @@ export class RolePermissionService {
       }
       await assertAdminRemains(tx);
     });
+    this.authCache.forgetAllUsers();
 
     return this.read(roleId);
   }

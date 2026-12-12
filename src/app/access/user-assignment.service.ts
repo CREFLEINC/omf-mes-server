@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
+import { AuthCache } from '../../auth/auth-cache';
 import { hashPassword, generateTemporaryPassword } from '../../auth/password';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -34,7 +35,10 @@ export interface PasswordReset {
 
 @Injectable()
 export class UserAssignmentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   // ── 역할 배정 ───────────────────────────────────────────────────────────
 
@@ -75,6 +79,7 @@ export class UserAssignmentService {
       }
       await assertAdminRemains(tx);
     });
+    this.authCache.forgetUser(appUserId);
 
     return this.readRoles(appUserId);
   }
@@ -113,6 +118,7 @@ export class UserAssignmentService {
         });
       }
     });
+    this.authCache.forgetUser(appUserId);
 
     return this.readScopes(appUserId);
   }
@@ -148,6 +154,7 @@ export class UserAssignmentService {
         ...(actorId === undefined ? {} : { created_by: actorId }),
       },
     });
+    this.authCache.forgetUser(appUserId);
 
     return { appUserId, temporaryPassword, resetAt: resetAt.toISOString() };
   }
