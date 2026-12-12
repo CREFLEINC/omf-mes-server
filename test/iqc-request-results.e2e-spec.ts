@@ -260,6 +260,32 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     expect(listed.body.items[0]).not.toHaveProperty('confirmedAt');
   });
 
+  it('S-3 목록·상세 줄의 품목·LOT·공급사 — 입하 LOT 요청은 입하 LOT 공급사·lotNo null, 입하 LOT 없는 옛 요청은 입고 공급사·LOT 번호', async () => {
+    const iqc = await iqcLot(1);
+    const supplier = await prisma.partner.findFirstOrThrow({ where: { partner_name: iqc.supplierName } });
+    const legacy = await legacyIqc(4);
+    // 입하 LOT 이 생기기 전의 옛 의뢰 — 공급사는 LOT 을 받은 입고에서만 찾는다.
+    await prisma.inspection_request.update({ where: { inspection_request_id: BigInt(legacy.requestId) }, data: { inbound_lot_id: null } });
+    const receipt = await prisma.inbound_receipt.findFirstOrThrow({
+      where: { inbound_receipt_line: { some: { lot_id: BigInt(legacy.lotId) } } }, include: { partner: true },
+    });
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(legacy.lotId) } });
+    const item = { itemCode: `${PREFIX}-A`, itemName: '결과목록자재', itemNameKo: null, itemNameVi: 'Vật tư kết quả' };
+
+    const listed = await get(`${REQUESTS}?itemId=${String(ids.item)}&size=200`).expect(200);
+    expectShape(schemaOf('/quality/inspection-requests', 'get', 200), listed.body);
+    const rows = listed.body.items as Record<string, unknown>[];
+    expect(rows.find((row) => row.inspectionRequestId === iqc.requestId)).toMatchObject({
+      ...item, lotNo: null, supplierId: Number(supplier.partner_id), supplierCode: supplier.partner_code, supplierName: supplier.partner_name,
+    });
+    const legacyRow = {
+      ...item, lotNo: lot.lot_no,
+      supplierId: Number(receipt.partner.partner_id), supplierCode: receipt.partner.partner_code, supplierName: receipt.partner.partner_name,
+    };
+    expect(rows.find((row) => row.inspectionRequestId === legacy.requestId)).toMatchObject(legacyRow);
+    expect(await detail(legacy.requestId)).toMatchObject(legacyRow);
+  });
+
   it('US3-6 PUT 수정(수량·판정·매칭 갈아 끼움) → DELETE(측정·초안 불량·매칭 함께) — 이력 RESULT_ADDED·UPDATED·DELETED 전·후 요약', async () => {
     const iqc = await iqcLot(2);
     const [l1, l2] = iqc.lots.map((lot) => lot.lotId);
@@ -518,7 +544,7 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     })).plant_id;
     ids.ea = (await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } })).uom_id;
     ids.item = (await prisma.item.create({
-      data: { item_code: `${PREFIX}-A`, item_name: '결과목록자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
+      data: { item_code: `${PREFIX}-A`, item_name: '결과목록자재', name_vi: 'Vật tư kết quả', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
     // 품목 전용 IQC 기준이 있어야 마감이 검사 요청(REQUESTED)을 세운다(#366(4e0ff033)) — 없으면 생략(SKIPPED).
     await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);

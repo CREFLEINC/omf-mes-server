@@ -6928,10 +6928,6 @@
       ],
       "description": "새 흐름 요청만 — 첫 등록 채널(작업자 단말이면 PDA, 계정이면 WEB). 칸 이름은 클라이언트 C3 이 정함(피처 005 §8)."
      },
-     "supplierName": {
-      "type": "string",
-      "description": "새 흐름 요청만 — 입하 LOT 의 공급사 이름. 칸 이름은 클라이언트 C3 이 정함(피처 005 §8)."
-     },
      "inboundLotVersionNo": {
       "type": "integer",
       "description": "상세·새 흐름 요청만 — 입하 LOT 의 versionNo(분리 :split-lots 의 본문 versionNo). 칸 이름은 클라이언트 C3 이 정함(피처 005 §8)."
@@ -7005,13 +7001,62 @@
      },
      "itemCode": {
       "type": "string",
-      "description": "출하 OQC 새 흐름 — 품목 코드(P-04-06 목록·머리 · 피처 010)",
+      "description": "품목 코드 — 목록·상세 줄마다 싣는다. 화면이 줄마다 품목·LOT·입하 LOT·입고·거래처를 따로 부르지 않게 한다(클라이언트 성능 점검 S-3 · 2026-12-12). 예전에는 출하 OQC 새 흐름에만 실었다(P-04-06 · 피처 010)",
       "example": "FG-A100"
      },
      "itemName": {
       "type": "string",
-      "description": "출하 OQC 새 흐름 — 품목 이름",
+      "description": "품목 원래 이름 — 목록·상세 줄마다. 화면 언어 이름은 itemNameKo · itemNameVi 이고, 비었으면 이 값을 보인다",
       "example": "센서 모듈 A"
+     },
+     "itemNameKo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 한국어 이름(품목 nameKo) — 목록·상세 줄마다. 없으면 null",
+      "example": "센서 모듈 A"
+     },
+     "itemNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 베트남어 이름(품목 nameVi) — 목록·상세 줄마다. 없으면 null",
+      "example": "Mô-đun cảm biến A"
+     },
+     "lotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "의뢰 LOT(lotId)의 번호 — 목록·상세 줄마다. lotId 가 없으면(입하 LOT 요청 등) null 이다. 입하 LOT 번호는 inboundLotNo",
+      "example": "L-20261112-0001"
+     },
+     "supplierId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공급사 — 목록·상세 줄마다. 서버가 정한다: 의뢰의 입하 LOT 공급사, 입하 LOT 이 없으면 의뢰 LOT 을 받은 입고의 공급사(supplierId 조건과 같은 판정). 어느 것도 없으면(PQC · OQC 등) null",
+      "example": 1001
+     },
+     "supplierCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공급사 코드 — supplierId 와 함께. 없으면 null",
+      "example": "V0001"
+     },
+     "supplierName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공급사 이름 — supplierId 와 함께. 없으면 null. 예전에는 입하 LOT 새 흐름 요청에만 실었다(피처 005 §8)",
+      "example": "대한부품"
      },
      "pickedQty": {
       "type": "number",
