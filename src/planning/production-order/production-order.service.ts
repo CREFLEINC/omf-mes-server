@@ -28,6 +28,7 @@ import {
 } from './production-order-worklist';
 import { MasterReason, masterReasonsByTarget } from '../production-plan/master-choice';
 import { pairKey } from '../production-plan/resource-assign';
+import { productionOrderLinkCandidates } from '../../inventory/direct-registration/production-order-link-target';
 import {
   ProductionOrderChangeFieldRow,
   ProductionOrderLastChange,
@@ -56,6 +57,8 @@ export interface ProductionOrderListQuery {
   plantId?: number;
   itemId?: number;
   linkTargetFor?: number;
+  /** 재고 직접 등록의 [작업지시 연결] 후보만(클라이언트 성능 점검 S-4). */
+  stockDirectRegistrationLinkFor?: number;
   dueDateFrom?: string;
   dueDateTo?: string;
   /** 날짜 형식은 계약 검증에 더해 여기서도 본다 — `2026-02-30` 처럼 달력에 없는 날짜를 거른다. */
@@ -90,6 +93,10 @@ export class ProductionOrderService {
   ) {}
 
   /** 사용자 데이터 범위 밖 공장의 오더는 보이지 않는다 — `plantId` 를 범위 밖으로 고르면 403 이다. */
+  stockDirectRegistrationCandidates(stockDirectRegistrationId: number): Promise<Prisma.production_orderWhereInput> {
+    return productionOrderLinkCandidates(this.prisma, stockDirectRegistrationId);
+  }
+
   async list(query: ProductionOrderListQuery, actorUserId: number, extraWhere?: Prisma.production_orderWhereInput): Promise<PagedResponse<ProductionOrderView>> {
     const scope = await plantScopeFor(this.prisma, actorUserId, query.plantId);
     const page = pageRequest(query);

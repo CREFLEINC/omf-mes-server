@@ -813,6 +813,16 @@
       "description": "연결 가능한 ERP W/O만 조회할 MES 생산 오더 ID"
      },
      {
+      "name": "stockDirectRegistrationLinkFor",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "재고 직접 등록(생산)의 [작업지시 연결] 후보만 낸다 — POST /inventory/stock-direct-registrations/{id}:link-production-order 와 같은 규칙으로 서버가 거른다: ERP W/O(erpOrderNo 있음) · 등록과 같은 공장 · 품목 · 단위 · 취소 아님 · 공정번호(erpOperationNo) 있음. 연결할 수 없는 등록(생산 등록 아님 · 반영 전 · 이미 연결)이면 빈 목록이고, 없는 등록이면 404 다. linkTargetFor 처럼 q · page · size 만 함께 듣는다. 근거: 클라이언트 성능 점검 S-4 · 2026-12-12"
+     },
+     {
       "name": "worklistState",
       "in": "query",
       "schema": {
