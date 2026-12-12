@@ -543,6 +543,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // P-02-17(작업 이력)의 「반납」 탭이 `workHistory=true&kind=FIELD_RETURN` 으로 읽는다(사용자 결정 2026-12-09).
   'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05', 'P-02-17'],
   'POST /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05-FINAL', 'P-02-16'],
+  // 조정안 한 번에 등록(개편 ④b · 사용자 결정 2026-12-12) — 채움·투입 확인이라 최종 마감 권한만.
+  'POST /production/work-orders/{workOrderId}/close-adjustments:batch': ['W-02-05-FINAL'],
   'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
   // 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — POP 「남은 자재」 단계 [마침]. 넘김 등록과 같은 사람(서비스가 P-02-16 만인 계정을 막는다).
   'POST /production/work-orders/{workOrderId}/transfer-plans:settle': ['W-02-05-FINAL', 'P-02-16'],
