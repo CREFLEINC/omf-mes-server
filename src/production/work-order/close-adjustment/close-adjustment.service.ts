@@ -24,6 +24,7 @@ import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, rep
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
+import { CloseAdjustmentBatch, atLine } from './close-adjustment-batch';
 import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION, CLOSE_LOT_RETURN_TRANSACTION, FINAL_PERMISSION, SCRAP_REASON_GROUP } from './close-adjustment.constants';
 
 /** 계약 `WorkOrderCloseAdjustmentCreate`. */
@@ -108,43 +109,77 @@ export class CloseAdjustmentService {
     const receiptNo = toWarehouse ? await this.numbering.next('GOODS_RECEIPT', pre.plantId, body.businessDate as string) : null;
     return (await this.idempotency.run(context, async (tx) => {
       await assertNotFinalized(tx, id, actionOf(body.kind));
-      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
-      const judged = await this.judge(tx, id, body, true);
-      const terminal = actor.terminalAudit !== undefined;
-      const posting = judged.fill?.lines ?? judged.lotReturn?.lines ?? null;
-      // 원장의 원천이 이 기록이라 id 를 먼저 받는다 — 「차감·되돌림이면 원장 id 가 있다」 CHECK 를 INSERT 한 번에 채운다.
-      const [{ next }] = await tx.$queryRaw<{ next: bigint }[]>`
-        SELECT nextval(pg_get_serial_sequence('production.work_order_close_adjustment', 'work_order_close_adjustment_id')) AS next`;
-      const ledger = posting === null ? null : await this.postLedger(tx, next, judged, posting, body, actor);
-      const created = await tx.work_order_close_adjustment.create({
-        data: {
-          work_order_close_adjustment_id: next, work_order_id: id, kind_code: body.kind, item_id: judged.itemId, lot_id: judged.lotId,
-          ...(body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM ? {} : { qty: new Prisma.Decimal(body.qty as number), uom_id: judged.uomId }),
-          reason_text: body.reason?.trim() === '' ? null : body.reason?.trim() ?? null,
-          reason_code: body.reasonCode ?? null,
-          ...(body.kind === ADJUSTMENT_KIND.FILL ? { stock_posted: ledger !== null } : {}),
-          ...(body.toWorkOrderId === undefined ? {} : { to_work_order_id: BigInt(body.toWorkOrderId) }),
-          ...(ledger === null ? {} : { inventory_transaction_id: ledger.id, posting_business_date: new Date(`${ledger.businessDate}T00:00:00.000Z`) }),
-          terminal_kind_code: terminal ? 'POP' : null, worker_id: actor.workerId ?? null,
-          created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
-        },
-      });
-      // 넘겨받아 요청이 다 채워졌으면 아직 아무것도 집지 않은 지시서는 더 볼 것이 없다.
-      if (body.toWorkOrderId !== undefined) await cancelCoveredPickings(tx, this.documentState, BigInt(body.toWorkOrderId), actor.appUserId ?? null);
-      const fg = judged.lotReturn?.fg ?? null;
-      if (judged.lotReturn !== undefined && fg !== null && ledger !== null) {
-        if (receiptNo === null) throw new ConflictException('user', '도착 창고가 바뀌었습니다. 다시 시도해 주세요.');
-        await receiveReturnedLot(tx, this.posting, {
-          adjustmentId: next, plan: judged.lotReturn, fg, businessDate: ledger.businessDate, receiptNo, appUserId: actor.appUserId,
-        });
-      }
-      if (actor.terminalAudit !== undefined) {
-        await recordTerminalWorkerAudit(tx, {
-          actor: actor.terminalAudit, targetTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, targetId: created.work_order_close_adjustment_id, eventTypeCode: 'CREATE',
-        });
-      }
+      const created = await this.insertOne(tx, id, body, actor, receiptNo);
       return closeAdjustmentView(created, await loadCloseAdjustmentNames(tx, [created]));
     })).body;
+  }
+
+  /**
+   * 조정안 한 번에 등록(사용자 결정 2026-12-12 · 개편 ④b) — 채움·투입 확인만, 관리웹 W-02-05-FINAL 만. 한 줄이라도 실패하면 아무것도 넣지 않는다.
+   * 줄마다 등록과 «같은» 판정·잠금·INSERT 를 한 트랜잭션에서 차례로 탄다 — 앞 줄이 넣은 것을 뒤 줄이 본다(같은 LOT 채움 뒤 투입 확인은 409).
+   * 오류는 몇 번째 줄인지 붙인다 — 400 은 field `items[i].…`, 409 는 meta.itemIndex.
+   */
+  async createBatch(
+    request: Request, workOrderId: number, input: CloseAdjustmentBatch, actor: CloseAdjustmentActor, conflictCode: IdempotencyConflictCode,
+  ): Promise<{ items: CloseAdjustmentView[] }> {
+    const bodies = input.items.map((item): CloseAdjustmentCreate => ({ ...item, ...(input.businessDate === undefined ? {} : { businessDate: input.businessDate }) }));
+    bodies.forEach((body, index) => {
+      const shape = shapeError(body.kind, body.qty, body.reason);
+      if (shape !== null) throw one(field(`items[${index}].${shape.field}`, ERROR_CODE.INVALID, shape.message));
+    });
+    for (const body of bodies) assertKindAllowed(body.kind, actor);
+    const context = idempotencyContextOf(request, HttpStatus.CREATED, conflictCode);
+    const replay = await this.idempotency.replayExisting<{ items: CloseAdjustmentView[] }>(context);
+    if (replay !== undefined) return replay.body;
+    const id = BigInt(workOrderId);
+    for (const [index, body] of bodies.entries()) await atLine(index, () => this.judge(this.prisma as unknown as Db, id, body, false));
+    return (await this.idempotency.run(context, async (tx) => {
+      await assertNotFinalized(tx, id, actionOf(ADJUSTMENT_KIND.FILL));
+      const created: Prisma.work_order_close_adjustmentGetPayload<object>[] = [];
+      for (const [index, body] of bodies.entries()) created.push(await atLine(index, () => this.insertOne(tx, id, body, actor, null)));
+      const names = await loadCloseAdjustmentNames(tx, created);
+      return { items: created.map((row) => closeAdjustmentView(row, names)) };
+    })).body;
+  }
+
+  /** 트랜잭션 안 한 건 — LOT 을 잡고 다시 판정해 원장·기록·입고·감사를 넣는다(등록·일괄 등록 공통). W/O 잠금은 부르는 쪽이 한다. */
+  private async insertOne(tx: Db, id: bigint, body: CloseAdjustmentCreate, actor: CloseAdjustmentActor, receiptNo: string | null) {
+    await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
+    const judged = await this.judge(tx, id, body, true);
+    const terminal = actor.terminalAudit !== undefined;
+    const posting = judged.fill?.lines ?? judged.lotReturn?.lines ?? null;
+    // 원장의 원천이 이 기록이라 id 를 먼저 받는다 — 「차감·되돌림이면 원장 id 가 있다」 CHECK 를 INSERT 한 번에 채운다.
+    const [{ next }] = await tx.$queryRaw<{ next: bigint }[]>`
+      SELECT nextval(pg_get_serial_sequence('production.work_order_close_adjustment', 'work_order_close_adjustment_id')) AS next`;
+    const ledger = posting === null ? null : await this.postLedger(tx, next, judged, posting, body, actor);
+    const created = await tx.work_order_close_adjustment.create({
+      data: {
+        work_order_close_adjustment_id: next, work_order_id: id, kind_code: body.kind, item_id: judged.itemId, lot_id: judged.lotId,
+        ...(body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM ? {} : { qty: new Prisma.Decimal(body.qty as number), uom_id: judged.uomId }),
+        reason_text: body.reason?.trim() === '' ? null : body.reason?.trim() ?? null,
+        reason_code: body.reasonCode ?? null,
+        ...(body.kind === ADJUSTMENT_KIND.FILL ? { stock_posted: ledger !== null } : {}),
+        ...(body.toWorkOrderId === undefined ? {} : { to_work_order_id: BigInt(body.toWorkOrderId) }),
+        ...(ledger === null ? {} : { inventory_transaction_id: ledger.id, posting_business_date: new Date(`${ledger.businessDate}T00:00:00.000Z`) }),
+        terminal_kind_code: terminal ? 'POP' : null, worker_id: actor.workerId ?? null,
+        created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
+      },
+    });
+    // 넘겨받아 요청이 다 채워졌으면 아직 아무것도 집지 않은 지시서는 더 볼 것이 없다.
+    if (body.toWorkOrderId !== undefined) await cancelCoveredPickings(tx, this.documentState, BigInt(body.toWorkOrderId), actor.appUserId ?? null);
+    const fg = judged.lotReturn?.fg ?? null;
+    if (judged.lotReturn !== undefined && fg !== null && ledger !== null) {
+      if (receiptNo === null) throw new ConflictException('user', '도착 창고가 바뀌었습니다. 다시 시도해 주세요.');
+      await receiveReturnedLot(tx, this.posting, {
+        adjustmentId: next, plan: judged.lotReturn, fg, businessDate: ledger.businessDate, receiptNo, appUserId: actor.appUserId,
+      });
+    }
+    if (actor.terminalAudit !== undefined) {
+      await recordTerminalWorkerAudit(tx, {
+        actor: actor.terminalAudit, targetTypeCode: CLOSE_ADJUSTMENT_DOCUMENT, targetId: created.work_order_close_adjustment_id, eventTypeCode: 'CREATE',
+      });
+    }
+    return created;
   }
 
   async cancel(

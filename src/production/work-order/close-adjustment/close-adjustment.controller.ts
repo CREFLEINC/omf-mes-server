@@ -10,12 +10,14 @@ import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLotRow, issuedLotRow } from '../issued-lots';
 import { productionReturnByLot } from './close-adjustment-lot-return';
 import { CloseAdjustmentView } from './close-adjustment-view';
+import { CloseAdjustmentBatch } from './close-adjustment-batch';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
 import { leftoverByLot, surplusOf, transferPlanByLot } from './leftover';
 import { TransferPlanSettleService, TransferPlanSettledRow } from './transfer-plan-settle.service';
 import { TransferTargetsView, transferTargets } from './transfer-targets';
 
 const CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
+const BATCH = 'POST /production/work-orders/{workOrderId}/close-adjustments:batch';
 const CANCEL = 'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel';
 const SETTLE = 'POST /production/work-orders/{workOrderId}/transfer-plans:settle';
 
@@ -64,6 +66,15 @@ export class CloseAdjustmentController {
   @Contract(CREATE)
   create(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Body() body: CloseAdjustmentCreate): Promise<CloseAdjustmentView> {
     return this.adjustments.create(request, workOrderId, body, actorOf(request, CREATE), FAMILY_CONFLICT_CODE);
+  }
+
+  /** 조정안 한 번에 등록(개편 ④b) — 관리웹 W-02-05-FINAL 만(POP 단말 범위에 없다). */
+  @Post(':workOrderId/close-adjustments\\:batch')
+  @Contract(BATCH)
+  createBatch(
+    @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Body() body: CloseAdjustmentBatch,
+  ): Promise<{ items: CloseAdjustmentView[] }> {
+    return this.adjustments.createBatch(request, workOrderId, body, actorOf(request, BATCH), FAMILY_CONFLICT_CODE);
   }
 
   @Post(':workOrderId/close-adjustments/:adjustmentId\\:cancel')

@@ -6944,6 +6944,118 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/close-adjustments:batch": {
+   "post": {
+    "tags": [
+     "production"
+    ],
+    "summary": "W/O 소모 조정 한 번에 등록 — 최종 마감 조정안의 채움·투입 확인",
+    "description": "최종 마감 화면의 [조정안 적용](사용자 결정 2026-12-12 · 개편 ④b). 미리보기 adjustmentPlan 의 fills·inputConfirms 줄(화면에서 고르고 고친 것)을 한 트랜잭션으로 등록한다 — 한 줄이라도 실패하면 아무것도 넣지 않는다. 줄마다 POST …/close-adjustments 와 같은 판정·잠금·원장을 앞 줄부터 차례로 탄다(앞 줄이 넣은 것을 뒤 줄이 본다 — 같은 LOT 에 채움 뒤 투입 확인이면 409 ALREADY_CONFIRMED). 종류는 FILL·INPUT_CONFIRM 만(계약 enum). 오류는 몇 번째 줄인지 붙인다 — 400 은 field 가 items[i].칸(예 items[1].lotId), 409 는 meta.itemIndex(0부터). businessDate 는 채움 차감 원장 업무일(C-8)로 모든 줄에 쓰고, 없으면 공장 현지 오늘. 관리웹 W-02-05-FINAL 계정만(POP 단말은 계정 세션이 없어 401). 응답은 등록한 기록을 보낸 순서대로",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkOrderCloseAdjustmentBatchCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록됨 — 보낸 순서",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/WorkOrderCloseAdjustment"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — field 가 items[i].칸. 줄마다 POST …/close-adjustments 의 400 과 같다(수량 ≤ 0 · 투입 확인 사유 없음 · 이 W/O 로 출고된 LOT 아님 · 잔액 행 아님 · 최종 마감된 W/O STATE_LOCKED field workOrderId 등)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — POP 단말도 401(계정 전용)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-05-FINAL 계정만",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "줄마다 POST …/close-adjustments 의 409 와 같다(NOT_SHORT · STOCK_UNCONFIRMED meta.availableQty · ALREADY_CONFIRMED) — meta.itemIndex 가 몇 번째 줄인지(0부터)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel": {
    "post": {
     "tags": [
@@ -18346,6 +18458,69 @@
      "transferredQty": {"type": "number", "description": "이 두 W/O · 품목의 실제 이관 합(취소 안 된 것)", "example": 16},
      "shortQty": {"type": "number", "description": "예정보다 덜 넘긴 양 = max(plannedQty − transferredQty, 0). 받는 W/O 가 창고에서 다시 집을지는 그 요청이 실제 이관만으로 모자란지로 정한다", "example": 0},
      "uomCode": {"type": "string", "example": "KG"}
+    }
+   },
+   "WorkOrderCloseAdjustmentBatchCreate": {
+    "type": "object",
+    "description": "조정안 한 번에 등록 본문(개편 ④b)",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "description": "등록할 줄 — 보낸 순서대로 처리한다",
+      "items": {
+       "type": "object",
+       "required": [
+        "kind",
+        "lotId"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "enum": [
+          "FILL",
+          "INPUT_CONFIRM"
+         ],
+         "x-no-code-key": "서버 상수",
+         "description": "FILL 채움 · INPUT_CONFIRM 투입 확인"
+        },
+        "lotId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 2001
+        },
+        "qty": {
+         "type": "number",
+         "description": "채움 수량(필수 · > 0). 투입 확인은 적지 않는다"
+        },
+        "reason": {
+         "type": "string",
+         "maxLength": 500,
+         "description": "사유 — 투입 확인은 필수(조정안 기본값 「최종 마감 일괄 확인」)",
+         "example": "최종 마감 일괄 확인"
+        },
+        "balanceId": {
+         "type": "integer",
+         "format": "int64",
+         "description": "채움만 — 줄일 잔액 행(inventory_balance). 없으면 생산 창고 행부터 가용만큼",
+         "example": 9001
+        },
+        "stockUnconfirmed": {
+         "type": "boolean",
+         "description": "채움만 — 가용이 모자라 409 STOCK_UNCONFIRMED 를 받은 뒤 「그래도 등록」하면 true. 재고를 줄이지 않고(있는 만큼도) 기록만 남긴다"
+        }
+       }
+      }
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "채움 차감·되돌림 원장(과 그 제품 입고)의 업무일(C-8) — 없으면 공장 현지 오늘"
+     }
     }
    },
    "WorkOrderCloseAdjustmentCreate": {
