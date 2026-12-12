@@ -14123,6 +14123,59 @@
       "example": "값",
       "description": "계획이 속한 ERP W/O 의 번호(MES) — 목록·단건·등록·수정·확정 응답에 모두 싣는다. 근거: 사용자 2026-12-02"
      },
+     "productionOrderStatusCode": {
+      "type": "string",
+      "example": "RECEIVED",
+      "description": "계획이 속한 ERP W/O 의 상태 — 값은 ERP W/O statusCode 와 같다(GET /mdm/code-values?codeGroupCode=PRODUCTION_ORDER_STATUS). 이 아래 칸들은 계획판이 계획마다 ERP W/O · 품목 · W/O 를 따로 부르지 않게 싣는다 — 목록·단건·등록·수정·확정 응답 모두. 근거: 클라이언트 성능 점검 S-2 · 2026-12-12"
+     },
+     "isMesInternal": {
+      "type": "boolean",
+      "description": "계획이 속한 오더가 MES 내부 오더인가 — ERP W/O 의 isMesInternal 과 같다"
+     },
+     "erpOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "WO-2026-0001",
+      "description": "계획이 속한 오더의 ERP 번호 — ERP W/O 의 erpOrderNo 와 같다. 없으면 null"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "계획이 속한 ERP W/O 의 품목"
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "FG-A100",
+      "description": "그 품목의 코드"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "센서 모듈 A",
+      "description": "그 품목의 원래 이름. 화면 언어 이름은 itemNameKo · itemNameVi 이고, 비었으면 이 값을 보인다"
+     },
+     "itemNameKo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "센서 모듈 A",
+      "description": "그 품목의 한국어 이름(품목 nameKo) — 없으면 null"
+     },
+     "itemNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "Mô-đun cảm biến A",
+      "description": "그 품목의 베트남어 이름(품목 nameVi) — 없으면 null"
+     },
+     "allWorkOrdersCancelled": {
+      "type": "boolean",
+      "description": "이 계획에서 전개한 W/O 가 하나 이상이고 모두 취소(CANCELLED)인가. W/O 가 없으면 false. 확정 계획량에서 빼는 「W/O 가 모두 취소된 확정 계획」과 같은 판정이다 — 확정 취소로 작성중이 된 계획도 취소된 W/O 가 매달려 있으면 true 다"
+     },
      "planNo": {
       "type": "string",
       "example": "값"
@@ -14193,6 +14246,15 @@
      "productionPlanId",
      "productionOrderId",
      "productionOrderNo",
+     "productionOrderStatusCode",
+     "isMesInternal",
+     "erpOrderNo",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "itemNameKo",
+     "itemNameVi",
+     "allWorkOrdersCancelled",
      "planNo",
      "planDate",
      "plannedQty",

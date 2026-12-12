@@ -6,6 +6,7 @@ import { PlanningCalendarDay } from '../../core/calendar/working-day';
 import { DefaultMap, assignResources, pairKey, readDefaultMapsOf } from './resource-assign';
 import { cycleTimeEstimate, standardCycleQty, standardCycleTimeSeconds } from './standard-cycle-time';
 import { calendarsOfPlans } from './plan-date-calendar';
+import { isPlanCancelled } from './plan-quantity';
 
 /** 계약 `ProductionPlan` 매퍼. ⛔ `splitOfPlanId` 는 응답에 없다(쓰기 전용, A11). */
 export type ProductionPlanRow = Prisma.production_planGetPayload<object>;
@@ -16,9 +17,12 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
   if (rows.length === 0) return [];
   const orders = await client.production_order.findMany({
     where: { production_order_id: { in: [...new Set(rows.map((row) => row.production_order_id))] } },
-    select: { production_order_id: true, production_order_no: true, plant_id: true, item_id: true },
+    select: {
+      production_order_id: true, production_order_no: true, plant_id: true, item_id: true, status_code: true, is_mes_internal: true, erp_order_no: true,
+      item: { select: { item_code: true, item_name: true, name_ko: true, name_vi: true } },
+    },
   });
-  const [days, operations, maps] = await Promise.all([
+  const [days, operations, maps, workOrders] = await Promise.all([
     calendarsOfPlans(client, rows),
     client.routing_operation.findMany({
       where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] } },
@@ -26,15 +30,36 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
       select: { routing_id: true, routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true, standard_cycle_time_sec: true },
     }),
     readDefaultMapsOf(client, orders.map((order) => ({ plantId: order.plant_id, itemId: order.item_id }))),
+    client.work_order.findMany({
+      where: { production_plan_id: { in: rows.map((row) => row.production_plan_id) } },
+      select: { production_plan_id: true, status_code: true },
+    }),
   ]);
+  const statusesOf = new Map<bigint, string[]>();
+  for (const work of workOrders) {
+    const planId = work.production_plan_id as bigint;
+    statusesOf.set(planId, [...(statusesOf.get(planId) ?? []), work.status_code]);
+  }
   const orderOf = new Map(orders.map((order) => [order.production_order_id, order]));
   const byRouting = new Map<bigint, typeof operations>();
   for (const operation of operations) byRouting.set(operation.routing_id, [...(byRouting.get(operation.routing_id) ?? []), operation]);
   return rows.map((row, index) => {
-    const order = orderOf.get(row.production_order_id);
+    const order = orderOf.get(row.production_order_id) as (typeof orders)[number];
     const routingOperations = byRouting.get(row.routing_id) ?? [];
-    const bottleneck = bottleneckOf(routingOperations, order === undefined ? [] : maps.get(pairKey(order.plant_id, order.item_id)) ?? []);
-    return productionPlanView(row, days[index], order?.production_order_no as string, bottleneck);
+    const bottleneck = bottleneckOf(routingOperations, maps.get(pairKey(order.plant_id, order.item_id)) ?? []);
+    return productionPlanView(row, days[index], {
+      productionOrderNo: order.production_order_no,
+      // 계획판이 오더·품목·W/O 를 계획마다 따로 부르지 않게(클라이언트 성능 점검 S-2).
+      productionOrderStatusCode: order.status_code,
+      isMesInternal: order.is_mes_internal,
+      erpOrderNo: order.erp_order_no,
+      itemId: Number(order.item_id),
+      itemCode: order.item.item_code,
+      itemName: order.item.item_name,
+      itemNameKo: order.item.name_ko,
+      itemNameVi: order.item.name_vi,
+      allWorkOrdersCancelled: isPlanCancelled(statusesOf.get(row.production_plan_id) ?? []),
+    }, bottleneck);
   });
 }
 
@@ -66,11 +91,25 @@ interface Bottleneck {
   cycleQty: number;
 }
 
-export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, productionOrderNo: string, bottleneck: Bottleneck | null = null) {
+/** 계획이 속한 ERP W/O · 품목과 그 계획의 W/O 판정 — 응답 칸 그대로다. */
+export interface PlanOrderFacts {
+  productionOrderNo: string;
+  productionOrderStatusCode: string;
+  isMesInternal: boolean;
+  erpOrderNo: string | null;
+  itemId: number;
+  itemCode: string;
+  itemName: string;
+  itemNameKo: string | null;
+  itemNameVi: string | null;
+  allWorkOrdersCancelled: boolean;
+}
+
+export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, order: PlanOrderFacts, bottleneck: Bottleneck | null = null) {
   return omitEmpty({
     productionPlanId: Number(row.production_plan_id),
     productionOrderId: Number(row.production_order_id),
-    productionOrderNo,
+    ...order,
     planNo: row.plan_no,
     planDate: toDateString(row.plan_date) as string,
     plannedQty: Number(row.planned_qty),
