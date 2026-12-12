@@ -5,7 +5,7 @@ import type { AdjustmentLockCode } from '../adjustment/count-line-state';
 export type InventoryCountRow = Prisma.inventory_countGetPayload<object>;
 export type InventoryCountLineRow = Prisma.inventory_count_lineGetPayload<{
   include: {
-    item: { select: { item_code: true; item_name: true } };
+    item: { select: { item_code: true; item_name: true; name_ko: true; name_vi: true } };
     lot: { select: { lot_no: true } };
     location: { select: { location_code: true } };
   };
@@ -38,6 +38,8 @@ export interface InventoryCountLineView {
   counted: boolean;
   itemCode: string;
   itemName: string;
+  itemNameKo: string | null;
+  itemNameVi: string | null;
   lotNo: string | null;
   locationCode: string;
   /** 결재 중 · 승인됨(반영 전) 조정이 잡아 다시 셀 수 없는 줄의 까닭. 다시 셀 수 있으면 `null`(omf-all-around#451). */
@@ -98,6 +100,8 @@ export function inventoryCountLineView(
     counted: row.counted,
     itemCode: row.item.item_code,
     itemName: row.item.item_name,
+    itemNameKo: row.item.name_ko,
+    itemNameVi: row.item.name_vi,
     lotNo: row.lot?.lot_no ?? null,
     locationCode: row.location.location_code,
     adjustmentLockCode: lockCode,

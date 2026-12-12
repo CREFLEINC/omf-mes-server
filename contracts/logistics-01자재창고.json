@@ -24260,7 +24260,27 @@
       "maxLength": 200,
       "readOnly": true,
       "example": "외장 커버",
-      "description": "화면이 보이는 값. 근거: M-01-11 §3"
+      "description": "화면이 보이는 값 — 품목 원래 이름. 화면 언어 이름은 itemNameKo · itemNameVi 이고, 비었으면 이 값을 보인다. 근거: M-01-11 §3"
+     },
+     "itemNameKo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "readOnly": true,
+      "example": "외장 커버",
+      "description": "품목 한국어 이름(품목 nameKo) — 없으면 null. 화면이 줄마다 품목을 다시 부르지 않게 한다(클라이언트 성능 점검 S-1 · 2026-12-12)"
+     },
+     "itemNameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "readOnly": true,
+      "example": "Vỏ ngoài",
+      "description": "품목 베트남어 이름(품목 nameVi) — 없으면 null. 근거: 클라이언트 성능 점검 S-1 · 2026-12-12"
      },
      "lotNo": {
       "type": [
