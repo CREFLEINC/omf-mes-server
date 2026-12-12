@@ -26,6 +26,7 @@
 | **블루-그린 첫 전환**(옛 단일 api → proxy) | 1초 안 — 리허설 95ms. 개발 서버는 nginx 이미지를 늦게 받아 약 6초였고, 지금은 미리 받는다. 하노이는 옛 api 없이 첫 설치부터 블루-그린이라 해당 없음 |
 | proxy 정의(이미지·포트·마운트)를 바꾼 배포 | proxy 재생성 몇 초 |
 | 파괴적 마이그레이션 | 끊기지는 않지만 새 쪽 기동~드레인 사이 **옛 코드 요청이 실패할 수 있음** — 아래 규칙으로 나눕니다 |
+| **postgres 설정**(`command`·`logging`)을 바꾼 배포 | DB 재시작 동안 **모든 요청 실패** — 아래 「postgres 설정 바꾸기」 |
 
 배포 자체는 pull·migrate·새 쪽 부팅으로 1분 안팎 걸립니다. 끊기는 짧은 순간의 요청은 POP 단말이 재시도해야
 흡수됩니다 — 마이그레이션 이력에 `work_session_idempotency_key` 가 있으니 **단말 재시도 동작을 확인하세요.**
@@ -280,6 +281,32 @@ curl -s localhost:3100/api/health
 `deploy.sh` 는 새 쪽이 헬스체크를 통과하지 못하면 **전환하지 않습니다** — 켜진 쪽이 그대로 서비스합니다. 수동 롤백은 "떴지만 업무 로직이 잘못된" 경우에 쓰며, 이것도 블루-그린으로 끊김 없이 넘어갑니다. 1분도 못 기다릴 때 멈춰 둔 이전 쪽으로 바로 넘기는 법은 `docs/deployment.md` 「블루-그린 배포」에 있습니다.
 
 스키마를 바꾼 릴리스를 되돌리는 경우, 구버전 코드가 신버전 스키마 위에서 돕니다. 컬럼 추가 정도면 대개 무사하지만 파괴적 변경이 있었다면 3번에서 뜬 백업으로 복구해야 합니다.
+
+---
+
+## postgres 설정 바꾸기
+
+`deploy.sh` 는 postgres 를 **다시 만들지 않습니다**. `docker-compose.prod.yml` 의 postgres
+`command`·`logging` 을 바꾼 릴리스는 배포와 따로 postgres 를 한 번 다시 만들어야 설정이 먹습니다.
+
+| 언제 | 2026-12-12 측정 설정(`pg_stat_statements`·느린 질의 기록 · #1395 0-1) 처음 넣을 때 |
+|---|---|
+| 끊김 | 다시 만들어 healthy 까지 약 6초(노트북 실측). 그 사이 API 는 503·오류를 내고, DB 가 돌아오면 **스스로 다시 붙습니다**(API 재시작 불필요 · 실측) |
+| 창 | 공장이 24시간 돌므로 위 「배포 창 고르기」대로 교대 전환 시점에 합니다 |
+
+```bash
+cd /opt/services/omf-mes-server
+# 새 docker-compose.prod.yml · top-queries.sh 를 이 디렉터리에 둔 뒤
+docker compose -f docker-compose.prod.yml --env-file .env.prod config postgres | grep -A2 shared_preload   # 바뀐 설정 확인
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps --wait postgres            # postgres 만 다시 만든다
+./top-queries.sh                                                                                         # 표가 나오면 끝
+```
+
+> ⛔ 서비스 이름(`postgres`)을 빼지 않습니다 — 맨손 `up -d` 는 블루·그린 둘 다 띄웁니다(CLAUDE.md).
+> 데이터는 볼륨(`pgdata`)에 있어 다시 만들어도 남습니다.
+
+**측정 보기** — `./top-queries.sh`(총 시간 순) · `mean`(평균 순) · `calls`(호출 수 순) · `--reset`(0 으로 — 고치기 전후 견줄 때).
+0.5초 넘은 질의는 `docker compose ... logs postgres | grep duration:` 으로 봅니다(값은 앞 100자만 남깁니다).
 
 ---
 

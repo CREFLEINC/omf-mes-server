@@ -23,6 +23,25 @@ services:
       - timezone=UTC
       - -c
       - log_timezone=UTC
+      # 측정 설정은 docker-compose.prod.yml 과 같게 둔다(성능 계획 #1395 0-1).
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=5000
+      - -c
+      - pg_stat_statements.track_utility=off
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_temp_files=10240
+      - -c
+      - log_autovacuum_min_duration=10s
+      - -c
+      - log_parameter_max_length=100
     ports:
       - '5432:5432'
     volumes:
@@ -32,6 +51,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'
 
 volumes:
   omf-mes-pgdata:
