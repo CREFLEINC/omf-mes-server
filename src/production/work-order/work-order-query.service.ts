@@ -11,7 +11,7 @@ import { loadFinalCloseFacts } from './final-close-load';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { CLOSE_TOLERANCE } from './completion';
-import { ValidationSummary, summarize, validateWorkOrder } from './validation';
+import { ValidationSummary, summarize, validateWorkOrders } from './validation';
 import { bomChildItemIds } from './work-order-bom-items';
 import {
   RELEASABLE_ELIGIBLE_WHERE,
@@ -151,7 +151,7 @@ export class WorkOrderQueryService {
     }), total: candidates.length };
   }
 
-  /** ⓐⓑ+유형으로 좁힌 후보만 `validateWorkOrder`(③)를 부른다 — 페이지 밖도 봐야 「true 의 여집합」이 맞다(비용 · PR 본문). */
+  /** ⓐⓑ+유형으로 좁힌 후보만 점검(③)한다 — 페이지 밖도 봐야 「true 의 여집합」이 맞다. 후보 수와 상관없이 한 번에 읽는다(`validateWorkOrders`). */
   private async releasableWhere(base: Prisma.work_orderWhereInput, releasable?: boolean): Promise<Prisma.work_orderWhereInput> {
     if (releasable === undefined) return base;
 
@@ -159,8 +159,8 @@ export class WorkOrderQueryService {
       where: { AND: [base, RELEASABLE_ELIGIBLE_WHERE] },
       select: { work_order_id: true },
     });
-    const reports = await Promise.all(candidates.map((row) => validateWorkOrder(this.prisma, Number(row.work_order_id))));
-    const passingIds = candidates.filter((_, i) => summarize(reports[i]).blockCount === 0).map((row) => row.work_order_id);
+    const reports = await validateWorkOrders(this.prisma, candidates.map((row) => row.work_order_id));
+    const passingIds = [...reports].filter(([, report]) => summarize(report).blockCount === 0).map(([id]) => id);
 
     // `releasable=false` 는 그 여집합이다 — 후보 밖(이미 배포됐거나 자원 미배정·긴급)도 포함한다.
     const idFilter = releasable ? { work_order_id: { in: passingIds } } : { work_order_id: { notIn: passingIds } };
@@ -276,10 +276,10 @@ export class WorkOrderQueryService {
     return new Set(rows.map((row) => row.target_id));
   }
 
-  /** 목록 `withValidation` — 페이지 안 행마다만 부른다(`releasable` 후보 집합과는 별개). */
+  /** 목록 `withValidation` — 페이지 안 행만 한 번에 점검한다(`releasable` 후보 집합과는 별개). */
   private async validationMany(workOrderIds: bigint[]): Promise<Map<bigint, ValidationSummary>> {
-    const reports = await Promise.all(workOrderIds.map((id) => validateWorkOrder(this.prisma, Number(id))));
-    return new Map(workOrderIds.map((id, i) => [id, summarize(reports[i])]));
+    const reports = await validateWorkOrders(this.prisma, workOrderIds);
+    return new Map([...reports].map(([id, report]) => [id, summarize(report)]));
   }
 
   /** 없으면 404 다(계약 선언). */
