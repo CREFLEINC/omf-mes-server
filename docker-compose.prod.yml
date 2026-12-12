@@ -161,6 +161,13 @@ services:
       # 느린 질의 로그에 실리는 값(품목 코드·작업자 이름 등)은 앞 100자만.
       - -c
       - log_parameter_max_length=100
+      # 성능 #1395 1단계 A. JIT 는 부하 시험에서 질의 시간의 대부분이었다(설비 질의 실행 3ms 에 컴파일 228ms).
+      # 트랜잭션을 연 채 60초 놀면 끊는다 — 잠금을 쥔 채 버려진 psql·앱 세션이 다른 쓰기를 막지 않게.
+      # 질의·잠금 시간 제한은 여기가 아니라 api 연결에만 건다(prisma.service.ts) — migrate·백업에 걸리면 안 된다.
+      - -c
+      - jit=off
+      - -c
+      - idle_in_transaction_session_timeout=60s
     volumes:
       - pgdata:/var/lib/postgresql/data
     # 느린 질의를 남기기 시작하므로 크기 제한이 없으면 현장 디스크를 채운다.
