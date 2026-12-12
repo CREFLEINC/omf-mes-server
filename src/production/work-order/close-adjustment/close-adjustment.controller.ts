@@ -8,6 +8,7 @@ import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLotRow, issuedLotRow } from '../issued-lots';
+import { productionReturnByLot } from './close-adjustment-lot-return';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
 import { leftoverByLot, surplusOf, transferPlanByLot } from './leftover';
@@ -36,10 +37,13 @@ export class CloseAdjustmentController {
     const { issuedLots, reconcile } = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
     const leftover = leftoverByLot(issuedLots.lots, (itemId) => surplusOf(reconcile, itemId));
     const plans = await transferPlanByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
+    const returns = await productionReturnByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
     return {
       items: issuedLots.lots.map((lot) => {
         const plan = plans.get(lot.lotId);
-        return { ...issuedLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }) };
+        return {
+          ...issuedLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }), ...returns.get(lot.lotId),
+        };
       }),
     };
   }
