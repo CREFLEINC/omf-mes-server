@@ -23,6 +23,10 @@ import {
 /** 계약 질의 8 전건 — 필수는 하나도 없다(§1-2). */
 export interface WorkSessionListQuery {
   open?: boolean;
+  /** 열린 세션 · 끝난 세션 모두 — 참이면 `open` 을 보지 않는다(클라이언트 성능 점검 S-5). */
+  includeEnded?: boolean;
+  /** 세션마다 참여자 전부(남은 사람 · 떠난 사람)를 싣는다(S-5). */
+  withWorkers?: boolean;
   workOrderId?: unknown;
   terminalId?: unknown;
   shiftId?: unknown;
@@ -46,7 +50,7 @@ export class WorkSessionQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** `open ?? true` → `ended_at: null` / `false` → `{ not: null }`(여집합 — I-6 `held` 선례). */
-  async list(query: WorkSessionListQuery): Promise<PagedResponse<WorkSessionView>> {
+  async list(query: WorkSessionListQuery): Promise<PagedResponse<WorkSessionView & { workers?: WorkSessionWorkerView[] }>> {
     const page = pageRequest(query);
     const open = query.open ?? true;
     const startedAt = {
@@ -55,7 +59,7 @@ export class WorkSessionQueryService {
     };
     const where: Prisma.work_sessionWhereInput = {
       // ⛔ `status_code` 로 거르지 않는다 — `STOPPED` 도 열린 것이다(§8 G-16).
-      ended_at: open ? null : { not: null },
+      ...(query.includeEnded === true ? {} : { ended_at: open ? null : { not: null } }),
       ...filter('work_order_id', numeric('workOrderId', query.workOrderId)),
       ...filter('terminal_id', numeric('terminalId', query.terminalId)),
       ...filter('shift_id', numeric('shiftId', query.shiftId)),
@@ -68,7 +72,18 @@ export class WorkSessionQueryService {
       }),
       this.prisma.work_session.count({ where }),
     ]);
-    return pagedResponse(rows.map(workSessionView), total, page);
+    if (query.withWorkers !== true) return pagedResponse(rows.map(workSessionView), total, page);
+    const workers = await this.prisma.work_session_worker.findMany({
+      where: { work_session_id: { in: rows.map((row) => row.work_session_id) } },
+      orderBy: WORK_SESSION_WORKER_ORDER_BY,
+      include: WORK_SESSION_WORKER_INCLUDE,
+    });
+    const now = new Date();
+    return pagedResponse(rows.map((row) => ({
+      ...workSessionView(row),
+      workers: workers.filter((worker) => worker.work_session_id === row.work_session_id)
+        .map((worker) => workSessionWorkerView(worker, row.ended_at, now)),
+    })), total, page);
   }
 
   /** 없으면 404(계약 선언). */

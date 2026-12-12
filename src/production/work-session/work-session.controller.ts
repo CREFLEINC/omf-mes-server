@@ -48,7 +48,7 @@ export class WorkSessionController {
 
   @Get()
   @Contract('GET /production/work-sessions')
-  list(@Query() query: WorkSessionListQuery): Promise<PagedResponse<WorkSessionView>> {
+  list(@Query() query: WorkSessionListQuery): Promise<PagedResponse<WorkSessionView & { workers?: WorkSessionWorkerView[] }>> {
     return this.queries.list(query);
   }
 
