@@ -7,7 +7,7 @@
 --   · POP 사출기마다 · PDA 20(생산창고 10 · 제품창고 5 · 자재창고 5)
 --   · 사출 품목 — 사출기 수만큼 반제품(BOM 구성품이 원자재 1~3개 · 단위가 BOM 과 같다)에 1공정(INJ) 라우팅
 --   · IQC 기준 — 사출 품목의 원자재마다(구매 입하가 실제 IQC 를 타게)
---   · 시작 재고 —구성품마다 「W/O 하나 몫 × 1.5」 LOT 을 그 품목을 쓰는 W/O 수 × 4 + 4 개, 생산창고에
+--   · 시작 재고 — 구성품마다 「W/O 하나 몫 × 1.5」 LOT 을 그 품목을 쓰는 W/O 수 × 4 + 4 개, 생산창고에(「하루 견본」의 첫 행)
 \set ON_ERROR_STOP on
 \set wo_qty 680
 BEGIN;
@@ -125,6 +125,49 @@ UPDATE planning.bom_component component
    AND operation.routing_id = routing.routing_id AND operation.operation_seq = 1
    AND component.routing_operation_id IS DISTINCT FROM operation.routing_operation_id;
 
+-- IQC — 사출 품목의 원자재마다 품목 전용 IQC 기준(전수 · 매 LOT). 없으면 입하 검사 요청이 SKIPPED 로만 생긴다.
+CREATE TEMP TABLE ld_part ON COMMIT DROP AS
+SELECT DISTINCT component.component_item_id AS item_id
+FROM ld_item item JOIN planning.bom_component component ON component.bom_id = item.bom_id;
+
+UPDATE mdm.item part SET inspection_required = true, version_no = part.version_no + 1
+  FROM ld_part used
+ WHERE part.item_id = used.item_id AND NOT part.inspection_required;
+
+INSERT INTO quality.inspection_plan (inspection_plan_code, inspection_plan_name, inspection_type_code, item_id, created_by)
+SELECT 'LD-IQC-' || part.item_code, '부하 시험 IQC ' || part.item_code, 'IQC', part.item_id, c.admin_user_id
+FROM ld_part used
+JOIN mdm.item part ON part.item_id = used.item_id
+CROSS JOIN ld_context c
+WHERE NOT EXISTS (SELECT 1 FROM quality.inspection_plan plan WHERE plan.inspection_plan_code = 'LD-IQC-' || part.item_code);
+
+INSERT INTO quality.inspection_plan_version
+  (inspection_plan_id, plan_version, effective_from, sampling_method_code, inspection_frequency_code, status_code, created_by)
+SELECT plan.inspection_plan_id, 1, DATE '2000-01-01', 'FULL', 'EVERY_LOT', 'CONFIRMED', c.admin_user_id
+FROM quality.inspection_plan plan CROSS JOIN ld_context c
+WHERE plan.inspection_plan_code LIKE 'LD-IQC-%'
+  AND NOT EXISTS (SELECT 1 FROM quality.inspection_plan_version version WHERE version.inspection_plan_id = plan.inspection_plan_id);
+
+-- ── 여기부터 만드는 행은 「하루 견본」이다 ──────────────────────────────────────────────
+-- 번호를 1,000,000 부터 매겨 기준정보(그 아래)와 가른다. 복제기(clone-days.mjs)는 1,000,000~1,999,999 의 id 만
+-- 날마다 옮기므로, 외래키 없는 참조(source_document_id 같은)도 표를 몰라도 함께 맞게 옮겨진다.
+-- 시작 재고도 견본이라 복제한 날마다 자기 자재 LOT 을 갖는다(앞날 재고를 끌어 쓰지 않는다).
+DO $$
+DECLARE s record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_sequences WHERE schemaname <> 'perf' AND last_value >= 1000000) THEN
+    RAISE EXCEPTION '기준정보 번호가 이미 1,000,000 이상입니다 — load-db.sh init 으로 새로 만드세요';
+  END IF;
+  FOR s IN SELECT schemaname, sequencename FROM pg_sequences WHERE schemaname <> 'perf' LOOP
+    PERFORM setval(format('%I.%I', s.schemaname, s.sequencename), 1000000, false);
+  END LOOP;
+END $$;
+
+CREATE SCHEMA IF NOT EXISTS loadtest;
+CREATE TABLE loadtest.template (started_at timestamptz NOT NULL, business_date date NOT NULL, cloned_days int NOT NULL DEFAULT 0);
+-- clock_timestamp — 같은 트랜잭션에서 만든 기준정보의 created_at(now()) 보다 뒤다.
+INSERT INTO loadtest.template (started_at, business_date) SELECT clock_timestamp(), c.business_date FROM ld_context c;
+
 -- 시작 재고(GR-LOAD-0001) — 생산창고 WH21·WH22 에 번갈아. 시나리오 시드의 시작 재고 전기와 같은 모양.
 CREATE TEMP TABLE ld_stock ON COMMIT DROP AS
 SELECT row_number() OVER (ORDER BY part.item_code, n) AS seq, part.item_id, part.base_uom_id,
@@ -198,29 +241,6 @@ BEGIN
   FROM inventory.inventory_transaction_line line
   WHERE line.inventory_transaction_id = transaction_id AND line.business_date = c.business_date;
 END $$;
-
--- IQC — 사출 품목의 원자재마다 품목 전용 IQC 기준(전수 · 매 LOT). 없으면 입하 검사 요청이 SKIPPED 로만 생긴다.
-CREATE TEMP TABLE ld_part ON COMMIT DROP AS
-SELECT DISTINCT component.component_item_id AS item_id
-FROM ld_item item JOIN planning.bom_component component ON component.bom_id = item.bom_id;
-
-UPDATE mdm.item part SET inspection_required = true, version_no = part.version_no + 1
-  FROM ld_part used
- WHERE part.item_id = used.item_id AND NOT part.inspection_required;
-
-INSERT INTO quality.inspection_plan (inspection_plan_code, inspection_plan_name, inspection_type_code, item_id, created_by)
-SELECT 'LD-IQC-' || part.item_code, '부하 시험 IQC ' || part.item_code, 'IQC', part.item_id, c.admin_user_id
-FROM ld_part used
-JOIN mdm.item part ON part.item_id = used.item_id
-CROSS JOIN ld_context c
-WHERE NOT EXISTS (SELECT 1 FROM quality.inspection_plan plan WHERE plan.inspection_plan_code = 'LD-IQC-' || part.item_code);
-
-INSERT INTO quality.inspection_plan_version
-  (inspection_plan_id, plan_version, effective_from, sampling_method_code, inspection_frequency_code, status_code, created_by)
-SELECT plan.inspection_plan_id, 1, DATE '2000-01-01', 'FULL', 'EVERY_LOT', 'CONFIRMED', c.admin_user_id
-FROM quality.inspection_plan plan CROSS JOIN ld_context c
-WHERE plan.inspection_plan_code LIKE 'LD-IQC-%'
-  AND NOT EXISTS (SELECT 1 FROM quality.inspection_plan_version version WHERE version.inspection_plan_id = plan.inspection_plan_id);
 
 SELECT 'pop' AS kind, count(*) FROM mdm.terminal WHERE terminal_code LIKE 'LD-POP-%'
 UNION ALL SELECT 'iqc-plan', count(*) FROM quality.inspection_plan WHERE inspection_plan_code LIKE 'LD-IQC-%'

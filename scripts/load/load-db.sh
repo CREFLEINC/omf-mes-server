@@ -8,6 +8,8 @@
 #   scripts/load/load-db.sh down     API·postgres 를 멈춘다(데이터는 볼륨에 남는다)
 #   scripts/load/load-db.sh status   크기·여유 디스크
 #
+# 1년 치 만들기: init → server → node scripts/load/day.mjs(하루 견본) → node scripts/load/clone-days.mjs 365
+#
 # ⛔ docker-compose.prod.yml 에 `name: omf-mes` 가 박혀 있어 프로젝트 이름을 꼭 따로 준다 —
 #    빼면 이 PC 의 옛 로컬 배포 스택(omf-mes)의 postgres 를 다시 만든다.
 #
