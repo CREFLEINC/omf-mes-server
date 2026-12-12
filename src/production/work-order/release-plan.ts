@@ -12,6 +12,7 @@ import { NumberingService } from '../../core/numbering';
 import { isLastOperation } from '../../core/work-order';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { operationComponentWhere } from '../../core/bom';
 import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, skipsMaterialIssue } from './material-issue';
 import { MaterialUomConfirmation, ReleaseMaterials, releaseMaterials } from './release-materials';
 
@@ -266,22 +267,24 @@ function lineErrors(row: ReleaseRow, plan: NonNullable<ReleaseRow['production_pl
 /**
  * 담을 BOM 라인 — **이 공정의 것만**이다. ⛔ `routing_operation_id IS NULL` 은 담지
  * 않는다(「공정 미지정 = 전 공정 공통」은 우리가 지어내는 뜻이다). 전건을 담으면 같은
- * 계획의 공정 W/O 여럿이 같은 자재를 겹쳐 요청한다.
+ * 계획의 공정 W/O 여럿이 같은 자재를 겹쳐 요청한다. 「이 공정」은 Rev 와 상관없이 맞춘다(`operationComponentWhere`).
  */
-export function bomComponents(
-  prisma: Pick<Prisma.TransactionClient, 'bom_component'>,
+export async function bomComponents(
+  prisma: Pick<Prisma.TransactionClient, 'bom_component' | 'routing_operation'>,
   row: Pick<ReleaseRow, 'work_order_type_code' | 'routing_operation_id'>,
   bomId: bigint,
 ): Promise<BomComponentRow[]> {
   if (skipsMaterialIssue(row.work_order_type_code)) {
-    return Promise.resolve([]);
+    return [];
   }
+  const sameOperation = await operationComponentWhere(prisma, row.routing_operation_id);
+  if (sameOperation === null) return [];
   return prisma.bom_component.findMany({
     // 소요량 0 인 구성품은 꺼낼 것이 없다 — ERP BOM 에 720행 있다. 담으면 출고요청 라인의
     // `requested_qty > 0` 에 걸리고, 전부 0 이면 라인 없는 헤더가 선다.
     where: {
       bom_id: bomId,
-      routing_operation_id: row.routing_operation_id,
+      ...sameOperation,
       required_qty: { gt: 0 },
     },
     select: BOM_COMPONENT_SELECT,
