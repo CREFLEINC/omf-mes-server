@@ -7,12 +7,17 @@
 // k 번째 복제는 견본 행마다
 //   · id 칸(…_id · id · …_by) 의 값이 1,000,000~1,999,999 면 + k × 1,000,000 — 기준정보 id 는 그대로
 //   · 날짜는 k 일, 시각은 k × 24시간 앞으로
-//   · 고유 색인에 든 글자 칸은 끝에 「~k」, uuid 칸은 k 를 섞은 새 값 — 번호·키가 겹치지 않게
+//   · 고유 색인에 든 글자 칸은 끝에 「~k」, uuid 칸은 k 를 섞은 새 값 — 번호·키가 겹치지 않게.
+//     코드 칸(app.code_t · …_code)은 그대로 — 같은 색인의 id 칸이 옮겨져 겹치지 않는다(겹치면 복제가 멈춘다)
+//   · 완제품 LOT 잔고(제품 창고의 PRODUCTION LOT)는 수량 0 — 견본 하루는 출하가 50건뿐이라 그대로 두면 쌓이기만 한다.
+//     출하된 것으로 본다(사용자 결정). 실제 출하도 잔고 행을 0 으로 남기고 LOT 상태는 바꾸지 않는다
 // 외래키 검사는 끄고(session_replication_role = replica) 넣는다. 끝나면 번호 시퀀스를 맞추고 재고 정합을 본다.
+// LOAD_DB_NAME 으로 같은 컨테이너의 다른 DB 에 돌릴 수 있다(복제기 검증용).
 // 디스크 보호 — 노트북 여유 8GB 또는 DB 디스크 여유 5GB 아래면 그날까지만 하고 멈춘다.
 import { execFileSync } from 'node:child_process';
 
 const CONTAINER = process.env.LOAD_DB_CONTAINER ?? 'omf-mes-load-postgres-1';
+const DATABASE = process.env.LOAD_DB_NAME ?? 'omf_mes';
 const BLOCK = 1_000_000;
 const HOST_FLOOR_GB = 8;
 const DB_FLOOR_GB = 5; // 같은 Docker 디스크에 개발 DB(5433)도 있다 — 꽉 차면 그쪽도 선다.
@@ -24,9 +29,17 @@ const SKIP_TABLES = ['app.numbering_counter'];
 // 만료 뒤 지우는 표(보관 정책 — 계획 2단계) — 복제한 날에 이미 만료됐을 행은 넣지 않는다. 멱등 기록이 하루 28MB 라
 // 1년 치를 쌓으면 그것만 10GB 다(쌓였을 때 크기는 이 수로 셈한다).
 const EXPIRING = { 'app.idempotency_record': 'expires_at' };
+/** 잔고 행(alias)이 완제품 LOT 인가 — 제품 창고(불량 창고 아님)에 있는 PRODUCTION LOT. */
+const finishedLot = (alias) => `EXISTS (SELECT 1 FROM trace.lot l JOIN mdm.warehouse w ON w.warehouse_id = ${alias}.warehouse_id
+     WHERE l.lot_id = ${alias}.lot_id AND l.lot_type_code = 'PRODUCTION' AND w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect)`;
+// 표·칸마다 따로 옮기는 식 — 복제한 날의 완제품 LOT 은 출하된 것으로 본다(check() 가 이 몫을 알려진 차이로 센다).
+const OVERRIDES = {
+  'inventory.inventory_balance': Object.fromEntries(['on_hand_qty', 'reserved_qty', 'picked_qty', 'blocked_qty']
+    .map((column) => [column, `CASE WHEN ${finishedLot('src')} THEN 0 ELSE ${column} END`])),
+};
 
 function sql(query) {
-  return execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'omf', '-d', 'omf_mes', '-At', '-F', '\t'], {
+  return execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'omf', '-d', DATABASE, '-At', '-F', '\t'], {
     input: query,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -98,16 +111,17 @@ function buildCloneFunction() {
            coalesce(information_schema._pg_char_max_length(CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE a.atttypid END,
                                                            CASE WHEN t.typtype = 'd' THEN t.typtypmod ELSE a.atttypmod END), 0),
            a.attidentity = 'a',
-           EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid AND i.indisunique AND a.attnum = ANY (i.indkey))
+           EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid AND i.indisunique AND a.attnum = ANY (i.indkey)),
+           a.atttypid = 'app.code_t'::regtype OR a.attname LIKE '%\\_code'
       FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
       JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
        AND n.nspname NOT IN (${skip})
      ORDER BY a.attrelid, a.attnum`));
   const byTable = new Map();
-  for (const [oid, name, type, maxLength, always, unique] of columns) {
+  for (const [oid, name, type, maxLength, always, unique, code] of columns) {
     if (!byTable.has(oid)) byTable.set(oid, []);
-    byTable.get(oid).push({ name, type, maxLength: Number(maxLength), always: always === 't', unique: unique === 't' });
+    byTable.get(oid).push({ name, type, maxLength: Number(maxLength), always: always === 't', unique: unique === 't', code: code === 't' });
   }
 
   const statements = [];
@@ -121,13 +135,15 @@ function buildCloneFunction() {
     const expiring = EXPIRING[`${schema}.${table}`];
     const alive = expiring ? ` AND ${ident(expiring)} - k * interval '1 day' > now()` : '';
     const cols = byTable.get(oid) ?? [];
+    const overrides = OVERRIDES[`${schema}.${table}`] ?? {};
     const expressions = cols.map((column) => {
       const c = ident(column.name);
+      if (overrides[column.name]) return overrides[column.name];
       const idLike = column.name === 'id' || column.name.endsWith('_id') || column.name.endsWith('_by');
       if (column.type === 'bigint' && idLike) return `CASE WHEN ${c} BETWEEN ${BLOCK} AND ${2 * BLOCK - 1} THEN ${c} + k * ${BLOCK} ELSE ${c} END`;
       if (column.type === 'date') return `${c} - k`;
       if (column.type.startsWith('timestamp')) return `${c} - k * interval '1 day'`;
-      if (column.unique && (column.type === 'text' || column.type === 'character varying')) {
+      if (column.unique && !column.code && (column.type === 'text' || column.type === 'character varying')) {
         return column.maxLength > 0 ? `left(${c}, ${column.maxLength} - length('~' || k)) || '~' || k` : `${c} || '~' || k`;
       }
       if (column.unique && column.type === 'uuid') return `md5(${c}::text || k)::uuid`;
@@ -136,7 +152,7 @@ function buildCloneFunction() {
     const target = `${ident(schema)}.${ident(table)}`;
     const overriding = cols.some((column) => column.always) ? ' OVERRIDING SYSTEM VALUE' : '';
     statements.push(`  INSERT INTO ${target} (${cols.map((column) => ident(column.name)).join(', ')})${overriding}
-    SELECT ${expressions.join(', ')} FROM ${target} WHERE ${where}${alive};`);
+    SELECT ${expressions.join(', ')} FROM ${target} src WHERE ${where}${alive};`);
     cloned.push({ target, where });
   }
   sql(`CREATE OR REPLACE FUNCTION loadtest.clone_day(k int) RETURNS void LANGUAGE plpgsql AS $fn$
@@ -164,14 +180,20 @@ BEGIN
 END $$;`);
 }
 
+/** 잔고 vs 거래 줄 합. 복제한 날의 완제품 LOT 을 0 으로 둔 몫(shipped)은 알려진 차이로 따로 센다. */
 function check() {
-  const [[mismatch]] = rows(sql(`
+  const [[mismatch, shippedRows, shippedQty]] = rows(sql(`
     WITH moves AS (
       SELECT to_location_id AS loc, lot_id, qty FROM inventory.inventory_transaction_line WHERE to_location_id IS NOT NULL
       UNION ALL SELECT from_location_id, lot_id, -qty FROM inventory.inventory_transaction_line WHERE from_location_id IS NOT NULL),
     summed AS (SELECT loc, lot_id, sum(qty) AS qty FROM moves GROUP BY 1, 2),
-    balance AS (SELECT location_id AS loc, lot_id, sum(on_hand_qty) AS qty FROM inventory.inventory_balance GROUP BY 1, 2)
-    SELECT count(*) FROM summed FULL JOIN balance USING (loc, lot_id) WHERE coalesce(summed.qty, 0) <> coalesce(balance.qty, 0)`));
+    balance AS (
+      SELECT location_id AS loc, lot_id, sum(on_hand_qty) AS qty, bool_and(b.lot_id >= ${2 * BLOCK} AND ${finishedLot('b')}) AS shipped
+        FROM inventory.inventory_balance b GROUP BY 1, 2),
+    diff AS (
+      SELECT coalesce(summed.qty, 0) - coalesce(balance.qty, 0) AS gap, coalesce(balance.qty, 0) = 0 AND coalesce(balance.shipped, false) AS shipped
+        FROM summed FULL JOIN balance USING (loc, lot_id) WHERE coalesce(summed.qty, 0) <> coalesce(balance.qty, 0))
+    SELECT count(*) FILTER (WHERE NOT shipped), count(*) FILTER (WHERE shipped), coalesce(sum(gap) FILTER (WHERE shipped), 0) FROM diff`));
   const counts = rows(sql(`
     SELECT 'W/O', count(*) FROM production.work_order
     UNION ALL SELECT '생산 실적', count(*) FROM production.production_result
@@ -179,7 +201,7 @@ function check() {
     UNION ALL SELECT '감사 기록', count(*) FROM audit.audit_event
     UNION ALL SELECT '날짜 범위', count(DISTINCT business_date) FROM inventory.inventory_transaction`));
   const [[size]] = rows(sql(`SELECT pg_size_pretty(pg_database_size(current_database()))`));
-  return { mismatch: Number(mismatch), counts, size };
+  return { mismatch: Number(mismatch), shippedRows: Number(shippedRows), shippedQty: Number(shippedQty), counts, size };
 }
 
 function main() {
@@ -214,7 +236,7 @@ function main() {
   const result = check();
   console.log(`복제 ${day}일${stopped ? ` — 멈춤: ${stopped}` : ''} · DB ${result.size}`);
   for (const [label, count] of result.counts) console.log(`  ${label} ${count}`);
-  console.log(`재고 잔고 ≠ 거래 합계: ${result.mismatch}건`);
+  console.log(`재고 잔고 ≠ 거래 합계: ${result.mismatch}건 · 알려진 차이(복제한 날 완제품 LOT 출하로 봄) ${result.shippedRows}건 · ${result.shippedQty}`);
   if (result.mismatch > 0 || stopped) process.exitCode = 1;
 }
 
