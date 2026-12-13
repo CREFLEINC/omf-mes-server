@@ -133,23 +133,18 @@ class Conditions {
 }
 
 /**
- * `FROM` 절 — 마스터를 함께 읽는다. 화면이 식별자를 사람이 읽는 값으로 바꾸려 마스터를
- * 다시 부르지 않게 하는 것이 계약의 뜻이다.
+ * 잔액 행을 읽는 `FROM` 절 — 잔액 · LOT · 풀리지 않은 보류만. 품목 · 창고 · 위치 마스터는 묶은 «뒤»에 붙인다
+ * (`balanceRowsQuery`). 세 칸 모두 NOT NULL 외래키라 어디서 붙여도 줄이 빠지지 않는다.
  *
  * ⚠ `lot` 은 LEFT JOIN 이다 — LOT 관리하지 않는 품목의 잔액에는 LOT 이 없다.
+ * ⚠ 보류는 LOT 마다 한 번만 찾는다 — 행마다 찾으면 잔액 103만 줄에 103만 번이다(성능 #1395 3단계).
  */
 const FROM = `
     FROM inventory.inventory_balance b
-    JOIN mdm.item i ON i.item_id = b.item_id
-    JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
-    JOIN mdm.location loc ON loc.location_id = b.location_id
     LEFT JOIN trace.lot l ON l.lot_id = b.lot_id
-    -- 분할 LOT 은 입하 LOT 칸이 비어 있다 — 조상의 입하 LOT 을 보인다(피처 008).
-    LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = ${inboundLotOfSql('l')}
-    LEFT JOIN LATERAL (
-      SELECT 1 AS held FROM trace.lot_hold h
-       WHERE h.lot_id = b.lot_id AND h.released_at IS NULL LIMIT 1
-    ) hh ON TRUE`;
+    LEFT JOIN (
+      SELECT DISTINCT h.lot_id, 1 AS held FROM trace.lot_hold h WHERE h.released_at IS NULL
+    ) hh ON hh.lot_id = b.lot_id`;
 
 /**
  * 집을 수 있는 잔액 행인가 — 출고 할당의 `PICKABLE_BALANCE`(정상 품질 · 가용 상태 · 풀리지 않은 LOT 보류 없음)와
@@ -180,6 +175,11 @@ const FREE_QTY = '(b.on_hand_qty - b.reserved_qty - b.picked_qty - b.blocked_qty
 const AVAILABLE_SUM = `sum(CASE WHEN ${PICKABLE_ROW} THEN ${FREE_QTY} ELSE least(${FREE_QTY}, 0) END)`;
 const BLOCKED_SUM = `sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END)`;
 
+/** 품목 마스터 조건 — `FROM` 에 품목이 없어 품목 id 로 거른다. 품목은 어느 묶음에서도 키라 줄 단위와 결과가 같다. */
+function itemWhere(condition: string): string {
+  return `b.item_id IN (SELECT i.item_id FROM mdm.item i WHERE ${condition})`;
+}
+
 function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions {
   const c = new Conditions();
   if (filters.plantId !== undefined) c.add((p) => `b.plant_id = ${p}::bigint`, filters.plantId);
@@ -192,10 +192,10 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   if (filters.qualityStatusCode !== undefined) c.add((p) => `${JUDGED_QUALITY} = ${p}`, filters.qualityStatusCode);
   if (filters.inventoryStatusCode !== undefined) c.add((p) => `b.inventory_status_code = ${p}`, filters.inventoryStatusCode);
   if (filters.ownershipTypeCode !== undefined) c.add((p) => `b.ownership_type_code = ${p}`, filters.ownershipTypeCode);
-  if (filters.mesCategoryCode !== undefined) c.add((p) => `i.mes_category_code = ${p}`, filters.mesCategoryCode);
+  if (filters.mesCategoryCode !== undefined) c.add((p) => itemWhere(`i.mes_category_code = ${p}`), filters.mesCategoryCode);
   // 「잔액이 0 인 줄도 내릴지」 — 기본은 감춘다(계약).
   if (filters.heldOnly === true) c.raw('hh.held IS NOT NULL');
-  if (filters.itemTypeCode !== undefined) c.add((p) => `i.item_type_code = ANY(${p}::text[])`, filters.itemTypeCode);
+  if (filters.itemTypeCode !== undefined) c.add((p) => itemWhere(`i.item_type_code = ANY(${p}::text[])`), filters.itemTypeCode);
   if (filters.actionPendingOnly === true) c.raw(lotActionPendingSql('b.lot_id'));
   if (filters.includeZero !== true) c.raw('b.on_hand_qty <> 0');
 
@@ -213,47 +213,80 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   return c;
 }
 
-/** 줄 하나 — 접힌 축은 값이 하나일 때만 싣는다. */
-function foldedColumns(groupBy: GroupBy): string {
+/**
+ * 접힌 축 — 줄 안에서 NULL 아닌 값이 하나뿐일 때만 싣는다. `count(DISTINCT x) = 1` 과 같은 뜻을 `min = max` 로
+ * 판정한다(중복 세기는 줄마다 정렬을 부른다). 글자 칸(품질)도 같다 — 정렬 규칙이 결정적(libc)이라 같은 값만 같다고 본다.
+ * 마스터를 붙이는 열쇠라 안쪽에서는 원래 형으로 두고, 바깥에서 예전처럼 글자로 낸다.
+ */
+function foldedInner(groupBy: GroupBy): string[] {
   const keys = new Set(GROUP_KEYS[groupBy]);
-  return FOLDABLE.map((column) => {
-    if (keys.has(`b.${column}`)) return `b.${column}`;
+  return FOLDABLE.filter((column) => !keys.has(`b.${column}`)).map((column) => {
     const value = column === 'quality_status_code' ? JUDGED_QUALITY : `b.${column}`;
-    return `CASE WHEN count(DISTINCT ${value}) = 1 THEN min(${value}::text) END AS ${column}`;
-  }).join(',\n           ');
+    return `CASE WHEN min(${value}) = max(${value}) THEN min(${value}) END AS ${column}`;
+  });
 }
 
-/** LOT 으로 묶은 줄만 싣는다 — LOT 이 키라 줄마다 입하 LOT 이 하나다(계약: 다른 묶음 방식에는 칸 없음). */
-const INBOUND_LOT_COLUMNS = `
-           min(il.inbound_lot_id) AS inbound_lot_id,
-           min(il.inbound_lot_no) AS inbound_lot_no,`;
+function foldedOuter(groupBy: GroupBy): string {
+  const keys = new Set(GROUP_KEYS[groupBy]);
+  return FOLDABLE.map((column) => (keys.has(`b.${column}`) ? `g.${column}` : `g.${column}::text AS ${column}`)).join(
+    ',\n           ',
+  );
+}
 
+/**
+ * LOT 으로 묶은 줄만 싣는다 — LOT 이 키라 줄마다 입하 LOT 이 하나다(계약: 다른 묶음 방식에는 칸 없음).
+ * 그 LOT 의 두 칸을 안쪽에서 들고 나와 바깥에서 입하 LOT 을 찾는다 — LOT 표를 두 번 읽지 않는다.
+ */
+const INBOUND_LOT_INNER = `
+               min(l.inbound_lot_id) AS inbound_lot_id,
+               min(l.parent_lot_id) AS parent_lot_id,`;
+const INBOUND_LOT_OUTER = `
+           il.inbound_lot_id,
+           il.inbound_lot_no,`;
+const INBOUND_LOT_JOIN = `
+      -- 분할 LOT 은 입하 LOT 칸이 비어 있다 — 조상의 입하 LOT 을 보인다(피처 008).
+      LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = ${inboundLotOfSql('g')}`;
+
+/**
+ * 잔액 · LOT · 보류로 먼저 묶고, 묶은 줄에 마스터를 붙인다. 품목은 언제나 키이고, 창고 · 위치는 줄 안에서
+ * 하나일 때만 이름을 싣던 칸이라 접힌 id 로 붙이면 같은 값이 나온다.
+ */
 export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
   const c = conditionsOf(filters, true);
   const keys = GROUP_KEYS[groupBy];
+  const byLot = groupBy === 'LOT';
   const sql = `
-    SELECT ${keys.join(', ')},
-           ${foldedColumns(groupBy)},
-           min(i.item_code) AS item_code,
-           min(i.item_name) AS item_name,
-           CASE WHEN count(DISTINCT b.lot_id) = 1 THEN min(l.lot_no) END AS lot_no,${groupBy === 'LOT' ? INBOUND_LOT_COLUMNS : ''}
-           CASE WHEN count(DISTINCT b.warehouse_id) = 1 THEN min(w.warehouse_name) END AS warehouse_name,
-           CASE WHEN count(DISTINCT b.location_id) = 1 THEN min(loc.location_code) END AS location_code,
-           CASE WHEN count(DISTINCT b.location_id) = 1 THEN min(loc.location_name) END AS location_name,
-           CASE WHEN count(*) = 1 THEN min(b.inventory_balance_id) END AS inventory_balance_id,
-           min(b.uom_id) AS uom_id,
-           sum(b.on_hand_qty) AS on_hand_qty,
-           sum(b.reserved_qty) AS reserved_qty,
-           sum(b.picked_qty) AS picked_qty,
-           ${BLOCKED_SUM} AS blocked_qty,
-           ${AVAILABLE_SUM} AS available_qty,
-           max(b.last_transaction_at) AS last_transaction_at,
-           min(l.expiry_date) AS earliest_expiry_date,
-           max(l.manufactured_at) AS manufactured_at,
-           count(DISTINCT CASE WHEN hh.held IS NOT NULL THEN b.lot_id END)::int AS held_lot_count
-      ${FROM}
-     WHERE ${c.where}
-     GROUP BY ${keys.join(', ')}`;
+    SELECT ${keys.map((key) => key.replace('b.', 'g.')).join(', ')},
+           ${foldedOuter(groupBy)},
+           i.item_code,
+           i.item_name,
+           g.lot_no,${byLot ? INBOUND_LOT_OUTER : ''}
+           w.warehouse_name,
+           loc.location_code,
+           loc.location_name,
+           g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
+           g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
+      FROM (
+        SELECT ${[...keys, ...foldedInner(groupBy)].join(',\n               ')},
+               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.lot_no) END AS lot_no,${byLot ? INBOUND_LOT_INNER : ''}
+               CASE WHEN count(*) = 1 THEN min(b.inventory_balance_id) END AS inventory_balance_id,
+               min(b.uom_id) AS uom_id,
+               sum(b.on_hand_qty) AS on_hand_qty,
+               sum(b.reserved_qty) AS reserved_qty,
+               sum(b.picked_qty) AS picked_qty,
+               ${BLOCKED_SUM} AS blocked_qty,
+               ${AVAILABLE_SUM} AS available_qty,
+               max(b.last_transaction_at) AS last_transaction_at,
+               min(l.expiry_date) AS earliest_expiry_date,
+               max(l.manufactured_at) AS manufactured_at,
+               count(DISTINCT b.lot_id) FILTER (WHERE hh.held IS NOT NULL)::int AS held_lot_count
+          ${FROM}
+         WHERE ${c.where}
+         GROUP BY ${keys.join(', ')}
+      ) g
+      JOIN mdm.item i ON i.item_id = g.item_id
+      LEFT JOIN mdm.warehouse w ON w.warehouse_id = g.warehouse_id
+      LEFT JOIN mdm.location loc ON loc.location_id = g.location_id${byLot ? INBOUND_LOT_JOIN : ''}`;
   return { sql, params: c.params };
 }
 
