@@ -10,6 +10,7 @@ import { NumberingService } from '../../core/numbering';
 import { WORK_ORDER_DEFAULT_PRIORITY, WORK_ORDER_DEFAULT_TYPE, WORK_ORDER_INITIAL_STATUS } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertLocationsAllowed, assertLineAssignmentAllowed } from './work-order-location-check';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `WorkOrderCreate` 11칸 — required 넷. */
 export interface WorkOrderCreate {
@@ -134,7 +135,7 @@ export class WorkOrderWriteService {
     // ⛔ `$transaction` «밖»이다 — 안에서 부르면 커넥션을 둘 쥔다(`numbering.service.ts:51-53`).
     //    없는 계획·품목은 FK 그물이 400 으로 잡고 그때 번호 하나가 결번으로 남는다(I-2 R-2).
     // 공장 축은 R-7 이 열려 있으나 규칙 0건이라 비운다 — 등재될 때 채운다.
-    const workOrderNo = await this.numbering.next(WORK_ORDER, null, today());
+    const workOrderNo = await this.numbering.next(WORK_ORDER, null, siteToday());
     const created = await this.prisma.work_order.create({
       data: {
         work_order_no: workOrderNo,
@@ -230,9 +231,3 @@ const id = (value: number | null | undefined): bigint | null | undefined =>
   value === undefined || value === null ? (value as null | undefined) : BigInt(value);
 const at = (value: string | null | undefined): Date | null | undefined =>
   value === undefined || value === null ? (value as null | undefined) : new Date(value);
-
-/**
- * 채번 기간 키 — W/O 는 영업일 칸이 없다. 서버·컨테이너 TZ 가 UTC 로 고정이다.
- * 하노이 로컬 기준 하루가 어긋날 수 있다 — 영업일 칸이 서면 그 값을 쓴다.
- */
-const today = (): string => new Date().toISOString().slice(0, 10);

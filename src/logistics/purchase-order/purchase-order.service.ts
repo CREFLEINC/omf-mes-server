@@ -14,6 +14,7 @@ import {
   PurchaseOrderView,
   purchaseOrderView,
 } from './purchase-order-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /**
  * 승인 유형과 대상 유형이 둘 다 `PURCHASE_ORDER` 다 — 우연히 같은 문자열이지 같은 축이
@@ -289,13 +290,10 @@ export class PurchaseOrderService {
 
     // ⛔ 채번은 `$transaction` 을 «열기 전»에 부른다(R-2). `approval_request` 에 공장 축이
     //    없어 공장 지정 규칙을 찾지 않는다 — 픽스처와 같은 규칙을 탄다(§3-6).
-    // ⚠ 기간키가 UTC 라 하노이(UTC+7) 00:00–07:00 의 상신은 «전날» 번호를 받는다. 이 표는
-    //   `business_date` 를 안 실어 C-8 자리가 아니고 선례(`approval-request.fixture.ts`)와
-    //   같은 형태다 — AP 번호의 날짜를 현지 영업일로 읽지 말 것.
     const approvalRequestNo = await this.numbering.next(
       'APPROVAL_REQUEST',
       null,
-      new Date().toISOString().slice(0, 10),
+      siteToday(),
     );
 
     const approvalRequestId = await this.prisma.$transaction(async (tx) => {

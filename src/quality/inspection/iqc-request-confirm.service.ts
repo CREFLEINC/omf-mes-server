@@ -19,6 +19,7 @@ import { confirmCancelBlockers, confirmMadeNonconformanceIds, finalizedBlocker, 
 import { createIqcNonconformanceWithin } from './iqc-nonconformance';
 import { iqcOverallJudgment, nonconformanceSourceResult } from './iqc-overall-judgment';
 import { IqcRejectedHandoverNotifier } from './iqc-rejected-handover';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `InspectionRequestConfirm`. */
 export interface InspectionRequestConfirm {
@@ -88,7 +89,7 @@ export class IqcRequestConfirmService {
         return;
       } catch (error) {
         if (attempt >= 2 || !(error instanceof NonconformanceNoNeeded)) throw error;
-        nonconformanceNo = await this.numbering.next('NONCONFORMANCE', null, new Date().toISOString().slice(0, 10));
+        nonconformanceNo = await this.numbering.next('NONCONFORMANCE', null, siteToday());
       }
     }
   }
@@ -212,7 +213,7 @@ export class IqcRequestConfirmService {
     const head = await this.prisma.inspection_request.findUnique({ where: { inspection_request_id: id }, select: { target_type_code: true } });
     if (head?.target_type_code !== INBOUND_LOT_TARGET) return undefined;
     const rejected = iqcOverallJudgment(await judgedResultsOf(this.prisma, [id])).judgmentCode === REJECTED;
-    return rejected ? this.numbering.next('NONCONFORMANCE', null, new Date().toISOString().slice(0, 10)) : undefined;
+    return rejected ? this.numbering.next('NONCONFORMANCE', null, siteToday()) : undefined;
   }
 
   private async cancelNonconformance(tx: Tx, nonconformanceId: bigint, at: Date, by: bigint): Promise<void> {

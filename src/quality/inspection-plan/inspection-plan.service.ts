@@ -23,6 +23,7 @@ import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../a
 import { InspectionLevelCode } from '../inspection-level/inspection-level-rules';
 import { writeItemLevelInTx } from '../inspection-level/item-level-write';
 import { PlanDefectCodeView, assertPlanDefectCodes, readPlanDefectCodes, replacePlanDefectCodes } from './inspection-plan-defect-codes';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** `quality.inspection_plan` 을 FK 로 가리키는 자리 전부. 실측이고 e2e 가 대조한다. */
 export const INSPECTION_PLAN_REFERRERS: readonly Referrer[] = [
@@ -362,11 +363,11 @@ export class InspectionPlanService {
     ]);
   }
 
-  /** 비운 코드는 채번한다 — 기간 키는 서버 UTC 날짜(마스터 코드라 영업일이 없다). */
+  /** 비운 코드는 채번한다 — 기간 키는 현장 날짜(마스터 코드라 영업일이 없다). */
   private async codeOrNext(code: string | undefined): Promise<string> {
     const trimmed = (code ?? '').trim();
     if (trimmed !== '') return trimmed;
-    return this.numbering.next('INSPECTION_PLAN', null, new Date().toISOString().slice(0, 10));
+    return this.numbering.next('INSPECTION_PLAN', null, siteToday());
   }
 
   /** 0행이 「없다」인지 「낡았다」인지 가른다 — 화면이 받는 상태 코드가 갈린다. */

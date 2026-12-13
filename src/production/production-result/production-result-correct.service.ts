@@ -6,6 +6,7 @@ import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertCodeValues, assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import { Tx } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
+import { siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
@@ -78,13 +79,9 @@ export class ProductionResultCorrectService {
       select: { work_order_id: true, occurred_at: true },
     });
     if (original === null) throw new NotFoundException('없는 생산 실적입니다.');
-    // ⛔ 채번은 `$transaction` 밖이다(I-2 R-2). 기간은 «원본» 사건 시각의 UTC 날짜 — 오늘로 다시
+    // ⛔ 채번은 `$transaction` 밖이다(I-2 R-2). 기간은 «원본» 사건 시각의 현장 날짜 — 오늘로 다시
     //    잡으면 같은 사건의 정정이 며칠 뒤 번호를 받는다.
-    const productionResultNo = await this.numbering.next(
-      NUMBERING_DOCUMENT,
-      null,
-      original.occurred_at.toISOString().slice(0, 10),
-    );
+    const productionResultNo = await this.numbering.next(NUMBERING_DOCUMENT, null, siteToday(original.occurred_at));
     const workOrderId = Number(original.work_order_id);
     const defectQty = resolveDefectQty(body);
     const defectProcessId = await assertDefectCodes(this.prisma, workOrderId, body.defects ?? []);
