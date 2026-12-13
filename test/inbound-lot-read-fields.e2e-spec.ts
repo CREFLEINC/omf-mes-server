@@ -134,6 +134,28 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
     await get('/api/inventory/balances?groupBy=LOT').expect(400);
   });
 
+  it('FR-035 재고 현황 groupBy=LOT — 분할 LOT 은 입하 LOT 칸이 비어 있어도 조상의 입하 LOT 을 싣는다(피처 008)', async () => {
+    const parent = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: BigInt(today.lots[0].lotId) } });
+    const child = await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-SPLIT1`, item_id: parent.item_id, lot_type_code: 'MATERIAL', plant_id: parent.plant_id, initial_qty: 1, uom_id: parent.uom_id,
+        source_type_code: 'LOT_SPLIT', source_id: BigInt(today.lots[0].lotId), status_code: 'NORMAL', parent_lot_id: BigInt(today.lots[0].lotId),
+      },
+    });
+    // 분할 경로는 무겁다 — 이 검사가 보는 것은 읽기뿐이라 잔액 행을 직접 세우고 끝에 지운다(다른 검사의 입하 LOT 범위에 섞이지 않게).
+    const { inventory_balance_id: _id, created_at: _c, updated_at: _u, available_qty: _a, version_no: _v, ...dims } = parent;
+    await prisma.inventory_balance.create({ data: { ...dims, lot_id: child.lot_id, on_hand_qty: 1, reserved_qty: 0, picked_qty: 0, blocked_qty: 0 } });
+    try {
+      const response = await get(`/api/inventory/balances?groupBy=LOT&warehouseId=${String(parent.warehouse_id)}`).expect(200);
+      expect((response.body.items as InboundCells[]).find((row) => row.lotId === Number(child.lot_id))).toMatchObject({
+        lotNo: `${PREFIX}-SPLIT1`, inboundLotId: today.inboundLot.inboundLotId, inboundLotNo: today.inboundLot.inboundLotNo,
+      });
+    } finally {
+      await prisma.inventory_balance.deleteMany({ where: { lot_id: child.lot_id } });
+      await prisma.lot.delete({ where: { lot_id: child.lot_id } });
+    }
+  });
+
   it('FR-035 자재 입고 줄 — 행에 입하 LOT 칸, inboundLotId·inboundLotNo 는 기간 없이 지난 입하 LOT 의 입고 줄을 집는다(입하번호와 함께 써도 됨)', async () => {
     const path = '/api/logistics/goods-receipt-lines?receiptTypeCode=MATERIAL';
     const byId = await get(`${path}&inboundLotId=${String(past.inboundLot.inboundLotId)}`).expect(200);

@@ -198,11 +198,12 @@ export class InventoryBalanceService {
  * ⛔ 값이 없는 줄은 «방향과 무관하게» 뒤로 보낸다 — 유효기한 없는 LOT 을 섞으면 FEFO
  * 순서가 거짓말을 한다(공유계약 L-10 · M-04-01 §5-2). 접힌 줄의 `lotNo` 도 같다.
  */
-function sorter(sort: BalanceSort | undefined): (a: SortableRow, b: SortableRow) => number {
+export function sorter(sort: BalanceSort | undefined): (a: SortableRow, b: SortableRow) => number {
   const byCode = (a: SortableRow, b: SortableRow): number =>
     a.itemCode.localeCompare(b.itemCode) ||
     (a.lotNo ?? '').localeCompare(b.lotNo ?? '') ||
-    (a.locationCode ?? '').localeCompare(b.locationCode ?? '');
+    (a.locationCode ?? '').localeCompare(b.locationCode ?? '') ||
+    byGroupKey(a, b);
   if (sort === undefined) return byCode;
 
   const key = SORT_KEYS[sort.field];
@@ -218,6 +219,27 @@ function sorter(sort: BalanceSort | undefined): (a: SortableRow, b: SortableRow)
       : Number(left) - Number(right);
     return (descending ? -compared : compared) || byCode(a, b);
   };
+}
+
+/**
+ * 코드가 같은 줄(소유 구분만 다른 줄 등)의 순서 — SQL 의 묶는 키 순서 · 오름차순 · 없으면 뒤다. 예전에는 SQL 이 이 순서로
+ * 내려 보내 안정 정렬이 그 순서를 지켰는데, 묶은 뒤 마스터를 붙이면서 SQL 이 내리는 순서가 정해지지 않게 되었다.
+ */
+function byGroupKey(a: SortableRow, b: SortableRow): number {
+  const code = a.ownershipTypeCode < b.ownershipTypeCode ? -1 : a.ownershipTypeCode > b.ownershipTypeCode ? 1 : 0;
+  return (
+    a.itemId - b.itemId ||
+    code ||
+    nullsLast(a.ownerPartnerId, b.ownerPartnerId) ||
+    nullsLast(a.lotId, b.lotId) ||
+    nullsLast(a.warehouseId, b.warehouseId) ||
+    nullsLast(a.locationId, b.locationId)
+  );
+}
+
+function nullsLast(a: number | null, b: number | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return a - b;
 }
 
 function view(row: RawRow, groupBy: GroupBy): SortableRow {
