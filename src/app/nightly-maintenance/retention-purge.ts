@@ -14,6 +14,10 @@ export interface StepOutcome {
   count: number;
   /** 단계를 멈춘 까닭 — 그 표는 다음 날 다시 본다. */
   failure?: string;
+  /** 결과 줄 끝에 붙일 말. */
+  detail?: string;
+  /** 단계는 끝났어도 사람이 봐야 할 것 — 한 줄씩 경고로 남긴다. */
+  warnings?: string[];
 }
 
 /** 묶음 사이에 멈춤 깃발·리스를 확인한다 — 거짓이면 그 자리에서 접는다. */

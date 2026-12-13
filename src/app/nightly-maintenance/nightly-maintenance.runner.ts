@@ -4,6 +4,7 @@ import { SyncLease } from '../../integration/erp/sync-lease';
 import { localClock } from '../../logistics/replenishment/replenishment-plan';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ensureMonthPartitions } from './month-partitions';
 import {
   PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeExpiredIdempotency, purgeInboundMessages, purgeNotifications,
 } from './retention-purge';
@@ -19,8 +20,9 @@ const LEASE_EXTEND_MS = 30_000;
 const WINDOW_FROM = '03:00';
 const WINDOW_UNTIL = '06:00';
 
-/** 차례대로 부른다. 한 단계가 실패해도 다음 단계는 돈다. */
+/** 차례대로 부른다. 한 단계가 실패해도 다음 단계는 돈다. 칸 만들기는 짧고 지우기와 겹치지 않게 먼저 한다. */
 const STEPS: readonly (readonly [string, (prisma: PrismaService, batchSize: number, proceed: Proceed) => Promise<StepOutcome>])[] = [
+  ['ensureMonthPartitions', ensureMonthPartitions],
   ['purgeExpiredIdempotency', purgeExpiredIdempotency],
   ['purgeNotifications', purgeNotifications],
   ['purgeInboundMessages', purgeInboundMessages],
@@ -32,7 +34,7 @@ export interface StepReport extends StepOutcome {
 }
 
 /**
- * 새벽 유지 작업(성능 #1395 2단계) — 공장 구분이 없는 쌓이는 표를 하루 한 번 정리한다.
+ * 새벽 유지 작업(성능 #1395 2단계) — 월별 칸을 미리 만들고, 공장 구분이 없는 쌓이는 표를 하루 한 번 정리한다.
  * 한 공장이라도 현지 시각이 창 안이고 그 공장 현지 날짜에 아직 돌지 않았으면 돈다. 다 돌면 모든 공장에 그 순간의 현지 날짜를
  * 적는다 — 시간대가 겹치는 공장들은 하루 한 번으로 모이고, 멀리 떨어진 공장이 있으면 그쪽 새벽에 한 번 더 돈다(지울 것이 없으면 끝).
  * 기억은 인스턴스 메모리라 다시 띄우면 그날 창 안에서 한 번 더 돈다 — 해가 없다. 멈추거나 리스를 잃으면 적지 않아 다음 회차에 잇는다.
@@ -109,9 +111,11 @@ export class NightlyMaintenanceRunner implements OnApplicationBootstrap, OnAppli
       const outcome = await run(this.prisma, this.batchSize, proceed);
       const report = { step, ...outcome, ms: Date.now() - startedAt };
       reports.push(report);
-      const line = `새벽 유지 ${step} — ${String(report.count)}건 · ${String(report.ms)}ms`;
+      const detail = report.detail === undefined ? '' : ` · ${report.detail}`;
+      const line = `새벽 유지 ${step} — ${String(report.count)}건${detail} · ${String(report.ms)}ms`;
       if (report.failure === undefined) this.logger.log(line);
       else this.logger.warn(`${line} · 멈춤: ${report.failure}`);
+      for (const warning of report.warnings ?? []) this.logger.warn(`새벽 유지 ${step} — ${warning}`);
     }
     if (!interrupted) for (const [key, date] of today) this.lastRunDate.set(key, date);
     return reports;
