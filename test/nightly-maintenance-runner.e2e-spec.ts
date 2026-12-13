@@ -224,11 +224,12 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
 
     const reports = await runOnce(3);
 
-    expect(reports.map((r) => r.failure)).toEqual([undefined, undefined, undefined]);
+    // toEqual 은 배열의 undefined 칸을 건너뛰어 길이를 보지 않는다 — null 로 바꿔 단계 수까지 본다.
+    expect(reports.map((r) => r.failure ?? null)).toEqual([null, null, null, null]);
     expect(await idempotencyLeft(keys)).toEqual([]);
     expect(await messagesLeft(messageIds)).toEqual([]);
     expect(await eventsLeft(eventIds)).toEqual([]);
-    for (const report of reports) expect(report.count).toBeGreaterThanOrEqual(7);
+    for (const report of reports.filter((r) => r.step.startsWith('purge'))) expect(report.count).toBeGreaterThanOrEqual(7);
   });
 
   it('공장 현지 03:00 이상 06:00 미만에만 돌고, 같은 날 두 번째 회차는 돌지 않는다 · 다음 날 다시 돈다', async () => {
