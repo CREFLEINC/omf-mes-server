@@ -906,6 +906,7 @@ model goods_issue_line {
   @@unique([goods_issue_id, line_no], map: "uq_goods_issue_line")
   @@index([source_location_id], map: "ix_goods_issue_line_source_location")
   @@index([lot_id], map: "ix_goods_issue_line_lot")
+  @@index([picking_line_id], map: "ix_goods_issue_line_picking_line")
   @@schema("logistics")
 }
 
@@ -1152,6 +1153,7 @@ model material_issue_request {
   @@index([status_code, issue_work_date], map: "ix_material_issue_request_status_work_date")
   @@index([source_warehouse_id, status_code], map: "ix_material_issue_request_source_status")
   @@index([request_type_code, status_code], map: "ix_material_issue_request_type_status")
+  @@index([work_order_id], map: "ix_material_issue_request_work_order")
   @@schema("logistics")
 }
 
@@ -3537,6 +3539,7 @@ model work_order {
   @@index([default_scrap_location_id], map: "ix_work_order_default_scrap_location")
   @@index([default_wip_location_id], map: "ix_work_order_default_wip_location")
   @@index([in_process_location_id], map: "ix_work_order_in_process_location")
+  @@index([updated_at], map: "ix_work_order_updated_at")
   @@schema("production")
 }
 
