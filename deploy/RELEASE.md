@@ -282,6 +282,26 @@ curl -s localhost:3100/api/health
 
 스키마를 바꾼 릴리스를 되돌리는 경우, 구버전 코드가 신버전 스키마 위에서 돕니다. 컬럼 추가 정도면 대개 무사하지만 파괴적 변경이 있었다면 3번에서 뜬 백업으로 복구해야 합니다.
 
+#### 월별 분할 마이그레이션이 잠금 대기로 실패했을 때 (`P3009`)
+
+`20261213120000_monthly_partitions`(#1395 2-2a)는 재고 거래·거래 줄·W/O 마감 조정·감사 기록 네 표를 잠급니다.
+잠금을 5초 안에 못 잡으면 실패하고, 끝날 때까지 재고 게시·감사 기록 쓰기가 기다립니다.
+
+- **교대 전환 때 배포합니다**(위 「배포 창 고르기」). 게시가 적어야 잠금을 바로 잡습니다.
+- 실패해도 한 트랜잭션이라 DB 는 이미 되돌아가 있고, 켜진 쪽이 그대로 서비스합니다.
+- 다만 Prisma 가 「실패」로 적어 두어 **다음 배포의 migrate 가 `P3009` 로 막힙니다.** 「되돌림」으로 적은 뒤 다시 배포합니다.
+
+```bash
+C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+T=v1.2.0                     # 배포하려던 태그 — 이 마이그레이션이 든 이미지로 돌린다
+IMAGE_TAG=$T $C run --rm -T migrate node_modules/.bin/prisma migrate status      # 실패한 이름 확인(실패가 있으면 종료 코드 1)
+IMAGE_TAG=$T $C run --rm -T migrate node_modules/.bin/prisma migrate resolve --rolled-back 20261213120000_monthly_partitions
+./rollback.sh $T
+```
+
+그 뒤 월별 칸은 새벽 유지 작업이 3달 앞까지 만듭니다. api 로그에 `DEFAULT 칸 … 에 N행` 경고가 보이면 칸이 없는
+먼 미래 날짜로 거래·감사 기록이 들어온 것입니다(`$C logs --since 24h api-blue api-green | grep '새벽 유지'`).
+
 ---
 
 ## postgres 설정 바꾸기
