@@ -1,11 +1,14 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { AuthModule } from '../auth/auth.module';
 import { IdempotencyModule } from '../common/idempotency';
 import { ApprovalModule } from '../core/approval';
 import { NumberingModule } from '../core/numbering';
+import { SyncLease } from '../integration/erp/sync-lease';
 import { DowntimeSummaryCalendarService } from '../maintenance/downtime/downtime-summary-calendar.service';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
 import { ApprovalRequestController } from './approval/approval-request.controller';
 import { ApprovalRequestService } from './approval/approval-request.service';
 import { ApprovalRouteController } from './approval/approval-route.controller';
@@ -38,6 +41,7 @@ import { DocumentIssueRenditionService } from './document-issue/document-issue-r
 import { DocumentIssueController } from './document-issue/document-issue.controller';
 import { PrinterQueryService } from './document-issue/printer-query.service';
 import { PrinterController } from './document-issue/printer.controller';
+import { NIGHTLY_MAINTENANCE_LEASE, NightlyMaintenanceRunner } from './nightly-maintenance/nightly-maintenance.runner';
 import { NoticeController } from './notice/notice.controller';
 import { NoticeService } from './notice/notice.service';
 import { NotificationDispatchController } from './notification/notification-dispatch.controller';
@@ -144,6 +148,15 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     NotificationWriteService,
     ApprovalRouteService,
     ApprovalRequestService,
+    // 새벽 유지 작업(성능 #1395 2단계) — 값이 없으면 돈다. 'false' 일 때만 끈다(W/O 자동 최종 마감과 같다).
+    {
+      provide: NightlyMaintenanceRunner,
+      inject: [ConfigService, PrismaService],
+      useFactory: (config: ConfigService, prisma: PrismaService): NightlyMaintenanceRunner =>
+        new NightlyMaintenanceRunner(
+          config.get<string>('NIGHTLY_MAINTENANCE_ENABLED') !== 'false', prisma, new SyncLease(prisma, NIGHTLY_MAINTENANCE_LEASE),
+        ),
+    },
   ],
 })
 export class AppDomainModule {}
