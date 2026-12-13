@@ -8,6 +8,7 @@ import { planMaterialLotCombosWithin } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lastIssueSql, materialLotDefaultsView, type MaterialLotPairView } from './material-lot-pair.service';
 import { MaterialLotTabService } from './material-lot-tab.service';
+import { lineInWarehouseSql, lineInWarehouseWhere, terminalWarehouseCode } from './terminal-warehouse-line';
 
 export interface MaterialLotPurchaseOrderQuery {
   plantId: number;
@@ -65,21 +66,27 @@ const OPEN_LINE = Prisma.sql`po.status_code NOT IN (${Prisma.join(CLOSED_ORDER)}
 export class MaterialLotPurchaseOrderService {
   constructor(private readonly prisma: PrismaService, private readonly tabs: MaterialLotTabService) {}
 
-  /** 할 일 있는 P/O 먼저 → 납기(없으면 뒤) → 공급사 코드 → 발주번호. 할 일은 공장 전체를 세어야 알므로 다 센 뒤 쪽을 나눈다. */
-  async purchaseOrders(query: MaterialLotPurchaseOrderQuery): Promise<{ items: MaterialLotPurchaseOrderView[]; page: PageMeta }> {
+  /**
+   * 할 일 있는 P/O 먼저 → 납기(없으면 뒤) → 공급사 코드 → 발주번호. 할 일은 공장 전체를 세어야 알므로 다 센 뒤 쪽을 나눈다.
+   * `terminalWarehouseId` 를 주면 라인·수·정렬·품목 찾기 모두 그 창고 라인만 본다.
+   */
+  async purchaseOrders(
+    query: MaterialLotPurchaseOrderQuery, terminalWarehouseId: bigint | null = null,
+  ): Promise<{ items: MaterialLotPurchaseOrderView[]; page: PageMeta }> {
     const page = pageRequest(query);
     const needle = query.q?.trim() ? `%${query.q.trim()}%` : null;
+    const inWarehouse = lineInWarehouseSql(await terminalWarehouseCode(this.prisma, terminalWarehouseId));
     const lines = await this.prisma.$queryRaw<OpenLineRow[]>`
       SELECT pol.purchase_order_id, pol.purchase_order_line_id
         FROM logistics.purchase_order_line pol
         JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
-       WHERE po.plant_id = ${query.plantId} AND ${OPEN_LINE}
+       WHERE po.plant_id = ${query.plantId} AND ${OPEN_LINE} ${inWarehouse}
              ${query.supplierId === undefined ? Prisma.empty : Prisma.sql`AND po.supplier_id = ${query.supplierId}`}
              ${needle === null ? Prisma.empty : Prisma.sql`AND (po.purchase_order_no ILIKE ${needle} OR po.erp_purchase_order_no ILIKE ${needle}
                OR EXISTS (SELECT 1 FROM mdm.partner p WHERE p.partner_id = po.supplier_id
                            AND (p.partner_code ILIKE ${needle} OR p.partner_name ILIKE ${needle}))
                OR EXISTS (SELECT 1 FROM logistics.purchase_order_line pol JOIN mdm.item i ON i.item_id = pol.item_id
-                           WHERE pol.purchase_order_id = po.purchase_order_id AND ${OPEN_LINE}
+                           WHERE pol.purchase_order_id = po.purchase_order_id AND ${OPEN_LINE} ${inWarehouse}
                              AND (i.item_code ILIKE ${needle} OR i.item_name ILIKE ${needle})))`}`;
     const businessDate = await this.tabs.plantToday(query.plantId);
     const [counts, orders] = await Promise.all([
@@ -120,12 +127,15 @@ export class MaterialLotPurchaseOrderService {
     return { items: views.slice(page.skip, page.skip + page.take), page: { page: page.page, size: page.size, total: views.length } };
   }
 
-  /** 그 P/O 의 남은 라인 전부(라인 번호 순) — 헤더가 끝났으면 빈 목록. */
-  async purchaseOrderLines(query: { plantId: number; purchaseOrderId: number }): Promise<{ items: MaterialLotPurchaseOrderLineView[] }> {
+  /** 그 P/O 의 남은 라인 전부(라인 번호 순) — 헤더가 끝났으면 빈 목록. `terminalWarehouseId` 를 주면 그 창고 라인만. */
+  async purchaseOrderLines(
+    query: { plantId: number; purchaseOrderId: number }, terminalWarehouseId: bigint | null = null,
+  ): Promise<{ items: MaterialLotPurchaseOrderLineView[] }> {
+    const warehouseCode = await terminalWarehouseCode(this.prisma, terminalWarehouseId);
     const order = await this.prisma.purchase_order.findFirst({
       where: { purchase_order_id: query.purchaseOrderId, plant_id: query.plantId },
       select: { supplier_id: true, status_code: true, purchase_order_line: {
-        where: { cancelled_at: null }, orderBy: { line_no: 'asc' },
+        where: { cancelled_at: null, ...lineInWarehouseWhere(warehouseCode) }, orderBy: { line_no: 'asc' },
         select: { purchase_order_line_id: true, line_no: true, ordered_qty: true, received_qty: true, uom: { select: { uom_code: true } },
           item: { select: { item_id: true, item_code: true, item_name: true, inspection_required: true, default_lot_storage_uom_id: true,
             default_production_lot_size: true, default_package_count: true, default_package_uom_id: true,

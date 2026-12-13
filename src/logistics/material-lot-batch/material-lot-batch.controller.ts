@@ -78,14 +78,16 @@ export class MaterialLotBatchController {
   purchaseOrders(@Req() request: Request, @Query() query: MaterialLotPurchaseOrderQuery) {
     return this.purchaseOrderList.purchaseOrders({
       ...query, plantId: plantOf(request, query.plantId), supplierId: query.supplierId === undefined ? undefined : Number(query.supplierId),
-    });
+    }, terminalWarehouseOf(request));
   }
 
   /** POP 발주 품목 표 — 그 P/O 의 남은 라인 전부. 만들지 않는다. */
   @Get('material-lot-purchase-order-lines')
   @Contract('GET /logistics/material-lot-purchase-order-lines')
   purchaseOrderLines(@Req() request: Request, @Query() query: { plantId: number; purchaseOrderId: number }) {
-    return this.purchaseOrderList.purchaseOrderLines({ plantId: plantOf(request, query.plantId), purchaseOrderId: Number(query.purchaseOrderId) });
+    return this.purchaseOrderList.purchaseOrderLines(
+      { plantId: plantOf(request, query.plantId), purchaseOrderId: Number(query.purchaseOrderId) }, terminalWarehouseOf(request),
+    );
   }
 
   /** 오른쪽 탭 — 「미출력」은 그 쪽까지 모자란 P/O 몫을 만든다(같은 요청 반복 = 같은 결과). */
@@ -95,7 +97,7 @@ export class MaterialLotBatchController {
     return this.tabs.lots({
       ...query, plantId: plantOf(request, query.plantId), supplierId: Number(query.supplierId), itemId: Number(query.itemId),
       purchaseOrderLineId: query.purchaseOrderLineId === undefined ? undefined : Number(query.purchaseOrderLineId),
-    }, readActorOf(request));
+    }, readActorOf(request), terminalWarehouseOf(request));
   }
 
   @Get('material-lots/lookup')
@@ -135,4 +137,9 @@ function readActorOf(request: Request): MaterialLotBatchActor {
 function plantOf(request: Request, plantId: number): number {
   const terminal = currentTerminal(request);
   return terminal === undefined ? Number(plantId) : Number(terminal.plantId);
+}
+
+/** POP 단말의 창고 — 관리웹 세션·창고 없는 단말은 null(공장 전체). */
+function terminalWarehouseOf(request: Request): bigint | null {
+  return currentTerminal(request)?.warehouseId ?? null;
 }

@@ -25,6 +25,8 @@ const ORDERS = '/api/logistics/material-lot-purchase-orders';
 const LINES = '/api/logistics/material-lot-purchase-order-lines';
 const LOTS = '/api/logistics/material-lots';
 const ISSUES = '/api/app/document-issues';
+// SL_CD 칸이 7자라 창고 코드도 7자 안으로.
+const WAREHOUSE = { a: 'E14PWA', b: 'E14PWB' } as const;
 
 const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object;
 const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -91,7 +93,7 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     await cleanup();
     await makeMasters();
     cookie = await makeUser();
-    popToken = await terminalToken();
+    popToken = await terminalToken('T1');
     // S1·A 는 P/O 둘(발주일 11-01·11-05)에 걸친다 — 몫은 발주일 순으로 라인에 떨어진다.
     po.p1 = await makeOrder(ids.s1, '2026-11-01', '2026-12-10', [[ids.itemA, 200], [ids.itemB, 100], [ids.itemA, 50, 'cancelled'], [ids.itemB, 30, 'received']]);
     po.p2 = await makeOrder(ids.s1, '2026-11-05', '2026-12-05', [[ids.itemA, 100]]);
@@ -238,6 +240,87 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     }
   });
 
+  describe('창고 단말은 입고창고(SL_CD)가 자기 창고인 라인만 (사용자 2026-12-13)', () => {
+    const tokens: Record<'a' | 'b', string> = { a: '', b: '' };
+    let mixed: { orderId: bigint; lineIds: bigint[] };
+    let onlyB: { orderId: bigint; lineIds: bigint[] };
+
+    beforeAll(async () => {
+      ids.s3 = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S3`, partner_name: `${PREFIX} 셋째 공급사` } })).partner_id;
+      for (const key of ['a', 'b'] as const) {
+        const warehouse = await prisma.warehouse.create({
+          data: { plant_id: ids.plant, business_unit_id: ids.unit, warehouse_code: WAREHOUSE[key], warehouse_name: `P/O목록창고 ${key}`,
+            warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION' },
+        });
+        tokens[key] = await terminalToken(`T-${key}`, warehouse.warehouse_id);
+      }
+      // 라인마다 입고창고가 다르다 — 셋째 라인은 MES 에서 만든 P/O 처럼 SL_CD 가 없다.
+      mixed = await makeOrder(ids.s3, '2026-11-10', '2026-12-15', [[ids.itemA, 100], [ids.itemB, 100], [ids.itemC, 100]]);
+      onlyB = await makeOrder(ids.s3, '2026-11-11', '2026-12-16', [[ids.itemB, 100]]);
+      await storeAt(mixed.lineIds[0], WAREHOUSE.a);
+      await storeAt(mixed.lineIds[1], WAREHOUSE.b);
+      await storeAt(onlyB.lineIds[0], WAREHOUSE.b);
+    });
+
+    it('⭐ P/O 표 — 자기 창고 라인이 없는 P/O 는 빠지고, 라인 수·합계는 자기 창고 라인과 SL_CD 없는 라인만 센다', async () => {
+      const a = await ordersAs(tokens.a);
+      expect(a.map((row) => [row.purchaseOrderId, row.lineCount])).toEqual([[Number(mixed.orderId), 2]]);
+      const aLines = await linesAs(tokens.a, mixed.orderId);
+      for (const key of ['unprintedCount', 'creatableCount', 'printedCount'] as const) expect(a[0][key]).toBe(sum(aLines, key));
+
+      const b = await ordersAs(tokens.b);
+      expect(b.map((row) => [row.purchaseOrderId, row.lineCount])).toEqual([[Number(mixed.orderId), 2], [Number(onlyB.orderId), 1]]);
+    });
+
+    it('창고 없는 단말과 관리웹은 공장 전체 라인을 본다', async () => {
+      expect((await ordersAs(popToken)).map((row) => row.lineCount)).toEqual([3, 1]);
+      const web = (await request(app.getHttpServer()).get(ORDERS).set('Cookie', cookie)
+        .query({ plantId: Number(ids.plant), supplierId: Number(ids.s3) }).expect(200)).body as { items: OrderRow[] };
+      expect(web.items.map((row) => row.lineCount)).toEqual([3, 1]);
+      expect((await linesAs(popToken, mixed.orderId)).map((row) => row.purchaseOrderLineId)).toEqual(mixed.lineIds.map(Number));
+    });
+
+    it('q 의 품목 찾기도 자기 창고 라인만 — 다른 창고 라인의 품목으로는 찾지 못한다', async () => {
+      expect((await ordersAs(tokens.a, { q: `${PREFIX}-B` })).map((row) => row.purchaseOrderId)).toEqual([]);
+      expect((await ordersAs(tokens.a, { q: `${PREFIX}-A` })).map((row) => row.purchaseOrderId)).toEqual([Number(mixed.orderId)]);
+    });
+
+    it('발주 품목 표 — 자기 창고 라인과 SL_CD 없는 라인만', async () => {
+      expect((await linesAs(tokens.a, mixed.orderId)).map((row) => row.purchaseOrderLineId)).toEqual([mixed.lineIds[0], mixed.lineIds[2]].map(Number));
+      expect((await linesAs(tokens.b, mixed.orderId)).map((row) => row.purchaseOrderLineId)).toEqual([mixed.lineIds[1], mixed.lineIds[2]].map(Number));
+      expect(await linesAs(tokens.a, onlyB.orderId)).toEqual([]);
+    });
+
+    it('⭐ 다른 창고 라인의 LOT 탭은 400 INVALID — 아무것도 만들지 않는다 · 자기 창고 라인은 만든다', async () => {
+      const combo = { plantId: Number(ids.plant), supplierId: Number(ids.s3), itemId: Number(ids.itemB), tab: 'UNPRINTED', page: 1, size: 20 };
+      const before = await prisma.lot.count({ where: { plant_id: ids.plant } });
+      const body = (await request(app.getHttpServer()).get(LOTS).set('Authorization', `Bearer ${tokens.a}`)
+        .query({ ...combo, purchaseOrderLineId: Number(mixed.lineIds[1]) }).expect(400)).body as { errors: { field?: string; code: string }[] };
+      expect(body.errors).toEqual([expect.objectContaining({ field: 'purchaseOrderLineId', code: 'INVALID' })]);
+      expect(await prisma.lot.count({ where: { plant_id: ids.plant } })).toBe(before);
+
+      const made = (await request(app.getHttpServer()).get(LOTS).set('Authorization', `Bearer ${tokens.b}`)
+        .query({ ...combo, purchaseOrderLineId: Number(mixed.lineIds[1]) }).expect(200)).body as TabBody;
+      expect(made.generation).toMatchObject({ status: 'OK', createdNow: 1 });
+    });
+
+    async function storeAt(lineId: bigint, code: string): Promise<void> {
+      await prisma.purchase_order_line.update({ where: { purchase_order_line_id: lineId }, data: { erp_storage_location_code: code } });
+    }
+
+    async function ordersAs(token: string, query: Record<string, string> = {}): Promise<OrderRow[]> {
+      const res = await request(app.getHttpServer()).get(ORDERS).set('Authorization', `Bearer ${token}`)
+        .query({ plantId: Number(ids.plant), supplierId: Number(ids.s3), ...query }).expect(200);
+      expectShape('/logistics/material-lot-purchase-orders', res.body);
+      return (res.body as { items: OrderRow[] }).items;
+    }
+
+    async function linesAs(token: string, orderId: bigint): Promise<LineRow[]> {
+      return ((await request(app.getHttpServer()).get(LINES).set('Authorization', `Bearer ${token}`)
+        .query({ plantId: Number(ids.plant), purchaseOrderId: Number(orderId) }).expect(200)).body as { items: LineRow[] }).items;
+    }
+  });
+
   function popGet(path: string): request.Test {
     return request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${popToken}`);
   }
@@ -278,9 +361,9 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     return { orderId: order.purchase_order_id, lineIds, no };
   }
 
-  async function terminalToken(): Promise<string> {
+  async function terminalToken(code: string, warehouseId: bigint | null = null): Promise<string> {
     const terminal = await prisma.terminal.create({
-      data: { terminal_code: `${PREFIX}-T1`, plant_id: ids.plant, terminal_type_code: 'POP', status_code: 'RUNNING' },
+      data: { terminal_code: `${PREFIX}-${code}`, plant_id: ids.plant, terminal_type_code: 'POP', status_code: 'RUNNING', warehouse_id: warehouseId },
     });
     return jwt.sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(ids.plant) });
   }
@@ -336,6 +419,9 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
       `DELETE FROM logistics.purchase_order WHERE plant_id IN (${plants})`,
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.location WHERE warehouse_id IN (SELECT warehouse_id FROM mdm.warehouse WHERE plant_id IN (${plants})) AND parent_location_id IS NOT NULL`,
+      `DELETE FROM mdm.location WHERE warehouse_id IN (SELECT warehouse_id FROM mdm.warehouse WHERE plant_id IN (${plants}))`,
+      `DELETE FROM mdm.warehouse WHERE plant_id IN (${plants})`,
       `DELETE FROM app.idempotency_record WHERE app_user_id IN (${users})`,
       `DELETE FROM app.user_role WHERE app_user_id IN (${users})`,
       `DELETE FROM app.role_permission WHERE role_id IN (SELECT role_id FROM app.role WHERE role_code LIKE '${PREFIX}%')`,
