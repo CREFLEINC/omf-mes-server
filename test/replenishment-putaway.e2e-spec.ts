@@ -45,7 +45,8 @@ describe('창고 보충 수령 적치 (e2e)', () => {
     for (const item of ['X', 'W', 'V'] as const) await prisma.location_item.create({ data: { location_id: w.PROD.locationId, item_id: fx.items[item] } });
     // 적치 완료는 모바일 적치(M-01-05)와 실재하는 사번이 필요하다.
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.create({ data: { role_id: base.role_id, permission_code: 'M-01-05' } });
+    // 위치 이동(M-01-10)은 적치 전 정리(S-2)를 본다.
+    for (const code of ['M-01-05', 'M-01-10']) await prisma.role_permission.create({ data: { role_id: base.role_id, permission_code: code } });
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '적치', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const terminal = await prisma.terminal.create({ data: { terminal_code: `${PREFIX}-T`, plant_id: fx.ids.p1, terminal_type_code: 'MOBILE', status_code: 'RUNNING' } });
     terminalToken = app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(fx.ids.p1) });
@@ -54,6 +55,9 @@ describe('창고 보충 수령 적치 (e2e)', () => {
   afterAll(async () => {
     await prisma.putaway_task.deleteMany({ where: { location_putaway_task_from_location_idTolocation: { warehouse: { warehouse_code: { startsWith: PREFIX } } } } });
     await prisma.location_item.deleteMany({ where: { location: { warehouse: { warehouse_code: { startsWith: PREFIX } } } } });
+    const moved = { warehouse_stock_transfer_from_warehouse_idTowarehouse: { warehouse_code: { startsWith: PREFIX } } };
+    await prisma.stock_transfer_line.deleteMany({ where: { stock_transfer: moved } });
+    await prisma.stock_transfer.deleteMany({ where: moved });
     await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: PREFIX } } });
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
     await fx.cleanup();
@@ -201,5 +205,41 @@ describe('창고 보충 수령 적치 (e2e)', () => {
     if (receiptLine !== null) {
       await expect(prisma.putaway_task.create({ data: { ...base, shopfloor_receipt_line_id: line.shopfloor_receipt_line_id, goods_receipt_line_id: receiptLine.goods_receipt_line_id } })).rejects.toThrow();
     }
+  });
+
+  /* 12-13 전 과정 점검 S-2 — 적치 대기에서 적치 전에 내보내면 적치 일도 끝난다. 다른 생산 창고에서 본다. */
+  async function separateProduction(code: string): Promise<Place> {
+    const place = await fx.warehouse(fx.ids.p1, code);
+    await prisma.warehouse.update({ where: { warehouse_id: place.warehouseId }, data: { warehouse_type_code: 'PRODUCTION' } });
+    return place;
+  }
+
+  it('S-2 적치 대기의 현장 수령 LOT 을 다른 생산 창고로 다 내보내면 적치 지시가 닫힌다', async () => {
+    const [from, to] = [await separateProduction('S2A'), await separateProduction('S2B')];
+    const [taskId] = (await webReceive(await shipped('Z', 12, from.warehouseId))).body.shopfloorReceipt.putawayTaskIds;
+
+    await fx.manage(to.warehouseId, 'Z', from.warehouseId);
+    const res = await fx.create({ productionWarehouseId: to.warehouseId, lines: [{ item: 'Z', qty: 12, source: from.warehouseId }] }).expect(201);
+    const requestId = BigInt(res.body.requests[0].materialIssueRequestId);
+    await fx.pick(requestId, 12);
+    await fx.issue(requestId, 12);
+
+    expect(await prisma.putaway_task.findUniqueOrThrow({ where: { putaway_task_id: taskId } })).toMatchObject({ status_code: 'CANCELLED' });
+  });
+
+  it('S-2 적치 대기의 현장 수령 LOT 을 위치 이동으로 다 옮기면 적치 지시가 닫힌다', async () => {
+    const place = await separateProduction('S2M');
+    const [taskId] = (await webReceive(await shipped('Y', 6, place.warehouseId))).body.shopfloorReceipt.putawayTaskIds;
+    const from = await fx.systemLocation(place.warehouseId, 'PUTAWAY_STAGING');
+    const lot = await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: from, item_id: fx.items.Y } });
+
+    await request(app.getHttpServer())
+      .post('/api/logistics/location-moves')
+      .set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID())
+      .send({ warehouseId: Number(place.warehouseId), businessDate: '2026-11-05', occurredAt: now(), lines: [{ lotId: Number(lot.lot_id), fromLocationId: Number(from), toLocationId: Number(place.locationId), qty: 6 }] })
+      .expect(201);
+
+    expect(await prisma.putaway_task.findUniqueOrThrow({ where: { putaway_task_id: taskId } })).toMatchObject({ status_code: 'CANCELLED' });
   });
 });
