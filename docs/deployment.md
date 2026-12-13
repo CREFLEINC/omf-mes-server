@@ -250,7 +250,7 @@ api 안에서 주기로 돈다(`src/integration/erp/`). 기본은 꺼져 있다.
 
 ## 새벽 유지 작업
 
-`NIGHTLY_MAINTENANCE_ENABLED`(기본 켬 · 끌 때만 `false`) — 공장 현지 03:00~06:00 에 하루 한 번, 리스(`nightly-maintenance`)를 쥔 api 한 대가 만료 중복 요청 기록을 2,000건씩 지운다. 로그 `[NightlyMaintenanceRunner] 새벽 유지 <단계> — n건 · ms`.
+`NIGHTLY_MAINTENANCE_ENABLED`(기본 켬 · 끌 때만 `false`) — 공장 현지 03:00~06:00 에 하루 한 번, 리스(`nightly-maintenance`)를 쥔 api 한 대가 만료 중복 요청 기록·90일 지난 받기 완료 연동 메시지(보내기는 남김)·180일 지난 알림(보내는 중인 Zalo 가 걸린 것은 남김)을 2,000건씩 지운다. 로그 `[NightlyMaintenanceRunner] 새벽 유지 <단계> — n건 · ms`.
 
 ## 파일 지도
 
