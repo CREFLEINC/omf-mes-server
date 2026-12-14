@@ -755,6 +755,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     // 화면이 만든 출고(POST goods-issues)는 지금 규칙 요청의 흐름이다 — 피처 021 전에 만든 요청을 재현한다(통째 요청은 :complete).
     await prisma.material_issue_request.update({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
+    await prisma.picking_order.updateMany({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
     // 위치 수령 회귀 테스트에서는 전환 전에 만들어진 요청을 재현한다.
     if (destinationLocationId !== null) {
       await prisma.material_issue_request.update({
