@@ -19,6 +19,14 @@ export function lineInWarehouseWhere(code: TerminalWarehouseCode): Prisma.purcha
   return code === null ? {} : { OR: [{ erp_storage_location_code: null }, { erp_storage_location_code: code }] };
 }
 
+/** `l` 별칭의 LOT 이 다른 창고 라인 몫(자동 LOT)이 아니다 — 수동 LOT·SL_CD 없는 라인 몫은 남는다. */
+export function lotInWarehouseSql(code: TerminalWarehouseCode): Prisma.Sql {
+  return code === null ? Prisma.empty : Prisma.sql`AND NOT EXISTS (
+    SELECT 1 FROM trace.material_lot_po_plan wp
+      JOIN logistics.purchase_order_line wl ON wl.purchase_order_line_id = wp.purchase_order_line_id
+     WHERE wp.lot_id = l.lot_id AND wl.erp_storage_location_code IS NOT NULL AND wl.erp_storage_location_code <> ${code})`;
+}
+
 /** `pol` 별칭의 라인에 거는 같은 조건. */
 export function lineInWarehouseSql(code: TerminalWarehouseCode): Prisma.Sql {
   return code === null ? Prisma.empty : Prisma.sql`AND (pol.erp_storage_location_code IS NULL OR pol.erp_storage_location_code = ${code})`;

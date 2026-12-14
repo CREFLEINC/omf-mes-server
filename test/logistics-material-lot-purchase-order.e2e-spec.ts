@@ -24,6 +24,8 @@ const TZ = 'Asia/Ho_Chi_Minh';
 const ORDERS = '/api/logistics/material-lot-purchase-orders';
 const LINES = '/api/logistics/material-lot-purchase-order-lines';
 const LOTS = '/api/logistics/material-lots';
+const PAIRS = '/api/logistics/material-lot-pairs';
+const SUPPLIERS = '/api/logistics/material-lot-suppliers';
 const ISSUES = '/api/app/document-issues';
 // SL_CD 칸이 7자라 창고 코드도 7자 안으로.
 const WAREHOUSE = { a: 'E14PWA', b: 'E14PWB' } as const;
@@ -303,6 +305,74 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
         .query({ ...combo, purchaseOrderLineId: Number(mixed.lineIds[1]) }).expect(200)).body as TabBody;
       expect(made.generation).toMatchObject({ status: 'OK', createdNow: 1 });
     });
+
+    // [공급사] 탭·탭 숫자(사용자 2026-12-14 · #1423 후속) — 위 시험이 B 창고 라인(mixed 둘째) 몫 미출력 LOT 하나를 만들어 두었다.
+    it('⭐ [공급사] 품목 표 — 다른 창고 라인 몫은 미출력·만들 수에서 빠지고, 다른 창고 라인으로만 생긴 조합은 없다(발행 묶음이 있는 조합은 남는다)', async () => {
+      const a = await pairsAs(tokens.a);
+      const b = await pairsAs(tokens.b);
+      const all = await pairsAs(popToken);
+      expect(a.map((row) => [row.item.itemId, row.unprintedCount, row.creatableCount])).toEqual([
+        [Number(ids.itemA), 0, all.find((row) => row.item.itemId === Number(ids.itemA))?.creatableCount],
+        [Number(ids.itemB), 0, 0],
+        [Number(ids.itemC), 0, all.find((row) => row.item.itemId === Number(ids.itemC))?.creatableCount],
+      ]);
+      expect(b.map((row) => row.item.itemId)).toEqual([Number(ids.itemB), Number(ids.itemC)]);
+      // 할 일(정렬)도 같은 기준 — A 창고 단말에서 B 는 다른 창고 라인만 모자라 할 일이 없어 뒤로 간다.
+      const busyFirst = ((await request(app.getHttpServer()).get(PAIRS).set('Authorization', `Bearer ${tokens.a}`)
+        .query({ plantId: Number(ids.plant), q: `${PREFIX}-S3` }).expect(200)).body as { items: { item: { itemId: number } }[] }).items;
+      expect(busyFirst.map((row) => row.item.itemId)).toEqual([Number(ids.itemA), Number(ids.itemC), Number(ids.itemB)]);
+      const counts = (row?: Counts) => [row?.unprintedCount, row?.creatableCount, row?.printedCount];
+      expect(counts(b.find((row) => row.item.itemId === Number(ids.itemB)))).toEqual(counts(all.find((row) => row.item.itemId === Number(ids.itemB))));
+    });
+
+    it('⭐ 탭 숫자(summary.unprintedCount)와 공급사 수도 같은 기준 — 창고 없는 단말·B 창고 단말은 그대로', async () => {
+      const summary = async (token: string) => ((await request(app.getHttpServer()).get(PAIRS).set('Authorization', `Bearer ${token}`)
+        .query({ plantId: Number(ids.plant), page: 1, size: 1 }).expect(200)).body as { summary: { unprintedCount: number } }).summary.unprintedCount;
+      const all = await summary(popToken);
+      expect([await summary(tokens.a), await summary(tokens.b)]).toEqual([all - 1, all]);
+
+      const supplier = async (token: string) => {
+        const res = await request(app.getHttpServer()).get(SUPPLIERS).set('Authorization', `Bearer ${token}`).query({ plantId: Number(ids.plant), size: 100 }).expect(200);
+        expectShape('/logistics/material-lot-suppliers', res.body);
+        return (res.body as { items: (Counts & { supplier: { supplierId: number }; pairCount: number })[] }).items.find((row) => row.supplier.supplierId === Number(ids.s3));
+      };
+      const pairsA = await pairsAs(tokens.a);
+      expect(await supplier(tokens.a)).toMatchObject({ pairCount: 3, unprintedCount: 0, creatableCount: sum(pairsA, 'creatableCount') });
+      expect(await supplier(tokens.b)).toMatchObject({ pairCount: 2, unprintedCount: 1 });
+      expect(await supplier(popToken)).toMatchObject({ pairCount: 3, unprintedCount: 1 });
+    });
+
+    it('⭐ 품목 단위 LOT 탭 — 다른 창고 라인 몫은 만들지도 보이지도 않고, 수동 LOT·SL_CD 없는 라인 몫은 보인다', async () => {
+      const tab = (token: string, itemId: bigint) => request(app.getHttpServer()).get(LOTS).set('Authorization', `Bearer ${token}`)
+        .query({ plantId: Number(ids.plant), supplierId: Number(ids.s3), itemId: Number(itemId), tab: 'UNPRINTED', page: 1, size: 20 });
+      const before = await prisma.lot.count({ where: { plant_id: ids.plant } });
+      const hidden = (await tab(tokens.a, ids.itemB).expect(200)).body as TabBody;
+      expect([hidden.items, hidden.page.total, hidden.generation]).toEqual([[], 0, { status: 'NO_OPEN_PO', createdNow: 0, creatableRemaining: 0 }]);
+      expect(await prisma.lot.count({ where: { plant_id: ids.plant } })).toBe(before);
+
+      await request(app.getHttpServer()).post('/api/logistics/material-lot-batches').set('Cookie', cookie).set('Idempotency-Key', randomUUID()).send({
+        plantId: Number(ids.plant), supplierId: Number(ids.s3), itemId: Number(ids.itemB), lotQty: 10, package: null, lotCount: 1,
+        businessDate: new Date().toISOString().slice(0, 10), occurredAt: new Date().toISOString(),
+      }).expect(201);
+      const manual = (await tab(tokens.a, ids.itemB).expect(200)).body as TabBody;
+      expect(manual.items.map((row) => row.purchaseOrderLine)).toEqual([null]);
+      // B 창고 단말은 B 라인 몫(미리 있던 것 + 이번에 만든 것)과 수동 LOT 을 본다.
+      const own = (await tab(tokens.b, ids.itemB).expect(200)).body as TabBody;
+      expect(own.items.filter((row) => row.purchaseOrderLine === null)).toHaveLength(1);
+      expect(own.items.filter((row) => row.purchaseOrderLine?.purchaseOrderLineId === Number(mixed.lineIds[1])).length).toBeGreaterThanOrEqual(1);
+
+      // SL_CD 없는 라인 몫은 A 창고 단말이 만들어도 B 창고 단말에 보인다.
+      const shared = (await tab(tokens.a, ids.itemC).expect(200)).body as TabBody;
+      expect(shared.generation?.createdNow).toBeGreaterThan(0);
+      expect(((await tab(tokens.b, ids.itemC).expect(200)).body as TabBody).items.map((row) => row.lotId)).toEqual(shared.items.map((row) => row.lotId));
+    });
+
+    async function pairsAs(token: string): Promise<(Counts & { item: { itemId: number } })[]> {
+      const res = await request(app.getHttpServer()).get(PAIRS).set('Authorization', `Bearer ${token}`)
+        .query({ plantId: Number(ids.plant), supplierId: Number(ids.s3), size: 100 }).expect(200);
+      expectShape('/logistics/material-lot-pairs', res.body);
+      return ((res.body as { items: (Counts & { item: { itemId: number } })[] }).items).sort((x, y) => x.item.itemId - y.item.itemId);
+    }
 
     async function storeAt(lineId: bigint, code: string): Promise<void> {
       await prisma.purchase_order_line.update({ where: { purchase_order_line_id: lineId }, data: { erp_storage_location_code: code } });
