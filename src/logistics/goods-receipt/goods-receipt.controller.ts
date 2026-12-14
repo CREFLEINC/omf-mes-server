@@ -19,7 +19,7 @@ import { runIdempotent } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { GoodsReceiptQuery, GoodsReceiptService } from './goods-receipt.service';
-import { GoodsReceiptCreate } from './receipt-posting';
+import { GoodsReceiptRequest } from './receipt-posting';
 
 /** 입고. 화면 `W-01-10`(처리) · `W-01-05`·`W-01-06`(조회). */
 @Controller('logistics/goods-receipts')
@@ -57,7 +57,7 @@ export class GoodsReceiptController {
   /** ⭐ 생성과 전기가 같은 순간이다 — 화면이 「입고 처리」 한 버튼이므로 오퍼레이션도 하나다. */
   @Post()
   @Contract('POST /logistics/goods-receipts')
-  create(@Req() request: Request, @Body() body: GoodsReceiptCreate): Promise<unknown> {
+  create(@Req() request: Request, @Body() body: GoodsReceiptRequest): Promise<unknown> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/goods-receipts');
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, async () => {
       await this.receipts.assertWebReceiptAllowed(body);
