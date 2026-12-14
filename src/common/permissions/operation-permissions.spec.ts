@@ -190,7 +190,8 @@ describe('오퍼레이션 권한 매핑', () => {
     // 외자 발주 통관번호 고르기 1 — `W-01-09`·`W-01-16`·`W-06-10`(사용자 결정 2026-12-14): 436.
     // 첨부 연결 LOT 바꾸기 `attachments:relink-lots` 1 — IQC·OQC(omf-all-around#493): 437.
     // 재고 직접 등록 엑셀 묶음 검사 `stock-direct-registration-batches:validate` 1 — `W-01-17`(omf-all-around#495): 438.
-    expect(declares403).toHaveLength(438);
+    // 재고 직접 등록 엑셀 묶음 등록 1 — `W-01-17`(omf-all-around#495): 439.
+    expect(declares403).toHaveLength(439);
     // ⭐ 2026-09-09 — 미등록이 0 이 됐다. 옛 단언은 `covered.length >= 152` 하한이라 «되돌려도
     // 안 깨지는» 절이 됐다. 전건 일치로 조인다 — 새 오퍼레이션이 403 을 선언하면서 권한을
     // 안 등록하면 여기서 **이름째** 드러난다.
