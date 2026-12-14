@@ -80,7 +80,7 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
 }
 
 /** 다른 열린 지시서가 집은(출고 전) 이 창고의 LOT — 다시 배정에서 뺀다(I-1). */
-async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: OrderHead): Promise<bigint[]> {
+export async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: Pick<OrderHead, 'picking_order_id' | 'warehouse_id'>): Promise<bigint[]> {
   const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
     SELECT DISTINCT pl.lot_id FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
