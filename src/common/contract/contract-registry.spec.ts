@@ -104,8 +104,9 @@ describe('ContractRegistry', () => {
   // 소모 조정 한 번에 등록 `close-adjustments:batch`(개편 ④b · 사용자 결정 2026-12-12): 692.
   // 통관번호 후보 고르기 PUT `purchase-order-lines/{id}/customs-clearance`(#1438 · 사용자 결정 2026-12-14): 693.
   // 모바일 릴리스 조회·APK 2건(omf-mes-client#2150): 695.
-  it('계약 7파일에서 오퍼레이션 695건을 적재한다', () => {
-    expect(registry.size).toBe(695);
+  // 첨부 연결 LOT 바꾸기 `attachments:relink-lots`(omf-all-around#493 · 사용자 지시 2026-12-14): 696.
+  it('계약 7파일에서 오퍼레이션 696건을 적재한다', () => {
+    expect(registry.size).toBe(696);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

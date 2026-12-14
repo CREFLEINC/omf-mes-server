@@ -188,7 +188,8 @@ describe('오퍼레이션 권한 매핑', () => {
     // 퍼지 목록·기록·취소 3 — `P-02-04`(목록은 `W-02-05` 도 · 사용자 결정 2026-12-11): 434.
     // 소모 조정 한 번에 등록 `close-adjustments:batch` 1 — `W-02-05-FINAL`(개편 ④b · 사용자 결정 2026-12-12): 435.
     // 외자 발주 통관번호 고르기 1 — `W-01-09`·`W-01-16`·`W-06-10`(사용자 결정 2026-12-14): 436.
-    expect(declares403).toHaveLength(436);
+    // 첨부 연결 LOT 바꾸기 `attachments:relink-lots` 1 — IQC·OQC(omf-all-around#493): 437.
+    expect(declares403).toHaveLength(437);
     // ⭐ 2026-09-09 — 미등록이 0 이 됐다. 옛 단언은 `covered.length >= 152` 하한이라 «되돌려도
     // 안 깨지는» 절이 됐다. 전건 일치로 조인다 — 새 오퍼레이션이 403 을 선언하면서 권한을
     // 안 등록하면 여기서 **이름째** 드러난다.
@@ -266,6 +267,13 @@ describe('오퍼레이션 권한 매핑', () => {
   // W-03-11(PQC 검사 등록·조회)은 설계 밖 관리웹 화면이다 — 장부 P-51. 도출된 화면이 빠지지 않아야 한다.
   it('⛔ 검사 결과 저장에 관리웹 PQC 화면이 도출된 화면들과 함께 있다 — 장부 P-51', () => {
     expect(OPERATION_PERMISSIONS['POST /quality/inspection-results']).toEqual(
+      expect.arrayContaining(['W-01-01', 'W-04-03', 'W-03-11']),
+    );
+  });
+
+  // PQC 검사 등록·조회(W-03-11)도 검사 의뢰에 파일을 붙여 확정한다 — omf-all-around#493.
+  it('⛔ 첨부 올리기에 IQC·OQC 와 함께 PQC 화면이 있다 — #493', () => {
+    expect(OPERATION_PERMISSIONS['POST /app/attachments']).toEqual(
       expect.arrayContaining(['W-01-01', 'W-04-03', 'W-03-11']),
     );
   });

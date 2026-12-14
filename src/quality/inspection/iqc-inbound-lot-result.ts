@@ -82,8 +82,8 @@ export interface InboundLotWrite {
 }
 
 /**
- * 매칭 칸 검증 — 입하 LOT 요청이 아니면 `matchedLotIds` 를 받지 않는다(400). 입하 LOT 요청이면 1개 이상 필수(2026-11-12 —
- * 만들기는 칸 생략도 400, 고치기는 생략하면 지금 매칭 유지·빈 배열은 400), LOT 은 그 입하 LOT 소속만, 한 결과에 같은 LOT 두 번은
+ * 매칭 칸 검증 — 입하 LOT 요청이 아니면 `matchedLotIds` 를 받지 않는다(400). 입하 LOT 요청이면 만들기는 칸 생략이 400, 고치기는
+ * 생략하면 지금 매칭 유지, 빈 배열은 매칭 없는 임시 저장(#493 — 판정 확정이 막는다), LOT 은 그 입하 LOT 소속만, 한 결과에 같은 LOT 두 번은
  * 400(결과끼리 중복은 허용 · US3-3). 입하 LOT 요청이 아니면 `null`.
  */
 export async function prepareInboundLotWrite(
@@ -104,9 +104,11 @@ export async function prepareInboundLotWrite(
   }
   const base = { inboundLotId: request.inbound_lot_id, confirmCycle: request.confirm_cycle };
   if (matchedLotIds === undefined && mode === 'update') return { ...base, matchedLotIds: undefined };
-  if (matchedLotIds === undefined || matchedLotIds.length === 0) {
+  if (matchedLotIds === undefined) {
     throw one(field('matchedLotIds', MATCHED_LOT_REQUIRED, '자재 관리 LOT를 1개 이상 고르세요.'));
   }
+  // 빈 매칭은 임시 저장으로 받는다 — 판정 확정이 매칭 없는 결과를 막는다(omf-all-around#493 · 사용자 승인 2026-12-14).
+  if (matchedLotIds.length === 0) return { ...base, matchedLotIds: [] };
   const ids = matchedLotIds.map((id) => BigInt(id));
   if (new Set(ids).size !== ids.length) {
     throw one(field('matchedLotIds', ERROR_CODE.INVALID, '한 결과에 같은 자재 관리 LOT 을 두 번 매칭할 수 없습니다.'));

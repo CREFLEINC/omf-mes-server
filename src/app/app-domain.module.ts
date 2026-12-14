@@ -16,7 +16,7 @@ import { ApprovalRouteService } from './approval/approval-route.service';
 import { AppUserController } from './access/app-user.controller';
 import { AppUserService } from './access/app-user.service';
 import { PermissionController } from './access/permission.controller';
-import { AttachmentController } from './attachment/attachment.controller';
+import { AttachmentController, AttachmentRelinkController } from './attachment/attachment.controller';
 import { AttachmentLinkService } from './attachment/attachment-link.service';
 import { AttachmentUploadService } from './attachment/attachment-upload.service';
 import { AttachmentService } from './attachment/attachment.service';
@@ -90,6 +90,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     RoleController,
     AppUserController,
     AttachmentController,
+    AttachmentRelinkController,
     DashboardController,
     DashboardQualityLotsController,
     DashboardItemGroupDefectsController,

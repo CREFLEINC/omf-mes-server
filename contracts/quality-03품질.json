@@ -1308,7 +1308,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 — 결과 없음(field=results, REQUIRED) · 판정이 빈 결과(results[n].overallJudgmentCode, REQUIRED) · 수량 합이 검사 수량과 다름(results[n].inspectedQty, INVALID) · 지금 LOT 상태로 그 판정을 옮길 수 없음(STATE_LOCKED)",
+      "description": "검증 실패 — 결과 없음(field=results, REQUIRED) · 판정이 빈 결과(results[n].overallJudgmentCode, REQUIRED) · 수량 합이 검사 수량과 다름(results[n].inspectedQty, INVALID) · 자재 관리 LOT 매칭 없이 임시 저장한 결과(results[n].matchedLotIds, MATCHED_LOT_REQUIRED · omf-all-around#493) · 지금 LOT 상태로 그 판정을 옮길 수 없음(STATE_LOCKED)",
       "content": {
        "application/json": {
         "schema": {
@@ -1671,7 +1671,7 @@
      "quality"
     ],
     "summary": "검사 결과 저장",
-    "description": "임시 저장(statusCode=작성중)과 즉시 확정(=확정)을 한 경로로 받는다. ⭐ 오프라인 큐는 언제나 확정으로 온다 — 임시 저장은 단말에 남는다. 재검이면 previousResultId 를 실으면 서버가 회차를 +1 한다. 오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9). ⛔ 오프라인일 때는 이 오퍼레이션이 호출되지 않는다 — 셸의 outbox 가 들고 있다가 연결되면 그때 보낸다. 그래서 서버 응답은 온라인일 때의 것 하나뿐이다. 미확정 표식은 셸이 붙인다(공유계약 C-7 — 화면 조항). 근거: W-01-01 §5-2 · P-02-13 §5-9 ⭐ PQC 샘플 검사에서 불합격 수가 공정별 합격판정개수를 넘으면 서버가 «같은 W/O 의 생산LOT 전체»를 INSPECTION_PENDING(검사 대기)으로 일괄 전이하고 관리자 알람을 낸다 — 화면이 부르는 추가 액션은 없다(도식 C14 · 05 §5 S2 태스크 4 ✓확정 2026-07-15). 기준값은 06 계약 GET /quality/inspection-plan-versions/{inspectionPlanVersionId} 가 갖는다. ⭐ 입하 LOT 검사(요청 targetTypeCode=INBOUND_LOT · 피처 005 §8): 결과는 순번(최대 + 1)·작성중으로만 서고 matchedLotIds 를 1개 이상 받는다(빼거나 빈 배열이면 400 MATCHED_LOT_REQUIRED · 2026-11-12). 이 결과가 매칭한 LOT 의 바로 앞 결과(그 LOT 를 매칭한 결과 중 순번이 가장 큰 것) 판정을 불합격 → 보류·합격, 보류 → 합격으로 바꾸면 reinspectionReasonCode 가 필수다(없으면 400 REINSPECTION_REASON_REQUIRED). previousResultId·statusCode=CONFIRMED 는 400, 요청이 대기·진행(REQUESTED·IN_PROGRESS)이 아니면 409 INVALID_STATE. 첫 결과가 요청을 IN_PROGRESS 로 옮기고 변경 이력 RESULT_ADDED 를 남긴다. 이전된 옛 요청(대상 LOT)은 지금 동작 그대로다.",
+    "description": "임시 저장(statusCode=작성중)과 즉시 확정(=확정)을 한 경로로 받는다. ⭐ 오프라인 큐는 언제나 확정으로 온다 — 임시 저장은 단말에 남는다. 재검이면 previousResultId 를 실으면 서버가 회차를 +1 한다. 오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9). ⛔ 오프라인일 때는 이 오퍼레이션이 호출되지 않는다 — 셸의 outbox 가 들고 있다가 연결되면 그때 보낸다. 그래서 서버 응답은 온라인일 때의 것 하나뿐이다. 미확정 표식은 셸이 붙인다(공유계약 C-7 — 화면 조항). 근거: W-01-01 §5-2 · P-02-13 §5-9 ⭐ PQC 샘플 검사에서 불합격 수가 공정별 합격판정개수를 넘으면 서버가 «같은 W/O 의 생산LOT 전체»를 INSPECTION_PENDING(검사 대기)으로 일괄 전이하고 관리자 알람을 낸다 — 화면이 부르는 추가 액션은 없다(도식 C14 · 05 §5 S2 태스크 4 ✓확정 2026-07-15). 기준값은 06 계약 GET /quality/inspection-plan-versions/{inspectionPlanVersionId} 가 갖는다. ⭐ 입하 LOT 검사(요청 targetTypeCode=INBOUND_LOT · 피처 005 §8): 결과는 순번(최대 + 1)·작성중으로만 서고 matchedLotIds 를 받는다(빼면 400 MATCHED_LOT_REQUIRED · 2026-11-12). 빈 배열은 매칭 없는 임시 저장으로 받고, 그런 결과가 남아 있으면 판정 확정이 400 MATCHED_LOT_REQUIRED 다(omf-all-around#493 · 사용자 승인 2026-12-14). 이 결과가 매칭한 LOT 의 바로 앞 결과(그 LOT 를 매칭한 결과 중 순번이 가장 큰 것) 판정을 불합격 → 보류·합격, 보류 → 합격으로 바꾸면 reinspectionReasonCode 가 필수다(없으면 400 REINSPECTION_REASON_REQUIRED). previousResultId·statusCode=CONFIRMED 는 400, 요청이 대기·진행(REQUESTED·IN_PROGRESS)이 아니면 409 INVALID_STATE. 첫 결과가 요청을 IN_PROGRESS 로 옮기고 변경 이력 RESULT_ADDED 를 남긴다. 이전된 옛 요청(대상 LOT)은 지금 동작 그대로다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -2095,7 +2095,7 @@
      "quality"
     ],
     "summary": "검사 결과 수정",
-    "description": "작성중인 것만 고친다. 확정된 것은 409 INVALID_STATE — 고치는 것이 아니라 재검이다. 근거: 공유계약 B-10 · W-01-01 §5-3 ⭐ 입하 LOT 검사 결과는 matchedLotIds·reinspectionReasonCode 도 고치고(matchedLotIds 를 빼면 지금 매칭 그대로, 빈 배열은 400 MATCHED_LOT_REQUIRED), 고친 뒤의 판정·매칭(본문에 없으면 저장값)이 그 결과 순번 기준 바로 앞 결과의 불합격·보류를 덮으면 재검 사유(본문에 없으면 저장값)가 필수다 — 없으면 400 REINSPECTION_REASON_REQUIRED(2026-11-12). 요청이 판정 확정 전(대기·진행)일 때만이다 — 그 밖은 409 INVALID_STATE. 변경 이력 RESULT_UPDATED(전·후 요약). 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254",
+    "description": "작성중인 것만 고친다. 확정된 것은 409 INVALID_STATE — 고치는 것이 아니라 재검이다. 근거: 공유계약 B-10 · W-01-01 §5-3 ⭐ 입하 LOT 검사 결과는 matchedLotIds·reinspectionReasonCode 도 고치고(matchedLotIds 를 빼면 지금 매칭 그대로, 빈 배열은 매칭 없는 임시 저장 — 판정 확정이 막는다 · omf-all-around#493), 고친 뒤의 판정·매칭(본문에 없으면 저장값)이 그 결과 순번 기준 바로 앞 결과의 불합격·보류를 덮으면 재검 사유(본문에 없으면 저장값)가 필수다 — 없으면 400 REINSPECTION_REASON_REQUIRED(2026-11-12). 요청이 판정 확정 전(대기·진행)일 때만이다 — 그 밖은 409 INVALID_STATE. 변경 이력 RESULT_UPDATED(전·후 요약). 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254",
     "parameters": [
      {
       "name": "inspectionResultId",
@@ -7506,7 +7506,7 @@
        "type": "integer",
        "format": "int64"
       },
-      "description": "입하 LOT 검사(targetTypeCode=INBOUND_LOT)의 결과만 — 이 결과가 본 자재 관리 LOT. 그 입하 LOT 소속만(아니면 400 INVALID), 한 결과에 같은 LOT 두 번은 400, 다른 결과와 겹치는 것은 된다. 1개 이상 필수 — 빼거나 빈 배열이면 400 MATCHED_LOT_REQUIRED(2026-11-12). 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-10 ⭐ 출하 OQC 새 흐름도 받는다 — 그 지시서·품목의 PICKED 피킹 LOT(피처 010)."
+      "description": "입하 LOT 검사(targetTypeCode=INBOUND_LOT)의 결과만 — 이 결과가 본 자재 관리 LOT. 그 입하 LOT 소속만(아니면 400 INVALID), 한 결과에 같은 LOT 두 번은 400, 다른 결과와 겹치는 것은 된다. 빼면 400 MATCHED_LOT_REQUIRED(2026-11-12). 입하 LOT 검사는 빈 배열을 매칭 없는 임시 저장으로 받는다 — 판정 확정이 막는다(omf-all-around#493). 출하 OQC 는 빈 배열도 400 MATCHED_LOT_REQUIRED. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-10 ⭐ 출하 OQC 새 흐름도 받는다 — 그 지시서·품목의 PICKED 피킹 LOT(피처 010)."
      }
     },
     "required": [
@@ -7604,7 +7604,7 @@
        "type": "integer",
        "format": "int64"
       },
-      "description": "입하 LOT 검사 결과만 — 실으면 매칭을 통째로 갈아 끼운다(빈 배열은 400 MATCHED_LOT_REQUIRED · 2026-11-12), 빼면 그대로. 규칙은 POST 와 같다. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 ⭐ 출하 OQC 새 흐름도 받는다(피처 010)."
+      "description": "입하 LOT 검사 결과만 — 실으면 매칭을 통째로 갈아 끼운다(입하 LOT 검사의 빈 배열은 매칭 없는 임시 저장 · omf-all-around#493, 출하 OQC 의 빈 배열은 400 MATCHED_LOT_REQUIRED), 빼면 그대로. 규칙은 POST 와 같다. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 ⭐ 출하 OQC 새 흐름도 받는다(피처 010)."
      },
      "reinspectionReasonCode": {
       "type": "string",

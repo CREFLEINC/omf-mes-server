@@ -172,7 +172,8 @@ describe('계약 커버리지', () => {
     // 소모 조정 한 번에 등록 `close-adjustments:batch`(개편 ④b · 사용자 결정 2026-12-12): 691 → 692.
     // 통관번호 후보 고르기 PUT `purchase-order-lines/{id}/customs-clearance`(#1438 · 사용자 결정 2026-12-14): 692 → 693.
     // 모바일 릴리스 조회·APK 2건(omf-mes-client#2150): 693 → 695.
-    expect(registry.size).toBe(695);
+    // 첨부 연결 LOT 바꾸기 `attachments:relink-lots`(omf-all-around#493): 695 → 696.
+    expect(registry.size).toBe(696);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

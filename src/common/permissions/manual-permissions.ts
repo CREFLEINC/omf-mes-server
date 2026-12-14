@@ -614,11 +614,13 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /quality/inspection-requests/{inspectionRequestId}:cancel-confirm': ['W-01-15'],
   // 특채 저장(omf-all-around#84 · 장부 P-79) — 처분 판정 처리(W-03-10)가 그 부적합에서 만들고 바로 적용한다(omf-all-around#352).
   'POST /quality/concessions': ['W-01-01', 'W-03-10', 'W-04-03'],
-  // 검사 문서 첨부(omf-all-around#58 · 장부 P-57) — IQC·OQC 판정 화면이 LOT·검사 결과에 시험성적서를 붙인다. PQC 화면 W-03-11 은
-  // 첨부를 쓰지 않아 넣지 않았다(omf-all-around#107 결정 2026-10-19).
-  'POST /app/attachments': ['W-01-01', 'W-04-03'],
+  // 검사 문서 첨부(omf-all-around#58 · 장부 P-57) — IQC·OQC 판정 화면이 LOT·검사 결과에 시험성적서를 붙인다. PQC 화면 W-03-11 도
+  // 검사 의뢰에 파일을 붙여 항목을 다 채우지 않고 확정한다(omf-all-around#493 — #107 의 「첨부 안 씀」 결정을 바꿨다).
+  'POST /app/attachments': ['W-01-01', 'W-04-03', 'W-03-11'],
   // 검사 의뢰 첨부를 나중에 자재 관리 LOT 에 연결(omf-all-around#296) — 올리기와 같은 IQC·OQC 판정 화면.
   'POST /app/attachments/{attachmentId}:link-lots': ['W-01-01', 'W-04-03'],
+  // 첨부 연결 LOT 바꾸기(omf-all-around#493) — 입하 LOT 검사 의뢰만 받으므로 IQC 판정 화면만.
+  'POST /app/attachments:relink-lots': ['W-01-01'],
   // 웹 입고 관리(W-01-09)의 「라인 표에서 바로 입하」가 `:per-line` 을 부르고 단추는 웹 입하 등록 W-01-03 으로 선다 — `:per-line` 은
   // 입하 등록과 같은 권한이다(장부 P-117). W-01-03 은 이미 `:split` 으로 보통 입하를 만들 수 있어 새로 생기는
   // 힘은 없다(사용자 결정 2026-10-27).
