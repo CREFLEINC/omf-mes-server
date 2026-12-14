@@ -34,10 +34,10 @@ const ITEM_TYPE_MESSAGE: Readonly<Record<DirectLotType, string>> = {
 };
 
 /** `app.qty_t` = `numeric(20,6)` — 스케일 6 · 정수부 14(재생재 등록과 같은 판정 · 조용한 반올림 금지). */
-const QTY_SCALE = 6;
+export const QTY_SCALE = 6;
 const QTY_INT_LIMIT = '100000000000000';
 /** 포장 수 칸(int4) 상한. */
-const PACKAGE_COUNT_MAX = 2_147_483_647;
+export const PACKAGE_COUNT_MAX = 2_147_483_647;
 const REMARKS_MAX = 500;
 
 /** 계약 `StockDirectRegistrationCreate`. 반제품은 창고 · 위치 대신 공장 · 투입할 공정을 받는다. */
@@ -236,7 +236,7 @@ async function wipPlace(
   };
 }
 
-function quantityOf(value: number, errors: ErrorItem[]): Prisma.Decimal {
+export function quantityOf(value: number, errors: ErrorItem[]): Prisma.Decimal {
   const qty = new Prisma.Decimal(value);
   if (!qty.isFinite() || qty.lte(0)) errors.push(field('quantity', ERROR_CODE.RANGE, '수량은 0보다 커야 합니다.'));
   else if (qty.decimalPlaces() > QTY_SCALE) {
