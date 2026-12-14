@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse } from '../../common/pagination';
 import { IF_GOODS_RECEIPT, IF_WO_CLOSE } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
+import { codeList } from '../count/inventory-count-query.service';
 import { STOCK_DIRECT_REGISTRATION, linkMessageKey } from './stock-direct-registration-rules';
 
 /** 계약 `StockDirectRegistration` — 처리 이력 한 줄. 결재 상태는 가장 최근 결재 요청의 값이다. */
@@ -60,6 +61,8 @@ export interface StockDirectRegistrationView {
 export interface StockDirectRegistrationQuery {
   plantId?: number;
   lotTypeCode?: string;
+  /** 등록 품목의 유형(쉼표로 여러 값) — 자재 · 제품 재고 관리 탭이 자기 범위만 본다(omf-all-around#495). */
+  itemTypeCode?: string[] | string;
   /** 처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(화면 칩과 같은 계산). */
   statusCode?: string;
   registrationNo?: string;
@@ -142,9 +145,11 @@ export class StockDirectRegistrationQueryService {
     const itemId = id(query.itemId);
     const warehouseId = id(query.warehouseId);
     const locationId = id(query.locationId);
+    const itemTypes = codeList(query.itemTypeCode);
     const base = Prisma.sql`WHERE TRUE
       ${query.plantId === undefined ? Prisma.empty : Prisma.sql`AND r.plant_id = ${BigInt(query.plantId)}`}
       ${query.lotTypeCode === undefined ? Prisma.empty : Prisma.sql`AND r.lot_type_code = ${query.lotTypeCode}`}
+      ${itemTypes === undefined ? Prisma.empty : Prisma.sql`AND i.item_type_code IN (${Prisma.join(itemTypes)})`}
       ${no === undefined ? Prisma.empty : Prisma.sql`AND r.registration_no ILIKE ${no}`}
       ${itemId === undefined ? Prisma.empty : Prisma.sql`AND r.item_id = ${itemId}`}
       ${warehouseId === undefined ? Prisma.empty : Prisma.sql`AND r.warehouse_id = ${warehouseId}`}

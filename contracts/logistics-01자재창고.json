@@ -17945,6 +17945,22 @@
       }
      },
      {
+      "name": "itemTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "maxLength": 50
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "등록 품목의 유형 — 값 여럿을 쉼표로 이어 보낸다. 자재 · 제품 재고 관리 탭이 자기 범위만 본다. statusCounts 도 같은 조건으로 센다. 비우면 거르지 않는다. 근거: omf-all-around#495 S-1"
+     },
+     {
       "name": "statusCode",
       "in": "query",
       "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(마지막 승인이 곧 반영이라 승인 상태는 없다)",
