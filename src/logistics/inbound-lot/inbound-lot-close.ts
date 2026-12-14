@@ -7,7 +7,9 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
-import { INBOUND_LOT_RECEIVING, type InboundLotActor, IqcHandoverNotifier, PutawayPendingNotifier } from '../../core/lot';
+import {
+  INBOUND_LOT_RECEIVING, type InboundLotActor, IqcHandoverNotifier, LotLifecycleService, PutawayPendingNotifier, voidSurplusUnprintedLotsWithin,
+} from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { findInspectionPlanVersion } from '../../core/quality/inspection-plan-version';
 import { localDate } from '../../planning/production-plan/plan-window';
@@ -80,6 +82,7 @@ export class InboundLotCloseService {
     private readonly idempotency: IdempotencyService,
     private readonly iqcNotices: IqcHandoverNotifier,
     private readonly putawayNotices: PutawayPendingNotifier,
+    private readonly lifecycle: LotLifecycleService,
   ) {}
 
   /** `POST /logistics/inbound-lots/{id}:close-receipt`. */
@@ -151,6 +154,9 @@ export class InboundLotCloseService {
         version_no: { increment: 1 }, updated_by: by,
       },
     });
+    const voidedLotIds = await voidSurplusUnprintedLotsWithin(tx, this.lifecycle, {
+      plantId: locked.plant_id, supplierId: locked.supplier_id, itemId: locked.item_id,
+    }, allocation.allocations.map((row) => row.purchaseOrderLineId), input.at);
     const iqcRequestId = iqc === null ? null : await this.createIqcRequest(tx, locked, input, {
       ...iqc, requestNo: input.iqcRequestNo as string, qty: line.received_qty, lotCount,
       inboundReceiptId: line.inbound_receipt.inbound_receipt_id, inboundReceiptNo: line.inbound_receipt.inbound_receipt_no,
@@ -161,6 +167,7 @@ export class InboundLotCloseService {
       auto: input.auto, lotCount, qty: line.received_qty.toString(),
       allocations: allocation.allocations.map((row) => ({ purchaseOrderLineId: String(row.purchaseOrderLineId), qty: row.qty.toString() })),
       unallocatedQty: allocation.unallocatedQty.toString(),
+      voidedLotIds: voidedLotIds.map(String),
       iqcRequestId: iqcRequestId === null ? null : String(iqcRequestId),
     }, input.at);
     if (input.terminalAudit !== undefined) {

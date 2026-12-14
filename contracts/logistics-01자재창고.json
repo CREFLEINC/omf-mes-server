@@ -15336,7 +15336,7 @@
      "logistics"
     ],
     "summary": "입하 마감",
-    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
+    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 배정한 라인 몫 미출력 자동 LOT 중 남은 양을 넘는 것 폐기(배정 수정 PUT …/po-allocations 와 같은 규칙), 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과, voidedLotIds}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -15858,7 +15858,7 @@
      "logistics"
     ],
     "summary": "입하 LOT P/O 배정 수정",
-    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 이벤트 ALLOCATION_EDITED(summary.before·after) → versionNo + 1. 재고·자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
+    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 배정이 늘어난 라인마다 그 라인 몫 미출력 자동 LOT 이 남은 양(발주 − 받은 양 · 초과 허용 뺌)을 넘으면 넘는 만큼 최근 것부터 폐기(넘는 양이 LOT 하나보다 작아도 통째로 — 모자란 양은 다음 미출력 조회가 다시 만든다 · 출력된 라벨은 그대로 · omf-all-around#494 S-1) → 이벤트 ALLOCATION_EDITED(summary.before·after·voidedLotIds) → versionNo + 1. 재고·입하된 자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
     "parameters": [
      {
       "name": "inboundLotId",
