@@ -17,6 +17,8 @@ import { InventoryBalanceService } from './balance/inventory-balance.service';
 import { InventoryCountController } from './count/inventory-count.controller';
 import { DirectRegistrationLotController } from './direct-registration/direct-registration-lot.controller';
 import { DirectRegistrationLotQueryService } from './direct-registration/direct-registration-lot-query.service';
+import { StockDirectRegistrationBatchController } from './direct-registration/stock-direct-registration-batch.controller';
+import { StockDirectRegistrationBatchService } from './direct-registration/stock-direct-registration-batch.service';
 import { StockDirectRegistrationController } from './direct-registration/stock-direct-registration.controller';
 import { StockDirectRegistrationQueryService } from './direct-registration/stock-direct-registration-query.service';
 import { StockDirectRegistrationLinkService } from './direct-registration/stock-direct-registration-link.service';
@@ -58,6 +60,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     InventoryAdjustmentController,
     InventoryCountController,
     StockDirectRegistrationController,
+    StockDirectRegistrationBatchController,
     DirectRegistrationLotController,
   ],
   providers: [
@@ -74,6 +77,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
     StockDirectRegistrationQueryService,
     DirectRegistrationLotQueryService,
     StockDirectRegistrationService,
+    StockDirectRegistrationBatchService,
     StockDirectRegistrationLinkService,
   ],
 })
