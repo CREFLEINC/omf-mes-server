@@ -26,7 +26,21 @@ export interface CustomsFetchResult {
   lines: CustomsFetchLine[];
 }
 
-/** 「ERP 연동 현황·이력 > 구매 발주」의 [통관번호 받아오기] — 외자 발주의 라인마다 ERP 함수를 부른다. */
+/** 계약 `CustomsClearanceSelect`. */
+export interface CustomsClearanceSelect {
+  customsClearanceNo: string;
+  customsClearanceSeq: number;
+}
+
+/** 계약 `CustomsClearanceSelected`. */
+export interface CustomsClearanceSelected {
+  purchaseOrderLineId: number;
+  customsClearanceNo: string;
+  customsClearanceSeq: number;
+  customsClearanceFetchedAt: string;
+}
+
+/** 「ERP 연동 현황·이력 > 구매 발주」의 [통관번호 받아오기] — 외자 발주의 라인마다 ERP 함수를 부른다. 후보 고르기도 여기서 한다. */
 @Injectable()
 export class CustomsClearanceService {
   private readonly clearances: CustomsClearances;
@@ -75,6 +89,38 @@ export class CustomsClearanceService {
       });
     }
     return { purchaseOrderId, lines };
+  }
+
+  /** 여럿 받은 후보 중 하나를 고른다 — 「입고 관리」·「입하/입고 작업 기록」·「ERP 연동 현황·이력」의 [선택]. */
+  async selectLine(purchaseOrderLineId: number, body: CustomsClearanceSelect): Promise<CustomsClearanceSelected> {
+    const line = await this.prisma.purchase_order_line.findUnique({
+      where: { purchase_order_line_id: BigInt(purchaseOrderLineId) },
+      select: { ...CUSTOMS_LINE, cancelled_at: true },
+    });
+    if (line === null) throw new NotFoundException('없는 발주 줄입니다.');
+    if (line.purchase_order.erp_purchase_order_no === null || line.purchase_order.erp_order_type_code !== IMPORT_ORDER_TYPE) {
+      throw locked('외자 발주(발주유형 PO)만 통관번호를 받아 옵니다.');
+    }
+    if (line.cancelled_at !== null) throw locked('취소된 발주 줄은 통관번호를 고를 수 없습니다.');
+    if (!this.clearances.enabled) throw locked('이 서버는 ERP 통관번호 조회가 설정되어 있지 않습니다.');
+
+    const chosen = { no: body.customsClearanceNo, seq: body.customsClearanceSeq };
+    if ((await this.clearances.choose(line, chosen)) === 'NOT_CANDIDATE') {
+      throw new ContractException(HttpStatus.CONFLICT, [{
+        scope: 'screen', code: 'CUSTOMS_CLEARANCE_NOT_CANDIDATE',
+        message: `고른 통관번호(${chosen.no} / 순번 ${chosen.seq})는 지금 ERP에 있는 이 줄의 번호가 아닙니다. 통관번호를 다시 받아 와서 고르세요.`,
+      }]);
+    }
+    const saved = await this.prisma.purchase_order_line.findUniqueOrThrow({
+      where: { purchase_order_line_id: line.purchase_order_line_id },
+      select: { erp_customs_clearance_fetched_at: true },
+    });
+    return {
+      purchaseOrderLineId,
+      customsClearanceNo: chosen.no,
+      customsClearanceSeq: chosen.seq,
+      customsClearanceFetchedAt: (saved.erp_customs_clearance_fetched_at as Date).toISOString(),
+    };
   }
 }
 
