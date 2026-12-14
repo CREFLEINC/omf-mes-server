@@ -4588,7 +4588,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — IQC(W-01-01)·OQC(W-04-03) 판정 화면. 근거: omf-all-around#493",
+      "description": "권한 없음 — IQC 판정 화면(W-01-01). 입하 LOT 검사 의뢰만 받는다. 근거: omf-all-around#493",
       "content": {
        "application/json": {
         "schema": {

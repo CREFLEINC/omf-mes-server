@@ -79,6 +79,7 @@ const lotRow = (id: bigint, lotId: bigint) => ({
 const relinkTxOf = (rows: ReturnType<typeof lotRow>[], ownedRows: number, ownedLots: number, confirmedAt: Date | null = null) => {
   const created: Record<string, unknown>[] = [];
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ inbound_lot_id: 9n, confirmed_at: confirmedAt }]),
     attachment: {
       findMany: jest.fn().mockResolvedValue(rows),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -87,7 +88,6 @@ const relinkTxOf = (rows: ReturnType<typeof lotRow>[], ownedRows: number, ownedL
         return { ...data, attachment_id: BigInt(200 + created.length) };
       }),
     },
-    inspection_request: { findUnique: jest.fn().mockResolvedValue({ inbound_lot_id: 9n, confirmed_at: confirmedAt }) },
     lot: { count: jest.fn().mockResolvedValueOnce(ownedRows).mockResolvedValueOnce(ownedLots) },
   };
   return { tx: tx as unknown as Prisma.TransactionClient, raw: tx, created };
@@ -150,5 +150,15 @@ describe('AttachmentLinkService.relinkLots', () => {
     const twice = relinkTxOf([lotRow(41n, 11n)], 1, 1);
     await expect(service.relinkLots(twice.tx, { inspectionRequestId: 501, attachmentIds: [41], lotIds: [11, 11] }))
       .rejects.toBeInstanceOf(ContractException);
+  });
+
+  it('한 LOT 에 같은 파일 행이 둘이면 하나만 남기고 나머지는 지운다', async () => {
+    const { tx, raw, created } = relinkTxOf([lotRow(41n, 11n), lotRow(42n, 11n)], 1, 1);
+
+    const result = await service.relinkLots(tx, { inspectionRequestId: 501, attachmentIds: [41, 42], lotIds: [11] });
+
+    expect(raw.attachment.deleteMany).toHaveBeenCalledWith({ where: { attachment_id: { in: [42n] } } });
+    expect(created).toEqual([]);
+    expect(result.items.map((item) => item.attachmentId)).toEqual([41]);
   });
 });
