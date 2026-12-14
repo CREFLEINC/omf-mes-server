@@ -304,6 +304,37 @@ IMAGE_TAG=$T $C run --rm -T migrate node_modules/.bin/prisma migrate resolve --r
 
 ---
 
+## 모바일 앱 올리기
+
+- 담당자 Mac에 Node.js와 SSH/SCP를 준비합니다. 승인된 서명 APK와 같은 빌드에서 생성한 `release.json`을 준비합니다.
+- 서버에는 모바일 릴리스 볼륨이 연결된 API가 떠 있어야 합니다. SSH 접속 계정에서 `docker ps`가 동작해야 합니다.
+  SSH 대상은 명령 인자나 담당자의 `~/.ssh/config` 별칭으로 지정합니다.
+- **하노이 운영 서버에 시험 APK를 올리지 않습니다.** 시험은 아래 로컬 절차로 진행합니다.
+
+서버 저장소에서 먼저 `--dry-run`으로 APK 크기와 SHA-256, 현재 버전보다 높은 `versionCode`,
+계산된 `minRequiredVersionCode`를 확인합니다. 검증에 성공하면 같은 인자에서 `--dry-run`을 빼고 실행합니다.
+실제 반영은 대상·`versionCode`·`required`를 확인한 뒤 `y`를 입력해야 진행되며, 비대화형 실행에는 `--yes`가 필요합니다.
+
+```bash
+deploy/mobile-release.sh /path/to/app.apk /path/to/release.json '<SSH 대상>' --dry-run
+deploy/mobile-release.sh /path/to/app.apk /path/to/release.json '<SSH 대상>'
+```
+
+필수 릴리스는 `release.json`의 `required`로 지정합니다. 선택 릴리스는 이전 필수 갱신 기준을 이어받습니다.
+되돌리려면 옛 코드로 APK를 다시 빌드하고, 현재 배포된 값보다 높은 `versionCode`로 새 릴리스를 올립니다.
+
+로컬 시험은 `JWT_SECRET`을 로컬 `.env` 또는 셸 환경에 설정한 뒤, 빈 모바일 릴리스 볼륨을 사용하는
+로컬 Compose의 `api`를 띄워 실행합니다. 직접 로컬 릴리스를 확인할 때는 SSH 대상 자리에 `--local`을 씁니다.
+기동 명령에 직접 값을 전달하려면 `JWT_SECRET=... docker compose --profile ota up -d api`처럼 `...`을 로컬 시험용 값으로 바꿉니다.
+
+```bash
+docker compose --profile ota run --rm --build api node_modules/.bin/prisma migrate deploy
+docker compose --profile ota up -d api
+bash deploy/mobile-release.test.sh
+```
+
+---
+
 ## postgres 설정 바꾸기
 
 `deploy.sh` 는 postgres 를 **다시 만들지 않습니다**. `docker-compose.prod.yml` 의 postgres
