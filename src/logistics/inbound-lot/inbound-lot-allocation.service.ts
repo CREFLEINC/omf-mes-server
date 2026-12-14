@@ -145,7 +145,7 @@ export class InboundLotAllocationService {
 function assertEditable(locked: LockedInboundLot): void {
   if (locked.status_code === FINALIZED) throw inboundLotFinalized();
   if (locked.erp_send_mode_code !== NEW_FLOW) {
-    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 W-01-16 에서 배정을 고치지 않습니다.' }]);
+    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 입고 마감에서 배정을 고치지 않습니다.' }]);
   }
   if (locked.status_code !== RECEIVED) {
     throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 마감된 입하 LOT 만 배정을 고칠 수 있습니다.' }]);

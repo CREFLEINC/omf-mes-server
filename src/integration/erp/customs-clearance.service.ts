@@ -91,7 +91,7 @@ export class CustomsClearanceService {
     return { purchaseOrderId, lines };
   }
 
-  /** 여럿 받은 후보 중 하나를 고른다 — 「입고 관리」·「입하/입고 작업 기록」·「ERP 연동 현황·이력」의 [선택]. */
+  /** 여럿 받은 후보 중 하나를 고른다 — 「입고 관리」·「입고 마감」·「ERP 연동 현황·이력」의 [선택]. */
   async selectLine(purchaseOrderLineId: number, body: CustomsClearanceSelect): Promise<CustomsClearanceSelected> {
     const line = await this.prisma.purchase_order_line.findUnique({
       where: { purchase_order_line_id: BigInt(purchaseOrderLineId) },

@@ -372,7 +372,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     for (const line of lines) expect(Number(line.received_qty)).toBeLessThanOrEqual(Number(line.ordered_qty) + Number(line.tolerance_over_qty));
   });
 
-  it('R7-1 새 흐름 줄의 줄 축 배정 POST/DELETE 409 「W-01-16 에서 조정하세요」·초과분 목록·후보에서 빠짐 — 이전 데이터 줄은 그대로', async () => {
+  it('R7-1 새 흐름 줄의 줄 축 배정 POST/DELETE 409 「입고 마감에서 조정하세요」·초과분 목록·후보에서 빠짐 — 이전 데이터 줄은 그대로', async () => {
     await makeOrder(ids.supplierR, ids.itemA, '2026-11-01', [{ ordered: 5 }]);
     const { inboundLot } = await issueAndReceive(fx, batch(ids.supplierR, ids.itemA, 1, 20));
     const closed = await closeInboundLotFixture(fx, inboundLot.inboundLotId);
@@ -383,7 +383,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     const lineId = Number(line.inbound_receipt_line_id);
     const allocationPath = `/api/logistics/inbound-receipt-lines/${String(lineId)}/allocations`;
     const blocked = await webPost(allocationPath).send({ purchaseOrderLineId: Number(order.lineIds[0]), qty: 1 }).expect(409);
-    expect(blocked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('W-01-16') });
+    expect(blocked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('입고 마감') });
     const allocation = await prisma.inbound_receipt_po_allocation.findFirstOrThrow({ where: { inbound_receipt_line_id: line.inbound_receipt_line_id } });
     await request(app.getHttpServer()).delete(`${allocationPath}/${String(allocation.inbound_receipt_po_allocation_id)}`)
       .set('Cookie', cookie).set('Idempotency-Key', idempotencyKey(fx)).expect(409);

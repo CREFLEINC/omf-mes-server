@@ -275,7 +275,7 @@ async function isNewFlowLine(db: Pick<Prisma.TransactionClient, 'inbound_lot'>, 
 async function assertLegacyLine(tx: Prisma.TransactionClient, inboundReceiptLineId: bigint): Promise<void> {
   if (!(await isNewFlowLine(tx, inboundReceiptLineId))) return;
   throw new ContractException(HttpStatus.CONFLICT, [{
-    scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 LOT 의 P/O 배정은 W-01-16 에서 조정하세요.',
+    scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 LOT 의 P/O 배정은 관리웹 구매 / 자재 관리 › 입고 관리 › 입고 마감에서 조정하세요.',
   }]);
 }
 
