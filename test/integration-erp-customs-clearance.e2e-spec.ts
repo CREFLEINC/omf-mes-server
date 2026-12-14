@@ -21,6 +21,8 @@ const PREFIX = 'E2E-ERPCC';
 const IMPORT_NO = `${PREFIX}-PO`;
 const path = (purchaseOrderId: bigint | number): string =>
   `/api/integration/erp-sync/purchase-orders/${purchaseOrderId}/customs-clearances:fetch`;
+const selectPath = (purchaseOrderLineId: bigint | number): string =>
+  `/api/integration/erp-sync/purchase-order-lines/${purchaseOrderLineId}/customs-clearance`;
 
 /** ERP 함수 대역 — 발주번호·라인마다 돌려줄 행. */
 const ERP: Record<string, CustomsClearance[]> = {
@@ -68,6 +70,7 @@ describe('외자 발주 통관번호 받아오기 (e2e)', () => {
     for (const [name, permission] of [
       ['operator', 'W-06-10'],
       ['inbound', 'W-01-09'],
+      ['record', 'W-01-16'],
       ['none', undefined],
     ] as const) {
       const user = await prisma.app_user.create({
@@ -209,6 +212,56 @@ describe('외자 발주 통관번호 받아오기 (e2e)', () => {
       { scope: 'screen', code: 'STATE_LOCKED', message: '외자 발주(발주유형 PO)만 통관번호를 받아 옵니다.' },
     ]);
     await request(app.getHttpServer()).post(path(999_999_999)).set('Cookie', cookies.operator).expect(404);
+  });
+
+  it('⭐ 후보가 여럿인 라인에서 하나를 고르면 적고, 다른 후보로 다시 바꿀 수 있다 — W-01-16 만 있어도 된다', async () => {
+    const first = await request(app.getHttpServer())
+      .put(selectPath(ids.importLine2))
+      .set('Cookie', cookies.operator)
+      .send({ customsClearanceNo: 'CC2606-0002', customsClearanceSeq: 1 })
+      .expect(200);
+    expect(first.body).toEqual({
+      purchaseOrderLineId: Number(ids.importLine2),
+      customsClearanceNo: 'CC2606-0002',
+      customsClearanceSeq: 1,
+      customsClearanceFetchedAt: expect.any(String),
+    });
+    expectContract('mdm-기준정보.json', 'PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance', first.body);
+
+    await request(app.getHttpServer())
+      .put(selectPath(ids.importLine2))
+      .set('Cookie', cookies.record)
+      .send({ customsClearanceNo: 'CC2606-0001', customsClearanceSeq: 5 })
+      .expect(200);
+    const line = await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: ids.importLine2 } });
+    expect([line.erp_customs_clearance_no, line.erp_customs_clearance_seq]).toEqual(['CC2606-0001', 5]);
+  });
+
+  it('⛔ 지금 ERP 후보가 아닌 값은 409(베트남어 안내도) · 외자 아닌 라인 400 · 없는 라인 404 · 권한 없으면 403', async () => {
+    const notCandidate = await request(app.getHttpServer())
+      .put(selectPath(ids.importLine2))
+      .set('Cookie', cookies.operator)
+      .set('Accept-Language', 'vi')
+      .send({ customsClearanceNo: 'CC2606-0001', customsClearanceSeq: 1 })
+      .expect(409);
+    expect(notCandidate.body.errors).toEqual([{
+      scope: 'screen', code: 'CUSTOMS_CLEARANCE_NOT_CANDIDATE',
+      message: 'Số thông quan đã chọn (CC2606-0001 / thứ tự 1) hiện không phải là số của dòng này trên ERP. Hãy lấy lại số thông quan rồi chọn lại.',
+    }]);
+    // 3번 라인 — ERP 가 이제 빈 결과를 준다(전량 입고). 적어 둔 값은 바뀌지 않는다.
+    await request(app.getHttpServer())
+      .put(selectPath(ids.importLine3))
+      .set('Cookie', cookies.operator)
+      .send({ customsClearanceNo: 'CC2605-0010', customsClearanceSeq: 1 })
+      .expect(409);
+    const kept = await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: ids.importLine3 } });
+    expect(kept.erp_customs_clearance_no).toBe('CC2605-0009');
+
+    const body = { customsClearanceNo: 'CC2606-0001', customsClearanceSeq: 5 };
+    const domestic = await request(app.getHttpServer()).put(selectPath(ids.domesticLine1)).set('Cookie', cookies.operator).send(body).expect(400);
+    expect(domestic.body.errors[0].code).toBe('STATE_LOCKED');
+    await request(app.getHttpServer()).put(selectPath(999_999_999)).set('Cookie', cookies.operator).send(body).expect(404);
+    await request(app.getHttpServer()).put(selectPath(ids.importLine2)).set('Cookie', cookies.none).send(body).expect(403);
   });
 
   async function cleanup(): Promise<void> {
