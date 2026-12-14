@@ -8,6 +8,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { availableQty, lockPairs, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
 import { resolveCandidates } from '../../core/material-issue/source-warehouse';
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
+import { openWholeLotPicking } from '../../core/material-issue/whole-lot-picking';
 import {
   REQUEST_AUDIT_TARGET,
   closePickings,
@@ -265,9 +266,16 @@ export class MaterialIssueRequestEditService {
       const rest = line.requested_qty.minus(progress.picked.get(line.material_issue_request_line_id) ?? ZERO);
       return rest.gt(0) ? [{ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty: rest }] : [];
     });
-    if (demands.length > 0) {
+    if (demands.length > 0 && request.whole_lot) {
+      // 통째 요청은 머리만 다시 낸다 — 위에서 열린 지시서를 모두 닫았다(집은 LOT 은 풀었다 · 품목 단위 피킹 1단계 ③).
+      await openWholeLotPicking(tx, this.pickingNotices, {
+        pickingOrderNo, requestId: request.material_issue_request_id, issueRequestNo: request.issue_request_no,
+        warehouseId: request.source_warehouse_id as bigint, workOrderId: request.work_order_id, assignedWorkerId: null,
+        itemIds: [...new Set(demands.map((d) => d.itemId))],
+      }, appUserId);
+    } else if (demands.length > 0) {
       const plantId = request.source_warehouse?.plant.plant_id as bigint;
-      const allocation = await allocateStock(tx, { plantId, warehouseId: request.source_warehouse_id as bigint, demands, wholeLot: request.whole_lot });
+      const allocation = await allocateStock(tx, { plantId, warehouseId: request.source_warehouse_id as bigint, demands });
       const pickings = await writePicking(
         tx,
         { ...allocation, orderNos: allocation.orders.length === 0 ? [] : [pickingOrderNo], assignedWorkerId: null },
@@ -275,6 +283,7 @@ export class MaterialIssueRequestEditService {
           materialIssueRequestId: request.material_issue_request_id,
           issueRequestNo: request.issue_request_no,
           requestLineIds: new Map(lines.map((line) => [line.line_no, line.material_issue_request_line_id])),
+          wholeLot: request.whole_lot,
         },
         appUserId,
       );

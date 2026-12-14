@@ -80,6 +80,8 @@ function fake(seed: Seed = {}) {
   /** 문장 순서가 불변식이다 — 잠금 → consume → post(I-8.md R-6). */
   const order: string[] = [];
   const backfilled: Row[] = [];
+  const created: Row[] = [];
+  const lotWrites: Row[] = [];
   const touched = new Set<string>();
   let requested = 0;
 
@@ -90,6 +92,7 @@ function fake(seed: Seed = {}) {
           lot_id: LOT + BigInt(index),
           status_code,
         })),
+      update: async (args: Row) => void lotWrites.push(args),
     },
     warehouse: {
       findUniqueOrThrow: async ({ where }: { where: { warehouse_id: bigint } }) => ({
@@ -109,6 +112,11 @@ function fake(seed: Seed = {}) {
     },
     goods_issue_line: {
       update: async (args: Row) => void backfilled.push(args),
+      aggregate: async () => ({ _max: { line_no: 1 } }),
+      create: async (args: Row) => {
+        created.push(args);
+        return { goods_issue_line_id: 901n };
+      },
     },
     // 적치 지시 정리(12-13 S-2)는 e2e 가 본다 — 남은 잔액을 다시 읽어야 판정된다.
     putaway_task: { findMany: async () => [] },
@@ -141,7 +149,7 @@ function fake(seed: Seed = {}) {
     },
   } as unknown as InventoryPostingService;
 
-  return { tx, posting, posted, consumed, order, raws, backfilled, touched };
+  return { tx, posting, posted, consumed, order, raws, backfilled, created, lotWrites, touched };
 }
 
 const input = (over: Partial<PostIssueInput> = {}): PostIssueInput => ({
@@ -597,5 +605,94 @@ describe('출고 전기', () => {
 
     expect(consumed).toEqual([]);
     expect(order).toEqual(['lock', 'post']);
+  });
+});
+
+describe('출고 전기 — 집은 잔액 행마다 나눔(splitPickedRows)', () => {
+  const pickingHeader = {
+    goodsIssueId: ISSUE_ID,
+    goodsIssueNo: 'GI-20260504-0001',
+    issueTypeCode: 'PRODUCTION',
+    sourceDocumentTypeCode: 'PICKING_ORDER',
+    sourceDocumentId: 600n,
+    sourceWarehouseId: WH,
+    destinationTypeCode: null,
+    destinationId: null,
+  };
+  const d = (n: number) => new Prisma.Decimal(n);
+  const twoPicked = () => [
+    balance({ on_hand_qty: d(6), available_qty: d(0), picked_qty: d(6) }),
+    balance({ quality_status_code: 'INSPECTION_PENDING', on_hand_qty: d(4), available_qty: d(0), picked_qty: d(4) }),
+  ];
+  const pickedLine = line({ issueQty: d(10), pickingLineId: 77n });
+
+  it('피킹 지시서 출처 · 집은 합 = 줄 양이면 행마다 소진·원장·출고 줄을 하나씩 만든다(각 행의 품질 그대로)', async () => {
+    const { tx, posting, consumed, posted, backfilled, created, lotWrites } = fake({ balances: twoPicked() });
+
+    await postIssue(tx, posting, input({ header: pickingHeader, lines: [pickedLine], splitPickedRows: true }), 1);
+
+    expect(consumed[0].map((move) => [move.dimension.qualityStatusCode, move.qty.toNumber()])).toEqual([['NORMAL', 6], ['INSPECTION_PENDING', 4]]);
+    expect(posted[0].lines.map((l) => [l.from?.qualityStatusCode, l.qty, l.lotId])).toEqual([['NORMAL', 6, Number(LOT)], ['INSPECTION_PENDING', 4, Number(LOT)]]);
+    // 첫 조각은 원래 줄을 그 행의 양으로 고치고, 둘째 조각은 같은 피킹 줄·LOT·위치의 줄을 덧붙인다.
+    expect(backfilled[0]).toMatchObject({ data: { inventory_transaction_line_id: 5000n, lot_id: LOT, issue_qty: d(6) } });
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ data: { picking_line_id: 77n, lot_id: LOT, issue_qty: d(4), source_location_id: LOC, inventory_transaction_line_id: 5001n } });
+    // 원래 LOT 조각이라 분할 LOT 원천을 옮기지 않는다.
+    expect(lotWrites).toEqual([]);
+  });
+
+  it('집은 양이 없는 행(같은 위치의 IN_TRANSIT 등)은 그대로 두고 집은 행에서만 낸다', async () => {
+    const { tx, posting, consumed, posted, created } = fake({
+      balances: [
+        balance({ on_hand_qty: d(10), available_qty: d(0), picked_qty: d(10) }),
+        balance({ inventory_status_code: 'IN_TRANSIT', on_hand_qty: d(5), available_qty: d(5), picked_qty: d(0) }),
+      ],
+    });
+
+    await postIssue(tx, posting, input({ header: pickingHeader, lines: [pickedLine], splitPickedRows: true }), 1);
+
+    expect(consumed[0]).toHaveLength(1);
+    expect(posted[0].lines.map((l) => [l.from?.inventoryStatusCode, l.qty])).toEqual([['AVAILABLE', 10]]);
+    expect(created).toEqual([]);
+  });
+
+  it('집은 합이 줄 양과 다르면 지금처럼 400 INVALID 다', async () => {
+    const { tx, posting, posted } = fake({ balances: twoPicked() });
+
+    const error = await thrown(() =>
+      postIssue(tx, posting, input({ header: pickingHeader, lines: [line({ issueQty: d(9) })], splitPickedRows: true }), 1),
+    );
+
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
+    expect(posted).toEqual([]);
+  });
+
+  it('옵션이 꺼져 있으면 집은 합이 맞아도 지금처럼 400 INVALID 다', async () => {
+    const { tx, posting } = fake({ balances: twoPicked() });
+
+    const error = await thrown(() => postIssue(tx, posting, input({ header: pickingHeader, lines: [pickedLine] }), 1));
+
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
+  });
+
+  it('피킹 지시서 출처가 아니면(출하 등) 옵션이 켜져 있어도 400 INVALID 다', async () => {
+    const { tx, posting } = fake({ balances: twoPicked() });
+
+    const error = await thrown(() =>
+      postIssue(tx, posting, input({ header: { ...pickingHeader, sourceDocumentTypeCode: 'SHIPMENT' }, lines: [pickedLine], splitPickedRows: true }), 1),
+    );
+
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
+  });
+
+  it('같은 키를 두 줄이 쓰면 조각을 붙일 줄을 정할 수 없어 400 INVALID 다', async () => {
+    const { tx, posting } = fake({ balances: twoPicked() });
+    const half = line({ issueQty: d(5), pickingLineId: 77n });
+
+    const error = await thrown(() =>
+      postIssue(tx, posting, input({ header: pickingHeader, lines: [half, { ...half, goodsIssueLineId: 902n }], splitPickedRows: true }), 1),
+    );
+
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
   });
 });

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../common/master';
 import { CompletionView } from './whole-lot/completion-record';
+import { GuideLocation } from './whole-lot/location-guide';
 
 /**
  * 계약 `PickingOrder`·`PickingLine` 으로 옮기는 자리. 라인의 **파생 8칸**이 여기서 난다
@@ -41,6 +42,8 @@ export interface PickingOrderView {
   issueWorkDate: string | null;
   itemCount: number;
   pickedLotCount: number;
+  /** 집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다(집은 줄 없음 · 남은 품목의 집을 LOT 없음). PDA 홈 배지는 참만 센다. */
+  stockAvailable: boolean;
 }
 
 export interface PickingLineView {
@@ -89,6 +92,8 @@ export interface PickingItemView {
   fullyPicked: boolean;
   /** 집을 LOT 없음 — 요청보다 덜 집었는데 이 창고에 더 집을 LOT 이 없다(omf-all-around#469). */
   noLotLeft: boolean;
+  /** 위치 안내 — 열린 지시서의 남은 양만큼 지금 나갈 LOT 의 위치(오래된 순 · 같은 위치 합침 · LOT 번호 없음). */
+  locations: GuideLocation[];
 }
 
 export interface PickingOrderDetail {
@@ -102,7 +107,7 @@ export interface PickingOrderDetail {
 
 export function pickingOrderView(
   row: PickingOrderRow,
-  extra: Pick<PickingOrderView, 'wholeLot' | 'warehouseName' | 'workOrderNo' | 'issueWorkDate' | 'itemCount' | 'pickedLotCount'>,
+  extra: Pick<PickingOrderView, 'wholeLot' | 'warehouseName' | 'workOrderNo' | 'issueWorkDate' | 'itemCount' | 'pickedLotCount' | 'stockAvailable'>,
 ): PickingOrderView {
   return {
     pickingOrderId: Number(row.picking_order_id),

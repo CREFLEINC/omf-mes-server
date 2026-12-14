@@ -103,6 +103,7 @@ function fake(seed: Seed = {}) {
       }),
     },
     picking_line: { update: async (args: Row) => void updates.push(args) },
+    picking_order: { findUnique: async () => ({ whole_lot: false }) },
   };
 
   const prisma = {

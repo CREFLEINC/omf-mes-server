@@ -1,7 +1,6 @@
 import { Prisma } from '@prisma/client';
 
 import { ISSUE_REQUEST_PATH, WORK_ORDER_ISSUE_POSTED } from '../../core/material-issue/work-order-issues';
-import { holdingTransferSql, returnedSql } from './return-attribution';
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
 
 /**
@@ -10,7 +9,9 @@ import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-m
  * ⭐ LOT 하나의 판정(`return-attribution.ts` `latestWorkOrderIssues` · `return-lots.ts`)과 «같은 규칙»을 공장 전체에 SQL 로 건다:
  *    W/O 경로(출고 요청 WORK_ORDER) · 전기·취소 안 됨 · 출고 시각, 같으면 라인 id 가 가장 늦은 라인이 그 LOT 의 귀속 출고이고,
  *    반납 대상은 정상·불량 자재 LOT 이다. 한쪽을 바꾸면 다른 쪽도 바꾼다 — e2e 가 LOT 조회와 목록이 같은 W/O·양을 내는지 본다.
- *    그 출고 뒤에 넘긴 LOT 은 받은 W/O 것으로 선다 — `issued_at`·`issue_qty` 가 넘김 시각·받은 양이 된다(`holdingOf` 와 같은 뜻).
+ *    그 출고 뒤에 넘긴 LOT 은 보낸 W/O 와 받은 W/O 가 함께 가진다(#489 · `holdingsOf` 와 같은 뜻) — 가진 W/O 마다 줄이 서고,
+ *    `issued_at`·`issue_qty` 는 가지게 된 시각·가진 양, 반납 가능 양은 가진 양 − 그 W/O 귀속 반납(최종 마감 W/O 들은 귀속 없음 반납을 순서대로 나눠 진다)이다.
+ *    LOT 라인 남은 양으로 줄마다 자르는 상한이라 등록(`holdingCaps`)보다 클 수 있다 — 품목 여지로 자르는 서비스가 이 값을 상한으로만 쓴다.
  */
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
@@ -23,6 +24,8 @@ export interface OpenReturnLot {
 
 /** 반납 가능 양 > 0 인 LOT 과 그 귀속 출고 — `where` 는 `o`(이 CTE 의 줄)에 거는 조건. */
 function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
+  // 그 출고 «등록» 뒤의 살아 있는 넘김(`issueCandidates` 와 같은 조건).
+  const transferred = Prisma.sql`t.lot_id = latest.lot_id AND t.kind_code = 'TRANSFER' AND t.cancelled_at IS NULL AND t.created_at > latest.issue_created_at`;
   return Prisma.sql`
     WITH latest AS (
       SELECT DISTINCT ON (gil.lot_id) gil.lot_id, gil.goods_issue_line_id, gil.issue_qty, gi.issued_at, gi.created_at AS issue_created_at, mir.work_order_id,
@@ -35,61 +38,77 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
          ${plantId === null ? Prisma.empty : Prisma.sql`AND l.plant_id = ${plantId}`}
        ORDER BY gil.lot_id, gi.issued_at DESC, gil.goods_issue_line_id DESC
     ), held AS (
-      SELECT latest.lot_id, latest.goods_issue_line_id, COALESCE(ht.to_work_order_id, latest.work_order_id) AS work_order_id,
-             COALESCE(ht.created_at, latest.issued_at) AS issued_at, COALESCE(ht.qty, latest.issue_qty) AS issue_qty, ht.created_at AS held_since,
-             latest.material_item_id, latest.material_item_code, latest.material_item_name
+      SELECT latest.lot_id, latest.goods_issue_line_id, latest.issue_qty AS line_qty, h.work_order_id, h.issued_at, h.issue_qty,
+             latest.material_item_id, latest.material_item_code, latest.material_item_name,
+             (h.work_order_id = latest.work_order_id) AS issuer,
+             EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = h.work_order_id) AS finalized,
+             COALESCE((SELECT SUM(r.return_qty) FROM production.material_return_line r
+                        WHERE r.goods_issue_line_id = latest.goods_issue_line_id AND r.work_order_id = h.work_order_id), 0) AS own_returned,
+             COALESCE((SELECT SUM(r.return_qty) FROM production.material_return_line r
+                        WHERE r.goods_issue_line_id = latest.goods_issue_line_id AND r.work_order_id IS NULL), 0) AS unattributed,
+             COALESCE((SELECT SUM(r.return_qty) FROM production.material_return_line r
+                        WHERE r.goods_issue_line_id = latest.goods_issue_line_id), 0) AS line_returned
         FROM latest
-        LEFT JOIN LATERAL (${holdingTransferSql(Prisma.sql`latest.lot_id`, Prisma.sql`latest.issue_created_at`)}) ht ON true
-    ), open AS (
-      SELECT held.*, held.issue_qty - ${returnedSql(Prisma.sql`held.goods_issue_line_id`, Prisma.sql`held.held_since`)} AS returnable
+        CROSS JOIN LATERAL (
+          SELECT x.work_order_id, MAX(x.at) AS issued_at, SUM(x.qty) AS issue_qty FROM (
+            SELECT latest.work_order_id, latest.issued_at AS at, latest.issue_qty AS qty
+            UNION ALL
+            SELECT t.to_work_order_id, t.created_at, t.qty FROM production.work_order_close_adjustment t WHERE ${transferred}
+            UNION ALL
+            SELECT t.work_order_id, NULL, -t.qty FROM production.work_order_close_adjustment t WHERE ${transferred}
+          ) x GROUP BY x.work_order_id
+        ) h
+       WHERE h.issue_qty > 0
+    ), shared AS (
+      -- 귀속 없음 반납(최종 마감 뒤)은 마감 W/O 들이 「가장 늦게 받은 W/O 먼저 · 출고 W/O 마지막」 순서로 나눠 진다(holdingCaps 와 같다).
+      SELECT held.*, CASE WHEN finalized THEN GREATEST(issue_qty - own_returned, 0) ELSE 0 END AS absorbable,
+             COALESCE(SUM(CASE WHEN finalized THEN GREATEST(issue_qty - own_returned, 0) ELSE 0 END)
+               OVER (PARTITION BY lot_id ORDER BY issuer, issued_at DESC, work_order_id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS absorbed_before
         FROM held
+    ), open AS (
+      SELECT shared.lot_id, shared.goods_issue_line_id, shared.work_order_id, shared.issued_at, shared.issue_qty,
+             shared.material_item_id, shared.material_item_code, shared.material_item_name,
+             -- 줄마다 LOT 라인 남은 양으로만 자른다 — 가진 W/O 들의 합을 순서대로 자르는 것(holdingCaps 의 left)은 등록이 한다.
+             LEAST(
+               shared.issue_qty - shared.own_returned - LEAST(shared.absorbable, GREATEST(shared.unattributed - shared.absorbed_before, 0)),
+               shared.line_qty - shared.line_returned
+             ) AS returnable
+        FROM shared
     )
     SELECT o.* FROM open o WHERE o.returnable > 0 AND ${where}`;
 }
 
 export interface WorkOrderRow {
   work_order_id: bigint; work_order_no: string; item_id: bigint; item_code: string; item_name: string;
-  process_name: string | null; line_name: string | null; last_issued_at: Date; lot_count: bigint; total: bigint;
+  process_name: string | null; line_name: string | null;
   process_name_vi: string | null; line_name_vi: string | null;
-  /** 나간 자재 요약 — 가장 최근 출고 LOT 의 자재 품목(출고 시각이 같으면 품목 코드 오름차순 첫 품목)과 서로 다른 자재 품목 수. */
-  material_item_id: bigint; material_item_code: string; material_item_name: string; material_item_count: bigint;
 }
 
-/** §2 — 반납 남은 LOT 이 있는 W/O, 최근 출고 순(같으면 W/O id 역순). `q` 는 W/O 번호 일부. */
+/**
+ * §2 — 반납 남은 LOT 이 있는 W/O 후보와 그 LOT 전부, 미발행 LOT. `q` 는 W/O 번호 일부.
+ * LOT 상한만 본 후보다 — 실적으로 다 쓴 W/O·LOT 은 서비스가 품목 여지로 한 번 더 거르고, 그 뒤에 줄 세우고 자른다(#489).
+ */
 export async function returnWorkOrders(
-  db: Db, plantId: bigint | null, q: string | undefined, page: { skip: number; take: number },
-): Promise<{ rows: WorkOrderRow[]; unprinted: Map<bigint, number> }> {
-  const rows = await db.$queryRaw<WorkOrderRow[]>`
-    WITH o AS (${openLotsSql(plantId, Prisma.sql`true`)}),
-         wo AS (SELECT work_order_id, MAX(issued_at) AS last_issued_at, COUNT(*) AS lot_count,
-                       COUNT(DISTINCT material_item_id) AS material_item_count
-                  FROM o GROUP BY work_order_id),
-         -- 다 반납한 LOT 은 o 에 없다 ⇒ 대표 품목·품목 수에서 저절로 빠진다(2026-11-28 사용자 결정).
-         top AS (SELECT DISTINCT ON (work_order_id) work_order_id, material_item_id, material_item_code, material_item_name
-                   FROM o ORDER BY work_order_id, issued_at DESC, material_item_code ASC)
-    SELECT wo.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
-           p.name_vi AS process_name_vi, ln.name_vi AS line_name_vi,
-           wo.last_issued_at, wo.lot_count, COUNT(*) OVER () AS total,
-           top.material_item_id, top.material_item_code, top.material_item_name, wo.material_item_count
-      FROM wo
-      JOIN top ON top.work_order_id = wo.work_order_id
-      JOIN production.work_order w ON w.work_order_id = wo.work_order_id
+  db: Db, plantId: bigint | null, q: string | undefined,
+): Promise<{ rows: WorkOrderRow[]; lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
+  // W/O 번호 일부는 LOT 을 읽을 때 건다 — 품목 여지(W/O 마다 센다)를 셀 후보를 줄인다.
+  const byNo = q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order qw
+      WHERE qw.work_order_id = o.work_order_id AND qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, byNo)}`;
+  const ids = [...new Set(lots.map((lot) => lot.work_order_id))];
+  const rows = ids.length === 0 ? [] : await db.$queryRaw<WorkOrderRow[]>`
+    SELECT w.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
+           p.name_vi AS process_name_vi, ln.name_vi AS line_name_vi
+      FROM production.work_order w
       JOIN mdm.item i ON i.item_id = w.item_id
       LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = w.routing_operation_id
       LEFT JOIN mdm.process p ON p.process_id = ro.process_id
       LEFT JOIN mdm.production_line ln ON ln.production_line_id = w.production_line_id
-     WHERE ${q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`w.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`}
-     ORDER BY wo.last_issued_at DESC, wo.work_order_id DESC
-     LIMIT ${page.take} OFFSET ${page.skip}`;
-  const ids = rows.map((row) => row.work_order_id);
-  const lots = ids.length === 0 ? [] : await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ANY(${ids}::bigint[])`)}`;
-  const unprintedLots = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));
-  const unprinted = new Map<bigint, number>();
-  for (const lot of lots.filter((row) => unprintedLots.has(row.lot_id))) unprinted.set(lot.work_order_id, (unprinted.get(lot.work_order_id) ?? 0) + 1);
-  return { rows, unprinted };
+     WHERE w.work_order_id = ANY(${ids}::bigint[])`;
+  return { rows, lots, unprinted: await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id)) };
 }
 
-/** §3 — 그 W/O 가 지금 가진(가장 최근 출고 · 그 뒤에 넘겼으면 받은 W/O) 반납 가능 LOT. 미발행 먼저, 그 안에서 출고(넘김) 시각·LOT id 순. */
+/** §3 — 그 W/O 가 지금 가진(가장 최근 출고 · 넘겼으면 보낸 W/O 와 받은 W/O 모두) 반납 가능 LOT. 미발행 먼저, 그 안에서 출고(넘김) 시각·LOT id 순. */
 export async function returnWorkOrderLots(db: Db, plantId: bigint | null, workOrderId: bigint): Promise<{ lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
   const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ${workOrderId}`)}`;
   const unprinted = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));

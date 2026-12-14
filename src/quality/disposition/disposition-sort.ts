@@ -100,15 +100,14 @@ export class DispositionSortService {
   private async allocate(source: SortSource, lotIds: readonly number[]): Promise<SortNumbers> {
     const at = new Date();
     const day = localDate(at, source.timezone);
-    const utcDay = at.toISOString().slice(0, 10);
     const copies = await copiedResults(this.prisma as unknown as Tx, source.inspectionRequestId, lotIds.map((lotId) => BigInt(lotId)));
     const resultNos: string[] = [];
-    for (let index = 0; index < copies.length; index += 1) resultNos.push(await this.numbering.next('INSPECTION_RESULT', null, utcDay));
+    for (let index = 0; index < copies.length; index += 1) resultNos.push(await this.numbering.next('INSPECTION_RESULT', null, day));
     return {
       at,
       inboundLotNo: await this.numbering.next('INBOUND_LOT', source.plantId, day),
       requestNo: await this.numbering.next('INSPECTION_REQUEST', source.plantId, day),
-      nonconformanceNo: await this.numbering.next('NONCONFORMANCE', null, utcDay),
+      nonconformanceNo: await this.numbering.next('NONCONFORMANCE', null, day),
       resultNos,
     };
   }

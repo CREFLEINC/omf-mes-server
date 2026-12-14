@@ -98,7 +98,7 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     expect(await requested(to.orderId)).toBe(30);
   });
 
-  it('대기 중에 넘겨받은 양은 배포 때 빼고 배정한다 — X 50 중 30 을 받았으면 25 봉지 하나, 50 을 다 받았으면 지시서 없이 배포된다', async () => {
+  it('대기 중에 넘겨받은 양은 배포 때 뺀다 — X 50 중 30 을 받았으면 남은 20 을 맡고 25 봉지 하나가 나갈 차례, 50 을 다 받았으면 지시서 없이 배포된다', async () => {
     const s = await fx.scene();
     /** 보내는 W/O — 창고에서 가장 오래된 LOT(100)을 통째로 출고받는다. */
     const sender = async (created: string) => {
@@ -128,7 +128,10 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     await handOver(first.workOrderId, part.workOrderId, first.lot.lotId, 30).expect(201);
     expect(await release(part.requestId)).toBe(true);
     const [order] = await orders(part.requestId);
-    expect((await fx.lines(Number(order.picking_order_id))).map((line) => line.planned_qty.toNumber())).toEqual([25]);
+    // 지시서는 줄 없이 남은 20 만 맡고, 지금 완료하면 25 봉지 하나가 나간다.
+    expect(await fx.lines(Number(order.picking_order_id))).toEqual([]);
+    const preview = (await fx.preview(Number(order.picking_order_id)).expect(200)).body;
+    expect([preview.items[0].requestedQty, preview.lots.map((lot: { qty: number }) => lot.qty)]).toEqual([20, [25]]);
 
     const second = await sender('2026-09-01T00:00:00Z');
     const whole = await waiting();

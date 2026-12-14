@@ -113,6 +113,8 @@ export interface EnsureMaterialLotsInput {
   businessDate: string;
   /** 주면 그 P/O 라인 몫만 만든다 — P/O 별 라벨 발행(사용자 2026-11-30). */
   purchaseOrderLineId?: number;
+  /** 주면 입고창고(SL_CD)가 이 코드이거나 없는 라인만 본다 — 창고가 지정된 POP 단말(사용자 2026-12-13·14). */
+  storageLocationCode?: string | null;
 }
 
 export interface EnsureMaterialLotsResult {
@@ -183,7 +185,7 @@ export function materialLotComboKey(supplierId: bigint | number, itemId: bigint 
 /** 만들지 않고 계산만 — 목록의 「만들 수 있는 수」도 이것을 쓴다. */
 export async function planMaterialLotsWithin(
   tx: Tx,
-  input: Pick<EnsureMaterialLotsInput, 'plantId' | 'supplierId' | 'itemId' | 'businessDate'>,
+  input: Pick<EnsureMaterialLotsInput, 'plantId' | 'supplierId' | 'itemId' | 'businessDate' | 'storageLocationCode'>,
 ): Promise<MaterialLotComboPlan> {
   const plan = (await planMaterialLotCombosWithin(tx, input)).get(materialLotComboKey(input.supplierId, input.itemId));
   if (plan === undefined) throw new Error('고른 조합의 계산이 없다');
@@ -208,7 +210,7 @@ interface LineOutstandingRow {
  */
 export async function planMaterialLotCombosWithin(
   tx: Tx,
-  scope: { plantId: number; businessDate: string; supplierId?: number; itemId?: number },
+  scope: { plantId: number; businessDate: string; supplierId?: number; itemId?: number; storageLocationCode?: string | null },
 ): Promise<Map<string, MaterialLotComboPlan>> {
   const narrow = (supplier: Prisma.Sql, item: Prisma.Sql) => Prisma.sql`
     ${scope.supplierId === undefined ? Prisma.empty : Prisma.sql`AND ${supplier} = ${scope.supplierId}`}
@@ -221,6 +223,8 @@ export async function planMaterialLotCombosWithin(
         JOIN mdm.item i ON i.item_id = pol.item_id AND i.base_uom_id = pol.uom_id
        WHERE po.plant_id = ${scope.plantId} AND po.status_code NOT IN ('CLOSED', 'CANCELLED') AND pol.cancelled_at IS NULL
              ${narrow(Prisma.sql`po.supplier_id`, Prisma.sql`pol.item_id`)}
+             ${scope.storageLocationCode == null ? Prisma.empty
+               : Prisma.sql`AND (pol.erp_storage_location_code IS NULL OR pol.erp_storage_location_code = ${scope.storageLocationCode})`}
        ORDER BY po.order_date, po.purchase_order_no, pol.line_no`,
     // 받은 양에 아직 들어가지 않은 자동 LOT — 대기(미출력·출력됨), 또는 받았지만 입하 마감 전. 마감되면 `received_qty` 로 넘어간다.
     tx.$queryRaw<LineOutstandingRow[]>`

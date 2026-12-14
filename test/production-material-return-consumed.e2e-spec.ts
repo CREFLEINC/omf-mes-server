@@ -101,6 +101,15 @@ describe('반납 입고 — 실적으로 쓴 양 (e2e)', () => {
     const listed = await fx.http().get(`/api/production/material-returns/work-orders/${half.workOrderId}/lots`).set('Cookie', fx.cookie).expect(200);
     expect(contractValidator(CONTRACT, 'GET /production/material-returns/work-orders/{workOrderId}/lots')(listed.body)).toBe(true);
     expect(listed.body.items.map((lot: { returnableQty: number; suggestedQty: number }) => [lot.returnableQty, lot.suggestedQty])).toEqual([[60, 50]]);
+    // W/O 로 찾기 목록도 같은 셈으로 거른다(#489) — 다 쓴 W/O 는 목록에 없고, 남은 W/O 는 LOT 1건으로 나온다.
+    const found = async (workOrderId: bigint) => {
+      const { work_order_no: q } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+      const response = await fx.http().get('/api/production/material-returns/work-orders').query({ q }).set('Cookie', fx.cookie).expect(200);
+      expect(contractValidator(CONTRACT, 'GET /production/material-returns/work-orders')(response.body)).toBe(true);
+      return [response.body.page.total, ...response.body.items.map((row: { workOrderId: number; returnableLotCount: number }) => [row.workOrderId, row.returnableLotCount])];
+    };
+    expect(await found(wo.workOrderId)).toEqual([0]);
+    expect(await found(half.workOrderId)).toEqual([1, [Number(half.workOrderId), 1]]);
   });
 
   it('최종 마감 뒤에는 현장 반납으로 적고 아직 가져오지 않은 양만 받는다 — 귀속 없음 반납도 여지에서 빠져 두 번 받지 않는다(남는 건 허용 10 뿐)', async () => {

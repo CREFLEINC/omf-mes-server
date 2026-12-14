@@ -848,7 +848,8 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     const { lineId, warehouses } = await setup({ A: [['X', 100]] });
     const nextWeek = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 1, 8) });
     await fx.release(nextWeek).expect(200);
-    const nextWeek2 = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 2, 8) });
+    // 부족은 출고 작업일이 늦은 요청부터 생긴다 — 오늘 요일과 상관없이 nextWeek 보다 늦게 둔다.
+    const nextWeek2 = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X50', productionDate: fx.nextWeekday('P1', 1, 15) });
     await fx.release(nextWeek2).expect(200);
     const urgent = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X20', productionDate: fx.nextWeekday('P1', 1) });
 

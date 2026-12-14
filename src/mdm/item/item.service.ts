@@ -11,6 +11,7 @@ import { itemIqcReady } from '../../quality/inspection-plan/confirmed-version';
 import { ensureItemIqcPlan } from '../../quality/inspection-plan/item-iqc-plan-sync';
 import { Editability, ReferenceQuery, assertCodeValues, optional, referencePage, referenceWhere } from '../../common/master';
 import { itemPlantWhere } from './item-plant';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `Item` 과 동형. 위(ERP 원본)와 아래(MES 확장)를 화면이 나눠 그린다. */
 interface ItemView {
@@ -381,7 +382,7 @@ async function assertPackageDefault(
 /**
  * 기본 단위로 바꾼 LOT 크기 ÷ 패키징 수가 소수 6자리 안에서 딱 떨어지는가 — 자동 생성(`material-lot-po-plan` packageSizeOf)과 같은 셈.
  * 보관 단위 = 기본 단위면 위의 소수 1자리 규칙으로 이미 충분하고, 환산이 없으면 볼 것이 없어 통과시킨다.
- * 환산 유효일은 저장하는 날(UTC)로 본다 — 품목은 공장에 매이지 않는다.
+ * 환산 유효일은 저장하는 날(현장 날짜)로 본다 — 품목은 공장에 매이지 않는다.
  */
 async function baseSizeDivides(
   prisma: Prisma.TransactionClient,
@@ -390,7 +391,7 @@ async function baseSizeDivides(
   size: Prisma.Decimal,
   count: number,
 ): Promise<boolean> {
-  const table = await loadStockUomTable(prisma, [BigInt(itemId)], new Date().toISOString().slice(0, 10));
+  const table = await loadStockUomTable(prisma, [BigInt(itemId)], siteToday());
   const converted = toStockUom(table, BigInt(itemId), storageUomId, size);
   if (converted.source === null || converted.stockQty === null) return true;
   const perPackage = converted.stockQty.dividedBy(count).toDecimalPlaces(6);

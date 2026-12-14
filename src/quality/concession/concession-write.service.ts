@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { releaseInspectionHoldsWithin } from '../disposition/disposition-hold-release';
 import { dispositionProgressCode } from '../disposition/disposition-rollup';
 import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 처분 판정에 남는 유형 — 특채로 정리된 수량이 부적합의 «남은 수량»에서 빠진다. */
 const CONCESSION_DISPOSITION = 'CONCESSION';
@@ -86,7 +87,7 @@ export class ConcessionWriteService {
     assertQtyPrecision('approvedQty', body.approvedQty, uom.decimal_scale);
 
     // ⛔ 채번은 트랜잭션을 «열기 전»이다(코어 규약) — 특채 번호는 LOT 마다 하나.
-    const today = new Date().toISOString().slice(0, 10);
+    const today = siteToday();
     const concessionNos: string[] = [];
     for (let i = 0; i < targets.length; i += 1) concessionNos.push(await this.numbering.next('CONCESSION', null, today));
 

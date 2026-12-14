@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { GoodsIssueLineCreate, REGISTERED, lineTargetErrors } from './goods-issue-rules';
 import { GOODS_ISSUE_LINE_INCLUDE, GoodsIssueLineView, goodsIssueLineView } from './goods-issue-view';
 import { APPROVAL_TYPE, TARGET_TYPE } from './goods-issue.service';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /**
  * 치환에서 살아 남는 라인의 `line_no` 를 잠시 밀어 두는 폭. 1↔2 맞바꾸기가
@@ -182,12 +183,10 @@ export class GoodsIssueUpdateService {
 
     // ⛔ 채번은 `$transaction` 을 «열기 전»에 부른다 — 열린 트랜잭션 안에서 부르면 이 요청이
     //    커넥션을 둘 쥐고, 동시 요청이 풀을 채우면 P2024 로 죽는다(P/O :288 그대로).
-    // ⚠ 기간키가 UTC 라 하노이(UTC+7) 00:00–07:00 의 상신은 «전날» 번호를 받는다. 이 표는
-    //   `business_date` 를 안 실어 C-8 자리가 아니다 — AP 번호의 날짜를 현지 영업일로 읽지 말 것.
     const approvalRequestNo = await this.numbering.next(
       'APPROVAL_REQUEST',
       null,
-      new Date().toISOString().slice(0, 10),
+      siteToday(),
     );
 
     const approvalRequestId = await this.prisma.$transaction(async (tx) => {

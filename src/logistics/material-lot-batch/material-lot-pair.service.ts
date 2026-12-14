@@ -8,6 +8,7 @@ import {
 } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialLotTabService, type MaterialLotTab, type MaterialLotTabRowView } from './material-lot-tab.service';
+import { lineInWarehouseSql, lotInWarehouseSql, terminalWarehouseCode, type TerminalWarehouseCode } from './terminal-warehouse-line';
 
 export interface MaterialLotPairQuery {
   plantId: number;
@@ -95,10 +96,14 @@ export function materialLotDefaultsView(item: DefaultsItem, table: StockUomTable
 export class MaterialLotPairService {
   constructor(private readonly prisma: PrismaService, private readonly tabs: MaterialLotTabService) {}
 
-  async pairs(query: MaterialLotPairQuery): Promise<{ items: MaterialLotPairView[]; page: PageMeta; summary: { unprintedCount: number } }> {
+  /** `terminalWarehouseId` 를 주면(창고가 지정된 POP) 조합·수·탭 숫자 모두 그 창고 라인 몫만 본다 — P/O 표(#1423)와 같은 규칙. */
+  async pairs(query: MaterialLotPairQuery, terminalWarehouseId: bigint | null = null): Promise<{
+    items: MaterialLotPairView[]; page: PageMeta; summary: { unprintedCount: number };
+  }> {
     const page = pageRequest(query);
     const plant = query.plantId;
-    const base = this.pairSql(plant, query.q, query.supplierId);
+    const warehouseCode = await terminalWarehouseCode(this.prisma, terminalWarehouseId);
+    const base = this.pairSql(plant, query.q, warehouseCode, query.supplierId);
     // POP 품목 표(공급사로 거름)는 최근 발행이 오래된 품목부터, 발행 이력 없는 품목은 맨 뒤(사용자 2026-11-24 · 시안 6판).
     // 전체 기준으로 줄 세운 뒤 쪽을 나눈다. W-01-14(공급사 거르기 없음)는 할 일 있는 조합 먼저 그대로.
     const order = query.supplierId === undefined
@@ -110,10 +115,11 @@ export class MaterialLotPairService {
       this.prisma.$queryRaw<{ n: bigint }[]>`
         SELECT count(*) AS n FROM trace.lot l
          WHERE l.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
-           AND NOT EXISTS (SELECT 1 FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL})`,
+           AND NOT EXISTS (SELECT 1 FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL})
+           ${lotInWarehouseSql(warehouseCode)}`,
     ]);
     return {
-      items: await this.pairViews(plant, rows),
+      items: await this.pairViews(plant, rows, warehouseCode),
       page: { page: page.page, size: page.size, total: Number(counted.total) },
       summary: { unprintedCount: Number(summary.n) },
     };
@@ -123,10 +129,13 @@ export class MaterialLotPairService {
    * POP 첫째 칸 공급사(세 칸 맞춤, 계약 §1a) — pairs 와 같은 조합 셋(같은 `q`)을 공급사로 묶는다.
    * 수는 쪽 안 공급사들의 조합을 pairs 와 같은 계산으로 더한다(만들지 않는다). 정렬은 할 일 있는 조합이 있는 공급사 먼저, 그다음 공급사 코드.
    */
-  async suppliers(query: Omit<MaterialLotPairQuery, 'supplierId'>): Promise<{ items: MaterialLotSupplierView[]; page: PageMeta }> {
+  async suppliers(
+    query: Omit<MaterialLotPairQuery, 'supplierId'>, terminalWarehouseId: bigint | null = null,
+  ): Promise<{ items: MaterialLotSupplierView[]; page: PageMeta }> {
     const page = pageRequest(query);
     const plant = query.plantId;
-    const base = this.pairSql(plant, query.q);
+    const warehouseCode = await terminalWarehouseCode(this.prisma, terminalWarehouseId);
+    const base = this.pairSql(plant, query.q, warehouseCode);
     const [[counted], suppliers] = await Promise.all([
       this.prisma.$queryRaw<{ total: bigint }[]>`SELECT count(DISTINCT supplier_id) AS total FROM (${base}) f`,
       this.prisma.$queryRaw<SupplierRow[]>`
@@ -136,7 +145,7 @@ export class MaterialLotPairService {
     const supplierIds = suppliers.map((row) => row.supplier_id);
     const rows = supplierIds.length === 0 ? []
       : await this.prisma.$queryRaw<PairRow[]>`SELECT * FROM (${base}) f WHERE supplier_id IN (${Prisma.join(supplierIds)})`;
-    const views = await this.pairViews(plant, rows);
+    const views = await this.pairViews(plant, rows, warehouseCode);
     const total = new Map<number, { unprinted: number; creatable: number; supplier: MaterialLotPairView['supplier'] }>();
     for (const view of views) {
       const sum = total.get(view.supplier.supplierId) ?? { unprinted: 0, creatable: 0, supplier: view.supplier };
@@ -158,7 +167,7 @@ export class MaterialLotPairService {
    * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
    * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·최근 발행·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
    */
-  private pairSql(plant: number, q: string | undefined, supplierId?: number): Prisma.Sql {
+  private pairSql(plant: number, q: string | undefined, warehouseCode: TerminalWarehouseCode, supplierId?: number): Prisma.Sql {
     const needle = q?.trim() ? `%${q.trim()}%` : null;
     return Prisma.sql`
       WITH combos AS (
@@ -167,12 +176,13 @@ export class MaterialLotPairService {
         UNION SELECT po.supplier_id, pol.item_id FROM logistics.purchase_order_line pol
                 JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
                WHERE po.plant_id = ${plant} AND po.status_code NOT IN ('CLOSED', 'CANCELLED')
-                 AND pol.cancelled_at IS NULL AND pol.received_qty < pol.ordered_qty
+                 AND pol.cancelled_at IS NULL AND pol.received_qty < pol.ordered_qty ${lineInWarehouseSql(warehouseCode)}
       ), batch_lots AS (
         SELECT b.supplier_id, b.item_id, l.lifecycle_status_code,
                (SELECT max(d.issued_at) FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL}) AS issued_at
           FROM trace.lot l JOIN trace.material_lot_batch b ON b.material_lot_batch_id = l.source_id
          WHERE b.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
+               ${lotInWarehouseSql(warehouseCode)}
       ), stats AS (
         SELECT supplier_id, item_id,
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NULL)::int AS unprinted,
@@ -185,6 +195,7 @@ export class MaterialLotPairService {
           JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
           JOIN mdm.item i ON i.item_id = pol.item_id AND i.base_uom_id = pol.uom_id
          WHERE po.plant_id = ${plant} AND po.status_code NOT IN ('CLOSED', 'CANCELLED') AND pol.cancelled_at IS NULL
+           ${lineInWarehouseSql(warehouseCode)}
            AND pol.ordered_qty - pol.received_qty > coalesce((
                  SELECT sum(l.initial_qty)
                    FROM trace.material_lot_po_plan p JOIN trace.lot l ON l.lot_id = p.lot_id
@@ -206,7 +217,7 @@ export class MaterialLotPairService {
              OR i.item_code ILIKE ${needle} OR i.item_name ILIKE ${needle})`}`;
   }
 
-  private async pairViews(plantId: number, rows: PairRow[]): Promise<MaterialLotPairView[]> {
+  private async pairViews(plantId: number, rows: PairRow[], warehouseCode: TerminalWarehouseCode): Promise<MaterialLotPairView[]> {
     if (rows.length === 0) return [];
     const businessDate = await this.tabs.plantToday(plantId);
     const supplierIds = [...new Set(rows.map((row) => row.supplier_id))];
@@ -218,7 +229,9 @@ export class MaterialLotPairService {
           default_package_count: true, default_package_uom_id: true, uom: { select: { uom_code: true } },
           default_package_uom: { select: { uom_code: true } } } }),
       // 기본값 없는 조합도 라인마다 LOT 하나를 만들 수 있어 모든 줄을 계산한다 — 줄마다 따로 읽지 않고 한 번에(공급사 하나면 그 공급사만).
-      planMaterialLotCombosWithin(this.prisma, { plantId, businessDate, supplierId: supplierIds.length === 1 ? Number(supplierIds[0]) : undefined }),
+      planMaterialLotCombosWithin(this.prisma, {
+        plantId, businessDate, supplierId: supplierIds.length === 1 ? Number(supplierIds[0]) : undefined, storageLocationCode: warehouseCode,
+      }),
     ]);
     const table = await loadStockUomTable(this.prisma, items.map((item) => item.item_id), businessDate);
     const supplierOf = new Map(suppliers.map((row) => [row.partner_id, row]));

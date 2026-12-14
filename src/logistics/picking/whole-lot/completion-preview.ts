@@ -64,9 +64,9 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
       demands: requestLines.filter((l) => l.requested_qty.gt(0)).map((l) => ({ lineNo: l.line_no, itemId: l.item_id, uomId: l.uom_id, qty: l.requested_qty })),
     });
     const recommended = new Set(lines.filter((l) => l.recommended).map((l) => `${l.lot_id}:${l.location_id}`));
-    drafts = allocation.orders.flatMap((o) => o.lines).map((l) => ({
+    drafts = mergeByLotLocation(allocation.orders.flatMap((o) => o.lines).map((l) => ({
       lotId: l.lotId, locationId: l.locationId, itemId: l.itemId, qty: l.plannedQty, recommended: recommended.has(`${l.lotId}:${l.locationId}`),
-    }));
+    })));
   }
   const items = itemIds.map((itemId) => {
     const issue = drafts.filter((d) => d.itemId === itemId).reduce((s, d) => s.plus(d.qty), ZERO);
@@ -80,7 +80,7 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
 }
 
 /** 다른 열린 지시서가 집은(출고 전) 이 창고의 LOT — 다시 배정에서 뺀다(I-1). */
-async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: OrderHead): Promise<bigint[]> {
+export async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: Pick<OrderHead, 'picking_order_id' | 'warehouse_id'>): Promise<bigint[]> {
   const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
     SELECT DISTINCT pl.lot_id FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
@@ -89,6 +89,20 @@ async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: OrderHea
              JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
             WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0)`;
   return rows.map((row) => row.lot_id);
+}
+
+/**
+ * 배정은 잔액 행마다 한 줄이라 같은 (LOT, 위치)에 정상·검사 대기 두 행이 있으면 두 줄이 된다. 집기는 그 위치를 줄 하나(합계)로
+ * 집으므로 같은 모양으로 합친다 — 안 합치면 피킹 없는 완료가 집은 뒤 token 대조에서 늘 COMPLETION_CHANGED 다.
+ */
+function mergeByLotLocation(drafts: Draft[]): Draft[] {
+  const merged = new Map<string, Draft>();
+  for (const d of drafts) {
+    const key = `${d.lotId}:${d.locationId}`;
+    const seen = merged.get(key);
+    merged.set(key, seen === undefined ? d : { ...seen, qty: seen.qty.plus(d.qty) });
+  }
+  return [...merged.values()];
 }
 
 export function tokenOf(mode: string, drafts: readonly Draft[], version: number): string {

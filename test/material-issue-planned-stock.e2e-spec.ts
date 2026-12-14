@@ -56,7 +56,7 @@ describe('출고 예정 재고 (e2e)', () => {
 
   /** 피킹(집음)과 출고 전기가 잔액·피킹 줄에 남기는 결과를 그대로 옮긴다. */
   async function pickAndIssue(requestLineId: bigint, at: { warehouseId: bigint }, qty: number, issue: boolean) {
-    const line = await prisma.picking_line.findFirstOrThrow({ where: { material_issue_request_line_id: requestLineId } });
+    const line = await fx.pickingLineFor(requestLineId);
     await prisma.picking_line.update({ where: { picking_line_id: line.picking_line_id }, data: { picked_qty: { increment: qty } } });
     const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: at.warehouseId, lot_id: line.lot_id } });
     await prisma.inventory_balance.update({

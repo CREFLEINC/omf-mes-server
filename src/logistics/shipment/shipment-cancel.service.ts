@@ -30,6 +30,7 @@ import {
   restorePicksWithin,
 } from './shipment-cancel-unsent';
 import { ShipmentDetailView } from './shipment-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /**
  * 출하 취소 둘 — `:request-cancel`(결재 상신) · `:cancel`(승인 뒤 실행). 화면 `W-04-12`.
@@ -86,7 +87,7 @@ export class ShipmentCancelService {
     const approvalRequestNo = await this.numbering.next(
       APPROVAL_DOCUMENT_TYPE,
       null,
-      new Date().toISOString().slice(0, 10),
+      siteToday(),
     );
     await this.prisma.$transaction(async (tx) => {
       const locked = await lockShipment(tx, shipmentId);
