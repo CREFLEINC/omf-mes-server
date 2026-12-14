@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
 
@@ -20,6 +21,15 @@ export interface InboundLotPoAllocationView {
   erpPurchaseOrderNo: string | null;
   qty: number;
   excessQty: number;
+}
+
+/** 계약 `InboundLotCustomsMissingLine` — 배정된 외자 P/O 라인 중 통관번호가 빈 라인. */
+export interface InboundLotCustomsMissingLineView {
+  purchaseOrderLineId: number;
+  erpPurchaseOrderNo: string;
+  lineNo: number;
+  itemCode: string;
+  itemName: string;
 }
 
 /** 계약 `InboundLot` — 입하 LOT 한 행. */
@@ -58,6 +68,8 @@ export interface InboundLotView {
   reopened: boolean;
   finalizable: boolean;
   finalizeBlockers: FinalizeBlocker[];
+  /** 저장된 값만 본다 — 최종 마감 때 ERP 에 묻고 하나면 적으므로 `finalizable` 에는 넣지 않는다(사용자 결정 2026-12-14). */
+  customsMissing: InboundLotCustomsMissingLineView[];
   lotProgress: LotProgress;
   erpSendModeCode: string;
   versionNo: number;
@@ -79,7 +91,10 @@ const INBOUND_LOT_SELECT = {
         select: {
           purchase_order_line_id: true, allocated_qty: true,
           purchase_order_line: {
-            select: { line_no: true, ordered_qty: true, received_qty: true, purchase_order: { select: { purchase_order_no: true, order_date: true, erp_purchase_order_no: true } } },
+            select: {
+              line_no: true, ordered_qty: true, received_qty: true, erp_customs_clearance_no: true,
+              purchase_order: { select: { purchase_order_no: true, order_date: true, erp_purchase_order_no: true, erp_order_type_code: true } },
+            },
           },
         },
       },
@@ -166,6 +181,7 @@ export async function loadInboundLotViews(
       reopenBlockerCode: openBlocked ? 'OPEN_RECEIPT_EXISTS' : null, openInboundLotNo: openBlocked ? reopen.openInboundLotNo : null,
       reopened: reopened.has(row.inbound_lot_id), finalizable: finalize?.finalizable ?? false,
       finalizeBlockers: finalize?.blockers ?? [], lotProgress: finalize?.progress ?? NO_PROGRESS,
+      customsMissing: customsMissingOf(line.inbound_receipt_po_allocation, row.item),
       erpSendModeCode: row.erp_send_mode_code, versionNo: row.version_no,
     };
   });
@@ -186,6 +202,18 @@ function allocationView(row: AllocationRow): InboundLotPoAllocationView {
     erpPurchaseOrderNo: order.erp_purchase_order_no, qty: Number(row.allocated_qty),
     excessQty: Number(Prisma.Decimal.max(ZERO, row.allocated_qty.minus(room))),
   };
+}
+
+/** 외자(ERP 발주유형 PO) 라인 중 통관번호가 빈 라인 — 배정 순서로. 입하 LOT 과 P/O 라인의 품목은 같다(배정 후보가 품목으로 거른다). */
+function customsMissingOf(rows: AllocationRow[], item: { item_code: string; item_name: string }): InboundLotCustomsMissingLineView[] {
+  return rows
+    .filter((row) => row.purchase_order_line.purchase_order.erp_order_type_code === IMPORT_ORDER_TYPE
+      && row.purchase_order_line.purchase_order.erp_purchase_order_no !== null && row.purchase_order_line.erp_customs_clearance_no === null)
+    .map(allocationView).sort(byOrderAge)
+    .map((view) => ({
+      purchaseOrderLineId: view.purchaseOrderLineId, erpPurchaseOrderNo: view.erpPurchaseOrderNo as string, lineNo: view.lineNo,
+      itemCode: item.item_code, itemName: item.item_name,
+    }));
 }
 
 /** 자동 배정 순서(발주일·P/O 번호·라인 번호)로 보인다. */
