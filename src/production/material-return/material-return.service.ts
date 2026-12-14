@@ -20,7 +20,8 @@ import { FinalCloseProbe } from './final-close';
 import { MATERIAL_RETURN_LINE_INCLUDE, MaterialReturnView, materialReturnView } from './material-return-view';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_MESSAGES, RETURN_RECEIVED } from './material-return.constants';
 import { attributionOf } from './return-attribution';
-import { ReturnLotFacts, loadReturnLots, roomKey, shareRooms } from './return-lots';
+import { ReturnLotFacts, ReturnShare, loadReturnLots, roomKey, shareRooms } from './return-lots';
+import { LotRoom } from './return-room';
 import { lockReturnRooms } from './return-room-load';
 
 /** 계약 `MaterialReturnReceiveLine` — W/O 는 W/O 로 찾기 줄만, 위치는 PDA 만 싣는다. */
@@ -192,7 +193,11 @@ export class MaterialReturnService {
       const picked = line.workOrderId !== undefined && line.workOrderId !== null;
       const shares = picked ? lot.shares.filter((share) => share.holding.workOrderId === BigInt(line.workOrderId as number)) : lot.shares;
       if (shares.length === 0) {
-        errors.push(field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH));
+        // 그 LOT 을 가졌지만 실적으로 다 쓴 W/O 는 남의 W/O 가 아니라 반납할 양이 없는 것이다.
+        const holds = lot.holderIds.includes(BigInt(line.workOrderId as number));
+        errors.push(holds
+          ? field(`${at}.returnQty`, ERROR_CODE.RANGE, RETURN_MESSAGES.overConsumed('0'))
+          : field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH));
         continue;
       }
       const rooms = shareRooms(lot, shares, used);
@@ -207,17 +212,7 @@ export class MaterialReturnService {
         errors.push(field(`${at}.returnQty`, ERROR_CODE.RANGE, `소수 ${lot.decimalScale}자리까지 적을 수 있습니다.`));
         continue;
       }
-      // 가장 늦게 받은 W/O 부터 그 몫만큼 나눠 귀속한다.
-      const parts: PlannedLine['parts'] = [];
-      let left = qty;
-      for (const [index, share] of shares.entries()) {
-        const take = Prisma.Decimal.min(left, rooms[index].returnable);
-        if (take.lessThanOrEqualTo(0)) continue;
-        parts.push({ ...attributionOf(share.holding.workOrderId, share.finalized, picked), qty: take });
-        const key = roomKey(share.holding.workOrderId, lot.itemId);
-        used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(take));
-        left = left.minus(take);
-      }
+      const parts = splitByShares(qty, lot.itemId, shares, rooms, picked, used);
       const statuses = RECEIPT_STATUS_OF_LOT[lot.statusCode];
       const base = { lot, qty, parts };
       if (line.destinationLocationId === undefined || line.destinationLocationId === null) {
@@ -257,6 +252,26 @@ export class MaterialReturnService {
 }
 
 /**
+ * 반납 수량을 가진 W/O 몫으로 나눈다 — 가장 늦게 받은 W/O 부터 그 몫(`rooms`)만큼. 나눈 양은 `used` 에 더해 같은 요청의 다음 줄이
+ * 같은 W/O · 같은 품목 여지를 다시 쓰지 않게 한다. 반납 줄은 이 몫마다 하나씩 생긴다(요청 줄 하나 → 반납 줄 여럿).
+ */
+function splitByShares(
+  qty: Prisma.Decimal, itemId: bigint, shares: readonly ReturnShare[], rooms: readonly LotRoom[], picked: boolean, used: Map<string, Prisma.Decimal>,
+): PlannedLine['parts'] {
+  const parts: PlannedLine['parts'] = [];
+  let left = qty;
+  for (const [shareIndex, share] of shares.entries()) {
+    const take = Prisma.Decimal.min(left, rooms[shareIndex].returnable);
+    if (take.lessThanOrEqualTo(0)) continue;
+    parts.push({ ...attributionOf(share.holding.workOrderId, share.finalized, picked), qty: take });
+    const key = roomKey(share.holding.workOrderId, itemId);
+    used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(take));
+    left = left.minus(take);
+  }
+  return parts;
+}
+
+/**
  * 원장 줄 — 받는 위치로 들어오는 입고(`to` 만)다. #362 전 출고분은 귀속 출고 라인의 도착 위치에 그 LOT 재고가 남아 있으면
  * 그 재고(쓸 수 있는 양까지)를 빼서 옮기고, 남는 양만 입고한다(R-3). 옮기는 몫의 상태·소유는 그 잔액 행 그대로다.
  */
@@ -289,6 +304,8 @@ async function postingLinesOf(tx: Prisma.TransactionClient, line: PlannedLine): 
 /**
  * 적치 대기(`PUTAWAY_STAGING`)로 받은 줄마다 `PENDING` 적치 지시 하나(창고 전체로 받은 줄은 없음)(2026-11-28 사용자 결정) — 생산창고 입고(M-01-09 `createPutawayTasks`)와 같은 모양:
  * 원천 = 반납 줄, 출발 = 적치 대기(받은 위치), 수량 = 반납 수량, 둘 곳은 읽을 때 보관 품목으로 계산, 담당자 없음.
+ * 요청 줄이 W/O 몫마다 반납 줄 여럿으로 나뉘어도(#489) 지시는 요청 줄마다 하나다 — 수량은 요청 줄 전부(실물은 한 덩어리),
+ * 원천은 그 요청 줄의 첫 반납 줄(`lineIds`).
  * PDA 「적치·입고 완료」의 기존 완료 API 가 적치 대기에 남은 그 LOT 만큼 옮긴다(입고 전표가 없는 원천 갈래).
  */
 async function createPutawayTasks(

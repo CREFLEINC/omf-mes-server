@@ -85,6 +85,17 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
       const caps = (finalized: bigint[]) => holdingCaps(issue, holdingsOf(issue), new Set(finalized)).map((c) => [c.holding.workOrderId, c.cap.toNumber()]);
       expect(caps([])).toEqual([[20n, 15], [10n, 66]]);
       expect(caps([20n])).toEqual([[20n, 11], [10n, 70]]);
+      // 둘 다 최종 마감이어도 귀속 없음 반납 4 는 한 번만 뺀다 — 늦게 받은 W/O 부터 진다.
+      expect(caps([20n, 10n])).toEqual([[20n, 11], [10n, 70]]);
+    });
+
+    it('귀속 없음 반납은 마감 W/O 가 가진 몫까지만 지고 남는 것은 다음 마감 W/O 가 진다', () => {
+      const issue = only({
+        transfers: [transfer(10n, 20n, 20, 3)],
+        returns: [{ workOrderId: 20n, qty: D(5) }, { workOrderId: null, qty: D(25) }],
+      });
+      const caps = holdingCaps(issue, holdingsOf(issue), new Set([20n, 10n])).map((c) => [c.holding.workOrderId, c.cap.toNumber()]);
+      expect(caps).toEqual([[20n, 0], [10n, 90]]);
     });
   });
 

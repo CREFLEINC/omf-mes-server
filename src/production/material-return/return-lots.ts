@@ -29,6 +29,8 @@ export interface ReturnLotFacts {
   issue: WorkOrderIssue;
   /** 그 LOT 을 가진 W/O 들 — 귀속 순서(가장 늦게 받은 W/O 먼저, 출고 W/O 마지막). 반납 여지가 없는 몫은 빠진다. */
   shares: ReturnShare[];
+  /** 그 LOT 을 지금 가진 W/O 전부 — 반납 여지가 없어 `shares` 에서 빠진 W/O 도 있다(고른 W/O 가 남의 것인지 가린다). */
+  holderIds: bigint[];
   /** 먼저 귀속될 W/O — LOT 조회가 보이는 W/O. */
   holder: Holding;
   /** 몫들을 합친 받는 상한과 남은 양 참고값(`return-room.ts`). */
@@ -93,7 +95,7 @@ export async function loadReturnLots(
       lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, statusCode: lot.status_code,
       itemId: lot.item.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name,
       uomId: lot.uom.uom_id, uomCode: lot.uom.uom_code, decimalScale: lot.uom.decimal_scale,
-      issue, shares, holder: shares[0].holding, finalized: shares[0].finalized,
+      issue, shares, holderIds: held.map((holding) => holding.workOrderId), holder: shares[0].holding, finalized: shares[0].finalized,
       returnable: open.reduce((acc, room) => acc.plus(room.returnable), ZERO),
       suggested: open.reduce((acc, room) => acc.plus(room.suggested), ZERO),
     });

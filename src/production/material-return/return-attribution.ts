@@ -9,7 +9,8 @@ import { ATTRIBUTION, AttributionCode } from './material-return.constants';
  * - 출고 → W/O 경로: core 공용 조각 `ISSUE_REQUEST_PATH`(`core/material-issue/work-order-issues.ts` · 017·020 과 같다). 피킹 지시는 출고 요청 하나 = W/O 하나이고 부분 출고는 분할 LOT 이
  *   되므로(008) 현장에 나간 LOT 하나는 W/O 하나의 것이다.
  * - 가장 최근 = 전기된(취소 안 된) W/O 경로 라인 중 출고 시각, 같으면 라인 id 가 가장 늦은 것.
- * - 반납 가능 양 = 그 라인 수량 − `goods_issue_line_id` 가 그 라인인 반납 줄 합(귀속 없음 줄 포함 — 그 출고 뒤의 반납이다).
+ * - LOT 전체의 반납 가능 양 = 그 라인 수량 − `goods_issue_line_id` 가 그 라인인 반납 줄 합(귀속 없음 줄 포함 — 그 출고 뒤의 반납이다).
+ *   가진 W/O 마다의 상한은 `holdingCaps`.
  * - W/O 자재 넘김(사용자 결정 2026-12-10 · #489): 그 출고 뒤에 LOT 을 넘기면 보낸 W/O 와 받은 W/O 가 «함께» 가진다 —
  *   보낸 W/O 는 출고 − 보낸 양, 받은 W/O 는 받은 양(− 또 넘긴 양). 가진 W/O 마다 반납 가능 양은 가진 양 − 그 W/O 귀속 반납이고,
  *   LOT 하나를 반납하면 가장 늦게 받은 W/O 부터 나눠 귀속한다(`holdingsOf` 순서). 재고가 나온 자리(출고 창고·도착 위치)는 출고 라인 그대로다.
@@ -93,15 +94,21 @@ export function holdingsOf(issue: WorkOrderIssue): Holding[] {
 export interface HoldingCap { holding: Holding; cap: Prisma.Decimal }
 
 /**
- * 가진 W/O 마다 LOT 상한 = 가진 양 − 그 W/O 귀속 반납. 최종 마감 W/O 는 귀속 없음 반납도 뺀다(마감 뒤 반납은 귀속이 없다 —
- * 마감 W/O 가 둘이면 둘 다 빼 적게 잡는다). 모두 합쳐도 출고량 − 그 라인 반납 전부를 넘지 않게 `holdingsOf` 순서로 자른다.
+ * 가진 W/O 마다 LOT 상한 = 가진 양 − 그 W/O 귀속 반납. 귀속 없음 반납(최종 마감 뒤)은 마감 W/O 들이 `holdingsOf` 순서로
+ * 나눠 진다 — 마감 W/O 가 둘이어도 한 번만 뺀다(반납 등록이 같은 순서로 몫을 나눈다). 모두 합쳐도 출고량 − 그 라인 반납 전부를
+ * 넘지 않게 같은 순서로 자른다. W/O 로 찾기 SQL(`return-work-orders.ts` `openLotsSql`)이 같은 규칙을 건다.
  */
 export function holdingCaps(issue: WorkOrderIssue, holdings: readonly Holding[], finalized: ReadonlySet<bigint>): HoldingCap[] {
   const sum = (rows: IssueCandidate['returns']) => rows.reduce((acc, row) => acc.plus(row.qty), ZERO);
-  const unattributed = sum(issue.returns.filter((row) => row.workOrderId === null));
+  let unattributed = sum(issue.returns.filter((row) => row.workOrderId === null));
   let left = returnableQty(issue.issueQty, sum(issue.returns));
   return holdings.map((holding) => {
-    const own = sum(issue.returns.filter((row) => row.workOrderId === holding.workOrderId)).plus(finalized.has(holding.workOrderId) ? unattributed : ZERO);
+    let own = sum(issue.returns.filter((row) => row.workOrderId === holding.workOrderId));
+    if (finalized.has(holding.workOrderId)) {
+      const absorbed = Prisma.Decimal.min(unattributed, returnableQty(holding.qty, own));
+      own = own.plus(absorbed);
+      unattributed = unattributed.minus(absorbed);
+    }
     const cap = Prisma.Decimal.min(returnableQty(holding.qty, own), left);
     left = left.minus(cap);
     return { holding, cap };

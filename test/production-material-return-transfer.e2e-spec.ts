@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { materialLotLabelQty } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { remainingQty } from '../src/production/work-order/close-adjustment/close-adjustment-rules';
 import { loadIssuedLots } from '../src/production/work-order/issued-lots';
@@ -104,9 +105,26 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect([await fx.attributedSum(a.workOrderId, lot.lotId), await fx.attributedSum(b.workOrderId, lot.lotId)]).toEqual([50, 20]);
     expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 30]);
     expect(await lotsOf(b)).toEqual([]);
+    // B 는 아직 그 LOT 을 가졌지만 몫을 다 반납했다 — 남의 W/O(WORK_ORDER_MISMATCH)가 아니라 반납할 양이 없는 것(RANGE · 반납 가능 0)이다.
+    const spent = await fx.receive([{ lotId: lot.lotId, returnQty: 1, workOrderId: b.workOrderId }]).expect(400);
+    expect(spent.body.errors[0]).toMatchObject({ field: 'lines[0].returnQty', code: 'RANGE' });
+    expect(spent.body.errors[0].message).toContain('반납 가능 0');
     // 최종 마감 셈이 읽는 값 — 두 W/O 가 자기 반납만 빼고, 남은 양 합이 PDA 반납 가능 양과 같다.
     expect(await tally(a, lot.lotId)).toEqual([100, 0, 20, 50, 30]);
     expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 20, 0]);
+  });
+
+  it('W/O 마다 나뉜 반납 한 건의 라벨 수량은 그 반납 줄들의 합이다 — 재고가 없을 때 마지막 줄 하나만 찍지 않는다', async () => {
+    const a = await fx.workOrder();
+    const b = await fx.workOrder();
+    const lot = await fx.lot('A');
+    await fx.issue(lot.lotId, 100, a.workOrderId);
+    await handOver(a, b, lot.lotId, 20);
+    const split = await fx.receive([{ lotId: lot.lotId, returnQty: 25 }]).expect(201);
+    expect((await fx.returnLines(split.body.materialReturnId)).map((line) => Number(line.return_qty))).toEqual([20, 5]);
+    // 반납한 실물이 다른 곳으로 다 나가 재고가 없을 때 — 라벨은 마지막 반납 한 건의 수량(25)이다.
+    await prisma.inventory_balance.updateMany({ where: { lot_id: lot.lotId }, data: { on_hand_qty: 0 } });
+    expect(Number((await materialLotLabelQty(prisma, [lot.lotId])).get(lot.lotId))).toBe(25);
   });
 
   it('받은 W/O 가 또 넘기면 세 W/O 가 함께 가지고, 넘김이 취소되면 앞 W/O 로 돌아온다 — 다시 출고된 LOT 은 그 전 출고 때의 넘김을 보지 않는다', async () => {
