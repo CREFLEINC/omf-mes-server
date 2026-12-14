@@ -96,6 +96,8 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
       });
       const caps = holdingCaps(issue, holdingsOf(issue), new Set([20n, 10n])).map((c) => [c.holding.workOrderId, c.cap.toNumber()]);
       expect(caps).toEqual([[20n, 0], [10n, 90]]);
+      // 품목 여지도 떠안은 양만 뺀다(`return-room-load` held) — 25 를 15 · 10 으로 나눠 진다.
+      expect(holdingCaps(issue, holdingsOf(issue), new Set([20n, 10n])).map((c) => [c.holding.workOrderId, c.absorbed.toNumber()])).toEqual([[20n, 15], [10n, 10]]);
     });
   });
 

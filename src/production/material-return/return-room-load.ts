@@ -6,7 +6,7 @@ import { expectedConsumption } from '../work-order/expected-consumption';
 import { loadResults } from '../work-order/final-close-load';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
-import { issueCandidates, holdingsOf, latestWorkOrderIssues } from './return-attribution';
+import { holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues } from './return-attribution';
 import { ItemRoom, RoomLot, itemReturnRoom } from './return-room';
 
 type Db = Prisma.TransactionClient;
@@ -49,13 +49,15 @@ export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readon
   });
   const lots = issued.lots.filter((lot) => itemIds.includes(lot.itemId));
   const latest = latestWorkOrderIssues(await issueCandidates(db, lots.map((lot) => lot.lotId)));
-  const finalized = (await finalizedWorkOrderIds(db, [workOrderId])).has(workOrderId);
-  // 이 W/O 가 그 LOT 을 지금 가졌으면 그 출고 라인의 이 W/O 귀속 반납(최종 마감이면 귀속 없음 반납 포함).
+  const holders = [...new Set([...latest.values()].flatMap((issue) => holdingsOf(issue).map((h) => h.workOrderId)))];
+  const finalized = await finalizedWorkOrderIds(db, holders);
+  // 이 W/O 가 그 LOT 을 지금 가졌으면 그 출고 라인의 이 W/O 귀속 반납 + 최종 마감이면 이 W/O 가 떠안은 귀속 없음 반납
+  // (마감 W/O 가 둘이어도 `holdingCaps` 순서로 나눠 한 번만 센다).
   const held = (lotId: bigint) => {
     const issue = latest.get(lotId);
-    if (issue === undefined || !holdingsOf(issue).some((h) => h.workOrderId === workOrderId)) return ZERO;
-    return issue.returns.filter((row) => row.workOrderId === workOrderId || (finalized && row.workOrderId === null))
-      .reduce((acc, row) => acc.plus(row.qty), ZERO);
+    const mine = issue === undefined ? undefined : holdingCaps(issue, holdingsOf(issue), finalized).find((c) => c.holding.workOrderId === workOrderId);
+    if (issue === undefined || mine === undefined) return ZERO;
+    return issue.returns.filter((row) => row.workOrderId === workOrderId).reduce((acc, row) => acc.plus(row.qty), mine.absorbed);
   };
 
   const rooms = new Map<bigint, ItemRoom | null>();

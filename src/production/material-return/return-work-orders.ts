@@ -91,7 +91,10 @@ export interface WorkOrderRow {
 export async function returnWorkOrders(
   db: Db, plantId: bigint | null, q: string | undefined,
 ): Promise<{ rows: WorkOrderRow[]; lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`true`)}`;
+  // W/O 번호 일부는 LOT 을 읽을 때 건다 — 품목 여지(W/O 마다 센다)를 셀 후보를 줄인다.
+  const byNo = q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order qw
+      WHERE qw.work_order_id = o.work_order_id AND qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, byNo)}`;
   const ids = [...new Set(lots.map((lot) => lot.work_order_id))];
   const rows = ids.length === 0 ? [] : await db.$queryRaw<WorkOrderRow[]>`
     SELECT w.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
@@ -101,11 +104,8 @@ export async function returnWorkOrders(
       LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = w.routing_operation_id
       LEFT JOIN mdm.process p ON p.process_id = ro.process_id
       LEFT JOIN mdm.production_line ln ON ln.production_line_id = w.production_line_id
-     WHERE w.work_order_id = ANY(${ids}::bigint[])
-       ${q === undefined || q === '' ? Prisma.empty : Prisma.sql`AND w.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`}`;
-  const kept = new Set(rows.map((row) => row.work_order_id));
-  const mine = lots.filter((lot) => kept.has(lot.work_order_id));
-  return { rows, lots: mine, unprinted: await unprintedSplitLotIds(db, mine.map((lot) => lot.lot_id)) };
+     WHERE w.work_order_id = ANY(${ids}::bigint[])`;
+  return { rows, lots, unprinted: await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id)) };
 }
 
 /** §3 — 그 W/O 가 지금 가진(가장 최근 출고 · 넘겼으면 보낸 W/O 와 받은 W/O 모두) 반납 가능 LOT. 미발행 먼저, 그 안에서 출고(넘김) 시각·LOT id 순. */

@@ -193,11 +193,12 @@ export class MaterialReturnService {
       const picked = line.workOrderId !== undefined && line.workOrderId !== null;
       const shares = picked ? lot.shares.filter((share) => share.holding.workOrderId === BigInt(line.workOrderId as number)) : lot.shares;
       if (shares.length === 0) {
-        // 그 LOT 을 가졌지만 실적으로 다 쓴 W/O 는 남의 W/O 가 아니라 반납할 양이 없는 것이다.
-        const holds = lot.holderIds.includes(BigInt(line.workOrderId as number));
-        errors.push(holds
-          ? field(`${at}.returnQty`, ERROR_CODE.RANGE, RETURN_MESSAGES.overConsumed('0'))
-          : field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH));
+        // 그 LOT 을 가졌지만 몫이 0 인 W/O 는 남의 W/O 가 아니라 반납할 양이 없는 것이다 — 자기 몫을 다 반납했으면 LOT 상한,
+        // 아니면 실적으로 쓴 양 문구(등록의 RANGE 와 같은 갈래).
+        const cap = lot.holderCaps.get(BigInt(line.workOrderId as number));
+        errors.push(cap === undefined
+          ? field(`${at}.workOrderId`, 'WORK_ORDER_MISMATCH', RETURN_MESSAGES.WORK_ORDER_MISMATCH)
+          : field(`${at}.returnQty`, ERROR_CODE.RANGE, (cap.lessThanOrEqualTo(0) ? RETURN_MESSAGES.overReturnable : RETURN_MESSAGES.overConsumed)('0')));
         continue;
       }
       const rooms = shareRooms(lot, shares, used);

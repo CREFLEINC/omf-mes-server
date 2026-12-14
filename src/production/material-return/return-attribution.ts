@@ -87,11 +87,16 @@ export function holdingsOf(issue: WorkOrderIssue): Holding[] {
   }
   const last = (h: Holding) => (h.workOrderId === issue.workOrderId ? 1 : 0);
   return [...held.values()].filter((h) => h.qty.greaterThan(0))
-    .sort((a, b) => last(a) - last(b) || b.since.getTime() - a.since.getTime());
+    // 같은 시각이면 W/O id 역순 — W/O 로 찾기 SQL(`openLotsSql`)의 순서와 같다.
+    .sort((a, b) => last(a) - last(b) || b.since.getTime() - a.since.getTime() || (a.workOrderId < b.workOrderId ? 1 : -1));
 }
 
 /** 가진 W/O 하나의 LOT 상한. */
-export interface HoldingCap { holding: Holding; cap: Prisma.Decimal }
+export interface HoldingCap {
+  holding: Holding; cap: Prisma.Decimal;
+  /** 이 W/O(최종 마감)가 떠안은 귀속 없음 반납 — 품목 여지도 이만큼만 뺀다. 마감 아니면 0. */
+  absorbed: Prisma.Decimal;
+}
 
 /**
  * 가진 W/O 마다 LOT 상한 = 가진 양 − 그 W/O 귀속 반납. 귀속 없음 반납(최종 마감 뒤)은 마감 W/O 들이 `holdingsOf` 순서로
@@ -103,15 +108,12 @@ export function holdingCaps(issue: WorkOrderIssue, holdings: readonly Holding[],
   let unattributed = sum(issue.returns.filter((row) => row.workOrderId === null));
   let left = returnableQty(issue.issueQty, sum(issue.returns));
   return holdings.map((holding) => {
-    let own = sum(issue.returns.filter((row) => row.workOrderId === holding.workOrderId));
-    if (finalized.has(holding.workOrderId)) {
-      const absorbed = Prisma.Decimal.min(unattributed, returnableQty(holding.qty, own));
-      own = own.plus(absorbed);
-      unattributed = unattributed.minus(absorbed);
-    }
-    const cap = Prisma.Decimal.min(returnableQty(holding.qty, own), left);
+    const own = sum(issue.returns.filter((row) => row.workOrderId === holding.workOrderId));
+    const absorbed = finalized.has(holding.workOrderId) ? Prisma.Decimal.min(unattributed, returnableQty(holding.qty, own)) : ZERO;
+    unattributed = unattributed.minus(absorbed);
+    const cap = Prisma.Decimal.min(returnableQty(holding.qty, own.plus(absorbed)), left);
     left = left.minus(cap);
-    return { holding, cap };
+    return { holding, cap, absorbed };
   });
 }
 

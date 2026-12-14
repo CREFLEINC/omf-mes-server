@@ -28,8 +28,8 @@ interface LotFact {
   uom: { uom_id: bigint; uom_code: string; decimal_scale: number };
 }
 
-/** W/O 로 찾기의 품목 여지 계산을 한 번에 몇 W/O 씩 돌릴지 — DB 연결을 다 쓰지 않을 만큼. */
-const ROOM_CONCURRENCY = 4;
+/** W/O 로 찾기의 품목 여지 계산을 한 번에 몇 W/O 씩 돌릴지 — DB 연결(기본 풀)을 다 쓰지 않을 만큼. */
+const ROOM_CONCURRENCY = 8;
 
 /** 계약 `MaterialReturnWorkOrder`(§2). */
 export interface MaterialReturnWorkOrder {

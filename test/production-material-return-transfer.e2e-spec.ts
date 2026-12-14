@@ -108,7 +108,8 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     // B 는 아직 그 LOT 을 가졌지만 몫을 다 반납했다 — 남의 W/O(WORK_ORDER_MISMATCH)가 아니라 반납할 양이 없는 것(RANGE · 반납 가능 0)이다.
     const spent = await fx.receive([{ lotId: lot.lotId, returnQty: 1, workOrderId: b.workOrderId }]).expect(400);
     expect(spent.body.errors[0]).toMatchObject({ field: 'lines[0].returnQty', code: 'RANGE' });
-    expect(spent.body.errors[0].message).toContain('반납 가능 0');
+    // 실적이 아니라 자기 몫을 다 반납해 0 이다 — LOT 상한 문구.
+    expect(spent.body.errors[0].message).toBe('출고된 양보다 많이 반납할 수 없습니다 (반납 가능 0)');
     // 최종 마감 셈이 읽는 값 — 두 W/O 가 자기 반납만 빼고, 남은 양 합이 PDA 반납 가능 양과 같다.
     expect(await tally(a, lot.lotId)).toEqual([100, 0, 20, 50, 30]);
     expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 20, 0]);
@@ -169,5 +170,9 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     ]);
     // 마감 W/O 몫은 귀속이 없어도 받은 양만큼만 받는다 — 남은 것은 보낸 W/O 몫.
     expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 70]);
+    // 보낸 W/O 도 최종 마감되면 — 귀속 없음 반납 20 은 B 가 이미 떠안았다. A 에서 다시 빼지 않아 LOT 상한·품목 여지 모두 70 이다.
+    await fx.finalize(a.workOrderId);
+    expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 70]);
+    expect(await lotsOf(a)).toEqual([[Number(lot.lotId), 80, 70, expect.any(Number)]]);
   });
 });
