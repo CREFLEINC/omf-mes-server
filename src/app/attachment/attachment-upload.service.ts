@@ -26,13 +26,14 @@ type TargetType = keyof typeof MISSING_TARGET;
 /**
  * 대상 종류마다 올릴 수 있는 화면 권한(omf-all-around#58) — 오퍼레이션 권한표는 `POST /app/attachments` 하나라
  * 종류를 가리지 않는다. 창고 도면·공지는 종전 `W-CO-08`, 검사 문서는 IQC(`W-01-01`)·OQC(`W-04-03`) 판정 화면.
+ * PQC 검사 등록·조회(`W-03-11`)는 검사 의뢰·결과에만 붙인다 — LOT 첨부는 IQC·OQC 몫이다(omf-all-around#493).
  */
 const TARGET_PERMISSIONS: Record<TargetType, readonly string[]> = {
   WAREHOUSE: ['W-CO-08'],
   NOTICE: ['W-CO-08'],
   LOT: ['W-01-01', 'W-04-03'],
-  INSPECTION_RESULT: ['W-01-01', 'W-04-03'],
-  INSPECTION_REQUEST: ['W-01-01', 'W-04-03'],
+  INSPECTION_RESULT: ['W-01-01', 'W-04-03', 'W-03-11'],
+  INSPECTION_REQUEST: ['W-01-01', 'W-04-03', 'W-03-11'],
 };
 const INT64_MAX = 2n ** 63n - 1n;
 /** 계약 `Attachment.contentType` 이 100자다(물리 칸은 150). */
