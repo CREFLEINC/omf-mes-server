@@ -55,7 +55,7 @@ export const OUTBOUND_ITEMS: readonly OutboundItem[] = [
     name: '자재 소모·기타출고',
     interfaceCode: IF_OTHER_ISSUE,
     locked: false,
-    sendTimingNote: 'W/O 출고·마감 채움·폐기·재고조정 감소를 전기할 때 거래마다 보냅니다.',
+    sendTimingNote: 'W/O 자재 소모는 W/O 최종 마감 때 한 번, 마감 채움·폐기·재고조정 감소는 전기할 때 거래마다 보냅니다.',
   },
   {
     code: 'STOCK_TRANSFER',

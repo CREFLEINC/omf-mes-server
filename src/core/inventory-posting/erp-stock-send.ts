@@ -60,3 +60,26 @@ export async function enqueueStockSend(
     });
   }
 }
+
+/** W/O 최종 마감 소모 송신의 대상 — W/O 하나(사용자 결정 2026-12-14). */
+export const CONSUMPTION_SEND_TARGET = 'WORK_ORDER';
+
+/** 키는 원장 송신(원장 id)과 겹치지 않게 대상 유형을 붙인다. */
+export function finalConsumptionKey(workOrderId: bigint): string {
+  return outboxMessageKey(IF_OTHER_ISSUE, `${CONSUMPTION_SEND_TARGET}:${workOrderId}`);
+}
+
+/**
+ * W/O 최종 마감 때 그 W/O 의 자재 소모를 기타출고 송신에 넣는다 — 최종 마감 트랜잭션 안에서(사용자 결정 2026-12-14).
+ * 무엇을 보낼지(출고 때 이미 보낸 W/O 인가 · 실제 소모)는 보낼 때 정한다 — 최종 마감 뒤에는 넘김·반납이 그 W/O 에 붙지 않아
+ * 값이 바뀌지 않는다.
+ */
+export async function enqueueFinalConsumption(tx: Prisma.TransactionClient, outbox: OutboxService, workOrderId: bigint): Promise<void> {
+  await outbox.enqueue(tx, {
+    interfaceCode: IF_OTHER_ISSUE,
+    messageKey: finalConsumptionKey(workOrderId),
+    targetTypeCode: CONSUMPTION_SEND_TARGET,
+    targetId: workOrderId,
+    payload: {},
+  });
+}

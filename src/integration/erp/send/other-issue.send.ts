@@ -1,3 +1,4 @@
+import { CONSUMPTION_SEND_TARGET } from '../../../core/inventory-posting';
 import { IF_OTHER_ISSUE } from '../../../core/outbox';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
@@ -5,17 +6,14 @@ import { RowDraft } from '../outbound-rows';
 import { OTHER_ISSUE } from '../rcv-tables';
 import { relayDateTime } from './relay-time';
 import { StockLedger, cancelRows, readLedger, stockDrafts } from './stock-ledger';
-
-/** 무엇으로 나갔나 — ERP 수불유형과, 생산 소모면 그 ERP W/O. */
-interface Purpose {
-  movType: string;
-  orderNo: string | null;
-}
+import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work-order-consumption';
 
 /**
  * 기타출고(`T_IF_RCV_OTHER_ISSUE_KO324`) — 창고에서 빠지기만 한 원장 거래 하나(`IF-OTHER-ISSUE-SEND`)를 품목마다 한 행으로.
  * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시 I01 · W/O 마감 채움 I03 · 폐기 I96 ·
  * 재고조정 감소 — 정기 실사 차이 I91, 그 밖 I90.
+ * - W/O 피킹 출고는 W/O 최종 마감 때 실제 소모로 한 번 보낸다(대상 W/O · 2026-12-14 사용자 결정 · `work-order-consumption.ts`).
+ *   출고 때 이미 보낸 W/O 만 끝까지 출고 때 보낸다.
  * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 나간 것(반제품은 ERP 에 없다) ·
  *   ERP W/O 없는 W/O 의 소모(생산입고와 같다).
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
@@ -25,6 +23,7 @@ export function otherIssueBuilder(prisma: PrismaService): OutboundBuilder {
 }
 
 async function build(prisma: PrismaService, message: OutboundMessage): Promise<RowDraft[]> {
+  if (message.targetTypeCode === CONSUMPTION_SEND_TARGET) return finalConsumptionRows(prisma, message.targetId);
   const ledger = await readLedger(prisma, message);
   if (ledger.reversalOf !== null) return cancelRows(prisma, OTHER_ISSUE, IF_OTHER_ISSUE, ledger.reversalOf);
   if (ledger.reversed) return [];
@@ -94,7 +93,10 @@ async function issuePurpose(prisma: PrismaService, goodsIssueId: bigint): Promis
   }
   if (issue.issue_type_code !== 'PRODUCTION') return null;
   const workOrderId = await issuedWorkOrder(prisma, issue.source_document_type_code, issue.source_document_id);
-  return workOrderId === null ? null : consumption(prisma, workOrderId, 'I01');
+  if (workOrderId === null) return null;
+  // 피킹 출고는 최종 마감 때 보낸다 — 출고 때 이미 보낸 W/O 만 출고 때 계속 보낸다. 백플러시는 실적이라 그대로다.
+  if (issue.source_document_type_code === 'PICKING_ORDER' && !(await sentPerIssue(prisma, [workOrderId])).has(workOrderId)) return null;
+  return consumption(prisma, workOrderId, 'I01');
 }
 
 /** 생산 출고가 어느 W/O 의 것인가 — 피킹(자재 출고요청)이나 flowtrack 실적(백플러시). */
@@ -117,16 +119,4 @@ async function issuedWorkOrder(prisma: PrismaService, sourceType: string, source
     select: { work_order_id: true },
   });
   return request.work_order_id;
-}
-
-/** W/O 의 ERP W/O. 없으면 보낼 곳이 없다. 취소된 ERP W/O 면 보내지 않고 사람이 보게 남긴다(생산입고와 같다). */
-async function consumption(prisma: PrismaService, workOrderId: bigint, movType: string): Promise<Purpose | null> {
-  const workOrder = await prisma.work_order.findUniqueOrThrow({
-    where: { work_order_id: workOrderId },
-    select: { production_plan: { select: { production_order: { select: { erp_order_no: true, status_code: true } } } } },
-  });
-  const order = workOrder.production_plan?.production_order;
-  if (order?.erp_order_no === null || order?.erp_order_no === undefined) return null;
-  if (order.status_code === 'CANCELLED') throw new Error(`ERP W/O ${order.erp_order_no} 가 취소되어 자재 소모 송신을 보류했습니다.`);
-  return { movType, orderNo: order.erp_order_no };
 }
