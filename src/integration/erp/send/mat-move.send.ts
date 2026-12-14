@@ -1,3 +1,4 @@
+import { CONSUMPTION_SEND_TARGET } from '../../../core/inventory-posting';
 import { IF_MAT_MOVE } from '../../../core/outbox';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
@@ -5,6 +6,7 @@ import { RowDraft } from '../outbound-rows';
 import { MAT_MOVE } from '../rcv-tables';
 import { relayDateTime } from './relay-time';
 import { cancelRows, readLedger, stockDrafts } from './stock-ledger';
+import { finalReturnMoveRows } from './work-order-consumption';
 
 /**
  * 재고이동(`T_IF_RCV_MAT_MOVE_KO324`) — 다른 창고로 옮긴 원장 거래 하나(`IF-MAT-MOVE-SEND`)를 품목마다 한 행으로.
@@ -13,12 +15,14 @@ import { cancelRows, readLedger, stockDrafts } from './stock-ledger';
  * - 재공창고에서 나간 것은 보내지 않는다(반제품은 ERP 에 없다).
  * - 이동유형(MOVE_TYPE)은 MES 가 정할 값이다 — 창고간이동 '1'(erp-mock 기본값). 품목은 바뀌지 않아 도착 품목은 빈 값.
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
+ * - W/O 최종 마감이 넣은 송신(대상 W/O)은 나간 창고가 아닌 창고로 반납한 양이다(`work-order-consumption.ts` · 2026-12-14 사용자 결정).
  */
 export function matMoveBuilder(prisma: PrismaService): OutboundBuilder {
   return { interfaceCode: IF_MAT_MOVE, build: (message) => build(prisma, message) };
 }
 
 async function build(prisma: PrismaService, message: OutboundMessage): Promise<RowDraft[]> {
+  if (message.targetTypeCode === CONSUMPTION_SEND_TARGET) return finalReturnMoveRows(prisma, message.targetId);
   const ledger = await readLedger(prisma, message);
   if (ledger.reversalOf !== null) return cancelRows(prisma, MAT_MOVE, IF_MAT_MOVE, ledger.reversalOf);
   if (ledger.reversed) return [];

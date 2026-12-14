@@ -13,6 +13,7 @@ import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { LockedLot, lockLot, releaseLotPicks } from './shipment-lot-release';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestLineView, ShipmentRequestLotView } from './shipment-request-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 export const LOT_NOT_REJECTED = 'LOT_NOT_REJECTED';
 const PICKED = 'PICKED';
@@ -45,7 +46,7 @@ export class ShipmentLotReplaceService {
   async replace(shipmentRequestLotId: number, actor: LogisticsWriteActor): Promise<ShipmentLotReplaceResult> {
     const now = new Date();
     // ⛔ 채번은 트랜잭션 «밖»이다(P2024). 교체가 막히면 결번이 남는다(결번 허용).
-    const nonconformanceNo = await this.numbering.next('NONCONFORMANCE', null, now.toISOString().slice(0, 10));
+    const nonconformanceNo = await this.numbering.next('NONCONFORMANCE', null, siteToday(now));
     const { requestId, lineId, created } = await this.prisma.$transaction(async (tx) => {
       const lot = await lockLot(tx, shipmentRequestLotId);
       const judged = await assertRejected(tx, lot);

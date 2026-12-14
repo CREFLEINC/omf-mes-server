@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { MATERIAL_LOT_BATCH_SOURCE, PREISSUED_LIFECYCLE, VOIDED_LIFECYCLE, parseMaterialLotNo } from '../../core/lot';
+import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 
 /** 본문 `lots[]` 한 줄 — 미리 만든 LOT(`lotId`) 또는 공급사 사전부착 라벨(`lotNo`). */
 export interface InboundLotReceiveEntry {
@@ -11,7 +12,7 @@ export interface InboundLotReceiveEntry {
   supplierLotNo?: string | null;
 }
 
-export type ReceiveRejectionCode = 'ALREADY_RECEIVED' | 'VOIDED' | 'NOT_MATERIAL_LOT';
+export type ReceiveRejectionCode = 'ALREADY_RECEIVED' | 'VOIDED' | 'NOT_MATERIAL_LOT' | 'PURCHASE_ORDER_FULLY_RECEIVED';
 
 interface ResolvedBase {
   index: number;
@@ -28,6 +29,13 @@ export type ResolvedReceiveLot = WaitingLot | LabelLot;
 
 const MATERIAL_LOT_TYPE = 'MATERIAL';
 const SUPPLIER_LOT_NO_MAX = 100;
+
+/** 자동 LOT 을 만들 때 정한 P/O 라인 — 다 받았거나 취소·닫혔으면 받기가 거절한다. */
+interface PlanLineFacts {
+  lot_id: bigint;
+  purchase_order_no: string;
+  fully_received: boolean;
+}
 
 interface LotFacts {
   lot_id: bigint;
@@ -93,7 +101,7 @@ export async function resolveReceiveLots(
   }
   const labelLots = await resolveLabels(db, labels, errors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-  rejectNotWaiting(found);
+  rejectNotWaiting(found, await readPlanLines(db, found.map(({ row }) => row.lot_id)));
 
   const batchIds = [...new Set(found.map(({ row }) => row.source_id))];
   const batches = await db.material_lot_batch.findMany({
@@ -122,6 +130,23 @@ async function readLots(
      WHERE ${byId} OR ${byNo}
      ORDER BY l.lot_id
      ${lock ? Prisma.sql`FOR UPDATE OF l` : Prisma.empty}`;
+}
+
+/**
+ * 「다 받음」 = 받은 양 ≥ 발주(초과 허용 뺌 — 라벨을 남은 양만큼 만든다 · 사용자 2026-12-14), 또는 라인 취소·P/O 닫힘.
+ * 받은 양은 입하 마감 때 배정으로 오르므로 입하 중인 다른 LOT 은 아직 세지 않는다.
+ */
+async function readPlanLines(db: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<Map<bigint, PlanLineFacts>> {
+  if (lotIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<PlanLineFacts[]>`
+    SELECT p.lot_id, po.purchase_order_no,
+           (pol.received_qty >= pol.ordered_qty OR pol.cancelled_at IS NOT NULL
+             OR po.status_code IN (${Prisma.join(CLOSED_ORDER_STATUSES)})) AS fully_received
+      FROM trace.material_lot_po_plan p
+      JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = p.purchase_order_line_id
+      JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
+     WHERE p.lot_id IN (${Prisma.join(lotIds.map((id) => Prisma.sql`${id}::bigint`))})`;
+  return new Map(rows.map((row) => [row.lot_id, row]));
 }
 
 /** 시스템에 없는 라벨 — 라벨의 품목·공급사 코드가 MES 에 있어야 한다(P-3). 수량은 라벨의 수량 칸이다. */
@@ -157,12 +182,14 @@ async function resolveLabels(
  * 대기(미리 만든 자재 관리 LOT)가 아니면 줄마다 까닭을 달아 409 — 하나라도 있으면 아무것도 등록하지 않는다.
  * 이미 등록된 LOT 은 속한 입하 LOT 의 번호·상태를 함께 싣는다 — 화면이 그 카드 없이 「어느 입하 LOT 에 이미 있는지」를 그린다.
  */
-function rejectNotWaiting(found: { index: number; row: LotFacts }[]): void {
+function rejectNotWaiting(found: { index: number; row: LotFacts }[], planOf: ReadonlyMap<bigint, PlanLineFacts>): void {
   const rejected = found.flatMap(({ index, row }) => {
-    const reasonCode = rejectionOf(row);
+    const plan = planOf.get(row.lot_id);
+    const reasonCode = rejectionOf(row) ?? (plan?.fully_received === true ? 'PURCHASE_ORDER_FULLY_RECEIVED' : null);
     return reasonCode === null ? [] : [{
       index, lotId: Number(row.lot_id), lotNo: row.lot_no, reasonCode,
       inboundLotNo: row.inbound_lot_no, inboundLotStatusCode: row.inbound_lot_status_code,
+      purchaseOrderNo: reasonCode === 'PURCHASE_ORDER_FULLY_RECEIVED' ? (plan as PlanLineFacts).purchase_order_no : null,
     }];
   });
   if (rejected.length === 0) return;
@@ -175,6 +202,7 @@ const MESSAGE: Record<ReceiveRejectionCode, string> = {
   ALREADY_RECEIVED: '이미 입하된 LOT 입니다.',
   VOIDED: '폐기된 LOT 입니다.',
   NOT_MATERIAL_LOT: '자재 관리 LOT 이 아닙니다.',
+  PURCHASE_ORDER_FULLY_RECEIVED: '이 LOT 의 P/O 는 이미 다 입하됐습니다.',
 };
 
 function rejectionOf(row: LotFacts): ReceiveRejectionCode | null {

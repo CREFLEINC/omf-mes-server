@@ -878,7 +878,7 @@
        "type": "boolean",
        "example": true
       },
-      "description": "완료 대기만 — completionBlockers 가 빈 지시서(피킹 ≥ 목표 · LOT 전부 합격·검사 불필요·생략 · 수주 라인 취소 없음 · 완료 전). false 는 거르지 않는다"
+      "description": "완료 대기만 — completionBlockers 가 빈 지시서(피킹 ≥ 목표 · LOT 전부 합격·검사 불필요·생략 · LOT 전부 열린 보류 없고 품질 상태 정상 · 수주 라인 취소 없음 · 완료 전). false 는 거르지 않는다"
      }
     ],
     "security": [
@@ -2841,8 +2841,8 @@
     "tags": [
      "shipment"
     ],
-    "summary": "피킹 LOT 빼기",
-    "description": "PDA [빼기](M-04-01) — 잘못 집은 LOT 을 지시서에서 뺀다. 한 트랜잭션에서 그 LOT 의 예약을 모두 풀고(잔액 피킹분 → 가용, 예약 released) 피킹 LOT 행을 UNPICKED(시각·작업자·사유)로 둔다. LOT 품질 상태·OQC 결과·출하 관리 코드는 바꾸지 않는다 — 같은 LOT 을 같은 지시서에 다시 집으면 그 판정이 다시 적용된다. 라인은 다시 피킹을 받는다. 근거: omf-all-around#403",
+    "summary": "피킹 취소",
+    "description": "PDA [피킹 취소](M-04-01) — 잘못 집은 LOT 의 피킹을 취소한다. 한 트랜잭션에서 그 LOT 의 예약을 모두 풀고(잔액 피킹분 → 가용, 예약 released) 피킹 LOT 행을 UNPICKED(시각·작업자·사유)로 둔다. LOT 품질 상태·OQC 결과·출하 관리 코드는 바꾸지 않는다 — 같은 LOT 을 같은 지시서에 다시 집으면 그 판정이 다시 적용된다. 라인은 다시 피킹을 받는다. 근거: omf-all-around#403",
     "parameters": [
      {
       "name": "shipmentRequestLotId",
@@ -3130,7 +3130,7 @@
      "shipment"
     ],
     "summary": "출하 완료(POP)",
-    "description": "POP P-04-07 [출하 완료] 한 번 — 한 트랜잭션에서 관문(FR-016) → 출하 «하나»(CONFIRMED 로 바로 · warehouseId null · 완료 단말·작업자) → 창고마다 내부 재고 차감 기록(goods_issue)·원장 출고 → 출하 라인·LOT 배분(예약 행마다) → 지시·수주 라인 출하 수량 → 피킹 LOT SHIPPED → 출하 OQC 확정(작성중 결과 확정·의뢰 완료·LOT 이력 C4, 생략 의뢰는 남은 LOT 에 C27) → 수주 연결 라인이 있으면 ERP 송신 적재. 같은 지시서는 한 번만 완료된다. 근거: 피처 010 FR-016~019 · R-8 ⭐ 피처 012: 사업부 안 어느 POP 에서나 완료한다 — 다른 사업부면 403 `BUSINESS_UNIT_MISMATCH`. 출하 번호는 완료한 POP 의 공장, 출고 전표는 창고마다 하나이고 번호는 그 창고의 공장 체계다(R-4). ERP 송신 행의 PLANT_CD 는 그 행 출고 전표 창고의 공장.",
+    "description": "POP P-04-07 [출하 완료] 한 번 — 한 트랜잭션에서 관문(FR-016 · 피킹 뒤 열린 보류가 걸렸거나 품질 상태가 정상이 아닌 LOT 이 있으면 `LOT_ON_HOLD` 로 막는다 — 품질팀 해제나 PDA [피킹 취소]로 푼다) → 출하 «하나»(CONFIRMED 로 바로 · warehouseId null · 완료 단말·작업자) → 창고마다 내부 재고 차감 기록(goods_issue)·원장 출고 → 출하 라인·LOT 배분(예약 행마다) → 지시·수주 라인 출하 수량 → 피킹 LOT SHIPPED → 출하 OQC 확정(작성중 결과 확정·의뢰 완료·LOT 이력 C4, 생략 의뢰는 남은 LOT 에 C27) → 수주 연결 라인이 있으면 ERP 송신 적재. 같은 지시서는 한 번만 완료된다. 근거: 피처 010 FR-016~019 · R-8 ⭐ 피처 012: 사업부 안 어느 POP 에서나 완료한다 — 다른 사업부면 403 `BUSINESS_UNIT_MISMATCH`. 출하 번호는 완료한 POP 의 공장, 출고 전표는 창고마다 하나이고 번호는 그 창고의 공장 체계다(R-4). ERP 송신 행의 PLANT_CD 는 그 행 출고 전표 창고의 공장.",
     "parameters": [
      {
       "name": "shipmentRequestId",
@@ -5348,6 +5348,10 @@
         "type": "integer",
         "example": 1
        },
+       "LOT_ON_HOLD": {
+        "type": "integer",
+        "example": 1
+       },
        "SALES_ORDER_LINE_CANCELLED": {
         "type": "integer",
         "example": 1
@@ -6690,7 +6694,7 @@
    },
    "ShipmentCompletionBlocker": {
     "type": "object",
-    "description": "출하 완료를 막는 이유(FR-016). SALES_ORDER_LINE_CANCELLED 는 「담당자에게 문의」 안내만 — 푸는 경로가 없다(FR-028b).",
+    "description": "출하 완료를 막는 이유(FR-016). SALES_ORDER_LINE_CANCELLED 는 「담당자에게 문의」 안내만 — 푸는 경로가 없다(FR-028b). LOT_ON_HOLD 는 피킹한 LOT 에 열린 보류가 있거나 품질 상태가 정상(NORMAL)이 아니다(피킹 뒤 걸린 의심 보류·클레임 등) — OQC 보류 판정(HELD)과 따로 낸다. 품질팀이 보류를 해제하거나 PDA [피킹 취소]로 그 LOT 을 빼면 풀린다.",
     "properties": {
      "code": {
       "type": "string",
@@ -6699,6 +6703,7 @@
        "NOT_INSPECTED",
        "REJECTED",
        "HELD",
+       "LOT_ON_HOLD",
        "SALES_ORDER_LINE_CANCELLED",
        "ALREADY_COMPLETED"
       ],
@@ -6712,7 +6717,7 @@
      "lotNo": {
       "type": "string",
       "example": "LOT-0001",
-      "description": "NOT_INSPECTED·REJECTED·HELD 의 LOT"
+      "description": "NOT_INSPECTED·REJECTED·HELD·LOT_ON_HOLD 의 LOT"
      },
      "warehouseName": {
       "type": "string",
@@ -8019,7 +8024,7 @@
    },
    "ShipmentLotUnpick": {
     "type": "object",
-    "description": "피킹 빼기 본문(omf-all-around#403) — 사유는 늘 보낸다. PDA 는 「잘못 스캔」을 미리 골라 둔다. 기타(OTHER)는 사유 글 필수.",
+    "description": "피킹 취소 본문(omf-all-around#403) — 사유는 늘 보낸다. PDA 는 「잘못 스캔」을 미리 골라 둔다. 기타(OTHER)는 사유 글 필수.",
     "properties": {
      "reasonCode": {
       "type": "string",
@@ -8153,7 +8158,7 @@
    },
    "ShipmentLotUnpickResult": {
     "type": "object",
-    "description": "피킹 빼기 결과 — 뺀 행(이력)과 다시 피킹을 받는 라인.",
+    "description": "피킹 취소 결과 — 취소한 행(이력)과 다시 피킹을 받는 라인.",
     "properties": {
      "unpickedLot": {
       "$ref": "#/components/schemas/ShipmentLotUnpickRecord"

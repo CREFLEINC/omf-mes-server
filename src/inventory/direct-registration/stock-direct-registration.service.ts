@@ -65,8 +65,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
   /** 등록 + 결재 상신. 결재선이 없으면 등록도 남기지 않는다(한 트랜잭션). */
   async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
-    // ⚠ 채번 기간키는 UTC 다 — 다른 결재 문서(재고조정 등)와 같은 관례라 하노이 00:00–07:00 의 상신은 «전날» 번호를 받는다.
-    const today = new Date().toISOString().slice(0, 10);
+    const today = siteToday();
     for (let attempt = 0; ; attempt += 1) {
       // ⛔ 채번은 트랜잭션을 열기 «전»에 — 채번이 자기 트랜잭션을 연다(커넥션 둘 쥐기 방지).
       const registrationNo = await this.numbering.next(STOCK_DIRECT_REGISTRATION, null, today);
@@ -104,8 +103,8 @@ export class StockDirectRegistrationService implements OnModuleInit {
     appUserId: number,
   ): Promise<StockDirectRegistrationView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
-    // 채번 기간키는 등록과 같은 UTC 관례다. 없는 등록은 아래 `lockRow` 가 404 로 낸다.
-    const today = new Date().toISOString().slice(0, 10);
+    // 없는 등록은 아래 `lockRow` 가 404 로 낸다.
+    const today = siteToday();
     const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
     // 고치면서 공장이 바뀔 수 있어 검사 생략 기록 번호도 새로 받는다(앞 번호는 결번).
     const inspectionRequestNo = await this.numbering.next(INSPECTION_REQUEST, checked.plantId, today);
@@ -147,7 +146,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
     const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
     // ⚠ 번호 없이 등록된 옛 행(#383 이전 등록)만 여기서 채번한다 — 트랜잭션 안 채번(커넥션 둘)은 이 한 번뿐이다.
     const inspectionRequestNo = row.inspection_request_no ??
-      await this.numbering.next(INSPECTION_REQUEST, checked.plantId, decidedAt.toISOString().slice(0, 10));
+      await this.numbering.next(INSPECTION_REQUEST, checked.plantId, businessDate);
     await this.postWithin(
       tx, id, row.registration_no, checked, { lotNo, inspectionRequestNo }, { businessDate, occurredAt: decidedAt }, appUserId,
     );

@@ -25,6 +25,7 @@ export * from './material-lot-label-qty';
 export * from './material-lot-supplier';
 export * from './lot-registry-batch';
 export * from './material-lot-po-plan';
+export * from './material-lot-surplus';
 export * from './material-lot-revise';
 export * from './material-lot-divide';
 export * from './lot-split';

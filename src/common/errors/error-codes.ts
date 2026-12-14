@@ -112,6 +112,7 @@ export const ERROR_CODE = {
   REPLENISHMENT_RUNNING: 'REPLENISHMENT_RUNNING',
   // 자동 보충을 「오늘부터」 켜려는데 오늘 실행 시각이 이미 지났다(409 · 「지금 한 번 실행하고 내일부터」나 「내일부터」를 고른다).
   REPLENISHMENT_RUN_TIME_PASSED: 'REPLENISHMENT_RUN_TIME_PASSED',
+  MOBILE_RELEASE_NOT_FOUND: 'MOBILE_RELEASE_NOT_FOUND',
 } as const;
 
 /** 계약에 없는 응답이라 봉투만 맞춰 내보내는 자리. 근거: 계약에 5xx 정의가 없다. */

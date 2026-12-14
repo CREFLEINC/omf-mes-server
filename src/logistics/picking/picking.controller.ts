@@ -15,7 +15,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
@@ -23,7 +23,7 @@ import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
 import { CompletionPreview } from './whole-lot/completion-preview';
-import { PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
+import { COMPLETION_IDEMPOTENCY_OPTIONS, PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
 import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
 
 /**
@@ -122,12 +122,17 @@ export class PickingController {
   @Post(':pickingOrderId\\:complete')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}:complete')
   @HttpCode(HttpStatus.OK)
-  complete(
+  async complete(
     @Req() request: Request,
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
     @Body() body: PickingCompletionBody,
   ): Promise<PickingCompletionResult> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:complete');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.completions.complete(pickingOrderId, body, actor));
+    const { body: completed } = await this.idempotency.run(
+      idempotencyContextOf(request, HttpStatus.OK),
+      () => this.completions.complete(pickingOrderId, body, actor),
+      COMPLETION_IDEMPOTENCY_OPTIONS,
+    );
+    return completed;
   }
 }

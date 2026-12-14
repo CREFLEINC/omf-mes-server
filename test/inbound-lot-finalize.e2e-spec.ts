@@ -1,5 +1,5 @@
 /**
- * 피처 005 S12 — W-01-16 입하/입고 작업 기록: 목록 칸·「마감 승인 대기」·P/O 배정 수정·최종 마감·불변(omf-all-around#254 · T097).
+ * 피처 005 S12 — W-01-16 입고 마감: 목록 칸·「마감 승인 대기」·P/O 배정 수정·최종 마감·불변(omf-all-around#254 · T097).
  * 입하 LOT 은 도우미(발행 → `:receive` → 마감 → IQC 합격)로, 입고는 입고 API 로 만든다. 처분·반품·입고 취소 요청 같은 «끝남» 재료는
  * 쓰기 경로가 무거워 직접 세운다. 응답은 ajv 로 계약 대조. 최종 마감이 적재하는 ERP 구매입고 묶음(omf-all-around#265)은 여기서 적재까지 보고, 행은 `inbound-lot-erp-send-mode.e2e-spec.ts` 가 본다.
  */
@@ -17,6 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
+import { CUSTOMS_LOOKUP, CustomsClearance, CustomsLookup } from '../src/integration/erp/customs-clearance';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import {
@@ -59,6 +60,15 @@ interface Row {
   poAllocations: { purchaseOrderLineId: number; qty: number; excessQty: number }[];
 }
 
+/** ERP 통관번호 함수 대역 — 「발주번호|라인번호」마다 돌려줄 행. `error` 면 연결 실패를 흉내 낸다. */
+const erpCustoms = new Map<string, CustomsClearance[] | 'error'>();
+const customsLookup: CustomsLookup = {
+  find: (poNo, poSeq) => {
+    const rows = erpCustoms.get(`${poNo}|${String(poSeq)}`);
+    return rows === 'error' ? Promise.reject(new Error('중계 DB 연결 끊김')) : Promise.resolve(rows ?? []);
+  },
+};
+
 interface Passed {
   inboundLotId: number;
   lots: IssuedMaterialLot[];
@@ -81,7 +91,7 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
   let fullOrderLine: bigint;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(CUSTOMS_LOOKUP).useValue(customsLookup).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
     await app.init();
@@ -445,6 +455,61 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect((await inboundLotRow(legacy)).status_code).toBe('RECEIVED');
   });
 
+  it('외자 P/O 통관번호 — 비었으면 최종 마감 전에 ERP 에 묻고 하나면 적고 마감 · 여럿이면 목록 customsMissing 에 보이고 409 CUSTOMS_CLEARANCE_REQUIRED(줄마다 안내·후보) → 고른 뒤 마감', async () => {
+    const single = (await makeOrder(ids.s18, '2026-11-01', [{ ordered: 30 }], 'PO')).lineIds[0];
+    erpCustoms.set(`${PREFIX}-ERP-${String(seq)}|1`, [{ no: 'CC-E12F-1', seq: 1 }]);
+    const singleLot = await passedLot(ids.s18, 1, 10);
+    await receiveGoods(singleLot.lots);
+    await post(finalizePath(singleLot.inboundLotId)).send({ versionNo: await versionOf(singleLot.inboundLotId) }).expect(200);
+    const filled = await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: single } });
+    expect([filled.erp_customs_clearance_no, filled.erp_customs_clearance_seq]).toEqual(['CC-E12F-1', 1]);
+
+    const multiple = (await makeOrder(ids.s19, '2026-11-01', [{ ordered: 10 }], 'PO')).lineIds[0];
+    const erpNo = `${PREFIX}-ERP-${String(seq)}`;
+    erpCustoms.set(`${erpNo}|1`, [{ no: 'CC-E12F-2', seq: 5 }, { no: 'CC-E12F-3', seq: 1 }]);
+    const multipleLot = await passedLot(ids.s19, 1, 10);
+    await receiveGoods(multipleLot.lots);
+    const version = await versionOf(multipleLot.inboundLotId);
+    // 누르기 전에도 보인다 — 저장된 값만 보고, finalizable 은 막지 않는다.
+    const before = await get(`${LOTS}/${String(multipleLot.inboundLotId)}`).expect(200);
+    expectShape(DETAIL, before.body);
+    expect(before.body).toMatchObject({ finalizable: true, customsMissing: [
+      { purchaseOrderLineId: Number(multiple), erpPurchaseOrderNo: erpNo, lineNo: 1, itemCode: `${PREFIX}-A`, itemName: '작업기록자재' },
+    ] });
+    const blocked = await post(finalizePath(multipleLot.inboundLotId)).send({ versionNo: version }).expect(409);
+    expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}:finalize', 'post', 409), blocked.body);
+    expect(blocked.body.errors).toEqual([{
+      scope: 'screen', code: 'CUSTOMS_CLEARANCE_REQUIRED',
+      message: `${erpNo} 1번 줄(${PREFIX}-A 작업기록자재)에 통관번호가 2개 있습니다. 실제로 통관된 번호 하나를 고른 뒤 다시 최종 마감하세요.`,
+    }]);
+    expect(blocked.body.details).toEqual({ customsMissing: [{
+      purchaseOrderLineId: Number(multiple), erpPurchaseOrderNo: erpNo, lineNo: 1, itemCode: `${PREFIX}-A`, itemName: '작업기록자재', result: 'MULTIPLE',
+      candidates: [{ customsClearanceNo: 'CC-E12F-2', customsClearanceSeq: 5 }, { customsClearanceNo: 'CC-E12F-3', customsClearanceSeq: 1 }],
+    }] });
+    expect((await inboundLotRow(multipleLot.inboundLotId)).status_code).toBe('RECEIVED');
+
+    await put(`/api/integration/erp-sync/purchase-order-lines/${String(multiple)}/customs-clearance`)
+      .send({ customsClearanceNo: 'CC-E12F-3', customsClearanceSeq: 1 }).expect(200);
+    const listed = await get(`${LOTS}?plantId=${String(ids.plant)}&supplierId=${String(ids.s19)}`).expect(200);
+    expectShape(LIST, listed.body);
+    expect((listed.body.items as { customsMissing: unknown[] }[]).map((row) => row.customsMissing)).toEqual([[]]);
+    await post(finalizePath(multipleLot.inboundLotId)).send({ versionNo: version }).expect(200);
+  });
+
+  it('외자 P/O 통관번호 — ERP 에 묻지 못하면 ERP_ERROR 로 안내하고, 베트남어로도 나간다', async () => {
+    await makeOrder(ids.s20, '2026-11-01', [{ ordered: 10 }], 'PO');
+    const erpNo = `${PREFIX}-ERP-${String(seq)}`;
+    erpCustoms.set(`${erpNo}|1`, 'error');
+    const lot = await passedLot(ids.s20, 1, 10);
+    await receiveGoods(lot.lots);
+    const blocked = await post(finalizePath(lot.inboundLotId)).set('Accept-Language', 'vi')
+      .send({ versionNo: await versionOf(lot.inboundLotId) }).expect(409);
+    expect(blocked.body.errors.map((error: { message: string }) => error.message)).toEqual([
+      `Hiện chưa kiểm tra được số thông quan của dòng 1 thuộc P/O ${erpNo} (${PREFIX}-A 작업기록자재) trên ERP. Hãy thử chốt cuối cùng lại sau ít phút.`,
+    ]);
+    expect(blocked.body.details.customsMissing[0]).toMatchObject({ result: 'ERP_ERROR', candidates: [] });
+  });
+
   it('R19-1 권한 — W-01-16 없으면 후보·배정 수정·최종 마감 403, 입하 LOT 조회 권한도 없으면 목록 403', async () => {
     const id = full.inboundLotId;
     await request(app.getHttpServer()).get(candidatesPath(id)).set('Cookie', viewerCookie).expect(403);
@@ -556,11 +621,14 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     return Number((await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: lineId } })).received_qty);
   }
 
-  async function makeOrder(supplier: bigint, orderDate: string, lines: { ordered: number; tolerance?: number }[]): Promise<{ lineIds: bigint[] }> {
+  async function makeOrder(
+    supplier: bigint, orderDate: string, lines: { ordered: number; tolerance?: number }[], erpOrderType?: 'PO',
+  ): Promise<{ lineIds: bigint[] }> {
     seq += 1;
     const order = await prisma.purchase_order.create({
       data: {
-        purchase_order_no: `${PREFIX}-PO-${String(seq)}`, erp_purchase_order_no: `${PREFIX}-ERP-${String(seq)}`, supplier_id: supplier, business_unit_id: ids.unit,
+        purchase_order_no: `${PREFIX}-PO-${String(seq)}`, erp_purchase_order_no: `${PREFIX}-ERP-${String(seq)}`, erp_order_type_code: erpOrderType ?? null,
+        supplier_id: supplier, business_unit_id: ids.unit,
         plant_id: ids.plant, order_date: new Date(`${orderDate}T00:00:00.000Z`), status_code: 'CONFIRMED',
       },
     });
@@ -645,7 +713,7 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     ids.itemN = (await prisma.item.create({
       data: { item_code: `${PREFIX}-N`, item_name: '작업기록무검사자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: false },
     })).item_id;
-    for (let index = 1; index <= 17; index += 1) {
+    for (let index = 1; index <= 20; index += 1) {
       ids[`s${String(index)}`] = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S${String(index)}`, partner_name: `${PREFIX} 공급사 ${String(index)}` } })).partner_id;
     }
     ids.worker = (await prisma.worker.create({

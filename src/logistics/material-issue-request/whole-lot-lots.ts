@@ -12,12 +12,13 @@ export interface WholeLotRow {
 }
 
 interface Row {
-  material_issue_request_line_id: bigint; lot_no: string; location_code: string; planned_qty: Prisma.Decimal; picked_qty: Prisma.Decimal;
-  recommended: boolean; issued_qty: Prisma.Decimal; order_picked: boolean;
+  material_issue_request_line_id: bigint; lot_no: string; location_code: string; picked_qty: Prisma.Decimal;
+  recommended: boolean; issued_qty: Prisma.Decimal;
 }
 
 /**
- * 취소 안 된 지시서의 피킹 줄 — 나갔으면 출고 수량, 집었으면 집은 수량, 피킹 0건 지시서면 추천 줄 계획 수량(출고 예정과 같은 규칙).
+ * 취소 안 된 지시서의 피킹 줄 — 나갔으면 출고 수량, 집었으면 집은 수량. 집기 전에는 줄이 없다(품목 단위 피킹 1단계 ③ — 옛 지시서의
+ * 추천 줄도 싣지 않는다).
  * 완료 기록은 요청의 가장 최근 완료 지시서.
  */
 export async function wholeLotDetail(
@@ -25,10 +26,9 @@ export async function wholeLotDetail(
   requestId: bigint,
 ): Promise<{ lots: Map<bigint, WholeLotRow[]>; completion: CompletionView | null }> {
   const rows = await db.$queryRaw<Row[]>`
-    SELECT pl.material_issue_request_line_id, l.lot_no, loc.location_code, pl.planned_qty, pl.picked_qty, pl.recommended,
+    SELECT pl.material_issue_request_line_id, l.lot_no, loc.location_code, pl.picked_qty, pl.recommended,
            COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-                      WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0) AS issued_qty,
-           EXISTS (SELECT 1 FROM logistics.picking_line o WHERE o.picking_order_id = pl.picking_order_id AND o.picked_qty > 0) AS order_picked
+                      WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0) AS issued_qty
       FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
       JOIN trace.lot l ON l.lot_id = pl.lot_id
@@ -38,8 +38,8 @@ export async function wholeLotDetail(
   const lots = new Map<bigint, WholeLotRow[]>();
   for (const row of rows) {
     const issued = new Prisma.Decimal(row.issued_qty);
-    const qty = issued.gt(0) ? issued : row.order_picked ? new Prisma.Decimal(row.picked_qty) : row.recommended ? new Prisma.Decimal(row.planned_qty) : null;
-    if (qty === null || qty.lte(0)) continue;
+    const qty = issued.gt(0) ? issued : new Prisma.Decimal(row.picked_qty);
+    if (qty.lte(0)) continue;
     const list = lots.get(row.material_issue_request_line_id) ?? [];
     list.push({ lotNo: row.lot_no, locationCode: row.location_code, qty: qty.toNumber(), recommended: row.recommended, issued: issued.gt(0) });
     lots.set(row.material_issue_request_line_id, list);

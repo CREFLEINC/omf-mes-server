@@ -1,7 +1,10 @@
+import { SHIPPABLE_LOT_STATUS } from './shipment-completion-rules';
+
 /**
  * 목록 `completionReadyOnly` 의 SQL(피처 010 · POP 찾기 「완료 대기만」) — `completionBlockers()` 가 빈 지시서를 페이지 «전»에 거른다.
  * ⚠ OQC 판정을 SQL 로 다시 적는다(`oqcLotStatuses` 의 둘째 벌) — 갈리면 「완료 대기」로 걸러진 지시서가 409 가 된다.
  *   e2e(US4-4)가 완료 대기·미검사·불합격·완료된 지시서를 함께 세워 두 벌을 대조한다.
+ * ⚠ LOT 품질 보류(`isQualityBlocked`)도 둘째 벌이다 — `shipment-complete-lot-hold` e2e 가 대조한다.
  * 바깥 별칭은 `sr` 이다(`FROM_SQL`).
  */
 
@@ -42,7 +45,13 @@ export const COMPLETION_READY_SQL = `(
                    WHERE l.shipment_request_id = sr.shipment_request_id AND x.status_code = 'PICKED'
                      AND l.shipping_inspection_required
                      AND NOT ${SKIPPED_SQL}
-                     AND coalesce(${LAST_JUDGMENT_SQL}, 'NONE') <> 'ACCEPTED'))`;
+                     AND coalesce(${LAST_JUDGMENT_SQL}, 'NONE') <> 'ACCEPTED')
+  AND NOT EXISTS (SELECT 1 FROM logistics.shipment_request_lot x
+                    JOIN logistics.shipment_request_line l ON l.shipment_request_line_id = x.shipment_request_line_id
+                    JOIN trace.lot t ON t.lot_id = x.lot_id
+                   WHERE l.shipment_request_id = sr.shipment_request_id AND x.status_code = 'PICKED'
+                     AND (t.status_code <> '${SHIPPABLE_LOT_STATUS}'
+                          OR EXISTS (SELECT 1 FROM trace.lot_hold h WHERE h.lot_id = x.lot_id AND h.released_at IS NULL))))`;
 
 /** 목록 `q` — 지시서 번호·고객(코드·이름)·품목(코드·이름) 부분 일치. `$n` 하나를 넷이 함께 쓴다. */
 export function keywordSql(param: string): string {

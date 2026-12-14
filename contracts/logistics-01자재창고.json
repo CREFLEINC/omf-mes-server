@@ -4181,7 +4181,7 @@
      "logistics"
     ],
     "summary": "배정 더하기",
-    "description": "이 줄의 미배정 몫 중 qty 를 P/O 라인 하나에 배정한다 — 그 라인의 받은 수량이 같이 오른다. 같은 P/O 라인에 몫을 더 이어도 된다. 줄이 이미 ERP 로 가는 입고에 들어갔고 대상이 ERP 발주면 이 몫의 구매입고를 ERP 로 보낸다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입하/입고 작업 기록」에서 조정)",
+    "description": "이 줄의 미배정 몫 중 qty 를 P/O 라인 하나에 배정한다 — 그 라인의 받은 수량이 같이 오른다. 같은 P/O 라인에 몫을 더 이어도 된다. 줄이 이미 ERP 로 가는 입고에 들어갔고 대상이 ERP 발주면 이 몫의 구매입고를 ERP 로 보낸다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입고 마감」에서 조정)",
     "requestBody": {
      "required": true,
      "content": {
@@ -4249,7 +4249,7 @@
       }
      },
      "409": {
-      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「W-01-16 에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
+      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「입고 마감에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
       "content": {
        "application/json": {
         "schema": {
@@ -4289,7 +4289,7 @@
      "logistics"
     ],
     "summary": "배정 빼기",
-    "description": "이 줄의 배정 몫 하나를 뺀다 — 그 P/O 라인의 받은 수량이 되돌아가고 몫은 미배정으로 돌아간다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입하/입고 작업 기록」에서 조정)",
+    "description": "이 줄의 배정 몫 하나를 뺀다 — 그 P/O 라인의 받은 수량이 되돌아가고 몫은 미배정으로 돌아간다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입고 마감」에서 조정)",
     "security": [
      {
       "omfSession": []
@@ -4340,7 +4340,7 @@
       }
      },
      "409": {
-      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「W-01-16 에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
+      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「입고 마감에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
       "content": {
        "application/json": {
         "schema": {
@@ -13666,7 +13666,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 공급사 목록(POP 첫째 칸)",
-    "description": "근거: P-01-01 (피처 014 FR-010·011, 세 칸). 공급사 = GET /logistics/material-lot-pairs 의 조합 셋(같은 q 거르기)을 공급사로 묶은 것 — 조합 하나라도 맞으면 그 공급사가 선다(발행 이력 없는 공급사도). unprintedCount·creatableCount 는 그 공급사 조합들의 합(pairs 와 같은 계산). 정렬: 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합이 있는 공급사 먼저, 그다음 공급사 코드. 만들지 않는다",
+    "description": "근거: P-01-01 (피처 014 FR-010·011, 세 칸). 공급사 = GET /logistics/material-lot-pairs 의 조합 셋(같은 q 거르기)을 공급사로 묶은 것 — 조합 하나라도 맞으면 그 공급사가 선다(발행 이력 없는 공급사도). unprintedCount·creatableCount 는 그 공급사 조합들의 합(pairs 와 같은 계산). 정렬: 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합이 있는 공급사 먼저, 그다음 공급사 코드. 만들지 않는다 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인만 본다(GET /logistics/material-lot-purchase-orders 와 같은 규칙 · 사용자 2026-12-14) — 창고 없는 단말·관리웹은 공장 전체. 수·조합 셋은 pairs 와 같은 기준이다.",
     "parameters": [
      {
       "name": "plantId",
@@ -13778,7 +13778,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 공급사·품목 목록(왼쪽)",
-    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-010·011). 조합 = 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 그 공장의 미마감 P/O 라인 — 발행 여부와 상관없이 모두. 정렬: supplierId 가 없으면(W-01-14) 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합 먼저, 그다음 공급사 코드·품목 코드. supplierId 로 거르면(POP 품목 표) 최근 발행(lastIssuedAt)이 오래된 조합부터, 발행 이력 없는 조합은 맨 뒤, 그다음 품목 코드 — 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다",
+    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-010·011). 조합 = 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 그 공장의 미마감 P/O 라인 — 발행 여부와 상관없이 모두. 정렬: supplierId 가 없으면(W-01-14) 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합 먼저, 그다음 공급사 코드·품목 코드. supplierId 로 거르면(POP 품목 표) 최근 발행(lastIssuedAt)이 오래된 조합부터, 발행 이력 없는 조합은 맨 뒤, 그다음 품목 코드 — 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인만 본다(GET /logistics/material-lot-purchase-orders 와 같은 규칙 · 사용자 2026-12-14) — 창고 없는 단말·관리웹은 공장 전체. 조합의 P/O 라인 몫은 그 라인만, unprintedCount·printedCount·summary.unprintedCount 는 다른 창고 라인 몫 자동 LOT 을 빼고 센다(수동 LOT·SL_CD 없는 라인 몫은 센다). 다른 창고 라인으로만 생긴 조합은 빠지고, 발행 묶음·기본 정보로 생긴 조합은 남는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -14132,7 +14132,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 탭 목록(오른쪽) — 미출력은 P/O 몫을 만들면서",
-    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 라인마다 몫(그 라인의 남은 양 − 그 라인 몫 자동 LOT 중 받은 양에 아직 들어가지 않은 합)을 발주일 순으로 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. 라인마다 기본 크기 LOT 과 나머지 LOT 하나이고 나머지는 남은 만큼만이다(올리지 않는다 — 라인의 LOT 합 = 남은 양 · 사용자 2026-12-02). 나머지 LOT 의 패키징은 패키징 크기의 배수면 그 수, 패키징 하나보다 작으면 1 × 나머지, 그 밖은 없다(null). 품목 LOT 기본값이 없거나 환산이 없으면(generation.status NO_DEFAULT·NO_CONVERSION) 라인마다 만들 양 전체를 패키징 없는 LOT 하나로 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음). purchaseOrderLineId 를 주면 그 라인 몫 자동 LOT 만 보이고 만든다 — 잠금은 여전히 (공장·공급사·품목)이다.",
+    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-001~004·008·012~014). tab=UNPRINTED 일 때만 만든다 — (공장·공급사·품목) 잠금 안에서 P/O 라인마다 몫(그 라인의 남은 양 − 그 라인 몫 자동 LOT 중 받은 양에 아직 들어가지 않은 합)을 발주일 순으로 계산해 이 쪽까지 모자란 만큼(page×size − 이미 있는 미출력)만 만든다. 라인마다 기본 크기 LOT 과 나머지 LOT 하나이고 나머지는 남은 만큼만이다(올리지 않는다 — 라인의 LOT 합 = 남은 양 · 사용자 2026-12-02). 나머지 LOT 의 패키징은 패키징 크기의 배수면 그 수, 패키징 하나보다 작으면 1 × 나머지, 그 밖은 없다(null). 품목 LOT 기본값이 없거나 환산이 없으면(generation.status NO_DEFAULT·NO_CONVERSION) 라인마다 만들 양 전체를 패키징 없는 LOT 하나로 만든다. total(UNPRINTED) = 이미 있는 미출력 + 아직 만들 수 있는 수. 정렬: UNPRINTED 만든 차례(lot_id 오름차순) · PRINTED 마지막 발행 최근 순 · RECEIVED 받은 시각 최근 순 · VOIDED 폐기 시각 최근 순(기간 제한 없음). purchaseOrderLineId 를 주면 그 라인 몫 자동 LOT 만 보이고 만든다 — 잠금은 여전히 (공장·공급사·품목)이다. 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인만 본다(GET /logistics/material-lot-purchase-orders 와 같은 규칙 · 사용자 2026-12-14) — 창고 없는 단말·관리웹은 공장 전체. 네 탭 모두 다른 창고 라인 몫 자동 LOT 은 보이지 않고(수동 LOT·SL_CD 없는 라인 몫은 보인다), UNPRINTED 는 그 창고 라인 몫만 만든다. 다른 창고 라인을 purchaseOrderLineId 로 주면 400 INVALID.",
     "x-internal-note": "조회가 만든다 — 같은 요청을 몇 번 보내도 결과가 같다(이미 만든 것을 다시 계산에 넣는다). GET 이라 POP 단말은 작업자 번호·멱등 키 없이 부른다. 자동 묶음은 creation_mode_code=AUTO, 만든 사람 = 요청 계정(단말이면 비움). 번호 충돌은 트랜잭션을 3번까지 다시 한다",
     "parameters": [
      {
@@ -15002,7 +15002,7 @@
      "logistics"
     ],
     "summary": "PDA 입하 받기(스캔마다 한 번)",
-    "description": "피처 005 §3 · R-5. 한 트랜잭션: ① 자재 관리 LOT 마다 대기(WAITING)인지 본다 — 아니면 409 STATE_LOCKED·아무것도 등록 안 됨. 사전부착 라벨(lotNo)이 시스템에 없으면 P-3 형식·코드(품목·공급사가 MES 에 있는가) 검사 뒤 이 자리에서 만들고(바로 ACTIVE, 라벨의 공급사 LOT 번호), 있으면 그 LOT 으로 ② (공장, 공급사, 품목)으로 묶어 (공급사 id, 품목 id) 순으로 열린(RECEIVING) 입하 LOT 를 SELECT … FOR UPDATE 로 찾고, 없으면 입하 헤더·줄(lot_id 비움)·입하 LOT(IL-YYYYMMDD-NNNN, receiving_date = open_since_date = occurredAt 의 공장 현지 날짜, ON_FINALIZE)을 INSERT … ON CONFLICT DO NOTHING 뒤 다시 읽는다(uq_inbound_lot_open — 두 PDA 가 동시에 처음 받아도 하나) ③ 붙으면 줄 received_qty 증가 ④ 자재 관리 LOT: 원천을 입하 줄로·inbound_lot_id·생애 L4, 검사 필요면 보류 INCOMING_INSPECTION_WAIT, 불필요·기본 생략이면 C21 정상 ⑤ 이벤트 CREATED_BY_RECEIVE·LOTS_REGISTERED. P/O 배정·P/O 받은 양·IQC 요청은 건드리지 않는다(입하 마감 때). 찾은 입하 LOT 가 지난 날짜(open_since_date < occurredAt 의 공장 현지 날짜)면 같은 트랜잭션에서 먼저 날짜 자동 마감하고(입하 마감과 같은 일 — P/O 배정·IQC 요청) 새로 연다 — 결과의 autoClosedInboundLotNo. 같은 Idempotency-Key 로 다시 보내면 첫 결과를 돌려준다. 근거: M-01-01",
+    "description": "피처 005 §3 · R-5. 한 트랜잭션: ① 자재 관리 LOT 마다 대기(WAITING)인지, 그 LOT 을 만들 때 정한 P/O 라인이 다 입하되지 않았는지(받은 양 ≥ 발주 · 라인 취소 · P/O 닫힘이면 PURCHASE_ORDER_FULLY_RECEIVED · omf-all-around#494 S-2) 본다 — 아니면 409 STATE_LOCKED·아무것도 등록 안 됨. P/O 라인이 없는 LOT(수동 발행·공급사 라벨)은 이 검사가 없다. 사전부착 라벨(lotNo)이 시스템에 없으면 P-3 형식·코드(품목·공급사가 MES 에 있는가) 검사 뒤 이 자리에서 만들고(바로 ACTIVE, 라벨의 공급사 LOT 번호), 있으면 그 LOT 으로 ② (공장, 공급사, 품목)으로 묶어 (공급사 id, 품목 id) 순으로 열린(RECEIVING) 입하 LOT 를 SELECT … FOR UPDATE 로 찾고, 없으면 입하 헤더·줄(lot_id 비움)·입하 LOT(IL-YYYYMMDD-NNNN, receiving_date = open_since_date = occurredAt 의 공장 현지 날짜, ON_FINALIZE)을 INSERT … ON CONFLICT DO NOTHING 뒤 다시 읽는다(uq_inbound_lot_open — 두 PDA 가 동시에 처음 받아도 하나) ③ 붙으면 줄 received_qty 증가 ④ 자재 관리 LOT: 원천을 입하 줄로·inbound_lot_id·생애 L4, 검사 필요면 보류 INCOMING_INSPECTION_WAIT, 불필요·기본 생략이면 C21 정상 ⑤ 이벤트 CREATED_BY_RECEIVE·LOTS_REGISTERED. P/O 배정·P/O 받은 양·IQC 요청은 건드리지 않는다(입하 마감 때). 찾은 입하 LOT 가 지난 날짜(open_since_date < occurredAt 의 공장 현지 날짜)면 같은 트랜잭션에서 먼저 날짜 자동 마감하고(입하 마감과 같은 일 — P/O 배정·IQC 요청) 새로 연다 — 결과의 autoClosedInboundLotNo. 같은 Idempotency-Key 로 다시 보내면 첫 결과를 돌려준다. 근거: M-01-01",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -15336,7 +15336,7 @@
      "logistics"
     ],
     "summary": "입하 마감",
-    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
+    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 배정한 라인 몫 미출력 자동 LOT 중 남은 양을 넘는 것 폐기(배정 수정 PUT …/po-allocations 와 같은 규칙), 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과, voidedLotIds}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -15858,7 +15858,7 @@
      "logistics"
     ],
     "summary": "입하 LOT P/O 배정 수정",
-    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 이벤트 ALLOCATION_EDITED(summary.before·after) → versionNo + 1. 재고·자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
+    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 배정이 늘어난 라인마다 그 라인 몫 미출력 자동 LOT 이 남은 양(발주 − 받은 양 · 초과 허용 뺌)을 넘으면 넘는 만큼 최근 것부터 폐기(넘는 양이 LOT 하나보다 작아도 통째로 — 모자란 양은 다음 미출력 조회가 다시 만든다 · 출력된 라벨은 그대로 · omf-all-around#494 S-1) → 이벤트 ALLOCATION_EDITED(summary.before·after·voidedLotIds) → versionNo + 1. 재고·입하된 자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -15963,7 +15963,7 @@
      "logistics"
     ],
     "summary": "입하 LOT 최종 마감",
-    "description": "피처 005 §5 · R-24 — 「마감 승인 대기」(행 finalizable)일 때만. 판 번호가 다르면 409 VERSION_CONFLICT, 이전 데이터면 409 LEGACY_INBOUND_LOT, 이미 최종 마감이면 409 INBOUND_LOT_FINALIZED, RECEIVED 가 아니면 409 STATE_LOCKED, 마감 승인 대기가 아니면 409 InboundLotFinalizeBlocked(blockers[]). P/O 없음 > 0 인데 acknowledgeUnallocated 가 true 가 아니면 400 UNALLOCATED_REMAINS(details.unallocatedQty). 효과: FINALIZED·최종 마감 시각·사람, 이벤트 RECEIPT_FINALIZED, versionNo + 1. 그 뒤 입하 LOT 은 바뀌지 않는다 — 그 자재 관리 LOT 의 입고 취소(요청·실행)·마감 취소·배정 수정·자재 관리 LOT 분리·선별·IQC 확정 취소가 409 INBOUND_LOT_FINALIZED. 출고·이동 등 입고 뒤 재고 업무는 막지 않는다. ⭐ 같은 트랜잭션에서 ERP 구매입고 묶음 하나를 적재한다(§6 · R-25. IF-GR-SEND, 대상 INBOUND_LOT, 키는 입하 LOT 번호). 보낼 수량은 그 입하 LOT 소속 자재 관리 LOT 의 취소되지 않은 자재 입고 합이고 불량창고 입고·특채 LOT 은 뺀다. 그 수량을 발주일·P/O 번호·라인 번호 순으로 배정에 채워 ERP 발주 라인마다 한 행을 보내고, 모자라면 뒤 라인부터 덜 받는다. 입고 일시는 최종 마감 시각이다. MES 발주 몫과 P/O 없음은 가지 않고, 보낼 행이 없으면 묶음은 바로 완료된다. 응답에 ERP 칸은 없고, 전송 상태는 연동 이력(W-06-10)에서 대상 INBOUND_LOT 으로 본다. 근거: W-01-16",
+    "description": "피처 005 §5 · R-24 — 「마감 승인 대기」(행 finalizable)일 때만. 판 번호가 다르면 409 VERSION_CONFLICT, 이전 데이터면 409 LEGACY_INBOUND_LOT, 이미 최종 마감이면 409 INBOUND_LOT_FINALIZED, RECEIVED 가 아니면 409 STATE_LOCKED, 마감 승인 대기가 아니면 409 InboundLotFinalizeBlocked(blockers[]). P/O 없음 > 0 인데 acknowledgeUnallocated 가 true 가 아니면 400 UNALLOCATED_REMAINS(details.unallocatedQty). 효과: FINALIZED·최종 마감 시각·사람, 이벤트 RECEIPT_FINALIZED, versionNo + 1. 그 뒤 입하 LOT 은 바뀌지 않는다 — 그 자재 관리 LOT 의 입고 취소(요청·실행)·마감 취소·배정 수정·자재 관리 LOT 분리·선별·IQC 확정 취소가 409 INBOUND_LOT_FINALIZED. 출고·이동 등 입고 뒤 재고 업무는 막지 않는다. ⭐ 같은 트랜잭션에서 ERP 구매입고 묶음 하나를 적재한다(§6 · R-25. IF-GR-SEND, 대상 INBOUND_LOT, 키는 입하 LOT 번호). 보낼 수량은 그 입하 LOT 소속 자재 관리 LOT 의 취소되지 않은 자재 입고 합이고 불량창고 입고·특채 LOT 은 뺀다. 그 수량을 발주일·P/O 번호·라인 번호 순으로 배정에 채워 ERP 발주 라인마다 한 행을 보내고, 모자라면 뒤 라인부터 덜 받는다. 입고 일시는 최종 마감 시각이다. MES 발주 몫과 P/O 없음은 가지 않고, 보낼 행이 없으면 묶음은 바로 완료된다. 응답에 ERP 칸은 없고, 전송 상태는 연동 이력(W-06-10)에서 대상 INBOUND_LOT 으로 본다. 근거: W-01-16 ⭐ 외자 P/O 라인 통관번호(사용자 결정 2026-12-14): 배정된 외자(ERP 발주유형 PO) P/O 라인에 통관번호가 비었으면 트랜잭션 전에 ERP 함수(ERP_CC_FUNCTION)에 묻고 하나면 그 라인에 적은 뒤 마감한다. 그래도 빈 라인이 남으면 409 CUSTOMS_CLEARANCE_REQUIRED — errors[] 에 줄마다 사용자 안내 문구(Accept-Language 로 한국어·베트남어), details.customsMissing 에 라인·결과(NOT_FOUND·MULTIPLE·ERP_ERROR)·후보. 여럿이면 PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 고른 뒤 다시 누른다. ERP 함수가 설정되지 않은 서버는 막지 않는다.",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -16046,7 +16046,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌(conflictCause · code=VERSION_CONFLICT) · 거부(InboundLotFinalizeBlocked — INBOUND_LOT_FINALIZED · LEGACY_INBOUND_LOT · STATE_LOCKED · 마감 승인 대기 아님(blockers))",
+      "description": "저장 충돌(conflictCause · code=VERSION_CONFLICT) · 거부(InboundLotFinalizeBlocked — INBOUND_LOT_FINALIZED · LEGACY_INBOUND_LOT · STATE_LOCKED · 마감 승인 대기 아님(blockers) · CUSTOMS_CLEARANCE_REQUIRED(외자 P/O 라인 통관번호 없음 · 줄마다 안내 문구 · details.customsMissing))",
       "content": {
        "application/json": {
         "schema": {
@@ -17531,7 +17531,7 @@
      "logistics"
     ],
     "summary": "LOT 통째 집기",
-    "description": "통째 지시서(wholeLot)의 LOT 스캔 집기. 검사 순서: 품목이 지시서에 있다 → 집을 양이 남았다 → 이 생산 창고의 LOT 이다 → 피킹 가능한 LOT 이다 → 다른 지시서에서 집지 않았다. 통과하면 위치마다 (LOT, 위치) 피킹 줄을 맞추고(추천 줄이면 계획·집은 양을 집는 순간의 가용으로, 없으면 recommended=false 새 줄) 잔액을 집힘으로 잡아 둔다 — 창고 재고는 출고 완료 때 빠진다. 같은 위치에 그 LOT 의 집을 수 있는 잔액 행이 둘 이상이면 400. 오프라인 대기열에 넣지 않는다. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "description": "통째 지시서(wholeLot)의 LOT 스캔 집기. 검사 순서: 품목이 지시서에 있다 → 집을 양이 남았다 → 이 생산 창고의 LOT 이다 → 피킹 가능한 LOT 이다 → 다른 지시서에서 집지 않았다. 통과하면 위치마다 (LOT, 위치) 피킹 줄을 맞추고(추천 줄이면 계획·집은 양을 집는 순간의 가용으로, 없으면 recommended=false 새 줄) 잔액을 집힘으로 잡아 둔다 — 창고 재고는 출고 완료 때 빠진다. 같은 위치에 그 LOT 의 집을 수 있는 잔액 행이 둘 이상이면(정상·검사 대기 품질 행) 모두 집어 피킹 줄 하나(합계)로 둔다 — 출고 완료 때 행마다 원래 품질로 따로 나간다. 오프라인 대기열에 넣지 않는다. 근거: M-01-16 · 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -17567,7 +17567,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 — lotNo INVALID 「없는 LOT 입니다」 · 「재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다」",
+      "description": "검증 실패 — lotNo INVALID 「없는 LOT 입니다」",
       "content": {
        "application/json": {
         "schema": {
@@ -21754,8 +21754,6 @@
      "lotId",
      "receiptQty",
      "uomId",
-     "qualityStatusCode",
-     "inventoryStatusCode",
      "destinationLocationId"
     ],
     "description": "입고 라인 등록 항목.",
@@ -21797,7 +21795,7 @@
       "x-source-column": "quality_status_code",
       "type": "string",
       "maxLength": 50,
-      "description": "품질 상태. 정상 · 불량 · 검사 대기 · 폐기 네 가지다. ⚠ 값 집합은 확정이나 코드 문자열이 아직 정해지지 않아 enum 을 못 박지 않는다 — 서버가 내려주는 선택지를 그대로 쓴다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 로 받는다(NORMAL·DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 근거: 공유계약 G-32",
+      "description": "품질 상태. 정상 · 불량 · 검사 대기 · 폐기 네 가지다. ⭐ 제품 입고(receiptTypeCode PRODUCT)는 안 보내도 된다 — 서버가 그 LOT 의 지금 판정으로 정하고 보낸 값은 쓰지 않는다(정상·검사 대기 → 그대로 · 가용, 불량 → 불량 · 보류이고 불량창고만, 폐기 LOT 은 400 STATE_LOCKED). 그 밖의 입고는 필수다(빠지면 400 REQUIRED). ⚠ 값 집합은 확정이나 코드 문자열이 아직 정해지지 않아 enum 을 못 박지 않는다 — 서버가 내려주는 선택지를 그대로 쓴다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 로 받는다(NORMAL·DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 근거: 공유계약 G-32",
       "example": "NORMAL",
       "x-internal-note": "값 집합 출처 = 회신 E-3 확정(정상·불량·검사 대기·폐기). E-3 는 이 축이 재고의 차원임을 확인했다 — uq_inventory_balance_dim 에 quality_status_code 가 들어 있어 같은 LOT 이 같은 위치에 있어도 품질 상태가 다르면 재고 행이 갈린다. ⚠ example 'RELEASED' 는 확정 4값 어디에도 없는 잠정값이었다 — 2026-08-29 교체 완료. 구 서술 「확정된 값 목록이 아직 없다(G-2)」는 오기였다.",
       "x-code-key": "CD-LOT-STATUS"
@@ -21812,7 +21810,7 @@
        "ON_HOLD",
        "BLOCKED"
       ],
-      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다.",
+      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다. ⭐ 제품 입고(receiptTypeCode PRODUCT)는 안 보내도 된다 — qualityStatusCode 와 함께 서버가 LOT 판정으로 정한다. 그 밖의 입고는 필수다.",
       "example": "AVAILABLE",
       "x-internal-note": "값 출처 = 공통코드 그룹 INVENTORY_STATUS 시드 4값([E-7] — 창고 간 이동의 shipped~received 구간을 IN_TRANSIT 으로 표현). 구 서술 「확정된 값 목록이 아직 없다(G-2)」는 오기였다 — 값을 열어 보지 않았다.",
       "x-code-key": "CD-FROM-INVENTORY-STATUS"
@@ -26951,7 +26949,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "통째 줄만 — 출고 예정(출고 뒤에는 출고 = issuedQty). 피킹이 0건이면 추천 LOT 합, 아니면 집은 합. 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 줄만 — 출고 예정(출고 뒤에는 출고 = issuedQty). 피킹이 0건이면 창고에서 나갈 양 = max(requestedQty − 받은 넘김·이관 예정 몫, 0)(무엇이 나갈지는 집을 때 정해진다 — 통째 지시서는 추천 줄이 없다), 아니면 집은 합. 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "example": 200
      },
      "excessQty": {
@@ -26965,7 +26963,7 @@
      },
      "lots": {
       "type": "array",
-      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량, 피킹 0건이면 추천 LOT 계획 수량). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량). 집기 전에는 빈 목록. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "items": {
        "type": "object",
        "required": [
@@ -27283,7 +27281,7 @@
      },
      "recommended": {
       "type": "boolean",
-      "description": "배정이 만든 추천 줄. 통째 집기(:pick-lot)가 새로 넣은 줄은 거짓 — 화면이 「추천 LOT 외」로 보인다. 통째 지시서의 pickSequenceRank 는 품목마다 추천 줄의 배정 순서(lineNo 순)이고 추천 밖 줄은 null 이다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "배정이 만든 추천 줄. 통째 지시서는 추천 줄을 만들지 않아 늘 거짓이다 — 줄은 작업자가 LOT 을 찍을 때(:pick-lot) 생긴다(품목 단위 피킹 1단계 · 사용자 결정 2026-12-14 · 3단계 이전에 낸 옛 지시서만 참이 남는다). 무엇을 어디서 집을지는 상세 items[].locations 가 안내한다.",
       "example": true
      },
      "pickable": {
@@ -27350,7 +27348,8 @@
      "workOrderNo",
      "issueWorkDate",
      "itemCount",
-     "pickedLotCount"
+     "pickedLotCount",
+     "stockAvailable"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -27421,7 +27420,7 @@
      },
      "wholeLot": {
       "type": "boolean",
-      "description": "통째 지시서 — 생산 창고 W/O 출고(원천 출고 요청 whole_lot). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 지시서 — 생산 창고 W/O 출고(지시서를 낼 때 원천 출고 요청 whole_lot 을 머리에 둔 값 · 줄이 없는 지시서도 있다). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
      },
      "warehouseName": {
@@ -27457,6 +27456,10 @@
       "minimum": 0,
       "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 0
+     },
+     "stockAvailable": {
+      "type": "boolean",
+      "description": "집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다: 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는 품목 가운데 이 생산 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. 그 밖 지시서는 참. PDA 홈 배지(M-01-16 productionIssue)는 참만 센다 — 목록은 거짓도 싣고 화면이 「재고 없음」으로 아래에 둔다(서버 정렬은 그대로). 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)"
      }
     }
    },
@@ -32087,6 +32090,7 @@
      "goodsReceivedQty",
      "poAllocations",
      "unallocatedQty",
+     "openPoQty",
      "iqc",
      "inspectionRequired",
      "firstRegisteredAt",
@@ -32102,6 +32106,7 @@
      "finalizable",
      "lotProgress",
      "finalizeBlockers",
+     "customsMissing",
      "erpSendModeCode",
      "versionNo",
      "iqcDefaultSkipApplies"
@@ -32187,6 +32192,10 @@
      "unallocatedQty": {
       "type": "number",
       "description": "P/O 없음 = 입하 줄 수량 − P/O 배정 합(저장하지 않는다). 새 흐름은 마감 전 배정이 없어 줄 수량과 같다"
+     },
+     "openPoQty": {
+      "type": "number",
+      "description": "같은 공장·공급사·품목·단위의 열린 P/O 라인(라인 취소 아님 · P/O 닫힘 아님) 남은 한도 합 Σ max(0, 발주 + 초과 허용 − 받은 양) — 입하 마감 자동 배정의 후보 범위·한도와 같다(omf-all-around#494 S-3). PDA 는 입하 중(RECEIVING)에 receivedQty > openPoQty 면 「발주 초과 (receivedQty − openPoQty)」를 보인다. ⚠ 받은 양은 입하 마감 때 오르므로, 마감된 입하 LOT 은 자기 배정이 이미 빠진 값이고 입하 중인 다른 입하 LOT 의 양은 빠지지 않는다"
      },
      "iqc": {
       "oneOf": [
@@ -32289,6 +32298,13 @@
        "$ref": "#/components/schemas/InboundLotFinalizeBlocker"
       },
       "description": "최종 마감을 막는 것(R-24) — RECEIVED·ON_FINALIZE 이고 마감 승인 대기가 아닐 때만 찬다. 입하 중·최종 마감·폐기·이전 데이터·마감 승인 대기면 빈 배열(C6 — 「진행 중」 목록의 이유 칸)"
+     },
+     "customsMissing": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InboundLotCustomsMissingLine"
+      },
+      "description": "배정된 외자 P/O 라인 중 통관번호가 빈 라인(배정 순서) — 화면의 「통관번호 확인 필요」 알림. finalizable 에는 넣지 않는다: 최종 마감 때 ERP 에 묻고 하나면 적고 마감한다. 저장된 값만 본다. 근거: 사용자 결정 2026-12-14"
      },
      "lotProgress": {
       "$ref": "#/components/schemas/InboundLotLotProgress"
@@ -32547,6 +32563,7 @@
         "autoClosedInboundLotNo",
         "inboundReceiptNo",
         "receivedQty",
+        "openPoQty",
         "lotCount",
         "lots",
         "iqcDefaultSkipApplies"
@@ -32581,6 +32598,10 @@
         "receivedQty": {
          "type": "number",
          "description": "입하 줄 누계"
+        },
+        "openPoQty": {
+         "type": "number",
+         "description": "InboundLot.openPoQty 와 같은 값 — 이 받기 뒤 그 입하 LOT 의 것"
         },
         "lotCount": {
          "type": "integer",
@@ -32649,7 +32670,8 @@
         "lotNo",
         "reasonCode",
         "inboundLotNo",
-        "inboundLotStatusCode"
+        "inboundLotStatusCode",
+        "purchaseOrderNo"
        ],
        "properties": {
         "index": {
@@ -32668,9 +32690,10 @@
          "enum": [
           "ALREADY_RECEIVED",
           "VOIDED",
-          "NOT_MATERIAL_LOT"
+          "NOT_MATERIAL_LOT",
+          "PURCHASE_ORDER_FULLY_RECEIVED"
          ],
-         "description": "ALREADY_RECEIVED = 이미 입하된 LOT(다른·같은 입하 LOT 에 등록됨, 또는 이전 데이터) · VOIDED = 폐기된 대기 LOT · NOT_MATERIAL_LOT = 자재 관리 LOT 이 아님(생산 LOT 등)"
+         "description": "ALREADY_RECEIVED = 이미 입하된 LOT(다른·같은 입하 LOT 에 등록됨, 또는 이전 데이터) · VOIDED = 폐기된 대기 LOT · NOT_MATERIAL_LOT = 자재 관리 LOT 이 아님(생산 LOT 등) · PURCHASE_ORDER_FULLY_RECEIVED = 대기 LOT 인데 만들 때 정한 P/O 라인이 이미 다 입하됨(받은 양 ≥ 발주 — 초과 허용 뺌) · 라인 취소 · P/O 닫힘"
         },
         "inboundLotNo": {
          "type": [
@@ -32685,6 +32708,13 @@
           "null"
          ],
          "description": "그 입하 LOT 의 상태(INBOUND_LOT_STATUS — RECEIVING·RECEIVED·FINALIZED·VOIDED). 입하 LOT 이 없으면 null"
+        },
+        "purchaseOrderNo": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "PURCHASE_ORDER_FULLY_RECEIVED 일 때 그 LOT 의 P/O 번호 — 다른 까닭이면 null"
         }
        }
       }
@@ -33314,7 +33344,7 @@
     "required": [
      "errors"
     ],
-    "description": "최종 마감 409 의 오류 봉투 — errors[].code 가 거부 코드다(scope=screen). 마감 승인 대기가 아니면 코드가 막힘 코드(여럿이면 모두 · lotNos 에 LOT 번호 — 확정 취소 막힘과 같은 모양)이고 blockers 가 같은 내용을 행의 finalizeBlockers 모양으로 싣는다. INBOUND_LOT_FINALIZED·LEGACY_INBOUND_LOT·STATE_LOCKED 는 blockers 가 없다",
+    "description": "최종 마감 409 의 오류 봉투 — errors[].code 가 거부 코드다(scope=screen). 마감 승인 대기가 아니면 코드가 막힘 코드(여럿이면 모두 · lotNos 에 LOT 번호 — 확정 취소 막힘과 같은 모양)이고 blockers 가 같은 내용을 행의 finalizeBlockers 모양으로 싣는다. INBOUND_LOT_FINALIZED·LEGACY_INBOUND_LOT·STATE_LOCKED 는 blockers 가 없다. CUSTOMS_CLEARANCE_REQUIRED 는 줄마다 하나씩이고 details.customsMissing 이 같은 줄을 싣는다",
     "properties": {
      "errors": {
       "type": "array",
@@ -33328,6 +33358,122 @@
        "$ref": "#/components/schemas/InboundLotFinalizeBlocker"
       },
       "description": "마감 승인 대기가 아닐 때만 — 막힘 코드와 LOT 번호"
+     },
+     "details": {
+      "type": "object",
+      "required": [
+       "customsMissing"
+      ],
+      "description": "CUSTOMS_CLEARANCE_REQUIRED 일 때만",
+      "properties": {
+       "customsMissing": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/InboundLotCustomsMissing"
+        },
+        "description": "통관번호가 빈 외자 P/O 라인 — errors[] 와 같은 순서(P/O · 라인 번호 순)"
+       }
+      }
+     }
+    }
+   },
+   "InboundLotCustomsMissing": {
+    "type": "object",
+    "required": [
+     "purchaseOrderLineId",
+     "erpPurchaseOrderNo",
+     "lineNo",
+     "itemCode",
+     "itemName",
+     "result",
+     "candidates"
+    ],
+    "description": "최종 마감을 막은 외자 P/O 라인 한 줄 — 배정된 외자(ERP 발주유형 PO) 라인인데 통관번호가 비었다(사용자 결정 2026-12-14). errors[] 의 같은 순서 줄이 사용자 안내 문구다",
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "erpPurchaseOrderNo": {
+      "type": "string",
+      "example": "PO2606027"
+     },
+     "lineNo": {
+      "type": "integer",
+      "example": 5
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "A00J617800"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "BEARING"
+     },
+     "result": {
+      "type": "string",
+      "enum": [
+       "NOT_FOUND",
+       "MULTIPLE",
+       "ERP_ERROR"
+      ],
+      "description": "NOT_FOUND ERP 에 아직 없다 · MULTIPLE 여럿이라 골라야 한다(candidates · PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance) · ERP_ERROR ERP 에 묻지 못했다"
+     },
+     "candidates": {
+      "type": "array",
+      "description": "MULTIPLE 일 때 ERP 가 준 값들. 아니면 빈 배열",
+      "items": {
+       "type": "object",
+       "required": [
+        "customsClearanceNo",
+        "customsClearanceSeq"
+       ],
+       "properties": {
+        "customsClearanceNo": {
+         "type": "string",
+         "example": "CC2606-0002"
+        },
+        "customsClearanceSeq": {
+         "type": "integer",
+         "example": 1
+        }
+       }
+      }
+     }
+    }
+   },
+   "InboundLotCustomsMissingLine": {
+    "type": "object",
+    "required": [
+     "purchaseOrderLineId",
+     "erpPurchaseOrderNo",
+     "lineNo",
+     "itemCode",
+     "itemName"
+    ],
+    "description": "배정된 외자(ERP 발주유형 PO) P/O 라인 중 통관번호가 빈 라인 — 저장된 값만 본다(목록을 열 때 ERP 에 묻지 않는다 · 사용자 결정 2026-12-14)",
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "erpPurchaseOrderNo": {
+      "type": "string",
+      "example": "PO2606027"
+     },
+     "lineNo": {
+      "type": "integer",
+      "example": 5
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "A00J617800"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "BEARING"
      }
     }
    },
@@ -35918,7 +36064,8 @@
      "plannedIssueQty",
      "excessQty",
      "fullyPicked",
-     "noLotLeft"
+     "noLotLeft",
+     "locations"
     ],
     "properties": {
      "itemId": {
@@ -35958,7 +36105,7 @@
      "plannedIssueQty": {
       "type": "number",
       "minimum": 0,
-      "description": "출고 예정 — 지시서에 피킹이 0건이면 지금 이 생산 창고에서 집을 수 있는 추천 줄의 계획 합(다른 W/O 로 나감 · 다른 지시서가 집음 · 보류 등으로 집을 수 없는 LOT 은 뺀다 · omf-all-around#469), 아니면 집은 합",
+      "description": "출고 예정 — 지시서에 피킹이 0건이면 «지금 완료하면 나갈 양»(열린 지시서 · 완료 미리보기와 같은 배정: 오래된 순 · LOT 통째 · 다른 지시서가 집은 LOT 제외 — 미리보기 items[].issueQty 와 같다), 아니면 집은 합. 닫힌 지시서의 피킹 0건은 추천 줄 계획 합(옛 지시서). 근거: omf-all-around#469 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "example": 200
      },
      "excessQty": {
@@ -35976,6 +36123,34 @@
       "type": "boolean",
       "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. 근거: omf-all-around#469",
       "example": false
+     },
+     "locations": {
+      "type": "array",
+      "description": "위치 안내 — 열린 지시서에서 이 품목의 남은 양만큼 지금 나갈 LOT 의 위치(완료 미리보기와 같은 배정 · 오래된 순 · 같은 위치는 합침). LOT 번호는 싣지 않는다 — 안내일 뿐 막지 않는다(:pick-lot 은 아무 LOT 이나 받는다). 남은 양이 없거나 닫힌 지시서면 빈 배열. 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
+      "items": {
+       "$ref": "#/components/schemas/PickingItemLocation"
+      }
+     }
+    }
+   },
+   "PickingItemLocation": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "qty"
+    ],
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number",
+      "description": "그 위치에서 나갈 양(LOT 통째 합)"
      }
     }
    },
@@ -36017,7 +36192,7 @@
        "LOT_HELD",
        "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합)이 없다 · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375."
      },
      "meta": {
       "type": "object",

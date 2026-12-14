@@ -1,3 +1,5 @@
+import { siteToday } from '../../planning/routing/routing.service';
+
 /**
  * `GET /quality/concessions` · `…/{concessionId}` 의 SQL — 원시 SQL(선례 `disposition-query.ts`
  * 패턴 복제 · CLAUDE.md 「CRUD 는 기존 모듈 패턴 복제」). ⚠ 컬럼 대 컬럼 비교(`approved_qty −
@@ -91,7 +93,7 @@ export function concessionByIdQuery(concessionId: number): BuiltQuery {
   return { sql: `SELECT ${SELECT_COLUMNS} ${FROM} WHERE c.concession_id = $1::bigint`, params: [concessionId] };
 }
 
-/** §4-3 — `validOn` 이 오면 그 값, 없으면 서버 UTC 달력일. ⛔ 타임존 캐스팅 금지(CLAUDE.md). */
-export function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+/** §4-3 — `validOn` 이 오면 그 값, 없으면 현장 오늘. ⛔ 타임존 캐스팅 금지(CLAUDE.md). */
+export function siteValidOn(): string {
+  return siteToday();
 }

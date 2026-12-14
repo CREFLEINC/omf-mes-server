@@ -62,7 +62,7 @@ export const PERMISSIONS: readonly Permission[] = [
   // 피처 005(omf-all-around#254) — 설계 밖 화면·권한. W-01-15 는 화면이 아니라 W-01-01 안의 판정 확정·확정 취소 권한(선례 W-03-14).
   { code: 'W-01-14', name: '자재 관리 LOT 발행', groupCode: '01' },
   { code: 'W-01-15', name: 'IQC 판정 확정', groupCode: '01' },
-  { code: 'W-01-16', name: '입하/입고 작업 기록', groupCode: '01' },
+  { code: 'W-01-16', name: '입고 마감', groupCode: '01' },
   // 설계 밖 화면 — 재고 직접 등록(omf-all-around#376). 마이그 20261202160000 이 시스템 관리자에게만 준다.
   { code: 'W-01-17', name: '재고 직접 등록', groupCode: '01' },
   // 02 생산 실행

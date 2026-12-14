@@ -202,7 +202,7 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
     expect(await fx.pickings(held.requestId)).toHaveLength(1);
   });
 
-  it('US3-4 배포 때 재고가 모자라면 집을 수 있는 만큼만 피킹하고 부족으로 보인다', async () => {
+  it('US3-4 배포 때 재고가 모자라도 통째 지시서는 줄 없이 한 장 나오고 모자란 양은 부족으로 보인다', async () => {
     const stock = await line('P1', [['X', 100]]);
     const { requestId, workDate } = await waiting('P1', stock, 'X50', 3);
     const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: stock.warehouseId } });
@@ -211,7 +211,7 @@ describe('00:00 출고 요청 배포 러너 (e2e)', () => {
     await runner.tick(at(workDate, '00:00:30'));
     expect(await status(requestId)).toBe('REGISTERED');
     const [picking] = await fx.pickings(requestId);
-    expect(picking.picking_line.map((l) => l.planned_qty.toNumber())).toEqual([30]);
+    expect(picking).toMatchObject({ whole_lot: true, status_code: 'REGISTERED', picking_line: [] });
     const shortages = await dynamicShortages(prisma, { plantId: fx.ids.p1, warehouseId: stock.warehouseId });
     expect(shortages.map((s) => s.shortageQty.toNumber())).toEqual([20]);
   });

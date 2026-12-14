@@ -6,7 +6,7 @@ import { LOT_SPLIT_SOURCE, WIP_LOT_TYPE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MATERIAL_RECEIPT, erpInboundLines } from './erp-receipt';
 import { inboundLineOfLot, receivableQtyOf, receivingInboundLotOf } from './lot-receivable';
-import { GoodsReceiptCreate } from './receipt-posting';
+import { GoodsReceiptCreate, GoodsReceiptRequest } from './receipt-posting';
 
 /**
  * 입고 게이트 — 입하 LOT 의 입고 문(입하 마감 · 입고 상한 · 불량은 불량창고만 · IQC 합격 전 금지)과 ERP 구매입고 적재 판정.
@@ -35,7 +35,7 @@ export const RECEIPT_STATUS_OF_LOT: Readonly<Record<string, { quality: string; i
 };
 
 /** 같은 LOT 이 여러 줄이면 상한은 줄마다가 아니라 «LOT 합계»로 본다(#108 리뷰 m2). */
-export function lotTotals(lines: GoodsReceiptCreate['lines']): Map<number, Prisma.Decimal> {
+export function lotTotals(lines: GoodsReceiptRequest['lines']): Map<number, Prisma.Decimal> {
   const totals = new Map<number, Prisma.Decimal>();
   for (const line of lines) {
     totals.set(line.lotId, (totals.get(line.lotId) ?? new Prisma.Decimal(0)).plus(line.receiptQty));
@@ -49,7 +49,7 @@ export function lotTotals(lines: GoodsReceiptCreate['lines']): Map<number, Prism
  * ⛔ `FOR NO KEY UPDATE` — `FOR UPDATE` 면 같은 LOT 을 전기하는 다른 트랜잭션이 원장·잔액 줄의 FK(KEY SHARE)로 이 잠금을
  *    기다리고, 이쪽은 그 트랜잭션이 쥔 잔액 행을 기다려 교착한다. 보류·품질 전이(`FOR UPDATE`·LOT 수정)와는 한 줄로 선다.
  */
-export async function assertInboundLotsWithin(tx: Prisma.TransactionClient, input: GoodsReceiptCreate): Promise<void> {
+export async function assertInboundLotsWithin(tx: Prisma.TransactionClient, input: GoodsReceiptRequest): Promise<void> {
   const lotIds = [...new Set(input.lines.map((line) => BigInt(line.lotId)))];
   const lots = await tx.$queryRaw<(InboundGateLot & { lot_id: bigint })[]>`
     SELECT lot_id, lot_type_code, status_code, source_type_code, source_id
@@ -73,7 +73,7 @@ export async function assertInboundLotsWithin(tx: Prisma.TransactionClient, inpu
  * 입하 중인 입하 LOT 의 자재 관리 LOT 은 입고하지 않는다(409 `INBOUND_LOT_RECEIVING` · FR-014a). LOT 을 잠근 뒤 읽는다 —
  * 마감 취소도 LOT 을 먼저 잠그므로 둘이 한 줄로 선다.
  */
-export async function assertInboundLotsClosed(db: Pick<PrismaService, 'lot'>, input: GoodsReceiptCreate): Promise<void> {
+export async function assertInboundLotsClosed(db: Pick<PrismaService, 'lot'>, input: GoodsReceiptRequest): Promise<void> {
   const receiving = await receivingInboundLotOf(db, [...new Set(input.lines.map((line) => BigInt(line.lotId)))]);
   if (receiving.size === 0) return;
   throw new ContractException(HttpStatus.CONFLICT, input.lines.flatMap((line, index) => {
@@ -88,7 +88,7 @@ export async function assertInboundLotsClosed(db: Pick<PrismaService, 'lot'>, in
  * LOT(선별 자식은 조상 기준)을 받으면 409 `USE_PDA_PUTAWAY`. 배포 사이·옛 탭의 관리웹이 적치 지시를 새로 만들지 않게 막는다.
  * 제품 입고(M-04-04)·반품 입고(W-04-06)는 입하 LOT 이 아니라 그대로다.
  */
-export async function assertNotPurchaseInbound(db: Pick<PrismaService, 'lot'>, input: GoodsReceiptCreate): Promise<void> {
+export async function assertNotPurchaseInbound(db: Pick<PrismaService, 'lot'>, input: GoodsReceiptRequest): Promise<void> {
   const errors: ErrorItem[] = [];
   for (const [index, line] of input.lines.entries()) {
     if ((await inboundLineOfLot(db as Prisma.TransactionClient, BigInt(line.lotId))) === null) continue;
@@ -105,7 +105,7 @@ export async function inboundGate(
   db: Prisma.TransactionClient,
   warehouseId: number,
   at: string,
-  line: GoodsReceiptCreate['lines'][number],
+  line: GoodsReceiptRequest['lines'][number],
   lot: InboundGateLot,
   lotTotal: Prisma.Decimal,
   errors: ErrorItem[],
@@ -154,7 +154,7 @@ export async function inboundGate(
  */
 export async function assertReceivable(
   db: Prisma.TransactionClient,
-  line: GoodsReceiptCreate['lines'][number],
+  line: GoodsReceiptRequest['lines'][number],
   at: string,
   errors: ErrorItem[],
   lotTotal: Prisma.Decimal,

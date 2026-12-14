@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { LotLifecycleService, voidSurplusUnprintedLotsWithin } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 import { recordInboundLotEvent } from './inbound-lot-event';
@@ -77,6 +78,7 @@ export class InboundLotAllocationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queries: InboundLotQueryService,
+    private readonly lifecycle: LotLifecycleService,
   ) {}
 
   async candidates(inboundLotId: number): Promise<InboundLotAllocationCandidateView[]> {
@@ -117,9 +119,11 @@ export class InboundLotAllocationService {
       const next = validate(body.allocations, candidates, line.received_qty);
       const by = BigInt(appUserId);
       const before = candidates.filter((row) => row.thisLotQty.greaterThan(0));
+      const grown: bigint[] = [];
       for (const candidate of candidates) {
         const delta = (next.get(candidate.purchaseOrderLineId) ?? ZERO).minus(candidate.thisLotQty);
         if (delta.isZero()) continue;
+        if (delta.greaterThan(0)) grown.push(candidate.purchaseOrderLineId);
         await tx.purchase_order_line.update({
           where: { purchase_order_line_id: candidate.purchaseOrderLineId }, data: { received_qty: { increment: delta }, updated_by: by },
         });
@@ -132,10 +136,15 @@ export class InboundLotAllocationService {
         });
       }
       await tx.inbound_lot.update({ where: { inbound_lot_id: id }, data: { version_no: { increment: 1 }, updated_by: by } });
+      const at = new Date();
+      const voidedLotIds = await voidSurplusUnprintedLotsWithin(tx, this.lifecycle, {
+        plantId: locked.plant_id, supplierId: locked.supplier_id, itemId: locked.item_id,
+      }, grown, at);
       await recordInboundLotEvent(tx, id, 'ALLOCATION_EDITED', { appUserId }, {
         before: before.map((row) => ({ purchaseOrderLineId: String(row.purchaseOrderLineId), qty: row.thisLotQty.toString() })),
         after: [...next].map(([purchaseOrderLineId, qty]) => ({ purchaseOrderLineId: String(purchaseOrderLineId), qty: qty.toString() })),
-      }, new Date());
+        voidedLotIds: voidedLotIds.map(String),
+      }, at);
     }, TRANSACTION_OPTIONS);
     return this.queries.get(inboundLotId);
   }
@@ -145,7 +154,7 @@ export class InboundLotAllocationService {
 function assertEditable(locked: LockedInboundLot): void {
   if (locked.status_code === FINALIZED) throw inboundLotFinalized();
   if (locked.erp_send_mode_code !== NEW_FLOW) {
-    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 W-01-16 에서 배정을 고치지 않습니다.' }]);
+    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 입고 마감에서 배정을 고치지 않습니다.' }]);
   }
   if (locked.status_code !== RECEIVED) {
     throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 마감된 입하 LOT 만 배정을 고칠 수 있습니다.' }]);

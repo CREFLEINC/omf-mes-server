@@ -137,9 +137,10 @@ export async function releasePlan(
   // 채번보다 «앞»이다 — `lotSize ≤ 0` 이면 여기서 400 이 나고 번호를 안 뽑는다.
   const qtys = slotQtys(row.order_qty, new Prisma.Decimal(lotSize));
   const components = await bomComponents(prisma, row, plan.bom_id);
-  const businessDate = today();
   const plantId = plan.production_order.plant_id;
   const plantToday = localDate(new Date(), plan.production_order.plant.timezone_code);
+  // `:release` 본문에 날짜 칸이 없다 — 출고요청·피킹·W/O LOT 번호가 한 날짜(공장 오늘)를 쓴다.
+  const businessDate = plantToday;
   // 채번보다 «앞»이다 — 단위 확인이 빠져 400 이 나면 번호를 안 뽑는다. 라인 없이 배포하는 자동 W/O 는 생산 현장이 없어
   // 출고요청을 만들지 않는다 — 담을 줄이 없으니 환산이 없는 자재로 배포를 막지 않는다.
   const required = lineless
@@ -307,6 +308,3 @@ export function operationSettings(operation: {
     ...(yieldRate === null ? {} : { standardYieldRate: yieldRate.toNumber() }),
   };
 }
-
-/** 채번 기간 키 — `:release` 본문에 날짜 칸이 없다. 서버·컨테이너 TZ 가 UTC 로 고정이다. */
-const today = (): string => new Date().toISOString().slice(0, 10);

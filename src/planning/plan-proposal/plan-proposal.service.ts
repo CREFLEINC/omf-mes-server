@@ -31,6 +31,7 @@ import {
   revalidateProposal,
 } from './proposal-revalidate';
 import { ProposalView, proposalView } from './proposal-view';
+import { siteToday } from '../routing/routing.service';
 
 /** 계약 `ProductionPlanProposalConfirmResult`. */
 export interface ProposalConfirmResult {
@@ -276,7 +277,7 @@ export class PlanProposalService {
     }
     const count = resolved.reduce((sum, plan) => sum + plan.operationCount, 0);
     // W/O 번호의 공장 축은 `plan-confirm.service.ts` 와 같이 비운다 — 두 경로가 같은 카운터를 써야 번호가 겹치지 않는다.
-    const workOrderNos = count === 0 ? [] : await this.numbering.nextMany(WORK_ORDER, null, new Date().toISOString().slice(0, 10), count);
+    const workOrderNos = count === 0 ? [] : await this.numbering.nextMany(WORK_ORDER, null, siteToday(), count);
     return { planNos, workOrderNos };
   }
 }

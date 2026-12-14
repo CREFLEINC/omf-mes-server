@@ -7,7 +7,8 @@ import { GOODS_ISSUE_SPLIT_SOURCE } from './lot-source';
  * 자재 LOT 라벨 수량(피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정) — LOT `l` 에 거는 SQL 식.
  *
  * 반납 줄이 없는 LOT 은 지금처럼 `initial_qty`(분할 LOT 이면 분할 수량)다. 반납 줄이 있는 LOT 은 «실물»을 찍는다 —
- * 지금 재고(그 LOT 의 재고 잔액 위치 합 on_hand) > 0 이면 그 값, 없으면 가장 최근 반납 줄의 반납 수량이다.
+ * 지금 재고(그 LOT 의 재고 잔액 위치 합 on_hand) > 0 이면 그 값, 없으면 가장 최근 반납 한 건에서 그 LOT 줄들의 반납 수량 합이다
+ * (일부 넘긴 LOT 은 한 번 반납이 가진 W/O 마다 줄로 나뉜다 · #489).
  * 그렇지 않으면 반납 입고 뒤 「나중에」 찍거나 PDA 로 받은 반납 LOT 이 처음 출고 양(예 300)으로 찍힌다(실물 40).
  *
  * 반납 줄이 없는 LOT 에서는 부분 출고로 떼어 낸 «직속» 분할 자식(원천 `GOODS_ISSUE_SPLIT`) 수량을 뺀다(omf-all-around#407) —
@@ -25,8 +26,10 @@ export function materialLotLabelQtySql(lotAlias: string): Prisma.Sql {
       WHEN NOT EXISTS (SELECT 1 FROM production.material_return_line mrl WHERE mrl.lot_id = ${l}.lot_id) THEN ${l}.initial_qty - ${issueSplitQtySql(lotAlias)} + ${lotAdjustedQtySql(lotAlias)}
       WHEN COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = ${l}.lot_id), 0) > 0
         THEN (SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = ${l}.lot_id)
-      ELSE (SELECT mrl.return_qty FROM production.material_return_line mrl WHERE mrl.lot_id = ${l}.lot_id
-             ORDER BY mrl.created_at DESC, mrl.material_return_line_id DESC LIMIT 1)
+      ELSE (SELECT SUM(mrl.return_qty) FROM production.material_return_line mrl
+             WHERE mrl.lot_id = ${l}.lot_id AND mrl.material_return_id = (
+               SELECT last.material_return_id FROM production.material_return_line last WHERE last.lot_id = ${l}.lot_id
+                ORDER BY last.created_at DESC, last.material_return_line_id DESC LIMIT 1))
     END)`;
 }
 

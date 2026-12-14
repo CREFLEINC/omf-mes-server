@@ -10299,7 +10299,7 @@
      "integration"
     ],
     "summary": "외자 발주의 통관번호 받아오기",
-    "description": "「ERP 연동 현황·이력 > 구매 발주」의 [통관번호 받아오기]. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
+    "description": "「ERP 연동 현황·이력 > 구매 발주」·「입고 관리」(W-01-09)·「입고 마감」 최종 마감 창(W-01-16)의 [통관번호 받아오기]. 여럿이면 PUT …/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 하나를 고른다. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
     "security": [
      {
       "omfSession": []
@@ -10337,7 +10337,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10)",
+      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10) · 입고 관리(W-01-09) · 입고 마감(W-01-16) 중 하나",
       "content": {
        "application/json": {
         "schema": {
@@ -10348,6 +10348,103 @@
      },
      "404": {
       "description": "없는 발주",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance": {
+   "parameters": [
+    {
+     "name": "purchaseOrderLineId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "put": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "외자 발주 라인의 통관번호 고르기",
+    "description": "통관번호 받아오기에서 후보가 여럿(MULTIPLE)인 라인에 하나를 고른다 — 「입고 관리」(W-01-09)·「입고 마감」 최종 마감 창(W-01-16)·「ERP 연동 현황·이력 > 구매 발주」(W-06-10)의 [선택]. 고른 값은 지금 ERP 함수(ERP_CC_FUNCTION)가 그 라인에 주는 값 중 하나여야 한다. 이미 적힌 값도 바꿀 수 있다 — 이미 ERP 로 보낸 구매입고의 번호는 그대로다. ERP 에 전량 입고가 반영되면 함수가 빈 결과를 줘 바꿀 수 없다(409). 근거: 사용자 결정 2026-12-14 · 장부 P-143",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CustomsClearanceSelect"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "라인에 적었다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CustomsClearanceSelected"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "STATE_LOCKED — 외자(ERP 발주유형 PO) 발주 라인이 아니다 · 취소된 라인 · 이 서버에 ERP 통관번호 함수가 설정되지 않았다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 입고 관리(W-01-09) · 입고 마감(W-01-16) · 연계 동기화 현황(W-06-10) 중 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 발주 라인",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "CUSTOMS_CLEARANCE_NOT_CANDIDATE — 고른 값이 지금 ERP 가 그 라인에 주는 값이 아니다(문구에 고른 번호·순번)",
       "content": {
        "application/json": {
         "schema": {
@@ -26019,6 +26116,60 @@
         }
        }
       }
+     }
+    }
+   },
+   "CustomsClearanceSelect": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "customsClearanceNo",
+     "customsClearanceSeq"
+    ],
+    "description": "고를 통관번호 — 받아오기 결과 candidates[] 의 한 항목 그대로",
+    "properties": {
+     "customsClearanceNo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 18,
+      "example": "CC2606-0002"
+     },
+     "customsClearanceSeq": {
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0,
+      "example": 1
+     }
+    }
+   },
+   "CustomsClearanceSelected": {
+    "type": "object",
+    "required": [
+     "purchaseOrderLineId",
+     "customsClearanceNo",
+     "customsClearanceSeq",
+     "customsClearanceFetchedAt"
+    ],
+    "description": "라인에 적은 통관번호 — PurchaseOrderLine.erpCustomsClearance* 와 같은 값",
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "customsClearanceNo": {
+      "type": "string",
+      "maxLength": 18,
+      "example": "CC2606-0002"
+     },
+     "customsClearanceSeq": {
+      "type": "integer",
+      "example": 1
+     },
+     "customsClearanceFetchedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "라인에 적은 시각"
      }
     }
    },

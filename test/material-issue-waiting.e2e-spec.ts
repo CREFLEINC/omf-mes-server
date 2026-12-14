@@ -12,6 +12,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { issueWorkDate } from '../src/core/calendar/issue-work-date';
+import { completionPreview } from '../src/logistics/picking/whole-lot/completion-preview';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ITEMS, ItemKey, MaterialIssueFixture, OPERATIONS } from './support/material-issue-fixture';
@@ -140,8 +141,8 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     const pickings = await fx.pickings(row.material_issue_request_id);
     expect(pickings).toHaveLength(1);
     expect(pickings[0]).toMatchObject({ warehouse_id: warehouses.A, status_code: 'REGISTERED' });
-    // 피처 021 — 생산 창고 W/O 출고는 추천 LOT 을 통째로 잡는다(요청 20 · LOT 100).
-    expect(pickings[0].picking_line.map((l) => l.planned_qty.toNumber())).toEqual([100]);
+    // 피처 021 — 생산 창고 W/O 출고는 통째 지시서 머리만 낸다(품목 단위 피킹 1단계 ③). 집을 재고가 있어 T2 를 알린다.
+    expect([pickings[0].whole_lot, pickings[0].picking_line]).toEqual([true, []]);
     const events = await prisma.notification_event.count({
       where: { aggregate_type_code: 'PICKING_ORDER', aggregate_id: pickings[0].picking_order_id },
     });
@@ -395,8 +396,10 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     // 36.7 GR → 0.0367 KG → 재고 단위 3자리 올림 0.037 KG. 단위 없이 견주면 min(36.7, 25) = 25 · 부족 11.7 이 된다.
     expect(only.material_issue_request_line.map((line) => [line.uom_id, line.requested_qty.toNumber(), line.shortage_qty.toNumber()])).toEqual([[kg, 0.037, 0]]);
     const pickings = await fx.pickings(only.material_issue_request_id);
-    // 피처 021 — 추천은 LOT 통째(재고 단위 25 KG)다. 요청은 위처럼 0.037 KG 이다.
-    expect(pickings.flatMap((order) => order.picking_line.map((line) => [line.lot_id, line.uom_id, line.planned_qty.toNumber()]))).toEqual([[lot.lot_id, kg, 25]]);
+    // 피처 021 — 지금 완료하면 LOT 통째(재고 단위 25 KG)가 나간다. 요청은 위처럼 0.037 KG 이다.
+    const preview = await completionPreview(prisma, pickings[0]);
+    expect(preview.lots.map((row) => [BigInt(row.lotId), row.qty])).toEqual([[lot.lot_id, 25]]);
+    expect(preview.items.map((row) => [row.requestedQty, row.shortageQty])).toEqual([[0.037, 0]]);
   });
 
   /** SC-007 — BOM 의 자재마다 요청 «한 장»에만 있다. */

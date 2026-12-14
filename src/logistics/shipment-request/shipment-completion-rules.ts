@@ -10,6 +10,7 @@ export type CompletionBlockerCode =
   | 'NOT_INSPECTED'
   | 'REJECTED'
   | 'HELD'
+  | 'LOT_ON_HOLD'
   | 'SALES_ORDER_LINE_CANCELLED'
   | 'ALREADY_COMPLETED';
 
@@ -32,6 +33,19 @@ export interface CompletionLineFacts {
 export interface CompletionLotFacts {
   lotNo: string;
   oqcLotStatus: OqcLotStatus | null;
+  /** `isQualityBlocked` — 피킹 뒤 품질 보류·클레임이 걸린 LOT. */
+  qualityBlocked: boolean;
+}
+
+/** 출하할 수 있는 LOT 품질 상태 — 옛 출하의 결정 10(「Release 만 낸다」)과 같은 값이다. */
+export const SHIPPABLE_LOT_STATUS = 'NORMAL';
+
+/**
+ * 피킹 뒤 품질 보류·불량이 된 LOT 인가 — 열린 보류가 있거나 품질 상태가 정상이 아니다(사용자 결정 2026-12-14 Q1).
+ * ⚠ `COMPLETION_READY_SQL` 이 같은 조건을 SQL 로 다시 적는다 — 고치면 둘을 함께 고친다.
+ */
+export function isQualityBlocked(lot: { statusCode: string; openHoldCount: number }): boolean {
+  return lot.openHoldCount > 0 || lot.statusCode !== SHIPPABLE_LOT_STATUS;
 }
 
 const LOT_BLOCKERS: Partial<Record<OqcLotStatus, CompletionBlockerCode>> = {
@@ -58,6 +72,8 @@ export function completionBlockers(input: {
   for (const lot of input.lots) {
     const code = lot.oqcLotStatus === null ? undefined : LOT_BLOCKERS[lot.oqcLotStatus];
     if (code !== undefined) blockers.push({ code, lotNo: lot.lotNo });
+    // OQC 보류 판정(HELD)과 따로 낸다 — 이쪽은 품질팀 해제나 PDA [빼기]로만 풀린다.
+    if (lot.qualityBlocked) blockers.push({ code: 'LOT_ON_HOLD', lotNo: lot.lotNo });
   }
   for (const line of input.lines) {
     if (line.salesOrderLineCancelled) blockers.push({ code: 'SALES_ORDER_LINE_CANCELLED', lineNo: line.lineNo });

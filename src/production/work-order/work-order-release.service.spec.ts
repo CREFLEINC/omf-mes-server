@@ -164,9 +164,11 @@ function stub(options: {
     },
   } as unknown as PrismaService;
 
+  const periods: string[] = [];
   const numbering = {
-    next: (documentTypeCode: string) => {
+    next: (documentTypeCode: string, _plantId: bigint | null, periodDate: string) => {
       calls.push(documentTypeCode === 'INSPECTION_REQUEST' ? 'numbering:pqc' : 'numbering');
+      periods.push(periodDate);
       return Promise.resolve(
         documentTypeCode === 'INSPECTION_REQUEST' ? 'IRQ-20260921-0001' : 'MIR-20260906-0001',
       );
@@ -181,7 +183,7 @@ function stub(options: {
     { notify: async () => undefined } as unknown as PickingHandoverNotifier,
     { released: async () => undefined } as unknown as WorkOrderHandoverNotifier,
   );
-  return { service, calls, updated, lots, requests, lines, componentWheres, inspectionRequests };
+  return { service, calls, updated, lots, requests, lines, componentWheres, inspectionRequests, periods };
 }
 
 const release = (harness: ReturnType<typeof stub>, lotSize = 50) =>
@@ -563,6 +565,20 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
     // 받는 칸이 없어 비운다 — Prisma 에 키를 안 넘긴다.
     expect(Object.keys(harness.requests[0])).not.toContain('required_at');
     expect(Object.keys(harness.requests[0])).not.toContain('reason_code');
+  });
+
+  it('배포 — 하노이 01:30(UTC 전날)에 배포하면 출고요청·PQC 의뢰 번호와 W/O LOT 번호가 하노이 날짜다', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-12T18:30:00.000Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const harness = stub({ components: [component(1n, 2)] });
+
+      await release(harness);
+
+      expect(harness.periods).toEqual(['2026-12-13', '2026-12-13']);
+      expect(harness.lots.map((lot) => String(lot.lot_no).slice(7, 15))).toEqual(['20261213', '20261213']);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('배포 — 스냅샷은 표준 사이클타임·수율 두 키만 굳히고 NULL 은 키를 생략한다', () => {

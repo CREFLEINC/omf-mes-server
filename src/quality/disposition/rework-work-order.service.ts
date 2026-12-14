@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { NumberingService } from '../../core/numbering';
 import { Tx } from '../../core/lot';
 import { WORK_ORDER_INITIAL_STATUS } from '../../core/work-order/defaults';
-import { usableWhere } from '../../planning/routing/routing.service';
+import { usableWhere, siteToday } from '../../planning/routing/routing.service';
 import { WorkOrderHandoverNotifier } from '../../production/work-order/work-order-handover';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -94,7 +94,7 @@ export class ReworkWorkOrderService {
     body: ReworkWorkOrderIssue,
     appUserId: number,
   ): Promise<{ view: ReworkWorkOrderView; versionNo: number }> {
-    const workOrderNo = await this.numbering.next(WORK_ORDER, null, today());
+    const workOrderNo = await this.numbering.next(WORK_ORDER, null, siteToday());
 
     return this.prisma.$transaction(async (tx) => {
       const id = BigInt(nonconformanceId);
@@ -256,10 +256,6 @@ async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
   };
 }
 
-/** 채번 기간 키 — 본문에 날짜 칸이 없어 서버 날짜를 쓴다(W/O 발행과 같다). */
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 /**
  * 공정은 담당자가 고르되 «그 품목의» 사용 중인 Routing 공정이어야 한다 — 사용 중의 정의는 Routing 목록 `usableOnly` 와

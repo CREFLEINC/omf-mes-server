@@ -60,3 +60,34 @@ export async function enqueueStockSend(
     });
   }
 }
+
+/** W/O 최종 마감 소모 송신의 대상 — W/O 하나(사용자 결정 2026-12-14). */
+export const CONSUMPTION_SEND_TARGET = 'WORK_ORDER';
+
+/** 키는 원장 송신(원장 id)과 겹치지 않게 대상 유형을 붙인다. */
+export function finalConsumptionKey(workOrderId: bigint, interfaceCode = IF_OTHER_ISSUE): string {
+  return outboxMessageKey(interfaceCode, `${CONSUMPTION_SEND_TARGET}:${workOrderId}`);
+}
+
+/** 반납 입고 상태 — 생산 도메인 상수(`material-return.constants.ts`)와 같은 값이다. 코어가 도메인을 부르지 않는다. */
+const RETURN_RECEIVED = 'RECEIVED';
+
+/**
+ * W/O 최종 마감 때 그 W/O 의 자재 소모를 기타출고 송신에, 반납 입고가 있으면 재고이동 송신에도 넣는다 — 최종 마감 트랜잭션 안에서
+ * (사용자 결정 2026-12-14). 무엇을 보낼지(출고 때 이미 보낸 W/O 인가 · 실제 소모 · 다른 창고 반납)는 보낼 때 정한다 — 최종 마감
+ * 뒤에는 넘김·반납이 그 W/O 에 붙지 않아 값이 바뀌지 않는다.
+ */
+export async function enqueueFinalConsumption(tx: Prisma.TransactionClient, outbox: OutboxService, workOrderId: bigint): Promise<void> {
+  const returned = await tx.material_return_line.count({
+    where: { work_order_id: workOrderId, material_return: { status_code: RETURN_RECEIVED } },
+  });
+  for (const interfaceCode of [IF_OTHER_ISSUE, ...(returned > 0 ? [IF_MAT_MOVE] : [])]) {
+    await outbox.enqueue(tx, {
+      interfaceCode,
+      messageKey: finalConsumptionKey(workOrderId, interfaceCode),
+      targetTypeCode: CONSUMPTION_SEND_TARGET,
+      targetId: workOrderId,
+      payload: {},
+    });
+  }
+}

@@ -372,7 +372,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     for (const line of lines) expect(Number(line.received_qty)).toBeLessThanOrEqual(Number(line.ordered_qty) + Number(line.tolerance_over_qty));
   });
 
-  it('R7-1 새 흐름 줄의 줄 축 배정 POST/DELETE 409 「W-01-16 에서 조정하세요」·초과분 목록·후보에서 빠짐 — 이전 데이터 줄은 그대로', async () => {
+  it('R7-1 새 흐름 줄의 줄 축 배정 POST/DELETE 409 「입고 마감에서 조정하세요」·초과분 목록·후보에서 빠짐 — 이전 데이터 줄은 그대로', async () => {
     await makeOrder(ids.supplierR, ids.itemA, '2026-11-01', [{ ordered: 5 }]);
     const { inboundLot } = await issueAndReceive(fx, batch(ids.supplierR, ids.itemA, 1, 20));
     const closed = await closeInboundLotFixture(fx, inboundLot.inboundLotId);
@@ -383,7 +383,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     const lineId = Number(line.inbound_receipt_line_id);
     const allocationPath = `/api/logistics/inbound-receipt-lines/${String(lineId)}/allocations`;
     const blocked = await webPost(allocationPath).send({ purchaseOrderLineId: Number(order.lineIds[0]), qty: 1 }).expect(409);
-    expect(blocked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('W-01-16') });
+    expect(blocked.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('입고 마감') });
     const allocation = await prisma.inbound_receipt_po_allocation.findFirstOrThrow({ where: { inbound_receipt_line_id: line.inbound_receipt_line_id } });
     await request(app.getHttpServer()).delete(`${allocationPath}/${String(allocation.inbound_receipt_po_allocation_id)}`)
       .set('Cookie', cookie).set('Idempotency-Key', idempotencyKey(fx)).expect(409);
@@ -464,6 +464,26 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     await request(app.getHttpServer()).post(closePath(inboundLot.inboundLotId)).set('Authorization', `Bearer ${mobileToken}`)
       .set('Idempotency-Key', idempotencyKey(fx)).send(body).expect(401);
     await sessionPost(closePath(inboundLot.inboundLotId), receiverCookie).send(body).expect(200);
+  });
+
+  it('입하 LOT 목록·상세·받기 응답의 openPoQty 는 열린 P/O 라인 남은 한도의 합이다 — 취소 라인·닫힌 발주·다른 단위는 빼고, 다 받은 라인은 0 (omf-all-around#494 S-3)', async () => {
+    await makeOrder(ids.supplierK3, ids.itemN, '2026-11-01', [{ ordered: 1000, received: 700, tolerance: 50 }, { ordered: 100, received: 100 }]);
+    await makeOrder(ids.supplierK3, ids.itemN, '2026-11-02', [{ ordered: 200 }]);
+    const cancelled = await makeOrder(ids.supplierK3, ids.itemN, '2026-11-03', [{ ordered: 500 }]);
+    await prisma.purchase_order_line.update({ where: { purchase_order_line_id: cancelled.lineIds[0] }, data: { cancelled_at: new Date() } });
+    const closed = await makeOrder(ids.supplierK3, ids.itemN, '2026-11-04', [{ ordered: 300 }]);
+    await prisma.purchase_order.update({ where: { purchase_order_id: closed.orderId }, data: { status_code: 'CLOSED' } });
+    const box = await makeOrder(ids.supplierK3, ids.itemN, '2026-11-05', [{ ordered: 100 }]);
+    await prisma.purchase_order_line.update({ where: { purchase_order_line_id: box.lineIds[0] }, data: { uom_id: ids.box } });
+
+    // (1000 + 50 − 700) + (100 − 100) + 200 = 550
+    const { inboundLot } = await issueAndReceive(fx, batch(ids.supplierK3, ids.itemN, 1));
+    expect(inboundLot).toMatchObject({ receivedQty: 1000, openPoQty: 550 });
+    const list = await get(`${LOTS}?plantId=${String(ids.plant)}&supplierId=${String(ids.supplierK3)}`).expect(200);
+    expectShape(schemaOf('/logistics/inbound-lots', 'get', 200), list.body);
+    expect((list.body.items as { openPoQty: number }[]).map((row) => row.openPoQty)).toEqual([550]);
+    const detail = await get(`${LOTS}/${String(inboundLot.inboundLotId)}`).expect(200);
+    expect(detail.body.openPoQty).toBe(550);
   });
 
   it('마감 20라인 — P/O 라인 20개에 자동 배정해도 2초 안이다', async () => {
@@ -640,7 +660,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
       data: { inspection_plan_id: plan.inspection_plan_id, plan_version: 1, effective_from: new Date('2026-01-01T00:00:00.000Z'),
         sampling_method_code: 'FULL', inspection_frequency_code: 'EVERY_LOT', status_code: 'CONFIRMED' },
     });
-    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2']) {
+    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2', 'K3']) {
       ids[`supplier${code}`] = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-${code}`, partner_name: `${PREFIX} 공급사 ${code}` } })).partner_id;
     }
     ids.worker = (await prisma.worker.create({

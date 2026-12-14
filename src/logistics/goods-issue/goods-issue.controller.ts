@@ -19,14 +19,14 @@ import type { Request, Response } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { GoodsIssueQuery, GoodsIssueQueryService } from './goods-issue-query.service';
 import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';
 import { GoodsIssueDetail, GoodsIssueLineView, GoodsIssueView } from './goods-issue-view';
-import { GoodsIssueService, PostIssueRequest } from './goods-issue.service';
+import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
 
 /**
  * 출고 7건 전건. 화면은 `W-01-05`(반품)·`W-01-06`(기타 출고)·`P-01-02`(현장 QR)·
@@ -81,8 +81,10 @@ export class GoodsIssueController {
     @Body() body: GoodsIssueCreate,
   ): Promise<GoodsIssueDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/goods-issues');
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.issues.create(body, actor),
+    const { body: result } = await this.idempotency.run(
+      idempotencyContextOf(request, HttpStatus.CREATED),
+      () => this.issues.create(body, actor),
+      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
     );
     setEtag(response, result.versionNo);
     return result.detail;
@@ -93,16 +95,19 @@ export class GoodsIssueController {
   @Contract('POST /logistics/goods-issues/{goodsIssueId}:post')
   // 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다.
   @HttpCode(HttpStatus.OK)
-  post(
+  async post(
     @Req() request: Request,
     @Param('goodsIssueId', ParseIntPipe) goodsIssueId: number,
     @Body() body: PostIssueRequest,
   ): Promise<GoodsIssueView> {
     const version = versionOf(request);
     const appUserId = userOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.issues.post(goodsIssueId, version, body, appUserId),
+    const { body: posted } = await this.idempotency.run(
+      idempotencyContextOf(request, HttpStatus.OK),
+      () => this.issues.post(goodsIssueId, version, body, appUserId),
+      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
     );
+    return posted;
   }
 
   /**

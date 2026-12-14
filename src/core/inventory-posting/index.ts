@@ -9,3 +9,4 @@ export type {
 export type { BalanceDimension, ConsumeMove, PickMove, ReserveMove } from './reservation-qty';
 export { inProcessQty, lockInProcessRows, takeInProcess } from './in-process-balance';
 export type { InProcessRow, InProcessTake } from './in-process-balance';
+export { CONSUMPTION_SEND_TARGET, enqueueFinalConsumption, finalConsumptionKey } from './erp-stock-send';

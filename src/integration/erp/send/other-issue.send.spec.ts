@@ -33,6 +33,8 @@ interface World {
   adjustment?: Row;
   order?: Row | null;
   sent?: ReservedRow[];
+  /** 출고 때 소모를 이미 보낸 W/O 인가(`sentPerIssue`) — 기본은 보냈다. */
+  perIssue?: boolean;
 }
 
 function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } {
@@ -52,6 +54,7 @@ function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } 
   };
   const order = world.order === undefined ? { erp_order_no: 'PD2612000001', status_code: 'CONFIRMED' } : world.order;
   const prisma = {
+    $queryRaw: async () => (world.perIssue === false ? [] : [{ work_order_id: 100n }]),
     inventory_transaction: { findUniqueOrThrow: async () => ledger },
     goods_issue: {
       findUniqueOrThrow: async () => ({
@@ -133,6 +136,15 @@ describe('otherIssueBuilder', () => {
     const rows = await build({ goodsIssue: { source_document_type_code: 'PRODUCTION_RESULT', source_document_id: 55n } });
 
     expect(shape(rows)[0].slice(4)).toEqual(['I01', 'PD2612000001']);
+  });
+
+  it('출고 때 보낸 적 없는 W/O 의 피킹 출고는 보내지 않는다(최종 마감 때 보낸다) — 백플러시 I01 · 마감 채움 I03 은 그대로', async () => {
+    expect(await build({ perIssue: false })).toEqual([]);
+    const backflush = await build({ perIssue: false, goodsIssue: { source_document_type_code: 'PRODUCTION_RESULT', source_document_id: 55n } });
+    const fill = await build({ perIssue: false, ledger: { transaction_type_code: 'CLOSE_FILL', source_document_type_code: 'WORK_ORDER_CLOSE_ADJUSTMENT' } });
+
+    expect(shape(backflush)[0].slice(4)).toEqual(['I01', 'PD2612000001']);
+    expect(shape(fill)[0].slice(4)).toEqual(['I03', 'PD2612000001']);
   });
 
   it('W/O 마감 채움은 I03 과 ERP W/O 번호', async () => {

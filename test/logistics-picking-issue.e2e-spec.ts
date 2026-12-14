@@ -16,8 +16,10 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { allocateStock } from '../src/core/picking';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CancelEligibilityService } from '../src/logistics/document-progress/cancel-eligibility.service';
+import { withSlowGoodsIssue } from './support/slow-goods-issue';
 
 const PREFIX = 'PIE2E';
 const LOGIN_ID = 'e2e-pick-issue-probe';
@@ -674,11 +676,39 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       }));
     });
 
-    it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
-      // 소포장 0.5 = LOT 기본 크기 90 ÷ 패키징 180 → 100 은 200 조각.
+    it('소포장 조각이 상한 500 이면 된다 — 레진 25kg 봉지 200 개 보충이 막히던 자리', async () => {
+      // 소포장 0.2 = LOT 기본 크기 90 ÷ 패키징 450 → 100 은 500 조각.
       await prisma.item.update({
         where: { item_id: ids.item },
-        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 180, default_package_uom_id: ids.uom },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 450, default_package_uom_id: ids.uom },
+      });
+      try {
+        const { order, lines } = await releaseAndPick(100);
+        const created = await issue(order, [lines[0]], 100).expect(201);
+        expect(created.body.lines).toHaveLength(500);
+      } finally {
+        await prisma.item.update({
+          where: { item_id: ids.item },
+          data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+        });
+      }
+    });
+
+    it('출고 등록·전기가 5초를 넘겨도 201 — 출고는 커밋됐는데 응답만 500 이 되지 않고, 같은 키 재전송은 같은 출고를 돌려준다', async () => {
+      const { order, lines } = await releaseAndPick(100);
+      const key = randomUUID();
+      await withSlowGoodsIssue(prisma, 6, async () => {
+        const created = await issue(order, [lines[0]], 100).set('Idempotency-Key', key).expect(201);
+        const replayed = await issue(order, [lines[0]], 100).set('Idempotency-Key', key).expect(201);
+        expect(replayed.body.goodsIssue.goodsIssueId).toBe(created.body.goodsIssue.goodsIssueId);
+      });
+    });
+
+    it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
+      // 소포장 0.1 = LOT 기본 크기 90 ÷ 패키징 900 → 100 은 1000 조각.
+      await prisma.item.update({
+        where: { item_id: ids.item },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 900, default_package_uom_id: ids.uom },
       });
       try {
         const { order, lines } = await releaseAndPick(100);
@@ -755,6 +785,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     // 화면이 만든 출고(POST goods-issues)는 지금 규칙 요청의 흐름이다 — 피처 021 전에 만든 요청을 재현한다(통째 요청은 :complete).
     await prisma.material_issue_request.update({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
+    await prisma.picking_order.updateMany({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestRow.material_issue_request_id }, data: { whole_lot: false } });
     // 위치 수령 회귀 테스트에서는 전환 전에 만들어진 요청을 재현한다.
     if (destinationLocationId !== null) {
       await prisma.material_issue_request.update({
@@ -762,13 +793,24 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         data: { destination_location_id: destinationLocationId },
       });
     }
-    const orderRow = await prisma.picking_order.findFirstOrThrow({
-      where: {
-        source_document_type_code: 'MATERIAL_ISSUE_REQUEST',
-        source_document_id: requestRow.material_issue_request_id,
-      },
-      include: { picking_line: true },
-    });
+    const orderWhere = { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestRow.material_issue_request_id };
+    // 생산 창고 통째 지시서는 줄 없이 나온다(품목 단위 피킹 1단계) — 피처 021 전 지시서처럼 배정 줄을 만든다.
+    const head = await prisma.picking_order.findFirstOrThrow({ where: orderWhere, include: { picking_line: true, warehouse: true } });
+    if (head.picking_line.length === 0) {
+      const requestLines = await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestRow.material_issue_request_id } });
+      const allocation = await allocateStock(prisma, {
+        plantId: head.warehouse.plant_id, warehouseId: head.warehouse_id,
+        demands: requestLines.map((l) => ({ lineNo: l.line_no, itemId: l.item_id, uomId: l.uom_id, qty: l.requested_qty })),
+      });
+      await prisma.picking_line.createMany({
+        data: allocation.orders.flatMap((o) => o.lines).map((l, index) => ({
+          picking_order_id: head.picking_order_id, line_no: index + 1, item_id: l.itemId, lot_id: l.lotId, location_id: l.locationId, planned_qty: l.plannedQty,
+          uom_id: l.uomId, status_code: 'REGISTERED',
+          material_issue_request_line_id: requestLines.find((r) => r.line_no === l.requestLineNo)?.material_issue_request_line_id ?? null,
+        })),
+      });
+    }
+    const orderRow = await prisma.picking_order.findFirstOrThrow({ where: orderWhere, include: { picking_line: true } });
     // `:pick` 이 하는 일을 픽스처로 흉내 낸다 — 라인의 집은 양과 «잔액의 picked» 는 한 짝이다.
     // 잔액을 안 옮기면 출고의 피킹 소진이 0행을 만나 400 이 된다(`issue-posting.ts` R-4).
     // 생산 창고 공장이면 배정이 LOT 통째(피처 021)라 계획이 요청보다 클 수 있다 — 지금 규칙대로 요청만큼만 집는다.

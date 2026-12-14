@@ -14,6 +14,7 @@ import { MaterialIssueReleaser } from '../core/material-issue/release-request';
 import { MaterialIssueRepicker } from '../core/material-issue/repick';
 import { ReplenishmentCreator } from '../core/material-issue/replenishment-create';
 import { PickingHandoverNotifier } from '../core/picking';
+import { CustomsLookupModule } from '../integration/erp/customs-lookup.module';
 import { SyncLease } from '../integration/erp/sync-lease';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -171,6 +172,8 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     NotificationCoreModule,
     // 계약 밖 경로(입하 초과분)가 가드 밖이라 세션을 직접 푼다.
     AuthModule,
+    // 입하 LOT 최종 마감이 외자 P/O 라인의 통관번호를 ERP 에 묻는다(사용자 결정 2026-12-14).
+    CustomsLookupModule,
   ],
   controllers: [
     MaterialLotBatchController,
