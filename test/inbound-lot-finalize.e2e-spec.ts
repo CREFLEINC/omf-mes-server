@@ -455,7 +455,7 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect((await inboundLotRow(legacy)).status_code).toBe('RECEIVED');
   });
 
-  it('외자 P/O 통관번호 — 비었으면 최종 마감 전에 ERP 에 묻고 하나면 적고 마감 · 여럿이면 409 CUSTOMS_CLEARANCE_REQUIRED(줄마다 안내·후보) → 고른 뒤 마감', async () => {
+  it('외자 P/O 통관번호 — 비었으면 최종 마감 전에 ERP 에 묻고 하나면 적고 마감 · 여럿이면 목록 customsMissing 에 보이고 409 CUSTOMS_CLEARANCE_REQUIRED(줄마다 안내·후보) → 고른 뒤 마감', async () => {
     const single = (await makeOrder(ids.s18, '2026-11-01', [{ ordered: 30 }], 'PO')).lineIds[0];
     erpCustoms.set(`${PREFIX}-ERP-${String(seq)}|1`, [{ no: 'CC-E12F-1', seq: 1 }]);
     const singleLot = await passedLot(ids.s18, 1, 10);
@@ -470,6 +470,12 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     const multipleLot = await passedLot(ids.s19, 1, 10);
     await receiveGoods(multipleLot.lots);
     const version = await versionOf(multipleLot.inboundLotId);
+    // 누르기 전에도 보인다 — 저장된 값만 보고, finalizable 은 막지 않는다.
+    const before = await get(`${LOTS}/${String(multipleLot.inboundLotId)}`).expect(200);
+    expectShape(DETAIL, before.body);
+    expect(before.body).toMatchObject({ finalizable: true, customsMissing: [
+      { purchaseOrderLineId: Number(multiple), erpPurchaseOrderNo: erpNo, lineNo: 1, itemCode: `${PREFIX}-A`, itemName: '작업기록자재' },
+    ] });
     const blocked = await post(finalizePath(multipleLot.inboundLotId)).send({ versionNo: version }).expect(409);
     expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}:finalize', 'post', 409), blocked.body);
     expect(blocked.body.errors).toEqual([{
@@ -484,6 +490,9 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
 
     await put(`/api/integration/erp-sync/purchase-order-lines/${String(multiple)}/customs-clearance`)
       .send({ customsClearanceNo: 'CC-E12F-3', customsClearanceSeq: 1 }).expect(200);
+    const listed = await get(`${LOTS}?plantId=${String(ids.plant)}&supplierId=${String(ids.s19)}`).expect(200);
+    expectShape(LIST, listed.body);
+    expect((listed.body.items as { customsMissing: unknown[] }[]).map((row) => row.customsMissing)).toEqual([[]]);
     await post(finalizePath(multipleLot.inboundLotId)).send({ versionNo: version }).expect(200);
   });
 
