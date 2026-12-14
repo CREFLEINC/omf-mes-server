@@ -127,10 +127,11 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
 
     const queued = await message(finalConsumptionKey(workOrderId));
     expect(queued).toMatchObject({ interfaceCode: IF_OTHER_ISSUE, targetTypeCode: 'WORK_ORDER', targetId: workOrderId });
-    const head = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, include: { work_order_final_close: true } });
+    const head = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const finalClose = await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
     expect((await finalRows(workOrderId)).map((row) => row.values)).toEqual([{
       PLANT_CD: `${PREFIX}-PL`, OTHRER_ISSUE_NO: `MW${workOrderId}-1`, ITEM_CD: itemA, MOVE_TYPE: '', SL_CD: `${PREFIX}-G`, LOT_NO: '', LOT_SUB_NO: 0,
-      ISSUE_DT: relayDateTime(head.work_order_final_close!.finalized_at, 'Asia/Ho_Chi_Minh'), ISSUE_QTY: '200', PRODT_ORDER_NO: ERP_ORDER,
+      ISSUE_DT: relayDateTime(finalClose.finalized_at, 'Asia/Ho_Chi_Minh'), ISSUE_QTY: '200', PRODT_ORDER_NO: ERP_ORDER,
       COST_CD: null, REMARK: head.work_order_no, ERP_MOV_TYPE: 'I01',
     }]);
   });
