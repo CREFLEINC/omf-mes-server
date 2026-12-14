@@ -19,10 +19,12 @@ import {
   recommendedRanks,
 } from './picking-view';
 import { completionOf } from './whole-lot/completion-record';
+import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
 import { itemNeeds } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './whole-lot/other-orders';
+import { ordersWithoutStock } from './whole-lot/stock-availability';
 
 export interface PickingOrderQuery {
   assignedWorkerId?: unknown;
@@ -109,7 +111,7 @@ export class PickingQueryService {
   }
 }
 
-/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. */
+/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 집을 재고 있음. */
 export interface OrderMeta {
   wholeLot: boolean;
   warehouseName: string;
@@ -117,11 +119,12 @@ export interface OrderMeta {
   issueWorkDate: string | null;
   itemCount: number;
   pickedLotCount: number;
+  stockAvailable: boolean;
 }
 
 async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrderRow[]): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
-  const [warehouses, requests, picked] = await Promise.all([
+  const [warehouses, requests, picked, empty] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -139,6 +142,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       where: { picking_order_id: { in: rows.map((row) => row.picking_order_id) }, picked_qty: { gt: 0 } },
       select: { picking_order_id: true, lot_id: true },
     }),
+    ordersWithoutStock(db, rows),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
@@ -151,11 +155,12 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
+      stockAvailable: !empty.has(row.picking_order_id),
     };
   };
 }
 
-/** 통째 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(추천·집은 양)에서 푼다. */
+/** 통째 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(집은 양)에서 푼다. 열린 지시서는 위치 안내와 집기 전 출고 예정을 배정으로 낸다. */
 async function itemViews(
   db: Prisma.TransactionClient,
   order: PickingOrderRow,
@@ -166,12 +171,16 @@ async function itemViews(
     await db.material_issue_request_line.findMany({
       where: { material_issue_request_id: order.source_document_id },
       orderBy: { line_no: 'asc' },
-      select: { material_issue_request_line_id: true, item_id: true, requested_qty: true, item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } } },
+      select: {
+        material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true,
+        item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } },
+      },
     }),
     await pickedOnOtherOrders(db, order),
   );
   const itemIds = [...new Set(requestLines.map((line) => line.item_id))];
   const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
+  const guide: LocationGuide | null = order.status_code === 'REGISTERED' ? await locationGuide(db, order, requestLines, lines) : null;
   const needs = itemNeeds(
     requestLines.map((line) => ({ itemId: line.item_id, requestedQty: line.requested_qty })),
     lines.map((line) => ({
@@ -179,6 +188,7 @@ async function itemViews(
       ...(pickableLotIds === null ? {} : { available: pickableLotIds.has(line.lot_id) }),
     })),
     pickable === null ? new Set() : exhaustedOf(itemIds, pickable),
+    guide?.issueQty,
   );
   return needs.map((need) => {
     const line = requestLines.find((row) => row.item_id === need.itemId);
@@ -194,6 +204,7 @@ async function itemViews(
       excessQty: need.excessQty.toNumber(),
       fullyPicked: need.fullyPicked,
       noLotLeft: need.noLotLeft,
+      locations: guide?.locations.get(need.itemId) ?? [],
     };
   });
 }
