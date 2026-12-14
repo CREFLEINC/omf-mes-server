@@ -143,6 +143,14 @@ export class ShipmentCompletionService {
         SELECT inspection_request_id FROM quality.inspection_request
          WHERE inspection_type_code = 'OQC' AND target_type_code = 'SHIPMENT_REQUEST' AND target_id = ${id}
          ORDER BY inspection_request_id FOR UPDATE`;
+      // 살아 있는 피킹 LOT 도 잠근다 — 판정과 C4 사이에 보류가 끼면 C4 가 보류 LOT 을 정상으로 되돌린다(보류 쓰기가 LOT 을 잠근다).
+      // 순서는 지시서 → OQC 의뢰 → LOT → 잔액이다. 피킹은 지시서를 함께 잠가 이 사이에 새 LOT 이 들지 못한다.
+      await tx.$queryRaw`
+        SELECT lot_id FROM trace.lot
+         WHERE lot_id IN (SELECT x.lot_id FROM logistics.shipment_request_lot x
+                            JOIN logistics.shipment_request_line l ON l.shipment_request_line_id = x.shipment_request_line_id
+                           WHERE l.shipment_request_id = ${id} AND x.status_code = 'PICKED')
+         ORDER BY lot_id FOR UPDATE`;
       const before = await this.queries.getWithin(tx, id);
       assertCompletable(before.completionBlockers);
       const portions = await completionPortions(tx, id);
