@@ -450,7 +450,8 @@ async function consumePicked(
  * 생산 투입 출고(피킹 지시 출처)는 정상(`NORMAL`) LOT 만 낸다 — 출하·생산 투입과 같은 양성
  * 판정이다(omf-all-around#240). 공급사 반품·폐기 출고는 불량품을 내보내는 것이 목적이라
  * 상태를 보지 않는다. 출하(`SHIPMENT`)는 `assertLotsReleased` 가 먼저 막는다.
- * ⛔ `trace.lot_hold` 는 보지 않는다 — 보류는 피킹이 막는다(`picking-pick.service.ts`).
+ * ⛔ `trace.lot_hold` 는 보지 않는다 — 보류는 호출자가 막는다(집기 `picking-pick.service.ts` · 통째 지시서 완료는 집은 LOT 을
+ *    잠근 뒤 409 LOT_HELD `whole-lot/completion.service.ts`).
  */
 async function assertLotNotBlocked(
   tx: Tx,

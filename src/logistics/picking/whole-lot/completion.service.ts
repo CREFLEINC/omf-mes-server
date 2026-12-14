@@ -15,6 +15,7 @@ import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { PickingOrderDetail } from '../picking-view';
 import { completionOf } from './completion-record';
 import { CompletionPreview, completionPreview, tokenOf } from './completion-preview';
+import { lockLots } from './lot-balances';
 import { LockedOrder, PickLotService, assertOpen, conflict, lockWholeLotOrder } from './pick-lot.service';
 
 /** 계약 `PickingCompletion`. businessDate 는 단말이 보낸다(C-8) — 원장 업무일. */
@@ -73,6 +74,9 @@ export class PickingCompletionService {
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertNotCompleted(tx, order);
       await assertOpen(tx, order);
+      // 집은 LOT 을 미리보기 전에 잠근다 — 확인 뒤 걸린 보류가 아래 막힘(LOT_HELD)에 보이고, 출고 전기 사이에 끼어들지 못한다.
+      const picked = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, picked_qty: { gt: 0 } }, select: { lot_id: true } });
+      await lockLots(tx, picked.map((line) => line.lot_id));
       const preview = await completionPreview(tx, order);
       if (preview.token !== body.token) {
         throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview });
@@ -121,7 +125,8 @@ export class PickingCompletionService {
    */
   private async pickPreview(tx: Prisma.TransactionClient, order: LockedOrder, preview: CompletionPreview, actor: LogisticsWriteActor): Promise<void> {
     const lotIds = [...new Set(preview.lots.map((lot) => BigInt(lot.lotId)))];
-    const lots = await tx.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, item_id: true, status_code: true } });
+    // 목록의 LOT 전부를 집기 전에 한 번에 잠근다 — 그사이 걸린 보류는 집기가 LOT_NOT_PICKABLE 로 막아 아래에서 목록 바뀜이 된다.
+    const lots = await lockLots(tx, lotIds);
     await tx.$executeRawUnsafe('SAVEPOINT unpicked_complete');
     let rejection: ConflictException | ContractException | null = null;
     try {

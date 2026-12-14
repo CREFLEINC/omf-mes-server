@@ -10,7 +10,7 @@ import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { assertMoments } from '../picking-pick.service';
 import { PickingQueryService } from '../picking-query.service';
 import { PickingOrderDetail } from '../picking-view';
-import { lockLotInWarehouse, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
+import { lockLotInWarehouse, lockLots, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
 import { isWholeLotOrder, stateLocked } from './whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './other-orders';
 
@@ -115,6 +115,8 @@ export class PickLotService {
     lines: Prisma.picking_lineGetPayload<object>[],
     actor: LogisticsWriteActor,
   ): Promise<void> {
+    // LOT → 잔액 순서(보류 쓰기와 같다). 상태는 잠근 뒤 읽은 값으로 본다 — 호출자가 읽은 값은 잠그기 전이다.
+    const [locked] = await lockLots(tx, [lot.lot_id]);
     const requestLines = forThisOrder(
       await tx.material_issue_request_line.findMany({
         where: { material_issue_request_id: order.source_document_id, item_id: lot.item_id },
@@ -129,7 +131,7 @@ export class PickLotService {
 
     const { held, pickable } = await lockLotInWarehouse(tx, { itemId: lot.item_id, lotId: lot.lot_id, warehouseId: order.warehouse_id });
     if (held.length === 0) throw conflict('NOT_IN_WAREHOUSE', '이 생산 창고의 LOT 이 아닙니다.');
-    const reason = await lotBlockReason(tx, lot);
+    const reason = await lotBlockReason(tx, locked ?? lot);
     if (reason !== null) throw notPickable(reason);
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
     if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
