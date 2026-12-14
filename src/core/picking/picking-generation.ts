@@ -158,6 +158,8 @@ export async function writePicking(
     materialIssueRequestId: bigint;
     issueRequestNo: string;
     requestLineIds: ReadonlyMap<number, bigint>;
+    /** 원천 출고 요청의 `whole_lot` — 지시서 머리에 그대로 둔다(피처 021 통째 지시서). */
+    wholeLot?: boolean;
   },
   /** 00:00 러너의 배포는 사람이 없다 — `null`. */
   appUserId: number | null,
@@ -179,6 +181,7 @@ export async function writePicking(
         warehouse_id: order.warehouseId,
         status_code: PICKING_REGISTERED,
         assigned_worker_id: plan.assignedWorkerId,
+        whole_lot: source.wholeLot === true,
         created_by: appUserId,
       },
       select: { picking_order_id: true },

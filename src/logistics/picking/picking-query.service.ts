@@ -109,7 +109,7 @@ export class PickingQueryService {
   }
 }
 
-/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(원천 출고 요청의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. */
+/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. */
 export interface OrderMeta {
   wholeLot: boolean;
   warehouseName: string;
@@ -131,7 +131,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       : db.material_issue_request.findMany({
           where: { material_issue_request_id: { in: requestIds } },
           select: {
-            material_issue_request_id: true, whole_lot: true, issue_work_date: true,
+            material_issue_request_id: true, issue_work_date: true,
             work_order: { select: { work_order_no: true } }, material_issue_request_line: { select: { item_id: true } },
           },
         }),
@@ -145,7 +145,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
   return (row) => {
     const request = row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? requestOf.get(row.source_document_id) : undefined;
     return {
-      wholeLot: request?.whole_lot === true,
+      wholeLot: row.whole_lot,
       warehouseName: nameOf.get(row.warehouse_id) ?? '',
       workOrderNo: request?.work_order?.work_order_no ?? null,
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
