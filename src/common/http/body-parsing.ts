@@ -1,5 +1,6 @@
 import { HttpStatus, INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { json } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 
 import { ContractException } from '../errors';
@@ -14,9 +15,22 @@ import { ContractException } from '../errors';
  */
 export function configureBodyParsing(app: INestApplication): void {
   const express = app as NestExpressApplication;
+  express.use(largeJson);
   express.useBodyParser('json');
   express.useBodyParser('urlencoded', { extended: true });
   express.use(bodyParseError);
+}
+
+/**
+ * 재고 직접 등록 엑셀 묶음(omf-all-around#495)은 최대 1,000줄이라 기본 한도(100kb)를 넘는다 — 그 두 경로만 한도를 올린다.
+ * 먼저 읽은 본문은 뒤의 기본 해석기가 다시 읽지 않는다(body-parser 가 `req._body` 를 본다).
+ */
+const LARGE_JSON_PATH = /\/inventory\/stock-direct-registration-batches(:validate)?$/;
+const largeJsonParser = json({ limit: '2mb' });
+
+export function largeJson(request: Request, response: Response, next: NextFunction): void {
+  if (LARGE_JSON_PATH.test(request.path)) largeJsonParser(request, response, next);
+  else next();
 }
 
 /** body-parser 가 오류에 붙이는 표시. http-errors 꼴이다. */

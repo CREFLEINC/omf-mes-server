@@ -58,7 +58,9 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   let onApproved: ((t: unknown, id: bigint, actor: bigint, at: Date) => Promise<void>) | undefined;
   const approvals = {
     request: jest.fn(async () => ({ approvalRequestId: 501n })),
-    onFinalApproval: jest.fn((_type: string, _target: string, handler: typeof onApproved) => { onApproved = handler; }),
+    onFinalApproval: jest.fn((_type: string, target: string, handler: typeof onApproved) => {
+      if (target === 'STOCK_DIRECT_REGISTRATION') onApproved = handler;
+    }),
   };
   const lots = { createWithin: jest.fn(async (): Promise<{ lot_id: bigint }> => ({ lot_id: 900n })) };
   const posting = { post: jest.fn(async () => ({})) };

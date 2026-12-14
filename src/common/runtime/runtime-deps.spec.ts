@@ -43,12 +43,11 @@ describe('런타임 의존성', () => {
   });
 
   it('검사가 헛통과가 아니다 — 선언 안 된 이름을 실제로 잡는다', () => {
-    const specifier = 'express';
+    // express 는 엑셀 묶음 본문 한도(omf-all-around#495) 때문에 값으로 쓰게 되어 dependencies 에 올렸다 — 예는 없는 이름으로 든다.
+    const source = "import { json } from 'not-declared-pkg';\nimport type { Request } from 'types-only-pkg';";
+    const valueImports = [...source.matchAll(VALUE_IMPORT)].map((match) => match[1]);
 
-    expect(declared.has(specifier)).toBe(false);
-    // 값 import 였다면 걸렸을 이름이다. 지금은 전부 `import type` 이라 위 검사가 통과한다.
-    expect(/^import\s+type\s/m.test(readFileSync(join(SRC, 'auth/session-cookie.ts'), 'utf8'))).toBe(
-      true,
-    );
+    expect(valueImports).toEqual(['not-declared-pkg']);
+    expect(declared.has('not-declared-pkg')).toBe(false);
   });
 });
