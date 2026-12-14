@@ -14,7 +14,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
 import { loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
-import { lineInWarehouseWhere, terminalWarehouseCode } from './terminal-warehouse-line';
+import { lineInWarehouseWhere, lotInWarehouseSql, terminalWarehouseCode, type TerminalWarehouseCode } from './terminal-warehouse-line';
 
 export type MaterialLotTab = 'UNPRINTED' | 'PRINTED' | 'RECEIVED' | 'VOIDED';
 
@@ -63,9 +63,11 @@ export class MaterialLotTabService {
     items: MaterialLotTabRowView[]; page: PageMeta; generation: MaterialLotGeneration | null;
   }> {
     const page = pageRequest(query);
-    if (query.purchaseOrderLineId !== undefined) await this.assertLine(query, query.purchaseOrderLineId, terminalWarehouseId);
+    // 창고가 지정된 POP 단말은 다른 창고 라인 몫을 만들지도 보이지도 않는다(사용자 2026-12-14 · #1423 후속).
+    const warehouseCode = await terminalWarehouseCode(this.prisma, terminalWarehouseId);
+    if (query.purchaseOrderLineId !== undefined) await this.assertLine(query, query.purchaseOrderLineId, warehouseCode);
     if (query.tab !== 'UNPRINTED') {
-      const { rows, total } = await this.tabPage(this.prisma, query, page.skip, page.take);
+      const { rows, total } = await this.tabPage(this.prisma, query, page.skip, page.take, warehouseCode);
       return { items: await this.rowViews(rows, page.skip), page: { page: page.page, size: page.size, total }, generation: null };
     }
     const businessDate = await this.plantToday(query.plantId);
@@ -74,11 +76,11 @@ export class MaterialLotTabService {
         // 잠금을 먼저 잡고 미출력을 센다 — 동시에 고른 두 단말이 같은 자리를 두 번 채우지 않는다.
         const result = await this.prisma.$transaction(async (tx) => {
           await lockMaterialLotPlanWithin(tx, query);
-          const existing = await this.tabPage(tx, query, 0, 0);
+          const existing = await this.tabPage(tx, query, 0, 0, warehouseCode);
           const ensured = await ensureMaterialLotsWithin(tx, {
-            ...query, upTo: page.page * page.size - existing.total, businessDate,
+            ...query, upTo: page.page * page.size - existing.total, businessDate, storageLocationCode: warehouseCode,
           }, actor);
-          const { rows, total } = await this.tabPage(tx, query, page.skip, page.take);
+          const { rows, total } = await this.tabPage(tx, query, page.skip, page.take, warehouseCode);
           return { rows, total, ensured };
         }, { timeout: 20_000 });
         const total = result.total + result.ensured.creatableRemaining;
@@ -100,15 +102,15 @@ export class MaterialLotTabService {
   }
 
   /** 라인이 그 공장·공급사·품목(창고 단말이면 그 창고)의 것이어야 한다 — 아니면 다른 조합·창고의 몫을 만들게 된다. */
-  private async assertLine(query: MaterialLotTabQuery, lineId: number, terminalWarehouseId: bigint | null): Promise<void> {
+  private async assertLine(query: MaterialLotTabQuery, lineId: number, warehouseCode: TerminalWarehouseCode): Promise<void> {
     const found = await this.prisma.purchase_order_line.count({
       where: { purchase_order_line_id: lineId, item_id: query.itemId,
         purchase_order: { plant_id: query.plantId, supplier_id: query.supplierId },
-        ...lineInWarehouseWhere(await terminalWarehouseCode(this.prisma, terminalWarehouseId)) },
+        ...lineInWarehouseWhere(warehouseCode) },
     });
     if (found > 0) return;
     throw new ContractException(HttpStatus.BAD_REQUEST, [
-      field('purchaseOrderLineId', ERROR_CODE.INVALID, terminalWarehouseId === null
+      field('purchaseOrderLineId', ERROR_CODE.INVALID, warehouseCode === null
         ? '고른 공장·공급사·품목의 P/O 라인이 아닙니다.' : '이 기기의 창고로 들어올 P/O 라인이 아닙니다.'),
     ]);
   }
@@ -118,8 +120,10 @@ export class MaterialLotTabService {
     return localToday(new Date(), plant?.timezone_code ?? 'Asia/Ho_Chi_Minh');
   }
 
-  /** 탭 한 쪽의 LOT id 와 그 탭 전체 수. `take = 0` 이면 수만 센다. */
-  async tabPage(db: Prisma.TransactionClient, query: MaterialLotTabQuery, skip: number, take: number): Promise<{ rows: TabIdRow[]; total: number }> {
+  /** 탭 한 쪽의 LOT id 와 그 탭 전체 수. `take = 0` 이면 수만 센다. `warehouseCode` 를 주면 다른 창고 라인 몫 LOT 은 뺀다. */
+  async tabPage(
+    db: Prisma.TransactionClient, query: MaterialLotTabQuery, skip: number, take: number, warehouseCode: TerminalWarehouseCode = null,
+  ): Promise<{ rows: TabIdRow[]; total: number }> {
     const combo = query.tab === 'RECEIVED'
       // 입하된 LOT 탭은 입하 마감 전(RECEIVING)까지만 — 마감하면 빠진다(사용자 2026-11-24). 번호 스캔 찾기는 마감 뒤에도 찾는다.
       ? Prisma.sql`l.inbound_lot_id IN (SELECT inbound_lot_id FROM trace.inbound_lot
@@ -140,6 +144,7 @@ export class MaterialLotTabService {
                (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'VOIDED') AS voided_at
           FROM trace.lot l
          WHERE l.plant_id = ${query.plantId} AND l.item_id = ${query.itemId} AND l.lot_type_code = 'MATERIAL' AND ${combo}
+               ${lotInWarehouseSql(warehouseCode)}
                ${query.purchaseOrderLineId === undefined ? Prisma.empty : Prisma.sql`AND l.lot_id IN (SELECT lot_id FROM trace.material_lot_po_plan
                  WHERE purchase_order_line_id = ${query.purchaseOrderLineId})`})
       SELECT t.lot_id, t.received_at, t.voided_at FROM t WHERE ${tab.where}`;
