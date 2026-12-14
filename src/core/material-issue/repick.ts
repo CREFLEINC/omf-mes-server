@@ -72,6 +72,7 @@ export class MaterialIssueRepicker {
         materialIssueRequestId: requestId,
         issueRequestNo: request.issue_request_no,
         requestLineIds: new Map(lines.map((line) => [line.line_no, line.material_issue_request_line_id])),
+        wholeLot: true,
       },
       appUserId,
     );

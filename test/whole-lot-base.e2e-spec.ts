@@ -85,6 +85,20 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
       .toEqual([[a.lotId, s.l1.locationId, 30], [a.lotId, s.l2.locationId, 20]]);
   });
 
+  it('줄이 없는 통째 지시서도 wholeLot 목록에 나오고 LOT 스캔으로 집힌다 — 통째는 지시서 머리가 정한다', async () => {
+    const s = await fx.scene();
+    const a = await fx.lot(s.l1, 'X', 100);
+    const { orderId } = await fx.released(s.lineId, 'X50');
+    // 품목 단위 피킹(1단계 ③)은 추천 줄을 만들지 않는다 — 그 모양을 미리 만든다.
+    await prisma.picking_line.deleteMany({ where: { picking_order_id: BigInt(orderId) } });
+
+    const ids = (res: { body: { items: { pickingOrderId: number }[] } }) => res.body.items.map((row) => row.pickingOrderId);
+    expect(ids(await fx.orders({ wholeLot: 'true', warehouseId: Number(s.wh), statusCode: 'REGISTERED' }).expect(200))).toEqual([orderId]);
+    expect(ids(await fx.orders({ wholeLot: 'false', warehouseId: Number(s.wh), statusCode: 'REGISTERED' }).expect(200))).toEqual([]);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    expect((await fx.lines(orderId)).map((line) => [line.lot_id, line.picked_qty.toNumber()])).toEqual([[a.lotId, 100]]);
+  });
+
   it('K-1 W-02-10 의 W/O 요청도 생산 창고 출발이면 wholeLot', async () => {
     const s = await fx.scene();
     await fx.lot(s.l1, 'X', 100);
@@ -123,6 +137,7 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     const { request, workOrderId } = await fx.released(s.lineId, 'X50');
     await prisma.material_issue_request.update({ where: { material_issue_request_id: request.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: request.material_issue_request_id }, data: { whole_lot: false } });
+    await prisma.picking_order.updateMany({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: request.material_issue_request_id }, data: { whole_lot: false } });
     const [order] = await fx.pickings(request.material_issue_request_id);
     const line = order.picking_line[0];
 

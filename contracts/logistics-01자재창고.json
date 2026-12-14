@@ -27421,7 +27421,7 @@
      },
      "wholeLot": {
       "type": "boolean",
-      "description": "통째 지시서 — 생산 창고 W/O 출고(원천 출고 요청 whole_lot). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 지시서 — 생산 창고 W/O 출고(지시서를 낼 때 원천 출고 요청 whole_lot 을 머리에 둔 값 · 줄이 없는 지시서도 있다). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
      },
      "warehouseName": {
