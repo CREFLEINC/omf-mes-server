@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
-import { ContractException, ERROR_CODE, field } from '../../../common/errors';
+import { ConflictException, ContractException, ERROR_CODE, field } from '../../../common/errors';
 import { DocumentStateService } from '../../../core/document-state';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { NumberingService } from '../../../core/numbering';
@@ -110,14 +110,30 @@ export class PickingCompletionService {
     return { pickingOrder: await this.picks.detail(this.prisma, { picking_order_id: BigInt(pickingOrderId) }), goodsIssueId: Number(goodsIssueId), goodsIssueNo };
   }
 
-  /** 피킹 없는 출고 — 확인한 목록의 LOT 을 차례로 통째 집는다(집기와 같은 검사·잡아 두기). */
+  /**
+   * 피킹 없는 출고 — 확인한 목록의 LOT 을 차례로 통째 집는다(집기와 같은 검사·잡아 두기).
+   * 미리보기는 잠그지 않고 읽는다. 잔액 잠금을 기다리는 사이 다른 지시서가 같은 LOT 을 먼저 내 가거나 집거나 보류가 걸리면
+   * 집기가 NOT_IN_WAREHOUSE·LOT_NOT_PICKABLE·LOT_PICKED_ELSEWHERE 등으로 막힌다. 그때 목록이 실제로 바뀌었으면 위 token 불일치와
+   * 같은 409 COMPLETION_CHANGED + 새 목록으로 낸다. 앞서 집은 LOT 을 SAVEPOINT 로 되돌려야 새 목록이 피킹 0건(UNPICKED)으로 나온다.
+   * 목록이 그대로면 경합이 아니므로 원래 거절을 낸다.
+   */
   private async pickPreview(tx: Prisma.TransactionClient, order: LockedOrder, preview: CompletionPreview, actor: LogisticsWriteActor): Promise<void> {
     const lotIds = [...new Set(preview.lots.map((lot) => BigInt(lot.lotId)))];
     const lots = await tx.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, item_id: true, status_code: true } });
-    for (const lotId of lotIds) {
-      const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
-      await this.picks.pickWhole(tx, order, lots.find((lot) => lot.lot_id === lotId) as (typeof lots)[number], lines, actor);
+    await tx.$executeRawUnsafe('SAVEPOINT unpicked_complete');
+    try {
+      for (const lotId of lotIds) {
+        const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
+        await this.picks.pickWhole(tx, order, lots.find((lot) => lot.lot_id === lotId) as (typeof lots)[number], lines, actor);
+      }
+    } catch (error) {
+      if (!(error instanceof ConflictException || error instanceof ContractException)) throw error;
+      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT unpicked_complete');
+      const changed = await completionPreview(tx, order);
+      if (changed.token === preview.token) throw error;
+      throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview: changed });
     }
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT unpicked_complete');
   }
 
   /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄 하나로 즉시 전기한다 — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
