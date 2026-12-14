@@ -474,6 +474,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 반영 뒤 [발주 연결] · [작업지시 연결](omf-all-around#383) — 같은 화면의 처리 이력 팝업에서 한 번 잇는다.
   'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-purchase-order': ['W-01-17'],
   'POST /inventory/stock-direct-registrations/{stockDirectRegistrationId}:link-production-order': ['W-01-17'],
+  // 엑셀 묶음(omf-all-around#495) — 자재 · 제품 재고 관리의 「재고 직접 등록」 탭. 화면 코드가 따로 생기기 전까지 W-01-17 이다.
+  'POST /inventory/stock-direct-registration-batches:validate': ['W-01-17'],
   'GET /mdm/code-values': ['W-01-17'],
   'GET /mdm/items': ['W-01-17'],
   'GET /mdm/warehouses': ['W-01-17'],
