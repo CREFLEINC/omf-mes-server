@@ -2841,8 +2841,8 @@
     "tags": [
      "shipment"
     ],
-    "summary": "피킹 LOT 빼기",
-    "description": "PDA [빼기](M-04-01) — 잘못 집은 LOT 을 지시서에서 뺀다. 한 트랜잭션에서 그 LOT 의 예약을 모두 풀고(잔액 피킹분 → 가용, 예약 released) 피킹 LOT 행을 UNPICKED(시각·작업자·사유)로 둔다. LOT 품질 상태·OQC 결과·출하 관리 코드는 바꾸지 않는다 — 같은 LOT 을 같은 지시서에 다시 집으면 그 판정이 다시 적용된다. 라인은 다시 피킹을 받는다. 근거: omf-all-around#403",
+    "summary": "피킹 취소",
+    "description": "PDA [피킹 취소](M-04-01) — 잘못 집은 LOT 의 피킹을 취소한다. 한 트랜잭션에서 그 LOT 의 예약을 모두 풀고(잔액 피킹분 → 가용, 예약 released) 피킹 LOT 행을 UNPICKED(시각·작업자·사유)로 둔다. LOT 품질 상태·OQC 결과·출하 관리 코드는 바꾸지 않는다 — 같은 LOT 을 같은 지시서에 다시 집으면 그 판정이 다시 적용된다. 라인은 다시 피킹을 받는다. 근거: omf-all-around#403",
     "parameters": [
      {
       "name": "shipmentRequestLotId",
@@ -8024,7 +8024,7 @@
    },
    "ShipmentLotUnpick": {
     "type": "object",
-    "description": "피킹 빼기 본문(omf-all-around#403) — 사유는 늘 보낸다. PDA 는 「잘못 스캔」을 미리 골라 둔다. 기타(OTHER)는 사유 글 필수.",
+    "description": "피킹 취소 본문(omf-all-around#403) — 사유는 늘 보낸다. PDA 는 「잘못 스캔」을 미리 골라 둔다. 기타(OTHER)는 사유 글 필수.",
     "properties": {
      "reasonCode": {
       "type": "string",
@@ -8158,7 +8158,7 @@
    },
    "ShipmentLotUnpickResult": {
     "type": "object",
-    "description": "피킹 빼기 결과 — 뺀 행(이력)과 다시 피킹을 받는 라인.",
+    "description": "피킹 취소 결과 — 취소한 행(이력)과 다시 피킹을 받는 라인.",
     "properties": {
      "unpickedLot": {
       "$ref": "#/components/schemas/ShipmentLotUnpickRecord"
