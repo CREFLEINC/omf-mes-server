@@ -62,7 +62,7 @@ export const OUTBOUND_ITEMS: readonly OutboundItem[] = [
     name: '재고이동',
     interfaceCode: IF_MAT_MOVE,
     locked: false,
-    sendTimingNote: '다른 창고로 옮길 때 거래마다 보냅니다. 재공창고는 보내지 않습니다.',
+    sendTimingNote: '다른 창고로 옮길 때 거래마다, W/O 자재를 나간 창고가 아닌 창고로 반납한 양은 W/O 최종 마감 때 보냅니다. 재공창고는 보내지 않습니다.',
   },
 ];
 
