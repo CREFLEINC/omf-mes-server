@@ -687,31 +687,6 @@ describe('적치 지시 조회 (e2e)', () => {
     }
 
     /** 「그 사이 잔액이 줄었다」를 실 API 로 만든다 — 같은 하역장에서 기타출고를 낸다. */
-    async function issueFromDock(
-      goodsReceiptId: number,
-      lotId: number,
-      issueQty: number,
-    ): Promise<void> {
-      await request(app.getHttpServer())
-        .post('/api/logistics/goods-issues')
-        .set('Cookie', cookie)
-        .set('Idempotency-Key', randomUUID())
-        .send({
-          issueTypeCode: 'OTHER',
-          sourceDocumentTypeCode: 'GOODS_RECEIPT',
-          sourceDocumentId: goodsReceiptId,
-          sourceWarehouseId: warehouseId,
-          issuedAt: AT, businessDate: DAY, occurredAt: AT, postImmediately: true,
-          lines: [
-            {
-              itemId: plainItemId, lotId, issueQty, uomId,
-              sourceLocationId: dockId,
-            },
-          ],
-        })
-        .expect(201);
-    }
-
     async function ledgerLineOf(putawayTaskId: number): Promise<{
       inventory_transaction_line_id: bigint;
       from_warehouse_id: bigint | null; from_location_id: bigint | null;
