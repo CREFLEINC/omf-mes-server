@@ -18580,6 +18580,72 @@
     }
    }
   },
+  "/inventory/stock-direct-registration-batches:validate": {
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 엑셀 묶음 검사",
+    "description": "엑셀에서 읽은 줄 목록을 검사만 하고 아무것도 쓰지 않는다. 줄에 오류가 있어도 200 이고 줄마다 찾은 값과 오류 목록을 돌려준다 — 화면은 이 결과로 미리 보기 표를 그리고 오류가 하나라도 있으면 상신을 막는다. 머리 값(공장 · 범위 · 사유)이 틀리면 400. 근거: omf-all-around#495 S-2",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationBatchCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "검사 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistrationBatchValidation"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "머리 값이 틀렸다(공장 · 품목 유형 범위 · 사유) 또는 본문 모양이 틀렸다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/stock-direct-registration-lots": {
    "get": {
     "tags": [
@@ -36927,6 +36993,233 @@
      }
     },
     "description": "저장한 설정(GET 과 같은 칸)과 지금 배포 결과. 근거: 피처 003 출고 요청 00:00 자동 배포 · omf-all-around#66 · 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10)"
+   },
+   "StockDirectRegistrationBatchCreate": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "itemTypeCodes",
+     "lines"
+    ],
+    "description": "재고 직접 등록 엑셀 묶음. 엑셀 파싱은 화면이 하고 줄을 코드로 보낸다. 줄 칸은 모두 생략할 수 있고, 빠지거나 틀린 칸은 줄 오류로 돌아온다. 단위는 품목 기본 단위, LOT 종류는 품목 유형으로 서버가 정한다(원자재 · 부자재 · 상품 → MATERIAL, 제품 · 반제품 → PRODUCTION). 반제품 공정 투입(WIP)은 받지 않는다. 근거: omf-all-around#495 S-2",
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "창고 코드를 이 공장 안에서 찾는다"
+     },
+     "itemTypeCodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "올리는 탭의 품목 유형 범위 — 자재: RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED, 제품: FINISHED · MERCHANDISE. 범위 밖 품목은 줄 오류"
+     },
+     "reasonCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "공통코드 STOCK_DIRECT_REGISTRATION_REASON. 비우면 OPENING_STOCK(기초재고 이관)"
+     },
+     "remarks": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 500,
+      "description": "묶음 비고"
+     },
+     "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+       "$ref": "#/components/schemas/StockDirectRegistrationBatchLineInput"
+      },
+      "description": "엑셀 자료 행 순서. 한 묶음 최대 1,000줄"
+     }
+    }
+   },
+   "StockDirectRegistrationBatchLineInput": {
+    "type": "object",
+    "description": "엑셀 한 줄. 필수 칸(itemCode · warehouseCode · locationCode · quantity)이 비면 그 줄의 REQUIRED 오류다",
+    "properties": {
+     "itemCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50
+     },
+     "warehouseCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "plantId 공장의 창고 코드"
+     },
+     "locationCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "그 창고의 맨 아래 위치(켜진 하위 위치가 없는 위치)"
+     },
+     "quantity": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "품목 기본 단위. 0보다 크고 소수 6자리 · 정수 14자리까지"
+     },
+     "manufacturedOn": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "제조일(자재) · 생산일(생산)"
+     },
+     "packageUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "자재 LOT 만. 포장 수와 둘 다 넣거나 둘 다 비운다"
+     },
+     "packageCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "자재 LOT 만. 수량이 포장 수로 나누어떨어져야 한다(포장당 수량 = 수량 ÷ 포장 수, 소수 6자리까지)"
+     },
+     "remarks": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 500
+     }
+    }
+   },
+   "StockDirectRegistrationBatchValidation": {
+    "type": "object",
+    "required": [
+     "lineCount",
+     "errorLineCount",
+     "lines"
+    ],
+    "properties": {
+     "lineCount": {
+      "type": "integer"
+     },
+     "errorLineCount": {
+      "type": "integer",
+      "description": "오류가 하나라도 있는 줄 수 — 0 이어야 상신할 수 있다"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/StockDirectRegistrationBatchValidationLine"
+      }
+     }
+    }
+   },
+   "StockDirectRegistrationBatchValidationLine": {
+    "type": "object",
+    "required": [
+     "index",
+     "errors"
+    ],
+    "description": "줄 하나의 검사 결과. 찾은 값은 찾지 못했으면 비어 있다",
+    "properties": {
+     "index": {
+      "type": "integer",
+      "description": "요청 lines 의 순번(0부터)"
+     },
+     "itemId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "itemName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "itemTypeCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "x-code-key": "CD-ITEM-TYPE"
+     },
+     "uomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 기본 단위"
+     },
+     "lotTypeCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       null
+      ],
+      "description": "품목 유형으로 정한 LOT 종류"
+     },
+     "warehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "warehouseName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "locationId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "qtyPerPackage": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "수량 ÷ 포장 수 — 포장을 넣은 줄만"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorItem"
+      },
+      "description": "field 는 줄 칸 이름(itemCode · quantity …)이다. 비어 있으면 통과"
+     }
+    }
    }
   },
   "securitySchemes": {
