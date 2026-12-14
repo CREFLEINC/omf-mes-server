@@ -35,6 +35,8 @@ export interface PickingCompletionResult {
 /** 출고 유형 — 지금 PDA 출고 기본값(생산 투입). 화면이 고르지 않는다(plan 설계 세부). */
 const ISSUE_TYPE_PRODUCTION = 'PRODUCTION';
 const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
+/** 멱등 기록 트랜잭션 — 출고 완료 트랜잭션을 감싸므로 그보다 길어야 한다. 짧으면 출고 완료은 커밋됐는데 응답이 500 이 된다(12-14 실측). */
+export const COMPLETION_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 /**
  * 통째 지시서 출고 완료(피처 021 R-6 · FR-011~FR-017). 지시서 헤더 `FOR UPDATE` → 이미 완료 → 열림 → 미리보기를 같은 함수로

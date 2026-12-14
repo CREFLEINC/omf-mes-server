@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workOrderIssueLines } from '../src/core/material-issue/work-order-issues';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { withSlowGoodsIssue } from './support/slow-goods-issue';
 import { WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WLC${randomUUID().slice(0, 6)}`;
@@ -71,6 +72,15 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } });
     expect(order).toMatchObject({ status_code: 'POSTED', completion_mode_code: 'UNPICKED', completed_worker_id: fx.pda.workerId, completed_terminal_id: fx.pda.terminalId });
     expect(res.body.pickingOrder.completion).toMatchObject({ modeCode: 'UNPICKED', goodsIssueNo: res.body.goodsIssueNo, terminalCode: expect.any(String), workerName: expect.any(String) });
+  });
+
+  it('출고 완료가 5초를 넘겨도 200 — 출고는 커밋됐는데 응답만 500 이 되지 않는다', async () => {
+    const { a, b, orderId } = await q1(false);
+    await withSlowGoodsIssue(prisma, 6, async () => {
+      const { res } = await finish(orderId, true);
+      expect(res.status).toBe(200);
+    });
+    expect((await issueLines(orderId)).map((line) => line.lot_id)).toEqual([a.lotId, b.lotId]);
   });
 
   it('Q3·SC-004 피킹 0건인데 confirmUnpicked 없으면 422 UNPICKED_CONFIRM_REQUIRED — 재고 그대로', async () => {
