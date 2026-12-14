@@ -144,6 +144,7 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     const s = await fx.scene();
     const mat = await fx.warehouse(fx.ids.p1, `${s.code}-MAT`);
     const lot = await fx.lot(mat, 'Y', 100);
+    await fx.manage(s.wh, 'Y', mat.warehouseId);
     const made = await fx.create({ productionWarehouseId: s.wh, lines: [{ item: 'Y', qty: 30, source: mat.warehouseId }] }).expect(201);
     const requestId = BigInt(made.body.requests[0].materialIssueRequestId);
     const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
