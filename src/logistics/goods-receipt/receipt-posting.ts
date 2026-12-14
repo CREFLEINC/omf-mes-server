@@ -44,6 +44,12 @@ export interface GoodsReceiptLineCreate {
   putawayModeCode?: string | null;
 }
 
+/** 요청 본문의 라인 — 제품 입고는 두 상태를 서버가 LOT 판정으로 채우므로(`product-receipt-status.ts`) 비어 올 수 있다. */
+export type GoodsReceiptRequestLine = Omit<GoodsReceiptLineCreate, 'qualityStatusCode' | 'inventoryStatusCode'>
+  & Partial<Pick<GoodsReceiptLineCreate, 'qualityStatusCode' | 'inventoryStatusCode'>>;
+
+export type GoodsReceiptRequest = Omit<GoodsReceiptCreate, 'lines'> & { lines: GoodsReceiptRequestLine[] };
+
 export interface GoodsReceiptCreate {
   receiptTypeCode: string;
   plantId: number;

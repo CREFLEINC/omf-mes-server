@@ -21754,8 +21754,6 @@
      "lotId",
      "receiptQty",
      "uomId",
-     "qualityStatusCode",
-     "inventoryStatusCode",
      "destinationLocationId"
     ],
     "description": "입고 라인 등록 항목.",
@@ -21797,7 +21795,7 @@
       "x-source-column": "quality_status_code",
       "type": "string",
       "maxLength": 50,
-      "description": "품질 상태. 정상 · 불량 · 검사 대기 · 폐기 네 가지다. ⚠ 값 집합은 확정이나 코드 문자열이 아직 정해지지 않아 enum 을 못 박지 않는다 — 서버가 내려주는 선택지를 그대로 쓴다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 로 받는다(NORMAL·DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 근거: 공유계약 G-32",
+      "description": "품질 상태. 정상 · 불량 · 검사 대기 · 폐기 네 가지다. ⭐ 제품 입고(receiptTypeCode PRODUCT)는 안 보내도 된다 — 서버가 그 LOT 의 지금 판정으로 정하고 보낸 값은 쓰지 않는다(정상·검사 대기 → 그대로 · 가용, 불량 → 불량 · 보류이고 불량창고만, 폐기 LOT 은 400 STATE_LOCKED). 그 밖의 입고는 필수다(빠지면 400 REQUIRED). ⚠ 값 집합은 확정이나 코드 문자열이 아직 정해지지 않아 enum 을 못 박지 않는다 — 서버가 내려주는 선택지를 그대로 쓴다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 로 받는다(NORMAL·DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 근거: 공유계약 G-32",
       "example": "NORMAL",
       "x-internal-note": "값 집합 출처 = 회신 E-3 확정(정상·불량·검사 대기·폐기). E-3 는 이 축이 재고의 차원임을 확인했다 — uq_inventory_balance_dim 에 quality_status_code 가 들어 있어 같은 LOT 이 같은 위치에 있어도 품질 상태가 다르면 재고 행이 갈린다. ⚠ example 'RELEASED' 는 확정 4값 어디에도 없는 잠정값이었다 — 2026-08-29 교체 완료. 구 서술 「확정된 값 목록이 아직 없다(G-2)」는 오기였다.",
       "x-code-key": "CD-LOT-STATUS"
@@ -21812,7 +21810,7 @@
        "ON_HOLD",
        "BLOCKED"
       ],
-      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다.",
+      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다. ⭐ 제품 입고(receiptTypeCode PRODUCT)는 안 보내도 된다 — qualityStatusCode 와 함께 서버가 LOT 판정으로 정한다. 그 밖의 입고는 필수다.",
       "example": "AVAILABLE",
       "x-internal-note": "값 출처 = 공통코드 그룹 INVENTORY_STATUS 시드 4값([E-7] — 창고 간 이동의 shipped~received 구간을 IN_TRANSIT 으로 표현). 구 서술 「확정된 값 목록이 아직 없다(G-2)」는 오기였다 — 값을 열어 보지 않았다.",
       "x-code-key": "CD-FROM-INVENTORY-STATUS"

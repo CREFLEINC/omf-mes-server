@@ -20,7 +20,8 @@ import {
   receiptView,
 } from './goods-receipt-view';
 import { assertInboundLotsClosed, assertInboundLotsWithin, assertNotPurchaseInbound, erpLinesOf, inboundGate, lotTotals } from './receipt-gate';
-import { GoodsReceiptCreate, postReceipt } from './receipt-posting';
+import { assertRequestedStatuses, withProductReceiptStatuses } from './product-receipt-status';
+import { GoodsReceiptRequest, postReceipt } from './receipt-posting';
 
 /**
  * 입고 — 원장에 «쓰는» 첫 도메인. 화면은 `W-01-10`(입고 처리)이 소유하고
@@ -29,6 +30,7 @@ import { GoodsReceiptCreate, postReceipt } from './receipt-posting';
  * ⛔ 서버가 정하는 것이 거의 없다. 어디에 잡을지(`warehouseId` + `destinationLocationId`),
  * 어느 상태로 잡을지(`qualityStatusCode`·`inventoryStatusCode`), 영업일(`businessDate`)을
  * **전부 화면이 보낸다.** 서버가 짓는 것은 번호 둘과 적치 권장 위치뿐이다.
+ * 예외 하나 — 제품 입고의 두 상태는 서버가 LOT 판정으로 정한다(`product-receipt-status.ts`).
  */
 
 /** 채번이 부딪히는 것은 사용자가 고칠 수 없는 값이라 다시 뽑는다 — LOT 과 같은 판정이다. */
@@ -115,11 +117,11 @@ export class GoodsReceiptService {
    * 웹 입고 처리 API 의 문 — 구매 입하 LOT 이면 409 `USE_PDA_PUTAWAY`(피처 009 · R-2). `create` 자체에는 두지 않는다 —
    * 서비스는 제품·반품 입고와 함께, 배포 전에 웹으로 만든 구매 입고(적치 지시가 남는 데이터)를 시험이 재현하는 자리다.
    */
-  assertWebReceiptAllowed(input: GoodsReceiptCreate): Promise<void> {
+  assertWebReceiptAllowed(input: GoodsReceiptRequest): Promise<void> {
     return assertNotPurchaseInbound(this.prisma, input);
   }
 
-  async create(input: GoodsReceiptCreate, actorOrUser: LogisticsWriteActor | number): Promise<GoodsReceiptDetail> {
+  async create(input: GoodsReceiptRequest, actorOrUser: LogisticsWriteActor | number): Promise<GoodsReceiptDetail> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     await this.assertWritable(input);
 
@@ -136,10 +138,11 @@ export class GoodsReceiptService {
         }
         const goodsReceiptId = await this.prisma.$transaction(async (tx) => {
           await assertInboundLotsWithin(tx, input);
-          const id = await postReceipt(tx, this.posting, input, actor.appUserId, receiptNo, putawayNos);
+          const posted = await withProductReceiptStatuses(tx, input);
+          const id = await postReceipt(tx, this.posting, posted, actor.appUserId, receiptNo, putawayNos);
           await this.handover.putaway(tx, id, putawayNos.length, actor);
           // ⭐ 적재는 본 트랜잭션의 꼬리다(계약 §5-4 다섯째) — 단독이면 「입고됐는데 적재가 안 된」 창이 열린다.
-          const erpLines = await erpLinesOf(tx, input);
+          const erpLines = await erpLinesOf(tx, posted);
           if (erpLines.length > 0) {
             await this.outbox.enqueue(tx, {
               interfaceCode: IF_GOODS_RECEIPT,
@@ -182,7 +185,7 @@ export class GoodsReceiptService {
    * ⛔ 없는 id 를 그냥 넘기면 FK 위반이 **500** 으로 샌다. 원장까지 열고 나서 터지므로
    * 여기서 먼저 본다 — 트랜잭션 밖의 읽기라 값이 그 사이 사라지면 FK 가 최종 방어다.
    */
-  private async assertWritable(input: GoodsReceiptCreate): Promise<void> {
+  private async assertWritable(input: GoodsReceiptRequest): Promise<void> {
     const errors: ErrorItem[] = [];
     // 계약이 「최소 1행」이라 적었으나 `minItems` 를 걸지 않아 가드가 빈 배열을 통과시킨다.
     if (input.lines.length === 0) {
@@ -203,6 +206,7 @@ export class GoodsReceiptService {
       errors.push(field('businessDate', ERROR_CODE.INVALID, 'YYYY-MM-DD 형식입니다.'));
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+    assertRequestedStatuses(input);
 
     // 입하 마감 전 거절이 IQC 합격 전 거절(400)보다 앞이다 — 검사 필요 품목도 먼저 입하 마감하라고 알린다(FR-014a).
     await assertInboundLotsClosed(this.prisma, input);
@@ -218,7 +222,7 @@ export class GoodsReceiptService {
     ]);
   }
 
-  private async assertTargets(input: GoodsReceiptCreate): Promise<void> {
+  private async assertTargets(input: GoodsReceiptRequest): Promise<void> {
     const errors: ErrorItem[] = [];
     const warehouse = await this.prisma.warehouse.findUnique({
       where: { warehouse_id: input.warehouseId },
@@ -247,7 +251,7 @@ export class GoodsReceiptService {
   private async assertLine(
     warehouseId: number,
     index: number,
-    line: GoodsReceiptCreate['lines'][number],
+    line: GoodsReceiptRequest['lines'][number],
     errors: ErrorItem[],
     lotTotal: Prisma.Decimal,
   ): Promise<void> {

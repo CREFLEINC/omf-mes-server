@@ -69,8 +69,8 @@ interface LineDraft {
   lotId: number;
   receiptQty: number;
   uomId: number;
-  qualityStatusCode: string;
-  inventoryStatusCode: string;
+  qualityStatusCode?: string;
+  inventoryStatusCode?: string;
   destinationLocationId: number;
 }
 interface Draft {
@@ -98,6 +98,8 @@ describe('입고 (e2e)', () => {
   let warehouseId: number;
   let dockId: number;
   let otherLocationId: number;
+  let defectWarehouseId: number;
+  let defectLocationId: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -357,6 +359,72 @@ describe('입고 (e2e)', () => {
       .expect(404);
   });
 
+  describe('제품 입고 품질 — 서버가 LOT 판정으로 정한다(PDA M-04-04 가 늘 검사 대기를 보냈다)', () => {
+    it('PQC 생략·합격으로 정상인 LOT 은 화면이 검사 대기를 보내도 정상 · 가용으로 입고된다', async () => {
+      const draft = await productDraft('NORMAL');
+      await send(draft).expect(201);
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'NORMAL', inventory: 'AVAILABLE', qty: 10 }]);
+    });
+
+    it('PQC 전(검사 대기) LOT 은 화면이 정상을 보내도 검사 대기 · 가용으로 입고된다', async () => {
+      const draft = await productDraft('INSPECTION_PENDING', { qualityStatusCode: 'NORMAL' });
+      await send(draft).expect(201);
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'INSPECTION_PENDING', inventory: 'AVAILABLE', qty: 10 }]);
+    });
+
+    it('품질·재고 상태를 안 보내도 LOT 판정으로 입고된다', async () => {
+      const draft = await productDraft('NORMAL', { qualityStatusCode: undefined, inventoryStatusCode: undefined });
+      await send(draft).expect(201);
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'NORMAL', inventory: 'AVAILABLE', qty: 10 }]);
+    });
+
+    it('정상 LOT 이 같은 자리로 두 번 들어와도 잔고 줄은 하나다', async () => {
+      const draft = await productDraft('NORMAL');
+      await send(draft).expect(201);
+      await send({ ...draft, lines: [{ ...draft.lines[0], qualityStatusCode: 'NORMAL', receiptQty: 5 }] }).expect(201);
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'NORMAL', inventory: 'AVAILABLE', qty: 15 }]);
+    });
+
+    it('불량 LOT 은 불량창고가 아니면 400 이고, 불량창고면 불량 · 보류로 입고된다', async () => {
+      const draft = await productDraft('DEFECTIVE');
+      const rejected = await send(draft).expect(400);
+      expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].lotId', code: 'STATE_LOCKED' });
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([]);
+
+      await send({ ...draft, warehouseId: defectWarehouseId, lines: [{ ...draft.lines[0], destinationLocationId: defectLocationId }] }).expect(201);
+      expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'DEFECTIVE', inventory: 'ON_HOLD', qty: 10 }]);
+    });
+
+    it('폐기 LOT 은 400 이다', async () => {
+      const draft = await productDraft('SCRAPPED');
+      const rejected = await send(draft).expect(400);
+      expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].lotId', code: 'STATE_LOCKED' });
+    });
+
+    it('제품 입고가 아니면 품질 상태가 빠질 때 400 REQUIRED 다', async () => {
+      const draft = await body();
+      const { qualityStatusCode: _omitted, ...line } = draft.lines[0];
+      const rejected = await send({ ...draft, lines: [line] }).expect(400);
+      expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].qualityStatusCode', code: 'REQUIRED' });
+    });
+  });
+
+  /** 제품 LOT(`PRODUCTION`)을 그 판정으로 만들고, PDA 처럼 검사 대기 · 가용을 실은 제품 입고 본문을 낸다. */
+  async function productDraft(lotStatus: string, line: Partial<LineDraft> = {}): Promise<Draft> {
+    const draft = await body();
+    await prisma.lot.update({ where: { lot_id: draft.lines[0].lotId }, data: { lot_type_code: 'PRODUCTION', status_code: lotStatus } });
+    return {
+      ...draft,
+      receiptTypeCode: 'PRODUCT',
+      lines: [{ ...draft.lines[0], qualityStatusCode: 'INSPECTION_PENDING', inventoryStatusCode: 'AVAILABLE', ...line }],
+    };
+  }
+
+  async function balancesOf(lotId: number): Promise<{ quality: string; inventory: string; qty: number }[]> {
+    const rows = await prisma.inventory_balance.findMany({ where: { lot_id: lotId }, orderBy: { inventory_balance_id: 'asc' } });
+    return rows.map((row) => ({ quality: row.quality_status_code, inventory: row.inventory_status_code, qty: Number(row.on_hand_qty) }));
+  }
+
   function send(payload: object, idempotencyKey = key()): request.Test {
     return request(app.getHttpServer())
       .post('/api/logistics/goods-receipts')
@@ -540,6 +608,22 @@ describe('입고 (e2e)', () => {
       },
     });
     otherLocationId = Number(foreign.location_id);
+    const defect = await prisma.warehouse.create({
+      data: {
+        plant_id: plant.plant_id,
+        business_unit_id: unit.business_unit_id,
+        warehouse_code: `${PREFIX}-WHD`,
+        warehouse_name: '입고검사불량창고',
+        warehouse_type_code: 'RAW',
+        management_level_code: 'LOCATION',
+        is_defect: true,
+      },
+    });
+    defectWarehouseId = Number(defect.warehouse_id);
+    const defectLocation = await prisma.location.create({
+      data: { warehouse_id: defect.warehouse_id, location_code: `${PREFIX}-DEF`, location_name: '불량', location_type_code: 'BIN' },
+    });
+    defectLocationId = Number(defectLocation.location_id);
   }
 
   async function makeUsers(): Promise<void> {
