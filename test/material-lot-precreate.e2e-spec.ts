@@ -19,7 +19,9 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { closeInboundLotFixture, issueMaterialLots, receiveScan, terminalAuth, type InboundLotFixture } from './support/inbound-lot-fixture';
+import {
+  closeInboundLotFixture, idempotencyKey, issueMaterialLots, receiveBody, receiveScan, terminalAuth, type InboundLotFixture,
+} from './support/inbound-lot-fixture';
 
 const PREFIX = 'E14PC';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -33,6 +35,7 @@ const BATCHES = '/api/logistics/material-lot-batches';
 const ISSUES = '/api/app/document-issues';
 const VOID = '/api/trace/lots:void';
 const INBOUND_LOTS = '/api/logistics/inbound-lots';
+const RECEIVE = '/api/logistics/inbound-lots:receive';
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const YYMMDD = TODAY.replace(/-/g, '').slice(2);
 
@@ -619,6 +622,54 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     });
   });
 
+  describe('다 입하된 P/O 라인 몫 라벨은 받기에서 거절(omf-all-around#494 S-2)', () => {
+    interface Rejected { index: number; lotId: number; reasonCode: string; purchaseOrderNo: string | null }
+
+    const manualLot = async (item: bigint): Promise<number> => (await issueMaterialLots(fx, {
+      plantId: Number(ids.plant), supplierId: Number(ids.supplier), itemId: Number(item), lotQty: 100, lotCount: 1,
+    })).lots[0].lotId;
+
+    function receiveRaw(lotIds: number[]): request.Test {
+      return fx.receiver(request(app.getHttpServer()).post(RECEIVE)).set('Idempotency-Key', idempotencyKey(fx))
+        .send(receiveBody(fx, lotIds.map((lotId) => ({ lotId }))));
+    }
+
+    it('⭐ 다 입하된 P/O 라인 몫 라벨을 받으면 409 PURCHASE_ORDER_FULLY_RECEIVED 와 발주번호를 싣는다 — 같은 요청의 다른 LOT 도 등록되지 않는다', async () => {
+      await makeOrder(ids.itemW, '2026-11-01', [100]);
+      const [label] = ((await lotsOf(ids.itemW, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items;
+      await print(label.lotId);
+      // P/O 없는 라벨 100 을 받아 마감하면 자동 배정이 그 P/O 를 다 채운다 — 출력된 라벨은 남는다.
+      const inbound = await receiveScan(fx, { lotId: await manualLot(ids.itemW) });
+      await closeInboundLotFixture(fx, inbound.inboundLotId);
+      const other = await manualLot(ids.itemW);
+
+      const response = await receiveRaw([other, label.lotId]).expect(409);
+      expect(response.body.rejectedLots as Rejected[]).toEqual([expect.objectContaining({
+        index: 1, lotId: label.lotId, reasonCode: 'PURCHASE_ORDER_FULLY_RECEIVED', purchaseOrderNo: label.purchaseOrderLine?.purchaseOrderNo,
+      })]);
+      const lots = await prisma.lot.findMany({ where: { lot_id: { in: [BigInt(other), BigInt(label.lotId)] } } });
+      expect(lots.map((lot) => lot.lifecycle_status_code)).toEqual(['WAITING', 'WAITING']);
+    });
+
+    it('취소된 라인과 닫힌 발주 몫 라벨도 같은 코드로 거절한다', async () => {
+      const cancelled = await makeOrder(ids.itemX, '2026-11-01', [100]);
+      const closed = await makeOrder(ids.itemX, '2026-11-05', [100]);
+      const [cancelledLot, closedLot] = ((await lotsOf(ids.itemX, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items;
+      await prisma.purchase_order_line.update({ where: { purchase_order_line_id: cancelled.lineIds[0] }, data: { cancelled_at: new Date() } });
+      await prisma.purchase_order.update({ where: { purchase_order_id: closed.orderId }, data: { status_code: 'CLOSED' } });
+
+      const response = await receiveRaw([cancelledLot.lotId, closedLot.lotId]).expect(409);
+      expect((response.body.rejectedLots as Rejected[]).map((lot) => [lot.lotId, lot.reasonCode])).toEqual([
+        [cancelledLot.lotId, 'PURCHASE_ORDER_FULLY_RECEIVED'], [closedLot.lotId, 'PURCHASE_ORDER_FULLY_RECEIVED'],
+      ]);
+    });
+
+    it('P/O 없는 라벨은 그대로 받는다 — P/O 가 다 입하된 뒤에도', async () => {
+      const received = await receiveScan(fx, { lotId: await manualLot(ids.itemW) });
+      expect(received.lots).toHaveLength(1);
+    });
+  });
+
   describe('대기 LOT 나누기 — :divide(사용자 2026-12-02)', () => {
     let early: { orderId: bigint; lineIds: bigint[] };
     let late: { orderId: bigint; lineIds: bigint[] };
@@ -800,6 +851,7 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       ['itemB', 'B', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemB2', 'B2', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemC', 'C', { default_lot_storage_uom_id: ids.box, default_production_lot_size: 1, default_package_uom_id: null, default_package_count: null }],
+      ['itemW', 'W', {}], ['itemX', 'X', {}],
     ];
     for (const [name, code, overrides] of items) {
       ids[name] = (await prisma.item.create({
