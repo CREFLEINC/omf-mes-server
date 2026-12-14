@@ -45,11 +45,14 @@ type Tx = Prisma.TransactionClient;
 
 /**
  * 마지막 승인과 «같은 트랜잭션»에서 대상 문서를 처리하는 후처리. 처리가 던지면 승인도 되돌아간다.
- * 결재 종류마다 하나 — 대상 도메인이 자기 모듈 시작 때 등록한다(코어는 대상 표를 모른다).
+ * (결재 종류, 대상 유형)마다 하나 — 대상 도메인이 자기 모듈 시작 때 등록한다(코어는 대상 표를 모른다).
+ * 대상 유형까지 보는 것은 한 결재선을 두 대상이 나눠 쓰기 때문이다 — 재고 직접 등록 한 건과 엑셀 묶음(omf-all-around#495).
  */
 export type FinalApprovalHandler = (tx: Tx, targetId: bigint, actorUserId: bigint, decidedAt: Date) => Promise<void>;
 
 const STATUS_COLUMN = 'app.approval_request.status_code';
+
+const handlerKey = (approvalTypeCode: string, targetTypeCode: string): string => `${approvalTypeCode}:${targetTypeCode}`;
 
 function badRequest(code: string, message: string): ContractException {
   return new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code, message }]);
@@ -69,12 +72,11 @@ function badRequest(code: string, message: string): ContractException {
 export class ApprovalService {
   private readonly finalApprovalHandlers = new Map<string, FinalApprovalHandler>();
 
-  /** 결재 종류의 마지막 승인 후처리를 등록한다. 같은 종류를 두 번 등록하면 앞의 것을 덮지 않고 던진다. */
-  onFinalApproval(approvalTypeCode: string, handler: FinalApprovalHandler): void {
-    if (this.finalApprovalHandlers.has(approvalTypeCode)) {
-      throw new Error(`마지막 승인 후처리가 이미 있다: ${approvalTypeCode}`);
-    }
-    this.finalApprovalHandlers.set(approvalTypeCode, handler);
+  /** 마지막 승인 후처리를 등록한다. 같은 (종류, 대상 유형)을 두 번 등록하면 앞의 것을 덮지 않고 던진다. */
+  onFinalApproval(approvalTypeCode: string, targetTypeCode: string, handler: FinalApprovalHandler): void {
+    const key = handlerKey(approvalTypeCode, targetTypeCode);
+    if (this.finalApprovalHandlers.has(key)) throw new Error(`마지막 승인 후처리가 이미 있다: ${key}`);
+    this.finalApprovalHandlers.set(key, handler);
   }
 
   constructor(
@@ -281,7 +283,7 @@ export class ApprovalService {
   ): Promise<DecisionResult> {
     const request = await tx.approval_request.findUnique({
       where: { approval_request_id: id },
-      select: { status_code: true, version_no: true, approval_type_code: true, target_id: true },
+      select: { status_code: true, version_no: true, approval_type_code: true, target_type_code: true, target_id: true },
     });
     if (!request) throw new NotFoundException('없는 승인 요청입니다.');
 
@@ -328,7 +330,8 @@ export class ApprovalService {
     });
     assertUpdated(updated.count);
     if (closes && decisionCode === 'APPROVED') {
-      await this.finalApprovalHandlers.get(request.approval_type_code)?.(tx, request.target_id, actorUserId, decidedAt);
+      const handler = this.finalApprovalHandlers.get(handlerKey(request.approval_type_code, request.target_type_code));
+      await handler?.(tx, request.target_id, actorUserId, decidedAt);
     }
     // 중간 승인이면 다음 단계 결재자 차례가 됐다 — 마지막 승인·반려 뒤에는 더 알리지 않는다.
     if (!closes) await this.notifier.notifyCurrentStep(tx, id, decidedAt);

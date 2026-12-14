@@ -57,7 +57,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.approvals.onFinalApproval(STOCK_DIRECT_REGISTRATION, (tx, id, actor, decidedAt) =>
+    this.approvals.onFinalApproval(STOCK_DIRECT_REGISTRATION, STOCK_DIRECT_REGISTRATION, (tx, id, actor, decidedAt) =>
       this.postApproved(tx, id, Number(actor), decidedAt),
     );
   }
