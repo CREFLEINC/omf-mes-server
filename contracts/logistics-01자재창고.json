@@ -26951,7 +26951,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "통째 줄만 — 출고 예정(출고 뒤에는 출고 = issuedQty). 피킹이 0건이면 추천 LOT 합, 아니면 집은 합. 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 줄만 — 출고 예정(출고 뒤에는 출고 = issuedQty). 피킹이 0건이면 창고에서 나갈 양 = max(requestedQty − 받은 넘김·이관 예정 몫, 0)(무엇이 나갈지는 집을 때 정해진다 — 통째 지시서는 추천 줄이 없다), 아니면 집은 합. 그 밖 줄은 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "example": 200
      },
      "excessQty": {
@@ -26965,7 +26965,7 @@
      },
      "lots": {
       "type": "array",
-      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량, 피킹 0건이면 추천 LOT 계획 수량). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 요청 상세만 — 줄 아래 LOT(나갔으면 출고 수량, 집었으면 집은 수량). 집기 전에는 빈 목록. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "items": {
        "type": "object",
        "required": [
@@ -27283,7 +27283,7 @@
      },
      "recommended": {
       "type": "boolean",
-      "description": "배정이 만든 추천 줄. 통째 집기(:pick-lot)가 새로 넣은 줄은 거짓 — 화면이 「추천 LOT 외」로 보인다. 통째 지시서의 pickSequenceRank 는 품목마다 추천 줄의 배정 순서(lineNo 순)이고 추천 밖 줄은 null 이다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "배정이 만든 추천 줄. 통째 지시서는 추천 줄을 만들지 않아 늘 거짓이다 — 줄은 작업자가 LOT 을 찍을 때(:pick-lot) 생긴다(품목 단위 피킹 1단계 · 사용자 결정 2026-12-14 · 3단계 이전에 낸 옛 지시서만 참이 남는다). 무엇을 어디서 집을지는 상세 items[].locations 가 안내한다.",
       "example": true
      },
      "pickable": {

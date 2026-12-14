@@ -70,7 +70,13 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
       orderBy: { picking_order_id: 'asc' },
       include: { picking_line: { orderBy: { line_no: 'asc' } } },
     });
-    return orders.map((order) => order.picking_line.map((line) => line.planned_qty.toNumber()));
+    // 통째 지시서는 추천 줄이 없다(품목 단위 피킹 1단계) — 안 집은 열린 지시서는 «지금 완료하면 나갈 봉지»(완료 미리보기)로 센다.
+    const result: number[][] = [];
+    for (const order of orders) {
+      if (order.picking_line.length > 0 || order.status_code !== 'REGISTERED') result.push(order.picking_line.map((line) => line.planned_qty.toNumber()));
+      else result.push(((await fx.preview(Number(order.picking_order_id)).expect(200)).body.lots as { qty: number }[]).map((lot) => lot.qty));
+    }
+    return result;
   }
   /** W/O 공정에 매핑한 POP — 반납 가능·작업 시작 가능. */
   async function pop(workOrderId: bigint): Promise<Pda> {
@@ -88,7 +94,9 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
   async function issue(workOrderId: bigint) {
     const [request] = await fx.requests(workOrderId);
     const [order] = await fx.pickings(request.material_issue_request_id);
-    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: order.picking_line[0].lot_id } });
+    // 위치 안내가 가리키는 봉지(완료 미리보기의 첫 LOT)를 찍는다.
+    const guided = (await fx.preview(Number(order.picking_order_id)).expect(200)).body.lots[0] as { lotId: number };
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(guided.lotId) } });
     await fx.pickLot(Number(order.picking_order_id), lot.lot_no).expect(200);
     const preview = await fx.preview(Number(order.picking_order_id)).expect(200);
     await fx.complete(Number(order.picking_order_id), { token: preview.body.token }).expect(200);
