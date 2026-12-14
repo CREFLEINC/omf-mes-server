@@ -37,6 +37,7 @@ type Tx = Prisma.TransactionClient;
 export interface LockedRow {
   status_code: string;
   version_no: number;
+  stock_direct_registration_batch_id: bigint | null;
 }
 
 /**
@@ -111,6 +112,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
     await this.prisma.$transaction(async (tx) => {
       const locked = await lockRow(tx, id, version);
       assertRegistered(locked.status_code, '고칠');
+      // 묶음은 결재 · 반영이 묶음 단위다 — 한 줄만 고쳐 따로 상신하면 묶음 결재와 갈린다(omf-all-around#495).
+      if (locked.stock_direct_registration_batch_id !== null) {
+        throw one(field('statusCode', ERROR_CODE.STATE_LOCKED, '엑셀 묶음으로 올린 등록은 고칠 수 없습니다 — 새 파일로 다시 올립니다.'));
+      }
       const last = await lastApproval(tx, BigInt(id));
       if (last !== 'REJECTED') {
         throw one(field('statusCode', ERROR_CODE.STATE_LOCKED, '반려된 등록만 고쳐 다시 상신할 수 있습니다.'));
@@ -133,7 +138,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
    * 돈다 — 투입할 공정이 없어졌거나 위치를 못 쓰게 됐으면 던져 승인째 되돌리고, 결재자에게 이유가 간다.
    */
   private async postApproved(tx: Tx, id: bigint, appUserId: number, decidedAt: Date): Promise<void> {
-    const [locked] = await tx.$queryRaw<LockedRow[]>`
+    const [locked] = await tx.$queryRaw<Pick<LockedRow, 'status_code' | 'version_no'>[]>`
       SELECT status_code, version_no FROM inventory.stock_direct_registration
        WHERE stock_direct_registration_id = ${id} FOR UPDATE`;
     if (locked === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
@@ -301,7 +306,7 @@ function storedInput(row: Prisma.stock_direct_registrationGetPayload<object>): S
 
 export async function lockRow(tx: Tx, id: number, version: number): Promise<LockedRow> {
   const [locked] = await tx.$queryRaw<LockedRow[]>`
-    SELECT status_code, version_no FROM inventory.stock_direct_registration
+    SELECT status_code, version_no, stock_direct_registration_batch_id FROM inventory.stock_direct_registration
      WHERE stock_direct_registration_id = ${BigInt(id)} FOR UPDATE`;
   if (locked === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
   if (locked.version_no !== version) assertUpdated(0);

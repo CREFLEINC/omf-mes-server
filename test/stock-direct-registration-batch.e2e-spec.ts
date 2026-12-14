@@ -1,5 +1,6 @@
 /**
- * 재고 직접 등록 엑셀 묶음(omf-all-around#495) — 코드로 보낸 줄을 실제 기준정보로 찾아 줄마다 오류를 돌려준다.
+ * 재고 직접 등록 엑셀 묶음(omf-all-around#495) — 코드로 보낸 줄을 실제 기준정보로 찾아 줄마다 오류를 돌려주고,
+ * 묶음 · 등록 N건 · 결재 요청 1건을 한 트랜잭션으로 만든다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -10,11 +11,15 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { seedRoute } from './approval-request.fixture';
 
 const LOGIN_ID = 'e2e-sdb-probe';
+const APPROVER_ID = 'e2e-sdb-approver';
 const PASSWORD = '엑셀-묶음-비밀번호';
 const PREFIX = 'SDBE2E';
 const ROLE = 'E2E_SDB';
+const APPROVER_ROLE = 'E2E_SDB_APPROVER';
+const APPROVAL_TYPE = 'STOCK_DIRECT_REGISTRATION';
 const MATERIAL_TAB = ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'SEMI_FINISHED'];
 
 interface LineResult {
@@ -27,10 +32,12 @@ interface LineResult {
   errors: { field: string; code: string }[];
 }
 
-describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
+describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cookie: string[];
+  let approverUserId: bigint;
+  const routeIds: bigint[] = [];
   let plantId: number;
   let uomCode: string;
 
@@ -42,7 +49,9 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
     prisma = app.get(PrismaService);
     await cleanup();
     await makeMasters();
-    cookie = await makeUser();
+    cookie = await makeUser(LOGIN_ID, ROLE, 'W-01-17');
+    await makeUser(APPROVER_ID, APPROVER_ROLE, 'W-CO-09');
+    approverUserId = (await prisma.app_user.findUniqueOrThrow({ where: { login_id: APPROVER_ID } })).app_user_id;
   });
 
   afterAll(async () => {
@@ -62,6 +71,19 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
   }
 
   const fieldsOf = (result: LineResult) => result.errors.map((error) => `${error.field}:${error.code}`);
+
+  function register(body: Record<string, unknown>): request.Test {
+    return request(app.getHttpServer())
+      .post('/api/inventory/stock-direct-registration-batches')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
+      .send({ plantId, itemTypeCodes: MATERIAL_TAB, ...body });
+  }
+
+  const leftovers = async () => ({
+    batches: await prisma.stock_direct_registration_batch.count({ where: { plant_id: BigInt(plantId) } }),
+    rows: await prisma.stock_direct_registration.count({ where: { plant_id: BigInt(plantId) } }),
+  });
 
   it('통과한 줄은 찾은 품목 · 단위 · 창고 · LOT 종류와 포장당 수량을 돌려주고, 아무것도 쓰지 않는다', async () => {
     const before = await prisma.stock_direct_registration.count();
@@ -113,6 +135,65 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
     await validate({ reasonCode: 'NO_SUCH_REASON', lines: [line()] }).expect(400);
   });
 
+  it('결재선이 없으면 400 ROUTE_NOT_FOUND 이고 묶음 · 등록이 하나도 남지 않는다', async () => {
+    const response = await register({ lines: [line(), line()] }).expect(400);
+    expect(response.body.errors[0]).toMatchObject({ code: 'ROUTE_NOT_FOUND' });
+    expect(await leftovers()).toEqual({ batches: 0, rows: 0 });
+  });
+
+  it('한 줄이라도 틀리면 400 — 오류 칸은 lines[i].칸 이고 아무것도 남지 않는다', async () => {
+    routeIds.push(await seedRoute(prisma, APPROVAL_TYPE, [approverUserId]));
+    const response = await register({ lines: [line(), line({ locationCode: `${PREFIX}-PARENT` })] }).expect(400);
+    expect(response.body.errors).toEqual([expect.objectContaining({ field: 'lines[1].locationCode', code: 'INVALID' })]);
+    expect(await leftovers()).toEqual({ batches: 0, rows: 0 });
+  });
+
+  it('⭐ 묶음 하나 · 등록 N건 · 결재 요청 하나 — 줄은 처리 이력에 묶음 번호 · 묶음 결재 상태로 보이고, 결재함 이름은 「재고 직접 등록 · 묶음번호 (N줄)」', async () => {
+    const created = await register({
+      remarks: '기초 재고', lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, quantity: 3 })],
+    }).expect(201);
+    expect(created.body).toMatchObject({
+      batchNo: expect.stringMatching(/^SDB-/), plantId, itemTypeCodes: MATERIAL_TAB, reasonCode: 'OPENING_STOCK',
+      lineCount: 2, statusCode: 'PENDING', approvalStatusCode: 'PENDING', canDecide: false, postedAt: null,
+    });
+    const batchId: number = created.body.stockDirectRegistrationBatchId;
+
+    const requests = await prisma.approval_request.findMany({ where: { target_type_code: 'STOCK_DIRECT_REGISTRATION_BATCH', target_id: BigInt(batchId) } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ approval_type_code: APPROVAL_TYPE, approval_request_id: BigInt(created.body.approvalRequestId) });
+
+    const list = await request(app.getHttpServer()).get('/api/inventory/stock-direct-registrations')
+      .query({ stockDirectRegistrationBatchId: batchId, sort: 'createdAt,asc' }).set('Cookie', cookie).expect(200);
+    expect(list.body.items).toHaveLength(2);
+    expect(list.body.items[0]).toMatchObject({
+      stockDirectRegistrationBatchId: batchId, batchNo: created.body.batchNo, lotTypeCode: 'MATERIAL', quantity: 10,
+      packageCount: 4, qtyPerPackage: 2.5, statusCode: 'REGISTERED', approvalStatusCode: 'PENDING', approvalRequestId: created.body.approvalRequestId,
+    });
+    expect(list.body.items[1]).toMatchObject({ lotTypeCode: 'PRODUCTION', quantity: 3 });
+    expect(list.body.statusCounts).toEqual({ PENDING: 2, REJECTED: 0, POSTED: 0 });
+
+    const approval = await request(app.getHttpServer()).get(`/api/app/approval-requests/${created.body.approvalRequestId}`)
+      .set('Cookie', cookie).expect(200);
+    expect(approval.body.request.target.displayName).toBe(`재고 직접 등록 · ${created.body.batchNo} (2줄)`);
+  });
+
+  it('묶음에 든 등록은 한 건씩 고쳐 다시 상신할 수 없다 — 400 STATE_LOCKED', async () => {
+    const created = await register({ lines: [line()] }).expect(201);
+    const [row] = await prisma.stock_direct_registration.findMany({
+      where: { stock_direct_registration_batch_id: BigInt(created.body.stockDirectRegistrationBatchId) },
+    });
+    const current = await request(app.getHttpServer())
+      .get(`/api/inventory/stock-direct-registrations/${row.stock_direct_registration_id}`).set('Cookie', cookie).expect(200);
+    const response = await request(app.getHttpServer())
+      .put(`/api/inventory/stock-direct-registrations/${row.stock_direct_registration_id}`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', current.headers.etag as string)
+      .send({ lotTypeCode: 'MATERIAL', itemId: Number(row.item_id), warehouseId: Number(row.warehouse_id),
+        locationId: Number(row.location_id), quantity: 5, reasonCode: 'OPENING_STOCK' })
+      .expect(400);
+    // 묶음 줄은 자기 결재 요청이 없어 「반려된 등록만」 규칙으로도 막힌다 — 새 파일로 올리라는 문구가 나와야 한다.
+    expect(response.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('새 파일로') });
+  });
+
   async function makeMasters(): Promise<void> {
     const entity = await prisma.legal_entity.create({
       data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '묶음검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
@@ -148,16 +229,16 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
     await item(`${PREFIX}-FG`, '묶음검사제품', 'FINISHED');
   }
 
-  async function makeUser(): Promise<string[]> {
-    const user = await prisma.app_user.create({ data: { login_id: LOGIN_ID, user_name: '묶음검사', status_code: 'EMPLOYED' } });
+  async function makeUser(loginId: string, roleCode: string, permission: string): Promise<string[]> {
+    const user = await prisma.app_user.create({ data: { login_id: loginId, user_name: loginId, status_code: 'EMPLOYED' } });
     await prisma.user_credential.create({ data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) } });
-    const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '묶음검사' } });
-    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-01-17' } });
+    const role = await prisma.role.create({ data: { role_code: roleCode, role_name: roleCode } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: permission } });
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
     const response = await request(app.getHttpServer())
       .post('/api/app/sessions')
       .set('Idempotency-Key', randomUUID())
-      .send({ loginId: LOGIN_ID, password: PASSWORD })
+      .send({ loginId, password: PASSWORD })
       .expect(200);
     const raw: unknown = response.headers['set-cookie'];
     return Array.isArray(raw) ? (raw as string[]) : [String(raw)];
@@ -165,6 +246,24 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
 
   /** 우리 접두어 · 우리 계정이 남긴 것만 지운다. */
   async function cleanup(): Promise<void> {
+    const plants = `SELECT plant_id FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`;
+    const owners = `SELECT app_user_id FROM app.app_user WHERE login_id IN ('${LOGIN_ID}', '${APPROVER_ID}')`;
+    await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration_batch WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM app.approval_step WHERE approval_request_id IN
+        (SELECT approval_request_id FROM app.approval_request WHERE requested_by IN (${owners}))`,
+    );
+    await prisma.$executeRawUnsafe(`DELETE FROM app.approval_request WHERE requested_by IN (${owners})`);
+    const ourRoutes = await prisma.$queryRawUnsafe<{ approval_route_id: bigint }[]>(
+      `SELECT DISTINCT approval_route_id FROM app.approval_route_step WHERE approver_user_id IN (${owners})`,
+    );
+    routeIds.push(...ourRoutes.map((route) => route.approval_route_id));
+    await prisma.$executeRawUnsafe(`DELETE FROM app.approval_route_step WHERE approver_user_id IN (${owners})`);
+    if (routeIds.length > 0) {
+      await prisma.approval_route.deleteMany({ where: { approval_route_id: { in: routeIds } } });
+      routeIds.length = 0;
+    }
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%' AND parent_location_id IS NOT NULL`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);
@@ -172,15 +271,18 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 (e2e)', () => {
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`);
-    const target = await prisma.app_user.findUnique({ where: { login_id: LOGIN_ID } });
-    if (target) {
+    for (const loginId of [LOGIN_ID, APPROVER_ID]) {
+      const target = await prisma.app_user.findUnique({ where: { login_id: loginId } });
+      if (!target) continue;
       await prisma.idempotency_record.deleteMany({ where: { app_user_id: target.app_user_id } });
+      await prisma.notification.deleteMany({ where: { recipient_user_id: target.app_user_id } });
       await prisma.user_role.deleteMany({ where: { app_user_id: target.app_user_id } });
       await prisma.user_credential.deleteMany({ where: { app_user_id: target.app_user_id } });
       await prisma.app_user.delete({ where: { app_user_id: target.app_user_id } });
     }
-    const role = await prisma.role.findUnique({ where: { role_code: ROLE } });
-    if (role) {
+    for (const code of [ROLE, APPROVER_ROLE]) {
+      const role = await prisma.role.findUnique({ where: { role_code: code } });
+      if (!role) continue;
       await prisma.role_permission.deleteMany({ where: { role_id: role.role_id } });
       await prisma.role.delete({ where: { role_id: role.role_id } });
     }
