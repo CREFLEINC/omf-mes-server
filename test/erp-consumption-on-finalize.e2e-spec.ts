@@ -11,10 +11,11 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService, finalConsumptionKey } from '../src/core/inventory-posting';
-import { IF_OTHER_ISSUE, outboxMessageKey } from '../src/core/outbox';
+import { IF_MAT_MOVE, IF_OTHER_ISSUE, outboxMessageKey } from '../src/core/outbox';
 import { OutboundMessage } from '../src/integration/erp/outbound-builder';
 import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
 import { OTHER_ISSUE } from '../src/integration/erp/rcv-tables';
+import { matMoveBuilder } from '../src/integration/erp/send/mat-move.send';
 import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send';
 import { relayDateTime } from '../src/integration/erp/send/relay-time';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -78,6 +79,15 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
   const shape = (rows: RowDraft[]) =>
     rows.map((row) => [row.values.OTHRER_ISSUE_NO, row.values.SL_CD, row.values.ITEM_CD, row.values.ISSUE_QTY, row.values.ERP_MOV_TYPE, row.values.PRODT_ORDER_NO]);
   const finalRows = (workOrderId: bigint) => build(finalConsumptionKey(workOrderId));
+  const moveRows = async (workOrderId: bigint) => matMoveBuilder(prisma).build(await message(finalConsumptionKey(workOrderId, IF_MAT_MOVE)));
+  const moveShape = (rows: RowDraft[]) => rows.map((row) => [row.values.FROM_SL_CD, row.values.TO_SL_CD, row.values.ITEM_CD, row.values.MOVE_QTY, row.values.ERP_MOV_TYPE]);
+  /** 반납 입고 — 도착 위치를 고른다(생산창고 위치만 받는다 · 품목 지정 위치가 아니면 확인을 붙인다). */
+  const returnLines = (occurredAt: string, lines: [bigint, number, bigint][]) =>
+    fx.http().post('/api/production/material-returns').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
+      businessDate: occurredAt.slice(0, 10), occurredAt,
+      lines: lines.map(([lotId, qty, locationId]) => ({ lotId: Number(lotId), returnQty: qty, destinationLocationId: Number(locationId), confirmUndesignated: true })),
+    });
+  const returnTo = (lotId: bigint, qty: number, locationId: bigint, occurredAt: string) => returnLines(occurredAt, [[lotId, qty, locationId]]);
 
   /** W/O 피킹 출고를 원장까지 전기한다(G 선반) — 전기가 출고 기타출고 송신을 넣는다. 원장 id 를 돌려준다. */
   async function issueWithLedger(workOrderId: bigint, qty: number, at: string) {
@@ -134,6 +144,30 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
       ISSUE_DT: relayDateTime(finalClose.finalized_at, 'Asia/Ho_Chi_Minh'), ISSUE_QTY: '200', PRODT_ORDER_NO: ERP_ORDER,
       COST_CD: null, REMARK: head.work_order_no, ERP_MOV_TYPE: 'I01',
     }]);
+    // 나간 창고(G)로 반납했으니 재고이동은 없다.
+    expect(await moveRows(workOrderId)).toEqual([]);
+  });
+
+  it('LOT 이 나간 창고(H)가 아닌 생산창고(G)로 반납한 20 은 최종 마감 때 재고이동 H → G(T01)로 보내고(같은 반납의 H 10 은 없음), I01 은 H 에서 200', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const [first, second] = [await fx.materialLot('A'), await fx.materialLot('A')];
+    await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: first.lotId, qty: 200, at: AT(0, 10), locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: second.lotId, qty: 30, at: AT(0, 20), locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await fx.consume(workOrderId, first, 190, AT(1)).expect(201);
+    await fx.consume(workOrderId, second, 10, AT(1, 10)).expect(201);
+    await produced(workOrderId, slots);
+    // 한 반납에 도착 위치가 둘이다 — 반납 머리 창고는 첫 줄(G)이다.
+    await returnLines(AT(4), [[second.lotId, 20, fx.ids.gLocation], [first.lotId, 10, hLocation]]).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-H`, itemA, '200']]);
+    const finalClose = await prisma.work_order_final_close.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    expect((await moveRows(workOrderId)).map((row) => row.values)).toEqual([{
+      PLANT_CD: `${PREFIX}-PL`, MAT_MOVE_NO: `MW${workOrderId}-1`, ITEM_CD: itemA, MOVE_TYPE: '1', FROM_SL_CD: `${PREFIX}-H`, TO_PLANT_CD: `${PREFIX}-PL`,
+      TO_SL_CD: `${PREFIX}-G`, MOVE_DT: relayDateTime(finalClose.finalized_at, 'Asia/Ho_Chi_Minh'), LOT_NO: '', LOT_SUB_NO: 0, TO_ITEM_CD: '',
+      MOVE_QTY: '20', ERP_MOV_TYPE: 'T01',
+    }]);
   });
 
   it('넘김 — 보낸 W/O 는 넘긴 20 을 빼고, 받은 W/O 는 넘길 때까지 그 LOT 이 나간 창고(H)로 20 을 더한다', async () => {
@@ -158,6 +192,8 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     await fx.issue(aLot.lotId, 10, later.workOrderId, new Date(Date.now() + 86_400_000).toISOString());
 
     expect(shape(await finalRows(a.workOrderId))).toEqual([[`MW${a.workOrderId}-1`, `${PREFIX}-H`, itemA, '200', 'I01', ERP_ORDER]]);
+    // 반납이 없으면 재고이동 송신은 넣지 않는다.
+    expect(await prisma.integration_message.findUnique({ where: { message_key: finalConsumptionKey(a.workOrderId, IF_MAT_MOVE) } })).toBeNull();
     expect(shape(await finalRows(b.workOrderId))).toEqual([
       [`MW${b.workOrderId}-1`, `${PREFIX}-G`, itemA, '180', 'I01', ERP_ORDER],
       [`MW${b.workOrderId}-2`, `${PREFIX}-H`, itemA, '20', 'I01', ERP_ORDER],
@@ -178,7 +214,7 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4)).sort()).toEqual([[`${PREFIX}-G`, itemA, '20'], [`${PREFIX}-H`, itemA, '180']]);
   });
 
-  it('재공창고에서 나간 출고는 넣지 않는다 — G 150 만 보낸다', async () => {
+  it('재공창고에서 나간 출고는 넣지 않는다 — G 150 만 보내고, 그 LOT 의 반납도 재고이동이 없다', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const fromG = await fx.issuedLot(workOrderId, 150, AT(0, 10));
     const fromWip = await fx.materialLot('A');
@@ -186,10 +222,13 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     await fx.consume(workOrderId, fromG, 150, AT(1)).expect(201);
     await fx.consume(workOrderId, fromWip, 50, AT(1, 10)).expect(201);
     await produced(workOrderId, slots);
+    // 재공창고에서 나간 LOT 은 G 로 반납해도 재고이동이 없다(모자람 10 은 허용량 안).
+    await returnTo(fromWip.lotId, 10, fx.ids.gLocation, AT(4)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
     expect((await fx.finalize(workOrderId)).status).toBe(200);
 
     expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-G`, itemA, '150']]);
+    expect(await moveRows(workOrderId)).toEqual([]);
   });
 
   it('다 반납해 소모가 0 이면 최종 마감 송신은 보낼 행 없이 끝난다', async () => {
@@ -202,7 +241,7 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(await finalRows(workOrderId)).toEqual([]);
   });
 
-  it('출고 때 I01 이 이미 나간 W/O(배포 전 출고)는 다음 출고도 출고 때 I01 을 보내고, 최종 마감 때는 보내지 않는다', async () => {
+  it('출고 때 I01 이 이미 나간 W/O(배포 전 출고)는 다음 출고도 출고 때 I01 을 보내고, 최종 마감 때는 기타출고·재고이동 모두 보내지 않는다', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const first = await issueWithLedger(workOrderId, 100, AT(0, 10));
     await markSent(first.key);
@@ -210,11 +249,14 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     await fx.consume(workOrderId, first.lot, 100, AT(1)).expect(201);
     await fx.consume(workOrderId, second.lot, 100, AT(1, 10)).expect(201);
     await produced(workOrderId, slots);
+    // 다른 창고(H)로 반납해도 옛 방식 W/O 는 재고이동을 보내지 않는다(모자람 20 은 허용량 안이라 최종 마감은 된다).
+    await returnTo(second.lot.lotId, 20, hLocation, AT(4)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
     expect((await fx.finalize(workOrderId)).status).toBe(200);
 
     expect(shape(await build(second.key)).map((row) => row.slice(1))).toEqual([[`${PREFIX}-G`, itemA, '100', 'I01', ERP_ORDER]]);
     expect(await finalRows(workOrderId)).toEqual([]);
+    expect(await moveRows(workOrderId)).toEqual([]);
   });
 
   it('지금 방식 W/O 와의 넘김은 보낸 쪽 방식을 따른다 — 지금 방식 W/O 에서 받은 20 은 더하지 않고, 지금 방식 W/O 로 넘긴 20 은 빼지 않는다', async () => {
@@ -244,14 +286,17 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(await finalRows(old.workOrderId)).toEqual([]);
   });
 
-  it('ERP W/O 가 없는 W/O 는 최종 마감 송신이 보낼 행 없이 끝난다', async () => {
+  it('ERP W/O 가 없는 W/O 는 기타출고를 보내지 않지만, 다른 창고(H)로 반납한 1 은 실물이 옮겨졌으니 재고이동 G → H 로 보낸다', async () => {
     const { workOrderId, slots } = await fx.released('q_10', 5, 2);
-    await fx.issuedLot(workOrderId, 10, AT(0, 10), 'B');
+    const lot = await fx.issuedLot(workOrderId, 10, AT(0, 10), 'B');
     await fx.result(workOrderId, slots[0].lot_id, 5, AT(2)).expect(201);
     await fx.result(workOrderId, slots[1].lot_id, 5, AT(3)).expect(201);
+    await returnTo(lot.lotId, 1, hLocation, AT(4)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
     expect((await fx.finalize(workOrderId)).status).toBe(200);
 
     expect(await finalRows(workOrderId)).toEqual([]);
+    const itemB = (await prisma.item.findUniqueOrThrow({ where: { item_id: fx.ids.itemB } })).item_code;
+    expect(moveShape(await moveRows(workOrderId))).toEqual([[`${PREFIX}-G`, `${PREFIX}-H`, itemB, '1', 'T01']]);
   });
 });
