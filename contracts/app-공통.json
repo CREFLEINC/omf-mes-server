@@ -4518,6 +4518,88 @@
     }
    }
   },
+  "/app/attachments:relink-lots": {
+   "post": {
+    "tags": [
+     "app"
+    ],
+    "summary": "LOT 에 붙은 첨부의 연결 LOT 바꾸기",
+    "description": "IQC 결과 창·첨부 파일 표의 [LOT 수정]. 한 파일이 자재 관리 LOT 마다 가진 첨부 행(attachmentIds)을 고른 LOT(lotIds) 로 맞춘다. 효과(한 트랜잭션): 고른 LOT 에 없는 행은 지우고, 없던 LOT 에는 같은 파일(첫 행의 저장 위치·이름·크기·올린 사람·올린 시각 그대로)을 가리키는 LOT 첨부를 만든다. 파일 바이트는 지우지 않는다. attachmentIds 는 모두 그 검사 의뢰 입하 LOT 의 자재 관리 LOT 에 붙은, 이름·크기가 같은 LOT 첨부여야 한다 — 아니면 attachmentIds 의 400. lotIds 는 그 입하 LOT 의 자재 관리 LOT 만 — 밖이거나 겹치면 lotIds 의 400. 검사 의뢰가 입하 LOT 의 것이 아니거나 판정이 확정됐으면 inspectionRequestId 의 400(확정 전에만 고친다). 근거: omf-all-around#493(사용자 지시 2026-12-14)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AttachmentLotRelink"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "바뀜 — 고른 LOT 순서의 LOT 첨부(남은 행 + 새로 만든 행).",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Attachment"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 한 파일의 LOT 첨부가 아님 · 이 검사 의뢰 밖의 LOT · 판정 확정됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — IQC(W-01-01)·OQC(W-04-03) 판정 화면. 근거: omf-all-around#493",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/app/notices/{noticeId}:dismiss": {
    "post": {
     "tags": [
@@ -11102,6 +11184,46 @@
     ],
     "description": "검사 의뢰 첨부를 연결할 자재 관리 LOT(omf-all-around#296).",
     "properties": {
+     "lotIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "연결할 자재 관리 LOT — 그 검사 의뢰의 입하 LOT 에서 나온 것만."
+     }
+    },
+    "additionalProperties": false
+   },
+   "AttachmentLotRelink": {
+    "type": "object",
+    "required": [
+     "inspectionRequestId",
+     "attachmentIds",
+     "lotIds"
+    ],
+    "description": "LOT 에 붙은 한 파일의 연결 LOT 바꾸기(omf-all-around#493).",
+    "properties": {
+     "inspectionRequestId": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1,
+      "description": "그 파일이 붙은 입하 LOT 의 IQC 검사 의뢰 — 판정 확정 전이어야 한다."
+     },
+     "attachmentIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "그 파일이 자재 관리 LOT 마다 가진 LOT 첨부 행."
+     },
      "lotIds": {
       "type": "array",
       "minItems": 1,

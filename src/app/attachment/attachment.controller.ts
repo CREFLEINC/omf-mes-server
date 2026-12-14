@@ -8,7 +8,7 @@ import { ATTACHMENT_UPLOAD_OPTIONS } from '../../common/attachment-storage';
 import { Contract } from '../../common/contract';
 import { runIdempotent } from '../../common/master/master-write';
 import { IdempotencyService } from '../../common/idempotency';
-import { AttachmentLinkService, AttachmentLotLink } from './attachment-link.service';
+import { AttachmentLinkService, AttachmentLotLink, AttachmentLotRelink } from './attachment-link.service';
 import { AttachmentUploadService } from './attachment-upload.service';
 import { AttachmentQuery, AttachmentService } from './attachment.service';
 import { AttachmentView } from './attachment-view';
@@ -76,6 +76,22 @@ export class AttachmentController {
     // 바로 여는 PDF 안의 스크립트가 이 출처로 돌지 않게 가둔다(omf-all-around#58).
     if (inline) response.setHeader('Content-Security-Policy', 'sandbox');
     response.end(bytes);
+  }
+}
+
+/** 이미 LOT 에 붙은 파일의 연결 LOT 바꾸기(omf-all-around#493) — 경로가 `app/attachments:…` 라 따로 둔다. 권한은 가드가 본다. */
+@Controller('app')
+export class AttachmentRelinkController {
+  constructor(
+    private readonly links: AttachmentLinkService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
+
+  @Post('attachments\\:relink-lots')
+  @Contract('POST /app/attachments:relink-lots')
+  @HttpCode(HttpStatus.OK)
+  async relinkLots(@Req() request: Request, @Body() body: AttachmentLotRelink): Promise<{ items: AttachmentView[] }> {
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.links.relinkLots(tx, body));
   }
 }
 
