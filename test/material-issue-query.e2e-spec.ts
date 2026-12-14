@@ -118,12 +118,12 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     await made(lineId, 'X50', fx.nextWeekday('P1', 2));
     const zero = await made(lineId, 'X20', today);
     const started = await made(await fx.lineBeside(lineId), 'XYZ', today);
-    const [pl] = (await prisma.picking_order.findMany({ where: { source_document_id: started.row.material_issue_request_id }, include: { picking_line: true } })).flatMap((o) => o.picking_line);
+    const pl = await fx.pickingLineFor(started.row.material_issue_request_line[0].material_issue_request_line_id);
     await prisma.picking_line.update({ where: { picking_line_id: pl.picking_line_id }, data: { picked_qty: 1 } });
     const cancelled = await made(lineId, 'X20', fx.nextWeekday('P1', 3));
     await request(app.getHttpServer()).post(`${BASE}/${cancelled.row.material_issue_request_id}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ versionNo: cancelled.row.version_no }).expect(200);
     const closedWo = await made(await fx.lineBeside(lineId), 'XYZ', today);
-    const [cpl] = (await prisma.picking_order.findMany({ where: { source_document_id: closedWo.row.material_issue_request_id }, include: { picking_line: true } })).flatMap((o) => o.picking_line);
+    const cpl = await fx.pickingLineFor(closedWo.row.material_issue_request_line[0].material_issue_request_line_id);
     // 표로 옮긴 줄 집기(잔액 없이)는 지금 규칙 요청의 재현이다 — 피처 021 전 요청(통째 아님)으로 둔다.
     await prisma.material_issue_request.update({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });

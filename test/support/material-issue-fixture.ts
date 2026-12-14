@@ -257,6 +257,28 @@ export class MaterialIssueFixture {
     });
   }
 
+  /**
+   * 요청 줄을 가리키는 피킹 줄. 통째 지시서는 줄 없이 나오고 줄은 작업자가 LOT 을 찍을 때 생기므로(#1439), 없으면 열린 지시서에
+   * 그 창고 잔액의 LOT 으로 계획 = 요청 양 · 집은 양 0 인 줄을 만든다. 집은 양·잔액은 부르는 쪽이 맞춘다.
+   */
+  async pickingLineFor(requestLineId: bigint) {
+    const found = await this.prisma.picking_line.findFirst({ where: { material_issue_request_line_id: requestLineId } });
+    if (found) return found;
+    const line = await this.prisma.material_issue_request_line.findUniqueOrThrow({ where: { material_issue_request_line_id: requestLineId } });
+    const order = await this.prisma.picking_order.findFirstOrThrow({
+      where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: line.material_issue_request_id, status_code: { not: 'CANCELLED' } },
+      include: { _count: { select: { picking_line: true } } },
+    });
+    const balance = await this.prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: order.warehouse_id, item_id: line.item_id, lot_id: { not: null } } });
+    return this.prisma.picking_line.create({
+      data: {
+        picking_order_id: order.picking_order_id, line_no: order._count.picking_line + 1, item_id: line.item_id, lot_id: balance.lot_id as bigint,
+        location_id: balance.location_id, planned_qty: line.requested_qty, picked_qty: 0, uom_id: line.uom_id, status_code: 'REGISTERED', recommended: false,
+        material_issue_request_line_id: requestLineId,
+      },
+    });
+  }
+
   async cleanup(): Promise<void> {
     const p = this.prisma;
     const prefix = this.prefix;
