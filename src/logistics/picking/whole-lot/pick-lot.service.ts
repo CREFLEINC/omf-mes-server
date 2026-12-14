@@ -136,23 +136,23 @@ export class PickLotService {
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
     if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
     if (pickable.length === 0) throw notPickable('NO_STOCK');
-    const locations = pickable.map((row) => row.locationId);
-    if (new Set(locations).size !== locations.length) {
-      throw one(field('lotNo', ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
-    }
+    // 한 위치에 집을 수 있는 행이 둘이면(정상·검사 대기 — LOT 판정이 바뀌어도 행 품질은 그대로다 · #302) 모두 집는다.
+    // 줄은 (LOT, 위치)마다 하나(합계)이고, 출고 완료가 행마다 원래 품질로 따로 낸다(postIssue splitPickedRows).
+    const byLocation = new Map<bigint, typeof pickable>();
+    for (const row of pickable) byLocation.set(row.locationId, [...(byLocation.get(row.locationId) ?? []), row]);
 
     // 요청 줄 — 집을 양이 남은 첫 줄(없으면 마지막 줄). W/O 귀속이 이 줄을 탄다(F-15).
     const pickedOf = (id: bigint) => lines.filter((l) => l.material_issue_request_line_id === id).reduce((s, l) => s.plus(l.picked_qty), new Prisma.Decimal(0));
     const target = requestLines.find((line) => line.requested_qty.gt(pickedOf(line.material_issue_request_line_id))) ?? requestLines[requestLines.length - 1];
     let lineNo = lines.reduce((max, line) => Math.max(max, line.line_no), 0);
     const userId = actor.appUserId == null ? null : BigInt(actor.appUserId);
-    for (const row of pickable) {
-      const qty = new Prisma.Decimal(row.available_qty as Prisma.Decimal);
-      const own = lines.find((line) => line.lot_id === lot.lot_id && line.location_id === row.locationId);
+    for (const [locationId, rows] of byLocation) {
+      const qty = rows.reduce((sum, row) => sum.plus(row.available_qty as Prisma.Decimal), new Prisma.Decimal(0));
+      const own = lines.find((line) => line.lot_id === lot.lot_id && line.location_id === locationId);
       if (own === undefined) {
         await tx.picking_line.create({
           data: {
-            picking_order_id: order.picking_order_id, line_no: ++lineNo, item_id: lot.item_id, lot_id: lot.lot_id, location_id: row.locationId,
+            picking_order_id: order.picking_order_id, line_no: ++lineNo, item_id: lot.item_id, lot_id: lot.lot_id, location_id: locationId,
             planned_qty: qty, picked_qty: qty, uom_id: target.uom_id, status_code: REGISTERED, recommended: false,
             material_issue_request_line_id: target.material_issue_request_line_id, created_by: userId, updated_by: userId,
           },
@@ -164,16 +164,16 @@ export class PickLotService {
           data: { planned_qty: qty, picked_qty: qty, version_no: { increment: 1 }, updated_by: userId, updated_at: new Date() },
         });
       }
-      await this.posting.pick(tx, [{
+      await this.posting.pick(tx, rows.map((row) => ({
         dimension: {
           legalEntityId: row.legalEntityId, businessUnitId: row.businessUnitId, plantId: row.plantId, warehouseId: row.warehouseId,
           locationId: row.locationId, itemId: row.itemId, lotId: row.lotId, qualityStatusCode: row.quality_status_code,
           inventoryStatusCode: row.inventory_status_code, ownershipTypeCode: row.ownership_type_code, ownerPartnerId: row.owner_partner_id,
         },
-        delta: qty,
+        delta: new Prisma.Decimal(row.available_qty as Prisma.Decimal),
         inventoryReservationId: null,
         field: 'lotNo',
-      }]);
+      })));
     }
     await touch(tx, order, actor);
   }
