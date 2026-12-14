@@ -31,10 +31,12 @@ export async function runIdempotent<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
   conflictCode?: IdempotencyConflictCode,
   fingerprintBody?: unknown,
+  transactionOptions?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
   const outcome = await idempotency.run(
     idempotencyContextOf(request, successStatus, conflictCode, fingerprintBody),
     (tx) => work(tx),
+    transactionOptions,
   );
   return outcome.body;
 }
@@ -67,6 +69,8 @@ export async function runVersioned<T, K extends string>(
   field: K,
   work: (version: number) => Promise<{ versionNo: number } & Record<K, T>>,
   conflictCode?: IdempotencyConflictCode,
+  /** 멱등 기록 트랜잭션의 시간 — 일이 기본 5초를 넘을 수 있는 쓰기만 준다. */
+  transactionOptions?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
   // 가드가 이 자리들에서 If-Match 를 이미 필수로 막았다(`#107`) — 여기 오면 값이 있다.
   const version = ifMatchVersion(request);
@@ -80,6 +84,8 @@ export async function runVersioned<T, K extends string>(
     HttpStatus.OK,
     () => work(version),
     conflictCode,
+    undefined,
+    transactionOptions,
   );
   setEtag(response, result.versionNo);
   return result[field];

@@ -50,6 +50,12 @@ export interface ApprovalDecisionResult {
  * `:approve` 의 `NOT_YOUR_TURN` 판정이 같은 함수여야 조용히 어긋나지 않는다(I-1.md R-2).
  * ⛔ 등록·활성 전이(결재선)는 `ApprovalRouteService` 몫이다.
  */
+/**
+ * 판정 트랜잭션 시간 — 마지막 승인 후처리가 같은 트랜잭션에서 돈다. 재고 직접 등록 엑셀 묶음(최대 1,000줄)의 승인은
+ * 모든 줄을 한 번에 반영해 기본 5초를 넘는다(omf-all-around#495 · 1,000줄 실측은 PR 본문).
+ */
+export const DECIDE_TRANSACTION = { timeout: 120_000, maxWait: 5_000 };
+
 @Injectable()
 export class ApprovalRequestService {
   constructor(
@@ -142,7 +148,7 @@ export class ApprovalRequestService {
     actorId: number,
     run: (tx: Prisma.TransactionClient) => Promise<unknown>,
   ): Promise<ApprovalDecisionResult> {
-    await this.prisma.$transaction((tx) => run(tx));
+    await this.prisma.$transaction((tx) => run(tx), DECIDE_TRANSACTION);
     return this.get(requestId, actorId);
   }
 

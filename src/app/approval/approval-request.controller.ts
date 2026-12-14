@@ -20,7 +20,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
-import { ApprovalRequestQuery, ApprovalRequestService } from './approval-request.service';
+import { ApprovalRequestQuery, ApprovalRequestService, DECIDE_TRANSACTION } from './approval-request.service';
 import { ApprovalRequestDetailView, ApprovalRequestView } from './approval.mapper';
 
 /** 계약 `ApprovalDecision` — 본문 자체가 선택이다(`requestBody.required: false`). */
@@ -82,6 +82,9 @@ export class ApprovalRequestController {
       response,
       'detail',
       (version) => this.requests.approve(approvalRequestId, version, actor, body?.comment),
+      undefined,
+      // 판정은 멱등 기록 트랜잭션 안에서 자기 트랜잭션을 연다 — 바깥도 같은 시간을 준다.
+      DECIDE_TRANSACTION,
     );
   }
 
@@ -101,6 +104,8 @@ export class ApprovalRequestController {
       response,
       'detail',
       (version) => this.requests.reject(approvalRequestId, version, actor, body.comment),
+      undefined,
+      DECIDE_TRANSACTION,
     );
   }
 }
