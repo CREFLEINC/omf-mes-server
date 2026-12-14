@@ -1565,6 +1565,7 @@ model shipment_request {
   business_unit                                        business_unit?          @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   shipment_request_line                                shipment_request_line[]
 
+  inspection_request_manual inspection_request_manual[]
   @@index([customer_id, requested_ship_date, status_code], map: "ix_shipment_customer_date")
   @@index([sales_order_id], map: "ix_shipment_request_sales_order")
   @@index([fulfillment_plant_id, status_code], map: "ix_shipment_request_fulfillment_plant_status")
@@ -2393,6 +2394,7 @@ model partner {
   inbound_lot inbound_lot[]
   material_lot_batch material_lot_batch[]
   supplier_item_default supplier_item_default[]
+  inspection_request_manual inspection_request_manual[]
   @@schema("mdm")
 }
 
@@ -2495,6 +2497,7 @@ model process {
   collection_channel                                        collection_channel[]
   item_resource_map                                          item_resource_map[]
 
+  inspection_request_manual inspection_request_manual[]
   @@schema("mdm")
 }
 
@@ -2530,6 +2533,7 @@ model production_line {
   default_scrap_location          location?                         @relation("production_line_default_scrap_location_idTolocation", fields: [default_scrap_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   department                      department?                       @relation(fields: [department_id], references: [department_id], onDelete: NoAction, onUpdate: NoAction)
 
+  inspection_request_manual inspection_request_manual[]
   @@unique([plant_id, line_code], map: "uq_production_line")
   @@index([department_id], map: "ix_production_line_department")
   @@schema("mdm")
@@ -3535,6 +3539,7 @@ model work_order {
   work_order_transfer_plan_from                                                     work_order_transfer_plan[]       @relation("work_order_transfer_plan_from_work_order_idTowork_order")
   work_order_transfer_plan_to                                                       work_order_transfer_plan[]       @relation("work_order_transfer_plan_to_work_order_idTowork_order")
 
+  inspection_request_manual inspection_request_manual[]
   @@index([production_plan_id, routing_operation_id], map: "ix_work_order_plan")
   @@index([default_fg_location_id], map: "ix_work_order_default_fg_location")
   @@index([default_scrap_location_id], map: "ix_work_order_default_scrap_location")
@@ -3982,6 +3987,36 @@ model inspection_request {
   split_inspection_requests        inspection_request[] @relation("inspection_request_split")
   inspection_request_event         inspection_request_event[]
   nonconformance                   nonconformance[]
+  inspection_request_manual        inspection_request_manual?
+  @@schema("quality")
+}
+
+/// 수동 검사 의뢰(target_type_code = MANUAL)의 연결(사용자 결정 2026-12-15) — 기존 흐름이 수동 건을 읽지 않게
+/// 의뢰 행의 LOT · W/O 칸 대신 여기에 둔다.
+model inspection_request_manual {
+  inspection_request_id BigInt             @id
+  process_id            BigInt?
+  work_order_id         BigInt?
+  production_line_id    BigInt?
+  lot_id                BigInt?
+  supplier_id           BigInt?
+  shipment_request_id   BigInt?
+  created_at            DateTime           @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by            BigInt?
+  updated_at            DateTime           @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by            BigInt?
+  inspection_request    inspection_request @relation(fields: [inspection_request_id], references: [inspection_request_id], onDelete: NoAction, onUpdate: NoAction)
+  process               process?           @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
+  work_order            work_order?        @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  production_line       production_line?   @relation(fields: [production_line_id], references: [production_line_id], onDelete: NoAction, onUpdate: NoAction)
+  lot                   lot?               @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
+  supplier              partner?           @relation(fields: [supplier_id], references: [partner_id], onDelete: NoAction, onUpdate: NoAction)
+  shipment_request      shipment_request?  @relation(fields: [shipment_request_id], references: [shipment_request_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([process_id], map: "ix_inspection_request_manual_process")
+  @@index([work_order_id], map: "ix_inspection_request_manual_work_order")
+  @@index([lot_id], map: "ix_inspection_request_manual_lot")
+  @@index([supplier_id], map: "ix_inspection_request_manual_supplier")
   @@schema("quality")
 }
 
@@ -4528,6 +4563,7 @@ model lot {
   inbound_lot     inbound_lot?         @relation(fields: [inbound_lot_id], references: [inbound_lot_id], onDelete: NoAction, onUpdate: NoAction)
   package_uom     uom?                 @relation("lot_package_uom_idTouom", fields: [package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_result_lot inspection_result_lot[]
+  inspection_request_manual inspection_request_manual[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
   @@index([bom_id], map: "ix_lot_bom")
