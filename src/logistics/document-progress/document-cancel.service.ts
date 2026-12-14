@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
 import { CancelEligibilityService } from './cancel-eligibility.service';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './document-type-registry';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 취소 실행 축 3종 — 계약 경로 `documentTypeCode` enum(`CD-CANCELABLE-DOCUMENT-TYPE`). */
 export type CancelableDocumentType = 'INBOUND_RECEIPT' | 'GOODS_RECEIPT' | 'GOODS_ISSUE';
@@ -68,7 +69,7 @@ export class DocumentCancelService {
     const approvalRequestNo = await this.numbering.next(
       APPROVAL_DOCUMENT_TYPE,
       null,
-      new Date().toISOString().slice(0, 10),
+      siteToday(),
     );
 
     const approvalRequestId = await this.prisma.$transaction(async (tx) => {

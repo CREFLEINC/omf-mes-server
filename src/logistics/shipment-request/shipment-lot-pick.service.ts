@@ -26,6 +26,7 @@ import { SHIPMENT_REQUEST_LINE, pickedQtyOf } from './shipment-progress';
 import { TerminalShipmentScope } from './shipment-request-scope';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestLineView, ShipmentRequestLotView } from './shipment-request-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `ShipmentLotPick` — 둘 중 하나. 스캔은 LOT 번호, 목록 선택은 id 다. */
 export interface ShipmentLotPick {
@@ -114,7 +115,7 @@ export class ShipmentLotPickService {
     }
     // ⛔ 채번은 트랜잭션 «밖»이다(옛 `:pick` 과 같은 이유 — P2024). 잔액 행이 여럿이면 뒤에 순번을 붙인다.
     const now = new Date();
-    const reservationNo = await this.numbering.next(INVENTORY_RESERVATION, null, now.toISOString().slice(0, 10));
+    const reservationNo = await this.numbering.next(INVENTORY_RESERVATION, null, siteToday(now));
 
     const picked = await this.prisma.$transaction(async (tx) => {
       const line = await lockLine(tx, shipmentRequestId, shipmentRequestLineId);

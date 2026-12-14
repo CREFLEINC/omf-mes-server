@@ -20,7 +20,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ConcessionFilters, concessionByIdQuery, concessionCountQuery, concessionRowsQuery, todayUtc } from './concession-query';
+import { ConcessionFilters, concessionByIdQuery, concessionCountQuery, concessionRowsQuery, siteValidOn } from './concession-query';
 import { ConcessionRow, ConcessionView, assertUsableInvariant, concessionView } from './concession-view';
 import { ConcessionBatch, ConcessionCreate, ConcessionWriteService } from './concession-write.service';
 
@@ -63,7 +63,7 @@ export class ConcessionController {
   @Contract('GET /quality/concessions')
   async list(@Query() query: ConcessionListQuery): Promise<PagedResponse<ConcessionView>> {
     const page = pageRequest(query);
-    const onDate = query.validOn ?? todayUtc();
+    const onDate = query.validOn ?? siteValidOn();
     const rowsQuery = concessionRowsQuery(query, onDate, { skip: page.skip, take: page.take });
     const countQuery = concessionCountQuery(query, onDate);
     const [rows, countRows] = await Promise.all([
@@ -85,7 +85,7 @@ export class ConcessionController {
     const rowsQuery = concessionByIdQuery(concessionId);
     const rows = await this.prisma.$queryRawUnsafe<ConcessionRow[]>(rowsQuery.sql, ...rowsQuery.params);
     if (rows.length === 0) throw new NotFoundException('없는 특채입니다.');
-    return concessionView(rows[0], todayUtc());
+    return concessionView(rows[0], siteValidOn());
   }
 }
 

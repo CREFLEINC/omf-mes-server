@@ -32,6 +32,7 @@ import {
   lockLinkedCount,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentDetail, InventoryAdjustmentView, inventoryAdjustmentView } from './inventory-adjustment-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /**
  * 재고 조정 쓰기 — 등록과 `:post` 전기. 치환·상신은 `InventoryAdjustmentUpdateService` 다.
@@ -77,9 +78,9 @@ export class InventoryAdjustmentService {
       try {
         // ⛔ 번호는 `$transaction` 을 «열기 전»에 뽑는다 — 열린 트랜잭션 안에서 부르면 한
         //    요청이 커넥션을 둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2.md R-2).
-        // ⚠ 채번 기간은 «서버 UTC 오늘»이다. 단말 업무일은 전기 원장에만 사용한다.
+        // ⚠ 채번 기간은 «현장 오늘»이다. 단말 업무일은 전기 원장에만 사용한다.
         //    조정 헤더에는 business_date 칸이 없다(결정 — 통보 135).
-        const periodDate = new Date().toISOString().slice(0, 10);
+        const periodDate = siteToday();
         const adjustmentNo = await this.numbering.next('INVENTORY_ADJUSTMENT', null, periodDate);
         const id = await this.prisma.$transaction(async (tx) => {
           const createdId = await this.write(tx, input, dimensions, adjustmentNo, actor);

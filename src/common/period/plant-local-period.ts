@@ -73,7 +73,7 @@ export async function plantToday(prisma: PrismaService, plantId?: number): Promi
        FROM mdm.plant p ${plantId === undefined ? '' : 'WHERE p.plant_id = $1::bigint'}`,
     ...(plantId === undefined ? [] : [plantId]),
   );
-  return row?.today ?? new Date().toISOString().slice(0, 10);
+  return row?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
 /**

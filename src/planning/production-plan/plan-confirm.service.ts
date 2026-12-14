@@ -9,7 +9,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertPlannableRouting } from '../routing/routing.service';
+import { assertPlannableRouting, siteToday } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, shiftWindow, timeOfColumn } from './plan-window';
@@ -109,7 +109,7 @@ export class PlanConfirmService {
    */
   private async workOrderNos(plan: PlanToExpand): Promise<string[]> {
     if (plan.statusCode !== DRAFT) return [];
-    const today = new Date().toISOString().slice(0, 10);
+    const today = siteToday();
     const numbers: string[] = [];
     for (let index = 0; index < plan.operationIds.length; index += 1) {
       numbers.push(await this.numbering.next('WORK_ORDER', null, today));

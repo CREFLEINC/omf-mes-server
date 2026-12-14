@@ -16,6 +16,7 @@ import {
   lockLinkedCount,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentLineView, inventoryAdjustmentLineView } from './inventory-adjustment-view';
+import { siteToday } from '../../planning/routing/routing.service';
 
 /** 1↔2 맞바꾸기가 `uq_inventory_adjustment_line`(`condeferrable=f`)을 «중간 상태»에서 깬다 —
  *  한 문장으로 같은 폭만큼 밀어 두고 최종 1..N 을 다시 준다(출고 선례 · `CHECK line_no > 0`). */
@@ -169,8 +170,7 @@ export class InventoryAdjustmentUpdateService {
 
     // ⛔ 채번은 `$transaction` 을 «열기 전»에 부른다 — 열린 트랜잭션 안에서 부르면 한 요청이
     //    커넥션을 둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2.md R-2).
-    // ⚠ 기간키가 UTC 라 하노이(UTC+7) 00:00–07:00 의 상신은 «전날» 번호를 받는다(C-8 자리 아님).
-    const today = new Date().toISOString().slice(0, 10);
+    const today = siteToday();
     const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
 
     const approvalRequestId = await this.prisma.$transaction(async (tx) => {

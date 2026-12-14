@@ -15,6 +15,7 @@ import {
   templateSummaryView,
 } from './inspection-sheet-template-view';
 import { contentChanges, contentOf, recordSheetTemplateAudit, statusAudit } from './inspection-sheet-template-audit';
+import { siteToday } from '../../planning/routing/routing.service';
 
 export interface InspectionSheetTemplateStepWrite {
   stepCode: string;
@@ -354,7 +355,7 @@ export class InspectionSheetTemplateService {
     });
     return (
       used?.template_code ??
-      this.numbering.next('INSPECTION_SHEET_TEMPLATE', null, new Date().toISOString().slice(0, 10))
+      this.numbering.next('INSPECTION_SHEET_TEMPLATE', null, siteToday())
     );
   }
 
