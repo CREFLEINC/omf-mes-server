@@ -19,6 +19,7 @@ import { LogisticsWriteActor } from '../logistics-write-actor';
 import { RegisteredLotSummary, recordInboundLotEvent } from './inbound-lot-event';
 import { InboundLotCloseService, IqcRequestNoNeeded } from './inbound-lot-close';
 import { OpenInboundLot, createInboundLotWithin, lockOpenInboundLot } from './inbound-lot-open';
+import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import {
   InboundLotReceiveEntry, ResolvedReceiveLot, assertReceiveEntries, resolveReceiveLots,
 } from './inbound-lot-receive-lots';
@@ -42,6 +43,8 @@ export interface InboundLotReceivedView {
   iqcDefaultSkipApplies: boolean;
   inboundReceiptNo: string;
   receivedQty: number;
+  /** 계약 `InboundLot.openPoQty` 와 같은 값(omf-all-around#494 S-3). */
+  openPoQty: number;
   lotCount: number;
   lots: { lotId: number; lotNo: string; lotQty: number; statusCode: string; fromSupplierLabel: boolean }[];
 }
@@ -221,11 +224,14 @@ export class InboundLotReceiveService {
       batchId: lot.kind === 'waiting' ? String(lot.batchId) : null, fromSupplierLabel: lot.kind === 'label',
     })));
     const statusCode = line.inspection_required ? INITIAL_LOT_STATUS : NORMAL;
+    const openPoKey = { ...lotKey, uomId: item.base_uom_id };
+    const openPo = await openPoQtyByKey(tx, [openPoKey]);
     return {
       inboundLotId: Number(open.inboundLotId), inboundLotNo: open.inboundLotNo, created, autoClosedInboundLotNo,
       // 검사 불필요로 받은 입하 LOT 은 마감하면 언제나 「검사 생략」이 남는다(omf-all-around#366).
       iqcDefaultSkipApplies: !line.inspection_required,
       inboundReceiptNo: line.inbound_receipt.inbound_receipt_no, receivedQty: Number(line.received_qty),
+      openPoQty: openPo.get(openPoKeyOf(openPoKey)) ?? 0,
       lotCount: await tx.lot.count({ where: { inbound_lot_id: open.inboundLotId } }),
       lots: group.map((lot) => ({
         lotId: Number(lotIdOf(lot)), lotNo: lot.lotNo, lotQty: Number(lot.qty), statusCode, fromSupplierLabel: lot.kind === 'label',

@@ -32090,6 +32090,7 @@
      "goodsReceivedQty",
      "poAllocations",
      "unallocatedQty",
+     "openPoQty",
      "iqc",
      "inspectionRequired",
      "firstRegisteredAt",
@@ -32191,6 +32192,10 @@
      "unallocatedQty": {
       "type": "number",
       "description": "P/O 없음 = 입하 줄 수량 − P/O 배정 합(저장하지 않는다). 새 흐름은 마감 전 배정이 없어 줄 수량과 같다"
+     },
+     "openPoQty": {
+      "type": "number",
+      "description": "같은 공장·공급사·품목·단위의 열린 P/O 라인(라인 취소 아님 · P/O 닫힘 아님) 남은 한도 합 Σ max(0, 발주 + 초과 허용 − 받은 양) — 입하 마감 자동 배정의 후보 범위·한도와 같다(omf-all-around#494 S-3). PDA 는 입하 중(RECEIVING)에 receivedQty > openPoQty 면 「발주 초과 (receivedQty − openPoQty)」를 보인다. ⚠ 받은 양은 입하 마감 때 오르므로, 마감된 입하 LOT 은 자기 배정이 이미 빠진 값이고 입하 중인 다른 입하 LOT 의 양은 빠지지 않는다"
      },
      "iqc": {
       "oneOf": [
@@ -32558,6 +32563,7 @@
         "autoClosedInboundLotNo",
         "inboundReceiptNo",
         "receivedQty",
+        "openPoQty",
         "lotCount",
         "lots",
         "iqcDefaultSkipApplies"
@@ -32592,6 +32598,10 @@
         "receivedQty": {
          "type": "number",
          "description": "입하 줄 누계"
+        },
+        "openPoQty": {
+         "type": "number",
+         "description": "InboundLot.openPoQty 와 같은 값 — 이 받기 뒤 그 입하 LOT 의 것"
         },
         "lotCount": {
          "type": "integer",
