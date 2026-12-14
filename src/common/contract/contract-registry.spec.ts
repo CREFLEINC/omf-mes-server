@@ -102,8 +102,9 @@ describe('ContractRegistry', () => {
   // 이관 예정 확정 `transfer-plans:settle`(C안 · 사용자 결정 2026-12-10): 688.
   // 퍼지 목록·기록·취소(사용자 결정 2026-12-11): 691.
   // 소모 조정 한 번에 등록 `close-adjustments:batch`(개편 ④b · 사용자 결정 2026-12-12): 692.
-  it('계약 7파일에서 오퍼레이션 692건을 적재한다', () => {
-    expect(registry.size).toBe(692);
+  // 통관번호 후보 고르기 PUT `purchase-order-lines/{id}/customs-clearance`(#1438 · 사용자 결정 2026-12-14): 693.
+  it('계약 7파일에서 오퍼레이션 693건을 적재한다', () => {
+    expect(registry.size).toBe(693);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
