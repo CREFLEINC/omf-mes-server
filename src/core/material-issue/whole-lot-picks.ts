@@ -4,8 +4,8 @@ import { pickBalances } from '../inventory-posting/reservation-qty';
 
 /**
  * 통째 지시서(피처 021)의 집은 줄을 되돌린다 — 잔액의 picked 와 줄의 picked 를 `picked_qty` 만큼 내린다(R-5 집기 취소 · R-9 닫힘).
- * 통째 집기는 위치마다 집을 수 있는 잔액 행 하나에서 집었으므로(행이 둘이면 집기가 400) 그 위치에서 picked 를 그만큼
- * 가진 행을 되돌린다. 지금 규칙 지시서는 닫혀도 집은 양을 그대로 둔다(F-12) — 부르는 쪽이 통째 지시서 줄만 넘긴다.
+ * 통째 집기는 위치마다 집을 수 있는 잔액 행을 모두 집어 줄 하나(합계)로 두므로(정상·검사 대기 두 행일 수 있다) 줄 양을 그
+ * 위치의 집은 행들에 걸쳐 id 순으로 되돌린다. 지금 규칙 지시서는 닫혀도 집은 양을 그대로 둔다(F-12) — 부르는 쪽이 통째 지시서 줄만 넘긴다.
  */
 export interface PickedLine {
   picking_line_id: bigint;
@@ -36,20 +36,26 @@ export async function releasePickedLines(tx: Prisma.TransactionClient, lines: re
      ORDER BY inventory_balance_id
        FOR UPDATE`;
   for (const line of picked) {
-    const row = rows.find((r) => r.warehouse_id === line.warehouse_id && r.location_id === line.location_id
-      && r.item_id === line.item_id && r.lot_id === line.lot_id && new Prisma.Decimal(r.picked_qty).gte(line.picked_qty));
-    if (row === undefined) throw new Error(`집은 잔액 행을 찾지 못했다: 피킹 줄 ${line.picking_line_id}`);
-    row.picked_qty = new Prisma.Decimal(row.picked_qty).minus(line.picked_qty);
-    await pickBalances(tx, [{
-      dimension: {
-        legalEntityId: row.legal_entity_id, businessUnitId: row.business_unit_id, plantId: row.plant_id, warehouseId: row.warehouse_id,
-        locationId: row.location_id, itemId: row.item_id, lotId: row.lot_id, qualityStatusCode: row.quality_status_code,
-        inventoryStatusCode: row.inventory_status_code, ownershipTypeCode: row.ownership_type_code, ownerPartnerId: row.owner_partner_id,
-      },
-      delta: line.picked_qty.negated(),
-      inventoryReservationId: null,
-      field: 'lotId',
-    }]);
+    let left = line.picked_qty;
+    for (const row of rows) {
+      if (left.lte(0)) break;
+      if (row.warehouse_id !== line.warehouse_id || row.location_id !== line.location_id || row.item_id !== line.item_id || row.lot_id !== line.lot_id) continue;
+      const take = Prisma.Decimal.min(left, new Prisma.Decimal(row.picked_qty));
+      if (take.lte(0)) continue;
+      row.picked_qty = new Prisma.Decimal(row.picked_qty).minus(take);
+      left = left.minus(take);
+      await pickBalances(tx, [{
+        dimension: {
+          legalEntityId: row.legal_entity_id, businessUnitId: row.business_unit_id, plantId: row.plant_id, warehouseId: row.warehouse_id,
+          locationId: row.location_id, itemId: row.item_id, lotId: row.lot_id, qualityStatusCode: row.quality_status_code,
+          inventoryStatusCode: row.inventory_status_code, ownershipTypeCode: row.ownership_type_code, ownerPartnerId: row.owner_partner_id,
+        },
+        delta: take.negated(),
+        inventoryReservationId: null,
+        field: 'lotId',
+      }]);
+    }
+    if (left.gt(0)) throw new Error(`집은 잔액 행을 찾지 못했다: 피킹 줄 ${line.picking_line_id}`);
     await tx.picking_line.update({
       where: { picking_line_id: line.picking_line_id },
       data: { picked_qty: { decrement: line.picked_qty }, version_no: { increment: 1 }, updated_at: new Date() },

@@ -122,7 +122,7 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect(await picked(a.lotId)).toBe(100);
   });
 
-  it('경계 — 같은 LOT 의 보류분(집을 수 없는 행)은 창고에 남고 / 한 위치에 집을 수 있는 행이 둘이면 400', async () => {
+  it('경계 — 같은 LOT 의 불량분(집을 수 없는 행)은 창고에 남는다', async () => {
     const s = await fx.scene();
     const a = await fx.lot(s.l1, 'X', 100);
     await prisma.inventory_balance.create({ data: {
@@ -134,16 +134,6 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect(item(res.body)).toMatchObject({ pickedQty: 100 });
     const rows = await fx.balance(a.lotId);
     expect(rows.map((row) => [row.quality_status_code, row.on_hand_qty.toNumber(), row.picked_qty.toNumber()])).toEqual([['NORMAL', 100, 100], ['DEFECTIVE', 20, 0]]);
-
-    const s2 = await fx.scene();
-    const two = await fx.lot(s2.l1, 'Y', 10);
-    await prisma.inventory_balance.create({ data: {
-      legal_entity_id: fx.ids.entity, business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, warehouse_id: s2.wh, location_id: s2.l1.locationId,
-      item_id: fx.items.Y, lot_id: two.lotId, quality_status_code: 'INSPECTION_PENDING', inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED', on_hand_qty: 5, uom_id: fx.ids.uom,
-    } });
-    await fx.lot(s2.l1, 'X', 100);
-    const { orderId: other } = await fx.released(s2.lineId, 'XYZ');
-    expect((await fx.pickLot(other, two.lotNo).expect(400)).body.errors[0]).toMatchObject({ field: 'lotNo', code: 'INVALID' });
   });
 
   it('Q11·Q12·US2-7 집기 취소 — 그 LOT 줄을 지우고 잔액 되돌림 · 모두 취소하면 줄 없는 피킹 0건', async () => {

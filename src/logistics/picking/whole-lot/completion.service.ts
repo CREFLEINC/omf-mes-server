@@ -148,7 +148,7 @@ export class PickingCompletionService {
     throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview: changed });
   }
 
-  /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄 하나로 즉시 전기한다 — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
+  /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄로 즉시 전기한다(집은 잔액 행이 둘이면 행마다 한 줄) — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
   private async post(
     tx: Prisma.TransactionClient,
     order: LockedOrder,
@@ -187,6 +187,8 @@ export class PickingCompletionService {
         sourceDocumentId: order.picking_order_id, sourceWarehouseId: order.warehouse_id, destinationTypeCode: destination.typeCode, destinationId: destination.id,
       },
       lines: written, businessDate: input.businessDate, occurredAt: input.occurredAt, splitPartial: false,
+      // 집기가 한 위치의 정상·검사 대기 행을 함께 집었으면 행마다 원래 품질로 따로 낸다.
+      splitPickedRows: true,
     }, actor.appUserId);
     await tx.goods_issue.update({ where: { goods_issue_id: issue.goods_issue_id }, data: { status_code: 'POSTED' } });
     // 요청 기출고 가산·요청 닫힘(부족이 남으면 열린 채)·피킹 지시 닫힘(집은 줄 전부가 나갔다) — 지금 출고와 같은 정리.

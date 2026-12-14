@@ -182,25 +182,4 @@ describe('생산 창고 LOT 통째 — 피킹 없는 완료의 경합 (e2e)', ()
     await fx.complete(mine.orderId, { token: res.body.preview.token, confirmUnpicked: true }).expect(200);
     expect((await issueLines(mine.orderId)).map((line) => [line.lot_id, line.source_location_id, line.issue_qty.toNumber()])).toEqual([[b.lotId, s.l2.locationId, 100]]);
   });
-
-  it('목록이 그대로인 막힘은 원래 거절 그대로 — 같은 token 의 COMPLETION_CHANGED 를 되풀이하지 않는다(재고 차원 둘 이상 400)', async () => {
-    const s = await fx.scene();
-    const a = await fx.lot(s.l1, 'X', 100, '2026-10-01T00:00:00Z');
-    // 같은 위치에 품질 상태만 다른 행 — 둘 다 집을 수 있어 통째 집기가 어느 것을 낼지 못 정한다(경합 아님).
-    const [row] = await fx.balance(a.lotId);
-    await prisma.inventory_balance.create({
-      data: {
-        legal_entity_id: row.legal_entity_id, business_unit_id: row.business_unit_id, plant_id: row.plant_id, warehouse_id: row.warehouse_id,
-        location_id: row.location_id, item_id: row.item_id, lot_id: a.lotId, quality_status_code: 'INSPECTION_PENDING',
-        inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED', on_hand_qty: 50, uom_id: row.uom_id,
-      },
-    });
-    const mine = await fx.released(s.lineId, 'X50', 3);
-    const preview = (await fx.preview(mine.orderId).expect(200)).body;
-    expect(lotNos(preview)).toEqual([a.lotNo, a.lotNo]);
-
-    const res = await fx.complete(mine.orderId, { token: preview.token, confirmUnpicked: true }).expect(400);
-    expect(res.body.errors[0]).toMatchObject({ code: 'INVALID', message: '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.' });
-    expect(await issueLines(mine.orderId)).toEqual([]);
-  });
 });
