@@ -102,6 +102,17 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '시리얼 {0} 의 LOT 은 이 출하작업지시가 피킹한 LOT 이 아닙니다.': 'LOT của serial {0} không phải LOT đã lấy hàng cho lệnh xuất hàng này.',
   '시리얼 {0} 은 1차 판정이 OK 라 NG 로 바꿀 수 없습니다.': 'Serial {0} có đánh giá lần 1 là OK nên không đổi sang NG được.',
 
+  // 수동 등록(사용자 결정 2026-12-15)
+  '이 검사 종류를 등록할 권한이 없습니다.': 'Không có quyền đăng ký loại kiểm tra này.',
+  '이 검사 종류에는 넣을 수 없는 칸입니다.': 'Loại kiểm tra này không nhận mục này.',
+  'PQC 는 공정이 필요합니다.': 'PQC cần có công đoạn.',
+  '검사 기준이 없으면 측정치를 넣을 수 없습니다.': 'Không có tiêu chuẩn kiểm tra thì không nhập được giá trị đo.',
+  '없는 라인입니다.': 'Dây chuyền không tồn tại.',
+  'LOT 의 품목이 검사 품목과 다릅니다.': 'Mặt hàng của LOT khác mặt hàng kiểm tra.',
+  '없는 검사기준 버전입니다.': 'Phiên bản tiêu chuẩn kiểm tra không tồn tại.',
+  '검사 기준이 품목·검사 종류·공정과 맞지 않습니다.': 'Tiêu chuẩn kiểm tra không khớp với mặt hàng, loại kiểm tra hoặc công đoạn.',
+  '이 검사 기준의 항목이 아닙니다.': 'Không phải hạng mục kiểm tra của tiêu chuẩn này.',
+
   // 조회
   'inspectionRequestId·lotId 또는 기간(inspectedFrom·inspectedTo) 중 하나가 필요합니다.': 'Cần inspectionRequestId, lotId hoặc khoảng thời gian (inspectedFrom và inspectedTo).',
   '기간(inspectedFrom·inspectedTo)이 필요합니다.': 'Cần khoảng thời gian (inspectedFrom và inspectedTo).',
