@@ -113,6 +113,16 @@ describe('W/O 자재 이관 예정 — 같은 라인 연속 W/O 출고 (e2e)', (
     expect(lines.find((line) => line.requestId === requestB.material_issue_request_id)?.plannedQty.toNumber()).toBe(0);
   });
 
+  it('앞 W/O 배포 때 없던 봉지가 그 뒤 들어오면, 뒤 W/O 배포 때 «지금 완료하면 나갈 봉지»로 남길 양을 센다', async () => {
+    const s = await fx.scene();
+    const a = await release(s, 'X20', day(0, 1));
+    // A 배포 때 생산 창고가 비었다 — A 는 아직 아무것도 안 집었다.
+    await fx.lot(s.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    await fx.lot(s.l1, 'X', 50, '2026-10-02T00:00:00Z');
+    const b = await release(s, 'X20', day(0, 13));
+    expect(await plans([b])).toEqual([[a, b, fx.items.X, 30, 'PLANNED']]);
+  });
+
   it('받을 이관 예정 몫은 출고 예정과 배포 피킹에서 빠지고, 실제 이관이 등록되면 「예정 − 실제」로 준다 — 더해서 세지 않는다', async () => {
     const s = await fx.scene();
     for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(s.l1, 'X', 50, `${created}T00:00:00Z`);
