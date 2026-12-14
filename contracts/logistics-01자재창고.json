@@ -17961,6 +17961,15 @@
       "description": "등록 품목의 유형 — 값 여럿을 쉼표로 이어 보낸다. 자재 · 제품 재고 관리 탭이 자기 범위만 본다. statusCounts 도 같은 조건으로 센다. 비우면 거르지 않는다. 근거: omf-all-around#495 S-1"
      },
      {
+      "name": "stockDirectRegistrationBatchId",
+      "in": "query",
+      "description": "엑셀 묶음의 줄만 — 묶음 상세의 줄 목록(쪽 나눔). 근거: omf-all-around#495",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
       "name": "statusCode",
       "in": "query",
       "description": "처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(마지막 승인이 곧 반영이라 승인 상태는 없다)",
@@ -18258,7 +18267,7 @@
      "inventory"
     ],
     "summary": "반려된 재고 직접 등록 고쳐 다시 상신",
-    "description": "가장 최근 결재가 반려된 등록만 고칠 수 있다. 고친 값으로 새 결재 요청을 만든다.",
+    "description": "가장 최근 결재가 반려된 등록만 고칠 수 있다. 고친 값으로 새 결재 요청을 만든다. 엑셀 묶음에 든 등록은 고칠 수 없다 — 400(code=STATE_LOCKED). 반려된 묶음은 새 파일로 다시 올린다(omf-all-around#495).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18580,6 +18589,77 @@
     }
    }
   },
+  "/inventory/stock-direct-registration-batches": {
+   "post": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 엑셀 묶음 등록 · 결재 상신",
+    "description": "묶음 하나 · 등록 N건(REGISTERED) · 결재 요청 1건을 한 트랜잭션으로 만든다. 줄은 :validate 와 같은 검사를 돌고, 한 줄이라도 틀리면 아무것도 남기지 않고 400 — 줄 오류의 field 는 `lines[3].itemCode` 꼴이다. 결재선은 「재고 직접 등록」 결재선을 그대로 쓰고, 없으면 400(code=ROUTE_NOT_FOUND)이고 아무것도 남지 않는다. 마지막 승인 한 번에 모든 줄을 한 트랜잭션에서 반영한다(줄마다 LOT 하나 · 한 건 반영과 같은 결과) — 한 줄이라도 반영할 수 없으면 승인째 되돌아간다. 반려되면 어떤 줄도 반영하지 않고, 반려된 묶음은 고치지 않고 새 파일로 다시 올린다. 근거: omf-all-around#495 S-2",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockDirectRegistrationBatchCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록 · 상신됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistrationBatch"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 머리 값 · 줄 오류(lines[i].칸) · 결재선 없음(ROUTE_NOT_FOUND). 아무것도 남지 않는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/stock-direct-registration-batches:validate": {
    "post": {
     "tags": [
@@ -18635,6 +18715,63 @@
      },
      "403": {
       "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-direct-registration-batches/{stockDirectRegistrationBatchId}": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고 직접 등록 엑셀 묶음 상세",
+    "description": "결재자가 보는 묶음 머리. 줄 목록은 GET /inventory/stock-direct-registrations?stockDirectRegistrationBatchId= 로 쪽 나눔해 본다. 근거: omf-all-around#495 S-2",
+    "parameters": [
+     {
+      "name": "stockDirectRegistrationBatchId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "상세",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockDirectRegistrationBatch"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
       "content": {
        "application/json": {
         "schema": {
@@ -19509,6 +19646,21 @@
      },
      "registrationNo": {
       "type": "string"
+     },
+     "stockDirectRegistrationBatchId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "엑셀 묶음 — 한 건씩 올린 등록은 비어 있다. 묶음 줄의 결재는 묶음 결재다(approvalRequestId · approvalStatusCode · canDecide 가 묶음 것). 근거: omf-all-around#495"
+     },
+     "batchNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "엑셀 묶음 번호"
      },
      "plantId": {
       "type": "integer",
@@ -37218,6 +37370,99 @@
        "$ref": "#/components/schemas/ErrorItem"
       },
       "description": "field 는 줄 칸 이름(itemCode · quantity …)이다. 비어 있으면 통과"
+     }
+    }
+   },
+   "StockDirectRegistrationBatch": {
+    "type": "object",
+    "required": [
+     "stockDirectRegistrationBatchId",
+     "batchNo",
+     "plantId",
+     "itemTypeCodes",
+     "reasonCode",
+     "lineCount",
+     "statusCode",
+     "createdAt",
+     "canDecide"
+    ],
+    "description": "재고 직접 등록 엑셀 묶음. 근거: omf-all-around#495 S-2",
+    "properties": {
+     "stockDirectRegistrationBatchId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "batchNo": {
+      "type": "string"
+     },
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemTypeCodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "x-code-key": "CD-ITEM-TYPE",
+      "description": "올린 탭의 품목 유형 범위"
+     },
+     "reasonCode": {
+      "type": "string",
+      "description": "공통코드 STOCK_DIRECT_REGISTRATION_REASON — 묶음의 모든 등록이 같은 값"
+     },
+     "remarks": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "lineCount": {
+      "type": "integer"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "PENDING",
+       "REJECTED",
+       "POSTED"
+      ],
+      "description": "처리 이력 칩과 같은 계산 — 반영(POSTED)이 먼저, 아니면 결재 상태(마지막 승인이 곧 반영이라 승인 상태는 없다)"
+     },
+     "approvalRequestId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "approvalStatusCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "결재 요청 — PENDING · APPROVED · REJECTED"
+     },
+     "canDecide": {
+      "type": "boolean",
+      "description": "보는 사람이 이 묶음의 지금 차례 결재자인가"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "createdByName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "postedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
      }
     }
    }

@@ -810,7 +810,8 @@
         "PURCHASE_ORDER",
         "SHIPMENT",
         "PRODUCTION_RESULT",
-        "STOCK_DIRECT_REGISTRATION"
+        "STOCK_DIRECT_REGISTRATION",
+        "STOCK_DIRECT_REGISTRATION_BATCH"
        ]
       },
       "description": "업무 화면이 자기 문서의 승인 상태를 찾을 때 targetId 와 함께 쓴다",
@@ -6671,7 +6672,8 @@
        "PURCHASE_ORDER",
        "SHIPMENT",
        "PRODUCTION_RESULT",
-       "STOCK_DIRECT_REGISTRATION"
+       "STOCK_DIRECT_REGISTRATION",
+       "STOCK_DIRECT_REGISTRATION_BATCH"
       ],
       "x-code-key": "CD-APPROVAL-TARGET-TYPE"
      },

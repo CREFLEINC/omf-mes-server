@@ -106,8 +106,9 @@ describe('ContractRegistry', () => {
   // 모바일 릴리스 조회·APK 2건(omf-mes-client#2150): 695.
   // 첨부 연결 LOT 바꾸기 `attachments:relink-lots`(omf-all-around#493 · 사용자 지시 2026-12-14): 696.
   // 재고 직접 등록 엑셀 묶음 검사 `stock-direct-registration-batches:validate`(omf-all-around#495): 697.
-  it('계약 7파일에서 오퍼레이션 697건을 적재한다', () => {
-    expect(registry.size).toBe(697);
+  // 재고 직접 등록 엑셀 묶음 등록 · 상세(omf-all-around#495): 699.
+  it('계약 7파일에서 오퍼레이션 699건을 적재한다', () => {
+    expect(registry.size).toBe(699);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
