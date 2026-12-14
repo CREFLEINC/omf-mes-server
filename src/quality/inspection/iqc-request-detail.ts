@@ -241,7 +241,8 @@ export function lotJudgmentViews(
     resultId: result.inspection_result_id, seqNo: result.inspection_round, judgmentCode: result.overall_judgment_code,
     lotIds: result.inspection_result_lot.map((match) => match.lot.lot_id), reasonCode: result.reinspection_reason_code,
   }));
-  const byLot = iqcLotJudgments(judged);
+  // 판정을 아직 고르지 않은 결과(임시 저장)는 LOT 판정·적용 검사에 잡지 않는다(#493) — 확정은 판정 빈 결과를 따로 막는다.
+  const byLot = iqcLotJudgments(judged.filter((result) => result.judgmentCode !== null));
   return lots.map((lot) => {
     const judgment = byLot.get(lot.lot_id);
     const used = judgment?.used;
