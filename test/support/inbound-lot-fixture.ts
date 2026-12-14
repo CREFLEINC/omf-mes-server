@@ -48,6 +48,7 @@ export interface ReceivedInboundLot {
   autoClosedInboundLotNo: string | null;
   inboundReceiptNo: string;
   receivedQty: number;
+  openPoQty: number;
   lotCount: number;
   lots: { lotId: number; lotNo: string; lotQty: number; statusCode: string; fromSupplierLabel: boolean }[];
 }

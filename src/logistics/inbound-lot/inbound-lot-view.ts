@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
+import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
 
 /** 계약 `InboundLotIqcSummary`. */
@@ -52,6 +53,8 @@ export interface InboundLotView {
   goodsReceivedQty: number;
   poAllocations: InboundLotPoAllocationView[];
   unallocatedQty: number;
+  /** 같은 공장·공급사·품목·단위의 열린 발주 남은 한도 합(omf-all-around#494 S-3) — PDA 가 받은 양과 견줘 발주 초과를 보인다. */
+  openPoQty: number;
   iqc: InboundLotIqcView | null;
   inspectionRequired: boolean;
   /** 검사 불필요로 받았고 마감하면 IQC 가 「검사 생략」으로 남는가(G2 L15) — 검사 필요면 false. */
@@ -76,7 +79,7 @@ export interface InboundLotView {
 }
 
 const INBOUND_LOT_SELECT = {
-  inbound_lot_id: true, inbound_lot_no: true, plant_id: true, supplier_id: true, item_id: true, status_code: true,
+  inbound_lot_id: true, inbound_lot_no: true, plant_id: true, supplier_id: true, item_id: true, uom_id: true, status_code: true,
   receiving_date: true, received_closed_at: true, closed_automatically: true, finalized_at: true, finalized_by: true,
   erp_send_mode_code: true, version_no: true,
   supplier: { select: { partner_code: true, partner_name: true } },
@@ -115,7 +118,8 @@ export async function loadInboundLotViews(
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.inbound_lot_id);
   const finalizers = [...new Set(rows.flatMap((row) => (row.finalized_by === null ? [] : [row.finalized_by])))];
-  const [counts, received, requests, firsts, reopenedEvents, reopenStates, finalizeFacts, users] = await Promise.all([
+  const keyOf = (row: (typeof rows)[number]) => ({ plantId: row.plant_id, supplierId: row.supplier_id, itemId: row.item_id, uomId: row.uom_id });
+  const [counts, received, requests, firsts, reopenedEvents, reopenStates, finalizeFacts, users, openPo] = await Promise.all([
     db.lot.groupBy({ by: ['inbound_lot_id'], where: { inbound_lot_id: { in: ids } }, _count: { _all: true } }),
     db.$queryRaw<{ inbound_lot_id: bigint; qty: Prisma.Decimal }[]>`
       SELECT l.inbound_lot_id, sum(grl.receipt_qty) AS qty
@@ -140,6 +144,7 @@ export async function loadInboundLotViews(
     // 입하 중은 입고·처분 전이라 판정할 것이 없다 — PDA 받기 응답마다 도는 길이라 건너뛴다(진행 0·막힘 없음).
     finalizeFactsOf(db, rows.filter((row) => row.status_code !== 'RECEIVING').map((row) => row.inbound_lot_id)),
     finalizers.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: finalizers } }, select: { app_user_id: true, user_name: true } }),
+    openPoQtyByKey(db, rows.map(keyOf)),
   ]);
   const userName = new Map(users.map((user) => [user.app_user_id, user.user_name]));
   const reopened = new Set(reopenedEvents.map((row) => row.inbound_lot_id));
@@ -165,6 +170,7 @@ export async function loadInboundLotViews(
       goodsReceivedQty: receivedOf.get(row.inbound_lot_id) ?? 0,
       poAllocations: line.inbound_receipt_po_allocation.map(allocationView).sort(byOrderAge),
       unallocatedQty: Number(line.received_qty.minus(allocated)),
+      openPoQty: openPo.get(openPoKeyOf(keyOf(row))) ?? 0,
       iqc: iqc === undefined ? null : {
         requestId: Number(iqc.inspection_request_id), requestNo: iqc.inspection_request_no,
         statusCode: iqc.status_code, overallJudgmentCode: iqc.overall_judgment_code,

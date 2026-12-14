@@ -15002,7 +15002,7 @@
      "logistics"
     ],
     "summary": "PDA 입하 받기(스캔마다 한 번)",
-    "description": "피처 005 §3 · R-5. 한 트랜잭션: ① 자재 관리 LOT 마다 대기(WAITING)인지 본다 — 아니면 409 STATE_LOCKED·아무것도 등록 안 됨. 사전부착 라벨(lotNo)이 시스템에 없으면 P-3 형식·코드(품목·공급사가 MES 에 있는가) 검사 뒤 이 자리에서 만들고(바로 ACTIVE, 라벨의 공급사 LOT 번호), 있으면 그 LOT 으로 ② (공장, 공급사, 품목)으로 묶어 (공급사 id, 품목 id) 순으로 열린(RECEIVING) 입하 LOT 를 SELECT … FOR UPDATE 로 찾고, 없으면 입하 헤더·줄(lot_id 비움)·입하 LOT(IL-YYYYMMDD-NNNN, receiving_date = open_since_date = occurredAt 의 공장 현지 날짜, ON_FINALIZE)을 INSERT … ON CONFLICT DO NOTHING 뒤 다시 읽는다(uq_inbound_lot_open — 두 PDA 가 동시에 처음 받아도 하나) ③ 붙으면 줄 received_qty 증가 ④ 자재 관리 LOT: 원천을 입하 줄로·inbound_lot_id·생애 L4, 검사 필요면 보류 INCOMING_INSPECTION_WAIT, 불필요·기본 생략이면 C21 정상 ⑤ 이벤트 CREATED_BY_RECEIVE·LOTS_REGISTERED. P/O 배정·P/O 받은 양·IQC 요청은 건드리지 않는다(입하 마감 때). 찾은 입하 LOT 가 지난 날짜(open_since_date < occurredAt 의 공장 현지 날짜)면 같은 트랜잭션에서 먼저 날짜 자동 마감하고(입하 마감과 같은 일 — P/O 배정·IQC 요청) 새로 연다 — 결과의 autoClosedInboundLotNo. 같은 Idempotency-Key 로 다시 보내면 첫 결과를 돌려준다. 근거: M-01-01",
+    "description": "피처 005 §3 · R-5. 한 트랜잭션: ① 자재 관리 LOT 마다 대기(WAITING)인지, 그 LOT 을 만들 때 정한 P/O 라인이 다 입하되지 않았는지(받은 양 ≥ 발주 · 라인 취소 · P/O 닫힘이면 PURCHASE_ORDER_FULLY_RECEIVED · omf-all-around#494 S-2) 본다 — 아니면 409 STATE_LOCKED·아무것도 등록 안 됨. P/O 라인이 없는 LOT(수동 발행·공급사 라벨)은 이 검사가 없다. 사전부착 라벨(lotNo)이 시스템에 없으면 P-3 형식·코드(품목·공급사가 MES 에 있는가) 검사 뒤 이 자리에서 만들고(바로 ACTIVE, 라벨의 공급사 LOT 번호), 있으면 그 LOT 으로 ② (공장, 공급사, 품목)으로 묶어 (공급사 id, 품목 id) 순으로 열린(RECEIVING) 입하 LOT 를 SELECT … FOR UPDATE 로 찾고, 없으면 입하 헤더·줄(lot_id 비움)·입하 LOT(IL-YYYYMMDD-NNNN, receiving_date = open_since_date = occurredAt 의 공장 현지 날짜, ON_FINALIZE)을 INSERT … ON CONFLICT DO NOTHING 뒤 다시 읽는다(uq_inbound_lot_open — 두 PDA 가 동시에 처음 받아도 하나) ③ 붙으면 줄 received_qty 증가 ④ 자재 관리 LOT: 원천을 입하 줄로·inbound_lot_id·생애 L4, 검사 필요면 보류 INCOMING_INSPECTION_WAIT, 불필요·기본 생략이면 C21 정상 ⑤ 이벤트 CREATED_BY_RECEIVE·LOTS_REGISTERED. P/O 배정·P/O 받은 양·IQC 요청은 건드리지 않는다(입하 마감 때). 찾은 입하 LOT 가 지난 날짜(open_since_date < occurredAt 의 공장 현지 날짜)면 같은 트랜잭션에서 먼저 날짜 자동 마감하고(입하 마감과 같은 일 — P/O 배정·IQC 요청) 새로 연다 — 결과의 autoClosedInboundLotNo. 같은 Idempotency-Key 로 다시 보내면 첫 결과를 돌려준다. 근거: M-01-01",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -15336,7 +15336,7 @@
      "logistics"
     ],
     "summary": "입하 마감",
-    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
+    "description": "피처 005 §3 · R-5a · R-22. 입하 중(RECEIVING)이고 자재 관리 LOT 이 1개 이상일 때만 — 그 밖 409 STATE_LOCKED. 부분 입하 사유 없음. 효과(한 트랜잭션, 날짜 자동 마감과 같은 코어): 같은 공장·공급사·품목의 미마감 P/O 라인(P/O 가 CLOSED·CANCELLED 아님·라인 미취소·기본 단위)에 자동 배정한다 — 먼저 자재 관리 LOT 을 만들 때 정한 P/O 라인(MaterialLotTabRow.purchaseOrderLine)을 그 라인 잔량까지 채우고(사용자 2026-12-01 — P/O 를 골라 라벨을 뽑았으면 그 P/O 로 입고된다), 남은 양(P/O 라인이 없는 수동·공급사 라벨 LOT · 라인 잔량을 넘는 양 · 마감·취소된 라인 몫)은 발주일·P/O 번호·라인 번호 순으로 1차 잔량 → 2차 초과 허용치까지 채운다(라인당 한 행, 나머지는 「P/O 없음」)·라인 received_qty 증가, RECEIVED·received_closed_at·closed_automatically=false, 배정한 라인 몫 미출력 자동 LOT 중 남은 양을 넘는 것 폐기(배정 수정 PUT …/po-allocations 와 같은 규칙), 검사 필요 품목이면 IQC 요청(target_type_code=INBOUND_LOT · 대상 = 자재 관리 LOT 전부 · target_qty = 합)과 IQC 인계 알림, 검사 불필요 품목은 기본 생략이면 생략 기록(SKIPPED) 요청만, 이벤트 RECEIPT_CLOSED{auto:false, 배정 결과, voidedLotIds}. 응답의 배정 결과는 작업자 화면에 띄우지 않아도 된다. 근거: M-01-01 · M-01-03",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -15858,7 +15858,7 @@
      "logistics"
     ],
     "summary": "입하 LOT P/O 배정 수정",
-    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 이벤트 ALLOCATION_EDITED(summary.before·after) → versionNo + 1. 재고·자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
+    "description": "피처 005 §5 · R-23 — 배정 전체 교체. RECEIVED·ON_FINALIZE 만(마감 승인 대기가 아니어도 된다 — 마감 취소하면 고친 배정은 사라진다). 판 번호가 다르면 409 VERSION_CONFLICT(먼저 본다 — 동시 수정·최종 마감의 뒤쪽), 최종 마감이면 409 INBOUND_LOT_FINALIZED, 이전 데이터(PER_RECEIPT)면 409 LEGACY_INBOUND_LOT, 그 밖 상태면 409 STATE_LOCKED. 라인마다 후보여야 하고(아니면 400 INVALID) 같은 라인은 한 번(400 INVALID), 0 < qty ≤ maxQty(400 RANGE · details{purchaseOrderLineId, maxQty}), Σqty ≤ 입하 수량(400 RANGE · details{receivedQty, allocatedQty}) — 나머지가 P/O 없음. 효과(한 트랜잭션): 입하 LOT 잠금 → 부모 P/O 오름차순 잠금 → 라인마다 새 값과 지금 몫의 차이만큼 received_qty 증감 → 배정 행 교체 → 배정이 늘어난 라인마다 그 라인 몫 미출력 자동 LOT 이 남은 양(발주 − 받은 양 · 초과 허용 뺌)을 넘으면 넘는 만큼 최근 것부터 폐기(넘는 양이 LOT 하나보다 작아도 통째로 — 모자란 양은 다음 미출력 조회가 다시 만든다 · 출력된 라벨은 그대로 · omf-all-around#494 S-1) → 이벤트 ALLOCATION_EDITED(summary.before·after·voidedLotIds) → versionNo + 1. 재고·입하된 자재 관리 LOT·입고는 바뀌지 않는다. 근거: W-01-16",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -32090,6 +32090,7 @@
      "goodsReceivedQty",
      "poAllocations",
      "unallocatedQty",
+     "openPoQty",
      "iqc",
      "inspectionRequired",
      "firstRegisteredAt",
@@ -32191,6 +32192,10 @@
      "unallocatedQty": {
       "type": "number",
       "description": "P/O 없음 = 입하 줄 수량 − P/O 배정 합(저장하지 않는다). 새 흐름은 마감 전 배정이 없어 줄 수량과 같다"
+     },
+     "openPoQty": {
+      "type": "number",
+      "description": "같은 공장·공급사·품목·단위의 열린 P/O 라인(라인 취소 아님 · P/O 닫힘 아님) 남은 한도 합 Σ max(0, 발주 + 초과 허용 − 받은 양) — 입하 마감 자동 배정의 후보 범위·한도와 같다(omf-all-around#494 S-3). PDA 는 입하 중(RECEIVING)에 receivedQty > openPoQty 면 「발주 초과 (receivedQty − openPoQty)」를 보인다. ⚠ 받은 양은 입하 마감 때 오르므로, 마감된 입하 LOT 은 자기 배정이 이미 빠진 값이고 입하 중인 다른 입하 LOT 의 양은 빠지지 않는다"
      },
      "iqc": {
       "oneOf": [
@@ -32558,6 +32563,7 @@
         "autoClosedInboundLotNo",
         "inboundReceiptNo",
         "receivedQty",
+        "openPoQty",
         "lotCount",
         "lots",
         "iqcDefaultSkipApplies"
@@ -32592,6 +32598,10 @@
         "receivedQty": {
          "type": "number",
          "description": "입하 줄 누계"
+        },
+        "openPoQty": {
+         "type": "number",
+         "description": "InboundLot.openPoQty 와 같은 값 — 이 받기 뒤 그 입하 LOT 의 것"
         },
         "lotCount": {
          "type": "integer",
@@ -32660,7 +32670,8 @@
         "lotNo",
         "reasonCode",
         "inboundLotNo",
-        "inboundLotStatusCode"
+        "inboundLotStatusCode",
+        "purchaseOrderNo"
        ],
        "properties": {
         "index": {
@@ -32679,9 +32690,10 @@
          "enum": [
           "ALREADY_RECEIVED",
           "VOIDED",
-          "NOT_MATERIAL_LOT"
+          "NOT_MATERIAL_LOT",
+          "PURCHASE_ORDER_FULLY_RECEIVED"
          ],
-         "description": "ALREADY_RECEIVED = 이미 입하된 LOT(다른·같은 입하 LOT 에 등록됨, 또는 이전 데이터) · VOIDED = 폐기된 대기 LOT · NOT_MATERIAL_LOT = 자재 관리 LOT 이 아님(생산 LOT 등)"
+         "description": "ALREADY_RECEIVED = 이미 입하된 LOT(다른·같은 입하 LOT 에 등록됨, 또는 이전 데이터) · VOIDED = 폐기된 대기 LOT · NOT_MATERIAL_LOT = 자재 관리 LOT 이 아님(생산 LOT 등) · PURCHASE_ORDER_FULLY_RECEIVED = 대기 LOT 인데 만들 때 정한 P/O 라인이 이미 다 입하됨(받은 양 ≥ 발주 — 초과 허용 뺌) · 라인 취소 · P/O 닫힘"
         },
         "inboundLotNo": {
          "type": [
@@ -32696,6 +32708,13 @@
           "null"
          ],
          "description": "그 입하 LOT 의 상태(INBOUND_LOT_STATUS — RECEIVING·RECEIVED·FINALIZED·VOIDED). 입하 LOT 이 없으면 null"
+        },
+        "purchaseOrderNo": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "PURCHASE_ORDER_FULLY_RECEIVED 일 때 그 LOT 의 P/O 번호 — 다른 까닭이면 null"
         }
        }
       }
