@@ -108,6 +108,18 @@ describe('AttachmentLinkService.relinkLots', () => {
     expect(result.items.map((item) => item.targetId)).toEqual([12, 13]);
   });
 
+  it('LOT 을 비우면 연결 해제 — LOT 행을 모두 지우고 검사 의뢰 첨부 한 행으로 돌린다', async () => {
+    const { tx, raw, created } = relinkTxOf([lotRow(41n, 11n), lotRow(42n, 12n)], 2, 0);
+
+    const result = await service.relinkLots(tx, { inspectionRequestId: 501, attachmentIds: [41, 42], lotIds: [] });
+
+    expect(raw.attachment.deleteMany).toHaveBeenCalledWith({ where: { attachment_id: { in: [41n, 42n] } } });
+    expect(created.map((row) => [row.target_type_code, row.target_id, row.storage_key])).toEqual([
+      ['INSPECTION_REQUEST', 501n, 'lot/2099/41.pdf'],
+    ]);
+    expect(result.items.map((item) => item.targetTypeCode)).toEqual(['INSPECTION_REQUEST']);
+  });
+
   it('⛔ 판정이 확정된 검사 의뢰면 400 이고 아무것도 바꾸지 않는다', async () => {
     const { tx, raw } = relinkTxOf([lotRow(41n, 11n)], 1, 1, new Date('2099-11-12T00:00:00Z'));
 

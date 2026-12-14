@@ -86,6 +86,7 @@ export class AttachmentLinkService {
   /**
    * 이미 LOT 에 붙은 파일의 연결 LOT 을 바꾼다(omf-all-around#493). `attachmentIds` 는 한 파일이 LOT 마다 가진 행이다.
    * 고른 LOT 에 없는 행은 지우고, 없던 LOT 에는 같은 파일(첫 행의 저장 위치·이름·크기·올린 사람·시각)을 가리키는 행을 만든다.
+   * LOT 을 하나도 고르지 않으면 연결 해제 — LOT 행을 모두 지우고 검사 의뢰(`INSPECTION_REQUEST`) 첨부 한 행으로 돌린다.
    * 판정 확정 전에만 — 확정 뒤 LOT 첨부가 바뀌지 않게(사용자 지시 2026-12-14). 파일 바이트는 지우지 않는다.
    */
   async relinkLots(tx: Prisma.TransactionClient, body: AttachmentLotRelink): Promise<{ items: AttachmentView[] }> {
@@ -124,7 +125,8 @@ export class AttachmentLinkService {
       ]);
     }
     const lotIds = body.lotIds.map((id) => BigInt(id));
-    const owned = await tx.lot.count({ where: { lot_id: { in: lotIds }, inbound_lot_id: inboundLotId } });
+    const owned = lotIds.length === 0 ? 0
+      : await tx.lot.count({ where: { lot_id: { in: lotIds }, inbound_lot_id: inboundLotId } });
     if (owned !== lotIds.length) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         field('lotIds', ERROR_CODE.INVALID, '이 검사 의뢰의 자재 관리 LOT 만 연결할 수 있습니다.'),
@@ -135,20 +137,27 @@ export class AttachmentLinkService {
     if (removed.length > 0) {
       await tx.attachment.deleteMany({ where: { attachment_id: { in: removed.map((row) => row.attachment_id) } } });
     }
+    const copy = {
+      file_name: first.file_name,
+      storage_key: first.storage_key,
+      mime_type: first.mime_type,
+      file_size: first.file_size,
+      checksum_sha256: first.checksum_sha256,
+      uploaded_by: first.uploaded_by,
+      uploaded_worker_id: first.uploaded_worker_id,
+      uploaded_at: first.uploaded_at,
+    };
+    if (lotIds.length === 0) {
+      const back = await tx.attachment.create({ data: {
+        ...copy, target_type_code: REQUEST_TARGET, target_id: BigInt(body.inspectionRequestId),
+      } });
+      return { items: [attachmentView(back)] };
+    }
     const items: AttachmentView[] = [];
     for (const lotId of lotIds) {
       const kept = rows.find((row) => row.target_id === lotId);
       items.push(attachmentView(kept ?? await tx.attachment.create({ data: {
-        target_type_code: LOT_TARGET,
-        target_id: lotId,
-        file_name: first.file_name,
-        storage_key: first.storage_key,
-        mime_type: first.mime_type,
-        file_size: first.file_size,
-        checksum_sha256: first.checksum_sha256,
-        uploaded_by: first.uploaded_by,
-        uploaded_worker_id: first.uploaded_worker_id,
-        uploaded_at: first.uploaded_at,
+        ...copy, target_type_code: LOT_TARGET, target_id: lotId,
       } })));
     }
     return { items };
