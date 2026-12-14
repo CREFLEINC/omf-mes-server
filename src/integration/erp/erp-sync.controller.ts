@@ -1,11 +1,11 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse } from '../../common/pagination';
-import { CustomsClearanceService, CustomsFetchResult } from './customs-clearance.service';
+import { CustomsClearanceSelect, CustomsClearanceSelected, CustomsClearanceService, CustomsFetchResult } from './customs-clearance.service';
 import { ErpSyncStatus, ErpSyncStatusService } from './erp-sync-status.service';
 import { ErpWarehouseQuery, ErpWarehouseRow, ErpWarehouseService } from './erp-warehouse.service';
 
@@ -70,5 +70,15 @@ export class ErpSyncController {
   @Contract('POST /integration/erp-sync/purchase-orders/{purchaseOrderId}/customs-clearances:fetch')
   fetchCustoms(@Param('purchaseOrderId', ParseIntPipe) purchaseOrderId: number): Promise<CustomsFetchResult> {
     return this.customs.fetchOrder(purchaseOrderId);
+  }
+
+  /** 받아 온 통관번호가 여럿인 라인에서 하나를 고른다(사용자 결정 2026-12-14). 지금 ERP 후보 중 하나만 받는다. */
+  @Put('purchase-order-lines/:purchaseOrderLineId/customs-clearance')
+  @Contract('PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance')
+  selectCustoms(
+    @Param('purchaseOrderLineId', ParseIntPipe) purchaseOrderLineId: number,
+    @Body() body: CustomsClearanceSelect,
+  ): Promise<CustomsClearanceSelected> {
+    return this.customs.selectLine(purchaseOrderLineId, body);
   }
 }

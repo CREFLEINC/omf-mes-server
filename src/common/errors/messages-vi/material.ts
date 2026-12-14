@@ -53,7 +53,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '출고된 양보다 많이 반납할 수 없습니다 (반납 가능 {0})': 'Không thể trả nhiều hơn lượng đã xuất kho (có thể trả {0})',
   '실적으로 쓴 양을 빼고 남은 양보다 많이 반납할 수 없습니다 (반납 가능 {0})':
     'Không thể trả nhiều hơn lượng còn lại sau khi trừ lượng đã dùng theo kết quả sản xuất (có thể trả {0})',
-  '고른 W/O 가 이 LOT 의 가장 최근 출고 W/O 가 아닙니다. 다시 찾아 고르세요': 'W/O đã chọn không phải W/O xuất kho gần nhất của LOT này. Hãy tìm và chọn lại',
+  '고른 W/O 는 이 LOT 을 지금 가진 W/O 가 아닙니다. 다시 찾아 고르세요': 'W/O đã chọn không phải W/O đang giữ LOT này. Hãy tìm và chọn lại',
   '생산창고 위치가 아닙니다. 반납은 생산창고 위치로만 받습니다': 'Không phải vị trí kho sản xuất. Chỉ nhận trả vật tư vào vị trí kho sản xuất',
   '찾을 수 없는 위치입니다': 'Không tìm thấy vị trí',
   '소수 {0}자리까지 적을 수 있습니다.': 'Nhập được tối đa {0} chữ số thập phân.',
