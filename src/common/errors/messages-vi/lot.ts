@@ -1,7 +1,7 @@
 /**
  * LOT · 시리얼의 거절 문구 — LOT 등록 · 완료 · 반제품 조정 · 자재 LOT 번호 형식 · 자재 관리 LOT 발행/수정/나누기 · 시리얼 발번.
  * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 발번 cấp số · 완료 hoàn thành · 입하 라인 dòng nhập hàng · 자재 관리 LOT LOT quản lý vật tư ·
- * 패키징 수 số kiện đóng gói · 식별자 mã định danh. 시리얼은 용어집대로 옮기지 않고 serial 로 적는다.
+ * 패키징 수 số kiện đóng gói · 식별자 mã định danh · 배정 phân bổ · 「입고 마감」(W-01-16) Chốt nhập kho. 시리얼은 용어집대로 옮기지 않고 serial 로 적는다.
  */
 export const LOT_VI: Readonly<Record<string, string>> = {
   // LOT 등록 · 번호
@@ -27,6 +27,9 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   'LOT 크기는 0 보다 커야 합니다.': 'Cỡ LOT phải lớn hơn 0.',
   '이 경로로 오는 원천은 {0} 뿐입니다.': 'Đường này chỉ nhận nguồn {0}.',
   '옛 입하 등록은 닫혔습니다. 입하 LOT 받기를 쓰세요.': 'Cách đăng ký nhập hàng cũ đã đóng. Hãy dùng chức năng nhận LOT nhập hàng.',
+  '입하 LOT 의 P/O 배정은 관리웹 구매 / 자재 관리 › 입고 관리 › 입고 마감에서 조정하세요.':
+    'Hãy điều chỉnh phân bổ P/O của LOT nhập hàng ở Mua / vật tư › Quản lý nhập kho › Chốt nhập kho trên Web quản trị.',
+  '이전 데이터 입하 LOT 은 입고 마감에서 배정을 고치지 않습니다.': 'LOT nhập hàng của dữ liệu cũ không sửa phân bổ ở màn hình Chốt nhập kho.',
   '같은 제품코드·수량·날짜·공급사로는 번호를 더 매길 수 없습니다.': 'Không cấp thêm số được cho cùng mã sản phẩm, số lượng, ngày và nhà cung cấp.',
   '같은 외부 식별자를 두 번 실었습니다.': 'Cùng một mã định danh ngoài được nhập hai lần.',
   '없는 거래처입니다.': 'Đối tác không tồn tại.',

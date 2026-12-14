@@ -1,6 +1,6 @@
 /**
  * 외자 발주 통관번호의 거절 문구 — 받아오기 · 후보 고르기 · 입하 LOT 최종 마감(사용자 결정 2026-12-14).
- * 낱말은 화면을 따른다 — 통관번호 số thông quan(「ERP 연동 현황·이력 > 구매 발주」) · 최종 마감 chốt cuối cùng(「입하/입고 작업 기록」) ·
+ * 낱말은 화면을 따른다 — 통관번호 số thông quan(「ERP 연동 현황·이력 > 구매 발주」) · 최종 마감 chốt cuối cùng(「입고 마감」) ·
  * 발주 줄 dòng P/O · 외자 발주 P/O nhập khẩu.
  */
 export const CUSTOMS_VI: Readonly<Record<string, string>> = {

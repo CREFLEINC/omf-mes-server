@@ -10299,7 +10299,7 @@
      "integration"
     ],
     "summary": "외자 발주의 통관번호 받아오기",
-    "description": "「ERP 연동 현황·이력 > 구매 발주」·「입고 관리」(W-01-09)·「입하/입고 작업 기록」 최종 마감 창(W-01-16)의 [통관번호 받아오기]. 여럿이면 PUT …/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 하나를 고른다. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
+    "description": "「ERP 연동 현황·이력 > 구매 발주」·「입고 관리」(W-01-09)·「입고 마감」 최종 마감 창(W-01-16)의 [통관번호 받아오기]. 여럿이면 PUT …/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 하나를 고른다. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
     "security": [
      {
       "omfSession": []
@@ -10337,7 +10337,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10) · 입고 관리(W-01-09) · 입하/입고 작업 기록(W-01-16) 중 하나",
+      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10) · 입고 관리(W-01-09) · 입고 마감(W-01-16) 중 하나",
       "content": {
        "application/json": {
         "schema": {
@@ -10376,7 +10376,7 @@
      "integration"
     ],
     "summary": "외자 발주 라인의 통관번호 고르기",
-    "description": "통관번호 받아오기에서 후보가 여럿(MULTIPLE)인 라인에 하나를 고른다 — 「입고 관리」(W-01-09)·「입하/입고 작업 기록」 최종 마감 창(W-01-16)·「ERP 연동 현황·이력 > 구매 발주」(W-06-10)의 [선택]. 고른 값은 지금 ERP 함수(ERP_CC_FUNCTION)가 그 라인에 주는 값 중 하나여야 한다. 이미 적힌 값도 바꿀 수 있다 — 이미 ERP 로 보낸 구매입고의 번호는 그대로다. ERP 에 전량 입고가 반영되면 함수가 빈 결과를 줘 바꿀 수 없다(409). 근거: 사용자 결정 2026-12-14 · 장부 P-143",
+    "description": "통관번호 받아오기에서 후보가 여럿(MULTIPLE)인 라인에 하나를 고른다 — 「입고 관리」(W-01-09)·「입고 마감」 최종 마감 창(W-01-16)·「ERP 연동 현황·이력 > 구매 발주」(W-06-10)의 [선택]. 고른 값은 지금 ERP 함수(ERP_CC_FUNCTION)가 그 라인에 주는 값 중 하나여야 한다. 이미 적힌 값도 바꿀 수 있다 — 이미 ERP 로 보낸 구매입고의 번호는 그대로다. ERP 에 전량 입고가 반영되면 함수가 빈 결과를 줘 바꿀 수 없다(409). 근거: 사용자 결정 2026-12-14 · 장부 P-143",
     "security": [
      {
       "omfSession": []
@@ -10424,7 +10424,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 입고 관리(W-01-09) · 입하/입고 작업 기록(W-01-16) · 연계 동기화 현황(W-06-10) 중 하나가 필요하다",
+      "description": "권한 없음 — 입고 관리(W-01-09) · 입고 마감(W-01-16) · 연계 동기화 현황(W-06-10) 중 하나가 필요하다",
       "content": {
        "application/json": {
         "schema": {

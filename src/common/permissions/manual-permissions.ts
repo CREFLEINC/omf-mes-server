@@ -161,13 +161,13 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 입하 마감은 스캔 화면 카드(M-01-01)와 입하 마감 화면(M-01-03) 둘 다, 마감 취소는 입하 마감 화면만 한다(피처 005 §3 · R-19).
   'POST /logistics/inbound-lots/{inboundLotId}:close-receipt': ['M-01-01', 'M-01-03'],
   'POST /logistics/inbound-lots/{inboundLotId}:reopen-receipt': ['M-01-03'],
-  // 입하 LOT 조회(피처 005 §2) — PDA 두 화면, 입하/입고 작업 기록 W-01-16, 관리웹 입하 LOT 상태 표시(W-01-01)가 읽는다.
+  // 입하 LOT 조회(피처 005 §2) — PDA 두 화면, 입고 마감 W-01-16, 관리웹 입하 LOT 상태 표시(W-01-01)가 읽는다.
   'GET /logistics/inbound-lots': ['M-01-01', 'M-01-03', 'W-01-16', 'W-01-01'],
   'GET /logistics/inbound-lots/{inboundLotId}': ['M-01-01', 'M-01-03', 'W-01-16', 'W-01-01'],
   // 자재 관리 LOT 분리(피처 005 §3 · FR-040) — IQC 판정 화면(W-01-01)이 판정 확정 전에 불량 LOT 을 새 입하 LOT 으로 뗀다.
   'POST /logistics/inbound-lots/{inboundLotId}:split-lots': ['W-01-01'],
   'GET /logistics/inbound-lots/{inboundLotId}/split-preview': ['W-01-01'],
-  // W-01-16 「입하/입고 작업 기록」(피처 005 §5 · R-23·R-24) — 관리자가 입하 LOT 의 P/O 배정을 고치고 최종 마감한다.
+  // W-01-16 「입고 마감」(피처 005 §5 · R-23·R-24) — 관리자가 입하 LOT 의 P/O 배정을 고치고 최종 마감한다.
   // 배정 후보·수정·최종 마감은 이 화면에만 있는 액션이라 도출표에 화면 행이 없다.
   'GET /logistics/inbound-lots/{inboundLotId}/allocation-candidates': ['W-01-16'],
   'PUT /logistics/inbound-lots/{inboundLotId}/po-allocations': ['W-01-16'],
@@ -632,7 +632,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /integration/erp-sync/tables/{interfaceCode}:run': ['W-01-09', 'W-02-01', 'W-04-01', 'W-06-10'],
   'GET /integration/erp-sync/warehouses': ['W-02-06', 'W-06-06', 'W-06-09', 'W-06-10', 'W-06-12'],
   // 외자 발주의 통관번호 받아오기(장부 P-143) — 「ERP 연동 현황·이력 > 구매 발주」의 단추다. 같은 화면(W-06-10)의 일괄 재처리와 같다.
-  // 입고 관리(W-01-09)의 외자 발주 라인 표와 입하/입고 작업 기록(W-01-16)의 최종 마감 창에도 같은 단추를 둔다(사용자 결정 2026-12-14).
+  // 입고 관리(W-01-09)의 외자 발주 라인 표와 입고 마감(W-01-16)의 최종 마감 창에도 같은 단추를 둔다(사용자 결정 2026-12-14).
   // 여럿 받은 후보에서 하나를 고르는 것도 같은 세 화면의 일이다.
   'POST /integration/erp-sync/purchase-orders/{purchaseOrderId}/customs-clearances:fetch': ['W-01-09', 'W-01-16', 'W-06-10'],
   'PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance': ['W-01-09', 'W-01-16', 'W-06-10'],

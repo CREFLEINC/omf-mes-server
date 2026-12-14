@@ -4181,7 +4181,7 @@
      "logistics"
     ],
     "summary": "배정 더하기",
-    "description": "이 줄의 미배정 몫 중 qty 를 P/O 라인 하나에 배정한다 — 그 라인의 받은 수량이 같이 오른다. 같은 P/O 라인에 몫을 더 이어도 된다. 줄이 이미 ERP 로 가는 입고에 들어갔고 대상이 ERP 발주면 이 몫의 구매입고를 ERP 로 보낸다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입하/입고 작업 기록」에서 조정)",
+    "description": "이 줄의 미배정 몫 중 qty 를 P/O 라인 하나에 배정한다 — 그 라인의 받은 수량이 같이 오른다. 같은 P/O 라인에 몫을 더 이어도 된다. 줄이 이미 ERP 로 가는 입고에 들어갔고 대상이 ERP 발주면 이 몫의 구매입고를 ERP 로 보낸다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입고 마감」에서 조정)",
     "requestBody": {
      "required": true,
      "content": {
@@ -4249,7 +4249,7 @@
       }
      },
      "409": {
-      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「W-01-16 에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
+      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「입고 마감에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
       "content": {
        "application/json": {
         "schema": {
@@ -4289,7 +4289,7 @@
      "logistics"
     ],
     "summary": "배정 빼기",
-    "description": "이 줄의 배정 몫 하나를 뺀다 — 그 P/O 라인의 받은 수량이 되돌아가고 몫은 미배정으로 돌아간다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입하/입고 작업 기록」에서 조정)",
+    "description": "이 줄의 배정 몫 하나를 뺀다 — 그 P/O 라인의 받은 수량이 되돌아가고 몫은 미배정으로 돌아간다. 근거: 서버 선행 · 장부 P-115 · 피처 005: 새 흐름 입하 LOT 의 줄은 409(W-01-16 「입고 마감」에서 조정)",
     "security": [
      {
       "omfSession": []
@@ -4340,7 +4340,7 @@
       }
      },
      "409": {
-      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「W-01-16 에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
+      "description": "새 흐름 입하 LOT(ON_FINALIZE)의 줄 — errors[].code=STATE_LOCKED 「입고 마감에서 조정하세요」(피처 005 R-7). 이전 데이터(PER_RECEIPT) 줄만 이 경로로 배정한다",
       "content": {
        "application/json": {
         "schema": {
