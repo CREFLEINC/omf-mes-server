@@ -134,19 +134,22 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     expect(results[0].matchedLotNos).toEqual([iqc.lots[0].lotNo, iqc.lots[1].lotNo]);
   });
 
-  it('US3-4 매칭 0개는 400 MATCHED_LOT_REQUIRED — POST 칸 생략·빈 배열, PUT 빈 배열(PUT 칸 생략은 지금 매칭 유지)', async () => {
+  it('US3-4 매칭 칸 생략은 400 MATCHED_LOT_REQUIRED · 빈 배열은 매칭 없는 임시 저장(#493) — 그런 결과가 있으면 판정 확정이 400', async () => {
     const iqc = await iqcLot(2);
     const [l1] = iqc.lots.map((lot) => lot.lotId);
     const missing = await post(resultBody(iqc.requestId)).expect(400);
     expect(missing.body.errors).toEqual([expect.objectContaining({ field: 'matchedLotIds', code: 'MATCHED_LOT_REQUIRED', message: '자재 관리 LOT를 1개 이상 고르세요.' })]);
-    const empty = await post(resultBody(iqc.requestId, { matchedLotIds: [] })).expect(400);
-    expect(empty.body.errors).toEqual([expect.objectContaining({ field: 'matchedLotIds', code: 'MATCHED_LOT_REQUIRED' })]);
     expect(await resultCount(iqc.requestId)).toBe(0);
 
-    const created = (await post(resultBody(iqc.requestId, { matchedLotIds: [l1] })).expect(201)).body as ResultRow;
-    const cleared = await put(created.inspectionResultId, created.versionNo, { matchedLotIds: [] }).expect(400);
-    expect(cleared.body.errors).toEqual([expect.objectContaining({ field: 'matchedLotIds', code: 'MATCHED_LOT_REQUIRED' })]);
-    await put(created.inspectionResultId, created.versionNo, { remarks: '매칭 그대로' }).expect(200);
+    const empty = (await post(resultBody(iqc.requestId, { matchedLotIds: [] })).expect(201)).body as ResultRow;
+    expect(((await detail(iqc.requestId)).results as SummaryRow[]).map((row) => row.matchedLotIds)).toEqual([[]]);
+    const { version_no: versionNo } = await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(iqc.requestId) } });
+    const blocked = await request(app.getHttpServer()).post(`${REQUESTS}/${String(iqc.requestId)}:confirm`).set('Cookie', cookie)
+      .set('Idempotency-Key', idempotencyKey(fx)).send({ versionNo }).expect(400);
+    expect(blocked.body.errors).toEqual([expect.objectContaining({ field: 'results[1].matchedLotIds', code: 'MATCHED_LOT_REQUIRED' })]);
+
+    const matched = (await put(empty.inspectionResultId, empty.versionNo, { matchedLotIds: [l1] }).expect(200)).body as ResultRow;
+    await put(matched.inspectionResultId, matched.versionNo, { remarks: '매칭 그대로' }).expect(200);
     expect(((await detail(iqc.requestId)).results as SummaryRow[]).map((row) => row.matchedLotIds)).toEqual([[l1]]);
   });
 

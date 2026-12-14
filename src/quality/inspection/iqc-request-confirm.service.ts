@@ -160,6 +160,7 @@ export class IqcRequestConfirmService {
     });
     assertConfirmable(drafts);
     const results = await judgedResultsOf(tx, [id]);
+    assertDraftsMatched(drafts, results);
     const judgment = iqcOverallJudgment(results).judgmentCode;
     if (judgment === null) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('results', ERROR_CODE.REQUIRED, '자재 관리 LOT를 매칭한 결과가 없습니다 — 결과에 LOT를 고르세요.')]);
@@ -261,6 +262,20 @@ function assertVersion(request: LockedRequest, versionNo: number): void {
   if (request.version_no !== versionNo) {
     assertUpdated(0, 'user', { code: 'VERSION_CONFLICT', currentVersion: String(request.version_no) });
   }
+}
+
+/** 매칭 없이 임시 저장한 결과(#493)는 확정하지 않는다 — 결과에 LOT 을 고르게 한다. 칸 이름의 n 은 순번. */
+function assertDraftsMatched(
+  drafts: readonly { inspection_result_id: bigint; inspection_round: number }[],
+  results: readonly { resultId: bigint; lotIds: readonly bigint[] }[],
+): void {
+  const unmatched = drafts.filter((draft) =>
+    (results.find((result) => result.resultId === draft.inspection_result_id)?.lotIds.length ?? 0) === 0);
+  if (unmatched.length === 0) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, unmatched.map((draft) => field(
+    `results[${String(draft.inspection_round)}].matchedLotIds`, 'MATCHED_LOT_REQUIRED',
+    `결과 ${String(draft.inspection_round)} 에 자재 관리 LOT 매칭이 없습니다 — 결과에 LOT를 고르세요.`,
+  )));
 }
 
 /** 결과 1건 이상·모든 결과에 판정·결과마다 수량 합 = 검사 수량(R-12 ①) — CHECK 가 500 을 내기 전에 400 으로. 칸 이름의 n 은 순번. */
