@@ -175,7 +175,8 @@ describe('계약 커버리지', () => {
     // 첨부 연결 LOT 바꾸기 `attachments:relink-lots`(omf-all-around#493): 695 → 696.
     // 재고 직접 등록 엑셀 묶음 검사 `stock-direct-registration-batches:validate`(omf-all-around#495): 696 → 697.
     // 재고 직접 등록 엑셀 묶음 등록 · 상세(omf-all-around#495): 697 → 699.
-    expect(registry.size).toBe(699);
+    // 검사 수동 등록(사용자 결정 2026-12-15): 699 → 700.
+    expect(registry.size).toBe(700);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

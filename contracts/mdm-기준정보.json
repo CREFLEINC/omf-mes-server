@@ -7192,6 +7192,15 @@
       }
      },
      {
+      "name": "processId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공정으로 좁힌다 — 수동 PQC 등록 화면이 품목 + 검사 종류 + 공정으로 기준을 고른다(사용자 결정 2026-12-15)."
+     },
+     {
       "name": "plantId",
       "in": "query",
       "required": false,
