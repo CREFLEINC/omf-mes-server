@@ -153,12 +153,14 @@ export class InboundLotController {
   @Post('inbound-lots/:inboundLotId\\:finalize')
   @HttpCode(HttpStatus.OK)
   @Contract(FINALIZE)
-  finalize(
+  async finalize(
     @Req() request: Request,
     @Param('inboundLotId', ParseIntPipe) inboundLotId: number,
     @Body() body: InboundLotFinalize,
   ): Promise<InboundLotView> {
     const appUserId = logisticsAppUserId(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.finalizer.finalize(tx, inboundLotId, body, appUserId));
+    // ERP 에 묻기는 트랜잭션 밖이다 — 연결이 느려도 입하 LOT 잠금을 붙들지 않는다.
+    const customs = await this.finalizer.askCustoms(inboundLotId);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.finalizer.finalize(tx, inboundLotId, body, appUserId, customs));
   }
 }
