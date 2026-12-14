@@ -32107,6 +32107,7 @@
      "finalizable",
      "lotProgress",
      "finalizeBlockers",
+     "customsMissing",
      "erpSendModeCode",
      "versionNo",
      "iqcDefaultSkipApplies"
@@ -32294,6 +32295,13 @@
        "$ref": "#/components/schemas/InboundLotFinalizeBlocker"
       },
       "description": "최종 마감을 막는 것(R-24) — RECEIVED·ON_FINALIZE 이고 마감 승인 대기가 아닐 때만 찬다. 입하 중·최종 마감·폐기·이전 데이터·마감 승인 대기면 빈 배열(C6 — 「진행 중」 목록의 이유 칸)"
+     },
+     "customsMissing": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InboundLotCustomsMissingLine"
+      },
+      "description": "배정된 외자 P/O 라인 중 통관번호가 빈 라인(배정 순서) — 화면의 「통관번호 확인 필요」 알림. finalizable 에는 넣지 않는다: 최종 마감 때 ERP 에 묻고 하나면 적고 마감한다. 저장된 값만 본다. 근거: 사용자 결정 2026-12-14"
      },
      "lotProgress": {
       "$ref": "#/components/schemas/InboundLotLotProgress"
@@ -33415,6 +33423,40 @@
         }
        }
       }
+     }
+    }
+   },
+   "InboundLotCustomsMissingLine": {
+    "type": "object",
+    "required": [
+     "purchaseOrderLineId",
+     "erpPurchaseOrderNo",
+     "lineNo",
+     "itemCode",
+     "itemName"
+    ],
+    "description": "배정된 외자(ERP 발주유형 PO) P/O 라인 중 통관번호가 빈 라인 — 저장된 값만 본다(목록을 열 때 ERP 에 묻지 않는다 · 사용자 결정 2026-12-14)",
+    "properties": {
+     "purchaseOrderLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "erpPurchaseOrderNo": {
+      "type": "string",
+      "example": "PO2606027"
+     },
+     "lineNo": {
+      "type": "integer",
+      "example": 5
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "A00J617800"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "BEARING"
      }
     }
    },
