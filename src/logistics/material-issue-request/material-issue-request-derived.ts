@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { dynamicShortages, receivedTransferQty, transferKey } from '../../core/material-issue/planned-stock';
+import { dynamicShortages, receivedTransferQty, transferCoverage, transferKey } from '../../core/material-issue/planned-stock';
 import { LineReadiness, lineReadiness } from '../../core/material-issue/readiness';
 import { localDate } from '../../planning/production-plan/plan-window';
 
@@ -118,14 +118,18 @@ export interface LineShortages {
   readiness: Map<bigint, LineReadiness>;
   /** W/O 가 품목마다 넘겨받은 양 — 열쇠는 `transferKey`. */
   received: Map<string, Prisma.Decimal>;
+  /** 통째 요청 줄마다 받은 넘김·이관 예정으로 채워진 양(`transferCoverage`) — 집기 전 출고 예정에서 뺀다. */
+  covered: Map<bigint, Prisma.Decimal>;
 }
 
 /** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
 export async function lineShortages(db: Prisma.TransactionClient, rows: readonly DerivedRow[]): Promise<LineShortages> {
   const dynamic = new Map<bigint, Prisma.Decimal>();
   const received = await receivedTransferQty(db, rows.flatMap((row) => (row.work_order_id === null ? [] : [row.work_order_id])));
+  const wholeLotOrders = rows.flatMap((row) => (row.whole_lot && row.work_order_id !== null ? [row.work_order_id] : []));
+  const covered = wholeLotOrders.length === 0 ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(db, wholeLotOrders);
   if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
-    return { dynamic, readiness: new Map(), received };
+    return { dynamic, readiness: new Map(), received, covered };
   }
   const [shortages, readiness] = await Promise.all([dynamicShortages(db, {}), lineReadiness(db, {})]);
   for (const shortage of shortages) {
@@ -134,7 +138,7 @@ export async function lineShortages(db: Prisma.TransactionClient, rows: readonly
       dynamic.set(line.requestLineId, (dynamic.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
     }
   }
-  return { dynamic, readiness, received };
+  return { dynamic, readiness, received, covered };
 }
 
 export function derive(row: DerivedRow, shortages: LineShortages): RequestDerived {
@@ -161,7 +165,7 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
       incomingQty: (ready?.incomingQty ?? ZERO).toNumber(),
       dynamicShortageQty: dyn.toNumber(),
       transferredInQty: (row.work_order_id === null ? ZERO : shortages.received.get(transferKey(row.work_order_id, line.item_id, line.uom_id)) ?? ZERO).toNumber(),
-      ...plannedIssue(row.whole_lot, line, picking),
+      ...plannedIssue(row.whole_lot, line, picking, shortages.covered.get(line.material_issue_request_line_id) ?? ZERO),
     });
   }
   const workOrder = row.work_order;
@@ -190,19 +194,21 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
 }
 
 /**
- * 통째 줄의 출고 예정 — 나갔으면 출고, 피킹이 있으면(요청 단위 · 두 방식을 섞지 않는다) 집은 합, 아니면 추천 줄 계획 합.
+ * 통째 줄의 출고 예정 — 나갔으면 출고, 피킹이 있으면(요청 단위 · 두 방식을 섞지 않는다) 집은 합, 아니면 창고에서 나갈 양(요청 − 받은
+ * 넘김·이관 예정 몫). 무엇이 나갈지는 집을 때 정해진다(품목 단위 피킹 1단계 ③ — 추천 줄이 없다).
  */
 function plannedIssue(
   wholeLot: boolean,
   line: DerivedRow['material_issue_request_line'][number],
   picking: boolean,
+  covered: Prisma.Decimal,
 ): { plannedIssueQty: number | null; excessQty: number | null } {
   if (!wholeLot) return { plannedIssueQty: null, excessQty: null };
   const planned = line.issued_qty.gt(0)
     ? line.issued_qty
-    : line.picking_line
-        .filter((p) => (picking ? p.picked_qty.gt(0) : p.recommended))
-        .reduce((sum, p) => sum.plus(picking ? p.picked_qty : p.planned_qty), ZERO);
+    : picking
+      ? line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO)
+      : Prisma.Decimal.max(line.requested_qty.minus(covered), ZERO);
   return { plannedIssueQty: planned.toNumber(), excessQty: Prisma.Decimal.max(planned.minus(line.requested_qty), ZERO).toNumber() };
 }
 

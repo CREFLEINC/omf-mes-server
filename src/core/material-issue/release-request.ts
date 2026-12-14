@@ -6,6 +6,7 @@ import { PickingHandoverNotifier, allocateStock, writePicking } from '../picking
 import { planCarryover } from './carryover-plan';
 import { transferCoverage } from './planned-stock';
 import { recordRequestAudit } from './request-lifecycle';
+import { openWholeLotPicking } from './whole-lot-picking';
 
 const STATUS_COLUMN = 'logistics.material_issue_request.status_code';
 const RELEASE_ACTION = 'material-issue-request-release';
@@ -15,6 +16,7 @@ const WAITING = 'WAITING';
  * 대기 요청 배포(피처 003 · research R-8) — W/O 배포의 즉시 배포와 00:00 러너가 같은 함수를 탄다.
  * 요청을 잠그고, 대기가 아니면 아무것도 하지 않는다(「한 번만」은 이 가드가 지킨다). 출발 창고에서만 배정해
  * 피킹 지시를 쓰고 T2 를 알린 뒤 배포 상태로 옮긴다. 재고가 모자라면 집을 수 있는 만큼만 지시에 담는다.
+ * 통째 요청(생산 창고 W/O 출고)은 배정하지 않고 지시서 머리만 낸다 — 재고가 없어도 낸다(품목 단위 피킹 1단계 ③ · `openWholeLotPicking`).
  * 대기 중에 넘겨받은 자재(W/O 자재 이관 · 사용자 결정 2026-12-10)는 창고에서 나갈 것이 없다 — 그만큼 빼고 배정한다.
  * W/O 요청이면 먼저 같은 라인 바로 앞 W/O 가 남길 양을 이관 예정으로 잡고(C안 · `carryover-plan.ts`) 그것도 뺀다.
  * 다 채워졌으면 지시 없이 배포 상태가 된다(요청은 W/O 마감 때 닫힌다).
@@ -79,36 +81,42 @@ export class MaterialIssueReleaser {
       });
     }
     const covered = request.work_order_id === null ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(tx, [request.work_order_id]);
-    const allocation = await allocateStock(tx, {
-      plantId: source.plant_id,
-      warehouseId: source.warehouse_id,
-      wholeLot: request.whole_lot,
-      demands: lines
-        .map((line) => ({ line, qty: line.requested_qty.minus(covered.get(line.material_issue_request_line_id) ?? 0) }))
-        .filter(({ qty }) => qty.gt(0))
-        .map(({ line, qty }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty })),
-    });
-    const pickings = await writePicking(
-      tx,
-      {
-        ...allocation,
-        orderNos: allocation.orders.length === 0 ? [] : [pickingOrderNo],
-        // 창고 보충 요청은 W/O 책임 작업자가 없다 — 담당 없이 낸다.
-        assignedWorkerId: request.work_order?.responsible_worker_id ?? null,
-      },
-      {
-        materialIssueRequestId: requestId,
-        issueRequestNo: request.issue_request_no,
-        requestLineIds: new Map(lines.map((line) => [line.line_no, line.material_issue_request_line_id])),
-      },
-      appUserId,
-    );
-    await this.pickingNotices.notify(tx, pickings, {
-      workOrderId: request.work_order_id,
-      issueRequest: { id: requestId, no: request.issue_request_no },
-      requiredAt: null,
-      ...(options.zaloNotBefore === undefined ? {} : { zaloNotBefore: options.zaloNotBefore }),
-    });
+    const demands = lines
+      .map((line) => ({ line, qty: line.requested_qty.minus(covered.get(line.material_issue_request_line_id) ?? 0) }))
+      .filter(({ qty }) => qty.gt(0))
+      .map(({ line, qty }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty }));
+    if (request.whole_lot) {
+      if (demands.length > 0) {
+        await openWholeLotPicking(tx, this.pickingNotices, {
+          pickingOrderNo, requestId, issueRequestNo: request.issue_request_no, warehouseId: source.warehouse_id, workOrderId: request.work_order_id,
+          assignedWorkerId: request.work_order?.responsible_worker_id ?? null, itemIds: [...new Set(demands.map((d) => d.itemId))],
+          ...(options.zaloNotBefore === undefined ? {} : { zaloNotBefore: options.zaloNotBefore }),
+        }, appUserId);
+      }
+    } else {
+      const allocation = await allocateStock(tx, { plantId: source.plant_id, warehouseId: source.warehouse_id, demands });
+      const pickings = await writePicking(
+        tx,
+        {
+          ...allocation,
+          orderNos: allocation.orders.length === 0 ? [] : [pickingOrderNo],
+          // 창고 보충 요청은 W/O 책임 작업자가 없다 — 담당 없이 낸다.
+          assignedWorkerId: request.work_order?.responsible_worker_id ?? null,
+        },
+        {
+          materialIssueRequestId: requestId,
+          issueRequestNo: request.issue_request_no,
+          requestLineIds: new Map(lines.map((line) => [line.line_no, line.material_issue_request_line_id])),
+        },
+        appUserId,
+      );
+      await this.pickingNotices.notify(tx, pickings, {
+        workOrderId: request.work_order_id,
+        issueRequest: { id: requestId, no: request.issue_request_no },
+        requiredAt: null,
+        ...(options.zaloNotBefore === undefined ? {} : { zaloNotBefore: options.zaloNotBefore }),
+      });
+    }
 
     // 러너는 회차 시각을 넘긴다 — 실패 기록(release_attempted_at)과 같은 시계다.
     const now = options.now ?? new Date();

@@ -62,14 +62,14 @@ export class MaterialLotBatchController {
   pairs(@Req() request: Request, @Query() query: MaterialLotPairQuery) {
     return this.pairList.pairs({
       ...query, plantId: plantOf(request, query.plantId), supplierId: query.supplierId === undefined ? undefined : Number(query.supplierId),
-    });
+    }, terminalWarehouseOf(request));
   }
 
   /** POP 첫째 칸 공급사(세 칸 맞춤 — pairs 조합 셋을 공급사로 묶음) — 만들지 않는다. */
   @Get('material-lot-suppliers')
   @Contract('GET /logistics/material-lot-suppliers')
   suppliers(@Req() request: Request, @Query() query: Omit<MaterialLotPairQuery, 'supplierId'>) {
-    return this.pairList.suppliers({ ...query, plantId: plantOf(request, query.plantId) });
+    return this.pairList.suppliers({ ...query, plantId: plantOf(request, query.plantId) }, terminalWarehouseOf(request));
   }
 
   /** POP 공급사·P/O 표(사용자 2026-11-30) — 만들지 않는다. */

@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
-import { ContractException, ERROR_CODE, field } from '../../../common/errors';
+import { ConflictException, ContractException, ERROR_CODE, field } from '../../../common/errors';
 import { DocumentStateService } from '../../../core/document-state';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { NumberingService } from '../../../core/numbering';
@@ -14,7 +14,8 @@ import { GoodsIssueLineWriteInput, postIssue } from '../../goods-issue/issue-pos
 import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { PickingOrderDetail } from '../picking-view';
 import { completionOf } from './completion-record';
-import { CompletionPreview, completionPreview } from './completion-preview';
+import { CompletionPreview, completionPreview, tokenOf } from './completion-preview';
+import { lockLots } from './lot-balances';
 import { LockedOrder, PickLotService, assertOpen, conflict, lockWholeLotOrder } from './pick-lot.service';
 
 /** 계약 `PickingCompletion`. businessDate 는 단말이 보낸다(C-8) — 원장 업무일. */
@@ -73,6 +74,9 @@ export class PickingCompletionService {
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertNotCompleted(tx, order);
       await assertOpen(tx, order);
+      // 집은 LOT 을 미리보기 전에 잠근다 — 확인 뒤 걸린 보류가 아래 막힘(LOT_HELD)에 보이고, 출고 전기 사이에 끼어들지 못한다.
+      const picked = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, picked_qty: { gt: 0 } }, select: { lot_id: true } });
+      await lockLots(tx, picked.map((line) => line.lot_id));
       const preview = await completionPreview(tx, order);
       if (preview.token !== body.token) {
         throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview });
@@ -110,17 +114,41 @@ export class PickingCompletionService {
     return { pickingOrder: await this.picks.detail(this.prisma, { picking_order_id: BigInt(pickingOrderId) }), goodsIssueId: Number(goodsIssueId), goodsIssueNo };
   }
 
-  /** 피킹 없는 출고 — 확인한 목록의 LOT 을 차례로 통째 집는다(집기와 같은 검사·잡아 두기). */
+  /**
+   * 피킹 없는 출고 — 확인한 목록의 LOT 을 차례로 통째 집는다(집기와 같은 검사·잡아 두기).
+   * 미리보기는 잠그지 않고 읽는다. 잔액 잠금을 기다리는 사이 다른 지시서가 같은 LOT 을 먼저 내 가거나 집거나 보류가 걸리면
+   * 집기가 NOT_IN_WAREHOUSE·LOT_NOT_PICKABLE·LOT_PICKED_ELSEWHERE 등으로 막힌다. 그때 목록이 실제로 바뀌었으면 위 token 불일치와
+   * 같은 409 COMPLETION_CHANGED + 새 목록으로 낸다. 앞서 집은 LOT 을 SAVEPOINT 로 되돌려야 새 목록이 피킹 0건(UNPICKED)으로 나온다.
+   * 목록이 그대로면 경합이 아니므로 원래 거절을 낸다.
+   * 집기는 잔액을 잠근 순간의 가용을 집으므로, 그사이 수량·위치가 바뀌면 거절 없이 바뀐 양을 집는다. 그래서 집은 줄로 token 을
+   * 다시 만들어 확인한 목록과 대조한다 — 다르면 거절이 없었어도 COMPLETION_CHANGED 다.
+   */
   private async pickPreview(tx: Prisma.TransactionClient, order: LockedOrder, preview: CompletionPreview, actor: LogisticsWriteActor): Promise<void> {
     const lotIds = [...new Set(preview.lots.map((lot) => BigInt(lot.lotId)))];
-    const lots = await tx.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, item_id: true, status_code: true } });
-    for (const lotId of lotIds) {
-      const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
-      await this.picks.pickWhole(tx, order, lots.find((lot) => lot.lot_id === lotId) as (typeof lots)[number], lines, actor);
+    // 목록의 LOT 전부를 집기 전에 한 번에 잠근다 — 그사이 걸린 보류는 집기가 LOT_NOT_PICKABLE 로 막아 아래에서 목록 바뀜이 된다.
+    const lots = await lockLots(tx, lotIds);
+    await tx.$executeRawUnsafe('SAVEPOINT unpicked_complete');
+    let rejection: ConflictException | ContractException | null = null;
+    try {
+      for (const lotId of lotIds) {
+        const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
+        await this.picks.pickWhole(tx, order, lots.find((lot) => lot.lot_id === lotId) as (typeof lots)[number], lines, actor);
+      }
+    } catch (error) {
+      if (!(error instanceof ConflictException || error instanceof ContractException)) throw error;
+      rejection = error;
     }
+    if (rejection === null && (await pickedToken(tx, order, preview.mode)) === preview.token) {
+      await tx.$executeRawUnsafe('RELEASE SAVEPOINT unpicked_complete');
+      return;
+    }
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT unpicked_complete');
+    const changed = await completionPreview(tx, order);
+    if (rejection !== null && changed.token === preview.token) throw rejection;
+    throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview: changed });
   }
 
-  /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄 하나로 즉시 전기한다 — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
+  /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄로 즉시 전기한다(집은 잔액 행이 둘이면 행마다 한 줄) — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
   private async post(
     tx: Prisma.TransactionClient,
     order: LockedOrder,
@@ -159,6 +187,8 @@ export class PickingCompletionService {
         sourceDocumentId: order.picking_order_id, sourceWarehouseId: order.warehouse_id, destinationTypeCode: destination.typeCode, destinationId: destination.id,
       },
       lines: written, businessDate: input.businessDate, occurredAt: input.occurredAt, splitPartial: false,
+      // 집기가 한 위치의 정상·검사 대기 행을 함께 집었으면 행마다 원래 품질로 따로 낸다.
+      splitPickedRows: true,
     }, actor.appUserId);
     await tx.goods_issue.update({ where: { goods_issue_id: issue.goods_issue_id }, data: { status_code: 'POSTED' } });
     // 요청 기출고 가산·요청 닫힘(부족이 남으면 열린 채)·피킹 지시 닫힘(집은 줄 전부가 나갔다) — 지금 출고와 같은 정리.
@@ -168,6 +198,12 @@ export class PickingCompletionService {
     }
     return issue.goods_issue_id;
   }
+}
+
+/** 집은 줄로 만든 token — 미리보기 token 과 같은 식이다. version 은 잠근 헤더 값(집기가 올린 값이 아니다). */
+async function pickedToken(tx: Prisma.TransactionClient, order: LockedOrder, mode: CompletionPreview['mode']): Promise<string> {
+  const picked = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, picked_qty: { gt: 0 } } });
+  return tokenOf(mode, picked.map((l) => ({ lotId: l.lot_id, locationId: l.location_id, itemId: l.item_id, qty: l.picked_qty, recommended: l.recommended })), order.version_no);
 }
 
 /** 이미 출고 완료(FR-016) — 409 ALREADY_COMPLETED + 완료한 사람·시각. */

@@ -52,12 +52,12 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     return { preview: preview.body, res: await fx.complete(orderId, { token: preview.body.token, ...(confirmUnpicked === undefined ? {} : { confirmUnpicked }) }) };
   }
 
-  it('Q2·US3-1·US1-2·I-2·I-3·SC-001 피킹 0건 + 확인 완료 — 추천 A·B 통째 출고, 분할 0, 기출고 200 > 요청 150, 요청·지시서 POSTED', async () => {
+  it('Q2·US3-1·US1-2·I-2·I-3·SC-001 피킹 0건 + 확인 완료 — 오래된 순 A·B 통째 출고, 분할 0, 기출고 200 > 요청 150, 요청·지시서 POSTED', async () => {
     const { s, a, b, orderId, requestId } = await q1(false);
     const { preview, res } = await finish(orderId, true);
     expect(preview).toMatchObject({ mode: 'UNPICKED', blockers: [], items: [{ itemId: Number(fx.items.X), requestedQty: 150, issueQty: 200, excessQty: 50, shortageQty: 0 }] });
     expect(preview.lots.map((lot: { lotNo: string; locationId: number; qty: number; recommended: boolean }) => [lot.lotNo, lot.locationId, lot.qty, lot.recommended]))
-      .toEqual([[a.lotNo, Number(s.l1.locationId), 100, true], [b.lotNo, Number(s.l2.locationId), 100, true]]);
+      .toEqual([[a.lotNo, Number(s.l1.locationId), 100, false], [b.lotNo, Number(s.l2.locationId), 100, false]]);
     expect(res.status).toBe(200);
     expect(res.body.goodsIssueNo).toEqual(expect.any(String));
 
@@ -108,20 +108,21 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(await issueLines(orderId)).toEqual([]);
   });
 
-  it('#469 집기 전 출고 예정은 지금 집을 수 있는 추천 LOT 만 · 집을 LOT 이 없으면 집을 LOT 없음(하나도 못 집음)', async () => {
+  it('#469 집기 전 출고 예정·위치 안내는 지금 집을 수 있는 LOT 만 · 집을 LOT 이 없으면 집을 LOT 없음(하나도 못 집음)', async () => {
     const { a, b, orderId, s } = await q1(false);
     const first = await fx.released(await fx.lineBeside(s.lineId), 'X20');
     await fx.pickLot(first.orderId, b.lotNo).expect(200);
 
     const half = await fx.detail(orderId).expect(200);
     expect(half.body.items[0]).toMatchObject({ pickedQty: 0, remainingQty: 150, plannedIssueQty: 100, excessQty: 0, fullyPicked: false, noLotLeft: false });
-    expect(half.body.lines.map((line: { lotNo: string; pickable: boolean }) => [line.lotNo, line.pickable])).toEqual([[a.lotNo, true], [b.lotNo, false]]);
+    expect(half.body.items[0].locations.map((l: { locationId: number; qty: number }) => [l.locationId, l.qty])).toEqual([[Number(s.l1.locationId), 100]]);
+    expect(a.lotNo).toEqual(expect.any(String));
 
     // A 는 다른 W/O 로 나갔다 — 이 창고 잔액이 0.
     await prisma.inventory_balance.updateMany({ where: { lot_id: a.lotId, warehouse_id: s.wh }, data: { on_hand_qty: 0 } });
     const none = await fx.detail(orderId).expect(200);
     expect(none.body.items[0]).toMatchObject({ pickedQty: 0, remainingQty: 150, plannedIssueQty: 0, fullyPicked: true, noLotLeft: true });
-    expect(none.body.lines.map((line: { pickable: boolean }) => line.pickable)).toEqual([false, false]);
+    expect([none.body.lines, none.body.items[0].locations, none.body.pickingOrder.stockAvailable]).toEqual([[], [], false]);
   });
 
   it('#469 추천 줄이 없는 요청 자재도 창고에 집을 LOT 이 있으면 집을 LOT 없음이 아니다', async () => {
@@ -130,7 +131,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     await prisma.picking_line.deleteMany({ where: { picking_order_id: orderId } });
     const detail = await fx.detail(orderId).expect(200);
     expect(detail.body.lines).toEqual([]);
-    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 0, fullyPicked: false, noLotLeft: false });
+    // 집기 전 출고 예정은 «지금 완료하면 나갈 양»(A 100 · B 100) — 추천 줄이 없어도 같다(품목 단위 피킹 1단계 ②).
+    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 200, fullyPicked: false, noLotLeft: false });
   });
 
   it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {
@@ -214,10 +216,10 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(issued.map((line) => [line.lotId, line.qty.toNumber()])).toEqual([[a.lotId, 100], [c?.lotId, 80]]);
   });
 
-  it('Q20·US4-1~US4-3 W-02-11 상세 — 줄 아래 LOT(추천 외·출고됨)·출고 예정·초과·완료 기록(「피킹 기록 없음」은 UNPICKED)', async () => {
-    const { a, b, c, orderId, requestId } = await q1();
+  it('Q20·US4-1~US4-3 W-02-11 상세 — 줄 아래 LOT(집기 전 없음 · 출고됨)·출고 예정·초과·완료 기록(「피킹 기록 없음」은 UNPICKED)', async () => {
+    const { a, c, orderId, requestId } = await q1();
     const before = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
-    expect(before.body.lines[0].lots.map((lot: { lotNo: string; issued: boolean }) => [lot.lotNo, lot.issued])).toEqual([[a.lotNo, false], [b.lotNo, false]]);
+    expect(before.body.lines[0]).toMatchObject({ requestedQty: 150, plannedIssueQty: 150, excessQty: 0, lots: [] });
     expect(before.body.materialIssueRequest.completion).toBeNull();
 
     await fx.pickLot(orderId, a.lotNo).expect(200);
@@ -227,7 +229,7 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(after.body.materialIssueRequest).toMatchObject({ wholeLot: true, completion: { modeCode: 'PICKED', completedByName: expect.any(String) } });
     expect(after.body.lines[0]).toMatchObject({ requestedQty: 150, issuedQty: 180, plannedIssueQty: 180, excessQty: 30 });
     expect(after.body.lines[0].lots).toEqual([
-      { lotNo: a.lotNo, locationCode: expect.any(String), qty: 100, recommended: true, issued: true },
+      { lotNo: a.lotNo, locationCode: expect.any(String), qty: 100, recommended: false, issued: true },
       { lotNo: c?.lotNo, locationCode: expect.any(String), qty: 80, recommended: false, issued: true },
     ]);
 
@@ -248,7 +250,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
       .send({ versionNo: row.version_no, lines: [{ materialIssueRequestLineId: Number(row.material_issue_request_line[0].material_issue_request_line_id), requestedQty: 180 }] })
       .expect(409);
     expect(res.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: '출고 완료된 LOT 통째 요청은 수량을 고칠 수 없습니다.' });
-    expect(await prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } })).toBe(1);
+    // 완료한 지시서 + 남은 50 을 맡은 다음 지시서(완료 뒤 바로 낸다) — 거절된 수정은 더 쓰지 않았다.
+    expect(await prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } })).toBe(2);
   });
   it('FR-023 · T046 출고 완료일 — 완료면 출고 업무일, 정리로 닫힘이면 닫힌 날, 진행 중이면 null', async () => {
     const listed = async (requestId: bigint) => {

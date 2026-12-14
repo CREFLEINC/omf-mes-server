@@ -10,6 +10,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { pairKey, plannedLines, sumPlanned } from '../src/core/material-issue/planned-stock';
+import { allocateStock } from '../src/core/picking';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ItemKey, MaterialIssueFixture } from './support/material-issue-fixture';
@@ -98,6 +99,24 @@ describe('출고 요청 수정·취소 (e2e)', () => {
   async function legacy(requestId: bigint) {
     await prisma.material_issue_request.update({ where: { material_issue_request_id: requestId }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestId }, data: { whole_lot: false } });
+    // 피처 021 전 지시서는 배정이 줄을 만들었다 — 줄 없는 통째 지시서(품목 단위 피킹 1단계)를 그 모양으로 되돌린다.
+    const requestLines = await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } });
+    for (const order of await pickings(requestId)) {
+      await prisma.picking_order.update({ where: { picking_order_id: order.picking_order_id }, data: { whole_lot: false } });
+      if (order.status_code !== 'REGISTERED' || order.picking_line.length > 0) continue;
+      const { plant_id: plantId } = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: order.warehouse_id } });
+      const allocation = await allocateStock(prisma, {
+        plantId, warehouseId: order.warehouse_id,
+        demands: requestLines.map((l) => ({ lineNo: l.line_no, itemId: l.item_id, uomId: l.uom_id, qty: l.requested_qty })),
+      });
+      await prisma.picking_line.createMany({
+        data: allocation.orders.flatMap((o) => o.lines).map((l, index) => ({
+          picking_order_id: order.picking_order_id, line_no: index + 1, item_id: l.itemId, lot_id: l.lotId, location_id: l.locationId, planned_qty: l.plannedQty,
+          uom_id: l.uomId, status_code: 'REGISTERED',
+          material_issue_request_line_id: requestLines.find((r) => r.line_no === l.requestLineNo)?.material_issue_request_line_id ?? null,
+        })),
+      });
+    }
   }
 
   it('US5-1 US4-4 피킹·출고 없는 배포 요청 취소 — 피킹 지시도 닫히고 예정이 풀린다', async () => {
