@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
-import { MaterialIssueRepicker, openPickings } from '../../../core/material-issue/repick';
+import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -103,7 +103,7 @@ const logger = new Logger('TransferRepick');
 
 /**
  * 받은 W/O 의 요청을 창고에서 다시 집게 한다 — 넘김이 취소됐거나 이관 예정이 모자란 채 확정됐을 때(C안). 열린 지시가 없는
- * 배포 요청마다 피킹 지시를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤ 와 같은 방식 · 집을 LOT 이 없으면 아무것도 쓰지 않는다).
+ * 배포 요청마다 피킹 지시를 한 장 낸다(머리만 · 재고가 없어도 · 품목 단위 피킹 1단계 ③). 열린 지시가 있으면 그 지시의 품목 화면이 늘어난 양을 보인다.
  * 취소·확정은 이미 끝난 뒤라 여기서 실패해도 되돌리지 않는다 — 로그만 남기고 다음 계기(보충 수령 · 지시서 완료)에 다시 본다.
  * 요청마다 자기 트랜잭션이다(채번이 밖).
  */
@@ -119,8 +119,11 @@ export async function repickWorkOrderRequests(
     const source = request.source_warehouse;
     if (source === null) continue;
     try {
-      // 막는 열린 지시가 있으면 그 지시가 남은 양을 맡는다 — 번호를 받기 전에 걸러 결번을 줄인다.
-      if ((await openPickings(deps.prisma, request.material_issue_request_id)).blocking > 0) continue;
+      // 열린 지시가 있으면 그 지시가 남은 양을 맡는다 — 번호를 받기 전에 걸러 결번을 줄인다.
+      const open = await deps.prisma.picking_order.count({
+        where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: request.material_issue_request_id, status_code: 'REGISTERED' },
+      });
+      if (open > 0) continue;
       const no = await deps.numbering.next('PICKING_ORDER', source.plant_id, localDate(new Date(), source.plant.timezone_code));
       await deps.prisma.$transaction((tx: Prisma.TransactionClient) => deps.repicker.repick(tx, request.material_issue_request_id, no, appUserId));
     } catch (error) {

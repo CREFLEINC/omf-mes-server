@@ -146,7 +146,7 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect((await fx.pickLot(other, two.lotNo).expect(400)).body.errors[0]).toMatchObject({ field: 'lotNo', code: 'INVALID' });
   });
 
-  it('Q11·Q12·US2-7 집기 취소 — 추천 밖 줄은 지우고 추천 줄은 집은 양 0, 잔액 되돌림 · 모두 취소하면 피킹 0건', async () => {
+  it('Q11·Q12·US2-7 집기 취소 — 그 LOT 줄을 지우고 잔액 되돌림 · 모두 취소하면 줄 없는 피킹 0건', async () => {
     const { a, c, orderId } = await q1();
     await fx.pickLot(orderId, a.lotNo).expect(200);
     await fx.pickLot(orderId, c.lotNo).expect(200);
@@ -158,7 +158,7 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect((await fx.unpickLot(orderId, c.lotId).expect(409)).body.code).toBe('LOT_NOT_PICKED');
 
     const none = await fx.unpickLot(orderId, a.lotId).expect(200);
-    expect(none.body.lines.map((line: { lotNo: string; pickedQty: number; recommended: boolean }) => [line.pickedQty, line.recommended])).toEqual([[0, true], [0, true]]);
+    expect(none.body.lines).toEqual([]);
     expect(item(none.body)).toMatchObject({ pickedQty: 0, remainingQty: 150, plannedIssueQty: 200 });
     expect(await picked(a.lotId)).toBe(0);
   });

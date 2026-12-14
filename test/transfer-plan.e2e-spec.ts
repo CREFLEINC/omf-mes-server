@@ -58,7 +58,17 @@ describe('W/O 자재 이관 예정 — 같은 라인 연속 W/O 출고 (e2e)', (
       orderBy: { picking_order_id: 'asc' },
       include: { picking_line: { where: { lot: { item_id: fx.items[item] } }, orderBy: { line_no: 'asc' } } },
     });
-    return orders.map((order) => order.picking_line.map((line) => line.planned_qty.toNumber())).filter((order) => order.length > 0);
+    // 통째 지시서는 추천 줄이 없다(품목 단위 피킹 1단계) — 안 집은 열린 지시서는 «지금 완료하면 나갈 봉지»(완료 미리보기)로 센다.
+    const result: number[][] = [];
+    for (const order of orders) {
+      if (order.picking_line.length > 0 || order.status_code !== 'REGISTERED') {
+        result.push(order.picking_line.map((line) => line.planned_qty.toNumber()));
+        continue;
+      }
+      const preview = (await fx.preview(Number(order.picking_order_id)).expect(200)).body as { lots: { itemId: number; qty: number }[] };
+      result.push(preview.lots.filter((lot) => lot.itemId === Number(fx.items[item])).map((lot) => lot.qty));
+    }
+    return result.filter((order) => order.length > 0);
   }
   const plans = (workOrderIds: bigint[]) => prisma.work_order_transfer_plan.findMany({
     where: { to_work_order_id: { in: workOrderIds } }, orderBy: { work_order_transfer_plan_id: 'asc' },
@@ -68,7 +78,9 @@ describe('W/O 자재 이관 예정 — 같은 라인 연속 W/O 출고 (e2e)', (
   async function issue(workOrderId: bigint) {
     const [request] = await fx.requests(workOrderId);
     const [order] = await fx.pickings(request.material_issue_request_id);
-    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: order.picking_line[0].lot_id } });
+    // 위치 안내가 가리키는 봉지(완료 미리보기의 첫 LOT)를 찍는다.
+    const guided = (await fx.preview(Number(order.picking_order_id)).expect(200)).body.lots[0] as { lotId: number };
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(guided.lotId) } });
     await fx.pickLot(Number(order.picking_order_id), lot.lot_no).expect(200);
     const preview = await fx.preview(Number(order.picking_order_id)).expect(200);
     await fx.complete(Number(order.picking_order_id), { token: preview.body.token }).expect(200);
