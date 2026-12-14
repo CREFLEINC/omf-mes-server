@@ -5,28 +5,31 @@ import { SessionService } from './session.service';
 describe('SessionService.build — 데이터 범위', () => {
   const scopesOf = async (rows: object[]) => {
     const prisma = {
-      app_user: {
-        findFirst: jest.fn().mockResolvedValue({
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
           app_user_id: 1001n,
           login_id: 'SYN-LOGIN-01',
           user_name: '합성 사용자',
           department_id: null,
-          user_credential: null,
-          user_data_scope: rows,
-          user_role: [],
-          worker: [],
-        }),
-      },
+          must_change_password: null,
+          password_changed_at: null,
+          scopes: rows,
+          roles: [],
+          permissions: [],
+          worker_id: null,
+          worker_no: null,
+          worker_name: null,
+        },
+      ]),
     } as unknown as PrismaService;
     const session = await new SessionService(prisma).build(1001, null);
     return session?.scopes;
   };
   const row = (over: object) => ({
-    business_unit_id: null,
-    plant_id: null,
-    legal_entity_id: null,
-    plant: null,
-    legal_entity: null,
+    businessUnitId: null,
+    plantId: null,
+    plantBusinessUnitId: null,
+    legalEntityUnitIds: [],
     ...over,
   });
 
@@ -36,12 +39,12 @@ describe('SessionService.build — 데이터 범위', () => {
 
   it('사업부 · 공장 줄은 그대로 싣는다', async () => {
     await expect(
-      scopesOf([row({ business_unit_id: 1n }), row({ business_unit_id: 1n, plant_id: 4n, plant: { business_unit_id: 1n } })]),
+      scopesOf([row({ businessUnitId: '1' }), row({ businessUnitId: '1', plantId: '4', plantBusinessUnitId: '1' })]),
     ).resolves.toEqual([{ businessUnitId: 1 }, { businessUnitId: 1, plantId: 4 }]);
   });
 
   it('공장만 지정한 줄은 그 공장의 사업부를 채워 싣는다', async () => {
-    await expect(scopesOf([row({ plant_id: 4n, plant: { business_unit_id: 2n } })])).resolves.toEqual([
+    await expect(scopesOf([row({ plantId: '4', plantBusinessUnitId: '2' })])).resolves.toEqual([
       { businessUnitId: 2, plantId: 4 },
     ]);
   });
@@ -49,17 +52,14 @@ describe('SessionService.build — 데이터 범위', () => {
   it('법인만 지정한 줄은 그 법인의 사업부 전부로 푼다', async () => {
     await expect(
       scopesOf([
-        row({
-          legal_entity_id: 9n,
-          legal_entity: { business_unit: [{ business_unit_id: 1n }, { business_unit_id: 2n }] },
-        }),
+        row({ legalEntityUnitIds: ['1', '2'] }),
       ]),
     ).resolves.toEqual([{ businessUnitId: 1 }, { businessUnitId: 2 }]);
   });
 
   it('풀 사업부가 없는 법인 줄도 「제한 없음」이 되지 않는다', async () => {
     await expect(
-      scopesOf([row({ legal_entity_id: 9n, legal_entity: { business_unit: [] } })]),
+      scopesOf([row({ legalEntityUnitIds: [] })]),
     ).resolves.toEqual([{ businessUnitId: 0 }]);
   });
 });

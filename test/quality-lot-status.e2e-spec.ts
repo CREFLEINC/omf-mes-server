@@ -166,6 +166,19 @@ describe('LOT 품질 상태 목록 (e2e)', () => {
     );
   });
 
+  it('목록 — 최근 전이 정렬의 2쪽이 보류/비보류 경계를 걸쳐도 전체 순서 그대로다 (↩ 쪽을 고르는 안쪽 질의의 NULLS LAST·동률 깨기·최근 시각을 틀리면 깨진다)', async () => {
+    const desc = await list(`plantId=${plantId}&sort=latestTransitionDesc&page=2&size=3`);
+    expect(desc.items.map((i) => i.lotNo)).toEqual(['L2', 'L7', 'L6'].map((k) => lotNo[k]));
+    const asc = await list(`plantId=${plantId}&sort=latestTransitionAsc&page=2&size=3`);
+    expect(asc.items.map((i) => i.lotNo)).toEqual(['L5', 'L1', 'L6'].map((k) => lotNo[k]));
+  });
+
+  it('목록 — 해제된 보류의 최근 전이는 해제 시각이고 사유는 그 보류의 사유 코드다 (↩ 등록 시각만 보거나 사유를 비우면 깨진다)', async () => {
+    const body = await list(`plantId=${plantId}&q=C5`);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ latestTransitionAt: T5, latestReasonCode: 'APPEARANCE_ABNORMAL' });
+  });
+
   it('목록 — 보류가 «없는» LOT(L6)이 excludeFullyHeld=true 에서 사라지지 않는다 · 전량 보류(L2·L4)는 사라진다 (↩ NOT EXISTS 를 nullable 조인 칸의 NOT(…) 으로 바꾸면 L6 이 사라진다)', async () => {
     const body = await list(`plantId=${plantId}&excludeFullyHeld=true`);
     const names = body.items.map((i) => i.lotNo);

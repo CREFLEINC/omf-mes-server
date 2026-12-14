@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 
+import { AuthCache } from '../../auth/auth-cache';
 import { TOKEN_TYPE } from '../../auth/session-resolver.service';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
@@ -146,6 +147,7 @@ export class TerminalService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly authCache: AuthCache,
   ) {}
 
   async list(query: TerminalQuery): Promise<PagedResponse<TerminalView>> {
@@ -254,6 +256,7 @@ export class TerminalService {
       if (result.count > 0 && anyProcess) await assignAllProcesses(tx, BigInt(terminalId));
       return result;
     });
+    this.authCache.forgetTerminal(terminalId);
     await this.assertExists(terminalId, updated.count);
     return this.get(terminalId);
   }
@@ -280,6 +283,7 @@ export class TerminalService {
       where: { terminal_id: terminalId, version_no: version },
       data: { is_active: false, version_no: { increment: 1 } },
     });
+    this.authCache.forgetTerminal(terminalId);
     await this.assertExists(terminalId, updated.count);
     return this.get(terminalId);
   }
@@ -301,6 +305,8 @@ export class TerminalService {
       data: { token_version: { increment: 1 }, token_issued_at: issuedAt,
         version_no: { increment: 1 } },
     });
+    // 옛 기기의 토큰을 이 자리에서 바로 끊는다 — 기억에 남은 옛 세대가 30초 더 통하지 않게.
+    this.authCache.forgetTerminal(terminalId);
     if (updated.count === 0) throw new NotFoundException('없는 단말입니다.');
 
     const row = await this.prisma.terminal.findUniqueOrThrow({

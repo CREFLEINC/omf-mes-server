@@ -38,9 +38,13 @@ export class ProductionOrderController {
   @Contract('GET /planning/production-orders')
   async list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
     const actor = userOf(request);
-    const { linkTargetFor, ...filters } = query;
+    const { linkTargetFor, stockDirectRegistrationLinkFor, ...filters } = query;
     if (linkTargetFor !== undefined) {
       const candidates = await this.internalLinks.candidateWhere(linkTargetFor, actor);
+      return this.queries.list({ q: filters.q, page: filters.page, size: filters.size }, actor, candidates);
+    }
+    if (stockDirectRegistrationLinkFor !== undefined) {
+      const candidates = await this.queries.stockDirectRegistrationCandidates(stockDirectRegistrationLinkFor);
       return this.queries.list({ q: filters.q, page: filters.page, size: filters.size }, actor, candidates);
     }
     return this.queries.list(filters, actor);

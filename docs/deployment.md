@@ -248,6 +248,10 @@ api 안에서 주기로 돈다(`src/integration/erp/`). 기본은 꺼져 있다.
 - **확인** — 로그 `[InboundCycle] <중계 표> 읽음 n · 반영 n · 실패 n · 보류 n`. 실패 사유는 중계 표의 `MES_APPLY_ERROR` 와
   연계 현황 화면(`GET /integration/messages?directionCode=INBOUND`)에 남는다. 다섯 번 실패한 행은 격리되고 `:retry` 로 푼다.
 
+## 새벽 유지 작업
+
+`NIGHTLY_MAINTENANCE_ENABLED`(기본 켬 · 끌 때만 `false`) — 공장 현지 03:00~06:00 에 하루 한 번, 리스(`nightly-maintenance`)를 쥔 api 한 대가 만료 중복 요청 기록·90일 지난 받기 완료 연동 메시지(보내기는 남김)·180일 지난 알림(보내는 중인 Zalo 가 걸린 것은 남김)을 2,000건씩 지운다. 로그 `[NightlyMaintenanceRunner] 새벽 유지 <단계> — n건 · ms`.
+
 ## 파일 지도
 
 | 파일 | 역할 |
@@ -305,6 +309,12 @@ git rev-parse origin/main                   # 로컬 — 같아야 함
 ```
 
 `api_image_id` 는 **config blob digest** 이고 Harbor·빌드 로그가 보여주는 것은 **manifest digest** 입니다. 같은 이미지인데도 값이 달라서 서로 대조하면 안 됩니다. Harbor 와 맞춰볼 값은 `image_digest` 입니다.
+
+**API 의 DB 연결에는 시간 제한이 걸립니다**(성능 #1395 1단계 A). 질의 30초 · 잠금 대기 10초 · api 한 대당 연결 20개.
+`prisma.service.ts` 가 `DATABASE_URL` 에 붙이므로 `.env.prod` 에 적을 것은 없습니다. 바꾸려면 compose 의 `DATABASE_URL` 에
+`connection_limit=…`·`options=-c statement_timeout=…` 를 적습니다 — 적힌 값이 이깁니다. migrate·psql·백업에는 걸리지 않습니다.
+배포 중 블루·그린이 함께 떠 있으면 api 연결이 40개까지 갑니다(PostgreSQL 한도 100).
+DB 서버 전체에는 `jit=off`·`idle_in_transaction_session_timeout=60s` 를 겁니다 — postgres 를 다시 만들어야 먹습니다(`deploy/RELEASE.md` 「postgres 설정 바꾸기」 · 약 6초 끊김).
 
 **헬스체크(`/api/health`)는 DB 까지 찌릅니다**(`SELECT 1`). Prisma 초기화 실패도 여기서 걸리고, 새 쪽이 걸리면 `deploy.sh` 는 전환하지 않습니다. 다만 업무 로직 정상까지 보장하지는 않습니다.
 

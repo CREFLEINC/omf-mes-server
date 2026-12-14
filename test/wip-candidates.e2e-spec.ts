@@ -92,7 +92,9 @@ describe('반제품 후보·앞 공정 (피처 018 S2, e2e)', () => {
   it('Q27·US5-5·FR-009a — 첫 공정 W/O 는 sourceOperation null·items [], W/O 응답 wipSourceOperation 도 null · 공정 20 W/O 는 공정 10', async () => {
     const first = (await fx.released('abc1_10', 10, 1)).workOrderId;
 
-    expect((await candidates(first).expect(200)).body).toEqual({ workOrderId: Number(first), sourceOperation: null, items: [], truncated: false });
+    expect((await candidates(first).expect(200)).body).toEqual({
+      workOrderId: Number(first), sourceOperation: null, items: [], truncated: false, inProcessItems: [], inProcessTruncated: false,
+    });
     const detail = (id: bigint) => fx.http().get(`/api/production/work-orders/${id}`).set('Cookie', fx.cookie).expect(200);
     expect((await detail(first)).body.wipSourceOperation).toBeNull();
     expect((await detail(target)).body.wipSourceOperation).toEqual({ operationSeq: 10, processCode: `${fx.prefix}-P10`, processName: '가공', processNameVi: 'Gia công' });

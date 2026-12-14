@@ -8,10 +8,11 @@ import { WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadFinalCloseFacts } from './final-close-load';
+import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { CLOSE_TOLERANCE } from './completion';
-import { ValidationSummary, summarize, validateWorkOrder } from './validation';
+import { ValidationSummary, summarize, validateWorkOrders } from './validation';
 import { bomChildItemIds } from './work-order-bom-items';
 import {
   RELEASABLE_ELIGIBLE_WHERE,
@@ -53,6 +54,9 @@ type ConsumptionBlockCode = 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED' | 'WIP_
 
 /** `integration_message.target_type_code` — ⑥ 마감이 아웃박스에 적재할 때 같은 값을 쓴다. */
 const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
+
+/** 행별 소모 대조를 동시에 돌리는 개수 — 연결 풀은 20개이고 대조(`loadFinalCloseFacts`) 하나가 연결을 최대 7개 쓴다(4개면 실측 최대 10 · p95 6). */
+const RECONCILE_CONCURRENCY = 4;
 
 /** 계약 상세 질의 둘뿐 — `withValidation` 은 «없다»(§7-6). 기본값은 가드가 안 채운다. */
 export interface WorkOrderDetailQuery {
@@ -151,7 +155,7 @@ export class WorkOrderQueryService {
     }), total: candidates.length };
   }
 
-  /** ⓐⓑ+유형으로 좁힌 후보만 `validateWorkOrder`(③)를 부른다 — 페이지 밖도 봐야 「true 의 여집합」이 맞다(비용 · PR 본문). */
+  /** ⓐⓑ+유형으로 좁힌 후보만 점검(③)한다 — 페이지 밖도 봐야 「true 의 여집합」이 맞다. 후보 수와 상관없이 한 번에 읽는다(`validateWorkOrders`). */
   private async releasableWhere(base: Prisma.work_orderWhereInput, releasable?: boolean): Promise<Prisma.work_orderWhereInput> {
     if (releasable === undefined) return base;
 
@@ -159,8 +163,8 @@ export class WorkOrderQueryService {
       where: { AND: [base, RELEASABLE_ELIGIBLE_WHERE] },
       select: { work_order_id: true },
     });
-    const reports = await Promise.all(candidates.map((row) => validateWorkOrder(this.prisma, Number(row.work_order_id))));
-    const passingIds = candidates.filter((_, i) => summarize(reports[i]).blockCount === 0).map((row) => row.work_order_id);
+    const reports = await validateWorkOrders(this.prisma, candidates.map((row) => row.work_order_id));
+    const passingIds = [...reports].filter(([, report]) => summarize(report).blockCount === 0).map(([id]) => id);
 
     // `releasable=false` 는 그 여집합이다 — 후보 밖(이미 배포됐거나 자원 미배정·긴급)도 포함한다.
     const idFilter = releasable ? { work_order_id: { in: passingIds } } : { work_order_id: { notIn: passingIds } };
@@ -208,20 +212,19 @@ export class WorkOrderQueryService {
         NOT: { production_plan: { created_automatically: true } } }] },
       select: { work_order_id: true },
     });
-    const blocked: bigint[] = [];
-    for (const { work_order_id: id } of candidates) {
-      if ((await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers.length > 0) blocked.push(id);
-    }
+    const checked = await mapLimit(candidates, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
+      ({ id, blocked: (await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers.length > 0 }));
+    const blocked = checked.filter((row) => row.blocked).map((row) => row.id);
     return { AND: [base, { work_order_id: mismatch ? { in: blocked } : { notIn: blocked } }] };
   }
 
   /** 이 쪽의 최종 마감 대기 대조 대상 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
   private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, ConsumptionBlockCode>> {
+    const targets = rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.consumption_reconcile && candidate.work_order_final_close === null);
+    const firsts = await mapLimit(targets, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
+      ({ id, first: (await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers[0] }));
     const blocks = new Map<bigint, ConsumptionBlockCode>();
-    for (const row of rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.consumption_reconcile && candidate.work_order_final_close === null)) {
-      const [first] = (await loadFinalCloseFacts(this.prisma, row.work_order_id)).reconcile.blockers;
-      if (first !== undefined) blocks.set(row.work_order_id, first.code);
-    }
+    for (const { id, first } of firsts) if (first !== undefined) blocks.set(id, first.code);
     return blocks;
   }
 
@@ -276,10 +279,10 @@ export class WorkOrderQueryService {
     return new Set(rows.map((row) => row.target_id));
   }
 
-  /** 목록 `withValidation` — 페이지 안 행마다만 부른다(`releasable` 후보 집합과는 별개). */
+  /** 목록 `withValidation` — 페이지 안 행만 한 번에 점검한다(`releasable` 후보 집합과는 별개). */
   private async validationMany(workOrderIds: bigint[]): Promise<Map<bigint, ValidationSummary>> {
-    const reports = await Promise.all(workOrderIds.map((id) => validateWorkOrder(this.prisma, Number(id))));
-    return new Map(workOrderIds.map((id, i) => [id, summarize(reports[i])]));
+    const reports = await validateWorkOrders(this.prisma, workOrderIds);
+    return new Map([...reports].map(([id, report]) => [id, summarize(report)]));
   }
 
   /** 없으면 404 다(계약 선언). */

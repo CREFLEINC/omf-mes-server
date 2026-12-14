@@ -91,6 +91,8 @@ function stub(options: {
     $queryRaw: () => Promise.resolve([{ status_code: 'PLANNED', released_at: null, version_no: 1 }]),
     routing_operation: {
       aggregate: () => Promise.resolve({ _max: { operation_seq: options.lastSeq ?? options.operationSeq ?? 10 } }),
+      // 구성품을 고르는 공정 맞추기(`operationComponentWhere`)가 W/O 공정 줄의 순번·공정·품목을 읽는다.
+      findUnique: () => Promise.resolve({ operation_seq: options.operationSeq ?? 10, process_id: 66n, routing: { item_id: 11n } }),
     },
     work_order: {
       findUniqueOrThrow: () => Promise.resolve({work_order_id: 700n, status_code: 'PLANNED', planned_equipment_id: null, planned_start_at: null, planned_end_at: null, work_order_resource_assignment: []}),
@@ -453,10 +455,14 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
 
     await release(harness);
 
-    // ⛔ `routing_operation_id` 를 «값으로» 걸므로 `IS NULL` 행은 애초에 안 걸린다.
+    // ⛔ 공정 줄을 «값으로»(순번·공정·품목) 걸므로 공정 미지정 행은 애초에 안 걸린다.
     // 소요량 0 인 라인(ERP BOM 에 있다)은 꺼낼 것이 없어 조회에서 뺀다.
     expect(harness.componentWheres).toEqual([
-      { bom_id: BOM, routing_operation_id: ROUTING_OPERATION, required_qty: { gt: 0 } },
+      {
+        bom_id: BOM,
+        routing_operation: { is: { operation_seq: 10, process_id: 66n, routing: { is: { item_id: 11n } } } },
+        required_qty: { gt: 0 },
+      },
     ]);
   });
 

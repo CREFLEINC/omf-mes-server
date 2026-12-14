@@ -10,6 +10,7 @@ import {
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { inProcessCandidates } from './in-process-candidates';
 import { wipSourceOperations, wipSourceOperationView } from './wip-source-operation';
 
 /** 후보 최대 줄 — 현장 반제품은 공정마다 수십 이하로 본다(R-6). */
@@ -51,19 +52,28 @@ export function orderCandidates(rows: readonly CandidateRow[], query: WipCandida
 /**
  * `GET /production/work-orders/{workOrderId}/wip-candidates`(피처 018 contracts §2) — POP 「반제품 목록에서 고르기」와 관리웹 「반제품 투입 확인」이
  * 함께 쓰는 후보. 같은 공장·품목, 바로 앞 공정 공정 마스터에서 만든 반제품 LOT 전체(W/O·생산계획 상관없음), 정상 품질·미해제 보류 없음·남은 > 0.
+ * `inProcessItems` 는 재공에서 바로 투입할 수 있는 생산 LOT 이다(`in-process-candidates.ts`) — 앞 공정이 없어도 따로 찬다.
  */
 export async function wipCandidates(prisma: PrismaService, workOrderId: number, query: WipCandidateQuery) {
   const wo = await prisma.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
       item_id: true, routing_operation_id: true, production_line: { select: { plant_id: true, plant: { select: { timezone_code: true } } } },
-      production_plan: { select: { production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
+      routing_operation: { select: { material_input_managed: true } },
+      production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
     },
   });
   if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
   const source = (await wipSourceOperations(prisma, [wo.routing_operation_id])).get(wo.routing_operation_id) ?? null;
-  const empty = { workOrderId, sourceOperation: wipSourceOperationView(source), items: [], truncated: false };
   const plant = wo.production_plan?.production_order ?? wo.production_line;
+  const inProcess = plant === null || plant === undefined ? { items: [], truncated: false } : await inProcessCandidates(prisma, {
+    workOrderId: BigInt(workOrderId), plantId: plant.plant_id, timezone: plant.plant.timezone_code, bomId: wo.production_plan?.bom_id ?? null,
+    materialInputManaged: wo.routing_operation.material_input_managed, max: MAX_CANDIDATES,
+  }, query);
+  const empty = {
+    workOrderId, sourceOperation: wipSourceOperationView(source), items: [], truncated: false,
+    inProcessItems: inProcess.items, inProcessTruncated: inProcess.truncated,
+  };
   if (source === null || plant === null || plant === undefined) return empty;
   const rows = await prisma.$queryRaw<{
     lot_id: bigint; lot_no: string; uom_id: bigint; uom_code: string; seq: number | null; work_order_id: bigint | null; work_order_no: string | null;

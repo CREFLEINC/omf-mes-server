@@ -14,6 +14,7 @@ import {
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
+import { AuthCache } from '../../auth/auth-cache';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertAdminRemains } from './last-admin';
 
@@ -65,7 +66,10 @@ export interface RoleResult {
 
 @Injectable()
 export class RoleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   async list(query: RoleQuery): Promise<PagedResponse<RoleView>> {
     const page = referencePage(query);
@@ -140,6 +144,8 @@ export class RoleService {
         version_no: { increment: 1 },
       },
     });
+    // 역할코드가 세션 `roles` 에 실린다.
+    this.authCache.forgetAllUsers();
     await this.assertExists(roleId, updated.count);
     return this.get(roleId);
   }
@@ -168,6 +174,7 @@ export class RoleService {
       // 켜는 쪽은 관리자를 늘리기만 한다 — 볼 이유가 없다.
       if (!isActive) await assertAdminRemains(tx);
     });
+    this.authCache.forgetAllUsers();
 
     return this.get(roleId);
   }

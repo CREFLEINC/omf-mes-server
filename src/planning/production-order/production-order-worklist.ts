@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
+import { PLAN_CANCELLED_AGG_SQL } from '../production-plan/plan-quantity';
 
 /**
  * 「작업지시 목록」(W-02-01) 칩의 판정 — 조회 때 «저장된» 계획·W/O 로 계산한다. 자동 계획 시도 기록은 보지 않는다.
@@ -13,20 +13,6 @@ import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/p
 export const WORKLIST_STATES = ['BEFORE_PLAN', 'ACTION_REQUIRED', 'RELEASE_PENDING', 'RELEASED', 'CANCELLED'] as const;
 export type WorklistState = (typeof WORKLIST_STATES)[number];
 
-/** 확정 계획량(W/O 가 취소되지 않은 확정 계획 수량 합)이 오더 수량 이상. 오더 별칭 `o`. 수량 정의는 `plan-quantity.ts` 한 곳이다. */
-export const AUTO_PLAN_DONE_SQL = Prisma.sql`${CONFIRMED_PLAN_QTY_SQL} >= o.order_qty`;
-
-/** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */
-export const AUTO_PLAN_UNTOUCHED_SQL = Prisma.sql`(o.auto_plan_attempted_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM planning.production_plan p WHERE p.production_order_id = o.production_order_id))`;
-
-const HAS_PLAN = Prisma.sql`EXISTS (SELECT 1 FROM planning.production_plan p WHERE p.production_order_id = o.production_order_id)`;
-const HAS_DRAFT = Prisma.sql`EXISTS (SELECT 1 FROM planning.production_plan p WHERE p.production_order_id = o.production_order_id AND p.status_code <> 'CONFIRMED')`;
-
-/** 이 오더의 계획에서 나온 W/O. */
-const ORDER_WORK_ORDERS = Prisma.sql`production.work_order w
-  JOIN planning.production_plan pp ON pp.production_plan_id = w.production_plan_id AND pp.production_order_id = o.production_order_id`;
-
 const LIVE = Prisma.sql`w.status_code <> 'CANCELLED'`;
 
 /** 배포 전 W/O — 아직 배포되지 않았고(W/O 목록 `released=false`) 배포 전이가 받는 상태(PLANNED·CONFIRMED)인 것. 취소는 빠진다. */
@@ -35,23 +21,73 @@ const PENDING = Prisma.sql`w.released_at IS NULL AND w.status_code IN ('PLANNED'
 /**
  * 배포 전제 검사(`release-plan.ts` 의 기본 위치 검사·`lineErrors`)가 막는 것 — 셋 중 하나라도 걸린 배포 전 W/O 가 있으면 배포 대기가
  * 아니라 조치 필요다(배포가 400 이 난다). ⛔ 배포 전제 검사를 바꾸면 이 셋도 함께 고친다 — 갈리면 「배포 대기」를 눌러도 배포가 막힌다.
+ * 별칭은 `worklistFactsJoin` 의 W/O 묶음 — `w` W/O · `pp` 그 계획 · `l` 오더와 같은 공장의 라인(없으면 NULL).
  */
 const LINE_MISSING = Prisma.sql`(w.production_line_id IS NULL AND NOT pp.created_automatically)`;
 const LOCATION_MISSING = Prisma.sql`w.default_fg_location_id IS NULL`;
-const LINE_PLANT_MISMATCH = Prisma.sql`(w.production_line_id IS NOT NULL AND NOT EXISTS (
-  SELECT 1 FROM mdm.production_line l WHERE l.production_line_id = w.production_line_id AND l.plant_id = o.plant_id))`;
+const LINE_PLANT_MISMATCH = Prisma.sql`(w.production_line_id IS NOT NULL AND l.production_line_id IS NULL)`;
 const BLOCKED = Prisma.sql`(${LINE_MISSING} OR ${LOCATION_MISSING} OR ${LINE_PLANT_MISMATCH})`;
 
-/** 오더 별칭 `o` 의 판정 식 — 목록 필터(`WHERE … = 값`)가 쓴다. `worklistStateOf` 와 같은 순서다. */
+/**
+ * 오더마다 계획·W/O 를 센 값 — 별칭 `f`, 오더 별칭 `o` 에 붙인다. 계획이 없는 오더는 `f` 가 NULL 이다. 칩 판정·까닭·자동 계획 상태·계획 상태가
+ * 모두 이 값을 읽는다. 오더마다 상관 하위질의를 돌리면 오더가 쌓일수록 느려져(성능 #1395) 한 번에 모아 센다.
+ * W/O 는 계획을 거쳐 닿는 것만 센다. `ids` 를 주면 묶음 «안»에서 거른다 — 바깥 `IN` 은 GROUP BY 하위질의로 내려가지 않는다.
+ * 확정 계획량·작성 수량의 정의는 `plan-quantity.ts` 와 같다(취소된 계획 = W/O 가 하나 이상이고 전부 취소).
+ */
+export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
+  const only = (column: Prisma.Sql) => (ids === undefined ? Prisma.empty : Prisma.sql`WHERE ${column} IN (${Prisma.join(ids)})`);
+  return Prisma.sql`LEFT JOIN (
+    SELECT p.production_order_id,
+           bool_or(p.status_code <> 'CONFIRMED') AS has_draft,
+           COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)), 0) AS confirmed_qty,
+           COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code <> 'CONFIRMED'), 0) AS draft_qty,
+           COALESCE(sum(pw.live), 0)::int AS live,
+           COALESCE(sum(pw.pending), 0)::int AS pending,
+           COALESCE(sum(pw.line_missing), 0)::int AS line_missing,
+           COALESCE(sum(pw.location_missing), 0)::int AS location_missing,
+           COALESCE(sum(pw.plant_mismatch), 0)::int AS plant_mismatch,
+           COALESCE(sum(pw.blocked), 0)::int AS blocked
+      FROM planning.production_plan p
+      LEFT JOIN (
+        SELECT w.production_plan_id, ${PLAN_CANCELLED_AGG_SQL} AS cancelled,
+               count(*) FILTER (WHERE ${LIVE}) AS live,
+               count(*) FILTER (WHERE ${PENDING}) AS pending,
+               count(*) FILTER (WHERE ${PENDING} AND ${LINE_MISSING}) AS line_missing,
+               count(*) FILTER (WHERE ${PENDING} AND ${LOCATION_MISSING}) AS location_missing,
+               count(*) FILTER (WHERE ${PENDING} AND ${LINE_PLANT_MISMATCH}) AS plant_mismatch,
+               count(*) FILTER (WHERE ${PENDING} AND ${BLOCKED}) AS blocked
+          FROM production.work_order w
+          JOIN planning.production_plan pp ON pp.production_plan_id = w.production_plan_id
+          JOIN planning.production_order po ON po.production_order_id = pp.production_order_id
+          LEFT JOIN mdm.production_line l ON l.production_line_id = w.production_line_id AND l.plant_id = po.plant_id
+          ${only(Prisma.sql`pp.production_order_id`)}
+         GROUP BY w.production_plan_id) pw ON pw.production_plan_id = p.production_plan_id
+     ${only(Prisma.sql`p.production_order_id`)}
+     GROUP BY p.production_order_id) f ON f.production_order_id = o.production_order_id`;
+}
+
+const HAS_PLAN = Prisma.sql`(f.production_order_id IS NOT NULL)`;
+
+/** 확정 계획량·작성 수량(`worklistFactsJoin`) — 계획이 없으면 0. */
+export const CONFIRMED_QTY_SQL = Prisma.sql`COALESCE(f.confirmed_qty, 0)`;
+export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
+
+/** 확정 계획량(W/O 가 취소되지 않은 확정 계획 수량 합)이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
+export const AUTO_PLAN_DONE_SQL = Prisma.sql`${CONFIRMED_QTY_SQL} >= o.order_qty`;
+
+/** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */
+export const AUTO_PLAN_UNTOUCHED_SQL = Prisma.sql`(o.auto_plan_attempted_at IS NULL AND NOT ${HAS_PLAN})`;
+
+/** 오더 별칭 `o` 의 판정 식 — 목록 필터(`WHERE … = 값`)가 쓴다. `worklistFactsJoin` 을 붙인다. `worklistStateOf` 와 같은 순서다. */
 export function worklistStateSql(): Prisma.Sql {
   return Prisma.sql`CASE
     WHEN o.status_code = 'CANCELLED' THEN 'CANCELLED'
     WHEN NOT ${HAS_PLAN} THEN 'BEFORE_PLAN'
-    WHEN ${HAS_DRAFT} THEN 'ACTION_REQUIRED'
+    WHEN f.has_draft THEN 'ACTION_REQUIRED'
     WHEN NOT (${AUTO_PLAN_DONE_SQL}) THEN 'ACTION_REQUIRED'
-    WHEN NOT EXISTS (SELECT 1 FROM ${ORDER_WORK_ORDERS} WHERE ${LIVE}) THEN 'ACTION_REQUIRED'
-    WHEN EXISTS (SELECT 1 FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${BLOCKED}) THEN 'ACTION_REQUIRED'
-    WHEN EXISTS (SELECT 1 FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING}) THEN 'RELEASE_PENDING'
+    WHEN f.live = 0 THEN 'ACTION_REQUIRED'
+    WHEN f.blocked > 0 THEN 'ACTION_REQUIRED'
+    WHEN f.pending > 0 THEN 'RELEASE_PENDING'
     ELSE 'RELEASED'
   END`;
 }
@@ -78,19 +114,19 @@ export const WORKLIST_REASON_CODES = [
 export type WorklistReasonCode = (typeof WORKLIST_REASON_CODES)[number];
 export interface WorklistReason { code: WorklistReasonCode; workOrderCount: number }
 
-/** 판정(`worklistStateSql`)과 같은 조각으로 센다 — 칩·까닭·W/O 수가 갈리지 않는다. */
+/** 판정(`worklistStateSql`)과 같은 묶음(`worklistFactsJoin`)에서 읽는다 — 칩·까닭·W/O 수가 갈리지 않는다. */
 export function worklistReasonCountsSql(): Prisma.Sql {
   return Prisma.sql`(o.status_code = 'CANCELLED') AS cancelled,
     ${HAS_PLAN} AS has_plan,
-    ${HAS_DRAFT} AS has_draft,
+    COALESCE(f.has_draft, false) AS has_draft,
     (${AUTO_PLAN_DONE_SQL}) AS done,
-    (${CONFIRMED_PLAN_QTY_SQL} + ${DRAFT_PLAN_QTY_SQL} < o.order_qty) AS has_unplanned,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${LIVE})::int AS live,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING})::int AS pending,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${LINE_MISSING})::int AS line_missing,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${LOCATION_MISSING})::int AS location_missing,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${LINE_PLANT_MISMATCH})::int AS plant_mismatch,
-    (SELECT count(*) FROM ${ORDER_WORK_ORDERS} WHERE ${PENDING} AND ${BLOCKED})::int AS blocked`;
+    (${CONFIRMED_QTY_SQL} + ${DRAFT_QTY_SQL} < o.order_qty) AS has_unplanned,
+    COALESCE(f.live, 0) AS live,
+    COALESCE(f.pending, 0) AS pending,
+    COALESCE(f.line_missing, 0) AS line_missing,
+    COALESCE(f.location_missing, 0) AS location_missing,
+    COALESCE(f.plant_mismatch, 0) AS plant_mismatch,
+    COALESCE(f.blocked, 0) AS blocked`;
 }
 
 export interface WorklistReasonCounts {

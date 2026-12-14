@@ -35,7 +35,11 @@ interface BalanceRow {
   lotId: number | null;
   lotNo: string | null;
   warehouseId: number | null;
+  warehouseName: string | null;
+  locationId: number | null;
   locationCode: string | null;
+  locationName: string | null;
+  legalEntityId: number | null;
   onHandQty: number;
   availableQty: number;
   blockedQty: number;
@@ -138,6 +142,16 @@ describe('재고 잔액 (e2e)', () => {
     expect(body.items[0]).toMatchObject({ groupBy: 'ITEM', itemId, lotId: null, lotNo: null });
     // 10 + 6 + 4 = 20
     expect(body.items[0].onHandQty).toBe(20);
+    // 접힌 축은 값이 하나일 때만 싣는다 — 창고 · 위치는 둘(A · B)이라 비고, 법인 · 품질은 하나라 실린다.
+    expect(body.items[0]).toMatchObject({
+      warehouseId: null, warehouseName: null, locationId: null, locationCode: null, locationName: null,
+      legalEntityId: expect.any(Number), qualityStatusCode: 'NORMAL',
+    });
+    const inA = await list(`itemId=${itemId}&warehouseId=${hereA.warehouseId}`);
+    expect(inA.items[0]).toMatchObject({
+      warehouseId: hereA.warehouseId, warehouseName: '잔액검사창고A', locationId: hereA.locationId, locationCode: `${PREFIX}-LOCA`,
+      locationName: '잔액검사위치A', lotId: null, lotNo: null, onHandQty: 14,
+    });
   });
 
   it('⭐ LOT 으로 접으면 LOT 마다 한 줄이고 lotNo 가 실린다', async () => {
@@ -153,6 +167,15 @@ describe('재고 잔액 (e2e)', () => {
     const warehouses = body.items.map((r) => r.warehouseId);
     expect(new Set(warehouses)).toEqual(new Set([hereA.warehouseId, hereB.warehouseId]));
     expect(body.items.every((r) => r.locationCode !== null)).toBe(true);
+  });
+
+  it('⭐ 품목 유형으로 거르면 목록 · 요약이 함께 걸러진다', async () => {
+    const other = await list(`itemId=${itemId}&itemTypeCode=PRODUCT`);
+    expect(other.items).toEqual([]);
+    expect(other.summary).toMatchObject({ itemCount: 0, onHandQty: 0 });
+    const mine = await list(`itemId=${itemId}&itemTypeCode=PRODUCT,RAW_MATERIAL&groupBy=LOT`);
+    expect(mine.items).toHaveLength(3);
+    expect(mine.summary).toMatchObject({ itemCount: 1, lotCount: 3, onHandQty: 20 });
   });
 
   it('⭐ 창고로 좁히면 그 창고 것만 나온다', async () => {
@@ -229,6 +252,19 @@ describe('재고 잔액 (e2e)', () => {
         held_at: new Date(),
       },
     });
+    // 풀린 보류는 보류가 아니다.
+    await prisma.lot_hold.create({
+      data: {
+        lot_id: noExpiryLot,
+        reason_code: 'QUALITY',
+        status_code: 'RELEASED',
+        held_by: user.app_user_id,
+        held_at: new Date(Date.now() - 60_000),
+        released_by: user.app_user_id,
+        released_at: new Date(),
+        release_reason_code: 'QUALITY',
+      },
+    });
 
     const held = await list(`itemId=${itemId}&groupBy=LOT&heldOnly=true`);
     expect(held.items.map((r) => r.lotId)).toEqual([lotA]);
@@ -236,6 +272,9 @@ describe('재고 잔액 (e2e)', () => {
 
     const all = await list(`itemId=${itemId}&groupBy=LOT`);
     expect(all.items.length).toBeGreaterThan(1);
+    expect(all.items.find((r) => r.lotId === noExpiryLot)?.heldLotCount).toBe(0);
+    // 품목 줄은 보류 LOT 만 센다 — LOT 둘(A · N) 중 A 하나.
+    expect((await list(`itemId=${itemId}`)).items[0].heldLotCount).toBe(1);
   });
 
   /**
@@ -266,7 +305,8 @@ describe('재고 잔액 (e2e)', () => {
     expect(row(noExpiryLot)).toMatchObject({ onHandQty: 4, availableQty: 4, blockedQty: 0 });
 
     const byItem = await list(`itemId=${itemId}`);
-    expect(byItem.items[0]).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15 });
+    // 품질이 정상 · 불량으로 갈려 품목 줄에서는 비운다.
+    expect(byItem.items[0]).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15, qualityStatusCode: null });
     expect(byItem.summary).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15 });
   });
 

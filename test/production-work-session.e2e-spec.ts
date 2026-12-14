@@ -115,6 +115,29 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     expect(response.body.items.map((item: { workSessionId: number }) => item.workSessionId)).toEqual([s2Id]);
   });
 
+  it('S-5 includeEnded=true 는 열린 · 끝난 세션을 모두, withWorkers=true 는 세션마다 남은 · 떠난 참여자를 함께 낸다', async () => {
+    const list = (query: string) => request(app.getHttpServer()).get(`${BASE}?workOrderId=${workOrderAId}${query}`).set('Cookie', cookie).expect(200);
+    type Row = { workSessionId: number; workers?: { workerId: number; leftAt?: string }[] };
+
+    const all = await list('&includeEnded=true&open=true&withWorkers=true');
+    expect(validator('GET /production/work-sessions')(all.body)).toBe(true);
+    const rows = all.body.items as Row[];
+    expect(rows.map((row) => row.workSessionId)).toEqual([s3Id, s2Id, s1Id]);
+    // s1 은 남은 사람(worker1)과 떠난 사람(worker2)이 함께 온다.
+    const s1 = rows.find((row) => row.workSessionId === s1Id)?.workers ?? [];
+    expect(s1.map((worker) => [worker.workerId, worker.leftAt !== undefined]).sort()).toEqual(
+      [[Number(ids.worker1), false], [Number(ids.worker2), true]].sort(),
+    );
+    for (const row of rows) {
+      expect(row.workers?.length).toBe(await prisma.work_session_worker.count({ where: { work_session_id: BigInt(row.workSessionId) } }));
+    }
+
+    // 둘 다 생략하면 지금처럼 열린 세션만 · workers 칸 없음.
+    const plain = (await list('')).body.items as Row[];
+    expect(plain.map((row) => row.workSessionId)).toEqual([s3Id, s1Id]);
+    expect(plain.every((row) => row.workers === undefined)).toBe(true);
+  });
+
   it('목록이 workOrderId·terminalId·shiftId 로 걸러진다', async () => {
     const byTerminal = await request(app.getHttpServer())
       .get(`${BASE}?terminalId=${ids.terminalB}`)

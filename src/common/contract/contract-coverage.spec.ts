@@ -169,7 +169,8 @@ describe('계약 커버리지', () => {
     // 작업 시작 취소 `:cancel-start`(omf-all-around#484): 686 → 687.
     // 이관 예정 확정 `transfer-plans:settle`(C안 · 사용자 결정 2026-12-10): 687 → 688.
     // 퍼지 목록·기록·취소(사용자 결정 2026-12-11): 688 → 691.
-    expect(registry.size).toBe(691);
+    // 소모 조정 한 번에 등록 `close-adjustments:batch`(개편 ④b · 사용자 결정 2026-12-12): 691 → 692.
+    expect(registry.size).toBe(692);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

@@ -18,6 +18,6 @@
   "testTimeout": 30000,
   "maxWorkers": 4,
   "globalSetup": "<rootDir>/test/global-setup.ts",
-  "setupFiles": ["<rootDir>/test/setup-worker-db.ts", "<rootDir>/test/setup-loopback.ts"],
+  "setupFiles": ["<rootDir>/test/setup-worker-db.ts", "<rootDir>/test/setup-loopback.ts", "<rootDir>/test/setup-request-log.ts"],
   "testSequencer": "<rootDir>/test/alphabetical-sequencer.js"
 }

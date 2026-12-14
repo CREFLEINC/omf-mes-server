@@ -8,7 +8,7 @@ const RESIN = 41n;
 const OTHER = 42n;
 const at = (hour: number) => new Date(`2026-12-10T${String(hour).padStart(2, '0')}:00:00.000Z`);
 const bag = (lotId: bigint, over: { held?: number; issuedAt?: number; scannedAt?: number; confirmed?: boolean; itemId?: bigint } = {}): IssuedLot => ({
-  lotId, lotNo: `L${lotId}`, itemId: over.itemId ?? RESIN, itemCode: 'R', itemName: 'R', uomId: 1n, uomCode: 'KG',
+  lotId, lotNo: `L${lotId}`, itemId: over.itemId ?? RESIN, itemCode: 'R', itemName: 'R', lotTypeCode: 'MATERIAL', uomId: 1n, uomCode: 'KG',
   tally: {
     issued: d(over.held ?? 25), fieldReturn: d(0), warehouseReturn: d(0), stockReturn: d(0), scrapped: d(0), filled: d(0),
     scanned: over.scannedAt !== undefined, confirmed: over.confirmed === true, transferredIn: d(0), transferredOut: d(0),

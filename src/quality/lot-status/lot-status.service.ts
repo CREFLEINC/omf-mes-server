@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { conditionsOf, FROM_TRANS_ONLY, LotStatusFilters } from './lot-status-query';
+import { conditionsOf, FROM_FILTER, LotStatusFilters } from './lot-status-query';
 
 /**
  * `LOT_STATUS` 4값(시드 순서 — `NORMAL`·`INSPECTION_PENDING`·`DEFECTIVE`·`SCRAPPED`).
@@ -44,16 +44,15 @@ export class LotStatusService {
   /**
    * `GET /quality/lot-status-summary` — 목록(`lot-status.controller.ts`)과 **같은 WHERE**(
    * `conditionsOf`)로 부른다(계약 x-internal-note · `W-03-01` §5-7). 묶는 축은
-   * `statusCode × lotTypeCode` — 셋을 합치지 않는다(공유계약 L-7). ⭐ `FROM` 은 목록과
-   * 다르다 — `FROM_TRANS_ONLY`(잔액·보류 LATERAL 없이 `trans` 만)를 쓴다. WHERE 절 필터는
-   * `bal`·`hold` 별칭을 참조하지 않으므로 모집단 동일성(§4-1)은 그대로다(m-4).
+   * `statusCode × lotTypeCode` — 셋을 합치지 않는다(공유계약 L-7). `FROM_FILTER` 도 목록이
+   * 한 쪽을 고를 때와 같다.
    */
   async summary(filters: LotStatusFilters): Promise<LotStatusSummaryView> {
     const asOf = new Date().toISOString();
     const c = conditionsOf(filters);
     const sql = `
       SELECT l.status_code, l.lot_type_code, count(*)::int AS cnt
-        ${FROM_TRANS_ONLY}
+        ${FROM_FILTER}
        WHERE ${c.where}
        GROUP BY l.status_code, l.lot_type_code
        ORDER BY l.status_code, l.lot_type_code`;

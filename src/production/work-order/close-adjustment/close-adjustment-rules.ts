@@ -86,10 +86,19 @@ export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Pri
   return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(discarded).minus(lot.fieldReturn));
 }
 
-/** 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`. */
-export function shapeError(kind: AdjustmentKind, qty: number | undefined | null, reason: string | undefined | null): { field: 'qty' | 'reason'; message: string } | null {
+/**
+ * 등록 본문 형식 — 종류별 수량·사유. 오류 칸 이름과 문구, 없으면 `null`.
+ * 폐기 사유 코드는 폐기에만 적는다. POP 단말 폐기는 사유 코드가 필수이고, 웹은 자유 입력 사유와 사유 코드 중 하나면 된다(사용자 결정 2026-12-12).
+ */
+export function shapeError(
+  kind: AdjustmentKind, qty: number | undefined | null, reason: string | undefined | null, reasonCode?: string | null, terminal = false,
+): { field: 'qty' | 'reason' | 'reasonCode'; message: string } | null {
   if (kind !== ADJUSTMENT_KIND.INPUT_CONFIRM && !(typeof qty === 'number' && qty > 0)) return { field: 'qty', message: '수량은 0 보다 커야 합니다.' };
-  if ((kind === ADJUSTMENT_KIND.SCRAP || kind === ADJUSTMENT_KIND.INPUT_CONFIRM) && (reason ?? '').trim() === '') {
+  const hasCode = (reasonCode ?? '') !== '';
+  if (hasCode && kind !== ADJUSTMENT_KIND.SCRAP) return { field: 'reasonCode', message: ADJUSTMENT_MESSAGES.REASON_CODE_SCRAP_ONLY };
+  if (kind === ADJUSTMENT_KIND.SCRAP && terminal && !hasCode) return { field: 'reasonCode', message: ADJUSTMENT_MESSAGES.REASON_CODE_REQUIRED };
+  const hasReason = (reason ?? '').trim() !== '' || (kind === ADJUSTMENT_KIND.SCRAP && hasCode);
+  if ((kind === ADJUSTMENT_KIND.SCRAP || kind === ADJUSTMENT_KIND.INPUT_CONFIRM) && !hasReason) {
     return { field: 'reason', message: '사유를 입력하세요' };
   }
   return null;
@@ -108,8 +117,10 @@ export const ADJUSTMENT_MESSAGES = {
   exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
   ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
   INPUT_SCAN_OFF: '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다',
-  TERMINAL_KIND: '현장 POP 은 현장 반납과 이관만 등록할 수 있습니다',
-  NOT_OWN: '이 단말이 등록한 현장 반납만 취소할 수 있습니다',
+  TERMINAL_KIND: '현장 POP 은 현장 반납 · 이관 · 폐기 · 반제품 되돌림만 등록할 수 있습니다',
+  NOT_OWN: '이 단말이 등록한 기록만 취소할 수 있습니다',
+  REASON_CODE_SCRAP_ONLY: '폐기 사유 코드는 폐기에만 적습니다',
+  REASON_CODE_REQUIRED: '폐기 사유를 고르세요',
   ALREADY_CANCELLED: '이미 취소된 기록입니다',
   NOT_SHORT: '이 품목은 모자라지 않습니다',
   STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',

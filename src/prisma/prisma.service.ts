@@ -1,8 +1,37 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
+/**
+ * 서버 연결에만 거는 제한(성능 #1395 1단계 A · 사용자 결정). 느린 질의 하나가 연결을 수십 초씩 쥐어
+ * 풀 전체가 멈추던 것을 막는다. migrate·시드·psql·백업은 이 클래스를 거치지 않으므로 걸리지 않는다.
+ * DATABASE_URL 에 이미 적힌 값은 그대로 둔다 — 운영자가 URL 로 바꿀 수 있게.
+ */
+const SESSION_LIMITS = [
+  ['statement_timeout', '30s'],
+  ['lock_timeout', '10s'],
+] as const;
+const CONNECTION_LIMIT = '20';
+
+export function withServerLimits(databaseUrl: string): string {
+  const url = new URL(databaseUrl);
+  const params = url.searchParams;
+  if (!params.has('connection_limit')) params.set('connection_limit', CONNECTION_LIMIT);
+  // Prisma 엔진은 `options` 를 PostgreSQL 시작 매개변수로 넘긴다 — 연결마다 SET 을 따로 보내지 않아도 된다(실측).
+  const options = params.get('options') ?? '';
+  const missing = SESSION_LIMITS.filter(([name]) => !new RegExp(`\\b${name}\\s*=`).test(options));
+  if (missing.length > 0) {
+    params.set('options', [options, ...missing.map(([name, value]) => `-c ${name}=${value}`)].filter(Boolean).join(' '));
+  }
+  return url.toString();
+}
+
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  constructor() {
+    const databaseUrl = process.env.DATABASE_URL;
+    super(databaseUrl ? { datasourceUrl: withServerLimits(databaseUrl) } : {});
+  }
+
   async onModuleInit(): Promise<void> {
     await this.$connect();
   }

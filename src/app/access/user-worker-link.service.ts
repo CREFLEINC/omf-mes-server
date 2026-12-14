@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
+import { AuthCache } from '../../auth/auth-cache';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -23,7 +24,10 @@ const NONE: UserWorkerLink = { workerId: null, workerNo: null, workerName: null 
  */
 @Injectable()
 export class UserWorkerLinkService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authCache: AuthCache,
+  ) {}
 
   async get(appUserId: number): Promise<UserWorkerLink> {
     await this.assertUser(appUserId);
@@ -72,6 +76,7 @@ export class UserWorkerLinkService {
         if (linked.count === 0) throw invalid('이미 다른 계정에 연결된 작업자입니다.');
       }
     });
+    this.authCache.forgetUser(appUserId);
     return this.get(appUserId);
   }
 

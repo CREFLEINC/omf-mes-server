@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { Session } from './session.types';
@@ -38,38 +39,15 @@ export class SessionService {
     lastLoginAt: Date | null,
     issuedAtSeconds?: number,
   ): Promise<Session | null> {
-    const user = await this.prisma.app_user.findFirst({
-      // ⛔ is_active 가 계정 사용 여부를 정한다. status_code 는 «인사» 상태라 판정에 쓰지
-      // 않는다 — 휴직인데 계정은 살려 두는 경우가 실재한다(계약 AppUser.statusCode).
-      where: { app_user_id: appUserId, is_active: true },
-      include: {
-        user_credential: { select: { must_change_password: true, password_changed_at: true } },
-        // 공장만 · 법인만 지정한 범위도 싣는다 — 사업부는 그 공장의 것, 법인이면 그 법인의 사업부 전부(omf-all-around#336).
-        user_data_scope: {
-          include: {
-            plant: { select: { business_unit_id: true } },
-            legal_entity: { select: { business_unit: { select: { business_unit_id: true } } } },
-          },
-        },
-        user_role: { include: { role: { include: { role_permission: true } } } },
-        // 한 계정 = 한 작업자(P-38) — 그래도 순서를 못 박아 둘 이상일 때 답이 흔들리지 않게 한다.
-        worker: {
-          orderBy: { worker_id: 'asc' },
-          take: 1,
-          select: { worker_id: true, worker_no: true, worker_name: true },
-        },
-      },
-    });
+    const [user] = await this.prisma.$queryRaw<SessionRow[]>(sessionQuery(appUserId));
     if (!user) return null;
     if (
       issuedAtSeconds !== undefined &&
-      user.user_credential &&
-      issuedBeforePasswordChange(issuedAtSeconds, user.user_credential.password_changed_at)
+      user.password_changed_at !== null &&
+      issuedBeforePasswordChange(issuedAtSeconds, user.password_changed_at)
     ) {
       return null;
     }
-
-    const activeRoles = user.user_role.map((link) => link.role).filter((role) => role.is_active);
 
     return {
       userId: Number(user.app_user_id),
@@ -78,40 +56,107 @@ export class SessionService {
       ...(user.department_id === null ? {} : { departmentId: Number(user.department_id) }),
       ...(lastLoginAt === null ? {} : { lastLoginAt: lastLoginAt.toISOString() }),
       // ⚠ 빈 목록은 「제한 없음」이다 — 공장만 지정한 줄을 버리면 그 계정이 모든 공장을 보게 된다.
-      scopes: user.user_data_scope.flatMap((scope) => {
-        const businessUnitId = scope.business_unit_id ?? scope.plant?.business_unit_id ?? null;
+      scopes: user.scopes.flatMap((scope) => {
+        const businessUnitId = scope.businessUnitId ?? scope.plantBusinessUnitId;
         if (businessUnitId !== null) {
           return [
             {
               businessUnitId: Number(businessUnitId),
-              ...(scope.plant_id === null ? {} : { plantId: Number(scope.plant_id) }),
+              ...(scope.plantId === null ? {} : { plantId: Number(scope.plantId) }),
             },
           ];
         }
-        const units = scope.legal_entity?.business_unit ?? [];
         // 풀 사업부가 없는 줄도 「제한 없음」으로 읽히면 안 된다 — 없는 사업부(0)로 아무 공장도 덮지 않게 둔다.
-        if (units.length === 0) return [{ businessUnitId: 0 }];
-        return units.map((unit) => ({ businessUnitId: Number(unit.business_unit_id) }));
+        if (scope.legalEntityUnitIds.length === 0) return [{ businessUnitId: 0 }];
+        return scope.legalEntityUnitIds.map((unitId) => ({ businessUnitId: Number(unitId) }));
       }),
       // 자격이 없는 계정은 로그인 자체가 안 된다 — 여기 닿는 길은 관리자가 자격을 지운
       // 뒤 세션만 남은 자리뿐이라 「바꿔야 한다」로 몰지 않는다.
-      mustChangePassword: user.user_credential?.must_change_password ?? false,
+      mustChangePassword: user.must_change_password ?? false,
       worker:
-        user.worker[0] === undefined
+        user.worker_id === null
           ? null
           : {
-              workerId: Number(user.worker[0].worker_id),
-              workerNo: user.worker[0].worker_no,
-              workerName: user.worker[0].worker_name,
+              workerId: Number(user.worker_id),
+              workerNo: user.worker_no as string,
+              workerName: user.worker_name as string,
             },
-      roles: activeRoles.map((role) => role.role_code).sort(),
-      permissions: [
-        ...new Set(
-          activeRoles.flatMap((role) =>
-            role.role_permission.map((grant) => grant.permission_code),
-          ),
-        ),
-      ].sort(),
+      // 정렬은 여기서 한다 — DB 정렬(콜레이션)과 JS 정렬이 달라 순서가 바뀔 수 있다.
+      roles: [...user.roles].sort(),
+      permissions: [...new Set(user.permissions)].sort(),
     };
   }
+}
+
+/**
+ * 세션 한 벌을 한 번에 읽은 줄. JSON 안의 id 는 정밀도를 잃지 않게 글자로 싣는다.
+ * 글자 칸은 `::text` 로 푼다 — 도메인 형(`code_t` 등)은 Prisma 가 날 질의 결과로 읽지 못한다.
+ */
+export interface SessionRow {
+  app_user_id: bigint;
+  login_id: string;
+  user_name: string;
+  department_id: bigint | null;
+  /** 자격 행이 없으면 둘 다 `null` 이다. */
+  must_change_password: boolean | null;
+  password_changed_at: Date | null;
+  scopes: {
+    businessUnitId: string | null;
+    plantId: string | null;
+    plantBusinessUnitId: string | null;
+    legalEntityUnitIds: string[];
+  }[];
+  /** 활성 역할의 코드 — 배정 한 줄에 하나. */
+  roles: string[];
+  /** 활성 역할의 권한 — 역할끼리 겹치면 겹친 채로 온다. */
+  permissions: string[];
+  worker_id: bigint | null;
+  worker_no: string | null;
+  worker_name: string | null;
+}
+
+/**
+ * 요청마다 도는 자리라 관계마다 따로 읽던 열 번 남짓을 질의 하나로 묶었다(성능 #1395 1-1).
+ *
+ * ⛔ is_active 가 계정 사용 여부를 정한다. status_code 는 «인사» 상태라 판정에 쓰지
+ * 않는다 — 휴직인데 계정은 살려 두는 경우가 실재한다(계약 AppUser.statusCode).
+ * 공장만 · 법인만 지정한 범위도 싣는다 — 사업부는 그 공장의 것, 법인이면 그 법인의 사업부 전부(omf-all-around#336).
+ * 한 계정 = 한 작업자(P-38) — 그래도 순서를 못 박아 둘 이상일 때 답이 흔들리지 않게 한다.
+ */
+function sessionQuery(appUserId: number): Prisma.Sql {
+  return Prisma.sql`
+    SELECT u.app_user_id, u.login_id::text AS login_id, u.user_name::text AS user_name, u.department_id,
+           c.must_change_password, c.password_changed_at,
+           COALESCE((
+             SELECT json_agg(json_build_object(
+                      'businessUnitId', s.business_unit_id::text,
+                      'plantId', s.plant_id::text,
+                      'plantBusinessUnitId', p.business_unit_id::text,
+                      'legalEntityUnitIds', COALESCE((
+                        SELECT json_agg(b.business_unit_id::text ORDER BY b.business_unit_id)
+                          FROM mdm.business_unit b
+                         WHERE b.legal_entity_id = s.legal_entity_id), '[]'::json)
+                    ) ORDER BY s.user_data_scope_id)
+               FROM app.user_data_scope s
+               LEFT JOIN mdm.plant p ON p.plant_id = s.plant_id
+              WHERE s.app_user_id = u.app_user_id), '[]'::json) AS scopes,
+           ARRAY(SELECT r.role_code::text
+                   FROM app.user_role ur
+                   JOIN app.role r ON r.role_id = ur.role_id
+                  WHERE ur.app_user_id = u.app_user_id AND r.is_active) AS roles,
+           ARRAY(SELECT rp.permission_code::text
+                   FROM app.user_role ur
+                   JOIN app.role r ON r.role_id = ur.role_id
+                   JOIN app.role_permission rp ON rp.role_id = r.role_id
+                  WHERE ur.app_user_id = u.app_user_id AND r.is_active) AS permissions,
+           w.worker_id, w.worker_no::text AS worker_no, w.worker_name::text AS worker_name
+      FROM app.app_user u
+      LEFT JOIN app.user_credential c ON c.app_user_id = u.app_user_id
+      LEFT JOIN LATERAL (
+             SELECT worker_id, worker_no, worker_name
+               FROM mdm.worker
+              WHERE app_user_id = u.app_user_id
+              ORDER BY worker_id
+              LIMIT 1) w ON true
+     WHERE u.app_user_id = ${BigInt(appUserId)} AND u.is_active`;
 }

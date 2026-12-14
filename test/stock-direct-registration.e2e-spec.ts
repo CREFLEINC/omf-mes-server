@@ -35,6 +35,8 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
   let locationId: number;
   let itemId: number;
   let packageUomId: number;
+  let plantId: bigint;
+  let businessUnitId: bigint;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -110,6 +112,52 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     expect(lot.initial_qty.toNumber()).toBe(8);
   });
 
+  it('S-4 [작업지시 연결] 후보 — 연결 규칙(ERP W/O · 같은 공장 · 품목 · 단위 · 취소 아님 · 공정번호)으로 거르고, 연결할 수 없는 등록은 빈 목록 · 없는 등록은 404', async () => {
+    const item = await prisma.item.findUniqueOrThrow({ where: { item_id: BigInt(itemId) } });
+    const otherUom = await prisma.uom.findFirstOrThrow({ where: { uom_id: { not: item.base_uom_id } } });
+    const order = async (key: string, over: Record<string, unknown> = {}) => Number((await prisma.production_order.create({ data: {
+      production_order_no: `${PREFIX}-WO-${key}`, business_unit_id: businessUnitId, plant_id: plantId, item_id: item.item_id,
+      order_qty: 10, uom_id: item.base_uom_id, status_code: 'RECEIVED', erp_order_no: `${PREFIX}-ERP-${key}`, erp_operation_no: '10', ...over,
+    } })).production_order_id);
+    const linkable = await order('OK');
+    await order('NOERP', { erp_order_no: null });
+    await order('CANCEL', { status_code: 'CANCELLED' });
+    await order('NOOPR', { erp_operation_no: null });
+    await order('BLANKOPR', { erp_operation_no: '' });
+    await order('UOM', { uom_id: otherUom.uom_id });
+
+    const registration = await prisma.stock_direct_registration.create({ data: {
+      registration_no: `${PREFIX}-SDR-LINK`, plant_id: plantId, lot_type_code: 'PRODUCTION', item_id: item.item_id, qty: 5, uom_id: item.base_uom_id,
+      warehouse_id: BigInt(warehouseId), location_id: BigInt(locationId), reason_code: 'OPENING_STOCK', status_code: 'REGISTERED',
+    } });
+    const candidates = async (id: bigint | number) => {
+      const response = await request(app.getHttpServer()).get('/api/planning/production-orders')
+        .query({ stockDirectRegistrationLinkFor: Number(id), size: 200 }).set('Cookie', cookie).expect(200);
+      return (response.body.items as { productionOrderId: number }[]).map((row) => row.productionOrderId);
+    };
+    // 반영 전에는 잇지 못한다.
+    expect(await candidates(registration.stock_direct_registration_id)).toEqual([]);
+
+    const lot = await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-LOT-LINK`, item_id: item.item_id, lot_type_code: 'PRODUCTION', plant_id: plantId, initial_qty: 5, uom_id: item.base_uom_id,
+      source_type_code: 'STOCK_DIRECT_REGISTRATION', source_id: registration.stock_direct_registration_id, status_code: 'NORMAL',
+    } });
+    await prisma.stock_direct_registration.update({
+      where: { stock_direct_registration_id: registration.stock_direct_registration_id },
+      data: { status_code: 'POSTED', lot_id: lot.lot_id, posted_at: new Date() },
+    });
+    expect(await candidates(registration.stock_direct_registration_id)).toEqual([linkable]);
+
+    await prisma.stock_direct_registration.update({
+      where: { stock_direct_registration_id: registration.stock_direct_registration_id },
+      data: { production_order_id: BigInt(linkable), linked_at: new Date() },
+    });
+    expect(await candidates(registration.stock_direct_registration_id)).toEqual([]);
+
+    await request(app.getHttpServer()).get('/api/planning/production-orders')
+      .query({ stockDirectRegistrationLinkFor: 999_999_999 }).set('Cookie', cookie).expect(404);
+  });
+
   function body(over: Record<string, unknown>): Record<string, unknown> {
     return { lotTypeCode: 'MATERIAL', itemId, warehouseId, locationId, quantity: 1, reasonCode: 'OPENING_STOCK', ...over };
   }
@@ -169,6 +217,8 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     const location = await prisma.location.create({
       data: { warehouse_id: warehouse.warehouse_id, location_code: `${PREFIX}-LOC`, location_name: '직접등록검사위치', location_type_code: 'BIN' },
     });
+    plantId = plant.plant_id;
+    businessUnitId = unit.business_unit_id;
     warehouseId = Number(warehouse.warehouse_id);
     locationId = Number(location.location_id);
 
@@ -227,6 +277,7 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
       `TRUNCATE inventory.inventory_transaction_line, inventory.inventory_transaction CASCADE`,
     );
     await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(`DELETE FROM planning.production_order WHERE production_order_no LIKE '${PREFIX}%'`);
     // 승인이 세운 검사 요청(생략 기록)이 LOT 을 가리킨다 — LOT 보다 먼저 지운다.
     await prisma.$executeRawUnsafe(
       `DELETE FROM quality.inspection_request WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE plant_id IN (${plants}))`,

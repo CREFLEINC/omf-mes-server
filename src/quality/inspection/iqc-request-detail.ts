@@ -17,7 +17,6 @@ export interface InboundLotSummary {
   splitFromInboundLotNo?: string | null;
   receivedAt?: string | null;
   receivedChannelCode?: 'PDA' | 'WEB' | null;
-  supplierName?: string;
 }
 
 /** 계약 `InspectionRequestLot` — 입하 LOT 검사의 자재 관리 LOT 한 개. */
@@ -99,7 +98,7 @@ export async function inboundLotSummaries(prisma: PrismaService, rows: readonly 
       where: { inbound_lot_id: { in: ids } },
       select: {
         inbound_lot_id: true, inbound_lot_no: true,
-        supplier: { select: { partner_name: true } }, split_from_inbound_lot: { select: { inbound_lot_no: true } },
+        split_from_inbound_lot: { select: { inbound_lot_no: true } },
       },
     }),
     prisma.lot.groupBy({ by: ['inbound_lot_id'], where: { inbound_lot_id: { in: ids } }, _count: { _all: true } }),
@@ -132,7 +131,6 @@ export async function inboundLotSummaries(prisma: PrismaService, rows: readonly 
       splitFromInboundLotNo: lot?.split_from_inbound_lot?.inbound_lot_no ?? null,
       receivedAt: first?.occurred_at.toISOString() ?? null,
       receivedChannelCode: first === undefined ? null : first.actor_worker_id === null ? 'WEB' : 'PDA',
-      supplierName: lot?.supplier.partner_name,
     };
   });
 }

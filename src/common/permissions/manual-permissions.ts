@@ -543,6 +543,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // P-02-17(작업 이력)의 「반납」 탭이 `workHistory=true&kind=FIELD_RETURN` 으로 읽는다(사용자 결정 2026-12-09).
   'GET /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05', 'P-02-17'],
   'POST /production/work-orders/{workOrderId}/close-adjustments': ['W-02-05-FINAL', 'P-02-16'],
+  // 조정안 한 번에 등록(개편 ④b · 사용자 결정 2026-12-12) — 채움·투입 확인이라 최종 마감 권한만.
+  'POST /production/work-orders/{workOrderId}/close-adjustments:batch': ['W-02-05-FINAL'],
   'POST /production/work-orders/{workOrderId}/close-adjustments/{adjustmentId}:cancel': ['W-02-05-FINAL', 'P-02-16'],
   // 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — POP 「남은 자재」 단계 [마침]. 넘김 등록과 같은 사람(서비스가 P-02-16 만인 계정을 막는다).
   'POST /production/work-orders/{workOrderId}/transfer-plans:settle': ['W-02-05-FINAL', 'P-02-16'],
@@ -630,7 +632,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /integration/erp-sync/tables/{interfaceCode}:run': ['W-01-09', 'W-02-01', 'W-04-01', 'W-06-10'],
   'GET /integration/erp-sync/warehouses': ['W-02-06', 'W-06-06', 'W-06-09', 'W-06-10', 'W-06-12'],
   // 외자 발주의 통관번호 받아오기(장부 P-143) — 「ERP 연동 현황·이력 > 구매 발주」의 단추다. 같은 화면(W-06-10)의 일괄 재처리와 같다.
-  'POST /integration/erp-sync/purchase-orders/{purchaseOrderId}/customs-clearances:fetch': ['W-06-10'],
+  // 입고 관리(W-01-09)의 외자 발주 라인 표에도 같은 단추를 둔다(사용자 결정 2026-12-14).
+  'POST /integration/erp-sync/purchase-orders/{purchaseOrderId}/customs-clearances:fetch': ['W-01-09', 'W-06-10'],
   // 입하 줄 ↔ P/O 라인 배정(장부 P-115) — 배정은 초과 입하 분리 화면(W-01-03)의 일이다(`:split` 과 같은 화면).
   'GET /logistics/inbound-unallocated': ['W-01-03'],
   'GET /logistics/inbound-receipt-lines/{inboundReceiptLineId}/allocation-candidates': ['W-01-03'],

@@ -286,6 +286,13 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     ]);
   });
 
+  it('부적합 재작업 출고량은 정정된 원본을 빼고 정정본만 센다', async () => {
+    type Body = { quality: { nonconformance: { reworkReleasedQty: number } } };
+    const body = (await read({ baseDate: '2026-07-10', plantId: ids.plant.toString() })) as unknown as Body;
+
+    expect(body.quality.nonconformance.reworkReleasedQty).toBe(15);
+  });
+
   it('품질 — 재검사 뒤 합격은 합격으로 센다(최종 회차), 전수 재검사는 당월 재검사 회차 합, 없는 값은 null 이다', async () => {
     const body = (await read({ baseDate: BASE_DATE, plantId: ids.plant.toString() })) as unknown as {
       quality: Record<string, Record<string, unknown>>;
@@ -627,8 +634,29 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     await addResult(ids.rework, 1, '2026-09-01T07:00:00Z', { good_qty: 10 });
     // 추이 — 재작업 W/O 실적만 있는 날(08-28)은 기록은 있고 총생산 0 이다.
     await addResult(ids.rework, 2, '2026-08-28T03:00:00Z', { good_qty: 5 });
-    // 설비 현황(공장 오늘)용 — 기준일 집계에는 들어가지 않는다.
-    await addResult(ids.order, 5, new Date().toISOString(), { good_qty: 90, defect_qty: 10 });
+    // 설비 현황(공장 오늘)용 — 기준일 집계에는 들어가지 않는다. 정정된 원본 555 는 빠지고 정정본만 센다.
+    const now = new Date().toISOString();
+    const todayOriginal = await addResult(ids.order, 5, now, { good_qty: 555 });
+    await addResult(ids.order, 6, now, { good_qty: 90, defect_qty: 10 }, todayOriginal);
+
+    // 부적합 재작업 W/O(07-10) — 재작업 출고량도 정정된 원본 40 은 빠지고 정정본 15 만 센다.
+    const reworkSource = await prisma.nonconformance.create({
+      data: {
+        nonconformance_no: `${PREFIX}-NC`, item_id: ids.item, severity_code: 'MINOR', description: PREFIX,
+        status_code: 'CLOSED', opened_at: new Date('2026-07-10T02:00:00Z'), closed_at: new Date('2026-07-10T02:00:00Z'),
+      },
+    });
+    ids.ncRework = (
+      await prisma.work_order.create({
+        data: {
+          work_order_no: `${PREFIX}-REWORK-NC`, routing_operation_id: ids.operation, item_id: ids.item, order_qty: 100,
+          uom_id: ids.uom, work_order_type_code: 'REWORK', production_line_id: ids.line, status_code: 'IN_PROGRESS',
+          rework_source_nonconformance_id: reworkSource.nonconformance_id,
+        },
+      })
+    ).work_order_id;
+    const reworkOriginal = await addResult(ids.ncRework, 1, '2026-07-10T03:00:00Z', { good_qty: 40 });
+    await addResult(ids.ncRework, 2, '2026-07-10T03:00:00Z', { good_qty: 15 }, reworkOriginal);
 
     // PQC: 1회차 불합격 → 재검사 2회차 합격. 최종 회차만 센다.
     ids.request = (
@@ -1115,6 +1143,7 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     await prisma.work_session_event.deleteMany({ where: { work_session: { idempotency_key: { startsWith: PREFIX } } } });
     await prisma.work_session.deleteMany({ where: { idempotency_key: { startsWith: PREFIX } } });
     await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
+    await prisma.nonconformance.deleteMany({ where: { nonconformance_no: { startsWith: PREFIX } } });
     await prisma.routing_operation.deleteMany({ where: { operation_name: PREFIX } });
     await prisma.routing.deleteMany({ where: { routing_code: PREFIX } });
     await prisma.process.deleteMany({ where: { process_code: PREFIX } });

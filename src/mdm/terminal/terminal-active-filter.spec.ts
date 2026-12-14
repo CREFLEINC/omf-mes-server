@@ -1,5 +1,6 @@
 import type { JwtService } from '@nestjs/jwt';
 
+import { AuthCache } from '../../auth/auth-cache';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalService } from './terminal.service';
 
@@ -9,7 +10,7 @@ function harness() {
   const prisma = {
     terminal: { findMany, count: jest.fn().mockResolvedValue(0) },
   } as unknown as PrismaService;
-  return { service: new TerminalService(prisma, {} as JwtService), findMany };
+  return { service: new TerminalService(prisma, {} as JwtService, new AuthCache()), findMany };
 }
 
 const whereOf = (findMany: jest.Mock): Record<string, unknown> =>
@@ -50,7 +51,7 @@ describe('단말 목록 — 설치 설비 · 등록 여부 조건 (omf-all-aroun
     const prisma = {
       terminal: { findMany, count: jest.fn().mockResolvedValue(0), fields: { token_version: TOKEN_VERSION } },
     } as unknown as PrismaService;
-    return { service: new TerminalService(prisma, {} as JwtService), findMany };
+    return { service: new TerminalService(prisma, {} as JwtService, new AuthCache()), findMany };
   };
 
   it('equipmentId 를 주면 그 설비의 단말만', async () => {
@@ -99,7 +100,7 @@ describe('단말 다시 사용 (omf-all-around#333)', () => {
   it('판을 맞춰 is_active=true 로 켜고, 판이 어긋나면 갱신하지 않는다', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = { terminal: { updateMany } } as unknown as PrismaService;
-    const service = new TerminalService(prisma, {} as JwtService);
+    const service = new TerminalService(prisma, {} as JwtService, new AuthCache());
     const get = jest.spyOn(service, 'get').mockResolvedValue({ terminal: {} as never, versionNo: 4 });
     jest.spyOn(service as unknown as { assertExists: () => Promise<void> }, 'assertExists').mockResolvedValue();
 

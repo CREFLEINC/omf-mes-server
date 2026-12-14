@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
 import { loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
+import { lineInWarehouseWhere, terminalWarehouseCode } from './terminal-warehouse-line';
 
 export type MaterialLotTab = 'UNPRINTED' | 'PRINTED' | 'RECEIVED' | 'VOIDED';
 
@@ -58,11 +59,11 @@ interface TabIdRow {
 export class MaterialLotTabService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async lots(query: MaterialLotTabQuery, actor: MaterialLotBatchActor): Promise<{
+  async lots(query: MaterialLotTabQuery, actor: MaterialLotBatchActor, terminalWarehouseId: bigint | null = null): Promise<{
     items: MaterialLotTabRowView[]; page: PageMeta; generation: MaterialLotGeneration | null;
   }> {
     const page = pageRequest(query);
-    if (query.purchaseOrderLineId !== undefined) await this.assertLine(query, query.purchaseOrderLineId);
+    if (query.purchaseOrderLineId !== undefined) await this.assertLine(query, query.purchaseOrderLineId, terminalWarehouseId);
     if (query.tab !== 'UNPRINTED') {
       const { rows, total } = await this.tabPage(this.prisma, query, page.skip, page.take);
       return { items: await this.rowViews(rows, page.skip), page: { page: page.page, size: page.size, total }, generation: null };
@@ -98,15 +99,17 @@ export class MaterialLotTabService {
     }
   }
 
-  /** 라인이 그 공장·공급사·품목의 것이어야 한다 — 아니면 다른 조합의 몫을 만들게 된다. */
-  private async assertLine(query: MaterialLotTabQuery, lineId: number): Promise<void> {
+  /** 라인이 그 공장·공급사·품목(창고 단말이면 그 창고)의 것이어야 한다 — 아니면 다른 조합·창고의 몫을 만들게 된다. */
+  private async assertLine(query: MaterialLotTabQuery, lineId: number, terminalWarehouseId: bigint | null): Promise<void> {
     const found = await this.prisma.purchase_order_line.count({
       where: { purchase_order_line_id: lineId, item_id: query.itemId,
-        purchase_order: { plant_id: query.plantId, supplier_id: query.supplierId } },
+        purchase_order: { plant_id: query.plantId, supplier_id: query.supplierId },
+        ...lineInWarehouseWhere(await terminalWarehouseCode(this.prisma, terminalWarehouseId)) },
     });
     if (found > 0) return;
     throw new ContractException(HttpStatus.BAD_REQUEST, [
-      field('purchaseOrderLineId', ERROR_CODE.INVALID, '고른 공장·공급사·품목의 P/O 라인이 아닙니다.'),
+      field('purchaseOrderLineId', ERROR_CODE.INVALID, terminalWarehouseId === null
+        ? '고른 공장·공급사·품목의 P/O 라인이 아닙니다.' : '이 기기의 창고로 들어올 P/O 라인이 아닙니다.'),
     ]);
   }
 

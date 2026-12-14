@@ -67,6 +67,7 @@ describe('외자 발주 통관번호 받아오기 (e2e)', () => {
     await cleanup();
     for (const [name, permission] of [
       ['operator', 'W-06-10'],
+      ['inbound', 'W-01-09'],
       ['none', undefined],
     ] as const) {
       const user = await prisma.app_user.create({
@@ -134,9 +135,13 @@ describe('외자 발주 통관번호 받아오기 (e2e)', () => {
     }
   }
 
-  it('⛔ 로그인이 없으면 401 · W-06-10 이 없으면 403 이다', async () => {
+  it('⛔ 로그인이 없으면 401 · W-06-10·W-01-09 둘 다 없으면 403 이다', async () => {
     await request(app.getHttpServer()).post(path(ids.import)).expect(401);
     await request(app.getHttpServer()).post(path(ids.import)).set('Cookie', cookies.none).expect(403);
+  });
+
+  it('입고 관리(W-01-09)만 가진 사람도 받아 온다', async () => {
+    await request(app.getHttpServer()).post(path(ids.import)).set('Cookie', cookies.inbound).expect(200);
   });
 
   it('⭐ 외자 발주 — 하나면 적고, 여럿이면 적지 않고 후보를 주고, 없으면 적어 둔 값을 그대로 둔다', async () => {

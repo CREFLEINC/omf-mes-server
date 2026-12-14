@@ -110,7 +110,7 @@ export class InventoryCountQueryService {
       : [];
     const where = inventoryCountLineWhere(header.inventory_count_id, query, settled);
     const include = {
-      item: { select: { item_code: true, item_name: true } },
+      item: { select: { item_code: true, item_name: true, name_ko: true, name_vi: true } },
       lot: { select: { lot_no: true } },
       location: { select: { location_code: true } },
     } as const;

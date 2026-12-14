@@ -6,6 +6,7 @@ import type { PostingLine } from '../../../core/inventory-posting';
 import { PRODUCTION_LOT_TYPE, WORK_ORDER_LOT_SOURCE } from '../../../core/lot';
 import { postReceipt } from '../../../logistics/goods-receipt/receipt-posting';
 import { inProcessInputLines } from '../in-process-inputs';
+import type { IssuedLot, IssuedLotRow } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES } from './close-adjustment-rules';
 import { CLOSE_ADJUSTMENT_DOCUMENT } from './close-adjustment.constants';
 
@@ -94,4 +95,67 @@ export async function assertReturnStillInProcess(tx: Db, lotId: bigint, qty: Pri
   if (left.lessThan(qty)) {
     throw new ConflictException('user', ADJUSTMENT_MESSAGES.returnNotInProcess(left.toString()), { code: ERROR_CODE.STATE_LOCKED });
   }
+}
+
+/** issued-lots 의 PRODUCTION 줄에만 붙는 되돌림 칸(사용자 결정 2026-12-12 · POP 「남은 자재」 단계). */
+export type ProductionReturnFields = Pick<IssuedLotRow, 'returnWarehouse' | 'productionLotReturnableQty' | 'returnDestinationDefault'>;
+
+const OPEN_WORK_ORDER = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
+
+/**
+ * 이 W/O 가 재공에서 바로 투입받은 생산 LOT 마다 되돌림 칸 — `judgeLotReturn` 과 같은 셈이다.
+ * - `productionLotReturnableQty` = 재공에서 투입받은 양 − 이미 되돌린 양(등록 상한).
+ * - `returnWarehouse` = 그 LOT 을 만든 W/O 의 생산품 입고 창고 — 만든 W/O 에 재공 위치와 생산품 입고 위치가 있을 때만(창고 되돌림 조건).
+ * - `returnDestinationDefault` = 같은 공장에 그 품목을 BOM 자재로 쓰는 다른 W/O(배포·진행·중단 · 최종 마감 전 · 연동 아님)가 있으면
+ *   재공(다음 W/O 가 바로 꺼내 쓴다), 없으면 원래 창고. 창고로 못 넣는 LOT 은 늘 재공이다.
+ */
+export async function productionReturnByLot(db: Db, workOrderId: bigint, lots: readonly IssuedLot[]): Promise<Map<bigint, ProductionReturnFields>> {
+  const result = new Map<bigint, ProductionReturnFields>();
+  const production = lots.filter((lot) => lot.lotTypeCode === PRODUCTION_LOT_TYPE);
+  if (production.length === 0) return result;
+  const [inputs, returned, plant] = await Promise.all([
+    inProcessInputLines(db, workOrderId),
+    db.work_order_close_adjustment.groupBy({
+      by: ['lot_id'], where: { work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN, cancelled_at: null }, _sum: { qty: true },
+    }),
+    db.work_order.findUnique({ where: { work_order_id: workOrderId }, select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } } }),
+  ]);
+  const inputOf = (lotId: bigint) => inputs.filter((row) => row.lotId === lotId).reduce((sum, row) => sum.plus(row.qty), ZERO);
+  const mine = production.filter((lot) => inputOf(lot.lotId).greaterThan(0));
+  if (mine.length === 0) return result;
+  const sources = await db.lot.findMany({
+    where: { lot_id: { in: mine.map((lot) => lot.lotId) } }, select: { lot_id: true, source_id: true, source_type_code: true },
+  });
+  const makers = new Map((await db.work_order.findMany({
+    where: { work_order_id: { in: sources.filter((row) => row.source_type_code === WORK_ORDER_LOT_SOURCE).map((row) => row.source_id) }, in_process_location_id: { not: null } },
+    select: {
+      work_order_id: true,
+      location_work_order_default_fg_location_idTolocation: { select: { warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } } } },
+    },
+  })).map((row) => [row.work_order_id, row.location_work_order_default_fg_location_idTolocation?.warehouse ?? null]));
+  const plantId = plant?.production_plan?.production_order.plant_id ?? null;
+  const items = [...new Set(mine.map((lot) => lot.itemId))];
+  const wanted = new Set(plantId === null ? [] : (await db.bom_component.findMany({
+    where: {
+      component_item_id: { in: items },
+      bom: { production_plan: { some: {
+        created_automatically: false, production_order: { plant_id: plantId },
+        work_order: { some: { work_order_id: { not: workOrderId }, status_code: { in: OPEN_WORK_ORDER }, work_order_final_close: null } },
+      } } },
+    },
+    select: { component_item_id: true },
+  })).map((row) => row.component_item_id));
+  for (const lot of mine) {
+    const source = sources.find((row) => row.lot_id === lot.lotId);
+    const warehouse = source === undefined ? null : makers.get(source.source_id) ?? null;
+    const back = returned.find((row) => row.lot_id === lot.lotId)?._sum.qty ?? ZERO;
+    result.set(lot.lotId, {
+      productionLotReturnableQty: Prisma.Decimal.max(inputOf(lot.lotId).minus(back), ZERO).toNumber(),
+      returnDestinationDefault: warehouse === null || wanted.has(lot.itemId) ? 'IN_PROCESS' : 'WAREHOUSE',
+      ...(warehouse === null ? {} : {
+        returnWarehouse: { warehouseId: Number(warehouse.warehouse_id), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
+      }),
+    });
+  }
+  return result;
 }
