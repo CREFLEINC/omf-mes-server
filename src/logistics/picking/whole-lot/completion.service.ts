@@ -14,7 +14,8 @@ import { GoodsIssueLineWriteInput, postIssue } from '../../goods-issue/issue-pos
 import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { PickingOrderDetail } from '../picking-view';
 import { completionOf } from './completion-record';
-import { CompletionPreview, completionPreview } from './completion-preview';
+import { CompletionPreview, completionPreview, tokenOf } from './completion-preview';
+import { lockLots } from './lot-balances';
 import { LockedOrder, PickLotService, assertOpen, conflict, lockWholeLotOrder } from './pick-lot.service';
 
 /** 계약 `PickingCompletion`. businessDate 는 단말이 보낸다(C-8) — 원장 업무일. */
@@ -73,6 +74,9 @@ export class PickingCompletionService {
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertNotCompleted(tx, order);
       await assertOpen(tx, order);
+      // 집은 LOT 을 미리보기 전에 잠근다 — 확인 뒤 걸린 보류가 아래 막힘(LOT_HELD)에 보이고, 출고 전기 사이에 끼어들지 못한다.
+      const picked = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, picked_qty: { gt: 0 } }, select: { lot_id: true } });
+      await lockLots(tx, picked.map((line) => line.lot_id));
       const preview = await completionPreview(tx, order);
       if (preview.token !== body.token) {
         throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview });
@@ -116,11 +120,15 @@ export class PickingCompletionService {
    * 집기가 NOT_IN_WAREHOUSE·LOT_NOT_PICKABLE·LOT_PICKED_ELSEWHERE 등으로 막힌다. 그때 목록이 실제로 바뀌었으면 위 token 불일치와
    * 같은 409 COMPLETION_CHANGED + 새 목록으로 낸다. 앞서 집은 LOT 을 SAVEPOINT 로 되돌려야 새 목록이 피킹 0건(UNPICKED)으로 나온다.
    * 목록이 그대로면 경합이 아니므로 원래 거절을 낸다.
+   * 집기는 잔액을 잠근 순간의 가용을 집으므로, 그사이 수량·위치가 바뀌면 거절 없이 바뀐 양을 집는다. 그래서 집은 줄로 token 을
+   * 다시 만들어 확인한 목록과 대조한다 — 다르면 거절이 없었어도 COMPLETION_CHANGED 다.
    */
   private async pickPreview(tx: Prisma.TransactionClient, order: LockedOrder, preview: CompletionPreview, actor: LogisticsWriteActor): Promise<void> {
     const lotIds = [...new Set(preview.lots.map((lot) => BigInt(lot.lotId)))];
-    const lots = await tx.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, item_id: true, status_code: true } });
+    // 목록의 LOT 전부를 집기 전에 한 번에 잠근다 — 그사이 걸린 보류는 집기가 LOT_NOT_PICKABLE 로 막아 아래에서 목록 바뀜이 된다.
+    const lots = await lockLots(tx, lotIds);
     await tx.$executeRawUnsafe('SAVEPOINT unpicked_complete');
+    let rejection: ConflictException | ContractException | null = null;
     try {
       for (const lotId of lotIds) {
         const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
@@ -128,12 +136,16 @@ export class PickingCompletionService {
       }
     } catch (error) {
       if (!(error instanceof ConflictException || error instanceof ContractException)) throw error;
-      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT unpicked_complete');
-      const changed = await completionPreview(tx, order);
-      if (changed.token === preview.token) throw error;
-      throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview: changed });
+      rejection = error;
     }
-    await tx.$executeRawUnsafe('RELEASE SAVEPOINT unpicked_complete');
+    if (rejection === null && (await pickedToken(tx, order, preview.mode)) === preview.token) {
+      await tx.$executeRawUnsafe('RELEASE SAVEPOINT unpicked_complete');
+      return;
+    }
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT unpicked_complete');
+    const changed = await completionPreview(tx, order);
+    if (rejection !== null && changed.token === preview.token) throw rejection;
+    throw conflict('COMPLETION_CHANGED', '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.', undefined, { preview: changed });
   }
 
   /** 집지 않은 줄을 지우고 집은 줄마다 출고 줄 하나로 즉시 전기한다 — 분할 끔(R-7), 원천 PICKING_ORDER(F-15). */
@@ -184,6 +196,12 @@ export class PickingCompletionService {
     }
     return issue.goods_issue_id;
   }
+}
+
+/** 집은 줄로 만든 token — 미리보기 token 과 같은 식이다. version 은 잠근 헤더 값(집기가 올린 값이 아니다). */
+async function pickedToken(tx: Prisma.TransactionClient, order: LockedOrder, mode: CompletionPreview['mode']): Promise<string> {
+  const picked = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, picked_qty: { gt: 0 } } });
+  return tokenOf(mode, picked.map((l) => ({ lotId: l.lot_id, locationId: l.location_id, itemId: l.item_id, qty: l.picked_qty, recommended: l.recommended })), order.version_no);
 }
 
 /** 이미 출고 완료(FR-016) — 409 ALREADY_COMPLETED + 완료한 사람·시각. */

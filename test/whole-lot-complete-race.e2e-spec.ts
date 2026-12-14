@@ -33,8 +33,8 @@ describe('생산 창고 LOT 통째 — 피킹 없는 완료의 경합 (e2e)', ()
     await app.close();
   });
 
-  /** LOT 의 잔액 행 전부를 다른 연결에서 `FOR UPDATE` 로 잡는다 — `release` 까지 놓지 않는다. */
-  async function holdBalance(lotId: bigint): Promise<{ release: () => void; done: Promise<void> }> {
+  /** LOT 의 잔액 행 전부를 다른 연결에서 `FOR UPDATE` 로 잡는다 — `release` 까지 놓지 않고, 놓기 전에 `change` 를 같은 트랜잭션에서 쓴다. */
+  async function holdBalance(lotId: bigint, change?: Prisma.Sql): Promise<{ release: () => void; done: Promise<void> }> {
     let release = (): void => undefined;
     let locked = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -43,6 +43,7 @@ describe('생산 창고 LOT 통째 — 피킹 없는 완료의 경합 (e2e)', ()
       await tx.$queryRaw(Prisma.sql`SELECT inventory_balance_id FROM inventory.inventory_balance WHERE lot_id = ${lotId} FOR UPDATE`);
       locked();
       await released;
+      if (change !== undefined) await tx.$executeRaw(change);
     }, { timeout: 20_000 });
     await acquired;
     return { release, done };
@@ -130,6 +131,56 @@ describe('생산 창고 LOT 통째 — 피킹 없는 완료의 경합 (e2e)', ()
 
     await fx.complete(mine.orderId, { token: res.body.preview.token, confirmUnpicked: true }).expect(200);
     expect((await issueLines(mine.orderId)).map((line) => [line.lot_id, line.issue_qty.toNumber()])).toEqual([[a.lotId, 100], [c.lotId, 80]]);
+  });
+
+  /** 확인한 목록의 LOT 잔액을 잡아 두고 완료를 보낸 뒤, 집기가 잔액 잠금에서 기다리는 동안 `change` 를 써서 커밋한다. */
+  async function completeWhileChanged(orderId: number, token: string, lotId: bigint, change: Prisma.Sql) {
+    const blocker = await holdBalance(lotId, change);
+    const done = fx.complete(orderId, { token, confirmUnpicked: true }).then((r) => r);
+    await waitForBalanceWaiters(1);
+    blocker.release();
+    await blocker.done;
+    return done;
+  }
+
+  it('확인 뒤 LOT 수량이 늘면(집기는 거절 없이 늘어난 양을 집는다) 409 COMPLETION_CHANGED + 바뀐 수량 — 새 token 으로 다시 완료하면 바뀐 양이 나간다', async () => {
+    const s = await fx.scene();
+    const b = await fx.lot(s.l1, 'X', 100, '2026-10-02T00:00:00Z');
+    const mine = await fx.released(s.lineId, 'X50', 3);
+    const preview = (await fx.preview(mine.orderId).expect(200)).body;
+    expect(preview.lots.map((lot: { lotNo: string; qty: number }) => [lot.lotNo, lot.qty])).toEqual([[b.lotNo, 100]]);
+
+    const res = await completeWhileChanged(mine.orderId, preview.token, b.lotId,
+      Prisma.sql`UPDATE inventory.inventory_balance SET on_hand_qty = on_hand_qty + 20 WHERE lot_id = ${b.lotId}`);
+
+    expect([res.status, res.body.code]).toEqual([409, 'COMPLETION_CHANGED']);
+    expect(res.body.preview).toMatchObject({ mode: 'UNPICKED', blockers: [], items: [{ requestedQty: 150, issueQty: 120, shortageQty: 30 }] });
+    expect(res.body.preview.lots.map((lot: { lotNo: string; qty: number }) => [lot.lotNo, lot.qty])).toEqual([[b.lotNo, 120]]);
+    expect(res.body.preview.token).not.toBe(preview.token);
+    expect((await fx.lines(mine.orderId)).every((line) => line.picked_qty.toNumber() === 0)).toBe(true);
+    expect((await fx.balance(b.lotId)).map((row) => row.picked_qty.toNumber())).toEqual([0]);
+
+    await fx.complete(mine.orderId, { token: res.body.preview.token, confirmUnpicked: true }).expect(200);
+    expect((await issueLines(mine.orderId)).map((line) => [line.lot_id, line.issue_qty.toNumber()])).toEqual([[b.lotId, 120]]);
+  });
+
+  it('확인 뒤 LOT 이 다른 위치로 옮겨지면 409 COMPLETION_CHANGED + 바뀐 위치 — 새 token 으로 다시 완료하면 옮긴 위치에서 나간다', async () => {
+    const s = await fx.scene();
+    const b = await fx.lot(s.l1, 'X', 100, '2026-10-02T00:00:00Z');
+    const mine = await fx.released(s.lineId, 'X50', 3);
+    const preview = (await fx.preview(mine.orderId).expect(200)).body;
+    expect(preview.lots.map((lot: { locationId: number }) => lot.locationId)).toEqual([Number(s.l1.locationId)]);
+
+    const res = await completeWhileChanged(mine.orderId, preview.token, b.lotId,
+      Prisma.sql`UPDATE inventory.inventory_balance SET location_id = ${s.l2.locationId} WHERE lot_id = ${b.lotId}`);
+
+    expect([res.status, res.body.code]).toEqual([409, 'COMPLETION_CHANGED']);
+    expect(res.body.preview.lots.map((lot: { lotNo: string; locationId: number; qty: number }) => [lot.lotNo, lot.locationId, lot.qty]))
+      .toEqual([[b.lotNo, Number(s.l2.locationId), 100]]);
+    expect((await fx.lines(mine.orderId)).every((line) => line.picked_qty.toNumber() === 0)).toBe(true);
+
+    await fx.complete(mine.orderId, { token: res.body.preview.token, confirmUnpicked: true }).expect(200);
+    expect((await issueLines(mine.orderId)).map((line) => [line.lot_id, line.source_location_id, line.issue_qty.toNumber()])).toEqual([[b.lotId, s.l2.locationId, 100]]);
   });
 
   it('목록이 그대로인 막힘은 원래 거절 그대로 — 같은 token 의 COMPLETION_CHANGED 를 되풀이하지 않는다(재고 차원 둘 이상 400)', async () => {
