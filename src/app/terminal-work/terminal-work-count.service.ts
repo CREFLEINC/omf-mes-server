@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import type { TerminalContext } from '../../auth/terminal-context';
 import { pickingOrderWhere } from '../../logistics/picking/picking-query.service';
+import { ordersWithoutStock } from '../../logistics/picking/whole-lot/stock-availability';
 import { putawayTaskWhere } from '../../logistics/putaway/putaway-task.service';
 import { pendingLotCountOfPlant } from '../../logistics/putaway-direct/pending-lot-query';
 import { FROM_SQL as REQUEST_FROM_SQL } from '../../logistics/shipment-request/shipment-request-query.sql';
@@ -70,14 +71,23 @@ export class TerminalWorkCountService {
       this.prisma.picking_order.count({
         where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },
       }),
-      // M-01-16 생산창고 출고(피처 021): statusCode=REGISTERED·wholeLot=true
-      this.prisma.picking_order.count({ where: pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'true' }, scope) }),
+      // M-01-16 생산창고 출고(피처 021): statusCode=REGISTERED·wholeLot=true 가운데 집을 재고가 있는 것만(stockAvailable · 사용자 결정 2026-12-14)
+      this.productionIssueCount(scope),
       // M-01-10 재고 이동: inTransitOnly=true(도착 창고 기준)
       this.prisma.stock_transfer.count({ where: stockTransferWhere({ inTransitOnly: true }, scope) }),
       // 제품 출하 피킹: 오늘 출하일 중 피킹이 끝나지 않은 출하지시(확정 항목 5 — 목록은 끝난 것도 보인다)
       this.rawCount(`SELECT count(*)::int AS total FROM ${REQUEST_FROM_SQL} WHERE (${request.sql}) AND ${open}`, request.params),
     ]);
     return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking };
+  }
+
+  private async productionIssueCount(scope: TerminalListScope): Promise<number> {
+    const rows = await this.prisma.picking_order.findMany({
+      where: pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'true' }, scope),
+      select: { picking_order_id: true, source_document_id: true, warehouse_id: true, status_code: true, whole_lot: true },
+    });
+    const empty = await ordersWithoutStock(this.prisma, rows);
+    return rows.length - empty.size;
   }
 
   private async pop(terminal: TerminalContext, scope: TerminalListScope, today: string): Promise<PopWorkCounts> {

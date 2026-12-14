@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
-import { plannedTransferQty, receivedTransferQty, transferKey } from './planned-stock';
+import { allocateStock } from '../picking';
+import { plannedTransferQty, receivedTransferQty, transferCoverage, transferKey } from './planned-stock';
 
 const ZERO = new Prisma.Decimal(0);
 const PLAN_LIVE = 'PLANNED';
@@ -14,7 +15,10 @@ const RECEIVING = 'RELEASED';
 /**
  * W/O 자재 이관 예정(C안 · 사용자 결정 2026-12-10) — 생산 창고 통째 W/O 출고 요청을 배포할 때 부른다.
  * 같은 라인에서 계획 시작이 바로 앞인 W/O(취소 제외 · 같은 시각이면 W/O id 순) 하나가 그 품목으로 남길 양을 이 W/O 몫으로 잡는다.
- * 남길 양 = 앞 W/O 가 가질 양(배정·집은 봉지 + 받은 이관 + 받을 예정 몫 − 이미 보낸 이관) − 앞 W/O 요청량. 앞 W/O 에서 이미 나가는
+ * 남길 양 = 앞 W/O 가 가질 양(집은 봉지 + 아직 안 집은 양으로 «지금 완료하면 나갈 봉지» + 받은 이관 + 받을 예정 몫 − 이미 보낸 이관) − 앞 W/O 요청량.
+ * 「지금 완료하면 나갈 봉지」는 통째 지시서 완료 미리보기와 같은 배정이다(오래된 순 · LOT 통째) — 지시서에 추천 줄이 없어서(품목 단위 피킹
+ * 1단계 · 사용자 결정 2026-12-14) 0시 러너가 집기 전에 연달아 배포해도 앞 W/O 봉지를 셀 수 있게 한다. 예약이 아니다 — 다른 W/O 가 그
+ * 봉지를 먼저 집으면 실제 남는 양이 달라지고, 모자라면 확정 때 다시 집는다(PR ④). 앞 W/O 에서 이미 나가는
  * 예정이 있으면 남길 양을 이미 다 잡은 것이라 다시 잡지 않는다(살아 있는 예정은 품목마다 하나).
  * 봉지는 통째로 넘어가므로 이 W/O 소요보다 커도 다 잡는다 — 이 W/O 에서 다시 남는 양은 다음 W/O 의 셈에 들어간다.
  * 잇지 않는 때: 앞 W/O 가 그 품목을 요청하지 않음(사이에 다른 품목 W/O 가 끼면 끊긴다) · 앞 W/O 가 배포·진행·중단이 아님 ·
@@ -55,8 +59,11 @@ export async function planCarryover(
     tx.material_issue_request_line.findMany({
       where: { item_id: { in: [...items.keys()] }, material_issue_request: { work_order_id: fromId, status_code: { not: REQUEST_CANCELLED }, closed_at: null } },
       select: {
-        item_id: true, uom_id: true, requested_qty: true,
-        picking_line: { where: { picking_order: { status_code: { not: PICKING_CANCELLED } } }, select: { planned_qty: true, picked_qty: true } },
+        material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true,
+        material_issue_request: {
+          select: { material_issue_request_id: true, status_code: true, whole_lot: true, source_warehouse: { select: { warehouse_id: true, plant_id: true } } },
+        },
+        picking_line: { where: { picking_order: { status_code: { not: PICKING_CANCELLED } } }, select: { picked_qty: true } },
       },
     }),
     receivedTransferQty(tx, [fromId]),
@@ -69,13 +76,14 @@ export async function planCarryover(
       select: { item_id: true },
     }),
   ]);
+  const toCome = await stillToCome(tx, fromId, senderLines);
   for (const [itemId, uomId] of items) {
     const mine = senderLines.filter((line) => line.item_id === itemId);
     if (mine.length === 0 || mine.some((line) => line.uom_id !== uomId)) continue;
     // 받는 쪽에 이미 예정이 있거나(다른 출발 창고 요청의 배포) 앞 W/O 에서 이미 나가는 예정이 있으면 다시 잡지 않는다.
     if (plans.some((plan) => plan.item_id === itemId)) continue;
-    const allotted = mine.reduce((sum, line) => sum.plus(line.picking_line.reduce(
-      (lineSum, pick) => lineSum.plus(Prisma.Decimal.max(pick.planned_qty, pick.picked_qty)), ZERO)), ZERO);
+    const allotted = mine.reduce((sum, line) => sum.plus(line.picking_line.reduce((lineSum, pick) => lineSum.plus(pick.picked_qty), ZERO)), ZERO)
+      .plus(toCome.get(itemId) ?? ZERO);
     const key = transferKey(fromId, itemId, uomId);
     const sent = sentOut.find((row) => row.item_id === itemId)?._sum.qty ?? ZERO;
     const holds = allotted.plus(received.get(key) ?? ZERO).plus(plannedIn.get(key) ?? ZERO).minus(sent);
@@ -88,4 +96,35 @@ export async function planCarryover(
       },
     });
   }
+}
+
+type SenderLine = {
+  material_issue_request_line_id: bigint; line_no: number; item_id: bigint; uom_id: bigint; requested_qty: Prisma.Decimal;
+  material_issue_request: { material_issue_request_id: bigint; status_code: string; whole_lot: boolean; source_warehouse: { warehouse_id: bigint; plant_id: bigint } | null };
+  picking_line: { picked_qty: Prisma.Decimal }[];
+};
+
+/**
+ * 앞 W/O 의 배포된 통째 요청이 아직 안 집은 양으로 «지금 완료하면 나갈 봉지» — 품목마다. 남은 양 = 요청 − 집은 양 − 받은 넘김·예정 몫.
+ * 대기 요청은 세지 않는다(배포 전이라 봉지가 정해지지 않는다 — 예전 추천 줄과 같다).
+ */
+async function stillToCome(tx: Prisma.TransactionClient, fromId: bigint, lines: readonly SenderLine[]): Promise<Map<bigint, Prisma.Decimal>> {
+  const result = new Map<bigint, Prisma.Decimal>();
+  const released = lines.filter((line) => line.material_issue_request.status_code === 'REGISTERED' && line.material_issue_request.whole_lot
+    && line.material_issue_request.source_warehouse !== null);
+  if (released.length === 0) return result;
+  const covered = await transferCoverage(tx, [fromId]);
+  const byRequest = new Map<bigint, SenderLine[]>();
+  for (const line of released) byRequest.set(line.material_issue_request.material_issue_request_id, [...(byRequest.get(line.material_issue_request.material_issue_request_id) ?? []), line]);
+  for (const group of byRequest.values()) {
+    const source = group[0].material_issue_request.source_warehouse as { warehouse_id: bigint; plant_id: bigint };
+    const demands = group
+      .map((line) => ({ line, qty: line.requested_qty.minus(line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO)).minus(covered.get(line.material_issue_request_line_id) ?? ZERO) }))
+      .filter(({ qty }) => qty.gt(0))
+      .map(({ line, qty }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty }));
+    if (demands.length === 0) continue;
+    const allocation = await allocateStock(tx, { plantId: source.plant_id, warehouseId: source.warehouse_id, wholeLot: true, demands });
+    for (const draft of allocation.orders.flatMap((order) => order.lines)) result.set(draft.itemId, (result.get(draft.itemId) ?? ZERO).plus(draft.plannedQty));
+  }
+  return result;
 }

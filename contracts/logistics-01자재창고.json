@@ -27350,7 +27350,8 @@
      "workOrderNo",
      "issueWorkDate",
      "itemCount",
-     "pickedLotCount"
+     "pickedLotCount",
+     "stockAvailable"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -27421,7 +27422,7 @@
      },
      "wholeLot": {
       "type": "boolean",
-      "description": "통째 지시서 — 생산 창고 W/O 출고(원천 출고 요청 whole_lot). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "통째 지시서 — 생산 창고 W/O 출고(지시서를 낼 때 원천 출고 요청 whole_lot 을 머리에 둔 값 · 줄이 없는 지시서도 있다). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
      },
      "warehouseName": {
@@ -27457,6 +27458,10 @@
       "minimum": 0,
       "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 0
+     },
+     "stockAvailable": {
+      "type": "boolean",
+      "description": "집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다: 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는 품목 가운데 이 생산 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. 그 밖 지시서는 참. PDA 홈 배지(M-01-16 productionIssue)는 참만 센다 — 목록은 거짓도 싣고 화면이 「재고 없음」으로 아래에 둔다(서버 정렬은 그대로). 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)"
      }
     }
    },
@@ -36042,7 +36047,8 @@
      "plannedIssueQty",
      "excessQty",
      "fullyPicked",
-     "noLotLeft"
+     "noLotLeft",
+     "locations"
     ],
     "properties": {
      "itemId": {
@@ -36082,7 +36088,7 @@
      "plannedIssueQty": {
       "type": "number",
       "minimum": 0,
-      "description": "출고 예정 — 지시서에 피킹이 0건이면 지금 이 생산 창고에서 집을 수 있는 추천 줄의 계획 합(다른 W/O 로 나감 · 다른 지시서가 집음 · 보류 등으로 집을 수 없는 LOT 은 뺀다 · omf-all-around#469), 아니면 집은 합",
+      "description": "출고 예정 — 지시서에 피킹이 0건이면 «지금 완료하면 나갈 양»(열린 지시서 · 완료 미리보기와 같은 배정: 오래된 순 · LOT 통째 · 다른 지시서가 집은 LOT 제외 — 미리보기 items[].issueQty 와 같다), 아니면 집은 합. 닫힌 지시서의 피킹 0건은 추천 줄 계획 합(옛 지시서). 근거: omf-all-around#469 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "example": 200
      },
      "excessQty": {
@@ -36100,6 +36106,34 @@
       "type": "boolean",
       "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. 근거: omf-all-around#469",
       "example": false
+     },
+     "locations": {
+      "type": "array",
+      "description": "위치 안내 — 열린 지시서에서 이 품목의 남은 양만큼 지금 나갈 LOT 의 위치(완료 미리보기와 같은 배정 · 오래된 순 · 같은 위치는 합침). LOT 번호는 싣지 않는다 — 안내일 뿐 막지 않는다(:pick-lot 은 아무 LOT 이나 받는다). 남은 양이 없거나 닫힌 지시서면 빈 배열. 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
+      "items": {
+       "$ref": "#/components/schemas/PickingItemLocation"
+      }
+     }
+    }
+   },
+   "PickingItemLocation": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "qty"
+    ],
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number",
+      "description": "그 위치에서 나갈 양(LOT 통째 합)"
      }
     }
    },

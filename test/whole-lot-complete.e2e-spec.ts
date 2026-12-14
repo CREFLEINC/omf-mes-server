@@ -130,7 +130,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     await prisma.picking_line.deleteMany({ where: { picking_order_id: orderId } });
     const detail = await fx.detail(orderId).expect(200);
     expect(detail.body.lines).toEqual([]);
-    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 0, fullyPicked: false, noLotLeft: false });
+    // 집기 전 출고 예정은 «지금 완료하면 나갈 양»(A 100 · B 100) — 추천 줄이 없어도 같다(품목 단위 피킹 1단계 ②).
+    expect(detail.body.items[0]).toMatchObject({ pickedQty: 0, plannedIssueQty: 200, fullyPicked: false, noLotLeft: false });
   });
 
   it('Q7·US3-4 더 집을 LOT 이 없으면 다 집음 — A 만 출고, 부족 50 남아 요청 REGISTERED·지시서 POSTED', async () => {

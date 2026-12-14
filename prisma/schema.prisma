@@ -1238,6 +1238,7 @@ model picking_order {
   completed_by              BigInt?
   completed_terminal_id     BigInt?
   completed_worker_id       BigInt?
+  whole_lot                 Boolean        @default(false)
   picking_line              picking_line[]
   worker                    worker?        @relation(fields: [assigned_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
