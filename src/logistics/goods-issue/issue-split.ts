@@ -18,8 +18,9 @@ const MATERIAL_LOT = 'MATERIAL';
 /**
  * 한 출고가 만드는 분할 조각의 상한. 조각마다 LOT·계보·원장·출고 라인을 차례로 쓰므로 많으면 트랜잭션 제한 시간을 넘겨
  * 출고가 매번 500 으로 끝난다 — 넘으면 400 으로 알려 품목 소포장 기준을 고치거나 나눠 내게 한다.
+ * 500 = 조각당 약 15ms(12-14 실측) × 500 ≈ 7.5초로 출고 제한 15초의 절반. 레진 25kg 봉지 보충 5000kg(200)이 들어간다.
  */
-const MAX_PIECES_PER_ISSUE = 100;
+const MAX_PIECES_PER_ISSUE = 500;
 
 export interface IssueSplitLine {
   goodsIssueLineId: bigint;

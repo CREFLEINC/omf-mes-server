@@ -48,6 +48,8 @@ export const APPROVAL_TYPE = 'GOODS_ISSUE_DISPOSAL';
 export const TARGET_TYPE = 'GOODS_ISSUE';
 /** 잔액 선잠금이 커밋까지 간다 — 기본 5초를 넘기면 `P2028` 이 500 으로 샌다(I-3.md R-4). */
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
+/** 멱등 기록 트랜잭션 — 출고 트랜잭션을 감싸므로 그보다 길어야 한다. 짧으면 출고은 커밋됐는데 응답이 500 이 된다(12-14 실측). */
+export const GOODS_ISSUE_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 /** 출고 쓰기. 조회 3건은 `GoodsIssueQueryService`, 라인 치환·상신은 PR ⑤ 가 얹는다. */
 @Injectable()

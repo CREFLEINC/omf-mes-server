@@ -19,6 +19,7 @@ import { hashPassword } from '../src/auth/password';
 import { allocateStock } from '../src/core/picking';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CancelEligibilityService } from '../src/logistics/document-progress/cancel-eligibility.service';
+import { withSlowGoodsIssue } from './support/slow-goods-issue';
 
 const PREFIX = 'PIE2E';
 const LOGIN_ID = 'e2e-pick-issue-probe';
@@ -675,11 +676,39 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       }));
     });
 
-    it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
-      // 소포장 0.5 = LOT 기본 크기 90 ÷ 패키징 180 → 100 은 200 조각.
+    it('소포장 조각이 상한 500 이면 된다 — 레진 25kg 봉지 200 개 보충이 막히던 자리', async () => {
+      // 소포장 0.2 = LOT 기본 크기 90 ÷ 패키징 450 → 100 은 500 조각.
       await prisma.item.update({
         where: { item_id: ids.item },
-        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 180, default_package_uom_id: ids.uom },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 450, default_package_uom_id: ids.uom },
+      });
+      try {
+        const { order, lines } = await releaseAndPick(100);
+        const created = await issue(order, [lines[0]], 100).expect(201);
+        expect(created.body.lines).toHaveLength(500);
+      } finally {
+        await prisma.item.update({
+          where: { item_id: ids.item },
+          data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null },
+        });
+      }
+    });
+
+    it('출고 등록·전기가 5초를 넘겨도 201 — 출고는 커밋됐는데 응답만 500 이 되지 않고, 같은 키 재전송은 같은 출고를 돌려준다', async () => {
+      const { order, lines } = await releaseAndPick(100);
+      const key = randomUUID();
+      await withSlowGoodsIssue(prisma, 6, async () => {
+        const created = await issue(order, [lines[0]], 100).set('Idempotency-Key', key).expect(201);
+        const replayed = await issue(order, [lines[0]], 100).set('Idempotency-Key', key).expect(201);
+        expect(replayed.body.goodsIssue.goodsIssueId).toBe(created.body.goodsIssue.goodsIssueId);
+      });
+    });
+
+    it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
+      // 소포장 0.1 = LOT 기본 크기 90 ÷ 패키징 900 → 100 은 1000 조각.
+      await prisma.item.update({
+        where: { item_id: ids.item },
+        data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 900, default_package_uom_id: ids.uom },
       });
       try {
         const { order, lines } = await releaseAndPick(100);
