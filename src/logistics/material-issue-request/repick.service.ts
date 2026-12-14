@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { MaterialIssueRepicker } from '../../core/material-issue/repick';
+import { MaterialIssueRepicker, openPickings } from '../../core/material-issue/repick';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -39,11 +39,12 @@ export class RepickService {
          AND EXISTS (SELECT 1 FROM logistics.material_issue_request_line l
                       WHERE l.material_issue_request_id = r.material_issue_request_id
                         AND l.item_id = ANY(${input.itemIds}::bigint[]) AND l.issued_qty < l.requested_qty)
-         AND NOT EXISTS (SELECT 1 FROM logistics.picking_order po
-                          WHERE po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST'
-                            AND po.source_document_id = r.material_issue_request_id AND po.status_code = 'REGISTERED')
        ORDER BY r.issue_work_date NULLS FIRST, r.material_issue_request_id`;
-    for (const row of rows) await this.repickOne(row.id, input.businessDate, input.appUserId);
+    for (const row of rows) {
+      // 막는 열린 지시서가 있으면 번호를 받기 전에 거른다 — 사라진 추천만 남은 지시서는 다시 내며 취소한다.
+      if ((await openPickings(this.prisma, row.id)).blocking > 0) continue;
+      await this.repickOne(row.id, input.businessDate, input.appUserId);
+    }
   }
 
   async afterCompletion(input: { requestId: bigint; businessDate: string; appUserId: number | null }): Promise<void> {

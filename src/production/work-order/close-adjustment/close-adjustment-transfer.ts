@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
-import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
+import { MaterialIssueRepicker, openPickings } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -119,11 +119,8 @@ export async function repickWorkOrderRequests(
     const source = request.source_warehouse;
     if (source === null) continue;
     try {
-      // 열린 지시가 있으면 그 지시가 남은 양을 맡는다 — 번호를 받기 전에 걸러 결번을 줄인다.
-      const open = await deps.prisma.picking_order.count({
-        where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: request.material_issue_request_id, status_code: 'REGISTERED' },
-      });
-      if (open > 0) continue;
+      // 막는 열린 지시가 있으면 그 지시가 남은 양을 맡는다 — 번호를 받기 전에 걸러 결번을 줄인다.
+      if ((await openPickings(deps.prisma, request.material_issue_request_id)).blocking > 0) continue;
       const no = await deps.numbering.next('PICKING_ORDER', source.plant_id, localDate(new Date(), source.plant.timezone_code));
       await deps.prisma.$transaction((tx: Prisma.TransactionClient) => deps.repicker.repick(tx, request.material_issue_request_id, no, appUserId));
     } catch (error) {

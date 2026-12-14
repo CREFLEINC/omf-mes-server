@@ -90,6 +90,27 @@ describe('통째 지시서 — 재고 들어오면 피킹 다시 (e2e)', () => {
     expect(after.material_issue_request_line.map((l) => l.issued_qty.toNumber())).toEqual([50]);
   });
 
+  it('추천 LOT 을 다른 W/O 가 가져가 집은 것 없이 남은 지시서는 보충을 수령하면 취소되고 새 지시서가 난다', async () => {
+    const s = await fx.scene();
+    const a = await fx.lot(s.l1, 'X', 30);
+    const material = await fx.warehouse(fx.ids.p1, `${s.code}-MAT`);
+    await fx.lot(material, 'X', 100);
+    // 둘 다 LOT A 를 추천받는다(먼저 찍은 쪽이 가져간다 — Q10).
+    const first = await fx.released(s.lineId, 'X50');
+    const second = await fx.released(await fx.lineBeside(s.lineId), 'X50');
+    await fx.pickLot(second.orderId, a.lotNo).expect(200);
+    await finish(second.orderId);
+    const firstRequest = first.request.material_issue_request_id;
+    expect((await fx.pickings(firstRequest)).map((o) => o.status_code)).toEqual(['REGISTERED']);
+
+    await replenishAndReceive(s.wh, material.warehouseId);
+
+    // 12-13 점검 S-3 — 사라진 A 를 가리키던 지시서가 다시 내기를 막지 않는다.
+    const orders = (await fx.pickings(firstRequest)).sort((x, y) => (x.picking_order_id < y.picking_order_id ? -1 : 1));
+    expect(orders.map((o) => o.status_code)).toEqual(['CANCELLED', 'REGISTERED']);
+    expect((await fx.lines(Number(orders[1].picking_order_id))).map((l) => l.lot_id)).not.toContain(a.lotId);
+  });
+
   it('열린 지시서가 있으면 수령해도 새 지시서를 내지 않는다', async () => {
     const s = await fx.scene();
     await fx.lot(s.l1, 'X', 30);
