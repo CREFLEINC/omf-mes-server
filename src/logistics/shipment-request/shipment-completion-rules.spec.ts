@@ -1,14 +1,16 @@
-import { blockerSummary, completionBlockers } from './shipment-completion-rules';
+import type { OqcLotStatus } from '../../quality/inspection/oqc-lot-result';
+import { blockerSummary, completionBlockers, isQualityBlocked } from './shipment-completion-rules';
 
 const line = (lineNo: number, allocatedQty: number, pickedQty: number, salesOrderLineCancelled = false) =>
   ({ lineNo, allocatedQty, pickedQty, salesOrderLineCancelled });
+const lot = (lotNo: string, oqcLotStatus: OqcLotStatus | null, qualityBlocked = false) => ({ lotNo, oqcLotStatus, qualityBlocked });
 
 describe('completionBlockers — 출하 완료 관문(FR-016)', () => {
   it('US1-3 피킹이 목표 이상이고 LOT 이 모두 합격·검사 불필요·생략이면 막는 이유가 없다', () => {
     expect(completionBlockers({
       completed: false,
       lines: [line(1, 100, 110), line(2, 50, 50)],
-      lots: [{ lotNo: 'L1', oqcLotStatus: 'ACCEPTED' }, { lotNo: 'L2', oqcLotStatus: 'NOT_REQUIRED' }, { lotNo: 'L3', oqcLotStatus: 'SKIPPED' }],
+      lots: [lot('L1', 'ACCEPTED'), lot('L2', 'NOT_REQUIRED'), lot('L3', 'SKIPPED')],
     })).toEqual([]);
   });
 
@@ -16,7 +18,7 @@ describe('completionBlockers — 출하 완료 관문(FR-016)', () => {
     expect(completionBlockers({
       completed: false,
       lines: [line(1, 100, 80), line(2, 50, 50)],
-      lots: [{ lotNo: 'L1', oqcLotStatus: 'NOT_INSPECTED' }, { lotNo: 'L2', oqcLotStatus: 'REJECTED' }, { lotNo: 'L3', oqcLotStatus: 'HELD' }],
+      lots: [lot('L1', 'NOT_INSPECTED'), lot('L2', 'REJECTED'), lot('L3', 'HELD')],
     })).toEqual([
       { code: 'PICKING_SHORT', lineNo: 1 },
       { code: 'NOT_INSPECTED', lotNo: 'L1' }, { code: 'REJECTED', lotNo: 'L2' }, { code: 'HELD', lotNo: 'L3' },
@@ -24,7 +26,7 @@ describe('completionBlockers — 출하 완료 관문(FR-016)', () => {
   });
 
   it('Q21 수주 라인이 취소됐으면 막는다(담당자에게 문의)', () => {
-    expect(completionBlockers({ completed: false, lines: [line(1, 10, 10, true)], lots: [{ lotNo: 'L1', oqcLotStatus: 'ACCEPTED' }] }))
+    expect(completionBlockers({ completed: false, lines: [line(1, 10, 10, true)], lots: [lot('L1', 'ACCEPTED')] }))
       .toEqual([{ code: 'SALES_ORDER_LINE_CANCELLED', lineNo: 1 }]);
   });
 
@@ -37,8 +39,26 @@ describe('completionBlockers — 출하 완료 관문(FR-016)', () => {
     expect(completionBlockers({
       completed: false,
       lines: [{ ...line(1, 10, 10), warehouseName: '창고A' }, { ...line(2, 5, 0), warehouseName: '창고B' }, line(3, 5, 0)],
-      lots: [{ lotNo: 'L1', oqcLotStatus: 'ACCEPTED' }],
+      lots: [lot('L1', 'ACCEPTED')],
     })).toEqual([{ code: 'PICKING_SHORT', lineNo: 2, warehouseName: '창고B' }, { code: 'PICKING_SHORT', lineNo: 3 }]);
+  });
+
+  it('Q1 피킹 뒤 품질 보류·불량이 된 LOT 은 OQC 판정과 따로 LOT_ON_HOLD 를 낸다 — OQC 보류(HELD)와 겹치면 둘 다 낸다', () => {
+    expect(completionBlockers({
+      completed: false,
+      lines: [line(1, 30, 30)],
+      lots: [lot('L1', 'ACCEPTED', true), lot('L2', 'NOT_REQUIRED', true), lot('L3', 'HELD', true), lot('L4', 'ACCEPTED')],
+    })).toEqual([
+      { code: 'LOT_ON_HOLD', lotNo: 'L1' }, { code: 'LOT_ON_HOLD', lotNo: 'L2' },
+      { code: 'HELD', lotNo: 'L3' }, { code: 'LOT_ON_HOLD', lotNo: 'L3' },
+    ]);
+  });
+
+  it('Q1 열린 보류가 있거나 품질 상태가 정상이 아니면(검사 대기·불량·폐기) 품질로 막힌 LOT 이다', () => {
+    expect(isQualityBlocked({ statusCode: 'NORMAL', openHoldCount: 0 })).toBe(false);
+    expect(isQualityBlocked({ statusCode: 'NORMAL', openHoldCount: 1 })).toBe(true);
+    expect(['INSPECTION_PENDING', 'DEFECTIVE', 'SCRAPPED'].map((statusCode) => isQualityBlocked({ statusCode, openHoldCount: 0 })))
+      .toEqual([true, true, true]);
   });
 
   it('목록 요약은 이유 코드별 수다', () => {

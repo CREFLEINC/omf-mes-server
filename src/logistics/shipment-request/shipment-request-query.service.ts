@@ -214,7 +214,10 @@ export class ShipmentRequestQueryService {
     const [lots, oqcStatuses, facts, display, shipments] = await Promise.all([
       this.lotsByLine(lines.map((line) => line.shipment_request_line_id), db),
       oqcLotDecisionsOf(db, ids),
-      completionFactsOf(db, ids, lines.flatMap((line) => (line.sales_order_line_id === null ? [] : [line.sales_order_line_id]))),
+      completionFactsOf(
+        db, ids, lines.flatMap((line) => (line.sales_order_line_id === null ? [] : [line.sales_order_line_id])),
+        lines.map((line) => line.shipment_request_line_id),
+      ),
       displayFactsOf(db, rows),
       shipmentsOf(db, ids),
     ]);
@@ -317,13 +320,14 @@ export class ShipmentRequestQueryService {
   }
 }
 
-/** 출하 완료 관문의 바깥 사실 — POP 완료 출하(취소 아님)와 취소된 수주 라인(피처 010). */
+/** 출하 완료 관문의 바깥 사실 — POP 완료 출하(취소 아님)·취소된 수주 라인(피처 010)·살아 있는 피킹 LOT 의 품질 상태와 열린 보류 수. */
 export async function completionFactsOf(
   prisma: Db,
   shipmentRequestIds: bigint[],
   salesOrderLineIds: bigint[],
+  lineIds: bigint[],
 ): Promise<CompletionFacts> {
-  const [shipments, cancelled] = await Promise.all([
+  const [shipments, cancelled, lots] = await Promise.all([
     prisma.shipment.findMany({
       where: { shipment_request_id: { in: shipmentRequestIds }, completed_terminal_id: { not: null }, status_code: { not: 'CANCELLED' } },
       select: {
@@ -334,6 +338,10 @@ export async function completionFactsOf(
     }),
     salesOrderLineIds.length === 0 ? [] : prisma.sales_order_line.findMany({
       where: { sales_order_line_id: { in: salesOrderLineIds }, cancelled_at: { not: null } }, select: { sales_order_line_id: true },
+    }),
+    prisma.lot.findMany({
+      where: { shipment_request_lot: { some: { shipment_request_line_id: { in: lineIds }, status_code: 'PICKED' } } },
+      select: { lot_id: true, status_code: true, _count: { select: { lot_hold: { where: { released_at: null } } } } },
     }),
   ]);
   return {
@@ -346,6 +354,7 @@ export async function completionFactsOf(
         : { workerId: Number(row.completed_worker.worker_id), workerNo: row.completed_worker.worker_no, workerName: row.completed_worker.worker_name },
     }])),
     cancelledSalesOrderLines: new Set(cancelled.map((row) => String(row.sales_order_line_id))),
+    lotQuality: new Map(lots.map((row) => [String(row.lot_id), { statusCode: row.status_code, openHoldCount: row._count.lot_hold }])),
   };
 }
 

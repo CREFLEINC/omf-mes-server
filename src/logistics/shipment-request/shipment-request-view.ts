@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
 import type { OqcLotDecision, OqcLotStatus } from '../../quality/inspection/oqc-lot-result';
-import { CompletionBlocker, CompletionBlockerCode, blockerSummary, completionBlockers } from './shipment-completion-rules';
+import { CompletionBlocker, CompletionBlockerCode, blockerSummary, completionBlockers, isQualityBlocked } from './shipment-completion-rules';
 import { toDateString } from '../../common/master';
 import {
   OqcInspectionRow,
@@ -149,10 +149,12 @@ export interface ShipmentLotOqcResultView {
   resultAt: string;
 }
 
-/** 출하 완료 관문의 바깥 사실 — 지시서별 살아 있는 POP 완료 출하, 취소된 수주 라인 id. */
+/** 출하 완료 관문의 바깥 사실 — 지시서별 살아 있는 POP 완료 출하, 취소된 수주 라인 id, 살아 있는 피킹 LOT 의 품질 상태·열린 보류 수. */
 export interface CompletionFacts {
   completed: Map<string, CompletedShipmentView>;
   cancelledSalesOrderLines: Set<string>;
+  /** LOT id(문자열) → 품질 상태·열린 보류 수. */
+  lotQuality: Map<string, { statusCode: string; openHoldCount: number }>;
 }
 
 export interface CompletedShipmentView {
@@ -313,7 +315,7 @@ export function shipmentRequestView(
   inspections: OqcInspectionRow[],
   lotsByLine: ShipmentLotsByLine = new Map(),
   oqcStatuses: OqcLotStatusByLot = new Map(),
-  facts: CompletionFacts = { completed: new Map(), cancelledSalesOrderLines: new Set() },
+  facts: CompletionFacts = { completed: new Map(), cancelledSalesOrderLines: new Set(), lotQuality: new Map() },
   display: ShipmentRequestDisplayFacts = NO_DISPLAY,
 ): ShipmentRequestView {
   const lines = row.shipment_request_line.map((line) => ({
@@ -331,7 +333,10 @@ export function shipmentRequestView(
       ...(lineViews[index].warehouse == null ? {} : { warehouseName: lineViews[index].warehouse?.warehouseName }),
       salesOrderLineCancelled: line.sales_order_line_id !== null && facts.cancelledSalesOrderLines.has(String(line.sales_order_line_id)),
     })),
-    lots: liveLots.map((lot) => ({ lotNo: lot.lotNo, oqcLotStatus: lot.oqcLotStatus })),
+    lots: liveLots.map((lot) => {
+      const quality = facts.lotQuality.get(String(lot.lotId));
+      return { lotNo: lot.lotNo, oqcLotStatus: lot.oqcLotStatus, qualityBlocked: quality !== undefined && isQualityBlocked(quality) };
+    }),
   });
   // 「검사」 칸 요약은 출하한 LOT(`SHIPPED`)도 센다 — 교체된 LOT 만 뺀다(omf-all-around#344).
   // 막는 이유는 위처럼 피킹 중(`PICKED`)만 본다(출하 완료 뒤에는 막는 이유가 없다).
