@@ -4,7 +4,9 @@ import { ConflictException, ContractException, ERROR_CODE } from '../../common/e
 import {
   CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
 } from '../../core/lot';
+import { enqueueFinalConsumption } from '../../core/inventory-posting';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
+import { OutboxService } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { WorkOrderClose } from './close-rules';
@@ -28,6 +30,7 @@ const CLOSABLE = ['IN_PROGRESS', 'COMPLETED', 'SUSPENDED'];
 export class WorkOrderFinalizeService {
   constructor(
     private readonly prisma: PrismaService, private readonly closes: WorkOrderCloseService, private readonly plans: TransferPlanSettleService,
+    private readonly outbox: OutboxService,
   ) {}
 
   /** `POST /production/work-orders/{id}:finalize` — 관리웹 계정. 이미 마감된 W/O 면 본문(판정·처분·사유)은 쓰지 않는다. */
@@ -92,6 +95,8 @@ export class WorkOrderFinalizeService {
       work_order_id: workOrderId, finalized_at: finalizedAt, finalized_by: appUserId === undefined ? null : BigInt(appUserId),
       method_code: method, matched_relation_count: matches.length,
     } });
+    // ERP 자재 소모는 W/O 피킹 출고 때가 아니라 여기서 한 번 보낸다(사용자 결정 2026-12-14).
+    await enqueueFinalConsumption(tx, this.outbox, workOrderId);
     // 마감한 뒤에도 남은 자재 단계를 안 마쳤으면 여기서 나가는 이관 예정을 닫는다(C안) — 더 넘길 수 없다.
     const settled = await this.plans.within(tx, { from: workOrderId }, 'SENDER_FINALIZED', { appUserId: appUserId ?? null, workerId: null });
     return { matched: matches.length, settled };

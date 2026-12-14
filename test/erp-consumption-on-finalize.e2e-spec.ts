@@ -1,0 +1,256 @@
+/**
+ * ERP 자재 소모 송신을 W/O 최종 마감 때 실제 소모로(사용자 결정 2026-12-14) — W/O 피킹 출고는 출고 때 기타출고를 보내지 않고,
+ * 최종 마감이 넣은 송신(대상 WORK_ORDER)을 바꾸개가 출고 + 받은 넘김 − 보낸 넘김 − 반납 입고로 바꾼다.
+ * 출고 때 I01 이 이미 나간 W/O 는 끝까지 출고 때 보낸다.
+ * 품목 X(1공정 · 투입 스캔 사용 · BOM 자재 A 개당 1) — 실적 P1 100 · P2 100 이면 기대 A 200 이다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { InventoryPostingService, finalConsumptionKey } from '../src/core/inventory-posting';
+import { IF_OTHER_ISSUE, outboxMessageKey } from '../src/core/outbox';
+import { OutboundMessage } from '../src/integration/erp/outbound-builder';
+import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
+import { OTHER_ISSUE } from '../src/integration/erp/rcv-tables';
+import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send';
+import { relayDateTime } from '../src/integration/erp/send/relay-time';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { FinalCloseFixture } from './support/final-close-fixture';
+import { ensureIssuedToWorkOrder } from './support/work-order-issue';
+
+const PREFIX = 'ECF14';
+const ERP_ORDER = `${PREFIX}-ERP-X`;
+const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
+
+describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: FinalCloseFixture;
+  let posting: InventoryPostingService;
+  let itemA: string;
+  let hLocation: bigint;
+  let wipLocation: bigint;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    posting = app.get(InventoryPostingService);
+    fx = new FinalCloseFixture(app, prisma, PREFIX);
+    await fx.setup();
+    // X 의 W/O 만 ERP W/O 가 있다 — Q 의 W/O 는 ERP W/O 없는 W/O 다.
+    await prisma.production_order.updateMany({ where: { production_order_no: `${PREFIX}-PO-X` }, data: { erp_order_no: ERP_ORDER } });
+    itemA = (await prisma.item.findUniqueOrThrow({ where: { item_id: fx.itemA } })).item_code;
+    const g = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: fx.ids.g } });
+    const h = (await prisma.warehouse.findFirst({ where: { warehouse_code: `${PREFIX}-H` } })) ?? (await prisma.warehouse.create({ data: {
+      plant_id: g.plant_id, business_unit_id: g.business_unit_id, warehouse_code: `${PREFIX}-H`, warehouse_name: `${PREFIX} 생산창고 H`,
+      warehouse_type_code: 'PRODUCTION', management_level_code: 'LOCATION',
+    } }));
+    hLocation = ((await prisma.location.findFirst({ where: { location_code: `${PREFIX}-H-S01` } })) ?? (await prisma.location.create({ data: {
+      warehouse_id: h.warehouse_id, location_code: `${PREFIX}-H-S01`, location_name: `${PREFIX} 선반 H`, location_type_code: 'BIN',
+    } }))).location_id;
+    const wip = (await prisma.warehouse.findFirst({ where: { warehouse_code: `${PREFIX}-W` } })) ?? (await prisma.warehouse.create({ data: {
+      plant_id: g.plant_id, business_unit_id: g.business_unit_id, warehouse_code: `${PREFIX}-W`, warehouse_name: `${PREFIX} 재공창고`,
+      warehouse_type_code: 'IN_PROCESS', management_level_code: 'LOCATION',
+    } }));
+    wipLocation = ((await prisma.location.findFirst({ where: { location_code: `${PREFIX}-W-S01` } })) ?? (await prisma.location.create({ data: {
+      warehouse_id: wip.warehouse_id, location_code: `${PREFIX}-W-S01`, location_name: `${PREFIX} 재공 선반`, location_type_code: 'BIN',
+    } }))).location_id;
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const adjust = (workOrderId: bigint, body: Record<string, unknown>) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send(body);
+
+  async function message(key: string): Promise<OutboundMessage> {
+    const row = await prisma.integration_message.findUniqueOrThrow({ where: { message_key: key } });
+    return { id: row.integration_message_id, interfaceCode: row.interface_code, targetTypeCode: row.target_type_code, targetId: row.target_id, payload: row.payload };
+  }
+  const build = async (key: string) => otherIssueBuilder(prisma).build(await message(key));
+  const shape = (rows: RowDraft[]) =>
+    rows.map((row) => [row.values.OTHRER_ISSUE_NO, row.values.SL_CD, row.values.ITEM_CD, row.values.ISSUE_QTY, row.values.ERP_MOV_TYPE, row.values.PRODT_ORDER_NO]);
+  const finalRows = (workOrderId: bigint) => build(finalConsumptionKey(workOrderId));
+
+  /** W/O 피킹 출고를 원장까지 전기한다(G 선반) — 전기가 출고 기타출고 송신을 넣는다. 원장 id 를 돌려준다. */
+  async function issueWithLedger(workOrderId: bigint, qty: number, at: string) {
+    const lot = await fx.materialLot('A', qty);
+    await fx.stock(lot.lotId, qty);
+    const lineId = await fx.issue(lot.lotId, qty, workOrderId, at);
+    const line = await prisma.goods_issue_line.findUniqueOrThrow({ where: { goods_issue_line_id: lineId } });
+    const posted = await prisma.$transaction((tx) => posting.post(tx, {
+      businessDate: at.slice(0, 10), occurredAt: new Date(at), transactionTypeCode: 'GOODS_ISSUE', transactionNo: `${PREFIX}-${fx.run}-GI${lineId}`,
+      statusCode: 'POSTED', plantId: Number(fx.wip.ids.plant), sourceDocumentTypeCode: 'GOODS_ISSUE', sourceDocumentId: Number(line.goods_issue_id),
+      idempotencyKey: `${PREFIX}-${fx.run}-GI${lineId}`,
+      lines: [{
+        itemId: Number(lot.itemId), lotId: Number(lot.lotId), qty, uomId: Number(fx.uom), ownershipTypeCode: 'OWNED',
+        from: { warehouseId: Number(fx.ids.g), locationId: Number(fx.ids.gLocation), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' },
+      }],
+    }));
+    const ledgerLine = await prisma.inventory_transaction_line.findFirstOrThrow({ where: { inventory_transaction_id: posted.inventoryTransactionId } });
+    await prisma.goods_issue_line.update({ where: { goods_issue_line_id: lineId }, data: { inventory_transaction_line_id: ledgerLine.inventory_transaction_line_id } });
+    return { lot, key: outboxMessageKey(IF_OTHER_ISSUE, String(posted.inventoryTransactionId)) };
+  }
+
+  /** 배포 전 실행기가 그 출고를 보냈다 — 중계 행을 적었다. */
+  async function markSent(key: string): Promise<void> {
+    const queued = await message(key);
+    await new OutboundRows(prisma).reserve(queued.id, [{ table: OTHER_ISSUE, values: {
+      PLANT_CD: 'PL11', OTHRER_ISSUE_NO: `MI${queued.id}-1`, ITEM_CD: itemA, MOVE_TYPE: '', SL_CD: `${PREFIX}-G`, LOT_NO: '', LOT_SUB_NO: 0,
+      ISSUE_DT: '2026-11-30 07:10:00', ISSUE_QTY: '100', PRODT_ORDER_NO: ERP_ORDER, COST_CD: null, REMARK: 'before deploy', ERP_MOV_TYPE: 'I01',
+    } }], () => 0);
+  }
+
+  /** 실적 P1·P2 각 100 — 기대 A 200. */
+  async function produced(workOrderId: bigint, slots: { lot_id: bigint }[]) {
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+    await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
+  }
+
+  it('새 W/O 는 출고 때 기타출고가 없고, 최종 마감 때 출고 230 − 반납 30 = 200 을 I01 한 행으로 보낸다', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const issued = await issueWithLedger(workOrderId, 230, AT(0, 10));
+    await fx.consume(workOrderId, issued.lot, 200, AT(1)).expect(201);
+    await produced(workOrderId, slots);
+    await fx.returnLot(issued.lot.lotId, 30, AT(4)).expect(201);
+
+    expect(await build(issued.key)).toEqual([]);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    const queued = await message(finalConsumptionKey(workOrderId));
+    expect(queued).toMatchObject({ interfaceCode: IF_OTHER_ISSUE, targetTypeCode: 'WORK_ORDER', targetId: workOrderId });
+    const head = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, include: { work_order_final_close: true } });
+    expect((await finalRows(workOrderId)).map((row) => row.values)).toEqual([{
+      PLANT_CD: `${PREFIX}-PL`, OTHRER_ISSUE_NO: `MW${workOrderId}-1`, ITEM_CD: itemA, MOVE_TYPE: '', SL_CD: `${PREFIX}-G`, LOT_NO: '', LOT_SUB_NO: 0,
+      ISSUE_DT: relayDateTime(head.work_order_final_close!.finalized_at, 'Asia/Ho_Chi_Minh'), ISSUE_QTY: '200', PRODT_ORDER_NO: ERP_ORDER,
+      COST_CD: null, REMARK: head.work_order_no, ERP_MOV_TYPE: 'I01',
+    }]);
+  });
+
+  it('넘김 — 보낸 W/O 는 넘긴 20 을 빼고, 받은 W/O 는 넘길 때까지 그 LOT 이 나간 창고(H)로 20 을 더한다', async () => {
+    const a = await fx.released('x_10', 100, 2);
+    const aLot = await fx.materialLot('A');
+    await ensureIssuedToWorkOrder(prisma, { workOrderId: a.workOrderId, lotId: aLot.lotId, qty: 220, at: AT(0, 10), locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await fx.consume(a.workOrderId, aLot, 220, AT(1)).expect(201);
+    await produced(a.workOrderId, a.slots);
+    expect((await fx.close(a.workOrderId)).status).toBe(200);
+    const b = await fx.released('x_10', 100, 2);
+    const bLot = await fx.issuedLot(b.workOrderId, 180, AT(0, 20));
+    await fx.consume(b.workOrderId, bLot, 180, AT(1, 10)).expect(201);
+    await produced(b.workOrderId, b.slots);
+
+    await adjust(a.workOrderId, { kind: 'TRANSFER', lotId: Number(aLot.lotId), qty: 20, toWorkOrderId: Number(b.workOrderId) }).expect(201);
+    await adjust(b.workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(aLot.lotId), reason: '넘겨받아 투입' }).expect(201);
+    expect((await fx.finalize(a.workOrderId)).status).toBe(200);
+    expect((await fx.close(b.workOrderId)).status).toBe(200);
+    expect((await fx.finalize(b.workOrderId)).status).toBe(200);
+    // 넘긴 뒤 같은 LOT 이 다른 창고(G)에서 다른 W/O 로 나가도 받은 20 은 넘길 때까지 나간 창고(H)다.
+    const later = await fx.released('x_10', 100, 2);
+    await fx.issue(aLot.lotId, 10, later.workOrderId, new Date(Date.now() + 86_400_000).toISOString());
+
+    expect(shape(await finalRows(a.workOrderId))).toEqual([[`MW${a.workOrderId}-1`, `${PREFIX}-H`, itemA, '200', 'I01', ERP_ORDER]]);
+    expect(shape(await finalRows(b.workOrderId))).toEqual([
+      [`MW${b.workOrderId}-1`, `${PREFIX}-G`, itemA, '180', 'I01', ERP_ORDER],
+      [`MW${b.workOrderId}-2`, `${PREFIX}-H`, itemA, '20', 'I01', ERP_ORDER],
+    ]);
+  });
+
+  it('반납 뒤 같은 LOT 을 다른 창고에서 다시 출고받으면 창고마다 센다 — H 180 · G 다시 출고 50 − 반납 30 = 20', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const lot = await fx.materialLot('A');
+    await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: lot.lotId, qty: 180, at: AT(0, 10), locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await fx.returnLot(lot.lotId, 30, AT(0, 20)).expect(201);
+    await fx.issue(lot.lotId, 50, workOrderId, AT(0, 30));
+    await fx.consume(workOrderId, lot, 200, AT(1)).expect(201);
+    await produced(workOrderId, slots);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4)).sort()).toEqual([[`${PREFIX}-G`, itemA, '20'], [`${PREFIX}-H`, itemA, '180']]);
+  });
+
+  it('재공창고에서 나간 출고는 넣지 않는다 — G 150 만 보낸다', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const fromG = await fx.issuedLot(workOrderId, 150, AT(0, 10));
+    const fromWip = await fx.materialLot('A');
+    await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: fromWip.lotId, qty: 50, at: AT(0, 20), locationId: wipLocation, prefix: `${PREFIX}-ISS` });
+    await fx.consume(workOrderId, fromG, 150, AT(1)).expect(201);
+    await fx.consume(workOrderId, fromWip, 50, AT(1, 10)).expect(201);
+    await produced(workOrderId, slots);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-G`, itemA, '150']]);
+  });
+
+  it('다 반납해 소모가 0 이면 최종 마감 송신은 보낼 행 없이 끝난다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const lot = await fx.issuedLot(workOrderId, 50, AT(0, 10));
+    await fx.returnLot(lot.lotId, 50, AT(4)).expect(201);
+    expect((await fx.close(workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(await finalRows(workOrderId)).toEqual([]);
+  });
+
+  it('출고 때 I01 이 이미 나간 W/O(배포 전 출고)는 다음 출고도 출고 때 I01 을 보내고, 최종 마감 때는 보내지 않는다', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const first = await issueWithLedger(workOrderId, 100, AT(0, 10));
+    await markSent(first.key);
+    const second = await issueWithLedger(workOrderId, 100, AT(0, 20));
+    await fx.consume(workOrderId, first.lot, 100, AT(1)).expect(201);
+    await fx.consume(workOrderId, second.lot, 100, AT(1, 10)).expect(201);
+    await produced(workOrderId, slots);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(shape(await build(second.key)).map((row) => row.slice(1))).toEqual([[`${PREFIX}-G`, itemA, '100', 'I01', ERP_ORDER]]);
+    expect(await finalRows(workOrderId)).toEqual([]);
+  });
+
+  it('지금 방식 W/O 와의 넘김은 보낸 쪽 방식을 따른다 — 지금 방식 W/O 에서 받은 20 은 더하지 않고, 지금 방식 W/O 로 넘긴 20 은 빼지 않는다', async () => {
+    const old = await fx.released('x_10', 100, 2);
+    const first = await issueWithLedger(old.workOrderId, 100, AT(0, 10));
+    await markSent(first.key);
+    const second = await issueWithLedger(old.workOrderId, 100, AT(0, 20));
+    const receiver = await fx.released('x_10', 100, 2);
+    const receiverLot = await fx.issuedLot(receiver.workOrderId, 180, AT(0, 30));
+    const sender = await fx.released('x_10', 100, 2);
+    const senderLot = await fx.issuedLot(sender.workOrderId, 220, AT(0, 40));
+    await adjust(old.workOrderId, { kind: 'TRANSFER', lotId: Number(second.lot.lotId), qty: 20, toWorkOrderId: Number(receiver.workOrderId) }).expect(201);
+    await adjust(sender.workOrderId, { kind: 'TRANSFER', lotId: Number(senderLot.lotId), qty: 20, toWorkOrderId: Number(old.workOrderId) }).expect(201);
+    for (const [wo, lots] of [[old, [[first.lot, 100], [second.lot, 80]]], [receiver, [[receiverLot, 180]]], [sender, [[senderLot, 200]]]] as const) {
+      for (const [index, [lot, qty]] of lots.entries()) await fx.consume(wo.workOrderId, lot, qty, AT(1, index)).expect(201);
+      await produced(wo.workOrderId, wo.slots);
+    }
+    await adjust(old.workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(senderLot.lotId), reason: '넘겨받아 투입' }).expect(201);
+    await adjust(receiver.workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(second.lot.lotId), reason: '넘겨받아 투입' }).expect(201);
+    for (const wo of [old, receiver, sender]) {
+      expect((await fx.close(wo.workOrderId)).status).toBe(200);
+      expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
+    }
+
+    expect(shape(await finalRows(receiver.workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-G`, itemA, '180']]);
+    expect(shape(await finalRows(sender.workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-G`, itemA, '220']]);
+    expect(await finalRows(old.workOrderId)).toEqual([]);
+  });
+
+  it('ERP W/O 가 없는 W/O 는 최종 마감 송신이 보낼 행 없이 끝난다', async () => {
+    const { workOrderId, slots } = await fx.released('q_10', 5, 2);
+    await fx.issuedLot(workOrderId, 10, AT(0, 10), 'B');
+    await fx.result(workOrderId, slots[0].lot_id, 5, AT(2)).expect(201);
+    await fx.result(workOrderId, slots[1].lot_id, 5, AT(3)).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    expect(await finalRows(workOrderId)).toEqual([]);
+  });
+});
