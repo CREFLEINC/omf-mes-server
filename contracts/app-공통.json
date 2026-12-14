@@ -5443,6 +5443,137 @@
     }
    }
   },
+  "/app/mobile-releases/latest": {
+   "get": {
+    "tags": [
+     "app"
+    ],
+    "summary": "최신 모바일 앱 릴리스 조회",
+    "description": "MOBILE 단말 토큰 전용. 질의 파라미터는 허용하지 않는다.",
+    "security": [
+     {
+      "terminalToken": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "최신 모바일 앱 릴리스 정보",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MobileRelease"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "유효한 단말 토큰이 필요하거나 요청에 질의 파라미터가 있다. 계정 세션 또는 MOBILE 이 아닌 단말(PERMISSION_DENIED)로 요청한 경우도 포함한다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "게시된 릴리스가 없다. code=MOBILE_RELEASE_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "릴리스 저장소, 릴리스 정보 또는 APK를 사용할 수 없다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/app/mobile-releases/latest/apk": {
+   "get": {
+    "tags": [
+     "app"
+    ],
+    "summary": "최신 모바일 앱 APK 내려받기",
+    "description": "MOBILE 단말 토큰 전용. 질의 파라미터는 허용하지 않는다. 요청 시작 시 연 APK를 스트리밍한다.",
+    "security": [
+     {
+      "terminalToken": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "최신 모바일 앱 APK",
+      "headers": {
+       "ETag": {
+        "description": "큰따옴표로 감싼 APK의 소문자 SHA-256 해시",
+        "required": true,
+        "schema": {
+         "type": "string",
+         "pattern": "^\"[0-9a-f]{64}\"$"
+        }
+       },
+       "Content-Length": {
+        "description": "APK 크기(바이트)",
+        "required": true,
+        "schema": {
+         "type": "integer",
+         "minimum": 1
+        }
+       }
+      },
+      "content": {
+       "application/vnd.android.package-archive": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "유효한 단말 토큰이 필요하거나 요청에 질의 파라미터가 있다. 계정 세션 또는 MOBILE 이 아닌 단말(PERMISSION_DENIED)로 요청한 경우도 포함한다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "게시된 릴리스가 없다. code=MOBILE_RELEASE_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "릴리스 저장소, 릴리스 정보 또는 APK를 사용할 수 없다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/app/terminal-work-counts": {
    "get": {
     "tags": [
@@ -5954,6 +6085,47 @@
    }
   },
   "schemas": {
+   "MobileRelease": {
+    "type": "object",
+    "required": [
+     "versionCode",
+     "versionName",
+     "sha256",
+     "sizeBytes",
+     "required",
+     "minRequiredVersionCode",
+     "publishedAt"
+    ],
+    "properties": {
+     "versionCode": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "versionName": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "sizeBytes": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "required": {
+      "type": "boolean"
+     },
+     "minRequiredVersionCode": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "publishedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "additionalProperties": false
+   },
    "PageMeta": {
     "type": "object",
     "required": [

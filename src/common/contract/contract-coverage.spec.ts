@@ -171,7 +171,8 @@ describe('계약 커버리지', () => {
     // 퍼지 목록·기록·취소(사용자 결정 2026-12-11): 688 → 691.
     // 소모 조정 한 번에 등록 `close-adjustments:batch`(개편 ④b · 사용자 결정 2026-12-12): 691 → 692.
     // 통관번호 후보 고르기 PUT `purchase-order-lines/{id}/customs-clearance`(#1438 · 사용자 결정 2026-12-14): 692 → 693.
-    expect(registry.size).toBe(693);
+    // 모바일 릴리스 조회·APK 2건(omf-mes-client#2150): 693 → 695.
+    expect(registry.size).toBe(695);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
