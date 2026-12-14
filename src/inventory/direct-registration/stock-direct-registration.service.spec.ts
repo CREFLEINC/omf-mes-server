@@ -58,7 +58,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   let onApproved: ((t: unknown, id: bigint, actor: bigint, at: Date) => Promise<void>) | undefined;
   const approvals = {
     request: jest.fn(async () => ({ approvalRequestId: 501n })),
-    onFinalApproval: jest.fn((_type: string, handler: typeof onApproved) => { onApproved = handler; }),
+    onFinalApproval: jest.fn((_type: string, _target: string, handler: typeof onApproved) => { onApproved = handler; }),
   };
   const lots = { createWithin: jest.fn(async (): Promise<{ lot_id: bigint }> => ({ lot_id: 900n })) };
   const posting = { post: jest.fn(async () => ({})) };
@@ -97,9 +97,10 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
     expect(rowUpdates).toContainEqual({ approval_request_id: 501n });
   });
 
-  it('마지막 승인 후처리를 「재고 직접 등록」 결재 종류에 등록한다', () => {
+  it('마지막 승인 후처리를 「재고 직접 등록」 결재 종류 · 등록 한 건 대상에 등록한다', () => {
     const { approvals } = setup({});
-    expect(approvals.onFinalApproval).toHaveBeenCalledWith('STOCK_DIRECT_REGISTRATION', expect.any(Function));
+    expect(approvals.onFinalApproval)
+      .toHaveBeenCalledWith('STOCK_DIRECT_REGISTRATION', 'STOCK_DIRECT_REGISTRATION', expect.any(Function));
   });
 
   it('승인 반영 — 이미 반영된 등록이면 STATE_LOCKED 로 던져 승인째 되돌리고 LOT 을 만들지 않는다', async () => {

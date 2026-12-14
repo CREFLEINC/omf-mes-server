@@ -158,6 +158,30 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
       .query({ stockDirectRegistrationLinkFor: 999_999_999 }).set('Cookie', cookie).expect(404);
   });
 
+  it('#495 S-1 처리 이력은 품목 유형(쉼표로 여러 값)으로 걸러지고 상태 칩도 같은 범위로 센다', async () => {
+    const raw = await prisma.item.findUniqueOrThrow({ where: { item_id: BigInt(itemId) } });
+    const finished = await prisma.item.create({ data: {
+      item_code: `${PREFIX}-FG`, item_name: '직접등록검사제품', item_type_code: 'FINISHED', base_uom_id: raw.base_uom_id,
+      lot_controlled: true, negative_stock_allowed: false,
+    } });
+    await register({ quantity: 1 }).expect(201);
+    const product = { lotTypeCode: 'PRODUCTION', itemId: Number(finished.item_id), quantity: 1 };
+    await register(product).expect(201);
+    await register(product).expect(201);
+    const list = async (itemTypeCode: string): Promise<{ items: { itemId: number }[]; statusCounts: Record<string, number> }> =>
+      (await request(app.getHttpServer()).get('/api/inventory/stock-direct-registrations')
+        .query({ plantId: Number(plantId), itemTypeCode, size: 200 }).set('Cookie', cookie).expect(200)).body;
+
+    const products = await list('FINISHED,MERCHANDISE');
+    expect(products.items.map((row) => row.itemId)).toEqual([Number(finished.item_id), Number(finished.item_id)]);
+    expect(products.statusCounts).toEqual({ PENDING: 2, REJECTED: 0, POSTED: 0 });
+
+    // 앞 시험들의 자재 등록도 같은 공장에 있다 — 제품 품목이 하나도 섞이지 않는지만 본다.
+    const materials = await list('RAW_MATERIAL,SUBSIDIARY_MATERIAL,SEMI_FINISHED');
+    expect(materials.items.length).toBeGreaterThan(0);
+    expect(new Set(materials.items.map((row) => row.itemId))).toEqual(new Set([Number(raw.item_id)]));
+  });
+
   function body(over: Record<string, unknown>): Record<string, unknown> {
     return { lotTypeCode: 'MATERIAL', itemId, warehouseId, locationId, quantity: 1, reasonCode: 'OPENING_STOCK', ...over };
   }

@@ -1626,6 +1626,13 @@ const ENTITY_TYPES = [
     table: 'stock_direct_registration',
     idColumn: 'stock_direct_registration_id',
   },
+  // 엑셀 묶음(omf-all-around#495) — 결재 요청의 대상이다.
+  {
+    code: 'STOCK_DIRECT_REGISTRATION_BATCH',
+    schema: 'inventory',
+    table: 'stock_direct_registration_batch',
+    idColumn: 'stock_direct_registration_batch_id',
+  },
   {
     code: 'MAINTENANCE_ORDER',
     schema: 'maintenance',
