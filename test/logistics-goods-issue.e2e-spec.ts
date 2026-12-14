@@ -310,6 +310,30 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(ledger[0].to_location_id).toBeNull();
   });
 
+  /* 12-13 전 과정 점검 S-2 — 적치 전에 바로 내보내면 적치 일도 끝난다. 입고 API 가 라인마다 적치 지시를 세운다. */
+  const putawayOf = (goodsReceiptId: number) =>
+    prisma.putaway_task.findFirstOrThrow({ where: { goods_receipt_line: { goods_receipt_id: goodsReceiptId } } });
+
+  it('POST …:post — 입고 LOT 을 그 자리에서 다 내보내면 적치 지시가 닫히고, 다른 자리의 같은 LOT 지시는 그대로다', async () => {
+    const fixture = await stockedIssue(40, 40);
+    const elsewhere = await stock(fixture.lotId, 15, () => destinationLocationId);
+
+    await postIssue(fixture).expect(200);
+
+    expect(await putawayOf(fixture.goodsReceiptId)).toMatchObject({ status_code: 'CANCELLED' });
+    expect(await putawayOf(elsewhere.goodsReceiptId)).toMatchObject({ status_code: 'PENDING' });
+  });
+
+  it('POST …:post — 입고 LOT 을 일부 내보내면 적치 지시 수량이 남은 양으로 준다', async () => {
+    const fixture = await stockedIssue(30, 100);
+
+    await postIssue(fixture).expect(200);
+
+    const task = await putawayOf(fixture.goodsReceiptId);
+    expect(task.status_code).toBe('PENDING');
+    expect(task.task_qty.toNumber()).toBe(70);
+  });
+
   it('POST …:post — goods_issue_line.inventory_transaction_line_id 가 채워진다', async () => {
     const fixture = await stockedIssue();
 

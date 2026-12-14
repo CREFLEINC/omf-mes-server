@@ -8,6 +8,7 @@ import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock'
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { settlePutawayTasks } from '../putaway/putaway-settle';
 import { isDuplicateNo } from '../stock-reinstatement/stock-reinstatement.service';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from '../stock-transfer/stock-transfer-view';
 
@@ -193,6 +194,7 @@ export class LocationMoveService {
         data: { issue_transaction_line_id: ledgerLineId, receipt_transaction_line_id: ledgerLineId },
       });
     }
+    await settlePutawayTasks(tx, body.lines.map((line) => ({ lotId: BigInt(line.lotId), locationId: BigInt(line.fromLocationId) })), actor.appUserId);
     if (actor.terminalAudit !== undefined) {
       await recordTerminalWorkerAudit(tx, {
         actor: actor.terminalAudit, targetTypeCode: SOURCE_DOCUMENT_TYPE, targetId: transfer.stock_transfer_id, eventTypeCode: 'CREATE',

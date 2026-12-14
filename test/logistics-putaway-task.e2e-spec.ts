@@ -495,8 +495,8 @@ describe('적치 지시 조회 (e2e)', () => {
 
     it('보유 수량보다 많으면 400 NEGATIVE_BALANCE', async () => {
       const task = await freshTask(plainItemId, 10);
-      // 완료 «전»에 같은 하역장에서 기타출고를 먼저 낸다 — 가용이 4 로 준다.
-      await issueFromDock(task.receiptId, task.lotId, 6);
+      // 출고·위치 이동은 적치 지시를 남은 재고에 맞추므로(#1428) 맞춤이 없는 길로 하역장 재고만 4 로 줄인다.
+      await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(task.lotId), location_id: BigInt(dockId) }, data: { on_hand_qty: 4 } });
 
       const response = await callComplete(task.taskId, { actualLocationId: freeId }).expect(400);
 
