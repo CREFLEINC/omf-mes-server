@@ -7,7 +7,7 @@ import {
   PACKAGE_COUNT_MAX,
   QTY_SCALE,
   REASON_GROUP,
-  StockDirectRegistrationCreate,
+  CheckedRegistration,
   quantityOf,
 } from './stock-direct-registration-rules';
 
@@ -63,9 +63,9 @@ export interface BatchLineView {
   errors: ErrorItem[];
 }
 
-/** 검사한 줄 — 오류가 없으면 한 건 등록 본문(`registration`)으로 옮겨 둔다(묶음 등록이 그대로 쓴다). */
+/** 검사한 줄 — 오류가 없으면 한 건 등록의 검사 결과 모양(`registration`)으로 옮겨 둔다(묶음 등록이 그대로 표에 쓴다). */
 export interface CheckedBatchLine extends BatchLineView {
-  registration: StockDirectRegistrationCreate | null;
+  registration: CheckedRegistration | null;
 }
 
 export interface CheckedBatch {
@@ -101,7 +101,7 @@ export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatc
     itemTypeCodes: [...scope],
     reasonCode,
     remarks: input.remarks == null || input.remarks.trim() === '' ? null : input.remarks.trim(),
-    lines: input.lines.map((line, index) => checkLine(line, index, masters, scope, reasonCode)),
+    lines: input.lines.map((line, index) => checkLine(line, index, masters, scope, reasonCode, BigInt(input.plantId))),
   };
 }
 
@@ -156,6 +156,7 @@ function checkLine(
   masters: Masters,
   scope: ReadonlySet<string>,
   reasonCode: string,
+  plantId: bigint,
 ): CheckedBatchLine {
   const errors: ErrorItem[] = [];
   const required = (name: keyof BatchLineInput, value: string | null | undefined, label: string): string | null => {
@@ -220,14 +221,18 @@ function checkLine(
     ...view,
     registration: {
       lotTypeCode,
-      itemId: Number(item.item_id),
-      quantity: qty.toNumber(),
-      warehouseId: Number(warehouse.warehouse_id),
-      locationId: Number(location.location_id),
-      manufacturedOn: line.manufacturedOn ?? null,
-      packageUomId: pack === null ? null : Number(pack.packageUomId),
+      plantId,
+      itemId: item.item_id,
+      qty,
+      uomId: item.base_uom_id,
+      warehouseId: warehouse.warehouse_id,
+      locationId: location.location_id,
+      targetRoutingOperationId: null,
+      sourceProcessId: null,
+      manufacturedOn: line.manufacturedOn == null ? null : new Date(line.manufacturedOn),
+      packageUomId: pack?.packageUomId ?? null,
       packageCount: pack?.packageCount ?? null,
-      qtyPerPackage: pack === null ? null : pack.qtyPerPackage.toNumber(),
+      qtyPerPackage: pack?.qtyPerPackage ?? null,
       reasonCode,
       remarks: line.remarks == null || line.remarks.trim() === '' ? null : line.remarks.trim(),
     },

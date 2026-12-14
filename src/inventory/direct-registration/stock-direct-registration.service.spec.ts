@@ -37,7 +37,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   };
   const tx = {
     ...lookups,
-    $queryRaw: async () => [{ status_code: row.status_code, version_no: row.version_no }],
+    $queryRaw: async () => [{ status_code: row.status_code, version_no: row.version_no, stock_direct_registration_batch_id: null }],
     approval_request: { findFirst: async () => (seed.lastApproval === null ? null : { status_code: seed.lastApproval ?? 'APPROVED' }) },
     stock_direct_registration: {
       create: async (a: { data: Row }) => { rowCreates.push(a.data); return { stock_direct_registration_id: 11n }; },

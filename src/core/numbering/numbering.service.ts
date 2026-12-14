@@ -81,6 +81,8 @@ const DEFAULT_PREFIX: Record<string, string> = {
   RECYCLE_ENTRY: 'RC',
   // 재고 직접 등록(omf-all-around#376).
   STOCK_DIRECT_REGISTRATION: 'SDR',
+  // 재고 직접 등록 엑셀 묶음(omf-all-around#495).
+  STOCK_DIRECT_REGISTRATION_BATCH: 'SDB',
   /**
    * 규칙 미등재 — `SH-{YYYYMMDD}-{SEQ4}`.
    * ⚠ 계약 example `SH-2026-0813-0031` 은 형식이 다르다(`-{YYYY}-{MMDD}-`). 저장소 기본 패턴을

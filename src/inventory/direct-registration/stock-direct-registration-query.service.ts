@@ -11,6 +11,9 @@ import { STOCK_DIRECT_REGISTRATION, linkMessageKey } from './stock-direct-regist
 export interface StockDirectRegistrationView {
   stockDirectRegistrationId: number;
   registrationNo: string;
+  /** 엑셀 묶음(omf-all-around#495) — 한 건씩 올린 등록은 비어 있다. */
+  stockDirectRegistrationBatchId: number | null;
+  batchNo: string | null;
   plantId: number;
   lotTypeCode: string;
   itemId: number;
@@ -63,6 +66,8 @@ export interface StockDirectRegistrationQuery {
   lotTypeCode?: string;
   /** 등록 품목의 유형(쉼표로 여러 값) — 자재 · 제품 재고 관리 탭이 자기 범위만 본다(omf-all-around#495). */
   itemTypeCode?: string[] | string;
+  /** 엑셀 묶음의 줄만 — 묶음 상세의 줄 목록(omf-all-around#495). */
+  stockDirectRegistrationBatchId?: number;
   /** 처리 이력 상태 — 반영(POSTED)이 먼저, 아니면 가장 최근 결재 상태(화면 칩과 같은 계산). */
   statusCode?: string;
   registrationNo?: string;
@@ -85,6 +90,7 @@ export type StockDirectRegistrationList = PagedResponse<StockDirectRegistrationV
 
 interface Row {
   stock_direct_registration_id: bigint; registration_no: string; plant_id: bigint; lot_type_code: string;
+  stock_direct_registration_batch_id: bigint | null; batch_no: string | null;
   item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; uom_id: bigint; uom_code: string;
   warehouse_id: bigint | null; warehouse_code: string | null; warehouse_name: string | null;
   location_id: bigint | null; location_code: string | null;
@@ -104,10 +110,13 @@ const ERP_MESSAGE_STATUS = Prisma.sql`(SELECT im.status_code FROM integration.in
                            ${linkMessageKey(IF_WO_CLOSE, '')} || r.registration_no)
   ORDER BY im.integration_message_id DESC LIMIT 1)`;
 
-const LAST_APPROVAL = Prisma.sql`(SELECT ar.status_code FROM app.approval_request ar
-  WHERE ar.target_type_code = ${STOCK_DIRECT_REGISTRATION} AND ar.target_id = r.stock_direct_registration_id
-    AND ar.approval_type_code = ${STOCK_DIRECT_REGISTRATION}
-  ORDER BY ar.approval_request_id DESC LIMIT 1)`;
+/** 묶음 줄은 묶음의 결재 요청 하나를 가리킨다(`approval_request_id`) — 묶음은 다시 상신하지 않아 그 요청이 마지막이다. */
+const LAST_APPROVAL = Prisma.sql`(CASE WHEN r.stock_direct_registration_batch_id IS NOT NULL
+  THEN (SELECT ar.status_code FROM app.approval_request ar WHERE ar.approval_request_id = r.approval_request_id)
+  ELSE (SELECT ar.status_code FROM app.approval_request ar
+         WHERE ar.target_type_code = ${STOCK_DIRECT_REGISTRATION} AND ar.target_id = r.stock_direct_registration_id
+           AND ar.approval_type_code = ${STOCK_DIRECT_REGISTRATION}
+         ORDER BY ar.approval_request_id DESC LIMIT 1) END)`;
 
 const ROW_STATUS = Prisma.sql`(CASE WHEN r.status_code = 'POSTED' THEN 'POSTED' ELSE ${LAST_APPROVAL} END)`;
 
@@ -125,7 +134,8 @@ const FROM = Prisma.sql`FROM inventory.stock_direct_registration r
   LEFT JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = r.purchase_order_line_id
   LEFT JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
   LEFT JOIN planning.production_order pdo ON pdo.production_order_id = r.production_order_id
-  LEFT JOIN app.app_user au ON au.app_user_id = r.created_by`;
+  LEFT JOIN app.app_user au ON au.app_user_id = r.created_by
+  LEFT JOIN inventory.stock_direct_registration_batch sb ON sb.stock_direct_registration_batch_id = r.stock_direct_registration_batch_id`;
 
 @Injectable()
 export class StockDirectRegistrationQueryService {
@@ -145,6 +155,7 @@ export class StockDirectRegistrationQueryService {
     const itemId = id(query.itemId);
     const warehouseId = id(query.warehouseId);
     const locationId = id(query.locationId);
+    const batchId = id(query.stockDirectRegistrationBatchId);
     const itemTypes = codeList(query.itemTypeCode);
     const base = Prisma.sql`WHERE TRUE
       ${query.plantId === undefined ? Prisma.empty : Prisma.sql`AND r.plant_id = ${BigInt(query.plantId)}`}
@@ -154,6 +165,7 @@ export class StockDirectRegistrationQueryService {
       ${itemId === undefined ? Prisma.empty : Prisma.sql`AND r.item_id = ${itemId}`}
       ${warehouseId === undefined ? Prisma.empty : Prisma.sql`AND r.warehouse_id = ${warehouseId}`}
       ${locationId === undefined ? Prisma.empty : Prisma.sql`AND r.location_id = ${locationId}`}
+      ${batchId === undefined ? Prisma.empty : Prisma.sql`AND r.stock_direct_registration_batch_id = ${batchId}`}
       ${lotNo === undefined ? Prisma.empty : Prisma.sql`AND l.lot_no ILIKE ${lotNo}`}`;
     const where = query.statusCode === undefined ? base : Prisma.sql`${base} AND ${ROW_STATUS} = ${query.statusCode}`;
     const order = query.sort === 'createdAt,asc'
@@ -188,7 +200,8 @@ export class StockDirectRegistrationQueryService {
          AND s.step_no = (SELECT min(s2.step_no) FROM app.approval_step s2
                            WHERE s2.approval_request_id = ar.approval_request_id AND s2.decision_code IS NULL))`;
     return this.prisma.$queryRaw<Row[]>`
-      SELECT r.stock_direct_registration_id, r.registration_no, r.plant_id, r.lot_type_code,
+      SELECT r.stock_direct_registration_id, r.registration_no, r.stock_direct_registration_batch_id, sb.batch_no,
+             r.plant_id, r.lot_type_code,
              r.item_id, i.item_code, i.item_name, r.qty, r.uom_id, u.uom_code,
              r.warehouse_id, w.warehouse_code, w.warehouse_name, r.location_id, lc.location_code,
              r.target_routing_operation_id, ro.operation_seq AS target_operation_seq, tp.process_name AS target_process_name,
@@ -210,6 +223,8 @@ function view(row: Row): StockDirectRegistrationView {
   return {
     stockDirectRegistrationId: Number(row.stock_direct_registration_id),
     registrationNo: row.registration_no,
+    stockDirectRegistrationBatchId: num(row.stock_direct_registration_batch_id),
+    batchNo: row.batch_no,
     plantId: Number(row.plant_id),
     lotTypeCode: row.lot_type_code,
     itemId: Number(row.item_id),
