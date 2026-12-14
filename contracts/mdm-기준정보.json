@@ -10299,7 +10299,7 @@
      "integration"
     ],
     "summary": "외자 발주의 통관번호 받아오기",
-    "description": "「ERP 연동 현황·이력 > 구매 발주」의 [통관번호 받아오기]. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
+    "description": "「ERP 연동 현황·이력 > 구매 발주」와 「입고 관리」(W-01-09)의 [통관번호 받아오기]. 취소 안 된 라인마다 ERP 함수(ERP_CC_FUNCTION)를 불러 통관번호가 하나면 그 라인에 적는다(PurchaseOrderLine.erpCustomsClearance*). 없거나 여럿이면 라인을 그대로 둔다. 구매입고를 ERP 로 보낼 때도 적어 둔 값이 없으면 같은 함수를 부른다. 근거: 서버 선행 · 장부 P-143",
     "security": [
      {
       "omfSession": []
@@ -10337,7 +10337,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10)",
+      "description": "권한 없음 — 연계 메시지 일괄 재처리와 같은 권한(W-06-10) 또는 입고 관리(W-01-09)",
       "content": {
        "application/json": {
         "schema": {
