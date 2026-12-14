@@ -1,8 +1,11 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { OutboxService } from '../../core/outbox';
+import { CUSTOMS_LOOKUP, CustomsClearances, CustomsLookup } from '../../integration/erp/customs-clearance';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CustomsPrecheck, askCustoms, assertCustomsFilled } from './inbound-lot-customs';
 import { enqueueInboundLotReceipt } from './inbound-lot-erp';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { FinalizeBlockerCode, assertVersion, finalizeFactsOf, inboundLotFinalized } from './inbound-lot-finalizable';
@@ -39,9 +42,24 @@ const BLOCKER_MESSAGE: Record<FinalizeBlockerCode, string> = {
  */
 @Injectable()
 export class InboundLotFinalizeService {
-  constructor(private readonly outbox: OutboxService) {}
+  private readonly clearances: CustomsClearances;
 
-  async finalize(tx: Prisma.TransactionClient, inboundLotId: number, body: InboundLotFinalize, appUserId: number): Promise<InboundLotView> {
+  constructor(
+    private readonly outbox: OutboxService,
+    private readonly prisma: PrismaService,
+    @Inject(CUSTOMS_LOOKUP) lookup: CustomsLookup | null,
+  ) {
+    this.clearances = new CustomsClearances(prisma, lookup);
+  }
+
+  /** 최종 마감 전에(트랜잭션 밖) 외자 P/O 라인의 빈 통관번호를 ERP 에 묻는다 — 하나면 적는다(사용자 결정 2026-12-14). */
+  askCustoms(inboundLotId: number): Promise<CustomsPrecheck> {
+    return askCustoms(this.prisma, this.clearances, BigInt(inboundLotId));
+  }
+
+  async finalize(
+    tx: Prisma.TransactionClient, inboundLotId: number, body: InboundLotFinalize, appUserId: number, customs: CustomsPrecheck,
+  ): Promise<InboundLotView> {
     const id = BigInt(inboundLotId);
     const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
       SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id
@@ -73,6 +91,8 @@ export class InboundLotFinalizeService {
         scope: 'screen' as const, code: blocker.code, message: `${BLOCKER_MESSAGE[blocker.code]} — ${blocker.lotNos.join(', ')}`, lotNos: blocker.lotNos,
       })), { blockers });
     }
+    // 외자 P/O 라인에 통관번호가 없으면 ERP 구매입고를 보낼 수 없다 — 최종 마감에서 막고 줄마다 안내한다(사용자 결정 2026-12-14).
+    await assertCustomsFilled(tx, locked.inbound_receipt_line_id, customs);
     const line = await tx.inbound_receipt_line.findUniqueOrThrow({
       where: { inbound_receipt_line_id: locked.inbound_receipt_line_id },
       select: { received_qty: true, inbound_receipt_po_allocation: { select: { purchase_order_line_id: true, allocated_qty: true } } },

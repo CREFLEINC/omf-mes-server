@@ -81,6 +81,23 @@ export class CustomsClearances {
     return { result: 'SAVED', clearance };
   }
 
+  /**
+   * 사람이 고른 통관번호를 라인에 적는다 — 지금 ERP 가 그 라인에 주는 값 중 하나여야 한다. 이미 적힌 값도 바꾼다(사용자 2026-12-14).
+   * 이미 보낸 구매입고의 번호는 그대로다.
+   */
+  async choose(line: CustomsLine, chosen: CustomsClearance): Promise<'SAVED' | 'NOT_CANDIDATE'> {
+    if (this.lookup === null) throw new Error('ERP 통관번호 함수(ERP_CC_FUNCTION)가 설정되지 않았다');
+    const poNo = line.purchase_order.erp_purchase_order_no;
+    if (poNo === null) throw new Error(`발주 라인 ${line.purchase_order_line_id} 는 ERP 발주가 아니다`);
+    const found = await this.lookup.find(poNo, line.line_no);
+    if (!found.some((row) => row.no === chosen.no && row.seq === chosen.seq)) return 'NOT_CANDIDATE';
+    await this.prisma.purchase_order_line.update({
+      where: { purchase_order_line_id: line.purchase_order_line_id },
+      data: { erp_customs_clearance_no: chosen.no, erp_customs_clearance_seq: chosen.seq, erp_customs_clearance_fetched_at: new Date() },
+    });
+    return 'SAVED';
+  }
+
   /** 구매입고 행에 실을 값. 외자인데 하나로 정하지 못하면 던진다 — 그 메시지만 실패로 남고 재처리한다. */
   async forReceipt(line: CustomsLine): Promise<CustomsClearance> {
     if (line.purchase_order.erp_order_type_code !== IMPORT_ORDER_TYPE) return BLANK;

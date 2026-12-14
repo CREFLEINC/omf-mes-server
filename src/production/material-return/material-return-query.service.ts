@@ -18,9 +18,18 @@ import { RETURN_MESSAGES } from './material-return.constants';
 import { loadReturnLots } from './return-lots';
 import { lotReturnRoom } from './return-room';
 import { loadItemRooms } from './return-room-load';
-import { returnWorkOrderLots, returnWorkOrders } from './return-work-orders';
+import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders } from './return-work-orders';
 
 interface ItemRef { itemId: number; itemCode: string; itemName: string }
+
+interface LotFact {
+  lot_id: bigint; lot_no: string;
+  item: { item_id: bigint; item_code: string; item_name: string };
+  uom: { uom_id: bigint; uom_code: string; decimal_scale: number };
+}
+
+/** W/O 로 찾기의 품목 여지 계산을 한 번에 몇 W/O 씩 돌릴지 — DB 연결(기본 풀)을 다 쓰지 않을 만큼. */
+const ROOM_CONCURRENCY = 8;
 
 /** 계약 `MaterialReturnWorkOrder`(§2). */
 export interface MaterialReturnWorkOrder {
@@ -85,23 +94,44 @@ export class MaterialReturnQueryService {
    * LOT 스캔(§1) — 반납할 수 있으면 품목·반납 가능 양·귀속될 W/O·출고 생산창고. `plantId` 가 있으면(단말) 그 공장 LOT 만 찾는다.
    * 없으면 404, 반납 대상이 아니면 400 NOT_RETURNABLE, 남은 양이 없으면 400 NOTHING_TO_RETURN — 화면은 문구를 그대로 보인다.
    */
-  /** W/O 로 찾기 목록(§2) — 최종 마감 W/O 도 `finalized` 로 보인다. */
+  /**
+   * W/O 로 찾기 목록(§2) — 최종 마감 W/O 도 `finalized` 로 보인다.
+   * ⭐ W/O 의 자재 LOT(§3)과 같은 셈으로 거른다(#489) — 실적으로 다 써서 받는 상한이 0 인 LOT 만 남은 W/O 는 빠지고,
+   *    LOT 수·미발행 수·나간 자재 요약도 그 LOT 들로 센다. 거른 뒤에 쪽을 나눈다.
+   */
   async workOrders(plantId: bigint | null, query: { q?: string; page?: number; size?: number }): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
-    const { rows, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), page);
-    const finalized = await this.finalClose.finalizedWorkOrders(this.prisma, rows.map((row) => row.work_order_id));
-    const items = rows.map((row) => ({
-      workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no,
-      item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
-      processName: row.process_name, lineName: row.line_name, processNameVi: row.process_name_vi, lineNameVi: row.line_name_vi,
-      lastIssuedAt: row.last_issued_at.toISOString(),
-      finalized: finalized.has(row.work_order_id), returnableLotCount: Number(row.lot_count), unprintedLotCount: unprinted.get(row.work_order_id) ?? 0,
-      returnableMaterial: {
-        item: { itemId: Number(row.material_item_id), itemCode: row.material_item_code, itemName: row.material_item_name },
-        otherItemCount: Number(row.material_item_count) - 1,
-      },
-    }));
-    return pagedResponse(items, rows.length === 0 ? 0 : Number(rows[0].total), page);
+    // 후보 W/O·그 LOT·미발행·LOT 정보는 한 번에 읽고, 품목 여지(실적으로 쓴 양)만 W/O 마다 센다(#489).
+    const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim());
+    const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
+    const byWorkOrder = new Map<bigint, OpenReturnLot[]>();
+    for (const lot of lots) byWorkOrder.set(lot.work_order_id, [...(byWorkOrder.get(lot.work_order_id) ?? []), lot]);
+    const open: { row: WorkOrderRow; lots: MaterialReturnWorkOrderLot[] }[] = [];
+    for (let at = 0; at < rows.length; at += ROOM_CONCURRENCY) {
+      const chunk = await Promise.all(rows.slice(at, at + ROOM_CONCURRENCY).map(async (row) => ({
+        row, lots: await this.returnableLots(row.work_order_id, byWorkOrder.get(row.work_order_id) ?? [], facts, unprinted),
+      })));
+      open.push(...chunk.filter((entry) => entry.lots.length > 0));
+    }
+    // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각으로 다시 줄 세운다 — 같으면 W/O id 역순.
+    const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
+    open.sort((a, b) => lastIssuedAt(b.lots).localeCompare(lastIssuedAt(a.lots)) || (a.row.work_order_id < b.row.work_order_id ? 1 : -1));
+    const shown = open.slice(page.skip, page.skip + page.take);
+    const finalized = await this.finalClose.finalizedWorkOrders(this.prisma, shown.map(({ row }) => row.work_order_id));
+    const items = shown.map(({ row, lots }) => {
+      // 나간 자재 요약 — 가장 최근 출고 LOT 의 자재 품목(같으면 품목 코드 오름차순 첫 품목)과 서로 다른 자재 품목 수.
+      const top = [...lots].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || a.item.itemCode.localeCompare(b.item.itemCode))[0];
+      return {
+        workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no,
+        item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
+        processName: row.process_name, lineName: row.line_name, processNameVi: row.process_name_vi, lineNameVi: row.line_name_vi,
+        lastIssuedAt: lastIssuedAt(lots),
+        finalized: finalized.has(row.work_order_id), returnableLotCount: lots.length,
+        unprintedLotCount: lots.filter((lot) => lot.labelUnprinted).length,
+        returnableMaterial: { item: top.item, otherItemCount: new Set(lots.map((lot) => lot.item.itemId)).size - 1 },
+      };
+    });
+    return pagedResponse(items, open.length, page);
   }
 
   /** W/O 의 자재 LOT(§3) — 없는 W/O(단말이면 단말 공장 밖 라인의 W/O 도)는 404. */
@@ -113,29 +143,41 @@ export class MaterialReturnQueryService {
       throw new NotFoundException('W/O 를 찾을 수 없습니다.');
     }
     const { lots, unprinted } = await returnWorkOrderLots(this.prisma, plantId, BigInt(workOrderId));
-    const facts = await this.prisma.lot.findMany({
-      where: { lot_id: { in: lots.map((lot) => lot.lot_id) } },
+    const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
+    return { items: await this.returnableLots(BigInt(workOrderId), lots, facts, unprinted) };
+  }
+
+  private async lotFacts(lotIds: readonly bigint[]): Promise<Map<bigint, LotFact>> {
+    const facts = lotIds.length === 0 ? [] : await this.prisma.lot.findMany({
+      where: { lot_id: { in: [...lotIds] } },
       select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true, decimal_scale: true } } },
     });
-    const byId = new Map(facts.map((lot) => [lot.lot_id, lot]));
-    const rooms = await loadItemRooms(this.prisma, BigInt(workOrderId), facts.map((lot) => lot.item.item_id));
-    return {
-      items: lots.flatMap((lot) => {
-        const fact = byId.get(lot.lot_id);
-        if (fact === undefined) throw new Error(`LOT ${lot.lot_id} 를 다시 읽지 못했다`);
-        // 실적으로 다 쓴 LOT 은 뺀다 — 고르면 반납할 양이 0 이다.
-        const { returnable, suggested } = lotReturnRoom(lot.returnable, rooms.get(fact.item.item_id) ?? null, fact.uom.decimal_scale);
-        if (returnable.lessThanOrEqualTo(0)) return [];
-        return [{
-          lotId: Number(lot.lot_id), lotNo: fact.lot_no,
-          item: { itemId: Number(fact.item.item_id), itemCode: fact.item.item_code, itemName: fact.item.item_name },
-          uom: { uomId: Number(fact.uom.uom_id), uomCode: fact.uom.uom_code, decimalScale: fact.uom.decimal_scale },
-          goodsIssueLineId: Number(lot.goods_issue_line_id), issuedAt: lot.issued_at.toISOString(),
-          issueQty: Number(lot.issue_qty), returnableQty: returnable.toNumber(), suggestedQty: suggested.toNumber(),
-          labelUnprinted: unprinted.has(lot.lot_id),
-        }];
-      }),
+    return new Map(facts.map((lot) => [lot.lot_id, lot]));
+  }
+
+  /** W/O 가 가진 LOT 을 품목 여지로 잘라 낸다 — 실적으로 다 쓴 LOT 은 뺀다(고르면 반납할 양이 0 이다). */
+  private async returnableLots(
+    workOrderId: bigint, lots: readonly OpenReturnLot[], facts: Map<bigint, LotFact>, unprinted: ReadonlySet<bigint>,
+  ): Promise<MaterialReturnWorkOrderLot[]> {
+    const fact = (lotId: bigint) => {
+      const found = facts.get(lotId);
+      if (found === undefined) throw new Error(`LOT ${lotId} 를 다시 읽지 못했다`);
+      return found;
     };
+    const rooms = await loadItemRooms(this.prisma, workOrderId, lots.map((lot) => fact(lot.lot_id).item.item_id));
+    return lots.flatMap((lot) => {
+      const { lot_no, item, uom } = fact(lot.lot_id);
+      const { returnable, suggested } = lotReturnRoom(lot.returnable, rooms.get(item.item_id) ?? null, uom.decimal_scale);
+      if (returnable.lessThanOrEqualTo(0)) return [];
+      return [{
+        lotId: Number(lot.lot_id), lotNo: lot_no,
+        item: { itemId: Number(item.item_id), itemCode: item.item_code, itemName: item.item_name },
+        uom: { uomId: Number(uom.uom_id), uomCode: uom.uom_code, decimalScale: uom.decimal_scale },
+        goodsIssueLineId: Number(lot.goods_issue_line_id), issuedAt: lot.issued_at.toISOString(),
+        issueQty: Number(lot.issue_qty), returnableQty: returnable.toNumber(), suggestedQty: suggested.toNumber(),
+        labelUnprinted: unprinted.has(lot.lot_id),
+      }];
+    });
   }
 
   /**
