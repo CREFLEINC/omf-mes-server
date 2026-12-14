@@ -25,7 +25,7 @@ type RequestSeed = {
 };
 type Seed = {
   routes?: RouteSeed[];
-  request?: { status_code: string; version_no: number };
+  request?: { status_code: string; version_no: number } & Partial<Pick<RequestSeed, 'approval_type_code' | 'target_type_code' | 'target_id'>>;
   steps?: StepSeed[];
   requests?: RequestSeed[];
 };
@@ -447,10 +447,12 @@ describe('ApprovalService', () => {
     it('마지막 승인 후처리 — 등록한 결재 종류의 «마지막» 승인에서만 같은 트랜잭션으로 부른다(#376)', async () => {
       const withHook = new ApprovalService(new DocumentStateService(), NOTIFIER);
       const calls: [unknown, bigint, bigint][] = [];
-      withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async (t, targetId, actor) => {
+      withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', 'STOCK_DIRECT_REGISTRATION', async (t, targetId, actor) => {
         calls.push([t, targetId, actor]);
       });
-      const request = { status_code: 'PENDING', approval_type_code: 'STOCK_DIRECT_REGISTRATION', target_id: 11n };
+      const request = {
+        status_code: 'PENDING', approval_type_code: 'STOCK_DIRECT_REGISTRATION', target_type_code: 'STOCK_DIRECT_REGISTRATION', target_id: 11n,
+      };
       const middle = fake({ request: { ...request, version_no: 3 }, steps: [pending(1, KIM), pending(2, LEE)] });
       const last = fake({
         request: { ...request, version_no: 4 },
@@ -463,7 +465,28 @@ describe('ApprovalService', () => {
       expect(calls).toHaveLength(0);
       await withHook.approve(last.tx, REQUEST_ID, 4, LEE);
       expect(calls).toEqual([[last.tx, 11n, LEE]]);
-      expect(() => withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', async () => undefined)).toThrow(/이미 있다/);
+      expect(() => withHook.onFinalApproval('STOCK_DIRECT_REGISTRATION', 'STOCK_DIRECT_REGISTRATION', async () => undefined))
+        .toThrow(/이미 있다/);
+    });
+
+    it('같은 결재 종류라도 대상 유형이 다르면 그 대상의 후처리만 부른다 — 한 결재선을 등록 한 건 · 엑셀 묶음이 나눠 쓴다(#495)', async () => {
+      const withHooks = new ApprovalService(new DocumentStateService(), NOTIFIER);
+      const calls: string[] = [];
+      withHooks.onFinalApproval('STOCK_DIRECT_REGISTRATION', 'STOCK_DIRECT_REGISTRATION', async () => { calls.push('single'); });
+      withHooks.onFinalApproval('STOCK_DIRECT_REGISTRATION', 'STOCK_DIRECT_REGISTRATION_BATCH', async (_t, targetId) => {
+        calls.push(`batch:${targetId}`);
+      });
+      const { tx } = fake({
+        request: {
+          status_code: 'PENDING', version_no: 3, approval_type_code: 'STOCK_DIRECT_REGISTRATION',
+          target_type_code: 'STOCK_DIRECT_REGISTRATION_BATCH', target_id: 7n,
+        },
+        steps: [pending(1, KIM)],
+      });
+
+      await withHooks.approve(tx, REQUEST_ID, 3, KIM);
+
+      expect(calls).toEqual(['batch:7']);
     });
 
     it('반려 — 마지막 단계가 아니어도 한 단계 반려로 요청이 REJECTED 가 된다(J-6)', async () => {

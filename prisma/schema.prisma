@@ -4719,9 +4719,35 @@ model stock_direct_registration {
   production_order_id          BigInt?
   linked_at                    DateTime? @db.Timestamptz(6)
   linked_by                    BigInt?
+  /// 엑셀 묶음(omf-all-around#495) — 차 있으면 결재 · 반영은 묶음 단위다.
+  stock_direct_registration_batch_id BigInt?
 
   @@index([plant_id, created_at(sort: Desc)], map: "ix_stock_direct_registration_plant")
   @@index([lot_id], map: "ix_stock_direct_registration_lot")
+  @@index([stock_direct_registration_batch_id], map: "ix_stock_direct_registration_batch")
+  @@schema("inventory")
+}
+
+/// 재고 직접 등록 엑셀 묶음(omf-all-around#495) — 등록 N건 · 결재 요청 1건.
+model stock_direct_registration_batch {
+  stock_direct_registration_batch_id BigInt    @id @default(autoincrement())
+  batch_no                           String    @unique(map: "uq_stock_direct_registration_batch_no") @db.VarChar(100)
+  plant_id                           BigInt
+  item_type_codes                    String[]  @db.VarChar(50)
+  reason_code                        String    @db.VarChar(50)
+  remarks                            String?   @db.VarChar(500)
+  line_count                         Int
+  status_code                        String    @db.VarChar(50)
+  approval_request_id                BigInt?
+  posted_at                          DateTime? @db.Timestamptz(6)
+  posted_by                          BigInt?
+  created_at                         DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                         BigInt?
+  updated_at                         DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by                         BigInt?
+  version_no                         Int       @default(1)
+
+  @@index([plant_id, created_at(sort: Desc)], map: "ix_stock_direct_registration_batch_plant")
   @@schema("inventory")
 }
 
