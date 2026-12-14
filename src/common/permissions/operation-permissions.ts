@@ -11,6 +11,9 @@ export const LOGIN_ONLY_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /app/dashboard-item-group-defects',
   'GET /app/dashboard-equipment-detail',
   'GET /app/dashboard-quality-lots',
+  // 모바일 릴리스의 403은 단말 유형에 대한 응답이다. 계정 세션에는 컨트롤러가 401을 반환한다.
+  'GET /app/mobile-releases/latest',
+  'GET /app/mobile-releases/latest/apk',
 ]);
 
 /**
