@@ -3,11 +3,14 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { loadStockUomTable, materialRequirements, stockUomLines } from '../../core/bom';
-import { availableQty } from '../../core/material-issue/planned-stock';
+import { availableQty, plannedLines } from '../../core/material-issue/planned-stock';
 import { plantInProcessWarehouses, plantProductionWarehouses } from '../../core/material-issue/production-warehouse';
 import { localDate } from '../production-plan/plan-window';
 
 const MATERIAL_WAREHOUSE = 'MATERIAL';
+/** 창고 보충 요청은 같은 창고들 사이에서 옮길 뿐이라 앞선 출고 예정에 넣지 않는다. */
+const WORK_ORDER_REQUEST = 'WORK_ORDER';
+const ZERO = new Prisma.Decimal(0);
 
 export interface MaterialAvailabilityBody {
   plantId: number;
@@ -27,6 +30,7 @@ export interface MaterialAvailabilityLine {
   stockUomCode: string;
   requiredStockQty: number | null;
   availableQty: number;
+  plannedIssueQty: number;
   statusCode: MaterialAvailabilityStatus;
 }
 
@@ -37,6 +41,7 @@ export interface MaterialAvailabilityLine {
  * 출고 기준 소요량과 어긋나지 않게. 가용은 피킹이 집을 수 있는 잔액 합(`availableQty`)이고, 다른 계획의
  * 출고 예정은 빼지 않는다(이슈 결정 3). 창고는 공장의 자재창고와 생산창고(`plantProductionWarehouses`), 그리고 재공창고다 —
  * 재공에 있는 반제품은 출고 없이 바로 투입되므로 쓸 수 있는 양이다(사용자 결정 2026-12-08).
+ * 같은 창고들에서 앞선 W/O 출고 요청이 아직 가져가지 않은 양은 따로 싣는다 — 판정에는 넣지 않는다(사용자 결정 2026-12-15).
  */
 export async function materialAvailability(
   client: Prisma.TransactionClient,
@@ -77,9 +82,9 @@ export async function materialAvailability(
   }
 
   const itemIds = [...new Set(components.map((row) => row.component_item_id))];
-  const [table, available] = await Promise.all([
+  const [table, { available, planned }] = await Promise.all([
     loadStockUomTable(client, itemIds, localDate(new Date(), plant.timezone_code)),
-    plantAvailable(client, plantId, itemIds),
+    plantStock(client, plantId, itemIds),
   ]);
 
   const uomCode = (uomId: bigint) => table.uoms.get(uomId)?.code ?? '';
@@ -97,7 +102,7 @@ export async function materialAvailability(
       };
       const [{ bomQty, conversion }] = stockUomLines(table, [required]);
       const stockQty = conversion.stockQty;
-      const free = available.get(component.component_item_id) ?? new Prisma.Decimal(0);
+      const free = available.get(component.component_item_id) ?? ZERO;
       return {
         bomComponentId: request.bomComponentId,
         quantity: request.quantity,
@@ -109,14 +114,20 @@ export async function materialAvailability(
         stockUomCode: uomCode(conversion.stockUomId),
         requiredStockQty: stockQty?.toNumber() ?? null,
         availableQty: free.toNumber(),
+        plannedIssueQty: (planned.get(component.component_item_id) ?? ZERO).toNumber(),
         statusCode: stockQty === null ? 'NOT_COMPARABLE' : free.gte(stockQty) ? 'ENOUGH' : 'SHORT',
       };
     }),
   };
 }
 
-/** 공장 자재창고 + 생산창고 + 재공창고의 품목별 쓸 수 있는 잔액 합(보류·불량 제외). 창고가 없으면 묻지 않는다. */
-async function plantAvailable(client: Prisma.TransactionClient, plantId: bigint, itemIds: bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
+/**
+ * 공장 자재창고 + 생산창고 + 재공창고의 품목별 쓸 수 있는 잔액 합(보류·불량 제외)과, 그 창고들이 출발지인 W/O 출고 요청의 예정 합.
+ * 창고가 없으면 묻지 않는다.
+ */
+async function plantStock(
+  client: Prisma.TransactionClient, plantId: bigint, itemIds: bigint[],
+): Promise<{ available: Map<bigint, Prisma.Decimal>; planned: Map<bigint, Prisma.Decimal> }> {
   const [materialWarehouses, productionWarehouses, inProcessWarehouses] = await Promise.all([
     client.warehouse.findMany({
       where: { plant_id: plantId, is_active: true, warehouse_type_code: MATERIAL_WAREHOUSE },
@@ -127,10 +138,16 @@ async function plantAvailable(client: Prisma.TransactionClient, plantId: bigint,
   ]);
   const warehouseIds = [...new Set([...materialWarehouses.map((row) => row.warehouse_id), ...productionWarehouses, ...inProcessWarehouses])];
   const available = new Map<bigint, Prisma.Decimal>();
-  if (warehouseIds.length === 0) return available;
-  for (const [key, qty] of await availableQty(client, warehouseIds, itemIds)) {
+  const planned = new Map<bigint, Prisma.Decimal>();
+  if (warehouseIds.length === 0) return { available, planned };
+  const [stock, lines] = await Promise.all([
+    availableQty(client, warehouseIds, itemIds),
+    plannedLines(client, { warehouseIds, itemIds, requestTypeCode: WORK_ORDER_REQUEST }),
+  ]);
+  for (const [key, qty] of stock) {
     const itemId = BigInt(key.split(':')[1]);
-    available.set(itemId, (available.get(itemId) ?? new Prisma.Decimal(0)).plus(qty));
+    available.set(itemId, (available.get(itemId) ?? ZERO).plus(qty));
   }
-  return available;
+  for (const line of lines) planned.set(line.itemId, (planned.get(line.itemId) ?? ZERO).plus(line.plannedQty));
+  return { available, planned };
 }

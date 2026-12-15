@@ -56,8 +56,28 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
       ),
     },
     inventory_balance: { groupBy },
+    // 앞선 W/O 출고 요청 — 수지 두 줄(5 중 1 집음 · 2), 넘김 없음.
+    material_issue_request_line: {
+      findMany: jest.fn(async () => [
+        planned(1n, 101n, 5, [1]),
+        planned(2n, 101n, 2, []),
+      ]),
+    },
   };
-  return db as unknown as Prisma.TransactionClient & { inventory_balance: { groupBy: jest.Mock } };
+  return db as unknown as Prisma.TransactionClient & {
+    inventory_balance: { groupBy: jest.Mock };
+    material_issue_request_line: { findMany: jest.Mock };
+  };
+}
+
+function planned(lineId: bigint, itemId: bigint, requested: number, picked: number[]) {
+  return {
+    material_issue_request_line_id: lineId,
+    item_id: itemId,
+    requested_qty: d(requested),
+    material_issue_request: { material_issue_request_id: lineId, source_warehouse_id: 20n, issue_work_date: null, work_order_id: null },
+    picking_line: picked.map((qty) => ({ picked_qty: d(qty) })),
+  };
 }
 
 const body = {
@@ -95,12 +115,26 @@ describe('materialAvailability', () => {
     expect(items[1]).toMatchObject({ requiredStockQty: null, availableQty: 999, statusCode: 'NOT_COMPARABLE' });
   });
 
+  it('같은 창고들이 출발지인 앞선 W/O 출고 요청의 남은 양을 따로 싣고, 판정에는 넣지 않는다', async () => {
+    const db = fakeDb();
+    const { items } = await materialAvailability(db, body, null);
+
+    expect(items[0]).toMatchObject({ availableQty: 4.5, plannedIssueQty: 6, statusCode: 'ENOUGH' });
+    expect(items[1]).toMatchObject({ plannedIssueQty: 0 });
+    // 창고 보충 요청은 같은 창고들 사이에서 옮길 뿐이라 묻지 않는다.
+    expect(db.material_issue_request_line.findMany.mock.calls[0][0].where.material_issue_request).toMatchObject({
+      request_type_code: 'WORK_ORDER',
+      source_warehouse_id: { in: [10n, 20n] },
+    });
+  });
+
   it('창고가 없으면 재고를 묻지 않고 가용 0', async () => {
     const db = fakeDb({ warehouses: [], productionWarehouses: [] });
     const { items } = await materialAvailability(db, body, null);
 
     expect(db.inventory_balance.groupBy).not.toHaveBeenCalled();
-    expect(items[1]).toMatchObject({ availableQty: 0, statusCode: 'SHORT' });
+    expect(db.material_issue_request_line.findMany).not.toHaveBeenCalled();
+    expect(items[1]).toMatchObject({ availableQty: 0, plannedIssueQty: 0, statusCode: 'SHORT' });
   });
 
   it('없는 공장·구성 행은 400, 범위 밖 공장은 403', async () => {

@@ -158,12 +158,13 @@ export function distributeShortage(excess: Prisma.Decimal, lines: readonly Plann
 /** 줄 단위 예정. `warehouseIds` 를 비우면 공장의 모든 출발 창고다(`plantId` 필수). */
 export async function plannedLines(
   db: Prisma.TransactionClient,
-  scope: { warehouseIds?: bigint[]; plantId?: bigint; itemIds?: bigint[] },
+  scope: { warehouseIds?: bigint[]; plantId?: bigint; itemIds?: bigint[]; requestTypeCode?: string },
 ): Promise<PlannedLine[]> {
   const rows = await db.material_issue_request_line.findMany({
     where: {
       ...(scope.itemIds === undefined ? {} : { item_id: { in: scope.itemIds } }),
       material_issue_request: {
+        ...(scope.requestTypeCode === undefined ? {} : { request_type_code: scope.requestTypeCode }),
         status_code: { in: ACTIVE_REQUEST_STATUSES },
         closed_at: null,
         source_warehouse_id: scope.warehouseIds === undefined ? { not: null } : { in: scope.warehouseIds },
