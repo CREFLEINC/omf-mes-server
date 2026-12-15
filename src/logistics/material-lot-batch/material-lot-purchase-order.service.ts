@@ -8,6 +8,7 @@ import { planMaterialLotCombosWithin } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lastIssueSql, materialLotDefaultsView, type MaterialLotPairView } from './material-lot-pair.service';
 import { MaterialLotTabService } from './material-lot-tab.service';
+import { labelPrintedAtSql } from './material-lot-view';
 import { lineInWarehouseSql, lineInWarehouseWhere, terminalWarehouseCode } from './terminal-warehouse-line';
 
 export interface MaterialLotPurchaseOrderQuery {
@@ -53,7 +54,6 @@ interface LotCountRow {
   printed: number;
 }
 
-const LABEL = 'MATERIAL_LOT_LABEL';
 const CLOSED_ORDER = ['CLOSED', 'CANCELLED'];
 // 발주 목록 openOnly=true 와 같은 기준 — 헤더가 끝나지 않았고 라인이 취소 안 됐고 덜 받았다.
 const OPEN_LINE = Prisma.sql`po.status_code NOT IN (${Prisma.join(CLOSED_ORDER)}) AND pol.cancelled_at IS NULL AND pol.received_qty < pol.ordered_qty`;
@@ -179,11 +179,10 @@ export class MaterialLotPurchaseOrderService {
     const [lots, plans] = await Promise.all([
       this.prisma.$queryRaw<LotCountRow[]>`
         SELECT p.purchase_order_line_id,
-               count(*) FILTER (WHERE d.lot_id IS NULL)::int AS unprinted, count(*) FILTER (WHERE d.lot_id IS NOT NULL)::int AS printed
+               count(*) FILTER (WHERE d.printed_at IS NULL)::int AS unprinted, count(*) FILTER (WHERE d.printed_at IS NOT NULL)::int AS printed
           FROM trace.material_lot_po_plan p
           JOIN trace.lot l ON l.lot_id = p.lot_id
-          LEFT JOIN LATERAL (SELECT d.lot_id FROM app.document_issue_log d
-                              WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL} LIMIT 1) d ON TRUE
+          CROSS JOIN LATERAL (SELECT ${labelPrintedAtSql(Prisma.raw('l.lot_id'))} AS printed_at) d
          WHERE l.plant_id = ${plantId} AND l.lifecycle_status_code = 'WAITING' AND p.purchase_order_line_id IN (${Prisma.join(lineIds)})
          GROUP BY 1`,
       planMaterialLotCombosWithin(this.prisma, { plantId, businessDate, supplierId }),

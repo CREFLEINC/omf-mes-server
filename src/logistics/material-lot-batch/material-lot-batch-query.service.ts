@@ -208,7 +208,7 @@ export class MaterialLotBatchQueryService {
         inspectionRequired: item?.inspection_required ?? false,
         waitingCount: waitingLots.length,
         waitingQty: waitingLots.reduce((sum, lot) => sum.plus(lot.lotQty), new Prisma.Decimal(0)).toNumber(),
-        unprintedCount: waitingLots.filter((lot) => lot.lastLabelIssue === null).length,
+        unprintedCount: waitingLots.filter((lot) => lot.lastLabelIssue === null || lot.lastLabelIssue.printOutcome === 'FAILED').length,
         lastIssuedAt: combo.lastIssuedAt?.toISOString() ?? null,
         batches: group.batches,
         lots: group.lots,

@@ -63,7 +63,7 @@ interface Row {
   creationModeCode: 'AUTO' | 'MANUAL';
   purchaseOrderLine: { purchaseOrderLineId: number; purchaseOrderNo: string; lineNo: number } | null;
   lifecycleStatusCode: string;
-  lastLabelIssue: { issueSeq: number; issuedAt: string } | null;
+  lastLabelIssue: { issueSeq: number; issuedAt: string; printOutcome: string } | null;
   receivedAt: string | null;
   voidedAt: string | null;
 }
@@ -782,6 +782,51 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     await popGet(LOTS).query({ ...combo, tab: 'OTHER' }).expect(400);
   });
 
+  it('⭐ 인쇄 실패로 보고된 라벨은 미출력에 남는다 — 탭·개수·번호 찾기가 같은 기준, 같은 발행을 다시 찍어 성공하면 출력됨(사용자 2026-12-15)', async () => {
+    const order = await makeOrder(ids.itemR, '2026-11-01', [200]);
+    const [failed, succeeded] = ((await lotsOf(ids.itemR, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items;
+    const failedLog = await issueLabel(failed.lotId);
+    await reportPrint(await issueLabel(succeeded.lotId), 'SUCCEEDED');
+    const badgeOf = async () => ((await popGet(PAIRS).query({ plantId: Number(ids.plant) }).expect(200)).body as { summary: { unprintedCount: number } })
+      .summary.unprintedCount;
+    const badgeBefore = await badgeOf();
+    await reportPrint(failedLog, 'FAILED');
+
+    const unprinted = (await lotsOf(ids.itemR, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody;
+    expectShape('/logistics/material-lots', unprinted);
+    expect(unprinted.items.map((row) => [row.lotId, row.lastLabelIssue?.printOutcome])).toEqual([[failed.lotId, 'FAILED']]);
+    const printed = (await lotsOf(ids.itemR, 'PRINTED', 1, 20).expect(200)).body as LotsBody;
+    expect(printed.items.map((row) => [row.lotId, row.lastLabelIssue?.printOutcome])).toEqual([[succeeded.lotId, 'SUCCEEDED']]);
+
+    expect(await badgeOf()).toBe(badgeBefore + 1);
+    const pairs = (await popGet(PAIRS).query({ plantId: Number(ids.plant), supplierId: Number(ids.supplier), size: 200 }).expect(200))
+      .body.items as { item: { itemId: number }; unprintedCount: number; printedCount: number }[];
+    expect(pairs.find((pair) => pair.item.itemId === Number(ids.itemR))).toMatchObject({ unprintedCount: 1, printedCount: 1 });
+    const [line] = ((await popGet(LINES).query({ plantId: Number(ids.plant), purchaseOrderId: Number(order.orderId) }).expect(200))
+      .body as { items: { unprintedCount: number; printedCount: number }[] }).items;
+    expect(line).toMatchObject({ unprintedCount: 1, printedCount: 1 });
+    const waiting = (await request(app.getHttpServer()).get('/api/logistics/waiting-material-lots').set('Cookie', cookie)
+      .query({ plantId: Number(ids.plant), supplierId: Number(ids.supplier) }).expect(200)).body.items as { itemId: number; unprintedCount: number }[];
+    expect(waiting.find((group) => group.itemId === Number(ids.itemR))).toMatchObject({ unprintedCount: 1 });
+    const found = await popGet(LOOKUP).query({ plantId: Number(ids.plant), lotNo: failed.lotNo }).expect(200);
+    expect(found.body).toMatchObject({ tab: 'UNPRINTED', lot: { lastLabelIssue: { printOutcome: 'FAILED' } } });
+
+    await reportPrint(failedLog, 'SUCCEEDED');
+    expect(((await lotsOf(ids.itemR, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items).toEqual([]);
+    expect((await popGet(LOOKUP).query({ plantId: Number(ids.plant), lotNo: failed.lotNo }).expect(200)).body).toMatchObject({ tab: 'PRINTED' });
+  });
+
+  async function issueLabel(lotId: number): Promise<number> {
+    const response = await fx.issuer(request(app.getHttpServer()).post(ISSUES)).set('Idempotency-Key', randomUUID())
+      .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: lotId }] }).expect(201);
+    return (response.body as { items: { documentIssueLogId: number }[] }).items[0].documentIssueLogId;
+  }
+
+  async function reportPrint(documentIssueLogId: number, outcome: 'SUCCEEDED' | 'FAILED'): Promise<void> {
+    await fx.issuer(request(app.getHttpServer()).post(`${ISSUES}/${String(documentIssueLogId)}:report-print`)).set('Idempotency-Key', randomUUID())
+      .send(outcome === 'FAILED' ? { outcome, failureReason: '프린터 없음' } : { outcome }).expect(200);
+  }
+
   function popGet(path: string): request.Test {
     return request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${popToken}`);
   }
@@ -851,7 +896,7 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       ['itemB', 'B', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemB2', 'B2', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemC', 'C', { default_lot_storage_uom_id: ids.box, default_production_lot_size: 1, default_package_uom_id: null, default_package_count: null }],
-      ['itemW', 'W', {}], ['itemX', 'X', {}],
+      ['itemW', 'W', {}], ['itemX', 'X', {}], ['itemR', 'R', {}],
     ];
     for (const [name, code, overrides] of items) {
       ids[name] = (await prisma.item.create({

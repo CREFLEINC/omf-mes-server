@@ -14033,7 +14033,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT P/O 라인 목록(POP 발주 품목 표)",
-    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록). 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인(MES 에서 만든 P/O)만 본다(사용자 2026-12-13) — 창고 없는 단말·관리웹은 공장 전체. 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음·있음. creatableCount 는 그 라인에 더 만들 LOT 수 — 라인마다 따로 센다: 그 라인의 남은 양에서 그 라인 몫 자동 LOT(받은 양에 아직 들어가지 않은 것)을 뺀 양을 기본 크기로 나눈 수이고, 나머지 LOT 은 남은 만큼만(올리지 않는다). 다른 라인의 LOT 은 보지 않는다(사용자 2026-12-02). 계산만 하고 만들지 않는다",
+    "description": "근거: P-01-01 · W-01-14 (사용자 2026-11-30). 그 P/O 의 남은 라인 전부(취소·다 받은 라인 제외, 헤더가 마감·취소면 빈 목록). 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인(MES 에서 만든 P/O)만 본다(사용자 2026-12-13) — 창고 없는 단말·관리웹은 공장 전체. 쪽 나눔 없음, 라인 번호 순. 미출력·출력됨은 그 라인 몫 자동 LOT(대기)의 라벨 발행 기록 없음(또는 마지막 인쇄 결과 FAILED)·그 밖. creatableCount 는 그 라인에 더 만들 LOT 수 — 라인마다 따로 센다: 그 라인의 남은 양에서 그 라인 몫 자동 LOT(받은 양에 아직 들어가지 않은 것)을 뺀 양을 기본 크기로 나눈 수이고, 나머지 LOT 은 남은 만큼만(올리지 않는다). 다른 라인의 LOT 은 보지 않는다(사용자 2026-12-02). 계산만 하고 만들지 않는다",
     "parameters": [
      {
       "name": "plantId",
@@ -14303,7 +14303,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 번호 스캔 찾기",
-    "description": "근거: P-01-01 (피처 014 FR-021). 공장 안 자재 관리 LOT 하나를 번호로 찾아 그 공급사·품목과 속한 탭을 알린다. 만들지 않는다. 탭: 입하 LOT 이 있으면 RECEIVED, 폐기 VOIDED, 대기이고 라벨 발행 기록이 있으면 PRINTED, 없으면 UNPRINTED",
+    "description": "근거: P-01-01 (피처 014 FR-021). 공장 안 자재 관리 LOT 하나를 번호로 찾아 그 공급사·품목과 속한 탭을 알린다. 만들지 않는다. 탭: 입하 LOT 이 있으면 RECEIVED, 폐기 VOIDED, 대기이고 마지막 라벨 발행의 인쇄 결과가 FAILED 가 아니면 PRINTED, 발행 기록이 없거나 FAILED 면 UNPRINTED",
     "parameters": [
      {
       "name": "plantId",
@@ -31861,7 +31861,8 @@
         "type": "object",
         "required": [
          "issueSeq",
-         "issuedAt"
+         "issuedAt",
+         "printOutcome"
         ],
         "properties": {
          "issueSeq": {
@@ -31870,6 +31871,15 @@
          "issuedAt": {
           "type": "string",
           "format": "date-time"
+         },
+         "printOutcome": {
+          "type": "string",
+          "enum": [
+           "PENDING",
+           "SUCCEEDED",
+           "FAILED"
+          ],
+          "description": "그 발행의 물리 인쇄 결과(DocumentIssue.printOutcome 과 같은 값). 보고 전에는 PENDING"
          }
         }
        },
@@ -31877,7 +31887,7 @@
         "type": "null"
        }
       ],
-      "description": "마지막 자재 관리 LOT 라벨(MATERIAL_LOT_LABEL) 발행 — 없으면 미출력"
+      "description": "마지막 자재 관리 LOT 라벨(MATERIAL_LOT_LABEL) 발행 — 없거나 그 printOutcome 이 FAILED 면 미출력(사용자 2026-12-15)"
      },
      "createdChannelCode": {
       "type": "string",
@@ -34718,7 +34728,7 @@
      },
      "unprintedCount": {
       "type": "integer",
-      "description": "이미 만든 미출력 LOT 수(대기 · 자재 관리 LOT 라벨 발행 기록 없음 · 수동 포함)"
+      "description": "이미 만든 미출력 LOT 수(대기 · 자재 관리 LOT 라벨 발행 기록이 없거나 마지막 인쇄 결과가 FAILED · 수동 포함)"
      },
      "creatableCount": {
       "type": "integer",
@@ -34778,7 +34788,7 @@
      },
      "printedCount": {
       "type": "integer",
-      "description": "출력됨 LOT 수 — 대기(입하 전) · 자재 관리 LOT 라벨 발행 기록 있음(「출력됨」 탭과 같은 기준)"
+      "description": "출력됨 LOT 수 — 대기(입하 전) · 마지막 자재 관리 LOT 라벨 발행의 인쇄 결과가 FAILED 아님(「출력됨」 탭과 같은 기준)"
      },
      "inspectionRequired": {
       "type": "boolean",

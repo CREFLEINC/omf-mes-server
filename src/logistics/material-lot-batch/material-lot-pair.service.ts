@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialLotTabService, type MaterialLotTab, type MaterialLotTabRowView } from './material-lot-tab.service';
 import { lineInWarehouseSql, lotInWarehouseSql, terminalWarehouseCode, type TerminalWarehouseCode } from './terminal-warehouse-line';
+import { labelPrinted, labelPrintedAtSql } from './material-lot-view';
 
 export interface MaterialLotPairQuery {
   plantId: number;
@@ -115,7 +116,7 @@ export class MaterialLotPairService {
       this.prisma.$queryRaw<{ n: bigint }[]>`
         SELECT count(*) AS n FROM trace.lot l
          WHERE l.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
-           AND NOT EXISTS (SELECT 1 FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL})
+           AND ${labelPrintedAtSql(Prisma.raw('l.lot_id'))} IS NULL
            ${lotInWarehouseSql(warehouseCode)}`,
     ]);
     return {
@@ -179,7 +180,7 @@ export class MaterialLotPairService {
                  AND pol.cancelled_at IS NULL AND pol.received_qty < pol.ordered_qty ${lineInWarehouseSql(warehouseCode)}
       ), batch_lots AS (
         SELECT b.supplier_id, b.item_id, l.lifecycle_status_code,
-               (SELECT max(d.issued_at) FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL}) AS issued_at
+               ${labelPrintedAtSql(Prisma.raw('l.lot_id'))} AS issued_at
           FROM trace.lot l JOIN trace.material_lot_batch b ON b.material_lot_batch_id = l.source_id
          WHERE b.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
                ${lotInWarehouseSql(warehouseCode)}
@@ -262,7 +263,7 @@ export class MaterialLotPairService {
     const lot = await this.prisma.lot.findFirst({
       where: { plant_id: plantId, lot_no: lotNo.trim(), lot_type_code: 'MATERIAL' },
       select: { lot_id: true, item_id: true, source_type_code: true, source_id: true, lifecycle_status_code: true,
-        inbound_lot: { select: { supplier_id: true } }, document_issue_log: { where: { document_type_code: LABEL }, select: { issue_seq: true }, take: 1 } },
+        inbound_lot: { select: { supplier_id: true } }, document_issue_log: { where: { document_type_code: LABEL }, select: { print_outcome_code: true }, orderBy: { issue_seq: 'desc' }, take: 1 } },
     });
     const supplierId = lot?.inbound_lot?.supplier_id ?? (lot?.source_type_code === MATERIAL_LOT_BATCH_SOURCE
       ? (await this.prisma.material_lot_batch.findUnique({ where: { material_lot_batch_id: lot.source_id }, select: { supplier_id: true } }))?.supplier_id
@@ -270,7 +271,7 @@ export class MaterialLotPairService {
     if (lot === null || supplierId === undefined) throw new NotFoundException('이 공장에 없는 자재 관리 LOT 번호입니다');
     const tab: MaterialLotTab = lot.inbound_lot !== null ? 'RECEIVED'
       : lot.lifecycle_status_code === 'VOIDED' ? 'VOIDED'
-        : lot.document_issue_log.length > 0 ? 'PRINTED' : 'UNPRINTED';
+        : labelPrinted(lot.document_issue_log[0]) ? 'PRINTED' : 'UNPRINTED';
     const [rows, supplier, item] = await Promise.all([
       this.tabs.lotRow(lot.lot_id),
       this.prisma.partner.findUniqueOrThrow({ where: { partner_id: supplierId }, select: { partner_code: true, partner_name: true } }),

@@ -14,6 +14,8 @@ export interface MaterialPackageView {
 
 export type MaterialLotChannelCode = 'POP' | 'WEB';
 
+export type LabelPrintOutcome = 'PENDING' | 'SUCCEEDED' | 'FAILED';
+
 /** 계약 `MaterialLotSummary` — 발행·대기 목록 화면이 그리는 자재 관리 LOT 한 개. */
 export interface MaterialLotSummaryView {
   lotId: number;
@@ -29,13 +31,26 @@ export interface MaterialLotSummaryView {
   statusCode: string;
   inboundLotId: number | null;
   inboundLotNo: string | null;
-  lastLabelIssue: { issueSeq: number; issuedAt: string } | null;
+  lastLabelIssue: { issueSeq: number; issuedAt: string; printOutcome: LabelPrintOutcome } | null;
   createdChannelCode: MaterialLotChannelCode;
   createdAt: string;
 }
 
 const MATERIAL_LOT_LABEL = 'MATERIAL_LOT_LABEL';
 const SUPPLIER_LOT = 'SUPPLIER_LOT';
+const PRINT_FAILED = 'FAILED';
+
+/**
+ * 라벨이 나왔다고 보는 마지막 발행 시각 — 마지막 발행의 인쇄 결과가 실패면 NULL 이라 미출력이다(사용자 결정 2026-12-15 ·
+ * 분할 LOT·직접 등록 라벨과 같은 기준). 결과 보고 전(PENDING)은 나온 것으로 본다. `lotId` 는 바깥 질의의 LOT id 칸이다.
+ */
+export const labelPrintedAtSql = (lotId: Prisma.Sql): Prisma.Sql => Prisma.sql`(
+  SELECT CASE WHEN d.print_outcome_code = ${PRINT_FAILED} THEN NULL ELSE d.issued_at END FROM app.document_issue_log d
+   WHERE d.lot_id = ${lotId} AND d.document_type_code = ${MATERIAL_LOT_LABEL} ORDER BY d.issue_seq DESC LIMIT 1)`;
+
+/** 마지막 발행이 있고 그 인쇄가 실패가 아니다 — `labelPrintedAtSql` 과 같은 판정. */
+export const labelPrinted = (last: { print_outcome_code: string | null } | undefined): boolean =>
+  last !== undefined && last.print_outcome_code !== PRINT_FAILED;
 
 export const MATERIAL_LOT_SUMMARY_SELECT = {
   lot_id: true, lot_no: true, initial_qty: true, lifecycle_status_code: true, status_code: true,
@@ -51,7 +66,7 @@ export const MATERIAL_LOT_SUMMARY_SELECT = {
   },
   document_issue_log: {
     where: { document_type_code: MATERIAL_LOT_LABEL },
-    select: { issue_seq: true, issued_at: true },
+    select: { issue_seq: true, issued_at: true, print_outcome_code: true },
     orderBy: { issue_seq: 'desc' },
     take: 1,
   },
@@ -97,7 +112,12 @@ export function materialLotSummaryView(
     statusCode: row.status_code,
     inboundLotId: row.inbound_lot_id === null ? null : Number(row.inbound_lot_id),
     inboundLotNo: row.inbound_lot?.inbound_lot_no ?? null,
-    lastLabelIssue: label === undefined ? null : { issueSeq: label.issue_seq, issuedAt: label.issued_at.toISOString() },
+    lastLabelIssue: label === undefined ? null : {
+      issueSeq: label.issue_seq,
+      issuedAt: label.issued_at.toISOString(),
+      // 인쇄 결과 칸이 생기기 전 기록은 비어 있다 — 보고가 없었으니 보고 전과 같다.
+      printOutcome: (label.print_outcome_code ?? 'PENDING') as LabelPrintOutcome,
+    },
     createdChannelCode: (fromBatch ?? (row.created_by === null ? 'POP' : 'WEB')) as MaterialLotChannelCode,
     createdAt: row.created_at.toISOString(),
   };
