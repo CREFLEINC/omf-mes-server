@@ -80,7 +80,7 @@ type Db = Pick<Prisma.TransactionClient, 'plant' | 'item' | 'uom' | 'warehouse' 
 
 /**
  * 묶음 검사 — 머리 값이 틀리면 400 으로 던지고, 줄은 던지지 않고 줄마다 오류를 모은다(미리 보기 표).
- * 코드 찾기는 칸마다 한 번에 읽는다(최대 1,000줄).
+ * 코드 찾기는 칸마다 한 번에 읽는다(최대 5,000줄).
  */
 export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatch> {
   const reasonCode = input.reasonCode == null || input.reasonCode.trim() === '' ? DEFAULT_REASON : input.reasonCode;
