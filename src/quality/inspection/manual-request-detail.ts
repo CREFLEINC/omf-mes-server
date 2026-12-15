@@ -3,7 +3,9 @@ import { Prisma } from '@prisma/client';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionRequestResultView, RESULT_SELECT, reinspectionReasonNames, resultView } from './iqc-request-detail';
-import { MANUAL_TARGET } from './manual-inspection-input';
+
+/** 수동 등록 의뢰의 대상 유형 — 짝 id 는 자기 의뢰 id 다. */
+export const MANUAL_TARGET = 'MANUAL';
 
 const LINK_SELECT = {
   inspection_request_id: true,

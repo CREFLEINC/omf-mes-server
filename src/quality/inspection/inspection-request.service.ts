@@ -12,12 +12,14 @@ import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearch
 import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspection-request-display';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
-import { ManualLinkView, manualRequestDetail } from './manual-request-detail';
+import { ManualLinkView, manualLinkViews, manualRequestDetail } from './manual-request-detail';
 import { OqcRequestDetailView, OqcRequestSummary, oqcListSummaries, oqcRequestDetail } from './oqc-request-detail';
 
 /** 조회 2건(I-19 PR ②). */
 export interface InspectionRequestListQuery {
   inspectionTypeCode?: string;
+  /** 대상 유형 — MANUAL 이면 수동 등록 건만(사용자 결정 2026-12-15). */
+  targetTypeCode?: string;
   statusCode?: string;
   /** 확정된 종합 판정(omf-all-around#356) — 확정 전 의뢰는 판정이 비어 빠진다. */
   overallJudgmentCode?: string;
@@ -63,7 +65,8 @@ export type InspectionRequestDetailView = InspectionRequestView & {
   & Partial<ManualLinkView>;
 
 /** 목록 행 — 출하 OQC 새 흐름 의뢰는 지시서 번호·피킹 LOT 수·LOT 판정 수를 더한다(피처 010). */
-export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & { lastInspectedAt?: string };
+export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView>
+  & { lastInspectedAt?: string };
 
 @Injectable()
 export class InspectionRequestService {
@@ -76,12 +79,14 @@ export class InspectionRequestService {
       // 이력의 검색어는 지시서·LOT 번호까지 본다 — 의뢰 번호만 보는 큐의 `q` 조건은 뺀다.
       AND: [await inspectionRequestListWhere(this.prisma, { ...query, q: undefined }, scope), await inspectionHistorySearchWhere(this.prisma, query.q)],
     }, period, page);
-    const [levels, inboundLots, oqc, displays] = await Promise.all([
+    const [levels, inboundLots, oqc, displays, manual] = await Promise.all([
       iqcInspectionLevels(this.prisma, rows), inboundLotSummaries(this.prisma, rows), oqcListSummaries(this.prisma, rows),
-      inspectionRequestDisplays(this.prisma, rows),
+      inspectionRequestDisplays(this.prisma, rows), manualLinkViews(this.prisma, rows),
     ]);
     return pagedResponse(rows.map((row, index) => ({
       ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index], ...displays[index],
+      // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(상세와 같다).
+      ...manual.get(row.inspection_request_id),
       ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
     })), total, page);
   }
@@ -154,12 +159,13 @@ async function iqcInspectionLevels(
 function buildWhere(query: InspectionRequestListQuery): Prisma.inspection_requestWhereInput {
   return {
     ...(query.inspectionTypeCode === undefined ? {} : { inspection_type_code: query.inspectionTypeCode }),
+    ...(query.targetTypeCode === undefined ? {} : { target_type_code: query.targetTypeCode }),
     ...filter('item_id', query.itemId),
-    ...filter('work_order_id', query.workOrderId),
     ...filter('inbound_lot_id', query.inboundLotId),
-    // 상태(`AND`)·공급사·공장(둘 다 `lot`) 조건은 펼치면 서로 덮는다 — AND 하나로 묶는다.
+    // 상태(`AND`)·공급사·공장(둘 다 `lot`)·LOT·W/O(수동 표 갈래) 조건은 펼치면 서로 덮는다 — AND 하나로 묶는다.
     AND: [
       lotWhere(query.lotId),
+      workOrderWhere(query.workOrderId),
       statusWhere(query),
       supplierWhere(query.supplierId),
       plantWhere(query.plantId),
@@ -195,12 +201,24 @@ function supplierWhere(supplierId: number | undefined): Prisma.inspection_reques
       { lot: { inbound_receipt_line: { some: { inbound_receipt: { supplier_id: supplierId } } } } },
       // 입하 LOT 요청(`lot_id` 없음)은 입하 LOT 이 공급사를 갖는다(피처 005).
       { inbound_lot: { supplier_id: supplierId } },
+      // 수동 등록 건은 연결한 공급사다(사용자 결정 2026-12-15).
+      { inspection_request_manual: { supplier_id: supplierId } },
     ],
   };
 }
 
 function plantWhere(plantId: number | undefined): Prisma.inspection_requestWhereInput {
-  return plantId === undefined ? {} : { OR: [{ lot: { plant_id: plantId } }, { inbound_lot: { plant_id: plantId } }] };
+  if (plantId === undefined) return {};
+  // 수동 등록 건은 연결한 LOT 의 공장이다 — LOT 없이 등록한 건은 공장을 몰라 공장 조건에 안 걸린다(LOT 없는 옛 의뢰와 같다).
+  return {
+    OR: [{ lot: { plant_id: plantId } }, { inbound_lot: { plant_id: plantId } }, { inspection_request_manual: { lot: { plant_id: plantId } } }],
+  };
+}
+
+/** 수동 등록 건은 W/O 가 수동 표에 있다 — 의뢰 행의 칸을 비워 둔 것은 실적 등록의 PQC 확인이 수동 건을 안 보게 하려는 것이다. */
+function workOrderWhere(workOrderId: number | undefined): Prisma.inspection_requestWhereInput {
+  if (workOrderId === undefined) return {};
+  return { OR: [{ work_order_id: workOrderId }, { inspection_request_manual: { work_order_id: workOrderId } }] };
 }
 
 /**
@@ -213,6 +231,7 @@ function lotWhere(lotId: number | undefined): Prisma.inspection_requestWhereInpu
     OR: [
       { lot_id: BigInt(lotId) },
       { lot_id: null, inbound_lot: { lot: { some: { lot_id: BigInt(lotId) } } } },
+      { inspection_request_manual: { lot_id: BigInt(lotId) } },
     ],
   };
 }

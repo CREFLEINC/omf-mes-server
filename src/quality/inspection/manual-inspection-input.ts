@@ -31,9 +31,6 @@ export interface InspectionRequestManualCreate {
 
 export type ManualInspectionType = 'IQC' | 'PQC' | 'OQC';
 
-/** 수동 등록 의뢰의 대상 유형 — 짝 id 는 자기 의뢰 id 다. */
-export const MANUAL_TARGET = 'MANUAL';
-
 /** 종류별 화면 — 경로 권한은 셋 중 하나면 지나가서 여기서 다시 본다. */
 const SCREEN_OF: Record<ManualInspectionType, string> = { IQC: 'W-01-01', PQC: 'W-03-11', OQC: 'W-04-03' };
 

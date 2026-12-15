@@ -18,7 +18,7 @@ describe('quality query terminal filters', () => {
     const where = findMany.mock.calls[0][0].where;
     expect(count.mock.calls[0][0].where).toEqual(where);
     const [query, terminal] = where.AND;
-    expect(query.work_order_id).toBe(42);
+    expect(query.AND).toContainEqual({ OR: [{ work_order_id: 42 }, { inspection_request_manual: { work_order_id: 42 } }] });
     expect(terminal.OR).toEqual([
       { work_order: {
         production_line: { plant_id: 3n },

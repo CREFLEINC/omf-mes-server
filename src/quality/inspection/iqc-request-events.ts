@@ -19,11 +19,15 @@ export interface InspectionRequestEventLine {
 }
 
 const JUDGMENT_NAME: Record<string, string> = { ACCEPTED: '합격', REJECTED: '불합격', HELD: '보류' };
-const RESULT_VERB: Record<string, string> = { RESULT_ADDED: '기록', RESULT_UPDATED: '수정', RESULT_DELETED: '삭제' };
+const RESULT_VERB: Record<string, string> = {
+  RESULT_ADDED: '기록', RESULT_UPDATED: '수정', RESULT_DELETED: '삭제', MANUAL_CREATED: '수동 등록', MANUAL_UPDATED: '수동 수정',
+};
 
+/** `withRequested=false` — 수동 등록 건은 넘겨받은 대상이 없어 맨 앞 REQUESTED 줄을 싣지 않는다(MANUAL_CREATED 가 첫 줄). */
 export async function inspectionRequestEventLines(
   prisma: PrismaService,
   request: { inspection_request_id: bigint; requested_at: Date },
+  withRequested = true,
 ): Promise<InspectionRequestEventLine[]> {
   const rows = await prisma.inspection_request_event.findMany({
     where: { inspection_request_id: request.inspection_request_id },
@@ -35,13 +39,13 @@ export async function inspectionRequestEventLines(
   });
   const [reasonNames, requested] = await Promise.all([
     reinspectionReasonNames(prisma, rows.map((row) => row.summary_after ?? row.summary_before)),
-    requestedLine(prisma, request.inspection_request_id, rows.some((row) => row.event_type_code === 'SPLIT_IN')),
+    withRequested ? requestedLine(prisma, request.inspection_request_id, rows.some((row) => row.event_type_code === 'SPLIT_IN')) : undefined,
   ]);
   return [
-    {
+    ...(requested === undefined ? [] : [{
       occurredAt: request.requested_at.toISOString(), eventCode: 'REQUESTED', actorName: requested.actorName, detail: requested.detail,
       inspectionResultId: null, summaryBefore: null, summaryAfter: null, reason: null,
-    },
+    }]),
     ...rows.map((row) => ({
       occurredAt: row.occurred_at.toISOString(),
       eventCode: row.event_type_code,

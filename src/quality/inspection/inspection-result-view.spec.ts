@@ -40,6 +40,7 @@ function resultRow(overrides: Partial<InspectionResultRow> = {}): InspectionResu
       inbound_lot: null,
       work_order: null,
       inspection_plan_version: null,
+      inspection_request_manual: null,
     },
     ...overrides,
   };
