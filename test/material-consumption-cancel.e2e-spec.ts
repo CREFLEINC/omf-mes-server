@@ -1,7 +1,7 @@
 /**
  * 자재 투입 취소 `POST /production/material-consumptions/{id}:cancel`(omf-all-around#479).
  * 원 투입은 상태만 CANCELLED, 취소 기록(CANCEL)을 덧붙인다 — 둘 다 목록·출고 LOT 투입 상태에서 빠진다.
- * 조건: 열린 작업 세션 · 최종 마감 전 · 투입 뒤 실적 없음. POP 은 투입할 수 있는 단말(「자재 투입」)이면 된다.
+ * 조건: 열린 작업 세션 · 최종 마감 전(실적이 있어도 된다) · 서버가 뺀 투입이 아님. POP 은 투입할 수 있는 단말(「자재 투입」)이면 된다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -106,12 +106,28 @@ describe('자재 투입 취소 (e2e)', () => {
     expect(response.body.errors[0]).toMatchObject({ field: 'materialConsumptionId', code: 'STATE_LOCKED', message: '작업이 진행 중일 때만 투입을 취소할 수 있습니다.' });
   });
 
-  it('투입 뒤에 실적이 있으면 400 STATE_LOCKED(자재 반납 안내)', async () => {
+  it('투입 뒤에 실적이 있어도 최종 마감 전이면 취소한다 — 앞단이 잘못 넣은 투입을 뒷단 실적 뒤에 되돌린다', async () => {
     const { workOrderId, slots, consumptionId } = await consumed();
     await fx.result(workOrderId, slots[0].lot_id, 50, AT(1, 30)).expect(201);
-    const response = await cancel(consumptionId).expect(400);
-    expect(response.body.errors[0]).toMatchObject({ field: 'materialConsumptionId', code: 'STATE_LOCKED', message: '이 투입 뒤에 실적이 등록돼 취소할 수 없습니다 — 자재 반납으로 처리하세요.' });
-    expect((await prisma.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: BigInt(consumptionId) } })).status_code).toBe('RECORDED');
+
+    const response = await cancel(consumptionId).expect(200);
+
+    expect(response.body.statusCode).toBe('CANCELLED');
+    expect(await prisma.material_consumption.count({ where: { corrects_consumption_id: BigInt(consumptionId), consumption_type_code: 'CANCEL' } })).toBe(1);
+  });
+
+  it.each(['IN_PROCESS_AUTO', 'BACKFLUSH'])('실적에 맞춰 서버가 뺀 투입(%s)은 400 INVALID — 취소하면 다음 실적이 다시 빼거나 출고 원장이 남는다', async (type) => {
+    const { consumptionId } = await consumed();
+    const { material_consumption_id: _id, consumption_no, idempotency_key: _key, created_at: _at, updated_at: _up, ...rest } =
+      await prisma.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: BigInt(consumptionId) } });
+    const made = await prisma.material_consumption.create({
+      data: { ...rest, consumption_no: `${consumption_no}-${type}`, consumption_type_code: type, idempotency_key: randomUUID() },
+    });
+
+    const response = await cancel(Number(made.material_consumption_id)).expect(400);
+
+    expect(response.body.errors[0]).toMatchObject({ field: 'materialConsumptionId', code: 'INVALID', message: '실적에 맞춰 서버가 뺀 투입은 취소할 수 없습니다.' });
+    expect((await prisma.material_consumption.findUniqueOrThrow({ where: { material_consumption_id: made.material_consumption_id } })).status_code).toBe('RECORDED');
   });
 
   it('기타 사유에 내용이 없으면 400 REQUIRED · 목록 밖 사유는 400', async () => {
