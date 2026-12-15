@@ -77,6 +77,17 @@ export function itemNeeds(
   });
 }
 
+/**
+ * 피킹 줄이 채우는 품목 — 그 줄이 가리키는 요청 줄의 품목. 재생재 줄은 신재 요청 줄을 채우므로 신재로 센다(사용자 결정 2026-12-16).
+ * 요청 줄을 가리키지 않는 줄은 자기 품목.
+ */
+export function needItemOf(
+  requestLines: readonly { material_issue_request_line_id: bigint; item_id: bigint }[],
+): (line: { item_id: bigint; material_issue_request_line_id: bigint | null }) => bigint {
+  const itemOf = new Map(requestLines.map((line) => [line.material_issue_request_line_id, line.item_id]));
+  return (line) => (line.material_issue_request_line_id === null ? undefined : itemOf.get(line.material_issue_request_line_id)) ?? line.item_id;
+}
+
 export function excessOf(planned: Prisma.Decimal, requested: Prisma.Decimal): Prisma.Decimal {
   return Prisma.Decimal.max(planned.minus(requested), ZERO);
 }

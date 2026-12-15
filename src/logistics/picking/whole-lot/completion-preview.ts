@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 
 import { allocateStock } from '../../../core/picking';
 import { exhaustedItems } from './lot-balances';
-import { excessOf, hasPicking, itemNeeds } from './need';
+import { excessOf, hasPicking, itemNeeds, needItemOf } from './need';
 import { forThisOrder, pickedOnOtherOrders } from './other-orders';
 
 /**
@@ -29,7 +29,8 @@ export interface CompletionPreview {
 }
 
 interface OrderHead { picking_order_id: bigint; source_document_id: bigint; warehouse_id: bigint; version_no: number }
-type Draft = { lotId: bigint; locationId: bigint; itemId: bigint; qty: Prisma.Decimal; recommended: boolean };
+/** `needItemId` — 그 LOT 이 채우는 요청 품목(재생재 LOT 은 신재 · `needItemOf`). 없으면 `itemId`. */
+type Draft = { lotId: bigint; locationId: bigint; itemId: bigint; needItemId?: bigint; qty: Prisma.Decimal; recommended: boolean };
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -41,13 +42,16 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
     pickedOnOtherOrders(db, order),
   ]);
   const requestLines = forThisOrder(allRequestLines, other);
-  const needLines = lines.map((l) => ({ itemId: l.item_id, recommended: l.recommended, plannedQty: l.planned_qty, pickedQty: l.picked_qty }));
+  const needItem = needItemOf(allRequestLines);
+  const needLines = lines.map((l) => ({ itemId: needItem(l), recommended: l.recommended, plannedQty: l.planned_qty, pickedQty: l.picked_qty }));
   const requested = (itemId: bigint) => requestLines.filter((l) => l.item_id === itemId).reduce((s, l) => s.plus(l.requested_qty), ZERO);
   const itemIds = [...new Set(requestLines.map((l) => l.item_id))];
   const blockers: PreviewBlocker[] = [];
   let drafts: Draft[];
   if (hasPicking(needLines)) {
-    drafts = lines.filter((l) => l.picked_qty.gt(0)).map((l) => ({ lotId: l.lot_id, locationId: l.location_id, itemId: l.item_id, qty: l.picked_qty, recommended: l.recommended }));
+    drafts = lines.filter((l) => l.picked_qty.gt(0)).map((l) => ({
+      lotId: l.lot_id, locationId: l.location_id, itemId: l.item_id, needItemId: needItem(l), qty: l.picked_qty, recommended: l.recommended,
+    }));
     const exhausted = await exhaustedItems(db, { warehouseId: order.warehouse_id, itemIds, pickingOrderId: order.picking_order_id });
     for (const need of itemNeeds(requestLines.map((l) => ({ itemId: l.item_id, requestedQty: l.requested_qty })), needLines, exhausted)) {
       if (!need.fullyPicked) blockers.push({ code: 'PICKING_INCOMPLETE', itemId: Number(need.itemId), remainingQty: need.remainingQty.toNumber() });
@@ -69,7 +73,7 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
     })));
   }
   const items = itemIds.map((itemId) => {
-    const issue = drafts.filter((d) => d.itemId === itemId).reduce((s, d) => s.plus(d.qty), ZERO);
+    const issue = drafts.filter((d) => (d.needItemId ?? d.itemId) === itemId).reduce((s, d) => s.plus(d.qty), ZERO);
     return {
       itemId: Number(itemId), requestedQty: requested(itemId).toNumber(), issueQty: issue.toNumber(),
       excessQty: excessOf(issue, requested(itemId)).toNumber(), shortageQty: Prisma.Decimal.max(requested(itemId).minus(issue), ZERO).toNumber(),

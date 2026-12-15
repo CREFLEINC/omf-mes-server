@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import { REGRIND_MAX_PCT, regrindLimit, regrindOf } from '../../../core/bom';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { releasePickedLines } from '../../../core/material-issue/whole-lot-picks';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -117,16 +118,15 @@ export class PickLotService {
   ): Promise<void> {
     // LOT → 잔액 순서(보류 쓰기와 같다). 상태는 잠근 뒤 읽은 값으로 본다 — 호출자가 읽은 값은 잠그기 전이다.
     const [locked] = await lockLots(tx, [lot.lot_id]);
-    const requestLines = forThisOrder(
-      await tx.material_issue_request_line.findMany({
-        where: { material_issue_request_id: order.source_document_id, item_id: lot.item_id },
-        orderBy: { line_no: 'asc' },
-      }),
-      await pickedOnOtherOrders(tx, order),
-    );
+    const ownLines = await requestLinesOf(tx, order, lot.item_id);
+    const requestLines = forThisOrder(ownLines, await pickedOnOtherOrders(tx, order));
     if (requestLines.length === 0) throw conflict('ITEM_NOT_REQUIRED', '이 지시서에 필요한 자재가 아닙니다.');
+    const ownIds = new Set(ownLines.map((line) => line.material_issue_request_line_id));
     const requested = requestLines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0));
-    const picked = lines.filter((line) => line.item_id === lot.item_id).reduce((sum, line) => sum.plus(line.picked_qty), new Prisma.Decimal(0));
+    // 그 품목의 피킹 + 그 요청 줄을 채운 재생재 피킹.
+    const picked = lines
+      .filter((line) => line.item_id === ownLines[0].item_id || (line.material_issue_request_line_id !== null && ownIds.has(line.material_issue_request_line_id)))
+      .reduce((sum, line) => sum.plus(line.picked_qty), new Prisma.Decimal(0));
     if (requested.minus(picked).lte(0)) throw conflict('NO_REMAINING_NEED', '이 자재는 더 집을 양이 없습니다.');
 
     const { held, pickable } = await lockLotInWarehouse(tx, { itemId: lot.item_id, lotId: lot.lot_id, warehouseId: order.warehouse_id });
@@ -136,6 +136,9 @@ export class PickLotService {
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
     if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
     if (pickable.length === 0) throw notPickable('NO_STOCK');
+    if (ownLines[0].item_id !== lot.item_id) {
+      await assertRegrindRoom(tx, order, ownLines, lot.item_id, pickable.reduce((sum, row) => sum.plus(row.available_qty as Prisma.Decimal), new Prisma.Decimal(0)));
+    }
     // 한 위치에 집을 수 있는 행이 둘이면(정상·검사 대기 — LOT 판정이 바뀌어도 행 품질은 그대로다 · #302) 모두 집는다.
     // 줄은 (LOT, 위치)마다 하나(합계)이고, 출고 완료가 행마다 원래 품질로 따로 낸다(postIssue splitPickedRows).
     const byLocation = new Map<bigint, typeof pickable>();
@@ -177,6 +180,46 @@ export class PickLotService {
     }
     await touch(tx, order, actor);
   }
+}
+
+type RequestLine = Prisma.material_issue_request_lineGetPayload<object>;
+
+/** LOT 품목의 요청 줄 — 없으면 그 품목을 재생재로 둔 신재의 요청 줄(재생재는 신재 줄을 대신한다 · 사용자 결정 2026-12-16). */
+async function requestLinesOf(tx: Prisma.TransactionClient, order: LockedOrder, itemId: bigint): Promise<RequestLine[]> {
+  const all = await tx.material_issue_request_line.findMany({ where: { material_issue_request_id: order.source_document_id }, orderBy: { line_no: 'asc' } });
+  const own = all.filter((line) => line.item_id === itemId);
+  if (own.length > 0) return own;
+  const virgin = (await regrindOf(tx, all.map((line) => line.item_id))).get(itemId);
+  return virgin === undefined ? [] : all.filter((line) => line.item_id === virgin);
+}
+
+/**
+ * 재생재 상한 — 그 요청의 모든 지시서(취소 아님)에서 이 신재 줄로 집은 재생재 + 이 LOT 이 신재 요청의 % 를 넘으면 409.
+ * LOT 은 통째로 집으므로 넘는 LOT 은 집지 않는다(사용자 결정 2026-12-16 「넘으면 막기」).
+ */
+async function assertRegrindRoom(
+  tx: Prisma.TransactionClient,
+  order: LockedOrder,
+  virginLines: readonly RequestLine[],
+  regrindItemId: bigint,
+  lotQty: Prisma.Decimal,
+): Promise<void> {
+  const limit = regrindLimit(virginLines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0)));
+  const { _sum } = await tx.picking_line.aggregate({
+    where: {
+      item_id: regrindItemId,
+      material_issue_request_line_id: { in: virginLines.map((line) => line.material_issue_request_line_id) },
+      picking_order: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: order.source_document_id, status_code: { not: 'CANCELLED' } },
+    },
+    _sum: { picked_qty: true },
+  });
+  const picked = _sum.picked_qty ?? new Prisma.Decimal(0);
+  if (picked.plus(lotQty).lte(limit)) return;
+  throw conflict(
+    'REGRIND_OVER_LIMIT',
+    `재생재는 필요량의 ${REGRIND_MAX_PCT}%(${limit.toNumber()})까지만 집을 수 있습니다 — 집은 재생재 ${picked.toNumber()}, 이 LOT ${lotQty.toNumber()}.`,
+    { limitQty: limit.toNumber(), pickedQty: picked.toNumber(), lotQty: lotQty.toNumber() },
+  );
 }
 
 /** 지시서 헤더를 잠그고 통째·열림을 본다 — 404 · 409 STATE_LOCKED. 완료(:complete)도 이것으로 시작한다. */
