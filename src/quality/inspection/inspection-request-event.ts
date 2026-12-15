@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 /** 검사 의뢰 변경 이력(`quality.inspection_request_event` · `INSPECTION_REQUEST_EVENT_TYPE`) — IQC 와 수동 등록. */
 export type InspectionRequestEventCode =
   | 'CANCELLED_BY_REOPEN' | 'RESULT_ADDED' | 'RESULT_UPDATED' | 'RESULT_DELETED' | 'CONFIRMED' | 'CONFIRM_CANCELLED'
-  | 'REOPENED_BY_REWORK' | 'SPLIT_OUT' | 'SPLIT_IN' | 'MANUAL_CREATED';
+  | 'REOPENED_BY_REWORK' | 'SPLIT_OUT' | 'SPLIT_IN' | 'MANUAL_CREATED' | 'MANUAL_UPDATED' | 'MANUAL_CANCELLED';
 
 /** 행위자는 하나 — 계정 또는 작업자(CHECK `num_nonnulls = 1`). */
 export type InspectionRequestEventActor = { appUserId: number; workerId?: never } | { appUserId?: never; workerId: bigint };
