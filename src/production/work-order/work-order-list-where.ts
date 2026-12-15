@@ -153,6 +153,8 @@ export function buildWorkOrderWhere(
   bomChildItemIds: readonly bigint[] = [],
   /** 작업 이력에서 `q` 와 번호가 같은 생산 LOT 을 만든 W/O — 비어 있지 않으면 번호 검색에 OR 로 더한다. */
   lotWorkOrderIds: readonly bigint[] = [],
+  /** `plannedEquipmentId` 설비의 소속 생산라인 — 있으면 설비 미정 W/O 를 이 라인으로 좁힌다. */
+  equipmentLineId: bigint | null = null,
 ): Prisma.work_orderWhereInput {
   const byNumber: Prisma.work_orderWhereInput | undefined = query.q === undefined ? undefined
     : { work_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } };
@@ -179,7 +181,7 @@ export function buildWorkOrderWhere(
     // ⚠ 직접 칸이 아니다 — routingOperationId → routing_operation.process_id 1단 조인.
     query.processId === undefined ? {} : { routing_operation: { process_id: query.processId } },
     eq('production_line_id', query.productionLineId),
-    plannedEquipmentWhere(query.plannedEquipmentId, query.includeUnplannedEquipment),
+    plannedEquipmentWhere(query.plannedEquipmentId, query.includeUnplannedEquipment, equipmentLineId),
     query.plannedMoldId === undefined ? {} : { OR: [
       { planned_mold_id: query.plannedMoldId },
       { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: BigInt(query.plannedMoldId) } } },
@@ -199,15 +201,18 @@ export function buildWorkOrderWhere(
 
 /**
  * 설비 W/O 목록 — `includeUnplannedEquipment` 면 아직 설비가 정해지지 않은 W/O 도 함께 낸다(그 설비에서 시작할 수 있다).
+ * 설비가 생산라인에 속하면 설비 미정 W/O 는 그 라인 W/O 만이다 — 사출기마다 라인이 하나라 다른 호기 W/O 가 섞이지 않는다
+ * (사용자 결정 2026-12-11 · 2026-12-16). 라인이 없는 설비는 좁힐 기준이 없어 설비 미정 W/O 를 모두 낸다.
  * 설비 축이 없으면 그 스위치는 뜻이 없다 — 무시한다.
  */
-function plannedEquipmentWhere(equipmentId?: number, includeUnplanned?: boolean): Prisma.work_orderWhereInput {
+function plannedEquipmentWhere(equipmentId?: number, includeUnplanned?: boolean, lineId: bigint | null = null): Prisma.work_orderWhereInput {
   if (equipmentId === undefined) return {};
   const assigned = [
     { planned_equipment_id: equipmentId },
     { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: BigInt(equipmentId) } } },
   ];
-  return { OR: includeUnplanned === true ? [...assigned, { planned_equipment_id: null }] : assigned };
+  if (includeUnplanned !== true) return { OR: assigned };
+  return { OR: [...assigned, lineId === null ? { planned_equipment_id: null } : { planned_equipment_id: null, production_line_id: lineId }] };
 }
 
 function itemWhere(itemQ: string | undefined, bomChildItemIds: readonly bigint[]): Prisma.work_orderWhereInput {
