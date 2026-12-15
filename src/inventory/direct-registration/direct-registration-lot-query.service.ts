@@ -4,17 +4,25 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { STOCK_DIRECT_REGISTRATION_SOURCE, labelQtyChangedSql, lotAdjustedQtySql, materialLotLabelQtySql } from '../../core/lot';
+import { branchIds } from '../../mdm/logistics/location-hierarchy';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const FAILED = 'FAILED';
 const LABEL_STATES = ['UNPRINTED', 'PRINTED'] as const;
 type LabelState = (typeof LABEL_STATES)[number];
+const SORTS = ['POSTED', 'LOCATION'] as const;
+type Sort = (typeof SORTS)[number];
 const LABEL_TYPE_SQL = Prisma.sql`CASE WHEN l.lot_type_code = 'MATERIAL' THEN 'MATERIAL_LOT_LABEL' ELSE 'PRODUCTION_LOT_LABEL' END`;
 
 export interface DirectRegistrationLotQuery {
   plantId: number;
   labelState?: string;
   lotNo?: string;
+  warehouseId?: number;
+  locationId?: number;
+  itemQ?: string;
+  batchNo?: string;
+  sort?: string;
   page?: number;
   size?: number;
 }
@@ -36,6 +44,9 @@ export interface DirectRegistrationLotView {
   registrationNo: string;
   manufacturedOn: string | null;
   place: string | null;
+  warehouseCode: string | null;
+  locationCode: string | null;
+  locationAliasName: string | null;
   postedAt: string;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
 }
@@ -46,6 +57,7 @@ interface Row {
   lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string;
   item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; label_qty: Prisma.Decimal; label_qty_changed: boolean; uom_code: string;
   registration_no: string; manufactured_on: Date | null; place: string | null; posted_at: Date;
+  warehouse_code: string | null; location_code: string | null; location_alias_name: string | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
 
@@ -62,13 +74,14 @@ export class DirectRegistrationLotQueryService {
     const state = labelState(query.labelState);
     const unprinted = Prisma.sql`(issue_count IS NULL OR last_outcome = ${FAILED})`;
     const where = state === 'UNPRINTED' ? unprinted : Prisma.sql`NOT ${unprinted}`;
-    const lotNo = query.lotNo?.trim();
+    const filters = await this.filters(query);
     const base = Prisma.sql`
       SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, i.item_id, i.item_code, i.item_name,
              l.initial_qty AS qty,
              CASE WHEN l.lot_type_code = 'MATERIAL' THEN ${materialLotLabelQtySql('l')} ELSE l.initial_qty + ${lotAdjustedQtySql('l')} END AS label_qty,
              ${labelQtyChangedSql('l', LABEL_TYPE_SQL)} AS label_qty_changed, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
              COALESCE(w.warehouse_name || ' / ' || lc.location_code, tp.process_name) AS place,
+             cur.warehouse_code, cur.location_code, cur.location_alias_name,
              x.issue_count, x.last_issue_seq, x.last_outcome, x.last_issued_at
         FROM trace.lot l
         JOIN inventory.stock_direct_registration r ON r.stock_direct_registration_id = l.source_id
@@ -78,6 +91,16 @@ export class DirectRegistrationLotQueryService {
         LEFT JOIN mdm.location lc ON lc.location_id = r.location_id
         LEFT JOIN planning.routing_operation ro ON ro.routing_operation_id = r.target_routing_operation_id
         LEFT JOIN mdm.process tp ON tp.process_id = ro.process_id
+        LEFT JOIN inventory.stock_direct_registration_batch bt
+          ON bt.stock_direct_registration_batch_id = r.stock_direct_registration_batch_id
+        LEFT JOIN LATERAL (
+          SELECT cw.warehouse_id, cw.warehouse_code, cl.location_id, cl.location_code, cl.alias_name AS location_alias_name
+            FROM inventory.inventory_balance b
+            JOIN mdm.location cl ON cl.location_id = b.location_id
+            JOIN mdm.warehouse cw ON cw.warehouse_id = cl.warehouse_id
+           WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0
+           ORDER BY b.on_hand_qty DESC, b.inventory_balance_id LIMIT 1
+        ) cur ON true
         LEFT JOIN LATERAL (
           SELECT COUNT(*) OVER () AS issue_count, d.issue_seq AS last_issue_seq,
                  d.print_outcome_code AS last_outcome, d.issued_at AS last_issued_at
@@ -87,8 +110,10 @@ export class DirectRegistrationLotQueryService {
            ORDER BY d.issued_at DESC, d.document_issue_log_id DESC LIMIT 1
         ) x ON true
        WHERE l.source_type_code = ${STOCK_DIRECT_REGISTRATION_SOURCE} AND l.plant_id = ${BigInt(query.plantId)}
-         ${lotNo ? Prisma.sql`AND l.lot_no ILIKE ${`%${lotNo.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}` : Prisma.empty}`;
-    const order = state === 'UNPRINTED' ? Prisma.sql`posted_at ASC, lot_id ASC` : Prisma.sql`last_issued_at DESC, lot_id DESC`;
+         ${filters}`;
+    const order = sortOf(query.sort) === 'LOCATION'
+      ? Prisma.sql`location_code ASC NULLS LAST, lot_no ASC, lot_id ASC`
+      : state === 'UNPRINTED' ? Prisma.sql`posted_at ASC, lot_id ASC` : Prisma.sql`last_issued_at DESC, lot_id DESC`;
     const [rows, [counts]] = await Promise.all([
       this.prisma.$queryRaw<Row[]>`
         SELECT * FROM (${base}) b WHERE ${where} ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
@@ -97,6 +122,28 @@ export class DirectRegistrationLotQueryService {
     ]);
     return { ...pagedResponse(rows.map(view), Number(counts.total), page), unprintedCount: Number(counts.unprinted) };
   }
+
+  /** 창고 · 위치는 지금 재고 위치(`cur`)로 거른다 — 위치는 그 밑 위치까지 본다. */
+  private async filters(query: DirectRegistrationLotQuery): Promise<Prisma.Sql> {
+    const parts: Prisma.Sql[] = [];
+    const lotNo = query.lotNo?.trim();
+    if (lotNo) parts.push(Prisma.sql`l.lot_no ILIKE ${contains(lotNo)}`);
+    if (query.warehouseId !== undefined) parts.push(Prisma.sql`cur.warehouse_id = ${BigInt(query.warehouseId)}`);
+    if (query.locationId !== undefined) {
+      const branch = await branchIds(this.prisma, Number(query.locationId));
+      parts.push(branch.length === 0 ? Prisma.sql`false` : Prisma.sql`cur.location_id IN (${Prisma.join(branch)})`);
+    }
+    const itemQ = query.itemQ?.trim();
+    if (itemQ) parts.push(Prisma.sql`(i.item_code ILIKE ${contains(itemQ)} OR i.item_name ILIKE ${contains(itemQ)})`);
+    const batchNo = query.batchNo?.trim();
+    if (batchNo) parts.push(Prisma.sql`(bt.batch_no ILIKE ${contains(batchNo)} OR r.registration_no ILIKE ${contains(batchNo)})`);
+    return parts.length === 0 ? Prisma.empty : Prisma.sql`AND ${Prisma.join(parts, ' AND ')}`;
+  }
+}
+
+/** 부분 일치 — 검색어의 % _ \\ 는 글자 그대로 찾는다. */
+function contains(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
 function view(row: Row): DirectRegistrationLotView {
@@ -114,6 +161,9 @@ function view(row: Row): DirectRegistrationLotView {
     registrationNo: row.registration_no,
     manufacturedOn: row.manufactured_on?.toISOString().slice(0, 10) ?? null,
     place: row.place,
+    warehouseCode: row.warehouse_code,
+    locationCode: row.location_code,
+    locationAliasName: row.location_alias_name,
     postedAt: row.posted_at.toISOString(),
     labelIssue: row.issue_count === null || row.last_issued_at === null ? null : {
       issueCount: Number(row.issue_count),
@@ -128,4 +178,10 @@ function labelState(value: string | undefined): LabelState {
   if (value === undefined) return 'UNPRINTED';
   if ((LABEL_STATES as readonly string[]).includes(value)) return value as LabelState;
   throw new ContractException(HttpStatus.BAD_REQUEST, [field('labelState', ERROR_CODE.INVALID, 'UNPRINTED·PRINTED 중 하나입니다.')]);
+}
+
+function sortOf(value: string | undefined): Sort {
+  if (value === undefined) return 'POSTED';
+  if ((SORTS as readonly string[]).includes(value)) return value as Sort;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [field('sort', ERROR_CODE.INVALID, 'POSTED·LOCATION 중 하나입니다.')]);
 }

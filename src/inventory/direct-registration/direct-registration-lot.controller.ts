@@ -17,8 +17,13 @@ export class DirectRegistrationLotController {
   @Get()
   @Contract('GET /inventory/stock-direct-registration-lots')
   list(@Req() request: Request, @Query() query: DirectRegistrationLotQuery): Promise<DirectRegistrationLotList> {
-    // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다.
+    // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 와 창고 단말의 다른 창고 `warehouseId` 를 이미 막았다.
     const terminal = currentTerminal(request);
-    return this.queries.list({ ...query, plantId: terminal === undefined ? Number(query.plantId) : Number(terminal.plantId) });
+    if (terminal === undefined) return this.queries.list({ ...query, plantId: Number(query.plantId) });
+    // 창고 POP 은 공정 플래그와 무관하게 늘 자기 창고만 본다(사용자 결정 2026-12-15).
+    const warehouseId = terminal.warehouseId ?? null;
+    return this.queries.list({
+      ...query, plantId: Number(terminal.plantId), ...(warehouseId === null ? {} : { warehouseId: Number(warehouseId) }),
+    });
   }
 }
