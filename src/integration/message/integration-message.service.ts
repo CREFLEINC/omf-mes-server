@@ -9,6 +9,7 @@ import {
 } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { messageDocumentNos } from './message-document-no';
 
 /**
  * 연계 메시지 상태.
@@ -35,6 +36,8 @@ interface MessageView {
   directionCode: string;
   targetTypeCode: string;
   targetId: number;
+  /** 사람이 읽는 업무 문서 번호(점검 57) — 못 찾으면 null. */
+  documentNo: string | null;
   statusCode: string;
   retryCount: number;
   lastErrorMessage: string | null;
@@ -101,7 +104,8 @@ export class IntegrationMessageService {
       }),
       this.prisma.integration_message.count({ where }),
     ]);
-    return pagedResponse(rows.map(view), total, page);
+    const documentNos = await messageDocumentNos(this.prisma, rows);
+    return pagedResponse(rows.map((row) => view(row, documentNos)), total, page);
   }
 
   /**
@@ -111,7 +115,7 @@ export class IntegrationMessageService {
    */
   async get(messageId: number): Promise<MessageView & { payload: unknown }> {
     const row = await this.load(messageId);
-    return { ...view(row), payload: row.payload };
+    return { ...(await this.viewOne(row)), payload: row.payload };
   }
 
   /**
@@ -145,7 +149,7 @@ export class IntegrationMessageService {
       throw new ConflictException('workerLease', '다른 처리가 이 메시지를 먼저 집었습니다.');
     }
 
-    return view(await this.load(messageId));
+    return this.viewOne(await this.load(messageId));
   }
 
   /**
@@ -208,6 +212,10 @@ export class IntegrationMessageService {
     return result;
   }
 
+  private async viewOne(row: MessageRow): Promise<MessageView> {
+    return view(row, await messageDocumentNos(this.prisma, [row]));
+  }
+
   private async load(messageId: number): Promise<MessageRow> {
     const row = await this.prisma.integration_message.findUnique({
       where: { integration_message_id: messageId },
@@ -249,7 +257,7 @@ function blockerErrors(blocker: ConflictException | ContractException): ErrorIte
   ];
 }
 
-function view(row: MessageRow): MessageView {
+function view(row: MessageRow, documentNos: ReadonlyMap<bigint, string>): MessageView {
   return {
     integrationMessageId: Number(row.integration_message_id),
     messageKey: row.message_key,
@@ -257,6 +265,7 @@ function view(row: MessageRow): MessageView {
     directionCode: row.direction_code,
     targetTypeCode: row.target_type_code,
     targetId: Number(row.target_id),
+    documentNo: documentNos.get(row.integration_message_id) ?? null,
     statusCode: row.status_code,
     retryCount: row.retry_count,
     lastErrorMessage: row.last_error_message,
