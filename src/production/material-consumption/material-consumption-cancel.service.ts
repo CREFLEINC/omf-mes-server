@@ -8,12 +8,13 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { IN_PROCESS_AUTO_CONSUMPTION } from '../production-result/in-process-auto-deduction';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { inProcessInputLines } from '../work-order/in-process-inputs';
 import { restoreInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { MaterialConsumptionContext } from './material-consumption.service';
-import { CONSUMPTION_STATUS } from './material-consumption.constants';
+import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_BACKFLUSH } from './material-consumption.constants';
 
 /** 취소 사유 — 기타는 내용(remarks)이 필수다(omf-all-around#479). */
 export const CANCEL_REASON_CODES = ['WRONG_LOT', 'WRONG_QTY', 'OTHER'] as const;
@@ -22,7 +23,7 @@ export const CANCEL_MESSAGES = {
   CANCEL_RECORD: '취소 기록은 취소할 수 없습니다.',
   ALREADY_CANCELLED: '이미 취소된 투입입니다.',
   NO_OPEN_SESSION: '작업이 진행 중일 때만 투입을 취소할 수 있습니다.',
-  RESULT_AFTER: '이 투입 뒤에 실적이 등록돼 취소할 수 없습니다 — 자재 반납으로 처리하세요.',
+  SERVER_MADE: '실적에 맞춰 서버가 뺀 투입은 취소할 수 없습니다.',
   LOT_RETURNED: '이 LOT 의 남은 수량을 되돌린 소모 조정이 있어 취소할 수 없습니다 — 그 조정을 먼저 취소하세요.',
 } as const;
 
@@ -36,9 +37,15 @@ export interface MaterialConsumptionCancel {
 const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
 
 /**
+ * 실적이 만든 투입 — 취소해도 다음 실적(자동 차감)이 같은 양을 다시 빼거나, 함께 만든 출고 원장(백플러시)이 남는다.
+ * 실적 뒤 취소를 막던 때는 실적과 같은 시각이라 늘 막혔다(사용자 결정 2026-12-16 로 그 조건을 걷었다).
+ */
+const SERVER_MADE_TYPES: readonly string[] = [IN_PROCESS_AUTO_CONSUMPTION, CONSUMPTION_TYPE_BACKFLUSH];
+
+/**
  * 투입 취소(omf-all-around#479 · omf-mes-server#828). 원 투입은 값을 그대로 두고 상태만 `CANCELLED` 로 바꾸고,
  * 같은 표에 취소 기록(`CANCEL`, 원 투입을 `corrects_consumption_id` 로 가리킴)을 덧붙인다. 집계는 둘 다 뺀다(`counted-consumption.ts`).
- * 투입은 계보를 만들지 않는다 — 계보를 만드는 실적·최종 마감 뒤에는 취소를 막는다. 재고는 재공에서 바로 뺀 투입만 건드렸으므로
+ * 투입은 계보를 만들지 않는다 — 계보는 최종 마감이 만들므로 그 전이면 실적 뒤에도 취소한다(사용자 결정 2026-12-16). 재고는 재공에서 바로 뺀 투입만 건드렸으므로
  * 그 투입을 취소하면 뺀 재고를 재공의 같은 자리로 되돌린다(`in-process-input.ts`). 그 밖의 투입은 되돌릴 원장이 없다.
  */
 @Injectable()
@@ -68,13 +75,16 @@ export class MaterialConsumptionCancelService {
     if (original.consumption_type_code === CONSUMPTION_TYPE_CANCEL) {
       throw one(field('materialConsumptionId', ERROR_CODE.INVALID, CANCEL_MESSAGES.CANCEL_RECORD));
     }
+    if (SERVER_MADE_TYPES.includes(original.consumption_type_code)) {
+      throw one(field('materialConsumptionId', ERROR_CODE.INVALID, CANCEL_MESSAGES.SERVER_MADE));
+    }
     const occurredAt = new Date(body.occurredAt);
     const plantId = original.work_order.production_plan?.production_order.plant_id ?? null;
     // 채번은 트랜잭션 밖(투입 등록과 같다 — 안에서 부르면 커넥션을 둘 쥔다). 결번은 허용한다.
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, plantId, occurredAt.toISOString().slice(0, 10));
 
     return this.prisma.$transaction(async (tx) => {
-      // W/O 를 FOR SHARE 로 잡는다 — 실적 등록·최종 마감은 FOR UPDATE 라, 아래 실적 판정과 줄을 세운다.
+      // W/O 를 FOR SHARE 로 잡는다 — 최종 마감은 FOR UPDATE 라 줄을 선다.
       await assertNotFinalized(tx, original.work_order_id, 'CANCEL_INPUT');
       await assertCancellable(tx, original);
       const updated = await tx.material_consumption.updateMany({
@@ -118,20 +128,16 @@ export class MaterialConsumptionCancelService {
   }
 }
 
-/** 작업이 진행 중이고(열린 작업 세션) 그 투입 뒤 실적이 없어야 한다 — 실적이 계보에 그 투입을 이미 넣었을 수 있다. */
+/** 작업이 진행 중이어야 한다(열린 작업 세션). */
 async function assertCancellable(
   tx: Prisma.TransactionClient,
-  original: { work_order_id: bigint; occurred_at: Date; status_code: string },
+  original: { work_order_id: bigint; status_code: string },
 ): Promise<void> {
   if (original.status_code === CONSUMPTION_CANCELLED) {
     throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
   }
-  const [openSessions, laterResults] = await Promise.all([
-    tx.work_session.count({ where: { work_order_id: original.work_order_id, ended_at: null } }),
-    tx.production_result.count({ where: { work_order_id: original.work_order_id, occurred_at: { gte: original.occurred_at } } }),
-  ]);
+  const openSessions = await tx.work_session.count({ where: { work_order_id: original.work_order_id, ended_at: null } });
   if (openSessions === 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.NO_OPEN_SESSION));
-  if (laterResults > 0) throw one(field('materialConsumptionId', ERROR_CODE.STATE_LOCKED, CANCEL_MESSAGES.RESULT_AFTER));
 }
 
 /**

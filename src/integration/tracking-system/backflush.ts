@@ -5,7 +5,7 @@ import { ERROR_CODE } from '../../common/errors';
 import { BOM_COMPONENT_SELECT, materialRequirements } from '../../core/bom';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PickingDemand, allocatePicking } from '../../core/picking';
-import { CONSUMPTION_STATUS } from '../../production/material-consumption/material-consumption.constants';
+import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_BACKFLUSH as CONSUMPTION_TYPE } from '../../production/material-consumption/material-consumption.constants';
 import { postTrackingIssue } from './goods-issue-write';
 import { issuableStock } from './issuable-stock';
 import { screen } from './tracking-transmission';
@@ -29,7 +29,6 @@ export interface BackflushInput {
 
 const ISSUE_TYPE = 'PRODUCTION';
 const SOURCE_DOCUMENT_TYPE = 'PRODUCTION_RESULT';
-const CONSUMPTION_TYPE = 'BACKFLUSH';
 /** PL13 ERP BOM 은 9단까지 내려간다(2026-11-17) — 이보다 깊으면 BOM 이 돌고 있다. */
 const MAX_BOM_LEVELS = 20;
 /** 재고·소요 칸이 소수 6자리다 — 더 잘게 남기면 미차감이 0 으로 저장된다. */

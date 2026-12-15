@@ -11,5 +11,7 @@
  *    · 문의 052 결정 변경 · #166).
  */
 export const CONSUMPTION_TYPE_DEFAULT = 'NORMAL';
+/** 추적 시스템 실적이 자재를 출고하며 남기는 투입(`integration/tracking-system/backflush.ts`). */
+export const CONSUMPTION_TYPE_BACKFLUSH = 'BACKFLUSH';
 export const CONSUMPTION_STATUS = 'RECORDED';
 export const LOT_NORMAL = 'NORMAL';
