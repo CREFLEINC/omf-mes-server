@@ -218,10 +218,13 @@ export class BomService {
           routing_operation_id: input.routingOperationId,
           routing: { item_id: bom.parent_item_id },
         },
-        select: { routing_operation_id: true },
+        select: { routing_operation_id: true, mes_managed: true },
       });
       if (!operation) {
         errors.push(invalid('routingOperationId', '이 품목의 Routing 공정이 아닙니다.'));
+      } else if (!operation.mes_managed) {
+        // 꺼진 공정은 W/O 가 없어 출고 요청에 담기지 않는다 — 자재가 현장에 오지 않는다(사용자 2026-12-16).
+        errors.push(invalid('routingOperationId', 'MES 관리를 끈 공정에는 자재를 걸 수 없습니다.'));
       }
     }
 

@@ -11,7 +11,7 @@ describe('Routing 확정 — 확정 일시 (omf-all-around#231)', () => {
         findUnique: jest.fn().mockResolvedValue({ routing_id: 7n, status_code: 'DRAFT' }),
         update,
       },
-      routing_operation: { count: jest.fn().mockResolvedValue(1) },
+      routing_operation: { findMany: jest.fn().mockResolvedValue([{ operation_seq: 10, process_id: 1n, operation_name: '공정10', mes_managed: true }]) },
       audit_event: { create: jest.fn().mockResolvedValue({}) },
     } as unknown as PrismaService & { $transaction: jest.Mock };
     (prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(

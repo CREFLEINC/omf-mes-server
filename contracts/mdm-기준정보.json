@@ -3395,7 +3395,7 @@
      "planning"
     ],
     "summary": "Rev 확정",
-    "description": "작성중 → 확정. 이후 in-place 수정은 불가하며 변경은 신규 Rev 로만 한다. 라인이 1건 이상이어야 한다(위반 시 400, code=LINE_REQUIRED). 상태≠작성중이면 400(code=STATE_LOCKED). 근거: W-06-01 §5-4 · 설계 결정 07 · 공유계약 B-2·B-7",
+    "description": "작성중 → 확정. 이후 in-place 수정은 불가하며 변경은 신규 Rev 로만 한다. 라인이 1건 이상이어야 한다(위반 시 400, code=LINE_REQUIRED). MES 관리 공정(mesManaged=true)도 1건 이상이어야 한다(위반 시 400, code=LINE_REQUIRED). 그 품목의 쓸 수 있는 BOM 구성품이 MES 관리를 끈 공정(같은 공정 순번 · 공정)에 걸려 있으면 400(code=INVALID) — 투입 공정을 MES 관리 공정으로 고친 뒤 확정한다(사용자 2026-12-16). 상태≠작성중이면 400(code=STATE_LOCKED). 근거: W-06-01 §5-4 · 설계 결정 07 · 공유계약 B-2·B-7",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -3418,7 +3418,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 — 라인 0건인 채 확정 시도(code=LINE_REQUIRED, §6) 또는 상태≠작성중(code=STATE_LOCKED, §5-4)",
+      "description": "검증 실패 — 라인 0건 또는 MES 관리 공정 0건인 채 확정 시도(code=LINE_REQUIRED, §6) · BOM 구성품이 MES 관리를 끈 공정에 걸림(code=INVALID) 또는 상태≠작성중(code=STATE_LOCKED, §5-4)",
       "content": {
        "application/json": {
         "schema": {
@@ -21508,7 +21508,8 @@
       "x-source-column": "mes_managed",
       "type": "boolean",
       "default": true,
-      "example": false
+      "example": false,
+      "description": "끄면 이 공정은 MES 가 통제하지 않는다 — 계획 확정이 W/O 를 만들지 않고, 마지막·바로 앞 공정 판정에서도 빠진다. C/T 는 기록용이다(사용자 2026-12-16)"
      },
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
@@ -21653,7 +21654,8 @@
       "x-source-column": "mes_managed",
       "type": "boolean",
       "default": true,
-      "example": false
+      "example": false,
+      "description": "끄면 이 공정은 MES 가 통제하지 않는다 — 계획 확정이 W/O 를 만들지 않고, 마지막·바로 앞 공정 판정에서도 빠진다. C/T 는 기록용이다(사용자 2026-12-16)"
      },
      "materialInputManaged": {
       "x-source-column": "material_input_managed",
@@ -23486,7 +23488,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "MES 확장 — MES 등록(관리) 공정. 같은 품목 Routing 의 공정 줄 하나를 고른다. ⭐ W/O 와는 줄 id 가 아니라 (공정 순번 · 공정)으로 맞춘다 — 신규 Rev 를 발행해도 구성품을 다시 고르지 않는다(사용자 2026-12-13). 새 Rev 에서 그 순번의 공정을 바꾸거나 순번을 옮기면 이 구성품은 그 W/O 의 자재(배포 출고요청 · 배포 전 자재 조회 · 부족 조회 · 기대 소모)에 잡히지 않는다",
+      "description": "MES 확장 — MES 등록(관리) 공정. 같은 품목 Routing 의 공정 줄 하나를 고른다. ⭐ W/O 와는 줄 id 가 아니라 (공정 순번 · 공정)으로 맞춘다 — 신규 Rev 를 발행해도 구성품을 다시 고르지 않는다(사용자 2026-12-13). 새 Rev 에서 그 순번의 공정을 바꾸거나 순번을 옮기면 이 구성품은 그 W/O 의 자재(배포 출고요청 · 배포 전 자재 조회 · 부족 조회 · 기대 소모)에 잡히지 않는다. MES 관리를 끈 공정(mesManaged=false)은 고를 수 없다 — W/O 가 없어 출고 요청에 담기지 않는다(400 INVALID · 사용자 2026-12-16)",
       "example": 1001,
       "x-internal-note": "SQL 683 주석"
      },
