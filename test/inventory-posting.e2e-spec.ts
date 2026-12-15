@@ -397,6 +397,77 @@ describe('재고 posting (실 DB)', () => {
     expect(await onHand(fresh)).toBe(concurrency);
   });
 
+  describe('postMany — 여러 건 한 번에(omf-all-around#509)', () => {
+    const runMany = (values: PostingInput[]) => prisma.$transaction((tx) => posting.postMany(tx, values));
+    const receipt = (to: PostingEndpoint, qty: number) => input({ lines: [{ itemId, qty, uomId, to, ownershipTypeCode: 'OWNED' }] });
+    const lineOf = (id: bigint) => prisma.inventory_transaction_line.findFirstOrThrow({ where: { inventory_transaction_id: id } });
+
+    it('postMany 는 건마다 post 한 것과 같은 원장 머리·줄·잔고·전후 수량을 남긴다', async () => {
+      await run(receipt(hereA, 10));
+      const fresh = await makeEndpoint(businessUnitId, BigInt(plantId), 'MANY', 'NORMAL');
+      const pending = { ...hereA, qualityStatusCode: 'INSPECTION_PENDING' };
+      const before = { a: await onHand(hereA), pending: await onHand(hereA, 'INSPECTION_PENDING') };
+      const values = [receipt(hereA, 3), receipt(fresh, 4), receipt(pending, 5)];
+
+      const results = await runMany(values);
+
+      expect(results.map((result) => result.alreadyPosted)).toEqual([false, false, false]);
+      expect([await onHand(hereA), await onHand(fresh), await onHand(hereA, 'INSPECTION_PENDING')])
+        .toEqual([before.a + 3, 4, before.pending + 5]);
+      for (const [i, value] of values.entries()) {
+        const header = await prisma.inventory_transaction.findUniqueOrThrow({
+          where: { inventory_transaction_id_business_date: { inventory_transaction_id: results[i].inventoryTransactionId, business_date: new Date(value.businessDate) } },
+        });
+        expect(header).toMatchObject({ transaction_no: value.transactionNo, idempotency_key: value.idempotencyKey, status_code: 'POSTED' });
+        const line = await lineOf(results[i].inventoryTransactionId);
+        expect(line).toMatchObject({ line_no: 1, to_location_id: BigInt(value.lines[0].to?.locationId ?? 0), from_qty_after_transaction: null });
+      }
+      expect(Number((await lineOf(results[0].inventoryTransactionId)).to_qty_after_transaction)).toBe(before.a + 3);
+      expect(Number((await lineOf(results[1].inventoryTransactionId)).to_qty_after_transaction)).toBe(4);
+    });
+
+    it('이미 전기된 멱등 키는 건너뛰고 alreadyPosted 로 돌려준다', async () => {
+      const first = receipt(hereB, 2);
+      const done = await run(first);
+      const before = await onHand(hereA);
+
+      const results = await runMany([{ ...first, transactionNo: `${first.transactionNo}-again` }, receipt(hereA, 6)]);
+
+      expect(results[0]).toMatchObject({ inventoryTransactionId: done.inventoryTransactionId, alreadyPosted: true });
+      expect(results[1].alreadyPosted).toBe(false);
+      expect(await onHand(hereA)).toBe(before + 6);
+    });
+
+    it('출고 줄이 있거나 같은 잔고 행을 두 번 건드리면 한 건씩 post 로 돈다', async () => {
+      await run(receipt(hereA, 10));
+      const before = await onHand(hereA);
+
+      const twice = await runMany([receipt(hereA, 1), receipt(hereA, 2)]);
+      expect(Number((await lineOf(twice[1].inventoryTransactionId)).to_qty_after_transaction)).toBe(before + 3);
+      await runMany([receipt(hereB, 1), input({ lines: [{ itemId, qty: 4, uomId, from: hereA, ownershipTypeCode: 'OWNED' }] })]);
+      expect(await onHand(hereA)).toBe(before + 3 - 4);
+    });
+
+    it('잎 위치가 아니거나 허용되지 않은 품목이 하나라도 있으면 아무것도 남기지 않는다', async () => {
+      const before = await onHand(hereA);
+      const values = [receipt(hereA, 1), receipt(hereB, 1)];
+      const child = await childOf(hereB);
+      try {
+        await expect(runMany(values)).rejects.toMatchObject({ errors: [expect.objectContaining({ code: 'STATE_LOCKED' })] });
+      } finally {
+        await prisma.location.delete({ where: { location_id: child } });
+      }
+      await prisma.location.update({ where: { location_id: hereB.locationId }, data: { item_restricted: true } });
+      try {
+        await expect(runMany(values)).rejects.toMatchObject({ errors: [expect.objectContaining({ code: 'LOCATION_ITEM_RESTRICTED' })] });
+      } finally {
+        await prisma.location.update({ where: { location_id: hereB.locationId }, data: { item_restricted: false } });
+      }
+      expect(await onHand(hereA)).toBe(before);
+      expect(await prisma.inventory_transaction.count({ where: { transaction_no: { in: values.map((v) => v.transactionNo) } } })).toBe(0);
+    });
+  });
+
   it('⛔ 전기가 실패하면 잔량도 원장도 남지 않는다 — 한 트랜잭션이다', async () => {
     const before = await onHand(hereA);
     const value = input({
