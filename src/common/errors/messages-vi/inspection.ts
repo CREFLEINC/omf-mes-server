@@ -113,6 +113,9 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '검사 기준이 품목·검사 종류·공정과 맞지 않습니다.': 'Tiêu chuẩn kiểm tra không khớp với mặt hàng, loại kiểm tra hoặc công đoạn.',
   '이 검사 기준의 항목이 아닙니다.': 'Không phải hạng mục kiểm tra của tiêu chuẩn này.',
   '수동 등록한 검사에는 결과를 더할 수 없습니다.': 'Không thể thêm kết quả vào kiểm tra đăng ký thủ công.',
+  '검사 종류는 바꿀 수 없습니다.': 'Không thể đổi loại kiểm tra.',
+  '수동 등록한 검사만 고치거나 취소할 수 있습니다.': 'Chỉ sửa hoặc hủy được kiểm tra đăng ký thủ công.',
+  '취소된 수동 검사입니다.': 'Kiểm tra thủ công đã bị hủy.',
 
   // 조회
   'inspectionRequestId·lotId 또는 기간(inspectedFrom·inspectedTo) 중 하나가 필요합니다.': 'Cần inspectionRequestId, lotId hoặc khoảng thời gian (inspectedFrom và inspectedTo).',

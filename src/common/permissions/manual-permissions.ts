@@ -198,6 +198,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /quality/defect-records': ['W-01-01', 'W-03-03', 'P-02-14'],
   // 검사 수동 등록(사용자 결정 2026-12-15) — 셋 중 하나면 지나가고, 서비스가 검사 종류별 화면을 다시 본다.
   'POST /quality/inspection-requests:manual': ['W-01-01', 'W-03-11', 'W-04-03'],
+  'PUT /quality/inspection-requests/{inspectionRequestId}/manual': ['W-01-01', 'W-03-11', 'W-04-03'],
+  'POST /quality/inspection-requests/{inspectionRequestId}:cancel': ['W-01-01', 'W-03-11', 'W-04-03'],
   // 품목별 IQC 검사 수준 지정·수동 변경(omf-all-around#64 · 장부 P-87) — 검사 수준 관리(W-03-12)를 검사기준 등록에 합쳤다(omf-all-around#357).
   'POST /quality/item-inspection-levels': ['W-06-02'],
   'PUT /quality/item-inspection-levels/{itemInspectionLevelId}': ['W-06-02'],

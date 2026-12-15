@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CalibrationExpiredFilter, CalibrationIndex } from './calibration';
 import { INSPECTION_RESULT_JOIN, InspectionResultRow, InspectionResultView, inspectionResultView } from './inspection-result-view';
 import { assertScopedOrPeriod, buildInspectionResultOrderBy, finalRoundOf } from './inspection-rules';
+import { MANUAL_TARGET } from './manual-request-detail';
 
 /**
  * 조회 2건(I-19 PR ②b) — 목록(재검 사슬)·상세. 집계·측정치 4건은 별도 컨트롤러다(R-18).
@@ -152,6 +153,8 @@ export function buildInspectionResultWhere(
     ...(links.length === 0 ? {} : { AND: links }),
   };
   return {
+    // 취소된 수동 검사는 실적에서 뺀다 — 결과 행은 남는다(사용자 결정 2026-12-15).
+    NOT: { inspection_request: { target_type_code: MANUAL_TARGET, status_code: 'CANCELLED' } },
     ...filter('inspection_request_id', query.inspectionRequestId),
     ...(query.overallJudgmentCode === undefined ? {} : { overall_judgment_code: query.overallJudgmentCode }),
     ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
