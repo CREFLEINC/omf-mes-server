@@ -44,6 +44,11 @@ export interface PickingOrderView {
   pickedLotCount: number;
   /** 집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다(집은 줄 없음 · 남은 품목의 집을 LOT 없음). PDA 홈 배지는 참만 센다. */
   stockAvailable: boolean;
+  /** PDA 목록 카드 — 받는 창고 · 첫 줄 품목 · 요청 수량 합(단위가 하나일 때만). 출하 피킹은 null. */
+  toWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string } | null;
+  leadItem: { itemId: number; itemCode: string; itemName: string } | null;
+  requestedQty: number | null;
+  uomCode: string | null;
 }
 
 export interface PickingLineView {
@@ -107,7 +112,8 @@ export interface PickingOrderDetail {
 
 export function pickingOrderView(
   row: PickingOrderRow,
-  extra: Pick<PickingOrderView, 'wholeLot' | 'warehouseName' | 'workOrderNo' | 'issueWorkDate' | 'itemCount' | 'pickedLotCount' | 'stockAvailable'>,
+  extra: Omit<PickingOrderView, 'pickingOrderId' | 'pickingOrderNo' | 'pickingTypeCode' | 'sourceDocumentTypeCode'
+    | 'sourceDocumentId' | 'warehouseId' | 'statusCode' | 'assignedWorkerId'>,
 ): PickingOrderView {
   return {
     pickingOrderId: Number(row.picking_order_id),

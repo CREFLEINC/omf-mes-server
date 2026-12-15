@@ -149,6 +149,71 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     });
   });
 
+  it('목록이 받는 창고 · 첫 줄 품목 · 요청 수량 합을 낸다 — 단위가 섞이면 수량은 null', async () => {
+    const [uomA, uomB] = await prisma.uom.findMany({ take: 2, orderBy: { uom_id: 'asc' } });
+    const second = await prisma.item.create({
+      data: {
+        item_code: `${PREFIX}-IT2`, item_name: '피킹조회둘째품목', item_type_code: 'RAW_MATERIAL', base_uom_id: uomA.uom_id,
+      },
+    });
+    const workOrder = await prisma.work_order.findFirstOrThrow({ where: { work_order_no: `${PREFIX}-WO` } });
+    const requestWith = async (no: string, lines: { lineNo: number; itemId: bigint; qty: number; uomId: bigint }[]) => {
+      const created = await prisma.material_issue_request.create({
+        data: {
+          issue_request_no: `${PREFIX}-MIR-${no}`, work_order_id: workOrder.work_order_id,
+          destination_location_id: locationId, status_code: 'REGISTERED',
+        },
+      });
+      await prisma.material_issue_request_line.createMany({
+        data: lines.map((line) => ({
+          material_issue_request_id: created.material_issue_request_id, line_no: line.lineNo,
+          item_id: line.itemId, requested_qty: line.qty, uom_id: line.uomId,
+        })),
+      });
+      return Number(created.material_issue_request_id);
+    };
+    // 줄 번호 2 를 먼저 넣는다 — 첫 품목은 넣은 순서가 아니라 line_no 로 정한다.
+    const sameUom = await requestWith('S', [
+      { lineNo: 2, itemId: BigInt(itemId), qty: 30, uomId: uomA.uom_id },
+      { lineNo: 1, itemId: second.item_id, qty: 12.5, uomId: uomA.uom_id },
+    ]);
+    const mixedUom = await requestWith('M', [
+      { lineNo: 1, itemId: BigInt(itemId), qty: 30, uomId: uomA.uom_id },
+      { lineNo: 2, itemId: second.item_id, qty: 5, uomId: uomB.uom_id },
+    ]);
+    const same = await insertPickingOrder([], { sourceDocumentId: sameUom });
+    const mixed = await insertPickingOrder([], { sourceDocumentId: mixedUom });
+    const shipment = await prisma.picking_order.create({
+      data: {
+        picking_order_no: `${PREFIX}-PK-SH`, picking_type_code: 'SHIPMENT', source_document_type_code: 'SHIPMENT_REQUEST',
+        source_document_id: 1, warehouse_id: warehouseId, status_code: 'REGISTERED',
+      },
+    });
+
+    const list = await request(app.getHttpServer())
+      .get(`/api/logistics/picking-orders?warehouseId=${warehouseId}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const listSchema = validator('GET /logistics/picking-orders');
+    expect(listSchema(list.body)).toBe(true);
+    const rowOf = (id: number) => list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === id);
+    expect(rowOf(same.pickingOrderId)).toMatchObject({
+      toWarehouse: { warehouseId, warehouseCode: `${PREFIX}-WH`, warehouseName: '피킹조회검사창고' },
+      leadItem: { itemId: Number(second.item_id), itemCode: `${PREFIX}-IT2`, itemName: '피킹조회둘째품목' },
+      itemCount: 2,
+      requestedQty: 42.5,
+      uomCode: uomA.uom_code,
+    });
+    expect(rowOf(mixed.pickingOrderId)).toMatchObject({
+      leadItem: { itemId, itemCode: `${PREFIX}-IT` },
+      requestedQty: null,
+      uomCode: null,
+    });
+    expect(rowOf(Number(shipment.picking_order_id))).toMatchObject({
+      toWarehouse: null, leadItem: null, requestedQty: null, uomCode: null,
+    });
+  });
+
   it('상세가 보류 라인을 held 로 낸다', async () => {
     const heldLot = await makeLot('2027-01-31');
     const freeLot = await makeLot('2027-02-28');

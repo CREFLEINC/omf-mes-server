@@ -27583,7 +27583,11 @@
      "issueWorkDate",
      "itemCount",
      "pickedLotCount",
-     "stockAvailable"
+     "stockAvailable",
+     "toWarehouse",
+     "leadItem",
+     "requestedQty",
+     "uomCode"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -27694,6 +27698,70 @@
      "stockAvailable": {
       "type": "boolean",
       "description": "집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다: 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는 품목 가운데 이 생산 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. 그 밖 지시서는 참. PDA 홈 배지(M-01-16 productionIssue)는 참만 센다 — 목록은 거짓도 싣고 화면이 「재고 없음」으로 아래에 둔다(서버 정렬은 그대로). 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)"
+     },
+     "toWarehouse": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "warehouseId",
+       "warehouseCode",
+       "warehouseName"
+      ],
+      "properties": {
+       "warehouseId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "warehouseCode": {
+        "type": "string"
+       },
+       "warehouseName": {
+        "type": "string"
+       }
+      },
+      "description": "받는 창고 — 원천 출고 요청의 입고지 위치가 속한 창고. 출하 피킹이거나 입고지가 없으면 null. PDA 목록 카드. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)"
+     },
+     "leadItem": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       }
+      },
+      "description": "원천 출고 요청 첫 줄(line_no 가장 작은 줄)의 품목. 화면은 itemCount 로 「외 n종」을 붙인다. 출하 피킹이거나 줄이 없으면 null. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)"
+     },
+     "requestedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "원천 출고 요청 줄들의 요청 수량 합 — 줄 단위가 하나일 때만. 단위가 섞이거나 출하 피킹이면 null(uomCode 도 null). itemCount 와 같이 요청서 전체 줄로 센다. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)",
+      "example": 250
+     },
+     "uomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "requestedQty 의 단위 코드. requestedQty 가 null 이면 null. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)",
+      "example": "EA"
      }
     }
    },

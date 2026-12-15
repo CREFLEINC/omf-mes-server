@@ -111,16 +111,8 @@ export class PickingQueryService {
   }
 }
 
-/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 집을 재고 있음. */
-export interface OrderMeta {
-  wholeLot: boolean;
-  warehouseName: string;
-  workOrderNo: string | null;
-  issueWorkDate: string | null;
-  itemCount: number;
-  pickedLotCount: number;
-  stockAvailable: boolean;
-}
+/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 집을 재고 있음 · 받는 창고 · 첫 품목 · 요청 수량 합. */
+export type OrderMeta = Parameters<typeof pickingOrderView>[1];
 
 async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrderRow[]): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
@@ -135,7 +127,15 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
           where: { material_issue_request_id: { in: requestIds } },
           select: {
             material_issue_request_id: true, issue_work_date: true,
-            work_order: { select: { work_order_no: true } }, material_issue_request_line: { select: { item_id: true } },
+            work_order: { select: { work_order_no: true } },
+            location: { select: { warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } } } },
+            material_issue_request_line: {
+              orderBy: { line_no: 'asc' },
+              select: {
+                item_id: true, requested_qty: true, uom: { select: { uom_code: true } },
+                item: { select: { item_code: true, item_name: true } },
+              },
+            },
           },
         }),
     db.picking_line.findMany({
@@ -156,7 +156,32 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
       stockAvailable: !empty.has(row.picking_order_id),
+      ...requestSummary(request),
     };
+  };
+}
+
+type RequestForMeta = {
+  location: { warehouse: { warehouse_id: bigint; warehouse_code: string; warehouse_name: string } } | null;
+  material_issue_request_line: {
+    item_id: bigint; requested_qty: Prisma.Decimal; uom: { uom_code: string }; item: { item_code: string; item_name: string };
+  }[];
+};
+
+/** PDA 목록 카드(점검 25) — 받는 창고 · 첫 줄 품목 · 요청 수량 합. 단위가 섞이면 더하지 않는다. */
+function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 'toWarehouse' | 'leadItem' | 'requestedQty' | 'uomCode'> {
+  const warehouse = request?.location?.warehouse;
+  const lines = request?.material_issue_request_line ?? [];
+  const lead = lines[0];
+  const uomCodes = new Set(lines.map((line) => line.uom.uom_code));
+  const oneUom = uomCodes.size === 1 ? lead.uom.uom_code : null;
+  return {
+    toWarehouse: warehouse === undefined
+      ? null
+      : { warehouseId: Number(warehouse.warehouse_id), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
+    leadItem: lead === undefined ? null : { itemId: Number(lead.item_id), itemCode: lead.item.item_code, itemName: lead.item.item_name },
+    requestedQty: oneUom === null ? null : lines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0)).toNumber(),
+    uomCode: oneUom,
   };
 }
 
