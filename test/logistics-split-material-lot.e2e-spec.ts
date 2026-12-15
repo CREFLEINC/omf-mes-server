@@ -28,6 +28,7 @@ interface Row {
   rowKind: 'SPLIT' | 'REMAINING_PARENT';
   parentLot: { lotId: number; lotNo: string } | null;
   goodsIssue: { goodsIssueNo: string; lineNo: number };
+  sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   destination: { warehouseCode: string; locationCode: string } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null } | null;
 }
@@ -150,6 +151,29 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     // 다른 공장 질의는 그 공장 것만 — 이 공장의 분할 LOT 은 섞이지 않는다.
     const foreign = await request(app.getHttpServer()).get(`${LIST}?plantId=${String(ids.foreignPlant)}`).set('Cookie', cookie).expect(200);
     expect(foreign.body).toMatchObject({ items: [], unprintedCount: 0 });
+  });
+
+  it('점검 26 출고 창고로 거른다 — 질의 warehouseId · 창고가 지정된 POP 은 질의 없이도 · unprintedCount 도 같은 조건', async () => {
+    await split(11, DAY(0));
+    const other = await split(12, DAY(0), ids.root, ids.warehouse2);
+    const only = [Number(other.lotId)];
+
+    const byQuery = await list(`plantId=${String(ids.plant)}&warehouseId=${String(ids.warehouse2)}`);
+    expect(byQuery.items.map((row: Row) => row.lotId)).toEqual(only);
+    expect(byQuery.unprintedCount).toBe(1);
+    expect(byQuery.items[0].sourceWarehouse).toEqual({
+      warehouseId: Number(ids.warehouse2), warehouseCode: `${PREFIX}-M2`, warehouseName: 'M2',
+    });
+
+    const popM2 = await terminalToken(ids.plant, 'POP', ids.warehouse2);
+    const byTerminal = await request(app.getHttpServer()).get(`${LIST}?plantId=${String(ids.plant)}`)
+      .set('Authorization', `Bearer ${popM2}`).expect(200);
+    expect(byTerminal.body.items.map((row: Row) => row.lotId)).toEqual(only);
+    expect(byTerminal.body.unprintedCount).toBe(1);
+    // 단말 창고와 다른 질의는 둘 다 맞는 출고가 없어 비어 있다.
+    const mismatch = await request(app.getHttpServer()).get(`${LIST}?plantId=${String(ids.plant)}&warehouseId=${String(ids.warehouse)}`)
+      .set('Authorization', `Bearer ${popM2}`).expect(200);
+    expect(mismatch.body).toMatchObject({ items: [], unprintedCount: 0 });
   });
 
   describe('omf-all-around#407 부분 출고 뒤 창고에 남은 원래 LOT', () => {
@@ -289,13 +313,13 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
   }
 
   /** 원조 LOT 에서 `qty` 를 부분 출고한 분할 LOT — 출고 라인 → 분할 LOT(원천) → 라인 LOT 교체 순서로 넣는다. */
-  async function split(qty: number, at: Date, parent: bigint = ids.root): Promise<{ lotId: bigint }> {
+  async function split(qty: number, at: Date, parent: bigint = ids.root, sourceWarehouse: bigint = ids.warehouse): Promise<{ lotId: bigint }> {
     splitSeq += 1;
     const seq = splitSeq;
     const issue = await prisma.goods_issue.create({
       data: {
         goods_issue_no: `${PREFIX}-GI-${String(seq)}`, issue_type_code: 'PRODUCTION', source_document_type_code: 'PICKING_ORDER',
-        source_document_id: 1, source_warehouse_id: ids.warehouse, issued_at: at, status_code: 'POSTED',
+        source_document_id: 1, source_warehouse_id: sourceWarehouse, issued_at: at, status_code: 'POSTED',
         destination_type_code: 'LOCATION', destination_id: ids.wipLocation,
       },
     });
@@ -335,10 +359,12 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     });
   }
 
-  async function terminalToken(plant: bigint, type: 'POP' | 'MOBILE'): Promise<string> {
+  async function terminalToken(plant: bigint, type: 'POP' | 'MOBILE', warehouse: bigint | null = null): Promise<string> {
     seq += 1;
     const terminal = await prisma.terminal.create({
-      data: { terminal_code: `${PREFIX}-T${String(seq)}`, plant_id: plant, terminal_type_code: type, status_code: 'RUNNING' },
+      data: {
+        terminal_code: `${PREFIX}-T${String(seq)}`, plant_id: plant, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouse,
+      },
     });
     return jwt.sign({
       sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version,
@@ -384,6 +410,7 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     ids.warehouse = material.warehouseId;
     ids.location = material.locationId;
     ids.wipLocation = (await warehouse('WIP')).locationId;
+    ids.warehouse2 = (await warehouse('M2')).warehouseId;
     ids.root = (await prisma.lot.create({
       data: {
         lot_no: `${PREFIX}-A|1000|260731|SUP|0001`, item_id: ids.item, lot_type_code: 'MATERIAL', plant_id: ids.plant,
@@ -428,9 +455,9 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`,
-      `DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`,
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`,
       `DELETE FROM app.idempotency_record WHERE app_user_id IN (${users})`,
       `DELETE FROM app.user_role WHERE app_user_id IN (${users})`,
