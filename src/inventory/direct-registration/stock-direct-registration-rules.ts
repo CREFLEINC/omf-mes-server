@@ -128,14 +128,10 @@ export async function checkRegistration(
     where: { item_id: input.itemId },
     select: { is_active: true, item_type_code: true, base_uom_id: true },
   });
-  if (item === null || !item.is_active) {
-    errors.push(field('itemId', ERROR_CODE.INVALID, '사용 중인 품목이 아닙니다.'));
-  } else if (!ITEM_TYPES[input.lotTypeCode].includes(item.item_type_code)) {
-    errors.push(field('itemId', ERROR_CODE.INVALID, ITEM_TYPE_MESSAGE[input.lotTypeCode]));
-  }
+  errors.push(...itemErrors(item, input.lotTypeCode));
   if (pack.packageUomId !== null) {
     const uom = await db.uom.findUnique({ where: { uom_id: pack.packageUomId }, select: { uom_id: true } });
-    if (uom === null) errors.push(field('packageUomId', ERROR_CODE.INVALID, '없는 포장 단위입니다.'));
+    if (uom === null) errors.push(packageUomMissing());
   }
   const place = wip
     ? await wipPlace(db, input, siteToday, errors)
@@ -161,6 +157,25 @@ export async function checkRegistration(
   };
 }
 
+/** 품목 검사 — 한 건 등록과 묶음 승인 반영(`stock-direct-registration-batch-post.ts`)이 같은 규칙 · 문구를 쓴다. */
+export function itemErrors(item: { is_active: boolean; item_type_code: string } | null, lotTypeCode: DirectLotType): ErrorItem[] {
+  if (item === null || !item.is_active) return [field('itemId', ERROR_CODE.INVALID, '사용 중인 품목이 아닙니다.')];
+  if (!ITEM_TYPES[lotTypeCode].includes(item.item_type_code)) return [field('itemId', ERROR_CODE.INVALID, ITEM_TYPE_MESSAGE[lotTypeCode])];
+  return [];
+}
+
+export const packageUomMissing = (): ErrorItem => field('packageUomId', ERROR_CODE.INVALID, '없는 포장 단위입니다.');
+
+/** 창고 · 위치 검사 — `location` 은 «그 창고의 사용 중» 위치로 찾은 결과다. */
+export function stockPlaceErrors(warehouse: { is_active: boolean } | null, location: unknown): ErrorItem[] {
+  const errors: ErrorItem[] = [];
+  if (warehouse === null || !warehouse.is_active) errors.push(field('warehouseId', ERROR_CODE.INVALID, '사용 중인 창고가 아닙니다.'));
+  if (location === null || location === undefined) {
+    errors.push(field('locationId', ERROR_CODE.INVALID, '이 창고의 사용 중인 위치가 아닙니다.'));
+  }
+  return errors;
+}
+
 interface Place {
   plantId: bigint;
   warehouseId: bigint | null;
@@ -181,10 +196,7 @@ async function stockPlace(db: Db, input: StockDirectRegistrationCreate, errors: 
       select: { location_id: true },
     }),
   ]);
-  if (warehouse === null || !warehouse.is_active) {
-    errors.push(field('warehouseId', ERROR_CODE.INVALID, '사용 중인 창고가 아닙니다.'));
-  }
-  if (location === null) errors.push(field('locationId', ERROR_CODE.INVALID, '이 창고의 사용 중인 위치가 아닙니다.'));
+  errors.push(...stockPlaceErrors(warehouse, location));
   if (warehouse === null || location === null) return null;
   return {
     plantId: warehouse.plant_id, warehouseId: BigInt(input.warehouseId as number), locationId: location.location_id,

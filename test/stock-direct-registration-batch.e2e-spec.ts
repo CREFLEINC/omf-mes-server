@@ -199,9 +199,10 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     where: { stock_direct_registration_batch_id: BigInt(batchId) }, orderBy: { stock_direct_registration_id: 'asc' },
   });
 
-  it('⭐ 마지막 승인 한 번에 모든 줄이 LOT · 재고로 반영된다 — 줄마다 한 건 반영과 같은 결과', async () => {
+  it('묶음 승인은 줄마다 LOT·검사 생략 기록·원장·잔고를 한 건 등록 반영과 똑같이 남긴다', async () => {
     const created = await register({ lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, quantity: 3 })] })
       .expect(201);
+    const registered = await batchRows(created.body.stockDirectRegistrationBatchId);
     await decide(created.body.approvalRequestId, 'approve');
 
     const batch = await request(app.getHttpServer())
@@ -218,24 +219,70 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(lots[0].qty_per_package?.toNumber()).toBe(2.5);
     const balances = await prisma.inventory_balance.findMany({ where: { lot_id: { in: lots.map((lot) => lot.lot_id) } } });
     expect(balances.map((balance) => balance.on_hand_qty.toNumber()).sort()).toEqual([10, 3].sort());
-    const skipped = await prisma.inspection_request.findMany({ where: { lot_id: { in: lots.map((lot) => lot.lot_id) } } });
-    expect(skipped.map((inspection) => inspection.status_code)).toEqual(['SKIPPED', 'SKIPPED']);
+    const skipped = await prisma.inspection_request.findMany({ where: { lot_id: { in: lots.map((lot) => lot.lot_id) } }, orderBy: { lot_id: 'asc' } });
+    expect(skipped.map((inspection) => [inspection.status_code, inspection.skip_basis_code, inspection.inspection_type_code, inspection.inspection_request_no]))
+      .toEqual([['SKIPPED', 'DEFAULT', 'IQC', rows[0].inspection_request_no], ['SKIPPED', 'DEFAULT', 'PQC', rows[1].inspection_request_no]]);
+    // 한 건 반영처럼 정상 · 보류 없이 서고, 생산 LOT 만 실적 반영(ACTIVE)으로 태어난다.
+    expect(lots.map((lot) => [lot.status_code, lot.source_id, lot.completed_at?.toISOString() ?? null])).toEqual([
+      ['NORMAL', rows[0].stock_direct_registration_id, null], ['NORMAL', rows[1].stock_direct_registration_id, batch.body.postedAt],
+    ]);
+    expect(lots[1].lifecycle_status_code).toBe('ACTIVE');
+    expect(await prisma.lot_hold.count({ where: { lot_id: { in: lots.map((lot) => lot.lot_id) } } })).toBe(0);
+    // 원장은 등록 한 건에 거래 한 건 — 거래 번호 · 멱등 키 · 원천이 등록이다.
+    const ledger = await prisma.inventory_transaction.findMany({
+      where: { source_document_type_code: APPROVAL_TYPE, source_document_id: { in: rows.map((row) => row.stock_direct_registration_id) } },
+      include: { inventory_transaction_line: true }, orderBy: { source_document_id: 'asc' },
+    });
+    expect(ledger.map((tx) => [tx.transaction_no, tx.idempotency_key, tx.transaction_type_code, tx.inventory_transaction_line.length]))
+      .toEqual(rows.map((row) => [row.registration_no, `${APPROVAL_TYPE}:${row.registration_no}`, APPROVAL_TYPE, 1]));
+    expect(ledger.map((tx) => [tx.inventory_transaction_line[0].lot_id, Number(tx.inventory_transaction_line[0].to_qty_after_transaction)]))
+      .toEqual([[lots[0].lot_id, 10], [lots[1].lot_id, 3]]);
+    expect(rows.map((row) => [row.lot_id, row.posted_at?.toISOString(), row.posted_by, row.version_no])).toEqual([
+      [lots[0].lot_id, batch.body.postedAt, approverUserId, registered[0].version_no + 1],
+      [lots[1].lot_id, batch.body.postedAt, approverUserId, registered[1].version_no + 1],
+    ]);
   });
 
-  it('한 줄이라도 반영할 수 없으면 승인째 되돌아간다 — 거절 문구 앞에 그 줄의 등록번호', async () => {
+  it('결재 중 품목·창고·위치를 못 쓰게 되면 그 등록번호를 붙여 승인째 되돌린다', async () => {
     const created = await register({ lines: [line(), line({ locationCode: `${PREFIX}-SPARE` })] }).expect(201);
-    const rows = await batchRows(created.body.stockDirectRegistrationBatchId);
-    // 결재 중에 둘째 줄의 위치를 끈다.
-    await prisma.location.updateMany({ where: { location_code: `${PREFIX}-SPARE` }, data: { is_active: false } });
+    const batchId: number = created.body.stockDirectRegistrationBatchId;
+    const rows = await batchRows(batchId);
+    const spare = await prisma.location.findFirstOrThrow({ where: { location_code: `${PREFIX}-SPARE` } });
+    const refusedBy = async (registrationNo: string, change: () => Promise<unknown>, undo: () => Promise<unknown>) => {
+      await change();
+      try {
+        const refused = await decide(created.body.approvalRequestId, 'approve', 400);
+        expect(refused.body.errors[0].message).toMatch(new RegExp(`^${registrationNo}: `));
+      } finally {
+        await undo();
+      }
+    };
 
-    const refused = await decide(created.body.approvalRequestId, 'approve', 400);
-    expect(refused.body.errors[0].message).toMatch(new RegExp(`^${rows[1].registration_no}: `));
+    // 결재 중에 둘째 줄의 위치를 끈다 · 둘째 줄 위치 밑에 하위가 생긴다 · 품목을 끈다 · 창고를 끈다.
+    await refusedBy(rows[1].registration_no,
+      () => prisma.location.update({ where: { location_id: spare.location_id }, data: { is_active: false } }),
+      () => prisma.location.update({ where: { location_id: spare.location_id }, data: { is_active: true } }));
+    const child = `${PREFIX}-SPARE-CHILD`;
+    await refusedBy(rows[1].registration_no,
+      () => prisma.location.create({ data: {
+        warehouse_id: spare.warehouse_id, parent_location_id: spare.location_id, location_code: child, location_name: child,
+      } }),
+      () => prisma.location.deleteMany({ where: { location_code: child } }));
+    await refusedBy(rows[0].registration_no,
+      () => prisma.item.updateMany({ where: { item_code: `${PREFIX}-RAW` }, data: { is_active: false } }),
+      () => prisma.item.updateMany({ where: { item_code: `${PREFIX}-RAW` }, data: { is_active: true } }));
+    await refusedBy(rows[0].registration_no,
+      () => prisma.warehouse.updateMany({ where: { warehouse_code: `${PREFIX}-WH` }, data: { is_active: false } }),
+      () => prisma.warehouse.updateMany({ where: { warehouse_code: `${PREFIX}-WH` }, data: { is_active: true } }));
 
-    expect((await batchRows(created.body.stockDirectRegistrationBatchId)).map((row) => [row.status_code, row.lot_id]))
-      .toEqual([['REGISTERED', null], ['REGISTERED', null]]);
+    expect((await batchRows(batchId)).map((row) => [row.status_code, row.lot_id])).toEqual([['REGISTERED', null], ['REGISTERED', null]]);
+    expect(await prisma.lot.count({ where: { source_id: { in: rows.map((row) => row.stock_direct_registration_id) }, source_type_code: APPROVAL_TYPE } }))
+      .toBe(0);
     const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_id: BigInt(created.body.approvalRequestId) } });
     expect(approval.status_code).toBe('PENDING');
-    await prisma.location.updateMany({ where: { location_code: `${PREFIX}-SPARE` }, data: { is_active: true } });
+    // 되돌린 뒤에는 그대로 승인된다.
+    await decide(created.body.approvalRequestId, 'approve');
+    expect((await batchRows(batchId)).map((row) => row.status_code)).toEqual(['POSTED', 'POSTED']);
   });
 
   it('반려되면 어떤 줄도 반영하지 않고 묶음은 반려로 보인다', async () => {

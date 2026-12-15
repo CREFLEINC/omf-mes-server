@@ -21,7 +21,7 @@ export const INSPECTION_HOLD_REASON = 'INCOMING_INSPECTION_WAIT';
 /** 등록 시점의 품질 판정 — 검사 대기다(시드 `LOT_STATUS`). */
 export const INITIAL_LOT_STATUS = 'INSPECTION_PENDING';
 /** 무검사 입하 LOT 의 등록 상태 — 검사를 하지 않으므로 처음부터 정상이다(omf-all-around#105). */
-const NO_INSPECTION_LOT_STATUS = 'NORMAL';
+export const NO_INSPECTION_LOT_STATUS = 'NORMAL';
 /** 이 원천만 역방향(라인 → LOT) 칸을 갖는다. */
 const INBOUND_RECEIPT_LINE = 'INBOUND_RECEIPT_LINE';
 /** 선발행 슬롯의 생명주기 첫 상태 — 「예약」에 해당한다(시드 `LOT_LIFECYCLE_STATUS`). */
