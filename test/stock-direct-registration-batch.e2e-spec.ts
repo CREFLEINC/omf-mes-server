@@ -90,7 +90,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     const before = await prisma.stock_direct_registration.count();
     const response = await validate({ lines: [
       line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }),
-      line({ itemCode: `${PREFIX}-SEMI`, quantity: 3 }),
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION', quantity: 3 }),
     ] }).expect(200);
 
     expect(response.body).toMatchObject({ lineCount: 2, errorLineCount: 0 });
@@ -98,7 +98,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(material).toMatchObject({
       index: 0, itemName: '묶음검사원자재', uomCode, lotTypeCode: 'MATERIAL', warehouseName: '묶음검사창고', qtyPerPackage: 2.5, errors: [],
     });
-    // 반제품 품목은 공정 투입(WIP)이 아니라 창고에 넣는 생산 LOT 이다.
+    // 반제품을 생산으로 고르면 공정 투입(WIP)이 아니라 창고에 넣는 생산 LOT 이다.
     expect(semi).toMatchObject({ index: 1, lotTypeCode: 'PRODUCTION', errors: [] });
     expect(await prisma.stock_direct_registration.count()).toBe(before);
   });
@@ -110,7 +110,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       line({ locationCode: `${PREFIX}-OTHER-LOC` }),
       { quantity: null },
       line({ quantity: 10, packageUomCode: uomCode, packageCount: 3 }),
-      line({ itemCode: `${PREFIX}-SEMI`, packageUomCode: uomCode, packageCount: 2 }),
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION', packageUomCode: uomCode, packageCount: 2 }),
       line({ packageCount: 2 }),
       line({ itemCode: `${PREFIX}-NONE`, warehouseCode: `${PREFIX}-NOWH` }),
     ] }).expect(200);
@@ -126,6 +126,37 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(fieldsOf(lines[6])).toEqual(['packageUomCode:REQUIRED']);
     // 창고를 못 찾으면 위치가 그 창고 것인지는 따지지 않는다.
     expect(fieldsOf(lines[7])).toEqual(['itemCode:INVALID', 'warehouseCode:INVALID']);
+  });
+
+  it('반제품 줄은 LOT 종류를 골라야 하고, 비우면 lotTypeCode 줄 오류다', async () => {
+    const response = await validate({ lines: [
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'MATERIAL', quantity: 10, packageUomCode: uomCode, packageCount: 4 }),
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION' }),
+      line({ itemCode: `${PREFIX}-SEMI` }),
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: null }),
+    ] }).expect(200);
+
+    const lines = response.body.lines as LineResult[];
+    expect(lines.map((result) => [result.lotTypeCode, fieldsOf(result)])).toEqual([
+      ['MATERIAL', []], ['PRODUCTION', []], [null, ['lotTypeCode:REQUIRED']], [null, ['lotTypeCode:REQUIRED']],
+    ]);
+    // 자재 LOT 으로 고른 반제품은 원자재처럼 포장을 받는다.
+    expect(lines[0].qtyPerPackage).toBe(2.5);
+  });
+
+  it('자재 품목에 생산, 완제품에 자재를 고르면 lotTypeCode 줄 오류다', async () => {
+    const response = await validate({ itemTypeCodes: [...MATERIAL_TAB, 'FINISHED'], lines: [
+      line({ lotTypeCode: 'PRODUCTION' }),
+      line({ itemCode: `${PREFIX}-FG`, lotTypeCode: 'MATERIAL' }),
+      line({ lotTypeCode: 'MATERIAL' }),
+      line({ itemCode: `${PREFIX}-FG`, lotTypeCode: 'PRODUCTION' }),
+      line({ itemCode: `${PREFIX}-FG` }),
+    ] }).expect(200);
+
+    const lines = response.body.lines as LineResult[];
+    expect(lines.map((result) => [result.lotTypeCode, fieldsOf(result)])).toEqual([
+      [null, ['lotTypeCode:INVALID']], [null, ['lotTypeCode:INVALID']], ['MATERIAL', []], ['PRODUCTION', []], ['PRODUCTION', []],
+    ]);
   });
 
   it('5,000줄(옛 본문 한도 2mb 를 넘는 크기)까지 받고 5,001줄은 400 이다', async () => {
@@ -160,7 +191,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
 
   it('⭐ 묶음 하나 · 등록 N건 · 결재 요청 하나 — 줄은 처리 이력에 묶음 번호 · 묶음 결재 상태로 보이고, 결재함 이름은 「재고 직접 등록 · 묶음번호 (N줄)」', async () => {
     const created = await register({
-      remarks: '기초 재고', lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, quantity: 3 })],
+      remarks: '기초 재고', lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION', quantity: 3 })],
     }).expect(201);
     expect(created.body).toMatchObject({
       batchNo: expect.stringMatching(/^SDB-/), plantId, itemTypeCodes: MATERIAL_TAB, reasonCode: 'OPENING_STOCK',
@@ -202,7 +233,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
   });
 
   it('묶음 승인은 줄마다 LOT·검사 생략 기록·원장·잔고를 한 건 등록 반영과 똑같이 남긴다', async () => {
-    const created = await register({ lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, quantity: 3 })] })
+    const created = await register({ lines: [line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }), line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION', quantity: 3 })] })
       .expect(201);
     const registered = await batchRows(created.body.stockDirectRegistrationBatchId);
     await decide(created.body.approvalRequestId, 'approve');
@@ -285,6 +316,23 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     // 되돌린 뒤에는 그대로 승인된다.
     await decide(created.body.approvalRequestId, 'approve');
     expect((await batchRows(batchId)).map((row) => row.status_code)).toEqual(['POSTED', 'POSTED']);
+  });
+
+  it('자재 LOT 으로 고른 반제품 줄은 승인하면 포장을 단 자재 LOT · IQC 검사 생략 기록을 남긴다', async () => {
+    const created = await register({ lines: [
+      line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'MATERIAL', quantity: 10, packageUomCode: uomCode, packageCount: 4 }),
+    ] }).expect(201);
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const [row] = await batchRows(created.body.stockDirectRegistrationBatchId);
+    expect([row.status_code, row.lot_type_code]).toEqual(['POSTED', 'MATERIAL']);
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: row.lot_id as bigint }, include: { item: true } });
+    expect([lot.item.item_type_code, lot.lot_type_code, lot.package_count, lot.qty_per_package?.toNumber(), lot.completed_at, lot.lifecycle_status_code])
+      .toEqual(['SEMI_FINISHED', 'MATERIAL', 4, 2.5, null, null]);
+    const skipped = await prisma.inspection_request.findMany({ where: { lot_id: lot.lot_id } });
+    expect(skipped.map((inspection) => [inspection.status_code, inspection.inspection_type_code])).toEqual([['SKIPPED', 'IQC']]);
+    const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lot.lot_id } });
+    expect(balance.on_hand_qty.toNumber()).toBe(10);
   });
 
   it('반려되면 어떤 줄도 반영하지 않고 묶음은 반려로 보인다', async () => {

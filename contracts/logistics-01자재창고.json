@@ -19520,7 +19520,7 @@
      "quantity",
      "reasonCode"
     ],
-    "description": "재고 직접 등록. 자재 · 생산은 창고 · 위치, 반제품은 공장 · 투입할 공정을 받는다. 포장은 자재만 셋 다 넣거나 다 비운다. 단위는 품목 기본 단위로 서버가 정한다. 근거: omf-all-around#376",
+    "description": "재고 직접 등록. 자재 · 생산은 창고 · 위치, 반제품은 공장 · 투입할 공정을 받는다. 자재 LOT 은 원자재 · 부자재 · 상품 · 반제품, 생산 LOT · 반제품(WIP)은 완제품 · 반제품 품목을 받는다(반제품 자재 LOT 은 사용자 결정 2026-12-15). 포장은 자재만 셋 다 넣거나 다 비운다. 단위는 품목 기본 단위로 서버가 정한다. 근거: omf-all-around#376",
     "properties": {
      "lotTypeCode": {
       "type": "string",
@@ -37407,6 +37407,18 @@
       ],
       "maxLength": 50
      },
+     "lotTypeCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "MATERIAL",
+       "PRODUCTION",
+       null
+      ],
+      "description": "LOT 종류. 원자재 · 부자재 · 상품은 비우거나 MATERIAL, 완제품은 비우거나 PRODUCTION, 반제품은 둘 중 하나를 꼭 고른다(비우면 REQUIRED). 품목과 맞지 않으면 INVALID"
+     },
      "warehouseCode": {
       "type": [
        "string",
@@ -37534,7 +37546,7 @@
        "PRODUCTION",
        null
       ],
-      "description": "품목 유형으로 정한 LOT 종류"
+      "description": "정해진 LOT 종류 — 보낸 값, 비웠으면 품목 유형으로 정한 값. 반제품을 비웠거나 품목을 못 찾으면 null"
      },
      "warehouseId": {
       "type": [
