@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PICKABLE_BALANCE } from '../picking/picking-generation';
+import { RegrindCover, regrindCover, takeRegrind } from './regrind-cover';
 
 /**
  * 출고 예정 재고(피처 003 · research R-3·R-4). 표를 두지 않고 활성 요청 줄에서 계산한다 — 별도 표는
@@ -270,12 +271,13 @@ export async function dynamicShortages(
     [...new Set(lines.map((line) => line.warehouseId))],
     [...new Set(lines.map((line) => line.itemId))],
   );
+  const cover = await regrindCover(db, lines);
   const result: DynamicShortage[] = [];
   for (const [key, plannedQty] of planned) {
-    const availableQty = available.get(key) ?? ZERO;
+    const pairLines = lines.filter((line) => pairKey(line.warehouseId, line.itemId) === key);
+    const availableQty = (available.get(key) ?? ZERO).plus(regrindShare(cover, pairLines, plannedQty.minus(available.get(key) ?? ZERO)));
     const excess = plannedQty.minus(availableQty);
     if (excess.lte(0)) continue;
-    const pairLines = lines.filter((line) => pairKey(line.warehouseId, line.itemId) === key);
     result.push({
       warehouseId: pairLines[0].warehouseId,
       itemId: pairLines[0].itemId,
@@ -286,4 +288,17 @@ export async function dynamicShortages(
     });
   }
   return result;
+}
+
+/** 신재 가용으로 못 덮은 `excess` 가운데 재생재가 덮는 양 — 출고 작업일이 이른 줄부터 요청마다 상한까지. */
+function regrindShare(cover: RegrindCover, lines: readonly PlannedLine[], excess: Prisma.Decimal): Prisma.Decimal {
+  let left = excess;
+  let taken = ZERO;
+  for (const line of [...lines].sort((a, b) => (a.issueWorkDate?.getTime() ?? 0) - (b.issueWorkDate?.getTime() ?? 0))) {
+    if (left.lte(0)) break;
+    const take = takeRegrind(cover, line, Prisma.Decimal.min(left, line.plannedQty));
+    taken = taken.plus(take);
+    left = left.minus(take);
+  }
+  return taken;
 }

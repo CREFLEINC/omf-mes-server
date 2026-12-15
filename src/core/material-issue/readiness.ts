@@ -5,13 +5,14 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PlannedLine, availableQty, pairKey, plannedLines, sumPlanned } from './planned-stock';
 import { PRODUCTION_WAREHOUSE } from './production-warehouse';
+import { RegrindCover, noRegrind, regrindCover, takeRegrind } from './regrind-cover';
 import { replenishmentStock } from './replenishment-stock';
 
 /**
  * 생산 창고에서 나가는 요청 줄의 준비 상태(W/O 배포 자재 부족 개편 · 사용자 결정 2026-12-09). 저장하지 않는다.
  *
  * 요청은 소요 전량이라 「예정 > 가용」은 부족이 아니라 아직 안 온 양이다. 출고 작업일이 이른 줄부터 차례로
- * 생산 창고 가용 → 들어오는 중(창고 보충) → 자재창고 여유(공장 안 모든 자재창고 · 공장·품목마다 한 몫) 순으로 덮고,
+ * 생산 창고 가용 → 그 창고의 재생재(신재 줄 · 요청 수량 90% 까지 · `regrind-cover`) → 들어오는 중(창고 보충) → 자재창고 여유(공장 안 모든 자재창고 · 공장·품목마다 한 몫) 순으로 덮고,
  * 남은 양은 자재창고에도 없는 양이다. 부족 = 자재창고에도 없는 양 + 채울 날(출고 작업일 직전 근무일 = 생산일 D-2)이
  * 지났으면 아직 안 온 양(들어오는 중 + 자재창고 몫).
  */
@@ -48,6 +49,7 @@ const earliestFirst = (a: PlannedLine, b: PlannedLine): number =>
 export function allocateReadiness(
   lines: readonly ReadinessLine[],
   stock: { available: ReadonlyMap<string, Prisma.Decimal>; incoming: ReadonlyMap<string, Prisma.Decimal>; material: ReadonlyMap<string, Prisma.Decimal> },
+  regrind: RegrindCover = noRegrind(),
 ): Map<bigint, LineReadiness> {
   const residuals: Residual[] = [];
   const byPair = new Map<string, ReadinessLine[]>();
@@ -60,6 +62,7 @@ export function allocateReadiness(
       const here = Prisma.Decimal.min(rest, Prisma.Decimal.max(available, ZERO));
       available = available.minus(here);
       rest = rest.minus(here);
+      rest = rest.minus(takeRegrind(regrind, line, rest));
       const coming = Prisma.Decimal.min(rest, incoming);
       incoming = incoming.minus(coming);
       residuals.push({ line, incoming: coming, rest: rest.minus(coming) });
@@ -106,12 +109,12 @@ export async function lineReadiness(db: Prisma.TransactionClient, scope: { plant
   });
   const itemIds = [...new Set(lines.map((l) => l.itemId))];
   const pairs = [...new Map(lines.map((l) => [pairKey(l.warehouseId, l.itemId), { warehouseId: l.warehouseId, itemId: l.itemId }])).values()];
-  const [stock, material] = await Promise.all([replenishmentStock(db, pairs), materialFree(db, [...plants.keys()], itemIds)]);
+  const [stock, material, regrind] = await Promise.all([replenishmentStock(db, pairs), materialFree(db, [...plants.keys()], itemIds), regrindCover(db, lines)]);
   return allocateReadiness(lines, {
     available: new Map([...stock].map(([key, s]) => [key, s.availableQty])),
     incoming: new Map([...stock].map(([key, s]) => [key, s.inProgressQty])),
     material,
-  });
+  }, regrind);
 }
 
 /** 채울 날 = 출고 작업일 직전 근무일. 그날이 오늘보다 앞이면 늦었다. 출고 작업일이 없으면 늦은 것으로 본다. */

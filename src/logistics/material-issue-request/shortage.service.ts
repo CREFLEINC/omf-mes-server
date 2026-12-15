@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
-import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStockUomTable, materialRequirements, operationComponentWhere, stockUomLines } from '../../core/bom';
+import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStockUomTable, materialRequirements, operationComponentWhere, regrindOf, stockUomLines } from '../../core/bom';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -60,7 +60,13 @@ export class MaterialIssueShortageService {
     const required = materialRequirements(components, row.order_qty, plan.bom.base_qty);
     const table = await loadStockUomTable(this.prisma, required.map((line) => line.item_id), localDate(new Date(), plan.production_order.plant.timezone_code));
     const lines = stockUomLines(table, required).map(({ line, conversion }) => ({ ...line, conversionSource: conversion.source }));
-    return { items: shortageLines(lines, await this.issuedByItem(workOrderId)) };
+    const issued = await this.issuedByItem(workOrderId);
+    // 재생재는 신재 줄을 대신해 나갔다(사용자 결정 2026-12-16) — 신재 기출고에 더한다. 상한은 피킹이 이미 지켰다.
+    for (const [regrind, virgin] of await regrindOf(this.prisma, required.map((line) => line.item_id))) {
+      const qty = issued.get(String(regrind));
+      if (qty !== undefined) issued.set(String(virgin), (issued.get(String(virgin)) ?? new Prisma.Decimal(0)).plus(qty));
+    }
+    return { items: shortageLines(lines, issued) };
   }
 
   /** 품목별 기출고 합 — FK 가 없는 다형 조인이라 Prisma `where` 로 못 쓴다. */

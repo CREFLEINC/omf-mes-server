@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { pairKey } from './planned-stock';
 import { ReadinessLine, allocateReadiness } from './readiness';
+import { noRegrind } from './regrind-cover';
 
 const d = (v: number) => new Prisma.Decimal(v);
 const line = (id: bigint, qty: number, date: string, opts: { warehouseId?: bigint; late?: boolean } = {}): ReadinessLine => ({
@@ -48,5 +49,20 @@ describe('allocateReadiness', () => {
     });
     expect(view(result, 2n)).toEqual([0, 10, 0, 0]);
     expect(view(result, 1n)).toEqual([0, 2, 8, 8]);
+  });
+
+  it('재생재는 신재 가용 다음에 덮는다 — 요청마다 상한까지, 창고 여유는 이른 줄이 먼저 쓴다', () => {
+    const regrind = noRegrind();
+    regrind.free.set(pairKey(10n, 1n), d(50));
+    regrind.room.set(pairKey(100n, 1n), d(18));
+    regrind.room.set(pairKey(200n, 1n), d(90));
+    const result = allocateReadiness([line(1n, 30, '2026-12-11'), line(2n, 100, '2026-12-12')], {
+      available: new Map([[pairKey(10n, 1n), d(10)]]),
+      incoming: new Map(),
+      material: new Map(),
+    }, regrind);
+    // 줄 1: 신재 10 + 재생재 18(상한) → 2 없음. 줄 2: 재생재 남은 여유 32 → 68 없음.
+    expect(view(result, 1n)).toEqual([0, 0, 2, 2]);
+    expect(view(result, 2n)).toEqual([0, 0, 68, 68]);
   });
 });
