@@ -47,6 +47,8 @@ import { InspectionConfirmService } from './inspection/inspection-confirm.servic
 import { IqcRejectedHandoverNotifier } from './inspection/iqc-rejected-handover';
 import { IqcRequestConfirmService } from './inspection/iqc-request-confirm.service';
 import { InspectionRequestController } from './inspection/inspection-request.controller';
+import { ManualInspectionController } from './inspection/manual-inspection.controller';
+import { ManualInspectionService } from './inspection/manual-inspection.service';
 import { InspectionHistoryService } from './inspection/inspection-history.service';
 import { OqcLotController, OqcSerialController } from './inspection/oqc-serial.controller';
 import { OqcSerialQueryService } from './inspection/oqc-serial-query.service';
@@ -93,6 +95,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     DefectCodeController,
     InspectionPlanImportController, // `inspection-plans:import` — 리터럴 경로라 `:inspectionPlanId` 앞에 둔다.
     InspectionPlanReadinessController, // `inspection-plans:readiness` — 같은 까닭.
+    ManualInspectionController, // `inspection-requests:manual` — 검사 수동 등록(사용자 결정 2026-12-15).
     InspectionPlanController,
     InspectionSheetTemplateController,
     InspectionSheetController,
@@ -136,6 +139,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     OqcSerialQueryService,
     InspectionResultQueryService,
     InspectionResultWriteService,
+    ManualInspectionService,
     OqcLotResultService,
     InspectionConfirmService,
     IqcRejectedHandoverNotifier,
