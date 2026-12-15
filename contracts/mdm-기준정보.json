@@ -12800,7 +12800,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 — 같은 공정이 두 줄이면 items[i].processId UNIQUE_VIOLATION, 기능 플래그(can*)가 모두 false 이거나 빠진 줄은 items[i] INVALID(「기능을 하나 이상 켜야 합니다.」 · 장부 P-77)",
+      "description": "검증 실패. 고쳐야 풀린다 — 같은 공정이 두 줄이면 items[i].processId UNIQUE_VIOLATION, 기능 플래그(can*) 9개가 모두 false 인 줄은 items[i] INVALID(「기능을 하나 이상 켜세요.」 · 장부 P-77)",
       "content": {
        "application/json": {
         "schema": {
@@ -27536,7 +27536,7 @@
     "required": [
      "items"
     ],
-    "description": "단말 하나의 공정 구성을 통째로 바꾼다 — 화면의 저장이 단말 단위 한 트랜잭션이기 때문이다. 빠진 공정은 지워진다. 근거: W-CO-06 §5-3\n\n⭐ 1단계(omf-all-around#402): 단말은 «쓰는 공정»만 고른다 — 줄의 기능 값(can*)은 받되 무시하고 모든 기능 켬으로 저장한다. 어디서든 사용 가능한 단말(isAnyProcess)은 공정을 고르지 않으므로 400 isAnyProcess INVALID 다.",
+    "description": "단말 하나의 공정 구성을 통째로 바꾼다 — 화면의 저장이 단말 단위 한 트랜잭션이기 때문이다. 빠진 공정은 지워진다. 근거: W-CO-06 §5-3\n\n줄의 기능 값(can*)을 그대로 저장한다 — 빠진 칸은 true 다. 어디서든 사용 가능한 단말(isAnyProcess)은 공정을 고르지 않으므로 400 isAnyProcess INVALID 다. 근거: 사용자 결정 2026-12-16",
     "properties": {
      "items": {
       "type": "array",
@@ -27596,7 +27596,7 @@
       "x-source-column": "can_close_work_order",
       "type": "boolean",
       "example": true,
-      "description": "작업지시 마감 권한. ⭐ 생략하면 true(열림)다 — 다른 권한은 생략하면 닫힘이다. 끄려면 false 를 보낸다. 이 권한만 켠 줄은 「기능을 하나 이상 켜야 합니다」 검사를 통과하지 못한다. 장부 P-108"
+      "description": "작업지시 마감 권한. 장부 P-108"
      },
      "canReturnMaterial": {
       "x-source-column": "can_return_material",
