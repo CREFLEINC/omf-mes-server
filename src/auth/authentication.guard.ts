@@ -29,6 +29,7 @@ import { bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_TRACKING_SYSTEM_OPERATIONS } from './terminal-tracking-system-scope';
 import { TERMINAL_WORK_OPERATIONS, assertTerminalWorkScope } from './terminal-work-scope';
 import { TERMINAL_MOBILE_RELEASE_OPERATIONS, assertTerminalMobileReleaseScope } from './terminal-mobile-release-scope';
+import { TERMINAL_POP_RELEASE_OPERATIONS, assertTerminalPopReleaseScope } from './terminal-pop-release-scope';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
 import { wrongTerminalType } from './terminal-type-denied';
 
@@ -131,7 +132,7 @@ export class AuthenticationGuard implements CanActivate {
       ?? TERMINAL_APP_WRITE_OPERATIONS[key] ?? TERMINAL_QUALITY_WRITE_OPERATIONS[key]
       ?? TERMINAL_MOBILE_PRODUCTION_OPERATIONS[key] ?? TERMINAL_LOT_WRITE_OPERATIONS[key]
       ?? TERMINAL_INSPECTION_SHEET_OPERATIONS[key] ?? TERMINAL_WORK_OPERATIONS[key]
-      ?? TERMINAL_MOBILE_RELEASE_OPERATIONS[key]
+      ?? TERMINAL_MOBILE_RELEASE_OPERATIONS[key] ?? TERMINAL_POP_RELEASE_OPERATIONS[key]
       ?? TERMINAL_MATERIAL_LOT_OPERATIONS[key] ?? TERMINAL_TRACKING_SYSTEM_OPERATIONS[key]
       ?? TERMINAL_MATERIAL_RETURN_OPERATIONS[key];
     if (!terminalTypes || !request.headers.authorization) throw loginRequired();
@@ -159,6 +160,7 @@ export class AuthenticationGuard implements CanActivate {
     else if (TERMINAL_APP_READ_OPERATIONS[key]) await assertTerminalAppReadScope(this.prisma, request, key, terminal);
     else if (TERMINAL_WORK_OPERATIONS[key]) assertTerminalWorkScope(request, key);
     else if (TERMINAL_MOBILE_RELEASE_OPERATIONS[key]) assertTerminalMobileReleaseScope(request, key);
+    else if (TERMINAL_POP_RELEASE_OPERATIONS[key]) assertTerminalPopReleaseScope(request, key);
     else if (TERMINAL_MATERIAL_LOT_OPERATIONS[key]) await assertTerminalMaterialLotScope(this.prisma, request, key, terminal);
     else if (TERMINAL_TRACKING_SYSTEM_OPERATIONS[key]) { /* 공장 범위는 서비스가 건다. */ }
     else if (TERMINAL_MATERIAL_RETURN_OPERATIONS[key]) await assertTerminalMaterialReturnScope(this.prisma, request, key, terminal);
