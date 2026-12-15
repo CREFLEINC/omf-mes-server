@@ -322,6 +322,25 @@ bash deploy/mobile-release.test.sh
 
 ---
 
+## POP 설치 파일 올리기
+
+POP 은 `GET /app/pop-releases/latest` 의 `buildId` 가 자기 것과 다르면 「새 버전」 단추를 띄우고,
+작업자가 누르면 설치 파일을 받아 조용히 설치합니다. 서버에는 공장마다 그 공장 서버를 가리키는 설치 파일을 올립니다.
+
+- 설치 파일(`.exe`)과 같은 빌드에서 만든 `release.json`(`buildId` · `versionName` · `sha256` · `sizeBytes`)을 준비합니다.
+- 서버에는 POP 릴리스 볼륨이 연결된 API 가 떠 있어야 합니다. 그 밖의 준비는 모바일 앱 올리기와 같습니다.
+- 지금 올라가 있는 것과 같은 `buildId` 는 거절합니다(종료 코드 2). 되돌릴 때는 옛 빌드의 설치 파일과 `release.json` 을 다시 올립니다.
+- 볼륨에는 지금 판과 그 앞 두 판의 설치 파일만 남습니다.
+
+```bash
+deploy/pop-release.sh /path/to/OMF-MES-POP.exe /path/to/release.json '<SSH 대상>' --dry-run
+deploy/pop-release.sh /path/to/OMF-MES-POP.exe /path/to/release.json '<SSH 대상>'
+```
+
+로컬 시험은 모바일 앱과 같은 `ota` 프로필 api 에서 `bash deploy/pop-release.test.sh` 로 합니다.
+
+---
+
 ## postgres 설정 바꾸기
 
 `deploy.sh` 는 postgres 를 **다시 만들지 않습니다**. `docker-compose.prod.yml` 의 postgres
