@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import { regrindOf } from '../../../core/bom';
 import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
@@ -51,7 +52,9 @@ export async function targetRefusal(db: Db, from: TargetRow, to: TargetRow, item
   // 추적 시스템 연동 W/O(자동 생성 계획)는 출고 요청 경로가 없다 — `isTrackingSystemWorkOrder` 와 같은 뜻.
   if (from.production_plan?.created_automatically === true || to.production_plan?.created_automatically === true) return TRANSFER_MESSAGES.TRACKING;
   const components = to.production_plan === null ? [] : await bomComponents(db, to, to.production_plan.bom_id);
-  return components.some((component) => component.component_item_id === itemId) ? null : TRANSFER_MESSAGES.NOT_IN_BOM;
+  if (components.some((component) => component.component_item_id === itemId)) return null;
+  // 재생재는 받는 W/O 의 신재 줄을 대신한다(사용자 결정 2026-12-16).
+  return (await regrindOf(db, components.map((component) => component.component_item_id))).has(itemId) ? null : TRANSFER_MESSAGES.NOT_IN_BOM;
 }
 
 /** 받는 W/O 판정 — `lock` 이면 받는 W/O 행을 `FOR SHARE` 로 잡아 그 W/O 최종 마감과 줄을 세운다(`assertNotFinalized` 와 같은 방식). */

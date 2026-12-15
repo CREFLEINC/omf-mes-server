@@ -9,7 +9,7 @@ import {
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
-import { expectedConsumption } from './expected-consumption';
+import { expectedConsumption, splitByRegrind } from './expected-consumption';
 import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
 } from './final-close-sources';
@@ -112,7 +112,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
     routingOperationId: wo.routing_operation_id, producedTotal, today,
   });
-  const reconcile = reconcileOf(expected, issuedLots);
+  const reconcile = reconcileOf(await splitByRegrind(db, expected, issuedLots.lots), issuedLots);
   const wipBlocker = wipReconcile === null ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
   if (wipBlocker !== null) reconcile.blockers.push(wipBlocker);
   const products = producedLots(results, slots);
