@@ -225,6 +225,11 @@ describe('ERP W/O 조회 (e2e)', () => {
       ['F', '2026-10-05', '2026-10-20'],
     ];
     const idOf: Record<string, number> = {};
+    // 처음 받은 시각(점검 7) — A·E 는 같은 시각이라 id 로 갈린다.
+    const receivedAt: Record<string, string> = {
+      A: '2026-12-15T10:00:00.000Z', D: '2026-12-15T12:00:00.000Z', C: '2026-12-15T09:00:00.000Z',
+      B: '2026-12-15T11:00:00.000Z', E: '2026-12-15T10:00:00.000Z', F: '2026-12-15T08:00:00.000Z',
+    };
     const day = (text: string | null): Date | null => (text === null ? null : new Date(`${text}T00:00:00.000Z`));
     const expected = (...suffixes: string[]): number[] => suffixes.map((suffix) => idOf[suffix]);
     const idsOf = async (query: Record<string, string | boolean>): Promise<number[]> => {
@@ -249,6 +254,7 @@ describe('ERP W/O 조회 (e2e)', () => {
             planned_start_date: day(plannedStartDate),
             due_date: day(dueDate),
             status_code: 'RECEIVED',
+            created_at: new Date(receivedAt[suffix]),
           },
         });
         idOf[suffix] = Number(created.production_order_id);
@@ -268,8 +274,18 @@ describe('ERP W/O 조회 (e2e)', () => {
       expect(await idsOf({ sort: 'plannedStartDate,desc' })).toEqual(expected('E', 'A', 'F', 'C', 'B', 'D'));
     });
 
+    it('점검 7 sort=receivedAt 은 처음 받은 시각 순이다 — 같은 시각은 id 가 같은 방향, 응답에 receivedAt 을 싣는다', async () => {
+      expect(await idsOf({ sort: 'receivedAt,desc' })).toEqual(expected('D', 'B', 'E', 'A', 'C', 'F'));
+      expect(await idsOf({ sort: 'receivedAt,asc' })).toEqual(expected('F', 'C', 'A', 'E', 'B', 'D'));
+      const response = await request(app.getHttpServer())
+        .get(`/api/planning/production-orders/${idOf.D}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(response.body.receivedAt).toBe(receivedAt.D);
+    });
+
     it('계획 상태 조건(SQL 경로)과 하위 펼침에서도 같은 순서다', async () => {
-      for (const sort of ['plannedStartDate,asc', 'plannedStartDate,desc']) {
+      for (const sort of ['plannedStartDate,asc', 'plannedStartDate,desc', 'receivedAt,asc', 'receivedAt,desc']) {
         const plain = await idsOf({ sort });
         expect(await idsOf({ sort, planStatusCode: 'UNPLANNED' })).toEqual(plain);
         expect(await idsOf({ sort, includeChildren: true })).toEqual(plain);
