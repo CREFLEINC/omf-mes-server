@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
+import { usableWhere as usableBomWhere } from '../bom/bom.service';
 import { REVISION_STATUS } from '../revision-status';
 import { recordRoutingAudit, recordRoutingChange } from './routing-audit';
 
@@ -31,8 +32,12 @@ export class RoutingRevisionService {
       HttpStatus.BAD_REQUEST,
     );
 
-    const lines = await this.prisma.routing_operation.count({ where: { routing_id: routingId } });
-    if (lines === 0) {
+    const lines = await this.prisma.routing_operation.findMany({
+      where: { routing_id: routingId },
+      select: { operation_seq: true, process_id: true, operation_name: true, mes_managed: true },
+      orderBy: { operation_seq: 'asc' },
+    });
+    if (lines.length === 0) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         {
           scope: 'screen',
@@ -41,6 +46,7 @@ export class RoutingRevisionService {
         },
       ]);
     }
+    await assertMesManagedOperations(this.prisma, lines, row.item_id);
 
     const confirmedAt = new Date();
     await this.prisma.$transaction(async (tx) => {
@@ -280,5 +286,44 @@ function lineData(
 function discardLocked(message: string): ContractException {
   return new ContractException(HttpStatus.BAD_REQUEST, [
     { scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message },
+  ]);
+}
+
+/**
+ * MES 관리 공정 검사(사용자 2026-12-16) — 켜진 공정이 없으면 W/O 가 하나도 안 생긴다. 쓸 수 있는 BOM 의 자재가 꺼진 공정에
+ * 걸려 있으면 그 공정 W/O 가 없어 출고 요청에 담기지 않는다. BOM 은 (공정 순번 · 공정)으로 맞추므로(`operationComponentWhere`)
+ * 옛 Rev 공정을 가리킨 자재도 이 Rev 에서 꺼진 순번이면 걸린다.
+ */
+async function assertMesManagedOperations(
+  prisma: PrismaService,
+  operations: { operation_seq: number; process_id: bigint; operation_name: string; mes_managed: boolean }[],
+  itemId: bigint,
+): Promise<void> {
+  if (!operations.some((operation) => operation.mes_managed)) {
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      { scope: 'screen', code: ERROR_CODE.LINE_REQUIRED, message: 'MES 관리 공정이 한 줄도 없습니다. 실적을 받을 공정 하나를 MES 관리로 켜세요.' },
+    ]);
+  }
+  const off = operations.filter((operation) => !operation.mes_managed);
+  if (off.length === 0) return;
+  const components = await prisma.bom_component.findMany({
+    where: {
+      required_qty: { gt: 0 },
+      bom: { parent_item_id: itemId, ...usableBomWhere() },
+      routing_operation: {
+        is: { routing: { is: { item_id: itemId } }, OR: off.map((operation) => ({ operation_seq: operation.operation_seq, process_id: operation.process_id })) },
+      },
+    },
+    select: { routing_operation: { select: { operation_seq: true } } },
+  });
+  if (components.length === 0) return;
+  const seqs = new Set(components.map((component) => component.routing_operation?.operation_seq));
+  const names = off.filter((operation) => seqs.has(operation.operation_seq)).map((operation) => `순번 ${operation.operation_seq} ${operation.operation_name}`);
+  throw new ContractException(HttpStatus.BAD_REQUEST, [
+    {
+      scope: 'screen',
+      code: ERROR_CODE.INVALID,
+      message: `BOM 자재 ${components.length}건이 MES 관리를 끈 공정(${names.join(', ')})에 걸려 있습니다. 투입 공정을 MES 관리 공정으로 고친 뒤 확정하세요.`,
+    },
   ]);
 }

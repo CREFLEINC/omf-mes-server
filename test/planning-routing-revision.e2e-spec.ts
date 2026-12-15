@@ -125,6 +125,50 @@ describe('Routing Rev 전이 (e2e)', () => {
     expect(again.body.errors[0].code).toBe('STATE_LOCKED');
   });
 
+  it('⛔ MES 관리 공정이 하나도 없으면 확정이 400 LINE_REQUIRED 다(사용자 2026-12-16)', async () => {
+    const routingId = await createRouting();
+    await addLines(routingId, 2);
+    await prisma.routing_operation.updateMany({ where: { routing_id: routingId }, data: { mes_managed: false } });
+
+    const rejected = await request(app.getHttpServer())
+      .post(`/api/planning/routings/${routingId}:confirm`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ code: 'LINE_REQUIRED', message: expect.stringContaining('MES 관리 공정') })]);
+  });
+
+  it('⛔ 쓸 수 있는 BOM 자재가 꺼진 공정에 걸리면 400 INVALID 이고, 켜진 공정으로 옮기면 확정된다 — 마지막 공정이 꺼져도 된다', async () => {
+    const routingId = await createRouting();
+    const [first, last] = await addLines(routingId, 2);
+    // 사출(1) 뒤 PAD 부착(2)을 끈 품목 — 꺼진 공정이 마지막이어도 확정은 된다.
+    await prisma.routing_operation.update({ where: { routing_operation_id: last }, data: { mes_managed: false } });
+    const { item_id: itemId } = await prisma.routing.findUniqueOrThrow({ where: { routing_id: routingId }, select: { item_id: true } });
+    const uom = await prisma.uom.findFirstOrThrow({ select: { uom_id: true } });
+    const material = await prisma.item.create({
+      data: { item_code: `${PREFIX}-M${counter}`, item_name: '검사자재', item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true },
+    });
+    const bom = await prisma.bom.create({
+      data: {
+        parent_item_id: itemId, bom_code: `${PREFIX}-B${counter}`, bom_version: 1, status_code: REVISION_STATUS.CONFIRMED,
+        effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: uom.uom_id,
+      },
+    });
+    const component = await prisma.bom_component.create({
+      data: { bom_id: bom.bom_id, component_item_id: material.item_id, required_qty: 1, uom_id: uom.uom_id, sequence_no: 1, routing_operation_id: last },
+    });
+
+    const rejected = await request(app.getHttpServer())
+      .post(`/api/planning/routings/${routingId}:confirm`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ code: 'INVALID', message: expect.stringContaining('BOM 자재 1건이 MES 관리를 끈 공정(순번 2 공정2)') })]);
+
+    await prisma.bom_component.update({ where: { bom_component_id: component.bom_component_id }, data: { routing_operation_id: first } });
+    expect((await confirm(routingId)).body.statusCode).toBe('CONFIRMED');
+  });
+
   it('⭐ 확정된 Rev 만 폐기되고, 폐기는 dead end 다', async () => {
     const routingId = await createRouting();
     await addLines(routingId, 1);
@@ -367,6 +411,9 @@ describe('Routing Rev 전이 (e2e)', () => {
     await prisma.routing_operation_dependency.deleteMany({
       where: { predecessor_operation_id: { in: operations.map((r) => r.routing_operation_id) } },
     });
+    const boms = await prisma.bom.findMany({ where: { bom_code: { startsWith: PREFIX } }, select: { bom_id: true } });
+    await prisma.bom_component.deleteMany({ where: { bom_id: { in: boms.map((row) => row.bom_id) } } });
+    await prisma.bom.deleteMany({ where: { bom_id: { in: boms.map((row) => row.bom_id) } } });
     await prisma.routing_operation.deleteMany({ where: { routing_id: { in: routingIds } } });
     await prisma.routing.deleteMany({ where: { routing_id: { in: routingIds } } });
     await prisma.item.deleteMany({ where: { item_id: { in: items.map((r) => r.item_id) } } });

@@ -297,6 +297,23 @@ describe('BOM (e2e)', () => {
     });
   });
 
+  it('⛔ MES 관리를 끈 공정에 자재를 걸면 400 이다(사용자 2026-12-16)', async () => {
+    const where = { routing_operation_id: BigInt(routingOperationId) };
+    await prisma.routing_operation.update({ where, data: { mes_managed: false } });
+    try {
+      const rejected = await request(app.getHttpServer())
+        .put(`/api/planning/boms/${bomId}/components/${componentId}`)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', key())
+        .set('If-Match', '3')
+        .send({ routingOperationId, lotTraceRequired: false, backflushAllowed: false })
+        .expect(400);
+      expect(rejected.body.errors[0]).toMatchObject({ field: 'routingOperationId', code: 'INVALID', message: 'MES 관리를 끈 공정에는 자재를 걸 수 없습니다.' });
+    } finally {
+      await prisma.routing_operation.update({ where, data: { mes_managed: true } });
+    }
+  });
+
   it('⭐⭐ 저장 충돌의 «원인»을 가른다 — 사람인지 기간계 재동기화인지', async () => {
     // 사람이 마지막으로 고친 행(위 검사가 updated_by 를 남겼다) → user.
     const byUser = await request(app.getHttpServer())

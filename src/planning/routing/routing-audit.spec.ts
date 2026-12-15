@@ -161,7 +161,7 @@ describe('Routing 변경 이력 (omf-all-around#231)', () => {
         findUnique: jest.fn().mockResolvedValue(routingRow()),
         update: jest.fn().mockResolvedValue({}),
       },
-      routing_operation: { count: jest.fn().mockResolvedValue(1) },
+      routing_operation: { findMany: jest.fn().mockResolvedValue([{ operation_seq: 10, process_id: 1n, operation_name: '공정10', mes_managed: true }]) },
     });
 
     await new RoutingRevisionService(prisma, documentState).confirm(7, 9);
