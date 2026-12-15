@@ -128,11 +128,13 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(fieldsOf(lines[7])).toEqual(['itemCode:INVALID', 'warehouseCode:INVALID']);
   });
 
-  it('1,000줄(기본 본문 한도 100kb 를 넘는 크기)까지 받고 1,001줄은 400 이다', async () => {
-    const lines = (n: number) => Array.from({ length: n }, (_, i) => line({ remarks: `엑셀 ${i + 1}번째 줄 비고` }));
-    const full = await validate({ lines: lines(1000) }).expect(200);
-    expect(full.body).toMatchObject({ lineCount: 1000, errorLineCount: 0 });
-    await validate({ lines: lines(1001) }).expect(400);
+  it('5,000줄(옛 본문 한도 2mb 를 넘는 크기)까지 받고 5,001줄은 400 이다', async () => {
+    const remarks = '기초 재고 박스 비고'.repeat(20);
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => line({ remarks: `${i + 1} ${remarks}` }));
+    expect(Buffer.byteLength(JSON.stringify(lines(5000)))).toBeGreaterThan(2 * 1024 * 1024);
+    const full = await validate({ lines: lines(5000) }).expect(200);
+    expect(full.body).toMatchObject({ lineCount: 5000, errorLineCount: 0 });
+    await validate({ lines: lines(5001) }).expect(400);
   });
 
   it('머리 값이 틀리면 400 — 없는 공장 · 받지 않는 품목 유형 · 모르는 사유', async () => {

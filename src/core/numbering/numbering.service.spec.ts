@@ -181,13 +181,13 @@ describe('채번 코어', () => {
     expect(await service.next('SERIAL_NUMBER', null, DAY)).toBe('SN-20260906-0004');
   });
 
-  it('묶음 채번 — 0·1001·안전하지 않은 수량은 카운터를 건드리기 전에 거부한다', async () => {
+  it('묶음 채번 — 0·5001·안전하지 않은 수량은 카운터를 건드리기 전에 거부한다', async () => {
     const { service, inserted } = fake();
 
-    await expect(service.nextMany('SERIAL_NUMBER', null, DAY, 0)).rejects.toThrow('1~1000');
-    await expect(service.nextMany('SERIAL_NUMBER', null, DAY, 1001)).rejects.toThrow('1~1000');
+    await expect(service.nextMany('SERIAL_NUMBER', null, DAY, 0)).rejects.toThrow('1~5000');
+    await expect(service.nextMany('SERIAL_NUMBER', null, DAY, 5001)).rejects.toThrow('1~5000');
     await expect(service.nextMany('SERIAL_NUMBER', null, DAY, Number.MAX_SAFE_INTEGER + 1)).rejects.toThrow(
-      '1~1000',
+      '1~5000',
     );
     expect(inserted).toEqual([]);
   });
