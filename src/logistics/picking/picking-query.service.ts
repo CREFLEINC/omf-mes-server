@@ -21,7 +21,7 @@ import {
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
-import { itemNeeds } from './whole-lot/need';
+import { itemNeeds, needItemOf } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './whole-lot/other-orders';
 import { ordersWithoutStock } from './whole-lot/stock-availability';
@@ -206,10 +206,11 @@ async function itemViews(
   const itemIds = [...new Set(requestLines.map((line) => line.item_id))];
   const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
   const guide: LocationGuide | null = order.status_code === 'REGISTERED' ? await locationGuide(db, order, requestLines, lines) : null;
+  const needItem = needItemOf(requestLines);
   const needs = itemNeeds(
     requestLines.map((line) => ({ itemId: line.item_id, requestedQty: line.requested_qty })),
     lines.map((line) => ({
-      itemId: line.item_id, recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty,
+      itemId: needItem(line), recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty,
       ...(pickableLotIds === null ? {} : { available: pickableLotIds.has(line.lot_id) }),
     })),
     pickable === null ? new Set() : exhaustedOf(itemIds, pickable),
