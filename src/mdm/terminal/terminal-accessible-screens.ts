@@ -37,6 +37,8 @@ export type TerminalProcessFlag =
 export interface PopScreenRequirement {
   code: string;
   flag: TerminalProcessFlag | readonly TerminalProcessFlag[] | null;
+  /** 참이면 창고가 지정된 단말에도 플래그와 무관하게 담는다. */
+  orWarehouse?: true;
 }
 
 /**
@@ -105,8 +107,10 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   //    보인다 — 그 거르기는 단말 행(`terminal.warehouse_id`)을 읽는 `TerminalService.accessibleScreenCodes` 가 한다. 서버의 재고 잔액
   //    조회도 같은 기준으로 POP 을 받는다(`terminal-inventory-scope.ts`).
   { code: 'P-06-02', flag: null },
-  // ⭐ 직접 등록 LOT 라벨(omf-all-around#376) — 생산 · 반제품 라벨이 섞여 나오고 서버가 그 라벨을 라벨 공정 단말에만 낸다.
-  { code: 'P-06-03', flag: 'can_print_label' },
+  // ⭐ 직접 등록 LOT 라벨(omf-all-around#376) — 생산 · 반제품 라벨이 섞여 나오고 서버가 그 라벨을 라벨 공정 단말에 낸다.
+  //    창고가 지정된 단말에도 연다(사용자 결정 2026-12-15) — 창고 POP 은 공정이 0개다. 목록은 단말 창고로 고정되고, 서버가 그 창고에
+  //    지금 재고가 있는 LOT 의 생산 LOT 라벨을 라벨 공정 없이 낸다(`document-issue-terminal-permission.ts`).
+  { code: 'P-06-03', flag: 'can_print_label', orWarehouse: true },
   // ⭐ P-06-04(라벨 발행 이력 · 사용자 결정 2026-12-09)도 설계 밖 조회 화면이다 — 공장 축이라 모든 POP 에 보인다(서버가 단말 공장의 라벨만 낸다).
   { code: 'P-06-04', flag: null },
 ];
@@ -119,9 +123,10 @@ export type TerminalProcessFlags = Readonly<Record<TerminalProcessFlag, boolean>
  * 어느 공정으로는 그 일을 할 수 있다는 뜻이고, 화면은 그 안에서 W/O 를 다시 고르기 때문이다.
  * ⛔ 행이 0개인 단말은 축 없는 화면만 받는다 — 「매핑이 없다」를 「무엇이든 된다」로 읽지 않는다.
  */
-export function accessibleScreenCodes(rows: readonly TerminalProcessFlags[]): string[] {
-  return POP_SCREEN_REQUIREMENTS.filter(({ flag }) => {
+export function accessibleScreenCodes(rows: readonly TerminalProcessFlags[], hasWarehouse = false): string[] {
+  return POP_SCREEN_REQUIREMENTS.filter(({ flag, orWarehouse }) => {
     if (flag === null) return true;
+    if (orWarehouse === true && hasWarehouse) return true;
     const any: readonly TerminalProcessFlag[] = typeof flag === 'string' ? [flag] : flag;
     return rows.some((row) => any.some((name) => row[name] === true));
   }).map(({ code }) => code);

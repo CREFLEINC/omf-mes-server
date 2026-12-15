@@ -39,11 +39,13 @@ export async function assertDocumentIssueTerminalPermission(
   const allowed = await workOrderGate(tx, terminalId, workOrderLots);
   const notWorkOrder = lots.filter((lot) => !allowed.has(lot.targetId));
   // 재고 직접 등록 LOT(omf-all-around#376)은 만든 W/O 공정이 없다 — 라벨 공정을 하나라도 가진 단말이 낸다(분리 가족과 같은 축).
+  // 창고가 지정된 단말은 라벨 공정이 없어도 지금 재고가 그 창고에 있는 LOT 을 낸다 — 기초 재고 라벨은 창고 담당자가 뽑는다(사용자 결정 2026-12-15).
   const direct = notWorkOrder.filter((lot) => lot.sourceTypeCode === STOCK_DIRECT_REGISTRATION_SOURCE);
-  // 단말과 같은 공장의 LOT 만 낸다 — 다른 공장 단말이 id 만으로 발행해 그 공장 목록의 「발행 대기」를 바꾸지 못하게(PR #1225 리뷰).
   if (direct.length > 0) {
-    if (!(await anyLabelProcess(tx, terminalId))) throw denied();
-    if (!(await sameTerminalPlant(tx, terminalId, direct.map((lot) => lot.targetId)))) throw denied();
+    const ids = direct.map((lot) => lot.targetId);
+    // 단말과 같은 공장의 LOT 만 낸다 — 다른 공장 단말이 id 만으로 발행해 그 공장 목록의 「발행 대기」를 바꾸지 못하게(PR #1225 리뷰).
+    if (!(await sameTerminalPlant(tx, terminalId, ids))) throw denied();
+    if (!(await anyLabelProcess(tx, terminalId)) && !(await inTerminalWarehouse(tx, terminalId, ids))) throw denied();
   }
   const rest = notWorkOrder.filter((lot) => lot.sourceTypeCode !== STOCK_DIRECT_REGISTRATION_SOURCE);
   if (rest.length === 0) return;
@@ -56,6 +58,17 @@ async function sameTerminalPlant(tx: Prisma.TransactionClient, terminalId: bigin
   if (terminal === null) return false;
   const others = await tx.lot.count({ where: { lot_id: { in: lotIds }, NOT: { plant_id: terminal.plant_id } } });
   return others === 0;
+}
+
+/** 모든 LOT 의 지금 재고(남은 양)가 단말 창고에 있나 — 창고 없는 단말은 아니다. */
+async function inTerminalWarehouse(tx: Prisma.TransactionClient, terminalId: bigint, lotIds: bigint[]): Promise<boolean> {
+  const terminal = await tx.terminal.findUnique({ where: { terminal_id: terminalId }, select: { warehouse_id: true } });
+  if (terminal?.warehouse_id == null) return false;
+  const stocked = await tx.inventory_balance.findMany({
+    where: { lot_id: { in: lotIds }, warehouse_id: terminal.warehouse_id, on_hand_qty: { gt: 0 } },
+    select: { lot_id: true }, distinct: ['lot_id'],
+  });
+  return stocked.length === new Set(lotIds).size;
 }
 
 async function anyLabelProcess(tx: Prisma.TransactionClient, terminalId: bigint): Promise<boolean> {

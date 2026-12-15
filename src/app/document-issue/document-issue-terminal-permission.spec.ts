@@ -99,6 +99,26 @@ describe("발행 생산 단말 권한 (I-27 C3a)", () => {
     }
   });
 
+  it("창고 단말은 라벨 공정이 없어도 지금 재고가 단말 창고에 다 있는 직접 등록 LOT 을 낸다 — 하나라도 밖이면 403(사용자 결정 2026-12-15)", async () => {
+    for (const [stocked, ok] of [[[{ lot_id: 1n }, { lot_id: 2n }], true], [[{ lot_id: 1n }], false]] as const) {
+      const balances = jest.fn().mockResolvedValue(stocked);
+      const tx = {
+        $queryRaw: jest.fn(),
+        terminal_process: { count: jest.fn().mockResolvedValue(0) },
+        terminal: { findUnique: jest.fn().mockResolvedValue({ plant_id: 2n, warehouse_id: 9n }) },
+        lot: { count: jest.fn().mockResolvedValue(0) },
+        inventory_balance: { findMany: balances },
+      } as unknown as Prisma.TransactionClient;
+      const run = assertDocumentIssueTerminalPermission(tx, "PRODUCTION_LOT_LABEL", 7n,
+        [lot(1n, 11n, "STOCK_DIRECT_REGISTRATION"), lot(2n, 12n, "STOCK_DIRECT_REGISTRATION")]);
+      if (ok) await expect(run).resolves.toBeUndefined();
+      else await expect(run).rejects.toMatchObject({ status: 403 });
+      expect(balances).toHaveBeenCalledWith(expect.objectContaining({
+        where: { lot_id: { in: [1n, 2n] }, warehouse_id: 9n, on_hand_qty: { gt: 0 } },
+      }));
+    }
+  });
+
   it("재고 직접 등록 LOT 이 다른 공장 것이면 라벨 공정이 있어도 403 (PR #1225 리뷰)", async () => {
     const lotCount = jest.fn().mockResolvedValue(1);
     const tx = {

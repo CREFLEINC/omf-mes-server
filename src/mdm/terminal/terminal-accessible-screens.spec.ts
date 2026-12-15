@@ -127,7 +127,8 @@ describe('창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 ·
   } as unknown as PrismaService, {} as JwtService, new AuthCache());
 
   it('공정이 0개인 창고 POP 에는 세 화면이 다 있고, 창고 없는 POP 에는 셋 다 없다', async () => {
-    expect(await service(5n).accessibleScreenCodes(1)).toEqual(ALWAYS);
+    // 직접 등록 LOT 라벨(P-06-03)도 창고 POP 에 열린다(사용자 결정 2026-12-15) — 카탈로그 차례대로 P-06-02 뒤다.
+    expect(await service(5n).accessibleScreenCodes(1)).toEqual([...ALWAYS.slice(0, -1), 'P-06-03', 'P-06-04']);
     expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => !['P-01-02', 'P-01-03', 'P-06-02'].includes(code)));
   });
 
@@ -141,6 +142,12 @@ describe('창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 ·
     const codes = await service(null, [flags({ can_print_label: true })]).accessibleScreenCodes(1);
     expect(codes).not.toContain('P-01-02');
     expect(codes).toEqual(expect.arrayContaining(['P-04-08', 'P-06-03']));
+  });
+
+  it('직접 등록 LOT 라벨(P-06-03)은 라벨 공정 단말 «또는» 창고 단말이다 — 둘 다 없으면 안 보인다(사용자 결정 2026-12-15)', async () => {
+    expect(await service(5n).accessibleScreenCodes(1)).toContain('P-06-03');
+    expect(await service(null, [flags({ can_print_label: true })]).accessibleScreenCodes(1)).toContain('P-06-03');
+    expect(await service(null, [flags({ can_input_result: true })]).accessibleScreenCodes(1)).not.toContain('P-06-03');
   });
 
   it('⛔ 「반납 가능」 POP 도 창고가 없으면 반납 입고는 빠지고, 같은 플래그의 반납 처리(P-02-16)는 남는다', async () => {

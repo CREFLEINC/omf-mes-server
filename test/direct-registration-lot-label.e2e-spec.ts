@@ -22,12 +22,13 @@ const BASE = '/api/inventory/stock-direct-registration-lots';
 interface Line { lotNo: string; warehouseCode: string | null; locationCode: string | null; locationAliasName: string | null }
 interface ListBody { items: Line[]; page: { total: number }; unprintedCount: number }
 
-describe('직접 등록 LOT 라벨 목록 — 창고 · 위치 거르기 (e2e)', () => {
+describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cookie: string[];
   const ids: Record<string, bigint> = {};
   const tokens: Record<string, string> = {};
+  let addLot: (n: number, at: 'c1' | 'b1', lotType: 'PRODUCTION') => Promise<bigint>;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -90,6 +91,27 @@ describe('직접 등록 LOT 라벨 목록 — 창고 · 위치 거르기 (e2e)',
     expect(line.page.total).toBe(5);
   });
 
+  it('창고 POP 은 공정 플래그 없이 화면이 열리고, 자기 창고에 재고가 있는 생산 LOT 라벨만 낸다', async () => {
+    const screens = async (terminal: string) => (await request(app.getHttpServer())
+      .get(`/api/mdm/terminals/${ids[terminal]}/accessible-screens`).set('Authorization', `Bearer ${tokens[terminal]}`)
+      .expect(200)).body.screenCodes as string[];
+    expect(await screens('popA')).toContain('P-06-03');
+    expect(await screens('popLine')).not.toContain('P-06-03');
+
+    const here = await addLot(6, 'c1', 'PRODUCTION');
+    const there = await addLot(7, 'b1', 'PRODUCTION');
+    const issue = (lotIds: bigint[], token = tokens.popA) => request(app.getHttpServer()).post('/api/app/document-issues')
+      .set('Authorization', `Bearer ${token}`).set('X-Worker-No', `${PREFIX}-W`).set('Idempotency-Key', randomUUID())
+      .send({ documentTypeCode: 'PRODUCTION_LOT_LABEL', targets: lotIds.map((lotId) => ({ targetTypeCode: 'LOT', targetId: Number(lotId) })) });
+    await issue([here]).expect(201);
+    // 한 장이라도 다른 창고 LOT 이 섞이면 통째로 막는다.
+    await issue([there]).expect(403);
+    await issue([here, there]).expect(403);
+    // 창고도 라벨 공정도 없는 POP 은 지금처럼 막힌다.
+    await issue([here], tokens.popLine).expect(403);
+    expect(await prisma.document_issue_log.count({ where: { target_type_code: 'LOT', target_id: { in: [here, there] } } })).toBe(1);
+  });
+
   async function seed(): Promise<void> {
     const entity = await prisma.legal_entity.create({
       data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '라벨검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
@@ -130,26 +152,32 @@ describe('직접 등록 LOT 라벨 목록 — 창고 · 위치 거르기 (e2e)',
       batch_no: `${PREFIX}-SDB-1`, plant_id: plant.plant_id, reason_code: 'OPENING_STOCK', line_count: 2, status_code: 'POSTED', item_type_codes: ['RAW_MATERIAL'], posted_at: new Date(),
     } });
 
-    const lot = async (n: number, itemId: bigint, at: { warehouse_id: bigint; location_id: bigint } | null, batchId: bigint | null) => {
+    const lot = async (
+      n: number, itemId: bigint, at: { warehouse_id: bigint; location_id: bigint } | null, batchId: bigint | null, lotType = 'MATERIAL',
+    ): Promise<bigint> => {
       // 반영된 등록은 LOT 을 가리켜야 하고(ck_stock_direct_registration_posted) LOT 은 등록을 원천으로 가리킨다 — LOT 을 먼저 만들고 원천을 잇는다.
       const created = await prisma.lot.create({ data: {
-        lot_no: `${PREFIX}-L${n}`, item_id: itemId, lot_type_code: 'MATERIAL', plant_id: plant.plant_id, initial_qty: 10,
+        lot_no: `${PREFIX}-L${n}`, item_id: itemId, lot_type_code: lotType, plant_id: plant.plant_id, initial_qty: 10,
         uom_id: uom.uom_id, source_type_code: 'STOCK_DIRECT_REGISTRATION', source_id: 0, status_code: 'NORMAL',
+        // 직접 등록 생산 LOT 은 완료된 채로 난다 — 라벨 자격(실적 반영 또는 완료)을 그대로 통과한다.
+        completed_at: lotType === 'PRODUCTION' ? new Date() : null,
       } });
       const registration = await prisma.stock_direct_registration.create({ data: {
-        registration_no: `${PREFIX}-R${n}`, plant_id: plant.plant_id, lot_type_code: 'MATERIAL', item_id: itemId, qty: 10,
+        registration_no: `${PREFIX}-R${n}`, plant_id: plant.plant_id, lot_type_code: lotType, item_id: itemId, qty: 10,
         uom_id: uom.uom_id, warehouse_id: whA.warehouse_id, location_id: zz.location_id, reason_code: 'OPENING_STOCK',
         status_code: 'POSTED', posted_at: new Date(Date.UTC(2026, 11, 1, 0, n)), stock_direct_registration_batch_id: batchId,
         lot_id: created.lot_id,
       } });
       await prisma.lot.update({ where: { lot_id: created.lot_id }, data: { source_id: registration.stock_direct_registration_id } });
-      if (at === null) return;
+      if (at === null) return created.lot_id;
       await prisma.inventory_balance.create({ data: {
         legal_entity_id: entity.legal_entity_id, business_unit_id: unit.business_unit_id, plant_id: plant.plant_id,
         warehouse_id: at.warehouse_id, location_id: at.location_id, item_id: itemId, lot_id: created.lot_id,
         quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED', on_hand_qty: 10, uom_id: uom.uom_id,
       } });
+      return created.lot_id;
     };
+    addLot = (n, at, lotType) => lot(n, bolt.item_id, at === 'c1' ? c1 : b1, null, lotType);
     const batchId = batch.stock_direct_registration_batch_id;
     await lot(1, bolt.item_id, c1, batchId);
     await lot(2, nut.item_id, c2, batchId);
@@ -161,12 +189,16 @@ describe('직접 등록 LOT 라벨 목록 — 창고 · 위치 거르기 (e2e)',
       const row = await prisma.terminal.create({ data: {
         terminal_code: `${PREFIX}-${code}`, plant_id: plant.plant_id, terminal_type_code: 'POP', status_code: 'RUNNING', warehouse_id: warehouseId,
       } });
+      ids[code] = row.terminal_id;
       return app.get(JwtService).sign({
         sub: Number(row.terminal_id), typ: 'terminal', tv: row.token_version, terminalCode: row.terminal_code, plantId: Number(plant.plant_id),
       });
     };
-    tokens.popA = await terminal('POP-WA', whA.warehouse_id);
-    tokens.popLine = await terminal('POP-LINE', null);
+    tokens.popA = await terminal('popA', whA.warehouse_id);
+    tokens.popLine = await terminal('popLine', null);
+    await prisma.worker.create({ data: {
+      worker_no: `${PREFIX}-W`, worker_name: '라벨작업자', business_unit_id: unit.business_unit_id, plant_id: plant.plant_id, status_code: 'EMPLOYED',
+    } });
 
     const user = await prisma.app_user.create({ data: { login_id: LOGIN_ID, user_name: '라벨검사', status_code: 'EMPLOYED' } });
     await prisma.user_credential.create({ data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) } });
@@ -190,7 +222,11 @@ describe('직접 등록 LOT 라벨 목록 — 창고 · 위치 거르기 (e2e)',
     await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration WHERE plant_id IN (${plants})`);
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE plant_id IN (${plants})`);
     await prisma.$executeRawUnsafe(`DELETE FROM inventory.stock_direct_registration_batch WHERE plant_id IN (${plants})`);
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
+    );
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%' AND parent_location_id IS NOT NULL`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);
