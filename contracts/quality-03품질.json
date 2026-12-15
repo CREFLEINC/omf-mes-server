@@ -1245,6 +1245,14 @@
          "$ref": "#/components/schemas/InspectionRequest"
         }
        }
+      },
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 검사 의뢰의 versionNo. 수동 검사 수정 · 취소의 If-Match 에 그대로 담는다.",
+        "schema": {
+         "type": "string"
+        }
+       }
       }
      },
      "401": {
@@ -1561,13 +1569,237 @@
     }
    }
   },
+  "/quality/inspection-requests/{inspectionRequestId}/manual": {
+   "put": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "수동 검사 수정",
+    "description": "수동 등록(targetTypeCode=MANUAL)한 의뢰와 그 결과를 통째로 고친다(사용자 결정 2026-12-15 — 고치기는 이 경로, 지우기는 :cancel). 본문은 등록과 같다 — 선택 칸을 빼면 비우고, 측정치는 보낸 배열로 갈아 끼운다. 검사 종류는 못 바꾼다(다르면 400 inspectionTypeCode·INVALID). 검사자는 고친 사람(로그인 계정의 작업자)으로 바뀐다. 이력 MANUAL_UPDATED(summaryBefore·summaryAfter 에 전·후 결과 요약). 수동 의뢰가 아니거나 취소된 것이면 409 INVALID_STATE. 검증·권한은 등록(POST /quality/inspection-requests:manual)과 같은 규칙이다. If-Match 는 상세(GET /quality/inspection-requests/{inspectionRequestId})의 ETag 다.",
+    "parameters": [
+     {
+      "name": "inspectionRequestId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InspectionRequestManualCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "고침 — 검사 의뢰 상세",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InspectionRequest"
+        }
+       }
+      },
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 검사 의뢰의 versionNo. 수동 검사 수정 · 취소의 If-Match 에 그대로 담는다.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 등록과 같은 규칙",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 검사 종류별 화면 권한: IQC W-01-01 · PQC W-03-11 · OQC W-04-03(사용자 결정 2026-12-15). 경로 권한은 셋 중 하나면 지나가고, 서버가 종류별로 다시 본다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 검사 의뢰",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "버전 충돌 VERSION_CONFLICT · INVALID_STATE(수동 의뢰가 아님 · 취소됨)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quality/inspection-requests/{inspectionRequestId}:cancel": {
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "수동 검사 취소",
+    "description": "수동 등록(targetTypeCode=MANUAL)한 의뢰를 CANCELLED 로 바꾼다(사용자 결정 2026-12-15 — 행은 지우지 않는다). 결과는 그대로 남고 검사 실적 조회·요약·불량률 추이에서 빠진다. 이력 MANUAL_CANCELLED(reason 에 사유). 수동 의뢰가 아니거나 이미 취소된 것이면 409 INVALID_STATE. 권한은 등록과 같다. If-Match 는 상세의 ETag 다.",
+    "parameters": [
+     {
+      "name": "inspectionRequestId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InspectionRequestManualCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소됨 — 검사 의뢰 상세",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InspectionRequest"
+        }
+       }
+      },
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 검사 의뢰의 versionNo. 수동 검사 수정 · 취소의 If-Match 에 그대로 담는다.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — reason 형식",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 검사 종류별 화면 권한: IQC W-01-01 · PQC W-03-11 · OQC W-04-03(사용자 결정 2026-12-15). 경로 권한은 셋 중 하나면 지나가고, 서버가 종류별로 다시 본다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 검사 의뢰",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "버전 충돌 VERSION_CONFLICT · INVALID_STATE(수동 의뢰가 아님 · 이미 취소됨)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/inspection-results": {
    "get": {
     "tags": [
      "quality"
     ],
     "summary": "검사 결과 목록",
-    "description": "재검 사슬을 previousResultId 로 잇는다 — 숨기지 않고 들여쓰기로 보인다. finalRoundOnly=false 면 page/size/total 은 뿌리 결과(1회차) 기준으로 세고, 사슬 전체가 뿌리와 같은 페이지에 동거한다 — 부모·자식이 페이지로 갈리지 않는다. 정렬은 뿌리 기준, 사슬 안은 회차 순이다. 사슬이 한 페이지에 온전히 있으므로 previousResultId 만으로 들여쓰기가 가능해 별도 rootResultId·depth 는 내리지 않는다. 근거: W-03-05 §5-3 · omf-mes#192 문4. ⛔ inspectionRequestId 도 기간(inspectedFrom·inspectedTo)도 없으면 400 이다 — 둘 중 하나로 반드시 유계여야 한다(공유계약 L-3 · omf-mes#170). ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
+    "description": "재검 사슬을 previousResultId 로 잇는다 — 숨기지 않고 들여쓰기로 보인다. finalRoundOnly=false 면 page/size/total 은 뿌리 결과(1회차) 기준으로 세고, 사슬 전체가 뿌리와 같은 페이지에 동거한다 — 부모·자식이 페이지로 갈리지 않는다. 정렬은 뿌리 기준, 사슬 안은 회차 순이다. 사슬이 한 페이지에 온전히 있으므로 previousResultId 만으로 들여쓰기가 가능해 별도 rootResultId·depth 는 내리지 않는다. 근거: W-03-05 §5-3 · omf-mes#192 문4. ⛔ inspectionRequestId 도 기간(inspectedFrom·inspectedTo)도 없으면 400 이다 — 둘 중 하나로 반드시 유계여야 한다(공유계약 L-3 · omf-mes#170). ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15). 취소(CANCELLED)된 수동 의뢰의 결과는 뺀다.",
     "parameters": [
      {
       "name": "inspectionRequestId",
@@ -1852,7 +2084,7 @@
      "quality"
     ],
     "summary": "불량률 추이",
-    "description": "일자 × 불량률. ⛔ 관리도 통계는 없다 — 1차 범위는 수집과 상하한 판정까지다(결정 11). 근거: W-03-05 §5-8 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
+    "description": "일자 × 불량률. ⛔ 관리도 통계는 없다 — 1차 범위는 수집과 상하한 판정까지다(결정 11). 근거: W-03-05 §5-8 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15). 취소(CANCELLED)된 수동 의뢰의 결과는 뺀다.",
     "parameters": [
      {
       "name": "inspectionTypeCode",
@@ -1978,7 +2210,7 @@
      "quality"
     ],
     "summary": "검사 요약",
-    "description": "요약 카드 5종 — 필터 전체 기준이다(공유계약 L-1). 파생은 서버가 계산한다(L-2). 근거: W-03-05 §3 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
+    "description": "요약 카드 5종 — 필터 전체 기준이다(공유계약 L-1). 파생은 서버가 계산한다(L-2). 근거: W-03-05 §3 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15). 취소(CANCELLED)된 수동 의뢰의 결과는 뺀다.",
     "parameters": [
      {
       "name": "inspectionTypeCode",
@@ -6872,7 +7104,7 @@
      "statusCode": {
       "type": "string",
       "example": "REQUESTED",
-      "description": "검사 의뢰의 진행 상태 — 확정 5값: REQUESTED(대기) · IN_PROGRESS(진행) · COMPLETED(완료) · SKIPPED(생략) · CANCELLED(취소). ⛔ enum 으로 못박지 않는다 — 값 목록은 공통코드가 갖고 늘 수 있다(공유계약 G-2·G-6). 표시명은 06 계약 GET /mdm/code-values 로 채운다. ⭐ 전이는 전부 «이미 있는 액션의 부수 효과»다 — 새 경로가 없다: 서버가 입하·실적·출하 시점에 REQUESTED 로 만들고 · 첫 임시 저장이 IN_PROGRESS (⛔ 「검사 시작」 액션을 두지 않는다 — 화면에 시작 버튼이 없다) · :confirm 이 COMPLETED · 재검사 회차 추가가 다시 IN_PROGRESS · 검사 기준의 기본 생략이 SKIPPED · 입고 취소(FR-IM-076)가 CANCELLED. ⚠ SKIPPED 와 CANCELLED 를 합치지 않는다 — 앞은 검사를 안 하기로 «승인»된 정상 종결이고(LOT 은 Release 로 입고된다) 뒤는 의뢰가 «무효»가 된 것이다. 합치면 「검사를 몇 건 생략했나」를 셀 수 없다. ⚠ LOT 품질 상태(정상·불량·검사 대기·폐기)와 «다른 축»이다 — 같이 움직이지 않는다. 근거: 확정 2026-08-21 · FR-QM-050 · omf-mes#170 ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_REQUEST_STATUS 로 받는다(공유계약 G-32 · omf-mes#170 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. ⭐ 수동 등록(targetTypeCode=MANUAL)은 COMPLETED 로 생긴다(사용자 결정 2026-12-15).",
+      "description": "검사 의뢰의 진행 상태 — 확정 5값: REQUESTED(대기) · IN_PROGRESS(진행) · COMPLETED(완료) · SKIPPED(생략) · CANCELLED(취소). ⛔ enum 으로 못박지 않는다 — 값 목록은 공통코드가 갖고 늘 수 있다(공유계약 G-2·G-6). 표시명은 06 계약 GET /mdm/code-values 로 채운다. ⭐ 전이는 전부 «이미 있는 액션의 부수 효과»다 — 새 경로가 없다: 서버가 입하·실적·출하 시점에 REQUESTED 로 만들고 · 첫 임시 저장이 IN_PROGRESS (⛔ 「검사 시작」 액션을 두지 않는다 — 화면에 시작 버튼이 없다) · :confirm 이 COMPLETED · 재검사 회차 추가가 다시 IN_PROGRESS · 검사 기준의 기본 생략이 SKIPPED · 입고 취소(FR-IM-076)가 CANCELLED. ⚠ SKIPPED 와 CANCELLED 를 합치지 않는다 — 앞은 검사를 안 하기로 «승인»된 정상 종결이고(LOT 은 Release 로 입고된다) 뒤는 의뢰가 «무효»가 된 것이다. 합치면 「검사를 몇 건 생략했나」를 셀 수 없다. ⚠ LOT 품질 상태(정상·불량·검사 대기·폐기)와 «다른 축»이다 — 같이 움직이지 않는다. 근거: 확정 2026-08-21 · FR-QM-050 · omf-mes#170 ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_REQUEST_STATUS 로 받는다(공유계약 G-32 · omf-mes#170 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. ⭐ 수동 등록(targetTypeCode=MANUAL)은 COMPLETED 로 생긴다(사용자 결정 2026-12-15). ⭐ 수동 등록(targetTypeCode=MANUAL)은 COMPLETED 로 생기고 :cancel 이 CANCELLED 로 바꾼다(사용자 결정 2026-12-15).",
       "x-internal-note": "확정 전문: uiux/2026-08-21-검사의뢰상태-확정/검사의뢰상태-확정기록.md — 표기 근거(계약 enum 76개 중 한글 1개) · SKIPPED/CANCELLED 분리 이유 · 공통코드 시드 요청문이 그 문서에 있다",
       "x-code-key": "CD-INSPECTION-REQUEST-STATUS"
      },
@@ -10821,7 +11053,7 @@
      },
      "eventCode": {
       "type": "string",
-      "description": "REQUESTED(요청 생성) 또는 INSPECTION_REQUEST_EVENT_TYPE 값 — RESULT_ADDED·RESULT_UPDATED·RESULT_DELETED·CONFIRMED·CONFIRM_CANCELLED·REOPENED_BY_REWORK·SPLIT_OUT·SPLIT_IN·CANCELLED_BY_REOPEN · MANUAL_CREATED(수동 등록)",
+      "description": "REQUESTED(요청 생성) 또는 INSPECTION_REQUEST_EVENT_TYPE 값 — RESULT_ADDED·RESULT_UPDATED·RESULT_DELETED·CONFIRMED·CONFIRM_CANCELLED·REOPENED_BY_REWORK·SPLIT_OUT·SPLIT_IN·CANCELLED_BY_REOPEN · MANUAL_CREATED(수동 등록) · MANUAL_UPDATED(수동 수정) · MANUAL_CANCELLED(수동 취소)",
       "x-code-key": "CD-INSPECTION-REQUEST-EVENT-TYPE"
      },
      "actorName": {
@@ -10896,7 +11128,7 @@
      "overallJudgmentCode",
      "inspectedAt"
     ],
-    "description": "검사 수동 등록 본문(사용자 결정 2026-12-15) — 의뢰와 결과를 한 번에 만든다.",
+    "description": "검사 수동 등록 본문(사용자 결정 2026-12-15) — 의뢰와 결과를 한 번에 만든다. 수정(PUT …/manual)도 이 본문이다 — 통째로 갈아 끼워 선택 칸을 빼면 비운다.",
     "properties": {
      "inspectionTypeCode": {
       "type": "string",
@@ -11001,6 +11233,18 @@
      "remarks": {
       "type": "string",
       "description": "검사 비고 — 기준 없는 검사에서는 무엇을 어떻게 보았는지 적는 자리다."
+     }
+    }
+   },
+   "InspectionRequestManualCancel": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "수동 검사 취소(사용자 결정 2026-12-15).",
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "취소 사유(선택) — 이력 MANUAL_CANCELLED 의 reason 에 남는다."
      }
     }
    },
