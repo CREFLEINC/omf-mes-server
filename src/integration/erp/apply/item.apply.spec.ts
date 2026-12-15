@@ -149,6 +149,27 @@ describe('itemTable', () => {
     ]);
   });
 
+  it('단위가 빈 새 품목은 EA 로 만든다', async () => {
+    const f = fake();
+
+    await itemTable.apply(f.tx, erp({ BASIC_UNIT: ' ' }));
+
+    expect(f.writes).toEqual([
+      { op: 'create', data: expect.objectContaining({ base_uom_id: 1n }) },
+    ]);
+  });
+
+  it('단위가 빈 행은 있는 품목의 단위를 그대로 두고 다른 칸만 맞춘다', async () => {
+    const f = fake(ITEM);
+
+    await itemTable.apply(f.tx, erp({ BASIC_UNIT: null, ITEM_NM: 'RESIN PC (N)' }));
+
+    expect(f.writes).toEqual([
+      { op: 'update', data: expect.objectContaining({ item_name: 'RESIN PC (N)' }) },
+    ]);
+    expect(f.writes[0].data).not.toHaveProperty('base_uom_id');
+  });
+
   it('기본단위가 바뀌면 고치지 않고 실패한다', async () => {
     const f = fake(ITEM);
 
