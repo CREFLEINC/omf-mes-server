@@ -14,6 +14,12 @@ describe('work-order-list-where', () => {
       expect(buildWorkOrderWhere({ includeUnplannedEquipment: true })).toEqual({});
     });
 
+    it('where — 설비가 생산라인에 속하면 설비 미정 W/O 는 그 라인 W/O 만이다(사용자 2026-12-16)', () => {
+      expect(buildWorkOrderWhere({ plannedEquipmentId: 5, includeUnplannedEquipment: true }, [], [], 9n)).toEqual({
+        AND: [{ OR: [{ planned_equipment_id: 5 }, { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: 5n } } }, { planned_equipment_id: null, production_line_id: 9n }] }],
+      });
+    });
+
     it('where — plannedMoldId 는 계획 금형 또는 MOLD 추가 배정이다(사용자 2026-12-02)', () => {
       expect(buildWorkOrderWhere({ plannedMoldId: 7 })).toEqual({
         AND: [{ OR: [{ planned_mold_id: 7 }, { work_order_resource_assignment: { some: { resource_type_code: 'MOLD', mold_id: 7n } } }] }],

@@ -5185,7 +5185,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "plannedEquipmentId 와 함께 쓴다 — 참이면 그 설비의 W/O 와 아직 설비가 정해지지 않은 W/O 를 함께 낸다(그 설비에서 시작할 수 있다). plannedEquipmentId 가 없으면 무시한다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-84)"
+      "description": "plannedEquipmentId 와 함께 쓴다 — 참이면 그 설비의 W/O 와 아직 설비가 정해지지 않은 W/O 를 함께 낸다(그 설비에서 시작할 수 있다). 그 설비가 생산라인에 속하면 설비 미정 W/O 는 W/O 생산라인이 그 라인인 것만이다 — 라인이 빈 W/O 는 빠진다. 라인이 없는 설비면 설비 미정 W/O 를 모두 낸다(사용자 결정 2026-12-16). plannedEquipmentId 가 없으면 무시한다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-84)"
      },
      {
       "name": "plannedMoldId",

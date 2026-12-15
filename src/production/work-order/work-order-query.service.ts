@@ -412,8 +412,11 @@ export async function workOrderListWhere(
   const lotWorkOrderIds = query.workHistory === true && query.q !== undefined
     ? (await prisma.lot.findMany({ where: { lot_no: query.q.trim(), source_type_code: WORK_ORDER_LOT_SOURCE }, select: { source_id: true } })).map((lot) => lot.source_id)
     : [];
+  const equipmentLineId = query.plannedEquipmentId !== undefined && query.includeUnplannedEquipment === true
+    ? (await prisma.equipment.findUnique({ where: { equipment_id: BigInt(query.plannedEquipmentId) }, select: { production_line_id: true } }))?.production_line_id ?? null
+    : null;
   const where = buildWorkOrderWhere(query,
-    query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : [], lotWorkOrderIds);
+    query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : [], lotWorkOrderIds, equipmentLineId);
   return terminal === undefined
     ? where
     : { AND: [where, terminalPlantWhere(terminal.plantId),

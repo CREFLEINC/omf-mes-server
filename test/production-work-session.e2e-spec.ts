@@ -980,6 +980,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     let otherEquipmentId = 0n;
     let farEquipmentId = 0n;
     let farWorkerId = 0n;
+    let linelessEquipmentId = 0n;
     let equippedToken = '';
     const listed: Record<string, number> = {};
 
@@ -1016,7 +1017,12 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       const otherOperation = await prisma.routing_operation.create({
         data: { routing_id: routingId, operation_seq: 90, process_id: otherProcess.process_id, operation_name: '조립' },
       });
-      const released = async (key: string, plannedEquipmentId: bigint | null, operationId = ids.routingOperation) => {
+      // 라인이 없는 설비 — 설비 미정 W/O 를 좁힐 기준이 없다.
+      linelessEquipmentId = (await prisma.equipment.create({
+        data: { plant_id: plantId, equipment_code: `${PREFIX}-EQ-NL`, equipment_name: '라인없는설비', equipment_type_code: 'PRESS', status_code: 'IN_SERVICE' },
+      })).equipment_id;
+      const otherLine = await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN2`, line_name: '다른호기라인' } });
+      const released = async (key: string, plannedEquipmentId: bigint | null, operationId = ids.routingOperation, lineId: bigint | null = ids.productionLine) => {
         const row = await prisma.work_order.create({
           data: {
             work_order_no: `${PREFIX}-L-${key}`,
@@ -1025,7 +1031,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
             item_id: ids.item,
             order_qty: 10,
             uom_id: ids.uom,
-            production_line_id: ids.productionLine,
+            production_line_id: lineId,
             planned_equipment_id: plannedEquipmentId,
             status_code: 'RELEASED',
             released_at: new Date('2026-09-07T00:00:00.000Z'),
@@ -1037,6 +1043,8 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       await released('unplanned', null);
       await released('other', otherEquipmentId);
       await released('otherProcess', null, otherOperation.routing_operation_id);
+      await released('unplannedOtherLine', null, ids.routingOperation, otherLine.production_line_id);
+      await released('unplannedNoLine', null, ids.routingOperation, null);
     });
 
     const list = (token: string, query: Record<string, unknown>) =>
@@ -1052,6 +1060,9 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       expect(found).toEqual(expect.arrayContaining([listed.own, listed.unplanned]));
       expect(found).not.toContain(listed.other);
       expect(found).not.toContain(listed.otherProcess);
+      // 설비가 라인에 속하면 설비 미정 W/O 는 그 라인 것만 — 다른 호기 라인·라인 없는 W/O 는 빠진다(사용자 결정 2026-12-16).
+      expect(found).not.toContain(listed.unplannedOtherLine);
+      expect(found).not.toContain(listed.unplannedNoLine);
       // 계획 설비의 코드·이름 — 설비 없는 단말이 이 설비로 작업 전 점검을 한다. 계획 설비가 없으면 키가 없다.
       const byId = new Map((response.body.items as { workOrderId: number }[]).map((item) => [item.workOrderId, item]));
       expect(byId.get(listed.own)).toMatchObject({ plannedEquipmentId: Number(equipmentId), plannedEquipmentCode: `${PREFIX}-EQ`, plannedEquipmentName: `${PREFIX}-EQ` });
@@ -1064,6 +1075,13 @@ describe('작업 세션 조회 4건 (e2e)', () => {
 
       expect(validator('GET /production/work-orders/{workOrderId}')(detail.body)).toBe(true);
       expect(detail.body).toMatchObject({ plannedEquipmentCode: `${PREFIX}-EQ`, plannedEquipmentName: `${PREFIX}-EQ` });
+    });
+
+    it('라인이 없는 설비면 설비 미정 W/O 를 라인과 관계없이 모두 낸다', async () => {
+      const found = listedIds((await list(equippedToken, { plannedEquipmentId: Number(linelessEquipmentId), includeUnplannedEquipment: true }).expect(200)).body);
+
+      expect(found).toEqual(expect.arrayContaining([listed.unplanned, listed.unplannedOtherLine, listed.unplannedNoLine]));
+      expect(found).not.toContain(listed.own);
     });
 
     it('includeUnplannedEquipment 없이는 자기 설비 W/O 만이다', async () => {
