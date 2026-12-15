@@ -159,7 +159,7 @@ export async function assertTerminalLogisticsScope(
   // Query values supplied by the client are checked before a domain list query applies its plant predicate.
   await Promise.all([
     optional(warehouse, q.warehouseId), optional(warehouse, q.sourceWarehouseId),
-    optional(warehouse, q.fromWarehouseId), optional(warehouse, q.toWarehouseId),
+    optional(warehouse, q.fromWarehouseId), optional(warehouse, q.toWarehouseId), optional(warehouse, q.destinationWarehouseId),
     optional(location, q.locationId), optional(lot, q.lotId), optional(worker, q.assignedWorkerId),
     optional(shipment, q.shipmentId), optional(issue, q.goodsIssueId), optional(workOrder, q.workOrderId),
     optional(shipmentLine, q.shipmentLineId),
