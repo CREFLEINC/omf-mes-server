@@ -2183,7 +2183,7 @@
      "planning"
     ],
     "summary": "BOM 구성 자재의 가용 수량과 부족 판정",
-    "description": "줄(lines)마다 BOM 구성 행과 만들 수량을 받아 필요 수량·가용 수량·판정을 돌려준다(omf-all-around#320). 생산계획 처리 화면 BOM 단계·제안 검토·배포 확인이 같은 결과를 보인다.\n\n필요 수량은 배포와 같은 식이다 — 구성 소요량 × quantity ÷ BOM 기준수량(BOM 단위, scrap_rate 를 곱하지 않는다). 재고 단위 환산은 배포 확인(GET /production/work-orders/{workOrderId}/material-requirements)과 같은 규칙(품목 환산 → 공통 환산 → 없음, 재고 단위 자릿수로 올림)이다. 환산이 없으면 requiredStockQty 가 null 이고 판정은 NOT_COMPARABLE — 단위가 다른 수량을 그대로 비교하지 않는다.\n\n가용 수량은 공장(plantId)의 자재창고(창고 유형 MATERIAL)와 생산창고(창고 유형 PRODUCTION) 합이다. 피킹이 집을 수 있는 잔액(정상 품질·가용 상태·풀리지 않은 LOT 보류 없음)의 available_qty(보유 − 예약 − 피킹 − 묶음)를 더한다. 다른 요청의 출고 예정 재고는 빼지 않는다. 재고 단위(품목 기본 단위) 수량이다.\n\n판정은 경고용이다 — 부족(SHORT)이어도 계획 확정·배포를 막지 않는다.\n\n⛔ 한도 — lines 는 1~200개. 없는 공장은 400 { field: plantId, code: INVALID }, 없는 BOM 구성 행은 400 { field: lines[i].bomComponentId, code: INVALID }. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이면 403 { field: plantId, code: PERMISSION_DENIED }.\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.\n재공 재고(사용자 결정 2026-12-08): 가용은 공장의 자재창고·생산창고에 더해 사용 중인 재공창고의 잔액도 센다 — 재공에 있는 반제품은 출고 없이 투입 스캔으로 바로 받는다.",
+    "description": "줄(lines)마다 BOM 구성 행과 만들 수량을 받아 필요 수량·가용 수량·판정을 돌려준다(omf-all-around#320). 생산계획 처리 화면 BOM 단계·제안 검토·배포 확인이 같은 결과를 보인다.\n\n필요 수량은 배포와 같은 식이다 — 구성 소요량 × quantity ÷ BOM 기준수량(BOM 단위, scrap_rate 를 곱하지 않는다). 재고 단위 환산은 배포 확인(GET /production/work-orders/{workOrderId}/material-requirements)과 같은 규칙(품목 환산 → 공통 환산 → 없음, 재고 단위 자릿수로 올림)이다. 환산이 없으면 requiredStockQty 가 null 이고 판정은 NOT_COMPARABLE — 단위가 다른 수량을 그대로 비교하지 않는다.\n\n가용 수량은 공장(plantId)의 자재창고(창고 유형 MATERIAL)·생산창고(창고 유형 PRODUCTION)·재공창고 합이다. 피킹이 집을 수 있는 잔액(정상 품질·가용 상태·풀리지 않은 LOT 보류 없음)의 available_qty(보유 − 예약 − 피킹 − 묶음)를 더한다. 다른 요청의 출고 예정 재고는 빼지 않는다 — 그중 W/O 출고 요청 몫은 plannedIssueQty 로 따로 싣는다. 재고 단위(품목 기본 단위) 수량이다.\n\n판정은 경고용이다 — 부족(SHORT)이어도 계획 확정·배포를 막지 않는다.\n\n⛔ 한도 — lines 는 1~200개. 없는 공장은 400 { field: plantId, code: INVALID }, 없는 BOM 구성 행은 400 { field: lines[i].bomComponentId, code: INVALID }. ⭐ 사용자 데이터 범위 — 400 이 없을 때 범위 밖 공장이면 403 { field: plantId, code: PERMISSION_DENIED }.\n⛔ 부작용이 없다 — 읽기지만 묶음을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.\n재공 재고(사용자 결정 2026-12-08): 가용은 공장의 자재창고·생산창고에 더해 사용 중인 재공창고의 잔액도 센다 — 재공에 있는 반제품은 출고 없이 투입 스캔으로 바로 받는다.",
     "requestBody": {
      "required": true,
      "content": {
@@ -12220,6 +12220,7 @@
         "stockUomCode",
         "requiredStockQty",
         "availableQty",
+        "plannedIssueQty",
         "statusCode"
        ],
        "properties": {
@@ -12270,8 +12271,13 @@
         },
         "availableQty": {
          "type": "number",
-         "description": "공장 자재창고·생산 창고의 가용 수량 합(재고 단위)",
+         "description": "공장 자재창고·생산 창고·재공창고의 가용 수량 합(재고 단위)",
          "example": 25
+        },
+        "plannedIssueQty": {
+         "type": "number",
+         "description": "같은 창고들이 출발지인 앞선 W/O 출고 요청 가운데 아직 가져가지 않은 양 합(재고 단위). availableQty·statusCode 에서 빼지 않는다(사용자 2026-12-15). 창고 보충 요청은 넣지 않는다",
+         "example": 0
         },
         "statusCode": {
          "type": "string",
