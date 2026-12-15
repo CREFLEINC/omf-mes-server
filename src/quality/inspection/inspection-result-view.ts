@@ -31,6 +31,10 @@ export const INSPECTION_RESULT_JOIN = {
       inspection_plan_version: {
         select: { inspection_plan: { select: { process: { select: { process_id: true, process_name: true } } } } },
       },
+      // 수동 등록(사용자 결정 2026-12-15) — LOT · 공정은 의뢰 행이 아니라 수동 표에 있다.
+      inspection_request_manual: {
+        select: { lot_id: true, lot: { select: { lot_no: true } }, process: { select: { process_id: true, process_name: true } } },
+      },
     },
   },
 } satisfies Prisma.inspection_resultInclude;
@@ -41,8 +45,10 @@ export type InspectionResultView = ReturnType<typeof inspectionResultView>;
 
 export function inspectionResultView(row: InspectionResultRow) {
   const request = row.inspection_request;
+  const manual = request.inspection_request_manual;
   const process =
-    request.work_order?.routing_operation.process ?? request.inspection_plan_version?.inspection_plan.process ?? null;
+    manual?.process ?? request.work_order?.routing_operation.process ?? request.inspection_plan_version?.inspection_plan.process ?? null;
+  const lotId = manual?.lot_id ?? request.lot_id;
 
   return omitEmpty({
     inspectionResultId: Number(row.inspection_result_id),
@@ -51,7 +57,7 @@ export function inspectionResultView(row: InspectionResultRow) {
     inspectionRequestNo: request.inspection_request_no,
     inspectionTypeCode: request.inspection_type_code,
     itemId: Number(request.item_id),
-    lotId: request.lot_id === null ? undefined : Number(request.lot_id),
+    lotId: lotId === null ? undefined : Number(lotId),
     inspectionRound: row.inspection_round,
     // 입하 LOT 검사 결과만 — 1 = 처음, 2 이상 = 재검사(확정 취소·재작업 재열기 뒤 · R-10). 옛 IQC·PQC·OQC 는 null(키는 싣는다).
     confirmCycle: row.confirm_cycle,
@@ -86,7 +92,7 @@ export function inspectionResultView(row: InspectionResultRow) {
     versionNo: row.version_no,
     // ⭐ 계약 `[type,null]` 파생 3칸 — §5-7 기본(값 없으면 키 생략, 널 금지)을 따른다. 같은
     // 슬라이스의 `inspection-request-view.ts` 도 같은 선택 — 저장소 선례가 갈린 자리(#294 M-1)다.
-    lotNo: request.lot?.lot_no ?? undefined,
+    lotNo: (manual?.lot ?? request.lot)?.lot_no ?? undefined,
     // 입하 LOT 검사(대상이 입하 LOT 이라 `lotNo` 가 없다)의 W-03-05 「LOT 번호」 자리(G2 L4).
     inboundLotNo: request.inbound_lot?.inbound_lot_no ?? undefined,
     processId: process === null ? undefined : Number(process.process_id),

@@ -85,6 +85,7 @@ export type InspectionPlanCreate = Omit<InspectionPlanWrite, 'inspectionPlanCode
 export interface InspectionPlanQuery extends ReferenceQuery {
   inspectionTypeCode?: string;
   itemId?: number;
+  processId?: number;
   plantId?: number;
 }
 
@@ -116,7 +117,12 @@ export class InspectionPlanService {
           ? {}
           : { inspection_type_code: query.inspectionTypeCode }),
         // q 가 최상위 OR 를 쓴다 — 공장 조건은 AND 에 싣는다. 품목 없는 옛 「전 품목 공통」 기준은 보이지 않는다(omf-all-around#366).
-        AND: [{ item_id: { not: null } }, ...(query.plantId === undefined ? [] : [{ item: itemPlantWhere(query.plantId) }])],
+        AND: [
+          { item_id: { not: null } },
+          ...(query.plantId === undefined ? [] : [{ item: itemPlantWhere(query.plantId) }]),
+          // 공정을 비운 기준은 어느 공정에나 쓴다 — 수동 등록이 받는 기준(manual-inspection-input)과 같은 판정이다.
+          ...(query.processId === undefined ? [] : [{ OR: [{ process_id: query.processId }, { process_id: null }] }]),
+        ],
       },
     );
     const [rows, total] = await Promise.all([

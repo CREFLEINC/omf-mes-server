@@ -10,6 +10,7 @@ import {
   InspectionResultCreate,
   InspectionResultWriteContext,
 } from './inspection-result-write-input';
+import { MANUAL_TARGET } from './manual-request-detail';
 import { AQL_VERSION_SELECT, acceptanceNumberOf, aqlPlanOf } from './inspection-aql-plan';
 import { JudgmentQuantities, assertJudgmentChangeReason } from './inspection-rules';
 import {
@@ -107,6 +108,10 @@ export async function assertReferences(
     },
   });
   if (request === null) throw one(field('inspectionRequestId', ERROR_CODE.INVALID, '없는 검사 의뢰입니다.'));
+  // 수동 등록 건은 결과가 의뢰와 한 몸이다 — 여기로 회차를 더하면 확정 효과(LOT · 부적합)가 기록만 남기기로 한 건에 걸린다.
+  if (request.target_type_code === MANUAL_TARGET) {
+    throw new ConflictException('user', '수동 등록한 검사에는 결과를 더할 수 없습니다.', { code: 'INVALID_STATE' });
+  }
   // 생략(SKIPPED)된 의뢰는 검사하지 않는다 — 결과가 서면 생략 이력(C26)과 판정이 엇갈린다(omf-all-around#119 · 장부 P-82).
   if (request.status_code === 'SKIPPED') {
     throw new ContractException(HttpStatus.BAD_REQUEST, [

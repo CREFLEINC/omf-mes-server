@@ -47,10 +47,13 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
     await cleanup();
     const businessUnit = await prisma.business_unit.findFirstOrThrow({ select: { business_unit_id: true } });
     const plant = await prisma.plant.findFirstOrThrow({ select: { plant_id: true } });
-    for (const [name, permission, linked] of [['pqc', 'W-03-11', true], ['iqc', 'W-01-01', true], ['unlinked', 'W-03-11', false]] as const) {
+    const users = [
+      ['pqc', ['W-03-11'], true], ['iqc', ['W-01-01'], true], ['unlinked', ['W-03-11'], false], ['viewer', ['W-01-01', 'W-03-05', 'W-06-02'], false],
+    ] as const;
+    for (const [name, permissions, linked] of users) {
       const user = await prisma.app_user.create({ data: { login_id: `${PREFIX}-${name}`, user_name: PREFIX, status_code: 'EMPLOYED' } });
       const role = await prisma.role.create({ data: { role_code: `${PREFIX}-${name}`, role_name: PREFIX } });
-      await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: permission } });
+      await prisma.role_permission.createMany({ data: permissions.map((permission_code) => ({ role_id: role.role_id, permission_code })) });
       await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
       if (linked) {
         await prisma.worker.create({ data: { worker_no: `${PREFIX}-${name}`, worker_name: `${PREFIX} 검사원`, app_user_id: user.app_user_id,
@@ -89,6 +92,7 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
       data: { inspection_plan_version_id: ids.plan, sequence_no: 1, inspection_item_code: `${PREFIX}-S`, inspection_item_name: '외경', data_type_code: 'NUMERIC' },
     })).inspection_item_spec_id;
     ids.otherPlan = await planVersion(ids.other, 'PQC', ids.process);
+    ids.commonPlan = await planVersion(ids.item, 'PQC', null);
   });
 
   afterAll(async () => {
@@ -175,8 +179,63 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
     expect(await prisma.inspection_request.count({ where: { item_id: ids.other, inspection_type_code: 'PQC' } })).toBe(0);
   });
 
+  it('조회 — 목록 · 결과 · 집계 · 이력이 수동 표의 연결로 걸리고 실린다 · 자동 의뢰도 W/O 공정이 실린다 · 결과 등록 경로로 회차를 못 더한다', async () => {
+    const { measurements: _measurements, inspectionPlanVersionId: _plan, ...withoutPlan } = pqc();
+    const created = await post(withoutPlan).expect(201);
+    const id = created.body.inspectionRequestId as number;
+    const resultId = created.body.results[0].inspectionResultId as number;
+    // 같은 W/O 의 자동 PQC 의뢰 — 연결이 의뢰 행에 있다.
+    const auto = await prisma.inspection_request.create({
+      data: {
+        inspection_request_no: `${PREFIX}-AUTO`, inspection_type_code: 'PQC', target_type_code: 'WORK_ORDER', target_id: ids.workOrder,
+        item_id: ids.item, work_order_id: ids.workOrder, target_qty: 10, uom_id: ids.uom, status_code: 'REQUESTED', requested_at: new Date(INSPECTED_AT),
+      },
+    });
+    const get = (path: string) => request(app.getHttpServer()).get(`/api/quality/${path}`).set('Cookie', cookies.viewer).expect(200);
+
+    const byWorkOrder = await get(`inspection-requests?workOrderId=${String(ids.workOrder)}&size=50`);
+    expect(byWorkOrder.body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        inspectionRequestId: id, targetTypeCode: 'MANUAL', workOrderId: Number(ids.workOrder), lotNo: `${PREFIX}-LOT`,
+        processId: Number(ids.process), processName: `${PREFIX} 사출`, productionLineName: `${PREFIX} 라인`,
+      }),
+      expect.objectContaining({ inspectionRequestId: Number(auto.inspection_request_id), targetTypeCode: 'WORK_ORDER', processName: `${PREFIX} 사출` }),
+    ]));
+    const manualOnly = await get(`inspection-requests?workOrderId=${String(ids.workOrder)}&targetTypeCode=MANUAL&size=50`);
+    expect(manualOnly.body.items.map((row: { targetTypeCode: string }) => row.targetTypeCode)).toEqual(manualOnly.body.items.map(() => 'MANUAL'));
+    expect((await get(`inspection-requests?lotId=${String(ids.lot)}&size=50`)).body.items)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ inspectionRequestId: id })]));
+
+    const period = `inspectedFrom=2026-12-15T00:00:00.000Z&inspectedTo=2026-12-16T00:00:00.000Z`;
+    expect((await get(`inspection-results?lotId=${String(ids.lot)}`)).body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ inspectionResultId: resultId, lotId: Number(ids.lot), lotNo: `${PREFIX}-LOT`, processName: `${PREFIX} 사출` }),
+    ]));
+    expect((await get(`inspection-results?processId=${String(ids.process)}&${period}`)).body.items)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ inspectionResultId: resultId })]));
+    const summary = await get(`inspection-results/summary?itemId=${String(ids.item)}&${period}`);
+    expect(summary.body).toMatchObject({ inspectionCount: await prisma.inspection_result.count({ where: { inspection_request: { item_id: ids.item } } }) });
+    expect(summary.body.inspectionCount).toBeGreaterThan(0);
+
+    const history = await get(`inspection-requests/${String(id)}/history`);
+    expect(history.body.source).toMatchObject({ targetTypeCode: 'MANUAL', documentNo: `${PREFIX}-WO`, lotNo: `${PREFIX}-LOT` });
+    expect(history.body.events.map((event: { eventTypeCode: string }) => event.eventTypeCode)).not.toContain('REQUESTED');
+    expect(history.body.requestEvents).toEqual([expect.objectContaining({ eventCode: 'MANUAL_CREATED', inspectionResultId: resultId })]);
+    expect(history.body.requestEvents[0].detail).toMatch(/^결과 1 수동 등록 — 불합격/);
+
+    const added = await request(app.getHttpServer()).post('/api/quality/inspection-results').set('Cookie', cookies.pqc).set('Idempotency-Key', randomUUID())
+      .send({
+        inspectionRequestId: id, inspectedQty: 1, acceptedQty: 1, rejectedQty: 0, heldQty: 0, uomId: Number(ids.uom),
+        overallJudgmentCode: 'ACCEPTED', statusCode: 'CONFIRMED', inspectedAt: INSPECTED_AT, previousResultId: resultId,
+      }).expect(409);
+    expect(added.body.code).toBe('INVALID_STATE');
+    expect(await prisma.inspection_result.count({ where: { inspection_request_id: BigInt(id) } })).toBe(1);
+
+    const plans = await get(`inspection-plans?itemId=${String(ids.item)}&inspectionTypeCode=PQC&processId=${String(ids.otherProcess)}`);
+    expect(plans.body.items.map((plan: { inspectionPlanCode: string }) => plan.inspectionPlanCode)).toEqual([`${PREFIX}-P3`]);
+  });
+
   let planSeq = 0;
-  async function planVersion(itemId: bigint, type: string, processId: bigint): Promise<bigint> {
+  async function planVersion(itemId: bigint, type: string, processId: bigint | null): Promise<bigint> {
     planSeq += 1;
     const header = await prisma.inspection_plan.create({
       data: { inspection_plan_code: `${PREFIX}-P${planSeq}`, inspection_plan_name: PREFIX, item_id: itemId, process_id: processId, inspection_type_code: type },

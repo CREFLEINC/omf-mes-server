@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionRequestEventLine, inspectionRequestEventLines } from './iqc-request-events';
+import { MANUAL_TARGET } from './manual-request-detail';
 
 /** 이력 한 줄의 종류 — 전달(의뢰 생성) · 결과 저장 · 결과 확정 · LOT 상태 전이. */
 export type InspectionHistoryEventCode = 'REQUESTED' | 'RESULT_SAVED' | 'RESULT_CONFIRMED' | 'LOT_STATUS_CHANGED';
@@ -58,6 +59,9 @@ export class InspectionHistoryService {
         // 입하 LOT 요청(`lot_id` 없음)의 입하번호는 입하 LOT 의 줄에서 읽는다(피처 005).
         inbound_lot: { select: { inbound_receipt_line: { select: { inbound_receipt: { select: { inbound_receipt_no: true } } } } } },
         work_order: { select: { work_order_no: true } },
+        inspection_request_manual: {
+          select: { lot: { select: { lot_no: true } }, work_order: { select: { work_order_no: true } }, shipment_request: { select: { shipment_request_no: true } } },
+        },
         inspection_result: {
           orderBy: { inspection_round: 'asc' },
           select: {
@@ -69,6 +73,7 @@ export class InspectionHistoryService {
       },
     });
     if (request === null) throw new NotFoundException('없는 검사 의뢰입니다.');
+    const manual = request.target_type_code === MANUAL_TARGET;
 
     const results = request.inspection_result;
     const lotEvents = results.length === 0 ? [] : await this.prisma.lot_status_event.findMany({
@@ -85,7 +90,8 @@ export class InspectionHistoryService {
     });
 
     const events: InspectionHistoryEvent[] = [
-      { occurredAt: request.requested_at.toISOString(), eventTypeCode: 'REQUESTED' } satisfies InspectionHistoryEvent,
+      // 수동 등록 건은 넘겨받은 대상이 없다 — 「전달」 줄 대신 requestEvents 의 MANUAL_CREATED 가 시작이다.
+      ...(manual ? [] : [{ occurredAt: request.requested_at.toISOString(), eventTypeCode: 'REQUESTED' } satisfies InspectionHistoryEvent]),
       ...results.flatMap((row): InspectionHistoryEvent[] => {
         const base = {
           actorName: row.worker.worker_name,
@@ -120,10 +126,12 @@ export class InspectionHistoryService {
         targetTypeCode: request.target_type_code,
         targetId: Number(request.target_id),
         ...(await this.documentNoOf(request)),
-        ...(request.lot === null ? {} : { lotNo: request.lot.lot_no }),
+        ...lotNoOf(request.lot ?? request.inspection_request_manual?.lot ?? null),
       },
       events,
-      requestEvents: (request.inbound_lot_id ?? null) === null ? [] : await inspectionRequestEventLines(this.prisma, request),
+      requestEvents: manual
+        ? await inspectionRequestEventLines(this.prisma, request, false)
+        : (request.inbound_lot_id ?? null) === null ? [] : await inspectionRequestEventLines(this.prisma, request),
     };
   }
 
@@ -134,7 +142,13 @@ export class InspectionHistoryService {
     lot: { inbound_receipt_line: { inbound_receipt: { inbound_receipt_no: string } }[] } | null;
     inbound_lot?: { inbound_receipt_line: { inbound_receipt: { inbound_receipt_no: string } } } | null;
     work_order: { work_order_no: string } | null;
+    inspection_request_manual: { work_order: { work_order_no: string } | null; shipment_request: { shipment_request_no: string } | null } | null;
   }): Promise<{ documentNo?: string }> {
+    const manual = request.inspection_request_manual;
+    if (manual !== null) {
+      const documentNo = manual.work_order?.work_order_no ?? manual.shipment_request?.shipment_request_no;
+      return documentNo === undefined ? {} : { documentNo };
+    }
     const inbound =
       request.lot?.inbound_receipt_line[0]?.inbound_receipt.inbound_receipt_no ??
       request.inbound_lot?.inbound_receipt_line.inbound_receipt.inbound_receipt_no;
@@ -148,6 +162,10 @@ export class InspectionHistoryService {
     }
     return {};
   }
+}
+
+function lotNoOf(lot: { lot_no: string } | null): { lotNo?: string } {
+  return lot === null ? {} : { lotNo: lot.lot_no };
 }
 
 function actorOf(name: string | undefined): { actorName?: string } {

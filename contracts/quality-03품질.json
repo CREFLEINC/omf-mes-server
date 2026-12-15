@@ -1833,7 +1833,7 @@
       }
      },
      "409": {
-      "description": "충돌 · CONFIRMED_BY_SHIPMENT_COMPLETION(출하 OQC 새 흐름에 statusCode=CONFIRMED)",
+      "description": "충돌 · CONFIRMED_BY_SHIPMENT_COMPLETION(출하 OQC 새 흐름에 statusCode=CONFIRMED) · INVALID_STATE(수동 등록 의뢰 — 결과는 수동 수정으로 고친다)",
       "content": {
        "application/json": {
         "schema": {
@@ -5707,7 +5707,7 @@
       "items": {
        "$ref": "#/components/schemas/InspectionRequestEvent"
       },
-      "description": "입하 LOT 검사의 변경 이력(시간순, 맨 앞은 요청 생성 REQUESTED). 입하 LOT 가 없는 요청은 빈 배열. 칸 이름은 클라이언트 C3 이 정함(피처 005 §8)."
+      "description": "입하 LOT 검사의 변경 이력(시간순, 맨 앞은 요청 생성 REQUESTED). 입하 LOT 가 없는 요청은 빈 배열. 칸 이름은 클라이언트 C3 이 정함(피처 005 §8). ⭐ 수동 등록 건(targetTypeCode=MANUAL)도 싣는다 — REQUESTED 없이 MANUAL_CREATED 가 첫 줄이고, events 에도 REQUESTED 가 없다(사용자 결정 2026-12-15)."
      }
     }
    },
@@ -7174,7 +7174,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "공정 — 목록·상세 줄마다. 수동 등록은 연결한 공정, 자동 PQC 는 W/O 공정(없으면 검사 기준 공정). 없으면 null(사용자 결정 2026-12-15)."
+      "description": "공정 — 목록·상세 줄마다. 수동 등록은 연결한 공정, 그 밖은 W/O 공정(없으면 검사 기준 공정). 없으면 null(사용자 결정 2026-12-15)."
      },
      "processName": {
       "type": [

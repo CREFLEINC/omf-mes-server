@@ -112,6 +112,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '없는 검사기준 버전입니다.': 'Phiên bản tiêu chuẩn kiểm tra không tồn tại.',
   '검사 기준이 품목·검사 종류·공정과 맞지 않습니다.': 'Tiêu chuẩn kiểm tra không khớp với mặt hàng, loại kiểm tra hoặc công đoạn.',
   '이 검사 기준의 항목이 아닙니다.': 'Không phải hạng mục kiểm tra của tiêu chuẩn này.',
+  '수동 등록한 검사에는 결과를 더할 수 없습니다.': 'Không thể thêm kết quả vào kiểm tra đăng ký thủ công.',
 
   // 조회
   'inspectionRequestId·lotId 또는 기간(inspectedFrom·inspectedTo) 중 하나가 필요합니다.': 'Cần inspectionRequestId, lotId hoặc khoảng thời gian (inspectedFrom và inspectedTo).',

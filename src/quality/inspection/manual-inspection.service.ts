@@ -13,12 +13,12 @@ import { CONFIRMED } from './inspection-rules';
 import { resultSummaryWithin } from './iqc-inbound-lot-result';
 import {
   InspectionRequestManualCreate,
-  MANUAL_TARGET,
   assertManualPermission,
   assertManualReferences,
   assertManualShape,
   manualLinkColumns,
 } from './manual-inspection-input';
+import { MANUAL_TARGET } from './manual-request-detail';
 
 /**
  * 검사 수동 등록(사용자 결정 2026-12-15) — 자동 의뢰가 생기지 않는 공정의 검사 결과를 관리웹이 의뢰+결과 한 번에 남긴다.

@@ -13,6 +13,7 @@ const request = (overrides: Record<string, unknown> = {}) => ({
   target_type_code: 'LOT', target_id: 10n, requested_at: at('2026-10-16T01:00:00Z'),
   lot: { lot_no: 'MLOT-10', inbound_receipt_line: [{ inbound_receipt: { inbound_receipt_no: 'IR-77' } }] },
   work_order: null,
+  inspection_request_manual: null,
   inspection_result: [{
     inspection_result_id: 31n, inspection_result_no: 'IRS-31', inspection_round: 1, status_code: 'CONFIRMED',
     overall_judgment_code: 'REJECTED', accepted_qty: new Prisma.Decimal(90), rejected_qty: new Prisma.Decimal(10),

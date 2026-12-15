@@ -144,11 +144,12 @@ export function buildInspectionResultWhere(
   query: InspectionResultListQuery,
   calibrationScope: Prisma.inspection_resultWhereInput = {},
 ): Prisma.inspection_resultWhereInput {
+  // LOT · 공정은 둘 다 OR 갈래라 AND 로 묶는다 — 펼치면 뒤 것이 앞 것을 덮는다.
+  const links = [lotWhere(query.lotId), processWhere(query.processId)].filter((where) => Object.keys(where).length > 0);
   const requestWhere: Prisma.inspection_requestWhereInput = {
     ...(query.inspectionTypeCode === undefined ? {} : { inspection_type_code: query.inspectionTypeCode }),
     ...filter('item_id', query.itemId),
-    ...filter('lot_id', query.lotId),
-    ...processWhere(query.processId),
+    ...(links.length === 0 ? {} : { AND: links }),
   };
   return {
     ...filter('inspection_request_id', query.inspectionRequestId),
@@ -160,11 +161,24 @@ export function buildInspectionResultWhere(
   };
 }
 
-/** §2-3 판정 — ⓑ W/O 축을 먼저, 비면 ⓐ 기준 축. 둘 다 없으면 이 필터는 아무 행도 안 잡는다. */
+/** 수동 등록 건은 LOT 이 수동 표에 있다(사용자 결정 2026-12-15). */
+function lotWhere(lotId: number | undefined): Prisma.inspection_requestWhereInput {
+  if (lotId === undefined) return {};
+  return { OR: [{ lot_id: lotId }, { inspection_request_manual: { lot_id: lotId } }] };
+}
+
+/**
+ * §2-3 판정 — ⓑ W/O 축을 먼저, 비면 ⓐ 기준 축. 둘 다 없으면 이 필터는 아무 행도 안 잡는다.
+ * 수동 등록 건은 연결한 공정이다 — 의뢰 행에 W/O 가 없고, 기준을 실었으면 그 공정과 같다(등록 때 대조).
+ */
 function processWhere(processId: number | undefined): Prisma.inspection_requestWhereInput {
   if (processId === undefined) return {};
   return {
-    OR: [{ work_order: { routing_operation: { process_id: processId } } }, { inspection_plan_version: { inspection_plan: { process_id: processId } } }],
+    OR: [
+      { work_order: { routing_operation: { process_id: processId } } },
+      { inspection_plan_version: { inspection_plan: { process_id: processId } } },
+      { inspection_request_manual: { process_id: processId } },
+    ],
   };
 }
 
