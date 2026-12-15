@@ -1341,6 +1341,28 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       }
     });
 
+    it('MES 관리를 끈 공정은 제안·확정에 W/O 가 없고 계획 C/T 에도 끼지 않는다(사용자 2026-12-16)', async () => {
+      const orderId = await newOrder('MES-MANAGED', shiftDays(planStart, 27));
+      await prisma.routing_operation.update({ where: { routing_operation_id: id.op10 }, data: { standard_cycle_time_sec: 4 } });
+      // 꺼진 20 의 C/T 가 더 길다 — 끼면 계획 병목이 20 이 된다.
+      await prisma.routing_operation.update({ where: { routing_operation_id: id.op20 }, data: { standard_cycle_time_sec: 9, mes_managed: false } });
+      try {
+        const proposal = await proposalOf(orderId);
+        expect(proposal.plans[0].workOrders.map((row) => row.routingOperationId)).toEqual([Number(id.op10)]);
+        const confirmed = await confirm(orderId, bodyOf(proposal)).expect(200);
+        const planId = BigInt(confirmed.body.plans[0].productionPlanId);
+        const workOrders = await prisma.work_order.findMany({ where: { production_plan_id: planId }, select: { routing_operation_id: true } });
+        expect(workOrders).toEqual([{ routing_operation_id: id.op10 }]);
+        const plan = await request(app.getHttpServer()).get(`/api/planning/production-plans/${planId}`).set('Cookie', cookie).expect(200);
+        expect(plan.body).toMatchObject({ standardCycleTimeSec: 4, expectedDurationSec: proposal.plans[0].proposedQty * 4 });
+      } finally {
+        await prisma.routing_operation.updateMany({
+          where: { routing_operation_id: { in: [id.op10, id.op20] } },
+          data: { standard_cycle_time_sec: null, mes_managed: true },
+        });
+      }
+    });
+
     it('고른 교대보다 예상 소요시간이 길어도 시각은 그 교대 시작~끝이고 PLAN_CYCLE_TIME_CAPACITY_EXCEEDED 경고만 낸다(사용자 2026-12-02)', async () => {
       const orderId = await newOrder('TIME-CAPACITY', shiftDays(planStart, 26));
       // 1개에 1시간 — 야간 12시간을 넘는다.

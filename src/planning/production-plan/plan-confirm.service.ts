@@ -8,6 +8,7 @@ import { fgLinkMessage, resolveFgLocation } from '../../core/erp-warehouse/fg-lo
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlannableRouting, siteToday } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
@@ -70,11 +71,11 @@ export class PlanConfirmService {
     if (!plan) throw new NotFoundException('없는 생산계획입니다.');
 
     const operations = await client.routing_operation.findMany({
-      where: { routing_id: plan.routing_id },
+      where: { routing_id: plan.routing_id, ...MES_MANAGED_OPERATION },
       orderBy: { operation_seq: 'asc' },
       select: { routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true, standard_cycle_time_sec: true },
     });
-    if (operations.length === 0) throw one(field('routingId', ERROR_CODE.LINE_REQUIRED, '공정이 한 줄도 없습니다.'));
+    if (operations.length === 0) throw one(field('routingId', ERROR_CODE.LINE_REQUIRED, 'MES 관리 공정이 한 줄도 없습니다.'));
     // 작성 중 계획만 본다 — 확정된 계획의 재확정은 아래 전이 판정이 400 STATE_LOCKED 로 막는다.
     if (plan.status_code === DRAFT) await assertPlannableRouting(client, plan.routing_id, plan.production_order.item_id, plan.production_order.plant_id);
     const operationIds = operations.map((operation) => operation.routing_operation_id);

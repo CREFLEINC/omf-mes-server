@@ -6,6 +6,7 @@ import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { resolveWorkingDays } from '../../app/policy/working-day-resolver';
 import { toDateString } from '../../common/master';
 import { PLAN_DATE_SEARCH_LIMIT_DAYS, PlanningCalendarDay, addDays } from '../../core/calendar/working-day';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import type { EquipmentFacts, MoldFacts, MoldRivalWindow, RivalWindow } from '../../production/work-order/validation';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
 import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
@@ -192,7 +193,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     : await Promise.all([
         client.routing.findMany({ where: { routing_id: { in: ids } }, select: { routing_id: true, item_id: true, routing_code: true, routing_version: true } }),
         client.routing_operation.findMany({
-          where: { routing_id: { in: ids } },
+          where: { routing_id: { in: ids }, ...MES_MANAGED_OPERATION },
           orderBy: [{ routing_id: 'asc' }, { operation_seq: 'asc' }],
           select: {
             routing_operation_id: true, routing_id: true, operation_seq: true, operation_name: true, process_id: true,

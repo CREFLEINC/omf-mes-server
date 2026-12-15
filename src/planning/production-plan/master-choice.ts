@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { usableWhere as usableRoutingWhere } from '../routing/routing.service';
 import { localDate } from './plan-window';
 import { pairKey } from './resource-assign';
@@ -121,7 +122,7 @@ export async function readMastersOf(
 export async function masterReasonsByTarget(client: Prisma.TransactionClient, targets: readonly MasterTarget[]): Promise<Map<string, MasterReason[]>> {
   const { boms, routings } = await readMastersOf(client, targets);
   const routingIds = [...routings.values()].flat().map((routing) => routing.routing_id);
-  const counted = routingIds.length === 0 ? [] : await client.routing_operation.groupBy({ by: ['routing_id'], where: { routing_id: { in: routingIds } }, _count: { _all: true } });
+  const counted = routingIds.length === 0 ? [] : await client.routing_operation.groupBy({ by: ['routing_id'], where: { routing_id: { in: routingIds }, ...MES_MANAGED_OPERATION }, _count: { _all: true } });
   const operationCounts = new Map(counted.map((row) => [row.routing_id, row._count._all]));
   return new Map(
     targets.map((target) => [
