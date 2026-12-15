@@ -888,10 +888,12 @@
        "enum": [
         "plannedStartDate",
         "plannedStartDate,asc",
-        "plannedStartDate,desc"
+        "plannedStartDate,desc",
+        "receivedAt,asc",
+        "receivedAt,desc"
        ]
       },
-      "description": "계획 시작일 방향(asc 오래된순 · desc 최신순 · 생략하면 asc). 없으면 asc. 같은 계획 시작일끼리는 방향과 상관없이 납기 오름차순 → productionOrderId 오름차순이고, 계획 시작일이 없는 ERP W/O 는 방향과 상관없이 맨 뒤다. includeChildren 이면 루트를 이 순서로 고르고 내린다 — 하위는 그 뒤에 bomLevel → productionOrderId 순이다."
+      "description": "계획 시작일 방향(asc 오래된순 · desc 최신순 · 생략하면 asc). 없으면 asc. 같은 계획 시작일끼리는 방향과 상관없이 납기 오름차순 → productionOrderId 오름차순이고, 계획 시작일이 없는 ERP W/O 는 방향과 상관없이 맨 뒤다. includeChildren 이면 루트를 이 순서로 고르고 내린다 — 하위는 그 뒤에 bomLevel → productionOrderId 순이다. receivedAt,desc 는 최근 수신순 · receivedAt,asc 는 먼저 받은 순 — 기준은 응답 receivedAt(MES 가 처음 받은 시각)이고, 같은 시각은 productionOrderId 가 같은 방향으로 가른다. 근거: 클라이언트 E2E 점검 7(2026-12-15 사용자 승인)"
      },
      {
       "name": "page",
@@ -11067,6 +11069,12 @@
       "example": "2026-08-11",
       "description": "ERP 계획 시작일 — ERP W/O 는 납기 없이 이 날짜만 온다. 없으면 키가 없다."
      },
+     "receivedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-15T06:30:00.000Z",
+      "description": "MES 가 이 W/O 를 처음 받은 시각(MES 가 직접 만든 W/O 는 만든 시각) — 늘 있다. ERP 가 바꿔 다시 보낸 시각은 lastChange.receivedAt 이고 이 값은 바뀌지 않는다. sort=receivedAt 의 기준. 근거: 클라이언트 E2E 점검 7(2026-12-15 사용자 승인)"
+     },
      "lastChange": {
       "$ref": "#/components/schemas/ProductionOrderChange"
      },
@@ -11105,7 +11113,8 @@
      "itemId",
      "orderQty",
      "uomId",
-     "statusCode"
+     "statusCode",
+     "receivedAt"
     ]
    },
    "ProductionOrderAutoPlan": {

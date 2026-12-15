@@ -79,7 +79,7 @@ export interface ProductionOrderListQuery {
   itemGroupCode?: string;
   /** 계약 밖 질의(장부 P-133) — `OPEN`·`COMPLETED`. includeChildren 이면 루트에 건다. */
   progress?: string;
-  /** `plannedStartDate`·`plannedStartDate,asc`·`plannedStartDate,desc` — `production-order-sort.ts`. */
+  /** 계획 시작일 · 수신 시각(`receivedAt`) 방향 — `production-order-sort.ts`. */
   sort?: string;
   page?: number;
   size?: number;

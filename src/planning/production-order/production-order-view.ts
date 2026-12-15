@@ -78,6 +78,8 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     dueDate: toDateString(row.due_date) ?? undefined,
     // ↓ ERP 가 보낸 계획 시작일(계약 밖 · 장부 P-66)과 생산입고 송신에 돌려줄 원본 값.
     plannedStartDate: toDateString(row.planned_start_date) ?? undefined,
+    // MES 가 처음 받은 시각(점검 7) — ERP 변경 재수신 시각은 lastChange.receivedAt 이다.
+    receivedAt: row.created_at.toISOString(),
     erpOperationNo: row.erp_operation_no ?? undefined,
     erpStorageLocationCode: row.erp_storage_location_code ?? undefined,
     erpStorageWarehouse: extras.erpStorageWarehouse === undefined ? undefined : {
