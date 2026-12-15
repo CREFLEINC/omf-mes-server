@@ -137,6 +137,32 @@ describe('연계 메시지 (e2e)', () => {
     expect(response.body.payload).toEqual({ poNo: 'PO-1', qty: 10 });
   });
 
+  it('점검 57 documentNo — 수신은 ERP 업무 키, 송신 W/O 는 W/O 번호, 못 찾거나 모르는 대상은 null', async () => {
+    const workOrderId = await makeWorkOrder();
+    // 다른 테스트의 건수 단언에 섞이지 않게 연계 정의를 따로 쓴다.
+    const interfaceCode = `${PREFIX}_DOC`;
+    const inbound = await seed({ interfaceCode, statusCode: MESSAGE_STATUS.DONE, payload: { key: 'PO2612152|1', row: {} } });
+    const sent = await seed({ interfaceCode, statusCode: MESSAGE_STATUS.DONE, directionCode: 'OUTBOUND', targetTypeCode: 'WORK_ORDER', targetId: workOrderId });
+    const missing = await seed({ interfaceCode, statusCode: MESSAGE_STATUS.DONE, directionCode: 'OUTBOUND', targetTypeCode: 'WORK_ORDER', targetId: 999_999_999 });
+    const unknown = await seed({ interfaceCode, statusCode: MESSAGE_STATUS.DONE, directionCode: 'OUTBOUND', targetTypeCode: 'ITEM' });
+
+    const response = await request(app.getHttpServer())
+      .get(`/api/integration/messages?createdFrom=${FROM}&createdTo=${TO}&interfaceCode=${interfaceCode}&size=200`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const validate = validator('GET /integration/messages');
+    expect(validate(response.body)).toBe(true);
+    const documentNoOf = (id: number) =>
+      response.body.items.find((row: { integrationMessageId: number }) => row.integrationMessageId === id).documentNo;
+    expect(documentNoOf(inbound)).toBe('PO2612152|1');
+    expect(documentNoOf(sent)).toBe(`${PREFIX}-WO`);
+    expect(documentNoOf(missing)).toBeNull();
+    expect(documentNoOf(unknown)).toBeNull();
+
+    const detail = await request(app.getHttpServer()).get(`/api/integration/messages/${sent}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.documentNo).toBe(`${PREFIX}-WO`);
+  });
+
   it('⭐ 실패한 메시지를 재처리하면 대기로 돌아가고 시각이 지금으로 당겨진다', async () => {
     const later = new Date(Date.now() + 3600_000);
     const id = await seed({ statusCode: MESSAGE_STATUS.FAILED, availableAt: later });
@@ -274,15 +300,18 @@ describe('연계 메시지 (e2e)', () => {
     lockedBy?: string;
     retryCount?: number;
     directionCode?: string;
+    targetTypeCode?: string;
+    targetId?: number;
+    interfaceCode?: string;
   }): Promise<number> {
     counter += 1;
     const created = await prisma.integration_message.create({
       data: {
         message_key: `${PREFIX}-${counter}`,
-        interface_code: `${PREFIX}_IF`,
+        interface_code: row.interfaceCode ?? `${PREFIX}_IF`,
         direction_code: row.directionCode ?? 'INBOUND',
-        target_type_code: 'ITEM',
-        target_id: 1,
+        target_type_code: row.targetTypeCode ?? 'ITEM',
+        target_id: row.targetId ?? 1,
         payload: (row.payload ?? {}) as object,
         status_code: row.statusCode,
         retry_count: row.retryCount ?? 0,
@@ -293,6 +322,29 @@ describe('연계 메시지 (e2e)', () => {
       },
     });
     return Number(created.integration_message_id);
+  }
+
+  async function makeWorkOrder(): Promise<number> {
+    const uom = await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } });
+    const item = await prisma.item.create({
+      data: { item_code: `${PREFIX}-IT`, item_name: '연계메시지검사품목', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id },
+    });
+    const process = await prisma.process.create({
+      data: { process_code: `${PREFIX}-PR`, process_name: '연계메시지검사공정', process_type_code: 'MOLDING' },
+    });
+    const routing = await prisma.routing.create({
+      data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' },
+    });
+    const operation = await prisma.routing_operation.create({
+      data: { routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: '연계메시지검사작업' },
+    });
+    const workOrder = await prisma.work_order.create({
+      data: {
+        work_order_no: `${PREFIX}-WO`, routing_operation_id: operation.routing_operation_id, item_id: item.item_id,
+        order_qty: 1, uom_id: uom.uom_id, status_code: 'RELEASED',
+      },
+    });
+    return Number(workOrder.work_order_id);
   }
 
   async function login(loginId: string = LOGIN_ID): Promise<string[]> {
@@ -310,6 +362,11 @@ describe('연계 메시지 (e2e)', () => {
     await prisma.integration_message.deleteMany({
       where: { message_key: { startsWith: PREFIX } },
     });
+    await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: PREFIX } } });
+    await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: { startsWith: PREFIX } } } });
+    await prisma.routing.deleteMany({ where: { routing_code: { startsWith: PREFIX } } });
+    await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
       if (!target) continue;

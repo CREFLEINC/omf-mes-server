@@ -25619,6 +25619,7 @@
      "directionCode",
      "targetTypeCode",
      "targetId",
+     "documentNo",
      "statusCode",
      "retryCount",
      "createdAt",
@@ -25674,6 +25675,14 @@
       "format": "int64",
       "description": "⚠ FK 가 아니다 — 표시명 해석은 화면 책임(W-06-11 §8-2 와 같은 결손)",
       "example": 1001
+     },
+     "documentNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "사람이 읽는 업무 문서 번호. 수신(INBOUND)은 받은 내용의 ERP 업무 키(예 PO2612152|1 · PD261215900002), 송신(OUTBOUND)은 대상의 번호 — WORK_ORDER 는 W/O 번호, INVENTORY_TRANSACTION 은 재고 거래 번호(GI-·ST-·CF-), GOODS_RECEIPT·INBOUND_LOT·SHIPMENT 는 각 문서 번호. 그 밖 대상이거나 대상을 못 찾으면 null 이고, 화면은 그때 messageKey 를 보인다. 근거: 클라이언트 E2E 점검 57(2026-12-15 사용자 승인)",
+      "example": "WO-20261215-0002"
      },
      "statusCode": {
       "x-source-column": "status_code",
