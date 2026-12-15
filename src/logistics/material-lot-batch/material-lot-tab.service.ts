@@ -13,7 +13,7 @@ import {
 } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
-import { loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
+import { labelPrintedAtSql, loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
 import { lineInWarehouseWhere, lotInWarehouseSql, terminalWarehouseCode, type TerminalWarehouseCode } from './terminal-warehouse-line';
 
 export type MaterialLotTab = 'UNPRINTED' | 'PRINTED' | 'RECEIVED' | 'VOIDED';
@@ -46,7 +46,6 @@ export interface MaterialLotGeneration {
 }
 
 const NUMBER_RETRY = 3;
-const LABEL = 'MATERIAL_LOT_LABEL';
 
 interface TabIdRow {
   lot_id: bigint;
@@ -139,7 +138,7 @@ export class MaterialLotTabService {
     const filtered = Prisma.sql`
       WITH t AS (
         SELECT l.lot_id, l.lifecycle_status_code,
-               (SELECT max(d.issued_at) FROM app.document_issue_log d WHERE d.lot_id = l.lot_id AND d.document_type_code = ${LABEL}) AS issued_at,
+               ${labelPrintedAtSql(Prisma.raw('l.lot_id'))} AS issued_at,
                (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'ACTIVE') AS received_at,
                (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'VOIDED') AS voided_at
           FROM trace.lot l
