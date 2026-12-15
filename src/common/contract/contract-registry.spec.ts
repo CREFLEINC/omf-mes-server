@@ -107,8 +107,9 @@ describe('ContractRegistry', () => {
   // 첨부 연결 LOT 바꾸기 `attachments:relink-lots`(omf-all-around#493 · 사용자 지시 2026-12-14): 696.
   // 재고 직접 등록 엑셀 묶음 검사 `stock-direct-registration-batches:validate`(omf-all-around#495): 697.
   // 검사 수동 등록(사용자 결정 2026-12-15): 700 · 수동 검사 수정 · 취소: 702.
-  it('계약 7파일에서 오퍼레이션 702건을 적재한다', () => {
-    expect(registry.size).toBe(702);
+  // POP 설치본 조회·내려받기 2건(사용자 결정 2026-12-15): 704.
+  it('계약 7파일에서 오퍼레이션 704건을 적재한다', () => {
+    expect(registry.size).toBe(704);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

@@ -5657,6 +5657,137 @@
     }
    }
   },
+  "/app/pop-releases/latest": {
+   "get": {
+    "tags": [
+     "app"
+    ],
+    "summary": "최신 POP 설치본 조회",
+    "description": "POP 단말 토큰 전용. 질의 파라미터는 허용하지 않는다. 단말은 buildId 가 자기 것과 다르면 새 판으로 본다(크고 작음을 비교하지 않는다 — 옛 빌드를 다시 올려 되돌린다).",
+    "security": [
+     {
+      "terminalToken": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "최신 POP 설치본 정보",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PopRelease"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "유효한 단말 토큰이 필요하거나 요청에 질의 파라미터가 있다. 계정 세션 또는 POP 이 아닌 단말(PERMISSION_DENIED)로 요청한 경우도 포함한다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "게시된 릴리스가 없다. code=POP_RELEASE_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "릴리스 저장소, 릴리스 정보 또는 설치 파일을 사용할 수 없다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/app/pop-releases/latest/installer": {
+   "get": {
+    "tags": [
+     "app"
+    ],
+    "summary": "최신 POP 설치 파일 내려받기",
+    "description": "POP 단말 토큰 전용. 질의 파라미터는 허용하지 않는다. 요청 시작 시 연 설치 파일(NSIS .exe)을 스트리밍한다.",
+    "security": [
+     {
+      "terminalToken": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "최신 POP 설치 파일",
+      "headers": {
+       "ETag": {
+        "description": "큰따옴표로 감싼 설치 파일의 소문자 SHA-256 해시",
+        "required": true,
+        "schema": {
+         "type": "string",
+         "pattern": "^\"[0-9a-f]{64}\"$"
+        }
+       },
+       "Content-Length": {
+        "description": "설치 파일 크기(바이트)",
+        "required": true,
+        "schema": {
+         "type": "integer",
+         "minimum": 1
+        }
+       }
+      },
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "유효한 단말 토큰이 필요하거나 요청에 질의 파라미터가 있다. 계정 세션 또는 POP 이 아닌 단말(PERMISSION_DENIED)로 요청한 경우도 포함한다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "게시된 릴리스가 없다. code=POP_RELEASE_NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "릴리스 저장소, 릴리스 정보 또는 설치 파일을 사용할 수 없다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/app/terminal-work-counts": {
    "get": {
     "tags": [
@@ -6201,6 +6332,39 @@
      "minRequiredVersionCode": {
       "type": "integer",
       "minimum": 0
+     },
+     "publishedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "additionalProperties": false
+   },
+   "PopRelease": {
+    "type": "object",
+    "required": [
+     "buildId",
+     "versionName",
+     "sha256",
+     "sizeBytes",
+     "publishedAt"
+    ],
+    "properties": {
+     "buildId": {
+      "type": "string",
+      "description": "굽는 때 설치본에 넣는 판 표시(예: main-a91cbe2e-261214)",
+      "pattern": "^[0-9A-Za-z._-]{1,64}$"
+     },
+     "versionName": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "sizeBytes": {
+      "type": "integer",
+      "minimum": 1
      },
      "publishedAt": {
       "type": "string",
