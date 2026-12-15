@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { toDateString } from '../../common/master';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { PlanningCalendarDay } from '../../core/calendar/working-day';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { DefaultMap, assignResources, pairKey, readDefaultMapsOf } from './resource-assign';
 import { cycleTimeEstimate, standardCycleQty, standardCycleTimeSeconds } from './standard-cycle-time';
 import { calendarsOfPlans } from './plan-date-calendar';
@@ -25,7 +26,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
   const [days, operations, maps, workOrders] = await Promise.all([
     calendarsOfPlans(client, rows),
     client.routing_operation.findMany({
-      where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] } },
+      where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] }, ...MES_MANAGED_OPERATION },
       orderBy: [{ routing_id: 'asc' }, { operation_seq: 'asc' }],
       select: { routing_id: true, routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true, standard_cycle_time_sec: true },
     }),

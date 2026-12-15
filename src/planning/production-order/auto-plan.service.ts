@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
 import { toDateString } from '../../common/master';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
 import { localDate } from '../production-plan/plan-window';
 import { PlanConfirmService } from '../production-plan/plan-confirm.service';
@@ -289,7 +290,7 @@ export class AutoPlanService {
       routingIds.size === 0
         ? Promise.resolve([])
         : this.prisma.routing_operation.findMany({
-            where: { routing_id: { in: [...routingIds] } },
+            where: { routing_id: { in: [...routingIds] }, ...MES_MANAGED_OPERATION },
             orderBy: [{ routing_id: 'asc' }, { operation_seq: 'asc' }],
             select: { routing_id: true, routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true },
           }),

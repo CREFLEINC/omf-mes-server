@@ -646,6 +646,43 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       ]);
     });
 
+    it('MES 관리를 끈 공정은 W/O 를 만들지 않고, 의존은 켜진 공정끼리 이은 것만 옮긴다(사용자 2026-12-16)', async () => {
+      const [op10, op20, op30] = operationIds.map(BigInt);
+      // 픽스처 10→20 · 20→30 은 꺼진 20 에 닿아 빠진다. 켜진 둘을 바로 잇는 10→30 만 남는다.
+      const direct = await prisma.routing_operation_dependency.create({ data: { predecessor_operation_id: op10, successor_operation_id: op30 } });
+      await prisma.routing_operation.update({ where: { routing_operation_id: op20 }, data: { mes_managed: false } });
+      try {
+        const planId = await createPlan('2026-11-14', 40);
+        await confirmPlan(planId);
+
+        const workOrders = await workOrdersOf(planId);
+        expect(workOrders.map((row) => row.routing_operation_id)).toEqual([op10, op30]);
+        const dependencies = await dependencyRowsOf(workOrders);
+        expect(dependencies.map((row) => [row.predecessor_work_order_id, row.successor_work_order_id])).toEqual([[workOrders[0].work_order_id, workOrders[1].work_order_id]]);
+      } finally {
+        await prisma.routing_operation.update({ where: { routing_operation_id: op20 }, data: { mes_managed: true } });
+        await prisma.routing_operation_dependency.delete({ where: { routing_operation_dependency_id: direct.routing_operation_dependency_id } });
+      }
+    });
+
+    it('MES 관리 공정이 하나도 없으면 400 LINE_REQUIRED 이고 W/O 를 만들지 않는다', async () => {
+      await prisma.routing_operation.updateMany({ where: { routing_id: BigInt(routingId) }, data: { mes_managed: false } });
+      try {
+        const planId = await createPlan('2026-11-15', 40);
+        const response = await request(app.getHttpServer())
+          .post(`/api/planning/production-plans/${planId}:confirm`)
+          .set('Cookie', cookie)
+          .set('Idempotency-Key', randomUUID())
+          .set('If-Match', await etagOf(planId))
+          .expect(400);
+
+        expect(response.body.errors).toEqual([expect.objectContaining({ field: 'routingId', code: 'LINE_REQUIRED' })]);
+        expect(await prisma.work_order.count({ where: { production_plan_id: BigInt(planId) } })).toBe(0);
+      } finally {
+        await prisma.routing_operation.updateMany({ where: { routing_id: BigInt(routingId) }, data: { mes_managed: true } });
+      }
+    });
+
     it('24. 같은 Idempotency-Key 재전송은 work_order 수를 늘리지 않는다', async () => {
       const planId = await createPlan('2026-11-05', 40);
       const version = await etagOf(planId);
