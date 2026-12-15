@@ -149,6 +149,8 @@ function stub(options: StubOptions = {}) {
         componentArgs.push(args);
         return Promise.resolve(components[0] ?? null);
       },
+      // 자기 줄이 없을 때 재생재 짝을 찾으려 BOM 품목을 읽는다 — 빈 BOM 이면 짝도 없다.
+      findMany: () => Promise.resolve(components.map((c) => ({ component_item_id: c.component_item_id }))),
     },
     shopfloor_receipt_line: {
       findFirst: (args: Row) => {

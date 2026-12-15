@@ -28,6 +28,10 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '이 W/O 의 앞 공정 반제품이 아닙니다.': 'Không phải bán thành phẩm của công đoạn trước thuộc W/O này.',
   '남은 수량을 넘습니다 (남은 {0})': 'Vượt số lượng còn lại (còn lại {0})',
   '투입 수량은 0 보다 커야 합니다.': 'Số lượng đưa vào phải lớn hơn 0.',
+  // 재생재(사용자 결정 2026-12-16) — 재생재 nhựa tái sinh · 필요량 lượng cần
+  '재생재는 재고 단위로 투입합니다.': 'Nhựa tái sinh phải đưa vào theo đơn vị tồn kho.',
+  '재생재는 필요량의 {0}%({1})까지만 투입할 수 있습니다 — 투입한 재생재 {2}.':
+    'Nhựa tái sinh chỉ được đưa vào tối đa {0}% lượng cần ({1}). Đã đưa vào {2}.',
   '입력 수량과 입력 단위는 함께 옵니다.': 'Số lượng nhập và đơn vị nhập phải đi cùng nhau.',
   '입력 수량은 0 보다 작을 수 없습니다.': 'Số lượng nhập không được nhỏ hơn 0.',
   '투입 길은 SCAN·LIST 만 받습니다.': 'Cách đưa vào chỉ nhận SCAN hoặc LIST.',
