@@ -1305,6 +1305,10 @@ const SEED: CodeGroupSeed[] = [
       { code: 'SPLIT_OUT', codeName: '분리로 나감', order: 90 },
       { code: 'SPLIT_IN', codeName: '분리로 들어옴', order: 100 },
       { code: 'CANCELLED_BY_REOPEN', codeName: '마감 취소로 무효', order: 110 },
+      // 검사 수동 등록(사용자 결정 2026-12-15) — 마이그 20261215090000 에도 같은 줄이 있다.
+      { code: 'MANUAL_CREATED', codeName: '수동 등록', order: 120 },
+      { code: 'MANUAL_UPDATED', codeName: '수동 수정', order: 130 },
+      { code: 'MANUAL_CANCELLED', codeName: '수동 취소', order: 140 },
     ],
   },
   {
