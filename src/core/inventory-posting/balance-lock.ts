@@ -44,10 +44,8 @@ export async function lockBalancesInOrder(
   keys: BalanceLockKey[],
 ): Promise<LockedBalanceRow[]> {
   if (keys.length === 0) return [];
-  const values = keys.map(
-    (k) =>
-      Prisma.sql`(${k.legalEntityId}::bigint, ${k.businessUnitId}::bigint, ${k.plantId}::bigint, ${k.warehouseId}::bigint, ${k.locationId}::bigint, ${k.itemId}::bigint, ${k.lotKey}::bigint)`,
-  );
+  // 칸마다 배열 하나로 넘긴다 — 키마다 7개씩 묶으면 4,682 키부터 바인드 한도(32,767)를 넘는다(엑셀 묶음 5,000건 · omf-all-around#509).
+  const column = (pick: (key: BalanceLockKey) => bigint) => keys.map((key) => pick(key).toString());
   return tx.$queryRaw<LockedBalanceRow[]>`
     SELECT legal_entity_id AS "legalEntityId", business_unit_id AS "businessUnitId",
            plant_id AS "plantId", warehouse_id AS "warehouseId", location_id AS "locationId",
@@ -57,7 +55,11 @@ export async function lockBalancesInOrder(
       FROM inventory.inventory_balance
      WHERE (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
             COALESCE(lot_id, 0))
-           IN (VALUES ${Prisma.join(values)})
+           IN (SELECT * FROM unnest(
+                 ${column((k) => k.legalEntityId)}::bigint[], ${column((k) => k.businessUnitId)}::bigint[],
+                 ${column((k) => k.plantId)}::bigint[], ${column((k) => k.warehouseId)}::bigint[],
+                 ${column((k) => k.locationId)}::bigint[], ${column((k) => k.itemId)}::bigint[],
+                 ${column((k) => k.lotKey)}::bigint[]))
      ORDER BY inventory_balance_id
        FOR UPDATE`;
 }

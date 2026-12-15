@@ -351,7 +351,7 @@ describe('역트랜잭션 코어', () => {
     expect(failure.errors[0]).toMatchObject({ code: ERROR_CODE.NEGATIVE_BALANCE });
   });
 
-  it('reverse — 잔액 행은 from·to 7칸 키를 한 VALUES 문장으로 id 오름차순 잠근다(교차곱이 아니다)', async () => {
+  it('reverse — 잔액 행은 from·to 7칸 키를 한 문장으로 id 오름차순 잠근다(교차곱이 아니다)', async () => {
     const { tx, raws, calls, service } = fake({
       lines: [
         ledgerLine({
@@ -367,12 +367,13 @@ describe('역트랜잭션 코어', () => {
 
     const lock = raws.find((r) => r.sql.includes('FOR UPDATE'));
     expect(lock).toBeDefined();
-    expect(lock?.sql).toContain('IN (VALUES');
+    expect(lock?.sql).toContain('IN (SELECT * FROM unnest(');
     expect(lock?.sql).toContain('ORDER BY inventory_balance_id');
     // ⛔ 줄 끝까지 못박는다 — `SKIP LOCKED` 면 남이 쥔 행을 «조용히 건너뛰고» 전기해 수량이 샌다.
     expect(lock?.sql).toMatch(/FOR UPDATE$/m);
-    // 두 끝을 «같은» 문장에 넣는다 — 7칸 × 2줄이라 값이 14 개다(교차곱이면 더 는다).
-    expect((lock?.values[0] as Prisma.Sql).values).toHaveLength(14);
+    // 두 끝을 «같은» 문장에 넣는다 — 칸 7개가 배열 하나씩이고 배열마다 끝 둘이다(unnest 는 나란히 짝짓는다 · 교차곱이 아니다).
+    expect(lock?.values).toHaveLength(7);
+    expect(lock?.values.every((column) => Array.isArray(column) && column.length === 2)).toBe(true);
     expect(calls.indexOf('lock')).toBeLessThan(calls.indexOf('move'));
     // 되읽기 그물은 잠금 «뒤» · 헤더 INSERT «앞»이라야 앞 트랜잭션의 역행을 본다.
     const reread = calls.lastIndexOf('header.findFirst');
@@ -432,7 +433,7 @@ describe('재고 전기 — 잔액 선잠금', () => {
     expect(calls.indexOf('lock')).toBeLessThan(calls.indexOf('move'));
   });
 
-  it('post — from·to 7칸 키를 한 VALUES 문장으로 잠근다(교차곱이 아니다)', async () => {
+  it('post — from·to 7칸 키를 한 문장으로 잠근다(교차곱이 아니다)', async () => {
     const { tx, raws, service } = fake();
 
     await service.post(
@@ -453,9 +454,10 @@ describe('재고 전기 — 잔액 선잠금', () => {
     );
 
     const lock = raws.find((r) => r.sql.includes('FOR UPDATE'));
-    expect(lock?.sql).toContain('IN (VALUES');
-    // 두 끝을 «같은» 문장에 넣는다 — 7칸 × 2줄이라 값이 14 개다(교차곱이면 더 는다).
-    expect((lock?.values[0] as Prisma.Sql).values).toHaveLength(14);
+    expect(lock?.sql).toContain('IN (SELECT * FROM unnest(');
+    // 두 끝을 «같은» 문장에 넣는다 — 칸 7개가 배열 하나씩이고 배열마다 끝 둘이다(unnest 는 나란히 짝짓는다 · 교차곱이 아니다).
+    expect(lock?.values).toHaveLength(7);
+    expect(lock?.values.every((column) => Array.isArray(column) && column.length === 2)).toBe(true);
   });
 
   it('lock — lot_id 가 NULL 이면 lotId 가 null 이고 lotKey 는 0 이다', async () => {
