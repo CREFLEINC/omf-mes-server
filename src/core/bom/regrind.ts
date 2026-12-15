@@ -24,3 +24,33 @@ export async function regrindOf(db: Prisma.TransactionClient, virginItemIds: rea
 export function regrindLimit(requiredQty: Prisma.Decimal): Prisma.Decimal {
   return requiredQty.times(REGRIND_MAX_PCT).dividedBy(100);
 }
+
+/**
+ * 기대 소모를 신재·재생재로 나눈다(사용자 결정 2026-12-16) — 신재 품목의 기대를 그 W/O 가 가진 양(`actual` · 최종 마감 대조의
+ * 실제 양)의 신재:재생재 비율로 나눠, 재생재는 신재 바로 뒤에 둔다. 재생재를 안 가졌거나 재생재가 이미 BOM 품목이면 그대로.
+ * 재생재 몫은 자릿수 6 에서 반올림하고 신재가 나머지를 가져 합이 그대로다. 신재 기대가 환산 불가(`null`)면 재생재도 `null`.
+ */
+export function splitRegrindExpected(
+  expected: ReadonlyMap<bigint, Prisma.Decimal | null>,
+  actual: ReadonlyMap<bigint, Prisma.Decimal>,
+  regrindToVirgin: ReadonlyMap<bigint, bigint>,
+): Map<bigint, Prisma.Decimal | null> {
+  const regrindOfVirgin = new Map([...regrindToVirgin].filter(([regrind]) => !expected.has(regrind)).map(([regrind, virgin]) => [virgin, regrind]));
+  const split = new Map<bigint, Prisma.Decimal | null>();
+  for (const [itemId, qty] of expected) {
+    const regrind = regrindOfVirgin.get(itemId);
+    const regrindHeld = regrind === undefined ? null : (actual.get(regrind) ?? null);
+    if (regrind === undefined || regrindHeld === null || !regrindHeld.gt(0)) {
+      split.set(itemId, qty);
+      continue;
+    }
+    if (qty === null) {
+      split.set(itemId, null).set(regrind, null);
+      continue;
+    }
+    const total = regrindHeld.plus(Prisma.Decimal.max(actual.get(itemId) ?? new Prisma.Decimal(0), new Prisma.Decimal(0)));
+    const regrindQty = qty.times(regrindHeld).dividedBy(total).toDecimalPlaces(6);
+    split.set(itemId, qty.minus(regrindQty)).set(regrind, regrindQty);
+  }
+  return split;
+}

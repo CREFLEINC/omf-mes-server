@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { RETURN_TOLERANCE_PCT } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
-import { expectedConsumption } from '../work-order/expected-consumption';
+import { expectedConsumption, splitByRegrind } from '../work-order/expected-consumption';
 import { loadResults } from '../work-order/final-close-load';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
@@ -43,10 +43,11 @@ export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readon
   const plan = wo.production_plan;
   const today = localDate(new Date(), plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh');
   const [issued, { producedTotal }] = await Promise.all([loadIssuedLots(db, workOrderId), loadResults(db, workOrderId)]);
-  const expected = await expectedConsumption(db, {
+  // 재생재가 섞였으면 신재 기대를 가진 양 비율로 나눈다 — 최종 마감 대조와 같은 몫(사용자 결정 2026-12-16).
+  const expected = await splitByRegrind(db, await expectedConsumption(db, {
     bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
     routingOperationId: wo.routing_operation_id, producedTotal, today,
-  });
+  }), issued.lots);
   const lots = issued.lots.filter((lot) => itemIds.includes(lot.itemId));
   const latest = latestWorkOrderIssues(await issueCandidates(db, lots.map((lot) => lot.lotId)));
   const holders = [...new Set([...latest.values()].flatMap((issue) => holdingsOf(issue).map((h) => h.workOrderId)))];
