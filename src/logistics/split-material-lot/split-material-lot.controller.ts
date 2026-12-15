@@ -13,8 +13,13 @@ export class SplitMaterialLotController {
   @Get()
   @Contract('GET /logistics/split-material-lots')
   list(@Req() request: Request, @Query() query: SplitMaterialLotQuery): Promise<SplitMaterialLotList> {
-    // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다.
+    // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다. 창고가 있는 단말은 그 창고 출고만(점검 26).
     const terminal = currentTerminal(request);
-    return this.queries.list({ ...query, plantId: terminal === undefined ? Number(query.plantId) : Number(terminal.plantId) });
+    return this.queries.list({
+      ...query,
+      plantId: terminal === undefined ? Number(query.plantId) : Number(terminal.plantId),
+      warehouseId: query.warehouseId === undefined ? undefined : Number(query.warehouseId),
+      terminalWarehouseId: terminal?.warehouseId ?? null,
+    });
   }
 }

@@ -39,6 +39,9 @@ type LabelState = (typeof LABEL_STATES)[number];
 
 export interface SplitMaterialLotQuery {
   plantId: number;
+  /** 출고 창고(점검 26). 단말 창고와 함께 오면 둘 다 맞아야 한다. */
+  warehouseId?: number;
+  terminalWarehouseId?: bigint | null;
   labelState?: string;
   issuedFrom?: string;
   issuedTo?: string;
@@ -66,6 +69,7 @@ export interface SplitMaterialLotView {
   parentLot: { lotId: number; lotNo: string } | null;
   splitAt: string;
   goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number };
+  sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   destination: { warehouseCode: string; locationCode: string } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
 }
@@ -78,6 +82,7 @@ interface Row {
   item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint; goods_issue_no: string; goods_issue_line_id: bigint; line_no: number;
+  source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
@@ -97,7 +102,9 @@ export class SplitMaterialLotQueryService {
     const where = state === 'UNPRINTED'
       ? Prisma.sql`x.unprinted`
       : Prisma.sql`NOT x.unprinted AND ${issuedWindow(query.issuedFrom, query.issuedTo, now)}`;
-    const base = splitLabelRowsSql(BigInt(query.plantId));
+    const warehouseIds = [query.warehouseId === undefined ? null : BigInt(query.warehouseId), query.terminalWarehouseId ?? null]
+      .filter((id): id is bigint => id !== null);
+    const base = splitLabelRowsSql(BigInt(query.plantId), warehouseIds);
     // 한 출고로 함께 생긴 분할 줄과 남은 원래 줄이 이어 붙는다 — 분할 먼저.
     const order = state === 'UNPRINTED'
       ? Prisma.sql`split_at ASC, goods_issue_line_id ASC, kind_order ASC, lot_id ASC`
@@ -137,6 +144,9 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
       goodsIssueId: Number(row.goods_issue_id), goodsIssueNo: row.goods_issue_no,
       goodsIssueLineId: Number(row.goods_issue_line_id), lineNo: row.line_no,
     },
+    sourceWarehouse: {
+      warehouseId: Number(row.source_warehouse_id), warehouseCode: row.source_warehouse_code, warehouseName: row.source_warehouse_name,
+    },
     destination: row.warehouse_code === null || row.location_code === null
       ? null : { warehouseCode: row.warehouse_code, locationCode: row.location_code },
     labelIssue: row.issue_count === null || row.last_issued_at === null ? null : {
@@ -158,7 +168,10 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
  * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
  */
-function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
+function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Prisma.Sql {
+  const byWarehouse = warehouseIds.length === 0
+    ? Prisma.empty
+    : Prisma.sql` AND ${Prisma.join(warehouseIds.map((id) => Prisma.sql`gi.source_warehouse_id = ${id}`), ' AND ')}`;
   return Prisma.sql`
     WITH child AS (
       SELECT DISTINCT ON (c.parent_lot_id) c.parent_lot_id AS lot_id, c.source_id AS goods_issue_line_id,
@@ -202,6 +215,7 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
            l.label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
            CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END AS split_at,
            gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no, gi.issued_at,
+           sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
            CASE l.row_kind WHEN 'SPLIT' THEN loc.location_code END AS location_code,
            l.issue_count, l.last_issue_seq, l.last_outcome, l.last_issued_at,
@@ -220,9 +234,10 @@ function splitLabelRowsSql(plantId: bigint): Prisma.Sql {
       JOIN logistics.goods_issue_line gil
         ON gil.goods_issue_line_id = CASE l.row_kind WHEN 'SPLIT' THEN l.source_id ELSE l.child_line_id END
       JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+      JOIN mdm.warehouse sw ON sw.warehouse_id = gi.source_warehouse_id
       LEFT JOIN mdm.location loc ON gi.destination_type_code = 'LOCATION' AND loc.location_id = gi.destination_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = loc.warehouse_id
-     WHERE l.row_kind IS NOT NULL`;
+     WHERE l.row_kind IS NOT NULL${byWarehouse}`;
 }
 
 function labelState(value: string | undefined): LabelState {
