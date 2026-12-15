@@ -18,6 +18,7 @@ import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock, postInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
+import { assertRegrindInputRoom, regrindComponentOf } from './regrind-input';
 import { assertWipInput, assertWipRemainingWithin } from './wip-input';
 
 /** 투입 사이 작업 시작이 취소됐다(omf-all-around#484). */
@@ -215,7 +216,11 @@ export class MaterialConsumptionService {
     const plan = workOrder.production_plan;
     if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
     if (wip) await assertWipInput(this.prisma, workOrder, lot);
-    const bomComponentId = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
+    const component = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
+    const occurredAt = new Date(body.occurredAt);
+    if (component?.virginItemId !== undefined) {
+      await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, localDate(occurredAt, plan.production_order.plant.timezone_code));
+    }
     // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
     // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
     // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
@@ -235,10 +240,9 @@ export class MaterialConsumptionService {
     if (inProcess && lot.uom_id !== BigInt(body.uomId)) {
       throw one(field('uomId', ERROR_CODE.INVALID, '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.'));
     }
-    const occurredAt = new Date(body.occurredAt);
     return {
       workerId,
-      bomComponentId,
+      bomComponentId: component?.bomComponentId ?? null,
       wip,
       inProcessBusinessDate: inProcess ? localDate(occurredAt, plan.production_order.plant.timezone_code) : null,
       receivedByTransfer,
@@ -250,18 +254,22 @@ export class MaterialConsumptionService {
     };
   }
 
-  /** 자재 투입의 BOM 줄 — 오투입 판정이다. */
-  private async componentOf(bomId: bigint, itemId: number): Promise<bigint> {
+  /**
+   * 자재 투입의 BOM 줄 — 오투입 판정이다. BOM 에 없는 품목이면 그 품목을 재생재로 둔 신재의 줄로 받는다(`virginItemId` 는 그때만).
+   */
+  private async componentOf(bomId: bigint, itemId: number): Promise<{ bomComponentId: bigint; virginItemId?: bigint }> {
     // 같은 품목이 두 줄이면 `sequence_no` 첫 줄 — 품목 유일 제약이 없다(`uq_bom_component` 는 순번 축).
     const component = await this.prisma.bom_component.findFirst({
       where: { bom_id: bomId, component_item_id: BigInt(itemId) },
       orderBy: { sequence_no: 'asc' },
       select: BOM_COMPONENT_SELECT,
     });
+    if (component !== null) return { bomComponentId: component.bom_component_id };
     // ⭐ 오투입 판정은 이것과 출고 귀속(피처 020 FR-021) 둘이다 — 교차 투입은 기록만 한다(§3-3).
     // ⛔ `component.uom_id` 와 `uomId` 를 대조하지 않는다 — 계약이 두 칸의 관계를 안 적었다(I-10 R-7).
-    if (component === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세에 없는 품목입니다.'));
-    return component.bom_component_id;
+    const regrind = await regrindComponentOf(this.prisma, bomId, BigInt(itemId));
+    if (regrind === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세에 없는 품목입니다.'));
+    return regrind;
   }
 
   /**
@@ -276,7 +284,10 @@ export class MaterialConsumptionService {
         select: {
           item_id: true,
           wip_reconcile: true,
-          production_plan: { select: { bom_id: true, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
+          order_qty: true,
+          work_order_type_code: true,
+          routing_operation_id: true,
+          production_plan: { select: { bom_id: true, bom: { select: { base_qty: true } }, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
           routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
         },
       }),

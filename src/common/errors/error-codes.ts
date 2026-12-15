@@ -47,6 +47,8 @@ export const ERROR_CODE = {
   // (`received_qty <= ordered_qty + tolerance_over_qty`)를 손으로 앞당겨 막는 이름이다.
   // ⛔ `RANGE`(발주를 이미 받은 양보다 «적게» 고친다 — 반대 방향)와 갈린다. I-3.md §1-5.
   QTY_EXCEEDS_ORDERED: 'QTY_EXCEEDS_ORDERED',
+  // 재생재가 신재 필요량의 % 를 넘는다(사용자 결정 2026-12-16) — 피킹 409 와 같은 이름을 투입 400 의 칸 오류에도 쓴다.
+  REGRIND_OVER_LIMIT: 'REGRIND_OVER_LIMIT',
   // 계약 생산계획 등록·수정·확정의 400 설명이 이름을 준다 — 등록·수정·확정이 「확정 계획량 + 작성 수량 ≤ ERP W/O 수량」을 넘길 때(`plan-quantity.ts`).
   // `QTY_EXCEEDS_ORDERED`(P/O 입하)와 도메인이 달라 갈라 둔다.
   PLAN_QTY_EXCEEDS_ORDER: 'PLAN_QTY_EXCEEDS_ORDER',
