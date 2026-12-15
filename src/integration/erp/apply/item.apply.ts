@@ -20,10 +20,13 @@ export const itemTable: RowTable = {
       erp_item_group_code: text(row, 'ITEM_GROUP_CD') === '' ? null : text(row, 'ITEM_GROUP_CD'),
       erp_item_group_name: text(row, 'ITEM_GROUP_NM') === '' ? null : text(row, 'ITEM_GROUP_NM'),
     };
-    const unit = requiredText(row, 'BASIC_UNIT');
-    const uomId = (await uomIdsByCode(tx, [unit])).get(unit) as bigint;
-
+    // 실제 ERP 는 PL13 반제품 406건을 단위 없이 보낸다(2026-12-15 · 7월 샘플에서는 모두 EA).
+    // 사용자 결정: 빈 단위는 실패시키지 않는다 — 새 품목은 EA 로 만들고, 있는 품목은 단위를 그대로 둔다.
+    const unit = text(row, 'BASIC_UNIT');
     const item = await tx.item.findUnique({ where: { item_code: itemCode } });
+    const uomCode = unit === '' && item === null ? DEFAULT_UNIT : unit;
+    const uomId = uomCode === '' ? null : ((await uomIdsByCode(tx, [uomCode])).get(uomCode) as bigint);
+
     if (item === null) {
       // 운영 초기 데이터(`deploy/seed/mes-initial-data.sql`)처럼 원본 이름을 베트남어 칸에도 둔다.
       await tx.item.create({
@@ -31,7 +34,7 @@ export const itemTable: RowTable = {
           item_code: itemCode,
           ...values,
           name_vi: values.item_name,
-          base_uom_id: uomId,
+          base_uom_id: uomId as bigint,
           // 사용자 결정(2026-10-28): 새 품목은 IQC 를 기본으로 한다. 끄는 것은 품목 마스터 화면이다.
           inspection_required: true,
           is_active: !isCancel(row),
@@ -40,7 +43,7 @@ export const itemTable: RowTable = {
       return;
     }
     // 재고·BOM·실적이 기본단위로 쌓여 있다 — 단위만 바꾸면 수량의 뜻이 바뀐다.
-    if (item.base_uom_id !== uomId) {
+    if (uomId !== null && item.base_uom_id !== uomId) {
       throw new Error(`품목 ${itemCode} 의 기본단위가 바뀌었다 — 재고 환산을 사람이 확인해야 한다`);
     }
     const changed =
@@ -64,6 +67,8 @@ export const itemTable: RowTable = {
     }
   },
 };
+
+const DEFAULT_UNIT = 'EA';
 
 /** ERP 품목계정 → `ITEM_TYPE`. 부자재(35)는 원자재에 합치지 않는다. */
 const ITEM_TYPES: Record<string, string> = {
