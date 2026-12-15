@@ -789,6 +789,30 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       return response.body.workOrderId;
     }
 
+    it('MES 관리를 끈 공정으로 발행하면 400 이고 W/O 가 서지 않는다(사용자 2026-12-16)', async () => {
+      const where = { routing_operation_id: ids.routingOperation };
+      const before = await prisma.work_order.count({ where });
+      await prisma.routing_operation.update({ where, data: { mes_managed: false } });
+      try {
+        const response = await request(app.getHttpServer())
+          .post(base)
+          .set('Cookie', cookie)
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            productionPlanId: Number(ids.productionPlan),
+            routingOperationId: Number(ids.routingOperation),
+            itemId: Number(ids.item),
+            orderQty: 40,
+            uomId: Number(ids.uom),
+          })
+          .expect(400);
+        expect(response.body.errors).toEqual([expect.objectContaining({ field: 'routingOperationId', code: 'INVALID' })]);
+      } finally {
+        await prisma.routing_operation.update({ where, data: { mes_managed: true } });
+      }
+      expect(await prisma.work_order.count({ where })).toBe(before);
+    });
+
     it('발행 — 201 에 ETag 가 실리고 그 토큰이 PUT 에 그대로 통한다', async () => {
       const created = await request(app.getHttpServer())
         .post(base)

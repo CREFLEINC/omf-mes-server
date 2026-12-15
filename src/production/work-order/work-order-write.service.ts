@@ -131,6 +131,14 @@ export class WorkOrderWriteService {
     const plannedStartAt = at(body.plannedStartAt) ?? null;
     const plannedEndAt = at(body.plannedEndAt) ?? null;
     assertWorkOrderWindow(body.orderQty, plannedStartAt, plannedEndAt);
+    const operation = await this.prisma.routing_operation.findUnique({
+      where: { routing_operation_id: BigInt(body.routingOperationId) },
+      select: { mes_managed: true },
+    });
+    // 없는 공정은 아래 FK 그물이 잡는다. 번호를 뽑기 전에 막아 결번을 남기지 않는다.
+    if (operation !== null && !operation.mes_managed) {
+      throw one(field('routingOperationId', ERROR_CODE.INVALID, 'MES 관리를 끈 공정에는 W/O 를 만들 수 없습니다.'));
+    }
 
     // ⛔ `$transaction` «밖»이다 — 안에서 부르면 커넥션을 둘 쥔다(`numbering.service.ts:51-53`).
     //    없는 계획·품목은 FK 그물이 400 으로 잡고 그때 번호 하나가 결번으로 남는다(I-2 R-2).

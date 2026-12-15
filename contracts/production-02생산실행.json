@@ -5415,7 +5415,7 @@
      "production"
     ],
     "summary": "W/O 발행",
-    "description": "긴급 W/O(W-02-07)를 직접 만든다 — 전개 생성분은 계획 :confirm 이 서버 트랜잭션으로 만들므로 이 경로를 쓰지 않는다(omf-mes#199). ⭐ productionPlanId 를 비우고 부르면 서버가 내부 P/O 와 계획을 함께 만든다 — P/O·계획·W/O 생성이 한 트랜잭션이고, 중간에 끊기면 전체를 되돌린다(공유계약 B-8). 그 P/O 는 erp_order_no 가 비어 있다 — ERP 가 보내지 않은 P/O 는 반제품 전개에서 이미 쓰는 개념이다. 근거: W-02-07 §5-2",
+    "description": "긴급 W/O(W-02-07)를 직접 만든다 — 전개 생성분은 계획 :confirm 이 서버 트랜잭션으로 만들므로 이 경로를 쓰지 않는다(omf-mes#199). ⭐ productionPlanId 를 비우고 부르면 서버가 내부 P/O 와 계획을 함께 만든다 — P/O·계획·W/O 생성이 한 트랜잭션이고, 중간에 끊기면 전체를 되돌린다(공유계약 B-8). 그 P/O 는 erp_order_no 가 비어 있다 — ERP 가 보내지 않은 P/O 는 반제품 전개에서 이미 쓰는 개념이다. MES 관리를 끈 Routing 공정(mesManaged=false)으로는 만들 수 없다 — 400 INVALID(field=routingOperationId · 사용자 2026-12-16). 근거: W-02-07 §5-2",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

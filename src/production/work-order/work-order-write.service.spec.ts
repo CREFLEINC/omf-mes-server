@@ -44,6 +44,7 @@ function stub(seed: Seed = {}) {
   };
   const prisma = {
     $transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+    routing_operation: { findUnique: () => Promise.resolve({ mes_managed: true }) },
     work_order: {
       create: ({ data }: { data: Row }) => {
         created.push(data);
