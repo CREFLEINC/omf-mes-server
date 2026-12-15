@@ -192,6 +192,34 @@ describe('반제품 투입 (피처 016, e2e)', () => {
     // 자재에는 수량 한도가 없다 — 반제품 규칙이 자재 흐름에 새지 않는다.
     expect(response.body.bomComponentId).toEqual(expect.any(Number));
   });
+
+  describe('MES 관리 끈 공정(사용자 2026-12-16)', () => {
+    const managed = (operation: Operation, value: boolean) =>
+      prisma.routing_operation.update({ where: { routing_operation_id: fx.operations[operation] }, data: { mes_managed: value } });
+
+    it('바로 앞 공정은 꺼진 공정을 건너뛴다 — 20 을 끄면 공정 30 W/O 가 공정 10 반제품을 201 로 받는다', async () => {
+      const s1 = await semi();
+      await managed('abc1_20', false);
+      try {
+        const { workOrderId } = await fx.releasedWorkOrder('abc1_30', 10, 10);
+
+        await fx.consume(workOrderId, s1, 10, INPUT_AT).expect(201);
+      } finally {
+        await managed('abc1_20', true);
+      }
+    });
+
+    it('뒤 공정 30 을 끄면 공정 20 이 마지막이라 그 W/O LOT 은 제품 LOT(PRODUCTION)이다', async () => {
+      await managed('abc1_30', false);
+      try {
+        const { lots } = await fx.releasedWorkOrder('abc1_20', 10, 10);
+
+        expect(lots[0].lot_type_code).toBe('PRODUCTION');
+      } finally {
+        await managed('abc1_30', true);
+      }
+    });
+  });
 });
 
 /**

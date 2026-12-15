@@ -5,7 +5,7 @@ import { ConflictException, ContractException, ERROR_CODE, field } from '../../c
 import { assertUpdated } from '../../common/optimistic-lock';
 import { NumberingService } from '../../core/numbering';
 import { Tx } from '../../core/lot';
-import { WORK_ORDER_INITIAL_STATUS } from '../../core/work-order/defaults';
+import { MES_MANAGED_OPERATION, WORK_ORDER_INITIAL_STATUS } from '../../core/work-order';
 import { usableWhere, siteToday } from '../../planning/routing/routing.service';
 import { WorkOrderHandoverNotifier } from '../../production/work-order/work-order-handover';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -264,7 +264,7 @@ async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
  */
 async function assertItemRoutingOperation(tx: Prisma.TransactionClient, itemId: bigint, routingOperationId: number): Promise<void> {
   const usable = await tx.routing_operation.count({
-    where: { routing_operation_id: BigInt(routingOperationId), routing: { item_id: itemId, ...usableWhere() } },
+    where: { routing_operation_id: BigInt(routingOperationId), routing: { item_id: itemId, ...usableWhere() }, ...MES_MANAGED_OPERATION },
   });
   if (usable > 0) return;
   const item = await tx.item.findUnique({ where: { item_id: itemId }, select: { item_code: true } });
@@ -272,7 +272,7 @@ async function assertItemRoutingOperation(tx: Prisma.TransactionClient, itemId: 
     field(
       'routingOperationId',
       ERROR_CODE.INVALID,
-      `이 부적합 품목(${item?.item_code ?? itemId.toString()})의 사용 중인 Routing 공정이 아닙니다. `
+      `이 부적합 품목(${item?.item_code ?? itemId.toString()})의 사용 중인 Routing 의 MES 관리 공정이 아닙니다. `
         + '기준정보 관리 › 공정(Routing)에서 그 품목의 확정·유효 Routing 을 확인해 그 공정을 고르세요.',
     ),
   ]);

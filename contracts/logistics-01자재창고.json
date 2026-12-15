@@ -19639,7 +19639,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "반제품만 — 이 LOT 을 넣을 공정(첫 공정 제외)"
+      "description": "반제품만 — 이 LOT 을 넣을 MES 관리 공정(첫 공정 제외). 앞 공정도 MES 관리 공정 가운데 고른다 — 꺼진 공정은 건너뛴다"
      },
      "manufacturedOn": {
       "type": [

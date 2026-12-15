@@ -9,6 +9,7 @@ import {
   wipQuantities,
   wipRemaining,
 } from '../../core/lot';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isPreviousOperation } from './wip-input-rules';
 
@@ -38,7 +39,7 @@ export async function assertWipInput(prisma: PrismaService, workOrder: WipInputW
   const [producedProcessId, before] = await Promise.all([
     producedProcessOf(prisma, lot),
     prisma.routing_operation.findMany({
-      where: { routing_id, operation_seq: { lt: operation_seq } },
+      where: { routing_id, operation_seq: { lt: operation_seq }, ...MES_MANAGED_OPERATION },
       select: { operation_seq: true, process_id: true },
     }),
   ]);

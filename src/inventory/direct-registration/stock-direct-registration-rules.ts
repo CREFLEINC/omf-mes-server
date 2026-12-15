@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { outboxMessageKey } from '../../core/outbox';
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { usableWhere } from '../../planning/routing/routing.service';
 import { previousOperation } from '../../production/work-order/wip-source-operation';
 
@@ -223,17 +224,18 @@ async function wipPlace(
       where: {
         routing_operation_id: input.targetRoutingOperationId as number,
         routing: { ...usableWhere(siteToday), item_id: input.itemId },
+        ...MES_MANAGED_OPERATION,
       },
       select: { routing_id: true, operation_seq: true },
     }),
   ]);
   if (plant === null) errors.push(field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.'));
   if (target === null) {
-    errors.push(field('targetRoutingOperationId', ERROR_CODE.INVALID, '이 품목의 사용 중인 Routing 공정이 아닙니다.'));
+    errors.push(field('targetRoutingOperationId', ERROR_CODE.INVALID, '이 품목의 사용 중인 Routing 의 MES 관리 공정이 아닙니다.'));
     return null;
   }
   const siblings = await db.routing_operation.findMany({
-    where: { routing_id: target.routing_id },
+    where: { routing_id: target.routing_id, ...MES_MANAGED_OPERATION },
     select: {
       operation_seq: true, is_subcontract: true,
       process: { select: { process_id: true, process_code: true, process_name: true, name_vi: true } },

@@ -115,6 +115,19 @@ describe('재작업 W/O 발행 (e2e)', () => {
     expect(await prisma.work_order.count({ where: { rework_source_nonconformance_id: BigInt(ncIds.exceed) } })).toBe(before);
   });
 
+  it('⛔ MES 관리를 끈 공정이면 400 이고 W/O 가 서지 않는다(사용자 2026-12-16)', async () => {
+    const before = await prisma.work_order.count({ where: { rework_source_nonconformance_id: BigInt(ncIds.exceed) } });
+    await prisma.routing_operation.update({ where: { routing_operation_id: ids.operation }, data: { mes_managed: false } });
+    try {
+      const response = await issue(ncIds.exceed, 1).send(body({ orderQty: 1 })).expect(400);
+      expect(response.body.errors[0]).toMatchObject({ field: 'routingOperationId', code: 'INVALID' });
+      expect(response.body.errors[0].message).toContain('MES 관리 공정이 아닙니다');
+    } finally {
+      await prisma.routing_operation.update({ where: { routing_operation_id: ids.operation }, data: { mes_managed: true } });
+    }
+    expect(await prisma.work_order.count({ where: { rework_source_nonconformance_id: BigInt(ncIds.exceed) } })).toBe(before);
+  });
+
   /* ⛔ 판정 잔량을 넘는 발행은 막는다 — 되돌릴 지시가 또 필요해진다. */
   it('⛔ 판정 잔량을 넘으면 409 이고 W/O 가 서지 않는다', async () => {
     const before = await prisma.work_order.count({

@@ -80,7 +80,7 @@ export class InternalOrderLinkService {
         AND w.closed_at <= COALESCE(${order.erp_linked_at}::timestamptz, clock_timestamp())
         AND w.work_order_type_code IN ('NORMAL', 'EMERGENCY')
         AND NOT EXISTS (SELECT 1 FROM planning.routing_operation later
-          WHERE later.routing_id = ro.routing_id AND later.operation_seq > ro.operation_seq)
+          WHERE later.routing_id = ro.routing_id AND later.operation_seq > ro.operation_seq AND later.mes_managed)
         AND EXISTS (SELECT 1 FROM integration.integration_message m
           WHERE m.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no)
       ORDER BY w.closed_at, w.work_order_id`;
@@ -171,7 +171,7 @@ export class InternalOrderLinkService {
           AND w.work_order_type_code IN ('NORMAL', 'EMERGENCY')
           AND EXISTS (SELECT 1 FROM integration.integration_message m WHERE m.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no)
           AND NOT EXISTS (SELECT 1 FROM planning.routing_operation later
-            WHERE later.routing_id = ro.routing_id AND later.operation_seq > ro.operation_seq)
+            WHERE later.routing_id = ro.routing_id AND later.operation_seq > ro.operation_seq AND later.mes_managed)
         ORDER BY w.work_order_id FOR UPDATE OF w`;
       if (eligible.length !== workOrderIds.length) rejected('연결 전에 마감된 최종 공정 작업지시만 송신할 수 있습니다.');
       for (const work of eligible) {

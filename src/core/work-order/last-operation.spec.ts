@@ -33,6 +33,6 @@ describe('isLastOperation', () => {
   it('FR-001 — 그 공정의 Routing 안에서만 센다(다른 Routing 의 더 큰 순번은 보지 않는다)', async () => {
     const { db: fake, wheres } = db({ '7': [10, 20], '9': [10, 20, 90] });
     expect(await isLastOperation(fake, { routing_id: 7n, operation_seq: 20 })).toBe(true);
-    expect(wheres).toEqual([{ routing_id: 7n }]);
+    expect(wheres).toEqual([{ routing_id: 7n, mes_managed: true }]);
   });
 });
