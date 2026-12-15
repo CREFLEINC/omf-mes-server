@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
+import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { InventoryPostingService } from '../../core/inventory-posting';
@@ -19,6 +19,7 @@ import {
   registrationColumns,
 } from './stock-direct-registration-rules';
 import { STOCK_DIRECT_REGISTRATION_BATCH } from './stock-direct-registration-batch-rules';
+import { isDuplicateLotNo, postBatchRows } from './stock-direct-registration-batch-post';
 import { StockDirectRegistrationQueryService, StockDirectRegistrationView } from './stock-direct-registration-query.service';
 
 /** 채번이 부딪히면 다시 뽑는다(재생재 등록 · 재고조정과 같은 판정). */
@@ -161,10 +162,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
     );
   }
 
-  /**
-   * 엑셀 묶음의 마지막 승인 — 모든 줄을 같은 트랜잭션에서 한 건 반영과 똑같이 반영한다(omf-all-around#495).
-   * 한 줄이라도 반영할 수 없으면 던져 승인째 되돌린다 — 오류 문구 앞에 등록번호를 붙여 결재자가 어느 줄인지 안다.
-   */
+  /** 엑셀 묶음의 마지막 승인 — 모든 줄을 같은 트랜잭션에서 한꺼번에 반영한다(omf-all-around#495 · #509). */
   private async postApprovedBatch(tx: Tx, batchId: bigint, appUserId: number, decidedAt: Date): Promise<void> {
     const [locked] = await tx.$queryRaw<{ status_code: string; plant_id: bigint }[]>`
       SELECT status_code, plant_id FROM inventory.stock_direct_registration_batch
@@ -175,19 +173,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
       where: { stock_direct_registration_batch_id: batchId },
       orderBy: { stock_direct_registration_id: 'asc' },
     });
+    for (const row of rows) assertRegistered(row.status_code, '반영할');
     const businessDate = await plantToday(tx, locked.plant_id, decidedAt);
     const lotNos = await nextMesLotNos(tx, Number(locked.plant_id), businessDate, rows.length);
-    for (const [i, row] of rows.entries()) {
-      assertRegistered(row.status_code, '반영할');
-      await withRegistrationNo(row.registration_no, async () => {
-        const checked = await checkRegistration(tx, storedInput(row), businessDate);
-        await this.postWithin(
-          tx, row.stock_direct_registration_id, row.registration_no, checked,
-          { lotNo: lotNos[i], inspectionRequestNo: row.inspection_request_no as string },
-          { businessDate, occurredAt: decidedAt }, appUserId,
-        );
-      });
-    }
+    await postBatchRows(tx, this.posting, rows, { lotNos, businessDate, occurredAt: decidedAt, appUserId });
     await tx.stock_direct_registration_batch.update({
       where: { stock_direct_registration_batch_id: batchId },
       data: {
@@ -363,30 +352,10 @@ async function lastApproval(tx: Tx, id: bigint): Promise<string | null> {
   return last?.status_code ?? null;
 }
 
-/** 묶음 반영의 거절 문구 앞에 등록번호를 붙인다 — 결재자는 묶음만 보고 있어 어느 줄인지 모른다. */
-async function withRegistrationNo(registrationNo: string, work: () => Promise<void>): Promise<void> {
-  try {
-    await work();
-  } catch (error) {
-    if (!(error instanceof ContractException)) throw error;
-    throw new ContractException(
-      error.getStatus(),
-      error.errors.map((item) => ({ ...item, message: `${registrationNo}: ${item.message}` })),
-      error.extra,
-    );
-  }
-}
-
 function assertRegistered(statusCode: string, what: string): void {
   if (statusCode !== REGISTERED) {
     throw one(field('statusCode', ERROR_CODE.STATE_LOCKED, `반영 전 등록만 ${what} 수 있습니다.`));
   }
-}
-
-function isDuplicateLotNo(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false;
-  const target = (error.meta ?? {}).target;
-  return Array.isArray(target) && target.some((column) => String(column) === 'lot_no');
 }
 
 function isDuplicateNo(error: unknown): boolean {

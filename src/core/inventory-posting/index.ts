@@ -1,5 +1,7 @@
 export { InventoryPostingModule } from './inventory-posting.module';
 export { InventoryPostingService } from './inventory-posting.service';
+export { assertLeafDestinations } from './leaf-location';
+export { assertAllowedItems } from './location-item';
 export type {
   PostingEndpoint,
   PostingInput,
