@@ -48,6 +48,7 @@ import { IqcRejectedHandoverNotifier } from './inspection/iqc-rejected-handover'
 import { IqcRequestConfirmService } from './inspection/iqc-request-confirm.service';
 import { InspectionRequestController } from './inspection/inspection-request.controller';
 import { ManualInspectionController } from './inspection/manual-inspection.controller';
+import { ManualInspectionEditService } from './inspection/manual-inspection-edit.service';
 import { ManualInspectionService } from './inspection/manual-inspection.service';
 import { InspectionHistoryService } from './inspection/inspection-history.service';
 import { OqcLotController, OqcSerialController } from './inspection/oqc-serial.controller';
@@ -140,6 +141,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionResultQueryService,
     InspectionResultWriteService,
     ManualInspectionService,
+    ManualInspectionEditService,
     OqcLotResultService,
     InspectionConfirmService,
     IqcRejectedHandoverNotifier,

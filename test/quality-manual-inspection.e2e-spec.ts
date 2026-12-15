@@ -234,6 +234,70 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
     expect(plans.body.items.map((plan: { inspectionPlanCode: string }) => plan.inspectionPlanCode)).toEqual([`${PREFIX}-P3`]);
   });
 
+  it('수정 — 상세의 ETag 로 통째로 갈아 끼우고 이력 MANUAL_UPDATED 를 남긴다 · 판정이 바뀌어도 LOT 은 그대로다 · 옛 토큰 409 · 종류 변경 400', async () => {
+    const id = (await post(pqc()).expect(201)).body.inspectionRequestId as number;
+    const path = `/api/quality/inspection-requests/${String(id)}`;
+    const etag = (await request(app.getHttpServer()).get(path).set('Cookie', cookies.viewer).expect(200)).headers.etag as string;
+    const { measurements: _m, inspectionPlanVersionId: _p, productionLineId: _l, ...rest } = pqc();
+    const changed = { ...rest, acceptedQty: 10, rejectedQty: 0, overallJudgmentCode: 'ACCEPTED', remarks: undefined };
+    const put = (body: object, ifMatch: string, cookie = cookies.pqc) => request(app.getHttpServer()).put(`${path}/manual`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', ifMatch).send(body);
+
+    const updated = await put(changed, etag).expect(200);
+    expect(updated.headers.etag).not.toBe(etag);
+    expect(updated.body).toMatchObject({ statusCode: 'COMPLETED', overallJudgmentCode: 'ACCEPTED', processId: Number(ids.process), productionLineId: null });
+    expect(updated.body).not.toHaveProperty('inspectionPlanVersionId');
+    expect(updated.body.results).toEqual([expect.objectContaining({ seqNo: 1, overallJudgmentCode: 'ACCEPTED', acceptedQty: 10, rejectedQty: 0 })]);
+    expect(updated.body.results[0]).not.toHaveProperty('remarks');
+    const resultId = BigInt(updated.body.results[0].inspectionResultId);
+    expect(await prisma.inspection_measurement.count({ where: { inspection_result_id: resultId } })).toBe(0);
+    expect(await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot }, select: { status_code: true } })).toEqual({ status_code: 'INSPECTION_PENDING' });
+    const events = await prisma.inspection_request_event.findMany({
+      where: { inspection_request_id: BigInt(id) }, orderBy: { inspection_request_event_id: 'asc' }, select: { event_type_code: true, summary_before: true },
+    });
+    expect(events.map((event) => event.event_type_code)).toEqual(['MANUAL_CREATED', 'MANUAL_UPDATED']);
+    expect(events[1].summary_before).toMatchObject({ overallJudgmentCode: 'REJECTED' });
+
+    expect((await put(changed, etag).expect(409)).body.code).toBe('VERSION_CONFLICT');
+    const typeChange = await put({ ...changed, inspectionTypeCode: 'OQC', processId: undefined }, updated.headers.etag as string).expect(400);
+    expect(typeChange.body.errors).toEqual([expect.objectContaining({ field: 'inspectionTypeCode' })]);
+  });
+
+  it('취소 — CANCELLED 로 두고 실적 · 요약에서 뺀다 · 다시 취소 · 수정 · 자동 의뢰 취소는 409 · 다른 종류 화면 권한은 403', async () => {
+    // 다른 품목에 LOT 없이 — 기준 품목과 LOT 이 맞지 않아도 되게.
+    const body = { ...pqc(), itemId: Number(ids.other), lotId: undefined, inspectionPlanVersionId: undefined, measurements: undefined };
+    const id = (await post(body).expect(201)).body.inspectionRequestId as number;
+    const path = `/api/quality/inspection-requests/${String(id)}`;
+    const etagOf = async () => (await request(app.getHttpServer()).get(path).set('Cookie', cookies.viewer).expect(200)).headers.etag as string;
+    const cancel = (target: string, ifMatch: string, cookie = cookies.pqc) => request(app.getHttpServer()).post(`${target}:cancel`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', ifMatch).send({ reason: '잘못 등록' });
+    const summary = async () => (await request(app.getHttpServer())
+      .get(`/api/quality/inspection-results/summary?itemId=${String(ids.other)}&inspectedFrom=2026-12-15T00:00:00.000Z&inspectedTo=2026-12-16T00:00:00.000Z`)
+      .set('Cookie', cookies.viewer).expect(200)).body.inspectionCount as number;
+    const before = await summary();
+
+    expect((await cancel(path, await etagOf(), cookies.iqc).expect(403)).body.errors).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED' })]);
+    const cancelled = await cancel(path, await etagOf()).expect(200);
+    expect(cancelled.body).toMatchObject({ inspectionRequestId: id, statusCode: 'CANCELLED' });
+    expect(await summary()).toBe(before - 1);
+    expect(await prisma.inspection_request_event.findFirst({
+      where: { inspection_request_id: BigInt(id), event_type_code: 'MANUAL_CANCELLED' }, select: { reason: true },
+    })).toEqual({ reason: '잘못 등록' });
+
+    expect((await cancel(path, cancelled.headers.etag as string).expect(409)).body.code).toBe('INVALID_STATE');
+    const put = await request(app.getHttpServer()).put(`${path}/manual`).set('Cookie', cookies.pqc).set('Idempotency-Key', randomUUID())
+      .set('If-Match', cancelled.headers.etag as string).send(body).expect(409);
+    expect(put.body.code).toBe('INVALID_STATE');
+    const auto = await prisma.inspection_request.create({
+      data: {
+        inspection_request_no: `${PREFIX}-AUTO2`, inspection_type_code: 'PQC', target_type_code: 'WORK_ORDER', target_id: ids.workOrder,
+        item_id: ids.other, work_order_id: ids.workOrder, target_qty: 10, uom_id: ids.uom, status_code: 'REQUESTED', requested_at: new Date(INSPECTED_AT),
+      },
+    });
+    const notManual = await cancel(`/api/quality/inspection-requests/${String(auto.inspection_request_id)}`, String(auto.version_no)).expect(409);
+    expect(notManual.body.code).toBe('INVALID_STATE');
+  });
+
   let planSeq = 0;
   async function planVersion(itemId: bigint, type: string, processId: bigint | null): Promise<bigint> {
     planSeq += 1;
