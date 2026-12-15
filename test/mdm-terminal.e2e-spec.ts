@@ -423,7 +423,7 @@ describe('단말 마스터 (e2e)', () => {
 
   // ── 공정 구성 ───────────────────────────────────────────────────────────
 
-  it('⭐ 공정 구성을 통째로 바꾼다 — 1단계(omf-all-around#402) 배정하면 모든 기능이 켜진다', async () => {
+  it('⭐ 공정 구성을 통째로 바꾼다 — 보낸 기능 값을 그대로 저장하고, 빠진 칸은 켠다', async () => {
     const { id } = await create(`${PREFIX}-PROC`);
 
     const saved = await request(app.getHttpServer())
@@ -431,18 +431,31 @@ describe('단말 마스터 (e2e)', () => {
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
       .set('If-Match', await processEtag(id))
-      .send({ items: [{ processId: processIds[0], canStartWork: true }] })
+      .send({ items: [{ processId: processIds[0], canStartWork: true, canInputResult: false, canCloseWorkOrder: false }] })
       .expect(200);
 
     const validate = validator('GET /mdm/terminals/{terminalId}/processes');
     expect(validate(saved.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
-    // 줄의 기능 값은 받되 무시한다 — 안 보낸 권한도, false 로 보낸 권한도 켜진다.
     expect(saved.body.items[0]).toMatchObject({
-      canStartWork: true, canCompleteWork: true, canInputMaterial: true, canInputResult: true,
+      canStartWork: true, canCompleteWork: true, canInputMaterial: true, canInputResult: false,
       canInputInspection: true, canPrintLabel: true, canCancelInput: true, canReturnMaterial: true,
-      canCloseWorkOrder: true,
+      canCloseWorkOrder: false,
     });
+  });
+
+  it('⭐ 앞단 POP 은 투입·투입 취소만 — 저장한 값이 조회에도 그대로다', async () => {
+    const { id } = await create(`${PREFIX}-PROC-INPUT`);
+    const inputOnly = {
+      canStartWork: false, canCompleteWork: false, canCloseWorkOrder: false, canInputMaterial: true, canInputResult: false,
+      canInputInspection: false, canPrintLabel: false, canCancelInput: true, canReturnMaterial: false,
+    };
+
+    await putProcesses(id, [{ processId: processIds[0], ...inputOnly }]);
+    const read = await request(app.getHttpServer())
+      .get(`/api/mdm/terminals/${id}/processes`).set('Cookie', cookie).expect(200);
+
+    expect(read.body.items).toEqual([expect.objectContaining({ processId: processIds[0], ...inputOnly })]);
   });
 
   it('⭐ D3 — 화면 이동 후보가 공정 매핑 플래그를 따른다', async () => {
@@ -493,11 +506,24 @@ describe('단말 마스터 (e2e)', () => {
     });
   });
 
-  it('⭐ 기능을 하나도 켜지 않은 줄도 받는다 — 1단계(omf-all-around#402) 배정 = 모든 기능 켬', async () => {
+  it('⛔ 기능을 모두 끈 줄은 400 items[i] INVALID 다', async () => {
     const { id } = await create(`${PREFIX}-PROC4`);
 
-    const saved = await putProcesses(id, [{ processId: processIds[0], canStartWork: false, canPrintLabel: false }]);
-    expect(saved.body.items[0]).toMatchObject({ processId: processIds[0], canStartWork: true, canPrintLabel: true });
+    const rejected = await request(app.getHttpServer())
+      .put(`/api/mdm/terminals/${id}/processes`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', await processEtag(id))
+      .send({ items: [{
+        processId: processIds[0],
+        canStartWork: false, canCompleteWork: false, canCloseWorkOrder: false, canInputMaterial: false, canInputResult: false,
+        canInputInspection: false, canPrintLabel: false, canCancelInput: false, canReturnMaterial: false,
+      }] })
+      .expect(400);
+
+    expect(rejected.body.errors).toEqual([
+      expect.objectContaining({ field: 'items[0]', code: 'INVALID', message: '기능을 하나 이상 켜세요.' }),
+    ]);
   });
 
   // ── 어디서든 사용 가능한 단말(omf-all-around#402) ───────────────────────

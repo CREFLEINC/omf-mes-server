@@ -424,8 +424,7 @@ export class TerminalService {
         data: items.map((item) => ({
           terminal_id: terminalId,
           process_id: item.processId,
-          // ⭐ 1단계(omf-all-around#402) — 배정 = 모든 기능 켬. 줄의 기능 값은 받되 무시한다(컬럼은 2단계에서 걷는다).
-          ...ALL_CAPABILITIES_ON,
+          ...capabilityColumns(item),
           ...(appUserId === undefined ? {} : { created_by: appUserId }),
         })),
       });
@@ -516,18 +515,30 @@ export class TerminalService {
 
 const POP_TYPE = 'POP';
 
-/** 1단계(omf-all-around#402) — 배정된 공정에서는 모든 기능을 쓴다. */
-const ALL_CAPABILITIES_ON = {
-  can_start_work: true,
-  can_complete_work: true,
-  can_input_material: true,
-  can_input_result: true,
-  can_input_inspection: true,
-  can_print_label: true,
-  can_cancel_input: true,
-  can_return_material: true,
-  can_close_work_order: true,
-} as const;
+/** 줄의 기능 칸 ↔ `terminal_process` 컬럼. */
+const CAPABILITY_COLUMNS = {
+  canStartWork: 'can_start_work',
+  canCompleteWork: 'can_complete_work',
+  canInputMaterial: 'can_input_material',
+  canInputResult: 'can_input_result',
+  canInputInspection: 'can_input_inspection',
+  canPrintLabel: 'can_print_label',
+  canCancelInput: 'can_cancel_input',
+  canReturnMaterial: 'can_return_material',
+  canCloseWorkOrder: 'can_close_work_order',
+} as const satisfies Record<Exclude<keyof TerminalProcessInput, 'processId'>, string>;
+
+type CapabilityColumn = (typeof CAPABILITY_COLUMNS)[keyof typeof CAPABILITY_COLUMNS];
+
+/**
+ * 보낸 기능 값을 그대로 저장한다 — 빠진 칸은 켬이다. 1단계(omf-all-around#402) 동안 칸을 안 보내고
+ * 「배정 = 모든 기능」으로 쓰던 요청이 그대로 같은 결과를 얻게 한다(사용자 결정 2026-12-16).
+ */
+function capabilityColumns(item: TerminalProcessInput): Record<CapabilityColumn, boolean> {
+  return Object.fromEntries(
+    Object.entries(CAPABILITY_COLUMNS).map(([key, column]) => [column, item[key as keyof typeof CAPABILITY_COLUMNS] ?? true]),
+  ) as Record<CapabilityColumn, boolean>;
+}
 
 /** 어디서든 사용 가능은 POP 만 — 공정 구성은 POP 에서만 뜻이 있다(창고 단말은 공정 행 0건이 정상). */
 function assertAnyProcess(terminalTypeCode: string, isAnyProcess: boolean | undefined): void {
@@ -555,13 +566,16 @@ async function assignAllProcesses(tx: Prisma.TransactionClient, terminalId: bigi
 
 /**
  * 매핑 줄 검사 — 걸린 줄을 모두 짚어 한 번에 낸다.
- * `uq_terminal_process` — 같은 공정이 두 줄이면 앞 줄 번호를 짚는다(`items[i].processId`).
- * 1단계(omf-all-around#402)부터 기능 값은 보지 않는다 — 배정하면 모든 기능이 켜진다.
+ * ① 기능을 모두 끈 줄은 그 공정에서 아무것도 못 하므로 받지 않는다(`items[i]`).
+ * ② `uq_terminal_process` — 같은 공정이 두 줄이면 앞 줄 번호를 짚는다(`items[i].processId`).
  */
 export function assertProcesses(items: TerminalProcessInput[]): void {
   const seen = new Map<number, number>();
   const errors = items.flatMap((item, index) => {
     const found: ErrorItem[] = [];
+    if (!Object.values(capabilityColumns(item)).some(Boolean)) {
+      found.push(field(`items[${index}]`, ERROR_CODE.INVALID, '기능을 하나 이상 켜세요.'));
+    }
     const first = seen.get(item.processId);
     if (first === undefined) {
       seen.set(item.processId, index);
