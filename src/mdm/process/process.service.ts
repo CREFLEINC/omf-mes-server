@@ -49,6 +49,7 @@ export const PROCESS_REFERRERS: readonly Referrer[] = [
   ['quality.defect_record', 'detection_process_id'],
   ['quality.defect_record', 'occurrence_process_id'],
   ['quality.inspection_plan', 'process_id'],
+  ['quality.inspection_request_manual', 'process_id'],
 ];
 
 /** 계약 `Process` 와 동형. */
