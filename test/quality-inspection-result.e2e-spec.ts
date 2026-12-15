@@ -317,7 +317,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
       ]);
     });
 
-    it('상세가 200 이고 없는 id 는 404 다 — ⭐ ETag 를 안 낸다', async () => {
+    it('상세가 200 이고 없는 id 는 404 다 — ETag 는 의뢰 versionNo(수동 검사 수정 · 취소의 If-Match 원천 · 사용자 결정 2026-12-15)', async () => {
       const response = await request(app.getHttpServer())
         .get(`${REQUESTS}/${requestR1Id}`)
         .set('Cookie', cookie)
@@ -329,7 +329,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
         targetTypeCode: 'LOT',
         statusCode: 'REQUESTED',
       });
-      expect(response.headers.etag).not.toMatch(/^"?\d+"?$/);
+      expect(response.headers.etag).toBe(String(response.body.versionNo));
       expect(validator('GET /quality/inspection-requests/{inspectionRequestId}')(response.body)).toBe(true);
 
       await request(app.getHttpServer()).get(`${REQUESTS}/999999999`).set('Cookie', cookie).expect(404);

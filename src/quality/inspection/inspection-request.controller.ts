@@ -1,11 +1,12 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
+import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { InspectionHistory, InspectionHistoryService } from './inspection-history.service';
 import { InspectionRequestDetailView, InspectionRequestListQuery, InspectionRequestService } from './inspection-request.service';
@@ -36,11 +37,17 @@ export class InspectionRequestController {
     return this.requests.list(query, currentTerminalQualityReadScope(request));
   }
 
-  /** ⛔ ETag 를 안 낸다(계약 미선언). */
+  /** ETag = 의뢰 `version_no` — 수동 검사 수정 · 취소의 If-Match 원천(사용자 결정 2026-12-15). */
   @Get(':inspectionRequestId')
   @Contract('GET /quality/inspection-requests/{inspectionRequestId}')
-  detail(@Req() request: Request, @Param('inspectionRequestId', ParseIntPipe) inspectionRequestId: number): Promise<InspectionRequestDetailView> {
-    return this.requests.detail(inspectionRequestId, currentTerminalQualityReadScope(request));
+  async detail(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Param('inspectionRequestId', ParseIntPipe) inspectionRequestId: number,
+  ): Promise<InspectionRequestDetailView> {
+    const detail = await this.requests.detail(inspectionRequestId, currentTerminalQualityReadScope(request));
+    setEtag(response, detail.versionNo);
+    return detail;
   }
 
   /** 검사 대상 이력 — 전달 · 회차 · LOT 상태 전이를 시간순으로(omf-all-around#61 · 장부 P-55). */
