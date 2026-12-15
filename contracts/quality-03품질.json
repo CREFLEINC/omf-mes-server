@@ -921,6 +921,16 @@
       "x-code-key": "CD-QUALITY-INSPECTION-TYPE"
      },
      {
+      "name": "targetTypeCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "example": "MANUAL"
+      },
+      "description": "검사 대상 유형으로 좁힌다 — MANUAL 이면 수동 등록 건만(사용자 결정 2026-12-15).",
+      "x-code-key": "CD-INSPECTION-REQUEST-TARGET-TYPE"
+     },
+     {
       "name": "statusCode",
       "in": "query",
       "schema": {
@@ -967,7 +977,7 @@
        "format": "int64",
        "example": 1001
       },
-      "description": "공급사. ⚠ 서버가 푼다 — trace.lot 에 공급사 컬럼이 없어 lot.source_type_code/source_id(다형 참조 = 한 칸이 상황에 따라 여러 표를 가리킨다) → logistics.inbound_receipt.supplier_id 로 2단 조인이다. 화면은 걸 수 없다. 근거: W-01-01 §3 좌단 필터 「품목·공급사」 · omf-mes#170"
+      "description": "공급사. ⚠ 서버가 푼다 — trace.lot 에 공급사 컬럼이 없어 lot.source_type_code/source_id(다형 참조 = 한 칸이 상황에 따라 여러 표를 가리킨다) → logistics.inbound_receipt.supplier_id 로 2단 조인이다. 화면은 걸 수 없다. 근거: W-01-01 §3 좌단 필터 「품목·공급사」 · omf-mes#170 ⭐ 수동 등록 건은 수동 표의 공급사로 거른다(사용자 결정 2026-12-15)."
      },
      {
       "name": "lotId",
@@ -976,7 +986,8 @@
        "type": "integer",
        "format": "int64",
        "example": 1001
-      }
+      },
+      "description": "수동 등록 건은 수동 표의 LOT 로도 걸린다(사용자 결정 2026-12-15)."
      },
      {
       "name": "inboundLotId",
@@ -1028,7 +1039,8 @@
        "type": "integer",
        "format": "int64",
        "example": 1001
-      }
+      },
+      "description": "수동 등록 건은 수동 표의 W/O 로도 걸린다(사용자 결정 2026-12-15)."
      },
      {
       "name": "q",
@@ -1468,13 +1480,94 @@
     }
    }
   },
+  "/quality/inspection-requests:manual": {
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "검사 수동 등록",
+    "description": "자동 의뢰가 생기지 않는 공정의 검사 결과를 관리웹이 남긴다(IQC·PQC·OQC 탭 · 사용자 결정 2026-12-15). 한 트랜잭션에서 의뢰(targetTypeCode=MANUAL · targetId 는 자기 의뢰 id · statusCode=COMPLETED · overallJudgmentCode·confirmedAt·confirmedBy 채움)와 결과 1회차(statusCode=CONFIRMED)를 만들고 이력 MANUAL_CREATED 를 남긴다. 대기 목록·허브 건수에 잡히지 않는다. 첨부는 결과(INSPECTION_RESULT)나 의뢰(INSPECTION_REQUEST)에 붙인다. 규칙: PQC 는 processId 가 필수다(없으면 400 processId·REQUIRED). 연결 칸은 종류에 맞는 것만 받는다 — IQC 는 supplierId, PQC 는 processId·workOrderId·productionLineId, OQC 는 shipmentRequestId(다른 종류에 실으면 400 그 칸·INVALID). lotId 의 품목이 itemId 와 다르면 400 lotId·INVALID. inspectionPlanVersionId 는 화면이 고른다 — 서버는 추측해 붙이지 않고, 그 기준의 품목·검사 종류(PQC 면 공정도)가 맞지 않으면 400 inspectionPlanVersionId·INVALID. 합격 + 불합격 + 보류 = 검사 수량이 아니면 400(A-3). 검사자는 로그인 계정에 연결된 작업자다 — 연결이 없으면 400 X-Worker-No·REQUIRED(omf-all-around#104 규칙 그대로). ⛔ 판정은 기록만 남는다 — LOT 상태 · 부적합 · 보류 · 인계 · ERP · 4M · 검사 수준 · 불량 기록에 손대지 않는다. 연결은 수동 표(inspection_request_manual)에 두고 의뢰의 lotId·workOrderId 칸 자리에는 두지 않는다 — 실적 등록의 PQC 확인 · 출하 관문 같은 기존 흐름이 수동 건을 읽지 않는다.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InspectionRequestManualCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록됨 — 검사 의뢰 상세(GET /quality/inspection-requests/{inspectionRequestId} 와 같은 모양 · results 에 결과 1건)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InspectionRequest"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 위 규칙",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 검사 종류별 화면 권한: IQC W-01-01 · PQC W-03-11 · OQC W-04-03(사용자 결정 2026-12-15). 경로 권한은 셋 중 하나면 지나가고, 서버가 종류별로 다시 본다.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "같은 Idempotency-Key 를 다른 본문으로 다시 보냄",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/inspection-results": {
    "get": {
     "tags": [
      "quality"
     ],
     "summary": "검사 결과 목록",
-    "description": "재검 사슬을 previousResultId 로 잇는다 — 숨기지 않고 들여쓰기로 보인다. finalRoundOnly=false 면 page/size/total 은 뿌리 결과(1회차) 기준으로 세고, 사슬 전체가 뿌리와 같은 페이지에 동거한다 — 부모·자식이 페이지로 갈리지 않는다. 정렬은 뿌리 기준, 사슬 안은 회차 순이다. 사슬이 한 페이지에 온전히 있으므로 previousResultId 만으로 들여쓰기가 가능해 별도 rootResultId·depth 는 내리지 않는다. 근거: W-03-05 §5-3 · omf-mes#192 문4. ⛔ inspectionRequestId 도 기간(inspectedFrom·inspectedTo)도 없으면 400 이다 — 둘 중 하나로 반드시 유계여야 한다(공유계약 L-3 · omf-mes#170).",
+    "description": "재검 사슬을 previousResultId 로 잇는다 — 숨기지 않고 들여쓰기로 보인다. finalRoundOnly=false 면 page/size/total 은 뿌리 결과(1회차) 기준으로 세고, 사슬 전체가 뿌리와 같은 페이지에 동거한다 — 부모·자식이 페이지로 갈리지 않는다. 정렬은 뿌리 기준, 사슬 안은 회차 순이다. 사슬이 한 페이지에 온전히 있으므로 previousResultId 만으로 들여쓰기가 가능해 별도 rootResultId·depth 는 내리지 않는다. 근거: W-03-05 §5-3 · omf-mes#192 문4. ⛔ inspectionRequestId 도 기간(inspectedFrom·inspectedTo)도 없으면 400 이다 — 둘 중 하나로 반드시 유계여야 한다(공유계약 L-3 · omf-mes#170). ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
     "parameters": [
      {
       "name": "inspectionRequestId",
@@ -1759,7 +1852,7 @@
      "quality"
     ],
     "summary": "불량률 추이",
-    "description": "일자 × 불량률. ⛔ 관리도 통계는 없다 — 1차 범위는 수집과 상하한 판정까지다(결정 11). 근거: W-03-05 §5-8",
+    "description": "일자 × 불량률. ⛔ 관리도 통계는 없다 — 1차 범위는 수집과 상하한 판정까지다(결정 11). 근거: W-03-05 §5-8 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
     "parameters": [
      {
       "name": "inspectionTypeCode",
@@ -1885,7 +1978,7 @@
      "quality"
     ],
     "summary": "검사 요약",
-    "description": "요약 카드 5종 — 필터 전체 기준이다(공유계약 L-1). 파생은 서버가 계산한다(L-2). 근거: W-03-05 §3",
+    "description": "요약 카드 5종 — 필터 전체 기준이다(공유계약 L-1). 파생은 서버가 계산한다(L-2). 근거: W-03-05 §3 ⭐ 수동 등록 결과도 든다(사용자 결정 2026-12-15).",
     "parameters": [
      {
       "name": "inspectionTypeCode",
@@ -6717,14 +6810,15 @@
      },
      "targetTypeCode": {
       "type": "string",
-      "description": "A-10 다형 참조 판별자 — 값이 «대상 리소스 이름»이고 짝 id 가 그 리소스의 식별자다. ⭐ 대응표는 «설계»가 정한다(A-10 규칙 1 · 2026-09-03 사용자 결정). 검사 대상 — INBOUND_LOT(IQC · 피처 005 입하 마감이 만든 요청 — 짝 id 는 입하 LOT id) · LOT(이전 데이터 IQC 입하 원천 LOT · OQC 제품 LOT) · 작업지시(WORK_ORDER · PQC) · 출하 지시(SHIPMENT_REQUEST · OQC). ⭐ W-04-03 §4 가 「다형 — 출하작업지시 · LOT」로, P-02-13 §4 가 작업지시를 적어 두었다. ⚠ 이 스키마는 lotId · workOrderId · productionResultId 를 «따로» 갖는다 — A-10 규칙 3 대로 둘이 같은 대상을 가리키면 FK 쪽을 쓰고, 다르면 이 판별자로 판정한다.",
+      "description": "A-10 다형 참조 판별자 — 값이 «대상 리소스 이름»이고 짝 id 가 그 리소스의 식별자다. ⭐ 대응표는 «설계»가 정한다(A-10 규칙 1 · 2026-09-03 사용자 결정). 검사 대상 — INBOUND_LOT(IQC · 피처 005 입하 마감이 만든 요청 — 짝 id 는 입하 LOT id) · LOT(이전 데이터 IQC 입하 원천 LOT · OQC 제품 LOT) · 작업지시(WORK_ORDER · PQC) · 출하 지시(SHIPMENT_REQUEST · OQC). ⭐ W-04-03 §4 가 「다형 — 출하작업지시 · LOT」로, P-02-13 §4 가 작업지시를 적어 두었다. ⚠ 이 스키마는 lotId · workOrderId · productionResultId 를 «따로» 갖는다 — A-10 규칙 3 대로 둘이 같은 대상을 가리키면 FK 쪽을 쓰고, 다르면 이 판별자로 판정한다. ⭐ MANUAL — 관리웹 수동 등록(사용자 결정 2026-12-15). 짝 id 는 자기 의뢰 id 이고, 연결(공정·W/O·라인·LOT·공급사·출하작업지시)은 아래 칸에 싣는다.",
       "example": "LOT",
       "x-code-key": "CD-INSPECTION-REQUEST-TARGET-TYPE",
       "enum": [
        "LOT",
        "WORK_ORDER",
        "SHIPMENT_REQUEST",
-       "INBOUND_LOT"
+       "INBOUND_LOT",
+       "MANUAL"
       ]
      },
      "targetId": {
@@ -6778,7 +6872,7 @@
      "statusCode": {
       "type": "string",
       "example": "REQUESTED",
-      "description": "검사 의뢰의 진행 상태 — 확정 5값: REQUESTED(대기) · IN_PROGRESS(진행) · COMPLETED(완료) · SKIPPED(생략) · CANCELLED(취소). ⛔ enum 으로 못박지 않는다 — 값 목록은 공통코드가 갖고 늘 수 있다(공유계약 G-2·G-6). 표시명은 06 계약 GET /mdm/code-values 로 채운다. ⭐ 전이는 전부 «이미 있는 액션의 부수 효과»다 — 새 경로가 없다: 서버가 입하·실적·출하 시점에 REQUESTED 로 만들고 · 첫 임시 저장이 IN_PROGRESS (⛔ 「검사 시작」 액션을 두지 않는다 — 화면에 시작 버튼이 없다) · :confirm 이 COMPLETED · 재검사 회차 추가가 다시 IN_PROGRESS · 검사 기준의 기본 생략이 SKIPPED · 입고 취소(FR-IM-076)가 CANCELLED. ⚠ SKIPPED 와 CANCELLED 를 합치지 않는다 — 앞은 검사를 안 하기로 «승인»된 정상 종결이고(LOT 은 Release 로 입고된다) 뒤는 의뢰가 «무효»가 된 것이다. 합치면 「검사를 몇 건 생략했나」를 셀 수 없다. ⚠ LOT 품질 상태(정상·불량·검사 대기·폐기)와 «다른 축»이다 — 같이 움직이지 않는다. 근거: 확정 2026-08-21 · FR-QM-050 · omf-mes#170 ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_REQUEST_STATUS 로 받는다(공유계약 G-32 · omf-mes#170 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
+      "description": "검사 의뢰의 진행 상태 — 확정 5값: REQUESTED(대기) · IN_PROGRESS(진행) · COMPLETED(완료) · SKIPPED(생략) · CANCELLED(취소). ⛔ enum 으로 못박지 않는다 — 값 목록은 공통코드가 갖고 늘 수 있다(공유계약 G-2·G-6). 표시명은 06 계약 GET /mdm/code-values 로 채운다. ⭐ 전이는 전부 «이미 있는 액션의 부수 효과»다 — 새 경로가 없다: 서버가 입하·실적·출하 시점에 REQUESTED 로 만들고 · 첫 임시 저장이 IN_PROGRESS (⛔ 「검사 시작」 액션을 두지 않는다 — 화면에 시작 버튼이 없다) · :confirm 이 COMPLETED · 재검사 회차 추가가 다시 IN_PROGRESS · 검사 기준의 기본 생략이 SKIPPED · 입고 취소(FR-IM-076)가 CANCELLED. ⚠ SKIPPED 와 CANCELLED 를 합치지 않는다 — 앞은 검사를 안 하기로 «승인»된 정상 종결이고(LOT 은 Release 로 입고된다) 뒤는 의뢰가 «무효»가 된 것이다. 합치면 「검사를 몇 건 생략했나」를 셀 수 없다. ⚠ LOT 품질 상태(정상·불량·검사 대기·폐기)와 «다른 축»이다 — 같이 움직이지 않는다. 근거: 확정 2026-08-21 · FR-QM-050 · omf-mes#170 ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_REQUEST_STATUS 로 받는다(공유계약 G-32 · omf-mes#170 확정). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다. ⭐ 수동 등록(targetTypeCode=MANUAL)은 COMPLETED 로 생긴다(사용자 결정 2026-12-15).",
       "x-internal-note": "확정 전문: uiux/2026-08-21-검사의뢰상태-확정/검사의뢰상태-확정기록.md — 표기 근거(계약 enum 76개 중 한글 1개) · SKIPPED/CANCELLED 분리 이유 · 공통코드 시드 요청문이 그 문서에 있다",
       "x-code-key": "CD-INSPECTION-REQUEST-STATUS"
      },
@@ -6963,7 +7057,7 @@
      },
      "shipmentRequestNo": {
       "type": "string",
-      "description": "출하 OQC 새 흐름 — 지시서 번호(목록·상세)",
+      "description": "출하 OQC 새 흐름 — 지시서 번호(목록·상세) · 수동 등록 OQC 는 연결한 출하작업지시 번호.",
       "example": "SR-20261118-0001"
      },
      "pickedLotCount": {
@@ -7039,7 +7133,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "공급사 — 목록·상세 줄마다. 서버가 정한다: 의뢰의 입하 LOT 공급사, 입하 LOT 이 없으면 의뢰 LOT 을 받은 입고의 공급사(supplierId 조건과 같은 판정). 어느 것도 없으면(PQC · OQC 등) null",
+      "description": "공급사 — 목록·상세 줄마다. 서버가 정한다: 의뢰의 입하 LOT 공급사, 입하 LOT 이 없으면 의뢰 LOT 을 받은 입고의 공급사(supplierId 조건과 같은 판정). 어느 것도 없으면(PQC · OQC 등) null 수동 등록 건은 연결한 공급사다(사용자 결정 2026-12-15).",
       "example": 1001
      },
      "supplierCode": {
@@ -7073,6 +7167,44 @@
       "format": "date-time",
       "example": "2026-12-08T08:12:00+07:00",
       "description": "그 의뢰의 마지막 검사 시각(검사 결과 inspectedAt 의 가장 늦은 값) — 검사 이력(inspectionHistory=true) 목록의 줄에만 싣는다. 그 밖의 응답에는 키가 없다"
+     },
+     "processId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공정 — 목록·상세 줄마다. 수동 등록은 연결한 공정, 자동 PQC 는 W/O 공정(없으면 검사 기준 공정). 없으면 null(사용자 결정 2026-12-15)."
+     },
+     "processName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공정 이름 — processId 와 함께."
+     },
+     "productionLineId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "라인 — 수동 등록 PQC 가 연결한 라인. 그 밖은 null."
+     },
+     "productionLineName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "라인 이름 — productionLineId 와 함께."
+     },
+     "shipmentRequestId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "수동 등록 OQC 가 연결한 출하작업지시. 그 밖은 null(자동 OQC 는 targetId)."
      }
     },
     "required": [
@@ -10689,7 +10821,7 @@
      },
      "eventCode": {
       "type": "string",
-      "description": "REQUESTED(요청 생성) 또는 INSPECTION_REQUEST_EVENT_TYPE 값 — RESULT_ADDED·RESULT_UPDATED·RESULT_DELETED·CONFIRMED·CONFIRM_CANCELLED·REOPENED_BY_REWORK·SPLIT_OUT·SPLIT_IN·CANCELLED_BY_REOPEN",
+      "description": "REQUESTED(요청 생성) 또는 INSPECTION_REQUEST_EVENT_TYPE 값 — RESULT_ADDED·RESULT_UPDATED·RESULT_DELETED·CONFIRMED·CONFIRM_CANCELLED·REOPENED_BY_REWORK·SPLIT_OUT·SPLIT_IN·CANCELLED_BY_REOPEN · MANUAL_CREATED(수동 등록)",
       "x-code-key": "CD-INSPECTION-REQUEST-EVENT-TYPE"
      },
      "actorName": {
@@ -10746,6 +10878,129 @@
      "versionNo": {
       "type": "integer",
       "description": "검사 의뢰의 versionNo(상세 응답)"
+     }
+    }
+   },
+   "InspectionRequestManualCreate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "inspectionTypeCode",
+     "itemId",
+     "targetQty",
+     "uomId",
+     "inspectedQty",
+     "acceptedQty",
+     "rejectedQty",
+     "heldQty",
+     "overallJudgmentCode",
+     "inspectedAt"
+    ],
+    "description": "검사 수동 등록 본문(사용자 결정 2026-12-15) — 의뢰와 결과를 한 번에 만든다.",
+    "properties": {
+     "inspectionTypeCode": {
+      "type": "string",
+      "enum": [
+       "IQC",
+       "PQC",
+       "OQC"
+      ],
+      "example": "PQC",
+      "description": "검사 종류."
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "검사한 LOT — 스캔해도 되고 비워도 된다. 품목이 itemId 와 같아야 한다. LOT 상태는 바꾸지 않는다."
+     },
+     "processId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "PQC 만 · 필수 — 검사한 공정."
+     },
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "PQC 만 · 선택 — W/O."
+     },
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "PQC 만 · 선택 — 라인."
+     },
+     "supplierId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "IQC 만 · 선택 — 공급사."
+     },
+     "shipmentRequestId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "OQC 만 · 선택 — 출하작업지시."
+     },
+     "inspectionPlanVersionId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "선택 — 화면이 GET /quality/inspection-plans?itemId&inspectionTypeCode&processId 로 고른 기준의 버전. 비우면 기준 없는 검사다(measurements 없이 수량·판정·remarks 로 성립)."
+     },
+     "targetQty": {
+      "type": "number",
+      "format": "double",
+      "exclusiveMinimum": 0,
+      "example": 100.0,
+      "description": "검사 대상 수량"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1
+     },
+     "inspectedQty": {
+      "type": "number",
+      "format": "double",
+      "exclusiveMinimum": 0,
+      "example": 30.0
+     },
+     "acceptedQty": {
+      "type": "number",
+      "format": "double",
+      "minimum": 0
+     },
+     "rejectedQty": {
+      "type": "number",
+      "format": "double",
+      "minimum": 0
+     },
+     "heldQty": {
+      "type": "number",
+      "format": "double",
+      "minimum": 0
+     },
+     "overallJudgmentCode": {
+      "type": "string",
+      "example": "ACCEPTED",
+      "x-code-key": "CD-INSPECTION-RESULT-OVERALL-JUDGMENT",
+      "description": "종합 판정 — ACCEPTED(합격) · REJECTED(불합격) · HELD(보류). 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_OVERALL_JUDGMENT."
+     },
+     "inspectedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "measurements": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InspectionMeasurementInput"
+      },
+      "description": "항목별 측정치 — 기준(inspectionPlanVersionId)이 있을 때만. 기준 항목 밖이면 400."
+     },
+     "remarks": {
+      "type": "string",
+      "description": "검사 비고 — 기준 없는 검사에서는 무엇을 어떻게 보았는지 적는 자리다."
      }
     }
    },
