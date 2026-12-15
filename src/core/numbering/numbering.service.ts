@@ -99,7 +99,8 @@ const DEFAULT_PATTERN_SUFFIX = '-{YYYYMMDD}-{SEQ4}';
 
 /** 값 목록이 없다 — 시드된 유일한 값이 이것이고, 그 밖은 던진다(I-2.md §7-2). */
 const DAILY = 'DAILY';
-const MAX_BATCH_SIZE = 1000;
+/** 가장 큰 호출은 재고 직접 등록 엑셀 묶음 한 번(최대 5,000줄 · omf-all-around#509)이다. */
+const MAX_BATCH_SIZE = 5000;
 
 interface RuleRow {
   numbering_rule_id: bigint;
