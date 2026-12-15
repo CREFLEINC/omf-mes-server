@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
-import { loadStockUomTable, materialRequirements, stockUomLines } from '../../core/bom';
+import { loadStockUomTable, materialRequirements, regrindLimit, regrindOf, stockUomLines } from '../../core/bom';
 import { availableQty, plannedLines } from '../../core/material-issue/planned-stock';
 import { plantInProcessWarehouses, plantProductionWarehouses } from '../../core/material-issue/production-warehouse';
 import { localDate } from '../production-plan/plan-window';
@@ -82,10 +82,12 @@ export async function materialAvailability(
   }
 
   const itemIds = [...new Set(components.map((row) => row.component_item_id))];
+  const regrindToVirgin = await regrindOf(client, itemIds);
   const [table, { available, planned }] = await Promise.all([
     loadStockUomTable(client, itemIds, localDate(new Date(), plant.timezone_code)),
-    plantStock(client, plantId, itemIds),
+    plantStock(client, plantId, [...itemIds, ...regrindToVirgin.keys()]),
   ]);
+  const regrindStock = new Map([...regrindToVirgin].map(([regrind, virgin]) => [virgin, available.get(regrind) ?? ZERO]));
 
   const uomCode = (uomId: bigint) => table.uoms.get(uomId)?.code ?? '';
   return {
@@ -102,7 +104,9 @@ export async function materialAvailability(
       };
       const [{ bomQty, conversion }] = stockUomLines(table, [required]);
       const stockQty = conversion.stockQty;
-      const free = available.get(component.component_item_id) ?? ZERO;
+      // 재생재는 신재 필요량의 90% 까지 신재 가용에 더한다(사용자 결정 2026-12-16 · 피킹이 대신 내준다).
+      const regrind = stockQty === null ? ZERO : Prisma.Decimal.min(regrindStock.get(component.component_item_id) ?? ZERO, regrindLimit(stockQty));
+      const free = (available.get(component.component_item_id) ?? ZERO).plus(regrind);
       return {
         bomComponentId: request.bomComponentId,
         quantity: request.quantity,

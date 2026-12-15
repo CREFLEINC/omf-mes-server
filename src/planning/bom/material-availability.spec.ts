@@ -6,12 +6,13 @@ import { materialAvailability } from './material-availability';
 const d = (value: number | string) => new Prisma.Decimal(value);
 
 /** 수지(재고 KG · BOM GR) · 라벨(재고 EA · BOM EA) · 필름(재고 M2 · BOM SH, 환산 없음). */
-function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigint[]; plant?: unknown } = {}) {
+function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigint[]; plant?: unknown; regrindQty?: number } = {}) {
   const groupBy = jest.fn(async () => [
     { warehouse_id: 10n, item_id: 101n, _sum: { available_qty: d(3) } },
     { warehouse_id: 20n, item_id: 101n, _sum: { available_qty: d(1.5) } },
     { warehouse_id: 10n, item_id: 102n, _sum: { available_qty: d(50) } },
     { warehouse_id: 10n, item_id: 103n, _sum: { available_qty: d(999) } },
+    ...(overrides.regrindQty === undefined ? [] : [{ warehouse_id: 20n, item_id: 109n, _sum: { available_qty: d(overrides.regrindQty) } }]),
   ]);
   const component = (id: bigint, itemId: bigint, uomId: bigint, qty: number, code: string) => ({
     bom_component_id: id,
@@ -22,6 +23,8 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
     item: { item_code: code, item_name: `${code} 이름` },
   });
   const db = {
+    // 수지의 재생재(RESINS · 109) — 짝은 품목 코드 + S 를 묻는 SQL 이다.
+    $queryRaw: jest.fn(async () => (overrides.regrindQty === undefined ? [] : [{ regrind_id: 109n, virgin_id: 101n }])),
     plant: { findUnique: jest.fn(async () => ('plant' in overrides ? overrides.plant : { timezone_code: 'Asia/Ho_Chi_Minh' })) },
     bom_component: {
       findMany: jest.fn(async () => [
@@ -126,6 +129,13 @@ describe('materialAvailability', () => {
       request_type_code: 'WORK_ORDER',
       source_warehouse_id: { in: [10n, 20n] },
     });
+  });
+
+  it('재생재 재고는 신재 필요량의 90% 까지 신재 가용에 더한다', async () => {
+    const lines = [{ bomComponentId: 1, quantity: 200 }];
+    // 필요 7.34 → 재생재 상한 6.606. 신재 4.5 + 재생재 999 중 6.606.
+    expect((await materialAvailability(fakeDb({ regrindQty: 999 }), { plantId: 1, lines }, null)).items[0]).toMatchObject({ availableQty: 11.106, statusCode: 'ENOUGH' });
+    expect((await materialAvailability(fakeDb({ regrindQty: 1 }), { plantId: 1, lines }, null)).items[0]).toMatchObject({ availableQty: 5.5, statusCode: 'SHORT' });
   });
 
   it('창고가 없으면 재고를 묻지 않고 가용 0', async () => {
