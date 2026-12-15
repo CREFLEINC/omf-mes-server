@@ -25,6 +25,7 @@ import {
   goodsIssueLineView,
   goodsIssueView,
 } from './goods-issue-view';
+import { goodsIssueSummaries } from './goods-issue-summary';
 import { IssueDestination, resolveIssueDestination } from './issue-destination';
 import { assertNoLiveDisposal } from './disposal-duplicate';
 import { followUpIssue } from './issue-followup';
@@ -174,7 +175,7 @@ export class GoodsIssueService {
       include: GOODS_ISSUE_LINE_INCLUDE,
     });
     return {
-      detail: { goodsIssue: goodsIssueView(row), lines: rows.map(goodsIssueLineView) },
+      detail: { goodsIssue: goodsIssueView(row, (await goodsIssueSummaries(tx, [row]))(row)), lines: rows.map(goodsIssueLineView) },
       versionNo: row.version_no,
     };
   }
@@ -347,7 +348,7 @@ export class GoodsIssueService {
       const row = await tx.goods_issue.findUniqueOrThrow({
         where: { goods_issue_id: header.goods_issue_id },
       });
-      return goodsIssueView(row);
+      return goodsIssueView(row, (await goodsIssueSummaries(tx, [row]))(row));
     }, TRANSACTION_OPTIONS);
   }
 }

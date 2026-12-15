@@ -13,6 +13,7 @@ import {
   goodsIssueLineView,
   goodsIssueView,
 } from './goods-issue-view';
+import { goodsIssueSummaries } from './goods-issue-summary';
 
 export interface GoodsIssueQuery {
   issuedAtFrom?: string;
@@ -27,6 +28,8 @@ export interface GoodsIssueQuery {
   goodsIssueLineId?: unknown;
   lotId?: unknown;
   awaitingShopfloorReceiptOnly?: unknown;
+  /** 도착 위치(LOCATION)의 창고(점검 29). 단말 창고로 대신 걸지 않는다 — 같은 목록을 자재창고 PDA 는 출발 창고로 쓴다. */
+  destinationWarehouseId?: unknown;
   q?: string;
   /** 출고일시 정렬(omf-all-around#395) — `issuedAt,asc` 면 오래된 출고가 위, 그 밖은 최신순. */
   sort?: string;
@@ -72,6 +75,11 @@ export class GoodsIssueQueryService {
     const supplierId = numeric('supplierId', query.supplierId);
     const goodsIssueLineId = numeric('goodsIssueLineId', query.goodsIssueLineId);
     const lotId = numeric('lotId', query.lotId);
+    const destinationWarehouseId = numeric('destinationWarehouseId', query.destinationWarehouseId);
+    const destinationLocationIds = destinationWarehouseId === undefined
+      ? undefined
+      : (await this.prisma.location.findMany({ where: { warehouse_id: destinationWarehouseId }, select: { location_id: true } }))
+          .map((location) => location.location_id);
 
     const where: Prisma.goods_issueWhereInput = {
       ...filter('source_warehouse_id', sourceWarehouseId),
@@ -89,6 +97,10 @@ export class GoodsIssueQueryService {
       // 자재 LOT 라벨 스캔(M-01-09 · 피처 008 R-7) — 분할 LOT 이면 그 분할을 일으킨 출고, 전량 출고면 원래 LOT 의 출고.
       ...(lotId === undefined ? {} : { goods_issue_line: { some: { lot_id: lotId } } }),
       ...(isTrue(query.awaitingShopfloorReceiptOnly) ? AWAITING_SHOPFLOOR_RECEIPT : {}),
+      // destination_id 는 다형 참조라 관계가 없다 — 창고의 위치 id 로 건다.
+      ...(destinationLocationIds === undefined
+        ? {}
+        : { destination_type_code: 'LOCATION', destination_id: { in: destinationLocationIds } }),
       // 「출고번호 검색」(계약) — goodsIssueLineId 축과 갈린다(라인 QR 은 이 축으로 안 풀린다).
       ...(query.q === undefined ? {} : { goods_issue_no: { contains: query.q, mode: 'insensitive' } }),
       ...issuedAtWhere(query.issuedAtFrom, query.issuedAtTo),
@@ -108,7 +120,8 @@ export class GoodsIssueQueryService {
       }),
       this.prisma.goods_issue.count({ where }),
     ]);
-    return pagedResponse(rows.map(goodsIssueView), total, page);
+    const summaryOf = await goodsIssueSummaries(this.prisma, rows);
+    return pagedResponse(rows.map((row) => goodsIssueView(row, summaryOf(row))), total, page);
   }
 
   /** 없으면 404 다(계약 선언). */
@@ -116,7 +129,7 @@ export class GoodsIssueQueryService {
     const row = await this.prisma.goods_issue.findUnique({ where: { goods_issue_id: goodsIssueId } });
     if (!row) throw new NotFoundException('없는 출고입니다.');
     return {
-      detail: { goodsIssue: goodsIssueView(row), lines: await this.linesOf(goodsIssueId) },
+      detail: { goodsIssue: goodsIssueView(row, (await goodsIssueSummaries(this.prisma, [row]))(row)), lines: await this.linesOf(goodsIssueId) },
       versionNo: row.version_no,
     };
   }

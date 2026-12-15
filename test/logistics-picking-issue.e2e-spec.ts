@@ -533,6 +533,35 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(await listed(`lotId=${String(line.lotId)}&awaitingShopfloorReceiptOnly=true`)).toEqual([]);
     });
 
+    it('점검 29 입고 대기 목록 — destinationWarehouseId 로 도착 창고를 거르고 줄에 도착 창고·첫 품목·수·요청·W/O 번호를 싣는다', async () => {
+      const { order, lines, requestId, workOrderId } = await releaseAndPick(100);
+      const created = await issue(order, lines).expect(201);
+      const issueId = created.body.goodsIssue.goodsIssueId as number;
+      const listed = async (warehouseId: bigint) => (await request(app.getHttpServer()).get('/api/logistics/goods-issues')
+        .query({ awaitingShopfloorReceiptOnly: true, destinationWarehouseId: Number(warehouseId), size: 200 })
+        .set('Cookie', cookie).expect(200)).body.items as { goodsIssueId: number }[];
+
+      expect((await listed(ids.materialWarehouse)).map((row) => row.goodsIssueId)).not.toContain(issueId);
+      const row = (await listed(ids.wipWarehouse)).find((item) => item.goodsIssueId === issueId);
+      const [requestRow, workOrderRow, wip, item] = await Promise.all([
+        prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId } }),
+        prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } }),
+        prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: ids.wipWarehouse } }),
+        prisma.item.findUniqueOrThrow({ where: { item_id: ids.item } }),
+      ]);
+      expect(row).toMatchObject({
+        destinationWarehouse: { warehouseId: Number(wip.warehouse_id), warehouseCode: wip.warehouse_code, warehouseName: wip.warehouse_name },
+        leadItem: { itemId: Number(item.item_id), itemCode: item.item_code, itemName: item.item_name },
+        itemCount: 1,
+        lotCount: 1,
+        issueRequestNo: requestRow.issue_request_no,
+        workOrderNo: workOrderRow.work_order_no,
+      });
+      // 상세의 머리도 같은 칸을 싣는다.
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/goods-issues/${issueId}`).set('Cookie', cookie).expect(200);
+      expect(detail.body.goodsIssue).toMatchObject({ destinationWarehouse: { warehouseId: Number(wip.warehouse_id) }, itemCount: 1, lotCount: 1 });
+    });
+
     it('Q25 같은 LOT 을 두 위치에서 동시에 부분 출고해도 분할 번호가 겹치지 않고 둘 다 된다', async () => {
       const second = await prisma.location.create({
         data: { warehouse_id: ids.materialWarehouse, location_code: `${PREFIX}-M1-02`, location_name: 'M1-02', location_type_code: 'DEFAULT' },

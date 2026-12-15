@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import type { GoodsIssueSummary } from './goods-issue-summary';
+
 /**
  * 계약 `GoodsIssue`·`GoodsIssueLine` 으로 옮기는 자리. PR ③④⑤ 가 그대로 재사용한다.
  *
@@ -20,7 +22,7 @@ export type GoodsIssueLineRow = Prisma.goods_issue_lineGetPayload<{ include: typ
 
 const GOODS_ISSUE_SPLIT = 'GOODS_ISSUE_SPLIT';
 
-export interface GoodsIssueView {
+export interface GoodsIssueView extends GoodsIssueSummary {
   goodsIssueId: number;
   goodsIssueNo: string;
   issueTypeCode: string;
@@ -60,7 +62,7 @@ export interface GoodsIssueDetail {
   lines: GoodsIssueLineView[];
 }
 
-export function goodsIssueView(row: GoodsIssueRow): GoodsIssueView {
+export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): GoodsIssueView {
   return {
     goodsIssueId: Number(row.goods_issue_id),
     goodsIssueNo: row.goods_issue_no,
@@ -78,6 +80,7 @@ export function goodsIssueView(row: GoodsIssueRow): GoodsIssueView {
     // 담을 칸이 없다(I-4.md §8-3 ⓕ) — 파생값이라 늘 거짓이다.
     erpMessageQueued: false,
     remarks: row.remarks,
+    ...summary,
   };
 }
 
