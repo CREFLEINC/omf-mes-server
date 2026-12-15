@@ -15,21 +15,25 @@ import {
 export const STOCK_DIRECT_REGISTRATION_BATCH = 'STOCK_DIRECT_REGISTRATION_BATCH';
 const DEFAULT_REASON = 'OPENING_STOCK';
 
+type BatchLotType = 'MATERIAL' | 'PRODUCTION';
+
 /**
- * 품목 유형 → LOT 종류. 한 건 등록이 LOT 종류마다 받는 품목 유형(`ITEM_TYPES`)과 같은 나눔이다.
- * 반제품 품목은 창고에 넣는 생산 LOT 이다 — 공정 투입(WIP)은 엑셀에서 받지 않는다(사용자 결정 2026-12-14).
+ * 품목 유형 → 받는 LOT 종류. 한 건 등록이 LOT 종류마다 받는 품목 유형(`ITEM_TYPES`)과 같은 나눔이다.
+ * 하나뿐이면 비운 줄을 그 값으로 정한다. 반제품은 외주로 들어와 입하처럼 자재 LOT 이 되기도 해서 꼭 고른다(사용자 결정 2026-12-15).
+ * 공정 투입(WIP)은 엑셀에서 받지 않는다(사용자 결정 2026-12-14).
  */
-const LOT_TYPE_OF: Readonly<Record<string, 'MATERIAL' | 'PRODUCTION'>> = {
-  RAW_MATERIAL: 'MATERIAL',
-  SUBSIDIARY_MATERIAL: 'MATERIAL',
-  MERCHANDISE: 'MATERIAL',
-  FINISHED: 'PRODUCTION',
-  SEMI_FINISHED: 'PRODUCTION',
+const LOT_TYPES_OF: Readonly<Record<string, readonly BatchLotType[]>> = {
+  RAW_MATERIAL: ['MATERIAL'],
+  SUBSIDIARY_MATERIAL: ['MATERIAL'],
+  MERCHANDISE: ['MATERIAL'],
+  FINISHED: ['PRODUCTION'],
+  SEMI_FINISHED: ['MATERIAL', 'PRODUCTION'],
 };
 
 /** 계약 `StockDirectRegistrationBatchLineInput` — 칸은 모두 비울 수 있고 빈 필수 칸은 줄 오류다. */
 export interface BatchLineInput {
   itemCode?: string | null;
+  lotTypeCode?: BatchLotType | null;
   warehouseCode?: string | null;
   locationCode?: string | null;
   quantity?: number | null;
@@ -55,7 +59,7 @@ export interface BatchLineView {
   itemName: string | null;
   itemTypeCode: string | null;
   uomCode: string | null;
-  lotTypeCode: 'MATERIAL' | 'PRODUCTION' | null;
+  lotTypeCode: BatchLotType | null;
   warehouseId: number | null;
   warehouseName: string | null;
   locationId: number | null;
@@ -84,7 +88,7 @@ type Db = Pick<Prisma.TransactionClient, 'plant' | 'item' | 'uom' | 'warehouse' 
  */
 export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatch> {
   const reasonCode = input.reasonCode == null || input.reasonCode.trim() === '' ? DEFAULT_REASON : input.reasonCode;
-  const unknownTypes = input.itemTypeCodes.filter((code) => !(code in LOT_TYPE_OF));
+  const unknownTypes = input.itemTypeCodes.filter((code) => !(code in LOT_TYPES_OF));
   const plant = await db.plant.findUnique({ where: { plant_id: input.plantId }, select: { plant_id: true } });
   const header: ErrorItem[] = [];
   if (plant === null) header.push(field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.'));
@@ -173,10 +177,7 @@ function checkLine(
   } else if (item !== undefined && !scope.has(item.item_type_code)) {
     errors.push(field('itemCode', ERROR_CODE.INVALID, '이 탭에서 등록하는 품목 유형이 아닙니다.'));
   }
-  const lotTypeCode = item === undefined ? null : LOT_TYPE_OF[item.item_type_code] ?? null;
-  if (item !== undefined && lotTypeCode === null) {
-    errors.push(field('itemCode', ERROR_CODE.INVALID, '재고 직접 등록이 받는 품목 유형이 아닙니다.'));
-  }
+  const lotTypeCode = item === undefined ? null : lotTypeOf(item.item_type_code, line.lotTypeCode, errors);
 
   const warehouseCode = required('warehouseCode', line.warehouseCode, '창고 코드');
   const warehouse = warehouseCode === null ? undefined : masters.warehouses.get(warehouseCode);
@@ -239,13 +240,32 @@ function checkLine(
   };
 }
 
+function lotTypeOf(itemTypeCode: string, given: BatchLotType | null | undefined, errors: ErrorItem[]): BatchLotType | null {
+  const allowed = LOT_TYPES_OF[itemTypeCode];
+  if (allowed === undefined) {
+    errors.push(field('itemCode', ERROR_CODE.INVALID, '재고 직접 등록이 받는 품목 유형이 아닙니다.'));
+    return null;
+  }
+  if (given == null) {
+    if (allowed.length === 1) return allowed[0];
+    errors.push(field('lotTypeCode', ERROR_CODE.REQUIRED, '반제품은 LOT 종류(자재 · 생산)를 고릅니다.'));
+    return null;
+  }
+  if (!allowed.includes(given)) {
+    const message = given === 'PRODUCTION' ? '원자재 · 부자재 · 상품은 자재 LOT 만 받습니다.' : '완제품은 생산 LOT 만 받습니다.';
+    errors.push(field('lotTypeCode', ERROR_CODE.INVALID, message));
+    return null;
+  }
+  return given;
+}
+
 /**
- * 포장 — 자재만, 단위 · 포장 수 둘 다 넣거나 둘 다 비운다. 포장당 수량은 서버가 수량 ÷ 포장 수로 채우고,
+ * 포장 — 자재 LOT 만, 단위 · 포장 수 둘 다 넣거나 둘 다 비운다. 포장당 수량은 서버가 수량 ÷ 포장 수로 채우고,
  * 곱이 수량과 정확히 같아야 한다(LOT 표 `ck_lot_package` — 한 건 등록과 같은 이유).
  */
 function packageOf(
   line: BatchLineInput,
-  lotTypeCode: 'MATERIAL' | 'PRODUCTION' | null,
+  lotTypeCode: BatchLotType | null,
   qty: Prisma.Decimal | null,
   masters: Masters,
   errors: ErrorItem[],
@@ -258,7 +278,7 @@ function packageOf(
     return null;
   }
   if (lotTypeCode === 'PRODUCTION') {
-    errors.push(field('packageUomCode', ERROR_CODE.INVALID, '포장은 자재 품목만 받습니다.'));
+    errors.push(field('packageUomCode', ERROR_CODE.INVALID, '포장은 자재 LOT 만 받습니다.'));
     return null;
   }
   const packageUomId = masters.packageUoms.get(uomCode);

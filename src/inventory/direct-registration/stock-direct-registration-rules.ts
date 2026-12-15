@@ -21,14 +21,17 @@ export function linkMessageKey(interfaceCode: string, registrationNo: string): s
 export type DirectLotType = 'MATERIAL' | 'PRODUCTION' | 'WIP';
 const LOT_TYPES: readonly DirectLotType[] = ['MATERIAL', 'PRODUCTION', 'WIP'];
 
-/** LOT 종류마다 받는 품목 유형 — 입하가 자재 LOT 을 만드는 품목(상품 포함)과 생산 품목(`productionItemWhere`)을 따른다. */
+/**
+ * LOT 종류마다 받는 품목 유형 — 입하가 자재 LOT 을 만드는 품목(상품 포함)과 생산 품목(`productionItemWhere`)을 따른다.
+ * 외주 반제품은 입하로 들어오면 자재 LOT 이라 자재에도 받는다(사용자 결정 2026-12-15).
+ */
 const ITEM_TYPES: Readonly<Record<DirectLotType, readonly string[]>> = {
-  MATERIAL: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'MERCHANDISE'],
+  MATERIAL: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'MERCHANDISE', 'SEMI_FINISHED'],
   PRODUCTION: ['FINISHED', 'SEMI_FINISHED'],
   WIP: ['FINISHED', 'SEMI_FINISHED'],
 };
 const ITEM_TYPE_MESSAGE: Readonly<Record<DirectLotType, string>> = {
-  MATERIAL: '자재(원자재 · 부자재 · 상품) 품목이 아닙니다.',
+  MATERIAL: '자재(원자재 · 부자재 · 상품 · 반제품) 품목이 아닙니다.',
   PRODUCTION: '제품 · 반제품 품목이 아닙니다.',
   WIP: '제품 · 반제품 품목이 아닙니다.',
 };

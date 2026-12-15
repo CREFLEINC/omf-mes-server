@@ -182,6 +182,25 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     expect(new Set(materials.items.map((row) => row.itemId))).toEqual(new Set([Number(raw.item_id)]));
   });
 
+  // 앞 시험(S-1)이 자재 범위에 원자재만 있다고 보므로 반제품 등록은 그 뒤에 둔다.
+  it('자재 LOT 으로 반제품 품목을 등록·반영하면 자재 LOT 이 생긴다', async () => {
+    const raw = await prisma.item.findUniqueOrThrow({ where: { item_id: BigInt(itemId) } });
+    const semi = await prisma.item.create({ data: {
+      item_code: `${PREFIX}-SEMI`, item_name: '직접등록검사반제품', item_type_code: 'SEMI_FINISHED', base_uom_id: raw.base_uom_id,
+      lot_controlled: true, negative_stock_allowed: false,
+    } });
+    const created = await register({ itemId: Number(semi.item_id), quantity: 10, packageUomId, packageCount: 4, qtyPerPackage: 2.5 })
+      .expect(201);
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const posted = await detail(created.body.stockDirectRegistrationId);
+    expect(posted.statusCode).toBe('POSTED');
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(posted.lotId) } });
+    expect([lot.item_id, lot.lot_type_code, lot.package_count, lot.completed_at]).toEqual([semi.item_id, 'MATERIAL', 4, null]);
+    const skipped = await prisma.inspection_request.findMany({ where: { lot_id: lot.lot_id } });
+    expect(skipped.map((inspection) => inspection.inspection_type_code)).toEqual(['IQC']);
+  });
+
   function body(over: Record<string, unknown>): Record<string, unknown> {
     return { lotTypeCode: 'MATERIAL', itemId, warehouseId, locationId, quantity: 1, reasonCode: 'OPENING_STOCK', ...over };
   }

@@ -38,7 +38,7 @@ export async function postBatchRows(tx: Tx, posting: InventoryPostingService, ro
     // `createWithin` 이 이 원천에 하는 일은 «보류 없이 정상으로 세우기» 뿐이다(외부 식별자 · IQC · 입하 연결 없음).
     data: rows.map((row, i) => {
       const line = checked[i];
-      // 생산 · 반제품은 「실적 반영(ACTIVE)」으로 태어난다 — 한 건 반영의 머리말과 같다.
+      // 생산 LOT 은 「실적 반영(ACTIVE)」으로 태어난다 — 한 건 반영의 머리말과 같다. 자재 LOT 으로 고른 반제품은 자재처럼 둔다.
       const produced = line.lotTypeCode !== 'MATERIAL';
       return {
         lot_no: context.lotNos[i], item_id: line.itemId, lot_type_code: line.lotTypeCode, plant_id: line.plantId,
