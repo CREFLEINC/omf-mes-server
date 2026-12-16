@@ -465,6 +465,25 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       expect(response.body.shiftId).toBe(Number(ids.shiftA));
     });
 
+    it('교대를 W/O 공정의 유형으로 좁힌다 — 그 유형 교대가 있으면 그것만, 없으면 공통 교대 (사용자 결정 2026-12-16)', async () => {
+      // START_AT 은 공장 현지 09:30 — 세 교대 모두에 든다. 좁히지 않으면 가장 먼저 시작하는 조립(07:00)이 들어간다.
+      const typed = async (code: string, start: string, end: string, processTypeCode: string) => prisma.shift.create({ data: {
+        plant_id: (await prisma.shift.findUniqueOrThrow({ where: { shift_id: ids.shiftA } })).plant_id, shift_code: `${PREFIX}-${code}`, shift_name: code, process_type_code: processTypeCode,
+        start_time: new Date(`1970-01-01T${start}.000Z`), end_time: new Date(`1970-01-01T${end}.000Z`), crosses_midnight: false,
+      } });
+      await typed('ASM', '07:00:00', '16:00:00', 'ASSEMBLY');
+      try {
+        const common = await openSession({ workOrderId: await workOrder('RELEASED'), startedAt: START_AT }).expect(201);
+        expect(common.body.shiftId).toBe(Number(ids.shiftA));
+        const molding = await typed('MLD', '09:00:00', '17:00:00', 'MOLDING');
+        const own = await openSession({ workOrderId: await workOrder('RELEASED'), startedAt: START_AT }).expect(201);
+        expect(own.body.shiftId).toBe(Number(molding.shift_id));
+      } finally {
+        await prisma.work_session.updateMany({ where: { shift: { shift_code: { in: [`${PREFIX}-ASM`, `${PREFIX}-MLD`] } } }, data: { shift_id: null } });
+        await prisma.shift.deleteMany({ where: { shift_code: { in: [`${PREFIX}-ASM`, `${PREFIX}-MLD`] } } });
+      }
+    });
+
     it('어느 교대에도 안 드는 시각이면 shift_id 가 비고 201 이다', async () => {
       const workOrderId = await workOrder('RELEASED');
       const response = await openSession({ workOrderId, startedAt: OUT_OF_SHIFT }).expect(201);

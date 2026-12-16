@@ -341,11 +341,17 @@ export async function assertTerminalReadScope(
     case 'GET /mdm/molds':
       requirePlantQuery(request, plantId);
       break;
-    case 'GET /mdm/shifts':
+    case 'GET /mdm/shifts': {
       requirePlantQuery(request, plantId);
-      // 쓰지 않는 교대의 시각으로 확인 창이 뜨지 않게 — 단말은 사용 중인 교대만 읽는다.
-      forceQuery(request, { includeInactive: undefined });
+      // 쓰지 않는 교대의 시각으로 확인 창이 뜨지 않게 — 단말은 사용 중인 교대만 읽는다. 공정이 있는 단말은 그 공정들의 교대만
+      // (조립 POP 에 사출 교대 시작 확인 창이 뜨지 않게 · 사용자 결정 2026-12-16), 공정이 없으면 공장 교대 전부다.
+      const processes = await prisma.terminal_process.findMany({
+        where: { terminal_id: terminal.terminalId }, select: { process: { select: { process_type_code: true } } },
+      });
+      const types = [...new Set(processes.map((row) => row.process.process_type_code))];
+      forceQuery(request, { includeInactive: undefined, processTypeCode: types.length === 0 ? undefined : types.join(',') });
       break;
+    }
     case 'GET /mdm/equipments':
       requirePlantQuery(request, plantId);
       if (terminal.terminalTypeCode === 'POP') forceQuery(request, { statusCode: IN_SERVICE, includeInactive: undefined });

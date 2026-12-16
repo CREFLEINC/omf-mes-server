@@ -98,7 +98,7 @@ export class WorkSessionService {
       ? this.documentState.assertTransition(STATUS_COLUMN, RESUME_ACTION, locked.status_code, HttpStatus.BAD_REQUEST).to
       : locked.status_code;
     const transition = this.assertStartable(from);
-    const plantId = await this.assertTerminalGate(tx, workOrderId, context.terminalId);
+    const { plantId, processId } = await this.assertTerminalGate(tx, workOrderId, context.terminalId);
     const startedAt = new Date(body.startedAt);
     // W/O 를 이미 잠갔다 — `uq_work_session` 의 순번을 손으로 채워도 경합이 없다.
     const max = await tx.work_session.aggregate({ where: { work_order_id: workOrderId }, _max: { session_no: true } });
@@ -106,7 +106,7 @@ export class WorkSessionService {
       data: {
         work_order_id: workOrderId,
         session_no: (max._max.session_no ?? 0) + 1,
-        shift_id: await this.resolveShift(tx, body, plantId, startedAt),
+        shift_id: await this.resolveShift(tx, body, plantId, processId, startedAt),
         equipment_id: body.equipmentId === undefined ? null : BigInt(body.equipmentId),
         mold_id: body.moldId === undefined ? null : BigInt(body.moldId),
         terminal_id: context.terminalId as bigint,
@@ -177,7 +177,7 @@ export class WorkSessionService {
   }
   // 게이팅 — 단말을 못 풀면 **판정할 수 없으므로** 403 이다(F-6 · R-1 · 문의 054). 행이 없어도
   // 거부하고(`P-02-01` §5-1), `process_id` 가 NOT NULL 이라 NULL 분기가 없다(R-5).
-  private async assertTerminalGate(tx: Tx, workOrderId: bigint, terminalId: bigint | null): Promise<bigint> {
+  private async assertTerminalGate(tx: Tx, workOrderId: bigint, terminalId: bigint | null): Promise<{ plantId: bigint; processId: bigint }> {
     if (terminalId === null) throw forbidden('단말을 확인할 수 없어 작업을 시작할 수 없습니다.');
     const workOrder = await tx.work_order.findUniqueOrThrow({
       where: { work_order_id: workOrderId }, select: { routing_operation: { select: { process_id: true } } },
@@ -188,13 +188,13 @@ export class WorkSessionService {
     });
     if (gate?.can_start_work !== true) throw forbidden('이 단말은 이 공정의 작업을 시작할 수 없습니다.');
     const terminal = await tx.terminal.findUniqueOrThrow({ where: { terminal_id: terminalId }, select: { plant_id: true } });
-    return terminal.plant_id;
+    return { plantId: terminal.plant_id, processId: workOrder.routing_operation.process_id };
   }
-  /** 본문 값이 있으면 그대로. 없으면 「시작 시각 + 단말의 공장」으로 푼다(§3-3). */
-  private async resolveShift(tx: Tx, body: WorkSessionCreate, plantId: bigint, startedAt: Date): Promise<bigint | null> {
+  /** 본문 값이 있으면 그대로. 없으면 「시작 시각 + 단말의 공장 + W/O 공정의 유형」으로 푼다(§3-3 · 사용자 결정 2026-12-16). */
+  private async resolveShift(tx: Tx, body: WorkSessionCreate, plantId: bigint, processId: bigint, startedAt: Date): Promise<bigint | null> {
     if (body.shiftId !== undefined) return BigInt(body.shiftId);
     try {
-      return await resolveShiftId(tx, plantId, startedAt);
+      return await resolveShiftId(tx, plantId, processId, startedAt);
     } catch {
       // 타임존 코드가 잘못돼도 세션은 선다 — 계약 「세션을 막지 않는다」 · #258 리뷰 Minor.
       return null;
