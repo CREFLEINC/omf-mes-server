@@ -1,0 +1,39 @@
+import { PRODUCTION_LOT_TYPE } from '../../core/lot';
+
+/** 생산 창고 OQC 를 판정할 수 없는 이유(계약 `LotOqcLookup.blockedCode`). */
+export type LotOqcBlockedCode =
+  | 'NOT_PRODUCTION_LOT'
+  | 'LOT_ALREADY_PICKED'
+  | 'LOT_DEFECTIVE'
+  | 'LOT_ON_HOLD'
+  | 'PQC_PENDING'
+  | 'NO_STOCK'
+  | 'PLAN_NOT_FOUND';
+
+export interface LotOqcFacts {
+  lotTypeCode: string;
+  lotStatusCode: string;
+  /** 마지막 생산 창고 OQC 판정. 없으면 null. */
+  lastJudgmentCode: string | null;
+  openHold: boolean;
+  picked: boolean;
+  stocked: boolean;
+  planFound: boolean;
+}
+
+/**
+ * 위에서부터 처음 맞는 이유 하나 — 조회와 저장이 같은 함수를 쓴다.
+ * ⭐ 검사 대기(`INSPECTION_PENDING`)는 뜻이 셋이다: OQC 보류(다시 판정하면 된다) · 불합격 뒤 재작업 처분(처분이 먼저) ·
+ *    그 밖은 PQC 판정 전. PQC 전인 LOT 을 받으면 OQC 합격이 LOT 을 정상으로 돌려 PQC 를 건너뛰게 된다.
+ */
+export function lotOqcBlocked(facts: LotOqcFacts): LotOqcBlockedCode | null {
+  if (facts.lotTypeCode !== PRODUCTION_LOT_TYPE) return 'NOT_PRODUCTION_LOT';
+  if (facts.picked) return 'LOT_ALREADY_PICKED';
+  const pending = facts.lotStatusCode === 'INSPECTION_PENDING';
+  if (!pending && facts.lotStatusCode !== 'NORMAL') return 'LOT_DEFECTIVE';
+  if (pending && facts.lastJudgmentCode === 'REJECTED') return 'LOT_DEFECTIVE';
+  if (facts.openHold) return 'LOT_ON_HOLD';
+  if (pending && facts.lastJudgmentCode !== 'HELD') return 'PQC_PENDING';
+  if (!facts.stocked) return 'NO_STOCK';
+  return facts.planFound ? null : 'PLAN_NOT_FOUND';
+}
