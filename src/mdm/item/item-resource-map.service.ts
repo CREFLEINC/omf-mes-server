@@ -207,8 +207,8 @@ export class ItemResourceMapService {
     ]);
     if (!item) errors.push(fieldError('itemId', ERROR_CODE.INVALID, '없는 품목입니다.'));
     if (!process) errors.push(fieldError('processId', ERROR_CODE.INVALID, '없는 공정입니다.'));
-    // 공정은 공장 하나에 속한다(사용자 결정 2026-12-16). 공장이 빈 공정은 NOT NULL 전까지 지나간다(`process-plant.ts`).
-    if (typeof process === 'object' && process?.plant_id != null && process.plant_id !== target.plantId) {
+    // 공정은 공장 하나에 속한다(사용자 결정 2026-12-16).
+    if (typeof process === 'object' && process !== null && process.plant_id !== target.plantId) {
       errors.push(fieldError('processId', ERROR_CODE.INVALID, OTHER_PLANT_PROCESS));
     }
     if (target.equipmentId !== null && equipment?.plant_id !== target.plantId) {
