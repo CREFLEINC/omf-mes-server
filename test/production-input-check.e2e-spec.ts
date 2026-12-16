@@ -119,6 +119,18 @@ describe('투입 미리 판정 (e2e)', () => {
     expect(await rejected(workOrderId, await fx.issuedLot(workOrderId, 10, AT(0)))).toMatchObject({ field: 'workOrderId', code: 'STATE_LOCKED' });
   });
 
+  it('취소된 W/O 는 출고된 BOM 자재도 거절한다 · 베트남어 문구도 있다', async () => {
+    const workOrderId = await xWorkOrder();
+    const lot = await fx.issuedLot(workOrderId, 10, AT(0));
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'CANCELLED' } });
+
+    expect(await rejected(workOrderId, lot)).toMatchObject({
+      field: 'workOrderId', code: 'STATE_LOCKED', message: '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.',
+    });
+    const vi = await check(workOrderId, lot.lotId).set('Accept-Language', 'vi').expect(200);
+    expect(vi.body.message).not.toMatch(/[가-힣]/);
+  });
+
   it('최종 마감된 W/O 는 거절한다 · 없는 W/O 는 404 · 없는 LOT 은 거절 · lotId 가 없으면 400', async () => {
     const workOrderId = await xWorkOrder();
     const lot = await fx.issuedLot(workOrderId, 10, AT(0));
