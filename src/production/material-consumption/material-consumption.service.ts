@@ -12,7 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { postInProcessInput } from './in-process-input';
-import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, NOT_ISSUED_LOT_MESSAGE, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
+import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
@@ -121,6 +121,8 @@ export class MaterialConsumptionService {
   ): Promise<MaterialConsumptionView> {
     // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
+    // 판정은 트랜잭션 밖에서 읽었다 — 위 잠금이 편성 수정(W/O FOR UPDATE)과 줄을 세우므로 취소가 먼저 끝났으면 여기서 거절한다.
+    assertNotCancelled((await tx.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(body.workOrderId) }, select: { status_code: true } })).status_code);
     // 위 잠금이 작업 시작 취소(W/O FOR UPDATE)와 줄을 세운다 — 취소가 먼저 끝났으면 세션이 없어 FK 500 대신 여기서 거절한다(omf-all-around#484).
     if (body.workSessionId !== undefined
       && (await tx.work_session.count({ where: { work_session_id: BigInt(body.workSessionId) } })) === 0) {
@@ -219,7 +221,7 @@ export class MaterialConsumptionService {
   /**
    * ③ 축마다 한 번. 없는 참조는 **400 `INVALID`** 다 — 계약이 이 경로에 404 를 선언하지
    * 않았다(§1-1). `P2003` 으로 흘리면 어느 칸인지 못 짚는다.
-   * ⛔ `work_order.status_code` 를 안 본다 — 어느 상태에서 투입을 받는지 계약·화면이 침묵한다(§3-2 ⓐ).
+   * W/O 상태는 여기서 안 본다 — 취소만 막고 그것은 `judgeInputItem` 이 본다(사용자 결정 2026-12-16).
    */
   private async assertReferences(body: MaterialConsumptionCreate, errors: ErrorItem[]) {
     const [workOrder, lot, itemCount, uomCount, enteredUomCount, session, replaced] = await Promise.all([

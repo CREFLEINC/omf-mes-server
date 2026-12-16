@@ -23,10 +23,18 @@ export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰
 export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
 /** 그 W/O 로 출고되지도 넘겨받지도 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
 export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
+/** 작업 시작 거절과 같은 문구다 — 편성 수정이 배포된 W/O 를 취소해도 목록을 새로 읽기 전의 POP 은 그 W/O 를 보인다(사용자 결정 2026-12-16). */
+export const CANCELLED_WORK_ORDER_MESSAGE = '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.';
+
+/** 취소된 W/O 는 투입을 받지 않는다. 그 밖의 상태는 보지 않는다 — 마감 뒤 정정 투입은 최종 마감 판정이 맡는다. */
+export function assertNotCancelled(statusCode: string): void {
+  if (statusCode === 'CANCELLED') throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, CANCELLED_WORK_ORDER_MESSAGE));
+}
 
 export const INPUT_WORK_ORDER_SELECT = {
   work_order_id: true,
   item_id: true,
+  status_code: true,
   wip_reconcile: true,
   order_qty: true,
   work_order_type_code: true,
@@ -57,6 +65,7 @@ export interface InputComponent { bomComponentId: bigint; virginItemId?: bigint 
 export async function judgeInputItem(
   prisma: PrismaService, workOrder: InputWorkOrder, lot: InputLot,
 ): Promise<{ wip: boolean; plan: NonNullable<InputWorkOrder['production_plan']>; component: InputComponent | null }> {
+  assertNotCancelled(workOrder.status_code);
   // ⓒ 긴급 W/O 는 오늘 발행되지 않는다 — I-6·문의 040. 계약 ⌜못 찾으면 거절⌝ 에 「길이 없음」도 든다.
   // 계획만 보면 된다 — `bom_id`·`production_order.plant_id` 가 둘 다 NOT NULL 이라 갈래가 하나다.
   // 반제품은 BOM 이 아니라 같은 품목·바로 앞 공정으로 받는다(피처 016 R-3). 나머지(작업자·상태·멱등·계보)는 자재와 같다.

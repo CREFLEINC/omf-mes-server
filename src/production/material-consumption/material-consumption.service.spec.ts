@@ -95,6 +95,7 @@ function stub(options: StubOptions = {}) {
       locks.push(sql.join('?').replace(/\s+/g, ' ').trim());
       return Promise.resolve([{ finalized: false }]);
     },
+    work_order: { findUniqueOrThrow: () => Promise.resolve({ status_code: 'RELEASED' }) },
     work_order_close_adjustment: { count: () => Promise.resolve(options.received?.inTransaction ?? 0) },
     work_session: { count: () => Promise.resolve(options.sessionGoneInTx === true ? 0 : 1) },
     // 지연 입력 계보(#166) — 이 시각 이후 실적이 없다.
