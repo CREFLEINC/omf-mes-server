@@ -4,34 +4,25 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
-import { BOM_COMPONENT_SELECT } from '../../core/bom';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
-import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
-import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
-import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
-import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock, postInProcessInput } from './in-process-input';
+import { postInProcessInput } from './in-process-input';
+import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, NOT_ISSUED_LOT_MESSAGE, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
-import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, LOT_NORMAL } from './material-consumption.constants';
-import { assertRegrindInputRoom, regrindComponentOf } from './regrind-input';
-import { assertWipInput, assertWipRemainingWithin } from './wip-input';
+import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
+import { assertRegrindInputRoom } from './regrind-input';
+import { assertWipRemainingWithin } from './wip-input';
 
 /** 투입 사이 작업 시작이 취소됐다(omf-all-around#484). */
 const SESSION_GONE_MESSAGE = '작업 시작이 취소된 W/O 입니다. 작업지시 목록에서 다시 시작하세요.';
 
-/** 「자재 투입 스캔」을 끈 공정의 자재 LOT 투입 거절 문구(피처 017 FR-028 · 018 FR-014·015 · contracts §1). 반제품 투입은 받는다. */
-export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
-/** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
-export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
 /** 투입 길(피처 018 FR-009c) — POP 경로는 스캔·목록만 받는다. 관리자 확인은 `POST …/wip-inputs` 만 쓴다. */
 export const POP_INPUT_PATHS = ['SCAN', 'LIST'] as const;
-/** 그 W/O 로 출고되지도 넘겨받지도 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
-export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 
 /** 채번 문서 유형 — 규칙 미등재라 `DEFAULT_PREFIX` 의 `MC` 로 자동 등재된다(§3-11). */
 const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
@@ -201,41 +192,12 @@ export class MaterialConsumptionService {
     const { workOrder, lot } = await this.assertReferences(body, errors);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
-    // ⓒ 긴급 W/O 는 오늘 발행되지 않는다 — I-6·문의 040. 계약 ⌜못 찾으면 거절⌝ 에 「길이 없음」도 든다.
-    // 계획만 보면 된다 — `bom_id`·`production_order.plant_id` 가 둘 다 NOT NULL 이라 갈래가 하나다.
-    // 반제품은 BOM 이 아니라 같은 품목·바로 앞 공정으로 받는다(피처 016 R-3). 나머지(작업자·상태·멱등·계보)는 자재와 같다.
-    const wip = lot.lot_type_code === WIP_LOT_TYPE;
-    // 「자재 투입 스캔」 끔 공정은 자재 LOT 을 받지 않는다 — 최종 마감이 W/O 출고로 매칭한다(017 FR-028 · 018 FR-015). 백플러시는 이 길을 타지 않는다.
-    // 반제품은 반제품 대조 대상 W/O 면 늘 받는다(018 FR-004). 배포 전·연동 W/O 는 지금처럼 막고 옛 자동 연결로 잇는다(K-2).
-    if (!workOrder.routing_operation.material_input_managed) {
-      if (!wip) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, INPUT_SCAN_OFF_MESSAGE));
-      if (!workOrder.wip_reconcile || await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId))) {
-        throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, LEGACY_WIP_SCAN_OFF_MESSAGE));
-      }
-    }
-    const plan = workOrder.production_plan;
-    if (plan === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세를 풀 계획이 없습니다(문의 040).'));
-    if (wip) await assertWipInput(this.prisma, workOrder, lot);
-    const component = wip ? null : await this.componentOf(plan.bom_id, body.itemId);
+    const { wip, plan, component } = await judgeInputItem(this.prisma, workOrder, lot);
     const occurredAt = new Date(body.occurredAt);
     if (component?.virginItemId !== undefined) {
       await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, localDate(occurredAt, plan.production_order.plant.timezone_code));
     }
-    // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
-    // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
-    // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
-    // 자재 투입 스캔 끔 공정의 자재 LOT 은 위에서 이미 STATE_LOCKED 로 막혀 여기까지 오지 않는다.
-    const noIssue = !wip && !(await isTrackingSystemWorkOrder(this.prisma, BigInt(body.workOrderId)))
-      && (await workOrderIssueLines(this.prisma, BigInt(body.workOrderId), { lotIds: [BigInt(body.lotId)] })).length === 0;
-    // 넘겨받은 LOT 도 받는다(사용자 결정 2026-12-10) — 출고도 받은 넘김도 없을 때만 거절한다.
-    const receivedByTransfer = noIssue && (await holdsReceivedLot(this.prisma, BigInt(body.workOrderId), BigInt(body.lotId)));
-    const unissued = noIssue && !receivedByTransfer;
-    // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
-    // 이 W/O 로 출고된 LOT 은 지금처럼 출고분으로 본다(재공을 빼지 않는다).
-    const inProcess = unissued && lot.lot_type_code === PRODUCTION_LOT_TYPE && (await hasInProcessStock(this.prisma, BigInt(body.lotId)));
-    if (unissued && !inProcess) {
-      throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? NO_IN_PROCESS_STOCK_MESSAGE : NOT_ISSUED_LOT_MESSAGE));
-    }
+    const { receivedByTransfer, inProcess } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
     // 재공 수량은 LOT 단위로 센다 — 다른 단위의 투입 수량을 그대로 빼면 틀린 양이 빠진다.
     if (inProcess && lot.uom_id !== BigInt(body.uomId)) {
       throw one(field('uomId', ERROR_CODE.INVALID, '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.'));
@@ -255,24 +217,6 @@ export class MaterialConsumptionService {
   }
 
   /**
-   * 자재 투입의 BOM 줄 — 오투입 판정이다. BOM 에 없는 품목이면 그 품목을 재생재로 둔 신재의 줄로 받는다(`virginItemId` 는 그때만).
-   */
-  private async componentOf(bomId: bigint, itemId: number): Promise<{ bomComponentId: bigint; virginItemId?: bigint }> {
-    // 같은 품목이 두 줄이면 `sequence_no` 첫 줄 — 품목 유일 제약이 없다(`uq_bom_component` 는 순번 축).
-    const component = await this.prisma.bom_component.findFirst({
-      where: { bom_id: bomId, component_item_id: BigInt(itemId) },
-      orderBy: { sequence_no: 'asc' },
-      select: BOM_COMPONENT_SELECT,
-    });
-    if (component !== null) return { bomComponentId: component.bom_component_id };
-    // ⭐ 오투입 판정은 이것과 출고 귀속(피처 020 FR-021) 둘이다 — 교차 투입은 기록만 한다(§3-3).
-    // ⛔ `component.uom_id` 와 `uomId` 를 대조하지 않는다 — 계약이 두 칸의 관계를 안 적었다(I-10 R-7).
-    const regrind = await regrindComponentOf(this.prisma, bomId, BigInt(itemId));
-    if (regrind === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세에 없는 품목입니다.'));
-    return regrind;
-  }
-
-  /**
    * ③ 축마다 한 번. 없는 참조는 **400 `INVALID`** 다 — 계약이 이 경로에 404 를 선언하지
    * 않았다(§1-1). `P2003` 으로 흘리면 어느 칸인지 못 짚는다.
    * ⛔ `work_order.status_code` 를 안 본다 — 어느 상태에서 투입을 받는지 계약·화면이 침묵한다(§3-2 ⓐ).
@@ -281,19 +225,11 @@ export class MaterialConsumptionService {
     const [workOrder, lot, itemCount, uomCount, enteredUomCount, session, replaced] = await Promise.all([
       this.prisma.work_order.findUnique({
         where: { work_order_id: BigInt(body.workOrderId) },
-        select: {
-          item_id: true,
-          wip_reconcile: true,
-          order_qty: true,
-          work_order_type_code: true,
-          routing_operation_id: true,
-          production_plan: { select: { bom_id: true, bom: { select: { base_qty: true } }, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
-          routing_operation: { select: { process_id: true, routing_id: true, operation_seq: true, material_input_managed: true } },
-        },
+        select: INPUT_WORK_ORDER_SELECT,
       }),
       this.prisma.lot.findUnique({
         where: { lot_id: BigInt(body.lotId) },
-        select: { item_id: true, status_code: true, lot_type_code: true, source_type_code: true, source_id: true, uom_id: true },
+        select: INPUT_LOT_SELECT,
       }),
       this.prisma.item.count({ where: { item_id: BigInt(body.itemId) } }),
       // ⛔ `uom` 은 **존재만** 본다(I-10 R-7).
@@ -318,15 +254,8 @@ export class MaterialConsumptionService {
     if (itemCount === 0) errors.push(field('itemId', ERROR_CODE.INVALID, '없는 품목입니다.'));
     if (uomCount === 0) errors.push(field('uomId', ERROR_CODE.INVALID, '없는 단위입니다.'));
     if (enteredUomCount === 0) errors.push(field('enteredUomId', ERROR_CODE.INVALID, '없는 단위입니다.'));
-    if (lot === null) {
-      errors.push(field('lotId', ERROR_CODE.INVALID, '없는 LOT 입니다.'));
-    } else if (lot.item_id !== BigInt(body.itemId)) {
-      // LOT 과 품목이 갈리면 계보의 출발점이 거짓이 된다(§3-4 ⓓ).
-      errors.push(field('lotId', ERROR_CODE.INVALID, '품목이 다른 LOT 입니다.'));
-    } else if (lot.status_code !== LOT_NORMAL) {
-      // `P-02-03` §5-2 ⌜`NORMAL` → 투입 가능 · 나머지 셋은 ⛔ 차단⌝.
-      errors.push(field('lotId', ERROR_CODE.INVALID, '투입할 수 없는 상태의 LOT 입니다.'));
-    }
+    const lotError = inputLotError(lot, BigInt(body.itemId));
+    if (lotError !== null) errors.push(lotError);
     // 세션은 존재 + **그 W/O 소속**까지 본다 — 읽는 김에 한 줄이고 나중에 푸는 쪽이 완화다(§3-2 ⓑ).
     assertBelongs('workSessionId', session, body.workOrderId, errors, '없는 작업 세션입니다.');
     // 러닝체인지는 같은 W/O 안에서 일어난다 — `P-02-11` R42(§3-14). 체인 중복은 안 본다.
