@@ -5,6 +5,7 @@
  * 않으면 단말 토큰이 같은 번호의 사용자 세션으로 풀린다 — 그 성질을 검사가 직접 친다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
@@ -227,6 +228,22 @@ describe('단말 마스터 (e2e)', () => {
     expect(claims(second.body.token).sub).toBe(id);
   });
 
+  it('⭐ 다른 기기에서 다시 받으면 옛 기기는 「로그인이 필요합니다」 대신 그 시각(공장 현지)을 듣는다(사용자 2026-12-16)', async () => {
+    const { id } = await create(`${PREFIX}-TK3`);
+    // 1분 전에 받은 토큰 — 서명 시각(iat)은 초 단위라 같은 초 안의 재발급과 갈리지 않는다.
+    const jwt = app.get(JwtService);
+    const { iat, exp: _exp, ...claims } = jwt.decode<{ iat: number; exp: number } & Record<string, unknown>>((await issueToken(id)).body.token);
+    const old = await jwt.signAsync({ ...claims, iat: iat - 60 });
+    await issueToken(id);
+    const row = await prisma.terminal.findUniqueOrThrow({ where: { terminal_id: BigInt(id) }, select: { token_issued_at: true, plant: { select: { timezone_code: true } } } });
+    const at = new Intl.DateTimeFormat('sv-SE', { timeZone: row.plant.timezone_code, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(row.token_issued_at as Date);
+
+    const replaced = await request(app.getHttpServer()).get(`/api/mdm/terminals/${id}`).set('Authorization', `Bearer ${old}`).expect(401);
+    expect(replaced.body.errors).toEqual([{ scope: 'screen', code: 'TERMINAL_TOKEN_REISSUED',
+      message: `${at}에 토큰을 다시 받아 이 기기의 등록이 풀렸습니다(${PREFIX}-TK3). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.` }]);
+  });
+
   it('⛔ 단말 토큰을 세션 쿠키로 들이밀 수 없다 — 같은 비밀키로 서명된다', async () => {
     // sub 가 «단말 번호»라, 종류를 안 보면 같은 번호의 «사용자»로 풀린다.
     const { id } = await create(`${PREFIX}-CONFUSE`);
@@ -278,7 +295,9 @@ describe('단말 마스터 (e2e)', () => {
     await read().expect(200);
 
     await put(sameType.headers.etag, { terminalTypeCode: 'TRACKING_SYSTEM' });
-    await read().expect(401);
+    // 발급 없이 세대가 올랐다 — 다시 받은 시각은 까닭이 아니라 싣지 않는다.
+    expect((await read().expect(401)).body.errors).toEqual([{ scope: 'screen', code: 'TERMINAL_TOKEN_REISSUED',
+      message: `단말 토큰이 바뀌어 이 기기의 등록이 풀렸습니다(${PREFIX}-RETYPE). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.` }]);
   });
 
   it('FR-007 MOBILE 등록 확인은 현재 토큰 세대만 기록하고 재발급 뒤 미등록으로 돌아간다', async () => {
@@ -428,7 +447,7 @@ describe('단말 마스터 (e2e)', () => {
     await read(mobile.id, popToken).expect(401);
 
     const nextMobileToken = (await issueToken(mobile.id)).body.token;
-    await read(mobile.id, mobileToken).expect(401);
+    expect((await read(mobile.id, mobileToken).expect(401)).body.errors[0].code).toBe('TERMINAL_TOKEN_REISSUED');
     await read(mobile.id, nextMobileToken).expect(200);
     await request(app.getHttpServer()).get(`/api/mdm/terminals/${mobile.id}/processes`)
       .set('Authorization', `Bearer ${nextMobileToken}`).expect(401);
@@ -637,7 +656,9 @@ describe('단말 마스터 (e2e)', () => {
   });
 
   it('⛔ 중지는 지우지 않는다 — 기록이 참조로 남아 있다', async () => {
-    const { id, etag } = await create(`${PREFIX}-D`);
+    const { id } = await create(`${PREFIX}-D`);
+    const token = (await issueToken(id)).body.token;
+    const { etag } = (await request(app.getHttpServer()).get(`/api/mdm/terminals/${id}`).set('Cookie', cookie).expect(200)).headers;
 
     const off = await request(app.getHttpServer())
       .post(`/api/mdm/terminals/${id}:deactivate`)
@@ -646,6 +667,10 @@ describe('단말 마스터 (e2e)', () => {
       .set('If-Match', etag)
       .expect(200);
     expect(off.body.isActive).toBe(false);
+    // 중지된 단말의 토큰은 「로그인이 필요합니다」 대신 사용 중지를 알린다(사용자 2026-12-16).
+    const stopped = await request(app.getHttpServer()).get(`/api/mdm/terminals/${id}`).set('Authorization', `Bearer ${token}`).expect(401);
+    expect(stopped.body.errors).toEqual([{ scope: 'screen', code: 'TERMINAL_INACTIVE',
+      message: `사용 중지된 단말입니다(${PREFIX}-D). 관리웹 시스템 관리 › 단말 관리에서 사용으로 바꾸세요.` }]);
 
     // 행은 남아 있다 — 상세로 여전히 읽힌다.
     await request(app.getHttpServer())

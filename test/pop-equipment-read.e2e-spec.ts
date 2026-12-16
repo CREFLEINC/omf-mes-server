@@ -61,11 +61,17 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     expect(numbers).toEqual([`${PREFIX}-WO-E2`]);
   });
 
-  it('다른 공장 설비·없는 설비로 W/O 목록을 읽으면 같은 401 이다', async () => {
+  it('다른 공장 설비·없는 설비로 W/O 목록을 읽으면 같은 401 이다 — 옛 설비 번호라 이 단말의 설비와 다시 시작을 알린다(사용자 2026-12-16)', async () => {
+    const stale = (equipmentId: bigint | number) => ({ errors: [{ scope: 'screen', code: 'TERMINAL_EQUIPMENT_STALE',
+      message: `없는 설비(#${equipmentId})로 조회했습니다. 이 단말의 설비는 ${PREFIX}(${PREFIX}-E1)입니다. POP 을 다시 시작하세요.` }] });
     const foreign = await get('/production/work-orders', { open: 'true', plannedEquipmentId: Number(ids.foreign) }).expect(401);
     const missing = await get('/production/work-orders', { open: 'true', plannedEquipmentId: 999_999_999 }).expect(401);
 
-    expect(foreign.body).toEqual(missing.body);
+    expect(foreign.body).toEqual(stale(ids.foreign));
+    expect(missing.body).toEqual(stale(999_999_999));
+    // 설비 이름은 기준정보 값이라 번역 표가 아니라 요청 언어의 이름을 넣는다.
+    const vi = await get('/production/work-orders', { open: 'true', plannedEquipmentId: 999_999_999 }).set('Accept-Language', 'vi').expect(401);
+    expect(vi.body.errors[0].message).toBe('Đã tra cứu bằng thiết bị không tồn tại (#999999999). Thiết bị của máy này là Máy ép 1 (POPEQRD-E1). Hãy khởi động lại POP.');
   });
 
   it('베트남어 이름 — W/O 목록 · 단말 정보 · 단말 공정이 공정 · 설비의 베트남어 이름을 싣고, 이름을 안 넣은 설비는 null 이다', async () => {

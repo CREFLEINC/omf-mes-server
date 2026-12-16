@@ -116,6 +116,11 @@ export const ERROR_CODE = {
   REPLENISHMENT_RUN_TIME_PASSED: 'REPLENISHMENT_RUN_TIME_PASSED',
   MOBILE_RELEASE_NOT_FOUND: 'MOBILE_RELEASE_NOT_FOUND',
   POP_RELEASE_NOT_FOUND: 'POP_RELEASE_NOT_FOUND',
+  // 단말 401 의 까닭 — 「로그인이 필요합니다」 하나로는 현장이 할 일을 모른다(사용자 결정 2026-12-16).
+  //   토큰을 다른 기기에서 다시 받았다(이 기기 등록이 풀렸다) · 단말을 사용 중지했다 · POP 이 없는 설비로 물었다.
+  TERMINAL_TOKEN_REISSUED: 'TERMINAL_TOKEN_REISSUED',
+  TERMINAL_INACTIVE: 'TERMINAL_INACTIVE',
+  TERMINAL_EQUIPMENT_STALE: 'TERMINAL_EQUIPMENT_STALE',
 } as const;
 
 /** 계약에 없는 응답이라 봉투만 맞춰 내보내는 자리. 근거: 계약에 5xx 정의가 없다. */
