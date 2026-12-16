@@ -10,6 +10,7 @@ import {
   one,
 } from "../../common/errors";
 import { assertUpdated } from "../../common/optimistic-lock";
+import { assertProcessInPlant } from "../../mdm/process/process-plant";
 import { readCollectionChannelWithin } from "./collection-channel-query.service";
 import { CollectionChannelView, collectionChannelView } from "./collection-channel-view";
 import { CollectionChannelWriteContext } from "./collection-channel-write-context";
@@ -47,6 +48,11 @@ export class CollectionChannelUpdateService {
     if (locked.channel_key === null) throw new Error("Missing required collection channel key");
     assertUpdated(locked.version_no === version ? 1 : 0, "user");
     const references = await resolveReferences(tx, checked);
+    if (checked.processId != null) {
+      // 채널의 공정은 설비 공장의 것이어야 한다(사용자 결정 2026-12-16).
+      const equipment = await tx.equipment.findUnique({ where: { equipment_id: locked.equipment_id }, select: { plant_id: true } });
+      await assertProcessInPlant(tx, checked.processId, equipment?.plant_id);
+    }
     const itemId = checked.itemId === undefined ? locked.item_id : checked.itemId;
     const processId = checked.processId === undefined ? locked.process_id : checked.processId;
     await assertNotDuplicate(tx, locked, itemId, processId);

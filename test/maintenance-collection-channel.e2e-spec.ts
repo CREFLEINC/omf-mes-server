@@ -447,6 +447,34 @@ describe("수집 채널 (e2e)", () => {
     ]);
   });
 
+  it("설비 공장이 아닌 공정은 등록·수정 모두 400 processId INVALID다 (사용자 결정 2026-12-16)", async () => {
+    const base = await prisma.plant.findUniqueOrThrow({
+      where: { plant_id: (await prisma.equipment.findUniqueOrThrow({ where: { equipment_id: equipmentId } })).plant_id },
+    });
+    const other = await prisma.plant.create({
+      data: { legal_entity_id: base.legal_entity_id, plant_code: `${PREFIX}-OTHER`, plant_name: "다른 공장", timezone_code: base.timezone_code },
+    });
+    const foreign = await prisma.process.create({
+      data: { plant_id: other.plant_id, process_code: `${PREFIX}-PX`, process_name: "다른 공장 공정", process_type_code: "MOLDING" },
+    });
+    const rejected = await postChannel(
+      { equipmentId, channelKey: `${PREFIX}.XP`, processId: Number(foreign.process_id) },
+      randomUUID(),
+      cookie,
+    ).expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: "processId", code: "INVALID" })]);
+
+    const created = await postChannel({ equipmentId, channelKey: `${PREFIX}.XP2` }, randomUUID(), cookie).expect(201);
+    const updated = await putChannel(
+      created.body.collectionChannelId,
+      { processId: Number(foreign.process_id) },
+      "1",
+      randomUUID(),
+      cookie,
+    ).expect(400);
+    expect(updated.body.errors).toEqual([expect.objectContaining({ field: "processId", code: "INVALID" })]);
+  });
+
   it("단위 없는 채널 PUT은 연결·재생·빈 수정·null 해제를 version별로 보존한다", async () => {
     const body = { signalName: "", inspectionItemId: oldSpecId, isActive: true };
     const idempotencyKey = randomUUID();
@@ -607,6 +635,7 @@ describe("수집 채널 (e2e)", () => {
     await prisma.inspection_plan.deleteMany({ where: { inspection_plan_code: `${PREFIX}-PLAN` } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-OTHER` } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     const users = await prisma.app_user.findMany({
       where: { login_id: { in: [LOGIN_ID, NO_PERMISSION_LOGIN_ID] } },

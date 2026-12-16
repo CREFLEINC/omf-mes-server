@@ -18,7 +18,9 @@ describe("CollectionChannelUpdateService", () => {
     uom: { findUnique: findUom },
     inspection_item_spec: { findUnique: findInspectionItem },
     item: { findUnique: findItem },
-    process: { findUnique: findProcess },
+    // 공정이 설비 공장의 것인지 본다(사용자 결정 2026-12-16) — 여기서는 같은 공장이다.
+    process: { findUnique: findProcess, findMany: async () => [] },
+    equipment: { findUnique: async () => ({ plant_id: 1n }) },
     collection_channel: { findFirst: findDuplicate, updateMany },
   } as unknown as Prisma.TransactionClient;
   const context: CollectionChannelWriteContext = {

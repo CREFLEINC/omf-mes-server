@@ -6,6 +6,7 @@ import { optionalDate, toDateString } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertProcessInPlant } from '../../mdm/process/process-plant';
 import {
   EffectiveView,
   PolicyCode,
@@ -132,6 +133,7 @@ export class OperationPolicyService {
     assertScope(code, input);
     assertValues(code, input);
     await assertReferenced(this.prisma, code, input.plantId, input.valueText);
+    await assertProcessInPlant(this.prisma, input.processId, input.plantId);
 
     return view(
       await this.prisma.operation_policy.create({

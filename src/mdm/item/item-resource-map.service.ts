@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
+import { OTHER_PLANT_PROCESS } from '../process/process-plant';
 
 /** 계약 `ItemResourceMap` 과 동형. 이름 칸은 화면이 목록마다 따로 풀지 않게 함께 싣는다. */
 export interface ItemResourceMapView {
@@ -200,12 +201,16 @@ export class ItemResourceMapService {
     }
     const [item, process, equipment, mold] = await Promise.all([
       checkItem ? this.prisma.item.findUnique({ where: { item_id: target.itemId }, select: { item_id: true } }) : true,
-      target.processId === null ? true : this.prisma.process.findUnique({ where: { process_id: target.processId }, select: { process_id: true } }),
+      target.processId === null ? true : this.prisma.process.findUnique({ where: { process_id: target.processId }, select: { plant_id: true } }),
       target.equipmentId === null ? null : this.prisma.equipment.findUnique({ where: { equipment_id: target.equipmentId }, select: { plant_id: true } }),
       target.moldId === null ? null : this.prisma.mold.findUnique({ where: { mold_id: target.moldId }, select: { plant_id: true } }),
     ]);
     if (!item) errors.push(fieldError('itemId', ERROR_CODE.INVALID, '없는 품목입니다.'));
     if (!process) errors.push(fieldError('processId', ERROR_CODE.INVALID, '없는 공정입니다.'));
+    // 공정은 공장 하나에 속한다(사용자 결정 2026-12-16). 공장이 빈 공정은 NOT NULL 전까지 지나간다(`process-plant.ts`).
+    if (typeof process === 'object' && process?.plant_id != null && process.plant_id !== target.plantId) {
+      errors.push(fieldError('processId', ERROR_CODE.INVALID, OTHER_PLANT_PROCESS));
+    }
     if (target.equipmentId !== null && equipment?.plant_id !== target.plantId) {
       errors.push(fieldError('equipmentId', ERROR_CODE.INVALID, '이 공장의 설비가 아닙니다.'));
     }

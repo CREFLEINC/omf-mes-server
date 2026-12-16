@@ -193,6 +193,19 @@ describe('운영 정책 (e2e)', () => {
     expect(with_).toMatchObject({ resolved: true, valueNumeric: 2.5, matchedScopeCode: 'PROCESS' });
   });
 
+  it('⛔ 공장 범위 정책에 다른 공장 공정을 걸면 400 processId INVALID 다 (사용자 결정 2026-12-16)', async () => {
+    const base = await prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId } });
+    const other = await prisma.plant.create({
+      data: { legal_entity_id: base.legal_entity_id, plant_code: `${PREFIX}-OTHER`, plant_name: '다른 공장', timezone_code: base.timezone_code },
+    });
+    const foreign = await prisma.process.create({
+      data: { plant_id: other.plant_id, process_code: `${PREFIX}-PX`, process_name: '다른 공장 공정', process_type_code: 'MACHINING' },
+    });
+    const rejected = await post({ policyCode: 'SHOT_CONVERSION_RATIO', valueNumeric: 2, plantId, processId: Number(foreign.process_id) })
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'processId', code: 'INVALID' })]);
+  });
+
   it('⭐ 맞는 정책이 없으면 resolved 가 거짓이고 값이 비어 있다', async () => {
     const none = await effective(`policyCode=PRECHECK_CONTROL_LEVEL&plantId=${plantId}`);
     expect(none).toEqual({
@@ -384,6 +397,7 @@ describe('운영 정책 (e2e)', () => {
       },
     });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-OTHER` } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });

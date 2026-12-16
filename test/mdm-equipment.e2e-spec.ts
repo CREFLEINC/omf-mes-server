@@ -413,6 +413,30 @@ describe('설비 마스터 (e2e)', () => {
     expect(await codeOf(null)).toBe('EQ-0006');
   });
 
+  it('⛔ 다른 공장 공정은 걸 수 없다 — 등록·수정 모두 400 processId INVALID (사용자 결정 2026-12-16)', async () => {
+    const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
+    const other = await prisma.plant.create({
+      data: { legal_entity_id: base.legal_entity_id, plant_code: `${PREFIX}-OTHER`, plant_name: PREFIX, timezone_code: base.timezone_code },
+    });
+    const process = await prisma.process.create({
+      data: { plant_id: other.plant_id, process_code: `${PREFIX}-PX`, process_name: '다른공장공정', process_type_code: 'MACHINING' },
+    });
+    const processId = Number(process.process_id);
+
+    const created = await request(app.getHttpServer())
+      .post('/api/mdm/equipments').set('Cookie', cookie).set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-XP`, { processId }))
+      .expect(400);
+    expect(created.body.errors).toEqual([expect.objectContaining({ field: 'processId', code: 'INVALID' })]);
+
+    const { id, etag } = await create(`${PREFIX}-XP2`);
+    const updated = await request(app.getHttpServer())
+      .put(`/api/mdm/equipments/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', etag)
+      .send(updateBody(`${PREFIX}-XP2`, { processId }))
+      .expect(400);
+    expect(updated.body.errors).toEqual([expect.objectContaining({ field: 'processId', code: 'INVALID' })]);
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   function updateBody(equipmentCode: string, extra: Record<string, unknown> = {}): object {
@@ -489,6 +513,8 @@ describe('설비 마스터 (e2e)', () => {
     // 코드 자동 부여 시험의 공장 — 서버가 매긴 코드는 접두어가 없다.
     await prisma.equipment.deleteMany({ where: { plant: { plant_code: `${PREFIX}-AUTO` } } });
     await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-AUTO` } });
+    await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-OTHER` } });
     await prisma.production_line.deleteMany({
       where: { line_code: { startsWith: PREFIX }, NOT: { parent_line_id: null } },
     });

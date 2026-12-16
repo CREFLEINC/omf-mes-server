@@ -9,6 +9,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../comm
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { OTHER_PLANT_PROCESS, otherPlantProcessIds } from '../process/process-plant';
 import { oaPlantIds } from '../../core/inspection-sheet';
 import { accessibleScreenCodes } from './terminal-accessible-screens';
 import {
@@ -233,6 +234,8 @@ export class TerminalService {
     // 생략하면 지금 값을 둔다. 유형을 POP 밖으로 바꾸면 함께 끈다 — 공정 구성은 POP 만 뜻이 있다.
     const anyProcess = input.isAnyProcess ?? ((current?.is_any_process ?? false) && input.terminalTypeCode === POP_TYPE);
     assertAnyProcess(input.terminalTypeCode, anyProcess);
+    // 고른 공정은 단말 공장의 것이어야 한다(사용자 결정 2026-12-16) — 「어디서든」은 아래에서 새 공장 공정으로 다시 채운다.
+    if (!anyProcess) await this.assertProcessesInPlant(terminalId, input.plantId);
     // 유형이 바뀌면 옛 토큰을 끊는다 — 토큰에 유형이 없고 요청마다 행의 유형으로 판정하므로, 두면 옛 기기가 새 유형의 권한을 얻는다.
     //   읽은 뒤 바뀐 유형은 아래 version_no 조건이 0행으로 막는다.
     const typeChanged = current !== null && current.terminal_type_code !== input.terminalTypeCode;
@@ -397,11 +400,17 @@ export class TerminalService {
   ): Promise<{ items: TerminalProcessView[]; versionNo: number }> {
     assertProcesses(items);
     const target = await this.prisma.terminal.findUnique({
-      where: { terminal_id: terminalId }, select: { is_any_process: true },
+      where: { terminal_id: terminalId }, select: { is_any_process: true, plant_id: true },
     });
     if (target?.is_any_process) {
       throw one(field('isAnyProcess', ERROR_CODE.INVALID,
         '어디서든 사용 가능한 단말은 공정을 고르지 않습니다. 끈 뒤에 공정을 고르세요.'));
+    }
+    if (target) {
+      const other = await otherPlantProcessIds(this.prisma, items.map((item) => item.processId), target.plant_id);
+      const errors = items.flatMap((item, index) =>
+        other.has(BigInt(item.processId)) ? [field(`items[${index}].processId`, ERROR_CODE.INVALID, OTHER_PLANT_PROCESS)] : []);
+      if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -431,6 +440,13 @@ export class TerminalService {
     });
 
     return this.listProcesses(terminalId);
+  }
+
+  private async assertProcessesInPlant(terminalId: number, plantId: number): Promise<void> {
+    const assigned = await this.prisma.terminal_process.findMany({ where: { terminal_id: terminalId }, select: { process_id: true } });
+    const other = await otherPlantProcessIds(this.prisma, assigned.map((row) => row.process_id), plantId);
+    if (other.size === 0) return;
+    throw one(field('plantId', ERROR_CODE.INVALID, '다른 공장 공정이 배정된 단말입니다. 공정 구성을 먼저 바꾸세요.'));
   }
 
   /**
@@ -553,11 +569,20 @@ function assertAnyProcess(terminalTypeCode: string, isAnyProcess: boolean | unde
  * (`mdm.assign_process_to_any_process_terminals`)가 같은 줄을 더한다.
  */
 async function assignAllProcesses(tx: Prisma.TransactionClient, terminalId: bigint): Promise<void> {
+  // 「어디서든」도 자기 공장 공정만이다(사용자 결정 2026-12-16) — 공장을 옮긴 단말에 남은 옛 공장 줄을 걷는다.
+  // 공장이 빈 공정은 NOT NULL 전까지 함께 채운다(`process-plant.ts`).
+  await tx.$executeRaw`
+    DELETE FROM mdm.terminal_process tp
+     USING mdm.process p, mdm.terminal t
+     WHERE tp.terminal_id = ${terminalId} AND p.process_id = tp.process_id AND t.terminal_id = tp.terminal_id
+       AND p.plant_id <> t.plant_id`;
   await tx.$executeRaw`
     INSERT INTO mdm.terminal_process (terminal_id, process_id,
       can_start_work, can_complete_work, can_input_material, can_input_result, can_input_inspection,
       can_print_label, can_cancel_input, can_return_material, can_close_work_order)
-    SELECT ${terminalId}, process_id, true, true, true, true, true, true, true, true, true FROM mdm.process
+    SELECT ${terminalId}, p.process_id, true, true, true, true, true, true, true, true, true
+      FROM mdm.process p JOIN mdm.terminal t ON t.terminal_id = ${terminalId}
+     WHERE p.plant_id = t.plant_id OR p.plant_id IS NULL
     ON CONFLICT (terminal_id, process_id) DO UPDATE SET
       can_start_work = true, can_complete_work = true, can_input_material = true, can_input_result = true,
       can_input_inspection = true, can_print_label = true, can_cancel_input = true,
