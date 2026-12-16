@@ -1,7 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
+import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
@@ -201,13 +201,6 @@ export async function assertTerminalReadScope(
     });
     if (!row) throw denied();
   };
-  const plantEquipment = async (value: unknown): Promise<void> => {
-    const id = positiveId(value);
-    const row = id === null ? null : await prisma.equipment.findFirst({
-      where: { equipment_id: id, plant_id: plantId }, select: { equipment_id: true },
-    });
-    if (!row) throw denied();
-  };
   const ownLot = async (value: unknown): Promise<void> => {
     const id = positiveId(value);
     const row = id === null ? null : await prisma.lot.findFirst({
@@ -240,8 +233,7 @@ export async function assertTerminalReadScope(
         // 작업 이력(P-02-17 · 사용자 결정 2026-12-09) — 기간 안에 마감된 W/O 와 진행 중 W/O. 기간(92일 이하)·공정 매핑 범위는 목록 서비스가 건다.
         const workHistory = query.workHistory === 'true';
         if (query.open !== 'true' && !plannedRework && !recentFinished && !returnableClosed && !workHistory) throw denied();
-        // 설비를 걸면 단말 공장의 설비여야 한다 — 옆 설비의 W/O 도 찾는다(장부 P-123). 없는 설비와 남의 공장 설비는 같은 401 이다.
-        if (query.plannedEquipmentId !== undefined) await plantEquipment(query.plannedEquipmentId);
+        if (query.plannedEquipmentId !== undefined) await listEquipment(prisma, terminal, query.plannedEquipmentId, messageLocale(request.headers['accept-language']));
         // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
         //   `fieldReturn=true` 인 반납 처리의 「진행 중」(open=true · 유형 없음)·「마감 · 최종 마감 전」은 「반납 가능」 단말이면 공장 전체다
         //   (반납은 단말 기능 · 피처 020 계약 §7). 붙이지 않은 목록은 위 범위 그대로다.
@@ -425,6 +417,27 @@ function positiveId(value: unknown): bigint | null {
 
 function nonempty(value: unknown): boolean {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * POP W/O 목록의 설비 — 단말 공장의 설비여야 한다(옆 설비의 W/O 도 찾는다 · 장부 P-123).
+ * 없는 설비는 POP 이 옛 설비 번호를 들고 있는 것이다 — 설비를 다시 넣으면 번호가 바뀐다(현장 2026-12-16 POP-INJ-028).
+ * 그래서 「범위 밖」 대신 이 단말의 지금 설비와 할 일(다시 시작)을 알린다. 남의 공장 설비도 이 공장에는 없는 설비라 같은 401 이다.
+ */
+async function listEquipment(prisma: PrismaService, terminal: TerminalContext, value: unknown, locale: MessageLocale): Promise<void> {
+  const id = positiveId(value);
+  if (id === null) throw denied();
+  const row = await prisma.equipment.findFirst({ where: { equipment_id: id, plant_id: terminal.plantId }, select: { equipment_id: true } });
+  if (row) return;
+  const own = terminal.equipmentId === null ? null : await prisma.equipment.findUnique({
+    where: { equipment_id: terminal.equipmentId }, select: { equipment_code: true, equipment_name: true, name_vi: true },
+  });
+  // 문장은 나가는 길에서 번역되지만 설비 이름은 기준정보 값이라 표로 바꿀 수 없다 — 요청 언어의 이름을 넣는다.
+  const name = own === null ? null : locale === 'vi' ? own.name_vi ?? own.equipment_name : own.equipment_name;
+  const message = own === null
+    ? `없는 설비(#${id})로 조회했습니다. POP 을 다시 시작하세요.`
+    : `없는 설비(#${id})로 조회했습니다. 이 단말의 설비는 ${name}(${own.equipment_code})입니다. POP 을 다시 시작하세요.`;
+  throw new ContractException(HttpStatus.UNAUTHORIZED, [{ scope: 'screen', code: ERROR_CODE.TERMINAL_EQUIPMENT_STALE, message }]);
 }
 
 function denied(): ContractException {

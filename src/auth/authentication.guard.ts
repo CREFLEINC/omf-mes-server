@@ -25,7 +25,7 @@ import { TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope } from './te
 import { TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope } from './terminal-material-lot-scope';
 import { TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope } from './terminal-material-return-scope';
 import { TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope } from './terminal-inspection-sheet-scope';
-import { bearerToken, resolveTerminalContext } from './terminal-token';
+import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_TRACKING_SYSTEM_OPERATIONS } from './terminal-tracking-system-scope';
 import { TERMINAL_WORK_OPERATIONS, assertTerminalWorkScope } from './terminal-work-scope';
 import { TERMINAL_MOBILE_RELEASE_OPERATIONS, assertTerminalMobileReleaseScope } from './terminal-mobile-release-scope';
@@ -82,7 +82,7 @@ export class AuthenticationGuard implements CanActivate {
         terminal = await this.resolveTerminal(request);
       } catch (error) {
         if (!(error instanceof ContractException)) throw error;
-        throw loginRequired();
+        throw terminalRejection(error);
       }
       const pathId = request.params.terminalId;
       const ownPathId = typeof pathId === 'string' && /^[1-9]\d*$/.test(pathId)
@@ -104,7 +104,7 @@ export class AuthenticationGuard implements CanActivate {
         terminal = await this.resolveTerminal(request);
       } catch (error) {
         if (!(error instanceof ContractException)) throw error;
-        throw loginRequired();
+        throw terminalRejection(error);
       }
       if (!terminal || !['MOBILE', 'POP'].includes(terminal.terminalTypeCode)
         || terminal.tokenVersion === undefined) throw loginRequired();
@@ -141,7 +141,7 @@ export class AuthenticationGuard implements CanActivate {
       terminal = await this.resolveTerminal(request);
     } catch (error) {
       if (!(error instanceof ContractException)) throw error;
-      throw loginRequired();
+      throw terminalRejection(error);
     }
     if (!terminal) throw loginRequired();
     if (!(terminalTypes as readonly string[]).includes(terminal.terminalTypeCode)) {
@@ -168,6 +168,11 @@ export class AuthenticationGuard implements CanActivate {
     attachTerminal(request, terminal);
     return true;
   }
+}
+
+/** 서명은 맞는데 단말 사정(다른 기기에서 재발급 · 사용 중지)으로 끊긴 토큰은 그 까닭을, 그 밖은 「로그인이 필요합니다」를 낸다. */
+function terminalRejection(error: ContractException): ContractException {
+  return error instanceof TerminalTokenRejected ? error.screen : loginRequired();
 }
 
 export function loginRequired(): ContractException {

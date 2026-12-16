@@ -6419,7 +6419,7 @@
      },
      "code": {
       "type": "string",
-      "description": "REQUIRED · RANGE · PAIR · PERMISSION_DENIED · STATE_LOCKED · NOT_YOUR_TURN · ROUTE_NOT_FOUND · ROUTE_AMBIGUOUS · APPROVER_TYPE_NOT_SUPPORTED 등. STATE_LOCKED 계열은 재로드해도 풀리지 않는다 — 재로드로 풀리는 저장 충돌(409)과 구분한다(공유계약 G-1)",
+      "description": "REQUIRED · RANGE · PAIR · PERMISSION_DENIED · STATE_LOCKED · NOT_YOUR_TURN · ROUTE_NOT_FOUND · ROUTE_AMBIGUOUS · APPROVER_TYPE_NOT_SUPPORTED 등. 단말 토큰의 401 은 까닭을 코드로 가른다(모든 단말 경로 공통 · 사용자 결정 2026-12-16): TERMINAL_TOKEN_REISSUED(다른 기기에서 토큰을 다시 받아 이 기기 등록이 풀렸다 · 문구에 발급 시각) · TERMINAL_INACTIVE(사용 중지된 단말) · TERMINAL_EQUIPMENT_STALE(POP W/O 목록을 없는 설비로 물었다 · 다시 시작). 서명이 틀린 토큰은 PERMISSION_DENIED 「로그인이 필요합니다」 그대로다. STATE_LOCKED 계열은 재로드해도 풀리지 않는다 — 재로드로 풀리는 저장 충돌(409)과 구분한다(공유계약 G-1)",
       "example": "NOT_YOUR_TURN"
      },
      "uniqueScope": {

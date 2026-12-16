@@ -22,7 +22,7 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
   const terminal = {
     terminal_id: 7n, terminal_code: 'FR004-DEVICE-01', plant_id: options.plantId ?? 3n,
     terminal_type_code: type, equipment_id: 5n,
-    is_active: options.active ?? true, token_version: options.version ?? 2,
+    is_active: options.active ?? true, token_version: options.version ?? 2, token_issued_at: null,
   };
   const prisma = {
     terminal: { findUnique: jest.fn().mockResolvedValue(terminal) },
@@ -30,7 +30,8 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
     // 「반납 가능」 매핑은 없다(findFirst null) — 마감 ∧ 최종 마감 전 W/O 읽기(피처 020 계약 §7)는 열리지 않는다.
     terminal_process: { findMany: jest.fn().mockResolvedValue([{ process_id: 13n }]), findFirst: jest.fn().mockResolvedValue(null) },
     worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 19n }) },
-    equipment: { findFirst: jest.fn().mockResolvedValue({ equipment_id: 5n }) },
+    equipment: { findFirst: jest.fn().mockResolvedValue({ equipment_id: 5n }),
+      findUnique: jest.fn().mockResolvedValue({ equipment_code: 'EQ-5', equipment_name: '사출기 5호기', name_vi: null }) },
     warehouse: { findFirst: jest.fn().mockResolvedValue({ warehouse_id: 29n }) },
     mold: { findFirst: jest.fn().mockResolvedValue({ mold_id: 31n }) },
     location: { findFirst: jest.fn().mockResolvedValue({ location_id: 37n }) },

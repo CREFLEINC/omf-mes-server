@@ -7,7 +7,7 @@ const popWithoutEquipment = { ...pop, equipmentId: null };
 const KEY = 'GET /production/work-orders';
 
 function request(query: Record<string, unknown>): Request {
-  return { query, params: {} } as unknown as Request;
+  return { query, params: {}, headers: {} } as unknown as Request;
 }
 
 /** 공장 3 의 설비는 5·6 이고, 7 은 다른 공장 설비다. */
@@ -15,6 +15,7 @@ const prisma = {
   equipment: {
     findFirst: ({ where }: { where: { equipment_id: bigint; plant_id: bigint } }) =>
       Promise.resolve(where.plant_id === 3n && [5n, 6n].includes(where.equipment_id) ? { equipment_id: where.equipment_id } : null),
+    findUnique: () => Promise.resolve({ equipment_code: 'EQ-5', equipment_name: '사출기 5호기', name_vi: null }),
   },
 };
 
@@ -34,8 +35,13 @@ describe('POP MES W/O 목록 범위', () => {
   });
 
   it('다른 공장 설비·없는 설비·형식이 틀린 id(중복 키·int64 초과 포함)는 같은 401 이다', async () => {
-    await expect(read(pop, { open: 'true', plannedEquipmentId: '7' })).rejects.toMatchObject({ status: 401 });
-    await expect(read(pop, { open: 'true', plannedEquipmentId: '999' })).rejects.toMatchObject({ status: 401 });
+    // 공장에 없는 설비는 옛 설비 번호다 — 이 단말의 설비와 다시 시작을 알린다(사용자 2026-12-16).
+    const stale = (id: string) => ({ status: 401, errors: [{ scope: 'screen', code: 'TERMINAL_EQUIPMENT_STALE',
+      message: `없는 설비(#${id})로 조회했습니다. 이 단말의 설비는 사출기 5호기(EQ-5)입니다. POP 을 다시 시작하세요.` }] });
+    await expect(read(pop, { open: 'true', plannedEquipmentId: '7' })).rejects.toMatchObject(stale('7'));
+    await expect(read(pop, { open: 'true', plannedEquipmentId: '999' })).rejects.toMatchObject(stale('999'));
+    await expect(read(popWithoutEquipment, { open: 'true', plannedEquipmentId: '999' })).rejects.toMatchObject({ errors: [{
+      code: 'TERMINAL_EQUIPMENT_STALE', message: '없는 설비(#999)로 조회했습니다. POP 을 다시 시작하세요.' }] });
     await expect(read(pop, { open: 'true', plannedEquipmentId: 'x' })).rejects.toMatchObject({ status: 401 });
     await expect(read(pop, { open: 'true', plannedEquipmentId: ['5', '6'] })).rejects.toMatchObject({ status: 401 });
     await expect(read(pop, { open: 'true', plannedEquipmentId: '9223372036854775808' })).rejects.toMatchObject({ status: 401 });

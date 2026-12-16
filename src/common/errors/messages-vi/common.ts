@@ -14,6 +14,16 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
   // 단말
   '단말 인증 범위 밖입니다.': 'Máy này không được phép dùng chức năng này.',
   '단말 토큰이 유효하지 않습니다 — 재발급이 필요합니다.': 'Token của máy này không hợp lệ. Cần cấp lại.',
+  '{0}에 토큰을 다시 받아 이 기기의 등록이 풀렸습니다({1}). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.':
+    'Token đã được cấp lại lúc {0} nên máy này đã bị hủy đăng ký ({1}). Hãy lấy token mới trên Web quản trị rồi đăng ký máy lại.',
+  '단말 토큰이 바뀌어 이 기기의 등록이 풀렸습니다({0}). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.':
+    'Token của máy đã thay đổi nên máy này đã bị hủy đăng ký ({0}). Hãy lấy token mới trên Web quản trị rồi đăng ký máy lại.',
+  '사용 중지된 단말입니다({0}). 관리웹 시스템 관리 › 단말 관리에서 사용으로 바꾸세요.':
+    'Máy này đã ngừng sử dụng ({0}). Hãy chuyển sang sử dụng ở Hệ thống › Quản lý thiết bị đầu cuối trên Web quản trị.',
+  '없는 설비(#{0})로 조회했습니다. POP 을 다시 시작하세요.':
+    'Đã tra cứu bằng thiết bị không tồn tại (#{0}). Hãy khởi động lại POP.',
+  '없는 설비(#{0})로 조회했습니다. 이 단말의 설비는 {1}({2})입니다. POP 을 다시 시작하세요.':
+    'Đã tra cứu bằng thiết bị không tồn tại (#{0}). Thiết bị của máy này là {1} ({2}). Hãy khởi động lại POP.',
   '이 기기에 지정된 창고의 자재만 위치를 옮길 수 있습니다.': 'Chỉ chuyển được vị trí của vật tư thuộc kho đã gán cho máy này.',
   '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.': 'W/O này đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
   '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.': 'W/O này đã đóng. Hãy làm mới danh sách W/O để kiểm tra.',

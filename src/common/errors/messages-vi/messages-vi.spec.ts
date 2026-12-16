@@ -72,6 +72,8 @@ describe('베트남어 문구 표', () => {
       '확정된 출하라 취소를 요청할 수 없습니다 — 확정 취소 경로가 없습니다.',
       '이 지시서의 출고 창고에 없는 LOT 입니다. LOT 이 있는 창고: 없음',
       'LOT L-9: 남은 피킹분이 없습니다(아직 피킹하지 않았거나 이미 출하에 썼습니다). 모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 피킹하거나, 피킹된 LOT 으로 배분을 바꾸세요.',
+      '2026-12-16 15:25에 토큰을 다시 받아 이 기기의 등록이 풀렸습니다(POP-ASM-001). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.',
+      '없는 설비(#24)로 조회했습니다. 이 단말의 설비는 IM-28(E-01-2605-002)입니다. POP 을 다시 시작하세요.',
     ];
 
     const translated = composed.map((message) => translateMessage(message, 'vi'));
@@ -88,6 +90,7 @@ describe('베트남어 문구 표', () => {
     );
     expect(translated[14]).toBe('Dòng 1·3 chưa lấy hàng xong. Hãy lấy hàng xong rồi thực hiện bỏ qua kiểm tra.');
     expect(translated[16]).toBe('Lô xuất hàng đã xác nhận nên không thể yêu cầu hủy. Không có cách hủy xác nhận.');
+    expect(translated[19]).toBe('Token đã được cấp lại lúc 2026-12-16 15:25 nên máy này đã bị hủy đăng ký (POP-ASM-001). Hãy lấy token mới trên Web quản trị rồi đăng ký máy lại.');
     expect(translated[17]).toBe('LOT này không có ở kho xuất của lệnh xuất hàng này. Kho đang có LOT: không có');
   });
 

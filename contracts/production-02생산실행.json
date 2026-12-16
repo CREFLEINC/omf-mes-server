@@ -5399,7 +5399,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. POP 이 단말 공장에 없는 설비(plannedEquipmentId)로 물으면 401 TERMINAL_EQUIPMENT_STALE 이다 — 옛 설비 번호라 이 단말의 지금 설비와 다시 시작을 알린다(다른 공장 설비도 같은 응답 · 사용자 결정 2026-12-16)",
       "content": {
        "application/json": {
         "schema": {
