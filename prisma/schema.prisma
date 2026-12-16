@@ -2554,6 +2554,8 @@ model shift {
   end_time                       DateTime                         @db.Time(6)
   crosses_midnight               Boolean                          @default(false)
   is_active                      Boolean                          @default(true)
+  /// 공정 유형(공통코드 PROCESS_TYPE) — 비우면 공통 교대
+  process_type_code              String?                          @db.VarChar(50)
   created_at                     DateTime                         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                     BigInt?
   updated_at                     DateTime                         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
