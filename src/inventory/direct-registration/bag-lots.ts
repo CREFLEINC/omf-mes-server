@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 
@@ -23,4 +25,20 @@ export function batchLotCountErrors(lotCount: number): ErrorItem[] {
   if (lotCount <= BAG_LOT_BATCH_MAX) return [];
   return [field('lines', ERROR_CODE.RANGE,
     `이 묶음이 만들 LOT 이 ${lotCount.toLocaleString('en-US')}개입니다 — 한 묶음은 ${BAG_LOT_BATCH_MAX.toLocaleString('en-US')}개까지입니다. 묶음을 나눠 올리세요.`)];
+}
+
+export interface LotPiece {
+  qty: Prisma.Decimal;
+  packageUomId: bigint | null;
+  packageCount: number | null;
+  qtyPerPackage: Prisma.Decimal | null;
+}
+
+/** 반영이 만들 LOT 들 — 봉지로 나누는 줄은 「봉지 1 × 포장당 수량」 LOT 을 포장 수만큼, 나머지는 줄 그대로 하나. */
+export function lotPiecesOf(line: LotPiece & { lotCount: number }): LotPiece[] {
+  if (line.lotCount === 1) {
+    return [{ qty: line.qty, packageUomId: line.packageUomId, packageCount: line.packageCount, qtyPerPackage: line.qtyPerPackage }];
+  }
+  const bag = line.qtyPerPackage as Prisma.Decimal;
+  return Array.from({ length: line.lotCount }, () => ({ qty: bag, packageUomId: line.packageUomId, packageCount: 1, qtyPerPackage: bag }));
 }
