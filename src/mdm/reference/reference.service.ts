@@ -4,7 +4,7 @@ import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceQuery, filter, referencePage, referenceWhere } from '../../common/master';
 import { SHIFT_INCLUDE, shiftView } from '../shift/shift.service';
-import { shiftsForProcessTypeWhere } from '../shift/shift-process-type';
+import { shiftsForProcessTypesWhere } from '../shift/shift-process-type';
 
 /**
  * 조회 전용 기준정보 7종. 계약이 이들에 **403 을 선언하지 않았다** — 다른 화면이
@@ -175,7 +175,10 @@ export class ReferenceService {
     );
   }
 
-  /** `processTypeCode` 를 주면 그 공정 유형에 쓰는 교대만 — 유형 교대가 있는 공장은 그것만, 없는 공장은 공통 교대(사용자 결정 2026-12-16). */
+  /**
+   * `processTypeCode`(쉼표로 여럿)를 주면 그 공정 유형에 쓰는 교대만 — 유형 교대가 있는 공장은 그것만, 없는 공장은 공통 교대(사용자 결정 2026-12-16).
+   * POP 단말은 정책이 단말 공정들의 유형을 채운다(`terminal-read-policy.ts`).
+   */
   async shifts(query: ReferenceQuery & { plantId?: number; processTypeCode?: string }): Promise<PagedResponse<unknown>> {
     const page = referencePage(query);
     const where = referenceWhere(
@@ -183,7 +186,7 @@ export class ReferenceService {
       { code: 'shift_code', name: 'shift_name' },
       {
         ...filter('plant_id', query.plantId),
-        ...(query.processTypeCode === undefined ? {} : { AND: [shiftsForProcessTypeWhere(query.processTypeCode)] }),
+        AND: [shiftsForProcessTypesWhere(codeList(query.processTypeCode))],
       },
     );
     const [rows, total] = await Promise.all([
@@ -199,4 +202,8 @@ export class ReferenceService {
 
     return pagedResponse(rows.map(shiftView), total, page);
   }
+}
+
+function codeList(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((code) => code.trim()).filter((code) => code !== '');
 }
