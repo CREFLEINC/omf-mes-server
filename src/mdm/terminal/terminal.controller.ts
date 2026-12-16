@@ -53,6 +53,9 @@ export class TerminalController {
   ): Promise<unknown> {
     const { terminal, versionNo } = await this.terminals.get(terminalId);
     setEtag(response, versionNo);
+    // ⛔ 캐시하지 않는다 — 응답의 설비·창고는 단말 버전 밖에서도 바뀐다(설비를 다시 넣으면 번호가 바뀐다).
+    //    304 로 옛 응답을 쓰던 POP 이 지워진 설비로 W/O 를 물어 401 이 났다(현장 2026-12-16 POP-INJ-028).
+    response.setHeader('Cache-Control', 'private, no-store');
     return terminal;
   }
 

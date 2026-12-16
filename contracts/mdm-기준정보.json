@@ -12303,6 +12303,12 @@
          "type": "string"
         },
         "x-internal-note": "본문 필드로 내리지 않는 이유는 공유계약 A-4(version_no 는 화면에 노출하지 않는다)이고, 전송 자체는 A-4 가 함께 요구하는 B-1(낙관적 잠금) 구현에 필요하다"
+       },
+       "Cache-Control": {
+        "description": "private, no-store — 응답의 설비·창고는 단말 버전 밖에서도 바뀐다(설비를 다시 넣으면 번호가 바뀐다). 304 로 옛 응답을 쓰지 않게 캐시하지 않는다",
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
