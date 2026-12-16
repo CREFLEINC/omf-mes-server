@@ -20,7 +20,7 @@ import {
 } from './stock-direct-registration-rules';
 import { STOCK_DIRECT_REGISTRATION_BATCH } from './stock-direct-registration-batch-rules';
 import { isDuplicateLotNo, postBatchRows } from './stock-direct-registration-batch-post';
-import { StockDirectRegistrationQueryService, StockDirectRegistrationView } from './stock-direct-registration-query.service';
+import { StockDirectRegistrationQueryService, StockDirectRegistrationDetailView } from './stock-direct-registration-query.service';
 
 /** 채번이 부딪히면 다시 뽑는다(재생재 등록 · 재고조정과 같은 판정). */
 const NUMBER_RETRY = 3;
@@ -69,7 +69,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
   }
 
   /** 등록 + 결재 상신. 결재선이 없으면 등록도 남기지 않는다(한 트랜잭션). */
-  async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationView> {
+  async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationDetailView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
     const today = siteToday();
     for (let attempt = 0; ; attempt += 1) {
@@ -107,7 +107,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
     version: number,
     input: StockDirectRegistrationCreate,
     appUserId: number,
-  ): Promise<StockDirectRegistrationView> {
+  ): Promise<StockDirectRegistrationDetailView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
     // 없는 등록은 아래 `lockRow` 가 404 로 낸다.
     const today = siteToday();

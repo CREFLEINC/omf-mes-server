@@ -22,6 +22,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import {
+  StockDirectRegistrationDetailView,
   StockDirectRegistrationList,
   StockDirectRegistrationQuery,
   StockDirectRegistrationQueryService,
@@ -32,6 +33,7 @@ import { StockDirectRegistrationLinkService } from './stock-direct-registration-
 import { StockDirectRegistrationService } from './stock-direct-registration.service';
 
 type Body = Omit<StockDirectRegistrationView, 'versionNo'>;
+type DetailBody = Omit<StockDirectRegistrationDetailView, 'versionNo'>;
 
 /** 재고 직접 등록(omf-all-around#376) — 관리웹 `W-01-17`. 버전은 본문이 아니라 ETag 로 내린다(공유계약 A-4). */
 @Controller('inventory/stock-direct-registrations')
@@ -59,7 +61,7 @@ export class StockDirectRegistrationController {
     @Req() request: Request,
     @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<Body> {
+  ): Promise<DetailBody> {
     return answer(response, await this.queries.get(id, userOf(request)));
   }
 
@@ -70,7 +72,7 @@ export class StockDirectRegistrationController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Body() body: StockDirectRegistrationCreate,
-  ): Promise<Body> {
+  ): Promise<DetailBody> {
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
       this.registrations.create(body, appUserId),
@@ -86,7 +88,7 @@ export class StockDirectRegistrationController {
     @Res({ passthrough: true }) response: Response,
     @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
     @Body() body: StockDirectRegistrationCreate,
-  ): Promise<Body> {
+  ): Promise<DetailBody> {
     const version = versionOf(request);
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
@@ -104,7 +106,7 @@ export class StockDirectRegistrationController {
     @Res({ passthrough: true }) response: Response,
     @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
     @Body() body: { purchaseOrderLineId: number },
-  ): Promise<Body> {
+  ): Promise<DetailBody> {
     const version = versionOf(request);
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
@@ -122,7 +124,7 @@ export class StockDirectRegistrationController {
     @Res({ passthrough: true }) response: Response,
     @Param('stockDirectRegistrationId', ParseIntPipe) id: number,
     @Body() body: { productionOrderId: number },
-  ): Promise<Body> {
+  ): Promise<DetailBody> {
     const version = versionOf(request);
     const appUserId = userOf(request);
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
@@ -132,12 +134,12 @@ export class StockDirectRegistrationController {
   }
 }
 
-function answer(response: Response, view: StockDirectRegistrationView): Body {
+function answer(response: Response, view: StockDirectRegistrationDetailView): DetailBody {
   setEtag(response, view.versionNo);
   return withoutVersion(view);
 }
 
-function withoutVersion(view: StockDirectRegistrationView): Body {
+function withoutVersion<T extends StockDirectRegistrationView>(view: T): Omit<T, 'versionNo'> {
   const { versionNo: _versionNo, ...rest } = view;
   return rest;
 }

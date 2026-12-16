@@ -7,6 +7,7 @@ import { outboxMessageKey } from '../../core/outbox';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { usableWhere } from '../../planning/routing/routing.service';
 import { previousOperation } from '../../production/work-order/wip-source-operation';
+import { lineLotCountErrors, lotCountOf } from './bag-lots';
 
 /** 재고 직접 등록(omf-all-around#376) — 결재 유형 · 결재 대상 · LOT 원천 · 채번이 모두 이 값이다. */
 export const STOCK_DIRECT_REGISTRATION = 'STOCK_DIRECT_REGISTRATION';
@@ -78,6 +79,8 @@ export interface CheckedRegistration {
   qtyPerPackage: Prisma.Decimal | null;
   reasonCode: string;
   remarks: string | null;
+  /** 반영이 만들 LOT 수(`lotCountOf`). */
+  lotCount: number;
 }
 
 type Db = Pick<
@@ -140,6 +143,8 @@ export async function checkRegistration(
   const place = wip
     ? await wipPlace(db, input, siteToday, errors)
     : await stockPlace(db, input, errors);
+  const lotCount = place === null ? 1 : lotCountOf(input.lotTypeCode, place.warehouseTypeCode, pack.packageCount);
+  errors.push(...lineLotCountErrors(lotCount, 'packageCount'));
   if (errors.length > 0 || item === null || place === null) {
     throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   }
@@ -158,6 +163,7 @@ export async function checkRegistration(
     ...pack,
     reasonCode: input.reasonCode,
     remarks: input.remarks == null || input.remarks.trim() === '' ? null : input.remarks.trim(),
+    lotCount,
   };
 }
 
@@ -186,6 +192,7 @@ interface Place {
   locationId: bigint | null;
   targetRoutingOperationId: bigint | null;
   sourceProcessId: bigint | null;
+  warehouseTypeCode: string | null;
 }
 
 /** 자재 · 생산 — 공장은 창고에서 정해지고, 위치는 «그 창고의 사용 중» 위치여야 한다(재생재 등록과 같은 그물). */
@@ -193,7 +200,7 @@ async function stockPlace(db: Db, input: StockDirectRegistrationCreate, errors: 
   const [warehouse, location] = await Promise.all([
     db.warehouse.findUnique({
       where: { warehouse_id: input.warehouseId as number },
-      select: { plant_id: true, is_active: true },
+      select: { plant_id: true, is_active: true, warehouse_type_code: true },
     }),
     db.location.findFirst({
       where: { location_id: input.locationId as number, warehouse_id: input.warehouseId as number, is_active: true },
@@ -204,7 +211,7 @@ async function stockPlace(db: Db, input: StockDirectRegistrationCreate, errors: 
   if (warehouse === null || location === null) return null;
   return {
     plantId: warehouse.plant_id, warehouseId: BigInt(input.warehouseId as number), locationId: location.location_id,
-    targetRoutingOperationId: null, sourceProcessId: null,
+    targetRoutingOperationId: null, sourceProcessId: null, warehouseTypeCode: warehouse.warehouse_type_code,
   };
 }
 
@@ -250,6 +257,7 @@ async function wipPlace(
   return {
     plantId: plant.plant_id, warehouseId: null, locationId: null,
     targetRoutingOperationId: BigInt(input.targetRoutingOperationId as number), sourceProcessId: source.processId,
+    warehouseTypeCode: null,
   };
 }
 

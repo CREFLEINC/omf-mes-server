@@ -8,7 +8,7 @@ import { lockOrderLine } from '../../logistics/inbound-receipt/inbound-allocatio
 import { CLOSED_ORDER_STATUSES } from '../../logistics/purchase-order/purchase-order-receipt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { POSTED, STOCK_DIRECT_REGISTRATION, linkMessageKey } from './stock-direct-registration-rules';
-import { StockDirectRegistrationQueryService, StockDirectRegistrationView } from './stock-direct-registration-query.service';
+import { StockDirectRegistrationQueryService, StockDirectRegistrationDetailView } from './stock-direct-registration-query.service';
 import { lockRow } from './stock-direct-registration.service';
 
 type Tx = Prisma.TransactionClient;
@@ -34,7 +34,7 @@ export class StockDirectRegistrationLinkService {
     private readonly queries: StockDirectRegistrationQueryService,
   ) {}
 
-  linkPurchaseOrder(id: number, version: number, purchaseOrderLineId: number, appUserId: number): Promise<StockDirectRegistrationView> {
+  linkPurchaseOrder(id: number, version: number, purchaseOrderLineId: number, appUserId: number): Promise<StockDirectRegistrationDetailView> {
     return this.link(id, version, appUserId, 'MATERIAL', async (tx, row) => {
       const at = 'purchaseOrderLineId';
       // P/O 헤더를 잠근다 — 입하 · 입고가 같은 헤더를 잠그고 받은 수량을 올린다.
@@ -60,7 +60,7 @@ export class StockDirectRegistrationLinkService {
     });
   }
 
-  linkProductionOrder(id: number, version: number, productionOrderId: number, appUserId: number): Promise<StockDirectRegistrationView> {
+  linkProductionOrder(id: number, version: number, productionOrderId: number, appUserId: number): Promise<StockDirectRegistrationDetailView> {
     return this.link(id, version, appUserId, 'PRODUCTION', async (tx, row) => {
       const at = 'productionOrderId';
       const order = await tx.production_order.findUnique({
@@ -88,7 +88,7 @@ export class StockDirectRegistrationLinkService {
     appUserId: number,
     lotTypeCode: 'MATERIAL' | 'PRODUCTION',
     work: (tx: Tx, row: Registration) => Promise<LinkWork>,
-  ): Promise<StockDirectRegistrationView> {
+  ): Promise<StockDirectRegistrationDetailView> {
     await this.prisma.$transaction(async (tx) => {
       await lockRow(tx, id, version);
       const row = await tx.stock_direct_registration.findUnique({ where: { stock_direct_registration_id: BigInt(id) } });

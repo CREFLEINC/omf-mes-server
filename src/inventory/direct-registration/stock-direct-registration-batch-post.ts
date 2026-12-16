@@ -15,6 +15,7 @@ import {
   packageUomMissing,
   stockPlaceErrors,
 } from './stock-direct-registration-rules';
+import { lotCountOf } from './bag-lots';
 
 type Tx = Prisma.TransactionClient;
 type Row = Prisma.stock_direct_registrationGetPayload<object>;
@@ -126,7 +127,7 @@ async function recheckRows(tx: Tx, rows: Row[]): Promise<CheckedRegistration[]> 
   const uoms = await tx.uom.findMany({ where: { uom_id: { in: idsOf((row) => row.package_uom_id) } }, select: { uom_id: true } });
   const warehouses = await tx.warehouse.findMany({
     where: { warehouse_id: { in: idsOf((row) => row.warehouse_id) } },
-    select: { warehouse_id: true, plant_id: true, is_active: true },
+    select: { warehouse_id: true, plant_id: true, is_active: true, warehouse_type_code: true },
   });
   const locations = await tx.location.findMany({
     where: { location_id: { in: idsOf((row) => row.location_id) }, is_active: true },
@@ -156,6 +157,7 @@ async function recheckRows(tx: Tx, rows: Row[]): Promise<CheckedRegistration[]> 
       warehouseId: row.warehouse_id, locationId: row.location_id, targetRoutingOperationId: null, sourceProcessId: null,
       manufacturedOn: row.manufactured_on, packageUomId: row.package_uom_id, packageCount: row.package_count,
       qtyPerPackage: row.qty_per_package, reasonCode: row.reason_code, remarks: row.remarks,
+      lotCount: lotCountOf(lotTypeCode, warehouse.warehouse_type_code, row.package_count),
     };
   });
 }

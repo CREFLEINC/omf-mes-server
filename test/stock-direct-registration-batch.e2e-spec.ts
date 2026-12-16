@@ -29,6 +29,7 @@ interface LineResult {
   lotTypeCode: string | null;
   warehouseName: string | null;
   qtyPerPackage: number | null;
+  lotCount: number | null;
   errors: { field: string; code: string }[];
 }
 
@@ -157,6 +158,40 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(lines.map((result) => [result.lotTypeCode, fieldsOf(result)])).toEqual([
       [null, ['lotTypeCode:INVALID']], [null, ['lotTypeCode:INVALID']], ['MATERIAL', []], ['PRODUCTION', []], ['PRODUCTION', []],
     ]);
+  });
+
+  it('생산창고 자재 줄에 포장을 넣으면 lotCount 가 포장 수다 — 다른 창고 · 포장 없는 줄 · 생산 LOT 은 1, 오류 줄은 null', async () => {
+    const production = { warehouseCode: `${PREFIX}-PWH`, locationCode: `${PREFIX}-PLEAF` };
+    const response = await validate({ lines: [
+      line({ ...production, quantity: 1000, packageUomCode: uomCode, packageCount: 40 }),
+      line({ quantity: 1000, packageUomCode: uomCode, packageCount: 40 }),
+      line({ ...production, quantity: 1000 }),
+      line({ ...production, itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'PRODUCTION' }),
+      line({ ...production, quantity: 10, packageUomCode: uomCode, packageCount: 3 }),
+    ] }).expect(200);
+
+    expect((response.body.lines as LineResult[]).map((result) => result.lotCount)).toEqual([40, 1, 1, 1, null]);
+  });
+
+  it('생산창고 자재 줄의 포장 수가 200 을 넘으면 packageCount RANGE 줄 오류 — 다른 창고는 받는다', async () => {
+    const response = await validate({ lines: [
+      line({ warehouseCode: `${PREFIX}-PWH`, locationCode: `${PREFIX}-PLEAF`, quantity: 201, packageUomCode: uomCode, packageCount: 201 }),
+      line({ warehouseCode: `${PREFIX}-PWH`, locationCode: `${PREFIX}-PLEAF`, quantity: 200, packageUomCode: uomCode, packageCount: 200 }),
+      line({ quantity: 201, packageUomCode: uomCode, packageCount: 201 }),
+    ] }).expect(200);
+
+    const lines = response.body.lines as LineResult[];
+    expect(lines.map((result) => [fieldsOf(result), result.lotCount])).toEqual([[['packageCount:RANGE'], null], [[], 200], [[], 1]]);
+  });
+
+  it('한 묶음이 만들 LOT 이 5,000개를 넘으면 검사 · 등록 모두 400 lines RANGE 이고 아무것도 남지 않는다', async () => {
+    const bags = (n: number) => Array.from({ length: n }, () =>
+      line({ warehouseCode: `${PREFIX}-PWH`, locationCode: `${PREFIX}-PLEAF`, quantity: 200, packageUomCode: uomCode, packageCount: 200 }));
+    await validate({ lines: bags(25) }).expect(200);
+    const refused = await validate({ lines: bags(26) }).expect(400);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lines', code: 'RANGE' })]);
+    await register({ lines: bags(26) }).expect(400);
+    expect(await leftovers()).toEqual({ batches: 0, rows: 0 });
   });
 
   it('5,000줄(옛 본문 한도 2mb 를 넘는 크기)까지 받고 5,001줄은 400 이다', async () => {
@@ -379,6 +414,10 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       warehouse_type_code: 'RAW', management_level_code: 'LOCATION',
     } });
     const main = await warehouse(`${PREFIX}-WH`, '묶음검사창고');
+    const production = await prisma.warehouse.create({ data: {
+      plant_id: plant.plant_id, business_unit_id: unit.business_unit_id, warehouse_code: `${PREFIX}-PWH`, warehouse_name: '묶음검사생산창고',
+      warehouse_type_code: 'PRODUCTION', management_level_code: 'LOCATION',
+    } });
     const other = await warehouse(`${PREFIX}-WH2`, '묶음검사다른창고');
     const location = (warehouseId: bigint, code: string, parent: bigint | null = null) => prisma.location.create({ data: {
       warehouse_id: warehouseId, location_code: code, location_name: code, location_type_code: 'BIN', parent_location_id: parent,
@@ -388,6 +427,7 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     await location(main.warehouse_id, `${PREFIX}-LEAF`);
     await location(main.warehouse_id, `${PREFIX}-SPARE`);
     await location(other.warehouse_id, `${PREFIX}-OTHER-LOC`);
+    await location(production.warehouse_id, `${PREFIX}-PLEAF`);
 
     const uom = await prisma.uom.findFirstOrThrow();
     uomCode = uom.uom_code;

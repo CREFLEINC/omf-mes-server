@@ -33,6 +33,8 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
 
   let warehouseId: number;
   let locationId: number;
+  let productionWarehouseId: number;
+  let productionLocationId: number;
   let itemId: number;
   let packageUomId: number;
   let plantId: bigint;
@@ -66,6 +68,8 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     const posted = await detail(created.body.stockDirectRegistrationId);
     expect(posted).toMatchObject({ statusCode: 'POSTED', locationCode: `${PREFIX}-LOC`, locationAliasName: '직접등록A열' });
     expect(posted.lotNo).toEqual(expect.any(String));
+    // 생산창고가 아니면 포장을 넣어도 LOT 하나다.
+    expect(posted).toMatchObject({ lotCount: 1, lots: [{ lotId: posted.lotId, lotNo: posted.lotNo }] });
 
     const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(posted.lotId) } });
     expect(lot.initial_qty.toNumber()).toBe(10);
@@ -77,6 +81,19 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     expect(balance).toHaveLength(1);
     expect(balance[0]).toMatchObject({ warehouse_id: BigInt(warehouseId), location_id: BigInt(locationId) });
     expect(balance[0].on_hand_qty.toNumber()).toBe(10);
+  });
+
+  it('생산창고 자재 등록은 포장 수만큼 LOT 을 만들 것으로 보이고(lotCount), 포장 수가 200 을 넘으면 400 packageCount RANGE', async () => {
+    const place = { warehouseId: productionWarehouseId, locationId: productionLocationId };
+    const created = await register({ ...place, quantity: 1000, packageUomId, packageCount: 40, qtyPerPackage: 25 }).expect(201);
+    expect(created.body).toMatchObject({ statusCode: 'REGISTERED', lotCount: 40, lots: [] });
+    const unpacked = await register({ ...place, quantity: 1000 }).expect(201);
+    expect(unpacked.body.lotCount).toBe(1);
+
+    const refused = await register({ ...place, quantity: 201, packageUomId, packageCount: 201, qtyPerPackage: 1 }).expect(400);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'packageCount', code: 'RANGE' })]);
+    // 다른 창고는 LOT 하나라 포장 수 상한이 없다.
+    await register({ quantity: 201, packageUomId, packageCount: 201, qtyPerPackage: 1 }).expect(201);
   });
 
   it('포장 수로 나누어떨어지지 않는 수량(10 ÷ 3)은 상신 때 400 이다 — 받아 두면 승인이 DB 제약에 매번 막힌다', async () => {
@@ -215,7 +232,7 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
 
   async function detail(
     id: number,
-  ): Promise<{ statusCode: string; approvalStatusCode: string | null; lotId: number; lotNo: string | null }> {
+  ): Promise<{ statusCode: string; approvalStatusCode: string | null; lotId: number; lotNo: string | null; lotCount: number; lots: { lotId: number; lotNo: string }[] }> {
     const response = await request(app.getHttpServer())
       .get(`/api/inventory/stock-direct-registrations/${id}`)
       .set('Cookie', cookie)
@@ -260,6 +277,17 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     const location = await prisma.location.create({
       data: { warehouse_id: warehouse.warehouse_id, location_code: `${PREFIX}-LOC`, location_name: '직접등록검사위치', alias_name: '직접등록A열', location_type_code: 'BIN' },
     });
+    const production = await prisma.warehouse.create({
+      data: {
+        plant_id: plant.plant_id, business_unit_id: unit.business_unit_id, warehouse_code: `${PREFIX}-PWH`,
+        warehouse_name: '직접등록검사생산창고', warehouse_type_code: 'PRODUCTION', management_level_code: 'LOCATION',
+      },
+    });
+    const productionLocation = await prisma.location.create({
+      data: { warehouse_id: production.warehouse_id, location_code: `${PREFIX}-PLOC`, location_name: '직접등록검사생산위치', location_type_code: 'BIN' },
+    });
+    productionWarehouseId = Number(production.warehouse_id);
+    productionLocationId = Number(productionLocation.location_id);
     plantId = plant.plant_id;
     businessUnitId = unit.business_unit_id;
     warehouseId = Number(warehouse.warehouse_id);
