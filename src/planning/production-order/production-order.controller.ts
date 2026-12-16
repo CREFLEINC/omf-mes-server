@@ -9,6 +9,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { OPERATION_PERMISSIONS } from '../../common/permissions/operation-permissions';
 import type { PagedResponse } from '../../common/pagination';
+import type { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { AcknowledgeService, ProductionOrderAcknowledge } from './acknowledge.service';
 import { AutoPlanResult, AutoPlanService } from './auto-plan.service';
 import type { AuditEventView } from '../../audit/audit-event-view';
@@ -76,10 +77,15 @@ export class ProductionOrderController {
   @Post(':productionOrderId\\:unconfirm-plans')
   @Contract('POST /planning/production-orders/{productionOrderId}:unconfirm-plans')
   @HttpCode(HttpStatus.OK)
-  unconfirmPlans(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number, @Body() body: { reason: string }) {
+  async unconfirmPlans(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number, @Body() body: { reason: string }) {
     const actor = userOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK,
-      (tx) => this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? ''), FAMILY_CONFLICT_CODE);
+    let settled: SettledPlan[] = [];
+    const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => {
+      settled = [];
+      return this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? '', settled);
+    }, FAMILY_CONFLICT_CODE);
+    await this.planUnconfirm.repickReceivers(settled, actor);
+    return result;
   }
 
   @Get(':productionOrderId/erp-link')

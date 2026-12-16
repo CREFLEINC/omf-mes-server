@@ -6,6 +6,7 @@ import { DocumentStateModule } from '../core/document-state';
 import { NumberingModule } from '../core/numbering';
 import { OutboxModule } from '../core/outbox';
 import { PrismaModule } from '../prisma/prisma.module';
+import { ProductionModule } from '../production/production.module';
 import { RoutingOperationService } from './routing/routing-operation.service';
 import { PlanProposalController } from './plan-proposal/plan-proposal.controller';
 import { PlanProposalService } from './plan-proposal/plan-proposal.service';
@@ -33,7 +34,8 @@ import { WorkingDayController } from './working-day/working-day.controller';
  * (`docs/server-architecture.md` §1 「모듈 배치는 계약 경로를 따른다」)
  */
 @Module({
-  imports: [PrismaModule, IdempotencyModule, DocumentStateModule, NumberingModule, OutboxModule],
+  // 편성 수정이 배포된 W/O 를 W/O 취소와 같이 정리한다(사용자 결정 2026-12-16).
+  imports: [PrismaModule, IdempotencyModule, DocumentStateModule, NumberingModule, OutboxModule, ProductionModule],
   controllers: [RoutingController, BomController, ProductionPlanController, ProductionOrderController, PlanProposalController, WorkingDayController, MaterialAvailabilityController],
   providers: [
     RoutingService,

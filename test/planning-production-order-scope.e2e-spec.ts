@@ -238,7 +238,7 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     await link(erpOrderNo).expect(404);
   });
 
-  it('미배포 확정 계획 전체를 되돌리고 재요청을 재생하며 취소 사유를 남긴다', async () => {
+  it('작업 시작 전 확정 계획 전체를 되돌리고 재요청을 재생하며 취소 사유를 남긴다', async () => {
     await setScopes([{ plant_id: ids.plant1 }]);
     const bom = await prisma.bom.findFirstOrThrow({ where: { parent_item_id: ids.item } });
     const operation = await prisma.routing_operation.findFirstOrThrow({ where: { routing: { item_id: ids.item } } });
@@ -258,7 +258,8 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
       .set('Idempotency-Key', requestKey).send({ reason });
     await cancel('   ', randomUUID()).expect(400);
 
-    await prisma.work_order.update({ where: { work_order_id: workOrder.work_order_id }, data: { status_code: 'RELEASED', released_at: new Date() } });
+    // 배포까지는 투입 전이면 되돌린다(사용자 결정 2026-12-16) — 작업을 시작한 W/O 가 있으면 막는다.
+    await prisma.work_order.update({ where: { work_order_id: workOrder.work_order_id }, data: { status_code: 'IN_PROGRESS', released_at: new Date() } });
     await cancel('일정 조정', randomUUID()).expect(400);
     expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: plan.production_plan_id } })).status_code).toBe('CONFIRMED');
     await prisma.work_order.update({ where: { work_order_id: workOrder.work_order_id }, data: { status_code: 'PLANNED', released_at: null } });

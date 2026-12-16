@@ -1,0 +1,139 @@
+/**
+ * 편성 수정(`:unconfirm-plans`)이 배포된 W/O 도 투입 전이면 취소한다(사용자 결정 2026-12-16).
+ * 배포된 W/O 는 W/O 취소와 같이 정리된다 — 출고 요청 · 피킹 · 미리 발행한 LOT. 작업 시작 뒤와 투입 뒤는 막는다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { localDate } from '../src/planning/production-plan/plan-window';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { MaterialIssueFixture } from './support/material-issue-fixture';
+
+const PREFIX = `URL${randomUUID().slice(0, 6)}`;
+const HANOI = 'Asia/Ho_Chi_Minh';
+const ORDERS = '/api/planning/production-orders';
+
+describe('배포 뒤 편성 수정 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: MaterialIssueFixture;
+  let today: string;
+  let lineId: bigint;
+  let seq = 0;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new MaterialIssueFixture(app, prisma, PREFIX);
+    await fx.setup();
+    fx.ids.p1 = await fx.plant('P1', HANOI);
+    today = localDate(new Date(), HANOI);
+    // 편성 수정(W-02-02)과 ERP W/O 상세(W-02-01).
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.createMany({ data: ['W-02-01', 'W-02-02'].map((permission_code) => ({ role_id: role.role_id, permission_code })) });
+    const a = await fx.warehouse(fx.ids.p1, 'S-A');
+    for (const item of ['X', 'Y'] as const) await fx.stock(a, item, 1000);
+    lineId = await fx.line('P1', 'S-L', await fx.department('S-D', [a.warehouseId]));
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  /** 확정 계획 하나 · 배포한 W/O 하나(출고 요청과 미리 발행한 LOT 이 생긴다). */
+  async function releasedOrder() {
+    const planId = await fx.plan(fx.ids.p1, `K${++seq}`, fx.ids.unit);
+    const { production_order_id: orderId } = await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } });
+    const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'XYZ', productionDate: today, planId });
+    await fx.release(workOrderId).expect(200);
+    return { orderId, planId, workOrderId };
+  }
+  const unconfirm = (orderId: bigint) =>
+    request(app.getHttpServer()).post(`${ORDERS}/${orderId}:unconfirm-plans`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ reason: '편성 수정' });
+  const canUnconfirm = async (orderId: bigint) =>
+    (await request(app.getHttpServer()).get(`${ORDERS}/${orderId}`).set('Cookie', fx.cookie).expect(200)).body.canUnconfirmPlans as boolean;
+  const workOrder = (workOrderId: bigint) => prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+  /** POP 자재 투입 한 건 — 취소하지 않은 원 투입. */
+  async function input(workOrderId: bigint) {
+    const lot = await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-L${++seq}`, item_id: fx.items.X, lot_type_code: 'MATERIAL', plant_id: fx.ids.p1, initial_qty: 10, uom_id: fx.ids.uom,
+      source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
+    } });
+    return prisma.material_consumption.create({ data: {
+      consumption_no: `${PREFIX}-C${seq}`, work_order_id: workOrderId, item_id: fx.items.X, lot_id: lot.lot_id, consumption_type_code: 'NORMAL',
+      input_qty: 1, uom_id: fx.ids.uom, occurred_at: new Date(), status_code: 'RECORDED', idempotency_key: `${PREFIX}-K${seq}`, created_by: fx.ids.user,
+    } });
+  }
+
+  it('배포된 W/O 가 투입 없이 있으면 편성 수정이 되고, W/O 는 취소되고 계획은 작성중이 된다', async () => {
+    const { orderId, planId, workOrderId } = await releasedOrder();
+
+    expect((await unconfirm(orderId).expect(200)).body).toEqual({ planCount: 1, workOrderCount: 1 });
+
+    expect(await workOrder(workOrderId)).toMatchObject({ status_code: 'CANCELLED', cancellation_reason_code: 'PLAN_CHANGE' });
+    expect(await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).toMatchObject({ status_code: 'DRAFT', confirmed_at: null });
+  });
+
+  it('배포된 W/O 의 출고 요청은 취소되고, 미리 발행한 LOT 은 폐번된다', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    const [before] = await fx.requests(workOrderId);
+    expect(before.status_code).toBe('REGISTERED');
+    const slots = await prisma.lot.findMany({ where: { source_type_code: 'WORK_ORDER', source_id: workOrderId } });
+    expect(slots.length).toBeGreaterThan(0);
+
+    await unconfirm(orderId).expect(200);
+
+    const [after] = await fx.requests(workOrderId);
+    expect(after.status_code).toBe('CANCELLED');
+    expect((await fx.pickings(after.material_issue_request_id)).map((order) => order.status_code)).toEqual(['CANCELLED']);
+    const voided = await prisma.lot.findMany({ where: { source_type_code: 'WORK_ORDER', source_id: workOrderId } });
+    expect(voided.map((lot) => lot.lifecycle_status_code)).toEqual(slots.map(() => 'VOIDED'));
+  });
+
+  it('배포된 W/O 에 자재 투입이 있으면 400 이고 아무것도 바뀌지 않는다', async () => {
+    const { orderId, planId, workOrderId } = await releasedOrder();
+    await input(workOrderId);
+
+    const { body } = await unconfirm(orderId).expect(400);
+
+    expect(body.errors[0]).toMatchObject({ code: 'INVALID', message: '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.' });
+    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+    expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).status_code).toBe('CONFIRMED');
+  });
+
+  it('투입을 취소한 뒤에는 편성 수정이 된다', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    const consumption = await input(workOrderId);
+    await prisma.material_consumption.update({ where: { material_consumption_id: consumption.material_consumption_id }, data: { status_code: 'CANCELLED' } });
+
+    await unconfirm(orderId).expect(200);
+
+    expect((await workOrder(workOrderId)).status_code).toBe('CANCELLED');
+  });
+
+  it('작업을 시작한 W/O 가 있으면 400', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
+
+    const { body } = await unconfirm(orderId).expect(400);
+
+    expect(body.errors[0].message).toBe('작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요.');
+  });
+
+  it('오더 상세의 canUnconfirmPlans 는 배포 뒤 투입이 없으면 true, 투입이 있으면 false 다', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    expect(await canUnconfirm(orderId)).toBe(true);
+
+    await input(workOrderId);
+
+    expect(await canUnconfirm(orderId)).toBe(false);
+  });
+});
