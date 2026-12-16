@@ -50,10 +50,18 @@ export class WorkOrderCancelService {
     await this.plans.repickReceivers(settled, appUserId ?? null);
   }
 
-  /** 추적 시스템 연동의 취소 — 호출자의 트랜잭션 안에서 부른다. 계정이 없어 `updated_by` 는 비운다. */
-  async cancelWithin(tx: Tx, workOrderId: number, body: WorkOrderCancel): Promise<void> {
+  /**
+   * 호출자의 트랜잭션 안에서 취소한다 — 추적 시스템 연동(계정 없음 · `updated_by` 비움)과 편성 수정이 부른다.
+   * 돌려준 이관 예정은 커밋 «뒤» `repickReceivers` 에 넘긴다.
+   */
+  async cancelWithin(tx: Tx, workOrderId: number, body: WorkOrderCancel, appUserId?: number): Promise<SettledPlan[]> {
     await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP }]);
-    await this.commit(tx, workOrderId, undefined, body, undefined);
+    return this.commit(tx, workOrderId, undefined, body, appUserId);
+  }
+
+  /** 취소한 W/O 가 보내기로 했던 자재를 받는 W/O 가 창고에서 다시 집게 한다 — 커밋 뒤에 부른다. */
+  repickReceivers(settled: SettledPlan[], appUserId: number | null): Promise<void> {
+    return this.plans.repickReceivers(settled, appUserId);
   }
 
   private async commit(

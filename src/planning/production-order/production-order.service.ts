@@ -30,6 +30,7 @@ import {
   worklistStateSql,
 } from './production-order-worklist';
 import { MasterReason, masterReasonsByTarget } from '../production-plan/master-choice';
+import { workOrderBlock } from './order-plan-unconfirm.service';
 import { pairKey } from '../production-plan/resource-assign';
 import { productionOrderLinkCandidates } from '../../inventory/direct-registration/production-order-link-target';
 import {
@@ -138,18 +139,14 @@ export class ProductionOrderService {
           production_order_id: id,
           production_plan: {
             some: { status_code: 'CONFIRMED' },
-            none: {
-              OR: [
-                { status_code: 'CONFIRMED', created_automatically: true },
-                { work_order: { some: { OR: [
-                  { released_at: { not: null } },
-                  { status_code: { notIn: ['PLANNED', 'CANCELLED'] } },
-                ] } } },
-              ],
-            },
+            none: { status_code: 'CONFIRMED', created_automatically: true },
           },
         },
       }) > 0 &&
+      await workOrderBlock(this.prisma, (await this.prisma.work_order.findMany({
+        where: { production_plan: { production_order_id: id } },
+        select: { work_order_id: true, status_code: true },
+      })).map((work) => ({ id: work.work_order_id, status: work.status_code }))) === null &&
       !await isAutoWorkOrderPlant(this.prisma, row.plant_id, localDate(new Date(), row.plant.timezone_code));
     return { ...detail, view: { ...detail.view, canUnconfirmPlans } };
   }
