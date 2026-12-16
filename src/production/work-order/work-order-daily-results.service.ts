@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DailyResultRow, ResultShift, dailyResultsOf, shiftOfResult } from './daily-results';
 import { ACTIVE_RESULT_WHERE } from './work-order-progress';
@@ -25,6 +26,7 @@ export class WorkOrderDailyResultsService {
         uom: { select: { uom_id: true, uom_code: true } },
         production_plan: { select: { production_order: { select: { plant_id: true } } } },
         production_line: { select: { plant_id: true } },
+        routing_operation: { select: { process: { select: { process_type_code: true } } } },
       },
     });
     if (workOrder === null) {
@@ -44,7 +46,7 @@ export class WorkOrderDailyResultsService {
     const plantIds = [...new Set(results.map((row) => row.terminal?.plant_id ?? workOrderPlantId).filter((id) => id !== null))];
     const plants = await this.prisma.plant.findMany({
       where: { plant_id: { in: plantIds } },
-      select: { plant_id: true, timezone_code: true, shift: { where: { is_active: true }, select: SHIFT_FIELDS } },
+      select: { plant_id: true, timezone_code: true, shift: { where: { is_active: true }, select: { ...SHIFT_FIELDS, process_type_code: true } } },
     });
     const plantById = new Map(plants.map((plant) => [String(plant.plant_id), plant]));
 
@@ -52,7 +54,8 @@ export class WorkOrderDailyResultsService {
       const plantId = terminal?.plant_id ?? workOrderPlantId;
       const plant = plantId === null ? undefined : plantById.get(String(plantId));
       const timezone = plant?.timezone_code ?? DEFAULT_TIMEZONE;
-      const plantShifts: ResultShift[] = plant?.shift ?? [];
+      // 교대가 없는 실적은 W/O 공정에 쓰는 교대로 판정한다 — 유형 교대가 있으면 그것만, 없으면 공통 교대(사용자 결정 2026-12-16).
+      const plantShifts: ResultShift[] = shiftsForProcessTypes(plant?.shift ?? [], [workOrder.routing_operation.process.process_type_code]);
       return { ...row, timezone, shift: shiftOfResult(shift, row.occurred_at, timezone, plantShifts) };
     });
 

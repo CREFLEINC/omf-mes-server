@@ -199,6 +199,38 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
     }
   });
 
+  it('processId 를 주면 그 공정 유형에 쓰는 교대로 센다 — 유형 교대가 있으면 그것만, 없으면 공통 교대 · 다른 공장 공정은 400 (사용자 결정 2026-12-16)', async () => {
+    const time = (value: string) => new Date(`1970-01-01T${value}Z`);
+    const shift = (code: string, start: string, end: string, processTypeCode: string | null) => prisma.shift.create({
+      data: { plant_id: id.P, shift_code: code, shift_name: code, start_time: time(start), end_time: time(end), process_type_code: processTypeCode },
+    });
+    const process = (plantId: bigint, code: string, processTypeCode: string) => prisma.process.create({
+      data: { plant_id: plantId, process_code: `${PREFIX}_${code}`, process_name: code, process_type_code: processTypeCode },
+    });
+    const common = await shift('PT-C', '08:00:00', '16:00:00', null);
+    const assembly = await shift('PT-A', '06:00:00', '14:00:00', 'ASSEMBLY');
+    const processes = [await process(id.P, 'ASM', 'ASSEMBLY'), await process(id.P, 'MCH', 'MACHINING'), await process(id.Q, 'QASM', 'ASSEMBLY')];
+    try {
+      const target = (processId?: bigint) => ({
+        plantId: Number(id.P), from: '2027-03-01', to: '2027-03-01', capacity: { cycleTimeSec: 60, decimalScale: 0 },
+        ...(processId === undefined ? {} : { processId: Number(processId) }),
+      });
+      const response = await resolve([target(processes[0].process_id), target(processes[1].process_id), target()]).expect(200);
+      expect(resultValidator()(response.body)).toBe(true);
+      const [own, fallback, all] = (response.body.items as { days: { capacityQty: number; shifts: { shiftId: number }[] }[] }[]).map((item) => item.days[0]);
+      expect([own.capacityQty, own.shifts.map((item) => item.shiftId)]).toEqual([480, [Number(assembly.shift_id)]]);
+      expect([fallback.capacityQty, fallback.shifts.map((item) => item.shiftId)]).toEqual([480, [Number(common.shift_id)]]);
+      /* 공정을 안 주면 공장 교대 전부 — 06~16 합집합 10시간. */
+      expect([all.capacityQty, all.shifts.map((item) => item.shiftId)]).toEqual([600, [Number(assembly.shift_id), Number(common.shift_id)]]);
+
+      const rejected = await resolve([target(processes[2].process_id)]).expect(400);
+      expect(rejected.body.errors.map((item: { field: string; code: string }) => [item.field, item.code])).toEqual([['targets[0].processId', 'INVALID']]);
+    } finally {
+      await prisma.shift.deleteMany({ where: { shift_id: { in: [common.shift_id, assembly.shift_id] } } });
+      await prisma.process.deleteMany({ where: { process_id: { in: processes.map((item) => item.process_id) } } });
+    }
+  });
+
   it('공장 층 — 캘린더 날짜(평일 공휴일 HOLIDAY·부분 가동·토요일 특근 WORKING)가 정책보다 앞서고, 없는 날은 그날 유효한 정책의 요일이다', async () => {
     const response = await resolve([{ plantId: Number(id.P), from: '2027-03-01', to: '2027-03-13' }]).expect(200);
     expect(resultValidator()(response.body)).toBe(true);

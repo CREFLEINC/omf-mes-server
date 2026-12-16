@@ -36,11 +36,14 @@ export function shiftAvailableSeconds(planDate: string, timezone: string, shift:
 }
 
 /**
- * 하루의 가동 초 — 근무일 창(가장 이른 교대 시작부터 24시간) 안에서 교대마다 휴식을 뺀 구간의 합집합. 겹친 교대는 한 번만 센다.
+ * 하루의 가동 초 — 근무일 창(`dayStart` 부터 24시간) 안에서 교대마다 휴식을 뺀 구간의 합집합. 겹친 교대는 한 번만 센다.
  * 교대가 없는 공장은 24시간이다. 부분 가동일은 그날 가동 시각과 겹친 만큼만 센다.
+ * `dayStart` 는 공장 전체의 가장 이른 교대 시작이다 — 공정 유형으로 좁힌 교대로 근무일을 다시 잡지 않는다(사용자 결정 2026-12-16).
  */
-export function dayAvailableSeconds(planDate: string, timezone: string, shifts: readonly CapacityShift[], partial: PartialHours): number {
-  const day = dayWindow(planDate, dayStartOf(shifts.map((shift) => shift.startTime)), timezone);
+export function dayAvailableSeconds(
+  planDate: string, timezone: string, shifts: readonly CapacityShift[], partial: PartialHours, dayStart = dayStartOf(shifts.map((shift) => shift.startTime)),
+): number {
+  const day = dayWindow(planDate, dayStart, timezone);
   const window: Span = [day.plannedStartAt.getTime(), day.plannedEndAt.getTime()];
   const spans = shifts.length === 0
     ? [window]

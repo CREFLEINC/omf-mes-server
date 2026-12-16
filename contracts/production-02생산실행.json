@@ -6103,7 +6103,7 @@
      "production"
     ],
     "summary": "W/O 일자별 실적",
-    "description": "W/O 마감 상세의 일자별 표. 수량은 W/O 누계(WorkOrderProgress)와 같은 규칙으로 센다 — 정정된 원본은 빼고 정정본(잎)만 센다. 실적에는 취소 상태가 없고 0 수량 정정이 그 자리다 — 수량 0 정정도 resultCount·correctedCount 에 실적 하나로 센다. 일자(workDate)는 공장 현지 날짜이되, 자정을 넘는 교대의 새벽 실적은 그 교대가 시작한 날로 묶는다 — 교대는 실적의 교대(정정본은 원본 것), 없으면 실적 시각을 그 공장의 지금 교대 정의로 판정한다(작업 세션의 교대는 쓰지 않는다). 공장은 실적 단말의 공장, 없으면 W/O 의 공장(ERP W/O → 라인). 교대가 없으면 공장 현지 날짜, 공장을 찾지 못하면 Asia/Ho_Chi_Minh. 영업일 오름차순. 근거: 서버 선행 · 장부 P-122",
+    "description": "W/O 마감 상세의 일자별 표. 수량은 W/O 누계(WorkOrderProgress)와 같은 규칙으로 센다 — 정정된 원본은 빼고 정정본(잎)만 센다. 실적에는 취소 상태가 없고 0 수량 정정이 그 자리다 — 수량 0 정정도 resultCount·correctedCount 에 실적 하나로 센다. 일자(workDate)는 공장 현지 날짜이되, 자정을 넘는 교대의 새벽 실적은 그 교대가 시작한 날로 묶는다 — 교대는 실적의 교대(정정본은 원본 것), 없으면 실적 시각을 그 공장의 지금 교대 정의 중 W/O 공정에 쓰는 교대(그 공정 유형의 교대가 있으면 그것만, 없으면 공통 교대 · 사용자 결정 2026-12-16)로 판정한다(작업 세션의 교대는 쓰지 않는다). 공장은 실적 단말의 공장, 없으면 W/O 의 공장(ERP W/O → 라인). 교대가 없으면 공장 현지 날짜, 공장을 찾지 못하면 Asia/Ho_Chi_Minh. 영업일 오름차순. 근거: 서버 선행 · 장부 P-122",
     "parameters": [
      {
       "name": "workOrderId",
@@ -12078,11 +12078,11 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대마다 휴식을 뺀 가동 시간의 합집합 × cycleQty ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
+      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(공장 전체에서 가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대(processId 를 보내면 그 공정 유형에 쓰는 교대 · 사용자 결정 2026-12-16)마다 휴식을 뺀 가동 시간의 합집합 × cycleQty ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
      },
      "shifts": {
       "type": "array",
-      "description": "C/T를 요청한 경우만 — 공장의 사용 중 교대마다 그 계획일의 가동 시간과 최대 수량. 교대 시작 시각 순. 자동 분배 교대 달력이 칸마다 쓴다(사용자 2026-12-02)",
+      "description": "C/T를 요청한 경우만 — 공장의 사용 중 교대(processId 를 보내면 그 공정 유형에 쓰는 교대)마다 그 계획일의 가동 시간과 최대 수량. 교대 시작 시각 순. 자동 분배 교대 달력이 칸마다 쓴다(사용자 2026-12-02)",
       "items": {
        "$ref": "#/components/schemas/PlanningShiftCapacity"
       }
@@ -12250,6 +12250,16 @@
       "minimum": 1,
       "example": 12,
       "description": "생략·null 이면 공장 층만 본다(라인·상위 라인 캘린더를 보지 않는다)"
+     },
+     "processId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "minimum": 1,
+      "example": 5,
+      "description": "최대 수량(capacity)을 셀 교대를 이 공정의 유형으로 좁힌다 — 그 유형의 사용 중 교대가 공장에 있으면 그것만, 없으면 공통 교대. 계획의 W/O 공정(라우팅 공정)을 보낸다. 생략·null 이면 공장 교대 전부. 다른 공장의 공정이면 400 targets[i].processId INVALID. 근무일 창(하루의 시작)은 공장 전체 교대로 잡는다. 사용자 결정 2026-12-16"
      },
      "from": {
       "type": "string",
@@ -12869,7 +12879,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지되거나 공정 유형이 바뀌었어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
      },
      "fgWarehouseOverride": {
       "type": [
@@ -12967,7 +12977,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니거나 이 공정에 쓰는 교대가 아니면(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 사용자 결정 2026-12-16) 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -13498,7 +13508,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지되거나 공정 유형이 바뀌었어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
      },
      "fgWarehouseOverride": {
       "type": [
@@ -13598,7 +13608,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니거나 이 공정에 쓰는 교대가 아니면(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 사용자 결정 2026-12-16) 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -14591,7 +14601,7 @@
       "type": "integer",
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대 — plannedLineId 를 보내면 필수다(없으면 400 REQUIRED). 그 계획 공장(ERP W/O 의 공장)의 사용 중 교대여야 하고(아니면 400 INVALID), plannedLineId 없이 보내면 400 INVALID. 근거: 사용자 2026-12-02"
+      "description": "계획 교대 — plannedLineId 를 보내면 필수다(없으면 400 REQUIRED). 그 계획 공장(ERP W/O 의 공장)의 사용 중 교대여야 하고(아니면 400 INVALID), plannedLineId 없이 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 근거: 사용자 2026-12-02"
      },
      "splitOfPlanId": {
       "$ref": "#/components/schemas/ProductionPlanSplitRef"
@@ -14677,7 +14687,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대. 명시적 null = 해제 · 필드 생략 = 기존 값 유지. plannedLineId 를 null 로 비우면 교대도 비운다. 라인·교대를 바꾼 결과가 「라인은 있는데 교대가 없다」면 400 REQUIRED, 「라인이 없는데 교대가 있다」면 400 INVALID. 교대를 바꿀 때만 그 계획 공장의 사용 중 교대인지 본다(아니면 400 INVALID) — 저장된 값을 그대로 다시 보내는 것은 바꾼 것이 아니다. 근거: 사용자 2026-12-02"
+      "description": "계획 교대. 명시적 null = 해제 · 필드 생략 = 기존 값 유지. plannedLineId 를 null 로 비우면 교대도 비운다. 라인·교대를 바꾼 결과가 「라인은 있는데 교대가 없다」면 400 REQUIRED, 「라인이 없는데 교대가 있다」면 400 INVALID. 교대나 Routing 을 바꿀 때만 그 계획 공장의 사용 중 교대인지와 계획 Routing 의 MES 관리 공정들에 쓰는 교대인지를 본다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16) — 저장된 값을 그대로 다시 보내는 것은 바꾼 것이 아니다. 근거: 사용자 2026-12-02"
      },
      "remarks": {
       "type": [
@@ -15431,7 +15441,7 @@
     "properties": {
      "shifts": {
       "type": "array",
-      "description": "공장의 활성 교대 전부 — 비어 있는 교대가 먼저, 그다음 시작 시각 순. 장부 P-68",
+      "description": "W/O 공정에 쓰는 공장의 활성 교대 — 그 공정 유형의 교대가 있으면 그것만, 없으면 공통 교대(사용자 결정 2026-12-16). 비어 있는 교대가 먼저, 그다음 시작 시각 순. 장부 P-68",
       "items": {
        "$ref": "#/components/schemas/ShiftRecommendation"
       }
@@ -16842,7 +16852,7 @@
       "type": "integer",
       "format": "int64",
       "example": 1001,
-      "description": "교대. ⭐ 비우면 서버가 정한다 — 시작 시각과 요청을 인증한 단말의 공장으로 교대 마스터를 풀어 넣는다. 화면이 교대를 계산하지 않는다. ⚠ 어느 교대에도 들지 않는 시각이면 서버가 비운 채 기록한다 — 세션을 막지 않는다. ⛔ 화면이 교대를 고르는 칸을 두지 않는다"
+      "description": "교대. ⭐ 비우면 서버가 정한다 — 시작 시각과 요청을 인증한 단말의 공장, W/O 공정의 유형으로 교대 마스터를 풀어 넣는다(그 유형의 사용 중 교대가 있으면 그것만, 없으면 공통 교대 · 사용자 결정 2026-12-16). 화면이 교대를 계산하지 않는다. ⚠ 어느 교대에도 들지 않는 시각이면 서버가 비운 채 기록한다 — 세션을 막지 않는다. ⛔ 화면이 교대를 고르는 칸을 두지 않는다"
      },
      "equipmentId": {
       "type": "integer",
@@ -16940,7 +16950,7 @@
       "type": "integer",
       "format": "int64",
       "example": 1001,
-      "description": "교대. ⭐ 비우면 서버가 정한다 — 시작 시각과 요청을 인증한 단말의 공장으로 교대 마스터를 풀어 넣는다. 화면이 교대를 계산하지 않는다. ⚠ 어느 교대에도 들지 않는 시각이면 서버가 비운 채 기록한다 — 세션을 막지 않는다. ⛔ 화면이 교대를 고르는 칸을 두지 않는다"
+      "description": "교대. ⭐ 비우면 서버가 정한다 — 시작 시각과 요청을 인증한 단말의 공장, W/O 공정의 유형으로 교대 마스터를 풀어 넣는다(그 유형의 사용 중 교대가 있으면 그것만, 없으면 공통 교대 · 사용자 결정 2026-12-16). 화면이 교대를 계산하지 않는다. ⚠ 어느 교대에도 들지 않는 시각이면 서버가 비운 채 기록한다 — 세션을 막지 않는다. ⛔ 화면이 교대를 고르는 칸을 두지 않는다"
      },
      "equipmentId": {
       "type": "integer",

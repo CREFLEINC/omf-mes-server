@@ -17927,7 +17927,7 @@
      "lookup"
     ],
     "summary": "교대 목록",
-    "description": "교대(mdm.shift) 선택 목록 — 4M 자원배정(W-02-03)의 plannedShiftId 원천. 교대는 공장 단위 정의라(uq_shift = plant_id + shift_code) 공장으로 거른다 — 라인·계획일시 축은 테이블에 없다. 근거: omf-mes#202 · POP 단말도 읽는다 — 단말 공장의 사용 중인 교대만 답한다(plantId 는 생략할 수 있고 다른 공장이면 401, includeInactive 는 무시한다). 교대 시작 뒤 작업자 확인에 쓴다",
+    "description": "교대(mdm.shift) 선택 목록 — 4M 자원배정(W-02-03)의 plannedShiftId 원천. 교대는 공장 단위 정의라(uq_shift = plant_id + shift_code) 공장으로 거른다 — 라인·계획일시 축은 테이블에 없다. 근거: omf-mes#202 · POP 단말도 읽는다 — 단말 공장의 사용 중인 교대만 답한다(plantId 는 생략할 수 있고 다른 공장이면 401, includeInactive 는 무시한다). 공정이 연결된 단말은 그 공정들의 유형에 쓰는 교대만 답한다 — processTypeCode 는 서버가 채우고 보낸 값은 무시한다. 공정이 없는 단말은 공장 교대 전부(사용자 결정 2026-12-16). 교대 시작 뒤 작업자 확인에 쓴다",
     "parameters": [
      {
       "name": "q",
@@ -17962,9 +17962,9 @@
       "required": false,
       "schema": {
        "type": "string",
-       "maxLength": 50
+       "maxLength": 500
       },
-      "description": "그 공정 유형에 쓰는 교대만 — 그 유형의 사용 중 교대가 있는 공장은 그 유형만, 없는 공장은 공통 교대(processTypeCode null). 사용자 결정 2026-12-16"
+      "description": "그 공정 유형에 쓰는 교대만 — 그 유형의 사용 중 교대가 있는 공장은 그 유형만, 없는 공장은 공통 교대(processTypeCode null). 쉼표로 여럿을 주면 유형마다 고른 교대를 합친다. 사용자 결정 2026-12-16"
      },
      {
       "name": "page",

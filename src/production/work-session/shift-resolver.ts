@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { crossesMidnight } from '../../core/calendar/shift-crossing';
+import { shiftsForProcessTypesWhere } from '../../mdm/shift/shift-process-type';
 
 type Tx = Prisma.TransactionClient;
 
@@ -51,7 +52,9 @@ export function pickShift(shifts: ShiftWindow[], localTime: string): bigint | nu
 }
 
 /**
- * 「시작 시각 + **단말의 공장**」 축으로 교대를 푼다(계약 문자 · I-11 §3-3).
+ * 「시작 시각 + **단말의 공장** + W/O 공정의 유형」 축으로 교대를 푼다(계약 문자 · I-11 §3-3).
+ * 그 유형의 교대가 공장에 있으면 그것만, 없으면 공통 교대다(사용자 결정 2026-12-16) — 사출 주간과 조립 주간이 겹치는 시각에
+ * 앞선 쪽이 들어가지 않게.
  *
  * ⛔ `work_order.planned_shift_id` 도 W/O→plan→order 의 `plant_id` 사슬도 쓰지 않는다 —
  *    계약이 축을 못박았고 계획 교대는 다른 축이다(조용한 도출 금지).
@@ -60,6 +63,7 @@ export function pickShift(shifts: ShiftWindow[], localTime: string): bigint | nu
 export async function resolveShiftId(
   tx: Tx,
   plantId: bigint,
+  processId: bigint,
   startedAt: Date,
 ): Promise<bigint | null> {
   const plant = await tx.plant.findUnique({
@@ -68,8 +72,9 @@ export async function resolveShiftId(
   });
   if (!plant) return null;
 
+  const process = await tx.process.findUniqueOrThrow({ where: { process_id: processId }, select: { process_type_code: true } });
   const shifts = await tx.shift.findMany({
-    where: { plant_id: plantId, is_active: true },
+    where: { plant_id: plantId, is_active: true, ...shiftsForProcessTypesWhere([process.process_type_code]) },
     select: { shift_id: true, start_time: true, end_time: true },
   });
 

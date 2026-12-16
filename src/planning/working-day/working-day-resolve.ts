@@ -5,7 +5,8 @@ import { resolveWorkingDays } from '../../app/policy/working-day-resolver';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { PlanningCalendarDay, daysBetween } from '../../core/calendar/working-day';
 
-import { timeOfColumn } from '../production-plan/plan-window';
+import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
+import { dayStartOf, timeOfColumn } from '../production-plan/plan-window';
 import { cycleTimeCapacity } from '../production-plan/standard-cycle-time';
 import { Changeover, LastPlan, changeoverOf, lastPlansBefore, lineMaps } from './line-changeover';
 import { CapacityShift, dayAvailableSeconds, shiftAvailableSeconds } from './shift-capacity';
@@ -17,6 +18,8 @@ export interface WorkingDayResolveBody {
   targets: {
     plantId: number;
     productionLineId?: number | null;
+    /** 최대 수량을 셀 교대를 이 공정의 유형으로 좁힌다(사용자 결정 2026-12-16). 생략·null 이면 공장 교대 전부. */
+    processId?: number | null;
     from: string;
     to: string;
     capacity?: { cycleTimeSec: number; decimalScale: number; cycleQty?: number };
@@ -45,7 +48,7 @@ export interface WorkingDayResolveResult {
 }
 
 type Target = WorkingDayResolveBody['targets'][number];
-type PlantShift = CapacityShift & { shiftId: bigint };
+type PlantShift = CapacityShift & { shiftId: bigint; process_type_code: string | null };
 
 /** 없는 공장·기간·라인·품목은 400, 그다음 데이터 범위 밖 공장은 403 — 공장을 고르는 다른 조회(`plantScopeFor`)와 같은 모양이다. */
 export async function resolveTargets(
@@ -56,16 +59,19 @@ export async function resolveTargets(
   const plantIds = [...new Set(body.targets.map((target) => BigInt(target.plantId)))];
   const lineIds = [...new Set(body.targets.flatMap((target) => (target.productionLineId == null ? [] : [BigInt(target.productionLineId)])))];
   const itemIds = [...new Set(body.targets.flatMap((target) => (target.itemIds ?? []).map(BigInt)))];
-  const [plants, lines, items] = await Promise.all([
+  const processIds = [...new Set(body.targets.flatMap((target) => (target.processId == null ? [] : [BigInt(target.processId)])))];
+  const [plants, lines, items, processes] = await Promise.all([
     client.plant.findMany({ where: { plant_id: { in: plantIds } }, select: { plant_id: true, timezone_code: true } }),
     lineIds.length === 0 ? [] : client.production_line.findMany({ where: { production_line_id: { in: lineIds } }, select: { production_line_id: true, plant_id: true } }),
     itemIds.length === 0 ? [] : client.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true } }),
+    processIds.length === 0 ? [] : client.process.findMany({ where: { process_id: { in: processIds } }, select: { process_id: true, plant_id: true, process_type_code: true } }),
   ]);
   const timezones = new Map(plants.map((plant) => [plant.plant_id, plant.timezone_code]));
   const plantOfLine = new Map(lines.map((line) => [line.production_line_id, line.plant_id]));
   const knownItems = new Set(items.map((item) => item.item_id));
+  const processOf = new Map(processes.map((process) => [process.process_id, process]));
 
-  const errors = body.targets.flatMap((target, index) => targetErrors(target, `targets[${index}]`, timezones, plantOfLine, knownItems));
+  const errors = body.targets.flatMap((target, index) => targetErrors(target, `targets[${index}]`, timezones, plantOfLine, knownItems, processOf));
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   const denied: ErrorItem[] = body.targets.flatMap((target, index) => (scope === null || scope.includes(BigInt(target.plantId))
     ? []
@@ -105,7 +111,10 @@ export async function resolveTargets(
         to: target.to,
         days: target.capacity === undefined
           ? days[index]
-          : withCapacity(days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [], target.capacity),
+          : withCapacity(
+            days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [],
+            target.processId == null ? [] : [processOf.get(BigInt(target.processId))?.process_type_code as string], target.capacity,
+          ),
         ...(lineTarget === null || target.itemIds === undefined ? {} : { changeovers: lineTarget.itemIds.map(changeover) }),
         ...(lineTarget === null ? {} : {
           lastPlanBefore: last == null ? null : {
@@ -126,6 +135,7 @@ function targetErrors(
   timezones: Map<bigint, string>,
   plantOfLine: Map<bigint, bigint>,
   knownItems: Set<bigint>,
+  processOf: Map<bigint, { plant_id: bigint }>,
 ): ErrorItem[] {
   const errors: ErrorItem[] = [];
   const invalid = (field: string, message: string): void => {
@@ -137,6 +147,7 @@ function targetErrors(
   else if (target.productionLineId != null && plantOfLine.get(BigInt(target.productionLineId)) !== BigInt(target.plantId)) {
     invalid('productionLineId', '그 공장의 생산 라인이 아닙니다.');
   }
+  if (target.processId != null && processOf.get(BigInt(target.processId))?.plant_id !== BigInt(target.plantId)) invalid('processId', '그 공장의 공정이 아닙니다.');
   if (target.itemIds !== undefined) {
     if (target.productionLineId == null || target.capacity === undefined) invalid('itemIds', '품목 전환 시간은 생산 라인과 최대 수량(capacity)을 함께 물을 때만 받습니다.');
     target.itemIds.forEach((itemId, at) => {
@@ -151,13 +162,14 @@ async function capacityShifts(client: Prisma.TransactionClient, targets: readonl
   const plantIds = [...new Set(targets.flatMap((target) => (target.capacity === undefined ? [] : [BigInt(target.plantId)])))];
   const rows = plantIds.length === 0 ? [] : await client.shift.findMany({
     where: { plant_id: { in: plantIds }, is_active: true },
-    select: { shift_id: true, plant_id: true, start_time: true, end_time: true, shift_break: { select: { start_time: true, end_time: true } } },
+    select: { shift_id: true, plant_id: true, process_type_code: true, start_time: true, end_time: true, shift_break: { select: { start_time: true, end_time: true } } },
     orderBy: [{ start_time: 'asc' }, { shift_id: 'asc' }],
   });
   const result = new Map<bigint, PlantShift[]>();
   for (const row of rows) {
     result.set(row.plant_id, [...(result.get(row.plant_id) ?? []), {
       shiftId: row.shift_id,
+      process_type_code: row.process_type_code,
       startTime: timeOfColumn(row.start_time),
       endTime: timeOfColumn(row.end_time),
       breaks: row.shift_break.map((item) => ({ startTime: timeOfColumn(item.start_time), endTime: timeOfColumn(item.end_time) })),
@@ -166,18 +178,22 @@ async function capacityShifts(client: Prisma.TransactionClient, targets: readonl
   return result;
 }
 
+/** 최대 수량은 공정 유형으로 좁힌 교대로 세고, 근무일 창은 공장 전체 교대로 잡는다(사용자 결정 2026-12-16). */
 function withCapacity(
   days: readonly PlanningCalendarDay[],
   timezone: string,
-  shifts: readonly PlantShift[],
+  plantShifts: readonly PlantShift[],
+  processTypeCodes: readonly string[],
   capacity: { cycleTimeSec: number; decimalScale: number; cycleQty?: number },
 ): ResolvedDay[] {
+  const shifts = shiftsForProcessTypes(plantShifts, processTypeCodes);
+  const dayStart = dayStartOf(plantShifts.map((shift) => shift.startTime));
   const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale, capacity.cycleQty ?? 1);
   return days.map((day) => {
     const partial = day.statusCode === 'PARTIAL' && day.startTime !== null && day.endTime !== null ? { startTime: day.startTime, endTime: day.endTime } : null;
     return {
       ...day,
-      capacityQty: quantity(dayAvailableSeconds(day.date, timezone, shifts, partial)),
+      capacityQty: quantity(dayAvailableSeconds(day.date, timezone, shifts, partial, dayStart)),
       shifts: shifts.map((shift) => {
         const availableSeconds = shiftAvailableSeconds(day.date, timezone, shift, partial);
         return { shiftId: Number(shift.shiftId), availableSeconds, capacityQty: quantity(availableSeconds) };

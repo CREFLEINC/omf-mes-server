@@ -62,6 +62,13 @@ describe("I-32 계획 비가동 (e2e)", () => {
     await expect(resolve(["a1"], "2026-09-05")).resolves.toBeNull();
   });
 
+  it("설비 공정에 쓰는 교대만 센다 — 그 유형 교대가 있으면 그것만, 없으면 공통 교대, 공정 없는 설비는 전부 (사용자 결정 2026-12-16)", async () => {
+    // 공통 08~12, 조립 유형 06~16. 사출 설비는 사출 유형 교대가 없어 공통만 센다.
+    await expect(resolve(["eMolding"], "2026-09-01")).resolves.toBe(4n * HOUR_US);
+    await expect(resolve(["eAssembly"], "2026-09-01")).resolves.toBe(10n * HOUR_US);
+    await expect(resolve(["eBare"], "2026-09-01")).resolves.toBe(10n * HOUR_US);
+  });
+
   it("활성 교대가 없으면 값을 생략한다", async () => {
     await expect(resolve(["b1"], "2026-09-01")).resolves.toBeNull();
   });
@@ -132,6 +139,7 @@ describe("I-32 계획 비가동 (e2e)", () => {
       ["b", "UTC"],
       ["c", "UTC"],
       ["d", "America/New_York"],
+      ["e", "UTC"],
     ] as const) {
       const plant = await prisma.plant.create({
         data: {
@@ -158,6 +166,11 @@ describe("I-32 계획 비가동 (e2e)", () => {
     await addShift("OFF", ids.planta, "00:00", "00:00", false, false);
     await addShift("N", ids.plantc, "22:00", "02:00", true);
     await addShift("DST", ids.plantd, "00:00", "04:00");
+    await addShift("E-C", ids.plante, "08:00", "12:00");
+    await addShift("E-A", ids.plante, "06:00", "16:00", false, true, "ASSEMBLY");
+    await addEquipment("eMolding", ids.plante, null, await addProcess("E-MLD", ids.plante, "MOLDING"));
+    await addEquipment("eAssembly", ids.plante, null, await addProcess("E-ASM", ids.plante, "ASSEMBLY"));
+    await addEquipment("eBare", ids.plante, null);
 
     const plantA = await addCalendar("PLANT-A");
     const parent = await addCalendar("PARENT");
@@ -166,6 +179,7 @@ describe("I-32 계획 비가동 (e2e)", () => {
     const plantB = await addCalendar("PLANT-B");
     const plantC = await addCalendar("PLANT-C");
     const plantD = await addCalendar("PLANT-D");
+    const plantE = await addCalendar("PLANT-E");
     await apply(plantA, "PLANT", ids.planta, "2026-01-01");
     await apply(parent, "EQUIPMENT_GROUP", ids.parent, "2026-01-01");
     await apply(child, "EQUIPMENT_GROUP", ids.child, "2026-09-04");
@@ -173,6 +187,7 @@ describe("I-32 계획 비가동 (e2e)", () => {
     await apply(plantB, "PLANT", ids.plantb, "2026-01-01");
     await apply(plantC, "PLANT", ids.plantc, "2026-01-01");
     await apply(plantD, "PLANT", ids.plantd, "2026-01-01");
+    await apply(plantE, "PLANT", ids.plante, "2026-01-01");
 
     await addDay(plantA, "2026-09-01", "HOLIDAY");
     await addDay(parent, "2026-09-01", "HOLIDAY");
@@ -187,6 +202,15 @@ describe("I-32 계획 비가동 (e2e)", () => {
     await addDay(plantC, "2026-09-03", "WORKING");
     await addDay(plantD, "2026-03-08", "HOLIDAY");
     await addDay(plantD, "2026-11-01", "HOLIDAY");
+    await addDay(plantE, "2026-09-01", "HOLIDAY");
+  }
+
+  async function addProcess(code: string, plantId: bigint, processTypeCode: string): Promise<bigint> {
+    return (
+      await prisma.process.create({
+        data: { plant_id: plantId, process_code: `${PREFIX}-${code}`, process_name: code, process_type_code: processTypeCode },
+      })
+    ).process_id;
   }
 
   async function addLine(
@@ -210,11 +234,13 @@ describe("I-32 계획 비가동 (e2e)", () => {
     key: string,
     plantId: bigint,
     lineId: bigint | null,
+    processId: bigint | null = null,
   ): Promise<void> {
     const row = await prisma.equipment.create({
       data: {
         plant_id: plantId,
         production_line_id: lineId,
+        process_id: processId,
         equipment_code: `${PREFIX}-${key}`,
         equipment_name: key,
         equipment_type_code: "MACHINE",
@@ -237,10 +263,12 @@ describe("I-32 계획 비가동 (e2e)", () => {
     end: string,
     crossesMidnight = false,
     isActive = true,
+    processTypeCode: string | null = null,
   ): Promise<void> {
     await prisma.shift.create({
       data: {
         plant_id: plantId,
+        process_type_code: processTypeCode,
         shift_code: `${PREFIX}-${code}`,
         shift_name: code,
         start_time: new Date(`1970-01-01T${start}:00Z`),
@@ -319,6 +347,9 @@ describe("I-32 계획 비가동 (e2e)", () => {
     });
     await prisma.equipment.deleteMany({
       where: { equipment_code: { startsWith: PREFIX } },
+    });
+    await prisma.process.deleteMany({
+      where: { process_code: { startsWith: PREFIX } },
     });
     await prisma.production_line.deleteMany({
       where: { line_code: `${PREFIX}-CHILD` },

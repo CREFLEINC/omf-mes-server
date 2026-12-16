@@ -62,7 +62,9 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   afterAll(async () => {
     const plants = { in: [ids.P1, ids.P2, ids.P3, ids.P4] };
     await prisma.shift.deleteMany({ where: { plant_id: plants } });
+    await prisma.terminal_process.deleteMany({ where: { terminal: { plant_id: plants } } });
     await prisma.terminal.deleteMany({ where: { plant_id: plants } });
+    await prisma.process.deleteMany({ where: { plant_id: plants } });
     const users = { app_user: { login_id: { startsWith: PREFIX } } };
     await prisma.idempotency_record.deleteMany({ where: users });
     await prisma.user_data_scope.deleteMany({ where: users });
@@ -272,6 +274,27 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
       expect(await codes(ids.P3, 'ASSEMBLY')).toEqual(['A-D']);
       expect(await codes(ids.P3, 'INSPECTION')).toEqual(['C-D', 'C-N']);
       expect(await codes(ids.P4, 'ASSEMBLY')).toEqual(['C-D']);
+    });
+
+    it('POP 은 단말 공정들의 유형에 쓰는 교대만 읽는다 — 보낸 processTypeCode 는 무시하고, 공정 없는 단말은 공장 교대 전부', async () => {
+      const process = await prisma.process.create({ data: { plant_id: ids.P3, process_code: `${PREFIX}-MC`, process_name: '사출', process_type_code: 'MACHINING' } });
+      const pop = async (code: string) => {
+        const terminal = await prisma.terminal.create({ data: { terminal_code: `${PREFIX}-${code}`, plant_id: ids.P3, terminal_type_code: 'POP', status_code: 'RUNNING' } });
+        const token = app.get(JwtService).sign({
+          sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(ids.P3),
+        });
+        return { terminalId: terminal.terminal_id, token };
+      };
+      const molding = await pop('POP-MC');
+      await prisma.terminal_process.create({ data: { terminal_id: molding.terminalId, process_id: process.process_id } });
+      const bare = await pop('POP-ALL');
+      const codes = async (token: string, query: object = {}) =>
+        ((await request(app.getHttpServer()).get(PATH).query({ size: 100, ...query }).set('Authorization', `Bearer ${token}`).expect(200)).body.items as { shiftCode: string }[])
+          .map((item) => item.shiftCode).sort();
+
+      expect(await codes(molding.token)).toEqual(['M-D', 'M-L']);
+      expect(await codes(molding.token, { processTypeCode: 'ASSEMBLY' })).toEqual(['M-D', 'M-L']);
+      expect(await codes(bare.token, { processTypeCode: 'ASSEMBLY' })).toEqual(['A-D', 'C-D', 'C-N', 'M-D', 'M-L']);
     });
   });
 });

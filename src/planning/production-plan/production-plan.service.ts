@@ -169,7 +169,8 @@ export class ProductionPlanService {
     if (!order) {
       throw one(field('productionOrderId', ERROR_CODE.INVALID, '없는 ERP W/O 입니다.'));
     }
-    await assertPlanShift(this.prisma, order.plant_id, { lineId: idOf(body.plannedLineId) ?? null, shiftId: idOf(body.plannedShiftId) ?? null }, true);
+    const planShift = { lineId: idOf(body.plannedLineId) ?? null, shiftId: idOf(body.plannedShiftId) ?? null, routingId: BigInt(body.routingId) };
+    await assertPlanShift(this.prisma, order.plant_id, planShift, true);
     await assertPlannableRouting(this.prisma, body.routingId, order.item_id, order.plant_id);
     await assertOrderBom(this.prisma, body.bomId, order);
     await precheckWithinOrder(this.prisma, BigInt(body.productionOrderId), new Prisma.Decimal(body.plannedQty), 'plannedQty');
@@ -246,6 +247,7 @@ export class ProductionPlanService {
       }
       // Routing 을 «바꿀 때만» 본다 — 계획 뒤에 Rev 가 폐기돼도 수량·날짜는 고칠 수 있고, 확정이 막는다.
       // BOM 은 «보낼 때» 본다 — 보낸 값은 지금 기본 BOM 이어야 하고, 안 보내면 저장값을 두고 확정이 본다.
+      let routingChanged = false;
       if (body.routingId !== undefined || body.bomId !== undefined) {
         const current = await tx.production_plan.findUniqueOrThrow({
           where: { production_plan_id: BigInt(productionPlanId) },
@@ -253,19 +255,24 @@ export class ProductionPlanService {
         });
         // 전체 본문을 싣는 호출자가 같은 값을 다시 보내도 «바꾼» 것이 아니다.
         if (body.routingId !== undefined && current.routing_id !== BigInt(body.routingId)) {
+          routingChanged = true;
           await assertPlannableRouting(tx, body.routingId, current.production_order.item_id, current.production_order.plant_id);
         }
         if (body.bomId !== undefined) await assertOrderBom(tx, body.bomId, current.production_order);
       }
       // 교대(사용자 2026-12-02) — 라인을 비우면 교대도 비운다. 라인·교대를 «바꿀 때만» 본다(같은 값을 다시 보내는 것은 바꾼 것이 아니다).
+      // Routing 을 바꾸면 공정 유형이 바뀔 수 있어 교대도 다시 본다(사용자 결정 2026-12-16).
       const lineId = body.plannedLineId === undefined ? locked.planned_line_id : idOf(body.plannedLineId) ?? null;
       const shiftId = body.plannedShiftId !== undefined ? idOf(body.plannedShiftId) ?? null : lineId === null ? null : locked.planned_shift_id;
       const shiftChanged = shiftId !== locked.planned_shift_id;
-      if (shiftChanged || lineId !== locked.planned_line_id) {
+      if (shiftChanged || routingChanged || lineId !== locked.planned_line_id) {
         const { plant_id: plantId } = await tx.production_order.findUniqueOrThrow({
           where: { production_order_id: locked.production_order_id }, select: { plant_id: true },
         });
-        await assertPlanShift(tx, plantId, { lineId, shiftId }, shiftChanged);
+        const routingId = body.routingId !== undefined
+          ? BigInt(body.routingId)
+          : (await tx.production_plan.findUniqueOrThrow({ where: { production_plan_id: BigInt(productionPlanId) }, select: { routing_id: true } })).routing_id;
+        await assertPlanShift(tx, plantId, { lineId, shiftId, routingId }, shiftChanged || routingChanged);
       }
       // 출처는 날짜를 바꿀 때만 바뀐다 — 전체 본문을 싣는 호출자가 같은 날짜를 다시 보내도 바꾼 것이 아니다.
       const dateChanged = body.planDate !== undefined && body.planDate !== toDateString(locked.plan_date);

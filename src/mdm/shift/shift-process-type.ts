@@ -8,13 +8,31 @@ import { shiftTimeOf } from '../../core/calendar/shift-crossing';
  * 공정 유형에 쓰는 교대(사용자 결정 2026-12-16) — 그 유형의 사용 중 교대가 공장에 하나라도 있으면 그 유형만, 없으면 공통 교대(유형 없음).
  * 공장마다 따로 판정한다. 유형 교대가 있을 때 공통 교대를 섞으면 시간이 겹쳐 작업 세션 교대가 앞선 쪽으로 들어간다.
  */
-export function shiftsForProcessTypeWhere(processTypeCode: string): Prisma.shiftWhereInput {
+function shiftsForProcessTypeWhere(processTypeCode: string): Prisma.shiftWhereInput {
   return {
     OR: [
       { process_type_code: processTypeCode },
       { process_type_code: null, plant: { shift: { none: { process_type_code: processTypeCode, is_active: true } } } },
     ],
   };
+}
+
+/**
+ * 공정 유형 여럿(단말의 공정들 · 계획의 공정들)에 쓰는 교대 — 유형마다 위 규칙으로 고른 것을 합친다.
+ * 유형이 없으면(공정을 모르는 곳) 조건을 걸지 않는다 — 공장 교대 전부다.
+ */
+export function shiftsForProcessTypesWhere(processTypeCodes: readonly string[]): Prisma.shiftWhereInput {
+  const codes = [...new Set(processTypeCodes)];
+  return codes.length === 0 ? {} : { OR: codes.map(shiftsForProcessTypeWhere) };
+}
+
+/** 한 공장의 사용 중 교대에서 고른다 — `shiftsForProcessTypesWhere` 와 같은 규칙을 이미 읽은 행에 쓴다. 차례는 그대로 둔다. */
+export function shiftsForProcessTypes<T extends { process_type_code: string | null }>(plantShifts: readonly T[], processTypeCodes: readonly string[]): T[] {
+  if (processTypeCodes.length === 0) return [...plantShifts];
+  const typed = new Set(plantShifts.flatMap((shift) => (shift.process_type_code === null ? [] : [shift.process_type_code])));
+  const wanted = new Set(processTypeCodes);
+  const commonWanted = processTypeCodes.some((code) => !typed.has(code));
+  return plantShifts.filter((shift) => (shift.process_type_code === null ? commonWanted : wanted.has(shift.process_type_code)));
 }
 
 const DAY_SECONDS = 24 * 60 * 60;

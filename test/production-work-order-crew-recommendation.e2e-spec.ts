@@ -106,6 +106,23 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
     ]);
   });
 
+  it('4. 교대는 W/O 공정에 쓰는 것만 — 그 유형 교대가 있으면 그것만, 없으면 공통 교대 (사용자 결정 2026-12-16)', async () => {
+    // 대상 W/O 의 공정은 MOLDING 이다.
+    const typed = async (code: string, processTypeCode: string) => (await prisma.shift.create({ data: {
+      plant_id: ids.plant, shift_code: `${PREFIX}-${code}`, shift_name: code, process_type_code: processTypeCode,
+      start_time: new Date('1970-01-01T06:00:00.000Z'), end_time: new Date('1970-01-01T14:00:00.000Z'),
+    } })).shift_id;
+    const created = [await typed('ASM', 'ASSEMBLY')];
+    const shiftIds = async () => ((await recommend(bareTargetId)).body.shifts as { shiftId: number }[]).map((shift) => shift.shiftId);
+    try {
+      expect(await shiftIds()).toEqual([Number(ids.dayShift), Number(ids.nightShift)]);
+      created.push(await typed('MLD', 'MOLDING'));
+      expect(await shiftIds()).toEqual([Number(created[1])]);
+    } finally {
+      await prisma.shift.deleteMany({ where: { shift_id: { in: created } } });
+    }
+  });
+
   async function makeFixtures(): Promise<void> {
     const entity = await prisma.legal_entity.create({
       data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '교대작업자추천검사법인', country_code: 'VN', timezone_code: TIMEZONE },

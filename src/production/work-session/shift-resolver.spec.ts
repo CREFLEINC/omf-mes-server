@@ -66,10 +66,11 @@ describe('shift-resolver', () => {
 
     const tx = {
       plant: { findUnique: jest.fn().mockResolvedValue({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
+      process: { findUniqueOrThrow: jest.fn().mockResolvedValue({ process_type_code: 'MACHINING' }) },
       shift: { findMany: jest.fn().mockResolvedValue([DAY, SWING, NIGHT]) },
     } as unknown as Prisma.TransactionClient;
 
-    await expect(resolveShiftId(tx, 7n, startedAt)).resolves.toBe(1n);
+    await expect(resolveShiftId(tx, 7n, 3n, startedAt)).resolves.toBe(1n);
   });
 
   it('공장이 없거나 활성 교대가 0행이면 null 이다 — 세션을 막지 않는다', async () => {
@@ -77,12 +78,13 @@ describe('shift-resolver', () => {
       plant: { findUnique: jest.fn().mockResolvedValue(null) },
       shift: { findMany: jest.fn() },
     } as unknown as Prisma.TransactionClient;
-    await expect(resolveShiftId(noPlant, 7n, new Date())).resolves.toBeNull();
+    await expect(resolveShiftId(noPlant, 7n, 3n, new Date())).resolves.toBeNull();
 
     const noShift = {
       plant: { findUnique: jest.fn().mockResolvedValue({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
+      process: { findUniqueOrThrow: jest.fn().mockResolvedValue({ process_type_code: 'MACHINING' }) },
       shift: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as Prisma.TransactionClient;
-    await expect(resolveShiftId(noShift, 7n, new Date())).resolves.toBeNull();
+    await expect(resolveShiftId(noShift, 7n, 3n, new Date())).resolves.toBeNull();
   });
 });
