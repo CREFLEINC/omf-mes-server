@@ -570,7 +570,6 @@ function assertAnyProcess(terminalTypeCode: string, isAnyProcess: boolean | unde
  */
 async function assignAllProcesses(tx: Prisma.TransactionClient, terminalId: bigint): Promise<void> {
   // 「어디서든」도 자기 공장 공정만이다(사용자 결정 2026-12-16) — 공장을 옮긴 단말에 남은 옛 공장 줄을 걷는다.
-  // 공장이 빈 공정은 NOT NULL 전까지 함께 채운다(`process-plant.ts`).
   await tx.$executeRaw`
     DELETE FROM mdm.terminal_process tp
      USING mdm.process p, mdm.terminal t
@@ -582,7 +581,7 @@ async function assignAllProcesses(tx: Prisma.TransactionClient, terminalId: bigi
       can_print_label, can_cancel_input, can_return_material, can_close_work_order)
     SELECT ${terminalId}, p.process_id, true, true, true, true, true, true, true, true, true
       FROM mdm.process p JOIN mdm.terminal t ON t.terminal_id = ${terminalId}
-     WHERE p.plant_id = t.plant_id OR p.plant_id IS NULL
+     WHERE p.plant_id = t.plant_id
     ON CONFLICT (terminal_id, process_id) DO UPDATE SET
       can_start_work = true, can_complete_work = true, can_input_material = true, can_input_result = true,
       can_input_inspection = true, can_print_label = true, can_cancel_input = true,

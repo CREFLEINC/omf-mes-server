@@ -749,9 +749,9 @@ describe('단말 마스터 (e2e)', () => {
     return Array.isArray(raw) ? (raw as string[]) : [String(raw)];
   }
 
-  /** 「어디서든」 단말이 갖는 공정 — 그 공장 공정과, NOT NULL 전까지 공장이 빈 공정. */
+  /** 「어디서든」 단말이 갖는 공정 — 그 공장 공정. */
   function ownPlant(): Prisma.processWhereInput {
-    return { OR: [{ plant_id: plantId }, { plant_id: null }] };
+    return { plant_id: plantId };
   }
 
   async function cleanup(): Promise<void> {

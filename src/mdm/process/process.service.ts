@@ -283,8 +283,7 @@ export class ProcessService {
 function view(row: ProcessRow): ProcessView {
   return {
     processId: Number(row.process_id),
-    // 다음 릴리스에서 NOT NULL 을 건다 — 그 전에 옛 코드가 넣은 공장 없는 공정은 0 으로 보인다.
-    plantId: Number(row.plant_id ?? 0),
+    plantId: Number(row.plant_id),
     processCode: row.process_code,
     processName: row.process_name,
     nameVi: row.name_vi,
