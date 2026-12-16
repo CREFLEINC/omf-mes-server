@@ -11238,6 +11238,15 @@
       "description": "공정 유형 코드(PROCESS_TYPE) — 주면 그 유형만 준다. 근거: omf-all-around#231"
      },
      {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장 — 주면 그 공장 공정만 준다. 안 주면 전체. 사용자 결정 2026-12-16"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -11303,7 +11312,7 @@
      "mdm"
     ],
     "summary": "공정 등록",
-    "description": "공정 마스터는 MES 정본이라 여기서만 생긴다(REQ-PR-0026 — ERP 에서 오지 않는다). processCode 는 전역 유일 — 중복이면 400. 근거: W-06-01 §5-1 「공정 추가」 · 공유계약 A-1",
+    "description": "공정 마스터는 MES 정본이라 여기서만 생긴다(REQ-PR-0026 — ERP 에서 오지 않는다). plantId 는 필수이고 processCode 는 그 공장 안에서 유일 — 중복이면 400 UNIQUE_VIOLATION(uniqueScope = plantId·processCode · 사용자 결정 2026-12-16). 근거: W-06-01 §5-1 「공정 추가」 · 공유계약 A-1",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -11429,7 +11438,7 @@
      "mdm"
     ],
     "summary": "공정 수정",
-    "description": "processCode 는 참조 건수 0 일 때만 바꿀 수 있다(공유계약 B-4) — 서버가 검사한다. 낙관적 잠금은 공유계약 B-1. 근거: W-06-01 §4-D·§5-1",
+    "description": "processCode·plantId 는 참조 건수 0 일 때만 바꿀 수 있다(공유계약 B-4 · 사용자 결정 2026-12-16) — 서버가 검사하고 어긴 칸마다 400 STATE_LOCKED 다. 낙관적 잠금은 공유계약 B-1. 근거: W-06-01 §4-D·§5-1",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -26714,6 +26723,7 @@
     "type": "object",
     "required": [
      "processId",
+     "plantId",
      "processCode",
      "processName",
      "processTypeCode",
@@ -26726,6 +26736,13 @@
       "type": "integer",
       "format": "int64",
       "example": 1001
+     },
+     "plantId": {
+      "x-source-column": "plant_id",
+      "type": "integer",
+      "format": "int64",
+      "description": "공정이 속한 공장 — 모든 공정은 공장 하나에 속한다. 공정 선택지는 지금 사업부 공장으로 거른다(GET /mdm/processes?plantId=). 사용자 결정 2026-12-16",
+      "example": 1053
      },
      "processCode": {
       "x-source-column": "process_code",
@@ -26771,17 +26788,25 @@
     "x-source-table": "mdm.process",
     "type": "object",
     "required": [
+     "plantId",
      "processCode",
      "processName",
      "processTypeCode"
     ],
     "description": "공정 등록 요청. isActive 는 받지 않는다 — 등록은 항상 사용중으로 선다. 근거: W-06-01 §4-D·§5-1 「공정 추가」",
     "properties": {
+     "plantId": {
+      "x-source-column": "plant_id",
+      "type": "integer",
+      "format": "int64",
+      "description": "공정이 속한 공장(필수) — 공정 코드는 이 공장 안에서 유일하다. 사용자 결정 2026-12-16",
+      "example": 1053
+     },
      "processCode": {
       "x-source-column": "process_code",
       "type": "string",
       "maxLength": 50,
-      "description": "uq — 전역 유일. 참조 건수가 0 일 때만 수정할 수 있다(공유계약 B-4) — 가부와 사유는 ProcessDetailResponse.editability 가 내린다",
+      "description": "uq — 공장 안에서 유일(plantId + processCode · 두 공장이 같은 코드를 쓸 수 있다 · 사용자 결정 2026-12-16). 참조 건수가 0 일 때만 수정할 수 있다(공유계약 B-4) — 가부와 사유는 ProcessDetailResponse.editability 가 내린다",
       "example": "OP-INJ",
       "x-no-code-key": "코드 그룹이 아니다 — 개체 «식별자»다(공유계약 A-16 「가르는 물음 넷」 · 2026-09-02 판정). 공정 마스터 «자기 행»의 코드다. ⛔ 코드 사전 키를 붙이지 않는다 — 붙이면 «값의 목록»을 공통코드가 갖는다는 뜻이 되어, 실제로는 마스터 표가 갖는 행 목록과 두 벌이 된다(L-2-1)."
      },
@@ -26815,17 +26840,25 @@
     "x-source-table": "mdm.process",
     "type": "object",
     "required": [
+     "plantId",
      "processCode",
      "processName",
      "processTypeCode"
     ],
     "description": "공정 수정 요청. isActive 는 별도 :deactivate·:activate. processCode 는 참조 건수 0 일 때만 바꿀 수 있다(공유계약 B-4) — 참조가 있으면 화면이 입력란을 잠그고 사유·건수를 표시한다(F-1). 낙관적 잠금은 공유계약 B-1. 근거: W-06-01 §4-D",
     "properties": {
+     "plantId": {
+      "x-source-column": "plant_id",
+      "type": "integer",
+      "format": "int64",
+      "description": "공정이 속한 공장(필수) — processCode 처럼 참조 건수 0 일 때만 바꿀 수 있다. 참조가 있으면 400 STATE_LOCKED(field=plantId). 사용자 결정 2026-12-16",
+      "example": 1053
+     },
      "processCode": {
       "x-source-column": "process_code",
       "type": "string",
       "maxLength": 50,
-      "description": "uq — 전역 유일. 참조 건수가 0 일 때만 수정할 수 있다(공유계약 B-4) — 가부와 사유는 ProcessDetailResponse.editability 가 내린다",
+      "description": "uq — 공장 안에서 유일(plantId + processCode · 두 공장이 같은 코드를 쓸 수 있다 · 사용자 결정 2026-12-16). 참조 건수가 0 일 때만 수정할 수 있다(공유계약 B-4) — 가부와 사유는 ProcessDetailResponse.editability 가 내린다",
       "example": "OP-INJ",
       "x-no-code-key": "코드 그룹이 아니다 — 개체 «식별자»다(공유계약 A-16 「가르는 물음 넷」 · 2026-09-02 판정). 공정 마스터 «자기 행»의 코드다. ⛔ 코드 사전 키를 붙이지 않는다 — 붙이면 «값의 목록»을 공통코드가 갖는다는 뜻이 되어, 실제로는 마스터 표가 갖는 행 목록과 두 벌이 된다(L-2-1)."
      },

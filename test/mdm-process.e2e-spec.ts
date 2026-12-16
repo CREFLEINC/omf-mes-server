@@ -2,7 +2,7 @@
  * 공정 마스터 — MES 정본(REQ-PR-0026), 관리 화면 `W-06-01` 《공정 마스터》 탭(6d03a44).
  *
  * 표준 마스터 패턴: 상세 ETag → If-Match · editability 는 FK 참조 건수(공유계약 B-4) ·
- * 코드 중복·참조 중 코드 변경은 409 가 아니라 400.
+ * 코드 중복·참조 중 코드 변경은 409 가 아니라 400. 공정은 공장 하나에 속하고 코드는 공장 안에서 유일하다(사용자 결정 2026-12-16).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -45,6 +45,8 @@ describe('공정 마스터 (e2e)', () => {
   let prisma: PrismaService;
   let cookie: string[];
   let noPermCookie: string[];
+  let plantId: number;
+  let otherPlantId: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -54,6 +56,14 @@ describe('공정 마스터 (e2e)', () => {
     prisma = app.get(PrismaService);
 
     await cleanup();
+    const entity = await prisma.legal_entity.create({
+      data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '공정검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    const plant = (suffix: string) => prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-${suffix}`, plant_name: suffix, timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    plantId = Number((await plant('P1')).plant_id);
+    otherPlantId = Number((await plant('P2')).plant_id);
     const user = await prisma.app_user.create({
       data: { login_id: LOGIN_ID, user_name: '공정검사', status_code: 'EMPLOYED' },
     });
@@ -118,7 +128,7 @@ describe('공정 마스터 (e2e)', () => {
     expect(validate(detail.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
     expect(etag).toMatch(/^\d+$/);
-    expect(detail.body.process).toMatchObject({ processCode: `${PREFIX}-A`, isActive: true });
+    expect(detail.body.process).toMatchObject({ processCode: `${PREFIX}-A`, plantId, isActive: true });
     expect(detail.body.editability).toEqual({
       codeEditable: true,
       reason: 'EDITABLE',
@@ -147,8 +157,58 @@ describe('공정 마스터 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({
       field: 'processCode',
       code: 'UNIQUE_VIOLATION',
-      uniqueScope: ['processCode'],
+      uniqueScope: ['plantId', 'processCode'],
     });
+  });
+
+  it('⭐ 같은 코드를 다른 공장에 등록할 수 있고, plantId 로 그 공장 공정만 받는다', async () => {
+    const { id: here } = await create(`${PREFIX}-SAME`);
+    const { id: there } = await create(`${PREFIX}-SAME`, otherPlantId);
+
+    const listed = async (query: string): Promise<{ processId: number; plantId: number }[]> => {
+      const list = await request(app.getHttpServer())
+        .get(`/api/mdm/processes?q=${PREFIX}-SAME${query}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(validator('GET /mdm/processes')(list.body)).toBe(true);
+      return list.body.items;
+    };
+    expect(await listed(`&plantId=${otherPlantId}`)).toEqual([expect.objectContaining({ processId: there, plantId: otherPlantId })]);
+    expect((await listed('')).map((row) => row.processId).sort()).toEqual([here, there].sort());
+  });
+
+  it('⛔ 없는 공장은 400 이다', async () => {
+    const rejected = await request(app.getHttpServer())
+      .post('/api/mdm/processes')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({ ...body(`${PREFIX}-NOPLANT`), plantId: 999999999 })
+      .expect(400);
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'plantId', code: 'INVALID' });
+  });
+
+  it('⭐ 공장은 참조가 없을 때만 옮기고, 참조가 붙으면 400 STATE_LOCKED(plantId) 다', async () => {
+    const { id, etag } = await create(`${PREFIX}-MOVE`);
+    const moved = await request(app.getHttpServer())
+      .put(`/api/mdm/processes/${id}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', etag)
+      .send(body(`${PREFIX}-MOVE`, otherPlantId))
+      .expect(200);
+    expect(moved.body.plantId).toBe(otherPlantId);
+
+    await prisma.cause_code.create({
+      data: { cause_code: `${PREFIX}-CAUSE-MOVE`, cause_name: '참조용 원인', process_id: id },
+    });
+    const rejected = await request(app.getHttpServer())
+      .put(`/api/mdm/processes/${id}`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', moved.headers.etag)
+      .send(body(`${PREFIX}-MOVE`))
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'plantId', code: 'STATE_LOCKED' })]);
   });
 
   it('⭐ 참조가 붙으면 코드가 잠기고(B-4) 코드 변경은 400, 이름 변경은 된다', async () => {
@@ -303,9 +363,9 @@ describe('공정 마스터 (e2e)', () => {
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
-  function body(processCode: string): object {
+  function body(processCode: string, plant: number = plantId): object {
     // 실재하는 코드 값을 쓴다 — 시드 PROCESS_TYPE(MACHINING·ASSEMBLY·INSPECTION·PACKAGING).
-    return { processCode, processName: processCode, processTypeCode: 'MACHINING' };
+    return { plantId: plant, processCode, processName: processCode, processTypeCode: 'MACHINING' };
   }
 
   async function detailOf(
@@ -318,12 +378,12 @@ describe('공정 마스터 (e2e)', () => {
     return { etag: detail.headers.etag, editability: detail.body.editability };
   }
 
-  async function create(processCode: string): Promise<{ id: number; etag: string }> {
+  async function create(processCode: string, plant: number = plantId): Promise<{ id: number; etag: string }> {
     const created = await request(app.getHttpServer())
       .post('/api/mdm/processes')
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
-      .send(body(processCode))
+      .send(body(processCode, plant))
       .expect(201);
     return { id: created.body.processId, etag: (await detailOf(created.body.processId)).etag };
   }
@@ -344,6 +404,8 @@ describe('공정 마스터 (e2e)', () => {
     await prisma.routing.deleteMany({ where: { routing_code: { startsWith: PREFIX } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
+    await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
       if (!target) continue;
