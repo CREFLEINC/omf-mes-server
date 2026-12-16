@@ -12879,7 +12879,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지되거나 공정 유형이 바뀌었어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
      },
      "fgWarehouseOverride": {
       "type": [
@@ -12977,7 +12977,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니거나 이 공정에 쓰는 교대가 아니면(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 사용자 결정 2026-12-16) 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -13508,7 +13508,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지됐어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
+      "description": "계획 교대(사용자 2026-12-02). plannedLineId 가 있으면 필수다(없으면 400 REQUIRED) — 그 공장의 사용 중 교대여야 하고(아니면 400 INVALID · 작성중 계획에 저장된 교대를 그대로 두는 것은 사용 중지되거나 공정 유형이 바뀌었어도 받는다), plannedLineId 가 null 인데 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 생략·null = 교대 없음. 공정 W/O 가 교대를 고르지 않으면 이 교대를 따른다(W/O 의 교대와 SYSTEM 계획 시각). 그 라인·계획일·교대에 살아 있는 다른 계획이 있으면 확정은 409 LINE_SHIFT_OCCUPIED, 재검증은 errors 에 이 칸의 LINE_SHIFT_OCCUPIED 로 낸다"
      },
      "fgWarehouseOverride": {
       "type": [
@@ -13608,7 +13608,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니면 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
+      "description": "이 공정 W/O 의 교대. 생략·null = 계획의 교대(plans[].plannedShiftId)를 따르고, 계획에도 없으면 근무일 하루다. 그 공장의 활성 교대가 아니거나 이 공정에 쓰는 교대가 아니면(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 사용자 결정 2026-12-16) 400 INVALID. SYSTEM 시각은 이렇게 정한 교대로 정한다"
      },
      "plannedTimeSourceCode": {
       "type": "string",
@@ -14601,7 +14601,7 @@
       "type": "integer",
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대 — plannedLineId 를 보내면 필수다(없으면 400 REQUIRED). 그 계획 공장(ERP W/O 의 공장)의 사용 중 교대여야 하고(아니면 400 INVALID), plannedLineId 없이 보내면 400 INVALID. 근거: 사용자 2026-12-02"
+      "description": "계획 교대 — plannedLineId 를 보내면 필수다(없으면 400 REQUIRED). 그 계획 공장(ERP W/O 의 공장)의 사용 중 교대여야 하고(아니면 400 INVALID), plannedLineId 없이 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 근거: 사용자 2026-12-02"
      },
      "splitOfPlanId": {
       "$ref": "#/components/schemas/ProductionPlanSplitRef"
@@ -14687,7 +14687,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 교대. 명시적 null = 해제 · 필드 생략 = 기존 값 유지. plannedLineId 를 null 로 비우면 교대도 비운다. 라인·교대를 바꾼 결과가 「라인은 있는데 교대가 없다」면 400 REQUIRED, 「라인이 없는데 교대가 있다」면 400 INVALID. 교대를 바꿀 때만 그 계획 공장의 사용 중 교대인지 본다(아니면 400 INVALID) — 저장된 값을 그대로 다시 보내는 것은 바꾼 것이 아니다. 근거: 사용자 2026-12-02"
+      "description": "계획 교대. 명시적 null = 해제 · 필드 생략 = 기존 값 유지. plannedLineId 를 null 로 비우면 교대도 비운다. 라인·교대를 바꾼 결과가 「라인은 있는데 교대가 없다」면 400 REQUIRED, 「라인이 없는데 교대가 있다」면 400 INVALID. 교대나 Routing 을 바꿀 때만 그 계획 공장의 사용 중 교대인지와 계획 Routing 의 MES 관리 공정들에 쓰는 교대인지를 본다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16) — 저장된 값을 그대로 다시 보내는 것은 바꾼 것이 아니다. 근거: 사용자 2026-12-02"
      },
      "remarks": {
       "type": [
