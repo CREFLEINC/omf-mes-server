@@ -74,6 +74,25 @@ describe('W/O 일자별 실적 (e2e)', () => {
     expect(detail.body.progress).toMatchObject({ goodQty, defectQty, holdQty, scrapQty, reworkQty });
   });
 
+  it('교대가 없는 실적은 W/O 공정에 쓰는 교대로 판정한다 — 그 유형 교대가 있으면 그것만, 없으면 공통 교대 (사용자 결정 2026-12-16)', async () => {
+    // W/O 공정은 PRODUCTION 이다. 조립 주간(08~20)은 다른 유형이라 낮 실적이 여전히 교대 없음이다.
+    const typed = async (code: string, start: string, end: string, processTypeCode: string) => (await prisma.shift.create({ data: {
+      plant_id: ids.plant, shift_code: `${PREFIX}-${code}`, shift_name: `${PREFIX} ${code}`, process_type_code: processTypeCode,
+      start_time: new Date(`1970-01-01T${start}.000Z`), end_time: new Date(`1970-01-01T${end}.000Z`), crosses_midnight: end < start,
+    } })).shift_id;
+    const created = [await typed('ASM', '08:00:00', '20:00:00', 'ASSEMBLY')];
+    const shiftIds = async () => ((await request(app.getHttpServer())
+      .get(`${WORK_ORDERS}/${String(ids.workOrder)}/daily-results`).set('Cookie', cookie).expect(200)).body.items as { byShift: { shiftId: number | null }[] }[])
+      .map((item) => item.byShift.map((shift) => shift.shiftId));
+    try {
+      expect(await shiftIds()).toEqual([[Number(ids.night)], [null]]);
+      created.push(await typed('PRD', '22:00:00', '06:00:00', 'PRODUCTION'));
+      expect(await shiftIds()).toEqual([[Number(created[1])], [null]]);
+    } finally {
+      await prisma.shift.deleteMany({ where: { shift_id: { in: created } } });
+    }
+  });
+
   it('실적이 없는 W/O 는 빈 목록과 0 합계다', async () => {
     const response = await request(app.getHttpServer())
       .get(`${WORK_ORDERS}/${String(ids.emptyWorkOrder)}/daily-results`).set('Cookie', cookie).expect(200);
