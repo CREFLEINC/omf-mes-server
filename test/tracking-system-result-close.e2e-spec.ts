@@ -185,7 +185,7 @@ describe('추적 시스템 연동 — 실적·마감 입구 (e2e)', () => {
     } })).plant_id;
     ids.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
     ids.item = (await prisma.item.create({ data: { item_code: PREFIX, item_name: PREFIX, item_type_code: 'FINISHED', base_uom_id: ids.uom } })).item_id;
-    const process = await prisma.process.create({ data: { process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
     ids.routing = (await prisma.routing.create({ data: {
       item_id: ids.item, routing_code: `RT-${PREFIX}`, routing_version: 1, status_code: 'CONFIRMED',
     } })).routing_id;

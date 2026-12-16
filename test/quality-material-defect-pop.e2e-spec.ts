@@ -148,8 +148,6 @@ describe('POP 자재 불량 등록 (e2e)', () => {
     } });
     ids.item = item.item_id;
     ids.defectCode = (await prisma.defect_code.create({ data: { defect_code: DEFECT_CODE, defect_name: '자재불량단말불량' } })).defect_code_id;
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '자재불량검사공정', process_type_code: 'INSPECTION' } });
-    ids.process = process.process_id;
 
     const sessions: PopSession[] = [];
     for (const code of ['P1', 'P2']) {
@@ -161,6 +159,8 @@ describe('POP 자재 불량 등록 (e2e)', () => {
       } });
       // ⭐ 자기 공장 단말만 검사 입력 공정에 붙인다 — 남의 공장 단말은 매핑 0행이다(화면 후보 대조용).
       if (code === 'P1') {
+        const process = await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '자재불량검사공정', process_type_code: 'INSPECTION' } });
+        ids.process = process.process_id;
         await prisma.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: process.process_id, can_input_inspection: true } });
       }
       const worker = await prisma.worker.create({ data: {
@@ -181,7 +181,7 @@ describe('POP 자재 불량 등록 (e2e)', () => {
     const line = await prisma.production_line.create({ data: { plant_id: own.plantId, line_code: `${PREFIX}-LINE`, line_name: '자재불량라인' } });
     const routing = await prisma.routing.create({ data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({ data: {
-      routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: '자재불량작업',
+      routing_id: routing.routing_id, operation_seq: 10, process_id: ids.process, operation_name: '자재불량작업',
     } });
     ids.workOrder = (await prisma.work_order.create({ data: {
       work_order_no: `${PREFIX}-WO`, routing_operation_id: operation.routing_operation_id, item_id: item.item_id,

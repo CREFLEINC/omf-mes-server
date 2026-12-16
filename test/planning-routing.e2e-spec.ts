@@ -19,6 +19,7 @@ import { hashPassword } from '../src/auth/password';
 import { ROUTING_REFERRERS } from '../src/planning/routing/routing.service';
 import { REVISION_STATUS } from '../src/planning/revision-status';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const LOGIN_ID = 'e2e-routing-probe';
 const NOPERM_ID = 'e2e-routing-noperm';
@@ -389,7 +390,7 @@ describe('Routing 헤더 (e2e)', () => {
   async function addOperation(routingId: number): Promise<void> {
     const process = (await prisma.process.findFirst({ where: { process_code: `${PREFIX}-P` } }))
       ?? (await prisma.process.create({
-        data: { process_code: `${PREFIX}-P`, process_name: '검사공정', process_type_code: 'ASSEMBLY' },
+        data: { plant_id: await basePlantId(prisma), process_code: `${PREFIX}-P`, process_name: '검사공정', process_type_code: 'ASSEMBLY' },
       }));
     await prisma.routing_operation.create({
       data: {

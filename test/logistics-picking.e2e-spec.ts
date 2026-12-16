@@ -644,7 +644,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
 
     // 지시의 원천 문서 — 다형 참조에 FK 가 없어도 실재하는 행을 가리킨다(I-4.md R-3 규칙).
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '피킹검사공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plantId, process_code: `${PREFIX}-PR`, process_name: '피킹검사공정', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: {

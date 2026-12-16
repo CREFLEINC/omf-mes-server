@@ -267,7 +267,7 @@ describe('W/O 배포 — 자재 출고요청 단위 환산·확인 (e2e)', () =>
       data: { item_id: ids.resin, from_uom_id: ids.kg, to_uom_id: ids.gr, conversion_rate: 1000, effective_from: new Date('2026-01-01T00:00:00.000Z') },
     });
 
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
+    const process = await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
     const routing = await prisma.routing.create({
       data: { item_id: ids.itemFg, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' },
     });

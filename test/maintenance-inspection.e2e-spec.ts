@@ -1270,7 +1270,7 @@ describe("설비 점검 I-30 ①·⑤ (e2e)", () => {
     ).item_id;
     ids.process = (
       await prisma.process.create({
-        data: {
+        data: { plant_id: ids.plant,
           process_code: `${PREFIX}-PROCESS`,
           process_name: "점검 E2E 공정",
           process_type_code: "MOLDING",

@@ -154,7 +154,7 @@ describe('생산계획 BOM 정책 · 데이터 범위 (e2e)', () => {
     ids.otherPlant = (await plant('P2')).plant_id;
     await prisma.user_data_scope.create({ data: { app_user_id: user.app_user_id, plant_id: ids.plant } });
     ids.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
 
     const item = async (code: string) => (await prisma.item.create({ data: { item_code: `${PREFIX}-${code}`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: ids.uom } })).item_id;
     const bom = async (itemId: bigint, code: string, version: number, isDefault: boolean) => (await prisma.bom.create({ data: {

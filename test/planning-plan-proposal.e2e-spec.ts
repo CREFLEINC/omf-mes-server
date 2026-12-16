@@ -1499,8 +1499,8 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     id.worker = (await prisma.worker.create({ data: {
       worker_no: `${PREFIX}-W1`, worker_name: PREFIX, business_unit_id: unit.business_unit_id, plant_id: id.plant, status_code: 'EMPLOYED',
     } })).worker_id;
-    const process10 = await prisma.process.create({ data: { process_code: `${PREFIX}-PR10`, process_name: '사출', process_type_code: 'MOLDING' } });
-    const process20 = await prisma.process.create({ data: { process_code: `${PREFIX}-PR20`, process_name: '조립', process_type_code: 'PRODUCTION' } });
+    const process10 = await prisma.process.create({ data: { plant_id: id.plant, process_code: `${PREFIX}-PR10`, process_name: '사출', process_type_code: 'MOLDING' } });
+    const process20 = await prisma.process.create({ data: { plant_id: id.plant, process_code: `${PREFIX}-PR20`, process_name: '조립', process_type_code: 'PRODUCTION' } });
 
     const item = async (code: string) => (await prisma.item.create({ data: { item_code: `${PREFIX}-${code}`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: id.uom } })).item_id;
     const bom = async (itemId: bigint, version: number, isDefault: boolean) => (await prisma.bom.create({ data: {

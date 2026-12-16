@@ -323,7 +323,7 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
       item_code: `${PREFIX}-RAW`, item_name: PREFIX, item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id,
     } });
     ids.material = material.item_id;
-    const process = await prisma.process.create({ data: {
+    const process = await prisma.process.create({ data: { plant_id: ids.plant1,
       process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION',
     } });
     for (const product of [item, material]) {

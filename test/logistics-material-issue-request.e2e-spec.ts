@@ -492,7 +492,7 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
     }
 
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: {

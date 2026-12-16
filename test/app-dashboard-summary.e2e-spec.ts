@@ -570,7 +570,7 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
       })
     ).item_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
+      await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
     ).process_id;
     ids.routing = (
       await prisma.routing.create({

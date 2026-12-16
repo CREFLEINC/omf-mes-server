@@ -129,7 +129,7 @@ describe('통합 대시보드 부적합 현황 — 확정 전 검사 결과의 �
       })
     ).item_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: PREFIX, process_name: PREFIX, process_type_code: 'INSPECTION' } })
+      await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: PREFIX, process_type_code: 'INSPECTION' } })
     ).process_id;
     ids.lot = (
       await prisma.lot.create({

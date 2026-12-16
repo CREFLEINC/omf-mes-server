@@ -106,7 +106,7 @@ describe('기준정보 조회 (e2e)', () => {
       },
     });
     await prisma.process.create({
-      data: {
+      data: { plant_id: plant.plant_id,
         process_code: `${PREFIX}-PR`,
         process_name: '검사공정',
         process_type_code: 'ASSEMBLY',

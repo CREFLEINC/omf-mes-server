@@ -1164,7 +1164,7 @@ describe('출하 공정 단순화 (e2e)', () => {
   describe('출하 라인 목록 — POP 완료 출하·W/O 분리 자식 (피처 013)', () => {
     it('US4-5·Q19 POP 완료 출하 줄이 목록에 나오고(창고 = 출고 전표 창고), W/O 번호로 분리 자식 LOT 의 줄이 찾힌다', async () => {
       const process = (await prisma.process.findFirst({ where: { process_code: 'SSE2E-PR' } }))
-        ?? await prisma.process.create({ data: { process_code: 'SSE2E-PR', process_name: '출하단순화공정', process_type_code: 'ASSEMBLY' } });
+        ?? await prisma.process.create({ data: { plant_id: f.ids.plant, process_code: 'SSE2E-PR', process_name: '출하단순화공정', process_type_code: 'ASSEMBLY' } });
       const routing = (await prisma.routing.findFirst({ where: { routing_code: 'SSE2E-RT' } }))
         ?? await prisma.routing.create({ data: { item_id: f.ids.itemA, routing_code: 'SSE2E-RT', routing_version: 1, status_code: 'ACTIVE' } });
       const operation = (await prisma.routing_operation.findFirst({ where: { routing_id: routing.routing_id } }))

@@ -96,7 +96,7 @@ describe('단말 마스터 (e2e)', () => {
     processIds = [];
     for (const n of [1, 2]) {
       const created = await prisma.process.create({
-        data: {
+        data: { plant_id: plantId,
           process_code: `${PREFIX}-P${n}`,
           process_name: `공정${n}`,
           process_type_code: 'ASSEMBLY',

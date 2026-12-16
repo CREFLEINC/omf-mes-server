@@ -109,7 +109,7 @@ export class WipLotFixture {
 
     const process = async (code: string, name: string, nameVi: string | null = null) => (await ensure(
       () => p.process.findFirst({ where: { process_code: `${P}-${code}` } }),
-      () => p.process.create({ data: { process_code: `${P}-${code}`, process_name: name, name_vi: nameVi, process_type_code: 'MACHINING' } }),
+      () => p.process.create({ data: { plant_id: this.ids.plant, process_code: `${P}-${code}`, process_name: name, name_vi: nameVi, process_type_code: 'MACHINING' } }),
     )).process_id;
     this.ids.p10 = await process('P10', '가공', 'Gia công');
     this.ids.p20 = await process('P20', '조립');

@@ -139,7 +139,7 @@ describe('OA 자동 W/O 실행기 (e2e)', () => {
     ids.plant = (await plant('P')).plant_id;
     const otherPlant = (await plant('Q')).plant_id;
     ids.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
-    await prisma.process.create({ data: { process_code: `${PREFIX}-ASSY`, process_name: '조립', process_type_code: 'ASSEMBLY' } });
+    await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-ASSY`, process_name: '조립', process_type_code: 'ASSEMBLY' } });
     await prisma.operation_policy.create({ data: {
       policy_code: 'AUTO_ROUTING_PROCESS', plant_id: ids.plant, value_text: `${PREFIX}-ASSY`, effective_from: new Date('2026-01-01T00:00:00.000Z'),
     } });

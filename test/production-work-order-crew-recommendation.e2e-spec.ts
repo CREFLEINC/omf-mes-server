@@ -128,8 +128,8 @@ describe('4M 교대·작업자 추천 (e2e)', () => {
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-IT`, item_name: '교대작업자추천품목', item_type_code: 'FINISHED_GOODS', base_uom_id: ids.uom, lot_controlled: true },
     })).item_id;
-    ids.process = (await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' } })).process_id;
-    ids.otherProcess = (await prisma.process.create({ data: { process_code: `${PREFIX}-PR2`, process_name: '조립', process_type_code: 'MOLDING' } })).process_id;
+    ids.process = (await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' } })).process_id;
+    ids.otherProcess = (await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR2`, process_name: '조립', process_type_code: 'MOLDING' } })).process_id;
     const routing = await prisma.routing.create({ data: { item_id: ids.item, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' } });
     ids.operation = (await prisma.routing_operation.create({
       data: { routing_id: routing.routing_id, operation_seq: 10, process_id: ids.process, operation_name: '사출' },

@@ -399,7 +399,7 @@ describe('인계 작업 알림 — 생산·품질 (e2e)', () => {
       });
     }
 
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
     const routing = await prisma.routing.create({
       data: { item_id: ids.itemFg, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' },
     });

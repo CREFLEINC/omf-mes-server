@@ -186,7 +186,6 @@ describe('POP OQC 출하검사 판정 (e2e)', () => {
     ids.item = (await prisma.item.create({ data: {
       item_code: ITEM_CODE, item_name: 'OQC단말품목', item_type_code: 'FINISHED_GOOD', base_uom_id: uom.uom_id, lot_controlled: true,
     } })).item_id;
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: 'OQC검사공정', process_type_code: 'INSPECTION' } });
     const customer = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-C`, partner_name: 'OQC단말고객' } })).partner_id;
 
     const sessions: PopSession[] = [];
@@ -199,6 +198,7 @@ describe('POP OQC 출하검사 판정 (e2e)', () => {
       } });
       // ⭐ 자기 공장 단말만 검사 입력 공정에 붙인다 — 남의 공장 단말은 매핑 0행이다(화면 후보 대조용).
       if (code === 'P1') {
+        const process = await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: 'OQC검사공정', process_type_code: 'INSPECTION' } });
         await prisma.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: process.process_id, can_input_inspection: true } });
       }
       const worker = await prisma.worker.create({ data: {

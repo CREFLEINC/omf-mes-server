@@ -991,7 +991,7 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
       data: { partner_code: `${PREFIX}-PN`, partner_name: '외주검사업체' },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PS`, process_name: '외주검사공정', process_type_code: 'OUTSOURCE' },
+      data: { plant_id: plantId, process_code: `${PREFIX}-PS`, process_name: '외주검사공정', process_type_code: 'OUTSOURCE' },
     });
     const order = await prisma.subcontract_order.create({
       data: {
@@ -1169,6 +1169,8 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.item WHERE item_code = '${ITEM_CODE}'`);
+    // 공정이 공장을 가리킨다(사용자 결정 2026-12-16) — 공장보다 먼저 지운다.
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.process WHERE process_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`);
@@ -1178,7 +1180,6 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
       DELETE FROM mdm.partner
        WHERE partner_code LIKE '${PREFIX}%'
           OR partner_name IN ('발주검사공급사', '진행현황검사공급사')`);
-    await prisma.$executeRawUnsafe(`DELETE FROM mdm.process WHERE process_code LIKE '${PREFIX}%'`);
 
     const user = await prisma.app_user.findUnique({ where: { login_id: LOGIN_ID } });
     if (user) {

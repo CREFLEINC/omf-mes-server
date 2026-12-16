@@ -332,7 +332,7 @@ describe('제품 개체 대량 발번 (e2e)', () => {
     });
     itemId = item.item_id;
     const process = await prisma.process.create({
-      data: {
+      data: { plant_id: plant.plant_id,
         process_code: `${PREFIX}-PROC`,
         process_name: '개체생성공정',
         process_type_code: 'MOLDING',

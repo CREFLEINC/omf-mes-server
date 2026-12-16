@@ -625,7 +625,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
     lineId = (await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN`, line_name: '자동계획검사라인' } }))
       .production_line_id;
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plantId, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     equipmentId = (
       await prisma.equipment.create({

@@ -56,7 +56,7 @@ describe('ERP 보내기 — 생산입고 바꾸개 (e2e)', () => {
     });
     ids.item = item.item_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '조립', process_type_code: 'ASSEMBLY' } })
+      await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '조립', process_type_code: 'ASSEMBLY' } })
     ).process_id;
     ids.routing = (
       await prisma.routing.create({

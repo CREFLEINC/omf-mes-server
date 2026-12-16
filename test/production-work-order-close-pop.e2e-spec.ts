@@ -118,7 +118,7 @@ describe('POP 작업지시 마감 (e2e)', () => {
       legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P2`, plant_name: PREFIX, timezone_code: 'Asia/Ho_Chi_Minh',
     } });
     const otherLine = await prisma.production_line.create({ data: { plant_id: otherPlant.plant_id, line_code: `${PREFIX}-LINE2`, line_name: PREFIX } });
-    const unmappedProcess = await prisma.process.create({ data: { process_code: `${PREFIX}-PR2`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
+    const unmappedProcess = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR2`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
     const routing = await prisma.routing.findFirstOrThrow({ where: { routing_code: `${PREFIX}-RT` } });
     const unmappedOperation = await prisma.routing_operation.create({ data: {
       routing_id: routing.routing_id, operation_seq: 20, process_id: unmappedProcess.process_id, operation_name: PREFIX,
@@ -426,7 +426,7 @@ describe('POP 작업지시 마감 (e2e)', () => {
     ids.item = (await prisma.item.create({ data: {
       item_code: `${PREFIX}-ITEM`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: ids.uom, lot_controlled: true,
     } })).item_id;
-    ids.process = (await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } }))
+    ids.process = (await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } }))
       .process_id;
     ids.line = (await prisma.production_line.create({ data: { plant_id: ids.plant, line_code: `${PREFIX}-LINE`, line_name: PREFIX } }))
       .production_line_id;

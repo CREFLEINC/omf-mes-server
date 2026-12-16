@@ -235,7 +235,7 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
     ids.itemC = (await item('C', 'RAW_MATERIAL')).item_id;
 
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: ids.itemFg, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' },

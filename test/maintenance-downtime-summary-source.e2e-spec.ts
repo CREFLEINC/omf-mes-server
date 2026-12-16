@@ -223,6 +223,7 @@ describe("I-32 비가동 요약 원천 (e2e)", () => {
     ids.item = item.item_id;
     const process = await prisma.process.create({
       data: {
+        plant_id: ids.hcmPlant,
         process_code: `${PREFIX}-PROCESS`,
         process_name: PREFIX,
         process_type_code: "ASSEMBLY",

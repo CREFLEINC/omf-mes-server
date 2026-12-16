@@ -19,3 +19,8 @@ export async function ensureSystemProcess(prisma: PrismaService, plantId: bigint
 export function removeSystemProcesses(prisma: PrismaService, plantCodePrefix: string): Promise<unknown> {
   return prisma.process.deleteMany({ where: { plant: { plant_code: { startsWith: plantCodePrefix } } } });
 }
+
+/** 공장과 상관없는 시험(라우팅·BOM·불량코드 등)의 공정을 둘 공장 — 시드의 첫 공장. 공정은 공장 하나에 속한다(사용자 결정 2026-12-16). */
+export async function basePlantId(prisma: PrismaService): Promise<bigint> {
+  return (await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' }, select: { plant_id: true } })).plant_id;
+}

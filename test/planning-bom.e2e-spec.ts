@@ -20,6 +20,7 @@ import { hashPassword } from '../src/auth/password';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { REVISION_STATUS } from '../src/planning/revision-status';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const LOGIN_ID = 'e2e-bom-probe';
 const NOPERM_ID = 'e2e-bom-noperm';
@@ -94,7 +95,7 @@ describe('BOM (e2e)', () => {
     processId = Number(
       (
         await prisma.process.create({
-          data: {
+          data: { plant_id: await basePlantId(prisma),
             process_code: `${PREFIX}-PR`,
             process_name: '검사공정',
             process_type_code: 'ASSEMBLY',

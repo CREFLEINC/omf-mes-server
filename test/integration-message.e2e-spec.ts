@@ -18,6 +18,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { MESSAGE_STATUS } from '../src/integration/message/integration-message.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const LOGIN_ID = 'e2e-ifmsg-probe';
 const NOPERM_ID = 'e2e-ifmsg-noperm';
@@ -330,7 +331,7 @@ describe('연계 메시지 (e2e)', () => {
       data: { item_code: `${PREFIX}-IT`, item_name: '연계메시지검사품목', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '연계메시지검사공정', process_type_code: 'MOLDING' },
+      data: { plant_id: await basePlantId(prisma), process_code: `${PREFIX}-PR`, process_name: '연계메시지검사공정', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' },

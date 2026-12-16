@@ -113,7 +113,7 @@ export class MaterialReturnFixture {
     ], skipDuplicates: true });
 
     this.ids.process = (await ensure(() => p.process.findFirst({ where: { process_code: `${X}-PR` } }),
-      () => p.process.create({ data: { process_code: `${X}-PR`, process_name: '반납검사공정', name_vi: 'Công đoạn kiểm tra', process_type_code: 'ASSEMBLY' } }))).process_id;
+      () => p.process.create({ data: { plant_id: this.ids.plant, process_code: `${X}-PR`, process_name: '반납검사공정', name_vi: 'Công đoạn kiểm tra', process_type_code: 'ASSEMBLY' } }))).process_id;
     const routing = await ensure(() => p.routing.findFirst({ where: { routing_code: `${X}-RT` } }),
       () => p.routing.create({ data: { item_id: this.ids.product, routing_code: `${X}-RT`, routing_version: 1, status_code: 'ACTIVE' } }));
     this.ids.operation = (await ensure(() => p.routing_operation.findFirst({ where: { routing_id: routing.routing_id } }),

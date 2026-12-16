@@ -170,7 +170,7 @@ describe('BOM 구성품 투입 공정 — Rev 가 바뀌어도 공정 순번·�
     ids.matB = await item('MAT-B', 'RAW_MATERIAL');
 
     const process = async (code: string, name: string) =>
-      (await prisma.process.create({ data: { process_code: `${PREFIX}-${code}`, process_name: name, process_type_code: 'MACHINING' } })).process_id;
+      (await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-${code}`, process_name: name, process_type_code: 'MACHINING' } })).process_id;
     const injection = await process('INJ', '사출');
     const assembly = await process('ASSY', '조립');
     ids.processOther = await process('PAINT', '도장');

@@ -132,7 +132,7 @@ export class ProductLotSplitFixture {
 
     this.ids.process = (await ensure(
       () => p.process.findFirst({ where: { process_code: `${PLS_PREFIX}-PR` } }),
-      () => p.process.create({ data: { process_code: `${PLS_PREFIX}-PR`, process_name: '분리검사공정', process_type_code: 'ASSEMBLY' } }),
+      () => p.process.create({ data: { plant_id: this.ids.plant, process_code: `${PLS_PREFIX}-PR`, process_name: '분리검사공정', process_type_code: 'ASSEMBLY' } }),
     )).process_id;
     const routing = await ensure(
       () => p.routing.findFirst({ where: { routing_code: `${PLS_PREFIX}-RT` } }),

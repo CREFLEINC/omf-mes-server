@@ -76,7 +76,7 @@ describe('운영 정책 (e2e)', () => {
     });
     itemId = Number(item.item_id);
     const process = await prisma.process.create({
-      data: {
+      data: { plant_id: plantId,
         process_code: `${PREFIX}-PR`,
         process_name: '정책검사공정',
         process_type_code: 'MACHINING',

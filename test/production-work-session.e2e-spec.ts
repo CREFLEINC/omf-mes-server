@@ -1012,7 +1012,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       equippedToken = await issueToken(equipped.terminal_id);
 
       // 단말 공정 매핑 밖의 공정 — 어느 단말 목록에도 안 나온다.
-      const otherProcess = await prisma.process.create({ data: { process_code: `${PREFIX}-PR2`, process_name: '조립공정', process_type_code: 'MOLDING' } });
+      const otherProcess = await prisma.process.create({ data: { plant_id: plantId, process_code: `${PREFIX}-PR2`, process_name: '조립공정', process_type_code: 'MOLDING' } });
       const routingId = (await prisma.routing_operation.findUniqueOrThrow({ where: { routing_operation_id: ids.routingOperation } })).routing_id;
       const otherOperation = await prisma.routing_operation.create({
         data: { routing_id: routingId, operation_seq: 90, process_id: otherProcess.process_id, operation_name: '조립' },
@@ -1219,7 +1219,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       data: { item_code: `${PREFIX}-IT`, item_name: '작업세션검사품목', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id, lot_controlled: true },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' },

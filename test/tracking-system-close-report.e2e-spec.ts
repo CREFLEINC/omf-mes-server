@@ -324,7 +324,7 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     for (const [key, type] of [['fru', 'FINISHED'], ['serial', 'FINISHED'], ['material', 'RAW_MATERIAL']]) {
       ids[key] = (await prisma.item.create({ data: { item_code: `${PREFIX}-${key}`, item_name: key, item_type_code: type, base_uom_id: ids.uom } })).item_id;
     }
-    const process = await prisma.process.create({ data: { process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
     ids.routing = (await prisma.routing.create({ data: {
       item_id: ids.fru, routing_code: `RT-${PREFIX}`, routing_version: 1, status_code: 'CONFIRMED',
     } })).routing_id;
