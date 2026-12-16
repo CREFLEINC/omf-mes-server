@@ -48,7 +48,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
       data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '교대법인', country_code: 'VN', timezone_code: HANOI },
     });
     ids.entity = entity.legal_entity_id;
-    for (const key of ['P1', 'P2']) {
+    for (const key of ['P1', 'P2', 'P3', 'P4']) {
       const plant = await prisma.plant.create({
         data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-${key}`, plant_name: `교대${key}`, timezone_code: HANOI },
       });
@@ -60,7 +60,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   });
 
   afterAll(async () => {
-    const plants = { in: [ids.P1, ids.P2] };
+    const plants = { in: [ids.P1, ids.P2, ids.P3, ids.P4] };
     await prisma.shift.deleteMany({ where: { plant_id: plants } });
     await prisma.terminal.deleteMany({ where: { plant_id: plants } });
     const users = { app_user: { login_id: { startsWith: PREFIX } } };
@@ -107,7 +107,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   it('같은 공장 같은 코드는 400 UNIQUE_VIOLATION, 다른 공장은 된다', async () => {
     const duplicate = await create({ shiftName: '중복' }).expect(400);
     expect(duplicate.body.errors[0]).toMatchObject({ code: 'UNIQUE_VIOLATION' });
-    await create({ plantId: Number(ids.P2) }).expect(201);
+    await create({ plantId: Number(ids.P2), startTime: '08:00:00', endTime: '12:00:00' }).expect(201);
   });
 
   it('시작과 종료가 같은 시각이면 등록·수정 모두 400 이다', async () => {
@@ -120,7 +120,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   it('권한이 없으면 403, 데이터 범위 밖 공장이면 403 이다', async () => {
     await create({ shiftCode: 'X1' }, cookies.none).expect(403);
     await create({ plantId: Number(ids.P2), shiftCode: 'X2' }, cookies.scoped).expect(403);
-    await create({ shiftCode: 'X3' }, cookies.scoped).expect(201);
+    await create({ shiftCode: 'X3', processTypeCode: 'PACKAGING' }, cookies.scoped).expect(201);
   });
 
   it('수정 — ETag 로 잠그고, 낡은 ETag 는 409 다', async () => {
@@ -178,7 +178,7 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
   });
 
   it('범위 밖 공장의 교대는 중지·재사용할 수 없다', async () => {
-    const other = (await create({ plantId: Number(ids.P2), shiftCode: 'O' }).expect(201)).body.shiftId;
+    const other = (await create({ plantId: Number(ids.P2), shiftCode: 'O', startTime: '12:00:00', endTime: '16:00:00' }).expect(201)).body.shiftId;
     const current = await detail(other).expect(200);
     await send('post', `${PATH}/${other}:deactivate`, undefined, { 'If-Match': current.headers.etag }, cookies.scoped).expect(403);
     await send('post', `${PATH}/${other}:activate`, undefined, { 'If-Match': current.headers.etag }, cookies.scoped).expect(403);
@@ -206,5 +206,72 @@ describe('교대 관리 W-06-26 (e2e · omf-all-around#318)', () => {
     expect(items.filter((item) => item.plantId !== Number(ids.P1) || !item.isActive)).toEqual([]);
     expect(items.filter((item) => item.shiftCode.startsWith('POP-'))).toMatchObject([{ shiftCode: 'POP-ON', startTime: '06:00:00' }]);
     await list({ plantId: Number(ids.P2) }).expect(401);
+  });
+
+  describe('공정 유형 (사용자 결정 2026-12-16)', () => {
+    const inP3 = (overrides: object) => create({ plantId: Number(ids.P3), ...overrides });
+    const put = async (shiftId: number, body: object, status: number) => {
+      const current = await detail(shiftId).expect(200);
+      return send('put', `${PATH}/${shiftId}`, body, { 'If-Match': current.headers.etag }).expect(status);
+    };
+
+    it('등록·상세·목록이 싣고, 없는 코드는 400 processTypeCode · 수정에서 생략하면 유지, null 이면 공통', async () => {
+      const common = await inP3({ shiftCode: 'C-D', startTime: '08:00:00', endTime: '20:00:00' }).expect(201);
+      expect(common.body.processTypeCode).toBeNull();
+      const typed = await inP3({ shiftCode: 'M-D', startTime: '07:30:00', endTime: '19:30:00', processTypeCode: 'MACHINING' }).expect(201);
+      expect(validator('/mdm/shifts', 'post', 201)(typed.body)).toBe(true);
+      expect(typed.body.processTypeCode).toBe('MACHINING');
+      expect((await detail(typed.body.shiftId).expect(200)).body.shift.processTypeCode).toBe('MACHINING');
+
+      const unknown = await inP3({ shiftCode: 'BAD', startTime: '07:30:00', endTime: '19:30:00', processTypeCode: 'NOPE' }).expect(400);
+      expect(unknown.body.errors[0]).toMatchObject({ field: 'processTypeCode', code: 'INVALID' });
+
+      const kept = await put(typed.body.shiftId, { shiftName: '사출 주간', startTime: '07:30:00', endTime: '19:30:00' }, 200);
+      expect(kept.body.processTypeCode).toBe('MACHINING');
+      /* 공통으로 바꾸면 공통 주간(08~20)과 겹친다 — 겹침 검사가 바뀐 유형으로 본다. */
+      const clash = await put(typed.body.shiftId, { shiftName: '사출 주간', startTime: '07:30:00', endTime: '19:30:00', processTypeCode: null }, 400);
+      expect(clash.body.errors[0]).toMatchObject({ field: 'startTime', code: 'INVALID' });
+      const cleared = await put(typed.body.shiftId, { shiftName: '사출 새벽', startTime: '04:00:00', endTime: '08:00:00', processTypeCode: null }, 200);
+      expect(cleared.body.processTypeCode).toBeNull();
+      await put(typed.body.shiftId, { shiftName: '사출 주간', startTime: '07:30:00', endTime: '19:30:00', processTypeCode: 'MACHINING' }, 200);
+    });
+
+    it('같은 유형끼리 겹치면 400 startTime — 공통과 유형은 겹쳐도 되고, 맞닿기만 하면 겹침이 아니다 · 자정을 넘는 교대도 본다', async () => {
+      const night = await inP3({ shiftCode: 'M-N', startTime: '19:30:00', endTime: '07:30:00', processTypeCode: 'MACHINING' }).expect(201);
+      const overlap = await inP3({ shiftCode: 'M-X', startTime: '06:00:00', endTime: '07:00:00', processTypeCode: 'MACHINING' }).expect(400);
+      expect(overlap.body.errors[0]).toMatchObject({ field: 'startTime', code: 'INVALID' });
+      expect(overlap.body.errors[0].message).toContain('M-N');
+      /* 공통끼리도 겹치면 안 된다 — C-D(08~20) 와 겹친다. */
+      await inP3({ shiftCode: 'C-X', startTime: '19:00:00', endTime: '21:00:00' }).expect(400);
+      await inP3({ shiftCode: 'C-N', startTime: '20:00:00', endTime: '08:00:00' }).expect(201);
+      await inP3({ shiftCode: 'A-D', startTime: '08:00:00', endTime: '17:00:00', processTypeCode: 'ASSEMBLY' }).expect(201);
+
+      /* 사용 중지한 교대는 겹쳐도 되지만, 되살리면 다시 본다. */
+      let current = await detail(night.body.shiftId).expect(200);
+      await send('post', `${PATH}/${night.body.shiftId}:deactivate`, undefined, { 'If-Match': current.headers.etag }).expect(200);
+      const late = await inP3({ shiftCode: 'M-L', startTime: '20:00:00', endTime: '23:00:00', processTypeCode: 'MACHINING' }).expect(201);
+      current = await detail(night.body.shiftId).expect(200);
+      const revived = await send('post', `${PATH}/${night.body.shiftId}:activate`, undefined, { 'If-Match': current.headers.etag }).expect(400);
+      expect(revived.body.errors[0]).toMatchObject({ field: 'startTime', code: 'INVALID' });
+      expect((await detail(night.body.shiftId).expect(200)).body.shift.isActive).toBe(false);
+      expect(late.body.isActive).toBe(true);
+    });
+
+    it('목록 processTypeCode — 그 유형 교대가 있는 공장은 그것만, 없는 공장은 공통 교대만 · 중지된 유형 교대는 없는 것으로 본다', async () => {
+      await create({ plantId: Number(ids.P4), shiftCode: 'C-D', startTime: '08:00:00', endTime: '20:00:00' }).expect(201);
+      const offAssembly = await create({ plantId: Number(ids.P4), shiftCode: 'A-OFF', startTime: '08:00:00', endTime: '17:00:00', processTypeCode: 'ASSEMBLY' }).expect(201);
+      const current = await detail(offAssembly.body.shiftId).expect(200);
+      await send('post', `${PATH}/${offAssembly.body.shiftId}:deactivate`, undefined, { 'If-Match': current.headers.etag }).expect(200);
+
+      const codes = async (plantId: bigint, processTypeCode: string) => {
+        const response = await request(app.getHttpServer()).get(PATH).query({ plantId: Number(plantId), processTypeCode, size: 100 }).set('Cookie', cookies.manager).expect(200);
+        expect(validator('/mdm/shifts', 'get', 200)(response.body)).toBe(true);
+        return (response.body.items as { shiftCode: string }[]).map((item) => item.shiftCode).sort();
+      };
+      expect(await codes(ids.P3, 'MACHINING')).toEqual(['M-D', 'M-L']);
+      expect(await codes(ids.P3, 'ASSEMBLY')).toEqual(['A-D']);
+      expect(await codes(ids.P3, 'INSPECTION')).toEqual(['C-D', 'C-N']);
+      expect(await codes(ids.P4, 'ASSEMBLY')).toEqual(['C-D']);
+    });
   });
 });

@@ -32,6 +32,9 @@ describe('ShiftService', () => {
       shift: {
         create: jest.fn().mockImplementation(({ data }) => Promise.resolve(row({ ...data, shift_break: [] }))),
         findUnique: jest.fn().mockResolvedValue(row()),
+        /* 겹침 검사(`assertNoShiftOverlap`) — 겹치는 교대가 없다. 실 DB 판정은 e2e. */
+        findUniqueOrThrow: jest.fn().mockResolvedValue(row()),
+        findMany: jest.fn().mockResolvedValue([]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       shift_break: {
