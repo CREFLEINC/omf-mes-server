@@ -6,6 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertProcessInPlant } from '../process/process-plant';
 import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere, toDateString } from '../../common/master';
 
 /** 설비를 FK 로 가리키는 자리 전부 — 스물두 곳이다. e2e 가 `pg_constraint` 로 대조한다. */
@@ -161,6 +162,7 @@ export class EquipmentService {
 
   async create(input: EquipmentCreate): Promise<EquipmentView> {
     await this.assertWritable(input);
+    await assertProcessInPlant(this.prisma, input.processId, input.plantId);
     return view(
       await this.prisma.$transaction(async (tx) =>
         tx.equipment.create({
@@ -191,7 +193,8 @@ export class EquipmentService {
     input: EquipmentWrite,
   ): Promise<EquipmentResult> {
     await this.assertWritable(input);
-    await this.assertNotDisposed(equipmentId);
+    const plantId = await this.assertNotDisposed(equipmentId);
+    await assertProcessInPlant(this.prisma, input.processId, plantId);
 
     const updated = await this.prisma.equipment.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
@@ -339,13 +342,13 @@ export class EquipmentService {
   }
 
   /** 「폐기된 뒤에는 다시 불러와도 편집이 풀리지 않는다」(계약 · B-16). */
-  private async assertNotDisposed(equipmentId: number): Promise<void> {
+  private async assertNotDisposed(equipmentId: number): Promise<bigint> {
     const row = await this.prisma.equipment.findUnique({
       where: { equipment_id: equipmentId },
-      select: { status_code: true },
+      select: { status_code: true, plant_id: true },
     });
     if (!row) throw new NotFoundException('없는 설비입니다.');
-    if (row.status_code !== DISPOSED) return;
+    if (row.status_code !== DISPOSED) return row.plant_id;
     // ⛔ 400 이다 — 계약이 이 오퍼레이션의 409 설명에 「업무 규칙 위반(상태 잠김·참조
     // 존재)은 409 가 아니라 400 이다」로 적었다. 409 는 저장 충돌 전용이다.
     throw new ContractException(HttpStatus.BAD_REQUEST, [

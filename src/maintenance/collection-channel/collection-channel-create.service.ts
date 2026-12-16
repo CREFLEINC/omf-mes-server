@@ -8,6 +8,7 @@ import {
   ErrorItem,
   field,
 } from "../../common/errors";
+import { assertProcessInPlant } from "../../mdm/process/process-plant";
 import { readCollectionChannelWithin } from "./collection-channel-query.service";
 import { CollectionChannelView, collectionChannelView } from "./collection-channel-view";
 import { CollectionChannelWriteContext } from "./collection-channel-write-context";
@@ -62,7 +63,7 @@ async function assertReferences(
   const [equipment, uom, inspectionItem, item, process] = await Promise.all([
     tx.equipment.findUnique({
       where: { equipment_id: input.equipmentId },
-      select: { equipment_id: true },
+      select: { equipment_id: true, plant_id: true },
     }),
     input.unitCode === null
       ? null
@@ -89,6 +90,8 @@ async function assertReferences(
   if (input.itemId !== null && !item) errors.push(invalid("itemId", "없는 품목입니다."));
   if (input.processId !== null && !process) errors.push(invalid("processId", "없는 공정입니다."));
   if (errors.length) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+  // 채널의 공정은 설비 공장의 것이어야 한다(사용자 결정 2026-12-16).
+  await assertProcessInPlant(tx, input.processId, equipment?.plant_id);
   return uom?.uom_id ?? null;
 }
 

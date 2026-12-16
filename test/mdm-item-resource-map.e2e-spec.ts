@@ -44,6 +44,7 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
   let moldA: number;
   let moldB: number;
   let otherPlantMold: number;
+  let otherPlantProcess: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -75,6 +76,9 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
       data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P`, plant_name: '매핑검사다른공장', timezone_code: 'Asia/Ho_Chi_Minh' },
     });
     otherPlantMold = await makeMold(Number(otherPlant.plant_id), 'X');
+    otherPlantProcess = Number((await prisma.process.create({
+      data: { plant_id: otherPlant.plant_id, process_code: `${PREFIX}-PR-X`, process_name: '다른공장공정', process_type_code: 'MACHINING' },
+    })).process_id);
   });
 
   afterAll(async () => {
@@ -118,6 +122,10 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
 
     const cross = await post({ moldId: otherPlantMold }).expect(400);
     expect(cross.body.errors[0]).toMatchObject({ field: 'moldId', code: 'INVALID' });
+
+    // 공정은 공장 하나에 속한다(사용자 결정 2026-12-16).
+    const crossProcess = await post({ equipmentId, processId: otherPlantProcess }).expect(400);
+    expect(crossProcess.body.errors).toEqual([expect.objectContaining({ field: 'processId', code: 'INVALID' })]);
   });
 
   it('⛔ 수정에서 설비·금형을 둘 다 null 로 비우면 400 REQUIRED 다', async () => {
@@ -234,6 +242,7 @@ describe('품목 설비·금형 매핑 (e2e)', () => {
     await prisma.mold.deleteMany({ where: { mold_code: { startsWith: PREFIX } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
+    await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {

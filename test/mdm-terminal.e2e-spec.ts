@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import request from 'supertest';
+import { Prisma } from '@prisma/client';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -47,6 +48,7 @@ describe('단말 마스터 (e2e)', () => {
   let plantId: number;
   let equipmentId: number;
   let processIds: number[];
+  let otherPlantProcessId: bigint;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -102,6 +104,16 @@ describe('단말 마스터 (e2e)', () => {
       });
       processIds.push(Number(created.process_id));
     }
+    // 공정은 공장 하나에 속한다(사용자 결정 2026-12-16) — 다른 공장 공정을 따로 세운다.
+    const entity = await prisma.legal_entity.create({
+      data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '단말검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    const otherPlant = await prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P2`, plant_name: '단말검사다른공장', timezone_code: 'Asia/Ho_Chi_Minh' },
+    });
+    otherPlantProcessId = (await prisma.process.create({
+      data: { plant_id: otherPlant.plant_id, process_code: `${PREFIX}-PX`, process_name: '다른공장공정', process_type_code: 'ASSEMBLY' },
+    })).process_id;
   });
 
   afterAll(async () => {
@@ -533,24 +545,30 @@ describe('단말 마스터 (e2e)', () => {
 
     const detail = await request(app.getHttpServer()).get(`/api/mdm/terminals/${id}`).set('Cookie', cookie).expect(200);
     expect(detail.body.isAnyProcess).toBe(true);
-    const total = await prisma.process.count();
+    const total = await prisma.process.count({ where: ownPlant() });
     const rows = await prisma.terminal_process.findMany({ where: { terminal_id: id } });
     expect(rows).toHaveLength(total);
+    expect(rows.map((row) => row.process_id)).not.toContain(otherPlantProcessId);
     expect(rows.every((row) => row.can_close_work_order && row.can_return_material && row.can_start_work)).toBe(true);
 
-    // 새 공정 — DB 트리거가 줄을 더한다. 그 줄은 공정 코드 잠금(참조 건수)에 세지 않는다.
+    // 새 공정 — DB 트리거가 줄을 더한다. 그 줄은 공정 코드 잠금(참조 건수)에 세지 않는다. 다른 공장 공정은 붙지 않는다.
     const created = await prisma.process.create({
-      data: { process_code: `${PREFIX}-ANYP`, process_name: '어디서든 새 공정', process_type_code: 'ASSEMBLY' },
+      data: { plant_id: plantId, process_code: `${PREFIX}-ANYP`, process_name: '어디서든 새 공정', process_type_code: 'ASSEMBLY' },
+    });
+    const elsewhere = await prisma.process.create({
+      data: { plant_id: (await prisma.process.findUniqueOrThrow({ where: { process_id: otherPlantProcessId } })).plant_id,
+        process_code: `${PREFIX}-ANYX`, process_name: '다른 공장 새 공정', process_type_code: 'ASSEMBLY' },
     });
     try {
       expect(await prisma.terminal_process.findFirst({ where: { terminal_id: id, process_id: created.process_id } }))
         .toMatchObject({ can_input_material: true, can_close_work_order: true });
+      expect(await prisma.terminal_process.findFirst({ where: { terminal_id: id, process_id: elsewhere.process_id } })).toBeNull();
       const process = await request(app.getHttpServer())
         .get(`/api/mdm/processes/${String(created.process_id)}`).set('Cookie', cookie).expect(200);
       expect(process.body.editability).toMatchObject({ codeEditable: true, referenceCount: 0 });
     } finally {
-      await prisma.terminal_process.deleteMany({ where: { process_id: created.process_id } });
-      await prisma.process.delete({ where: { process_id: created.process_id } });
+      await prisma.terminal_process.deleteMany({ where: { process_id: { in: [created.process_id, elsewhere.process_id] } } });
+      await prisma.process.deleteMany({ where: { process_id: { in: [created.process_id, elsewhere.process_id] } } });
     }
   });
 
@@ -567,13 +585,26 @@ describe('단말 마스터 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'isAnyProcess', code: 'INVALID' });
   });
 
+  it('⛔ 다른 공장 공정은 고를 수 없다 — 400 items[i].processId INVALID (사용자 결정 2026-12-16)', async () => {
+    const { id } = await create(`${PREFIX}-XP`);
+
+    const rejected = await request(app.getHttpServer())
+      .put(`/api/mdm/terminals/${id}/processes`)
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .set('If-Match', await processEtag(id))
+      .send({ items: [{ processId: processIds[0] }, { processId: Number(otherPlantProcessId) }] })
+      .expect(400);
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'items[1].processId', code: 'INVALID' })]);
+  });
+
   it('⭐ 수정으로 켜고 끈다 — 끄면 채워 둔 줄이 남고, 생략하면 지금 값을 둔다', async () => {
     const { id, etag } = await create(`${PREFIX}-ANY3`);
     const on = await request(app.getHttpServer())
       .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', etag)
       .send(updateBody({ isAnyProcess: true })).expect(200);
     expect(on.body.isAnyProcess).toBe(true);
-    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count());
+    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count({ where: ownPlant() }));
 
     const kept = await request(app.getHttpServer())
       .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', on.headers.etag)
@@ -584,7 +615,7 @@ describe('단말 마스터 (e2e)', () => {
       .put(`/api/mdm/terminals/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', kept.headers.etag)
       .send(updateBody({ isAnyProcess: false })).expect(200);
     expect(off.body.isAnyProcess).toBe(false);
-    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count());
+    expect(await prisma.terminal_process.count({ where: { terminal_id: id } })).toBe(await prisma.process.count({ where: ownPlant() }));
   });
 
   it('⛔ 어디서든 사용 가능은 POP 만 — 다른 유형이면 400 isAnyProcess INVALID', async () => {
@@ -718,6 +749,11 @@ describe('단말 마스터 (e2e)', () => {
     return Array.isArray(raw) ? (raw as string[]) : [String(raw)];
   }
 
+  /** 「어디서든」 단말이 갖는 공정 — 그 공장 공정과, NOT NULL 전까지 공장이 빈 공정. */
+  function ownPlant(): Prisma.processWhereInput {
+    return { OR: [{ plant_id: plantId }, { plant_id: null }] };
+  }
+
   async function cleanup(): Promise<void> {
     const terminals = await prisma.terminal.findMany({
       where: { terminal_code: { startsWith: PREFIX } },
@@ -729,6 +765,8 @@ describe('단말 마스터 (e2e)', () => {
     await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: PREFIX } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
+    await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
+    await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
       if (!target) continue;
