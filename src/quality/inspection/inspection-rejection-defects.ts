@@ -60,7 +60,7 @@ export async function prepareRejectionDefects(
   // 합계는 확정으로 태어날 때만 맞춘다 — 작성중은 아직 입력하는 중이다.
   if (bornConfirmed) assertDefectSum(rows, Number(body.rejectedQty ?? 0));
   return {
-    prepared: await defects.prepareInspectionDefects(rows, body.uomId),
+    prepared: await defects.prepareInspectionDefects(rows, body.uomId, BigInt(body.inspectionRequestId)),
     target: { lotId: request?.lot_id ?? null, workOrderId: request?.work_order_id ?? null },
   };
 }
@@ -82,6 +82,7 @@ export async function prepareConfirmDefects(
       uom_id: true,
       overall_judgment_code: true,
       rejected_qty: true,
+      inspection_request_id: true,
       inspection_request: { select: { inspection_type_code: true } },
     },
   });
@@ -96,7 +97,7 @@ export async function prepareConfirmDefects(
   if (!keepsDefects(judgment, rejectedQty)) throw one(field('defects', ERROR_CODE.INVALID, NO_REJECTION));
   // ⛔ 합계 거부도 트랜잭션·부적합 채번 «앞»이다 — 안에서 다시 보는 것은 잠근 뒤의 수량 대조다.
   assertDefectSum(body.defects, rejectedQty);
-  return defects.prepareInspectionDefects(body.defects, Number(result.uom_id));
+  return defects.prepareInspectionDefects(body.defects, Number(result.uom_id), result.inspection_request_id);
 }
 
 /**
@@ -159,6 +160,7 @@ export async function prepareDraftDefects(
       uom_id: true,
       overall_judgment_code: true,
       rejected_qty: true,
+      inspection_request_id: true,
       inspection_request: { select: { inspection_type_code: true } },
     },
   });
@@ -171,7 +173,7 @@ export async function prepareDraftDefects(
   if (!keepsDefects(body.overallJudgmentCode ?? result.overall_judgment_code, body.rejectedQty ?? Number(result.rejected_qty))) {
     throw one(field('defects', ERROR_CODE.INVALID, NO_REJECTION));
   }
-  return { prepared: await defects.prepareInspectionDefects(body.defects, Number(result.uom_id)) };
+  return { prepared: await defects.prepareInspectionDefects(body.defects, Number(result.uom_id), result.inspection_request_id) };
 }
 
 /** 작성중 회차의 IQC 불량 기록을 저장 본문으로 갈아 끼운다 — 저장과 같은 트랜잭션. IQC 가 아니면 손대지 않는다. */

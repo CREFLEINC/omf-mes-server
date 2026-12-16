@@ -13,7 +13,7 @@ export const QUALITY_VI: Readonly<Record<string, string>> = {
   '이 검사 결과의 LOT 이 아닙니다.': 'Không phải LOT của kết quả kiểm tra này.',
   '이 검사 결과의 MES W/O 가 아닙니다.': 'Không phải MES W/O của kết quả kiểm tra này.',
   '발생·검출 공정이 필요합니다.': 'Cần công đoạn phát sinh và công đoạn phát hiện.',
-  '기준정보에 {0}({1}) 공정이 없습니다. 관리자에게 공정 등록을 요청하세요.': 'Dữ liệu gốc không có công đoạn {0} ({1}). Hãy yêu cầu quản trị viên đăng ký công đoạn.',
+  '기준정보에 {0}({1}) 공정이 이 공장에 없습니다. 관리자에게 공정 등록을 요청하세요.': 'Dữ liệu gốc không có công đoạn {0} ({1}) trong nhà máy này. Hãy yêu cầu quản trị viên đăng ký công đoạn.',
   '수입검사': 'kiểm tra đầu vào',
   '출하검사': 'kiểm tra xuất hàng',
   '사용할 수 없는 불량 코드입니다.': 'Mã lỗi này không dùng được.',

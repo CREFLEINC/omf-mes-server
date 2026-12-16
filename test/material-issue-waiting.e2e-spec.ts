@@ -359,7 +359,7 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     await prisma.item_uom_conversion.create({
       data: { item_id: resin.item_id, from_uom_id: kg, to_uom_id: gr, conversion_rate: 1000, effective_from: new Date('2026-01-01T00:00:00.000Z') },
     });
-    const process = await prisma.process.findUniqueOrThrow({ where: { process_code: `${PREFIX}-PR` } });
+    const process = await prisma.process.findFirstOrThrow({ where: { process_code: `${PREFIX}-PR` } });
     const operation = await prisma.routing_operation.create({
       data: { routing_id: fx.ids.routing, operation_seq: 900, process_id: process.process_id, operation_name: 'RESIN' },
     });

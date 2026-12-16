@@ -72,7 +72,7 @@ describe('추적 시스템 연동 운영 정책 (e2e)', () => {
 
     for (const [suffix, active] of [['ASSY', true], ['OLD', false]] as const) {
       const row = await prisma.process.create({
-        data: { process_code: `${PREFIX}_${suffix}`, process_name: suffix, process_type_code: 'ASSEMBLY', is_active: active },
+        data: { plant_id: plantId, process_code: `${PREFIX}_${suffix}`, process_name: suffix, process_type_code: 'ASSEMBLY', is_active: active },
       });
       processIds.push(row.process_id);
     }
@@ -149,6 +149,11 @@ describe('추적 시스템 연동 운영 정책 (e2e)', () => {
       const response = await post({ policyCode: ROUTING, plantId: Number(plantId), valueText: value, effectiveFrom: '2026-11-17' }).expect(400);
       valueTextRejected(response.body);
     }
+  });
+
+  it('다른 공장 공정의 코드면 400 — 공정은 공장마다 있다(사용자 결정 2026-12-16)', async () => {
+    const response = await post({ policyCode: ROUTING, plantId: Number(otherPlantId), valueText: `${PREFIX}_ASSY`, effectiveFrom: '2026-11-17' }).expect(400);
+    valueTextRejected(response.body);
   });
 
   it('다른 공장 창고 · 없는 창고 · 쓰지 않는 창고면 400', async () => {

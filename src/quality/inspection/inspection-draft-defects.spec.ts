@@ -20,7 +20,7 @@ function defectsService() {
 function prisma(type: string, judgment: string | null, rejectedQty = 0) {
   return {
     inspection_result: {
-      findUnique: jest.fn().mockResolvedValue({ uom_id: 2n, overall_judgment_code: judgment, rejected_qty: rejectedQty, inspection_request: { inspection_type_code: type } }),
+      findUnique: jest.fn().mockResolvedValue({ uom_id: 2n, overall_judgment_code: judgment, rejected_qty: rejectedQty, inspection_request_id: 7n, inspection_request: { inspection_type_code: type } }),
     },
   } as unknown as PrismaService;
 }
@@ -57,7 +57,7 @@ describe('prepareDraftDefects', () => {
   it('저장된 판정이 불합격이면 본문 판정이 없어도 받는다', async () => {
     const service = defectsService();
     await expect(prepareDraftDefects(prisma('IQC', 'REJECTED'), service, 8, { defects: [ROW] })).resolves.toEqual({ prepared: PREPARED });
-    expect(service.prepareInspectionDefects).toHaveBeenCalledWith([ROW], 2);
+    expect(service.prepareInspectionDefects).toHaveBeenCalledWith([ROW], 2, 7n);
   });
 
   /* #205 */

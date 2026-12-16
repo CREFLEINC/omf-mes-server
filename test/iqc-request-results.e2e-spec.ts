@@ -23,6 +23,7 @@ import {
   IssuedMaterialLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, sessionAuth, terminalAuth,
 } from './support/inbound-lot-fixture';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
+import { ensureSystemProcess } from './support/system-process';
 
 const PREFIX = 'IQRS';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -545,6 +546,8 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     ids.plant = (await prisma.plant.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${PREFIX}-P`, plant_name: '결과목록공장', timezone_code: TZ },
     })).plant_id;
+    // IQC 불량의 기본 공정은 입하 공장의 IQC 다(사용자 결정 2026-12-16).
+    await ensureSystemProcess(prisma, ids.plant, 'IQC');
     ids.ea = (await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } })).uom_id;
     ids.item = (await prisma.item.create({
       data: { item_code: `${PREFIX}-A`, item_name: '결과목록자재', name_vi: 'Vật tư kết quả', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
@@ -646,6 +649,7 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
       `DELETE FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.partner WHERE partner_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.item WHERE item_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.process WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`,

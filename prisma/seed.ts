@@ -1996,15 +1996,18 @@ const IQC_PROCESS_CODE = 'IQC';
 /**
  * 시스템이 아는 공정(omf-all-around#106 · 2026-10-16 결정 ④). 수입검사(IQC) 단계 불량은 발생·검출
  * 공정을 이 공정으로 남긴다 — `defect_record` 의 두 공정 칸이 NOT NULL 이라서다(스키마 변경 없음).
- * ⛔ 이미 있으면 건드리지 않는다 — 고객이 이름을 바꿨을 수 있다. 운영 DB 반영 SQL 은
- *    `deploy/seed/mes-iqc-process.sql`(제시만 · 배포가 시드를 돌리지 않는다).
+ * 공정은 공장마다 있어 공장마다 같은 코드로 둔다(사용자 결정 2026-12-16).
+ * ⛔ 이미 있으면 건드리지 않는다 — 고객이 이름을 바꿨을 수 있다. 운영 DB 는 마이그레이션
+ *    `20261216120000_process_plant` 가 공장마다 채운다.
  */
 async function seedSystemProcesses(): Promise<void> {
-  await prisma.process.upsert({
-    where: { process_code: IQC_PROCESS_CODE },
-    update: {},
-    create: { process_code: IQC_PROCESS_CODE, process_name: '수입검사', process_type_code: 'INSPECTION' },
-  });
+  for (const plant of await prisma.plant.findMany({ select: { plant_id: true } })) {
+    await prisma.process.upsert({
+      where: { plant_id_process_code: { plant_id: plant.plant_id, process_code: IQC_PROCESS_CODE } },
+      update: {},
+      create: { plant_id: plant.plant_id, process_code: IQC_PROCESS_CODE, process_name: '수입검사', process_type_code: 'INSPECTION' },
+    });
+  }
   // eslint-disable-next-line no-console
   console.log('seeded system process (IQC)');
 }

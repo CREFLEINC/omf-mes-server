@@ -18,13 +18,14 @@ export async function prepareOqcDefects(
   rows: InspectionDefectInput[] | undefined,
   judgment: string | null,
   uomId: number,
+  inspectionRequestId: bigint,
 ): Promise<PreparedInspectionDefects | null | undefined> {
   if (rows === undefined) return undefined;
   if (rows.length === 0) return null;
   if (judgment !== REJECTED) {
     throw one(field('defects', ERROR_CODE.INVALID, '불량 내역은 불합격 판정일 때만 보낼 수 있습니다.'));
   }
-  return defects.prepareInspectionDefects(rows, uomId, OQC);
+  return defects.prepareInspectionDefects(rows, uomId, inspectionRequestId, OQC);
 }
 
 /**

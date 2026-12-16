@@ -232,7 +232,8 @@ export class ProcessService {
 
   /** `process_code` 는 전역 유일 — 「중복이면 400」(계약). */
   private async assertCodeFree(processCode: string, self: number | null): Promise<void> {
-    const taken = await this.prisma.process.findUnique({
+    // 공장별 유일(uq_process_plant_code)로 바뀌었지만 이 API 는 아직 공장을 받지 않는다 — 다음 PR 까지 전역으로 본다.
+    const taken = await this.prisma.process.findFirst({
       where: { process_code: processCode },
       select: { process_id: true },
     });

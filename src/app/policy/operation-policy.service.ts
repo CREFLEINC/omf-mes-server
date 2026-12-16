@@ -302,8 +302,11 @@ async function assertReferenced(
 ): Promise<void> {
   if (plantId == null || valueText == null) return;
   if (code === 'AUTO_ROUTING_PROCESS') {
-    const row = await prisma.process.findUnique({ where: { process_code: valueText }, select: { is_active: true } });
-    if (row?.is_active !== true) throw invalidValueText('사용 중인 공정의 코드여야 합니다.');
+    const row = await prisma.process.findUnique({
+      where: { plant_id_process_code: { plant_id: plantId, process_code: valueText } },
+      select: { is_active: true },
+    });
+    if (row?.is_active !== true) throw invalidValueText('이 공장의 사용 중인 공정 코드여야 합니다.');
   }
   if (code === 'BACKFLUSH_WAREHOUSE') {
     const row = await prisma.warehouse.findUnique({

@@ -2446,6 +2446,7 @@ model plant {
   shift                     shift[]
   spare_part                spare_part[]
   terminal                  terminal[]
+  process                   process[]
   handover_alert_setting    handover_alert_setting[]
   warehouse                 warehouse[]
   work_calendar             work_calendar[]
@@ -2468,7 +2469,8 @@ model plant {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model process {
   process_id                                                 BigInt                 @id @default(autoincrement())
-  process_code                                               String                 @unique @db.VarChar(50)
+  plant_id                                                   BigInt?
+  process_code                                               String                 @db.VarChar(50)
   process_name                                               String                 @db.VarChar(200)
   name_vi                                                    String?                @db.VarChar(200)
   process_type_code                                          String                 @db.VarChar(50)
@@ -2498,6 +2500,9 @@ model process {
   item_resource_map                                          item_resource_map[]
 
   inspection_request_manual inspection_request_manual[]
+  plant                     plant?                      @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([plant_id, process_code], map: "uq_process_plant_code")
   @@schema("mdm")
 }
 

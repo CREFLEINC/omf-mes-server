@@ -387,15 +387,10 @@ describe('Routing 헤더 (e2e)', () => {
 
   /** 공정 라인 API 는 다음 PR 이다 — 참조를 세우려면 DB 로 넣는다. */
   async function addOperation(routingId: number): Promise<void> {
-    const process = await prisma.process.upsert({
-      where: { process_code: `${PREFIX}-P` },
-      update: {},
-      create: {
-        process_code: `${PREFIX}-P`,
-        process_name: '검사공정',
-        process_type_code: 'ASSEMBLY',
-      },
-    });
+    const process = (await prisma.process.findFirst({ where: { process_code: `${PREFIX}-P` } }))
+      ?? (await prisma.process.create({
+        data: { process_code: `${PREFIX}-P`, process_name: '검사공정', process_type_code: 'ASSEMBLY' },
+      }));
     await prisma.routing_operation.create({
       data: {
         routing_id: routingId,

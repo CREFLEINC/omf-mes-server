@@ -36,7 +36,7 @@ describe('prepareRejectionDefects', () => {
     const { prisma, defects } = harness('IQC');
     const prepared = await prepareRejectionDefects(prisma, defects, body({ defects: reason }), true);
 
-    expect(defects.prepareInspectionDefects).toHaveBeenCalledWith(reason, 1);
+    expect(defects.prepareInspectionDefects).toHaveBeenCalledWith(reason, 1, 9n);
     expect(prepared?.target).toEqual({ lotId: 20n, workOrderId: null });
   });
 

@@ -35066,9 +35066,13 @@ ON CONFLICT (plant_id, warehouse_code) DO NOTHING;
 -- OA (PL13) settings for the flowtrack integration (user decision 2026-11-16). A plant that already
 -- has a row for the policy keeps it, whatever its start date.
 \echo 'OMF MES initial-data seed: OA integration settings'
-INSERT INTO mdm.process (process_code, process_name, process_type_code)
-VALUES ('OA-ASSY', '조립', 'ASSEMBLY')
-ON CONFLICT (process_code) DO NOTHING;
+INSERT INTO mdm.process (plant_id, process_code, process_name, process_type_code)
+SELECT oa.plant_id, 'OA-ASSY', '조립', 'ASSEMBLY'
+FROM mdm.legal_entity entity
+JOIN mdm.plant oa
+  ON oa.legal_entity_id = entity.legal_entity_id AND oa.plant_code = 'PL13'
+WHERE entity.legal_entity_code = 'SAMJIN_LND_VINA'
+ON CONFLICT (plant_id, process_code) DO NOTHING;
 
 INSERT INTO app.operation_policy (policy_code, plant_id, value_text, effective_from)
 SELECT policy.code, plant.plant_id, policy.value, DATE '2026-11-16'
