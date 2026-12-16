@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, ErrorItem } from '../../common/errors';
 import { FgPlace, FgRule, LOCATION_FACT_SELECT } from '../../core/erp-warehouse/fg-location';
+import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
 import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
 import { activeCavityOf, cycleTimeEstimate, exceedsWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
@@ -11,7 +12,7 @@ import { Proposal, ProposalBasis, ProposalPlan } from './proposal-builder';
 import { DraftRef, ExistingDraftAction, draftActionOf, draftChoiceErrors, planSetErrors } from './plan-set-rules';
 import { TimeCorrection, TimeSource, TimedOperation, judgeTime, precedenceWarnings } from './plan-times';
 import type { RevalidationWarning } from './proposal-warnings';
-import { ProposalFacts } from './proposal-reader';
+import { OperationRow, ProposalFacts, ShiftRow } from './proposal-reader';
 import { WorkOrderResources, resourceFindings } from './resource-rules';
 import { pairKey } from '../production-plan/resource-assign';
 
@@ -119,7 +120,8 @@ export async function judgeConfirm(
   const refs = await readReferences(client, body);
   const usable = new Set((facts.usableRoutings.get(pairKey(order.plant_id, order.item_id)) ?? []).map((row) => row.routing_id));
   const shifts = facts.shifts.get(order.plant_id) ?? [];
-  const dayStart = dayStartOf(shifts.filter((shift) => shift.is_active).map((shift) => timeOfColumn(shift.start_time)));
+  const activeShifts = shifts.filter((shift) => shift.is_active);
+  const dayStart = dayStartOf(activeShifts.map((shift) => timeOfColumn(shift.start_time)));
   const timezone = order.plant.timezone_code;
   const today = localDate(now, timezone);
   const errors: ErrorItem[] = [];
@@ -153,7 +155,8 @@ export async function judgeConfirm(
       error(`${path}.plannedLineId`, 'LINE_PLANT_MISMATCH', '이 ERP W/O 공장의 사용 중인 라인이 아닙니다.');
     }
     // 계획 교대(사용자 2026-12-02) — 라인을 정한 계획은 교대를 정해야 하고 라인이 없으면 교대도 없다. 저장된 교대를 그대로 둔 것은
-    // 그 뒤 사용 중지됐어도 받는다(생산계획 수정과 같은 규칙).
+    // 그 뒤 사용 중지되거나 유형이 바뀌었어도 받는다(생산계획 수정과 같은 규칙). 새로 고른 교대는 계획 공정들에 쓰는 교대여야 한다(사용자 결정 2026-12-16).
+    const operations = facts.operations.get(routingId) ?? [];
     const planShiftId = idOf(plan.plannedShiftId);
     let planShift: (typeof shifts)[number] | undefined;
     if (plan.plannedLineId === null) {
@@ -164,8 +167,10 @@ export async function judgeConfirm(
       const savedShiftId = proposed.saved?.planned_shift_id ?? null;
       planShift = shifts.find((candidate) => candidate.shift_id === planShiftId && (candidate.is_active || candidate.shift_id === savedShiftId));
       if (planShift === undefined) error(`${path}.plannedShiftId`, ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.');
+      else if (planShift.shift_id !== savedShiftId && !usableFor(activeShifts, operations, planShift.shift_id)) {
+        error(`${path}.plannedShiftId`, ERROR_CODE.INVALID, '이 계획의 공정에 쓰는 교대가 아닙니다 — 그 공정 유형의 교대를 고르세요.');
+      }
     }
-    const operations = facts.operations.get(routingId) ?? [];
     const operationIds = operations.map((operation) => operation.routing_operation_id);
     const sent = plan.workOrders.map((workOrder) => BigInt(workOrder.routingOperationId));
     if (usable.has(routingId) && !sameSet(operationIds, sent)) {
@@ -205,13 +210,16 @@ export async function judgeConfirm(
       const shiftId = idOf(workOrder.plannedShiftId);
       const ownShift = shiftId === null ? undefined : shifts.find((candidate) => candidate.shift_id === shiftId && candidate.is_active);
       if (shiftId !== null && ownShift === undefined) error(field('plannedShiftId'), ERROR_CODE.INVALID, '이 공장의 사용 중인 교대가 아닙니다.');
+      const operationId = BigInt(workOrder.routingOperationId);
+      const operation = operations.find((candidate) => candidate.routing_operation_id === operationId);
+      if (ownShift !== undefined && operation !== undefined && !usableFor(activeShifts, [operation], ownShift.shift_id)) {
+        error(field('plannedShiftId'), ERROR_CODE.INVALID, '이 공정에 쓰는 교대가 아닙니다 — 그 공정 유형의 교대를 고르세요.');
+      }
       // 공정이 고른 교대가 먼저고, 고르지 않은 공정은 계획의 교대를 따른다 — W/O 의 교대(`expand.ts`)와 같은 차례다.
       const shift = shiftId === null ? planShift : ownShift;
       const shiftTimes = shift === undefined
         ? null
         : shiftWindow(plan.planDate, { startTime: timeOfColumn(shift.start_time), endTime: timeOfColumn(shift.end_time) }, timezone);
-      const operationId = BigInt(workOrder.routingOperationId);
-      const operation = operations.find((candidate) => candidate.routing_operation_id === operationId);
       const mold = resources.moldId === null ? undefined : refs.molds.get(resources.moldId);
       const cycleQty = standardCycleQty(operation?.mold_required ?? false, mold === undefined ? null : activeCavityOf(mold));
       cycleQtys.set(operationId, cycleQty);
@@ -367,4 +375,9 @@ const idOf = (value: number | null | undefined): bigint | null => (value === und
 
 function ids(values: readonly (number | null | undefined)[]): bigint[] {
   return [...new Set(values.filter((value): value is number => value !== undefined && value !== null))].map((value) => BigInt(value));
+}
+
+/** 그 공정들에 쓰는 교대인가 — 유형 교대가 있으면 그것만, 없으면 공통 교대(사용자 결정 2026-12-16). */
+function usableFor(activeShifts: readonly ShiftRow[], operations: readonly OperationRow[], shiftId: bigint): boolean {
+  return shiftsForProcessTypes(activeShifts, operations.map((operation) => operation.process.process_type_code)).some((shift) => shift.shift_id === shiftId);
 }

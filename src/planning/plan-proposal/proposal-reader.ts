@@ -75,7 +75,7 @@ export interface OperationRow {
   equipment_required: boolean;
   mold_required: boolean;
   version_no: number;
-  process: { process_code: string; process_name: string };
+  process: { process_code: string; process_name: string; process_type_code: string };
 }
 
 export interface DependencyRow {
@@ -107,6 +107,7 @@ export interface ShiftRow {
   end_time: Date;
   crosses_midnight: boolean;
   is_active: boolean;
+  process_type_code: string | null;
   version_no: number;
 }
 
@@ -197,7 +198,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
           orderBy: [{ routing_id: 'asc' }, { operation_seq: 'asc' }],
           select: {
             routing_operation_id: true, routing_id: true, operation_seq: true, operation_name: true, process_id: true,
-            equipment_required: true, mold_required: true, standard_cycle_time_sec: true, version_no: true, process: { select: { process_code: true, process_name: true } },
+            equipment_required: true, mold_required: true, standard_cycle_time_sec: true, version_no: true, process: { select: { process_code: true, process_name: true, process_type_code: true } },
           },
         }),
       ]);
@@ -258,7 +259,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     plantIds.length === 0 ? [] : client.shift.findMany({
       where: { plant_id: { in: plantIds } },
       orderBy: { shift_id: 'asc' },
-      select: { shift_id: true, plant_id: true, start_time: true, end_time: true, crosses_midnight: true, is_active: true, version_no: true },
+      select: { shift_id: true, plant_id: true, start_time: true, end_time: true, crosses_midnight: true, is_active: true, process_type_code: true, version_no: true },
     }),
   ]);
 

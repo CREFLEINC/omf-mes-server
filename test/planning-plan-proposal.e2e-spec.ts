@@ -476,6 +476,37 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       expect(await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.N } })).toMatchObject({ status_code: 'DRAFT', version_no: 1 });
     });
 
+    it('계획 교대는 Routing 공정들에, 공정이 고른 교대는 그 공정에 쓰는 교대여야 한다 — 유형 교대가 있으면 그것만, 없으면 공통 교대 (사용자 결정 2026-12-16)', async () => {
+      // 픽스처 공정 10 은 MOLDING, 20 은 PRODUCTION 이다. MOLDING 에만 유형 교대를 둔다 — PRODUCTION 은 공통 교대를 쓴다.
+      const typed = async (code: string, processTypeCode: string) => Number((await prisma.shift.create({ data: {
+        plant_id: id.plant, shift_code: `${PREFIX}-${code}`, shift_name: code, process_type_code: processTypeCode,
+        start_time: new Date('1970-01-01T09:00:00.000Z'), end_time: new Date('1970-01-01T17:00:00.000Z'),
+      } })).shift_id);
+      const [day, molding, assembly] = [await dayShiftId(), await typed('MLD', 'MOLDING'), await typed('ASM', 'ASSEMBLY')];
+      const base = bodyOf(await proposalOf(order.N, 'CONTINUE'));
+      base.plans[0].workOrders.forEach((workOrder) => { workOrder.plannedEquipmentId = null; });
+      const withShifts = (plan: number, workOrders: (number | null)[]) => {
+        const body = withPlanShift(base, plan);
+        return { ...body, plans: [{ ...body.plans[0], workOrders: body.plans[0].workOrders.map((workOrder, at) => ({ ...workOrder, plannedShiftId: workOrders[at] ?? null })) }] };
+      };
+      const errorsOf = (response: { body: { errors: { field?: string; code: string }[] } }) => response.body.errors.map((error) => [error.field, error.code]);
+      const revalidate = (body: unknown) => request(app.getHttpServer()).post(`/api/planning/production-orders/${order.N}:revalidate-plan-proposal`).set('Cookie', cookie).send(body as object);
+
+      for (const [body, field] of [
+        [withShifts(assembly, []), 'plans[0].plannedShiftId'],
+        [withShifts(day, [day]), 'plans[0].workOrders[0].plannedShiftId'],
+        [withShifts(day, [null, molding]), 'plans[0].workOrders[1].plannedShiftId'],
+      ] as const) {
+        expect(errorsOf(await confirm(order.N, body).expect(400))).toEqual([[field, 'INVALID']]);
+        const checked = await revalidate(body).expect(200);
+        expect([checked.body.confirmable, errorsOf(checked)]).toEqual([false, [[field, 'INVALID']]]);
+      }
+      await confirm(order.N, withShifts(day, [molding, day])).expect(200);
+      const plan = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: order.N } });
+      const workOrders = await prisma.work_order.findMany({ where: { production_plan_id: plan.production_plan_id }, orderBy: { work_order_id: 'asc' } });
+      expect([Number(plan.planned_shift_id), ...workOrders.map((workOrder) => Number(workOrder.planned_shift_id))]).toEqual([day, molding, day]);
+    });
+
     it('작성중 계획에 저장된 교대는 그 뒤 사용 중지됐어도 그대로 확정된다 — 사용 중지 교대로 «바꾸는» 것만 막는다(사용자 2026-12-02)', async () => {
       const stopped = await prisma.shift.create({ data: {
         plant_id: id.plant, shift_code: `${PREFIX}-X`, shift_name: '폐지', start_time: new Date('1970-01-01T05:00:00.000Z'), end_time: new Date('1970-01-01T13:00:00.000Z'), is_active: false,

@@ -963,6 +963,31 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       expect(await rowOf(planId)).toMatchObject({ planned_line_id: null, planned_shift_id: null });
     });
 
+    it('계획 Routing 공정의 유형에 쓰는 교대만 — 그 유형 교대가 생기면 공통 교대는 400, 저장된 교대를 다시 보내는 것은 통과 (사용자 결정 2026-12-16)', async () => {
+      // 픽스처 Routing 의 공정은 MOLDING 이다.
+      const typed = (code: string, processTypeCode: string) => prisma.shift.create({ data: {
+        plant_id: plantId, shift_code: `${PREFIX}-${code}`, shift_name: code, process_type_code: processTypeCode,
+        start_time: new Date('1970-01-01T09:00:00.000Z'), end_time: new Date('1970-01-01T21:00:00.000Z'),
+      } });
+      const assembly = Number((await typed('ASM', 'ASSEMBLY')).shift_id);
+      let molding = 0;
+      try {
+        expect(errorsOf(await post({ plannedLineId: lineId, plannedShiftId: assembly }).expect(400))).toEqual([['plannedShiftId', 'INVALID']]);
+        const planId = await lined();
+
+        molding = Number((await typed('MLD', 'MOLDING')).shift_id);
+        expect(errorsOf(await post({ plannedLineId: lineId, plannedShiftId: shiftId }).expect(400))).toEqual([['plannedShiftId', 'INVALID']]);
+        await post({ plannedLineId: lineId, plannedShiftId: molding }).expect(201);
+        // 유형 교대가 생기기 전에 저장한 공통 교대 — 다시 보내면 바꾼 것이 아니다. 바꾸는 것은 막는다.
+        const resent = await put(planId, { plannedQty: 4, plannedLineId: lineId, plannedShiftId: shiftId });
+        expect([resent.status, resent.body.plannedShiftId]).toEqual([200, shiftId]);
+        expect(errorsOf(await put(planId, { plannedShiftId: assembly }))).toEqual([['plannedShiftId', 'INVALID']]);
+        expect((await put(planId, { plannedShiftId: molding })).body).toMatchObject({ plannedShiftId: molding });
+      } finally {
+        await prisma.shift.updateMany({ where: { shift_id: { in: [assembly, molding].filter(Boolean).map(BigInt) } }, data: { is_active: false } });
+      }
+    });
+
     it('계획이 쓰는 교대는 코드를 바꾸지 못한다', async () => {
       const shifts = app.get(ShiftService);
       const free = await prisma.shift.create({
