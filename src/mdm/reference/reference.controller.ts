@@ -53,7 +53,7 @@ export class ReferenceController {
 
   @Get('shifts')
   @Contract('GET /mdm/shifts')
-  shifts(@Query() query: ReferenceQuery & { plantId?: number }): Promise<PagedResponse<unknown>> {
+  shifts(@Query() query: ReferenceQuery & { plantId?: number; processTypeCode?: string }): Promise<PagedResponse<unknown>> {
     return this.reference.shifts(query);
   }
 }

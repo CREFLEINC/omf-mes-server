@@ -4,6 +4,7 @@ import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceQuery, filter, referencePage, referenceWhere } from '../../common/master';
 import { SHIFT_INCLUDE, shiftView } from '../shift/shift.service';
+import { shiftsForProcessTypeWhere } from '../shift/shift-process-type';
 
 /**
  * 조회 전용 기준정보 7종. 계약이 이들에 **403 을 선언하지 않았다** — 다른 화면이
@@ -174,12 +175,16 @@ export class ReferenceService {
     );
   }
 
-  async shifts(query: ReferenceQuery & { plantId?: number }): Promise<PagedResponse<unknown>> {
+  /** `processTypeCode` 를 주면 그 공정 유형에 쓰는 교대만 — 유형 교대가 있는 공장은 그것만, 없는 공장은 공통 교대(사용자 결정 2026-12-16). */
+  async shifts(query: ReferenceQuery & { plantId?: number; processTypeCode?: string }): Promise<PagedResponse<unknown>> {
     const page = referencePage(query);
     const where = referenceWhere(
       query,
       { code: 'shift_code', name: 'shift_name' },
-      filter('plant_id', query.plantId),
+      {
+        ...filter('plant_id', query.plantId),
+        ...(query.processTypeCode === undefined ? {} : { AND: [shiftsForProcessTypeWhere(query.processTypeCode)] }),
+      },
     );
     const [rows, total] = await Promise.all([
       this.prisma.shift.findMany({

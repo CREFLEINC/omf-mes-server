@@ -17951,6 +17951,16 @@
       "description": "비활성 포함"
      },
      {
+      "name": "processTypeCode",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "description": "그 공정 유형에 쓰는 교대만 — 그 유형의 사용 중 교대가 있는 공장은 그 유형만, 없는 공장은 공통 교대(processTypeCode null). 사용자 결정 2026-12-16"
+     },
+     {
       "name": "page",
       "in": "query",
       "required": false,
@@ -18367,7 +18377,7 @@
      "mdm"
     ],
     "summary": "교대 다시 사용",
-    "description": "사용 중지한 교대를 다시 쓴다. 같은 공장에 같은 코드가 남아 있어 새로 등록할 수 없으므로 되살리는 길을 둔다. 이미 사용 중이어도 200 이고 판 번호(ETag)는 올라간다 — 사용 중지와 같다. 근거: 공유계약 B-4 · omf-all-around#318",
+    "description": "사용 중지한 교대를 다시 쓴다. 같은 공장에 같은 코드가 남아 있어 새로 등록할 수 없으므로 되살리는 길을 둔다. 이미 사용 중이어도 200 이고 판 번호(ETag)는 올라간다 — 사용 중지와 같다. 되살린 교대가 같은 공장 · 같은 유형의 사용 중 교대와 시간이 겹치면 400 startTime INVALID(사용자 결정 2026-12-16). 근거: 공유계약 B-4 · omf-all-around#318",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -30375,6 +30385,7 @@
      "endTime",
      "crossesMidnight",
      "isActive",
+     "processTypeCode",
      "breaks"
     ],
     "properties": {
@@ -30416,6 +30427,17 @@
      "isActive": {
       "type": "boolean",
       "example": true
+     },
+     "processTypeCode": {
+      "x-source-column": "process_type_code",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "공정 유형(공통코드 PROCESS_TYPE) — null 이면 공통 교대. 그 공정 유형의 사용 중 교대가 공장에 하나라도 있으면 그 공정에는 그 유형 교대만, 없으면 공통 교대를 쓴다(사용자 결정 2026-12-16). 값 목록은 GET /mdm/code-values?codeGroupCode=PROCESS_TYPE",
+      "example": "MACHINING",
+      "x-code-key": "CD-PROCESS-TYPE"
      },
      "breaks": {
       "type": "array",
@@ -30496,6 +30518,17 @@
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
      },
+     "processTypeCode": {
+      "x-source-column": "process_type_code",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "공정 유형(공통코드 PROCESS_TYPE) — 생략·null 이면 공통 교대. 없거나 사용 중지된 코드는 400 processTypeCode INVALID. 같은 공장 · 같은 유형(공통끼리 포함)의 사용 중 교대와 시간이 겹치면 400 startTime INVALID — 맞닿기만 하면 겹침이 아니고, 공통과 유형 교대는 겹쳐도 된다.",
+      "example": "MACHINING",
+      "x-code-key": "CD-PROCESS-TYPE"
+     },
      "breaks": {
       "type": "array",
       "maxItems": 10,
@@ -30537,6 +30570,17 @@
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
       "description": "공장 현지 시각 HH:MM:SS",
       "example": "20:00:00"
+     },
+     "processTypeCode": {
+      "x-source-column": "process_type_code",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "공정 유형 — 생략하면 지금 값 유지, null 이면 공통 교대로. 참조가 있어도 바꿀 수 있다(과거 기록의 교대 id 는 그대로). 같은 공장 · 같은 유형(공통끼리 포함)의 사용 중 교대와 시간이 겹치면 400 startTime INVALID — 맞닿기만 하면 겹침이 아니고, 공통과 유형 교대는 겹쳐도 된다.",
+      "example": "MACHINING",
+      "x-code-key": "CD-PROCESS-TYPE"
      },
      "breaks": {
       "type": "array",
