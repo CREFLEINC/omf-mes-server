@@ -5506,7 +5506,7 @@
      "production"
     ],
     "summary": "W/O 한 건",
-    "description": "근거: W-02-08 §3",
+    "description": "POP 단말은 그 W/O 공정에 작업 시작·자재 투입·실적 입력 중 하나를 켠 매핑이 있을 때 읽는다. 배포된 적 있는 취소(CANCELLED) W/O 도 읽는다 — POP 이 고른 W/O 가 편성 수정 등으로 취소됐는지 statusCode 로 확인한다(사용자 결정 2026-12-16). 그 W/O 의 다른 읽기·쓰기는 401 PERMISSION_DENIED 「이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.」다. 근거: W-02-08 §3",
     "parameters": [
      {
       "name": "workOrderId",
