@@ -89,7 +89,7 @@ export class TraceTreeFixture {
     this.ids.worker = (await ensure(() => p.worker.findFirst({ where: { worker_no: `${P}-W` } }), () => p.worker.create({ data: {
       worker_no: `${P}-W`, worker_name: '추적작업자', business_unit_id: unit.business_unit_id, plant_id: this.ids.plant, status_code: 'ACTIVE',
     } }))).worker_id;
-    const process = await ensure(() => p.process.findFirst({ where: { process_code: `${P}-PR` } }), () => p.process.create({ data: {
+    const process = await ensure(() => p.process.findFirst({ where: { process_code: `${P}-PR` } }), () => p.process.create({ data: { plant_id: this.ids.plant,
       process_code: `${P}-PR`, process_name: '추적공정', process_type_code: 'MOLDING',
     } }));
     const routing = await ensure(() => p.routing.findFirst({ where: { routing_code: `${P}-RT` } }), () => p.routing.create({ data: {

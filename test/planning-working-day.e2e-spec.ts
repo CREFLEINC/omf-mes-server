@@ -324,7 +324,7 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
           data: { plant_id: id.P, shift_code: `${PREFIX}_${key}`, shift_name: key, start_time: time(start), end_time: time(end), crosses_midnight: end < start },
         })).shift_id;
       }
-      co.process = (await prisma.process.create({ data: { process_code: `${PREFIX}_P`, process_name: '사출', process_type_code: 'MACHINING' } })).process_id;
+      co.process = (await prisma.process.create({ data: { plant_id: id.P, process_code: `${PREFIX}_P`, process_name: '사출', process_type_code: 'MACHINING' } })).process_id;
       co.routing = (await prisma.routing.create({ data: { item_id: co.IA, routing_code: `${PREFIX}_RT`, routing_version: 1, status_code: 'CONFIRMED' } })).routing_id;
       co.operation = (await prisma.routing_operation.create({ data: { routing_id: co.routing, operation_seq: 10, process_id: co.process, operation_name: '사출' } })).routing_operation_id;
       co.bom = (await prisma.bom.create({ data: {

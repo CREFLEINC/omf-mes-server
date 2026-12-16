@@ -558,7 +558,7 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
     const equipmentLine2 = await equipment('EQ3', id.line);
     const equipmentBare = await equipment('EQ2', id.lineBare);
     // 기본 매핑이 공정마다 설비를 따로 정해야 공정 W/O 마다 라인이 선다.
-    const processes = await Promise.all([1, 2].map((n) => prisma.process.create({ data: { process_code: `${PREFIX}-PR${n}`, process_name: `공정${n}`, process_type_code: 'PRODUCTION' } })));
+    const processes = await Promise.all([1, 2].map((n) => prisma.process.create({ data: { plant_id: id.plant, process_code: `${PREFIX}-PR${n}`, process_name: `공정${n}`, process_type_code: 'PRODUCTION' } })));
 
     const item = async (code: string, operations: number, equipmentIds: bigint[]) => {
       const itemId = (await prisma.item.create({ data: { item_code: `${PREFIX}-${code}`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: id.uom } })).item_id;

@@ -168,7 +168,7 @@ describe('POP 옆 설비 읽기 (e2e)', () => {
     const item = await prisma.item.create({ data: {
       item_code: `${PREFIX}-ITEM`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: uom.uom_id,
     } });
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, name_vi: 'Ép phun', process_type_code: 'PRODUCTION' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: PREFIX, name_vi: 'Ép phun', process_type_code: 'PRODUCTION' } });
     const line = await prisma.production_line.create({ data: { plant_id: ids.plant, line_code: `${PREFIX}-LINE`, line_name: PREFIX } });
     const routing = await prisma.routing.create({ data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({ data: {

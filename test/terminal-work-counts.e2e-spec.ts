@@ -267,7 +267,7 @@ describe('단말 작업 수 (e2e)', () => {
       .expect(201);
 
     // POP — 설비 E1·공정(작업 시작·실적 입력), W/O: 일반(E1) · 일반(설비 미정) · 긴급 · 재작업 · 다른 설비 일반(세지 않음).
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });
     const routing = await prisma.routing.create({ data: { item_id: ids.itemFg, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' } });
     const operation = await prisma.routing_operation.create({
       data: { routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: '사출' },

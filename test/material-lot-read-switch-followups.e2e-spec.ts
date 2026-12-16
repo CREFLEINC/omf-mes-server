@@ -264,7 +264,7 @@ describe('피처 005 S2 뒤처리 — 새 모양 입하 줄의 LOT 읽기 넷 (e
     ids.orderLine = (await prisma.purchase_order_line.create({
       data: { purchase_order_id: ids.order, line_no: 1, item_id: ids.item, ordered_qty: 1000, uom_id: ids.uom },
     })).purchase_order_line_id;
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
     const routing = await prisma.routing.create({ data: { item_id: ids.item, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({
       data: { routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: PREFIX },

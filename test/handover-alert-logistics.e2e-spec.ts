@@ -418,7 +418,7 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
       data: { item_code: `${PREFIX}-FG`, item_name: `${PREFIX} 완제품`, item_type_code: 'FINISHED_GOODS', base_uom_id: ids.uom, lot_controlled: true },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
+      data: { plant_id: ids.plant1, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: finished.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' },

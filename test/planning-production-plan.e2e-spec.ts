@@ -1656,7 +1656,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       data: { item_code: `${PREFIX}-IT`, item_name: '계획조회검사품목', name_vi: 'Hàng kế hoạch', item_type_code: 'FINISHED_GOODS', base_uom_id: uom.uom_id, lot_controlled: true },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plantId, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED' },

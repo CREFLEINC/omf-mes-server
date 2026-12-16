@@ -293,7 +293,7 @@ describe('추적 시스템 연동 — 출하 출고 처리 (e2e)', () => {
     for (const [key, code] of [['item', PREFIX], ['otherItem', `${PREFIX}-other`]]) {
       ids[key] = (await prisma.item.create({ data: { item_code: code, item_name: code, item_type_code: 'FINISHED', base_uom_id: ids.uom } })).item_id;
     }
-    const process = await prisma.process.create({ data: { process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: '조립', process_type_code: 'ASSEMBLY' } });
     ids.routing = (await prisma.routing.create({ data: {
       item_id: ids.item, routing_code: `RT-${PREFIX}`, routing_version: 1, status_code: 'CONFIRMED',
     } })).routing_id;

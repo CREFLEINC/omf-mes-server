@@ -88,7 +88,7 @@ describe('추적 시스템 연동 단말 (e2e)', () => {
     const item = await prisma.item.create({ data: {
       item_code: `${PREFIX}-ITEM`, item_name: PREFIX, item_type_code: 'FINISHED_GOOD', base_uom_id: uom.uom_id,
     } });
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'ASSEMBLY' } });
+    const process = await prisma.process.create({ data: { plant_id: own, process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'ASSEMBLY' } });
     const routing = await prisma.routing.create({ data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({ data: {
       routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: PREFIX,

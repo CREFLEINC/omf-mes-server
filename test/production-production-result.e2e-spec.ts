@@ -1099,7 +1099,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     });
     ids.item = item.item_id;
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     const routing = await prisma.routing.create({
       data: { item_id: item.item_id, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' },

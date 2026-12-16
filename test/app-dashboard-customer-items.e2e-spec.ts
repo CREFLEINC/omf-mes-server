@@ -256,7 +256,7 @@ describe('통합 대시보드 — 제품군별 생산·불량 · 선별 처분 L
     ).worker_id;
     ids.uom = (await prisma.uom.findFirstOrThrow()).uom_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
+      await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
     ).process_id;
 
     const itemA = await addItem('A', 'ADT');

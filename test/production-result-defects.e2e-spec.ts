@@ -343,8 +343,8 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
     const item = await prisma.item.create({ data: {
       item_code: `${PREFIX}-ITEM`, item_name: '실적불량품목', item_type_code: 'FINISHED_GOOD', base_uom_id: uom.uom_id,
     } });
-    ids.process = (await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: '실적불량사출', process_type_code: 'PRODUCTION' } })).process_id;
-    ids.otherProcess = (await prisma.process.create({ data: { process_code: `${PREFIX}-PR2`, process_name: '실적불량조립', process_type_code: 'PRODUCTION' } })).process_id;
+    ids.process = (await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '실적불량사출', process_type_code: 'PRODUCTION' } })).process_id;
+    ids.otherProcess = (await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR2`, process_name: '실적불량조립', process_type_code: 'PRODUCTION' } })).process_id;
 
     const code = async (suffix: string, name: string, parentId: bigint | null) => (await prisma.defect_code.create({ data: {
       defect_code: `${PREFIX}-${suffix}`, defect_name: name, name_vi: `${name}-vi`, parent_defect_code_id: parentId,

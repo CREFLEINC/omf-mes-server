@@ -67,8 +67,8 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
         data: { item_code: `${PREFIX}-${name}`, item_name: name, item_type_code: 'FINISHED', base_uom_id: ids.uom },
       })).item_id;
     }
-    ids.process = (await prisma.process.create({ data: { process_code: PREFIX, process_name: `${PREFIX} 사출`, process_type_code: 'ASSEMBLY' } })).process_id;
-    ids.otherProcess = (await prisma.process.create({ data: { process_code: `${PREFIX}-2`, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })).process_id;
+    ids.process = (await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: PREFIX, process_name: `${PREFIX} 사출`, process_type_code: 'ASSEMBLY' } })).process_id;
+    ids.otherProcess = (await prisma.process.create({ data: { plant_id: plant.plant_id, process_code: `${PREFIX}-2`, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })).process_id;
     ids.line = (await prisma.production_line.create({ data: { plant_id: plant.plant_id, line_code: PREFIX, line_name: `${PREFIX} 라인` } })).production_line_id;
     ids.supplier = (await prisma.partner.create({ data: { partner_code: PREFIX, partner_name: `${PREFIX} 공급사` } })).partner_id;
     const routing = await prisma.routing.create({ data: { item_id: ids.item, routing_code: PREFIX, routing_version: 1, status_code: 'ACTIVE' } });

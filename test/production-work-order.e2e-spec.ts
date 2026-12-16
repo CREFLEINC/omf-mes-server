@@ -1909,7 +1909,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     ids.item = item.item_id;
 
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     ids.process = process.process_id;
     const routing = await prisma.routing.create({

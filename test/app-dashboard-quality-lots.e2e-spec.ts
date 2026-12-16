@@ -313,7 +313,7 @@ describe('품질 종합 상태별 LOT 목록 (omf-all-around#118 · P-58)', () =
     ).item_id;
     ids.supplier = (await prisma.partner.create({ data: { partner_code: PREFIX, partner_name: `${PREFIX} 공급사` } })).partner_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
+      await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
     ).process_id;
     ids.routing = (
       await prisma.routing.create({ data: { item_id: ids.item, routing_code: PREFIX, routing_version: 1, status_code: 'ACTIVE' } })

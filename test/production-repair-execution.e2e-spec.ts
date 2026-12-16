@@ -637,7 +637,7 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
       },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     // 수리 공정은 **발생 공정과 다른 행**이다 — `repairProcessId` 뒤바뀜을 값이 잡는다(§7-1 ⓑ).
     repairProcessId = await distinct(
@@ -645,7 +645,7 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
         Number(
           (
             await prisma.process.create({
-              data: {
+              data: { plant_id: plant.plant_id,
                 process_code: `${PREFIX}-RP${seq}`,
                 process_name: '수리공정',
                 process_type_code: 'MOLDING',

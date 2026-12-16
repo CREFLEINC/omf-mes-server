@@ -28,7 +28,7 @@ describe('생산 LOT 분리 — 라벨 값·단말 권한 (e2e)', () => {
     f = new ProductLotSplitFixture(app, prisma);
     await f.setup();
     const other = (await prisma.process.findFirst({ where: { process_code: `${PLS_PREFIX}-PR2` } }))
-      ?? await prisma.process.create({ data: { process_code: `${PLS_PREFIX}-PR2`, process_name: '분리검사창고', process_type_code: 'ASSEMBLY' } });
+      ?? await prisma.process.create({ data: { plant_id: f.ids.plant, process_code: `${PLS_PREFIX}-PR2`, process_name: '분리검사창고', process_type_code: 'ASSEMBLY' } });
     warehousePop = await f.terminal('POP4', 'POP', f.ids.plant, true, other.process_id);
   }, 120_000);
 

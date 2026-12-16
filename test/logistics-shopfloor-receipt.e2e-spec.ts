@@ -813,7 +813,7 @@ describe('생산창고 입고 조회 2건 (e2e)', () => {
     ids.componentItem = component.item_id;
 
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MOLDING' },
     });
     ids.process = process.process_id;
     const routing = await prisma.routing.create({

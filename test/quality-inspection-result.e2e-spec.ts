@@ -1627,7 +1627,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
     ids.item2 = item2.item_id;
 
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     ids.process = process.process_id;
     const routing = await prisma.routing.create({

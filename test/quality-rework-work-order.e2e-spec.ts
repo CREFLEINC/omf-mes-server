@@ -239,7 +239,7 @@ describe('재작업 W/O 발행 (e2e)', () => {
     });
     ids.item = item.item_id;
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '재작업공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '재작업공정', process_type_code: 'MOLDING' },
     });
     // 재작업 공정은 그 품목의 사용 중인(확정·유효 기간 안) Routing 공정이어야 한다.
     const routing = await prisma.routing.create({

@@ -355,7 +355,7 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
     ids.location = (await prisma.location.create({
       data: { warehouse_id: ids.warehouse, location_code: `${PREFIX}-L1`, location_name: '입하조회위치' },
     })).location_id;
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
+    const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: PREFIX, process_type_code: 'PRODUCTION' } });
     const routing = await prisma.routing.create({ data: { item_id: ids.product, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({
       data: { routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: PREFIX },

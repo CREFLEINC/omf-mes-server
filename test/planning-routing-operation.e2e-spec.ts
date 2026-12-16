@@ -18,6 +18,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { REVISION_STATUS } from '../src/planning/revision-status';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const LOGIN_ID = 'e2e-routingop-probe';
 const NOPERM_ID = 'e2e-routingop-noperm';
@@ -89,6 +90,7 @@ describe('Routing 공정 라인·선후행 (e2e)', () => {
     for (let i = 0; i < 3; i += 1) {
       const process = await prisma.process.create({
         data: {
+          plant_id: await basePlantId(prisma),
           process_code: `${PREFIX}-P${i}`,
           process_name: `검사공정${i}`,
           process_type_code: 'ASSEMBLY',

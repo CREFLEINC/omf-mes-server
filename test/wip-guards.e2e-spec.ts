@@ -198,7 +198,7 @@ describe('반제품 막기 (피처 016, e2e)', () => {
       ids.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
       ids.item = (await prisma.item.create({ data: { item_code: PREFIX, item_name: PREFIX, item_type_code: 'FINISHED', base_uom_id: ids.uom } })).item_id;
       const material = (await prisma.item.create({ data: { item_code: `${PREFIX}-M`, item_name: '자재', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.uom } })).item_id;
-      const process = await prisma.process.create({ data: { process_code: PREFIX, process_name: '가공', process_type_code: 'MACHINING' } });
+      const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: '가공', process_type_code: 'MACHINING' } });
       ids.routing = (await prisma.routing.create({ data: { item_id: ids.item, routing_code: `RT-${PREFIX}`, routing_version: 1, status_code: 'CONFIRMED' } })).routing_id;
       for (const [key, seqNo] of [['op10', 10], ['op20', 20]] as const) {
         ids[key] = (await prisma.routing_operation.create({ data: {

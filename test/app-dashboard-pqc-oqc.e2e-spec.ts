@@ -201,7 +201,7 @@ describe('통합 대시보드 품질 PQC·OQC 추가 칸 (omf-all-around#118 · 
     ids.customer = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-C`, partner_name: `${PREFIX}-CUSTOMER` } }))
       .partner_id;
     ids.process = (
-      await prisma.process.create({ data: { process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
+      await prisma.process.create({ data: { plant_id: ids.plant, process_code: PREFIX, process_name: PREFIX, process_type_code: 'ASSEMBLY' } })
     ).process_id;
     ids.routing = (
       await prisma.routing.create({ data: { item_id: ids.item, routing_code: PREFIX, routing_version: 1, status_code: 'ACTIVE' } })

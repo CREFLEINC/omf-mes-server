@@ -420,7 +420,7 @@ describe('특채 목록·상세 (e2e)', () => {
 
     // ⭐⭐ PR #455 리뷰 Major-2(M-D) — `allowedWorkOrderId`·`allowedProcessId` 가 «실제로 채워진»
     // 유일한 행. 이 둘이 여태 전부 NULL 이라 그 축의 null 판정을 「항상 참」으로 굳혀도 초록이었다.
-    const process = await prisma.process.create({ data: { process_code: `${PREFIX}-PR`, process_name: `${PREFIX} 특채허용공정`, process_type_code: 'MOLDING' } });
+    const process = await prisma.process.create({ data: { plant_id: plantId, process_code: `${PREFIX}-PR`, process_name: `${PREFIX} 특채허용공정`, process_type_code: 'MOLDING' } });
     processId = process.process_id;
     const routing = await prisma.routing.create({ data: { item_id: itemId, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' } });
     const operation = await prisma.routing_operation.create({ data: { routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: `${PREFIX} 특채허용작업` } });

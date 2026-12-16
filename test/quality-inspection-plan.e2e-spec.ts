@@ -16,6 +16,7 @@ import { hashPassword } from '../src/auth/password';
 import { REVISION_STATUS } from '../src/planning/revision-status';
 import { INSPECTION_PLAN_REFERRERS } from '../src/quality/inspection-plan/inspection-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const LOGIN_ID = 'e2e-iplan-probe';
 const NOPERM_ID = 'e2e-iplan-noperm';
@@ -106,7 +107,7 @@ describe('검사기준 헤더 (e2e)', () => {
     processId = Number(
       (
         await prisma.process.create({
-          data: {
+          data: { plant_id: await basePlantId(prisma),
             process_code: `${PREFIX}-PR`,
             process_name: '검사공정',
             process_type_code: 'ASSEMBLY',

@@ -10,6 +10,7 @@ import request from 'supertest';
 import { localDate } from '../../src/planning/production-plan/plan-window';
 import { SESSION_COOKIE } from '../../src/auth/session-cookie';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { basePlantId } from './system-process';
 
 export const ITEMS = ['X', 'Y', 'Z', 'W', 'V'] as const;
 export type ItemKey = (typeof ITEMS)[number];
@@ -65,7 +66,7 @@ export class MaterialIssueFixture {
     for (const key of ITEMS) this.items[key] = (await item(key, 'RAW_MATERIAL')).item_id;
 
     const process = await p.process.create({
-      data: { process_code: `${this.prefix}-PR`, process_name: '조립', process_type_code: 'MACHINING' },
+      data: { plant_id: await basePlantId(p), process_code: `${this.prefix}-PR`, process_name: '조립', process_type_code: 'MACHINING' },
     });
     const routing = await p.routing.create({
       data: { item_id: this.ids.fg, routing_code: `${this.prefix}-RT`, routing_version: 1, status_code: 'CONFIRMED' },

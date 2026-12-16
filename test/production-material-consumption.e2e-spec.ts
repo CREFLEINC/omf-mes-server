@@ -417,7 +417,7 @@ describe('자재 투입 (e2e)', () => {
       },
     });
     const process = await prisma.process.create({
-      data: { process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
+      data: { plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '사출공정', process_type_code: 'MOLDING' },
     });
     processId = Number(process.process_id);
     uomId = Number(uom.uom_id);

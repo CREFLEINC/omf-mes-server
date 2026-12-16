@@ -28,6 +28,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { basePlantId } from './support/system-process';
 
 const PREFIX = 'I20DR';
 const LOGIN_ID = 'e2e-i20dr-probe';
@@ -320,8 +321,8 @@ describe('불량 실적 목록·분포 (e2e)', () => {
   });
 
   async function makeMasters(): Promise<void> {
-    const processA = await prisma.process.create({ data: { process_code: `${PREFIX}-PR-A`, process_name: `${PREFIX} 사출공정`, process_type_code: 'MOLDING' } });
-    const processB = await prisma.process.create({ data: { process_code: `${PREFIX}-PR-B`, process_name: `${PREFIX} 포장공정`, process_type_code: 'PACKAGING' } });
+    const processA = await prisma.process.create({ data: { plant_id: await basePlantId(prisma), process_code: `${PREFIX}-PR-A`, process_name: `${PREFIX} 사출공정`, process_type_code: 'MOLDING' } });
+    const processB = await prisma.process.create({ data: { plant_id: await basePlantId(prisma), process_code: `${PREFIX}-PR-B`, process_name: `${PREFIX} 포장공정`, process_type_code: 'PACKAGING' } });
     ids.processA = processA.process_id;
     ids.processB = processB.process_id;
 

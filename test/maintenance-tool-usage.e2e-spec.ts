@@ -88,7 +88,7 @@ describe("툴 사용실적 (e2e)", () => {
       },
     });
     const process = await prisma.process.create({
-      data: {
+      data: { plant_id: plant.plant_id,
         process_code: `${PREFIX}-PROCESS`,
         process_name: "툴 조회 공정",
         process_type_code: "MOLDING",
