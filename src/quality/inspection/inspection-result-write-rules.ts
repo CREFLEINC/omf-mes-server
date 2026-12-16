@@ -112,6 +112,10 @@ export async function assertReferences(
   if (request.target_type_code === MANUAL_TARGET) {
     throw new ConflictException('user', '수동 등록한 검사에는 결과를 더할 수 없습니다.', { code: 'INVALID_STATE' });
   }
+  // 생산 창고 OQC 의 의뢰는 자기 저장(`LotOqcWriteService`)만 회차를 더한다 — 여기로 오면 피킹·보류·재고 확인을 건너뛴다.
+  if (request.inspection_type_code === 'OQC' && request.target_type_code === 'LOT') {
+    throw new ConflictException('user', '생산 창고 OQC 는 그 화면에서 판정합니다.', { code: 'INVALID_STATE' });
+  }
   // 생략(SKIPPED)된 의뢰는 검사하지 않는다 — 결과가 서면 생략 이력(C26)과 판정이 엇갈린다(omf-all-around#119 · 장부 P-82).
   if (request.status_code === 'SKIPPED') {
     throw new ContractException(HttpStatus.BAD_REQUEST, [
