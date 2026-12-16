@@ -42,7 +42,7 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // W/O 목록 P-02-01 은 투입만·실적만 켠 단말에도 보인다(피처 017 FR-001 · T056).
     ['can_input_material', ['P-02-01', 'P-02-03', 'P-02-11', 'P-02-17']],
     ['can_input_result', ['P-02-01', 'P-02-04', 'P-02-17', 'P-04-03']],
-    ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06', 'P-04-10']],
+    ['can_input_inspection', ['P-02-14', 'P-02-15', 'P-04-06', 'P-04-10', 'P-04-11']],
     ['can_print_label', ['P-04-08', 'P-06-03']],
     // 반납 처리(P-02-16 · 피처 020 T039)만 「반납 가능」이다 — 반납 입고(P-01-03)는 창고 화면이라 플래그 축이 없다(사용자 결정 2026-12-10).
     ['can_return_material', ['P-02-16']],
@@ -112,8 +112,9 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // 사용자 결정 2026-12-09 가 `P-04-09`(출하 이력)를 `P-04-08` 뒤에 더했다: 23 → 24.
     // 사용자 결정 2026-12-09 가 `P-04-10`(검사 이력)을 `P-04-09` 뒤에 더했다: 24 → 25.
     // 사용자 지시 2026-12-11 이 `P-05-03`(금형 QR 라벨 발행)을 `P-05-02` 뒤에 더했다: 25 → 26.
-    expect(codes).toHaveLength(26);
-    expect(new Set(codes).size).toBe(26);
+    // 사용자 결정 2026-12-16 이 `P-04-11`(생산 창고 OQC)을 `P-04-10` 뒤에 더했다: 26 → 27.
+    expect(codes).toHaveLength(27);
+    expect(new Set(codes).size).toBe(27);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04', 'P-04-01']) expect(codes).not.toContain(retired);
     expect(codes.at(-1)).toBe('P-06-04');
     expect(codes).not.toContain('P-CO-01');

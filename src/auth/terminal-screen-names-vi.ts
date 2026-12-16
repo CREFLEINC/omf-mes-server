@@ -39,6 +39,7 @@ export const SCREEN_NAME_VI: Readonly<Record<string, string>> = {
   'P-04-08': 'Tách LOT sản xuất',
   'P-04-09': 'Lịch sử xuất hàng',
   'P-04-10': 'Lịch sử kiểm tra',
+  'P-04-11': 'OQC tại kho sản xuất',
   'P-05-01': 'Nhập kết quả sử dụng công cụ',
   'P-05-02': 'Nhập kết quả dừng máy',
   'P-06-03': 'Nhãn LOT đăng ký trực tiếp',

@@ -37,10 +37,11 @@ const popInspection = { OR: [
 ] };
 
 describe('terminal quality read scope', () => {
-  it('contains only the fourteen client quality/repair GETs with exact channels', () => {
+  it('contains only the fifteen client quality/repair GETs with exact channels', () => {
     // +2 — PQC 패널이 작성중 회차·측정치를 되살린다(omf-all-around#107 · 장부 P-49).
     // +2 — 시리얼 OQC 스캔·의뢰의 시리얼 판정(omf-all-around#68 · 장부 P-101).
-    expect(Object.keys(TERMINAL_QUALITY_READ_OPERATIONS)).toHaveLength(14);
+    // +1 — 생산 창고 OQC 스캔(P-04-11 · 사용자 결정 2026-12-16).
+    expect(Object.keys(TERMINAL_QUALITY_READ_OPERATIONS)).toHaveLength(15);
     expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/inspection-results']).toEqual(['POP']);
     expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/inspection-requests']).toEqual(['POP']);
     expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/defect-records']).toEqual(['MOBILE']);
