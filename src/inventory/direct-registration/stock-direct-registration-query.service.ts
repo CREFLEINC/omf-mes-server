@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PagedResponse } from '../../common/pagination';
+import { STOCK_DIRECT_REGISTRATION_SOURCE } from '../../core/lot';
+import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { IF_GOODS_RECEIPT, IF_WO_CLOSE } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { codeList } from '../count/inventory-count-query.service';
@@ -42,8 +44,11 @@ export interface StockDirectRegistrationView {
   statusCode: string;
   approvalRequestId: number | null;
   approvalStatusCode: string | null;
+  /** 대표 LOT — 봉지마다 LOT 을 만든 등록은 첫 LOT 이다. */
   lotId: number | null;
   lotNo: string | null;
+  /** 반영 전엔 만들 LOT 수(`lotCountOf`), 반영 뒤엔 만든 LOT 수. */
+  lotCount: number;
   postedAt: string | null;
   createdAt: string;
   createdByName: string | null;
@@ -60,6 +65,12 @@ export interface StockDirectRegistrationView {
   /** 보는 사람이 이 등록의 지금 차례 결재자인가 — 화면 팝업의 [승인] · [반려]가 이 값으로 보인다. */
   canDecide: boolean;
   versionNo: number;
+}
+
+/** 계약 `StockDirectRegistrationDetail` — 상세 · 등록 · 고치기 · 연결의 응답. */
+export interface StockDirectRegistrationDetailView extends StockDirectRegistrationView {
+  /** 반영이 만든 LOT — 반영 전엔 비어 있다. */
+  lots: { lotId: number; lotNo: string }[];
 }
 
 export interface StockDirectRegistrationQuery {
@@ -99,7 +110,7 @@ interface Row {
   source_process_name: string | null; manufactured_on: Date | null;
   package_uom_id: bigint | null; package_uom_code: string | null; package_count: number | null; qty_per_package: Prisma.Decimal | null;
   reason_code: string; remarks: string | null; status_code: string;
-  approval_request_id: bigint | null; approval_status_code: string | null; lot_id: bigint | null; lot_no: string | null;
+  approval_request_id: bigint | null; approval_status_code: string | null; lot_id: bigint | null; lot_no: string | null; lot_count: number;
   posted_at: Date | null; created_at: Date; created_by_name: string | null; version_no: number; can_decide: boolean;
   purchase_order_line_id: bigint | null; erp_purchase_order_no: string | null; purchase_order_line_no: number | null;
   production_order_id: bigint | null; erp_order_no: string | null; linked_at: Date | null; erp_message_status_code: string | null;
@@ -110,6 +121,13 @@ const ERP_MESSAGE_STATUS = Prisma.sql`(SELECT im.status_code FROM integration.in
   WHERE im.message_key IN (${linkMessageKey(IF_GOODS_RECEIPT, '')} || r.registration_no,
                            ${linkMessageKey(IF_WO_CLOSE, '')} || r.registration_no)
   ORDER BY im.integration_message_id DESC LIMIT 1)`;
+
+/** 반영한 등록은 만든 LOT 을 센다(`ix_lot_source`). 반영 전엔 `lotCountOf` 와 같은 규칙으로 만들 수를 낸다. */
+const LOT_COUNT = Prisma.sql`(CASE WHEN r.status_code = 'POSTED'
+  THEN (SELECT count(*)::int FROM trace.lot x
+         WHERE x.source_type_code = ${STOCK_DIRECT_REGISTRATION_SOURCE} AND x.source_id = r.stock_direct_registration_id)
+  WHEN r.lot_type_code = 'MATERIAL' AND w.warehouse_type_code = ${PRODUCTION_WAREHOUSE} AND r.package_count IS NOT NULL
+  THEN r.package_count ELSE 1 END)`;
 
 /** 묶음 줄은 묶음의 결재 요청 하나를 가리킨다(`approval_request_id`) — 묶음은 다시 상신하지 않아 그 요청이 마지막이다. */
 const LAST_APPROVAL = Prisma.sql`(CASE WHEN r.stock_direct_registration_batch_id IS NOT NULL
@@ -185,10 +203,15 @@ export class StockDirectRegistrationQueryService {
     return { items: rows.map(view), page: { page, size, total: Number(total) }, statusCounts };
   }
 
-  async get(id: bigint | number, actorId: number | null = null): Promise<StockDirectRegistrationView> {
+  async get(id: bigint | number, actorId: number | null = null): Promise<StockDirectRegistrationDetailView> {
     const [row] = await this.rows(Prisma.sql`WHERE r.stock_direct_registration_id = ${BigInt(id)}`, actorId);
     if (row === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
-    return view(row);
+    const lots = row.status_code !== 'POSTED' ? [] : await this.prisma.lot.findMany({
+      where: { source_type_code: STOCK_DIRECT_REGISTRATION_SOURCE, source_id: row.stock_direct_registration_id },
+      select: { lot_id: true, lot_no: true },
+      orderBy: { lot_id: 'asc' },
+    });
+    return { ...view(row), lots: lots.map((lot) => ({ lotId: Number(lot.lot_id), lotNo: lot.lot_no })) };
   }
 
   private rows(tail: Prisma.Sql, actorId: number | null): Promise<Row[]> {
@@ -210,7 +233,7 @@ export class StockDirectRegistrationQueryService {
              r.package_uom_id, pu.uom_code AS package_uom_code, r.package_count, r.qty_per_package,
              r.reason_code, r.remarks, r.status_code, r.approval_request_id,
              ${LAST_APPROVAL} AS approval_status_code,
-             r.lot_id, l.lot_no, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no,
+             r.lot_id, l.lot_no, ${LOT_COUNT} AS lot_count, r.posted_at, r.created_at, au.user_name AS created_by_name, r.version_no,
              ${canDecide} AS can_decide,
              r.purchase_order_line_id, po.erp_purchase_order_no, pol.line_no AS purchase_order_line_no,
              r.production_order_id, pdo.erp_order_no, r.linked_at, ${ERP_MESSAGE_STATUS} AS erp_message_status_code
@@ -256,6 +279,7 @@ function view(row: Row): StockDirectRegistrationView {
     approvalStatusCode: row.approval_status_code,
     lotId: num(row.lot_id),
     lotNo: row.lot_no,
+    lotCount: row.lot_count,
     postedAt: row.posted_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
     createdByName: row.created_by_name,

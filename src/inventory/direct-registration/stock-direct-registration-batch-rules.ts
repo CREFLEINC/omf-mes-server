@@ -10,6 +10,7 @@ import {
   CheckedRegistration,
   quantityOf,
 } from './stock-direct-registration-rules';
+import { batchLotCountErrors, lineLotCountErrors, lotCountOf } from './bag-lots';
 
 /** 엑셀 묶음(omf-all-around#495) — 결재 대상 유형 · 채번 · 엔티티 등록부가 모두 이 값이다. */
 export const STOCK_DIRECT_REGISTRATION_BATCH = 'STOCK_DIRECT_REGISTRATION_BATCH';
@@ -64,6 +65,8 @@ export interface BatchLineView {
   warehouseName: string | null;
   locationId: number | null;
   qtyPerPackage: number | null;
+  /** 반영이 만들 LOT 수 — 생산창고 자재 줄은 포장 수(`lotCountOf`). 오류 줄은 비어 있다. */
+  lotCount: number | null;
   errors: ErrorItem[];
 }
 
@@ -100,12 +103,16 @@ export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatc
 
   const masters = await readMasters(db, input.plantId, input.lines);
   const scope = new Set(input.itemTypeCodes);
+  const lines = input.lines.map((line, index) => checkLine(line, index, masters, scope, reasonCode, BigInt(input.plantId)));
+  // 줄 상한(5,000)과 따로 LOT 수로 막는다 — 반영 작업량은 줄이 아니라 LOT 수에 비례한다(`BAG_LOT_BATCH_MAX`).
+  const lotErrors = batchLotCountErrors(lines.reduce((sum, line) => sum + (line.lotCount ?? 0), 0));
+  if (lotErrors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, lotErrors);
   return {
     plantId: BigInt(input.plantId),
     itemTypeCodes: [...scope],
     reasonCode,
     remarks: input.remarks == null || input.remarks.trim() === '' ? null : input.remarks.trim(),
-    lines: input.lines.map((line, index) => checkLine(line, index, masters, scope, reasonCode, BigInt(input.plantId))),
+    lines,
   };
 }
 
@@ -113,7 +120,7 @@ interface Masters {
   items: Map<string, { item_id: bigint; item_name: string; item_type_code: string; is_active: boolean; base_uom_id: bigint }>;
   uomCodeById: Map<bigint, string>;
   packageUoms: Map<string, bigint>;
-  warehouses: Map<string, { warehouse_id: bigint; warehouse_name: string; is_active: boolean }>;
+  warehouses: Map<string, { warehouse_id: bigint; warehouse_name: string; warehouse_type_code: string; is_active: boolean }>;
   locations: Map<string, { location_id: bigint; warehouse_id: bigint; is_active: boolean }>;
   /** 켜진 하위가 있는 위치 — 재고는 맨 아래 위치에만 둔다(`assertLeafDestinations`). */
   parents: Set<bigint>;
@@ -129,7 +136,7 @@ async function readMasters(db: Db, plantId: number, lines: readonly BatchLineInp
     }),
     db.warehouse.findMany({
       where: { plant_id: plantId, warehouse_code: { in: codes((l) => l.warehouseCode) } },
-      select: { warehouse_id: true, warehouse_code: true, warehouse_name: true, is_active: true },
+      select: { warehouse_id: true, warehouse_code: true, warehouse_name: true, warehouse_type_code: true, is_active: true },
     }),
     db.location.findMany({
       where: { location_code: { in: codes((l) => l.locationCode) } },
@@ -201,6 +208,8 @@ function checkLine(
     if (errors.length === before) qty = checked;
   }
   const pack = packageOf(line, lotTypeCode, qty, masters, errors);
+  const lotCount = lotTypeCode === null ? 1 : lotCountOf(lotTypeCode, warehouse?.warehouse_type_code ?? null, pack?.packageCount ?? null);
+  errors.push(...lineLotCountErrors(lotCount, 'packageCount'));
 
   const view: BatchLineView = {
     index,
@@ -213,6 +222,7 @@ function checkLine(
     warehouseName: warehouse?.warehouse_name ?? null,
     locationId: location === undefined ? null : Number(location.location_id),
     qtyPerPackage: pack === null ? null : pack.qtyPerPackage.toNumber(),
+    lotCount: errors.length > 0 ? null : lotCount,
     errors,
   };
   if (errors.length > 0 || item === undefined || lotTypeCode === null || warehouse === undefined || location === undefined || qty === null) {
@@ -236,6 +246,7 @@ function checkLine(
       qtyPerPackage: pack?.qtyPerPackage ?? null,
       reasonCode,
       remarks: line.remarks == null || line.remarks.trim() === '' ? null : line.remarks.trim(),
+      lotCount,
     },
   };
 }

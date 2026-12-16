@@ -18144,7 +18144,7 @@
      "inventory"
     ],
     "summary": "재고 직접 등록 · 결재 상신",
-    "description": "등록 기록과 결재 요청을 한 트랜잭션으로 만든다. 결재선이 없으면 400(code=ROUTE_NOT_FOUND)이고 등록도 남지 않는다. 재고는 반영(:post) 때만 움직인다. 근거: omf-all-around#376",
+    "description": "등록 기록과 결재 요청을 한 트랜잭션으로 만든다. 결재선이 없으면 400(code=ROUTE_NOT_FOUND)이고 등록도 남지 않는다. 재고는 반영(:post) 때만 움직인다. 근거: omf-all-around#376 생산창고 자재 줄의 포장 수(= 만들 LOT 수)는 200까지 — 넘으면 400 RANGE(packageCount)(사용자 결정 2026-12-16).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18179,7 +18179,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
+         "$ref": "#/components/schemas/StockDirectRegistrationDetail"
         }
        }
       }
@@ -18253,7 +18253,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
+         "$ref": "#/components/schemas/StockDirectRegistrationDetail"
         }
        }
       }
@@ -18285,7 +18285,7 @@
      "inventory"
     ],
     "summary": "반려된 재고 직접 등록 고쳐 다시 상신",
-    "description": "가장 최근 결재가 반려된 등록만 고칠 수 있다. 고친 값으로 새 결재 요청을 만든다. 엑셀 묶음에 든 등록은 고칠 수 없다 — 400(code=STATE_LOCKED). 반려된 묶음은 새 파일로 다시 올린다(omf-all-around#495).",
+    "description": "가장 최근 결재가 반려된 등록만 고칠 수 있다. 고친 값으로 새 결재 요청을 만든다. 엑셀 묶음에 든 등록은 고칠 수 없다 — 400(code=STATE_LOCKED). 반려된 묶음은 새 파일로 다시 올린다(omf-all-around#495). 포장 수 상한은 등록과 같다(200 · 생산창고 자재 줄).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18323,7 +18323,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
+         "$ref": "#/components/schemas/StockDirectRegistrationDetail"
         }
        }
       }
@@ -18436,7 +18436,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
+         "$ref": "#/components/schemas/StockDirectRegistrationDetail"
         }
        }
       }
@@ -18549,7 +18549,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/StockDirectRegistration"
+         "$ref": "#/components/schemas/StockDirectRegistrationDetail"
         }
        }
       }
@@ -18613,7 +18613,7 @@
      "inventory"
     ],
     "summary": "재고 직접 등록 엑셀 묶음 등록 · 결재 상신",
-    "description": "묶음 하나 · 등록 N건(REGISTERED) · 결재 요청 1건을 한 트랜잭션으로 만든다. 줄은 :validate 와 같은 검사를 돌고, 한 줄이라도 틀리면 아무것도 남기지 않고 400 — 줄 오류의 field 는 `lines[3].itemCode` 꼴이다. 결재선은 「재고 직접 등록」 결재선을 그대로 쓰고, 없으면 400(code=ROUTE_NOT_FOUND)이고 아무것도 남지 않는다. 마지막 승인 한 번에 모든 줄을 한 트랜잭션에서 반영한다(줄마다 LOT 하나 · 한 건 반영과 같은 결과) — 한 줄이라도 반영할 수 없으면 승인째 되돌아간다. 반려되면 어떤 줄도 반영하지 않고, 반려된 묶음은 고치지 않고 새 파일로 다시 올린다. 근거: omf-all-around#495 S-2",
+    "description": "묶음 하나 · 등록 N건(REGISTERED) · 결재 요청 1건을 한 트랜잭션으로 만든다. 줄은 :validate 와 같은 검사를 돌고, 한 줄이라도 틀리면 아무것도 남기지 않고 400 — 줄 오류의 field 는 `lines[3].itemCode` 꼴이다. 결재선은 「재고 직접 등록」 결재선을 그대로 쓰고, 없으면 400(code=ROUTE_NOT_FOUND)이고 아무것도 남지 않는다. 마지막 승인 한 번에 모든 줄을 한 트랜잭션에서 반영한다(줄마다 LOT 하나 · 한 건 반영과 같은 결과) — 한 줄이라도 반영할 수 없으면 승인째 되돌아간다. 반려되면 어떤 줄도 반영하지 않고, 반려된 묶음은 고치지 않고 새 파일로 다시 올린다. 근거: omf-all-around#495 S-2 줄마다 생산창고 자재 줄의 포장 수(= 만들 LOT 수)는 200까지 — 넘으면 400 RANGE(packageCount)는 줄 오류, 한 묶음이 만들 LOT 합이 5,000을 넘으면 묶음 전체가 400 RANGE(field=lines)(사용자 결정 2026-12-16).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18684,7 +18684,7 @@
      "inventory"
     ],
     "summary": "재고 직접 등록 엑셀 묶음 검사",
-    "description": "엑셀에서 읽은 줄 목록을 검사만 하고 아무것도 쓰지 않는다. 줄에 오류가 있어도 200 이고 줄마다 찾은 값과 오류 목록을 돌려준다 — 화면은 이 결과로 미리 보기 표를 그리고 오류가 하나라도 있으면 상신을 막는다. 머리 값(공장 · 범위 · 사유)이 틀리면 400. 근거: omf-all-around#495 S-2",
+    "description": "엑셀에서 읽은 줄 목록을 검사만 하고 아무것도 쓰지 않는다. 줄에 오류가 있어도 200 이고 줄마다 찾은 값과 오류 목록을 돌려준다 — 화면은 이 결과로 미리 보기 표를 그리고 오류가 하나라도 있으면 상신을 막는다. 머리 값(공장 · 범위 · 사유)이 틀리면 400. 근거: omf-all-around#495 S-2 줄마다 생산창고 자재 줄의 포장 수(= 만들 LOT 수)는 200까지 — 넘으면 400 RANGE(packageCount)는 줄 오류, 한 묶음이 만들 LOT 합이 5,000을 넘으면 묶음 전체가 400 RANGE(field=lines)(사용자 결정 2026-12-16).",
     "requestBody": {
      "required": true,
      "content": {
@@ -19728,7 +19728,8 @@
      "reasonCode",
      "statusCode",
      "createdAt",
-     "canDecide"
+     "canDecide",
+     "lotCount"
     ],
     "properties": {
      "stockDirectRegistrationId": {
@@ -19909,13 +19910,19 @@
        "integer",
        "null"
       ],
-      "format": "int64"
+      "format": "int64",
+      "description": "대표 LOT — 봉지마다 LOT 을 만든 등록은 첫 LOT. 만든 LOT 전부는 상세의 lots"
      },
      "lotNo": {
       "type": [
        "string",
        "null"
-      ]
+      ],
+      "description": "대표 LOT 번호(lotId 의 번호)"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "반영 전엔 만들 LOT 수, 반영 뒤엔 만든 LOT 수. 생산창고(창고 유형 PRODUCTION)에 넣는 자재 LOT 줄에 포장을 넣으면 반영 때 봉지마다 LOT 을 만든다 — LOT 하나의 수량 = 포장당 수량, 포장 1 × 포장당 수량(피킹 출고 소포장 조각과 같은 모양). 나머지 줄은 LOT 하나. 근거: 사용자 결정 2026-12-16"
      },
      "postedAt": {
       "type": [
@@ -37628,7 +37635,8 @@
     "type": "object",
     "required": [
      "index",
-     "errors"
+     "errors",
+     "lotCount"
     ],
     "description": "줄 하나의 검사 결과. 찾은 값은 찾지 못했으면 비어 있다",
     "properties": {
@@ -37701,6 +37709,13 @@
        "null"
       ],
       "description": "수량 ÷ 포장 수 — 포장을 넣은 줄만"
+     },
+     "lotCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "반영이 만들 LOT 수. 생산창고(창고 유형 PRODUCTION)에 넣는 자재 LOT 줄에 포장을 넣으면 반영 때 봉지마다 LOT 을 만든다 — LOT 하나의 수량 = 포장당 수량, 포장 1 × 포장당 수량(피킹 출고 소포장 조각과 같은 모양). 나머지 줄은 LOT 하나. 근거: 사용자 결정 2026-12-16. 오류가 있는 줄은 null"
      },
      "errors": {
       "type": "array",
@@ -37803,6 +37818,42 @@
       "format": "date-time"
      }
     }
+   },
+   "StockDirectRegistrationDetail": {
+    "description": "재고 직접 등록 상세 — 목록 한 줄(StockDirectRegistration)에 반영이 만든 LOT 목록을 더한다. 상세 · 등록 · 고치기 · 연결의 응답",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/StockDirectRegistration"
+     },
+     {
+      "type": "object",
+      "required": [
+       "lots"
+      ],
+      "properties": {
+       "lots": {
+        "type": "array",
+        "description": "반영이 만든 LOT(LOT id 순). 반영 전엔 빈 배열",
+        "items": {
+         "type": "object",
+         "required": [
+          "lotId",
+          "lotNo"
+         ],
+         "properties": {
+          "lotId": {
+           "type": "integer",
+           "format": "int64"
+          },
+          "lotNo": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
    }
   },
   "securitySchemes": {
