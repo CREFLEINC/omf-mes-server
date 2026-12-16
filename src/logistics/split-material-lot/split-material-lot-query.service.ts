@@ -70,9 +70,12 @@ export interface SplitMaterialLotView {
   splitAt: string;
   goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number };
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
-  destination: { warehouseCode: string; locationCode: string } | null;
+  destination: { warehouseCode: string; locationCode: string; systemRoleCode: LocationSystemRole | null } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
 }
+
+/** mdm.location.system_role_code — DB CHECK(ck_location_system_role)가 이 둘만 받는다. */
+type LocationSystemRole = 'PUTAWAY_STAGING' | 'WAREHOUSE_WHOLE';
 
 export type SplitMaterialLotList = PagedResponse<SplitMaterialLotView> & { unprintedCount: number };
 
@@ -83,7 +86,7 @@ interface Row {
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint; goods_issue_no: string; goods_issue_line_id: bigint; line_no: number;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
-  warehouse_code: string | null; location_code: string | null;
+  warehouse_code: string | null; location_code: string | null; location_system_role_code: LocationSystemRole | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
 
@@ -148,7 +151,7 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
       warehouseId: Number(row.source_warehouse_id), warehouseCode: row.source_warehouse_code, warehouseName: row.source_warehouse_name,
     },
     destination: row.warehouse_code === null || row.location_code === null
-      ? null : { warehouseCode: row.warehouse_code, locationCode: row.location_code },
+      ? null : { warehouseCode: row.warehouse_code, locationCode: row.location_code, systemRoleCode: row.location_system_role_code },
     labelIssue: row.issue_count === null || row.last_issued_at === null ? null : {
       issueCount: Number(row.issue_count),
       lastIssueSeq: row.last_issue_seq ?? 0,
@@ -218,6 +221,7 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Pr
            sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
            CASE l.row_kind WHEN 'SPLIT' THEN loc.location_code END AS location_code,
+           CASE l.row_kind WHEN 'SPLIT' THEN loc.system_role_code END AS location_system_role_code,
            l.issue_count, l.last_issue_seq, l.last_outcome, l.last_issued_at,
            CASE l.row_kind
              WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})

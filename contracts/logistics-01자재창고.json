@@ -34266,7 +34266,8 @@
       ],
       "required": [
        "warehouseCode",
-       "locationCode"
+       "locationCode",
+       "systemRoleCode"
       ],
       "properties": {
        "warehouseCode": {
@@ -34274,6 +34275,18 @@
        },
        "locationCode": {
         "type": "string"
+       },
+       "systemRoleCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "PUTAWAY_STAGING",
+         "WAREHOUSE_WHOLE",
+         null
+        ],
+        "description": "도착 위치가 서버가 만든 자리면 그 역할 — 적치 대기(PUTAWAY_STAGING) · 창고 전체(WAREHOUSE_WHOLE). 사람이 만든 위치는 null. 화면은 위치 코드 대신 역할 이름을 보인다(omf-all-around#485)"
        }
       },
       "description": "출고 도착(위치 도착일 때만)"
