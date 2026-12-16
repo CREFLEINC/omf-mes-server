@@ -29,7 +29,7 @@ interface Row {
   parentLot: { lotId: number; lotNo: string } | null;
   goodsIssue: { goodsIssueNo: string; lineNo: number };
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
-  destination: { warehouseCode: string; locationCode: string } | null;
+  destination: { warehouseCode: string; locationCode: string; systemRoleCode: string | null } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null } | null;
 }
 
@@ -81,9 +81,25 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       supplier: { supplierCode: `${PREFIX}-S` },
       parentLot: { lotId: Number(ids.root), lotNo: `${PREFIX}-A|1000|260731|SUP|0001` },
       goodsIssue: { goodsIssueNo: `${PREFIX}-GI-1`, lineNo: 1 },
-      destination: { warehouseCode: `${PREFIX}-WIP`, locationCode: `${PREFIX}-WIP-01` },
+      destination: { warehouseCode: `${PREFIX}-WIP`, locationCode: `${PREFIX}-WIP-01`, systemRoleCode: null },
       labelIssue: null,
     });
+  });
+
+  it('#485 도착 위치가 서버가 만든 「창고 전체」 자리면 역할을 함께 준다 — 화면이 코드 대신 이름을 보인다', async () => {
+    // 새 LOT 을 만들면 뒤 테스트의 미발행 건수가 바뀐다 — 앞 테스트의 분할 LOT 출고 도착만 잠깐 바꿨다가 돌려놓는다.
+    const target = (await list(`plantId=${String(ids.plant)}`)).items[0] as Row;
+    const whole = await prisma.location.findFirstOrThrow({
+      where: { warehouse: { warehouse_code: `${PREFIX}-WIP` }, system_role_code: 'WAREHOUSE_WHOLE' },
+    });
+    const issueNo = target.goodsIssue.goodsIssueNo;
+    await prisma.goods_issue.update({ where: { goods_issue_no: issueNo }, data: { destination_id: whole.location_id } });
+    try {
+      const row = (await list(`plantId=${String(ids.plant)}`)).items.find((item: Row) => item.lotId === target.lotId) as Row;
+      expect(row.destination).toEqual({ warehouseCode: `${PREFIX}-WIP`, locationCode: whole.location_code, systemRoleCode: 'WAREHOUSE_WHOLE' });
+    } finally {
+      await prisma.goods_issue.update({ where: { goods_issue_no: issueNo }, data: { destination_id: ids.wipLocation } });
+    }
   });
 
   it('US2-2·US2-3 찍으면 빠지고(PENDING 포함), 인쇄 실패는 남고, 실패 뒤 다시 찍으면 빠진다', async () => {
