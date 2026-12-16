@@ -311,6 +311,26 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     ]);
   });
 
+  it('⭐ 묶음 승인 — 생산창고 자재 줄은 봉지마다 LOT, 다른 창고 줄은 LOT 하나이고 등록의 LOT 칸은 첫 LOT 이다', async () => {
+    const created = await register({ lines: [
+      line({ warehouseCode: `${PREFIX}-PWH`, locationCode: `${PREFIX}-PLEAF`, quantity: 100, packageUomCode: uomCode, packageCount: 4 }),
+      line({ quantity: 10, packageUomCode: uomCode, packageCount: 4 }),
+    ] }).expect(201);
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const rows = await batchRows(created.body.stockDirectRegistrationBatchId);
+    const lotsOf = (row: (typeof rows)[number]) => prisma.lot.findMany({
+      where: { source_type_code: APPROVAL_TYPE, source_id: row.stock_direct_registration_id }, orderBy: { lot_id: 'asc' },
+    });
+    const [bags, single] = [await lotsOf(rows[0]), await lotsOf(rows[1])];
+    expect(bags.map((lot) => [lot.initial_qty.toNumber(), lot.package_count])).toEqual([[25, 1], [25, 1], [25, 1], [25, 1]]);
+    expect(single.map((lot) => [lot.initial_qty.toNumber(), lot.package_count])).toEqual([[10, 4]]);
+    expect(rows.map((row) => row.lot_id)).toEqual([bags[0].lot_id, single[0].lot_id]);
+    const onHand = await prisma.inventory_balance.aggregate({ where: { lot_id: { in: bags.map((lot) => lot.lot_id) } }, _sum: { on_hand_qty: true } });
+    expect(onHand._sum.on_hand_qty?.toNumber()).toBe(100);
+    expect(await prisma.inspection_request.count({ where: { lot_id: { in: [...bags, ...single].map((lot) => lot.lot_id) } } })).toBe(5);
+  });
+
   it('결재 중 품목·창고·위치를 못 쓰게 되면 그 등록번호를 붙여 승인째 되돌린다', async () => {
     const created = await register({ lines: [line(), line({ locationCode: `${PREFIX}-SPARE` })] }).expect(201);
     const batchId: number = created.body.stockDirectRegistrationBatchId;

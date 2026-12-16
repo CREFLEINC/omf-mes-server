@@ -14,6 +14,9 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     status_code: 'REGISTERED', version_no: 1, inspection_request_no: 'IRQ-20261202-0007', ...seed.row,
   };
   const lotUpdates: Row[] = [];
+  const lotCreates: Row[] = [];
+  /** 반영의 등록 상태 쓰기(`$executeRaw`)에 넘긴 값들. */
+  const postedUpdates: unknown[][] = [];
   const rowUpdates: Row[] = [];
   const rowCreates: Row[] = [];
   const inspectionRequests: Row[] = [];
@@ -21,7 +24,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     code_value: { findMany: async () => [{ code: 'OTHER', code_group: { group_code: 'STOCK_DIRECT_REGISTRATION_REASON' } }] },
     item: { findUnique: async () => ({ is_active: true, item_type_code: seed.itemType ?? 'RAW_MATERIAL', base_uom_id: 5n }) },
     uom: { findUnique: async () => ({ uom_id: 9n }) },
-    warehouse: { findUnique: async () => ({ plant_id: 2n, is_active: true }) },
+    warehouse: { findUnique: async () => ({ plant_id: 2n, is_active: true, warehouse_type_code: 'RAW' }) },
     location: { findFirst: async () => ({ location_id: 31n }) },
     plant: {
       findUnique: async () => ({ plant_id: 2n }),
@@ -38,14 +41,25 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
   const tx = {
     ...lookups,
     $queryRaw: async () => [{ status_code: row.status_code, version_no: row.version_no, stock_direct_registration_batch_id: null }],
+    $executeRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => { postedUpdates.push(values); return 1; },
     approval_request: { findFirst: async () => (seed.lastApproval === null ? null : { status_code: seed.lastApproval ?? 'APPROVED' }) },
     stock_direct_registration: {
       create: async (a: { data: Row }) => { rowCreates.push(a.data); return { stock_direct_registration_id: 11n }; },
       update: async (a: { data: Row }) => { rowUpdates.push(a.data); return {}; },
       findUniqueOrThrow: async () => row,
     },
-    lot: { update: async (a: { data: Row }) => { lotUpdates.push(a.data); return {}; }, count: async () => 0 },
-    inspection_request: { create: async (a: { data: Row }) => { inspectionRequests.push(a.data); return {}; } },
+    lot: {
+      update: async (a: { data: Row }) => { lotUpdates.push(a.data); return {}; },
+      count: async () => 0,
+      createManyAndReturn: jest.fn(async (a: { data: Row[] }) => {
+        lotCreates.push(...a.data);
+        return a.data.map((data, i) => ({ lot_id: 900n + BigInt(i), lot_no: data.lot_no }));
+      }),
+    },
+    inspection_request: {
+      create: async (a: { data: Row }) => { inspectionRequests.push(a.data); return {}; },
+      createMany: async (a: { data: Row[] }) => { inspectionRequests.push(...a.data); return { count: a.data.length }; },
+    },
     code_value: { ...lookups.code_value, findFirst: async () => ({ code_name: '기타' }) },
   };
   const prisma = {
@@ -63,7 +77,7 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     }),
   };
   const lots = { createWithin: jest.fn(async (): Promise<{ lot_id: bigint }> => ({ lot_id: 900n })) };
-  const posting = { post: jest.fn(async () => ({})) };
+  const posting = { postMany: jest.fn(async () => []) };
   const queries = { get: jest.fn(async () => ({ stockDirectRegistrationId: 11 })) };
   const service = new StockDirectRegistrationService(
     prisma as never, numbering as never, approvals as never, lots as never, posting as never, queries as never,
@@ -74,7 +88,10 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     if (!onApproved) throw new Error('마지막 승인 후처리가 등록되지 않았습니다.');
     return onApproved(tx, 11n, 7n, APPROVED_AT);
   };
-  return { service, approvals, lots, posting, numbering, lotUpdates, rowUpdates, rowCreates, inspectionRequests, approve };
+  return {
+    service, approvals, lots, posting, numbering, lotUpdates, lotCreates, postedUpdates, rowUpdates, rowCreates, inspectionRequests, approve,
+    createLots: tx.lot.createManyAndReturn,
+  };
 }
 
 const APPROVED_AT = new Date('2026-12-02T03:00:00.000Z');
@@ -109,38 +126,42 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
     const posted = setup({ row: { status_code: 'POSTED' } });
     expect(await codeOf(posted.approve())).toBe('STATE_LOCKED');
     expect(posted.lots.createWithin).not.toHaveBeenCalled();
+    expect(posted.lotCreates).toEqual([]);
   });
 
   it('승인 반영 — 자재는 정상 LOT(원천 STOCK_DIRECT_REGISTRATION) + 포장 칸 + 원장 한 줄(정상 · 가용 · 자사)', async () => {
-    const { lots, posting, lotUpdates, rowUpdates, approve } = setup({});
+    const { posting, lotCreates, postedUpdates, approve } = setup({});
     await approve();
-    expect(lots.createWithin).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      lotTypeCode: 'MATERIAL', sourceTypeCode: 'STOCK_DIRECT_REGISTRATION', sourceId: 11, initialQty: 100,
-    }), 7);
-    expect(lotUpdates[0]).toMatchObject({ package_uom_id: 9n, package_count: 4, completed_at: null });
-    expect(lotUpdates[0]).not.toHaveProperty('lifecycle_status_code');
-    const line = (posting.post.mock.calls[0] as unknown as [unknown, { lines: { to: Row }[] }])[1].lines[0];
-    expect(line.to).toEqual({ warehouseId: 3, locationId: 31, qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' });
-    expect(rowUpdates[0]).toMatchObject({ status_code: 'POSTED', lot_id: 900n });
+    expect(lotCreates).toHaveLength(1);
+    expect(lotCreates[0]).toMatchObject({
+      lot_type_code: 'MATERIAL', source_type_code: 'STOCK_DIRECT_REGISTRATION', source_id: 11n, status_code: 'NORMAL',
+      package_uom_id: 9n, package_count: 4, completed_at: null,
+    });
+    expect((lotCreates[0].initial_qty as Prisma.Decimal).toNumber()).toBe(100);
+    expect(lotCreates[0]).not.toHaveProperty('lifecycle_status_code');
+    const [input] = (posting.postMany.mock.calls[0] as unknown as [unknown, { lines: { to: Row }[] }[]])[1];
+    expect(input.lines.map((line) => line.to)).toEqual([{ warehouseId: 3, locationId: 31, qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' }]);
+    expect(postedUpdates[0]).toEqual(expect.arrayContaining(['POSTED', ['11'], ['900']]));
   });
 
   it('승인 반영 — 생산은 마감(완료 시각) · 실적 반영(ACTIVE)으로 만든다 — 분리한 자식 LOT 도 라벨을 받는다', async () => {
-    const { lotUpdates, posting, approve } = setup({ itemType: 'FINISHED', row: { lot_type_code: 'PRODUCTION', package_uom_id: null, package_count: null, qty_per_package: null } });
+    const { lotCreates, posting, approve } = setup({ itemType: 'FINISHED', row: { lot_type_code: 'PRODUCTION', package_uom_id: null, package_count: null, qty_per_package: null } });
     await approve();
-    expect(lotUpdates[0].completed_at).toEqual(APPROVED_AT);
-    expect(lotUpdates[0].lifecycle_status_code).toBe('ACTIVE');
-    expect(posting.post).toHaveBeenCalled();
+    expect(lotCreates[0].completed_at).toEqual(APPROVED_AT);
+    expect(lotCreates[0].lifecycle_status_code).toBe('ACTIVE');
+    expect(posting.postMany).toHaveBeenCalled();
   });
 
   it('승인 반영 — 반제품은 창고 재고 없이 LOT 만 만든다(원장 없음)', async () => {
-    const { posting, lots, approve } = setup({
+    const { posting, lots, lotUpdates, approve } = setup({
       itemType: 'FINISHED',
       row: { lot_type_code: 'WIP', warehouse_id: null, location_id: null, target_routing_operation_id: 77n, source_process_id: 101n,
         package_uom_id: null, package_count: null, qty_per_package: null },
     });
     await approve();
     expect(lots.createWithin).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ lotTypeCode: 'WIP' }), 7);
-    expect(posting.post).not.toHaveBeenCalled();
+    expect(lotUpdates[0]).toEqual({ completed_at: APPROVED_AT, lifecycle_status_code: 'ACTIVE' });
+    expect(posting.postMany).not.toHaveBeenCalled();
   });
 
   it('고쳐 다시 상신 — 반려된 등록만', async () => {
@@ -162,12 +183,12 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
   });
 
   it('승인 반영 — LOT 번호가 동시에 매겨져 겹치면(P2002 lot_no) 409 로 알려 승인째 되돌린다', async () => {
-    const { lots, posting, approve } = setup({});
-    lots.createWithin.mockRejectedValueOnce(
+    const { createLots, posting, approve } = setup({});
+    createLots.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test', meta: { target: ['lot_no'] } }),
     );
     await expect(approve()).rejects.toMatchObject({ status: 409 });
-    expect(posting.post).not.toHaveBeenCalled();
+    expect(posting.postMany).not.toHaveBeenCalled();
   });
 
   it('등록 — 검사 생략 기록 번호를 트랜잭션 밖에서 미리 받아 등록 행에 둔다(omf-all-around#383)', async () => {
@@ -214,6 +235,6 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
   it('승인 반영 — 업무일은 그 공장의 오늘(plant.timezone_code)이다', async () => {
     const { posting, approve } = setup({});
     await approve();
-    expect(posting.post).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ businessDate: '2026-12-02' }));
+    expect(posting.postMany).toHaveBeenCalledWith(expect.anything(), [expect.objectContaining({ businessDate: '2026-12-02' })]);
   });
 });

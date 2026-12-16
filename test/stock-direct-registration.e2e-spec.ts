@@ -96,6 +96,39 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     await register({ quantity: 201, packageUomId, packageCount: 201, qtyPerPackage: 1 }).expect(201);
   });
 
+  it('⭐ 생산창고 자재 등록을 승인하면 봉지마다 LOT 이다 — 25 × 4 LOT · 재고 합 100 · 원장 거래 하나에 LOT 마다 한 줄 · 검사 생략 4건', async () => {
+    const created = await register({
+      warehouseId: productionWarehouseId, locationId: productionLocationId, quantity: 100, packageUomId, packageCount: 4, qtyPerPackage: 25,
+    }).expect(201);
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const posted = await detail(created.body.stockDirectRegistrationId);
+    expect(posted).toMatchObject({ statusCode: 'POSTED', lotCount: 4 });
+    expect(posted.lots).toHaveLength(4);
+    expect(posted.lots[0]).toEqual({ lotId: posted.lotId, lotNo: posted.lotNo });
+    const lotIds = posted.lots.map((lot) => BigInt(lot.lotId));
+    const lots = await prisma.lot.findMany({ where: { lot_id: { in: lotIds } }, orderBy: { lot_id: 'asc' } });
+    expect(lots.map((lot) => [lot.initial_qty.toNumber(), lot.package_count, lot.qty_per_package?.toNumber(), lot.parent_lot_id]))
+      .toEqual(Array.from({ length: 4 }, () => [25, 1, 25, null]));
+    expect(new Set(lots.map((lot) => lot.lot_no)).size).toBe(4);
+
+    const balances = await prisma.inventory_balance.findMany({ where: { lot_id: { in: lotIds } } });
+    expect(balances.map((balance) => [Number(balance.location_id), balance.on_hand_qty.toNumber()]))
+      .toEqual(Array.from({ length: 4 }, () => [productionLocationId, 25]));
+    const ledger = await prisma.inventory_transaction.findMany({
+      where: { source_document_type_code: APPROVAL_TYPE, source_document_id: BigInt(created.body.stockDirectRegistrationId) },
+      include: { inventory_transaction_line: true },
+    });
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].inventory_transaction_line.map((line) => line.lot_id).sort()).toEqual([...lotIds].sort());
+
+    const row = await prisma.stock_direct_registration.findUniqueOrThrow({ where: { stock_direct_registration_id: BigInt(created.body.stockDirectRegistrationId) } });
+    const skipped = await prisma.inspection_request.findMany({ where: { lot_id: { in: lotIds } }, orderBy: { lot_id: 'asc' } });
+    const no = row.inspection_request_no as string;
+    expect(skipped.map((inspection) => [inspection.inspection_request_no, inspection.status_code, Number(inspection.target_qty)]))
+      .toEqual([[no, 'SKIPPED', 25], [`${no}-2`, 'SKIPPED', 25], [`${no}-3`, 'SKIPPED', 25], [`${no}-4`, 'SKIPPED', 25]]);
+  });
+
   it('포장 수로 나누어떨어지지 않는 수량(10 ÷ 3)은 상신 때 400 이다 — 받아 두면 승인이 DB 제약에 매번 막힌다', async () => {
     const rejected = await register({ quantity: 10, packageUomId, packageCount: 3, qtyPerPackage: 3.333333 }).expect(400);
     expect(rejected.body.errors[0]).toMatchObject({ field: 'qtyPerPackage', code: 'INVALID' });

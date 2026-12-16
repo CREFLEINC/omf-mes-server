@@ -19,21 +19,12 @@ import {
   registrationColumns,
 } from './stock-direct-registration-rules';
 import { STOCK_DIRECT_REGISTRATION_BATCH } from './stock-direct-registration-batch-rules';
-import { isDuplicateLotNo, postBatchRows } from './stock-direct-registration-batch-post';
+import { isDuplicateLotNo, postBatchRows, writePostedRows } from './stock-direct-registration-batch-post';
 import { StockDirectRegistrationQueryService, StockDirectRegistrationDetailView } from './stock-direct-registration-query.service';
 
 /** 채번이 부딪히면 다시 뽑는다(재생재 등록 · 재고조정과 같은 판정). */
 const NUMBER_RETRY = 3;
-const OWNED = 'OWNED';
-const AVAILABLE = 'AVAILABLE';
-const NORMAL = 'NORMAL';
 const INSPECTION_REQUEST = 'INSPECTION_REQUEST';
-
-/** 반영 시점 — 영업일은 공장 오늘(C-8 의 단말 값이 없는 서버 처리), 발생 시각은 마지막 승인 시각이다. */
-interface PostMoment {
-  businessDate: string;
-  occurredAt: Date;
-}
 
 type Tx = Prisma.TransactionClient;
 export interface LockedRow {
@@ -152,14 +143,19 @@ export class StockDirectRegistrationService implements OnModuleInit {
     // 반영의 업무일 · LOT 번호 날짜는 그 공장의 오늘이다.
     const businessDate = await plantToday(tx, row.plant_id, decidedAt);
     const checked = await checkRegistration(tx, storedInput(row), businessDate);
-    // LOT 번호는 같은 트랜잭션에서 센다 — 작업지시 확정과 동시에 돌아 부딪히면(P2002) 승인째 되돌리고 다시 누르라고 알린다.
-    const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
     // ⚠ 번호 없이 등록된 옛 행(#383 이전 등록)만 여기서 채번한다 — 트랜잭션 안 채번(커넥션 둘)은 이 한 번뿐이다.
     const inspectionRequestNo = row.inspection_request_no ??
       await this.numbering.next(INSPECTION_REQUEST, checked.plantId, businessDate);
-    await this.postWithin(
-      tx, id, row.registration_no, checked, { lotNo, inspectionRequestNo }, { businessDate, occurredAt: decidedAt }, appUserId,
-    );
+    // 창고에 넣는 등록은 묶음 반영과 같은 쓰기를 쓴다 — 생산창고 자재는 봉지마다 LOT 이다.
+    if (checked.lotTypeCode !== 'WIP') {
+      await writePostedRows(tx, this.posting, [{ ...row, inspection_request_no: inspectionRequestNo }], [checked], {
+        plantId: checked.plantId, businessDate, occurredAt: decidedAt, appUserId,
+      });
+      return;
+    }
+    // LOT 번호는 같은 트랜잭션에서 센다 — 작업지시 확정과 동시에 돌아 부딪히면(P2002) 승인째 되돌리고 다시 누르라고 알린다.
+    const [lotNo] = await nextMesLotNos(tx, Number(checked.plantId), businessDate, 1);
+    await this.postWip(tx, id, checked, { lotNo, inspectionRequestNo }, decidedAt, appUserId);
   }
 
   /** 엑셀 묶음의 마지막 승인 — 모든 줄을 같은 트랜잭션에서 한꺼번에 반영한다(omf-all-around#495 · #509). */
@@ -175,8 +171,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
     });
     for (const row of rows) assertRegistered(row.status_code, '반영할');
     const businessDate = await plantToday(tx, locked.plant_id, decidedAt);
-    const lotNos = await nextMesLotNos(tx, Number(locked.plant_id), businessDate, rows.length);
-    await postBatchRows(tx, this.posting, rows, { lotNos, businessDate, occurredAt: decidedAt, appUserId });
+    await postBatchRows(tx, this.posting, rows, { plantId: locked.plant_id, businessDate, occurredAt: decidedAt, appUserId });
     await tx.stock_direct_registration_batch.update({
       where: { stock_direct_registration_batch_id: batchId },
       data: {
@@ -186,16 +181,15 @@ export class StockDirectRegistrationService implements OnModuleInit {
     });
   }
 
-  private async postWithin(
+  /** 반제품(WIP) 반영 — 창고 재고를 거치지 않는다(생산 실적으로 생길 때와 같다). LOT · 검사 생략 기록 · 등록 상태만 쓴다. */
+  private async postWip(
     tx: Tx,
     id: bigint,
-    registrationNo: string,
     checked: CheckedRegistration,
     numbers: { lotNo: string; inspectionRequestNo: string },
-    moment: PostMoment,
+    occurredAt: Date,
     appUserId: number,
   ): Promise<void> {
-    const occurredAt = moment.occurredAt;
     const lot = await this.lots.createWithin(tx, {
       lotNo: numbers.lotNo,
       itemId: Number(checked.itemId),
@@ -212,44 +206,10 @@ export class StockDirectRegistrationService implements OnModuleInit {
       }
       throw error;
     });
-    // 포장 칸은 자재 LOT 라벨의 포장 줄, 완료 시각은 생산 LOT 라벨 발행 규칙(「마감된 LOT」)이 본다.
-    // 생산 · 반제품은 「실적 반영(ACTIVE)」으로 태어난다 — 생산 LOT 분리의 자식은 완료 시각 없이 이 값만 물려받아
-    // 라벨 발행 규칙을 통과한다(입하 받기도 ACTIVE 로 바로 만든다).
-    const produced = checked.lotTypeCode !== 'MATERIAL';
-    await tx.lot.update({
-      where: { lot_id: lot.lot_id },
-      data: {
-        package_uom_id: checked.packageUomId,
-        package_count: checked.packageCount,
-        qty_per_package: checked.qtyPerPackage,
-        completed_at: produced ? occurredAt : null,
-        ...(produced ? { lifecycle_status_code: 'ACTIVE' } : {}),
-      },
-    });
+    // 완료 시각은 생산 LOT 라벨 발행 규칙(「마감된 LOT」)이 본다. 반제품은 「실적 반영(ACTIVE)」으로 태어난다 — 생산 LOT 분리의
+    // 자식은 완료 시각 없이 이 값만 물려받아 라벨 발행 규칙을 통과한다(입하 받기도 ACTIVE 로 바로 만든다).
+    await tx.lot.update({ where: { lot_id: lot.lot_id }, data: { completed_at: occurredAt, lifecycle_status_code: 'ACTIVE' } });
     await skipInspection(tx, checked, lot.lot_id, numbers.inspectionRequestNo, occurredAt, appUserId);
-    // 반제품은 창고 재고를 거치지 않는다 — 생산 실적으로 생길 때와 같다.
-    if (checked.lotTypeCode !== 'WIP') {
-      await this.posting.post(tx, {
-        businessDate: moment.businessDate,
-        occurredAt,
-        transactionTypeCode: STOCK_DIRECT_REGISTRATION,
-        transactionNo: registrationNo,
-        statusCode: POSTED,
-        plantId: Number(checked.plantId),
-        sourceDocumentTypeCode: STOCK_DIRECT_REGISTRATION,
-        sourceDocumentId: Number(id),
-        idempotencyKey: `${STOCK_DIRECT_REGISTRATION}:${registrationNo}`,
-        createdBy: appUserId,
-        lines: [{
-          itemId: Number(checked.itemId), lotId: Number(lot.lot_id), qty: checked.qty.toNumber(), uomId: Number(checked.uomId),
-          to: {
-            warehouseId: Number(checked.warehouseId), locationId: Number(checked.locationId),
-            qualityStatusCode: NORMAL, inventoryStatusCode: AVAILABLE,
-          },
-          ownershipTypeCode: OWNED,
-        }],
-      });
-    }
     await tx.stock_direct_registration.update({
       where: { stock_direct_registration_id: id },
       data: {
