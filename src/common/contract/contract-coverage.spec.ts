@@ -178,7 +178,8 @@ describe('계약 커버리지', () => {
     // 검사 수동 등록(사용자 결정 2026-12-15): 699 → 700 · 수동 검사 수정 · 취소: 702.
     // POP 설치본 조회·내려받기 2건(사용자 결정 2026-12-15): 702 → 704.
     // 투입 미리 판정(사용자 결정 2026-12-16): 704 → 705.
-    expect(registry.size).toBe(705);
+    // 생산 창고 OQC 스캔 조회(사용자 결정 2026-12-16): 705 → 706.
+    expect(registry.size).toBe(706);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

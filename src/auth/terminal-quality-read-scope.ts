@@ -22,6 +22,8 @@ export const TERMINAL_QUALITY_READ_OPERATIONS: Readonly<Record<string, readonly 
   // 시리얼 OQC(P-04-06 · omf-all-around#68 · 장부 P-101) — 단말 공장의 시리얼·의뢰만.
   'GET /quality/oqc-serials/{serialNo}': ['POP'],
   'GET /quality/inspection-requests/{inspectionRequestId}/oqc-serials': ['POP'],
+  // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404).
+  'GET /quality/lot-oqc-inspections:lookup': ['POP'],
   'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}': ['POP'],
   'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items': ['POP'],
   'GET /quality/inspection-plans/{inspectionPlanId}': ['POP'],
@@ -149,6 +151,8 @@ export async function assertTerminalQualityReadScope(
       if (serial !== null && serial.lot.plant_id !== scope.plantId) throw denied();
       break;
     }
+    case 'GET /quality/lot-oqc-inspections:lookup':
+      break;
     case 'GET /quality/inspection-results':
       // 회차 이력 — 볼 수 있는 의뢰 하나로만 연다.
       await ownPopInspectionRequest(query.inspectionRequestId);

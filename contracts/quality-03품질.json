@@ -4641,6 +4641,86 @@
     }
    }
   },
+  "/quality/lot-oqc-inspections:lookup": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "생산 창고 OQC 스캔 조회(POP)",
+    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 검사한다(사용자 결정 2026-12-16). LOT 번호(정확 일치)로 품목 · 제품 창고 재고 · OQC 기준 · 마지막 판정 · 지금 판정할 수 있는지를 낸다. 판정 저장이 같은 규칙으로 다시 검사한다.",
+    "parameters": [
+     {
+      "name": "lotNo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100,
+       "example": "P00000120261216000012"
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "스캔 조회",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LotOqcLookup"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "REQUIRED — lotNo 가 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 · POP 단말이 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "계정 세션 — 단말 전용",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "이 공장에 없는 LOT 번호",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "x-internal-note": "POP 단말 전용 — 공장은 단말 공장. 계정 세션은 403."
+   }
+  },
   "/quality/oqc-lots/{lotNo}": {
    "parameters": [
     {
@@ -11321,6 +11401,167 @@
       "description": "막힘에 걸린 자재 관리 LOT 번호(번호 순)"
      }
     }
+   },
+   "LotOqcJudgment": {
+    "type": "object",
+    "description": "생산 창고 OQC(LOT 대상) 판정 하나.",
+    "properties": {
+     "judgmentCode": {
+      "type": "string",
+      "example": "ACCEPTED",
+      "enum": [
+       "ACCEPTED",
+       "REJECTED",
+       "HELD"
+      ]
+     },
+     "resultNo": {
+      "type": "string",
+      "example": "IRS-20261216-0001"
+     },
+     "round": {
+      "type": "integer",
+      "example": 1,
+      "description": "그 LOT 의 몇 번째 판정인가"
+     },
+     "inspectedAt": {
+      "type": "string",
+      "example": "2026-12-16T03:00:00Z",
+      "format": "date-time"
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "P00000120261216000012",
+      "description": "판정한 LOT — 나눈 LOT 이 원래 LOT 의 판정을 이어받았으면 원래 LOT 번호다."
+     }
+    },
+    "required": [
+     "judgmentCode",
+     "resultNo",
+     "round",
+     "inspectedAt",
+     "lotNo"
+    ]
+   },
+   "LotOqcLookup": {
+    "type": "object",
+    "description": "생산 창고 OQC 스캔 한 번의 답(P-04-11).",
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "P00000120261216000012"
+     },
+     "lotStatusCode": {
+      "type": "string",
+      "example": "NORMAL",
+      "description": "LOT 품질 상태(공통코드 LOT_STATUS)"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "SMHAADTTA25001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "CASE LOWER ASSY"
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "stocks": {
+      "type": "array",
+      "description": "단말 공장의 제품 창고(불량창고 제외) 재고 — 창고마다 한 줄. 창고 이동 중인 재고는 뺀다.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "warehouseId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1001
+        },
+        "warehouseCode": {
+         "type": "string",
+         "example": "WH20"
+        },
+        "warehouseName": {
+         "type": "string",
+         "example": "MFG WH"
+        },
+        "qty": {
+         "type": "number",
+         "example": 100
+        }
+       },
+       "required": [
+        "warehouseId",
+        "warehouseCode",
+        "warehouseName",
+        "qty"
+       ]
+      }
+     },
+     "inspectionPlanVersionId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "오늘(공장 현지 날짜) 유효한 품목 전용 OQC 기준 버전. 없거나 여럿이면 null(blockedCode=PLAN_NOT_FOUND)."
+     },
+     "lastJudgment": {
+      "description": "마지막 판정. 한 번도 판정하지 않았으면 null. 판정 뒤에 나눈 LOT 은 원래 LOT 의 판정을 이어받는다.",
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/LotOqcJudgment"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "blockedCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "NOT_PRODUCTION_LOT",
+       "LOT_ALREADY_PICKED",
+       "LOT_DEFECTIVE",
+       "LOT_ON_HOLD",
+       "PQC_PENDING",
+       "NO_STOCK",
+       "PLAN_NOT_FOUND",
+       null
+      ],
+      "example": null,
+      "description": "판정할 수 없는 이유 — null 이면 판정할 수 있다. 위에서부터 처음 맞는 값이다: NOT_PRODUCTION_LOT(자재 · 공정 반제품 LOT) · LOT_ALREADY_PICKED(출하 피킹됨 — 출하 OQC 에서 판정한다) · LOT_DEFECTIVE(불량 · 폐기거나 불합격 뒤 처리 중) · LOT_ON_HOLD(열린 보류가 있다) · PQC_PENDING(PQC 판정 전) · NO_STOCK(제품 창고에 재고가 없거나 이동 중) · PLAN_NOT_FOUND(OQC 기준이 없거나 여럿)."
+     }
+    },
+    "required": [
+     "lotId",
+     "lotNo",
+     "lotStatusCode",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "stocks",
+     "inspectionPlanVersionId",
+     "lastJudgment",
+     "blockedCode"
+    ]
    },
    "InspectionAqlPlan": {
     "type": "object",
