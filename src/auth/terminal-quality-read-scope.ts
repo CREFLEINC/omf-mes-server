@@ -35,6 +35,14 @@ export const TERMINAL_QUALITY_READ_OPERATIONS: Readonly<Record<string, readonly 
   'GET /production/repair-executions': ['MOBILE'],
 };
 
+/**
+ * 의뢰 없이도 POP 이 읽는 기준 버전 — 확정된 OQC 기준. 생산 창고 OQC(P-04-11)는 판정을 저장할 때 의뢰가 생겨, 첫 판정 전에는
+ * 의뢰로 범위를 걸 수 없다(사용자 결정 2026-12-16).
+ */
+export const TERMINAL_OQC_PLAN_VERSION = {
+  status_code: 'CONFIRMED', inspection_plan: { inspection_type_code: OQC },
+} satisfies Prisma.inspection_plan_versionWhereInput;
+
 export interface TerminalQualityReadScope {
   readonly plantId: bigint;
   readonly terminalId: bigint;
@@ -167,9 +175,13 @@ export async function assertTerminalQualityReadScope(
     case 'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}':
     case 'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items': {
       const id = positiveId(request.params.inspectionPlanVersionId);
-      if (id === null || !await prisma.inspection_request.findFirst({
+      if (id === null) throw denied();
+      if (await prisma.inspection_request.findFirst({
         where: { AND: [{ inspection_plan_version_id: id }, await terminalInspectionRequestWhere(prisma, scope)] },
         select: { inspection_request_id: true },
+      })) break;
+      if (!await prisma.inspection_plan_version.findFirst({
+        where: { inspection_plan_version_id: id, ...TERMINAL_OQC_PLAN_VERSION }, select: { inspection_plan_version_id: true },
       })) throw denied();
       break;
     }

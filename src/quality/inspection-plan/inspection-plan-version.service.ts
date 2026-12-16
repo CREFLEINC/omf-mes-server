@@ -15,7 +15,7 @@ import {
 import { assertUpdated } from '../../common/optimistic-lock';
 import { AQL_SAMPLING, isAqlValue, isInspectionLevel } from '../../core/quality/aql';
 import { PrismaService } from '../../prisma/prisma.service';
-import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
+import { TERMINAL_OQC_PLAN_VERSION, TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { REVISION_STATUS } from '../../planning/revision-status';
 import { siteToday } from '../../planning/routing/routing.service';
 import { PlanDefectCodeView, readPlanDefectCodes } from './inspection-plan-defect-codes';
@@ -602,9 +602,10 @@ export class InspectionPlanVersionService {
     // OQC 의뢰는 작업지시가 없어 작업지시만 보면 POP OQC 가 안내 문구를 못 읽는다(omf-all-around#252).
     const row = await this.prisma.inspection_plan_version.findFirst({
       where: { inspection_plan_version_id: versionId,
-        ...(scope === undefined ? {} : { inspection_request: {
-          some: await terminalInspectionRequestWhere(this.prisma, scope),
-        } }) },
+        ...(scope === undefined ? {} : { OR: [
+          { inspection_request: { some: await terminalInspectionRequestWhere(this.prisma, scope) } },
+          TERMINAL_OQC_PLAN_VERSION,
+        ] }) },
     });
     if (!row) throw new NotFoundException('없는 검사기준 버전입니다.');
     return row;
