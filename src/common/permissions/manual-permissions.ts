@@ -562,6 +562,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 반제품 후보(피처 018 · omf-all-around#365) — 관리웹 최종 마감 구역의 반제품 투입 확인(W-02-05)과 POP 「반제품 목록에서 고르기」(P-02-03).
   // POP 단말은 그 W/O 공정 매핑 can_input_material 로 연다(terminal-read-policy).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['W-02-05', 'P-02-03'],
+  // 투입 미리 판정(사용자 결정 2026-12-16) — 투입 등록(POST material-consumptions)과 같은 사람.
+  'GET /production/work-orders/{workOrderId}/input-check': ['P-02-03', 'P-02-11', 'P-02-12'],
   // 관리자 반제품 투입 확인(피처 018 FR-008b) — 최종 마감 권한. 단말은 부를 수 없다(단말 목록에 없다).
   'POST /production/work-orders/{workOrderId}/wip-inputs': ['W-02-05-FINAL'],
 

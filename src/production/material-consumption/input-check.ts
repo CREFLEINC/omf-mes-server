@@ -1,0 +1,46 @@
+import { HttpStatus, NotFoundException } from '@nestjs/common';
+
+import { ContractException, ERROR_CODE, ErrorItem, MessageLocale, field, translateMessage } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
+import { FINALIZED_MESSAGES, finalizedWorkOrderIds } from '../work-order/final-close-guard';
+import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
+
+/** 계약 `InputCheckResult` — 거절이면 투입 등록이 냈을 400 의 첫 오류다. */
+export interface InputCheckResult {
+  accepted: boolean;
+  code?: string;
+  field?: string;
+  message?: string;
+}
+
+/**
+ * 투입 미리 판정(사용자 결정 2026-12-16) — POP 이 스캔 직후 부른다. 저장하지 않고 수량·단위는 보지 않는다.
+ * 거절도 200 이라 오류 필터를 지나지 않는다 — 문구를 여기서 번역한다.
+ */
+export async function checkInput(prisma: PrismaService, workOrderId: bigint, lotId: bigint, locale: MessageLocale): Promise<InputCheckResult> {
+  const error = await inputError(prisma, workOrderId, lotId);
+  if (error === null) return { accepted: true };
+  return {
+    accepted: false, code: error.code, ...(error.field === undefined ? {} : { field: error.field }), message: translateMessage(error.message, locale),
+  };
+}
+
+/** 투입 등록과 같은 차례로 본다 — 최종 마감은 등록이 트랜잭션 안에서 맨 뒤에 본다. */
+async function inputError(prisma: PrismaService, workOrderId: bigint, lotId: bigint): Promise<ErrorItem | null> {
+  const [workOrder, lot] = await Promise.all([
+    prisma.work_order.findUnique({ where: { work_order_id: workOrderId }, select: INPUT_WORK_ORDER_SELECT }),
+    prisma.lot.findUnique({ where: { lot_id: lotId }, select: INPUT_LOT_SELECT }),
+  ]);
+  if (workOrder === null) throw new NotFoundException('없는 MES W/O 입니다.');
+  const lotError = inputLotError(lot, lot?.item_id);
+  if (lotError !== null || lot === null) return lotError;
+  try {
+    await judgeInputItem(prisma, workOrder, lot);
+    await judgeInputSource(prisma, workOrderId, lot);
+  } catch (error) {
+    if (error instanceof ContractException && error.getStatus() === Number(HttpStatus.BAD_REQUEST)) return error.errors[0];
+    throw error;
+  }
+  const finalized = (await finalizedWorkOrderIds(prisma, [workOrderId])).has(workOrderId);
+  return finalized ? field('workOrderId', ERROR_CODE.STATE_LOCKED, FINALIZED_MESSAGES.INPUT) : null;
+}
