@@ -31,6 +31,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { ensureSystemProcess, removeSystemProcesses } from './support/system-process';
 
 const PREFIX = 'I19QA';
 const LOGIN_ID = 'e2e-i19qa-probe';
@@ -654,7 +655,8 @@ describe('검사 의뢰·결과 (e2e)', () => {
 
     /* omf-all-around#106 — 오프라인 확정의 IQC 불합격 사유는 같은 본문 `defects` 로 온다(P-42). 사유는 선택이다(사용자 결정 2026-11-10). */
     it('`POST` IQC 불합격 확정에 `defects` 를 실으면 같은 트랜잭션에서 불량 기록이 선다', async () => {
-      const inspectionRequestId = await newConfirmRequest();
+      // 불량의 공정은 검사한 LOT 공장의 IQC 다(사용자 결정 2026-12-16) — 의뢰에 LOT 을 단다.
+      const inspectionRequestId = await newConfirmRequest({ lotId: await newLot('INSPECTION_PENDING') });
       const rejected = draftBody(inspectionRequestId, {
         statusCode: 'CONFIRMED',
         acceptedQty: 80,
@@ -1213,11 +1215,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
   /** IQC 불합격의 사유 한 줄(omf-all-around#106). 등록 경로의 검증은 `defect-record-write.service.spec.ts` 몫이다. */
   /** 수입검사 공정과 불량 코드 하나 — 시드가 아니라 이 스위트가 세운다(다시 불러도 같다). */
   async function ensureIqcDefectSetup(): Promise<{ processId: bigint; defectCodeId: bigint }> {
-    const process = await prisma.process.upsert({
-      where: { process_code: 'IQC' },
-      update: {},
-      create: { process_code: 'IQC', process_name: '수입검사', process_type_code: 'INSPECTION' },
-    });
+    const processId = await ensureSystemProcess(prisma, ids.plant, 'IQC');
     // IQC 불합격 사유는 상세 코드만 받는다(사용자 결정 2026-12-09) — 전에 대분류로 세운 행도 상세로 옮긴다.
     const group = await prisma.defect_code.upsert({
       where: { defect_code: 'E2E-IQC-DEFECT-G' },
@@ -1229,7 +1227,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
       update: { parent_defect_code_id: group.defect_code_id },
       create: { defect_code: 'E2E-IQC-DEFECT', defect_name: 'e2e 수입검사 불량', parent_defect_code_id: group.defect_code_id },
     });
-    return { processId: process.process_id, defectCodeId: code.defect_code_id };
+    return { processId, defectCodeId: code.defect_code_id };
   }
 
   async function recordDefect(inspectionResultId: number, defectQty: number): Promise<void> {
@@ -1936,6 +1934,7 @@ describe('검사 의뢰·결과 (e2e)', () => {
     await prisma.routing.deleteMany({ where: { routing_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
+    await removeSystemProcesses(prisma, PREFIX);
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     await prisma.business_unit.deleteMany({ where: { business_unit_code: { startsWith: PREFIX } } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });

@@ -19,6 +19,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { Authorize, InboundLotFixture, closeInboundLotFixture, defaultMatchedLotIds, issueAndReceive } from './support/inbound-lot-fixture';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import { legacyGoodsReceiptCall } from './support/legacy-goods-receipt';
+import { ensureSystemProcess } from './support/system-process';
 
 const LOGIN_ID = 'e2e-iqc-flow';
 const PASSWORD = 'IQC-흐름-비밀번호';
@@ -783,12 +784,8 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
     });
     defectGroupId = Number(group.defect_code_id);
     defectCodeId = Number(code.defect_code_id);
-    // 수입검사 공정은 시드가 세운다(`seedSystemProcesses`) — 없으면 불량 기록이 400 이다.
-    await prisma.process.upsert({
-      where: { process_code: 'IQC' },
-      update: {},
-      create: { process_code: 'IQC', process_name: '수입검사', process_type_code: 'INSPECTION' },
-    });
+    // 수입검사 공정은 입하 공장의 것이다 — 없으면 불량 기록이 400 이다.
+    await ensureSystemProcess(prisma, plantId, 'IQC');
   }
 
   function requestConcession(nonconformanceId: bigint, lotId: number, approvedQty: number, reason: string): request.Test {
@@ -896,6 +893,7 @@ describe('IQC 불합격 → 처분 → 입고 (e2e)', () => {
       `DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.item WHERE item_code = '${ITEM_CODE}'`,
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
+      `DELETE FROM mdm.process WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`,

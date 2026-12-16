@@ -16,22 +16,25 @@ function harness(options: {
   consumption?: Row | null;
   finalized?: boolean;
   defectCode?: { is_active: boolean; parent_defect_code_id: bigint | null };
+  requestPlantId?: bigint;
 } = {}) {
   const created: Row[] = [];
   const prisma = {
     inspection_result: {
       findUnique: async () =>
-        options.result === null ? null : { inspection_request: options.result ?? { lot_id: 20n, work_order_id: null } },
+        options.result === null
+          ? null
+          : { inspection_request_id: 30n, inspection_request: options.result ?? { lot_id: 20n, work_order_id: null } },
     },
     process: {
-      findUnique: async ({ where }: { where: Row }) =>
-        where.process_code === 'IQC'
-          ? options.iqcProcess === false
-            ? null
-            : { process_id: 70n, is_active: true }
-          : where.process_code === 'OQC'
-            ? { process_id: 71n, is_active: true }
-            : { process_id: where.process_id },
+      // 공정은 공장마다 있다 — 의뢰 공장(1053)의 IQC·OQC 만 찾는다.
+      findUnique: async ({ where }: { where: { process_id?: bigint; plant_id_process_code?: { plant_id: bigint; process_code: string } } }) => {
+        const key = where.plant_id_process_code;
+        if (key === undefined) return { process_id: where.process_id };
+        if (key.plant_id !== 1053n) return null;
+        if (key.process_code === 'IQC') return options.iqcProcess === false ? null : { process_id: 70n, is_active: true };
+        return key.process_code === 'OQC' ? { process_id: 71n, is_active: true } : null;
+      },
     },
     defect_code: { findUnique: async () => options.defectCode ?? { is_active: true, parent_defect_code_id: 3n } },
     uom: { findUnique: async () => ({ uom_id: 1n }) },
@@ -60,7 +63,8 @@ function harness(options: {
     },
     production_result: { findUnique: async () => ({ work_order_id: 41n }) },
     // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전이다.
-    $queryRaw: async () => [{ finalized: options.finalized === true }],
+    // 같은 질의 흉내가 의뢰 공장 읽기도 받는다.
+    $queryRaw: async () => [{ finalized: options.finalized === true, plant_id: options.requestPlantId ?? 1053n }],
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
   } as unknown as PrismaService;
   return { service: new DefectRecordWriteService(prisma), created };
@@ -101,6 +105,14 @@ describe('DefectRecordWriteService', () => {
     const error = await service.create(iqc(), { appUserId: 9 }).catch((e: unknown) => e);
 
     expect(firstError(error)).toMatchObject({ code: 'STATE_LOCKED' });
+  });
+
+  it('다른 공장의 IQC 공정은 쓰지 않는다 — 검사 의뢰 공장에 IQC 가 없으면 400 STATE_LOCKED 다', async () => {
+    const { service, created } = harness({ requestPlantId: 1054n });
+    const error = await service.create(iqc(), { appUserId: 9 }).catch((e: unknown) => e);
+
+    expect(firstError(error)).toMatchObject({ code: 'STATE_LOCKED' });
+    expect(created).toHaveLength(0);
   });
 
   it('IQC 가 아니면 공정이 필수다', async () => {
@@ -149,22 +161,22 @@ describe('DefectRecordWriteService', () => {
   it('검사 결과 본문의 사유를 수입검사 공정으로 준비하고, 0 이하 수량은 400 이다', async () => {
     const { service } = harness();
 
-    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1)).resolves.toMatchObject({
+    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1, 30n)).resolves.toMatchObject({
       processId: 70n,
       uomId: 1,
     });
-    const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 0 }], 1).catch((e: unknown) => e);
+    const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 0 }], 1, 30n).catch((e: unknown) => e);
     expect(firstError(error)).toMatchObject({ field: 'defects[0].defectQty', code: 'RANGE' });
   });
 
   it('출하검사(OQC) 사유는 출하검사 공정과 OQC 원천으로 준비한다 — 원천을 안 주면 수입검사다', async () => {
     const { service } = harness();
 
-    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1, 'OQC')).resolves.toMatchObject({
+    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1, 30n, 'OQC')).resolves.toMatchObject({
       processId: 71n,
       sourceCode: 'OQC',
     });
-    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1)).resolves.toMatchObject({
+    await expect(service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 2 }], 1, 30n)).resolves.toMatchObject({
       processId: 70n,
       sourceCode: 'IQC',
     });
@@ -173,7 +185,7 @@ describe('DefectRecordWriteService', () => {
   it('검사 결과 본문의 사유에 대분류·사용 중지 코드를 실으면 400 defects[i].defectCodeId 다', async () => {
     for (const defectCode of [{ is_active: true, parent_defect_code_id: null }, { is_active: false, parent_defect_code_id: 3n }]) {
       const { service } = harness({ defectCode });
-      const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 1 }], 1).catch((e: unknown) => e);
+      const error = await service.prepareInspectionDefects([{ defectCodeId: 5, defectQty: 1 }], 1, 30n).catch((e: unknown) => e);
       expect(firstError(error)).toMatchObject({ field: 'defects[0].defectCodeId', code: 'INVALID' });
     }
   });

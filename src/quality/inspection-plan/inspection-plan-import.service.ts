@@ -199,16 +199,23 @@ export class InspectionPlanImportService {
   /** 엑셀은 코드를 적는다 — 화면이 보내는 id 로 바꾼다. 비우면 `null`, 없는 코드는 그 행의 오류다. */
   private async idOf(row: ImportRow, field: 'itemCode' | 'processCode' | 'uomCode', code: string | null): Promise<number | null> {
     if (code === null) return null;
+    if (field === 'processCode') return this.processIdOf(row, code);
     const found =
       field === 'itemCode'
         ? (await this.prisma.item.findUnique({ where: { item_code: code }, select: { item_id: true } }))?.item_id
-        : field === 'processCode'
-          ? (await this.prisma.process.findUnique({ where: { process_code: code }, select: { process_id: true } }))?.process_id
-          : (await this.prisma.uom.findUnique({ where: { uom_code: code }, select: { uom_id: true } }))?.uom_id;
+        : (await this.prisma.uom.findUnique({ where: { uom_code: code }, select: { uom_id: true } }))?.uom_id;
     if (found === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [fail(row, field, ERROR_CODE.INVALID, `없는 코드입니다: ${code}`)]);
     }
     return Number(found);
+  }
+
+  /** 공정 코드는 공장 안에서만 유일하다(사용자 결정 2026-12-16) — 검사 기준에는 공장이 없어 두 공장에 같은 코드가 있으면 고를 수 없다. */
+  private async processIdOf(row: ImportRow, code: string): Promise<number> {
+    const found = await this.prisma.process.findMany({ where: { process_code: code }, select: { process_id: true }, take: 2 });
+    if (found.length === 1) return Number(found[0].process_id);
+    const message = found.length === 0 ? `없는 코드입니다: ${code}` : `두 공장에 있는 공정 코드라 고를 수 없습니다: ${code}`;
+    throw new ContractException(HttpStatus.BAD_REQUEST, [fail(row, 'processCode', ERROR_CODE.INVALID, message)]);
   }
 }
 

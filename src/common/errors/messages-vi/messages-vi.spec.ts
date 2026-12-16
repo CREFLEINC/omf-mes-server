@@ -64,7 +64,7 @@ describe('베트남어 문구 표', () => {
       'MES 에 이미 있는 시리얼입니다: SN-1, SN-2 외 3개',
       '입하 전 대기 자재 관리 LOT 만 나눌 수 있습니다.',
       '공급사 코드에는 구분자·빈 값·비ASCII·제어문자를 쓸 수 없습니다.',
-      '기준정보에 출하검사(OQC) 공정이 없습니다. 관리자에게 공정 등록을 요청하세요.',
+      '기준정보에 출하검사(OQC) 공정이 이 공장에 없습니다. 관리자에게 공정 등록을 요청하세요.',
       '지금 LOT 상태에서는 이 보류를 걸 수 없습니다. (LOT 11, 12)',
       '불합격 수량이 합격판정개수(2)를 넘어 자동 판정은 불합격입니다. 다른 판정으로 확정하려면 변경 사유가 필요합니다.',
       '라인 1·3 의 피킹이 끝나지 않았습니다. 피킹을 마친 뒤 생략을 실행하세요.',
@@ -82,7 +82,7 @@ describe('베트남어 문구 표', () => {
     expect(translated[6]).toContain('(máy POP-01·Nguyen và 2 phiên khác)');
     expect(translated[8]).toBe('Serial đã có trong MES: SN-1, SN-2 và 3 serial khác');
     expect(translated[9]).toBe('Chỉ chia được LOT quản lý vật tư đang chờ trước khi nhập hàng.');
-    expect(translated[11]).toBe('Dữ liệu gốc không có công đoạn kiểm tra xuất hàng (OQC). Hãy yêu cầu quản trị viên đăng ký công đoạn.');
+    expect(translated[11]).toBe('Dữ liệu gốc không có công đoạn kiểm tra xuất hàng (OQC) trong nhà máy này. Hãy yêu cầu quản trị viên đăng ký công đoạn.');
     expect(translated[13]).toBe(
       'Số lượng không đạt vượt số chấp nhận (2) nên đánh giá tự động là Không đạt. Muốn xác nhận với đánh giá khác thì cần lý do thay đổi.',
     );

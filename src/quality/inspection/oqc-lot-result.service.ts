@@ -80,7 +80,7 @@ export class OqcLotResultService {
       seqNo, judgmentCode: judgment, lotIds: matched.lotIds, reasonCode: body.reinspectionReasonCode,
     });
     const serials = await prepareOqcSerials(this.prisma, body, matched.lotIds);
-    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id));
+    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id), request.inspection_request_id);
     const inspectorId = await resolveInspector(this.prisma, context);
     const inspectedAt = new Date(body.inspectedAt);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, inspectedAt.toISOString().slice(0, 10));
@@ -166,7 +166,7 @@ export class OqcLotResultService {
       resultId: BigInt(inspectionResultId), seqNo: current.inspection_round, judgmentCode: judgment, lotIds: matched.lotIds,
       reasonCode: body.reinspectionReasonCode ?? current.reinspection_reason_code,
     });
-    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id));
+    const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id), request.inspection_request_id);
     const workerId = await resolveInspector(this.prisma, context);
 
     return this.prisma.$transaction(async (tx) => {

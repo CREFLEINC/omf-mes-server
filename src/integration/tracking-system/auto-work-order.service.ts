@@ -152,10 +152,10 @@ export class AutoWorkOrderService {
     const processCode = await plantPolicyText(this.prisma, 'AUTO_ROUTING_PROCESS', order.plant_id, today);
     if (processCode === null) throw new Error('공장에 자동 라우팅 공정 정책(AUTO_ROUTING_PROCESS)이 없습니다.');
     const process = await this.prisma.process.findUnique({
-      where: { process_code: processCode },
+      where: { plant_id_process_code: { plant_id: order.plant_id, process_code: processCode } },
       select: { process_id: true, process_name: true, is_active: true },
     });
-    if (process?.is_active !== true) throw new Error(`자동 라우팅 공정 ${processCode} 이 없거나 쓰지 않는 공정입니다.`);
+    if (process?.is_active !== true) throw new Error(`자동 라우팅 공정 ${processCode} 이 이 공장에 없거나 쓰지 않는 공정입니다.`);
     return this.prisma.$transaction((tx) =>
       createAutoRouting(tx, {
         itemId: order.item_id,

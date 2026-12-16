@@ -26,6 +26,7 @@ function prisma(type: string, judgment: string | null, rejectedQty = 3) {
         uom_id: 2n,
         overall_judgment_code: judgment,
         rejected_qty: rejectedQty,
+        inspection_request_id: 7n,
         inspection_request: { inspection_type_code: type },
       }),
     },
@@ -62,7 +63,7 @@ describe('prepareConfirmDefects', () => {
   it('IQC 불합격이면 결과의 단위로 검증한다', async () => {
     const service = defectsService();
     await expect(prepareConfirmDefects(prisma('IQC', null), service, 8n, { overallJudgmentCode: 'REJECTED', defects: [ROW] })).resolves.toBe(PREPARED);
-    expect(service.prepareInspectionDefects).toHaveBeenCalledWith([ROW], 2);
+    expect(service.prepareInspectionDefects).toHaveBeenCalledWith([ROW], 2, 7n);
   });
 
   it('IQC 불합격에 빈 배열이면 생략과 같다 — null(사용자 결정 2026-11-10)', async () => {

@@ -17,6 +17,7 @@ import { hashPassword } from '../src/auth/password';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InboundLotFixture, closeInboundLotFixture, defaultMatchedLotIds, issueAndReceive, terminalAuth } from './support/inbound-lot-fixture';
+import { ensureSystemProcess } from './support/system-process';
 
 const LOGIN_ID = 'e2e-iqc-judgment';
 const PASSWORD = 'IQC-판정-비밀번호';
@@ -398,11 +399,7 @@ describe('IQC 판정 변경 사유 (e2e · #125)', () => {
       data: { defect_code: DEFECT_CODE, defect_name: 'IQC판정불량', parent_defect_code_id: group.defect_code_id },
     });
     defectCodeId = Number(code.defect_code_id);
-    await prisma.process.upsert({
-      where: { process_code: 'IQC' },
-      update: {},
-      create: { process_code: 'IQC', process_name: '수입검사', process_type_code: 'INSPECTION' },
-    });
+    await ensureSystemProcess(prisma, plantId, 'IQC');
   }
 
   async function makeUser(): Promise<void> {
@@ -473,6 +470,7 @@ describe('IQC 판정 변경 사유 (e2e · #125)', () => {
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.partner WHERE partner_code = '${SUPPLIER_CODE}'`,
       `DELETE FROM mdm.item WHERE item_code IN ('${ITEM_AN}', '${ITEM_NO_AN}')`,
+      `DELETE FROM mdm.process WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`,

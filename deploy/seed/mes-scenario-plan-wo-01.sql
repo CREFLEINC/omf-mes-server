@@ -231,11 +231,11 @@ BEGIN
 END $$;
 
 \echo 'PLAN-WO-01 seed: A 완성형 — 공정·라인·설비'
-INSERT INTO mdm.process (process_code, process_name, process_type_code, created_by)
-SELECT source.process_code, source.process_name, source.process_type_code, context.admin_user_id
+INSERT INTO mdm.process (plant_id, process_code, process_name, process_type_code, created_by)
+SELECT context.plant_id, source.process_code, source.process_name, source.process_type_code, context.admin_user_id
 FROM pw_process source CROSS JOIN pw_context context
 ORDER BY source.seq
-ON CONFLICT (process_code) DO NOTHING;
+ON CONFLICT (plant_id, process_code) DO NOTHING;
 
 INSERT INTO mdm.production_line (plant_id, line_code, line_name, line_type_code, created_by)
 SELECT context.plant_id, 'LINE-A', 'A 라인', 'LINE', context.admin_user_id
@@ -250,6 +250,7 @@ FROM pw_equipment source
 CROSS JOIN pw_context context
 JOIN mdm.production_line line ON line.plant_id = context.plant_id AND line.line_code = 'LINE-A'
 JOIN mdm.process process ON process.process_code = source.process_code
+  AND process.plant_id = (SELECT plant_id FROM pw_context)
 ORDER BY source.seq
 ON CONFLICT (plant_id, equipment_code) DO NOTHING;
 
@@ -290,6 +291,7 @@ CROSS JOIN pw_context context
 JOIN mdm.item item ON item.item_code = 'F534F50200'
 JOIN planning.routing routing ON routing.item_id = item.item_id AND routing.routing_code = 'RT-F534F50200-01'
 JOIN mdm.process process ON process.process_code = source.process_code
+  AND process.plant_id = (SELECT plant_id FROM pw_context)
 ORDER BY source.operation_seq
 ON CONFLICT (routing_id, operation_seq) DO NOTHING;
 

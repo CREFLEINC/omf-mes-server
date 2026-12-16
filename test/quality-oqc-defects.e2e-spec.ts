@@ -18,6 +18,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { DefectRecordService } from '../src/quality/defect/defect-record.service';
 import { MadeRequest, SS_PREFIX, ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
+import { ensureSystemProcess } from './support/system-process';
 
 function resultValidator(): ValidateFunction {
   const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/quality-03품질.json'), 'utf8')) as object;
@@ -34,6 +35,7 @@ describe('출하 OQC 불합격 사유 (e2e)', () => {
   let f: ShipmentSimplifiedFixture;
   let group = 0;
   let gas = 0;
+  let oqcProcessId = 0n;
   let burr = 0;
   let retired = 0;
 
@@ -45,6 +47,8 @@ describe('출하 OQC 불합격 사유 (e2e)', () => {
     prisma = app.get(PrismaService);
     f = new ShipmentSimplifiedFixture(app, prisma);
     await f.setup();
+    // 출하검사 불량의 기본 공정은 의뢰 공장의 OQC 다(사용자 결정 2026-12-16).
+    oqcProcessId = await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
     // 불량 기록이 출하 완료 뒤에도 남아 코드를 지울 수 없다 — 바탕 마스터처럼 있으면 쓴다.
     const code = async (suffix: string, name: string, parentId: bigint | null, isActive = true): Promise<bigint> =>
       (await prisma.defect_code.upsert({
@@ -105,12 +109,11 @@ describe('출하 OQC 불합격 사유 (e2e)', () => {
     const list = await f.asSession(f.http().get('/api/quality/inspection-results').query({ inspectionRequestId: oqc })).expect(200);
     expect(list.body.items[0].defects).toEqual(expected);
 
-    const oqcProcess = await prisma.process.findUniqueOrThrow({ where: { process_code: 'OQC' } });
     const rows = await prisma.defect_record.findMany({ where: { inspection_result_id: BigInt(saved.body.inspectionResultId) } });
     expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(row).toMatchObject({
-        source_type_code: 'OQC', occurrence_process_id: oqcProcess.process_id, detection_process_id: oqcProcess.process_id,
+        source_type_code: 'OQC', occurrence_process_id: oqcProcessId, detection_process_id: oqcProcessId,
         work_order_id: null, uom_id: f.ids.uom, detected_at: new Date('2026-11-18T03:00:00.000Z'),
       });
     }

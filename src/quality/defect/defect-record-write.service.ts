@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { requestPlant } from '../../app/dashboard/dashboard-scope';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -152,6 +153,7 @@ export class DefectRecordWriteService {
   async prepareInspectionDefects(
     rows: InspectionDefectInput[],
     uomId: number,
+    inspectionRequestId: bigint,
     sourceCode: InspectionDefectSource = IQC_SOURCE,
   ): Promise<PreparedInspectionDefects> {
     const errors: ErrorItem[] = [];
@@ -167,7 +169,7 @@ export class DefectRecordWriteService {
       }
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-    return { rows, processId: await this.systemProcess(sourceCode), uomId, sourceCode };
+    return { rows, processId: await this.systemProcess(sourceCode, inspectionRequestId), uomId, sourceCode };
   }
 
   /** 검사 결과와 «같은 트랜잭션»에서 사유를 남긴다 — 결과만 서고 사유가 빠지는 부분 확정이 없다. */
@@ -273,16 +275,40 @@ export class DefectRecordWriteService {
       const name = input.occurrenceProcessId == null ? 'occurrenceProcessId' : 'detectionProcessId';
       throw one(name, ERROR_CODE.REQUIRED, '발생·검출 공정이 필요합니다.');
     }
-    const iqc = await this.systemProcess(IQC_SOURCE);
+    const iqc = await this.systemProcess(IQC_SOURCE, await this.requestOf(input.inspectionResultId));
     return {
       occurrence: input.occurrenceProcessId == null ? iqc : BigInt(input.occurrenceProcessId),
       detection: input.detectionProcessId == null ? iqc : BigInt(input.detectionProcessId),
     };
   }
 
-  private async systemProcess(sourceCode: InspectionDefectSource): Promise<bigint> {
-    const process = await this.prisma.process.findUnique({
-      where: { process_code: sourceCode },
+  private async requestOf(inspectionResultId: number | null | undefined): Promise<bigint | null> {
+    if (inspectionResultId == null) return null;
+    const result = await this.prisma.inspection_result.findUnique({
+      where: { inspection_result_id: BigInt(inspectionResultId) },
+      select: { inspection_request_id: true },
+    });
+    return result?.inspection_request_id ?? null;
+  }
+
+  /**
+   * 공정은 공장마다 있다(사용자 결정 2026-12-16) — 검사 의뢰 공장의 IQC·OQC 공정이다. 공장은 대시보드 검사 집계와 같은
+   * 순서로 읽는다: LOT → 입하 LOT → W/O 라인 → 출하 요청.
+   */
+  private async systemProcess(sourceCode: InspectionDefectSource, inspectionRequestId: bigint | null): Promise<bigint> {
+    const [found] = inspectionRequestId === null ? [] : await this.prisma.$queryRaw<{ plant_id: bigint | null }[]>`
+      SELECT COALESCE(lot.plant_id, il.plant_id, pl.plant_id, ${requestPlant(Prisma.sql`sr`)}) AS plant_id
+        FROM quality.inspection_request req
+        LEFT JOIN trace.lot lot ON lot.lot_id = req.lot_id
+        LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = req.inbound_lot_id
+        LEFT JOIN production.work_order wo ON wo.work_order_id = req.work_order_id
+        LEFT JOIN mdm.production_line pl ON pl.production_line_id = wo.production_line_id
+        LEFT JOIN logistics.shipment_request sr
+          ON req.target_type_code = 'SHIPMENT_REQUEST' AND sr.shipment_request_id = req.target_id
+       WHERE req.inspection_request_id = ${inspectionRequestId}`;
+    const plantId = found?.plant_id ?? null;
+    const process = plantId === null ? null : await this.prisma.process.findUnique({
+      where: { plant_id_process_code: { plant_id: plantId, process_code: sourceCode } },
       select: { process_id: true, is_active: true },
     });
     if (process !== null && process.is_active) return process.process_id;
@@ -290,7 +316,7 @@ export class DefectRecordWriteService {
       {
         scope: 'screen',
         code: ERROR_CODE.STATE_LOCKED,
-        message: `기준정보에 ${SYSTEM_PROCESS_NAME[sourceCode]}(${sourceCode}) 공정이 없습니다. 관리자에게 공정 등록을 요청하세요.`,
+        message: `기준정보에 ${SYSTEM_PROCESS_NAME[sourceCode]}(${sourceCode}) 공정이 이 공장에 없습니다. 관리자에게 공정 등록을 요청하세요.`,
       },
     ]);
   }
