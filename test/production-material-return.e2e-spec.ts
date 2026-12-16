@@ -110,14 +110,16 @@ describe('반납 입고 (e2e)', () => {
       expect(await fx.onHand(a.lotId)).toEqual([[fx.ids.staging, 20, 'NORMAL', 'AVAILABLE']]);
     });
 
-    it('US1-4·Q3·SC-002 입하만 된 LOT·반제품·제품 LOT 은 「반납할 수 있는 자재 LOT 이 아닙니다」, 다 반납한 LOT 은 「반납할 양이 남지 않았습니다」', async () => {
+    it('US1-4·Q3·SC-002 입하만 된 LOT·공정 반제품(WIP) LOT 은 「반납할 수 있는 자재 LOT 이 아닙니다」, 다 반납한 LOT 은 「반납할 양이 남지 않았습니다」 · 창고에서 W/O 로 출고받은 생산 LOT 은 반납한다(omf-all-around#513)', async () => {
       const inboundOnly = await fx.lot('A');
       const wo = await fx.workOrder();
       const wip = await fx.lot('A', { lotType: 'WIP', source: ['WORK_ORDER', wo.workOrderId] });
       await fx.issue(wip.lotId, 10, wo.workOrderId);
-      const product = await fx.lot('A', { lotType: 'PRODUCTION', source: ['WORK_ORDER', wo.workOrderId] });
-      await fx.issue(product.lotId, 10, wo.workOrderId);
-      for (const lot of [inboundOnly, wip, product]) {
+      const semi = await fx.lot('A', { lotType: 'PRODUCTION', source: ['WORK_ORDER', wo.workOrderId] });
+      await fx.issue(semi.lotId, 10, wo.workOrderId);
+      expect((await fx.lookup(semi.lotNo).expect(200)).body.returnableQty).toBe(10);
+      await fx.receive([{ lotId: semi.lotId, returnQty: 10 }]).expect(201);
+      for (const lot of [inboundOnly, wip]) {
         const response = await fx.lookup(lot.lotNo).expect(400);
         expect(response.body.errors).toEqual([expect.objectContaining({ code: 'NOT_RETURNABLE', message: '반납할 수 있는 자재 LOT 이 아닙니다' })]);
         const write = await fx.receive([{ lotId: lot.lotId, returnQty: 1 }]).expect(400);

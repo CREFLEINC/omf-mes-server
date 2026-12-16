@@ -34,7 +34,7 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
         JOIN trace.lot l ON l.lot_id = gil.lot_id
         JOIN mdm.item mi ON mi.item_id = l.item_id
        WHERE ${WORK_ORDER_ISSUE_POSTED}
-         AND l.lot_type_code = 'MATERIAL' AND l.status_code IN ('NORMAL', 'DEFECTIVE')
+         AND l.lot_type_code IN ('MATERIAL', 'PRODUCTION') AND l.status_code IN ('NORMAL', 'DEFECTIVE')
          ${plantId === null ? Prisma.empty : Prisma.sql`AND l.plant_id = ${plantId}`}
        ORDER BY gil.lot_id, gi.issued_at DESC, gil.goods_issue_line_id DESC
     ), held AS (

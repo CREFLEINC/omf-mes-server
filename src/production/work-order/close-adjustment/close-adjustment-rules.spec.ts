@@ -58,6 +58,13 @@ describe('소모 조정 규칙 (피처 020 T018)', () => {
     expect(exceeds(late, 'SCRAP', d(1))?.toNumber()).toBe(0);
   });
 
+  it('omf-all-around#513 생산 LOT 은 재공에서 바로 투입받아 남은 되돌림 몫(reserved)을 빼고 센다 — 0 아래는 0', () => {
+    const semi = lot({ issued: 100, fieldReturn: 10 });
+    expect(exceeds(semi, 'FIELD_RETURN', d(60), d(30))).toBeNull();
+    expect(exceeds(semi, 'FIELD_RETURN', d(61), d(30))?.toNumber()).toBe(60);
+    expect(exceeds(semi, 'SCRAP', d(1), d(200))?.toNumber()).toBe(0);
+  });
+
   it('US2-4 사유 공백 거절 · 수량 ≤ 0 거절 · 투입 확인은 수량 없이 사유만', () => {
     expect(shapeError('SCRAP', 5, '  ')).toEqual({ field: 'reason', message: '사유를 입력하세요' });
     expect(shapeError('INPUT_CONFIRM', undefined, '')).toEqual({ field: 'reason', message: '사유를 입력하세요' });
