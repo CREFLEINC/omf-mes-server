@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gate';
 import { FinalCloseProbe } from './final-close';
-import { Holding, WorkOrderIssue, holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues } from './return-attribution';
+import { Holding, WorkOrderIssue, fieldReturnPending, holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues } from './return-attribution';
 import { ItemRoom, LotRoom, lotReturnRoom } from './return-room';
 import { loadItemRooms } from './return-room-load';
 
@@ -18,6 +18,8 @@ export interface ReturnShare {
   room: ItemRoom | null;
   /** 이 W/O 가 최종 마감(017) — 이 몫의 반납은 귀속 없음이 된다. */
   finalized: boolean;
+  /** 이 W/O 의 현장 반납 중 아직 창고 반납이 붙지 않은 양 — W/O 를 고르지 않은 반납도 이만큼 먼저 받는다(omf-all-around#514). */
+  fieldPending: Prisma.Decimal;
 }
 
 /** 반납할 수 있는 LOT 하나 — LOT 조회(§1)와 등록(§4)이 같은 판정을 쓴다. */
@@ -27,11 +29,11 @@ export interface ReturnLotFacts {
   uomId: bigint; uomCode: string; decimalScale: number;
   /** 가장 최근 W/O 출고 라인 — 재고가 나온 자리(출고 창고·도착 위치)와 반납 줄이 거는 출고 라인. */
   issue: WorkOrderIssue;
-  /** 그 LOT 을 가진 W/O 들 — 귀속 순서(가장 늦게 받은 W/O 먼저, 출고 W/O 마지막). 반납 여지가 없는 몫은 빠진다. */
+  /** 그 LOT 을 가진 W/O 들 — 귀속 순서(가장 늦게 받은 W/O 먼저, 출고 W/O 마지막). 반납 여지가 없는 몫은 빠진다. 현장 반납이 남은 몫은 나누기가 먼저 채운다(`fieldPending`). */
   shares: ReturnShare[];
   /** 그 LOT 을 지금 가진 W/O 전부와 LOT 상한 — 반납 여지가 없어 `shares` 에서 빠진 W/O 도 있다(고른 W/O 가 남의 것인지, 왜 0 인지 가린다). */
   holderCaps: Map<bigint, Prisma.Decimal>;
-  /** 먼저 귀속될 W/O — LOT 조회가 보이는 W/O. */
+  /** 먼저 귀속될 W/O — LOT 조회가 보이는 W/O. 현장 반납이 남은 W/O 가 있으면 그 W/O(omf-all-around#514). */
   holder: Holding;
   /** 몫들을 합친 받는 상한과 남은 양 참고값(`return-room.ts`). */
   returnable: Prisma.Decimal;
@@ -82,6 +84,7 @@ export async function loadReturnLots(
     }
     const all = holdingCaps(issue, held, finalized).map(({ holding, cap }) => ({
       holding, lotCap: cap, room: rooms.get(roomKey(holding.workOrderId, lot.item.item_id)) ?? null, finalized: finalized.has(holding.workOrderId),
+      fieldPending: fieldReturnPending(issue, holding.workOrderId),
     }));
     const facts = { itemId: lot.item.item_id, decimalScale: lot.uom.decimal_scale };
     const shareRoom = shareRooms(facts, all);
@@ -91,11 +94,12 @@ export async function loadReturnLots(
       result.set(lot.lot_id, 'NOTHING_TO_RETURN');
       continue;
     }
+    const first = shares.find((share) => share.fieldPending.greaterThan(0)) ?? shares[0];
     result.set(lot.lot_id, {
       lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, statusCode: lot.status_code,
       itemId: lot.item.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name,
       uomId: lot.uom.uom_id, uomCode: lot.uom.uom_code, decimalScale: lot.uom.decimal_scale,
-      issue, shares, holderCaps: new Map(all.map((share) => [share.holding.workOrderId, share.lotCap])), holder: shares[0].holding, finalized: shares[0].finalized,
+      issue, shares, holderCaps: new Map(all.map((share) => [share.holding.workOrderId, share.lotCap])), holder: first.holding, finalized: first.finalized,
       returnable: open.reduce((acc, room) => acc.plus(room.returnable), ZERO),
       suggested: open.reduce((acc, room) => acc.plus(room.suggested), ZERO),
     });

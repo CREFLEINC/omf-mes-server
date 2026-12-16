@@ -40,6 +40,8 @@ export interface IssueCandidate {
   transfers: IssueTransfer[];
   /** 그 출고 라인에 걸린 반납 줄 합 — 귀속 W/O 마다(귀속 없음은 `workOrderId: null`). */
   returns: { workOrderId: bigint | null; qty: Prisma.Decimal }[];
+  /** 그 출고 뒤 POP 현장 반납(취소 안 된 것) 합 — W/O 마다. 창고 반납이 이 W/O 에 먼저 붙는다(omf-all-around#514). */
+  fieldReturns: { workOrderId: bigint; qty: Prisma.Decimal }[];
 }
 
 /** 넘김 한 건 — 보낸 W/O 에서 받은 W/O 로. */
@@ -117,6 +119,22 @@ export function holdingCaps(issue: WorkOrderIssue, holdings: readonly Holding[],
   });
 }
 
+function sumByWorkOrder(rows: readonly { work_order_id: bigint; qty: Prisma.Decimal | null }[]): IssueCandidate['fieldReturns'] {
+  const sums = new Map<bigint, Prisma.Decimal>();
+  for (const row of rows) sums.set(row.work_order_id, (sums.get(row.work_order_id) ?? ZERO).plus(row.qty ?? 0));
+  return [...sums].map(([workOrderId, qty]) => ({ workOrderId, qty }));
+}
+
+/**
+ * 현장 반납 중 아직 창고 반납이 붙지 않은 양 — 그 W/O 현장 반납 − 그 W/O 귀속 창고 반납(0 아래는 0).
+ * 현장 반납은 반납할 W/O 를 사람이 정한 기록이라, W/O 를 고르지 않은 창고 반납도 이 양만큼은 그 W/O 에 먼저 붙인다(omf-all-around#514).
+ */
+export function fieldReturnPending(issue: Pick<IssueCandidate, 'fieldReturns' | 'returns'>, workOrderId: bigint): Prisma.Decimal {
+  const field = issue.fieldReturns.find((row) => row.workOrderId === workOrderId)?.qty ?? ZERO;
+  const received = issue.returns.filter((row) => row.workOrderId === workOrderId).reduce((acc, row) => acc.plus(row.qty), ZERO);
+  return returnableQty(field, received);
+}
+
 /** 반납 가능 양(FR-003) — 0 아래로 내려가지 않는다. */
 export function returnableQty(heldQty: Prisma.Decimal, returned: Prisma.Decimal): Prisma.Decimal {
   const left = heldQty.minus(returned);
@@ -156,7 +174,7 @@ export async function issueCandidates(db: Db, lotIds: readonly bigint[]): Promis
       LEFT JOIN production.work_order wo ON wo.work_order_id = mir.work_order_id
      WHERE gil.lot_id = ANY(${ids}::bigint[])`;
   if (rows.length === 0) return [];
-  const [transfers, returns] = await Promise.all([
+  const [transfers, returns, fieldReturns] = await Promise.all([
     db.$queryRaw<{ lot_id: bigint; work_order_id: bigint; to_work_order_id: bigint; to_work_order_no: string; qty: Prisma.Decimal | null; created_at: Date }[]>`
       SELECT t.lot_id, t.work_order_id, t.to_work_order_id, w.work_order_no AS to_work_order_no, t.qty, t.created_at
         FROM production.work_order_close_adjustment t JOIN production.work_order w ON w.work_order_id = t.to_work_order_id
@@ -166,6 +184,9 @@ export async function issueCandidates(db: Db, lotIds: readonly bigint[]): Promis
       SELECT r.goods_issue_line_id, r.work_order_id, SUM(r.return_qty) AS qty FROM production.material_return_line r
        WHERE r.goods_issue_line_id = ANY(${rows.map((row) => row.goods_issue_line_id)}::bigint[])
        GROUP BY r.goods_issue_line_id, r.work_order_id`,
+    db.$queryRaw<{ lot_id: bigint; work_order_id: bigint; qty: Prisma.Decimal | null; created_at: Date }[]>`
+      SELECT f.lot_id, f.work_order_id, f.qty, f.created_at FROM production.work_order_close_adjustment f
+       WHERE f.lot_id = ANY(${ids}::bigint[]) AND f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL`,
   ]);
   return rows.map((row) => ({
     goodsIssueLineId: row.goods_issue_line_id, lotId: row.lot_id, issuedAt: row.issued_at,
@@ -178,5 +199,6 @@ export async function issueCandidates(db: Db, lotIds: readonly bigint[]): Promis
     })),
     returns: returns.filter((r) => r.goods_issue_line_id === row.goods_issue_line_id)
       .map((r) => ({ workOrderId: r.work_order_id, qty: new Prisma.Decimal(r.qty) })),
+    fieldReturns: sumByWorkOrder(fieldReturns.filter((f) => f.lot_id === row.lot_id && f.created_at > row.issue_created_at)),
   }));
 }

@@ -253,21 +253,29 @@ export class MaterialReturnService {
 }
 
 /**
- * 반납 수량을 가진 W/O 몫으로 나눈다 — 가장 늦게 받은 W/O 부터 그 몫(`rooms`)만큼. 나눈 양은 `used` 에 더해 같은 요청의 다음 줄이
- * 같은 W/O · 같은 품목 여지를 다시 쓰지 않게 한다. 반납 줄은 이 몫마다 하나씩 생긴다(요청 줄 하나 → 반납 줄 여럿).
+ * 반납 수량을 가진 W/O 몫으로 나눈다 — W/O 를 고르지 않았으면 먼저 현장 반납이 남은 W/O 에 그 남은 양까지(omf-all-around#514),
+ * 그다음 몫 순서(가장 늦게 받은 W/O 부터)로 그 몫(`rooms`)만큼. 나눈 양은 `used` 에 더해 같은 요청의 다음 줄이
+ * 같은 W/O · 같은 품목 여지를 다시 쓰지 않게 한다. 반납 줄은 W/O 마다 하나씩 생긴다(요청 줄 하나 → 반납 줄 여럿).
  */
-function splitByShares(
+export function splitByShares(
   qty: Prisma.Decimal, itemId: bigint, shares: readonly ReturnShare[], rooms: readonly LotRoom[], picked: boolean, used: Map<string, Prisma.Decimal>,
 ): PlannedLine['parts'] {
-  const parts: PlannedLine['parts'] = [];
+  const taken = shares.map(() => new Prisma.Decimal(0));
   let left = qty;
-  for (const [shareIndex, share] of shares.entries()) {
-    const take = Prisma.Decimal.min(left, rooms[shareIndex].returnable);
-    if (take.lessThanOrEqualTo(0)) continue;
-    parts.push({ ...attributionOf(share.holding.workOrderId, share.finalized, picked), qty: take });
+  const take = (index: number, limit: Prisma.Decimal) => {
+    const qtyTaken = Prisma.Decimal.min(left, limit, rooms[index].returnable.minus(taken[index]));
+    if (qtyTaken.lessThanOrEqualTo(0)) return;
+    taken[index] = taken[index].plus(qtyTaken);
+    left = left.minus(qtyTaken);
+  };
+  if (!picked) for (const [index, share] of shares.entries()) take(index, share.fieldPending);
+  for (const index of shares.keys()) take(index, left);
+  const parts: PlannedLine['parts'] = [];
+  for (const [index, share] of shares.entries()) {
+    if (taken[index].lessThanOrEqualTo(0)) continue;
+    parts.push({ ...attributionOf(share.holding.workOrderId, share.finalized, picked), qty: taken[index] });
     const key = roomKey(share.holding.workOrderId, itemId);
-    used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(take));
-    left = left.minus(take);
+    used.set(key, (used.get(key) ?? new Prisma.Decimal(0)).plus(taken[index]));
   }
   return parts;
 }

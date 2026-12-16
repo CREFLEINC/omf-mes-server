@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ATTRIBUTION } from './material-return.constants';
-import { IssueCandidate, attributionOf, holdingCaps, holdingsOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
+import { IssueCandidate, attributionOf, fieldReturnPending, holdingCaps, holdingsOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
 
 const D = (value: number) => new Prisma.Decimal(value);
 
@@ -9,7 +9,7 @@ function candidate(over: Partial<IssueCandidate> & Pick<IssueCandidate, 'goodsIs
   return {
     lotId: 1n, issuedAt: new Date('2026-11-27T01:00:00Z'), issueQty: D(120), uomId: 9n,
     issueStatusCode: 'POSTED', cancelled: false, requestTypeCode: 'WORK_ORDER',
-    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null, transfers: [], returns: [],
+    workOrderId: 10n, workOrderNo: 'WO-10', sourceWarehouseId: 5n, destinationLocationId: null, transfers: [], returns: [], fieldReturns: [],
     ...over,
   };
 }
@@ -123,6 +123,19 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
     it('FR-011 그 W/O 가 최종 마감이면 귀속 없음(NONE_FINALIZED · W/O null) — 고른 줄도 같다', () => {
       expect(attributionOf(10n, true, false)).toEqual({ workOrderId: null, attributionCode: ATTRIBUTION.NONE_FINALIZED });
       expect(attributionOf(10n, true, true)).toEqual({ workOrderId: null, attributionCode: ATTRIBUTION.NONE_FINALIZED });
+    });
+  });
+
+  describe('#514 현장 반납이 남은 W/O', () => {
+    it('현장 반납 − 그 W/O 귀속 창고 반납이고, 다 붙었거나 넘쳤으면 0 이다', () => {
+      const issue = candidate({
+        goodsIssueLineId: 1n,
+        fieldReturns: [{ workOrderId: 10n, qty: D(3560) }, { workOrderId: 12n, qty: D(5) }],
+        returns: [{ workOrderId: 10n, qty: D(1000) }, { workOrderId: 12n, qty: D(9) }, { workOrderId: null, qty: D(50) }],
+      });
+      expect(fieldReturnPending(issue, 10n).toNumber()).toBe(2560);
+      expect(fieldReturnPending(issue, 12n).toNumber()).toBe(0);
+      expect(fieldReturnPending(issue, 99n).toNumber()).toBe(0);
     });
   });
 });
