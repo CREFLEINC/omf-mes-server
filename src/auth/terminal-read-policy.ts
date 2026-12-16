@@ -51,6 +51,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /maintenance/tool-usages': ['POP'],
   // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
+  // 투입 미리 판정(사용자 결정 2026-12-16) — P-02-03 이 스캔 직후 부른다. 범위는 투입 POST 와 같다(W/O 공정의 「자재 투입」 · 단말 공장 LOT).
+  'GET /production/work-orders/{workOrderId}/input-check': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /mdm/items': ['POP', 'MOBILE'],
@@ -266,6 +268,11 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/work-orders/{workOrderId}/wip-candidates':
       await inputWorkOrder(request.params.workOrderId);
+      break;
+    case 'GET /production/work-orders/{workOrderId}/input-check':
+      await inputWorkOrder(request.params.workOrderId);
+      // 빠진 lotId 는 계약 검증(뒤 가드)이 400 으로 막는다.
+      if (query.lotId !== undefined) await ownLot(query.lotId);
       break;
     case 'GET /trace/lots':
       if (!nonempty(query.lotNo) && !nonempty(query.q) && positiveId(query.itemId) === null

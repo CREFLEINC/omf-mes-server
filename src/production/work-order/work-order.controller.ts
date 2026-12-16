@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -19,11 +20,13 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
+import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { InputCheckResult, checkInput } from '../material-consumption/input-check';
 import { WorkOrderClose } from './close-rules';
 import { WorkOrderMaterialRequirement, releaseMaterialPreview } from './release-material-preview';
 import { ResourceRecommendations, recommendResources } from './resource-recommendation';
@@ -247,6 +250,17 @@ export class WorkOrderController {
   @Contract('GET /production/work-orders/{workOrderId}/wip-candidates')
   wipCandidatesOf(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query() query: WipCandidateQuery) {
     return wipCandidates(this.prisma, workOrderId, query);
+  }
+
+  /** 투입 미리 판정(사용자 결정 2026-12-16) — POP 이 스캔 직후 부른다. 투입 등록과 같은 판정이고 저장하지 않는다. */
+  @Get(':workOrderId/input-check')
+  @Contract('GET /production/work-orders/{workOrderId}/input-check')
+  inputCheck(
+    @Param('workOrderId', ParseIntPipe) workOrderId: number,
+    @Query('lotId', ParseIntPipe) lotId: number,
+    @Headers('accept-language') acceptLanguage?: string,
+  ): Promise<InputCheckResult> {
+    return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage));
   }
 
   @Post(':workOrderId\\:cancel')
