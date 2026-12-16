@@ -115,6 +115,33 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 20, 0]);
   });
 
+  it('#514 보낸 W/O 에서 현장 반납했으면 LOT 스캔 반납은 그 W/O 에 붙는다 — 받은 W/O 에 반납이 잡히지 않는다', async () => {
+    const a = await fx.workOrder();
+    const b = await fx.workOrder();
+    const lot = await fx.lot('A');
+    await fx.issue(lot.lotId, 100, a.workOrderId);
+    await handOver(a, b, lot.lotId, 20);
+    // 넘긴 뒤 보낸 W/O 에서 남은 80 을 POP 현장 반납했다.
+    const stock = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot.lotId } });
+    await prisma.work_order_close_adjustment.create({ data: {
+      work_order_id: a.workOrderId, kind_code: 'FIELD_RETURN', item_id: stock.item_id, lot_id: lot.lotId, qty: 80, uom_id: stock.uom_id,
+      terminal_kind_code: 'POP', worker_id: fx.pop.workerId,
+    } });
+    expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 100]);
+
+    const received = await fx.receive([{ lotId: lot.lotId, returnQty: 80 }]).expect(201);
+    const lines = await fx.returnLines(received.body.materialReturnId);
+    expect(lines.map((line) => [line.work_order_id, Number(line.return_qty), line.attribution_code])).toEqual([
+      [a.workOrderId, 80, 'AUTO_LATEST_ISSUE'],
+    ]);
+    expect(await tally(a, lot.lotId)).toEqual([100, 0, 20, 80, 0]);
+    expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 0, 20]);
+
+    // 현장 반납 몫을 다 받은 뒤의 반납은 지금처럼 받은 W/O 부터다.
+    const after = await fx.receive([{ lotId: lot.lotId, returnQty: 5 }]).expect(201);
+    expect((await fx.returnLines(after.body.materialReturnId)).map((line) => line.work_order_id)).toEqual([b.workOrderId]);
+  });
+
   it('W/O 마다 나뉜 반납 한 건의 라벨 수량은 그 반납 줄들의 합이다 — 재고가 없을 때 마지막 줄 하나만 찍지 않는다', async () => {
     const a = await fx.workOrder();
     const b = await fx.workOrder();
