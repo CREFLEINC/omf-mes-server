@@ -39,8 +39,8 @@ export interface LotTally {
   purged?: Prisma.Decimal;
 }
 
-const ZERO = new Prisma.Decimal(0);
-const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
+export const ZERO = new Prisma.Decimal(0);
+export const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
 
 /**
  * 반영 반납 = max(현장 반납, 창고 반납 귀속) + 남은 생산 LOT 되돌림 — 같은 반납을 현장·창고가 함께 등록해도 한 번만 뺀다(FR-003 · SC-004).

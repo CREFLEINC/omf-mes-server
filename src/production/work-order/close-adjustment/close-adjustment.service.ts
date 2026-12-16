@@ -20,7 +20,7 @@ import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
-import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, remainingQty, shapeError } from './close-adjustment-rules';
+import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
 import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
@@ -53,8 +53,6 @@ export type CloseAdjustmentActor = MaterialReturnActor & { permissions?: readonl
 
 type Db = Prisma.TransactionClient;
 const MATERIAL_LOT = 'MATERIAL';
-const ZERO = new Prisma.Decimal(0);
-const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
 
 /** 등록 판정이 돌려주는 것 — 그 LOT 과 단위, 채움이면 차감 계획. */
 interface Judged {
