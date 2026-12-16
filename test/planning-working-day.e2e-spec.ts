@@ -297,7 +297,7 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       const uom = (await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'EA' } })).uom_id;
       const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: id.P } });
       co.line = (await prisma.production_line.create({ data: { plant_id: id.P, line_code: `${PREFIX}_CO`, line_name: 'CO' } })).production_line_id;
-      for (const key of ['IA', 'IB', 'IC']) {
+      for (const key of ['IA', 'IB', 'IC', 'ID']) {
         co[key] = (await prisma.item.create({ data: { item_code: `${PREFIX}_${key}`, item_name: key, item_type_code: 'FINISHED', base_uom_id: uom } })).item_id;
       }
       const equipment = (code: string, lineId: bigint) => prisma.equipment.create({
@@ -309,7 +309,7 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       // MA — 캐비티 4개 중 3개 사용(자동 분배 기준 수량의 기본값).
       co.MA = (await mold('MA', { cavity_count: 4, active_cavity_count: 3 })).mold_id;
       co.MB = (await mold('MB')).mold_id;
-      const map = (itemId: bigint, equipmentId: bigint, moldId: bigint, extra: object) => prisma.item_resource_map.create({
+      const map = (itemId: bigint, equipmentId: bigint | null, moldId: bigint, extra: object) => prisma.item_resource_map.create({
         data: { plant_id: id.P, item_id: itemId, equipment_id: equipmentId, mold_id: moldId, ...extra },
       });
       // IA — 기본(우선순위 50)이 우선순위 10 보다 앞선다.
@@ -317,7 +317,13 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       await map(co.IA, co.EQ, co.MA, { is_default: true, priority_no: 50, mold_change_minutes: 45, purge_minutes: 20 });
       // IB — 다른 라인 설비에만 걸려 있다. IC — 같은 금형 MA, 시간은 미등록.
       await map(co.IB, co.EQ_OTHER, co.MB, { is_default: true, purge_minutes: 5 });
-      await map(co.IC, co.EQ, co.MA, { is_default: true });
+      await map(co.IC, co.EQ, co.MA, {});
+      // IC — 라인 설비의 연결이 있어 설비 없는 연결은 기본이고 우선순위가 앞서도 쓰이지 않는다.
+      await map(co.IC, null, co.MB, { is_default: true, priority_no: 1, purge_minutes: 7 });
+      // ID — 설비 없는 연결뿐이다. 다른 라인 설비의 연결은 우선순위가 앞서도 쓰이지 않는다.
+      await map(co.ID, co.EQ_OTHER, co.MB, { priority_no: 1 });
+      await map(co.ID, null, co.MB, { priority_no: 10 });
+      await map(co.ID, null, co.MA, { is_default: true, priority_no: 50, mold_change_minutes: 15 });
 
       for (const [key, start, end] of [['D', '08:00:00', '20:00:00'], ['N', '20:00:00', '08:00:00']] as const) {
         co[key] = (await prisma.shift.create({
@@ -364,10 +370,10 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       await prisma.routing.deleteMany({ where: { routing_id: co.routing } });
       await prisma.process.deleteMany({ where: { process_id: co.process } });
       await prisma.shift.deleteMany({ where: { shift_id: { in: [co.D, co.N].filter(Boolean) } } });
-      await prisma.item_resource_map.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC] } } });
+      await prisma.item_resource_map.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC, co.ID] } } });
       await prisma.mold.deleteMany({ where: { mold_id: { in: [co.MA, co.MB] } } });
       await prisma.equipment.deleteMany({ where: { equipment_id: { in: [co.EQ, co.EQ_OTHER] } } });
-      await prisma.item.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC] } } });
+      await prisma.item.deleteMany({ where: { item_id: { in: [co.IA, co.IB, co.IC, co.ID] } } });
       await prisma.production_line.deleteMany({ where: { production_line_id: co.line } });
     });
 
@@ -377,6 +383,15 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       expect(response.body.items[0].changeovers).toEqual([
         { itemId: Number(co.IA), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 2700, purgeSeconds: 1200 },
         { itemId: Number(co.IB), moldId: null, cavityCount: null, activeCavityCount: null, moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: null, purgeSeconds: null },
+      ]);
+    });
+
+    it('그 라인 설비의 연결이 없으면 설비를 비운 연결의 기본 금형을 낸다 — 라인 설비의 연결이 있으면 그것이 먼저다 (사용자 2026-12-16)', async () => {
+      const response = await resolve([target({ itemIds: [Number(co.ID), Number(co.IC)] })]).expect(200);
+      expect(resultValidator()(response.body)).toBe(true);
+      expect(response.body.items[0].changeovers).toEqual([
+        { itemId: Number(co.ID), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 900, purgeSeconds: null },
         { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: null, purgeSeconds: null },
       ]);
     });

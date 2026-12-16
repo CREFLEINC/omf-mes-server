@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
+import { pairKey } from '../production-plan/resource-assign';
 
 /** 계약 `PlanningWorkingDayChangeover` — 시간은 초. 연결이 없거나 칸이 비면 null. */
 export interface Changeover {
@@ -32,7 +33,7 @@ interface LineMap {
 const lineKey = (lineId: bigint, itemId: bigint): string => `${String(lineId)}:${String(itemId)}`;
 
 /**
- * (라인 · 품목)마다 그 라인 설비에 걸린 사용 중 품목 연결 가운데 기본 → 우선순위 → id 순 첫 줄.
+ * (라인 · 품목)마다 그 라인 설비에 걸린 사용 중 품목 연결 가운데 기본 → 우선순위 → id 순 첫 줄. 없으면 설비가 빈 연결에서 같은 순서로 고른다(사용자 2026-12-16).
  * 자동 분배가 앞 칸과 «기본 금형»이 같은지 본다 — W/O 에서 바꾼 금형은 보지 않는다(안내 값 · 사용자 2026-12-02).
  */
 export async function lineMaps(
@@ -43,18 +44,25 @@ export async function lineMaps(
   const rows = wanted.length === 0 ? [] : await client.item_resource_map.findMany({
     where: {
       is_active: true,
-      OR: wanted.map((pair) => ({ plant_id: pair.plantId, item_id: { in: [...pair.itemIds] }, equipment: { production_line_id: pair.lineId } })),
+      OR: wanted.map((pair) => ({
+        plant_id: pair.plantId,
+        item_id: { in: [...pair.itemIds] },
+        OR: [{ equipment: { production_line_id: pair.lineId } }, { equipment_id: null }],
+      })),
     },
     select: {
-      item_id: true, mold_id: true, mold_change_minutes: true, purge_minutes: true,
+      plant_id: true, item_id: true, mold_id: true, mold_change_minutes: true, purge_minutes: true,
       equipment: { select: { production_line_id: true } },
       mold: { select: { cavity_count: true, active_cavity_count: true } },
     },
     orderBy: [{ is_default: 'desc' }, { priority_no: 'asc' }, { item_resource_map_id: 'asc' }],
   });
-  const first = new Map<string, LineMap>();
+  const byLine = new Map<string, LineMap>();
+  const withoutEquipment = new Map<string, LineMap>();
   for (const row of rows) {
-    const key = lineKey(row.equipment?.production_line_id as bigint, row.item_id);
+    const lineId = row.equipment?.production_line_id ?? null;
+    const first = lineId === null ? withoutEquipment : byLine;
+    const key = lineId === null ? pairKey(row.plant_id, row.item_id) : lineKey(lineId, row.item_id);
     if (first.has(key)) continue;
     first.set(key, {
       moldId: row.mold_id,
@@ -64,7 +72,11 @@ export async function lineMaps(
       purgeMinutes: row.purge_minutes,
     });
   }
-  return (lineId, itemId) => first.get(lineKey(lineId, itemId));
+  const plantOf = new Map(wanted.map((pair) => [pair.lineId, pair.plantId]));
+  return (lineId, itemId) => {
+    const plantId = plantOf.get(lineId);
+    return byLine.get(lineKey(lineId, itemId)) ?? (plantId === undefined ? undefined : withoutEquipment.get(pairKey(plantId, itemId)));
+  };
 }
 
 export function changeoverOf(itemId: bigint, map: LineMap | undefined): Changeover {
