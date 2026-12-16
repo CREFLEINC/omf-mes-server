@@ -104,9 +104,12 @@ export function shapeError(
   return null;
 }
 
-/** 현장 반납·폐기를 더하면 I-1 을 넘는가 — 넘으면 더 등록할 수 있는 양. */
-export function exceeds(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP', qty: Prisma.Decimal): Prisma.Decimal | null {
-  const available = availableQty(lot, kind);
+/**
+ * 현장 반납·폐기를 더하면 I-1 을 넘는가 — 넘으면 더 등록할 수 있는 양.
+ * `reserved` = 그 양 가운데 되돌림으로만 처리하는 몫(재공에서 바로 투입받은 생산 LOT 의 남은 되돌림 · omf-all-around#513).
+ */
+export function exceeds(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP', qty: Prisma.Decimal, reserved: Prisma.Decimal = ZERO): Prisma.Decimal | null {
+  const available = nonNegative(availableQty(lot, kind).minus(reserved));
   return qty.greaterThan(available) ? available : null;
 }
 
@@ -114,6 +117,7 @@ export const ADJUSTMENT_MESSAGES = {
   NOT_MATERIAL_LOT: '자재 LOT 이 아닙니다',
   NOT_FILLABLE_LOT: '채움은 자재 LOT 과 생산 LOT 만 받습니다',
   NOT_ISSUED: '이 W/O 로 출고된 자재 LOT 이 아닙니다',
+  IN_PROCESS_ONLY: '재공에서 바로 투입받은 반제품입니다 — 남은 양은 되돌림으로 처리하세요',
   exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
   ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
   INPUT_SCAN_OFF: '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다',

@@ -18,6 +18,7 @@ import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
+import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, exceeds, inputStateOf, remainingQty, shapeError } from './close-adjustment-rules';
 import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
@@ -52,6 +53,8 @@ export type CloseAdjustmentActor = MaterialReturnActor & { permissions?: readonl
 
 type Db = Prisma.TransactionClient;
 const MATERIAL_LOT = 'MATERIAL';
+const ZERO = new Prisma.Decimal(0);
+const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO : value);
 
 /** 등록 판정이 돌려주는 것 — 그 LOT 과 단위, 채움이면 차감 계획. */
 interface Judged {
@@ -243,7 +246,8 @@ export class CloseAdjustmentService {
     if (body.kind === ADJUSTMENT_KIND.FILL && lot.lot_type_code !== MATERIAL_LOT && lot.lot_type_code !== PRODUCTION_LOT_TYPE) {
       throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_FILLABLE_LOT));
     }
-    if (!lotReturn && body.kind !== ADJUSTMENT_KIND.FILL && lot.lot_type_code !== MATERIAL_LOT) {
+    // 창고에서 W/O 로 출고받은 반제품(생산 LOT)도 자재처럼 반납·폐기·넘김을 받는다(omf-all-around#513).
+    if (!lotReturn && body.kind !== ADJUSTMENT_KIND.FILL && lot.lot_type_code !== MATERIAL_LOT && lot.lot_type_code !== PRODUCTION_LOT_TYPE) {
       throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT));
     }
     if (body.qty !== undefined && new Prisma.Decimal(body.qty).decimalPlaces() > lot.uom.decimal_scale) {
@@ -259,8 +263,10 @@ export class CloseAdjustmentService {
     const judged = { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: lot.plant_id, issued, timezone: '' };
     // 넘겨받은 LOT 도 이 W/O 가 가진 것이다 — 출고가 없어도 반납·폐기·투입 확인·다시 넘김을 받는다.
     if (issued === undefined || issued.tally.issued.plus(issued.tally.transferredIn).lessThanOrEqualTo(0)) {
-      throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_ISSUED));
+      // 이 W/O 가 가진 적 없는 생산 LOT 은 지금처럼 「자재 LOT 이 아닙니다」.
+      throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT : ADJUSTMENT_MESSAGES.NOT_ISSUED));
     }
+    const reserved = lot.lot_type_code === PRODUCTION_LOT_TYPE ? await this.inProcessShare(db, workOrderId, lot.lot_id, issued) : ZERO;
     if (body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM) {
       if (!facts.inputScan) throw one(field('kind', ERROR_CODE.STATE_LOCKED, ADJUSTMENT_MESSAGES.INPUT_SCAN_OFF));
       if (inputStateOf(issued.tally) !== 'NONE') throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CONFIRMED, { code: 'ALREADY_CONFIRMED' });
@@ -269,18 +275,30 @@ export class CloseAdjustmentService {
     if (body.kind === ADJUSTMENT_KIND.TRANSFER) {
       // LOT 하나는 한 번에 한 곳으로만 — 살아 있는 넘김이 있으면 보낸 넘김이 0 보다 크다.
       if (issued.tally.transferredOut.greaterThan(0)) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
-      const left = remainingQty(issued.tally);
+      const left = nonNegative(remainingQty(issued.tally).minus(reserved));
       if (new Prisma.Decimal(body.qty as number).greaterThan(left)) {
         throw new ConflictException('user', TRANSFER_MESSAGES.exceeded(left.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: left.toNumber() } });
       }
       await assertTransferTarget(db, workOrderId, BigInt(body.toWorkOrderId as number), lot.item_id, lock);
       return judged;
     }
-    const available = exceeds(issued.tally, body.kind as 'FIELD_RETURN' | 'SCRAP', new Prisma.Decimal(body.qty as number));
+    const available = exceeds(issued.tally, body.kind as 'FIELD_RETURN' | 'SCRAP', new Prisma.Decimal(body.qty as number), reserved);
     if (available !== null) {
       throw new ConflictException('user', ADJUSTMENT_MESSAGES.exceeded(available.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: available.toNumber() } });
     }
     return judged;
+  }
+
+  /**
+   * 생산 LOT 가운데 재공에서 바로 투입받아 아직 되돌리지 않은 몫 — 이 몫은 되돌림으로만 처리한다.
+   * 창고 출고·받은 넘김으로 가진 몫이 없으면(재공 투입뿐) 반납·폐기·넘김 대상이 아니다(omf-all-around#513).
+   */
+  private async inProcessShare(db: Db, workOrderId: bigint, lotId: bigint, issued: IssuedLot): Promise<Prisma.Decimal> {
+    const input = (await inProcessInputLines(db, workOrderId)).filter((row) => row.lotId === lotId).reduce((sum, row) => sum.plus(row.qty), ZERO);
+    if (issued.tally.issued.plus(issued.tally.transferredIn).minus(input).lessThanOrEqualTo(0)) {
+      throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.IN_PROCESS_ONLY));
+    }
+    return nonNegative(input.minus(issued.tally.stockReturn));
   }
 
   /**

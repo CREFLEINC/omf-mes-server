@@ -6,7 +6,8 @@ import { Holding, WorkOrderIssue, holdingCaps, holdingsOf, issueCandidates, late
 import { ItemRoom, LotRoom, lotReturnRoom } from './return-room';
 import { loadItemRooms } from './return-room-load';
 
-const MATERIAL_LOT = 'MATERIAL';
+/** 반납 대상 LOT 유형 — 자재와, 창고에서 W/O 로 출고받은 반제품(생산 LOT · omf-all-around#513). */
+const RETURNABLE_LOT_TYPES = new Set(['MATERIAL', 'PRODUCTION']);
 const ZERO = new Prisma.Decimal(0);
 
 /** 그 LOT 을 가진 W/O 하나의 몫 — 반납 줄은 이 몫들로 나눠 귀속된다. */
@@ -51,8 +52,8 @@ export type ReturnLotBlock = 'NOT_FOUND' | 'NOT_RETURNABLE' | 'NOTHING_TO_RETURN
 type Db = Prisma.TransactionClient;
 
 /**
- * LOT 마다 반납 판정. `lock` 은 반납 등록 트랜잭션 안에서만 켠다 — 가진 W/O 를 `FOR SHARE` 로 읽는다(017 최종 마감과 줄 세우기). 반납 대상 = 자재 LOT 이고, 입고 상태가 정해지는 LOT 상태(정상·불량 — 적치 009 와 같은 표)이고,
- * W/O 출고 이력이 있는 것. 반제품·제품 LOT 은 반납 대상이 아니다(반제품은 018 조정). `plantId` 가 있으면 그 공장 LOT 만 본다.
+ * LOT 마다 반납 판정. `lock` 은 반납 등록 트랜잭션 안에서만 켠다 — 가진 W/O 를 `FOR SHARE` 로 읽는다(017 최종 마감과 줄 세우기). 반납 대상 = 자재 LOT 또는 생산 LOT 이고, 입고 상태가 정해지는 LOT 상태(정상·불량 — 적치 009 와 같은 표)이고,
+ * W/O 출고 이력이 있는 것 — 생산 LOT 은 창고에서 W/O 로 출고받은 것만 해당한다(재공에서 바로 투입받은 몫은 018 되돌림). 공정 반제품(WIP)·제품 LOT 은 반납 대상이 아니다. `plantId` 가 있으면 그 공장 LOT 만 본다.
  */
 export async function loadReturnLots(
   db: Db, probe: FinalCloseProbe, lotIds: readonly bigint[], plantId: bigint | null, lock = false,
@@ -69,14 +70,14 @@ export async function loadReturnLots(
   const holdings = new Map([...latest].map(([lotId, issue]) => [lotId, holdingsOf(issue)]));
   const holderIds = [...new Set([...holdings.values()].flat().map((holding) => holding.workOrderId))];
   const finalized = await probe.finalizedWorkOrders(db, holderIds, { lock });
-  const rooms = await roomsByHolder(db, lots.flatMap((lot) => (lot.lot_type_code !== MATERIAL_LOT ? [] : (holdings.get(lot.lot_id) ?? [])
+  const rooms = await roomsByHolder(db, lots.flatMap((lot) => (!RETURNABLE_LOT_TYPES.has(lot.lot_type_code) ? [] : (holdings.get(lot.lot_id) ?? [])
     .map((holding) => ({ workOrderId: holding.workOrderId, itemId: lot.item.item_id })))));
 
   const result = new Map<bigint, ReturnLotFacts | ReturnLotBlock>(lotIds.map((id) => [id, 'NOT_FOUND']));
   for (const lot of lots) {
     const issue = latest.get(lot.lot_id);
     const held = holdings.get(lot.lot_id) ?? [];
-    if (lot.lot_type_code !== MATERIAL_LOT || RECEIPT_STATUS_OF_LOT[lot.status_code] === undefined || issue === undefined) {
+    if (!RETURNABLE_LOT_TYPES.has(lot.lot_type_code) || RECEIPT_STATUS_OF_LOT[lot.status_code] === undefined || issue === undefined) {
       result.set(lot.lot_id, 'NOT_RETURNABLE');
       continue;
     }
