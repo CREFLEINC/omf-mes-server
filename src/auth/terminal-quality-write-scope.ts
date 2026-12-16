@@ -11,6 +11,8 @@ export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly
   // ⭐ P-02-14 자재 불량 등록(장부 P-52) — 기록과, 고르면 그 LOT 의 보류.
   'POST /quality/defect-records': ['POP'],
   'POST /quality/lot-holds': ['POP'],
+  // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16).
+  'POST /quality/lot-oqc-inspections': ['POP'],
 };
 
 /** POP 이 남길 수 있는 불량 기록 원천 — 자재 불량 하나다. 검사 불량은 검사 화면의 몫이다. */
@@ -23,10 +25,11 @@ export function currentTerminalQualityWorkerId(request: Request): bigint | undef
 }
 
 /**
- * POP 쓰기 범위. 셋 다 **사번 헤더가 단말 공장의 재직 작업자**여야 하고 그 작업자가 기록 주체다.
+ * POP 쓰기 범위. 넷 다 **사번 헤더가 단말 공장의 재직 작업자**여야 하고 그 작업자가 기록 주체다.
  * - 검사 결과: 이 단말 공정의 W/O 의뢰(PQC) 또는 단말 공장의 OQC 의뢰(P-04-06 · 장부 P-80)
  * - 불량 기록(P-02-14): 자재 불량 원천 · 단말 공장의 LOT
  * - LOT 보류(P-02-14): 보류할 LOT 이 전부 단말 공장의 것
+ * - 생산 창고 OQC(P-04-11): 판정할 LOT 이 단말 공장의 것
  */
 export async function assertTerminalQualityWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
@@ -64,7 +67,8 @@ async function assertOwnTarget(
   }
   // POP 자재 불량은 W/O·공정·원천을 서버가 투입 기록에서 채운다 — 단말이 다른 공장·다른 문서를 가리키지 못하게 칸 자체를 받지 않는다(#108 리뷰 m1).
   if (key === 'POST /quality/defect-records' && POP_SERVER_FILLED_FIELDS.some((name) => body[name] != null)) throw denied();
-  const lotIds = key === 'POST /quality/defect-records'
+  const lotIds = key === 'POST /quality/lot-oqc-inspections' ? [positiveId(body.lotId)]
+    : key === 'POST /quality/defect-records'
     ? (body.sourceCode === POP_DEFECT_SOURCE ? [positiveId(body.lotId)] : [null])
     : (Array.isArray(body.lots) ? body.lots : [null]).map((ref) =>
       positiveId((ref as Record<string, unknown> | null)?.lotId));
