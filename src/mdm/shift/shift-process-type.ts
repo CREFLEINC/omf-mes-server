@@ -26,6 +26,15 @@ export function shiftsForProcessTypesWhere(processTypeCodes: readonly string[]):
   return codes.length === 0 ? {} : { OR: codes.map(shiftsForProcessTypeWhere) };
 }
 
+/** 한 공장의 사용 중 교대에서 고른다 — `shiftsForProcessTypesWhere` 와 같은 규칙을 이미 읽은 행에 쓴다. 차례는 그대로 둔다. */
+export function shiftsForProcessTypes<T extends { process_type_code: string | null }>(plantShifts: readonly T[], processTypeCodes: readonly string[]): T[] {
+  if (processTypeCodes.length === 0) return [...plantShifts];
+  const typed = new Set(plantShifts.flatMap((shift) => (shift.process_type_code === null ? [] : [shift.process_type_code])));
+  const wanted = new Set(processTypeCodes);
+  const commonWanted = processTypeCodes.some((code) => !typed.has(code));
+  return plantShifts.filter((shift) => (shift.process_type_code === null ? commonWanted : wanted.has(shift.process_type_code)));
+}
+
 const DAY_SECONDS = 24 * 60 * 60;
 
 function seconds(time: string): number {
