@@ -25,6 +25,7 @@ import { PrismaService } from '../../prisma/prisma.service';
  */
 /** 공정 목록 조건 — 마스터 공통 조건에 사용 여부(`isActive`) · 공정 유형(`processTypeCode`)을 더한다(omf-all-around#231). */
 export interface ProcessQuery extends ReferenceQuery {
+  plantId?: number;
   isActive?: boolean;
   processTypeCode?: string;
 }
@@ -55,6 +56,7 @@ export const PROCESS_REFERRERS: readonly Referrer[] = [
 /** 계약 `Process` 와 동형. */
 interface ProcessView {
   processId: number;
+  plantId: number;
   processCode: string;
   processName: string;
   nameVi: string | null;
@@ -64,6 +66,7 @@ interface ProcessView {
 
 /** 계약 `ProcessCreate`·`ProcessUpdate` — 같은 칸. `isActive` 는 받지 않는다. */
 export interface ProcessWrite {
+  plantId: number;
   processCode: string;
   processName: string;
   /** 생략 = 유지(등록은 비움), null·빈 글 = 비움. */
@@ -100,6 +103,7 @@ export class ProcessService {
     // 사용 여부 라벨(omf-all-around#231) — 주면 그 값만. `includeInactive` 의 기본(쓰는 것만)보다 앞선다.
     if (query.isActive !== undefined) where.is_active = query.isActive;
     if (query.processTypeCode) where.process_type_code = query.processTypeCode;
+    if (query.plantId !== undefined) where.plant_id = query.plantId;
     const [rows, total] = await Promise.all([
       this.prisma.process.findMany({
         where,
@@ -167,10 +171,12 @@ export class ProcessService {
 
   async create(input: ProcessWrite): Promise<ProcessView> {
     await this.assertProcessType(input.processTypeCode);
-    await this.assertCodeFree(input.processCode, null);
+    await this.assertPlant(input.plantId);
+    await this.assertCodeFree(input.plantId, input.processCode, null);
     return view(
       await this.prisma.process.create({
         data: {
+          plant_id: input.plantId,
           process_code: input.processCode,
           process_name: input.processName,
           process_type_code: input.processTypeCode,
@@ -184,25 +190,31 @@ export class ProcessService {
     await this.assertProcessType(input.processTypeCode);
     const current = await this.get(processId);
 
-    if (input.processCode !== current.process.processCode) {
-      // 공유계약 B-4 — 참조가 있으면 코드를 못 바꾼다. 「업무 규칙 위반은 409 가 아니라 400」(계약).
-      if (!current.editability.codeEditable) {
-        throw new ContractException(HttpStatus.BAD_REQUEST, [
-          {
-            scope: 'field',
-            field: 'processCode',
-            code: ERROR_CODE.STATE_LOCKED,
-            message: `이 공정을 가리키는 행이 ${current.editability.referenceCount}건 있어 코드를 바꿀 수 없습니다.`,
-          },
-        ]);
-      }
-      await this.assertCodeFree(input.processCode, processId);
+    // 공유계약 B-4 — 참조가 있으면 코드·공장을 못 바꾼다. 「업무 규칙 위반은 409 가 아니라 400」(계약).
+    // 공장을 옮기면 그 공정을 건 설비·단말이 남의 공장 공정을 쥔다(사용자 결정 2026-12-16).
+    const moved = input.plantId !== current.process.plantId;
+    const locked = (['processCode', 'plantId'] as const).filter((name) =>
+      name === 'plantId' ? moved : input.processCode !== current.process.processCode,
+    );
+    if (locked.length > 0 && !current.editability.codeEditable) {
+      throw new ContractException(
+        HttpStatus.BAD_REQUEST,
+        locked.map((name) => ({
+          scope: 'field' as const,
+          field: name,
+          code: ERROR_CODE.STATE_LOCKED,
+          message: `이 공정을 가리키는 행이 ${current.editability.referenceCount}건 있어 ${name === 'plantId' ? '공장' : '코드'}을 바꿀 수 없습니다.`,
+        })),
+      );
     }
+    if (moved) await this.assertPlant(input.plantId);
+    if (locked.length > 0) await this.assertCodeFree(input.plantId, input.processCode, processId);
 
     const updated = await this.prisma.process.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
       where: { process_id: processId, version_no: version },
       data: {
+        plant_id: input.plantId,
         process_code: input.processCode,
         process_name: input.processName,
         process_type_code: input.processTypeCode,
@@ -230,11 +242,18 @@ export class ProcessService {
     ]);
   }
 
-  /** `process_code` 는 전역 유일 — 「중복이면 400」(계약). */
-  private async assertCodeFree(processCode: string, self: number | null): Promise<void> {
-    // 공장별 유일(uq_process_plant_code)로 바뀌었지만 이 API 는 아직 공장을 받지 않는다 — 다음 PR 까지 전역으로 본다.
-    const taken = await this.prisma.process.findFirst({
-      where: { process_code: processCode },
+  private async assertPlant(plantId: number): Promise<void> {
+    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { plant_id: true } });
+    if (plant !== null) return;
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      { scope: 'field', field: 'plantId', code: ERROR_CODE.INVALID, message: '없는 공장입니다.' },
+    ]);
+  }
+
+  /** `process_code` 는 공장 안에서 유일 — 두 공장이 같은 코드(예: IQC)를 쓴다(사용자 결정 2026-12-16). 「중복이면 400」(계약). */
+  private async assertCodeFree(plantId: number, processCode: string, self: number | null): Promise<void> {
+    const taken = await this.prisma.process.findUnique({
+      where: { plant_id_process_code: { plant_id: plantId, process_code: processCode } },
       select: { process_id: true },
     });
     if (!taken || (self !== null && Number(taken.process_id) === self)) return;
@@ -243,8 +262,8 @@ export class ProcessService {
         scope: 'field',
         field: 'processCode',
         code: ERROR_CODE.UNIQUE_VIOLATION,
-        uniqueScope: ['processCode'],
-        message: '이미 있는 공정 코드입니다.',
+        uniqueScope: ['plantId', 'processCode'],
+        message: '이 공장에 이미 있는 공정 코드입니다.',
       },
     ]);
   }
@@ -264,6 +283,8 @@ export class ProcessService {
 function view(row: ProcessRow): ProcessView {
   return {
     processId: Number(row.process_id),
+    // 다음 릴리스에서 NOT NULL 을 건다 — 그 전에 옛 코드가 넣은 공장 없는 공정은 0 으로 보인다.
+    plantId: Number(row.plant_id ?? 0),
     processCode: row.process_code,
     processName: row.process_name,
     nameVi: row.name_vi,
