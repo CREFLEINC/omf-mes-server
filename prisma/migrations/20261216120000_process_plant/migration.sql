@@ -34,12 +34,6 @@ BEGIN
   UPDATE mdm.process SET plant_id = pl11 WHERE plant_id IS NULL;
 END $$;
 
--- 「어디서든 사용 가능」 단말은 이제 자기 공장 공정만 갖는다.
-DELETE FROM mdm.terminal_process tp
- USING mdm.terminal t, mdm.process p
- WHERE t.terminal_id = tp.terminal_id AND p.process_id = tp.process_id
-   AND t.is_any_process AND p.plant_id <> t.plant_id;
-
 ALTER TABLE mdm.process DROP CONSTRAINT process_process_code_key;
 ALTER TABLE mdm.process ADD CONSTRAINT uq_process_plant_code UNIQUE (plant_id, process_code);
 
@@ -51,3 +45,35 @@ SELECT pl.plant_id, src.process_code, src.process_name, src.name_vi, src.process
  CROSS JOIN (SELECT DISTINCT ON (process_code) process_code, process_name, name_vi, process_type_code
                FROM mdm.process WHERE process_code IN ('IQC', 'OQC') ORDER BY process_code, process_id) src
  WHERE NOT EXISTS (SELECT 1 FROM mdm.process p WHERE p.plant_id = pl.plant_id AND p.process_code = src.process_code);
+
+-- 「어디서든 사용 가능」 단말(omf-all-around#402)은 이제 자기 공장 공정만 갖는다.
+-- 새 공정·공장을 옮긴 공정을 그 공장의 단말에만 붙인다(공장이 빈 공정은 NOT NULL 전까지 모두에 붙인다).
+CREATE OR REPLACE FUNCTION mdm.assign_process_to_any_process_terminals() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    DELETE FROM mdm.terminal_process tp
+     USING mdm.terminal t
+     WHERE tp.process_id = NEW.process_id AND t.terminal_id = tp.terminal_id
+       AND t.is_any_process AND t.plant_id <> NEW.plant_id;
+  END IF;
+  INSERT INTO mdm.terminal_process (terminal_id, process_id,
+    can_start_work, can_complete_work, can_input_material, can_input_result, can_input_inspection,
+    can_print_label, can_cancel_input, can_return_material, can_close_work_order, created_by)
+  SELECT t.terminal_id, NEW.process_id, true, true, true, true, true, true, true, true, true, NEW.created_by
+    FROM mdm.terminal t
+   WHERE t.is_any_process AND (NEW.plant_id IS NULL OR t.plant_id = NEW.plant_id)
+  ON CONFLICT (terminal_id, process_id) DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER trg_process_any_process_terminals ON mdm.process;
+CREATE TRIGGER trg_process_any_process_terminals
+  AFTER INSERT OR UPDATE OF plant_id ON mdm.process
+  FOR EACH ROW EXECUTE FUNCTION mdm.assign_process_to_any_process_terminals();
+
+-- 위 IQC·OQC 베끼기까지 마친 뒤 다른 공장 공정 줄을 걷는다 — 베낀 공정은 옛 트리거가 모든 「어디서든」 단말에 붙였다.
+DELETE FROM mdm.terminal_process tp
+ USING mdm.terminal t, mdm.process p
+ WHERE t.terminal_id = tp.terminal_id AND p.process_id = tp.process_id
+   AND t.is_any_process AND p.plant_id <> t.plant_id;
