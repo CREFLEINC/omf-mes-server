@@ -64,7 +64,7 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     await decide(created.body.approvalRequestId, 'approve');
 
     const posted = await detail(created.body.stockDirectRegistrationId);
-    expect(posted.statusCode).toBe('POSTED');
+    expect(posted).toMatchObject({ statusCode: 'POSTED', locationCode: `${PREFIX}-LOC`, locationAliasName: '직접등록A열' });
     expect(posted.lotNo).toEqual(expect.any(String));
 
     const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(posted.lotId) } });
@@ -258,7 +258,7 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
       },
     });
     const location = await prisma.location.create({
-      data: { warehouse_id: warehouse.warehouse_id, location_code: `${PREFIX}-LOC`, location_name: '직접등록검사위치', location_type_code: 'BIN' },
+      data: { warehouse_id: warehouse.warehouse_id, location_code: `${PREFIX}-LOC`, location_name: '직접등록검사위치', alias_name: '직접등록A열', location_type_code: 'BIN' },
     });
     plantId = plant.plant_id;
     businessUnitId = unit.business_unit_id;

@@ -19812,6 +19812,14 @@
        "null"
       ]
      },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "사출 원자재 A열",
+      "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없거나 위치가 없으면(반제품 WIP) null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
+     },
      "targetRoutingOperationId": {
       "type": [
        "integer",
@@ -24325,6 +24333,15 @@
       "example": "A구역 01열 03단",
       "description": "화면이 보이는 값. ⛔ 이 값이 있으므로 GET /mdm/locations/{locationId} 를 부르지 않는다. groupBy 가 LOCATION 이 아니거나 축이 접힌 줄에서는 비어 온다 — locationId·locationCode 와 같은 조건이다. 근거: M-01-04 §3 · W-01-07 §3"
      },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "사출 원자재 A열",
+      "description": "위치 별칭(Location.aliasName) — 별칭이 없거나 축이 접힌 줄이면 null(locationId · locationCode 와 같은 조건). 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16",
+      "readOnly": true
+     },
      "inboundLotId": {
       "type": [
        "integer",
@@ -25812,6 +25829,14 @@
           "type": "string",
           "example": "FG-A-01"
          },
+         "locationAliasName": {
+          "type": [
+           "string",
+           "null"
+          ],
+          "example": "사출 원자재 A열",
+          "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없으면 null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
+         },
          "warehouseCode": {
           "type": "string",
           "example": "FG"
@@ -25824,6 +25849,7 @@
         "required": [
          "locationId",
          "locationCode",
+         "locationAliasName",
          "warehouseCode",
          "warehouseName"
         ],
@@ -27375,6 +27401,7 @@
        "required": [
         "lotNo",
         "locationCode",
+        "locationAliasName",
         "qty",
         "recommended",
         "issued"
@@ -27385,6 +27412,14 @@
         },
         "locationCode": {
          "type": "string"
+        },
+        "locationAliasName": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "example": "사출 원자재 A열",
+         "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없으면 null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
         },
         "qty": {
          "type": "number"
@@ -35733,7 +35768,8 @@
       "required": [
        "locationId",
        "code",
-       "name"
+       "name",
+       "aliasName"
       ],
       "properties": {
        "locationId": {
@@ -35745,6 +35781,14 @@
        },
        "name": {
         "type": "string"
+       },
+       "aliasName": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "example": "사출 원자재 A열",
+        "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없으면 null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
        }
       }
      },
@@ -36052,7 +36096,8 @@
          "required": [
           "locationId",
           "code",
-          "name"
+          "name",
+          "aliasName"
          ],
          "properties": {
           "locationId": {
@@ -36064,6 +36109,14 @@
           },
           "name": {
            "type": "string"
+          },
+          "aliasName": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "example": "사출 원자재 A열",
+           "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없으면 null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
           }
          }
         },

@@ -349,9 +349,12 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
       const wo = await shortage();
       const b5 = await fx.materialLot('B');
       await fx.stock(b5.lotId, 30);
+      const place = await prisma.location.update({ where: { location_id: fx.ids.gLocation }, data: { alias_name: '마감조정A열' } });
       const filled = await adjust(wo.workOrderId, { kind: 'FILL', lotId: Number(b5.lotId), qty: 6 }).expect(201);
       expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}/close-adjustments', 201)(filled.body)).toBe(true);
-      expect(filled.body).toMatchObject({ kind: 'FILL', qty: 6, stockPosted: true, stockLocationName: expect.any(String) });
+      expect(filled.body).toMatchObject({
+        kind: 'FILL', qty: 6, stockPosted: true, stockLocationName: place.location_name, stockLocationCode: place.location_code, stockLocationAliasName: '마감조정A열',
+      });
       expect(await fx.onHand(b5.lotId)).toBe(24);
       const [line] = await ledger(b5.lotId);
       expect(line.inventory_transaction).toMatchObject({

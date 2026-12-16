@@ -18723,6 +18723,16 @@
       "type": "string",
       "description": "채움 차감이면 줄인 위치 이름(여러 행이면 첫 행) · 되돌림이면 재고가 선 위치 이름(창고로 넣었으면 그 입고 위치, 아니면 재공 위치)"
      },
+     "stockLocationCode": {
+      "type": "string",
+      "example": "A-01-03",
+      "description": "stockLocationName 과 같은 위치의 코드 — stockLocationName 이 있을 때만 키가 있다. 근거: 사용자 결정 2026-12-16"
+     },
+     "stockLocationAliasName": {
+      "type": "string",
+      "example": "사출 원자재 A열",
+      "description": "stockLocationName 과 같은 위치의 별칭(Location.aliasName) — 별칭이 없으면 키가 없다. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
+     },
      "destination": {
       "type": "string",
       "enum": [

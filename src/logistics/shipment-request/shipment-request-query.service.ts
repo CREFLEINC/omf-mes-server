@@ -271,7 +271,7 @@ export class ShipmentRequestQueryService {
       include: {
         lot: { select: { lot_no: true } },
         warehouse: { select: { warehouse_code: true, warehouse_name: true } },
-        location: { select: { location_code: true, system_role_code: true } },
+        location: { select: { location_code: true, alias_name: true, system_role_code: true } },
       },
       orderBy: { inventory_reservation_id: 'asc' },
     });

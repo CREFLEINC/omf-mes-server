@@ -41,7 +41,7 @@ export type ShipmentPickRow = Prisma.inventory_reservationGetPayload<{
   include: {
     lot: { select: { lot_no: true } };
     warehouse: { select: { warehouse_code: true; warehouse_name: true } };
-    location: { select: { location_code: true; system_role_code: true } };
+    location: { select: { location_code: true; alias_name: true; system_role_code: true } };
   };
 }>;
 
@@ -182,6 +182,7 @@ export interface ShipmentLotPortionView {
   warehouseName: string;
   locationId: number | null;
   locationCode: string | null;
+  locationAliasName: string | null;
   /** 위치의 시스템 역할 — `PUTAWAY_STAGING` 이면 적치 대기 자리(화면 「적치 대기」). 보통 자리는 null. */
   locationSystemRoleCode: string | null;
   qty: number;
@@ -491,6 +492,7 @@ export function shipmentRequestLotView(
       warehouseName: pick.warehouse.warehouse_name,
       locationId: pick.location_id === null ? null : Number(pick.location_id),
       locationCode: pick.location?.location_code ?? null,
+      locationAliasName: pick.location?.alias_name ?? null,
       locationSystemRoleCode: pick.location?.system_role_code ?? null,
       qty,
     });

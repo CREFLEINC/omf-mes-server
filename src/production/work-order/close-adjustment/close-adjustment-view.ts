@@ -2,6 +2,10 @@ import { Prisma } from '@prisma/client';
 
 import { CLOSE_ADJUSTMENT_DOCUMENT, SCRAP_REASON_GROUP } from './close-adjustment.constants';
 
+/** 재고가 선 위치 — 화면이 「별칭 (위치코드)」로 보인다. */
+interface StockLocation { location_code: string; location_name: string; alias_name: string | null }
+const STOCK_LOCATION = { select: { location_code: true, location_name: true, alias_name: true } } as const;
+
 /** 기록 한 줄을 읽을 때 붙이는 이름(LOT·품목·단위·계정·작업자). */
 export interface CloseAdjustmentNames {
   lots: ReadonlyMap<bigint, { lotNo: string; itemCode: string; itemName: string; uomCode: string }>;
@@ -9,10 +13,10 @@ export interface CloseAdjustmentNames {
   workers: ReadonlyMap<bigint, string>;
   /** 단말 등록 기록 → 그 단말 코드(등록 감사 기록). */
   terminals: ReadonlyMap<bigint, string>;
-  /** 채움 차감 원장 → 줄인 위치 이름(첫 줄). 되돌림 원장은 돌아간 재공 위치 이름. */
-  stockLocations: ReadonlyMap<bigint, string>;
-  /** 창고로 넣은 되돌림 기록 → 그 제품 입고 전표 번호와 입고 위치 이름. */
-  receipts: ReadonlyMap<bigint, { no: string; locationName: string | undefined }>;
+  /** 채움 차감 원장 → 줄인 위치(첫 줄). 되돌림 원장은 돌아간 재공 위치. */
+  stockLocations: ReadonlyMap<bigint, StockLocation>;
+  /** 창고로 넣은 되돌림 기록 → 그 제품 입고 전표 번호와 입고 위치. */
+  receipts: ReadonlyMap<bigint, { no: string; location: StockLocation | undefined }>;
   /** 보낸 W/O · 받은 W/O 번호. */
   workOrders: ReadonlyMap<bigint, string>;
   /** 폐기 사유 코드 → 코드 이름(SCRAP_REASON). */
@@ -27,7 +31,7 @@ export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
   const lot = names.lots.get(row.lot_id);
   const opt = <T>(key: string, value: T | null | undefined) => (value === null || value === undefined ? {} : { [key]: value });
   const receipt = names.receipts.get(row.work_order_close_adjustment_id);
-  const stockLocation = row.inventory_transaction_id === null ? null : receipt?.locationName ?? names.stockLocations.get(row.inventory_transaction_id);
+  const stockLocation = row.inventory_transaction_id === null ? null : receipt?.location ?? names.stockLocations.get(row.inventory_transaction_id);
   return {
     adjustmentId: Number(row.work_order_close_adjustment_id),
     workOrderId: Number(row.work_order_id),
@@ -47,7 +51,9 @@ export function closeAdjustmentView(row: Row, names: CloseAdjustmentNames) {
     ...opt('reasonCode', row.reason_code),
     ...opt('reasonName', row.reason_code === null ? null : names.scrapReasons.get(row.reason_code) ?? row.reason_code),
     ...opt('stockPosted', row.stock_posted),
-    ...opt('stockLocationName', stockLocation),
+    ...opt('stockLocationName', stockLocation?.location_name),
+    ...opt('stockLocationCode', stockLocation?.location_code),
+    ...opt('stockLocationAliasName', stockLocation?.alias_name),
     ...opt('destination', row.kind_code !== LOT_RETURN ? null : receipt === undefined ? 'IN_PROCESS' : 'WAREHOUSE'),
     ...opt('goodsReceiptNo', receipt?.no),
     ...opt('terminalKindCode', row.terminal_kind_code),
@@ -84,23 +90,23 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
       where: { OR: postings }, orderBy: { line_no: 'asc' },
       select: {
         inventory_transaction_id: true,
-        location_inventory_transaction_line_from_location_idTolocation: { select: { location_name: true } },
-        location_inventory_transaction_line_to_location_idTolocation: { select: { location_name: true } },
+        location_inventory_transaction_line_from_location_idTolocation: STOCK_LOCATION,
+        location_inventory_transaction_line_to_location_idTolocation: STOCK_LOCATION,
       },
     }),
     returnIds.length === 0 ? [] : db.goods_receipt.findMany({
       where: { source_document_type_code: CLOSE_ADJUSTMENT_DOCUMENT, source_document_id: { in: returnIds } },
-      select: { source_document_id: true, goods_receipt_no: true, goods_receipt_line: { select: { location: { select: { location_name: true } } }, take: 1 } },
+      select: { source_document_id: true, goods_receipt_no: true, goods_receipt_line: { select: { location: STOCK_LOCATION }, take: 1 } },
     }),
     db.work_order.findMany({ where: { work_order_id: { in: workOrderIds } }, select: { work_order_id: true, work_order_no: true } }),
     reasonCodes.length === 0 ? [] : db.code_value.findMany({
       where: { code_group: { group_code: SCRAP_REASON_GROUP }, code: { in: reasonCodes } }, select: { code: true, code_name: true },
     }),
   ]);
-  const stockLocations = new Map<bigint, string>();
+  const stockLocations = new Map<bigint, StockLocation>();
   for (const line of ledger) {
-    const name = (line.location_inventory_transaction_line_from_location_idTolocation ?? line.location_inventory_transaction_line_to_location_idTolocation)?.location_name;
-    if (name !== undefined && !stockLocations.has(line.inventory_transaction_id)) stockLocations.set(line.inventory_transaction_id, name);
+    const location = line.location_inventory_transaction_line_from_location_idTolocation ?? line.location_inventory_transaction_line_to_location_idTolocation;
+    if (location !== null && !stockLocations.has(line.inventory_transaction_id)) stockLocations.set(line.inventory_transaction_id, location);
   }
   const codes = new Map((audits.length === 0 ? [] : await db.terminal.findMany({
     where: { terminal_id: { in: audits.map((row) => row.terminal_id as bigint) } }, select: { terminal_id: true, terminal_code: true },
@@ -116,6 +122,6 @@ export async function loadCloseAdjustmentNames(db: Prisma.TransactionClient, row
     stockLocations,
     workOrders: new Map(workOrders.map((row) => [row.work_order_id, row.work_order_no])),
     scrapReasons: new Map(reasons.map((row) => [row.code, row.code_name])),
-    receipts: new Map(receipts.map((row) => [row.source_document_id as bigint, { no: row.goods_receipt_no, locationName: row.goods_receipt_line[0]?.location.location_name }])),
+    receipts: new Map(receipts.map((row) => [row.source_document_id as bigint, { no: row.goods_receipt_no, location: row.goods_receipt_line[0]?.location }])),
   };
 }

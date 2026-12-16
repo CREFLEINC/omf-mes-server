@@ -123,13 +123,14 @@ describe('출하 공정 단순화 — 시안 표시 칸 (e2e)', () => {
     it('R-2·Q2 적치 대기 자리 몫은 위치 역할(PUTAWAY_STAGING)이 실리고 보통 자리는 null 이다', async () => {
       const made = await f.request([{ allocated: 100 }]);
       const lot = await lotWithStaging(20, 10);
+      await prisma.location.update({ where: { location_id: f.ids.loc1a }, data: { alias_name: '출하A열' } });
 
       const picked = await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
 
       const portions = picked.body.pickedLot.portions as PortionBody[];
       expect(portions).toEqual(expect.arrayContaining([
-        expect.objectContaining({ locationId: Number(f.ids.loc1a), locationSystemRoleCode: null, qty: 20 }),
-        expect.objectContaining({ locationId: Number(staging), locationSystemRoleCode: 'PUTAWAY_STAGING', qty: 10 }),
+        expect.objectContaining({ locationId: Number(f.ids.loc1a), locationAliasName: '출하A열', locationSystemRoleCode: null, qty: 20 }),
+        expect.objectContaining({ locationId: Number(staging), locationAliasName: null, locationSystemRoleCode: 'PUTAWAY_STAGING', qty: 10 }),
       ]));
       expect((await detailOf(made)).lines[0].lots[0].portions).toHaveLength(2);
     });

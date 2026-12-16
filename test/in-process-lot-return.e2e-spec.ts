@@ -77,9 +77,13 @@ describe('재공 재고 — 남은 생산 LOT 되돌림 (e2e)', () => {
     await fx.result(workOrderId, product, 10, AT(5)).expect(201);
     expect((await fx.close(workOrderId)).status).toBe(200);
 
+    const place = await prisma.location.update({ where: { location_id: fx.wip.ids.location }, data: { alias_name: '되돌림A열' } });
     const created = await giveBack(workOrderId, lot, 3, null).expect(201);
 
-    expect(created.body).toMatchObject({ kind: 'PRODUCTION_LOT_RETURN', qty: 3, destination: 'WAREHOUSE' });
+    // 위치 칸은 재공이 아니라 제품 입고 전표의 위치다.
+    expect(created.body).toMatchObject({
+      kind: 'PRODUCTION_LOT_RETURN', qty: 3, destination: 'WAREHOUSE', stockLocationCode: place.location_code, stockLocationAliasName: '되돌림A열',
+    });
     expect(await stockOf(lot.lotId)).toEqual([0, 3]);
     // 재공으로 돌아온 원장(원천 = 이 조정) 다음에, 재공에서 창고로 옮긴 제품 입고 전표(원천 = 이 조정 · 적치 지시 없음)가 선다.
     const [ledger] = await ledgerOf(created.body.adjustmentId);

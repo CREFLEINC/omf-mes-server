@@ -39,6 +39,7 @@ interface BalanceRow {
   locationId: number | null;
   locationCode: string | null;
   locationName: string | null;
+  locationAliasName: string | null;
   legalEntityId: number | null;
   onHandQty: number;
   availableQty: number;
@@ -144,13 +145,13 @@ describe('재고 잔액 (e2e)', () => {
     expect(body.items[0].onHandQty).toBe(20);
     // 접힌 축은 값이 하나일 때만 싣는다 — 창고 · 위치는 둘(A · B)이라 비고, 법인 · 품질은 하나라 실린다.
     expect(body.items[0]).toMatchObject({
-      warehouseId: null, warehouseName: null, locationId: null, locationCode: null, locationName: null,
+      warehouseId: null, warehouseName: null, locationId: null, locationCode: null, locationName: null, locationAliasName: null,
       legalEntityId: expect.any(Number), qualityStatusCode: 'NORMAL',
     });
     const inA = await list(`itemId=${itemId}&warehouseId=${hereA.warehouseId}`);
     expect(inA.items[0]).toMatchObject({
       warehouseId: hereA.warehouseId, warehouseName: '잔액검사창고A', locationId: hereA.locationId, locationCode: `${PREFIX}-LOCA`,
-      locationName: '잔액검사위치A', lotId: null, lotNo: null, onHandQty: 14,
+      locationName: '잔액검사위치A', locationAliasName: '잔액검사A열', lotId: null, lotNo: null, onHandQty: 14,
     });
   });
 
@@ -167,6 +168,8 @@ describe('재고 잔액 (e2e)', () => {
     const warehouses = body.items.map((r) => r.warehouseId);
     expect(new Set(warehouses)).toEqual(new Set([hereA.warehouseId, hereB.warehouseId]));
     expect(body.items.every((r) => r.locationCode !== null)).toBe(true);
+    // 별칭이 없는 위치는 null 이다 — 화면은 위치코드만 보인다.
+    expect(new Map(body.items.map((r) => [r.warehouseId, r.locationAliasName]))).toEqual(new Map([[hereA.warehouseId, '잔액검사A열'], [hereB.warehouseId, null]]));
   });
 
   it('⭐ 품목 유형으로 거르면 목록 · 요약이 함께 걸러진다', async () => {
@@ -569,6 +572,7 @@ describe('재고 잔액 (e2e)', () => {
         warehouse_id: warehouse.warehouse_id,
         location_code: `${PREFIX}-LOC${suffix}`,
         location_name: `잔액검사위치${suffix}`,
+        alias_name: suffix === 'A' ? '잔액검사A열' : null,
         location_type_code: 'BIN',
       },
     });

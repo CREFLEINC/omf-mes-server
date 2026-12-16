@@ -158,7 +158,7 @@ describe('피처 015 계보 (e2e)', () => {
       const rows = body.endRows as Body[];
       expect(rows.map((row) => [short(row.lot.lotNo), row.fate])).toEqual([['P2', 'IN_STOCK'], ['P3', 'SHIPPED'], ['P4', 'IN_STOCK'], ['P4-S1', 'SHIPPED']]);
       expect(rows[0]).toMatchObject({ producedQty: 20, shipments: [], viaWorkOrders: [fx.no('WO-1')],
-        stock: [{ warehouse: { code: `${PREFIX}-P-WH` }, location: { code: `${PREFIX}-P-LOC` }, qty: 20 }] });
+        stock: [{ warehouse: { code: `${PREFIX}-P-WH` }, location: { code: `${PREFIX}-P-LOC`, aliasName: `추적별칭${PREFIX}-P` }, qty: 20 }] });
       expect(rows[1]).toMatchObject({ viaWorkOrders: [fx.no('WO-2')], stock: [],
         shipments: [{ shipmentNo: fx.no('SH-1'), customer: { code: `${PREFIX}-CUS-X` }, shippedAt: at(DAY, 12).toISOString(), qty: 20 }] });
       // 분리 자식은 W/O 를 원래 LOT 에서 잇는다 — 원래 LOT P4 는 남은 재고가 있어 함께 선다.
@@ -206,7 +206,7 @@ describe('피처 015 계보 (e2e)', () => {
       const stock = (body.nodes as Body[]).find((node) => node.kind === 'STOCK');
       expect(stock).toMatchObject({
         warehouse: { warehouseId: Number(fx.ids.plantWarehouse), code: `${PREFIX}-P-WH`, name: `추적창고${PREFIX}-P` },
-        location: { locationId: Number(fx.ids.plantLocation), code: `${PREFIX}-P-LOC`, name: `추적위치${PREFIX}-P` }, qty: 100,
+        location: { locationId: Number(fx.ids.plantLocation), code: `${PREFIX}-P-LOC`, name: `추적위치${PREFIX}-P`, aliasName: `추적별칭${PREFIX}-P` }, qty: 100,
       });
     });
 

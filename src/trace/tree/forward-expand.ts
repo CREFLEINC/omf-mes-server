@@ -122,9 +122,9 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
 /** 지금 재고 — LOT·위치마다 한 항목(`K:LOT:위치`). 정방향 끝 LOT 의 행방(R-3)과 투입 전 LOT 의 현재 위치(US1-4). */
 export async function stockRows(prisma: PrismaService, lots: bigint[]): Promise<{ lotId: bigint; qty: number; node: TraceOtherNode }[]> {
   const rows = await prisma.$queryRawUnsafe<{
-    lot_id: bigint; warehouse_id: bigint; warehouse_code: string; warehouse_name: string; location_id: bigint; location_code: string; location_name: string; qty: unknown;
+    lot_id: bigint; warehouse_id: bigint; warehouse_code: string; warehouse_name: string; location_id: bigint; location_code: string; location_name: string; alias_name: string | null; qty: unknown;
   }[]>(
-    `SELECT b.lot_id, w.warehouse_id, w.warehouse_code, w.warehouse_name, l.location_id, l.location_code, l.location_name, SUM(b.on_hand_qty) AS qty
+    `SELECT b.lot_id, w.warehouse_id, w.warehouse_code, w.warehouse_name, l.location_id, l.location_code, l.location_name, l.alias_name, SUM(b.on_hand_qty) AS qty
        FROM inventory.inventory_balance b JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id JOIN mdm.location l ON l.location_id = b.location_id
       WHERE b.lot_id = ANY($1::bigint[]) AND b.on_hand_qty > 0
       GROUP BY b.lot_id, w.warehouse_id, l.location_id ORDER BY w.warehouse_code, l.location_code`, lots,
@@ -133,7 +133,7 @@ export async function stockRows(prisma: PrismaService, lots: bigint[]): Promise<
     const key = `K:${row.lot_id}:${row.location_id}`;
     return { lotId: row.lot_id, qty: Number(row.qty), node: { key, nodeKey: key, kind: 'STOCK',
       warehouse: { warehouseId: Number(row.warehouse_id), code: row.warehouse_code, name: row.warehouse_name },
-      location: { locationId: Number(row.location_id), code: row.location_code, name: row.location_name }, qty: Number(row.qty) } };
+      location: { locationId: Number(row.location_id), code: row.location_code, name: row.location_name, aliasName: row.alias_name }, qty: Number(row.qty) } };
   });
 }
 

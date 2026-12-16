@@ -264,6 +264,7 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
            w.warehouse_name,
            loc.location_code,
            loc.location_name,
+           loc.alias_name AS location_alias_name,
            g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
            g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
       FROM (
