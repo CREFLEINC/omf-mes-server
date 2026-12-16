@@ -420,9 +420,10 @@ describe('단말 마스터 (e2e)', () => {
       terminalId: mobile.id, terminalTypeCode: 'MOBILE', registrationStatusCode: 'UNREGISTERED',
     });
     // 모바일에 POP 코드를 넣으면 이 응답의 유형으로 거절한다 — 등록 행을 건드리기 전이다.
-    expect((await read(pop.id, popToken).expect(200)).body).toMatchObject({
-      terminalId: pop.id, terminalTypeCode: 'POP',
-    });
+    const popDetail = await read(pop.id, popToken).expect(200);
+    expect(popDetail.body).toMatchObject({ terminalId: pop.id, terminalTypeCode: 'POP' });
+    // 설비·창고는 단말 버전 밖에서도 바뀐다 — POP 이 304 로 옛 설비를 쓰지 않게 캐시하지 않는다(현장 2026-12-16).
+    expect(popDetail.headers['cache-control']).toBe('private, no-store');
     await read(pop.id, mobileToken).expect(401);
     await read(mobile.id, popToken).expect(401);
 
