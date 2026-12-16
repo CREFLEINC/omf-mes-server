@@ -123,6 +123,21 @@ export async function assertTerminalReadScope(
     throw terminal.terminalTypeCode === 'POP' ? await workOrderOutOfScope(prisma, terminal, id) : denied();
   };
   /**
+   * POP 이 고른 W/O 가 취소됐는지 상세로 확인한다 — 편성 수정이 배포된 W/O 를 취소해도 POP 화면에 남아 있다(사용자 결정 2026-12-16).
+   * 범위는 `ownWorkOrder` 와 같고 상태만 «배포된 적 있는 취소»다. 상세 읽기만 연다 — 쓰기와 다른 읽기는 지금처럼 「취소됐습니다」 401 이다.
+   */
+  const cancelledWorkOrder = async (value: unknown): Promise<boolean> => {
+    const id = positiveId(value);
+    if (id === null || terminal.terminalTypeCode !== 'POP') return false;
+    return await prisma.work_order.count({
+      where: { work_order_id: id, production_line: { plant_id: plantId }, released_at: { not: null }, status_code: 'CANCELLED',
+        routing_operation: { process: { terminal_process: { some: {
+          terminal_id: terminal.terminalId,
+          OR: [{ can_start_work: true }, { can_input_material: true }, { can_input_result: true }],
+        } } } } },
+    }) > 0;
+  };
+  /**
    * POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 W/O 단위 읽기 — `workHistory=true` 를 붙인 조회만 마감된 W/O 까지 읽는다.
    * 붙이지 않은 조회는 `ownWorkOrder` 그대로라, 투입·실적 화면이 마감된 W/O 를 열면 지금처럼 「마감됐습니다」가 나온다.
    */
@@ -249,7 +264,8 @@ export async function assertTerminalReadScope(
       await resultWorkOrder(query.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
-      await (workHistory ? historyWorkOrder(request.params.workOrderId) : ownWorkOrder(request.params.workOrderId, true));
+      if (workHistory) await historyWorkOrder(request.params.workOrderId);
+      else if (!await cancelledWorkOrder(request.params.workOrderId)) await ownWorkOrder(request.params.workOrderId, true);
       break;
     case 'GET /production/work-orders/{workOrderId}/work-log':
       await historyWorkOrder(request.params.workOrderId);

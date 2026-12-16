@@ -85,6 +85,8 @@ describe('POP MES W/O 단건 범위 — 범위 밖 까닭이 W/O 상태뿐이면
   /** W/O 11 은 마감, 12 는 남의 공장(또는 이 단말 매핑 없음)이다 — 열린 W/O 조건으로는 둘 다 안 나온다. */
   const detailPrisma = {
     work_order: {
+      // 배포된 적 있는 취소 W/O 는 없다 — 상세 읽기의 취소 확인이 0 이다.
+      count: () => Promise.resolve(0),
       findFirst: ({ where }: { where: { work_order_id: bigint; released_at?: unknown } }) =>
         Promise.resolve(where.released_at !== undefined || where.work_order_id !== 11n ? null
           : { status_code: 'CLOSED', released_at: new Date(), completed_at: null, closed_at: new Date() }),
@@ -118,6 +120,8 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
         Promise.resolve(where.can_return_material === true && where.terminal_id === 1n ? { terminal_process_id: 9n } : null),
     },
     work_order: {
+      // 배포된 적 있는 취소 W/O 는 없다 — 상세 읽기의 취소 확인이 0 이다.
+      count: () => Promise.resolve(0),
       findFirst: ({ where }: { where: { work_order_id: bigint; OR?: unknown;
         production_line: { plant_id: bigint }; closed_at?: unknown } }) => {
         // 반납 읽기 조건(진행 중 또는 CLOSED ∧ 최종 마감 전) — 21(마감)·24(진행 중)만 맞는다.
