@@ -1,10 +1,11 @@
 import { RELEASED_WORK_ORDER_STATUSES } from '../../core/work-order';
+import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
 import { DEFAULT_DAY_START, localDate, timeOfColumn } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /**
  * 4M 의 교대·작업자 추천 — `resource-recommendation.ts` 의 응답에 붙는다. 저장하지 않는다. 고르는 것은 현장이다.
- * 교대: 공장의 활성 교대 전부 — 같은 설비가 같은 근무일에 이미 쓰는 교대를 뒤로 보낸다.
+ * 교대: W/O 공정에 쓰는 공장의 활성 교대 — 같은 설비가 같은 근무일에 이미 쓰는 교대를 뒤로 보낸다.
  * 작업자: 이력 기반(같은 설비 → 같은 라인 → 같은 공정을 맡았던 사람). 자격자 후보는 자격 기능과 함께 없앴다(omf-all-around#373).
  * 조 편성 기준정보는 아직 없다 — 고객 자료를 받은 뒤 세운다.
  */
@@ -126,16 +127,19 @@ export async function recommendCrew(
   prisma: PrismaService,
   target: CrewTarget,
 ): Promise<{ shifts: ShiftRecommendation[]; workers: WorkerRecommendation[] }> {
-  const [plant, shifts] = await Promise.all([
+  const [plant, plantShifts, process] = await Promise.all([
     prisma.plant.findUniqueOrThrow({ where: { plant_id: target.plantId }, select: { timezone_code: true } }),
     prisma.shift.findMany({
       where: { plant_id: target.plantId, is_active: true },
       orderBy: [{ start_time: 'asc' }, { shift_id: 'asc' }],
-      select: { shift_id: true, shift_code: true, shift_name: true, start_time: true, end_time: true },
+      select: { shift_id: true, shift_code: true, shift_name: true, start_time: true, end_time: true, process_type_code: true },
     }),
+    prisma.process.findUniqueOrThrow({ where: { process_id: target.processId }, select: { process_type_code: true } }),
   ]);
-  // 근무일은 가장 이른 활성 교대 시작부터다 — 계획 창(`plan-window.ts`)과 같은 기준.
-  const rule: DayRule = { dayStart: shifts.length === 0 ? DEFAULT_DAY_START : timeOfColumn(shifts[0].start_time), timezone: plant.timezone_code };
+  // 근무일은 공장 전체에서 가장 이른 활성 교대 시작부터다 — 계획 창(`plan-window.ts`)과 같은 기준(사용자 결정 2026-12-16).
+  const rule: DayRule = { dayStart: plantShifts.length === 0 ? DEFAULT_DAY_START : timeOfColumn(plantShifts[0].start_time), timezone: plant.timezone_code };
+  // 추천하는 교대는 W/O 공정에 쓰는 것만 — 유형 교대가 있으면 그것만, 없으면 공통 교대(사용자 결정 2026-12-16).
+  const shifts = shiftsForProcessTypes(plantShifts, [process.process_type_code]);
   const near = nearWindow(target.plannedStartAt);
   const [equipmentRivals, workers] = await Promise.all([
     target.plannedEquipmentId === null || near === undefined

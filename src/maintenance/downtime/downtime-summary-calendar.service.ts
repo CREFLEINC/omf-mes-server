@@ -66,7 +66,7 @@ export class DowntimeSummaryCalendarService {
     );
   }
 
-  /** 설비·날짜·교대마다 근무달력을 해석한 칸 — 대시보드 시간가동률이 계획 가동시간을 같은 해석으로 센다. */
+  /** 설비·날짜·교대마다 근무달력을 해석한 칸 — 대시보드 시간가동률이 계획 가동시간을 같은 해석으로 센다. 교대는 설비 공정에 쓰는 것만이다. */
   async slotsWithin(
     tx: Prisma.TransactionClient,
     plants: readonly SummaryPlantSource[],
@@ -132,8 +132,15 @@ export class DowntimeSummaryCalendarService {
       LEFT JOIN mdm.work_calendar_day day
         ON day.work_calendar_id=selected.work_calendar_id
         AND day.calendar_date=scope.calendar_date
+      LEFT JOIN mdm.equipment equipment ON equipment.equipment_id=scope.equipment_id
+      LEFT JOIN mdm.process process ON process.process_id=equipment.process_id
       LEFT JOIN mdm.shift shift ON shift.plant_id=scope.plant_id AND shift.is_active
         AND (NOT scope.carryover OR shift.crosses_midnight)
+        -- 설비 공정에 쓰는 교대만 — 그 유형 교대가 있으면 그것만, 없으면 공통 교대. 공정 없는 설비는 전부(사용자 결정 2026-12-16).
+        AND (process.process_type_code IS NULL
+          OR shift.process_type_code=process.process_type_code
+          OR (shift.process_type_code IS NULL AND NOT EXISTS (SELECT 1 FROM mdm.shift typed
+            WHERE typed.plant_id=scope.plant_id AND typed.is_active AND typed.process_type_code=process.process_type_code)))
       WHERE NOT scope.carryover OR shift.shift_id IS NOT NULL
       ORDER BY scope.equipment_id,scope.calendar_date,shift.shift_id`);
     return rows.map((row) => this.slot(row));
