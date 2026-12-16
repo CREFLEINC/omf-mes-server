@@ -70,9 +70,12 @@ export interface SplitMaterialLotView {
   splitAt: string;
   goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number };
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
-  destination: { warehouseCode: string; locationCode: string; systemRoleCode: string | null } | null;
+  destination: { warehouseCode: string; locationCode: string; systemRoleCode: LocationSystemRole | null } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
 }
+
+/** mdm.location.system_role_code — DB CHECK(ck_location_system_role)가 이 둘만 받는다. */
+type LocationSystemRole = 'PUTAWAY_STAGING' | 'WAREHOUSE_WHOLE';
 
 export type SplitMaterialLotList = PagedResponse<SplitMaterialLotView> & { unprintedCount: number };
 
@@ -83,7 +86,7 @@ interface Row {
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint; goods_issue_no: string; goods_issue_line_id: bigint; line_no: number;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
-  warehouse_code: string | null; location_code: string | null; location_system_role_code: string | null;
+  warehouse_code: string | null; location_code: string | null; location_system_role_code: LocationSystemRole | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
 
