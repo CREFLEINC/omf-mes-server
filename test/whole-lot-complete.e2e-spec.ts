@@ -227,7 +227,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
   });
 
   it('Q20·US4-1~US4-3 W-02-11 상세 — 줄 아래 LOT(집기 전 없음 · 출고됨)·출고 예정·초과·완료 기록(「피킹 기록 없음」은 UNPICKED)', async () => {
-    const { a, c, orderId, requestId } = await q1();
+    const { s, a, c, orderId, requestId } = await q1();
+    await prisma.location.update({ where: { location_id: s.l1.locationId }, data: { alias_name: '통째A열' } });
     const before = await fx.http().get(`/api/logistics/material-issue-requests/${requestId}`).set('Cookie', fx.cookie).expect(200);
     expect(before.body.lines[0]).toMatchObject({ requestedQty: 150, plannedIssueQty: 150, excessQty: 0, lots: [] });
     expect(before.body.materialIssueRequest.completion).toBeNull();
@@ -239,8 +240,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(after.body.materialIssueRequest).toMatchObject({ wholeLot: true, completion: { modeCode: 'PICKED', completedByName: expect.any(String) } });
     expect(after.body.lines[0]).toMatchObject({ requestedQty: 150, issuedQty: 180, plannedIssueQty: 180, excessQty: 30 });
     expect(after.body.lines[0].lots).toEqual([
-      { lotNo: a.lotNo, locationCode: expect.any(String), qty: 100, recommended: false, issued: true },
-      { lotNo: c?.lotNo, locationCode: expect.any(String), qty: 80, recommended: false, issued: true },
+      { lotNo: a.lotNo, locationCode: expect.any(String), locationAliasName: '통째A열', qty: 100, recommended: false, issued: true },
+      { lotNo: c?.lotNo, locationCode: expect.any(String), locationAliasName: '통째A열', qty: 80, recommended: false, issued: true },
     ]);
 
     const unpicked = await q1(false);

@@ -6,13 +6,14 @@ import { CompletionView, completionOf } from '../picking/whole-lot/completion-re
 export interface WholeLotRow {
   lotNo: string;
   locationCode: string;
+  locationAliasName: string | null;
   qty: number;
   recommended: boolean;
   issued: boolean;
 }
 
 interface Row {
-  material_issue_request_line_id: bigint; lot_no: string; location_code: string; picked_qty: Prisma.Decimal;
+  material_issue_request_line_id: bigint; lot_no: string; location_code: string; alias_name: string | null; picked_qty: Prisma.Decimal;
   recommended: boolean; issued_qty: Prisma.Decimal;
 }
 
@@ -26,7 +27,7 @@ export async function wholeLotDetail(
   requestId: bigint,
 ): Promise<{ lots: Map<bigint, WholeLotRow[]>; completion: CompletionView | null }> {
   const rows = await db.$queryRaw<Row[]>`
-    SELECT pl.material_issue_request_line_id, l.lot_no, loc.location_code, pl.picked_qty, pl.recommended,
+    SELECT pl.material_issue_request_line_id, l.lot_no, loc.location_code, loc.alias_name, pl.picked_qty, pl.recommended,
            COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
                       WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0) AS issued_qty
       FROM logistics.picking_line pl
@@ -41,7 +42,7 @@ export async function wholeLotDetail(
     const qty = issued.gt(0) ? issued : new Prisma.Decimal(row.picked_qty);
     if (qty.lte(0)) continue;
     const list = lots.get(row.material_issue_request_line_id) ?? [];
-    list.push({ lotNo: row.lot_no, locationCode: row.location_code, qty: qty.toNumber(), recommended: row.recommended, issued: issued.gt(0) });
+    list.push({ lotNo: row.lot_no, locationCode: row.location_code, locationAliasName: row.alias_name, qty: qty.toNumber(), recommended: row.recommended, issued: issued.gt(0) });
     lots.set(row.material_issue_request_line_id, list);
   }
   const completed = await db.picking_order.findFirst({

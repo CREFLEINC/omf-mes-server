@@ -27,6 +27,7 @@ export interface StockDirectRegistrationView {
   warehouseName: string | null;
   locationId: number | null;
   locationCode: string | null;
+  locationAliasName: string | null;
   targetRoutingOperationId: number | null;
   targetOperationSeq: number | null;
   targetProcessName: string | null;
@@ -93,7 +94,7 @@ interface Row {
   stock_direct_registration_batch_id: bigint | null; batch_no: string | null;
   item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; uom_id: bigint; uom_code: string;
   warehouse_id: bigint | null; warehouse_code: string | null; warehouse_name: string | null;
-  location_id: bigint | null; location_code: string | null;
+  location_id: bigint | null; location_code: string | null; location_alias_name: string | null;
   target_routing_operation_id: bigint | null; target_operation_seq: number | null; target_process_name: string | null;
   source_process_name: string | null; manufactured_on: Date | null;
   package_uom_id: bigint | null; package_uom_code: string | null; package_count: number | null; qty_per_package: Prisma.Decimal | null;
@@ -203,7 +204,7 @@ export class StockDirectRegistrationQueryService {
       SELECT r.stock_direct_registration_id, r.registration_no, r.stock_direct_registration_batch_id, sb.batch_no,
              r.plant_id, r.lot_type_code,
              r.item_id, i.item_code, i.item_name, r.qty, r.uom_id, u.uom_code,
-             r.warehouse_id, w.warehouse_code, w.warehouse_name, r.location_id, lc.location_code,
+             r.warehouse_id, w.warehouse_code, w.warehouse_name, r.location_id, lc.location_code, lc.alias_name AS location_alias_name,
              r.target_routing_operation_id, ro.operation_seq AS target_operation_seq, tp.process_name AS target_process_name,
              sp.process_name AS source_process_name, r.manufactured_on,
              r.package_uom_id, pu.uom_code AS package_uom_code, r.package_count, r.qty_per_package,
@@ -238,6 +239,7 @@ function view(row: Row): StockDirectRegistrationView {
     warehouseName: row.warehouse_name,
     locationId: num(row.location_id),
     locationCode: row.location_code,
+    locationAliasName: row.location_alias_name,
     targetRoutingOperationId: num(row.target_routing_operation_id),
     targetOperationSeq: row.target_operation_seq,
     targetProcessName: row.target_process_name,

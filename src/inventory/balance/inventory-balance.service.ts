@@ -65,6 +65,7 @@ interface BalanceView {
   locationCode: string | null;
   warehouseName: string | null;
   locationName: string | null;
+  locationAliasName: string | null;
   /** `groupBy=LOT` 줄에만 — 입하 LOT 이 없는 LOT(생산 등)·LOT 무관 재고는 null. */
   inboundLotId?: number | null;
   inboundLotNo?: string | null;
@@ -272,6 +273,7 @@ function view(row: RawRow, groupBy: GroupBy): SortableRow {
     locationCode: text(row.location_code),
     warehouseName: text(row.warehouse_name),
     locationName: text(row.location_name),
+    locationAliasName: text(row.location_alias_name),
     ...(groupBy === 'LOT' ? { inboundLotId: id(row.inbound_lot_id), inboundLotNo: text(row.inbound_lot_no) } : {}),
     // 계약에 없는 칸이라 응답에 싣지 않고 정렬에만 쓴다.
     manufacturedAt: row.manufactured_at instanceof Date ? row.manufactured_at.toISOString() : null,

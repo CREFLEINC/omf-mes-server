@@ -68,6 +68,7 @@ describe('생산 LOT 분리 — 추적·상세·검색 (e2e)', () => {
 
   it('US4-4·Q19 LOT 상세 productLotSplit — 자식은 CHILD(위치·작업자·단말·확인 전·원래 W/O), 원래는 PARENT', async () => {
     const { workOrderNo, lot, split } = await made();
+    await prisma.location.update({ where: { location_id: BigInt(f.locationOf('A')) }, data: { alias_name: '분리A열' } });
 
     const child = await f.asSession(f.http().get(`/api/trace/lots/${split.childLot.lotId}`)).expect(200);
     const parent = await f.asSession(f.http().get(`/api/trace/lots/${lot.lotId}`)).expect(200);
@@ -76,7 +77,7 @@ describe('생산 LOT 분리 — 추적·상세·검색 (e2e)', () => {
       parentLotNo: lot.lotNo,
       productLotSplit: {
         productLotSplitId: split.productLotSplitId, role: 'CHILD', splitQty: 30, splitWorkerNo: f.pop.workerNo, splitTerminalCode: `${PLS_PREFIX}-POP1`,
-        location: { locationId: f.locationOf('A'), locationCode: `${PLS_PREFIX}-A01`, warehouseCode: `${PLS_PREFIX}-FG`, warehouseName: '분리검사FG' },
+        location: { locationId: f.locationOf('A'), locationCode: `${PLS_PREFIX}-A01`, locationAliasName: '분리A열', warehouseCode: `${PLS_PREFIX}-FG`, warehouseName: '분리검사FG' },
         confirmedAt: null, confirmedWorkerNo: null, workOrderNo,
       },
     });

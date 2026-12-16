@@ -73,7 +73,7 @@ export class TraceTreeFixture {
       } }));
       this.ids[`${key}Warehouse`] = warehouse.warehouse_id;
       this.ids[`${key}Location`] = (await ensure(() => p.location.findFirst({ where: { warehouse_id: warehouse.warehouse_id, location_code: `${code}-LOC` } }), () => p.location.create({ data: {
-        warehouse_id: warehouse.warehouse_id, location_code: `${code}-LOC`, location_name: `추적위치${code}`, location_type_code: 'DEFAULT',
+        warehouse_id: warehouse.warehouse_id, location_code: `${code}-LOC`, location_name: `추적위치${code}`, alias_name: `추적별칭${code}`, location_type_code: 'DEFAULT',
       } }))).location_id;
     }
     for (const [key, code, type] of [['mat', 'MAT', 'RAW_MATERIAL'], ['mat2', 'MAT2', 'RAW_MATERIAL'], ['semi', 'SEMI', 'SEMI_FINISHED'], ['fg', 'FG', 'FINISHED']] as const) {

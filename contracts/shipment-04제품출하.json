@@ -6313,6 +6313,14 @@
       ],
       "example": "FG-A01"
      },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "사출 원자재 A열",
+      "description": "그 위치의 별칭(Location.aliasName) — 별칭이 없거나 위치가 없으면 null. 화면은 「별칭 (위치코드)」로 보인다. 근거: 사용자 결정 2026-12-16"
+     },
      "qty": {
       "type": "number",
       "format": "double",
@@ -6333,6 +6341,7 @@
      "warehouseName",
      "locationId",
      "locationCode",
+     "locationAliasName",
      "qty",
      "locationSystemRoleCode"
     ]
