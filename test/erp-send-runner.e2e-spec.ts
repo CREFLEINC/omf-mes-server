@@ -7,9 +7,10 @@ import * as mssql from 'mssql';
 import { ErpSendRunner, LOCK_TTL_MS } from '../src/integration/erp/erp-send.runner';
 import { OutboundBuilder, OutboundMessage } from '../src/integration/erp/outbound-builder';
 import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
-import { GOODS_ISSUE, OTHER_ISSUE, PROD_RSLT, RCV_TABLES } from '../src/integration/erp/rcv-tables';
+import { GOODS_ISSUE, MAT_MOVE, OTHER_ISSUE, PROD_RSLT, RCV_TABLES } from '../src/integration/erp/rcv-tables';
 import { RelayClient, RelayInsert, RelayReply } from '../src/integration/erp/relay-client';
 import { SyncLease } from '../src/integration/erp/sync-lease';
+import { OUTBOUND_ITEMS } from '../src/integration/outbound/outbound-item';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RELAY, connectSa, createCopy, describeRelay, dropCopy, insertRow } from './erp-relay.fixture';
 
@@ -312,6 +313,121 @@ describe('ERP 보내기 실행기 (e2e · 대역)', () => {
       locked_by: null,
     });
     expect(await rowsOf(id)).toEqual([]);
+  });
+
+  describe('보내기를 끈 공장 · 송신 항목 (사용자 결정 2026-12-17)', () => {
+    const PARTS = `${RUN}-P`;
+    const OA = `${RUN}-O`;
+    const plantIds: bigint[] = [];
+
+    beforeAll(async () => {
+      const { legal_entity_id } = await prisma.legal_entity.create({
+        data: { legal_entity_code: RUN, legal_entity_name: RUN, country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
+      });
+      for (const plant_code of [PARTS, OA]) {
+        const plant = await prisma.plant.create({ data: { legal_entity_id, plant_code, plant_name: plant_code, timezone_code: 'Asia/Ho_Chi_Minh' } });
+        plantIds.push(plant.plant_id);
+      }
+    });
+
+    beforeEach(() => switchOa(false));
+
+    afterEach(async () => {
+      await prisma.outbound_item_setting.deleteMany({ where: { outbound_item_code: 'GOODS_RECEIPT' } });
+    });
+
+    afterAll(async () => {
+      await prisma.erp_plant_setting.deleteMany({ where: { plant_id: { in: plantIds } } });
+      await prisma.plant.deleteMany({ where: { plant_id: { in: plantIds } } });
+      await prisma.legal_entity.deleteMany({ where: { legal_entity_code: RUN } });
+    });
+
+    const switchOa = async (send_enabled: boolean): Promise<void> => {
+      await prisma.erp_plant_setting.upsert({ where: { plant_id: plantIds[1] }, create: { plant_id: plantIds[1], send_enabled }, update: { send_enabled } });
+    };
+    const of = (plant: string, order: string, reportType = 'G'): RowDraft => {
+      const draft = result(order, reportType);
+      return { ...draft, values: { ...draft.values, PLANT_CD: plant } };
+    };
+    const insertedPlants = () => relay.inserted.flat().map((row) => row.values.PLANT_CD);
+
+    it('끈 공장은 행을 적지 않고 대기로 멈추고, 켠 공장은 그대로 나간다', async () => {
+      const oa = await message();
+      const parts = await message();
+      build = async ({ id }) => [id === oa ? of(OA, `${RUN}-H1`) : of(PARTS, `${RUN}-H2`)];
+
+      await runner.tick();
+
+      expect(insertedPlants()).toEqual([PARTS]);
+      expect(await stateOf(oa)).toMatchObject({ status_code: 'PENDING', held_plant_codes: [OA], locked_by: null, retry_count: 0, sent_at: null });
+      expect(await rowsOf(oa)).toEqual([]);
+      expect(await stateOf(parts)).toMatchObject({ status_code: 'PROCESSING', held_plant_codes: [] });
+    });
+
+    it('꺼져 있는 동안 다시 만들어 보지 않고, 켜면 그때 내용으로 나간다', async () => {
+      const id = await message();
+      build = async () => [of(OA, `${RUN}-H3`)];
+      await runner.tick();
+      await runner.tick();
+      expect(builds).toBe(1);
+
+      await switchOa(true);
+      build = async () => [of(OA, `${RUN}-H3`), of(OA, `${RUN}-H3`, 'B')];
+      await runner.tick();
+
+      expect(relay.inserted.flat().map((row) => row.values.REPORT_TYPE)).toEqual(['G', 'B']);
+      expect(await stateOf(id)).toMatchObject({ status_code: 'PROCESSING', held_plant_codes: [] });
+    });
+
+    it('재고이동은 받는 공장만 꺼져 있어도 멈춘다', async () => {
+      const id = await message();
+      build = async () => [{ table: MAT_MOVE, values: { PLANT_CD: PARTS, TO_PLANT_CD: OA, MAT_MOVE_NO: `${RUN}-H4`, ITEM_CD: 'ITEM-1', MOVE_QTY: '5' } }];
+
+      await runner.tick();
+
+      expect(relay.inserted).toEqual([]);
+      expect((await stateOf(id)).held_plant_codes).toEqual([OA]);
+    });
+
+    it('한 묶음에 두 공장이 섞이면 켠 공장 행도 보내지 않는다', async () => {
+      await message();
+      build = async () => [of(PARTS, `${RUN}-H5`), of(OA, `${RUN}-H6`)];
+
+      await runner.tick();
+
+      expect(relay.inserted).toEqual([]);
+    });
+
+    it('ERP 가 거절한 건을 재처리해도 공장이 꺼져 있으면 고치지 않고 기다린다', async () => {
+      await switchOa(true);
+      const id = await message();
+      build = async () => [of(OA, `${RUN}-H7`)];
+      await runner.tick();
+      await prisma.erp_outbound_row.updateMany({ where: { integration_message_id: id }, data: { status_code: 'REJECTED' } });
+      await prisma.integration_message.update({ where: { integration_message_id: id }, data: { status_code: 'PENDING' } });
+      await switchOa(false);
+
+      await runner.tick();
+
+      expect(relay.updated).toEqual([]);
+      expect(await stateOf(id)).toMatchObject({ status_code: 'PENDING', held_plant_codes: [OA] });
+    });
+
+    it('끈 송신 항목은 대기로 남고, 켜면 나간다', async () => {
+      const item = OUTBOUND_ITEMS.find(({ code }) => code === 'GOODS_RECEIPT') as { interfaceCode: string };
+      const replaced = jest.replaceProperty(item, 'interfaceCode', CODE);
+      await prisma.outbound_item_setting.create({ data: { outbound_item_code: 'GOODS_RECEIPT', is_enabled: false } });
+      const id = await message();
+      build = async () => [of(PARTS, `${RUN}-H8`)];
+
+      await runner.tick();
+      expect(await stateOf(id)).toMatchObject({ status_code: 'PENDING', locked_by: null });
+
+      await prisma.outbound_item_setting.updateMany({ where: { outbound_item_code: 'GOODS_RECEIPT' }, data: { is_enabled: true } });
+      await runner.tick();
+      expect(insertedPlants()).toEqual([PARTS]);
+      replaced.restore();
+    });
   });
 
   it('중계 DB 에 못 닿으면 키를 둔 채 대기로 돌려 미루고, 남은 메시지는 시도 없이 돌려놓는다', async () => {
