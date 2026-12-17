@@ -36,7 +36,7 @@ interface AllocationRow {
  */
 export async function planAllocations(
   tx: Tx,
-  target: { productionResultId: bigint; workOrderId: bigint; uomId: bigint },
+  target: { productionResultId: bigint; workOrderId: bigint; uomId: bigint; keepsSourceLot: boolean },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
   chosenLotId: bigint | undefined,
 ): Promise<AllocationPlan> {
@@ -68,15 +68,15 @@ export async function planAllocations(
 
 /**
  * 배분이 없던 체인의 첫 배분 — 양품 0 이던 실적에 양품이 생길 때만 LOT 을 받는다. 그 LOT 은 이 W/O 의 폐번되지 않은 슬롯이어야 한다
- * (실적 등록과 같다).
+ * (실적 등록과 같다). 원래 LOT 을 쓰는 재작업 W/O 는 배분할 슬롯이 없어 배분 없이 둔다.
  */
 async function firstAllocation(
   tx: Tx,
-  target: { workOrderId: bigint; uomId: bigint },
+  target: { workOrderId: bigint; uomId: bigint; keepsSourceLot: boolean },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
   chosenLotId: bigint | undefined,
 ): Promise<AllocationPlan> {
-  if (!goodQty.before.isZero() || !goodQty.after.greaterThan(0)) {
+  if (target.keepsSourceLot || !goodQty.before.isZero() || !goodQty.after.greaterThan(0)) {
     if (chosenLotId !== undefined) {
       throw one(field('lotId', ERROR_CODE.INVALID, 'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.'));
     }

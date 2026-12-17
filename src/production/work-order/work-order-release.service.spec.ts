@@ -140,7 +140,7 @@ function stub(options: {
   };
 
   const prisma = {
-    work_order: { findUnique: () => Promise.resolve(row) },
+    work_order: { findUnique: () => Promise.resolve(row), count: () => Promise.resolve(0) },
     // 가용 재고가 없다 — 피킹 지시는 0건이고 채번도 안 부른다(피킹 규칙은 `core/picking` spec).
     inventory_balance: { findMany: () => Promise.resolve([]) },
     item: { findMany: () => Promise.resolve([]) },
@@ -427,16 +427,6 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
     expect(harness.componentWheres).toEqual([]);
     expect(harness.requests).toEqual([]);
     expect(harness.calls).not.toContain('numbering');
-  });
-
-  it('배포 — 재작업 유형은 제외 대상이 아니다', async () => {
-    const harness = stub({ typeCode: 'REWORK', components: [component(1n, 2)] });
-
-    await release(harness);
-
-    // 계약이 `EMERGENCY` 만 적었다 — 「재작업도 비슷하니까」로 넓히지 않는다.
-    expect(harness.requests).toHaveLength(1);
-    expect(harness.lines).toHaveLength(1);
   });
 
   it('배포 — 소요 = `required_qty × orderQty ÷ base_qty` 이고 스크랩률을 곱하지 않는다', () => {

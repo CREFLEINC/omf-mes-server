@@ -9,6 +9,7 @@ import { NumberingService } from '../../core/numbering';
 import { siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rework-source-lot';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
@@ -123,9 +124,15 @@ export class ProductionResultCorrectService {
       scrapQty: body.scrapQty ?? original.scrap_qty.toNumber(),
       reworkQty: body.reworkQty ?? original.rework_qty.toNumber(),
     });
+    const keepsSourceLot = await keepsReworkSourceLot(tx, original.work_order_id);
+    if (keepsSourceLot) {
+      await assertReworkResultQty(tx, {
+        workOrderId: original.work_order_id, uomId: original.uom_id, quantities, replacingResultId: original.production_result_id,
+      });
+    }
     const plan = await planAllocations(
       tx,
-      { productionResultId: original.production_result_id, workOrderId: original.work_order_id, uomId: original.uom_id },
+      { productionResultId: original.production_result_id, workOrderId: original.work_order_id, uomId: original.uom_id, keepsSourceLot },
       { before: original.good_qty, after: new Prisma.Decimal(quantities.good_qty) },
       body.lotId === undefined ? undefined : BigInt(body.lotId),
     );

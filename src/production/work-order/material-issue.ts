@@ -9,8 +9,8 @@ export {
   type MaterialIssueLine,
 } from '../../core/bom';
 
-/** ⛔ 긴급 W/O 만 자동 발행에서 빠진다 — 판정은 서버가 유형으로 한다(계약 G-4). */
 const EMERGENCY_TYPE = 'EMERGENCY';
+export const REWORK_TYPE = 'REWORK';
 
 /**
  * ⛔ **판정에 쓰지 않는다** — 컬럼이 NOT NULL 이라 넣을 뿐이다. 값 목록은 계약이 지목한
@@ -19,7 +19,7 @@ const EMERGENCY_TYPE = 'EMERGENCY';
  */
 export const ISSUE_REGISTERED = 'REGISTERED';
 
-/** 자동 발행 제외. ⛔ `REWORK` 는 대상이 **아니다** — 계약이 `EMERGENCY` 만 적었다. */
+/** 자동 발행 제외 — 판정은 서버가 유형으로 한다(계약 G-4). 재작업은 이미 만든 제품을 손보는 일이라 BOM 자재를 새로 쓰지 않는다(사용자 결정 2026-12-17). */
 export function skipsMaterialIssue(workOrderTypeCode: string): boolean {
-  return workOrderTypeCode === EMERGENCY_TYPE;
+  return workOrderTypeCode === EMERGENCY_TYPE || workOrderTypeCode === REWORK_TYPE;
 }
