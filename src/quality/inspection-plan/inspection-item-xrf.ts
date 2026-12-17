@@ -71,9 +71,9 @@ export async function assertXrfItems(
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 
-/** 저장할 재질 칸 — XRF 가 아니면 비운다(자료형을 바꾼 항목에 옛 재질이 남지 않게). */
-export function xrfMaterialColumn(item: Pick<XrfItemFields, 'dataTypeCode' | 'xrfMaterialId'>): { xrf_material_id: number | null } {
-  return { xrf_material_id: item.dataTypeCode === XRF_DATA_TYPE ? (item.xrfMaterialId ?? null) : null };
+/** 저장할 재질 칸 — 생략도 «비움»으로 쓴다. 다른 칸처럼 생략을 «그대로»로 두면 XRF 에서 다른 자료형으로 바꾼 항목에 옛 재질이 남는다. */
+export function xrfMaterialColumn(item: Pick<XrfItemFields, 'xrfMaterialId'>): { xrf_material_id: number | null } {
+  return { xrf_material_id: item.xrfMaterialId ?? null };
 }
 
 export interface XrfItemView {
