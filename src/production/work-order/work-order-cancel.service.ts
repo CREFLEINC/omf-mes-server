@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
+import { ContractException, ERROR_CODE } from '../../common/errors';
 import { assertCodeValues, assertNotBlank } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
@@ -7,6 +8,7 @@ import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
+import { hasLiveInputs } from './live-inputs';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -22,6 +24,8 @@ const CANCEL_REASON_GROUP = 'WORK_ORDER_CANCEL_REASON';
 /** L3 의 `from` — ⌜선발행 슬롯 **전건**⌝(DR-007). 이미 `VOIDED` 인 것은 집합에서 빠진다. */
 const PRE_ISSUED = ['WAITING', 'ACTIVE'];
 const WORK_ORDER_DOCUMENT = 'WORK_ORDER';
+/** 관리웹 취소가 막는 작업 시작 뒤 상태 — 전이 표는 추적 시스템 연동 취소 때문에 이 둘도 받는다. */
+const STARTED = ['IN_PROGRESS', 'SUSPENDED'];
 
 /**
  * W/O 취소 + 선발행 슬롯 전건 폐번. 마감과 «대상 집합이 다르다» — 마감은 실적 없는 슬롯만,
@@ -46,7 +50,7 @@ export class WorkOrderCancelService {
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP },
     ]);
-    const settled = await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId));
+    const settled = await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId, true));
     await this.plans.repickReceivers(settled, appUserId ?? null);
   }
 
@@ -56,7 +60,7 @@ export class WorkOrderCancelService {
    */
   async cancelWithin(tx: Tx, workOrderId: number, body: WorkOrderCancel, appUserId?: number): Promise<SettledPlan[]> {
     await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP }]);
-    return this.commit(tx, workOrderId, undefined, body, appUserId);
+    return this.commit(tx, workOrderId, undefined, body, appUserId, false);
   }
 
   /** 취소한 W/O 가 보내기로 했던 자재를 받는 W/O 가 창고에서 다시 집게 한다 — 커밋 뒤에 부른다. */
@@ -70,12 +74,14 @@ export class WorkOrderCancelService {
     version: number | undefined,
     body: WorkOrderCancel,
     appUserId: number | undefined,
+    guarded: boolean,
   ): Promise<SettledPlan[]> {
     const locked = await lockWorkOrder(tx, workOrderId);
     assertVersion(locked, version);
     // ⛔ 400 이다 — `COMPLETED`·`CLOSED` 는 `from` 밖이라 여기서 `STATE_LOCKED` 로 걸린다.
     //    마감된 W/O 가 UPDATE 까지 가면 `trg_work_order_closed_immutable` 이 500 을 낸다.
     const transition = this.documentState.assertTransition(STATUS_COLUMN, CANCEL_ACTION, locked.status_code, HttpStatus.BAD_REQUEST);
+    if (guarded) await assertNotStarted(tx, workOrderId, locked.status_code);
 
     const changedAt = new Date();
     await tx.work_order.update({
@@ -112,4 +118,15 @@ export class WorkOrderCancelService {
     });
     return sent;
   }
+}
+
+/**
+ * 관리웹 취소는 작업 시작 뒤·투입 뒤를 막는다(사용자 결정 2026-12-17) — 편성 수정과 같은 기준이다.
+ * 추적 시스템 연동·편성 수정 안의 취소(`cancelWithin`)는 거치지 않는다 — 연동은 배포 상태로 실적을 받고, 편성 수정은 먼저 판정한다.
+ */
+async function assertNotStarted(tx: Tx, workOrderId: number, status: string): Promise<void> {
+  const message = STARTED.includes(status)
+    ? '작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.'
+    : await hasLiveInputs(tx, [BigInt(workOrderId)]) ? '투입한 자재가 있어 작업지시를 취소할 수 없습니다. 투입을 먼저 취소하세요.' : null;
+  if (message !== null) throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);
 }

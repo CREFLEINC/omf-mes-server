@@ -43,6 +43,8 @@ function stub(options: {
       ]),
     // 생산 창고 규칙의 출고 요청이 없는 W/O — 마감이 정리할 요청이 없다(피처 003 FR-028).
     material_issue_request: { findMany: () => Promise.resolve([]) },
+    // 투입 없는 W/O — 관리웹 취소가 막지 않는다.
+    material_consumption: { count: () => Promise.resolve(0) },
     work_session: {
       findMany: () =>
         Promise.resolve(
