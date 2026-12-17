@@ -61,6 +61,8 @@ export interface InspectionRequestLotJudgmentView {
   superseded: { resultId: number; resultSeqNo: number; judgmentCode: string | null }[];
   reinspectionReasonCode: string | null;
   reinspectionReasonName: string | null;
+  /** 생산 창고 OQC 합격을 인정한 판정만 싣는다 — `resultId` 는 이 의뢰의 결과가 아니다. */
+  sourceCode?: 'LOT';
 }
 
 /** 계약 `InspectionRequestPoAllocation` — 입하 LOT 의 P/O 배정(참고 · logistics `InboundLotPoAllocation` 과 같은 모양). */

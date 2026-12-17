@@ -6458,7 +6458,7 @@
        "HELD",
        null
       ],
-      "description": "LOT OQC 판정 6종(FR-007) — 위에서부터 처음 맞는 값: 검사 불필요 NOT_REQUIRED · 의뢰 생략 SKIPPED · 이 지시서에서 그 LOT 을 매칭한 마지막 결과의 판정 · 없으면 NOT_INSPECTED(다른 지시서의 합격은 잇지 않는다). 교체된 행은 null.",
+      "description": "LOT OQC 판정 6종(FR-007) — 위에서부터 처음 맞는 값: 검사 불필요 NOT_REQUIRED · 의뢰 생략 SKIPPED · 이 지시서에서 그 LOT 을 매칭한 마지막 결과의 판정 · 매칭한 결과가 없고 생산 창고 OQC(P-04-11)의 마지막 판정이 합격이면 ACCEPTED(합격 뒤 나눈 LOT 도) · 없으면 NOT_INSPECTED(다른 지시서의 합격은 잇지 않는다). 교체된 행은 null.",
       "example": "NOT_INSPECTED"
      },
      "replacement": {
@@ -6477,7 +6477,7 @@
        "object",
        "null"
       ],
-      "description": "OQC 판정을 정한 결과(이 지시서에서 그 LOT 을 매칭한 마지막 결과) — PDA 불합격 줄 「OQC 결과 n · HH:mm」. 판정이 합격·불합격·보류일 때만, 미검사·검사 불필요·생략·교체된 행은 null",
+      "description": "OQC 판정을 정한 결과(이 지시서에서 그 LOT 을 매칭한 마지막 결과. 생산 창고 OQC 합격이면 그 결과) — PDA 불합격 줄 「OQC 결과 n · HH:mm」. 판정이 합격·불합격·보류일 때만, 미검사·검사 불필요·생략·교체된 행은 null",
       "properties": {
        "inspectionResultId": {
         "type": "integer",
@@ -6498,13 +6498,23 @@
         "format": "date-time",
         "example": "2026-11-18T07:10:00Z",
         "description": "검사 시각"
+       },
+       "sourceCode": {
+        "type": "string",
+        "enum": [
+         "SHIPMENT",
+         "LOT"
+        ],
+        "example": "SHIPMENT",
+        "description": "어디서 낸 판정인가 — SHIPMENT 이 지시서의 출하 OQC · LOT 생산 창고에서 미리 한 OQC(사용자 결정 2026-12-16)"
        }
       },
       "required": [
        "inspectionResultId",
        "resultNo",
        "round",
-       "resultAt"
+       "resultAt",
+       "sourceCode"
       ]
      }
     },
@@ -7135,7 +7145,7 @@
           "HELD",
           null
          ],
-         "description": "LOT OQC 판정 6종(FR-007) — 위에서부터 처음 맞는 값: 검사 불필요 NOT_REQUIRED · 의뢰 생략 SKIPPED · 이 지시서에서 그 LOT 을 매칭한 마지막 결과의 판정 · 없으면 NOT_INSPECTED(다른 지시서의 합격은 잇지 않는다). 교체된 행은 null.",
+         "description": "LOT OQC 판정 6종(FR-007) — 위에서부터 처음 맞는 값: 검사 불필요 NOT_REQUIRED · 의뢰 생략 SKIPPED · 이 지시서에서 그 LOT 을 매칭한 마지막 결과의 판정 · 매칭한 결과가 없고 생산 창고 OQC(P-04-11)의 마지막 판정이 합격이면 ACCEPTED(합격 뒤 나눈 LOT 도) · 없으면 NOT_INSPECTED(다른 지시서의 합격은 잇지 않는다). 교체된 행은 null.",
          "example": "NOT_INSPECTED"
         },
         "managementCode": {

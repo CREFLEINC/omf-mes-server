@@ -54,7 +54,7 @@ describe('oqcLotDecisions — 판정과 그 판정을 정한 결과(근거)', ()
   const at = new Date('2026-11-18T07:10:00.000Z');
   const withResult = (seqNo: number, judgmentCode: string, lotIds: number[]): OqcResultFacts => ({
     ...result(seqNo, judgmentCode, lotIds),
-    result: { inspectionResultId: BigInt(100 + seqNo), resultNo: `IR-${seqNo}`, round: seqNo, inspectedAt: at },
+    result: { inspectionResultId: BigInt(100 + seqNo), resultNo: `IR-${seqNo}`, round: seqNo, inspectedAt: at, sourceCode: 'SHIPMENT' },
   });
 
   it('US2-1 불합격 LOT 의 근거는 그 LOT 을 매칭한 마지막 결과(번호·회차·시각)다 — 미검사·검사 불필요는 근거가 없다', () => {
@@ -62,7 +62,7 @@ describe('oqcLotDecisions — 판정과 그 판정을 정한 결과(근거)', ()
       [lot(1), lot(3), lot(4), lot(5, false)],
       { skipped: false, results: [withResult(1, 'ACCEPTED', [1, 3]), withResult(2, 'REJECTED', [3])] },
     );
-    expect(decisions.get(3n)).toEqual({ status: 'REJECTED', result: { inspectionResultId: 102n, resultNo: 'IR-2', round: 2, inspectedAt: at } });
+    expect(decisions.get(3n)).toEqual({ status: 'REJECTED', result: { sourceCode: 'SHIPMENT', inspectionResultId: 102n, resultNo: 'IR-2', round: 2, inspectedAt: at } });
     expect(decisions.get(1n)?.result?.round).toBe(1);
     expect(decisions.get(4n)).toEqual({ status: 'NOT_INSPECTED', result: null });
     expect(decisions.get(5n)).toEqual({ status: 'NOT_REQUIRED', result: null });
