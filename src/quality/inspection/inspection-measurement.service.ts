@@ -27,6 +27,7 @@ const SUMMARY_JOIN = {
     },
   },
   equipment: { select: { equipment_name: true, calibration_due_date: true } },
+  inspection_xrf_value: { select: { element_code: true, content_ppm: true, judgment_code: true }, orderBy: { inspection_xrf_value_id: 'asc' } },
 } satisfies Prisma.inspection_measurementInclude;
 type SummaryRow = Prisma.inspection_measurementGetPayload<{ include: typeof SUMMARY_JOIN }>;
 
@@ -140,7 +141,7 @@ function xrfView(row: MeasurementRow) {
 
 function itemSummaryOf(rows: SummaryRow[], calibration: CalibrationIndex) {
   const spec = rows[0].inspection_item_spec;
-  const outOfSpec = rows.flatMap((row) => outOfSpecOf(spec, row.numeric_value) ?? []);
+  const outOfSpec = rows.flatMap((row) => (spec.data_type_code === XRF ? xrfOutOfSpec(row) : (outOfSpecOf(spec, row.numeric_value) ?? [])));
   // 화면 행에 장비 칸이 하나다(`W-03-05` §3) — 만료된 장비가 있으면 그것을 대표로 세운다.
   // 표본마다 장비가 갈리는 데이터에서도 ⚠ 경고가 사라지지 않게 하는 쪽이다(L-8).
   const measured = rows.filter((row) => row.equipment !== null);
@@ -150,11 +151,11 @@ function itemSummaryOf(rows: SummaryRow[], calibration: CalibrationIndex) {
     inspectionItemSpecId: Number(spec.inspection_item_spec_id),
     itemName: spec.inspection_item_name,
     specText: specTextOf(spec),
-    measuredCount: rows.filter((row) => !isUnmeasured(row)).length,
+    measuredCount: rows.filter((row) => !isUnmeasured(row, spec.data_type_code)).length,
     acceptedCount: rows.filter((row) => row.judgment_code === 'ACCEPTED').length,
     rejectedCount: rows.filter((row) => row.judgment_code === 'REJECTED').length,
     // ⭐ 값 세 칸이 **전부 빈** 행이다(`W-03-05` §6 「미측정」) — 0 으로 접지 않는다.
-    unmeasuredCount: rows.filter(isUnmeasured).length,
+    unmeasuredCount: rows.filter((row) => isUnmeasured(row, spec.data_type_code)).length,
     outOfSpecValues: outOfSpec.slice(0, OUT_OF_SPEC_SAMPLE),
     // ⛔ `rejectedCount` 로 역산하지 않는다 — 규격 밖이어도 자동 불합격이 아니다(계약 명시).
     outOfSpecTotalCount: outOfSpec.length,
@@ -166,9 +167,20 @@ function itemSummaryOf(rows: SummaryRow[], calibration: CalibrationIndex) {
   });
 }
 
-/** 값 세 칸이 전부 비면 「미측정」이다 — `ck_measurement_single_value` 가 그 갈래를 허용한다. */
-const isUnmeasured = (row: { numeric_value: Prisma.Decimal | null; text_value: string | null; boolean_value: boolean | null }): boolean =>
-  row.numeric_value === null && row.text_value === null && row.boolean_value === null;
+const XRF = 'XRF';
+
+/**
+ * 값 세 칸이 전부 비면 「미측정」이다 — `ck_measurement_single_value` 가 그 갈래를 허용한다. XRF 부위는 값 칸을 안 쓰고
+ * 판정된 원소가 하나도 없을 때 미측정이다(사용자 결정 2026-12-17).
+ */
+const isUnmeasured = (row: SummaryRow, dataTypeCode: string): boolean =>
+  dataTypeCode === XRF
+    ? row.inspection_xrf_value.every((value) => value.judgment_code === null)
+    : row.numeric_value === null && row.text_value === null && row.boolean_value === null;
+
+/** XRF 부위의 규격 밖 값 — 한도를 넘은 원소를 「원소 함량」으로 적는다. */
+const xrfOutOfSpec = (row: SummaryRow): string[] =>
+  row.inspection_xrf_value.filter((value) => value.judgment_code === 'REJECTED').map((value) => `${value.element_code} ${String(value.content_ppm)}`);
 
 /** ⭐ 규격 밖 판정은 **NUMERIC 항목에만** 선다 — 문자·불리언 항목에는 상·하한이 뜻이 없다(계약 `omf-mes#179`). */
 function outOfSpecOf(spec: SummaryRow['inspection_item_spec'], value: Prisma.Decimal | null): string | undefined {
