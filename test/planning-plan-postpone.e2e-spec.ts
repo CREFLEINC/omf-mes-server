@@ -1,6 +1,6 @@
 /**
- * 계획 밀기 미리 보기 — `POST /planning/production-plans/{id}:preview-postpone`(사용자 결정 2026-12-17).
- * 같은 라인의 뒤 계획을 근무일로 밀고, 시작한 계획은 제자리에 두며, 막히는 까닭을 저장 없이 낸다.
+ * 계획 밀기 — 미리 보기 `POST /planning/production-plans/{id}:preview-postpone` · 밀기 `…:postpone`(사용자 결정 2026-12-17).
+ * 같은 라인의 뒤 계획을 근무일로 밀고, 시작한 계획은 제자리에 두며, 막히는 까닭을 낸다. 밀기는 미리 본 계획·판이 같을 때만 저장한다.
  * 날짜는 공장 오늘에서 30일 넘게 뒤의 월요일(M)부터 — 근무일 정책은 주 5일, 수요일은 캘린더 휴일, 목요일 뒤로는 정책이 없다(판정 불가).
  */
 import { INestApplication } from '@nestjs/common';
@@ -19,7 +19,7 @@ const PREFIX = `PPP${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
 const PLANS = '/api/planning/production-plans';
 
-describe('계획 밀기 미리 보기 (e2e)', () => {
+describe('계획 밀기 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: MaterialIssueFixture;
@@ -86,6 +86,14 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
   }
   const preview = (planId: bigint, workingDays: number) =>
     request(app.getHttpServer()).post(`${PLANS}/${planId}:preview-postpone`).set('Cookie', fx.cookie).send({ workingDays });
+  const postpone = (planId: bigint, workingDays: number, plans: { productionPlanId: number; versionNo: number }[], key = randomUUID()) =>
+    request(app.getHttpServer()).post(`${PLANS}/${planId}:postpone`).set('Cookie', fx.cookie).set('Idempotency-Key', key)
+      .send({ workingDays, reason: '금형 고장', plans });
+  /** 미리 보기의 plans 를 밀기 본문으로. */
+  const sendable = async (planId: bigint, workingDays: number) =>
+    ((await preview(planId, workingDays).expect(200)).body.plans as { productionPlanId: number; versionNo: number }[])
+      .map(({ productionPlanId, versionNo }) => ({ productionPlanId, versionNo }));
+  const planRow = (id: bigint) => prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: id } });
 
   it('같은 라인의 뒤 계획이 근무일로 밀리고, 시작한 계획은 제자리에 두며 그 칸에 닿으면 막는다 — 저장하지 않는다', async () => {
     const a = await plan(day(0), 'DAY');
@@ -169,5 +177,63 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
 
   it('없는 계획은 404 다', async () => {
     await preview(999_999_999_999n, 1).expect(404);
+  });
+  describe('밀기', () => {
+    it('미리 본 대로 계획일과 W/O 시각을 옮기고 번호·상태는 그대로 둔다 — ERP W/O 마다 기록하고, 같은 키 재전송은 다시 밀지 않는다', async () => {
+      const own = await fx.line('P1', 'L6', null);
+      const a = await plan(day(0), 'DAY', 'CONFIRMED', own);
+      const work = await workOrder(a, day(0), 'RELEASED', { lineId: own });
+      const b = await plan(day(1), 'DAY', 'DRAFT', own);
+      const before = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: work } });
+      const key = randomUUID();
+
+      const sent = await sendable(a, 1);
+
+      const { body } = await postpone(a, 1, sent, key).expect(200);
+      const again = await postpone(a, 1, sent, key).expect(200);
+
+      expect(body.plans.map((row: { productionPlanId: number; toDate: string; versionNo: number }) => [row.productionPlanId, row.toDate, row.versionNo]))
+        .toEqual([[Number(a), day(1), 2], [Number(b), day(3), 2]]);
+      expect(again.body).toEqual(body);
+      expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(1)}T00:00:00.000Z`), version_no: 2, plan_date_source_code: 'USER' });
+      expect(await planRow(b)).toMatchObject({ plan_date: new Date(`${day(3)}T00:00:00.000Z`), version_no: 2 });
+      expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: work } })).toMatchObject({
+        work_order_no: before.work_order_no, status_code: 'RELEASED', version_no: before.version_no + 1,
+        planned_start_at: zonedToUtc(day(1), '08:00:00', HANOI), planned_end_at: zonedToUtc(day(1), '20:00:00', HANOI),
+      });
+      const orderIds = await Promise.all([a, b].map(async (id) => (await planRow(id)).production_order_id));
+      const events = await prisma.audit_event.findMany({ where: { target_type_code: 'PRODUCTION_ORDER', target_id: { in: orderIds } }, orderBy: { target_id: 'asc' } });
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({ event_type_code: 'UPDATE', reason: '금형 고장', correlation_id: key, after_value: {
+        eventCode: 'PLAN_POSTPONED', detail: { productionPlanId: Number(a), workingDays: 1, plans: [{ productionPlanId: Number(a), fromDate: day(0), toDate: day(1) }] },
+      } });
+    });
+
+    it('미리 본 뒤 계획이 바뀌었으면 409 VERSION_CONFLICT 이고 아무것도 옮기지 않는다', async () => {
+      const own = await fx.line('P1', 'L7', null);
+      const a = await plan(day(0), 'DAY', 'CONFIRMED', own);
+      const sent = await sendable(a, 1);
+      // 미리 본 뒤 같은 라인 뒤에 계획이 하나 생겼다.
+      await plan(day(1), 'NIGHT', 'DRAFT', own);
+
+      const { body } = await postpone(a, 1, sent).expect(409);
+
+      expect(body).toMatchObject({ code: 'VERSION_CONFLICT', conflictCause: 'user' });
+      expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(0)}T00:00:00.000Z`), version_no: 1 });
+    });
+
+    it('막히면 아무것도 옮기지 않는다 — 칸은 409(meta), 시작한 계획은 400 screen', async () => {
+      const own = await fx.line('P1', 'L8', null);
+      const a = await plan(day(0), 'DAY', 'CONFIRMED', own);
+      const started = await plan(day(1), 'DAY', 'CONFIRMED', own);
+      await workOrder(started, day(1), 'IN_PROGRESS', { lineId: own });
+
+      const occupied = await postpone(a, 1, await sendable(a, 1)).expect(409);
+      const locked = await postpone(started, 1, [{ productionPlanId: Number(started), versionNo: 1 }]).expect(400);
+
+      expect(occupied.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED', meta: { productionPlanId: Number(started), planDate: day(1) } });
+      expect(locked.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED' })]);
+      expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(0)}T00:00:00.000Z`), version_no: 1 });
+    });
   });
 });

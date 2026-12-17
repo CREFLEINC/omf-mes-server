@@ -25,6 +25,7 @@ import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { scopedPlantIds } from '../production-order/production-order-scope';
 import { PlanConfirmService } from './plan-confirm.service';
+import { PlanPostponeRequest, PlanPostponeResult } from './postpone/postpone-apply';
 import { PlanPostponePreview, PlanPostponePreviewRequest, PlanPostponeService } from './postpone/plan-postpone.service';
 import {
   ProductionPlanCreate,
@@ -115,6 +116,21 @@ export class ProductionPlanController {
   ): Promise<PlanPostponePreview> {
     await this.queries.assertInScope(productionPlanId, await this.scopeOf(request));
     return this.postpones.preview(productionPlanId, body.workingDays);
+  }
+
+  /** 계획 밀기 — 미리 본 계획·판(`plans`)과 지금이 같을 때만 한 트랜잭션으로 민다. */
+  @Post(':productionPlanId\\:postpone')
+  @Contract('POST /planning/production-plans/{productionPlanId}:postpone')
+  @HttpCode(HttpStatus.OK)
+  async postpone(
+    @Req() request: Request,
+    @Param('productionPlanId', ParseIntPipe) productionPlanId: number,
+    @Body() body: PlanPostponeRequest,
+  ): Promise<PlanPostponeResult> {
+    await this.queries.assertInScope(productionPlanId, await this.scopeOf(request));
+    const actorId = currentSession(request)?.userId;
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) =>
+      this.postpones.postpone(tx, productionPlanId, body, actorId, request.header('Idempotency-Key') ?? ''), FAMILY_CONFLICT_CODE);
   }
 
   @Delete(':productionPlanId')

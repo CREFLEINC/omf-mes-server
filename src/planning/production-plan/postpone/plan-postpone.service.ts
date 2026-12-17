@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../../common/master';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { PlanPostponeRequest, PlanPostponeResult, postponePlans } from './postpone-apply';
 import { planPostpone, PostponeMove, PostponePlan } from './postpone-planner';
 
 /** 계약 `PlanPostponePreviewRequest`. */
@@ -20,6 +22,11 @@ export class PlanPostponeService {
 
   async preview(productionPlanId: number, workingDays: number): Promise<PlanPostponePreview> {
     return previewView(await planPostpone(this.prisma, BigInt(productionPlanId), workingDays), workingDays);
+  }
+
+  /** 멱등 처리의 트랜잭션 안에서 부른다 — 같은 키 재전송은 처음 응답을 재생해 다시 밀지 않는다. */
+  postpone(tx: Prisma.TransactionClient, productionPlanId: number, body: PlanPostponeRequest, actorId: number | undefined, correlationId: string): Promise<PlanPostponeResult> {
+    return postponePlans(tx, productionPlanId, body, actorId, correlationId);
   }
 }
 
