@@ -20572,7 +20572,7 @@
      "quality"
     ],
     "summary": "검사기준 엑셀 올리기",
-    "description": "⭐ 선행 구현(P-140) — 설계 사본에 서버가 먼저 적은 자리다. 한 행 = 검사 항목 하나, 같은 기준코드 행들이 기준 하나·작성중 버전 하나가 된다. 첫 시트만 읽고 머리글 이름으로 열을 찾는다. 첫 줄이 머리글 표가 아니면 고객사 검사기준서(TCKT) 서식으로 읽는다 — 기준서 한 장이 기준 하나(Code No. 가 여럿이면 품목마다 하나)이고 샘플 비율(%)은 채우지 않는다 — 비율 없는 작성중 버전으로 두고 확정할 때 막는다(omf-all-around#201). 새 기준코드는 기준 등록 → 버전 등록 → 항목 저장, 이미 있는 기준코드는 신규 버전 발행 → 버전 설정 저장 → 항목 저장을 차례로 부른다(각 단계의 검증·오류 문구가 그대로다). 통째로 되돌리지 않는다 — 기준코드 묶음 단위로 성공·실패를 돌려주고, 실패한 묶음이 만든 기준·버전은 지운다. 확정은 하지 않는다 — 응답 `created` 에 묶음마다 만든 작성중 버전 id 를 실어, 화면이 이어서 [확정](`:confirm`)을 부른다(omf-all-around#208). 기준서의 「Bản vẽ」 아래 · 항목 표 왼쪽 그림(PNG·JPEG)을 만든 버전의 도면으로 붙인다(다시 올리면 바꾼다 · 장부 P-155 · omf-all-around#211). 가로·세로가 모두 100px 보다 작은 그림(동그라미 번호·측정 기호)은 도면으로 붙이지 않는다(omf-all-around#208). 적용 시작일·종료일 열은 읽지 않는다 — 버전 등록·신규 버전 발행이 그날로 정한다(사용자 결정 2026-11-30). 파일은 보관하지 않는다. 근거: W-06-02 §5-1 「엑셀 업로드」 · omf-all-around#199",
+    "description": "⭐ 선행 구현(P-140) — 설계 사본에 서버가 먼저 적은 자리다. 한 행 = 검사 항목 하나, 같은 기준코드 행들이 기준 하나·작성중 버전 하나가 된다. 첫 시트만 읽고 머리글 이름으로 열을 찾는다. 첫 줄이 머리글 표가 아니면 고객사 검사기준서(TCKT) 서식으로 읽는다 — 기준서 한 장이 기준 하나(Code No. 가 여럿이면 품목마다 하나)이고 샘플 비율(%)은 채우지 않는다 — 비율 없는 작성중 버전으로 두고 확정할 때 막는다(omf-all-around#201). 새 기준코드는 기준 등록 → 버전 등록 → 항목 저장, 이미 있는 기준코드는 신규 버전 발행 → 버전 설정 저장 → 항목 저장을 차례로 부른다(각 단계의 검증·오류 문구가 그대로다). 통째로 되돌리지 않는다 — 기준코드 묶음 단위로 성공·실패를 돌려주고, 실패한 묶음이 만든 기준·버전은 지운다. 확정은 하지 않는다 — 응답 `created` 에 묶음마다 만든 작성중 버전 id 를 실어, 화면이 이어서 [확정](`:confirm`)을 부른다(omf-all-around#208). 기준서의 「Bản vẽ」 아래 · 항목 표 왼쪽 그림(PNG·JPEG)을 만든 버전의 도면으로 붙인다(다시 올리면 바꾼다 · 장부 P-155 · omf-all-around#211). 가로·세로가 모두 100px 보다 작은 그림(동그라미 번호·측정 기호)은 도면으로 붙이지 않는다(omf-all-around#208). 적용 시작일·종료일 열은 읽지 않는다 — 버전 등록·신규 버전 발행이 그날로 정한다(사용자 결정 2026-11-30). 데이터유형 XRF 항목은 「XRF재질」 열에 재질 코드(GET /quality/xrf-materials 의 materialCode)를 적는다 — 없는 코드는 그 행의 오류다(사용자 결정 2026-12-17). 파일은 보관하지 않는다. 근거: W-06-02 §5-1 「엑셀 업로드」 · omf-all-around#199",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -25490,10 +25490,49 @@
      "dataTypeCode",
      "measurementCount",
      "requiredFlag",
-     "automaticJudgment"
+     "automaticJudgment",
+     "xrfMaterialId",
+     "xrfMaterialCode",
+     "xrfMaterialName",
+     "xrfLimits"
     ],
     "description": "ck_inspection_limits — 상한 ≥ 하한. 목표값이 범위 밖인 것은 DB 가 막지 않으므로 서버가 경고한다(A-9 ⓑ). 항목코드에 버전 내 유일 제약이 없어 중복 입력이 가능하다 — W-06-02 §8-3. created_at·created_by 만 있고 is_active·updated_at·version_no 가 없다 — 부여·회수 형태",
     "properties": {
+     "xrfMaterialId": {
+      "x-source-column": "xrf_material_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "XRF 항목(부위)의 재질. XRF 가 아니면 null. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
+     "xrfMaterialCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "example": "RESIN-PE"
+     },
+     "xrfMaterialName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "example": "수지 · PE"
+     },
+     "xrfLimits": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/XrfMaterialLimit"
+      },
+      "description": "재질의 «지금» 원소별 상한 — 검사 입력 화면이 이것으로 원소 표를 그린다. XRF 가 아니면 null. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
      "inspectionItemSpecId": {
       "x-source-column": "inspection_item_spec_id",
       "type": "integer",
@@ -25552,7 +25591,7 @@
       "x-source-column": "data_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "측정치를 «어느 칸에» 담는지 정한다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_ITEM_SPEC_DATA_TYPE 로 받는다. 값은 NUMERIC(수치)·TEXT(텍스트)·BOOLEAN(불리언) 셋이고 각각 InspectionMeasurement 의 numericValue·textValue·booleanValue 에 대응한다 — 값 이름이 곧 칸 이름이다. ⛔ 셋 중 «하나만» 채운다(ck_inspection_measurement num_nonnulls ≤ 1). ⚠ 모르는 값이 오면 화면은 그 항목의 입력을 «비활성 + 사유»로 둔다(공유계약 G-2) — 담을 칸을 고를 수 없으므로 추측해서 그리지 않는다. 근거: 공유계약 G-31·G-32 · omf-mes#179",
+      "description": "측정치를 «어느 칸에» 담는지 정한다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_ITEM_SPEC_DATA_TYPE 로 받는다. 값은 NUMERIC(수치)·TEXT(텍스트)·BOOLEAN(불리언) 셋이고 각각 InspectionMeasurement 의 numericValue·textValue·booleanValue 에 대응한다 — 값 이름이 곧 칸 이름이다. ⛔ 셋 중 «하나만» 채운다(ck_inspection_measurement num_nonnulls ≤ 1). XRF(XRF 측정)는 부위 하나다 — 값 칸 셋을 쓰지 않고 원소별 값을 따로 담는다. 재는 원소와 한도는 xrfMaterialId 의 재질에서 정해진다(근거: 사용자 결정 2026-12-17(XRF 원소별 값)). ⚠ 모르는 값이 오면 화면은 그 항목의 입력을 «비활성 + 사유»로 둔다(공유계약 G-2) — 담을 칸을 고를 수 없으므로 추측해서 그리지 않는다. 근거: 공유계약 G-31·G-32 · omf-mes#179",
       "example": "NUMERIC",
       "x-internal-note": "⛔ 값의 «모양»으로 유형을 추론하지 않는다 — 「상하한·단위가 있으면 수치, 없으면 텍스트」로 가르면 불리언 항목이 텍스트로 떨어져 사용자가 OK/NG 를 text_value 에 적게 되고 자료의 모양이 틀어진다(구현팀 실측 · #179). ⭐ 이 값은 «설계»가 정한다 — 화면의 입력 위젯과 저장 칸이 걸리므로 G-31 의 가르는 기준상 고객이 정할 마스터가 아니다. 99-설계진도대장 §2 의 46종에 섞여 있던 것을 이번에 걷어냈다. ⚠ enum 을 두지 않는다 — 좁히면 ⛔ 등급 통지가 되고 이미 만든 코드가 틀린다.",
       "x-code-key": "CD-INSPECTION-ITEM-SPEC-DATA-TYPE"
@@ -25662,6 +25701,15 @@
     ],
     "description": "InspectionItemSpec 에서 inspectionItemSpecId 를 선택으로 바꾼 전체 치환 요청 항목(신규 행은 이 배열에 새 항목을 추가하는 방식으로 만든다 — id 를 생략하면 신규, 포함하면 기존 행 갱신). 순서 컬럼(sequenceNo)에 유일 제약(uq_inspection_item_spec)이 있어 두 행을 맞바꿀 때 중간 상태가 반드시 제약을 위반하는데, 전체 치환이면 그 상태가 화면에 노출되지 않는다 — 공유계약 A-5. ⚠ 전체 치환은 「행 교체」가 아니다 — inspection_measurement.inspection_item_spec_id 가 NOT NULL FK 로 참조하므로(routing_operation 을 work_order 가 참조하는 것과 같은 형태) DELETE 후 INSERT 로 구현하면 이미 측정 기록이 있는 항목이 무너진다. 서버는 기존 행을 유지하며 순서·내용만 갱신해야 한다. 근거: W-06-02 §4-C·§5-1 「항목 추가·삭제·순서 이동」 · 공유계약 A-5",
     "properties": {
+     "xrfMaterialId": {
+      "x-source-column": "xrf_material_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "XRF 항목(부위)의 재질 — GET /quality/xrf-materials. ⛔ dataTypeCode=XRF 면 필수(400 REQUIRED · field items[i].xrfMaterialId), 다른 자료형이면 비운다(400 INVALID). 없거나 사용 안 함인 재질은 400 INVALID — 이미 그 재질로 저장된 항목을 그대로 다시 보내는 것은 된다. XRF 항목은 uomId · targetValue · lowerLimit · upperLimit · acceptanceNumber 를 비우고 measurementCount 는 1 이다(아니면 400 INVALID). 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
      "inspectionItemSpecId": {
       "x-source-column": "inspection_item_spec_id",
       "type": "integer",
@@ -25720,7 +25768,7 @@
       "x-source-column": "data_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "측정치를 «어느 칸에» 담는지 정한다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_ITEM_SPEC_DATA_TYPE 로 받는다. 값은 NUMERIC(수치)·TEXT(텍스트)·BOOLEAN(불리언) 셋이고 각각 InspectionMeasurement 의 numericValue·textValue·booleanValue 에 대응한다 — 값 이름이 곧 칸 이름이다. ⛔ 셋 중 «하나만» 채운다(ck_inspection_measurement num_nonnulls ≤ 1). ⚠ 모르는 값이 오면 화면은 그 항목의 입력을 «비활성 + 사유»로 둔다(공유계약 G-2) — 담을 칸을 고를 수 없으므로 추측해서 그리지 않는다. 근거: 공유계약 G-31·G-32 · omf-mes#179",
+      "description": "측정치를 «어느 칸에» 담는지 정한다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_ITEM_SPEC_DATA_TYPE 로 받는다. 값은 NUMERIC(수치)·TEXT(텍스트)·BOOLEAN(불리언) 셋이고 각각 InspectionMeasurement 의 numericValue·textValue·booleanValue 에 대응한다 — 값 이름이 곧 칸 이름이다. ⛔ 셋 중 «하나만» 채운다(ck_inspection_measurement num_nonnulls ≤ 1). XRF(XRF 측정)는 부위 하나다 — 값 칸 셋을 쓰지 않고 원소별 값을 따로 담는다. 재는 원소와 한도는 xrfMaterialId 의 재질에서 정해진다(근거: 사용자 결정 2026-12-17(XRF 원소별 값)). ⚠ 모르는 값이 오면 화면은 그 항목의 입력을 «비활성 + 사유»로 둔다(공유계약 G-2) — 담을 칸을 고를 수 없으므로 추측해서 그리지 않는다. 근거: 공유계약 G-31·G-32 · omf-mes#179",
       "example": "NUMERIC",
       "x-internal-note": "⛔ 값의 «모양»으로 유형을 추론하지 않는다 — 「상하한·단위가 있으면 수치, 없으면 텍스트」로 가르면 불리언 항목이 텍스트로 떨어져 사용자가 OK/NG 를 text_value 에 적게 되고 자료의 모양이 틀어진다(구현팀 실측 · #179). ⭐ 이 값은 «설계»가 정한다 — 화면의 입력 위젯과 저장 칸이 걸리므로 G-31 의 가르는 기준상 고객이 정할 마스터가 아니다. 99-설계진도대장 §2 의 46종에 섞여 있던 것을 이번에 걷어냈다. ⚠ enum 을 두지 않는다 — 좁히면 ⛔ 등급 통지가 되고 이미 만든 코드가 틀린다.",
       "x-code-key": "CD-INSPECTION-ITEM-SPEC-DATA-TYPE"
