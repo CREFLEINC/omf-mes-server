@@ -2701,7 +2701,7 @@
      "quality"
     ],
     "summary": "검사 판정 확정",
-    "description": "작성중 → 확정. ⭐ 이 순간 Lot Status 가 전이한다 — 합격이면 정상, 불합격이면 불량, 보류면 검사 대기다. 독립된 상태 전이 경로를 두지 않는다(결정 10 「상태 이중 보유 없음」 · 공유계약 B-8). ⛔ accepted + rejected + held = inspected 가 아니면 400 이다(A-3). 근거: W-01-01 §5-2 · P-02-13 §5-3 ⭐ PQC 샘플 검사에서 불합격 수가 공정별 합격판정개수를 넘으면 서버가 «같은 W/O 의 생산LOT 전체»를 INSPECTION_PENDING(검사 대기)으로 일괄 전이하고 관리자 알람을 낸다 — 화면이 부르는 추가 액션은 없다(도식 C14 · 05 §5 S2 태스크 4 ✓확정 2026-07-15). 기준값은 06 계약 GET /quality/inspection-plan-versions/{inspectionPlanVersionId} 가 갖는다. ⭐ 입하 LOT 검사(새 흐름 — 의뢰 targetTypeCode=INBOUND_LOT)의 결과는 409 INVALID_STATE 「검사 단위로 확정하세요」 — POST /quality/inspection-requests/{inspectionRequestId}:confirm 이 결과 전부를 한 번에 확정한다. PQC·OQC·이전된 옛 IQC 요청(대상 LOT)은 그대로 이 경로로 확정하고, 입하 LOT 를 가진 옛 요청은 의뢰의 종합 판정·확정 시각·사람도 함께 채운다. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · D-11 ⛔ 출하 OQC 새 흐름 의뢰·결과면 409 CONFIRMED_BY_SHIPMENT_COMPLETION — 확정은 출하 완료가 한다(피처 010).",
+    "description": "작성중 → 확정. ⭐ 이 순간 Lot Status 가 전이한다 — 합격이면 정상, 불합격이면 불량, 보류면 검사 대기다. 독립된 상태 전이 경로를 두지 않는다(결정 10 「상태 이중 보유 없음」 · 공유계약 B-8). ⛔ accepted + rejected + held = inspected 가 아니면 400 이다(A-3). 근거: W-01-01 §5-2 · P-02-13 §5-3 ⭐ PQC 샘플 검사에서 불합격 수가 공정별 합격판정개수를 넘으면 서버가 «같은 W/O 의 생산LOT 전체»를 INSPECTION_PENDING(검사 대기)으로 일괄 전이하고 관리자 알람을 낸다 — 화면이 부르는 추가 액션은 없다(도식 C14 · 05 §5 S2 태스크 4 ✓확정 2026-07-15). 기준값은 06 계약 GET /quality/inspection-plan-versions/{inspectionPlanVersionId} 가 갖는다. ⭐ 입하 LOT 검사(새 흐름 — 의뢰 targetTypeCode=INBOUND_LOT)의 결과는 409 INVALID_STATE 「검사 단위로 확정하세요」 — POST /quality/inspection-requests/{inspectionRequestId}:confirm 이 결과 전부를 한 번에 확정한다. PQC·OQC·이전된 옛 IQC 요청(대상 LOT)은 그대로 이 경로로 확정하고, 입하 LOT 를 가진 옛 요청은 의뢰의 종합 판정·확정 시각·사람도 함께 채운다. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · D-11 ⛔ 출하 OQC 새 흐름 의뢰·결과면 409 CONFIRMED_BY_SHIPMENT_COMPLETION — 확정은 출하 완료가 한다(피처 010). ⭐ XRF 항목(부위)은 확정할 때 재질의 지금 한도로 원소마다 다시 적고 다시 판정한다. 측정이 있는 XRF 항목에 재질의 원소가 모두(함량 또는 ND) 들어 있지 않거나 재질에서 빠진 원소가 있으면 400 REQUIRED(scope=screen) — POST statusCode=CONFIRMED 도 같다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
     "parameters": [
      {
       "name": "inspectionResultId",
@@ -7049,9 +7049,132 @@
      "errors"
     ]
    },
+   "XrfReadingInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "elements"
+    ],
+    "description": "XRF 항목(부위)의 측정 — 성적서 한 장. 재는 원소와 한도는 항목 재질에서 정해진다(GET …/items 의 xrfLimits). 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
+    "properties": {
+     "sampleName": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "장비 표기 그대로의 시료명",
+      "example": "ADT-JACK-01"
+     },
+     "curveName": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "측정 곡선(장비 표기 그대로)",
+      "example": "PE"
+     },
+     "attachmentId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "성적서 첨부 — 이 검사 결과에 올린 첨부(POST /app/attachments targetTypeCode=INSPECTION_RESULT)만. 아니면 400 INVALID field=measurements[i].xrf.attachmentId. 결과가 없는 처음 저장(POST)에는 붙일 수 없어 PUT 으로 붙인다"
+     },
+     "elements": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/XrfElementInput"
+      },
+      "description": "원소마다 한 줄. 재질이 재지 않는 원소 · 같은 원소 두 번은 400 INVALID. 빠진 원소와 함량 · ND 가 둘 다 없는 줄은 미입력이다 — 임시 저장은 되고 확정은 400"
+     }
+    }
+   },
+   "XrfElementInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "elementCode"
+    ],
+    "properties": {
+     "elementCode": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "GET /mdm/code-values?codeGroupCode=XRF_ELEMENT",
+      "example": "Pb"
+     },
+     "contentPpm": {
+      "type": "number",
+      "minimum": 0,
+      "description": "함량(ppm). notDetected 와 둘 중 하나 — 둘 다면 400 INVALID",
+      "example": 12.5
+     },
+     "notDetected": {
+      "type": "boolean",
+      "description": "ND(검출 안 됨) — 합격이다"
+     }
+    }
+   },
+   "XrfReading": {
+    "type": "object",
+    "required": [
+     "elements"
+    ],
+    "description": "XRF 항목(부위)의 측정. 원소는 재질 한도의 원소 순서다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
+    "properties": {
+     "sampleName": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "curveName": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "attachmentId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "첨부를 지우면 빠진다"
+     },
+     "elements": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/XrfElement"
+      }
+     }
+    }
+   },
+   "XrfElement": {
+    "type": "object",
+    "required": [
+     "elementCode",
+     "notDetected",
+     "limitPpm"
+    ],
+    "properties": {
+     "elementCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "Pb"
+     },
+     "contentPpm": {
+      "type": "number",
+      "description": "함량(ppm). ND 거나 미입력이면 키가 없다"
+     },
+     "notDetected": {
+      "type": "boolean"
+     },
+     "limitPpm": {
+      "type": "number",
+      "description": "저장할 때의 한도 — 확정할 때 그때 한도로 다시 적는다",
+      "example": 700
+     },
+     "judgmentCode": {
+      "type": "string",
+      "description": "ACCEPTED(함량 ≤ 한도 · ND) · REJECTED(함량 > 한도). 미입력이면 키가 없다",
+      "example": "ACCEPTED"
+     }
+    }
+   },
    "InspectionMeasurement": {
     "type": "object",
     "properties": {
+     "xrf": {
+      "$ref": "#/components/schemas/XrfReading",
+      "description": "XRF 항목의 측정에만 있다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
      "inspectionMeasurementId": {
       "type": "integer",
       "format": "int64",
@@ -7117,6 +7240,10 @@
    "InspectionMeasurementInput": {
     "type": "object",
     "properties": {
+     "xrf": {
+      "$ref": "#/components/schemas/XrfReadingInput",
+      "description": "XRF 항목(자료형 XRF)이면 필수(400 REQUIRED field=measurements[i].xrf), 아니면 보내지 않는다(400 INVALID). XRF 항목은 sampleNo=1 이고 numericValue · textValue · booleanValue 를 비운다(400 INVALID). 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
      "inspectionItemSpecId": {
       "type": "integer",
       "format": "int64",
@@ -7145,7 +7272,7 @@
      "judgmentCode": {
       "type": "string",
       "example": "ACCEPTED",
-      "description": "항목별 측정치의 판정. ⛔ enum 으로 못박지 않는다(공유계약 G-2·G-6). ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_MEASUREMENT_JUDGMENT 로 받는다. 값은 ACCEPTED(합격)·REJECTED(불합격) «두 개»다. ⚠ 종합 판정과 그룹이 «다르다» — 항목 판정에는 「보류」가 없다. 보류는 검사 결과 수준의 개념이고(held_qty) 항목은 규격에 드는지 아닌지 둘뿐이다(P-02-13 §5 「항목 판정(합격/불합격)」). ⛔ 측정값이 규격 밖이어도 판정이 «확정»되지는 않는다 — 항목 규격의 automaticJudgment 가 참이고 데이터 유형이 NUMERIC 이며 상·하한 중 하나 이상이 있으면 화면이 이 칸을 «채운 채로» 시작하되 사람이 바꿀 수 있고, 그 밖의 경우에는 비운 채로 사람이 고른다(P-02-13 §5-11). ⛔ 종합 판정(overallJudgmentCode)은 어떤 경우에도 자동으로 내리지 않는다(P-02-13 §6). 근거: omf-mes#179 · omf-mes#257",
+      "description": "항목별 측정치의 판정. ⛔ enum 으로 못박지 않는다(공유계약 G-2·G-6). ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_MEASUREMENT_JUDGMENT 로 받는다. 값은 ACCEPTED(합격)·REJECTED(불합격) «두 개»다. ⚠ 종합 판정과 그룹이 «다르다» — 항목 판정에는 「보류」가 없다. 보류는 검사 결과 수준의 개념이고(held_qty) 항목은 규격에 드는지 아닌지 둘뿐이다(P-02-13 §5 「항목 판정(합격/불합격)」). ⛔ 측정값이 규격 밖이어도 판정이 «확정»되지는 않는다 — 항목 규격의 automaticJudgment 가 참이고 데이터 유형이 NUMERIC 이며 상·하한 중 하나 이상이 있으면 화면이 이 칸을 «채운 채로» 시작하되 사람이 바꿀 수 있고, 그 밖의 경우에는 비운 채로 사람이 고른다(P-02-13 §5-11). ⛔ 종합 판정(overallJudgmentCode)은 어떤 경우에도 자동으로 내리지 않는다(P-02-13 §6). 근거: omf-mes#179 · omf-mes#257 XRF 항목은 화면이 보낸 값을 쓰지 않는다 — 원소 판정 중 불합격이 하나라도 있으면 REJECTED, 재질의 원소가 모두 합격이면 ACCEPTED 로 서버가 정한다. 미입력 원소가 있고 불합격이 없으면(임시 저장) 보낸 값을 그대로 둔다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
       "x-code-key": "CD-INSPECTION-MEASUREMENT-JUDGMENT"
      },
      "measuredAt": {
@@ -7890,7 +8017,7 @@
      "judgmentChangeReason": {
       "type": "string",
       "maxLength": 500,
-      "description": "⭐ IQC·OQC 판정 변경 사유. 의뢰의 검사기준 버전에 합격판정개수(acceptanceNumber)가 있으면 서버가 수량으로 자동 판정을 낸다 — 불합격 수량 > 합격판정개수 → REJECTED, 아니면 보류 수량 > 0 → HELD, 아니면 ACCEPTED. 확정 판정이 그와 다르면 이 칸이 필수다(없거나 공백만이면 400 field=judgmentChangeReason, code=REQUIRED). 실린 사유는 검사 비고(remarks) 맨 앞에 「[판정 변경 사유] 사유」 다음 줄 원래 비고로 남는다. AQL 샘플링 버전이면 합격판정개수 자리에 의뢰 수량으로 표에서 낸 합격 판정 수(Ac)를 쓰고, 수치(NUMERIC) 항목 중 불합격 시료 수가 그 항목의 합격판정개수(없으면 버전의 합격판정개수, 그것도 없으면 0)를 넘는 항목이 있으면 수량과 상관없이 REJECTED 다(omf-all-around#264). 판정이 같거나 합격판정개수가 없거나 IQC·OQC 가 아니면(PQC) 무시한다. 서버 선행 · 장부 P-70 · omf-all-around#125·#126",
+      "description": "⭐ IQC·OQC 판정 변경 사유. 의뢰의 검사기준 버전에 합격판정개수(acceptanceNumber)가 있으면 서버가 수량으로 자동 판정을 낸다 — 불합격 수량 > 합격판정개수 → REJECTED, 아니면 보류 수량 > 0 → HELD, 아니면 ACCEPTED. 확정 판정이 그와 다르면 이 칸이 필수다(없거나 공백만이면 400 field=judgmentChangeReason, code=REQUIRED). 실린 사유는 검사 비고(remarks) 맨 앞에 「[판정 변경 사유] 사유」 다음 줄 원래 비고로 남는다. AQL 샘플링 버전이면 합격판정개수 자리에 의뢰 수량으로 표에서 낸 합격 판정 수(Ac)를 쓰고, 수치(NUMERIC) 항목 중 불합격 시료 수가 그 항목의 합격판정개수(없으면 버전의 합격판정개수, 그것도 없으면 0)를 넘는 항목이 있으면 수량과 상관없이 REJECTED 다(omf-all-around#264). 판정이 같거나 합격판정개수가 없거나 IQC·OQC 가 아니면(PQC) 무시한다. 서버 선행 · 장부 P-70 · omf-all-around#125·#126 ⭐ XRF 항목의 원소가 하나라도 불합격인데 ACCEPTED 로 확정하면 검사 유형(PQC 포함) · 합격판정개수와 상관없이 이 칸이 필수다(400 REQUIRED field=judgmentChangeReason). 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
       "example": "육안 재확인 결과 경미한 외관 불량으로 사용 가능"
      },
      "fourMChange": {
@@ -8006,7 +8133,7 @@
      "judgmentChangeReason": {
       "type": "string",
       "maxLength": 500,
-      "description": "⭐ IQC·OQC 판정 변경 사유 — statusCode=CONFIRMED 저장(오프라인 큐)에만 본다(작성중이면 무시). `:confirm` 과 같은 규칙이다. 의뢰의 검사기준 버전에 합격판정개수(acceptanceNumber)가 있으면 서버가 수량으로 자동 판정을 낸다 — 불합격 수량 > 합격판정개수 → REJECTED, 아니면 보류 수량 > 0 → HELD, 아니면 ACCEPTED. 확정 판정이 그와 다르면 이 칸이 필수다(없거나 공백만이면 400 field=judgmentChangeReason, code=REQUIRED). 실린 사유는 검사 비고(remarks) 맨 앞에 「[판정 변경 사유] 사유」 다음 줄 원래 비고로 남는다. AQL 샘플링 버전이면 합격판정개수 자리에 의뢰 수량으로 표에서 낸 합격 판정 수(Ac)를 쓰고, 수치(NUMERIC) 항목 중 불합격 시료 수가 그 항목의 합격판정개수(없으면 버전의 합격판정개수, 그것도 없으면 0)를 넘는 항목이 있으면 수량과 상관없이 REJECTED 다(omf-all-around#264). 판정이 같거나 합격판정개수가 없거나 IQC·OQC 가 아니면(PQC) 무시한다. 서버 선행 · 장부 P-70 · omf-all-around#125·#126",
+      "description": "⭐ IQC·OQC 판정 변경 사유 — statusCode=CONFIRMED 저장(오프라인 큐)에만 본다(작성중이면 무시). `:confirm` 과 같은 규칙이다. 의뢰의 검사기준 버전에 합격판정개수(acceptanceNumber)가 있으면 서버가 수량으로 자동 판정을 낸다 — 불합격 수량 > 합격판정개수 → REJECTED, 아니면 보류 수량 > 0 → HELD, 아니면 ACCEPTED. 확정 판정이 그와 다르면 이 칸이 필수다(없거나 공백만이면 400 field=judgmentChangeReason, code=REQUIRED). 실린 사유는 검사 비고(remarks) 맨 앞에 「[판정 변경 사유] 사유」 다음 줄 원래 비고로 남는다. AQL 샘플링 버전이면 합격판정개수 자리에 의뢰 수량으로 표에서 낸 합격 판정 수(Ac)를 쓰고, 수치(NUMERIC) 항목 중 불합격 시료 수가 그 항목의 합격판정개수(없으면 버전의 합격판정개수, 그것도 없으면 0)를 넘는 항목이 있으면 수량과 상관없이 REJECTED 다(omf-all-around#264). 판정이 같거나 합격판정개수가 없거나 IQC·OQC 가 아니면(PQC) 무시한다. 서버 선행 · 장부 P-70 · omf-all-around#125·#126 ⭐ XRF 항목의 원소가 하나라도 불합격인데 ACCEPTED 로 확정하면 검사 유형(PQC 포함) · 합격판정개수와 상관없이 이 칸이 필수다(400 REQUIRED field=judgmentChangeReason). 근거: 사용자 결정 2026-12-17(XRF 원소별 값)",
       "example": "육안 재확인 결과 경미한 외관 불량으로 사용 가능"
      },
      "fourMChange": {
