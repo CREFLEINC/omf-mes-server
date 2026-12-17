@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, production_result } from '@prisma/client';
 
 import { type TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
@@ -14,9 +14,10 @@ import { workOrderProgressWithin } from '../work-order/work-order-progress-load'
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
-import { ProductionResultView, RecordedResultView, loadLotAllocations, productionResultView } from './production-result-view';
+import { RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
+import { assertReworkCorrectable } from './rework-defect-split';
 import { allocateLikeOriginal, loadAllocations } from './worker-allocation';
 
 /** 정정 사유 — 서버가 대조하고 OTHER 에만 자유 입력(`note`)을 강제한다. */
@@ -77,23 +78,24 @@ export class ProductionResultCorrectService {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const original = await this.prisma.production_result.findUnique({
       where: { production_result_id: BigInt(productionResultId) },
-      select: { work_order_id: true, occurred_at: true },
     });
     if (original === null) throw new NotFoundException('없는 생산 실적입니다.');
     // ⛔ 채번은 `$transaction` 밖이다(I-2 R-2). 기간은 «원본» 사건 시각의 현장 날짜 — 오늘로 다시
     //    잡으면 같은 사건의 정정이 며칠 뒤 번호를 받는다.
-    const productionResultNo = await this.numbering.next(NUMBERING_DOCUMENT, null, siteToday(original.occurred_at));
+    const period = siteToday(original.occurred_at);
+    const productionResultNo = await this.numbering.next(NUMBERING_DOCUMENT, null, period);
     const workOrderId = Number(original.work_order_id);
     const defectQty = resolveDefectQty(body);
     const defectProcessId = await assertDefectCodes(this.prisma, workOrderId, body.defects ?? []);
+    const nonconformanceNo = await this.results.reworkNonconformanceNo(original.work_order_id, correctedQuantities(original, body, defectQty), period);
     return this.prisma.$transaction(async (tx) => ({
-      ...(await this.commit(tx, { productionResultId, workOrderId, body, context, workerId, productionResultNo, defectQty, defectProcessId })),
+      ...(await this.commit(tx, { productionResultId, workOrderId, body, context, workerId, productionResultNo, defectQty, defectProcessId, nonconformanceNo })),
       // 정정된 원본은 빠지고 정정본이 들어간 누계다(`ACTIVE_RESULT_WHERE`).
       workOrderProgress: await workOrderProgressWithin(tx, BigInt(workOrderId)),
     }));
   }
 
-  private async commit(tx: Tx, prepared: PreparedCorrection): Promise<ProductionResultView> {
+  private async commit(tx: Tx, prepared: PreparedCorrection): Promise<SplitResultView> {
     const { productionResultId, workOrderId, body, context } = prepared;
     // ⭐ 자물쇠 «순서»가 W/O → 실적이다 — 두 자물쇠를 반대로 쥐면 등록(PR ②)과 교착한다
     //    (I-4 R-1 「잠금 오름차순」의 이 도메인판).
@@ -117,15 +119,10 @@ export class ProductionResultCorrectService {
       throw badRequest(ERROR_CODE.STATE_LOCKED, '이미 정정된 실적입니다. 최신 정정본을 정정하십시오.');
     }
 
-    const quantities = resultQuantities({
-      goodQty: body.goodQty ?? original.good_qty.toNumber(),
-      defectQty: prepared.defectQty ?? original.defect_qty.toNumber(),
-      holdQty: body.holdQty ?? original.hold_qty.toNumber(),
-      scrapQty: body.scrapQty ?? original.scrap_qty.toNumber(),
-      reworkQty: body.reworkQty ?? original.rework_qty.toNumber(),
-    });
+    const quantities = correctedQuantities(original, body, prepared.defectQty);
     const keepsSourceLot = await keepsReworkSourceLot(tx, original.work_order_id);
     if (keepsSourceLot) {
+      await assertReworkCorrectable(tx, original);
       await assertReworkResultQty(tx, {
         workOrderId: original.work_order_id, uomId: original.uom_id, quantities, replacingResultId: original.production_result_id,
       });
@@ -204,14 +201,20 @@ export class ProductionResultCorrectService {
     const inputs = body.defects ?? [];
     if (inputs.length > 0) await writeDefects(tx, row, inputs, prepared.defectProcessId, context.appUserId);
     else if (row.defect_qty.equals(original.defect_qty)) await copyDefects(tx, row, original.production_result_id, context.appUserId);
+    const reworkSplit = await this.results.splitReworkDefectWithin(tx, quantities, {
+      workOrderId: original.work_order_id, productionResultId: row.production_result_id, productionResultNo: prepared.productionResultNo,
+      nonconformanceNo: prepared.nonconformanceNo,
+      occurredAt: original.occurred_at, businessDate: undefined, workerId: prepared.workerId, appUserId: context.appUserId,
+    });
     await this.audit(tx, row.production_result_id, prepared);
     const ids = [row.production_result_id];
     const allocations = await loadAllocations(tx, ids);
     const defects = await loadDefects(tx, ids);
     const lots = await loadLotAllocations(tx, ids);
-    return productionResultView(
+    const view = productionResultView(
       row, allocations.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
     );
+    return { ...view, reworkSplit };
   }
 
   /** 단말 정정은 누가·어느 단말에서 했는지 감사에 남는다 — 정정본의 `worker_id` 는 원본의 귀속 그대로다. */
@@ -235,6 +238,22 @@ interface PreparedCorrection {
   /** 본문 `defectQty`, 없으면 `defects` 합 — 둘 다 없으면 원본을 승계한다. */
   defectQty: number | undefined;
   defectProcessId: bigint | null;
+  /** 원래 LOT 을 쓰는 재작업의 정정에 못 고친 수량이 있을 때만. */
+  nonconformanceNo: string | null;
+}
+
+/** 정정 후 다섯 수량 — 안 준 칸은 원본을 잇는다. 원본은 고쳐지지 않으므로 트랜잭션 밖에서 읽어도 같다. */
+function correctedQuantities(
+  original: Pick<production_result, 'good_qty' | 'defect_qty' | 'hold_qty' | 'scrap_qty' | 'rework_qty'>,
+  body: ProductionResultCorrect, defectQty: number | undefined,
+): Record<string, number> {
+  return resultQuantities({
+    goodQty: body.goodQty ?? original.good_qty.toNumber(),
+    defectQty: defectQty ?? original.defect_qty.toNumber(),
+    holdQty: body.holdQty ?? original.hold_qty.toNumber(),
+    scrapQty: body.scrapQty ?? original.scrap_qty.toNumber(),
+    reworkQty: body.reworkQty ?? original.rework_qty.toNumber(),
+  });
 }
 
 function badRequest(code: string, message: string): ContractException {

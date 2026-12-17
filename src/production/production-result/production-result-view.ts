@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
 import { WorkOrderProgressView } from '../work-order/work-order-progress';
+import { ReworkSplitView } from './rework-defect-split';
 import { ResultDefectView } from './result-defect';
 import { WorkerAllocationView } from './worker-allocation';
 
@@ -18,8 +19,10 @@ import { WorkerAllocationView } from './worker-allocation';
  */
 export type ProductionResultRow = Prisma.production_resultGetPayload<object>;
 export type ProductionResultView = ReturnType<typeof productionResultView>;
+/** 이 실적이 나눈 불량 LOT — 원래 LOT 을 쓰는 재작업 실적에만 있고 그 밖에는 null 이다. */
+export type SplitResultView = ProductionResultView & { reworkSplit: ReworkSplitView | null };
 /** 등록·정정 201 — 이 실적까지 센 W/O 누계를 함께 싣는다. 목록·단건 조회에는 없다. */
-export type RecordedResultView = ProductionResultView & { workOrderProgress: WorkOrderProgressView };
+export type RecordedResultView = SplitResultView & { workOrderProgress: WorkOrderProgressView };
 
 /** 계약 `ProductionResultLotAllocation` — 이 실적 행이 쓴 LOT 배분(정정본이면 정정본의 행, 0 행 포함). */
 export interface ResultLotAllocationView {

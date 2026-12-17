@@ -92,6 +92,11 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '재작업 실적은 W/O 수량을 넘을 수 없습니다. 더 등록할 수 있는 수량은 {0}입니다.': 'Kết quả làm lại không được vượt số lượng W/O. Số lượng còn có thể đăng ký là {0}.',
   '재작업 실적이 W/O 수량보다 {0}만큼 모자라 마감할 수 없습니다. 고치지 못한 수량은 불량이나 폐기로 등록한 뒤 마감하고, 재작업을 그만두려면 W/O 를 취소하세요.':
     'Kết quả làm lại còn thiếu {0} so với số lượng W/O nên không thể đóng. Hãy đăng ký số lượng không sửa được là lỗi hoặc phế phẩm rồi đóng; nếu muốn dừng làm lại, hãy hủy W/O.',
+  '원래 LOT 의 재고가 이동 중이라 불량 수량을 나눌 수 없습니다. 재고 이동을 끝낸 뒤 다시 등록하세요.':
+    'Tồn kho của LOT ban đầu đang được chuyển nên không thể tách số lượng lỗi. Hãy hoàn tất chuyển kho rồi đăng ký lại.',
+  '불량 수량을 새 LOT 으로 나눈 재작업 실적은 정정할 수 없습니다. 나눈 LOT 은 부적합 처분에서 처리하세요.':
+    'Không thể sửa kết quả làm lại đã tách số lượng lỗi thành LOT mới. Hãy xử lý LOT đã tách ở phần xử lý không phù hợp.',
+  'OQC 를 다시 판정한 LOT 의 재작업 실적은 정정할 수 없습니다.': 'Không thể sửa kết quả làm lại của LOT đã được phán định OQC lại.',
   '폐번된 LOT 에는 배분할 수 없습니다.': 'Không thể phân bổ vào LOT đã bị hủy số.',
   '이 작업 세션은 이 W/O 의 세션이 아닙니다 — 실적 화면에서 W/O 를 다시 고른 뒤 다시 등록하세요.':
     'Phiên làm việc này không thuộc W/O này. Hãy chọn lại W/O ở màn hình nhập kết quả rồi đăng ký lại.',

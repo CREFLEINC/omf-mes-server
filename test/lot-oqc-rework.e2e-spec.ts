@@ -1,12 +1,14 @@
 /**
  * 재작업을 마친 LOT 의 생산 창고 OQC 재검(사용자 결정 2026-12-17) — 실적이 재작업 판정 수량을 채워야 다시 판정하고,
- * 불량창고에 있어도 판정해 합격하면 다른 창고로 옮긴다.
+ * 불량창고에 있어도 판정해 합격하면 다른 창고로 옮긴다. 못 고친 수량은 새 불량 LOT 으로 나뉜다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
+import { productionLotLabelQty } from '../src/app/document-issue/production-lot-label-qty';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { SS_PREFIX, ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
@@ -46,7 +48,7 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
 
   async function makeLot(warehouse: 'wh1' | 'defect' = 'wh1') {
     const lot = await f.lot({ balances: [{ warehouse, qty: 25 }] });
-    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION' } });
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', initial_qty: 25 } });
     return lot;
   }
   const judge = (lotId: number, overallJudgmentCode: string) =>
@@ -81,11 +83,21 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     await prisma.work_order.update({ where: { work_order_id: BigInt(body.workOrderId) }, data: { status_code: 'RELEASED' } });
     return body.workOrderId as number;
   }
-  async function record(workOrderId: number, quantities: object): Promise<number> {
-    const { body } = await post('production/production-results', {
-      workOrderId, uomId: Number(f.ids.uom), resultSourceCode: 'MANUAL', occurredAt: '2026-12-17T04:00:00.000Z', ...quantities,
-    }).expect(201);
-    return body.productionResultId as number;
+  const send = (workOrderId: number, quantities: object) => post('production/production-results', {
+    workOrderId, uomId: Number(f.ids.uom), resultSourceCode: 'MANUAL', occurredAt: '2026-12-17T04:00:00.000Z', ...quantities,
+  });
+  const record = async (workOrderId: number, quantities: object): Promise<number> =>
+    (await send(workOrderId, quantities).expect(201)).body.productionResultId as number;
+  const correct = (resultId: number, body: object) => post(`production/production-results/${resultId}:correct`, { reasonCode: 'ACTUAL_QTY_DIFF', ...body });
+  const stockOf = async (lotId: number) => (await prisma.inventory_balance.findMany({
+    where: { lot_id: BigInt(lotId), on_hand_qty: { gt: 0 } }, orderBy: { inventory_balance_id: 'asc' },
+  })).map((row) => [row.location_id, Number(row.on_hand_qty)]);
+  const lotStatus = async (lotId: number) => (await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } })).status_code;
+  /** 불합격해 불량창고에서 25 개 재작업 중인 LOT. */
+  async function inRework() {
+    const lot = await rejectedInDefect();
+    await decide(lot.lotId, 'REWORK', 25);
+    return { lot, workOrderId: await issue(lot.lotId, 25) };
   }
   const moveOut = (lotId: number) => f.asTerminal(f.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), f.pda).send({
     transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(f.ids.unit), toBusinessUnitId: Number(f.ids.unit),
@@ -118,7 +130,7 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     expect([refused.body.code, refused.body.message]).toEqual(['REWORK_NOT_DONE', expect.stringContaining('재작업을 마친 뒤')]);
     expect((await moveOut(lot.lotId).expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
 
-    await record(workOrderId, { scrapQty: 1 });
+    await record(workOrderId, { goodQty: 1 });
     expect(await look(lot.lotNo)).toMatchObject({ blockedCode: null, stocks: [{ warehouseId: Number(f.ids.defect), qty: 25 }] });
     expect((await judge(lot.lotId, 'ACCEPTED').expect(201)).body).toMatchObject({ round: 2, lotStatusCode: 'NORMAL' });
     await moveOut(lot.lotId).expect(201);
@@ -144,6 +156,127 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     await post(`production/production-results/${resultId}:correct`, { reasonCode: 'ACTUAL_QTY_DIFF', goodQty: 20 }).expect(201);
 
     expect((await look(lot.lotNo)).blockedCode).toBe('REWORK_NOT_DONE');
+  });
+
+  it('못 고친 수량(불량 · 보류 · 폐기)은 새 불량 LOT 과 처분 대기 부적합으로 나뉘고, 남은 LOT 은 검사해 합격한다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const [source] = await nonconformancesOf(lot.lotId);
+
+    const { body } = await send(workOrderId, { goodQty: 20, defectQty: 3, holdQty: 1, scrapQty: 1 }).expect(201);
+
+    const split = body.reworkSplit as { lotId: number; lotNo: string; nonconformanceNo: string };
+    expect(split).toEqual({ lotId: expect.any(Number), lotNo: `${lot.lotNo}-S1`, qty: 5, nonconformanceNo: expect.any(String) });
+    expect([await stockOf(lot.lotId), await stockOf(split.lotId)]).toEqual([[[f.ids.locDefect, 20]], [[f.ids.locDefect, 5]]]);
+    expect(await lotStatus(split.lotId)).toBe('DEFECTIVE');
+    const [opened] = await nonconformancesOf(split.lotId);
+    expect(opened).toMatchObject({
+      nonconformance_no: split.nonconformanceNo, status_code: 'PENDING_DECISION', work_order_id: source.work_order_id, inspection_request_id: source.inspection_request_id,
+    });
+    expect(await productionLotLabelQty(prisma, [BigInt(lot.lotId), BigInt(split.lotId)]))
+      .toEqual(new Map([[BigInt(lot.lotId), new Prisma.Decimal(20)], [BigInt(split.lotId), new Prisma.Decimal(5)]]));
+
+    expect(await look(lot.lotNo)).toMatchObject({ blockedCode: null, stocks: [{ qty: 20 }] });
+    expect((await look(split.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+    expect((await judge(lot.lotId, 'ACCEPTED').expect(201)).body.lotStatusCode).toBe('NORMAL');
+    expect(await lotStatus(split.lotId)).toBe('DEFECTIVE');
+  });
+
+  it('라벨 공정이 있는 단말은 수량이 줄어든 원래 LOT 의 라벨을 다시 내고, 나눈 LOT 은 재작업으로 처분한 뒤 낸다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const { body } = await send(workOrderId, { goodQty: 20, defectQty: 5 }).expect(201);
+    const { lotId } = body.reworkSplit;
+    await prisma.lot.updateMany({ where: { lot_id: { in: [BigInt(lot.lotId), BigInt(lotId)] } }, data: { lifecycle_status_code: 'ACTIVE' } });
+    const print = async (targetId: number) => (await f.asTerminal(f.http().post('/api/app/document-issues').set('Idempotency-Key', randomUUID()), f.pop)
+      .send({ documentTypeCode: 'PRODUCTION_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId }] })).status;
+    const { process_id } = await prisma.routing_operation.findUniqueOrThrow({ where: { routing_operation_id: f.ids.routingOperation } });
+
+    expect(await print(lot.lotId)).toBe(403);
+    await prisma.terminal_process.create({ data: { terminal_id: f.pop.terminalId, process_id, can_print_label: true } });
+    expect([await print(lot.lotId), await print(lotId)]).toEqual([201, 422]);
+    await decide(lotId, 'REWORK', 5);
+    expect(await print(lotId)).toBe(201);
+  });
+
+  it('나눈 LOT 도 원래 LOT 그대로 다시 재작업해 검사한다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const { body } = await send(workOrderId, { goodQty: 20, defectQty: 5 }).expect(201);
+    const { lotId, lotNo } = body.reworkSplit;
+
+    await decide(lotId, 'REWORK', 5);
+    expect((await look(lotNo)).blockedCode).toBe('REWORK_NOT_DONE');
+    const again = await send(await issue(lotId, 5), { goodQty: 5 }).expect(201);
+
+    expect([again.body.reworkSplit, again.body.lotAllocations]).toEqual([null, []]);
+    expect((await look(lotNo)).blockedCode).toBeNull();
+    expect((await judge(lotId, 'ACCEPTED').expect(201)).body.lotStatusCode).toBe('NORMAL');
+    expect(await stockOf(lot.lotId)).toEqual([[f.ids.locDefect, 20]]);
+  });
+
+  it('LOT 에 남은 전량을 못 고치면 나누지 않고 그 LOT 이 불량이 되어 새 부적합으로 처분을 다시 받는다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const [first] = await nonconformancesOf(lot.lotId);
+    await send(workOrderId, { defectQty: 5 }).expect(201);
+
+    const { body } = await send(workOrderId, { defectQty: 20 }).expect(201);
+
+    expect(body.reworkSplit).toMatchObject({ lotId: lot.lotId, lotNo: lot.lotNo, qty: 20 });
+    expect(body.reworkSplit.nonconformanceNo).not.toBe(first.nonconformance_no);
+    expect([await lotStatus(lot.lotId), await stockOf(lot.lotId)]).toEqual(['DEFECTIVE', [[f.ids.locDefect, 20]]]);
+    expect((await look(lot.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+    await decide(lot.lotId, 'REWORK', 20);
+    expect((await look(lot.lotNo)).blockedCode).toBe('REWORK_NOT_DONE');
+    await record(await issue(lot.lotId, 20), { goodQty: 20 });
+    expect((await look(lot.lotNo)).blockedCode).toBeNull();
+  });
+
+  it('처분을 덜 정한 LOT 의 전량이 불량이면 열린 부적합을 그대로 쓴다', async () => {
+    const lot = await rejectedInDefect();
+    await decide(lot.lotId, 'REWORK', 15);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(lot.lotId) }, data: { on_hand_qty: 15 } });
+
+    const { body } = await send(await issue(lot.lotId, 15), { defectQty: 15 }).expect(201);
+
+    const all = await nonconformancesOf(lot.lotId);
+    expect([all.length, body.reworkSplit.nonconformanceNo]).toEqual([1, all[0].nonconformance_no]);
+  });
+
+  it('재고가 두 자리에 있으면 앞자리부터 덜고, 이동 중인 재고로는 나누지 않는다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const [balance] = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId), on_hand_qty: { gt: 0 } } });
+    await prisma.inventory_balance.update({ where: { inventory_balance_id: balance.inventory_balance_id }, data: { on_hand_qty: 3 } });
+    const { inventory_balance_id: _id, available_qty: _available, ...rest } = balance;
+    const other = await prisma.inventory_balance.create({ data: { ...rest, warehouse_id: f.ids.wh1, location_id: f.ids.loc1a, on_hand_qty: 22, inventory_status_code: 'IN_TRANSIT' } });
+
+    const refused = await send(workOrderId, { goodQty: 20, defectQty: 5 }).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('이동 중') });
+    expect(await prisma.production_result.count({ where: { work_order_id: BigInt(workOrderId) } })).toBe(0);
+
+    await prisma.inventory_balance.update({ where: { inventory_balance_id: other.inventory_balance_id }, data: { inventory_status_code: 'AVAILABLE' } });
+    const { body } = await send(workOrderId, { goodQty: 20, defectQty: 5 }).expect(201);
+    expect(await stockOf(lot.lotId)).toEqual([[f.ids.loc1a, 20]]);
+    expect(await stockOf(body.reworkSplit.lotId)).toEqual([[f.ids.locDefect, 3], [f.ids.loc1a, 2]]);
+  });
+
+  it('양품만 있던 실적을 불량이 있게 정정하면 그때 나누고, 나눈 실적은 다시 정정하지 못한다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const resultId = await record(workOrderId, { goodQty: 25 });
+
+    const { body } = await correct(resultId, { goodQty: 20, defectQty: 5 }).expect(201);
+
+    expect(body.reworkSplit).toMatchObject({ qty: 5 });
+    expect(await stockOf(lot.lotId)).toEqual([[f.ids.locDefect, 20]]);
+    const refused = await correct(body.productionResultId, { goodQty: 25, defectQty: 0 }).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('나눈') });
+  });
+
+  it('OQC 를 다시 판정한 뒤에는 실적을 정정하지 못한다', async () => {
+    const { lot, workOrderId } = await inRework();
+    const resultId = await record(workOrderId, { goodQty: 25 });
+    await judge(lot.lotId, 'HELD').expect(201);
+
+    const refused = await correct(resultId, { goodQty: 24 }).expect(400);
+
+    expect(refused.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('다시 판정') });
   });
 
   it('재검에서 다시 불합격이면 새 부적합이 서고, 새 재작업을 마쳐야 다시 판정한다', async () => {
