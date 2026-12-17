@@ -3,10 +3,12 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
 import { assertUpdated } from '../../../common/optimistic-lock';
+import { DocumentStateService } from '../../../core/document-state';
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from '../../../production/work-order/equipment-occupancy';
 import { assertMoldOccupancy } from '../../../production/work-order/mold-occupancy';
 import { recordPlansPostponed } from '../../plan-proposal/proposal-audit';
 import { assertSlotFree } from '../plan-slot';
+import { rescheduleIssueRequests } from './postpone-issue-requests';
 import { planPostpone, PostponeMove } from './postpone-planner';
 
 /** 계약 `PlanPostponeRequest`. */
@@ -31,6 +33,7 @@ const CONFLICT_CODES = ['LINE_SHIFT_OCCUPIED', 'MOLD_DOUBLE_BOOKED'];
  */
 export async function postponePlans(
   tx: Prisma.TransactionClient,
+  documentState: DocumentStateService,
   productionPlanId: number,
   body: PlanPostponeRequest,
   actorId: number | undefined,
@@ -79,6 +82,7 @@ export async function postponePlans(
   const [conflict] = screen((code) => CONFLICT_CODES.includes(code));
   if (conflict !== undefined) throw new ConflictException(null, conflict.message, { code: conflict.code });
 
+  await rescheduleIssueRequests(tx, documentState, moves, actorId);
   await recordPlansPostponed(tx, { actorId, correlationId }, reason, planId, body.workingDays, moves.map((move) => ({
     productionOrderId: move.plan.production_order.production_order_id,
     productionPlanId: Number(move.plan.production_plan_id),
