@@ -29,6 +29,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '출하로 피킹된 LOT 입니다. 출하검사에서 판정하세요.': 'LOT đã được lấy hàng để xuất. Hãy đánh giá ở kiểm tra xuất hàng.',
   '불량이거나 불량 처리 중인 LOT 입니다.': 'LOT bị lỗi hoặc đang được xử lý lỗi.',
   '보류 중인 LOT 입니다. 보류를 먼저 해제하세요.': 'LOT đang tạm giữ. Hãy hủy tạm giữ trước.',
+  '재작업 실적이 W/O 수량만큼 등록되지 않은 LOT 입니다. 재작업을 마친 뒤 검사하세요.': 'LOT này chưa đăng ký kết quả làm lại đủ số lượng W/O. Hãy kiểm tra sau khi làm lại xong.',
   'PQC 판정이 끝나지 않은 LOT 입니다.': 'LOT chưa có đánh giá PQC.',
   '제품 창고에 이 LOT 의 재고가 없습니다.': 'Kho thành phẩm không có tồn kho của LOT này.',
   '이 품목의 OQC 검사기준이 없거나 여러 개입니다.': 'Mặt hàng này không có tiêu chuẩn kiểm tra OQC hoặc có nhiều tiêu chuẩn.',
