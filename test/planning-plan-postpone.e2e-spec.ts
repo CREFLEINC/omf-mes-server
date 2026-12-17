@@ -1,0 +1,161 @@
+/**
+ * 계획 밀기 미리 보기 — `POST /planning/production-plans/{id}:preview-postpone`(사용자 결정 2026-12-17).
+ * 같은 라인의 뒤 계획을 근무일로 밀고, 시작한 계획은 제자리에 두며, 막히는 까닭을 저장 없이 낸다.
+ * 날짜는 공장 오늘에서 30일 넘게 뒤의 월요일(M)부터 — 근무일 정책은 주 5일, 수요일은 캘린더 휴일, 목요일 뒤로는 정책이 없다(판정 불가).
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { addDays } from '../src/core/calendar/working-day';
+import { zonedToUtc } from '../src/planning/production-plan/plan-window';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { MaterialIssueFixture } from './support/material-issue-fixture';
+
+const PREFIX = `PPP${randomUUID().slice(0, 6)}`;
+const HANOI = 'Asia/Ho_Chi_Minh';
+const PLANS = '/api/planning/production-plans';
+
+describe('계획 밀기 미리 보기 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: MaterialIssueFixture;
+  let plantId: bigint;
+  let line: bigint;
+  const shift: Record<'DAY' | 'NIGHT', bigint> = { DAY: 0n, NIGHT: 0n };
+  let mon: string;
+  const day = (offset: number) => addDays(mon, offset);
+  let seq = 0;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new MaterialIssueFixture(app, prisma, PREFIX);
+    await fx.setup();
+    plantId = await fx.plant('P1', HANOI);
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-02' } });
+    line = await fx.line('P1', 'L', null);
+    mon = fx.nextWeekday('P1', 1, 30);
+    const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+    shift.DAY = (await prisma.shift.create({ data: { plant_id: plantId, shift_code: `${PREFIX}-D`, shift_name: '주간', start_time: time('08:00'), end_time: time('20:00') } })).shift_id;
+    shift.NIGHT = (await prisma.shift.create({ data: {
+      plant_id: plantId, shift_code: `${PREFIX}-N`, shift_name: '야간', start_time: time('20:00'), end_time: time('08:00'), crosses_midnight: true,
+    } })).shift_id;
+    await prisma.operation_policy.create({
+      data: { policy_code: 'WEEKLY_WORKING_DAYS', plant_id: plantId, value_numeric: 5, effective_from: new Date(`${addDays(mon, -7)}T00:00:00.000Z`), effective_to: new Date(`${day(3)}T00:00:00.000Z`) },
+    });
+    const calendar = await prisma.work_calendar.create({ data: { calendar_code: `${PREFIX}-CAL`, calendar_name: '공장', is_active: true } });
+    await prisma.work_calendar_application.create({ data: { work_calendar_id: calendar.work_calendar_id, target_type_code: 'PLANT', target_id: plantId, effective_from: new Date('2026-01-01') } });
+    await prisma.work_calendar_day.create({ data: { work_calendar_id: calendar.work_calendar_id, calendar_date: new Date(`${day(2)}T00:00:00.000Z`), day_type_code: 'HOLIDAY' } });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function plan(date: string, shiftKey: 'DAY' | 'NIGHT', status = 'CONFIRMED', lineId = line) {
+    const key = `${PREFIX}-${++seq}`;
+    const order = await prisma.production_order.create({ data: {
+      production_order_no: `${key}-PO`, business_unit_id: fx.ids.unit, plant_id: plantId, item_id: fx.ids.fg, order_qty: 100, uom_id: fx.ids.uom,
+      status_code: 'RECEIVED', due_date: new Date(`${day(1)}T00:00:00.000Z`),
+    } });
+    return (await prisma.production_plan.create({ data: {
+      production_order_id: order.production_order_id, plan_no: `${key}-PP`, plan_date: new Date(`${date}T00:00:00.000Z`), planned_qty: 100,
+      uom_id: fx.ids.uom, bom_id: fx.ids.bom, routing_id: fx.ids.routing, status_code: status, planned_line_id: lineId, planned_shift_id: shift[shiftKey],
+    } })).production_plan_id;
+  }
+  /** 그 계획의 주간 W/O 하나 — 그날 08:00~20:00. */
+  async function workOrder(planId: bigint, date: string, status: string, extra: { lineId?: bigint } = {}) {
+    const id = await fx.workOrder({ plantKey: 'P1', lineId: extra.lineId ?? line, operation: 'XYZ', productionDate: date, planId });
+    await prisma.work_order.update({ where: { work_order_id: id }, data: {
+      status_code: status, planned_start_at: zonedToUtc(date, '08:00:00', HANOI), planned_end_at: zonedToUtc(date, '20:00:00', HANOI),
+    } });
+    return id;
+  }
+  const preview = (planId: bigint, workingDays: number) =>
+    request(app.getHttpServer()).post(`${PLANS}/${planId}:preview-postpone`).set('Cookie', fx.cookie).send({ workingDays });
+
+  it('같은 라인의 뒤 계획이 근무일로 밀리고, 시작한 계획은 제자리에 두며 그 칸에 닿으면 막는다 — 저장하지 않는다', async () => {
+    const a = await plan(day(0), 'DAY');
+    await workOrder(a, day(0), 'RELEASED');
+    const b = await plan(day(0), 'NIGHT', 'DRAFT');
+    const c = await plan(day(1), 'DAY');
+    await workOrder(c, day(1), 'PLANNED');
+    const started = await plan(day(3), 'DAY');
+    await workOrder(started, day(3), 'IN_PROGRESS');
+    const before = await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: a } });
+
+    const { body } = await preview(a, 1).expect(200);
+
+    expect(body.productionLineId).toBe(Number(line));
+    expect(body.plans.map((row: { productionPlanId: number; fromDate: string; toDate: string }) => [row.productionPlanId, row.fromDate, row.toDate])).toEqual([
+      [Number(a), day(0), day(1)],
+      [Number(b), day(0), day(1)],
+      // 수요일은 휴일이라 건너뛴다.
+      [Number(c), day(1), day(3)],
+    ]);
+    expect(body.plans[0]).toMatchObject({ workOrderCount: 1, releasedWorkOrderCount: 1, materialIssued: false, dueDate: day(1), dueDateExceeded: false });
+    expect(body.plans[2]).toMatchObject({ dueDateExceeded: true });
+    expect(body.stayed).toEqual([expect.objectContaining({ productionPlanId: Number(started), planDate: day(3), reasonCode: 'WORK_STARTED' })]);
+    expect(body.blockers).toEqual([expect.objectContaining({ productionPlanId: Number(c), code: 'LINE_SHIFT_OCCUPIED' })]);
+    expect(await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: a } })).toMatchObject({ plan_date: before.plan_date, version_no: before.version_no });
+  });
+
+  it('밀린 계획끼리 같은 칸에 닿으면 막는다 — 휴일에 앉은 계획이 앞 계획과 같은 날로 간다', async () => {
+    const own = await fx.line('P1', 'L5', null);
+    await plan(day(1), 'DAY', 'CONFIRMED', own);
+    const onHoliday = await plan(day(2), 'DAY', 'CONFIRMED', own);
+
+    const { body } = await preview(await plan(day(0), 'NIGHT', 'CONFIRMED', own), 1).expect(200);
+
+    // 월 야간 → 화 야간 · 화 주간 → 목 주간(수요일 휴일) · 수(휴일) 주간 → 목 주간 — 화 주간에서 밀린 계획과 겹친다.
+    expect(body.plans.map((row: { toDate: string }) => row.toDate)).toEqual([day(1), day(3), day(3)]);
+    expect(body.blockers).toEqual([expect.objectContaining({ productionPlanId: Number(onHoliday), code: 'LINE_SHIFT_OCCUPIED' })]);
+  });
+
+  it('앞 계획과 앞 교대는 밀지 않고, 근무일을 판정할 수 없는 날을 지나면 막는다', async () => {
+    const own = await fx.line('P1', 'L3', null);
+    const earlier = await plan(addDays(mon, 7), 'DAY', 'CONFIRMED', own);
+    const chosen = await plan(addDays(mon, 7), 'NIGHT', 'CONFIRMED', own);
+
+    const { body } = await preview(chosen, 1).expect(200);
+
+    // 다음 주는 정책이 끝나 판정 불가다.
+    expect(body.plans.map((row: { productionPlanId: number }) => row.productionPlanId)).toEqual([Number(chosen)]);
+    expect(body.plans[0].toDate).toBeNull();
+    expect(body.blockers).toEqual([expect.objectContaining({ productionPlanId: Number(chosen), code: 'PLAN_DATE_UNDETERMINED' })]);
+    expect(body.plans.some((row: { productionPlanId: number }) => row.productionPlanId === Number(earlier))).toBe(false);
+  });
+
+  it('작업을 시작했거나 투입이 있는 계획을 고르면 STATE_LOCKED 이고 셈하지 않는다', async () => {
+    const own = await fx.line('P1', 'L4', null);
+    const started = await plan(day(0), 'DAY', 'CONFIRMED', own);
+    await workOrder(started, day(0), 'SUSPENDED', { lineId: own });
+    const fed = await plan(day(1), 'DAY', 'CONFIRMED', own);
+    const released = await workOrder(fed, day(1), 'RELEASED', { lineId: own });
+    const lot = await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-LOT`, item_id: fx.items.X, lot_type_code: 'MATERIAL', plant_id: plantId, initial_qty: 10, uom_id: fx.ids.uom,
+      source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
+    } });
+    await prisma.material_consumption.create({ data: {
+      consumption_no: `${PREFIX}-C`, work_order_id: released, item_id: fx.items.X, lot_id: lot.lot_id, consumption_type_code: 'NORMAL',
+      input_qty: 1, uom_id: fx.ids.uom, occurred_at: new Date(), status_code: 'RECORDED', idempotency_key: `${PREFIX}-K`, created_by: fx.ids.user,
+    } });
+
+    for (const id of [started, fed]) {
+      const { body } = await preview(id, 1).expect(200);
+      expect(body).toMatchObject({ plans: [], stayed: [], blockers: [expect.objectContaining({ productionPlanId: Number(id), code: 'STATE_LOCKED' })] });
+    }
+  });
+
+  it('없는 계획은 404 다', async () => {
+    await preview(999_999_999_999n, 1).expect(404);
+  });
+});

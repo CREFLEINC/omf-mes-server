@@ -26,6 +26,7 @@ import { ResyncService } from './production-order/resync.service';
 import { PlanConfirmService } from './production-plan/plan-confirm.service';
 import { ProductionPlanController } from './production-plan/production-plan.controller';
 import { ProductionPlanService } from './production-plan/production-plan.service';
+import { PlanPostponeService } from './production-plan/postpone/plan-postpone.service';
 import { RoutingRevisionService } from './routing/routing-revision.service';
 import { RoutingController } from './routing/routing.controller';
 import { RoutingService } from './routing/routing.service';
@@ -46,6 +47,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     BomService,
     ProductionPlanService,
     PlanConfirmService,
+    PlanPostponeService,
     ProductionOrderService,
     ProductionOrderAuditService,
     ProductionOrderCreateService,
