@@ -25,6 +25,7 @@ import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { scopedPlantIds } from '../production-order/production-order-scope';
 import { PlanConfirmService } from './plan-confirm.service';
+import { PlanPostponePreview, PlanPostponePreviewRequest, PlanPostponeService } from './postpone/plan-postpone.service';
 import {
   ProductionPlanCreate,
   ProductionPlanListQuery,
@@ -42,6 +43,7 @@ export class ProductionPlanController {
   constructor(
     private readonly queries: ProductionPlanService,
     private readonly confirms: PlanConfirmService,
+    private readonly postpones: PlanPostponeService,
     private readonly idempotency: IdempotencyService,
     private readonly prisma: PrismaService,
   ) {}
@@ -100,6 +102,19 @@ export class ProductionPlanController {
     await this.queries.assertInScope(productionPlanId, await this.scopeOf(request));
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.confirms.confirm(productionPlanId, version, currentSession(request)?.userId), FAMILY_CONFLICT_CODE);
+  }
+
+  /** 계획 밀기 미리 보기 — 저장하지 않는다. 막힘은 200 의 blockers 로 낸다. */
+  @Post(':productionPlanId\\:preview-postpone')
+  @Contract('POST /planning/production-plans/{productionPlanId}:preview-postpone')
+  @HttpCode(HttpStatus.OK)
+  async previewPostpone(
+    @Req() request: Request,
+    @Param('productionPlanId', ParseIntPipe) productionPlanId: number,
+    @Body() body: PlanPostponePreviewRequest,
+  ): Promise<PlanPostponePreview> {
+    await this.queries.assertInScope(productionPlanId, await this.scopeOf(request));
+    return this.postpones.preview(productionPlanId, body.workingDays);
   }
 
   @Delete(':productionPlanId')
