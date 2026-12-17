@@ -147,6 +147,153 @@
     }
    }
   },
+  "/planning/production-order-imports:validate": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "ERP W/O 엑셀 업로드 검사",
+    "description": "엑셀에서 읽은 줄을 검사만 하고 아무것도 쓰지 않는다. 줄에 오류가 있어도 200 이고 줄마다 찾은 값과 오류를 돌려준다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductionOrderImport"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "검사 결과 — productionOrderId 는 늘 null",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionOrderImportResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "본문 모양이나 공장이 틀렸다(줄 오류는 400 이 아니라 줄의 errors 로 온다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 또는 데이터 범위 밖 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/planning/production-order-imports": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "ERP W/O 엑셀 업로드 등록",
+    "description": "오류 없는 줄만 ERP W/O(RECEIVED)로 넣고, 나머지는 줄마다 사유를 돌려준다. 줄은 :validate 와 같은 검사를 돈다. ERP 가 보낸 것과 같은 일반 ERP W/O 다 — production_order_no 와 erp_order_no 에 같은 번호를 두어 나중에 ERP 가 같은 번호를 보내면 그 행에 이어지고, 자동 W/O 공장(PL13)이면 몇 분 안에 W/O 가 자동으로 배포된다. 새 번호만 받는다 — 이미 있는 번호의 수정·취소는 하지 않는다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductionOrderImport"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "등록 결과 — 넣은 줄은 productionOrderId, 넣지 않은 줄은 errors",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionOrderImportResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "본문 모양이나 공장이 틀렸다(줄 오류는 400 이 아니라 줄의 errors 로 온다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 또는 데이터 범위 밖 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "같은 Idempotency-Key 로 다른 본문을 보냈다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/production-orders/internal": {
    "post": {
     "tags": [
@@ -14180,6 +14327,198 @@
      "message": {
       "type": "string",
       "example": "설비(2001)가 같은 시간대의 다른 MES W/O 에 배정돼 있습니다."
+     }
+    }
+   },
+   "ProductionOrderImport": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "lines"
+    ],
+    "description": "ERP W/O 엑셀 업로드. 엑셀은 화면이 읽고 고른 줄만 보낸다. 근거: 사용자 결정 2026-12-17",
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 300,
+      "items": {
+       "$ref": "#/components/schemas/ProductionOrderImportLineInput"
+      }
+     }
+    }
+   },
+   "ProductionOrderImportLineInput": {
+    "type": "object",
+    "description": "엑셀 한 줄. 필수 칸이 비거나 틀리면 그 줄의 오류로 돌아온다. 필수가 아닌 것은 dueDate 뿐이다",
+    "properties": {
+     "productionOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "제조오더번호 — ERP W/O 번호. 이미 있거나 파일 안에서 겹치면 UNIQUE_VIOLATION"
+     },
+     "itemCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "품목 — MES 에 있고 사용 중이어야 한다"
+     },
+     "orderQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "오더수량 — 0보다 크고 소수 6자리 · 정수 14자리까지"
+     },
+     "uomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "오더단위 — 품목 기본단위와 같아야 한다(다르면 생산입고를 ERP 로 보낼 수 없다)"
+     },
+     "plannedStartDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "착수예정일"
+     },
+     "dueDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "완료예정일"
+     },
+     "operationNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "공정 — 글자 그대로 저장한다(1 과 010 은 다른 값). 3자까지. 제목이 두 번 나오면 값이 있는 앞쪽 열을 보낸다"
+     },
+     "storageLocationCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "입고 창고 코드(ERP SL_CD) — 파일에 없어 화면에서 고른다. 이 공장의 완제품 창고여야 한다"
+     },
+     "orderStatus": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "오더상태 — Release(대소문자 무관)만 받는다"
+     },
+     "producedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "생산수량 — 0 만 받는다"
+     }
+    }
+   },
+   "ProductionOrderImportResult": {
+    "type": "object",
+    "required": [
+     "lineCount",
+     "errorLineCount",
+     "lines"
+    ],
+    "properties": {
+     "lineCount": {
+      "type": "integer"
+     },
+     "errorLineCount": {
+      "type": "integer",
+      "description": "오류가 하나라도 있는 줄 수"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ProductionOrderImportLine"
+      }
+     }
+    }
+   },
+   "ProductionOrderImportLine": {
+    "type": "object",
+    "required": [
+     "index",
+     "productionOrderNo",
+     "itemId",
+     "itemName",
+     "warehouseName",
+     "productionOrderId",
+     "errors"
+    ],
+    "description": "줄 하나의 결과",
+    "properties": {
+     "index": {
+      "type": "integer",
+      "description": "요청 lines 의 순번(0부터)"
+     },
+     "productionOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "보낸 번호(앞뒤 빈칸 뺌)"
+     },
+     "itemId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "itemName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "찾은 품목 이름"
+     },
+     "warehouseName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "찾은 입고 창고 이름"
+     },
+     "productionOrderId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "넣은 ERP W/O. 검사이거나 넣지 않았으면 null"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorItem"
+      },
+      "description": "field 는 줄 칸 이름이다. 비어 있으면 통과"
      }
     }
    },

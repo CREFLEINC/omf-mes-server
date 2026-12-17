@@ -180,7 +180,8 @@ describe('계약 커버리지', () => {
     // 투입 미리 판정(사용자 결정 2026-12-16): 704 → 705.
     // 생산 창고 OQC 스캔 조회(사용자 결정 2026-12-16): 705 → 706.
     // 생산 창고 OQC 판정 저장(사용자 결정 2026-12-16): 706 → 707.
-    expect(registry.size).toBe(707);
+    // ERP W/O 엑셀 업로드 검사 · 등록(사용자 결정 2026-12-17): 707 → 709.
+    expect(registry.size).toBe(709);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
