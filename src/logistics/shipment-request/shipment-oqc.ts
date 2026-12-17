@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { lotOqcJudgments } from '../../quality/inspection/lot-oqc-judgment';
 import { OqcInspectionRow, ShipmentInspectionLine, oqcPassed, skippedOqcRows } from './shipment-inspection';
 import { SHIPMENT_REQUEST_LINE } from './shipment-progress';
 
@@ -20,14 +21,13 @@ const OQC = 'OQC';
 const LOT = 'LOT';
 const SHIPMENT_REQUEST = 'SHIPMENT_REQUEST';
 
+type OqcDb = Pick<Prisma.TransactionClient, 'inspection_result' | 'inspection_request' | '$queryRaw'>;
+
 /** `shipment_request_line_id`(문자열) → 그 라인의 `oqcPassed`. */
 export type OqcPassedByLine = Map<string, boolean>;
 
 export async function oqcPassedByLine(
-  prisma: Pick<
-    Prisma.TransactionClient,
-    'shipment_request_line' | 'inventory_reservation' | 'inspection_result' | 'inspection_request'
-  >,
+  prisma: OqcDb & Pick<Prisma.TransactionClient, 'shipment_request_line' | 'inventory_reservation'>,
   lineIds: bigint[],
 ): Promise<OqcPassedByLine> {
   const ids = [...new Set(lineIds.map(String))].map(BigInt);
@@ -42,11 +42,12 @@ export async function oqcPassedByLine(
   });
   const picks = await prisma.inventory_reservation.findMany({
     where: { source_document_type_code: SHIPMENT_REQUEST_LINE, source_document_id: { in: ids } },
-    select: { source_document_id: true, lot_id: true },
+    select: { source_document_id: true, lot_id: true, reserved_qty: true, released_qty: true },
   });
   const lotsByLine = new Map<string, Set<string>>();
   for (const row of picks) {
-    if (row.lot_id === null) continue;
+    // 교체하거나 뺀 LOT 의 예약(전량 해제)은 이 라인의 LOT 이 아니다.
+    if (row.lot_id === null || row.reserved_qty.equals(row.released_qty)) continue;
     const key = String(row.source_document_id);
     const set = lotsByLine.get(key) ?? new Set<string>();
     set.add(String(row.lot_id));
@@ -71,35 +72,36 @@ export async function oqcPassedByLine(
 }
 
 /**
- * 첫 그물 — 세 축 중 하나라도 걸리는 결과를 모은다. **둘째 그물은 `oqcPassed()` 가 다시 판다**
- * (헤더 대상 의뢰와 LOT 대상 의뢰가 병존할 수 있어 여기서 좁히면 놓친다).
+ * 첫 그물 — 이 지시서들의 OQC 결과와 생략, 그리고 LOT 마다 마지막 생산 창고 OQC 판정(나눈 LOT 이 이어받은 것 포함).
+ * **둘째 그물은 `lineInspectionStatus()` 가 다시 판다.** 지시서 조회와 배분·출하 상세가 함께 쓴다.
  */
-async function oqcResults(
-  prisma: Pick<Prisma.TransactionClient, 'inspection_result' | 'inspection_request'>,
-  shipmentRequestIds: bigint[],
-  lotIds: bigint[],
-): Promise<OqcInspectionRow[]> {
-  const targets: Prisma.inspection_requestWhereInput[] = [
-    { lot_id: { in: lotIds } },
-    { target_type_code: LOT, target_id: { in: lotIds } },
-    { target_type_code: SHIPMENT_REQUEST, target_id: { in: shipmentRequestIds } },
+export async function oqcResults(prisma: OqcDb, shipmentRequestIds: bigint[], lotIds: bigint[]): Promise<OqcInspectionRow[]> {
+  const target = {
+    inspection_type_code: OQC, target_type_code: SHIPMENT_REQUEST, target_id: { in: shipmentRequestIds },
+  } satisfies Prisma.inspection_requestWhereInput;
+  const [rows, skipped, judgments] = await Promise.all([
+    prisma.inspection_result.findMany({ where: { inspection_request: target }, include: { inspection_request: true } }),
+    // 생략된 의뢰는 결과가 없다 — 따로 읽어 «합격»으로 더한다(omf-all-around#119 · 장부 P-83).
+    prisma.inspection_request.findMany({ where: { ...target, status_code: 'SKIPPED' } }),
+    lotOqcJudgments(prisma, lotIds),
+  ]);
+  return [
+    ...rows.map((row) => ({
+      inspectionRequestId: row.inspection_request_id,
+      inspectionTypeCode: row.inspection_request.inspection_type_code,
+      targetTypeCode: row.inspection_request.target_type_code,
+      targetId: row.inspection_request.target_id,
+      lotId: row.inspection_request.lot_id,
+      statusCode: row.status_code,
+      inspectionRound: row.inspection_round,
+      overallJudgmentCode: row.overall_judgment_code,
+    })),
+    ...skippedOqcRows(skipped),
+    ...[...judgments].map(([lotId, judgment]) => ({
+      // LOT 마다 이미 마지막 판정 하나다 — 같은 의뢰를 이어받은 LOT 끼리 회차를 견주지 않게 LOT 을 열쇠로 쓴다.
+      inspectionRequestId: `LOT:${String(lotId)}`,
+      inspectionTypeCode: OQC, targetTypeCode: LOT, targetId: lotId, lotId, statusCode: 'CONFIRMED',
+      inspectionRound: judgment.round, overallJudgmentCode: judgment.judgmentCode,
+    })),
   ];
-  const rows = await prisma.inspection_result.findMany({
-    where: { inspection_request: { inspection_type_code: OQC, OR: targets } },
-    include: { inspection_request: true },
-  });
-  // 생략된 의뢰는 결과가 없다 — 같은 축으로 따로 읽어 «합격»으로 더한다(omf-all-around#119 · 장부 P-83).
-  const skipped = await prisma.inspection_request.findMany({
-    where: { inspection_type_code: OQC, status_code: 'SKIPPED', OR: targets },
-  });
-  return [...rows.map((row) => ({
-    inspectionRequestId: row.inspection_request_id,
-    inspectionTypeCode: row.inspection_request.inspection_type_code,
-    targetTypeCode: row.inspection_request.target_type_code,
-    targetId: row.inspection_request.target_id,
-    lotId: row.inspection_request.lot_id,
-    statusCode: row.status_code,
-    inspectionRound: row.inspection_round,
-    overallJudgmentCode: row.overall_judgment_code,
-  })), ...skippedOqcRows(skipped)];
 }

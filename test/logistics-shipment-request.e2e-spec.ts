@@ -1124,7 +1124,7 @@ describe('출하작업지시 조회 (e2e)', () => {
         });
       }
 
-      await makeOqc('LOT', lotA, null, line.oqc ?? []);
+      await makeOqc('LOT', lotA, lotA, line.oqc ?? []);
       if (line.oqcSplit) await makeOqc('LOT', ids.outsideLot, lotA, [line.oqcSplit]);
       lines.push({
         id: Number(created.shipment_request_line_id),

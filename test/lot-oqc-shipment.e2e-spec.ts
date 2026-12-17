@@ -137,4 +137,57 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
 
     expect([await statuses(made), await isReady(made)]).toEqual([['NOT_INSPECTED'], false]);
   });
+
+  describe('라벨 발행 판단(shippingInspectionStatusCode · oqcPassed)', () => {
+    const rollup = async (made: MadeRequest) =>
+      (await f.asSession(f.http().get(`/api/logistics/shipment-requests/${made.requestId}`)).expect(200)).body.shippingInspectionStatusCode;
+
+    it('LOT 이 모두 미리 합격했을 때만 통과다 — 나눈 LOT 은 원래 LOT 의 합격을 잇고, 뺀 LOT 은 보지 않는다', async () => {
+      const accepted = await makeLot(['ACCEPTED']);
+      const child = await makeLot([], 25, accepted.lotId);
+      const unchecked = await makeLot([]);
+      const made = await picked([accepted.lotId, child.lotId, unchecked.lotId], 100);
+      expect(await rollup(made)).toBe('PENDING');
+
+      const row = (await f.lotsOf(made)).find((lot) => lot.lotId === unchecked.lotId);
+      await f.unpickLot(row?.shipmentRequestLotId ?? 0).expect(200);
+      expect(await rollup(made)).toBe('PASSED');
+    });
+
+    it('LOT 하나를 빼고 완료한 출하도 배분이 oqcPassed 다', async () => {
+      const unchecked = await makeLot([]);
+      const accepted = await makeLot(['ACCEPTED']);
+      const made = await f.request([{ allocated: 25 }]);
+      await f.pickLot(made, 0, { lotId: unchecked.lotId }).expect(200);
+      await f.unpickLot((await f.lotsOf(made))[0].shipmentRequestLotId).expect(200);
+      await f.pickLot(made, 0, { lotId: accepted.lotId }).expect(200);
+      const { body: done } = await f.complete(made).expect(200);
+
+      const { body } = await f.shipment(done.shipmentId);
+      const allocations = (body.lines as { allocations: { oqcPassed: boolean }[] }[]).flatMap((line) => line.allocations);
+      expect(allocations.map((allocation) => allocation.oqcPassed)).toEqual([true]);
+    });
+  });
+
+  it('OQC 대기 목록은 미리 한 합격만으로 검사할 것이 없어진 의뢰만 뺀다', async () => {
+    const lots = [];
+    for (let index = 0; index < 4; index += 1) lots.push((await makeLot(['ACCEPTED'])).lotId);
+    const unchecked = await makeLot([]);
+    const cleared = await picked([lots[0]]);
+    const short = await picked([lots[1]], 50);
+    const mixed = await picked([lots[2], unchecked.lotId]);
+    const judged = await picked([lots[3]]);
+    await f.oqcResult(judged.oqcRequestIds.A, { matchedLotIds: [lots[3]], overallJudgmentCode: 'ACCEPTED' }).expect(201);
+    const empty = await f.request([{ allocated: 25 }]);
+    const all = [cleared, short, mixed, judged, empty];
+    const listed = async (query: object) => {
+      const { body } = await f.asTerminal(f.http().get('/api/quality/inspection-requests')
+        .query({ inspectionTypeCode: 'OQC', q: `${f.run}-IRQ`, size: 200, ...query }), f.pop).expect(200);
+      const ids = (body.items as { inspectionRequestId: number }[]).map((row) => row.inspectionRequestId);
+      return all.map((made) => ids.includes(made.oqcRequestIds.A));
+    };
+
+    expect(await listed({ pendingOnly: true })).toEqual([false, true, true, true, true]);
+    expect(await listed({})).toEqual([true, true, true, true, true]);
+  });
 });
