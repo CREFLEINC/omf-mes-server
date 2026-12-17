@@ -18,6 +18,8 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { StockMoveService } from '../src/integration/tracking-system/stock-move.service';
 import { SYSTEM_WORKER_NO } from '../src/integration/tracking-system/tracking-production';
 import { WorkOrderCloseReport, WorkOrderCloseReportService } from '../src/integration/tracking-system/work-order-close-report.service';
+import { IF_WO_CLOSE } from '../src/core/outbox';
+import { productionReceiptBuilder } from '../src/integration/erp/send/production-receipt.send';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { finalClosePreview } from '../src/production/work-order/final-close-preview';
 import { WorkOrderAutoFinalizeRunner } from '../src/production/work-order/work-order-auto-finalize.runner';
@@ -200,6 +202,49 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     },
   );
 
+  describe('ERP 생산입고(사용자 결정 2026-12-17)', () => {
+    const receipts = async (target: Case) => {
+      const messages = await prisma.integration_message.findMany({
+        where: { interface_code: IF_WO_CLOSE, target_type_code: 'WORK_ORDER', target_id: target.workOrderId },
+      });
+      const rows = await Promise.all(messages.map((message) => productionReceiptBuilder(prisma).build({
+        id: message.integration_message_id, interfaceCode: message.interface_code, targetTypeCode: message.target_type_code,
+        targetId: message.target_id, payload: message.payload,
+      })));
+      return { statuses: messages.map((message) => message.status_code), rows: rows.flat().map((row) => row.values) };
+    };
+    const good = (qty: string) => expect.objectContaining({
+      PLANT_CD: `${PREFIX}-plant`, OPR_NO: '1', REPORT_TYPE: 'G', PROD_QTY_IN_BASE_UNIT: qty, SHIFT_CD: 'D',
+    });
+
+    it('입고이동으로 지시수량이 다 차면 마감하며 한 번 쌓는다 — 양품 전부, 근무조가 없으면 주간', async () => {
+      const target = await released('serial');
+      await pack(target, 4);
+      expect((await receipts(target)).statuses).toEqual([]);
+
+      await pack(target, 6);
+
+      expect(await receipts(target)).toEqual({ statuses: ['PENDING'], rows: [good('10')] });
+    });
+
+    it('모자란 채 마감 보고로 닫으면 실제 양품 수량으로 쌓는다', async () => {
+      const target = await released('serial');
+      await pack(target, 3);
+
+      await reports.receive(report(target, 0, { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'PLAN_CHANGE' }), ids.plant);
+
+      expect(await receipts(target)).toEqual({ statuses: ['PENDING'], rows: [good('3')] });
+    });
+
+    it('양품 없이 취소되면 쌓지 않는다', async () => {
+      const target = await released('serial');
+
+      await reports.receive(report(target, 0, { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'PLAN_CHANGE' }), ids.plant);
+
+      expect((await receipts(target)).statuses).toEqual([]);
+    });
+  });
+
   const rejections: [string, string, () => Promise<{ target: Case; input: WorkOrderCloseReport }>][] = [
     ['모르는 W/O', 'INVALID', async () => {
       const target = await released('fru');
@@ -294,7 +339,7 @@ describe('추적 시스템 연동 — 마감 보고 처리 (e2e)', () => {
     const itemId = kind === 'fru' ? ids.fru : ids.serial;
     const itemCode = kind === 'fru' ? `${PREFIX}-fru` : `${PREFIX}-serial`;
     const order = await prisma.production_order.create({ data: {
-      production_order_no: `${PREFIX}-PO-${key}`, business_unit_id: ids.unit, plant_id: ids.plant, item_id: itemId,
+      production_order_no: `${PREFIX}-PO-${key}`, erp_order_no: `${PREFIX}-PO-${key}`, erp_operation_no: '1', business_unit_id: ids.unit, plant_id: ids.plant, item_id: itemId,
       order_qty: 10, uom_id: ids.uom, status_code: 'RECEIVED',
     } });
     const plan = await prisma.production_plan.create({ data: {
