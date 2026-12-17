@@ -213,6 +213,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-06-25', name: '공급사·품목 기본 정보', groupCode: '06' },
   // omf-all-around#318 — 설계 밖 기준정보 화면(공장별 주간·야간 교대).
   { code: 'W-06-26', name: '교대 관리', groupCode: '06' },
+  // 사용자 결정 2026-12-17 — 설계 밖 기준정보 화면(재질별 XRF 원소 한도).
+  { code: 'W-06-27', name: 'XRF 재질별 한도', groupCode: '06' },
   // CO 공통
   { code: 'M-CO-01', name: '기기 등록·사번 인증', groupCode: 'CO' },
   { code: 'P-CO-01', name: '사번 경량 인증', groupCode: 'CO' },

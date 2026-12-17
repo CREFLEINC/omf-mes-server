@@ -677,5 +677,11 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'PUT /mdm/shifts/{shiftId}': ['W-06-26'],
   'POST /mdm/shifts/{shiftId}:deactivate': ['W-06-26'],
   'POST /mdm/shifts/{shiftId}:activate': ['W-06-26'],
+  // XRF 재질별 한도(사용자 결정 2026-12-17) — 설계 밖 기준정보 화면 W-06-27 이 재질과 원소별 상한을 관리한다.
+  // 목록 · 상세는 검사 기준 편집도 재질을 고르려고 읽는 조회라 403 이 없다 — 여기 두지 않는다.
+  'POST /quality/xrf-materials': ['W-06-27'],
+  'PUT /quality/xrf-materials/{xrfMaterialId}': ['W-06-27'],
+  'POST /quality/xrf-materials/{xrfMaterialId}:deactivate': ['W-06-27'],
+  'POST /quality/xrf-materials/{xrfMaterialId}:activate': ['W-06-27'],
 };
 

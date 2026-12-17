@@ -183,7 +183,8 @@ describe('계약 커버리지', () => {
     // ERP W/O 엑셀 업로드 검사 · 등록(사용자 결정 2026-12-17): 707 → 709.
     // ERP 로 보내는 내용 조회(사용자 결정 2026-12-17): 709 → 710.
     // 공장별 ERP 받기 · 보내기 설정 조회 · 저장(사용자 결정 2026-12-17): 710 → 712.
-    expect(registry.size).toBe(712);
+    // XRF 재질별 한도 6 오퍼레이션(사용자 결정 2026-12-17): 712 → 718.
+    expect(registry.size).toBe(718);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
