@@ -18,6 +18,8 @@ import { AutoPlanService } from './production-order/auto-plan.service';
 import { ProductionOrderController } from './production-order/production-order.controller';
 import { InternalOrderLinkService } from './production-order/internal-order-link.service';
 import { ProductionOrderCreateService } from './production-order/production-order-create.service';
+import { ProductionOrderImportController } from './production-order/production-order-import.controller';
+import { ProductionOrderImportService } from './production-order/production-order-import.service';
 import { ProductionOrderAuditService } from './production-order/production-order-audit.service';
 import { ProductionOrderService } from './production-order/production-order.service';
 import { ResyncService } from './production-order/resync.service';
@@ -36,7 +38,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
 @Module({
   // 편성 수정이 배포된 W/O 를 W/O 취소와 같이 정리한다(사용자 결정 2026-12-16).
   imports: [PrismaModule, IdempotencyModule, DocumentStateModule, NumberingModule, OutboxModule, ProductionModule],
-  controllers: [RoutingController, BomController, ProductionPlanController, ProductionOrderController, PlanProposalController, WorkingDayController, MaterialAvailabilityController],
+  controllers: [RoutingController, BomController, ProductionPlanController, ProductionOrderController, ProductionOrderImportController, PlanProposalController, WorkingDayController, MaterialAvailabilityController],
   providers: [
     RoutingService,
     RoutingOperationService,
@@ -47,6 +49,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     ProductionOrderService,
     ProductionOrderAuditService,
     ProductionOrderCreateService,
+    ProductionOrderImportService,
     InternalOrderLinkService,
     OrderPlanUnconfirmService,
     AutoPlanService,
