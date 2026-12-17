@@ -11,6 +11,7 @@ import { isPlanCancelled } from '../plan-quantity';
 import { findSlotOccupant, LINE_SHIFT_OCCUPIED, slotKey, slotMessage } from '../plan-slot';
 import { localDate, timeOfColumn } from '../plan-window';
 import { movedInstant, POSTPONE_SEARCH_EXTRA_DAYS, postponedDate } from './postpone-dates';
+import { occupancyBlockers } from './postpone-occupancy';
 
 export const PLAN_DATE_UNDETERMINED = 'PLAN_DATE_UNDETERMINED';
 
@@ -152,7 +153,7 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
         message: `계획(${planNo})의 밀린 계획일 ${move.toDate} 이 오늘(${today})보다 앞입니다. 밀 근무일을 늘리세요.` });
     }
   }
-  blockers.push(...await slotBlockers(client, lineId, moves));
+  blockers.push(...await slotBlockers(client, lineId, moves), ...await occupancyBlockers(client, moves));
   return { lineId, moves, stayed, blockers };
 }
 
