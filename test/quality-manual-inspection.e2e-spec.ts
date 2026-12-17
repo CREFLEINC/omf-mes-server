@@ -322,6 +322,13 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
     });
     expect(measurement.judgment_code).toBe('REJECTED');
     expect(measurement.inspection_xrf_value.map((v) => [v.element_code, v.judgment_code])).toEqual([['Cd', 'ACCEPTED'], ['Pb', 'REJECTED']]);
+
+    // 고치기도 같은 규칙이다.
+    const path = `/api/quality/inspection-requests/${String(saved.body.inspectionRequestId)}`;
+    const etag = (await request(app.getHttpServer()).get(path).set('Cookie', cookies.viewer).expect(200)).headers.etag as string;
+    const edited = await request(app.getHttpServer()).put(`${path}/manual`).set('Cookie', cookies.pqc).set('Idempotency-Key', randomUUID())
+      .set('If-Match', etag).send(xrf([{ elementCode: 'Cd', contentPpm: 1 }])).expect(400);
+    expect(edited.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'REQUIRED', message: expect.stringContaining('Pb') })]);
   });
 
   let planSeq = 0;
