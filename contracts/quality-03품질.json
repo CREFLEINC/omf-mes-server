@@ -11547,7 +11547,7 @@
       "items": {
        "$ref": "#/components/schemas/InspectionMeasurementInput"
       },
-      "description": "항목별 측정치 — 기준(inspectionPlanVersionId)이 있을 때만. 기준 항목 밖이면 400."
+      "description": "항목별 측정치 — 기준(inspectionPlanVersionId)이 있을 때만. 기준 항목 밖이면 400. XRF 항목은 원소가 모두(함량 또는 ND) 차야 한다 — 아니면 400 REQUIRED(scope=screen). 원소 · 부위 판정은 재질의 지금 한도로 서버가 내고, 종합 판정(overallJudgmentCode)은 그와 달라도 막지 않는다(사유 없음). 성적서 첨부(xrf.attachmentId)는 등록한 뒤 고치기(PUT …/manual)로 붙인다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
      },
      "remarks": {
       "type": "string",
@@ -11645,6 +11645,11 @@
     "type": "object",
     "description": "생산 창고 OQC 판정(P-04-11). 수량 · 단위 · 공장 · 검사자는 서버가 정한다.",
     "properties": {
+     "judgmentChangeReason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "XRF 항목(부위)의 원소가 하나라도 불합격인데 ACCEPTED 로 판정하면 필수(없거나 공백만이면 400 REQUIRED field=judgmentChangeReason). 그 밖에는 버린다. 실린 사유는 검사 비고(remarks) 맨 앞에 「[판정 변경 사유] 사유」 다음 줄 원래 비고로 남는다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
+     },
      "lotId": {
       "type": "integer",
       "format": "int64",
@@ -11678,7 +11683,7 @@
       "items": {
        "$ref": "#/components/schemas/InspectionMeasurementInput"
       },
-      "description": "항목별 측정치 — 그 OQC 기준 버전의 항목만."
+      "description": "항목별 측정치 — 그 OQC 기준 버전의 항목만. XRF 항목은 원소가 모두(함량 또는 ND) 차야 한다 — 아니면 400 REQUIRED(scope=screen). 판정은 재질의 지금 한도로 서버가 낸다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값)"
      },
      "defects": {
       "type": "array",
