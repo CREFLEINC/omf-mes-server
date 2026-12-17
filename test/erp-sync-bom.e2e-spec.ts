@@ -167,4 +167,24 @@ describeRelay('ERP BOM 받기 (e2e · 중계 DB)', () => {
     ]);
     expect(await boms()).toHaveLength(2);
   });
+
+  it('받기를 끈 공장의 행은 N 으로 남고, 켜면 들어온다', async () => {
+    await ensurePlant(prisma, 'PL13', createdPlants);
+    const { plant_id } = await prisma.plant.findFirstOrThrow({ where: { plant_code: 'PL13' } });
+    await sa.request().query(`DELETE FROM dbo.${COPY}`);
+    // 공장이 다른 두 모품목 — C1 은 OA, P 는 사출.
+    await insertRow(sa, COPY, line('C2', 10, 3, { PLANT_CD: 'PL13', PRNT_ITEM_CD: `${PREFIX}C1` }));
+    await insertRow(sa, COPY, line('C2', 10, 3));
+    await prisma.erp_plant_setting.create({ data: { plant_id, receive_enabled: false } });
+    try {
+      expect(await cycle.run(TABLE)).toMatchObject({ read: 1, applied: 1 });
+      expect(await flags()).toEqual(['N:', 'Y:']);
+
+      await prisma.erp_plant_setting.update({ where: { plant_id }, data: { receive_enabled: true } });
+      expect(await cycle.run(TABLE)).toMatchObject({ read: 1, applied: 1 });
+      expect(await flags()).toEqual(['Y:', 'Y:']);
+    } finally {
+      await prisma.erp_plant_setting.deleteMany({ where: { plant_id } });
+    }
+  });
 });

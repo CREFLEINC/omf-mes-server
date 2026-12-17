@@ -20,6 +20,12 @@ export async function sendSwitchedOff(prisma: PrismaService): Promise<SendSwitch
   };
 }
 
+/** 받기를 끈 공장. */
+export async function receiveSwitchedOff(prisma: PrismaService): Promise<string[]> {
+  const rows = await prisma.erp_plant_setting.findMany({ where: { receive_enabled: false }, select: { plant: { select: { plant_code: true } } } });
+  return rows.map(({ plant }) => plant.plant_code);
+}
+
 /** 이 행들이 걸친 공장 가운데 보내기를 끈 곳. 재고이동은 받는 공장(TO_PLANT_CD)도 본다 — 한쪽 ERP 재고만 움직일 수 없다. */
 export function heldPlants(rows: readonly RelayValues[], off: SendSwitchedOff): string[] {
   const codes = new Set(rows.flatMap((values) => [values.PLANT_CD, values.TO_PLANT_CD]));
