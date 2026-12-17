@@ -181,4 +181,15 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
       canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'PERMISSION_DENIED', message: '편성 수정 권한이 없습니다.' },
     });
   });
+
+  it('배포된 W/O 에 실적이 있으면 RESULT_RECORDED 이고 편성 수정도 같은 문장으로 400 이다', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    await fx.result(workOrderId, 10);
+
+    const after = await detail(orderId);
+
+    expect(after).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'RESULT_RECORDED' } });
+    expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
+    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+  });
 });

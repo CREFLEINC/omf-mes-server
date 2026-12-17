@@ -8,7 +8,8 @@ import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
-import { hasLiveInputs } from './live-inputs';
+import { hasLiveInputs, workOrdersWithResults } from './live-inputs';
+import { keepsReworkSourceLot } from './rework-source-lot';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -121,12 +122,16 @@ export class WorkOrderCancelService {
 }
 
 /**
- * 관리웹 취소는 작업 시작 뒤·투입 뒤를 막는다(사용자 결정 2026-12-17) — 편성 수정과 같은 기준이다.
+ * 관리웹 취소는 작업 시작 뒤·투입 뒤·실적 뒤를 막는다(사용자 결정 2026-12-17) — 편성 수정과 같은 기준이다.
+ * 실적이 남은 채 취소하면 실적이 붙은 LOT 이 재고를 둔 채 폐번된다. 원래 LOT 을 쓰는 재작업 W/O 는 실적이 원래 LOT 에 붙어
+ * 그 걱정이 없고, 일부만 손본 뒤 취소해 남은 수량을 다시 발행하는 흐름이 있어 실적으로는 막지 않는다(사용자 결정 2026-12-17).
  * 추적 시스템 연동·편성 수정 안의 취소(`cancelWithin`)는 거치지 않는다 — 연동은 배포 상태로 실적을 받고, 편성 수정은 먼저 판정한다.
  */
 async function assertNotStarted(tx: Tx, workOrderId: number, status: string): Promise<void> {
-  const message = STARTED.includes(status)
-    ? '작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.'
-    : await hasLiveInputs(tx, [BigInt(workOrderId)]) ? '투입한 자재가 있어 작업지시를 취소할 수 없습니다. 투입을 먼저 취소하세요.' : null;
+  const id = BigInt(workOrderId);
+  const message = STARTED.includes(status) ? '작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.'
+    : await hasLiveInputs(tx, [id]) ? '투입한 자재가 있어 작업지시를 취소할 수 없습니다. 투입을 먼저 취소하세요.'
+    : (await workOrdersWithResults(tx, [id])).size > 0 && !await keepsReworkSourceLot(tx, id) ? '실적이 있어 작업지시를 취소할 수 없습니다. 마감으로 끝내세요.'
+    : null;
   if (message !== null) throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);
 }

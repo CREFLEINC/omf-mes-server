@@ -176,6 +176,19 @@ describe('계획 밀기 (e2e)', () => {
     }
   });
 
+  it('실적이 있는 배포 W/O 가 있는 계획 — 뒤 계획이면 RESULT_RECORDED 로 제자리, 고르면 STATE_LOCKED 다', async () => {
+    const own = await fx.line('P1', 'L4R', null);
+    const chosen = await plan(day(0), 'DAY', 'CONFIRMED', own);
+    const recorded = await plan(day(1), 'DAY', 'CONFIRMED', own);
+    await fx.result(await workOrder(recorded, day(1), 'RELEASED', { lineId: own }), 5);
+
+    const { body } = await preview(chosen, 1).expect(200);
+    expect(body.stayed).toEqual([expect.objectContaining({ productionPlanId: Number(recorded), reasonCode: 'RESULT_RECORDED' })]);
+
+    const locked = (await preview(recorded, 1).expect(200)).body;
+    expect(locked).toMatchObject({ plans: [], stayed: [], blockers: [expect.objectContaining({ productionPlanId: Number(recorded), code: 'STATE_LOCKED' })] });
+  });
+
   it('없는 계획은 404 다', async () => {
     await preview(999_999_999_999n, 1).expect(404);
   });

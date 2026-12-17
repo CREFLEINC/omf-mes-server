@@ -7,6 +7,7 @@ import { toDateString } from '../../../common/master';
 import { addDays, daysBetween } from '../../../core/calendar/working-day';
 import { CONSUMPTION_STATUS } from '../../../production/material-consumption/material-consumption.constants';
 import { CONSUMPTION_TYPE_CANCEL } from '../../../core/lot/counted-consumption';
+import { workOrdersWithResults } from '../../../production/work-order/live-inputs';
 import { isPlanCancelled } from '../plan-quantity';
 import { findSlotOccupant, LINE_SHIFT_OCCUPIED, slotKey, slotMessage } from '../plan-slot';
 import { localDate, timeOfColumn } from '../plan-window';
@@ -51,7 +52,7 @@ export interface PostponeMove {
 export interface PostponeStay {
   plan: PlanRow;
   planDate: string;
-  reasonCode: 'WORK_STARTED' | 'MATERIAL_INPUT';
+  reasonCode: 'WORK_STARTED' | 'MATERIAL_INPUT' | 'RESULT_RECORDED';
 }
 
 export interface PostponePlan {
@@ -117,6 +118,7 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
   const chosenReason = reasons.get(planId);
   if (chosenReason === 'WORK_STARTED') return locked(chosen, '작업을 시작한 작업지시가 있어 계획을 밀 수 없습니다. 작업 시작을 먼저 취소하세요.');
   if (chosenReason === 'MATERIAL_INPUT') return locked(chosen, '투입한 자재가 있어 계획을 밀 수 없습니다. 투입을 먼저 취소하세요.');
+  if (chosenReason === 'RESULT_RECORDED') return locked(chosen, '실적이 있는 작업지시가 있어 계획을 밀 수 없습니다.');
   const stayed = later.flatMap((plan) => {
     const reasonCode = reasons.get(plan.production_plan_id);
     return reasonCode === undefined ? [] : [{ plan, planDate: toDateString(plan.plan_date) as string, reasonCode }];
@@ -157,7 +159,7 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
   return { lineId, moves, stayed, blockers };
 }
 
-/** 제자리에 둘 계획과 까닭 — 작업을 시작한 W/O 가 있거나, 배포된 W/O 에 취소하지 않은 투입이 있다. */
+/** 제자리에 둘 계획과 까닭 — 작업을 시작한 W/O 가 있거나, 배포된 W/O 에 취소하지 않은 투입이나 실적이 있다. */
 async function stayReasons(client: Prisma.TransactionClient, plans: readonly PlanRow[]): Promise<Map<bigint, PostponeStay['reasonCode']>> {
   const reasons = new Map<bigint, PostponeStay['reasonCode']>();
   for (const plan of plans) {
@@ -165,13 +167,18 @@ async function stayReasons(client: Prisma.TransactionClient, plans: readonly Pla
   }
   const released = plans.flatMap((plan) => plan.work_order.filter((work) => work.status_code === 'RELEASED').map((work) => ({ plan, work })));
   if (released.length === 0) return reasons;
+  const ids = released.map(({ work }) => work.work_order_id);
   const inputs = await client.material_consumption.groupBy({
     by: ['work_order_id'],
-    where: { work_order_id: { in: released.map(({ work }) => work.work_order_id) }, status_code: CONSUMPTION_STATUS, NOT: { consumption_type_code: CONSUMPTION_TYPE_CANCEL } },
+    where: { work_order_id: { in: ids }, status_code: CONSUMPTION_STATUS, NOT: { consumption_type_code: CONSUMPTION_TYPE_CANCEL } },
   });
   const input = new Set(inputs.map((row) => row.work_order_id));
+  const results = await workOrdersWithResults(client, ids);
   for (const { plan, work } of released) {
     if (input.has(work.work_order_id) && !reasons.has(plan.production_plan_id)) reasons.set(plan.production_plan_id, 'MATERIAL_INPUT');
+  }
+  for (const { plan, work } of released) {
+    if (results.has(work.work_order_id) && !reasons.has(plan.production_plan_id)) reasons.set(plan.production_plan_id, 'RESULT_RECORDED');
   }
   return reasons;
 }

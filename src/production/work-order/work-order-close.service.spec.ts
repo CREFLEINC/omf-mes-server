@@ -58,6 +58,8 @@ function stub(options: {
         ),
     },
     production_result: {
+      // 실적 없는 W/O — 관리웹 취소가 막지 않는다.
+      groupBy: () => Promise.resolve([]),
       aggregate: ({ where }: { where: Row }) => {
         resultWheres.push(where);
         const sum = options.goodSum === undefined ? null : new Prisma.Decimal(options.goodSum);
