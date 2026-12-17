@@ -355,6 +355,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // ERP W/O 를 소유한다. 화면에 버튼은 없다 — API 로만 부른다.
   'POST /planning/production-orders': ['W-02-01'],
   'POST /planning/production-orders/{productionOrderId}:unconfirm-plans': ['W-02-02'],
+  // 계획 밀기 미리 보기(사용자 결정 2026-12-17) — 생산계획 화면에서 계획을 확정하는 사람이 민다.
+  'POST /planning/production-plans/{productionPlanId}:preview-postpone': ['W-02-02'],
   'POST /planning/production-orders/internal': ['W-02-01'],
   // ERP W/O 엑셀 업로드(사용자 결정 2026-12-17) — ERP W/O 목록 화면에서 올린다.
   'POST /planning/production-order-imports:validate': ['W-02-01'],
