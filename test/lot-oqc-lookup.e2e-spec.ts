@@ -121,6 +121,15 @@ describe('생산 창고 OQC 스캔 조회 (e2e)', () => {
     expect((await look(moving.lotNo)).blockedCode).toBe('NO_STOCK');
   });
 
+  it('보류 LOT 은 불량창고 재고도 세어 거기서 다시 판정할 수 있다 — 불합격 LOT 은 아니다', async () => {
+    const [held, rejected] = [await makeLot({ balances: [{ warehouse: 'defect', qty: 5 }], status: 'INSPECTION_PENDING' }), await makeLot({ balances: [{ warehouse: 'defect', qty: 5 }] })];
+    await judge(held.lotId, 'HELD');
+    await judge(rejected.lotId, 'REJECTED');
+
+    expect(await look(held.lotNo)).toMatchObject({ blockedCode: null, stocks: [{ warehouseId: Number(f.ids.defect), qty: 5 }] });
+    expect(await look(rejected.lotNo)).toMatchObject({ blockedCode: 'NO_STOCK', stocks: [] });
+  });
+
   it('공정 반제품 LOT 은 NOT_PRODUCTION_LOT 다', async () => {
     const wip = await makeLot({ balances: [{ warehouse: 'wh1', qty: 40 }] }, 'WIP');
 

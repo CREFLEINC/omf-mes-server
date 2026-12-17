@@ -17,13 +17,12 @@ const LOT_SELECT = {
 export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint, where: { lot_id: bigint } | { lot_no: string }, at: Date) {
   const lot = await db.lot.findFirst({ where: { ...where, plant_id: plantId }, select: LOT_SELECT });
   if (lot === null) return null;
-  const [stocks, picked, judgments, planVersionId] = await Promise.all([
-    productStocks(db, plantId, lot.lot_id),
+  const last = (await lotOqcJudgments(db, [lot.lot_id])).get(lot.lot_id) ?? null;
+  const [stocks, picked, planVersionId] = await Promise.all([
+    inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD'),
     db.shipment_request_lot.count({ where: { lot_id: lot.lot_id, status_code: 'PICKED' } }),
-    lotOqcJudgments(db, [lot.lot_id]),
     findInspectionPlanVersion(db, OQC, Number(lot.item_id), localDate(at, lot.plant.timezone_code)),
   ]);
-  const last = judgments.get(lot.lot_id) ?? null;
   const blocked = lotOqcBlocked({
     lotTypeCode: lot.lot_type_code, lotStatusCode: lot.status_code, lastJudgmentCode: last?.judgmentCode ?? null,
     openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0, planFound: planVersionId !== null,
@@ -31,14 +30,17 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
   return { lot, stocks, last, planVersionId, blocked };
 }
 
-/** 그 공장 제품 창고(불량창고 제외)의 LOT 재고 — 창고마다 합. 영업·생산 창고를 가르는 값이 없어 제품 창고를 모두 본다. */
-function productStocks(db: Pick<Prisma.TransactionClient, '$queryRaw'>, plantId: bigint, lotId: bigint) {
+/**
+ * 그 공장 제품 창고(불량창고 제외)의 LOT 재고 — 창고마다 합. 영업·생산 창고를 가르는 값이 없어 제품 창고를 모두 본다.
+ * ⭐ 보류 LOT 은 불량창고 재고도 센다(사용자 결정 2026-12-17) — 보류는 불량창고로만 옮길 수 있어, 거기서 다시 검사하지 못하면 나올 길이 없다.
+ */
+function inspectableStocks(db: Pick<Prisma.TransactionClient, '$queryRaw'>, plantId: bigint, lotId: bigint, held: boolean) {
   return db.$queryRaw<{ warehouse_id: bigint; warehouse_code: string; warehouse_name: string; qty: Prisma.Decimal }[]>`
     SELECT w.warehouse_id, w.warehouse_code, w.warehouse_name, SUM(b.on_hand_qty) AS qty
       FROM inventory.inventory_balance b
       JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
      WHERE b.lot_id = ${lotId} AND b.plant_id = ${plantId} AND b.on_hand_qty > 0 AND b.inventory_status_code <> 'IN_TRANSIT'
-       AND w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect
+       AND ((w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect) OR (${held} AND w.is_defect))
      GROUP BY w.warehouse_id, w.warehouse_code, w.warehouse_name
      ORDER BY w.warehouse_code`;
 }
