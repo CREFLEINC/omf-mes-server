@@ -48,9 +48,16 @@ function isSet(id: number | bigint | null | undefined): id is number | bigint {
 export async function enqueueStockSend(
   tx: Prisma.TransactionClient,
   outbox: OutboxService,
-  transaction: { id: bigint; businessDate: string; typeCode: string; lines: readonly LineWarehouses[] },
+  transaction: {
+    id: bigint; businessDate: string; typeCode: string; sourceDocumentTypeCode: string; sourceDocumentId: number | bigint;
+    lines: readonly LineWarehouses[];
+  },
 ): Promise<void> {
-  for (const interfaceCode of stockSendInterfaces(transaction.typeCode, transaction.lines)) {
+  const interfaces = stockSendInterfaces(transaction.typeCode, transaction.lines);
+  // 출하는 제품출하로 따로 나가 기타출고에 보낼 줄이 없다 — 넣으면 ERP 보내기가 꺼진 서버에 빈 대기로 남는다(사용자 결정 2026-12-17).
+  const shipped = interfaces.includes(IF_OTHER_ISSUE) && (await isShipment(tx, transaction));
+  for (const interfaceCode of interfaces) {
+    if (shipped && interfaceCode === IF_OTHER_ISSUE) continue;
     await outbox.enqueue(tx, {
       interfaceCode,
       messageKey: outboxMessageKey(interfaceCode, String(transaction.id)),
@@ -59,6 +66,14 @@ export async function enqueueStockSend(
       payload: { businessDate: transaction.businessDate },
     });
   }
+}
+
+async function isShipment(
+  tx: Prisma.TransactionClient, source: { sourceDocumentTypeCode: string; sourceDocumentId: number | bigint },
+): Promise<boolean> {
+  if (source.sourceDocumentTypeCode !== 'GOODS_ISSUE') return false;
+  const issue = await tx.goods_issue.findUnique({ where: { goods_issue_id: source.sourceDocumentId }, select: { issue_type_code: true } });
+  return issue?.issue_type_code === 'SHIPMENT';
 }
 
 /** W/O 최종 마감 소모 송신의 대상 — W/O 하나(사용자 결정 2026-12-14). */
@@ -81,7 +96,14 @@ export async function enqueueFinalConsumption(tx: Prisma.TransactionClient, outb
   const returned = await tx.material_return_line.count({
     where: { work_order_id: workOrderId, material_return: { status_code: RETURN_RECEIVED } },
   });
-  for (const interfaceCode of [IF_OTHER_ISSUE, ...(returned > 0 ? [IF_MAT_MOVE] : [])]) {
+  // flowtrack 자동 W/O 는 포장 때 백플러시로 소모를 이미 보냈다 — 출고 요청도 받은 넘김도 없으면 여기서 보낼 것이 없다(사용자 결정 2026-12-17).
+  const backflushedOnly = await tx.work_order.count({
+    where: {
+      work_order_id: workOrderId, production_plan: { created_automatically: true },
+      material_issue_request: { none: {} }, work_order_close_adjustment_to: { none: {} },
+    },
+  });
+  for (const interfaceCode of [...(backflushedOnly > 0 ? [] : [IF_OTHER_ISSUE]), ...(returned > 0 ? [IF_MAT_MOVE] : [])]) {
     await outbox.enqueue(tx, {
       interfaceCode,
       messageKey: finalConsumptionKey(workOrderId, interfaceCode),

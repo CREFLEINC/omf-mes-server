@@ -147,8 +147,6 @@ export class WorkOrderCloseService {
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CLOSED', appUserId: appUserId ?? null });
     // 받는 쪽으로 잡힌 이관 예정은 닫기만 한다 — 더 쓸 데가 없어 피킹을 다시 내지 않는다(C안).
     await this.plans.within(tx, { to: BigInt(workOrderId) }, 'RECEIVER_CLOSED', { appUserId: appUserId ?? null, workerId: closedWorkerId });
-    // 자동 흐름의 W/O 는 ERP 생산입고를 보내지 않고(ERP 송신은 연동 범위 밖) 사람에게 마감을 알리지 않는다(flowtrack 연동 제안 §7-3 의 4).
-    if (automatic) return;
     await this.outbox.enqueue(tx, {
       interfaceCode: IF_WO_CLOSE,
       messageKey: outboxMessageKey(IF_WO_CLOSE, row.work_order_no),
@@ -165,6 +163,8 @@ export class WorkOrderCloseService {
         erpSendItems: body.erpSendItems ?? [],
       }),
     });
+    // 자동 흐름의 W/O 는 ERP 생산입고는 보내고(사용자 결정 2026-12-17) 사람에게 마감을 알리지는 않는다(flowtrack 연동 제안 §7-3 의 4).
+    if (automatic) return;
     // W/O 당 한 번 — 재마감은 `trg_work_order_closed_immutable` 이 막는다. 양품은 위에서 센 합을 쓴다.
     await this.notifier.notify(tx, 'WORK_ORDER_CLOSED', BigInt(workOrderId), closedAt, {
       appUserId, workerNo: actor.workerNo, quantities: { goodQty: goodSum },
