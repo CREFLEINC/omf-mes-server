@@ -5,6 +5,7 @@ import { MESSAGE_STATUS } from '../message/integration-message.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RelayClient } from './relay-client';
 import { RelayRow, RelayTable, businessKey, orderColumns } from './relay-tables';
+import { receiveSwitchedOff } from './switched-off';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -71,7 +72,9 @@ export class InboundCycle {
     const result: InboundResult = { read: 0, applied: 0, failed: 0, held: 0 };
 
     for (let after: unknown[] | undefined; ;) {
-      const rows = await this.relay.fetchPending(source, after, BATCH_SIZE);
+      // 묶음마다 다시 읽는다 — 긴 회차 도중에 꺼도 다음 묶음부터 멈춘다.
+      const offPlants = source.plantColumn === undefined ? [] : await receiveSwitchedOff(this.prisma);
+      const rows = await this.relay.fetchPending(source, after, BATCH_SIZE, offPlants);
       if (rows.length === 0) break;
       const full = rows.length === BATCH_SIZE;
       const units = unitsOf(table, rows, full);

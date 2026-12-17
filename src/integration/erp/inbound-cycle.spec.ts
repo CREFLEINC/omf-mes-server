@@ -2,7 +2,7 @@ import { MESSAGE_STATUS } from '../message/integration-message.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { INBOUND, InboundCycle, InboundTable, MAX_ATTEMPTS, Tx, UnitTable } from './inbound-cycle';
 import { RelayClient, RelayCursor } from './relay-client';
-import { RelayRow, RelayTable, orderColumns } from './relay-tables';
+import { BOM, COMMON_CODE, EMPLOYEE, ITEM, PARTNER, PRODUCTION_ORDER, PURCHASE_ORDER, RelayRow, RelayTable, SALES_ORDER, orderColumns } from './relay-tables';
 
 const SOURCE: RelayTable = {
   interfaceCode: 'IF-TEST-RECV',
@@ -52,12 +52,14 @@ function fake(rows: RelayRow[], seed: { messages?: Message[] } = {}) {
   );
   let inTx = false;
   let relayInTx = false;
+  const skippedPlants: (readonly string[])[] = [];
   const key = (r: RelayRow): unknown[] => orderColumns(SOURCE).map((c) => r[c]);
 
   const relay = {
-    fetchPending: async (_: RelayTable, after: RelayCursor | undefined, limit: number) => {
+    fetchPending: async (_: RelayTable, after: RelayCursor | undefined, limit: number, offPlants: readonly string[] = []) => {
       relayInTx ||= inTx;
       calls.push('fetch');
+      skippedPlants.push(offPlants);
       return rows
         .filter((r) => r.IF_YN === 'N' && (after === undefined || compare(key(r), after) > 0))
         .sort((a, b) => compare(key(a), key(b)))
@@ -103,6 +105,7 @@ function fake(rows: RelayRow[], seed: { messages?: Message[] } = {}) {
   };
   const prisma = {
     integration_message,
+    erp_plant_setting: { findMany: async () => [{ plant: { plant_code: 'PL13' } }] },
     $transaction: async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
       inTx = true;
       try {
@@ -116,7 +119,7 @@ function fake(rows: RelayRow[], seed: { messages?: Message[] } = {}) {
     prisma as unknown as PrismaService,
     relay as unknown as RelayClient,
   );
-  return { cycle, calls, messages, rows, relayInTx: () => relayInTx, inTx: () => inTx };
+  return { cycle, calls, skippedPlants, messages, rows, relayInTx: () => relayInTx, inTx: () => inTx };
 }
 
 /** `fail` 에 든 코드는 반영에서 던진다. */
@@ -131,6 +134,17 @@ function table(fail: string[] = [], applied: string[] = []): InboundTable {
 }
 
 describe('InboundCycle', () => {
+  it.each([
+    ...[ITEM, BOM, PURCHASE_ORDER, SALES_ORDER, PRODUCTION_ORDER].map((source) => ({ source, expected: ['PL13'] })),
+    ...[COMMON_CODE, EMPLOYEE, PARTNER].map((source) => ({ source, expected: [] })),
+  ])('받기를 끈 공장을 건너뛰는 표와 늘 다 읽는 표를 가른다 — $source.label', async ({ source, expected }) => {
+    const f = fake([]);
+
+    await f.cycle.run({ source, apply: async () => undefined });
+
+    expect(f.skippedPlants).toEqual([expected]);
+  });
+
   it('반영한 행만 확인 표시하고 실패한 행은 N 으로 둔다', async () => {
     const f = fake([row(1, 'A'), row(2, 'B'), row(3, 'C')]);
 

@@ -52,17 +52,24 @@ export class RelayClient {
    * 미반영 행을 업무 키 순서로 `limit` 개. `after` 를 주면 그 뒤부터다.
    * 한 회차 안에서는 이 커서로 앞으로만 간다 — 실패·보류로 'N' 에 남은 행을 같은 회차에
    * 다시 읽지 않아 반복이 끝난다. 다음 회차는 처음부터 다시 읽는다.
+   * `offPlants` 의 행은 건너뛴다 — 'N' 으로 남아 있다가 다시 켜면 읽힌다.
    */
   async fetchPending(
     table: RelayTable,
     after: RelayCursor | undefined,
     limit: number,
+    offPlants: readonly string[] = [],
   ): Promise<RelayRow[]> {
     const request = (await this.connect()).request();
     request.input('limit', mssql.Int, limit);
     const columns = orderColumns(table);
     const where = [`${table.flagColumn} = 'N'`];
     if (after !== undefined) where.push(keysetAfter(columns, after, request));
+    if (table.plantColumn !== undefined && offPlants.length > 0) {
+      offPlants.forEach((code, index) => request.input(`plant${index}`, code));
+      // 공장이 빈 행은 지금처럼 읽는다 — NOT IN 만 쓰면 NULL 이 조용히 빠진다.
+      where.push(`(${table.plantColumn} IS NULL OR ${table.plantColumn} NOT IN (${offPlants.map((_, index) => `@plant${index}`).join(', ')}))`);
+    }
     const result = await request.query<RelayRow>(
       `SELECT TOP (@limit) * FROM dbo.${table.name} WHERE ${where.join(' AND ')} ORDER BY ${columns.join(', ')}`,
     );

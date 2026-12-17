@@ -26,6 +26,11 @@ export interface RelayTable {
   keyColumns: readonly string[];
   /** 같은 업무 키 안에서 판의 순서. 같은 판의 취소(CREATE_TYPE=C)는 IDENTITY 가 가른다. */
   versionColumn: 'T_SEQ' | 'IF_SEQ';
+  /**
+   * 있으면 받기를 끈 공장(`erp_plant_setting`)의 행을 읽지 않는다(사용자 결정 2026-12-17). 공통코드 · 거래처 · 사원은 두지
+   * 않는다 — 두 공장이 같이 쓰거나 공장 칸이 없다.
+   */
+  plantColumn?: 'PLANT_CD';
 }
 
 /** 행 하나. `MES_INF_ID` 는 중계 DB 의 IDENTITY 다. */
@@ -62,6 +67,7 @@ export const ITEM: RelayTable = {
   flagColumn: 'MES_APPLY_FLAG',
   keyColumns: ['ITEM_CD', 'PLANT_CD'],
   versionColumn: 'IF_SEQ',
+  plantColumn: 'PLANT_CD',
 };
 
 export const PARTNER: RelayTable = {
@@ -86,6 +92,7 @@ export const BOM: RelayTable = {
   flagColumn: 'MES_APPLY_FLAG',
   keyColumns: ['PRNT_ITEM_CD', 'PLANT_CD', 'CHILD_ITEM_SEQ', 'CHILD_ITEM_CD'],
   versionColumn: 'IF_SEQ',
+  plantColumn: 'PLANT_CD',
 };
 
 /**
@@ -100,6 +107,7 @@ export const PURCHASE_ORDER: RelayTable = {
   flagColumn: 'MES_APPLY_FLAG',
   keyColumns: ['PO_NO', 'PO_SEQ_NO'],
   versionColumn: 'IF_SEQ',
+  plantColumn: 'PLANT_CD',
 };
 
 /** 수주. 발주와 같은 모양이다. */
@@ -111,6 +119,7 @@ export const SALES_ORDER: RelayTable = {
   flagColumn: 'MES_APPLY_FLAG',
   keyColumns: ['SO_NO', 'SO_SEQ_NO'],
   versionColumn: 'IF_SEQ',
+  plantColumn: 'PLANT_CD',
 };
 
 /** ERP W/O. 원본 한 행이 ERP W/O 하나다. */
@@ -122,6 +131,7 @@ export const PRODUCTION_ORDER: RelayTable = {
   flagColumn: 'MES_APPLY_FLAG',
   keyColumns: ['PRODT_ORDER_NO'],
   versionColumn: 'IF_SEQ',
+  plantColumn: 'PLANT_CD',
 };
 
 /** 읽는 순서 — 업무 키, 판, 그리고 같은 판이 둘일 때를 가를 IDENTITY. */
