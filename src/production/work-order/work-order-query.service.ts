@@ -7,6 +7,7 @@ import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-m
 import { WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { previousMoldOf } from './previous-mold';
 import { loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
@@ -286,11 +287,11 @@ export class WorkOrderQueryService {
   }
 
   /** 없으면 404 다(계약 선언). */
-  async detail(workOrderId: number, query: WorkOrderDetailQuery): Promise<{ view: WorkOrderView; versionNo: number }> {
+  async detail(workOrderId: number, query: WorkOrderDetailQuery): Promise<{ view: WorkOrderView & { previousMoldId: number | null }; versionNo: number }> {
     const row = await this.prisma.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
-    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult] = await Promise.all([
+    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId] = await Promise.all([
       query.withProgress === false ? undefined : workOrderProgressOf(this.prisma, row),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
       this.erpQueued(row.work_order_id),
@@ -301,6 +302,7 @@ export class WorkOrderQueryService {
       wipSourceOperations(this.prisma, [row.routing_operation_id]),
       // 플래그가 없으면 셈도 칸도 없다 — 목록·다른 화면 비용 0(R-11). 앞 공정이 없으면 null.
       query.withWipReconcile === true ? wipReconcileOf(this.prisma, row.work_order_id).then((facts) => wipReconcileView(this.prisma, facts)) : undefined,
+      previousMoldOf(this.prisma, row),
     ]);
     const closedByUser = closedByUserOf(row, closers);
     const wipSourceOperation = sources.get(row.routing_operation_id) ?? null;
@@ -308,6 +310,7 @@ export class WorkOrderQueryService {
       view: {
         ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation }), ...warehouses,
         ...(query.withWipReconcile === true ? { wipReconcileResult } : {}),
+        previousMoldId: previousMoldId === null ? null : Number(previousMoldId),
       },
       versionNo: row.version_no,
     };
