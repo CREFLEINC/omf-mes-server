@@ -448,6 +448,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // `W-06-12` ERP 송신 — 고른 송신 항목의 송신 예정 목록(`statusCode=PENDING`)을 읽는다.
   // 요구서 §3 에 없는 자리다(사용자 지시 2026-10-27 · 장부 P-129).
   'GET /integration/messages': ['W-06-12'],
+  // 보낼 내용(사용자 결정 2026-12-17) — ERP 송신 화면과 연계 메시지 화면이 같은 내용을 본다.
+  'GET /integration/messages/{integrationMessageId}/send-content': ['W-06-10', 'W-06-12'],
 
   // `W-06-15` 결재선 정의 — 그 화면이 결재선·결재단계의 마스터를 소유한다(§0 범위:
   // 「결재선 **정의**(`approval_route` + `approval_route_step`)만」). 도출표는 요구서 §3 의
