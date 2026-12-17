@@ -15,6 +15,7 @@ export const PRODUCTION_ORDER_AUDIT_TARGET = 'PRODUCTION_ORDER';
 export const PLAN_DRAFT_REPLACED = 'PLAN_DRAFT_REPLACED';
 export const PLAN_DATE_USER_ON_HOLIDAY = 'PLAN_DATE_USER_ON_HOLIDAY';
 export const FG_WAREHOUSE_OVERRIDDEN = 'FG_WAREHOUSE_OVERRIDDEN';
+export const PLAN_POSTPONED = 'PLAN_POSTPONED';
 
 export interface AuditContext {
   orderId: bigint;
@@ -117,4 +118,48 @@ export function recordFgOverrides(tx: Prisma.TransactionClient, context: AuditCo
       erpMismatchAcknowledged: true,
     },
   })));
+}
+
+export interface PostponedPlan {
+  productionOrderId: bigint;
+  productionPlanId: number;
+  planNo: string;
+  fromDate: string;
+  toDate: string;
+}
+
+/**
+ * 계획 밀기(`:postpone`) — 밀린 계획이 있는 ERP W/O 마다 한 줄. 같은 요청의 기록은 correlationId 로 묶이고, 사유는 본문 사유다.
+ * 계획 제안 확정과 달리 대상이 여럿이라 ERP W/O 를 context 가 아니라 계획마다 받는다.
+ */
+export async function recordPlansPostponed(
+  tx: Prisma.TransactionClient,
+  context: Omit<AuditContext, 'orderId'>,
+  reason: string,
+  chosenPlanId: bigint,
+  workingDays: number,
+  plans: readonly PostponedPlan[],
+): Promise<void> {
+  const orderIds = [...new Set(plans.map((plan) => plan.productionOrderId))];
+  const occurredAt = new Date();
+  await tx.audit_event.createMany({
+    data: orderIds.map((orderId) => ({
+      occurred_at: occurredAt,
+      target_type_code: PRODUCTION_ORDER_AUDIT_TARGET,
+      target_id: orderId,
+      event_type_code: 'UPDATE',
+      performed_by: context.actorId === undefined ? null : BigInt(context.actorId),
+      correlation_id: context.correlationId,
+      reason,
+      after_value: {
+        eventCode: PLAN_POSTPONED,
+        detail: {
+          productionPlanId: Number(chosenPlanId),
+          workingDays,
+          plans: plans.filter((plan) => plan.productionOrderId === orderId)
+            .map(({ productionPlanId, planNo, fromDate, toDate }) => ({ productionPlanId, planNo, fromDate, toDate })),
+        },
+      },
+    })),
+  });
 }
