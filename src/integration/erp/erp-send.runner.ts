@@ -18,6 +18,7 @@ import {
 } from './outbound-rows';
 import { RcvTable, tableNamed } from './rcv-tables';
 import { RelayClient, relayUnreachable } from './relay-client';
+import { SendSwitchedOff, heldPlants, sendSwitchedOff } from './switched-off';
 import { SyncLease } from './sync-lease';
 
 export const ERP_SEND_LEASE = 'erp-send';
@@ -47,6 +48,7 @@ class LeaseLost extends Error {}
  * 골격은 Zalo 발송 러너와 같다: `setTimeout` 연쇄, 리스로 한 쪽만, `SKIP LOCKED` 로 잡고 건마다 리스 연장.
  *
  * 한 건 = 바꾸기(바꾸개) → 키 적기(예약) → 넣기(한 트랜잭션) → 처리중·`sent_at`. 회차 끝에 ERP 회신을 읽어 완료·실패를 적는다.
+ * 공장이나 송신 항목의 보내기가 꺼져 있으면 예약하기 전에 멈춰 대기로 둔다(사용자 결정 2026-12-17).
  * ⛔ PG 트랜잭션 안에서 중계 DB 를 부르지 않는다 — 중계 표의 마지막 번호는 예약 «전에» 읽는다.
  */
 export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -141,10 +143,13 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
 
   /** 대기 메시지를 묶음씩 보낸다. 중계 DB 에 못 닿았으면 false. */
   private async sendPending(now: Date): Promise<boolean> {
-    for (let claimed = await this.claim(now); claimed.length > 0; claimed = await this.claim(now)) {
+    for (;;) {
+      // 묶음마다 다시 읽는다 — 회차 도중에 꺼도 남은 묶음부터 멈춘다.
+      const off = await sendSwitchedOff(this.prisma);
+      const claimed = await this.claim(now, off);
       for (const [index, message] of claimed.entries()) {
         await this.keepGoing(claimed.slice(index));
-        if (!(await this.send(message, now))) {
+        if (!(await this.send(message, now, off))) {
           // 남은 건은 시도 없이 돌려놓고 회차를 마친다.
           await this.release(claimed.slice(index + 1));
           return false;
@@ -152,17 +157,20 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
       }
       if (claimed.length < BATCH_SIZE) return true;
     }
-    return true;
   }
 
   /** 한 건. 중계 DB 에 못 닿았으면 false. */
-  private async send(message: Claimed, now: Date): Promise<boolean> {
-    let reserved: ReservedRow[];
+  private async send(message: Claimed, now: Date, off: SendSwitchedOff): Promise<boolean> {
+    let reserved: ReservedRow[] | { heldBy: string[] };
     try {
-      reserved = await this.reserved(message);
+      reserved = await this.reserved(message, off);
     } catch (error) {
       if (relayUnreachable(error)) return this.postpone(message, error, now);
       await this.fail(message, error);
+      return true;
+    }
+    if ('heldBy' in reserved) {
+      await this.finish(message, { status_code: MESSAGE_STATUS.PENDING, held_plant_codes: reserved.heldBy });
       return true;
     }
     if (reserved.length === 0) {
@@ -224,12 +232,18 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     return true;
   }
 
-  /** 적은 행 — 없으면 바꿔서 적는다. 다시 잡힌 메시지는 바꾸지 않는다(키도 값도 처음 그대로). */
-  private async reserved(message: Claimed): Promise<ReservedRow[]> {
+  /**
+   * 적은 행 — 없으면 바꿔서 적는다. 다시 잡힌 메시지는 바꾸지 않는다(키도 값도 처음 그대로). 보내기를 끈 공장에 걸리면
+   * 적지 않고 그 공장을 돌려준다 — 먼저 적으면 다시 켤 때 그사이 바뀐 내용이 빠진다. 다 넣은 묶음은 멈출 것이 없다.
+   */
+  private async reserved(message: Claimed, off: SendSwitchedOff): Promise<ReservedRow[] | { heldBy: string[] }> {
     const existing = await this.rows.of(message.id);
-    if (existing.length > 0) return existing;
-    const drafts = await this.builder(message).build(message);
-    if (drafts.length === 0) return [];
+    const unsent = existing.some((row) => row.statusCode === OUTBOUND_ROW_STATUS.RESERVED || row.statusCode === OUTBOUND_ROW_STATUS.REJECTED);
+    if (existing.length > 0 && !unsent) return existing;
+    const drafts = existing.length > 0 ? [] : await this.builder(message).build(message);
+    const heldBy = heldPlants([...existing.map((row) => row.values), ...drafts.map((draft) => draft.cancels?.values ?? draft.values)], off);
+    if (heldBy.length > 0) return { heldBy };
+    if (existing.length > 0 || drafts.length === 0) return existing;
     return this.rows.reserve(message.id, drafts, await this.relayLast(drafts));
   }
 
@@ -263,8 +277,8 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     return (table, documentNo) => last.get(`${table.name}|${documentNo}`) ?? 0;
   }
 
-  /** 보낼 차례인 대기 메시지를 잡는다 — 바꾸개가 있는 인터페이스만. `SKIP LOCKED` 에 리스가 한 겹 더 막는다. */
-  private async claim(now: Date): Promise<Claimed[]> {
+  /** 보낼 차례인 대기 메시지를 잡는다 — 바꾸개가 있고 송신 항목이 켜진 인터페이스만. `SKIP LOCKED` 에 리스가 한 겹 더 막는다. */
+  private async claim(now: Date, off: SendSwitchedOff): Promise<Claimed[]> {
     const rows = await this.prisma.$queryRaw<
       {
         integration_message_id: bigint;
@@ -280,7 +294,9 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
        WHERE m.integration_message_id IN (
          SELECT im.integration_message_id FROM integration.integration_message im
           WHERE im.direction_code = ${OUTBOX_DIRECTION} AND im.status_code = ${MESSAGE_STATUS.PENDING}
-            AND im.available_at <= ${now} AND im.interface_code = ANY(${[...this.builders.keys()]})
+            AND im.available_at <= ${now} AND im.interface_code = ANY(${[...this.builders.keys()].filter((code) => !off.interfaceCodes.includes(code))})
+            -- 멈추게 한 공장이 아직 꺼져 있으면 다시 만들어 보지 않는다.
+            AND NOT im.held_plant_codes && ${off.plantCodes}::varchar[]
             -- MES W/O 대상만 본다 — 재고 직접 등록(STOCK_DIRECT_REGISTRATION)의 id 가 우연히 같은 W/O 를 가리키지 않게.
             AND NOT (im.interface_code = ${IF_WO_CLOSE} AND im.target_type_code = 'WORK_ORDER' AND im.sent_at IS NULL AND EXISTS (
               SELECT 1 FROM production.work_order w
@@ -354,7 +370,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
   ): Promise<void> {
     await this.prisma.integration_message.updateMany({
       where: { integration_message_id: message.id, locked_by: this.lease.owner },
-      data: { locked_at: null, locked_by: null, last_error_message: null, ...data },
+      data: { locked_at: null, locked_by: null, last_error_message: null, held_plant_codes: [], ...data },
     });
   }
 

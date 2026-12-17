@@ -10109,6 +10109,121 @@
     }
    }
   },
+  "/integration/erp-plant-settings": {
+   "get": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "공장별 ERP 받기 · 보내기 설정",
+    "description": "공장마다 ERP 받기와 보내기를 켜고 끈 상태. 저장한 적 없는 공장은 둘 다 켜짐이다. 서버 전체 설정(serverReceiveEnabled · serverSendEnabled)이 꺼져 있으면 공장 설정과 상관없이 멈춘다. 근거: 사용자 결정 2026-12-17",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "공장별 설정 — 공장 코드 순",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErpPlantSettingList"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-10 · W-06-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "공장별 ERP 받기 · 보내기 설정 저장",
+    "description": "보낸 공장만 바꾼다. 받기를 끄면 그 공장의 품목 · BOM · 발주 · 수주 · ERP W/O 를 읽지 않는다 — 읽지 않은 행은 중계 DB 에 남아 다시 켜면 들어온다. 공통코드 · 거래처 · 사원은 공장과 상관없이 받는다. 보내기를 끄면 그 공장의 송신(생산 실적 포함)이 대기로 남고 다시 켜면 나간다. 두 공장에 걸친 송신은 한쪽이라도 꺼져 있으면 전체가 기다린다. 이미 중계 DB 로 나간 것은 되돌리지 않는다. 근거: 사용자 결정 2026-12-17",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ErpPlantSettingUpdate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "저장됨 — 모든 공장의 설정",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErpPlantSettingList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "없는 공장이거나 같은 공장을 두 번 보냈다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-10",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/integration/erp-sync/tables": {
    "get": {
     "tags": [
@@ -17615,7 +17730,7 @@
      "integration"
     ],
     "summary": "송신 항목 설정 저장",
-    "description": "묶음으로 저장한다. locked 인 항목을 끄려 하면 400 으로 거부한다 — 화면이 조작을 막는 것과 별개로 계약도 막는다. 근거: W-06-12 §5·§9-1",
+    "description": "묶음으로 저장한다. 끈 항목의 송신은 대기로 남고 다시 켜면 나간다(사용자 결정 2026-12-17). locked 인 항목을 끄려 하면 400 으로 거부한다 — 화면이 조작을 막는 것과 별개로 계약도 막는다. 근거: W-06-12 §5·§9-1",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -25872,6 +25987,18 @@
       "description": "값이 있으면 워커가 처리 중 — 이 상태에서는 :retry 가 409(workerLease)",
       "example": "sync-worker-01"
      },
+     "heldPlantCodes": {
+      "x-source-column": "held_plant_codes",
+      "type": "array",
+      "items": {
+       "type": "string",
+       "maxLength": 50
+      },
+      "example": [
+       "PL13"
+      ],
+      "description": "ERP 보내기가 꺼져 이 메시지를 기다리게 한 공장 코드. 비어 있으면 공장 설정 때문에 기다리는 것이 아니다. 근거: 사용자 결정 2026-12-17"
+     },
      "sendContent": {
       "oneOf": [
        {
@@ -26070,6 +26197,115 @@
      }
     ],
     "x-internal-note": "노출 범위 미결 §8-4"
+   },
+   "ErpPlantSettingList": {
+    "type": "object",
+    "required": [
+     "serverReceiveEnabled",
+     "serverSendEnabled",
+     "items"
+    ],
+    "description": "공장별 ERP 받기 · 보내기 설정. 근거: 사용자 결정 2026-12-17",
+    "properties": {
+     "serverReceiveEnabled": {
+      "type": "boolean",
+      "example": true,
+      "description": "이 서버에서 ERP 받기가 켜져 있는가. 꺼져 있으면 공장 설정과 상관없이 받지 않는다"
+     },
+     "serverSendEnabled": {
+      "type": "boolean",
+      "example": true,
+      "description": "이 서버에서 ERP 보내기가 켜져 있는가. 꺼져 있으면 공장 설정과 상관없이 보내지 않는다"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErpPlantSetting"
+      }
+     }
+    }
+   },
+   "ErpPlantSetting": {
+    "x-source-table": "integration.erp_plant_setting",
+    "type": "object",
+    "required": [
+     "plantId",
+     "plantCode",
+     "plantName",
+     "receiveEnabled",
+     "sendEnabled",
+     "heldMessageCount"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1
+     },
+     "plantCode": {
+      "type": "string",
+      "example": "PL13"
+     },
+     "plantName": {
+      "type": "string",
+      "example": "OA Plant"
+     },
+     "receiveEnabled": {
+      "x-source-column": "receive_enabled",
+      "type": "boolean",
+      "example": true,
+      "description": "이 공장의 품목 · BOM · 발주 · 수주 · ERP W/O 를 ERP 에서 받는가"
+     },
+     "sendEnabled": {
+      "x-source-column": "send_enabled",
+      "type": "boolean",
+      "example": true,
+      "description": "이 공장의 송신을 ERP 로 보내는가"
+     },
+     "heldMessageCount": {
+      "type": "integer",
+      "example": 0,
+      "description": "이 공장 보내기가 꺼져 기다리는 송신 건수. 다시 켜면 이만큼 나간다"
+     }
+    }
+   },
+   "ErpPlantSettingUpdate": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "$ref": "#/components/schemas/ErpPlantSettingInput"
+      }
+     }
+    }
+   },
+   "ErpPlantSettingInput": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "receiveEnabled",
+     "sendEnabled"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1
+     },
+     "receiveEnabled": {
+      "type": "boolean",
+      "example": true
+     },
+     "sendEnabled": {
+      "type": "boolean",
+      "example": false
+     }
+    }
    },
    "ErpSyncStatus": {
     "type": "object",

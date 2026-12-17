@@ -450,6 +450,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /integration/messages': ['W-06-12'],
   // 보낼 내용(사용자 결정 2026-12-17) — ERP 송신 화면과 연계 메시지 화면이 같은 내용을 본다.
   'GET /integration/messages/{integrationMessageId}/send-content': ['W-06-10', 'W-06-12'],
+  // 공장별 ERP 받기 · 보내기(사용자 결정 2026-12-17) — 스위치는 연동 현황 화면에 있고, 송신 화면은 상태만 보인다.
+  'GET /integration/erp-plant-settings': ['W-06-10', 'W-06-12'],
+  'PUT /integration/erp-plant-settings': ['W-06-10'],
 
   // `W-06-15` 결재선 정의 — 그 화면이 결재선·결재단계의 마스터를 소유한다(§0 범위:
   // 「결재선 **정의**(`approval_route` + `approval_route_step`)만」). 도출표는 요구서 §3 의
