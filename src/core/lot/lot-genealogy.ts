@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { PRODUCT_LOT_SPLIT_SOURCE, WORK_ORDER_LOT_SOURCE } from './lot-source';
+import { PRODUCT_SPLIT_SOURCES, WORK_ORDER_LOT_SOURCE } from './lot-source';
 import type { Tx } from './lot-registry.service';
 import { CONSUMPTION_TYPE_CANCEL } from './counted-consumption';
 
@@ -105,7 +105,7 @@ export function splitFamilySql(seed: string): string {
 /**
  * 원시 SQL 부분 질의 — W/O(`workOrderIdSql` 식: 자리표나 바깥 칸)의 LOT 가족 id. 원천 W/O LOT 과 그 제품 분리 자손이다
  * (피처 013 R-10·R-15). W/O 번호 검색·PQC 판정 이동이 쓴다. `IN (…)` 에 그대로 넣는다.
- * ⛔ 자손은 원천 `PRODUCT_LOT_SPLIT` 만 — 008 부분 출고 분할은 섞지 않는다. W/O 마감·취소·송신은 이것을 쓰지 않는다.
+ * ⛔ 자손은 원천 `PRODUCT_SPLIT_SOURCES` 만 — 008 부분 출고 분할은 섞지 않는다. W/O 마감·취소·송신은 이것을 쓰지 않는다.
  */
 export function workOrderLotFamilySql(workOrderIdSql: string): string {
   return `WITH RECURSIVE wo_family(lot_id) AS (
@@ -113,12 +113,12 @@ export function workOrderLotFamilySql(workOrderIdSql: string): string {
       UNION
       SELECT r.target_lot_id FROM trace.lot_relation r JOIN wo_family f ON f.lot_id = r.source_lot_id
         JOIN trace.lot c ON c.lot_id = r.target_lot_id
-       WHERE r.relation_type_code = '${SPLIT_RELATION}' AND c.source_type_code = '${PRODUCT_LOT_SPLIT_SOURCE}'
+       WHERE r.relation_type_code = '${SPLIT_RELATION}' AND c.source_type_code IN (${PRODUCT_SPLIT_SOURCES.map((code) => `'${code}'`).join(', ')})
     ) SELECT lot_id FROM wo_family`;
 }
 
 /**
- * LOT 들과 그 제품 분리 자손(원천 `PRODUCT_LOT_SPLIT` 만 · 피처 013 R-15). PQC 판정 이동이 W/O 의 생산 LOT 을 고른 뒤
+ * LOT 들과 그 제품 분리 자손(원천 `PRODUCT_SPLIT_SOURCES` 만 · 피처 013 R-15). PQC 판정 이동이 W/O 의 생산 LOT 을 고른 뒤
  * 자식까지 넓힐 때 쓴다 — 조건(생애·선발행 회차)은 뿌리에서 보고, 자식은 함께 따라간다.
  */
 export async function withProductSplitDescendants(db: Pick<Tx, '$queryRaw'>, lotIds: readonly bigint[]): Promise<bigint[]> {
@@ -129,7 +129,7 @@ export async function withProductSplitDescendants(db: Pick<Tx, '$queryRaw'>, lot
       UNION
       SELECT r.target_lot_id FROM trace.lot_relation r JOIN family f ON f.lot_id = r.source_lot_id
         JOIN trace.lot c ON c.lot_id = r.target_lot_id
-       WHERE r.relation_type_code = ${SPLIT_RELATION} AND c.source_type_code = ${PRODUCT_LOT_SPLIT_SOURCE}
+       WHERE r.relation_type_code = ${SPLIT_RELATION} AND c.source_type_code = ANY(${[...PRODUCT_SPLIT_SOURCES]}::text[])
     )
     SELECT lot_id FROM family`;
   return rows.map((row) => row.lot_id);

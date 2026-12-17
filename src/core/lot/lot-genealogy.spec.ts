@@ -77,8 +77,8 @@ describe('workOrderLotFamilySql', () => {
     expect(sql).toContain('WITH RECURSIVE');
   });
 
-  it('Q20 자손은 제품 분리(PRODUCT_LOT_SPLIT) 원천만 — 008 자재 분할은 섞이지 않는다', () => {
-    expect(sql).toContain("source_type_code = 'PRODUCT_LOT_SPLIT'");
+  it('Q20 자손은 제품 분리·재작업 불량 분리 원천만 — 008 자재 분할은 섞이지 않는다', () => {
+    expect(sql).toContain("source_type_code IN ('PRODUCT_LOT_SPLIT', 'REWORK_SPLIT')");
     expect(sql).not.toContain('GOODS_ISSUE_SPLIT');
   });
 });

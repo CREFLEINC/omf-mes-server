@@ -2,7 +2,7 @@ import { HttpStatus } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 
 import { ContractException, ERROR_CODE } from "../../common/errors";
-import { STOCK_DIRECT_REGISTRATION_SOURCE } from "../../core/lot";
+import { PRODUCT_SPLIT_SOURCES, SPLIT_RELATION, STOCK_DIRECT_REGISTRATION_SOURCE } from "../../core/lot";
 import {
   DocumentIssueDocumentType,
   DocumentIssueTargetFacts,
@@ -104,7 +104,7 @@ async function workOrderGate(
   );
 }
 
-/** 모든 LOT 이 제품 분리 가족이고 단말이 라벨 공정을 하나라도 가졌나(P-04-08). */
+/** 모든 LOT 이 제품 분리 가족이고 단말이 라벨 공정을 하나라도 가졌나(P-04-08 · 재작업 불량 분리). */
 async function splitFamilyGate(
   tx: Prisma.TransactionClient,
   terminalId: bigint,
@@ -112,8 +112,9 @@ async function splitFamilyGate(
 ): Promise<boolean> {
   const [row] = await tx.$queryRaw<{ family: number; label: boolean }[]>(Prisma.sql`
     SELECT (SELECT count(*)::int FROM unnest(ARRAY[${joinedIds(lotIds)}]) AS t(lot_id)
-             WHERE EXISTS (SELECT 1 FROM trace.product_lot_split s
-                            WHERE s.parent_lot_id = t.lot_id OR s.child_lot_id = t.lot_id)) AS family,
+             WHERE EXISTS (SELECT 1 FROM trace.lot_relation r JOIN trace.lot c ON c.lot_id = r.target_lot_id
+                            WHERE (r.source_lot_id = t.lot_id OR r.target_lot_id = t.lot_id) AND r.relation_type_code = ${SPLIT_RELATION}
+                              AND c.source_type_code = ANY(${[...PRODUCT_SPLIT_SOURCES]}::text[]))) AS family,
            EXISTS (SELECT 1 FROM mdm.terminal_process p
                     WHERE p.terminal_id = ${terminalId} AND p.can_print_label) AS label`);
   return row?.label === true && row.family === lotIds.length;

@@ -24,6 +24,12 @@ export const GOODS_ISSUE_SPLIT_SOURCE = 'GOODS_ISSUE_SPLIT';
 /** POP 생산 LOT 분리(P-04-08)가 떼어 낸 자식 LOT 의 원천 — `source_id` 는 분리 기록(`trace.product_lot_split`)이다(피처 013). */
 export const PRODUCT_LOT_SPLIT_SOURCE = 'PRODUCT_LOT_SPLIT';
 
+/** 재작업에서 못 고친 수량을 떼어 낸 불량 LOT 의 원천 — `source_id` 는 생산 실적이다(사용자 결정 2026-12-17). 확인할 분리 기록은 없다. */
+export const REWORK_SPLIT_SOURCE = 'REWORK_SPLIT';
+
+/** 생산 LOT 을 둘로 나눈 자식의 원천 — 원래 LOT 의 라벨 수량에서 빠지고 같은 W/O 의 LOT 으로 센다. */
+export const PRODUCT_SPLIT_SOURCES = [PRODUCT_LOT_SPLIT_SOURCE, REWORK_SPLIT_SOURCE] as const;
+
 /**
  * 재고 직접 등록(omf-all-around#376)이 만든 LOT 의 원천 — `source_id` 는 등록 기록(`inventory.stock_direct_registration`)이다.
  * 검사를 마친 물건을 등록하므로 정상으로 서고, 반제품이면 등록 수량이 실적 자리에 선다(`wipQuantitySqlText`).
