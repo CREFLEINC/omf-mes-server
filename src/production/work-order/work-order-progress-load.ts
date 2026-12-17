@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { ACTIVE_RESULT_WHERE, WorkOrderProgressView, progressOf } from './work-order-progress';
 
-type ProgressRow = Pick<Prisma.work_orderGetPayload<object>, 'work_order_id' | 'order_qty' | 'planned_end_at' | 'completed_at'>;
+type ProgressRow = Pick<Prisma.work_orderGetPayload<object>, 'work_order_id' | 'order_qty' | 'status_code' | 'planned_end_at' | 'completed_at'>;
 
 /**
  * W/O 한 건의 실적 누계 — 상세(`withProgress`)와 실적 등록·정정 응답이 같이 쓴다.
@@ -17,7 +17,7 @@ export async function workOrderProgressOf(
     where: { work_order_id: row.work_order_id, ...ACTIVE_RESULT_WHERE },
     _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
   });
-  return progressOf({ orderQty: row.order_qty, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, now: new Date() });
+  return progressOf({ orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, now: new Date() });
 }
 
 /**
@@ -30,7 +30,7 @@ export async function workOrderProgressWithin(
 ): Promise<WorkOrderProgressView> {
   const row = await tx.work_order.findUniqueOrThrow({
     where: { work_order_id: workOrderId },
-    select: { work_order_id: true, order_qty: true, planned_end_at: true, completed_at: true },
+    select: { work_order_id: true, order_qty: true, status_code: true, planned_end_at: true, completed_at: true },
   });
   return workOrderProgressOf(tx, row);
 }

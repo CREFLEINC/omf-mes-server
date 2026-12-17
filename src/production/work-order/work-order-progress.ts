@@ -30,8 +30,15 @@ export interface ResultSums {
 
 export const NO_RESULTS: ResultSums = { good_qty: null, defect_qty: null, hold_qty: null, scrap_qty: null, rework_qty: null };
 
+/**
+ * 끝난 W/O — 계획 종료가 지났어도 지연이 아니다(사용자 결정 2026-12-17). 취소는 시각 칸이 없어 상태로 가른다.
+ * ⭐ 단건·목록(`delayStatusOf`)과 요약 줄(`work-order-summary.ts`)이 이 한 목록을 쓴다.
+ */
+export const FINISHED_WORK_ORDER_STATUSES = ['COMPLETED', 'CLOSED', 'CANCELLED'];
+
 export interface ProgressInput {
   orderQty: Prisma.Decimal;
+  statusCode: string;
   plannedEndAt: Date | null;
   completedAt: Date | null;
   sums: ResultSums;
@@ -60,9 +67,9 @@ export function progressOf(input: ProgressInput) {
 }
 
 function delayStatusOf(input: ProgressInput): 'ON_TIME' | 'DELAYED' | 'UNDETERMINABLE' {
+  if (input.completedAt !== null || FINISHED_WORK_ORDER_STATUSES.includes(input.statusCode)) return 'ON_TIME';
   if (input.plannedEndAt === null) return 'UNDETERMINABLE';
-  if (input.plannedEndAt.getTime() < input.now.getTime() && input.completedAt === null) return 'DELAYED';
-  return 'ON_TIME';
+  return input.plannedEndAt.getTime() < input.now.getTime() ? 'DELAYED' : 'ON_TIME';
 }
 
 const qty = (sum: Prisma.Decimal | null): Prisma.Decimal => sum ?? new Prisma.Decimal(0);
@@ -83,6 +90,7 @@ export function preIssuedLotsOf(slotLotIds: bigint[], allocatedLotIds: bigint[])
 export interface ProgressManyRow {
   workOrderId: bigint;
   orderQty: Prisma.Decimal;
+  statusCode: string;
   plannedEndAt: Date | null;
   completedAt: Date | null;
 }
@@ -90,8 +98,8 @@ export interface ProgressManyRow {
 export function progressOfMany(rows: ProgressManyRow[], sums: Map<bigint, ResultSums>, now: Date): Map<bigint, WorkOrderProgressView> {
   const out = new Map<bigint, WorkOrderProgressView>();
   for (const row of rows) {
-    const { workOrderId, orderQty, plannedEndAt, completedAt } = row;
-    out.set(workOrderId, progressOf({ orderQty, plannedEndAt, completedAt, sums: sums.get(workOrderId) ?? NO_RESULTS, now }));
+    const { workOrderId, orderQty, statusCode, plannedEndAt, completedAt } = row;
+    out.set(workOrderId, progressOf({ orderQty, statusCode, plannedEndAt, completedAt, sums: sums.get(workOrderId) ?? NO_RESULTS, now }));
   }
   return out;
 }

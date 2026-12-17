@@ -16646,12 +16646,12 @@
      "delayedCount": {
       "type": "integer",
       "example": 3,
-      "description": "지연 건수 — 계획 종료 시각이 지났고 아직 완료되지 않은 것."
+      "description": "지연 건수 — 계획 종료 시각이 지났고 아직 끝나지 않은 것. 끝난 W/O(완료·마감·취소)는 세지 않는다(사용자 결정 2026-12-17)."
      },
      "undeterminableDelayCount": {
       "type": "integer",
       "example": 1,
-      "description": "계획 종료 시각이 없어 지연을 판정할 수 없는 건 — 「지연 아님」과 구분한다."
+      "description": "계획 종료 시각이 없어 지연을 판정할 수 없는 건 — 「지연 아님」과 구분한다. 끝난 W/O(완료·마감·취소)는 세지 않는다(사용자 결정 2026-12-17)."
      }
     },
     "required": [
@@ -19155,7 +19155,7 @@
        "UNDETERMINABLE"
       ],
       "example": "ON_TIME",
-      "description": "지연 판정 — 서버가 낸다. DELAYED = 계획 종료 시각이 지났고 아직 완료되지 않았다 · UNDETERMINABLE = 계획 종료 시각이 비어 판정할 수 없다. ⛔ UNDETERMINABLE 을 ON_TIME 으로 접지 않는다 — 「판정 불가」를 「정상」으로 보이면 요약의 지연 건수가 실제보다 적게 나온다",
+      "description": "지연 판정 — 서버가 낸다. DELAYED = 계획 종료 시각이 지났고 아직 끝나지 않았다 · UNDETERMINABLE = 계획 종료 시각이 비어 판정할 수 없다 · 끝난 W/O(완료·마감·취소)는 계획 종료 시각과 상관없이 ON_TIME 이다(사용자 결정 2026-12-17). ⛔ UNDETERMINABLE 을 ON_TIME 으로 접지 않는다 — 「판정 불가」를 「정상」으로 보이면 요약의 지연 건수가 실제보다 적게 나온다",
       "x-code-key": "CD-DELAY-STATUS"
      }
     },
