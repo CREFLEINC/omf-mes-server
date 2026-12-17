@@ -6,10 +6,12 @@ import {
   ContractException,
   ERROR_CODE,
   ErrorItem,
+  field,
 } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { messageDocumentNos } from './message-document-no';
+import { SendContent, SendContentService, SendContentSummary } from './send-content.service';
 
 /**
  * 연계 메시지 상태.
@@ -47,7 +49,12 @@ interface MessageView {
   completedAt: string | null;
   lockedAt: string | null;
   lockedBy: string | null;
+  /** `includeSendContent=true` 로 물은 목록에만 있다. 다루지 않는 인터페이스면 null. */
+  sendContent?: SendContentSummary | null;
 }
+
+/** 보낼 내용은 물을 때마다 만든다 — 한 쪽이 크면 조회가 느려진다. */
+const MAX_SEND_CONTENT_SIZE = 20;
 
 export interface MessageQuery {
   /** `statusCode=PENDING` 일 때만 비울 수 있다 — 계약 검증 가드가 그 밖은 막는다(장부 P-129). */
@@ -58,6 +65,7 @@ export interface MessageQuery {
   directionCode?: string;
   targetTypeCode?: string;
   retryCountMin?: number;
+  includeSendContent?: boolean;
   page?: number;
   size?: number;
 }
@@ -73,7 +81,10 @@ type MessageRow = Prisma.integration_messageGetPayload<object>;
 /** 연계 메시지. 화면은 `W-06-10`(연계 동기화 현황·실패 재처리)이 소유한다. */
 @Injectable()
 export class IntegrationMessageService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sendContents: SendContentService,
+  ) {}
 
   /**
    * 「이 화면의 본질은 «비동기 워커의 상태를 사람이 읽고 개입하는 창»이다」(계약).
@@ -83,6 +94,11 @@ export class IntegrationMessageService {
    */
   async list(query: MessageQuery): Promise<PagedResponse<MessageView>> {
     const page = pageRequest(query);
+    if (query.includeSendContent === true && page.size > MAX_SEND_CONTENT_SIZE) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        field('size', ERROR_CODE.RANGE, `보낼 내용은 한 번에 ${MAX_SEND_CONTENT_SIZE}건까지 조회합니다.`),
+      ]);
+    }
     const where: Prisma.integration_messageWhereInput = {
       created_at: {
         ...(query.createdFrom === undefined ? {} : { gte: new Date(query.createdFrom) }),
@@ -105,7 +121,23 @@ export class IntegrationMessageService {
       this.prisma.integration_message.count({ where }),
     ]);
     const documentNos = await messageDocumentNos(this.prisma, rows);
-    return pagedResponse(rows.map((row) => view(row, documentNos)), total, page);
+    if (query.includeSendContent !== true) return pagedResponse(rows.map((row) => view(row, documentNos)), total, page);
+    const contents = await this.sendContents.of(rows);
+    return pagedResponse(
+      rows.map((row) => ({ ...view(row, documentNos), sendContent: summaryOf(contents.get(row.integration_message_id)) })), total, page,
+    );
+  }
+
+  /** ERP 로 보내는 내용 한 건 — 자재 줄까지. */
+  async sendContent(messageId: number): Promise<SendContent> {
+    const row = await this.load(messageId);
+    const content = (await this.sendContents.of([row])).get(row.integration_message_id);
+    if (content === undefined) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        { scope: 'screen', code: ERROR_CODE.INVALID, message: '보낼 내용은 생산입고와 자재 소모 송신만 볼 수 있습니다.' },
+      ]);
+    }
+    return content;
   }
 
   /**
@@ -223,6 +255,12 @@ export class IntegrationMessageService {
     if (!row) throw new NotFoundException('없는 연계 메시지입니다.');
     return row;
   }
+}
+
+function summaryOf(content: SendContent | undefined): SendContentSummary | null {
+  if (content === undefined) return null;
+  const { lines: _lines, ...summary } = content;
+  return summary;
 }
 
 /** 재처리를 막는 사유. 없으면 `undefined`. 단건과 일괄이 «같은 판정»을 쓴다. */
