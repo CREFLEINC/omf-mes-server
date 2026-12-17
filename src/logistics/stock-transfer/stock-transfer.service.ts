@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
+import { assertLotOqcPassedWithin } from './lot-oqc-transfer-gate';
 import { StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail } from './stock-transfer-view';
 import { TransferLineWriteInput, postTransferIssue } from './transfer-posting';
@@ -95,6 +96,7 @@ export class StockTransferService {
     transferNo: string,
     actor: LogisticsWriteActor,
   ): Promise<bigint> {
+    await assertLotOqcPassedWithin(tx, BigInt(input.toWarehouseId), input.lines.map((line) => BigInt(line.lotId)));
     const occurredAt = new Date(input.occurredAt);
     const header = await tx.stock_transfer.create({
       data: {

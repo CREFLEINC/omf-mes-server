@@ -120,7 +120,7 @@ describe('재고 이동 조회 (e2e)', () => {
     const byType = await list('transferTypeCode=DEFECT_RETURN');
     expect(byType.items.map((row) => row.stockTransferId)).toEqual([srB]);
 
-    const byStatus = await list('statusCode=REGISTERED');
+    const byStatus = await list(`statusCode=REGISTERED&toWarehouseId=${warehouse2Id}`);
     expect(byStatus.items.map((row) => row.stockTransferId).sort()).toEqual(
       [srA, srC, srE].sort(),
     );
@@ -129,7 +129,7 @@ describe('재고 이동 조회 (e2e)', () => {
   it('⭐ inTransitOnly=true 는 반출됐고 도착 안 한 건만 낸다', async () => {
     // srB·srD 는 도착까지 끝났고(도착 완료), srA·srE 는 반출 전이다 — 도착 완료 건이
     // 안 나오는 것으로 「반출됐으나 도착 안 함」 축을 증명한다.
-    const { items } = await list('inTransitOnly=true');
+    const { items } = await list(`inTransitOnly=true&toWarehouseId=${warehouse2Id}`);
     expect(items.map((row) => row.stockTransferId)).toEqual([srC]);
   });
 
