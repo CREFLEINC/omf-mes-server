@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { inspection_measurement, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
 import { filter } from '../../common/master';
@@ -29,6 +29,13 @@ const SUMMARY_JOIN = {
   equipment: { select: { equipment_name: true, calibration_due_date: true } },
 } satisfies Prisma.inspection_measurementInclude;
 type SummaryRow = Prisma.inspection_measurementGetPayload<{ include: typeof SUMMARY_JOIN }>;
+
+/** XRF 항목(부위)의 측정 — 원소는 저장 순서(재질 원소 순서)다(사용자 결정 2026-12-17). */
+const XRF_JOIN = {
+  inspection_xrf_reading: true,
+  inspection_xrf_value: { orderBy: { inspection_xrf_value_id: 'asc' } },
+} satisfies Prisma.inspection_measurementInclude;
+type MeasurementRow = Prisma.inspection_measurementGetPayload<{ include: typeof XRF_JOIN }>;
 
 /** 규격 밖 예시는 **최대 10건**만 내린다(계약 · `plan-uiux.md` §7-2). 「외 N건」은 화면이 뺀다. */
 const OUT_OF_SPEC_SAMPLE = 10;
@@ -62,6 +69,7 @@ export class InspectionMeasurementService {
         orderBy: [{ inspection_item_spec_id: 'asc' }, { sample_no: 'asc' }],
         skip: page.skip,
         take: page.take,
+        include: XRF_JOIN,
       }),
     ]);
 
@@ -94,7 +102,7 @@ export class InspectionMeasurementService {
 
 export type MeasurementView = ReturnType<typeof measurementView>;
 
-function measurementView(row: inspection_measurement, calibration: CalibrationIndex) {
+function measurementView(row: MeasurementRow, calibration: CalibrationIndex) {
   return omitEmpty({
     inspectionMeasurementId: Number(row.inspection_measurement_id),
     inspectionItemSpecId: Number(row.inspection_item_spec_id),
@@ -107,6 +115,26 @@ function measurementView(row: inspection_measurement, calibration: CalibrationIn
     inspectionEquipmentId: row.inspection_equipment_id === null ? undefined : Number(row.inspection_equipment_id),
     // ⭐ 서버가 판정한다(L-2). 장비가 없는 행은 **키를 생략**한다 — false 와 뜻이 다르다.
     calibrationExpiredAtMeasurement: calibration.expiredAt(row.inspection_equipment_id, row.measured_at),
+    xrf: xrfView(row),
+  });
+}
+
+function xrfView(row: MeasurementRow) {
+  const reading = row.inspection_xrf_reading;
+  if (reading === null) return undefined;
+  return omitEmpty({
+    sampleName: reading.sample_name ?? undefined,
+    curveName: reading.curve_name ?? undefined,
+    attachmentId: reading.attachment_id === null ? undefined : Number(reading.attachment_id),
+    elements: row.inspection_xrf_value.map((value) =>
+      omitEmpty({
+        elementCode: value.element_code,
+        contentPpm: value.content_ppm === null ? undefined : Number(value.content_ppm),
+        notDetected: value.not_detected,
+        limitPpm: Number(value.limit_ppm),
+        judgmentCode: value.judgment_code ?? undefined,
+      }),
+    ),
   });
 }
 
