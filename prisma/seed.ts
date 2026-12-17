@@ -928,7 +928,19 @@ const SEED: CodeGroupSeed[] = [
       { code: 'NUMERIC', codeName: '수치', order: 10 },
       { code: 'TEXT', codeName: '텍스트', order: 20 },
       { code: 'BOOLEAN', codeName: '불리언', order: 30 },
+      // XRF 항목은 값 칸 셋을 쓰지 않는다 — 원소 값은 quality.inspection_xrf_value 에 따로 둔다(사용자 결정 2026-12-17).
+      { code: 'XRF', codeName: 'XRF 측정', order: 40 },
     ],
+  },
+  {
+    // XRF 재질 한도·원소 값의 원소(사용자 결정 2026-12-17). 고객이 늘릴 수 있다.
+    groupCode: 'XRF_ELEMENT',
+    groupName: 'XRF 원소',
+    values: ['Cr', 'Cl', 'S', 'Br', 'Cd', 'Hg', 'Pb', 'Sn', 'Sb', 'As'].map((code, index) => ({
+      code,
+      codeName: code,
+      order: (index + 1) * 10,
+    })),
   },
   {
     groupCode: 'LOT_TYPE',

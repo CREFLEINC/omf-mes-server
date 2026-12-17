@@ -169,6 +169,16 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
   it('US7-2 불합격 부적합(LOT1·2·3) SORT LOT3 + 정보 수량 → LOT1·2 정상·원 부적합 SORT 닫힘·새 입하 LOT·불합격 확정 기록(결과 복사)·새 부적합·배정 이전', async () => {
     const nc = await rejectedIqc([25]);
     const [lot1, lot2, lot3] = nc.lots;
+    // XRF 부위의 원소 값도 결과와 함께 복사된다(사용자 결정 2026-12-17).
+    const { inspection_plan_version_id: versionId } = await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(nc.requestId) } });
+    const part = await prisma.inspection_item_spec.create({
+      data: { inspection_plan_version_id: versionId as bigint, sequence_no: 900, inspection_item_code: `${PREFIX}-XRF`, inspection_item_name: '부위', data_type_code: 'XRF' },
+    });
+    await prisma.inspection_measurement.create({ data: {
+      inspection_result_id: BigInt(nc.rejectedResultId), inspection_item_spec_id: part.inspection_item_spec_id, sample_no: 1, judgment_code: 'REJECTED',
+      measured_at: new Date(), inspection_xrf_reading: { create: { sample_name: 'S-1' } },
+      inspection_xrf_value: { create: [{ element_code: 'Pb', content_ppm: 150, limit_ppm: 100, judgment_code: 'REJECTED' }] },
+    } });
     const response = await decide(nc.nonconformanceId, { dispositionTypeCode: 'SORT', lotIds: [lot3.lotId], goodQty: 25, defectQty: 5, reason: '외관 선별' }, 201);
     expectShape(schemaOf('quality', '/quality/nonconformances/{nonconformanceId}/disposition-decisions', 'post', 201), response.body);
     expect(response.body).toMatchObject({ dispositionTypeCode: 'SORT', decisionQty: 20, sortGoodQty: 25, sortDefectQty: 5 });
@@ -198,6 +208,12 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     expect(newRequest.confirmed_at).not.toBeNull();
     expect(newRequest.inspection_result.map((row) => [row.inspection_round, row.status_code, row.overall_judgment_code, row.inspection_result_lot.map((match) => Number(match.lot_id))]))
       .toEqual([[1, 'CONFIRMED', 'REJECTED', [lot3.lotId]]]);
+    const copiedPart = await prisma.inspection_measurement.findFirstOrThrow({
+      where: { inspection_result_id: newRequest.inspection_result[0].inspection_result_id, inspection_item_spec_id: part.inspection_item_spec_id },
+      include: { inspection_xrf_reading: true, inspection_xrf_value: true },
+    });
+    expect(copiedPart.inspection_xrf_reading?.sample_name).toBe('S-1');
+    expect(copiedPart.inspection_xrf_value.map((v) => [v.element_code, Number(v.content_ppm), Number(v.limit_ppm), v.judgment_code])).toEqual([['Pb', 150, 100, 'REJECTED']]);
     // 원래 결과는 그대로 — 원래 판정의 근거.
     const originalResult = await prisma.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: BigInt(nc.rejectedResultId) }, include: { inspection_result_lot: true } });
     expect(originalResult).toMatchObject({ inspection_request_id: BigInt(nc.requestId), status_code: 'CONFIRMED' });
@@ -469,6 +485,7 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
       `DELETE FROM quality.inspection_request_event WHERE inspection_request_id IN (${requests})`,
       `UPDATE quality.inspection_request SET split_from_inspection_request_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
+      `DELETE FROM quality.inspection_item_spec WHERE inspection_item_code LIKE '${PREFIX}%'`,
       `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (SELECT inspection_plan_id FROM quality.inspection_plan WHERE item_id IN (${items}))`,
       `DELETE FROM quality.inspection_plan WHERE item_id IN (${items})`,
       `DELETE FROM trace.inbound_lot_event WHERE inbound_lot_id IN (${inboundLots})`,
