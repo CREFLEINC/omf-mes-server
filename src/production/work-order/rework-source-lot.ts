@@ -1,6 +1,7 @@
+import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ERROR_CODE, field, one } from '../../common/errors';
+import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { ACTIVE_RESULT_WHERE } from './work-order-progress';
 
 /**
@@ -28,17 +29,38 @@ export async function assertReworkResultQty(
   if (workOrder.uom_id !== input.uomId) {
     throw one(field('uomId', ERROR_CODE.INVALID, '재작업 실적의 단위는 W/O 단위와 같아야 합니다.'));
   }
-  const { _sum: sum } = await tx.production_result.aggregate({
-    where: {
-      work_order_id: input.workOrderId, ...ACTIVE_RESULT_WHERE,
-      ...(input.replacingResultId === undefined ? {} : { production_result_id: { not: input.replacingResultId } }),
-    },
-    _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
+  const recorded = await recordedResultQty(tx, {
+    work_order_id: input.workOrderId,
+    ...(input.replacingResultId === undefined ? {} : { production_result_id: { not: input.replacingResultId } }),
   });
-  const recorded = Object.values(sum).reduce<Prisma.Decimal>((acc, qty) => acc.plus(qty ?? 0), new Prisma.Decimal(0));
   const total = Object.values(input.quantities).reduce((acc, qty) => acc.plus(qty), recorded);
   if (total.greaterThan(workOrder.order_qty)) {
     const left = workOrder.order_qty.minus(recorded).toString();
     throw one(field('goodQty', ERROR_CODE.RANGE, `재작업 실적은 W/O 수량을 넘을 수 없습니다. 더 등록할 수 있는 수량은 ${left}입니다.`));
   }
+}
+
+/** 실적 합 — 다섯 수량을 모두 더하고 정정된 원본은 뺀다. */
+export async function recordedResultQty(
+  db: Pick<Prisma.TransactionClient, 'production_result'>, where: Prisma.production_resultWhereInput,
+): Promise<Prisma.Decimal> {
+  const { _sum: sum } = await db.production_result.aggregate({
+    where: { ...where, ...ACTIVE_RESULT_WHERE },
+    _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
+  });
+  return Object.values(sum).reduce<Prisma.Decimal>((acc, qty) => acc.plus(qty ?? 0), new Prisma.Decimal(0));
+}
+
+/**
+ * 원래 LOT 을 쓰는 재작업 W/O 는 실적이 W/O 수량을 채워야 마감한다(사용자 결정 2026-12-17) — 마감한 W/O 에는 실적을 더 넣지 못해,
+ * 모자란 채 마감하면 그 LOT 은 OQC 를 다시 할 길이 없다.
+ */
+export async function assertReworkFinished(tx: Prisma.TransactionClient, workOrderId: bigint, orderQty: Prisma.Decimal): Promise<void> {
+  if (!(await keepsReworkSourceLot(tx, workOrderId))) return;
+  const left = orderQty.minus(await recordedResultQty(tx, { work_order_id: workOrderId }));
+  if (left.lessThanOrEqualTo(0)) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [{
+    scope: 'screen', code: ERROR_CODE.STATE_LOCKED,
+    message: `재작업 실적이 W/O 수량보다 ${left.toString()}만큼 모자라 마감할 수 없습니다. 고치지 못한 수량은 불량이나 폐기로 등록한 뒤 마감하고, 재작업을 그만두려면 W/O 를 취소하세요.`,
+  }]);
 }

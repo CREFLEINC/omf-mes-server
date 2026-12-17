@@ -29,7 +29,7 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     await f.setup();
     await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${SS_PREFIX}-ROLE` } });
-    await prisma.role_permission.createMany({ data: [{ role_id: role.role_id, permission_code: 'P-02-04' }], skipDuplicates: true });
+    await prisma.role_permission.createMany({ data: [{ role_id: role.role_id, permission_code: 'P-02-04' }, { role_id: role.role_id, permission_code: 'W-02-06' }], skipDuplicates: true });
     const plan = await prisma.inspection_plan.create({ data: {
       inspection_plan_code: `${f.run}-RWK`, inspection_plan_name: '선검사', inspection_type_code: 'OQC', item_id: f.ids.itemA,
     } });
@@ -181,14 +181,23 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     expect((await look(lot.lotNo)).blockedCode).toBe('PQC_PENDING');
   });
 
-  it('취소된 재작업 W/O 의 실적은 세지 않는다', async () => {
+  it('재작업 W/O 를 취소하면 손보지 않은 수량만 다시 발행하고, 그것까지 채우면 판정한다', async () => {
     const lot = await rejectedInDefect();
-    await decide(lot.lotId, 'REWORK', 25);
+    const nonconformanceId = await decide(lot.lotId, 'REWORK', 25);
     const workOrderId = await issue(lot.lotId, 25);
-    await record(workOrderId, { goodQty: 25 });
-    await prisma.work_order.update({ where: { work_order_id: BigInt(workOrderId) }, data: { status_code: 'CANCELLED' } });
+    await record(workOrderId, { goodQty: 20 });
+    const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } });
+    await post(`production/work-orders/${workOrderId}:cancel`, { reasonCode: 'PLAN_CHANGE' }, version).expect(200);
 
+    const [nc] = await nonconformancesOf(lot.lotId);
+    const refused = await post(`quality/nonconformances/${nonconformanceId}:issue-rework-work-order`, {
+      routingOperationId: Number(f.ids.routingOperation), orderQty: 6,
+    }, nc.version_no).expect(409);
+    expect(refused.body.code).toBe('DISPOSITION_QTY_EXCEEDED');
+    const again = await issue(lot.lotId, 5);
     expect((await look(lot.lotNo)).blockedCode).toBe('REWORK_NOT_DONE');
+    await record(again, { goodQty: 5 });
+    expect((await look(lot.lotNo)).blockedCode).toBeNull();
   });
 
   it('출하검사 불합격으로 교체된 LOT 도 — 미리 합격했더라도 — 재작업을 마치면 판정한다', async () => {

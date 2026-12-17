@@ -12,6 +12,7 @@ import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { WorkOrderClose, assertCloseBody, closePayload } from './close-rules';
 import { judgeCompletion } from './completion';
+import { assertReworkFinished } from './rework-source-lot';
 import { WorkOrderNotifier } from './work-order-notice';
 import { WORK_SESSION_DISPLAY_INCLUDE } from '../work-session/work-session-view';
 import { ACTIVE_RESULT_WHERE } from './work-order-progress';
@@ -112,6 +113,8 @@ export class WorkOrderCloseService {
     await assertNoOpenSession(tx, workOrderId);
     // 상태가 본문보다 먼저다 — 마감할 수 없는 W/O 에 「처분을 고르라」를 먼저 보이면 고쳐도 다시 막힌다.
     const transition = this.assertClosable(locked.status_code, automatic ? action : CLOSE_ACTION);
+
+    await assertReworkFinished(tx, BigInt(workOrderId), locked.order_qty);
 
     const goodSum = await goodQty(tx, workOrderId);
     const judgment = judgeCompletion(goodSum, locked.order_qty);

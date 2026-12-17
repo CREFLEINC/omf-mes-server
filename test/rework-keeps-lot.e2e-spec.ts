@@ -153,6 +153,23 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect(body.errors[0]).toMatchObject({ field: 'uomId', code: 'INVALID' });
   });
 
+  it('실적이 W/O 수량에 모자라면 마감도 최종 마감도 막고, 남은 수량을 불량으로 채우면 마감한다', async () => {
+    const { workOrderId } = await released();
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
+    await record(workOrderId, { goodQty: 20 }).expect(201);
+    const close = async (action: string) => post(`work-orders/${workOrderId}:${action}`, { reasonCode: 'EQUIPMENT_FAILURE', remainderDispositionCode: 'WRITE_OFF' })
+      .set('If-Match', String((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).version_no));
+
+    for (const action of ['close', 'finalize']) {
+      const refused = await close(action);
+      expect([refused.status, refused.body.errors?.[0]]).toEqual([400, expect.objectContaining({ code: 'STATE_LOCKED', message: expect.stringContaining('5만큼 모자라') })]);
+    }
+    await record(workOrderId, { defectQty: 5 }).expect(201);
+    const closed = await close('close');
+    expect(closed.body.errors).toBeUndefined();
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).status_code).toBe('CLOSED');
+  });
+
   it('자재 없이 마감하고 최종 마감한다', async () => {
     const { workOrderId } = await released();
     await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });

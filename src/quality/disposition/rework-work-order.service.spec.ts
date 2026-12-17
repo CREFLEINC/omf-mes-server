@@ -50,6 +50,7 @@ function stub(options: {
         }),
       updateMany: () => Promise.resolve({ count: options.updatedCount ?? 1 }),
     },
+    production_result: { aggregate: () => Promise.resolve({ _sum: {} }) },
     work_order: {
       aggregate: () =>
         Promise.resolve({
