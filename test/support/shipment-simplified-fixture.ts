@@ -62,6 +62,7 @@ export class ShipmentSimplifiedFixture {
   readonly ids = {
     entity: 0n, unit: 0n, plant: 0n, plant2: 0n, uom: 0n, itemA: 0n, itemB: 0n, customer: 0n, shipTo: 0n,
     wh1: 0n, wh2: 0n, defect: 0n, loc1a: 0n, loc1b: 0n, loc2: 0n, locDefect: 0n, staging1: 0n, userId: 0n,
+    workOrder: 0n, routingOperation: 0n,
   };
 
   constructor(private readonly app: INestApplication, private readonly prisma: PrismaService) {}
@@ -123,6 +124,7 @@ export class ShipmentSimplifiedFixture {
     )).item_id;
     this.ids.itemA = await item('A');
     this.ids.itemB = await item('B');
+    await this.makeWorkOrder();
     const partner = async (code: string) => (await ensure(
       () => p.partner.findFirst({ where: { partner_code: `${SS_PREFIX}-${code}` } }),
       () => p.partner.create({ data: { partner_code: `${SS_PREFIX}-${code}`, partner_name: `출하단순화${code}`, erp_partner_code: `${SS_PREFIX}${code}` } }),
@@ -134,6 +136,38 @@ export class ShipmentSimplifiedFixture {
     this.pda = await this.terminal('PDA1', 'MOBILE', this.ids.plant);
     this.pop = await this.terminal('POP1', 'POP', this.ids.plant);
     this.foreignPda = await this.terminal('PDA2', 'MOBILE', this.ids.plant2);
+  }
+
+  /** 품목 A 를 만든 W/O — 제품 LOT 의 원천이다. 재작업 W/O 는 이 W/O 의 생산계획을 잇는다. */
+  private async makeWorkOrder(): Promise<void> {
+    const p = this.prisma;
+    const found = await p.work_order.findUnique({ where: { work_order_no: `${SS_PREFIX}-WO` } });
+    if (found !== null) {
+      Object.assign(this.ids, { workOrder: found.work_order_id, routingOperation: found.routing_operation_id });
+      return;
+    }
+    const base = { item_id: this.ids.itemA, uom_id: this.ids.uom };
+    const process = await p.process.create({ data: { plant_id: this.ids.plant, process_code: `${SS_PREFIX}-PR`, process_name: '조립', process_type_code: 'ASSEMBLY' } });
+    const routing = await p.routing.create({ data: {
+      item_id: this.ids.itemA, routing_code: `${SS_PREFIX}-RT`, routing_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01T00:00:00.000Z'),
+      routing_operation: { create: { operation_seq: 10, process_id: process.process_id, operation_name: '조립' } },
+    }, include: { routing_operation: true } });
+    this.ids.routingOperation = routing.routing_operation[0].routing_operation_id;
+    const bom = await p.bom.create({ data: {
+      parent_item_id: this.ids.itemA, bom_code: `${SS_PREFIX}-BOM`, bom_version: 1, status_code: 'CONFIRMED',
+      effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: this.ids.uom,
+    } });
+    const order = await p.production_order.create({ data: {
+      ...base, production_order_no: `${SS_PREFIX}-PO`, business_unit_id: this.ids.unit, plant_id: this.ids.plant, order_qty: 1000, status_code: 'RECEIVED',
+    } });
+    const plan = await p.production_plan.create({ data: {
+      production_order_id: order.production_order_id, plan_no: `${SS_PREFIX}-PP`, plan_date: new Date('2026-11-18T00:00:00.000Z'), planned_qty: 1000,
+      uom_id: this.ids.uom, bom_id: bom.bom_id, routing_id: routing.routing_id, status_code: 'CONFIRMED',
+    } });
+    this.ids.workOrder = (await p.work_order.create({ data: {
+      ...base, work_order_no: `${SS_PREFIX}-WO`, production_plan_id: plan.production_plan_id, routing_operation_id: this.ids.routingOperation,
+      order_qty: 1000, status_code: 'RELEASED',
+    } })).work_order_id;
   }
 
   private async terminal(code: string, type: 'MOBILE' | 'POP', plantId: bigint): Promise<TerminalSession> {
@@ -188,7 +222,7 @@ export class ShipmentSimplifiedFixture {
     const lotNo = `${SS_PREFIX}-${this.run}-LOT-${this.next()}`;
     const lot = await p.lot.create({ data: {
       lot_no: lotNo, item_id: itemId, lot_type_code: 'PRODUCT', plant_id: spec.plant ?? this.ids.plant, initial_qty: 1000,
-      uom_id: this.ids.uom, source_type_code: 'WORK_ORDER', source_id: 1, status_code: spec.status ?? 'NORMAL',
+      uom_id: this.ids.uom, source_type_code: 'WORK_ORDER', source_id: this.ids.workOrder, status_code: spec.status ?? 'NORMAL',
     } });
     const locationOf: Record<BalanceSpec['warehouse'], bigint> = { wh1: this.ids.loc1a, wh2: this.ids.loc2, defect: this.ids.locDefect };
     for (const balance of spec.balances) {

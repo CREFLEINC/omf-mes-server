@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { LotQualityStatusService } from '../../core/lot';
+import { LotQualityStatusService, productionRootOf } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { createIqcNonconformanceWithin } from '../../quality/inspection/iqc-nonconformance';
@@ -51,11 +51,16 @@ export class ShipmentLotReplaceService {
       const lot = await lockLot(tx, shipmentRequestLotId);
       const judged = await assertRejected(tx, lot);
       await releaseLotPicks(tx, this.posting, lot);
+      const root = (await productionRootOf(tx, [lot.lot_id])).get(lot.lot_id);
       const ncId = await createIqcNonconformanceWithin(tx, {
         nonconformanceNo,
         inspectionResultId: judged.inspectionResultId,
         inspectionRequestId: judged.inspectionRequestId,
-        request: { inspection_type_code: 'OQC', lot_id: lot.lot_id, item_id: lot.item_id, uom_id: lot.uom_id, work_order_id: null },
+        request: {
+          inspection_type_code: 'OQC', lot_id: lot.lot_id, item_id: lot.item_id, uom_id: lot.uom_id,
+          // 원래 W/O 가 있어야 재작업 W/O 를 발행할 수 있다(사용자 결정 2026-12-16).
+          work_order_id: root?.workOrderId ?? null,
+        },
         lotIds: [lot.lot_id],
         qty: Number(lot.picked_qty),
         appUserId: actor.appUserId,

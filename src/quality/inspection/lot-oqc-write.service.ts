@@ -6,6 +6,7 @@ import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DefectRecordWriteService, InspectionDefectInput } from '../defect/defect-record-write.service';
 import { InspectionConfirmService } from './inspection-confirm.service';
 import { writeMeasurementsWithin } from './inspection-measurement-write';
 import { recordInspectionRequestEvent } from './inspection-request-event';
@@ -14,16 +15,18 @@ import { assertCodes } from './inspection-result-write-rules';
 import { CONFIRMED, assertMeasurementValues } from './inspection-rules';
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
+import { LotOqcRejection, prepareLotOqcRejection, rejectLotOqcWithin } from './lot-oqc-rejection';
 import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
 
 /** 계약 `LotOqcInspectionCreate`. */
 export interface LotOqcInspectionCreate {
   lotId: number;
-  overallJudgmentCode: 'ACCEPTED' | 'HELD';
+  overallJudgmentCode: 'ACCEPTED' | 'REJECTED' | 'HELD';
   inspectedAt: string;
   reinspectionReasonCode?: string;
   measurements?: InspectionMeasurementInput[];
+  defects?: InspectionDefectInput[];
   remarks?: string;
 }
 
@@ -35,6 +38,7 @@ export interface LotOqcInspectionView {
   round: number;
   overallJudgmentCode: string;
   lotStatusCode: string;
+  nonconformanceNo: string | null;
 }
 
 const LOT_TARGET = 'LOT';
@@ -50,6 +54,7 @@ export class LotOqcWriteService {
     private readonly numbering: NumberingService,
     private readonly idempotency: IdempotencyService,
     private readonly confirms: InspectionConfirmService,
+    private readonly defects: DefectRecordWriteService,
   ) {}
 
   async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: TerminalWorkerAuditActor): Promise<LotOqcInspectionView> {
@@ -62,13 +67,15 @@ export class LotOqcWriteService {
     const period = inspectedAt.toISOString().slice(0, 10);
     const requestNo = await this.numbering.next('INSPECTION_REQUEST', null, period);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, period);
-    return (await this.idempotency.run(context, (tx) => this.createWithin(tx, body, { inspectedAt, requestNo, resultNo, key: context.key }, actor))).body;
+    const rejection = await prepareLotOqcRejection({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, actor.plantId, period);
+    return (await this.idempotency.run(context, (tx) =>
+      this.createWithin(tx, body, { inspectedAt, requestNo, resultNo, key: context.key, rejection }, actor))).body;
   }
 
   private async createWithin(
     tx: Prisma.TransactionClient,
     body: LotOqcInspectionCreate,
-    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string },
+    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; rejection: LotOqcRejection | null },
     actor: TerminalWorkerAuditActor,
   ): Promise<LotOqcInspectionView> {
     const lotId = BigInt(body.lotId);
@@ -87,20 +94,25 @@ export class LotOqcWriteService {
     const result = await tx.inspection_result.create({
       data: {
         inspection_result_no: made.resultNo, inspection_request_id: requestId, inspection_round: round,
-        inspected_qty: qty, accepted_qty: body.overallJudgmentCode === 'ACCEPTED' ? qty : 0, rejected_qty: 0,
+        inspected_qty: qty, accepted_qty: body.overallJudgmentCode === 'ACCEPTED' ? qty : 0,
+        rejected_qty: body.overallJudgmentCode === 'REJECTED' ? qty : 0,
         held_qty: body.overallJudgmentCode === 'HELD' ? qty : 0, uom_id: lot.uom_id,
         overall_judgment_code: body.overallJudgmentCode, inspector_id: actor.workerId, inspected_at: made.inspectedAt, confirmed_at: now,
         terminal_id: actor.terminalId, status_code: CONFIRMED, previous_result_id: previous?.inspection_result_id ?? null,
         reinspection_reason_code: body.reinspectionReasonCode ?? null, idempotency_key: made.key, remarks: body.remarks ?? null,
       },
-      select: { inspection_result_id: true },
+      select: { inspection_result_id: true, rejected_qty: true },
     });
     const resultId = result.inspection_result_id;
     await replaceMatchedLotsWithin(tx, resultId, [lotId]);
     await writeMeasurementsWithin(tx, resultId, body.measurements, undefined);
     await this.confirms.applyConfirmEffects(tx, {
-      inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode, rejectedQty: 0,
+      inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode,
+      rejectedQty: result.rejected_qty.toNumber(),
       appUserId: undefined, terminalAudit: actor, changedAt: now,
+    });
+    const nonconformanceNo = made.rejection === null ? null : await rejectLotOqcWithin(tx, this.defects, made.rejection, {
+      requestId, resultId, lot, qty, inspectedAt: made.inspectedAt, workerId: actor.workerId, at: now,
     });
     await recordInspectionRequestEvent(tx, {
       inspectionRequestId: requestId, eventTypeCode: 'RESULT_ADDED', inspectionResultId: resultId, actor: { workerId: actor.workerId },
@@ -110,7 +122,7 @@ export class LotOqcWriteService {
     const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
-      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code,
+      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo,
     };
   }
 
