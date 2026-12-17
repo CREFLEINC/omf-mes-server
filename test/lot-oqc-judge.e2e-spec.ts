@@ -136,6 +136,32 @@ describe('생산 창고 OQC 판정 저장 (e2e)', () => {
     } as never).expect(409)).body.code).toBe('INVALID_STATE');
   });
 
+  /* 사용자 결정 2026-12-17 — 바로 확정이라 결과 `:confirm` 과 같은 XRF 규칙(원소가 다 차야 함 · 불합격 부위의 합격 판정은 사유). */
+  it('XRF — 원소가 다 차지 않으면 400 · 불합격 부위가 있는데 합격이면 사유가 필요하고 비고 맨 앞에 남는다', async () => {
+    const version = await prisma.inspection_item_spec.findUniqueOrThrow({ where: { inspection_item_spec_id: specId }, select: { inspection_plan_version_id: true } });
+    const material = await prisma.xrf_material.create({
+      data: { material_code: `${f.run}-XRF`, material_name: f.run, xrf_material_limit: { create: [{ element_code: 'Pb', upper_limit_ppm: 100 }] } },
+    });
+    const part = await prisma.inspection_item_spec.create({ data: {
+      inspection_plan_version_id: version.inspection_plan_version_id, sequence_no: 2, inspection_item_code: 'X', inspection_item_name: '부위',
+      data_type_code: 'XRF', xrf_material_id: material.xrf_material_id,
+    } });
+    const xrf = (elements: object[]) => ({ measurements: [
+      { inspectionItemSpecId: Number(part.inspection_item_spec_id), sampleNo: 1, judgmentCode: 'ACCEPTED', measuredAt: INSPECTED_AT, xrf: { elements } },
+    ] });
+    const lot = await makeLot();
+
+    const incomplete = await judge(lot.lotId, 'ACCEPTED', xrf([])).expect(400);
+    expect(incomplete.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'REQUIRED' })]);
+    const noReason = await judge(lot.lotId, 'ACCEPTED', xrf([{ elementCode: 'Pb', contentPpm: 150 }])).expect(400);
+    expect(noReason.body.errors).toEqual([expect.objectContaining({ field: 'judgmentChangeReason', code: 'REQUIRED' })]);
+    expect(await requestsOf(lot.lotId)).toEqual([]);
+
+    await judge(lot.lotId, 'ACCEPTED', { ...xrf([{ elementCode: 'Pb', contentPpm: 150 }]), judgmentChangeReason: '고객 특채', remarks: '현장' }).expect(201);
+    const [made] = await requestsOf(lot.lotId);
+    expect(made.inspection_result[0].remarks).toBe('[판정 변경 사유] 고객 특채\n현장');
+  });
+
   it('대시보드 OQC 집계에 LOT 의 공장으로 든다', async () => {
     const accepted = async () => (await f.asSession(f.http().get('/api/app/dashboard-summary')
       .query({ plantId: f.ids.plant.toString(), baseDate: '2026-12-16' })).expect(200)).body.quality.oqc.monthLots.accepted as number;

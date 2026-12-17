@@ -1,7 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { elementRank } from '../xrf-material/xrf-material.service';
 
 /**
@@ -104,6 +104,21 @@ export async function hasRejectedXrf(
   const rejected = measurements.filter((m) => m.judgmentCode === REJECTED).map((m) => BigInt(m.inspectionItemSpecId));
   if (rejected.length === 0) return false;
   return (await db.inspection_item_spec.count({ where: { inspection_item_spec_id: { in: rejected }, data_type_code: XRF } })) > 0;
+}
+
+/**
+ * 불합격 원소가 있는 부위를 합격으로 판정하면 사유가 필요하다 — 검사 유형 · 합격판정개수와 상관없다. 기록할 사유를 돌려준다.
+ */
+export async function assertXrfJudgmentChange(
+  db: Pick<Prisma.TransactionClient, 'inspection_item_spec'>,
+  judgment: string,
+  measured: readonly { inspectionItemSpecId: number | bigint; judgmentCode: string }[],
+  reason: string | undefined,
+): Promise<string | undefined> {
+  if (judgment !== ACCEPTED || !(await hasRejectedXrf(db, measured))) return undefined;
+  const trimmed = reason?.trim() ?? '';
+  if (trimmed !== '') return trimmed;
+  throw one(field('judgmentChangeReason', ERROR_CODE.REQUIRED, 'XRF 원소가 한도를 넘은 부위가 있습니다. 합격으로 확정하려면 변경 사유가 필요합니다.'));
 }
 
 /**
