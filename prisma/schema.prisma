@@ -213,6 +213,8 @@ model attachment {
   app_user         app_user? @relation(fields: [uploaded_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
   worker           worker?   @relation(fields: [uploaded_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
+  inspection_xrf_reading inspection_xrf_reading[]
+
   @@index([target_type_code, target_id, uploaded_at(sort: Desc)], map: "ix_attachment_target")
   @@index([uploaded_worker_id], map: "ix_attachment_uploaded_worker")
   @@schema("app")
@@ -3850,6 +3852,8 @@ model inspection_item_spec {
   name_ko                         String?                  @db.VarChar(200)
   name_vi                         String?                  @db.VarChar(200)
   acceptance_number               Int?
+  xrf_material_id                 BigInt?
+  xrf_material                    xrf_material?            @relation(fields: [xrf_material_id], references: [xrf_material_id], onDelete: NoAction, onUpdate: NoAction)
   equipment                       equipment?               @relation(fields: [default_inspection_equipment_id], references: [equipment_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_plan_version         inspection_plan_version  @relation(fields: [inspection_plan_version_id], references: [inspection_plan_version_id], onDelete: NoAction, onUpdate: NoAction)
   uom                             uom?                     @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
@@ -3857,6 +3861,7 @@ model inspection_item_spec {
   collection_channel              collection_channel[]
 
   @@unique([inspection_plan_version_id, sequence_no], map: "uq_inspection_item_spec")
+  @@index([xrf_material_id], map: "ix_inspection_item_spec_xrf_material")
   @@schema("quality")
 }
 
@@ -3877,8 +3882,70 @@ model inspection_measurement {
   equipment                 equipment?           @relation(fields: [inspection_equipment_id], references: [equipment_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_item_spec      inspection_item_spec @relation(fields: [inspection_item_spec_id], references: [inspection_item_spec_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_result         inspection_result    @relation(fields: [inspection_result_id], references: [inspection_result_id], onDelete: NoAction, onUpdate: NoAction)
+  inspection_xrf_reading    inspection_xrf_reading?
+  inspection_xrf_value      inspection_xrf_value[]
 
   @@unique([inspection_result_id, inspection_item_spec_id, sample_no], map: "uq_inspection_measurement")
+  @@schema("quality")
+}
+
+/// XRF 재질(한도 묶음) — 전사 공통. 검사 항목(XRF)이 재질을 고르면 재는 원소와 한도가 정해진다(사용자 결정 2026-12-17).
+model xrf_material {
+  xrf_material_id      BigInt                 @id @default(autoincrement())
+  material_code        String                 @unique(map: "uq_xrf_material_code") @db.VarChar(50)
+  material_name        String                 @db.VarChar(200)
+  name_vi              String?                @db.VarChar(200)
+  is_active            Boolean                @default(true)
+  created_at           DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by           BigInt?
+  updated_at           DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by           BigInt?
+  version_no           Int                    @default(1)
+  xrf_material_limit   xrf_material_limit[]
+  inspection_item_spec inspection_item_spec[]
+
+  @@schema("quality")
+}
+
+/// 재질별 원소 상한(ppm). 그 재질에서 재지 않는 원소는 줄이 없다.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model xrf_material_limit {
+  xrf_material_limit_id BigInt       @id @default(autoincrement())
+  xrf_material_id       BigInt
+  element_code          String       @db.VarChar(50)
+  upper_limit_ppm       Decimal      @db.Decimal(20, 6)
+  xrf_material          xrf_material @relation(fields: [xrf_material_id], references: [xrf_material_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([xrf_material_id, element_code], map: "uq_xrf_material_limit")
+  @@schema("quality")
+}
+
+/// XRF 부위 측정 — 측정값과 1:1. 측정값을 지우면 같이 지워진다.
+model inspection_xrf_reading {
+  inspection_measurement_id BigInt                 @id
+  sample_name               String?                @db.VarChar(200)
+  curve_name                String?                @db.VarChar(200)
+  attachment_id             BigInt?
+  inspection_measurement    inspection_measurement @relation(fields: [inspection_measurement_id], references: [inspection_measurement_id], onDelete: Cascade, onUpdate: NoAction)
+  attachment                attachment?            @relation(fields: [attachment_id], references: [attachment_id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([attachment_id], map: "ix_inspection_xrf_reading_attachment")
+  @@schema("quality")
+}
+
+/// XRF 원소 값 — 함량과 ND 는 둘 중 하나. 둘 다 없으면 미입력(판정 NULL).
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model inspection_xrf_value {
+  inspection_xrf_value_id   BigInt                 @id @default(autoincrement())
+  inspection_measurement_id BigInt
+  element_code              String                 @db.VarChar(50)
+  content_ppm               Decimal?               @db.Decimal(20, 6)
+  not_detected              Boolean                @default(false)
+  limit_ppm                 Decimal                @db.Decimal(20, 6)
+  judgment_code             String?                @db.VarChar(50)
+  inspection_measurement    inspection_measurement @relation(fields: [inspection_measurement_id], references: [inspection_measurement_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([inspection_measurement_id, element_code], map: "uq_inspection_xrf_value")
   @@schema("quality")
 }
 
