@@ -49,6 +49,7 @@ interface MessageView {
   completedAt: string | null;
   lockedAt: string | null;
   lockedBy: string | null;
+  heldPlantCodes: string[];
   /** `includeSendContent=true` 로 물은 목록에만 있다. 다루지 않는 인터페이스면 null. */
   sendContent?: SendContentSummary | null;
 }
@@ -313,5 +314,6 @@ function view(row: MessageRow, documentNos: ReadonlyMap<bigint, string>): Messag
     completedAt: row.completed_at === null ? null : row.completed_at.toISOString(),
     lockedAt: row.locked_at === null ? null : row.locked_at.toISOString(),
     lockedBy: row.locked_by,
+    heldPlantCodes: row.held_plant_codes,
   };
 }

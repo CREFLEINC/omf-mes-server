@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { IdempotencyModule } from '../common/idempotency';
 import { PrismaModule } from '../prisma/prisma.module';
 import { ErpSyncModule } from './erp/erp-sync.module';
+import { ErpPlantSettingController } from './erp/plant-setting.controller';
+import { ErpPlantSettingService } from './erp/plant-setting.service';
 import { TrackingSystemModule } from './tracking-system/tracking-system.module';
 import { ZaloModule } from './zalo/zalo.module';
 import { InterfaceDefinitionController } from './interface/interface-definition.controller';
@@ -27,12 +29,14 @@ import { InterfaceDefinitionService } from './interface/interface-definition.ser
     IntegrationMessageBatchController,
     IntegrationMessageController,
     OutboundItemSettingController,
+    ErpPlantSettingController,
   ],
   providers: [
     InterfaceDefinitionService,
     IntegrationMessageService,
     SendContentService,
     OutboundItemSettingService,
+    ErpPlantSettingService,
   ],
 })
 export class IntegrationModule {}
