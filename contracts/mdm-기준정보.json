@@ -9731,6 +9731,14 @@
       "description": "「N회 이상」 필터 — 반복 실패 건을 찾는 주 경로"
      },
      {
+      "name": "includeSendContent",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 줄마다 sendContent(ERP 로 보내는 내용의 요약)를 붙인다. 물을 때마다 만드는 값이라 size 를 20 이하로 보내야 하고, 넘으면 400 이다. 근거: 사용자 결정 2026-12-17"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -9867,6 +9875,83 @@
      }
     },
     "x-internal-note": "노출 범위 미결 — W-06-10 §8-4(내보내기 기능과 함께 판단해야 한다)"
+   }
+  },
+  "/integration/messages/{integrationMessageId}/send-content": {
+   "parameters": [
+    {
+     "name": "integrationMessageId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "ERP 로 보내는 내용",
+    "description": "송신 메시지 한 건이 ERP 로 보내는(보낸) 값과 자재별 줄. 생산입고(IF-WO-CLOSE-SEND)와 자재 소모(IF-OTHER-ISSUE-SEND)만 다룬다. 조회만 하며 보내지 않는다 — ERP 보내기를 꺼 둔 서버에서도 보인다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "보내는 내용",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SendContent"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "생산입고 · 자재 소모 송신이 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 연계 메시지",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/integration/messages/{integrationMessageId}:retry": {
@@ -25786,9 +25871,182 @@
       "maxLength": 100,
       "description": "값이 있으면 워커가 처리 중 — 이 상태에서는 :retry 가 409(workerLease)",
       "example": "sync-worker-01"
+     },
+     "sendContent": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/SendContentSummary"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "ERP 로 보내는 내용의 요약. 목록을 includeSendContent=true 로 물을 때만 있고, 생산입고 · 자재 소모 송신이 아니면 null 이다"
      }
     },
     "x-internal-note": "표시 열 근거 W-06-10 §4-B · 노출 범위 미결 §8-4"
+   },
+   "SendContentSummary": {
+    "type": "object",
+    "description": "송신 메시지가 ERP 로 보내는 내용의 요약. 근거: 사용자 결정 2026-12-17",
+    "required": [
+     "stateCode",
+     "blockedReason",
+     "isCancellation",
+     "erpOrderNo",
+     "itemCode",
+     "itemName",
+     "goodQty",
+     "defectQty",
+     "movementTypeCode",
+     "storageLocationCodes",
+     "reportDate",
+     "lineCount"
+    ],
+    "properties": {
+     "stateCode": {
+      "type": "string",
+      "enum": [
+       "SENT",
+       "READY",
+       "NOTHING",
+       "BLOCKED"
+      ],
+      "description": "SENT 보냈다(보낸 값) · READY 이대로 보낸다 · NOTHING ERP 로 보낼 것이 없다(마지막 공정이 아닌 W/O 등) · BLOCKED 지금은 보낼 수 없다(blockedReason)",
+      "x-no-code-key": "화면이 문구를 정한다 — 서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     },
+     "blockedReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "BLOCKED 일 때의 사유. 그 밖은 null"
+     },
+     "isCancellation": {
+      "type": "boolean",
+      "description": "이미 보낸 것을 취소하는 송신이다"
+     },
+     "erpOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP W/O 번호. ERP W/O 와 상관없는 출고(폐기 · 재고조정)는 null"
+     },
+     "itemCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP W/O 의 생산품. 생산입고에만 있다"
+     },
+     "itemName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "생산품 이름. 생산입고에만 있다"
+     },
+     "goodQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "양품 수량. 생산입고에만 있다"
+     },
+     "defectQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "불량 수량(불량 + 폐기). 생산입고에만 있다"
+     },
+     "movementTypeCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP 수불유형(I01 생산 소모 등). 자재 소모에만 있다"
+     },
+     "storageLocationCodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "창고 코드(ERP SL_CD) — 생산입고는 ERP W/O 의 입고 창고, 자재 소모는 나간 창고"
+     },
+     "reportDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "실적일 · 출고일(공장 현지)",
+      "format": "date"
+     },
+     "lineCount": {
+      "type": "integer",
+      "description": "자재 줄 수. 생산입고는 0"
+     }
+    }
+   },
+   "SendContent": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/SendContentSummary"
+     },
+     {
+      "type": "object",
+      "required": [
+       "lines"
+      ],
+      "properties": {
+       "lines": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/SendContentLine"
+        },
+        "description": "자재 소모의 자재별 줄. 생산입고는 빈 배열"
+       }
+      }
+     }
+    ]
+   },
+   "SendContentLine": {
+    "type": "object",
+    "required": [
+     "itemCode",
+     "itemName",
+     "qty",
+     "uomCode",
+     "storageLocationCode"
+    ],
+    "properties": {
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 이름"
+     },
+     "qty": {
+      "type": "number",
+      "description": "품목 기본단위 수량"
+     },
+     "uomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 기본단위"
+     },
+     "storageLocationCode": {
+      "type": "string",
+      "description": "나간 창고(ERP SL_CD)"
+     }
+    }
    },
    "IntegrationMessageDetail": {
     "description": "W-06-10 §4-C 상세 패널 전용 — 목록(IntegrationMessage)에 payload 를 싣지 않는다. payload 는 거래처·단가·수량 등 대외비를 담을 수 있어 노출 범위가 확정되지 않았고, 권한이 없으면 이 응답 자체가 403 이다",
