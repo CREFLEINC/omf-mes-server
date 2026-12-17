@@ -635,7 +635,7 @@ describe('자재 투입 (e2e)', () => {
       },
     });
     balanceId = balance.inventory_balance_id;
-    // 투입은 그 W/O 로 출고된 자재 LOT 만 받는다(피처 020 FR-021) — LOT A·B 를 W/O 출고 경로로 내보내 둔다.
+    // LOT A·B 를 W/O 출고 경로로 내보내 둔다 — 최종 마감 대조가 출고량을 본다.
     for (const lotId of [lotA.lot_id, lotB.lot_id]) {
       await ensureIssuedToWorkOrder(prisma, { workOrderId: main.work_order_id, lotId, qty: 100, at: OCCURRED_1, locationId: location.location_id, prefix: PREFIX });
     }

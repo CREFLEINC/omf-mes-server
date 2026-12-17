@@ -1,5 +1,5 @@
 /**
- * 피처 020 — 투입 스캔은 출고된 자재 LOT 만, W/O 출고 LOT 조회, 소모 조정(현장 반납·사용 후 폐기·투입 확인) 등록·취소·단말(omf-all-around#370).
+ * 피처 020 — 투입 스캔은 BOM 품목이면 출고와 상관없이 받는다(사용자 결정 2026-12-17), W/O 출고 LOT 조회, 소모 조정(현장 반납·사용 후 폐기·투입 확인) 등록·취소·단말(omf-all-around#370).
  * 시험 이름 앞의 ID 는 verification.md · quickstart.md · state-model.md 의 것이다. 숫자는 시뮬레이터 S2·S4·S6 과 같다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -14,7 +14,6 @@ import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
-const NOT_ISSUED = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 
 describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
   let app: INestApplication;
@@ -60,18 +59,17 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: planned } })).consumption_reconcile).toBe(false);
   });
 
-  it('Q1·US6-1·US6-2·FR-021·I-9 스캔 사용 공정 — 출고 안 된 LOT 400 lotId 「투입할 수 없는 자재…」, 출고된 LOT 은 출고량을 넘어도 201', async () => {
+  it('스캔 사용 공정 — 출고 안 된 LOT · 다른 W/O 로 출고된 LOT 도 BOM 품목이면 201, 출고된 LOT 은 출고량을 넘어도 201 (사용자 결정 2026-12-17)', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
     const a1 = await fx.issuedLot(workOrderId, 120, AT(0, 10));
     const a3 = await fx.materialLot('A');
-    const rejected = await fx.wip.consumeOnly(workOrderId, a3, 80, AT(1)).expect(400);
-    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID', message: NOT_ISSUED })]);
-    // 다른 W/O 로 출고된 LOT 도 이 W/O 에는 출고 안 된 LOT 이다.
+    await fx.wip.consumeOnly(workOrderId, a3, 80, AT(1)).expect(201);
     const other = await fx.released('x_10', 100, 2);
-    await fx.issue(a3.lotId, 80, other.workOrderId, AT(0, 20));
-    await fx.wip.consumeOnly(workOrderId, a3, 80, AT(1, 5)).expect(400);
+    const a4 = await fx.materialLot('A');
+    await fx.issue(a4.lotId, 80, other.workOrderId, AT(0, 20));
+    await fx.wip.consumeOnly(workOrderId, a4, 80, AT(1, 5)).expect(201);
     await fx.consume(workOrderId, a1, 130, AT(1, 10)).expect(201);
-    expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId } })).toBe(1);
+    expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId } })).toBe(3);
   });
 
   it('FR-022c 추적 시스템 연동 W/O 는 출고 LOT 검사 없음 — 스캔 사용 공정이어도 출고 안 된 LOT 을 201 로 받는다', async () => {

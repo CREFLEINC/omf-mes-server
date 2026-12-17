@@ -6,9 +6,6 @@
  */
 export const MATERIAL_VI: Readonly<Record<string, string>> = {
   // 자재 투입
-  '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.': 'Không thể đưa vật tư này vào. LOT vật tư này không được xuất cho lệnh sản xuất này.',
-  '투입할 수 없는 LOT 입니다 — 재공에 남은 수량이 없습니다. 창고에 넣은 LOT 은 이 작업지시로 출고해야 투입할 수 있습니다.':
-    'Không thể đưa LOT này vào. Không còn số lượng bán thành phẩm. LOT đã nhập kho thì phải xuất kho cho lệnh sản xuất này mới đưa vào được.',
   '재공에 남은 수량({0})보다 많이 투입할 수 없습니다.': 'Không thể đưa vào nhiều hơn số lượng bán thành phẩm còn lại ({0}).',
   '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다': 'Công đoạn này không dùng «Quét nạp vật tư». Vật tư được nối theo vật tư đã xuất kho',
   '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다':

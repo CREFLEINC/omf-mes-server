@@ -80,7 +80,7 @@ describe('투입 미리 판정 (e2e)', () => {
     expect(vi.body.message).not.toMatch(/[가-힣]/);
   });
 
-  it('이 W/O 로 출고된 BOM 자재와 그 재생재를 받는다 · 출고 안 된 LOT 과 정상이 아닌 LOT 은 거절한다', async () => {
+  it('BOM 자재와 그 재생재는 출고 여부와 상관없이 받는다 · 정상이 아닌 LOT 은 거절한다 (사용자 결정 2026-12-17)', async () => {
     const workOrderId = await xWorkOrder();
     const issued = await fx.issuedLot(workOrderId, 10, AT(0));
     await accepted(workOrderId, issued);
@@ -96,18 +96,9 @@ describe('투입 미리 판정 (e2e)', () => {
     await fx.issue(regrindLot.lot_id, 10, workOrderId, AT(0));
     await accepted(workOrderId, { lotId: regrindLot.lot_id, itemId: regrind.item_id });
 
-    expect(await rejected(workOrderId, await fx.materialLot())).toMatchObject({ field: 'lotId' });
+    await accepted(workOrderId, await fx.materialLot());
     await prisma.lot.update({ where: { lot_id: issued.lotId }, data: { status_code: 'DEFECTIVE' } });
     expect(await rejected(workOrderId, issued)).toMatchObject({ field: 'lotId', message: '투입할 수 없는 상태의 LOT 입니다.' });
-  });
-
-  it('다른 W/O 에서 넘겨받은 LOT 을 받는다', async () => {
-    const [from, to] = [await xWorkOrder(), await xWorkOrder()];
-    const lot = await fx.issuedLot(from, 10, AT(0));
-    await rejected(to, lot);
-    await fx.http().post(`/api/production/work-orders/${from}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
-      .send({ kind: 'TRANSFER', lotId: Number(lot.lotId), qty: 5, toWorkOrderId: Number(to) }).expect(201);
-    await accepted(to, lot);
   });
 
   it('반제품은 바로 앞 공정 것만 받는다 · 투입 스캔을 끈 공정은 자재 LOT 을 거절한다', async () => {
@@ -165,7 +156,7 @@ describe('투입 미리 판정 (e2e)', () => {
     await fx.http().get(path).query({ lotId: Number(lot.lotId) }).set('Cookie', fx.plainCookie).expect(403);
   });
 
-  it('재공에 남은 생산 LOT 은 출고 없이 받고, 재공에 없으면 거절한다', async () => {
+  it('생산 LOT 은 재공에 남았든 없든 출고 없이 받는다 (사용자 결정 2026-12-17)', async () => {
     const place = await ensureInProcessWarehouse(prisma, fx.wip);
     await prisma.routing_operation.update({ where: { routing_operation_id: fx.ids.operationQ }, data: { material_input_managed: true } });
     await prisma.bom_component.updateMany({ where: { routing_operation_id: fx.ids.operationQ }, data: { component_item_id: fx.wip.ids.itemX } });
@@ -175,6 +166,6 @@ describe('투입 미리 판정 (e2e)', () => {
     const lot = { lotId: made.lots[0].lot_id, itemId: fx.wip.ids.itemX };
     await accepted(workOrderId, lot);
     await prisma.inventory_balance.updateMany({ where: { lot_id: lot.lotId }, data: { on_hand_qty: 0 } });
-    expect((await rejected(workOrderId, lot)).message).toContain('재공에 남은 수량이 없습니다');
+    await accepted(workOrderId, lot);
   });
 });

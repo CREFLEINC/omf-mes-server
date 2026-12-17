@@ -10,10 +10,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 export const IN_PROCESS_INPUT_TRANSACTION = 'IN_PROCESS_INPUT';
 const CONSUMPTION_DOCUMENT = 'MATERIAL_CONSUMPTION';
 
-/** 재공에 남은 것이 없는 생산 LOT 의 투입 거절 문구 — 창고에 넣은 LOT 은 자재처럼 출고를 거쳐야 한다. */
-export const NO_IN_PROCESS_STOCK_MESSAGE =
-  '투입할 수 없는 LOT 입니다 — 재공에 남은 수량이 없습니다. 창고에 넣은 LOT 은 이 작업지시로 출고해야 투입할 수 있습니다.';
-
 /** 그 LOT 이 지금 재공에 있는가 — 트랜잭션 밖의 길 고르기다. 수량은 전기 때 잠그고 다시 본다. */
 export async function hasInProcessStock(prisma: Pick<PrismaService, 'inventory_balance'>, lotId: bigint): Promise<boolean> {
   const row = await prisma.inventory_balance.findFirst({

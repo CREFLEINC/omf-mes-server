@@ -9,10 +9,9 @@ import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { postInProcessInput } from './in-process-input';
-import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
+import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
@@ -72,7 +71,6 @@ interface Resolved {
   /** 재공에 있는 생산 LOT 을 출고 없이 투입하는가 — 그렇다면 트랜잭션 안에서 재공 재고를 뺀다. 그 영업일(투입 시각의 공장 현지 날짜). */
   inProcessBusinessDate: string | null;
   /** 출고가 아니라 받은 넘김으로 가진 자재 LOT 인가 — 그렇다면 트랜잭션 안에서 LOT 을 잡고 넘김이 살아 있는지 다시 본다. */
-  receivedByTransfer: boolean;
   actualUseProcessId: bigint | null;
   shopfloorReceiptLineId: bigint | null;
   plantId: bigint;
@@ -129,10 +127,6 @@ export class MaterialConsumptionService {
       throw one(field('workSessionId', ERROR_CODE.STATE_LOCKED, SESSION_GONE_MESSAGE));
     }
     if (resolved.wip) await assertWipRemainingWithin(tx, BigInt(body.lotId), body.inputQty);
-    // 넘김 취소는 받은 W/O 가 그 LOT 을 투입하기 전에만 된다 — 같은 LOT 자물쇠로 줄을 서서 취소가 먼저면 여기서 거절한다.
-    if (resolved.receivedByTransfer && !(await holdsReceivedLot(tx, BigInt(body.workOrderId), BigInt(body.lotId), true))) {
-      throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
-    }
     const created = await tx.material_consumption.create({
       data: {
         consumption_no: consumptionNo,
@@ -199,7 +193,7 @@ export class MaterialConsumptionService {
     if (component?.virginItemId !== undefined) {
       await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, localDate(occurredAt, plan.production_order.plant.timezone_code));
     }
-    const { receivedByTransfer, inProcess } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
+    const { inProcess } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
     // 재공 수량은 LOT 단위로 센다 — 다른 단위의 투입 수량을 그대로 빼면 틀린 양이 빠진다.
     if (inProcess && lot.uom_id !== BigInt(body.uomId)) {
       throw one(field('uomId', ERROR_CODE.INVALID, '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.'));
@@ -209,7 +203,6 @@ export class MaterialConsumptionService {
       bomComponentId: component?.bomComponentId ?? null,
       wip,
       inProcessBusinessDate: inProcess ? localDate(occurredAt, plan.production_order.plant.timezone_code) : null,
-      receivedByTransfer,
       // 계약 ⌜서버가 이 W/O 의 공정으로 채운다⌝ — `routing_operation` 1홉이다(§3-6 ⓒ).
       actualUseProcessId: workOrder.routing_operation.process_id,
       shopfloorReceiptLineId: await this.receiptLineOf(body),

@@ -100,7 +100,7 @@ describe('재공 재고 — 투입 스캔이 재공에서 빼고 취소가 되�
     expect(await inProcessQty(lot.lotId)).toBe(4);
   });
 
-  it('재공에 재고가 있어도 생산 LOT 이 아니면 받지 않는다', async () => {
+  it('재공에 놓인 자재 LOT 은 받되 재공을 빼지 않는다 — 재공 차감은 생산 LOT 만', async () => {
     const workOrderId = await consumer();
     // 구매해 들여온 X 의 자재 LOT 이 (잘못) 재공창고에 놓였다 — 출고 없이 받는 것은 W/O 가 만든 생산 LOT 뿐이다.
     const purchased = await prisma.lot.create({ data: {
@@ -109,21 +109,19 @@ describe('재공 재고 — 투입 스캔이 재공에서 빼고 취소가 되�
     } });
     await fx.stock(purchased.lot_id, 10, inProcess.locationId);
 
-    const response = await consume(workOrderId, { lotId: purchased.lot_id, itemId: itemX }, 5).expect(400);
+    await consume(workOrderId, { lotId: purchased.lot_id, itemId: itemX }, 5).expect(201);
 
-    expect(response.body.errors[0].message).toContain('이 작업지시로 출고된 자재 LOT 이 아닙니다');
     expect(await inProcessQty(purchased.lot_id)).toBe(10);
   });
 
-  it('재공에 남은 것이 없는 생산 LOT 은 「창고에 넣은 LOT 은 출고해야 한다」로 거절한다', async () => {
+  it('재공에 남은 것이 없는 생산 LOT 도 받는다 — 재공을 빼지 않는다 (사용자 결정 2026-12-17)', async () => {
     const lot = await inProcessLot(5);
     const workOrderId = await consumer();
     await consume(workOrderId, lot, 5).expect(201);
 
-    const response = await consume(await consumer(), lot, 1).expect(400);
+    await consume(await consumer(), lot, 1).expect(201);
 
-    expect(response.body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID' });
-    expect(response.body.errors[0].message).toContain('재공에 남은 수량이 없습니다');
+    expect(await inProcessQty(lot.lotId)).toBe(0);
   });
 
   it('이 W/O 로 출고된 LOT 은 재공에 재고가 있어도 출고분으로 받는다 — 재공을 빼지 않는다', async () => {

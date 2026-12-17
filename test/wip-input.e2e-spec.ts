@@ -294,12 +294,12 @@ describe('반제품 투입 필수 — 자재 투입 스캔 끔·투입 길 (피�
     })]);
   });
 
-  it('Q23·US4-4 — 켬 공정 W/O 의 자재는 020 그대로(그 W/O 로 출고된 LOT 만), 반제품도 받는다', async () => {
+  it('Q23·US4-4 — 켬 공정 W/O 는 자재(출고 여부 상관없음 · 사용자 결정 2026-12-17)와 반제품을 둘 다 받는다', async () => {
     const { workOrderId } = await fx.released('abc2_20', 100, 1);
     const issued = await fx.issuedLot(workOrderId, 20, INPUT_AT);
     await input(workOrderId, issued, 5).expect(201);
     const loose = await fx.materialLot('A');
-    expect((await input(workOrderId, loose, 5).expect(400)).body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID' });
+    await input(workOrderId, loose, 5).expect(201);
     await input(workOrderId, await semi(), 5).expect(201);
   });
 

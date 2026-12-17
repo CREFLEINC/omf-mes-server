@@ -7,7 +7,7 @@ import { workOrderIssueLines } from '../../core/material-issue/work-order-issues
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
-import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock } from './in-process-input';
+import { hasInProcessStock } from './in-process-input';
 import { LOT_NORMAL } from './material-consumption.constants';
 import { regrindComponentOf } from './regrind-input';
 import { assertWipInput } from './wip-input';
@@ -21,8 +21,6 @@ import { assertWipInput } from './wip-input';
 export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
 /** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
 export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
-/** 그 W/O 로 출고되지도 넘겨받지도 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
-export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 /** 작업 시작 거절과 같은 문구다 — 편성 수정이 배포된 W/O 를 취소해도 목록을 새로 읽기 전의 POP 은 그 W/O 를 보인다(사용자 결정 2026-12-16). */
 export const CANCELLED_WORK_ORDER_MESSAGE = '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.';
 
@@ -95,31 +93,22 @@ async function componentOf(prisma: PrismaService, bomId: bigint, itemId: bigint)
     select: BOM_COMPONENT_SELECT,
   });
   if (component !== null) return { bomComponentId: component.bom_component_id };
-  // ⭐ 오투입 판정은 이것과 출고 귀속(피처 020 FR-021) 둘이다 — 교차 투입은 기록만 한다(§3-3).
+  // ⭐ 오투입 판정은 이것 하나다 — 출고 귀속은 보지 않는다(사용자 결정 2026-12-17). 교차 투입은 기록만 한다(§3-3).
   // ⛔ `component.uom_id` 와 `uomId` 를 대조하지 않는다 — 계약이 두 칸의 관계를 안 적었다(I-10 R-7).
   const regrind = await regrindComponentOf(prisma, bomId, itemId);
   if (regrind === null) throw one(field('itemId', ERROR_CODE.INVALID, '자재 명세에 없는 품목입니다.'));
   return regrind;
 }
 
-/** 그 W/O 가 가진 LOT 인가 — 출고 · 받은 넘김 · 재공에 있는 생산 LOT. */
-export async function judgeInputSource(
-  prisma: PrismaService, workOrderId: bigint, lot: InputLot,
-): Promise<{ receivedByTransfer: boolean; inProcess: boolean }> {
-  // 자재 LOT 은 이 W/O 귀속 출고에 있어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
-  // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
-  // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
-  // 자재 투입 스캔 끔 공정의 자재 LOT 은 `judgeInputItem` 이 이미 STATE_LOCKED 로 막아 여기까지 오지 않는다.
-  const noIssue = lot.lot_type_code !== WIP_LOT_TYPE && !(await isTrackingSystemWorkOrder(prisma, workOrderId))
-    && (await workOrderIssueLines(prisma, workOrderId, { lotIds: [lot.lot_id] })).length === 0;
-  // 넘겨받은 LOT 도 받는다(사용자 결정 2026-12-10) — 출고도 받은 넘김도 없을 때만 거절한다.
-  const receivedByTransfer = noIssue && (await holdsReceivedLot(prisma, workOrderId, lot.lot_id));
-  const unissued = noIssue && !receivedByTransfer;
-  // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
-  // 이 W/O 로 출고된 LOT 은 지금처럼 출고분으로 본다(재공을 빼지 않는다).
-  const inProcess = unissued && lot.lot_type_code === PRODUCTION_LOT_TYPE && (await hasInProcessStock(prisma, lot.lot_id));
-  if (unissued && !inProcess) {
-    throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? NO_IN_PROCESS_STOCK_MESSAGE : NOT_ISSUED_LOT_MESSAGE));
-  }
-  return { receivedByTransfer, inProcess };
+/**
+ * 재공에서 바로 받는 투입인가 — 이 W/O 로 출고되지도 넘겨받지도 않은 생산 LOT 이 재공에 있으면 투입 수량만큼 재공에서 뺀다(사용자 결정 2026-12-08).
+ * 출고 귀속은 거절 사유가 아니다 — BOM 품목만 맞으면 어느 LOT 이든 받는다(사용자 결정 2026-12-17 · 선입선출도 보지 않는다).
+ * 그 W/O 로 출고되지 않은 LOT 은 최종 마감이 투입 수량 그대로 쓴 양으로 센다(G-9).
+ */
+export async function judgeInputSource(prisma: PrismaService, workOrderId: bigint, lot: InputLot): Promise<{ inProcess: boolean }> {
+  if (lot.lot_type_code !== PRODUCTION_LOT_TYPE || await isTrackingSystemWorkOrder(prisma, workOrderId)) return { inProcess: false };
+  // 이 W/O 로 출고됐거나 넘겨받은 LOT 은 출고분으로 본다(재공을 빼지 않는다).
+  const held = (await workOrderIssueLines(prisma, workOrderId, { lotIds: [lot.lot_id] })).length > 0
+    || await holdsReceivedLot(prisma, workOrderId, lot.lot_id);
+  return { inProcess: !held && await hasInProcessStock(prisma, lot.lot_id) };
 }

@@ -83,10 +83,10 @@ describe('재공 재고 — 모자란 반제품 소모를 채움으로 푼다 (e
     expect((await fx.matches(workOrderId)).map(([target, source, qty]) => [target, source, qty])).toEqual([[product, early, 6], [product, late, 4]]);
   });
 
-  it('창고에 넣어 버려 투입 스캔을 못 받은 반제품은, 창고 재고에서 채워 최종 마감한다', async () => {
+  it('창고에 넣어 버려 투입 스캔하지 않은 반제품은, 창고 재고에서 채워 최종 마감한다', async () => {
     await scan(true);
     const lot = await semiProduct(10);
-    // 사람이 반제품을 창고(생산품 입고 위치)에 넣었다 — 재공을 떠났으므로 출고 없이는 투입 스캔을 받지 못한다.
+    // 사람이 반제품을 창고(생산품 입고 위치)에 넣었고 투입 스캔도 하지 않았다.
     const store = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.wip.ids.location } });
     await fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
       receiptTypeCode: 'PRODUCT', plantId: Number(fx.wip.ids.plant), warehouseId: Number(store.warehouse_id), receiptDatetime: AT(1), businessDate: '2026-11-25',
@@ -97,7 +97,6 @@ describe('재공 재고 — 모자란 반제품 소모를 채움으로 푼다 (e
     }).expect(201);
     expect(await stockOf(lot)).toEqual([0, 10]);
     const { workOrderId, product } = await producedConsumer();
-    await fx.wip.consumeOnly(workOrderId, { lotId: lot, itemId: itemX }, 10, AT(3)).expect(400);
     expect((await fx.finalize(workOrderId)).status).toBe(409);
 
     await fill(workOrderId, lot, 10).expect(201);

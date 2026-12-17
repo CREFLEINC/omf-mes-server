@@ -72,8 +72,6 @@ interface StubOptions {
   inputScan?: boolean;
   /** 이 W/O 귀속 출고에 그 LOT 이 있는가(피처 020) — 기본 있음. */
   issued?: boolean;
-  /** 살아 있는 받은 넘김 수(W/O 자재 넘김) — 트랜잭션 밖 판정 때와 트랜잭션 안에서 다시 볼 때. 기본 없음. */
-  received?: { before: number; inTransaction: number };
 }
 
 function stub(options: StubOptions = {}) {
@@ -83,7 +81,6 @@ function stub(options: StubOptions = {}) {
   const numbered: unknown[][] = [];
   /** 부른 «차례»를 그대로 적는다 — 채번과 트랜잭션의 앞뒤가 판정 대상이다. */
   const order: string[] = [];
-  const locks: string[] = [];
   const components = options.components ?? [
     { bom_component_id: 31n, component_item_id: BigInt(ITEM), uom_id: BigInt(UOM), required_qty: new Prisma.Decimal(10) },
   ];
@@ -91,12 +88,8 @@ function stub(options: StubOptions = {}) {
 
   const tx = {
     // 최종 마감 판정(피처 017) — 최종 마감 전 W/O 다.
-    $queryRaw: (sql: TemplateStringsArray) => {
-      locks.push(sql.join('?').replace(/\s+/g, ' ').trim());
-      return Promise.resolve([{ finalized: false }]);
-    },
+    $queryRaw: () => Promise.resolve([{ finalized: false }]),
     work_order: { findUniqueOrThrow: () => Promise.resolve({ status_code: 'RELEASED' }) },
-    work_order_close_adjustment: { count: () => Promise.resolve(options.received?.inTransaction ?? 0) },
     work_session: { count: () => Promise.resolve(options.sessionGoneInTx === true ? 0 : 1) },
     // 지연 입력 계보(#166) — 이 시각 이후 실적이 없다.
     production_result: { findMany: () => Promise.resolve([]) },
@@ -141,7 +134,6 @@ function stub(options: StubOptions = {}) {
         ),
     },
     item: { count: () => Promise.resolve(1) },
-    work_order_close_adjustment: { count: () => Promise.resolve(options.received?.before ?? 0) },
     uom: { count: () => Promise.resolve(1) },
     work_session: { findUnique: () => Promise.resolve(options.session ?? null) },
     material_consumption: { findUnique: () => Promise.resolve(options.replaced ?? null) },
@@ -180,7 +172,6 @@ function stub(options: StubOptions = {}) {
     receiptArgs,
     numbered,
     order,
-    locks,
     next,
   };
 }
@@ -202,36 +193,12 @@ describe('자재 투입 등록 (I-10 PR ②)', () => {
     expect(harness.order).toEqual([]);
   });
 
-  it('Q1·US6-1·FR-021·I-9 이 W/O 로 출고되지 않은 자재 LOT 은 400 INVALID lotId — 채번·저장 전에 거른다', async () => {
+  it('이 W/O 로 출고되지 않은 자재 LOT 도 BOM 품목이면 받는다 (사용자 결정 2026-12-17)', async () => {
     const harness = stub({ issued: false });
-
-    const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
-
-    expect(errorsOf(caught)).toEqual([
-      { scope: 'field', field: 'lotId', code: ERROR_CODE.INVALID, message: '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.' },
-    ]);
-    expect(harness.next).not.toHaveBeenCalled();
-    expect(harness.created).toEqual([]);
-  });
-
-  it('넘겨받은 LOT 은 출고가 없어도 받는다 — 트랜잭션 안에서 LOT 을 FOR SHARE 로 잡고 넘김이 살아 있는지 다시 본다', async () => {
-    const harness = stub({ issued: false, received: { before: 1, inTransaction: 1 } });
 
     await harness.service.create(body(), context());
 
     expect(harness.created).toHaveLength(1);
-    expect(harness.locks).toContain('SELECT lot_id FROM trace.lot WHERE lot_id = ? FOR SHARE');
-  });
-
-  it('판정과 저장 사이에 넘김이 취소되면 400 INVALID lotId — 취소된 넘김에 투입을 남기지 않는다', async () => {
-    const harness = stub({ issued: false, received: { before: 1, inTransaction: 0 } });
-
-    const caught = await harness.service.create(body(), context()).catch((e: unknown) => e);
-
-    expect(errorsOf(caught)).toEqual([
-      { scope: 'field', field: 'lotId', code: ERROR_CODE.INVALID, message: '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.' },
-    ]);
-    expect(harness.created).toEqual([]);
   });
 
   it('BOM 에 없는 품목이면 400 INVALID', async () => {
