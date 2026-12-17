@@ -8,6 +8,7 @@ import { Tx } from '../../core/lot';
 import { MES_MANAGED_OPERATION, WORK_ORDER_INITIAL_STATUS } from '../../core/work-order';
 import { usableWhere, siteToday } from '../../planning/routing/routing.service';
 import { WorkOrderHandoverNotifier } from '../../production/work-order/work-order-handover';
+import { recordedResultQty } from '../../production/work-order/rework-source-lot';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `ReworkWorkOrderIssue` — required 둘. */
@@ -237,9 +238,11 @@ async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
     },
   });
   const issued = await tx.work_order.aggregate({
-    where: { rework_source_nonconformance_id: id },
+    where: { rework_source_nonconformance_id: id, status_code: { not: 'CANCELLED' } },
     _sum: { order_qty: true },
   });
+  // 취소한 W/O 는 실적을 남긴 만큼만 발행한 것으로 센다 — 손보지 않은 수량은 다시 발행해야 LOT 이 검사로 간다(사용자 결정 2026-12-17).
+  const madeBeforeCancel = await recordedResultQty(tx, { work_order: { rework_source_nonconformance_id: id, status_code: 'CANCELLED' } });
   const lots = nc.nonconformance_lot;
 
   return {
@@ -252,7 +255,7 @@ async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
       (sum: Prisma.Decimal, row: { decision_qty: Prisma.Decimal }) => sum.add(row.decision_qty),
       new Prisma.Decimal(0),
     ),
-    issuedQty: issued._sum.order_qty ?? new Prisma.Decimal(0),
+    issuedQty: madeBeforeCancel.plus(issued._sum.order_qty ?? 0),
   };
 }
 

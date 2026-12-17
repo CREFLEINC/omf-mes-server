@@ -5,7 +5,7 @@ export type LotReworkState = 'NOT_DONE' | 'DONE';
 /**
  * 마지막 판정 뒤에 재작업으로 처분된 LOT 의 재작업 진행(사용자 결정 2026-12-17). 그런 처분이 없으면 null.
  * 처분이 다 정해지고 그 부적합의 재작업 W/O 실적 합(정정 반영)이 재작업 판정 수량을 채우면 끝난 것이다 — 일부만 손본 LOT 을
- * 검사하면 손보지 않은 제품까지 합격한다. 출하검사 불합격으로 교체된 LOT 도 근거가 OQC 의뢰라 같이 본다.
+ * 검사하면 손보지 않은 제품까지 합격한다. 취소한 W/O 의 실적도 센다 — 재발행은 손보지 않은 수량만 받는다. 출하검사 불합격으로 교체된 LOT 도 근거가 OQC 의뢰라 같이 본다.
  */
 export async function lotReworkState(db: Pick<Prisma.TransactionClient, '$queryRaw'>, lotId: bigint): Promise<LotReworkState | null> {
   const [row] = await db.$queryRaw<{ done: boolean }[]>`
@@ -21,7 +21,7 @@ export async function lotReworkState(db: Pick<Prisma.TransactionClient, '$queryR
         SELECT COALESCE(SUM(r.good_qty + r.defect_qty + r.hold_qty + r.scrap_qty + r.rework_qty), 0) AS qty
           FROM production.work_order w
           JOIN production.production_result r ON r.work_order_id = w.work_order_id
-         WHERE w.rework_source_nonconformance_id = nc.nonconformance_id AND w.status_code <> 'CANCELLED'
+         WHERE w.rework_source_nonconformance_id = nc.nonconformance_id
            AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = r.production_result_id)) made
      WHERE nl.lot_id = ${lotId} AND decided.qty IS NOT NULL
        AND NOT EXISTS (

@@ -7426,7 +7426,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 고쳐야 풀린다 · OQC 불합격에서 난 재작업 W/O 는 실적 합(다섯 수량)이 W/O 수량을 채워야 마감한다 — 모자라면 400 { scope: screen, code: STATE_LOCKED }(사용자 결정 2026-12-17)",
       "content": {
        "application/json": {
         "schema": {
@@ -7531,7 +7531,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 마감 본문 칸 오류(:close 와 같다) · 최종 마감할 수 없는 상태(편성·확정·배포·취소) 400 { scope: screen, code: STATE_LOCKED } 「최종 마감할 수 없는 작업지시 상태입니다」",
+      "description": "검증 실패. 마감 본문 칸 오류(:close 와 같다) · 최종 마감할 수 없는 상태(편성·확정·배포·취소) 400 { scope: screen, code: STATE_LOCKED } 「최종 마감할 수 없는 작업지시 상태입니다」 · OQC 불합격에서 난 재작업 W/O 는 실적 합(다섯 수량)이 W/O 수량을 채워야 마감한다 — 모자라면 400 { scope: screen, code: STATE_LOCKED }(사용자 결정 2026-12-17)",
       "content": {
        "application/json": {
         "schema": {

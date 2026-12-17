@@ -63,6 +63,7 @@ function stub(options: {
       },
     },
     work_order: {
+      count: () => Promise.resolve(0),
       // 사람이 세운 계획의 W/O — 자동 흐름의 배포 상태 마감은 e2e(`tracking-system-result-close`)가 본다.
       findUnique: () => Promise.resolve({ production_plan: { created_automatically: false } }),
       update: ({ data }: { data: Row }) => {
