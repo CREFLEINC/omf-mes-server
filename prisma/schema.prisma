@@ -453,12 +453,26 @@ model integration_message {
   completed_at                     DateTime?                          @db.Timestamptz(6)
   locked_at                        DateTime?                          @db.Timestamptz(6)
   locked_by                        String?                            @db.VarChar(100)
+  held_plant_codes                 String[]                           @default([]) @db.VarChar(50)
   erp_outbound_row                 erp_outbound_row[]
   record_provenance                record_provenance[]
   production_order_acknowledgement production_order_acknowledgement[]
 
   @@index([target_type_code, target_id, created_at(sort: Desc)], map: "ix_integration_target")
   @@index([interface_code, status_code], map: "ix_integration_message_interface_status")
+  @@schema("integration")
+}
+
+/// 공장별 ERP 받기 · 보내기. 줄이 없는 공장은 둘 다 켜짐이다.
+model erp_plant_setting {
+  plant_id        BigInt   @id
+  receive_enabled Boolean  @default(true)
+  send_enabled    Boolean  @default(true)
+  updated_at      DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by      BigInt?
+  version_no      Int      @default(1)
+  plant           plant    @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_erp_plant_setting_plant")
+
   @@schema("integration")
 }
 
@@ -2440,6 +2454,7 @@ model plant {
   equipment_group           equipment_group[]
   equipment_inspection_item equipment_inspection_item[]
   mold                      mold[]
+  erp_plant_setting         erp_plant_setting?
   business_unit             business_unit?              @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   legal_entity              legal_entity                @relation(fields: [legal_entity_id], references: [legal_entity_id], onDelete: NoAction, onUpdate: NoAction)
   production_line           production_line[]
