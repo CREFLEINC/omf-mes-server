@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
+import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkSessionContext, WorkSessionCreate, WorkSessionService } from './work-session.service';
 import { TransferPlanSettleService } from '../work-order/close-adjustment/transfer-plan-settle.service';
@@ -94,6 +95,8 @@ function stub(options: { status?: string; maxSessionNo?: number | null; openSess
         Promise.resolve(options.canStartWork === null ? null : { can_start_work: options.canStartWork ?? true }),
     },
     terminal: { findUniqueOrThrow: () => Promise.resolve({ plant_id: 11n }) },
+    // 이관 받은 LOT 이 없다 — 자동 투입은 e2e(`transfer-auto-input`)가 본다.
+    work_order_close_adjustment: { findMany: () => Promise.resolve([]) },
     plant: { findUnique: () => Promise.resolve({ timezone_code: options.timezone ?? 'Asia/Ho_Chi_Minh' }) },
     shift: {
       findMany: () =>
@@ -128,6 +131,7 @@ function stub(options: { status?: string; maxSessionNo?: number | null; openSess
   });
 
   const prisma = {
+    work_order_close_adjustment: { findMany: () => Promise.resolve([]) },
     worker: {
       // 헤더 축(`assertWorkerNoExists`)은 `findUnique`, 아래 `count` 는 본문 `workerIds` «명단» 축이다.
       findUnique: () => Promise.resolve({ worker_id: 1n }),
@@ -152,6 +156,7 @@ function stub(options: { status?: string; maxSessionNo?: number | null; openSess
   const service = new WorkSessionService(
     prisma, new DocumentStateService(), { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier,
     { within: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService,
+    {} as unknown as NumberingService,
   );
   return { service, created, events, workers, updates, calls, touched };
 }
