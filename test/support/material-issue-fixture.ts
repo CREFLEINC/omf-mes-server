@@ -280,6 +280,22 @@ export class MaterialIssueFixture {
     });
   }
 
+  /** 관리웹 수동 실적 한 건(정정 없는 원본) — 배포 상태 W/O 에도 들어온다. 작업자는 공장마다 하나를 만든다. */
+  async result(workOrderId: bigint, goodQty: number): Promise<bigint> {
+    const p = this.prisma;
+    const work = await p.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { production_line: { select: { plant_id: true } } } });
+    const plantId = work.production_line?.plant_id ?? this.ids.p1;
+    const workerNo = `${this.prefix}-W${plantId}`;
+    const worker = await p.worker.findUnique({ where: { worker_no: workerNo } })
+      ?? await p.worker.create({ data: { worker_no: workerNo, worker_name: '실적시험', business_unit_id: this.ids.unit, plant_id: plantId, status_code: 'EMPLOYED' } });
+    const key = randomUUID();
+    const row = await p.production_result.create({ data: {
+      production_result_no: `${this.prefix}-PR-${key.slice(0, 8)}`, work_order_id: workOrderId, result_sequence: 1, good_qty: goodQty, uom_id: this.ids.uom,
+      result_source_code: 'MANUAL', occurred_at: new Date(), worker_id: worker.worker_id, status_code: 'CONFIRMED', idempotency_key: `${this.prefix}-${key}`,
+    } });
+    return row.production_result_id;
+  }
+
   async cleanup(): Promise<void> {
     const p = this.prisma;
     const prefix = this.prefix;

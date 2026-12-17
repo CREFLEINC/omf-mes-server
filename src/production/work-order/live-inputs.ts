@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { CONSUMPTION_STATUS } from '../material-consumption/material-consumption.constants';
+import { ACTIVE_RESULT_WHERE } from './work-order-progress';
 
 /** 이 W/O 들에 취소하지 않은 투입(자재·반제품)이 있나 — W/O 취소와 편성 수정이 같은 기준으로 막는다. */
 export async function hasLiveInputs(db: Pick<Prisma.TransactionClient, 'material_consumption'>, workOrderIds: readonly bigint[]): Promise<boolean> {
@@ -10,4 +11,18 @@ export async function hasLiveInputs(db: Pick<Prisma.TransactionClient, 'material
     where: { work_order_id: { in: [...workOrderIds] }, status_code: CONSUMPTION_STATUS, NOT: { consumption_type_code: CONSUMPTION_TYPE_CANCEL } },
   });
   return inputs > 0;
+}
+
+/**
+ * 실적이 있는 W/O — W/O 취소·편성 수정·계획 밀기가 같은 기준으로 막는다(사용자 결정 2026-12-17). 정정된 원본은 빼고 잎만 본다.
+ * 관리웹 수동 실적은 배포 상태에서도 들어오므로 상태만으로는 가를 수 없다. 실적은 0 으로 정정할 수 없어(`ck_production_result_nonzero`)
+ * 잎이 있으면 수량이 남아 있다.
+ */
+export async function workOrdersWithResults(db: Pick<Prisma.TransactionClient, 'production_result'>, workOrderIds: readonly bigint[]): Promise<Set<bigint>> {
+  if (workOrderIds.length === 0) return new Set();
+  const rows = await db.production_result.groupBy({
+    by: ['work_order_id'],
+    where: { work_order_id: { in: [...workOrderIds] }, ...ACTIVE_RESULT_WHERE },
+  });
+  return new Set(rows.map((row) => row.work_order_id));
 }

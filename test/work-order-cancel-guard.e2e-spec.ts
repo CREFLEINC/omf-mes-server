@@ -102,4 +102,16 @@ describe('W/O 취소 막힘 (e2e)', () => {
 
     expect(await workOrder(workOrderId)).toMatchObject({ status_code: 'CANCELLED', cancellation_reason_code: 'PLAN_CHANGE' });
   });
+
+  it('관리웹 수동 실적이 있는 배포 W/O 는 400 STATE_LOCKED 이고 그대로 남는다', async () => {
+    const workOrderId = await releasedWorkOrder();
+    await fx.result(workOrderId, 120);
+
+    const { body } = await cancel(workOrderId, 400);
+
+    expect(body.errors[0]).toMatchObject({
+      scope: 'screen', code: 'STATE_LOCKED', message: '실적이 있어 작업지시를 취소할 수 없습니다. 마감으로 끝내세요.',
+    });
+    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+  });
 });
