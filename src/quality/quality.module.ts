@@ -59,6 +59,7 @@ import { InspectionResultQueryService } from './inspection/inspection-result-que
 import { InspectionResultWriteService } from './inspection/inspection-result-write.service';
 import { LotOqcController } from './inspection/lot-oqc.controller';
 import { LotOqcQueryService } from './inspection/lot-oqc-query.service';
+import { LotOqcWriteService } from './inspection/lot-oqc-write.service';
 import { OqcLotResultService } from './inspection/oqc-lot-result.service';
 import { InspectionMeasurementService } from './inspection/inspection-measurement.service';
 import { InspectionSummaryController } from './inspection/inspection-summary.controller';
@@ -142,6 +143,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionHistoryService,
     OqcSerialQueryService,
     LotOqcQueryService,
+    LotOqcWriteService,
     InspectionResultQueryService,
     InspectionResultWriteService,
     ManualInspectionService,

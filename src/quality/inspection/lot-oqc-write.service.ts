@@ -1,0 +1,160 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
+import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
+import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
+import { NumberingService } from '../../core/numbering';
+import { PrismaService } from '../../prisma/prisma.service';
+import { InspectionConfirmService } from './inspection-confirm.service';
+import { writeMeasurementsWithin } from './inspection-measurement-write';
+import { recordInspectionRequestEvent } from './inspection-request-event';
+import { InspectionMeasurementInput } from './inspection-result-write-input';
+import { assertCodes } from './inspection-result-write-rules';
+import { CONFIRMED, assertMeasurementValues } from './inspection-rules';
+import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
+import { lotOqcState } from './lot-oqc-facts';
+import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
+import { OQC } from './oqc-lot-result';
+
+/** 계약 `LotOqcInspectionCreate`. */
+export interface LotOqcInspectionCreate {
+  lotId: number;
+  overallJudgmentCode: 'ACCEPTED' | 'HELD';
+  inspectedAt: string;
+  reinspectionReasonCode?: string;
+  measurements?: InspectionMeasurementInput[];
+  remarks?: string;
+}
+
+/** 계약 `LotOqcInspectionResult`. */
+export interface LotOqcInspectionView {
+  inspectionRequestId: number;
+  inspectionResultId: number;
+  resultNo: string;
+  round: number;
+  overallJudgmentCode: string;
+  lotStatusCode: string;
+}
+
+const LOT_TARGET = 'LOT';
+
+/**
+ * 생산 창고 OQC 판정 저장(POP P-04-11 · 사용자 결정 2026-12-16) — 바로 확정한다. LOT 마다 의뢰 하나에 회차를 쌓고,
+ * 의뢰 완료 · LOT 전이는 다른 검사와 같은 확정 효과(`applyConfirmEffects`)가 한다.
+ */
+@Injectable()
+export class LotOqcWriteService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly numbering: NumberingService,
+    private readonly idempotency: IdempotencyService,
+    private readonly confirms: InspectionConfirmService,
+  ) {}
+
+  async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: TerminalWorkerAuditActor): Promise<LotOqcInspectionView> {
+    const replay = await this.idempotency.replayExisting<LotOqcInspectionView>(context);
+    if (replay !== undefined) return replay.body;
+    await assertCodes(this.prisma, undefined, undefined, body.measurements);
+    assertMeasurementValues(body.measurements);
+    const inspectedAt = new Date(body.inspectedAt);
+    // ⛔ 채번은 트랜잭션 «밖»이다 — 의뢰가 이미 있으면 의뢰 번호 하나가 결번으로 남는다(허용).
+    const period = inspectedAt.toISOString().slice(0, 10);
+    const requestNo = await this.numbering.next('INSPECTION_REQUEST', null, period);
+    const resultNo = await this.numbering.next('INSPECTION_RESULT', null, period);
+    return (await this.idempotency.run(context, (tx) => this.createWithin(tx, body, { inspectedAt, requestNo, resultNo, key: context.key }, actor))).body;
+  }
+
+  private async createWithin(
+    tx: Prisma.TransactionClient,
+    body: LotOqcInspectionCreate,
+    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string },
+    actor: TerminalWorkerAuditActor,
+  ): Promise<LotOqcInspectionView> {
+    const lotId = BigInt(body.lotId);
+    // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
+    await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
+    const { lot, stocks, last, planVersionId } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
+    if (last !== null && last.judgmentCode !== 'ACCEPTED' && !body.reinspectionReasonCode?.trim()) {
+      throw one(field('reinspectionReasonCode', 'REINSPECTION_REASON_REQUIRED', '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.'));
+    }
+    await assertPlanItems(tx, planVersionId, body.measurements);
+
+    const now = new Date();
+    const qty = stocks.reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0));
+    const { requestId, previous } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
+    const round = (previous?.inspection_round ?? 0) + 1;
+    const result = await tx.inspection_result.create({
+      data: {
+        inspection_result_no: made.resultNo, inspection_request_id: requestId, inspection_round: round,
+        inspected_qty: qty, accepted_qty: body.overallJudgmentCode === 'ACCEPTED' ? qty : 0, rejected_qty: 0,
+        held_qty: body.overallJudgmentCode === 'HELD' ? qty : 0, uom_id: lot.uom_id,
+        overall_judgment_code: body.overallJudgmentCode, inspector_id: actor.workerId, inspected_at: made.inspectedAt, confirmed_at: now,
+        terminal_id: actor.terminalId, status_code: CONFIRMED, previous_result_id: previous?.inspection_result_id ?? null,
+        reinspection_reason_code: body.reinspectionReasonCode ?? null, idempotency_key: made.key, remarks: body.remarks ?? null,
+      },
+      select: { inspection_result_id: true },
+    });
+    const resultId = result.inspection_result_id;
+    await replaceMatchedLotsWithin(tx, resultId, [lotId]);
+    await writeMeasurementsWithin(tx, resultId, body.measurements, undefined);
+    await this.confirms.applyConfirmEffects(tx, {
+      inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode, rejectedQty: 0,
+      appUserId: undefined, terminalAudit: actor, changedAt: now,
+    });
+    await recordInspectionRequestEvent(tx, {
+      inspectionRequestId: requestId, eventTypeCode: 'RESULT_ADDED', inspectionResultId: resultId, actor: { workerId: actor.workerId },
+      at: now, summaryAfter: await resultSummaryWithin(tx, resultId), reason: body.reinspectionReasonCode ?? null,
+    });
+    await recordTerminalWorkerAudit(tx, { actor, targetTypeCode: 'INSPECTION_RESULT', targetId: resultId, eventTypeCode: 'CREATED' });
+    const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
+    return {
+      inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
+      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code,
+    };
+  }
+
+  private async judgeable(tx: Prisma.TransactionClient, lotId: bigint, plantId: bigint, at: Date) {
+    const state = await lotOqcState(tx, plantId, { lot_id: lotId }, at);
+    if (state === null) throw one(field('lotId', ERROR_CODE.INVALID, '이 공장의 LOT 이 아닙니다.'));
+    if (state.blocked !== null) throw new ConflictException('user', LOT_OQC_BLOCKED_MESSAGE[state.blocked], { code: state.blocked });
+    return { ...state, planVersionId: state.planVersionId as bigint };
+  }
+}
+
+/** LOT 의 의뢰 하나 — 없으면 세우고, 있으면 이번 판정의 기준 버전과 수량으로 맞춘다. `previous` 는 그 의뢰의 마지막 회차. */
+async function openRequestWithin(
+  tx: Prisma.TransactionClient,
+  lot: { lot_id: bigint; item_id: bigint; uom_id: bigint },
+  facts: { inspection_plan_version_id: bigint; target_qty: Prisma.Decimal },
+  requestNo: string,
+  now: Date,
+) {
+  const found = await tx.inspection_request.findFirst({
+    where: { inspection_type_code: OQC, target_type_code: LOT_TARGET, lot_id: lot.lot_id, status_code: { not: 'CANCELLED' } },
+    select: {
+      inspection_request_id: true,
+      inspection_result: { orderBy: { inspection_round: 'desc' }, take: 1, select: { inspection_result_id: true, inspection_round: true } },
+    },
+  });
+  if (found !== null) {
+    await tx.inspection_request.update({ where: { inspection_request_id: found.inspection_request_id }, data: facts });
+    return { requestId: found.inspection_request_id, previous: found.inspection_result[0] };
+  }
+  const created = await tx.inspection_request.create({
+    data: {
+      ...facts, inspection_request_no: requestNo, inspection_type_code: OQC, target_type_code: LOT_TARGET, target_id: lot.lot_id,
+      lot_id: lot.lot_id, item_id: lot.item_id, uom_id: lot.uom_id, status_code: 'REQUESTED', requested_at: now,
+    },
+    select: { inspection_request_id: true },
+  });
+  return { requestId: created.inspection_request_id, previous: undefined };
+}
+
+/** 측정치는 지금 쓰는 기준 버전의 항목이어야 한다 — 화면이 옛 기준을 띄운 채 저장하면 다른 기준으로 검사한 결과가 남는다. */
+async function assertPlanItems(tx: Prisma.TransactionClient, planVersionId: bigint, measurements: LotOqcInspectionCreate['measurements']): Promise<void> {
+  const ids = [...new Set((measurements ?? []).map((row) => BigInt(row.inspectionItemSpecId)))];
+  if (ids.length === 0) return;
+  const owned = await tx.inspection_item_spec.count({ where: { inspection_item_spec_id: { in: ids }, inspection_plan_version_id: planVersionId } });
+  if (owned !== ids.length) throw one(field('measurements', ERROR_CODE.INVALID, '이 OQC 검사기준의 항목이 아닙니다.'));
+}

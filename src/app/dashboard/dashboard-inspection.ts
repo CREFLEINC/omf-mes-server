@@ -8,7 +8,7 @@ export type InspectionType = 'IQC' | 'PQC' | 'OQC';
 /**
  * `final_result` CTE — 확정된 검사 결과 중 의뢰마다 «최종 회차»만(재검사 후 합격 = 합격).
  * 입하 LOT IQC 요청(`target_type_code = INBOUND_LOT` · 피처 005)은 판정이 요청의 종합 판정이다.
- * 공장: IQC = LOT 의 공장 · PQC = W/O 라인의 공장 · OQC = 출하요청의 공장(`requestPlant` — 출하 섹션과 같은 식).
+ * 공장: IQC = LOT 의 공장 · PQC = W/O 라인의 공장 · OQC = 출하요청의 공장(`requestPlant` — 출하 섹션과 같은 식), 생산 창고 OQC 는 LOT 의 공장.
  * 공장 미지정 출하요청의 OQC 는 어느 공장을 골라도 넣는다 — 범위의 첫 공장 시간대로 날짜를 푼다(사용자 결정 2026-10-19).
  * ⚠ 앞에 `plant_scope` CTE 가 있어야 한다.
  */
@@ -76,7 +76,7 @@ function confirmedResultCte(
     JOIN plant_scope ps ON ps.plant_id = CASE req.inspection_type_code
       WHEN 'IQC' THEN COALESCE(lot.plant_id, il.plant_id) WHEN 'PQC' THEN pl.plant_id
       WHEN 'OQC' THEN CASE WHEN sr.shipment_request_id IS NOT NULL
-        THEN COALESCE(${requestPlant(Prisma.sql`sr`)}, (SELECT MIN(plant_id) FROM plant_scope)) END
+        THEN COALESCE(${requestPlant(Prisma.sql`sr`)}, (SELECT MIN(plant_id) FROM plant_scope)) ELSE lot.plant_id END
     END
     WHERE ir.status_code = 'CONFIRMED' AND ${judgment} IN ('ACCEPTED', 'REJECTED', 'HELD')
       AND ${coarseRange(Prisma.sql`ir.inspected_at`, periodStart(period), period.to)}

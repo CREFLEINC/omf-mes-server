@@ -23,6 +23,18 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '4M 변경품의 비고를 입력해 주세요.': 'Hãy nhập ghi chú cho hàng thay đổi 4M.',
   '시간대가 붙은 시각(예: 2026-10-30T00:00:00+07:00)이어야 합니다.': 'Phải là thời điểm có múi giờ (ví dụ: 2026-10-30T00:00:00+07:00).',
 
+  // 생산 창고 OQC(P-04-11)
+  '생산 창고 OQC 는 그 화면에서 판정합니다.': 'Đánh giá OQC tại kho sản xuất ở màn hình riêng của nó.',
+  '생산 LOT 이 아니어서 OQC 를 할 수 없습니다.': 'Không phải LOT sản xuất nên không kiểm tra OQC được.',
+  '출하로 피킹된 LOT 입니다. 출하검사에서 판정하세요.': 'LOT đã được lấy hàng để xuất. Hãy đánh giá ở kiểm tra xuất hàng.',
+  '불량이거나 불량 처리 중인 LOT 입니다.': 'LOT bị lỗi hoặc đang được xử lý lỗi.',
+  '보류 중인 LOT 입니다. 보류를 먼저 해제하세요.': 'LOT đang tạm giữ. Hãy hủy tạm giữ trước.',
+  'PQC 판정이 끝나지 않은 LOT 입니다.': 'LOT chưa có đánh giá PQC.',
+  '제품 창고에 이 LOT 의 재고가 없습니다.': 'Kho thành phẩm không có tồn kho của LOT này.',
+  '이 품목의 OQC 검사기준이 없거나 여러 개입니다.': 'Mặt hàng này không có tiêu chuẩn kiểm tra OQC hoặc có nhiều tiêu chuẩn.',
+  '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.': 'Đánh giá gần nhất là Tạm giữ hoặc Không đạt. Hãy chọn lý do kiểm tra lại.',
+  '이 OQC 검사기준의 항목이 아닙니다.': 'Không phải hạng mục của tiêu chuẩn kiểm tra OQC này.',
+
   // 불량 내역 · 불합격 사유
   '불량 내역은 불합격 수량이 있거나 불합격 판정일 때만 보낼 수 있습니다.': 'Chi tiết lỗi chỉ gửi được khi có số lượng không đạt hoặc đánh giá là Không đạt.',
   '불량 내역은 불합격 판정일 때만 보낼 수 있습니다.': 'Chi tiết lỗi chỉ gửi được khi đánh giá là Không đạt.',
