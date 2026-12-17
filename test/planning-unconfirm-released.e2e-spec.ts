@@ -192,4 +192,17 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
     expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
   });
+
+  it('W/O 를 모두 취소한 확정 계획은 «취소된 계획»이라 NO_CONFIRMED_PLAN 이고 작성중으로 돌아가지 않는다', async () => {
+    const { orderId, planId, workOrderId } = await releasedOrder();
+    await request(app.getHttpServer()).post(`/api/production/work-orders/${workOrderId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String((await workOrder(workOrderId)).version_no))
+      .send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
+
+    const after = await detail(orderId);
+
+    expect(after).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'NO_CONFIRMED_PLAN' } });
+    expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
+    expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).status_code).toBe('CONFIRMED');
+  });
 });

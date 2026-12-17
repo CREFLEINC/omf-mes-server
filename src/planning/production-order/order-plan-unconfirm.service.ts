@@ -9,6 +9,7 @@ import { WorkOrderCancelService } from '../../production/work-order/work-order-c
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { localDate } from '../production-plan/plan-window';
+import { isPlanCancelled } from '../production-plan/plan-quantity';
 import { scopedPlantIds } from './production-order-scope';
 
 function blocked(message: string): never {
@@ -36,7 +37,7 @@ export interface UnconfirmBlock { code: UnconfirmBlockCode; message: string }
 
 /**
  * 편성 수정을 못 하는 까닭 — 오더 상세(`unconfirmPlansBlock`)와 편성 수정의 400 이 같이 쓴다. 할 수 있으면 null.
- * `plans` 는 그 오더의 확정 계획, `works` 는 그 오더 계획들의 W/O 전부다.
+ * `plans` 는 그 오더의 확정 계획(`livePlans` 로 거른 것), `works` 는 그 오더 계획들의 W/O 전부다.
  */
 export async function unconfirmBlock(
   db: Pick<Prisma.TransactionClient, 'material_consumption' | 'production_result' | 'operation_policy'>,
@@ -46,6 +47,14 @@ export async function unconfirmBlock(
 ): Promise<UnconfirmBlock | null> {
   const code = await blockCodeOf(db, order, plans, works);
   return code === null ? null : { code, message: UNCONFIRM_BLOCK_MESSAGES[code] };
+}
+
+/**
+ * W/O 가 모두 취소된 확정 계획은 뺀다 — 화면·수량·칸 판정이 이미 «취소된 계획»으로 보는 것(`isPlanCancelled`)을
+ * 편성 수정만 확정 계획으로 세지 않게 한다(사용자 결정 2026-12-18). 남은 수량은 이미 돌아와 새 계획으로 세운다.
+ */
+export function livePlans<T extends { production_plan_id: bigint }>(plans: readonly T[], works: readonly { status: string; planId: bigint | null }[]): T[] {
+  return plans.filter((plan) => !isPlanCancelled(works.filter((work) => work.planId === plan.production_plan_id).map((work) => work.status)));
 }
 
 async function blockCodeOf(
@@ -93,13 +102,14 @@ export class OrderPlanUnconfirmService {
       include: { plant: { select: { timezone_code: true } } },
     });
     if (!order) throw new NotFoundException('생산 오더를 찾을 수 없습니다.');
-    const plans = await tx.production_plan.findMany({ where: { production_order_id: orderId, status_code: 'CONFIRMED' } });
+    const confirmed = await tx.production_plan.findMany({ where: { production_order_id: orderId, status_code: 'CONFIRMED' } });
     // W/O 잠금이 투입 등록(W/O FOR SHARE)과 줄을 세운다 — 잠근 뒤 센 투입이 마지막이다.
     const orders = await tx.$queryRaw<{ id: bigint; status: string; planId: bigint }[]>`
       SELECT w.work_order_id AS id, w.status_code AS status, w.production_plan_id AS "planId"
       FROM production.work_order w JOIN planning.production_plan p USING (production_plan_id)
       WHERE p.production_order_id = ${orderId}
       ORDER BY w.work_order_id FOR UPDATE OF w`;
+    const plans = livePlans(confirmed, orders);
     const block = await unconfirmBlock(tx, order, plans, orders);
     if (block !== null) blocked(block.message);
     const planIds = plans.map((plan) => plan.production_plan_id);
