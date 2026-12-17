@@ -129,6 +129,21 @@ describe('검사기준 엑셀 올리기 (e2e)', () => {
     expect(result.created).toEqual([{ index: 0, key: `${PREFIX}-REV`, inspectionPlanVersionId: Number(versions[1].inspection_plan_version_id) }]);
   });
 
+  /* 사용자 결정 2026-12-17 — XRF 항목(부위)은 재질 코드 열로 재질을 고른다. */
+  it('⭐ XRF 항목은 「XRF재질」 열의 코드로 재질이 붙고, 없는 코드는 그 묶음의 실패다', async () => {
+    const header = [...HEADER, '측정횟수', 'XRF재질'];
+    const xrf = (code: string, material: string) => [...row(code, 1, 'PART', 'XRF', null, null), 1, material];
+    const result = await upload([xrf('XRF', 'RESIN-PE'), xrf('XRFBAD', 'NO-SUCH')], header);
+
+    expect(result.succeeded).toBe(1);
+    expect(result.failed.map((f) => [f.key, f.errors[0].message])).toEqual([[`${PREFIX}-XRFBAD`, '엑셀 3행: 없는 코드입니다: NO-SUCH']]);
+    const spec = await prisma.inspection_item_spec.findFirstOrThrow({
+      where: { inspection_plan_version: { inspection_plan: { inspection_plan_code: `${PREFIX}-XRF` } } },
+      include: { xrf_material: true },
+    });
+    expect([spec.data_type_code, spec.xrf_material?.material_code]).toEqual(['XRF', 'RESIN-PE']);
+  });
+
   /* 사용자 결정 2026-11-30 — 적용 기간은 서버가 정한다. 예전 양식의 유효시작일 열이 남아 있어도 읽지 않는다. */
   it('⭐ 유효시작일 열은 읽지 않는다 — 비어도 올라가고, 적혀 있어도 올린 날이 시작일이다', async () => {
     const before = siteToday();

@@ -47,7 +47,7 @@ const serviceFor = (pqcDraftId: bigint | null = null, stored = { status_code: 'D
       findUniqueOrThrow: jest.fn().mockResolvedValue({ inspection_result_id: 21n }),
       findUnique: jest.fn().mockResolvedValue(stored),
     },
-    inspection_measurement: { deleteMany: jest.fn() },
+    inspection_measurement: { deleteMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
   };
   const prisma = { $transaction: jest.fn((run: (client: typeof tx) => unknown) => Promise.resolve(run(tx))) } as unknown as PrismaService;
   const numbering = { next: jest.fn().mockResolvedValue('IRS-1') } as unknown as NumberingService;

@@ -36,6 +36,8 @@ import { InspectionPlanCopyService } from './inspection-plan/inspection-plan-cop
 import { InspectionPlanImportService } from './inspection-plan/inspection-plan-import.service';
 import { InspectionPlanController } from './inspection-plan/inspection-plan.controller';
 import { InspectionPlanService } from './inspection-plan/inspection-plan.service';
+import { XrfMaterialController } from './xrf-material/xrf-material.controller';
+import { XrfMaterialService } from './xrf-material/xrf-material.service';
 import { InspectionSheetTemplateController } from './inspection-sheet-template/inspection-sheet-template.controller';
 import { InspectionSheetTemplateService } from './inspection-sheet-template/inspection-sheet-template.service';
 import { InspectionSheetController, InspectionSheetOpenController } from './inspection-sheet/inspection-sheet.controller';
@@ -101,6 +103,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionPlanReadinessController, // `inspection-plans:readiness` — 같은 까닭.
     ManualInspectionController, // `inspection-requests:manual` — 검사 수동 등록(사용자 결정 2026-12-15).
     InspectionPlanController,
+    XrfMaterialController,
     InspectionSheetTemplateController,
     InspectionSheetController,
     InspectionSheetOpenController,
@@ -130,6 +133,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     DefectCodeService,
     DefectCodeProcessService,
     InspectionPlanService,
+    XrfMaterialService,
     InspectionPlanImportService,
     InspectionPlanCopyService,
     InspectionSheetTemplateService,

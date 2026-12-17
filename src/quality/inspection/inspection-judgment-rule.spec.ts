@@ -135,6 +135,8 @@ describe('assertJudgmentChange — AQL 치수 항목', () => {
               .map((s) => ({ inspection_item_spec_id: BigInt(s.id), acceptance_number: s.acceptance })),
           ),
         ),
+        // XRF 항목이 없다.
+        count: jest.fn().mockResolvedValue(0),
       },
     } as unknown as Prisma.TransactionClient;
   }
@@ -210,5 +212,36 @@ describe('assertJudgmentChange — AQL 치수 항목', () => {
     expect(tx.inspection_measurement.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { inspection_result_id: 8n } }),
     );
+  });
+});
+
+/** 사용자 결정 2026-12-17 — XRF 원소 불합격의 합격 확정은 검사 유형 · 합격판정개수와 상관없이 사유가 필요하다. */
+describe('assertJudgmentChange — XRF 원소 불합격', () => {
+  function pqcDb(xrfRejected: boolean) {
+    return {
+      inspection_request: {
+        findUnique: jest.fn().mockResolvedValue({ inspection_type_code: 'PQC', target_qty: null, inspection_plan_version: null }),
+      },
+      inspection_item_spec: { count: jest.fn().mockResolvedValue(xrfRejected ? 1 : 0) },
+    } as unknown as Prisma.TransactionClient;
+  }
+  const rejectedPart = () => [{ inspectionItemSpecId: 1, judgmentCode: 'REJECTED' }];
+
+  it('PQC 도 XRF 불합격 부위가 있으면 합격 확정에 사유가 필요하다', async () => {
+    await expect(
+      assertJudgmentChange(pqcDb(true), 1n, { ...qty(0), judgment: 'ACCEPTED', reason: ' ', measurements: rejectedPart }),
+    ).rejects.toMatchObject({ errors: [{ field: 'judgmentChangeReason', code: 'REQUIRED' }] });
+    await expect(
+      assertJudgmentChange(pqcDb(true), 1n, { ...qty(0), judgment: 'ACCEPTED', reason: ' 특채 ', measurements: rejectedPart }),
+    ).resolves.toBe('특채');
+  });
+
+  it('불합격 · 보류 확정이거나 XRF 불합격이 없으면 사유를 보지 않는다', async () => {
+    for (const judgment of ['REJECTED', 'HELD']) {
+      await expect(assertJudgmentChange(pqcDb(true), 1n, { ...qty(0), judgment, reason: undefined, measurements: rejectedPart })).resolves.toBeUndefined();
+    }
+    await expect(
+      assertJudgmentChange(pqcDb(false), 1n, { ...qty(0), judgment: 'ACCEPTED', reason: undefined, measurements: rejectedPart }),
+    ).resolves.toBeUndefined();
   });
 });

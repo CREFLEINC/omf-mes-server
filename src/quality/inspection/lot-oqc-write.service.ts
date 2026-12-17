@@ -12,7 +12,8 @@ import { writeMeasurementsWithin } from './inspection-measurement-write';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { InspectionMeasurementInput } from './inspection-result-write-input';
 import { assertCodes } from './inspection-result-write-rules';
-import { CONFIRMED, assertMeasurementValues } from './inspection-rules';
+import { CONFIRMED, assertMeasurementValues, remarksWithJudgmentChange } from './inspection-rules';
+import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './inspection-xrf';
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcRejection, prepareLotOqcRejection, rejectLotOqcWithin } from './lot-oqc-rejection';
@@ -28,6 +29,8 @@ export interface LotOqcInspectionCreate {
   measurements?: InspectionMeasurementInput[];
   defects?: InspectionDefectInput[];
   remarks?: string;
+  /** XRF 불합격 부위가 있는데 합격으로 판정할 때의 사유(사용자 결정 2026-12-17). */
+  judgmentChangeReason?: string;
 }
 
 /** 계약 `LotOqcInspectionResult`. */
@@ -68,8 +71,13 @@ export class LotOqcWriteService {
     const requestNo = await this.numbering.next('INSPECTION_REQUEST', null, period);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, period);
     const rejection = await prepareLotOqcRejection({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, actor.plantId, period);
+    // XRF 불합격 부위의 합격 판정은 사유가 있어야 한다 — 결과 `:confirm` 과 같은 규칙(사용자 결정 2026-12-17).
+    const changeReason = await assertXrfJudgmentChange(
+      this.prisma, body.overallJudgmentCode, await withXrfJudgments(this.prisma, body.measurements), body.judgmentChangeReason,
+    );
+    const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     return (await this.idempotency.run(context, (tx) =>
-      this.createWithin(tx, body, { inspectedAt, requestNo, resultNo, key: context.key, rejection }, actor))).body;
+      this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, rejection }, actor))).body;
   }
 
   private async createWithin(
@@ -106,6 +114,7 @@ export class LotOqcWriteService {
     const resultId = result.inspection_result_id;
     await replaceMatchedLotsWithin(tx, resultId, [lotId]);
     await writeMeasurementsWithin(tx, resultId, body.measurements, undefined);
+    await restampXrfWithin(tx, resultId);
     await this.confirms.applyConfirmEffects(tx, {
       inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode,
       rejectedQty: result.rejected_qty.toNumber(),
