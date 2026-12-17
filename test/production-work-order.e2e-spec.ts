@@ -506,6 +506,39 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
+    it('목록·요약 — 끝난 W/O(마감·취소)는 계획 종료가 지나도 지연·판정 불가로 세지 않는다(사용자 결정 2026-12-17)', async () => {
+      // 마감 W/O 는 옛 데이터 모양(closed_at 만 있고 completed_at 빈) 그대로 — 상태로도 끝난 것으로 가려야 한다.
+      const token = `WO-DL-${randomUUID().slice(0, 8)}`;
+      const past = new Date('2026-09-01T00:00:00.000Z');
+      const rows: [string, string, Date | null, Date | null][] = [
+        ['OPEN', 'RELEASED', past, null], ['CLOSED', 'CLOSED', past, past], ['CXL', 'CANCELLED', past, null],
+        ['OPEN-NOEND', 'RELEASED', null, null], ['CLOSED-NOEND', 'CLOSED', null, past],
+      ];
+      const created: Record<string, number> = {};
+      for (const [suffix, statusCode, plannedEndAt, closedAt] of rows) {
+        const row = await prisma.work_order.create({ data: {
+          work_order_no: `${token}-${suffix}`, production_plan_id: ids.productionPlan, routing_operation_id: ids.routingOperation,
+          item_id: ids.item, uom_id: ids.uom, order_qty: 5, status_code: statusCode, work_order_type_code: 'NORMAL', priority_no: 100,
+          planned_end_at: plannedEndAt, closed_at: closedAt,
+        } });
+        created[suffix] = Number(row.work_order_id);
+      }
+      try {
+        const { body } = await request(app.getHttpServer()).get('/api/production/work-orders')
+          .query({ q: token, withSummary: true, size: 100 }).set('Cookie', cookie).expect(200);
+        const delayOf = Object.fromEntries(Object.entries(created).map(([suffix, id]) => [suffix,
+          (body.items as { workOrderId: number; progress: { delayStatusCode: string } }[]).find((item) => item.workOrderId === id)?.progress.delayStatusCode]));
+        expect(delayOf).toEqual({ OPEN: 'DELAYED', CLOSED: 'ON_TIME', CXL: 'ON_TIME', 'OPEN-NOEND': 'UNDETERMINABLE', 'CLOSED-NOEND': 'ON_TIME' });
+        expect(body.summary).toMatchObject({ totalCount: 5, delayedCount: 1, undeterminableDelayCount: 1 });
+
+        // 상세(단건 판)도 같은 값이다.
+        const detail = await request(app.getHttpServer()).get(`/api/production/work-orders/${created.CLOSED}`).set('Cookie', cookie).expect(200);
+        expect(detail.body.progress.delayStatusCode).toBe('ON_TIME');
+      } finally {
+        await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: token } } });
+      }
+    });
+
     it('목록 — sort=plannedStartAt 은 방향과 관계없이 계획 시작 시각이 없는 W/O 를 맨 뒤에 둔다', async () => {
       // 만든 순서(id 순)와 기대 순서를 어긋나게 둔다. 빈 둘(B·D)끼리는 id 순이다.
       const token = `WO-NL-${randomUUID().slice(0, 8)}`;
@@ -1639,6 +1672,10 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
 
       expect(closed.body).toMatchObject({ statusCode: 'CLOSED', versionNo: 3, erpMessageQueued: true });
       expect(closed.body.closedAt).toEqual(expect.any(String));
+      // 마감이 완료 시각도 같은 시각으로 찍는다 — 따로 찍는 곳이 없다(사용자 결정 2026-12-17).
+      const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) }, select: { closed_at: true, completed_at: true } });
+      expect(row.completed_at).toEqual(row.closed_at);
+      expect(closed.body.completedAt).toBe(closed.body.closedAt);
       expect(validator('POST /production/work-orders/{workOrderId}:close')(closed.body)).toBe(true);
     });
 
