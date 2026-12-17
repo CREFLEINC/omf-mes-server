@@ -104,7 +104,7 @@ describe('생산 창고 OQC 불합격 (e2e)', () => {
     expect(Number(nc.nonconformance_lot[0].affected_qty)).toBe(25);
   });
 
-  it('재작업으로 처분하면 재작업 W/O 를 발행할 수 있고, 처분된 LOT 은 OQC 로 되살릴 수 없다', async () => {
+  it('재작업으로 처분하면 재작업 W/O 를 발행할 수 있고, 재작업을 마치기 전에는 OQC 를 다시 할 수 없다', async () => {
     const lotId = await makeLot();
     await judge(lotId, 'REJECTED').expect(201);
 
@@ -112,7 +112,7 @@ describe('생산 창고 OQC 불합격 (e2e)', () => {
 
     expect(workOrder).toMatchObject({ work_order_type_code: 'REWORK', rework_source_lot_id: BigInt(lotId) });
     const refused = await judge(lotId, 'ACCEPTED', { reinspectionReasonCode: 'REMEASURE' }).expect(409);
-    expect(refused.body.code).toBe('LOT_DEFECTIVE');
+    expect(refused.body.code).toBe('REWORK_NOT_DONE');
   });
 
   it('나눈 LOT 이 불합격해도 원래 LOT 의 W/O 로 재작업 W/O 를 발행한다', async () => {

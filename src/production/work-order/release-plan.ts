@@ -58,7 +58,9 @@ export interface ReleasePlan {
   /** 공장·BOM 스냅샷의 단일 출처(R-7) — 400 을 먼저 걸러 non-null 로 좁혀 둔다. */
   plan: NonNullable<ReleaseRow['production_plan']>;
   /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
-  /** 선발행 LOT 마다의 수량. 원래 LOT 을 쓰는 재작업 W/O 는 비어 있다. */
+  /** 원래 LOT 을 쓰는 재작업 W/O — 생산 LOT 도 PQC 의뢰도 만들지 않는다. */
+  keepsSourceLot: boolean;
+  /** 선발행 LOT 마다의 수량. `keepsSourceLot` 이면 비어 있다. */
   qtys: Prisma.Decimal[];
   businessDate: string;
   /** 공장 현지 오늘 — 품목 환산의 유효일이자 배포 때 넣은 환산의 시작일. */
@@ -162,6 +164,7 @@ export async function releasePlan(
   return {
     row,
     plan,
+    keepsSourceLot,
     qtys,
     inProcessLocationId,
     businessDate,

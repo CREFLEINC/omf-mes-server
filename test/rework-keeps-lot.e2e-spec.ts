@@ -71,8 +71,9 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     where: { item_id: fx.ids.itemX, on_hand_qty: { gt: 0 } }, orderBy: { inventory_balance_id: 'asc' }, select: { lot_id: true, location_id: true, on_hand_qty: true },
   })).map((row) => [row.lot_id, row.location_id, Number(row.on_hand_qty)]);
   const issueRequests = (workOrderId: bigint) => prisma.material_issue_request.count({ where: { work_order_id: workOrderId } });
+  const pqcRequests = (workOrderId: bigint) => prisma.inspection_request.count({ where: { work_order_id: workOrderId, inspection_type_code: 'PQC' } });
 
-  it('배포해도 새 LOT · 재공 위치 · 자재 출고 요청이 생기지 않고 소모 대조 대상이 아니다', async () => {
+  it('배포해도 새 LOT · 재공 위치 · 자재 출고 요청 · PQC 의뢰가 생기지 않고 소모 대조 대상이 아니다', async () => {
     const { workOrderId } = await rework('OQC');
     const preview = await fx.http().get(`/api/production/work-orders/${workOrderId}/material-requirements`).set('Cookie', fx.cookie).expect(200);
     await fx.release(workOrderId, 25).expect(200);
@@ -80,12 +81,14 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect(preview.body.items).toEqual([]);
     expect(await fx.slots(workOrderId)).toEqual([]);
     expect(await issueRequests(workOrderId)).toBe(0);
+    expect(await pqcRequests(workOrderId)).toBe(0);
     expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } }))
       .toMatchObject({ status_code: 'RELEASED', in_process_location_id: null, consumption_reconcile: false });
-    // 같은 품목의 양산 W/O 는 그대로 LOT 을 만들고 자재를 요청한다.
+    // 같은 품목의 양산 W/O 는 그대로 LOT 과 PQC 의뢰를 만들고 자재를 요청한다.
     const normal = await fx.releasedWorkOrder('x_10', 25);
     expect(normal.lots).toHaveLength(1);
     expect(await issueRequests(normal.workOrderId)).toBe(1);
+    expect(await pqcRequests(normal.workOrderId)).toBe(1);
   });
 
   it('사람이 등록한 부적합에서 난 재작업 W/O 는 새 LOT 을 만든다 · 자재는 요청하지 않는다', async () => {

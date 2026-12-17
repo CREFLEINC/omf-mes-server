@@ -95,7 +95,7 @@ describe('생산 창고 OQC 스캔 조회 (e2e)', () => {
     expect(await look(held.lotNo)).toMatchObject({ blockedCode: null, lastJudgment: { judgmentCode: 'HELD' } });
   });
 
-  it('불량 LOT 과 불합격 뒤 재작업 처분으로 검사 대기가 된 LOT 은 LOT_DEFECTIVE 다', async () => {
+  it('불량 LOT 과 불합격 뒤 재작업 처분 없이 검사 대기가 된 LOT 은 LOT_DEFECTIVE 다', async () => {
     const defective = await stocked('DEFECTIVE');
     const reworking = await stocked('INSPECTION_PENDING');
     await judge(reworking.lotId, 'ACCEPTED', 'REJECTED');

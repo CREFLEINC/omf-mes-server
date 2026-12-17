@@ -4727,7 +4727,7 @@
      "quality"
     ],
     "summary": "생산 창고 OQC 판정 저장(POP)",
-    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다(보류 LOT 을 다시 판정할 때는 불량창고 재고도 든다). 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
+    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다(보류 LOT 과 재작업을 마친 LOT 을 다시 판정할 때는 불량창고 재고도 든다). 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -4793,7 +4793,7 @@
       }
      },
      "409": {
-      "description": "판정할 수 없는 LOT — NOT_PRODUCTION_LOT · LOT_ALREADY_PICKED · LOT_DEFECTIVE · LOT_ON_HOLD · PQC_PENDING · NO_STOCK · PLAN_NOT_FOUND · DUPLICATE_KEY",
+      "description": "판정할 수 없는 LOT — NOT_PRODUCTION_LOT · LOT_ALREADY_PICKED · LOT_DEFECTIVE · REWORK_NOT_DONE · LOT_ON_HOLD · PQC_PENDING · NO_STOCK · PLAN_NOT_FOUND · DUPLICATE_KEY",
       "content": {
        "application/json": {
         "schema": {
@@ -8880,12 +8880,13 @@
        "NOT_PRODUCTION_LOT",
        "LOT_ALREADY_PICKED",
        "LOT_DEFECTIVE",
+       "REWORK_NOT_DONE",
        "LOT_ON_HOLD",
        "PQC_PENDING",
        "NO_STOCK",
        "PLAN_NOT_FOUND"
       ],
-      "description": "DUPLICATE_HOLD 는 해제되지 않은 전량 보류가 이미 있다는 뜻이다. HOLD_QTY_EXCEEDED 는 부분 보류 합계가 보유 수량을 넘는다는 뜻이다. 둘 다 서버가 판정한다 — 화면이 계산하지 않는다. DISPOSITION_QTY_EXCEEDED 는 처분 결정 수량 합이 대상 수량을 넘는다는 뜻이고 remainingQty 를 함께 내린다 — 같은 형태다. INVALID_STATE 는 이미 종결된 부적합에 판정을 저장하려 할 때도 쓴다. 근거: W-03-03 §5-5 · W-03-10 §6 · 공유계약 A-9 ⓑ · omf-mes#253 CONFIRMED_BY_SHIPMENT_COMPLETION — 출하 OQC 새 흐름(OQC · 대상 SHIPMENT_REQUEST · lotId 없음) 의 결과는 출하 완료 때 함께 확정된다 — :confirm 이나 statusCode=CONFIRMED 저장을 받지 않는다(피처 010 · omf-all-around#305). NOT_PRODUCTION_LOT 부터 PLAN_NOT_FOUND 까지 일곱은 생산 창고 OQC 를 판정할 수 없는 이유다(LotOqcLookup.blockedCode 와 같다).",
+      "description": "DUPLICATE_HOLD 는 해제되지 않은 전량 보류가 이미 있다는 뜻이다. HOLD_QTY_EXCEEDED 는 부분 보류 합계가 보유 수량을 넘는다는 뜻이다. 둘 다 서버가 판정한다 — 화면이 계산하지 않는다. DISPOSITION_QTY_EXCEEDED 는 처분 결정 수량 합이 대상 수량을 넘는다는 뜻이고 remainingQty 를 함께 내린다 — 같은 형태다. INVALID_STATE 는 이미 종결된 부적합에 판정을 저장하려 할 때도 쓴다. 근거: W-03-03 §5-5 · W-03-10 §6 · 공유계약 A-9 ⓑ · omf-mes#253 CONFIRMED_BY_SHIPMENT_COMPLETION — 출하 OQC 새 흐름(OQC · 대상 SHIPMENT_REQUEST · lotId 없음) 의 결과는 출하 완료 때 함께 확정된다 — :confirm 이나 statusCode=CONFIRMED 저장을 받지 않는다(피처 010 · omf-all-around#305). NOT_PRODUCTION_LOT 부터 PLAN_NOT_FOUND 까지 여덟은 생산 창고 OQC 를 판정할 수 없는 이유다(LotOqcLookup.blockedCode 와 같다).",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -11698,7 +11699,7 @@
      },
      "stocks": {
       "type": "array",
-      "description": "단말 공장의 제품 창고(불량창고 제외) 재고 — 창고마다 한 줄. 마지막 판정이 보류면 불량창고 재고도 든다(사용자 결정 2026-12-17). 창고 이동 중인 재고는 뺀다.",
+      "description": "단말 공장의 제품 창고(불량창고 제외) 재고 — 창고마다 한 줄. 마지막 판정이 보류거나 재작업을 마쳤으면 불량창고 재고도 든다(사용자 결정 2026-12-17). 창고 이동 중인 재고는 뺀다.",
       "items": {
        "type": "object",
        "properties": {
@@ -11757,6 +11758,7 @@
        "NOT_PRODUCTION_LOT",
        "LOT_ALREADY_PICKED",
        "LOT_DEFECTIVE",
+       "REWORK_NOT_DONE",
        "LOT_ON_HOLD",
        "PQC_PENDING",
        "NO_STOCK",
@@ -11764,7 +11766,7 @@
        null
       ],
       "example": null,
-      "description": "판정할 수 없는 이유 — null 이면 판정할 수 있다. 위에서부터 처음 맞는 값이다: NOT_PRODUCTION_LOT(자재 · 공정 반제품 LOT) · LOT_ALREADY_PICKED(출하 피킹됨 — 출하 OQC 에서 판정한다) · LOT_DEFECTIVE(불량 · 폐기거나 불합격 뒤 처리 중) · LOT_ON_HOLD(열린 보류가 있다) · PQC_PENDING(PQC 판정 전) · NO_STOCK(제품 창고에 재고가 없거나 이동 중) · PLAN_NOT_FOUND(OQC 기준이 없거나 여럿)."
+      "description": "판정할 수 없는 이유 — null 이면 판정할 수 있다. 위에서부터 처음 맞는 값이다: NOT_PRODUCTION_LOT(자재 · 공정 반제품 LOT) · LOT_ALREADY_PICKED(출하 피킹됨 — 출하 OQC 에서 판정한다) · LOT_DEFECTIVE(불량 · 폐기거나 불합격 뒤 처리 중) · REWORK_NOT_DONE(재작업으로 처분됐는데 재작업 W/O 의 실적이 재작업 판정 수량을 채우지 못함 — 채우면 다시 판정할 수 있다 · 사용자 결정 2026-12-17) · LOT_ON_HOLD(열린 보류가 있다) · PQC_PENDING(PQC 판정 전) · NO_STOCK(제품 창고에 재고가 없거나 이동 중) · PLAN_NOT_FOUND(OQC 기준이 없거나 여럿)."
      }
     },
     "required": [

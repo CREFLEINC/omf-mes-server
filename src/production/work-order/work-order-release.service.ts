@@ -76,8 +76,9 @@ export class WorkOrderReleaseService {
       automatic: appUserId === null,
     });
     const issue = plan.issueRequestNo === null ? null : await this.issuePlan(plan, plan.issueRequestNo);
-    /* PQC 의뢰도 이 배포가 만든다(기준이 없으면 생략 · #366) — 채번·기준 조회는 트랜잭션 밖이다. */
-    const pqc = await preparePqcRequest(this.prisma, this.numbering, {
+    /* PQC 의뢰도 이 배포가 만든다(기준이 없으면 생략 · #366) — 채번·기준 조회는 트랜잭션 밖이다.
+     * 원래 LOT 을 쓰는 재작업 W/O 는 검사할 새 LOT 이 없고 OQC 를 다시 받아 만들지 않는다(사용자 결정 2026-12-17). */
+    const pqc = plan.keepsSourceLot ? null : await preparePqcRequest(this.prisma, this.numbering, {
       itemId: plan.row.item_id,
       orderQty: plan.row.order_qty,
       businessDate: plan.businessDate,
