@@ -37,6 +37,7 @@ import {
   remarksWithJudgmentChange,
 } from './inspection-rules';
 import { writeMeasurementsWithin } from './inspection-measurement-write';
+import { restampXrfWithin, withXrfJudgments } from './inspection-xrf';
 import { reopenInspectionRequestWithin, startInspectionRequestWithin } from './inspection-request-reopen';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import {
@@ -115,7 +116,8 @@ export class InspectionResultWriteService {
             ...body,
             judgment: body.overallJudgmentCode as string,
             reason: body.judgmentChangeReason,
-            measurements: () => body.measurements ?? [],
+            // XRF 항목은 보낸 판정 대신 서버가 낸 원소 판정을 본다(사용자 결정 2026-12-17).
+            measurements: () => withXrfJudgments(this.prisma, body.measurements),
           });
     const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     const fourMChange = await prepareFourMChange(this.prisma, BigInt(body.inspectionRequestId), body.fourMChange);
@@ -165,6 +167,8 @@ export class InspectionResultWriteService {
           select: { inspection_result_id: true },
         });
         await writeMeasurementsWithin(tx, created.inspection_result_id, body.measurements, context.appUserId);
+        // 확정으로 태어나면 XRF 원소가 다 차야 한다 — `:confirm` 과 같은 규칙(사용자 결정 2026-12-17).
+        if (born !== undefined) await restampXrfWithin(tx, created.inspection_result_id);
         if (inbound !== null) await replaceMatchedLotsWithin(tx, created.inspection_result_id, inbound.matchedLotIds ?? []);
         // 작성중 회차를 쓰면 대기 의뢰가 «진행»이고(계약 · #164), 재검사 회차면 끝난 의뢰가 다시 «진행»이다(계약 · 장부 P-43).
         // 확정으로 태어나면 아래가 닫는다.
