@@ -154,7 +154,7 @@ describe('출하 공정 단순화 — 시안 표시 칸 (e2e)', () => {
       expect(lots[0].oqcResult).toMatchObject({ inspectionResultId: accepted.body.inspectionResultId, round: 1 });
       expect(lots[2].oqcResult).toEqual({
         inspectionResultId: rejected.body.inspectionResultId, resultNo: rejected.body.inspectionResultNo,
-        round: 2, resultAt: '2026-11-18T03:00:00.000Z',
+        round: 2, resultAt: '2026-11-18T03:00:00.000Z', sourceCode: 'SHIPMENT',
       });
 
       await f.replaceLot(lots[2].shipmentRequestLotId).expect(200);

@@ -9,7 +9,7 @@ import {
   resultView,
 } from './iqc-request-detail';
 import { nextResultSequence } from './iqc-inbound-lot-result';
-import { OqcLotStatus, isShipmentOqc, oqcLotStatusesOf } from './oqc-lot-result';
+import { OqcLotStatus, isShipmentOqc, oqcLotDecisionsOf, oqcLotStatusesOf } from './oqc-lot-result';
 
 /**
  * 출하 OQC 새 흐름의 조회 칸(피처 010) — 의뢰 상세 `lots`·`results`·`lotJudgments`(IQC 와 같은 모양), 목록 행 요약.
@@ -92,12 +92,13 @@ const lotsOf = (prisma: PrismaService, shipmentRequestIds: bigint[], itemIds: bi
 /** 상세 — 새 흐름 의뢰만. 그 밖은 `undefined`. */
 export async function oqcRequestDetail(prisma: PrismaService, row: Row): Promise<OqcRequestDetailView | undefined> {
   if (!isShipmentOqc(row)) return undefined;
-  const [request, lots, results, nextSeqNo, display] = await Promise.all([
+  const [request, lots, results, nextSeqNo, display, decisions] = await Promise.all([
     prisma.shipment_request.findUnique({ where: { shipment_request_id: row.target_id }, select: { shipment_request_no: true } }),
     lotsOf(prisma, [row.target_id], [row.item_id]),
     prisma.inspection_result.findMany({ where: { inspection_request_id: row.inspection_request_id }, orderBy: { inspection_round: 'asc' }, select: RESULT_SELECT }),
     nextResultSequence(prisma, row.inspection_request_id),
     itemDisplaysOf(prisma, [row]),
+    oqcLotDecisionsOf(prisma, [row.target_id]),
   ]);
   const live = lots.filter((lot) => lot.status_code !== 'REPLACED').map((lot) => ({ lot: { lot_id: lot.lot_id, lot_no: lot.lot.lot_no } }));
   // 배포 전 확정 결과(매칭 행 없음)는 피킹 LOT 전부를 매칭한 것으로 본다 — 판정 계산과 같은 규칙(`oqcLotStatuses`).
@@ -113,7 +114,11 @@ export async function oqcRequestDetail(prisma: PrismaService, row: Row): Promise
       managementCode: lot.management_code,
     })),
     results: results.map((result) => resultView(result, reasonNames)),
-    lotJudgments: lotJudgmentViews(lots.map((lot) => ({ lot_id: lot.lot_id, lot_no: lot.lot.lot_no })), judged, reasonNames),
+    lotJudgments: lotJudgmentViews(lots.map((lot) => ({ lot_id: lot.lot_id, lot_no: lot.lot.lot_no })), judged, reasonNames).map((view, index) => {
+      const decision = decisions.get(lots[index].shipment_request_lot_id);
+      return decision?.result?.sourceCode !== 'LOT' ? view
+        : { ...view, judgmentCode: decision.status, resultId: Number(decision.result.inspectionResultId), sourceCode: 'LOT' as const };
+    }),
     nextResultSeqNo: nextSeqNo,
   };
 }

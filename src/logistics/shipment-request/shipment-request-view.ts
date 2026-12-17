@@ -143,6 +143,7 @@ const NO_DISPLAY: ShipmentRequestDisplayFacts = { salesOrderNos: new Map(), sale
 
 /** OQC 판정을 정한 결과 — PDA 불합격 줄의 「OQC 결과 n · 시각」. */
 export interface ShipmentLotOqcResultView {
+  sourceCode: 'SHIPMENT' | 'LOT';
   inspectionResultId: number;
   resultNo: string;
   round: number;
@@ -514,6 +515,7 @@ export function shipmentRequestLotView(
     portions: [...portions.values()],
     oqcLotStatus: decision?.status ?? null,
     oqcResult: decision?.result == null ? null : {
+      sourceCode: decision.result.sourceCode,
       inspectionResultId: Number(decision.result.inspectionResultId), resultNo: decision.result.resultNo,
       round: decision.result.round, resultAt: decision.result.inspectedAt.toISOString(),
     },

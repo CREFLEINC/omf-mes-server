@@ -11145,6 +11145,13 @@
       "type": "integer",
       "format": "int64"
      },
+     "sourceCode": {
+      "type": "string",
+      "enum": [
+       "LOT"
+      ],
+      "description": "출하 OQC 만 — 이 의뢰의 결과가 없고 생산 창고 OQC(P-04-11) 합격을 인정한 판정일 때 LOT. 이때 resultId 는 그 생산 창고 OQC 결과이고(results[] 에 없다) resultSeqNo 는 null 이다. 그 밖은 싣지 않는다"
+     },
      "lotNo": {
       "type": "string"
      },

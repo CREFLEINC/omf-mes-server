@@ -1,3 +1,4 @@
+import { lastLotOqcSql } from '../../quality/inspection/lot-oqc-judgment';
 import { SHIPPABLE_LOT_STATUS } from './shipment-completion-rules';
 
 /**
@@ -8,8 +9,8 @@ import { SHIPPABLE_LOT_STATUS } from './shipment-completion-rules';
  * 바깥 별칭은 `sr` 이다(`FROM_SQL`).
  */
 
-/** 그 피킹 LOT 의 마지막 매칭 결과 판정 — 옛 확정 결과(매칭 행 없음)는 전부 매칭. 다른 지시서의 결과는 보지 않는다. */
-const LAST_JUDGMENT_SQL = `(SELECT r.overall_judgment_code
+/** 그 피킹 LOT 의 마지막 매칭 결과 판정 — 옛 확정 결과(매칭 행 없음)는 전부 매칭. 다른 지시서의 결과는 보지 않는다. 판정이 빈 결과는 `NONE`. */
+const LAST_JUDGMENT_SQL = `(SELECT coalesce(r.overall_judgment_code, 'NONE')
          FROM quality.inspection_result r
          JOIN quality.inspection_request q ON q.inspection_request_id = r.inspection_request_id
         WHERE q.inspection_type_code = 'OQC' AND q.target_type_code = 'SHIPMENT_REQUEST' AND q.lot_id IS NULL
@@ -45,7 +46,7 @@ export const COMPLETION_READY_SQL = `(
                    WHERE l.shipment_request_id = sr.shipment_request_id AND x.status_code = 'PICKED'
                      AND l.shipping_inspection_required
                      AND NOT ${SKIPPED_SQL}
-                     AND coalesce(${LAST_JUDGMENT_SQL}, 'NONE') <> 'ACCEPTED')
+                     AND coalesce(${LAST_JUDGMENT_SQL}, (SELECT j.judgment_code FROM ${lastLotOqcSql('x.lot_id')} j), 'NONE') <> 'ACCEPTED')
   AND NOT EXISTS (SELECT 1 FROM logistics.shipment_request_lot x
                     JOIN logistics.shipment_request_line l ON l.shipment_request_line_id = x.shipment_request_line_id
                     JOIN trace.lot t ON t.lot_id = x.lot_id
