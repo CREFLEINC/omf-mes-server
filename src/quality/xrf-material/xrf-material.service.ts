@@ -56,7 +56,7 @@ export class XrfMaterialService {
   }
 
   async create(input: XrfMaterialWrite, appUserId: number | undefined): Promise<XrfMaterialView> {
-    await this.assertWritable(input, null);
+    await this.assertWritable(input);
     const created = await this.prisma.xrf_material.create({
       data: {
         material_code: input.materialCode.trim(),
@@ -76,7 +76,7 @@ export class XrfMaterialService {
     input: XrfMaterialWrite,
     appUserId: number | undefined,
   ): Promise<{ xrfMaterial: XrfMaterialView; versionNo: number }> {
-    await this.assertWritable(input, xrfMaterialId);
+    await this.assertWritable(input);
     const count = await this.prisma.$transaction(async (tx) => {
       const result = await tx.xrf_material.updateMany({
         where: { xrf_material_id: xrfMaterialId, version_no: version },
@@ -114,7 +114,7 @@ export class XrfMaterialService {
     return this.get(xrfMaterialId);
   }
 
-  private async assertWritable(input: XrfMaterialWrite, self: number | null): Promise<void> {
+  private async assertWritable(input: XrfMaterialWrite): Promise<void> {
     assertNotBlank([
       ['materialCode', input.materialCode],
       ['materialName', input.materialName],
@@ -124,20 +124,7 @@ export class XrfMaterialService {
       this.prisma,
       input.limits.map((limit, index) => ({ field: `limits[${index}].elementCode`, value: limit.elementCode, groupCode: XRF_ELEMENT_GROUP })),
     );
-    const taken = await this.prisma.xrf_material.findUnique({
-      where: { material_code: input.materialCode.trim() },
-      select: { xrf_material_id: true },
-    });
-    if (taken === null || Number(taken.xrf_material_id) === self) return;
-    throw new ContractException(HttpStatus.BAD_REQUEST, [
-      {
-        scope: 'field',
-        field: 'materialCode',
-        code: ERROR_CODE.UNIQUE_VIOLATION,
-        uniqueScope: ['materialCode'],
-        message: '이미 있는 XRF 재질 코드입니다.',
-      },
-    ]);
+    // 코드 유일은 표의 유일 제약이 400 UNIQUE_VIOLATION(field: materialCode)으로 돌려준다(prisma-error.ts).
   }
 
   /** 원소는 공통코드 표시 순서로 내린다 — 화면 원소 표의 줄 순서다. */

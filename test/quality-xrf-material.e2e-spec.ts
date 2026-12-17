@@ -105,9 +105,14 @@ describe('XRF 재질별 한도 W-06-27 (e2e · 사용자 결정 2026-12-17)', ()
     materialId = created.body.xrfMaterialId;
   });
 
-  it('같은 재질 코드는 400 UNIQUE_VIOLATION 이다', async () => {
+  it('같은 재질 코드는 등록 · 수정 모두 400 UNIQUE_VIOLATION 이다', async () => {
     const duplicate = await send('post', PATH, body('A')).expect(400);
     expect(duplicate.body.errors[0]).toMatchObject({ field: 'materialCode', code: 'UNIQUE_VIOLATION' });
+    const other = await send('post', PATH, body('D')).expect(201);
+    const etag = (await get(`${PATH}/${other.body.xrfMaterialId}`).expect(200)).headers.etag;
+    const renamed = await send('put', `${PATH}/${other.body.xrfMaterialId}`, body('A'), { 'If-Match': etag }).expect(400);
+    expect(renamed.body.errors[0]).toMatchObject({ field: 'materialCode', code: 'UNIQUE_VIOLATION' });
+    expect((await get(`${PATH}/${other.body.xrfMaterialId}`).expect(200)).body.limits).toHaveLength(2);
   });
 
   it('같은 원소 두 번 · 없는 원소 · 한도 0줄 · 음수 한도는 400 이다', async () => {
