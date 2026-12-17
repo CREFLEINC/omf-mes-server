@@ -11558,6 +11558,30 @@
       "maxLength": 2,
       "description": "ERP 재작업 여부(RE_WORK_FLG) — 받은 그대로다. ERP 가 비워 보냈거나 연계로 들어오지 않은 건은 키가 없다",
       "example": "N"
+     },
+     "canUnconfirmPlans": {
+      "type": "boolean",
+      "description": "편성 수정(:unconfirm-plans)을 할 수 있나 — 상세(GET /planning/production-orders/{productionOrderId})에만 싣는다. unconfirmPlansBlock 이 null 이면 true 다",
+      "example": false
+     },
+     "unconfirmPlansBlock": {
+      "type": ["object", "null"],
+      "description": "편성 수정을 할 수 없는 까닭 — 상세에만 싣는다. 할 수 있으면 null. 까닭이 여럿이면 code 목록 순서에서 앞의 것 하나다. message 는 편성 수정이 같은 까닭으로 400 INVALID 를 낼 때의 문장과 같다(권한 없음은 403 이라 제외). 사용자 결정 2026-12-17",
+      "properties": {
+       "code": {
+        "type": "string",
+        "enum": ["ORDER_CANCELLED", "INTERNAL_ORDER_LINKED", "NO_CONFIRMED_PLAN", "AUTO_CREATED_PLAN", "WORK_STARTED", "MATERIAL_INPUT", "AUTO_WORK_ORDER_PLANT", "PERMISSION_DENIED"],
+        "x-no-code-key": "편성 수정 불가 까닭 — 화면 분기용 고정 목록",
+        "description": "ORDER_CANCELLED ERP W/O 취소 · INTERNAL_ORDER_LINKED 내부 오더와 연결됨 · NO_CONFIRMED_PLAN 확정 계획 없음 · AUTO_CREATED_PLAN 자동으로 세운 확정 계획 있음 · WORK_STARTED 작업을 시작한 W/O 있음(진행·중단·완료·마감) · MATERIAL_INPUT 배포 W/O 에 취소하지 않은 투입 있음 · AUTO_WORK_ORDER_PLANT 자동 W/O 공장 · PERMISSION_DENIED 편성 수정 권한 없음",
+        "example": "WORK_STARTED"
+       },
+       "message": {
+        "type": "string",
+        "description": "화면에 그대로 보일 문장",
+        "example": "작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요."
+       }
+      },
+      "required": ["code", "message"]
      }
     },
     "required": [

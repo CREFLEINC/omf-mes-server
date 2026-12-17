@@ -1,4 +1,4 @@
-import { OrderPlanUnconfirmService } from './order-plan-unconfirm.service';
+import { OrderPlanUnconfirmService, UnconfirmBlock } from './order-plan-unconfirm.service';
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -121,16 +121,14 @@ export class ProductionOrderController {
     @Param('productionOrderId', ParseIntPipe) productionOrderId: number,
     @Query() query: ProductionOrderDetailQuery,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<ProductionOrderView & { canUnconfirmPlans: boolean }> {
+  ): Promise<ProductionOrderView & { canUnconfirmPlans: boolean; unconfirmPlansBlock: UnconfirmBlock | null }> {
     const { view, versionNo } = await this.queries.detail(productionOrderId, query, userOf(request));
     setEtag(response, versionNo);
     const permissions = currentSession(request)?.permissions ?? [];
-    return {
-      ...view,
-      canUnconfirmPlans: view.canUnconfirmPlans &&
-        OPERATION_PERMISSIONS['POST /planning/production-orders/{productionOrderId}:unconfirm-plans']
-          .some((permission) => permissions.includes(permission)),
-    };
+    const permitted = OPERATION_PERMISSIONS['POST /planning/production-orders/{productionOrderId}:unconfirm-plans']
+      .some((permission) => permissions.includes(permission));
+    const unconfirmPlansBlock = view.unconfirmPlansBlock ?? (permitted ? null : { code: 'PERMISSION_DENIED', message: '편성 수정 권한이 없습니다.' });
+    return { ...view, canUnconfirmPlans: unconfirmPlansBlock === null, unconfirmPlansBlock };
   }
 
   /** 이 ERP W/O 의 감사 기록 — 범위 밖·없는 ERP W/O 는 404. */

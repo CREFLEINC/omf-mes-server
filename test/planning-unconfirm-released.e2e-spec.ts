@@ -3,12 +3,14 @@
  * 배포된 W/O 는 W/O 취소와 같이 정리된다 — 출고 요청 · 피킹 · 미리 발행한 LOT. 작업 시작 뒤와 투입 뒤는 막는다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
@@ -58,8 +60,11 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
   const unconfirm = (orderId: bigint) =>
     request(app.getHttpServer()).post(`${ORDERS}/${orderId}:unconfirm-plans`)
       .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ reason: '편성 수정' });
-  const canUnconfirm = async (orderId: bigint) =>
-    (await request(app.getHttpServer()).get(`${ORDERS}/${orderId}`).set('Cookie', fx.cookie).expect(200)).body.canUnconfirmPlans as boolean;
+  const detail = async (orderId: bigint, cookie = fx.cookie) =>
+    (await request(app.getHttpServer()).get(`${ORDERS}/${orderId}`).set('Cookie', cookie).expect(200)).body as {
+      canUnconfirmPlans: boolean; unconfirmPlansBlock: { code: string; message: string } | null;
+    };
+  const canUnconfirm = async (orderId: bigint) => (await detail(orderId)).canUnconfirmPlans;
   const workOrder = (workOrderId: bigint) => prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
   /** POP 자재 투입 한 건 — 취소하지 않은 원 투입. */
   async function input(workOrderId: bigint) {
@@ -135,5 +140,45 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     await input(workOrderId);
 
     expect(await canUnconfirm(orderId)).toBe(false);
+  });
+
+  it('상세의 unconfirmPlansBlock 은 편성 수정이 낼 400 과 같은 까닭이다', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    expect(await detail(orderId)).toMatchObject({ canUnconfirmPlans: true, unconfirmPlansBlock: null });
+
+    const consumption = await input(workOrderId);
+    const withInput = await detail(orderId);
+    expect(withInput.unconfirmPlansBlock?.code).toBe('MATERIAL_INPUT');
+    expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(withInput.unconfirmPlansBlock?.message);
+
+    await prisma.material_consumption.update({ where: { material_consumption_id: consumption.material_consumption_id }, data: { status_code: 'CANCELLED' } });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
+    const started = await detail(orderId);
+    expect(started).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'WORK_STARTED' } });
+    expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(started.unconfirmPlansBlock?.message);
+  });
+
+  it('확정 계획이 없으면 NO_CONFIRMED_PLAN 이다', async () => {
+    const { orderId } = await releasedOrder();
+    await unconfirm(orderId).expect(200);
+
+    const after = await detail(orderId);
+
+    expect(after).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'NO_CONFIRMED_PLAN' } });
+    expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
+  });
+
+  it('편성 수정 권한이 없으면 PERMISSION_DENIED 다', async () => {
+    const { orderId } = await releasedOrder();
+    // ERP W/O 상세(W-02-01)만 있는 사용자.
+    const user = await prisma.app_user.create({ data: { login_id: `${PREFIX}-V`, user_name: '상세만', status_code: 'EMPLOYED' } });
+    const role = await prisma.role.create({ data: { role_code: `${PREFIX}-RV`, role_name: '상세만' } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-01' } });
+    await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    const viewer = `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(user.app_user_id), typ: 'session' })}`;
+
+    expect(await detail(orderId, viewer)).toMatchObject({
+      canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'PERMISSION_DENIED', message: '편성 수정 권한이 없습니다.' },
+    });
   });
 });
