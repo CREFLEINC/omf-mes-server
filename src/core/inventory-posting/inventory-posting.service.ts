@@ -110,6 +110,8 @@ export class InventoryPostingService {
       id: header.inventory_transaction_id,
       businessDate: input.businessDate,
       typeCode: input.transactionTypeCode,
+      sourceDocumentTypeCode: input.sourceDocumentTypeCode,
+      sourceDocumentId: input.sourceDocumentId,
       lines: input.lines.map((line) => ({ fromWarehouseId: line.from?.warehouseId, toWarehouseId: line.to?.warehouseId })),
     });
 
@@ -186,6 +188,8 @@ export class InventoryPostingService {
       id: header.inventory_transaction_id,
       businessDate: input.businessDate,
       typeCode: original.transaction_type_code,
+      sourceDocumentTypeCode: original.source_document_type_code,
+      sourceDocumentId: original.source_document_id,
       lines: rows.map((row) => ({ fromWarehouseId: row.from_warehouse_id, toWarehouseId: row.to_warehouse_id })),
     });
 

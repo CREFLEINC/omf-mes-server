@@ -3,7 +3,7 @@
  * (flowtrack 연동 제안 §8 의 7 · 10-1).
  *
  * 실적은 PL13 시스템 작업자로 쓰고 LOT 을 정상으로 올린다. 마감은 자동 흐름이 세운 계획의 W/O 만 배포 상태에서 하고,
- * 그 W/O 는 ERP 생산입고 송신·마감 알림이 없다. 관리웹·POP 은 자동 W/O 를 마감하지 않는다 — flowtrack 이 마감 보고로 닫는다.
+ * 그 W/O 는 ERP 생산입고는 쌓고 마감 알림은 없다. 관리웹·POP 은 자동 W/O 를 마감하지 않는다 — flowtrack 이 마감 보고로 닫는다.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -81,7 +81,7 @@ describe('추적 시스템 연동 — 실적·마감 입구 (e2e)', () => {
     expect(validate(response.body) ? [] : validate.errors).toEqual([]);
   });
 
-  it('마감 — 자동 계획 W/O 를 배포 상태에서 마감한다 · 시스템 작업자 · ERP 생산입고 송신·마감 알림이 없다', async () => {
+  it('마감 — 자동 계획 W/O 를 배포 상태에서 마감한다 · 시스템 작업자 · ERP 생산입고를 한 번 쌓고 마감 알림은 없다', async () => {
     const { workOrderId, lotId } = await releasedWorkOrder(true);
     await prisma.$transaction(async (tx) => {
       await results.recordWithin(tx, {
@@ -94,7 +94,7 @@ describe('추적 시스템 연동 — 실적·마감 입구 (e2e)', () => {
     expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).toMatchObject({
       status_code: 'CLOSED', closed_at: expect.any(Date), closed_worker_id: ids.worker, close_judgment_code: 'NORMAL', updated_by: null,
     });
-    expect(await prisma.integration_message.count({ where: { interface_code: IF_WO_CLOSE, target_id: workOrderId } })).toBe(0);
+    expect(await prisma.integration_message.count({ where: { interface_code: IF_WO_CLOSE, target_type_code: 'WORK_ORDER', target_id: workOrderId } })).toBe(1);
     expect(await prisma.notification_event.count({ where: { aggregate_type_code: 'WORK_ORDER', aggregate_id: workOrderId } })).toBe(0);
   });
 
