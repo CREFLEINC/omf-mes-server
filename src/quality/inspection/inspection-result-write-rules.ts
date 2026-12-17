@@ -13,7 +13,7 @@ import {
 import { MANUAL_TARGET } from './manual-request-detail';
 import { AQL_VERSION_SELECT, acceptanceNumberOf, aqlPlanOf } from './inspection-aql-plan';
 import { JudgmentQuantities, assertJudgmentChangeReason } from './inspection-rules';
-import { hasRejectedXrf } from './inspection-xrf';
+import { assertXrfJudgmentChange } from './inspection-xrf';
 import {
   INBOUND_LOT_TARGET,
   assertInboundLotResultCreate,
@@ -268,10 +268,7 @@ export async function assertJudgmentChange(
     : undefined;
   if (ruled !== undefined) return ruled;
   // XRF 원소 불합격은 검사 유형 · 합격판정개수와 상관없이 합격 확정에 사유를 요구한다(사용자 결정 2026-12-17).
-  if (input.judgment !== 'ACCEPTED' || measured === undefined || !(await hasRejectedXrf(prisma, measured))) return undefined;
-  const trimmed = input.reason?.trim() ?? '';
-  if (trimmed !== '') return trimmed;
-  throw one(field('judgmentChangeReason', ERROR_CODE.REQUIRED, 'XRF 원소가 한도를 넘은 부위가 있습니다. 합격으로 확정하려면 변경 사유가 필요합니다.'));
+  return measured === undefined ? undefined : assertXrfJudgmentChange(prisma, input.judgment, measured, input.reason);
 }
 
 async function quantityJudgmentChange(

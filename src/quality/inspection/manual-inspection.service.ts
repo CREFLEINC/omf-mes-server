@@ -7,6 +7,7 @@ import { optional } from '../../common/master';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { writeMeasurementsWithin } from './inspection-measurement-write';
+import { restampXrfWithin } from './inspection-xrf';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { assertAccountWorker } from './inspection-result-write-rules';
 import { CONFIRMED } from './inspection-rules';
@@ -99,6 +100,8 @@ export class ManualInspectionService {
         select: { inspection_result_id: true },
       });
       await writeMeasurementsWithin(tx, result.inspection_result_id, body.measurements, session.userId);
+      // 바로 확정으로 서는 결과다 — XRF 원소가 다 차야 하고 지금 한도로 판정한다. 종합 판정은 막지 않는다(사용자 결정 2026-12-17).
+      await restampXrfWithin(tx, result.inspection_result_id);
       await recordInspectionRequestEvent(tx, {
         inspectionRequestId: requestId, eventTypeCode: 'MANUAL_CREATED', inspectionResultId: result.inspection_result_id,
         actor: { appUserId: session.userId }, at: now, summaryAfter: await resultSummaryWithin(tx, result.inspection_result_id),
