@@ -28,7 +28,7 @@ import {
   worklistStateSql,
 } from './production-order-worklist';
 import { MasterReason, masterReasonsByTarget } from '../production-plan/master-choice';
-import { unconfirmBlock } from './order-plan-unconfirm.service';
+import { livePlans, unconfirmBlock } from './order-plan-unconfirm.service';
 import { pairKey } from '../production-plan/resource-assign';
 import { productionOrderLinkCandidates } from '../../inventory/direct-registration/production-order-link-target';
 import {
@@ -130,10 +130,11 @@ export class ProductionOrderService {
     if (!row) throw new NotFoundException('없는 ERP W/O 입니다.');
     const detail = await this.rowDetail(row, query);
     const [plans, works] = await Promise.all([
-      this.prisma.production_plan.findMany({ where: { production_order_id: id, status_code: 'CONFIRMED' }, select: { created_automatically: true } }),
-      this.prisma.work_order.findMany({ where: { production_plan: { production_order_id: id } }, select: { work_order_id: true, status_code: true } }),
+      this.prisma.production_plan.findMany({ where: { production_order_id: id, status_code: 'CONFIRMED' }, select: { production_plan_id: true, created_automatically: true } }),
+      this.prisma.work_order.findMany({ where: { production_plan: { production_order_id: id } }, select: { work_order_id: true, status_code: true, production_plan_id: true } }),
     ]);
-    const unconfirmPlansBlock = await unconfirmBlock(this.prisma, row, plans, works.map((work) => ({ id: work.work_order_id, status: work.status_code })));
+    const statuses = works.map((work) => ({ id: work.work_order_id, status: work.status_code, planId: work.production_plan_id }));
+    const unconfirmPlansBlock = await unconfirmBlock(this.prisma, row, livePlans(plans, statuses), statuses);
     return { ...detail, view: { ...detail.view, unconfirmPlansBlock } };
   }
 
