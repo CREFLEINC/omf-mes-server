@@ -83,6 +83,14 @@ describe('추적 시스템 연동 — 출하 출고 처리 (e2e)', () => {
     expect(transmission.tracking_transmission_document.map((doc) => doc.document_type_code)).toEqual(['GOODS_ISSUE', 'GOODS_ISSUE']);
     expect(await statuses(a, b, c)).toEqual(['SHIPPED', 'SHIPPED', 'SHIPPED', 'SHIPPED', 'REGISTERED', 'SHIPPED', 'SHIPPED']);
     expect(await onHand(a, b, c)).toEqual([0, 1, 0]);
+    // 출하는 ERP 기타출고로 나갈 내용이 없다 — 빈 대기를 쌓지 않는다(사용자 결정 2026-12-17).
+    const ledgers = await prisma.inventory_transaction.findMany({
+      where: { source_document_type_code: 'GOODS_ISSUE', source_document_id: { in: written.map((issue) => issue.goods_issue_id) } },
+    });
+    expect(ledgers).toHaveLength(2);
+    expect(await prisma.integration_message.count({
+      where: { target_type_code: 'INVENTORY_TRANSACTION', target_id: { in: ledgers.map((ledger) => ledger.inventory_transaction_id) } },
+    })).toBe(0);
 
     expect(await issues.receive(input, ids.plant)).toEqual({ replayed: true });
     expect(await prisma.goods_issue.count({ where: { source_document_type_code: 'TRACKING_TRANSMISSION', source_document_id: transmission.tracking_transmission_id } })).toBe(2);
