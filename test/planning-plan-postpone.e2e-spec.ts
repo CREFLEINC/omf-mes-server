@@ -25,6 +25,8 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
   let fx: MaterialIssueFixture;
   let plantId: bigint;
   let line: bigint;
+  let otherLine: bigint;
+  let mold: bigint;
   const shift: Record<'DAY' | 'NIGHT', bigint> = { DAY: 0n, NIGHT: 0n };
   let mon: string;
   const day = (offset: number) => addDays(mon, offset);
@@ -42,6 +44,7 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-02' } });
     line = await fx.line('P1', 'L', null);
+    otherLine = await fx.line('P1', 'L2', null);
     mon = fx.nextWeekday('P1', 1, 30);
     const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
     shift.DAY = (await prisma.shift.create({ data: { plant_id: plantId, shift_code: `${PREFIX}-D`, shift_name: '주간', start_time: time('08:00'), end_time: time('20:00') } })).shift_id;
@@ -54,6 +57,7 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
     const calendar = await prisma.work_calendar.create({ data: { calendar_code: `${PREFIX}-CAL`, calendar_name: '공장', is_active: true } });
     await prisma.work_calendar_application.create({ data: { work_calendar_id: calendar.work_calendar_id, target_type_code: 'PLANT', target_id: plantId, effective_from: new Date('2026-01-01') } });
     await prisma.work_calendar_day.create({ data: { work_calendar_id: calendar.work_calendar_id, calendar_date: new Date(`${day(2)}T00:00:00.000Z`), day_type_code: 'HOLIDAY' } });
+    mold = (await prisma.mold.create({ data: { plant_id: plantId, mold_code: `${PREFIX}-M`, mold_name: '금형', status_code: 'IN_SERVICE', tool_type_code: 'MOLD' } })).mold_id;
   });
 
   afterAll(async () => {
@@ -72,10 +76,11 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
     } })).production_plan_id;
   }
   /** 그 계획의 주간 W/O 하나 — 그날 08:00~20:00. */
-  async function workOrder(planId: bigint, date: string, status: string, extra: { lineId?: bigint } = {}) {
+  async function workOrder(planId: bigint, date: string, status: string, extra: { lineId?: bigint; moldId?: bigint; from?: string; to?: string } = {}) {
     const id = await fx.workOrder({ plantKey: 'P1', lineId: extra.lineId ?? line, operation: 'XYZ', productionDate: date, planId });
     await prisma.work_order.update({ where: { work_order_id: id }, data: {
-      status_code: status, planned_start_at: zonedToUtc(date, '08:00:00', HANOI), planned_end_at: zonedToUtc(date, '20:00:00', HANOI),
+      status_code: status, planned_mold_id: extra.moldId ?? null,
+      planned_start_at: zonedToUtc(date, extra.from ?? '08:00:00', HANOI), planned_end_at: zonedToUtc(date, extra.to ?? '20:00:00', HANOI),
     } });
     return id;
   }
@@ -84,12 +89,15 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
 
   it('같은 라인의 뒤 계획이 근무일로 밀리고, 시작한 계획은 제자리에 두며 그 칸에 닿으면 막는다 — 저장하지 않는다', async () => {
     const a = await plan(day(0), 'DAY');
-    await workOrder(a, day(0), 'RELEASED');
+    await workOrder(a, day(0), 'RELEASED', { moldId: mold });
     const b = await plan(day(0), 'NIGHT', 'DRAFT');
     const c = await plan(day(1), 'DAY');
-    await workOrder(c, day(1), 'PLANNED');
+    await workOrder(c, day(1), 'PLANNED', { moldId: mold });
     const started = await plan(day(3), 'DAY');
     await workOrder(started, day(3), 'IN_PROGRESS');
+    // 다른 라인이 화요일 10~12시에 같은 금형을 쓴다 — A 가 화요일로 밀리면 겹친다. C 의 지금 자리(화요일)와는 같은 라인이라 보지 않는다.
+    const rivalPlan = await plan(day(1), 'DAY', 'CONFIRMED', otherLine);
+    const rival = await workOrder(rivalPlan, day(1), 'RELEASED', { lineId: otherLine, moldId: mold, from: '10:00:00', to: '12:00:00' });
     const before = await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: a } });
 
     const { body } = await preview(a, 1).expect(200);
@@ -104,7 +112,11 @@ describe('계획 밀기 미리 보기 (e2e)', () => {
     expect(body.plans[0]).toMatchObject({ workOrderCount: 1, releasedWorkOrderCount: 1, materialIssued: false, dueDate: day(1), dueDateExceeded: false });
     expect(body.plans[2]).toMatchObject({ dueDateExceeded: true });
     expect(body.stayed).toEqual([expect.objectContaining({ productionPlanId: Number(started), planDate: day(3), reasonCode: 'WORK_STARTED' })]);
-    expect(body.blockers).toEqual([expect.objectContaining({ productionPlanId: Number(c), code: 'LINE_SHIFT_OCCUPIED' })]);
+    const rivalNo = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: rival } })).work_order_no;
+    expect(body.blockers).toEqual([
+      expect.objectContaining({ productionPlanId: Number(c), code: 'LINE_SHIFT_OCCUPIED' }),
+      expect.objectContaining({ productionPlanId: Number(a), code: 'MOLD_DOUBLE_BOOKED', message: expect.stringContaining(rivalNo) }),
+    ]);
     expect(await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: a } })).toMatchObject({ plan_date: before.plan_date, version_no: before.version_no });
   });
 
