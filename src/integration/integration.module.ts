@@ -13,6 +13,7 @@ import {
 import { OutboundItemSettingController } from './outbound/outbound-item-setting.controller';
 import { OutboundItemSettingService } from './outbound/outbound-item-setting.service';
 import { IntegrationMessageService } from './message/integration-message.service';
+import { SendContentService } from './message/send-content.service';
 import { InterfaceDefinitionService } from './interface/interface-definition.service';
 
 /**
@@ -30,6 +31,7 @@ import { InterfaceDefinitionService } from './interface/interface-definition.ser
   providers: [
     InterfaceDefinitionService,
     IntegrationMessageService,
+    SendContentService,
     OutboundItemSettingService,
   ],
 })

@@ -64,6 +64,12 @@ export class IntegrationMessageController {
     return this.messages.get(messageId);
   }
 
+  @Get(':integrationMessageId/send-content')
+  @Contract('GET /integration/messages/{integrationMessageId}/send-content')
+  sendContent(@Param('integrationMessageId', ParseIntPipe) messageId: number): Promise<unknown> {
+    return this.messages.sendContent(messageId);
+  }
+
   @Post(':integrationMessageId\\:retry')
   @Contract('POST /integration/messages/{integrationMessageId}:retry')
   @HttpCode(HttpStatus.OK)
