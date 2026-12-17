@@ -1,8 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
-import { localDate } from '../production-plan/plan-window';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { filter } from '../../common/master';
 import { fgKey, resolveFgLocations } from '../../core/erp-warehouse/fg-location';
@@ -30,7 +28,7 @@ import {
   worklistStateSql,
 } from './production-order-worklist';
 import { MasterReason, masterReasonsByTarget } from '../production-plan/master-choice';
-import { workOrderBlock } from './order-plan-unconfirm.service';
+import { unconfirmBlock } from './order-plan-unconfirm.service';
 import { pairKey } from '../production-plan/resource-assign';
 import { productionOrderLinkCandidates } from '../../inventory/direct-registration/production-order-link-target';
 import {
@@ -131,24 +129,12 @@ export class ProductionOrderService {
     });
     if (!row) throw new NotFoundException('없는 ERP W/O 입니다.');
     const detail = await this.rowDetail(row, query);
-    const canUnconfirmPlans =
-      row.status_code !== 'CANCELLED' &&
-      row.linked_internal_order_id === null &&
-      await this.prisma.production_order.count({
-        where: {
-          production_order_id: id,
-          production_plan: {
-            some: { status_code: 'CONFIRMED' },
-            none: { status_code: 'CONFIRMED', created_automatically: true },
-          },
-        },
-      }) > 0 &&
-      await workOrderBlock(this.prisma, (await this.prisma.work_order.findMany({
-        where: { production_plan: { production_order_id: id } },
-        select: { work_order_id: true, status_code: true },
-      })).map((work) => ({ id: work.work_order_id, status: work.status_code }))) === null &&
-      !await isAutoWorkOrderPlant(this.prisma, row.plant_id, localDate(new Date(), row.plant.timezone_code));
-    return { ...detail, view: { ...detail.view, canUnconfirmPlans } };
+    const [plans, works] = await Promise.all([
+      this.prisma.production_plan.findMany({ where: { production_order_id: id, status_code: 'CONFIRMED' }, select: { created_automatically: true } }),
+      this.prisma.work_order.findMany({ where: { production_plan: { production_order_id: id } }, select: { work_order_id: true, status_code: true } }),
+    ]);
+    const unconfirmPlansBlock = await unconfirmBlock(this.prisma, row, plans, works.map((work) => ({ id: work.work_order_id, status: work.status_code })));
+    return { ...detail, view: { ...detail.view, unconfirmPlansBlock } };
   }
 
   /** 범위 밖이면 404 — 단건을 다루는 쓰기 진입점(`:auto-plan`·`:acknowledge`·`:resync`)이 멱등 처리보다 먼저 부른다. */

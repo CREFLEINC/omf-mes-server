@@ -20,16 +20,47 @@ const UNCONFIRMABLE = ['PLANNED', 'RELEASED', 'CANCELLED'];
 /** 편성 수정이 배포된 W/O 를 취소할 때 남기는 W/O 취소 사유. */
 const PLAN_CHANGE_REASON = 'PLAN_CHANGE';
 
-/** 이 W/O 들 때문에 편성 수정을 못 하면 그 문구 — 오더 상세의 `canUnconfirmPlans` 와 확정 취소가 같이 쓴다. */
-export async function workOrderBlock(
-  db: Pick<Prisma.TransactionClient, 'material_consumption'>,
+/** 편성 수정을 못 하는 까닭 — 계약 `ProductionOrder.unconfirmPlansBlock.code`. 여럿이면 이 순서에서 앞의 것이다. */
+const UNCONFIRM_BLOCK_MESSAGES = {
+  ORDER_CANCELLED: '취소된 ERP W/O 는 편성을 수정할 수 없습니다.',
+  INTERNAL_ORDER_LINKED: '내부 오더와 연결된 ERP W/O 는 편성을 수정할 수 없습니다.',
+  NO_CONFIRMED_PLAN: '편성을 수정할 확정 계획이 없습니다.',
+  AUTO_CREATED_PLAN: '자동으로 세운 확정 계획이 있어 편성을 수정할 수 없습니다.',
+  WORK_STARTED: '작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요.',
+  MATERIAL_INPUT: '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.',
+  AUTO_WORK_ORDER_PLANT: '자동 작업지시 공장의 ERP W/O 는 편성을 수정할 수 없습니다.',
+} as const;
+export type UnconfirmBlockCode = keyof typeof UNCONFIRM_BLOCK_MESSAGES | 'PERMISSION_DENIED';
+export interface UnconfirmBlock { code: UnconfirmBlockCode; message: string }
+
+/**
+ * 편성 수정을 못 하는 까닭 — 오더 상세(`unconfirmPlansBlock`)와 편성 수정의 400 이 같이 쓴다. 할 수 있으면 null.
+ * `plans` 는 그 오더의 확정 계획, `works` 는 그 오더 계획들의 W/O 전부다.
+ */
+export async function unconfirmBlock(
+  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'operation_policy'>,
+  order: { status_code: string; linked_internal_order_id: bigint | null; plant_id: bigint; plant: { timezone_code: string } },
+  plans: readonly { created_automatically: boolean }[],
   works: readonly { id: bigint; status: string }[],
-): Promise<string | null> {
-  if (works.some((work) => !UNCONFIRMABLE.includes(work.status))) {
-    return '작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요.';
-  }
-  const released = works.filter((work) => work.status === 'RELEASED').map((work) => work.id);
-  return await hasLiveInputs(db, released) ? '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.' : null;
+): Promise<UnconfirmBlock | null> {
+  const code = await blockCodeOf(db, order, plans, works);
+  return code === null ? null : { code, message: UNCONFIRM_BLOCK_MESSAGES[code] };
+}
+
+async function blockCodeOf(
+  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'operation_policy'>,
+  order: { status_code: string; linked_internal_order_id: bigint | null; plant_id: bigint; plant: { timezone_code: string } },
+  plans: readonly { created_automatically: boolean }[],
+  works: readonly { id: bigint; status: string }[],
+): Promise<keyof typeof UNCONFIRM_BLOCK_MESSAGES | null> {
+  if (order.status_code === 'CANCELLED') return 'ORDER_CANCELLED';
+  if (order.linked_internal_order_id !== null) return 'INTERNAL_ORDER_LINKED';
+  if (plans.length === 0) return 'NO_CONFIRMED_PLAN';
+  if (plans.some((plan) => plan.created_automatically)) return 'AUTO_CREATED_PLAN';
+  if (works.some((work) => !UNCONFIRMABLE.includes(work.status))) return 'WORK_STARTED';
+  if (await hasLiveInputs(db, works.filter((work) => work.status === 'RELEASED').map((work) => work.id))) return 'MATERIAL_INPUT';
+  if (await isAutoWorkOrderPlant(db, order.plant_id, localDate(new Date(), order.plant.timezone_code))) return 'AUTO_WORK_ORDER_PLANT';
+  return null;
 }
 
 @Injectable()
@@ -59,24 +90,15 @@ export class OrderPlanUnconfirmService {
       include: { plant: { select: { timezone_code: true } } },
     });
     if (!order) throw new NotFoundException('생산 오더를 찾을 수 없습니다.');
-    if (order.status_code === 'CANCELLED' || order.linked_internal_order_id !== null) {
-      blocked('취소되었거나 이미 연결된 ERP 원본 오더는 확정을 취소할 수 없습니다.');
-    }
     const plans = await tx.production_plan.findMany({ where: { production_order_id: orderId, status_code: 'CONFIRMED' } });
-    if (plans.length === 0) blocked('확정 취소할 생산계획이 없습니다.');
-    if (plans.some((plan) => plan.created_automatically) ||
-        await isAutoWorkOrderPlant(tx, order.plant_id, localDate(new Date(), order.plant.timezone_code))) {
-      blocked('자동 작업지시 처리 대상 오더는 확정을 취소할 수 없습니다.');
-    }
-
     // W/O 잠금이 투입 등록(W/O FOR SHARE)과 줄을 세운다 — 잠근 뒤 센 투입이 마지막이다.
     const orders = await tx.$queryRaw<{ id: bigint; status: string; planId: bigint }[]>`
       SELECT w.work_order_id AS id, w.status_code AS status, w.production_plan_id AS "planId"
       FROM production.work_order w JOIN planning.production_plan p USING (production_plan_id)
       WHERE p.production_order_id = ${orderId}
       ORDER BY w.work_order_id FOR UPDATE OF w`;
-    const block = await workOrderBlock(tx, orders);
-    if (block !== null) blocked(block);
+    const block = await unconfirmBlock(tx, order, plans, orders);
+    if (block !== null) blocked(block.message);
     const planIds = plans.map((plan) => plan.production_plan_id);
     const mine = orders.filter((work) => planIds.includes(work.planId));
     const plannedIds = mine.filter((work) => work.status === 'PLANNED').map((work) => work.id);
