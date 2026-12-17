@@ -4727,7 +4727,7 @@
      "quality"
     ],
     "summary": "생산 창고 OQC 판정 저장(POP)",
-    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다. 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
+    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다(보류 LOT 을 다시 판정할 때는 불량창고 재고도 든다). 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -11691,7 +11691,7 @@
      },
      "stocks": {
       "type": "array",
-      "description": "단말 공장의 제품 창고(불량창고 제외) 재고 — 창고마다 한 줄. 창고 이동 중인 재고는 뺀다.",
+      "description": "단말 공장의 제품 창고(불량창고 제외) 재고 — 창고마다 한 줄. 마지막 판정이 보류면 불량창고 재고도 든다(사용자 결정 2026-12-17). 창고 이동 중인 재고는 뺀다.",
       "items": {
        "type": "object",
        "properties": {
