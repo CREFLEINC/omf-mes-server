@@ -7158,6 +7158,511 @@
     "x-internal-note": "W-06-05 §8 미결 5(확장 열을 Rev 에 묶을지)가 열려 있다 — 묶기로 하면 이 문장을 되돌린다. 되돌릴 근거가 필요하면 「기간계가 작성중 BOM 을 보내는가」를 사람에게 묻는다."
    }
   },
+  "/quality/xrf-materials": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질(한도 묶음) 목록",
+    "description": "재질마다 원소별 상한(ppm)을 함께 내린다. 검사 기준 편집에서 XRF 항목의 재질을 고를 때도 읽는다 — 로그인만 본다. 재질 코드 순. 근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "재질 코드 · 이름 검색"
+     },
+     {
+      "name": "includeInactive",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/XrfMaterial"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질 등록",
+    "description": "한도는 1줄 이상. 근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/XrfMaterialWrite"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "등록됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/XrfMaterial"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-27",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quality/xrf-materials/{xrfMaterialId}": {
+   "parameters": [
+    {
+     "name": "xrfMaterialId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질 상세",
+    "description": "근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "상세",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/XrfMaterial"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 XRF 재질",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질 수정",
+    "description": "한도는 보낸 줄로 통째로 바꾼다. 바뀐 한도는 그 뒤 저장 · 확정하는 검사부터 쓰고, 이미 확정된 검사 결과의 원소 값은 그때 한도를 그대로 둔다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/XrfMaterialWrite"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "수정됨",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/XrfMaterial"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-27",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 XRF 재질",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "낙관적 잠금 충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quality/xrf-materials/{xrfMaterialId}:deactivate": {
+   "parameters": [
+    {
+     "name": "xrfMaterialId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질 사용 안 함",
+    "description": "쓰고 있는 검사 기준이 있어도 바꿀 수 있다. 사용 안 함인 재질은 새로 저장하는 검사 기준의 XRF 항목에서 고를 수 없다. 이미 저장된 기준과 검사는 그대로 이 재질의 한도를 쓴다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "바뀐 재질",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/XrfMaterial"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-27",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 XRF 재질",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "낙관적 잠금 충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/quality/xrf-materials/{xrfMaterialId}:activate": {
+   "parameters": [
+    {
+     "name": "xrfMaterialId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "XRF 재질 다시 사용",
+    "description": "물리 삭제를 두지 않으므로 되돌리는 경로가 이 하나다. 근거: 사용자 결정 2026-12-17(XRF 원소별 값 · W-06-27 「XRF 재질별 한도」)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "바뀐 재질",
+      "headers": {
+       "ETag": {
+        "description": "낙관적 잠금 토큰 — 이 행의 version_no. 다음 쓰기의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/XrfMaterial"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-27",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 XRF 재질",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "낙관적 잠금 충돌",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/inspection-plans": {
    "get": {
     "tags": [
@@ -23855,6 +24360,114 @@
      },
      "editability": {
       "$ref": "#/components/schemas/Editability"
+     }
+    }
+   },
+   "XrfMaterialLimit": {
+    "x-source-table": "quality.xrf_material_limit",
+    "type": "object",
+    "required": [
+     "elementCode",
+     "upperLimitPpm"
+    ],
+    "properties": {
+     "elementCode": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "원소 — 공통코드 `XRF_ELEMENT`(`GET /mdm/code-values?codeGroupCode=XRF_ELEMENT`)",
+      "example": "Cd"
+     },
+     "upperLimitPpm": {
+      "type": "number",
+      "minimum": 0,
+      "description": "상한(ppm). 이 값 이하이거나 ND 면 합격",
+      "example": 70
+     }
+    },
+    "description": "재질의 원소별 상한. 그 재질에서 재지 않는 원소는 줄이 없다"
+   },
+   "XrfMaterial": {
+    "x-source-table": "quality.xrf_material",
+    "type": "object",
+    "required": [
+     "xrfMaterialId",
+     "materialCode",
+     "materialName",
+     "nameVi",
+     "isActive",
+     "limits"
+    ],
+    "description": "XRF 재질(한도 묶음) — 전사 공통. 고객별로 더 엄격한 한도는 재질을 따로 만든다",
+    "properties": {
+     "xrfMaterialId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "materialCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "RESIN-PE"
+     },
+     "materialName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "수지 · PE"
+     },
+     "nameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "example": "Nhựa · PE"
+     },
+     "isActive": {
+      "type": "boolean"
+     },
+     "limits": {
+      "type": "array",
+      "description": "원소 코드의 공통코드 표시 순서",
+      "items": {
+       "$ref": "#/components/schemas/XrfMaterialLimit"
+      }
+     }
+    }
+   },
+   "XrfMaterialWrite": {
+    "type": "object",
+    "required": [
+     "materialCode",
+     "materialName",
+     "limits"
+    ],
+    "description": "XRF 재질 등록 · 수정. ⛔ 재질 코드가 겹치면 400 UNIQUE_VIOLATION(field: materialCode). 한도가 0줄 · 같은 원소 두 번 · 없는 원소 코드는 400(field: limits[i].elementCode)",
+    "properties": {
+     "materialCode": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "example": "RESIN-PE"
+     },
+     "materialName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "example": "수지 · PE"
+     },
+     "nameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "생략하면 등록은 비우고 수정은 그대로 둔다. null 이면 비운다"
+     },
+     "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "$ref": "#/components/schemas/XrfMaterialLimit"
+      }
      }
     }
    },
