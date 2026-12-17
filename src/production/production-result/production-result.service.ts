@@ -16,6 +16,7 @@ import {
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rework-source-lot';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
@@ -187,6 +188,10 @@ export class ProductionResultService {
     // 최종 마감된 W/O 는 그 문구가 먼저다(피처 017 FR-012) — 최종 마감 전이라도 마감된 W/O 는 받지 않는다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
     assertNotClosed(locked.status_code);
+    if (await keepsReworkSourceLot(tx, BigInt(body.workOrderId))) {
+      if (allocations.length > 0) throw one(field('lotAllocations', ERROR_CODE.INVALID, REWORK_KEEPS_LOT));
+      await assertReworkResultQty(tx, { workOrderId: BigInt(body.workOrderId), uomId: BigInt(body.uomId), quantities: prepared.quantities });
+    }
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
@@ -385,6 +390,7 @@ export class ProductionResultService {
   }
 }
 
+const REWORK_KEEPS_LOT = '재작업 실적은 원래 LOT 에 그대로 기록합니다 — 생산 LOT 을 고르지 않습니다.';
 const OTHER_WORK_ORDER_SESSION = '이 작업 세션은 이 W/O 의 세션이 아닙니다 — 실적 화면에서 W/O 를 다시 고른 뒤 다시 등록하세요.';
 
 /** 선택 FK — 본문의 `int64` 를 옮기되 없으면 칸 자체를 안 넣는다. */

@@ -11,7 +11,7 @@ import { fitLinesToPackage, settleFitToAllocation, shortageByLine } from '../../
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
 import { isLastOperation } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ISSUE_REGISTERED, MaterialIssueLine } from './material-issue';
+import { ISSUE_REGISTERED, MaterialIssueLine, REWORK_TYPE } from './material-issue';
 import { PqcRequestPlan, preparePqcRequest, writePqcRequest } from './work-order-pqc-request';
 import { MaterialUomConfirmation, saveEnteredConversions } from './release-materials';
 import { ReleasePlan, operationSettings, releasePlan } from './release-plan';
@@ -151,7 +151,8 @@ export class WorkOrderReleaseService {
         status_code: transition.to,
         released_at: new Date(),
         // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 소모를 대조한다(피처 020 FR-017a · R-4).
-        consumption_reconcile: true,
+        // 재작업 W/O 는 BOM 자재를 새로 쓰지 않아 대조할 기대 소모가 없다(사용자 결정 2026-12-17).
+        consumption_reconcile: plan.row.work_order_type_code !== REWORK_TYPE,
         // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 반제품 투입을 대조하고 옛 자동 연결을 하지 않는다(피처 018 R-3).
         wip_reconcile: true,
         // 재공창고가 있는 공장의 마지막 공정 W/O 는 실적이 재공에 재고를 잡는다 — 다시 배포하면 그때의 공장 설정을 따른다.

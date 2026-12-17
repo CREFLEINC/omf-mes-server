@@ -159,6 +159,7 @@ function stub(options: StubOptions = {}) {
       }))),
     },
     work_order: {
+      count: () => Promise.resolve(0),
       findUniqueOrThrow: () => Promise.resolve({ work_order_id: original.work_order_id, order_qty: new Prisma.Decimal(100), planned_end_at: null, completed_at: null }),
     },
     uom: { findUniqueOrThrow: () => Promise.resolve({ decimal_scale: options.decimalScale ?? 0 }) },

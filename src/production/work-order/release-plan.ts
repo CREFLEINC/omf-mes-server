@@ -15,6 +15,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { operationComponentWhere } from '../../core/bom';
 import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, skipsMaterialIssue } from './material-issue';
 import { MaterialUomConfirmation, ReleaseMaterials, releaseMaterials } from './release-materials';
+import { keepsReworkSourceLot } from './rework-source-lot';
 
 /** 배포가 읽는 W/O — 공장은 계획을 거쳐 «한 축»으로만 푼다(R-7). */
 const RELEASE_SELECT = {
@@ -57,6 +58,7 @@ export interface ReleasePlan {
   /** 공장·BOM 스냅샷의 단일 출처(R-7) — 400 을 먼저 걸러 non-null 로 좁혀 둔다. */
   plan: NonNullable<ReleaseRow['production_plan']>;
   /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
+  /** 선발행 LOT 마다의 수량. 원래 LOT 을 쓰는 재작업 W/O 는 비어 있다. */
   qtys: Prisma.Decimal[];
   businessDate: string;
   /** 공장 현지 오늘 — 품목 환산의 유효일이자 배포 때 넣은 환산의 시작일. */
@@ -135,7 +137,9 @@ export async function releasePlan(
   }
 
   // 채번보다 «앞»이다 — `lotSize ≤ 0` 이면 여기서 400 이 나고 번호를 안 뽑는다.
-  const qtys = slotQtys(row.order_qty, new Prisma.Decimal(lotSize));
+  const slots = slotQtys(row.order_qty, new Prisma.Decimal(lotSize));
+  const keepsSourceLot = await keepsReworkSourceLot(prisma, BigInt(workOrderId));
+  const qtys = keepsSourceLot ? [] : slots;
   const components = await bomComponents(prisma, row, plan.bom_id);
   const plantId = plan.production_order.plant_id;
   const plantToday = localDate(new Date(), plan.production_order.plant.timezone_code);
@@ -153,7 +157,7 @@ export async function releasePlan(
       : null;
 
   const inProcessLocationId =
-    plan.created_automatically || !(await isLastOperation(prisma, row.routing_operation)) ? null : await plantInProcessLocationId(prisma, plantId);
+    plan.created_automatically || keepsSourceLot || !(await isLastOperation(prisma, row.routing_operation)) ? null : await plantInProcessLocationId(prisma, plantId);
 
   return {
     row,
