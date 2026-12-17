@@ -65,6 +65,7 @@ describe('검사 결과 XRF 원소 값 (e2e)', () => {
 
     let [measurement] = await measurements(resultId);
     expect(measurement.judgmentCode).toBe('REJECTED');
+    expect(await summaryOf(resultId)).toMatchObject({ measuredCount: 1, unmeasuredCount: 0 });
     // 보낸 순서(Pb · Cd)가 아니라 원소 공통코드 순서(Cd · Pb)로 쌓인다.
     expect(measurement.xrf.elements).toEqual([
       { elementCode: 'Cd', notDetected: false, limitPpm: 5 },
@@ -78,6 +79,9 @@ describe('검사 결과 XRF 원소 값 (e2e)', () => {
       ['Cd', 'ACCEPTED'],
       ['Pb', 'REJECTED'],
     ]);
+
+    // 요약 — XRF 부위는 값 칸을 안 써도 측정이고, 한도를 넘은 원소가 규격 밖 값이다.
+    expect(await summaryOf(resultId)).toMatchObject({ measuredCount: 1, unmeasuredCount: 0, rejectedCount: 1, outOfSpecValues: ['Pb 150'], outOfSpecTotalCount: 1 });
 
     await put(resultId, 2, [xrf([{ elementCode: 'Pb', contentPpm: 100 }, { elementCode: 'Cd', contentPpm: 5 }], 'REJECTED')]).expect(200);
     [measurement] = await measurements(resultId);
@@ -235,6 +239,11 @@ describe('검사 결과 XRF 원소 값 (e2e)', () => {
     expect(validate(response.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
     return response.body.items;
+  }
+
+  async function summaryOf(resultId: number): Promise<Record<string, unknown>> {
+    const response = await request(app.getHttpServer()).get(`${RESULTS}/${resultId}/measurement-summary`).set('Cookie', cookie).expect(200);
+    return (response.body.items as { inspectionItemSpecId: number }[]).find((item) => item.inspectionItemSpecId === ids.xrfSpec) as Record<string, unknown>;
   }
 
   async function attachment(targetId: bigint): Promise<bigint> {
