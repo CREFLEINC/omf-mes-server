@@ -1163,6 +1163,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'PRODUCT_LOT_SPLIT', codeName: '생산 LOT 분리', order: 70 },
       // 재고 직접 등록이 만든 LOT — source_id 는 등록 기록(inventory.stock_direct_registration)이다(omf-all-around#376 · 마이그 20261202160000).
       { code: 'STOCK_DIRECT_REGISTRATION', codeName: '재고 직접 등록', order: 80 },
+      // 재작업에서 못 고친 수량을 떼어 낸 불량 LOT — source_id 는 생산 실적이다(마이그 20261217130000).
+      { code: 'REWORK_SPLIT', codeName: '재작업 불량 분리', order: 90 },
     ],
   },
   {
