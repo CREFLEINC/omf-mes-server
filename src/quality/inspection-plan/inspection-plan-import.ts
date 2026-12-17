@@ -44,6 +44,8 @@ const HEADERS: Record<string, readonly string[]> = {
   inspectionMethodCode: ['검사방법', 'inspectionmethodcode'],
   requiredFlag: ['필수', '필수여부', 'requiredflag'],
   automaticJudgment: ['자동판정', 'automaticjudgment'],
+  // 데이터유형 XRF 항목(부위)의 재질 코드(사용자 결정 2026-12-17).
+  xrfMaterialCode: ['xrf재질', 'xrfmaterialcode'],
 };
 
 /** 없으면 읽을 수 없는 열 — 기준을 가르고 항목을 세우는 최소한이다. */
@@ -91,6 +93,7 @@ export interface ImportRow {
     inspectionMethodCode: string | null;
     requiredFlag: boolean | null;
     automaticJudgment: boolean | null;
+    xrfMaterialCode: string | null;
   };
 }
 
@@ -156,6 +159,7 @@ export async function parseInspectionPlanWorkbook(buffer: Buffer): Promise<Impor
       inspectionMethodCode: upper(cell(cells, 'inspectionMethodCode')),
       requiredFlag: flag(cell(cells, 'requiredFlag')),
       automaticJudgment: flag(cell(cells, 'automaticJudgment')),
+      xrfMaterialCode: text(cell(cells, 'xrfMaterialCode')),
     },
   }));
   // 엑셀은 아래가 비어 있는 채로 저장되는 일이 흔하다 — 빈 행은 실패가 아니라 없는 행이다.

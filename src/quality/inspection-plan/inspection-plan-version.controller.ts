@@ -98,7 +98,7 @@ export class InspectionPlanVersionController {
     @Req() request: Request,
     @Param('inspectionPlanVersionId', ParseIntPipe) versionId: number,
   ): Promise<unknown> {
-    return { items: await this.versions.listItems(versionId, currentTerminalQualityReadScope(request)) };
+    return { items: await this.versions.withXrf(await this.versions.listItems(versionId, currentTerminalQualityReadScope(request))) };
   }
 
   @Put(':inspectionPlanVersionId/items')
@@ -110,7 +110,7 @@ export class InspectionPlanVersionController {
   ): Promise<unknown> {
     // ⚠ 「컬렉션 전체 치환이라 IfMatchVersion 을 쓰지 않는다 — 409 는 없다」(계약).
     return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => ({
-      items: await this.versions.replaceItems(versionId, body.items, actorOf(request)),
+      items: await this.versions.withXrf(await this.versions.replaceItems(versionId, body.items, actorOf(request))),
     }));
   }
 

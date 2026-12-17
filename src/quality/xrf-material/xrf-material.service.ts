@@ -44,7 +44,7 @@ export class XrfMaterialService {
     const [rows, total, order] = await Promise.all([
       this.prisma.xrf_material.findMany({ where, include: WITH_LIMITS, orderBy: { material_code: 'asc' }, skip: page.skip, take: page.take }),
       this.prisma.xrf_material.count({ where }),
-      this.elementOrder(),
+      elementRank(this.prisma),
     ]);
     return pagedResponse(rows.map((row) => view(row, order)), total, page);
   }
@@ -52,7 +52,7 @@ export class XrfMaterialService {
   async get(xrfMaterialId: number): Promise<{ xrfMaterial: XrfMaterialView; versionNo: number }> {
     const row = await this.prisma.xrf_material.findUnique({ where: { xrf_material_id: xrfMaterialId }, include: WITH_LIMITS });
     if (row === null) throw new NotFoundException('없는 XRF 재질입니다.');
-    return { xrfMaterial: view(row, await this.elementOrder()), versionNo: row.version_no };
+    return { xrfMaterial: view(row, await elementRank(this.prisma)), versionNo: row.version_no };
   }
 
   async create(input: XrfMaterialWrite, appUserId: number | undefined): Promise<XrfMaterialView> {
@@ -127,15 +127,6 @@ export class XrfMaterialService {
     // 코드 유일은 표의 유일 제약이 400 UNIQUE_VIOLATION(field: materialCode)으로 돌려준다(prisma-error.ts).
   }
 
-  /** 원소는 공통코드 표시 순서로 내린다 — 화면 원소 표의 줄 순서다. */
-  private async elementOrder(): Promise<Map<string, number>> {
-    const rows = await this.prisma.code_value.findMany({
-      where: { code_group: { group_code: XRF_ELEMENT_GROUP } },
-      select: { code: true, display_order: true },
-    });
-    return new Map(rows.map((row) => [row.code, row.display_order ?? Number.MAX_SAFE_INTEGER]));
-  }
-
   /** 0행이 「없다」인지 「낡았다」인지 가른다 — 404 와 409 가 갈린다. */
   private async assertExists(xrfMaterialId: number, count: number): Promise<void> {
     if (count > 0) return;
@@ -162,16 +153,33 @@ function limitRows(limits: readonly XrfMaterialLimitInput[]): { element_code: st
   return limits.map((limit) => ({ element_code: limit.elementCode, upper_limit_ppm: limit.upperLimitPpm }));
 }
 
-function view(row: MaterialRow, order: Map<string, number>): XrfMaterialView {
-  const rank = (code: string) => order.get(code) ?? Number.MAX_SAFE_INTEGER;
+/** 원소 코드 → 공통코드 표시 순서. 화면 원소 표의 줄 순서다. */
+export async function elementRank(prisma: Pick<Prisma.TransactionClient, 'code_value'>): Promise<Map<string, number>> {
+  const rows = await prisma.code_value.findMany({
+    where: { code_group: { group_code: XRF_ELEMENT_GROUP } },
+    select: { code: true, display_order: true },
+  });
+  return new Map(rows.map((row) => [row.code, row.display_order ?? Number.MAX_SAFE_INTEGER]));
+}
+
+/** 한도 줄을 원소 순서로 — 재질 화면과 검사 기준 항목 응답이 같이 쓴다. */
+export function sortedLimits(
+  rows: readonly { element_code: string; upper_limit_ppm: Prisma.Decimal }[],
+  rank: ReadonlyMap<string, number>,
+): { elementCode: string; upperLimitPpm: number }[] {
+  const order = (code: string) => rank.get(code) ?? Number.MAX_SAFE_INTEGER;
+  return [...rows]
+    .sort((a, b) => order(a.element_code) - order(b.element_code) || a.element_code.localeCompare(b.element_code))
+    .map((limit) => ({ elementCode: limit.element_code, upperLimitPpm: Number(limit.upper_limit_ppm) }));
+}
+
+function view(row: MaterialRow, rank: ReadonlyMap<string, number>): XrfMaterialView {
   return {
     xrfMaterialId: Number(row.xrf_material_id),
     materialCode: row.material_code,
     materialName: row.material_name,
     nameVi: row.name_vi,
     isActive: row.is_active,
-    limits: [...row.xrf_material_limit]
-      .sort((a, b) => rank(a.element_code) - rank(b.element_code) || a.element_code.localeCompare(b.element_code))
-      .map((limit) => ({ elementCode: limit.element_code, upperLimitPpm: Number(limit.upper_limit_ppm) })),
+    limits: sortedLimits(row.xrf_material_limit, rank),
   };
 }

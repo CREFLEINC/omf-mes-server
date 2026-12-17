@@ -191,6 +191,7 @@ export class InspectionPlanImportService {
         // 비우면 화면의 항목 추가와 같은 기본값(DB 기본값)이다.
         requiredFlag: item.requiredFlag ?? true,
         automaticJudgment: item.automaticJudgment ?? true,
+        xrfMaterialId: await this.xrfMaterialIdOf(row, item.xrfMaterialCode),
       });
     }
     return items;
@@ -208,6 +209,13 @@ export class InspectionPlanImportService {
       throw new ContractException(HttpStatus.BAD_REQUEST, [fail(row, field, ERROR_CODE.INVALID, `없는 코드입니다: ${code}`)]);
     }
     return Number(found);
+  }
+
+  private async xrfMaterialIdOf(row: ImportRow, code: string | null): Promise<number | null> {
+    if (code === null) return null;
+    const found = await this.prisma.xrf_material.findUnique({ where: { material_code: code }, select: { xrf_material_id: true } });
+    if (found === null) throw new ContractException(HttpStatus.BAD_REQUEST, [fail(row, 'xrfMaterialCode', ERROR_CODE.INVALID, `없는 코드입니다: ${code}`)]);
+    return Number(found.xrf_material_id);
   }
 
   /** 공정 코드는 공장 안에서만 유일하다(사용자 결정 2026-12-16) — 검사 기준에는 공장이 없어 두 공장에 같은 코드가 있으면 고를 수 없다. */

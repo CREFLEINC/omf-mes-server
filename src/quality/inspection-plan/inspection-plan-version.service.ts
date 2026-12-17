@@ -21,6 +21,7 @@ import { siteToday } from '../../planning/routing/routing.service';
 import { PlanDefectCodeView, readPlanDefectCodes } from './inspection-plan-defect-codes';
 import { copyVersionAttachments, dropVersionAttachments } from './inspection-plan-drawing';
 import { changedFields, itemChanges, recordPlanVersionAudit } from './inspection-plan-version-audit';
+import { NO_XRF, XrfItemView, assertXrfItems, xrfItemViews, xrfMaterialColumn } from './inspection-item-xrf';
 
 /** `quality.inspection_plan_version` 을 FK 로 가리키는 자리 전부. e2e 가 대조한다. */
 export const PLAN_VERSION_REFERRERS: readonly Referrer[] = [
@@ -105,6 +106,8 @@ interface ItemSpecView {
   defaultInspectionEquipmentId: number | null;
   requiredFlag: boolean;
   automaticJudgment: boolean;
+  /** XRF 항목(부위)의 재질 — 응답은 `withXrf` 가 이름 · 한도를 붙인다(사용자 결정 2026-12-17). */
+  xrfMaterialId: number | null;
 }
 
 export interface ItemSpecUpsert {
@@ -127,6 +130,7 @@ export interface ItemSpecUpsert {
   defaultInspectionEquipmentId?: number | null;
   requiredFlag: boolean;
   automaticJudgment: boolean;
+  xrfMaterialId?: number | null;
 }
 
 type VersionRow = Prisma.inspection_plan_versionGetPayload<object>;
@@ -299,6 +303,7 @@ export class InspectionPlanVersionService {
     assertItemShape(versionId, items, known);
     if (!options.allowNumericWithoutUom) assertNumericUom(items);
     await this.assertItemTargets(items);
+    await assertXrfItems(this.prisma, items);
 
     const keep = new Set(
       items.map((item) => item.inspectionItemSpecId).filter((id): id is number => id !== undefined),
@@ -587,6 +592,12 @@ export class InspectionPlanVersionService {
     });
   }
 
+  /** 응답에 재질 코드 · 이름 · «지금» 한도를 붙인다. 감사 · 복사가 쓰는 항목 모양에는 넣지 않는다. */
+  async withXrf(items: ItemSpecView[]): Promise<(ItemSpecView & XrfItemView)[]> {
+    const views = await xrfItemViews(this.prisma, items.map((item) => item.xrfMaterialId));
+    return items.map((item) => ({ ...item, ...(item.xrfMaterialId === null ? NO_XRF : (views.get(item.xrfMaterialId) ?? NO_XRF)) }));
+  }
+
   // ── 읽기·검사 ───────────────────────────────────────────────────────────
 
   private async readItems(versionId: number): Promise<ItemSpecView[]> {
@@ -848,6 +859,7 @@ function itemData(
     ...optional('acceptance_number', item.acceptanceNumber),
     ...optional('inspection_method_code', item.inspectionMethodCode),
     ...optional('default_inspection_equipment_id', item.defaultInspectionEquipmentId),
+    ...xrfMaterialColumn(item),
   };
 }
 
@@ -873,6 +885,7 @@ function specData(item: SpecRow): Omit<
     default_inspection_equipment_id: item.default_inspection_equipment_id,
     required_flag: item.required_flag,
     automatic_judgment: item.automatic_judgment,
+    xrf_material_id: item.xrf_material_id,
   };
 }
 
@@ -991,6 +1004,7 @@ function itemView(row: SpecRow): ItemSpecView {
         : Number(row.default_inspection_equipment_id),
     requiredFlag: row.required_flag,
     automaticJudgment: row.automatic_judgment,
+    xrfMaterialId: row.xrf_material_id === null ? null : Number(row.xrf_material_id),
   };
 }
 
