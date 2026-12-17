@@ -210,6 +210,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /quality/oqc-lots/{lotNo}': ['W-04-03'],
   // 생산 창고 OQC(사용자 결정 2026-12-16) — POP 단말만 쓴다. 계정 세션은 서비스가 403 으로 막는다.
   'GET /quality/lot-oqc-inspections:lookup': ['P-04-11'],
+  'POST /quality/lot-oqc-inspections': ['P-04-11'],
   // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)이 재설계로 이 경로로 옮겨 간다. 기존 구독
   // 경로를 대신하는 같은 화면의 조회·저장·수신자 후보다(omf-all-around#160 · 장부 P-92).
   'GET /app/notification-settings': ['W-CO-11'],
