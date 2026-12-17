@@ -356,6 +356,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /planning/production-orders': ['W-02-01'],
   'POST /planning/production-orders/{productionOrderId}:unconfirm-plans': ['W-02-02'],
   'POST /planning/production-orders/internal': ['W-02-01'],
+  // ERP W/O 엑셀 업로드(사용자 결정 2026-12-17) — ERP W/O 목록 화면에서 올린다.
+  'POST /planning/production-order-imports:validate': ['W-02-01'],
+  'POST /planning/production-order-imports': ['W-02-01'],
   'GET /planning/production-orders/{productionOrderId}/erp-link': ['W-02-02'],
   'POST /planning/production-orders/{productionOrderId}/erp-link': ['W-02-02'],
   'POST /planning/production-orders/{productionOrderId}/erp-link/receipts': ['W-02-02'],
