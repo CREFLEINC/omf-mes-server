@@ -2,10 +2,9 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import type { Prisma } from '@prisma/client';
-import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
-import { CONSUMPTION_STATUS } from '../../production/material-consumption/material-consumption.constants';
 import { lockEquipmentOccupancy } from '../../production/work-order/equipment-occupancy';
+import { hasLiveInputs } from '../../production/work-order/live-inputs';
 import { WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
@@ -30,11 +29,7 @@ export async function workOrderBlock(
     return '작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요.';
   }
   const released = works.filter((work) => work.status === 'RELEASED').map((work) => work.id);
-  if (released.length === 0) return null;
-  const inputs = await db.material_consumption.count({
-    where: { work_order_id: { in: released }, status_code: CONSUMPTION_STATUS, NOT: { consumption_type_code: CONSUMPTION_TYPE_CANCEL } },
-  });
-  return inputs > 0 ? '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.' : null;
+  return await hasLiveInputs(db, released) ? '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.' : null;
 }
 
 @Injectable()

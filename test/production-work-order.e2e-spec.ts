@@ -1324,6 +1324,17 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
      * 아직 없다. 상태만 손으로 바꾸므로 `version_no` 는 배포가 올린 2 그대로다.
      */
     async function closable(lotSize = 100, goodQty?: number): Promise<number> {
+      const workOrderId = await released(lotSize);
+      await prisma.work_order.update({
+        where: { work_order_id: BigInt(workOrderId) },
+        data: { status_code: 'IN_PROGRESS' },
+      });
+      if (goodQty !== undefined) await result(workOrderId, goodQty);
+      return workOrderId;
+    }
+
+    /** 배포까지만 — 관리웹 취소는 작업 시작 뒤를 막는다(사용자 결정 2026-12-17). */
+    async function released(lotSize = 100): Promise<number> {
       const row = await prisma.work_order.create({
         data: {
           work_order_no: `${PREFIX}-WOC${++seq}`,
@@ -1348,11 +1359,6 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         .set('If-Match', '1')
         .send({ lotSize })
         .expect(200);
-      await prisma.work_order.update({
-        where: { work_order_id: row.work_order_id },
-        data: { status_code: 'IN_PROGRESS' },
-      });
-      if (goodQty !== undefined) await result(workOrderId, goodQty);
       return workOrderId;
     }
 
@@ -1761,7 +1767,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     });
 
     it('취소 — 슬롯 전건이 `VOIDED` 이고 이력에 L3 가 찍힌다', async () => {
-      const workOrderId = await closable(50);
+      const workOrderId = await released(50);
       const before = await slots(workOrderId);
       // 첫 슬롯을 활성으로 옮겨 둔다 — 마감의 집합(`WAITING` 만)보다 넓은지 가르는 자리다.
       await prisma.lot.update({
@@ -1786,7 +1792,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     });
 
     it('취소 — 이미 발행된 출고요청은 그대로 남는다(문의 038)', async () => {
-      const workOrderId = await closable(100);
+      const workOrderId = await released(100);
 
       await call('cancel', workOrderId, { reasonCode: 'CUSTOMER_ORDER_CHANGE' }).expect(200);
 
@@ -1833,7 +1839,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     });
 
     it('취소 — If-Match 가 없으면 400, 낡으면 409 다', async () => {
-      const workOrderId = await closable(100);
+      const workOrderId = await released(100);
 
       const missing = await request(app.getHttpServer())
         .post(`${base}/${workOrderId}:cancel`)
