@@ -13,6 +13,8 @@ import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspectio
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
 import { ManualLinkView, manualLinkViews, manualRequestDetail } from './manual-request-detail';
+import { oqcClearedRequestIds } from './oqc-cleared-requests';
+import { OQC } from './oqc-lot-result';
 import { OqcRequestDetailView, OqcRequestSummary, oqcListSummaries, oqcRequestDetail } from './oqc-request-detail';
 
 /** 조회 2건(I-19 PR ②). */
@@ -285,5 +287,8 @@ export async function inspectionRequestListWhere(
 ): Promise<Prisma.inspection_requestWhereInput> {
   const where = buildWhere(query);
   if (query.overallJudgmentCode !== undefined) where.AND = [...(where.AND as Prisma.inspection_requestWhereInput[]), await judgmentWhere(prisma, query.overallJudgmentCode)];
+  if (query.pendingOnly === true && query.inspectionTypeCode === OQC) {
+    where.AND = [...(where.AND as Prisma.inspection_requestWhereInput[]), { inspection_request_id: { notIn: await oqcClearedRequestIds(prisma) } }];
+  }
   return scope === undefined ? where : { AND: [where, await terminalInspectionRequestWhere(prisma, scope)] };
 }

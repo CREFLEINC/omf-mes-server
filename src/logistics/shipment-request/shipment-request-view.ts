@@ -361,7 +361,7 @@ export function shipmentRequestView(
   const inspectionLines: ShipmentInspectionLine[] = lines.map(({ line, picks }) => ({
     shipmentRequestId: row.shipment_request_id,
     shippingInspectionRequired: line.shipping_inspection_required,
-    lotIds: picks.flatMap((pick) => (pick.lot_id === null ? [] : [pick.lot_id])),
+    lotIds: picks.flatMap((pick) => (pick.lot_id === null || pick.reserved_qty.equals(pick.released_qty) ? [] : [pick.lot_id])),
   }));
 
   return omitEmpty({

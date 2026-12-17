@@ -16,7 +16,7 @@ export type ShippingInspectionStatusCode = 'NOT_REQUIRED' | 'PENDING' | 'PASSED'
 
 /** 03 품질 `inspection_result` × `inspection_request` 한 줄. */
 export interface OqcInspectionRow {
-  inspectionRequestId: bigint | number;
+  inspectionRequestId: bigint | number | string;
   inspectionTypeCode: string;
   targetTypeCode: string;
   targetId: bigint | number;
@@ -43,7 +43,7 @@ const SKIPPED = 'SKIPPED';
 const LOT = 'LOT';
 const SHIPMENT_REQUEST = 'SHIPMENT_REQUEST';
 
-const key = (value: bigint | number): string => String(value);
+const key = (value: bigint | number | string): string => String(value);
 
 /**
  * 이 의뢰가 이 라인을 겨누는가. ⭐ 헤더 갈래에서 `lot_id` 를 **버리지 않는다**(R-5) — 버리면
@@ -57,8 +57,9 @@ function targetsLine(row: OqcInspectionRow, line: ShipmentInspectionLine, lots: 
 }
 
 /**
- * 라인 하나의 검사 상태. 모집단 0건 → `PENDING` · `REJECTED` 하나라도 → `REJECTED` ·
- * `HELD` 하나라도 → `HELD` · 그 밖(전건 `ACCEPTED`) → `PASSED`.
+ * 라인 하나의 검사 상태. 이 지시서의 결과가 있으면 그것만 본다 — `REJECTED` 하나라도 → `REJECTED` · `HELD` 하나라도 → `HELD` ·
+ * 전건 `ACCEPTED` → `PASSED`. 없으면 생산 창고 OQC 를 보는데(사용자 결정 2026-12-16), 그쪽은 LOT 마다 판정이라 이 라인의
+ * LOT 이 «모두» 합격이어야 `PASSED` 다. 둘 다 없으면 `PENDING`.
  * ⭐ 회차는 **그 의뢰의 CONFIRMED 최대 회차**만 센다 — 재검사가 뒤집은 판정을 구회차가 되살린다.
  */
 export function lineInspectionStatus(line: ShipmentInspectionLine, rows: OqcInspectionRow[]): ShippingInspectionStatusCode {
@@ -75,11 +76,14 @@ export function lineInspectionStatus(line: ShipmentInspectionLine, rows: OqcInsp
     const round = latest.get(key(row.inspectionRequestId));
     if (round === undefined || row.inspectionRound > round) latest.set(key(row.inspectionRequestId), row.inspectionRound);
   }
-  const counted = confirmed.filter((row) => row.inspectionRound === latest.get(key(row.inspectionRequestId)));
-  if (counted.length === 0) return 'PENDING';
+  const last = confirmed.filter((row) => row.inspectionRound === latest.get(key(row.inspectionRequestId)));
+  const ofRequest = last.filter((row) => row.targetTypeCode === SHIPMENT_REQUEST);
+  const counted = ofRequest.length > 0 ? ofRequest : last;
   if (counted.some((row) => row.overallJudgmentCode === 'REJECTED')) return 'REJECTED';
   if (counted.some((row) => row.overallJudgmentCode === 'HELD')) return 'HELD';
-  return 'PASSED';
+  if (ofRequest.length > 0) return 'PASSED';
+  const accepted = new Set(counted.map((row) => key(row.lotId ?? row.targetId)));
+  return lots.size > 0 && [...lots].every((lot) => accepted.has(lot)) ? 'PASSED' : 'PENDING';
 }
 
 /** 생략(SKIPPED)된 OQC 의뢰 한 줄 — `inspection_request` 의 칸만 읽는다. */

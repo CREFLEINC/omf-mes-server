@@ -111,7 +111,7 @@ describe('lineInspectionStatus — 모집단을 좁히는 셋(I-20 ①c · I-21 
   it('⭐ DRAFT 결과는 세지 않는다 — 미확정 판정이 롤업에 새면 안 된다', () => {
     // 확정 합격 + 미확정 불합격 → 합격이다.
     const rows = [row({ inspectionRound: 1 }), row({ inspectionRound: 2, statusCode: 'DRAFT', overallJudgmentCode: 'REJECTED' })];
-    expect(lineInspectionStatus(srLine(), rows)).toBe('PASSED');
+    expect(lineInspectionStatus(srLine({ lotIds: [LOT_A] }), rows)).toBe('PASSED');
     // DRAFT 뿐이면 아직 결과가 «없는» 것이다.
     expect(lineInspectionStatus(srLine(), [row({ statusCode: 'DRAFT', overallJudgmentCode: 'REJECTED' })])).toBe('PENDING');
   });
@@ -121,7 +121,7 @@ describe('lineInspectionStatus — 모집단을 좁히는 셋(I-20 ①c · I-21 
       row({ inspectionRound: 1, overallJudgmentCode: 'REJECTED' }),
       row({ inspectionRound: 2, overallJudgmentCode: 'ACCEPTED' }),
     ];
-    expect(lineInspectionStatus(srLine(), reinspected)).toBe('PASSED');
+    expect(lineInspectionStatus(srLine({ lotIds: [LOT_A] }), reinspected)).toBe('PASSED');
     // 뒤집힌 방향도 잠근다 — 1회차 합격 → 2회차 불합격이면 불합격이다.
     expect(
       lineInspectionStatus(srLine(), [row({ inspectionRound: 1 }), row({ inspectionRound: 2, overallJudgmentCode: 'REJECTED' })]),
@@ -159,7 +159,25 @@ describe('oqcPassed — 라인 검사와 «같은 함수»다(R-10)', () => {
     expect(oqcPassed(srLine(), [])).toBe(false);
     expect(oqcPassed(srLine(), [row({ overallJudgmentCode: 'HELD' })])).toBe(false);
     expect(oqcPassed(srLine(), [row({ overallJudgmentCode: 'REJECTED' })])).toBe(false);
-    expect(oqcPassed(srLine(), [row()])).toBe(true);
+    expect(oqcPassed(srLine({ lotIds: [LOT_A] }), [row()])).toBe(true);
+  });
+});
+
+describe('생산 창고 OQC(LOT 대상) — 이 지시서의 결과가 없을 때만, LOT 이 모두 합격이어야 통과다', () => {
+  it('LOT 하나만 미리 합격했으면 PENDING 이다 — 검사하지 않은 LOT 이 라벨까지 나가지 않는다', () => {
+    expect(lineInspectionStatus(srLine(), [row({ targetId: LOT_A })])).toBe('PENDING');
+    expect(oqcPassed(srLine(), [row({ targetId: LOT_A })])).toBe(false);
+  });
+
+  it('아직 피킹한 LOT 이 없으면 PENDING 이다', () => {
+    expect(lineInspectionStatus(srLine({ lotIds: [] }), [])).toBe('PENDING');
+  });
+
+  it('이 지시서의 결과가 있으면 미리 한 판정보다 우선한다', () => {
+    const rejectedBefore = row({ overallJudgmentCode: 'REJECTED' });
+    expect(lineInspectionStatus(srLine(), [rejectedBefore, headerRow()])).toBe('PASSED');
+    const acceptedBefore = [row(), row({ inspectionRequestId: 9002, targetId: LOT_B })];
+    expect(lineInspectionStatus(srLine(), [...acceptedBefore, headerRow({ overallJudgmentCode: 'REJECTED' })])).toBe('REJECTED');
   });
 });
 
