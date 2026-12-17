@@ -13,12 +13,12 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { IF_OTHER_ISSUE } from '../src/core/outbox';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { StockMoveService } from '../src/integration/tracking-system/stock-move.service';
 import { SYSTEM_WORKER_NO } from '../src/integration/tracking-system/tracking-production';
 import { WorkOrderCloseReport, WorkOrderCloseReportService } from '../src/integration/tracking-system/work-order-close-report.service';
-import { IF_OTHER_ISSUE } from '../src/core/outbox';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { finalClosePreview } from '../src/production/work-order/final-close-preview';
 import { WorkOrderAutoFinalizeRunner } from '../src/production/work-order/work-order-auto-finalize.runner';
