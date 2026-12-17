@@ -4486,7 +4486,7 @@
     ],
     "summary": "생산 실적 등록",
     "x-server-note": "⭐ workSessionId 는 그 W/O 의 세션이어야 한다 — 다른 W/O 세션이면 400 workSessionId INVALID 「이 작업 세션은 이 W/O 의 세션이 아닙니다 — 실적 화면에서 W/O 를 다시 고른 뒤 다시 등록하세요.」. 세션의 열림 여부는 보지 않는다 — 오프라인 큐에 쌓인 실적이 그사이 강제 종료된 세션을 실어도 받는다. 장부 P-114",
-    "description": "다섯 수량을 그대로 받는다. OQC 불합격에서 난 재작업 W/O 의 실적은 원래 LOT 에 그대로 남는다 — LOT 배분을 받지 않고 재고도 움직이지 않으며, 실적 합(다섯 수량)은 W/O 수량을 넘지 못한다(사용자 결정 2026-12-17). 오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9). ⛔ 오프라인일 때는 이 오퍼레이션이 호출되지 않는다 — 셸의 outbox 가 들고 있다가 연결되면 그때 보낸다. 그래서 서버 응답은 온라인일 때의 것 하나뿐이다. 미확정 표식은 셸이 붙인다(공유계약 C-7 — 화면 조항). 재공 자동 차감(사용자 결정 2026-12-09): 자재 투입 스캔을 쓰지 않는 공정의 W/O 는 실적을 받을 때 서버가 재공의 BOM 자재를 실적 합에 맞춰 뺀다 — 품목마다 기대 소모(BOM × 실적 합)에서 이미 재공에서 받은 양을 뺀 만큼, 정상 상태의 생산 LOT 을 먼저 만든 것부터. 투입 기록(consumptionTypeCode IN_PROCESS_AUTO · 번호 = 실적 번호-A순번)과 재공 차감 원장(IN_PROCESS_INPUT)이 남는다. 재공에 모자라면 있는 만큼만 빼고 실적은 받는다(모자란 양은 최종 마감 대조가 부족으로 막는다). 이 W/O 로 출고된 품목과 추적 시스템 연동 W/O 는 빼지 않는다. 어느 LOT 을 실제로 썼는지는 서버가 고른 것이라 추정이다 — 계보는 출고 순서 방식(FINAL_CLOSE_ISSUE_ORDER)으로 선다. 근거: P-02-04 §5",
+    "description": "다섯 수량을 그대로 받는다. OQC 불합격에서 난 재작업 W/O 의 실적은 원래 LOT 에 그대로 남는다 — LOT 배분을 받지 않고 양품은 재고를 움직이지 않으며, 불량·보류·폐기 수량은 새 불량 LOT 으로 나뉘고(응답 reworkSplit) 실적 합(다섯 수량)은 W/O 수량을 넘지 못한다(사용자 결정 2026-12-17). 오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9). ⛔ 오프라인일 때는 이 오퍼레이션이 호출되지 않는다 — 셸의 outbox 가 들고 있다가 연결되면 그때 보낸다. 그래서 서버 응답은 온라인일 때의 것 하나뿐이다. 미확정 표식은 셸이 붙인다(공유계약 C-7 — 화면 조항). 재공 자동 차감(사용자 결정 2026-12-09): 자재 투입 스캔을 쓰지 않는 공정의 W/O 는 실적을 받을 때 서버가 재공의 BOM 자재를 실적 합에 맞춰 뺀다 — 품목마다 기대 소모(BOM × 실적 합)에서 이미 재공에서 받은 양을 뺀 만큼, 정상 상태의 생산 LOT 을 먼저 만든 것부터. 투입 기록(consumptionTypeCode IN_PROCESS_AUTO · 번호 = 실적 번호-A순번)과 재공 차감 원장(IN_PROCESS_INPUT)이 남는다. 재공에 모자라면 있는 만큼만 빼고 실적은 받는다(모자란 양은 최종 마감 대조가 부족으로 막는다). 이 W/O 로 출고된 품목과 추적 시스템 연동 W/O 는 빼지 않는다. 어느 LOT 을 실제로 썼는지는 서버가 고른 것이라 추정이다 — 계보는 출고 순서 방식(FINAL_CLOSE_ISSUE_ORDER)으로 선다. 근거: P-02-04 §5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -4525,7 +4525,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 · OQC 불합격에서 난 재작업 W/O 면 lotAllocations 를 보냈을 때 { field: lotAllocations, code: INVALID }, 단위가 W/O 와 다르면 { field: uomId, code: INVALID }, 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말도 같은 400 이다 — 단말 범위 검사는 자기 공장·공정 매핑의 마감 W/O 를 통과시킨다(401 은 인증 실패라 쓰지 않는다).",
+      "description": "검증 실패. 고쳐야 풀린다 · OQC 불합격에서 난 재작업 W/O 면 lotAllocations 를 보냈을 때 { field: lotAllocations, code: INVALID }, 단위가 W/O 와 다르면 { field: uomId, code: INVALID }, 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말도 같은 400 이다 — 단말 범위 검사는 자기 공장·공정 매핑의 마감 W/O 를 통과시킨다(401 은 인증 실패라 쓰지 않는다). · OQC 불합격에서 난 재작업 W/O 인데 원래 LOT 의 재고가 이동 중이라 불량 수량을 나눌 수 없으면 { scope: screen, code: STATE_LOCKED }",
       "content": {
        "application/json": {
         "schema": {
@@ -4678,7 +4678,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 · reasonCode 가 PRODUCTION_RESULT_CORRECT_REASON 에 없으면 { field: reasonCode, code: INVALID } · reasonCode=OTHER 인데 note 가 비면 { field: note, code: REQUIRED } · X-Worker-No 가 없으면 { field: X-Worker-No, code: REQUIRED } · 최종 마감된 W/O 면 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」 · 마감(:close)된 W/O 면 { scope: screen, code: STATE_LOCKED } 「이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.」 · OQC 불합격에서 난 재작업 W/O 의 정정 뒤 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) · 이미 정정된 실적이면 { scope: screen, code: STATE_LOCKED } · lotId 규칙(아래 ProductionResultCorrect.lotId) — REQUIRED·INVALID·STATE_LOCKED { field: lotId } · 수량이 바뀌는 LOT 에 이력이 있으면 { scope: screen, code: STATE_LOCKED } 「이 LOT은 이미 ○○되어 수량을 정정할 수 없습니다. ○○를 취소한 뒤 정정해 주세요.」 — ○○ 는 출하(취소 안 된 출하 배분)·제품 분리·입고(취소 안 된 입고)·다음 공정 투입(정정 반영 투입) 중 앞선 것이고 조사는 이력마다 「출하를·제품 분리를·입고를·다음 공정 투입을」이다. 양품이 그대로인 정정(사유만·불량만)은 지금 배분을 그대로 옮겨 LOT 수량이 그대로라 이 검사를 받지 않는다.",
+      "description": "검증 실패. 고쳐야 풀린다 · reasonCode 가 PRODUCTION_RESULT_CORRECT_REASON 에 없으면 { field: reasonCode, code: INVALID } · reasonCode=OTHER 인데 note 가 비면 { field: note, code: REQUIRED } · X-Worker-No 가 없으면 { field: X-Worker-No, code: REQUIRED } · 최종 마감된 W/O 면 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 정정할 수 없습니다」 · 마감(:close)된 W/O 면 { scope: screen, code: STATE_LOCKED } 「이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.」 · OQC 불합격에서 난 재작업 W/O 의 정정 뒤 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) · 이미 정정된 실적이면 { scope: screen, code: STATE_LOCKED } · lotId 규칙(아래 ProductionResultCorrect.lotId) — REQUIRED·INVALID·STATE_LOCKED { field: lotId } · 수량이 바뀌는 LOT 에 이력이 있으면 { scope: screen, code: STATE_LOCKED } 「이 LOT은 이미 ○○되어 수량을 정정할 수 없습니다. ○○를 취소한 뒤 정정해 주세요.」 — ○○ 는 출하(취소 안 된 출하 배분)·제품 분리·입고(취소 안 된 입고)·다음 공정 투입(정정 반영 투입) 중 앞선 것이고 조사는 이력마다 「출하를·제품 분리를·입고를·다음 공정 투입을」이다. 양품이 그대로인 정정(사유만·불량만)은 지금 배분을 그대로 옮겨 LOT 수량이 그대로라 이 검사를 받지 않는다. · OQC 불합격에서 난 재작업 W/O 는 불량·보류·폐기 수량이 있는 실적(불량 LOT 을 나눈 실적)이거나 그 LOT 의 OQC 를 다시 판정했으면 { scope: screen, code: STATE_LOCKED }(사용자 결정 2026-12-17)",
       "content": {
        "application/json": {
         "schema": {
@@ -14847,6 +14847,38 @@
      "workOrderProgress": {
       "$ref": "#/components/schemas/WorkOrderProgress",
       "description": "이 실적까지 센 W/O 실적 누계 — 등록(POST /production/production-results)·정정(:correct) 201 응답에만 실린다. 목록·단건 조회에는 없다. 실적을 쓴 같은 트랜잭션에서 W/O 상세의 progress(withProgress)와 같은 계산으로 낸다 — 정정이면 정정된 원본은 빠지고 정정본이 들어간다. 화면은 저장 뒤 W/O 를 다시 읽지 않고 이 값으로 마감을 판단한다. 같은 Idempotency-Key 재전송은 처음 응답을 그대로 돌려주므로 처음 기록 때의 값이다(그 사이 들어온 다른 실적은 없다)"
+     },
+     "reworkSplit": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "OQC 불합격에서 난 재작업 W/O 의 실적이 나눈 불량 LOT — 등록·정정(:correct) 201 응답에만 실리고, 나눈 것이 없으면 null 이다. 불량·보류·폐기 수량의 합을 원래 LOT 에서 새 불량 LOT 으로 나누고 처분 대기 부적합을 함께 만든다. 원래 LOT 에 남은 전량이 불량이면 나누지 않고 원래 LOT 이 불량이 되며 lotId 가 원래 LOT 이다. 나눴으면 원래 LOT 의 수량이 줄었으므로 화면은 원래 LOT 의 생산 LOT 라벨을 다시 낸다. 나눈 LOT 은 불량이라 재작업으로 처분한 뒤에 라벨을 낼 수 있다(사용자 결정 2026-12-17)",
+      "properties": {
+       "lotId": {
+        "type": "integer",
+        "format": "int64",
+        "example": 1001
+       },
+       "lotNo": {
+        "type": "string",
+        "example": "LOT-0001-S1"
+       },
+       "qty": {
+        "type": "number",
+        "example": 5
+       },
+       "nonconformanceNo": {
+        "type": "string",
+        "example": "NC-261217-0001"
+       }
+      },
+      "required": [
+       "lotId",
+       "lotNo",
+       "qty",
+       "nonconformanceNo"
+      ]
      }
     },
     "required": [

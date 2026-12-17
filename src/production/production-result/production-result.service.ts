@@ -31,8 +31,9 @@ import {
   assertSlots,
   resultQuantities,
 } from './production-result-rules';
-import { ProductionResultView, RecordedResultView, loadLotAllocations, productionResultView } from './production-result-view';
+import { ProductionResultView, RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
+import { ReworkDefect, ReworkSplitView, splitReworkDefect, unrepairedQty } from './rework-defect-split';
 import { allocateBySession, loadAllocations } from './worker-allocation';
 
 /** 채번 문서 유형 — `app.numbering_rule` 에 `PR-{YYMMDD}-{SEQ4}` 가 등재돼 있다. */
@@ -100,6 +101,8 @@ interface PreparedResult {
   productionResultNo: string;
   /** 불량 유형이 있을 때만 정해진다 — 발생·검출 공정(W/O 공정). */
   defectProcessId: bigint | null;
+  /** 원래 LOT 을 쓰는 재작업에서 못 고친 수량이 있을 때만 받아 둔다. */
+  nonconformanceNo: string | null;
 }
 
 /**
@@ -135,6 +138,7 @@ export class ProductionResultService {
     //    기간은 `occurredAt` 의 UTC 날짜(서버가 「오늘」로 다시 잡으면 재전송이 하루 뒤 번호를 받는다).
     const period = occurredAt.toISOString().slice(0, 10);
     const productionResultNo = await this.numbering.next(NUMBERING_DOCUMENT, null, period);
+    const nonconformanceNo = await this.reworkNonconformanceNo(BigInt(body.workOrderId), quantities, period);
     const prepared: PreparedResult = {
       body,
       context,
@@ -144,6 +148,7 @@ export class ProductionResultService {
       occurredAt,
       productionResultNo,
       defectProcessId,
+      nonconformanceNo,
     };
     return this.prisma.$transaction(async (tx) => ({
       ...(await this.commit(tx, prepared)),
@@ -176,10 +181,11 @@ export class ProductionResultService {
       occurredAt: input.occurredAt,
       productionResultNo: input.productionResultNo,
       defectProcessId: null,
+      nonconformanceNo: null,
     });
   }
 
-  private async commit(tx: Tx, prepared: PreparedResult): Promise<ProductionResultView> {
+  private async commit(tx: Tx, prepared: PreparedResult): Promise<SplitResultView> {
     const { body, context, allocations, occurredAt } = prepared;
     const locked = await lockWorkOrder(tx, body.workOrderId);
     // ⭐ 버전 대조가 상태 게이트보다 «먼저»다(형제 `:release`·`:close` 선례).
@@ -234,13 +240,34 @@ export class ProductionResultService {
     });
     await allocateBySession(tx, row, context.appUserId);
     await writeDefects(tx, row, body.defects ?? [], prepared.defectProcessId, context.appUserId);
+    const reworkSplit = await this.splitReworkDefectWithin(tx, prepared.quantities, {
+      workOrderId: row.work_order_id, productionResultId: row.production_result_id, productionResultNo: prepared.productionResultNo,
+      nonconformanceNo: prepared.nonconformanceNo, occurredAt, businessDate: body.businessDate,
+      workerId: prepared.workerId, appUserId: context.appUserId,
+    });
     const ids = [row.production_result_id];
     const workers = await loadAllocations(tx, ids);
     const defects = await loadDefects(tx, ids);
     const lots = await loadLotAllocations(tx, ids);
-    return productionResultView(
+    const view = productionResultView(
       row, workers.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
     );
+    return { ...view, reworkSplit };
+  }
+
+  /** 못 고친 수량을 나눌 실적이면 부적합 번호를 트랜잭션 «밖»에서 받는다. 아니면 null(번호를 태우지 않는다). */
+  async reworkNonconformanceNo(workOrderId: bigint, quantities: Record<string, number>, period: string): Promise<string | null> {
+    if (unrepairedQty(quantities).isZero() || !(await keepsReworkSourceLot(this.prisma, workOrderId))) return null;
+    return this.numbering.next('NONCONFORMANCE', null, period);
+  }
+
+  /** 등록·정정이 같이 쓴다 — 부적합 번호를 받은 실적만 나눈다. */
+  async splitReworkDefectWithin(
+    tx: Tx, quantities: Record<string, number>, defect: Omit<ReworkDefect, 'qty' | 'nonconformanceNo'> & { nonconformanceNo: string | null },
+  ): Promise<ReworkSplitView | null> {
+    const { nonconformanceNo } = defect;
+    if (nonconformanceNo === null) return null;
+    return splitReworkDefect(tx, { posting: this.posting, qualities: this.qualities }, { ...defect, nonconformanceNo, qty: unrepairedQty(quantities) });
   }
 
   /**

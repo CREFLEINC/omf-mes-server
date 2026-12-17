@@ -194,7 +194,7 @@ function stub(options: StubOptions = {}) {
     production_result: {
       findUnique: () =>
         Promise.resolve(
-          options.missing === true ? null : { work_order_id: original.work_order_id, occurred_at: original.occurred_at },
+          options.missing === true ? null : original,
         ),
     },
     work_order: { findUnique: () => Promise.resolve({ routing_operation: { process_id: 30n } }) },
@@ -223,7 +223,7 @@ function stub(options: StubOptions = {}) {
   });
 
   return {
-    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService, { activateLotsWithin, postInProcessWithin: () => Promise.resolve(), syncAutoDeductionWithin: () => Promise.resolve() } as unknown as ProductionResultService),
+    service: new ProductionResultCorrectService(prisma, { next } as unknown as NumberingService, { activateLotsWithin, postInProcessWithin: () => Promise.resolve(), syncAutoDeductionWithin: () => Promise.resolve(), reworkNonconformanceNo: () => Promise.resolve(null), splitReworkDefectWithin: () => Promise.resolve(null) } as unknown as ProductionResultService),
     activateLotsWithin,
     created,
     updated,

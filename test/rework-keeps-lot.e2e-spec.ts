@@ -97,7 +97,8 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     const slots = await fx.slots(workOrderId);
     expect(slots).toHaveLength(1);
     expect(await issueRequests(workOrderId)).toBe(0);
-    await fx.result(workOrderId, slots[0].lot_id, 25, '2026-12-17T03:00:00.000Z').expect(201);
+    await fx.result(workOrderId, slots[0].lot_id, 20, '2026-12-17T03:00:00.000Z').expect(201);
+    expect((await record(workOrderId, { defectQty: 5 }).expect(201)).body.reworkSplit).toBeNull();
   });
 
   it('양품 실적을 등록해도 재고가 그대로다 — 원래 LOT 25 만 있다', async () => {
@@ -132,13 +133,13 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     await record(workOrderId, { goodQty: 7, holdQty: 1 }).expect(201);
   });
 
-  it('정정은 원본을 빼고 센다 — 불량만 있던 실적을 양품으로 고칠 때 LOT 을 고르지 않는다', async () => {
+  it('정정은 원본을 빼고 센다 — 양품 수량을 고칠 때 LOT 을 고르지 않고 재고도 그대로다', async () => {
     const { workOrderId } = await released();
-    const { body: first } = await record(workOrderId, { defectQty: 20 }).expect(201);
+    const { body: first } = await record(workOrderId, { goodQty: 20 }).expect(201);
     const before = await stocks();
 
-    expect((await correct(first.productionResultId, { goodQty: 26, defectQty: 0 }).expect(400)).body.errors[0]).toMatchObject({ field: 'goodQty', code: 'RANGE' });
-    const { body } = await correct(first.productionResultId, { goodQty: 25, defectQty: 0 }).expect(201);
+    expect((await correct(first.productionResultId, { goodQty: 26 }).expect(400)).body.errors[0]).toMatchObject({ field: 'goodQty', code: 'RANGE' });
+    const { body } = await correct(first.productionResultId, { goodQty: 25 }).expect(201);
 
     expect(body).toMatchObject({ goodQty: 25, defectQty: 0, lotAllocations: [] });
     expect(await stocks()).toEqual(before);
