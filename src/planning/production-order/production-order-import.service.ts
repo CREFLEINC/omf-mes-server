@@ -43,8 +43,15 @@ export interface ImportView {
   lines: ImportLineView[];
 }
 
+interface CheckedLine {
+  view: ImportLineView;
+  /** 오류 없는 줄만 — 그대로 표에 넣는다. */
+  data: Prisma.production_orderCreateManyInput | null;
+}
+
 /** ERP 화면(P4415MA1)이 내려 주는 오더상태 — 확정돼 생산할 수 있는 것만 받는다. */
 const RELEASED = 'release';
+const RECEIVED = 'RECEIVED';
 /** `order_qty` 는 numeric(20,6) 이다. */
 const QTY_SCALE = 6;
 const QTY_LIMIT = new Prisma.Decimal(10).pow(14);
@@ -55,29 +62,48 @@ const DUPLICATED = '이미 등록된 ERP W/O 번호입니다.';
 type Db = Prisma.TransactionClient;
 
 /**
- * ERP 화면에서 내려받은 엑셀의 ERP W/O 검사(사용자 결정 2026-12-17). 엑셀은 화면이 읽고 줄을 코드로 보낸다.
- * 새 번호만 받는다 — 고치거나 취소하는 길이 아니다.
+ * ERP 화면에서 내려받은 엑셀의 ERP W/O 를 넣는다(사용자 결정 2026-12-17). 엑셀은 화면이 읽고 줄을 코드로 보낸다.
+ * ERP 가 보낸 것과 같은 일반 ERP W/O 로 넣는다 — 번호 두 칸이 같아 나중에 ERP 가 같은 번호를 보내면 그 행에 이어지고,
+ * 자동 W/O 공장이면 실행기가 배포한다. 새 번호만 받는다 — 고치거나 취소하는 길이 아니다.
  */
 @Injectable()
 export class ProductionOrderImportService {
   constructor(private readonly prisma: PrismaService) {}
 
   async validate(input: ImportInput, actor: number): Promise<ImportView> {
-    return viewOf(await this.check(this.prisma, input, actor));
+    return viewOf((await this.check(this.prisma, input, actor)).map((line) => line.view));
   }
 
-  private async check(db: Db, input: ImportInput, actor: number): Promise<ImportLineView[]> {
+  /** 오류 없는 줄만 넣고 나머지는 줄마다 사유를 돌려준다. */
+  async create(input: ImportInput, actor: number, tx: Db): Promise<ImportView> {
+    const checked = await this.check(tx, input, actor);
+    // 검사와 넣기 사이에 같은 번호가 먼저 들어오면(ERP 받기 · 다른 사람) 그 줄만 건너뛴다.
+    const created = await tx.production_order.createManyAndReturn({
+      data: checked.flatMap((line) => (line.data === null ? [] : [line.data])),
+      skipDuplicates: true,
+      select: { production_order_id: true, production_order_no: true },
+    });
+    const idOf = new Map(created.map((row) => [row.production_order_no, Number(row.production_order_id)]));
+    return viewOf(checked.map(({ view, data }) => {
+      if (data === null) return view;
+      const productionOrderId = idOf.get(data.production_order_no);
+      return productionOrderId === undefined ? { ...view, errors: [duplicated()] } : { ...view, productionOrderId };
+    }));
+  }
+
+  private async check(db: Db, input: ImportInput, actor: number): Promise<CheckedLine[]> {
     await plantScopeFor(db, actor, input.plantId);
     const plant = await db.plant.findUnique({
       where: { plant_id: input.plantId }, select: { plant_id: true, is_active: true, business_unit_id: true },
     });
     if (plant === null || !plant.is_active) throw plantError('없거나 사용 중지된 공장입니다.');
     if (plant.business_unit_id === null) throw plantError('사업부가 지정되지 않은 공장입니다.');
+    const fixed = { plant_id: plant.plant_id, business_unit_id: plant.business_unit_id, created_by: BigInt(actor), updated_by: BigInt(actor) };
     const masters = await readMasters(db, plant.plant_id, input.lines);
     const seen = new Set<string>();
     return input.lines.map((line, index) => {
-      const checked = checkLine(line, index, masters, seen);
-      if (checked.productionOrderNo !== null) seen.add(checked.productionOrderNo);
+      const checked = checkLine(line, index, masters, fixed, seen);
+      if (checked.view.productionOrderNo !== null) seen.add(checked.view.productionOrderNo);
       return checked;
     });
   }
@@ -90,7 +116,7 @@ async function readMasters(db: Db, plantId: bigint, lines: readonly ImportLineIn
   const [items, orders, warehouses] = await Promise.all([
     db.item.findMany({
       where: { item_code: { in: texts((line) => line.itemCode) } },
-      select: { item_id: true, item_code: true, item_name: true, is_active: true, uom: { select: { uom_code: true } } },
+      select: { item_id: true, item_code: true, item_name: true, is_active: true, base_uom_id: true, uom: { select: { uom_code: true } } },
     }),
     db.production_order.findMany({
       where: { OR: [{ production_order_no: { in: orderNos } }, { erp_order_no: { in: orderNos } }] },
@@ -106,8 +132,9 @@ async function readMasters(db: Db, plantId: bigint, lines: readonly ImportLineIn
 }
 
 type Masters = Awaited<ReturnType<typeof readMasters>>;
+type Fixed = Pick<Prisma.production_orderCreateManyInput, 'plant_id' | 'business_unit_id' | 'created_by' | 'updated_by'>;
 
-function checkLine(line: ImportLineInput, index: number, masters: Masters, seen: ReadonlySet<string>): ImportLineView {
+function checkLine(line: ImportLineInput, index: number, masters: Masters, fixed: Fixed, seen: ReadonlySet<string>): CheckedLine {
   const errors: ErrorItem[] = [];
   const invalid = (name: keyof ImportLineInput, message: string): void => { errors.push(field(name, ERROR_CODE.INVALID, message)); };
   const required = (name: keyof ImportLineInput, value: string | null | undefined, message: string): string | null => {
@@ -136,7 +163,7 @@ function checkLine(line: ImportLineInput, index: number, masters: Masters, seen:
   else if (qty.lessThanOrEqualTo(0) || qty.greaterThanOrEqualTo(QTY_LIMIT) || qty.decimalPlaces() > QTY_SCALE) {
     errors.push(field('orderQty', ERROR_CODE.RANGE, '오더수량은 0보다 크고 정수 14자리·소수 6자리까지입니다.'));
   }
-  required('plannedStartDate', line.plannedStartDate, '착수예정일이 비었습니다.');
+  const startDate = required('plannedStartDate', line.plannedStartDate, '착수예정일이 비었습니다.');
 
   // 글자 그대로 둔다 — ERP 가 `1` 과 `010` 을 섞어 쓰고, 생산입고에 받은 값을 돌려준다.
   const operationNo = required('operationNo', line.operationNo, '공정 번호가 비었습니다 — 없으면 ERP 로 생산입고를 보낼 수 없습니다.');
@@ -151,7 +178,7 @@ function checkLine(line: ImportLineInput, index: number, masters: Masters, seen:
   if (line.producedQty == null) errors.push(field('producedQty', ERROR_CODE.REQUIRED, '생산수량이 비었습니다.'));
   else if (line.producedQty !== 0) invalid('producedQty', 'ERP 에 이미 생산 실적이 있는 W/O 입니다.');
 
-  return {
+  const view: ImportLineView = {
     index,
     productionOrderNo: orderNo,
     itemId: item === undefined ? null : Number(item.item_id),
@@ -159,6 +186,23 @@ function checkLine(line: ImportLineInput, index: number, masters: Masters, seen:
     warehouseName: storage?.kind === 'ERP_STORAGE_LOCATION' ? storage.warehouse.name : null,
     productionOrderId: null,
     errors,
+  };
+  if (errors.length > 0 || orderNo === null || item === undefined || qty === null || startDate === null) return { view, data: null };
+  return {
+    view,
+    data: {
+      ...fixed,
+      production_order_no: orderNo,
+      erp_order_no: orderNo,
+      item_id: item.item_id,
+      order_qty: qty,
+      uom_id: item.base_uom_id,
+      planned_start_date: new Date(startDate),
+      due_date: line.dueDate == null ? null : new Date(line.dueDate),
+      erp_operation_no: operationNo,
+      erp_storage_location_code: storageCode,
+      status_code: RECEIVED,
+    },
   };
 }
 
