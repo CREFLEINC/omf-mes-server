@@ -21,6 +21,7 @@ import { loadFinalCloseFacts } from '../final-close-load';
 import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
+import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
 import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
@@ -108,9 +109,19 @@ export class CloseAdjustmentService {
     const toWarehouse = pre.lotReturn !== undefined && pre.lotReturn.fg !== null;
     const body: CloseAdjustmentCreate = toWarehouse ? { ...input, businessDate: input.businessDate ?? localDate(new Date(), pre.timezone) } : input;
     const receiptNo = toWarehouse ? await this.numbering.next('GOODS_RECEIPT', pre.plantId, body.businessDate as string) : null;
+    // 이미 시작한 W/O 로 이관하면 그 자리에서 투입으로 적는다(사용자 결정 2026-12-17) — 판정·채번은 트랜잭션 밖이다.
+    const receiver = body.toWorkOrderId === undefined ? null : await planReceiverInput(this.prisma, this.numbering, BigInt(body.toWorkOrderId), {
+      lotId: pre.lotId, itemId: pre.itemId, qty: new Prisma.Decimal(body.qty as number), uomId: pre.uomId,
+    });
     return (await this.idempotency.run(context, async (tx) => {
       await assertNotFinalized(tx, id, actionOf(body.kind));
       const created = await this.insertOne(tx, id, body, actor, receiptNo);
+      if (receiver !== null) {
+        await recordReceiverInput(tx, receiver, {
+          appUserId: actor.appUserId, workerId: actor.workerId, idempotencyKey: context.key,
+          ...(actor.terminalAudit === undefined ? {} : { terminalAudit: actor.terminalAudit }),
+        });
+      }
       return closeAdjustmentView(created, await loadCloseAdjustmentNames(tx, [created]));
     })).body;
   }

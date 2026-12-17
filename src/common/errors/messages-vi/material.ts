@@ -98,6 +98,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '이관 받을 작업지시를 선택하세요': 'Hãy chọn lệnh sản xuất nhận vật tư',
   '받는 작업지시는 이관에만 적습니다': 'Lệnh sản xuất nhận chỉ nhập khi chuyển vật tư',
   '같은 작업지시로는 이관할 수 없습니다': 'Không thể chuyển sang chính lệnh sản xuất này',
+  '그사이 이관 받은 자재가 바뀌었습니다. 다시 시도하세요.': 'Vật tư được chuyển sang vừa thay đổi. Hãy thử lại.',
+  '그사이 받는 작업지시가 시작됐습니다. 다시 시도하세요.': 'Lệnh sản xuất nhận vật tư vừa được bắt đầu. Hãy thử lại.',
   '같은 라인의 작업지시로만 이관할 수 있습니다': 'Chỉ chuyển được sang lệnh sản xuất cùng dây chuyền',
   '배포된 작업지시로만 이관할 수 있습니다(배포 · 진행 · 중단)': 'Chỉ chuyển được sang lệnh sản xuất đã phát hành (đã phát hành, đang làm, tạm dừng)',
   '추적 시스템 연동 작업지시는 자재를 이관하거나 받을 수 없습니다': 'Lệnh sản xuất liên kết hệ thống truy xuất không thể chuyển hoặc nhận vật tư',
