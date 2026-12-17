@@ -8,6 +8,7 @@ import { IdempotencyContext, IdempotencyService } from '../../common/idempotency
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { writeMeasurementsWithin } from './inspection-measurement-write';
+import { restampXrfWithin } from './inspection-xrf';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { assertAccountWorker } from './inspection-result-write-rules';
 import { resultSummaryWithin } from './iqc-inbound-lot-result';
@@ -88,6 +89,7 @@ export class ManualInspectionEditService {
       });
       await tx.inspection_measurement.deleteMany({ where: { inspection_result_id: resultId } });
       await writeMeasurementsWithin(tx, resultId, body.measurements, session.userId);
+      await restampXrfWithin(tx, resultId);
       await recordInspectionRequestEvent(tx, {
         inspectionRequestId: head.inspection_request_id, eventTypeCode: 'MANUAL_UPDATED', inspectionResultId: resultId,
         actor: { appUserId: session.userId }, at: now, summaryBefore: before, summaryAfter: await resultSummaryWithin(tx, resultId),

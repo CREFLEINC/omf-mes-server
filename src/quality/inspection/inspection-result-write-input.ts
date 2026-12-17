@@ -1,6 +1,7 @@
 import type { InspectionDefectInput } from '../defect/defect-record-write.service';
 import type { FourMChangeInput } from './four-m-change';
 import type { OqcSerialJudgmentInput } from './oqc-serials';
+import type { XrfReadingInput } from './inspection-xrf';
 
 /**
  * 검사 결과 쓰기 두 경로(`POST`·`PUT`)의 **계약 본문 타입**과 본문 밖 컨텍스트.
@@ -10,7 +11,7 @@ import type { OqcSerialJudgmentInput } from './oqc-serials';
  * 선례 — `tool-usage-write-input.ts` · `document-issue-write-context.ts`.
  */
 
-/** 계약 `InspectionMeasurementInput` — required 4 · 프로퍼티 8. */
+/** 계약 `InspectionMeasurementInput` — required 4 · 프로퍼티 9. */
 export interface InspectionMeasurementInput {
   inspectionItemSpecId: number;
   sampleNo: number;
@@ -20,6 +21,8 @@ export interface InspectionMeasurementInput {
   judgmentCode: string;
   measuredAt: string;
   inspectionEquipmentId?: number;
+  /** XRF 항목(부위)의 원소 값(사용자 결정 2026-12-17). */
+  xrf?: XrfReadingInput;
 }
 
 /** 계약 `InspectionResultCreate` — required 8 · 프로퍼티 15. ⛔ 검사자·단말·번호·회차는 본문이 안 받는다. */

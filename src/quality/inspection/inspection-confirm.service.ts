@@ -33,6 +33,7 @@ import { type FourMChangeInput, prepareFourMChangeOfResult, writeFourMChangeWith
 import { allocateIqcNonconformanceNo, createIqcNonconformanceWithin, needsIqcNonconformance } from './iqc-nonconformance';
 import { IqcRejectedHandoverNotifier } from './iqc-rejected-handover';
 import { requestLotIds } from './inspection-request-lots';
+import { restampXrfWithin } from './inspection-xrf';
 import { INBOUND_LOT_TARGET } from './iqc-inbound-lot-result';
 
 /** 계약 `InspectionResultConfirm` — required **0** · 프로퍼티 4. 판정을 비우면 저장된 값을 쓴다. */
@@ -189,6 +190,8 @@ export class InspectionConfirmService {
         heldQty: Number(result.held_qty),
         overallJudgmentCode: judgment,
       });
+      // XRF 는 지금 한도로 다시 판정한 뒤에 사유 규칙을 본다(사용자 결정 2026-12-17).
+      await restampXrfWithin(tx, resultId);
       // IQC·OQC 는 합격판정개수 기준 자동 판정과 다르면 변경 사유가 있어야 한다 — 사유는 비고 맨 앞에 남긴다(P-70 · #125·#126).
       const changeReason = await assertJudgmentChange(tx, result.inspection_request_id, {
         acceptedQty: Number(result.accepted_qty),

@@ -298,6 +298,39 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
     expect(notManual.body.code).toBe('INVALID_STATE');
   });
 
+  /* 사용자 결정 2026-12-17 — 수동 등록은 바로 확정이라 XRF 원소가 다 차야 하고, 판정은 서버가 낸다. 종합 판정은 막지 않는다. */
+  it('XRF — 원소가 다 차지 않으면 400 · 불합격 원소가 있어도 종합 판정은 막지 않고 부위 판정은 서버가 낸다', async () => {
+    const material = await prisma.xrf_material.create({
+      data: { material_code: `${PREFIX}-XRF`, material_name: PREFIX, xrf_material_limit: { create: [{ element_code: 'Pb', upper_limit_ppm: 100 }, { element_code: 'Cd', upper_limit_ppm: 5 }] } },
+    });
+    const part = await prisma.inspection_item_spec.create({
+      data: { inspection_plan_version_id: ids.plan, sequence_no: 2, inspection_item_code: `${PREFIX}-X`, inspection_item_name: '케이스', data_type_code: 'XRF', xrf_material_id: material.xrf_material_id },
+    });
+    const xrf = (elements: object[]) => ({ ...pqc(), acceptedQty: 10, rejectedQty: 0, overallJudgmentCode: 'ACCEPTED', measurements: [
+      { inspectionItemSpecId: Number(part.inspection_item_spec_id), sampleNo: 1, judgmentCode: 'ACCEPTED', measuredAt: INSPECTED_AT, xrf: { elements } },
+    ] });
+    const before = await prisma.inspection_request.count({ where: { item_id: ids.item, target_type_code: 'MANUAL' } });
+
+    const incomplete = await post(xrf([{ elementCode: 'Pb', contentPpm: 150 }])).expect(400);
+    expect(incomplete.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'REQUIRED', message: expect.stringContaining('Cd') })]);
+    expect(await prisma.inspection_request.count({ where: { item_id: ids.item, target_type_code: 'MANUAL' } })).toBe(before);
+
+    const saved = await post(xrf([{ elementCode: 'Pb', contentPpm: 150 }, { elementCode: 'Cd', notDetected: true }])).expect(201);
+    expect(saved.body.overallJudgmentCode).toBe('ACCEPTED');
+    const measurement = await prisma.inspection_measurement.findFirstOrThrow({
+      where: { inspection_result_id: BigInt(saved.body.results[0].inspectionResultId) }, include: { inspection_xrf_value: true },
+    });
+    expect(measurement.judgment_code).toBe('REJECTED');
+    expect(measurement.inspection_xrf_value.map((v) => [v.element_code, v.judgment_code])).toEqual([['Cd', 'ACCEPTED'], ['Pb', 'REJECTED']]);
+
+    // 고치기도 같은 규칙이다.
+    const path = `/api/quality/inspection-requests/${String(saved.body.inspectionRequestId)}`;
+    const etag = (await request(app.getHttpServer()).get(path).set('Cookie', cookies.viewer).expect(200)).headers.etag as string;
+    const edited = await request(app.getHttpServer()).put(`${path}/manual`).set('Cookie', cookies.pqc).set('Idempotency-Key', randomUUID())
+      .set('If-Match', etag).send(xrf([{ elementCode: 'Cd', contentPpm: 1 }])).expect(400);
+    expect(edited.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'REQUIRED', message: expect.stringContaining('Pb') })]);
+  });
+
   let planSeq = 0;
   async function planVersion(itemId: bigint, type: string, processId: bigint | null): Promise<bigint> {
     planSeq += 1;
@@ -324,6 +357,7 @@ describe('검사 수동 등록 (e2e · 사용자 결정 2026-12-15)', () => {
       `DELETE FROM quality.inspection_request_manual WHERE inspection_request_id IN (${requests})`,
       `DELETE FROM quality.inspection_request WHERE item_id IN (${items})`,
       `DELETE FROM quality.inspection_item_spec WHERE inspection_plan_version_id IN (SELECT inspection_plan_version_id FROM quality.inspection_plan_version WHERE inspection_plan_id IN (${plans}))`,
+      `DELETE FROM quality.xrf_material WHERE material_code LIKE '${PREFIX}%'`,
       `DELETE FROM quality.inspection_plan_version WHERE inspection_plan_id IN (${plans})`,
       `DELETE FROM quality.inspection_plan WHERE inspection_plan_code LIKE '${PREFIX}%'`,
       `DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`,

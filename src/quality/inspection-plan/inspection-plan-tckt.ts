@@ -210,6 +210,7 @@ function itemLines(grid: Grid): Line[] | null {
         inspectionMethodCode: equipment !== null && norm(equipment) === 'MẮT NHÌN' ? 'VISUAL' : numeric ? 'MEASUREMENT' : null,
         requiredFlag: null,
         automaticJudgment: null,
+        xrfMaterialCode: null,
       },
     });
   }

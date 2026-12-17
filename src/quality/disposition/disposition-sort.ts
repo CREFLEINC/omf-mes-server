@@ -249,10 +249,31 @@ async function chooseLots(tx: Tx, id: bigint, body: DispositionSortCreate): Prom
 }
 
 /** 원래 요청의 결과 중 옮긴 LOT 에만 매칭된 것 — 순번 순(분리 분류 규칙). */
+type CopiedMeasurement = Prisma.inspection_measurementGetPayload<{ include: { inspection_xrf_reading: true; inspection_xrf_value: true } }>;
+
+/** 측정치와 XRF 부위의 원소 값(사용자 결정 2026-12-17)을 새 결과로 복사한다 — (항목, 표본)이 한 결과 안에서 유일하다. */
+async function copyMeasurementsWithin(tx: Tx, rows: CopiedMeasurement[], resultId: bigint, by: bigint | null): Promise<void> {
+  const created = await tx.inspection_measurement.createManyAndReturn({
+    data: rows.map(({ inspection_measurement_id: _id, inspection_result_id: _result, created_at: _at, inspection_xrf_reading: _r, inspection_xrf_value: _v, ...row }) => ({
+      ...row, inspection_result_id: resultId, created_by: by,
+    })),
+    select: { inspection_measurement_id: true, inspection_item_spec_id: true, sample_no: true },
+  });
+  const idOf = new Map(created.map((row) => [`${row.inspection_item_spec_id}:${row.sample_no}`, row.inspection_measurement_id]));
+  const target = (row: CopiedMeasurement) => idOf.get(`${row.inspection_item_spec_id}:${row.sample_no}`) as bigint;
+  const readings = rows.flatMap((row) => (row.inspection_xrf_reading === null ? [] : [{ ...row.inspection_xrf_reading, inspection_measurement_id: target(row) }]));
+  if (readings.length > 0) await tx.inspection_xrf_reading.createMany({ data: readings });
+  const values = rows.flatMap((row) => row.inspection_xrf_value.map(({ inspection_xrf_value_id: _id, ...value }) => ({ ...value, inspection_measurement_id: target(row) })));
+  if (values.length > 0) await tx.inspection_xrf_value.createMany({ data: values });
+}
+
 async function copiedResults(db: Tx, requestId: bigint, movedLotIds: readonly bigint[]) {
   const results = await db.inspection_result.findMany({
     where: { inspection_request_id: requestId },
-    include: { inspection_result_lot: { select: { lot_id: true } }, inspection_measurement: true },
+    include: {
+      inspection_result_lot: { select: { lot_id: true } },
+      inspection_measurement: { include: { inspection_xrf_reading: true, inspection_xrf_value: true } },
+    },
   });
   const classes = classifySplitResults(results.map((row) => ({
     inspectionResultId: row.inspection_result_id, seqNo: row.inspection_round, overallJudgmentCode: row.overall_judgment_code,
@@ -305,13 +326,7 @@ async function copyIqcRecord(
     await tx.inspection_result_lot.createMany({
       data: result.inspection_result_lot.map((match) => ({ inspection_result_id: copied.inspection_result_id, lot_id: match.lot_id })),
     });
-    if (result.inspection_measurement.length > 0) {
-      await tx.inspection_measurement.createMany({
-        data: result.inspection_measurement.map(({ inspection_measurement_id: _id, inspection_result_id: _result, created_at: _at, ...row }) => ({
-          ...row, inspection_result_id: copied.inspection_result_id, created_by: by,
-        })),
-      });
-    }
+    if (result.inspection_measurement.length > 0) await copyMeasurementsWithin(tx, result.inspection_measurement, copied.inspection_result_id, by);
     if (firstRejected === null && result.overall_judgment_code === 'REJECTED') firstRejected = copied.inspection_result_id;
     pairs.push({ from: Number(result.inspection_result_id), to: Number(copied.inspection_result_id) });
   }
