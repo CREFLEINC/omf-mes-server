@@ -1,5 +1,5 @@
 /**
- * ERP W/O 엑셀 업로드(사용자 결정 2026-12-17 · OA FS-540 시험) — 줄 검사.
+ * ERP W/O 엑셀 업로드(사용자 결정 2026-12-17 · OA FS-540 시험) — 줄 검사와 등록.
  *
  * 엑셀은 화면이 읽는다. 여기서는 화면이 보내는 줄로 부른다.
  */
@@ -54,6 +54,12 @@ describe('ERP W/O 엑셀 업로드 (e2e)', () => {
       .post('/api/planning/production-order-imports:validate')
       .set('Cookie', cookie)
       .send({ plantId: Number(ids.plant), lines });
+  const register = (lines: ImportLineInput[], options: { cookie?: string; key?: string } = {}) =>
+    request(app.getHttpServer())
+      .post('/api/planning/production-order-imports')
+      .set('Cookie', options.cookie ?? cookies.web)
+      .set('Idempotency-Key', options.key ?? randomUUID())
+      .send({ plantId: Number(ids.plant), lines });
   const saved = (no: string | null | undefined) => prisma.production_order.findUnique({ where: { production_order_no: no as string } });
 
   it('검사 — 찾은 값과 줄마다 사유를 주고 아무것도 쓰지 않는다', async () => {
@@ -104,9 +110,58 @@ describe('ERP W/O 엑셀 업로드 (e2e)', () => {
     expect(own.body.lines[0].errors).toMatchObject([{ code: 'UNIQUE_VIOLATION' }]);
   });
 
+  it('등록 — ERP 가 보낸 것과 같은 일반 ERP W/O 로 선다 · 공정은 글자 그대로 · 납기는 비워도 된다', async () => {
+    const [a, b] = [line(), line({ operationNo: '010', dueDate: null })];
+
+    const response = await register([a, b]).expect(200);
+
+    expect(validator('POST /planning/production-order-imports')(response.body)).toEqual([]);
+    expect(response.body).toMatchObject({ lineCount: 2, errorLineCount: 0 });
+    const row = await saved(a.productionOrderNo);
+    expect(row).toMatchObject({
+      production_order_id: BigInt(response.body.lines[0].productionOrderId), erp_order_no: a.productionOrderNo, is_mes_internal: false,
+      plant_id: ids.plant, business_unit_id: ids.unit, item_id: ids.item, uom_id: ids.uom, erp_operation_no: '1', erp_storage_location_code: FG,
+      status_code: 'RECEIVED', created_by: ids.user, planned_start_date: new Date('2026-07-13'), due_date: new Date('2026-07-14'),
+    });
+    expect(row?.order_qty.toNumber()).toBe(21);
+    expect(await saved(b.productionOrderNo)).toMatchObject({ erp_operation_no: '010', due_date: null });
+  });
+
+  it('등록 — 오류 있는 줄만 빼고 넣는다 · 같은 파일을 다시 올리면 모두 중복이다', async () => {
+    const [good, closed] = [line(), line({ orderStatus: 'Close' })];
+
+    const first = await register([closed, good]).expect(200);
+    expect(first.body).toMatchObject({ errorLineCount: 1, lines: [
+      { productionOrderId: null, errors: [{ field: 'orderStatus' }] }, { productionOrderId: expect.any(Number), errors: [] },
+    ] });
+    expect(await saved(closed.productionOrderNo)).toBeNull();
+
+    const again = await register([good]).expect(200);
+    expect(again.body.lines[0]).toMatchObject({ productionOrderId: null, errors: [{ field: 'productionOrderNo', code: 'UNIQUE_VIOLATION' }] });
+  });
+
+  it('등록 — 같은 번호를 동시에 올려도 하나만 서고, 진 쪽은 중복으로 알린다', async () => {
+    const same = line();
+
+    const responses = await Promise.all([register([same]).expect(200), register([same]).expect(200)]);
+
+    const lines = responses.map((response) => response.body.lines[0] as ImportLineView);
+    expect(lines.filter((row) => row.productionOrderId !== null)).toHaveLength(1);
+    expect(lines.flatMap((row) => row.errors.map((error) => error.code))).toEqual(['UNIQUE_VIOLATION']);
+  });
+
+  it('등록 — 같은 요청 키로 다시 보내면 처음 결과를 그대로 준다', async () => {
+    const [lines, key] = [[line()], randomUUID()];
+    const first = await register(lines, { key }).expect(200);
+
+    expect((await register(lines, { key }).expect(200)).body).toEqual(first.body);
+  });
+
   it('권한이 없거나 데이터 범위 밖 공장이면 403', async () => {
     await validate([line()], cookies.stranger).expect(403);
     await validate([line()], cookies.scoped).expect(403);
+    await register([line()], { cookie: cookies.stranger }).expect(403);
+    await register([line()], { cookie: cookies.scoped }).expect(403);
   });
 
   async function fixtures(): Promise<void> {
