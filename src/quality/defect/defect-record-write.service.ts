@@ -149,11 +149,12 @@ export class DefectRecordWriteService {
   /**
    * 검사 결과 본문의 사유를 검증한다(오프라인 확정 `POST …/inspection-results` · omf-all-around#106 · 출하 OQC 는 2026-12-09).
    * ⛔ 트랜잭션 «밖»이다 — 읽기 커넥션을 업무 트랜잭션이 쥐지 않는다(채번과 같은 규율).
+   * `at` 은 검사 공정을 고를 의뢰 — 의뢰를 같은 저장이 세우는 생산 창고 OQC 는 공장을 준다.
    */
   async prepareInspectionDefects(
     rows: InspectionDefectInput[],
     uomId: number,
-    inspectionRequestId: bigint,
+    at: bigint | { plantId: bigint },
     sourceCode: InspectionDefectSource = IQC_SOURCE,
   ): Promise<PreparedInspectionDefects> {
     const errors: ErrorItem[] = [];
@@ -169,7 +170,8 @@ export class DefectRecordWriteService {
       }
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-    return { rows, processId: await this.systemProcess(sourceCode, inspectionRequestId), uomId, sourceCode };
+    const plantId = typeof at === 'bigint' ? await this.requestPlantId(at) : at.plantId;
+    return { rows, processId: await this.systemProcess(sourceCode, plantId), uomId, sourceCode };
   }
 
   /** 검사 결과와 «같은 트랜잭션»에서 사유를 남긴다 — 결과만 서고 사유가 빠지는 부분 확정이 없다. */
@@ -275,7 +277,7 @@ export class DefectRecordWriteService {
       const name = input.occurrenceProcessId == null ? 'occurrenceProcessId' : 'detectionProcessId';
       throw one(name, ERROR_CODE.REQUIRED, '발생·검출 공정이 필요합니다.');
     }
-    const iqc = await this.systemProcess(IQC_SOURCE, await this.requestOf(input.inspectionResultId));
+    const iqc = await this.systemProcess(IQC_SOURCE, await this.requestPlantId(await this.requestOf(input.inspectionResultId)));
     return {
       occurrence: input.occurrenceProcessId == null ? iqc : BigInt(input.occurrenceProcessId),
       detection: input.detectionProcessId == null ? iqc : BigInt(input.detectionProcessId),
@@ -295,7 +297,7 @@ export class DefectRecordWriteService {
    * 공정은 공장마다 있다(사용자 결정 2026-12-16) — 검사 의뢰 공장의 IQC·OQC 공정이다. 공장은 대시보드 검사 집계와 같은
    * 순서로 읽는다: LOT → 입하 LOT → W/O 라인 → 출하 요청.
    */
-  private async systemProcess(sourceCode: InspectionDefectSource, inspectionRequestId: bigint | null): Promise<bigint> {
+  private async requestPlantId(inspectionRequestId: bigint | null): Promise<bigint | null> {
     const [found] = inspectionRequestId === null ? [] : await this.prisma.$queryRaw<{ plant_id: bigint | null }[]>`
       SELECT COALESCE(lot.plant_id, il.plant_id, pl.plant_id, ${requestPlant(Prisma.sql`sr`)}) AS plant_id
         FROM quality.inspection_request req
@@ -306,7 +308,10 @@ export class DefectRecordWriteService {
         LEFT JOIN logistics.shipment_request sr
           ON req.target_type_code = 'SHIPMENT_REQUEST' AND sr.shipment_request_id = req.target_id
        WHERE req.inspection_request_id = ${inspectionRequestId}`;
-    const plantId = found?.plant_id ?? null;
+    return found?.plant_id ?? null;
+  }
+
+  private async systemProcess(sourceCode: InspectionDefectSource, plantId: bigint | null): Promise<bigint> {
     const process = plantId === null ? null : await this.prisma.process.findUnique({
       where: { plant_id_process_code: { plant_id: plantId, process_code: sourceCode } },
       select: { process_id: true, is_active: true },

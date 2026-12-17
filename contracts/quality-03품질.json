@@ -4727,7 +4727,7 @@
      "quality"
     ],
     "summary": "생산 창고 OQC 판정 저장(POP)",
-    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING)로 옮긴다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다. 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
+    "description": "POP P-04-11 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16). 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고로 채운다. 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -11519,10 +11519,11 @@
       "type": "string",
       "enum": [
        "ACCEPTED",
+       "REJECTED",
        "HELD"
       ],
       "example": "ACCEPTED",
-      "description": "합격 · 보류."
+      "description": "합격 · 불합격 · 보류."
      },
      "inspectedAt": {
       "type": "string",
@@ -11543,6 +11544,13 @@
        "$ref": "#/components/schemas/InspectionMeasurementInput"
       },
       "description": "항목별 측정치 — 그 OQC 기준 버전의 항목만."
+     },
+     "defects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InspectionDefectInput"
+      },
+      "description": "불합격 사유 — 선택이다. 불합격일 때만 받는다(아니면 400 defects INVALID). defectCodeId 는 사용 중인 상세 코드, defectQty 는 발견한 불량 개수(0 초과)라 합계를 검사 수량과 맞추지 않는다. 불량 기록(원천 OQC · 출하검사 공정)으로 남고 부적합 설명에 이어 적힌다."
      },
      "remarks": {
       "type": "string",
@@ -11585,6 +11593,14 @@
       "type": "string",
       "example": "NORMAL",
       "description": "판정 뒤 LOT 품질 상태(공통코드 LOT_STATUS)"
+     },
+     "nonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "NC-20261217-0001",
+      "description": "불합격이 만든 부적합 번호. 불합격이 아니거나 그 LOT 에 열린 부적합이 이미 있으면 null."
      }
     },
     "required": [
@@ -11593,7 +11609,8 @@
      "resultNo",
      "round",
      "overallJudgmentCode",
-     "lotStatusCode"
+     "lotStatusCode",
+     "nonconformanceNo"
     ]
    },
    "LotOqcJudgment": {
