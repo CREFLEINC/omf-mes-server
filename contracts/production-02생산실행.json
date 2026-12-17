@@ -6981,13 +6981,21 @@
         "schema": {
          "type": "object",
          "required": [
-          "items"
+          "items",
+          "pendingIssues"
          ],
          "properties": {
           "items": {
            "type": "array",
            "items": {
             "$ref": "#/components/schemas/IssuedLotRow"
+           }
+          },
+          "pendingIssues": {
+           "type": "array",
+           "description": "아직 출고되지 않은 출고 요청 줄(사용자 결정 2026-12-17) — 이 W/O 의 출고 요청 중 대기(WAITING)·배포(REGISTERED)이고 닫히거나 취소되지 않은 요청에서, 출고 양이 요청 양보다 적은 줄. 요청 순 · 줄 순. 비어 있으면 []. POP 투입 화면은 이것이 비어 있지 않으면 「모든 자재 투입 완료」를 띄우지 않는다",
+           "items": {
+            "$ref": "#/components/schemas/PendingIssueRow"
            }
           }
          }
@@ -19286,6 +19294,87 @@
      }
     },
     "description": "관리자 반제품 투입 확인 본문(피처 018 FR-008b)"
+   },
+   "PendingIssueRow": {
+    "type": "object",
+    "required": [
+     "materialIssueRequestId",
+     "materialIssueRequestNo",
+     "statusCode",
+     "issueWorkDate",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "requestedQty",
+     "issuedQty",
+     "remainingQty",
+     "uomId",
+     "uomCode"
+    ],
+    "properties": {
+     "materialIssueRequestId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 501
+     },
+     "materialIssueRequestNo": {
+      "type": "string",
+      "example": "MIR-20261216-0061"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "WAITING",
+       "REGISTERED"
+      ],
+      "x-no-code-key": "서버 상수",
+      "description": "WAITING 출고 작업일 전 대기 · REGISTERED 배포돼 피킹 중"
+     },
+     "issueWorkDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "example": "2026-12-17",
+      "description": "출고 작업일(공장 로컬). 없으면 null"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "AD9001-00102"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "PIN PIPE"
+     },
+     "requestedQty": {
+      "type": "number",
+      "example": 300
+     },
+     "issuedQty": {
+      "type": "number",
+      "example": 0
+     },
+     "remainingQty": {
+      "type": "number",
+      "example": 300,
+      "description": "요청 − 출고"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     }
+    }
    },
    "IssuedLotRow": {
     "type": "object",
