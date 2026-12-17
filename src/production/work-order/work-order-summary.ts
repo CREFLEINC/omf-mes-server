@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
+import { FINISHED_WORK_ORDER_STATUSES } from './work-order-progress';
 
 /**
  * 계약 `WorkOrderListSummary`(§1-4 ⓐ · 10칸) 매퍼 — DB 를 모르는 순수 함수(서비스가 한 트랜잭션
@@ -43,8 +44,11 @@ export function workOrderListSummaryOf(input: WorkOrderListSummaryInput) {
 
 const qty = (sum: Prisma.Decimal | null): Prisma.Decimal => sum ?? new Prisma.Decimal(0);
 
-/** `delayedCount` 축 — 계획 종료 시각이 지났고 아직 완료되지 않은 것. */
-export const delayedWhere = (now: Date): Prisma.work_orderWhereInput => ({ planned_end_at: { not: null, lt: now }, completed_at: null });
+/** 단건 판정(`delayStatusOf`)과 같은 «끝나지 않음» — 끝난 W/O 는 두 축 어디에도 세지 않는다. */
+const UNFINISHED_WHERE = { completed_at: null, status_code: { notIn: FINISHED_WORK_ORDER_STATUSES } } satisfies Prisma.work_orderWhereInput;
+
+/** `delayedCount` 축 — 계획 종료 시각이 지났고 아직 끝나지 않은 것. */
+export const delayedWhere = (now: Date): Prisma.work_orderWhereInput => ({ planned_end_at: { not: null, lt: now }, ...UNFINISHED_WHERE });
 
 /** `undeterminableDelayCount` 축 — `delayedWhere` 와 서로 접지 않는다(`planned_end_at` 유무로 갈린다). */
-export const UNDETERMINABLE_DELAY_WHERE: Prisma.work_orderWhereInput = { planned_end_at: null, completed_at: null };
+export const UNDETERMINABLE_DELAY_WHERE: Prisma.work_orderWhereInput = { planned_end_at: null, ...UNFINISHED_WHERE };

@@ -7,6 +7,7 @@ const NOW = new Date('2026-09-06T00:00:00.000Z');
 function input(orderQty: number, goodQty: number, overrides: Partial<ProgressInput> = {}): ProgressInput {
   return {
     orderQty: new Prisma.Decimal(orderQty),
+    statusCode: 'RELEASED',
     plannedEndAt: null,
     completedAt: null,
     sums: { ...NO_RESULTS, good_qty: new Prisma.Decimal(goodQty) },
@@ -40,6 +41,15 @@ describe('WorkOrderProgress 집계', () => {
     expect(progressOf(input(100, 0)).delayStatusCode).toBe('UNDETERMINABLE');
     expect(progressOf(input(100, 0, { plannedEndAt: past })).delayStatusCode).toBe('DELAYED');
     expect(progressOf(input(100, 0, { plannedEndAt: past, completedAt: past })).delayStatusCode).toBe('ON_TIME');
+  });
+
+  it('progress — 끝난 W/O(완료·마감·취소)는 계획 종료가 지났거나 비어도 ON_TIME 이다', () => {
+    const past = new Date('2026-09-05T00:00:00.000Z');
+    for (const statusCode of ['COMPLETED', 'CLOSED', 'CANCELLED']) {
+      expect(progressOf(input(100, 0, { statusCode, plannedEndAt: past })).delayStatusCode).toBe('ON_TIME');
+      expect(progressOf(input(100, 0, { statusCode })).delayStatusCode).toBe('ON_TIME');
+    }
+    expect(progressOf(input(100, 0, { statusCode: 'SUSPENDED', plannedEndAt: past })).delayStatusCode).toBe('DELAYED');
   });
 
   it('preIssuedLots — withResultCount 는 production_result_lot_allocation 유무로 센다', () => {

@@ -120,12 +120,13 @@ export class WorkOrderCloseService {
     const closedAt = new Date();
     // ⛔ `closed_at` 을 찍는 UPDATE 는 **한 번뿐**이다 — `trg_work_order_closed_immutable` 이
     //    `OLD.closed_at IS NOT NULL` 인 UPDATE 를 막아 두 번째가 500 이 된다. 뒤에 오는
-    //    폐번·적재는 다른 표라 괜찮다. `completed_at` 은 실적 축(I-7)이 찍는 칸이라 안 건드린다.
+    //    폐번·적재는 다른 표라 괜찮다. `completed_at` 도 이때 같은 시각으로 찍는다 — 따로 찍는 곳이 없다(사용자 결정 2026-12-17).
     const row = await tx.work_order.update({
       where: { work_order_id: BigInt(workOrderId) },
       data: {
         status_code: transition.to,
         closed_at: closedAt,
+        completed_at: closedAt,
         completion_variance_reason_code: body.reasonCode ?? null,
         close_disposition_code: body.remainderDispositionCode ?? null,
         ...(body.remarks === undefined ? {} : { remarks: body.remarks }),

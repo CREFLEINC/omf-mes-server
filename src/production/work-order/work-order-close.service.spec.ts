@@ -181,8 +181,8 @@ describe('W/O 마감·취소 (I-6 PR ⑥b)', () => {
     expect(harness.updates).toHaveLength(1);
     expect(harness.updates[0]).toMatchObject({ status_code: 'CLOSED', version_no: { increment: 1 } });
     expect(harness.updates[0].closed_at).toEqual(expect.any(Date));
-    // ⛔ `completed_at` 은 건드리지 않는다 — 실적 축이 찍는 칸이다.
-    expect(Object.keys(harness.updates[0])).not.toContain('completed_at');
+    // `completed_at` 도 같은 UPDATE 에서 같은 시각으로 찍는다 — 따로 찍는 곳이 없다(사용자 결정 2026-12-17).
+    expect(harness.updates[0].completed_at).toBe(harness.updates[0].closed_at);
     expect(harness.moves).toHaveLength(1);
     expect(harness.enqueued).toHaveLength(1);
   });

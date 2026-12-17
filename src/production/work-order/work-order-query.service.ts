@@ -254,7 +254,7 @@ export class WorkOrderQueryService {
       _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
     });
     const sums = new Map<bigint, ResultSums>(groups.map((group) => [group.work_order_id, group._sum]));
-    const inputs = rows.map((row) => ({ workOrderId: row.work_order_id, orderQty: row.order_qty, plannedEndAt: row.planned_end_at, completedAt: row.completed_at }));
+    const inputs = rows.map((row) => ({ workOrderId: row.work_order_id, orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at }));
     return progressOfMany(inputs, sums, new Date());
   }
 
