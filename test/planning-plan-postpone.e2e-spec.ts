@@ -1,7 +1,7 @@
 /**
  * 계획 밀기 — 미리 보기 `POST /planning/production-plans/{id}:preview-postpone` · 밀기 `…:postpone`(사용자 결정 2026-12-17).
  * 같은 라인의 뒤 계획을 근무일로 밀고, 시작한 계획은 제자리에 두며, 막히는 까닭을 낸다. 밀기는 미리 본 계획·판이 같을 때만 저장한다.
- * 날짜는 공장 오늘에서 30일 넘게 뒤의 월요일(M)부터 — 근무일 정책은 주 5일, 수요일은 캘린더 휴일, 목요일 뒤로는 정책이 없다(판정 불가).
+ * 날짜는 공장 오늘에서 30일 넘게 뒤의 월요일(M)부터 — 근무일 정책은 오늘 일주일 전부터 주 5일, 그 주 수요일은 캘린더 휴일, 목요일 뒤로는 정책이 없다(판정 불가).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -11,7 +11,8 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { addDays } from '../src/core/calendar/working-day';
-import { zonedToUtc } from '../src/planning/production-plan/plan-window';
+import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
+import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
 
@@ -52,7 +53,7 @@ describe('계획 밀기 (e2e)', () => {
       plant_id: plantId, shift_code: `${PREFIX}-N`, shift_name: '야간', start_time: time('20:00'), end_time: time('08:00'), crosses_midnight: true,
     } })).shift_id;
     await prisma.operation_policy.create({
-      data: { policy_code: 'WEEKLY_WORKING_DAYS', plant_id: plantId, value_numeric: 5, effective_from: new Date(`${addDays(mon, -7)}T00:00:00.000Z`), effective_to: new Date(`${day(3)}T00:00:00.000Z`) },
+      data: { policy_code: 'WEEKLY_WORKING_DAYS', plant_id: plantId, value_numeric: 5, effective_from: new Date(`${addDays(localDate(new Date(), HANOI), -7)}T00:00:00.000Z`), effective_to: new Date(`${day(3)}T00:00:00.000Z`) },
     });
     const calendar = await prisma.work_calendar.create({ data: { calendar_code: `${PREFIX}-CAL`, calendar_name: '공장', is_active: true } });
     await prisma.work_calendar_application.create({ data: { work_calendar_id: calendar.work_calendar_id, target_type_code: 'PLANT', target_id: plantId, effective_from: new Date('2026-01-01') } });
@@ -234,6 +235,39 @@ describe('계획 밀기 (e2e)', () => {
       expect(occupied.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED', meta: { productionPlanId: Number(started), planDate: day(1) } });
       expect(locked.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED' })]);
       expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(0)}T00:00:00.000Z`), version_no: 1 });
+    });
+
+    it('출고 요청 작업일을 새 생산일의 직전 근무일로 옮기고, 배포된 요청은 새 작업일이 오늘 뒤면 피킹을 닫고 대기로 되돌린다', async () => {
+      const wh = await fx.warehouse(plantId, 'S-A');
+      for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(wh, item, 1000);
+      const own = await fx.line('P1', 'L9', await fx.department('S-D', [wh.warehouseId]));
+      const today = localDate(new Date(), HANOI);
+      const tomorrow = workDateAfter(today, 5, 1);
+      /** 확정 계획 하나 · 그날 주간 W/O 를 배포한다 — 출고 요청이 생긴다. */
+      const released = async (date: string) => {
+        const id = await plan(date, 'DAY', 'CONFIRMED', own);
+        const work = await fx.workOrder({ plantKey: 'P1', lineId: own, operation: 'XYZ', productionDate: date, planId: id });
+        await prisma.work_order.update({ where: { work_order_id: work }, data: {
+          planned_start_at: zonedToUtc(date, '08:00:00', HANOI), planned_end_at: zonedToUtc(date, '20:00:00', HANOI),
+        } });
+        await fx.release(work).expect(200);
+        const [request] = await fx.requests(work);
+        return { id, request };
+      };
+      // 다음 근무일 생산은 작업일이 오늘 이전이라 바로 배포(피킹 지시)되고, 먼 날 생산은 대기다.
+      const near = await released(tomorrow);
+      const far = await released(day(0));
+      expect([near.request.status_code, far.request.status_code]).toEqual(['REGISTERED', 'WAITING']);
+
+      await postpone(near.id, 1, await sendable(near.id, 1)).expect(200);
+
+      const nearAfter = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: near.request.material_issue_request_id } });
+      const farAfter = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: far.request.material_issue_request_id } });
+      expect(nearAfter).toMatchObject({ status_code: 'WAITING', released_at: null, issue_work_date: new Date(`${tomorrow}T00:00:00.000Z`) });
+      expect(farAfter).toMatchObject({ status_code: 'WAITING', issue_work_date: new Date(`${issueWorkDate(day(1), 5)}T00:00:00.000Z`) });
+      expect((await fx.pickings(near.request.material_issue_request_id)).map((row) => row.status_code)).toEqual(['CANCELLED']);
+      const events = await prisma.audit_event.findMany({ where: { target_type_code: 'MATERIAL_ISSUE_REQUEST', target_id: near.request.material_issue_request_id }, orderBy: { audit_event_id: 'asc' } });
+      expect(events.slice(-2).map((event) => (event.after_value as { eventCode: string }).eventCode)).toEqual(['ISSUE_DATE_CHANGED', 'REVERTED_TO_WAITING']);
     });
   });
 });
