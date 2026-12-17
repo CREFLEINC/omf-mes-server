@@ -2852,6 +2852,195 @@
     "x-internal-note": "01 자재창고 계약에는 DELETE 가 0건이다 — 업무 문서는 지우는 것이 아니라 상태를 옮기기 때문이다. 확정 전 생산 계획은 아직 문서가 아니라 편집 중인 초안이라 물리 삭제를 둔다. 화면 액션에도 「계획 추가·삭제」가 있다(W-02-02). 확정 뒤에는 W/O 가 매달려 있어 404 가 아니라 409 로 막는다."
    }
   },
+  "/planning/production-plans/{productionPlanId}:preview-postpone": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "계획 밀기 미리 보기",
+    "description": "금형 고장 같은 이유로 계획을 뒤로 밀 때, 고른 계획과 같은 라인의 뒤 계획이 어디로 옮겨 가는지와 막히는 까닭을 낸다(사용자 결정 2026-12-17). ⛔ 부작용이 없다 — 잠그지 않고 저장하지 않으며 Idempotency-Key 를 받지 않는다. 밀기(POST …:postpone)는 이 응답의 plans 를 본문에 그대로 싣는다.\n\n처리 — ① 없거나 범위 밖(계획의 ERP W/O 공장)이면 404 ② 형식 위반만 400 ③ 그 밖의 판정은 모두 200 이고, 밀기가 400·409 로 낼 것은 blockers 에 싣는다. blockers 가 비어 있지 않으면 밀기는 막힌다.\n\n⭐ 밀리는 계획 — 고른 계획과, 같은 계획 라인(plannedLineId)에서 그 뒤에 있는 살아 있는 계획 전부다. 「뒤」는 계획일이 늦거나, 같은 날이면 계획 교대의 시작 시각이 같거나 늦은 것이다(근무일은 가장 이른 교대에서 시작하므로 야간은 그날 주간 뒤다). 다른 품목·다른 ERP W/O 의 계획도 밀린다(사용자 결정 2026-12-17). 살아 있는 계획은 「한 칸에 계획 하나」와 같은 뜻이다 — 작성중·확정 전부에서 W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획만 뺀다.\n\n⭐ 제자리에 두는 계획(stayed) — 뒤 계획 가운데 작업을 시작한 W/O(진행·중단·완료·마감)가 있거나(WORK_STARTED) 배포된 W/O 에 취소하지 않은 투입(자재·반제품)이 있는(MATERIAL_INPUT) 계획은 옮기지 않는다. 밀린 계획이 그 계획의 칸(라인·계획일·교대)에 닿으면 LINE_SHIFT_OCCUPIED 로 막는다.\n\n⭐ 날짜 — workingDays 근무일만큼 민다. 근무일은 계획 라인의 근무일 판정(PlanningCalendarDay — 계획일 휴일 경고와 같은 판정)이 WORKING·PARTIAL 인 날이고 HOLIDAY 는 건너뛴다. 계획일 다음 날부터 세어 workingDays 번째 근무일이 새 계획일이다 — 계획일이 휴일이어도 같다. 계획마다 따로 세므로 계획 사이의 빈 근무일은 그대로 남는다. 판정 불가(UNDETERMINED)인 날을 만나면 PLAN_DATE_UNDETERMINED 다. 교대·수량·라인·BOM·Routing·planDateSourceCode 는 바꾸지 않는다.\n\n⭐ W/O — 밀리는 계획의 취소되지 않은 W/O 는 번호·상태·미리 발행한 LOT·PQC 의뢰·4M 을 그대로 두고, 계획 시작·끝만 계획일이 옮겨 간 달력 일수만큼 같은 공장 현지 시각으로 옮긴다. W/O 가 다른 라인(한 계획의 다른 공정)이어도 함께 옮기고, 그 라인의 다른 계획은 밀지 않는다.\n\n⭐ 막는 것(blockers) — STATE_LOCKED 고른 계획이 살아 있지 않거나, 라인·교대가 없거나, 제자리에 둘 계획이다 · RANGE 새 계획일이 공장 현지 오늘보다 앞이다(밀린 날만큼 더 민다) · PLAN_DATE_UNDETERMINED 근무일을 판정할 수 없다 · LINE_SHIFT_OCCUPIED 새 칸에 밀리지 않는 다른 계획이 있거나 밀린 계획끼리 같은 칸에 닿는다 · EQUIPMENT_DOUBLE_BOOKED 새 시각에 다른 W/O 와 같은 설비 · MOLD_DOUBLE_BOOKED 새 시각에 다른 라인 W/O 와 같은 금형(같은 라인끼리는 보지 않는다). 설비·금형은 밀리지 않는 W/O 의 지금 시각과 밀리는 W/O 의 새 시각으로 본다 — 밀리는 W/O 의 옛 시각과는 견주지 않는다. 판정은 W/O 수정·배포와 같은 함수다.",
+    "parameters": [
+     {
+      "name": "productionPlanId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlanPostponePreviewRequest"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "미리 보기",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlanPostponePreview"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "형식 위반",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없거나 범위 밖이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/planning/production-plans/{productionPlanId}:postpone": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "summary": "계획 밀기",
+    "description": "고른 계획과 같은 라인의 뒤 계획을 근무일 workingDays 만큼 한 트랜잭션으로 민다(사용자 결정 2026-12-17). 하나라도 막히면 아무것도 바꾸지 않는다. 배포된 W/O 도 취소·재편성 없이 번호·LOT 을 그대로 두고 옮긴다 — 편성 수정(:unconfirm-plans)과 다르다.\n\n처리 — ① 없거나 범위 밖이면 404 ② 같은 Idempotency-Key 재전송은 처음 응답을 그대로 낸다 ③ 그 라인의 밀기를 줄 세우고 계획·W/O 를 잠근 뒤 미리 보기와 같은 판정을 다시 한다 ④ 지금 밀릴 계획 집합과 판(versionNo)이 본문 plans 와 하나라도 다르면 409 VERSION_CONFLICT(conflictCause user) — 미리 본 뒤 계획이 바뀌었거나 작업이 시작됐다. 다시 미리 본다 ⑤ 막힘은 미리 보기 blockers 와 같은 코드다 — STATE_LOCKED·RANGE·PLAN_DATE_UNDETERMINED·EQUIPMENT_DOUBLE_BOOKED 는 400 screen, LINE_SHIFT_OCCUPIED·MOLD_DOUBLE_BOOKED 는 409(meta 는 계획 확정·W/O 수정과 같다) ⑥ 저장하고 200.\n\n⭐ 밀리는 계획 — 고른 계획과, 같은 계획 라인(plannedLineId)에서 그 뒤에 있는 살아 있는 계획 전부다. 「뒤」는 계획일이 늦거나, 같은 날이면 계획 교대의 시작 시각이 같거나 늦은 것이다(근무일은 가장 이른 교대에서 시작하므로 야간은 그날 주간 뒤다). 다른 품목·다른 ERP W/O 의 계획도 밀린다(사용자 결정 2026-12-17). 살아 있는 계획은 「한 칸에 계획 하나」와 같은 뜻이다 — 작성중·확정 전부에서 W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획만 뺀다.\n\n⭐ 제자리에 두는 계획(stayed) — 뒤 계획 가운데 작업을 시작한 W/O(진행·중단·완료·마감)가 있거나(WORK_STARTED) 배포된 W/O 에 취소하지 않은 투입(자재·반제품)이 있는(MATERIAL_INPUT) 계획은 옮기지 않는다. 밀린 계획이 그 계획의 칸(라인·계획일·교대)에 닿으면 LINE_SHIFT_OCCUPIED 로 막는다.\n\n⭐ 날짜 — workingDays 근무일만큼 민다. 근무일은 계획 라인의 근무일 판정(PlanningCalendarDay — 계획일 휴일 경고와 같은 판정)이 WORKING·PARTIAL 인 날이고 HOLIDAY 는 건너뛴다. 계획일 다음 날부터 세어 workingDays 번째 근무일이 새 계획일이다 — 계획일이 휴일이어도 같다. 계획마다 따로 세므로 계획 사이의 빈 근무일은 그대로 남는다. 판정 불가(UNDETERMINED)인 날을 만나면 PLAN_DATE_UNDETERMINED 다. 교대·수량·라인·BOM·Routing·planDateSourceCode 는 바꾸지 않는다.\n\n⭐ W/O — 밀리는 계획의 취소되지 않은 W/O 는 번호·상태·미리 발행한 LOT·PQC 의뢰·4M 을 그대로 두고, 계획 시작·끝만 계획일이 옮겨 간 달력 일수만큼 같은 공장 현지 시각으로 옮긴다. W/O 가 다른 라인(한 계획의 다른 공정)이어도 함께 옮기고, 그 라인의 다른 계획은 밀지 않는다.\n\n⭐ 막는 것(blockers) — STATE_LOCKED 고른 계획이 살아 있지 않거나, 라인·교대가 없거나, 제자리에 둘 계획이다 · RANGE 새 계획일이 공장 현지 오늘보다 앞이다(밀린 날만큼 더 민다) · PLAN_DATE_UNDETERMINED 근무일을 판정할 수 없다 · LINE_SHIFT_OCCUPIED 새 칸에 밀리지 않는 다른 계획이 있거나 밀린 계획끼리 같은 칸에 닿는다 · EQUIPMENT_DOUBLE_BOOKED 새 시각에 다른 W/O 와 같은 설비 · MOLD_DOUBLE_BOOKED 새 시각에 다른 라인 W/O 와 같은 금형(같은 라인끼리는 보지 않는다). 설비·금형은 밀리지 않는 W/O 의 지금 시각과 밀리는 W/O 의 새 시각으로 본다 — 밀리는 W/O 의 옛 시각과는 견주지 않는다. 판정은 W/O 수정·배포와 같은 함수다.\n\n⭐ 출고 요청 — 밀리는 W/O 의 생산 창고 출고 요청 가운데 피킹·출고가 없는 것(대기·배포)은 출고 작업일을 새 생산일(W/O 계획 시작의 공장 현지 날짜)의 직전 근무일로 다시 정한다(배포 때와 같은 계산 · 요청 이력 ISSUE_DATE_CHANGED). 배포된 요청인데 새 작업일이 공장 현지 오늘보다 뒤면 피킹 지시를 닫고 대기로 되돌린다(요청 이력 REVERTED_TO_WAITING · 그날 0시 배포가 다시 낸다). 피킹·출고가 시작된 요청은 그대로 둔다 — 나간 자재는 그 W/O 몫으로 남는다. 이관 예정은 건드리지 않는다.\n\n⭐ 기록 — 밀린 계획이 있는 ERP W/O 마다 감사 기록 하나(targetTypeCode PRODUCTION_ORDER · eventTypeCode UPDATE · afterValue.eventCode PLAN_POSTPONED · afterValue.detail 고른 계획 id·workingDays·그 ERP W/O 의 밀린 계획마다 id·번호·전후 계획일 · reason 본문 사유 · correlationId 이 요청의 Idempotency-Key). 계획과 W/O 의 versionNo 가 하나씩 오른다.",
+    "parameters": [
+     {
+      "name": "productionPlanId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlanPostponeRequest"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "밀었다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlanPostponeResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "막혔다 — 저장하지 않았다. STATE_LOCKED · RANGE · PLAN_DATE_UNDETERMINED · EQUIPMENT_DOUBLE_BOOKED(screen) · 본문 plans 에 같은 계획이 두 번(INVALID)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없거나 범위 밖이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "충돌 — VERSION_CONFLICT(미리 본 뒤 계획이 바뀌었다) · LINE_SHIFT_OCCUPIED · MOLD_DOUBLE_BOOKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductionConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/production-plans/{productionPlanId}:confirm": {
    "post": {
     "tags": [
@@ -13328,7 +13517,7 @@
      "eventTypeCode": {
       "type": "string",
       "example": "UPDATE",
-      "description": "시스템 소유 감사 이벤트 유형 — DELETE(작성중 계획 대체) · UPDATE(입고 창고 수동 변경 · 휴일 직접 지정)",
+      "description": "시스템 소유 감사 이벤트 유형 — DELETE(작성중 계획 대체) · UPDATE(입고 창고 수동 변경 · 휴일 직접 지정 · 계획 밀기)",
       "x-code-key": "CD-AUDIT-EVENT-TYPE"
      },
      "beforeValue": {
@@ -13343,7 +13532,7 @@
        "object",
        "null"
       ],
-      "description": "{eventCode, detail} — eventCode 는 PLAN_DRAFT_REPLACED · FG_WAREHOUSE_OVERRIDDEN · PLAN_DATE_USER_ON_HOLIDAY. detail 은 각각 newPlanIds · 계획·적용 창고·W/O 마다 완제품 위치·erpMismatchAcknowledged · 계획·계획일·근무일 판정"
+      "description": "{eventCode, detail} — eventCode 는 PLAN_DRAFT_REPLACED · FG_WAREHOUSE_OVERRIDDEN · PLAN_DATE_USER_ON_HOLIDAY · PLAN_POSTPONED. detail 은 각각 newPlanIds · 계획·적용 창고·W/O 마다 완제품 위치·erpMismatchAcknowledged · 계획·계획일·근무일 판정 · 고른 계획 id·workingDays·밀린 계획마다 id·번호·전후 계획일(POST /planning/production-plans/{productionPlanId}:postpone)"
      },
      "reason": {
       "type": [
@@ -13375,7 +13564,7 @@
        "null"
       ],
       "example": "7b4c8f0e-2f3a-4b8e-9d7c-5a1e2b3c4d5e",
-      "description": "그 기록을 남긴 계획 제안 확정 요청의 Idempotency-Key — 한 확정의 기록을 묶는다"
+      "description": "그 기록을 남긴 계획 제안 확정·계획 밀기 요청의 Idempotency-Key — 한 요청의 기록을 묶는다"
      }
     }
    },
@@ -14976,6 +15165,365 @@
      }
     },
     "description": "러닝체인지로 계획을 나눌 때 원본을 가리킨다. 근거: W-02-02 §5"
+   },
+   "PlanPostponePreviewRequest": {
+    "type": "object",
+    "required": [
+     "workingDays"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "workingDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "example": 2,
+      "description": "밀 근무일 수"
+     }
+    }
+   },
+   "PlanPostponePreview": {
+    "type": "object",
+    "required": [
+     "productionLineId",
+     "workingDays",
+     "plans",
+     "stayed",
+     "blockers"
+    ],
+    "properties": {
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "고른 계획의 라인"
+     },
+     "workingDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "example": 2,
+      "description": "밀 근무일 수"
+     },
+     "plans": {
+      "type": "array",
+      "description": "밀리는 계획 — 계획일·교대 시작·계획 id 순. 첫 줄이 고른 계획이다",
+      "items": {
+       "$ref": "#/components/schemas/PlanPostponeMove"
+      }
+     },
+     "stayed": {
+      "type": "array",
+      "description": "뒤에 있지만 제자리에 두는 계획",
+      "items": {
+       "$ref": "#/components/schemas/PlanPostponeStay"
+      }
+     },
+     "blockers": {
+      "type": "array",
+      "description": "밀기를 막는 까닭 — 비어 있어야 밀 수 있다",
+      "items": {
+       "$ref": "#/components/schemas/PlanPostponeBlocker"
+      }
+     }
+    }
+   },
+   "PlanPostponeMove": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "versionNo",
+     "planNo",
+     "statusCode",
+     "productionOrderId",
+     "productionOrderNo",
+     "erpOrderNo",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "plannedShiftId",
+     "fromDate",
+     "toDate",
+     "workOrderCount",
+     "releasedWorkOrderCount",
+     "materialIssued",
+     "dueDate",
+     "dueDateExceeded"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "versionNo": {
+      "type": "integer",
+      "example": 3,
+      "description": "밀기 본문에 그대로 싣는 판"
+     },
+     "planNo": {
+      "type": "string",
+      "example": "PP-20261217-0001"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "DRAFT",
+       "CONFIRMED"
+      ],
+      "example": "CONFIRMED"
+     },
+     "productionOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "productionOrderNo": {
+      "type": "string",
+      "example": "PO-20261217-0001"
+     },
+     "erpOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "WO-2026-0001"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "FG-A100"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "하우징"
+     },
+     "plannedShiftId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "계획 교대 — 바뀌지 않는다"
+     },
+     "fromDate": {
+      "type": "string",
+      "format": "date",
+      "example": "2026-12-17",
+      "description": "지금 계획일"
+     },
+     "toDate": {
+      "type": "string",
+      "format": "date",
+      "example": "2026-12-21",
+      "description": "밀린 계획일"
+     },
+     "workOrderCount": {
+      "type": "integer",
+      "example": 2,
+      "description": "함께 옮기는 W/O 수(취소된 것 제외)"
+     },
+     "releasedWorkOrderCount": {
+      "type": "integer",
+      "example": 1,
+      "description": "그 가운데 배포된 W/O 수"
+     },
+     "materialIssued": {
+      "type": "boolean",
+      "example": false,
+      "description": "피킹·출고가 시작된 출고 요청이 있다 — 그 요청은 옮기지 않고 나간 자재는 그 W/O 몫으로 남는다"
+     },
+     "dueDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "example": "2026-12-24",
+      "description": "ERP W/O 납기"
+     },
+     "dueDateExceeded": {
+      "type": "boolean",
+      "example": false,
+      "description": "toDate 가 납기보다 늦다 — 경고일 뿐 막지 않는다"
+     }
+    }
+   },
+   "PlanPostponeStay": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "planNo",
+     "planDate",
+     "plannedShiftId",
+     "reasonCode"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "planNo": {
+      "type": "string",
+      "example": "PP-20261217-0002"
+     },
+     "planDate": {
+      "type": "string",
+      "format": "date",
+      "example": "2026-12-21"
+     },
+     "plannedShiftId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "reasonCode": {
+      "type": "string",
+      "enum": [
+       "WORK_STARTED",
+       "MATERIAL_INPUT"
+      ],
+      "example": "WORK_STARTED",
+      "description": "WORK_STARTED 작업을 시작한 W/O 가 있다 · MATERIAL_INPUT 배포된 W/O 에 취소하지 않은 투입이 있다"
+     }
+    }
+   },
+   "PlanPostponeBlocker": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "code",
+     "message"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "example": 1001,
+      "description": "막힌 계획(밀리는 계획 또는 닿은 계획) — 계획 하나로 말할 수 없으면 null"
+     },
+     "code": {
+      "type": "string",
+      "enum": [
+       "STATE_LOCKED",
+       "RANGE",
+       "PLAN_DATE_UNDETERMINED",
+       "LINE_SHIFT_OCCUPIED",
+       "EQUIPMENT_DOUBLE_BOOKED",
+       "MOLD_DOUBLE_BOOKED"
+      ],
+      "example": "MOLD_DOUBLE_BOOKED",
+      "description": "밀기가 낼 오류 코드와 같다"
+     },
+     "message": {
+      "type": "string",
+      "example": "같은 시간에 다른 라인의 작업지시(WO-20261218-0003)가 이 금형을 씁니다. 금형이나 시간을 바꾸세요.",
+      "description": "밀기가 낼 문장과 같다"
+     }
+    }
+   },
+   "PlanPostponeRequest": {
+    "type": "object",
+    "required": [
+     "workingDays",
+     "reason",
+     "plans"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "workingDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "example": 2,
+      "description": "밀 근무일 수"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "example": "금형 고장",
+      "description": "감사 기록에 남는 사유"
+     },
+     "plans": {
+      "type": "array",
+      "minItems": 1,
+      "description": "미리 보기 plans 의 productionPlanId·versionNo 를 그대로 싣는다 — 지금 밀릴 계획 집합·판과 다르면 409 VERSION_CONFLICT",
+      "items": {
+       "type": "object",
+       "required": [
+        "productionPlanId",
+        "versionNo"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "productionPlanId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1001
+        },
+        "versionNo": {
+         "type": "integer",
+         "example": 3
+        }
+       }
+      }
+     }
+    }
+   },
+   "PlanPostponeResult": {
+    "type": "object",
+    "required": [
+     "plans"
+    ],
+    "properties": {
+     "plans": {
+      "type": "array",
+      "description": "밀린 계획 — 미리 보기와 같은 순서",
+      "items": {
+       "type": "object",
+       "required": [
+        "productionPlanId",
+        "planNo",
+        "fromDate",
+        "toDate",
+        "versionNo"
+       ],
+       "properties": {
+        "productionPlanId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1001
+        },
+        "planNo": {
+         "type": "string",
+         "example": "PP-20261217-0001"
+        },
+        "fromDate": {
+         "type": "string",
+         "format": "date",
+         "example": "2026-12-17"
+        },
+        "toDate": {
+         "type": "string",
+         "format": "date",
+         "example": "2026-12-21"
+        },
+        "versionNo": {
+         "type": "integer",
+         "example": 4,
+         "description": "밀고 난 판"
+        }
+       }
+      }
+     }
+    }
    },
    "ProductionPlanUpdate": {
     "type": "object",
