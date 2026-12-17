@@ -98,6 +98,7 @@ export async function postReceipts(tx: Tx, outbox: OutboxService, inputs: readon
   for (const input of fresh) {
     await enqueueStockSend(tx, outbox, {
       id: idOf(input), businessDate: input.businessDate, typeCode: input.transactionTypeCode,
+      sourceDocumentTypeCode: input.sourceDocumentTypeCode, sourceDocumentId: input.sourceDocumentId,
       lines: input.lines.map((line) => ({ toWarehouseId: line.to?.warehouseId })),
     });
   }
