@@ -633,6 +633,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'PUT /quality/inspection-results/{inspectionResultId}': ['W-04-03'],
   // 입하 LOT 검사의 판정 확정·확정 취소(피처 005 §8 · R-12·R-13) — 화면이 아니라 W-01-01 안의 동작 권한 W-01-15 만.
   // 결과 기록(W-01-01)만 가진 검사자는 확정·취소를 못 한다(US4-7).
+  // 검사 대기 자재의 기준 최신판 확인·적용(사용자 요청).
+  'GET /quality/inspection-requests/{inspectionRequestId}/plan-update': ['W-01-01'],
+  'POST /quality/inspection-requests/{inspectionRequestId}:apply-latest-plan': ['W-01-01'],
   'POST /quality/inspection-requests/{inspectionRequestId}:confirm': ['W-01-15'],
   'POST /quality/inspection-requests/{inspectionRequestId}:cancel-confirm': ['W-01-15'],
   // 특채 저장(omf-all-around#84 · 장부 P-79) — 처분 판정 처리(W-03-10)가 그 부적합에서 만들고 바로 적용한다(omf-all-around#352).

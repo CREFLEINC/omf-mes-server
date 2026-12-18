@@ -6000,6 +6000,182 @@
      }
     }
    }
+  },
+  "/quality/inspection-requests/{inspectionRequestId}/plan-update": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "inspectionRequestId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "검사 기준 최신판 확인·적용 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InspectionPlanUpdate"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "summary": "검사 대기 자재의 최신 유효 확정 기준 확인"
+   }
+  },
+  "/quality/inspection-requests/{inspectionRequestId}:apply-latest-plan": {
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "inspectionRequestId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "검사 기준 최신판 확인·적용 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InspectionPlanUpdate"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "요청 또는 권한 오류",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "의뢰 버전 충돌 또는 검사 결과 존재·최신 후보 변경",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
+     }
+    },
+    "summary": "확인한 최신 검사 기준을 대기 의뢰에 적용",
+    "description": "결과가 저장되지 않은 IQC 입하 LOT 대기 의뢰만 허용한다. 미래 적용일 버전·작성중 버전은 제외한다. 의뢰를 잠그고 버전과 최신 후보를 다시 확인한 뒤 기준 연결·버전·변경 이력을 함께 저장한다.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InspectionPlanUpdateApply"
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -6869,16 +7045,16 @@
        "null"
       ],
       "description": "판정 저장 응답의 선별만 — 새 입하 LOT 에 불합격으로 확정된 IQC 검사 번호(원래 검사와 연결, 옮긴 LOT 에만 매칭된 결과를 복사). 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254"
-      },
-      "reinstateRemainingQty": {
-       "type": "number",
-       "format": "double",
-       "description": "재등록 잔량 — 정상 · 특채만 싣는다(그 밖의 처분은 키 생략). 한도(정상: 판정 수량 · 특채: 적용된 특채의 승인 수량) − 이 결정으로 재등록한 수량 합. 재등록 입력의 최대 수량이다. 근거: omf-all-around#375"
-      },
-      "disposalRequested": {
-       "type": "boolean",
-       "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
-      }
+     },
+     "reinstateRemainingQty": {
+      "type": "number",
+      "format": "double",
+      "description": "재등록 잔량 — 정상 · 특채만 싣는다(그 밖의 처분은 키 생략). 한도(정상: 판정 수량 · 특채: 적용된 특채의 승인 수량) − 이 결정으로 재등록한 수량 합. 재등록 입력의 최대 수량이다. 근거: omf-all-around#375"
+     },
+     "disposalRequested": {
+      "type": "boolean",
+      "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
+     }
     },
     "required": [
      "dispositionDecisionId",
@@ -11964,6 +12140,81 @@
       "type": "integer",
       "minimum": 1,
       "example": 2
+     }
+    }
+   },
+   "InspectionPlanUpdate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "versionNo",
+     "currentVersionId",
+     "currentPlanVersion",
+     "latestVersionId",
+     "latestPlanVersion",
+     "available",
+     "blockedReason"
+    ],
+    "properties": {
+     "versionNo": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "currentVersionId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "currentPlanVersion": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "latestVersionId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "latestPlanVersion": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "available": {
+      "type": "boolean"
+     },
+     "blockedReason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "InspectionPlanUpdateApply": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "versionNo",
+     "inspectionPlanVersionId"
+    ],
+    "properties": {
+     "versionNo": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "inspectionPlanVersionId": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 1
      }
     }
    }

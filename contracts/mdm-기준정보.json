@@ -7738,6 +7738,15 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "hasXrf",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "true면 최신 판 검사 항목에 XRF가 있는 기준만 조회. false 또는 생략은 전체."
      }
     ],
     "security": [

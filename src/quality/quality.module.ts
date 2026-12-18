@@ -1,3 +1,5 @@
+import { InspectionRequestPlanController } from './inspection/inspection-request-plan.controller';
+import { InspectionRequestPlanService } from './inspection/inspection-request-plan.service';
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
@@ -110,6 +112,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionPlanVersionController,
     InspectionPlanDrawingController,
     InspectionRequestController,
+    InspectionRequestPlanController,
     OqcSerialController,
     OqcLotController,
     LotOqcController, // `lot-oqc-inspections:lookup` — 생산 창고 OQC(사용자 결정 2026-12-16).
@@ -144,6 +147,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionPlanVersionService,
     InspectionPlanDrawingService,
     InspectionRequestService,
+    InspectionRequestPlanService,
     InspectionHistoryService,
     OqcSerialQueryService,
     LotOqcQueryService,

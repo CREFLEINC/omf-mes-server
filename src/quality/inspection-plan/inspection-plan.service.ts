@@ -83,6 +83,8 @@ export interface InspectionPlanWrite {
 export type InspectionPlanCreate = Omit<InspectionPlanWrite, 'inspectionPlanCode'> & { inspectionPlanCode?: string };
 
 export interface InspectionPlanQuery extends ReferenceQuery {
+  /** 최신 판의 검사 항목에 XRF가 있는 기준만. false/생략은 제한 없음. */
+  hasXrf?: boolean;
   inspectionTypeCode?: string;
   itemId?: number;
   processId?: number;
@@ -108,11 +110,18 @@ export class InspectionPlanService {
 
   async list(query: InspectionPlanQuery): Promise<PagedResponse<InspectionPlanView>> {
     const page = referencePage(query);
+    const xrfPlans = query.hasXrf ? await this.prisma.$queryRaw<{ inspection_plan_id: bigint }[]>`
+      SELECT v.inspection_plan_id FROM quality.inspection_plan_version v
+      WHERE EXISTS (SELECT 1 FROM quality.inspection_item_spec s
+                    WHERE s.inspection_plan_version_id = v.inspection_plan_version_id AND s.data_type_code = ${'XRF'})
+        AND NOT EXISTS (SELECT 1 FROM quality.inspection_plan_version newer
+                        WHERE newer.inspection_plan_id = v.inspection_plan_id AND newer.plan_version > v.plan_version)` : null;
     const where = referenceWhere(
       query,
       { code: 'inspection_plan_code', name: 'inspection_plan_name' },
       {
         ...filter('item_id', query.itemId),
+        ...(xrfPlans === null ? {} : { inspection_plan_id: { in: xrfPlans.map((row) => row.inspection_plan_id) } }),
         ...(query.inspectionTypeCode === undefined
           ? {}
           : { inspection_type_code: query.inspectionTypeCode }),
