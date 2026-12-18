@@ -93,6 +93,7 @@ export const SHIPMENT_VI: Readonly<Record<string, string>> = {
   '배분 합({0})이 출하 수량({1})과 다릅니다.': 'Tổng phân bổ theo LOT ({0}) khác số lượng xuất hàng ({1}).',
   '출하할 수 없는 LOT 상태입니다({0}).': 'Trạng thái LOT này không xuất hàng được ({0}).',
   '반제품 LOT 은 제품 입고할 수 없습니다.': 'Không nhập kho thành phẩm được LOT bán thành phẩm.',
+  'POP 에서 LOT 완료(라벨 스캔)를 하지 않은 생산 LOT 은 입고할 수 없습니다.': 'Không nhập kho được LOT sản xuất chưa hoàn thành (chưa quét nhãn) trên POP.',
   '이 창고에 그 LOT 의 재고가 없습니다.': 'Kho này không có tồn kho của LOT đó.',
   '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.': 'Có từ hai dòng tồn kho trở lên nên không xác định được dòng nào để xuất.',
   'LOT {0}: 남은 피킹분이 없습니다(아직 피킹하지 않았거나 이미 출하에 썼습니다). {1}': 'LOT {0}: không còn lượng đã lấy hàng (chưa lấy hàng hoặc đã dùng cho xuất hàng). {1}',

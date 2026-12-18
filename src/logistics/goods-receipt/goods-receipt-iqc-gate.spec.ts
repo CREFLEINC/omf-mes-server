@@ -158,7 +158,7 @@ describe('GoodsReceiptService — IQC 합격 전 입고 차단 (omf-all-around#1
 
   it('입하가 아닌 LOT(생산 등)은 검사하지 않는다', async () => {
     const error = await errorOf(
-      stub({ item_id: 10n, status_code: 'INSPECTION_PENDING', source_type_code: 'WORK_ORDER', source_id: 1n }, null),
+      stub({ item_id: 10n, status_code: 'INSPECTION_PENDING', source_type_code: 'WORK_ORDER', source_id: 1n, completed_at: new Date() }, null),
     );
     expect((error as Error).message).toBe('PASSED_VALIDATION');
   });
@@ -204,7 +204,7 @@ describe('GoodsReceiptService — 입하 LOT 입고 상한 (P-56)', () => {
 
   it('입하가 아닌 LOT(생산 등)은 상한을 보지 않는다 — 제품 LOT 선별은 그대로다', async () => {
     const service = stub(
-      { item_id: 10n, status_code: 'NORMAL', source_type_code: 'WORK_ORDER', source_id: 1n },
+      { item_id: 10n, status_code: 'NORMAL', source_type_code: 'WORK_ORDER', source_id: 1n, completed_at: new Date() },
       null,
       false,
       { initialQty: 1 },

@@ -273,6 +273,16 @@ export class WipLotFixture {
       });
   }
 
+  /** POP 라벨 스캔 — 생산 LOT 완료. 계획 수량을 다 채운 LOT 에만 쓴다(미달 사유를 보내지 않는다). */
+  complete(lotId: bigint, occurredAt: string): request.Test {
+    return this.http()
+      .post(`/api/trace/lots/${lotId}:complete`)
+      .set('Cookie', this.cookie)
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Worker-No', this.workerNo)
+      .send({ businessDate: occurredAt.slice(0, 10), occurredAt });
+  }
+
   /**
    * 자재 투입 — POP 자재 투입 경로. `itemId` 는 스캔한 LOT 의 품목이다. 자재 LOT 이 그 W/O 로 출고된 적이 없으면 투입량만큼
    * 출고를 먼저 심는다(피처 020 FR-021 — 출고된 LOT 만 투입된다). 출고 안 된 LOT 거절은 `close-adjustment.e2e-spec.ts` 가 본다.

@@ -27,7 +27,7 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new WipLotFixture(app, prisma, 'INPRCV', ['W-01-10']);
+    fx = new WipLotFixture(app, prisma, 'INPRCV', ['W-01-10', 'P-02-06']);
     await fx.setup();
     inProcess = await ensureInProcessWarehouse(prisma, fx);
     storeWarehouseId = (await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } })).warehouse_id;
@@ -70,6 +70,7 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     const lot = lots[0].lot_id;
     await record(workOrderId, allocated([[lot, 10]])).expect(201);
+    await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
 
     await receipt(lot, 6).expect(201);
 
@@ -81,10 +82,25 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     expect(line.inventory_transaction_line).toMatchObject({ from_location_id: inProcess.locationId, to_location_id: fx.ids.location });
   });
 
+  it('완료 스캔을 하지 않은 생산 LOT 은 입고하지 않는다 — 완료하면 입고된다', async () => {
+    const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
+    const lot = lots[0].lot_id;
+    await record(workOrderId, allocated([[lot, 10]])).expect(201);
+
+    const early = await receipt(lot, 10).expect(400);
+    expect(early.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'STATE_LOCKED' })]);
+    expect(await stock(lot)).toEqual([10, 0]);
+
+    await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
+    await receipt(lot, 10).expect(201);
+    expect(await stock(lot)).toEqual([0, 10]);
+  });
+
   it('재공에 남은 것보다 많이는 못 넣는다 — 다 넣은 LOT 은 다시 입고되지 않는다', async () => {
     const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     const lot = lots[0].lot_id;
     await record(workOrderId, allocated([[lot, 10]])).expect(201);
+    await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
     await receipt(lot, 6).expect(201);
 
     const over = await receipt(lot, 5).expect(400);
@@ -109,6 +125,7 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     // 검사 의뢰가 취소된 뒤의 실적은 LOT 을 정상으로 올리고 정상 품질 행에 쌓는다 — 앞의 4 는 검사 대기 행에 남는다.
     await prisma.inspection_request.update({ where: { inspection_request_id: pqc.inspection_request_id }, data: { status_code: 'CANCELLED' } });
     await record(workOrderId, { ...allocated([[lot, 6]]), occurredAt: '2026-11-25T03:30:00.000Z' }).expect(201);
+    await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
 
     const split = await receipt(lot, 7).expect(400);
     expect(split.body.errors[0].message).toContain('4 이하로 나눠');
@@ -122,6 +139,7 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
   it('재공창고로는 입고할 수 없다', async () => {
     const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     await fx.result(workOrderId, lots[0].lot_id, 10, '2026-11-25T03:00:00.000Z').expect(201);
+    await fx.complete(lots[0].lot_id, '2026-11-25T03:40:00.000Z').expect(200);
 
     const response = await receipt(lots[0].lot_id, 10, inProcess).expect(400);
 
