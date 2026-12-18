@@ -6,6 +6,8 @@ import { itemMatchWhere } from './work-order-bom-items';
 
 /** 질의 23건 중 20건 → Prisma where(순수 함수). `releasable`ⓒ 는 DB 호출이 필요해 서비스가 좁힌다(§7-5). */
 export interface WorkOrderListQuery {
+  /** W/O 의 공장 — `workOrderPlantWhere`(사용자 결정 2026-12-18). */
+  plantId?: number;
   productionOrderId?: number;
   productionPlanId?: number;
   statusCode?: string;
@@ -180,6 +182,7 @@ export function buildWorkOrderWhere(
         },
     // ⚠ 직접 칸이 아니다 — routingOperationId → routing_operation.process_id 1단 조인.
     query.processId === undefined ? {} : { routing_operation: { process_id: query.processId } },
+    query.plantId === undefined ? {} : workOrderPlantWhere(query.plantId),
     eq('production_line_id', query.productionLineId),
     plannedEquipmentWhere(query.plannedEquipmentId, query.includeUnplannedEquipment, equipmentLineId),
     query.plannedMoldId === undefined ? {} : { OR: [
@@ -197,6 +200,19 @@ export function buildWorkOrderWhere(
     workHistoryWhere(query),
   ].filter((clause) => Object.keys(clause).length > 0);
   return clauses.length === 0 ? {} : { AND: clauses };
+}
+
+/**
+ * W/O 의 공장 — 라인의 공장이 기준이다. 라인은 배포 때 정해지므로(`release-plan.ts` 의 `lineErrors`) 배포 전 W/O(재작업 발행 직후 등)는
+ * 라인이 없어 계획의 ERP W/O 공장으로 본다 — 그래야 배포 전 지시도 보인다. 단말 범위와 `plantId` 조건이 같이 쓴다.
+ */
+export function workOrderPlantWhere(plantId: bigint | number): Prisma.work_orderWhereInput {
+  return {
+    OR: [
+      { production_line: { plant_id: plantId } },
+      { production_line_id: null, production_plan: { production_order: { plant_id: plantId } } },
+    ],
+  };
 }
 
 /**

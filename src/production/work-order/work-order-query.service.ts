@@ -24,6 +24,7 @@ import {
   assertJudgmentScope,
   buildOrderBy,
   buildWorkOrderWhere,
+  workOrderPlantWhere,
 } from './work-order-list-where';
 import {
   ACTIVE_RESULT_WHERE,
@@ -374,19 +375,6 @@ function closedByUserOf(row: WorkOrderRow, closers: Map<bigint, string>): { id: 
 }
 
 /**
- * 단말 공장의 W/O — 라인의 공장이 기준이다. 라인은 배포 때 정해지므로(`release-plan.ts` 의 `lineErrors`) 배포 전 W/O(재작업 발행 직후 등)는
- * 라인이 없어 계획의 ERP W/O 공장으로 본다 — 그래야 현장이 배포 전 지시를 볼 수 있다.
- */
-function terminalPlantWhere(plantId: bigint): Prisma.work_orderWhereInput {
-  return {
-    OR: [
-      { production_line: { plant_id: plantId } },
-      { production_line_id: null, production_plan: { production_order: { plant_id: plantId } } },
-    ],
-  };
-}
-
-/**
  * W/O 목록의 조건 + 단말 범위 — 단말 작업 수(POP 작업 시작·긴급·재작업)가 같은 함수로 센다(omf-all-around#190).
  * POP 은 그 화면의 기능 플래그가 켜진 공정만 — 재작업 실적(P-04-03)은 실적 입력, W/O 목록(P-02-01)은 작업 시작·자재 투입·실적 입력 중
  * 하나라도(장부 P-113 · 피처 017 T056). 「작업 시작」 저장은 여전히 작업 시작만이다(`terminal-production-scope.ts`).
@@ -422,7 +410,7 @@ export async function workOrderListWhere(
     query.includeBomChildren === true && itemQ ? await bomChildItemIds(prisma, itemQ) : [], lotWorkOrderIds, equipmentLineId);
   return terminal === undefined
     ? where
-    : { AND: [where, terminalPlantWhere(terminal.plantId),
+    : { AND: [where, workOrderPlantWhere(terminal.plantId),
         ...(terminalProcessIds === undefined ? []
           : [{ routing_operation: { process_id: { in: terminalProcessIds } } }]),
       ] };
