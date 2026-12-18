@@ -120,6 +120,7 @@ function eventDetail(
     const cancelled = Array.isArray(previous?.nonconformanceIds) ? previous.nonconformanceIds.length : 0;
     return `이전 확정: ${judgment}${cancelled > 0 ? ` · 부적합 ${String(cancelled)}건 취소` : ''}${reason === null ? '' : ` (사유: ${reason})`}`;
   }
+  if (eventCode === 'PLAN_VERSION_UPDATED') return `검사 기준 ${String(objectOf(before)?.planVersion ?? '-')}판 → ${String(objectOf(after)?.planVersion ?? '-')}판 적용`;
   return resultDetail(eventCode, after ?? before, reasonNames) ?? reason;
 }
 

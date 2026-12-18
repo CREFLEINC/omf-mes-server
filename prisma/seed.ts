@@ -1323,6 +1323,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'MANUAL_CREATED', codeName: '수동 등록', order: 120 },
       { code: 'MANUAL_UPDATED', codeName: '수동 수정', order: 130 },
       { code: 'MANUAL_CANCELLED', codeName: '수동 취소', order: 140 },
+      { code: 'PLAN_VERSION_UPDATED', codeName: '검사 기준 최신판 적용', order: 150 },
     ],
   },
   {

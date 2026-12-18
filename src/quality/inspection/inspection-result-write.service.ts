@@ -1,3 +1,4 @@
+import { lockInspectionPlanForWrite } from './inspection-request-plan-write';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
@@ -135,6 +136,7 @@ export class InspectionResultWriteService {
 
     return this.prisma
       .$transaction(async (tx) => {
+        if (inbound !== null) await lockInspectionPlanForWrite(tx, body.inspectionRequestId, (body.measurements ?? []).map((row) => row.inspectionItemSpecId), context.version);
         const created = draftResultId !== null
           ? await this.overwriteDraft(tx, draftResultId, { ...body, remarks }, { inspectorId, inspectedAt, confirmedAt: born?.changedAt, context })
           : await tx.inspection_result.create({
