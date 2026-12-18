@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../common/master';
+import { shiftTimeOf } from '../../core/calendar/shift-crossing';
 import { CompletionView } from './whole-lot/completion-record';
 import { GuideLocation } from './whole-lot/location-guide';
 
@@ -49,6 +50,12 @@ export interface PickingOrderView {
   leadItem: { itemId: number; itemCode: string; itemName: string } | null;
   requestedQty: number | null;
   uomCode: string | null;
+  /** PDA M-01-16 목록 묶음(client#2414) — 원천 W/O 의 계획 시작 · 계획 날짜 · 교대 · 라인 · 품목. W/O 가 없으면 모두 null. */
+  plannedStartAt: string | null;
+  planDate: string | null;
+  plannedShift: { shiftId: number; shiftCode: string; shiftName: string; startTime: string; endTime: string } | null;
+  productionLine: { productionLineId: number; lineCode: string; lineName: string; nameVi: string | null } | null;
+  workOrderItem: { itemId: number; itemCode: string; itemName: string; nameVi: string | null } | null;
 }
 
 export interface PickingLineView {
@@ -108,6 +115,39 @@ export interface PickingOrderDetail {
   items?: PickingItemView[];
   /** 통째 지시서만 — 출고 완료 기록(완료 전 null). */
   completion?: CompletionView | null;
+}
+
+export const WORK_ORDER_PLAN_SELECT = {
+  work_order_no: true,
+  planned_start_at: true,
+  production_plan: { select: { plan_date: true } },
+  shift: { select: { shift_id: true, shift_code: true, shift_name: true, start_time: true, end_time: true } },
+  production_line: { select: { production_line_id: true, line_code: true, line_name: true, name_vi: true } },
+  item: { select: { item_id: true, item_code: true, item_name: true, name_vi: true } },
+} as const;
+
+type WorkOrderPlanRow = Prisma.work_orderGetPayload<{ select: typeof WORK_ORDER_PLAN_SELECT }>;
+
+export function workOrderPlan(
+  workOrder: WorkOrderPlanRow | null,
+): Pick<PickingOrderView, 'plannedStartAt' | 'planDate' | 'plannedShift' | 'productionLine' | 'workOrderItem'> {
+  const shift = workOrder?.shift ?? null;
+  const line = workOrder?.production_line ?? null;
+  const item = workOrder?.item ?? null;
+  return {
+    plannedStartAt: workOrder?.planned_start_at?.toISOString() ?? null,
+    planDate: toDateString(workOrder?.production_plan?.plan_date ?? null),
+    plannedShift: shift === null ? null : {
+      shiftId: Number(shift.shift_id), shiftCode: shift.shift_code, shiftName: shift.shift_name,
+      startTime: shiftTimeOf(shift.start_time), endTime: shiftTimeOf(shift.end_time),
+    },
+    productionLine: line === null
+      ? null
+      : { productionLineId: Number(line.production_line_id), lineCode: line.line_code, lineName: line.line_name, nameVi: line.name_vi },
+    workOrderItem: item === null
+      ? null
+      : { itemId: Number(item.item_id), itemCode: item.item_code, itemName: item.item_name, nameVi: item.name_vi },
+  };
 }
 
 export function pickingOrderView(
