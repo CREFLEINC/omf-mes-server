@@ -30,9 +30,9 @@ const input: GoodsReceiptCreate = {
   lines: [line],
 };
 
-const inboundLot = (status: string) => ({ lot_type_code: 'MATERIAL', status_code: status, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 7n });
+const inboundLot = (status: string) => ({ lot_type_code: 'MATERIAL', status_code: status, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 7n, completed_at: null });
 
-function db(opts: { isDefect?: boolean; inspectionRequired?: boolean; initialQty?: number; receiving?: string } = {}) {
+function db(opts: { isDefect?: boolean; inspectionRequired?: boolean; initialQty?: number; receiving?: string; workOrderClosedAt?: Date } = {}) {
   return {
     warehouse: { findUnique: async () => ({ is_defect: opts.isDefect ?? false }) },
     inbound_receipt_line: {
@@ -57,6 +57,7 @@ function db(opts: { isDefect?: boolean; inspectionRequired?: boolean; initialQty
     },
     goods_receipt_line: { groupBy: async () => [] },
     inventory_transaction_line: { groupBy: async () => [] },
+    work_order: { findUnique: async () => ({ closed_at: opts.workOrderClosedAt ?? null }) },
     concession: { findMany: async () => [] },
   } as unknown as Prisma.TransactionClient;
 }
@@ -89,13 +90,30 @@ describe('receipt-gate — 입고 게이트 꺼내기(피처 009 R-1, 동작 그
 
   it('inboundGate: 입하와 무관한 LOT 은 지나간다', async () => {
     const errors: ErrorItem[] = [];
-    await inboundGate(db(), 1, 'lines[0]', line, { lot_type_code: 'PRODUCTION', status_code: 'INSPECTION_PENDING', source_type_code: 'WORK_ORDER', source_id: 1n }, d(5), errors);
+    await inboundGate(db(), 1, 'lines[0]', line, { lot_type_code: 'PRODUCTION', status_code: 'INSPECTION_PENDING', source_type_code: 'WORK_ORDER', source_id: 1n, completed_at: new Date() }, d(5), errors);
     expect(errors).toEqual([]);
+  });
+
+  describe('POP 완료 스캔 없는 생산 LOT (사용자 결정 2026-12-18)', () => {
+    async function product(completedAt: Date | null, opts: Parameters<typeof db>[0] = {}): Promise<ErrorItem[]> {
+      const errors: ErrorItem[] = [];
+      await inboundGate(db(opts), 1, 'lines[0]', line, { lot_type_code: 'PRODUCTION', status_code: 'NORMAL', source_type_code: 'WORK_ORDER', source_id: 1n, completed_at: completedAt }, d(5), errors);
+      return errors;
+    }
+
+    it('마감 전 W/O 의 완료하지 않은 LOT 은 막고, 완료하면 통과한다', async () => {
+      expect(await product(null)).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'STATE_LOCKED' })]);
+      expect(await product(new Date('2026-12-17T09:19:00Z'))).toEqual([]);
+    });
+
+    it('마감된 W/O 의 LOT 은 완료하지 않았어도 통과한다 — 미달 LOT 은 이제 완료할 수 없다', async () => {
+      expect(await product(null, { workOrderClosedAt: new Date('2026-12-17T10:00:00Z') })).toEqual([]);
+    });
   });
 
   it('US1-3·FR-004 — inboundGate: 반제품(WIP) LOT 은 입고하지 않는다(lotId INVALID)', async () => {
     const errors: ErrorItem[] = [];
-    await inboundGate(db(), 1, 'lines[0]', line, { lot_type_code: 'WIP', status_code: 'NORMAL', source_type_code: 'WORK_ORDER', source_id: 1n }, d(5), errors);
+    await inboundGate(db(), 1, 'lines[0]', line, { lot_type_code: 'WIP', status_code: 'NORMAL', source_type_code: 'WORK_ORDER', source_id: 1n, completed_at: new Date() }, d(5), errors);
     expect(errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'INVALID', message: '반제품 LOT 은 제품 입고할 수 없습니다.' })]);
   });
 

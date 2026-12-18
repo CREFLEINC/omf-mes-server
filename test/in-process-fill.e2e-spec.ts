@@ -27,7 +27,7 @@ describe('재공 재고 — 모자란 반제품 소모를 채움으로 푼다 (e
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new FinalCloseFixture(app, prisma, 'INPFIL', ['W-01-10']);
+    fx = new FinalCloseFixture(app, prisma, 'INPFIL', ['W-01-10', 'P-02-06']);
     await fx.setup();
     inProcess = await ensureInProcessWarehouse(prisma, fx.wip);
     itemX = fx.wip.ids.itemX;
@@ -86,6 +86,7 @@ describe('재공 재고 — 모자란 반제품 소모를 채움으로 푼다 (e
   it('창고에 넣어 버려 투입 스캔을 못 받은 반제품은, 창고 재고에서 채워 최종 마감한다', async () => {
     await scan(true);
     const lot = await semiProduct(10);
+    await fx.wip.complete(lot, AT(0)).expect(200);
     // 사람이 반제품을 창고(생산품 입고 위치)에 넣었다 — 재공을 떠났으므로 출고 없이는 투입 스캔을 받지 못한다.
     const store = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.wip.ids.location } });
     await fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({

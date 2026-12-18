@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
-import { LOT_SPLIT_SOURCE, WIP_LOT_TYPE } from '../../core/lot';
+import { LOT_SPLIT_SOURCE, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MATERIAL_RECEIPT, erpInboundLines } from './erp-receipt';
 import { inboundLineOfLot, receivableQtyOf, receivingInboundLotOf } from './lot-receivable';
@@ -23,6 +23,7 @@ export interface InboundGateLot {
   status_code: string;
   source_type_code: string;
   source_id: bigint;
+  completed_at: Date | null;
 }
 
 /**
@@ -52,7 +53,7 @@ export function lotTotals(lines: GoodsReceiptRequest['lines']): Map<number, Pris
 export async function assertInboundLotsWithin(tx: Prisma.TransactionClient, input: GoodsReceiptRequest): Promise<void> {
   const lotIds = [...new Set(input.lines.map((line) => BigInt(line.lotId)))];
   const lots = await tx.$queryRaw<(InboundGateLot & { lot_id: bigint })[]>`
-    SELECT lot_id, lot_type_code, status_code, source_type_code, source_id
+    SELECT lot_id, lot_type_code, status_code, source_type_code, source_id, completed_at
       FROM trace.lot
      WHERE lot_id IN (${Prisma.join(lotIds.map((id) => Prisma.sql`${id}::bigint`))})
      ORDER BY lot_id
@@ -114,6 +115,10 @@ export async function inboundGate(
     errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '반제품 LOT 은 제품 입고할 수 없습니다.'));
     return;
   }
+  if (await isUncompletedProduction(db, lot)) {
+    errors.push(field(`${at}.lotId`, ERROR_CODE.STATE_LOCKED, 'POP 에서 LOT 완료(라벨 스캔)를 하지 않은 생산 LOT 은 입고할 수 없습니다.'));
+    return;
+  }
   // 입하에서 온 LOT — 선별로 떼어 낸 자식(`LOT_SPLIT`)은 조상의 입하 라인을 따른다(장부 P-56).
   const inboundLineId =
     lot.source_type_code === INBOUND_LOT_SOURCE
@@ -146,6 +151,16 @@ export async function inboundGate(
       errors.push(field(`${at}.lotId`, ERROR_CODE.STATE_LOCKED, 'IQC 수입검사 합격 전인 LOT 은 입고할 수 없습니다.'));
     }
   }
+}
+
+/**
+ * POP 완료 스캔을 빠뜨린 생산 LOT 인가 — 그대로 입고되면 창고에 간 LOT 이 POP 의 현재 LOT 으로 남아 다음 LOT 으로 못 넘어간다
+ * (사용자 결정 2026-12-18). ⛔ 마감된 W/O 는 막지 않는다 — 마감 뒤에는 미달 LOT 을 완료할 수 없어 재고가 재공에 갇힌다.
+ */
+async function isUncompletedProduction(db: Prisma.TransactionClient, lot: InboundGateLot): Promise<boolean> {
+  if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE || lot.completed_at !== null) return false;
+  const workOrder = await db.work_order.findUnique({ where: { work_order_id: lot.source_id }, select: { closed_at: true } });
+  return workOrder !== null && workOrder.closed_at === null;
 }
 
 /**

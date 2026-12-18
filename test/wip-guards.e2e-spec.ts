@@ -37,7 +37,7 @@ describe('반제품 막기 (피처 016, e2e)', () => {
     let warehouseId: bigint;
 
     beforeAll(async () => {
-      fx = new WipLotFixture(app, prisma, 'WIPGD', ['W-01-10']);
+      fx = new WipLotFixture(app, prisma, 'WIPGD', ['W-01-10', 'P-02-06']);
       await fx.setup();
       warehouseId = (await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } })).warehouse_id;
     }, 120_000);
@@ -71,6 +71,7 @@ describe('반제품 막기 (피처 016, e2e)', () => {
     it('SC-005 — 마지막 공정의 PRODUCTION LOT 은 지금처럼 제품 입고된다', async () => {
       const { workOrderId, lots } = await fx.releasedWorkOrder('abc1_30', 10, 10);
       await fx.result(workOrderId, lots[0].lot_id, 10, '2026-11-25T01:00:00.000Z').expect(201);
+      await fx.complete(lots[0].lot_id, '2026-11-25T01:10:00.000Z').expect(200);
 
       await receipt(lots[0].lot_id, fx.ids.itemAbc).expect(201);
     });
