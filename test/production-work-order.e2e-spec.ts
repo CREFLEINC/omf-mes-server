@@ -615,6 +615,41 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
+    it('목록 — plantId 는 라인의 공장, 라인이 없으면 ERP W/O 공장으로 쪽 수·요약·달성률 정렬까지 좁힌다(사용자 결정 2026-12-18)', async () => {
+      const token = `WO-PL-${randomUUID().slice(0, 8)}`;
+      const { plant_id: otherPlant } = await prisma.production_line.findUniqueOrThrow({ where: { production_line_id: ids.otherPlantLine } });
+      // 계획의 ERP W/O 공장은 셋 다 ids.plant 다 — OTHER 는 라인의 공장이 이긴다. ORPHAN 은 라인도 계획도 없다.
+      const rows: [string, bigint | null, bigint | null][] = [
+        ['LINE', ids.productionPlan, ids.productionLine], ['NOLINE', ids.productionPlan, null],
+        ['OTHER', ids.productionPlan, ids.otherPlantLine], ['ORPHAN', null, null],
+      ];
+      await prisma.work_order.createMany({ data: rows.map(([suffix, planId, lineId]) => ({
+        work_order_no: `${token}-${suffix}`, production_plan_id: planId, production_line_id: lineId, routing_operation_id: ids.routingOperation,
+        item_id: ids.item, uom_id: ids.uom, order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+        planned_start_at: new Date('2026-10-05T00:00:00.000Z'),
+      })) });
+      try {
+        const list = async (query: Record<string, unknown>) => {
+          const { body } = await request(app.getHttpServer()).get('/api/production/work-orders')
+            .query({ q: token, withSummary: true, ...query }).set('Cookie', cookie).expect(200);
+          return { suffixes: (body.items as { workOrderNo: string }[]).map((item) => item.workOrderNo.slice(token.length + 1)).sort(),
+            total: body.page.total, summary: body.summary.totalCount };
+        };
+        const achievement = { sort: 'achievementRate,desc', plannedStartFrom: '2026-10-01T00:00:00Z', plannedStartTo: '2026-10-31T00:00:00Z' };
+        const mine = Number(ids.plant);
+
+        expect(await list({ plantId: mine })).toEqual({ suffixes: ['LINE', 'NOLINE'], total: 2, summary: 2 });
+        expect(await list({ plantId: Number(otherPlant) })).toEqual({ suffixes: ['OTHER'], total: 1, summary: 1 });
+        expect(await list({ plantId: mine, ...achievement })).toEqual({ suffixes: ['LINE', 'NOLINE'], total: 2, summary: 2 });
+        // 쪽은 하나로 잘려도 건수·요약은 그 공장 전체다.
+        expect(await list({ plantId: mine, size: 1 })).toMatchObject({ total: 2, summary: 2 });
+        expect(await list({ plantId: 999_999_999 })).toEqual({ suffixes: [], total: 0, summary: 0 });
+        expect((await list({})).total).toBe(4);
+      } finally {
+        await prisma.work_order.deleteMany({ where: { work_order_no: { startsWith: token } } });
+      }
+    });
+
     it('목록 — successorOfWorkOrderId 가 의존 표를 푼다', async () => {
       const response = await request(app.getHttpServer())
         .get(`/api/production/work-orders?successorOfWorkOrderId=${workOrderId}`)
