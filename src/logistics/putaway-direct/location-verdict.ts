@@ -140,22 +140,14 @@ export async function designationsOf(db: Db, lot: VerdictLot): Promise<{ designa
     orderBy: { warehouse_code: 'asc' },
   });
   const ids = warehouses.map((row) => row.warehouse_id);
-  const divided = new Set((await db.location.groupBy({
-    by: ['warehouse_id'], where: { warehouse_id: { in: ids }, is_active: true, system_role_code: null },
-  })).map((row) => row.warehouse_id));
   const select = { location_id: true, location_code: true, alias_name: true, warehouse_id: true } as const;
-  const [held, whole] = await Promise.all([
-    db.location_item.findMany({
-      where: { item_id: lot.itemId, location: designatableLocationWhere(ids) },
-      select: { location: { select } },
-      orderBy: { location: { location_code: 'asc' } },
-    }),
-    db.location.findMany({
-      where: { warehouse_id: { in: ids.filter((id) => !divided.has(id)) }, is_active: true, system_role_code: WAREHOUSE_WHOLE },
-      select,
-    }),
-  ]);
-  const rows = [...held.map((row) => row.location), ...whole.filter((row) => !held.some((h) => h.location.location_id === row.location_id))];
+  // 창고 전체도 품목 지정이 있어야 후보로 안내한다. 다른 창고를 자동으로 추천하지 않는다.
+  const held = await db.location_item.findMany({
+    where: { item_id: lot.itemId, location: designatableLocationWhere(ids) },
+    select: { location: { select } },
+    orderBy: { location: { location_code: 'asc' } },
+  });
+  const rows = held.map((row) => row.location);
   const paths = await locationPaths(db, rows.map((row) => row.location_id));
   const groups = warehouses.map((warehouse) => ({
     warehouseId: Number(warehouse.warehouse_id), warehouseName: warehouse.warehouse_name, isDefect: warehouse.is_defect,
