@@ -214,6 +214,125 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     });
   });
 
+  describe('W/O 계획 · 교대 · 라인 · 품목 (client#2414)', () => {
+    const PLAN_DATE = '2026-05-03';
+
+    /** 계획·교대·라인을 단 W/O 의 출고 요청에서 피킹 지시를 낸다 — 계획 없는 W/O 는 `withPlan: false`. */
+    async function planOrder(no: string, withPlan: boolean): Promise<number> {
+      const workOrder = await prisma.work_order.findFirstOrThrow({ where: { work_order_no: `${PREFIX}-WO` } });
+      const line = await prisma.production_line.upsert({
+        where: { plant_id_line_code: { plant_id: plantId, line_code: `${PREFIX}-LN` } },
+        update: {},
+        create: { plant_id: plantId, line_code: `${PREFIX}-LN`, line_name: '피킹조회라인', name_vi: 'Dây chuyền' },
+      });
+      const shift = await prisma.shift.upsert({
+        where: { plant_id_shift_code: { plant_id: plantId, shift_code: `${PREFIX}-NT` } },
+        update: {},
+        create: {
+          plant_id: plantId, shift_code: `${PREFIX}-NT`, shift_name: '피킹조회야간',
+          start_time: new Date('1970-01-01T18:00:00Z'), end_time: new Date('1970-01-01T06:00:00Z'),
+        },
+      });
+      const plan = withPlan ? await productionPlan() : null;
+      const planned = await prisma.work_order.create({
+        data: {
+          work_order_no: `${PREFIX}-WO-${no}`, routing_operation_id: workOrder.routing_operation_id, item_id: itemId,
+          order_qty: 10, uom_id: uomId, status_code: 'RELEASED', production_plan_id: plan,
+          production_line_id: line.production_line_id, planned_shift_id: shift.shift_id,
+          // 계획 날짜(PLAN_DATE)와 다른 날 — planDate 가 시작 시각이 아니라 계획에서 나오는지 가른다.
+          planned_start_at: new Date('2026-05-04T19:00:00.000Z'),
+        },
+      });
+      const issue = await prisma.material_issue_request.create({
+        data: {
+          issue_request_no: `${PREFIX}-MIR-${no}`, work_order_id: planned.work_order_id,
+          destination_location_id: locationId, status_code: 'REGISTERED',
+        },
+      });
+      return (await insertPickingOrder([], { sourceDocumentId: Number(issue.material_issue_request_id) })).pickingOrderId;
+    }
+
+    async function productionPlan(): Promise<bigint> {
+      const existing = await prisma.production_plan.findUnique({ where: { plan_no: `${PREFIX}-PP` } });
+      if (existing) return existing.production_plan_id;
+      const unit = await prisma.business_unit.findFirstOrThrow({ where: { business_unit_code: `${PREFIX}-BU` } });
+      const routing = await prisma.routing.findFirstOrThrow({ where: { routing_code: `${PREFIX}-RT` } });
+      const bom = await prisma.bom.create({
+        data: {
+          parent_item_id: itemId, bom_code: `${PREFIX}-BOM`, bom_version: 1, status_code: 'CONFIRMED',
+          effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: uomId,
+        },
+      });
+      const order = await prisma.production_order.create({
+        data: {
+          production_order_no: `${PREFIX}-PO`, business_unit_id: unit.business_unit_id, plant_id: plantId,
+          item_id: itemId, order_qty: 10, uom_id: uomId, status_code: 'RECEIVED',
+        },
+      });
+      const plan = await prisma.production_plan.create({
+        data: {
+          production_order_id: order.production_order_id, plan_no: `${PREFIX}-PP`, plan_date: new Date(`${PLAN_DATE}T00:00:00.000Z`),
+          planned_qty: 10, uom_id: uomId, bom_id: bom.bom_id, routing_id: routing.routing_id, status_code: 'CONFIRMED',
+        },
+      });
+      return plan.production_plan_id;
+    }
+
+    async function listRow(pickingOrderId: number): Promise<Record<string, unknown>> {
+      const list = await request(app.getHttpServer())
+        .get(`/api/logistics/picking-orders?warehouseId=${warehouseId}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      const schema = validator('GET /logistics/picking-orders');
+      expect(schema(list.body)).toBe(true);
+      expect(schema.errors ?? []).toEqual([]);
+      return list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === pickingOrderId);
+    }
+
+    it('W/O 출고 피킹 지시는 W/O 의 계획 날짜·교대·라인·품목을 싣는다', async () => {
+      const pickingOrderId = await planOrder('PLAN', true);
+      const expected = {
+        plannedStartAt: '2026-05-04T19:00:00.000Z',
+        planDate: PLAN_DATE,
+        plannedShift: { shiftCode: `${PREFIX}-NT`, shiftName: '피킹조회야간', startTime: '18:00:00', endTime: '06:00:00' },
+        productionLine: { lineCode: `${PREFIX}-LN`, lineName: '피킹조회라인', nameVi: 'Dây chuyền' },
+        workOrderItem: { itemId, itemCode: `${PREFIX}-IT`, itemName: '피킹조회검사품목', nameVi: null },
+      };
+      expect(await listRow(pickingOrderId)).toMatchObject(expected);
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/logistics/picking-orders/${pickingOrderId}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      const schema = validator('GET /logistics/picking-orders/{pickingOrderId}');
+      expect(schema(detail.body)).toBe(true);
+      expect(detail.body.pickingOrder).toMatchObject(expected);
+    });
+
+    it('계획 없는 W/O 는 planDate 가 null 이고 나머지 칸은 싣는다', async () => {
+      const row = await listRow(await planOrder('NOPLAN', false));
+      expect(row).toMatchObject({
+        planDate: null,
+        plannedStartAt: '2026-05-04T19:00:00.000Z',
+        plannedShift: { shiftCode: `${PREFIX}-NT` },
+        productionLine: { lineCode: `${PREFIX}-LN` },
+        workOrderItem: { itemCode: `${PREFIX}-IT` },
+      });
+    });
+
+    it('출하 피킹은 다섯 칸이 모두 null 이다', async () => {
+      const shipment = await prisma.picking_order.create({
+        data: {
+          picking_order_no: `${PREFIX}-PK-SH-PLAN`, picking_type_code: 'SHIPMENT', source_document_type_code: 'SHIPMENT_REQUEST',
+          source_document_id: 1, warehouse_id: warehouseId, status_code: 'REGISTERED',
+        },
+      });
+      expect(await listRow(Number(shipment.picking_order_id))).toMatchObject({
+        plannedStartAt: null, planDate: null, plannedShift: null, productionLine: null, workOrderItem: null,
+      });
+    });
+  });
+
   it('상세가 보류 라인을 held 로 낸다', async () => {
     const heldLot = await makeLot('2027-01-31');
     const freeLot = await makeLot('2027-02-28');
@@ -771,6 +890,11 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`
       DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM planning.production_plan WHERE plan_no LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM planning.production_order WHERE production_order_no LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM planning.bom WHERE bom_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.shift WHERE shift_code LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM mdm.production_line WHERE line_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`
       DELETE FROM planning.routing_operation
        WHERE routing_id IN (SELECT routing_id FROM planning.routing WHERE routing_code LIKE '${PREFIX}%')`);

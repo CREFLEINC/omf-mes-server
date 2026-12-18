@@ -13,10 +13,12 @@ import {
   PickingOrderDetail,
   PickingOrderRow,
   PickingOrderView,
+  WORK_ORDER_PLAN_SELECT,
   pickSequenceRanks,
   pickingLineView,
   pickingOrderView,
   recommendedRanks,
+  workOrderPlan,
 } from './picking-view';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
@@ -127,7 +129,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
           where: { material_issue_request_id: { in: requestIds } },
           select: {
             material_issue_request_id: true, issue_work_date: true,
-            work_order: { select: { work_order_no: true } },
+            work_order: { select: WORK_ORDER_PLAN_SELECT },
             location: { select: { warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } } } },
             material_issue_request_line: {
               orderBy: { line_no: 'asc' },
@@ -153,6 +155,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       warehouseName: nameOf.get(row.warehouse_id) ?? '',
       workOrderNo: request?.work_order?.work_order_no ?? null,
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
+      ...workOrderPlan(request?.work_order ?? null),
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
       stockAvailable: !empty.has(row.picking_order_id),
