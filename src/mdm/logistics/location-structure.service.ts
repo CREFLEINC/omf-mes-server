@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { issueCode, lockWarehouse } from './location-code';
-import { assertNoStock, branchIds, parentError } from './location-hierarchy';
+import { assertBranchEmpty, assertNoStock, branchIds, parentError } from './location-hierarchy';
 import { LocationResult, LocationService } from './location.service';
 
 export interface RackCreate {
@@ -31,9 +31,9 @@ export class LocationStructureService {
     }
     const zone = await this.prisma.location.findUnique({
       where: { location_id: input.parentLocationId },
-      select: { warehouse_id: true, location_code: true, location_level_code: true, system_role_code: true, is_active: true },
+      select: { warehouse_id: true, location_code: true, location_level_code: true, system_role_code: true, is_active: true, is_deleted: true },
     });
-    if (zone === null || zone.location_level_code !== 'ZONE' || zone.system_role_code !== null || !zone.is_active) {
+    if (zone === null || zone.is_deleted || zone.location_level_code !== 'ZONE' || zone.system_role_code !== null || !zone.is_active) {
       throw parentError('랙은 사람이 만든 켜진 구역 밑에만 만듭니다.');
     }
     await assertNoStock(this.prisma, input.parentLocationId, 'parentLocationId');
@@ -56,7 +56,7 @@ export class LocationStructureService {
     return (await this.locations.get(rackId)).location;
   }
 
-  /** 그 위치와 밑의 위치를 함께 지운다 — 하나라도 쓰였으면 막는다(사용 중지로 간다). */
+  /** 재고가 없는 가지를 삭제 표시한다. 원장과 전표의 위치 참조는 보존한다. */
   async remove(locationId: number): Promise<void> {
     const row = await this.prisma.location.findUnique({
       where: { location_id: locationId },
@@ -65,17 +65,16 @@ export class LocationStructureService {
     if (row === null) throw new NotFoundException('없는 위치입니다.');
     if (row.system_role_code !== null) throw locked('서버가 만든 자리는 지울 수 없습니다.');
 
-    const branch = await branchIds(this.prisma, locationId);
-    try {
-      // 가지를 한 문장으로 지운다 — 자기참조 FK 는 문장 끝에 보고, 위치를 가리키는 FK(`LOCATION_REFERRERS`)가 품목 제한
-      // (CASCADE · 함께 지운다) 말고는 모두 NO ACTION 이라 재고·원장·전표·규칙 어디서든 쓰였으면 DB 가 통째로 막는다.
-      await this.prisma.location.deleteMany({ where: { location_id: { in: branch } } });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
-        throw locked('쓰인 위치는 지울 수 없습니다 — 사용 중지합니다.');
-      }
-      throw error;
-    }
+    await this.prisma.$transaction(async (tx) => {
+      // 재고 기록과 삭제가 서로 앞지르지 않도록 재고 쓰기를 잠근 뒤 검사한다.
+      await tx.$executeRaw`LOCK TABLE inventory.inventory_balance IN SHARE ROW EXCLUSIVE MODE`;
+      const branch = await branchIds(tx, locationId);
+      await assertBranchEmpty(tx, branch);
+      await tx.location.updateMany({
+        where: { location_id: { in: branch } },
+        data: { is_deleted: true, is_active: false, version_no: { increment: 1 } },
+      });
+    });
   }
 }
 
