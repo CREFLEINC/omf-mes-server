@@ -2247,6 +2247,7 @@ model legal_entity {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model location {
+  is_deleted Boolean @default(false)
   location_id                                                                       BigInt                       @id @default(autoincrement())
   warehouse_id                                                                      BigInt
   parent_location_id                                                                BigInt?

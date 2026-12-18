@@ -120,6 +120,7 @@ export class LocationService {
     }
     const page = referencePage(query);
     const where = referenceWhere(query, { code: 'location_code', name: 'location_name', alias: 'alias_name' }, {
+      is_deleted: false,
       ...(query.warehouseId === undefined ? {} : { warehouse_id: query.warehouseId }),
       // 단말은 자기 공장 위치만 — 창고 없이 코드로 찾을 때 남의 공장 위치는 없는 코드와 같은 빈 목록이다(omf-all-around#468).
       ...(terminalPlantId === undefined ? {} : { warehouse: { plant_id: terminalPlantId } }),
@@ -212,7 +213,7 @@ export class LocationService {
 
     const updated = await this.prisma.location.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
-      where: { location_id: locationId, version_no: version },
+      where: { location_id: locationId, version_no: version, is_deleted: false },
       data: {
         location_name: input.locationName,
         ...optional('alias_name', aliasName),
@@ -241,7 +242,7 @@ export class LocationService {
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
     const locationId = Number(current.location_id);
     const updated = await this.prisma.location.updateMany({
-      where: { location_id: locationId, version_no: version },
+      where: { location_id: locationId, version_no: version, is_deleted: false },
       data: { ...optional('alias_name', aliasName), version_no: { increment: 1 } },
     });
     await this.assertExists(locationId, updated.count);
@@ -259,12 +260,12 @@ export class LocationService {
     if (!isActive) await assertBranchEmpty(this.prisma, branch);
     await this.prisma.$transaction(async (tx) => {
       const updated = await tx.location.updateMany({
-        where: { location_id: locationId, version_no: version },
+        where: { location_id: locationId, version_no: version, is_deleted: false },
         data: { is_active: isActive, version_no: { increment: 1 } },
       });
       await this.assertExists(locationId, updated.count);
       await tx.location.updateMany({
-        where: { location_id: { in: branch.filter((id) => id !== BigInt(locationId)) }, is_active: !isActive },
+        where: { location_id: { in: branch.filter((id) => id !== BigInt(locationId)) }, is_active: !isActive, is_deleted: false },
         data: { is_active: isActive, version_no: { increment: 1 } },
       });
     });
