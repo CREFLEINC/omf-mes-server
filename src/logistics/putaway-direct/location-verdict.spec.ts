@@ -1,4 +1,4 @@
-import { VerdictLocation, VerdictLot, designationAddable, verdictOf } from './location-verdict';
+import { VerdictLocation, VerdictLot, designationAddable, designationsOf, verdictOf } from './location-verdict';
 
 /** research R-5 판정 표 — 위에서부터 처음 맞는 것이 답이다. */
 const lot: VerdictLot = { plantId: 1n, itemId: 10n, defective: false };
@@ -59,5 +59,30 @@ describe('designationAddable — 미지정 위치 적치가 보관 품목을 더
     expect(designationAddable('DESIGNATED', base)).toBe(false);
     expect(designationAddable('RESTRICTED_LOCATION', base)).toBe(false);
     expect(designationAddable('NOT_FOUND', null)).toBe(false);
+  });
+});
+
+
+describe('적치 위치 후보', () => {
+  it('다른 창고의 미지정 창고 전체를 자동으로 후보에 추가하지 않는다', async () => {
+    const db = {
+      warehouse: { findMany: jest.fn().mockResolvedValue([
+        { warehouse_id: 54n, warehouse_name: 'S540', is_defect: false },
+        { warehouse_id: 45n, warehouse_name: 'S230', is_defect: false },
+      ]) },
+      location_item: { findMany: jest.fn().mockResolvedValue([{ location: {
+        location_id: 100n, location_code: 'S540-A', alias_name: 'A', warehouse_id: 54n,
+      } }]) },
+      location: { findMany: jest.fn().mockImplementation(async (args) => {
+        if (!args.where.location_id) return [{ location_id: 200n, location_code: 'S230-WHOLE', warehouse_id: 45n }];
+        return [{ location_id: 100n, location_name: 'A', parent_location_id: null, warehouse: { warehouse_name: 'S540' } }];
+      }) },
+    };
+    const result = await designationsOf(db as unknown as Parameters<typeof designationsOf>[0], lot);
+    expect(result.designated.map((row) => row.warehouseId)).toEqual([54]);
+    expect(result.designated[0].locations.map((row) => row.locationCode)).toEqual(['S540-A']);
+    expect(db.location_item.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ item_id: lot.itemId }),
+    }));
   });
 });
