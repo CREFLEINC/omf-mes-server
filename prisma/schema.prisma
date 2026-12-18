@@ -2967,6 +2967,7 @@ model bom_component {
   material_consumption        material_consumption[]
 
   @@unique([bom_id, sequence_no], map: "uq_bom_component")
+  @@index([component_item_id], map: "ix_bom_component_item")
   @@schema("planning")
 }
 
