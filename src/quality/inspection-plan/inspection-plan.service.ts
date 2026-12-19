@@ -17,7 +17,7 @@ import {
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { NumberingService } from '../../core/numbering';
-import { itemPlantWhere } from '../../mdm/item/item-plant';
+import { itemPlantWhere, plantCodeOf } from '../../mdm/item/item-plant';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { InspectionLevelCode } from '../inspection-level/inspection-level-rules';
@@ -116,6 +116,7 @@ export class InspectionPlanService {
                     WHERE s.inspection_plan_version_id = v.inspection_plan_version_id AND s.data_type_code = ${'XRF'})
         AND NOT EXISTS (SELECT 1 FROM quality.inspection_plan_version newer
                         WHERE newer.inspection_plan_id = v.inspection_plan_id AND newer.plan_version > v.plan_version)` : null;
+    const plantCode = query.plantId === undefined ? undefined : await plantCodeOf(this.prisma, query.plantId);
     const where = referenceWhere(
       query,
       { code: 'inspection_plan_code', name: 'inspection_plan_name' },
@@ -128,7 +129,7 @@ export class InspectionPlanService {
         // q 가 최상위 OR 를 쓴다 — 공장 조건은 AND 에 싣는다. 품목 없는 옛 「전 품목 공통」 기준은 보이지 않는다(omf-all-around#366).
         AND: [
           { item_id: { not: null } },
-          ...(query.plantId === undefined ? [] : [{ item: itemPlantWhere(query.plantId) }]),
+          ...(query.plantId === undefined ? [] : [{ item: itemPlantWhere(query.plantId, plantCode ?? null) }]),
           // 공정을 비운 기준은 어느 공정에나 쓴다 — 수동 등록이 받는 기준(manual-inspection-input)과 같은 판정이다.
           ...(query.processId === undefined ? [] : [{ OR: [{ process_id: query.processId }, { process_id: null }] }]),
         ],

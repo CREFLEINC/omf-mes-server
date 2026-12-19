@@ -415,6 +415,53 @@ describe('검사기준 헤더 (e2e)', () => {
       expect(await listed('')).toEqual(['BOTH', 'NONE', 'PA', 'PB']);
     });
 
+    it('⭐ PL13 plantId 검사기준도 레진 품목 기준을 내지 않는다', async () => {
+      const plantId = async (code: string): Promise<number> => {
+        const existing = await prisma.plant.findFirst({ where: { plant_code: code } });
+        if (existing) return Number(existing.plant_id);
+        const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
+        return Number(
+          (
+            await prisma.plant.create({
+              data: {
+                plant_code: code,
+                plant_name: code,
+                legal_entity_id: base.legal_entity_id,
+                timezone_code: 'Asia/Ho_Chi_Minh',
+              },
+            })
+          ).plant_id,
+        );
+      };
+      const uom = await prisma.uom.findFirstOrThrow({ select: { uom_id: true } });
+      const resin = await prisma.item.create({
+        data: {
+          item_code: `${PREFIX}-RESIN`,
+          item_name: `RESIN ${PREFIX}`,
+          item_type_code: 'RAW_MATERIAL',
+          base_uom_id: uom.uom_id,
+        },
+      });
+      await prisma.inspection_plan.create({
+        data: {
+          inspection_plan_code: `${PREFIX}-RESIN`,
+          inspection_plan_name: 'RESIN',
+          inspection_type_code: 'IQC',
+          item_id: resin.item_id,
+        },
+      });
+      const listedAt = async (id: number): Promise<string[]> =>
+        (
+          await request(app.getHttpServer())
+            .get(`/api/quality/inspection-plans?q=${PREFIX}-RESIN&plantId=${id}`)
+            .set('Cookie', cookie)
+            .expect(200)
+        ).body.items.map((p: { inspectionPlanCode: string }) => p.inspectionPlanCode);
+
+      expect(await listedAt(await plantId('PL11'))).toEqual([`${PREFIX}-RESIN`]);
+      expect(await listedAt(await plantId('PL13'))).toEqual([]);
+    });
+
     it('⭐ q·inspectionTypeCode 와 함께 쓰고 page.total 도 걸러진 건수다', async () => {
       expect(await listed(`plantId=${plantA}&inspectionTypeCode=IQC`)).toEqual(['PA']);
       expect(await listed(`plantId=${plantB}&inspectionTypeCode=IQC`)).toEqual([]);
@@ -766,6 +813,8 @@ describe('검사기준 헤더 (e2e)', () => {
     await prisma.bom.deleteMany({ where: boms });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
+    // 공정이 생기면 「전 공정」 단말에 자동으로 붙는다 — 그 행을 먼저 지워야 공정을 지울 수 있다.
+    await prisma.terminal_process.deleteMany({ where: { process: { process_code: { startsWith: PREFIX } } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
 
     for (const id of [LOGIN_ID, NOPERM_ID]) {
