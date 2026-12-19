@@ -10,7 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { itemIqcReady } from '../../quality/inspection-plan/confirmed-version';
 import { ensureItemIqcPlan } from '../../quality/inspection-plan/item-iqc-plan-sync';
 import { Editability, ReferenceQuery, assertCodeValues, optional, referencePage, referenceWhere } from '../../common/master';
-import { itemPlantWhere } from './item-plant';
+import { itemPlantWhere, plantCodeOf } from './item-plant';
 import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `Item` 과 동형. 위(ERP 원본)와 아래(MES 확장)를 화면이 나눠 그린다. */
@@ -106,6 +106,7 @@ export class ItemService {
         where: { plant_id: BigInt(query.productionPlantId), is_active: true },
         select: { plant_id: true, timezone_code: true },
       });
+    const plantCode = query.plantId === undefined ? undefined : await plantCodeOf(this.prisma, query.plantId);
     const matchingItems = referenceWhere(query, { code: 'item_code', name: 'item_name' }, {
       // 공정 경로 관리 품목 목록의 진행 상태 칩(omf-all-around#231) — 가장 최근 Rev 의 상태.
       ...(latestStatusItemIds === undefined ? {} : { item_id: { in: latestStatusItemIds } }),
@@ -116,7 +117,7 @@ export class ItemService {
         ? {}
         : { routing: query.hasRouting ? { some: {} } : { none: {} } }),
       // q 가 최상위 OR 를 쓴다 — 공장 조건은 AND 에 싣는다.
-      ...(query.plantId === undefined ? {} : { AND: [itemPlantWhere(query.plantId)] }),
+      ...(query.plantId === undefined ? {} : { AND: [itemPlantWhere(query.plantId, plantCode ?? null)] }),
       ...(query.hasBom === undefined ? {} : bomWhere(query.hasBom, query.plantId)),
       ...(query.inspectionRequired === undefined ? {} : { inspection_required: query.inspectionRequired }),
     });

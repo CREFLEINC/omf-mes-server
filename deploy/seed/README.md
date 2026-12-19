@@ -92,6 +92,33 @@ SQL_FILE=seed/mes-iqc-resin-standard.sql seed/load-mes-initial-data.sh
 - SQL로 넣으므로 API가 남기는 감사 기록(`audit_event`)이 없다.
 - 옛 코드(30xxx, ERP 분류 `RESIN`) 71개는 넣지 않았다.
 
+## 부품사업부 레진 LOT 기본값
+
+`mes-resin-lot-default.sql`은 레진 품목의 자재 관리 LOT 기본값을 넣는다.
+고객 기준정보라 **운영 DB에도 넣는다.** 기초데이터 위에 바로 얹힌다.
+
+레진은 품목코드 `0401…` 또는 이름 `RESIN…` 이다. 모두 PL11 품목이다.
+
+| 칸 | 값 |
+|---|---|
+| 보관 단위 | KG |
+| LOT 기본크기 | 1000 |
+| 포장 단위 | BAG |
+| 포장 수 | 40 |
+
+이미 만들어진 자재 LOT 은 바꾸지 않는다. 품목 기본값은 이후 P/O 몫 자동 생성부터 쓰인다.
+
+### 실행
+
+```bash
+SQL_FILE=seed/mes-resin-lot-default.sql seed/load-mes-initial-data.sh --dry-run
+SQL_FILE=seed/mes-resin-lot-default.sql seed/load-mes-initial-data.sh
+```
+
+- 레진 품목이나 단위 KG 가 없으면 사전 검사에서 멈추고 롤백한다. BAG 가 없으면 만든다.
+- 다시 실행해도 안전하다. 이미 같은 값인 품목은 건너뛴다.
+- SQL로 넣으므로 API가 남기는 감사 기록(`audit_event`)이 없다.
+
 ## 불량코드 기준정보
 
 `mes-defect-code-standard.sql`은 불량코드 대분류 8 · 상세 37과 공정 연결, 검사 기준의 불량코드 목록을 넣는다.

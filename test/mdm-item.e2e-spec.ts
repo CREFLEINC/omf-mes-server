@@ -288,6 +288,45 @@ describe('품목 마스터 (e2e)', () => {
       }
     });
 
+    it('⭐ PL13 plantId 는 레진 품목을 내지 않는다 — 공장 BOM 없는 레진도 PL11 에만 나온다', async () => {
+      const plantId = async (code: string): Promise<number> => {
+        const existing = await prisma.plant.findFirst({ where: { plant_code: code } });
+        if (existing) return Number(existing.plant_id);
+        const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
+        return Number(
+          (
+            await prisma.plant.create({
+              data: {
+                plant_code: code,
+                plant_name: code,
+                legal_entity_id: base.legal_entity_id,
+                timezone_code: 'Asia/Ho_Chi_Minh',
+              },
+            })
+          ).plant_id,
+        );
+      };
+      const resinCode = `${PREFIX}-RESIN`;
+      await prisma.item.create({
+        data: {
+          item_code: resinCode,
+          item_name: `RESIN ${PREFIX}`,
+          item_type_code: 'RAW_MATERIAL',
+          base_uom_id: baseUomId,
+        },
+      });
+      const listedAt = async (id: number): Promise<string[]> =>
+        (
+          await request(app.getHttpServer())
+            .get(`/api/mdm/items?q=${resinCode}&plantId=${id}`)
+            .set('Cookie', cookie)
+            .expect(200)
+        ).body.items.map((i: { itemCode: string }) => i.itemCode);
+
+      expect(await listedAt(await plantId('PL11'))).toEqual([resinCode]);
+      expect(await listedAt(await plantId('PL13'))).toEqual([]);
+    });
+
     it('⭐ q·itemTypeCode·hasRouting 과 함께 쓰고 page.total 도 걸러진 건수다', async () => {
       const paged = await request(app.getHttpServer())
         .get(`/api/mdm/items?q=${Q}&plantId=${plantA}&size=2`)
