@@ -144,6 +144,8 @@ function stub(options: {
     // 가용 재고가 없다 — 피킹 지시는 0건이고 채번도 안 부른다(피킹 규칙은 `core/picking` spec).
     inventory_balance: { findMany: () => Promise.resolve([]) },
     item: { findMany: () => Promise.resolve([]) },
+    plant: { findUnique: () => Promise.resolve({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
+    operation_policy: { findMany: () => Promise.resolve([]) },
     // 환산 기준정보가 비면 단위를 그대로 둔다 — 단위 환산은 `release-materials.spec.ts` 가 본다.
     uom: { findMany: () => Promise.resolve([]) },
     item_uom_conversion: { findMany: () => Promise.resolve([]) },
