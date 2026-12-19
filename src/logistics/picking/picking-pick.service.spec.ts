@@ -44,6 +44,9 @@ interface Seed {
   held?: boolean;
   blocked?: boolean;
   auditFails?: boolean;
+  scannedItem?: bigint;
+  locations?: bigint[];
+  reserved?: boolean;
 }
 
 function fake(seed: Seed = {}) {
@@ -62,7 +65,7 @@ function fake(seed: Seed = {}) {
           location_id: LOC,
           planned_qty: new Prisma.Decimal(10),
           picked_qty: new Prisma.Decimal(0),
-          inventory_reservation_id: null,
+          inventory_reservation_id: seed.reserved ? 1n : null,
           version_no: 1,
           warehouse_id: WH,
         }
@@ -91,7 +94,8 @@ function fake(seed: Seed = {}) {
     lot_hold: {
       findFirst: async () => (seed.held === true ? { lot_hold_id: 1n } : null),
     },
-    lot: { findUniqueOrThrow: async () => ({ status_code: 'NORMAL' }) },
+    lot: { findUniqueOrThrow: async () => ({ status_code: 'NORMAL' }), findUnique: async () => ({ item_id: seed.scannedItem ?? ITEM, uom_id: 1n }) },
+    inventory_balance: { findMany: async () => (seed.locations ?? [LOC]).map(location_id => ({ location_id })) },
     judgment_type_control: {
       findFirst: async () => (seed.blocked === true ? { code_value_id: 1n } : null),
     },
@@ -102,7 +106,12 @@ function fake(seed: Seed = {}) {
         plant: { legal_entity_id: 1n },
       }),
     },
-    picking_line: { update: async (args: Row) => void updates.push(args) },
+    picking_line: {
+      update: async (args: Row) => void updates.push(args),
+      findUniqueOrThrow: async () => ({ ...line, picking_order_id: BigInt(ORDER), uom_id: 1n, status_code: 'REGISTERED', material_issue_request_line_id: 12n }),
+      aggregate: async () => ({ _max: { line_no: 3 } }),
+      create: async (args: Row) => { updates.push(args); return { picking_line_id: 901n }; },
+    },
     picking_order: { findUnique: async () => ({ whole_lot: false }) },
   };
 
@@ -223,8 +232,8 @@ describe('라인 피킹 :pick', () => {
     expect(codeOf(error)).toBe('RANGE');
   });
 
-  it('lotId 가 라인과 다르면 400 INVALID', async () => {
-    const { service } = fake();
+  it('다른 품목의 LOT이면 400 INVALID', async () => {
+    const { service } = fake({ scannedItem: 999n });
 
     const error = await thrown(() => service.pick(ORDER, LINE, body({ lotId: 99 }), context));
 
@@ -232,6 +241,32 @@ describe('라인 피킹 :pick', () => {
     expect(
       (error.getResponse() as { errors: { field?: string }[] }).errors[0].field,
     ).toBe('lotId');
+  });
+
+  it('같은 품목의 다른 LOT이면 실제 LOT·위치로 피킹하고 라인을 바꾼다', async () => {
+    const { service, picks, updates } = fake({ locations: [21n], balances: [balanceRow({ lotId: 99n, locationId: 21n })] });
+    await service.pick(ORDER, LINE, body({ lotId: 99 }), context);
+    expect(picks[0][0].dimension).toMatchObject({ lotId: 99n, locationId: 21n });
+    expect(updates[0]).toMatchObject({ data: { lot_id: 99n, location_id: 21n, picked_qty: new Prisma.Decimal(7) } });
+  });
+
+  it('일부를 이미 집었으면 기존 LOT은 보존하고 새 LOT에는 증가분만 반영한다', async () => {
+    const { service, picks, updates } = fake({ line: {
+      picking_line_id: BigInt(LINE), item_id: ITEM, lot_id: LOT, location_id: LOC,
+      planned_qty: new Prisma.Decimal(10), picked_qty: new Prisma.Decimal(4),
+      inventory_reservation_id: null, version_no: 1, warehouse_id: WH,
+    }, balances: [balanceRow({ lotId: 99n })] });
+    await service.pick(ORDER, LINE, body({ pickedQty: 7, lotId: 99 }), context);
+    expect(picks[0][0]).toMatchObject({ dimension: { lotId: 99n }, delta: new Prisma.Decimal(3) });
+    expect(updates[0]).toMatchObject({ where: { picking_line_id: 900n }, data: { planned_qty: new Prisma.Decimal(4) } });
+    expect(updates[1]).toMatchObject({ data: { lot_id: 99n, planned_qty: new Prisma.Decimal(6), material_issue_request_line_id: 12n } });
+    expect(updates[2]).toMatchObject({ where: { picking_line_id: 901n }, data: { picked_qty: new Prisma.Decimal(3) } });
+  });
+
+  it.each([{ locations: [] }, { reserved: true }, { held: true }, { blocked: true }])('다른 LOT도 재고·예약·보류·피킹 금지 검사를 통과해야 한다: %j', async (seed) => {
+    const { service, picks } = fake(seed);
+    await expect(service.pick(ORDER, LINE, body({ lotId: 99 }), context)).rejects.toBeInstanceOf(ContractException);
+    expect(picks).toEqual([]);
   });
 
   it('미해제 lot_hold 면 400 STATE_LOCKED', async () => {

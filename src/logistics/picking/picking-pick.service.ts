@@ -73,8 +73,11 @@ export class PickingPickService {
     assertWorkerNoPresent(context.workerNo);
     assertMoments(body);
 
+    let resultLineId = pickingLineId;
     await this.prisma.$transaction(async (tx) => {
-      // ① 라인만 잠근다(`OF l`) — 지시까지 잡으면 같은 지시의 두 라인이 서로를 막는다.
+      // 분할 라인의 line_no 배정을 같은 지시서의 피킹끼리 직렬화한다.
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('material-pick'), hashtext(${String(pickingOrderId)}))`;
+      // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
       const [line] = await tx.$queryRaw<LineRow[]>`
         SELECT l.picking_line_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
                l.picked_qty, l.inventory_reservation_id, l.version_no, o.warehouse_id, o.status_code AS order_status_code
@@ -96,20 +99,26 @@ export class PickingPickService {
       if (body.expectedPickedQty !== undefined && !line.picked_qty.equals(body.expectedPickedQty)) {
         assertUpdated(0);
       }
-      const pickedQty = new Prisma.Decimal(body.pickedQty);
+      let pickedQty = new Prisma.Decimal(body.pickedQty);
       // 부분 출고 뒤에는 나머지를 더 집을 수 있다. 이미 나간 수량은 감액 정정하지 않는다.
       if (pickedQty.lte(line.picked_qty)) await assertNotIssued(tx, pickingLineId);
-      assertQty(pickedQty, line, body.lotId);
-      await assertPickable(tx, line.lot_id);
+      assertQty(pickedQty, line);
+      const target = body.lotId == null || BigInt(body.lotId) === line.lot_id
+        ? line : await substituteLot(tx, line, BigInt(body.lotId), pickedQty, context.actor?.appUserId ?? context.appUserId);
+      if (target.picking_line_id !== line.picking_line_id) pickedQty = pickedQty.minus(line.picked_qty);
+      resultLineId = Number(target.picking_line_id);
+      await assertPickable(tx, target.lot_id);
 
       // ⑥ 대체 규약의 «차이»만 옮긴다(§6-4).
-      const delta = pickedQty.minus(line.picked_qty);
-      if (!delta.isZero()) await this.move(tx, line, delta);
+      const delta = pickedQty.minus(target.picked_qty);
+      if (!delta.isZero()) await this.move(tx, target, delta);
 
       await tx.picking_line.update({
-        where: { picking_line_id: line.picking_line_id },
+        where: { picking_line_id: target.picking_line_id },
         data: {
           picked_qty: pickedQty,
+          lot_id: target.lot_id,
+          location_id: target.location_id,
           version_no: { increment: 1 },
           updated_by: context.actor?.appUserId == null && context.appUserId == null
             ? null : BigInt(context.actor?.appUserId ?? context.appUserId as number),
@@ -118,14 +127,14 @@ export class PickingPickService {
       });
       if (context.actor?.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
         actor: context.actor.terminalAudit, targetTypeCode: 'PICKING_LINE',
-        targetId: line.picking_line_id, eventTypeCode: 'PICK',
+        targetId: target.picking_line_id, eventTypeCode: 'PICK',
       });
     });
 
     // ⑧ ④a 의 상세 되읽기를 그대로 쓴다 — `pickSequenceRank` 가 «지시 안»의 다른 라인을
     //    봐야 나오는 파생이라 라인 하나만 읽어서는 못 짓는다.
     const detail = await this.queries.get(pickingOrderId);
-    return detail.lines.find((row) => row.pickingLineId === pickingLineId) as PickingLineView;
+    return detail.lines.find((row) => row.pickingLineId === resultLineId) as PickingLineView;
   }
 
   /**
@@ -206,17 +215,14 @@ async function assertNotIssued(tx: Prisma.TransactionClient, pickingLineId: numb
   if (issued !== null) throw one(field('pickedQty', ERROR_CODE.STATE_LOCKED, '이미 출고된 라인은 다시 피킹할 수 없습니다.'));
 }
 
-/** ④ 계약 `exclusiveMinimum: 0` + ⌜계획 수량 이하⌝ + ⌜스캔한 LOT 이 계획과 다르면 400⌝. */
-function assertQty(pickedQty: Prisma.Decimal, line: LineRow, lotId: number | null | undefined): void {
+/** 누적 피킹 수량은 0 초과, 계획 수량 이하다. */
+function assertQty(pickedQty: Prisma.Decimal, line: LineRow): void {
   if (!pickedQty.greaterThan(0)) {
     // ⚠ 0 으로 «지울» 수는 없다 — `:unpick` 이 계약에 없다(알려둘 것 ⓜ).
     throw one(field('pickedQty', ERROR_CODE.RANGE, '0 보다 커야 합니다.'));
   }
   if (pickedQty.greaterThan(line.planned_qty)) {
     throw one(field('pickedQty', ERROR_CODE.RANGE, '계획 수량 이하여야 합니다.'));
-  }
-  if (lotId !== undefined && lotId !== null && BigInt(lotId) !== line.lot_id) {
-    throw one(field('lotId', ERROR_CODE.INVALID, '계획과 다른 LOT 입니다.'));
   }
 }
 
@@ -243,4 +249,50 @@ async function assertPickable(tx: Prisma.TransactionClient, lotId: bigint): Prom
     select: { code_value_id: true },
   });
   if (blocked !== null) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '피킹이 막힌 LOT 입니다.'));
+}
+
+/** 기존에 집은 LOT은 보존하고, 아직 집지 않은 계획분만 스캔한 LOT으로 바꾼다. */
+async function substituteLot(
+  tx: Prisma.TransactionClient, line: LineRow, lotId: bigint, pickedQty: Prisma.Decimal, actorId?: number,
+): Promise<LineRow> {
+  const lot = await tx.lot.findUnique({ where: { lot_id: lotId }, select: { item_id: true, uom_id: true } });
+  if (lot === null || lot.item_id !== line.item_id) {
+    throw one(field('lotId', ERROR_CODE.INVALID, '피킹 품목과 같은 품목의 LOT을 스캔하세요.'));
+  }
+  if (!pickedQty.gt(line.picked_qty)) {
+    throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '다른 LOT은 추가 피킹 수량이 있을 때만 집을 수 있습니다.'));
+  }
+  if (line.inventory_reservation_id !== null) {
+    throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '예약된 LOT은 변경할 수 없습니다.'));
+  }
+  // 등록만 된 출고도 기존 LOT·위치를 들고 있으므로 참조가 생긴 줄은 교체하지 않는다.
+  const linked = await tx.goods_issue_line.findFirst({ where: { picking_line_id: line.picking_line_id }, select: { goods_issue_line_id: true } });
+  if (line.picked_qty.isZero() && linked !== null) {
+    throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '출고에 연결된 미피킹 라인은 LOT을 변경할 수 없습니다.'));
+  }
+  const source = await tx.picking_line.findUniqueOrThrow({ where: { picking_line_id: line.picking_line_id } });
+  if (lot.uom_id !== source.uom_id) throw one(field('lotId', ERROR_CODE.INVALID, '피킹 단위가 다른 LOT입니다.'));
+  const balances = await tx.inventory_balance.findMany({
+    where: { warehouse_id: line.warehouse_id, item_id: line.item_id, lot_id: lotId, on_hand_qty: { gt: 0 } },
+    select: { location_id: true }, distinct: ['location_id'],
+  });
+  const locationId = balances.find((row) => row.location_id === line.location_id)?.location_id
+    ?? (balances.length === 1 ? balances[0].location_id : undefined);
+  if (locationId === undefined) throw one(field('lotId', ERROR_CODE.INVALID,
+    balances.length === 0 ? '이 창고에 스캔한 LOT의 재고가 없습니다.' : 'LOT의 재고 위치가 여러 곳이라 위치를 정할 수 없습니다.'));
+  if (line.picked_qty.isZero()) return { ...line, lot_id: lotId, location_id: locationId };
+
+  const last = await tx.picking_line.aggregate({ where: { picking_order_id: source.picking_order_id }, _max: { line_no: true } });
+  const remaining = line.planned_qty.minus(line.picked_qty);
+  await tx.picking_line.update({ where: { picking_line_id: line.picking_line_id },
+    data: { planned_qty: line.picked_qty, version_no: { increment: 1 }, updated_by: actorId == null ? null : BigInt(actorId), updated_at: new Date() } });
+  const created = await tx.picking_line.create({ data: {
+    picking_order_id: source.picking_order_id, line_no: (last._max.line_no ?? 0) + 1,
+    item_id: line.item_id, lot_id: lotId, location_id: locationId, planned_qty: remaining,
+    picked_qty: 0, uom_id: source.uom_id, status_code: source.status_code,
+    material_issue_request_line_id: source.material_issue_request_line_id, recommended: false,
+    created_by: actorId == null ? null : BigInt(actorId),
+  } });
+  return { ...line, picking_line_id: created.picking_line_id, lot_id: lotId, location_id: locationId,
+    planned_qty: remaining, picked_qty: new Prisma.Decimal(0) };
 }

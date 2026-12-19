@@ -576,6 +576,91 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     expect(Number(after.available_qty)).toBe(90);
   });
 
+  it('다른 LOT을 스캔해 피킹·출고하면 실제 LOT만 차감되고 계획 LOT은 보존된다', async () => {
+    const lotId = await makeLot('2027-11-30');
+    await stock(lotId);
+    const plannedLot = await makeLot('2028-01-01');
+    await stock(plannedLot);
+    const seeded = await insertPickingOrder([{ lotId: plannedLot }]);
+
+    await pick(seeded, 0, { pickedQty: 10, lotId }).expect(200);
+    const picked = await balanceOf(lotId);
+    expect(picked.picked_qty.toNumber()).toBe(10);
+    // 피킹분은 가용에서 빠져 있다 — 그대로 출고하면 손검사가 400 을 낸다(§3-5).
+    expect(Number(picked.available_qty)).toBe(90);
+
+    const issued = await request(app.getHttpServer())
+      .post('/api/logistics/goods-issues')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        issueTypeCode: 'PRODUCTION',
+        sourceDocumentTypeCode: 'PICKING_ORDER',
+        sourceDocumentId: seeded.pickingOrderId,
+        sourceWarehouseId: warehouseId,
+        issuedAt: AT,
+        businessDate: DAY,
+        occurredAt: AT,
+        postImmediately: true,
+        lines: [
+          {
+            pickingLineId: seeded.pickingLineIds[0],
+            itemId,
+            lotId,
+            issueQty: 10,
+            uomId,
+            sourceLocationId: locationId,
+          },
+        ],
+      })
+      .expect(201);
+    expect(issued.body.goodsIssue.statusCode).toBe('POSTED');
+
+    const after = await balanceOf(lotId);
+    // 소진이 손검사 «앞»에서 돌아 정상 출고가 400 이 되지 않았다(R-6).
+    expect(after.picked_qty.toNumber()).toBe(0);
+    expect(after.on_hand_qty.toNumber()).toBe(90);
+    expect(Number(after.available_qty)).toBe(90);
+    const original = await balanceOf(plannedLot);
+    expect(original.on_hand_qty.toNumber()).toBe(100);
+    expect(original.picked_qty.toNumber()).toBe(0);
+    const issuedLine = await prisma.goods_issue_line.findFirstOrThrow({ where: { picking_line_id: BigInt(seeded.pickingLineIds[0]) } });
+    const relation = await prisma.lot_relation.findFirstOrThrow({ where: { source_lot_id: BigInt(lotId), target_lot_id: issuedLine.lot_id } });
+    expect(relation.source_lot_id).toBe(BigInt(lotId));
+  });
+
+  it('서로 다른 LOT을 순서대로 집으면 두 라인에 실제 LOT별 수량을 보존한다', async () => {
+    const firstLot = await makeLot('2028-02-01');
+    const nextLot = await makeLot('2028-03-01');
+    await stock(firstLot);
+    await stock(nextLot);
+    const seeded = await insertPickingOrder([{ lotId: firstLot }]);
+    await pick(seeded, 0, { pickedQty: 4, lotId: firstLot }).expect(200);
+    const response = await pick(seeded, 0, { pickedQty: 7, expectedPickedQty: 4, lotId: nextLot }).expect(200);
+    expect(response.body.lotId).toBe(nextLot);
+    expect(response.body.pickingLineId).not.toBe(seeded.pickingLineIds[0]);
+    expect(response.body.pickedQty).toBe(3);
+    const lines = await prisma.picking_line.findMany({ where: { picking_order_id: BigInt(seeded.pickingOrderId) }, orderBy: { line_no: 'asc' } });
+    expect(lines.map(l => [Number(l.lot_id), l.planned_qty.toNumber(), l.picked_qty.toNumber()])).toEqual([[firstLot, 4, 4], [nextLot, 6, 3]]);
+    expect((await balanceOf(firstLot)).picked_qty.toNumber()).toBe(4);
+    expect((await balanceOf(nextLot)).picked_qty.toNumber()).toBe(3);
+  });
+
+  it('대체 LOT 재고가 모자라면 기존 피킹·계획과 잔액을 모두 보존한다', async () => {
+    const firstLot = await makeLot('2028-04-01');
+    const nextLot = await makeLot('2028-05-01');
+    await stock(firstLot);
+    await stock(nextLot, 1);
+    const seeded = await insertPickingOrder([{ lotId: firstLot }]);
+    await pick(seeded, 0, { pickedQty: 4 }).expect(200);
+    await pick(seeded, 0, { pickedQty: 7, lotId: nextLot }).expect(400);
+    const lines = await prisma.picking_line.findMany({ where: { picking_order_id: BigInt(seeded.pickingOrderId) } });
+    expect(lines).toHaveLength(1);
+    expect(lines[0].planned_qty.toNumber()).toBe(10);
+    expect(lines[0].picked_qty.toNumber()).toBe(4);
+    expect((await balanceOf(nextLot)).picked_qty.toNumber()).toBe(0);
+  });
+
   /** `:pick` 한 벌 — 겹치는 헤더 셋은 여기 두고 갈래마다 덮어쓴다. */
   function pick(
     seeded: { pickingOrderId: number; pickingLineIds: number[] },
