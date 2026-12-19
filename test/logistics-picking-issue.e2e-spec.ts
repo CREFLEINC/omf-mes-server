@@ -53,6 +53,95 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     await app.close();
   });
 
+  it('PDA6 같은 초기 수량의 동시 피킹은 하나만 성공하고 나머지는 충돌한다', async () => {
+    const { order, lines } = await releaseAndPick(600, 0);
+    const results = await Promise.all([10, 20, 30, 40, 50, 60].map((pickedQty) =>
+      request(app.getHttpServer())
+        .post(`/api/logistics/picking-orders/${String(order)}/lines/${String(lines[0])}:pick`)
+        .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+        .send({ pickedQty, expectedPickedQty: 0, businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }),
+    ));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409, 409, 409, 409]);
+    const winner = results.findIndex((r) => r.status === 200);
+    const saved = await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: lines[0] } });
+    expect(saved.picked_qty.toNumber()).toBe([10, 20, 30, 40, 50, 60][winner]);
+    const retry = await request(app.getHttpServer())
+      .post(`/api/logistics/picking-orders/${String(order)}/lines/${String(lines[0])}:pick`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+      .send({ pickedQty: 70, expectedPickedQty: saved.picked_qty.toNumber(), businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT });
+    expect({ status: retry.status, body: retry.status === 200 ? null : retry.body }).toEqual({ status: 200, body: null });
+    expect((await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: lines[0] } })).picked_qty.toNumber()).toBe(70);
+  });
+
+  it('PDA6 같은 출고를 동시 확정하면 전표 하나만 전기한다', async () => {
+    const { order, lines } = await releaseAndPick(100);
+    const before = await onHand(ids.materialLocation);
+    const results = await Promise.all(Array.from({ length: 6 }, () => issue(order, lines)));
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status >= 500)).toHaveLength(0);
+    expect(await onHand(ids.materialLocation)).toBe(before - 100);
+  });
+
+  it('PDA6 부분 출고 동시 확정의 합계는 피킹량을 넘지 않는다', async () => {
+    const { order, lines } = await releaseAndPick(100, 50);
+    const before = await onHand(ids.materialLocation);
+    const results = await Promise.all(Array.from({ length: 6 }, () => issue(order, lines, 10)));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 201, 201, 201, 201, 400]);
+    expect(await onHand(ids.materialLocation)).toBe(before - 50);
+  });
+
+  it('PDA6 다른 기기의 부분 출고 후 전체 재출고를 막고 잔여량은 출고한다', async () => {
+    const { order, lines } = await releaseAndPick(100, 50);
+    const before = await onHand(ids.materialLocation);
+    await issue(order, lines, 30).expect(201);
+    const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${String(order)}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.lines[0].issuedQty).toBe(30);
+    const stale = await issue(order, lines, 50);
+    expect(stale.status).toBe(400);
+    expect(stale.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].issueQty', code: 'RANGE' })]);
+    expect(await onHand(ids.materialLocation)).toBe(before - 30);
+    await issue(order, lines, 20).expect(201);
+    expect(await onHand(ids.materialLocation)).toBe(before - 50);
+  });
+
+  it('PDA6 초과한 출고 줄을 모두 특정하고 정상 줄도 포함해 전체를 롤백한다', async () => {
+    const { order, lines } = await releaseAndPick(100, 50);
+    const extra = await prisma.picking_line.create({ data: {
+      picking_order_id: order, line_no: 2, item_id: ids.item, lot_id: ids.lot,
+      location_id: ids.materialLocation, planned_qty: 50, picked_qty: 0, uom_id: ids.uom, status_code: 'REGISTERED',
+    } });
+    await issue(order, lines, 30).expect(201);
+    const before = await onHand(ids.materialLocation);
+    const response = await issue(order, [lines[0], extra.picking_line_id], 50).expect(400);
+    expect(response.body.errors.map((e: { field: string }) => e.field)).toEqual(['lines[0].issueQty', 'lines[1].issueQty']);
+    expect(await onHand(ids.materialLocation)).toBe(before);
+    // 첫 줄 10은 가능해도 두 번째 줄이 실패하면 첫 줄도 출고되지 않는다.
+    const mixed = await issue(order, [lines[0], extra.picking_line_id], 10).expect(400);
+    expect(mixed.body.errors.map((e: { field: string }) => e.field)).toEqual(['lines[1].issueQty']);
+    expect(await onHand(ids.materialLocation)).toBe(before);
+  });
+
+  it('PDA6 서로 다른 요청의 같은 LOT 출고는 재고가 충분하면 모두 성공한다', async () => {
+    const orders = [];
+    for (let i = 0; i < 6; i += 1) orders.push(await releaseAndPick(100, 10));
+    const before = await onHand(ids.materialLocation);
+    const results = await Promise.all(orders.map(({ order, lines }) => issue(order, lines, 10)));
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201, 201]);
+    expect(await onHand(ids.materialLocation)).toBe(before - 60);
+  });
+
+  it('PDA6 등록만 한 전표도 전기 시점의 잔여 피킹량을 다시 검사한다', async () => {
+    const { order, lines } = await releaseAndPick(100, 50);
+    const registered = await issue(order, lines, 50).send({ postImmediately: false }).expect(201);
+    await issue(order, lines, 30).expect(201);
+    const before = await onHand(ids.materialLocation);
+    await request(app.getHttpServer())
+      .post(`/api/logistics/goods-issues/${String(registered.body.goodsIssue.goodsIssueId)}:post`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', '1')
+      .send({ businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }).expect(400);
+    expect(await onHand(ids.materialLocation)).toBe(before);
+  });
+
   it('생산창고 출고는 WIP 없이 수령하고 기존 POP 수령 조회와 투입으로 이어진다', async () => {
     await prisma.warehouse.update({
       where: { warehouse_id: ids.materialWarehouse }, data: { warehouse_type_code: 'PRODUCTION' },
@@ -1038,7 +1127,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     await prisma.user_credential.create({ data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) } });
     const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '출고검사용' } });
     await prisma.role_permission.createMany({
-      data: ['W-02-04', 'W-02-10', 'M-01-08', 'W-01-05', 'W-03-02', 'M-01-09', 'P-02-03'].map((permission_code) => ({ role_id: role.role_id, permission_code })),
+      data: ['W-02-04', 'W-02-10', 'M-01-08', 'W-01-05', 'W-01-06', 'W-03-02', 'M-01-09', 'P-02-03'].map((permission_code) => ({ role_id: role.role_id, permission_code })),
     });
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
     const login = await request(app.getHttpServer())

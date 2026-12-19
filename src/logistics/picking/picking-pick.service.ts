@@ -17,6 +17,7 @@ import { PickingLineView } from './picking-view';
 /** 계약 `PickingLinePick` — required 3 · 선택 `lotId`. */
 export interface PickingLinePick {
   pickedQty: number;
+  expectedPickedQty?: number;
   lotId?: number | null;
   businessDate: string;
   occurredAt: string;
@@ -91,6 +92,9 @@ export class PickingPickService {
 
       if (line.order_status_code !== REGISTERED) {
         throw one(field('pickedQty', ERROR_CODE.STATE_LOCKED, '완료되거나 취소된 피킹 지시는 변경할 수 없습니다.'));
+      }
+      if (body.expectedPickedQty !== undefined && !line.picked_qty.equals(body.expectedPickedQty)) {
+        assertUpdated(0);
       }
       const pickedQty = new Prisma.Decimal(body.pickedQty);
       // 부분 출고 뒤에는 나머지를 더 집을 수 있다. 이미 나간 수량은 감액 정정하지 않는다.

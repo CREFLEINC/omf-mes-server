@@ -69,6 +69,7 @@ export interface PickingLineView {
   requiredQty: number | null;
   packageQty: number | null;
   pickedQty: number;
+  issuedQty?: number;
   uomId: number;
   inventoryReservationId: number | null;
   statusCode: string;

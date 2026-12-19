@@ -90,6 +90,15 @@ export class PickingQueryService {
       orderBy: { line_no: 'asc' },
       include: PICKING_LINE_INCLUDE,
     });
+    const issued = await db.goods_issue_line.groupBy({
+      by: ['picking_line_id'],
+      where: {
+        picking_line_id: { in: lines.map((line) => line.picking_line_id) },
+        goods_issue: { status_code: 'POSTED', cancelled_at: null },
+      },
+      _sum: { issue_qty: true },
+    });
+    const issuedOf = new Map(issued.map((row) => [row.picking_line_id, Number(row._sum.issue_qty ?? 0)]));
     const holds = await holdsOf(db, lines.map((line) => line.lot_id));
     const meta = (await orderMeta(db, [order]))(order);
     const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
@@ -99,7 +108,7 @@ export class PickingQueryService {
     return {
       pickingOrder: pickingOrderView(order, meta),
       lines: lines.map((line) => {
-        const view = pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null);
+        const view = { ...pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null), issuedQty: issuedOf.get(line.picking_line_id) ?? 0 };
         /* 이 지시서가 집은 줄은 가용이 0 이라 집합에 없다 — 집은 줄은 참으로 둔다. */
         return pickableLotIds === null ? view : { ...view, pickable: line.picked_qty.gt(0) || pickableLotIds.has(line.lot_id) };
       }),

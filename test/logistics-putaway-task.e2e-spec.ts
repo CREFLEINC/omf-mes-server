@@ -616,6 +616,21 @@ describe('적치 지시 조회 (e2e)', () => {
       });
     });
 
+    it('PDA6 같은 지시를 동시에 완료해도 재고는 한 번만 이동한다', async () => {
+      const task = await freshTask(ruledItemId, 10);
+      const results = await Promise.all(Array.from({ length: 6 }, () => callComplete(task.taskId, { actualLocationId: rackId })));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400, 400, 400, 400, 400]);
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(task.lotId), location_id: BigInt(rackId) } });
+      expect(balances.reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(10);
+    });
+
+    it('PDA6 서로 다른 지시를 같은 위치에 동시에 완료하면 모두 성공한다', async () => {
+      const tasks = [];
+      for (let i = 0; i < 6; i += 1) tasks.push(await freshTask(ruledItemId, 10));
+      const results = await Promise.all(tasks.map((task) => callComplete(task.taskId, { actualLocationId: rackId })));
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    });
+
     /** 완료는 되돌릴 수 없는 전이라 갈래마다 «새» 입고로 지시를 하나씩 만든다. */
     async function freshTask(
       itemId: number,

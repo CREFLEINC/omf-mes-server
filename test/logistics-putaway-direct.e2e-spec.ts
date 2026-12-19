@@ -110,6 +110,48 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     await app.close();
   });
 
+  it('PDA6 서로 다른 LOT을 같은 지정 위치에 동시 적치하면 모두 입고된다', async () => {
+    const lots = await passed(ids.s1, ids.x, 6);
+    const results = await Promise.all(lots.map((lot) => putaway(lot.lotId, { locationId: Number(ids.R1) })));
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201, 201]);
+    for (const lot of lots) {
+      expect(await prisma.goods_receipt_line.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(1);
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId), location_id: ids.R1 } });
+      expect(balances.reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(lot.lotQty);
+    }
+  });
+
+  it('PDA6 같은 품목을 미지정 위치에 동시 적치해도 지정은 하나만 추가된다', async () => {
+    const lots = await passed(ids.s1, ids.x, 6);
+    try {
+      const results = await Promise.all(lots.map((lot) => putaway(lot.lotId,
+        { locationId: Number(ids.R4), confirmUndesignated: true })));
+      expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201, 201]);
+      expect(await prisma.location_item.count({ where: { location_id: ids.R4, item_id: ids.x } })).toBe(1);
+    } finally {
+      await prisma.location_item.deleteMany({ where: { location_id: ids.R4, item_id: ids.x } });
+    }
+  });
+
+  it('PDA6 같은 LOT을 다른 위치에 동시에 적치하면 입고는 한 번이다', async () => {
+    const [lot] = await passed(ids.s1, ids.x, 1);
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) => putaway(lot.lotId,
+      { locationId: Number(i % 2 ? ids.R1 : ids.R4), confirmUndesignated: true })));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409, 409]);
+    expect(await prisma.goods_receipt_line.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(1);
+    const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId) } });
+    expect(balances.reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(lot.lotQty);
+    await prisma.location_item.deleteMany({ where: { location_id: ids.R4, item_id: ids.x } });
+  });
+
+  it('PDA6 묶음 선택이 겹치면 이미 적치한 LOT만 실패하고 다른 LOT은 성공한다', async () => {
+    const lots = await passed(ids.s1, ids.x, 3);
+    await putaway(lots[0].lotId, { locationId: Number(ids.R1) }).expect(201);
+    const results = await Promise.all(lots.map((lot) => putaway(lot.lotId, { locationId: Number(ids.R1) })));
+    expect(results.map((r) => r.status)).toEqual([409, 201, 201]);
+    for (const lot of lots) expect(await prisma.goods_receipt_line.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(1);
+  });
+
   // ── 목록 · LOT 확인 · 위치 판정(S3) ─────────────────────────────
 
   it('US1-1 Q1 US5-3 US5-7 단말 목록 — IL-1 전부·IL-2 2개(불량)·IL-5·이전 흐름 LOT, 입하 중·검사 대기·처분·제품·다른 공장 LOT 은 없다', async () => {
@@ -163,15 +205,15 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     expect(await pendingOn(await terminalToken('MOBILE', ids.p1, ids.d))).toEqual(il2.map((lot) => lot.lotNo).sort());
   });
 
-  it('US1-2 Q2 FR-014 LOT 확인 — 지정 위치는 A › R1 과 B 「창고 전체」, 불량창고 D·다른 공장 C 는 없다', async () => {
+  it('US1-2 Q2 FR-014 LOT 확인 — 품목 지정 없는 B 창고 전체는 후보에서 제외한다', async () => {
     const body = await lookup(il1[0].lotNo);
 
     expect(body).toMatchObject({ found: true, eligible: true, lot: { lotNo: il1[0].lotNo, lotStatusCode: 'NORMAL' } });
     const designated = body.designated as DesignatedGroup[];
-    expect(designated.map((group) => group.warehouseId).sort()).toEqual([ids.a, ids.b].map(Number).sort());
+    expect(designated.map((group) => group.warehouseId).sort()).toEqual([Number(ids.a)]);
     expect(designated.find((group) => group.warehouseId === Number(ids.a))?.locations.map((l) => l.locationCode)).toEqual([codes.R1]);
     expect(designated.find((group) => group.warehouseId === Number(ids.a))?.locations[0].locationPath).toBe(`${PREFIX} 창고 A › Z01 구역 › R1 랙`);
-    expect(designated.find((group) => group.warehouseId === Number(ids.b))?.locations.map((l) => l.locationCode)).toEqual([codes.BWHOLE]);
+    expect(designated.find((group) => group.warehouseId === Number(ids.b))).toBeUndefined();
   });
 
   it('US4-1 LOT 확인 — 임시 적치 창고는 불량 규칙에 맞는 활성 창고, 지정 위치가 있는 창고가 위', async () => {
@@ -179,7 +221,7 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     const warehouses = body.temporaryWarehouses as NonNullable<LookupBody['temporaryWarehouses']>;
     expect(warehouses.map((w) => w.warehouseId).sort()).toEqual([ids.a, ids.b].map(Number).sort());
     expect(warehouses.every((w) => !w.isDefect)).toBe(true);
-    expect(warehouses.map((w) => w.designatedCount)).toEqual([1, 1]);
+    expect(warehouses.map((w) => w.designatedCount)).toEqual([1, 0]);
 
     const defect = await lookup(il2[0].lotNo);
     expect(defect.temporaryWarehouses?.map((w) => w.warehouseId)).toEqual([Number(ids.d)]);

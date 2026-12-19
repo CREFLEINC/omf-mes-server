@@ -1,3 +1,4 @@
+import { assertPickingRemainder } from './issue-picking-remainder';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -196,6 +197,7 @@ export class GoodsIssueService {
     // 방금 만든 전표라 승인 요청이 있을 수 없다 — 게이트는 언제나 통과한다. 폐기 출고가 이
     // 값으로 오면 승인을 건너뛴다 — 계약이 막지 않았다(문의 030 갈래 ③).
     await this.approvals.assertApproved(tx, TARGET_TYPE, issue.goods_issue_id, APPROVAL_TYPE);
+    await assertPickingRemainder(tx, input.sourceDocumentTypeCode, BigInt(input.sourceDocumentId), lines);
     await postIssue(
       tx,
       this.posting,
@@ -299,6 +301,8 @@ export class GoodsIssueService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '출고 라인이 1건 이상이어야 합니다.'),
         ]);
       }
+      await assertPickingRemainder(tx, header.source_document_type_code, header.source_document_id,
+        lines.map((line) => ({ pickingLineId: line.picking_line_id, issueQty: line.issue_qty })));
       await postIssue(
         tx,
         this.posting,
