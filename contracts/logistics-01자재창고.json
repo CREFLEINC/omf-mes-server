@@ -27807,7 +27807,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "스캔한 LOT. 계획과 다르면 400",
+      "description": "스캔한 LOT. 같은 품목이면 계획과 다른 LOT도 허용한다. 해당 창고의 실제 LOT·위치에 피킹 수량을 반영하고 출고 시 그 LOT에서 차감한다. 이미 일부 피킹했으면 기존 LOT 수량을 보존하고 남은 계획을 새 라인으로 나눈다. 응답의 pickingLineId는 새 라인일 수 있으므로 지시서를 다시 조회한다. pickedQty는 분할 전 라인의 누적 목표 수량이다. 예약된 라인의 LOT 변경은 허용하지 않는다.",
       "example": 1001
      },
      "businessDate": {

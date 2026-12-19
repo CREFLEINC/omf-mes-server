@@ -9,7 +9,6 @@ import { Prisma } from '@prisma/client';
  * ⓑ 예약을 걸지 않는다 — 여기서 정한 LOT·위치를 라인에 박을 뿐이다.
  * ⓒ 선출: FIFO = LOT 생성 시각 → `lot_id` → `location_id` 오름차순. FEFO 는 앞에 유효기한
  *   오름차순(기한 없음은 뒤)을 둔다. 한 LOT 으로 모자라면 다음 LOT 으로 라인을 나눈다.
- *   `ignoreFifo`(공장의 선출 위반 정책 OFF)면 생성 시각 대신 가용 수량 내림차순이다 — FEFO 기한 순과 통째는 그대로다.
  * ⓓ 결품: 못 채운 양은 라인을 만들지 않고 `shortages` 로만 돌려준다.
  * 같은 품목의 요청 라인이 여럿이면 앞 라인이 쓴 양을 뺀 나머지에서 집는다.
  */
@@ -73,7 +72,7 @@ export function allocatePicking(
   demands: PickingDemand[],
   candidates: StockCandidate[],
   fefoItemIds: ReadonlySet<bigint>,
-  options: { wholeLot?: boolean; ignoreFifo?: boolean } = {},
+  options: { wholeLot?: boolean } = {},
 ): PickingAllocation {
   const slots: Slot[] = candidates.map((candidate) => ({ candidate, left: candidate.availableQty }));
   const linesByWarehouse = new Map<bigint, Omit<PickingLineDraft, 'lineNo'>[]>();
@@ -92,11 +91,7 @@ export function allocatePicking(
     if (warehouseId !== null) {
       const ordered = pool
         .filter(({ candidate }) => candidate.warehouseId === warehouseId)
-        .sort((a, b) =>
-          options.ignoreFifo === true && options.wholeLot !== true
-            ? largestFirst(a.candidate, b.candidate, fefoItemIds.has(demand.itemId))
-            : lotOrder(a.candidate, b.candidate, fefoItemIds.has(demand.itemId)),
-        );
+        .sort((a, b) => lotOrder(a.candidate, b.candidate, fefoItemIds.has(demand.itemId)));
       let lotInHand: bigint | null = null;
       for (const slot of ordered) {
         // 통째면 잡기 시작한 LOT 의 나머지 위치까지 잡는다 — 같은 LOT 슬롯은 정렬에서 붙어 있다.
@@ -157,14 +152,6 @@ export function lotOrder(a: LotKey, b: LotKey, fefo: boolean): number {
     compareIds(a.lotId, b.lotId) ||
     compareIds(a.locationId, b.locationId)
   );
-}
-
-function largestFirst(a: StockCandidate, b: StockCandidate, fefo: boolean): number {
-  if (fefo) {
-    const byExpiry = compareExpiry(a.expiryDate, b.expiryDate);
-    if (byExpiry !== 0) return byExpiry;
-  }
-  return b.availableQty.comparedTo(a.availableQty) || compareIds(a.lotId, b.lotId) || compareIds(a.locationId, b.locationId);
 }
 
 function compareExpiry(a: Date | null, b: Date | null): number {

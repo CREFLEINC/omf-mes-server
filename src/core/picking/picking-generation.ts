@@ -1,7 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { plantPolicyText } from '../../app/policy/plant-policy-text';
 import { NumberingService } from '../numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PickingAllocation, PickingDemand, allocatePicking } from './allocation';
@@ -102,7 +101,7 @@ export async function allocateStock(
     input.warehouseId === undefined
       ? { plant_id: input.plantId, warehouse_type_code: MATERIAL_WAREHOUSE, is_active: true }
       : { warehouse_id: input.warehouseId, plant_id: input.plantId, is_active: true };
-  const [balances, fefoItems, ignoreFifo] = await Promise.all([
+  const [balances, fefoItems] = await Promise.all([
     db.inventory_balance.findMany({
       where: {
         ...PICKABLE_BALANCE, item_id: { in: itemIds }, warehouse,
@@ -122,7 +121,6 @@ export async function allocateStock(
       where: { item_id: { in: itemIds }, fifo_policy_code: FEFO },
       select: { item_id: true },
     }),
-    fifoSwitchedOff(db, input.plantId),
   ]);
 
   return allocatePicking(
@@ -144,15 +142,8 @@ export async function allocateStock(
           ],
     ),
     new Set(fefoItems.map((row) => row.item_id)),
-    { wholeLot: input.wholeLot === true, ignoreFifo },
+    { wholeLot: input.wholeLot === true },
   );
-}
-
-async function fifoSwitchedOff(db: Prisma.TransactionClient, plantId: bigint): Promise<boolean> {
-  const plant = await db.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
-  if (plant === null) return false;
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: plant.timezone_code, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  return (await plantPolicyText(db, 'FIFO_ENFORCEMENT_LEVEL', plantId, today)) === 'OFF';
 }
 
 /**
