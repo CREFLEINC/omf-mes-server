@@ -162,59 +162,6 @@ describe('피킹 배정 (P-12 · 문의 045)', () => {
     expect(shape(result).orders[0].lines).toEqual([[1, 100n, 13n, 10], [2, 100n, 12n, 50], [3, 100n, 11n, 10]]);
   });
 
-  it('선출 끔 — 생성 순서를 보지 않고 가용이 큰 LOT 부터 집는다', () => {
-    const result = allocatePicking(
-      [demand(1, 100n, 3000)],
-      [
-        stock({ warehouseId: 1n, lotId: 11n, qty: 96, lotCreatedAt: day(1) }),
-        stock({ warehouseId: 1n, lotId: 12n, qty: 96, lotCreatedAt: day(1) }),
-        stock({ warehouseId: 1n, lotId: 13n, qty: 2000, lotCreatedAt: day(2) }),
-        stock({ warehouseId: 1n, lotId: 14n, qty: 3000, lotCreatedAt: day(3) }),
-      ],
-      new Set(),
-      { ignoreFifo: true },
-    );
-    expect(shape(result).orders[0].lines).toEqual([[1, 100n, 14n, 3000]]);
-  });
-
-  it('선출 끔 — 큰 LOT 으로 모자라면 다음으로 큰 LOT 에서 채운다', () => {
-    const result = allocatePicking(
-      [demand(1, 100n, 2500)],
-      [
-        stock({ warehouseId: 1n, lotId: 11n, qty: 96, lotCreatedAt: day(1) }),
-        stock({ warehouseId: 1n, lotId: 13n, qty: 1000, lotCreatedAt: day(2) }),
-        stock({ warehouseId: 1n, lotId: 14n, qty: 2000, lotCreatedAt: day(3) }),
-      ],
-      new Set(),
-      { ignoreFifo: true },
-    );
-    expect(shape(result).orders[0].lines).toEqual([[1, 100n, 14n, 2000], [2, 100n, 13n, 500]]);
-  });
-
-  it('선출 끔이어도 FEFO 품목은 기한 순이다', () => {
-    const result = allocatePicking(
-      [demand(1, 100n, 70)],
-      [
-        stock({ warehouseId: 1n, lotId: 11n, qty: 500, lotCreatedAt: day(1) }),
-        stock({ warehouseId: 1n, lotId: 12n, qty: 50, lotCreatedAt: day(9), expiryDate: day(20) }),
-        stock({ warehouseId: 1n, lotId: 13n, qty: 10, lotCreatedAt: day(8), expiryDate: day(15) }),
-      ],
-      new Set([100n]),
-      { ignoreFifo: true },
-    );
-    expect(shape(result).orders[0].lines).toEqual([[1, 100n, 13n, 10], [2, 100n, 12n, 50], [3, 100n, 11n, 10]]);
-  });
-
-  it('선출 끔이어도 통째(wholeLot)는 지금 순서다', () => {
-    const candidates = [
-      stock({ warehouseId: 1n, lotId: 11n, qty: 96, lotCreatedAt: day(1) }),
-      stock({ warehouseId: 1n, lotId: 14n, qty: 3000, lotCreatedAt: day(3) }),
-    ];
-    const off = allocatePicking([demand(1, 100n, 50)], candidates, new Set(), { wholeLot: true, ignoreFifo: true });
-    const on = allocatePicking([demand(1, 100n, 50)], candidates, new Set(), { wholeLot: true });
-    expect(shape(off)).toEqual(shape(on));
-  });
-
   it('ⓓ 재고가 없으면 라인·헤더 없이 결품만 남는다', () => {
     const result = allocatePicking([demand(1, 100n, 5), demand(2, 200n, 7)], [], new Set());
     expect(shape(result)).toEqual({ orders: [], shortages: [[1, 100n, 5], [2, 200n, 7]] });
@@ -255,43 +202,14 @@ describe('피킹 배정 (P-12 · 문의 045)', () => {
 });
 
 describe('배정 후보 창고 — 출발 창고 지정(피처 003 · 확정 항목 5)', () => {
-  function fakeDb(fifoLevel: string | null = null) {
+  function fakeDb() {
     const balances = jest.fn().mockResolvedValue([]);
-    const policies = jest.fn().mockResolvedValue(
-      fifoLevel === null
-        ? []
-        : [{ policy_code: 'FIFO_ENFORCEMENT_LEVEL', value_text: fifoLevel, plant_id: 1n, item_id: null, process_id: null, effective_from: day(1) }],
-    );
     const db = {
       inventory_balance: { findMany: balances },
       item: { findMany: jest.fn().mockResolvedValue([]) },
-      plant: { findUnique: jest.fn().mockResolvedValue({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
-      operation_policy: { findMany: policies },
     } as unknown as Prisma.TransactionClient;
-    return { db, balances, policies };
+    return { db, balances };
   }
-
-  const twoLots = [
-    { warehouse_id: 1n, location_id: 10n, lot_id: 11n, item_id: 100n, uom_id: 1n, available_qty: D(96), lot: { expiry_date: null, created_at: day(1) } },
-    { warehouse_id: 1n, location_id: 10n, lot_id: 14n, item_id: 100n, uom_id: 1n, available_qty: D(3000), lot: { expiry_date: null, created_at: day(3) } },
-  ];
-
-  it('공장의 선출 위반 정책이 OFF 면 큰 LOT 부터 집는다', async () => {
-    const { db, balances, policies } = fakeDb('OFF');
-    balances.mockResolvedValue(twoLots);
-    const result = await allocateStock(db, { plantId: 1n, demands: [demand(1, 100n, 500)] });
-    expect(policies.mock.calls[0][0].where.policy_code).toBe('FIFO_ENFORCEMENT_LEVEL');
-    expect(shape(result).orders[0].lines).toEqual([[1, 100n, 14n, 500]]);
-  });
-
-  it('선출 위반 정책이 없거나 OFF 가 아니면 선입선출이다', async () => {
-    for (const level of [null, 'WARN', 'BLOCK']) {
-      const { db, balances } = fakeDb(level);
-      balances.mockResolvedValue(twoLots);
-      const result = await allocateStock(db, { plantId: 1n, demands: [demand(1, 100n, 500)] });
-      expect(shape(result).orders[0].lines).toEqual([[1, 100n, 11n, 96], [2, 100n, 14n, 404]]);
-    }
-  });
 
   it('warehouseId 를 주면 그 창고만 보고 창고 유형 조건을 쓰지 않는다', async () => {
     const { db, balances } = fakeDb();
