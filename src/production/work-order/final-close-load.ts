@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { StockUomTable, loadStockUomTable } from '../../core/bom';
-import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
+import { cancelPendingLotNos, workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
   MaterialGroup, ProducedLot, RETURN_TOLERANCE_PCT, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
   allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
@@ -25,7 +25,7 @@ const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumptio
 const BACKFLUSH = 'BACKFLUSH';
 const ADMIN_CONFIRM = 'ADMIN_CONFIRM';
 
-/** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다(반납 미수령은 연동 W/O 만 빼고 모두). */
+/** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다(출고 취소 대기·반납 미수령은 연동 W/O 만 빼고 모두). */
 export interface FinalCloseReconcile {
   rows: ReconcileRow[];
   lots: ReconcileLot[];
@@ -85,8 +85,9 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   const timezone = plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
   const today = localDate(new Date(), timezone);
   const { results, slots, producedTotal } = await loadResults(db, workOrderId);
-  const [inputs, issues, issuedLots, fills, wipReconcile] = await Promise.all([
+  const [inputs, issues, issuedLots, fills, wipReconcile, cancelPending] = await Promise.all([
     loadInputs(db, workOrderId), loadIssues(db, workOrderId), loadIssuedLots(db, workOrderId), loadFills(db, workOrderId), wipReconcileOf(db, workOrderId),
+    cancelPendingLotNos(db, workOrderId),
   ]);
   const wipTarget = wipReconcile?.target === true;
   const table = await loadStockUomTable(db, [...inputs, ...issues].map((row) => row.itemId), today);
@@ -118,6 +119,8 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   const reconcile = reconcileOf(await splitByRegrind(db, expected, issuedLots.lots), issuedLots);
   const wipBlocker = wipReconcile === null || cancelled ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
   if (wipBlocker !== null) reconcile.blockers.push(wipBlocker);
+  // 최종 마감하면 그 출고는 취소할 수 없다 — 놔두면 나간 자재가 재고에도 ERP 소모에도 없다. 다른 막힘은 이 출고를 뺀 셈이라 먼저 보인다.
+  if (!trackingSystem && cancelPending.length > 0) reconcile.blockers.unshift({ code: 'ISSUE_CANCEL_PENDING', lotNos: cancelPending });
   const products = producedLots(results, slots);
   return {
     workOrderId, plantId: plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null, timezone, closedAt: wo.closed_at,

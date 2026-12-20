@@ -14,8 +14,11 @@ export const ISSUED_OUT = {
   ],
 } satisfies Prisma.goods_issue_lineWhereInput;
 
-/** 같은 조건의 SQL — 출고 줄은 `gil`, 출고 전표는 `gi` 다. */
-export const ISSUED_OUT_SQL = Prisma.sql`(gi.status_code = ${POSTED} OR (gi.status_code = ${CANCEL_REQUESTED} AND gil.inventory_transaction_line_id IS NOT NULL))`;
+/** 나갔고 취소가 끝나지 않은 출고 줄 — 출고 줄은 `gil`, 출고 전표는 `gi` 다. */
+export const CANCEL_PENDING_SQL = Prisma.sql`(gi.status_code = ${CANCEL_REQUESTED} AND gil.inventory_transaction_line_id IS NOT NULL)`;
+
+/** `ISSUED_OUT` 과 같은 조건의 SQL. */
+export const ISSUED_OUT_SQL = Prisma.sql`(gi.status_code = ${POSTED} OR ${CANCEL_PENDING_SQL})`;
 
 /** 피킹 줄(`pl`) 하나에서 나간 양. */
 export const PICKING_LINE_ISSUED_SQL = Prisma.sql`COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
