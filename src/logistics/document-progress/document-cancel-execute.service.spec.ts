@@ -386,15 +386,17 @@ describe('DocumentCancelExecuteService', () => {
     ]);
   });
 
-  it('어댑터 — 입고 취소는 putaway_task 를 손대지 않는다', async () => {
+  it('어댑터 — 입고 취소는 그 입고의 시작 안 한 적치 지시를 닫는다', async () => {
     const { service, args } = fake({ locked: requested, ledger: [ledgerRow(1n)] });
 
     await cancel(service, 'GOODS_RECEIPT');
 
-    // 계약 DocumentSuccessor 5값에 PUTAWAY_TASK 가 없어 후속으로 셀 수도 응답에 실을 수도 없다.
-    // ⚠ 취소된 입고의 적치 지시가 남는다 — 「알려둘 것」.
-    expect(args['putaway_task.update']).toBeUndefined();
-    expect(args['putaway_task.updateMany']).toBeUndefined();
+    expect(args['putaway_task.updateMany']).toEqual([
+      expect.objectContaining({
+        where: { goods_receipt_line: { goods_receipt_id: DOC_ID }, status_code: 'PENDING' },
+        data: expect.objectContaining({ status_code: 'CANCELLED' }),
+      }),
+    ]);
     expect(args['putaway_task.deleteMany']).toBeUndefined();
   });
   it('입고 취소 — ERP 구매입고로 적재한 입고면 취소 묶음을 같은 트랜잭션에 적재한다(장부 P-104)', async () => {

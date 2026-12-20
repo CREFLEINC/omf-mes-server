@@ -14,6 +14,7 @@ import { CancelEligibilityService, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAG
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
+import { cancelReceiptPutawayTasks } from '../putaway/putaway-settle';
 import { cancelInboundReceipt } from './adapters/inbound-receipt-cancel.adapter';
 import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
 import { CancelableDocumentType, documentLedger, DocumentCancelService } from './document-cancel.service';
@@ -112,8 +113,7 @@ export class DocumentCancelExecuteService {
 
       // ⭐ 유형별 갈림(§6-4) — 상태 전이 «앞»이다: 역처리가 400 `NEGATIVE_BALANCE` 면 상태도 안
       //    옮긴다. 입하는 전기 경로가 없어(plan-api.md S02) 원장을 안 보고 발주 수취 누계만
-      //    되돌린다 ⇒ `reversed` 언제나 거짓. 입고·출고는 원장«만» 되돌린다 — ⛔ `putaway_task`
-      //    (계약 후속 5값에 없다 · ⚠ 취소된 입고의 적치 지시가 남는다) · ⛔ `goods_issue` 의 취소
+      //    되돌린다 ⇒ `reversed` 언제나 거짓. 입고·출고는 원장을 되돌린다 — ⛔ `goods_issue` 의 취소
       //    3칸(흔적 정본은 `document_cancellation` 한 표 · §2-4) · ⛔ `approval_request_id`
       //    (I-4 의 폐기 품의 · §2-5) 를 안 건드린다.
       let reversal: LedgerReversal | undefined;
@@ -122,8 +122,11 @@ export class DocumentCancelExecuteService {
       } else {
         reversal = await this.reverseLedger(tx, typeCode, documentId, occurredAt, appUserId);
       }
-      // ERP 로 보낸 입고면 취소 행(C)을 보낼 일이 같은 트랜잭션에 적재된다(장부 P-104).
-      if (typeCode === 'GOODS_RECEIPT') await enqueueReceiptCancel(tx, this.outbox, documentId);
+      if (typeCode === 'GOODS_RECEIPT') {
+        // ERP 로 보낸 입고면 취소 행(C)을 보낼 일이 같은 트랜잭션에 적재된다(장부 P-104).
+        await enqueueReceiptCancel(tx, this.outbox, documentId);
+        await cancelReceiptPutawayTasks(tx, documentId, appUserId);
+      }
 
       await this.requests.applyStatus(tx, mapping, documentId, version, transition.to);
       if (typeCode === 'GOODS_ISSUE') await restoreCancelledIssue(tx, documentId, appUserId);

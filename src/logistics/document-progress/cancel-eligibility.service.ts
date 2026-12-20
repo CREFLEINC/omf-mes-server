@@ -8,6 +8,7 @@ import { INBOUND_LOT_FINALIZED, finalizedLotNosOf } from '../inbound-lot/inbound
 import { DOCUMENT_TYPES, LogisticsDocumentType } from './document-type-registry';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { MATERIAL_USE_MESSAGES, NO_MATERIAL_USE, issueMaterialUse } from './issue-material-use';
+import { LIVE_LEDGER, movedAfterReceipt } from './receipt-stock-moves';
 
 export type Tx = Prisma.TransactionClient | PrismaService;
 
@@ -246,23 +247,20 @@ export class CancelEligibilityService {
   private async lotAxis(tx: Tx, typeCode: LogisticsDocumentType, documentId: bigint, withRows: boolean): Promise<SuccessorProbe[]> {
     const lotIds = await this.lotIds(tx, typeCode, documentId);
     if (lotIds.length === 0) return [];
-    const ledgerWhere = {
-      // 규칙 ③ — 역처리로 상쇄된 쌍은 둘 다 뺀다(역행 자신 · 되돌려진 원 행).
-      reversal_of_transaction_id: null,
-      reversed_by_transactions: { none: {} },
-      // 규칙 ① — 자기 자신의 전기 원장은 후속이 아니다.
-      NOT: { source_document_type_code: typeCode, source_document_id: documentId },
-      inventory_transaction_line: { some: { lot_id: { in: lotIds } } },
-    };
+    const receipt = typeCode === 'GOODS_RECEIPT';
+    const ledgerWhere = receipt
+      ? await movedAfterReceipt(tx, documentId)
+      : { ...LIVE_LEDGER, inventory_transaction_line: { some: { lot_id: { in: lotIds } } } };
+    if (ledgerWhere === null) return [];
     const usedLots = { lot_id: { in: lotIds } };
-    return Promise.all([
-      branch(withRows, () => tx.inventory_transaction.count({ where: ledgerWhere }),
-        () => tx.inventory_transaction.findMany({ where: ledgerWhere, select: { inventory_transaction_id: true, transaction_no: true, inventory_transaction_line: { where: usedLots, select: { qty: true } } } }),
-        (r) => row('INVENTORY_TRANSACTION', r.inventory_transaction_id, r.transaction_no, r.inventory_transaction_line.map((l) => l.qty))),
-      branch(withRows, () => tx.material_consumption.count({ where: { ...usedLots, ...COUNTED_CONSUMPTION } }),
-        () => tx.material_consumption.findMany({ where: { ...usedLots, ...COUNTED_CONSUMPTION }, select: { material_consumption_id: true, consumption_no: true, input_qty: true } }),
-        (r) => row('MATERIAL_CONSUMPTION', r.material_consumption_id, r.consumption_no, [r.input_qty])),
-    ]);
+    const ledgers = await branch(withRows, () => tx.inventory_transaction.count({ where: ledgerWhere }),
+      () => tx.inventory_transaction.findMany({ where: ledgerWhere, select: { inventory_transaction_id: true, transaction_no: true, inventory_transaction_line: { where: usedLots, select: { qty: true } } } }),
+      (r) => row('INVENTORY_TRANSACTION', r.inventory_transaction_id, r.transaction_no, r.inventory_transaction_line.map((l) => l.qty)));
+    // 창고에 넣은 LOT 은 출고를 거쳐야 투입된다 — 움직인 원장이 없으면 투입은 재공에 남은 몫을 쓴 것이다.
+    if (receipt && ledgers.count === 0) return [ledgers];
+    return [ledgers, await branch(withRows, () => tx.material_consumption.count({ where: { ...usedLots, ...COUNTED_CONSUMPTION } }),
+      () => tx.material_consumption.findMany({ where: { ...usedLots, ...COUNTED_CONSUMPTION }, select: { material_consumption_id: true, consumption_no: true, input_qty: true } }),
+      (r) => row('MATERIAL_CONSUMPTION', r.material_consumption_id, r.consumption_no, [r.input_qty]))];
   }
 
   /**

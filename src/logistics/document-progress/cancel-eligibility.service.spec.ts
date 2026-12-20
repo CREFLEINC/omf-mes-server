@@ -48,6 +48,10 @@ function fake(seed: Seed = {}) {
     },
     picking_order: { count: counted('picking_order'), findMany: found('picking_order') },
     inventory_transaction: {
+      // 입고의 전기 원장 — LOT 9 를 창고 3 의 위치 4 에 넣었다.
+      findFirst: rec('inventory_transaction.findFirst', () => ({
+        inventory_transaction_id: 100n, inventory_transaction_line: [{ lot_id: 9n, to_warehouse_id: 3n, to_location_id: 4n }],
+      })),
       count: counted('inventory_transaction'),
       findMany: found('inventory_transaction'),
     },
@@ -227,15 +231,22 @@ describe('CancelEligibilityService', () => {
     }
   });
 
-  it('후속 — 자기 자신의 전기 원장은 세지 않는다', async () => {
-    const { tx, where } = fake({ document: { status_code: 'POSTED' }, lotIds: [9n] });
+  it('후속 — 입고는 넣은 자리의 그 LOT 을 나중에 건드린 원장만 센다(자기 원장·앞선 원장·다른 입고는 뺀다)', async () => {
+    const { tx, where, calls } = fake({ document: { status_code: 'POSTED' }, lotIds: [9n], counts: { material_consumption: 2 } });
 
-    await service.evaluate(tx, 'GOODS_RECEIPT', DOC_ID);
+    const result = await service.evaluate(tx, 'GOODS_RECEIPT', DOC_ID);
 
-    // 그 행은 이 문서 «자신»이다 — 안 빼면 전기된 문서가 전건 취소 불가다(규칙 ①).
+    const place = { lot_id: 9n };
     expect(where('inventory_transaction.count')).toMatchObject({
-      NOT: { source_document_type_code: 'GOODS_RECEIPT', source_document_id: DOC_ID },
+      inventory_transaction_id: { gt: 100n },
+      source_document_type_code: { not: 'GOODS_RECEIPT' },
+      inventory_transaction_line: { some: { OR: [
+        { ...place, from_warehouse_id: 3n, from_location_id: 4n }, { ...place, to_warehouse_id: 3n, to_location_id: 4n },
+      ] } },
     });
+    // 움직인 원장이 없으면 그 LOT 의 투입은 재공에 남은 몫이다 — 세지 않는다.
+    expect(calls).not.toContain('material_consumption.count');
+    expect(result.successorCount).toBe(0);
   });
 
   it('후속 — 이미 CANCELLED 인 후속은 세지 않는다(역순 취소가 풀린다)', async () => {
