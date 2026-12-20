@@ -9,6 +9,8 @@ describe('location soft deletion', () => {
       $queryRaw: jest.fn().mockResolvedValue([{ location_id: 1n }, { location_id: 2n }]),
       inventory_balance: { findFirst: jest.fn().mockResolvedValue(stock) },
       location: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      production_line: { findFirst: jest.fn().mockResolvedValue(null) },
+      work_order: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     const db = {
       location: { findUnique: jest.fn().mockResolvedValue({ system_role_code: null }) },
