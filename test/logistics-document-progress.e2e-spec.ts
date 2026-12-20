@@ -608,6 +608,33 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     expect(reversal.transaction_no).toBe(`${original.transaction_no}-R`);
   });
 
+  it('취소 요청이 반려되면 세 유형 모두 요청 전 상태로 돌아가고 다시 요청할 수 있다(사용자 결정 2026-12-20)', async () => {
+    const receipt = await receiveViaApi(100);
+    for (const [typeCode, id, before] of [
+      ['INBOUND_RECEIPT', (await insertInboundReceipt()).inboundReceiptId, 'REGISTERED'],
+      ['GOODS_RECEIPT', receipt.goodsReceiptId, 'POSTED'],
+      ['GOODS_ISSUE', (await insertGoodsIssue()).goodsIssueId, 'REGISTERED'],
+    ] as const) {
+      const { body } = await requestCancel(typeCode, id, 1).expect(202);
+      await decide(body.approvalRequestId as number, 'reject').expect(200);
+
+      const detail = await detailOf(typeCode, id);
+      expect(detail.progress).toMatchObject({ statusCode: before, cancellable: true });
+      expect(detail.progress.cancelApprovalRequestId ?? null).toBeNull();
+      expect(detail.steps.map((step: { stepCode: string }) => step.stepCode)).not.toContain('CANCEL_REQUESTED');
+      await requestCancel(typeCode, id, 3).expect(202);
+    }
+  });
+
+  it('승인이 끝나고 실행 전이면 cancelApprovalRequestId 가 남는다 — 화면이 이 번호로 [취소 실행]을 연다', async () => {
+    const { goodsReceiptId } = await receiveViaApi(100);
+    const approvalRequestId = await approveCancel('GOODS_RECEIPT', goodsReceiptId, 1);
+
+    expect((await detailOf('GOODS_RECEIPT', goodsReceiptId)).progress.cancelApprovalRequestId).toBe(approvalRequestId);
+    await callCancel('GOODS_RECEIPT', goodsReceiptId, 2).expect(200);
+    expect((await detailOf('GOODS_RECEIPT', goodsReceiptId)).progress.cancelApprovalRequestId ?? null).toBeNull();
+  });
+
   it('US5-2·Q22 :cancel — 부분 출고 분할을 취소하면 분할 LOT 이 출고 창고로 돌아오고 분할 LOT·계보·분할 원장은 남는다(피처 008)', async () => {
     const receipt = await receiveViaApi(100);
     const picking = await insertPickingOrder();
@@ -652,6 +679,17 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     expect(split).toHaveLength(1);
     expect(await prisma.inventory_transaction.count({ where: { reversal_of_transaction_id: split[0].inventory_transaction_id } })).toBe(0);
   });
+
+  function decide(approvalRequestId: number, verb: 'approve' | 'reject', version = 1): request.Test {
+    return request(app.getHttpServer())
+      .post(`/api/app/approval-requests/${approvalRequestId}:${verb}`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version))
+      .send({ comment: '검사 결재' });
+  }
+
+  async function detailOf(typeCode: string, documentId: number) {
+    return (await request(app.getHttpServer()).get(`/api/logistics/document-progress/${typeCode}/${documentId}`).set('Cookie', cookie).expect(200)).body;
+  }
 
   /** 취소 실행 한 벌. 본문이 없다 — 계약에 requestBody 가 0건이다. */
   function callCancel(

@@ -1134,7 +1134,7 @@
      "app"
     ],
     "summary": "반려",
-    "description": "의견이 필수다 — ApprovalRejection.comment 를 비우면 400 이다. 결재는 되돌릴 수 없고 번복은 새 요청이므로, 반려 사유가 없으면 상신자가 같은 요청을 그대로 다시 올린다(공유계약 A-12 · J-6).\n\n순차 규칙은 승인과 같다 — 내 차례가 아니면 400(code=NOT_YOUR_TURN)이다. 근거: W-CO-09 §5-5",
+    "description": "의견이 필수다 — ApprovalRejection.comment 를 비우면 400 이다. 결재는 되돌릴 수 없고 번복은 새 요청이므로, 반려 사유가 없으면 상신자가 같은 요청을 그대로 다시 올린다(공유계약 A-12 · J-6).\n\n순차 규칙은 승인과 같다 — 내 차례가 아니면 400(code=NOT_YOUR_TURN)이다. 근거: W-CO-09 §5-5\n\n입하·입고·출고의 취소 요청을 반려하면 그 문서는 같은 트랜잭션에서 요청 전 상태로 돌아간다(사용자 결정 2026-12-20).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

@@ -29,6 +29,8 @@ interface Seed {
   openApproval?: bigint;
   /** 상태를 옮기는 조건부 UPDATE 가 짚은 행 수. */
   updated?: number;
+  /** 이 문서가 남긴 원장 수 — 있으면 전기된 문서다. */
+  ledgers?: number;
 }
 
 /**
@@ -72,6 +74,7 @@ function fake(seed: Seed = {}) {
       ),
     },
     approval_route_step: { findMany: rec('approval_route_step.findMany', () => steps) },
+    inventory_transaction: { count: rec('inventory_transaction.count', () => seed.ledgers ?? 0) },
     approval_step: { createMany: rec('approval_step.createMany', () => ({ count: steps.length })) },
     // Prisma 태그드 템플릿 — 값은 안 보고 잠근 행만 돌려준다(문장은 유형마다 리터럴이다).
     $queryRaw: () => Promise.resolve(seed.locked === undefined ? [] : [seed.locked]),
@@ -90,15 +93,23 @@ function fake(seed: Seed = {}) {
     }),
   } as unknown as CancelEligibilityService;
   const documentState = new DocumentStateService();
+  const approvals = new ApprovalService(documentState, NOTIFIER);
+  const onRejected = jest.spyOn(approvals, 'onRejected');
   const service = new DocumentCancelService(
     prisma,
-    new ApprovalService(documentState, NOTIFIER),
+    approvals,
     numbering,
     documentState,
     eligibility,
   );
+  service.onModuleInit();
+  /** 결재 코어가 반려 때 부르는 후처리를 그대로 부른다. */
+  const reject = (typeCode: CancelableDocumentType) =>
+    onRejected.mock.calls.find(([approval, target]) => approval === `${typeCode}_CANCEL` && target === typeCode)?.[2](
+      tx as unknown as Parameters<DocumentCancelService['lockDocument']>[0], DOC_ID, BigInt(USER), new Date(),
+    );
   const at = (name: string, index = 0) => args[name]?.[index];
-  return { service, args, at, numbering, documentState };
+  return { service, args, at, numbering, documentState, reject };
 }
 
 function blocked(code: string): Partial<CancelEligibility> {
@@ -225,25 +236,28 @@ describe('DocumentCancelService', () => {
     expect(numbering.next).toHaveBeenCalledTimes(1);
   });
 
-  it('전이 — 반려된 요청의 문서는 CANCEL_REQUESTED 에 머문다(되돌리는 전이가 없다 · 문의 033)', async () => {
-    const { documentState } = fake();
+  it.each([
+    ['전기된 문서', 1, 'POSTED'],
+    ['전기 전 문서', 0, 'REGISTERED'],
+  ])('반려 — %s는 요청 전 상태로 돌아간다(원장 %i건 → %s)', async (_label, ledgers, to) => {
+    const { reject, at, args } = fake({ locked: { status_code: 'CANCEL_REQUESTED', version_no: 4 }, ledgers });
 
-    for (const column of [
-      'logistics.inbound_receipt.status_code',
-      'logistics.goods_receipt.status_code',
-      'logistics.goods_issue.status_code',
-    ]) {
-      // 되돌리는 액션 자체가 표에 없다 — 승인 9경로에 철회·취소가 0건이라 계약이 그렇게 생겼다.
-      expect(() => documentState.assertTransition(column, 'document-cancel-withdraw', 'CANCEL_REQUESTED'))
-        .toThrow(/상태 전이가 등록되지 않았다/);
-      // 재상신도 안 열린다 — `from` 이 REGISTERED·POSTED 뿐이다.
-      expect(() =>
-        documentState.assertTransition(column, 'document-request-cancel', 'CANCEL_REQUESTED'),
-      ).toThrow();
-      expect(documentState.assertTransition(column, 'document-cancel', 'CANCEL_REQUESTED').to).toBe(
-        'CANCELLED',
-      );
-    }
+    await reject('GOODS_RECEIPT');
+
+    expect(at('goods_receipt.updateMany')).toEqual({
+      where: { goods_receipt_id: DOC_ID, version_no: 4 },
+      data: { status_code: to, version_no: { increment: 1 } },
+    });
+    // 역행도 원 문서 번호를 물려받는다 — 세면 전기 전 문서가 전기로 보인다.
+    expect(args['inventory_transaction.count'][0].where).toMatchObject({ reversal_of_transaction_id: null });
+  });
+
+  it('반려 — 문서가 취소 요청 중이 아니면 문서를 건드리지 않고 반려만 한다', async () => {
+    const { reject, args } = fake({ locked: { status_code: 'POSTED', version_no: 4 } });
+
+    await reject('GOODS_ISSUE');
+
+    expect(args['goods_issue.updateMany']).toBeUndefined();
   });
 
   it('전이 — goods_issue 키는 다시 만들지 않고 액션만 더한다(document-post 가 살아 있다)', async () => {
@@ -255,6 +269,9 @@ describe('DocumentCancelService', () => {
       .registered()
       .filter((row) => row.column === 'logistics.goods_issue.status_code')
       .map((row) => row.action);
-    expect(actions).toEqual(['document-post', 'document-request-cancel', 'document-cancel']);
+    expect(actions).toEqual([
+      'document-post', 'document-request-cancel', 'document-cancel',
+      'document-cancel-revert-registered', 'document-cancel-revert-posted',
+    ]);
   });
 });
