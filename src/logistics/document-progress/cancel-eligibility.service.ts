@@ -47,7 +47,7 @@ export interface CancelEligibility {
    */
   finalizedLotNos?: string[];
   hasLocationlessReceipt?: true;
-  /** 출고한 자재를 이미 썼거나 옮겼다 — 최종 마감 · 반납·폐기·이관(`STATE_LOCKED`)이 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
+  /** 출고한 자재를 이미 썼거나 옮겼다 — 되돌리기 어려운 사유(`STATE_LOCKED`)가 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
   materialUse?: keyof typeof MATERIAL_USE_MESSAGES;
 }
 
@@ -143,7 +143,7 @@ export class CancelEligibilityService {
     if (opts?.withSuccessorRows === true) {
       found.rows.push(...use.consumptions.map((c) => row('MATERIAL_CONSUMPTION', c.material_consumption_id, c.consumption_no, [c.input_qty])));
     }
-    const materialUse = use.finalized ? 'FINALIZED' : use.moved ? 'MOVED' : use.consumptions.length > 0 ? 'CONSUMED' : undefined;
+    const materialUse = use.locked ?? (use.consumptions.length > 0 ? 'CONSUMED' : undefined);
     const finalizedLotNos = mapping.cancelable && LOT_SOURCE_TYPES.includes(typeCode)
       ? await finalizedLotNosOf(tx, await this.lotIds(tx, typeCode, documentId))
       : [];
@@ -155,7 +155,7 @@ export class CancelEligibilityService {
       // (되돌릴 경로가 없어 잠긴 문서다 · I-5.md §4-4 · 문의 033).
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
-      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.finalized || use.moved,
+      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.locked !== undefined,
       SUCCESSOR_EXISTS: found.count > 0,
     };
     const blocked = BLOCK_ORDER.find((code) => hit[code]);

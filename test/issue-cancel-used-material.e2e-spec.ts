@@ -1,5 +1,6 @@
 /**
- * 이미 쓴 자재의 출고 취소 막기(사용자 결정 2026-12-20) — 현장 수령 기록이 없어도 투입·반납·폐기·이관했거나 최종 마감된 출고는 취소하지 않는다.
+ * 이미 쓴 자재의 출고 취소 막기(사용자 결정 2026-12-20) — 현장 수령 기록이 없어도 투입·반납·폐기·이관·투입 확인·채움했거나 최종 마감된 출고는 취소하지 않는다.
+ * 투입을 스캔하지 않는 공정(품목 Q)은 실적이 있으면 취소하지 않는다.
  * 품목 X(1공정 · BOM 자재 A 개당 1) — 실적 100 + 100 이면 기대 A 200 이다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -19,6 +20,8 @@ import { FinalCloseFixture } from './support/final-close-fixture';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const CONSUMED = { response: { errors: [{ code: 'SUCCESSOR_EXISTS', message: '이미 투입한 자재가 있어 출고를 취소할 수 없습니다. 투입을 먼저 취소하세요.' }] } };
 const MOVED = { response: { errors: [{ code: 'STATE_LOCKED', message: '반납·폐기·이관한 자재가 있어 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.' }] } };
+const PRODUCED = { response: { errors: [{ code: 'STATE_LOCKED', message: '투입을 스캔하지 않는 공정은 실적이 있으면 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.' }] } };
+const CONFIRMED = { response: { errors: [{ code: 'STATE_LOCKED', message: '투입 확인이나 채움이 있어 출고를 취소할 수 없습니다. 그 기록을 먼저 취소하세요.' }] } };
 const FINALIZED = { response: { errors: [{ code: 'STATE_LOCKED', message: '최종 마감된 작업지시의 출고는 취소할 수 없습니다.' }] } };
 
 describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
@@ -224,6 +227,80 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     await cancel(again.issueId);
     expect(await fx.onHand(lot.lotId)).toBe(50);
   });
+
+  it('투입을 스캔하지 않는 공정은 실적 전에만 취소된다 — 승인을 기다리는 사이 실적이 생겨도 실행에서 거절한다', async () => {
+    const before = await fx.released('q_10', 100, 2);
+    const unused = await issued(before.workOrderId, 200, await stocked('B', 200));
+    await requestCancel(unused.issueId);
+    await cancel(unused.issueId);
+    expect(await fx.onHand(unused.lot.lotId)).toBe(200);
+
+    const { workOrderId, slots } = await fx.released('q_10', 100, 2);
+    const waiting = await issued(workOrderId, 100, await stocked('B', 100));
+    const used = await issued(workOrderId, 100, await stocked('B', 100));
+    await requestCancel(waiting.issueId);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+
+    await expect(cancel(waiting.issueId)).rejects.toMatchObject(PRODUCED);
+    await expect(requestCancel(used.issueId)).rejects.toMatchObject(PRODUCED);
+    expect([await fx.onHand(waiting.lot.lotId), await fx.onHand(used.lot.lotId)]).toEqual([0, 0]);
+  });
+
+  it('스캔하는 공정은 실적이 있어도 투입하지 않은 LOT 의 출고는 취소된다', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const { lot, issueId } = await issued(workOrderId);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+
+    await requestCancel(issueId);
+    await cancel(issueId);
+    expect(await fx.onHand(lot.lotId)).toBe(200);
+  });
+
+  it.each(['투입 확인', '다른 LOT 채움'])('%s 이 있으면 취소할 수 없고, 그 기록을 취소하면 풀린다', async (kind) => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const { lot, issueId } = await issued(workOrderId, 100);
+    for (const slot of slots) await fx.result(workOrderId, slot.lot_id, 100, AT(2)).expect(201);
+    const body = kind === '투입 확인'
+      ? { kind: 'INPUT_CONFIRM', lotId: Number(lot.lotId), reason: '스캔 누락' }
+      : { kind: 'FILL', lotId: Number((await stocked('A', 100)).lotId), qty: 100 };
+    const recorded = (await adjust(workOrderId, body).expect(201)).body.adjustmentId as number;
+
+    await expect(requestCancel(issueId)).rejects.toMatchObject(CONFIRMED);
+    expect(await fx.onHand(lot.lotId)).toBe(0);
+
+    await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments/${recorded}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).send().expect(200);
+    await requestCancel(issueId);
+    await cancel(issueId);
+    expect(await fx.onHand(lot.lotId)).toBe(100);
+  });
+
+  it.each(['투입', '폐기', '퍼지', '투입 확인'])('반납됐다가 같은 W/O 로 다시 나간 LOT 은 다시 나간 뒤의 %s 만 막는다', async (kind) => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const { lot } = await issued(workOrderId, 100);
+    const use = async () => {
+      if (kind === '투입') await insertConsumption(prisma, workOrderId, lot);
+      if (kind === '폐기') await adjust(workOrderId, { kind: 'SCRAP', reason: '오염', lotId: Number(lot.lotId), qty: 10 }).expect(201);
+      if (kind === '퍼지') await purge(workOrderId, lot);
+      if (kind === '투입 확인') await prisma.work_order_close_adjustment.create({ data: {
+        work_order_id: workOrderId, kind_code: 'INPUT_CONFIRM', item_id: lot.itemId, lot_id: lot.lotId, reason_text: '스캔 누락', created_by: userId,
+      } });
+    };
+    await use();
+    await prisma.inventory_balance.updateMany({ where: { lot_id: lot.lotId, location_id: fx.ids.gLocation }, data: { on_hand_qty: 50 } });
+    const again = await issued(workOrderId, 50, lot);
+    const verdict = () => app.get(CancelEligibilityService).evaluate(prisma, 'GOODS_ISSUE', again.issueId);
+
+    expect((await verdict()).cancellable).toBe(true);
+    await use();
+    expect((await verdict()).cancellable).toBe(false);
+  });
+
+  async function stocked(item: 'A' | 'B', qty: number) {
+    const lot = await fx.materialLot(item, qty);
+    await fx.stock(lot.lotId, qty);
+    return lot;
+  }
 
   async function insertConsumption(db: Pick<PrismaService, 'material_consumption'>, workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }) {
     const worker = await prisma.worker.findFirstOrThrow({ where: { worker_no: fx.wip.workerNo } });

@@ -42,6 +42,10 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '취소 기록은 취소할 수 없습니다.': 'Không thể hủy một ghi nhận hủy.',
   '이미 취소된 투입입니다.': 'Lượt đưa vào này đã bị hủy rồi.',
   '최종 마감된 작업지시의 출고는 취소할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể hủy xuất kho.',
+  '투입을 스캔하지 않는 공정은 실적이 있으면 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.':
+    'Công đoạn không dùng «Quét nạp vật tư» nên khi đã có kết quả thì không thể hủy xuất kho. Vật tư còn lại hãy xử lý bằng trả vật tư.',
+  '투입 확인이나 채움이 있어 출고를 취소할 수 없습니다. 그 기록을 먼저 취소하세요.':
+    'Có «Xác nhận nạp» hoặc «Bổ sung» nên không thể hủy xuất kho. Hãy hủy ghi nhận đó trước.',
   '반납·폐기·이관한 자재가 있어 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.':
     'Có vật tư đã trả, đã hủy hoặc đã chuyển nên không thể hủy xuất kho. Vật tư còn lại hãy xử lý bằng trả vật tư.',
   '이미 투입한 자재가 있어 출고를 취소할 수 없습니다. 투입을 먼저 취소하세요.':
