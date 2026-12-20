@@ -59,6 +59,7 @@ function stub(seed: Seed = {}) {
         locations.map((row) => ({
           location_id: row.location_id,
           warehouse_id: row.warehouse_id,
+          is_active: true,
           warehouse: {
             business_unit_id: 2n,
             plant_id: row.plant_id,

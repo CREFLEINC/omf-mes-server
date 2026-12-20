@@ -3,8 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { OutboxService } from '../outbox';
 import { BalanceLockKey, lockBalancesInOrder } from './balance-lock';
+import { assertOpenLocations, reopenLocations } from './closed-location';
 import { enqueueStockSend } from './erp-stock-send';
-import { assertNotDeleted, restoreDeletedLocations } from './deleted-location';
 import { assertLeafDestinations } from './leaf-location';
 import { assertAllowedItems } from './location-item';
 import { postReceipts, receivesOnlyOnce } from './posting-many';
@@ -107,7 +107,7 @@ export class InventoryPostingService {
     for (const [index, line] of input.lines.entries()) {
       await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1);
     }
-    await assertNotDeleted(tx, input.lines);
+    await assertOpenLocations(tx, input.lines);
     await enqueueStockSend(tx, this.outbox, {
       id: header.inventory_transaction_id,
       businessDate: input.businessDate,
@@ -186,7 +186,7 @@ export class InventoryPostingService {
       const lineNo = rows[index].line_no;
       await this.writeLine(tx, header.inventory_transaction_id, input, line, lineNo);
     }
-    await restoreDeletedLocations(tx, lines);
+    await reopenLocations(tx, lines);
     await enqueueStockSend(tx, this.outbox, {
       id: header.inventory_transaction_id,
       businessDate: input.businessDate,

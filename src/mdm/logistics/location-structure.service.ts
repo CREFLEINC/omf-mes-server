@@ -4,7 +4,8 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { issueCode, lockWarehouse } from './location-code';
-import { assertBranchEmpty, assertNoStock, branchIds, parentError } from './location-hierarchy';
+import { assertArrivalRemains, closableBranch, locked } from './location-closing';
+import { assertNoStock, parentError } from './location-hierarchy';
 import { LocationResult, LocationService } from './location.service';
 
 export interface RackCreate {
@@ -56,7 +57,7 @@ export class LocationStructureService {
     return (await this.locations.get(rackId)).location;
   }
 
-  /** 재고가 없고 기본 위치로 쓰이지 않는 가지를 삭제 표시한다. 원장과 전표의 위치 참조는 보존한다. */
+  /** 닫을 수 있는 가지를 삭제 표시한다. 원장과 전표의 위치 참조는 보존한다. */
   async remove(locationId: number): Promise<void> {
     const row = await this.prisma.location.findUnique({
       where: { location_id: locationId },
@@ -66,15 +67,12 @@ export class LocationStructureService {
     if (row.system_role_code !== null) throw locked('서버가 만든 자리는 지울 수 없습니다.');
 
     await this.prisma.$transaction(async (tx) => {
-      // 재고 기록과 삭제가 서로 앞지르지 않도록 재고 쓰기를 잠근 뒤 검사한다.
-      await tx.$executeRaw`LOCK TABLE inventory.inventory_balance IN SHARE ROW EXCLUSIVE MODE`;
-      const branch = await branchIds(tx, locationId);
-      await assertBranchEmpty(tx, branch);
-      await assertNotDefault(tx, branch);
+      const branch = await closableBranch(tx, locationId);
       await tx.location.updateMany({
         where: { location_id: { in: branch } },
         data: { is_deleted: true, is_active: false, version_no: { increment: 1 } },
       });
+      await assertArrivalRemains(tx, locationId);
     });
   }
 }
@@ -90,18 +88,3 @@ function place(warehouseId: number, parentId: number, level: string, code: strin
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0');
-
-/** 앞으로 재고가 들어올 자리(라인·끝나지 않은 W/O 의 기본 위치)는 지우지 않는다 — 지우면 그 W/O 의 생산입고가 막힌다. */
-async function assertNotDefault(tx: Prisma.TransactionClient, branch: bigint[]): Promise<void> {
-  const usesBranch = { OR: [{ default_fg_location_id: { in: branch } }, { default_scrap_location_id: { in: branch } }] };
-  const line = await tx.production_line.findFirst({ where: usesBranch, select: { line_code: true } });
-  if (line !== null) throw locked(`라인 ${line.line_code} 의 기본 입고 위치라 지울 수 없습니다 — 라인 설정을 먼저 바꿉니다.`);
-  const workOrder = await tx.work_order.findFirst({
-    where: { ...usesBranch, status_code: { notIn: ['CANCELLED', 'CLOSED'] } },
-    select: { work_order_no: true },
-  });
-  if (workOrder !== null) throw locked(`끝나지 않은 작업지시 ${workOrder.work_order_no} 의 기본 입고 위치라 지울 수 없습니다.`);
-}
-
-const locked = (message: string): ContractException =>
-  new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);

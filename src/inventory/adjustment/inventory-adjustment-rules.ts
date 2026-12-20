@@ -307,7 +307,7 @@ export async function lineTargetErrors(
     prisma.uom.findMany({ where: { uom_id: { in: ids((l) => l.uomId) } }, select: { uom_id: true } }),
     prisma.location.findMany({
       where: { location_id: { in: ids((l) => l.locationId) } },
-      select: LOCATION_ORG_SELECT,
+      select: { ...LOCATION_ORG_SELECT, is_active: true },
     }),
     prisma.inventory_count_line.findMany({
       where: { inventory_count_line_id: { in: ids((l) => l.inventoryCountLineId) } },
@@ -322,6 +322,7 @@ export async function lineTargetErrors(
     countLines.map((row) => [Number(row.inventory_count_line_id), Number(row.inventory_count_id)]),
   );
   const orgs = locationOrgMap(locations);
+  const closed = new Set(locations.filter((row) => !row.is_active).map((row) => Number(row.location_id)));
 
   for (const [index, line] of lines.entries()) {
     const at = `${array}[${index}]`;
@@ -331,6 +332,7 @@ export async function lineTargetErrors(
     if (!itemIds.has(line.itemId)) bad('itemId', '없는 품목입니다.');
     if (!uomIds.has(line.uomId)) bad('uomId', '없는 단위입니다.');
     if (!orgs.has(line.locationId)) bad('locationId', '없는 위치입니다.');
+    else if (line.adjustmentQty > 0 && closed.has(line.locationId)) bad('locationId', '사용 중지된 위치에는 재고를 늘릴 수 없습니다.');
     if (line.lotId != null) {
       // LOT 과 품목이 어긋나면 원장이 거짓을 적는다 — 계보가 그 두 축으로 이어진다.
       if (!lotItems.has(line.lotId)) bad('lotId', '없는 LOT 입니다.');
