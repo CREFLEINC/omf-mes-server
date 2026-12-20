@@ -48,6 +48,7 @@ export const LOCATION_REFERRERS: readonly Referrer[] = [
   ['production.operation_handover_line', 'source_location_id'],
   ['production.work_order', 'default_fg_location_id'],
   ['production.work_order', 'default_scrap_location_id'],
+  ['production.work_order', 'in_process_location_id'],
   ['trace.lot_status_event', 'location_id'],
   // 생산 LOT 분리 기록(피처 013).
   ['trace.product_lot_split', 'location_id'],
