@@ -156,7 +156,6 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
 
   it('실적이 W/O 수량에 모자라면 마감도 최종 마감도 막고, 남은 수량을 불량으로 채우면 마감한다', async () => {
     const { workOrderId } = await released();
-    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
     await record(workOrderId, { goodQty: 20 }).expect(201);
     const close = async (action: string) => post(`work-orders/${workOrderId}:${action}`, { reasonCode: 'EQUIPMENT_FAILURE', remainderDispositionCode: 'WRITE_OFF' })
       .set('If-Match', String((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).version_no));
@@ -173,7 +172,6 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
 
   it('자재 없이 마감하고 최종 마감한다', async () => {
     const { workOrderId } = await released();
-    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
     await record(workOrderId, { goodQty: 25 }).expect(201);
     const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
 

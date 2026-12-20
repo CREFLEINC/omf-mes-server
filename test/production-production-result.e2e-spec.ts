@@ -777,10 +777,10 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         where: { work_order_id: BigInt(workOrderId) },
         select: { completion_variance_reason_code: true, status_code: true, closed_at: true },
       });
-      // ⛔ W/O 의 상태·마감 시각은 안 옮긴다 — 옮기는 것은 사유 한 칸뿐이다(§3-3).
+      // ⛔ W/O 의 상태·마감 시각은 안 옮긴다 — 옮기는 것은 사유 한 칸뿐이다(§3-3). 진행 중은 앞의 실적이 옮겼다.
       expect(workOrder).toEqual({
         completion_variance_reason_code: 'MATERIAL_SHORTAGE',
-        status_code: 'RELEASED',
+        status_code: 'IN_PROGRESS',
         closed_at: null,
       });
       const lot = await prisma.lot.findUniqueOrThrow({

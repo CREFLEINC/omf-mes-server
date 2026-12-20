@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotHoldService, LotLifecycleService, LotMoveInput, LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
@@ -206,7 +207,7 @@ function stub(options: StubOptions = {}) {
   return {
     service: new ProductionResultService(prisma, numbering, lots, qualities, {
       lockLotsWithin: () => Promise.resolve([]),
-    } as unknown as LotHoldService, {} as InventoryPostingService),
+    } as unknown as LotHoldService, {} as InventoryPostingService, new DocumentStateService()),
     qualityMoves,
     created,
     allocated,

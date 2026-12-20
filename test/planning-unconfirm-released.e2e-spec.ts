@@ -182,7 +182,7 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     });
   });
 
-  it('배포된 W/O 에 실적이 있으면 RESULT_RECORDED 이고 편성 수정도 같은 문장으로 400 이다', async () => {
+  it('작업 시작 없이 올린 실적이 있으면 RESULT_RECORDED 이고 편성 수정도 같은 문장으로 400 이다', async () => {
     const { orderId, workOrderId } = await releasedOrder();
     await fx.result(workOrderId, 10);
 
@@ -190,7 +190,7 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
 
     expect(after).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'RESULT_RECORDED' } });
     expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
-    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+    expect((await workOrder(workOrderId)).status_code).toBe('IN_PROGRESS');
   });
 
   it('W/O 를 모두 취소한 확정 계획은 «취소된 계획»이라 NO_CONFIRMED_PLAN 이고 작성중으로 돌아가지 않는다', async () => {

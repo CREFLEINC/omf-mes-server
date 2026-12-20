@@ -358,8 +358,8 @@ export const TRANSITIONS: TransitionRegistry = {
    *
    * ⛔ `CONFIRMED` 를 «지나지» 않는다 — `PLANNED`→`CONFIRMED` 를 여는 오퍼레이션이 계약에 없고
    *    `:release` 하나가 「확정과 배포와 선발행」을 한 트랜잭션으로 한다. 두 값을 다 `from` 에 둔다.
-   * ⛔ `IN_PROGRESS` 로 «들어가는» 액션은 세션 열기의 부수효과다 — I-11 이 같은 키에
-   *    `work-session-start` 를 더했다(I-4 R-2 방식 — 키를 다시 만들지 않는다).
+   * ⛔ `IN_PROGRESS` 로 «들어가는» 길은 세션 열기(`work-session-start` · I-11)와 작업 시작 없이 올린
+   *    첫 실적(`work-order-first-result`) 둘이다.
    * ⛔ 이력 표가 없다 — `transitionCode` 를 쓰지 않는다(LOT 축만 갖는 칸).
    */
   'production.work_order.status_code': {
@@ -387,6 +387,9 @@ export const TRANSITIONS: TransitionRegistry = {
     // 열린 세션 없이 중단된 W/O 는 작업 시작이 `work-order-resume` 을 먼저 적용한 뒤 이 전이를 탄다(`work-session.service.ts`).
     'work-session-start': { from: ['RELEASED', 'IN_PROGRESS'], to: 'IN_PROGRESS',
       sourceOperation: 'POST /production/work-sessions' },
+    // 작업 시작 없이 올린 첫 실적(관리웹 수동 · 재작업) — 배포 상태로는 마감할 수 없다(사용자 결정 2026-12-20).
+    'work-order-first-result': { from: ['RELEASED'], to: 'IN_PROGRESS',
+      sourceOperation: 'POST /production/production-results' },
     // 잘못 시작한 첫 세션을 지우고 «시작 전»으로 되돌린다 — 기록이 없을 때만(omf-all-around#484 · `work-session-cancel-start.service.ts`).
     'work-session-cancel-start': { from: ['IN_PROGRESS'], to: 'RELEASED',
       sourceOperation: 'POST /production/work-sessions/{workSessionId}:cancel-start' },

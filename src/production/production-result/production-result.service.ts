@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import {
@@ -17,6 +18,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rework-source-lot';
+import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
@@ -51,6 +53,7 @@ const RECORD_ACTION = 'production-result-recorded';
  */
 export const RESULT_STATUS = 'CONFIRMED';
 const PQC = 'PQC';
+const RELEASED = 'RELEASED';
 const CANCELLED = 'CANCELLED';
 /** PQC 생략(배포가 생략 허용 기준으로 만든 의뢰 · #119). */
 const SKIPPED = 'SKIPPED';
@@ -106,8 +109,8 @@ interface PreparedResult {
 }
 
 /**
- * 생산 실적 등록 + LOT 배분 + L1(I-7 PR ②). 순서는 §4-1 그대로다. ⛔ `work_order` 를 UPDATE 하지 않으며
- * (진행률은 실적을 «세어» 낸다) ⛔ ETag 를 안 낸다(계약 미선언).
+ * 생산 실적 등록 + LOT 배분 + L1(I-7 PR ②). 순서는 §4-1 그대로다. ⛔ 진행률을 `work_order` 에 적지 않으며(실적을 «세어» 낸다)
+ * ⛔ ETag 를 안 낸다(계약 미선언). `work_order` 는 작업 시작 없이 올린 첫 실적만 고친다(`startWorkOrderWithin`).
  * 원장은 재공 위치가 있는 W/O 만 지난다 — 배분한 양품이 재공 재고가 된다(`in-process-stock.ts`). 그 밖의 W/O 는 원장을 지나지 않는다.
  */
 @Injectable()
@@ -119,6 +122,7 @@ export class ProductionResultService {
     private readonly qualities: LotQualityStatusService,
     private readonly holds: LotHoldService,
     private readonly posting: InventoryPostingService,
+    private readonly documentState: DocumentStateService,
   ) {}
 
   async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<RecordedResultView> {
@@ -150,10 +154,26 @@ export class ProductionResultService {
       defectProcessId,
       nonconformanceNo,
     };
-    return this.prisma.$transaction(async (tx) => ({
-      ...(await this.commit(tx, prepared)),
-      workOrderProgress: await workOrderProgressWithin(tx, BigInt(body.workOrderId)),
-    }));
+    return this.prisma.$transaction(async (tx) => {
+      const recorded = await this.commit(tx, prepared);
+      await this.startWorkOrderWithin(tx, BigInt(body.workOrderId), context.appUserId);
+      return { ...recorded, workOrderProgress: await workOrderProgressWithin(tx, BigInt(body.workOrderId)) };
+    });
+  }
+
+  /**
+   * 작업 시작 없이 올린 첫 실적이 배포 W/O 를 진행 중으로 옮긴다(사용자 결정 2026-12-20) — 배포 상태로는 마감도 최종 마감도 못 한다.
+   * 추적 시스템 연동 W/O 는 배포 상태에서 마감하므로 그대로 둔다. W/O 는 `commit` 이 이미 잠갔다.
+   */
+  private async startWorkOrderWithin(tx: Tx, workOrderId: bigint, appUserId: number | undefined): Promise<void> {
+    const { status_code: status } = await tx.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { status_code: true } });
+    if (status !== RELEASED || (await isTrackingSystemWorkOrder(tx, workOrderId))) return;
+    const { to } = this.documentState.assertTransition(
+      'production.work_order.status_code', 'work-order-first-result', status, HttpStatus.BAD_REQUEST,
+    );
+    await tx.work_order.update({
+      where: { work_order_id: workOrderId }, data: { status_code: to, version_no: { increment: 1 }, updated_by: appUserId ?? null },
+    });
   }
 
   /**
