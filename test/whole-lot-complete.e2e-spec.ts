@@ -6,6 +6,8 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 
+import { DocumentStateService } from '../src/core/document-state';
+import { withFailingPickingClose } from './support/fail-picking-close';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workOrderIssueLines } from '../src/core/material-issue/work-order-issues';
@@ -53,6 +55,24 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     return { preview: preview.body, res: await fx.complete(orderId, { token: preview.body.token, ...(confirmUnpicked === undefined ? {} : { confirmUnpicked }) }) };
   }
 
+  it('원장 이후 지시서 닫기 실패 — 자동 피킹·원장·기출고·완료 기록을 함께 롤백한다', async () => {
+    const { s, a, b, orderId, requestId } = await q1(false);
+    const before = await fx.lines(orderId);
+    await withFailingPickingClose(app.get(DocumentStateService), async () => {
+      const { res } = await finish(orderId, true);
+      expect(res.status).toBe(500);
+    });
+    expect(await issueLines(orderId)).toEqual([]);
+    expect([await onHand(a.lotId, s.wh), await onHand(b.lotId, s.wh)]).toEqual([100, 100]);
+    expect(await fx.lines(orderId)).toEqual(before);
+    const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } });
+    expect(order).toMatchObject({ status_code: 'REGISTERED', completed_at: null, completion_mode_code: null });
+    const req = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
+    expect(req.status_code).toBe('REGISTERED');
+    expect(req.material_issue_request_line.map((l) => l.issued_qty.toNumber())).toEqual([0]);
+    expect(await prisma.audit_event.count({ where: { target_type_code: 'PICKING_ORDER', target_id: BigInt(orderId), event_type_code: 'COMPLETE' } })).toBe(0);
+  });
+
   it('Q2·US3-1·US1-2·I-2·I-3·SC-001 피킹 0건 + 확인 완료 — 오래된 순 A·B 통째 출고, 분할 0, 기출고 200 > 요청 150, 요청·지시서 POSTED', async () => {
     const { s, a, b, orderId, requestId } = await q1(false);
     const { preview, res } = await finish(orderId, true);
@@ -71,6 +91,8 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect([request.status_code, request.material_issue_request_line[0].issued_qty.toNumber()]).toEqual(['POSTED', 200]);
     const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } });
     expect(order).toMatchObject({ status_code: 'POSTED', completion_mode_code: 'UNPICKED', completed_worker_id: fx.pda.workerId, completed_terminal_id: fx.pda.terminalId });
+    expect(await prisma.audit_event.count({ where: { target_type_code: 'PICKING_ORDER', target_id: BigInt(orderId), event_type_code: 'COMPLETE' } })).toBe(1);
+    expect(await prisma.audit_event.count({ where: { target_type_code: 'GOODS_ISSUE', target_id: BigInt(res.body.goodsIssueId), event_type_code: 'CREATE' } })).toBe(1);
     expect(res.body.pickingOrder.completion).toMatchObject({ modeCode: 'UNPICKED', goodsIssueNo: res.body.goodsIssueNo, terminalCode: expect.any(String), workerName: expect.any(String) });
   });
 
