@@ -38,6 +38,8 @@ export interface FinalCloseFacts {
   plantId: bigint | null;
   timezone: string;
   closedAt: Date | null;
+  /** 취소된 W/O 의 취소 시각 — 정산할 자재가 없거나 취소가 아니면 null. 취소 시각 칸이 없어 `updated_at` 이다. */
+  cancelledAt: Date | null;
   statusCode: string;
   inputScan: boolean;
   bomId: bigint | null;
@@ -55,7 +57,7 @@ export interface FinalCloseFacts {
   table: StockUomTable;
   /** 추적 시스템 연동 W/O — 대조·투입 확인 없이, 매칭은 백플러시 투입(FR-017 · 결정 1). */
   trackingSystem: boolean;
-  /** 대조 대상 = `consumption_reconcile` ∧ 연동 아님(FR-017·017a). */
+  /** 대조 대상 = (`consumption_reconcile` ∨ 취소) ∧ 연동 아님(FR-017·017a). */
   reconcileTarget: boolean;
   issuedLots: IssuedLotFacts;
   reconcile: FinalCloseReconcile;
@@ -72,7 +74,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   const wo = await db.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
-      status_code: true, closed_at: true, routing_operation_id: true, work_order_type_code: true,
+      status_code: true, closed_at: true, updated_at: true, routing_operation_id: true, work_order_type_code: true,
       routing_operation: { select: { material_input_managed: true } },
       production_line: { select: { plant_id: true } },
       production_plan: { select: { bom_id: true, bom: { select: { base_qty: true } }, production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } } } },
@@ -108,16 +110,18 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
     wipMaterials = inputScan || wipTarget ? inputMaterials(wipInputs, [], new Map(), convert) : await wipChain(db, workOrderId, producedTotal);
     materials = [...issueFillMaterials(issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE), fills, cut, convert), ...wipMaterials];
   }
-  const expected = await expectedConsumption(db, {
+  const cancelled = wo.status_code === 'CANCELLED';
+  const expected = cancelled ? new Map<bigint, Prisma.Decimal | null>() : await expectedConsumption(db, {
     bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
     routingOperationId: wo.routing_operation_id, producedTotal, today,
   });
   const reconcile = reconcileOf(await splitByRegrind(db, expected, issuedLots.lots), issuedLots);
-  const wipBlocker = wipReconcile === null ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
+  const wipBlocker = wipReconcile === null || cancelled ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);
   if (wipBlocker !== null) reconcile.blockers.push(wipBlocker);
   const products = producedLots(results, slots);
   return {
     workOrderId, plantId: plan?.production_order.plant_id ?? wo.production_line?.plant_id ?? null, timezone, closedAt: wo.closed_at,
+    cancelledAt: cancelled && issuedLots.lots.length > 0 ? wo.updated_at : null,
     statusCode: wo.status_code, inputScan, bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null,
     routingOperationId: wo.routing_operation_id, workOrderTypeCode: wo.work_order_type_code,
     products, productLotNos: new Map(slots.map((slot) => [slot.lotId, slot.lotNo])), producedTotal, materials, wipMaterials, table,

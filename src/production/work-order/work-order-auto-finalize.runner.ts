@@ -6,6 +6,7 @@ import { SyncLease } from '../../integration/erp/sync-lease';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { autoFinalizeDays, autoFinalizeDue } from './auto-finalize-date';
+import { unsettledCancelled } from './cancelled-settlement';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
 
 export const WORK_ORDER_AUTO_FINALIZE_LEASE = 'work-order-auto-finalize';
@@ -24,6 +25,7 @@ const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
  * 있어 건너뛴 W/O 는 다음 날 다시 본다(매 분 다시 시도하지 않는다). 기억은 인스턴스 메모리라 서버를 다시 띄우면 첫 회차에 그날 한 번
  * 더 돈다. 여러 인스턴스는 SyncLease 로 한 곳만 돈다. 공장을 다 돌기 전에 멈추거나 리스를 잃으면 그 공장은 기억하지 않아 다음 회차에
  * 다시 돈다. 다른 트랜잭션이 잡고 있으면 기다리지 않는다.
+ * 자재 정산이 남은 취소 W/O 도 취소일부터 같은 일수로 본다(사용자 결정 2026-12-20).
  * 시각은 `tick(now)` 로만 받는다 — 검사가 시각을 움직인다(선례 `inbound-lot-auto-close.runner.ts`).
  */
 export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -88,13 +90,15 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
       }
       const closed = await this.prisma.work_order.findMany({
         where: {
-          closed_at: { not: null }, work_order_final_close: { is: null },
+          work_order_final_close: { is: null },
+          AND: { OR: [{ closed_at: { not: null } }, { work_order_id: { in: await unsettledCancelled(this.prisma) } }] },
           OR: [{ production_line: { plant_id: plant.plant_id } }, { production_line_id: null, production_plan: { production_order: { plant_id: plant.plant_id } } }],
         },
-        select: { work_order_id: true, closed_at: true },
+        select: { work_order_id: true, closed_at: true, updated_at: true },
         orderBy: { work_order_id: 'asc' },
       });
-      const due = closed.filter((row) => autoFinalizeDue(row.closed_at, plant.timezone_code, days, today));
+      // 취소 시각 칸이 없어 `updated_at` 을 쓴다 — 취소 뒤 행이 바뀌면 그만큼 늦어질 뿐이다.
+      const due = closed.filter((row) => autoFinalizeDue(row.closed_at ?? row.updated_at, plant.timezone_code, days, today));
       let plantFinalized = 0;
       for (const row of due) {
         if (this.stopping || !(await this.keepLease())) return finalized + plantFinalized;
@@ -131,11 +135,11 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
   }
 }
 
-/** 마감됐고 최종 마감 전인 W/O 를 잠근다 — 다른 트랜잭션이 잡고 있으면 건너뛴다(SKIP LOCKED). */
+/** 마감됐거나 취소됐고 최종 마감 전인 W/O 를 잠근다 — 다른 트랜잭션이 잡고 있으면 건너뛴다(SKIP LOCKED). */
 async function lockFree(tx: Prisma.TransactionClient, workOrderId: bigint): Promise<boolean> {
   const rows = await tx.$queryRaw<{ work_order_id: bigint }[]>`
     SELECT w.work_order_id FROM production.work_order w
-     WHERE w.work_order_id = ${workOrderId} AND w.closed_at IS NOT NULL
+     WHERE w.work_order_id = ${workOrderId} AND (w.closed_at IS NOT NULL OR w.status_code = 'CANCELLED')
        AND NOT EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = w.work_order_id)
        FOR UPDATE SKIP LOCKED`;
   return rows.length === 1;

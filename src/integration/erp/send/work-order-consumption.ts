@@ -69,11 +69,13 @@ interface LotQty {
  * 최종 마감 기타출고(사용자 결정 2026-12-14) — W/O 피킹 출고를 출고 때 보내지 않고 최종 마감 때 실제 소모를 한 번 보낸다.
  * LOT 마다 소모 = 피킹 출고 + 받은 넘김 − 보낸 넘김 − 창고에 받은 반납(0 아래는 0). 폐기·퍼지는 쓴 것으로 친다.
  * 품목·출고 창고마다 I01 한 행이다. 재공 직투입·재공창고 출고는 넣지 않고(반제품은 ERP 에 없다), 채움은 I03 으로 따로 간다.
+ * 취소된 W/O 는 만든 것이 없어 생산 소모가 아니라 폐기(I96)로 보낸다(사용자 결정 2026-12-20) — 창고 폐기처럼 ERP W/O 와 상관없다.
  * 출고 때 보낸 W/O 와의 넘김은 보낸 쪽 방식을 따른다 — 그 W/O 가 보낸 것은 이미 나갔고, 그 W/O 로 넘긴 것은 이 W/O 의 소모다.
  */
 export async function finalConsumptionRows(db: Db, workOrderId: bigint): Promise<RowDraft[]> {
   if ((await sentPerIssue(db, [workOrderId])).has(workOrderId)) return [];
-  const purpose = await consumption(db, workOrderId, 'I01');
+  const { status_code: status } = await db.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { status_code: true } });
+  const purpose = status === 'CANCELLED' ? { movType: 'I96', orderNo: null } : await consumption(db, workOrderId, 'I01');
   if (purpose === null) return [];
   const pieces: StockPiece[] = [];
   for (const { place, qty } of (await stockFlows(db, workOrderId)).consumed) {

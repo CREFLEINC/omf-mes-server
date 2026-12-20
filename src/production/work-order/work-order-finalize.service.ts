@@ -9,6 +9,7 @@ import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { OutboxService } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
+import { unsettledCancelled } from './cancelled-settlement';
 import { WorkOrderClose } from './close-rules';
 import { groupsOf, loadFinalCloseFacts } from './final-close-load';
 import { WorkOrderCloseService, assertNoOpenSession } from './work-order-close.service';
@@ -33,16 +34,19 @@ export class WorkOrderFinalizeService {
     private readonly outbox: OutboxService,
   ) {}
 
-  /** `POST /production/work-orders/{id}:finalize` — 관리웹 계정. 이미 마감된 W/O 면 본문(판정·처분·사유)은 쓰지 않는다. */
+  /**
+   * `POST /production/work-orders/{id}:finalize` — 관리웹 계정. 이미 마감된 W/O 면 본문(판정·처분·사유)은 쓰지 않는다.
+   * 취소된 W/O 는 나간 자재를 정산한다(사용자 결정 2026-12-20) — 마감을 거치지 않고 상태도 취소 그대로다.
+   */
   async finalize(workOrderId: number, version: number, body: WorkOrderClose, appUserId: number): Promise<number> {
     const done = await this.prisma.$transaction(async (tx) => {
       const locked = await lockWorkOrder(tx, workOrderId);
       assertVersion(locked, version);
       await assertNotYetFinalized(tx, BigInt(workOrderId));
-      if (locked.status_code !== 'CLOSED') {
-        if (!CLOSABLE.includes(locked.status_code)) {
-          throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '최종 마감할 수 없는 작업지시 상태입니다' }]);
-        }
+      if (locked.status_code === 'CANCELLED') {
+        if ((await unsettledCancelled(tx, [BigInt(workOrderId)])).length === 0) throw stateLocked('취소된 작업지시에 정산할 자재가 없습니다');
+      } else if (locked.status_code !== 'CLOSED') {
+        if (!CLOSABLE.includes(locked.status_code)) throw stateLocked('최종 마감할 수 없는 작업지시 상태입니다');
         await this.closes.closeForFinalize(tx, workOrderId, version, body, appUserId);
       }
       return this.finalizeWithin(tx, BigInt(workOrderId), 'MANUAL', appUserId);
@@ -57,7 +61,7 @@ export class WorkOrderFinalizeService {
   }
 
   /**
-   * 마감된 W/O 를 호출자의 트랜잭션 안에서 최종 마감한다 — 관리웹·자동 러너·연동 마감이 같은 함수를 쓴다.
+   * 마감된(또는 자재 정산이 남은 취소) W/O 를 호출자의 트랜잭션 안에서 최종 마감한다 — 관리웹·자동 러너·연동 마감이 같은 함수를 쓴다.
    * 열린 세션이 있으면 409 다(자동은 건너뛴다). 만든 매칭 줄 수와 닫은 이관 예정(커밋 뒤 `repickReceivers` 로 넘긴다)을 돌려준다.
    */
   async finalizeWithin(
@@ -145,6 +149,8 @@ export function finalCloseBlocked(blockers: readonly ReconcileBlocker[]): Confli
   const message = blockers.map(messageOf).join(' ');
   return new ConflictException('user', message, { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons: blockers.map(reasonOf) } });
 }
+
+const stateLocked = (message: string) => new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);
 
 async function assertNotYetFinalized(tx: Tx, workOrderId: bigint): Promise<void> {
   const row = await tx.work_order_final_close.findUnique({ where: { work_order_id: workOrderId }, select: { work_order_id: true } });

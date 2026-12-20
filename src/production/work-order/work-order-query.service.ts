@@ -8,6 +8,7 @@ import { ReconcileBlocker, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../..
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { previousMoldOf } from './previous-mold';
+import { unsettledCancelled } from './cancelled-settlement';
 import { loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
@@ -204,14 +205,14 @@ export class WorkOrderQueryService {
   }
 
   /**
-   * 「최종 마감 대기 · 소모 불일치」(피처 020 FR-018 · R-10) — 후보(마감 ∧ 최종 마감 안 됨 ∧ 연동 아님)를 SQL 로
+   * 「최종 마감 대기 · 소모 불일치」(피처 020 FR-018 · R-10) — 후보(마감 또는 자재 정산이 남은 취소 ∧ 최종 마감 안 됨 ∧ 연동 아님)를 SQL 로
    * 좁히고, 최종 마감과 «같은» 대조(`loadFinalCloseFacts`)로 막힘이 있는 W/O 만 남긴다. `false` 는 그 여집합이다.
    */
   private async mismatchWhere(base: Prisma.work_orderWhereInput, mismatch: boolean | undefined): Promise<Prisma.work_orderWhereInput> {
     if (mismatch === undefined) return base;
     const candidates = await this.prisma.work_order.findMany({
-      where: { AND: [base, { status_code: 'CLOSED', work_order_final_close: { is: null },
-        NOT: { production_plan: { created_automatically: true } } }] },
+      where: { AND: [base, { work_order_final_close: { is: null }, NOT: { production_plan: { created_automatically: true } },
+        OR: [{ status_code: 'CLOSED' }, { work_order_id: { in: await unsettledCancelled(this.prisma) } }] }] },
       select: { work_order_id: true },
     });
     const checked = await mapLimit(candidates, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
@@ -220,9 +221,10 @@ export class WorkOrderQueryService {
     return { AND: [base, { work_order_id: mismatch ? { in: blocked } : { notIn: blocked } }] };
   }
 
-  /** 이 쪽의 최종 마감 대기 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
+  /** 이 쪽의 최종 마감 대기(자재 정산이 남은 취소 포함) W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
   private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, ConsumptionBlockCode>> {
-    const targets = rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.work_order_final_close === null);
+    const cancelled = new Set(await unsettledCancelled(this.prisma, rows.filter((row) => row.status_code === 'CANCELLED').map((row) => row.work_order_id)));
+    const targets = rows.filter((candidate) => (candidate.status_code === 'CLOSED' && candidate.work_order_final_close === null) || cancelled.has(candidate.work_order_id));
     const firsts = await mapLimit(targets, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
       ({ id, first: (await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers[0] }));
     const blocks = new Map<bigint, ConsumptionBlockCode>();

@@ -36,6 +36,7 @@ describe('자동 최종 마감 러너 — 공장마다 현지 날짜가 바뀐 �
       plant: { findMany: jest.fn().mockResolvedValue([{ plant_id: 1n, timezone_code: HANOI }]) },
       operation_policy: { findMany: jest.fn().mockResolvedValue([]) },
       work_order: { findMany: jest.fn().mockResolvedValue([{ work_order_id: 11n, closed_at: new Date('2026-11-25T03:00:00.000Z') }]) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
       $transaction: jest.fn().mockRejectedValue(new Error('승인 대기 정정')),
     };
     const runner = new WorkOrderAutoFinalizeRunner(true, prisma as never,
