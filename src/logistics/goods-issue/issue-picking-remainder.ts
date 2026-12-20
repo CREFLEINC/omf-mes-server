@@ -30,7 +30,7 @@ export async function assertPickingRemainder(
   });
   const issuedOf = new Map(issued.map((row) => [row.picking_line_id, row._sum.issue_qty ?? new Prisma.Decimal(0)]));
   const exceeded = new Set(locked.filter((line) =>
-    (issuedOf.get(line.picking_line_id) ?? new Prisma.Decimal(0)).plus(demanded.get(line.picking_line_id)!).gt(line.picked_qty),
+    (issuedOf.get(line.picking_line_id) ?? new Prisma.Decimal(0)).plus(demanded.get(line.picking_line_id) ?? 0).gt(line.picked_qty),
   ).map((line) => line.picking_line_id));
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {

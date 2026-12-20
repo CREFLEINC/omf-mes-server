@@ -142,7 +142,7 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     expect(extra).toEqual([]);
   });
 
-  it('계열 충돌 응답을 넘기는 호출부가 78건이다', () => {
+  it('계열 충돌 응답을 넘기는 호출부가 80건이다', () => {
     // ⭐ I-23 이 `POST /logistics/shipments` 를 더했다. 이 슬라이스는 계열 오퍼레이션이 넷
     //    더 온다(`:confirm`·`:request-cancel`·`:cancel`·재등록) ⇒ 그때마다 여기가 먼저 빨개진다.
     //    ⛔ 그것이 이 표의 뜻이다 — 넘기는 것을 잊으면 409 봉투에서 required `code` 가 빠지고
@@ -185,7 +185,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
     // 생산 창고 OQC 판정 저장 1건(사용자 결정 2026-12-16): 76 → 77.
     // ERP W/O 엑셀 업로드 등록(사용자 결정 2026-12-17): 77 → 78.
     // 계획 밀기(사용자 결정 2026-12-17): 78 → 79.
-    expect(sites.filter((site) => site.passes)).toHaveLength(79);
+    // 대기 IQC 에 최신 기준 적용(#1587): 79 → 80.
+    expect(sites.filter((site) => site.passes)).toHaveLength(80);
   });
 
   it('⭐ 두 값이 계열 네 enum «전부»에 있다 — 계약에서 직접 읽는다', () => {
