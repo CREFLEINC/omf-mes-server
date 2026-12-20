@@ -10,6 +10,7 @@ import { lockBalancesInOrder, withoutEmptyBalances } from '../../core/inventory-
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { lockMaterialPick } from './material-pick-lock';
 import { PickingQueryService } from './picking-query.service';
 import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
@@ -75,8 +76,7 @@ export class PickingPickService {
 
     let resultLineId = pickingLineId;
     await this.prisma.$transaction(async (tx) => {
-      // 분할 라인의 line_no 배정을 같은 지시서의 피킹끼리 직렬화한다.
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('material-pick'), hashtext(${String(pickingOrderId)}))`;
+      await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
       const [line] = await tx.$queryRaw<LineRow[]>`
         SELECT l.picking_line_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
@@ -202,8 +202,8 @@ export function assertMoments(body: Pick<PickingLinePick, 'businessDate' | 'occu
 }
 
 /**
- * ③ 이미 «출고된» 라인인가 — Δ<0(줄이는 정정)의 안전판이다. `reverse()` 가 `picked_qty` 를
- * 안 되돌리므로 취소된 출고도 막는 쪽에 남는다(§3-6 · R-14).
+ * ③ 이미 «출고된» 라인인가 — Δ<0(줄이는 정정)의 안전판이다. 취소된 출고는 라인 연결을 끊으므로
+ * (`issue-cancel-restore.ts`) 막지 않는다.
  * ⛔ 존재만으로 막지 않는다 — 등록이 전기 «전»에 `picking_line_id` 를 저장하므로 그러면
  *    `postImmediately=false` 로 등록만 해 둔 출고가 라인을 영구히 잠근다.
  */

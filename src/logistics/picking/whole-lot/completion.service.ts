@@ -9,6 +9,7 @@ import { NumberingService } from '../../../core/numbering';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { RepickService } from '../../material-issue-request/repick.service';
 import { resolveIssueDestination } from '../../goods-issue/issue-destination';
+import { lockIssueLifecycle } from '../../goods-issue/issue-lifecycle-lock';
 import { finalizeIssue } from '../../goods-issue/issue-finalize';
 import { createIssue } from '../../goods-issue/issue-create';
 import { LogisticsWriteActor } from '../../logistics-write-actor';
@@ -73,6 +74,7 @@ export class PickingCompletionService {
     // ⛔ 채번은 트랜잭션 «밖»이다(P2024). 못 쓴 번호는 결번이다.
     const goodsIssueNo = head === null ? '' : await this.numbering.next('GOODS_ISSUE', head.warehouse.plant_id, body.businessDate);
     const goodsIssueId = await this.prisma.$transaction(async (tx) => {
+      await lockIssueLifecycle(tx, 'PICKING_ORDER', BigInt(pickingOrderId));
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertNotCompleted(tx, order);
       await assertOpen(tx, order);
