@@ -69,7 +69,7 @@ const partner: Lookup = (prisma, id) => prisma.partner.count({ where: { partner_
 /** 도착지 4값 중 셋(널은 자체 폐기다). `PARTNER`·`DISPOSAL_SITE` 는 «같은 표»를 가리킨다 —
  *  값을 나눈 것은 화면이 거래처 목록을 역할로 좁히기 위해서다(계약 `x-internal-note` · §1-4 ②). */
 const DESTINATION_TABLES: Record<string, Lookup> = {
-  LOCATION: (prisma, id) => prisma.location.count({ where: { location_id: id } }),
+  LOCATION: (prisma, id) => prisma.location.count({ where: { location_id: id, is_active: true } }),
   PARTNER: partner,
   DISPOSAL_SITE: partner,
 };
@@ -144,7 +144,7 @@ async function assertTargets(prisma: PrismaService, input: GoodsIssueCreate): Pr
     errors.push(field('sourceDocumentId', ERROR_CODE.INVALID, '없는 원천 문서입니다.'));
   }
   if (input.destinationId != null && targetCount === 0) {
-    errors.push(field('destinationId', ERROR_CODE.INVALID, '없는 도착지입니다.'));
+    errors.push(field('destinationId', ERROR_CODE.INVALID, '없거나 사용 중지된 도착지입니다.'));
   }
   errors.push(...lineErrors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);

@@ -355,6 +355,19 @@ describe('설비 그룹 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'defaultFgLocationId', code: 'INVALID' });
   });
 
+  it('⛔ 사용 중지된 위치는 기본 위치로 둘 수 없다 — 400 INVALID', async () => {
+    const where = { location_id: locationId };
+    await prisma.location.update({ where, data: { is_active: false } });
+    const rejected = await request(app.getHttpServer())
+      .post('/api/mdm/equipment-groups')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-LOCI`, { defaultFgLocationId: locationId }))
+      .expect(400);
+    await prisma.location.update({ where, data: { is_active: true } });
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'defaultFgLocationId', code: 'INVALID' });
+  });
+
   it('⛔ 없는 위치·다른 공장 위치는 400 INVALID 다', async () => {
     const missing = await request(app.getHttpServer())
       .post('/api/mdm/equipment-groups')

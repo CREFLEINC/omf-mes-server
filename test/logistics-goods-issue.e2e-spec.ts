@@ -526,6 +526,16 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(response.body.goodsIssue.erpMessageQueued).toBe(false);
   });
 
+  it('⛔ POST /logistics/goods-issues — 사용 중지된 도착 위치는 400 이다', async () => {
+    const where = { location_id: destinationLocationId };
+    await prisma.location.update({ where, data: { is_active: false } });
+
+    const rejected = await createIssue({ destinationTypeCode: 'LOCATION', destinationId: Number(destinationLocationId) }).expect(400);
+    await prisma.location.update({ where, data: { is_active: true } });
+
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'destinationId', code: 'INVALID' })]);
+  });
+
   it('POST /logistics/goods-issues — postImmediately:false 면 REGISTERED 이고 원장이 안 선다', async () => {
     const lot = await makeLot();
     await stock(lot, 100);
