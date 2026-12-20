@@ -34,6 +34,7 @@ function fake(seed: Seed = {}) {
   const tx = {
     // 출고 → W/O 추적 — 이 스위트의 출고는 W/O 출고가 아니다(자재 사용 판정은 e2e 가 본다).
     $queryRaw: rec('$queryRaw', () => []),
+    inbound_lot: { count: counted('inbound_lot') },
     inbound_receipt: { findUnique: rec('inbound_receipt.findUnique', () => seed.document ?? null) },
     goods_receipt: {
       findUnique: rec('goods_receipt.findUnique', () => seed.document ?? null),

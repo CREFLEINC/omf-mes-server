@@ -12,13 +12,20 @@ import { MATERIAL_USE_MESSAGES, NO_MATERIAL_USE, issueMaterialUse } from './issu
 export type Tx = Prisma.TransactionClient | PrismaService;
 
 /**
- * `CD-CANCEL-BLOCKED-REASON` 6값 — 실행 오류 코드에서 «같은 문자열»을 가져온다(plan.md §5 규칙 6). `INBOUND_LOT_FINALIZED` 는
+ * 입하 LOT 으로 들어온 입하(새 흐름). 문서만 취소하면 P/O 받은 수량만 줄고 LOT 은 남아 적치·최종 마감·ERP 송신까지 된다.
+ * 되돌리는 길은 PDA 입하 마감의 마감 취소 → 등록 해제 하나다(사용자 결정 2026-12-20).
+ */
+export const USE_INBOUND_REOPEN = 'USE_INBOUND_REOPEN';
+export const USE_INBOUND_REOPEN_MESSAGE = '이 입하는 PDA 입하 마감에서 되돌립니다. 마감을 취소한 뒤 등록을 해제해 주세요.';
+
+/**
+ * `CD-CANCEL-BLOCKED-REASON` 7값 — 실행 오류 코드에서 «같은 문자열»을 가져온다(plan.md §5 규칙 6). `INBOUND_LOT_FINALIZED` 는
  * 요청·실행 409 의 코드와 같다(피처 005 R-24).
  */
 export type CancelBlockedReason =
   | typeof ERROR_CODE.SUCCESSOR_EXISTS | typeof ERROR_CODE.ALREADY_CANCELLED
   | typeof ERROR_CODE.CANCEL_IN_PROGRESS | typeof ERROR_CODE.STATE_LOCKED | typeof ERROR_CODE.TYPE_NOT_CANCELABLE
-  | typeof INBOUND_LOT_FINALIZED;
+  | typeof INBOUND_LOT_FINALIZED | typeof USE_INBOUND_REOPEN;
 
 /** `CD-DOCUMENT-SUCCESSOR-TYPE` 5값. */
 export type DocumentSuccessorType =
@@ -47,6 +54,7 @@ export interface CancelEligibility {
    */
   finalizedLotNos?: string[];
   hasLocationlessReceipt?: true;
+  usesInboundReopen?: true;
   /** 출고한 자재를 이미 썼거나 옮겼다 — 되돌리기 어려운 사유(`STATE_LOCKED`)가 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
   materialUse?: keyof typeof MATERIAL_USE_MESSAGES;
 }
@@ -69,7 +77,7 @@ const ISSUED_STATUSES = ['POSTED', CANCEL_REQUESTED];
 
 // 계약이 5값의 우선순위를 안 줬다 — 싼 판정부터(§2 2단계 기준 5) · G-3 안내 순서와 같다(I-5.md §4-4)
 const BLOCK_ORDER: readonly CancelBlockedReason[] = [ERROR_CODE.TYPE_NOT_CANCELABLE,
-  ERROR_CODE.ALREADY_CANCELLED, ERROR_CODE.CANCEL_IN_PROGRESS, INBOUND_LOT_FINALIZED, ERROR_CODE.STATE_LOCKED, ERROR_CODE.SUCCESSOR_EXISTS];
+  ERROR_CODE.ALREADY_CANCELLED, ERROR_CODE.CANCEL_IN_PROGRESS, INBOUND_LOT_FINALIZED, USE_INBOUND_REOPEN, ERROR_CODE.STATE_LOCKED, ERROR_CODE.SUCCESSOR_EXISTS];
 
 /**
  * 「이 문서가 만든 LOT」이 있는 유형. ⛔ `GOODS_ISSUE` 에는 LOT 축을 걸지 않는다 — 출고 라인의 LOT 은
@@ -113,12 +121,18 @@ export class CancelEligibilityService {
     let cancelApprovalRequestId: bigint | undefined;
     let ownedByShipment = false;
     let hasLocationlessReceipt = false;
+    let usesInboundReopen = false;
 
     if (mapping.cancelable) {
       const document = await this.readDocument(tx, typeCode, documentId);
       // 행이 없으면 404 는 호출자가 «이 함수 앞에서» 낸다(§6-2 ③-1 · 계약은 상세 GET 에만 선언).
       statusCode = document?.status_code;
       ownedByShipment = document?.source_document_type_code === SHIPMENT_OWNER;
+      if (typeCode === 'INBOUND_RECEIPT') {
+        usesInboundReopen = await tx.inbound_lot.count({
+          where: { erp_send_mode_code: 'ON_FINALIZE', inbound_receipt_line: { inbound_receipt_id: documentId } },
+        }) > 0;
+      }
       if (typeCode === 'GOODS_ISSUE' && document?.source_document_type_code === 'PICKING_ORDER'
         && document.destination_type_code === null) {
         hasLocationlessReceipt = await tx.shopfloor_receipt.count({
@@ -155,6 +169,7 @@ export class CancelEligibilityService {
       // (되돌릴 경로가 없어 잠긴 문서다 · I-5.md §4-4 · 문의 033).
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
+      USE_INBOUND_REOPEN: usesInboundReopen,
       STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.locked !== undefined,
       SUCCESSOR_EXISTS: found.count > 0,
     };
@@ -169,6 +184,7 @@ export class CancelEligibilityService {
       ...(statusCode === undefined ? {} : { statusCode }),
       ...(finalizedLotNos.length === 0 ? {} : { finalizedLotNos }),
       ...(hasLocationlessReceipt ? { hasLocationlessReceipt: true } : {}),
+      ...(usesInboundReopen ? { usesInboundReopen: true } : {}),
       ...(materialUse === undefined ? {} : { materialUse }),
     };
   }

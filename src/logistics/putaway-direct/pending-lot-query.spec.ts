@@ -2,11 +2,11 @@ import { Prisma } from '@prisma/client';
 
 import { PendingLotFacts, pendingReasonOf } from './pending-lot-query';
 
-/** research R-3 — 적치 대기 조건 (a)~(e) 와 숨김 이유 코드 7개. */
+/** research R-3 — 적치 대기 조건 (a)~(f) 와 숨김 이유 코드 8개. */
 const closed = { inboundLotId: 3n, inboundLotNo: 'IL-1', statusCode: 'RECEIVED', closedAt: new Date() };
 const facts: PendingLotFacts = {
   lotId: 1n, lotNo: 'L-1', plantId: 1n, itemId: 10n, itemCode: 'X', itemName: 'X', itemTypeCode: 'RAW_MATERIAL', uomId: 1n, uomCode: 'EA',
-  statusCode: 'NORMAL', inboundLineId: 7n, inboundLot: closed,
+  statusCode: 'NORMAL', inboundLineId: 7n, inboundCancelled: false, inboundLot: closed,
   supplierName: 'S', receivableQty: new Prisma.Decimal(10), liveReceipt: null, pendingTaskIds: [],
 };
 const reason = (patch: Partial<PendingLotFacts>, plantId: bigint | null = 1n) => pendingReasonOf({ ...facts, ...patch }, plantId);
@@ -20,6 +20,9 @@ describe('적치 대기 조건 (research R-3)', () => {
   it('세션이 공장을 주지 않으면 LOT 의 공장을 그대로 본다', () => expect(reason({}, null)).toBeNull());
   it('NOT_INBOUND — 입하에서 오지 않은 LOT', () => expect(reason({ inboundLineId: null })).toBe('NOT_INBOUND'));
   it('OTHER_PLANT — 단말 공장 밖', () => expect(reason({}, 2n)).toBe('OTHER_PLANT'));
+  it('INBOUND_CANCELLED (f) — 입하 문서가 취소됐다(지시가 있어도 먼저)', () => {
+    expect(reason({ inboundCancelled: true, pendingTaskIds: [5n] })).toBe('INBOUND_CANCELLED');
+  });
   it('HAS_TASK (e) — PENDING 적치 지시가 있으면 지시로 끝낸다(입고가 있어도 먼저)', () => {
     expect(reason({ pendingTaskIds: [5n], liveReceipt: { goodsReceiptLineId: 1n } })).toBe('HAS_TASK');
   });
