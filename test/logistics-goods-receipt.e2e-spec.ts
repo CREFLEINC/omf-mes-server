@@ -423,7 +423,10 @@ describe('입고 (e2e)', () => {
   /** 제품 LOT(`PRODUCTION`)을 그 판정으로 만들고, PDA 처럼 검사 대기 · 가용을 실은 제품 입고 본문을 낸다. */
   async function productDraft(lotStatus: string, line: Partial<LineDraft> = {}): Promise<Draft> {
     const draft = await body();
-    await prisma.lot.update({ where: { lot_id: draft.lines[0].lotId }, data: { lot_type_code: 'PRODUCTION', status_code: lotStatus } });
+    // 실적이 없는 LOT 이다 — W/O 가 원천이면 만든 양(0)이 입고 상한이라, 상태만 보는 이 시험은 W/O 와 무관한 원천을 쓴다.
+    await prisma.lot.update({
+      where: { lot_id: draft.lines[0].lotId }, data: { lot_type_code: 'PRODUCTION', status_code: lotStatus, source_type_code: 'STOCK_DIRECT_REGISTRATION' },
+    });
     return {
       ...draft,
       receiptTypeCode: 'PRODUCT',

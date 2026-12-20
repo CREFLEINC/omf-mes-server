@@ -288,6 +288,12 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
         completed_at: new Date(`${DAY}T08:30:00.000Z`),
       },
     });
+    // 제품 입고는 만든 만큼까지다 — 실적이 그 LOT 에 담은 양품이 있어야 한다.
+    await prisma.production_result.create({ data: {
+      production_result_no: `${PREFIX}-PR1`, work_order_id: ids.workOrder, result_sequence: 1, good_qty: 5, uom_id: ids.ea, result_source_code: 'MANUAL',
+      occurred_at: new Date(`${DAY}T08:00:00.000Z`), worker_id: ids.worker, status_code: 'CONFIRMED', idempotency_key: `${PREFIX}-PR1`,
+      production_result_lot_allocation: { create: { lot_id: lot.lot_id, allocated_qty: 5, uom_id: ids.ea } },
+    } });
     await postReceipt('PRODUCT', `${DAY}T09:00:00.000Z`, { itemId: Number(ids.product), lotId: Number(lot.lot_id), receiptQty: 5 });
     return { lotId: lot.lot_id, lotNo: lot.lot_no };
   }
@@ -418,6 +424,8 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
       `DELETE FROM trace.lot_hold WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot_external_identifier WHERE lot_id IN (${lots})`,
       `UPDATE logistics.inbound_receipt_line SET lot_id = NULL WHERE lot_id IN (${lots})`,
+      `DELETE FROM production.production_result_lot_allocation WHERE production_result_id IN (SELECT production_result_id FROM production.production_result WHERE production_result_no LIKE '${PREFIX}%')`,
+      `DELETE FROM production.production_result WHERE production_result_no LIKE '${PREFIX}%'`,
       `DELETE FROM trace.lot WHERE plant_id IN (${plants})`,
       `DELETE FROM trace.inbound_lot WHERE plant_id IN (${plants})`,
       `DELETE FROM logistics.inbound_receipt_po_allocation WHERE inbound_receipt_line_id IN (SELECT inbound_receipt_line_id FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (${receipts}))`,

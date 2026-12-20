@@ -195,6 +195,8 @@ function fake(seed: Seed = {}): {
      */
     $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      // 생산 LOT 의 입고 상한(`produced-qty-limit.ts`)이 볼 LOT 없음 — 그 판정은 e2e 가 본다.
+      if (sql.includes('FOR NO KEY UPDATE OF l')) return Promise.resolve([]);
       const bulk = sql.includes('IN (VALUES');
       recorded.order.push(bulk ? 'lockBalances' : 'lockByItemLot');
       const seen = flatValues(values).filter(

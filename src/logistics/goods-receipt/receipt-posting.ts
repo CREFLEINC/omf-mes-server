@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { inProcessSourcesWithin } from './in-process-source';
+import { assertProducedQtyWithin } from './produced-qty-limit';
 
 /**
  * 입고 «처리» 한 트랜잭션 — 전표 · 라인 · 원장 전기 · 잔액 · 적치 지시.
@@ -86,6 +87,7 @@ export async function postReceipt(
 ): Promise<bigint> {
   // 재공 W/O 의 생산 LOT 은 재공에서 꺼내 옮긴다 — 재공에 남은 만큼만(넘으면 400). 그 밖의 LOT 은 출발 끝이 없다.
   const sources = await inProcessSourcesWithin(tx, input);
+  await assertProducedQtyWithin(tx, input);
   const receipt = await tx.goods_receipt.create({
     data: {
       goods_receipt_no: receiptNo,
