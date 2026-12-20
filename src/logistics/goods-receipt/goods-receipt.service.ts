@@ -265,13 +265,13 @@ export class GoodsReceiptService {
       // ⛔ 목적지는 «그 창고의» 위치여야 한다 — 남의 창고 위치에 전기하면 잔량 차원이
       //    창고와 위치가 서로 다른 곳을 가리키는 행이 된다.
       this.prisma.location.findFirst({
-        where: { location_id: line.destinationLocationId, warehouse_id: warehouseId },
+        where: { location_id: line.destinationLocationId, warehouse_id: warehouseId, is_active: true },
         select: { location_id: true },
       }),
     ]);
     if (!uom) errors.push(field(`${at}.uomId`, ERROR_CODE.INVALID, '없는 단위입니다.'));
     if (!location) {
-      errors.push(field(`${at}.destinationLocationId`, ERROR_CODE.INVALID, '이 창고의 위치가 아닙니다.'));
+      errors.push(field(`${at}.destinationLocationId`, ERROR_CODE.INVALID, '이 창고의 쓸 수 있는 위치가 아닙니다.'));
     }
     if (!lot) {
       errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.'));

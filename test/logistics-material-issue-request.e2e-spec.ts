@@ -333,6 +333,15 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
     expect(after - before).toBe(1);
   });
 
+  it('⛔ 사용 중지된 도착 위치로는 요청하지 못한다', async () => {
+    const where = { location_id: ids.location };
+    await prisma.location.update({ where, data: { is_active: false } });
+    const rejected = await post(createBody()).expect(400);
+    await prisma.location.update({ where, data: { is_active: true } });
+
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'destinationLocationId', code: 'INVALID' })]);
+  });
+
   it('소포장으로 맞춘 양을 배정이 채우지 못하면 필요 수량으로 돌아간다 — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
     // LOT 기본 크기 70 ÷ 패키징 7 = 소포장 10 — 7 은 10 으로 맞추지만 B 는 집을 재고가 없어 7 로 돌아간다.
     await prisma.item.update({

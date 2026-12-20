@@ -325,8 +325,8 @@ export class MaterialIssueRequestEditService {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('destinationLocationId', ERROR_CODE.INVALID, '작업지시 직접 출고에는 도착 위치가 없습니다.')]);
     }
     const destination = body.destinationLocationId === undefined ? request.destination_location_id : BigInt(body.destinationLocationId);
-    if (destination !== null && destination !== request.destination_location_id && (await tx.location.count({ where: { location_id: destination } })) === 0) {
-      throw new ContractException(HttpStatus.BAD_REQUEST, [field('destinationLocationId', ERROR_CODE.INVALID, '없는 위치입니다.')]);
+    if (destination !== null && destination !== request.destination_location_id && (await tx.location.count({ where: { location_id: destination, is_active: true } })) === 0) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [field('destinationLocationId', ERROR_CODE.INVALID, '없거나 사용 중지된 위치입니다.')]);
     }
 
     const events: Event[] = [];

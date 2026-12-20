@@ -243,7 +243,7 @@ export class MaterialIssueRequestService {
           production_plan: { select: { production_order: { select: { plant_id: true } } } },
         },
       }),
-      input.destinationLocationId == null ? Promise.resolve(1) : this.prisma.location.count({ where: { location_id: input.destinationLocationId } }),
+      input.destinationLocationId == null ? Promise.resolve(1) : this.prisma.location.count({ where: { location_id: input.destinationLocationId, is_active: true } }),
       this.prisma.item.findMany({ where: { item_id: { in: ids((l) => l.itemId) } }, select: { item_id: true } }),
       this.prisma.uom.findMany({ where: { uom_id: { in: ids((l) => l.uomId) } }, select: { uom_id: true } }),
       this.prisma.bom_component.findMany({
@@ -260,7 +260,7 @@ export class MaterialIssueRequestService {
       // 답하면 뒤쪽을 연다(I-8.md §4-5).
       errors.push(field('workOrderId', ERROR_CODE.STATE_LOCKED, '취소·마감된 MES W/O 입니다.'));
     }
-    if (locations === 0) errors.push(field('destinationLocationId', ERROR_CODE.INVALID, '없는 위치입니다.'));
+    if (locations === 0) errors.push(field('destinationLocationId', ERROR_CODE.INVALID, '없거나 사용 중지된 위치입니다.'));
     const itemIds = new Set(items.map((row) => Number(row.item_id)));
     const uomIds = new Set(uoms.map((row) => Number(row.uom_id)));
     const componentIds = new Set(components.map((row) => Number(row.bom_component_id)));

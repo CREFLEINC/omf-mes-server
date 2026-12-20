@@ -7,7 +7,8 @@ import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lockWarehouse, issueCode } from './location-code';
 import { assertRestrictable } from './location-item.service';
-import { assertBranchEmpty, assertKeptPlace, assertNoStock, assertParentEmpty, assertSentLevel, branchIds, levelUnder, parentError } from './location-hierarchy';
+import { assertArrivalRemains, closableBranch } from './location-closing';
+import { assertKeptPlace, assertNoStock, assertParentEmpty, assertSentLevel, branchIds, levelUnder, parentError } from './location-hierarchy';
 import { Editability, PUTAWAY_STAGING, ReferenceQuery, Referrer, aliasOf, countReferences, optional, referencePage, referenceWhere } from '../../common/master';
 
 /**
@@ -251,15 +252,14 @@ export class LocationService {
   }
 
   /**
-   * 그 위치와 밑의 위치를 함께 끄고 켠다(사용자 결정 2026-10-29 — 화면은 구역·랙 단위로 끈다). 끌 때 가지 안에 재고가
-   * 있으면 막는다 — 꺼진 위치의 재고는 위치 이동으로도 꺼내지 못한다. 잠금 토큰(version)은 누른 위치의 것이다.
+   * 그 위치와 밑의 위치를 함께 끄고 켠다(사용자 결정 2026-10-29 — 화면은 구역·랙 단위로 끈다). 끌 때 막는 경우는
+   * `location-closing.ts` 다 — 꺼진 위치의 재고는 위치 이동으로도 꺼내지 못한다. 잠금 토큰(version)은 누른 위치의 것이다.
    */
   async setActive(locationId: number, version: number, isActive: boolean): Promise<LocationResult> {
     if (!isActive) await this.assertNotStaging(locationId);
     if (isActive) await assertParentEmpty(this.prisma, locationId);
-    const branch = await branchIds(this.prisma, locationId);
-    if (!isActive) await assertBranchEmpty(this.prisma, branch);
     await this.prisma.$transaction(async (tx) => {
+      const branch = isActive ? await branchIds(tx, locationId) : await closableBranch(tx, locationId);
       const updated = await tx.location.updateMany({
         where: { location_id: locationId, version_no: version, is_deleted: false },
         data: { is_active: isActive, version_no: { increment: 1 } },
@@ -269,6 +269,7 @@ export class LocationService {
         where: { location_id: { in: branch.filter((id) => id !== BigInt(locationId)) }, is_active: !isActive, is_deleted: false },
         data: { is_active: isActive, version_no: { increment: 1 } },
       });
+      if (!isActive) await assertArrivalRemains(tx, locationId);
     });
     return this.get(locationId);
   }
@@ -297,13 +298,14 @@ export class LocationService {
       }
       seen.add(current);
 
-      const row: { warehouse_id: bigint; parent_location_id: bigint | null; is_deleted: boolean } | null =
+      const row: { warehouse_id: bigint; parent_location_id: bigint | null; is_active: boolean; is_deleted: boolean } | null =
         await this.prisma.location.findUnique({
           where: { location_id: current },
-          select: { warehouse_id: true, parent_location_id: true, is_deleted: true },
+          select: { warehouse_id: true, parent_location_id: true, is_active: true, is_deleted: true },
         });
       if (row === null || row.is_deleted) throw parentError('없는 위치입니다.');
       if (Number(row.warehouse_id) !== warehouseId) throw parentError('다른 창고의 위치입니다.');
+      if (current === parentId && !row.is_active) throw parentError('사용 중지된 위치 밑에는 위치를 둘 수 없습니다.');
 
       current = row.parent_location_id === null ? null : Number(row.parent_location_id);
     }

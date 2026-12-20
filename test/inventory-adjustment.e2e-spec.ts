@@ -328,6 +328,17 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(response.body.errors[0]).toMatchObject({ field: 'lines[0].locationId', code: 'INVALID' });
   });
 
+  it('⛔ 사용 중지된 위치에는 증(+) 라인을 받지 않는다 — 남은 재고를 덜어 내는 감(−) 라인은 받는다', async () => {
+    const where = { location_id: locationId };
+    await prisma.location.update({ where, data: { is_active: false } });
+    const increase = await create({ reasonCode: 'COUNT_VARIANCE', lines: [line(-1), line(5)] });
+    const decrease = await create({ reasonCode: 'COUNT_VARIANCE', lines: [line(-1)] });
+    await prisma.location.update({ where, data: { is_active: true } });
+
+    expect(increase).toMatchObject({ status: 400, body: { errors: [expect.objectContaining({ field: 'lines[1].locationId', code: 'INVALID' })] } });
+    expect(decrease.status).toBe(201);
+  });
+
   it('⭐ 잔액이 없는 위치에 감(−) 라인은 400 NEGATIVE_BALANCE 다', async () => {
     const response = await create({
       reasonCode: 'COUNT_VARIANCE',
