@@ -50,6 +50,14 @@ export function reflectedReturn(lot: LotTally): Prisma.Decimal {
   return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn).plus(lot.stockReturn);
 }
 
+/**
+ * 현장 반납했지만 창고가 아직 받지 않은 양 — 있으면 최종 마감을 막는다(사용자 결정 2026-12-20). ERP 소모는 창고가 받은 반납만 빼고
+ * 최종 마감 때 한 번 보내며, 그 뒤에 받은 반납은 귀속이 없어 고치지 못한다.
+ */
+export function returnNotReceived(lot: LotTally): Prisma.Decimal {
+  return nonNegative(lot.fieldReturn.minus(lot.warehouseReturn));
+}
+
 /** 이 W/O 가 가진 양 = 출고 + 받은 넘김 − 보낸 넘김. 반납·폐기 상한(I-1)의 기준이다. */
 export function heldQty(lot: LotTally): Prisma.Decimal {
   return lot.issued.plus(lot.transferredIn).minus(lot.transferredOut);

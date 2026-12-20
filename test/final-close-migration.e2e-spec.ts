@@ -133,6 +133,7 @@ describe('피처 017 배포 데이터 (e2e)', () => {
     // 실적이 없어 기대 0 — 나간 10 을 현장 반납으로 맞춘다(피처 020 대조).
     await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 10 }).expect(201);
+    await fx.returnLot(lot.lotId, 10).expect(201);
     // 확정 Rev 줄 자체는 고칠 수 없다(400 「신규 Rev 를 발행하세요」) — `planning-routing-operation.e2e-spec.ts` 「⛔ 확정된 Rev 는 라인·선후행 저장이 400 STATE_LOCKED 다」.
     await prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, workOrderId, 'AUTO'));
   });

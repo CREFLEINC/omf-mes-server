@@ -71,7 +71,8 @@ describe('창고 출고 반제품 LOT 반납·넘김 (e2e)', () => {
     await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 100 }).expect(201);
 
     expect(await lotRow(workOrderId, lot)).toMatchObject({ lotTypeCode: 'PRODUCTION', issuedQty: 300, fieldReturnQty: 100, remainingQty: 200 });
-    expect(await material(workOrderId)).toMatchObject({ blockers: [], materials: [{ actualQty: 200, diffQty: 0, judgement: 'MATCH' }] });
+    expect(await material(workOrderId)).toMatchObject({ blockers: ['RETURN_NOT_RECEIVED'], materials: [{ actualQty: 200, diffQty: 0, judgement: 'MATCH' }] });
+    await fx.returnLot(lot.lotId, 100).expect(201);
     expect((await fx.finalize(workOrderId)).status).toBe(200);
     expect(await fx.matches(workOrderId)).toEqual([
       [slots[0].lot_id, lot.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],

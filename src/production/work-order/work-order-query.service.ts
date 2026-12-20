@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
-import { WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
+import { ReconcileBlocker, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { previousMoldOf } from './previous-mold';
@@ -49,10 +49,10 @@ import {
 /** 목록 행 — 상세와 «같은» 매퍼(`workOrderView`)를 쓰고 `validation` 만 `withValidation` 일 때 얹는다. */
 export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   validation?: ValidationSummary;
-  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 자재 불일치 → 투입 확인 안 됨 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
+  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 자재 불일치 → 투입 확인 안 됨 → 반납 미수령 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
   consumptionBlockCode?: ConsumptionBlockCode;
 };
-type ConsumptionBlockCode = 'CONSUMPTION_MISMATCH' | 'INPUT_UNCONFIRMED' | 'WIP_INPUT_SHORTAGE';
+type ConsumptionBlockCode = ReconcileBlocker['code'];
 
 /** `integration_message.target_type_code` — ⑥ 마감이 아웃박스에 적재할 때 같은 값을 쓴다. */
 const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
@@ -204,13 +204,13 @@ export class WorkOrderQueryService {
   }
 
   /**
-   * 「최종 마감 대기 · 소모 불일치」(피처 020 FR-018 · R-10) — 후보(마감 ∧ 최종 마감 안 됨 ∧ consumption_reconcile ∧ 연동 아님)를 SQL 로
-   * 좁히고, 최종 마감과 «같은» 대조(`loadFinalCloseFacts`)로 막힘(불일치 ∨ 투입 확인 안 됨)이 있는 W/O 만 남긴다. `false` 는 그 여집합이다.
+   * 「최종 마감 대기 · 소모 불일치」(피처 020 FR-018 · R-10) — 후보(마감 ∧ 최종 마감 안 됨 ∧ 연동 아님)를 SQL 로
+   * 좁히고, 최종 마감과 «같은» 대조(`loadFinalCloseFacts`)로 막힘이 있는 W/O 만 남긴다. `false` 는 그 여집합이다.
    */
   private async mismatchWhere(base: Prisma.work_orderWhereInput, mismatch: boolean | undefined): Promise<Prisma.work_orderWhereInput> {
     if (mismatch === undefined) return base;
     const candidates = await this.prisma.work_order.findMany({
-      where: { AND: [base, { status_code: 'CLOSED', consumption_reconcile: true, work_order_final_close: { is: null },
+      where: { AND: [base, { status_code: 'CLOSED', work_order_final_close: { is: null },
         NOT: { production_plan: { created_automatically: true } } }] },
       select: { work_order_id: true },
     });
@@ -220,9 +220,9 @@ export class WorkOrderQueryService {
     return { AND: [base, { work_order_id: mismatch ? { in: blocked } : { notIn: blocked } }] };
   }
 
-  /** 이 쪽의 최종 마감 대기 대조 대상 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
+  /** 이 쪽의 최종 마감 대기 W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
   private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, ConsumptionBlockCode>> {
-    const targets = rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.consumption_reconcile && candidate.work_order_final_close === null);
+    const targets = rows.filter((candidate) => candidate.status_code === 'CLOSED' && candidate.work_order_final_close === null);
     const firsts = await mapLimit(targets, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
       ({ id, first: (await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers[0] }));
     const blocks = new Map<bigint, ConsumptionBlockCode>();
