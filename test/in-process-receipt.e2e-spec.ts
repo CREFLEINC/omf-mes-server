@@ -27,7 +27,7 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new WipLotFixture(app, prisma, 'INPRCV', ['W-01-10', 'P-02-06']);
+    fx = new WipLotFixture(app, prisma, 'INPRCV', ['W-01-10', 'P-02-06', 'W-01-06', 'W-01-13']);
     await fx.setup();
     inProcess = await ensureInProcessWarehouse(prisma, fx);
     storeWarehouseId = (await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } })).warehouse_id;
@@ -134,6 +134,70 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     await receipt(lot, 4).expect(201);
     await receipt(lot, 6).expect(201);
     expect(await stock(lot)).toEqual([0, 10]);
+  });
+
+  /** 10 을 만들어 여러 번에 나눠 입고한 재공 LOT — 입고 id 를 입고한 차례로 낸다. */
+  async function receivedLot(...quantities: number[]): Promise<{ lot: bigint; receipts: bigint[] }> {
+    const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
+    const lot = lots[0].lot_id;
+    await record(workOrderId, allocated([[lot, 10]])).expect(201);
+    await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
+    const receipts: bigint[] = [];
+    for (const qty of quantities) receipts.push(BigInt((await receipt(lot, qty).expect(201)).body.goodsReceipt.goodsReceiptId as number));
+    return { lot, receipts };
+  }
+  const progress = async (goodsReceiptId: bigint) =>
+    (await fx.http().get(`/api/logistics/document-progress/GOODS_RECEIPT/${goodsReceiptId}`).set('Cookie', fx.cookie).expect(200)).body;
+  /** 취소 요청·결재는 `logistics-document-progress.e2e-spec.ts` 가 본다 — 여기서는 승인된 뒤의 실행만 탄다. */
+  async function cancel(goodsReceiptId: bigint) {
+    const { version_no } = await prisma.goods_receipt.update({ where: { goods_receipt_id: goodsReceiptId }, data: { status_code: 'CANCEL_REQUESTED' } });
+    return fx.http().post(`/api/logistics/document-progress/GOODS_RECEIPT/${goodsReceiptId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version_no));
+  }
+  const putaways = async (goodsReceiptId: bigint) =>
+    (await prisma.putaway_task.findMany({ where: { goods_receipt_line: { goods_receipt_id: goodsReceiptId } } })).map((task) => task.status_code);
+
+  it('나눠 넣은 제품 입고를 하나씩 취소하면 그 몫만 재공으로 돌아가고 그 입고의 적치 지시만 닫힌다', async () => {
+    const { lot, receipts: [first, second] } = await receivedLot(6, 4);
+    expect(await stock(lot)).toEqual([0, 10]);
+    for (const id of [first, second]) expect(await progress(id)).toMatchObject({ successors: [], progress: { cancellable: true, successorCount: 0 } });
+
+    expect((await cancel(first)).status).toBe(200);
+
+    expect(await stock(lot)).toEqual([6, 4]);
+    expect([await putaways(first), await putaways(second)]).toEqual([['CANCELLED'], ['PENDING']]);
+
+    expect((await cancel(second)).status).toBe(200);
+    expect(await stock(lot)).toEqual([10, 0]);
+    expect(await putaways(second)).toEqual(['CANCELLED']);
+    // 돌아온 만큼 다시 입고된다.
+    await receipt(lot, 10).expect(201);
+  });
+
+  it('입고한 재고가 그 뒤에 나갔으면 취소하지 못한다 — 같은 LOT 이라도 다른 위치에 넣었거나 나간 뒤에 넣은 입고는 취소된다', async () => {
+    const { lot, receipts: [moved] } = await receivedLot(6);
+    const { location_id, warehouse_id, location_name } = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } });
+    const other = await prisma.location.create({ data: { warehouse_id, location_name, location_code: `${fx.prefix}-${fx.run}-L2` } });
+    const still = BigInt((await receipt(lot, 3, { warehouseId: warehouse_id, locationId: other.location_id }).expect(201)).body.goodsReceipt.goodsReceiptId as number);
+    const { receipts: [unrelated] } = await receivedLot(1);
+    await fx.http().post('/api/logistics/goods-issues').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
+      issueTypeCode: 'OTHER', reasonCode: 'OTHER', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: Number(unrelated),
+      sourceWarehouseId: Number(warehouse_id), issuedAt: '2026-11-25T05:00:00.000Z', businessDate: '2026-11-25', occurredAt: '2026-11-25T05:00:00.000Z', postImmediately: true,
+      lines: [{ itemId: Number(fx.ids.itemX), lotId: Number(lot), issueQty: 1, uomId: Number(fx.ids.uom), sourceLocationId: Number(location_id) }],
+    }).expect(201);
+    const later = BigInt((await receipt(lot, 1).expect(201)).body.goodsReceipt.goodsReceiptId as number);
+
+    expect(await progress(moved)).toMatchObject({
+      successors: [{ successorTypeCode: 'INVENTORY_TRANSACTION' }], progress: { cancellable: false, cancelBlockedReasonCode: 'SUCCESSOR_EXISTS' },
+    });
+    const refused = await cancel(moved);
+    expect(refused.status).toBe(400);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'SUCCESSOR_EXISTS' });
+    expect(await stock(lot)).toEqual([0, 9]);
+    expect(await putaways(moved)).toEqual(['PENDING']);
+
+    for (const id of [still, later]) expect((await cancel(id)).status).toBe(200);
+    expect(await stock(lot)).toEqual([4, 5]);
   });
 
   it('재공창고로는 입고할 수 없다', async () => {

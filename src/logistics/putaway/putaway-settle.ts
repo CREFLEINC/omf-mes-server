@@ -55,3 +55,14 @@ export async function settlePutawayTasks(tx: Tx, departures: readonly StockDepar
     data: { status_code: CANCELLED, updated_by: updatedBy, version_no: { increment: 1 } },
   });
 }
+
+/**
+ * 취소한 입고에서 생긴 시작 안 한 적치 지시를 닫는다 — 옮길 물건이 없다(사용자 결정 2026-12-20). 그 입고의 지시만 닫는다:
+ * 같은 LOT 을 나눠 넣은 다른 입고의 지시는 그 몫의 재고가 남아 있다.
+ */
+export async function cancelReceiptPutawayTasks(tx: Tx, goodsReceiptId: bigint, appUserId: number): Promise<void> {
+  await tx.putaway_task.updateMany({
+    where: { goods_receipt_line: { goods_receipt_id: goodsReceiptId }, status_code: PENDING },
+    data: { status_code: CANCELLED, updated_by: BigInt(appUserId), version_no: { increment: 1 } },
+  });
+}
