@@ -25,6 +25,7 @@ export const EQUIPMENT_REFERRERS: readonly Referrer[] = [
   ['mdm.item_resource_map', 'equipment_id'],
   ['mdm.spare_part_equipment', 'equipment_id'],
   ['mdm.terminal', 'equipment_id'],
+  ['production.material_purge', 'equipment_id'],
   ['production.precheck_decision', 'equipment_id'],
   ['production.production_result', 'equipment_id'],
   ['production.work_order', 'planned_equipment_id'],

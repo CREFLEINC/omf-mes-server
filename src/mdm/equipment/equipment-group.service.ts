@@ -32,6 +32,7 @@ export const EQUIPMENT_GROUP_REFERRERS: readonly Referrer[] = [
   ['mdm.production_line', 'parent_line_id'],
   ['planning.production_plan', 'planned_line_id'],
   ['production.work_order', 'production_line_id'],
+  ['quality.inspection_request_manual', 'production_line_id'],
 ];
 
 /** 계약 `EquipmentGroup` 과 동형. */

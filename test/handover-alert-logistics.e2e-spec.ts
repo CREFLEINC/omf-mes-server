@@ -201,7 +201,7 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
       data: { plant_id: ids.plant1, business_unit_id: unit, warehouse_code: `${PREFIX}-FG`, warehouse_name: `${PREFIX} 제품창고`, warehouse_type_code: 'FINISHED', management_level_code: 'WAREHOUSE' },
     });
     const lot = await prisma.lot.create({
-      data: { lot_no: `${PREFIX}-EXPLOT`, item_id: ids.itemA, lot_type_code: 'PRODUCTION', plant_id: ids.plant1, initial_qty: 10, uom_id: ids.uom, source_type_code: 'WORK_ORDER', source_id: 1, status_code: 'NORMAL' },
+      data: { lot_no: `${PREFIX}-EXPLOT`, item_id: ids.itemA, lot_type_code: 'PRODUCTION', plant_id: ids.plant1, initial_qty: 10, uom_id: ids.uom, source_type_code: 'WORK_ORDER', source_id: 1, status_code: 'NORMAL', completed_at: new Date(AT) },
     });
     // 긴급 직행은 고치지 않았다(피처 012 D-13) — 공장 단위 옛 지시서 모양에서만 등록된다.
     const requestId = await legacyShipmentRequest(ids.plant1);
