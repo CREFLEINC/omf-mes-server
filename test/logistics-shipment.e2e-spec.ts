@@ -870,6 +870,24 @@ describe('출하 목록 (e2e)', () => {
     expect(await prisma.goods_receipt.count({ where: { source_document_type_code: 'SHIPMENT' } })).toBe(before);
   });
 
+  it('E-9 ⛔ 긴급 직행도 만든 것보다 많이 입고하지 못한다 — 출하도 안 선다', async () => {
+    // 실적이 없는 생산 LOT — 입고할 수 있는 양이 0 이다.
+    const exp = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lotExp } });
+    const unproduced = await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-LOT-NONE-${randomUUID().slice(0, 8)}`, item_id: exp.item_id, lot_type_code: 'PRODUCTION', plant_id: exp.plant_id, initial_qty: 100,
+      uom_id: exp.uom_id, source_type_code: 'WORK_ORDER', source_id: 0n, status_code: 'NORMAL',
+    } });
+    const before = await prisma.shipment.count();
+    const line = (expeditedBody().lines as object[])[0];
+
+    const failed = await post(expeditedBody({
+      lines: [{ ...line, allocations: [{ lotId: Number(unproduced.lot_id), allocatedQty: 3, uomId: Number(ids.uom) }] }],
+    } as Partial<CreateBody>), 400);
+
+    expect(firstError(failed)).toMatchObject({ field: 'lines[0].receiptQty', code: 'INVALID' });
+    expect(await prisma.shipment.count()).toBe(before);
+  });
+
   it('E-8 평시 출하에는 입고 전표가 «0건»이다', async () => {
     const created = await post(body());
 
