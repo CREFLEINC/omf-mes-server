@@ -53,7 +53,7 @@ export interface ProductionOrderExtras {
   masterDataReasons?: MasterReason[];
   releasePendingWorkOrderCount?: number;
   liveWorkOrderCount?: number;
-  quantities?: PlanQuantities;
+  quantities?: PlanQuantities & { carriedOverQty: Prisma.Decimal };
   itemGroup?: { code?: string; name?: string };
   /** `SL_CD` 가 연결된 MES 창고 — 연결하지 못했거나 `SL_CD` 가 없으면 없다. */
   erpStorageWarehouse?: { id: bigint; code: string; name: string };
@@ -107,6 +107,7 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     // 계획 수량(정의는 plan-quantity.ts) · 품목그룹.
     confirmedPlanQty: extras.quantities?.confirmedQty.toNumber(),
     draftPlanQty: extras.quantities?.draftQty.toNumber(),
+    carriedOverQty: extras.quantities?.carriedOverQty.toNumber(),
     remainingQty: extras.quantities?.remainingQty.toNumber(),
     // 취소된 ERP W/O 는 계획할 일이 없다 — 상태를 내지 않는다(수량 칸은 그대로).
     planStatusCode: row.status_code === 'CANCELLED' ? undefined : extras.quantities?.status,

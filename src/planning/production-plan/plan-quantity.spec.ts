@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PlanQtyFact, isPlanCancelled, planQuantities, sumPlanQty } from './plan-quantity';
 
 const qty = (value: number) => new Prisma.Decimal(value);
-const plan = (overrides: Partial<PlanQtyFact>): PlanQtyFact => ({ confirmed: false, cancelled: false, plannedQty: qty(10), ...overrides });
+const plan = (overrides: Partial<PlanQtyFact>): PlanQtyFact => ({ confirmed: false, cancelled: false, plannedQty: qty(10), carriedOverQty: qty(0), ...overrides });
 
 describe('isPlanCancelled — 확정 계획의 취소 판정', () => {
   it('W/O 가 하나도 없으면 취소가 아니다', () => {
@@ -24,6 +24,10 @@ describe('sumPlanQty — 확정 계획량과 작성 수량', () => {
       plan({ plannedQty: qty(5) }),
     ]);
     expect([sums.confirmedQty.toNumber(), sums.draftQty.toNumber()]).toEqual([60, 5]);
+  });
+
+  it('이월 잔량은 확정 계획량에서 빠진다', () => {
+    expect(sumPlanQty([plan({ confirmed: true, plannedQty: qty(100), carriedOverQty: qty(20) })]).confirmedQty.toNumber()).toBe(80);
   });
 });
 
