@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
+import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 
 /** 잔액만 잠그면 다른 전표가 이미 쓴 피킹 수량을 다시 쓸 수 있다. 라인별로 직렬화한다.
  * 출고 줄 FK가 이미 KEY SHARE를 보유하므로 NO KEY UPDATE로 잠금 승격 교착을 피한다. */
@@ -25,7 +26,7 @@ export async function assertPickingRemainder(
   if (locked.length !== demanded.size) throw one(field('lines', ERROR_CODE.INVALID, '출고 지시의 피킹 라인이 아닙니다.'));
   const issued = await tx.goods_issue_line.groupBy({
     by: ['picking_line_id'],
-    where: { picking_line_id: { in: [...demanded.keys()] }, goods_issue: { status_code: 'POSTED', cancelled_at: null } },
+    where: { picking_line_id: { in: [...demanded.keys()] }, ...ISSUED_OUT },
     _sum: { issue_qty: true },
   });
   const issuedOf = new Map(issued.map((row) => [row.picking_line_id, row._sum.issue_qty ?? new Prisma.Decimal(0)]));

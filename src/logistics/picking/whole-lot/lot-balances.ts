@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { LOT_JUDGED_QUALITIES, LOT_NORMAL, INVENTORY_AVAILABLE } from '../../../core/picking';
 import { LockedBalanceRow, lockBalancesByItemLot } from '../../../core/inventory-posting/balance-lock';
+import { PICKING_LINE_ISSUED_SQL } from '../../../core/material-issue/issued-out';
 
 /**
  * 통째 집기의 잔액 판정(피처 021 R-4 · F-2·F-8). 출하 LOT 통째 피킹(`shipment-lot-pick.service.ts`)처럼 LOT 의 잔액 행을
@@ -32,9 +33,7 @@ export async function pickedElsewhere(tx: Prisma.TransactionClient, lotId: bigin
     SELECT po.picking_order_no FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
      WHERE pl.lot_id = ${lotId} AND po.status_code = 'REGISTERED' AND po.picking_order_id <> ${pickingOrderId}
-       AND pl.picked_qty > COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
-             JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-            WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0)
+       AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL}
      ORDER BY po.picking_order_id LIMIT 1`;
   return row?.picking_order_no ?? null;
 }
@@ -64,9 +63,7 @@ export async function pickableLots(
        AND NOT EXISTS (SELECT 1 FROM logistics.picking_line pl
              JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
             WHERE pl.lot_id = b.lot_id AND po.status_code = 'REGISTERED' AND po.picking_order_id <> ${input.pickingOrderId}
-              AND pl.picked_qty > COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
-                    JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-                   WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0))`;
+              AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL})`;
   return rows.map((row) => ({ itemId: row.item_id, lotId: row.lot_id }));
 }
 

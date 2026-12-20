@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
@@ -94,7 +95,7 @@ export class PickingQueryService {
       by: ['picking_line_id'],
       where: {
         picking_line_id: { in: lines.map((line) => line.picking_line_id) },
-        goods_issue: { status_code: 'POSTED', cancelled_at: null },
+        ...ISSUED_OUT,
       },
       _sum: { issue_qty: true },
     });
