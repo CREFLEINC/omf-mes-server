@@ -154,6 +154,13 @@ describe('출고 취소 후 원천 복원', () => {
     const row = await db.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
     await app.get(WorkOrderCancelService).cancel(Number(workOrderId), row.version_no, { reasonCode: 'OTHER' }, Number(fx.ids.user));
   };
+  /** 실적 없이 미달 마감한다 — 작업 시작은 다른 e2e 범위라 상태만 옮기고, 마감은 실제 API 로 한다. */
+  const closeWorkOrder = async (workOrderId: bigint) => {
+    const row = await db.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'IN_PROGRESS' } });
+    await fx.http().post(`/api/production/work-orders/${workOrderId}:close`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(row.version_no))
+      .send({ remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE' }).expect(200);
+  };
   /** 줄 단위로 집는 지시서(창고 보충 등) — 통째 표시를 내려 재현한다. */
   const asLinePicking = async (orderId: number, requestId: bigint) => {
     await db.picking_order.update({ where: { picking_order_id: orderId }, data: { whole_lot: false } });
@@ -198,13 +205,17 @@ describe('출고 취소 후 원천 복원', () => {
     expect((await fx.balance(other.lotId)).reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(0);
   });
 
-  it('W/O 를 취소한 뒤 출고를 취소하면 재고만 돌아오고 요청·지시서는 다시 열리지 않는다', async () => {
+  it.each([
+    ['취소', 'CANCELLED', cancelWorkOrder],
+    ['마감', 'CLOSED', closeWorkOrder],
+  ])('W/O 를 %s한 뒤 출고를 취소하면 재고만 돌아오고 요청·지시서는 다시 열리지 않는다', async (_, ended, endWorkOrder) => {
     const scene = await fx.scene();
     const lot = await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
     const mine = await fx.released(scene.lineId, 'X50', 2);
     await fx.pickLot(mine.orderId, lot.lotNo).expect(200);
     const issueId = await completeWhole(mine.orderId);
-    await cancelWorkOrder(BigInt(mine.workOrderId));
+    await endWorkOrder(BigInt(mine.workOrderId));
+    expect((await db.work_order.findUniqueOrThrow({ where: { work_order_id: mine.workOrderId } })).status_code).toBe(ended);
     await cancelIssue(issueId);
     const requestRow = await db.material_issue_request.findUniqueOrThrow({
       where: { material_issue_request_id: mine.request.material_issue_request_id }, include: { material_issue_request_line: true },
@@ -214,6 +225,29 @@ describe('출고 취소 후 원천 복원', () => {
     expect((await db.picking_order.findUniqueOrThrow({ where: { picking_order_id: mine.orderId } })).status_code).toBe('POSTED');
     expect((await fx.balance(lot.lotId)).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(100);
     await fx.pickLot(mine.orderId, lot.lotNo).expect(409);
+  });
+
+  it('현장에서 수령하고 마감한 W/O 의 출고는 취소를 요청할 수 없고 재고도 그대로다', async () => {
+    const scene = await fx.scene();
+    const lot = await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
+    const mine = await fx.released(scene.lineId, 'X50', 2);
+    await fx.pickLot(mine.orderId, lot.lotNo).expect(200);
+    const issueId = await completeWhole(mine.orderId);
+    const issue = await db.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId }, include: { goods_issue_line: true } });
+    const now = new Date().toISOString();
+    await fx.as(fx.http().post('/api/logistics/shopfloor-receipts').set('Idempotency-Key', randomUUID()), fx.pda).send({
+      goodsIssueId: Number(issueId), workOrderId: Number(mine.workOrderId), receivedAt: now, businessDate: fx.today, occurredAt: now,
+      lines: issue.goods_issue_line.map((line) => ({
+        goodsIssueLineId: Number(line.goods_issue_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id),
+        issuedQty: line.issue_qty.toNumber(), receivedQty: line.issue_qty.toNumber(), uomId: Number(line.uom_id),
+      })),
+    }).expect(201);
+    await closeWorkOrder(BigInt(mine.workOrderId));
+    const before = await db.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId } });
+    await expect(app.get(DocumentCancelService).requestCancel('GOODS_ISSUE', issueId, before.version_no, '취소', Number(fx.ids.user)))
+      .rejects.toMatchObject({ response: { errors: [{ code: 'STATE_LOCKED' }] } });
+    expect((await db.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId } })).status_code).toBe('POSTED');
+    expect((await fx.balance(lot.lotId)).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(0);
   });
 
   it('두 줄 중 하나만 출고 취소한 W/O 도 취소된다', async () => {
