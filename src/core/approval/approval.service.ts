@@ -282,6 +282,28 @@ export class ApprovalService {
     return this.decide(tx, id, version, actorUserId, 'REJECTED', comment);
   }
 
+  /**
+   * 올린 쪽이 요청을 거둔다. 승인까지 끝난 요청도 거둔다 — 남겨 두면 다음 상신이 `assertApproved` 를 결재 없이 지난다.
+   * ⛔ 대상 문서를 잠그기 «전»에 부른다 — 결재가 요청 → 대상 순서로 잠근다.
+   */
+  async withdraw(tx: Tx, targetTypeCode: string, targetId: bigint, approvalTypeCode: string): Promise<void> {
+    const live = await tx.approval_request.findMany({
+      where: {
+        target_type_code: targetTypeCode, target_id: targetId, approval_type_code: approvalTypeCode,
+        status_code: { in: ['PENDING', 'APPROVED'] },
+      },
+      select: { approval_request_id: true, status_code: true, version_no: true },
+    });
+    for (const { approval_request_id, status_code, version_no } of live) {
+      const { to } = this.documentState.assertTransition(STATUS_COLUMN, 'approval-withdraw', status_code);
+      const updated = await tx.approval_request.updateMany({
+        where: { approval_request_id, version_no },
+        data: { status_code: to, version_no: { increment: 1 } },
+      });
+      assertUpdated(updated.count);
+    }
+  }
+
   private async decide(
     tx: Tx,
     id: bigint,

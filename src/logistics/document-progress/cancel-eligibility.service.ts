@@ -154,7 +154,7 @@ export class CancelEligibilityService {
     const hit: Record<CancelBlockedReason, boolean> = {
       TYPE_NOT_CANCELABLE: !mapping.cancelable,
       ALREADY_CANCELLED: statusCode === CANCELLED,
-      // 열린 요청이 없어도 상태만으로 막는다 — 2026-12-20 전에 반려된 문서가 이 상태로 남아 있을 수 있다.
+      // 열린 요청이 없어도 상태만으로 막는다 — 2026-12-20 전에 반려된 문서가 이 상태로 남아 있을 수 있고 요청을 거두면 풀린다.
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
       STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.locked !== undefined,

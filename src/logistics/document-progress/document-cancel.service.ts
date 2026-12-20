@@ -34,9 +34,16 @@ export interface LockedRow {
   version_no: number;
 }
 
+/** 계약 `CancelWithdrawResult`. */
+export interface CancelWithdrawResult {
+  documentTypeCode: CancelableDocumentType;
+  documentId: number;
+  statusCode: string;
+}
+
 /**
  * 이 문서가 남긴 원장. 역행도 원 행의 `source_document_*` 를 물려받으므로 뺀다. 행이 있으면 전기된 문서다 —
- * 취소 실행은 이것을 되돌리고, 취소 요청이 반려되면 이것으로 요청 전 상태를 안다.
+ * 취소 실행은 이것을 되돌리고, 취소 요청이 풀리면 이것으로 요청 전 상태를 안다.
  */
 export function documentLedger(typeCode: CancelableDocumentType, documentId: bigint): Prisma.inventory_transactionWhereInput {
   return { source_document_type_code: typeCode, source_document_id: documentId, reversal_of_transaction_id: null };
@@ -71,12 +78,27 @@ export class DocumentCancelService implements OnModuleInit {
     }
   }
 
+  /**
+   * 취소 요청을 거둔다(사용자 결정 2026-12-20). 결재 대기 중이든 승인이 끝났든 거두고 문서를 요청 전 상태로
+   * 돌린다 — 승인 뒤 후속이 생겨 취소할 수 없게 된 문서가 여기로 풀린다. `version` 은 대상 문서의 것이다.
+   */
+  async withdrawCancel(typeCode: CancelableDocumentType, documentId: bigint, version: number): Promise<CancelWithdrawResult> {
+    const statusCode = await this.prisma.$transaction(async (tx) => {
+      await this.approvals.withdraw(tx, typeCode, documentId, `${typeCode}_CANCEL`);
+      const locked = await this.lockDocument(tx, typeCode, documentId);
+      if (locked === undefined) throw new NotFoundException('없는 문서입니다.');
+      if (locked.version_no !== version) assertUpdated(0);
+      return this.revert(tx, typeCode, documentId, locked);
+    });
+    return { documentTypeCode: typeCode, documentId: Number(documentId), statusCode };
+  }
+
   private async revert(
     tx: Prisma.TransactionClient,
     typeCode: CancelableDocumentType,
     documentId: bigint,
     locked: LockedRow,
-  ): Promise<void> {
+  ): Promise<string> {
     const mapping = DOCUMENT_TYPES[typeCode];
     const posted = (await tx.inventory_transaction.count({ where: documentLedger(typeCode, documentId) })) > 0;
     const { to } = this.documentState.assertTransition(
@@ -86,6 +108,7 @@ export class DocumentCancelService implements OnModuleInit {
       HttpStatus.BAD_REQUEST,
     );
     await this.applyStatus(tx, mapping, documentId, locked.version_no, to);
+    return to;
   }
 
   /**

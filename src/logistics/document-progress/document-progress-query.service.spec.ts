@@ -358,9 +358,9 @@ describe('DocumentProgressQueryService.detail — steps(I-5 PR ③b)', () => {
       requested_by: 7n,
       status_code: 'PENDING',
     };
-    // 반려된 요청은 경과에 안 나온다 — 문서가 요청 전 상태로 돌아갔다.
-    const rejected = { ...approval, status_code: 'REJECTED', requested_at: new Date('2026-04-04T00:00:00.000Z') };
-    const service = detailService({ ledger: [ledger], approvals: [rejected, approval], users: [] });
+    // 반려·회수된 요청은 경과에 안 나온다 — 문서가 요청 전 상태로 돌아갔다.
+    const closed = ['REJECTED', 'WITHDRAWN'].map((status_code) => ({ ...approval, status_code, requested_at: new Date('2026-04-04T00:00:00.000Z') }));
+    const service = detailService({ ledger: [ledger], approvals: [...closed, approval], users: [] });
 
     const detail = await service.detail('GOODS_RECEIPT' as LogisticsDocumentType, 1n);
 

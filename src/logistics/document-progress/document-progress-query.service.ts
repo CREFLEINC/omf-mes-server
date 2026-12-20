@@ -266,7 +266,7 @@ export class DocumentProgressQueryService {
         orderBy: { occurred_at: 'asc' },
       }),
       this.prisma.approval_request.findFirst({
-        // 반려된 요청은 문서가 요청 전 상태로 돌아갔으므로 경과에 넣지 않는다.
+        // 반려·회수된 요청은 문서가 요청 전 상태로 돌아갔으므로 경과에 넣지 않는다.
         where: { target_type_code: mapping.entityTypeCode, target_id: documentId, approval_type_code: `${typeCode}_CANCEL`, status_code: { in: ['PENDING', 'APPROVED'] } },
         orderBy: { requested_at: 'desc' },
       }),
