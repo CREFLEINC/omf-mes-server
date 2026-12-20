@@ -9,8 +9,8 @@ import { NumberingService } from '../../../core/numbering';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { RepickService } from '../../material-issue-request/repick.service';
 import { resolveIssueDestination } from '../../goods-issue/issue-destination';
-import { followUpIssue } from '../../goods-issue/issue-followup';
-import { GoodsIssueLineWriteInput, postIssue } from '../../goods-issue/issue-posting';
+import { finalizeIssue } from '../../goods-issue/issue-finalize';
+import { createIssue } from '../../goods-issue/issue-create';
 import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { PickingOrderDetail } from '../picking-view';
 import { completionOf } from './completion-record';
@@ -162,39 +162,28 @@ export class PickingCompletionService {
     const destination = await resolveIssueDestination(tx, {
       sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: order.picking_order_id, lines: lines.map((l) => ({ sourceLocationId: l.location_id })),
     });
-    const createdBy = actor.appUserId == null ? null : BigInt(actor.appUserId);
-    const issue = await tx.goods_issue.create({
-      data: {
-        goods_issue_no: input.goodsIssueNo, issue_type_code: ISSUE_TYPE_PRODUCTION, source_document_type_code: 'PICKING_ORDER',
-        source_document_id: order.picking_order_id, source_warehouse_id: order.warehouse_id, destination_type_code: destination.typeCode,
-        destination_id: destination.id, issued_at: input.occurredAt, status_code: 'REGISTERED', created_by: createdBy,
-      },
-    });
-    const written: GoodsIssueLineWriteInput[] = [];
-    for (const [index, line] of lines.entries()) {
-      const created = await tx.goods_issue_line.create({
-        data: {
-          goods_issue_id: issue.goods_issue_id, line_no: index + 1, picking_line_id: line.picking_line_id, item_id: line.item_id, lot_id: line.lot_id,
-          issue_qty: line.picked_qty, uom_id: line.uom_id, source_location_id: line.location_id, created_by: createdBy,
-        },
-      });
-      written.push({
-        goodsIssueLineId: created.goods_issue_line_id, pickingLineId: line.picking_line_id, itemId: line.item_id, lotId: line.lot_id,
+    const { issue, lines: written } = await createIssue(tx, {
+      goodsIssueNo: input.goodsIssueNo,
+      issueTypeCode: ISSUE_TYPE_PRODUCTION,
+      sourceDocumentTypeCode: 'PICKING_ORDER',
+      sourceDocumentId: order.picking_order_id,
+      sourceWarehouseId: order.warehouse_id,
+      destinationTypeCode: destination.typeCode,
+      destinationId: destination.id,
+      issuedAt: input.occurredAt,
+      createdBy: actor.appUserId == null ? null : BigInt(actor.appUserId),
+      lines: lines.map((line) => ({
+        pickingLineId: line.picking_line_id, itemId: line.item_id, lotId: line.lot_id,
         issueQty: line.picked_qty, uomId: line.uom_id, sourceLocationId: line.location_id,
-      });
-    }
-    await postIssue(tx, this.posting, {
+      })),
+    });
+    await finalizeIssue(tx, this.posting, this.documentState, {
       header: {
         goodsIssueId: issue.goods_issue_id, goodsIssueNo: issue.goods_issue_no, issueTypeCode: ISSUE_TYPE_PRODUCTION, sourceDocumentTypeCode: 'PICKING_ORDER',
         sourceDocumentId: order.picking_order_id, sourceWarehouseId: order.warehouse_id, destinationTypeCode: destination.typeCode, destinationId: destination.id,
       },
-      lines: written, businessDate: input.businessDate, occurredAt: input.occurredAt, splitPartial: false,
-      // 집기가 한 위치의 정상·검사 대기 행을 함께 집었으면 행마다 원래 품질로 따로 낸다.
-      splitPickedRows: true,
-    }, actor.appUserId);
-    await tx.goods_issue.update({ where: { goods_issue_id: issue.goods_issue_id }, data: { status_code: 'POSTED' } });
-    // 요청 기출고 가산·요청 닫힘(부족이 남으면 열린 채)·피킹 지시 닫힘(집은 줄 전부가 나갔다) — 지금 출고와 같은 정리.
-    await followUpIssue(tx, this.documentState, { sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: order.picking_order_id, lines: written, appUserId: actor.appUserId });
+      lines: written, businessDate: input.businessDate, occurredAt: input.occurredAt,
+    }, { kind: 'WHOLE_LOT', appUserId: actor.appUserId });
     if (actor.terminalAudit !== undefined) {
       await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'GOODS_ISSUE', targetId: issue.goods_issue_id, eventTypeCode: 'CREATE' });
     }

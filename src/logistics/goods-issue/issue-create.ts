@@ -1,0 +1,72 @@
+import { Prisma } from '@prisma/client';
+
+import type { GoodsIssueLineWriteInput } from './issue-posting';
+
+interface IssueCreateLine {
+  pickingLineId?: number | bigint | null;
+  itemId: number | bigint;
+  lotId: number | bigint;
+  issueQty: number | Prisma.Decimal;
+  uomId: number | bigint;
+  sourceLocationId: number | bigint;
+}
+
+interface IssueCreateInput {
+  goodsIssueNo: string;
+  issueTypeCode: string;
+  sourceDocumentTypeCode: string;
+  sourceDocumentId: number | bigint;
+  sourceWarehouseId: number | bigint;
+  destinationTypeCode: string | null;
+  destinationId: bigint | null;
+  issuedAt: Date;
+  reasonCode?: string | null;
+  replacementExpected?: boolean | null;
+  remarks?: string | null;
+  createdBy: bigint | null;
+  lines: readonly IssueCreateLine[];
+}
+
+/** 검증된 입력으로 등록 전표를 만든다. 채번·tx·확정·감사는 호출자가 담당한다. */
+export async function createIssue(tx: Prisma.TransactionClient, input: IssueCreateInput) {
+  const issue = await tx.goods_issue.create({ data: {
+    goods_issue_no: input.goodsIssueNo,
+    issue_type_code: input.issueTypeCode,
+    source_document_type_code: input.sourceDocumentTypeCode,
+    source_document_id: input.sourceDocumentId,
+    source_warehouse_id: input.sourceWarehouseId,
+    destination_type_code: input.destinationTypeCode,
+    destination_id: input.destinationId,
+    issued_at: input.issuedAt,
+    status_code: 'REGISTERED',
+    ...(input.reasonCode === undefined ? {} : { reason_code: input.reasonCode }),
+    ...(input.replacementExpected === undefined ? {} : { replacement_expected: input.replacementExpected }),
+    ...(input.remarks === undefined ? {} : { remarks: input.remarks }),
+    created_by: input.createdBy,
+  } });
+  const lines: GoodsIssueLineWriteInput[] = [];
+  for (const [index, line] of input.lines.entries()) {
+    const created = await tx.goods_issue_line.create({ data: {
+      goods_issue_id: issue.goods_issue_id,
+      // 요청의 순서를 유지하며 ID와 순번은 서버가 정한다.
+      line_no: index + 1,
+      picking_line_id: line.pickingLineId ?? null,
+      item_id: line.itemId,
+      lot_id: line.lotId,
+      issue_qty: line.issueQty,
+      uom_id: line.uomId,
+      source_location_id: line.sourceLocationId,
+      created_by: input.createdBy,
+    } });
+    lines.push({
+      goodsIssueLineId: created.goods_issue_line_id,
+      pickingLineId: created.picking_line_id,
+      itemId: created.item_id,
+      lotId: created.lot_id,
+      issueQty: created.issue_qty,
+      uomId: created.uom_id,
+      sourceLocationId: created.source_location_id,
+    });
+  }
+  return { issue, lines };
+}

@@ -230,8 +230,7 @@ function assertQty(pickedQty: Prisma.Decimal, line: LineRow): void {
  * ⑤ 차단 판정 **둘** — 축이 다르다(§6-5). ⓐ 미해제 `trace.lot_hold`(계약 `PickingLinePick`
  * ⌜보류 중인 LOT 이면 400 으로 막는다⌝) ⓑ `judgment_type_control.blocks_picking`(통제표가
  * 오늘 0행이라 안 막는다).
- * ⚠ 출고의 `assertLotNotBlocked` 는 `lot_hold` 를 **안 본다** — 어긋남이 아니라 계약이 두
- *   자리를 다르게 적었다(집는 자리 ↔ 이미 집은 것을 내보내는 자리).
+ * 집은 뒤 걸린 보류는 출고 전기의 `assertLotNotBlocked` 가 다시 막는다.
  * ⚠ 계약 `PickingLine.held` 는 ⓐ 파생뿐이라 ⓑ 만 참인 라인은 화면이 활성으로 그린다(R-17 · ⓝ).
  */
 async function assertPickable(tx: Prisma.TransactionClient, lotId: bigint): Promise<void> {

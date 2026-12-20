@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
 import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
+import { lockLots, lotBlockReason } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
 import { splitIssueLines, type IssuedPiece } from './issue-split';
 
@@ -454,8 +455,7 @@ function splittablePickedRows(
  * 생산 투입 출고(피킹 지시 출처)는 정상(`NORMAL`) LOT 만 낸다 — 출하·생산 투입과 같은 양성
  * 판정이다(omf-all-around#240). 공급사 반품·폐기 출고는 불량품을 내보내는 것이 목적이라
  * 상태를 보지 않는다. 출하(`SHIPMENT`)는 `assertLotsReleased` 가 먼저 막는다.
- * ⛔ `trace.lot_hold` 는 보지 않는다 — 보류는 호출자가 막는다(집기 `picking-pick.service.ts` · 통째 지시서 완료는 집은 LOT 을
- *    잠근 뒤 409 LOT_HELD `whole-lot/completion.service.ts`).
+ * LOT → 잔액 순서로 잠그고 정상 판정·미해제 보류를 다시 검사한다. 통째 출고와 같은 잠금·판정이다.
  */
 async function assertLotNotBlocked(
   tx: Tx,
@@ -463,15 +463,22 @@ async function assertLotNotBlocked(
   lines: GoodsIssueLineWriteInput[],
 ): Promise<void> {
   if (header.sourceDocumentTypeCode !== PICKING_ORDER) return;
-  const lots = await tx.lot.findMany({
-    where: { lot_id: { in: [...new Set(lines.map((line) => line.lotId))] } },
-    select: { lot_id: true, status_code: true },
-  });
+  const lots = await lockLots(tx, lines.map((line) => line.lotId));
   const statusOf = new Map(lots.map((lot) => [lot.lot_id, lot.status_code]));
+  const reasons = new Map<bigint, string | null>();
+  for (const lot of lots) reasons.set(lot.lot_id, await lotBlockReason(tx, lot));
   const errors: ErrorItem[] = [];
   for (const [index, line] of lines.entries()) {
     const status = statusOf.get(line.lotId);
-    if (status === undefined || status === LOT_NORMAL) continue;
+    if (status === undefined) {
+      errors.push(field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.'));
+      continue;
+    }
+    if (status === LOT_NORMAL && reasons.get(line.lotId) === null) continue;
+    if (reasons.get(line.lotId) === 'HELD') {
+      errors.push(field(`lines[${index}].lotId`, ERROR_CODE.STATE_LOCKED, '보류된 LOT 은 생산 투입 출고할 수 없습니다.'));
+      continue;
+    }
     errors.push(
       field(
         `lines[${index}].lotId`,

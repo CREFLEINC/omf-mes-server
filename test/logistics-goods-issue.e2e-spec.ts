@@ -620,6 +620,9 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     const second = await makeLot();
 
     const response = await createIssue({
+      reasonCode: 'OTHER',
+      replacementExpected: true,
+      remarks: '공통 생성 필드 보존',
       lines: [
         // 본문의 `goodsIssueLineId` 는 무시된다 — 「서버가 부여하며 화면이 정하지 않는다」(계약).
         { goodsIssueLineId: 999999, itemId, lotId, issueQty: 3, uomId, sourceLocationId: locationId },
@@ -630,6 +633,11 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(response.body.lines.map((row: { lineNo: number }) => row.lineNo)).toEqual([1, 2]);
     expect(response.body.lines.map((row: { lotId: number }) => row.lotId)).toEqual([lotId, second]);
     expect(response.body.lines[0].goodsIssueLineId).not.toBe(999999);
+    const saved = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: response.body.goodsIssue.goodsIssueId } });
+    expect(saved).toMatchObject({ reason_code: 'OTHER', replacement_expected: true, remarks: '공통 생성 필드 보존', status_code: 'REGISTERED', version_no: 1 });
+    const savedLines = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: saved.goods_issue_id }, orderBy: { line_no: 'asc' } });
+    expect(savedLines.map((line) => line.goods_issue_line_id.toString())).toEqual(response.body.lines.map((line: { goodsIssueLineId: number }) => String(line.goodsIssueLineId)));
+    expect(savedLines.map((line) => line.created_by)).toEqual([saved.created_by, saved.created_by]);
   });
 
   it('POST — postImmediately:true + destinationTypeCode=LOCATION 이면 도착 위치 잔액이 는다(M-01-08 갈래)', async () => {

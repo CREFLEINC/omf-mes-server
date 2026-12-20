@@ -73,6 +73,7 @@ interface Seed {
   absorbed?: boolean;
   /** LOT 40n 부터 차례로 붙는 상태값이다. */
   lotStatuses?: string[];
+  heldLots?: bigint[];
 }
 
 function fake(seed: Seed = {}) {
@@ -94,6 +95,11 @@ function fake(seed: Seed = {}) {
         })),
       update: async (args: Row) => void lotWrites.push(args),
     },
+    lot_hold: { count: async ({ where }: { where: { lot_id: bigint; released_at: null } }) => {
+      expect(where.released_at).toBeNull();
+      order.push('hold-check');
+      return seed.heldLots?.includes(where.lot_id) ? 1 : 0;
+    } },
     warehouse: {
       findUniqueOrThrow: async ({ where }: { where: { warehouse_id: bigint } }) => ({
         business_unit_id: BU,
@@ -122,6 +128,10 @@ function fake(seed: Seed = {}) {
     putaway_task: { findMany: async () => [] },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       raws.push({ sql: strings.join('?'), values });
+      if (strings.join('').includes('FROM trace.lot')) {
+        order.push('lot-lock');
+        return (seed.lotStatuses ?? ['NORMAL']).map((status_code, index) => ({ lot_id: LOT + BigInt(index), item_id: ITEM, status_code }));
+      }
       order.push('lock');
       return seed.balances ?? [balance()];
     },
@@ -535,6 +545,26 @@ describe('출고 전기', () => {
     expect(touched.has('lot')).toBe(false);
   });
 
+  it('정상 상태라도 미해제 보류 LOT 은 재고 잠금·피킹 소진·전기 전에 거절한다', async () => {
+    const { tx, posting, posted, consumed, order } = fake({ heldLots: [LOT] });
+    const error = await thrown(() => postIssue(tx, posting, picking(), 1));
+    expect(error.getStatus()).toBe(400);
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.STATE_LOCKED, message: '보류된 LOT 은 생산 투입 출고할 수 없습니다.' }] });
+    expect(order).toEqual(['lot-lock', 'hold-check']);
+    expect(posted).toEqual([]);
+    expect(consumed).toEqual([]);
+  });
+
+  it('여러 LOT 은 한 번에 정렬 잠금하고 보류된 라인만 거절한다', async () => {
+    const { tx, posting, raws, consumed } = fake({ lotStatuses: ['NORMAL', 'NORMAL'], heldLots: [LOT + 1n] });
+    const error = await thrown(() => postIssue(tx, posting, picking([line(), line({ lotId: LOT + 1n })]), 1));
+    expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[1].lotId', code: ERROR_CODE.STATE_LOCKED }] });
+    expect(raws).toHaveLength(1);
+    expect(raws[0].sql).toContain('ORDER BY lot_id');
+    expect(raws[0].sql).toContain('FOR KEY SHARE');
+    expect(consumed).toEqual([]);
+  });
+
   it('상태 — document-post 가 transitions.ts 에 등록돼 있다(미등록이면 던진다)', () => {
     expect(TRANSITIONS['logistics.goods_issue.status_code']['document-post']).toMatchObject({
       from: ['REGISTERED'],
@@ -594,7 +624,7 @@ describe('출고 전기', () => {
     });
     expect(consumed[0][0].dimension).toMatchObject({ itemId: ITEM, lotId: LOT, locationId: LOC });
     // 잠금 → consume → post. 반대면 `available_qty` 가 피킹분을 빼고 재어 정상 출고가 400 이다.
-    expect(order).toEqual(['lock', 'consume', 'post']);
+    expect(order).toEqual(['lot-lock', 'hold-check', 'lock', 'consume', 'post']);
   });
 
   it('소진 — 헤더가 다른 유형이면 consume 을 부르지 않는다', async () => {

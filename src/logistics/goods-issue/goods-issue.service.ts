@@ -1,4 +1,3 @@
-import { assertPickingRemainder } from './issue-picking-remainder';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -18,7 +17,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { isWholeLotOrder, stateLocked } from '../picking/whole-lot/whole-lot-order';
-import { GoodsIssueCreate, REGISTERED, assertCreatable } from './goods-issue-rules';
+import { GoodsIssueCreate, assertCreatable } from './goods-issue-rules';
 import {
   GoodsIssueDetail,
   GoodsIssueView,
@@ -28,9 +27,10 @@ import {
 } from './goods-issue-view';
 import { goodsIssueSummaries } from './goods-issue-summary';
 import { IssueDestination, resolveIssueDestination } from './issue-destination';
+import { createIssue } from './issue-create';
+import { finalizeIssue } from './issue-finalize';
 import { assertNoLiveDisposal } from './disposal-duplicate';
-import { followUpIssue } from './issue-followup';
-import { GoodsIssueLineWriteInput, postIssue } from './issue-posting';
+import { GoodsIssueLineWriteInput } from './issue-posting';
 
 /** 계약 `PostRequest` — required 2. 서버가 도출하지 않는다(C-8 · C-1). */
 export interface PostIssueRequest {
@@ -40,7 +40,6 @@ export interface PostIssueRequest {
 
 const STATUS_COLUMN = 'logistics.goods_issue.status_code';
 const POST_ACTION = 'document-post';
-const POSTED = 'POSTED';
 /** 채번이 부딪히는 것은 사용자가 고칠 수 없는 값이라 다시 뽑는다(입고 선례). */
 const NUMBER_RETRY = 3;
 /** 계약이 언제나 이 유형이라 못박았다 — 본문이 승인 유형을 받지 않는다(계약 `:request-approval`).
@@ -110,54 +109,22 @@ export class GoodsIssueService {
     //    `postImmediately` 경로와 `:post` 경로가 한 값을 본다.
     const destination = await resolveIssueDestination(tx, input);
     if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION') await assertNoLiveDisposal(tx, input.sourceDocumentId);
-    const issue = await tx.goods_issue.create({
-      data: {
-        goods_issue_no: issueNo,
-        issue_type_code: input.issueTypeCode,
-        source_document_type_code: input.sourceDocumentTypeCode,
-        source_document_id: input.sourceDocumentId,
-        source_warehouse_id: input.sourceWarehouseId,
-        // 짝으로 담는다 — 자체 폐기면 둘 다 널이다(계약 · `ck_goods_issue_destination`).
-        destination_type_code: destination.typeCode,
-        destination_id: destination.id,
-        issued_at: new Date(input.issuedAt),
-        status_code: REGISTERED,
-        reason_code: input.reasonCode ?? null,
-        replacement_expected: input.replacementExpected ?? null,
-        remarks: input.remarks ?? null,
-        created_by: actor.appUserId == null ? null : BigInt(actor.appUserId),
-      },
+    const { issue, lines } = await createIssue(tx, {
+      goodsIssueNo: issueNo,
+      issueTypeCode: input.issueTypeCode,
+      sourceDocumentTypeCode: input.sourceDocumentTypeCode,
+      sourceDocumentId: input.sourceDocumentId,
+      sourceWarehouseId: input.sourceWarehouseId,
+      destinationTypeCode: destination.typeCode,
+      destinationId: destination.id,
+      issuedAt: new Date(input.issuedAt),
+      reasonCode: input.reasonCode ?? null,
+      replacementExpected: input.replacementExpected ?? null,
+      remarks: input.remarks ?? null,
+      createdBy: actor.appUserId == null ? null : BigInt(actor.appUserId),
+      lines: input.lines,
     });
-    // ⛔ `businessDate`·`occurredAt`·`sendToErp` 를 헤더에 «안 담는다» — 칸이 없다. 앞의 둘은
-    //    `postImmediately` 가 거짓이면 저장할 표가 아예 없다(원장을 안 지난다 · I-4.md §2-5).
-
-    const lines: GoodsIssueLineWriteInput[] = [];
-    for (const [index, line] of input.lines.entries()) {
-      const created = await tx.goods_issue_line.create({
-        data: {
-          goods_issue_id: issue.goods_issue_id,
-          // ⛔ 본문의 `goodsIssueLineId` 는 무시한다 — 「서버가 부여하며 화면이 정하지
-          //    않는다」(계약 `GoodsIssueLine.lineNo`). 요청 순서대로 1..N 이다.
-          line_no: index + 1,
-          picking_line_id: line.pickingLineId ?? null,
-          item_id: line.itemId,
-          lot_id: line.lotId,
-          issue_qty: line.issueQty,
-          uom_id: line.uomId,
-          source_location_id: line.sourceLocationId,
-          created_by: actor.appUserId == null ? null : BigInt(actor.appUserId),
-        },
-      });
-      lines.push({
-        goodsIssueLineId: created.goods_issue_line_id,
-        pickingLineId: created.picking_line_id,
-        itemId: created.item_id,
-        lotId: created.lot_id,
-        issueQty: created.issue_qty,
-        uomId: created.uom_id,
-        sourceLocationId: created.source_location_id,
-      });
-    }
+    // businessDate·occurredAt·sendToErp는 전표에 저장하지 않는다.
 
     if (input.postImmediately === true) {
       await this.postOnCreate(tx, issue, lines, input, destination, actor.appUserId);
@@ -182,7 +149,7 @@ export class GoodsIssueService {
   }
 
   /**
-   * 등록과 «같은» 트랜잭션의 전기 — 전기 몸통은 `:post` 와 **같은 `postIssue()`** 를 탄다.
+   * 등록과 «같은» 트랜잭션의 전기 — 전기 몸통은 `:post` 와 **같은 `finalizeIssue()`** 를 탄다.
    * ⛔ `document-post` 전이를 부르지 않는다 — from 이 없는 전이라 표에 담을 수 없다(I-4.md §3-9).
    * ⛔ `version_no` 를 안 올린다 — «옮기는» 것이 아니라 처음부터 `POSTED` 로 «만든다»(ETag 는 1).
    */
@@ -197,10 +164,10 @@ export class GoodsIssueService {
     // 방금 만든 전표라 승인 요청이 있을 수 없다 — 게이트는 언제나 통과한다. 폐기 출고가 이
     // 값으로 오면 승인을 건너뛴다 — 계약이 막지 않았다(문의 030 갈래 ③).
     await this.approvals.assertApproved(tx, TARGET_TYPE, issue.goods_issue_id, APPROVAL_TYPE);
-    await assertPickingRemainder(tx, input.sourceDocumentTypeCode, BigInt(input.sourceDocumentId), lines);
-    await postIssue(
+    await finalizeIssue(
       tx,
       this.posting,
+      this.documentState,
       {
         header: {
           goodsIssueId: issue.goods_issue_id,
@@ -216,21 +183,9 @@ export class GoodsIssueService {
         // ⛔ 본문 값 그대로다 — 참일 때만 원장 키의 일부가 된다(§2-5 · C-8 · C-1).
         businessDate: input.businessDate,
         occurredAt: new Date(input.occurredAt),
-        splitPartial: splitsPartial(input.sourceDocumentTypeCode),
       },
-      appUserId,
+      { kind: 'NEW', appUserId },
     );
-    await tx.goods_issue.update({
-      where: { goods_issue_id: issue.goods_issue_id },
-      data: { status_code: POSTED },
-    });
-    // ⭐ 상태를 옮긴 «뒤»다 — 누적 출고량이 자기 몫을 세야 피킹 지시가 닫힌다(P-14 · P-16).
-    await followUpIssue(tx, this.documentState, {
-      sourceDocumentTypeCode: input.sourceDocumentTypeCode,
-      sourceDocumentId: BigInt(input.sourceDocumentId),
-      lines,
-      appUserId,
-    });
   }
 
   /**
@@ -301,11 +256,10 @@ export class GoodsIssueService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '출고 라인이 1건 이상이어야 합니다.'),
         ]);
       }
-      await assertPickingRemainder(tx, header.source_document_type_code, header.source_document_id,
-        lines.map((line) => ({ pickingLineId: line.picking_line_id, issueQty: line.issue_qty })));
-      await postIssue(
+      await finalizeIssue(
         tx,
         this.posting,
+        this.documentState,
         {
           header: {
             goodsIssueId: header.goods_issue_id,
@@ -328,26 +282,9 @@ export class GoodsIssueService {
           })),
           businessDate: input.businessDate,
           occurredAt: new Date(input.occurredAt),
-          splitPartial: splitsPartial(header.source_document_type_code),
         },
-        appUserId,
+        { kind: 'REGISTERED', version, appUserId },
       );
-
-      const moved = await tx.goods_issue.updateMany({
-        where: { goods_issue_id: header.goods_issue_id, version_no: version },
-        data: { status_code: 'POSTED', version_no: { increment: 1 }, updated_by: BigInt(appUserId) },
-      });
-      assertUpdated(moved.count);
-      // ⭐ 상태를 옮긴 «뒤»다 — 등록 경로와 같은 순서다(P-14 · P-16).
-      await followUpIssue(tx, this.documentState, {
-        sourceDocumentTypeCode: header.source_document_type_code,
-        sourceDocumentId: header.source_document_id,
-        lines: lines.map((line) => ({
-          pickingLineId: line.picking_line_id,
-          issueQty: line.issue_qty,
-        })),
-        appUserId,
-      });
       // ⭐ 200 은 상세가 아니라 **헤더 하나**다(계약 응답 스키마 `GoodsIssue`).
       const row = await tx.goods_issue.findUniqueOrThrow({
         where: { goods_issue_id: header.goods_issue_id },
@@ -355,14 +292,6 @@ export class GoodsIssueService {
       return goodsIssueView(row, (await goodsIssueSummaries(tx, [row]))(row));
     }, TRANSACTION_OPTIONS);
   }
-}
-
-/**
- * 부분 출고 분할은 원천 피킹 지시(생산 창고로 가는 자재 출고 — 계획·보충·추가 출고)만이다. 출고 유형 값은
- * 작업자가 바꿀 수 있어 보지 않는다(피처 008 R-1).
- */
-function splitsPartial(sourceDocumentTypeCode: string): boolean {
-  return sourceDocumentTypeCode === 'PICKING_ORDER';
 }
 
 interface HeaderRow {

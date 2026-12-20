@@ -13,6 +13,8 @@ import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
+import { DocumentStateService } from '../src/core/document-state';
+import { withFailingPickingClose } from './support/fail-picking-close';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
@@ -51,6 +53,56 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
   afterAll(async () => {
     await cleanup();
     await app.close();
+  });
+
+  it.each([true, false])('일반 출고(postImmediately=%s)는 커밋 중인 LOT 보류를 기다린 뒤 거절한다', async (immediate) => {
+    const { order, lines } = await releaseAndPick(100, 100);
+    const registered = immediate ? null : await issue(order, lines, 100).send({ postImmediately: false }).expect(201);
+    const before = await onHand(ids.materialLocation);
+    let release!: () => void;
+    let ready!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const locked = new Promise<void>((resolve) => { ready = resolve; });
+    const holder = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${ids.lot} FOR UPDATE`;
+      await tx.lot_hold.create({ data: { lot_id: ids.lot, reason_code: 'OTHER', status_code: 'HELD', held_at: new Date(), held_worker_id: ids.worker } });
+      // 상태는 NORMAL 로 둔다 — 상태 검사만으로 놓치는 미해제 보류를 검증한다.
+      ready();
+      await gate;
+    }, { timeout: 20_000 });
+    // 실패 시에도 holder 의 rejection 을 처리하고 반드시 잠금을 해제한다.
+    void holder.catch(() => undefined);
+    let sent: Promise<request.Response> | undefined;
+    try {
+      await Promise.race([locked, holder]);
+      sent = immediate ? issue(order, lines, 100).then((r) => r) : request(app.getHttpServer())
+        .post(`/api/logistics/goods-issues/${String(registered?.body.goodsIssue.goodsIssueId)}:post`)
+        .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', '1')
+        .send({ businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }).then((r) => r);
+      const deadline = Date.now() + 10_000;
+      let waiting = false;
+      while (Date.now() < deadline) {
+        const [row] = await prisma.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`;
+        if (row.n > 0) { waiting = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(waiting).toBe(true);
+      release();
+      await holder;
+      const response = await sent;
+      expect(response.status).toBe(400);
+      expect(response.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'lines[0].lotId', code: 'STATE_LOCKED' })]));
+      expect(await onHand(ids.materialLocation)).toBe(before);
+      expect(await prisma.goods_issue.count({ where: { source_document_type_code: 'PICKING_ORDER', source_document_id: order, status_code: 'POSTED' } })).toBe(0);
+      expect((await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: lines[0] } })).picked_qty.toNumber()).toBe(100);
+    } finally {
+      release();
+      await holder;
+      if (sent) await sent;
+      await prisma.lot_hold.deleteMany({ where: { lot_id: ids.lot, reason_code: 'OTHER' } });
+    }
   });
 
   it('PDA6 같은 초기 수량의 동시 피킹은 하나만 성공하고 나머지는 충돌한다', async () => {
@@ -206,6 +258,42 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         where: { warehouse_id: ids.materialWarehouse }, data: { warehouse_type_code: 'MATERIAL' },
       });
     }
+  });
+
+  it.each([true, false])('확정 경로(%s) — 버전 규칙과 재확정 거절, 기출고 한 번 가산', async (immediate) => {
+    const { order, lines, requestId } = await releaseAndPick(100);
+    const created = await issue(order, lines).send({ postImmediately: immediate }).expect(201);
+    const id = created.body.goodsIssue.goodsIssueId;
+    const post = (version: string) => request(app.getHttpServer())
+      .post(`/api/logistics/goods-issues/${String(id)}:post`).set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', version)
+      .send({ businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT });
+    expect((await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: id } })).version_no).toBe(1);
+    if (!immediate) await post('1').expect(200);
+    const saved = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: id } });
+    expect(saved.version_no).toBe(immediate ? 1 : 2);
+    await post(String(saved.version_no)).expect(400);
+    expect((await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } })).map((l) => l.issued_qty.toNumber())).toEqual([100]);
+  });
+
+  it.each([true, false])('확정 경로(%s) — 원장 이후 지시서 닫기 실패 시 전부 롤백', async (immediate) => {
+    const { order, lines, requestId } = await releaseAndPick(100);
+    const registered = immediate ? null : await issue(order, lines).send({ postImmediately: false }).expect(201);
+    const before = { stock: await onHand(ids.materialLocation), children: await childLots(), splits: await splitLedgerCount() };
+    await withFailingPickingClose(app.get(DocumentStateService), async () => {
+      if (immediate) await issue(order, lines).expect(500);
+      else await request(app.getHttpServer()).post(`/api/logistics/goods-issues/${String(registered?.body.goodsIssue.goodsIssueId)}:post`)
+        .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', '1')
+        .send({ businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }).expect(500);
+    });
+    expect(await onHand(ids.materialLocation)).toBe(before.stock);
+    expect(await childLots()).toEqual(before.children);
+    expect(await splitLedgerCount()).toBe(before.splits);
+    expect((await pickingOrder(order)).status_code).toBe('REGISTERED');
+    expect((await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId } })).status_code).toBe('REGISTERED');
+    expect((await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } })).map((l) => l.issued_qty.toNumber())).toEqual([0]);
+    const issues = await prisma.goods_issue.findMany({ where: { source_document_type_code: 'PICKING_ORDER', source_document_id: order } });
+    expect(issues.map((i) => [i.status_code, i.version_no])).toEqual(immediate ? [] : [['REGISTERED', 1]]);
   });
 
   it('⭐ 전량 출고 — 지시가 닫히고, 도착지가 채워지고, 기출고가 오른다', async () => {
