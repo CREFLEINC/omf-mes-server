@@ -56,13 +56,13 @@ export class LocationStructureService {
     return (await this.locations.get(rackId)).location;
   }
 
-  /** 재고가 없는 가지를 삭제 표시한다. 원장과 전표의 위치 참조는 보존한다. */
+  /** 재고가 없고 기본 위치로 쓰이지 않는 가지를 삭제 표시한다. 원장과 전표의 위치 참조는 보존한다. */
   async remove(locationId: number): Promise<void> {
     const row = await this.prisma.location.findUnique({
       where: { location_id: locationId },
-      select: { system_role_code: true },
+      select: { system_role_code: true, is_deleted: true },
     });
-    if (row === null) throw new NotFoundException('없는 위치입니다.');
+    if (row === null || row.is_deleted) throw new NotFoundException('없는 위치입니다.');
     if (row.system_role_code !== null) throw locked('서버가 만든 자리는 지울 수 없습니다.');
 
     await this.prisma.$transaction(async (tx) => {
@@ -70,6 +70,7 @@ export class LocationStructureService {
       await tx.$executeRaw`LOCK TABLE inventory.inventory_balance IN SHARE ROW EXCLUSIVE MODE`;
       const branch = await branchIds(tx, locationId);
       await assertBranchEmpty(tx, branch);
+      await assertNotDefault(tx, branch);
       await tx.location.updateMany({
         where: { location_id: { in: branch } },
         data: { is_deleted: true, is_active: false, version_no: { increment: 1 } },
@@ -89,6 +90,18 @@ function place(warehouseId: number, parentId: number, level: string, code: strin
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0');
+
+/** 앞으로 재고가 들어올 자리(라인·끝나지 않은 W/O 의 기본 위치)는 지우지 않는다 — 지우면 그 W/O 의 생산입고가 막힌다. */
+async function assertNotDefault(tx: Prisma.TransactionClient, branch: bigint[]): Promise<void> {
+  const usesBranch = { OR: [{ default_fg_location_id: { in: branch } }, { default_scrap_location_id: { in: branch } }] };
+  const line = await tx.production_line.findFirst({ where: usesBranch, select: { line_code: true } });
+  if (line !== null) throw locked(`라인 ${line.line_code} 의 기본 입고 위치라 지울 수 없습니다 — 라인 설정을 먼저 바꿉니다.`);
+  const workOrder = await tx.work_order.findFirst({
+    where: { ...usesBranch, status_code: { notIn: ['CANCELLED', 'CLOSED'] } },
+    select: { work_order_no: true },
+  });
+  if (workOrder !== null) throw locked(`끝나지 않은 작업지시 ${workOrder.work_order_no} 의 기본 입고 위치라 지울 수 없습니다.`);
+}
 
 const locked = (message: string): ContractException =>
   new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);

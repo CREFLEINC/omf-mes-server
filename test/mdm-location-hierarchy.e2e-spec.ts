@@ -229,30 +229,46 @@ describe('위치 계층 (e2e)', () => {
     expect(await prisma.location.count({ where: { warehouse_id: warehouseId } })).toBe(before);
   });
 
-  it('⭐ 안 쓰인 위치는 밑의 위치까지 함께 지운다 — 지운 번호는 다시 발행된다', async () => {
+  it('⭐ 재고가 없으면 밑의 위치까지 함께 지운다 — 목록에서 빠지고 행은 남아, 지운 번호는 다시 발행하지 않는다', async () => {
     const zone = await create();
     const rack = await buildRack(zone.locationId, 2, 3, 201);
-
-    await removeLocation(rack.locationId as number, 204);
-
-    expect(await prisma.location.count({ where: { warehouse_id: warehouseId, location_code: { startsWith: rack.locationCode as string } } })).toBe(0);
-    const again = await buildRack(zone.locationId, 1, 1, 201);
-    expect(again.locationCode).toBe(rack.locationCode);
-    await removeLocation(zone.locationId, 204);
-    expect(await prisma.location.count({ where: { warehouse_id: warehouseId, location_code: { startsWith: zone.locationCode } } })).toBe(0);
-  });
-
-  it('⛔ 가지 안의 하나라도 쓰였으면 지우지 않는다 — 400 STATE_LOCKED · 하나도 안 지운다 · 서버가 만든 자리도 400', async () => {
-    const zone = await create();
-    const rack = await buildRack(zone.locationId, 1, 2, 201);
+    const branch = { warehouse_id: warehouseId, location_code: { startsWith: rack.locationCode as string } };
     const [level] = await childrenOf(rack.locationId as number);
     const [cell] = await childrenOf(Number(level.location_id));
     await stock(Number(cell.location_id), 0);
 
+    await removeLocation(rack.locationId as number, 204);
+
+    expect(await prisma.location.count({ where: { ...branch, is_deleted: true, is_active: false } })).toBe(1 + 2 + 6);
+    expect(await list(warehouseId, { parentLocationId: String(zone.locationId) })).toEqual([]);
+    const again = await buildRack(zone.locationId, 1, 1, 201);
+    expect([rack.locationCode, again.locationCode]).toEqual([`${zone.locationCode}-R001`, `${zone.locationCode}-R002`]);
+  });
+
+  it('⛔ 지운 위치는 없는 위치다 — 다시 지우기·켜기·고치기는 404, 그 밑에 만들기는 400', async () => {
+    const zone = await create();
+    await removeLocation(zone.locationId, 204);
+
+    await removeLocation(zone.locationId, 404);
+    await transition(zone.locationId, 'activate', 404);
+    await update(zone.locationId, {}, 404);
+    const rejected = await send({ parentLocationId: zone.locationId }, 400);
+    expect(rejected.errors).toEqual([expect.objectContaining({ field: 'parentLocationId', code: 'INVALID' })]);
+  });
+
+  it('⛔ 가지 안의 하나라도 재고가 있으면 지우지 않는다 — 400 STATE_LOCKED · 하나도 안 지운다 · 서버가 만든 자리도 400', async () => {
+    const zone = await create();
+    const rack = await buildRack(zone.locationId, 1, 2, 201);
+    const [level] = await childrenOf(rack.locationId as number);
+    const [cell] = await childrenOf(Number(level.location_id));
+    await stock(Number(cell.location_id), 1);
+
     const rejected = await removeLocation(zone.locationId, 400);
 
     expect(rejected.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED' })]);
-    expect(await prisma.location.count({ where: { warehouse_id: warehouseId, location_code: { startsWith: zone.locationCode } } })).toBe(5);
+    expect(await prisma.location.count({
+      where: { warehouse_id: warehouseId, location_code: { startsWith: zone.locationCode }, is_deleted: false, is_active: true },
+    })).toBe(5);
     const staging = await prisma.location.findFirstOrThrow({
       where: { warehouse_id: warehouseId, system_role_code: 'PUTAWAY_STAGING' },
       select: { location_id: true },
@@ -328,13 +344,14 @@ describe('위치 계층 (e2e)', () => {
     expect(unknown.errors).toEqual([expect.objectContaining({ field: 'itemIds', code: 'INVALID' })]);
   });
 
-  it('⭐ 품목 제한이 걸린 안 쓰인 위치도 지워진다 — 제한도 함께 지운다', async () => {
+  it('⭐ 지정 품목이 걸린 위치도 지워진다 — 그 품목의 위치 목록에서도 빠진다', async () => {
     const zone = await create();
-    await restrict(zone.locationId, await itemIds(), 200);
+    const [one] = await itemIds();
+    await restrict(zone.locationId, [one], 200);
 
     await removeLocation(zone.locationId, 204);
 
-    expect(await prisma.location_item.count({ where: { location_id: zone.locationId } })).toBe(0);
+    expect((await list(warehouseId, { itemId: String(one) })).map((row) => row.locationId)).not.toContain(zone.locationId);
   });
 
   it('⭐ 끄면 밑의 위치도 함께 꺼지고, 켜면 함께 켜진다', async () => {

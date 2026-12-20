@@ -297,12 +297,12 @@ export class LocationService {
       }
       seen.add(current);
 
-      const row: { warehouse_id: bigint; parent_location_id: bigint | null } | null =
+      const row: { warehouse_id: bigint; parent_location_id: bigint | null; is_deleted: boolean } | null =
         await this.prisma.location.findUnique({
           where: { location_id: current },
-          select: { warehouse_id: true, parent_location_id: true },
+          select: { warehouse_id: true, parent_location_id: true, is_deleted: true },
         });
-      if (row === null) throw parentError('없는 위치입니다.');
+      if (row === null || row.is_deleted) throw parentError('없는 위치입니다.');
       if (Number(row.warehouse_id) !== warehouseId) throw parentError('다른 창고의 위치입니다.');
 
       current = row.parent_location_id === null ? null : Number(row.parent_location_id);
@@ -326,9 +326,9 @@ export class LocationService {
     if (count > 0) return;
     const exists = await this.prisma.location.findUnique({
       where: { location_id: locationId },
-      select: { location_id: true },
+      select: { is_deleted: true },
     });
-    if (!exists) throw new NotFoundException('없는 위치입니다.');
+    if (!exists || exists.is_deleted) throw new NotFoundException('없는 위치입니다.');
     assertUpdated(0);
   }
 }

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { OutboxService } from '../outbox';
 import { lockBalancesInOrder } from './balance-lock';
 import { enqueueStockSend } from './erp-stock-send';
+import { assertNotDeleted } from './deleted-location';
 import { assertLeafDestinations } from './leaf-location';
 import { assertAllowedItems } from './location-item';
 import { PostingEndpoint, PostingInput, PostingLine, PostingResult } from './posting.types';
@@ -75,6 +76,7 @@ export async function postReceipts(tx: Tx, outbox: OutboxService, inputs: readon
 
   const at = fresh.flatMap((input) => input.lines.map(() => input.occurredAt));
   const after = await receive(tx, receipts.map((line, i) => ({ line, org: orgOf(line), at: at[i] })));
+  await assertNotDeleted(tx, receipts);
   let index = 0;
   await tx.inventory_transaction_line.createMany({
     data: fresh.flatMap((input) => (input.lines as Receipt[]).map((line, lineIndex) => ({
