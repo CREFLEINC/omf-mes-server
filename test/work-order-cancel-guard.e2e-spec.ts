@@ -103,7 +103,7 @@ describe('W/O 취소 막힘 (e2e)', () => {
     expect(await workOrder(workOrderId)).toMatchObject({ status_code: 'CANCELLED', cancellation_reason_code: 'PLAN_CHANGE' });
   });
 
-  it('관리웹 수동 실적이 있는 배포 W/O 는 400 STATE_LOCKED 이고 그대로 남는다', async () => {
+  it('작업 시작 없이 수동 실적만 올린 W/O 는 400 STATE_LOCKED 이고 그대로 남는다', async () => {
     const workOrderId = await releasedWorkOrder();
     await fx.result(workOrderId, 120);
 
@@ -112,6 +112,21 @@ describe('W/O 취소 막힘 (e2e)', () => {
     expect(body.errors[0]).toMatchObject({
       scope: 'screen', code: 'STATE_LOCKED', message: '실적이 있어 작업지시를 취소할 수 없습니다. 마감으로 끝내세요.',
     });
-    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+    expect((await workOrder(workOrderId)).status_code).toBe('IN_PROGRESS');
+  });
+
+  it('작업을 시작해 실적을 올린 W/O 는 «작업을 시작한» 문구로 막는다', async () => {
+    const workOrderId = await releasedWorkOrder();
+    await fx.result(workOrderId, 120);
+    const terminal = await prisma.terminal.create({ data: {
+      terminal_code: `${PREFIX}-T${++seq}`, terminal_type_code: 'POP', plant_id: fx.ids.p1, status_code: 'RUNNING',
+    } });
+    await prisma.work_session.create({ data: {
+      work_order_id: workOrderId, session_no: 1, terminal_id: terminal.terminal_id, started_at: new Date(), ended_at: new Date(), status_code: 'ENDED', idempotency_key: `${PREFIX}-WS${seq}`,
+    } });
+
+    const { body } = await cancel(workOrderId, 400);
+
+    expect(body.errors[0].message).toBe('작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.');
   });
 });

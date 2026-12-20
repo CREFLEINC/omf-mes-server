@@ -293,6 +293,8 @@ export class MaterialIssueFixture {
       production_result_no: `${this.prefix}-PR-${key.slice(0, 8)}`, work_order_id: workOrderId, result_sequence: 1, good_qty: goodQty, uom_id: this.ids.uom,
       result_source_code: 'MANUAL', occurred_at: new Date(), worker_id: worker.worker_id, status_code: 'CONFIRMED', idempotency_key: `${this.prefix}-${key}`,
     } });
+    // API 와 같게 — 작업 시작 없이 올린 첫 실적은 배포 W/O 를 진행 중으로 옮긴다.
+    await p.work_order.updateMany({ where: { work_order_id: workOrderId, status_code: 'RELEASED' }, data: { status_code: 'IN_PROGRESS', version_no: { increment: 1 } } });
     return row.production_result_id;
   }
 

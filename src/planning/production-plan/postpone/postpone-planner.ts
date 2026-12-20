@@ -7,7 +7,7 @@ import { toDateString } from '../../../common/master';
 import { addDays, daysBetween } from '../../../core/calendar/working-day';
 import { CONSUMPTION_STATUS } from '../../../production/material-consumption/material-consumption.constants';
 import { CONSUMPTION_TYPE_CANCEL } from '../../../core/lot/counted-consumption';
-import { workOrdersWithResults } from '../../../production/work-order/live-inputs';
+import { startedByResultOnly, workOrdersWithResults } from '../../../production/work-order/live-inputs';
 import { isPlanCancelled } from '../plan-quantity';
 import { findSlotOccupant, LINE_SHIFT_OCCUPIED, slotKey, slotMessage } from '../plan-slot';
 import { localDate, timeOfColumn } from '../plan-window';
@@ -162,10 +162,12 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
 /** 제자리에 둘 계획과 까닭 — 작업을 시작한 W/O 가 있거나, 배포된 W/O 에 취소하지 않은 투입이나 실적이 있다. */
 async function stayReasons(client: Prisma.TransactionClient, plans: readonly PlanRow[]): Promise<Map<bigint, PostponeStay['reasonCode']>> {
   const reasons = new Map<bigint, PostponeStay['reasonCode']>();
+  const byResult = await startedByResultOnly(client, plans.flatMap((plan) => plan.work_order.map((work) => work.work_order_id)));
   for (const plan of plans) {
-    if (plan.work_order.some((work) => !NOT_STARTED.includes(work.status_code))) reasons.set(plan.production_plan_id, 'WORK_STARTED');
+    if (plan.work_order.some((work) => !NOT_STARTED.includes(work.status_code) && !byResult.has(work.work_order_id))) reasons.set(plan.production_plan_id, 'WORK_STARTED');
   }
-  const released = plans.flatMap((plan) => plan.work_order.filter((work) => work.status_code === 'RELEASED').map((work) => ({ plan, work })));
+  const released = plans.flatMap((plan) => plan.work_order
+    .filter((work) => work.status_code === 'RELEASED' || byResult.has(work.work_order_id)).map((work) => ({ plan, work })));
   if (released.length === 0) return reasons;
   const ids = released.map(({ work }) => work.work_order_id);
   const inputs = await client.material_consumption.groupBy({

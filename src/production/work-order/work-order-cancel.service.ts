@@ -8,7 +8,7 @@ import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
-import { hasLiveInputs, workOrdersWithResults } from './live-inputs';
+import { hasLiveInputs, startedByResultOnly, workOrdersWithResults } from './live-inputs';
 import { keepsReworkSourceLot } from './rework-source-lot';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
@@ -129,7 +129,8 @@ export class WorkOrderCancelService {
  */
 async function assertNotStarted(tx: Tx, workOrderId: number, status: string): Promise<void> {
   const id = BigInt(workOrderId);
-  const message = STARTED.includes(status) ? '작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.'
+  const started = STARTED.includes(status) && !(await startedByResultOnly(tx, [id])).has(id);
+  const message = started ? '작업을 시작한 작업지시는 취소할 수 없습니다. 작업 시작을 취소하거나 마감하세요.'
     : await hasLiveInputs(tx, [id]) ? '투입한 자재가 있어 작업지시를 취소할 수 없습니다. 투입을 먼저 취소하세요.'
     : (await workOrdersWithResults(tx, [id])).size > 0 && !await keepsReworkSourceLot(tx, id) ? '실적이 있어 작업지시를 취소할 수 없습니다. 마감으로 끝내세요.'
     : null;
