@@ -46,6 +46,7 @@ type Tx = Prisma.TransactionClient;
 /**
  * 마지막 승인과 «같은 트랜잭션»에서 대상 문서를 처리하는 후처리. 처리가 던지면 승인도 되돌아간다.
  * (결재 종류, 대상 유형)마다 하나 — 대상 도메인이 자기 모듈 시작 때 등록한다(코어는 대상 표를 모른다).
+ * 반려 후처리도 같은 모양·같은 규칙이다.
  * 대상 유형까지 보는 것은 한 결재선을 두 대상이 나눠 쓰기 때문이다 — 재고 직접 등록 한 건과 엑셀 묶음(omf-all-around#495).
  */
 export type FinalApprovalHandler = (tx: Tx, targetId: bigint, actorUserId: bigint, decidedAt: Date) => Promise<void>;
@@ -71,12 +72,20 @@ function badRequest(code: string, message: string): ContractException {
 @Injectable()
 export class ApprovalService {
   private readonly finalApprovalHandlers = new Map<string, FinalApprovalHandler>();
+  private readonly rejectionHandlers = new Map<string, FinalApprovalHandler>();
 
   /** 마지막 승인 후처리를 등록한다. 같은 (종류, 대상 유형)을 두 번 등록하면 앞의 것을 덮지 않고 던진다. */
   onFinalApproval(approvalTypeCode: string, targetTypeCode: string, handler: FinalApprovalHandler): void {
     const key = handlerKey(approvalTypeCode, targetTypeCode);
     if (this.finalApprovalHandlers.has(key)) throw new Error(`마지막 승인 후처리가 이미 있다: ${key}`);
     this.finalApprovalHandlers.set(key, handler);
+  }
+
+  /** 반려 후처리를 등록한다 — 반려된 요청이 대상 문서를 잠근 채 두지 않게 한다(물류 문서 취소). */
+  onRejected(approvalTypeCode: string, targetTypeCode: string, handler: FinalApprovalHandler): void {
+    const key = handlerKey(approvalTypeCode, targetTypeCode);
+    if (this.rejectionHandlers.has(key)) throw new Error(`반려 후처리가 이미 있다: ${key}`);
+    this.rejectionHandlers.set(key, handler);
   }
 
   constructor(
@@ -329,8 +338,9 @@ export class ApprovalService {
       data: { version_no: { increment: 1 }, ...(closes ? decided : {}) },
     });
     assertUpdated(updated.count);
-    if (closes && decisionCode === 'APPROVED') {
-      const handler = this.finalApprovalHandlers.get(handlerKey(request.approval_type_code, request.target_type_code));
+    if (closes) {
+      const handlers = decisionCode === 'APPROVED' ? this.finalApprovalHandlers : this.rejectionHandlers;
+      const handler = handlers.get(handlerKey(request.approval_type_code, request.target_type_code));
       await handler?.(tx, request.target_id, actorUserId, decidedAt);
     }
     // 중간 승인이면 다음 단계 결재자 차례가 됐다 — 마지막 승인·반려 뒤에는 더 알리지 않는다.
