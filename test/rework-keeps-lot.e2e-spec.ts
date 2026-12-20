@@ -112,6 +112,19 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect(await stocks()).toEqual(before);
   });
 
+  it('이 규칙 전에 배포돼 생산 LOT 이 있는 재작업 W/O 도 그 LOT 에 담지 않는다 — 담으면 같은 제품이 두 번 잡힌다', async () => {
+    const { workOrderId } = await released();
+    const own = await prisma.lot.create({ data: {
+      lot_no: `${fx.prefix}-${fx.run}-OWN${fx.next()}`, item_id: fx.ids.itemX, lot_type_code: 'PRODUCTION', plant_id: fx.ids.plant, initial_qty: 25,
+      uom_id: fx.ids.uom, source_type_code: 'WORK_ORDER', source_id: workOrderId, status_code: 'INSPECTION_PENDING', lifecycle_status_code: 'WAITING', work_order_lot_seq: 1,
+    } });
+
+    const { body } = await record(workOrderId, { goodQty: 25 }).expect(201);
+
+    expect(body.lotAllocations).toEqual([]);
+    expect(await prisma.production_result_lot_allocation.count({ where: { lot_id: own.lot_id } })).toBe(0);
+  });
+
   it('LOT 을 골라 보내면 400 이고 실적이 남지 않는다', async () => {
     const { workOrderId, lotId } = await released();
 

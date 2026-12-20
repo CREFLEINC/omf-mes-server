@@ -32,6 +32,7 @@ import {
   assertResultAccepted,
   assertSlots,
   resultQuantities,
+  VOIDED,
 } from './production-result-rules';
 import { ProductionResultView, RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
@@ -206,7 +207,7 @@ export class ProductionResultService {
   }
 
   private async commit(tx: Tx, prepared: PreparedResult): Promise<SplitResultView> {
-    const { body, context, allocations, occurredAt } = prepared;
+    const { body, context, occurredAt } = prepared;
     const locked = await lockWorkOrder(tx, body.workOrderId);
     // ⭐ 버전 대조가 상태 게이트보다 «먼저»다(형제 `:release`·`:close` 선례).
     assertVersion(locked, context.version);
@@ -214,10 +215,12 @@ export class ProductionResultService {
     // 최종 마감된 W/O 는 그 문구가 먼저다(피처 017 FR-012) — 최종 마감 전이라도 마감된 W/O 는 받지 않는다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
     assertNotClosed(locked.status_code);
-    if (await keepsReworkSourceLot(tx, BigInt(body.workOrderId))) {
-      if (allocations.length > 0) throw one(field('lotAllocations', ERROR_CODE.INVALID, REWORK_KEEPS_LOT));
+    const keepsSourceLot = await keepsReworkSourceLot(tx, BigInt(body.workOrderId));
+    if (keepsSourceLot) {
+      if (prepared.allocations.length > 0) throw one(field('lotAllocations', ERROR_CODE.INVALID, REWORK_KEEPS_LOT));
       await assertReworkResultQty(tx, { workOrderId: BigInt(body.workOrderId), uomId: BigInt(body.uomId), quantities: prepared.quantities });
     }
+    const allocations = keepsSourceLot ? [] : await this.allocationsOf(tx, prepared);
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
@@ -404,6 +407,24 @@ export class ProductionResultService {
         created_by: context.appUserId,
       },
     });
+  }
+
+  /**
+   * LOT 을 고르지 않은 양품은 생산 LOT 이 하나면 그 LOT 에 모두 담는다(사용자 결정 2026-12-20) — 아무 LOT 에도 담지 않으면 마감이 그 LOT 을
+   * 폐번해 양품을 입고할 길이 없다. 여럿이면 고르게 하고, 생산 LOT 이 없는 W/O 는 그대로 받는다. 일부만 담은 배분은 고치지 않는다.
+   */
+  private async allocationsOf(tx: Tx, prepared: PreparedResult): Promise<readonly ResultLotAllocation[]> {
+    const { body, allocations, quantities } = prepared;
+    if (allocations.length > 0 || quantities.good_qty === 0) return allocations;
+    const lots = await tx.lot.findMany({
+      where: {
+        source_type_code: WORK_ORDER_LOT_SOURCE, source_id: BigInt(body.workOrderId),
+        OR: [{ lifecycle_status_code: null }, { lifecycle_status_code: { not: VOIDED } }],
+      },
+      select: { lot_id: true }, take: 2,
+    });
+    if (lots.length > 1) throw one(field('lotAllocations', ERROR_CODE.REQUIRED, '양품을 담을 생산 LOT 을 골라 주세요.'));
+    return lots.map((lot) => ({ lotId: Number(lot.lot_id), allocatedQty: quantities.good_qty }));
   }
 
   /** 배분 대상만 읽는다 — 슬롯 축은 코어 상수(`WORK_ORDER_LOT_SOURCE`)를 그대로 쓴다. */

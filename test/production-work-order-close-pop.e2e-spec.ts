@@ -269,13 +269,14 @@ describe('POP 작업지시 마감 (e2e)', () => {
     it('강제 종료된 세션 id 를 실은 실적은 그대로 받는다 — 오프라인에 쌓인 실적을 잃지 않는다', async () => {
       const workOrderId = await workOrderWithLots('K');
       const session = await openSession(workOrderId, 'K', 'RUNNING');
+      const { lot_id: lotId } = await prisma.lot.findFirstOrThrow({ where: { source_type_code: 'WORK_ORDER', source_id: workOrderId, work_order_lot_seq: 1 } });
       await forceEnd(session, { reason: '관리자 종료' }).expect(200);
 
       const response = await asPop(request(app.getHttpServer()).post('/api/production/production-results'), open)
         .set('Idempotency-Key', randomUUID())
         .send({
           workOrderId: Number(workOrderId), workSessionId: Number(session), goodQty: 1, uomId: Number(ids.uom),
-          resultSourceCode: 'MANUAL', occurredAt: new Date().toISOString(),
+          resultSourceCode: 'MANUAL', occurredAt: new Date().toISOString(), lotAllocations: [{ lotId: Number(lotId), allocatedQty: 1 }],
         })
         .expect(201);
 
@@ -476,6 +477,7 @@ describe('POP 작업지시 마감 (e2e)', () => {
       `DELETE FROM production.work_session_event WHERE work_session_id IN (SELECT work_session_id FROM production.work_session WHERE work_order_id IN (${workOrders}))`,
       `DELETE FROM production.work_session_worker WHERE work_session_id IN (SELECT work_session_id FROM production.work_session WHERE work_order_id IN (${workOrders}))`,
       `DELETE FROM production.work_session WHERE work_order_id IN (${workOrders})`,
+      `DELETE FROM trace.lot_status_event WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}-%')`,
       `DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}-%'`,
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`,
     ]) {
