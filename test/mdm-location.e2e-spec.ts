@@ -179,6 +179,20 @@ describe('위치 마스터 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'parentLocationId', code: 'INVALID' });
   });
 
+  it('⛔ 사용 중지된 위치 밑에는 위치를 만들 수 없다', async () => {
+    const parent = await createLocation(`${PREFIX}-OFFP`);
+    await prisma.location.update({ where: { location_id: parent.id }, data: { is_active: false } });
+
+    const rejected = await request(app.getHttpServer())
+      .post('/api/mdm/locations')
+      .set('Cookie', cookie)
+      .set('Idempotency-Key', key())
+      .send({ ...body(`${PREFIX}-OFFC`), parentLocationId: parent.id })
+      .expect(400);
+
+    expect(rejected.body.errors[0]).toMatchObject({ field: 'parentLocationId', code: 'INVALID' });
+  });
+
   it('⭐ locationCode 는 정확 일치다 — 스캔한 코드로 한 건을 집는다', async () => {
     const zone = await createLocation(`${PREFIX}-SCAN`);
     await createLocation(`${PREFIX}-SCAN-2`, { parentLocationId: zone.id });
@@ -312,7 +326,7 @@ describe('위치 마스터 (e2e)', () => {
     expect(locked.body.errors).toEqual([expect.objectContaining({ field: 'locationName', code: 'STATE_LOCKED' })]);
   });
 
-  it('⛔ 적치 대기 자리는 끌 수 없다 · 창고 전체는 끈다', async () => {
+  it('⛔ 적치 대기 자리는 끌 수 없다 · 창고 전체는 다른 위치가 있을 때만 끈다 — 그 뒤 마지막 위치는 끄지도 지우지도 못한다', async () => {
     const id = await createWarehouse(`${PREFIX}-WH5`);
     const staging = await systemLocation(id, 'PUTAWAY_STAGING');
     const whole = await systemLocation(id, 'WAREHOUSE_WHOLE');
@@ -325,13 +339,20 @@ describe('위치 마스터 (e2e)', () => {
       .expect(400);
     expect(rejected.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
 
-    const off = await request(app.getHttpServer())
-      .post(`/api/mdm/locations/${whole}:deactivate`)
+    const turnOff = async (locationId: number) => request(app.getHttpServer())
+      .post(`/api/mdm/locations/${locationId}:deactivate`)
       .set('Cookie', cookie)
       .set('Idempotency-Key', key())
-      .set('If-Match', (await detailOf(whole)).etag)
-      .expect(200);
-    expect(off.body.isActive).toBe(false);
+      .set('If-Match', (await detailOf(locationId)).etag);
+    const last = { errors: [expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED', message: expect.stringContaining('하나도 남지 않습니다') })] };
+    expect(await turnOff(whole)).toMatchObject({ status: 400, body: last });
+
+    const zone = await createLocation(`${PREFIX}-LAST`, {}, id);
+    expect(await turnOff(whole)).toMatchObject({ status: 200, body: { isActive: false } });
+    expect(await turnOff(zone.id)).toMatchObject({ status: 400, body: last });
+    const removed = await request(app.getHttpServer()).delete(`/api/mdm/locations/${zone.id}`).set('Cookie', cookie).set('Idempotency-Key', key()).expect(400);
+    expect(removed.body).toMatchObject(last);
+    expect((await prisma.location.findUniqueOrThrow({ where: { location_id: zone.id } })).is_active).toBe(true);
   });
 
   it('⭐ 별칭은 사람이 만든 위치에도 붙는다 · 빈 글은 별칭 없음 · 글이 아니면 400', async () => {

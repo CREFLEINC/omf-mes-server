@@ -159,6 +159,17 @@ describe('입고 (e2e)', () => {
     });
   });
 
+  it('⛔ 사용 중지된 위치로는 못 잡는다', async () => {
+    const draft = await body();
+    const where = { location_id: draft.lines[0].destinationLocationId as number };
+    await prisma.location.update({ where, data: { is_active: false } });
+
+    const rejected = await post(draft).expect(400);
+    await prisma.location.update({ where, data: { is_active: true } });
+
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].destinationLocationId', code: 'INVALID' })]);
+  });
+
   it('⛔ LOT 의 품목이 아니면 400 이다 — 계보가 그 두 축으로 이어진다', async () => {
     const draft = await body();
     draft.lines[0].itemId = otherItemId;

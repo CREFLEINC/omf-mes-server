@@ -60,6 +60,15 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
   const autos = async (workOrderId: bigint) =>
     (await prisma.material_consumption.findMany({ where: { work_order_id: workOrderId }, orderBy: { material_consumption_id: 'asc' } }))
       .map((row) => [row.consumption_type_code, row.lot_id, row.input_qty.toNumber(), row.status_code]);
+  const correct = (resultId: number, goodQty: number) =>
+    fx.http().post(`/api/production/production-results/${resultId}:correct`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'ACTUAL_QTY_DIFF', goodQty });
+  const giveBack = (workOrderId: bigint, lotId: bigint, qty: number, destination: 'WAREHOUSE' | 'IN_PROCESS') =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'PRODUCTION_LOT_RETURN', lotId: Number(lotId), qty, destination }).expect(201);
+  /** 창고로 되돌린 것까지 그 LOT 의 재고 전부. */
+  const stockQty = async (lotId: bigint): Promise<number> =>
+    (await prisma.inventory_balance.findMany({ where: { lot_id: lotId } })).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0);
   const material = async (workOrderId: bigint) => (await fx.preview(workOrderId).expect(200)).body.materials[0];
 
   it('실적을 올리면 재공의 BOM 자재를 실적 수량만큼 먼저 만든 LOT 부터 빼고, 그 양으로 최종 마감된다', async () => {
@@ -145,9 +154,6 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
     const { workOrderId, product } = await consumer();
     const original = await fx.result(workOrderId, product, 8, AT(1)).expect(201);
     expect(await inProcessQty(lot)).toBe(2);
-    const correct = (resultId: number, goodQty: number) =>
-      fx.http().post(`/api/production/production-results/${resultId}:correct`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
-        .set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'ACTUAL_QTY_DIFF', goodQty });
 
     const down = await correct(original.body.productionResultId, 5).expect(201);
 
@@ -164,5 +170,61 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
     await correct(down.body.productionResultId, 9).expect(201);
     expect(await inProcessQty(lot)).toBe(1);
     expect((await autos(workOrderId)).slice(1)).toEqual([['IN_PROCESS_AUTO', lot, 5, 'RECORDED'], ['IN_PROCESS_AUTO', lot, 4, 'RECORDED']]);
+  });
+
+  it.each(['IN_PROCESS', 'WAREHOUSE'] as const)('남은 것을 되돌린 뒤(%s) 그만큼 실적을 줄여 정정하면 재고는 그대로이고 최종 마감된다', async (destination) => {
+    const lot = await inProcessLot(10);
+    const { workOrderId, product } = await consumer();
+    const original = await fx.result(workOrderId, product, 10, AT(1)).expect(201);
+    await giveBack(workOrderId, lot, 2, destination);
+
+    await correct(original.body.productionResultId, 8).expect(201);
+
+    expect(await stockQty(lot)).toBe(2);
+    expect(await autos(workOrderId)).toEqual([['IN_PROCESS_AUTO', lot, 10, 'RECORDED']]);
+    expect((await fx.close(workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
+    expect(await material(workOrderId)).toMatchObject({ expectedQty: 8, actualQty: 8, judgement: 'MATCH' });
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+  });
+
+  it('되돌린 양보다 실적을 더 줄이면 나머지만 재공으로 돌아온다', async () => {
+    const lot = await inProcessLot(10);
+    const { workOrderId, product } = await consumer();
+    const original = await fx.result(workOrderId, product, 10, AT(1)).expect(201);
+    await giveBack(workOrderId, lot, 2, 'IN_PROCESS');
+
+    await correct(original.body.productionResultId, 5).expect(201);
+
+    expect(await stockQty(lot)).toBe(5);
+    // 되돌림 2 는 투입 위에 서 있다 — 쓴 5 에 되돌린 2 를 더한 7 을 다시 뺀다.
+    expect(await autos(workOrderId)).toEqual([['IN_PROCESS_AUTO', lot, 10, 'CANCELLED'], ['IN_PROCESS_AUTO', lot, 7, 'RECORDED']]);
+    expect(await material(workOrderId)).toMatchObject({ actualQty: 5, judgement: 'MATCH' });
+  });
+
+  it('되돌린 뒤 실적을 더 올리면 되돌린 만큼도 다시 뺀다', async () => {
+    const lot = await inProcessLot(10);
+    const { workOrderId, product } = await consumer();
+    await fx.result(workOrderId, product, 8, AT(1)).expect(201);
+    await giveBack(workOrderId, lot, 3, 'IN_PROCESS');
+
+    await fx.result(workOrderId, product, 2, AT(2)).expect(201);
+
+    expect(await stockQty(lot)).toBe(0);
+    expect(await material(workOrderId)).toMatchObject({ actualQty: 10, judgement: 'MATCH' });
+  });
+
+  it('여러 LOT 에서 뺐어도 되돌린 LOT 의 투입은 되돌린 양보다 적어지지 않는다 — 만든 것보다 많은 재고가 서지 않는다', async () => {
+    const [first, second] = [await inProcessLot(5), await inProcessLot(5)];
+    const { workOrderId, product } = await consumer();
+    const original = await fx.result(workOrderId, product, 10, AT(1)).expect(201);
+    await giveBack(workOrderId, second, 3, 'IN_PROCESS');
+
+    await correct(original.body.productionResultId, 4).expect(201);
+
+    expect([await stockQty(first), await stockQty(second)]).toEqual([1, 5]);
+    expect((await autos(workOrderId)).filter((row) => row[3] === 'RECORDED')).toEqual([
+      ['IN_PROCESS_AUTO', first, 4, 'RECORDED'], ['IN_PROCESS_AUTO', second, 3, 'RECORDED'],
+    ]);
+    expect(await material(workOrderId)).toMatchObject({ actualQty: 4, judgement: 'MATCH' });
   });
 });

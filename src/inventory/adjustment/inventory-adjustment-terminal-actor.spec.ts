@@ -37,7 +37,7 @@ function fixture(options: { auditFails?: boolean; workerActive?: boolean; termin
     lot: { findMany: jest.fn().mockResolvedValue([]) },
     uom: { findMany: jest.fn().mockResolvedValue([{ uom_id: 31n }]) },
     location: { findMany: jest.fn().mockResolvedValue([{
-      location_id: 21n, warehouse_id: 41n,
+      location_id: 21n, warehouse_id: 41n, is_active: true,
       warehouse: { business_unit_id: 51n, plant_id: 61n, plant: { legal_entity_id: 81n } },
     }]) },
     inventory_count_line: { findMany: jest.fn().mockResolvedValue([]) },

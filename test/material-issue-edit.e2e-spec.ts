@@ -223,6 +223,9 @@ describe('출고 요청 수정·취소 (e2e)', () => {
       where: { material_issue_request_id: row.material_issue_request_id },
       data: { destination_location_id: a.locationId },
     });
+    await prisma.location.update({ where: { location_id: other.locationId }, data: { is_active: false } });
+    await put(row.material_issue_request_id, { versionNo: row.version_no, destinationLocationId: Number(other.locationId) }).expect(400);
+    await prisma.location.update({ where: { location_id: other.locationId }, data: { is_active: true } });
     await put(row.material_issue_request_id, {
       versionNo: row.version_no,
       sourceWarehouseId: Number(b.warehouseId),

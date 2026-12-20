@@ -275,10 +275,10 @@ export class EquipmentGroupService {
       if (locationId === undefined || locationId === null) continue;
       const location = await this.prisma.location.findUnique({
         where: { location_id: locationId },
-        select: { warehouse: { select: { plant_id: true, warehouse_type_code: true } } },
+        select: { is_active: true, warehouse: { select: { plant_id: true, warehouse_type_code: true } } },
       });
-      if (location === null || Number(location.warehouse.plant_id) !== plantId) {
-        throw locationError(field, '이 공장의 위치가 아닙니다.');
+      if (location === null || !location.is_active || Number(location.warehouse.plant_id) !== plantId) {
+        throw locationError(field, '이 공장의 쓸 수 있는 위치가 아닙니다.');
       }
       if (MATERIAL_STOCK_TYPES.includes(location.warehouse.warehouse_type_code)) {
         throw locationError(field, '자재·생산·재공창고 위치는 라인 기본 위치로 둘 수 없습니다.');
