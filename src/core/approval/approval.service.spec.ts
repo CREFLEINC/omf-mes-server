@@ -469,6 +469,21 @@ describe('ApprovalService', () => {
         .toThrow(/이미 있다/);
     });
 
+    it('반려 후처리는 반려 때만 · 같은 트랜잭션으로 부른다(물류 문서 취소 · 사용자 결정 2026-12-20)', async () => {
+      const withHook = new ApprovalService(new DocumentStateService(), NOTIFIER);
+      const calls: unknown[][] = [];
+      withHook.onRejected('GOODS_RECEIPT_CANCEL', 'GOODS_RECEIPT', async (t, targetId, actor) => { calls.push([t, targetId, actor]); });
+      const request = { status_code: 'PENDING', version_no: 3, approval_type_code: 'GOODS_RECEIPT_CANCEL', target_type_code: 'GOODS_RECEIPT', target_id: 11n };
+      const approved = fake({ request, steps: [pending(1, KIM)] });
+      const rejected = fake({ request, steps: [pending(1, KIM), pending(2, LEE)] });
+
+      await withHook.approve(approved.tx, REQUEST_ID, 3, KIM);
+      expect(calls).toHaveLength(0);
+      await withHook.reject(rejected.tx, REQUEST_ID, 3, KIM, '취소 안 함');
+      expect(calls).toEqual([[rejected.tx, 11n, KIM]]);
+      expect(() => withHook.onRejected('GOODS_RECEIPT_CANCEL', 'GOODS_RECEIPT', async () => undefined)).toThrow(/이미 있다/);
+    });
+
     it('같은 결재 종류라도 대상 유형이 다르면 그 대상의 후처리만 부른다 — 한 결재선을 등록 한 건 · 엑셀 묶음이 나눠 쓴다(#495)', async () => {
       const withHooks = new ApprovalService(new DocumentStateService(), NOTIFIER);
       const calls: string[] = [];

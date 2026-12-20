@@ -623,7 +623,8 @@ describe('DocumentStateService', () => {
       // +1 — 정정으로 현재 배분이 0 이 된 활성 슬롯의 마감 L2(실적 정정 POP 전환 · 사용자 2026-12-02).
       // +1 — 작업 시작 취소 IN_PROGRESS→RELEASED(omf-all-around#484).
       // +1 — 작업 시작 없이 올린 첫 실적 RELEASED→IN_PROGRESS(사용자 결정 2026-12-20).
-      expect(service.registered()).toHaveLength(77);
+      // +6 — 취소 요청이 반려된 입하·입고·출고를 요청 전 상태로 되돌리기 3×2(사용자 결정 2026-12-20).
+      expect(service.registered()).toHaveLength(83);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {

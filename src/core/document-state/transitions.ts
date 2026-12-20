@@ -1,11 +1,13 @@
 import { ActionName, Transition, TransitionRegistry } from './document-state.types';
 
+const APPROVAL_REJECT = 'POST /app/approval-requests/{approvalRequestId}:reject';
+
 /**
- * 물류 문서 취소 두 액션. 입하·입고·출고 세 표가 «글자 그대로 같은» 규칙을 쓴다 —
+ * 물류 문서 취소 액션. 입하·입고·출고 세 표가 «글자 그대로 같은» 규칙을 쓴다 —
  * 취소 주소가 유형 축 하나(`documentTypeCode`)라 표마다 갈릴 자리가 없다(I-5.md §6-1).
  *
- * ⛔ 되돌리는 전이를 만들지 않는다 — 반려 뒤 `CANCEL_REQUESTED` 를 되돌리는 오퍼레이션이
- *    계약에 없다(승인 9경로에 철회·취소 0건 · I-5.md §6-5 · 문의 033).
+ * 취소 요청이 반려되면 요청 전 상태로 돌아간다(사용자 결정 2026-12-20). 요청 전 상태는 표에 남지
+ * 않으므로 어느 쪽을 부를지는 원장 유무로 호출자가 고른다(`document-cancel.service.ts`).
  * ⛔ `transitionCode` 를 안 쓴다 — 이력 표가 없는 축이다(`trace.lot` 만 갖는 칸).
  */
 const DOCUMENT_CANCEL_ACTIONS: Record<ActionName, Transition> = {
@@ -19,6 +21,16 @@ const DOCUMENT_CANCEL_ACTIONS: Record<ActionName, Transition> = {
     from: ['CANCEL_REQUESTED'],
     to: 'CANCELLED',
     sourceOperation: 'POST /logistics/document-progress/{documentTypeCode}/{documentId}:cancel',
+  },
+  'document-cancel-revert-registered': {
+    from: ['CANCEL_REQUESTED'],
+    to: 'REGISTERED',
+    sourceOperation: APPROVAL_REJECT,
+  },
+  'document-cancel-revert-posted': {
+    from: ['CANCEL_REQUESTED'],
+    to: 'POSTED',
+    sourceOperation: APPROVAL_REJECT,
   },
 };
 
@@ -433,7 +445,7 @@ export const TRANSITIONS: TransitionRegistry = {
     'approval-reject': {
       from: ['PENDING'],
       to: 'REJECTED',
-      sourceOperation: 'POST /app/approval-requests/{approvalRequestId}:reject',
+      sourceOperation: APPROVAL_REJECT,
     },
   },
 
