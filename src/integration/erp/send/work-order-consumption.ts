@@ -33,12 +33,16 @@ export async function consumption(db: Pick<Db, 'work_order'>, workOrderId: bigin
  * 출고 때 소모를 보낸 W/O(사용자 결정 2026-12-14 「끝까지 옛 방식」) — 그 W/O 피킹 출고의 기타출고가 중계 행을 하나라도
  * 적었다. 배포 전에 출고 I01 이 나간 W/O 가 그렇고, 배포 틈에 옛 실행기가 보낸 W/O 도 그렇게 된다 — 이런 W/O 는
  * 출고 때 계속 보내고 최종 마감 때는 보내지 않는다. 나머지 W/O 는 최종 마감 때 실제 소모를 한 번 보낸다.
+ * ⛔ 피킹 라인 경로(`ISSUE_REQUEST_PATH`)로 찾지 않는다 — 출고를 취소하면 라인 연결이 끊겨(`issue-cancel-restore.ts`) 보낸 W/O 를 놓친다.
  */
 export async function sentPerIssue(db: Pick<Db, '$queryRaw'>, workOrderIds: readonly bigint[]): Promise<Set<bigint>> {
   if (workOrderIds.length === 0) return new Set();
   const rows = await db.$queryRaw<{ work_order_id: bigint }[]>`
     SELECT DISTINCT mir.work_order_id
-      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+      FROM logistics.goods_issue_line gil
+      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id AND gi.source_document_type_code = 'PICKING_ORDER'
+      JOIN logistics.picking_order po ON po.picking_order_id = gi.source_document_id AND po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST'
+      JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = po.source_document_id
       JOIN inventory.inventory_transaction_line itl ON itl.inventory_transaction_line_id = gil.inventory_transaction_line_id
       JOIN integration.integration_message m ON m.message_key = ${IF_OTHER_ISSUE + ':'} || itl.inventory_transaction_id::text
      WHERE mir.work_order_id = ANY(${[...new Set(workOrderIds)]}::bigint[]) AND mir.request_type_code = 'WORK_ORDER'

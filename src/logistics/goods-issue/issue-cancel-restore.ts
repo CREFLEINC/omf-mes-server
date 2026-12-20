@@ -2,13 +2,31 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { lockMaterialPick } from '../picking/material-pick-lock';
 
-/** 역전기가 잔액을 잠그기 전에 피킹 헤더 → 라인 → LOT 순서로 잠근다. */
+/** 끝난 W/O — 출고를 취소해도 그 요청·지시서를 다시 열지 않는다. 열면 닫아 줄 사람이 없다. */
+const ENDED_WORK_ORDER = ['CANCELLED', 'CLOSED'];
+
+/**
+ * 역전기가 잔액을 잠그기 전에 W/O → 요청 → 피킹 헤더 → 라인 → LOT 순서로 잠근다. W/O 취소·마감의 요청 정리
+ * (`settleWorkOrderRequests`)와 같은 순서이고, W/O 를 먼저 잡아야 그사이 끝난 W/O 의 요청을 다시 열지 않는다.
+ */
 export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, issueId: bigint): Promise<void> {
   const issue = await tx.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId }, select: { source_document_type_code: true, source_document_id: true } });
   if (issue.source_document_type_code !== 'PICKING_ORDER') return;
-  await tx.$queryRaw`SELECT picking_order_id FROM logistics.picking_order WHERE picking_order_id = ${issue.source_document_id} FOR UPDATE`;
-  const lines = await tx.$queryRaw<{ lot_id: bigint }[]>`SELECT lot_id FROM logistics.picking_line WHERE picking_order_id = ${issue.source_document_id} ORDER BY picking_line_id FOR NO KEY UPDATE`;
+  const orderId = issue.source_document_id;
+  const order = await tx.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId }, select: { source_document_type_code: true, source_document_id: true } });
+  if (order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST') {
+    const requestId = order.source_document_id;
+    await tx.$queryRaw`
+      SELECT work_order_id FROM production.work_order
+       WHERE work_order_id = (SELECT work_order_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId}) FOR SHARE`;
+    await tx.$queryRaw`SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId} FOR UPDATE`;
+  }
+  // 피킹은 라인을 잡은 채 새 라인을 넣어 헤더를 기다린다 — 헤더를 먼저 잡기 전에 피킹과 직렬화해야 교착하지 않는다.
+  await lockMaterialPick(tx, orderId);
+  await tx.$queryRaw`SELECT picking_order_id FROM logistics.picking_order WHERE picking_order_id = ${orderId} FOR UPDATE`;
+  const lines = await tx.$queryRaw<{ lot_id: bigint }[]>`SELECT lot_id FROM logistics.picking_line WHERE picking_order_id = ${orderId} ORDER BY picking_line_id FOR NO KEY UPDATE`;
   const issued = await tx.goods_issue_line.findMany({ where: { goods_issue_id: issueId }, select: { lot_id: true } });
   await lockLots(tx, [...lines, ...issued].map((line) => line.lot_id));
 }
@@ -24,8 +42,10 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
   // 전기 전 등록 전표 취소는 피킹/기출고를 변경하지 않는다.
   const ledger = await tx.inventory_transaction.findFirst({ where: { source_document_type_code: 'GOODS_ISSUE', source_document_id: issueId, reversal_of_transaction_id: null } });
   if (!ledger) return;
-  const [request] = await tx.$queryRaw<{ status_code: string; closed_at: Date | null }[]>`
-    SELECT status_code, closed_at FROM logistics.material_issue_request WHERE material_issue_request_id = ${order.source_document_id} FOR UPDATE`;
+  const request = await tx.material_issue_request.findUnique({
+    where: { material_issue_request_id: order.source_document_id },
+    select: { status_code: true, closed_at: true, work_order: { select: { status_code: true } } },
+  });
   if (!request) return;
   const grouped = new Map<bigint, typeof issue.goods_issue_line>();
   for (const line of issue.goods_issue_line) {
@@ -54,6 +74,8 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
       } });
     }
   }
+  // 돌아온 줄은 다시 집거나(다른 LOT 포함) 지울 수 있어야 한다 — 취소된 출고가 가리키면 「이미 출고에 쓴 줄」로 막힌다.
+  await tx.goods_issue_line.updateMany({ where: { goods_issue_id: issueId }, data: { picking_line_id: null } });
   // 승인 대기 중인 출고도 역전기 전이면 유효하다. 원장 존재/역전기 유무로 판정한다.
   const totals = await tx.$queryRaw<{ id: bigint; qty: Prisma.Decimal }[]>`
     SELECT rl.material_issue_request_line_id AS id, COALESCE(sum(gil.issue_qty) FILTER (WHERE gi.status_code IN ('POSTED','CANCEL_REQUESTED')
@@ -67,7 +89,8 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
   for (const row of totals) await tx.material_issue_request_line.update({ where: { material_issue_request_line_id: row.id }, data: { issued_qty: row.qty } });
   const needs = await tx.material_issue_request_line.count({ where: { material_issue_request_id: order.source_document_id, requested_qty: { gt: 0 } } });
   const remaining = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM logistics.material_issue_request_line WHERE material_issue_request_id = ${order.source_document_id} AND issued_qty < requested_qty`;
-  const reopen = request.closed_at === null && request.status_code !== 'CANCELLED' && needs > 0 && remaining[0].n > 0;
+  const ended = request.work_order !== null && ENDED_WORK_ORDER.includes(request.work_order.status_code);
+  const reopen = !ended && request.closed_at === null && request.status_code !== 'CANCELLED' && needs > 0 && remaining[0].n > 0;
   await tx.material_issue_request.update({ where: { material_issue_request_id: order.source_document_id }, data: {
     ...(reopen && request.status_code === 'POSTED' ? { status_code: 'REGISTERED' } : {}),
     version_no: { increment: 1 }, updated_by: BigInt(userId),
