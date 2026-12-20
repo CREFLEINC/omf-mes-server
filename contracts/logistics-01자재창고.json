@@ -29486,7 +29486,7 @@
       "items": {
        "$ref": "#/components/schemas/ShopfloorReceiptLineCreate"
       },
-      "description": "최소 1행"
+      "description": "그 출고의 라인 전건 — 빠진 라인이 있으면 400 LINE_REQUIRED. 받지 못한 라인도 receivedQty 0 과 차이 사유로 싣는다(한 출고는 한 번만 수령한다)."
      }
     },
     "x-internal-note": "⛔ 되살리기 잔여 — 호퍼 잔량 입력을 화면이 비활성으로 두고 계약에도 필드를 만들지 않은 것은 «담을 자리가 없어서»였고, 그 근거는 A-11 v4.6 이 철회했다(data-model-boundary.md). 되살리려면 계약 신설이 따르므로 별건으로 추적한다. ⭐ 근본 원인: mdm.equipment ↔ mdm.location 매핑 컬럼이 어느 방향으로도 없다(공유계약 §I-18 · omf-mes#81) — 후보 ① mdm.equipment.location_id 신설 ② mdm.location.equipment_id 신설. 물러난 수준 = Location 코드로만 지정."

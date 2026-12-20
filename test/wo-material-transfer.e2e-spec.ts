@@ -278,7 +278,7 @@ describe('W/O 자재 넘김 (e2e)', () => {
     // 배포가 세운 요청 200(아직 안 집음)에 출고한 10 이 더해진다. c 는 아직 집지 않은 요청 100 이 더 있다.
     const uomId = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: a.lot.lotId } })).uom_id;
     await prisma.material_issue_request.create({ data: {
-      issue_request_no: `WMT6-OPEN-${fx.wip.next()}`, work_order_id: c.workOrderId, status_code: 'REGISTERED', request_type_code: 'WORK_ORDER', source_warehouse_id: fx.ids.g,
+      issue_request_no: `WMT6-${fx.run}-OPEN-${fx.wip.next()}`, work_order_id: c.workOrderId, status_code: 'REGISTERED', request_type_code: 'WORK_ORDER', source_warehouse_id: fx.ids.g,
       material_issue_request_line: { create: [{ line_no: 1, item_id: a.lot.itemId, requested_qty: 100, uom_id: uomId }] },
     } });
     const planned = await fx.wip.plannedWorkOrder('x_10', 100);

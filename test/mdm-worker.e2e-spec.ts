@@ -84,7 +84,10 @@ describe('작업자 마스터 (e2e)', () => {
     plantId = plant.plant_id;
     // plant.business_unit_id 는 nullable 이다 — 작업자 쪽은 NOT NULL 이라 직접 집는다.
     businessUnitId = (await prisma.business_unit.findFirstOrThrow()).business_unit_id;
-    processId = Number((await prisma.process.findFirstOrThrow()).process_id);
+    const process = await prisma.process.create({
+      data: { plant_id: plantId, process_code: `${PREFIX}-PR`, process_name: '자격검사공정', process_type_code: 'MOLDING' },
+    });
+    processId = Number(process.process_id);
     const worker = await prisma.worker.create({
       data: {
         worker_no: `${PREFIX}-W1`,
@@ -305,6 +308,7 @@ describe('작업자 마스터 (e2e)', () => {
       where: { worker_id: { in: workers.map((w) => w.worker_id) } },
     });
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
+    await prisma.process.deleteMany({ where: { process_code: `${PREFIX}-PR` } });
     for (const id of [LOGIN_ID, NOPERM_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
       if (!target) continue;

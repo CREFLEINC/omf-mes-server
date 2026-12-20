@@ -278,7 +278,7 @@ describe('입고 줄·출하 줄 현황 (e2e)', () => {
       ids[key] = partner.partner_id;
     }
     const process = await ensure(prisma.process, { process_code: `${PREFIX}-PR` }, {
-      process_code: `${PREFIX}-PR`, process_name: '추적현황공정', process_type_code: 'MOLDING',
+      plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: '추적현황공정', process_type_code: 'MOLDING',
     });
     const routing = await ensure(prisma.routing, { routing_code: `${PREFIX}-RT` }, {
       item_id: ids.product, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE',

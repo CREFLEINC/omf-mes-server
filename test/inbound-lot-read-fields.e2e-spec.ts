@@ -285,6 +285,7 @@ describe('피처 005 S5b — 재고·LOT 조회의 입하 LOT 칸·조건 (e2e)'
       data: {
         lot_no: `${PREFIX}-FG1`, item_id: ids.product, lot_type_code: 'PRODUCTION', plant_id: ids.plant, initial_qty: 5, uom_id: ids.ea,
         source_type_code: 'WORK_ORDER', source_id: ids.workOrder, status_code: 'NORMAL',
+        completed_at: new Date(`${DAY}T08:30:00.000Z`),
       },
     });
     await postReceipt('PRODUCT', `${DAY}T09:00:00.000Z`, { itemId: Number(ids.product), lotId: Number(lot.lot_id), receiptQty: 5 });
