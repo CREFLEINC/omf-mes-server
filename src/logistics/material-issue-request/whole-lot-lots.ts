@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { PICKING_LINE_ISSUED_SQL } from '../../core/material-issue/issued-out';
 import { CompletionView, completionOf } from '../picking/whole-lot/completion-record';
 
 /** W-02-11 상세의 통째 요청 LOT 줄(피처 021 FR-021) — 줄 아래 LOT · 수량 · 위치 · 추천 외 · 출고됨. */
@@ -28,8 +29,7 @@ export async function wholeLotDetail(
 ): Promise<{ lots: Map<bigint, WholeLotRow[]>; completion: CompletionView | null }> {
   const rows = await db.$queryRaw<Row[]>`
     SELECT pl.material_issue_request_line_id, l.lot_no, loc.location_code, loc.alias_name, pl.picked_qty, pl.recommended,
-           COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-                      WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0) AS issued_qty
+           ${PICKING_LINE_ISSUED_SQL} AS issued_qty
       FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
       JOIN trace.lot l ON l.lot_id = pl.lot_id

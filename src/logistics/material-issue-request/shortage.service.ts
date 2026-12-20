@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStockUomTable, materialRequirements, operationComponentWhere, regrindOf, stockUomLines } from '../../core/bom';
+import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -75,7 +76,7 @@ export class MaterialIssueShortageService {
       SELECT gil.item_id AS item_id, SUM(gil.issue_qty) AS issued_qty
         FROM logistics.goods_issue_line gil
         JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-         AND gi.status_code = 'POSTED' AND gi.source_document_type_code = 'PICKING_ORDER'
+         AND ${ISSUED_OUT_SQL} AND gi.source_document_type_code = 'PICKING_ORDER'
         JOIN logistics.picking_order po ON po.picking_order_id = gi.source_document_id
          AND po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST'
         JOIN logistics.material_issue_request mir

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { pickBalances } from '../inventory-posting/reservation-qty';
+import { PICKING_LINE_ISSUED_SQL } from './issued-out';
 
 /**
  * 통째 지시서(피처 021)의 집은 줄을 되돌린다 — 잔액의 picked 와 줄의 picked 를 `picked_qty` 만큼 내린다(R-5 집기 취소 · R-9 닫힘).
@@ -67,9 +68,7 @@ export async function releasePickedLines(tx: Prisma.TransactionClient, lines: re
 export async function openWholeLotPicks(tx: Prisma.TransactionClient, requestId: bigint): Promise<PickedLine[]> {
   const rows = await tx.$queryRaw<PickedLine[]>`
     SELECT pl.picking_line_id, pl.item_id, pl.lot_id, pl.location_id, po.warehouse_id,
-           pl.picked_qty - COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
-             JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-            WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0) AS picked_qty
+           pl.picked_qty - ${PICKING_LINE_ISSUED_SQL} AS picked_qty
       FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
       JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = po.source_document_id

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { Prisma } from '@prisma/client';
 
+import { PICKING_LINE_ISSUED_SQL } from '../../../core/material-issue/issued-out';
 import { allocateStock } from '../../../core/picking';
 import { exhaustedItems } from './lot-balances';
 import { excessOf, hasPicking, itemNeeds, needItemOf } from './need';
@@ -89,9 +90,7 @@ export async function lotsPickedElsewhere(db: Prisma.TransactionClient, order: P
     SELECT DISTINCT pl.lot_id FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
      WHERE po.warehouse_id = ${order.warehouse_id} AND po.status_code = 'REGISTERED' AND po.picking_order_id <> ${order.picking_order_id}
-       AND pl.picked_qty > COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
-             JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-            WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0)`;
+       AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL}`;
   return rows.map((row) => row.lot_id);
 }
 

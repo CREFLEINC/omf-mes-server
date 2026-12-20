@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { PICKING_LINE_ISSUED_SQL } from '../../../core/material-issue/issued-out';
 import { transferCoverage } from '../../../core/material-issue/planned-stock';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL } from '../../../core/picking';
 
@@ -53,9 +54,7 @@ export async function ordersWithoutStock(db: Prisma.TransactionClient, rows: rea
        AND NOT EXISTS (SELECT 1 FROM logistics.picking_line pl
              JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
             WHERE pl.lot_id = b.lot_id AND po.status_code = 'REGISTERED'
-              AND pl.picked_qty > COALESCE((SELECT sum(gil.issue_qty) FROM logistics.goods_issue_line gil
-                    JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-                   WHERE gil.picking_line_id = pl.picking_line_id AND gi.status_code = 'POSTED'), 0))`;
+              AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL})`;
   const has = new Set(stocked.map((row) => `${row.warehouse_id}:${row.item_id}`));
   return new Set(idle
     .filter((row) => ![...(needed.get(row.source_document_id) ?? [])].some((itemId) => has.has(`${row.warehouse_id}:${itemId}`)))

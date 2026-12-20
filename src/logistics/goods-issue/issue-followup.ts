@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
+import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 
 /**
  * 출고 전기가 끝난 «뒤» 원천 전표를 정리한다 — 피킹 지시 닫기(P-14)와 요청 라인 기출고
@@ -18,7 +19,6 @@ const REQUEST_STATUS_COLUMN = 'logistics.material_issue_request.status_code';
 const REQUEST_CLOSE_ACTION = 'material-issue-request-issue';
 const SOURCE_PICKING_ORDER = 'PICKING_ORDER';
 const REGISTERED = 'REGISTERED';
-const POSTED = 'POSTED';
 
 export interface IssuedLine {
   /** 계약이 선택으로 둔 칸이라 비어 올 수 있다 — 비면 그 라인의 기출고는 안 오른다. */
@@ -194,12 +194,12 @@ async function closePickingOrder(
   });
   if (lines.length === 0) return;
 
-  // 누적 출고량은 **전기된 출고**만 센다 — 등록만 된 전표는 아직 나간 것이 아니다.
+  // 등록만 된 전표는 아직 나간 것이 아니다.
   const issued = await tx.goods_issue_line.groupBy({
     by: ['picking_line_id'],
     where: {
       picking_line_id: { in: lines.map((line) => line.picking_line_id) },
-      goods_issue: { status_code: POSTED },
+      ...ISSUED_OUT,
     },
     _sum: { issue_qty: true },
   });
