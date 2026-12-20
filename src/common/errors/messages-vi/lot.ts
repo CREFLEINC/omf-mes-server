@@ -109,4 +109,11 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   '아직 입하되지 않은 LOT입니다. (LOT {0})': 'LOT này chưa nhập hàng. (LOT {0})',
   '폐기된 LOT입니다.': 'LOT này đã hủy.',
   '폐기된 LOT입니다. (LOT {0})': 'LOT này đã hủy. (LOT {0})',
+
+  // 제품 LOT 분리 확인(M-04-05) — 화면 이름은 PDA 가 안내에 쓰는 「Xác nhận tách LOT」 이다
+  '없는 분리입니다.': 'Lần tách không tồn tại.',
+  '이 분리의 원래·새 LOT 라벨 두 장이 아닙니다.': 'Không phải hai nhãn LOT gốc và LOT mới của lần tách này.',
+  '이미 확인된 분리입니다. ({0})': 'Lần tách này đã được xác nhận. ({0})',
+  '분리 확인 전인 LOT 입니다. PDA 「LOT 분리 확인」에서 두 라벨을 먼저 스캔하세요.':
+    'LOT này đã tách nhưng chưa xác nhận. Hãy quét hai nhãn ở «Xác nhận tách LOT» trên PDA trước.',
 };

@@ -61,4 +61,8 @@ export const MAINTENANCE_VI: Readonly<Record<string, string>> = {
   '정수 14자리와 소수 6자리 안에서 보존돼야 합니다.': 'Phải nằm trong 14 chữ số phần nguyên và 6 chữ số thập phân.',
   '없는 툴 사용이력입니다.': 'Lịch sử sử dụng công cụ không tồn tại.',
   '사용이력 식별자 범위가 너무 큽니다.': 'Mã định danh lịch sử sử dụng vượt phạm vi cho phép.',
+
+  // 비가동 · 고장 등록의 번호
+  '번호 준비 뒤 대상의 공장이 바뀌었습니다. 다시 시도해 주세요.': 'Nhà máy của mục này đã thay đổi trong lúc cấp số. Hãy thử lại.',
+  '문서 번호를 매기지 못했습니다. 다시 시도해 주세요.': 'Không cấp được số chứng từ. Hãy thử lại.',
 };

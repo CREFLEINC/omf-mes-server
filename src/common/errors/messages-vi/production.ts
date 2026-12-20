@@ -136,4 +136,24 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '없는 설비입니다.': 'Thiết bị không tồn tại.',
   '없는 점검 이력입니다.': 'Lịch sử kiểm tra định kỳ không tồn tại.',
   'OVERRIDDEN 판정은 사유가 필요합니다.': 'Quyết định OVERRIDDEN cần có lý do.',
+
+  // 수리 투입 · 반출(M-02-02)
+  '없는 불량 기록입니다.': 'Bản ghi lỗi không tồn tại.',
+  '수리 수량은 0보다 커야 합니다.': 'Số lượng sửa chữa phải lớn hơn 0.',
+  '이 불량에 열린 수리 건이 이미 있습니다.': 'Lỗi này đang có lượt sửa chữa chưa lấy ra.',
+  '없는 수리 건입니다.': 'Lượt sửa chữa không tồn tại.',
+  '이미 반출된 수리 건입니다.': 'Lượt sửa chữa này đã được lấy ra rồi.',
+  '투입 시각보다 앞설 수 없습니다.': 'Không được sớm hơn thời điểm đưa vào.',
+
+  // 닫힌 공정 인계 · W/O 목록 조회
+  '공정 인계는 반제품 투입으로 바뀌었습니다.': 'Chuyển công đoạn đã đổi thành đưa bán thành phẩm vào.',
+  '마감 기간은 workHistory=true 와 함께 씁니다.': 'Khoảng thời gian đóng chỉ dùng cùng workHistory=true.',
+  '작업 이력은 정렬이 정해져 있습니다 — sort 를 빼세요.': 'Lịch sử làm việc có thứ tự cố định. Hãy bỏ sort.',
+  '작업 이력은 마감 기간이 필요합니다 — closedFrom 과 closedTo 를 함께 주세요.': 'Lịch sử làm việc cần khoảng thời gian đóng. Hãy gửi cả closedFrom và closedTo.',
+  '마감 기간은 시작보다 뒤여야 하고 92일을 넘을 수 없습니다.': 'Khoảng thời gian đóng phải kết thúc sau khi bắt đầu và không quá 92 ngày.',
+  '상태가 비어 있습니다. 상태를 하나 이상 고르거나 이 조건을 빼세요.': 'Chưa chọn trạng thái. Hãy chọn ít nhất một trạng thái hoặc bỏ điều kiện này.',
+  '달성률 정렬은 계획 시작 기간이 92일 이하일 때만 사용할 수 있습니다.':
+    'Chỉ sắp xếp được theo tỷ lệ đạt khi khoảng ngày bắt đầu kế hoạch không quá 92 ngày.',
+  '판정으로 거르려면 계획 시작 기간(92일 이하)을 정하거나, 마감·취소를 뺀 상태만 고르세요.':
+    'Muốn lọc theo đánh giá, hãy nhập khoảng ngày bắt đầu kế hoạch (tối đa 92 ngày) hoặc bỏ trạng thái đã đóng và đã hủy.',
 };

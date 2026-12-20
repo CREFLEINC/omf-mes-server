@@ -50,6 +50,12 @@ describe('베트남어 문구 표', () => {
     expect(values.filter((vi) => /[—–「」]|web quản lý|\bWIP\b/i.test(vi))).toEqual([]);
   });
 
+  it('표의 문장은 값을 채워도 모두 제 번역으로 나간다 — 짧은 틀(`{0} ({1})`)이 다른 문장을 가로채지 않는다', () => {
+    const filled = (text: string): string => text.replace(/\{(\d+)\}/g, 'v$1');
+
+    expect(entries.map(([ko]) => ko).filter((ko, index) => translateMessage(filled(ko), 'vi') !== filled(entries[index][1]))).toEqual([]);
+  });
+
   it('끼워 만든 거절 문구가 통째로 베트남어가 된다 — 표의 문장끼리 서로 가로채지 않는다', () => {
     const TAIL = '그 단말에서 작업을 종료하거나 관리웹에서 작업 세션을 강제 종료한 뒤 다시 마감하세요.';
     const composed = [
@@ -74,6 +80,15 @@ describe('베트남어 문구 표', () => {
       'LOT L-9: 남은 피킹분이 없습니다(아직 피킹하지 않았거나 이미 출하에 썼습니다). 모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 피킹하거나, 피킹된 LOT 으로 배분을 바꾸세요.',
       '2026-12-16 15:25에 토큰을 다시 받아 이 기기의 등록이 풀렸습니다(POP-ASM-001). 관리웹에서 새 토큰을 받아 이 기기에 다시 등록하세요.',
       '없는 설비(#24)로 조회했습니다. 이 단말의 설비는 IM-28(E-01-2605-002)입니다. POP 을 다시 시작하세요.',
+      '이미 입하된 LOT 입니다. (LOT L-1)',
+      '같은 공급사·품목에 입하 중인 입하 LOT 이 있습니다 — 먼저 마감하세요 (IL-9)',
+      '최종 마감된 입하 LOT 입니다 — 바꿀 수 없습니다. (L-1, L-2)',
+      '입하 중인 입하 LOT 만 공급사 LOT 번호를 바꿀 수 있습니다.',
+      '입하 중인 입하 LOT 만 해제할 수 있습니다.',
+      '실사한 뒤 재고가 10 → 7(으)로 바뀌어 실사 수량 7과 같아져 조정할 차이가 없어졌습니다. (0401-A · L-1)',
+      '실사한 뒤 재고가 10 → 7(으)로 바뀌어 실사 차이를 -2(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요. (0401-A)',
+      ...['보류', '대기', '불량', '폐기', '재고 없음'].map((reason) => `피킹할 수 없는 LOT 입니다(${reason}).`),
+      '정상이 아닌 LOT 은 생산 투입 출고할 수 없습니다(현재 상태: 검사 대기).',
     ];
 
     const translated = composed.map((message) => translateMessage(message, 'vi'));
@@ -92,6 +107,12 @@ describe('베트남어 문구 표', () => {
     expect(translated[16]).toBe('Lô xuất hàng đã xác nhận nên không thể yêu cầu hủy. Không có cách hủy xác nhận.');
     expect(translated[19]).toBe('Token đã được cấp lại lúc 2026-12-16 15:25 nên máy này đã bị hủy đăng ký (POP-ASM-001). Hãy lấy token mới trên Web quản trị rồi đăng ký máy lại.');
     expect(translated[17]).toBe('LOT này không có ở kho xuất của lệnh xuất hàng này. Kho đang có LOT: không có');
+    expect(translated[21]).toBe('LOT này đã nhập hàng rồi. (LOT L-1)');
+    expect(translated[24]).toBe('Chỉ đổi số LOT nhà cung cấp được khi LOT nhập hàng ở trạng thái «Đang nhập hàng».');
+    expect(translated[26]).toBe(
+      'Sau khi kiểm kê, tồn kho đã đổi từ 10 thành 7. Tồn kho đã bằng số lượng kiểm kê 7 nên không còn chênh lệch để điều chỉnh. (0401-A · L-1)',
+    );
+    expect(translated[28]).toBe('LOT này không lấy được (tạm giữ).');
   });
 
   it('조회 기간 안내는 날짜 이름과 번호 목록까지 베트남어가 된다', () => {
