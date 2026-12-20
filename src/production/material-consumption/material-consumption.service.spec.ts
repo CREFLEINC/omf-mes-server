@@ -137,7 +137,7 @@ function stub(options: StubOptions = {}) {
     lot: {
       findUnique: () =>
         Promise.resolve(
-          options.lot === undefined ? { item_id: BigInt(ITEM), status_code: 'NORMAL' } : options.lot,
+          options.lot === undefined ? { item_id: BigInt(ITEM), status_code: 'NORMAL', uom_id: BigInt(UOM) } : options.lot,
         ),
     },
     item: { count: () => Promise.resolve(1) },

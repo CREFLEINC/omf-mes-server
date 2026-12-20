@@ -92,7 +92,7 @@ describe('자재 투입 — 재생재가 신재를 대신한다 (e2e)', () => {
       .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
       .send({ workOrderId: Number(workOrderId), itemId: Number(regrind), lotId: Number(lot.lotId), inputQty: 10, uomId: Number(other.uom_id), occurredAt: AT(1) })
       .expect(400);
-    expect(res.body.errors[0]).toMatchObject({ field: 'uomId', message: '재생재는 재고 단위로 투입합니다.' });
+    expect(res.body.errors[0]).toMatchObject({ field: 'uomId', message: 'LOT 의 단위로 투입하세요.' });
   });
 
   it('⑤ BOM 자재가 아닌 품목의 「S」 품목은 여전히 자재 명세에 없는 품목이다', async () => {
