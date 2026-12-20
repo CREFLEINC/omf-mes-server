@@ -148,6 +148,20 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(await moveRows(workOrderId)).toEqual([]);
   });
 
+  it('현장 반납 30 을 창고가 받기 전에는 최종 마감이 막히고 송신도 없다 — 받은 뒤 최종 마감하면 230 이 아니라 200 을 보낸다', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const issued = await issueWithLedger(workOrderId, 230, AT(0, 10));
+    await fx.consume(workOrderId, issued.lot, 200, AT(1)).expect(201);
+    await produced(workOrderId, slots);
+    await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(issued.lot.lotId), qty: 30 }).expect(201);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(409);
+    expect(await prisma.integration_message.count({ where: { message_key: finalConsumptionKey(workOrderId) } })).toBe(0);
+    await fx.returnLot(issued.lot.lotId, 30, AT(4)).expect(201);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+    expect(shape(await finalRows(workOrderId))).toEqual([[`MW${workOrderId}-1`, `${PREFIX}-G`, itemA, '200', 'I01', ERP_ORDER]]);
+  });
+
   it('LOT 이 나간 창고(H)가 아닌 생산창고(G)로 반납한 20 은 최종 마감 때 재고이동 H → G(T01)로 보내고(같은 반납의 H 10 은 없음), I01 은 H 에서 200', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const [first, second] = [await fx.materialLot('A'), await fx.materialLot('A')];

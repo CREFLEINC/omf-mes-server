@@ -8,7 +8,7 @@ import {
   allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
 } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
-import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty } from './close-adjustment/close-adjustment-rules';
+import { ADJUSTMENT_KIND, inputUnconfirmed, reflectedReturn, remainingQty, returnNotReceived } from './close-adjustment/close-adjustment-rules';
 import { expectedConsumption, splitByRegrind } from './expected-consumption';
 import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
@@ -25,7 +25,7 @@ const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumptio
 const BACKFLUSH = 'BACKFLUSH';
 const ADMIN_CONFIRM = 'ADMIN_CONFIRM';
 
-/** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다. */
+/** 소모 대조(피처 020) — 품목 줄·LOT 재료·막힘. 막힘은 대조 대상 W/O 에서만 있다(반납 미수령은 연동 W/O 만 빼고 모두). */
 export interface FinalCloseReconcile {
   rows: ReconcileRow[];
   lots: ReconcileLot[];
@@ -125,7 +125,10 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   };
 }
 
-/** 품목 대조 줄과 막힘 — 막힘은 대조 대상 W/O 만(연동·020 전 W/O 는 대조하지 않는다). */
+/**
+ * 품목 대조 줄과 막힘 — 막힘은 대조 대상 W/O 만(연동·020 전 W/O 는 대조하지 않는다).
+ * 창고가 안 받은 반납은 대조하지 않는 W/O(재작업 등)도 막는다 — 그 W/O 도 ERP 소모를 최종 마감 때 보낸다.
+ */
 function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: IssuedLotFacts): FinalCloseReconcile {
   const lots: ReconcileLot[] = facts.lots.map((lot) => ({
     lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
@@ -133,7 +136,10 @@ function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: Issued
     transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut, purged: lot.tally.purged ?? ZERO,
   }));
   const rows = reconcileRows(expected, lots, RETURN_TOLERANCE_PCT);
-  return { rows, lots, blockers: facts.reconcileTarget ? reconcileBlockers(rows, lots) : [] };
+  const blockers = facts.reconcileTarget ? reconcileBlockers(rows, lots) : [];
+  const waiting = facts.trackingSystem ? [] : facts.lots.filter((lot) => returnNotReceived(lot.tally).greaterThan(0)).map((lot) => lot.lotNo);
+  if (waiting.length > 0) blockers.push({ code: 'RETURN_NOT_RECEIVED', lotNos: waiting });
+  return { rows, lots, blockers };
 }
 
 /** 채움(취소 안 된 것) — 등록 순서. 수량은 LOT 재고 단위다. */

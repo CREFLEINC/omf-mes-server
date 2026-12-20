@@ -119,7 +119,8 @@ describe('반납 입고 — 실적으로 쓴 양 (e2e)', () => {
     await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
     await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 20 }).expect(201);
-    expect((await fx.finalize(workOrderId)).status).toBe(200);
+    // 지금은 창고가 안 받은 반납이 있으면 최종 마감을 막는다 — 그 전에 이렇게 최종 마감된 W/O 를 흉내 낸다.
+    await fx.markFinalized(workOrderId);
     const returned = await receive([{ lotId: lot.lotId, returnQty: 20 }]).expect(201);
     expect(returned.body.lines[0]).toMatchObject({ attributionCode: 'NONE_FINALIZED', workOrderId: null });
     const again = await receive([{ lotId: lot.lotId, returnQty: 11 }]).expect(400);

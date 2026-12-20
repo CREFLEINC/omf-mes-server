@@ -16,6 +16,7 @@ const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const MISMATCH = '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.';
 const UNCONFIRMED = (lotNos: string) => `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos})`;
+const NOT_RECEIVED = (lotNos: string) => `창고가 아직 받지 않은 반납이 있습니다 — 창고에서 반납을 받거나 현장 반납을 취소한 뒤 최종 마감하세요. (${lotNos})`;
 
 describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
   let app: INestApplication;
@@ -84,7 +85,9 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     await adjust(wo.workOrderId, { kind: 'SCRAP', lotId: Number(a2.lotId), qty: 5, reason: '공정 중 오염' }).expect(201);
     const preview = await fx.preview(wo.workOrderId).expect(200);
     expect(preview.body.materials[0]).toMatchObject({ returnedQty: 15, scrappedQty: 5, actualQty: 200, diffQty: 0, judgement: 'MATCH' });
-    expect(preview.body.blockers).toEqual([]);
+    expect(preview.body.blockers).toEqual(['RETURN_NOT_RECEIVED']);
+    await fx.returnLot(a2.lotId, 15, AT(4)).expect(201);
+    expect((await fx.preview(wo.workOrderId).expect(200)).body.blockers).toEqual([]);
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
     expect(await fx.matches(wo.workOrderId)).toEqual([
       [wo.slots[0].lot_id, a1.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],
@@ -100,7 +103,7 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     expect((await fx.preview(wo.workOrderId).expect(200)).body.blockers).toEqual([]);
     await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(wo.lots[1].lotId), qty: 25 }).expect(201);
     const blocked = await fx.finalize(wo.workOrderId);
-    expect([blocked.status, blocked.body.meta.reasons]).toEqual([409, [{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -25, judgement: 'SHORTAGE' }] }]]);
+    expect([blocked.status, blocked.body.meta.reasons]).toEqual([409, [{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -25, judgement: 'SHORTAGE' }] }, { code: 'RETURN_NOT_RECEIVED', lotNos: [wo.lots[1].lotNo] }]]);
   });
 
   it('Q9·US6-5·US6-6·I-10·S6 A-LOT2 스캔 없음 → 409 INPUT_UNCONFIRMED(A-LOT2) → 투입 확인(사유) → 최종 마감, 계보는 출고 순서', async () => {
@@ -124,7 +127,9 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     const wo = await closedWorkOrder([{ qty: 120 }, { qty: 80, scan: false }]);
     await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(wo.lots[1].lotId), qty: 80 }).expect(201);
     const blocked = await fx.finalize(wo.workOrderId);
-    expect(blocked.body.meta.reasons).toEqual([{ code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -80, judgement: 'SHORTAGE' }] }]);
+    expect(blocked.body.meta.reasons).toEqual([
+      { code: 'CONSUMPTION_MISMATCH', items: [{ itemId: Number(fx.itemA), diffQty: -80, judgement: 'SHORTAGE' }] }, { code: 'RETURN_NOT_RECEIVED', lotNos: [wo.lots[1].lotNo] },
+    ]);
     expect((await fx.preview(wo.workOrderId).expect(200)).body.lots[0]).toMatchObject({ remainingQty: 0, inputRequired: false });
   });
 
@@ -203,9 +208,43 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     expect([paged.ids.length, paged.total]).toEqual([1, yes.total]);
   });
 
+  it('창고가 안 받은 반납(사용자 결정 2026-12-20) — 일부만 받으면 409 RETURN_NOT_RECEIVED(LOT 번호), 다 받거나 남은 현장 반납을 취소하면 풀린다', async () => {
+    const wo = await closedWorkOrder([{ qty: 230 }]);
+    const [lot] = wo.lots;
+    await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 20 }).expect(201);
+    const rest = await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 10 }).expect(201);
+    await fx.returnLot(lot.lotId, 20, AT(4)).expect(201);
+    const blocked = await fx.finalize(wo.workOrderId);
+    expect(blocked.status).toBe(409);
+    expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}:finalize', 409)(blocked.body)).toBe(true);
+    expect([blocked.body.code, blocked.body.message, blocked.body.meta])
+      .toEqual(['FINAL_CLOSE_BLOCKED', NOT_RECEIVED(lot.lotNo), { reasons: [{ code: 'RETURN_NOT_RECEIVED', lotNos: [lot.lotNo] }] }]);
+    // 현장 반납을 취소하면 반납 막힘은 없고, 그 10 이 남은 자재로 잡힌다(모자람이 아니라 남음이라 폐기·반납으로 맞춘다).
+    await fx.http().post(`/api/production/work-orders/${wo.workOrderId}/close-adjustments/${rest.body.adjustmentId}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).send().expect(200);
+    expect((await fx.preview(wo.workOrderId).expect(200)).body.blockers).toEqual(['CONSUMPTION_MISMATCH']);
+    await fx.returnLot(lot.lotId, 10, AT(5)).expect(201);
+    expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
+  });
+
+  it('창고가 안 받은 반납은 대조하지 않는 W/O(재작업 등)도 막고 「소모 불일치」 목록에 나온다', async () => {
+    const wo = await closedWorkOrder([{ qty: 220 }], { close: false });
+    await prisma.work_order.update({ where: { work_order_id: wo.workOrderId }, data: { consumption_reconcile: false } });
+    await adjust(wo.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(wo.lots[0].lotId), qty: 20 }).expect(201);
+    expect((await fx.close(wo.workOrderId)).status).toBe(200);
+    expect((await fx.finalize(wo.workOrderId)).body.meta.reasons).toEqual([{ code: 'RETURN_NOT_RECEIVED', lotNos: [wo.lots[0].lotNo] }]);
+    const listed = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
+      .query({ productionPlanId: Number(fx.wip.ids.planX), size: 200, consumptionMismatch: true }).expect(200);
+    const row = (listed.body.items as { workOrderId: number; consumptionBlockCode?: string }[]).find((item) => item.workOrderId === Number(wo.workOrderId));
+    expect(row?.consumptionBlockCode).toBe('RETURN_NOT_RECEIVED');
+    await fx.returnLot(wo.lots[0].lotId, 20, AT(4)).expect(201);
+    expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
+  });
+
   it('자재 반납 허용 10%(사용자 결정 2026-12-10) — 기대 200 이면 모자람 20 까지 판정 SHORTAGE 그대로 최종 마감되고, 21 은 409', async () => {
     const within = await closedWorkOrder([{ qty: 200 }]);
     await adjust(within.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(within.lots[0].lotId), qty: 20 }).expect(201);
+    await fx.returnLot(within.lots[0].lotId, 20, AT(4)).expect(201);
     const preview = await fx.preview(within.workOrderId).expect(200);
     expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
     expect(preview.body.blockers).toEqual([]);

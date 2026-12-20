@@ -104,7 +104,11 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     }
     await fx.http().post(`/api/production/work-orders/${surplus.workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'FIELD_RETURN', lotId: Number(surplus.lotId), qty: 20 }).expect(201);
+    // 창고가 아직 안 받은 반납이 있으면 건너뛴다 — 받으면 다음 날 최종 마감한다(사용자 결정 2026-12-20).
     await tick(addDays(surplus.day, 4));
+    expect(await finalRow(surplus.workOrderId)).toBeNull();
+    await fx.returnLot(surplus.lotId, 20).expect(201);
+    await tick(addDays(surplus.day, 5));
     expect(await finalRow(surplus.workOrderId)).toMatchObject({ method_code: 'AUTO' });
   });
 });

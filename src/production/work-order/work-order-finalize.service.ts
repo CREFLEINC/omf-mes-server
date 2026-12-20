@@ -107,6 +107,8 @@ export const BLOCKED_MESSAGES = {
   CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.',
   INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
     `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
+  RETURN_NOT_RECEIVED: (lotNos: readonly string[]) =>
+    `창고가 아직 받지 않은 반납이 있습니다 — 창고에서 반납을 받거나 현장 반납을 취소한 뒤 최종 마감하세요. (${lotNos.join(', ')})`,
   // 피처 018 FR-005 — 단위를 바꿀 수 없는 반제품 투입이 있으면 그 사실을 붙인다.
   WIP_INPUT_SHORTAGE: (shortage: string, unconvertible: boolean) => (unconvertible
     ? '반제품 투입 단위를 작업지시 단위로 바꿀 수 없습니다 — 단위 환산을 등록하거나 반제품 투입 확인으로 메운 뒤 최종 마감하세요.'
@@ -119,6 +121,7 @@ function reasonOf(blocker: ReconcileBlocker) {
     case 'CONSUMPTION_MISMATCH':
       return { code: blocker.code, items: blocker.items.map((item) => ({ itemId: Number(item.itemId), diffQty: item.diffQty === null ? null : item.diffQty.toNumber(), judgement: item.judgement })) };
     case 'INPUT_UNCONFIRMED':
+    case 'RETURN_NOT_RECEIVED':
       return { code: blocker.code, lotNos: blocker.lotNos };
     case 'WIP_INPUT_SHORTAGE':
       return {
@@ -132,6 +135,7 @@ function messageOf(blocker: ReconcileBlocker): string {
   switch (blocker.code) {
     case 'CONSUMPTION_MISMATCH': return BLOCKED_MESSAGES.CONSUMPTION_MISMATCH;
     case 'INPUT_UNCONFIRMED': return BLOCKED_MESSAGES.INPUT_UNCONFIRMED(blocker.lotNos);
+    case 'RETURN_NOT_RECEIVED': return BLOCKED_MESSAGES.RETURN_NOT_RECEIVED(blocker.lotNos);
     case 'WIP_INPUT_SHORTAGE': return BLOCKED_MESSAGES.WIP_INPUT_SHORTAGE(blocker.shortageQty.toString(), blocker.unconvertible);
   }
 }
