@@ -14,7 +14,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다':
     'Lệnh sản xuất này có từ trước bản cập nhật nên bán thành phẩm được tự động nối từ công đoạn trước khi chốt cuối',
   '자재 명세를 풀 계획이 없습니다(문의 040).': 'Không có kế hoạch sản xuất để xác định BOM (mục 040).',
-  '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.': 'LOT bán thành phẩm đưa vào thẳng thì đưa vào theo đơn vị của LOT đó.',
+  'LOT 의 단위로 투입하세요.': 'Hãy đưa vào theo đơn vị của LOT.',
   '자재 명세에 없는 품목입니다.': 'Mặt hàng này không có trong BOM.',
   '없는 품목입니다.': 'Mặt hàng không tồn tại.',
   '없는 단위입니다.': 'Đơn vị không tồn tại.',

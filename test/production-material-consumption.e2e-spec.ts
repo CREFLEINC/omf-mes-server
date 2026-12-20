@@ -301,6 +301,16 @@ describe('자재 투입 (e2e)', () => {
       expect(response.body.errors).toMatchObject([{ field: 'itemId', code: 'INVALID' }]);
     });
 
+    it('LOT 과 다른 단위면 400 INVALID uomId 이고 투입이 남지 않는다', async () => {
+      const other = await prisma.uom.findFirstOrThrow({ where: { uom_id: { not: BigInt(uomId) } } });
+      const before = await prisma.material_consumption.count({ where: { lot_id: BigInt(lotAId) } });
+
+      const response = await register(consumptionBody({ uomId: Number(other.uom_id) })).expect(400);
+
+      expect(response.body.errors).toMatchObject([{ field: 'uomId', code: 'INVALID', message: 'LOT 의 단위로 투입하세요.' }]);
+      expect(await prisma.material_consumption.count({ where: { lot_id: BigInt(lotAId) } })).toBe(before);
+    });
+
     it('lot.status_code 가 DEFECTIVE 면 400 INVALID', async () => {
       const response = await register(consumptionBody({ lotId: lotCId })).expect(400);
 

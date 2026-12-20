@@ -140,6 +140,18 @@ describe('반제품 투입 (피처 016, e2e)', () => {
     expect((await fx.getLot(s1.lotId).expect(200)).body.lot.wipRemainingQty).toBe(0);
   });
 
+  it('반제품 LOT 과 다른 단위는 400 uomId — 단위를 안 보고 빼면 남은 수량이 틀어진다', async () => {
+    const s1 = await semi();
+    const { workOrderId } = await fx.releasedWorkOrder('abc1_20', 100, 100);
+    const other = await prisma.uom.findFirstOrThrow({ where: { uom_id: { not: fx.ids.uom } } });
+
+    const response = await fx.consumeOnly(workOrderId, s1, 10, INPUT_AT).send({ uomId: Number(other.uom_id) }).expect(400);
+
+    expect(response.body.errors).toEqual([expect.objectContaining({ field: 'uomId', code: 'INVALID', message: 'LOT 의 단위로 투입하세요.' })]);
+    // 100 이 그대로 남아 있다.
+    await fx.consumeOnly(workOrderId, s1, 100, INPUT_AT).expect(201);
+  });
+
   it('US2-5·Q11·FR-011 — 남은 50 에 두 단말이 동시에 30·30 → 하나만 201, 하나는 409', async () => {
     const s1 = await semi('abc1_10', 50);
     const { workOrderId } = await fx.releasedWorkOrder('abc1_20', 100, 100);

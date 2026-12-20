@@ -200,10 +200,6 @@ export class MaterialConsumptionService {
       await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, localDate(occurredAt, plan.production_order.plant.timezone_code));
     }
     const { receivedByTransfer, inProcess } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
-    // 재공 수량은 LOT 단위로 센다 — 다른 단위의 투입 수량을 그대로 빼면 틀린 양이 빠진다.
-    if (inProcess && lot.uom_id !== BigInt(body.uomId)) {
-      throw one(field('uomId', ERROR_CODE.INVALID, '재공에서 바로 투입하는 LOT 은 그 LOT 의 단위로 투입합니다.'));
-    }
     return {
       workerId,
       bomComponentId: component?.bomComponentId ?? null,
@@ -234,7 +230,6 @@ export class MaterialConsumptionService {
         select: INPUT_LOT_SELECT,
       }),
       this.prisma.item.count({ where: { item_id: BigInt(body.itemId) } }),
-      // ⛔ `uom` 은 **존재만** 본다(I-10 R-7).
       this.prisma.uom.count({ where: { uom_id: BigInt(body.uomId) } }),
       // 안 온 선택 FK 는 조회를 건너뛰고 「통과」로 센다.
       body.enteredUomId === undefined ? 1 : this.prisma.uom.count({ where: { uom_id: BigInt(body.enteredUomId) } }),
@@ -258,6 +253,8 @@ export class MaterialConsumptionService {
     if (enteredUomCount === 0) errors.push(field('enteredUomId', ERROR_CODE.INVALID, '없는 단위입니다.'));
     const lotError = inputLotError(lot, BigInt(body.itemId));
     if (lotError !== null) errors.push(lotError);
+    // 남은 수량·투입 합은 단위를 보지 않고 LOT 단위로 센다 — 다른 단위를 받으면 틀린 양이 빠진다. 환산하지 않고 거절한다(사용자 결정 2026-12-20).
+    else if (uomCount > 0 && lot?.uom_id !== BigInt(body.uomId)) errors.push(field('uomId', ERROR_CODE.INVALID, 'LOT 의 단위로 투입하세요.'));
     // 세션은 존재 + **그 W/O 소속**까지 본다 — 읽는 김에 한 줄이고 나중에 푸는 쪽이 완화다(§3-2 ⓑ).
     assertBelongs('workSessionId', session, body.workOrderId, errors, '없는 작업 세션입니다.');
     // 러닝체인지는 같은 W/O 안에서 일어난다 — `P-02-11` R42(§3-14). 체인 중복은 안 본다.
