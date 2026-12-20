@@ -196,6 +196,7 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'POST /inventory/counts': ['W-01-07'],
   'POST /logistics/document-progress/{documentTypeCode}/{documentId}:cancel': ['W-01-13'],
   'POST /logistics/document-progress/{documentTypeCode}/{documentId}:request-cancel': ['W-01-13'],
+  'POST /logistics/document-progress/{documentTypeCode}/{documentId}:withdraw-cancel': ['W-01-13'],
   'POST /logistics/goods-issues': ['M-01-08', 'W-01-05', 'W-01-06', 'W-01-07'],
   'POST /logistics/goods-issues/{goodsIssueId}:post': ['W-01-06', 'W-01-07'],
   'POST /logistics/goods-issues/{goodsIssueId}:request-approval': ['W-01-06', 'W-01-07'],
