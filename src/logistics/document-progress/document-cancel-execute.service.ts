@@ -11,6 +11,8 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
 import { CancelEligibilityService } from './cancel-eligibility.service';
+import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
+import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
 import { cancelInboundReceipt } from './adapters/inbound-receipt-cancel.adapter';
 import { CancelableDocumentType, DocumentCancelService } from './document-cancel.service';
@@ -66,6 +68,7 @@ export class DocumentCancelExecuteService {
     const occurredAt = new Date();
 
     const done = await this.prisma.$transaction(async (tx) => {
+      if (typeCode === 'GOODS_ISSUE') await lockIssueDocumentLifecycle(tx, documentId);
       const locked = await this.requests.lockDocument(tx, typeCode, documentId);
       if (locked === undefined) throw new NotFoundException('없는 문서입니다.');
       // 값이 다르면 그 사이 누가 먼저 저장한 것이다(재로드로 풀린다).
@@ -100,6 +103,7 @@ export class DocumentCancelExecuteService {
         throw screenError(ERROR_CODE.SUCCESSOR_EXISTS, '후속 문서가 있어 취소할 수 없습니다.');
       }
 
+      if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       await this.writeCancellation(tx, typeCode, documentId, previous, appUserId, occurredAt);
 
       // ⭐ 유형별 갈림(§6-4) — 상태 전이 «앞»이다: 역처리가 400 `NEGATIVE_BALANCE` 면 상태도 안
@@ -118,6 +122,7 @@ export class DocumentCancelExecuteService {
       if (typeCode === 'GOODS_RECEIPT') await enqueueReceiptCancel(tx, this.outbox, documentId);
 
       await this.requests.applyStatus(tx, mapping, documentId, version, transition.to);
+      if (typeCode === 'GOODS_ISSUE') await restoreCancelledIssue(tx, documentId, appUserId);
       return { statusCode: transition.to, reversal };
     });
 

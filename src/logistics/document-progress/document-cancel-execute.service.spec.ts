@@ -75,7 +75,7 @@ function fake(seed: Seed = {}) {
     integration_message: {
       count: rec('integration_message.count', () => (seed.erpQueued === true ? 1 : 0)),
     },
-    goods_issue: writable('goods_issue'),
+    goods_issue: { ...writable('goods_issue'), findUnique: rec('goods_issue.findUnique', () => ({ source_document_type_code: 'GOODS_RECEIPT', source_document_id: 1n })), findUniqueOrThrow: rec('goods_issue.findUniqueOrThrow', () => ({ source_document_type_code: 'GOODS_RECEIPT', goods_issue_line: [] })) },
     putaway_task: writable('putaway_task'),
     lot: writable('lot'),
     document_cancellation: {

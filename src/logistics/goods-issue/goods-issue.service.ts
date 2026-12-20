@@ -27,6 +27,7 @@ import {
 } from './goods-issue-view';
 import { goodsIssueSummaries } from './goods-issue-summary';
 import { IssueDestination, resolveIssueDestination } from './issue-destination';
+import { lockIssueLifecycle, lockIssueDocumentLifecycle } from './issue-lifecycle-lock';
 import { createIssue } from './issue-create';
 import { finalizeIssue } from './issue-finalize';
 import { assertNoLiveDisposal } from './disposal-duplicate';
@@ -107,6 +108,7 @@ export class GoodsIssueService {
   ): Promise<{ detail: GoodsIssueDetail; versionNo: number }> {
     // ⭐ 도착지가 비고 자재 피킹 출고면 서버가 푼다(P-15) — 전표가 「어디로 갔는지」를 담아야
     //    `postImmediately` 경로와 `:post` 경로가 한 값을 본다.
+    await lockIssueLifecycle(tx, input.sourceDocumentTypeCode, BigInt(input.sourceDocumentId));
     const destination = await resolveIssueDestination(tx, input);
     if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION') await assertNoLiveDisposal(tx, input.sourceDocumentId);
     const { issue, lines } = await createIssue(tx, {
@@ -206,6 +208,7 @@ export class GoodsIssueService {
     assertPostRequest(input);
 
     return this.prisma.$transaction(async (tx) => {
+      await lockIssueDocumentLifecycle(tx, BigInt(goodsIssueId));
       // ⛔ 헤더를 먼저 «잠근다» — findUnique 로 읽으면 같은 순간의 두 `:post` 가 둘 다
       //    `REGISTERED` 를 보고 잔액을 두 번 깎는다(상태 잠금이 ③번째 겹이다 · §3-8).
       const [header] = await tx.$queryRaw<HeaderRow[]>`

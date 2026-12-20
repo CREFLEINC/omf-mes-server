@@ -1016,7 +1016,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         })),
       });
     }
-    const orderRow = await prisma.picking_order.findFirstOrThrow({ where: orderWhere, include: { picking_line: true } });
+    const orderRow = await prisma.picking_order.findFirstOrThrow({ where: orderWhere, include: { picking_line: { orderBy: { line_no: 'asc' } } } });
     // `:pick` 이 하는 일을 픽스처로 흉내 낸다 — 라인의 집은 양과 «잔액의 picked» 는 한 짝이다.
     // 잔액을 안 옮기면 출고의 피킹 소진이 0행을 만나 400 이 된다(`issue-posting.ts` R-4).
     // 생산 창고 공장이면 배정이 LOT 통째(피처 021)라 계획이 요청보다 클 수 있다 — 지금 규칙대로 요청만큼만 집는다.
