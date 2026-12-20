@@ -10,6 +10,7 @@ const ENDED_WORK_ORDER = ['CANCELLED', 'CLOSED'];
 /**
  * 역전기가 잔액을 잠그기 전에 W/O → 요청 → 피킹 헤더 → 라인 → LOT 순서로 잠근다. W/O 취소·마감의 요청 정리
  * (`settleWorkOrderRequests`)와 같은 순서이고, W/O 를 먼저 잡아야 그사이 끝난 W/O 의 요청을 다시 열지 않는다.
+ * W/O 는 투입 등록(`FOR SHARE`)과도 줄을 서게 `FOR NO KEY UPDATE` 로 잡는다.
  */
 export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, issueId: bigint): Promise<void> {
   const issue = await tx.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId }, select: { source_document_type_code: true, source_document_id: true } });
@@ -20,7 +21,7 @@ export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, is
     const requestId = order.source_document_id;
     await tx.$queryRaw`
       SELECT work_order_id FROM production.work_order
-       WHERE work_order_id = (SELECT work_order_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId}) FOR SHARE`;
+       WHERE work_order_id = (SELECT work_order_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId}) FOR NO KEY UPDATE`;
     await tx.$queryRaw`SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId} FOR UPDATE`;
   }
   // 피킹은 라인을 잡은 채 새 라인을 넣어 헤더를 기다린다 — 헤더를 먼저 잡기 전에 피킹과 직렬화해야 교착하지 않는다.
