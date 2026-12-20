@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
-import { IdempotencyService } from '../../common/idempotency';
+import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { InspectionRequestPlanService } from './inspection-request-plan.service';
 
@@ -22,6 +22,6 @@ export class InspectionRequestPlanController {
     @Body() body: { versionNo: number; inspectionPlanVersionId: number }) {
     const session = currentSession(request);
     if (session === undefined) throw new UnauthorizedException('로그인이 필요합니다.');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.plans.apply(tx, id, body, session.userId));
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.plans.apply(tx, id, body, session.userId), FAMILY_CONFLICT_CODE);
   }
 }

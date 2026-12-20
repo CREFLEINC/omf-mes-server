@@ -492,7 +492,9 @@ describe('LOT 추적 정방향·역방향 (e2e)', () => {
     ids.worker = (await ensure(prisma.worker, { worker_no: `${PREFIX}-W` }, {
       worker_no: `${PREFIX}-W`, worker_name: 'LOT추적작업자', business_unit_id: plant.business_unit_id, plant_id: plant.plant_id, status_code: 'ACTIVE',
     })).worker_id;
-    const process = await ensure(prisma.process, { process_code: `${PREFIX}-PR` }, { process_code: `${PREFIX}-PR`, process_name: 'LOT추적공정', process_type_code: 'MOLDING' });
+    const process = await ensure(prisma.process, { plant_id: plant.plant_id, process_code: `${PREFIX}-PR` }, {
+      plant_id: plant.plant_id, process_code: `${PREFIX}-PR`, process_name: 'LOT추적공정', process_type_code: 'MOLDING',
+    });
     const routing = await ensure(prisma.routing, { routing_code: `${PREFIX}-RT` }, { item_id: ids.product, routing_code: `${PREFIX}-RT`, routing_version: 1, status_code: 'ACTIVE' });
     ids.operation = (await ensure(prisma.routing_operation, { routing_id: routing.routing_id }, {
       routing_id: routing.routing_id, operation_seq: 10, process_id: process.process_id, operation_name: 'LOT추적작업',

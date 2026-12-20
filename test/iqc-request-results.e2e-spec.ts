@@ -290,6 +290,16 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     expect(await detail(legacy.requestId)).toMatchObject(legacyRow);
   });
 
+  it('의뢰에 걸린 기준이 아닌 항목의 측정값은 409 INVALID_STATE — 결과가 남지 않는다', async () => {
+    const iqc = await iqcLot(1);
+    const rejected = await post(resultBody(iqc.requestId, {
+      matchedLotIds: allLots(iqc),
+      measurements: [{ inspectionItemSpecId: Number(ids.otherSpec), sampleNo: 1, numericValue: 1, judgmentCode: 'ACCEPTED', measuredAt: `${DAY}T06:00:00.000Z` }],
+    })).expect(409);
+    expect(rejected.body).toMatchObject({ code: 'INVALID_STATE' });
+    expect(await resultCount(iqc.requestId)).toBe(0);
+  });
+
   it('US3-6 PUT 수정(수량·판정·매칭 갈아 끼움) → DELETE(측정·초안 불량·매칭 함께) — 이력 RESULT_ADDED·UPDATED·DELETED 전·후 요약', async () => {
     const iqc = await iqcLot(2);
     const [l1, l2] = iqc.lots.map((lot) => lot.lotId);
@@ -553,7 +563,9 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
       data: { item_code: `${PREFIX}-A`, item_name: '결과목록자재', name_vi: 'Vật tư kết quả', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: true },
     })).item_id;
     // 품목 전용 IQC 기준이 있어야 마감이 검사 요청(REQUESTED)을 세운다(#366(4e0ff033)) — 없으면 생략(SKIPPED).
-    await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
+    const itemPlan = await createItemInspectionPlan(prisma, ids.item, `${PREFIX}-IQC-A`);
+    const itemVersion = await prisma.inspection_plan_version.findFirstOrThrow({ where: { inspection_plan_id: itemPlan } });
+    ids.spec = await makeSpec(itemVersion.inspection_plan_version_id);
     ids.otherItem = (await prisma.item.create({
       data: { item_code: `${PREFIX}-X`, item_name: '결과목록기준용', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.ea, lot_controlled: true, inspection_required: false },
     })).item_id;
@@ -564,7 +576,7 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     })).defect_code_id;
     const reasonGroup = await prisma.code_group.findFirstOrThrow({ where: { group_code: 'REINSPECTION_REASON' } });
     await prisma.code_value.create({ data: { code_group_id: reasonGroup.code_group_id, code: REASON, code_name: REASON_NAME } });
-    // 측정치의 항목 FK 만 필요하다 — 이 품목의 IQC 요청이 이 기준을 집지 않게 다른 품목에 둔다.
+    // 의뢰에 걸린 기준이 «아닌» 항목 — 측정값으로 보내면 409 여야 한다.
     const plan = await prisma.inspection_plan.create({
       data: { inspection_plan_code: `${PREFIX}-PLAN`, inspection_plan_name: '결과목록기준', item_id: ids.otherItem, inspection_type_code: 'IQC' },
     });
@@ -572,8 +584,12 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
       data: { inspection_plan_id: plan.inspection_plan_id, plan_version: 1, effective_from: new Date('2026-01-01T00:00:00.000Z'),
         sampling_method_code: 'FULL', inspection_frequency_code: 'EVERY_LOT', status_code: 'DRAFT' },
     });
-    ids.spec = (await prisma.inspection_item_spec.create({
-      data: { inspection_plan_version_id: version.inspection_plan_version_id, sequence_no: 1, inspection_item_code: 'LEN', inspection_item_name: '길이', data_type_code: 'NUMERIC', uom_id: ids.ea },
+    ids.otherSpec = await makeSpec(version.inspection_plan_version_id);
+  }
+
+  async function makeSpec(versionId: bigint): Promise<bigint> {
+    return (await prisma.inspection_item_spec.create({
+      data: { inspection_plan_version_id: versionId, sequence_no: 1, inspection_item_code: 'LEN', inspection_item_name: '길이', data_type_code: 'NUMERIC', uom_id: ids.ea },
     })).inspection_item_spec_id;
   }
 

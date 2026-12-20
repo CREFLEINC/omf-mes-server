@@ -185,7 +185,8 @@ describe('계약 커버리지', () => {
     // 공장별 ERP 받기 · 보내기 설정 조회 · 저장(사용자 결정 2026-12-17): 710 → 712.
     // 계획 밀기 미리 보기(사용자 결정 2026-12-17): 712 → 713 · 밀기: 714.
     // XRF 재질별 한도 6 오퍼레이션(사용자 결정 2026-12-17): 714 → 720.
-    expect(registry.size).toBe(720);
+    // 대기 IQC 최신 기준 확인 · 적용 2 오퍼레이션(#1587): 720 → 722.
+    expect(registry.size).toBe(722);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
