@@ -16,6 +16,7 @@ const ZERO = new Prisma.Decimal(0);
  * 반납 등록이 LOT 을 잠근 «뒤» 그 LOT 들을 지금 가진 W/O(넘겼으면 보낸 W/O·받은 W/O 모두)마다 거는 자물쇠 — 다른 LOT 이라도 같은 W/O 의 품목 여지를 함께 쓴다.
  * LOT 이 잠겨 있어 가진 W/O 가 그사이 바뀌지 않는다(넘김도 LOT 을 잠근다). 행 잠금이 아니라 advisory 라 소모 조정·최종 마감의
  * W/O 행 잠금과 엇갈리지 않는다.
+ * W/O 행도 여기서 `FOR SHARE` 로 잡는다 — 출고 취소(`FOR NO KEY UPDATE`)가 끝난 뒤 판정이 출고를 다시 읽어야 취소된 출고에 반납이 붙지 않는다.
  */
 export async function lockReturnRooms(db: Db, lotIds: readonly bigint[]): Promise<void> {
   const holders = [...new Set([...latestWorkOrderIssues(await issueCandidates(db, lotIds)).values()].flatMap((issue) => holdingsOf(issue).map((h) => h.workOrderId)))]
@@ -23,6 +24,7 @@ export async function lockReturnRooms(db: Db, lotIds: readonly bigint[]): Promis
   for (const workOrderId of holders) {
     await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`material-return-room:${workOrderId}`}, 0))::text`;
   }
+  await db.$queryRaw`SELECT work_order_id FROM production.work_order WHERE work_order_id = ANY(${holders}::bigint[]) ORDER BY work_order_id FOR SHARE`;
 }
 
 /**

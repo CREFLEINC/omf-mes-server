@@ -4,12 +4,12 @@ import { Prisma } from '@prisma/client';
 import { ApprovalService } from '../../core/approval';
 import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
-import { ContractException, ERROR_CODE } from '../../common/errors';
+import { ContractException } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
 import { CancelEligibility, CancelEligibilityService } from './cancel-eligibility.service';
-import { MATERIAL_USE_MESSAGES } from './issue-material-use';
+import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './document-type-registry';
 import { siteToday } from '../../planning/routing/routing.service';
 
@@ -186,10 +186,10 @@ export class DocumentCancelService {
   }
 }
 
-/** 자재를 이미 써서 막혔을 때만 그 까닭을 문구로 낸다 — 취소 진행 중처럼 앞선 사유가 있으면 그 사유의 문구다. */
+/** 자재를 이미 썼거나 옮겨서 막혔을 때만 그 까닭을 문구로 낸다 — 취소 진행 중처럼 앞선 사유가 있으면 그 사유의 문구다. */
 function blockedByMaterialUse(verdict: CancelEligibility): string | undefined {
-  const code = verdict.materialUse === 'FINALIZED' ? ERROR_CODE.STATE_LOCKED : ERROR_CODE.SUCCESSOR_EXISTS;
-  return verdict.materialUse !== undefined && verdict.cancelBlockedReasonCode === code ? MATERIAL_USE_MESSAGES[verdict.materialUse] : undefined;
+  const use = verdict.materialUse;
+  return use !== undefined && verdict.cancelBlockedReasonCode === MATERIAL_USE_CODE[use] ? MATERIAL_USE_MESSAGES[use] : undefined;
 }
 
 /**

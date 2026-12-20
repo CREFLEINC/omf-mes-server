@@ -15,7 +15,7 @@ import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
 import { cancelInboundReceipt } from './adapters/inbound-receipt-cancel.adapter';
-import { MATERIAL_USE_MESSAGES } from './issue-material-use';
+import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
 import { CancelableDocumentType, DocumentCancelService } from './document-cancel.service';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES } from './document-type-registry';
 
@@ -93,7 +93,7 @@ export class DocumentCancelExecuteService {
       // 승인 판정이 후속 재판정 «앞»이다 — 승인 없이 부른 호출에 후속 사유를 알려 주지 않는다(§6-3).
       await this.approvals.assertApproved(tx, typeCode, documentId, `${typeCode}_CANCEL`);
 
-      // 판정보다 먼저 W/O 를 잠근다 — 판정과 역전기 사이에 투입·최종 마감이 끼어들지 못한다.
+      // 판정보다 먼저 W/O 를 잠근다 — 판정과 역전기 사이에 투입·반납·이관·최종 마감이 끼어들지 못한다.
       if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       // ⭐ J-8 재판정 — 승인 대기 중에 후속이 생겼을 수 있다. ⛔ `cancellable` 이 아니라
       //    `successorCount` 다: 나머지 사유 넷은 「지금 승인된 이 요청」자신을 가리킨다(§6-3).
@@ -101,8 +101,7 @@ export class DocumentCancelExecuteService {
       // 최종 마감된 입하 LOT 은 불변이다(R-24) — 승인이 있어도 되돌리지 않는다.
       if (finalizedLotNos !== undefined) throw inboundLotFinalized(finalizedLotNos);
       if (hasLocationlessReceipt) throw screenError(ERROR_CODE.STATE_LOCKED, '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.');
-      if (materialUse === 'FINALIZED') throw screenError(ERROR_CODE.STATE_LOCKED, MATERIAL_USE_MESSAGES.FINALIZED);
-      if (materialUse === 'CONSUMED') throw screenError(ERROR_CODE.SUCCESSOR_EXISTS, MATERIAL_USE_MESSAGES.CONSUMED);
+      if (materialUse !== undefined) throw screenError(MATERIAL_USE_CODE[materialUse], MATERIAL_USE_MESSAGES[materialUse]);
       if (successorCount > 0) {
         // 걸리면 흔적을 «아무것도» 안 남긴다 — 승인도 문서 상태도 그대로다(계약 J-8).
         throw screenError(ERROR_CODE.SUCCESSOR_EXISTS, '후속 문서가 있어 취소할 수 없습니다.');
