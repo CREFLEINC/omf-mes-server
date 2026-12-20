@@ -608,6 +608,100 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     expect(reversal.transaction_no).toBe(`${original.transaction_no}-R`);
   });
 
+  it('취소 요청이 반려되면 세 유형 모두 요청 전 상태로 돌아가고 다시 요청할 수 있다(사용자 결정 2026-12-20)', async () => {
+    const receipt = await receiveViaApi(100);
+    for (const [typeCode, id, before] of [
+      ['INBOUND_RECEIPT', (await insertInboundReceipt()).inboundReceiptId, 'REGISTERED'],
+      ['GOODS_RECEIPT', receipt.goodsReceiptId, 'POSTED'],
+      ['GOODS_ISSUE', (await insertGoodsIssue()).goodsIssueId, 'REGISTERED'],
+    ] as const) {
+      const { body } = await requestCancel(typeCode, id, 1).expect(202);
+      await decide(body.approvalRequestId as number, 'reject').expect(200);
+
+      const detail = await detailOf(typeCode, id);
+      expect(detail.progress).toMatchObject({ statusCode: before, cancellable: true });
+      expect(detail.progress.cancelApprovalRequestId ?? null).toBeNull();
+      expect(detail.steps.map((step: { stepCode: string }) => step.stepCode)).not.toContain('CANCEL_REQUESTED');
+      await requestCancel(typeCode, id, 3).expect(202);
+    }
+  });
+
+  it('승인이 끝나고 실행 전이면 cancelApprovalRequestId 가 남는다 — 화면이 이 번호로 [취소 실행]을 연다', async () => {
+    const { goodsReceiptId } = await receiveViaApi(100);
+    const approvalRequestId = await approveCancel('GOODS_RECEIPT', goodsReceiptId, 1);
+
+    expect((await detailOf('GOODS_RECEIPT', goodsReceiptId)).progress.cancelApprovalRequestId).toBe(approvalRequestId);
+    await callCancel('GOODS_RECEIPT', goodsReceiptId, 2).expect(200);
+    expect((await detailOf('GOODS_RECEIPT', goodsReceiptId)).progress.cancelApprovalRequestId ?? null).toBeNull();
+  });
+
+  it(':withdraw-cancel — 거두면 요청 전 상태로 돌아가고 결재는 회수로 끝난다 · 낡은 토큰 409 · 요청 중이 아니면 400', async () => {
+    const { goodsReceiptId } = await receiveViaApi(100);
+    await withdraw('GOODS_RECEIPT', goodsReceiptId, 1).expect(400).expect((res) => expect(res.body.errors[0].code).toBe('STATE_LOCKED'));
+    const { body } = await requestCancel('GOODS_RECEIPT', goodsReceiptId, 1).expect(202);
+    const approval = { approval_request_id: BigInt(body.approvalRequestId as number) };
+    await withdraw('GOODS_RECEIPT', goodsReceiptId, 1).expect(409);
+    expect((await prisma.approval_request.findUniqueOrThrow({ where: approval })).status_code).toBe('PENDING');
+
+    const done = await withdraw('GOODS_RECEIPT', goodsReceiptId, 2).expect(200);
+
+    expect(done.body).toEqual({ documentTypeCode: 'GOODS_RECEIPT', documentId: goodsReceiptId, statusCode: 'POSTED' });
+    expect((await prisma.approval_request.findUniqueOrThrow({ where: approval })).status_code).toBe('WITHDRAWN');
+    await decide(body.approvalRequestId as number, 'approve', 2).expect(400);
+  });
+
+  it(':withdraw-cancel — 승인 뒤 후속이 생겨 취소할 수 없는 입고도 풀리고, 지난 승인으로는 다시 취소하지 못한다', async () => {
+    const stuck = await receiveViaApi(100);
+    await approveCancel('GOODS_RECEIPT', stuck.goodsReceiptId, 1);
+    await issueViaApi(stuck.goodsReceiptId, stuck.lotId, 10);
+    await callCancel('GOODS_RECEIPT', stuck.goodsReceiptId, 2).expect(400);
+    await withdraw('GOODS_RECEIPT', stuck.goodsReceiptId, 2).expect(200);
+    expect((await detailOf('GOODS_RECEIPT', stuck.goodsReceiptId)).progress).toMatchObject({ statusCode: 'POSTED', cancelBlockedReasonCode: 'SUCCESSOR_EXISTS' });
+
+    const again = await receiveViaApi(100);
+    await approveCancel('GOODS_RECEIPT', again.goodsReceiptId, 1);
+    await withdraw('GOODS_RECEIPT', again.goodsReceiptId, 2).expect(200);
+    await requestCancel('GOODS_RECEIPT', again.goodsReceiptId, 3).expect(202);
+    const early = await callCancel('GOODS_RECEIPT', again.goodsReceiptId, 4).expect(400);
+    expect(early.body.errors[0].code).toBe('APPROVAL_IN_PROGRESS');
+  });
+
+  it(':withdraw-cancel — 결재가 진행 중이면 문서를 잠그지 않고 기다린다(결재는 요청 → 문서 순서로 잠근다)', async () => {
+    const { goodsReceiptId } = await receiveViaApi(100);
+    const { body } = await requestCancel('GOODS_RECEIPT', goodsReceiptId, 1).expect(202);
+    let pending: Promise<request.Response> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM app.approval_request WHERE approval_request_id = ${BigInt(body.approvalRequestId as number)} FOR UPDATE`;
+      pending = withdraw('GOODS_RECEIPT', goodsReceiptId, 2).then((res) => res);
+      for (let waiting = 0n; waiting === 0n; ) {
+        [{ waiting }] = await prisma.$queryRaw<{ waiting: bigint }[]>`
+          SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      }
+      await tx.$queryRaw`SELECT 1 FROM logistics.goods_receipt WHERE goods_receipt_id = ${BigInt(goodsReceiptId)} FOR UPDATE NOWAIT`;
+    });
+    expect((await pending)?.status).toBe(200);
+  });
+
+  it(':withdraw-cancel — 반려·취소 실행과 동시에 눌러도 하나만 되고 문서와 결재가 어긋나지 않는다', async () => {
+    for (let round = 0; round < 4; round += 1) {
+      const a = await receiveViaApi(100);
+      const { body } = await requestCancel('GOODS_RECEIPT', a.goodsReceiptId, 1).expect(202);
+      const rejecting = await Promise.all([withdraw('GOODS_RECEIPT', a.goodsReceiptId, 2), decide(body.approvalRequestId as number, 'reject')]);
+      expect(rejecting.map((res) => res.status).filter((status) => status === 200)).toHaveLength(1);
+      expect(Math.max(...rejecting.map((res) => res.status))).toBeLessThan(500);
+      expect((await detailOf('GOODS_RECEIPT', a.goodsReceiptId)).progress.statusCode).toBe('POSTED');
+
+      const b = await receiveViaApi(100);
+      const approvalRequestId = await approveCancel('GOODS_RECEIPT', b.goodsReceiptId, 1);
+      const [withdrawn, cancelled] = await Promise.all([withdraw('GOODS_RECEIPT', b.goodsReceiptId, 2), callCancel('GOODS_RECEIPT', b.goodsReceiptId, 2)]);
+      expect([withdrawn.status, cancelled.status].filter((status) => status === 200)).toHaveLength(1);
+      expect(Math.max(withdrawn.status, cancelled.status)).toBeLessThan(500);
+      const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_id: BigInt(approvalRequestId) } });
+      expect([(await detailOf('GOODS_RECEIPT', b.goodsReceiptId)).progress.statusCode, approval.status_code, await onHand(b.lotId)])
+        .toEqual(withdrawn.status === 200 ? ['POSTED', 'WITHDRAWN', 100] : ['CANCELLED', 'APPROVED', 0]);
+    }
+  });
+
   it('US5-2·Q22 :cancel — 부분 출고 분할을 취소하면 분할 LOT 이 출고 창고로 돌아오고 분할 LOT·계보·분할 원장은 남는다(피처 008)', async () => {
     const receipt = await receiveViaApi(100);
     const picking = await insertPickingOrder();
@@ -652,6 +746,23 @@ describe('물류 문서 진행현황 목록 (e2e)', () => {
     expect(split).toHaveLength(1);
     expect(await prisma.inventory_transaction.count({ where: { reversal_of_transaction_id: split[0].inventory_transaction_id } })).toBe(0);
   });
+
+  function withdraw(typeCode: string, documentId: number, version: number): request.Test {
+    return request(app.getHttpServer())
+      .post(`/api/logistics/document-progress/${typeCode}/${documentId}:withdraw-cancel`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version));
+  }
+
+  function decide(approvalRequestId: number, verb: 'approve' | 'reject', version = 1): request.Test {
+    return request(app.getHttpServer())
+      .post(`/api/app/approval-requests/${approvalRequestId}:${verb}`)
+      .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version))
+      .send({ comment: '검사 결재' });
+  }
+
+  async function detailOf(typeCode: string, documentId: number) {
+    return (await request(app.getHttpServer()).get(`/api/logistics/document-progress/${typeCode}/${documentId}`).set('Cookie', cookie).expect(200)).body;
+  }
 
   /** 취소 실행 한 벌. 본문이 없다 — 계약에 requestBody 가 0건이다. */
   function callCancel(

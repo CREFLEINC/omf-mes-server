@@ -232,7 +232,8 @@ function tableStub(rows: Args[]) {
   return {
     findFirst: async (args: Args) => {
       const where = (args.where ?? {}) as Args;
-      const matches = rows.filter((r) => Object.entries(where).every(([k, v]) => r[k] === v));
+      const matches = rows.filter((r) => Object.entries(where).every(([k, v]) =>
+        typeof v === 'object' && v !== null && 'in' in v ? (v as { in: unknown[] }).in.includes(r[k]) : r[k] === v));
       if (matches.length === 0) return null;
       const orderBy = args.orderBy as Record<string, 'asc' | 'desc'> | undefined;
       if (orderBy === undefined) return matches[0];
@@ -355,8 +356,11 @@ describe('DocumentProgressQueryService.detail — steps(I-5 PR ③b)', () => {
       approval_type_code: 'GOODS_RECEIPT_CANCEL',
       requested_at: new Date('2026-02-02T00:00:00.000Z'),
       requested_by: 7n,
+      status_code: 'PENDING',
     };
-    const service = detailService({ ledger: [ledger], approvals: [approval], users: [] });
+    // 반려·회수된 요청은 경과에 안 나온다 — 문서가 요청 전 상태로 돌아갔다.
+    const closed = ['REJECTED', 'WITHDRAWN'].map((status_code) => ({ ...approval, status_code, requested_at: new Date('2026-04-04T00:00:00.000Z') }));
+    const service = detailService({ ledger: [ledger], approvals: [...closed, approval], users: [] });
 
     const detail = await service.detail('GOODS_RECEIPT' as LogisticsDocumentType, 1n);
 

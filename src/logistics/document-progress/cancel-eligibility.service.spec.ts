@@ -137,13 +137,15 @@ describe('CancelEligibilityService', () => {
   });
 
   it('판정 — CANCEL_REQUESTED 면 CANCEL_IN_PROGRESS 다', async () => {
-    // 결재가 반려돼 열린 요청이 없어도 막는다 — 되돌릴 경로가 없어 잠긴 문서다(문의 033).
-    const { tx } = fake({ document: { status_code: 'CANCEL_REQUESTED' } });
+    // 살아 있는 요청이 없어도 상태만으로 막는다.
+    const { tx, where } = fake({ document: { status_code: 'CANCEL_REQUESTED' } });
 
     const result = await service.evaluate(tx, 'INBOUND_RECEIPT', DOC_ID);
 
     expect(result.cancelBlockedReasonCode).toBe('CANCEL_IN_PROGRESS');
     expect(result.cancelApprovalRequestId).toBeUndefined();
+    // 승인이 끝나고 실행 전인 요청도 찾는다 — 번호가 없으면 화면이 [취소 실행]을 못 연다.
+    expect(where('approval_request.findFirst')?.status_code).toEqual({ in: ['PENDING', 'APPROVED'] });
   });
 
   it('판정 — 상태가 REGISTERED 인데 열린 승인 요청이 있으면 CANCEL_IN_PROGRESS 다', async () => {
@@ -158,7 +160,8 @@ describe('CancelEligibilityService', () => {
       target_type_code: 'GOODS_ISSUE',
       target_id: DOC_ID,
       approval_type_code: 'GOODS_ISSUE_CANCEL',
-      status_code: 'PENDING',
+      // 요청 전 상태의 문서에 남은 승인은 지난 요청이다.
+      status_code: { in: ['PENDING'] },
     });
   });
 

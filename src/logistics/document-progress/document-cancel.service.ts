@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ApprovalService } from '../../core/approval';
@@ -14,9 +14,11 @@ import { DOCUMENT_SCHEMA, DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocument
 import { siteToday } from '../../planning/routing/routing.service';
 
 /** 취소 실행 축 3종 — 계약 경로 `documentTypeCode` enum(`CD-CANCELABLE-DOCUMENT-TYPE`). */
-export type CancelableDocumentType = 'INBOUND_RECEIPT' | 'GOODS_RECEIPT' | 'GOODS_ISSUE';
+const CANCELABLE_TYPES = ['INBOUND_RECEIPT', 'GOODS_RECEIPT', 'GOODS_ISSUE'] as const;
+export type CancelableDocumentType = (typeof CANCELABLE_TYPES)[number];
 
 const REQUEST_CANCEL = 'document-request-cancel';
+const CANCEL_REQUESTED = 'CANCEL_REQUESTED';
 const APPROVAL_DOCUMENT_TYPE = 'APPROVAL_REQUEST';
 
 /** 유형별 `updateMany` 만 쓴다 — 칸 이름은 매핑이 준다(`idColumn`·`versionColumn`). */
@@ -32,6 +34,21 @@ export interface LockedRow {
   version_no: number;
 }
 
+/** 계약 `CancelWithdrawResult`. */
+export interface CancelWithdrawResult {
+  documentTypeCode: CancelableDocumentType;
+  documentId: number;
+  statusCode: string;
+}
+
+/**
+ * 이 문서가 남긴 원장. 역행도 원 행의 `source_document_*` 를 물려받으므로 뺀다. 행이 있으면 전기된 문서다 —
+ * 취소 실행은 이것을 되돌리고, 취소 요청이 풀리면 이것으로 요청 전 상태를 안다.
+ */
+export function documentLedger(typeCode: CancelableDocumentType, documentId: bigint): Prisma.inventory_transactionWhereInput {
+  return { source_document_type_code: typeCode, source_document_id: documentId, reversal_of_transaction_id: null };
+}
+
 /**
  * 물류 문서 취소 «요청»(PR ④). 실행 `:cancel` 은 `document-cancel-execute.service.ts` 다
  * — 잠금·상태 쓰기 두 문장을 이 클래스가 내주고 둘이 같은 것을 쓴다.
@@ -42,7 +59,7 @@ export interface LockedRow {
  *    지우면 `:post` 의 자물쇠가 무너진다(I-5.md §2-5 · plan.md §5 #12). 정본은 다형 축이다.
  */
 @Injectable()
-export class DocumentCancelService {
+export class DocumentCancelService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly approvals: ApprovalService,
@@ -50,6 +67,49 @@ export class DocumentCancelService {
     private readonly documentState: DocumentStateService,
     private readonly eligibility: CancelEligibilityService,
   ) {}
+
+  onModuleInit(): void {
+    for (const typeCode of CANCELABLE_TYPES) {
+      this.approvals.onRejected(`${typeCode}_CANCEL`, typeCode, async (tx, documentId) => {
+        const locked = await this.lockDocument(tx, typeCode, documentId);
+        // 문서가 이미 다른 상태면 반려만 한다 — 결재함에서 요청이 안 닫히면 더 풀 길이 없다.
+        if (locked?.status_code === CANCEL_REQUESTED) await this.revert(tx, typeCode, documentId, locked);
+      });
+    }
+  }
+
+  /**
+   * 취소 요청을 거둔다(사용자 결정 2026-12-20). 결재 대기 중이든 승인이 끝났든 거두고 문서를 요청 전 상태로
+   * 돌린다 — 승인 뒤 후속이 생겨 취소할 수 없게 된 문서가 여기로 풀린다. `version` 은 대상 문서의 것이다.
+   */
+  async withdrawCancel(typeCode: CancelableDocumentType, documentId: bigint, version: number): Promise<CancelWithdrawResult> {
+    const statusCode = await this.prisma.$transaction(async (tx) => {
+      await this.approvals.withdraw(tx, typeCode, documentId, `${typeCode}_CANCEL`);
+      const locked = await this.lockDocument(tx, typeCode, documentId);
+      if (locked === undefined) throw new NotFoundException('없는 문서입니다.');
+      if (locked.version_no !== version) assertUpdated(0);
+      return this.revert(tx, typeCode, documentId, locked);
+    });
+    return { documentTypeCode: typeCode, documentId: Number(documentId), statusCode };
+  }
+
+  private async revert(
+    tx: Prisma.TransactionClient,
+    typeCode: CancelableDocumentType,
+    documentId: bigint,
+    locked: LockedRow,
+  ): Promise<string> {
+    const mapping = DOCUMENT_TYPES[typeCode];
+    const posted = (await tx.inventory_transaction.count({ where: documentLedger(typeCode, documentId) })) > 0;
+    const { to } = this.documentState.assertTransition(
+      `${DOCUMENT_SCHEMA}.${mapping.delegate}.status_code`,
+      posted ? 'document-cancel-revert-posted' : 'document-cancel-revert-registered',
+      locked.status_code,
+      HttpStatus.BAD_REQUEST,
+    );
+    await this.applyStatus(tx, mapping, documentId, locked.version_no, to);
+    return to;
+  }
 
   /**
    * 취소 요청 상신. 상태를 `CANCEL_REQUESTED` 로 옮기고 승인 요청을 만든다.

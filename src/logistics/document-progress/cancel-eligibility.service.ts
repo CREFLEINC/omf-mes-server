@@ -140,8 +140,11 @@ export class CancelEligibilityService {
         }) > 0;
       }
       // ⛔ 유형 접두가 필수다 — 없으면 다른 축의 승인이 취소 품의를 대신한다(I-5.md §6-2).
+      // 승인이 끝나도 실행 전이면 낸다 — 화면은 이 번호가 있어야 [취소 실행]을 연다.
+      const live = statusCode === CANCEL_REQUESTED ? ['PENDING', 'APPROVED'] : ['PENDING'];
       const open = await tx.approval_request.findFirst({
-        where: { target_type_code: mapping.entityTypeCode, target_id: documentId, approval_type_code: `${typeCode}_CANCEL`, status_code: 'PENDING' },
+        where: { target_type_code: mapping.entityTypeCode, target_id: documentId, approval_type_code: `${typeCode}_CANCEL`, status_code: { in: live } },
+        orderBy: { approval_request_id: 'desc' },
         select: { approval_request_id: true },
       });
       if (open !== null) cancelApprovalRequestId = open.approval_request_id;
@@ -165,8 +168,7 @@ export class CancelEligibilityService {
     const hit: Record<CancelBlockedReason, boolean> = {
       TYPE_NOT_CANCELABLE: !mapping.cancelable,
       ALREADY_CANCELLED: statusCode === CANCELLED,
-      // 상태가 CANCEL_REQUESTED 인데 반려돼 열린 요청이 없는 경우가 실재한다 — 그때도 막는다
-      // (되돌릴 경로가 없어 잠긴 문서다 · I-5.md §4-4 · 문의 033).
+      // 열린 요청이 없어도 상태만으로 막는다 — 2026-12-20 전에 반려된 문서가 이 상태로 남아 있을 수 있고 요청을 거두면 풀린다.
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
       USE_INBOUND_REOPEN: usesInboundReopen,

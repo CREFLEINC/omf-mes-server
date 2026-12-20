@@ -16,7 +16,7 @@ import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock'
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
 import { cancelInboundReceipt } from './adapters/inbound-receipt-cancel.adapter';
 import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
-import { CancelableDocumentType, DocumentCancelService } from './document-cancel.service';
+import { CancelableDocumentType, documentLedger, DocumentCancelService } from './document-cancel.service';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES } from './document-type-registry';
 
 /** 계약 `CancelResult`. 뒤 두 칸은 `reversed:false` 면 «키를 생략»한다(plan.md §5 규칙 7). */
@@ -144,8 +144,7 @@ export class DocumentCancelExecuteService {
    * 원 원장을 찾아 되돌린다. 0행이면 `undefined` — 전기 전이었다는 뜻이다.
    * ⭐ **I-5.md §6-3 과 달리 한 곳** — ⌜`previous === 'POSTED'` 면 역처리⌝ 는 못 쓴다: `:cancel`
    *    은 «언제나» `CANCEL_REQUESTED` 를 봐서 영원히 거짓이다. §6-4 의 원장 0행/1행이 가른다.
-   * ⛔ 역행 자신이 원 행의 `source_document_*` 를 물려받아 같은 조회에 걸리므로
-   *    `reversal_of_transaction_id IS NULL` 로 뺀다. 이미 되돌려졌으면 코어가 알려 준다(R-3).
+   * 이미 되돌려졌으면 코어가 알려 준다(R-3).
    */
   private async reverseLedger(
     tx: Prisma.TransactionClient,
@@ -155,11 +154,7 @@ export class DocumentCancelExecuteService {
     appUserId: number,
   ): Promise<LedgerReversal | undefined> {
     const rows = await tx.inventory_transaction.findMany({
-      where: {
-        source_document_type_code: typeCode,
-        source_document_id: documentId,
-        reversal_of_transaction_id: null,
-      },
+      where: documentLedger(typeCode, documentId),
       select: { inventory_transaction_id: true, business_date: true },
     });
     if (rows.length === 0) return undefined;
