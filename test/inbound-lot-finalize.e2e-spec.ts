@@ -116,6 +116,25 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     await app.close();
   });
 
+  it('입하 LOT 으로 들어온 입하는 문서 취소로 되돌리지 않는다 — 요청·실행 모두 400 USE_INBOUND_REOPEN, P/O 받은 수량 그대로(사용자 결정 2026-12-20)', async () => {
+    const order = await makeOrder(ids.s4, '2026-11-01', [{ ordered: 20 }]);
+    const passed = await passedLot(ids.s4, 2, 10);
+    const line = await prisma.inbound_receipt_line.findUniqueOrThrow({
+      where: { inbound_receipt_line_id: (await inboundLotRow(passed.inboundLotId)).inbound_receipt_line_id }, include: { inbound_receipt: true },
+    });
+    const document = `/api/logistics/document-progress/INBOUND_RECEIPT/${String(line.inbound_receipt_id)}`;
+    const cancel = (action: string, version: number) => post(`${document}:${action}`).set('If-Match', String(version)).send(action === 'cancel' ? undefined : { reason: '잘못 넣음' });
+    expect((await get(document).expect(200)).body.progress).toMatchObject({ cancellable: false, cancelBlockedReasonCode: 'USE_INBOUND_REOPEN' });
+
+    const refused = await cancel('request-cancel', line.inbound_receipt.version_no).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'USE_INBOUND_REOPEN', message: expect.stringContaining('PDA 입하 마감') });
+    // 이 규칙이 서기 전에 승인까지 받아 둔 요청.
+    await prisma.inbound_receipt.update({ where: { inbound_receipt_id: line.inbound_receipt_id }, data: { status_code: 'CANCEL_REQUESTED' } });
+    expect((await cancel('cancel', line.inbound_receipt.version_no).expect(400)).body.errors[0].code).toBe('USE_INBOUND_REOPEN');
+    expect(await receivedOf(order.lineIds[0])).toBe(20);
+    await prisma.inbound_receipt.update({ where: { inbound_receipt_id: line.inbound_receipt_id }, data: { status_code: 'REGISTERED' } });
+  });
+
   it('US8-1 erpSendModeCode=ON_FINALIZE 행 — poAllocations(excessQty)·P/O 없음·입하/입고 수량·lotProgress·iqc·자동 마감·finalizable, 이전 데이터 없음', async () => {
     fullOrderLine = (await makeOrder(ids.s1, '2026-11-01', [{ ordered: 20 }])).lineIds[0];
     const passed = await passedLot(ids.s1, 3, 10);

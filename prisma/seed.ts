@@ -1017,6 +1017,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'PENDING', codeName: '대기', order: 10 },
       { code: 'APPROVED', codeName: '승인', order: 20 },
       { code: 'REJECTED', codeName: '반려', order: 30 },
+      { code: 'WITHDRAWN', codeName: '회수', order: 40 },
     ],
   },
   {

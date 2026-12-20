@@ -10,14 +10,14 @@ import { omitEmpty } from '../../common/http/omit-empty';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
-import { CancelEligibilityService } from './cancel-eligibility.service';
+import { CancelEligibilityService, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
 import { cancelReceiptPutawayTasks } from '../putaway/putaway-settle';
 import { cancelInboundReceipt } from './adapters/inbound-receipt-cancel.adapter';
 import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
-import { CancelableDocumentType, DocumentCancelService } from './document-cancel.service';
+import { CancelableDocumentType, documentLedger, DocumentCancelService } from './document-cancel.service';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES } from './document-type-registry';
 
 /** 계약 `CancelResult`. 뒤 두 칸은 `reversed:false` 면 «키를 생략»한다(plan.md §5 규칙 7). */
@@ -98,9 +98,10 @@ export class DocumentCancelExecuteService {
       if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       // ⭐ J-8 재판정 — 승인 대기 중에 후속이 생겼을 수 있다. ⛔ `cancellable` 이 아니라
       //    `successorCount` 다: 나머지 사유 넷은 「지금 승인된 이 요청」자신을 가리킨다(§6-3).
-      const { successorCount, finalizedLotNos, hasLocationlessReceipt, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
+      const { successorCount, finalizedLotNos, hasLocationlessReceipt, usesInboundReopen, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
       // 최종 마감된 입하 LOT 은 불변이다(R-24) — 승인이 있어도 되돌리지 않는다.
       if (finalizedLotNos !== undefined) throw inboundLotFinalized(finalizedLotNos);
+      if (usesInboundReopen) throw screenError(USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE);
       if (hasLocationlessReceipt) throw screenError(ERROR_CODE.STATE_LOCKED, '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.');
       if (materialUse !== undefined) throw screenError(MATERIAL_USE_CODE[materialUse], MATERIAL_USE_MESSAGES[materialUse]);
       if (successorCount > 0) {
@@ -146,8 +147,7 @@ export class DocumentCancelExecuteService {
    * 원 원장을 찾아 되돌린다. 0행이면 `undefined` — 전기 전이었다는 뜻이다.
    * ⭐ **I-5.md §6-3 과 달리 한 곳** — ⌜`previous === 'POSTED'` 면 역처리⌝ 는 못 쓴다: `:cancel`
    *    은 «언제나» `CANCEL_REQUESTED` 를 봐서 영원히 거짓이다. §6-4 의 원장 0행/1행이 가른다.
-   * ⛔ 역행 자신이 원 행의 `source_document_*` 를 물려받아 같은 조회에 걸리므로
-   *    `reversal_of_transaction_id IS NULL` 로 뺀다. 이미 되돌려졌으면 코어가 알려 준다(R-3).
+   * 이미 되돌려졌으면 코어가 알려 준다(R-3).
    */
   private async reverseLedger(
     tx: Prisma.TransactionClient,
@@ -157,11 +157,7 @@ export class DocumentCancelExecuteService {
     appUserId: number,
   ): Promise<LedgerReversal | undefined> {
     const rows = await tx.inventory_transaction.findMany({
-      where: {
-        source_document_type_code: typeCode,
-        source_document_id: documentId,
-        reversal_of_transaction_id: null,
-      },
+      where: documentLedger(typeCode, documentId),
       select: { inventory_transaction_id: true, business_date: true },
     });
     if (rows.length === 0) return undefined;
