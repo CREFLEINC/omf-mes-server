@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { INBOUND_LOT_FINALIZED, finalizedLotNosOf } from '../inbound-lot/inbound-lot-finalizable';
 import { DOCUMENT_TYPES, LogisticsDocumentType } from './document-type-registry';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
+import { MATERIAL_USE_MESSAGES, NO_MATERIAL_USE, issueMaterialUse } from './issue-material-use';
 
 export type Tx = Prisma.TransactionClient | PrismaService;
 
@@ -46,6 +47,8 @@ export interface CancelEligibility {
    */
   finalizedLotNos?: string[];
   hasLocationlessReceipt?: true;
+  /** 출고한 자재를 이미 썼거나 옮겼다 — 최종 마감 · 반납·폐기·이관(`STATE_LOCKED`)이 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
+  materialUse?: keyof typeof MATERIAL_USE_MESSAGES;
 }
 
 const CANCELLED = 'CANCELLED';
@@ -61,6 +64,8 @@ const CANCEL_REQUESTED = 'CANCEL_REQUESTED';
 const SHIPMENT_OWNER = 'SHIPMENT';
 /** 취소를 받아 줄 수 있는 상태 — 시드 `LOGISTICS_DOCUMENT_STATUS` 4값 중 둘. */
 const OPEN_STATUSES = ['REGISTERED', 'POSTED'];
+/** 원장이 살아 있는 출고 — 이미 취소된 출고의 LOT 은 다시 나가 쓰였을 수 있어 보지 않는다. */
+const ISSUED_STATUSES = ['POSTED', CANCEL_REQUESTED];
 
 // 계약이 5값의 우선순위를 안 줬다 — 싼 판정부터(§2 2단계 기준 5) · G-3 안내 순서와 같다(I-5.md §4-4)
 const BLOCK_ORDER: readonly CancelBlockedReason[] = [ERROR_CODE.TYPE_NOT_CANCELABLE,
@@ -131,6 +136,14 @@ export class CancelEligibilityService {
     // ⭐ successorCount 는 9종 전건 센다 — 순위 1 조기 종료는 cancellable·사유 코드에만 걸린다.
     //    「후속」 열은 취소 게이트가 아니라 진행현황 열이고 계약이 9종 required 로 뒀다(R-6 ⓐ).
     const found = await this.countSuccessors(tx, typeCode, documentId, opts?.withSuccessorRows === true);
+    const use = typeCode === 'GOODS_ISSUE' && statusCode !== undefined && ISSUED_STATUSES.includes(statusCode)
+      ? await issueMaterialUse(tx, documentId)
+      : NO_MATERIAL_USE;
+    found.count += use.consumptions.length;
+    if (opts?.withSuccessorRows === true) {
+      found.rows.push(...use.consumptions.map((c) => row('MATERIAL_CONSUMPTION', c.material_consumption_id, c.consumption_no, [c.input_qty])));
+    }
+    const materialUse = use.finalized ? 'FINALIZED' : use.moved ? 'MOVED' : use.consumptions.length > 0 ? 'CONSUMED' : undefined;
     const finalizedLotNos = mapping.cancelable && LOT_SOURCE_TYPES.includes(typeCode)
       ? await finalizedLotNosOf(tx, await this.lotIds(tx, typeCode, documentId))
       : [];
@@ -142,7 +155,7 @@ export class CancelEligibilityService {
       // (되돌릴 경로가 없어 잠긴 문서다 · I-5.md §4-4 · 문의 033).
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
-      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt,
+      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.finalized || use.moved,
       SUCCESSOR_EXISTS: found.count > 0,
     };
     const blocked = BLOCK_ORDER.find((code) => hit[code]);
@@ -156,6 +169,7 @@ export class CancelEligibilityService {
       ...(statusCode === undefined ? {} : { statusCode }),
       ...(finalizedLotNos.length === 0 ? {} : { finalizedLotNos }),
       ...(hasLocationlessReceipt ? { hasLocationlessReceipt: true } : {}),
+      ...(materialUse === undefined ? {} : { materialUse }),
     };
   }
 

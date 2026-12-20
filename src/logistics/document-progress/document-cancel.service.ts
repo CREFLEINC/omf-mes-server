@@ -8,7 +8,8 @@ import { ContractException } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
-import { CancelEligibilityService } from './cancel-eligibility.service';
+import { CancelEligibility, CancelEligibilityService } from './cancel-eligibility.service';
+import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './document-type-registry';
 import { siteToday } from '../../planning/routing/routing.service';
 
@@ -90,7 +91,7 @@ export class DocumentCancelService {
           {
             scope: 'screen',
             code: verdict.cancelBlockedReasonCode as string,
-            message: '지금은 취소를 요청할 수 없습니다.',
+            message: blockedByMaterialUse(verdict) ?? '지금은 취소를 요청할 수 없습니다.',
           },
         ]);
       }
@@ -183,6 +184,12 @@ export class DocumentCancelService {
   private delegate(tx: Prisma.TransactionClient, name: string): WritableDelegate {
     return (tx as unknown as Record<string, WritableDelegate>)[name];
   }
+}
+
+/** 자재를 이미 썼거나 옮겨서 막혔을 때만 그 까닭을 문구로 낸다 — 취소 진행 중처럼 앞선 사유가 있으면 그 사유의 문구다. */
+function blockedByMaterialUse(verdict: CancelEligibility): string | undefined {
+  const use = verdict.materialUse;
+  return use !== undefined && verdict.cancelBlockedReasonCode === MATERIAL_USE_CODE[use] ? MATERIAL_USE_MESSAGES[use] : undefined;
 }
 
 /**
