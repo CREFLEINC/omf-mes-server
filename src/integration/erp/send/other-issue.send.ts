@@ -13,6 +13,7 @@ import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work
  * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시 I01 · W/O 마감 채움 I03 · 폐기 I96 ·
  * 재고조정 감소 — 정기 실사 차이 I91, 그 밖 I90.
  * - W/O 피킹 출고는 W/O 최종 마감 때 실제 소모로 한 번 보낸다(대상 W/O · 2026-12-14 사용자 결정 · `work-order-consumption.ts`).
+ *   취소된 W/O 는 정산한 폐기분을 I96 으로 보낸다.
  *   출고 때 이미 보낸 W/O 만 끝까지 출고 때 보낸다.
  * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 나간 것(반제품은 ERP 에 없다) ·
  *   ERP W/O 없는 W/O 의 소모(생산입고와 같다).

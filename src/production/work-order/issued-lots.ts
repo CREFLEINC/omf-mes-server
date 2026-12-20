@@ -40,7 +40,7 @@ export interface IssuedLot {
 export interface IssuedLotFacts {
   workOrderId: bigint;
   inputScan: boolean;
-  /** 대조 대상 = `consumption_reconcile` ∧ 연동 W/O 아님(FR-017·017a). */
+  /** 대조 대상 = (`consumption_reconcile` ∨ 취소) ∧ 연동 W/O 아님(FR-017·017a). */
   reconcileTarget: boolean;
   trackingSystem: boolean;
   lots: IssuedLot[];
@@ -61,7 +61,7 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   const wo = await db.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
-      consumption_reconcile: true, routing_operation: { select: { material_input_managed: true } },
+      status_code: true, consumption_reconcile: true, routing_operation: { select: { material_input_managed: true } },
       production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
     },
   });
@@ -140,8 +140,10 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   });
   // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
   lots.sort((a, b) => (b.lastIssuedAt?.getTime() ?? -1) - (a.lastIssuedAt?.getTime() ?? -1) || (a.lotId < b.lotId ? 1 : -1));
-  const reconcileTarget = wo.consumption_reconcile && !trackingSystem;
-  return { workOrderId, inputScan: wo.routing_operation.material_input_managed, reconcileTarget, trackingSystem, lots };
+  // 취소된 W/O 는 쓴 자재가 없다 — 나간 양이 모두 반납·이관·폐기됐는지만 보고, 투입 확인은 없다(사용자 결정 2026-12-20).
+  const cancelled = wo.status_code === 'CANCELLED';
+  const reconcileTarget = (wo.consumption_reconcile || cancelled) && !trackingSystem;
+  return { workOrderId, inputScan: wo.routing_operation.material_input_managed && !cancelled, reconcileTarget, trackingSystem, lots };
 }
 
 /** 그 W/O 가 넘겨받은 것(취소 안 된 넘김) — 등록 순서. 수량은 LOT 재고 단위다. */

@@ -91,7 +91,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     closed: facts.closedAt !== null,
     finalized: finalized !== null,
     openSessionCount,
-    autoFinalizeOn: autoFinalizeOn(facts.closedAt, facts.timezone, days),
+    autoFinalizeOn: autoFinalizeOn(facts.closedAt ?? facts.cancelledAt, facts.timezone, days),
     materialInputScan: facts.inputScan,
     wipReconcile: await wipReconcileView(prisma, facts.wipReconcile),
     reconcileTarget: facts.reconcileTarget,
