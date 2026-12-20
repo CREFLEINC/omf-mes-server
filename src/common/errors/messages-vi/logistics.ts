@@ -78,6 +78,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '처분된 LOT 입니다.': 'LOT này đã có quyết định xử lý.',
   '다른 공장 LOT 입니다.': 'LOT này thuộc nhà máy khác.',
   '구매 입하 LOT 이 아닙니다.': 'Không phải LOT nhập hàng mua vào.',
+  '취소된 입하의 LOT 입니다.': 'LOT này thuộc phiếu nhập hàng đã hủy.',
   '없는 적치 지시입니다.': 'Lệnh cất hàng không tồn tại.',
   '취소된 입고의 적치 지시입니다.': 'Lệnh cất hàng này thuộc phiếu nhập kho đã hủy.',
   '보유 수량보다 많이 옮길 수 없습니다.': 'Không thể chuyển nhiều hơn số lượng hiện có.',

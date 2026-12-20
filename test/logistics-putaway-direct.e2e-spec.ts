@@ -488,6 +488,20 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     }
   });
 
+  it('입하 문서가 취소된 LOT 은 적치 대기에 없고 적치하면 409 INBOUND_CANCELLED(사용자 결정 2026-12-20)', async () => {
+    const { source_id } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: extra.legacy.lotId }, select: { source_id: true } });
+    const setStatus = (status_code: string) => prisma.inbound_receipt.updateMany({ where: { inbound_receipt_line: { some: { inbound_receipt_line_id: source_id } } }, data: { status_code } });
+    const lotNosOnList = async () => ((await asMobile(request(app.getHttpServer()).get(LIST)).expect(200)).body.items as PendingItem[]).map((item) => item.lotNo);
+    expect(await lotNosOnList()).toContain(extra.legacy.lotNo);
+
+    await setStatus('CANCELLED');
+    expect(await lotNosOnList()).not.toContain(extra.legacy.lotNo);
+    expect(await lookup(extra.legacy.lotNo)).toMatchObject({ eligible: false, reasonCode: 'INBOUND_CANCELLED' });
+    const refused = await putaway(Number(extra.legacy.lotId), { locationId: Number(ids.R2), confirmUndesignated: true }).expect(409);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'INBOUND_CANCELLED', message: '취소된 입하의 LOT 입니다.' });
+    await setStatus('REGISTERED');
+  });
+
   it('US6-2 Q15 이전 흐름 LOT(입하 LOT 없음) 적치 → 입고·ERP 구매입고 적재 1건', async () => {
     const body = (await putaway(Number(extra.legacy.lotId), { locationId: Number(ids.R2), confirmUndesignated: true }).expect(201)).body as PutawayResult;
     expect(await prisma.integration_message.count({ where: { message_key: `IF-GR-SEND:${body.goodsReceiptNo}` } })).toBe(1);

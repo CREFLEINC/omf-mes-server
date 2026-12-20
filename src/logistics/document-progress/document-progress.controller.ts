@@ -26,6 +26,7 @@ import {
   screenError,
 } from './document-cancel-execute.service';
 import {
+  CancelWithdrawResult,
   CancelableDocumentType,
   DocumentCancelService,
   isCancelableType,
@@ -95,8 +96,23 @@ export class DocumentProgressController {
     );
   }
 
+  @Post(':documentTypeCode/:documentId\\:withdraw-cancel')
+  @Contract('POST /logistics/document-progress/{documentTypeCode}/{documentId}:withdraw-cancel')
+  @HttpCode(HttpStatus.OK)
+  withdrawCancel(
+    @Req() request: Request,
+    @Param('documentTypeCode') documentTypeCode: string,
+    @Param('documentId', ParseIntPipe) documentId: number,
+  ): Promise<CancelWithdrawResult> {
+    const { typeCode, version } = this.target(request, documentTypeCode);
+
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.cancels.withdrawCancel(typeCode, BigInt(documentId), version),
+    );
+  }
+
   /**
-   * 취소 2건이 같은 셋을 받는다 — 유형 좁히기 · If-Match 토큰 · 세션 주체. ⛔ `runVersioned` 를
+   * 취소 3건이 같은 셋을 받는다 — 유형 좁히기 · If-Match 토큰 · 세션 주체. ⛔ `runVersioned` 를
    * 못 쓴다: 계약이 두 응답에 ETag 를 선언하지 않았다. 토큰은 «대상 문서» 상세 GET 이 준
    * `version_no` 고 서비스가 비교만 한다(§7-2).
    */

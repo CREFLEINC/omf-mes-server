@@ -8,9 +8,9 @@ import { showsOnTerminal, terminalWarehouseFacts } from './terminal-warehouse-fi
 /**
  * 「적치 대기」 자재 관리 LOT(피처 009 research R-3) — 목록·LOT 확인·적치 쓰기·배지가 이 판정 하나를 쓴다.
  * 조건: 입하에서 온 LOT · 단말 공장 · (a) 입하 LOT 마감(또는 입하 LOT 없음 — 이전 흐름) · (b) 정상/불량 ·
- * (c) 입고 가능 수량 > 0 · (d) 취소되지 않은 입고 없음 · (e) PENDING 적치 지시 없음. 저장하지 않고 계산한다.
+ * (c) 입고 가능 수량 > 0 · (d) 취소되지 않은 입고 없음 · (e) PENDING 적치 지시 없음 · (f) 입하 문서가 취소되지 않음. 저장하지 않고 계산한다.
  */
-export type PendingReason = 'RECEIVING' | 'INSPECTION' | 'ALREADY_PUT_AWAY' | 'HAS_TASK' | 'DISPOSED' | 'OTHER_PLANT' | 'NOT_INBOUND';
+export type PendingReason = 'RECEIVING' | 'INSPECTION' | 'ALREADY_PUT_AWAY' | 'HAS_TASK' | 'DISPOSED' | 'OTHER_PLANT' | 'NOT_INBOUND' | 'INBOUND_CANCELLED';
 
 export const PENDING_REASON_MESSAGES: Readonly<Record<PendingReason, string>> = {
   RECEIVING: '입하 마감 전인 LOT 입니다.',
@@ -20,6 +20,7 @@ export const PENDING_REASON_MESSAGES: Readonly<Record<PendingReason, string>> = 
   DISPOSED: '처분된 LOT 입니다.',
   OTHER_PLANT: '다른 공장 LOT 입니다.',
   NOT_INBOUND: '구매 입하 LOT 이 아닙니다.',
+  INBOUND_CANCELLED: '취소된 입하의 LOT 입니다.',
 };
 
 const INBOUND_LOT_SOURCE = 'INBOUND_RECEIPT_LINE';
@@ -32,6 +33,7 @@ export interface PendingLotFacts {
   lotId: bigint; lotNo: string; plantId: bigint; itemId: bigint; itemCode: string; itemName: string; itemTypeCode: string; uomId: bigint; uomCode: string;
   statusCode: string;
   inboundLineId: bigint | null;
+  inboundCancelled: boolean;
   inboundLot: { inboundLotId: bigint; inboundLotNo: string; statusCode: string; closedAt: Date | null } | null;
   supplierName: string | null;
   receivableQty: Prisma.Decimal;
@@ -43,6 +45,7 @@ export interface PendingLotFacts {
 export function pendingReasonOf(facts: PendingLotFacts, plantId: bigint | null): PendingReason | null {
   if (facts.inboundLineId === null) return 'NOT_INBOUND';
   if (plantId !== null && facts.plantId !== plantId) return 'OTHER_PLANT';
+  if (facts.inboundCancelled) return 'INBOUND_CANCELLED';
   if (facts.pendingTaskIds.length > 0) return 'HAS_TASK';
   if (facts.liveReceipt !== null) return 'ALREADY_PUT_AWAY';
   if (facts.inboundLot?.statusCode === 'RECEIVING') return 'RECEIVING';
@@ -83,7 +86,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
     const receipt = receipts.find((row) => row.lot_id === lot.lot_id);
     result.set(lot.lot_id, {
       lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, itemId: lot.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name, itemTypeCode: lot.item.item_type_code,
-      uomId: lot.uom_id, uomCode: lot.uom.uom_code, statusCode: lot.status_code, inboundLineId,
+      uomId: lot.uom_id, uomCode: lot.uom.uom_code, statusCode: lot.status_code, inboundLineId, inboundCancelled: false,
       inboundLot: lot.inbound_lot === null ? null : {
         inboundLotId: lot.inbound_lot.inbound_lot_id, inboundLotNo: lot.inbound_lot.inbound_lot_no,
         statusCode: lot.inbound_lot.status_code, closedAt: lot.inbound_lot.received_closed_at,
@@ -94,6 +97,12 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
       pendingTaskIds: tasks.filter((task) => task.lot_id === lot.lot_id).map((task) => task.putaway_task_id),
     });
   }
+  const lineIds = [...result.values()].flatMap((facts) => (facts.inboundLineId === null ? [] : [facts.inboundLineId]));
+  if (lineIds.length === 0) return result;
+  const cancelled = new Set((await db.inbound_receipt_line.findMany({
+    where: { inbound_receipt_line_id: { in: lineIds }, inbound_receipt: { status_code: 'CANCELLED' } }, select: { inbound_receipt_line_id: true },
+  })).map((line) => line.inbound_receipt_line_id));
+  for (const facts of result.values()) facts.inboundCancelled = facts.inboundLineId !== null && cancelled.has(facts.inboundLineId);
   return result;
 }
 

@@ -46,6 +46,7 @@ type Tx = Prisma.TransactionClient;
 /**
  * 마지막 승인과 «같은 트랜잭션»에서 대상 문서를 처리하는 후처리. 처리가 던지면 승인도 되돌아간다.
  * (결재 종류, 대상 유형)마다 하나 — 대상 도메인이 자기 모듈 시작 때 등록한다(코어는 대상 표를 모른다).
+ * 반려 후처리도 같은 모양·같은 규칙이다.
  * 대상 유형까지 보는 것은 한 결재선을 두 대상이 나눠 쓰기 때문이다 — 재고 직접 등록 한 건과 엑셀 묶음(omf-all-around#495).
  */
 export type FinalApprovalHandler = (tx: Tx, targetId: bigint, actorUserId: bigint, decidedAt: Date) => Promise<void>;
@@ -71,12 +72,20 @@ function badRequest(code: string, message: string): ContractException {
 @Injectable()
 export class ApprovalService {
   private readonly finalApprovalHandlers = new Map<string, FinalApprovalHandler>();
+  private readonly rejectionHandlers = new Map<string, FinalApprovalHandler>();
 
   /** 마지막 승인 후처리를 등록한다. 같은 (종류, 대상 유형)을 두 번 등록하면 앞의 것을 덮지 않고 던진다. */
   onFinalApproval(approvalTypeCode: string, targetTypeCode: string, handler: FinalApprovalHandler): void {
     const key = handlerKey(approvalTypeCode, targetTypeCode);
     if (this.finalApprovalHandlers.has(key)) throw new Error(`마지막 승인 후처리가 이미 있다: ${key}`);
     this.finalApprovalHandlers.set(key, handler);
+  }
+
+  /** 반려 후처리를 등록한다 — 반려된 요청이 대상 문서를 잠근 채 두지 않게 한다(물류 문서 취소). */
+  onRejected(approvalTypeCode: string, targetTypeCode: string, handler: FinalApprovalHandler): void {
+    const key = handlerKey(approvalTypeCode, targetTypeCode);
+    if (this.rejectionHandlers.has(key)) throw new Error(`반려 후처리가 이미 있다: ${key}`);
+    this.rejectionHandlers.set(key, handler);
   }
 
   constructor(
@@ -273,6 +282,28 @@ export class ApprovalService {
     return this.decide(tx, id, version, actorUserId, 'REJECTED', comment);
   }
 
+  /**
+   * 올린 쪽이 요청을 거둔다. 승인까지 끝난 요청도 거둔다 — 남겨 두면 다음 상신이 `assertApproved` 를 결재 없이 지난다.
+   * ⛔ 대상 문서를 잠그기 «전»에 부른다 — 결재가 요청 → 대상 순서로 잠근다.
+   */
+  async withdraw(tx: Tx, targetTypeCode: string, targetId: bigint, approvalTypeCode: string): Promise<void> {
+    const live = await tx.approval_request.findMany({
+      where: {
+        target_type_code: targetTypeCode, target_id: targetId, approval_type_code: approvalTypeCode,
+        status_code: { in: ['PENDING', 'APPROVED'] },
+      },
+      select: { approval_request_id: true, status_code: true, version_no: true },
+    });
+    for (const { approval_request_id, status_code, version_no } of live) {
+      const { to } = this.documentState.assertTransition(STATUS_COLUMN, 'approval-withdraw', status_code);
+      const updated = await tx.approval_request.updateMany({
+        where: { approval_request_id, version_no },
+        data: { status_code: to, version_no: { increment: 1 } },
+      });
+      assertUpdated(updated.count);
+    }
+  }
+
   private async decide(
     tx: Tx,
     id: bigint,
@@ -329,8 +360,9 @@ export class ApprovalService {
       data: { version_no: { increment: 1 }, ...(closes ? decided : {}) },
     });
     assertUpdated(updated.count);
-    if (closes && decisionCode === 'APPROVED') {
-      const handler = this.finalApprovalHandlers.get(handlerKey(request.approval_type_code, request.target_type_code));
+    if (closes) {
+      const handlers = decisionCode === 'APPROVED' ? this.finalApprovalHandlers : this.rejectionHandlers;
+      const handler = handlers.get(handlerKey(request.approval_type_code, request.target_type_code));
       await handler?.(tx, request.target_id, actorUserId, decidedAt);
     }
     // 중간 승인이면 다음 단계 결재자 차례가 됐다 — 마지막 승인·반려 뒤에는 더 알리지 않는다.
