@@ -83,6 +83,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '다섯 수량의 합이 0일 수 없습니다.': 'Tổng năm số lượng không được bằng 0.',
   '배분 수량은 0보다 커야 합니다.': 'Số lượng phân bổ phải lớn hơn 0.',
   '같은 LOT 을 두 번 배분할 수 없습니다.': 'Không thể phân bổ cùng một LOT hai lần.',
+  '양품을 담을 생산 LOT 을 골라 주세요.': 'Vui lòng chọn LOT sản xuất để ghi số lượng đạt.',
   '배분 합계가 양품수량을 넘을 수 없습니다.': 'Tổng phân bổ không được vượt số lượng đạt.',
   '실적을 받을 수 없는 MES W/O 상태입니다.': 'MES W/O ở trạng thái này không nhận được kết quả.',
   '마감된 작업지시에는 실적을 추가할 수 없습니다.': 'Không thể thêm kết quả vào lệnh sản xuất đã đóng.',

@@ -536,7 +536,7 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
     expect(harness.created[0]).toMatchObject({ status_code: 'CONFIRMED' });
     expect(view.statusCode).toBe('CONFIRMED');
     expect(harness.resultWheres).toEqual([{ work_order_id: BigInt(WORK_ORDER) }]);
-    expect(JSON.stringify(harness.lotWheres)).not.toContain('CONFIRMED');
+    expect(JSON.stringify(harness.lotWheres, (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value))).not.toContain('CONFIRMED');
   });
 
   describe('세션은 그 W/O 의 것이어야 한다', () => {

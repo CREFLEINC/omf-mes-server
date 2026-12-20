@@ -80,6 +80,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
   let waitingSlotId: bigint;
   let secondSlotId: bigint;
   let voidedSlotId: bigint;
+  let plainSlotId: bigint;
   let noPermCookie: string[];
   /** 정정 대상 넷 — 상신 경로 없음(A) · 사유만 정정(B) · 수량 정정(C) · 사유 코드 대조(D). */
   let correctingWorkOrderId: number;
@@ -252,14 +253,18 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       return call.send(payload);
     }
 
-    const resultBody = (overrides: object = {}) => ({
-      workOrderId: recordingWorkOrderId,
-      uomId: Number(ids.uom),
-      resultSourceCode: 'MANUAL',
-      occurredAt: RECORDED_AT,
-      goodQty: 10,
-      ...overrides,
-    });
+    /** 생산 LOT 이 여럿인 W/O 라 양품은 LOT 을 골라 보낸다 — 배분을 보지 않는 시험은 따로 둔 슬롯에 담는다. */
+    const resultBody = (overrides: object = {}) => {
+      const body = {
+        workOrderId: recordingWorkOrderId,
+        uomId: Number(ids.uom),
+        resultSourceCode: 'MANUAL',
+        occurredAt: RECORDED_AT,
+        goodQty: 10,
+        ...overrides,
+      };
+      return { lotAllocations: [{ lotId: Number(plainSlotId), allocatedQty: body.goodQty }], ...body };
+    };
 
     it('등록 — 201 이고 ETag 헤더가 없다', async () => {
       const response = await register(resultBody()).expect(201);
@@ -338,7 +343,6 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     });
 
     it('등록 — If-Match 는 온 요청만 대조한다 — 낡으면 409, 없으면 통과다', async () => {
-      // 실적은 `work_order` 를 UPDATE 하지 않으므로 W/O 의 `version_no` 는 1 그대로다.
       const stale = await register(resultBody({ goodQty: 6 }), { ifMatch: '99' }).expect(409);
 
       expect(stale.body).toMatchObject({ conflictCause: 'user', code: 'VERSION_CONFLICT' });
@@ -1298,6 +1302,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
     secondSlotId = (await recordingSlot(2, 'WAITING')).lot_id;
     // 폐번 슬롯 — 배분에 섞이면 400 이고 아무것도 안 남아야 한다.
     voidedSlotId = (await recordingSlot(3, 'VOIDED')).lot_id;
+    plainSlotId = (await recordingSlot(4, 'ACTIVE')).lot_id;
 
     // 정정 대상 W/O — 실적 넷을 직접 심는다(정정이 «원본을 어떻게 다루는가»가 관심이라
     // 등록 경로를 태우지 않는다). 지시 200 이라 정정 뒤에도 초과가 나지 않는다.

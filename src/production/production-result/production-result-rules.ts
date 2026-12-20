@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { ERROR_CODE, field, one } from '../../common/errors';
 
 import { ResultDefectInput } from './result-defect';
@@ -40,7 +42,7 @@ export const QTY_COLUMNS = {
 /** 다섯 수량만 보는 구조 — `ProductionResultCreate` 도 정정의 승계 결과도 이 모양이다. */
 export type ResultQuantityInput = Partial<Record<keyof typeof QTY_COLUMNS, number>>;
 
-const VOIDED = 'VOIDED';
+export const VOIDED = 'VOIDED';
 const CLOSED = 'CLOSED';
 /** 실적을 받지 않는 W/O 상태 — 선발행 슬롯이 «없는» 두 끝이다(§3-2). */
 const NO_SLOT_STATUS: readonly string[] = ['PLANNED', 'CONFIRMED', 'CANCELLED'];
@@ -74,7 +76,7 @@ export function resultQuantities(body: ResultQuantityInput): Record<string, numb
  */
 export function assertAllocations(allocations: readonly ResultLotAllocation[], goodQty: number): void {
   const seen = new Set<number>();
-  let total = 0;
+  let total = new Prisma.Decimal(0);
   for (const allocation of allocations) {
     if (allocation.allocatedQty <= 0) {
       throw one(field('lotAllocations', ERROR_CODE.INVALID, '배분 수량은 0보다 커야 합니다.'));
@@ -84,9 +86,9 @@ export function assertAllocations(allocations: readonly ResultLotAllocation[], g
       throw one(field('lotAllocations', ERROR_CODE.INVALID, '같은 LOT 을 두 번 배분할 수 없습니다.'));
     }
     seen.add(allocation.lotId);
-    total += allocation.allocatedQty;
+    total = total.plus(allocation.allocatedQty);
   }
-  if (total > goodQty) {
+  if (total.greaterThan(goodQty)) {
     throw one(field('lotAllocations', ERROR_CODE.INVALID, '배분 합계가 양품수량을 넘을 수 없습니다.'));
   }
 }
