@@ -11,6 +11,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
+import { replenishmentStock } from '../src/core/material-issue/replenishment-stock';
 import { fillStock } from '../src/production/work-order/close-adjustment/close-adjustment-fill';
 import { assertCountBookCurrent } from '../src/inventory/adjustment/count-book-guard';
 import { resolveLineDimensions } from '../src/inventory/adjustment/inventory-adjustment-rules';
@@ -433,6 +434,38 @@ describe('보충 출고 이동 중 (e2e)', () => {
         .resolves.toEqual([{ qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' }]);
       // 실사가 아닌 직접 조정은 지금처럼 두 행을 다 본다 — 이동 중 잔여를 털 수 있어야 한다(통보 124).
       await expect(resolveLineDimensions(prisma, [adjust] as never, orgs, 'lines')).rejects.toBeDefined();
+    });
+  });
+
+  describe('보충 판단은 이동 중을 들어오는 양으로 센다(A5c)', () => {
+    const inProgress = async (item: ItemKey) => {
+      const pair = { warehouseId: w.PROD.warehouseId, itemId: fx.items[item] };
+      const computed = (await replenishmentStock(prisma, [pair])).get(`${pair.warehouseId}:${pair.itemId}`)?.inProgressQty.toNumber();
+      const listed = await request(app.getHttpServer())
+        .get('/api/logistics/replenishment-items')
+        .query({ plantId: Number(fx.ids.p1), productionWarehouseId: Number(w.PROD.warehouseId), itemId: Number(fx.items[item]) })
+        .set('Cookie', fx.replenishmentCookie)
+        .expect(200);
+      expect(listed.body.items.map((row: { inProgressQty: number }) => row.inProgressQty)).toEqual([computed]);
+      return computed;
+    };
+
+    it('⭐ 요청 → 이동 중 출고 → 일부 수령 동안 진행 중 보충은 받지 않은 양만큼 남는다', async () => {
+      await switchTo(true);
+      await fx.stock(w.MAT, 'Z', 100);
+      await fx.manage(w.PROD.warehouseId, 'Z', w.MAT.warehouseId);
+      const before = (await inProgress('Z')) as number;
+      const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Z', qty: 10, source: w.MAT.warehouseId }] }).expect(201);
+      const id = BigInt(res.body.requests[0].materialIssueRequestId);
+      expect(await inProgress('Z')).toBe(before + 10);
+
+      await fx.pick(id, 10);
+      const issueId = (await fx.issue(id, 10)).body.goodsIssue.goodsIssueId as number;
+      expect(await inTransitFlag(issueId)).toBe(true);
+      expect(await inProgress('Z')).toBe(before + 10);
+
+      await receive(issueId, () => 4);
+      expect(await inProgress('Z')).toBe(before + 6);
     });
   });
 });
