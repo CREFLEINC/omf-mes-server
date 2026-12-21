@@ -198,12 +198,13 @@ describe('생산 LOT 완료 (I-7 PR ④)', () => {
 
     const result = await harness.service.complete(LOT_ID, body({ remarks: '마감' }), context());
 
-    // `LOT_LIFECYCLE_STATUS` 3값에 「완료」가 없다 — 완료는 «시각 필드»가 담는다(`P-02-06` §5-5).
+    // `LOT_LIFECYCLE_STATUS` 3값에 「완료」가 없다 — 완료는 «시각 필드»가 담는다(`P-02-06` §5-5). 정상 완료라 미달 사유는 비운다(결함 14).
     expect(Object.keys(harness.lotUpdates[0]).sort()).toEqual(
-      ['completed_at', 'remarks', 'updated_by', 'version_no'].sort(),
+      ['completed_at', 'completion_variance_reason_code', 'remarks', 'updated_by', 'version_no'].sort(),
     );
     expect(harness.lotUpdates[0]).toMatchObject({
       completed_at: new Date(OCCURRED_AT),
+      completion_variance_reason_code: null,
       version_no: { increment: 1 },
     });
     expect(result.lifecycleStatusCode).toBe('ACTIVE');

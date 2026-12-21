@@ -26803,6 +26803,15 @@
       "example": "2026-08-11T17:40:00+09:00",
       "x-internal-note": "📨 물리 컬럼 신설 통지 대상 — x-source-column 은 대응 컬럼이 확인되면 단다(계약이 앞서 있는 상태이며 기다리지 않는다 · data-model-boundary.md). lifecycleStatusCode 와 한 묶음으로 데이터 모델 담당에게 통지한다. ⛔ Lot 에 두 번째 판정값을 두지 않는다 — 완료/미달 배지의 판정값은 W/O 진행 스키마의 completionJudgmentCode 와 같은 어휘로 서버가 한 곳에서만 낸다(W-02-08 §5-2). 근거: omf-mes#269"
      },
+     "completionVarianceReasonCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "미달로 완료한 생산 LOT 의 사유(LOT 완료 :complete 의 completionVarianceReasonCode). 정상 완료·미완료·자재·제품 LOT 은 null. W/O 마감이 W/O 의 사유 칸을 다시 써도(정상 마감은 빈칸) 이 칸은 남는다. 실적 정정으로 완료가 풀리거나 계획 수량을 채우면 지운다(결함 14 · 사용자 결정 2026-12-21). 값 목록은 GET /mdm/code-values?codeGroupCode=WORK_ORDER_COMPLETION_VARIANCE_REASON",
+      "example": "MATERIAL_SHORTAGE",
+      "x-code-key": "CD-WORK-ORDER-COMPLETION-VARIANCE-REASON"
+     },
      "bomSnapshot": {
       "type": [
        "object",
@@ -27191,7 +27200,7 @@
       ],
       "description": "미달 마감 사유. 계획 수량에 미달하면 필수이고 서버가 400 으로 막는다(P-02-06 §5-5). ⚠ W/O 마감(POST /production/work-orders/{id}:close 의 reasonCode)이 «같은 축»을 쓴다 — 생산LOT 완료는 S10, W/O 마감은 S12 라 마감이 나중이다. 값 목록은 GET /mdm/code-values?codeGroupCode=WORK_ORDER_COMPLETION_VARIANCE_REASON 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "example": "MATERIAL_SHORTAGE",
-      "x-internal-note": "공유계약 B-13(한 컬럼을 여러 경로가 바꾸면 누가 정하고 누가 반영하나를 계약이 가른다)이 미충족이다. LOT 단위 사유를 보존하려면 trace.lot 쪽 칸이 필요하다 — 데이터모델 소관(P-02-06 §8 미결 2). ⚠ LOT 은 미달인데 W/O 합계는 정상인 조합에서 마감이 빈 값으로 앞 사유를 지우는지 유지하는지 아직 정해지지 않았다 — 서버가 한 곳에서 정한다.",
+      "x-internal-note": "공유계약 B-13 해소(결함 14 · 사용자 결정 2026-12-21) — LOT 사유는 LOT 칸(trace.lot.completion_variance_reason_code · Lot.completionVarianceReasonCode)이 담고, W/O 칸은 W/O 마감이 정한다(정상 마감은 빈칸). 미달 완료는 W/O 칸에도 적는다 — POP·관리웹 마감 창이 마감 사유 기본값으로 쓴다.",
       "x-code-key": "CD-WORK-ORDER-COMPLETION-VARIANCE-REASON"
      },
      "remarks": {

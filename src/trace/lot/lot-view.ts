@@ -31,6 +31,8 @@ export interface LotView {
   lifecycleStatusCode: string | null;
   parentLotId: number | null;
   completedAt: string | null;
+  /** 미달로 완료한 생산 LOT 의 사유 — W/O 마감이 W/O 칸을 다시 써도 남는다(결함 14). */
+  completionVarianceReasonCode: string | null;
   remarks: string | null;
   held: boolean;
   /** 속한 입하 LOT(피처 005) — 입하 전·자재가 아닌 LOT 은 null. */
@@ -127,6 +129,7 @@ export function lotView(row: LotViewRow): LotView {
     lifecycleStatusCode: row.lifecycle_status_code,
     parentLotId: id(row.parent_lot_id),
     completedAt: row.completed_at?.toISOString() ?? null,
+    completionVarianceReasonCode: row.completion_variance_reason_code,
     remarks: row.remarks,
     // 「해제되지 않은」 보류가 하나라도 있으면 잡혀 있다.
     held: row.lot_hold.some((hold) => hold.released_at === null),

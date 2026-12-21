@@ -4718,6 +4718,7 @@ model lot {
   work_order_lot_seq                               Int?
   lifecycle_status_code                            String?                              @db.VarChar(50)
   completed_at                                     DateTime?                            @db.Timestamptz(6)
+  completion_variance_reason_code                  String?                              @db.VarChar(50)
   document_issue_log                               document_issue_log[]
   inbound_receipt_line                             inbound_receipt_line[]
   inventory_adjustment_line                        inventory_adjustment_line[]

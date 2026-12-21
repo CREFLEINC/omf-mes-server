@@ -106,6 +106,8 @@ export class LotCompleteService {
       data: {
         // ⛔ `businessDate` 는 받아서 형식만 보고 «저장하지 않는다» — 원장을 안 지나므로 실을 칸이 없다(대기 15).
         completed_at: new Date(body.occurredAt),
+        // 미달 사유는 LOT 에도 적는다 — W/O 칸은 W/O 마감이 다시 쓴다(정상 마감은 빈칸 · 결함 14).
+        completion_variance_reason_code: progress.completionJudgmentCode === 'UNDER' ? (body.completionVarianceReasonCode as string) : null,
         ...(body.remarks === undefined ? {} : { remarks: body.remarks }),
         updated_by: context.appUserId ?? null,
         // `PUT /trace/lots/{lotId}` 가 같은 행의 If-Match 를 쓴다 — 행이 바뀌었으니 토큰도 옮긴다.
@@ -166,8 +168,8 @@ async function allocatedSum(tx: Tx, lotId: number): Promise<Prisma.Decimal> {
 }
 
 /**
- * 미달 사유는 **W/O 가 담는다** — `trace.lot` 에 LOT 단위 칸이 아직 없다(계약 x-internal-note
- * ⌜B-13 이 미충족이다⌝ · 문의 043). ⛔ `src/production/**` 의 service 를 부르지 않고 Prisma 로
+ * 미달 사유를 W/O 에도 적는다 — POP·관리웹 마감 창이 이 값을 마감 사유 기본값으로 쓴다. LOT 의 사유는 LOT 칸이 따로 담는다
+ * (결함 14 · 사용자 결정 2026-12-21). ⛔ `src/production/**` 의 service 를 부르지 않고 Prisma 로
  * 직접 쓴다(도메인 간 service 호출 금지 · `server-architecture.md:67`).
  */
 async function recordVarianceReason(tx: Tx, workOrderId: bigint, reasonCode: string): Promise<void> {
