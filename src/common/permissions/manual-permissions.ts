@@ -50,6 +50,11 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /logistics/replenishment-runs': ['W-02-12'],
   'POST /logistics/replenishment-requests/arrivals/{goodsIssueId}:receive': ['W-02-12'],
   'POST /logistics/shopfloor-receipts:bulk': ['W-02-12'],
+  // 이동 중 재고(사용자 결정 2026-12-21) — 생산 창고 보충 화면에서 수령을 취소하고 남은 이동 중 수량을 처리한다.
+  'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': ['W-02-12'],
+  'POST /logistics/warehouse-movements/differences:resolve': ['W-02-12'],
+  // 이동 중 목록은 보충 화면과 재고 현황 관리(W-01-07)가 함께 본다 — 재고 조회의 inTransitQty 를 전표로 푼 것이다.
+  'GET /inventory/in-transit': ['W-02-12', 'W-01-07'],
   'POST /logistics/material-issue-requests/{materialIssueRequestId}:close-remaining': ['W-02-12'],
   'GET /logistics/replenishment-settings': ['W-02-12'],
   'PUT /logistics/replenishment-settings/warehouses/{warehouseId}': ['W-02-12'],
@@ -453,6 +458,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /integration/messages': ['W-06-12'],
   // 보낼 내용(사용자 결정 2026-12-17) — ERP 송신 화면과 연계 메시지 화면이 같은 내용을 본다.
   'GET /integration/messages/{integrationMessageId}/send-content': ['W-06-10', 'W-06-12'],
+  // 이동 하루 합산에 든 수령 전표(사용자 결정 2026-12-21) — 보내는 내용과 같은 화면에서 본다.
+  'GET /integration/messages/{integrationMessageId}/move-receipts': ['W-06-10', 'W-06-12'],
   // 공장별 ERP 받기 · 보내기(사용자 결정 2026-12-17) — 스위치는 연동 현황 화면에 있고, 송신 화면은 상태만 보인다.
   'GET /integration/erp-plant-settings': ['W-06-10', 'W-06-12'],
   'PUT /integration/erp-plant-settings': ['W-06-10'],
