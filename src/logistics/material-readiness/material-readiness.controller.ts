@@ -13,4 +13,10 @@ export class MaterialReadinessController {
   workOrders(@Query() query: ReadinessQuery): ReturnType<MaterialReadinessQueryService['workOrders']> {
     return this.readiness.workOrders(query);
   }
+
+  @Get('items')
+  @Contract('GET /logistics/material-readiness/items')
+  items(@Query() query: ReadinessQuery): ReturnType<MaterialReadinessQueryService['items']> {
+    return this.readiness.items(query);
+  }
 }
