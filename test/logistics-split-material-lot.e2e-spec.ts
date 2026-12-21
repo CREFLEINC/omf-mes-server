@@ -292,6 +292,177 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     });
   });
 
+  describe('피킹 때 나눈 소포장 (사용자 결정 2026-12-21 · R4)', () => {
+    const ALIAS = '레진 선반';
+    let pickSeq = 0;
+
+    interface PickRow {
+      lotId: number;
+      rowKind: 'SPLIT' | 'REMAINING_PARENT';
+      qty: number;
+      goodsIssue: { goodsIssueNo: string; lineNo: number } | null;
+      pickingOrder: { pickingOrderId: number; pickingOrderNo: string; pickingLineId: number; lineNo: number } | null;
+      location: { locationId: number; locationCode: string; aliasName: string | null } | null;
+    }
+
+    beforeAll(async () => {
+      await prisma.location.update({ where: { location_id: ids.location }, data: { alias_name: ALIAS } });
+    });
+
+    const rows = async (query = ''): Promise<PickRow[]> => (await list(`plantId=${String(ids.plant)}&size=200${query}`)).items as PickRow[];
+    const rowOf = async (lotId: bigint, query = ''): Promise<PickRow | undefined> => (await rows(query)).find((row) => row.lotId === Number(lotId));
+
+    async function pickingLine(lotId: bigint, warehouseId: bigint = ids.warehouse): Promise<{ orderId: bigint; orderNo: string; lineId: bigint }> {
+      pickSeq += 1;
+      const order = await prisma.picking_order.create({
+        data: {
+          picking_order_no: `${PREFIX}-PK-${String(pickSeq)}`, picking_type_code: 'MATERIAL_ISSUE', source_document_type_code: 'MATERIAL_ISSUE_REQUEST',
+          source_document_id: 0, warehouse_id: warehouseId, status_code: 'IN_PROGRESS',
+        },
+      });
+      const line = await prisma.picking_line.create({
+        data: {
+          picking_order_id: order.picking_order_id, line_no: 1, item_id: ids.item, lot_id: lotId, location_id: ids.location,
+          planned_qty: 100, uom_id: ids.uom, status_code: 'REGISTERED',
+        },
+      });
+      return { orderId: order.picking_order_id, orderNo: order.picking_order_no, lineId: line.picking_line_id };
+    }
+
+    /** 피킹 때 원래 LOT 에서 소포장 하나를 떼어 낸다 — 분할 LOT(원천 = 피킹 라인) · 계보 · 재고를 원래 LOT 에서 옮긴다. */
+    async function pickBag(parent: bigint, pickingLineId: bigint, qty: number, at: Date): Promise<bigint> {
+      splitSeq += 1;
+      const lot = await prisma.lot.create({
+        data: {
+          lot_no: `${PREFIX}-A|${String(qty)}|260731|SUP|PB-S${String(splitSeq)}`, item_id: ids.item, lot_type_code: 'MATERIAL', plant_id: ids.plant,
+          initial_qty: qty, uom_id: ids.uom, source_type_code: 'PICKING_SPLIT', source_id: pickingLineId, parent_lot_id: parent,
+          status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
+        },
+      });
+      await prisma.lot_relation.create({
+        data: {
+          source_lot_id: parent, target_lot_id: lot.lot_id, relation_type_code: 'SPLIT', relation_qty: qty, uom_id: ids.uom,
+          source_event_type_code: 'PICKING_LINE', source_event_id: pickingLineId, allocation_method_code: 'EXACT', trace_accuracy_code: 'EXACT', occurred_at: at,
+        },
+      });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: parent }, data: { on_hand_qty: { decrement: qty } } });
+      await balance(lot.lot_id, qty);
+      return lot.lot_id;
+    }
+
+    /** 소포장을 그대로 출고한다(전기됨). */
+    async function issueBag(bag: bigint, pickingLineId: bigint, qty: number): Promise<string> {
+      splitSeq += 1;
+      const issue = await prisma.goods_issue.create({
+        data: {
+          goods_issue_no: `${PREFIX}-GI-${String(splitSeq)}`, issue_type_code: 'PRODUCTION', source_document_type_code: 'PICKING_ORDER',
+          source_document_id: 1, source_warehouse_id: ids.warehouse, issued_at: DAY(0), status_code: 'POSTED',
+          destination_type_code: 'LOCATION', destination_id: ids.wipLocation,
+        },
+      });
+      await prisma.goods_issue_line.create({
+        data: {
+          goods_issue_id: issue.goods_issue_id, line_no: 1, item_id: ids.item, lot_id: bag, issue_qty: qty, uom_id: ids.uom,
+          source_location_id: ids.location, picking_line_id: pickingLineId,
+        },
+      });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: bag }, data: { on_hand_qty: 0 } });
+      return issue.goods_issue_no;
+    }
+
+    it('피킹 때 나눈 소포장은 출고 전부터 나오고, 피킹 지시와 위치를 싣고, 출고 칸은 비어 있다', async () => {
+      const root = await rootLot('PB1', 100, 100);
+      const pick = await pickingLine(root);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-1));
+
+      expect(await rowOf(bag)).toMatchObject({
+        rowKind: 'SPLIT', qty: 30, parentLot: { lotId: Number(root) }, goodsIssue: null, destination: null,
+        pickingOrder: { pickingOrderId: Number(pick.orderId), pickingOrderNo: pick.orderNo, pickingLineId: Number(pick.lineId), lineNo: 1 },
+        location: { locationId: Number(ids.location), locationCode: `${PREFIX}-M1-01`, aliasName: ALIAS },
+        sourceWarehouse: { warehouseId: Number(ids.warehouse) },
+      });
+    });
+
+    it('소포장을 출고하면 출고 칸이 차고 위치는 비워진다', async () => {
+      const root = await rootLot('PB2', 100, 100);
+      const pick = await pickingLine(root);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-1));
+      const issueNo = await issueBag(bag, pick.lineId, 30);
+
+      expect(await rowOf(bag)).toMatchObject({
+        goodsIssue: { goodsIssueNo: issueNo, lineNo: 1 }, location: null, pickingOrder: { pickingLineId: Number(pick.lineId) },
+        destination: { locationCode: `${PREFIX}-WIP-01` },
+      });
+    });
+
+    it('되돌린(폐번) 소포장은 나오지 않고 원래 LOT 라벨 수량에서도 빼지 않는다', async () => {
+      const root = await rootLot('PB3', 100, 100);
+      const pick = await pickingLine(root);
+      const kept = await pickBag(root, pick.lineId, 30, DAY(-1));
+      const undone = await pickBag(root, pick.lineId, 30, DAY(-1));
+      await prisma.lot.update({ where: { lot_id: undone }, data: { lifecycle_status_code: 'VOIDED' } });
+
+      expect(await rowOf(undone)).toBeUndefined();
+      expect(await rowOf(kept)).toBeDefined();
+      expect((await materialLotLabelQty(prisma, [root])).get(root)?.toNumber()).toBe(70);
+    });
+
+    it('피킹 지시로 거른다 — 미발행 건수도 같은 조건이다', async () => {
+      const mineRoot = await rootLot('PB4A', 100, 100);
+      const otherRoot = await rootLot('PB4B', 100, 100);
+      const mine = await pickingLine(mineRoot);
+      const other = await pickingLine(otherRoot);
+      const bag = await pickBag(mineRoot, mine.lineId, 30, DAY(-1));
+      const otherBag = await pickBag(otherRoot, other.lineId, 30, DAY(-1));
+
+      const body = await list(`plantId=${String(ids.plant)}&size=200&pickingOrderId=${String(mine.orderId)}`);
+      const lotIds = (body.items as PickRow[]).map((row) => row.lotId);
+
+      expect(lotIds).toEqual([Number(bag)]);
+      expect(lotIds).not.toContain(Number(otherBag));
+      expect(body.unprintedCount).toBe(1);
+    });
+
+    it('소포장을 나눈 원래 LOT 은 「남은 원래 LOT」 줄로 나오고, 라벨 수량은 처음 수량 − 소포장 합, 위치는 재고가 남은 자리다', async () => {
+      const root = await rootLot('PB5', 100, 100);
+      await labelAt(root, DAY(-3));
+      const pick = await pickingLine(root);
+      await pickBag(root, pick.lineId, 30, DAY(-1));
+      await pickBag(root, pick.lineId, 30, DAY(-1));
+
+      expect(await rowOf(root)).toMatchObject({
+        rowKind: 'REMAINING_PARENT', qty: 40, goodsIssue: null, pickingOrder: { pickingLineId: Number(pick.lineId) },
+        location: { locationId: Number(ids.location), aliasName: ALIAS },
+      });
+    });
+
+    it('소포장을 나눈 뒤 원래 LOT 을 다시 찍으면 「LOT 분할」 사유가 자동으로 붙는다', async () => {
+      const root = await rootLot('PB6', 100, 100);
+      await labelAt(root, DAY(-3));
+      const pick = await pickingLine(root);
+      await pickBag(root, pick.lineId, 30, DAY(-1));
+
+      const issued = await request(app.getHttpServer())
+        .post('/api/app/document-issues').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: Number(root) }] });
+
+      expect(issued.status).toBe(201);
+      const log = await prisma.document_issue_log.findFirstOrThrow({
+        where: { target_id: root, document_type_code: 'MATERIAL_LOT_LABEL' }, orderBy: { issue_seq: 'desc' },
+      });
+      expect(log).toMatchObject({ issue_seq: 2, reissue_reason_code: 'LOT_SPLIT' });
+    });
+
+    it('창고로 거를 때, 출고 전 소포장은 피킹 지시의 창고로 본다', async () => {
+      const root = await rootLot('PB7', 100, 100);
+      const pick = await pickingLine(root, ids.warehouse2);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-1));
+
+      expect(await rowOf(bag, `&warehouseId=${String(ids.warehouse2)}`)).toMatchObject({ sourceWarehouse: { warehouseId: Number(ids.warehouse2) } });
+      expect(await rowOf(bag, `&warehouseId=${String(ids.warehouse)}`)).toBeUndefined();
+    });
+  });
+
   async function labelAt(lotId: bigint, at: Date): Promise<void> {
     await prisma.document_issue_log.create({
       data: {
@@ -466,6 +637,8 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       `DELETE FROM inventory.inventory_balance WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM logistics.goods_issue WHERE goods_issue_id IN (${issues})`,
+      `DELETE FROM logistics.picking_line WHERE picking_order_id IN (SELECT picking_order_id FROM logistics.picking_order WHERE picking_order_no LIKE '${PREFIX}%')`,
+      `DELETE FROM logistics.picking_order WHERE picking_order_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (SELECT inbound_receipt_id FROM logistics.inbound_receipt WHERE inbound_receipt_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.inbound_receipt WHERE inbound_receipt_no LIKE '${PREFIX}%'`,
       `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (${lots})`,

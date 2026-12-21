@@ -24,6 +24,12 @@ export const GOODS_ISSUE_SPLIT_SOURCE = 'GOODS_ISSUE_SPLIT';
 /** 피킹 확인 때 떼어 낸 봉지 LOT 의 원천 — `source_id` 는 그 봉지를 집은 피킹 라인이다(사용자 결정 2026-12-21). 출고 때 다시 나누지 않는다. */
 export const PICKING_SPLIT_SOURCE = 'PICKING_SPLIT';
 
+/**
+ * 자재 LOT 에서 떼어 낸 분할 LOT 의 원천 — 부분 출고 분할 · 피킹 때 나눈 소포장. 라벨 목록·원래 LOT 라벨 수량·재발행 사유가 함께 센다.
+ * ⚠ 되돌린(폐번 `VOIDED`) 소포장은 원래 LOT 으로 합쳐졌다 — 세는 쪽이 생애로 뺀다.
+ */
+export const MATERIAL_SPLIT_SOURCES = [GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE] as const;
+
 /** POP 생산 LOT 분리(P-04-08)가 떼어 낸 자식 LOT 의 원천 — `source_id` 는 분리 기록(`trace.product_lot_split`)이다(피처 013). */
 export const PRODUCT_LOT_SPLIT_SOURCE = 'PRODUCT_LOT_SPLIT';
 
