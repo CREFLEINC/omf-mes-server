@@ -212,6 +212,16 @@ export const TRANSITIONS: TransitionRegistry = {
       transitionCode: 'L6',
       sourceOperation: 'POST /logistics/inbound-lots/{inboundLotId}:unregister-lots',
     },
+    /**
+     * 피킹 봉지 되돌림(사용자 결정 2026-12-21) — 봉지 재고를 원래 상자 LOT 으로 합치고 봉지 LOT 을 폐번한다(`mergeSplitLotWithin`).
+     * ⭐ 사용 중 자재 LOT 은 생애가 NULL 이라 `from` 에 못 적는다 — NULL 도 받는 것은 `mergeSplitLotWithin` 이 직접 판정한다.
+     */
+    'picking-split-merged': {
+      from: ['ACTIVE'],
+      to: 'VOIDED',
+      transitionCode: 'L7',
+      sourceOperation: 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots',
+    },
   },
 
   /**

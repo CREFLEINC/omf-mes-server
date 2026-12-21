@@ -541,6 +541,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'L4', codeName: '대기 → 활성(자재 입하 등록)', order: 40 },
       { code: 'L5', codeName: '대기 → 폐번(자재 관리 LOT 폐기)', order: 50 },
       { code: 'L6', codeName: '활성 → 대기(자재 입하 등록 해제)', order: 60 },
+      // 피킹 봉지 되돌림(사용자 결정 2026-12-21) — 마이그 20261221130000 에도 같은 줄이 있다.
+      { code: 'L7', codeName: '사용 중 → 폐번(피킹 봉지 되돌림)', order: 70 },
     ],
   },
   {
