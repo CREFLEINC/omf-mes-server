@@ -137,7 +137,7 @@ export class ShopfloorReceiptService {
     const issueErrors: ErrorItem[] = [];
     assertIssueStatus(locked.status_code, issueErrors);
     if (issueErrors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, issueErrors);
-    const dup = await tx.shopfloor_receipt.count({ where: { goods_issue_id: input.goodsIssueId } });
+    const dup = await tx.shopfloor_receipt.count({ where: { goods_issue_id: input.goodsIssueId, status_code: { not: 'CANCELLED' } } });
     if (dup > 0) {
       if (options.alreadyReceivedAsError === true) throw new AlreadyReceivedError('이미 수령한 출고입니다.');
       throw one(field('goodsIssueId', ERROR_CODE.STATE_LOCKED, '이미 수령한 출고입니다.'));

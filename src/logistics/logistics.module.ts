@@ -143,6 +143,7 @@ import { ShipmentRequestService } from './shipment-request/shipment-request.serv
 import { ShopfloorReceiptController } from './shopfloor-receipt/shopfloor-receipt.controller';
 import { ShopfloorReceiptQueryService } from './shopfloor-receipt/shopfloor-receipt-query.service';
 import { ShopfloorReceiptService } from './shopfloor-receipt/shopfloor-receipt.service';
+import { ShopfloorReceiptCancelService } from './shopfloor-receipt/shopfloor-receipt-cancel.service';
 import { RepickService } from './material-issue-request/repick.service';
 import { StockTransferQueryService } from './stock-transfer/stock-transfer-query.service';
 import { StockTransferService } from './stock-transfer/stock-transfer.service';
@@ -365,6 +366,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     RecycleEntryService,
     ShopfloorReceiptQueryService,
     ShopfloorReceiptService,
+    ShopfloorReceiptCancelService,
     StockTransferQueryService,
     StockTransferService,
     TransferArriveService,
