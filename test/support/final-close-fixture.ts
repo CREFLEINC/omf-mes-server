@@ -146,6 +146,7 @@ export class FinalCloseFixture {
       default_wip_location_id: this.wip.ids.location, default_fg_location_id: this.wip.ids.location, default_scrap_location_id: this.wip.ids.location,
     } });
     await this.wip.release(row.work_order_id, lotSize).expect(200);
+    await this.wip.backdateRelease(row.work_order_id);
     await this.started(row.work_order_id);
     return { workOrderId: row.work_order_id, slots: await this.wip.slots(row.work_order_id) };
   }

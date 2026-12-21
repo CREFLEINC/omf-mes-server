@@ -172,6 +172,7 @@ describe('반제품 대조 (피처 018 S3, e2e)', () => {
       default_wip_location_id: fx.wip.ids.location, default_fg_location_id: fx.wip.ids.location, default_scrap_location_id: fx.wip.ids.location,
     } });
     await fx.wip.release(wo.work_order_id, 10).expect(200);
+    await fx.wip.backdateRelease(wo.work_order_id);
     const [slot] = await fx.wip.slots(wo.work_order_id);
     await fx.result(wo.work_order_id, slot.lot_id, 10, AT(6)).expect(201);
     expect((await fx.preview(wo.work_order_id).expect(200)).body).toMatchObject({ trackingSystem: true, wipReconcile: { target: false }, blockers: [] });

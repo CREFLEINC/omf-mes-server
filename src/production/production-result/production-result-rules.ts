@@ -119,6 +119,34 @@ export async function assertWorkOrderUom(tx: Prisma.TransactionClient, workOrder
   if (uom.uom_id !== BigInt(uomId)) throw one(field('uomId', ERROR_CODE.INVALID, `실적 단위는 W/O 단위(${uom.uom_code})여야 합니다.`));
 }
 
+/** 기기와 서버의 시계 차이 여유 — 단말 조회 규칙(`auth/terminal-read-policy.ts`)과 같은 5분이다. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+export const RESULT_TIME_MESSAGES = {
+  FUTURE: '실적 시각이 현재 시각보다 늦을 수 없습니다. 기기 시계를 확인하세요.',
+  BEFORE_RELEASE: '실적 시각은 W/O 배포 시각보다 앞설 수 없습니다. 기기 시계를 확인하세요.',
+  BEFORE_SESSION: '실적 시각은 작업 시작 시각보다 앞설 수 없습니다. 기기 시계를 확인하세요.',
+} as const;
+
+/**
+ * 실적 시각은 지금보다 늦거나 W/O 배포·작업 시작보다 이를 수 없다(결함 12 · 사용자 결정 2026-12-21) — 일별 실적·실적 번호·재공 업무일이
+ * 이 시각을 따른다. 늦게 보낸 지난 시각은 받는다(오프라인으로 쌓였다가 다음 날 올라오는 실적). 배포 시각이 없는 W/O 는 하한을 보지 않는다.
+ */
+export async function assertResultTime(
+  db: Pick<Prisma.TransactionClient, 'work_order' | 'work_session'>,
+  body: Pick<ProductionResultCreate, 'workOrderId' | 'workSessionId'>,
+  occurredAt: Date,
+): Promise<void> {
+  const at = occurredAt.getTime();
+  const late = (start: Date | null | undefined) => start != null && at < start.getTime() - CLOCK_SKEW_MS;
+  if (at > Date.now() + CLOCK_SKEW_MS) throw one(field('occurredAt', ERROR_CODE.RANGE, RESULT_TIME_MESSAGES.FUTURE));
+  const workOrder = await db.work_order.findUnique({ where: { work_order_id: BigInt(body.workOrderId) }, select: { released_at: true } });
+  if (late(workOrder?.released_at)) throw one(field('occurredAt', ERROR_CODE.RANGE, RESULT_TIME_MESSAGES.BEFORE_RELEASE));
+  if (body.workSessionId === undefined) return;
+  const session = await db.work_session.findUnique({ where: { work_session_id: BigInt(body.workSessionId) }, select: { started_at: true } });
+  if (late(session?.started_at)) throw one(field('occurredAt', ERROR_CODE.RANGE, RESULT_TIME_MESSAGES.BEFORE_SESSION));
+}
+
 export function assertNotClosed(statusCode: string): void {
   if (statusCode === CLOSED) {
     throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, '마감된 작업지시에는 실적을 추가할 수 없습니다.'));

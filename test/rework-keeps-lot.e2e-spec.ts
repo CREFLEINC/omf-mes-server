@@ -58,6 +58,7 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
   async function released(inspectionTypeCode: 'OQC' | null = 'OQC') {
     const made = await rework(inspectionTypeCode);
     await fx.release(made.workOrderId, 25).expect(200);
+    await fx.backdateRelease(made.workOrderId);
     return made;
   }
 

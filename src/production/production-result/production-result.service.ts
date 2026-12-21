@@ -30,6 +30,7 @@ import {
   assertAllocations,
   assertNotClosed,
   assertResultAccepted,
+  assertResultTime,
   assertSlots,
   assertWorkOrderUom,
   resultQuantities,
@@ -138,6 +139,7 @@ export class ProductionResultService {
     await this.assertReferences(body);
     const defectProcessId = await assertDefectCodes(this.prisma, body.workOrderId, body.defects ?? []);
     const occurredAt = new Date(body.occurredAt);
+    await assertResultTime(this.prisma, body, occurredAt);
     // ⛔ 채번은 `$transaction` 을 «열기 전»이다 — 안에서 부르면 커넥션을 둘 쥐고 풀이 마르면
     //    `P2024` 로 죽는다. 결번은 허용한다(I-2 R-2).
     // ⭐ `plantId`=`null`(실적에도 W/O 에도 공장 축이 없다 · `purchase-order.service.ts:288`) ·

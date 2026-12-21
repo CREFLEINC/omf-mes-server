@@ -673,6 +673,8 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         .set('If-Match', String(configured.body.versionNo))
         .send({ lotSize })
         .expect(200);
+      // 실적은 지난 날짜(2026-09-06)로 보낸다 — 실적 시각은 배포 시각보다 이를 수 없다(결함 12).
+      await prisma.work_order.update({ where: { work_order_id: BigInt(workOrderId) }, data: { released_at: new Date('2026-01-01T00:00:00.000Z') } });
       expect(released.body).toMatchObject({
         statusCode: 'RELEASED',
         versionNo: Number(configured.body.versionNo) + 1,
