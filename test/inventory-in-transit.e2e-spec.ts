@@ -8,7 +8,10 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { InventoryPostingService } from '../src/core/inventory-posting';
+import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
@@ -40,6 +43,7 @@ describe('이동 중 목록 (e2e)', () => {
   let prisma: PrismaService;
   let fx: ReplenishmentFixture;
   const w: Record<string, Place> = {};
+  let lossRouteId: bigint;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -56,10 +60,12 @@ describe('이동 중 목록 (e2e)', () => {
     await fx.department('D', [w.PROD.warehouseId]);
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.createMany({ data: ['W-01-07', 'M-01-10'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
+    await prisma.role_permission.createMany({ data: ['W-01-07', 'M-01-10', 'W-CO-09'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
     await prisma.operation_policy.create({
       data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: true, effective_from: new Date('2026-01-01') },
     });
+    // 파손·분실은 재고 조정과 같은 결재선(공통본)이다 — 승인은 상속한 사용자가 한다.
+    lossRouteId = await seedRoute(prisma, 'INVENTORY_ADJUSTMENT', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(w.MAT, item, 100);
     await fx.stock(w.PROD, 'Y', 30);
     await fx.stock(w.GEN, 'Z', 30);
@@ -67,6 +73,11 @@ describe('이동 중 목록 (e2e)', () => {
 
   afterAll(async () => {
     await prisma.in_transit_resolution.deleteMany({ where: { reason: { startsWith: PREFIX } } });
+    const loss = { approval_type_code: 'INVENTORY_ADJUSTMENT', target_type_code: 'IN_TRANSIT_RESOLUTION' };
+    await prisma.approval_step.deleteMany({ where: { approval_request: loss } });
+    await prisma.approval_request.deleteMany({ where: loss });
+    await prisma.approval_route_step.deleteMany({ where: { approval_route_id: lossRouteId } });
+    await prisma.approval_route.deleteMany({ where: { approval_route_id: lossRouteId } });
     await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
     await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1 } });
     const transfer = { stock_transfer: { stock_transfer_no: { not: '' }, from_warehouse_id: { in: [w.PROD.warehouseId, w.GEN.warehouseId] } } };
@@ -242,7 +253,7 @@ describe('이동 중 목록 (e2e)', () => {
     await list({}, fx.mobileCookie, 403);
   });
 
-  describe('남은 양을 보낸 창고로 되돌린다(A7a)', () => {
+  describe('남은 이동 중 수량 처리(A7)', () => {
     type Resolve = { documentTypeCode: string; documentLineId: number; versionNo: number; resolutionCode: string; qty: number };
     const resolve = (body: Resolve, status: number, key = randomUUID()) =>
       request(app.getHttpServer())
@@ -329,13 +340,12 @@ describe('이동 중 목록 (e2e)', () => {
       expect(await lineOf(back.id)).toEqual([]);
     });
 
-    it('남은 양보다 많으면 400 RANGE · 버전이 다르면 409 · 쓰기 전 출고는 400 STATE_LOCKED · 없는 줄은 404 · LOST 는 아직 400', async () => {
+    it('남은 양보다 많으면 400 RANGE · 버전이 다르면 409 · 쓰기 전 출고는 400 STATE_LOCKED · 없는 줄은 404', async () => {
       const id = await ship('Z', 5);
       const body = await issueBody(id, 6);
       expect((await resolve(body, 400)).body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE' })]);
       await resolve({ ...body, qty: 1, versionNo: body.versionNo + 1 }, 409);
       await resolve({ ...body, documentLineId: 2 ** 40 }, 404);
-      expect((await resolve({ ...body, qty: 1, resolutionCode: 'LOST' }, 400)).body.errors[0]).toMatchObject({ field: 'resolutionCode' });
 
       await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: false } });
       const old = await ship('Z', 1);
@@ -344,6 +354,89 @@ describe('이동 중 목록 (e2e)', () => {
       const oldIssue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: old } });
       expect((await resolve({ ...body, qty: 1, documentLineId: Number(oldLine.goods_issue_line_id), versionNo: oldIssue.version_no }, 400)).body.errors[0])
         .toMatchObject({ code: 'STATE_LOCKED' });
+    });
+
+    const decide = async (approvalRequestNo: string, action: 'approve' | 'reject', status = 200) => {
+      const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: approvalRequestNo } });
+      const detail = await request(app.getHttpServer()).get(`/api/app/approval-requests/${approval.approval_request_id}`).set('Cookie', fx.cookie).expect(200);
+      const decided = await request(app.getHttpServer()).post(`/api/app/approval-requests/${approval.approval_request_id}:${action}`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string)
+        .send(action === 'reject' ? { comment: '다시 확인' } : {}).expect(status);
+      return { ...(detail.body as { request: { target: { displayName: string } } }), errors: decided.body.errors as unknown[] };
+    };
+
+    it('⭐ LOST 는 결재를 올리고 그 양은 결재 대기 — 승인되면 결재가 끝난 날로 이동 중에서 빠지고 ERP 로는 아직 보내지 않는다', async () => {
+      const id = await ship('X', 10);
+      const body = await issueBody(id, 3, 'LOST');
+      const res = await resolve(body, 201);
+      expect(res.body).toEqual({ resolutionId: expect.any(Number), approvalRequestNo: expect.any(String) });
+      expect((await lineOf(id)).map((l) => [l.inTransitQty, l.pendingResolutionQty, l.versionNo])).toEqual([[10, 3, body.versionNo + 1]]);
+      // 결재 대기 3 은 다시 처리할 수 없다.
+      expect((await resolve(await issueBody(id, 8), 400)).body.errors[0]).toMatchObject({ field: 'qty', code: 'RANGE' });
+
+      const detail = await decide(res.body.approvalRequestNo, 'approve');
+      const issue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: id } });
+      expect(detail.request.target.displayName).toBe(`이동 중 파손·분실 · ${issue.goods_issue_no}`);
+      expect((await lineOf(id)).map((l) => [l.inTransitQty, l.pendingResolutionQty, l.versionNo])).toEqual([[7, 0, body.versionNo + 2]]);
+      const resolution = await prisma.in_transit_resolution.findUniqueOrThrow({
+        where: { in_transit_resolution_id: res.body.resolutionId }, include: { inventory_transaction_line: true },
+      });
+      expect(resolution.status_code).toBe('DONE');
+      expect(resolution.inventory_transaction_line).toMatchObject({ from_inventory_status_code: 'IN_TRANSIT', to_warehouse_id: null });
+      const ledger = await prisma.inventory_transaction.findFirstOrThrow({ where: { inventory_transaction_id: resolution.inventory_transaction_line?.inventory_transaction_id } });
+      const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } });
+      expect([ledger.transaction_type_code, ledger.business_date.toISOString().slice(0, 10)]).toEqual(['IN_TRANSIT_LOSS', localDate(new Date(), plant.timezone_code)]);
+      expect(await prisma.integration_message.count({ where: { target_id: ledger.inventory_transaction_id } })).toBe(0);
+    });
+
+    it('⭐ LOST 결재가 반려되면 그 양은 다시 남은 이동 중이 된다', async () => {
+      const id = await ship('Y', 4);
+      const res = await resolve(await issueBody(id, 4, 'LOST'), 201);
+      await decide(res.body.approvalRequestNo, 'reject');
+
+      expect((await prisma.in_transit_resolution.findUniqueOrThrow({ where: { in_transit_resolution_id: res.body.resolutionId } })).status_code).toBe('REJECTED');
+      expect((await lineOf(id)).map((l) => [l.inTransitQty, l.pendingResolutionQty])).toEqual([[4, 0]]);
+      await resolve(await issueBody(id, 4), 201);
+    });
+
+    it('결재를 기다리는 사이 받아서 이동 중이 모자라면 승인이 400 으로 되돌아가고 결재는 그대로다', async () => {
+      const id = await ship('Z', 5);
+      const res = await resolve(await issueBody(id, 2, 'LOST'), 201);
+      await receive(id, 5);
+      expect((await decide(res.body.approvalRequestNo, 'approve', 400)).errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
+
+      expect((await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: res.body.approvalRequestNo } })).status_code).toBe('PENDING');
+      expect((await prisma.in_transit_resolution.findUniqueOrThrow({ where: { in_transit_resolution_id: res.body.resolutionId } })).status_code).toBe('PENDING_APPROVAL');
+    });
+
+    it('남은 양이 있어도 이동 중 재고가 모자라면 되돌림 · 결재 상신 모두 400 — 같은 자리의 다른 상태 재고는 세지 않는다', async () => {
+      const id = await ship('Y', 6);
+      const sentLine = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: id }, include: { inventory_transaction_line: true } });
+      const origin = sentLine.inventory_transaction_line as NonNullable<typeof sentLine.inventory_transaction_line>;
+      const here = {
+        warehouseId: Number(origin.to_warehouse_id), locationId: Number(origin.to_location_id), qualityStatusCode: origin.to_quality_status_code as string,
+      };
+      const lotId = Number(sentLine.lot_id);
+      // 이동 중을 1 만 남기고 같은 자리 가용으로 돌린다 — 직접 조정은 이동 중 재고도 바꿀 수 있다(통보 124).
+      const shift = (await stockAt(origin.to_location_id as bigint, lotId, 'IN_TRANSIT')) - 1;
+      const move = (from: string, to: string) => prisma.$transaction((tx) => app.get(InventoryPostingService).post(tx, {
+        businessDate: '2026-11-07', occurredAt: new Date('2026-11-07T03:00:00.000Z'), transactionTypeCode: 'INVENTORY_ADJUSTMENT',
+        transactionNo: `${PREFIX}-SHIFT-${randomUUID()}`, statusCode: 'POSTED', plantId: Number(fx.ids.p1),
+        sourceDocumentTypeCode: 'INVENTORY_ADJUSTMENT', sourceDocumentId: 1, idempotencyKey: `${PREFIX}-${randomUUID()}`, createdBy: Number(fx.ids.user),
+        lines: [{
+          itemId: Number(sentLine.item_id), lotId, qty: shift, uomId: Number(sentLine.uom_id), ownershipTypeCode: origin.ownership_type_code,
+          from: { ...here, inventoryStatusCode: from }, to: { ...here, inventoryStatusCode: to },
+        }],
+      }));
+      await move('IN_TRANSIT', 'AVAILABLE');
+      try {
+        for (const code of ['RETURN_TO_SENDER', 'LOST']) {
+          expect((await resolve(await issueBody(id, 3, code), 400)).body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
+        }
+      } finally {
+        await move('AVAILABLE', 'IN_TRANSIT');
+      }
+      await resolve(await issueBody(id, 6), 201);
     });
 
     it('처리 뒤에도 받을 창고 · 품목별 이동 중 합은 재고 조회의 inTransitQty 와 같다', async () => {
