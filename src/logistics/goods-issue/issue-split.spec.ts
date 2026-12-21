@@ -33,7 +33,7 @@ describe('출고 분할 계획', () => {
   const LOT = 11n;
 
   /** LOT 재고 `onHand` 중 `issueQty` 를 낼 때의 계획. `bag` 은 LOT 봉지 크기, `master` 는 품목 소포장 크기. */
-  async function plan(opts: { onHand: number; issueQty: number; bag?: number; master?: number; source?: string }) {
+  async function plan(opts: { onHand: number; issueQty: number; bag?: number; master?: number; source?: string; sourceId?: bigint; pickingLineId?: bigint }) {
     jest.mocked(itemPackages).mockResolvedValue(
       new Map(opts.master === undefined ? [] : [[ITEM, { size: d(opts.master), stockUomId: UOM, packageUomId: 9n }]]),
     );
@@ -41,13 +41,13 @@ describe('출고 분할 계획', () => {
       $queryRaw: jest.fn().mockResolvedValue([{ lot_id: LOT, on_hand: d(opts.onHand) }]),
       lot: {
         findMany: jest.fn().mockResolvedValue([{
-          lot_id: LOT, lot_type_code: 'MATERIAL', source_type_code: opts.source ?? 'INBOUND_RECEIPT', uom_id: UOM,
+          lot_id: LOT, lot_type_code: 'MATERIAL', source_type_code: opts.source ?? 'INBOUND_RECEIPT', source_id: opts.sourceId ?? null, uom_id: UOM,
           package_uom_id: opts.bag === undefined ? null : 9n, qty_per_package: opts.bag === undefined ? null : d(opts.bag),
         }]),
       },
     };
     const input = {
-      lines: [{ goodsIssueLineId: 1n, itemId: ITEM, lotId: LOT, issueQty: d(opts.issueQty), uomId: UOM, sourceLocationId: 5n }],
+      lines: [{ goodsIssueLineId: 1n, itemId: ITEM, lotId: LOT, issueQty: d(opts.issueQty), uomId: UOM, sourceLocationId: 5n, pickingLineId: opts.pickingLineId ?? null }],
       businessDate: '2026-12-21',
     } as unknown as IssueSplitInput;
     const plans = await planPieces(tx as unknown as Prisma.TransactionClient, input);
@@ -68,10 +68,14 @@ describe('출고 분할 계획', () => {
     expect(await plan({ onHand: 40, issueQty: 40, ...size })).toBeUndefined();
   });
 
-  it('피킹 때 나눈 봉지는 다시 나누지 않는다', async () => {
+  it('피킹 때 나눈 봉지는 그 피킹 라인으로 낼 때 다시 나누지 않는다', async () => {
     // 지금 규칙이면 봉지 10 셋으로 나뉠 자리다.
     expect(await plan({ onHand: 30, issueQty: 30, bag: 10, source: 'INBOUND_RECEIPT' })).toHaveLength(3);
-    expect(await plan({ onHand: 30, issueQty: 30, bag: 10, source: 'PICKING_SPLIT' })).toBeUndefined();
+    expect(await plan({ onHand: 30, issueQty: 30, bag: 10, source: 'PICKING_SPLIT', sourceId: 70n, pickingLineId: 70n })).toBeUndefined();
+  });
+
+  it('닫힌 피킹에서 선반에 남은 봉지를 다른 라인이 일부만 내면 여느 LOT 처럼 나눈다', async () => {
+    expect(await plan({ onHand: 30, issueQty: 10, source: 'PICKING_SPLIT', sourceId: 70n, pickingLineId: 80n })).toEqual([{ qty: 10, packaged: false }]);
   });
 
   it('봉지를 낸 줄의 splitFromLotId 는 원래 상자 LOT 이다', () => {

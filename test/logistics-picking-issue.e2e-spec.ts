@@ -15,6 +15,8 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { DocumentStateService } from '../src/core/document-state';
+import { settleWorkOrderRequests } from '../src/core/material-issue/request-lifecycle';
+import { SplitMaterialLotQueryService } from '../src/logistics/split-material-lot/split-material-lot-query.service';
 import { withFailingPickingClose } from './support/fail-picking-close';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -1231,6 +1233,84 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
 
         expect(res.body.errors).toEqual([expect.objectContaining({ field: 'pickedQty', code: 'INVALID' })]);
         expect(await linePicked(line)).toBe(picked);
+      });
+    });
+
+    describe('W/O 취소 때 집었지만 안 낸 양의 집힘을 푼다 — 소포장은 선반 재고로 남는다 (사용자 결정 2026-12-21)', () => {
+      /** W/O 취소가 그 W/O 의 출고 요청을 정리하는 자리 — 이 준비의 계정에는 W/O 취소 권한이 없어 정리만 부른다. */
+      async function cancelWorkOrder(workOrderId: bigint): Promise<void> {
+        // W/O 취소는 새 규칙 요청(출발 창고 있음)만 정리한다(FR-009a) — 이 준비의 요청은 출발 창고가 없어 채운다.
+        await prisma.material_issue_request.updateMany({ where: { work_order_id: workOrderId }, data: { source_warehouse_id: ids.materialWarehouse } });
+        await prisma.$transaction((tx) => settleWorkOrderRequests(tx, app.get(DocumentStateService), { workOrderId, reason: 'WO_CANCELLED', appUserId: null }));
+      }
+      const lineOf = (lineId: bigint) => prisma.picking_line.findUnique({ where: { picking_line_id: lineId } });
+
+      it('원래 LOT·소포장 모두 집힘이 풀리고, 소포장은 폐번되지 않고 재고 그대로 남는다', async () => {
+        const { order, lines: [line], workOrderId } = await releaseAndPick(90);
+        const picked = (await lineOf(line))?.picked_qty.toNumber() as number;
+        const bags = await pickBags(line, [30, 30]);
+        const box = await bagAtSource(ids.lot);
+
+        await cancelWorkOrder(workOrderId);
+
+        for (const bag of bags) {
+          expect(await bagAtSource(bag)).toEqual({ onHand: 30, picked: 0 });
+          expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: bag } })).lifecycle_status_code).not.toBe('VOIDED');
+        }
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: box.onHand, picked: box.picked - (picked - 60) });
+        expect((await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } })).status_code).toBe('CANCELLED');
+        expect((await lineOf(line))?.picked_qty.toNumber()).toBe(0);
+      });
+
+      it('일부 출고한 줄은 출고한 양만 남고 지시는 그만큼으로 준다', async () => {
+        const { order, lines: [line], workOrderId } = await releaseAndPick(90);
+        const [first, second, third] = await pickBags(line, [30, 30, 30]);
+        await issueLots(order, [{ pickingLineId: line, lotId: first, qty: 30 }]).expect(201);
+
+        await cancelWorkOrder(workOrderId);
+
+        const kept = await lineOf(line);
+        expect([kept?.picked_qty.toNumber(), kept?.planned_qty.toNumber()]).toEqual([30, 30]);
+        expect(await bagAtSource(second)).toEqual({ onHand: 30, picked: 0 });
+        expect(await bagAtSource(third)).toEqual({ onHand: 30, picked: 0 });
+      });
+
+      it('선반에 남은 소포장을 다른 피킹 줄이 그대로 집어 일부만 내면 여느 LOT 처럼 나뉘어 나간다', async () => {
+        const closed = await releaseAndPick(90);
+        const [bag] = await pickBags(closed.lines[0], [30]);
+        await cancelWorkOrder(closed.workOrderId);
+        const next = await releaseAndPick(30);
+        const [line] = next.lines;
+        await prisma.picking_line.update({ where: { picking_line_id: line }, data: { lot_id: bag, location_id: ids.materialLocation, planned_qty: 30, picked_qty: 30 } });
+        await prisma.inventory_balance.updateMany({ where: { lot_id: bag, location_id: ids.materialLocation }, data: { picked_qty: 30 } });
+
+        const created = await issueLots(next.order, [{ pickingLineId: line, lotId: bag, qty: 10 }]).expect(201);
+
+        const [issued] = created.body.lines as { lotId: number; splitFromLotId: number | null; issueQty: number }[];
+        expect(issued).toMatchObject({ splitFromLotId: Number(bag), issueQty: 10 });
+        expect(await bagAtSource(bag)).toEqual({ onHand: 20, picked: 20 });
+      });
+
+      it('집힘이 풀려 지워진 피킹 줄의 소포장도 라벨 목록에 남는다 — 창고는 재고가 있는 창고로 본다', async () => {
+        const { order, lines: [line], workOrderId } = await releaseAndPick(90);
+        const second = await prisma.picking_line.create({
+          data: {
+            picking_order_id: order, line_no: 2, item_id: ids.item, lot_id: ids.lot, location_id: ids.materialLocation,
+            planned_qty: 60, picked_qty: 60, uom_id: ids.uom, status_code: 'REGISTERED',
+          },
+        });
+        await prisma.inventory_balance.updateMany({ where: { lot_id: ids.lot, location_id: ids.materialLocation }, data: { picked_qty: { increment: 60 } } });
+        const bags = await pickBags(second.picking_line_id, [30, 30]);
+        await issueLots(order, [{ pickingLineId: line, lotId: ids.lot, qty: 10 }]).expect(201);
+
+        await cancelWorkOrder(workOrderId);
+
+        expect(await lineOf(second.picking_line_id)).toBeNull();
+        // 라벨 목록 권한(P-01-02)이 이 준비의 계정에 없어 조회 서비스를 부른다.
+        const list = await app.get(SplitMaterialLotQueryService).list({ plantId: Number(ids.plant), size: 200 });
+        const rows = list.items.filter((row) => bags.map(Number).includes(row.lotId));
+        expect(rows).toHaveLength(2);
+        for (const row of rows) expect(row).toMatchObject({ pickingOrder: null, sourceWarehouse: { warehouseId: Number(ids.materialWarehouse) } });
       });
     });
 
