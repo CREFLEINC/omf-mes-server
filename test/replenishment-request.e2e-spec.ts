@@ -55,6 +55,8 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     for (const key of ['PROD', 'MAT', 'MAT2', 'DEF']) w[key] = await fx.warehouse(fx.ids.p1, key);
     w.OTHER = await fx.warehouse(fx.ids.p2, 'OTHER');
     await prisma.warehouse.update({ where: { warehouse_id: w.DEF.warehouseId }, data: { is_defect: true } });
+    // 관리 품목이 아니면 같은 공장의 자재창고(불량 아님)에서 고른다 — DEF 는 불량, OTHER 는 다른 공장이라 후보가 아니다.
+    await prisma.warehouse.updateMany({ where: { warehouse_id: { in: [w.MAT, w.MAT2, w.DEF, w.OTHER].map((x) => x.warehouseId) } }, data: { warehouse_type_code: 'MATERIAL' } });
     flat = await fx.undividedWarehouse(fx.ids.p1, 'FLAT');
     lonely = await fx.undividedWarehouse(fx.ids.p3, 'LONELY');
     fx.ids.department = await fx.department('D', [w.PROD.warehouseId, flat]);
@@ -65,7 +67,7 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     await fx.stock(w.MAT2, 'X', 30);
     await fx.stock(w.DEF, 'Z', 10);
     await fx.stock(w.OTHER, 'Z', 10);
-    // 직접 요청은 생산 창고의 관리 품목만 받는다(omf-all-around#474) — Y 는 US1-2 가, Z 는 FR-002 가 스스로 둔다.
+    // Y 는 US1-2 가, Z 는 FR-002 가 관리 품목으로 둔다.
     for (const item of ['X', 'V', 'W'] as const) await fx.manage(w.PROD.warehouseId, item, w.MAT.warehouseId);
     await fx.manage(flat, 'W', w.MAT.warehouseId);
   });
@@ -119,17 +121,25 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     expect(listed[0]).toMatchObject({ replenishmentStatus: 'COMPLETED', receiptSummary: { issuedCount: 1, receivedCount: 0 }, qtySummary: { requestedQty: 100, issuedQty: 100 } });
   });
 
-  it('US1-2 관리 품목이면 출고 자재 창고를 비워도 그 창고 · #474 관리 품목이 아니면 출고 자재 창고를 줘도 400 INVALID', async () => {
+  it('US1-2 관리 품목이면 출고 자재 창고를 비워도 그 창고 · 관리 품목이 아니어도 받는다 — 쓸 수 있는 양이 가장 많은 자재창고(사용자 결정 2026-12-21)', async () => {
     await prisma.replenishment_item.create({ data: { warehouse_id: w.PROD.warehouseId, item_id: fx.items.Y, reorder_point_qty: 10, target_qty: 50, source_warehouse_id: w.MAT.warehouseId } });
     const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty: 20 }] }).expect(201);
     expect(res.body.requests[0].sourceWarehouseId).toBe(Number(w.MAT.warehouseId));
-    for (const source of [undefined, w.MAT.warehouseId]) {
-      const unmanaged = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Z', qty: 5, ...(source === undefined ? {} : { source }) }] }).expect(400);
-      expect(unmanaged.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID' }));
-    }
-    // 다른 생산 창고의 관리 품목이어도 이 생산 창고의 관리 품목이 아니면 받지 않는다.
-    const elsewhere = await fx.create({ productionWarehouseId: flat, lines: [{ item: 'X', qty: 5, source: w.MAT.warehouseId }] }).expect(400);
-    expect(elsewhere.body.errors).toContainEqual(expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID' }));
+    // US1-4 뒤 X 는 MAT 0 · MAT2 30. MAT 에 50 을 더하고 30 을 예정으로 잡으면 쓸 수 있는 양은 MAT 20 · MAT2 30 이다.
+    await fx.stock(w.MAT, 'X', 50);
+    await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'X', qty: 30 }] }).expect(201);
+    const source = async (warehouseId: bigint, line: { source?: bigint }) => {
+      const made = await fx.create({ productionWarehouseId: warehouseId, lines: [{ item: 'X', qty: 1, ...line }] }).expect(201);
+      return made.body.requests[0].sourceWarehouseId;
+    };
+    // FLAT 은 X 를 관리하지 않는다 — 가용이 더 많은 MAT 가 아니라 쓸 수 있는 양이 더 많은 MAT2 에서.
+    expect(await source(flat, {})).toBe(Number(w.MAT2.warehouseId));
+    expect(await source(flat, { source: w.MAT.warehouseId })).toBe(Number(w.MAT.warehouseId));
+    // 관리 품목은 쓸 수 있는 양이 적어도 정한 창고에서.
+    expect(await source(w.PROD.warehouseId, {})).toBe(Number(w.MAT.warehouseId));
+    // Z 는 불량 창고와 다른 공장에만 있다 — 고를 자재창고가 없다.
+    const none = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty: 1 }, { item: 'Z', qty: 5 }] }).expect(400);
+    expect(none.body.errors).toEqual([expect.objectContaining({ field: 'lines[1].itemId', code: 'INVALID', message: '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.' })]);
   });
 
   it('US1-5 같은 출고 자재 창고의 두 줄은 한 요청 — 두 품목이면 수량 합은 null', async () => {
