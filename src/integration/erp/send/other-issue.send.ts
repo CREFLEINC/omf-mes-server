@@ -8,6 +8,9 @@ import { relayDateTime } from './relay-time';
 import { StockLedger, cancelRows, readLedger, stockDrafts } from './stock-ledger';
 import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work-order-consumption';
 
+/** 이동 중 분실 원장 유형 — 물류 도메인 상수(`movement-difference.service.ts`)와 같은 값이다. */
+const IN_TRANSIT_LOSS = 'IN_TRANSIT_LOSS';
+
 /**
  * 기타출고(`T_IF_RCV_OTHER_ISSUE_KO324`) — 창고에서 빠지기만 한 원장 거래 하나(`IF-OTHER-ISSUE-SEND`)를 품목마다 한 행으로.
  * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시 I01 · W/O 마감 채움 I03 · 폐기 I96 ·
@@ -18,6 +21,7 @@ import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work
  * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 나간 것(반제품은 ERP 에 없다) ·
  *   ERP W/O 없는 W/O 의 소모(생산입고와 같다).
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
+ * - 이동 중 파손 · 분실 I90 — 하루 합산 이동이면 보낸 창고에서 뺀다(`lossSender`).
  */
 export function otherIssueBuilder(prisma: PrismaService): OutboundBuilder {
   return { interfaceCode: IF_OTHER_ISSUE, build: (message) => build(prisma, message) };
@@ -35,6 +39,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
   const purpose = await purposeOf(prisma, ledger);
   if (purpose === null) return [];
   if (lines.some((line) => !line.inBaseUnit)) throw new Error(`원장 ${ledger.transactionNo} 의 단위가 품목 기본단위와 달라 환산이 필요하다`);
+  const sender = ledger.typeCode === IN_TRANSIT_LOSS ? await lossSender(prisma, ledger.sourceId) : null;
 
   return stockDrafts(
     OTHER_ISSUE,
@@ -52,7 +57,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
       REMARK: ledger.transactionNo.slice(0, 100),
     },
     lines.map((line) => ({
-      document: { SL_CD: line.from.code, ERP_MOV_TYPE: purpose.movType, PRODT_ORDER_NO: purpose.orderNo },
+      document: { SL_CD: sender ?? line.from.code, ERP_MOV_TYPE: purpose.movType, PRODT_ORDER_NO: purpose.orderNo },
       itemCode: line.itemCode,
       qty: line.qty,
     })),
@@ -77,9 +82,31 @@ async function purposeOf(prisma: PrismaService, ledger: StockLedger): Promise<Pu
       });
       return { movType: adjustment.reason_code === 'COUNT_VARIANCE' ? 'I91' : 'I90', orderNo: null };
     }
+    // 이동 중 파손 · 분실 — 재고 조정 결재로 뺀 감소다.
+    case IN_TRANSIT_LOSS:
+      return { movType: 'I90', orderNo: null };
     default:
       return null;
   }
+}
+
+/**
+ * 이동 중 분실을 뺄 ERP 창고 — 하루 합산 이동이면 보낸 창고다(ERP 는 받은 양만 옮겨 남은 양이 아직 보낸 창고에 있다 · 사용자 결정
+ * 2026-12-21). 반출 때 이미 보낸 이동이면 null — 원장 그대로 받을 창고에서 뺀다.
+ */
+async function lossSender(prisma: PrismaService, resolutionId: bigint): Promise<string | null> {
+  const resolution = await prisma.in_transit_resolution.findUniqueOrThrow({
+    where: { in_transit_resolution_id: resolutionId },
+    select: {
+      goods_issue_line: { select: { goods_issue: { select: { warehouse: { select: { warehouse_code: true } } } } } },
+      stock_transfer_line: {
+        select: { stock_transfer: { select: { erp_move_daily: true, warehouse_stock_transfer_from_warehouse_idTowarehouse: { select: { warehouse_code: true } } } } },
+      },
+    },
+  });
+  if (resolution.goods_issue_line !== null) return resolution.goods_issue_line.goods_issue.warehouse.warehouse_code;
+  const transfer = resolution.stock_transfer_line?.stock_transfer;
+  return transfer?.erp_move_daily === true ? transfer.warehouse_stock_transfer_from_warehouse_idTowarehouse.warehouse_code : null;
 }
 
 async function issuePurpose(prisma: PrismaService, goodsIssueId: bigint): Promise<Purpose | null> {

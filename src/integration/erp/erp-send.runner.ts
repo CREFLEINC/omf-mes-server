@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { IF_WO_CLOSE, OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../message/integration-message.service';
+import { WAITS_FOR_MOVE_DAY } from './move-day/move-day-wait';
 import { OutboundBuilder, OutboundMessage } from './outbound-builder';
 import { OutboundReplies } from './outbound-replies';
 import {
@@ -326,6 +327,8 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
                     JOIN integration.integration_message p ON p.target_type_code = 'MOVE_DAY' AND p.target_id = e.erp_move_day_id
                    WHERE d.erp_move_day_id = im.target_id
                      AND p.status_code <> ${MESSAGE_STATUS.DONE} AND p.sent_at IS NULL))
+            -- 소모 · 감소(기타출고)는 그 창고 · 품목의 하루 합산 이동이 나간 뒤에 보낸다(move-day-wait.ts).
+            AND NOT ${WAITS_FOR_MOVE_DAY}
             -- 취소를 상신했거나 승인됐지만 아직 실행하지 않은 출하는 보내지 않고 기다린다(피처 010 FR-024 · 송신 전 취소).
             AND NOT (im.target_type_code = 'SHIPMENT' AND EXISTS (
                   SELECT 1 FROM app.approval_request a
