@@ -291,7 +291,9 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
       LEFT JOIN logistics.picking_line pl
         ON pl.picking_line_id = CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN k.src_id ELSE gil.picking_line_id END
       LEFT JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
-      JOIN mdm.warehouse sw ON sw.warehouse_id = COALESCE(gi.source_warehouse_id, po.warehouse_id)
+      -- 닫힌 피킹이 지운 라인의 소포장(선반 재고 · 사용자 결정 2026-12-21)은 재고가 있는 창고로 본다.
+      JOIN mdm.warehouse sw ON sw.warehouse_id = COALESCE(gi.source_warehouse_id, po.warehouse_id,
+        (SELECT b.warehouse_id FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id ORDER BY b.on_hand_qty DESC, b.inventory_balance_id DESC LIMIT 1))
       -- 라벨 위치: 출고 전 소포장은 재고가 있는 자리 · 잔량 줄은 원래 LOT 재고가 남은 자리(둘 이상이면 마지막 분할이 난 자리).
       LEFT JOIN LATERAL (
         SELECT CASE

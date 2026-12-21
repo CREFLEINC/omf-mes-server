@@ -128,6 +128,10 @@ describe('출고 요청 현황 조회 (e2e)', () => {
     await prisma.material_issue_request.update({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: closedWo.row.material_issue_request_id }, data: { whole_lot: false } });
     await prisma.picking_line.update({ where: { picking_line_id: cpl.picking_line_id }, data: { picked_qty: 1 } });
+    // 집기만 한 양은 W/O 취소가 풀어 요청이 취소된다(사용자 결정 2026-12-21) — 「완료(닫힘 사유)」는 나간 양이 있어야 남는다.
+    const { warehouse_id } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: cpl.picking_order_id } });
+    await fx.postedIssue(warehouse_id, cpl, 1);
+    await prisma.material_issue_request_line.update({ where: { material_issue_request_line_id: cpl.material_issue_request_line_id as bigint }, data: { issued_qty: 1 } });
     const version = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: closedWo.workOrderId } })).version_no;
     await request(app.getHttpServer()).post(`/api/production/work-orders/${closedWo.workOrderId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(version)).send({ reasonCode: 'PLAN_CHANGE' }).expect(200);
 

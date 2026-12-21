@@ -298,6 +298,25 @@ export class MaterialIssueFixture {
     return row.production_result_id;
   }
 
+  /**
+   * 피킹 줄에서 낸 출고(전기됨) 한 건 — 줄의 나간 양은 출고 줄로 센다(닫힘이 안 나간 양만 푼다 · 사용자 결정 2026-12-21).
+   * 재고·요청 줄은 부르는 쪽이 옮긴다.
+   */
+  private issueSeq = 0;
+  async postedIssue(
+    warehouseId: bigint, line: { picking_line_id: bigint; picking_order_id: bigint; item_id: bigint; lot_id: bigint; location_id: bigint; uom_id: bigint }, qty: number,
+  ): Promise<void> {
+    this.issueSeq += 1;
+    const issue = await this.prisma.goods_issue.create({ data: {
+      goods_issue_no: `${this.prefix}-GI-${String(this.issueSeq)}`, issue_type_code: 'PRODUCTION', source_document_type_code: 'PICKING_ORDER',
+      source_document_id: line.picking_order_id, source_warehouse_id: warehouseId, issued_at: new Date(), status_code: 'POSTED',
+    } });
+    await this.prisma.goods_issue_line.create({ data: {
+      goods_issue_id: issue.goods_issue_id, line_no: 1, item_id: line.item_id, lot_id: line.lot_id, issue_qty: qty, uom_id: line.uom_id,
+      source_location_id: line.location_id, picking_line_id: line.picking_line_id,
+    } });
+  }
+
   async cleanup(): Promise<void> {
     const p = this.prisma;
     const prefix = this.prefix;
@@ -311,6 +330,9 @@ export class MaterialIssueFixture {
     await p.notification.deleteMany({ where: { recipient_user_id: { in: userIds } } });
     await p.handover_alert_recipient.deleteMany({ where: { setting: plant } });
     await p.handover_alert_setting.deleteMany({ where: plant });
+    // 집고 낸 결과를 표에 옮긴 출고(`postedIssue`) — 피킹 줄을 가리키므로 먼저 지운다.
+    await p.goods_issue_line.deleteMany({ where: { goods_issue: { goods_issue_no: { startsWith: prefix } } } });
+    await p.goods_issue.deleteMany({ where: { goods_issue_no: { startsWith: prefix } } });
     await p.picking_line.deleteMany({ where: { picking_order: warehouse } });
     await p.picking_order.deleteMany({ where: warehouse });
     await p.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrder } });

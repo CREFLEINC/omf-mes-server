@@ -1,12 +1,15 @@
 import { Prisma } from '@prisma/client';
 
 import { pickBalances } from '../inventory-posting/reservation-qty';
+import { PICKING_SPLIT_SOURCE } from '../lot/lot-source';
 import { PICKING_LINE_ISSUED_SQL } from './issued-out';
 
+const ZERO = new Prisma.Decimal(0);
+
 /**
- * 통째 지시서(피처 021)의 집은 줄을 되돌린다 — 잔액의 picked 와 줄의 picked 를 `picked_qty` 만큼 내린다(R-5 집기 취소 · R-9 닫힘).
- * 통째 집기는 위치마다 집을 수 있는 잔액 행을 모두 집어 줄 하나(합계)로 두므로(정상·검사 대기 두 행일 수 있다) 줄 양을 그
- * 위치의 집은 행들에 걸쳐 id 순으로 되돌린다. 지금 규칙 지시서는 닫혀도 집은 양을 그대로 둔다(F-12) — 부르는 쪽이 통째 지시서 줄만 넘긴다.
+ * 집은 줄을 되돌린다 — 잔액의 picked 와 줄의 picked 를 `picked_qty` 만큼 내린다(통째 R-5 집기 취소 · R-9 닫힘 · 소포장 빼기 ·
+ * 닫힘 때 집힘 풀기 · 사용자 결정 2026-12-21). 통째 집기는 위치마다 집을 수 있는 잔액 행을 모두 집어 줄 하나(합계)로 두므로(정상·검사
+ * 대기 두 행일 수 있다) 줄 양을 그 위치의 집은 행들에 걸쳐 id 순으로 되돌린다.
  */
 export interface PickedLine {
   picking_line_id: bigint;
@@ -24,7 +27,13 @@ interface Row {
   picked_qty: Prisma.Decimal;
 }
 
-export async function releasePickedLines(tx: Prisma.TransactionClient, lines: readonly PickedLine[]): Promise<void> {
+/**
+ * `lenient` — 닫힘(W/O 취소·마감)은 잔액의 집힘이 모자라도 막지 않고 있는 만큼만 푼다. 옛 자료가 어긋나 500 이 되면 현장이 W/O 를
+ * 닫을 길이 없다. 줄의 집은 양은 어쨌든 안 나간 양만큼 내린다.
+ */
+export async function releasePickedLines(
+  tx: Prisma.TransactionClient, lines: readonly PickedLine[], options: { lenient?: boolean } = {},
+): Promise<void> {
   const picked = lines.filter((line) => line.picked_qty.gt(0));
   if (picked.length === 0) return;
   // 한 문장·id 순으로 잠근다 — 출고·피킹의 잔액 잠금과 같은 순서(balance-lock.ts).
@@ -56,7 +65,7 @@ export async function releasePickedLines(tx: Prisma.TransactionClient, lines: re
         field: 'lotId',
       }]);
     }
-    if (left.gt(0)) throw new Error(`집은 잔액 행을 찾지 못했다: 피킹 줄 ${line.picking_line_id}`);
+    if (left.gt(0) && options.lenient !== true) throw new Error(`집은 잔액 행을 찾지 못했다: 피킹 줄 ${line.picking_line_id}`);
     await tx.picking_line.update({
       where: { picking_line_id: line.picking_line_id },
       data: { picked_qty: { decrement: line.picked_qty }, version_no: { increment: 1 }, updated_at: new Date() },
@@ -64,16 +73,46 @@ export async function releasePickedLines(tx: Prisma.TransactionClient, lines: re
   }
 }
 
-/** 통째 요청의 열린 지시서에서 집었지만 출고 안 한 양(줄마다) — 닫힘·취소 때(R-9 · I-5). 지금 규칙 요청은 빈 목록. */
-export async function openWholeLotPicks(tx: Prisma.TransactionClient, requestId: bigint): Promise<PickedLine[]> {
-  const rows = await tx.$queryRaw<PickedLine[]>`
-    SELECT pl.picking_line_id, pl.item_id, pl.lot_id, pl.location_id, po.warehouse_id,
-           pl.picked_qty - ${PICKING_LINE_ISSUED_SQL} AS picked_qty
+/**
+ * 요청의 열린 지시서에서 집었지만 출고 안 한 양 — LOT·위치마다(닫힘 · 통째 요청 R-9 · I-5 · 사용자 결정 2026-12-21).
+ * 피킹 때 나눈 소포장은 소포장 LOT 그대로 풀어 선반 재고로 둔다 — 라벨을 붙인 실물이라 원래 LOT 으로 합치지 않는다.
+ * 라인 LOT 몫 = 집은 양 − 나간 양 − 아직 집힌 소포장 − 등록만 된 출고가 가리키는 양. 등록만 된 출고에 든 소포장도 그 출고가 쓴다.
+ */
+export async function openPickedLines(tx: Prisma.TransactionClient, requestId: bigint): Promise<PickedLine[]> {
+  const lines = await tx.$queryRaw<(PickedLine & { open_qty: Prisma.Decimal })[]>`
+    SELECT pl.picking_line_id, pl.item_id, pl.lot_id, pl.location_id, po.warehouse_id, pl.picked_qty,
+           pl.picked_qty - ${PICKING_LINE_ISSUED_SQL} AS open_qty
       FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
-      JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = po.source_document_id
      WHERE po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND po.source_document_id = ${requestId}
-       AND po.status_code = 'REGISTERED' AND mir.whole_lot AND pl.picked_qty > 0
+       AND po.status_code = 'REGISTERED' AND pl.picked_qty > 0
      ORDER BY pl.picking_line_id`;
-  return rows.map((row) => ({ ...row, picked_qty: new Prisma.Decimal(row.picked_qty) }));
+  if (lines.length === 0) return [];
+  const lineIds = lines.map((line) => line.picking_line_id);
+  const [bags, pending] = await Promise.all([
+    tx.$queryRaw<{ picking_line_id: bigint; lot_id: bigint; location_id: bigint; picked_qty: Prisma.Decimal }[]>`
+      SELECT l.source_id AS picking_line_id, l.lot_id, b.location_id, SUM(b.picked_qty) AS picked_qty
+        FROM trace.lot l JOIN inventory.inventory_balance b ON b.lot_id = l.lot_id
+       WHERE l.source_type_code = ${PICKING_SPLIT_SOURCE} AND l.source_id = ANY(${lineIds}::bigint[]) AND b.picked_qty > 0
+       GROUP BY l.source_id, l.lot_id, b.location_id
+       ORDER BY l.lot_id, b.location_id`,
+    tx.goods_issue_line.groupBy({
+      by: ['picking_line_id', 'lot_id'], where: { picking_line_id: { in: lineIds }, goods_issue: { status_code: 'REGISTERED' } }, _sum: { issue_qty: true },
+    }),
+  ]);
+  const open: PickedLine[] = [];
+  for (const line of lines) {
+    const own = bags.filter((bag) => bag.picking_line_id === line.picking_line_id);
+    const held = new Map(pending.filter((row) => row.picking_line_id === line.picking_line_id).map((row) => [row.lot_id, row._sum.issue_qty ?? ZERO]));
+    const bagIds = new Set(own.map((bag) => bag.lot_id));
+    let box = new Prisma.Decimal(line.open_qty);
+    for (const bag of own) {
+      box = box.minus(bag.picked_qty);
+      if (!held.has(bag.lot_id)) open.push({ ...line, lot_id: bag.lot_id, location_id: bag.location_id, picked_qty: new Prisma.Decimal(bag.picked_qty) });
+    }
+    for (const [lotId, qty] of held) if (!bagIds.has(lotId as bigint)) box = box.minus(qty);
+    if (box.greaterThan(0)) open.push({ ...line, picked_qty: box });
+  }
+  return open.map(({ picking_line_id, item_id, lot_id, location_id, picked_qty, warehouse_id }) =>
+    ({ picking_line_id, item_id, lot_id, location_id, picked_qty, warehouse_id }));
 }

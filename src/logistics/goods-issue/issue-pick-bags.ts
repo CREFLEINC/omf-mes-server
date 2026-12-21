@@ -47,6 +47,8 @@ export async function assertPickBagLines(
     tx.goods_issue_line.groupBy({ by: ['picking_line_id'], where: { picking_line_id: { in: pickingLineIds }, ...ISSUED_OUT }, _sum: { issue_qty: true } }),
   ]);
   const ownerOf = new Map(bags.map((bag) => [bag.lot_id, bag.source_id]));
+  // 닫힌 피킹에서 선반에 남은 소포장을 다른 피킹 라인이 통째로 집으면 그 라인의 LOT 이다(사용자 결정 2026-12-21).
+  const lineLotOf = new Map(pickingLines.map((line) => [line.picking_line_id, line.lot_id]));
   const bagPickedOf = new Map(bagPicked.map((row) => [row.picking_line_id, new Prisma.Decimal(row.picked)]));
   const issuedOf = new Map(issued.map((row) => [row.picking_line_id, row._sum.issue_qty ?? ZERO]));
 
@@ -54,7 +56,7 @@ export async function assertPickBagLines(
   const bagStock = bags.length === 0 ? new Map<bigint, Prisma.Decimal>() : await onHandOf(tx, bags.map((bag) => bag.lot_id));
   for (const [index, line] of lines.entries()) {
     const owner = ownerOf.get(line.lotId);
-    if (owner === undefined) continue;
+    if (owner === undefined || (line.pickingLineId != null && lineLotOf.get(line.pickingLineId) === line.lotId)) continue;
     if (owner !== line.pickingLineId) {
       errors.push(field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '이 출고 목록에 없는 소포장입니다. 라벨을 다시 확인하세요.'));
       continue;
