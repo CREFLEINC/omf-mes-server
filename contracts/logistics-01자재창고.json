@@ -39587,6 +39587,8 @@
      "carryUnitCount",
      "sentQty",
      "receivedQty",
+     "shopfloorReceiptId",
+     "shopfloorReceiptVersionNo",
      "openDifferenceQty",
      "differenceReasonName",
      "statusCode",
@@ -39650,6 +39652,21 @@
        "null"
       ],
       "description": "받은 수량. 아직 받지 않았으면 null"
+     },
+     "shopfloorReceiptId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 줄을 받은 생산창고 입고(수령) id — 수령 취소(POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel)에 쓴다. 받기 전 · 취소한 수령 · 반납(RETURN)이면 null. 출고 한 장에 수령은 하나라 같은 출고의 줄은 모두 같은 값이다 — 취소하면 그 출고의 모든 줄이 받기 전으로 돌아간다"
+     },
+     "shopfloorReceiptVersionNo": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "그 수령의 versionNo — 수령 취소 본문에 그대로 보낸다. shopfloorReceiptId 가 null 이면 null"
      },
      "openDifferenceQty": {
       "type": "number",
