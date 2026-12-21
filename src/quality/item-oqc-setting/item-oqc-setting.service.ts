@@ -1,9 +1,10 @@
-import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import type { SessionScope } from '../../auth/session.types';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertPlantInScope } from '../plant-scope';
 
 /** 계약 `ItemOqcSetting`. */
 export interface ItemOqcSettingView {
@@ -66,13 +67,10 @@ export class ItemOqcSettingService {
     return view(row);
   }
 
-  /** 없는 공장은 400, 계정 데이터 범위 밖이면 403. 범위 목록이 비었으면 제한 없음이다. */
+  /** 없는 공장은 400, 계정 데이터 범위 밖이면 403. */
   private async assertPlant(db: Pick<Prisma.TransactionClient, 'plant'>, plantId: number, scopes: readonly SessionScope[]): Promise<void> {
-    const plant = await db.plant.findUnique({ where: { plant_id: plantId }, select: { business_unit_id: true } });
-    if (plant === null) throw invalid('plantId', '없는 공장입니다.');
-    const allowed = scopes.length === 0 || scopes.some((scope) => scope.plantId === plantId
-      || (scope.plantId === undefined && plant.business_unit_id !== null && scope.businessUnitId === Number(plant.business_unit_id)));
-    if (!allowed) throw new ForbiddenException('이 공장은 계정 데이터 범위 밖입니다.');
+    if (await db.plant.count({ where: { plant_id: plantId } }) === 0) throw invalid('plantId', '없는 공장입니다.');
+    await assertPlantInScope(db, BigInt(plantId), scopes);
   }
 }
 
