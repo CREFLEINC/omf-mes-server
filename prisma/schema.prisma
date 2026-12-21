@@ -1795,6 +1795,7 @@ model stock_transfer {
   updated_at                                                        DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by                                                        BigInt?
   version_no                                                        Int                   @default(1)
+  erp_move_daily                                                    Boolean               @default(false)
   reason_code                                                       String?               @db.VarChar(50)
   remarks                                                           String?
   disposition_decision_id                                           BigInt?

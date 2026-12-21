@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { OutboxService } from '../outbox';
 import { BalanceLockKey, lockBalancesInOrder } from './balance-lock';
 import { assertOpenLocations, reopenLocations } from './closed-location';
-import { enqueueStockSend } from './erp-stock-send';
+import { enqueueStockSend, movedToErp } from './erp-stock-send';
 import { assertLeafDestinations } from './leaf-location';
 import { assertAllowedItems } from './location-item';
 import { postReceipts, receivesOnlyOnce } from './posting-many';
@@ -115,6 +115,7 @@ export class InventoryPostingService {
       sourceDocumentTypeCode: input.sourceDocumentTypeCode,
       sourceDocumentId: input.sourceDocumentId,
       lines: input.lines.map((line) => ({ fromWarehouseId: line.from?.warehouseId, toWarehouseId: line.to?.warehouseId })),
+      ...(input.erpMoveDaily === true ? { erpMoveDaily: true } : {}),
     });
 
     return {
@@ -194,6 +195,7 @@ export class InventoryPostingService {
       sourceDocumentTypeCode: original.source_document_type_code,
       sourceDocumentId: original.source_document_id,
       lines: rows.map((row) => ({ fromWarehouseId: row.from_warehouse_id, toWarehouseId: row.to_warehouse_id })),
+      erpMoveDaily: !(await movedToErp(tx, BigInt(input.inventoryTransactionId))),
     });
 
     return {

@@ -248,6 +248,8 @@ export async function postIssue(
     // 전표 번호를 그대로 원장 번호로 쓴다(입고 선례) — 두 표를 사람이 맞대 볼 수 있다.
     transactionNo: header.goodsIssueNo,
     statusCode: POSTED,
+    // 이동 중 출고는 받은 양만 ERP 하루 합산으로 나간다 — 출고 때 재고이동(T02)을 보내지 않는다.
+    ...(input.inTransit === true ? { erpMoveDaily: true } : {}),
     // 헤더에 `plant_id` 가 없다 — 출발 창고에서 푼다(I-4.md §8-3 ⓖ).
     plantId: Number(source.plantId),
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,

@@ -84,6 +84,8 @@ function fake(seed: { balances?: BalanceSeed[]; ledgerRows?: number } = {}) {
         plant_id: PLANT,
         plant: { legal_entity_id: LE },
       }),
+      // 창고 유형을 못 찾으면 자재 ↔ 생산 이동이 아니다 — 반출 때 그대로 보낸다(`movesDaily`).
+      findMany: async () => [],
     },
     inventory_transaction_line: {
       findMany: async () =>

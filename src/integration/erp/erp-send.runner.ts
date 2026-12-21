@@ -74,6 +74,8 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     private readonly tables: readonly RcvTable[],
     /** 이 버전이 뜨기 전에 생겨 묶음이 빠진 것을 적재하고 그 건수를 돌려준다. 리스를 잡은 첫 회차에 한 번 부른다(`catchUpOnce`). */
     private readonly catchUp: () => Promise<number>,
+    /** 닫힌 날의 자재 ↔ 생산 이동을 하루 합산으로 묶고 만든 장 수를 돌려준다(`MoveDayCloser`). 보내기 전에 회차마다 부른다. */
+    private readonly closeDays: (now: Date) => Promise<number> = async () => 0,
   ) {
     this.builders = new Map(builders.map((builder) => [builder.interfaceCode, builder]));
     this.rows = new OutboundRows(prisma);
@@ -111,6 +113,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     if (!(await this.lease.acquire().catch(() => false))) return;
     this.leaseExtendedAt = Date.now();
     await this.catchUpOnce();
+    await this.closeDaysQuietly(now);
     await this.releaseOrphans(now);
     try {
       // 중계 DB 에 못 닿았으면 회신도 못 읽는다 — 다음 회차에 둘 다 다시 한다.
@@ -138,6 +141,16 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
       if (queued > 0) this.logger.log(`빠진 묶음 ${queued}건을 적재했다`);
     } catch (error) {
       this.logger.warn(`빠진 묶음 적재 실패(다음 회차에 다시 한다) — ${messageOf(error)}`);
+    }
+  }
+
+  /** 하루 합산 묶기가 실패해도 보내기는 그대로 한다 — 그 공장은 다음 회차에 다시 묶는다. */
+  private async closeDaysQuietly(now: Date): Promise<void> {
+    try {
+      const made = await this.closeDays(now);
+      if (made > 0) this.logger.log(`ERP 이동 하루 합산 ${made}장을 만들었다`);
+    } catch (error) {
+      this.logger.warn(`ERP 이동 하루 합산 묶기 실패(다음 회차에 다시 한다) — ${messageOf(error)}`);
     }
   }
 
