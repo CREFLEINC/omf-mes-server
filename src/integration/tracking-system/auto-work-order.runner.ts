@@ -2,6 +2,7 @@ import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/c
 
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { ContractException } from '../../common/errors';
+import { autoWorkOrderPendingSql } from '../../planning/production-order/auto-work-order-state';
 import { ProductionOrderImportSignal } from '../../planning/production-order/production-order-import-signal';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -151,17 +152,7 @@ export class AutoWorkOrderRunner implements OnApplicationBootstrap, OnApplicatio
       SELECT o.production_order_id AS id
         FROM planning.production_order o
        WHERE o.plant_id = ${plantId}
-         AND o.status_code <> 'CANCELLED'
-         AND NOT o.is_mes_internal AND o.linked_internal_order_id IS NULL
-         AND NOT EXISTS (SELECT 1 FROM planning.production_plan p
-                          WHERE p.production_order_id = o.production_order_id AND NOT p.created_automatically)
-         AND (NOT EXISTS (SELECT 1 FROM planning.production_plan p WHERE p.production_order_id = o.production_order_id)
-              OR EXISTS (SELECT 1 FROM planning.production_plan p
-                          WHERE p.production_order_id = o.production_order_id AND p.status_code = 'DRAFT')
-              OR EXISTS (SELECT 1 FROM production.work_order w
-                           JOIN planning.production_plan p ON p.production_plan_id = w.production_plan_id
-                          WHERE p.production_order_id = o.production_order_id
-                            AND w.released_at IS NULL AND w.status_code IN ('PLANNED', 'CONFIRMED')))
+         AND ${autoWorkOrderPendingSql()}
          AND (o.auto_work_order_error_text IS NULL OR o.auto_work_order_attempted_at < ${retryBefore})
          AND NOT (o.production_order_id = ANY(${tried}::bigint[]))
        ORDER BY o.planned_start_date NULLS LAST, o.production_order_id
