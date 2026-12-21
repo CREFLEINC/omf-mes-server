@@ -71,7 +71,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
     return Object.fromEntries(rows.map((r) => [r.inventory_status_code, r._sum.on_hand_qty?.toNumber() ?? 0]));
   };
   /** W-02-12 「하나씩 받기」 — 받은 양은 `received(출고 양)`. */
-  async function receive(goodsIssueId: number, received = (qty: number) => qty, status = 201) {
+  async function send(goodsIssueId: number, received: (qty: number) => number, status: number) {
     const issued = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: goodsIssueId }, orderBy: { line_no: 'asc' } });
     const res = await request(app.getHttpServer())
       .post(`/api/logistics/replenishment-requests/arrivals/${goodsIssueId}:receive`)
@@ -88,9 +88,12 @@ describe('보충 출고 이동 중 (e2e)', () => {
         }),
       })
       .expect(status);
-    if (status !== 201) return res.body as { errors: { field: string; code: string }[] };
-    return res.body.shopfloorReceipt as { shopfloorReceiptId: number; stockPosted: boolean; errors?: never };
+    return res.body as Record<string, unknown>;
   }
+  const receive = async (goodsIssueId: number, received = (qty: number) => qty) =>
+    (await send(goodsIssueId, received, 201)).shopfloorReceipt as { shopfloorReceiptId: number; stockPosted: boolean };
+  const rejected = async (goodsIssueId: number) =>
+    (await send(goodsIssueId, (qty) => qty, 400)).errors as { field: string; code: string }[];
   const receiptLedger = async (shopfloorReceiptId: number) =>
     (await prisma.shopfloor_receipt_line.findMany({ where: { shopfloor_receipt_id: shopfloorReceiptId } })).map((l) => l.inventory_transaction_line_id);
   const inTransitFlag = async (goodsIssueId: number) =>
@@ -165,8 +168,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
       }],
     }));
 
-    const body = await receive(id, (qty) => qty, 400);
-    expect(body.errors).toEqual([expect.objectContaining({ field: 'lines[0].receivedQty', code: 'NEGATIVE_BALANCE' })]);
+    expect(await rejected(id)).toEqual([expect.objectContaining({ field: 'lines[0].receivedQty', code: 'NEGATIVE_BALANCE' })]);
     expect(await arrived('Z')).toEqual({ IN_TRANSIT: 6, AVAILABLE: 10 });
     expect(await prisma.shopfloor_receipt.count({ where: { goods_issue_id: id } })).toBe(0);
   });
