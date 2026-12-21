@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { issueWorkDate } from '../../core/calendar/issue-work-date';
+import { BackflushDemand, backflushDemands } from '../../core/material-issue/backflush-demand';
 import { PlannedLine, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { materialFree } from '../../core/material-issue/readiness';
@@ -38,7 +39,7 @@ export interface ReadinessLine {
 type Demand = PlannedLine & { workOrderId: bigint; workOrderNo: string; productionDate: string };
 
 /**
- * 공장의 배포된 W/O 자재 줄마다 준비 상태(사용자 결정 2026-12-21). 저장하지 않는다.
+ * 공장의 배포된 W/O 자재 줄마다 준비 상태(사용자 결정 2026-12-21). 저장하지 않는다. 추적 시스템 W/O 는 요청 줄 대신 남은 BOM 소요다.
  * (생산 창고, 자재)마다 생산일이 빠른 W/O 부터 생산 창고 가용 → 재생재(신재 줄 · 요청 90% 까지) → 이동 중 → 출고 대기 순으로 덮는다.
  * 조회 기간과 상관없이 공장 전체로 배정한다 — 기간 앞의 W/O 가 먼저 가져간 재고를 기간 안 W/O 가 또 갖지 않게.
  */
@@ -54,14 +55,17 @@ export async function readinessLines(
   if (warehouses.length === 0) return [];
   // 필요량 = 요청 − 이미 집은 양 − 다른 W/O 에서 넘겨받은 양. 집은 양은 이미 가용에서 빠졌다.
   const planned = (await plannedLines(db, { warehouseIds: warehouses.map((w) => w.warehouse_id) })).filter((line) => line.plannedQty.gt(0));
-  const demands = await withWorkOrders(db, planned, plant.timezone);
+  const requested = await withWorkOrders(db, planned, plant.timezone);
+  const production = new Set(warehouses.map((w) => w.warehouse_id));
+  const flushed = (await backflushDemands(db, plant)).filter((d) => production.has(d.warehouseId)).map(asDemand);
+  const demands = [...requested, ...flushed];
   if (demands.length === 0) return [];
   demands.sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.workOrderNo.localeCompare(b.workOrderNo) || (a.requestLineId < b.requestLineId ? -1 : 1));
 
   const pairs = [...new Map(demands.map((d) => [pairKey(d.warehouseId, d.itemId), { warehouseId: d.warehouseId, itemId: d.itemId }])).values()];
   const [stock, regrind, material] = await Promise.all([
     replenishmentStock(db, pairs),
-    regrindCover(db, demands),
+    regrindCover(db, requested),
     materialFree(db, [plant.plantId], [...new Set(demands.map((d) => d.itemId))]),
   ]);
   const left = new Map(pairs.map(({ warehouseId, itemId }) => {
@@ -100,6 +104,14 @@ export async function readinessLines(
       statusCode: shortageQty.gt(0) ? 'SHORT' : inTransitQty.plus(pendingIssueQty).gt(0) ? 'INCOMING' : 'READY',
     };
   });
+}
+
+/** 추적 W/O 수요는 요청 줄이 없다 — 요청 id 0 은 요청별 재생재 상한이 없어 재생재로 덮지 않는다. */
+function asDemand(d: BackflushDemand): Demand {
+  return {
+    warehouseId: d.warehouseId, itemId: d.itemId, requestId: 0n, requestLineId: 0n, issueWorkDate: null, plannedQty: d.qty,
+    workOrderId: d.workOrderId, workOrderNo: d.workOrderNo, productionDate: d.productionDate,
+  };
 }
 
 /** 배포된 W/O 의 줄만 남기고 생산일(W/O 계획 시작일 · 공장 현지 — 없으면 출고 작업일)을 붙인다. */
