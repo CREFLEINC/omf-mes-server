@@ -8234,7 +8234,7 @@
      "logistics"
     ],
     "summary": "생산창고 입고 확정",
-    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 이동 중으로 보낸 출고(응답 stockPosted=true)면 받은 양을 이동 중에서 빼서 도착 위치의 생산 창고 재고로 세운다 — 덜 받은 양은 이동 중에 남는다. 이동 중 수량보다 많이 받으면 400 NEGATIVE_BALANCE. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
