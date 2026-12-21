@@ -8,7 +8,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { GoodsIssueService } from '../src/logistics/goods-issue/goods-issue.service';
 import { DocumentCancelService } from '../src/logistics/document-progress/document-cancel.service';
 import { DocumentCancelExecuteService } from '../src/logistics/document-progress/document-cancel-execute.service';
-import { seedRoute } from './approval-request.fixture';
+import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { PickingPickService } from '../src/logistics/picking/picking-pick.service';
 import { IF_OTHER_ISSUE, outboxMessageKey } from '../src/core/outbox';
 import { OutboundRows } from '../src/integration/erp/outbound-rows';
@@ -21,6 +21,7 @@ describe('출고 취소 후 원천 복원', () => {
   let app: INestApplication;
   let db: PrismaService;
   let fx: WholeLotFixture;
+  let cancelRouteId: bigint | null = null;
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication();
@@ -29,9 +30,12 @@ describe('출고 취소 후 원천 복원', () => {
     db = app.get(PrismaService);
     fx = new WholeLotFixture(app, db, `CR${randomUUID().slice(0, 6)}`);
     await fx.setup();
-    if (!(await db.approval_route.count({ where: { approval_type_code: 'GOODS_ISSUE_CANCEL', business_unit_id: null } }))) await seedRoute(db, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
+    cancelRouteId = await seedRouteIfAbsent(db, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
   });
-  afterAll(async () => { await app.close(); });
+  afterAll(async () => {
+    await removeRoute(db, cancelRouteId);
+    await app.close();
+  });
 
   it.each([[false, false, false, false], [false, true, false, false], [false, false, true, false], [true, false, false, false], [true, false, false, true]])('whole=%s fullPlan=%s otherIssue=%s followup=%s: 취소 복원', async (whole, fullPlan, otherIssue, followup) => {
     const scene = await fx.scene();

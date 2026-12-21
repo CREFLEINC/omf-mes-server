@@ -15,7 +15,7 @@ import { DocumentCancelExecuteService } from '../src/logistics/document-progress
 import { DocumentCancelService } from '../src/logistics/document-progress/document-cancel.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
-import { seedRoute } from './approval-request.fixture';
+import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { FinalCloseFixture } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
@@ -32,6 +32,7 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
   let prisma: PrismaService;
   let fx: FinalCloseFixture;
   let userId: number;
+  let cancelRouteId: bigint | null = null;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -43,12 +44,11 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     await fx.setup();
     const user = await prisma.app_user.findFirstOrThrow({ orderBy: { app_user_id: 'desc' } });
     userId = Number(user.app_user_id);
-    if (!(await prisma.approval_route.count({ where: { approval_type_code: 'GOODS_ISSUE_CANCEL', business_unit_id: null } }))) {
-      await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [user.app_user_id]);
-    }
+    cancelRouteId = await seedRouteIfAbsent(prisma, 'GOODS_ISSUE_CANCEL', [user.app_user_id]);
   }, 120_000);
 
   afterAll(async () => {
+    await removeRoute(prisma, cancelRouteId);
     await app.close();
   });
 
