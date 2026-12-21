@@ -108,6 +108,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /mdm/item-production-lines': ['W-05-12'],
   'PUT /mdm/item-production-lines/{itemProductionLineId}': ['W-05-12'],
   'POST /mdm/item-production-line-imports:validate': ['W-05-12'],
+  'POST /mdm/item-production-line-imports': ['W-05-12'],
   // 설비도 같다 — 도출표에 :deactivate·:dispose 만 들어왔다. 재개는 중지의 짝이다.
   'POST /mdm/equipments/{equipmentId}:activate': ['W-05-11', 'W-05-12'],
 
