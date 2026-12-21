@@ -496,6 +496,20 @@ model erp_move_day_line {
 }
 
 /// 공장별 ERP 받기 · 보내기. 줄이 없는 공장은 둘 다 켜짐이다.
+model item_oqc_setting {
+  plant_id   BigInt
+  item_id    BigInt
+  enabled    Boolean  @default(true)
+  updated_at DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by BigInt?
+  version_no Int      @default(1)
+  plant      plant    @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_item_oqc_setting_plant")
+  item       item     @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_item_oqc_setting_item")
+
+  @@id([plant_id, item_id], map: "pk_item_oqc_setting")
+  @@schema("quality")
+}
+
 model erp_plant_setting {
   plant_id        BigInt   @id
   receive_enabled Boolean  @default(true)
@@ -2140,6 +2154,7 @@ model item_resource_map {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model item {
   item_id                                              BigInt                               @id @default(autoincrement())
+  item_oqc_setting                                     item_oqc_setting[]
   item_code                                            String                               @unique @db.VarChar(50)
   item_name                                            String                               @db.VarChar(200)
   item_type_code                                       String                               @db.VarChar(50)
@@ -2525,6 +2540,7 @@ model plant {
   equipment_inspection_item equipment_inspection_item[]
   mold                      mold[]
   erp_plant_setting         erp_plant_setting?
+  item_oqc_setting          item_oqc_setting[]
   business_unit             business_unit?              @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   legal_entity              legal_entity                @relation(fields: [legal_entity_id], references: [legal_entity_id], onDelete: NoAction, onUpdate: NoAction)
   production_line           production_line[]
