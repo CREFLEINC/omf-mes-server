@@ -81,7 +81,7 @@ export async function loadSplitLotFacts(db: Db, plantId: bigint, by: { lotId: bi
   return row;
 }
 
-/** LOT 의 공장 안 보유 위치(보유 > 0) — 위치마다 보유 합·차원 종류 수·그 자리에서 출발하는 열린 적치 지시. */
+/** LOT 의 공장 안 보유 위치(보유 > 0 · 오는 중(이동 중) 행은 아직 받지 않아 뺀다) — 위치마다 보유 합·차원 종류 수·그 자리에서 출발하는 열린 적치 지시. */
 export async function loadSplitLocations(db: Db, plantId: bigint, lotId: bigint): Promise<SplitLocationFacts[]> {
   return db.$queryRaw<SplitLocationFacts[]>`
     SELECT b.location_id, loc.location_code, loc.system_role_code, w.warehouse_id, w.warehouse_code, w.warehouse_type_code, w.is_defect,
@@ -92,7 +92,7 @@ export async function loadSplitLocations(db: Db, plantId: bigint, lotId: bigint)
       FROM inventory.inventory_balance b
       JOIN mdm.location loc ON loc.location_id = b.location_id
       JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
-     WHERE b.lot_id = ${lotId} AND b.plant_id = ${plantId} AND b.on_hand_qty > 0
+     WHERE b.lot_id = ${lotId} AND b.plant_id = ${plantId} AND b.on_hand_qty > 0 AND b.inventory_status_code <> 'IN_TRANSIT'
      GROUP BY b.lot_id, b.location_id, loc.location_code, loc.system_role_code, w.warehouse_id, w.warehouse_code, w.warehouse_type_code, w.is_defect
      ORDER BY loc.location_code`;
 }

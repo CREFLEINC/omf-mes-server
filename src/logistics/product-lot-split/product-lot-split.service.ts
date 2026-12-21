@@ -63,7 +63,8 @@ export class ProductLotSplitService {
     throwIfBlocked(locationBlocked(location));
     const rangeError = qtyViolation(input.qty, new Prisma.Decimal(location.on_hand), lot.decimal_scale);
     if (rangeError !== null) throw one(field('qty', ERROR_CODE.RANGE, rangeError));
-    const dimension = balances.find((row) => row.locationId === input.locationId && new Prisma.Decimal(row.on_hand_qty).greaterThan(0));
+    const dimension = balances.find((row) => row.locationId === input.locationId && row.inventory_status_code !== 'IN_TRANSIT'
+      && new Prisma.Decimal(row.on_hand_qty).greaterThan(0));
     if (dimension === undefined) throw new Error('잠근 잔액 행에서 분리 위치를 찾지 못했다');
 
     const [{ id }] = await tx.$queryRaw<{ id: bigint }[]>`

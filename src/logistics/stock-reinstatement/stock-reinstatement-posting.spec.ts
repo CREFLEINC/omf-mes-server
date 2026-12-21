@@ -407,11 +407,11 @@ describe('postStockReinstatement — 한 트랜잭션', () => {
     expect(posted[0].lines[0]).toMatchObject({ from: { locationId: Number(DEFECT_LOC) } });
   });
 
-  it('⛔ 보유 0 행을 빼도 판정은 그대로 — 전부 0 이 둘이면 400 RANGE · 보유 행이 둘이면 400 RANGE', async () => {
-    const allEmpty = await caught<ContractException>(() => { const b = build({ emptyRows: 2, defectRows: 0 }); return postStockReinstatement(b.tx, b.deps, write()); });
+  it('⛔ 이동 중 행만 있으면 409 INVALID_STATE(받지 않은 양은 재고가 아니다, A5d-2) · 보유 행이 둘이면 400 RANGE', async () => {
+    const allTravelling = await caught<ConflictException>(() => { const b = build({ emptyRows: 2, defectRows: 0 }); return postStockReinstatement(b.tx, b.deps, write()); });
     const twoHeld = await caught<ContractException>(() => { const b = build({ emptyRows: 1, defectRows: 2 }); return postStockReinstatement(b.tx, b.deps, write()); });
 
-    expect(allEmpty.errors[0]).toMatchObject({ field: 'lot.lotId', code: 'RANGE' });
+    expect(allTravelling.conflict.code).toBe('INVALID_STATE');
     expect(twoHeld.errors[0]).toMatchObject({ field: 'lot.lotId', code: 'RANGE' });
   });
 

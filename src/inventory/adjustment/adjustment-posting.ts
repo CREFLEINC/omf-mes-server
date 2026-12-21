@@ -61,6 +61,7 @@ export interface PostAdjustmentInput {
  * 가른다(§3-4).
  */
 interface LockedRow extends BalanceLockKey {
+  inventory_status_code: string;
   ownership_type_code: string;
   owner_partner_id: bigint | null;
   on_hand_qty: Prisma.Decimal;
@@ -115,7 +116,9 @@ export async function postAdjustment(
   const errors: ErrorItem[] = [];
   const picked = new Map<string, LockedRow>();
   for (const [id, { net, index }] of demanded) {
-    const rows = withoutEmptyBalances(found.get(id) ?? []);
+    // 라인에 저장한 재고 상태의 행만 본다 — 등록 뒤 같은 위치로 오는 중(이동 중) 행이 서거나 이동 중 잔여가 도착해도
+    // 검사한 행과 원장이 내는 행(라인 상태)이 같아야 한다.
+    const rows = withoutEmptyBalances((found.get(id) ?? []).filter((row) => row.inventory_status_code === lines[index].inventoryStatusCode));
     const at = `lines[${index}].locationId`;
     if (rows.length === 0) {
       // 등록·치환이 이 행을 읽어 라인의 두 상태 칸을 세웠으므로 여기 0행은 그 사이 차원이
@@ -272,7 +275,7 @@ async function lockBalances(tx: Tx, keys: BalanceLockKey[]): Promise<LockedRow[]
     SELECT legal_entity_id AS "legalEntityId", business_unit_id AS "businessUnitId",
            plant_id AS "plantId", warehouse_id AS "warehouseId", location_id AS "locationId",
            item_id AS "itemId", COALESCE(lot_id, 0) AS "lotKey",
-           ownership_type_code, owner_partner_id,
+           inventory_status_code, ownership_type_code, owner_partner_id,
            on_hand_qty, reserved_qty, picked_qty, blocked_qty
       FROM inventory.inventory_balance
      WHERE (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
