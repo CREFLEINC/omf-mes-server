@@ -30,8 +30,9 @@ export interface PickSplitInput {
 
 /**
  * 피킹 때 소포장 분할(사용자 결정 2026-12-21 · R1) — 늘어난 양을 소포장 LOT 으로 떼어 같은 위치로 옮기고 소포장에 집힘을 건다.
- * 나누지 않으면 `false` 다 — 호출자가 원래 LOT 에 집힘을 건다.
- * - 소포장이 있는 자재 LOT 만 나눈다(`bagOf`). 소포장이 없거나 크기가 1이면 나누지 않고 출고 때 지금처럼 나눈다 —
+ * 나누지 않으면 `false` 다 — 호출자가 원래 LOT 에 집힘을 건다. 가용 검사는 호출자가 먼저 한다(`pickShortage`) — 남이 집은 양까지
+ * 소포장으로 옮기면 원래 LOT 의 집힘이 보유를 넘는다.
+ * - 소포장이 있는 자재 LOT 만 나눈다(`bagOf`). 소포장이 없거나 10 미만이면 나누지 않고 출고 때 지금처럼 나눈다 —
  *   한 덩어리로 떼면 통째로만 나가 여러 번에 못 낸다(사용자 결정 2026-12-21 A안).
  * - LOT 재고를 모두 집는데 LOT 전체가 소포장 하나 이하면 나눠도 실물이 그대로라 나누지 않는다(출고 분할과 같다).
  * - 예약이 걸린 줄은 나누지 않는다 — 예약은 원래 LOT 에 걸려 있다(오늘은 거는 곳이 없다 · 문의 045).
@@ -52,17 +53,12 @@ export async function pickIntoBags(
   const total = new Prisma.Decimal(on_hand ?? 0);
   if (!total.greaterThan(input.delta) && !total.greaterThan(bag.size)) return false;
 
-  // 나누기 «전»에 본다 — 남이 집은 양까지 소포장으로 옮기면 원래 LOT 의 집힘이 보유를 넘는다.
-  const available = input.balance.available_qty ?? input.balance.on_hand_qty;
-  if (new Prisma.Decimal(available).lessThan(input.delta)) {
-    throw one(field(FIELD, ERROR_CODE.NEGATIVE_BALANCE, '피킹할 재고가 모자랍니다.'));
-  }
   // 조각 배열은 상한 안에서만 만든다 — 소포장이 아주 작으면 배열부터 터무니없이 커진다(출고 분할과 같은 상한).
   const fullBags = input.delta.dividedToIntegerBy(bag.size);
   const count = fullBags.toNumber() + (input.delta.minus(bag.size.times(fullBags)).greaterThan(0) ? 1 : 0);
   if (count > MAX_PIECES_PER_ISSUE) {
     throw one(field(FIELD, ERROR_CODE.RANGE,
-      `소포장(${bag.size.toString()})으로 나누면 ${String(MAX_PIECES_PER_ISSUE)}개가 넘습니다. 한 번에 집는 양을 줄여 나눠 집으세요.`));
+      `소포장(${bag.size.toString()})으로 나누면 ${String(MAX_PIECES_PER_ISSUE)}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.`));
   }
 
   await lockLotSplitFamilies(tx, [lot.lot_no]);

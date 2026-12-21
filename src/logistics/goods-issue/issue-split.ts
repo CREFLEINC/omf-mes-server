@@ -71,7 +71,7 @@ interface PlannedPiece {
  *   라벨이 실물 봉지와 맞아야 해서 LOT 에 적힌 봉지를 먼저 쓴다. 단, LOT 전체가 소포장 하나 이하인 전량 출고는 나눠도
  *   실물이 그대로라 나누지 않는다.
  * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
- * - 소포장 크기가 기본 단위 1개면 소포장이 없는 것으로 본다 — 낱개마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21 · R5).
+ * - 소포장 크기가 10 미만이면 소포장이 없는 것으로 본다 — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21 · R5).
  * - 피킹 때 나눈 봉지(`PICKING_SPLIT`)는 그 피킹 라인으로 낼 때 다시 나누지 않는다 — 스캔한 봉지 그대로 나간다(사용자 결정 2026-12-21).
  *   닫힌 피킹에서 선반에 남은 봉지를 다른 라인이 집어 일부만 내면 여느 LOT 처럼 나눈다.
  *
@@ -218,16 +218,19 @@ export interface BagLot {
 }
 
 /**
- * 소포장 크기와 그 단위 — 자재 LOT 만. LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 기본 크기.
- * 크기가 기본 단위 1개면 소포장이 없는 것으로 본다(R5) — 커버·가이드처럼 낱개 포장 품목이 낱개 LOT 으로 쪼개지지 않게.
+ * 이보다 작은 소포장은 없는 것으로 본다(사용자 결정 2026-12-21) — 소포장이 작고 자주 많이 나가는 품목(나사·커버 등)은
+ * 소포장마다 라벨을 붙일 수 없다. 이런 품목은 피킹 때 나누지 않고, 출고 때 낸 양을 한 LOT 으로 뗀다.
  */
+const MIN_BAG_SIZE = 10;
+
+/** 소포장 크기와 그 단위 — 자재 LOT 만. LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 기본 크기. */
 export function bagOf(
   lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint,
 ): { size: Prisma.Decimal; uomId: bigint | null } | null {
   if (lot?.lot_type_code !== MATERIAL_LOT) return null;
   const fromLot = lot.uom_id === uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
   const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === uomId ? master.size : null;
-  if (size === null || size.equals(1)) return null;
+  if (size === null || size.lessThan(MIN_BAG_SIZE)) return null;
   return { size, uomId: fromLot ? lot.package_uom_id : (master?.packageUomId ?? null) };
 }
 

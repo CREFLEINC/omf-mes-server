@@ -16,6 +16,7 @@ import { PickingQueryService } from './picking-query.service';
 import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
 import { pickIntoBags } from './picking-split';
+import { pickShortage } from './pick-shortage';
 
 /** 계약 `PickingLinePick` — required 3 · 선택 `lotId`. */
 export interface PickingLinePick {
@@ -170,9 +171,17 @@ export class PickingPickService {
       },
     ])));
     const path = 'pickedQty';
-    if (row === undefined) throw one(field(path, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
+    const shortage = () => pickShortage(tx, {
+      pickingLineId: line.picking_line_id, warehouseId: line.warehouse_id, locationId: line.location_id,
+      lotId: line.lot_id, uomId: line.uom_id, delta,
+    });
+    if (row === undefined) throw await shortage();
     // 설계 미정 — 문의 031. 출고(`issue-posting.ts:126-129`)와 «같은 문장·같은 코드»다.
     if (rest.length > 0) throw one(field(path, ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
+    // 예약 줄은 예약분에서 집는다 — 가용으로 보지 않는다(`pickBalances`).
+    if (delta.greaterThan(0) && line.inventory_reservation_id === null && (row.available_qty ?? row.on_hand_qty).lessThan(delta)) {
+      throw await shortage();
+    }
     const split = await pickIntoBags(tx, this.posting, {
       pickingLineId: line.picking_line_id, pickingOrderNo: line.picking_order_no, lineNo: line.line_no,
       lotId: line.lot_id, uomId: line.uom_id, delta, balance: row,
