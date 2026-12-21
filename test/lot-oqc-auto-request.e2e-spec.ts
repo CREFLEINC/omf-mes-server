@@ -135,4 +135,25 @@ describe('LOT 완료 때 OQC 의뢰 자동 생성 (e2e)', () => {
     expect(rows[0]).toMatchObject({ status_code: 'COMPLETED' });
     expect(rows[0].inspection_result).toHaveLength(1);
   });
+
+  it('자동으로 선 의뢰가 OQC 대기 목록에 뜬다 — POP 과 관리웹 모두, 판정하면 대기에서 빠진다', async () => {
+    await turnOn();
+    const lot = await producedLot(30);
+    await complete(lot.lotId).expect(200);
+    const query = { inspectionTypeCode: 'OQC', pendingOnly: true, size: 100 };
+    const pop = await f.asTerminal(f.http().get('/api/quality/inspection-requests').query(query), f.pop).expect(200);
+    const web = await f.asSession(f.http().get('/api/quality/inspection-requests').query(query)).expect(200);
+
+    for (const body of [pop.body, web.body]) {
+      expect(body.items.find((row: { lotNo: string | null }) => row.lotNo === lot.lotNo)).toMatchObject({
+        targetTypeCode: 'LOT', statusCode: 'REQUESTED', itemId: Number(f.ids.itemA), lotId: lot.lotId,
+      });
+    }
+    const requestId = web.body.items.find((row: { lotNo: string | null }) => row.lotNo === lot.lotNo).inspectionRequestId;
+    await f.asSession(f.http().get(`/api/quality/inspection-requests/${requestId}`)).expect(200);
+    await f.asTerminal(f.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()), f.pop)
+      .send({ lotId: lot.lotId, overallJudgmentCode: 'ACCEPTED', inspectedAt: '2026-12-21T06:00:00.000Z' }).expect(201);
+    const after = await f.asSession(f.http().get('/api/quality/inspection-requests').query(query)).expect(200);
+    expect(after.body.items.some((row: { lotNo: string | null }) => row.lotNo === lot.lotNo)).toBe(false);
+  });
 });
