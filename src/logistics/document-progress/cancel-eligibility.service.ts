@@ -17,6 +17,7 @@ export type Tx = Prisma.TransactionClient | PrismaService;
  * 되돌리는 길은 PDA 입하 마감의 마감 취소 → 등록 해제 하나다(사용자 결정 2026-12-20).
  */
 export const USE_INBOUND_REOPEN = 'USE_INBOUND_REOPEN';
+export const RECEIVED_IN_TRANSIT_MESSAGE = '생산 창고가 받은 출고입니다. 생산창고 입고(수령)를 먼저 취소하세요.';
 export const USE_INBOUND_REOPEN_MESSAGE = '이 입하는 PDA 입하 마감에서 되돌립니다. 마감을 취소한 뒤 등록을 해제해 주세요.';
 
 /**
@@ -55,6 +56,8 @@ export interface CancelEligibility {
    */
   finalizedLotNos?: string[];
   hasLocationlessReceipt?: true;
+  /** 이동 중으로 보낸 출고를 생산 창고가 받았다 — 받은 양은 이미 이동 중을 떠나 출고를 되돌릴 수 없다. 수령 취소가 먼저다. */
+  receivedInTransit?: true;
   usesInboundReopen?: true;
   /** 출고한 자재를 이미 썼거나 옮겼다 — 되돌리기 어려운 사유(`STATE_LOCKED`)가 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
   materialUse?: keyof typeof MATERIAL_USE_MESSAGES;
@@ -122,6 +125,7 @@ export class CancelEligibilityService {
     let cancelApprovalRequestId: bigint | undefined;
     let ownedByShipment = false;
     let hasLocationlessReceipt = false;
+    let receivedInTransit = false;
     let usesInboundReopen = false;
 
     if (mapping.cancelable) {
@@ -138,6 +142,11 @@ export class CancelEligibilityService {
         && document.destination_type_code === null) {
         hasLocationlessReceipt = await tx.shopfloor_receipt.count({
           where: { goods_issue_id: documentId, destination_location_id: null },
+        }) > 0;
+      }
+      if (typeCode === 'GOODS_ISSUE' && document?.in_transit === true) {
+        receivedInTransit = await tx.shopfloor_receipt.count({
+          where: { goods_issue_id: documentId, status_code: { not: CANCELLED } },
         }) > 0;
       }
       // ⛔ 유형 접두가 필수다 — 없으면 다른 축의 승인이 취소 품의를 대신한다(I-5.md §6-2).
@@ -173,7 +182,7 @@ export class CancelEligibilityService {
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
       USE_INBOUND_REOPEN: usesInboundReopen,
-      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || use.locked !== undefined,
+      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || receivedInTransit || use.locked !== undefined,
       SUCCESSOR_EXISTS: found.count > 0,
     };
     const blocked = BLOCK_ORDER.find((code) => hit[code]);
@@ -187,6 +196,7 @@ export class CancelEligibilityService {
       ...(statusCode === undefined ? {} : { statusCode }),
       ...(finalizedLotNos.length === 0 ? {} : { finalizedLotNos }),
       ...(hasLocationlessReceipt ? { hasLocationlessReceipt: true } : {}),
+      ...(receivedInTransit ? { receivedInTransit: true } : {}),
       ...(usesInboundReopen ? { usesInboundReopen: true } : {}),
       ...(materialUse === undefined ? {} : { materialUse }),
     };
@@ -197,7 +207,7 @@ export class CancelEligibilityService {
     tx: Tx,
     typeCode: LogisticsDocumentType,
     documentId: bigint,
-  ): Promise<{ status_code: string; source_document_type_code?: string | null; destination_type_code?: string | null } | null> {
+  ): Promise<{ status_code: string; source_document_type_code?: string | null; destination_type_code?: string | null; in_transit?: boolean } | null> {
     // 원천 유형은 입고·출고만 갖는다 — 입하에는 그 칸이 없다(자리 ⑤ 는 두 유형을 덮는다).
     const select = { status_code: true };
     const withSource = { status_code: true, source_document_type_code: true };
@@ -207,7 +217,7 @@ export class CancelEligibilityService {
       case 'GOODS_RECEIPT':
         return tx.goods_receipt.findUnique({ where: { goods_receipt_id: documentId }, select: withSource });
       case 'GOODS_ISSUE':
-        return tx.goods_issue.findUnique({ where: { goods_issue_id: documentId }, select: { ...withSource, destination_type_code: true } });
+        return tx.goods_issue.findUnique({ where: { goods_issue_id: documentId }, select: { ...withSource, destination_type_code: true, in_transit: true } });
       default:
         return null;
     }
