@@ -163,4 +163,11 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '이 공장의 생산라인이 아닙니다.': 'Không phải dây chuyền sản xuất của nhà máy này.',
   '이 품목은 이미 이 생산라인에 연결되어 있습니다.': 'Mặt hàng này đã được gắn với dây chuyền sản xuất này.',
   '없는 품목-라인 연결입니다.': 'Không có liên kết giữa mặt hàng và dây chuyền này.',
+  '생산라인 코드가 비었습니다.': 'Chưa nhập mã dây chuyền sản xuất.',
+  '이 공장에 없는 생산라인 코드입니다.': 'Nhà máy này không có mã dây chuyền sản xuất này.',
+  '품목 코드가 비었습니다.': 'Chưa nhập mã mặt hàng.',
+  'MES 에 없거나 사용 중지된 품목입니다.': 'Mặt hàng không có trong MES hoặc đã ngừng sử dụng.',
+  '우선순위는 0 이상의 정수입니다.': 'Thứ tự ưu tiên phải là số nguyên từ 0 trở lên.',
+  '파일 안에 같은 품목·생산라인이 두 번 있습니다.': 'Trong tệp có cùng mặt hàng và dây chuyền sản xuất hai lần.',
+  '파일 안에 이 품목의 기본 라인이 이미 있습니다.': 'Trong tệp đã có dây chuyền mặc định cho mặt hàng này.',
 };

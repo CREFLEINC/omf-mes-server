@@ -126,8 +126,9 @@ describe('ContractRegistry', () => {
   // 품목 OQC 자동 의뢰 지정 GET·PUT /quality/item-oqc-settings(#1658 · 사용자 결정 2026-12-21): 737.
   // 품목-생산라인 연결 목록 GET /mdm/item-production-lines(사용자 결정 2026-12-21): 738.
   // 품목-생산라인 연결 등록·수정 POST·PUT /mdm/item-production-lines(사용자 결정 2026-12-21): 740.
-  it('계약 7파일에서 오퍼레이션 740건을 적재한다', () => {
-    expect(registry.size).toBe(740);
+  // 품목-생산라인 연결 엑셀 일괄 검사 POST /mdm/item-production-line-imports:validate(사용자 결정 2026-12-21): 741.
+  it('계약 7파일에서 오퍼레이션 741건을 적재한다', () => {
+    expect(registry.size).toBe(741);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
