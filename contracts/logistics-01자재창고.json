@@ -19587,7 +19587,7 @@
      "logistics"
     ],
     "summary": "남은 이동 중 수량 처리",
-    "description": "보충 출고(GOODS_ISSUE)와 재고 이동(STOCK_TRANSFER) 줄의 남은 이동 중 수량을 처리한다. LOST(파손·분실)는 재고 조정과 같은 결재를 올리고, 결재가 끝나면 이동 중에서 뺀다 — 결재를 기다리는 양은 다시 처리할 수 없다. ERP 에는 보낸 창고의 기타출고로 나간다. RETURN_TO_SENDER(보낸 창고에 남아 있음)는 바로 보낸 LOT 의 원래 위치로 되돌린다. 그 위치가 삭제·사용 중지면 보낸 창고의 적치 대기로 되돌린다. ERP 로는 보내지 않는다. qty 가 남은 이동 중 수량(결재 대기 뺌)보다 크면 400 RANGE. 이동 중 재고를 쓰기 전 확정한 보충 출고는 400 STATE_LOCKED. versionNo(출고 또는 재고 이동 헤더)가 다르면 409 저장 충돌. 재고 이동 도착 뒤 남은 양도 재고 조정이 아니라 이것으로 처리한다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "보충 출고(GOODS_ISSUE)와 재고 이동(STOCK_TRANSFER) 줄의 남은 이동 중 수량을 처리한다. LOST(파손·분실)는 재고 조정과 같은 결재를 올리고, 결재가 끝나면 그날(공장 현지 업무일)로 이동 중에서 뺀다 — 결재를 기다리는 양은 다시 처리할 수 없다. ERP 에는 보낸 창고의 기타출고로 나간다. RETURN_TO_SENDER(보낸 창고에 남아 있음)는 바로 보낸 LOT 의 원래 위치로 되돌린다. 그 위치가 삭제·사용 중지면 보낸 창고의 적치 대기로 되돌린다(적치 지시는 만들지 않는다 — 위치 이동으로 옮긴다). ERP 로는 보내지 않는다. qty 가 남은 이동 중 수량(결재 대기 뺌)보다 크면 400 RANGE. 이동 중 재고를 쓰기 전 확정한 보충 출고는 400 STATE_LOCKED. versionNo(출고 또는 재고 이동 헤더)가 다르면 409 저장 충돌. 재고 이동 도착 뒤 남은 양도 재고 조정이 아니라 이것으로 처리한다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -39224,7 +39224,9 @@
      "versionNo",
      "resolutionCode",
      "qty",
-     "reason"
+     "reason",
+     "businessDate",
+     "occurredAt"
     ],
     "properties": {
      "documentTypeCode": {
@@ -39264,6 +39266,18 @@
       "minLength": 1,
       "maxLength": 500,
       "description": "처리 사유"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "처리 업무일 — 클라이언트가 정한다(C-8). RETURN_TO_SENDER 는 이 날로 되돌린다. LOST 는 결재가 끝난 날(공장 현지)로 뺀다 — 재고 직접 등록과 같다",
+      "example": "2026-08-06"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "처리 시각. RETURN_TO_SENDER 원장의 발생 시각",
+      "example": "2026-08-06T09:12:00+09:00"
      }
     },
     "description": "근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
