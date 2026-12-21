@@ -276,7 +276,8 @@ describe('재고 실사 생성', () => {
     expect(sql).toContain('SUM(on_hand_qty) AS system_qty');
     expect(sql).toContain('GROUP BY location_id, item_id, lot_id, uom_id');
     expect(sql).not.toContain('quality_status_code');
-    expect(sql).not.toContain('inventory_status_code');
+    // 재고 상태로 나누지 않는다 — 받기 전 이동 중만 뺀다(사용자 결정 2026-12-21).
+    expect(sql).toContain("WHERE warehouse_id = ? AND inventory_status_code <> 'IN_TRANSIT' GROUP BY");
     expect(sql).not.toContain('ownership_type_code');
     expect(sql).toContain('HAVING SUM(on_hand_qty) <> 0');
     expect(sql).toContain(

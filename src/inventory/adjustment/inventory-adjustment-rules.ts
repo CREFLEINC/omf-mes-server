@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
-import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
+import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { countLineHolds, postedCountLines } from './count-line-state';
 
@@ -379,7 +379,9 @@ export async function resolveLineDimensions(
   const errors: ErrorItem[] = [];
   // 못 푼 라인도 자리를 지켜 둔다 — 뒤 라인의 오류가 제 첨자를 짚어야 한다.
   const dimensions = keys.map((key, index) => {
-    const found = withoutEmptyBalances(byKey.get(balanceKey(key)) ?? []);
+    // 실사 줄의 조정은 실사 장부처럼 이동 중을 뺀다 — 이동 중 잔여는 직접 조정으로 턴다(통보 124).
+    const rows = byKey.get(balanceKey(key)) ?? [];
+    const found = withoutEmptyBalances(lines[index].inventoryCountLineId == null ? rows : withoutInTransit(rows));
     const at = `${array}[${index}].locationId`;
     if (found.length === 1) {
       return {

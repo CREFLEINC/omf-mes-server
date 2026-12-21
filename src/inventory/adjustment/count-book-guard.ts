@@ -62,7 +62,8 @@ async function staleCountBooks(
       SELECT c.system_qty, c.counted_qty, i.item_code, l.lot_no,
              COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b
                         WHERE b.location_id = ${line.locationId} AND b.item_id = ${line.itemId}
-                          AND b.lot_id IS NOT DISTINCT FROM ${line.lotId}::bigint AND b.uom_id = ${line.uomId}), 0) AS on_hand_qty
+                          AND b.lot_id IS NOT DISTINCT FROM ${line.lotId}::bigint AND b.uom_id = ${line.uomId}
+                          AND b.inventory_status_code <> 'IN_TRANSIT'), 0) AS on_hand_qty
         FROM inventory.inventory_count_line c
         JOIN mdm.item i ON i.item_id = c.item_id
         LEFT JOIN trace.lot l ON l.lot_id = c.lot_id
