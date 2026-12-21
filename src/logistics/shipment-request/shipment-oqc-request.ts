@@ -15,6 +15,8 @@ const DEFAULT_SKIP = 'DEFAULT';
 
 /** 편성 본문에서 이 모듈이 보는 것만. */
 export interface OqcRequestLine {
+  /** 출고 창고 — 공장을 정한다. 비면 공장을 모른다. */
+  warehouseId?: number | null;
   itemId: number;
   uomId: number;
   allocatedQty: number;
@@ -63,6 +65,34 @@ export function groupOqcLines(lines: OqcRequestLine[]): Map<number, { uomId: num
 }
 
 /**
+ * 생산 LOT 이 완료될 때 OQC 를 따로 받는 품목(`quality.item_oqc_setting` · 사용자 결정 2026-12-21)의 줄을 뺀다 — 이중으로 의뢰를 세우지 않는다.
+ * 그 줄의 출하 관문은 피킹한 LOT 의 마지막 OQC 판정(합격)만 본다(`lineInspectionStatus` · `COMPLETION_READY_SQL`).
+ * 공장은 줄의 출고 창고가 정한다(지시서에는 공장이 없다) — 창고가 없으면 공장을 몰라 그대로 둔다.
+ * ⚠ 같은 지시서에 같은 품목의 다른 줄이 남아 있으면 헤더 의뢰가 서고, 헤더 의뢰는 그 품목의 모든 필수 줄을 겨눈다(`targetsLine`).
+ */
+async function withoutLotOqcItems(prisma: Prisma.TransactionClient, lines: OqcRequestLine[]): Promise<OqcRequestLine[]> {
+  const required = lines.filter((line) => line.shippingInspectionRequired && line.warehouseId != null);
+  if (required.length === 0) return lines;
+  const warehouses = await prisma.warehouse.findMany({
+    where: { warehouse_id: { in: [...new Set(required.map((line) => BigInt(line.warehouseId as number)))] } },
+    select: { warehouse_id: true, plant_id: true },
+  });
+  const plantOf = new Map(warehouses.map((row) => [Number(row.warehouse_id), row.plant_id]));
+  const pairs = required.flatMap((line) => {
+    const plantId = plantOf.get(line.warehouseId as number);
+    return plantId === undefined ? [] : [{ plant_id: plantId, item_id: BigInt(line.itemId) }];
+  });
+  if (pairs.length === 0) return lines;
+  const designated = await prisma.item_oqc_setting.findMany({ where: { enabled: true, OR: pairs }, select: { plant_id: true, item_id: true } });
+  const keyOf = (plantId: bigint, itemId: bigint): string => `${plantId}:${itemId}`;
+  const on = new Set(designated.map((row) => keyOf(row.plant_id, row.item_id)));
+  return lines.map((line) => {
+    const plantId = line.warehouseId == null ? undefined : plantOf.get(line.warehouseId);
+    return plantId !== undefined && on.has(keyOf(plantId, BigInt(line.itemId))) ? { ...line, shippingInspectionRequired: false } : line;
+  });
+}
+
+/**
  * 트랜잭션 **밖**에서 검사 기준을 풀고 번호를 뽑는다.
  *
  * ⛔⛔ 채번을 `$transaction` 안에서 부르면 한 요청이 커넥션을 둘 쥐고, 동시 요청이 풀에
@@ -79,7 +109,7 @@ export async function prepareOqcRequests(
   lines: OqcRequestLine[],
   requestedShipDate: string,
 ): Promise<PreparedOqcRequest[]> {
-  const byItem = groupOqcLines(lines);
+  const byItem = groupOqcLines(await withoutLotOqcItems(prisma, lines));
   if (byItem.size === 0) return [];
 
   const items = [...byItem.entries()].sort(([a], [b]) => a - b);

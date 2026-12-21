@@ -42,6 +42,8 @@ function stub() {
       findMany: async () => [{ sales_order_line_id: 41n, sales_order_id: 9n, ordered_qty: 1000, shipped_qty: 0 }],
     },
     business_unit: { findUnique: async () => ({ is_active: true }) },
+    // 공장별 품목 OQC 지정 — 이 시험들은 지정한 품목이 없다.
+    item_oqc_setting: { findMany: async () => [] },
     warehouse: {
       findMany: async () => [{ warehouse_id: 5n, plant_id: 4n, business_unit_id: 1n, is_active: true, is_defect: false }],
     },
