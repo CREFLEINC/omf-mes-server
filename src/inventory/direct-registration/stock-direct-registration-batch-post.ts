@@ -16,6 +16,8 @@ import {
   stockPlaceErrors,
 } from './stock-direct-registration-rules';
 import { lotCountOf, lotPiecesOf } from './bag-lots';
+import { ITEM_SPLIT_SELECT, splitPiecesOf, splitsByLotSize, splitTableOf } from './material-warehouse-split';
+import { siteToday } from '../../planning/routing/routing.service';
 
 type Tx = Prisma.TransactionClient;
 type Row = Prisma.stock_direct_registrationGetPayload<object>;
@@ -143,8 +145,9 @@ async function recheckRows(tx: Tx, rows: Row[]): Promise<CheckedRegistration[]> 
     [...new Set(rows.map(pick).filter((id): id is bigint => id !== null))];
   const items = await tx.item.findMany({
     where: { item_id: { in: idsOf((row) => row.item_id) } },
-    select: { item_id: true, is_active: true, item_type_code: true, base_uom_id: true },
+    select: { is_active: true, item_type_code: true, base_uom_id: true, ...ITEM_SPLIT_SELECT },
   });
+  const splitTable = await splitTableOf(tx, items.map((i) => i.item_id), siteToday());
   const uoms = await tx.uom.findMany({ where: { uom_id: { in: idsOf((row) => row.package_uom_id) } }, select: { uom_id: true } });
   const warehouses = await tx.warehouse.findMany({
     where: { warehouse_id: { in: idsOf((row) => row.warehouse_id) } },
@@ -173,12 +176,14 @@ async function recheckRows(tx: Tx, rows: Row[]): Promise<CheckedRegistration[]> 
     if (errors.length > 0 || item === null || warehouse === null) {
       throw new ContractException(HttpStatus.BAD_REQUEST, errors.map((error) => ({ ...error, message: `${row.registration_no}: ${error.message}` })));
     }
+    const pieces = splitsByLotSize(lotTypeCode, warehouse.warehouse_type_code) ? splitPiecesOf(row.qty, item, splitTable) : null;
     return {
       lotTypeCode, plantId: warehouse.plant_id, itemId: row.item_id, qty: row.qty, uomId: item.base_uom_id,
       warehouseId: row.warehouse_id, locationId: row.location_id, targetRoutingOperationId: null, sourceProcessId: null,
       manufacturedOn: row.manufactured_on, packageUomId: row.package_uom_id, packageCount: row.package_count,
       qtyPerPackage: row.qty_per_package, reasonCode: row.reason_code, remarks: row.remarks,
-      lotCount: lotCountOf(lotTypeCode, warehouse.warehouse_type_code, row.package_count),
+      lotCount: pieces?.length ?? lotCountOf(lotTypeCode, warehouse.warehouse_type_code, row.package_count),
+      pieces,
     };
   });
 }
