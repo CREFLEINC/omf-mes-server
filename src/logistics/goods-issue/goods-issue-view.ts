@@ -21,6 +21,7 @@ export const GOODS_ISSUE_LINE_INCLUDE = {
 export type GoodsIssueLineRow = Prisma.goods_issue_lineGetPayload<{ include: typeof GOODS_ISSUE_LINE_INCLUDE }>;
 
 const GOODS_ISSUE_SPLIT = 'GOODS_ISSUE_SPLIT';
+const PICKING_SPLIT = 'PICKING_SPLIT';
 
 export interface GoodsIssueView extends GoodsIssueSummary {
   goodsIssueId: number;
@@ -86,7 +87,9 @@ export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): 
 
 export function goodsIssueLineView(row: GoodsIssueLineRow): GoodsIssueLineView {
   const { lot } = row;
-  const splitHere = lot.source_type_code === GOODS_ISSUE_SPLIT && lot.source_id === row.goods_issue_line_id;
+  // 피킹 봉지는 출고 취소로 새 피킹 라인에 옮겨 가도 같은 상자의 봉지다 — 원천 id 와 맞대지 않는다.
+  const splitHere =
+    lot.source_type_code === PICKING_SPLIT || (lot.source_type_code === GOODS_ISSUE_SPLIT && lot.source_id === row.goods_issue_line_id);
   return {
     goodsIssueLineId: Number(row.goods_issue_line_id),
     goodsIssueId: Number(row.goods_issue_id),
