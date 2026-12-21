@@ -51,8 +51,8 @@ async function flushedDemand(
   const demand = new Map<bigint, Prisma.Decimal>();
   const warehouse = await tx.warehouse.findUnique({ where: { warehouse_id: input.warehouseId }, select: { plant_id: true } });
   if (warehouse === null) return demand;
-  for (const line of await backflushDemands(tx, { plantId: warehouse.plant_id, timezone: input.timezone })) {
-    if (line.warehouseId !== input.warehouseId || line.productionDate > input.until) continue;
+  for (const line of await backflushDemands(tx, { plantId: warehouse.plant_id, timezone: input.timezone }, input.warehouseId)) {
+    if (line.productionDate > input.until) continue;
     demand.set(line.itemId, (demand.get(line.itemId) ?? ZERO).plus(line.qty));
   }
   return demand;

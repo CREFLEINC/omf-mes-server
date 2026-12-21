@@ -119,6 +119,37 @@ describe('추적 W/O 자재 수요 (e2e)', () => {
     expect(await demandsOf(s)).toEqual([]);
   });
 
+  it('하위 BOM 은 끝 자재까지 풀고, 여러 W/O 를 한꺼번에 풀어도 W/O 마다 남은 양대로 따로 낸다', async () => {
+    const s = await site('F');
+    // 제품 1 = X 1 · V 2, V 는 이 공장 기본 BOM 으로 V 1 = Z 3.
+    const bom = async (code: string, parent: bigint, lines: [bigint, number][], plantDefault: boolean) => {
+      const row = await prisma.bom.create({
+        data: {
+          parent_item_id: parent, bom_code: `${PREFIX}-BOM-${code}`, bom_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01T00:00:00.000Z'),
+          base_qty: 1, base_uom_id: fx.ids.uom, ...(plantDefault ? { plant_id: s.plantId, is_default: true } : {}),
+        },
+      });
+      await prisma.bom_component.createMany({
+        data: lines.map(([item, qty], index) => ({ bom_id: row.bom_id, component_item_id: item, required_qty: qty, uom_id: fx.ids.uom, sequence_no: index + 1 })),
+      });
+      return row.bom_id;
+    };
+    const top = await bom('F', fx.ids.fg, [[fx.items.X, 1], [fx.items.V, 2]], false);
+    await bom('F-V', fx.items.V, [[fx.items.Z, 3]], true);
+    await prisma.production_plan.update({ where: { production_plan_id: s.planId }, data: { bom_id: top } });
+    const first = await trackingWorkOrder(s, soon, 10);
+    const second = await trackingWorkOrder(s, soon, 5);
+    await result(second, 1);
+    const at = { warehouseId: s.prod.warehouseId, productionDate: soon };
+
+    expect(await demandsOf(s)).toEqual([
+      { ...at, workOrderId: first, itemId: fx.items.X, qty: 10 },
+      { ...at, workOrderId: first, itemId: fx.items.Z, qty: 60 },
+      { ...at, workOrderId: second, itemId: fx.items.X, qty: 4 },
+      { ...at, workOrderId: second, itemId: fx.items.Z, qty: 24 },
+    ]);
+  });
+
   it('BACKFLUSH_WAREHOUSE 정책이 없는 공장은 추적 W/O 수요가 없다', async () => {
     const s = await site('B', false);
     await trackingWorkOrder(s, soon, 10);
