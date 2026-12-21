@@ -19798,6 +19798,278 @@
      }
     }
    }
+  },
+  "/logistics/warehouse-movements": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "창고 간 수불 — 품목 목록",
+    "description": "대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 기록된 수령 수량을 받은 양으로 보고 이동 중은 0 이다. 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). resultCounts 는 resultCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "dateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 시작(보낸 업무일 · 공장 현지)"
+     },
+     {
+      "name": "dateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 끝(포함). dateFrom 보다 앞이거나 92일을 넘으면 400 RANGE"
+     },
+     {
+      "name": "materialWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "자재 창고. 비우면 그 공장의 모든 자재 창고"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고. 비우면 그 공장의 모든 생산 창고"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "resultCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "MATCHED",
+        "IN_TRANSIT",
+        "RECEIPT_LATE",
+        "RETURN_LATE",
+        "QTY_DIFFERENCE"
+       ]
+      },
+      "description": "결과로 거른다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "품목 목록 — 결과가 나쁜 것(수량 차이 → 수령 지연 → 반납 입고 지연 → 이동 중 → 일치) 다음 품목 코드 순",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseMovementPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 기간(RANGE)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/warehouse-movements/{itemId}": {
+   "parameters": [
+    {
+     "name": "itemId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "창고 간 수불 — 품목 상세",
+    "description": "품목 한 줄과 생산 창고 쪽 재고 흐름, 전표 줄. 대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 기록된 수령 수량을 받은 양으로 보고 이동 중은 0 이다. 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "dateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 시작(보낸 업무일 · 공장 현지)"
+     },
+     {
+      "name": "dateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 끝(포함). dateFrom 보다 앞이거나 92일을 넘으면 400 RANGE"
+     },
+     {
+      "name": "materialWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "자재 창고. 비우면 그 공장의 모든 자재 창고"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고. 비우면 그 공장의 모든 생산 창고"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "품목 상세",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseMovementDetail"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 기간(RANGE)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 품목",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -38807,6 +39079,311 @@
      },
      "page": {
       "$ref": "#/components/schemas/PageMeta"
+     }
+    }
+   },
+   "WarehouseMovementItem": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "issuedQty",
+     "receivedQty",
+     "issueInTransitQty",
+     "differenceQty",
+     "returnedQty",
+     "returnReceivedQty",
+     "resultCode"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "품목 기본단위 — 수량은 모두 이 단위"
+     },
+     "issuedQty": {
+      "type": "number",
+      "description": "구매팀 출고 — 기간에 확정한 보충 출고 수량"
+     },
+     "receivedQty": {
+      "type": "number",
+      "description": "생산팀 수령 — 그 출고에서 받은 양"
+     },
+     "issueInTransitQty": {
+      "type": "number",
+      "description": "이동 중 — 그 출고에서 아직 안 받고 처리도 안 한 양"
+     },
+     "differenceQty": {
+      "type": "number",
+      "description": "수량 차이 — 출고와 반납에서 파손·분실로 처리했거나(결재 대기 포함) 받은 뒤 처리하지 않고 남은 양의 합"
+     },
+     "returnedQty": {
+      "type": "number",
+      "description": "생산팀 반납 — 기간에 반출한 생산 창고 → 자재 창고 재고 이동 수량"
+     },
+     "returnReceivedQty": {
+      "type": "number",
+      "description": "구매팀 입고 — 그 반납에서 자재 창고가 받은 양"
+     },
+     "resultCode": {
+      "type": "string",
+      "enum": [
+       "MATCHED",
+       "IN_TRANSIT",
+       "RECEIPT_LATE",
+       "RETURN_LATE",
+       "QTY_DIFFERENCE"
+      ],
+      "description": "결과 — 여럿에 걸리면 앞의 것: QTY_DIFFERENCE 수량 차이(differenceQty > 0) · RECEIPT_LATE 수령 지연 · RETURN_LATE 반납 입고 지연 · IN_TRANSIT 이동 중(지연 아님) · MATCHED 일치",
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     }
+    },
+    "description": "근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "WarehouseMovementStock": {
+    "type": "object",
+    "required": [
+     "openingQty",
+     "receivedQty",
+     "productionIssuedQty",
+     "returnedQty",
+     "otherQty",
+     "calculatedQty",
+     "systemQty",
+     "differenceQty",
+     "inTransitQty"
+    ],
+    "properties": {
+     "openingQty": {
+      "type": "number",
+      "description": "시작 재고 — dateFrom 전날까지 원장으로 센 생산 창고 보유(이동 중 뺌)"
+     },
+     "receivedQty": {
+      "type": "number",
+      "description": "수령 — 기간에 이동 중에서 생산 창고 재고로 들어온 양(수령 업무일 기준)"
+     },
+     "productionIssuedQty": {
+      "type": "number",
+      "description": "현장 출고 — 기간에 생산 창고에서 W/O 로 나간 양(출고 · 직접 투입)"
+     },
+     "returnedQty": {
+      "type": "number",
+      "description": "반납 — 기간에 생산 창고에서 자재 창고로 반출한 양"
+     },
+     "otherQty": {
+      "type": "number",
+      "description": "기타 증감 — 기간의 재고 조정 · 실사 · 기초 재고 등록 · W/O 반납 입고 · 그 밖의 원장 증감의 합(뺄 것은 음수)"
+     },
+     "calculatedQty": {
+      "type": "number",
+      "description": "계산 재고 = 시작 + 수령 − 현장 출고 − 반납 + 기타 증감 — 기간 끝 기준"
+     },
+     "systemQty": {
+      "type": "number",
+      "description": "시스템 재고 — 조회 시점의 현재 생산 창고 보유(이동 중 뺌). 기간 끝이 오늘이 아니면 그 뒤의 증감만큼 계산 재고와 다를 수 있다"
+     },
+     "differenceQty": {
+      "type": "number",
+      "description": "차이 = 시스템 재고 − 계산 재고"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "이동 중 — 조회 시점에 생산 창고로 오고 있는 양"
+     }
+    },
+    "description": "생산 창고 쪽 재고 흐름. productionWarehouseId 를 비우면 그 공장의 모든 생산 창고 합. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "WarehouseMovementDocument": {
+    "type": "object",
+    "required": [
+     "documentTypeCode",
+     "documentLineId",
+     "documentNo",
+     "businessDate",
+     "directionCode",
+     "carryUnitName",
+     "carryUnitCount",
+     "sentQty",
+     "receivedQty",
+     "openDifferenceQty",
+     "differenceReasonName",
+     "statusCode",
+     "lateDays",
+     "approvalPending",
+     "versionNo"
+    ],
+    "properties": {
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "GOODS_ISSUE",
+       "STOCK_TRANSFER"
+      ],
+      "x-no-code-key": "전표 유형 판별자"
+     },
+     "documentLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "출고 줄 또는 재고 이동 줄 — 남은 양 처리에 보낸다"
+     },
+     "documentNo": {
+      "type": "string",
+      "description": "출고 번호 또는 재고 이동 번호"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "보낸 업무일"
+     },
+     "directionCode": {
+      "type": "string",
+      "enum": [
+       "ISSUE",
+       "RETURN"
+      ],
+      "description": "ISSUE 출고(자재 → 생산) · RETURN 반납(생산 → 자재)",
+      "x-no-code-key": "창고 유형으로 셈하는 값"
+     },
+     "carryUnitName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "요청에 실린 운반 단위 이름. 없으면 null"
+     },
+     "carryUnitCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "요청에 실린 운반 단위 개수. 없으면 null"
+     },
+     "sentQty": {
+      "type": "number",
+      "description": "보낸 수량"
+     },
+     "receivedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "받은 수량. 아직 받지 않았으면 null"
+     },
+     "openDifferenceQty": {
+      "type": "number",
+      "description": "받은 뒤 처리하지 않고 남은 이동 중 수량(결재 대기 뺌). 받기 전이면 0"
+     },
+     "differenceReasonName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "수령 때 적은 차이 사유 이름. 없으면 null"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "RECEIVED",
+       "IN_TRANSIT",
+       "LATE",
+       "DIFFERENCE"
+      ],
+      "description": "RECEIVED 받음(남은 양 없음) · IN_TRANSIT 받기 전(지연 아님) · LATE 받기 전 지연 · DIFFERENCE 받았는데 남은 양이 있거나 파손·분실 처리함",
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     },
+     "lateDays": {
+      "type": "integer",
+      "description": "지연 근무일 수. 지연이 아니면 0"
+     },
+     "approvalPending": {
+      "type": "boolean",
+      "description": "파손·분실 결재를 기다리는 양이 있다"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "출고 또는 재고 이동 헤더의 versionNo — 남은 양 처리에 보낸다"
+     }
+    },
+    "description": "근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "WarehouseMovementDetail": {
+    "type": "object",
+    "required": [
+     "item",
+     "stock",
+     "documents"
+    ],
+    "properties": {
+     "item": {
+      "$ref": "#/components/schemas/WarehouseMovementItem"
+     },
+     "stock": {
+      "$ref": "#/components/schemas/WarehouseMovementStock"
+     },
+     "documents": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseMovementDocument"
+      },
+      "description": "보낸 업무일 · 전표 번호 순"
+     }
+    }
+   },
+   "WarehouseMovementPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "resultCounts"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseMovementItem"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "resultCounts": {
+      "type": "object",
+      "required": [
+       "MATCHED",
+       "IN_TRANSIT",
+       "RECEIPT_LATE",
+       "RETURN_LATE",
+       "QTY_DIFFERENCE"
+      ],
+      "properties": {
+       "MATCHED": {
+        "type": "integer"
+       },
+       "IN_TRANSIT": {
+        "type": "integer"
+       },
+       "RECEIPT_LATE": {
+        "type": "integer"
+       },
+       "RETURN_LATE": {
+        "type": "integer"
+       },
+       "QTY_DIFFERENCE": {
+        "type": "integer"
+       }
+      },
+      "description": "결과마다 품목 수 — resultCode 조건을 뺀 나머지 조건으로 센다"
      }
     }
    }

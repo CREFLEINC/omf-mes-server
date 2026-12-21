@@ -188,7 +188,8 @@ describe('계약 커버리지', () => {
     // 대기 IQC 최신 기준 확인 · 적용 2 오퍼레이션(#1587): 720 → 722.
     // 물류 문서 취소 요청 거두기: 722 → 723.
     // 이동 중 재고 — 수령 취소 · 남은 양 처리 · 이동 중 목록 · 하루 합산 수령 전표(사용자 결정 2026-12-21): 723 → 727.
-    expect(registry.size).toBe(727);
+    // 창고 간 수불 목록 · 상세(사용자 결정 2026-12-21): 727 → 729.
+    expect(registry.size).toBe(729);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

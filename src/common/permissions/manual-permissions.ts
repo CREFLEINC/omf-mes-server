@@ -55,6 +55,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/warehouse-movements/differences:resolve': ['W-02-12'],
   // 이동 중 목록은 보충 화면과 재고 현황 관리(W-01-07)가 함께 본다 — 재고 조회의 inTransitQty 를 전표로 푼 것이다.
   'GET /inventory/in-transit': ['W-02-12', 'W-01-07'],
+  // 창고 간 수불 확인(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다.
+  'GET /logistics/warehouse-movements': ['W-02-12'],
+  'GET /logistics/warehouse-movements/{itemId}': ['W-02-12'],
   'POST /logistics/material-issue-requests/{materialIssueRequestId}:close-remaining': ['W-02-12'],
   'GET /logistics/replenishment-settings': ['W-02-12'],
   'PUT /logistics/replenishment-settings/warehouses/{warehouseId}': ['W-02-12'],
