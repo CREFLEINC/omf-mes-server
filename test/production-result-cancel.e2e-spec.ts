@@ -167,6 +167,23 @@ describe('실적 취소 (e2e)', () => {
     expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).completed_at).toBeNull();
   });
 
+  // POP 은 취소 행에 남은 LOT(배분 0)을 보고 「라벨만 있고 실적 없는 LOT」과 구별해 다시 입력받는다(client#2530).
+  it('취소한 LOT 에 실적을 다시 넣고 완료할 수 있다 — 취소 행은 그 LOT 을 배분 0 으로 남긴다', async () => {
+    const { workOrderId, lotId, resultId } = await recorded(100);
+    await fx.wip.complete(lotId, AT(2)).expect(200);
+    const { body } = await cancel(resultId).expect(201);
+    expect(body.lotAllocations).toMatchObject([{ lotId: Number(lotId), allocatedQty: 0 }]);
+
+    await fx.result(workOrderId, lotId, 100, AT(3)).expect(201);
+
+    expect(await live(lotId)).toBe(100);
+    await fx.wip.complete(lotId, AT(4)).expect(200);
+    const latest = await fx.http().get(RESULTS).query({ workOrderId: Number(workOrderId), latestOnly: true }).set('Cookie', fx.cookie).expect(200);
+    expect(latest.body.items.map((row: { cancelled: boolean; lotAllocations: { lotId: number; allocatedQty: number }[] }) =>
+      [row.cancelled, row.lotAllocations.map((allocation) => [allocation.lotId, allocation.allocatedQty])]).sort())
+      .toEqual([[false, [[Number(lotId), 100]]], [true, [[Number(lotId), 0]]]]);
+  });
+
   it('POP — 「실적 입력」이 켜진 단말은 취소하고 단말 감사에 CANCELLED 로 남는다 · 「자재 투입」만 켜진 단말은 401', async () => {
     const { resultId } = await recorded();
     const input = await fx.pop(`I-${fx.wip.next()}`, { can_input_material: true });
