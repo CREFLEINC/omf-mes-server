@@ -317,6 +317,15 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
               JOIN planning.production_order o USING (production_order_id)
               WHERE w.work_order_id = im.target_id AND o.is_mes_internal
                 AND o.erp_linked_at IS NOT NULL AND o.status_code = 'CANCELLED'))
+            -- 하루 합산은 같은 열쇠의 앞 회차가 나간 뒤에 만든다 — 앞 회차 행을 취소 행으로 지우고 고친 합계를 내야 한다.
+            AND NOT (im.target_type_code = 'MOVE_DAY' AND EXISTS (
+                  SELECT 1 FROM integration.erp_move_day d
+                    JOIN integration.erp_move_day e
+                      ON (e.plant_id, e.business_date, e.from_warehouse_id, e.to_warehouse_id) = (d.plant_id, d.business_date, d.from_warehouse_id, d.to_warehouse_id)
+                     AND e.round_no < d.round_no
+                    JOIN integration.integration_message p ON p.target_type_code = 'MOVE_DAY' AND p.target_id = e.erp_move_day_id
+                   WHERE d.erp_move_day_id = im.target_id
+                     AND p.status_code <> ${MESSAGE_STATUS.DONE} AND p.sent_at IS NULL))
             -- 취소를 상신했거나 승인됐지만 아직 실행하지 않은 출하는 보내지 않고 기다린다(피처 010 FR-024 · 송신 전 취소).
             AND NOT (im.target_type_code = 'SHIPMENT' AND EXISTS (
                   SELECT 1 FROM app.approval_request a
