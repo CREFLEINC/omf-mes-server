@@ -44,11 +44,11 @@ export function chooseMasters(defaultBomIds: readonly bigint[], usableRoutings: 
 }
 
 /**
- * 전개한 W/O 에 라인이 하나라도 서는가 — 계획 라인이 있거나, 기본 매핑으로 배정될 설비 중 라인에 속한 것이 있다.
+ * 전개한 W/O 에 라인이 하나라도 서는가 — 계획 라인(없으면 품목 기본 라인)이 있거나, 기본 매핑으로 배정될 설비 중 라인에 속한 것이 있다.
  * 확정 전개(`expand.ts` 의 `lineOf`)와 같은 배정을 쓴다.
  */
-export function expansionHasLine(planLineId: bigint | null, operations: readonly OperationNeed[], maps: readonly DefaultMap[]): boolean {
-  if (planLineId !== null) return true;
+export function expansionHasLine(lineId: bigint | null, operations: readonly OperationNeed[], maps: readonly DefaultMap[]): boolean {
+  if (lineId !== null) return true;
   return [...assignResources([...operations], [...maps]).values()].some((resource) => resource.equipmentLineId !== null);
 }
 

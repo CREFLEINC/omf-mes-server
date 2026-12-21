@@ -516,6 +516,24 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
     });
   });
 
+  describe('품목 기본 라인 (사용자 결정 2026-12-21)', () => {
+    it('18. 금형만 매핑돼도 품목 기본 라인이 있으면 라인을 알아 확정하고 W/O 전부에 그 라인이 선다', async () => {
+      const link = await prisma.item_production_line.create({ data: { plant_id: plantId, item_id: items.moldOnly, production_line_id: lineId, is_default: true } });
+      try {
+        const created = await postOrder('MOLDLINE', items.moldOnly, 10).expect(201);
+        const response = await autoPlan(created.body.productionOrderId as number).expect(200);
+
+        expect(response.body).toMatchObject({ outcome: 'CONFIRMED', reasons: [] });
+        const [plan] = await plansOf(created.body.productionOrderId as number);
+        const lines = (await workOrdersOf(plan.production_plan_id)).map((workOrder) => Number(workOrder.production_line_id));
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines).toEqual(lines.map(() => Number(lineId)));
+      } finally {
+        await prisma.item_production_line.delete({ where: { item_production_line_id: link.item_production_line_id } });
+      }
+    });
+  });
+
   function postOrder(suffix: string, itemId: bigint, orderQty: number): request.Test {
     return request(app.getHttpServer())
       .post('/api/planning/production-orders')
@@ -735,6 +753,7 @@ describe('ERP W/O 자동 계획 (e2e)', () => {
     await prisma.production_order_change_field.deleteMany({ where: scope });
     await prisma.production_order.deleteMany({ where: { production_order_no: { startsWith: PREFIX } } });
     await prisma.item_resource_map.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
+    await prisma.item_production_line.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.mold.deleteMany({ where: { mold_code: { startsWith: PREFIX } } });
     await prisma.bom.deleteMany({ where: { bom_code: { startsWith: PREFIX } } });
