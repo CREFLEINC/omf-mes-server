@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { PUTAWAY_STAGING, assertCodeValues, assertWorkerNoPresent } from '../../common/master';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { RepickService } from '../material-issue-request/repick.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -13,6 +14,7 @@ import {
   ShopfloorReceiptDetail,
   shopfloorReceiptView,
 } from './shopfloor-receipt-view';
+import { postInTransitReceipt } from './receipt-in-transit';
 import { ISSUE_POSTED, RECEIPT_REGISTERED } from './shopfloor-receipt.constants';
 
 /** 계약 `ShopfloorReceiptLineCreate` — required 6 · 선택 `varianceReasonCode`(I-9.md §1-3). */
@@ -59,8 +61,8 @@ export interface ReceiveOptions {
 }
 
 /**
- * 생산창고 입고 등록 — 이 슬라이스의 심장(I-9.md §3). ⛔ 원장을 안 지난다(§3-4 · `plan.md`
- * §0 #13 「기록만」) · ⛔ `transitions.ts` 무변경(§3-5 — 이 전표는 영원히 `REGISTERED`) ·
+ * 생산창고 입고 등록 — 이 슬라이스의 심장(I-9.md §3). 이동 중으로 보낸 출고의 수령만 원장을 지난다
+ * (`postInTransitReceipt` · 사용자 결정 2026-12-20). 나머지는 기록만 한다(`plan.md` §0 #13) · ⛔ `transitions.ts` 무변경(§3-5 — 이 전표는 영원히 `REGISTERED`) ·
  * 차이는 `variance_qty`(GENERATED) + `variance_reason_code` 로
  * 기록만 하고 재고를 맞추는 것은 I-14 재고 조정의 몫이다.
  */
@@ -70,6 +72,7 @@ export class ShopfloorReceiptService {
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
     private readonly repicks: RepickService,
+    private readonly posting: InventoryPostingService,
   ) {}
 
   async create(
@@ -127,8 +130,8 @@ export class ShopfloorReceiptService {
     putawayNos: string[],
   ): Promise<ShopfloorReceiptDetail> {
     // 목적은 재고가 아니라 «중복 수령»이다 — UNIQUE(goods_issue_id) 가 없어 행 잠금으로 레이스를 막는다(I-9 §3-8).
-    const [locked] = await tx.$queryRaw<{ status_code: string }[]>`
-      SELECT status_code FROM logistics.goods_issue WHERE goods_issue_id = ${input.goodsIssueId} FOR UPDATE
+    const [locked] = await tx.$queryRaw<{ status_code: string; in_transit: boolean }[]>`
+      SELECT status_code, in_transit FROM logistics.goods_issue WHERE goods_issue_id = ${input.goodsIssueId} FOR UPDATE
     `;
     if (locked === undefined) throw one(field('goodsIssueId', ERROR_CODE.INVALID, '없는 출고입니다.'));
     const issueErrors: ErrorItem[] = [];
@@ -167,6 +170,16 @@ export class ShopfloorReceiptService {
         created_by: actor.appUserId ?? null,
       })),
     });
+
+    if (locked.in_transit) {
+      await postInTransitReceipt(tx, this.posting, {
+        shopfloorReceiptId: header.shopfloor_receipt_id,
+        shopfloorReceiptNo,
+        destinationLocationId: input.destinationLocationId == null ? null : BigInt(input.destinationLocationId),
+        businessDate: input.businessDate,
+        occurredAt: new Date(input.occurredAt),
+      }, actor.appUserId);
+    }
 
     const putawayTaskIds = putawayNos.length === 0 || input.destinationLocationId == null
       ? []
