@@ -317,7 +317,7 @@ describe('출고 전기', () => {
   it('전기 — 보유 0 행이 둘이면 지금처럼 400 INVALID 다', async () => {
     const empty = { on_hand_qty: new Prisma.Decimal(0), available_qty: new Prisma.Decimal(0) };
     const { tx, posting } = fake({
-      balances: [balance(empty), balance({ ...empty, inventory_status_code: 'IN_TRANSIT' })],
+      balances: [balance(empty), balance({ ...empty, quality_status_code: 'DEFECTIVE' })],
     });
 
     const error = await thrown(() => postIssue(tx, posting, input(), 1));

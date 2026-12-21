@@ -115,3 +115,11 @@ export function withoutEmptyBalances<T extends { on_hand_qty: Prisma.Decimal }>(
   const held = rows.filter((row) => !new Prisma.Decimal(row.on_hand_qty).isZero());
   return held.length === 0 ? rows : held;
 }
+
+/**
+ * 이동 중(`IN_TRANSIT`) 행을 뺀다 — 보낸 창고에서는 빠졌고 받을 창고는 아직 받지 않은 양이라 어느 창고의 재고도 아니다(사용자 결정 2026-12-20).
+ * 쓰거나 세는 자리가 부른다. 다루는 곳은 수령 · 수령 취소 · 남은 양 처리 · 재고 이동 도착뿐이다.
+ */
+export function withoutInTransit<T extends { inventory_status_code: string }>(rows: T[]): T[] {
+  return rows.filter((row) => row.inventory_status_code !== 'IN_TRANSIT');
+}

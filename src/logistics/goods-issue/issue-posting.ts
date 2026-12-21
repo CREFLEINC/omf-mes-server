@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
-import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
+import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { lockLots, lotBlockReason } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
 import { splitIssueLines, type IssuedPiece } from './issue-split';
@@ -152,7 +152,8 @@ export async function postIssue(
       : lines.map((line) => ({ ...destination.org, ...dimensionOf(line, destination.locationId) }));
 
   const balances = await lockBalances(tx, [...fromKeys, ...toKeys]);
-  const found = groupByKey(balances);
+  // 이동 중 행은 낼 재고가 아니다 — 덜 받아 같은 자리에 가용과 함께 있어도 가용만 본다.
+  const found = groupByKey(withoutInTransit(balances));
   // ⛔ 같은 (위치·품목·LOT) 라인이 둘이면 라인별 검사는 둘 다 통과하고 둘째 UPDATE 에서
   //    트리거가 500 을 낸다 — 키별 «합계»로 본다(I-4.md R-1 ③).
   const demanded = new Map<string, { qty: Prisma.Decimal; index: number }>();
