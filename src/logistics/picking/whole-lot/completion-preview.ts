@@ -65,7 +65,7 @@ export async function completionPreview(db: Prisma.TransactionClient, order: Ord
   } else {
     const allocation = await allocateStock(db, {
       plantId: warehouse.plant_id, warehouseId: order.warehouse_id, wholeLot: true,
-      excludeLotIds: await lotsPickedElsewhere(db, order),
+      excludeLotIds: await lotsPickedElsewhere(db, order), ownPickingOrderId: order.picking_order_id,
       demands: requestLines.filter((l) => l.requested_qty.gt(0)).map((l) => ({ lineNo: l.line_no, itemId: l.item_id, uomId: l.uom_id, qty: l.requested_qty })),
     });
     const recommended = new Set(lines.filter((l) => l.recommended).map((l) => `${l.lot_id}:${l.location_id}`));
