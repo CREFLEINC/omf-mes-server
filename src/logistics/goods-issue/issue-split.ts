@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
-import { itemPackages } from '../../core/material-issue/package-rounding';
+import { ItemPackage, itemPackages } from '../../core/material-issue/package-rounding';
 
 type Tx = Prisma.TransactionClient;
 
@@ -20,7 +20,7 @@ const MATERIAL_LOT = 'MATERIAL';
  * 출고가 매번 500 으로 끝난다 — 넘으면 400 으로 알려 품목 소포장 기준을 고치거나 나눠 내게 한다.
  * 500 = 조각당 약 15ms(12-14 실측) × 500 ≈ 7.5초로 출고 제한 15초의 절반. 레진 25kg 봉지 보충 5000kg(200)이 들어간다.
  */
-const MAX_PIECES_PER_ISSUE = 500;
+export const MAX_PIECES_PER_ISSUE = 500;
 
 export interface IssueSplitLine {
   goodsIssueLineId: bigint;
@@ -181,11 +181,9 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
     const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
     const lot = lotOf.get(line.lotId);
     if (lot?.source_type_code === PICKING_SPLIT_SOURCE && lot.source_id === line.pickingLineId) continue;
-    const master = lot?.lot_type_code === MATERIAL_LOT ? masters.get(line.itemId) : undefined;
-    const fromLot =
-      lot?.lot_type_code === MATERIAL_LOT && lot.uom_id === line.uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
-    const bag = bagOrNone(fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === line.uomId ? master.size : null);
-    const bagUomId = fromLot ? lot.package_uom_id : (master?.packageUomId ?? null);
+    const found = bagOf(lot, masters.get(line.itemId), line.uomId);
+    const bag = found?.size ?? null;
+    const bagUomId = found?.uomId ?? null;
 
     if (bag === null) {
       if (!full) plans.set(index, [{ qty: line.issueQty, packaging: null }]);
@@ -212,9 +210,25 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
   return plans;
 }
 
-/** 소포장 크기가 기본 단위 1개면 소포장이 없는 것으로 본다(R5) — 커버·가이드처럼 낱개 포장 품목이 낱개 LOT 으로 쪼개지지 않게. */
-function bagOrNone(bag: Prisma.Decimal | null): Prisma.Decimal | null {
-  return bag !== null && bag.equals(1) ? null : bag;
+export interface BagLot {
+  lot_type_code: string;
+  uom_id: bigint;
+  package_uom_id: bigint | null;
+  qty_per_package: Prisma.Decimal | null;
+}
+
+/**
+ * 소포장 크기와 그 단위 — 자재 LOT 만. LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 기본 크기.
+ * 크기가 기본 단위 1개면 소포장이 없는 것으로 본다(R5) — 커버·가이드처럼 낱개 포장 품목이 낱개 LOT 으로 쪼개지지 않게.
+ */
+export function bagOf(
+  lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint,
+): { size: Prisma.Decimal; uomId: bigint | null } | null {
+  if (lot?.lot_type_code !== MATERIAL_LOT) return null;
+  const fromLot = lot.uom_id === uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
+  const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === uomId ? master.size : null;
+  if (size === null || size.equals(1)) return null;
+  return { size, uomId: fromLot ? lot.package_uom_id : (master?.packageUomId ?? null) };
 }
 
 /** 소포장 크기 조각들 + 나머지 한 조각(소포장보다 작다). */

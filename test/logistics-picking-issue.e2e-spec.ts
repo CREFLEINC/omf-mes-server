@@ -1114,6 +1114,149 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(lotIds).not.toContain(Number(undone));
     });
 
+    describe('피킹 확인 때 소포장으로 나눈다 (⑥ · 사용자 결정 2026-12-21 · R1)', () => {
+      /** 원래 LOT(5000)에 소포장 크기 `size` 를 적고 출발 위치 재고를 `stock` 하나로 둔 채 실행한 뒤 되돌린다 — `size` 는 5000 을 나눠야 한다(ck_lot_package). */
+      async function withLotBag(size: number, stock: number, run: () => Promise<void>): Promise<void> {
+        const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot } });
+        const rows = await prisma.inventory_balance.findMany({ where: { lot_id: ids.lot } });
+        await prisma.lot.update({
+          where: { lot_id: ids.lot },
+          data: { qty_per_package: size, package_uom_id: ids.uom, package_count: Math.round(lot.initial_qty.toNumber() / size) },
+        });
+        for (const row of rows) {
+          await prisma.inventory_balance.update({
+            where: { inventory_balance_id: row.inventory_balance_id },
+            data: { on_hand_qty: row.location_id === ids.materialLocation ? stock : 0, picked_qty: 0, reserved_qty: 0 },
+          });
+        }
+        try {
+          await run();
+        } finally {
+          await prisma.lot.update({
+            where: { lot_id: ids.lot },
+            data: { qty_per_package: lot.qty_per_package, package_uom_id: lot.package_uom_id, package_count: lot.package_count },
+          });
+          for (const row of rows) {
+            await prisma.inventory_balance.update({
+              where: { inventory_balance_id: row.inventory_balance_id },
+              data: { on_hand_qty: row.on_hand_qty, picked_qty: row.picked_qty, reserved_qty: row.reserved_qty },
+            });
+          }
+        }
+      }
+
+      function pickLine(orderId: bigint, lineId: bigint, pickedQty: number): request.Test {
+        return request(app.getHttpServer())
+          .post(`/api/logistics/picking-orders/${String(orderId)}/lines/${String(lineId)}:pick`)
+          .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+          .send({ pickedQty, businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT });
+      }
+
+      type PickedLot = { lotId: number; qty: number; splitFromLot: { lotId: number } | null };
+      const shape = (lots: PickedLot[]) => lots.map((lot) => [lot.qty, lot.splitFromLot?.lotId ?? null]);
+      const bagsOf = (lineId: bigint) => prisma.lot.findMany({ where: { source_type_code: PICKING_SPLIT_SOURCE, source_id: lineId }, orderBy: { lot_id: 'asc' } });
+
+      it('소포장 25 · 60 을 집으면 25·25·10 소포장 셋이 생기고, 줄 LOT 은 원래 LOT 그대로다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+
+        const res = await pickLine(order, line, 60).expect(200);
+
+        expect(res.body).toMatchObject({ lotId: Number(ids.lot), pickedQty: 60, lotRemainingQty: 40 });
+        expect(shape(res.body.pickedLots)).toEqual([[25, Number(ids.lot)], [25, Number(ids.lot)], [10, Number(ids.lot)]]);
+        const bags = await bagsOf(line);
+        expect(bags.map((bag) => [bag.package_count, bag.qty_per_package?.toNumber()])).toEqual([[1, 25], [1, 25], [1, 10]]);
+        for (const bag of bags) expect(await bagAtSource(bag.lot_id)).toEqual({ onHand: bag.initial_qty.toNumber(), picked: bag.initial_qty.toNumber() });
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 40, picked: 0 });
+        expect(await prisma.inventory_transaction.count({
+          where: { transaction_type_code: 'LOT_SPLIT', source_document_type_code: 'PICKING_LINE', source_document_id: line },
+        })).toBe(1);
+      }));
+
+      it('더 집으면 늘어난 양만 더 나눈다 — 60 에서 80 으로 늘리면 20 하나가 더 생긴다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        await pickLine(order, line, 60).expect(200);
+
+        const res = await pickLine(order, line, 80).expect(200);
+
+        expect(shape(res.body.pickedLots).map(([qty]) => qty)).toEqual([25, 25, 10, 20]);
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 20, picked: 0 });
+      }));
+
+      it('LOT 전체가 소포장 하나 이하인데 다 집으면 나누지 않는다 — 20 짜리를 20 집으면 그 LOT 그대로', async () => withLotBag(25, 20, async () => {
+        const { order, lines: [line] } = await releaseAndPick(20, 0);
+
+        const res = await pickLine(order, line, 20).expect(200);
+
+        expect(shape(res.body.pickedLots)).toEqual([[20, null]]);
+        expect(await bagsOf(line)).toHaveLength(0);
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 20, picked: 20 });
+      }));
+
+      it('소포장이 없는 자재(크기 1)는 나누지 않는다 — 출고 때 지금처럼 나눠 여러 번에 낸다 (A안)', async () => withLotBag(1, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+
+        const res = await pickLine(order, line, 60).expect(200);
+
+        expect(shape(res.body.pickedLots)).toEqual([[60, null]]);
+        expect(await bagsOf(line)).toHaveLength(0);
+        await issue(order, [line], 40).expect(201);
+        await issue(order, [line], 20).expect(201);
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 40, picked: 0 });
+      }));
+
+      it('가용이 모자라면 400 이고 아무것도 나누지 않는다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        // 다른 줄이 50 을 이미 집었다.
+        await prisma.inventory_balance.updateMany({ where: { lot_id: ids.lot, location_id: ids.materialLocation }, data: { picked_qty: 50 } });
+
+        const res = await pickLine(order, line, 60).expect(400);
+
+        expect(res.body.errors).toEqual([expect.objectContaining({ field: 'pickedQty', code: 'NEGATIVE_BALANCE' })]);
+        expect(await bagsOf(line)).toHaveLength(0);
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 100, picked: 50 });
+      }));
+
+      it('한 번에 소포장 500개를 넘게 나누면 400 — 소포장 0.1 로 60 을 집으면 600 개', async () => withLotBag(0.1, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+
+        const res = await pickLine(order, line, 60).expect(400);
+
+        expect(res.body.errors).toEqual([expect.objectContaining({ field: 'pickedQty', code: 'RANGE' })]);
+        expect(await bagsOf(line)).toHaveLength(0);
+      }));
+
+      it('피킹한 소포장 셋 중 둘을 먼저 내고 하나를 다음에 내면 줄이 다 나간다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line], requestId } = await releaseAndPick(75, 0);
+        await pickLine(order, line, 75).expect(200);
+        const [first, second, third] = (await bagsOf(line)).map((bag) => bag.lot_id);
+
+        await issueLots(order, [first, second].map((lotId) => ({ pickingLineId: line, lotId, qty: 25 }))).expect(201);
+        await issueLots(order, [{ pickingLineId: line, lotId: third, qty: 25 }]).expect(201);
+
+        for (const bag of [first, second, third]) expect(await bagAtSource(bag)).toEqual({ onHand: 0, picked: 0 });
+        expect((await prisma.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: requestId } })).issued_qty.toNumber()).toBe(75);
+        expect(await bagAtSource(ids.lot)).toEqual({ onHand: 25, picked: 0 });
+      }));
+
+      it('나눈 소포장은 라벨 목록에 피킹 지시·위치와 함께 바로 뜬다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        await pickLine(order, line, 50).expect(200);
+        const bags = (await bagsOf(line)).map((bag) => Number(bag.lot_id));
+
+        const list = await app.get(SplitMaterialLotQueryService).list({ plantId: Number(ids.plant), size: 200 });
+
+        const rows = list.items.filter((row) => bags.includes(row.lotId));
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row).toMatchObject({
+            goodsIssue: null,
+            pickingOrder: { pickingOrderId: Number(order), pickingLineId: Number(line) },
+            location: { locationId: Number(ids.materialLocation) },
+          });
+        }
+      }));
+    });
+
     describe('소포장 빼기 :unpick-lots — 잘못 집은 것을 출고 전에 바로잡는다 (사용자 결정 2026-12-21 · R2)', () => {
       function unpick(orderId: bigint, lineId: bigint, lotIds: bigint[], key: string = randomUUID()): request.Test {
         return request(app.getHttpServer())

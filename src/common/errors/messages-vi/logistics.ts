@@ -182,6 +182,8 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '생산 창고 W/O 출고 지시서는 집기 취소로 빼세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy bỏ ra bằng hủy lấy.',
   '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.':
     'Vật tư đã chia thành gói nhỏ thì không giảm số lượng được. Hãy dùng chức năng bỏ gói nhỏ.',
+  '소포장({0})으로 나누면 {1}개가 넘습니다. 한 번에 집는 양을 줄여 나눠 집으세요.':
+    'Chia theo gói nhỏ ({0}) sẽ vượt quá {1} gói. Hãy giảm số lượng lấy mỗi lần và lấy làm nhiều lần.',
   '이 판정은 이미 폐기 요청했습니다. 결재함에서 진행 상황을 확인하세요.': 'Đã yêu cầu hủy hàng cho đánh giá này rồi. Hãy xem tiến trình ở hộp phê duyệt.',
 
   // 생산창고 입고(M-01-09)
