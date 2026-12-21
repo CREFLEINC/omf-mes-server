@@ -3,11 +3,19 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { GOODS_ISSUE_SPLIT_SOURCE, SPLIT_RELATION, labelQtyChangedSql, materialLotLabelQtySql, materialLotSuppliers, type LotSupplier } from '../../core/lot';
+import {
+  GOODS_ISSUE_SPLIT_SOURCE, MATERIAL_SPLIT_SOURCES, PICKING_SPLIT_SOURCE, SPLIT_RELATION, labelQtyChangedSql, materialLotLabelQtySql,
+  materialLotSuppliers, type LotSupplier,
+} from '../../core/lot';
+import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const LABEL = 'MATERIAL_LOT_LABEL';
 const FAILED = 'FAILED';
+const VOIDED = 'VOIDED';
+/** 떼어 낸 분할 LOT(`c`) 중 라벨 대상 — 되돌린(폐번) 소포장은 원래 LOT 으로 합쳐져 붙일 실물이 없다. */
+const LIVE_SPLIT = (c: string): Prisma.Sql =>
+  Prisma.sql`${Prisma.raw(c)}.source_type_code IN (${Prisma.join(MATERIAL_SPLIT_SOURCES)}) AND ${Prisma.raw(c)}.lifecycle_status_code IS DISTINCT FROM ${VOIDED}`;
 
 /** LOT `l` 의 마지막 자재 LOT 라벨 발행(x) — 목록과 반납 입고(피처 019)가 같은 판정을 쓴다. */
 const LAST_LABEL = Prisma.sql`
@@ -22,14 +30,14 @@ const LAST_LABEL = Prisma.sql`
 const UNPRINTED = Prisma.sql`(x.issue_count IS NULL OR x.last_outcome = ${FAILED})`;
 
 /**
- * 라벨 미발행 분할 LOT(008 판정) — 그 LOT 중 부분 출고 분할 LOT 이고 자재 LOT 라벨이 미발행인 것.
+ * 라벨 미발행 분할 LOT(008 판정) — 그 LOT 중 부분 출고 분할 LOT·피킹 소포장이고 자재 LOT 라벨이 미발행인 것.
  * 반납 입고(피처 019 FR-015·017)가 POP 라벨 이어 찍기·W/O 로 찾기 정렬에 쓴다.
  */
 export async function unprintedSplitLotIds(db: Pick<Prisma.TransactionClient, '$queryRaw'>, lotIds: readonly bigint[]): Promise<Set<bigint>> {
   if (lotIds.length === 0) return new Set();
   const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
     SELECT l.lot_id FROM trace.lot l ${LAST_LABEL}
-     WHERE l.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE} AND l.lot_id = ANY(${[...new Set(lotIds)]}::bigint[]) AND ${UNPRINTED}`;
+     WHERE ${LIVE_SPLIT('l')} AND l.lot_id = ANY(${[...new Set(lotIds)]}::bigint[]) AND ${UNPRINTED}`;
   return new Set(rows.map((row) => row.lot_id));
 }
 /** 「찍음」 목록의 기본 폭 — 미발행은 기간을 보지 않는다(FR-008 · SC-004). */
@@ -42,6 +50,8 @@ export interface SplitMaterialLotQuery {
   /** 출고 창고(점검 26). 단말 창고와 함께 오면 둘 다 맞아야 한다. */
   warehouseId?: number;
   terminalWarehouseId?: bigint | null;
+  /** 피킹 지시 — 그 지시에서 난 분할 줄과 잔량 줄(사용자 결정 2026-12-21). */
+  pickingOrderId?: number;
   labelState?: string;
   issuedFrom?: string;
   issuedTo?: string;
@@ -68,7 +78,12 @@ export interface SplitMaterialLotView {
   supplier: { supplierId: number; supplierCode: string; supplierName: string } | null;
   parentLot: { lotId: number; lotNo: string } | null;
   splitAt: string;
-  goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number };
+  /** 분할을 만든 출고 — 피킹 소포장은 출고 전 null, 출고 뒤엔 그 소포장을 낸 출고. 잔량 줄은 마지막 분할이 소포장이면 null. */
+  goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number } | null;
+  /** 분할이 난 피킹 지시·라인 — 라벨 화면이 피킹 지시로 묶는다(R4). */
+  pickingOrder: { pickingOrderId: number; pickingOrderNo: string; pickingLineId: number; lineNo: number } | null;
+  /** 라벨에 크게 찍는 자재창고 위치 — 잔량 줄은 원래 LOT 재고가 남은 자리, 소포장은 출고 전 있는 자리(R4). */
+  location: { locationId: number; locationCode: string; aliasName: string | null } | null;
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   destination: { warehouseCode: string; locationCode: string; systemRoleCode: LocationSystemRole | null } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
@@ -84,15 +99,17 @@ interface Row {
   lot_id: bigint; lot_no: string; status_code: string; lifecycle_status_code: string | null;
   item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
-  goods_issue_id: bigint; goods_issue_no: string; goods_issue_line_id: bigint; line_no: number;
+  goods_issue_id: bigint | null; goods_issue_no: string | null; goods_issue_line_id: bigint | null; line_no: number | null;
+  picking_order_id: bigint | null; picking_order_no: string | null; picking_line_id: bigint | null; picking_line_no: number | null;
+  label_location_id: bigint | null; label_location_code: string | null; label_location_alias: string | null;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null; location_system_role_code: LocationSystemRole | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
 }
 
 /**
- * 분할 LOT 라벨 목록(POP P-01-02 · 피처 008 R-8). 부분 출고가 만든 분할 LOT(원천 `GOODS_ISSUE_SPLIT`)과 그 자재 LOT
- * 라벨 발행 요약을 낸다. 미발행 = 자재 LOT 라벨 발행 기록이 없거나 마지막 인쇄 결과가 실패. 인쇄 대기(PENDING)는
+ * 분할 LOT 라벨 목록(POP P-01-02 · 피처 008 R-8). 부분 출고가 만든 분할 LOT(원천 `GOODS_ISSUE_SPLIT`) · 피킹 때 나눈 소포장
+ * (`PICKING_SPLIT` · 사용자 결정 2026-12-21)과 그 자재 LOT 라벨 발행 요약을 낸다. 미발행 = 자재 LOT 라벨 발행 기록이 없거나 마지막 인쇄 결과가 실패. 인쇄 대기(PENDING)는
  * 찍은 것으로 본다(출고 QR 화면과 같은 규칙).
  */
 @Injectable()
@@ -107,11 +124,11 @@ export class SplitMaterialLotQueryService {
       : Prisma.sql`NOT x.unprinted AND ${issuedWindow(query.issuedFrom, query.issuedTo, now)}`;
     const warehouseIds = [query.warehouseId === undefined ? null : BigInt(query.warehouseId), query.terminalWarehouseId ?? null]
       .filter((id): id is bigint => id !== null);
-    const base = splitLabelRowsSql(BigInt(query.plantId), warehouseIds);
+    const base = splitLabelRowsSql(BigInt(query.plantId), warehouseIds, query.pickingOrderId === undefined ? null : BigInt(query.pickingOrderId));
     // 한 출고로 함께 생긴 분할 줄과 남은 원래 줄이 이어 붙는다 — 분할 먼저.
     const order = state === 'UNPRINTED'
-      ? Prisma.sql`split_at ASC, goods_issue_line_id ASC, kind_order ASC, lot_id ASC`
-      : Prisma.sql`split_at DESC, goods_issue_line_id DESC, kind_order ASC, lot_id DESC`;
+      ? Prisma.sql`split_at ASC, goods_issue_line_id ASC NULLS FIRST, picking_line_id ASC NULLS FIRST, kind_order ASC, lot_id ASC`
+      : Prisma.sql`split_at DESC, goods_issue_line_id DESC NULLS LAST, picking_line_id DESC NULLS LAST, kind_order ASC, lot_id DESC`;
     const [rows, [counts]] = await Promise.all([
       this.prisma.$queryRaw<Row[]>`
         SELECT * FROM (${base}) x WHERE ${where} ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
@@ -143,9 +160,16 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
     supplier: supplier === null ? null : { supplierId: supplier.id, supplierCode: supplier.code, supplierName: supplier.name },
     parentLot: row.parent_lot_id === null || row.parent_lot_no === null ? null : { lotId: Number(row.parent_lot_id), lotNo: row.parent_lot_no },
     splitAt: row.split_at.toISOString(),
-    goodsIssue: {
+    goodsIssue: row.goods_issue_id === null || row.goods_issue_no === null || row.goods_issue_line_id === null || row.line_no === null ? null : {
       goodsIssueId: Number(row.goods_issue_id), goodsIssueNo: row.goods_issue_no,
       goodsIssueLineId: Number(row.goods_issue_line_id), lineNo: row.line_no,
+    },
+    pickingOrder: row.picking_order_id === null || row.picking_order_no === null || row.picking_line_id === null || row.picking_line_no === null ? null : {
+      pickingOrderId: Number(row.picking_order_id), pickingOrderNo: row.picking_order_no,
+      pickingLineId: Number(row.picking_line_id), lineNo: row.picking_line_no,
+    },
+    location: row.label_location_id === null || row.label_location_code === null ? null : {
+      locationId: Number(row.label_location_id), locationCode: row.label_location_code, aliasName: row.label_location_alias,
     },
     sourceWarehouse: {
       warehouseId: Number(row.source_warehouse_id), warehouseCode: row.source_warehouse_code, warehouseName: row.source_warehouse_name,
@@ -163,7 +187,7 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
 
 /**
  * P-01-02 줄 — LOT 하나에 한 줄.
- * - 분할(`SPLIT`): 원천 `GOODS_ISSUE_SPLIT` LOT. 미발행 = 발행 기록 없음 또는 마지막 인쇄 실패.
+ * - 분할(`SPLIT`): 원천 `GOODS_ISSUE_SPLIT` LOT · 피킹 때 나눈 소포장(`PICKING_SPLIT` · 출고 전부터 · 되돌린 것은 빼고). 미발행 = 발행 기록 없음 또는 마지막 인쇄 실패.
  * - 남은 원래(`REMAINING_PARENT` · #407): 부분 출고로 직속 분할 자식이 난 LOT 중 **첫 라벨이 마지막 분할보다 앞선 것**
  *   (그 라벨 수량이 처음 수량이다). 재고가 0 이고 분할 뒤 다시 찍은 적이 없으면 줄이 없다 — 전량을 소포장으로 나눠
  *   붙일 실물이 없다. 분할 LOT 이 라벨을 찍은 뒤 다시 부분 출고되면 이 줄로 바뀐다. 출고·분할 시각은
@@ -171,20 +195,23 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
  * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
  */
-function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Prisma.Sql {
-  const byWarehouse = warehouseIds.length === 0
-    ? Prisma.empty
-    : Prisma.sql` AND ${Prisma.join(warehouseIds.map((id) => Prisma.sql`gi.source_warehouse_id = ${id}`), ' AND ')}`;
+function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pickingOrderId: bigint | null): Prisma.Sql {
+  // 출고 전 소포장은 출고가 없다 — 피킹 지시의 창고가 출고 창고다.
+  const filters = [
+    ...warehouseIds.map((id) => Prisma.sql` AND sw.warehouse_id = ${id}`),
+    ...(pickingOrderId === null ? [] : [Prisma.sql` AND po.picking_order_id = ${pickingOrderId}`]),
+  ];
+  const narrowed = filters.length === 0 ? Prisma.empty : Prisma.join(filters, '');
   return Prisma.sql`
     WITH child AS (
-      SELECT DISTINCT ON (c.parent_lot_id) c.parent_lot_id AS lot_id, c.source_id AS goods_issue_line_id,
+      SELECT DISTINCT ON (c.parent_lot_id) c.parent_lot_id AS lot_id, c.source_type_code AS child_source, c.source_id AS child_source_id,
              COALESCE(r.occurred_at, c.created_at) AS split_at
         FROM trace.lot c
         LEFT JOIN LATERAL (
           SELECT r.occurred_at FROM trace.lot_relation r
            WHERE r.target_lot_id = c.lot_id AND r.relation_type_code = ${SPLIT_RELATION} LIMIT 1
         ) r ON true
-       WHERE c.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE} AND c.plant_id = ${plantId}
+       WHERE ${LIVE_SPLIT('c')} AND c.plant_id = ${plantId}
        ORDER BY c.parent_lot_id, COALESCE(r.occurred_at, c.created_at) DESC, c.lot_id DESC
     ), own AS (
       SELECT l.lot_id, COALESCE(r.occurred_at, l.created_at) AS split_at
@@ -193,10 +220,10 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Pr
           SELECT r.occurred_at FROM trace.lot_relation r
            WHERE r.target_lot_id = l.lot_id AND r.relation_type_code = ${SPLIT_RELATION} LIMIT 1
         ) r ON true
-       WHERE l.source_type_code = ${GOODS_ISSUE_SPLIT_SOURCE} AND l.plant_id = ${plantId}
+       WHERE ${LIVE_SPLIT('l')} AND l.plant_id = ${plantId}
     ), kinded AS (
       SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
-             ch.goods_issue_line_id AS child_line_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
+             ch.child_source, ch.child_source_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
              CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at
                        AND (x.last_issued_at > ch.split_at
                             OR COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0)
@@ -217,7 +244,11 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Pr
            u.uom_id, u.uom_code, ${materialLotLabelQtySql('l')} AS label_qty,
            l.label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
            CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END AS split_at,
-           gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no, gi.issued_at,
+           gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no,
+           -- 「찍음」 기간은 출고일 — 출고 전 소포장은 나눈 날로 본다.
+           COALESCE(gi.issued_at, CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END) AS issued_at,
+           po.picking_order_id, po.picking_order_no, pl.picking_line_id, pl.line_no AS picking_line_no,
+           lloc.location_id AS label_location_id, lloc.location_code AS label_location_code, lloc.alias_name AS label_location_alias,
            sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
            CASE l.row_kind WHEN 'SPLIT' THEN loc.location_code END AS location_code,
@@ -235,13 +266,40 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[]): Pr
       JOIN mdm.item i ON i.item_id = l.item_id
       JOIN mdm.uom u ON u.uom_id = l.uom_id
       LEFT JOIN trace.lot p ON p.lot_id = l.parent_lot_id
-      JOIN logistics.goods_issue_line gil
-        ON gil.goods_issue_line_id = CASE l.row_kind WHEN 'SPLIT' THEN l.source_id ELSE l.child_line_id END
-      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-      JOIN mdm.warehouse sw ON sw.warehouse_id = gi.source_warehouse_id
+      CROSS JOIN LATERAL (
+        SELECT CASE l.row_kind WHEN 'SPLIT' THEN l.source_type_code ELSE l.child_source END AS src,
+               CASE l.row_kind WHEN 'SPLIT' THEN l.source_id ELSE l.child_source_id END AS src_id
+      ) k
+      -- 소포장 줄의 출고 = 그 소포장을 낸(나갔고 취소가 끝나지 않은) 출고 줄. 잔량 줄은 마지막 분할이 소포장이면 출고가 없다.
+      LEFT JOIN LATERAL (
+        SELECT gil.goods_issue_line_id FROM logistics.goods_issue_line gil
+          JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+         WHERE k.src = ${PICKING_SPLIT_SOURCE} AND l.row_kind = 'SPLIT' AND gil.lot_id = l.lot_id AND ${ISSUED_OUT_SQL}
+         ORDER BY gi.issued_at DESC, gil.goods_issue_line_id DESC LIMIT 1
+      ) bag_issue ON true
+      LEFT JOIN logistics.goods_issue_line gil
+        ON gil.goods_issue_line_id = CASE WHEN k.src = ${GOODS_ISSUE_SPLIT_SOURCE} THEN k.src_id ELSE bag_issue.goods_issue_line_id END
+      LEFT JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+      LEFT JOIN logistics.picking_line pl
+        ON pl.picking_line_id = CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN k.src_id ELSE gil.picking_line_id END
+      LEFT JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
+      JOIN mdm.warehouse sw ON sw.warehouse_id = COALESCE(gi.source_warehouse_id, po.warehouse_id)
+      -- 라벨 위치: 출고 전 소포장은 재고가 있는 자리 · 잔량 줄은 원래 LOT 재고가 남은 자리(둘 이상이면 마지막 분할이 난 자리).
+      LEFT JOIN LATERAL (
+        SELECT CASE
+          WHEN l.row_kind = 'SPLIT' AND k.src = ${PICKING_SPLIT_SOURCE} AND gil.goods_issue_line_id IS NULL
+            THEN COALESCE((SELECT b.location_id FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0
+                            ORDER BY b.inventory_balance_id DESC LIMIT 1), pl.location_id)
+          WHEN l.row_kind = 'REMAINING_PARENT'
+            THEN COALESCE((SELECT MIN(b.location_id) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0
+                            HAVING COUNT(DISTINCT b.location_id) = 1),
+                          CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN pl.location_id ELSE gil.source_location_id END)
+        END AS location_id
+      ) label_at ON true
+      LEFT JOIN mdm.location lloc ON lloc.location_id = label_at.location_id
       LEFT JOIN mdm.location loc ON gi.destination_type_code = 'LOCATION' AND loc.location_id = gi.destination_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = loc.warehouse_id
-     WHERE l.row_kind IS NOT NULL${byWarehouse}`;
+     WHERE l.row_kind IS NOT NULL${narrowed}`;
 }
 
 function labelState(value: string | undefined): LabelState {
