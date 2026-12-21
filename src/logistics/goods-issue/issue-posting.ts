@@ -7,6 +7,7 @@ import type { ConsumeMove } from '../../core/inventory-posting';
 import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { lockLots, lotBlockReason } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
+import { assertPickBagLines } from './issue-pick-bags';
 import { splitIssueLines, type IssuedPiece } from './issue-split';
 
 /**
@@ -142,6 +143,7 @@ export async function postIssue(
 ): Promise<void> {
   const { header, lines } = input;
   await assertLotNotBlocked(tx, header, lines);
+  await assertPickBagLines(tx, header, lines);
 
   const source = await orgAxis(tx, header.sourceWarehouseId);
   const fromKeys = lines.map((line) => ({ ...source, ...dimensionOf(line, line.sourceLocationId) }));

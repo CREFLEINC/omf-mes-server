@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { GOODS_ISSUE_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
+import { GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
 import { itemPackages } from '../../core/material-issue/package-rounding';
 
 type Tx = Prisma.TransactionClient;
@@ -70,6 +70,8 @@ interface PlannedPiece {
  *   라벨이 실물 봉지와 맞아야 해서 LOT 에 적힌 봉지를 먼저 쓴다. 단, LOT 전체가 소포장 하나 이하인 전량 출고는 나눠도
  *   실물이 그대로라 나누지 않는다.
  * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
+ * - 소포장 크기가 기본 단위 1개면 소포장이 없는 것으로 본다 — 낱개마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21 · R5).
+ * - 피킹 때 나눈 봉지(`PICKING_SPLIT`)는 다시 나누지 않는다 — 스캔한 봉지 그대로 나간다(사용자 결정 2026-12-21).
  *
  * ⭐ 출고 원장과 «따로» 둔다 — 한 원장에 넣으면 출고 취소 역전기가 분할 LOT 을 부모로 되돌려 합친다(FR-015).
  * ⭐ 전량 판정은 LOT 의 모든 창고·위치 재고 합 = 이 출고의 그 LOT 줄 합이다. picked 소진은 부모 행에서 이미 끝났다.
@@ -150,7 +152,7 @@ export async function splitIssueLines(
 }
 
 /** 줄 자리 → 만들 조각. 나누지 않는 줄은 빠진다. */
-async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, PlannedPiece[]>> {
+export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, PlannedPiece[]>> {
   const { lines } = input;
   const issued = new Map<bigint, Prisma.Decimal>();
   for (const line of lines) issued.set(line.lotId, (issued.get(line.lotId) ?? ZERO).plus(line.issueQty));
@@ -163,7 +165,7 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
        GROUP BY lot_id`,
     tx.lot.findMany({
       where: { lot_id: { in: lotIds } },
-      select: { lot_id: true, lot_type_code: true, uom_id: true, package_uom_id: true, qty_per_package: true },
+      select: { lot_id: true, lot_type_code: true, source_type_code: true, uom_id: true, package_uom_id: true, qty_per_package: true },
     }),
     itemPackages(tx, lines.map((line) => line.itemId), input.businessDate),
   ]);
@@ -176,10 +178,11 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
     const total = onHand.get(line.lotId) ?? ZERO;
     const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
     const lot = lotOf.get(line.lotId);
+    if (lot?.source_type_code === PICKING_SPLIT_SOURCE) continue;
     const master = lot?.lot_type_code === MATERIAL_LOT ? masters.get(line.itemId) : undefined;
     const fromLot =
       lot?.lot_type_code === MATERIAL_LOT && lot.uom_id === line.uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
-    const bag = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === line.uomId ? master.size : null;
+    const bag = bagOrNone(fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === line.uomId ? master.size : null);
     const bagUomId = fromLot ? lot.package_uom_id : (master?.packageUomId ?? null);
 
     if (bag === null) {
@@ -205,6 +208,11 @@ async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<number, P
     })));
   }
   return plans;
+}
+
+/** 소포장 크기가 기본 단위 1개면 소포장이 없는 것으로 본다(R5) — 커버·가이드처럼 낱개 포장 품목이 낱개 LOT 으로 쪼개지지 않게. */
+function bagOrNone(bag: Prisma.Decimal | null): Prisma.Decimal | null {
+  return bag !== null && bag.equals(1) ? null : bag;
 }
 
 /** 소포장 크기 조각들 + 나머지 한 조각(소포장보다 작다). */

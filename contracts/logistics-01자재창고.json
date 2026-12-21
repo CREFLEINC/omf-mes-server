@@ -2637,7 +2637,7 @@
      "logistics"
     ],
     "summary": "출고 등록",
-    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
+    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 소포장 크기가 기본 단위 1개인 품목은 소포장이 없는 것으로 본다(부분 출고는 한 조각 · 전량은 나누지 않는다). 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23010,7 +23010,7 @@
       "type": "integer",
       "format": "int64",
       "example": 1001,
-      "description": "낼 LOT. 피킹 지시 출고(PICKING_ORDER)에서 라인의 pickedLots 에 봉지가 있으면 봉지 LOT 을 하나씩 낸다 — 스캔한 봉지만, issueQty 는 봉지 수량 전량(봉지를 나눠 낼 수 없다). 봉지를 한 번에 모두 낼 필요는 없다(부피 큰 자재는 여러 번에 나눠 낸다). 400 — 그 라인의 봉지가 아님 · 이미 나간 봉지 · 봉지가 있는 라인을 원래 LOT 으로 냄. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)"
+      "description": "낼 LOT. 피킹 지시 출고(PICKING_ORDER)에서 라인의 pickedLots 에 봉지가 있으면 봉지 LOT 을 하나씩 낸다 — 스캔한 봉지만, issueQty 는 봉지 수량 전량(봉지를 나눠 낼 수 없다). 봉지를 한 번에 모두 낼 필요는 없다(부피 큰 자재는 여러 번에 나눠 낸다). 400 — 그 라인의 봉지가 아님(INVALID) · 봉지를 일부만 냄(RANGE) · 봉지가 있는 라인을 원래 LOT 으로 봉지 밖에서 집힌 양(집은 양 − 이미 나간 양 − 아직 집힌 봉지 양)보다 많이 냄(INVALID). 봉지 밖에서 집힌 양은 원래 LOT 으로 낸다. 이미 나간 봉지는 재고가 없어 400 NEGATIVE_BALANCE 다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)"
      },
      "issueQty": {
       "x-source-column": "issue_qty",
