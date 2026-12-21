@@ -83,3 +83,33 @@ describe('누계에서 정정된 원본 제외 (I-7 PR ③)', () => {
     expect(Object.keys(ACTIVE_RESULT_WHERE)).not.toContain('status_code');
   });
 });
+
+describe('마감 사유 추천 (사용자 결정 2026-12-21)', () => {
+  const HANOI = { timezone: 'Asia/Ho_Chi_Minh' };
+  const at = (iso: string) => new Date(iso);
+  const suggest = (orderQty: number, goodQty: number, overrides: Partial<ProgressInput>) =>
+    progressOf(input(orderQty, goodQty, { reasonTimezone: HANOI, ...overrides })).suggestedVarianceReasonCode;
+
+  it('초과면 초과 생산이다 — 날짜와 상관없다', () => {
+    expect(suggest(2500, 2700, { plannedEndAt: null })).toBe('OVER_PRODUCTION');
+    expect(suggest(2500, 2700, { plannedEndAt: at('2026-12-30T10:00:00.000Z'), now: at('2026-12-21T09:00:00.000Z') })).toBe('OVER_PRODUCTION');
+  });
+
+  it('미달이고 오늘이 계획 종료일 전이면 생산계획 변경, 당일·이후·종료 없음이면 기타다', () => {
+    const now = at('2026-12-21T09:00:00.000Z'); // 하노이 12-21 16:00
+    expect(suggest(2500, 1000, { now, plannedEndAt: at('2026-12-22T03:00:00.000Z') })).toBe('PLAN_CHANGE');
+    expect(suggest(2500, 1000, { now, plannedEndAt: at('2026-12-21T10:00:00.000Z') })).toBe('OTHER');
+    expect(suggest(2500, 1000, { now, plannedEndAt: at('2026-12-19T10:00:00.000Z') })).toBe('OTHER');
+    expect(suggest(2500, 1000, { now, plannedEndAt: null })).toBe('OTHER');
+  });
+
+  it('날짜는 공장 날짜로 가른다 — UTC 로는 전날이어도 하노이로 같은 날이면 기타다', () => {
+    // 하노이 12-21 01:00 에 마감 · 계획 종료 하노이 12-21 17:00. UTC 날짜로 읽으면 12-20 < 12-21 이라 계획 변경이 된다.
+    expect(suggest(2500, 1000, { now: at('2026-12-20T18:00:00.000Z'), plannedEndAt: at('2026-12-21T10:00:00.000Z') })).toBe('OTHER');
+  });
+
+  it('정상이면 키가 없고, 공장 시간대를 주지 않은 집계(목록·실적 응답)에도 키가 없다', () => {
+    expect(Object.keys(progressOf(input(2500, 2500, { reasonTimezone: HANOI })))).not.toContain('suggestedVarianceReasonCode');
+    expect(Object.keys(progressOf(input(2500, 2700)))).not.toContain('suggestedVarianceReasonCode');
+  });
+});

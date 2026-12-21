@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
-import { judgeCompletion } from './completion';
+import { judgeCompletion, suggestVarianceReason } from './completion';
 
 /**
  * 계약 `WorkOrderProgress`(required 3 · 칸 9) · `PreIssuedLotSummary`(required 3) 집계 —
@@ -61,6 +61,8 @@ export interface ProgressInput {
   completedAt: Date | null;
   sums: ResultSums;
   now: Date;
+  /** 마감 사유 추천을 실을 때만 준다 — 단건 조회만 싣는다(목록은 W/O 마다 공장 시간대를 읽지 않는다). */
+  reasonTimezone?: { timezone: string | null };
 }
 
 export type WorkOrderProgressView = ReturnType<typeof progressOf>;
@@ -68,6 +70,7 @@ export type WorkOrderProgressView = ReturnType<typeof progressOf>;
 export function progressOf(input: ProgressInput) {
   const { orderQty, sums } = input;
   const goodQty = qty(sums.good_qty);
+  const judgment = judgeCompletion(goodQty, orderQty);
   return omitEmpty({
     // 다섯 수량은 합이 없어도(실적 0건) 0 을 «값»으로 낸다 — 키를 생략하지 않는다.
     goodQty: goodQty.toNumber(),
@@ -78,9 +81,12 @@ export function progressOf(input: ProgressInput) {
     // 분모 0 은 `work_order_order_qty_check` 로 실제론 없다 — 그래도 나눗셈을 지어내지 않는다.
     achievementRate: orderQty.isZero() ? undefined : goodQty.dividedBy(orderQty).toNumber(),
     varianceQty: orderQty.minus(goodQty).toNumber(),
-    completionJudgmentCode: judgeCompletion(goodQty, orderQty),
+    completionJudgmentCode: judgment,
     // ⛔ `UNDETERMINABLE` 을 `ON_TIME` 으로 접지 않는다 — 계약이 명시로 금했다.
     delayStatusCode: delayStatusOf(input),
+    suggestedVarianceReasonCode: input.reasonTimezone === undefined
+      ? undefined
+      : suggestVarianceReason(judgment, input.plannedEndAt, input.now, input.reasonTimezone.timezone),
   });
 }
 

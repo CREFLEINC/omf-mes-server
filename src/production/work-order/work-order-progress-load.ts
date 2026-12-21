@@ -12,12 +12,13 @@ type ProgressRow = Pick<Prisma.work_orderGetPayload<object>, 'work_order_id' | '
 export async function workOrderProgressOf(
   db: Pick<Prisma.TransactionClient, 'production_result'>,
   row: ProgressRow,
+  reasonTimezone?: { timezone: string | null },
 ): Promise<WorkOrderProgressView> {
   const { _sum } = await db.production_result.aggregate({
     where: { work_order_id: row.work_order_id, ...ACTIVE_RESULT_WHERE },
     _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
   });
-  return progressOf({ orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, now: new Date() });
+  return progressOf({ orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, now: new Date(), reasonTimezone });
 }
 
 /**

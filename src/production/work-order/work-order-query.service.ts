@@ -295,7 +295,8 @@ export class WorkOrderQueryService {
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
     const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId] = await Promise.all([
-      query.withProgress === false ? undefined : workOrderProgressOf(this.prisma, row),
+      // 마감 사유 추천은 공장 날짜로 가른다 — 단건만 싣는다(사용자 결정 2026-12-21).
+      query.withProgress === false ? undefined : this.timezoneOf(row.work_order_id).then((timezone) => workOrderProgressOf(this.prisma, row, { timezone })),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
       this.erpQueued(row.work_order_id),
       row.closed_at === null ? undefined : this.voidedLots(row.work_order_id),
@@ -317,6 +318,18 @@ export class WorkOrderQueryService {
       },
       versionNo: row.version_no,
     };
+  }
+
+  /** W/O 의 공장 시간대 — 생산계획의 ERP W/O 공장, 없으면 라인의 공장(점검·일별 실적과 같은 순서). 모르면 null(현장 시간대로 읽는다). */
+  private async timezoneOf(workOrderId: bigint): Promise<string | null> {
+    const row = await this.prisma.work_order.findUnique({
+      where: { work_order_id: workOrderId },
+      select: {
+        production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
+        production_line: { select: { plant: { select: { timezone_code: true } } } },
+      },
+    });
+    return row?.production_plan?.production_order.plant.timezone_code ?? row?.production_line?.plant.timezone_code ?? null;
   }
 
   /** 404 는 계약 미선언이나 낸다 — 없는 W/O 의 빈 배열과 「배정이 없다」를 가른다(§7-3 · 선례). */
