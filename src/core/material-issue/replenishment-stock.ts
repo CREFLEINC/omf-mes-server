@@ -18,6 +18,9 @@ export interface ReplenishmentStock {
   plannedQty: Prisma.Decimal;
   usableQty: Prisma.Decimal;
   inProgressQty: Prisma.Decimal;
+  /** 진행 중 보충 가운데 아직 출고하지 않은 양 · 이동 중 — 합이 inProgressQty 다. */
+  pendingIssueQty: Prisma.Decimal;
+  inTransitQty: Prisma.Decimal;
   /** 진행 중 보충 요청 수(요청 단위) — 관리 품목을 지울 때 안내용. */
   inProgressRequestCount: number;
 }
@@ -78,6 +81,8 @@ export async function replenishmentStock(
       plannedQty: plan,
       usableQty: avail.minus(plan),
       inProgressQty: (incomingPair?.qty ?? ZERO).plus(onTheWay.get(key) ?? ZERO),
+      pendingIssueQty: incomingPair?.qty ?? ZERO,
+      inTransitQty: onTheWay.get(key) ?? ZERO,
       inProgressRequestCount: incomingPair?.requests.size ?? 0,
     });
   }
