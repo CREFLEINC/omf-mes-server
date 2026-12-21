@@ -29,6 +29,7 @@ import {
   SlotRow,
   assertAllocations,
   assertNotClosed,
+  assertQtyScale,
   assertResultAccepted,
   assertResultTime,
   assertSlots,
@@ -137,6 +138,7 @@ export class ProductionResultService {
     const late = body.lateEntryReasonCode;
     if (late !== undefined) assertNotBlank([['lateEntryReasonCode', late]]);
     await this.assertReferences(body);
+    await assertQtyScale(this.prisma, BigInt(body.uomId), body);
     const defectProcessId = await assertDefectCodes(this.prisma, body.workOrderId, body.defects ?? []);
     const occurredAt = new Date(body.occurredAt);
     await assertResultTime(this.prisma, body, occurredAt);
