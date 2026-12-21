@@ -44,6 +44,17 @@ export interface LotOqcInspectionView {
   nonconformanceNo: string | null;
 }
 
+/**
+ * 판정하는 주체 — POP 단말(작업자 감사까지 남는다)이거나 관리웹 계정(사용자 결정 2026-12-21)이다. 둘 중 하나만 채운다.
+ * 계정이면 공장은 LOT 의 공장이고 검사자는 계정에 지정된 작업자다.
+ */
+export interface LotOqcActor {
+  plantId: bigint;
+  workerId: bigint;
+  terminal?: TerminalWorkerAuditActor;
+  appUserId?: number;
+}
+
 const LOT_TARGET = 'LOT';
 
 /**
@@ -60,7 +71,7 @@ export class LotOqcWriteService {
     private readonly defects: DefectRecordWriteService,
   ) {}
 
-  async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: TerminalWorkerAuditActor): Promise<LotOqcInspectionView> {
+  async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: LotOqcActor): Promise<LotOqcInspectionView> {
     const replay = await this.idempotency.replayExisting<LotOqcInspectionView>(context);
     if (replay !== undefined) return replay.body;
     await assertCodes(this.prisma, undefined, undefined, body.measurements);
@@ -84,7 +95,7 @@ export class LotOqcWriteService {
     tx: Prisma.TransactionClient,
     body: LotOqcInspectionCreate,
     made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; rejection: LotOqcRejection | null },
-    actor: TerminalWorkerAuditActor,
+    actor: LotOqcActor,
   ): Promise<LotOqcInspectionView> {
     const lotId = BigInt(body.lotId);
     // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
@@ -106,7 +117,7 @@ export class LotOqcWriteService {
         rejected_qty: body.overallJudgmentCode === 'REJECTED' ? qty : 0,
         held_qty: body.overallJudgmentCode === 'HELD' ? qty : 0, uom_id: lot.uom_id,
         overall_judgment_code: body.overallJudgmentCode, inspector_id: actor.workerId, inspected_at: made.inspectedAt, confirmed_at: now,
-        terminal_id: actor.terminalId, status_code: CONFIRMED, previous_result_id: previous?.inspection_result_id ?? null,
+        terminal_id: actor.terminal?.terminalId ?? null, status_code: CONFIRMED, previous_result_id: previous?.inspection_result_id ?? null,
         reinspection_reason_code: body.reinspectionReasonCode ?? null, idempotency_key: made.key, remarks: body.remarks ?? null,
       },
       select: { inspection_result_id: true, rejected_qty: true },
@@ -118,7 +129,7 @@ export class LotOqcWriteService {
     await this.confirms.applyConfirmEffects(tx, {
       inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode,
       rejectedQty: result.rejected_qty.toNumber(),
-      appUserId: undefined, terminalAudit: actor, changedAt: now,
+      appUserId: actor.appUserId, terminalAudit: actor.terminal, changedAt: now,
     });
     const nonconformanceNo = made.rejection === null ? null : await rejectLotOqcWithin(tx, this.defects, made.rejection, {
       requestId, resultId, lot, qty, inspectedAt: made.inspectedAt, workerId: actor.workerId, at: now,
@@ -127,7 +138,9 @@ export class LotOqcWriteService {
       inspectionRequestId: requestId, eventTypeCode: 'RESULT_ADDED', inspectionResultId: resultId, actor: { workerId: actor.workerId },
       at: now, summaryAfter: await resultSummaryWithin(tx, resultId), reason: body.reinspectionReasonCode ?? null,
     });
-    await recordTerminalWorkerAudit(tx, { actor, targetTypeCode: 'INSPECTION_RESULT', targetId: resultId, eventTypeCode: 'CREATED' });
+    if (actor.terminal !== undefined) {
+      await recordTerminalWorkerAudit(tx, { actor: actor.terminal, targetTypeCode: 'INSPECTION_RESULT', targetId: resultId, eventTypeCode: 'CREATED' });
+    }
     const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,

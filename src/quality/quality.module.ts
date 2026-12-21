@@ -65,6 +65,7 @@ import { LotOqcController } from './inspection/lot-oqc.controller';
 import { ItemOqcSettingController } from './item-oqc-setting/item-oqc-setting.controller';
 import { ItemOqcSettingService } from './item-oqc-setting/item-oqc-setting.service';
 import { LotOqcQueryService } from './inspection/lot-oqc-query.service';
+import { LotOqcAccountActor } from './inspection/lot-oqc-account-actor';
 import { LotOqcWriteService } from './inspection/lot-oqc-write.service';
 import { OqcLotResultService } from './inspection/oqc-lot-result.service';
 import { InspectionMeasurementService } from './inspection/inspection-measurement.service';
@@ -155,6 +156,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     OqcSerialQueryService,
     ItemOqcSettingService,
     LotOqcQueryService,
+    LotOqcAccountActor,
     LotOqcWriteService,
     InspectionResultQueryService,
     InspectionResultWriteService,
