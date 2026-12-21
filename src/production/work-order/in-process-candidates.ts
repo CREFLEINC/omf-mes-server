@@ -44,7 +44,8 @@ export async function inProcessCandidates(prisma: PrismaService, target: InProce
       CROSS JOIN LATERAL (
         SELECT COALESCE(SUM(b.available_qty), 0) AS remaining
           FROM inventory.inventory_balance b JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
-         WHERE b.lot_id = l.lot_id AND w.warehouse_type_code = ${IN_PROCESS_WAREHOUSE} AND b.available_qty > 0) s
+         WHERE b.lot_id = l.lot_id AND w.warehouse_type_code = ${IN_PROCESS_WAREHOUSE} AND b.available_qty > 0
+           AND b.inventory_status_code <> 'IN_TRANSIT') s
      WHERE l.lot_type_code = ${PRODUCTION_LOT_TYPE} AND l.plant_id = ${target.plantId} AND l.status_code = ${LOT_NORMAL}
        AND s.remaining > 0
        AND l.item_id IN (SELECT c.component_item_id FROM planning.bom_component c WHERE c.bom_id = ${target.bomId})

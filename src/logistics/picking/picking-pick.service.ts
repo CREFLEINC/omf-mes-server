@@ -310,10 +310,14 @@ async function substituteLot(
   }
   const source = await tx.picking_line.findUniqueOrThrow({ where: { picking_line_id: line.picking_line_id } });
   if (lot.uom_id !== source.uom_id) throw one(field('lotId', ERROR_CODE.INVALID, '피킹 단위가 다른 LOT입니다.'));
-  const balances = await tx.inventory_balance.findMany({
+  const held = await tx.inventory_balance.findMany({
     where: { warehouse_id: line.warehouse_id, item_id: line.item_id, lot_id: lotId, on_hand_qty: { gt: 0 } },
-    select: { location_id: true }, distinct: ['location_id'],
+    select: { location_id: true, inventory_status_code: true },
   });
+  // 오는 중(이동 중) 행은 아직 받지 않아 집을 수 없다 — 도착 예정 위치로 잡히면 집을 때 엉뚱한 부족 문구가 난다.
+  const arrived = held.filter((row) => row.inventory_status_code !== 'IN_TRANSIT');
+  if (held.length > 0 && arrived.length === 0) throw one(field('lotId', ERROR_CODE.INVALID, '아직 이동 중인 LOT 입니다. 받은 뒤에 집으세요.'));
+  const balances = [...new Map(arrived.map((row) => [String(row.location_id), row])).values()];
   const locationId = balances.find((row) => row.location_id === line.location_id)?.location_id
     ?? (balances.length === 1 ? balances[0].location_id : undefined);
   if (locationId === undefined) throw one(field('lotId', ERROR_CODE.INVALID,

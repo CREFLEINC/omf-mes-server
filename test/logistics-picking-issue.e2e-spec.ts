@@ -1215,8 +1215,8 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
 
       describe('선반 재고가 모자라면 남은 양과 원인 하나를 알려 준다 (사용자 결정 2026-12-21)', () => {
         let seq = 0;
-        /** 다른 시험이 남긴 집힘과 섞이지 않게 새 LOT 을 만든다 — `rows` 는 [위치, 보유, 보류]. */
-        async function freshLot(rows: [bigint, number, number?][], bag?: number): Promise<{ lotId: bigint; lotNo: string }> {
+        /** 다른 시험이 남긴 집힘과 섞이지 않게 새 LOT 을 만든다 — `rows` 는 [위치, 보유, 보류, 재고 상태]. */
+        async function freshLot(rows: [bigint, number, number?, string?][], bag?: number): Promise<{ lotId: bigint; lotNo: string }> {
           const box = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: ids.lot, location_id: ids.materialLocation } });
           const base = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot } });
           seq += 1;
@@ -1228,12 +1228,12 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
               ...(bag === undefined ? {} : { package_uom_id: ids.uom, package_count: 100 / bag, qty_per_package: bag }),
             },
           });
-          for (const [locationId, onHandQty, blocked] of rows) {
+          for (const [locationId, onHandQty, blocked, status] of rows) {
             await prisma.inventory_balance.create({
               data: {
                 legal_entity_id: box.legal_entity_id, business_unit_id: box.business_unit_id, plant_id: box.plant_id, warehouse_id: box.warehouse_id,
                 location_id: locationId, item_id: box.item_id, lot_id: lot.lot_id, quality_status_code: box.quality_status_code,
-                inventory_status_code: box.inventory_status_code, ownership_type_code: box.ownership_type_code, uom_id: box.uom_id,
+                inventory_status_code: status ?? box.inventory_status_code, ownership_type_code: box.ownership_type_code, uom_id: box.uom_id,
                 on_hand_qty: onHandQty, blocked_qty: blocked ?? 0,
               },
             });
@@ -1294,6 +1294,18 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
 
           expect(res.body.errors[0].message).toBe(
             `선반 재고가 모자랍니다. ${PREFIX}-M1-01 위치의 LOT ${lotNo}에서 60${u}만큼 집으려 했지만 남은 양은 ${left}${u}입니다. ${cause.replace('{u}', u)}`,
+          );
+        });
+
+        it('⭐ 오는 중(이동 중)인 양은 남은 양에도 다른 위치 안내에도 넣지 않는다(A5d-3)', async () => {
+          const u = await uomCode();
+          const { lotId, lotNo } = await freshLot([[ids.materialLocation, 40], [ids.materialLocation, 30, 0, 'IN_TRANSIT'], [await secondShelf(), 100, 0, 'IN_TRANSIT']]);
+          const { order, line } = await orderOn(lotId, 60);
+
+          const res = await pickLine(order, line, 60).expect(400);
+
+          expect(res.body.errors[0].message).toBe(
+            `선반 재고가 모자랍니다. ${PREFIX}-M1-01 위치의 LOT ${lotNo}에서 60${u}만큼 집으려 했지만 남은 양은 40${u}입니다. 다른 피킹이나 보류로 묶인 양은 없습니다. 실물이 더 있으면 재고 조정을 요청하세요.`,
           );
         });
 

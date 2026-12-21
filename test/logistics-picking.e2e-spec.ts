@@ -629,6 +629,21 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     expect(relation.source_lot_id).toBe(BigInt(lotId));
   });
 
+  it('⭐ 아직 오는 중(이동 중)인 LOT 을 스캔하면 바로 400 — 받은 뒤에 집는다(A5d-3)', async () => {
+    const lotId = await makeLot('2027-12-31');
+    await stock(lotId);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: lotId }, data: { inventory_status_code: 'IN_TRANSIT' } });
+    const plannedLot = await makeLot('2028-01-02');
+    await stock(plannedLot);
+    const seeded = await insertPickingOrder([{ lotId: plannedLot }]);
+
+    const res = await pick(seeded, 0, { pickedQty: 10, lotId }).expect(400);
+
+    expect(res.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID', message: '아직 이동 중인 LOT 입니다. 받은 뒤에 집으세요.' })]);
+    const line = await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: BigInt(seeded.pickingLineIds[0]) } });
+    expect([line.lot_id, line.picked_qty.toNumber()]).toEqual([BigInt(plannedLot), 0]);
+  });
+
   it('서로 다른 LOT을 순서대로 집으면 두 라인에 실제 LOT별 수량을 보존한다', async () => {
     const firstLot = await makeLot('2028-02-01');
     const nextLot = await makeLot('2028-03-01');

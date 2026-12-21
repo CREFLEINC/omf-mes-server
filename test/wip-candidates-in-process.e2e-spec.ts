@@ -146,4 +146,27 @@ describe('반제품 후보 — 재공에서 바로 투입할 생산 LOT (e2e)', 
 
     expect((await candidates(workOrderId).expect(200)).body.inProcessItems).toEqual([]);
   });
+
+  it('⭐ 재공창고로 오는 중(이동 중)인 양은 목록에 안 보이고 투입하지 못한다 — 받은 양만 쓴다(A5d-3)', async () => {
+    const semi = await semiProduct(10);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: semi }, data: { inventory_status_code: 'IN_TRANSIT' } });
+    const workOrderId = await consumer();
+    const lot = { lotId: semi, itemId: itemX };
+
+    expect((await candidates(workOrderId).expect(200)).body.inProcessItems).toEqual([]);
+    const none = await fx.wip.consumeOnly(workOrderId, lot, 1, AT(22)).expect(400);
+    expect(none.body.errors[0].message).toContain('재공에 남은 수량이 없습니다');
+
+    // 4 만 받았다 — 오는 중 10 은 그대로 둔다.
+    const [moving] = await prisma.inventory_balance.findMany({ where: { lot_id: semi } });
+    const { inventory_balance_id: _, available_qty: __, created_at: ___, updated_at: ____, version_no: _____, ...dimension } = moving;
+    await prisma.inventory_balance.create({ data: { ...dimension, inventory_status_code: 'AVAILABLE', on_hand_qty: 4 } });
+
+    expect((await candidates(workOrderId).expect(200)).body.inProcessItems).toEqual([expect.objectContaining({ lotId: Number(semi), remainingQty: 4 })]);
+    const over = await fx.wip.consumeOnly(workOrderId, lot, 5, AT(22)).expect(400);
+    expect(over.body.errors[0].message).toContain('재공에 남은 수량(4)');
+    await fx.wip.consumeOnly(workOrderId, lot, 4, AT(22)).expect(201);
+    const rows = await prisma.inventory_balance.findMany({ where: { lot_id: semi }, orderBy: { inventory_balance_id: 'asc' } });
+    expect(rows.map((row) => [row.inventory_status_code, row.on_hand_qty.toNumber()])).toEqual([['IN_TRANSIT', 10], ['AVAILABLE', 0]]);
+  });
 });
