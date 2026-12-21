@@ -104,6 +104,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // `W-05-12` 설비·그룹 마스터 — §5-1 이 「중지」만 적어 도출표에 :deactivate 만 들어왔다.
   // 재개는 그 짝이고, 같은 화면의 같은 자원이다.
   'POST /mdm/equipment-groups/{equipmentGroupId}:activate': ['W-05-12'],
+  // 품목-생산라인 연결은 생산라인 관리 화면의 「생산 품목」 탭이다(클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21).
+  'POST /mdm/item-production-lines': ['W-05-12'],
+  'PUT /mdm/item-production-lines/{itemProductionLineId}': ['W-05-12'],
   // 설비도 같다 — 도출표에 :deactivate·:dispose 만 들어왔다. 재개는 중지의 짝이다.
   'POST /mdm/equipments/{equipmentId}:activate': ['W-05-11', 'W-05-12'],
 
