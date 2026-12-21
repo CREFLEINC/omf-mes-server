@@ -19536,6 +19536,43 @@
     }
    }
   },
+  "/mdm/item-production-lines": {
+   "get": {
+    "tags": ["mdm"],
+    "summary": "품목-생산라인 연결 목록",
+    "description": "기본이 먼저, 그다음 우선순위 순. 기본은 사용 중인 것만 — includeInactive 로 넓힌다. 라인의 품목 목록은 productionLineId 로 거른다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "parameters": [
+     { "name": "plantId", "in": "query", "schema": { "type": "integer", "format": "int64" }, "description": "공장" },
+     { "name": "productionLineId", "in": "query", "schema": { "type": "integer", "format": "int64" }, "description": "생산라인(설비 그룹)" },
+     { "name": "itemId", "in": "query", "schema": { "type": "integer", "format": "int64" }, "description": "품목" },
+     { "name": "includeInactive", "in": "query", "schema": { "type": "boolean", "default": false }, "description": "사용 중지 포함" },
+     { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+     { "name": "size", "in": "query", "schema": { "type": "integer", "default": 50 } }
+    ],
+    "security": [{ "omfSession": [] }],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": ["items", "page"],
+         "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ItemProductionLine" } },
+          "page": { "$ref": "#/components/schemas/PageMeta" }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+     }
+    }
+   }
+  },
   "/mdm/supplier-item-defaults": {
    "get": {
     "tags": [
@@ -29161,7 +29198,8 @@
      "groupCode",
      "groupName",
      "groupTypeCode",
-     "isActive"
+     "isActive",
+     "itemCount"
     ],
     "description": "설비 그룹. 화면이 「설비 그룹」이라 부르는 것과 저장처가 같은 자원이다 — Equipment.productionLineId 가 가리키는 것이 이 equipmentGroupId 다. 계층은 parentGroupId 자기참조이며 순환은 서버가 막는다. 근거: W-05-12 §3·§4-A",
     "x-internal-note": "이름이 둘인 이유 — 상류(개념모델·결정 03)는 「설비그룹」, 물리 모델은 mdm.production_line 이다. W-05-12 §3-1 이 형태가 같음을 실측했고 테이블 신설을 요구하지 않기로 했다. 명칭 정리는 omf-mes#67 회신 항목.",
@@ -29270,6 +29308,11 @@
       "maxLength": 200,
       "example": "생산1팀",
       "description": "담당 부서 이름(응답 전용). 부서가 없으면 null. 근거: 서버 선행 · 장부 P-90"
+     },
+     "itemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "이 라인에 이어진 사용 중 품목 수(응답 전용). 품목은 GET /mdm/item-production-lines?productionLineId= 로 받는다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭"
      }
     }
    },
@@ -32297,6 +32340,42 @@
       ],
       "description": "비고"
      }
+    }
+   },
+   "ItemProductionLine": {
+    "type": "object",
+    "description": "품목을 어느 생산라인에서 만드는가. 한 품목이 여러 라인에 이어질 수 있고 기본은 공장·품목마다 하나다. W/O 라인 자동 지정(계획 라인 → 품목 기본 라인 → 설비 라인)이 읽는다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "required": [
+     "itemProductionLineId",
+     "plantId",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "productionLineId",
+     "lineCode",
+     "lineName",
+     "nameVi",
+     "isDefault",
+     "priorityNo",
+     "isActive",
+     "remarks",
+     "versionNo"
+    ],
+    "properties": {
+     "itemProductionLineId": { "type": "integer", "format": "int64", "description": "연결 식별자" },
+     "plantId": { "type": "integer", "format": "int64", "description": "공장" },
+     "itemId": { "type": "integer", "format": "int64", "description": "품목" },
+     "itemCode": { "type": "string", "description": "품목 코드(표시용)" },
+     "itemName": { "type": "string", "description": "품목 이름(표시용)" },
+     "productionLineId": { "type": "integer", "format": "int64", "description": "생산라인 — 설비 그룹(equipmentGroupId)과 같은 값" },
+     "lineCode": { "type": "string", "description": "라인 코드(표시용)" },
+     "lineName": { "type": "string", "description": "라인 이름(표시용)" },
+     "nameVi": { "type": ["string", "null"], "description": "라인 베트남어 이름(표시용)" },
+     "isDefault": { "type": "boolean", "description": "기본 라인 — 공장·품목마다 하나" },
+     "priorityNo": { "type": "integer", "minimum": 0, "description": "우선순위 — 작을수록 먼저" },
+     "isActive": { "type": "boolean" },
+     "remarks": { "type": ["string", "null"], "description": "비고" },
+     "versionNo": { "type": "integer", "description": "행마다 수정하므로 목록에서 바로 If-Match 를 만들 수 있게 싣는다" }
     }
    },
    "MaterialPackage": {

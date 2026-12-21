@@ -29,6 +29,7 @@ export const EQUIPMENT_GROUP_REFERRERS: readonly Referrer[] = [
   // 점검항목 부여도 그룹을 가리킨다(#123 이 FK 를 이쪽으로 옮겼다). 부여가 붙은 그룹은
   // 코드를 못 고친다 — 부여 화면이 그 코드로 그룹을 짚고 있다.
   ['mdm.equipment_group_inspection_item', 'production_line_id'],
+  ['mdm.item_production_line', 'production_line_id'],
   ['mdm.production_line', 'parent_line_id'],
   ['planning.production_plan', 'planned_line_id'],
   ['production.work_order', 'production_line_id'],
@@ -50,6 +51,7 @@ interface EquipmentGroupView {
   /** 라인 담당 부서 — 알림 부서 판정 기준. 상위 그룹에서 상속하지 않는다(장부 P-90). */
   departmentId: number | null;
   departmentName: string | null;
+  itemCount: number;
 }
 
 /** 라인 기본 위치 — 계획 확정·4M 라인 선택 때 W/O 기본 위치로 복사된다. 생략 = 유지, null = 비움. */
@@ -89,7 +91,11 @@ export interface EquipmentGroupQuery extends ReferenceQuery {
   parentGroupId?: number;
 }
 
-const WITH_DEPARTMENT = { department: { select: { department_name: true } } } as const;
+const WITH_DEPARTMENT = {
+  department: { select: { department_name: true } },
+  // 「생산 품목」 탭의 품목 수 — 사용 중인 연결만 센다.
+  _count: { select: { item_production_line: { where: { is_active: true } } } },
+} as const;
 
 type LineRow = Prisma.production_lineGetPayload<{ include: typeof WITH_DEPARTMENT }>;
 
@@ -355,5 +361,6 @@ function view(row: LineRow): EquipmentGroupView {
     defaultScrapLocationId: idOrNull(row.default_scrap_location_id),
     departmentId: idOrNull(row.department_id),
     departmentName: row.department?.department_name ?? null,
+    itemCount: row._count.item_production_line,
   };
 }
