@@ -9,12 +9,16 @@ export const STOCK_SEND_TARGET = 'INVENTORY_TRANSACTION';
  * ERP 로 재고 변동을 보내는 거래 유형(2026-12-11 사용자 결정) — 출고·재고이동·재고조정·W/O 마감 채움.
  * 재공 투입·실적·입고·반납·LOT 분할은 ERP 재고를 바꾸지 않거나 받을 표가 없어 넣지 않는다.
  * `CLOSE_FILL` 은 생산 도메인 상수(`close-adjustment.constants.ts`)와 같은 값이다 — 코어가 도메인을 부르지 않는다.
+ * 남은 이동 중 수량의 분실 · 되돌림(`movement-difference.service.ts` · 사용자 결정 2026-12-21)도 보낸다 — 하루 합산 이동의
+ * 되돌림은 `erpMoveDaily` 로 보내지 않는다(ERP 는 아직 보낸 창고에 둔다).
  */
 const SENT_TRANSACTION_TYPES: ReadonlySet<string> = new Set([
   'GOODS_ISSUE',
   'STOCK_TRANSFER',
   'INVENTORY_ADJUSTMENT',
   'CLOSE_FILL',
+  'IN_TRANSIT_LOSS',
+  'IN_TRANSIT_RETURN',
 ]);
 
 /** 원장 줄의 두 끝 창고. 없는 쪽은 입고·출고다. */

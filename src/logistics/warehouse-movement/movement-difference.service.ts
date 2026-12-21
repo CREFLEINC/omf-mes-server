@@ -33,7 +33,7 @@ export interface MovementDifferenceResolved {
 const RESOLUTION = 'IN_TRANSIT_RESOLUTION';
 /** 파손·분실은 재고 조정과 같은 결재선이다(사용자 결정 2026-12-20) — 대상 유형으로 후처리를 가른다. */
 const LOSS_APPROVAL_TYPE = 'INVENTORY_ADJUSTMENT';
-/** ERP 송신 거래 유형(`erp-stock-send.ts`)이 아니다 — 되돌림은 ERP 로 보내지 않고, 분실의 기타출고(보낸 창고)는 A8 이 보낸다. */
+/** ERP 로 보낸다(`erp-stock-send.ts`) — 분실은 기타출고(`other-issue.send.ts`), 되돌림은 반출 때 보낸 이동만 재고이동. */
 const RETURN_TRANSACTION = 'IN_TRANSIT_RETURN';
 const LOSS_TRANSACTION = 'IN_TRANSIT_LOSS';
 
@@ -106,6 +106,8 @@ export class MovementDifferenceService implements OnModuleInit {
       sourceDocumentId: Number(resolutionId),
       idempotencyKey: `${RESOLUTION}:${resolutionId}`,
       createdBy: appUserId,
+      // 하루 합산 이동은 ERP 가 아직 보낸 창고에 둬서 되돌릴 것이 없다. 반출 때 보낸 이동은 받을 창고 → 보낸 창고로 보낸다.
+      ...(target.movesDaily ? { erpMoveDaily: true } : {}),
       lines: [{
         itemId: Number(target.itemId), lotId: Number(target.lotId), qty: body.qty, uomId: Number(target.uomId),
         from: inTransitSide(origin),

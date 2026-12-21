@@ -9,6 +9,10 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
+import { IF_MAT_MOVE, IF_OTHER_ISSUE } from '../src/core/outbox';
+import { OutboundMessage } from '../src/integration/erp/outbound-builder';
+import { matMoveBuilder } from '../src/integration/erp/send/mat-move.send';
+import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
@@ -356,6 +360,22 @@ describe('이동 중 목록 (e2e)', () => {
         .toMatchObject({ code: 'STATE_LOCKED' });
     });
 
+    const codeOf = async (place: Place) => (await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: place.warehouseId } })).warehouse_code;
+    const ledgerOf = async (resolutionId: number) =>
+      (await prisma.in_transit_resolution.findUniqueOrThrow({ where: { in_transit_resolution_id: resolutionId }, include: { inventory_transaction_line: true } }))
+        .inventory_transaction_line?.inventory_transaction_id as bigint;
+    const queuedOf = (interfaceCode: string, ledgerId: bigint) => prisma.integration_message.count({ where: { message_key: `${interfaceCode}:${ledgerId}` } });
+    /** 원장 거래의 송신 메시지를 바꾸개로 만든 행 — 창고 · 수불유형 · 수량. */
+    async function sentRows(interfaceCode: string, ledgerId: bigint): Promise<Record<string, unknown>[]> {
+      const message = await prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${interfaceCode}:${ledgerId}` } });
+      const asMessage: OutboundMessage = {
+        id: message.integration_message_id, interfaceCode, targetTypeCode: message.target_type_code, targetId: message.target_id,
+        payload: message.payload as OutboundMessage['payload'],
+      };
+      const drafts = await (interfaceCode === IF_MAT_MOVE ? matMoveBuilder(prisma) : otherIssueBuilder(prisma)).build(asMessage);
+      const columns = interfaceCode === IF_MAT_MOVE ? ['FROM_SL_CD', 'TO_SL_CD', 'ERP_MOV_TYPE', 'MOVE_QTY'] : ['SL_CD', 'ERP_MOV_TYPE', 'ISSUE_QTY'];
+      return drafts.map((draft) => Object.fromEntries(columns.map((column) => [column, draft.values[column]])));
+    }
     const decide = async (approvalRequestNo: string, action: 'approve' | 'reject', status = 200) => {
       const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: approvalRequestNo } });
       const detail = await request(app.getHttpServer()).get(`/api/app/approval-requests/${approval.approval_request_id}`).set('Cookie', fx.cookie).expect(200);
@@ -365,7 +385,7 @@ describe('이동 중 목록 (e2e)', () => {
       return { ...(detail.body as { request: { target: { displayName: string } } }), errors: decided.body.errors as unknown[] };
     };
 
-    it('⭐ LOST 는 결재를 올리고 그 양은 결재 대기 — 승인되면 결재가 끝난 날로 이동 중에서 빠지고 ERP 로는 아직 보내지 않는다', async () => {
+    it('⭐ LOST 는 결재를 올리고 그 양은 결재 대기 — 승인되면 결재가 끝난 날로 이동 중에서 빠지고 ERP 는 보낸 창고에서 기타출고(I90)', async () => {
       const id = await ship('X', 10);
       const body = await issueBody(id, 3, 'LOST');
       const res = await resolve(body, 201);
@@ -386,7 +406,31 @@ describe('이동 중 목록 (e2e)', () => {
       const ledger = await prisma.inventory_transaction.findFirstOrThrow({ where: { inventory_transaction_id: resolution.inventory_transaction_line?.inventory_transaction_id } });
       const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } });
       expect([ledger.transaction_type_code, ledger.business_date.toISOString().slice(0, 10)]).toEqual(['IN_TRANSIT_LOSS', localDate(new Date(), plant.timezone_code)]);
-      expect(await prisma.integration_message.count({ where: { target_id: ledger.inventory_transaction_id } })).toBe(0);
+      // 이동 중 출고는 하루 합산이라 ERP 는 남은 양을 아직 자재 창고에 둔다 — 거기서 뺀다.
+      expect(await sentRows(IF_OTHER_ISSUE, ledger.inventory_transaction_id)).toEqual([{ SL_CD: await codeOf(w.MAT), ERP_MOV_TYPE: 'I90', ISSUE_QTY: '3' }]);
+      expect(await queuedOf(IF_MAT_MOVE, ledger.inventory_transaction_id)).toBe(0);
+    });
+
+    it('⭐ 반출 때 ERP 로 보낸 재고 이동은 분실을 받을 창고에서 빼고 되돌림을 받을 창고 → 보낸 창고 이동(T01)으로 보낸다 — 하루 합산 이동의 분실은 보낸 창고', async () => {
+      const general = await transfer(w.GEN, w.PROD, 'Z', 3);
+      const [line] = await lineOf(general.id);
+      const returned = await resolve({ documentTypeCode: 'STOCK_TRANSFER', documentLineId: general.lineId, versionNo: line.versionNo, resolutionCode: 'RETURN_TO_SENDER', qty: 1 }, 201);
+      const returnLedger = await ledgerOf(returned.body.resolutionId);
+      expect(await sentRows(IF_MAT_MOVE, returnLedger)).toEqual([{ FROM_SL_CD: await codeOf(w.PROD), TO_SL_CD: await codeOf(w.GEN), ERP_MOV_TYPE: 'T01', MOVE_QTY: '1' }]);
+      const [after] = await lineOf(general.id);
+      const lost = await resolve({ documentTypeCode: 'STOCK_TRANSFER', documentLineId: general.lineId, versionNo: after.versionNo, resolutionCode: 'LOST', qty: 2 }, 201);
+      await decide(lost.body.approvalRequestNo, 'approve');
+      expect(await sentRows(IF_OTHER_ISSUE, await ledgerOf(lost.body.resolutionId))).toEqual([{ SL_CD: await codeOf(w.PROD), ERP_MOV_TYPE: 'I90', ISSUE_QTY: '2' }]);
+
+      // 생산 → 자재 재고 이동은 하루 합산이다 — 되돌림은 안 보내고 분실은 보낸(생산) 창고에서 뺀다.
+      const daily = await transfer(w.PROD, w.MAT, 'Y', 2);
+      const [dailyLine] = await lineOf(daily.id);
+      const dailyReturn = await resolve({ documentTypeCode: 'STOCK_TRANSFER', documentLineId: daily.lineId, versionNo: dailyLine.versionNo, resolutionCode: 'RETURN_TO_SENDER', qty: 1 }, 201);
+      expect(await queuedOf(IF_MAT_MOVE, await ledgerOf(dailyReturn.body.resolutionId))).toBe(0);
+      const [dailyAfter] = await lineOf(daily.id);
+      const dailyLost = await resolve({ documentTypeCode: 'STOCK_TRANSFER', documentLineId: daily.lineId, versionNo: dailyAfter.versionNo, resolutionCode: 'LOST', qty: 1 }, 201);
+      await decide(dailyLost.body.approvalRequestNo, 'approve');
+      expect(await sentRows(IF_OTHER_ISSUE, await ledgerOf(dailyLost.body.resolutionId))).toEqual([{ SL_CD: await codeOf(w.PROD), ERP_MOV_TYPE: 'I90', ISSUE_QTY: '1' }]);
     });
 
     it('⭐ LOST 결재가 반려되면 그 양은 다시 남은 이동 중이 된다', async () => {
