@@ -17,7 +17,7 @@ export const NO_IN_PROCESS_STOCK_MESSAGE =
 /** 그 LOT 이 지금 재공에 있는가 — 트랜잭션 밖의 길 고르기다. 수량은 전기 때 잠그고 다시 본다. */
 export async function hasInProcessStock(prisma: Pick<PrismaService, 'inventory_balance'>, lotId: bigint): Promise<boolean> {
   const row = await prisma.inventory_balance.findFirst({
-    where: { lot_id: lotId, available_qty: { gt: 0 }, warehouse: { warehouse_type_code: IN_PROCESS_WAREHOUSE } },
+    where: { lot_id: lotId, available_qty: { gt: 0 }, inventory_status_code: { not: 'IN_TRANSIT' }, warehouse: { warehouse_type_code: IN_PROCESS_WAREHOUSE } },
     select: { inventory_balance_id: true },
   });
   return row !== null;

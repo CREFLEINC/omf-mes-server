@@ -30,7 +30,7 @@ export async function pickShortage(tx: Tx, input: ShortageInput): Promise<Contra
     tx.lot.findUniqueOrThrow({ where: { lot_id: input.lotId }, select: { lot_no: true } }),
     tx.uom.findUniqueOrThrow({ where: { uom_id: input.uomId }, select: { uom_code: true } }),
     tx.inventory_balance.aggregate({
-      where: { warehouse_id: input.warehouseId, location_id: input.locationId, lot_id: input.lotId },
+      where: { warehouse_id: input.warehouseId, location_id: input.locationId, lot_id: input.lotId, inventory_status_code: { not: 'IN_TRANSIT' } },
       _sum: { on_hand_qty: true, available_qty: true, reserved_qty: true, blocked_qty: true },
     }),
   ]);
@@ -81,7 +81,7 @@ async function otherHolders(tx: Tx, input: ShortageInput): Promise<string[]> {
 /** 같은 창고에서 이 LOT 을 집을 수 있는 다른 위치(별칭 먼저). */
 async function otherPlaces(tx: Tx, input: ShortageInput): Promise<string[]> {
   const rows = await tx.inventory_balance.findMany({
-    where: { warehouse_id: input.warehouseId, lot_id: input.lotId, location_id: { not: input.locationId }, available_qty: { gt: 0 } },
+    where: { warehouse_id: input.warehouseId, lot_id: input.lotId, location_id: { not: input.locationId }, available_qty: { gt: 0 }, inventory_status_code: { not: 'IN_TRANSIT' } },
     select: { location: { select: { location_code: true, alias_name: true } } },
     orderBy: { available_qty: 'desc' },
     take: MAX_NAMES,

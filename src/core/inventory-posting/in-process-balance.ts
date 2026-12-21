@@ -17,7 +17,7 @@ export interface InProcessTake {
 
 /**
  * 그 LOT 들의 재공 재고 행을 잠가 읽는다(사용자 결정 2026-12-08 — 창고에 넣기 전의 생산품은 재공에 있다).
- * 재공창고에 있고 쓸 수 있는 양이 남은 행만이다. 재공에서 꺼내는 길(실적 정정·제품 입고·투입)이 같은 행을 본다.
+ * 재공창고에 있고 쓸 수 있는 양이 남은 행만이다 — 오는 중(이동 중) 행은 아직 받지 않아 뺀다. 재공에서 꺼내는 길(실적 정정·제품 입고·투입)이 같은 행을 본다.
  * ⛔ 잔액 id 오름차순으로 잠근다 — `lockBalancesInOrder` 와 순서가 갈리면 두 경로가 같은 두 행을 반대로 잡는다.
  */
 export function lockInProcessRows(tx: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<Map<bigint, InProcessRow[]>> {
@@ -41,6 +41,7 @@ async function inProcessRows(db: Pick<Prisma.TransactionClient, '$queryRaw'>, lo
      WHERE b.lot_id = ANY(${[...lotIds]}::bigint[])
        AND w.warehouse_type_code = ${IN_PROCESS_WAREHOUSE}
        AND b.available_qty > 0
+       AND b.inventory_status_code <> 'IN_TRANSIT'
      ORDER BY b.inventory_balance_id
        ${lock ? Prisma.sql`FOR UPDATE OF b` : Prisma.empty}`;
   for (const row of rows) {

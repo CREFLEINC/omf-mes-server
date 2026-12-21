@@ -114,6 +114,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '출고에 연결된 미피킹 라인은 LOT을 변경할 수 없습니다.': 'Dòng chưa lấy hàng nhưng đã gắn với phiếu xuất kho thì không đổi được LOT.',
   '피킹 단위가 다른 LOT입니다.': 'Đơn vị của LOT này khác với đơn vị lấy hàng.',
   '이 창고에 스캔한 LOT의 재고가 없습니다.': 'LOT vừa quét không có tồn kho ở kho này.',
+  '아직 이동 중인 LOT 입니다. 받은 뒤에 집으세요.': 'LOT này vẫn đang được vận chuyển. Hãy lấy hàng sau khi đã nhận.',
   'LOT의 재고 위치가 여러 곳이라 위치를 정할 수 없습니다.': 'LOT này nằm ở nhiều vị trí nên không xác định được vị trí lấy hàng.',
   '보류 중인 LOT 은 피킹할 수 없습니다.': 'LOT đang tạm giữ thì không lấy được.',
   '피킹이 막힌 LOT 입니다.': 'LOT này đang bị chặn lấy hàng.',
