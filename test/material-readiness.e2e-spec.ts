@@ -126,7 +126,7 @@ describe('W/O별 자재 준비 (e2e)', () => {
     expect(body.items.map((wo) => wo.workOrderNo)).toEqual([no.A, no.B]);
     const [a, b] = body.items;
     // X: 재고 30 가운데 20 은 기간 앞 W/O 몫. A 는 재고 10 + 재생재 5 + 출고 대기 5, B 는 남은 출고 대기 15 · 부족 5.
-    expect(a).toMatchObject({ productionDate: d1, arrivalDueDate: issueWorkDate(d1, days, 1), dueCode: 'LATER', statusCode: 'INCOMING' });
+    expect(a).toMatchObject({ productionDate: d1, arrivalDueDate: issueWorkDate(d1, days, 2), dueCode: 'LATER', statusCode: 'INCOMING' });
     expect(a.lines).toEqual([
       expect.objectContaining(line('X', [20, 15, 0, 5, 0], 'INCOMING', 80)),
       expect.objectContaining(line('Y', [10, 4, 6, 0, 0], 'INCOMING', 95)),
@@ -146,8 +146,10 @@ describe('W/O별 자재 준비 (e2e)', () => {
   it('도착 기한 — 지났으면 OVERDUE · 오늘이면 TODAY', async () => {
     const early = await list({ productionDateFrom: plusDays(today, -2), productionDateTo: plusDays(today, 20) });
     expect(early.items[0]).toMatchObject({ workOrderNo: no.EARLY, productionDate: plusDays(today, -2), dueCode: 'OVERDUE', statusCode: 'READY' });
+    // 도착 기한이 오늘인 생산일(오늘이 근무일이면 2근무일 뒤).
     let tomorrow = plusDays(today, 1);
-    while (issueWorkDate(tomorrow, days, 1) !== today) tomorrow = plusDays(tomorrow, 1);
+    for (let i = 0; i < 14 && issueWorkDate(tomorrow, days, 2) !== today; i += 1) tomorrow = plusDays(tomorrow, 1);
+    if (issueWorkDate(tomorrow, days, 2) !== today) return; // 오늘이 휴일이면 기한이 오늘인 날이 없다.
     await prisma.work_order.update({ where: { work_order_id: id.EARLY }, data: { planned_start_at: hanoiThreeAm(tomorrow) } });
     try {
       const due = await list({ productionDateFrom: tomorrow, productionDateTo: tomorrow });
@@ -195,7 +197,7 @@ describe('W/O별 자재 준비 (e2e)', () => {
       const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/material-readiness/items');
       expect(validate(body)).toBe(true);
       expect(validate.errors ?? []).toEqual([]);
-      const bDue = issueWorkDate(d2, days, 1);
+      const bDue = issueWorkDate(d2, days, 2);
       expect(body.items).toEqual([
         expect.objectContaining({ ...line('X', [40, 15, 0, 20, 5], 'SHORT', 80), arrivalDueDate: bDue, dueCode: 'LATER' }),
         expect.objectContaining({ ...line('Y', [20, 4, 6, 5, 5], 'SHORT', 95), arrivalDueDate: bDue, dueCode: 'LATER' }),
@@ -203,7 +205,7 @@ describe('W/O별 자재 준비 (e2e)', () => {
       ]);
       const fg = await prisma.item.findUniqueOrThrow({ where: { item_id: fx.ids.fg } });
       expect(body.items[0].usages).toEqual([
-        expect.objectContaining({ workOrderNo: no.A, arrivalDueDate: issueWorkDate(d1, days, 1), itemCode: fg.item_code, requiredQty: 20, remainingQty: 0 }),
+        expect.objectContaining({ workOrderNo: no.A, arrivalDueDate: issueWorkDate(d1, days, 2), itemCode: fg.item_code, requiredQty: 20, remainingQty: 0 }),
         expect.objectContaining({ workOrderNo: no.B, arrivalDueDate: bDue, itemCode: fg.item_code, requiredQty: 20, remainingQty: 5 }),
       ]);
       expect(body.statusCounts).toEqual({ SHORT: 2, INCOMING: 0, READY: 1 });
@@ -212,14 +214,14 @@ describe('W/O별 자재 준비 (e2e)', () => {
 
     it('기한이 지난 W/O 가 덮였으면 도착 기한은 그다음 덮이지 않은 W/O 의 것이다', async () => {
       const body = await items({ productionDateFrom: plusDays(today, -2), productionDateTo: d2, productionWarehouseId: Number(w.PROD.warehouseId) });
-      expect(body.items[0]).toMatchObject({ itemCode: code.X, requiredQty: 60, shortageQty: 5, arrivalDueDate: issueWorkDate(d2, days, 1) });
+      expect(body.items[0]).toMatchObject({ itemCode: code.X, requiredQty: 60, shortageQty: 5, arrivalDueDate: issueWorkDate(d2, days, 2) });
       expect(body.items[0].usages.map((u) => u.workOrderNo)).toEqual([no.EARLY, no.A, no.B]);
     });
 
     it('생산 창고가 다르면 다른 줄 — 덮이지 않은 W/O 가 여럿이면 가장 이른 기한, 모자란 줄은 이른 기한 순 · 같은 W/O 의 같은 자재 줄은 쓰임 하나', async () => {
       const d0 = plusDays(d1, -1);
       const d3 = plusDays(d2, 1);
-      const due = (date: string) => issueWorkDate(date, days, 1);
+      const due = (date: string) => issueWorkDate(date, days, 2);
       const body = await items({ productionDateFrom: d0, productionDateTo: d3 });
       expect(body.items.map((i) => [i.itemCode, i.productionWarehouseId, i.arrivalDueDate])).toEqual([
         [code.Y, Number(w.PROD2.warehouseId), due(d0)],

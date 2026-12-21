@@ -12,6 +12,9 @@ const ZERO = new Prisma.Decimal(0);
 /** 배포된 W/O — 배포 · 진행 · 보류. 배포 전에는 요청 줄이 없어 어느 생산 창고에서 나갈지 모른다. */
 const RELEASED = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
 
+/** 도착 기한 = 생산일의 2근무일 전(사용자 결정 2026-12-21) — W/O 배포 부족 계산의 「채울 날」과 같다. */
+const ARRIVAL_WORK_DAYS = 2;
+
 /** 나쁜 것부터. */
 export const READINESS_STATUSES = ['SHORT', 'INCOMING', 'READY'] as const;
 export type ReadinessStatus = (typeof READINESS_STATUSES)[number];
@@ -85,7 +88,7 @@ export async function readinessLines(
       workOrderId: d.workOrderId,
       workOrderNo: d.workOrderNo,
       productionDate: d.productionDate,
-      arrivalDueDate: issueWorkDate(d.productionDate, plant.days, 1),
+      arrivalDueDate: issueWorkDate(d.productionDate, plant.days, ARRIVAL_WORK_DAYS),
       warehouseId: d.warehouseId,
       itemId: d.itemId,
       requiredQty: d.plannedQty,
