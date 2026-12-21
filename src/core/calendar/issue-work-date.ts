@@ -46,3 +46,16 @@ export function lateWorkingDays(sentDate: string, today: string, weeklyWorkingDa
     late += 1;
   }
 }
+
+/**
+ * 오늘 지연이 아닌 가장 이른 보낸 업무일 — 이보다 먼저 보내고 안 받았으면 지연이다. 늦게 보낼수록 덜 늦으므로(`lateWorkingDays`)
+ * 오늘에서 하루씩 거슬러 찾는다. DB 가 줄마다 날짜 하나와 견줘 지연을 가린다(창고 간 수불 · 사용자 결정 2026-12-21).
+ */
+export function firstOnTimeDate(today: string, weeklyWorkingDays: 5 | 6): string {
+  let at = today;
+  for (;;) {
+    const before = new Date(Date.parse(`${at}T00:00:00.000Z`) - DAY_MS).toISOString().slice(0, 10);
+    if (lateWorkingDays(before, today, weeklyWorkingDays) > 0) return at;
+    at = before;
+  }
+}

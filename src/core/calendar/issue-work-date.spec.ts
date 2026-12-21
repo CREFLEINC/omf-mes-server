@@ -1,4 +1,4 @@
-import { issueWorkDate, lateWorkingDays } from './issue-work-date';
+import { firstOnTimeDate, issueWorkDate, lateWorkingDays } from './issue-work-date';
 
 describe('출고 작업일 — 생산일의 직전 근무일', () => {
   // 2026-11-16(월) ~ 22(일). 기대값은 quickstart 「출고 작업일 표」(2026-11-03 3차 개정) 그대로다.
@@ -63,5 +63,19 @@ describe('지연 근무일 — 보낸 업무일 다음 근무일이 지난 뒤�
     expect(lateWorkingDays('2026-12-18', '2026-12-27', 5)).toBe(4);
     expect(lateWorkingDays('2026-12-18', '2026-12-19', 6)).toBe(0);
     expect(lateWorkingDays('2026-12-18', '2026-12-26', 6)).toBe(6);
+  });
+
+  it('지연이 아닌 가장 이른 보낸 날 — 그보다 앞이면 지연이고 그날부터는 아니다', () => {
+    // 2026-12-23 수요일 · 주 5일 — 12-21 월요일에 보냈으면 기한 12-22 가 지나 지연, 12-22 에 보냈으면 기한 12-23 이라 아직이다.
+    expect(firstOnTimeDate('2026-12-23', 5)).toBe('2026-12-22');
+    // 2026-12-21 월요일 — 금요일(12-18)에 보냈으면 기한이 오늘이라 아직, 목요일(12-17)은 기한 금요일이 지났다.
+    expect(firstOnTimeDate('2026-12-21', 5)).toBe('2026-12-18');
+    for (const [today, days] of [['2026-12-21', 5], ['2026-12-23', 5], ['2026-12-27', 5], ['2026-12-21', 6], ['2026-12-27', 6]] as const) {
+      const first = firstOnTimeDate(today, days);
+      for (let back = 0; back < 14; back += 1) {
+        const sent = new Date(Date.parse(`${today}T00:00:00.000Z`) - back * 86_400_000).toISOString().slice(0, 10);
+        expect([sent, lateWorkingDays(sent, today, days) > 0]).toEqual([sent, sent < first]);
+      }
+    }
   });
 });

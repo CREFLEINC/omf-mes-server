@@ -147,7 +147,7 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
   }
 
   /** 집은 줄을 실제 출고 경로로 전기한다(모바일 M-01-08 과 같은 본문 — 도착지는 서버가 요청에서 푼다). */
-  async issue(requestId: bigint, qty: number, status = 201): Promise<{ body: { goodsIssue: Record<string, unknown> } }> {
+  async issue(requestId: bigint, qty: number, status = 201, businessDate = "2026-11-05"): Promise<{ body: { goodsIssue: Record<string, unknown> } }> {
     const [order] = (await this.pickings(requestId)).filter(
       (o) => o.status_code === "REGISTERED",
     );
@@ -163,7 +163,7 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
         sourceWarehouseId: Number(order.warehouse_id),
         issuedAt: new Date().toISOString(),
         postImmediately: true,
-        businessDate: "2026-11-05",
+        businessDate,
         occurredAt: new Date().toISOString(),
         lines: [
           {
