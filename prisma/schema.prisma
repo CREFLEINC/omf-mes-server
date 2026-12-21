@@ -54,7 +54,8 @@ model app_user {
   material_issue_request                                 material_issue_request[]
   shipment_shipment_cancelled_byToapp_user               shipment[]                         @relation("shipment_cancelled_byToapp_user")
   shipment_shipment_confirmed_byToapp_user               shipment[]                         @relation("shipment_confirmed_byToapp_user")
-  shopfloor_receipt                                      shopfloor_receipt[]
+  shopfloor_receipt                                      shopfloor_receipt[]                @relation("shopfloor_receipt_received_byToapp_user")
+  shopfloor_receipt_cancelled                            shopfloor_receipt[]                @relation("shopfloor_receipt_cancelled_byToapp_user")
   subcontract_reconciliation                             subcontract_reconciliation[]
   breakdown                                              breakdown[]                        @relation("breakdown_reported_byToapp_user")
   breakdown_handled_by                                   breakdown[]                        @relation("breakdown_handled_byToapp_user")
@@ -135,6 +136,7 @@ model approval_request {
   concession                                     concession[]
   disposition_decision                           disposition_decision[]
   purchase_order                                 purchase_order[]
+  in_transit_resolution                          in_transit_resolution[]
 
   @@index([target_type_code, target_id], map: "ix_approval_request_target")
   @@schema("app")
@@ -462,6 +464,34 @@ model integration_message {
 
   @@index([target_type_code, target_id, created_at(sort: Desc)], map: "ix_integration_target")
   @@index([interface_code, status_code], map: "ix_integration_message_interface_status")
+  @@schema("integration")
+}
+
+model erp_move_day {
+  erp_move_day_id                                     BigInt              @id @default(autoincrement())
+  plant_id                                            BigInt
+  business_date                                       DateTime            @db.Date
+  from_warehouse_id                                   BigInt
+  to_warehouse_id                                     BigInt
+  round_no                                            Int
+  created_at                                          DateTime            @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  warehouse_erp_move_day_from_warehouse_idTowarehouse warehouse           @relation("erp_move_day_from_warehouse_idTowarehouse", fields: [from_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  plant                                               plant               @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse_erp_move_day_to_warehouse_idTowarehouse   warehouse           @relation("erp_move_day_to_warehouse_idTowarehouse", fields: [to_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  erp_move_day_line                                   erp_move_day_line[]
+
+  @@unique([plant_id, business_date, from_warehouse_id, to_warehouse_id, round_no], map: "uq_erp_move_day")
+  @@schema("integration")
+}
+
+model erp_move_day_line {
+  erp_move_day_line_id          BigInt                     @id @default(autoincrement())
+  erp_move_day_id               BigInt
+  inventory_transaction_line_id BigInt                     @unique(map: "uq_erp_move_day_line_transaction")
+  erp_move_day                  erp_move_day               @relation(fields: [erp_move_day_id], references: [erp_move_day_id], onDelete: NoAction, onUpdate: NoAction)
+  inventory_transaction_line    inventory_transaction_line @relation(fields: [inventory_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([erp_move_day_id], map: "ix_erp_move_day_line_day")
   @@schema("integration")
 }
 
@@ -800,6 +830,9 @@ model inventory_transaction_line {
   stock_transfer_line_stock_transfer_line_issue_transaction_line_idToinventory_transaction_line   stock_transfer_line[]       @relation("stock_transfer_line_issue_transaction_line_idToinventory_transaction_line")
   stock_transfer_line_stock_transfer_line_receipt_transaction_line_idToinventory_transaction_line stock_transfer_line[]       @relation("stock_transfer_line_receipt_transaction_line_idToinventory_transaction_line")
   material_return_line                                                                            material_return_line[]
+  erp_move_day_line erp_move_day_line?
+  in_transit_resolution in_transit_resolution[]
+  shopfloor_receipt_line shopfloor_receipt_line[]
 
   @@unique([inventory_transaction_id, business_date, line_no], map: "uq_inventory_transaction_line")
   @@index([lot_id, business_date(sort: Desc)], map: "ix_inventory_line_lot")
@@ -887,6 +920,7 @@ model goods_issue {
   maintenance_result_part   maintenance_result_part[]
   shopfloor_receipt         shopfloor_receipt[]
   subcontract_issue         subcontract_issue[]
+  in_transit                Boolean                  @default(false)
 
   @@index([source_document_type_code, source_document_id, issued_at(sort: Desc)], map: "ix_goods_issue_source")
   @@index([source_warehouse_id], map: "ix_goods_issue_source_warehouse")
@@ -918,6 +952,7 @@ model goods_issue_line {
   shipment_line                 shipment_line[]
   shopfloor_receipt_line        shopfloor_receipt_line[]
   material_return_line          material_return_line[]
+  in_transit_resolution         in_transit_resolution[]
 
   @@unique([goods_issue_id, line_no], map: "uq_goods_issue_line")
   @@index([source_location_id], map: "ix_goods_issue_line_source_location")
@@ -1677,11 +1712,15 @@ model shopfloor_receipt {
   updated_at              DateTime                 @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   updated_by              BigInt?
   version_no              Int                      @default(1)
-  app_user                app_user?                @relation(fields: [received_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_shopfloor_receipt_received_by")
+  app_user                app_user?                @relation("shopfloor_receipt_received_byToapp_user", fields: [received_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_shopfloor_receipt_received_by")
   location                location?                @relation(fields: [destination_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   goods_issue             goods_issue              @relation(fields: [goods_issue_id], references: [goods_issue_id], onDelete: NoAction, onUpdate: NoAction)
   work_order              work_order?              @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   shopfloor_receipt_line  shopfloor_receipt_line[]
+  cancelled_at            DateTime?                @db.Timestamptz(6)
+  cancelled_by            BigInt?
+  cancel_reason           String?                  @db.VarChar(500)
+  cancelled_by_user       app_user?                @relation("shopfloor_receipt_cancelled_byToapp_user", fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_shopfloor_receipt_cancelled_by")
 
   @@index([destination_location_id], map: "ix_shopfloor_receipt_destination_location")
   @@schema("logistics")
@@ -1708,6 +1747,32 @@ model shopfloor_receipt_line {
   uom                       uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   material_consumption      material_consumption[]
   putaway_task              putaway_task[]
+  inventory_transaction_line_id BigInt?
+  inventory_transaction_line    inventory_transaction_line? @relation(fields: [inventory_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@schema("logistics")
+}
+
+model in_transit_resolution {
+  in_transit_resolution_id      BigInt                      @id @default(autoincrement())
+  goods_issue_line_id           BigInt?
+  stock_transfer_line_id        BigInt?
+  resolution_code               String                      @db.VarChar(50)
+  qty                           Decimal                     @db.Decimal(20, 6)
+  reason                        String                      @db.VarChar(500)
+  status_code                   String                      @db.VarChar(50)
+  approval_request_id           BigInt?
+  inventory_transaction_line_id BigInt?
+  resolved_at                   DateTime?                   @db.Timestamptz(6)
+  created_at                    DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                    BigInt?
+  updated_at                    DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by                    BigInt?
+  version_no                    Int                         @default(1)
+  approval_request              approval_request?           @relation(fields: [approval_request_id], references: [approval_request_id], onDelete: NoAction, onUpdate: NoAction)
+  goods_issue_line              goods_issue_line?           @relation(fields: [goods_issue_line_id], references: [goods_issue_line_id], onDelete: NoAction, onUpdate: NoAction)
+  inventory_transaction_line    inventory_transaction_line? @relation(fields: [inventory_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
+  stock_transfer_line           stock_transfer_line?        @relation(fields: [stock_transfer_line_id], references: [stock_transfer_line_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@schema("logistics")
 }
@@ -1770,6 +1835,7 @@ model stock_transfer_line {
   stock_transfer                                                                                         stock_transfer              @relation(fields: [stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
   location_stock_transfer_line_to_location_idTolocation                                                  location                    @relation("stock_transfer_line_to_location_idTolocation", fields: [to_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   uom                                                                                                    uom                         @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  in_transit_resolution in_transit_resolution[]
 
   @@unique([stock_transfer_id, line_no], map: "uq_stock_transfer_line")
   @@index([from_location_id], map: "ix_stock_transfer_line_from_location")
@@ -2481,6 +2547,7 @@ model plant {
   product_lot_split product_lot_split[]
   material_issue_release_setting material_issue_release_setting?
   @@unique([legal_entity_id, plant_code], map: "uq_plant")
+  erp_move_day erp_move_day[]
   @@schema("mdm")
 }
 
@@ -2813,6 +2880,8 @@ model warehouse {
   tracking_transmission_shortage  tracking_transmission_shortage[]
   shipment_request_line           shipment_request_line[]
   product_lot_split product_lot_split[]
+  erp_move_day_erp_move_day_from_warehouse_idTowarehouse erp_move_day[] @relation("erp_move_day_from_warehouse_idTowarehouse")
+  erp_move_day_erp_move_day_to_warehouse_idTowarehouse   erp_move_day[] @relation("erp_move_day_to_warehouse_idTowarehouse")
 
   @@unique([plant_id, warehouse_code], map: "uq_warehouse")
   @@schema("mdm")
