@@ -135,6 +135,10 @@ export class WorkOrderReleaseService {
       HttpStatus.BAD_REQUEST,
     );
 
+    // 금형 겹침은 W/O 행의 라인으로 본다(같은 라인은 막지 않는다) — 채운 라인을 검사보다 먼저 적는다. 그 사이 라인을 고쳤으면 위 버전 대조가 막았다.
+    if (plan.fillsLine) {
+      await tx.work_order.update({ where: { work_order_id: BigInt(workOrderId) }, data: { production_line_id: plan.row.production_line_id } });
+    }
     await assertEquipmentOccupancy(tx, workOrderId, true);
     await assertMoldOccupancy(tx, workOrderId);
 
@@ -151,8 +155,6 @@ export class WorkOrderReleaseService {
       data: {
         status_code: transition.to,
         released_at: new Date(),
-        // 비었으면 `releasePlan` 이 품목 기본 라인으로 채운 값이다 — 그 사이 라인을 고쳤으면 위 버전 대조가 막는다.
-        production_line_id: plan.row.production_line_id,
         // 이 배포 뒤 배포된 W/O 부터 최종 마감 때 소모를 대조한다(피처 020 FR-017a · R-4).
         // 재작업 W/O 는 BOM 자재를 새로 쓰지 않아 대조할 기대 소모가 없다(사용자 결정 2026-12-17).
         consumption_reconcile: plan.row.work_order_type_code !== REWORK_TYPE,

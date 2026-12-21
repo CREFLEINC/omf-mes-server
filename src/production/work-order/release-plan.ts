@@ -57,6 +57,8 @@ type ReleaseRow = Prisma.work_orderGetPayload<{ select: typeof RELEASE_SELECT }>
 /** `$transaction` 을 열기 전에 다 정해 두는 값들 — 트랜잭션 안은 쓰기만 한다. */
 export interface ReleasePlan {
   row: ReleaseRow;
+  /** 빈 W/O 라인을 품목 기본 라인으로 채웠다(`row` 에 든 값) — `commit` 이 점유 검사보다 먼저 적는다. */
+  fillsLine: boolean;
   /** 공장·BOM 스냅샷의 단일 출처(R-7) — 400 을 먼저 걸러 non-null 로 좁혀 둔다. */
   plan: NonNullable<ReleaseRow['production_plan']>;
   /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
@@ -129,7 +131,7 @@ export async function releasePlan(
     );
   }
 
-  // 계획 확정 뒤에 품목 기본 라인을 연결했으면 W/O 라인이 비어 있다 — 배포가 채워(`commit` 이 같이 적는다) 검사한다(사용자 결정 2026-12-21).
+  // 계획 확정 뒤에 품목 기본 라인을 연결했으면 W/O 라인이 비어 있다 — 배포가 채워 검사한다(사용자 결정 2026-12-21).
   const row = found.production_line_id === null ? await withItemDefaultLine(prisma, found, plan) : found;
 
   // ⛔ 이 검사와 `lineErrors` 를 바꾸면 `production-order-worklist.ts` 의 조각도 함께 고친다 — 갈리면 ERP W/O 목록에는 「배포 대기」로 보이는데 배포가 막힌다.
@@ -170,6 +172,7 @@ export async function releasePlan(
 
   return {
     row,
+    fillsLine: found.production_line_id === null && row.production_line_id !== null,
     plan,
     keepsSourceLot,
     qtys,
