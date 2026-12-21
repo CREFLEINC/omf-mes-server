@@ -20,6 +20,7 @@ describe('공장별 품목 OQC 자동 의뢰 지정 (e2e)', () => {
   let prisma: PrismaService;
   let manager: string;
   let outsider: string;
+  let unitId: bigint;
   let plantA: number;
   let plantB: number;
   let finished: number;
@@ -38,6 +39,7 @@ describe('공장별 품목 OQC 자동 의뢰 지정 (e2e)', () => {
       data: { legal_entity_code: PREFIX, legal_entity_name: PREFIX, country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
     });
     const unit = await prisma.business_unit.create({ data: { legal_entity_id: legal.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: PREFIX } });
+    unitId = unit.business_unit_id;
     const plant = async (suffix: string): Promise<number> => Number((await prisma.plant.create({
       data: { legal_entity_id: legal.legal_entity_id, business_unit_id: unit.business_unit_id, plant_code: `${PREFIX}-${suffix}`, plant_name: suffix, timezone_code: 'Asia/Ho_Chi_Minh' },
     })).plant_id);
@@ -96,6 +98,13 @@ describe('공장별 품목 OQC 자동 의뢰 지정 (e2e)', () => {
   it('계정 데이터 범위 밖 공장은 403 이다', async () => {
     await list(`plantId=${plantB}`).expect(403);
     await save({ plantId: plantB, itemId: finished, enabled: true }).expect(403);
+  });
+
+  it('검사기준 등록(W-06-02) 권한으로도 조회·저장한다', async () => {
+    const standard = await cookieOf('W-06-02', { plantId: plantA, businessUnitId: Number(unitId) }, 'STD');
+
+    await list(`plantId=${plantA}`, standard).expect(200);
+    await save({ plantId: plantA, itemId: finished, enabled: true }, standard).expect(200);
   });
 
   it('권한이 없으면 403 이다', async () => {
