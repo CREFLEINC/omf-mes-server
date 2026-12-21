@@ -109,6 +109,14 @@ function stub(options: Options = {}) {
         return Promise.resolve({ count: 0 });
       },
     },
+    // 퍼지 — 살아 있으면 막고(결함 10), 취소된 것은 세션 칸을 비운다.
+    material_purge: {
+      count: () => Promise.resolve(0),
+      updateMany: ({ where }: { where: Row }) => {
+        calls.push(`detach:material_purge:${String(where.work_session_id)}`);
+        return Promise.resolve({ count: 0 });
+      },
+    },
     inventory_transaction: {
       findFirst: ({ where }: { where: Row }) => Promise.resolve(
         (options.ledgerFor ?? []).includes(where.source_document_id as bigint)
@@ -170,7 +178,7 @@ describe('WorkSessionCancelStartService.cancelStart', () => {
     await it0.service.cancelStart(SESSION, context);
 
     expect(it0.calls).toEqual([
-      'lock:work_order', 'lock:work_session', 'detach:material_consumption:1001',
+      'lock:work_order', 'lock:work_session', 'detach:material_consumption:1001', 'detach:material_purge:1001',
       'delete:work_session_event', 'delete:work_session_worker', 'delete:work_session',
     ]);
     expect(it0.workOrderUpdates).toEqual([

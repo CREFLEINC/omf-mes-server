@@ -10,6 +10,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { restoreInProcessInput } from '../material-consumption/in-process-input';
 import { CONSUMPTION_STATUS } from '../material-consumption/material-consumption.constants';
+import { hasLivePurges } from '../work-order/live-inputs';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 
 type Tx = Prisma.TransactionClient;
@@ -37,13 +38,15 @@ const NOT_RUNNING = '작업 중인 세션만 시작을 취소할 수 있습니�
 const NOT_FIRST = '전에 작업한 적이 있는 W/O 라 시작을 취소할 수 없습니다. 생산 작업 화면에서 작업을 종료하세요.';
 const HAS_RECORDS = '이미 실적·불량 등 기록이 있어 시작을 취소할 수 없습니다. 생산 작업 화면에서 작업을 종료하세요.';
 const INPUTS_CHANGED = '그사이 자재 투입이 바뀌었습니다. 다시 시도하세요.';
+const HAS_PURGE = '퍼지 기록이 있어 시작을 취소할 수 없습니다. 퍼지를 먼저 취소하세요.';
 
 /**
  * 작업 시작 취소(omf-all-around#484) — 잘못 시작한 W/O 를 «시작 전»으로 되돌린다.
  *
  * - 그 W/O 의 첫 세션이 작업 중(RUNNING)이고, 그 W/O 에 생산 작업 화면의 기록(실적·불량 등)이 하나도 없을 때만 된다. 그 밖은 [작업 종료]의 몫이다.
  * - 자재 투입 화면의 기록(자재 투입)은 막지 않고 함께 취소한다(사용자 결정 2026-12-10) — [투입 취소]와 같게 원 투입은 CANCELLED,
- *   취소 기록(CANCEL)을 덧붙이고, 재공에서 뺀 재고는 되돌린다. 지우는 세션을 가리키던 투입은 세션 칸을 비운다.
+ *   취소 기록(CANCEL)을 덧붙이고, 재공에서 뺀 재고는 되돌린다. 지우는 세션을 가리키던 투입·취소된 퍼지는 세션 칸을 비운다.
+ * - 취소하지 않은 퍼지가 있으면 막는다(결함 10) — 실제로 버린 자재라 함께 취소하지 않는다.
  * - 세션·사건·참여 행을 지운다 — 「종료」로 남기면 가동 시간·작업 이력에 빈 작업이 잡힌다(사용자 결정 2026-12-10).
  *   누가 언제 취소했는지는 `audit.audit_event` 에 남긴다.
  * - W/O 는 IN_PROGRESS → RELEASED. 시작이 보낸 알림은 되돌리지 않는다.
@@ -77,8 +80,11 @@ export class WorkSessionCancelStartService {
       const others = await tx.work_session.count({ where: { work_order_id: workOrderId, NOT: { work_session_id: sessionId } } });
       if (others > 0) throw locked(NOT_FIRST);
       if (await hasFieldRecords(tx, workOrderId)) throw locked(HAS_RECORDS);
+      // 퍼지는 실제로 버린 자재라 투입처럼 함께 취소하지 않는다(결함 10) — 잘못 넣었으면 작업자가 먼저 취소한다.
+      if (await hasLivePurges(tx, [workOrderId])) throw locked(HAS_PURGE);
       const cancelledInputs = await this.cancelInputs(tx, workOrderId, planned, { workerId, occurredAt, context });
       await tx.material_consumption.updateMany({ where: { work_session_id: sessionId }, data: { work_session_id: null } });
+      await tx.material_purge.updateMany({ where: { work_session_id: sessionId }, data: { work_session_id: null } });
 
       const events = await tx.work_session_event.findMany({
         where: { work_session_id: sessionId }, select: { event_type_code: true, occurred_at: true, reason_code: true },

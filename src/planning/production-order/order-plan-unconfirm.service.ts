@@ -4,7 +4,7 @@ import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import type { Prisma } from '@prisma/client';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { lockEquipmentOccupancy } from '../../production/work-order/equipment-occupancy';
-import { hasLiveInputs, startedByResultOnly, workOrdersWithResults } from '../../production/work-order/live-inputs';
+import { hasLiveInputs, hasLivePurges, startedByResultOnly, workOrdersWithResults } from '../../production/work-order/live-inputs';
 import { WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
@@ -29,6 +29,7 @@ const UNCONFIRM_BLOCK_MESSAGES = {
   AUTO_CREATED_PLAN: '자동으로 세운 확정 계획이 있어 편성을 수정할 수 없습니다.',
   WORK_STARTED: '작업을 시작한 작업지시가 있어 편성을 수정할 수 없습니다. 작업 시작을 먼저 취소하세요.',
   MATERIAL_INPUT: '투입한 자재가 있어 편성을 수정할 수 없습니다. 투입을 먼저 취소하세요.',
+  MATERIAL_PURGE: '퍼지 기록이 있어 편성을 수정할 수 없습니다. 퍼지를 먼저 취소하세요.',
   RESULT_RECORDED: '실적이 있는 작업지시가 있어 편성을 수정할 수 없습니다.',
   AUTO_WORK_ORDER_PLANT: '자동 작업지시 공장의 ERP W/O 는 편성을 수정할 수 없습니다.',
 } as const;
@@ -40,7 +41,7 @@ export interface UnconfirmBlock { code: UnconfirmBlockCode; message: string }
  * `plans` 는 그 오더의 확정 계획(`livePlans` 로 거른 것), `works` 는 그 오더 계획들의 W/O 전부다.
  */
 export async function unconfirmBlock(
-  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'production_result' | 'operation_policy' | 'work_order'>,
+  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'material_purge' | 'production_result' | 'operation_policy' | 'work_order'>,
   order: { status_code: string; linked_internal_order_id: bigint | null; plant_id: bigint; plant: { timezone_code: string } },
   plans: readonly { created_automatically: boolean }[],
   works: readonly { id: bigint; status: string }[],
@@ -58,7 +59,7 @@ export function livePlans<T extends { production_plan_id: bigint }>(plans: reado
 }
 
 async function blockCodeOf(
-  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'production_result' | 'operation_policy' | 'work_order'>,
+  db: Pick<Prisma.TransactionClient, 'material_consumption' | 'material_purge' | 'production_result' | 'operation_policy' | 'work_order'>,
   order: { status_code: string; linked_internal_order_id: bigint | null; plant_id: bigint; plant: { timezone_code: string } },
   plans: readonly { created_automatically: boolean }[],
   works: readonly { id: bigint; status: string }[],
@@ -71,6 +72,7 @@ async function blockCodeOf(
   if (works.some((work) => !UNCONFIRMABLE.includes(work.status) && !byResult.has(work.id))) return 'WORK_STARTED';
   const released = works.filter((work) => work.status === 'RELEASED' || byResult.has(work.id)).map((work) => work.id);
   if (await hasLiveInputs(db, released)) return 'MATERIAL_INPUT';
+  if (await hasLivePurges(db, released)) return 'MATERIAL_PURGE';
   if ((await workOrdersWithResults(db, released)).size > 0) return 'RESULT_RECORDED';
   if (await isAutoWorkOrderPlant(db, order.plant_id, localDate(new Date(), order.plant.timezone_code))) return 'AUTO_WORK_ORDER_PLANT';
   return null;

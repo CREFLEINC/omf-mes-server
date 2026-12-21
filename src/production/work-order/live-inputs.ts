@@ -14,6 +14,15 @@ export async function hasLiveInputs(db: Pick<Prisma.TransactionClient, 'material
 }
 
 /**
+ * 이 W/O 들에 취소하지 않은 퍼지가 있나(결함 10) — W/O 취소와 편성 수정이 막는다. 퍼지는 실제로 버린 자재라 취소된 W/O 에 남으면
+ * 최종 마감이 없어 장부에서 빠지지 않는다. 함께 취소하지 않는다 — 실제로 버렸으면 마감으로 끝낸다.
+ */
+export async function hasLivePurges(db: Pick<Prisma.TransactionClient, 'material_purge'>, workOrderIds: readonly bigint[]): Promise<boolean> {
+  if (workOrderIds.length === 0) return false;
+  return (await db.material_purge.count({ where: { work_order_id: { in: [...workOrderIds] }, cancelled_at: null } })) > 0;
+}
+
+/**
  * 작업 시작 없이 실적만 올린 진행 중 W/O — 첫 실적이 진행 중으로 옮겼다. 취소할 작업 시작이 없으므로 W/O 취소·편성 수정·계획 밀기는
  * 이 W/O 를 배포 W/O 처럼 투입·실적으로 판정한다.
  */

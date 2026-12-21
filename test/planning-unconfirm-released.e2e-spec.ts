@@ -114,6 +114,28 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).status_code).toBe('CONFIRMED');
   });
 
+  it('배포된 W/O 에 퍼지가 있으면 편성 수정 까닭이 MATERIAL_PURGE 이고 400 이다 — 퍼지를 취소하면 된다(결함 10)', async () => {
+    const { orderId, workOrderId } = await releasedOrder();
+    const consumption = await input(workOrderId);
+    await prisma.material_consumption.update({ where: { material_consumption_id: consumption.material_consumption_id }, data: { status_code: 'CANCELLED' } });
+    const worker = await prisma.worker.create({ data: {
+      worker_no: `${PREFIX}-PW${++seq}`, worker_name: '퍼지', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED',
+    } });
+    const purge = await prisma.material_purge.create({ data: {
+      work_order_id: workOrderId, lot_id: consumption.lot_id, item_id: fx.items.X, purge_qty: 1, uom_id: fx.ids.uom, reason_code: 'COLOR_CHANGE',
+      worker_id: worker.worker_id, occurred_at: new Date(), idempotency_key: `${PREFIX}-P${seq}`,
+    } });
+
+    const block = (await detail(orderId)).unconfirmPlansBlock;
+    expect(block).toEqual({ code: 'MATERIAL_PURGE', message: '퍼지 기록이 있어 편성을 수정할 수 없습니다. 퍼지를 먼저 취소하세요.' });
+    expect((await unconfirm(orderId).expect(400)).body.errors[0]).toMatchObject({ code: 'INVALID', message: block?.message });
+    expect((await workOrder(workOrderId)).status_code).toBe('RELEASED');
+
+    await prisma.material_purge.update({ where: { material_purge_id: purge.material_purge_id }, data: { cancelled_at: new Date() } });
+    await unconfirm(orderId).expect(200);
+    expect((await workOrder(workOrderId)).status_code).toBe('CANCELLED');
+  });
+
   it('투입을 취소한 뒤에는 편성 수정이 된다', async () => {
     const { orderId, workOrderId } = await releasedOrder();
     const consumption = await input(workOrderId);
