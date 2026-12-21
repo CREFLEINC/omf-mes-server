@@ -29,6 +29,7 @@ export interface IssueSplitLine {
   issueQty: Prisma.Decimal;
   uomId: bigint;
   sourceLocationId: bigint;
+  pickingLineId?: bigint | null;
 }
 
 /** 출발 잔액 행에서 되읽는 차원 — 분할 원장 두 줄이 같은 값을 싣는다. */
@@ -71,7 +72,8 @@ interface PlannedPiece {
  *   실물이 그대로라 나누지 않는다.
  * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
  * - 소포장 크기가 기본 단위 1개면 소포장이 없는 것으로 본다 — 낱개마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21 · R5).
- * - 피킹 때 나눈 봉지(`PICKING_SPLIT`)는 다시 나누지 않는다 — 스캔한 봉지 그대로 나간다(사용자 결정 2026-12-21).
+ * - 피킹 때 나눈 봉지(`PICKING_SPLIT`)는 그 피킹 라인으로 낼 때 다시 나누지 않는다 — 스캔한 봉지 그대로 나간다(사용자 결정 2026-12-21).
+ *   닫힌 피킹에서 선반에 남은 봉지를 다른 라인이 집어 일부만 내면 여느 LOT 처럼 나눈다.
  *
  * ⭐ 출고 원장과 «따로» 둔다 — 한 원장에 넣으면 출고 취소 역전기가 분할 LOT 을 부모로 되돌려 합친다(FR-015).
  * ⭐ 전량 판정은 LOT 의 모든 창고·위치 재고 합 = 이 출고의 그 LOT 줄 합이다. picked 소진은 부모 행에서 이미 끝났다.
@@ -165,7 +167,7 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
        GROUP BY lot_id`,
     tx.lot.findMany({
       where: { lot_id: { in: lotIds } },
-      select: { lot_id: true, lot_type_code: true, source_type_code: true, uom_id: true, package_uom_id: true, qty_per_package: true },
+      select: { lot_id: true, lot_type_code: true, source_type_code: true, source_id: true, uom_id: true, package_uom_id: true, qty_per_package: true },
     }),
     itemPackages(tx, lines.map((line) => line.itemId), input.businessDate),
   ]);
@@ -178,7 +180,7 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
     const total = onHand.get(line.lotId) ?? ZERO;
     const full = !total.greaterThan(issued.get(line.lotId) ?? ZERO);
     const lot = lotOf.get(line.lotId);
-    if (lot?.source_type_code === PICKING_SPLIT_SOURCE) continue;
+    if (lot?.source_type_code === PICKING_SPLIT_SOURCE && lot.source_id === line.pickingLineId) continue;
     const master = lot?.lot_type_code === MATERIAL_LOT ? masters.get(line.itemId) : undefined;
     const fromLot =
       lot?.lot_type_code === MATERIAL_LOT && lot.uom_id === line.uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);

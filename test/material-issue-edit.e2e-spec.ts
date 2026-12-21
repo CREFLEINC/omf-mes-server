@@ -88,6 +88,7 @@ describe('출고 요청 수정·취소 (e2e)', () => {
       where: { inventory_balance_id: balance.inventory_balance_id },
       data: issue ? { on_hand_qty: { decrement: qty } } : { picked_qty: { increment: qty } },
     });
+    if (issue) await fx.postedIssue(order.warehouse_id, pl, qty);
     if (issue && pl.material_issue_request_line_id !== null) {
       await prisma.material_issue_request_line.update({ where: { material_issue_request_line_id: pl.material_issue_request_line_id }, data: { issued_qty: { increment: qty } } });
     }
