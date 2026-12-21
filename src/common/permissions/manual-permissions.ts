@@ -592,6 +592,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['W-02-05', 'P-02-03'],
   // 투입 미리 판정(사용자 결정 2026-12-16) — 투입 등록(POST material-consumptions)과 같은 사람.
   'GET /production/work-orders/{workOrderId}/input-check': ['P-02-03', 'P-02-11', 'P-02-12'],
+  // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — 실적 등록·정정과 같은 사람.
+  'GET /production/work-orders/{workOrderId}/result-check': ['P-02-03', 'P-02-04', 'P-02-12', 'P-04-03'],
   // 관리자 반제품 투입 확인(피처 018 FR-008b) — 최종 마감 권한. 단말은 부를 수 없다(단말 목록에 없다).
   'POST /production/work-orders/{workOrderId}/wip-inputs': ['W-02-05-FINAL'],
 

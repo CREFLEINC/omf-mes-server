@@ -53,6 +53,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
   // 투입 미리 판정(사용자 결정 2026-12-16) — P-02-03 이 스캔 직후 부른다. 범위는 투입 POST 와 같다(W/O 공정의 「자재 투입」 · 단말 공장 LOT).
   'GET /production/work-orders/{workOrderId}/input-check': ['POP'],
+  // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — P-02-04 가 실적·정정 저장 직전에 부른다. 실적 목록과 같은 「실적 입력」 축.
+  'GET /production/work-orders/{workOrderId}/result-check': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /mdm/items': ['POP', 'MOBILE'],
@@ -254,6 +256,9 @@ export async function assertTerminalReadScope(
       break;
     case 'GET /production/production-results':
       await resultWorkOrder(query.workOrderId);
+      break;
+    case 'GET /production/work-orders/{workOrderId}/result-check':
+      await resultWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
       if (workHistory) await historyWorkOrder(request.params.workOrderId);
