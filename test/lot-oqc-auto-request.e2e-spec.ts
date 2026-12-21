@@ -1,11 +1,14 @@
 /** 공장별 품목 OQC 자동 의뢰(사용자 결정 2026-12-21) — 켠 (공장, 품목)의 생산 LOT 은 LOT 완료 때 OQC 의뢰가 선다. */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
+import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
 
@@ -155,5 +158,59 @@ describe('LOT 완료 때 OQC 의뢰 자동 생성 (e2e)', () => {
       .send({ lotId: lot.lotId, overallJudgmentCode: 'ACCEPTED', inspectedAt: '2026-12-21T06:00:00.000Z' }).expect(201);
     const after = await f.asSession(f.http().get('/api/quality/inspection-requests').query(query)).expect(200);
     expect(after.body.items.some((row: { lotNo: string | null }) => row.lotNo === lot.lotNo)).toBe(false);
+  });
+
+  describe('관리웹 계정 판정', () => {
+    const webJudge = (lotId: number, extra: Record<string, unknown> = {}, workerNo?: string) => {
+      const test = f.asSession(f.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()))
+        .send({ lotId, overallJudgmentCode: 'ACCEPTED', inspectedAt: '2026-12-21T06:00:00.000Z', ...extra });
+      return workerNo === undefined ? test : test.set('X-Worker-No', workerNo);
+    };
+
+    it('자동으로 선 의뢰를 계정이 판정한다 — 검사자는 헤더의 작업자이고 LOT 이 정상이 된다', async () => {
+      await turnOn();
+      const lot = await producedLot(30);
+      await complete(lot.lotId).expect(200);
+
+      const { body } = await webJudge(lot.lotId, {}, f.pop.workerNo).expect(201);
+
+      expect(body).toMatchObject({ round: 1, overallJudgmentCode: 'ACCEPTED', lotStatusCode: 'NORMAL' });
+      const rows = await prisma.inspection_request.findMany({ where: { lot_id: BigInt(lot.lotId), inspection_type_code: 'OQC' }, include: { inspection_result: true } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status_code: 'COMPLETED' });
+      expect(rows[0].inspection_result[0]).toMatchObject({ terminal_id: null, inspector_id: f.pop.workerId });
+    });
+
+    /** 작업자가 연결되지 않은 계정 — 판정 권한(W-04-03)만 있고, 데이터 범위는 주어진 공장으로 묶는다. */
+    async function accountCookie(tag: string, plantId?: bigint): Promise<string> {
+      const name = `${f.run}-${tag}`;
+      const user = await prisma.app_user.create({ data: { login_id: name, user_name: name, status_code: 'EMPLOYED' } });
+      const role = await prisma.role.create({ data: { role_code: name, role_name: name } });
+      await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-04-03' } });
+      await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+      if (plantId !== undefined) await prisma.user_data_scope.create({ data: { app_user_id: user.app_user_id, business_unit_id: f.ids.unit, plant_id: plantId } });
+      return `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(user.app_user_id), typ: TOKEN_TYPE.SESSION })}`;
+    }
+    const judgeWith = (cookie: string, lotId: number, workerNo?: string) => {
+      const test = f.http().post('/api/quality/lot-oqc-inspections').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ lotId, overallJudgmentCode: 'ACCEPTED', inspectedAt: '2026-12-21T06:00:00.000Z' });
+      return workerNo === undefined ? test : test.set('X-Worker-No', workerNo);
+    };
+
+    it('검사자를 풀 수 없으면 400 이다 — 헤더도 계정 작업자도 없을 때', async () => {
+      const lot = await producedLot(30);
+      await complete(lot.lotId).expect(200);
+
+      const { body } = await judgeWith(await accountCookie('NOWORKER'), lot.lotId).expect(400);
+
+      expect(body.errors[0]).toMatchObject({ field: 'X-Worker-No', code: 'REQUIRED' });
+    });
+
+    it('계정 데이터 범위 밖 공장의 LOT 은 403 이다', async () => {
+      const lot = await producedLot(30);
+      await complete(lot.lotId).expect(200);
+
+      await judgeWith(await accountCookie('OUTSIDE', f.ids.plant2), lot.lotId, f.pop.workerNo).expect(403);
+    });
   });
 });
