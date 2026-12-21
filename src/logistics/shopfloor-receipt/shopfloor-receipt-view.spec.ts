@@ -49,6 +49,11 @@ describe('shopfloorReceiptView', () => {
       updated_at: new Date('2026-08-06T09:00:00.000Z'),
       updated_by: null,
       version_no: 1,
+      cancelled_at: null,
+      cancelled_by: null,
+      cancel_reason: null,
+      goods_issue: { in_transit: false },
+      cancelled_by_user: null,
       shopfloor_receipt_line: [baseLine()],
     } as unknown as ShopfloorReceiptRow;
 

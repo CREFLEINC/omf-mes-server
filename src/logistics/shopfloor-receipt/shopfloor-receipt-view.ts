@@ -19,6 +19,8 @@ export const SHOPFLOOR_RECEIPT_LINE_INCLUDE = {
 } as const;
 
 export const SHOPFLOOR_RECEIPT_INCLUDE = {
+  goods_issue: { select: { in_transit: true } },
+  cancelled_by_user: { select: { user_name: true } },
   shopfloor_receipt_line: {
     orderBy: { shopfloor_receipt_line_id: 'asc' },
     include: SHOPFLOOR_RECEIPT_LINE_INCLUDE,
@@ -42,6 +44,12 @@ export interface ShopfloorReceiptView {
   receivedAt: string;
   receivedBy: number | null;
   statusCode: string;
+  versionNo: number;
+  /** 이동 중 출고의 수령이면 받은 양을 생산 창고 재고로 옮겼다. 켜기 전 확정한 출고의 수령은 기록만 했다(사용자 결정 2026-12-20). */
+  stockPosted: boolean;
+  cancelledAt: string | null;
+  cancelledByName: string | null;
+  cancelReason: string | null;
   lines: ShopfloorReceiptLineView[];
   /** 확정 응답에만 — 창고 보충 수령이 나뉜 생산 창고로 들어와 만든 적치 지시(피처 004). */
   putawayTaskIds?: number[];
@@ -79,6 +87,11 @@ export function shopfloorReceiptView(row: ShopfloorReceiptRow): ShopfloorReceipt
     receivedAt: row.received_at.toISOString(),
     receivedBy: row.received_by === null ? null : Number(row.received_by),
     statusCode: row.status_code,
+    versionNo: row.version_no,
+    stockPosted: row.goods_issue.in_transit,
+    cancelledAt: row.cancelled_at === null ? null : row.cancelled_at.toISOString(),
+    cancelledByName: row.cancelled_by_user?.user_name ?? null,
+    cancelReason: row.cancel_reason,
     lines: row.shopfloor_receipt_line.map(shopfloorReceiptLineView),
   };
 }
