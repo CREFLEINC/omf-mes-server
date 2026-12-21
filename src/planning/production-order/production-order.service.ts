@@ -15,6 +15,7 @@ import { ProductionOrderSort, assertSort, orderByOf, orderSqlOf } from './produc
 import {
   AUTO_PLAN_DONE_SQL,
   AUTO_PLAN_UNTOUCHED_SQL,
+  CARRIED_OVER_QTY_SQL,
   CONFIRMED_QTY_SQL,
   DRAFT_QTY_SQL,
   WorklistReason,
@@ -323,17 +324,20 @@ export class ProductionOrderService {
     return map;
   }
 
-  /** 확정 계획량·작성 수량은 목록 필터(`planStatusSql`)와 같은 묶음에서 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
-  private async quantitiesOf(rows: ProductionOrderRow[]): Promise<Map<bigint, PlanQuantities>> {
+  /** 확정 계획량·작성 수량·이월 잔량은 목록 필터(`planStatusSql`)와 같은 묶음에서 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
+  private async quantitiesOf(rows: ProductionOrderRow[]): Promise<Map<bigint, PlanQuantities & { carriedOverQty: Prisma.Decimal }>> {
     if (rows.length === 0) return new Map();
     const ids = rows.map((r) => r.production_order_id);
-    const sums = await this.prisma.$queryRaw<{ production_order_id: bigint; confirmed: Prisma.Decimal; draft: Prisma.Decimal }[]>(Prisma.sql`
-      SELECT o.production_order_id, ${CONFIRMED_QTY_SQL} AS confirmed, ${DRAFT_QTY_SQL} AS draft
+    const sums = await this.prisma.$queryRaw<{ production_order_id: bigint; confirmed: Prisma.Decimal; draft: Prisma.Decimal; carried: Prisma.Decimal }[]>(Prisma.sql`
+      SELECT o.production_order_id, ${CONFIRMED_QTY_SQL} AS confirmed, ${DRAFT_QTY_SQL} AS draft, ${CARRIED_OVER_QTY_SQL} AS carried
         FROM planning.production_order o ${worklistFactsJoin(ids)} WHERE o.production_order_id IN (${Prisma.join(ids)})`);
     const orderQty = new Map(rows.map((row) => [row.production_order_id, row.order_qty]));
     return new Map(sums.map((sum) => [
       sum.production_order_id,
-      planQuantities(new Prisma.Decimal(orderQty.get(sum.production_order_id) as Prisma.Decimal), new Prisma.Decimal(sum.confirmed), new Prisma.Decimal(sum.draft)),
+      {
+        ...planQuantities(new Prisma.Decimal(orderQty.get(sum.production_order_id) as Prisma.Decimal), new Prisma.Decimal(sum.confirmed), new Prisma.Decimal(sum.draft)),
+        carriedOverQty: new Prisma.Decimal(sum.carried),
+      },
     ]));
   }
 

@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { PLAN_CANCELLED_AGG_SQL } from '../production-plan/plan-quantity';
+import { CARRIED_OVER_WORK_ORDER_SQL, PLAN_CANCELLED_AGG_SQL } from '../production-plan/plan-quantity';
 
 /**
  * 「작업지시 목록」(W-02-01) 칩의 판정 — 조회 때 «저장된» 계획·W/O 로 계산한다. 자동 계획 시도 기록은 보지 않는다.
@@ -32,14 +32,15 @@ const BLOCKED = Prisma.sql`(${LINE_MISSING} OR ${LOCATION_MISSING} OR ${LINE_PLA
  * 오더마다 계획·W/O 를 센 값 — 별칭 `f`, 오더 별칭 `o` 에 붙인다. 계획이 없는 오더는 `f` 가 NULL 이다. 칩 판정·까닭·자동 계획 상태·계획 상태가
  * 모두 이 값을 읽는다. 오더마다 상관 하위질의를 돌리면 오더가 쌓일수록 느려져(성능 #1395) 한 번에 모아 센다.
  * W/O 는 계획을 거쳐 닿는 것만 센다. `ids` 를 주면 묶음 «안»에서 거른다 — 바깥 `IN` 은 GROUP BY 하위질의로 내려가지 않는다.
- * 확정 계획량·작성 수량의 정의는 `plan-quantity.ts` 와 같다(취소된 계획 = W/O 가 하나 이상이고 전부 취소).
+ * 확정 계획량·작성 수량·이월 잔량의 정의는 `plan-quantity.ts` 와 같다(취소된 계획 = W/O 가 하나 이상이고 전부 취소).
  */
 export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
   const only = (column: Prisma.Sql) => (ids === undefined ? Prisma.empty : Prisma.sql`WHERE ${column} IN (${Prisma.join(ids)})`);
   return Prisma.sql`LEFT JOIN (
     SELECT p.production_order_id,
            bool_or(p.status_code <> 'CONFIRMED') AS has_draft,
-           COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)), 0) AS confirmed_qty,
+           COALESCE(sum(p.planned_qty - ${CARRIED}) FILTER (WHERE p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)), 0) AS confirmed_qty,
+           sum(${CARRIED}) AS carried_over_qty,
            COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code <> 'CONFIRMED'), 0) AS draft_qty,
            COALESCE(sum(pw.live), 0)::int AS live,
            COALESCE(sum(pw.pending), 0)::int AS pending,
@@ -50,6 +51,7 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
       FROM planning.production_plan p
       LEFT JOIN (
         SELECT w.production_plan_id, ${PLAN_CANCELLED_AGG_SQL} AS cancelled,
+               sum(${CARRIED_OVER_WORK_ORDER_SQL}) AS carried_over,
                count(*) FILTER (WHERE ${LIVE}) AS live,
                count(*) FILTER (WHERE ${PENDING}) AS pending,
                count(*) FILTER (WHERE ${PENDING} AND ${LINE_MISSING}) AS line_missing,
@@ -66,13 +68,17 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
      GROUP BY p.production_order_id) f ON f.production_order_id = o.production_order_id`;
 }
 
+/** 계획 `p` 의 이월 잔량 — `worklistFactsJoin` 안. */
+const CARRIED = Prisma.sql`LEAST(COALESCE(pw.carried_over, 0), p.planned_qty)`;
+
 const HAS_PLAN = Prisma.sql`(f.production_order_id IS NOT NULL)`;
 
-/** 확정 계획량·작성 수량(`worklistFactsJoin`) — 계획이 없으면 0. */
+/** 확정 계획량·작성 수량·이월 잔량(`worklistFactsJoin`) — 계획이 없으면 0. */
 export const CONFIRMED_QTY_SQL = Prisma.sql`COALESCE(f.confirmed_qty, 0)`;
 export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
+export const CARRIED_OVER_QTY_SQL = Prisma.sql`COALESCE(f.carried_over_qty, 0)`;
 
-/** 확정 계획량(W/O 가 취소되지 않은 확정 계획 수량 합)이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
+/** 확정 계획량(W/O 가 취소되지 않은 확정 계획 수량 합 − 이월 잔량)이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
 export const AUTO_PLAN_DONE_SQL = Prisma.sql`${CONFIRMED_QTY_SQL} >= o.order_qty`;
 
 /** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */

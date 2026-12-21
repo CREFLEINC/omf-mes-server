@@ -9,7 +9,7 @@ import { PLAN_DATE_SEARCH_LIMIT_DAYS, PlanningCalendarDay, addDays } from '../..
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import type { EquipmentFacts, MoldFacts, MoldRivalWindow, RivalWindow } from '../../production/work-order/validation';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
-import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
+import { PLAN_CANCELLED_SQL, readCarriedOver } from '../production-plan/plan-quantity';
 import { localDate } from '../production-plan/plan-window';
 import { DefaultMap, pairKey, toDefaultMap } from '../production-plan/resource-assign';
 import { calendarKey, draftPlanDate, proposedPlanDate } from './proposal-policy';
@@ -56,6 +56,8 @@ export interface PlanRow {
   updated_at: Date;
   created_automatically: boolean;
   work_order: { status_code: string }[];
+  /** 이월 잔량(`plan-quantity.ts`). */
+  carried_over_qty: Prisma.Decimal;
 }
 
 export interface RoutingRow {
@@ -171,7 +173,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
       auto_work_order_attempted_at: true, auto_work_order_error_text: true, plant: { select: { timezone_code: true } },
     },
   });
-  const planRows = await client.production_plan.findMany({
+  const storedPlans = await client.production_plan.findMany({
     where: { production_order_id: { in: orders.map((order) => order.production_order_id) } },
     orderBy: { production_plan_id: 'asc' },
     select: {
@@ -181,6 +183,8 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
       work_order: { select: { status_code: true }, orderBy: { work_order_id: 'asc' } },
     },
   });
+  const carriedOver = await readCarriedOver(client, storedPlans.map((plan) => plan.production_plan_id));
+  const planRows = storedPlans.map((plan) => ({ ...plan, carried_over_qty: carriedOver.get(plan.production_plan_id) ?? new Prisma.Decimal(0) }));
   const plans = group(planRows, (plan) => plan.production_order_id);
   const { boms, routings: usableRoutings } = await readMastersOf(client, orders.map((order) => ({ plantId: order.plant_id, itemId: order.item_id })), now);
 

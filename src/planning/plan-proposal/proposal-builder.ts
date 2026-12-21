@@ -122,6 +122,7 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
     confirmed: plan.status_code === CONFIRMED,
     cancelled: isPlanCancelled(plan.work_order.map((workOrder) => workOrder.status_code)),
     plannedQty: plan.planned_qty,
+    carriedOverQty: plan.carried_over_qty,
   }));
   const { confirmedQty, draftQty } = sumPlanQty(qtyFacts);
   const quantities = planQuantities(order.order_qty, confirmedQty, draftQty);
@@ -355,8 +356,8 @@ function basisOf(facts: ProposalFacts, order: OrderRow, saved: readonly PlanRow[
   ].filter((id) => id !== null));
   return {
     productionOrder: basisHash([order.version_no, order.order_qty, order.status_code, order.plant_id, order.item_id, order.uom_id, order.planned_start_date, order.erp_storage_location_code]),
-    // 확정 계획의 W/O 는 「모두 취소됐는가」만 수량에 든다 — 진행 중 상태 변화로 409 가 나지 않게.
-    plans: basisHash(saved.map((plan) => [plan.production_plan_id, plan.version_no, plan.status_code, isPlanCancelled(plan.work_order.map((workOrder) => workOrder.status_code))])),
+    // 확정 계획의 W/O 는 「모두 취소됐는가」와 이월 잔량만 수량에 든다 — 진행 중 상태 변화로 409 가 나지 않게.
+    plans: basisHash(saved.map((plan) => [plan.production_plan_id, plan.version_no, plan.status_code, isPlanCancelled(plan.work_order.map((workOrder) => workOrder.status_code)), plan.carried_over_qty])),
     bom: basisHash((facts.boms.get(order.item_id) ?? []).map((bom) => [bom.bom_id, bom.bom_version, bom.version_no])),
     routing: basisHash([
       routings.map((row) => [row.routing_id, row.is_default, row.status_code, row.effective_from, row.effective_to, row.version_no]),

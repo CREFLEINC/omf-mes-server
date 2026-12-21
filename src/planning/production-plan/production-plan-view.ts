@@ -7,7 +7,7 @@ import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { DefaultMap, assignResources, pairKey, readDefaultMapsOf } from './resource-assign';
 import { cycleTimeEstimate, standardCycleQty, standardCycleTimeSeconds } from './standard-cycle-time';
 import { calendarsOfPlans } from './plan-date-calendar';
-import { isPlanCancelled } from './plan-quantity';
+import { isPlanCancelled, readCarriedOver } from './plan-quantity';
 
 /** 계약 `ProductionPlan` 매퍼. ⛔ `splitOfPlanId` 는 응답에 없다(쓰기 전용, A11). */
 export type ProductionPlanRow = Prisma.production_planGetPayload<object>;
@@ -23,7 +23,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
       item: { select: { item_code: true, item_name: true, name_ko: true, name_vi: true } },
     },
   });
-  const [days, operations, maps, workOrders] = await Promise.all([
+  const [days, operations, maps, workOrders, carriedOver] = await Promise.all([
     calendarsOfPlans(client, rows),
     client.routing_operation.findMany({
       where: { routing_id: { in: [...new Set(rows.map((row) => row.routing_id))] }, ...MES_MANAGED_OPERATION },
@@ -35,6 +35,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
       where: { production_plan_id: { in: rows.map((row) => row.production_plan_id) } },
       select: { production_plan_id: true, status_code: true },
     }),
+    readCarriedOver(client, rows.map((row) => row.production_plan_id)),
   ]);
   const statusesOf = new Map<bigint, string[]>();
   for (const work of workOrders) {
@@ -60,6 +61,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
       itemNameKo: order.item.name_ko,
       itemNameVi: order.item.name_vi,
       allWorkOrdersCancelled: isPlanCancelled(statusesOf.get(row.production_plan_id) ?? []),
+      carriedOverQty: carriedOver.get(row.production_plan_id)?.toNumber() ?? 0,
     }, bottleneck);
   });
 }
@@ -104,6 +106,7 @@ export interface PlanOrderFacts {
   itemNameKo: string | null;
   itemNameVi: string | null;
   allWorkOrdersCancelled: boolean;
+  carriedOverQty: number;
 }
 
 export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendarDay, order: PlanOrderFacts, bottleneck: Bottleneck | null = null) {
