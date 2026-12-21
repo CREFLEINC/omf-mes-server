@@ -185,7 +185,10 @@ async function assertNoOpenCount(
   }
 }
 
-/** 라인이 보존하는 네 축으로 실제 장부 on_hand를 합친다. 음수도 장부 사실이라 자르지 않는다(통보 276). */
+/**
+ * 라인이 보존하는 네 축으로 실제 장부 on_hand를 합친다. 음수도 장부 사실이라 자르지 않는다(통보 276).
+ * 이동 중(`IN_TRANSIT`)은 받기 전이라 그 위치에 없다 — 세면 실사가 부족으로 털어 버린다(사용자 결정 2026-12-21).
+ */
 export async function snapshotOf(
   tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
   warehouseId: bigint,
@@ -195,7 +198,7 @@ export async function snapshotOf(
     return tx.$queryRaw<SnapshotRow[]>`
       SELECT location_id, item_id, lot_id, uom_id, SUM(on_hand_qty) AS system_qty
         FROM inventory.inventory_balance
-       WHERE warehouse_id = ${warehouseId}
+       WHERE warehouse_id = ${warehouseId} AND inventory_status_code <> 'IN_TRANSIT'
          AND item_id IN (SELECT item_id FROM mdm.item WHERE item_type_code = ANY(${itemTypeCodes}::text[]))
        GROUP BY location_id, item_id, lot_id, uom_id
       HAVING SUM(on_hand_qty) <> 0
@@ -204,7 +207,7 @@ export async function snapshotOf(
   return tx.$queryRaw<SnapshotRow[]>`
     SELECT location_id, item_id, lot_id, uom_id, SUM(on_hand_qty) AS system_qty
       FROM inventory.inventory_balance
-     WHERE warehouse_id = ${warehouseId}
+     WHERE warehouse_id = ${warehouseId} AND inventory_status_code <> 'IN_TRANSIT'
      GROUP BY location_id, item_id, lot_id, uom_id
     HAVING SUM(on_hand_qty) <> 0
      ORDER BY location_id ASC, item_id ASC, lot_id ASC NULLS FIRST, uom_id ASC`;

@@ -160,6 +160,8 @@ async function liveBookOf(
     where: {
       location_id: { in: [...new Set(uncounted.map((row) => row.location_id))] },
       item_id: { in: [...new Set(uncounted.map((row) => row.item_id))] },
+      // 개시 장부(`snapshotOf`)와 같이 이동 중은 뺀다.
+      inventory_status_code: { not: 'IN_TRANSIT' },
     },
     _sum: { on_hand_qty: true },
   });

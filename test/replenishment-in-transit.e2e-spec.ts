@@ -12,6 +12,9 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
 import { fillStock } from '../src/production/work-order/close-adjustment/close-adjustment-fill';
+import { assertCountBookCurrent } from '../src/inventory/adjustment/count-book-guard';
+import { resolveLineDimensions } from '../src/inventory/adjustment/inventory-adjustment-rules';
+import { snapshotOf } from '../src/inventory/count/inventory-count-create.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
@@ -44,7 +47,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     // 출고 취소(W-01-13)와 그 승인(W-CO-09)은 상속한 사용자가 한다 — 결재선은 자기 결재 한 단계 공통본이다(취소는 사업부를 안 고른다).
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.createMany({ data: ['W-01-13', 'W-CO-09', 'M-01-05'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
+    await prisma.role_permission.createMany({ data: ['W-01-13', 'W-CO-09', 'M-01-05', 'W-01-07'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
     cancelRouteId = await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) {
       await fx.stock(w.MAT, item, 100);
@@ -61,6 +64,9 @@ describe('보충 출고 이동 중 (e2e)', () => {
     await prisma.approval_route.deleteMany({ where: { approval_route_id: cancelRouteId } });
     await prisma.document_cancellation.deleteMany({ where: { cancelled_by: fx.ids.user } });
     await prisma.operation_policy.deleteMany({ where: { plant: { plant_code: { startsWith: PREFIX } } } });
+    const counted = { warehouse: { warehouse_code: { startsWith: PREFIX } } };
+    await prisma.inventory_count_line.deleteMany({ where: { inventory_count: counted } });
+    await prisma.inventory_count.deleteMany({ where: counted });
     await fx.cleanup();
     await app.close();
   });
@@ -374,6 +380,59 @@ describe('보충 출고 이동 중 (e2e)', () => {
 
       expect((await fillStock(prisma, lot, new Prisma.Decimal(1), undefined, false)).available.toNumber()).toBe(available);
       expect((await fillStock(prisma, lot, new Prisma.Decimal(available + 1), undefined, false)).lines).toBeNull();
+    });
+  });
+
+  describe('실사는 이동 중을 장부에 넣지 않는다(A5b)', () => {
+    type Dim = { location_id: bigint; item_id: bigint; lot_id: bigint | null; uom_id: bigint };
+    const keyOf = (d: { locationId: number | bigint; itemId: number | bigint; lotId: number | bigint | null; uomId: number | bigint }) =>
+      [d.locationId, d.itemId, d.lotId, d.uomId].map(String).join(':');
+    const dimOf = (d: Dim) => keyOf({ locationId: d.location_id, itemId: d.item_id, lotId: d.lot_id, uomId: d.uom_id });
+    const book = async (inTransit: boolean) =>
+      (await prisma.inventory_balance.groupBy({
+        by: ['location_id', 'item_id', 'lot_id', 'uom_id'],
+        where: { warehouse_id: w.PROD.warehouseId, inventory_status_code: inTransit ? 'IN_TRANSIT' : { not: 'IN_TRANSIT' } },
+        _sum: { on_hand_qty: true },
+      })).filter((row) => !(row._sum.on_hand_qty?.isZero() ?? true));
+
+    it('⭐ 개시 장부 · 줄 화면의 지금 장부 · 반영 직전 장부 확인 · 실사 조정 차원이 모두 이동 중을 뺀다', async () => {
+      await switchTo(true);
+      await fx.stock(w.MAT, 'X', 100);
+      await receive(await ship('X', 10, w.MAT), () => 4);
+      const stocked = new Map((await book(false)).map((row) => [dimOf(row), row._sum.on_hand_qty?.toNumber()]));
+      const inTransit = await book(true);
+      const mixed = inTransit.find((row) => stocked.has(dimOf(row)));
+      expect(mixed).toBeDefined();
+
+      const created = await request(app.getHttpServer())
+        .post('/api/inventory/counts')
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+        .send({ countTypeCode: 'CYCLE', warehouseId: Number(w.PROD.warehouseId), plannedDate: '2026-11-06', blindCount: false })
+        .expect(201);
+      const countId = created.body.inventoryCount.inventoryCountId as number;
+      const lines = (await request(app.getHttpServer()).get(`/api/inventory/counts/${countId}/lines`).query({ size: 200 }).set('Cookie', fx.cookie).expect(200))
+        .body.items as { inventoryCountLineId: number; locationId: number; itemId: number; lotId: number | null; uomId: number; systemQty: number }[];
+      expect(new Map(lines.map((l) => [keyOf(l), l.systemQty]))).toEqual(stocked);
+      const live = await prisma.inventory_count_line.findMany({ where: { inventory_count_id: countId } });
+      expect(new Map(live.map((l) => [dimOf(l), l.system_qty.toNumber()]))).toEqual(stocked);
+      const typed = await snapshotOf(prisma, w.PROD.warehouseId, ['RAW_MATERIAL']);
+      expect(new Map(typed.map((row) => [dimOf(row), Number(row.system_qty)]))).toEqual(stocked);
+
+      const line = lines.find((l) => keyOf(l) === dimOf(mixed as Dim)) as (typeof lines)[number];
+      await expect(prisma.$transaction((tx) => assertCountBookCurrent(tx, [{
+        inventoryCountLineId: BigInt(line.inventoryCountLineId), locationId: BigInt(line.locationId), itemId: BigInt(line.itemId),
+        lotId: line.lotId === null ? null : BigInt(line.lotId), uomId: BigInt(line.uomId), adjustmentQty: new Prisma.Decimal(0),
+      }]))).resolves.toBeUndefined();
+
+      const org = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: w.PROD.warehouseId }, include: { plant: true } });
+      const orgs = new Map([[line.locationId, {
+        legal_entity_id: org.plant.legal_entity_id, business_unit_id: org.business_unit_id, plant_id: org.plant_id, warehouse_id: org.warehouse_id,
+      }]]);
+      const adjust = { locationId: line.locationId, itemId: line.itemId, lotId: line.lotId, adjustmentQty: -1, reasonCode: 'COUNT' };
+      await expect(resolveLineDimensions(prisma, [{ ...adjust, inventoryCountLineId: line.inventoryCountLineId }] as never, orgs, 'lines'))
+        .resolves.toEqual([{ qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' }]);
+      // 실사가 아닌 직접 조정은 지금처럼 두 행을 다 본다 — 이동 중 잔여를 털 수 있어야 한다(통보 124).
+      await expect(resolveLineDimensions(prisma, [adjust] as never, orgs, 'lines')).rejects.toBeDefined();
     });
   });
 });
