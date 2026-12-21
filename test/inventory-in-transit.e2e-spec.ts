@@ -66,7 +66,7 @@ describe('이동 중 목록 (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.in_transit_resolution.deleteMany({ where: { reason: PREFIX } });
+    await prisma.in_transit_resolution.deleteMany({ where: { reason: { startsWith: PREFIX } } });
     await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
     await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1 } });
     const transfer = { stock_transfer: { stock_transfer_no: { not: '' }, from_warehouse_id: { in: [w.PROD.warehouseId, w.GEN.warehouseId] } } };
@@ -240,5 +240,122 @@ describe('이동 중 목록 (e2e)', () => {
   it('plantId 가 없으면 400 · 권한이 없으면 403', async () => {
     await request(app.getHttpServer()).get('/api/inventory/in-transit').set('Cookie', fx.cookie).expect(400);
     await list({}, fx.mobileCookie, 403);
+  });
+
+  describe('남은 양을 보낸 창고로 되돌린다(A7a)', () => {
+    type Resolve = { documentTypeCode: string; documentLineId: number; versionNo: number; resolutionCode: string; qty: number };
+    const resolve = (body: Resolve, status: number, key = randomUUID()) =>
+      request(app.getHttpServer())
+        .post('/api/logistics/warehouse-movements/differences:resolve')
+        .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', key)
+        .send({ reason: `${PREFIX} 보낸 창고에 남음`, businessDate: '2026-11-07', occurredAt: '2026-11-07T03:00:00.000Z', ...body })
+        .expect(status);
+    const stockAt = async (locationId: bigint, lotId: number, status: string) =>
+      (await prisma.inventory_balance.aggregate({ where: { location_id: locationId, lot_id: lotId, inventory_status_code: status }, _sum: { on_hand_qty: true } }))
+        ._sum.on_hand_qty?.toNumber() ?? 0;
+    const issueBody = async (goodsIssueId: number, qty: number, resolutionCode = 'RETURN_TO_SENDER'): Promise<Resolve> => {
+      const [line] = await lineOf(goodsIssueId);
+      return { documentTypeCode: 'GOODS_ISSUE', documentLineId: line.documentLineId, versionNo: line.versionNo, resolutionCode, qty };
+    };
+
+    it('⭐ 출고 줄의 남은 양을 되돌리면 이동 중에서 빠져 출고 전 위치·상태로 서고, ERP 로는 보내지 않는다', async () => {
+      const id = await ship('X', 10);
+      await receive(id, 4);
+      const [line] = await lineOf(id);
+      const source = await prisma.goods_issue_line.findUniqueOrThrow({ where: { goods_issue_line_id: line.documentLineId } });
+      const sent = await prisma.inventory_transaction_line.findUniqueOrThrow({ where: { inventory_transaction_line_id: source.inventory_transaction_line_id as bigint } });
+      const movingAt = sent.to_location_id as bigint;
+      const before = { home: await stockAt(source.source_location_id, line.lotId, 'AVAILABLE'), moving: await stockAt(movingAt, line.lotId, 'IN_TRANSIT') };
+
+      const key = randomUUID();
+      const body = await issueBody(id, 2);
+      const res = await resolve(body, 201, key);
+      expect(res.body).toEqual({ resolutionId: expect.any(Number), approvalRequestNo: null });
+      expect((await resolve(body, 201, key)).body).toEqual(res.body);
+
+      expect((await lineOf(id)).map((l) => [l.inTransitQty, l.versionNo])).toEqual([[4, line.versionNo + 1]]);
+      expect(await stockAt(source.source_location_id, line.lotId, 'AVAILABLE')).toBe(before.home + 2);
+      const resolution = await prisma.in_transit_resolution.findUniqueOrThrow({
+        where: { in_transit_resolution_id: res.body.resolutionId }, include: { inventory_transaction_line: true },
+      });
+      expect(resolution).toMatchObject({ status_code: 'DONE', resolution_code: 'RETURN_TO_SENDER', approval_request_id: null });
+      expect(resolution.inventory_transaction_line).toMatchObject({ from_inventory_status_code: 'IN_TRANSIT', to_location_id: source.source_location_id });
+      const ledger = await prisma.inventory_transaction.findFirstOrThrow({ where: { inventory_transaction_id: resolution.inventory_transaction_line?.inventory_transaction_id } });
+      expect([ledger.transaction_type_code, ledger.business_date.toISOString().slice(0, 10)]).toEqual(['IN_TRANSIT_RETURN', '2026-11-07']);
+      expect(await prisma.integration_message.count({ where: { target_id: ledger.inventory_transaction_id } })).toBe(0);
+      expect(await stockAt(movingAt, line.lotId, 'IN_TRANSIT')).toBe(before.moving - 2);
+      // 남은 4(10 − 받은 4 − 되돌린 2)보다 많이는 못 한다.
+      expect((await resolve(await issueBody(id, 5), 400)).body.errors[0]).toMatchObject({ field: 'qty', code: 'RANGE' });
+    });
+
+    it('⭐ 원래 위치를 쓸 수 없으면 보낸 창고의 적치 대기로 되돌린다', async () => {
+      const id = await ship('Y', 3);
+      const body = await issueBody(id, 3);
+      const source = await prisma.goods_issue_line.findUniqueOrThrow({ where: { goods_issue_line_id: body.documentLineId } });
+      await prisma.location.update({ where: { location_id: source.source_location_id }, data: { is_active: false } });
+      try {
+        await resolve(body, 201);
+      } finally {
+        await prisma.location.update({ where: { location_id: source.source_location_id }, data: { is_active: true } });
+      }
+      const staging = await fx.systemLocation(w.MAT.warehouseId, 'PUTAWAY_STAGING');
+      expect(await stockAt(staging, Number(source.lot_id), 'AVAILABLE')).toBe(3);
+      expect(await lineOf(id)).toEqual([]);
+    });
+
+    it('취소한 수령은 받은 양에 넣지 않고, 결재를 기다리는 양은 다시 처리할 수 없다', async () => {
+      const id = await ship('X', 3);
+      const receiptId = await receive(id, 3);
+      const receipt = await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: receiptId } });
+      await request(app.getHttpServer())
+        .post(`/api/logistics/shopfloor-receipts/${receiptId}:cancel`)
+        .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
+        .send({ versionNo: receipt.version_no, cancelReason: '잘못 받음' })
+        .expect(200);
+      const body = await issueBody(id, 3);
+      await prisma.in_transit_resolution.create({
+        data: { goods_issue_line_id: body.documentLineId, resolution_code: 'RETURN_TO_SENDER', qty: 1, reason: `${PREFIX} 대기`, status_code: 'PENDING_APPROVAL' },
+      });
+      expect((await resolve(body, 400)).body.errors[0]).toMatchObject({ field: 'qty', code: 'RANGE' });
+      await resolve({ ...body, qty: 2 }, 201);
+      await prisma.in_transit_resolution.deleteMany({ where: { reason: `${PREFIX} 대기` } });
+    });
+
+    it('⭐ 재고 이동 줄도 되돌린다 — 부분 도착 뒤 남은 양을 다 되돌리면 목록에서 빠진다', async () => {
+      const back = await transfer(w.PROD, w.MAT, 'Y', 4);
+      await arrive(back.id, back.lineId, 1);
+      const [line] = await lineOf(back.id);
+      await resolve({ documentTypeCode: 'STOCK_TRANSFER', documentLineId: back.lineId, versionNo: line.versionNo, resolutionCode: 'RETURN_TO_SENDER', qty: 3 }, 201);
+      expect(await lineOf(back.id)).toEqual([]);
+    });
+
+    it('남은 양보다 많으면 400 RANGE · 버전이 다르면 409 · 쓰기 전 출고는 400 STATE_LOCKED · 없는 줄은 404 · LOST 는 아직 400', async () => {
+      const id = await ship('Z', 5);
+      const body = await issueBody(id, 6);
+      expect((await resolve(body, 400)).body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE' })]);
+      await resolve({ ...body, qty: 1, versionNo: body.versionNo + 1 }, 409);
+      await resolve({ ...body, documentLineId: 2 ** 40 }, 404);
+      expect((await resolve({ ...body, qty: 1, resolutionCode: 'LOST' }, 400)).body.errors[0]).toMatchObject({ field: 'resolutionCode' });
+
+      await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: false } });
+      const old = await ship('Z', 1);
+      await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: true } });
+      const oldLine = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: old } });
+      const oldIssue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: old } });
+      expect((await resolve({ ...body, qty: 1, documentLineId: Number(oldLine.goods_issue_line_id), versionNo: oldIssue.version_no }, 400)).body.errors[0])
+        .toMatchObject({ code: 'STATE_LOCKED' });
+    });
+
+    it('처리 뒤에도 받을 창고 · 품목별 이동 중 합은 재고 조회의 inTransitQty 와 같다', async () => {
+      const items = (await list({ size: 200 })).items;
+      for (const [warehouse, item] of [[w.PROD, 'X'], [w.PROD, 'Y'], [w.MAT, 'Y']] as const) {
+        const summed = items.filter((l) => l.toWarehouseId === Number(warehouse.warehouseId) && l.itemId === Number(fx.items[item]))
+          .reduce((sum, l) => sum + l.inTransitQty, 0);
+        const balance = await request(app.getHttpServer())
+          .get(`/api/inventory/balances?warehouseId=${warehouse.warehouseId}&itemId=${fx.items[item]}`)
+          .set('Cookie', fx.cookie).expect(200);
+        expect([item, summed]).toEqual([item, balance.body.summary.inTransitQty]);
+      }
+    });
   });
 });
