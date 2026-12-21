@@ -222,7 +222,7 @@ export class ReplenishmentArrivalService {
       Prisma.sql`r.request_type_code = 'REPLENISHMENT'`,
       Prisma.sql`gi.status_code = 'POSTED'`,
       Prisma.sql`w.plant_id = ${plantId}`,
-      Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id)`,
+      Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id AND s.status_code <> 'CANCELLED')`,
     ];
     const warehouseId = num(query.productionWarehouseId);
     if (warehouseId !== undefined) parts.push(Prisma.sql`w.warehouse_id = ${BigInt(warehouseId)}`);

@@ -1,0 +1,115 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { assertUpdated } from '../../common/optimistic-lock';
+import { InventoryPostingService } from '../../core/inventory-posting';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ShopfloorReceiptQueryService } from './shopfloor-receipt-query.service';
+import { ShopfloorReceiptDetail } from './shopfloor-receipt-view';
+
+export interface ShopfloorReceiptCancel {
+  versionNo: number;
+  cancelReason: string;
+}
+
+const CANCELLED = 'CANCELLED';
+const PUTAWAY_PENDING = 'PENDING';
+
+const locked = (message: string): ContractException =>
+  new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);
+
+/**
+ * 생산창고 입고(수령) 취소 — 받은 양을 다시 이동 중으로 돌리고 출고를 다시 받을 수 있게 한다(사용자 결정 2026-12-20).
+ * 수령 뒤 그 LOT 이 수령 위치에서 움직였으면 막는다. 켜기 전 출고의 수령은 재고를 옮기지 않았으므로 전표만 취소한다.
+ */
+@Injectable()
+export class ShopfloorReceiptCancelService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly posting: InventoryPostingService,
+    private readonly queries: ShopfloorReceiptQueryService,
+  ) {}
+
+  async cancel(id: number, body: ShopfloorReceiptCancel, appUserId: number): Promise<ShopfloorReceiptDetail> {
+    await this.prisma.$transaction(async (tx) => {
+      const [row] = await tx.$queryRaw<{ status_code: string; version_no: number }[]>`
+        SELECT status_code, version_no FROM logistics.shopfloor_receipt WHERE shopfloor_receipt_id = ${id} FOR UPDATE`;
+      if (row === undefined) throw new NotFoundException('없는 생산창고 입고입니다.');
+      if (row.status_code === CANCELLED) throw locked('이미 취소한 수령입니다.');
+      if (row.version_no !== body.versionNo) assertUpdated(0);
+
+      const lines = await tx.shopfloor_receipt_line.findMany({
+        where: { shopfloor_receipt_id: id },
+        select: {
+          inventory_transaction_line: { select: { inventory_transaction_line_id: true, inventory_transaction_id: true, business_date: true } },
+          putaway_task: { select: { status_code: true } },
+          lot: { select: { lot_no: true } },
+        },
+      });
+      const putAway = lines.filter((line) => line.putaway_task.some((task) => ![PUTAWAY_PENDING, CANCELLED].includes(task.status_code)));
+      if (putAway.length > 0) throw locked(`적치를 마친 수령은 취소할 수 없습니다. LOT: ${lotNos(putAway)}`);
+
+      const ledger = lines.flatMap((line) => (line.inventory_transaction_line === null ? [] : [line.inventory_transaction_line]));
+      if (ledger.length > 0) {
+        const moved = await movedLots(tx, ledger.map((line) => line.inventory_transaction_line_id));
+        if (moved.length > 0) throw locked(`수령 뒤 옮기거나 쓴 LOT 이 있어 취소할 수 없습니다. LOT: ${moved.join(', ')}`);
+        await this.posting.reverse(tx, {
+          inventoryTransactionId: ledger[0].inventory_transaction_id,
+          // 수령 원장의 업무일이다 — `:cancel` 이 업무일을 받지 않는다(C-8 · 문서 취소와 같다).
+          businessDate: ledger[0].business_date.toISOString().slice(0, 10),
+          occurredAt: new Date(),
+          createdBy: appUserId,
+        });
+      }
+
+      await tx.putaway_task.updateMany({
+        where: { shopfloor_receipt_line: { shopfloor_receipt_id: id }, status_code: PUTAWAY_PENDING },
+        data: { status_code: CANCELLED, updated_by: BigInt(appUserId), version_no: { increment: 1 } },
+      });
+      await tx.shopfloor_receipt.update({
+        where: { shopfloor_receipt_id: id },
+        data: {
+          status_code: CANCELLED, cancelled_at: new Date(), cancelled_by: BigInt(appUserId), cancel_reason: body.cancelReason,
+          updated_by: BigInt(appUserId), version_no: { increment: 1 },
+        },
+      });
+    });
+    return this.queries.get(id);
+  }
+}
+
+function lotNos(lines: { lot: { lot_no: string } }[]): string {
+  return [...new Set(lines.map((line) => line.lot.lot_no))].join(', ');
+}
+
+/**
+ * 받은 재고가 수령 자리를 떠났는가 — 수령 뒤 그 LOT 이 수령 위치에서 빠진 원장(투입·출고·이관·이동·조정·실사)이 있거나,
+ * 그 자리의 가용(피킹·예약·보류 뒤)이 받은 양보다 적으면 그 LOT 이다.
+ */
+async function movedLots(tx: Prisma.TransactionClient, ledgerLineIds: bigint[]): Promise<string[]> {
+  const rows = await tx.$queryRaw<{ lot_no: string }[]>`
+    WITH received AS (
+      SELECT * FROM inventory.inventory_transaction_line WHERE inventory_transaction_line_id = ANY(${ledgerLineIds}::bigint[])
+    ), need AS (
+      SELECT to_warehouse_id, to_location_id, item_id, lot_id, to_quality_status_code, to_inventory_status_code,
+             ownership_type_code, owner_partner_id, sum(qty) AS qty
+        FROM received GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+    )
+    SELECT DISTINCT l.lot_no FROM (
+      SELECT r.lot_id FROM received r
+        JOIN inventory.inventory_transaction_line x
+          ON x.lot_id = r.lot_id AND x.from_location_id = r.to_location_id
+         AND x.inventory_transaction_line_id > r.inventory_transaction_line_id
+      UNION
+      SELECT n.lot_id FROM need n
+        LEFT JOIN inventory.inventory_balance b
+          ON b.warehouse_id = n.to_warehouse_id AND b.location_id = n.to_location_id AND b.item_id = n.item_id
+         AND b.lot_id = n.lot_id AND b.quality_status_code = n.to_quality_status_code
+         AND b.inventory_status_code = n.to_inventory_status_code AND b.ownership_type_code = n.ownership_type_code
+         AND b.owner_partner_id IS NOT DISTINCT FROM n.owner_partner_id
+       WHERE coalesce(b.available_qty, 0) < n.qty
+    ) m JOIN trace.lot l ON l.lot_id = m.lot_id
+     ORDER BY l.lot_no`;
+  return rows.map((row) => row.lot_no);
+}

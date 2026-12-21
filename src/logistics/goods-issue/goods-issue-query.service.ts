@@ -48,7 +48,7 @@ const SUPPLIER_DESTINATION_TYPES = ['PARTNER', 'DISPOSAL_SITE'];
 const AWAITING_SHOPFLOOR_RECEIPT: Prisma.goods_issueWhereInput = {
   source_document_type_code: 'PICKING_ORDER',
   status_code: 'POSTED',
-  shopfloor_receipt: { none: {} },
+  shopfloor_receipt: { none: { status_code: { not: 'CANCELLED' } } },
 };
 
 /** 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표. `lotId` 축과 겹치지 않게 AND 로 묶는다. */
