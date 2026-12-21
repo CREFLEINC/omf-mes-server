@@ -6026,6 +6026,12 @@
          "type": "string"
         },
         "x-internal-note": "본문 필드로 내리지 않는 이유는 공유계약 A-4 이고, 전송 자체는 B-1(낙관적 잠금) 구현에 필요하다."
+       },
+       "Cache-Control": {
+        "description": "private, no-store — 진행(progress)의 양품 누계는 실적을 세어 내므로 ETag(version_no)가 그대로여도 바뀐다. 그래서 If-None-Match 가 와도 304 로 답하지 않고 늘 지금 본문을 보낸다(현장 2026-12-21 POP-ASM-002 · 클라이언트 #2460)",
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
