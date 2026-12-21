@@ -1112,6 +1112,128 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(lotIds).not.toContain(Number(undone));
     });
 
+    describe('소포장 빼기 :unpick-lots — 잘못 집은 것을 출고 전에 바로잡는다 (사용자 결정 2026-12-21 · R2)', () => {
+      function unpick(orderId: bigint, lineId: bigint, lotIds: bigint[], key: string = randomUUID()): request.Test {
+        return request(app.getHttpServer())
+          .post(`/api/logistics/picking-orders/${String(orderId)}/lines/${String(lineId)}:unpick-lots`)
+          .set('Cookie', cookie).set('Idempotency-Key', key).set('X-Worker-No', `${PREFIX}-WK`)
+          .send({ lotIds: lotIds.map(Number), businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT });
+      }
+      const linePicked = async (lineId: bigint): Promise<number> =>
+        (await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: lineId } })).picked_qty.toNumber();
+      const boxAtSource = async (): Promise<{ onHand: number; picked: number }> => bagAtSource(ids.lot);
+      const merges = (lotId: bigint) => prisma.inventory_transaction_line.count({
+        where: { lot_id: lotId, inventory_transaction: { transaction_type_code: 'LOT_MERGE' } },
+      });
+
+      it('소포장을 빼면 원래 LOT 으로 합쳐지고(같은 위치 · LOT_MERGE 원장) 소포장은 폐번되며, 줄의 집은 양이 그만큼 준다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [first, , third] = await pickBags(line, [30, 30, 30]);
+        const [picked, box] = [await linePicked(line), await boxAtSource()];
+
+        const res = await unpick(order, line, [third]).expect(200);
+
+        expect(res.body.pickedQty).toBe(picked - 30);
+        expect(res.body.pickedLots.map((lot: { lotId: number }) => lot.lotId)).not.toContain(Number(third));
+        expect(res.body.pickedLots.map((lot: { lotId: number }) => lot.lotId)).toContain(Number(first));
+        expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: third } })).lifecycle_status_code).toBe('VOIDED');
+        expect(await bagAtSource(third)).toEqual({ onHand: 0, picked: 0 });
+        expect(await boxAtSource()).toEqual({ onHand: box.onHand + 30, picked: box.picked });
+        expect(await merges(third)).toBe(1);
+      });
+
+      it('나누지 않고 집은 LOT 을 빼면 집힘만 풀리고 줄의 집은 양이 0 이 될 수 있다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [picked, box] = [await linePicked(line), await boxAtSource()];
+
+        const res = await unpick(order, line, [ids.lot]).expect(200);
+
+        expect(res.body.pickedQty).toBe(0);
+        expect(await boxAtSource()).toEqual({ onHand: box.onHand, picked: box.picked - picked });
+      });
+
+      it('다른 소포장이 이미 출고됐어도 남은 소포장은 뺄 수 있다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [first, second, third] = await pickBags(line, [30, 30, 30]);
+        await issueLots(order, [{ pickingLineId: line, lotId: first, qty: 30 }]).expect(201);
+        const picked = await linePicked(line);
+
+        const res = await unpick(order, line, [second]).expect(200);
+
+        expect(res.body.pickedQty).toBe(picked - 30);
+        const lots = res.body.pickedLots as { lotId: number; issuedQty: number }[];
+        expect(lots.filter((lot) => lot.lotId !== Number(ids.lot)).map((lot) => [lot.lotId, lot.issuedQty]))
+          .toEqual([[Number(first), 30], [Number(third), 0]]);
+      });
+
+      it('이 줄에서 집은 LOT 이 아니면 400 — 소포장이 집은 양을 모두 덮은 줄의 원래 LOT 도 같다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const picked = await linePicked(line);
+        await pickBags(line, [30, 30, picked - 60]);
+
+        const res = await unpick(order, line, [ids.lot]).expect(400);
+
+        expect(res.body.errors).toEqual([expect.objectContaining({ field: 'lotIds[0]', code: 'INVALID', message: '이 줄에서 집은 자재가 아닙니다. 라벨을 다시 확인하세요.' })]);
+        expect(await linePicked(line)).toBe(picked);
+      });
+
+      it('출고한 소포장 · 확정 전 출고에 든 소포장은 409', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [first, second] = await pickBags(line, [30, 30, 30]);
+        await issueLots(order, [{ pickingLineId: line, lotId: first, qty: 30 }]).expect(201);
+        await issueLots(order, [{ pickingLineId: line, lotId: second, qty: 30 }]).send({ postImmediately: false }).expect(201);
+
+        const issued = await unpick(order, line, [first]).expect(409);
+        const registered = await unpick(order, line, [second]).expect(409);
+
+        expect(JSON.stringify(issued.body)).toContain('이미 출고한 자재는 뺄 수 없습니다.');
+        expect(JSON.stringify(registered.body)).toContain('확정 전 출고에 들어 있는 자재는 뺄 수 없습니다.');
+        expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: second } })).lifecycle_status_code).not.toBe('VOIDED');
+      });
+
+      it('닫힌 피킹 지시 · 생산 창고 W/O 출고 지시서는 409', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [bag] = await pickBags(line, [30]);
+
+        await prisma.picking_order.update({ where: { picking_order_id: order }, data: { whole_lot: true } });
+        const whole = await unpick(order, line, [bag]).expect(409);
+        await prisma.picking_order.update({ where: { picking_order_id: order }, data: { whole_lot: false, status_code: 'COMPLETED' } });
+        const closed = await unpick(order, line, [bag]).expect(409);
+
+        expect(JSON.stringify(whole.body)).toContain('집기 취소로 빼세요.');
+        expect(JSON.stringify(closed.body)).toContain('완료되거나 취소된 피킹 지시는 변경할 수 없습니다.');
+        expect(await merges(bag)).toBe(0);
+      });
+
+      it('같은 요청을 다시 보내면 같은 응답이고 두 번 합치지 않는다 — 새 요청이면 이미 뺀 소포장이라 400', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        const [bag] = await pickBags(line, [30, 30]);
+        const key = randomUUID();
+
+        const once = await unpick(order, line, [bag], key).expect(200);
+        const again = await unpick(order, line, [bag], key).expect(200);
+
+        expect(again.body).toEqual(once.body);
+        expect(await merges(bag)).toBe(1);
+        await unpick(order, line, [bag]).expect(400);
+      });
+
+      it('소포장을 나눈 줄을 :pick 으로 줄이면 400 — 소포장 빼기를 쓴다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(90);
+        await pickBags(line, [30, 30]);
+        const picked = await linePicked(line);
+
+        const res = await request(app.getHttpServer())
+          .post(`/api/logistics/picking-orders/${String(order)}/lines/${String(line)}:pick`)
+          .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+          .send({ pickedQty: picked - 30, businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT })
+          .expect(400);
+
+        expect(res.body.errors).toEqual([expect.objectContaining({ field: 'pickedQty', code: 'INVALID' })]);
+        expect(await linePicked(line)).toBe(picked);
+      });
+    });
+
     it('봉지 없이 집은 라인은 지금처럼 출고 때 나눈다', async () => {
       const { order, lines: [line] } = await releaseAndPick(100);
 
