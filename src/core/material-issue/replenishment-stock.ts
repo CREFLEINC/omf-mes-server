@@ -7,7 +7,8 @@ import { ACTIVE_REQUEST_STATUSES, availableQty, pairKey, plannedLines, sumPlanne
  * - 가용: 피킹이 집을 수 있는 잔액(적치 대기 위치 포함)
  * - 출고 예정: 그 생산 창고가 출발지인 활성 요청 줄의 미피킹 양(003)
  * - 쓸 수 있는 양 = 가용 − 출고 예정(음수일 수 있다)
- * - 진행 중 보충: 그 생산 창고로 들어오는 활성·닫히지 않은 창고 보충 요청 줄의 미출고 합
+ * - 진행 중 보충: 그 생산 창고로 들어오는 활성·닫히지 않은 창고 보충 요청 줄의 미출고 합 + 그 생산 창고로 오는 이동 중(보냈고 아직 받지 않은 양)
+ *   — 이동 중으로 출고하면 요청은 출고된 것으로 줄지만 재고는 아직 가용이 아니다. 빼면 같은 양을 다시 보충한다(사용자 결정 2026-12-21).
  */
 
 const ZERO = new Prisma.Decimal(0);
@@ -21,7 +22,7 @@ export interface ReplenishmentStock {
   inProgressRequestCount: number;
 }
 
-/** (생산 창고, 품목) 쌍마다. 질의 수는 쌍 수와 상관없이 셋이다. */
+/** (생산 창고, 품목) 쌍마다. 질의 수는 쌍 수와 상관없이 넷이다. */
 export async function replenishmentStock(
   db: Prisma.TransactionClient,
   pairs: readonly { warehouseId: bigint; itemId: bigint }[],
@@ -30,7 +31,7 @@ export async function replenishmentStock(
   if (pairs.length === 0) return result;
   const warehouseIds = [...new Set(pairs.map((p) => p.warehouseId))];
   const itemIds = [...new Set(pairs.map((p) => p.itemId))];
-  const [available, planned, incoming] = await Promise.all([
+  const [available, planned, incoming, inTransit] = await Promise.all([
     availableQty(db, warehouseIds, itemIds),
     plannedLines(db, { warehouseIds, itemIds }).then(sumPlanned),
     db.material_issue_request_line.findMany({
@@ -51,6 +52,11 @@ export async function replenishmentStock(
         material_issue_request: { select: { location: { select: { warehouse_id: true } } } },
       },
     }),
+    db.inventory_balance.groupBy({
+      by: ['warehouse_id', 'item_id'],
+      where: { warehouse_id: { in: warehouseIds }, item_id: { in: itemIds }, inventory_status_code: 'IN_TRANSIT' },
+      _sum: { on_hand_qty: true },
+    }),
   ]);
   const inProgress = new Map<string, { qty: Prisma.Decimal; requests: Set<bigint> }>();
   for (const line of incoming) {
@@ -61,6 +67,7 @@ export async function replenishmentStock(
     cur.requests.add(line.material_issue_request_id);
     inProgress.set(key, { qty: cur.qty.plus(Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), ZERO)), requests: cur.requests });
   }
+  const onTheWay = new Map(inTransit.map((row) => [pairKey(row.warehouse_id, row.item_id), row._sum.on_hand_qty ?? ZERO]));
   for (const { warehouseId, itemId } of pairs) {
     const key = pairKey(warehouseId, itemId);
     const avail = available.get(key) ?? ZERO;
@@ -70,7 +77,7 @@ export async function replenishmentStock(
       availableQty: avail,
       plannedQty: plan,
       usableQty: avail.minus(plan),
-      inProgressQty: incomingPair?.qty ?? ZERO,
+      inProgressQty: (incomingPair?.qty ?? ZERO).plus(onTheWay.get(key) ?? ZERO),
       inProgressRequestCount: incomingPair?.requests.size ?? 0,
     });
   }
