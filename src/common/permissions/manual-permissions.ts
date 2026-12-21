@@ -539,6 +539,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // `M-01-08` 자재 출고 피킹 — `M-01-08` §5-8 의 액션 [피킹] — 요구서 §3 이 하위 자원 액션을
   // 안 적어 도출되지 않는다.
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick': ['M-01-08'],
+  // 피킹 봉지 빼기(사용자 결정 2026-12-21) — 같은 PDA 피킹 화면에서 봉지 수를 줄인다.
+  'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['M-01-08'],
   // 생산창고 출고(피처 021 · PDA M-01-16 · omf-all-around#374) — 통째 지시서는 그 화면만 집고 완료한다(FR-019).
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['M-01-16'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['M-01-16'],

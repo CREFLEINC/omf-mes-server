@@ -2637,7 +2637,7 @@
      "logistics"
     ],
     "summary": "출고 등록",
-    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다.",
+    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -6451,7 +6451,7 @@
      "logistics"
     ],
     "summary": "라인 피킹",
-    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3",
+    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3 피킹 때 봉지 분할: 자재(MATERIAL) LOT 이면 늘어난 양을 봉지 LOT 으로 나눈다. 규칙은 출고 분할과 같다 — 소포장 크기는 LOT 의 봉지 크기, 없으면 품목 기본 크기이고, 크기가 기본 단위 1개면 소포장이 없는 것으로 본다. 소포장이 있으면 소포장 크기 조각들 + 나머지 한 조각, 없으면 늘어난 양 그대로 한 조각이다. 그 LOT 재고를 모두 집는 경우(남는 양 0)도 나누지만, LOT 전체가 소포장 하나 이하이거나 소포장이 없으면 나누지 않고 그 LOT 그대로 집힌다. 봉지 LOT 은 원천 PICKING_SPLIT(원천 id = 피킹 라인)이고, 분할 원장(LOT_SPLIT · 업무일·시각은 본문 businessDate·occurredAt)으로 같은 위치에서 원래 LOT → 봉지 LOT 으로 재고를 옮긴 뒤 봉지에 집힘을 건다. 봉지는 가용 0 이라 다른 피킹이 못 집고, 위치 재고 합은 그대로다. 라인 lotId 는 원래 LOT 그대로이고 봉지는 응답 pickedLots 에 실린다. 줄이기는 :unpick-lots 로 한다 — 집은 LOT 이 pickedLots 에 있는 라인에서 pickedQty 를 줄이면 400 이다. 출고 전에 피킹 지시가 닫히면(요청 취소·마감·W/O 취소·계획 밀기) 집었지만 안 낸 양의 집힘을 풀고, 봉지 LOT 은 합치지 않고 선반 재고로 남는다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R1·R5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -16190,7 +16190,7 @@
      "logistics"
     ],
     "summary": "분할 LOT 라벨 목록",
-    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐 LOT(labelQtyChanged · omf-all-around#458)도 재고가 남아 있으면 미발행이다. labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289)",
+    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐 LOT(labelQtyChanged · omf-all-around#458)도 재고가 남아 있으면 미발행이다. labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289) 피킹 때 나눈 봉지(원천 PICKING_SPLIT)도 분할 줄이다 — 출고 전부터 올라오고 goodsIssue 는 출고 전 null 이다. 봉지를 빼면(:unpick-lots) 그 봉지 줄은 빠지고, 원래 LOT 의 잔량 줄은 바뀐 남은 양으로 다시 미발행이 된다(마지막 분할·뺀 시각 중 늦은 것보다 마지막 라벨이 앞서면 미발행). PRINTED 의 기간은 출고 전 봉지면 분할일로 본다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4",
     "parameters": [
      {
       "name": "plantId",
@@ -16210,6 +16210,15 @@
        "format": "int64"
       },
       "description": "출고 창고 — 분할을 만든 출고(goodsIssue)의 출발 창고로 거른다. unprintedCount 도 같은 조건으로 센다. ⭐ 창고가 지정된 POP 단말이 부르면 이 질의가 없어도 서버가 단말 창고로 거른다(다른 물류 목록의 단말 범위와 같다) — 질의가 단말 창고와 다르면 빈 목록이다. 근거: 클라이언트 E2E 점검 26(2026-12-15 사용자 승인)"
+     },
+     {
+      "name": "pickingOrderId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "피킹 지시로 거른다 — 그 지시에서 난 분할 줄과 잔량 줄. unprintedCount 도 같은 조건으로 센다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)"
      },
      {
       "name": "labelState",
@@ -20429,6 +20438,114 @@
      }
     }
    }
+  },
+  "/logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    },
+    {
+     "name": "pickingLineId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "피킹 봉지 빼기",
+    "description": "라인에서 아직 출고하지 않은 집은 LOT 을 뺀다(봉지 수 줄이기). 피킹 때 나눈 봉지(pickedLots 의 splitFromLot 이 있는 것)는 재고를 원래 LOT 으로 합치고(같은 위치 · 원장 LOT_SPLIT), 봉지 LOT 은 폐번(lifecycleStatusCode VOIDED)이 되어 다시 쓸 수 없다 — pickedLots 와 분할 LOT 라벨 목록에서 빠지고, 원래 LOT 의 잔량 라벨은 다시 발행 대기가 된다. 나누지 않고 그대로 집힌 LOT(splitFromLot null)은 집힘만 푼다. 라인 pickedQty 는 뺀 양만큼 줄고 0 이 될 수 있다. 라인의 다른 봉지가 이미 출고됐어도 남은 봉지는 뺄 수 있다. 400 INVALID — 이 라인의 pickedLots 가 아닌 LOT. 409 STATE_LOCKED — 출고한 LOT · 등록만 된 출고 줄이 가리키는 LOT · 완료되거나 취소된 피킹 지시 · 통째 지시서(:unpick-lot 을 쓴다). 근거: M-01-08 · 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R2",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersionOptional"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingLineLotUnpick"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "뺌. 라인을 되돌린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingLine"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌(다시 읽어 오면 풀린다) 또는 code=STATE_LOCKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     }
+    },
+    "x-internal-note": "오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9)."
+   }
   }
  },
  "components": {
@@ -22800,7 +22917,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "이 라인이 부분 출고로 분할 LOT 을 만들었으면 원래 LOT. 아니면 null(전량 출고, 돌아온 분할 LOT 을 다시 전량 출고한 라인 포함).",
+      "description": "이 라인이 부분 출고로 분할 LOT 을 만들었으면 원래 LOT. 아니면 null(전량 출고, 돌아온 분할 LOT 을 다시 전량 출고한 라인 포함). 피킹 때 나눈 봉지를 낸 줄도 원래 LOT 이다(사용자 결정 2026-12-21).",
       "example": 1001
      },
      "splitFromLotNo": {
@@ -22892,7 +23009,8 @@
       "x-source-column": "lot_id",
       "type": "integer",
       "format": "int64",
-      "example": 1001
+      "example": 1001,
+      "description": "낼 LOT. 피킹 지시 출고(PICKING_ORDER)에서 라인의 pickedLots 에 봉지가 있으면 봉지 LOT 을 하나씩 낸다 — 스캔한 봉지만, issueQty 는 봉지 수량 전량(봉지를 나눠 낼 수 없다). 봉지를 한 번에 모두 낼 필요는 없다(부피 큰 자재는 여러 번에 나눠 낸다). 400 — 그 라인의 봉지가 아님 · 이미 나간 봉지 · 봉지가 있는 라인을 원래 LOT 으로 냄. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)"
      },
      "issueQty": {
       "x-source-column": "issue_qty",
@@ -28900,6 +29018,20 @@
       "type": "boolean",
       "description": "통째 지시서 상세에만 — 그 LOT 을 지금 이 생산 창고에서 집을 수 있는가(이 지시서가 집은 줄은 참). 거짓이면 다른 W/O 로 나갔거나 다른 지시서가 집었거나 보류 등으로 막힌 LOT 이다 — PDA 가 추천 목록에서 숨긴다. 근거: omf-all-around#469",
       "example": true
+     },
+     "pickedLots": {
+      "type": "array",
+      "readOnly": true,
+      "items": {
+       "$ref": "#/components/schemas/PickedLot"
+      },
+      "description": "이 라인이 집은 LOT 들 — PDA 봉지 확인 화면이 스캔한 라벨과 맞춰 본다. 뺀 봉지(:unpick-lots)는 없다. 집은 것이 없으면 빈 배열. 출고 확정은 이 중 스캔한 것만 낸다(여러 번에 나눠 낸다). 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R3"
+     },
+     "lotRemainingQty": {
+      "type": "number",
+      "readOnly": true,
+      "description": "라인 lotId(원래 상자 LOT)가 라인 위치에 남긴 양 — 보유 − 집힘. 봉지를 꺼내고 상자에 남아 선반에 둘 양이다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R3",
+      "example": 75
      }
     },
     "x-internal-note": "held·holdReasonCode 는 trace.lot_hold 를 라인에 실어 내리는 파생 필드다 — 화면이 별도 호출로 세지 않게 한다(공유계약 B-4 와 같은 원리)."
@@ -35458,7 +35590,7 @@
        "SPLIT",
        "REMAINING_PARENT"
       ],
-      "description": "SPLIT = 부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT) · REMAINING_PARENT = 직속 분할 자식이 난 LOT 중 첫 자재 LOT 라벨이 마지막 분할보다 앞선 것(남은 수량으로 다시 찍어야 한다). 라벨을 찍은 분할 LOT 이 다시 부분 출고되면 REMAINING_PARENT 로 바뀐다. REMAINING_PARENT 의 splitAt·goodsIssue 는 마지막 분할의 것이고 destination 은 null 이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 FAILED) 이고 재고가 남아 있음. 근거: omf-all-around#407"
+      "description": "SPLIT = 부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT) · REMAINING_PARENT = 직속 분할 자식이 난 LOT 중 첫 자재 LOT 라벨이 마지막 분할보다 앞선 것(남은 수량으로 다시 찍어야 한다). 라벨을 찍은 분할 LOT 이 다시 부분 출고되면 REMAINING_PARENT 로 바뀐다. REMAINING_PARENT 의 splitAt·goodsIssue 는 마지막 분할의 것이고 destination 은 null 이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 FAILED) 이고 재고가 남아 있음. 근거: omf-all-around#407 SPLIT 에는 피킹 때 나눈 봉지(원천 PICKING_SPLIT)도 든다 — 잔량 줄의 「마지막 분할」은 두 원천을 함께 본다(사용자 결정 2026-12-21)."
      },
      "lotId": {
       "type": "integer",
@@ -35506,7 +35638,7 @@
      },
      "qty": {
       "type": "number",
-      "description": "라벨 수량. 반납 줄(production.material_return_line)이 없는 LOT 은 initial_qty − 부분 출고로 떼어 낸 직속 분할 자식 수량(omf-all-around#407 — 분할 LOT 이면 분할 수량, 남은 원래 LOT 이면 남은 수량). 반납 입고된 LOT 은 실물 — 지금 재고(그 LOT 재고 잔액 위치 합) > 0 이면 그 값, 아니면 가장 최근 반납 줄의 반납 수량(예 출고 300 → 반납 40 이면 40). 자재 LOT 라벨 렌디션도 같은 수량을 찍는다. 근거: 피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정 · 재고 조정·실사로 반영된 증감(POSTED 조정 줄 adjustment_qty 합)을 더한다 — 반납 입고된 LOT 은 실물 재고에 이미 들어 있어 더하지 않는다. 근거: omf-all-around#458"
+      "description": "라벨 수량. 반납 줄(production.material_return_line)이 없는 LOT 은 initial_qty − 부분 출고로 떼어 낸 직속 분할 자식 수량(omf-all-around#407 — 분할 LOT 이면 분할 수량, 남은 원래 LOT 이면 남은 수량). 반납 입고된 LOT 은 실물 — 지금 재고(그 LOT 재고 잔액 위치 합) > 0 이면 그 값, 아니면 가장 최근 반납 줄의 반납 수량(예 출고 300 → 반납 40 이면 40). 자재 LOT 라벨 렌디션도 같은 수량을 찍는다. 근거: 피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정 · 재고 조정·실사로 반영된 증감(POSTED 조정 줄 adjustment_qty 합)을 더한다 — 반납 입고된 LOT 은 실물 재고에 이미 들어 있어 더하지 않는다. 근거: omf-all-around#458 떼어 낸 직속 분할 자식에는 피킹 때 나눈 봉지도 들고, 뺀 봉지(폐번)는 빠진다(사용자 결정 2026-12-21)."
      },
      "labelQtyChanged": {
       "type": "boolean",
@@ -35559,10 +35691,13 @@
      "splitAt": {
       "type": "string",
       "format": "date-time",
-      "description": "분할 시각(출고 occurredAt)"
+      "description": "분할 시각 — 출고 분할은 출고 occurredAt, 피킹 때 나눈 봉지는 피킹 occurredAt"
      },
      "goodsIssue": {
-      "type": "object",
+      "type": [
+       "object",
+       "null"
+      ],
       "required": [
        "goodsIssueId",
        "goodsIssueNo",
@@ -35584,7 +35719,8 @@
        "lineNo": {
         "type": "integer"
        }
-      }
+      },
+      "description": "분할을 만든 출고. 피킹 때 나눈 봉지는 출고 전 null, 출고 뒤엔 그 봉지를 낸 출고다. 잔량 줄은 마지막 분할이 피킹 때 난 것이면 null(사용자 결정 2026-12-21)"
      },
      "destination": {
       "type": [
@@ -35669,7 +35805,63 @@
         "type": "string"
        }
       },
-      "description": "출고 창고 — goodsIssue 의 출발 창고. REMAINING_PARENT 줄은 마지막 분할 출고의 것. 근거: 클라이언트 E2E 점검 26(2026-12-15 사용자 승인)"
+      "description": "출고 창고 — goodsIssue 의 출발 창고. REMAINING_PARENT 줄은 마지막 분할 출고의 것. 근거: 클라이언트 E2E 점검 26(2026-12-15 사용자 승인) 피킹 때 나눈 봉지는 피킹 지시의 창고다(사용자 결정 2026-12-21)."
+     },
+     "pickingOrder": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "pickingOrderId",
+       "pickingOrderNo",
+       "pickingLineId",
+       "lineNo"
+      ],
+      "properties": {
+       "pickingOrderId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "pickingOrderNo": {
+        "type": "string"
+       },
+       "pickingLineId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "lineNo": {
+        "type": "integer"
+       }
+      },
+      "description": "분할이 난 피킹 지시·라인 — 피킹 때 나눈 봉지는 그 라인, 출고 분할은 출고 줄의 피킹 라인(없으면 null). 잔량 줄은 마지막 분할의 것. 라벨 화면이 피킹 지시로 묶는다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4"
+     },
+     "location": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "locationId",
+       "locationCode",
+       "aliasName"
+      ],
+      "properties": {
+       "locationId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "locationCode": {
+        "type": "string"
+       },
+       "aliasName": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "라벨에 크게 찍는 자재창고 위치. 잔량 줄 = 원래 LOT 재고가 남은 위치(둘 이상이면 마지막 분할이 난 위치) · 분할 줄 = 출고 전 봉지가 있는 위치, 출고 뒤엔 null. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4"
      }
     }
    },
@@ -40233,6 +40425,112 @@
      "requestedItemCount": {
       "type": "integer",
       "description": "요청한 자재 줄 수"
+     }
+    }
+   },
+   "PickingLineLotUnpick": {
+    "type": "object",
+    "required": [
+     "lotIds",
+     "businessDate",
+     "occurredAt"
+    ],
+    "description": "라인에서 뺄 집은 LOT — pickedLots 중 아직 출고하지 않은 것. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
+    "properties": {
+     "lotIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "PDA 에서 아직 스캔하지 않은 봉지 중 고른 것. 나누지 않고 그대로 집힌 라인 LOT 도 넣을 수 있다."
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "합침 원장의 업무일. 근거: 공유계약 C-8",
+      "example": "2026-12-21"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "근거: 공유계약 C-1",
+      "example": "2026-12-21T09:12:00+07:00"
+     }
+    }
+   },
+   "PickedLot": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "lotNo",
+     "qty",
+     "issuedQty",
+     "splitFromLot",
+     "locationId",
+     "locationCode",
+     "locationAliasName"
+    ],
+    "description": "피킹 라인이 집은 LOT 하나 — 피킹 때 나눈 봉지, 또는 나누지 않고 그대로 집힌 라인 LOT. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1002
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "040101-00022S|25|260731|100019|0001-S1"
+     },
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "이 라인이 이 LOT 으로 집은 양(봉지면 봉지 수량)",
+      "example": 25
+     },
+     "issuedQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "그중 전기된 미취소 출고 양(PickingLine.issuedQty 와 같은 기준). qty − issuedQty > 0 이면 아직 낼 LOT 이다",
+      "example": 0
+     },
+     "splitFromLot": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "lotId",
+       "lotNo"
+      ],
+      "properties": {
+       "lotId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "lotNo": {
+        "type": "string"
+       }
+      },
+      "description": "봉지면 원래 LOT(라인 lotId), 나누지 않고 그대로 집혔으면 null"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string",
+      "example": "A-01-03"
+     },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     }
    }
