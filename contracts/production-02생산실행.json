@@ -7547,7 +7547,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목 — 받는 W/O BOM 신재의 재생재(신재 코드 + S)는 받는다(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId) · 넘김: 불량·보류·검사 대기 등 정상이 아닌 LOT(STATE_LOCKED field lotId 「불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.」 · 사용자 결정 2026-12-21 — 현장 반납·폐기는 그대로 받는다) · 폐기 사유 코드: 폐기가 아닌데 보냄·POP 폐기에 없음(「폐기 사유를 고르세요」)·SCRAP_REASON 밖(field reasonCode)",
+      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목 — 받는 W/O BOM 신재의 재생재(신재 코드 + S)는 받는다(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId) · 넘김: 불량·보류·검사 대기 등 정상이 아닌 LOT(STATE_LOCKED field lotId 「불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.」 · 사용자 결정 2026-12-21 — 현장 반납·폐기는 그대로 받는다) · 폐기 사유 코드: 폐기가 아닌데 보냄·POP 폐기에 없음(「폐기 사유를 고르세요」)·SCRAP_REASON 밖(field reasonCode) · 채움: 불량·보류·검사 대기 등 정상이 아닌 LOT(STATE_LOCKED field lotId 「불량·보류·검사 대기 중인 LOT 으로는 채울 수 없습니다. 정상 LOT 을 고르세요.」 · 사용자 결정 2026-12-21)",
       "content": {
        "application/json": {
         "schema": {
@@ -7587,7 +7587,7 @@
       }
      },
      "409": {
-      "description": "QTY_EXCEEDED(meta.availableQty) · ALREADY_CONFIRMED · NOT_SHORT · STOCK_UNCONFIRMED(meta.availableQty) · ALREADY_TRANSFERRED(그 LOT 을 이미 넘겼다)",
+      "description": "QTY_EXCEEDED(meta.availableQty — 채움은 그 품목의 지금 모자란 양(−diffQty)이 상한이다 「모자란 양보다 많이 채울 수 없습니다 (가능 n)」 · 앞서 채운 양은 실제 소모에 이미 들어 있다 · 재고 미확인 채움도 같다 · 사용자 결정 2026-12-21) · ALREADY_CONFIRMED · NOT_SHORT · STOCK_UNCONFIRMED(meta.availableQty) · ALREADY_TRANSFERRED(그 LOT 을 이미 넘겼다)",
       "content": {
        "application/json": {
         "schema": {
@@ -7699,7 +7699,7 @@
       }
      },
      "409": {
-      "description": "줄마다 POST …/close-adjustments 의 409 와 같다(NOT_SHORT · STOCK_UNCONFIRMED meta.availableQty · ALREADY_CONFIRMED) — meta.itemIndex 가 몇 번째 줄인지(0부터)",
+      "description": "줄마다 POST …/close-adjustments 의 409 와 같다(NOT_SHORT · QTY_EXCEEDED meta.availableQty — 앞 줄 채움을 뺀 모자란 양이 상한 · STOCK_UNCONFIRMED meta.availableQty · ALREADY_CONFIRMED) — meta.itemIndex 가 몇 번째 줄인지(0부터)",
       "content": {
        "application/json": {
         "schema": {
@@ -18890,7 +18890,7 @@
     "properties": {
      "fills": {
       "type": "array",
-      "description": "채움 제안 — 판정이 SHORTAGE 이고 모자란 양(−diffQty)이 toleranceQty 를 넘는 품목만. 이 W/O 로 출고된 같은 품목 LOT 중 가용 재고가 있는 것을 늦게 출고된 것부터 모자란 양만큼 나눠 담는다(LOT 마다 가용 합까지 · 줄일 행은 등록 때 생산 창고 행 먼저). 그래도 모자란 몫은 가장 늦게 출고된 LOT 의 stockUnconfirmed=true 한 줄이다(재고를 줄이지 않고 기록만 남는 채움 — 화면은 기본으로 고르지 않는다). 출고된 같은 품목 LOT 이 없으면 줄이 없다",
+      "description": "채움 제안 — 판정이 SHORTAGE 이고 모자란 양(−diffQty)이 toleranceQty 를 넘는 품목만. 이 W/O 로 출고된 같은 품목 LOT 중 가용 재고가 있는 것을 늦게 출고된 것부터 모자란 양만큼 나눠 담는다(LOT 마다 가용 합까지 · 줄일 행은 등록 때 생산 창고 행 먼저). 그래도 모자란 몫은 가장 늦게 출고된 LOT 의 stockUnconfirmed=true 한 줄이다(재고를 줄이지 않고 기록만 남는 채움 — 화면은 기본으로 고르지 않는다). 출고된 같은 품목 LOT 이 없으면 줄이 없다. 불량·보류·검사 대기 등 정상이 아닌 LOT 은 후보에서 빠진다 — 재고 미확인 한 줄도 정상 LOT 가운데 가장 늦게 출고된 것이다(사용자 결정 2026-12-21)",
       "items": {
        "type": "object",
        "required": [
