@@ -73,6 +73,8 @@ export interface PickingPlanInput {
   wholeLot?: boolean;
   /** 후보에서 뺄 LOT — 통째 완료의 다시 배정이 다른 지시서가 집은 LOT 을 뺀다(피처 021 FR-013). */
   excludeLotIds?: readonly bigint[];
+  /** 이 지시서의 줄은 잡아 둔 양으로 세지 않는다 — 통째 완료 미리보기·위치 안내가 자기 지시서를 다시 배정한다. */
+  ownPickingOrderId?: bigint;
 }
 
 export async function planPicking(
@@ -122,28 +124,60 @@ export async function allocateStock(
       select: { item_id: true },
     }),
   ]);
+  const held = await openPlannedQty(db, [...new Set(balances.flatMap((row) => (row.lot_id === null ? [] : [row.lot_id])))], input.ownPickingOrderId);
 
   return allocatePicking(
     input.demands,
-    balances.flatMap((row) =>
-      row.lot_id === null || row.lot === null || row.available_qty === null
-        ? []
-        : [
-            {
-              warehouseId: row.warehouse_id,
-              locationId: row.location_id,
-              lotId: row.lot_id,
-              itemId: row.item_id,
-              uomId: row.uom_id,
-              availableQty: row.available_qty,
-              expiryDate: row.lot.expiry_date,
-              lotCreatedAt: row.lot.created_at,
-            },
-          ],
-    ),
+    balances.flatMap((row) => {
+      if (row.lot_id === null || row.lot === null || row.available_qty === null) return [];
+      // 같은 (LOT, 위치, 단위)의 잔액 행이 여럿이면(품질 칸이 다른 행) 앞 행부터 깎는다.
+      const key = slotKey(row.lot_id, row.location_id, row.uom_id);
+      const hold = Prisma.Decimal.min(held.get(key) ?? ZERO, row.available_qty);
+      if (hold.gt(0)) held.set(key, (held.get(key) as Prisma.Decimal).minus(hold));
+      const availableQty = row.available_qty.minus(hold);
+      if (availableQty.lte(0)) return [];
+      return [{
+        warehouseId: row.warehouse_id,
+        locationId: row.location_id,
+        lotId: row.lot_id,
+        itemId: row.item_id,
+        uomId: row.uom_id,
+        availableQty,
+        expiryDate: row.lot.expiry_date,
+        lotCreatedAt: row.lot.created_at,
+      }];
+    }),
     new Set(fefoItems.map((row) => row.item_id)),
     { wholeLot: input.wholeLot === true },
   );
+}
+
+const ZERO = new Prisma.Decimal(0);
+const slotKey = (lotId: bigint, locationId: bigint, uomId: bigint): string => `${lotId}:${locationId}:${uomId}`;
+
+/**
+ * 열린 피킹 지시가 (LOT, 위치, 단위)에 배정하고 아직 집지 않은 양 — 배정은 예약을 걸지 않아(ⓑ) 가용에 잡히지 않는다.
+ * 빼지 않으면 두 지시가 같은 LOT 을 받아 늦게 집는 쪽이 재고 부족에 막힌다(사용자 결정 2026-12-21).
+ * 집은 양은 이미 가용에서 빠졌으므로 줄마다 「계획 − 집은 양」만 센다(더 집은 줄은 0 — 다른 줄의 몫을 깎지 않는다).
+ * 닫힌 지시는 계획을 집은 양으로 줄이거나(취소) 끝났으므로 열린(REGISTERED) 지시만 본다.
+ */
+async function openPlannedQty(db: Prisma.TransactionClient, lotIds: readonly bigint[], ownPickingOrderId?: bigint): Promise<Map<string, Prisma.Decimal>> {
+  const held = new Map<string, Prisma.Decimal>();
+  if (lotIds.length === 0) return held;
+  const lines = await db.picking_line.findMany({
+    where: {
+      lot_id: { in: [...lotIds] }, picking_order: { status_code: PICKING_REGISTERED },
+      ...(ownPickingOrderId === undefined ? {} : { picking_order_id: { not: ownPickingOrderId } }),
+    },
+    select: { lot_id: true, location_id: true, uom_id: true, planned_qty: true, picked_qty: true },
+  });
+  for (const line of lines) {
+    const open = line.planned_qty.minus(line.picked_qty);
+    if (open.lte(0)) continue;
+    const key = slotKey(line.lot_id, line.location_id, line.uom_id);
+    held.set(key, (held.get(key) ?? ZERO).plus(open));
+  }
+  return held;
 }
 
 /**

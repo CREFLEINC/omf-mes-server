@@ -215,4 +215,23 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     const bad = await planned({ includeUnplanned: true }).expect(400);
     expect(bad.body.errors).toContainEqual(expect.objectContaining({ code: 'REQUIRED' }));
   });
+
+  it('배정은 열린 피킹 지시가 LOT 에 잡아 두고 아직 집지 않은 양을 빼고 센다 — 두 요청이 한 LOT 을 넘치게 받지 않는다(사용자 결정 2026-12-21)', async () => {
+    const shelf = await fx.warehouse(fx.ids.p1, 'MAT4', 'MATERIAL');
+    const older = await fx.stock(shelf, 'Y', 100, '2026-09-01T00:00:00Z');
+    const newer = await fx.stock(shelf, 'Y', 100, '2026-09-02T00:00:00Z');
+    const ask = async (qty: number) => {
+      const made = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty, source: shelf.warehouseId }] }).expect(201);
+      const id = BigInt(made.body.requests[0].materialIssueRequestId);
+      const [order] = await fx.pickings(id);
+      return { id, lines: [...order.picking_line].sort((x, y) => x.line_no - y.line_no).map((l) => [l.lot_id, l.planned_qty.toNumber()]) };
+    };
+    const a = await ask(30);
+    expect(a.lines).toEqual([[older, 30]]);
+    // 집은 30 은 이미 가용에서 빠졌다 — A 의 계획을 한 번 더 빼면 B 가 older 40 · newer 40 을 받는다.
+    await fx.pick(a.id, 30);
+    expect((await ask(80)).lines).toEqual([[older, 70], [newer, 10]]);
+    // B 가 older 70 을 잡았다 — 빼지 않으면 C 도 older 를 받아 늦게 집는 쪽이 재고 부족에 막힌다.
+    expect((await ask(20)).lines).toEqual([[newer, 20]]);
+  });
 });
