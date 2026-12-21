@@ -18,6 +18,8 @@ export const POLICY_CODES = [
   'FIFO_ENFORCEMENT_LEVEL',
   'WEEKLY_WORKING_DAYS',
   'REPLENISHMENT_RUN_TIME',
+  // 보충 출고를 이동 중 재고로 다룰지 — 공장마다 켠다(사용자 결정 2026-12-21).
+  'REPLENISHMENT_IN_TRANSIT',
   'AUTO_ROUTING_PROCESS',
   'BACKFLUSH_WAREHOUSE',
   // 피처 017 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감. 기본 2, 0 = 끔.
@@ -37,6 +39,7 @@ const VALUE_SLOT: Record<PolicyCode, 'boolean' | 'numeric' | 'text'> = {
   FIFO_ENFORCEMENT_LEVEL: 'text',
   WEEKLY_WORKING_DAYS: 'numeric',
   REPLENISHMENT_RUN_TIME: 'text',
+  REPLENISHMENT_IN_TRANSIT: 'boolean',
   AUTO_ROUTING_PROCESS: 'text',
   BACKFLUSH_WAREHOUSE: 'text',
   WORK_ORDER_AUTO_FINALIZE_DAYS: 'numeric',
@@ -58,6 +61,7 @@ const PLANT_ONLY_CODES: PolicyCode[] = [
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
   'WEEKLY_WORKING_DAYS',
   'REPLENISHMENT_RUN_TIME',
+  'REPLENISHMENT_IN_TRANSIT',
   'AUTO_ROUTING_PROCESS',
   'BACKFLUSH_WAREHOUSE',
 ];
@@ -66,7 +70,7 @@ const PLANT_ONLY_CODES: PolicyCode[] = [
  * `W-05-01`(운영 정책) 밖에서 그 코드 «하나만» 읽고 쓰는 화면. 그 화면 권한으로는 다른 코드를 못 쓴다 —
  * 게이트는 오퍼레이션 단위라 코드까지는 못 가른다.
  */
-const CODE_SCREENS: Partial<Record<PolicyCode, string>> = { WEEKLY_WORKING_DAYS: 'W-CO-15', REPLENISHMENT_RUN_TIME: 'W-02-12' };
+const CODE_SCREENS: Partial<Record<PolicyCode, string>> = { WEEKLY_WORKING_DAYS: 'W-CO-15', REPLENISHMENT_RUN_TIME: 'W-02-12', REPLENISHMENT_IN_TRANSIT: 'W-02-12' };
 const POLICY_SCREEN = 'W-05-01';
 
 /**

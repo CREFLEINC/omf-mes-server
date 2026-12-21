@@ -10408,7 +10408,7 @@
      "integration"
     ],
     "summary": "ERP 로 보내는 내용",
-    "description": "송신 메시지 한 건이 ERP 로 보내는(보낸) 값과 자재별 줄. 생산입고(IF-WO-CLOSE-SEND)와 자재 소모(IF-OTHER-ISSUE-SEND)만 다룬다. 조회만 하며 보내지 않는다 — ERP 보내기를 꺼 둔 서버에서도 보인다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
+    "description": "송신 메시지 한 건이 ERP 로 보내는(보낸) 값과 자재별 줄. 생산입고(IF-WO-CLOSE-SEND) · 자재 소모(IF-OTHER-ISSUE-SEND) · 자재 창고 ↔ 생산 창고 이동의 하루 합산(IF-MAT-MOVE-SEND 중 대상 MOVE_DAY)만 다룬다. 하루 합산은 공장 · 수령 업무일 · 보낸 창고 · 받은 창고마다 메시지 하나이고 줄은 품목마다다 — 그 안의 수령 전표는 …/move-receipts. 실패한 날짜는 그 메시지를 :retry 로 다시 보낸다(근거: 이동 중 재고 · ERP 이동 하루 합산(사용자 결정 2026-12-21)). 조회만 하며 보내지 않는다 — ERP 보내기를 꺼 둔 서버에서도 보인다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
     "security": [
      {
       "omfSession": []
@@ -10426,7 +10426,84 @@
       }
      },
      "400": {
-      "description": "생산입고 · 자재 소모 송신이 아니다",
+      "description": "생산입고 · 자재 소모 · 이동 하루 합산 송신이 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 연계 메시지",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/integration/messages/{integrationMessageId}/move-receipts": {
+   "parameters": [
+    {
+     "name": "integrationMessageId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "이동 하루 합산에 든 수령 전표",
+    "description": "자재 창고 ↔ 생산 창고 이동 하루 합산 메시지(IF-MAT-MOVE-SEND 중 대상 MOVE_DAY) 하나에 합쳐진 수령 전표. 보낸 뒤 취소한 수령은 isCancellation 으로 다음 회차 메시지에 실린다. 근거: 이동 중 재고 · ERP 이동 하루 합산(사용자 결정 2026-12-21)",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "수령 전표",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoveReceiptList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "이동 하루 합산 메시지가 아니다",
       "content": {
        "application/json": {
         "schema": {
@@ -26763,21 +26840,21 @@
        "string",
        "null"
       ],
-      "description": "ERP 수불유형(I01 생산 소모 등). 자재 소모에만 있다"
+      "description": "ERP 수불유형(I01 생산 소모 · T02 자재 창고 → 생산 창고 · T01 생산 창고 → 자재 창고). 자재 소모와 이동 하루 합산에 있다"
      },
      "storageLocationCodes": {
       "type": "array",
       "items": {
        "type": "string"
       },
-      "description": "창고 코드(ERP SL_CD) — 생산입고는 ERP W/O 의 입고 창고, 자재 소모는 나간 창고"
+      "description": "창고 코드(ERP SL_CD) — 생산입고는 ERP W/O 의 입고 창고, 자재 소모와 이동 하루 합산은 나간 창고"
      },
      "reportDate": {
       "type": [
        "string",
        "null"
       ],
-      "description": "실적일 · 출고일(공장 현지)",
+      "description": "실적일 · 출고일(공장 현지) · 이동 하루 합산은 수령 업무일",
       "format": "date"
      },
      "lineCount": {
@@ -26842,8 +26919,105 @@
      "storageLocationCode": {
       "type": "string",
       "description": "나간 창고(ERP SL_CD)"
+     },
+     "toStorageLocationCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "받은 창고(ERP TO_SL_CD). 이동 하루 합산에만 있고 그 밖은 null. 근거: 이동 중 재고 · ERP 이동 하루 합산(사용자 결정 2026-12-21)"
      }
     }
+   },
+   "MoveReceipt": {
+    "type": "object",
+    "required": [
+     "documentTypeCode",
+     "documentId",
+     "documentNo",
+     "sourceDocumentNo",
+     "businessDate",
+     "receivedAt",
+     "itemCode",
+     "itemName",
+     "qty",
+     "uomCode",
+     "isCancellation"
+    ],
+    "properties": {
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "SHOPFLOOR_RECEIPT",
+       "STOCK_TRANSFER"
+      ],
+      "description": "SHOPFLOOR_RECEIPT 생산창고 입고(보충 출고 수령) · STOCK_TRANSFER 재고 이동 도착(반납)",
+      "x-no-code-key": "전표 유형 판별자"
+     },
+     "documentId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "수령 전표 id 또는 재고 이동 id"
+     },
+     "documentNo": {
+      "type": "string",
+      "description": "수령 번호 또는 재고 이동 번호"
+     },
+     "sourceDocumentNo": {
+      "type": "string",
+      "description": "보낸 전표 번호 — 출고 번호 또는 재고 이동 번호"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "수령 업무일"
+     },
+     "receivedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "받은 일시"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "qty": {
+      "type": "number",
+      "description": "받은 수량(품목 기본단위)"
+     },
+     "uomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 기본단위"
+     },
+     "isCancellation": {
+      "type": "boolean",
+      "description": "이미 보낸 수령을 취소해 이 메시지에 취소 행으로 실렸다"
+     }
+    },
+    "description": "이동 하루 합산 메시지에 든 수령 한 줄. 근거: 이동 중 재고 · ERP 이동 하루 합산(사용자 결정 2026-12-21)"
+   },
+   "MoveReceiptList": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MoveReceipt"
+      }
+     }
+    },
+    "description": "수령 업무일 · 받은 일시 순"
    },
    "IntegrationMessageDetail": {
     "description": "W-06-10 §4-C 상세 패널 전용 — 목록(IntegrationMessage)에 payload 를 싣지 않는다. payload 는 거래처·단가·수량 등 대외비를 담을 수 있어 노출 범위가 확정되지 않았고, 권한이 없으면 이 응답 자체가 403 이다",

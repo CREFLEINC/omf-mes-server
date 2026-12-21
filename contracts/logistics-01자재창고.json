@@ -714,7 +714,7 @@
      "inventory"
     ],
     "summary": "재고 잔액 조회",
-    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다",
+    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다 ⭐ 이동 중(IN_TRANSIT) 잔액은 보유·가용 합계에 넣지 않고 inTransitQty 로 따로 싣는다 — 도착 창고 재고로 세지 않는다. includeZero 가 아니면 보유 0 이어도 이동 중이 있는 줄은 싣는다. 보낸 창고·전표로 찾으려면 GET /inventory/in-transit. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "parameters": [
      {
       "name": "warehouseId",
@@ -8895,7 +8895,7 @@
      "logistics"
     ],
     "summary": "도착 확정",
-    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6",
+    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -19471,6 +19471,333 @@
      }
     }
    }
+  },
+  "/logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel": {
+   "parameters": [
+    {
+     "name": "shopfloorReceiptId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "생산창고 입고(수령) 취소",
+    "description": "받은 양을 다시 이동 중(IN_TRANSIT)으로 돌린다. 출고는 다시 수령할 수 있게 된다. 받은 LOT 이 수령 뒤 쓰였거나(투입·출고·이관) 다른 위치로 옮겨졌거나 조정·실사로 바뀌었으면 409 STATE_LOCKED — 메시지에 LOT 번호를 싣는다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)의 수령은 재고를 옮기지 않았으므로 전표만 취소한다. 이미 취소한 수령은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. ERP 하루 합산에 아직 안 들어간 수령은 합계에서 빠지고, 이미 보낸 수령은 다음 회차에 취소 행으로 나간다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShopfloorReceiptCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소된 수령",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ShopfloorReceiptDetailResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패(cancelReason 비었음 등)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 수령",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌(conflictCause — 다시 읽으면 풀림) 또는 상태 잠김(errors[].code=STATE_LOCKED — 이미 취소 · 받은 LOT 이 그 뒤 움직임)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/ConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/warehouse-movements/differences:resolve": {
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "남은 이동 중 수량 처리",
+    "description": "보충 출고(GOODS_ISSUE)와 재고 이동(STOCK_TRANSFER) 줄의 남은 이동 중 수량을 처리한다. LOST(파손·분실)는 재고 조정과 같은 결재를 올리고, 결재가 끝나면 이동 중에서 뺀다 — 결재를 기다리는 양은 다시 처리할 수 없다. ERP 에는 보낸 창고의 기타출고로 나간다. RETURN_TO_SENDER(보낸 창고에 남아 있음)는 바로 보낸 LOT 의 원래 위치로 되돌린다. 그 위치가 삭제·사용 중지면 보낸 창고의 적치 대기로 되돌린다. ERP 로는 보내지 않는다. qty 가 남은 이동 중 수량(결재 대기 뺌)보다 크면 400 RANGE. 이동 중 재고를 쓰기 전 확정한 보충 출고는 400 STATE_LOCKED. versionNo(출고 또는 재고 이동 헤더)가 다르면 409 저장 충돌. 재고 이동 도착 뒤 남은 양도 재고 조정이 아니라 이것으로 처리한다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MovementDifferenceResolve"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "처리됨(LOST 는 결재 상신됨)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MovementDifferenceResolved"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 수량 초과(RANGE) · 적용 전 출고(STATE_LOCKED)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 전표 줄",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌(conflictCause — 다시 읽으면 풀림)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/in-transit": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "이동 중 재고 목록",
+    "description": "보낸 창고에서는 빠졌고 받을 창고는 아직 받지 않은 양을 전표 줄마다 보인다 — 보충 출고(자재 창고 → 생산 창고), 생산 창고 → 자재 창고 반납, 그 밖의 재고 이동. 남은 양이 0 인 줄은 싣지 않는다. 재고 조회(GET /inventory/balances)의 inTransitQty 와 같은 양을 전표로 푼 것이다. 권한 W-02-12 · W-01-07. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "fromWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "보낸 창고"
+     },
+     {
+      "name": "toWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "받을 창고"
+     },
+     {
+      "name": "documentNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "출고 번호 또는 재고 이동 번호(앞부분 일치)"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "lotId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록 — 보낸 업무일이 이른 줄부터",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InTransitPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12 · W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -24261,7 +24588,8 @@
      "pickedQty",
      "blockedQty",
      "availableQty",
-     "uomId"
+     "uomId",
+     "inTransitQty"
     ],
     "description": "재고 잔액 한 줄. 읽기 전용이다 — 잔액을 직접 쓰는 경로를 두지 않고 원장이 움직이면 서버가 파생한다. groupBy 로 접은 축은 비워서 내린다. 다만 소유 구분은 어떤 축에서도 합치지 않는다 — 자사 재고와 고객 지급품을 더하면 오독이다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
     "properties": {
@@ -24540,6 +24868,11 @@
        "null"
       ],
       "description": "inboundLotId 의 입하 LOT 번호 — 없으면 null. groupBy=LOT 줄에만 싣는다"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "readOnly": true,
+      "description": "이동 중 수량 — IN_TRANSIT 잔액의 보유 합. 보유·가용·묶인 수량에는 넣지 않는다. 행 하나(groupBy 없음)가 IN_TRANSIT 이면 onHandQty 는 0 이고 이 값만 있다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
      }
     },
     "x-internal-note": "available_qty 는 GENERATED STORED 다 — 공유계약 L-2. 소유 축을 합치지 않는 규칙은 L-7. heldLotCount 는 B-4 와 같은 원리로 서버가 센다."
@@ -24552,7 +24885,8 @@
      "onHandQty",
      "availableQty",
      "blockedQty",
-     "asOf"
+     "asOf",
+     "inTransitQty"
     ],
     "description": "필터 조건 전체의 집계다 — 목록 한 쪽의 합이 아니다. 근거: W-01-07 §3·§5-1 · 공유계약 L-1",
     "properties": {
@@ -24586,6 +24920,10 @@
       "format": "date-time",
       "description": "서버 집계 기준 시각 — 화면이 「기준 HH:MM」 으로 보인다. 브라우저 수신 시각이 아니다. 근거: W-01-07 §3·§5-3 · 공유계약 L-5",
       "example": "2026-08-05T09:12:00+09:00"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "이동 중 합계. 보유 합계에 넣지 않는다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
      }
     },
     "x-internal-note": "목록과 같은 트랜잭션에서 낸다 — 아니면 기준 시각을 나눠 표시해야 한다(L-1 단서). InventoryCountSummary 와 같은 형태다."
@@ -29489,9 +29827,14 @@
      "workOrderId",
      "destinationLocationId",
      "receivedAt",
-     "statusCode"
+     "statusCode",
+     "versionNo",
+     "stockPosted",
+     "cancelledAt",
+     "cancelledByName",
+     "cancelReason"
     ],
-    "description": "생산창고 입고. 근거: M-01-09",
+    "description": "생산창고 입고. 근거: M-01-09 이동 중 재고를 쓰는 공장(운영 정책 REPLENISHMENT_IN_TRANSIT)에서는 받은 양만 이동 중에서 생산 창고 재고로 옮긴다. 덜 받은 양은 이동 중에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다. 상태는 등록(REGISTERED) · 취소완료(CANCELLED). 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "properties": {
      "shopfloorReceiptId": {
       "x-source-column": "shopfloor_receipt_id",
@@ -29569,6 +29912,38 @@
        "format": "int64"
       },
       "description": "확정 응답(POST /shopfloor-receipts · …/arrivals/{goodsIssueId}:receive)에만 — 창고 보충 수령이 나뉜 생산 창고의 적치 대기로 들어와 받은 줄마다 만든 적치 지시. 그 밖에는 빈 배열. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
+     },
+     "versionNo": {
+      "x-source-column": "version_no",
+      "type": "integer",
+      "description": "취소에 보낸다"
+     },
+     "stockPosted": {
+      "type": "boolean",
+      "description": "이 수령이 이동 중(IN_TRANSIT)에서 받은 양을 생산 창고 재고로 옮겼는가. 이동 중 재고를 쓰기 전 확정한 출고의 수령은 false — 출고 확정 때 이미 생산 창고 재고에 들어갔다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+     },
+     "cancelledAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "취소 일시. 취소 안 했으면 null"
+     },
+     "cancelledByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "취소한 사용자 이름"
+     },
+     "cancelReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 500,
+      "description": "취소 사유"
      }
     }
    },
@@ -38177,6 +38552,263 @@
       }
      }
     ]
+   },
+   "ShopfloorReceiptCancel": {
+    "type": "object",
+    "required": [
+     "versionNo",
+     "cancelReason"
+    ],
+    "properties": {
+     "versionNo": {
+      "type": "integer",
+      "description": "수령 상세의 versionNo"
+     },
+     "cancelReason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "취소 사유"
+     }
+    },
+    "description": "근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "MovementDifferenceResolve": {
+    "type": "object",
+    "required": [
+     "documentTypeCode",
+     "documentLineId",
+     "versionNo",
+     "resolutionCode",
+     "qty",
+     "reason"
+    ],
+    "properties": {
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "GOODS_ISSUE",
+       "STOCK_TRANSFER"
+      ],
+      "description": "보충 출고 또는 재고 이동",
+      "x-no-code-key": "전표 유형 판별자 — 이 경로가 받는 둘로 닫았다"
+     },
+     "documentLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "출고 줄(goodsIssueLineId) 또는 재고 이동 줄(stockTransferLineId)"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "출고 또는 재고 이동 헤더의 versionNo"
+     },
+     "resolutionCode": {
+      "type": "string",
+      "enum": [
+       "LOST",
+       "RETURN_TO_SENDER"
+      ],
+      "description": "LOST 파손·분실 · RETURN_TO_SENDER 보낸 창고로 되돌림",
+      "x-no-code-key": "서버 동작을 가르는 값이라 공통코드가 아니다"
+     },
+     "qty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "처리할 수량(품목 기본단위)"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "처리 사유"
+     }
+    },
+    "description": "근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "MovementDifferenceResolved": {
+    "type": "object",
+    "required": [
+     "resolutionId",
+     "approvalRequestNo"
+    ],
+    "properties": {
+     "resolutionId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "처리 기록 id"
+     },
+     "approvalRequestNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "LOST 면 상신한 결재 번호. RETURN_TO_SENDER 는 null"
+     }
+    },
+    "description": "근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "InTransitLine": {
+    "type": "object",
+    "required": [
+     "documentTypeCode",
+     "documentId",
+     "documentLineId",
+     "documentNo",
+     "directionCode",
+     "businessDate",
+     "sentAt",
+     "fromWarehouseId",
+     "fromWarehouseCode",
+     "fromWarehouseName",
+     "toWarehouseId",
+     "toWarehouseCode",
+     "toWarehouseName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "lotId",
+     "lotNo",
+     "uomCode",
+     "sentQty",
+     "receivedQty",
+     "inTransitQty",
+     "pendingResolutionQty",
+     "lateDays",
+     "versionNo"
+    ],
+    "properties": {
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "GOODS_ISSUE",
+       "STOCK_TRANSFER"
+      ],
+      "x-no-code-key": "전표 유형 판별자"
+     },
+     "documentId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "출고 또는 재고 이동 id"
+     },
+     "documentLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "출고 줄 또는 재고 이동 줄 id — 남은 양 처리에 보낸다"
+     },
+     "documentNo": {
+      "type": "string",
+      "description": "출고 번호 또는 재고 이동 번호"
+     },
+     "directionCode": {
+      "type": "string",
+      "enum": [
+       "ISSUE",
+       "RETURN",
+       "TRANSFER"
+      ],
+      "description": "ISSUE 자재 창고 → 생산 창고 · RETURN 생산 창고 → 자재 창고 · TRANSFER 그 밖의 창고 간 이동",
+      "x-no-code-key": "창고 유형으로 셈하는 값"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "보낸(출고 확정·반출) 업무일"
+     },
+     "sentAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "보낸 일시"
+     },
+     "fromWarehouseId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "보낸 창고"
+     },
+     "fromWarehouseCode": {
+      "type": "string"
+     },
+     "fromWarehouseName": {
+      "type": "string"
+     },
+     "toWarehouseId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "받을 창고"
+     },
+     "toWarehouseCode": {
+      "type": "string"
+     },
+     "toWarehouseName": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "품목 기본단위"
+     },
+     "sentQty": {
+      "type": "number",
+      "description": "보낸 수량"
+     },
+     "receivedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "받은 수량. 아직 수령 전이면 null"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "남은 이동 중 수량 = 보낸 − 받은 − 처리한"
+     },
+     "pendingResolutionQty": {
+      "type": "number",
+      "description": "파손·분실 결재를 기다리는 양. 이 양은 다시 처리할 수 없다"
+     },
+     "lateDays": {
+      "type": "integer",
+      "description": "지연 근무일 수. 보낸 업무일 다음 근무일이 지나도 받지 않았으면 그 뒤로 센 근무일, 아니면 0"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "출고 또는 재고 이동 헤더의 versionNo — 남은 양 처리에 보낸다"
+     }
+    },
+    "description": "근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+   },
+   "InTransitPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InTransitLine"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     }
+    }
    }
   },
   "securitySchemes": {
