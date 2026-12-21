@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { demoteDefault, rethrowDuplicate } from './item-production-line.service';
 
 /** 계약 `ItemProductionLineImportLineInput` — 칸은 모두 비울 수 있다. 빈 필수 칸은 줄 오류, 빈 선택 칸은 「고치지 않음」이다. */
 export interface LinkImportLineInput {
@@ -61,6 +62,21 @@ export class ItemProductionLineImportService {
 
   async validate(input: LinkImportInput): Promise<LinkImportView> {
     return viewOf((await check(this.prisma, input)).map((line) => line.view));
+  }
+
+  /** 오류 없는 줄만 파일 순서대로 넣거나 고친다 — 같은 품목의 기본은 뒤 줄이 앞 기본을 내린다(등록·수정 API 와 같다). */
+  async create(input: LinkImportInput, actor: number, tx: Db): Promise<LinkImportView> {
+    const plantId = BigInt(input.plantId);
+    const lines: LinkImportLineView[] = [];
+    for (const { view, write } of await check(tx, input)) {
+      if (write === null) {
+        lines.push(view);
+        continue;
+      }
+      const id = await upsert(tx, plantId, write, BigInt(actor)).catch(rethrowDuplicate);
+      lines.push({ ...view, itemProductionLineId: Number(id) });
+    }
+    return viewOf(lines);
   }
 }
 
@@ -127,6 +143,33 @@ async function check(db: Db, input: LinkImportInput): Promise<CheckedLine[]> {
     };
     return { view, write: ok ? { itemId: item.item_id, lineId, input: line } : null };
   });
+}
+
+async function upsert(tx: Db, plantId: bigint, { itemId, lineId, input }: Write, actor: bigint): Promise<bigint> {
+  const current = await tx.item_production_line.findUnique({
+    where: { plant_id_item_id_production_line_id: { plant_id: plantId, item_id: itemId, production_line_id: lineId } },
+  });
+  const becomesDefault = (input.isDefault ?? current?.is_default ?? false) && (input.isActive ?? current?.is_active ?? true);
+  if (becomesDefault) await demoteDefault(tx, plantId, itemId, current?.item_production_line_id ?? null);
+  const data = {
+    ...(input.isDefault == null ? {} : { is_default: input.isDefault }),
+    ...(input.priorityNo == null ? {} : { priority_no: input.priorityNo }),
+    ...(input.isActive == null ? {} : { is_active: input.isActive }),
+    ...(textOf(input.remarks) === null ? {} : { remarks: textOf(input.remarks) }),
+    updated_by: actor,
+  };
+  if (current !== null) {
+    await tx.item_production_line.update({
+      where: { item_production_line_id: current.item_production_line_id },
+      data: { ...data, version_no: { increment: 1 } },
+    });
+    return current.item_production_line_id;
+  }
+  const created = await tx.item_production_line.create({
+    data: { plant_id: plantId, item_id: itemId, production_line_id: lineId, ...data, created_by: actor },
+    select: { item_production_line_id: true },
+  });
+  return created.item_production_line_id;
 }
 
 function viewOf(lines: LinkImportLineView[]): LinkImportView {

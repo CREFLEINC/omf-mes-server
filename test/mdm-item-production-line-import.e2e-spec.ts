@@ -92,6 +92,29 @@ describe('품목-생산라인 연결 엑셀 일괄 (e2e)', () => {
     ]);
   });
 
+  it('⭐ 등록은 오류 없는 줄만 넣고, 이미 있는 연결은 고치고, 기본으로 적으면 앞 기본을 내린다', async () => {
+    const response = await send('', [
+      { lineCode: code('OP2'), itemCode: code('A'), isDefault: true, remarks: '고객 목록' },
+      { lineCode: code('OP1'), itemCode: code('A'), priorityNo: 5 },
+      { lineCode: code('OP9'), itemCode: code('B') },
+      { lineCode: code('OP1'), itemCode: code('B') },
+    ]).expect(200);
+    expect(contractValidator(CONTRACT, 'POST /mdm/item-production-line-imports')(response.body)).toBe(true);
+    expect(summary(response.body.lines)).toEqual([['CREATE', []], ['UPDATE', []], [null, ['lineCode:INVALID']], ['CREATE', []]]);
+    expect(response.body.lines.map((line: ResultLine) => line.itemProductionLineId !== null)).toEqual([true, true, false, true]);
+
+    const rows = await prisma.item_production_line.findMany({
+      where: { item: { item_code: { startsWith: PREFIX } } },
+      select: { item: { select: { item_code: true } }, production_line: { select: { line_code: true } }, is_default: true, priority_no: true, remarks: true },
+      orderBy: { item_production_line_id: 'asc' },
+    });
+    expect(rows.map((row) => [row.item.item_code, row.production_line.line_code, row.is_default, row.priority_no, row.remarks])).toEqual([
+      [code('A'), code('OP1'), false, 5, null],
+      [code('A'), code('OP2'), true, 100, '고객 목록'],
+      [code('B'), code('OP1'), false, 100, null],
+    ]);
+  });
+
   it('⛔ 권한이 없으면 검사도 403 이다', async () => {
     const noPerm = await traceLogin(app, prisma, NOPERM_ID, []);
     await request(app.getHttpServer()).post(`${PATH}:validate`).set('Cookie', noPerm)
@@ -100,7 +123,7 @@ describe('품목-생산라인 연결 엑셀 일괄 (e2e)', () => {
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
-  function send(suffix: ':validate', lines: Record<string, unknown>[]) {
+  function send(suffix: '' | ':validate', lines: Record<string, unknown>[]) {
     return request(app.getHttpServer()).post(`${PATH}${suffix}`).set('Cookie', cookie).set('Idempotency-Key', randomUUID())
       .send({ plantId: Number(plantId), lines });
   }

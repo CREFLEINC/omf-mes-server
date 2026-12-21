@@ -165,7 +165,7 @@ export class ItemProductionLineService {
  * ⛔ 같은 공장·품목을 먼저 잠근다. 두 요청이 동시에 기본을 세우면 서로 상대가 막 넣은 행을 못 봐 둘 다 내릴 것이 없고,
  *    부분 유일 인덱스 위반이 「같은 연결이 있다」로 잘못 보인다(`item-resource-map` 과 같은 자리).
  */
-async function demoteDefault(tx: Prisma.TransactionClient, plantId: bigint, itemId: bigint, exceptId: bigint | null): Promise<void> {
+export async function demoteDefault(tx: Prisma.TransactionClient, plantId: bigint, itemId: bigint, exceptId: bigint | null): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`item_production_line:${plantId}:${itemId}`}))`;
   await tx.item_production_line.updateMany({
     where: {
@@ -178,7 +178,7 @@ async function demoteDefault(tx: Prisma.TransactionClient, plantId: bigint, item
   });
 }
 
-function rethrowDuplicate(error: unknown): never {
+export function rethrowDuplicate(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     throw new ContractException(HttpStatus.BAD_REQUEST, [{
       scope: 'screen',

@@ -19643,6 +19643,31 @@
     }
    }
   },
+  "/mdm/item-production-line-imports": {
+   "post": {
+    "tags": ["mdm"],
+    "summary": "품목-생산라인 연결 엑셀 일괄 등록",
+    "description": "오류 없는 줄만 파일 순서대로 넣고, 이미 있는 연결(공장·품목·라인)은 고친다. 빈 선택 칸은 고치지 않는다(새 연결이면 기본값). 기본으로 적은 줄은 같은 공장·품목의 앞 기본을 내린다. 줄은 :validate 와 같은 검사를 돈다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+    "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLineImport" } } } },
+    "security": [{ "omfSession": [] }],
+    "responses": {
+     "200": {
+      "description": "등록 결과 — 넣거나 고친 줄은 itemProductionLineId, 넣지 않은 줄은 errors",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLineImportResult" } } }
+     },
+     "400": {
+      "description": "본문 모양이 틀렸다(줄 오류는 400 이 아니라 줄의 errors 로 온다)",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+     },
+     "403": { "description": "권한 없음. 근거: W-05-12", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+    }
+   }
+  },
   "/mdm/supplier-item-defaults": {
    "get": {
     "tags": [
