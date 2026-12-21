@@ -116,12 +116,15 @@ export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatc
   };
 }
 
+interface LocationRow { location_id: bigint; warehouse_id: bigint; is_active: boolean; location_code: string; alias_name: string | null }
+
 interface Masters {
   items: Map<string, { item_id: bigint; item_name: string; item_type_code: string; is_active: boolean; base_uom_id: bigint }>;
   uomCodeById: Map<bigint, string>;
   packageUoms: Map<string, bigint>;
   warehouses: Map<string, { warehouse_id: bigint; warehouse_name: string; warehouse_type_code: string; is_active: boolean }>;
-  locations: Map<string, { location_id: bigint; warehouse_id: bigint; is_active: boolean }>;
+  /** 적은 글자(별칭 또는 위치 코드)로 찾은 위치 전부 — 별칭은 창고가 다르면 겹칠 수 있어 창고로 거른다. */
+  locations: Map<string, LocationRow[]>;
   /** 켜진 하위가 있는 위치 — 재고는 맨 아래 위치에만 둔다(`assertLeafDestinations`). */
   parents: Set<bigint>;
 }
@@ -139,8 +142,8 @@ async function readMasters(db: Db, plantId: number, lines: readonly BatchLineInp
       select: { warehouse_id: true, warehouse_code: true, warehouse_name: true, warehouse_type_code: true, is_active: true },
     }),
     db.location.findMany({
-      where: { location_code: { in: codes((l) => l.locationCode) } },
-      select: { location_id: true, location_code: true, warehouse_id: true, is_active: true },
+      where: { OR: [{ alias_name: { in: codes((l) => l.locationCode) } }, { location_code: { in: codes((l) => l.locationCode) } }] },
+      select: { location_id: true, location_code: true, alias_name: true, warehouse_id: true, is_active: true },
     }),
     db.uom.findMany({ where: { uom_code: { in: codes((l) => l.packageUomCode) } }, select: { uom_id: true, uom_code: true } }),
   ]);
@@ -156,9 +159,31 @@ async function readMasters(db: Db, plantId: number, lines: readonly BatchLineInp
     uomCodeById: new Map(baseUoms.map((u) => [u.uom_id, u.uom_code])),
     packageUoms: new Map(packageUoms.map((u) => [u.uom_code, u.uom_id])),
     warehouses: new Map(warehouses.map((w) => [w.warehouse_code, w])),
-    locations: new Map(locations.map((l) => [l.location_code, l])),
+    locations: locationsByText(locations),
     parents: new Set(children.map((c) => c.parent_location_id).filter((id): id is bigint => id !== null)),
   };
+}
+
+function locationsByText(rows: readonly LocationRow[]): Map<string, LocationRow[]> {
+  const byText = new Map<string, LocationRow[]>();
+  for (const row of rows) {
+    for (const text of new Set([row.alias_name, row.location_code])) {
+      if (text !== null) byText.set(text, [...(byText.get(text) ?? []), row]);
+    }
+  }
+  return byText;
+}
+
+/** 별칭을 먼저 찾고(고객사는 위치 코드를 모른다 · 사용자 결정 2026-12-21), 없으면 위치 코드로 찾는다. 별칭은 같은 창고 안에서 하나여야 한다. */
+function locationOf(
+  text: string,
+  warehouseId: bigint | undefined,
+  masters: Masters,
+): { location: LocationRow | undefined; ambiguous: boolean } {
+  const found = (masters.locations.get(text) ?? []).filter((row) => warehouseId === undefined || row.warehouse_id === warehouseId);
+  const byAlias = found.filter((row) => row.alias_name === text);
+  const pool = byAlias.length > 0 ? byAlias : found.filter((row) => row.location_code === text);
+  return { location: pool[0], ambiguous: pool.length > 1 };
 }
 
 function checkLine(
@@ -192,9 +217,10 @@ function checkLine(
     errors.push(field('warehouseCode', ERROR_CODE.INVALID, '이 공장의 사용 중인 창고가 아닙니다.'));
   }
   const locationCode = required('locationCode', line.locationCode, '위치 코드');
-  const location = locationCode === null ? undefined : masters.locations.get(locationCode);
-  if (locationCode !== null && (location === undefined || !location.is_active ||
-      (warehouse !== undefined && location.warehouse_id !== warehouse.warehouse_id))) {
+  const { location, ambiguous } = locationCode === null ? { location: undefined, ambiguous: false } : locationOf(locationCode, warehouse?.warehouse_id, masters);
+  if (ambiguous) {
+    errors.push(field('locationCode', ERROR_CODE.INVALID, '같은 별칭의 위치가 여럿입니다 — 위치 코드로 적으세요.'));
+  } else if (locationCode !== null && (location === undefined || !location.is_active)) {
     errors.push(field('locationCode', ERROR_CODE.INVALID, '이 창고의 사용 중인 위치가 아닙니다.'));
   } else if (location !== undefined && masters.parents.has(location.location_id)) {
     errors.push(field('locationCode', ERROR_CODE.INVALID, '하위 위치가 있는 위치입니다 — 맨 아래 위치를 적습니다.'));
