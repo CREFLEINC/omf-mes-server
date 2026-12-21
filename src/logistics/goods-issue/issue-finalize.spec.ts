@@ -43,7 +43,7 @@ it('원장 반영 실패 시 확정 상태와 요청 기출고는 갱신하지 �
 it('버전 조건 갱신이 0행이면 기출고 가산 전에 충돌을 전파한다', async () => {
   const { tx, updateMany } = fixture(0);
   await expect(finalizeIssue(tx, posting, state, input, { kind: 'REGISTERED', version: 4, appUserId: 7 })).rejects.toThrow();
-  expect(updateMany).toHaveBeenCalledWith({ where: { goods_issue_id: 1n, version_no: 4 }, data: { status_code: 'POSTED', version_no: { increment: 1 }, updated_by: 7n } });
+  expect(updateMany).toHaveBeenCalledWith({ where: { goods_issue_id: 1n, version_no: 4 }, data: { status_code: 'POSTED', in_transit: false, version_no: { increment: 1 }, updated_by: 7n } });
   expect(followUpIssue).not.toHaveBeenCalled();
 });
 
@@ -58,10 +58,10 @@ it.each(['NEW', 'WHOLE_LOT'] as const)('%s: 분할 정책을 적용하되 기출
   const { tx, update, updateMany } = fixture();
   await finalizeIssue(tx, posting, state, input, { kind, appUserId: undefined });
   expect(assertPickingRemainder).toHaveBeenCalledWith(tx, 'PICKING_ORDER', 2n, input.lines);
-  expect(postIssue).toHaveBeenCalledWith(tx, posting, expect.objectContaining({ splitPartial: kind === 'NEW' }), undefined);
+  expect(postIssue).toHaveBeenCalledWith(tx, posting, expect.objectContaining({ splitPartial: kind === 'NEW', inTransit: false }), undefined);
   if (kind === 'WHOLE_LOT') expect(jest.mocked(postIssue).mock.calls[0][2].splitPickedRows).toBe(true);
   else expect(jest.mocked(postIssue).mock.calls[0][2].splitPickedRows).toBeUndefined();
-  expect(update).toHaveBeenCalledWith({ where: { goods_issue_id: 1n }, data: { status_code: 'POSTED' } });
+  expect(update).toHaveBeenCalledWith({ where: { goods_issue_id: 1n }, data: { status_code: 'POSTED', in_transit: false } });
   expect(updateMany).not.toHaveBeenCalled();
   expect(followUpIssue).toHaveBeenCalledTimes(1);
 });

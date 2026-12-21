@@ -4,6 +4,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { followUpIssue } from './issue-followup';
+import { isInTransitIssue } from './issue-in-transit';
 import { assertPickingRemainder } from './issue-picking-remainder';
 import { postIssue } from './issue-posting';
 import type { PostIssueInput } from './issue-posting';
@@ -23,13 +24,15 @@ export async function finalizeIssue(
   tx: Prisma.TransactionClient,
   posting: InventoryPostingService,
   documentState: DocumentStateService,
-  input: Omit<PostIssueInput, 'splitPartial' | 'splitPickedRows'>,
+  input: Omit<PostIssueInput, 'splitPartial' | 'splitPickedRows' | 'inTransit'>,
   context: FinalizeContext,
 ): Promise<void> {
   const { header, lines } = input;
   await assertPickingRemainder(tx, header.sourceDocumentTypeCode, header.sourceDocumentId, lines);
+  const inTransit = await isInTransitIssue(tx, header, input.businessDate);
   await postIssue(tx, posting, {
     ...input,
+    inTransit,
     splitPartial: context.kind !== 'WHOLE_LOT' && header.sourceDocumentTypeCode === 'PICKING_ORDER',
     ...(context.kind === 'WHOLE_LOT' ? { splitPickedRows: true } : {}),
   }, context.appUserId);
@@ -37,12 +40,12 @@ export async function finalizeIssue(
   if (context.kind !== 'REGISTERED') {
     await tx.goods_issue.update({
       where: { goods_issue_id: header.goodsIssueId },
-      data: { status_code: 'POSTED' },
+      data: { status_code: 'POSTED', in_transit: inTransit },
     });
   } else {
     const moved = await tx.goods_issue.updateMany({
       where: { goods_issue_id: header.goodsIssueId, version_no: context.version },
-      data: { status_code: 'POSTED', version_no: { increment: 1 }, updated_by: BigInt(context.appUserId) },
+      data: { status_code: 'POSTED', in_transit: inTransit, version_no: { increment: 1 }, updated_by: BigInt(context.appUserId) },
     });
     assertUpdated(moved.count);
   }

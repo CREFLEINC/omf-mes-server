@@ -407,7 +407,7 @@ describe('출고 등록', () => {
     expect(posted[0].businessDate).toBe(DAY);
     expect(posted[0].occurredAt).toEqual(new Date(AT));
     // ⛔ `document-post` 전이를 안 부른다 — from 이 없는 전이라 표에 담을 수 없다(§3-9).
-    expect(updated[0]).toEqual({ where: { goods_issue_id: 700n }, data: { status_code: 'POSTED' } });
+    expect(updated[0]).toEqual({ where: { goods_issue_id: 700n }, data: { status_code: 'POSTED', in_transit: false } });
     expect(created.detail.goodsIssue.statusCode).toBe('POSTED');
     // 상태를 «옮기는» 것이 아니라 처음부터 POSTED 다 — 버전은 1 그대로 ETag 에 실린다.
     expect(created.versionNo).toBe(1);

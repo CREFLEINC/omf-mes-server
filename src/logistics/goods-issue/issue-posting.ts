@@ -37,6 +37,7 @@ const SOURCE_DOCUMENT_TYPE = 'GOODS_ISSUE';
 const POSTED = 'POSTED';
 /** 도착지가 위치일 때만 원장 라인에 `to` 가 실린다 — 나머지는 나가서 없어진다. */
 const DESTINATION_LOCATION = 'LOCATION';
+const IN_TRANSIT = 'IN_TRANSIT';
 const PICKING_ORDER = 'PICKING_ORDER';
 const LOT_NORMAL = 'NORMAL';
 /** 오류 문장에 싣는 LOT 상태 표시명 — 계약 `LotQualityStatus.lotStatusCode` 설명과 같은 이름이다. */
@@ -93,6 +94,8 @@ export interface PostIssueInput {
    * 조건이 맞지 않으면 지금처럼 400 이다. `splitPartial` 과 같이 켜면 이것은 무시한다.
    */
   splitPickedRows?: boolean;
+  /** 도착 줄을 이동 중(`IN_TRANSIT`)으로 세운다 — 판정은 `isInTransitIssue`. 품질은 그대로다. */
+  inTransit?: boolean;
 }
 
 /** 잔액 차원 7칸 — `uq_inventory_balance_dim` 11칸 중 출고 라인이 «주는» 쪽이다. */
@@ -274,7 +277,7 @@ export async function postIssue(
                 warehouseId: Number(destination.org.warehouseId),
                 locationId: Number(destination.locationId),
                 qualityStatusCode: from.quality_status_code,
-                inventoryStatusCode: from.inventory_status_code,
+                inventoryStatusCode: input.inTransit === true ? IN_TRANSIT : from.inventory_status_code,
               },
             }),
         ownershipTypeCode: from.ownership_type_code,
