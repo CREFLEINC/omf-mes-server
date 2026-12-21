@@ -200,7 +200,7 @@ describe('재공 재고 — 남은 생산 LOT 되돌림 (e2e)', () => {
     expect(material400.body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID' });
     expect(material400.body.errors[0].message).toContain('생산 LOT 이 아닙니다');
     const untouched400 = await giveBack(workOrderId, untouched, 1).expect(400);
-    expect(untouched400.body.errors[0].message).toBe('이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다');
+    expect(untouched400.body.errors[0].message).toBe('이 W/O 가 재공에서 바로 투입받거나 이관으로 받은 LOT 이 아닙니다');
     expect(await stockOf(untouched.lotId)).toEqual([5, 0]);
   });
 

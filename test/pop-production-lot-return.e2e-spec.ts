@@ -154,14 +154,13 @@ describe('POP 남은 생산 LOT 되돌림 (e2e)', () => {
     expect(await stockOf(lot.lotId)).toEqual([3, 0]);
   });
 
-  it('재공에서 바로 투입받은 반제품(생산 LOT) 이관은 400 이다 — 그 몫은 되돌림으로만 처리한다', async () => {
+  it('재공에서 바로 투입받은 반제품(생산 LOT)의 현장 반납은 400 이다 — 그 몫은 되돌림이나 이관으로 처리한다', async () => {
     const { workOrderId, lot } = await leftOver();
-    const { workOrderId: next } = await fx.released('q_10', 10, 1);
     const pop = await returner();
 
-    const refused = await popAdjust(pop, workOrderId, { kind: 'TRANSFER', lotId: Number(lot.lotId), qty: 3, toWorkOrderId: Number(next) }).expect(400);
+    const refused = await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 3 }).expect(400);
 
-    expect(refused.body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID', message: '재공에서 바로 투입받은 반제품입니다 — 남은 양은 되돌림으로 처리하세요' });
+    expect(refused.body.errors[0]).toMatchObject({ field: 'lotId', code: 'INVALID', message: '재공에서 바로 투입받은 반제품입니다 — 남은 양은 되돌림이나 이관으로 처리하세요' });
   });
 
   it('P-02-16 만 있는 계정도 되돌림을 등록하고 취소한다 · 되돌린 뒤 productionLotReturnableQty·remainingQty 가 줄고 상한을 넘으면 409', async () => {

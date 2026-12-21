@@ -264,7 +264,8 @@ export class CloseAdjustmentService {
     }
     if (body.kind === ADJUSTMENT_KIND.FILL) return this.judgeFill(db, workOrderId, body, lot, lock);
     if (lotReturn) {
-      const plan = await judgeLotReturn(db, workOrderId, lot, new Prisma.Decimal(body.qty as number), body.destination ?? 'WAREHOUSE');
+      const held = (await loadIssuedLots(db, workOrderId)).lots.find((row) => row.lotId === lot.lot_id)?.tally;
+      const plan = await judgeLotReturn(db, workOrderId, lot, new Prisma.Decimal(body.qty as number), body.destination ?? 'WAREHOUSE', held);
       return { lotId: lot.lot_id, itemId: lot.item_id, uomId: lot.uom_id, plantId: plan.plantId, issued: undefined, lotReturn: plan, timezone: plan.timezone };
     }
     const facts = await loadIssuedLots(db, workOrderId);
@@ -275,7 +276,9 @@ export class CloseAdjustmentService {
       // 이 W/O 가 가진 적 없는 생산 LOT 은 지금처럼 「자재 LOT 이 아닙니다」.
       throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? ADJUSTMENT_MESSAGES.NOT_MATERIAL_LOT : ADJUSTMENT_MESSAGES.NOT_ISSUED));
     }
-    const reserved = lot.lot_type_code === PRODUCTION_LOT_TYPE ? await this.inProcessShare(db, workOrderId, lot.lot_id, issued) : ZERO;
+    // 넘김은 재공에서 바로 투입받은 몫도 받는다(사용자 결정 2026-12-21) — 받는 W/O 가 그 몫을 출고처럼 갖고, 재공 재고는 투입 때 이미 빠졌다.
+    const reserved = lot.lot_type_code === PRODUCTION_LOT_TYPE && body.kind !== ADJUSTMENT_KIND.TRANSFER
+      ? await this.inProcessShare(db, workOrderId, lot.lot_id, issued) : ZERO;
     if (body.kind === ADJUSTMENT_KIND.INPUT_CONFIRM) {
       if (!facts.inputScan) throw one(field('kind', ERROR_CODE.STATE_LOCKED, ADJUSTMENT_MESSAGES.INPUT_SCAN_OFF));
       if (inputStateOf(issued.tally) !== 'NONE') throw new ConflictException('user', ADJUSTMENT_MESSAGES.ALREADY_CONFIRMED, { code: 'ALREADY_CONFIRMED' });
