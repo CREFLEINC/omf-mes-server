@@ -89,14 +89,14 @@ export class LotOqcWriteService {
     const lotId = BigInt(body.lotId);
     // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
-    const { lot, stocks, last, planVersionId } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
+    const { lot, stocks, preReceiptQty, last, planVersionId } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
     if (last !== null && last.judgmentCode !== 'ACCEPTED' && !body.reinspectionReasonCode?.trim()) {
       throw one(field('reinspectionReasonCode', 'REINSPECTION_REASON_REQUIRED', '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.'));
     }
     await assertPlanItems(tx, planVersionId, body.measurements);
 
     const now = new Date();
-    const qty = stocks.reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0));
+    const qty = stocks.reduce((sum, row) => sum.plus(row.qty), preReceiptQty);
     const { requestId, previous } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
     const round = (previous?.inspection_round ?? 0) + 1;
     const result = await tx.inspection_result.create({

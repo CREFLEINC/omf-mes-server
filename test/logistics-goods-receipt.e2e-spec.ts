@@ -406,6 +406,50 @@ describe('입고 (e2e)', () => {
       expect(await balancesOf(draft.lines[0].lotId)).toEqual([{ quality: 'DEFECTIVE', inventory: 'ON_HOLD', qty: 10 }]);
     });
 
+    describe('입고 전 OQC(사용자 결정 2026-12-21) — 마지막 판정이 보류·불합격인 LOT 은 다시 합격하기 전에 입고하지 못한다', () => {
+      /** 생산 창고 OQC 판정 행 — 의뢰(OQC · 대상 LOT)와 판정 회차들. */
+      async function judged(draft: Draft, ...judgments: string[]): Promise<void> {
+        const lotId = BigInt(draft.lines[0].lotId);
+        const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } });
+        const unit = await prisma.business_unit.findFirstOrThrow({ where: { business_unit_code: `${PREFIX}-BU` } });
+        const workerNo = `${PREFIX}-OQC-W`;
+        const inspector = (await prisma.worker.findFirst({ where: { worker_no: workerNo } })) ?? await prisma.worker.create({ data: {
+          worker_no: workerNo, worker_name: 'OQC 검사자', business_unit_id: unit.business_unit_id, plant_id: lot.plant_id, status_code: 'EMPLOYED',
+        } });
+        // LOT 마다 의뢰 하나에 회차를 쌓는다 — 있으면 쓴다.
+        const made = (await prisma.inspection_request.findFirst({ where: { lot_id: lotId, inspection_type_code: 'OQC' } }))
+          ?? await prisma.inspection_request.create({ data: {
+            inspection_request_no: `IRQ-${key()}`, inspection_type_code: 'OQC', target_type_code: 'LOT', target_id: lotId, lot_id: lotId,
+            item_id: lot.item_id, target_qty: 10, uom_id: lot.uom_id, status_code: 'COMPLETED', requested_at: new Date(),
+          } });
+        const rounds = await prisma.inspection_result.count({ where: { inspection_request_id: made.inspection_request_id } });
+        for (const [index, judgment] of judgments.entries()) {
+          await prisma.inspection_result.create({ data: {
+            inspection_result_no: `IRS-${key()}`, inspection_request_id: made.inspection_request_id, inspection_round: rounds + index + 1,
+            inspected_qty: 10, accepted_qty: judgment === 'ACCEPTED' ? 10 : 0, rejected_qty: 0, held_qty: judgment === 'HELD' ? 10 : 0,
+            uom_id: lot.uom_id, overall_judgment_code: judgment, inspector_id: inspector.worker_id, inspected_at: new Date(), confirmed_at: new Date(),
+            status_code: 'CONFIRMED', idempotency_key: key(),
+          } });
+        }
+      }
+
+      it('보류 LOT 은 400 이고 재검에서 합격하면 입고된다', async () => {
+        const draft = await productDraft('INSPECTION_PENDING');
+        await judged(draft, 'HELD');
+        const rejected = await send(draft).expect(400);
+        expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].lotId', code: 'STATE_LOCKED' });
+        expect(await balancesOf(draft.lines[0].lotId)).toEqual([]);
+
+        await judged(draft, 'ACCEPTED');
+        await send(draft).expect(201);
+      });
+
+      it('판정이 없는 LOT 은 영향이 없다', async () => {
+        const draft = await productDraft('NORMAL');
+        await send(draft).expect(201);
+      });
+    });
+
     it('폐기 LOT 은 400 이다', async () => {
       const draft = await productDraft('SCRAPPED');
       const rejected = await send(draft).expect(400);

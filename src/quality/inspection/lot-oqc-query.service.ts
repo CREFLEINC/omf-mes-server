@@ -23,6 +23,8 @@ export interface LotOqcLookupView {
   itemName: string;
   uomCode: string;
   stocks: LotOqcStockView[];
+  /** 제품 입고 전 수량 — 아직 제품 창고에 넣지 않은 양. */
+  receivableQty: number;
   inspectionPlanVersionId: number | null;
   lastJudgment: { judgmentCode: string; resultNo: string; round: number; inspectedAt: string; lotNo: string } | null;
   blockedCode: LotOqcBlockedCode | null;
@@ -44,6 +46,7 @@ export class LotOqcQueryService {
       stocks: state.stocks.map((row) => ({
         warehouseId: Number(row.warehouse_id), warehouseCode: row.warehouse_code, warehouseName: row.warehouse_name, qty: Number(row.qty),
       })),
+      receivableQty: state.preReceiptQty.toNumber(),
       inspectionPlanVersionId: planVersionId === null ? null : Number(planVersionId),
       lastJudgment: last === null ? null : {
         judgmentCode: last.judgmentCode, resultNo: last.resultNo, round: last.round, inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo,

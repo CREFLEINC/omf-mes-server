@@ -67,6 +67,27 @@ describe('생산 창고 OQC 판정 저장 (e2e)', () => {
     where: { lot_id: BigInt(lotId), inspection_type_code: 'OQC' }, include: { inspection_result: { orderBy: { inspection_round: 'asc' } } },
   });
 
+  it('제품 입고 전 LOT 을 합격시키면 검사 수량은 입고 전 수량이다', async () => {
+    const lot = await f.lot({ balances: [] });
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION' } });
+    const worker = await prisma.worker.findFirstOrThrow({ where: { worker_no: f.pop.workerNo } });
+    const result = await prisma.production_result.create({ data: {
+      production_result_no: `${f.run}-R-${lot.lotId}`, work_order_id: f.ids.workOrder, result_sequence: lot.lotId, good_qty: 30, uom_id: f.ids.uom,
+      result_source_code: 'MANUAL', occurred_at: new Date(), worker_id: worker.worker_id, status_code: 'CONFIRMED', idempotency_key: `${f.run}-R-${lot.lotId}`,
+    } });
+    await prisma.production_result_lot_allocation.create({ data: {
+      production_result_id: result.production_result_id, lot_id: BigInt(lot.lotId), allocated_qty: 30, uom_id: f.ids.uom,
+    } });
+
+    await judge(lot.lotId, 'ACCEPTED', {
+      measurements: [{ inspectionItemSpecId: specId, sampleNo: 1, booleanValue: true, judgmentCode: 'ACCEPTED', measuredAt: INSPECTED_AT }],
+    }).expect(201);
+
+    const [made] = await requestsOf(lot.lotId);
+    expect(made.target_qty.toNumber()).toBe(30);
+    expect(made.inspection_result[0].accepted_qty.toNumber()).toBe(30);
+  });
+
   it('합격하면 바로 확정되고 수량은 불량창고를 뺀 제품 창고 재고다', async () => {
     const lot = await makeLot();
     const { body } = await judge(lot.lotId, 'ACCEPTED', {
