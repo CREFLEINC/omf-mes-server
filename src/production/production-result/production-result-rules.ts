@@ -108,6 +108,17 @@ export function assertResultAccepted(statusCode: string): void {
  * 마감(`:close`)된 W/O 는 지연 실적도 받지 않는다 — 마감이 ERP 생산입고를 송신 대기열에 쌓고 송신 때 실적 합계를 다시 세므로,
  * 마감 뒤 실적은 ERP 와 어긋난다.
  */
+/**
+ * 실적은 W/O 단위로만 받는다(사용자 결정 2026-12-21) — 단위가 다른 수량을 더하면 진척·마감 판정이 틀리고,
+ * 마감 뒤 ERP 생산입고가 단위 불일치로 멈추는데 마감한 W/O 는 정정도 막혀 되돌릴 길이 없다.
+ */
+export async function assertWorkOrderUom(tx: Prisma.TransactionClient, workOrderId: number, uomId: number): Promise<void> {
+  const { uom } = await tx.work_order.findUniqueOrThrow({
+    where: { work_order_id: BigInt(workOrderId) }, select: { uom: { select: { uom_id: true, uom_code: true } } },
+  });
+  if (uom.uom_id !== BigInt(uomId)) throw one(field('uomId', ERROR_CODE.INVALID, `실적 단위는 W/O 단위(${uom.uom_code})여야 합니다.`));
+}
+
 export function assertNotClosed(statusCode: string): void {
   if (statusCode === CLOSED) {
     throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, '마감된 작업지시에는 실적을 추가할 수 없습니다.'));

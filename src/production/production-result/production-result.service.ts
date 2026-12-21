@@ -31,6 +31,7 @@ import {
   assertNotClosed,
   assertResultAccepted,
   assertSlots,
+  assertWorkOrderUom,
   resultQuantities,
   VOIDED,
 } from './production-result-rules';
@@ -215,6 +216,7 @@ export class ProductionResultService {
     // 최종 마감된 W/O 는 그 문구가 먼저다(피처 017 FR-012) — 최종 마감 전이라도 마감된 W/O 는 받지 않는다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'RESULT');
     assertNotClosed(locked.status_code);
+    await assertWorkOrderUom(tx, body.workOrderId, body.uomId);
     const keepsSourceLot = await keepsReworkSourceLot(tx, BigInt(body.workOrderId));
     if (keepsSourceLot) {
       if (prepared.allocations.length > 0) throw one(field('lotAllocations', ERROR_CODE.INVALID, REWORK_KEEPS_LOT));
