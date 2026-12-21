@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
+import { siteToday } from '../../planning/routing/routing.service';
 import {
   PACKAGE_COUNT_MAX,
   QTY_SCALE,
@@ -11,6 +12,8 @@ import {
   quantityOf,
 } from './stock-direct-registration-rules';
 import { batchLotCountErrors, lineLotCountErrors, lotCountOf } from './bag-lots';
+import { ITEM_SPLIT_SELECT, ItemSplitFacts, splitPiecesOf, splitsByLotSize, splitTableOf } from './material-warehouse-split';
+import type { StockUomTable } from '../../core/bom/stock-uom';
 
 /** 엑셀 묶음(omf-all-around#495) — 결재 대상 유형 · 채번 · 엔티티 등록부가 모두 이 값이다. */
 export const STOCK_DIRECT_REGISTRATION_BATCH = 'STOCK_DIRECT_REGISTRATION_BATCH';
@@ -83,7 +86,7 @@ export interface CheckedBatch {
   lines: CheckedBatchLine[];
 }
 
-type Db = Pick<Prisma.TransactionClient, 'plant' | 'item' | 'uom' | 'warehouse' | 'location' | 'code_value'>;
+type Db = Pick<Prisma.TransactionClient, 'plant' | 'item' | 'uom' | 'warehouse' | 'location' | 'code_value' | 'item_uom_conversion'>;
 
 /**
  * 묶음 검사 — 머리 값이 틀리면 400 으로 던지고, 줄은 던지지 않고 줄마다 오류를 모은다(미리 보기 표).
@@ -119,7 +122,8 @@ export async function checkBatch(db: Db, input: BatchInput): Promise<CheckedBatc
 interface LocationRow { location_id: bigint; warehouse_id: bigint; is_active: boolean; location_code: string; alias_name: string | null }
 
 interface Masters {
-  items: Map<string, { item_id: bigint; item_name: string; item_type_code: string; is_active: boolean; base_uom_id: bigint }>;
+  items: Map<string, ItemSplitFacts & { item_id: bigint; item_name: string; item_type_code: string; is_active: boolean; base_uom_id: bigint }>;
+  splitTable: StockUomTable;
   uomCodeById: Map<bigint, string>;
   packageUoms: Map<string, bigint>;
   warehouses: Map<string, { warehouse_id: bigint; warehouse_name: string; warehouse_type_code: string; is_active: boolean }>;
@@ -135,7 +139,7 @@ async function readMasters(db: Db, plantId: number, lines: readonly BatchLineInp
   const [items, warehouses, locations, packageUoms] = await Promise.all([
     db.item.findMany({
       where: { item_code: { in: codes((l) => l.itemCode) } },
-      select: { item_id: true, item_code: true, item_name: true, item_type_code: true, is_active: true, base_uom_id: true },
+      select: { item_code: true, item_name: true, item_type_code: true, is_active: true, base_uom_id: true, ...ITEM_SPLIT_SELECT },
     }),
     db.warehouse.findMany({
       where: { plant_id: plantId, warehouse_code: { in: codes((l) => l.warehouseCode) } },
@@ -156,6 +160,7 @@ async function readMasters(db: Db, plantId: number, lines: readonly BatchLineInp
   ]);
   return {
     items: new Map(items.map((i) => [i.item_code, i])),
+    splitTable: await splitTableOf(db, items.map((i) => i.item_id), siteToday()),
     uomCodeById: new Map(baseUoms.map((u) => [u.uom_id, u.uom_code])),
     packageUoms: new Map(packageUoms.map((u) => [u.uom_code, u.uom_id])),
     warehouses: new Map(warehouses.map((w) => [w.warehouse_code, w])),
@@ -234,8 +239,10 @@ function checkLine(
     if (errors.length === before) qty = checked;
   }
   const pack = packageOf(line, lotTypeCode, qty, masters, errors);
-  const lotCount = lotTypeCode === null ? 1 : lotCountOf(lotTypeCode, warehouse?.warehouse_type_code ?? null, pack?.packageCount ?? null);
-  errors.push(...lineLotCountErrors(lotCount, 'packageCount'));
+  const pieces = item !== undefined && qty !== null && lotTypeCode !== null && splitsByLotSize(lotTypeCode, warehouse?.warehouse_type_code ?? null)
+    ? splitPiecesOf(qty, item, masters.splitTable) : null;
+  const lotCount = pieces?.length ?? (lotTypeCode === null ? 1 : lotCountOf(lotTypeCode, warehouse?.warehouse_type_code ?? null, pack?.packageCount ?? null));
+  errors.push(...lineLotCountErrors(lotCount, pieces === null ? 'packageCount' : 'quantity', pieces !== null));
 
   const view: BatchLineView = {
     index,
@@ -270,6 +277,7 @@ function checkLine(
       packageUomId: pack?.packageUomId ?? null,
       packageCount: pack?.packageCount ?? null,
       qtyPerPackage: pack?.qtyPerPackage ?? null,
+      pieces,
       reasonCode,
       remarks: line.remarks == null || line.remarks.trim() === '' ? null : line.remarks.trim(),
       lotCount,

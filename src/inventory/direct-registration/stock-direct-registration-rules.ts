@@ -7,7 +7,8 @@ import { outboxMessageKey } from '../../core/outbox';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { usableWhere } from '../../planning/routing/routing.service';
 import { previousOperation } from '../../production/work-order/wip-source-operation';
-import { lineLotCountErrors, lotCountOf } from './bag-lots';
+import { lineLotCountErrors, lotCountOf, type LotPiece } from './bag-lots';
+import { ITEM_SPLIT_SELECT, splitPiecesOf, splitsByLotSize, splitTableOf } from './material-warehouse-split';
 
 /** 재고 직접 등록(omf-all-around#376) — 결재 유형 · 결재 대상 · LOT 원천 · 채번이 모두 이 값이다. */
 export const STOCK_DIRECT_REGISTRATION = 'STOCK_DIRECT_REGISTRATION';
@@ -79,13 +80,15 @@ export interface CheckedRegistration {
   qtyPerPackage: Prisma.Decimal | null;
   reasonCode: string;
   remarks: string | null;
-  /** 반영이 만들 LOT 수(`lotCountOf`). */
+  /** 반영이 만들 LOT 수(`lotCountOf` · 자재창고는 `pieces` 의 수). */
   lotCount: number;
+  /** 자재창고 자재 줄을 품목 기준 LOT 크기로 나눈 조각 — 없으면(`null`) 줄 그대로 · 봉지 규칙이다. */
+  pieces?: LotPiece[] | null;
 }
 
 type Db = Pick<
   Prisma.TransactionClient,
-  'item' | 'warehouse' | 'location' | 'routing_operation' | 'uom' | 'code_value' | 'plant'
+  'item' | 'warehouse' | 'location' | 'routing_operation' | 'uom' | 'code_value' | 'plant' | 'item_uom_conversion'
 >;
 
 /**
@@ -133,7 +136,7 @@ export async function checkRegistration(
   await assertCodeValues(db, [{ field: 'reasonCode', value: input.reasonCode, groupCode: REASON_GROUP }]);
   const item = await db.item.findUnique({
     where: { item_id: input.itemId },
-    select: { is_active: true, item_type_code: true, base_uom_id: true },
+    select: { is_active: true, item_type_code: true, base_uom_id: true, ...ITEM_SPLIT_SELECT },
   });
   errors.push(...itemErrors(item, input.lotTypeCode));
   if (pack.packageUomId !== null) {
@@ -143,8 +146,10 @@ export async function checkRegistration(
   const place = wip
     ? await wipPlace(db, input, siteToday, errors)
     : await stockPlace(db, input, errors);
-  const lotCount = place === null ? 1 : lotCountOf(input.lotTypeCode, place.warehouseTypeCode, pack.packageCount);
-  errors.push(...lineLotCountErrors(lotCount, 'packageCount'));
+  const bySize = place !== null && item !== null && splitsByLotSize(input.lotTypeCode, place.warehouseTypeCode);
+  const pieces = bySize ? splitPiecesOf(qty, item, await splitTableOf(db, [item.item_id], siteToday)) : null;
+  const lotCount = pieces?.length ?? (place === null ? 1 : lotCountOf(input.lotTypeCode, place.warehouseTypeCode, pack.packageCount));
+  errors.push(...lineLotCountErrors(lotCount, pieces === null ? 'packageCount' : 'quantity', pieces !== null));
   if (errors.length > 0 || item === null || place === null) {
     throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   }
@@ -164,6 +169,7 @@ export async function checkRegistration(
     reasonCode: input.reasonCode,
     remarks: input.remarks == null || input.remarks.trim() === '' ? null : input.remarks.trim(),
     lotCount,
+    pieces,
   };
 }
 
