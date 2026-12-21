@@ -62,6 +62,8 @@ import { InspectionResultController } from './inspection/inspection-result.contr
 import { InspectionResultQueryService } from './inspection/inspection-result-query.service';
 import { InspectionResultWriteService } from './inspection/inspection-result-write.service';
 import { LotOqcController } from './inspection/lot-oqc.controller';
+import { ItemOqcSettingController } from './item-oqc-setting/item-oqc-setting.controller';
+import { ItemOqcSettingService } from './item-oqc-setting/item-oqc-setting.service';
 import { LotOqcQueryService } from './inspection/lot-oqc-query.service';
 import { LotOqcWriteService } from './inspection/lot-oqc-write.service';
 import { OqcLotResultService } from './inspection/oqc-lot-result.service';
@@ -115,6 +117,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionRequestPlanController,
     OqcSerialController,
     OqcLotController,
+    ItemOqcSettingController, // 공장별 품목 OQC 자동 의뢰 지정(사용자 결정 2026-12-21).
     LotOqcController, // `lot-oqc-inspections:lookup` — 생산 창고 OQC(사용자 결정 2026-12-16).
     // ⭐ `InspectionResultController` 보다 «먼저» — 라우트가 등록 순서로 잡혀, 뒤에 두면
     //   `/summary`·`/defect-rate-trend` 가 `:inspectionResultId`(ParseIntPipe)에 먼저 걸려 400 이다.
@@ -150,6 +153,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionRequestPlanService,
     InspectionHistoryService,
     OqcSerialQueryService,
+    ItemOqcSettingService,
     LotOqcQueryService,
     LotOqcWriteService,
     InspectionResultQueryService,
