@@ -37,7 +37,6 @@ export async function releaseMaterialPreview(
     where: { work_order_id: workOrderId },
     select: {
       order_qty: true,
-      production_line_id: true,
       routing_operation_id: true,
       work_order_type_code: true,
       production_plan: {
@@ -63,8 +62,8 @@ export async function releaseMaterialPreview(
   });
   const itemOf = new Map(items.map((item) => [item.item_id, item]));
   const uomCode = (uomId: bigint) => table.uoms.get(uomId)?.code ?? '';
-  // 라인 없이 배포하는 자동 W/O 는 출고요청을 만들지 않아 배포가 단위 확인을 건너뛴다(`releasePlan` 의 lineless) — 같게 낸다.
-  const confirms = !(plan.created_automatically && row.production_line_id === null);
+  // 추적 시스템 W/O 는 라인이 있어도 출고요청을 만들지 않아 배포가 단위 확인을 건너뛴다(`releasePlan` 의 tracking) — 같게 낸다.
+  const confirms = !plan.created_automatically;
   return {
     items: stockUomLines(table, required).map(({ line, bomQty, conversion }) => ({
       bomComponentId: Number(line.bom_component_id),

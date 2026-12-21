@@ -14,6 +14,7 @@ const plan = (overrides: Partial<PlanToExpand> = {}): PlanToExpand => ({
   line: { productionLineId: null, defaultFgLocationId: null, defaultScrapLocationId: null },
   fg: { kind: 'NO_STORAGE_CODE' },
   resources: new Map(),
+  itemLine: null,
   equipmentLines: new Map(),
   dependencies: [],
   ...overrides,
@@ -87,6 +88,19 @@ describe('expand — 계획 확정 전개 조립(순수)', () => {
     for (const row of rows) {
       expect(row).toMatchObject({ production_line_id: 21n, default_fg_location_id: 32n, default_scrap_location_id: null });
     }
+  });
+
+  it('계획에 라인이 없으면 품목 기본 라인을 전개분 전부에 싣고, 설비의 라인보다 앞선다 — 계획 라인이 있으면 계획 라인이 이긴다', () => {
+    const itemLine = { productionLineId: 23n, defaultFgLocationId: 44n, defaultScrapLocationId: null };
+    const resources = new Map([[101n, { equipmentId: 51n, moldId: null, moldActiveCavity: null, equipmentLineId: 22n }]]);
+    const equipmentLines = new Map([[22n, { productionLineId: 22n, defaultFgLocationId: 42n, defaultScrapLocationId: null }]]);
+
+    const rows = workOrderRows(plan({ itemLine, resources, equipmentLines }), ['WO-A', 'WO-B', 'WO-C'], 9);
+    expect(rows.map((row) => [row.production_line_id, row.default_fg_location_id])).toEqual([[23n, 44n], [23n, 44n], [23n, 44n]]);
+    expect(rows[0].planned_equipment_id).toBe(51n);
+
+    const line = { productionLineId: 21n, defaultFgLocationId: 32n, defaultScrapLocationId: null };
+    expect(workOrderRows(plan({ line, itemLine }), ['WO-A', 'WO-B', 'WO-C'], 9).map((row) => row.production_line_id)).toEqual([21n, 21n, 21n]);
   });
 
   it('계획의 교대를 전개분 전부에 싣는다 — 공정마다 고른 교대(계획 제안 보충)가 있으면 그것이 먼저다(사용자 2026-12-02)', () => {

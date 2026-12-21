@@ -128,8 +128,9 @@ export async function releasePlan(
   }
 
   // ⛔ 이 검사와 `lineErrors` 를 바꾸면 `production-order-worklist.ts` 의 조각도 함께 고친다 — 갈리면 ERP W/O 목록에는 「배포 대기」로 보이는데 배포가 막힌다.
-  // 추적 시스템 연동이 세운 계획의 W/O 는 라인 없이 배포한다 — 현장 단말이 다루지 않는다(사용자 2026-11-12). 제품은 완제품 위치로 들어간다.
-  const lineless = plan.created_automatically && row.production_line_id === null;
+  // 추적 시스템 연동이 세운 계획의 W/O 는 라인 없이도 배포한다 — 현장 단말이 다루지 않는다(사용자 2026-11-12). 제품은 완제품 위치로 들어간다.
+  const tracking = plan.created_automatically;
+  const lineless = tracking && row.production_line_id === null;
   const locationErrors = row.default_fg_location_id === null
     ? [field('defaultFgLocationId', ERROR_CODE.REQUIRED, '배포 전에 생산품 입고 위치를 지정해야 합니다.')]
     : [];
@@ -147,14 +148,15 @@ export async function releasePlan(
   const plantToday = localDate(new Date(), plan.production_order.plant.timezone_code);
   // `:release` 본문에 날짜 칸이 없다 — 출고요청·피킹·W/O LOT 번호가 한 날짜(공장 오늘)를 쓴다.
   const businessDate = plantToday;
-  // 채번보다 «앞»이다 — 단위 확인이 빠져 400 이 나면 번호를 안 뽑는다. 라인 없이 배포하는 자동 W/O 는 생산 현장이 없어
-  // 출고요청을 만들지 않는다 — 담을 줄이 없으니 환산이 없는 자재로 배포를 막지 않는다.
-  const required = lineless
+  // 채번보다 «앞»이다 — 단위 확인이 빠져 400 이 나면 번호를 안 뽑는다. 추적 시스템 W/O 는 라인(품목 기본 라인)이 있어도
+  // 생산창고 출고요청·대기 계획을 만들지 않는다 — 자재는 추적 시스템 실적이 생산창고에서 BOM 대로 차감하고, 생산창고는
+  // 배포 때 자재창고에 낸 요청이 채운다(사용자 결정 2026-12-21 D5). 만들면 이중 차감이다. 담을 줄이 없으니 환산이 없는 자재로 배포를 막지 않는다.
+  const required = tracking
     ? { lines: [], entered: [] }
     : await releaseMaterials(prisma, { components, orderQty: row.order_qty, baseQty: plan.bom.base_qty, plantToday, ...uom });
   const materials = { ...required, lines: await exceptInProcessStock(prisma, plantId, required.lines) };
   const waiting =
-    components.length > 0 && row.production_line_id !== null && (await usesProductionWarehouses(prisma, plantId))
+    !tracking && components.length > 0 && row.production_line_id !== null && (await usesProductionWarehouses(prisma, plantId))
       ? await waitingPlan(prisma, numbering, { row, plantId, businessDate })
       : null;
 
