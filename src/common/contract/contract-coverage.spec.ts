@@ -193,7 +193,8 @@ describe('계약 커버리지', () => {
     // 실적 저장 전 초과 확인(사용자 결정 2026-12-21): 732 → 733.
     // 실적 취소(사용자 결정 2026-12-21): 733 → 734.
     // 피킹 봉지 빼기(사용자 결정 2026-12-21): 734 → 735.
-    expect(registry.size).toBe(735);
+    // 품목 OQC 자동 의뢰 지정(#1658 · 사용자 결정 2026-12-21): 735 → 737.
+    expect(registry.size).toBe(737);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
