@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LotComplete, LotCompleteService } from './lot-complete.service';
 
@@ -95,6 +96,8 @@ function stub(options: StubOptions = {}) {
   };
 
   const prisma = {
+    // 자동 OQC 의뢰 대상 판정 — 이 시험들은 생산 LOT 이 아닌 것으로 읽혀 의뢰를 세우지 않는다.
+    lot: { findUnique: () => Promise.resolve(null) },
     code_value: {
       findMany: ({ where }: { where: Row }) => {
         codeChecks.push(where);
@@ -107,7 +110,7 @@ function stub(options: StubOptions = {}) {
   } as unknown as PrismaService;
 
   return {
-    service: new LotCompleteService(prisma),
+    service: new LotCompleteService(prisma, { next: () => Promise.resolve('IRQ-TEST') } as unknown as NumberingService),
     lotUpdates,
     workOrderUpdates,
     workOrderReads,
