@@ -167,6 +167,13 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'LOT không ở trạng thái bình thường thì không xuất kho cho sản xuất được (trạng thái hiện tại: {0}).',
   '소포장({0}) 단위로 나누면 이 출고의 LOT 이 {1}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.':
     'Nếu chia theo gói nhỏ ({0}) thì lần xuất kho này có hơn {1} LOT. Hãy kiểm tra cỡ LOT mặc định và số lượng đóng gói của mặt hàng, hoặc chia ra nhiều lần xuất kho.',
+  // 피킹 때 나눈 소포장 출고(사용자 결정 2026-12-21)
+  '이 자재를 피킹할 때 나눈 소포장이 아닙니다. 소포장 라벨을 다시 확인하세요.':
+    'Gói nhỏ này không được chia khi lấy hàng cho vật tư này. Hãy kiểm tra lại nhãn gói nhỏ.',
+  '소포장은 나눠서 출고할 수 없습니다. 소포장 전체 수량({0})을 출고하세요.':
+    'Không xuất kho một phần gói nhỏ được. Hãy xuất kho toàn bộ số lượng của gói nhỏ ({0}).',
+  '이 자재는 피킹할 때 소포장으로 나눴습니다. 원래 LOT 라벨 대신 소포장 라벨을 스캔하세요.':
+    'Vật tư này đã được chia thành gói nhỏ khi lấy hàng. Hãy quét nhãn gói nhỏ thay cho nhãn LOT gốc.',
   '이 판정은 이미 폐기 요청했습니다. 결재함에서 진행 상황을 확인하세요.': 'Đã yêu cầu hủy hàng cho đánh giá này rồi. Hãy xem tiến trình ở hộp phê duyệt.',
 
   // 생산창고 입고(M-01-09)
