@@ -20,10 +20,19 @@ export interface InProcessTake {
  * 재공창고에 있고 쓸 수 있는 양이 남은 행만이다. 재공에서 꺼내는 길(실적 정정·제품 입고·투입)이 같은 행을 본다.
  * ⛔ 잔액 id 오름차순으로 잠근다 — `lockBalancesInOrder` 와 순서가 갈리면 두 경로가 같은 두 행을 반대로 잡는다.
  */
-export async function lockInProcessRows(tx: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<Map<bigint, InProcessRow[]>> {
+export function lockInProcessRows(tx: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<Map<bigint, InProcessRow[]>> {
+  return inProcessRows(tx, lotIds, true);
+}
+
+/** 잠그지 않고 읽는다 — 조회용(`product-receivable.ts`). */
+export function readInProcessRows(db: Pick<Prisma.TransactionClient, '$queryRaw'>, lotIds: readonly bigint[]): Promise<Map<bigint, InProcessRow[]>> {
+  return inProcessRows(db, lotIds, false);
+}
+
+async function inProcessRows(db: Pick<Prisma.TransactionClient, '$queryRaw'>, lotIds: readonly bigint[], lock: boolean): Promise<Map<bigint, InProcessRow[]>> {
   const result = new Map<bigint, InProcessRow[]>();
   if (lotIds.length === 0) return result;
-  const rows = await tx.$queryRaw<{
+  const rows = await db.$queryRaw<{
     lot_id: bigint; warehouse_id: bigint; location_id: bigint; quality_status_code: string; inventory_status_code: string; available_qty: Prisma.Decimal;
   }[]>`
     SELECT b.lot_id, b.warehouse_id, b.location_id, b.quality_status_code, b.inventory_status_code, b.available_qty
@@ -33,7 +42,7 @@ export async function lockInProcessRows(tx: Prisma.TransactionClient, lotIds: re
        AND w.warehouse_type_code = ${IN_PROCESS_WAREHOUSE}
        AND b.available_qty > 0
      ORDER BY b.inventory_balance_id
-       FOR UPDATE OF b`;
+       ${lock ? Prisma.sql`FOR UPDATE OF b` : Prisma.empty}`;
   for (const row of rows) {
     const list = result.get(row.lot_id) ?? [];
     list.push({

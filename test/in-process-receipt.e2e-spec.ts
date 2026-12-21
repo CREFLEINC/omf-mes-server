@@ -10,7 +10,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InProcessPlace, ensureInProcessWarehouse, inProcessWorkOrder as flagged } from './support/in-process-fixture';
-import { WipLotFixture } from './support/wip-lot-fixture';
+import { WipLotFixture, contractValidator } from './support/wip-lot-fixture';
 
 const RESULTS = '/api/production/production-results';
 
@@ -55,6 +55,12 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     return [sum(true), sum(false)];
   }
 
+  /** LOT 조회의 제품 입고 두 칸 — [입고할 수 있는 양, 입고한 양]. 계약 응답과도 맞춘다. */
+  async function receivable(lotId: bigint): Promise<[number, number]> {
+    const body = (await fx.http().get(`/api/trace/lots/${lotId}`).query({ withProgress: true }).set('Cookie', fx.cookie).expect(200)).body;
+    expect(contractValidator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}')(body)).toBe(true);
+    return [body.lot.progress.receivableQty, body.lot.progress.receivedQty];
+  }
   const receipt = (lotId: bigint, qty: number, to: { warehouseId: bigint; locationId: bigint } = { warehouseId: storeWarehouseId, locationId: fx.ids.location }) =>
     fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({
@@ -96,12 +102,13 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     expect(await stock(lot)).toEqual([0, 10]);
   });
 
-  it('재공에 남은 것보다 많이는 못 넣는다 — 다 넣은 LOT 은 다시 입고되지 않는다', async () => {
+  it('재공에 남은 것보다 많이는 못 넣는다 — 다 넣은 LOT 은 다시 입고되지 않는다(LOT 조회의 입고할 수 있는 양과 같다)', async () => {
     const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     const lot = lots[0].lot_id;
     await record(workOrderId, allocated([[lot, 10]])).expect(201);
     await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
     await receipt(lot, 6).expect(201);
+    expect(await receivable(lot)).toEqual([4, 6]);
 
     const over = await receipt(lot, 5).expect(400);
     expect(over.body.errors[0]).toMatchObject({ field: 'lines[0].receiptQty', code: 'INVALID' });
@@ -109,11 +116,12 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     expect(await stock(lot)).toEqual([4, 6]);
 
     await receipt(lot, 4).expect(201);
+    expect(await receivable(lot)).toEqual([0, 10]);
     await receipt(lot, 1).expect(400);
     expect(await stock(lot)).toEqual([0, 10]);
   });
 
-  it('재공 잔액이 품질 상태로 갈린 LOT 은 한 행에 남은 만큼씩 나눠 넣는다', async () => {
+  it('재공 잔액이 품질 상태로 갈린 LOT 은 한 행에 남은 만큼씩 나눠 넣는다 — LOT 조회는 한 줄로 넣을 수 있는 양을 낸다', async () => {
     const { workOrderId, lots } = await inProcessWorkOrder(10, 10);
     const lot = lots[0].lot_id;
     const pqc = await prisma.inspection_request.create({ data: {
@@ -127,11 +135,13 @@ describe('재공 재고 — 제품 입고가 재공에서 꺼내 옮긴다 (e2e)
     await record(workOrderId, { ...allocated([[lot, 6]]), occurredAt: '2026-11-25T03:30:00.000Z' }).expect(201);
     await fx.complete(lot, '2026-11-25T03:40:00.000Z').expect(200);
 
+    expect(await receivable(lot)).toEqual([4, 0]);
     const split = await receipt(lot, 7).expect(400);
     expect(split.body.errors[0].message).toContain('4 이하로 나눠');
     expect(await stock(lot)).toEqual([10, 0]);
 
     await receipt(lot, 4).expect(201);
+    expect(await receivable(lot)).toEqual([6, 4]);
     await receipt(lot, 6).expect(201);
     expect(await stock(lot)).toEqual([0, 10]);
   });

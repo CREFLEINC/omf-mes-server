@@ -822,7 +822,7 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(response.body.completedAt).toBe(COMPLETED_AT);
     });
 
-    it('진척 — `GET /trace/lots/{lotId}?withProgress=true` 에 `progress` 4칸이 실리고 `false` 면 키가 없다(R-6)', async () => {
+    it('진척 — `GET /trace/lots/{lotId}?withProgress=true` 에 `progress` 6칸이 실리고 `false` 면 키가 없다(R-6)', async () => {
       const { workOrderId, slots } = await released(100, 50);
       await record(workOrderId, slots[0].lot_id, 30).expect(201);
 
@@ -841,6 +841,8 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
         achievementRate: 0.6,
         varianceQty: -20,
         completionJudgmentCode: 'UNDER',
+        receivableQty: 30,
+        receivedQty: 0,
       });
       expect(Object.keys(off.body.lot)).not.toContain('progress');
       expect(validator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}')(on.body)).toBe(true);
