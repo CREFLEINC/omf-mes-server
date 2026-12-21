@@ -104,6 +104,16 @@ describe('최종 마감 조정안 (e2e)', () => {
     expect((await planOf(workOrderId)).fills).toEqual([fill(second, 10, 10), fill(second, 30, 10, true)]);
   });
 
+  it('A5d-2 생산 창고로 오는 중인 같은 LOT 은 채울 수 있는 재고로 세지 않는다 — 채움 실행과 같다', async () => {
+    const { workOrderId, lots: [, second] } = await closedWorkOrder([{ qty: 100 }, { qty: 60 }]);
+    // 오는 중 25 를 먼저 심고 상태를 바꾼 뒤 가용 10 을 심는다 — 같은 위치 · 같은 상태 두 행은 유일 키에 걸린다.
+    const travelling = await fx.stock(second.lotId, 25);
+    await prisma.inventory_balance.update({ where: { inventory_balance_id: travelling }, data: { inventory_status_code: 'IN_TRANSIT' } });
+    await fx.stock(second.lotId, 10);
+
+    expect((await planOf(workOrderId)).fills).toEqual([fill(second, 10, 10), fill(second, 30, 10, true)]);
+  });
+
   it('최종 마감된 W/O 는 조정안이 비어 있다', async () => {
     const { workOrderId, lots: [only] } = await closedWorkOrder([{ qty: 150 }]);
     await fx.stock(only.lotId, 100);

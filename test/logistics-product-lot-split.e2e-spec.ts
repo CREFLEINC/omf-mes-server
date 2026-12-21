@@ -218,6 +218,20 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
       expect(await f.onHand(lot.lotId)).toEqual([[f.locationOf('A'), 40], [f.locationOf('B'), 40]]);
     });
 
+    it('A5d-2 오는 중(이동 중) 몫은 나누지 않는다 — 그 위치뿐이면 400, 같은 위치에 함께 있으면 가용 몫만 나눈다', async () => {
+      const travelling = await f.lot({ balances: [{ at: 'A', qty: 60 }, { at: 'B', qty: 40, inventoryStatus: 'IN_TRANSIT' }] });
+      const mixed = await f.lot({ balances: [{ at: 'A', qty: 40, inventoryStatus: 'IN_TRANSIT' }, { at: 'A', qty: 60 }] });
+      const rows = async (lotId: number) => (await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lotId) }, orderBy: { inventory_balance_id: 'asc' } }))
+        .map((row) => [Number(row.location_id), row.inventory_status_code, Number(row.on_hand_qty)]);
+
+      await f.split({ lotId: travelling.lotId, locationId: f.locationOf('B'), qty: 10 }).expect(400);
+      const response = await f.split({ lotId: mixed.lotId, locationId: f.locationOf('A'), qty: 30 }).expect(200);
+
+      expect(await rows(travelling.lotId)).toEqual([[f.locationOf('A'), 'AVAILABLE', 60], [f.locationOf('B'), 'IN_TRANSIT', 40]]);
+      expect(await rows(mixed.lotId)).toEqual([[f.locationOf('A'), 'IN_TRANSIT', 40], [f.locationOf('A'), 'AVAILABLE', 30]]);
+      expect(await rows(response.body.childLot.lotId)).toEqual([[f.locationOf('A'), 'AVAILABLE', 30]]);
+    });
+
     it('US2-3·Q10 검사 대기 LOT 도 나뉘고 자식도 검사 대기다', async () => {
       const lot = await f.lot({ status: 'INSPECTION_PENDING', balances: [{ at: 'A', qty: 100, quality: 'INSPECTION_PENDING' }] });
 

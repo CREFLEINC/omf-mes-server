@@ -42,6 +42,7 @@ interface BalanceSeed extends Row {
   locationId: bigint;
   itemId: bigint;
   lotKey: bigint;
+  inventory_status_code: string;
   ownership_type_code: string;
   owner_partner_id: bigint | null;
   on_hand_qty: Prisma.Decimal;
@@ -58,6 +59,7 @@ const balance = (over: Partial<BalanceSeed> = {}): BalanceSeed => ({
   locationId: LOC,
   itemId: ITEM,
   lotKey: LOT,
+  inventory_status_code: 'AVAILABLE',
   ownership_type_code: 'CONSIGNMENT',
   owner_partner_id: 9n,
   on_hand_qty: new Prisma.Decimal(100),
@@ -183,7 +185,8 @@ describe('postAdjustment — 부호가 방향을 정한다', () => {
   });
 
   it('⭐ 끝점의 두 상태 칸은 «라인이 저장한 값»이다 — 상수로 못 박으면 남의 차원에 전기된다', async () => {
-    const { tx, posting, recorded } = fake();
+    // 전기는 라인 재고 상태의 잔액 행을 고른다 — 그 상태의 행을 둔다.
+    const { tx, posting, recorded } = fake({ balances: [balance({ inventory_status_code: 'BLOCKED' })] });
 
     // ⭐ 픽스처 기본값(NORMAL/AVAILABLE)과 «다른» 값이라야 잰다 — 같은 값이면 상수로
     //    바꿔치기해도 초록이다(README §6-3 ⑵ · PR ④ 리뷰 Minor-5).
@@ -339,7 +342,7 @@ describe('postAdjustment — 음수재고 손검사 세 갈래', () => {
   });
 
   it('재고 이동이 남긴 보유 0 IN_TRANSIT 행은 빼고 남은 행의 소유 축으로 전기한다(#234)', async () => {
-    const empty = balance({ on_hand_qty: new Prisma.Decimal(0), ownership_type_code: 'OWNED', owner_partner_id: null });
+    const empty = balance({ inventory_status_code: 'IN_TRANSIT', on_hand_qty: new Prisma.Decimal(0), ownership_type_code: 'OWNED', owner_partner_id: null });
     const { tx, posting, recorded } = fake({ balances: [empty, balance()] });
 
     await postAdjustment(tx, posting, input([line()]), 1);

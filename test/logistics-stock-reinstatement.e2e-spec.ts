@@ -260,6 +260,29 @@ describe('재고 재등록 (e2e)', () => {
     expect(transfer.received_at).not.toBeNull();
   });
 
+  it('A5d-2 불량창고로 오는 중(이동 중)인 몫은 되돌리지 않는다 — 함께 있으면 받은 몫만, 오는 중뿐이면 409', async () => {
+    const travellingRow = async (lotId: bigint) => {
+      const held = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lotId, warehouse_id: ids.defect } });
+      return {
+        legal_entity_id: held.legal_entity_id, business_unit_id: held.business_unit_id, plant_id: held.plant_id, warehouse_id: held.warehouse_id,
+        location_id: held.location_id, item_id: held.item_id, lot_id: held.lot_id, quality_status_code: held.quality_status_code,
+        inventory_status_code: 'IN_TRANSIT', ownership_type_code: held.ownership_type_code, uom_id: held.uom_id, on_hand_qty: 5,
+      };
+    };
+    const mixed = await seedCase();
+    await prisma.inventory_balance.create({ data: await travellingRow(mixed.lotId) });
+    const only = await seedCase();
+    await prisma.inventory_balance.updateMany({ where: { lot_id: only.lotId, warehouse_id: ids.defect }, data: { inventory_status_code: 'IN_TRANSIT' } });
+
+    await reinstate(bodyOf(mixed), 201);
+    const rejected = await reinstate(bodyOf(only), 409);
+
+    const rows = await prisma.inventory_balance.findMany({ where: { lot_id: mixed.lotId, warehouse_id: ids.defect }, orderBy: { inventory_balance_id: 'asc' } });
+    expect(rows.map((row) => [row.inventory_status_code, row.on_hand_qty.toNumber()])).toEqual([['AVAILABLE', 0], ['IN_TRANSIT', 5]]);
+    expect(rejected).toMatchObject({ code: 'INVALID_STATE' });
+    expect((await balanceAt(only.lotId, ids.defect))?.on_hand_qty.toNumber()).toBe(10);
+  });
+
   it('R-2 ⭐⭐ 원장 «한 건 · 라인 한 줄» — from 불량창고 · to 완제품창고(NORMAL) · 되짚기 두 칸이 같은 줄', async () => {
     const c = await seedCase();
 

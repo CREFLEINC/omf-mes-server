@@ -102,6 +102,8 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
   let flowLocationId: number;
   /** 재고 이동 도착이 남긴 모양 — `AVAILABLE` 50 + 보유 0 `IN_TRANSIT` 한 줄(omf-all-around#234·#235). */
   let transitLocationId: number;
+  /** 등록 뒤에 같은 위치로 오는 중 행이 서는 자리(A5d-2). */
+  let laterTransitLocationId: number;
   /** ⭐ `negative_stock_allowed = true` 품목 한 벌 — I-4 와 갈리는 자리다. */
   let negItemId: number;
   let negLotId: number;
@@ -1095,6 +1097,27 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(qtyOf('IN_TRANSIT')).toBe(0);
   });
 
+  it('A5d-2 등록 뒤 같은 위치로 같은 LOT 이 오는 중이어도 전기는 라인 상태(가용) 행만 깎는다 — 오는 중 7 은 그대로다', async () => {
+    // 가용 50 은 직접 심는다 — 입고로 세우면 이 LOT 의 입고 한도를 먹어 뒤 시험의 입고가 막힌다.
+    const source = await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: transitLocationId, inventory_status_code: 'AVAILABLE' } });
+    const seed = (inventoryStatusCode: string, onHand: number) => prisma.inventory_balance.create({ data: {
+      legal_entity_id: source.legal_entity_id, business_unit_id: source.business_unit_id, plant_id: source.plant_id,
+      warehouse_id: source.warehouse_id, location_id: laterTransitLocationId, item_id: source.item_id, lot_id: source.lot_id,
+      quality_status_code: source.quality_status_code, ownership_type_code: source.ownership_type_code, owner_partner_id: source.owner_partner_id,
+      uom_id: source.uom_id, inventory_status_code: inventoryStatusCode, on_hand_qty: onHand,
+    } });
+    await seed('AVAILABLE', 50);
+    const fixture = await registered([lineAt({ locationId: laterTransitLocationId, adjustmentQty: -5 })]);
+    const approval = await requestApproval(fixture).expect(202);
+    await decide('approve', approval.body.approvalRequestId);
+    await seed('IN_TRANSIT', 7);
+
+    await post(fixture).expect(200);
+
+    const rows = await prisma.inventory_balance.findMany({ where: { location_id: laterTransitLocationId }, orderBy: { inventory_balance_id: 'asc' } });
+    expect(rows.map((row) => [row.inventory_status_code, Number(row.on_hand_qty)])).toEqual([['AVAILABLE', 45], ['IN_TRANSIT', 7]]);
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   interface CountDraft {
@@ -1399,6 +1422,7 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     postGeneralLocationId = await makeLocation('-PG', warehouse.warehouse_id);
     flowLocationId = await makeLocation('-PF', warehouse.warehouse_id);
     transitLocationId = await makeLocation('-TZ', warehouse.warehouse_id);
+    laterTransitLocationId = await makeLocation('-TL', warehouse.warehouse_id);
     negLocationId = await makeLocation('-NG', warehouse.warehouse_id);
 
     // 공장 단일 검사(결정 — 통보 133)용 두 번째 공장 한 벌.

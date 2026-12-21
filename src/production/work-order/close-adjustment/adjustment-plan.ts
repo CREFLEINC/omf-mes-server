@@ -65,11 +65,12 @@ function fillLine(lot: IssuedLot, qty: Prisma.Decimal, stock: Prisma.Decimal, st
   return { itemId: Number(lot.itemId), lotId: Number(lot.lotId), lotNo: lot.lotNo, qty: qty.toNumber(), availableQty: stock.toNumber(), stockUnconfirmed };
 }
 
-/** LOT 마다 가용 합 — 채움 차감(`fillStock`)과 같이 행마다 0 아래는 0 으로 센다. */
+/** LOT 마다 가용 합 — 채움 차감(`fillStock`)과 같이 행마다 0 아래는 0 으로 세고, 그처럼 오는 중(이동 중) 행은 뺀다. */
 async function availableByLot(db: Db, lots: readonly IssuedLot[]): Promise<Map<bigint, Prisma.Decimal>> {
   if (lots.length === 0) return new Map();
   const rows = await db.inventory_balance.findMany({
-    where: { OR: lots.map((lot) => ({ item_id: lot.itemId, lot_id: lot.lotId })) }, select: { lot_id: true, available_qty: true },
+    where: { OR: lots.map((lot) => ({ item_id: lot.itemId, lot_id: lot.lotId })), inventory_status_code: { not: 'IN_TRANSIT' } },
+    select: { lot_id: true, available_qty: true },
   });
   const sums = new Map<bigint, Prisma.Decimal>();
   for (const row of rows) {
