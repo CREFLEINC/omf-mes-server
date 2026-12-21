@@ -1,6 +1,6 @@
 /**
- * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
- * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다.
+ * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4·D7). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
+ * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다. W/O 를 취소하면 아직 안 집은 요청을 취소한다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -14,6 +14,7 @@ import { ReleaseMaterialRequest } from '../src/integration/tracking-system/relea
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
 const PREFIX = `RMR${randomUUID().slice(0, 6)}`;
@@ -179,5 +180,25 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(await materials.requestFor(plain)).toEqual([]);
     expect(await materials.requestFor(manual)).toEqual([]);
     expect(await prisma.material_issue_request.count({ where: { demand_work_order_id: { in: [plain, manual] } } })).toBe(0);
+  });
+
+  it('W/O 를 취소하면 아직 안 집은 요청을 취소하고, 집기 시작한 요청은 그대로 둔다', async () => {
+    const s = await site('F');
+    const mat2 = await fx.warehouse(s.plantId, 'F-MAT2', 'MATERIAL');
+    await fx.stock(s.mat, 'X', 100);
+    await fx.stock(mat2, 'Y', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
+    await materials.requestFor(wo);
+    const [forX, forY] = await demandRequests(wo);
+    await fx.pickingLineFor(forY.material_issue_request_line[0].material_issue_request_line_id);
+    await fx.pick(forY.material_issue_request_id, 3);
+    const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: wo } });
+
+    await app.get(WorkOrderCancelService).cancel(Number(wo), version, { reasonCode: 'PLAN_CHANGE' });
+
+    const [x, y] = await demandRequests(wo);
+    expect(x).toMatchObject({ status_code: 'CANCELLED', cancelled_at: expect.any(Date) });
+    expect((await fx.pickings(forX.material_issue_request_id)).map((order) => order.status_code)).toEqual(['CANCELLED']);
+    expect(y).toMatchObject({ status_code: forY.status_code, cancelled_at: null, closed_at: null });
   });
 });

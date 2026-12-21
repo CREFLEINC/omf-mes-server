@@ -292,3 +292,39 @@ export async function settleWorkOrderRequests(
     });
   }
 }
+
+/**
+ * W/O 취소 — 그 W/O 배포 때 자재창고에 낸 보충 요청(`demand_work_order_id`) 가운데 아직 집지 않은 것을 취소한다(사용자 결정 2026-12-21 · D7).
+ * 집기 시작했거나 나간 요청은 그대로 생산창고로 온다 — 차감 창고 재고가 되어 다른 W/O 가 쓴다.
+ */
+export async function cancelDemandRequests(
+  tx: Prisma.TransactionClient,
+  documentState: DocumentStateService,
+  input: { workOrderId: bigint; appUserId: number | null },
+): Promise<void> {
+  const open = await tx.material_issue_request.findMany({
+    where: { demand_work_order_id: input.workOrderId, status_code: { in: ['WAITING', 'REGISTERED'] }, closed_at: null },
+    select: { material_issue_request_id: true },
+  });
+  if (open.length === 0) return;
+  // 피킹·러너와 같은 행을 다룬다 — 잠근 뒤 상태를 다시 읽는다.
+  const requests = await tx.$queryRaw<{ id: bigint; status_code: string }[]>`
+    SELECT material_issue_request_id AS id, status_code FROM logistics.material_issue_request
+     WHERE material_issue_request_id = ANY(${open.map((row) => row.material_issue_request_id)}::bigint[])
+       AND status_code IN ('WAITING', 'REGISTERED') AND closed_at IS NULL
+     ORDER BY material_issue_request_id FOR UPDATE`;
+  const now = new Date();
+  const actor = input.appUserId === null ? null : BigInt(input.appUserId);
+  for (const request of requests) {
+    if ((await requestProgress(tx, request.id)).started) continue;
+    await closePickings(tx, documentState, request.id, input.appUserId);
+    await tx.material_issue_request.update({
+      where: { material_issue_request_id: request.id },
+      data: {
+        status_code: requestTransition(documentState, 'material-issue-request-cancel', request.status_code),
+        cancelled_at: now, cancelled_by: actor, updated_at: now, updated_by: actor, version_no: { increment: 1 },
+      },
+    });
+    await recordRequestAudit(tx, { requestId: request.id, action: 'CANCELLED', actorId: input.appUserId, detail: { reason: 'WO_CANCELLED' }, at: now });
+  }
+}
