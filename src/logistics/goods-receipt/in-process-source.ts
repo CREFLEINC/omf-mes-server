@@ -15,6 +15,7 @@ interface ReceiptLines {
  * 입고 줄마다의 출발 끝 — 재공 W/O 가 만든 생산 LOT 은 재공에서 꺼내 옮긴다(사용자 결정 2026-12-08 · 사람이 창고에 넣는 순간
  * 재공을 떠난다). 재공과 무관한 LOT 줄은 undefined 다 — 지금처럼 「들어왔다」로 전기한다.
  * 재공에 남은 만큼만 옮긴다: 실적보다 많이 넣거나 같은 LOT 을 두 번 넣지 못한다. 재공창고 자체는 입고 창고가 아니다.
+ * LOT 조회가 내는 입고 가능 수량(`productReceivable`)이 이 셈을 따른다 — 바꾸면 같이 고친다.
  * ⛔ 전기 트랜잭션 안에서 부른다 — 재공 잔액 행을 잠근 채 판정한다.
  */
 export async function inProcessSourcesWithin(tx: Prisma.TransactionClient, input: ReceiptLines): Promise<(PostingEndpoint | undefined)[]> {

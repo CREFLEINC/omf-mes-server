@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { WipLotFixture } from './support/wip-lot-fixture';
+import { WipLotFixture, contractValidator } from './support/wip-lot-fixture';
 
 describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
   let app: INestApplication;
@@ -47,12 +47,20 @@ describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
         qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(fx.ids.location),
       })),
     });
+  /** LOT 조회의 제품 입고 두 칸 — [입고할 수 있는 양, 입고한 양]. 계약 응답과도 맞춘다. */
+  async function receivable(lotId: bigint): Promise<[number, number]> {
+    const body = (await fx.http().get(`/api/trace/lots/${lotId}`).query({ withProgress: true }).set('Cookie', fx.cookie).expect(200)).body;
+    expect(contractValidator('logistics-01자재창고.json', 'GET /trace/lots/{lotId}')(body)).toBe(true);
+    return [body.lot.progress.receivableQty, body.lot.progress.receivedQty];
+  }
   const stock = async (lotId: bigint) =>
     (await prisma.inventory_balance.findMany({ where: { lot_id: lotId } })).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0);
 
-  it('나눠 입고해도 합계가 만든 양품을 넘지 못한다 — 남은 만큼은 받는다', async () => {
+  it('나눠 입고해도 합계가 만든 양품을 넘지 못한다 — 남은 만큼은 받는다(LOT 조회의 입고할 수 있는 양과 같다)', async () => {
     const lot = await producedLot();
+    expect(await receivable(lot)).toEqual([15, 0]);
     await receipt(lot, [10]).expect(201);
+    expect(await receivable(lot)).toEqual([5, 10]);
 
     const over = await receipt(lot, [6]).expect(400);
     expect(over.body.errors).toEqual([expect.objectContaining({
@@ -61,6 +69,7 @@ describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
     expect(await stock(lot)).toBe(10);
 
     await receipt(lot, [5]).expect(201);
+    expect(await receivable(lot)).toEqual([0, 15]);
     await receipt(lot, [1]).expect(400);
     expect(await stock(lot)).toBe(15);
   });
@@ -81,12 +90,14 @@ describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
     const setStatus = (status_code: string) => prisma.goods_receipt.updateMany({ where: { goods_receipt_line: { some: { lot_id: lot } } }, data: { status_code } });
 
     await setStatus('CANCEL_REQUESTED');
+    expect(await receivable(lot)).toEqual([0, 15]);
     await receipt(lot, [15]).expect(400);
     await setStatus('CANCELLED');
+    expect(await receivable(lot)).toEqual([15, 0]);
     await receipt(lot, [15]).expect(201);
   });
 
-  it('나눈 LOT 은 제품 입고하지 않는다 — 떼어 낼 때 이미 재고에 있다', async () => {
+  it('나눈 LOT 은 제품 입고하지 않는다 — 떼어 낼 때 이미 재고에 있다(LOT 조회도 자재 LOT 처럼 0)', async () => {
     const parent = await producedLot();
     const child = await prisma.lot.create({ data: {
       lot_no: `${fx.prefix}-${fx.run}-S${fx.next()}`, item_id: fx.ids.itemX, lot_type_code: 'PRODUCTION', plant_id: fx.ids.plant, parent_lot_id: parent,
@@ -97,6 +108,8 @@ describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
 
     expect(response.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'INVALID' })]);
     expect(await stock(child.lot_id)).toBe(0);
+    expect(await receivable(child.lot_id)).toEqual([0, 0]);
+    expect(await receivable(await fx.materialLot())).toEqual([0, 0]);
   });
 
   it('고객 반품은 막지 않고, 돌아온 양이 제품 입고의 남은 양을 줄이지도 않는다', async () => {
@@ -104,6 +117,7 @@ describe('생산 LOT 의 제품 입고 상한 (e2e)', () => {
     await receipt(lot, [10]).expect(201);
 
     await receipt(lot, [10], 'RETURN').expect(201);
+    expect(await receivable(lot)).toEqual([5, 10]);
     await receipt(lot, [5]).expect(201);
 
     expect(await stock(lot)).toBe(25);

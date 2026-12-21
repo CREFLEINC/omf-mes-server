@@ -35,6 +35,7 @@ export * from './inbound-lot-register';
 export * from './trace-graph';
 export * from './wip-lot';
 export * from './result-allocation';
+export * from './product-receivable';
 export * from './final-close-matching';
 export * from './wip-auto-deduction';
 export * from './consumption-reconcile';

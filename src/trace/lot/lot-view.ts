@@ -41,7 +41,8 @@ export interface LotView {
   /** ⚠ `withProgress=true` 로 «부른 조회»만 채운다 — 계약이 ⌜목록에서는 LOT 마다 세게 되므로
    *  기본은 끈다⌝ 라 적었고, 끈 요청에는 키 자체가 없다. `lotView()` 는 이 칸을 만들지 않고
    *  부르는 쪽(`lot.service.ts`)이 얹는다. */
-  progress?: LotProgressView;
+  /** 입고 두 칸은 `productReceivable`(PDA 제품 입고의 기본 수량). */
+  progress?: LotProgressView & { receivableQty: number; receivedQty: number };
   /** 반제품(WIP) 칸 셋(피처 016) — 목록·단건 조회가 얹는다(`lot-wip-view.ts`). 반제품이 아니면 null. */
   producedOperation?: WipLotView['producedOperation'];
   wipProducedQty?: number | null;
