@@ -2122,6 +2122,31 @@ model equipment {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// 품목-생산라인 연결 — 라인 자동 지정과 라인별 생산 품목(사용자 결정 2026-12-21). 기본은 공장·품목마다 하나(uq_item_production_line_default · 부분 유일).
+model item_production_line {
+  item_production_line_id BigInt          @id @default(autoincrement())
+  plant_id                BigInt
+  item_id                 BigInt
+  production_line_id      BigInt
+  is_default              Boolean         @default(false)
+  priority_no             Int             @default(100)
+  is_active               Boolean         @default(true)
+  remarks                 String?
+  created_at              DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by              BigInt?
+  updated_at              DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by              BigInt?
+  version_no              Int             @default(1)
+  plant                   plant           @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+  item                    item            @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
+  production_line         production_line @relation(fields: [production_line_id], references: [production_line_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([plant_id, item_id, production_line_id], map: "uq_item_production_line")
+  @@index([production_line_id], map: "ix_item_production_line_line")
+  @@index([item_id], map: "ix_item_production_line_item")
+  @@schema("mdm")
+}
+
 model item_resource_map {
   item_resource_map_id BigInt     @id @default(autoincrement())
   plant_id             BigInt
@@ -2158,6 +2183,7 @@ model item_resource_map {
 model item {
   item_id                                              BigInt                               @id @default(autoincrement())
   item_oqc_setting                                     item_oqc_setting[]
+  item_production_line                                 item_production_line[]
   item_code                                            String                               @unique @db.VarChar(50)
   item_name                                            String                               @db.VarChar(200)
   item_type_code                                       String                               @db.VarChar(50)
@@ -2544,6 +2570,7 @@ model plant {
   mold                      mold[]
   erp_plant_setting         erp_plant_setting?
   item_oqc_setting          item_oqc_setting[]
+  item_production_line      item_production_line[]
   business_unit             business_unit?              @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   legal_entity              legal_entity                @relation(fields: [legal_entity_id], references: [legal_entity_id], onDelete: NoAction, onUpdate: NoAction)
   production_line           production_line[]
@@ -2637,6 +2664,7 @@ model production_line {
   child_production_lines          production_line[]                 @relation("production_lineToproduction_line")
   plant                           plant                             @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
   production_plan                 production_plan[]
+  item_production_line            item_production_line[]
   work_order                      work_order[]
   default_wip_location            location?                         @relation("production_line_default_wip_location_idTolocation", fields: [default_wip_location_id], references: [location_id], onDelete: SetNull, onUpdate: NoAction)
   default_fg_location             location?                         @relation("production_line_default_fg_location_idTolocation", fields: [default_fg_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
