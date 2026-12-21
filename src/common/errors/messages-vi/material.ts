@@ -95,8 +95,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?': 'Chưa xác nhận được tồn kho thực tế. Vẫn đăng ký?',
   '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다':
     'Không phải LOT sản xuất. Việc trả lại LOT sản xuất còn lại chỉ nhận LOT sản xuất do W/O tạo ra',
-  '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다': 'Không phải LOT bán thành phẩm mà W/O này nhận thẳng',
-  '재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 {0})': 'Không thể trả lại nhiều hơn lượng bán thành phẩm đã nhận thẳng (tối đa {0})',
+  '이 W/O 가 재공에서 바로 투입받거나 이관으로 받은 LOT 이 아닙니다': 'Không phải LOT bán thành phẩm mà W/O này nhận thẳng hoặc nhận chuyển',
+  '남은 반제품보다 많이 되돌릴 수 없습니다 (가능 {0})': 'Không thể trả lại nhiều hơn lượng bán thành phẩm còn lại (tối đa {0})',
   '이 LOT 을 만든 W/O 에 생산품 입고 위치가 없습니다 — 도착지를 재공으로 골라 주세요': 'W/O tạo ra LOT này không có vị trí nhập kho thành phẩm. Hãy chọn nơi đến là tồn kho bán thành phẩm',
   '재공에 남은 수량({0})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요':
     'Số lượng bán thành phẩm còn lại ({0}) ít hơn lượng đã trả lại nên không thể hủy. Hãy chuyển phần đã rời tồn kho bán thành phẩm về lại rồi hủy',

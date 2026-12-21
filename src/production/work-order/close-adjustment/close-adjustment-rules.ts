@@ -68,6 +68,14 @@ export function remainingQty(lot: LotTally): Prisma.Decimal {
   return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped).minus(lot.purged ?? ZERO));
 }
 
+/**
+ * 남은 생산 LOT 되돌림 상한 = 재공에서 바로 투입받은 양 + 받은 넘김 − 이미 되돌린 양, 남은 양을 넘지 않는다(사용자 결정 2026-12-21).
+ * 넘겨받은 반제품도 재공으로 되돌린다 — 넘김을 받은 W/O 에서 남아도 창고로 보내지 않는다. 보낸 넘김·폐기는 남은 양이 덜어 낸다.
+ */
+export function lotReturnableQty(inProcessInput: Prisma.Decimal, lot: LotTally): Prisma.Decimal {
+  return Prisma.Decimal.min(nonNegative(inProcessInput.plus(lot.transferredIn).minus(lot.stockReturn)), remainingQty(lot));
+}
+
 export function inputStateOf(lot: LotTally): InputState {
   if (lot.scanned) return 'SCANNED';
   if (lot.confirmed) return 'CONFIRMED';
@@ -125,7 +133,7 @@ export const ADJUSTMENT_MESSAGES = {
   NOT_MATERIAL_LOT: '자재 LOT 이 아닙니다',
   NOT_FILLABLE_LOT: '채움은 자재 LOT 과 생산 LOT 만 받습니다',
   NOT_ISSUED: '이 W/O 로 출고된 자재 LOT 이 아닙니다',
-  IN_PROCESS_ONLY: '재공에서 바로 투입받은 반제품입니다 — 남은 양은 되돌림으로 처리하세요',
+  IN_PROCESS_ONLY: '재공에서 바로 투입받은 반제품입니다 — 남은 양은 되돌림이나 이관으로 처리하세요',
   exceeded: (available: string) => `이 W/O 로 나간 양보다 많이 반납·폐기할 수 없습니다 (가능 ${available})`,
   ALREADY_CONFIRMED: '이미 투입 스캔·투입 확인·채움된 LOT 입니다',
   INPUT_SCAN_OFF: '이 공정은 자재 투입 스캔을 쓰지 않아 투입 확인이 필요 없습니다',
@@ -137,8 +145,8 @@ export const ADJUSTMENT_MESSAGES = {
   NOT_SHORT: '이 품목은 모자라지 않습니다',
   STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',
   NOT_PRODUCTION_LOT: '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다',
-  NOT_IN_PROCESS_INPUT: '이 W/O 가 재공에서 바로 투입받은 LOT 이 아닙니다',
-  returnExceeded: (available: string) => `재공에서 바로 투입받은 양보다 많이 되돌릴 수 없습니다 (가능 ${available})`,
+  NOT_IN_PROCESS_INPUT: '이 W/O 가 재공에서 바로 투입받거나 이관으로 받은 LOT 이 아닙니다',
+  returnExceeded: (available: string) => `남은 반제품보다 많이 되돌릴 수 없습니다 (가능 ${available})`,
   NO_FG_LOCATION: '이 LOT 을 만든 W/O 에 생산품 입고 위치가 없습니다 — 도착지를 재공으로 골라 주세요',
   returnNotInProcess: (left: string) => `재공에 남은 수량(${left})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요`,
 } as const;
