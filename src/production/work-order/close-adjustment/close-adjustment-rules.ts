@@ -129,6 +129,19 @@ export function exceeds(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP', qty: Pris
   return qty.greaterThan(available) ? available : null;
 }
 
+/**
+ * 이관·채움에 쓸 수 없는 LOT 과 그 까닭 — 풀리지 않은 보류(`HELD`)가 LOT 판정보다 먼저다. 정상 LOT 은 빠진다(사용자 결정 2026-12-21).
+ * 불량·검사 대기 자재가 다음 W/O 로 가거나 채움으로 소모되면 계보에 쓰면 안 되는 자재를 쓴 것으로 남는다.
+ */
+export async function blockedLotReasons(db: Pick<Prisma.TransactionClient, 'lot' | 'lot_hold'>, lotIds: readonly bigint[]): Promise<Map<bigint, string>> {
+  if (lotIds.length === 0) return new Map();
+  const lots = await db.lot.findMany({ where: { lot_id: { in: [...lotIds] }, status_code: { not: 'NORMAL' } }, select: { lot_id: true, status_code: true } });
+  const holds = await db.lot_hold.findMany({ where: { lot_id: { in: [...lotIds] }, released_at: null }, select: { lot_id: true } });
+  const blocked = new Map(lots.map((lot) => [lot.lot_id, lot.status_code]));
+  for (const hold of holds) blocked.set(hold.lot_id, 'HELD');
+  return blocked;
+}
+
 export const ADJUSTMENT_MESSAGES = {
   NOT_MATERIAL_LOT: '자재 LOT 이 아닙니다',
   NOT_FILLABLE_LOT: '채움은 자재 LOT 과 생산 LOT 만 받습니다',
@@ -143,6 +156,8 @@ export const ADJUSTMENT_MESSAGES = {
   REASON_CODE_REQUIRED: '폐기 사유를 고르세요',
   ALREADY_CANCELLED: '이미 취소된 기록입니다',
   NOT_SHORT: '이 품목은 모자라지 않습니다',
+  fillExceeded: (available: string) => `모자란 양보다 많이 채울 수 없습니다 (가능 ${available})`,
+  FILL_BLOCKED: '불량·보류·검사 대기 중인 LOT 으로는 채울 수 없습니다. 정상 LOT 을 고르세요.',
   STOCK_UNCONFIRMED: '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?',
   NOT_PRODUCTION_LOT: '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다',
   NOT_IN_PROCESS_INPUT: '이 W/O 가 재공에서 바로 투입받거나 이관으로 받은 LOT 이 아닙니다',

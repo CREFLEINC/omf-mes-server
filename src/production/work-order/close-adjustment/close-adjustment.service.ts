@@ -20,9 +20,9 @@ import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
-import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
+import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, blockedLotReasons, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
 import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
-import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests, transferBlockedByLot } from './close-adjustment-transfer';
+import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
@@ -239,7 +239,7 @@ export class CloseAdjustmentService {
     return cancelled;
   }
 
-  /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 모자람·재고(409), 넘김은 상한 뒤 받는 W/O(400). */
+  /** 등록 판정 — 최종 마감(400) → LOT(400) → 출고 귀속(400) → 상한·투입 확인(400·409), 채움은 LOT 상태(400) → 모자람·상한·재고(409), 넘김은 상한 뒤 받는 W/O(400). */
   private async judge(db: Db, workOrderId: bigint, body: CloseAdjustmentCreate, lock: boolean): Promise<Judged> {
     await assertNotFinalized(db, workOrderId, actionOf(body.kind));
     const lot = await db.lot.findUnique({
@@ -285,7 +285,7 @@ export class CloseAdjustmentService {
       return judged;
     }
     if (body.kind === ADJUSTMENT_KIND.TRANSFER) {
-      if ((await transferBlockedByLot(db, [lot.lot_id])).size > 0) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.BLOCKED));
+      if ((await blockedLotReasons(db, [lot.lot_id])).size > 0) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.BLOCKED));
       // LOT 하나는 한 번에 한 곳으로만 — 살아 있는 넘김이 있으면 보낸 넘김이 0 보다 크다.
       if (issued.tally.transferredOut.greaterThan(0)) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
       const left = nonNegative(remainingQty(issued.tally).minus(reserved));
@@ -321,12 +321,18 @@ export class CloseAdjustmentService {
   private async judgeFill(
     db: Db, workOrderId: bigint, body: CloseAdjustmentCreate, lot: { lot_id: bigint; item_id: bigint; uom_id: bigint; plant_id: bigint }, lock: boolean,
   ): Promise<Judged> {
+    if ((await blockedLotReasons(db, [lot.lot_id])).size > 0) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, ADJUSTMENT_MESSAGES.FILL_BLOCKED));
     const facts = await loadFinalCloseFacts(db, workOrderId);
     const row = facts.reconcile.rows.find((candidate) => candidate.itemId === lot.item_id);
-    if (row === undefined || row.judgement !== 'SHORTAGE') {
+    if (row === undefined || row.judgement !== 'SHORTAGE' || row.diffQty === null) {
       throw new ConflictException('user', ADJUSTMENT_MESSAGES.NOT_SHORT, { code: 'NOT_SHORT' });
     }
     const qty = new Prisma.Decimal(body.qty as number);
+    // 상한은 지금 모자란 양이다(사용자 결정 2026-12-21) — 앞서 채운 양은 실제 소모에 이미 들어 있다. 넘기면 소모가 부풀고 재고가 그만큼 더 빠진다.
+    const short = row.diffQty.negated();
+    if (qty.greaterThan(short)) {
+      throw new ConflictException('user', ADJUSTMENT_MESSAGES.fillExceeded(short.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: short.toNumber() } });
+    }
     const fill = await fillStock(db, { itemId: lot.item_id, lotId: lot.lot_id, uomId: lot.uom_id }, qty, body.balanceId, lock);
     if (fill.lines === null && body.stockUnconfirmed !== true) {
       throw new ConflictException('user', ADJUSTMENT_MESSAGES.STOCK_UNCONFIRMED, { code: 'STOCK_UNCONFIRMED', meta: { availableQty: fill.available.toNumber() } });

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { withinTolerance } from '../../../core/lot/consumption-reconcile';
 import type { FinalCloseFacts } from '../final-close-load';
 import type { IssuedLot } from '../issued-lots';
-import { inputUnconfirmed, remainingQty } from './close-adjustment-rules';
+import { blockedLotReasons, inputUnconfirmed, remainingQty } from './close-adjustment-rules';
 
 /** 투입 확인 제안의 사유 기본값(사용자 결정 2026-12-12 Q11). */
 export const BATCH_CONFIRM_REASON = '최종 마감 일괄 확인';
@@ -16,7 +16,7 @@ export interface AdjustmentPlan {
 }
 
 const ZERO = new Prisma.Decimal(0);
-type Db = Pick<Prisma.TransactionClient, 'inventory_balance'>;
+type Db = Pick<Prisma.TransactionClient, 'inventory_balance' | 'lot' | 'lot_hold'>;
 
 /**
  * 조정안(사용자 결정 2026-12-12 Q11) — 대조 대상 W/O 의 최종 마감 전에만.
@@ -30,7 +30,9 @@ export async function adjustmentPlan(db: Db, facts: FinalCloseFacts, finalized: 
   if (!facts.reconcileTarget || finalized) return plan;
   const lots = facts.issuedLots.lots;
   const short = facts.reconcile.rows.filter((row) => row.judgement === 'SHORTAGE' && row.diffQty !== null && !withinTolerance(row));
-  const candidates = (itemId: bigint) => lots.filter((lot) => lot.itemId === itemId && lot.lastIssuedAt !== null)
+  // 불량·보류·검사 대기 LOT 은 채움을 받지 않는다 — 제안하면 등록이 400 이다.
+  const blocked = await blockedLotReasons(db, lots.filter((lot) => short.some((row) => row.itemId === lot.itemId)).map((lot) => lot.lotId));
+  const candidates = (itemId: bigint) => lots.filter((lot) => lot.itemId === itemId && lot.lastIssuedAt !== null && !blocked.has(lot.lotId))
     .sort((a, b) => (b.lastIssuedAt as Date).getTime() - (a.lastIssuedAt as Date).getTime() || Number(b.lotId - a.lotId));
   const available = await availableByLot(db, short.flatMap((row) => candidates(row.itemId)));
 

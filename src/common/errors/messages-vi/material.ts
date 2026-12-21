@@ -92,6 +92,9 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '폐기 사유를 고르세요': 'Hãy chọn lý do hủy vật tư',
   '이미 취소된 기록입니다': 'Ghi nhận này đã bị hủy rồi',
   '이 품목은 모자라지 않습니다': 'Mặt hàng này không thiếu',
+  '모자란 양보다 많이 채울 수 없습니다 (가능 {0})': 'Không thể bổ sung nhiều hơn lượng còn thiếu (tối đa {0})',
+  '불량·보류·검사 대기 중인 LOT 으로는 채울 수 없습니다. 정상 LOT 을 고르세요.':
+    'Không thể bổ sung bằng LOT bị lỗi, đang tạm giữ hoặc đang chờ kiểm tra. Hãy chọn LOT bình thường.',
   '실제 재고가 확인되지 않습니다. 그래도 등록하시겠습니까?': 'Chưa xác nhận được tồn kho thực tế. Vẫn đăng ký?',
   '생산 LOT 이 아닙니다 — 남은 생산 LOT 되돌림은 W/O 가 만든 생산 LOT 만 받습니다':
     'Không phải LOT sản xuất. Việc trả lại LOT sản xuất còn lại chỉ nhận LOT sản xuất do W/O tạo ra',
