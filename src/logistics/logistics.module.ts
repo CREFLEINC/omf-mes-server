@@ -147,6 +147,8 @@ import { ShopfloorReceiptService } from './shopfloor-receipt/shopfloor-receipt.s
 import { ShopfloorReceiptCancelService } from './shopfloor-receipt/shopfloor-receipt-cancel.service';
 import { MovementDifferenceController } from './warehouse-movement/movement-difference.controller';
 import { MovementDifferenceService } from './warehouse-movement/movement-difference.service';
+import { WarehouseMovementQueryService } from './warehouse-movement/warehouse-movement-query.service';
+import { WarehouseMovementController } from './warehouse-movement/warehouse-movement.controller';
 import { RepickService } from './material-issue-request/repick.service';
 import { StockTransferQueryService } from './stock-transfer/stock-transfer-query.service';
 import { StockTransferService } from './stock-transfer/stock-transfer.service';
@@ -181,6 +183,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
   ],
   controllers: [
     MovementDifferenceController,
+    WarehouseMovementController,
     MaterialLotBatchController,
     InboundLotController,
     GoodsIssueController,
@@ -373,6 +376,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     ShopfloorReceiptService,
     ShopfloorReceiptCancelService,
     MovementDifferenceService,
+    WarehouseMovementQueryService,
     StockTransferQueryService,
     StockTransferService,
     TransferArriveService,

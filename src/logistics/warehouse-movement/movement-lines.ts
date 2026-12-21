@@ -1,0 +1,74 @@
+import { Prisma } from '@prisma/client';
+
+/** 창고 간 수불 조건 — 공장 · 보낸 업무일 기간 · 창고. 품목은 부르는 쪽이 거른다. */
+export interface MovementRange {
+  plantId: number;
+  dateFrom: string;
+  dateTo: string;
+  materialWarehouseId?: number;
+  productionWarehouseId?: number;
+}
+
+/**
+ * 창고 간 수불의 전표 줄(B1 · 사용자 결정 2026-12-20 · 2026-12-21) — 자재 → 생산 보충 출고(ISSUE)와 생산 → 자재 재고 이동(반납 · RETURN).
+ * 남은 양 = 보낸 − 받은 − 처리(끝난 것과 결재 대기). 받기 전이면 남은 양이 이동 중이고, 받은 뒤면 처리하지 않은 차이다.
+ * 차이 = 파손 · 분실(결재 대기 포함) + 받은 뒤 남은 양 — 되돌림은 보낸 창고로 돌아가 차이가 아니다.
+ * 적용 전 출고(`in_transit` 아님)는 확정 때 이미 생산 창고에 섰다 — 보낸 양을 받은 양으로 본다(사용자 결정 2026-12-21).
+ * `late_before` 보다 먼저 보내고 받지 않았으면 지연이다(`lateWorkingDays` 를 날짜 하나로 바꾼 것 · 공장 근무일).
+ */
+export function movementLines(range: MovementRange, lateBefore: string): Prisma.Sql {
+  const plantId = BigInt(range.plantId);
+  const material = range.materialWarehouseId === undefined ? null : BigInt(range.materialWarehouseId);
+  const production = range.productionWarehouseId === undefined ? null : BigInt(range.productionWarehouseId);
+  return Prisma.sql`
+    WITH resolved AS (
+      SELECT goods_issue_line_id, stock_transfer_line_id,
+             COALESCE(SUM(qty) FILTER (WHERE status_code IN ('DONE', 'PENDING_APPROVAL')), 0) AS handled_qty,
+             COALESCE(SUM(qty) FILTER (WHERE resolution_code = 'LOST' AND status_code IN ('DONE', 'PENDING_APPROVAL')), 0) AS lost_qty,
+             bool_or(status_code = 'PENDING_APPROVAL') AS approval_pending
+        FROM logistics.in_transit_resolution
+       GROUP BY goods_issue_line_id, stock_transfer_line_id
+    ), sent AS (
+      SELECT 'GOODS_ISSUE' AS document_type_code, gil.goods_issue_line_id AS document_line_id, 'ISSUE' AS direction_code,
+             tl.business_date, gil.item_id, gil.issue_qty AS sent_qty,
+             CASE WHEN gi.in_transit THEN (
+               SELECT SUM(srl.received_qty)
+                 FROM logistics.shopfloor_receipt_line srl
+                 JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
+                WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'
+             ) ELSE gil.issue_qty END AS received_qty,
+             r.handled_qty, r.lost_qty, r.approval_pending
+        FROM logistics.goods_issue gi
+        JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
+        JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = gil.inventory_transaction_line_id
+        JOIN mdm.warehouse fw ON fw.warehouse_id = tl.from_warehouse_id AND fw.warehouse_type_code = 'MATERIAL'
+        JOIN mdm.warehouse tw ON tw.warehouse_id = tl.to_warehouse_id AND tw.warehouse_type_code = 'PRODUCTION'
+        LEFT JOIN resolved r ON r.goods_issue_line_id = gil.goods_issue_line_id
+       WHERE gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL AND tw.plant_id = ${plantId}
+         AND (${material}::bigint IS NULL OR fw.warehouse_id = ${material})
+         AND (${production}::bigint IS NULL OR tw.warehouse_id = ${production})
+      UNION ALL
+      SELECT 'STOCK_TRANSFER', stl.stock_transfer_line_id, 'RETURN', tl.business_date, stl.item_id, stl.shipped_qty,
+             NULLIF(stl.received_qty, 0), r.handled_qty, r.lost_qty, r.approval_pending
+        FROM logistics.stock_transfer st
+        JOIN logistics.stock_transfer_line stl ON stl.stock_transfer_id = st.stock_transfer_id
+        JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = stl.issue_transaction_line_id
+        JOIN mdm.warehouse fw ON fw.warehouse_id = st.from_warehouse_id AND fw.warehouse_type_code = 'PRODUCTION'
+        JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id AND tw.warehouse_type_code = 'MATERIAL'
+        LEFT JOIN resolved r ON r.stock_transfer_line_id = stl.stock_transfer_line_id
+       WHERE fw.plant_id = ${plantId}
+         AND (${material}::bigint IS NULL OR tw.warehouse_id = ${material})
+         AND (${production}::bigint IS NULL OR fw.warehouse_id = ${production})
+    ), counted AS (
+      SELECT s.*, s.sent_qty - COALESCE(s.received_qty, 0) - COALESCE(s.handled_qty, 0) AS left_qty
+        FROM sent s
+       WHERE s.business_date BETWEEN ${range.dateFrom}::date AND ${range.dateTo}::date
+    ), lines AS (
+      SELECT c.*,
+             CASE WHEN c.received_qty IS NULL THEN c.left_qty ELSE 0 END AS in_transit_qty,
+             CASE WHEN c.received_qty IS NULL THEN 0 ELSE c.left_qty END AS open_difference_qty,
+             COALESCE(c.lost_qty, 0) + CASE WHEN c.received_qty IS NULL THEN 0 ELSE c.left_qty END AS difference_qty,
+             c.received_qty IS NULL AND c.left_qty > 0 AND c.business_date < ${lateBefore}::date AS late
+        FROM counted c
+    )`;
+}
