@@ -184,6 +184,8 @@ export interface IssuedLotRow {
   returnWarehouse?: { warehouseId: number; warehouseCode: string; warehouseName: string };
   productionLotReturnableQty?: number;
   returnDestinationDefault?: 'IN_PROCESS' | 'WAREHOUSE';
+  /** 이관할 수 없는 까닭 — 보류(HELD) 또는 LOT 판정(DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 정상 LOT 은 키가 없다. */
+  transferBlockedReason?: string;
 }
 
 /** `leftover` 는 issued-lots 만 싣는다(`leftover.ts`) — 최종 마감 미리보기의 LOT 줄에는 없다. */

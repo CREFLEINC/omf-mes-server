@@ -116,6 +116,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '받는 작업지시가 최종 마감돼 이관할 수 없습니다': 'Lệnh sản xuất nhận đã chốt cuối nên không thể chuyển',
   '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요': 'LOT này đã được chuyển sang lệnh sản xuất khác. Hãy hủy lượt chuyển đó rồi chuyển lại',
   '남은 양보다 많이 이관할 수 없습니다 (가능 {0})': 'Không thể chuyển nhiều hơn lượng còn lại (tối đa {0})',
+  '불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.':
+    'LOT bị lỗi, đang tạm giữ hoặc đang chờ kiểm tra thì không thể chuyển sang W/O khác. Hãy trả lại hoặc hủy vật tư.',
   '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 이관해 취소할 수 없습니다':
     'Lệnh sản xuất nhận đã đưa vào, trả, hủy vật tư hoặc chuyển tiếp LOT này nên không thể hủy lượt chuyển',
   // 생산 창고 자동 보충 켜고 끄기(W-02-12) — 자동 보충 bổ sung tự động · 실행 시각 giờ bổ sung tự động

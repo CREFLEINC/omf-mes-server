@@ -7547,7 +7547,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목 — 받는 W/O BOM 신재의 재생재(신재 코드 + S)는 받는다(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId) · 폐기 사유 코드: 폐기가 아닌데 보냄·POP 폐기에 없음(「폐기 사유를 고르세요」)·SCRAP_REASON 밖(field reasonCode)",
+      "description": "검증 실패 · 수량 ≤ 0(field qty) · 사유 없음(field reason 「사유를 입력하세요」) · 자재 LOT 아님 · 이 W/O 로 출고됐거나 넘겨받은 LOT 아님(field lotId) · 소수 자릿수 초과(RANGE) · 최종 마감된 W/O(STATE_LOCKED field workOrderId) · 스캔 미사용 공정 투입 확인(STATE_LOCKED field kind) · 되돌림: 생산 LOT 아님·재공 투입 없는 LOT(field lotId) · 생산품 입고 위치 없음(field destination) · 넘김: 받는 W/O 없음·넘김이 아닌데 받는 W/O 를 보냄·자기 자신·다른 라인·배포 안 됨·연동 W/O·자재 명세에 없는 품목 — 받는 W/O BOM 신재의 재생재(신재 코드 + S)는 받는다(field toWorkOrderId) · 받는 W/O 최종 마감(STATE_LOCKED field toWorkOrderId) · 넘김: 불량·보류·검사 대기 등 정상이 아닌 LOT(STATE_LOCKED field lotId 「불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.」 · 사용자 결정 2026-12-21 — 현장 반납·폐기는 그대로 받는다) · 폐기 사유 코드: 폐기가 아닌데 보냄·POP 폐기에 없음(「폐기 사유를 고르세요」)·SCRAP_REASON 밖(field reasonCode)",
       "content": {
        "application/json": {
         "schema": {
@@ -19802,13 +19802,24 @@
      "transferPlan": {
       "type": "object",
       "required": ["transferPlanId", "toWorkOrderId", "toWorkOrderNo", "plannedQty"],
-      "description": "이 W/O 에서 이 LOT 품목으로 나가는 살아 있는 이관 예정(C안 · 사용자 결정 2026-12-10) — 있을 때만 키가 있다. 화면은 처리 「이관」 · 받을 W/O · 이관 수량(leftoverQty)의 기본값으로 쓴다. 예정은 출고 요청 배포 때 같은 라인 바로 앞 W/O 의 남길 양으로 잡히고, [마침](transfer-plans:settle)·받는 W/O 작업 시작 등에서 닫히면 키가 빠진다. LOT 단위가 예정 단위와 다르면 키가 없다",
+      "description": "이 W/O 에서 이 LOT 품목으로 나가는 살아 있는 이관 예정(C안 · 사용자 결정 2026-12-10) — 있을 때만 키가 있다. 화면은 처리 「이관」 · 받을 W/O · 이관 수량(leftoverQty)의 기본값으로 쓴다. 예정은 출고 요청 배포 때 같은 라인 바로 앞 W/O 의 남길 양으로 잡히고, [마침](transfer-plans:settle)·받는 W/O 작업 시작 등에서 닫히면 키가 빠진다. LOT 단위가 예정 단위와 다르면 키가 없다. 이관할 수 없는 LOT(transferBlockedReason 있음)에는 나누지 않는다 — 예정 양은 같은 품목의 정상 LOT 에 나뉜다(사용자 결정 2026-12-21)",
       "properties": {
        "transferPlanId": {"type": "integer", "format": "int64", "example": 7001},
        "toWorkOrderId": {"type": "integer", "format": "int64", "description": "받을 W/O", "example": 1002},
        "toWorkOrderNo": {"type": "string", "example": "WO-20261210-0002"},
        "plannedQty": {"type": "number", "description": "예정 양을 leftoverQty 와 같은 순서로 이 LOT 에 나눈 몫 — LOT 마다 remainingQty 를 넘지 않는다. 0 일 수 있다", "example": 16}
       }
+     },
+     "transferBlockedReason": {
+      "type": "string",
+      "enum": [
+       "HELD",
+       "DEFECTIVE",
+       "INSPECTION_PENDING",
+       "SCRAPPED"
+      ],
+      "description": "이관할 수 없는 까닭(사용자 결정 2026-12-21) — 정상이 아닌 LOT 에만 키가 있다. 풀리지 않은 보류가 있으면 HELD, 아니면 LOT 판정(DEFECTIVE 불량 · INSPECTION_PENDING 검사 대기 · SCRAPPED 폐기). 화면은 이 LOT 의 [이관]을 끄고 까닭을 보인다 — 보내면 400 STATE_LOCKED(field lotId). 현장 반납·폐기는 그대로 받는다",
+      "example": "DEFECTIVE"
      },
      "productionLotReturnableQty": {
       "type": "number",

@@ -14,6 +14,7 @@ import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentBatch } from './close-adjustment-batch';
 import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
 import { leftoverByLot, surplusOf, transferPlanByLot } from './leftover';
+import { transferBlockedByLot } from './close-adjustment-transfer';
 import { TransferPlanSettleService, TransferPlanSettledRow } from './transfer-plan-settle.service';
 import { TransferTargetsView, transferTargets } from './transfer-targets';
 
@@ -39,15 +40,19 @@ export class CloseAdjustmentController {
     // 남는 양(leftoverQty)은 최종 마감 대조의 품목 남는 양을 나눈 것이라 대조 셈을 함께 읽는다 — transfer-targets 의 surplusQty 와 같은 값이다.
     const { issuedLots, reconcile } = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
     const leftover = leftoverByLot(issuedLots.lots, (itemId) => surplusOf(reconcile, itemId));
-    const plans = await transferPlanByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
+    const blocked = await transferBlockedByLot(this.prisma, issuedLots.lots.map((lot) => lot.lotId));
+    // 이관 예정은 이관할 수 있는 LOT 에만 나눈다 — 화면이 막힌 LOT 의 기본 처리를 「이관」으로 띄우지 않게.
+    const plans = await transferPlanByLot(this.prisma, BigInt(workOrderId), issuedLots.lots.filter((lot) => !blocked.has(lot.lotId)));
     const returns = await productionReturnByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
     const pendingIssues = await pendingIssuesOf(this.prisma, BigInt(workOrderId));
     return {
       pendingIssues,
       items: issuedLots.lots.map((lot) => {
         const plan = plans.get(lot.lotId);
+        const reason = blocked.get(lot.lotId);
         return {
           ...issuedLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }), ...returns.get(lot.lotId),
+          ...(reason === undefined ? {} : { transferBlockedReason: reason }),
         };
       }),
     };

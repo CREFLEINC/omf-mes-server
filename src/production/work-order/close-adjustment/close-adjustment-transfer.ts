@@ -34,7 +34,21 @@ export const TRANSFER_MESSAGES = {
   ALREADY: '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요',
   exceeded: (available: string) => `남은 양보다 많이 이관할 수 없습니다 (가능 ${available})`,
   IN_USE: '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 이관해 취소할 수 없습니다',
+  BLOCKED: '불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.',
 } as const;
+
+/**
+ * 이관할 수 없는 LOT 과 그 까닭 — 풀리지 않은 보류(`HELD`)가 LOT 판정보다 먼저다. 정상 LOT 은 빠진다(사용자 결정 2026-12-21).
+ * 불량 자재가 다음 W/O 로 가면 투입 스캔 끈 공정의 최종 마감이 받은 양을 쓴 자재로 맞춰 계보에 불량 자재가 남는다.
+ */
+export async function transferBlockedByLot(db: Db, lotIds: readonly bigint[]): Promise<Map<bigint, string>> {
+  if (lotIds.length === 0) return new Map();
+  const lots = await db.lot.findMany({ where: { lot_id: { in: [...lotIds] }, status_code: { not: 'NORMAL' } }, select: { lot_id: true, status_code: true } });
+  const holds = await db.lot_hold.findMany({ where: { lot_id: { in: [...lotIds] }, released_at: null }, select: { lot_id: true } });
+  const blocked = new Map(lots.map((lot) => [lot.lot_id, lot.status_code]));
+  for (const hold of holds) blocked.set(hold.lot_id, 'HELD');
+  return blocked;
+}
 
 const invalid = (message: string) => one(field('toWorkOrderId', ERROR_CODE.INVALID, message));
 
