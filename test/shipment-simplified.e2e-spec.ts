@@ -1203,4 +1203,53 @@ describe('출하 공정 단순화 (e2e)', () => {
       expect(inWh2.body.items).toHaveLength(0);
     });
   });
+
+  describe('이동 중 재고는 출하가 집지도 내지도 않는다(A5d-1)', () => {
+    beforeAll(async () => f.ensureCancelRoute());
+
+    const balancesOf = async (lotId: number) => (await prisma.inventory_balance.findMany({
+      where: { lot_id: BigInt(lotId) }, orderBy: { inventory_balance_id: 'asc' },
+    })).map((row) => [row.inventory_status_code, Number(row.on_hand_qty), Number(row.picked_qty)]);
+
+    it('창고로 오는 중뿐인 LOT 은 409 「아직 이동 중」이고 잔액·예약이 그대로다', async () => {
+      const made = await f.request([{ allocated: 20 }]);
+      const lot = await f.lot({ balances: [{ warehouse: 'wh1', qty: 20, inTransit: true }] });
+
+      const response = await f.pickLot(made, 0, { lotId: lot.lotId }).expect(409);
+
+      expect(response.body).toMatchObject({ code: 'INVALID_STATE', message: '아직 이동 중인 LOT 입니다. 도착 처리 뒤에 피킹하세요.' });
+      expect(await balancesOf(lot.lotId)).toEqual([['IN_TRANSIT', 20, 0]]);
+      expect(await prisma.inventory_reservation.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(0);
+    });
+
+    it('같은 위치에 가용 30·오는 중 20 이면 30 만 집고, 출하 완료는 30 만 내며 오는 중 20 은 그대로다', async () => {
+      const made = await f.request([{ allocated: 30, salesOrdered: 30 }]);
+      const lot = await f.lot({ balances: [{ warehouse: 'wh1', location: 'loc1a', qty: 30 }, { warehouse: 'wh1', location: 'loc1a', qty: 20, inTransit: true }] });
+
+      const picked = await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
+      await f.oqcResult(made.oqcRequestIds.A, { matchedLotIds: [lot.lotId], overallJudgmentCode: 'ACCEPTED' }).expect(201);
+      await f.complete(made).expect(200);
+
+      expect(picked.body.pickedLot.pickedQty).toBe(30);
+      expect(await balancesOf(lot.lotId)).toEqual([['AVAILABLE', 0, 0], ['IN_TRANSIT', 20, 0]]);
+    });
+
+    it('오는 중 행이 먼저 있어도 피킹 빼기와 송신 전 취소는 가용 행으로 되돌린다', async () => {
+      const made = await f.request([{ allocated: 40, salesOrdered: 40 }]);
+      const lot = await f.lot({ balances: [{ warehouse: 'wh1', location: 'loc1a', qty: 50, inTransit: true }, { warehouse: 'wh1', location: 'loc1a', qty: 40 }] });
+      await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
+      const [first] = await f.lotsOf(made);
+
+      await f.unpickLot(first.shipmentRequestLotId).expect(200);
+      expect(await balancesOf(lot.lotId)).toEqual([['IN_TRANSIT', 50, 0], ['AVAILABLE', 40, 0]]);
+
+      await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
+      await f.oqcResult(made.oqcRequestIds.A, { matchedLotIds: [lot.lotId], overallJudgmentCode: 'ACCEPTED' }).expect(201);
+      const shipmentId = (await f.complete(made).expect(200)).body.shipmentId as number;
+      expect((await f.requestCancel(shipmentId)).status).toBe(200);
+      expect((await f.cancelApproved(shipmentId)).status).toBe(200);
+
+      expect(await balancesOf(lot.lotId)).toEqual([['IN_TRANSIT', 50, 0], ['AVAILABLE', 40, 40]]);
+    });
+  });
 });

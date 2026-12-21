@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { LockedBalanceRow, lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
+import { LockedBalanceRow, lockBalancesByItemLot, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { TerminalShipmentScope, lineOutOfScopeReason } from './shipment-request-scope';
 
 /**
@@ -100,7 +100,7 @@ export function inTerminalScope(rows: CandidateLineRow[], scope: TerminalShipmen
 
 /** LOT 의 가용 잔액 행 — 보유 > 0 이고 불량창고가 아닌 것(모든 공장). 잠금은 코어 순서(`inventory_balance_id`)다. */
 export async function lockLotBalances(tx: Prisma.TransactionClient, lot: LotRow): Promise<LockedBalanceRow[]> {
-  const locked = (await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id)).filter((row) => new Prisma.Decimal(row.on_hand_qty).greaterThan(0));
+  const locked = arrivedOnly((await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id)).filter((row) => new Prisma.Decimal(row.on_hand_qty).greaterThan(0)));
   if (locked.length === 0) return [];
   const defect = new Set((await tx.warehouse.findMany({
     where: { warehouse_id: { in: [...new Set(locked.map((row) => row.warehouseId))] }, is_defect: true }, select: { warehouse_id: true },
@@ -123,4 +123,16 @@ export async function notInLineWarehouse(tx: Prisma.TransactionClient, rows: Loc
       plantId: Number(row.plant.plant_id), plantName: row.plant.plant_name,
     })),
   });
+}
+
+/**
+ * 이동 중(`IN_TRANSIT`) 행을 뺀다 — 받을 창고가 아직 받지 않은 양이라 집으면 도착이 뺄 잔액을 잃는다.
+ * 보유가 이동 중뿐이면 「재고 없음」 대신 도착을 기다리라고 409 로 알린다.
+ */
+export function arrivedOnly(held: LockedBalanceRow[]): LockedBalanceRow[] {
+  const arrived = withoutInTransit(held);
+  if (held.length > 0 && arrived.length === 0) {
+    throw new ConflictException('user', '아직 이동 중인 LOT 입니다. 도착 처리 뒤에 피킹하세요.', { code: 'INVALID_STATE' });
+  }
+  return arrived;
 }

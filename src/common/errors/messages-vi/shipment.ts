@@ -35,6 +35,7 @@ export const SHIPMENT_VI: Readonly<Record<string, string>> = {
   '목표 수량을 채웠습니다. (라인 {0} · 목표 {1} · 피킹 {2})': 'Đã đủ số lượng mục tiêu. (dòng {0}, mục tiêu {1}, đã lấy {2})',
   '이 지시서에 그 LOT 품목의 라인이 없습니다.': 'Lệnh xuất hàng này không có dòng nào cho mặt hàng của LOT đó.',
   '그 LOT 의 재고가 없습니다.': 'LOT đó không có tồn kho.',
+  '아직 이동 중인 LOT 입니다. 도착 처리 뒤에 피킹하세요.': 'LOT này vẫn đang được vận chuyển. Hãy lấy hàng sau khi xác nhận đã đến.',
   '출고 창고를 쓸 수 없습니다. (비활성이거나 지시서 사업부의 창고가 아닙니다)': 'Không dùng được kho xuất. (kho đã ngừng dùng hoặc không thuộc đơn vị kinh doanh của lệnh xuất hàng)',
   '이 공장의 LOT 이 아닙니다.': 'Không phải LOT của nhà máy này.',
   '이 사업부의 LOT 이 아닙니다.': 'Không phải LOT của đơn vị kinh doanh này.',

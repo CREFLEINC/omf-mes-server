@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { lockBalancesByItemLot, withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
+import { lockBalancesByItemLot, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { WIP_LOT_TYPE } from '../../core/lot';
 import {
   GoodsIssueLineWriteInput,
@@ -397,11 +397,12 @@ async function resolveSources(
       errors.push(field(path, ERROR_CODE.INVALID, '없는 LOT 입니다.'));
       continue;
     }
-    const rows = withoutEmptyBalances(
+    // 이동 중 행은 이 창고가 아직 받지 않은 양이다 — 내면 도착이 뺄 잔액을 잃고, 같은 위치면 「차원 둘」로 막힌다.
+    const rows = withoutEmptyBalances(withoutInTransit(
       (await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id)).filter(
         (row) => row.warehouseId === BigInt(input.warehouseId),
       ),
-    );
+    ));
     if (rows.length === 0) {
       errors.push(field(path, ERROR_CODE.NEGATIVE_BALANCE, '이 창고에 그 LOT 의 재고가 없습니다.'));
       continue;
@@ -440,7 +441,11 @@ const PICK_ACTION = '모바일 출하 피킹(M-04-01)에서 이 LOT 을 먼저 �
  */
 async function assertPicked(tx: Tx, input: ShipmentCreateWrite, lots: Map<string, LotRow>): Promise<void> {
   const rows = await tx.inventory_balance.findMany({
-    where: { warehouse_id: BigInt(input.warehouseId), lot_id: { in: [...lots.values()].map((lot) => lot.lot_id) } },
+    where: {
+      warehouse_id: BigInt(input.warehouseId), lot_id: { in: [...lots.values()].map((lot) => lot.lot_id) },
+      // 도착이 남긴 보유 0 이동 중 행이 같은 LOT 의 피킹분을 0 으로 덮지 않게 뺀다.
+      inventory_status_code: { not: 'IN_TRANSIT' },
+    },
     select: { lot_id: true, picked_qty: true },
   });
   const picked = new Map(rows.map((row) => [String(row.lot_id), row.picked_qty]));

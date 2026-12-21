@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { InventoryPostingService } from '../../core/inventory-posting';
 // ⛔ 코어 파일은 import 만 한다(R-4) — 전용 「피킹 빼기」 함수 없이 Δ<0 피킹과 예약 해제를 잇는다.
-import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
+import { lockBalancesByItemLot, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { releaseReservation } from '../../core/inventory-posting/reservation-qty';
 import { SHIPMENT_REQUEST_LINE } from './shipment-progress';
 
@@ -25,7 +25,8 @@ export async function releaseLotPicks(tx: Prisma.TransactionClient, posting: Inv
     where: { source_document_type_code: SHIPMENT_REQUEST_LINE, source_document_id: lot.shipment_request_line_id, lot_id: lot.lot_id },
     orderBy: { inventory_reservation_id: 'asc' },
   });
-  const balances = await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id);
+  // 피킹분은 가용 행에만 있다 — 도착이 같은 위치에 남긴 이동 중 행을 고르면 피킹 −q 가 0 아래로 내려간다.
+  const balances = withoutInTransit(await lockBalancesByItemLot(tx, lot.item_id, lot.lot_id));
   for (const reservation of reservations) {
     const qty = new Prisma.Decimal(reservation.reserved_qty).minus(reservation.released_qty);
     if (!qty.greaterThan(ZERO)) continue;

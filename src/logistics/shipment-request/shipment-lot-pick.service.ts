@@ -19,6 +19,7 @@ import {
   findBusinessUnitLot,
   inTerminalScope,
   lockItemLines,
+  arrivedOnly,
   lockLotBalances,
   notInLineWarehouse,
 } from './shipment-lot-pick-warehouse';
@@ -349,9 +350,9 @@ async function lockPlantBalances(tx: Prisma.TransactionClient, lot: LotRow, plan
     (await tx.warehouse.findMany({ where: { plant_id: plantId, is_defect: true }, select: { warehouse_id: true } }))
       .map((row) => String(row.warehouse_id)),
   );
-  const rows = locked.filter(
+  const rows = arrivedOnly(locked.filter(
     (row) => row.plantId === plantId && !defect.has(String(row.warehouseId)) && new Prisma.Decimal(row.on_hand_qty).greaterThan(0),
-  );
+  ));
   if (rows.length === 0) throw conflict(INVALID_STATE, '그 LOT 의 재고가 없습니다.');
   await assertNotBusy(tx, lot, rows);
   return rows;

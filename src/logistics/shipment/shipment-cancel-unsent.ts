@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 // ⛔ 코어 파일은 import 만 한다 — 예약을 다시 거는 것은 피킹(`:pick-lot`)과 같은 ⓒ안이다.
-import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
+import { lockBalancesByItemLot, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { IF_SHIPMENT_PGI } from '../../core/outbox';
 import { SHIPMENT_REQUEST_LINE } from '../shipment-request/shipment-progress';
 
@@ -87,7 +87,7 @@ export async function restorePicksWithin(
   let seq = 0;
   for (const lot of lots) {
     const mine = input.portions.filter((portion) => portion.lotId === lot.lot_id && portion.shipmentRequestLineId === lot.shipment_request_line_id);
-    const balances = mine.length === 0 ? [] : await lockBalancesByItemLot(tx, mine[0].itemId, lot.lot_id);
+    const balances = mine.length === 0 ? [] : withoutInTransit(await lockBalancesByItemLot(tx, mine[0].itemId, lot.lot_id));
     const matched = mine.map((portion) => ({
       portion,
       balance: balances.find((row) => row.warehouseId === portion.warehouseId && row.locationId === portion.locationId
