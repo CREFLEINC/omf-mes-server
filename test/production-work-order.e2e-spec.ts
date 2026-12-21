@@ -240,6 +240,8 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       varianceQty: 70,
       completionJudgmentCode: 'UNDER',
       delayStatusCode: 'UNDETERMINABLE',
+      // 미달이고 계획 종료 시각이 없어 「종료일 전」을 세울 수 없다 — 기타(사용자 결정 2026-12-21).
+      suggestedVarianceReasonCode: 'OTHER',
     });
 
     const validate = validator('GET /production/work-orders/{workOrderId}');
