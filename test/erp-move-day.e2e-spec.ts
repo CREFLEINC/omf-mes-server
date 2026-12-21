@@ -10,7 +10,13 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { IF_MAT_MOVE, OutboxService } from '../src/core/outbox';
+import { ErpSendRunner } from '../src/integration/erp/erp-send.runner';
 import { MoveDayCloser } from '../src/integration/erp/move-day/move-day-close';
+import { OutboundBuilder, OutboundMessage } from '../src/integration/erp/outbound-builder';
+import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
+import { RCV_TABLES } from '../src/integration/erp/rcv-tables';
+import { matMoveBuilder } from '../src/integration/erp/send/mat-move.send';
+import { SyncLease } from '../src/integration/erp/sync-lease';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
@@ -57,7 +63,11 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
   afterAll(async () => {
     const days = await prisma.erp_move_day.findMany({ where: { plant_id: fx.ids.p1 }, select: { erp_move_day_id: true } });
     const ids = days.map((day) => day.erp_move_day_id);
-    await prisma.integration_message.deleteMany({ where: { target_type_code: 'MOVE_DAY', target_id: { in: ids } } });
+    const moveDayMessages = { target_type_code: 'MOVE_DAY', target_id: { in: ids } };
+    await prisma.erp_outbound_row.deleteMany({ where: { integration_message: moveDayMessages, cancels_row_id: { not: null } } });
+    await prisma.erp_outbound_row.deleteMany({ where: { integration_message: moveDayMessages } });
+    await prisma.integration_message.deleteMany({ where: moveDayMessages });
+    await prisma.$executeRaw`DELETE FROM integration.sync_lease WHERE lease_name = ${`${PREFIX}-LEASE`}`;
     await prisma.erp_move_day_line.deleteMany({ where: { erp_move_day_id: { in: ids } } });
     await prisma.erp_move_day.deleteMany({ where: { erp_move_day_id: { in: ids } } });
     await prisma.shift.deleteMany({ where: { plant_id: fx.ids.p1 } });
@@ -285,6 +295,108 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       const made = Object.fromEntries((await days()).map(({ key, lines }) => [key, lines]));
       expect(made[`${DAY} MAT→PROD #2`]).toEqual(sorted([found.late, await reversalOf(found.early), undoneLine, await reversalOf(undoneLine)]));
       expect(made[`${today} MAT→PROD #1`]).toEqual([found.today]);
+    });
+  });
+
+  describe('하루 합산을 ERP 재고이동 행으로(A8b)', () => {
+    const moveDay = async (key: string) => {
+      const day = (await days()).find((row) => row.key === key);
+      if (day === undefined) throw new Error(`하루 합산 ${key} 가 없다`);
+      return prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${IF_MAT_MOVE}:MOVE_DAY:${day.id}` } });
+    };
+    const asMessage = (row: { integration_message_id: bigint; interface_code: string; target_type_code: string; target_id: bigint; payload: unknown }): OutboundMessage => ({
+      id: row.integration_message_id, interfaceCode: row.interface_code, targetTypeCode: row.target_type_code, targetId: row.target_id,
+      payload: row.payload as OutboundMessage['payload'],
+    });
+    let lateY = 0;
+    const build = async (key: string) => matMoveBuilder(prisma).build(asMessage(await moveDay(key)));
+    const shown = (drafts: RowDraft[]) => drafts.map((draft) => ({
+      cancels: draft.cancels === undefined ? null : draft.cancels.values.MAT_MOVE_NO,
+      ...Object.fromEntries(['MAT_MOVE_NO', 'ITEM_CD', 'MOVE_QTY', 'ERP_MOV_TYPE', 'FROM_SL_CD', 'TO_SL_CD', 'MOVE_DT'].map((column) => [column, draft.values[column]])),
+    }));
+    const code = async (warehouse: Place) => (await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: warehouse.warehouseId } })).warehouse_code;
+    const itemCode = async (item: ItemKey) => (await prisma.item.findUniqueOrThrow({ where: { item_id: fx.items[item] } })).item_code;
+    /** 실행기가 보낸 것처럼 — 행을 예약하고 보낸 시각을 적는다. */
+    async function markSent(key: string, drafts: RowDraft[]): Promise<void> {
+      const message = await moveDay(key);
+      await new OutboundRows(prisma).reserve(message.integration_message_id, drafts, () => 0);
+      await prisma.integration_message.update({ where: { integration_message_id: message.integration_message_id }, data: { status_code: 'PROCESSING', sent_at: new Date() } });
+    }
+    /** 가짜 중계를 단 실행기 한 회차 — 재고이동 바꾸개가 잡은 하루 합산 id. 하루 합산은 일부러 실패시켜 보낸 것으로 남기지 않는다. */
+    // 실행기 하나를 같이 쓴다 — 새로 만들면 앞 실행기가 쥔 리스(120초)를 못 잡아 회차가 그냥 끝난다.
+    let runner: ErpSendRunner | undefined;
+    let built: bigint[] = [];
+    async function claimedMoveDays(): Promise<bigint[]> {
+      built = [];
+      runner ??= newRunner();
+      await runner.tick();
+      return built;
+    }
+    function newRunner(): ErpSendRunner {
+      const spy: OutboundBuilder = {
+        interfaceCode: IF_MAT_MOVE,
+        build: async (message) => {
+          if (message.targetTypeCode !== 'MOVE_DAY') return [];
+          built.push(message.targetId);
+          throw new Error('시험 — 보내지 않는다');
+        },
+      };
+      const relay = {
+        insertRows: async () => [], updateRows: async () => undefined, lastIfSeq: async () => 0,
+        documentExists: async () => false, replies: async () => new Map(), close: async () => undefined,
+      };
+      return new ErpSendRunner(true, prisma, new SyncLease(prisma, `${PREFIX}-LEASE`), relay as never, [spy], RCV_TABLES, async () => 0);
+    }
+
+    it('⭐ 첫 회차는 품목마다 한 행 — 자재 → 생산 T02 · 생산 → 자재 T01, 이동일은 수령 업무일', async () => {
+      const [mat, prod] = [await code(w.MAT), await code(w.PROD)];
+      const forward = await moveDay(`${DAY} MAT→PROD #1`);
+      expect(shown(await build(`${DAY} MAT→PROD #1`))).toEqual([{
+        cancels: null, MAT_MOVE_NO: `MD${forward.target_id}-1`, ITEM_CD: await itemCode('X'), MOVE_QTY: '4', ERP_MOV_TYPE: 'T02',
+        FROM_SL_CD: mat, TO_SL_CD: prod, MOVE_DT: `${DAY} 00:00:00`,
+      }]);
+      expect(shown(await build(`${DAY} PROD→MAT #1`))).toEqual([expect.objectContaining({ ITEM_CD: await itemCode('Y'), MOVE_QTY: '3', ERP_MOV_TYPE: 'T01', FROM_SL_CD: prod, TO_SL_CD: mat })]);
+    });
+
+    it('⭐ 앞 회차가 나가기 전에는 다음 회차를 잡지 않는다 — 실패로 남아도 기다린다', async () => {
+      const [first, second] = [await moveDay(`${DAY} MAT→PROD #1`), await moveDay(`${DAY} MAT→PROD #2`)];
+      expect(await claimedMoveDays()).toEqual(expect.arrayContaining([first.target_id]));
+      expect(await claimedMoveDays()).not.toContain(second.target_id);
+      expect((await prisma.integration_message.findUniqueOrThrow({ where: { integration_message_id: second.integration_message_id } })).status_code).toBe('PENDING');
+      await prisma.integration_message.update({ where: { integration_message_id: first.integration_message_id }, data: { status_code: 'PENDING', last_error_message: null } });
+    });
+
+    it('⭐ 다음 회차는 바뀐 품목의 앞 행을 취소 행(C)으로 지우고 고친 하루 합계를 낸다 — 합계 0 이면 새 행이 없다', async () => {
+      const first = await moveDay(`${DAY} MAT→PROD #1`);
+      await markSent(`${DAY} MAT→PROD #1`, await build(`${DAY} MAT→PROD #1`));
+      const second = await moveDay(`${DAY} MAT→PROD #2`);
+      // X 는 받은 4 를 취소해 0 — 앞 행만 지운다. Y 는 묶기 전에 받고 취소해 0 이고 앞 행도 없다. Z 는 늦은 수령 5.
+      expect(shown(await build(`${DAY} MAT→PROD #2`))).toEqual([
+        expect.objectContaining({ cancels: `MD${first.target_id}-1`, ITEM_CD: await itemCode('X'), MOVE_QTY: '4' }),
+        expect.objectContaining({ cancels: null, MAT_MOVE_NO: `MD${second.target_id}-1`, ITEM_CD: await itemCode('Z'), MOVE_QTY: '5', ERP_MOV_TYPE: 'T02' }),
+      ]);
+      expect(await claimedMoveDays()).toContain(second.target_id);
+      await prisma.integration_message.update({ where: { integration_message_id: second.integration_message_id }, data: { status_code: 'PENDING', last_error_message: null } });
+    });
+
+    it('이 회차에 줄이 없는 품목은 앞 행을 그대로 둔다 — 늦은 Y 만 받으면 Y 한 행', async () => {
+      await markSent(`${DAY} MAT→PROD #2`, await build(`${DAY} MAT→PROD #2`));
+      lateY = await receive(await ship('Y', 2), 2);
+      expect(await closer().close(new Date(Date.now() + 2 * DAY_MS))).toBeGreaterThanOrEqual(1);
+      const third = await moveDay(`${DAY} MAT→PROD #3`);
+      expect(shown(await build(`${DAY} MAT→PROD #3`))).toEqual([
+        expect.objectContaining({ cancels: null, MAT_MOVE_NO: `MD${third.target_id}-1`, ITEM_CD: await itemCode('Y'), MOVE_QTY: '2' }),
+      ]);
+    });
+
+    it('보낸 수령을 다 취소한 회차는 취소 행만 낸다', async () => {
+      const third = await moveDay(`${DAY} MAT→PROD #3`);
+      await markSent(`${DAY} MAT→PROD #3`, await build(`${DAY} MAT→PROD #3`));
+      await cancelReceipt(lateY);
+      expect(await closer().close(new Date(Date.now() + 3 * DAY_MS))).toBeGreaterThanOrEqual(1);
+      expect(shown(await build(`${DAY} MAT→PROD #4`))).toEqual([
+        expect.objectContaining({ cancels: `MD${third.target_id}-1`, ITEM_CD: await itemCode('Y'), MOVE_QTY: '2' }),
+      ]);
     });
   });
 });
