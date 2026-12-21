@@ -151,9 +151,10 @@ function stub(options: StubOptions = {}) {
     // 재공 위치가 없고(재공 재고를 잡지 않는다) 자동 차감 대상도 아닌 W/O 다 — 재공 흐름은 e2e(`in-process-*.e2e-spec.ts`)가 본다.
     work_order: {
       count: () => Promise.resolve(0),
-      // 재공 재고는 품목·재공 위치를, 응답 누계는 지시 수량·계획 종료를 읽는다.
+      // 재공 재고는 품목·재공 위치를, 응답 누계는 지시 수량·계획 종료를, 단위 검사는 W/O 단위를 읽는다.
       findUniqueOrThrow: () => Promise.resolve({
         item_id: 1n, in_process_location: null, work_order_id: BigInt(WORK_ORDER), order_qty: new Prisma.Decimal(100), planned_end_at: null, completed_at: null,
+        uom: { uom_id: 3n, uom_code: 'EA' },
       }),
       findUnique: () => Promise.resolve(null),
     },
