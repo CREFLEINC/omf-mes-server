@@ -4,7 +4,11 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import Ajv2020 from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -54,7 +58,7 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.createMany({
-      data: ['W-01-13', 'W-CO-09', 'M-01-05', 'W-01-07', 'M-01-10'].map((permission_code) => ({ role_id: base.role_id, permission_code })),
+      data: ['W-01-13', 'W-CO-09', 'M-01-05', 'W-01-07', 'M-01-10', 'W-06-12', 'W-06-10'].map((permission_code) => ({ role_id: base.role_id, permission_code })),
     });
     cancelRouteId = await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(w.MAT, item, 100);
@@ -490,4 +494,106 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       expect(after).toEqual(expect.arrayContaining([fromProduction, fromMaterial, workOrder]));
     });
   });
+
+  describe('송신 화면(A9)', () => {
+    const MESSAGES = '/api/integration/messages';
+    const messageOf = async (key: string) => {
+      const day = (await days()).find((row) => row.key === key);
+      if (day === undefined) throw new Error(`하루 합산 ${key} 가 없다`);
+      return prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${IF_MAT_MOVE}:MOVE_DAY:${day.id}` } });
+    };
+    const get = async (key: string, path: string, status = 200, cookie = fx.cookie) =>
+      request(app.getHttpServer()).get(`${MESSAGES}/${(await messageOf(key)).integration_message_id}/${path}`).set('Cookie', cookie).expect(status);
+    const code = async (place: Place) => (await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: place.warehouseId } })).warehouse_code;
+    const itemCode = async (item: ItemKey) => (await prisma.item.findUniqueOrThrow({ where: { item_id: fx.items[item] } })).item_code;
+    const line = async (item: ItemKey, qty: number, from: Place, to: Place) => ({
+      itemCode: await itemCode(item), qty, storageLocationCode: await code(from), toStorageLocationCode: await code(to),
+    });
+
+    it('⭐ 보낼 내용 — 수불유형 · 보낸 창고 · 수령 업무일, 줄은 품목마다 받은 창고까지 · 다음 회차는 고친 합계 줄만, 취소만 있으면 취소 줄', async () => {
+      const first = await get(`${DAY} MAT→PROD #1`, 'send-content');
+      expect(violations('GET /integration/messages/{integrationMessageId}/send-content', first.body)).toEqual([]);
+      expect(first.body).toMatchObject({
+        blockedReason: null, isCancellation: false, erpOrderNo: null, movementTypeCode: 'T02', storageLocationCodes: [await code(w.MAT)],
+        reportDate: DAY, lineCount: 1, lines: [await line('X', 4, w.MAT, w.PROD)],
+      });
+      const second = (await get(`${DAY} MAT→PROD #2`, 'send-content')).body;
+      expect(second).toMatchObject({ isCancellation: false, lineCount: 1, lines: [await line('Z', 5, w.MAT, w.PROD)] });
+      const cancelOnly = (await get(`${DAY} MAT→PROD #4`, 'send-content')).body;
+      expect(cancelOnly).toMatchObject({ isCancellation: true, lineCount: 1, lines: [await line('Y', 2, w.MAT, w.PROD)] });
+      const back = (await get(`${DAY} PROD→MAT #1`, 'send-content')).body;
+      expect(back).toMatchObject({ movementTypeCode: 'T01', storageLocationCodes: [await code(w.PROD)], lines: [await line('Y', 3, w.PROD, w.MAT)] });
+
+      // 목록 요약도 같은 값이다.
+      const cancelMessage = await messageOf(`${DAY} MAT→PROD #4`);
+      const listed = await request(app.getHttpServer()).get(MESSAGES)
+        .query({
+          statusCode: cancelMessage.status_code, interfaceCode: IF_MAT_MOVE, targetTypeCode: 'MOVE_DAY', includeSendContent: true, size: 20,
+          createdFrom: new Date(Date.now() - DAY_MS).toISOString(), createdTo: new Date(Date.now() + DAY_MS).toISOString(),
+        })
+        .set('Cookie', fx.cookie).expect(200);
+      expect(listed.body.items.find((item: { integrationMessageId: number }) => item.integrationMessageId === Number(cancelMessage.integration_message_id)))
+        .toMatchObject({ sendContent: { isCancellation: true, movementTypeCode: 'T02', storageLocationCodes: [await code(w.MAT)], lineCount: 1, reportDate: DAY } });
+    });
+
+    it('⭐ 수령 전표 — 그 회차의 보충 수령 · 재고 이동 도착, 보낸 뒤 취소한 수령은 isCancellation · 업무일과 받은 일시 순', async () => {
+      const first = await get(`${DAY} MAT→PROD #1`, 'move-receipts');
+      expect(violations('GET /integration/messages/{integrationMessageId}/move-receipts', first.body)).toEqual([]);
+      const [bound] = (await prisma.erp_move_day.findUniqueOrThrow({ where: { erp_move_day_id: (await messageOf(`${DAY} MAT→PROD #1`)).target_id }, include: { erp_move_day_line: true } })).erp_move_day_line;
+      const receiptLine = await prisma.shopfloor_receipt_line.findFirstOrThrow({
+        where: { inventory_transaction_line_id: bound.inventory_transaction_line_id }, include: { shopfloor_receipt: { include: { goods_issue: true } } },
+      });
+      const ledger = await prisma.inventory_transaction_line.findUniqueOrThrow({ where: { inventory_transaction_line_id: bound.inventory_transaction_line_id }, include: { inventory_transaction: true } });
+      const receipt = receiptLine.shopfloor_receipt;
+      expect(first.body.items).toEqual([{
+        documentTypeCode: 'SHOPFLOOR_RECEIPT', documentId: Number(receipt.shopfloor_receipt_id), documentNo: receipt.shopfloor_receipt_no,
+        sourceDocumentNo: receipt.goods_issue.goods_issue_no, businessDate: DAY, receivedAt: ledger.inventory_transaction.occurred_at.toISOString(),
+        itemCode: await itemCode('X'), itemName: expect.any(String), qty: 4, uomCode: expect.any(String), isCancellation: false,
+      }]);
+
+      const second = (await get(`${DAY} MAT→PROD #2`, 'move-receipts')).body.items;
+      expect(second.map((item: { itemCode: string; qty: number; isCancellation: boolean }) => [item.itemCode, item.qty, item.isCancellation])).toEqual([
+        [await itemCode('X'), 4, true], [await itemCode('Z'), 5, false], [await itemCode('Y'), 2, false], [await itemCode('Y'), 2, true],
+      ]);
+      expect(second[0].documentNo).toBe(receipt.shopfloor_receipt_no);
+      expect(second[3].documentNo).toBe(second[2].documentNo);
+
+      const back = (await get(`${DAY} PROD→MAT #1`, 'move-receipts')).body.items;
+      const transferred = await prisma.stock_transfer_line.findFirstOrThrow({
+        where: { receipt_transaction_line_id: (await days()).find((row) => row.key === `${DAY} PROD→MAT #1`)?.lines[0] }, include: { stock_transfer: true },
+      });
+      expect(back).toEqual([expect.objectContaining({
+        documentTypeCode: 'STOCK_TRANSFER', documentId: Number(transferred.stock_transfer_id), documentNo: transferred.stock_transfer.stock_transfer_no,
+        sourceDocumentNo: transferred.stock_transfer.stock_transfer_no, itemCode: await itemCode('Y'), qty: 3, isCancellation: false,
+      })]);
+    });
+
+    it('수령 전표는 하루 합산 메시지만 — 그 밖 400 · 없는 메시지 404 · 권한 없으면 403', async () => {
+      const perLedger = await prisma.integration_message.findFirstOrThrow({ where: { interface_code: IF_MAT_MOVE, target_type_code: 'INVENTORY_TRANSACTION' } });
+      await request(app.getHttpServer()).get(`${MESSAGES}/${perLedger.integration_message_id}/move-receipts`).set('Cookie', fx.cookie).expect(400);
+      await request(app.getHttpServer()).get(`${MESSAGES}/${perLedger.integration_message_id}/send-content`).set('Cookie', fx.cookie).expect(400);
+      await request(app.getHttpServer()).get(`${MESSAGES}/999999999999/move-receipts`).set('Cookie', fx.cookie).expect(404);
+      await get(`${DAY} MAT→PROD #1`, 'move-receipts', 403, fx.replenishmentCookie);
+    });
+
+    it('실패한 하루 합산은 :retry 로 다시 대기에 둔다', async () => {
+      const message = await messageOf(`${DAY} PROD→MAT #1`);
+      await prisma.integration_message.update({ where: { integration_message_id: message.integration_message_id }, data: { status_code: 'FAILED', locked_by: null } });
+      await request(app.getHttpServer()).post(`${MESSAGES}/${message.integration_message_id}:retry`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).expect(200);
+      expect((await prisma.integration_message.findUniqueOrThrow({ where: { integration_message_id: message.integration_message_id } })).status_code).toBe('PENDING');
+    });
+  });
 });
+
+function violations(operation: string, body: unknown): unknown[] {
+  const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/mdm-기준정보.json'), 'utf8')) as object;
+  const [method, path] = operation.split(' ');
+  const pointer = `/paths/${path.replace(/~/g, '~0').replace(/\//g, '~1')}/${method.toLowerCase()}/responses/200/content/application~1json/schema`;
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  addFormats(ajv);
+  for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
+  ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
+  const validate = ajv.compile({ $ref: `https://omf-mes.invalid/contract#${pointer}` });
+  return validate(body) ? [] : validate.errors ?? [];
+}

@@ -10,7 +10,9 @@ import {
 } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
 import { messageDocumentNos } from './message-document-no';
+import { MoveReceipt, moveReceipts } from './move-receipts';
 import { SendContent, SendContentService, SendContentSummary } from './send-content.service';
 
 /**
@@ -135,10 +137,21 @@ export class IntegrationMessageService {
     const content = (await this.sendContents.of([row])).get(row.integration_message_id);
     if (content === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
-        { scope: 'screen', code: ERROR_CODE.INVALID, message: '보낼 내용은 생산입고와 자재 소모 송신만 볼 수 있습니다.' },
+        { scope: 'screen', code: ERROR_CODE.INVALID, message: '보낼 내용은 생산입고 · 자재 소모 · 이동 하루 합산 송신만 볼 수 있습니다.' },
       ]);
     }
     return content;
+  }
+
+  /** 이동 하루 합산 메시지 한 건에 든 수령 전표(사용자 결정 2026-12-21). */
+  async moveReceipts(messageId: number): Promise<{ items: MoveReceipt[] }> {
+    const row = await this.load(messageId);
+    if (row.target_type_code !== MOVE_DAY_TARGET) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        { scope: 'screen', code: ERROR_CODE.INVALID, message: '수령 전표는 이동 하루 합산 송신만 볼 수 있습니다.' },
+      ]);
+    }
+    return { items: await moveReceipts(this.prisma, row.target_id) };
   }
 
   /**
