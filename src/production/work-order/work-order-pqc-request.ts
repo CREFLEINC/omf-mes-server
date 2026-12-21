@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
 import { latestPerPlan } from '../../core/quality/inspection-plan-version';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -194,4 +195,24 @@ export async function writePqcRequest(
       created_by: appUserId,
     },
   });
+}
+
+/**
+ * W/O 취소 때 그 W/O 의 PQC 의뢰를 취소한다(결함 15 · 사용자 결정 2026-12-22) — 남겨 두면 검사 대기 목록·대시보드에 남는다.
+ * 확정까지 끝난 의뢰(`COMPLETED`)는 검사 기록이라 둔다. 읽은 상태를 조건으로 걸어 그 사이 확정된 의뢰를 덮지 않는다.
+ */
+export async function cancelPqcRequests(
+  tx: Tx, documentState: DocumentStateService, workOrderId: bigint, appUserId: number | null,
+): Promise<void> {
+  const open = await tx.inspection_request.findMany({
+    where: { work_order_id: workOrderId, inspection_type_code: 'PQC', status_code: { notIn: ['COMPLETED', 'CANCELLED'] } },
+    select: { inspection_request_id: true, status_code: true },
+  });
+  for (const request of open) {
+    const { to } = documentState.assertTransition('quality.inspection_request.status_code', 'work-order-cancelled', request.status_code);
+    await tx.inspection_request.updateMany({
+      where: { inspection_request_id: request.inspection_request_id, status_code: request.status_code },
+      data: { status_code: to, updated_by: appUserId, version_no: { increment: 1 } },
+    });
+  }
 }

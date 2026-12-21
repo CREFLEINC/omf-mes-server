@@ -239,12 +239,15 @@ export const TRANSITIONS: TransitionRegistry = {
   },
 
   /**
-   * IQC 요청 진행 — 지금은 입하 마감 취소가 여는 취소 하나만 등록한다(피처 005). 결과 추가·확정·생략은 전이표 밖에서
+   * 검사 의뢰 진행 — 취소 둘만 등록한다. 결과 추가·확정·생략은 전이표 밖에서
    * 서비스가 옮긴다(`inspection-confirm.service.ts` `completeRequest` 머리 주석).
-   * ⭐ 출발이 둘이다 — 결과가 없는 요청(`REQUESTED`)과 기본·긴급 생략(`SKIPPED`)만 마감 취소가 무효로 만든다.
+   * ⭐ 입하 마감 취소(IQC · 피처 005)는 결과가 없는 요청(`REQUESTED`)과 기본·긴급 생략(`SKIPPED`)만 무효로 만든다.
+   * ⭐ W/O 취소(PQC · 결함 15)는 확정까지 끝난 의뢰(`COMPLETED`)를 남긴다 — 검사 기록이다.
    */
   'quality.inspection_request.status_code': {
     'inbound-receipt-reopened': { from: ['REQUESTED', 'IN_PROGRESS', 'SKIPPED'], to: 'CANCELLED', sourceOperation: REOPEN_RECEIPT },
+    'work-order-cancelled': { from: ['REQUESTED', 'IN_PROGRESS', 'SKIPPED'], to: 'CANCELLED',
+      sourceOperation: 'POST /production/work-orders/{workOrderId}:cancel' },
   },
 
   /**

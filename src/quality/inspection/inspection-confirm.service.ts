@@ -26,7 +26,9 @@ import { DefectRecordWriteService, InspectionDefectInput } from '../defect/defec
 import { recordIqcInspectionLevelWithin } from '../inspection-level/inspection-level-switch';
 import type { TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { INSPECTION_RESULT_JOIN, InspectionResultView, inspectionResultView } from './inspection-result-view';
-import { assertAccountWorker, assertJudgmentChange, assertPqcAfterProduction, storedJudgedMeasurements } from './inspection-result-write-rules';
+import {
+  assertAccountWorker, assertJudgmentChange, assertPqcAfterProduction, cancelledRequest, storedJudgedMeasurements,
+} from './inspection-result-write-rules';
 import { prepareConfirmDefects, syncConfirmDefectsWithin } from './inspection-rejection-defects';
 import { CONFIRMED, assertConfirmedShape, remarksWithJudgmentChange } from './inspection-rules';
 import { type FourMChangeInput, prepareFourMChangeOfResult, writeFourMChangeWithin } from './four-m-change';
@@ -179,6 +181,8 @@ export class InspectionConfirmService {
         result.status_code,
         HttpStatus.BAD_REQUEST,
       );
+      // 의뢰 행을 잠가 W/O 취소(결함 15)와 엇갈리지 않게 한다 — 취소가 먼저 끝났으면 여기서 막는다.
+      if (await requestCancelled(tx, result.inspection_request_id)) throw cancelledRequest();
       const judgment = body.overallJudgmentCode ?? result.overall_judgment_code ?? undefined;
       // ⭐ 조건부 CHECK 둘(`ck_inspection_result_qty`·`ck_inspection_result_judgment`)이 «확정에서
       //    처음» 깨어난다 — 여기서 안 막으면 `prisma-error.ts:23` 이 500 을 낸다.
@@ -499,6 +503,12 @@ export class InspectionConfirmService {
 }
 
 /** ⛔ `SELECT … FOR UPDATE` — 읽고 판정하고 쓰는 사이에 같은 결과가 확정되면 두 번 전이한다. */
+async function requestCancelled(tx: Tx, inspectionRequestId: bigint): Promise<boolean> {
+  const [request] = await tx.$queryRaw<{ status_code: string }[]>`
+    SELECT status_code FROM quality.inspection_request WHERE inspection_request_id = ${inspectionRequestId} FOR UPDATE`;
+  return request?.status_code === 'CANCELLED';
+}
+
 async function lockResult(tx: Tx, inspectionResultId: bigint): Promise<LockedResult> {
   const rows = await tx.$queryRaw<LockedResult[]>`
     SELECT inspection_request_id, status_code, version_no, overall_judgment_code,

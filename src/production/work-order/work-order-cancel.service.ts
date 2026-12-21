@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { hasLiveInputs, startedByResultOnly, workOrdersWithResults } from './live-inputs';
 import { keepsReworkSourceLot } from './rework-source-lot';
+import { cancelPqcRequests } from './work-order-pqc-request';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -35,6 +36,7 @@ const STARTED = ['IN_PROGRESS', 'SUSPENDED'];
  *    3값(입하·입고·출고)으로 닫힌 축이고 W/O 는 그 목록에 없다(§6-1).
  * ⭐ 생산 창고 규칙의 출고 요청은 같은 트랜잭션에서 정리한다 — 진행 없음은 취소, 진행 있음은 미출고분을 닫는다
  *    (피처 003 FR-028 · 문의 038 결정을 바꿨다). 지금 방식 요청(출발 창고 없음)은 여전히 건드리지 않는다.
+ * ⭐ 그 W/O 의 PQC 의뢰도 같은 트랜잭션에서 취소한다(결함 15) — 확정까지 끝난 의뢰는 남긴다.
  * ⛔ 아웃박스에 적재하지 않는다(마감만 ERP 로 나간다).
  */
 @Injectable()
@@ -97,6 +99,7 @@ export class WorkOrderCancelService {
     });
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
     await cancelDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), appUserId: appUserId ?? null });
+    await cancelPqcRequests(tx, this.documentState, BigInt(workOrderId), appUserId ?? null);
     // 이관 예정 — 보내는 쪽으로 잡힌 것은 받는 W/O 가 창고에서 다시 집게 돌려주고(커밋 뒤), 받는 쪽으로 잡힌 것은 닫기만 한다.
     const actor = { appUserId: appUserId ?? null, workerId: null };
     const sent = await this.plans.within(tx, { from: BigInt(workOrderId) }, 'SENDER_CANCELLED', actor);
