@@ -129,6 +129,16 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(fieldsOf(lines[7])).toEqual(['itemCode:INVALID', 'warehouseCode:INVALID']);
   });
 
+  it('위치는 별칭으로도 적는다 — 별칭이 먼저이고, 다른 창고의 별칭은 찾지 못한다', async () => {
+    const response = await validate({ lines: [
+      line({ locationCode: `${PREFIX}-ALIAS-1-03` }),
+      line({ locationCode: `${PREFIX}-ALIAS-OTHER` }),
+    ] }).expect(200);
+    const [byAlias, otherWarehouse] = response.body.lines as LineResult[];
+    expect(byAlias.errors).toEqual([]);
+    expect(otherWarehouse.errors).toEqual([expect.objectContaining({ field: 'locationCode', code: 'INVALID' })]);
+  });
+
   it('반제품 줄은 LOT 종류를 골라야 하고, 비우면 lotTypeCode 줄 오류다', async () => {
     const response = await validate({ lines: [
       line({ itemCode: `${PREFIX}-SEMI`, lotTypeCode: 'MATERIAL', quantity: 10, packageUomCode: uomCode, packageCount: 4 }),
@@ -439,14 +449,14 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       warehouse_type_code: 'PRODUCTION', management_level_code: 'LOCATION',
     } });
     const other = await warehouse(`${PREFIX}-WH2`, '묶음검사다른창고');
-    const location = (warehouseId: bigint, code: string, parent: bigint | null = null) => prisma.location.create({ data: {
-      warehouse_id: warehouseId, location_code: code, location_name: code, location_type_code: 'BIN', parent_location_id: parent,
+    const location = (warehouseId: bigint, code: string, parent: bigint | null = null, alias: string | null = null) => prisma.location.create({ data: {
+      warehouse_id: warehouseId, location_code: code, location_name: code, location_type_code: 'BIN', parent_location_id: parent, alias_name: alias,
     } });
     const parent = await location(main.warehouse_id, `${PREFIX}-PARENT`);
     await location(main.warehouse_id, `${PREFIX}-CHILD`, parent.location_id);
     await location(main.warehouse_id, `${PREFIX}-LEAF`);
-    await location(main.warehouse_id, `${PREFIX}-SPARE`);
-    await location(other.warehouse_id, `${PREFIX}-OTHER-LOC`);
+    await location(main.warehouse_id, `${PREFIX}-SPARE`, null, `${PREFIX}-ALIAS-1-03`);
+    await location(other.warehouse_id, `${PREFIX}-OTHER-LOC`, null, `${PREFIX}-ALIAS-OTHER`);
     await location(production.warehouse_id, `${PREFIX}-PLEAF`);
 
     const uom = await prisma.uom.findFirstOrThrow();
