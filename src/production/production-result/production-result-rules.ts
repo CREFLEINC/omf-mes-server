@@ -147,6 +147,30 @@ export async function assertResultTime(
   if (late(session?.started_at)) throw one(field('occurredAt', ERROR_CODE.RANGE, RESULT_TIME_MESSAGES.BEFORE_SESSION));
 }
 
+/** 실적 수량 칸 — 다섯 수량 · LOT 배분 · 불량 유형별 수량. 등록·정정이 같은 칸을 싣는다. */
+type ResultQtyInput = Partial<Record<keyof typeof QTY_COLUMNS, number>> & {
+  lotAllocations?: readonly ResultLotAllocation[];
+  defects?: readonly ResultDefectInput[];
+};
+
+/**
+ * 실적 수량은 단위 마스터의 소수 자리까지다(결함 13 · 사용자 결정 2026-12-21) — EA 에 3.7 을 받으면 진척·마감·ERP 생산입고가 3.7개가 된다.
+ * 만든 제품의 수량만 본다 — BOM 소요량과 거기서 나온 자재 소모는 EA 라도 소수다(팔레트 0.000033 EA). 없는 단위는 참조 검사가 막는다.
+ */
+export async function assertQtyScale(db: Pick<Prisma.TransactionClient, 'uom'>, uomId: bigint, body: ResultQtyInput): Promise<void> {
+  const uom = await db.uom.findUnique({ where: { uom_id: uomId }, select: { uom_code: true, decimal_scale: true } });
+  if (uom === null) return;
+  const values: [string, number | undefined][] = [
+    ...(Object.keys(QTY_COLUMNS) as (keyof typeof QTY_COLUMNS)[]).map((name): [string, number | undefined] => [name, body[name]]),
+    ...(body.lotAllocations ?? []).map((row): [string, number] => ['lotAllocations', row.allocatedQty]),
+    ...(body.defects ?? []).map((row): [string, number] => ['defects', row.qty]),
+  ];
+  const over = values.find(([, qty]) => qty !== undefined && new Prisma.Decimal(qty).decimalPlaces() > uom.decimal_scale);
+  if (over === undefined) return;
+  const scale = uom.decimal_scale;
+  throw one(field(over[0], ERROR_CODE.RANGE, scale === 0 ? `${uom.uom_code} 단위는 정수로만 적을 수 있습니다.` : `소수 ${scale}자리까지 적을 수 있습니다.`));
+}
+
 export function assertNotClosed(statusCode: string): void {
   if (statusCode === CLOSED) {
     throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, '마감된 작업지시에는 실적을 추가할 수 없습니다.'));

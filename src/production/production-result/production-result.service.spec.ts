@@ -170,7 +170,8 @@ function stub(options: StubOptions = {}) {
         return Promise.resolve(options.worker === false ? null : { worker_id: WORKER_ID });
       },
     },
-    uom: { count: () => Promise.resolve(1) },
+    // 소수 자리 검사는 e2e(`production-result-qty-scale.e2e-spec.ts`)가 본다 — 여기서는 소수 자리를 넉넉히 둔다.
+    uom: { count: () => Promise.resolve(1), findUnique: () => Promise.resolve({ uom_code: 'EA', decimal_scale: 6 }) },
     equipment: { count: () => Promise.resolve(1) },
     mold: { count: () => Promise.resolve(1) },
     // 실적 시각 하한(배포·작업 시작)은 e2e(`production-result-time.e2e-spec.ts`)가 본다 — 여기서는 시각이 없는 W/O·세션이다.

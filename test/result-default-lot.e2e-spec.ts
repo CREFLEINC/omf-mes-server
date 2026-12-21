@@ -86,10 +86,13 @@ describe('LOT 을 고르지 않은 양품 (e2e)', () => {
     expect(await allocated(lot.lot_id)).toEqual([2]);
   });
 
-  it('양품 0.3 을 0.1 과 0.2 로 나눠 담는다', async () => {
+  it('양품 0.3 을 0.1 과 0.2 로 나눠 담는다 — 소수 단위(KG) W/O 다(EA 는 정수만 받는다 · 결함 13)', async () => {
     const { workOrderId, lots } = await fx.releasedWorkOrder('x_10', 10, 5);
+    const kg = await prisma.uom.findFirstOrThrow({ where: { uom_code: 'KG' } });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { uom_id: kg.uom_id } });
+    await prisma.lot.updateMany({ where: { lot_id: { in: lots.map((lot) => lot.lot_id) } }, data: { uom_id: kg.uom_id } });
 
-    await record(workOrderId, { goodQty: 0.3, lotAllocations: [0.1, 0.2].map((allocatedQty, index) => ({ lotId: Number(lots[index].lot_id), allocatedQty })) }).expect(201);
+    await record(workOrderId, { uomId: Number(kg.uom_id), goodQty: 0.3, lotAllocations: [0.1, 0.2].map((allocatedQty, index) => ({ lotId: Number(lots[index].lot_id), allocatedQty })) }).expect(201);
 
     expect([await allocated(lots[0].lot_id), await allocated(lots[1].lot_id)]).toEqual([[0.1], [0.2]]);
   });

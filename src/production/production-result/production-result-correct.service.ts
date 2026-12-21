@@ -13,7 +13,7 @@ import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rewor
 import { CANCELLED_RESULT_MESSAGE, isCancelledResult } from '../work-order/work-order-progress';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
-import { resultQuantities } from './production-result-rules';
+import { assertQtyScale, resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
 import { RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
@@ -102,6 +102,7 @@ export class ProductionResultCorrectService {
       where: { production_result_id: BigInt(productionResultId) },
     });
     if (original === null) throw new NotFoundException('없는 생산 실적입니다.');
+    await assertQtyScale(this.prisma, original.uom_id, body);
     // ⛔ 채번은 `$transaction` 밖이다(I-2 R-2). 기간은 «원본» 사건 시각의 현장 날짜 — 오늘로 다시
     //    잡으면 같은 사건의 정정이 며칠 뒤 번호를 받는다.
     const period = siteToday(original.occurred_at);

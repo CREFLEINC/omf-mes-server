@@ -191,6 +191,7 @@ function stub(options: StubOptions = {}) {
           .map((c) => ({ code: c.code, code_group: { group_code: 'PRODUCTION_RESULT_CORRECT_REASON' } }))),
     },
     worker: { findUnique: () => Promise.resolve({ worker_id: 77n }) },
+    uom: { findUnique: () => Promise.resolve({ uom_code: 'KG', decimal_scale: 6 }) },
     production_result: {
       findUnique: () =>
         Promise.resolve(
