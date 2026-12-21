@@ -192,7 +192,8 @@ describe('계약 커버리지', () => {
     // W/O별 자재 준비 목록 둘 · 요청(사용자 결정 2026-12-21): 729 → 732.
     // 실적 저장 전 초과 확인(사용자 결정 2026-12-21): 732 → 733.
     // 실적 취소(사용자 결정 2026-12-21): 733 → 734.
-    expect(registry.size).toBe(734);
+    // 피킹 봉지 빼기(사용자 결정 2026-12-21): 734 → 735.
+    expect(registry.size).toBe(735);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
