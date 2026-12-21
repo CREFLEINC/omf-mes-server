@@ -8,6 +8,9 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { weeklyWorkingDays } from '../src/app/policy/working-days';
+import { lateWorkingDays } from '../src/core/calendar/issue-work-date';
+import { InventoryPostingService } from '../src/core/inventory-posting';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
@@ -52,9 +55,9 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     for (const item of ['X', 'Y', 'Z', 'W'] as const) await fx.stock(w.MAT, item, 100);
     await fx.stock(w.MAT2, 'V', 100);
     await fx.stock(w.GEN, 'Y', 30);
-    await fx.stock(w.PROD, 'X', 30);
     await fx.stock(w.PROD, 'Z', 30);
     today = localDate(new Date(), (await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } })).timezone_code);
+    await ledger({ to: w.PROD }, 'X', 30, '2026-10-31', 'STOCK_DIRECT_REGISTRATION');
     await story();
   }, 120_000);
 
@@ -82,6 +85,32 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
       });
     }
   };
+  /**
+   * 원장에 바로 적는 증감 — 시작 재고(도착만) · W/O 출고와 재고 조정(출발만). 출발이면 그 창고 · 품목의 가용 LOT 에서 뺀다.
+   */
+  async function ledger(side: { to?: Place; from?: Place }, item: ItemKey, qty: number, businessDate: string, transactionTypeCode: string): Promise<void> {
+    const place = (side.to ?? side.from) as Place;
+    const balance = side.from === undefined ? null : await prisma.inventory_balance.findFirstOrThrow({
+      where: { warehouse_id: place.warehouseId, item_id: fx.items[item], inventory_status_code: 'AVAILABLE', on_hand_qty: { gte: qty } },
+    });
+    const lotId = balance?.lot_id ?? (await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-OPEN-${randomUUID().slice(0, 6)}`, item_id: fx.items[item], lot_type_code: 'MATERIAL', plant_id: fx.ids.p1,
+        initial_qty: qty, uom_id: fx.ids.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL',
+      },
+    })).lot_id;
+    const at = { warehouseId: Number(place.warehouseId), locationId: Number(balance?.location_id ?? place.locationId), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' };
+    await prisma.$transaction((tx) => app.get(InventoryPostingService).post(tx, {
+      businessDate, occurredAt: new Date(), transactionTypeCode, transactionNo: `${PREFIX}-${randomUUID().slice(0, 8)}`, statusCode: 'POSTED',
+      plantId: Number(fx.ids.p1), sourceDocumentTypeCode: transactionTypeCode, sourceDocumentId: 1, idempotencyKey: `${PREFIX}-${randomUUID()}`,
+      createdBy: Number(fx.ids.user),
+      lines: [{
+        itemId: Number(fx.items[item]), lotId: Number(lotId), qty, uomId: Number(fx.ids.uom), ownershipTypeCode: 'OWNED',
+        ...(side.to === undefined ? { from: at } : { to: at }),
+      }],
+    }));
+  }
+
   /** 보충 요청 → 피킹 → 출고(보낸 업무일). 출고 id. */
   async function ship(item: ItemKey, qty: number, businessDate = DAY, source = w.MAT): Promise<number> {
     await fx.manage(w.PROD.warehouseId, item, source.warehouseId);
@@ -236,5 +265,79 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     await list({ dateFrom: '2026-01-01', dateTo: '2026-04-02' });
     await list({ plantId: 999999999 }, 400);
     await list({}, 403, fx.cookie);
+  });
+
+  describe('품목 상세(B2)', () => {
+    const detail = async (item: ItemKey, query: Record<string, unknown> = {}, status = 200) =>
+      (await request(app.getHttpServer()).get(`${BASE}/${Number(fx.items[item])}`)
+        .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today, ...query }).set('Cookie', fx.replenishmentCookie).expect(status)).body;
+    interface Doc { documentTypeCode: string; directionCode: string; sentQty: number; statusCode: string; businessDate: string; [key: string]: unknown }
+
+    beforeAll(async () => {
+      // 생산 창고에서 W/O 로 나간 양(출고 4 · 오늘 2) · 재고 조정 1.
+      await ledger({ from: w.PROD }, 'X', 4, DAY, 'GOODS_ISSUE');
+      await ledger({ from: w.PROD }, 'X', 2, today, 'GOODS_ISSUE');
+      await ledger({ from: w.PROD }, 'X', 1, DAY, 'INVENTORY_ADJUSTMENT');
+      // 받기 전에 남은 2 를 모두 분실로 올린 V — 남은 양은 없어도 차이다.
+      await settle(await ship('V', 2, DAY, w.MAT2), 'LOST', 2);
+    });
+
+    it('⭐ 생산 창고 재고 흐름 — 시작 30 + 수령 8 − 현장 출고 6 − 반납 3 + 기타 −2 = 계산 27 = 시스템 27, 이동 중 7', async () => {
+      const body = await detail('X');
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/warehouse-movements/{itemId}');
+      expect(validate(body)).toBe(true);
+      expect(validate.errors ?? []).toEqual([]);
+      // 기타 −2 = 일반 창고로 보낸 이동 1 + 재고 조정 1. 이동 중 7 = 덜 받은 2 + 오늘 보낸 5.
+      expect(body.stock).toEqual({
+        openingQty: 30, receivedQty: 8, productionIssuedQty: 6, returnedQty: 3, otherQty: -2, calculatedQty: 27, systemQty: 27, differenceQty: 0, inTransitQty: 7,
+      });
+      expect(body.item).toMatchObject({ itemCode: await code('X'), issuedQty: 15, receivedQty: 8, differenceQty: 2, resultCode: 'QTY_DIFFERENCE' });
+    });
+
+    it('기간 끝이 오늘이 아니면 그 뒤 증감만큼 계산 재고와 시스템 재고가 다르다 · 생산 창고로 거른다', async () => {
+      expect((await detail('X', { dateTo: DAY })).stock).toMatchObject({ productionIssuedQty: 4, calculatedQty: 29, systemQty: 27, differenceQty: -2 });
+      // 시작 재고는 dateFrom 전날까지다 — 오늘부터면 DAY 의 증감이 시작 재고로 들어간다.
+      expect((await detail('X', { dateFrom: today })).stock).toMatchObject({ openingQty: 29, receivedQty: 0, productionIssuedQty: 2, returnedQty: 0, otherQty: 0, calculatedQty: 27 });
+      expect((await detail('X', { productionWarehouseId: Number(w.GEN.warehouseId) })).stock).toMatchObject({ openingQty: 0, systemQty: 0, inTransitQty: 0 });
+      expect((await detail('X', { productionWarehouseId: Number(w.PROD.warehouseId) })).stock).toMatchObject({ calculatedQty: 27, systemQty: 27 });
+    });
+
+    it('⭐ 적용 전 출고는 확정한 날 수령으로 센다', async () => {
+      // 이동 중 2 는 분실 결재를 기다리는 V — 결재가 끝나야 원장이 움직인다.
+      expect((await detail('V')).stock).toMatchObject({ openingQty: 0, receivedQty: 5, calculatedQty: 5, systemQty: 5, inTransitQty: 2 });
+    });
+
+    it('⭐ 전표 줄 — 차이(남은 양 · 사유 · 수령 id) · 받음 · 이동 중 · 지연(근무일 수) · 결재 대기, 보낸 업무일 순', async () => {
+      const x: Doc[] = (await detail('X')).documents;
+      expect(x.map((d) => [d.businessDate, d.directionCode, d.sentQty])).toEqual(expect.arrayContaining([[DAY, 'ISSUE', 10], [DAY, 'RETURN', 3], [today, 'ISSUE', 5]]));
+      expect(x).toHaveLength(3);
+      expect(x[2]).toMatchObject({ businessDate: today, statusCode: 'IN_TRANSIT', receivedQty: null, lateDays: 0, shopfloorReceiptId: null });
+      const short = x.find((d) => d.directionCode === 'ISSUE' && d.sentQty === 10) as Doc;
+      const goodsIssueLine = await prisma.goods_issue_line.findUniqueOrThrow({ where: { goods_issue_line_id: short.documentLineId as number }, include: { goods_issue: true } });
+      const receipt = await prisma.shopfloor_receipt.findFirstOrThrow({ where: { goods_issue_id: goodsIssueLine.goods_issue_id } });
+      expect(short).toMatchObject({
+        documentTypeCode: 'GOODS_ISSUE', documentNo: goodsIssueLine.goods_issue.goods_issue_no, receivedQty: 8, openDifferenceQty: 2, statusCode: 'DIFFERENCE',
+        differenceReasonName: expect.any(String), shopfloorReceiptId: Number(receipt.shopfloor_receipt_id), shopfloorReceiptVersionNo: receipt.version_no,
+        versionNo: goodsIssueLine.goods_issue.version_no, carryUnitName: null, carryUnitCount: null, approvalPending: false,
+      });
+      expect(x.find((d) => d.directionCode === 'RETURN')).toMatchObject({ documentTypeCode: 'STOCK_TRANSFER', receivedQty: 3, statusCode: 'RECEIVED', shopfloorReceiptId: null, openDifferenceQty: 0 });
+
+      const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } });
+      const days = await weeklyWorkingDays(prisma, fx.ids.p1, localDate(new Date(), plant.timezone_code));
+      const y: Doc[] = (await detail('Y')).documents;
+      expect(y.map((d) => [d.sentQty, d.statusCode, d.lateDays])).toEqual(expect.arrayContaining([[4, 'LATE', lateWorkingDays(DAY, today, days)], [3, 'RECEIVED', 0]]));
+      expect(lateWorkingDays(DAY, today, days)).toBeGreaterThan(0);
+      // 분실 결재를 기다리는 W — 남은 5 는 받기 전이라 이동 중이다. 수령을 취소해 수령 id 가 없다.
+      expect((await detail('W')).documents).toEqual([expect.objectContaining({ statusCode: 'IN_TRANSIT', approvalPending: true, receivedQty: null, shopfloorReceiptId: null })]);
+      expect((await detail('V')).documents.map((d: Doc) => [d.sentQty, d.receivedQty, d.statusCode])).toEqual([[5, 5, 'RECEIVED'], [2, null, 'RECEIVED'], [2, null, 'DIFFERENCE']]);
+    });
+
+    it('없는 품목 404 · 기간 400 · 권한 403', async () => {
+      await request(app.getHttpServer()).get(`${BASE}/999999999`).query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today })
+        .set('Cookie', fx.replenishmentCookie).expect(404);
+      expect((await detail('X', { dateFrom: today, dateTo: DAY }, 400)).errors[0]).toMatchObject({ code: 'RANGE' });
+      await request(app.getHttpServer()).get(`${BASE}/${Number(fx.items.X)}`).query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today })
+        .set('Cookie', fx.cookie).expect(403);
+    });
   });
 });
