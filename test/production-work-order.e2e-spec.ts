@@ -1245,6 +1245,23 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       })).status_code).toBe('PLANNED');
     });
 
+    it('배포 — 생산라인이 비어 있어도 오더 품목에 기본 라인이 있으면 그 라인으로 채워 배포한다 (사용자 결정 2026-12-21)', async () => {
+      const link = await prisma.item_production_line.create({
+        data: { plant_id: ids.plant, item_id: ids.item, production_line_id: ids.productionLine, is_default: true },
+      });
+      try {
+        const workOrderId = await planned({ production_line_id: null });
+
+        await call(workOrderId, 100).expect(200);
+
+        const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } });
+        expect([row.released_at === null, Number(row.production_line_id)]).toEqual([false, Number(ids.productionLine)]);
+        expect(await slots(workOrderId)).toHaveLength(1);
+      } finally {
+        await prisma.item_production_line.delete({ where: { item_production_line_id: link.item_production_line_id } });
+      }
+    });
+
     it('배포 — 다른 공장 라인이면 400 INVALID 다(배포돼도 단말이 거부할 짝이다)', async () => {
       const workOrderId = await planned({ production_line_id: ids.otherPlantLine });
 
@@ -2390,6 +2407,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     await prisma.shift.deleteMany({ where: { shift_code: { startsWith: PREFIX } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     // W/O·설비가 라인을 FK 로 잡는다 — 둘을 비운 뒤에 지운다.
+    await prisma.item_production_line.deleteMany({ where: { production_line: { line_code: { startsWith: PREFIX } } } });
     await prisma.production_line.deleteMany({ where: { line_code: { startsWith: PREFIX } } });
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
     await prisma.location.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });

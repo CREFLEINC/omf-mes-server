@@ -21,9 +21,14 @@ const PENDING = Prisma.sql`w.released_at IS NULL AND w.status_code IN ('PLANNED'
 /**
  * 배포 전제 검사(`release-plan.ts` 의 기본 위치 검사·`lineErrors`)가 막는 것 — 셋 중 하나라도 걸린 배포 전 W/O 가 있으면 배포 대기가
  * 아니라 조치 필요다(배포가 400 이 난다). ⛔ 배포 전제 검사를 바꾸면 이 셋도 함께 고친다 — 갈리면 「배포 대기」를 눌러도 배포가 막힌다.
- * 별칭은 `worklistFactsJoin` 의 W/O 묶음 — `w` W/O · `pp` 그 계획 · `l` 오더와 같은 공장의 라인(없으면 NULL).
+ * 별칭은 `worklistFactsJoin` 의 W/O 묶음 — `w` W/O · `pp` 그 계획 · `po` 그 오더 · `l` 오더와 같은 공장의 라인(없으면 NULL).
+ * 라인이 비어도 오더 품목에 기본 라인(`item-default-line.ts`)이 있으면 배포가 채우므로 막히지 않는다.
  */
-const LINE_MISSING = Prisma.sql`(w.production_line_id IS NULL AND NOT pp.created_automatically)`;
+const ITEM_DEFAULT_LINE = Prisma.sql`EXISTS (
+  SELECT 1 FROM mdm.item_production_line ipl
+    JOIN mdm.production_line dl ON dl.production_line_id = ipl.production_line_id AND dl.is_active
+   WHERE ipl.plant_id = po.plant_id AND ipl.item_id = po.item_id AND ipl.is_default AND ipl.is_active)`;
+const LINE_MISSING = Prisma.sql`(w.production_line_id IS NULL AND NOT pp.created_automatically AND NOT ${ITEM_DEFAULT_LINE})`;
 const LOCATION_MISSING = Prisma.sql`w.default_fg_location_id IS NULL`;
 const LINE_PLANT_MISMATCH = Prisma.sql`(w.production_line_id IS NOT NULL AND l.production_line_id IS NULL)`;
 const BLOCKED = Prisma.sql`(${LINE_MISSING} OR ${LOCATION_MISSING} OR ${LINE_PLANT_MISMATCH})`;
