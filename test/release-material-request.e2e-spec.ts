@@ -12,6 +12,7 @@ import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
 import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
+import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
@@ -121,6 +122,22 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     const arrival = await prisma.location.findUniqueOrThrow({ where: { location_id: made.destination_location_id as bigint } });
     expect(arrival.warehouse_id).toBe(s.prod.warehouseId);
     expect(await fx.pickings(made.material_issue_request_id)).toHaveLength(1);
+  });
+
+  it('W/O 배포가 만든 보충 피킹은 그 W/O 의 라인을 싣는다 — 요청을 일으킨 W/O 가 없으면 null 이다 (PL13 PDA · 사용자 결정 2026-12-21)', async () => {
+    const s = await site('P');
+    await fx.stock(s.mat, 'X', 100);
+    await fx.stock(s.mat, 'Y', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
+    await materials.requestFor(wo);
+    const [made] = await demandRequests(wo);
+    const [picking] = await fx.pickings(made.material_issue_request_id);
+    const lineOf = async () => (await app.get(PickingQueryService).get(Number(picking.picking_order_id))).pickingOrder;
+
+    expect(await lineOf()).toMatchObject({ workOrderNo: null, productionLine: { productionLineId: Number(s.lineId) } });
+
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: made.material_issue_request_id }, data: { demand_work_order_id: null } });
+    expect((await lineOf()).productionLine).toBeNull();
   });
 
   it('이미 오는 중이거나 낸 요청은 다시 요청하지 않는다 — 다 덮이면 요청을 만들지 않는다', async () => {

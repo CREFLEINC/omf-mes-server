@@ -53,7 +53,10 @@ export interface PickingOrderView {
   leadItem: { itemId: number; itemCode: string; itemName: string } | null;
   requestedQty: number | null;
   uomCode: string | null;
-  /** PDA M-01-16 목록 묶음(client#2414) — 원천 W/O 의 계획 시작 · 계획 날짜 · 교대 · 라인 · 품목. W/O 가 없으면 모두 null. */
+  /**
+   * PDA M-01-16 목록 묶음(client#2414) — 원천 W/O 의 계획 시작 · 계획 날짜 · 교대 · 라인 · 품목. W/O 가 없으면 모두 null.
+   * 라인만은 W/O 가 없는 보충 요청이면 그 요청을 일으킨 W/O(`demand_work_order_id`)의 라인이다(PL13 보충 피킹 · 사용자 결정 2026-12-21).
+   */
   plannedStartAt: string | null;
   planDate: string | null;
   plannedShift: { shiftId: number; shiftCode: string; shiftName: string; startTime: string; endTime: string } | null;
@@ -125,22 +128,30 @@ export interface PickingOrderDetail {
   completion?: CompletionView | null;
 }
 
+const LINE_SELECT = { production_line_id: true, line_code: true, line_name: true, name_vi: true } as const;
+
 export const WORK_ORDER_PLAN_SELECT = {
   work_order_no: true,
   planned_start_at: true,
   production_plan: { select: { plan_date: true } },
   shift: { select: { shift_id: true, shift_code: true, shift_name: true, start_time: true, end_time: true } },
-  production_line: { select: { production_line_id: true, line_code: true, line_name: true, name_vi: true } },
+  production_line: { select: LINE_SELECT },
   item: { select: { item_id: true, item_code: true, item_name: true, name_vi: true } },
 } as const;
 
+/** 보충 요청을 일으킨 W/O(`demand_work_order_id`) — 라인만 읽는다. */
+export const DEMAND_WORK_ORDER_SELECT = { production_line: { select: LINE_SELECT } } as const;
+
 type WorkOrderPlanRow = Prisma.work_orderGetPayload<{ select: typeof WORK_ORDER_PLAN_SELECT }>;
+type DemandWorkOrderRow = Prisma.work_orderGetPayload<{ select: typeof DEMAND_WORK_ORDER_SELECT }>;
 
 export function workOrderPlan(
   workOrder: WorkOrderPlanRow | null,
+  demandWorkOrder: DemandWorkOrderRow | null = null,
 ): Pick<PickingOrderView, 'plannedStartAt' | 'planDate' | 'plannedShift' | 'productionLine' | 'workOrderItem'> {
   const shift = workOrder?.shift ?? null;
-  const line = workOrder?.production_line ?? null;
+  // 보충 요청은 W/O 가 없어(ck_mir_type_wo) 두 W/O 가 함께 오지 않는다. PDA 보충 피킹이 어느 라인 몫인지 보인다.
+  const line = workOrder?.production_line ?? demandWorkOrder?.production_line ?? null;
   const item = workOrder?.item ?? null;
   return {
     plannedStartAt: workOrder?.planned_start_at?.toISOString() ?? null,
