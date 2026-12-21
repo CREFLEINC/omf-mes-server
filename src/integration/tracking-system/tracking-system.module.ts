@@ -6,6 +6,7 @@ import { InventoryPostingModule } from '../../core/inventory-posting';
 import { NotificationCoreModule } from '../../core/notification';
 import { NumberingModule } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
+import { ProductionOrderImportSignal } from '../../planning/production-order/production-order-import-signal';
 import { PlanningModule } from '../../planning/planning.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -38,13 +39,14 @@ import { WorkOrderCloseReportService } from './work-order-close-report.service';
     // 운영 서버에서 AUTO_WORK_ORDER_ENABLED=true 여야 돈다 — 켜는 때는 현장이 정한다(사용자 2026-11-16).
     {
       provide: AutoWorkOrderRunner,
-      inject: [ConfigService, PrismaService, AutoWorkOrderService],
-      useFactory: (config: ConfigService, prisma: PrismaService, auto: AutoWorkOrderService): AutoWorkOrderRunner =>
+      inject: [ConfigService, PrismaService, AutoWorkOrderService, ProductionOrderImportSignal],
+      useFactory: (config: ConfigService, prisma: PrismaService, auto: AutoWorkOrderService, imports: ProductionOrderImportSignal): AutoWorkOrderRunner =>
         new AutoWorkOrderRunner(
           config.get<string>('AUTO_WORK_ORDER_ENABLED') === 'true',
           prisma,
           new SyncLease(prisma, AUTO_WORK_ORDER_LEASE),
           auto,
+          imports,
         ),
     },
   ],

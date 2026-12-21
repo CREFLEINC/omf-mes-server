@@ -19,6 +19,7 @@ import { ProductionOrderController } from './production-order/production-order.c
 import { InternalOrderLinkService } from './production-order/internal-order-link.service';
 import { ProductionOrderCreateService } from './production-order/production-order-create.service';
 import { ProductionOrderImportController } from './production-order/production-order-import.controller';
+import { ProductionOrderImportSignal } from './production-order/production-order-import-signal';
 import { ProductionOrderImportService } from './production-order/production-order-import.service';
 import { ProductionOrderAuditService } from './production-order/production-order-audit.service';
 import { ProductionOrderService } from './production-order/production-order.service';
@@ -52,6 +53,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     ProductionOrderAuditService,
     ProductionOrderCreateService,
     ProductionOrderImportService,
+    ProductionOrderImportSignal,
     InternalOrderLinkService,
     OrderPlanUnconfirmService,
     AutoPlanService,
@@ -59,7 +61,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     ResyncService,
     PlanProposalService,
   ],
-  // 추적 시스템 연동(`src/integration/tracking-system`)이 자동 W/O 의 계획을 세우고 확정한다.
-  exports: [ProductionPlanService, PlanConfirmService],
+  // 추적 시스템 연동(`src/integration/tracking-system`)이 자동 W/O 의 계획을 세우고 확정한다 · 업로드 알림을 듣는다.
+  exports: [ProductionPlanService, PlanConfirmService, ProductionOrderImportSignal],
 })
 export class PlanningModule {}
