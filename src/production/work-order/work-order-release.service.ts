@@ -135,6 +135,10 @@ export class WorkOrderReleaseService {
       HttpStatus.BAD_REQUEST,
     );
 
+    // 금형 겹침은 W/O 행의 라인으로 본다(같은 라인은 막지 않는다) — 채운 라인을 검사보다 먼저 적는다. 그 사이 라인을 고쳤으면 위 버전 대조가 막았다.
+    if (plan.fillsLine) {
+      await tx.work_order.update({ where: { work_order_id: BigInt(workOrderId) }, data: { production_line_id: plan.row.production_line_id } });
+    }
     await assertEquipmentOccupancy(tx, workOrderId, true);
     await assertMoldOccupancy(tx, workOrderId);
 

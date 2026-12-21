@@ -83,7 +83,7 @@ function stub(options: {
     production_plan: {
       bom_id: BOM,
       bom: { bom_version: 2, base_qty: new Prisma.Decimal(1) },
-      production_order: { plant_id: 5n, plant: { timezone_code: 'Asia/Ho_Chi_Minh' } },
+      production_order: { plant_id: 5n, item_id: 11n, plant: { timezone_code: 'Asia/Ho_Chi_Minh' } },
     },
   };
 
@@ -144,6 +144,8 @@ function stub(options: {
     // 가용 재고가 없다 — 피킹 지시는 0건이고 채번도 안 부른다(피킹 규칙은 `core/picking` spec).
     inventory_balance: { findMany: () => Promise.resolve([]) },
     item: { findMany: () => Promise.resolve([]) },
+    // 품목 기본 라인이 없다 — 빈 라인을 채우는 것은 e2e 가 본다.
+    item_production_line: { findMany: () => Promise.resolve([]) },
     // 환산 기준정보가 비면 단위를 그대로 둔다 — 단위 환산은 `release-materials.spec.ts` 가 본다.
     uom: { findMany: () => Promise.resolve([]) },
     item_uom_conversion: { findMany: () => Promise.resolve([]) },

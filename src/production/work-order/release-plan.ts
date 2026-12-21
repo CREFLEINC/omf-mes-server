@@ -10,7 +10,9 @@ import { PRODUCT_WAREHOUSE, plantInProcessLocationId, plantInProcessWarehouses }
 import { resolveCandidates, usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { isLastOperation } from '../../core/work-order';
+import { readItemDefaultLines } from '../../planning/production-plan/item-default-line';
 import { localDate } from '../../planning/production-plan/plan-window';
+import { pairKey } from '../../planning/production-plan/resource-assign';
 import { PrismaService } from '../../prisma/prisma.service';
 import { operationComponentWhere } from '../../core/bom';
 import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, skipsMaterialIssue } from './material-issue';
@@ -44,7 +46,7 @@ const RELEASE_SELECT = {
     select: {
       bom_id: true,
       bom: { select: { bom_version: true, base_qty: true } },
-      production_order: { select: { plant_id: true, plant: { select: { timezone_code: true } } } },
+      production_order: { select: { plant_id: true, item_id: true, plant: { select: { timezone_code: true } } } },
       created_automatically: true,
     },
   },
@@ -55,6 +57,8 @@ type ReleaseRow = Prisma.work_orderGetPayload<{ select: typeof RELEASE_SELECT }>
 /** `$transaction` 을 열기 전에 다 정해 두는 값들 — 트랜잭션 안은 쓰기만 한다. */
 export interface ReleasePlan {
   row: ReleaseRow;
+  /** 빈 W/O 라인을 품목 기본 라인으로 채웠다(`row` 에 든 값) — `commit` 이 점유 검사보다 먼저 적는다. */
+  fillsLine: boolean;
   /** 공장·BOM 스냅샷의 단일 출처(R-7) — 400 을 먼저 걸러 non-null 로 좁혀 둔다. */
   plan: NonNullable<ReleaseRow['production_plan']>;
   /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
@@ -113,19 +117,22 @@ export async function releasePlan(
   lotSize: number,
   uom: { confirmations: MaterialUomConfirmation[] | undefined; automatic: boolean },
 ): Promise<ReleasePlan> {
-  const row = await prisma.work_order.findUnique({
+  const found = await prisma.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: RELEASE_SELECT,
   });
-  if (row === null) throw new NotFoundException('없는 MES W/O 입니다.');
+  if (found === null) throw new NotFoundException('없는 MES W/O 입니다.');
 
-  const plan = row.production_plan;
+  const plan = found.production_plan;
   // R-6 이 계획 없는 발행을 막았으나 그 전에 생긴 행이 남아 있을 수 있어 400 으로 가른다.
   if (plan === null) {
     throw one(
       field('productionPlanId', ERROR_CODE.REQUIRED, '공장을 풀 계획이 없습니다(문의 040).'),
     );
   }
+
+  // 계획 확정 뒤에 품목 기본 라인을 연결했으면 W/O 라인이 비어 있다 — 배포가 채워 검사한다(사용자 결정 2026-12-21).
+  const row = found.production_line_id === null ? await withItemDefaultLine(prisma, found, plan) : found;
 
   // ⛔ 이 검사와 `lineErrors` 를 바꾸면 `production-order-worklist.ts` 의 조각도 함께 고친다 — 갈리면 ERP W/O 목록에는 「배포 대기」로 보이는데 배포가 막힌다.
   // 추적 시스템 연동이 세운 계획의 W/O 는 라인 없이도 배포한다 — 현장 단말이 다루지 않는다(사용자 2026-11-12). 제품은 완제품 위치로 들어간다.
@@ -165,6 +172,7 @@ export async function releasePlan(
 
   return {
     row,
+    fillsLine: found.production_line_id === null && row.production_line_id !== null,
     plan,
     keepsSourceLot,
     qtys,
@@ -183,6 +191,13 @@ export async function releasePlan(
             businessDate,
           ),
   };
+}
+
+/** 오더 품목의 기본 라인(`item-default-line.ts`)을 W/O 라인으로 둔다. 연결은 같은 공장의 라인만 받는다. 없으면 그대로다. */
+async function withItemDefaultLine(prisma: PrismaService, row: ReleaseRow, plan: NonNullable<ReleaseRow['production_plan']>): Promise<ReleaseRow> {
+  const { plant_id: plantId, item_id: itemId } = plan.production_order;
+  const lineId = (await readItemDefaultLines(prisma, [{ plantId, itemId }])).get(pairKey(plantId, itemId));
+  return lineId === undefined ? row : { ...row, production_line_id: lineId, production_line: { plant_id: plantId } };
 }
 
 /**
