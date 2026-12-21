@@ -73,6 +73,7 @@ describe('이월 마감한 수량을 다시 편성한다 (e2e)', () => {
       production_line_id: fx.wip.ids.line, default_wip_location_id: place, default_fg_location_id: place, default_scrap_location_id: place,
     } });
     await post(`/production/work-orders/${workOrderId}:release`, { lotSize: 1000 }, await fx.version(workOrderId)).expect(200);
+    await fx.wip.backdateRelease(workOrderId);
     const [slot] = await fx.wip.slots(workOrderId);
     let result = await fx.wip.result(workOrderId, slot.lot_id, first, AT).expect(201);
     if (first !== good) result = await correct(result.body.productionResultId, good).expect(201);

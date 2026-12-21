@@ -249,7 +249,13 @@ export class WipLotFixture {
   async releasedWorkOrder(operation: Operation, orderQty = 100, lotSize = orderQty): Promise<{ workOrderId: bigint; lots: LotRowLite[] }> {
     const workOrderId = await this.plannedWorkOrder(operation, orderQty);
     await this.release(workOrderId, lotSize).expect(200);
+    await this.backdateRelease(workOrderId);
     return { workOrderId, lots: await this.slots(workOrderId) };
+  }
+
+  /** 시험 실적은 지난 날짜(2026-05~)를 쓰는데 실적 시각은 배포 시각보다 이를 수 없다(결함 12) — 배포 시각을 그 앞으로 당긴다. */
+  async backdateRelease(workOrderId: bigint): Promise<void> {
+    await this.prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { released_at: new Date('2026-01-01T00:00:00.000Z') } });
   }
 
   slots(workOrderId: bigint): Promise<LotRowLite[]> {

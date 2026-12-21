@@ -60,6 +60,7 @@ describe('재공 재고 — 반제품 완성에서 완제품 최종 마감까지
       default_wip_location_id: fx.wip.ids.location, default_fg_location_id: fx.wip.ids.location, default_scrap_location_id: fx.wip.ids.location,
     } });
     const released = await fx.wip.release(row.work_order_id, 10).expect(200);
+    await fx.wip.backdateRelease(row.work_order_id);
     return { workOrderId: row.work_order_id, body: released.body };
   }
   const requestedX = async (workOrderId: bigint): Promise<number> =>

@@ -173,7 +173,10 @@ function stub(options: StubOptions = {}) {
     uom: { count: () => Promise.resolve(1) },
     equipment: { count: () => Promise.resolve(1) },
     mold: { count: () => Promise.resolve(1) },
+    // 실적 시각 하한(배포·작업 시작)은 e2e(`production-result-time.e2e-spec.ts`)가 본다 — 여기서는 시각이 없는 W/O·세션이다.
+    work_order: { findUnique: () => Promise.resolve({ released_at: null }) },
     work_session: {
+      findUnique: () => Promise.resolve({ started_at: null }),
       count: ({ where }: { where: Row }) => {
         sessionWheres.push(where);
         return Promise.resolve('work_order_id' in where && options.sessionOfWorkOrder === false ? 0 : 1);

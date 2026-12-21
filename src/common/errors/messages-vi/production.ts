@@ -90,6 +90,9 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '이 MES W/O 의 선발행 LOT 이 아닙니다.': 'Không phải LOT phát trước của MES W/O này.',
   '재작업 실적은 원래 LOT 에 그대로 기록합니다 — 생산 LOT 을 고르지 않습니다.': 'Kết quả làm lại được ghi vào LOT ban đầu, nên không chọn LOT sản xuất.',
   '실적 단위는 W/O 단위({0})여야 합니다.': 'Đơn vị kết quả phải là đơn vị của W/O ({0}).',
+  '실적 시각이 현재 시각보다 늦을 수 없습니다. 기기 시계를 확인하세요.': 'Thời điểm kết quả không được muộn hơn thời điểm hiện tại. Hãy kiểm tra đồng hồ của thiết bị.',
+  '실적 시각은 W/O 배포 시각보다 앞설 수 없습니다. 기기 시계를 확인하세요.': 'Thời điểm kết quả không được sớm hơn thời điểm phát hành W/O. Hãy kiểm tra đồng hồ của thiết bị.',
+  '실적 시각은 작업 시작 시각보다 앞설 수 없습니다. 기기 시계를 확인하세요.': 'Thời điểm kết quả không được sớm hơn thời điểm bắt đầu công việc. Hãy kiểm tra đồng hồ của thiết bị.',
   '재작업 실적의 단위는 W/O 단위와 같아야 합니다.': 'Đơn vị của kết quả làm lại phải giống đơn vị của W/O.',
   '재작업 실적은 W/O 수량을 넘을 수 없습니다. 더 등록할 수 있는 수량은 {0}입니다.': 'Kết quả làm lại không được vượt số lượng W/O. Số lượng còn có thể đăng ký là {0}.',
   '재작업 실적이 W/O 수량보다 {0}만큼 모자라 마감할 수 없습니다. 고치지 못한 수량은 불량이나 폐기로 등록한 뒤 마감하고, 재작업을 그만두려면 W/O 를 취소하세요.':
