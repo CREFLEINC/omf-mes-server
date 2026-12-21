@@ -59,7 +59,8 @@ function fake(seed: Seed = {}) {
   const tx = {
     inbound_receipt: writable('inbound_receipt'),
     goods_receipt: writable('goods_receipt'),
-    goods_issue: writable('goods_issue'),
+    // 피킹 출고가 아니면 잠글 W/O 가 없다 — W/O 잠금은 `issue-cancel-used-material.e2e` 가 본다.
+    goods_issue: { ...writable('goods_issue'), findUniqueOrThrow: async () => ({ source_document_type_code: null, source_document_id: null }) },
     approval_request: {
       findFirst: rec('approval_request.findFirst', () =>
         seed.openApproval === undefined ? null : { approval_request_id: seed.openApproval },

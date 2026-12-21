@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { CANCEL_PENDING_SQL } from './issued-out';
+
 /**
  * W/O 귀속 출고(피처 020 research R-5) — 출고 라인 → 피킹 라인 → 출고 요청 라인 → 출고 요청(`request_type_code = 'WORK_ORDER'`).
  * 생산(투입 검사·최종 마감·반납 귀속·소모 조정)은 피킹·출고 줄을 이 조회와 SQL 조각으로만 읽는다(I-8 §9-4 인계 규약을 대신한다).
@@ -53,4 +55,15 @@ export async function workOrderIssueLines(db: Db, workOrderId: bigint, options: 
     goodsIssueLineId: row.goods_issue_line_id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id,
     lotTypeCode: row.lot_type_code, qty: new Prisma.Decimal(row.issue_qty), uomId: row.uom_id, issuedAt: row.issued_at,
   }));
+}
+
+/** 그 W/O 출고 중 취소를 요청하고 아직 끝나지 않은 것의 LOT 번호 — 위 조회(`WORK_ORDER_ISSUE_POSTED`)에는 나오지 않는다. */
+export async function cancelPendingLotNos(db: Db, workOrderId: bigint): Promise<string[]> {
+  const rows = await db.$queryRaw<{ lot_no: string }[]>`
+    SELECT DISTINCT l.lot_no
+      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+      JOIN trace.lot l ON l.lot_id = gil.lot_id
+     WHERE mir.work_order_id = ${workOrderId} AND mir.request_type_code = 'WORK_ORDER' AND ${CANCEL_PENDING_SQL}
+     ORDER BY l.lot_no`;
+  return rows.map((row) => row.lot_no);
 }

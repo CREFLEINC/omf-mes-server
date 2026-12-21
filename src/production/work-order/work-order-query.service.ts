@@ -50,7 +50,7 @@ import {
 /** 목록 행 — 상세와 «같은» 매퍼(`workOrderView`)를 쓰고 `validation` 만 `withValidation` 일 때 얹는다. */
 export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   validation?: ValidationSummary;
-  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 자재 불일치 → 투입 확인 안 됨 → 반납 미수령 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
+  /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 출고 취소 대기 → 자재 불일치 → 투입 확인 안 됨 → 반납 미수령 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
   consumptionBlockCode?: ConsumptionBlockCode;
 };
 type ConsumptionBlockCode = ReconcileBlocker['code'];

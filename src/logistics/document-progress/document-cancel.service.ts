@@ -7,6 +7,7 @@ import { NumberingService } from '../../core/numbering';
 import { ContractException } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockCancelledIssuePicking } from '../goods-issue/issue-cancel-restore';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
 import { CancelEligibility, CancelEligibilityService, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
@@ -141,6 +142,8 @@ export class DocumentCancelService implements OnModuleInit {
       // 존재는 위에서 확인했다 — 값이 다르면 그 사이 누가 먼저 저장한 것이다(재로드로 풀린다).
       if (locked.version_no !== version) assertUpdated(0);
 
+      // 최종 마감과 줄을 세운다 — 먼저 끝난 마감은 아래 판정이 거절하고, 뒤에 온 마감은 이 요청을 보고 막힌다.
+      if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       // 조회 2건이 미리 보여 준 것과 «같은 함수»다 — 화면 안내와 실행 결과가 갈리지 않는다(§4-1).
       const verdict = await this.eligibility.evaluate(tx, typeCode, documentId);
       if (verdict.finalizedLotNos !== undefined) throw inboundLotFinalized(verdict.finalizedLotNos);

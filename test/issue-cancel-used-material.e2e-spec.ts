@@ -14,9 +14,12 @@ import { CancelEligibilityService } from '../src/logistics/document-progress/can
 import { DocumentCancelExecuteService } from '../src/logistics/document-progress/document-cancel-execute.service';
 import { DocumentCancelService } from '../src/logistics/document-progress/document-cancel.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { seedRoute } from './approval-request.fixture';
 import { FinalCloseFixture } from './support/final-close-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
+const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const CONSUMED = { response: { errors: [{ code: 'SUCCESSOR_EXISTS', message: '이미 투입한 자재가 있어 출고를 취소할 수 없습니다. 투입을 먼저 취소하세요.' }] } };
 const MOVED = { response: { errors: [{ code: 'STATE_LOCKED', message: '반납·폐기·이관한 자재가 있어 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.' }] } };
@@ -64,6 +67,10 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
         from: { warehouseId: Number(fx.ids.g), locationId: Number(fx.ids.gLocation), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' },
       }],
     }));
+    const posted = await prisma.inventory_transaction_line.findFirstOrThrow({
+      where: { inventory_transaction: { source_document_type_code: 'GOODS_ISSUE', source_document_id: line.goods_issue_id } },
+    });
+    await prisma.goods_issue_line.update({ where: { goods_issue_line_id: lineId }, data: { inventory_transaction_line_id: posted.inventory_transaction_line_id } });
     return { lot: used, issueId: line.goods_issue_id };
   }
 
@@ -144,6 +151,86 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     });
     expect(await cancelling).toMatchObject(CONSUMED);
     expect(await fx.onHand(lot.lotId)).toBe(0);
+  });
+
+  /** 200 을 내보내 다 쓰고 남은 출고 50 이 있는 W/O — 실적 200. 기본은 POP 마감까지. */
+  async function leftover(close = true) {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const used = await issued(workOrderId, 200);
+    const extra = await issued(workOrderId, 50);
+    await fx.consume(workOrderId, used.lot, 200, AT(1)).expect(201);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+    await fx.result(workOrderId, slots[1].lot_id, 100, AT(3)).expect(201);
+    if (close) expect((await fx.close(workOrderId)).status).toBe(200);
+    return { workOrderId, ...extra };
+  }
+  const blockers = async (workOrderId: bigint) => (await fx.preview(workOrderId).expect(200)).body.blockers as string[];
+
+  it('취소 대기 중인 출고가 있으면 최종 마감을 막는다(사용자 결정 2026-12-21) — 취소를 끝내면 재고로 돌아오고 마감된다', async () => {
+    const { workOrderId, lot, issueId } = await leftover();
+    await requestCancel(issueId);
+
+    const blocked = await fx.finalize(workOrderId);
+    expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}:finalize', 409)(blocked.body)).toBe(true);
+    expect([blocked.status, blocked.body.message, blocked.body.meta]).toEqual([
+      409, `취소 대기 중인 출고가 있습니다 — 출고 취소를 끝내거나 취소 요청을 거둔 뒤 최종 마감하세요. (${lot.lotNo})`,
+      { reasons: [{ code: 'ISSUE_CANCEL_PENDING', lotNos: [lot.lotNo] }] },
+    ]);
+    const preview = await fx.preview(workOrderId).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
+    expect(preview.body.blockers).toEqual(['ISSUE_CANCEL_PENDING']);
+    const listed = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
+      .query({ productionPlanId: Number(fx.wip.ids.planX), size: 200, consumptionMismatch: true }).expect(200);
+    expect((listed.body.items as { workOrderId: number; consumptionBlockCode?: string }[]).find((row) => row.workOrderId === Number(workOrderId)))
+      .toMatchObject({ consumptionBlockCode: 'ISSUE_CANCEL_PENDING' });
+    await expect(prisma.$transaction((tx) => app.get(WorkOrderFinalizeService).finalizeWithin(tx, workOrderId, 'AUTO')))
+      .rejects.toMatchObject({ conflict: { code: 'FINAL_CLOSE_BLOCKED' } });
+
+    await cancel(issueId);
+    expect(await fx.onHand(lot.lotId)).toBe(50);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+  });
+
+  it('취소 요청을 거두면 남은 자재로 다시 센다 — 쓸 자재가 취소 대기라 모자라면 취소 대기를 먼저 보인다', async () => {
+    const extra = await leftover();
+    await requestCancel(extra.issueId);
+    await app.get(DocumentCancelService).withdrawCancel('GOODS_ISSUE', extra.issueId, (await issueRow(extra.issueId)).version_no);
+    expect(await blockers(extra.workOrderId)).toEqual(['CONSUMPTION_MISMATCH', 'INPUT_UNCONFIRMED']);
+
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const only = await issued(workOrderId, 200);
+    await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
+    await requestCancel(only.issueId);
+    expect(await blockers(workOrderId)).toEqual(['ISSUE_CANCEL_PENDING', 'CONSUMPTION_MISMATCH']);
+  });
+
+  it('대조하지 않는 W/O(재작업 등)도 막고, 연동 W/O 와 창고에서 나간 적 없는 출고는 막지 않는다', async () => {
+    const { workOrderId, issueId } = await leftover(false);
+    await requestCancel(issueId);
+    const { production_plan_id: planId } = await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { consumption_reconcile: false } });
+    expect(await blockers(workOrderId)).toEqual(['ISSUE_CANCEL_PENDING']);
+
+    const linked = (on: boolean) => prisma.production_plan.update({ where: { production_plan_id: planId as bigint }, data: { created_automatically: on } });
+    await linked(true);
+    const forLinked = await blockers(workOrderId).finally(() => linked(false));
+    expect(forLinked).toEqual([]);
+
+    await prisma.goods_issue_line.updateMany({ where: { goods_issue_id: issueId }, data: { inventory_transaction_line_id: null } });
+    expect(await blockers(workOrderId)).toEqual([]);
+  });
+
+  it('최종 마감이 먼저 W/O 를 잡았으면 취소 요청은 기다렸다가 거절된다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const { issueId } = await issued(workOrderId);
+    let requesting: Promise<unknown> = Promise.resolve();
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT work_order_id FROM production.work_order WHERE work_order_id = ${workOrderId} FOR UPDATE`;
+      requesting = requestCancel(issueId).then(() => '요청됨', (error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await tx.work_order_final_close.create({ data: { work_order_id: workOrderId, finalized_at: new Date(), method_code: 'MANUAL', matched_relation_count: 0 } });
+    });
+    expect(await requesting).toMatchObject(FINALIZED);
+    expect((await issueRow(issueId)).status_code).toBe('POSTED');
   });
 
   const adjust = (workOrderId: bigint, body: Record<string, unknown>) =>
