@@ -196,7 +196,8 @@ describe('계약 커버리지', () => {
     // 품목 OQC 자동 의뢰 지정(#1658 · 사용자 결정 2026-12-21): 735 → 737.
     // 품목-생산라인 연결 목록 GET /mdm/item-production-lines(사용자 결정 2026-12-21): 737 → 738.
     // 품목-생산라인 연결 등록·수정 POST·PUT /mdm/item-production-lines(사용자 결정 2026-12-21): 738 → 740.
-    expect(registry.size).toBe(740);
+    // 품목-생산라인 연결 엑셀 일괄 검사 POST /mdm/item-production-line-imports:validate(사용자 결정 2026-12-21): 740 → 741.
+    expect(registry.size).toBe(741);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
