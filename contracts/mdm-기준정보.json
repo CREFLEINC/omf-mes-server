@@ -32218,7 +32218,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "설비의 라인 — 계획에 라인이 없을 때 W/O 라인으로 쓴다"
+      "description": "설비의 라인 — 계획 라인도 품목 기본 라인도 없을 때 W/O 라인으로 쓴다"
      },
      "moldId": {
       "type": [
