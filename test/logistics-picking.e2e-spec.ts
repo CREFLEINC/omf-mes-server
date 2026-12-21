@@ -214,6 +214,64 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     });
   });
 
+  describe('받는 위치 toLocation (클라이언트 요청 picking-order-production-line)', () => {
+    /** 원천 출고 요청 — 보충은 W/O 없이 입고지 위치를, W/O 출고는 입고지 없이(바로 소모) 낸다. */
+    async function requestOrder(no: string, kind: 'REPLENISHMENT' | 'WORK_ORDER'): Promise<number> {
+      const workOrder = await prisma.work_order.findFirstOrThrow({ where: { work_order_no: `${PREFIX}-WO` } });
+      const created = await prisma.material_issue_request.create({
+        data: kind === 'REPLENISHMENT'
+          ? {
+            issue_request_no: `${PREFIX}-MIR-${no}`, request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT',
+            source_warehouse_id: warehouseId, destination_location_id: locationId, status_code: 'REGISTERED',
+          }
+          : { issue_request_no: `${PREFIX}-MIR-${no}`, work_order_id: workOrder.work_order_id, destination_location_id: null, status_code: 'REGISTERED' },
+      });
+      return (await insertPickingOrder([], { sourceDocumentId: Number(created.material_issue_request_id) })).pickingOrderId;
+    }
+
+    async function listRow(pickingOrderId: number) {
+      const list = await request(app.getHttpServer())
+        .get(`/api/logistics/picking-orders?warehouseId=${warehouseId}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      const listSchema = validator('GET /logistics/picking-orders');
+      expect(listSchema(list.body)).toBe(true);
+      expect(listSchema.errors ?? []).toEqual([]);
+      return list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === pickingOrderId);
+    }
+
+    it('보충 피킹은 toLocation 에 도착 위치 코드와 별칭을 싣는다', async () => {
+      const pickingOrderId = await requestOrder('TL-R', 'REPLENISHMENT');
+      const expected = { locationId, locationCode: `${PREFIX}-LOC`, locationAlias: '피킹조회별칭' };
+
+      expect(await listRow(pickingOrderId)).toMatchObject({ toLocation: expected, toWarehouse: { warehouseId } });
+      const detail = await request(app.getHttpServer())
+        .get(`/api/logistics/picking-orders/${pickingOrderId}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      const detailSchema = validator('GET /logistics/picking-orders/{pickingOrderId}');
+      expect(detailSchema(detail.body)).toBe(true);
+      expect(detail.body.pickingOrder.toLocation).toEqual(expected);
+    });
+
+    it('W/O 출고 피킹은 toLocation 이 null 이다', async () => {
+      const pickingOrderId = await requestOrder('TL-W', 'WORK_ORDER');
+
+      expect(await listRow(pickingOrderId)).toMatchObject({ toLocation: null, toWarehouse: null, workOrderNo: `${PREFIX}-WO` });
+    });
+
+    it('출하 피킹은 toLocation 이 null 이다', async () => {
+      const shipment = await prisma.picking_order.create({
+        data: {
+          picking_order_no: `${PREFIX}-PK-TL-SH`, picking_type_code: 'SHIPMENT', source_document_type_code: 'SHIPMENT_REQUEST',
+          source_document_id: 1, warehouse_id: warehouseId, status_code: 'REGISTERED',
+        },
+      });
+
+      expect(await listRow(Number(shipment.picking_order_id))).toMatchObject({ toLocation: null });
+    });
+  });
+
   describe('W/O 계획 · 교대 · 라인 · 품목 (client#2414)', () => {
     const PLAN_DATE = '2026-05-03';
 
@@ -841,6 +899,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
         warehouse_id: warehouse.warehouse_id,
         location_code: `${PREFIX}-LOC`,
         location_name: '피킹조회검사위치',
+        alias_name: '피킹조회별칭',
         location_type_code: 'BIN',
       },
     });

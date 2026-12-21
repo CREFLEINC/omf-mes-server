@@ -48,6 +48,8 @@ export interface PickingOrderView {
   stockAvailable: boolean;
   /** PDA 목록 카드 — 받는 창고 · 첫 줄 품목 · 요청 수량 합(단위가 하나일 때만). 출하 피킹은 null. */
   toWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string } | null;
+  /** 받는 위치 — 원천 출고 요청의 입고지. 입고지가 없는 W/O 출고(바로 소모)와 출하 피킹은 null. */
+  toLocation: { locationId: number; locationCode: string; locationAlias: string | null } | null;
   leadItem: { itemId: number; itemCode: string; itemName: string } | null;
   requestedQty: number | null;
   uomCode: string | null;

@@ -29112,6 +29112,7 @@
      "pickedLotCount",
      "stockAvailable",
      "toWarehouse",
+     "toLocation",
      "leadItem",
      "requestedQty",
      "uomCode",
@@ -29254,6 +29255,33 @@
        }
       },
       "description": "받는 창고 — 원천 출고 요청의 입고지 위치가 속한 창고. 출하 피킹이거나 입고지가 없으면 null. PDA 목록 카드. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)"
+     },
+     "toLocation": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "locationId",
+       "locationCode",
+       "locationAlias"
+      ],
+      "properties": {
+       "locationId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "locationCode": {
+        "type": "string"
+       },
+       "locationAlias": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "받는 위치 — 원천 출고 요청의 입고지 위치(destination_location_id). toWarehouse 는 이 위치가 속한 창고다. locationAlias 는 위치 별칭(없으면 null). 출하 피킹이거나 입고지가 없는 요청(W/O 출고 — 출고 완료 때 W/O 로 바로 소모)이면 null. PDA 피킹 목록 카드·상세 머리. 근거: 클라이언트 요청 picking-order-production-line(사용자 승인 2026-12-21)"
      },
      "leadItem": {
       "type": [

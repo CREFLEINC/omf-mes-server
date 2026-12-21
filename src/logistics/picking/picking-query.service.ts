@@ -136,7 +136,12 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
           select: {
             material_issue_request_id: true, issue_work_date: true,
             work_order: { select: WORK_ORDER_PLAN_SELECT },
-            location: { select: { warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } } } },
+            location: {
+              select: {
+                location_id: true, location_code: true, alias_name: true,
+                warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } },
+              },
+            },
             material_issue_request_line: {
               orderBy: { line_no: 'asc' },
               select: {
@@ -171,15 +176,19 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
 }
 
 type RequestForMeta = {
-  location: { warehouse: { warehouse_id: bigint; warehouse_code: string; warehouse_name: string } } | null;
+  location: {
+    location_id: bigint; location_code: string; alias_name: string | null;
+    warehouse: { warehouse_id: bigint; warehouse_code: string; warehouse_name: string };
+  } | null;
   material_issue_request_line: {
     item_id: bigint; requested_qty: Prisma.Decimal; uom: { uom_code: string }; item: { item_code: string; item_name: string };
   }[];
 };
 
-/** PDA 목록 카드(점검 25) — 받는 창고 · 첫 줄 품목 · 요청 수량 합. 단위가 섞이면 더하지 않는다. */
-function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 'toWarehouse' | 'leadItem' | 'requestedQty' | 'uomCode'> {
-  const warehouse = request?.location?.warehouse;
+/** PDA 목록 카드(점검 25) — 받는 창고 · 받는 위치 · 첫 줄 품목 · 요청 수량 합. 단위가 섞이면 더하지 않는다. */
+function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 'toWarehouse' | 'toLocation' | 'leadItem' | 'requestedQty' | 'uomCode'> {
+  const location = request?.location ?? null;
+  const warehouse = location?.warehouse;
   const lines = request?.material_issue_request_line ?? [];
   const lead = lines[0];
   const uomCodes = new Set(lines.map((line) => line.uom.uom_code));
@@ -188,6 +197,9 @@ function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 't
     toWarehouse: warehouse === undefined
       ? null
       : { warehouseId: Number(warehouse.warehouse_id), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
+    toLocation: location === null
+      ? null
+      : { locationId: Number(location.location_id), locationCode: location.location_code, locationAlias: location.alias_name },
     leadItem: lead === undefined ? null : { itemId: Number(lead.item_id), itemCode: lead.item.item_code, itemName: lead.item.item_name },
     requestedQty: oneUom === null ? null : lines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0)).toNumber(),
     uomCode: oneUom,
