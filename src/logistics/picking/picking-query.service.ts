@@ -7,6 +7,7 @@ import { PagedResponse, pageRequest, pagedResponse } from '../../common/paginati
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
+  DEMAND_WORK_ORDER_SELECT,
   PICKING_LINE_INCLUDE,
   PickingItemView,
   PickingLineRow,
@@ -136,6 +137,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
           select: {
             material_issue_request_id: true, issue_work_date: true,
             work_order: { select: WORK_ORDER_PLAN_SELECT },
+            demand_work_order: { select: DEMAND_WORK_ORDER_SELECT },
             location: {
               select: {
                 location_id: true, location_code: true, alias_name: true,
@@ -166,7 +168,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       warehouseName: nameOf.get(row.warehouse_id) ?? '',
       workOrderNo: request?.work_order?.work_order_no ?? null,
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
-      ...workOrderPlan(request?.work_order ?? null),
+      ...workOrderPlan(request?.work_order ?? null, request?.demand_work_order ?? null),
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
       stockAvailable: !empty.has(row.picking_order_id),
