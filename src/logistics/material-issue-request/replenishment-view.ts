@@ -63,7 +63,7 @@ export async function replenishmentGoodsIssues(db: Prisma.TransactionClient, req
       goods_issue_no: true,
       issued_at: true,
       source_document_id: true,
-      shopfloor_receipt: { select: { shopfloor_receipt_id: true }, orderBy: { shopfloor_receipt_id: 'asc' }, take: 1 },
+      shopfloor_receipt: { where: { status_code: { not: 'CANCELLED' } }, select: { shopfloor_receipt_id: true }, orderBy: { shopfloor_receipt_id: 'asc' }, take: 1 },
     },
     orderBy: [{ issued_at: 'asc' }, { goods_issue_id: 'asc' }],
   });

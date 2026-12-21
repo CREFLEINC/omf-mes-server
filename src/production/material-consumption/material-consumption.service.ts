@@ -271,7 +271,7 @@ export class MaterialConsumptionService {
   private async receiptLineOf(body: MaterialConsumptionCreate): Promise<bigint | null> {
     const line = await this.prisma.shopfloor_receipt_line.findFirst({
       where: {
-        shopfloor_receipt: { work_order_id: BigInt(body.workOrderId) },
+        shopfloor_receipt: { work_order_id: BigInt(body.workOrderId), status_code: { not: 'CANCELLED' } },
         item_id: BigInt(body.itemId),
         lot_id: BigInt(body.lotId),
       },

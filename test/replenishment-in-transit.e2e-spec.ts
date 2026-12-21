@@ -22,6 +22,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
   let fx: ReplenishmentFixture;
   const w: Record<string, Place> = {};
   const gi: Record<string, number> = {};
+  const rc: Record<string, number> = {};
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -94,6 +95,17 @@ describe('보충 출고 이동 중 (e2e)', () => {
     (await send(goodsIssueId, received, 201)).shopfloorReceipt as { shopfloorReceiptId: number; stockPosted: boolean };
   const rejected = async (goodsIssueId: number) =>
     (await send(goodsIssueId, (qty) => qty, 400)).errors as { field: string; code: string }[];
+  const versionOf = async (shopfloorReceiptId: number) =>
+    (await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: shopfloorReceiptId } })).version_no;
+  const cancel = async (shopfloorReceiptId: number, status = 200, versionNo?: number) =>
+    (await request(app.getHttpServer())
+      .post(`/api/logistics/shopfloor-receipts/${shopfloorReceiptId}:cancel`)
+      .set('Cookie', fx.replenishmentCookie)
+      .set('Idempotency-Key', randomUUID())
+      .send({ versionNo: versionNo ?? (await versionOf(shopfloorReceiptId)), cancelReason: '잘못 받음' })
+      .expect(status)).body as Record<string, unknown>;
+  const putawayOf = async (shopfloorReceiptId: number) =>
+    (await prisma.putaway_task.findMany({ where: { shopfloor_receipt_line: { shopfloor_receipt_id: shopfloorReceiptId } } })).map((t) => t.status_code);
   const receiptLedger = async (shopfloorReceiptId: number) =>
     (await prisma.shopfloor_receipt_line.findMany({ where: { shopfloor_receipt_id: shopfloorReceiptId } })).map((l) => l.inventory_transaction_line_id);
   const inTransitFlag = async (goodsIssueId: number) =>
@@ -129,6 +141,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
 
   it('⭐ 이동 중 출고를 다 받으면 이동 중이 비고 생산 창고 가용으로 서며 줄마다 원장 줄을 남긴다', async () => {
     const receipt = await receive(gi.X);
+    rc.X = receipt.shopfloorReceiptId;
 
     expect(receipt.stockPosted).toBe(true);
     expect(await arrived('X')).toEqual({ IN_TRANSIT: 0, AVAILABLE: 30 });
@@ -146,6 +159,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
 
   it('이동 중이 아닌 출고의 수령은 재고를 옮기지 않고 기록만 한다', async () => {
     const receipt = await receive(gi.Y);
+    rc.Y = receipt.shopfloorReceiptId;
 
     expect(receipt.stockPosted).toBe(false);
     expect(await arrived('Y')).toEqual({ AVAILABLE: 20 });
@@ -171,5 +185,63 @@ describe('보충 출고 이동 중 (e2e)', () => {
     expect(await rejected(id)).toEqual([expect.objectContaining({ field: 'lines[0].receivedQty', code: 'NEGATIVE_BALANCE' })]);
     expect(await arrived('Z')).toEqual({ IN_TRANSIT: 6, AVAILABLE: 10 });
     expect(await prisma.shopfloor_receipt.count({ where: { goods_issue_id: id } })).toBe(0);
+  });
+
+  describe('수령 취소', () => {
+    it('⭐ 이동 중으로 받은 수령을 취소하면 받은 양이 이동 중으로 돌아가고 대기 적치 지시가 취소되며 다시 받을 수 있다', async () => {
+      expect(await putawayOf(rc.X)).toEqual(['PENDING']);
+      const body = await cancel(rc.X);
+
+      expect(body.shopfloorReceipt).toMatchObject({ statusCode: 'CANCELLED', cancelReason: '잘못 받음', cancelledByName: '보충' });
+      expect(await arrived('X')).toEqual({ IN_TRANSIT: 35, AVAILABLE: 25 });
+      expect(await putawayOf(rc.X)).toEqual(['CANCELLED']);
+      const arrivals = await request(app.getHttpServer()).get('/api/logistics/replenishment-requests/arrivals')
+        .query({ plantId: Number(fx.ids.p1), size: 100 }).set('Cookie', fx.replenishmentCookie).expect(200);
+      expect(arrivals.body.items.map((row: { goodsIssueId: number }) => row.goodsIssueId)).toContain(gi.X);
+
+      const again = await receive(gi.X);
+      expect(again.stockPosted).toBe(true);
+      expect(await arrived('X')).toEqual({ IN_TRANSIT: 5, AVAILABLE: 55 });
+    });
+
+    it('이동 중이 아닌 출고의 수령을 취소하면 전표만 취소되고 재고는 그대로다', async () => {
+      await cancel(rc.Y);
+
+      expect(await arrived('Y')).toEqual({ AVAILABLE: 20 });
+      expect((await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: rc.Y } })).status_code).toBe('CANCELLED');
+    });
+
+    it('⭐ 받은 LOT 이 수령 뒤 수령 위치에서 빠졌으면 409 STATE_LOCKED 이고 메시지에 LOT 번호가 있다', async () => {
+      await switchTo(true);
+      const receipt = await receive(await ship('Y', 10, w.MAT));
+      const [line] = await prisma.shopfloor_receipt_line.findMany({
+        where: { shopfloor_receipt_id: receipt.shopfloorReceiptId }, include: { lot: true, inventory_transaction_line: true },
+      });
+      const at = line.inventory_transaction_line;
+      if (at === null) throw new Error('수령 원장이 없다');
+      await prisma.$transaction((tx) => app.get(InventoryPostingService).post(tx, {
+        businessDate: '2026-11-06', occurredAt: new Date(), transactionTypeCode: 'INVENTORY_ADJUSTMENT', transactionNo: `${PREFIX}-ADJ2`,
+        statusCode: 'POSTED', plantId: Number(fx.ids.p1), sourceDocumentTypeCode: 'INVENTORY_ADJUSTMENT', sourceDocumentId: 2, idempotencyKey: `${PREFIX}-ADJ2`,
+        lines: [{
+          itemId: Number(line.item_id), lotId: Number(line.lot_id), qty: 3, uomId: Number(line.uom_id), ownershipTypeCode: 'OWNED',
+          from: { warehouseId: Number(at.to_warehouse_id), locationId: Number(at.to_location_id), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' },
+        }],
+      }));
+
+      const body = await cancel(receipt.shopfloorReceiptId, 409);
+      expect(body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: expect.stringContaining(line.lot.lot_no) })]);
+      expect((await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: receipt.shopfloorReceiptId } })).status_code).toBe('REGISTERED');
+    });
+
+    it('버전이 다르면 409 저장 충돌이고 이미 취소한 수령은 409 STATE_LOCKED 다', async () => {
+      await switchTo(true);
+      const receipt = await receive(await ship('Z', 5, w.MAT));
+      const stale = await versionOf(receipt.shopfloorReceiptId);
+      await prisma.shopfloor_receipt.update({ where: { shopfloor_receipt_id: receipt.shopfloorReceiptId }, data: { version_no: { increment: 1 } } });
+      const conflict = await cancel(receipt.shopfloorReceiptId, 409, stale);
+      expect(conflict.errors).toBeUndefined();
+
+      expect((await cancel(rc.Y, 409)).errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED' })]);
+    });
   });
 });

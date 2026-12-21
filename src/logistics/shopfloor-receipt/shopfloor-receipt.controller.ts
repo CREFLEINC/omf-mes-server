@@ -4,15 +4,18 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Param,
   ParseIntPipe,
   Post,
   Query,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -21,6 +24,7 @@ import {
   ShopfloorReceiptQuery,
   ShopfloorReceiptQueryService,
 } from './shopfloor-receipt-query.service';
+import { ShopfloorReceiptCancel, ShopfloorReceiptCancelService } from './shopfloor-receipt-cancel.service';
 import { ShopfloorReceiptDetail, ShopfloorReceiptView } from './shopfloor-receipt-view';
 import { ShopfloorReceiptCreate, ShopfloorReceiptService } from './shopfloor-receipt.service';
 
@@ -36,6 +40,7 @@ export class ShopfloorReceiptController {
   constructor(
     private readonly queries: ShopfloorReceiptQueryService,
     private readonly receipts: ShopfloorReceiptService,
+    private readonly cancels: ShopfloorReceiptCancelService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -71,5 +76,19 @@ export class ShopfloorReceiptController {
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
       this.receipts.create(body, actor, typeof workerNo === 'string' ? workerNo : undefined),
     );
+  }
+
+  /** 수령 취소(W-02-12) — 버전은 본문 `versionNo` 로 본다. */
+  @Post(':shopfloorReceiptId\\:cancel')
+  @Contract('POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel')
+  @HttpCode(HttpStatus.OK)
+  cancel(
+    @Req() request: Request,
+    @Param('shopfloorReceiptId', ParseIntPipe) shopfloorReceiptId: number,
+    @Body() body: ShopfloorReceiptCancel,
+  ): Promise<ShopfloorReceiptDetail> {
+    const session = currentSession(request);
+    if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(shopfloorReceiptId, body, session.userId));
   }
 }
