@@ -19,6 +19,7 @@ export class SplitMaterialLotController {
       ...query,
       plantId: terminal === undefined ? Number(query.plantId) : Number(terminal.plantId),
       warehouseId: query.warehouseId === undefined ? undefined : Number(query.warehouseId),
+      pickingOrderId: query.pickingOrderId === undefined ? undefined : Number(query.pickingOrderId),
       terminalWarehouseId: terminal?.warehouseId ?? null,
     });
   }
