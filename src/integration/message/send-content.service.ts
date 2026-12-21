@@ -16,6 +16,8 @@ export interface SendContentLine {
   qty: number;
   uomCode: string | null;
   storageLocationCode: string;
+  /** 받은 창고 — 이동 하루 합산에만 있다(사용자 결정 2026-12-21). 자재 소모는 null. */
+  toStorageLocationCode: string | null;
 }
 
 /** 계약 `SendContentSummary`. */
@@ -159,6 +161,7 @@ export class SendContentService {
       return {
         itemCode, itemName: item?.item_name ?? null, qty: Number(row.ISSUE_QTY), uomCode: item?.uom.uom_code ?? null,
         storageLocationCode: String(row.SL_CD),
+        toStorageLocationCode: null,
       };
     });
   }

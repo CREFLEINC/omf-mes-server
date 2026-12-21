@@ -75,6 +75,11 @@ function stub(options: StubOptions = {}) {
             received_at: created.header.received_at,
             received_by: created.header.received_by,
             status_code: created.header.status_code,
+            version_no: 1,
+            cancelled_at: null,
+            cancel_reason: null,
+            goods_issue: { in_transit: false },
+            cancelled_by_user: null,
             shopfloor_receipt_line: created.lines.map((row, index) => ({
               shopfloor_receipt_line_id: BigInt(index + 1),
               shopfloor_receipt_id: 501n,
