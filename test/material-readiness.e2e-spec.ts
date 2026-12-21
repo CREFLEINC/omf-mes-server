@@ -17,12 +17,15 @@ import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `MRD${randomUUID().slice(0, 6)}`;
 const BASE = '/api/logistics/material-readiness/work-orders';
+const ITEMS = '/api/logistics/material-readiness/items';
 const DAY_MS = 86_400_000;
 const plusDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 /** 하노이 그날 03:00 — UTC 로는 전날이라 생산일을 공장 현지로 푸는지 본다. */
 const hanoiThreeAm = (date: string): Date => new Date(`${plusDays(date, -1)}T20:00:00.000Z`);
 
 interface Line { itemCode: string; requiredQty: number; stockQty: number; inTransitQty: number; pendingIssueQty: number; shortageQty: number; materialWarehouseQty: number; statusCode: string }
+interface Usage { workOrderNo: string; arrivalDueDate: string; itemCode: string; requiredQty: number; remainingQty: number }
+interface Item extends Line { productionWarehouseId: number; arrivalDueDate: string | null; dueCode: string | null; usages: Usage[] }
 interface WorkOrder { workOrderNo: string; productionDate: string; arrivalDueDate: string; dueCode: string; statusCode: string; lines: Line[] }
 
 describe('W/O별 자재 준비 (e2e)', () => {
@@ -75,6 +78,12 @@ describe('W/O별 자재 준비 (e2e)', () => {
     await release('DONE', 'XYZ', d1); // 마감 — 배정하지 않는다.
     await prisma.work_order.update({ where: { work_order_id: id.DONE }, data: { status_code: 'CLOSED' } });
     await moveTo('EARLY', 2);
+    // PROD2 에서 나가는 W/O 둘(자재 X 25 · Y 5 씩) — d1 전날과 d2 다음 날. 이동 중 X 30 은 앞 W/O 가 25 를 먼저 가져간다.
+    await release('P2W', 'XX', plusDays(d1, -1));
+    await release('P2W2', 'XX', plusDays(d2, 1));
+    await prisma.material_issue_request.updateMany({ where: { work_order_id: { in: [id.P2W, id.P2W2] } }, data: { source_warehouse_id: w.PROD2.warehouseId } });
+    const travelling2 = await fx.stock(w.PROD2, 'X', 30);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: travelling2 }, data: { inventory_status_code: 'IN_TRANSIT' } });
 
     await fx.stock(w.PROD, 'X', 30);
     await fx.stock(w.PROD, 'W', 5);
@@ -156,15 +165,15 @@ describe('W/O별 자재 준비 (e2e)', () => {
     expect(short.page.total).toBe(1);
     expect((await list({ ...range, workOrderNo: no.B })).items.map((wo) => wo.workOrderNo)).toEqual([no.B]);
     const wide = { productionDateFrom: plusDays(today, -2), productionDateTo: d2 };
-    expect((await list({ ...wide, itemId: Number(fx.items.Y) })).items.map((wo) => wo.workOrderNo)).toEqual([no.A, no.B]);
-    expect((await list({ ...wide, itemId: Number(fx.ids.fg) })).items.map((wo) => wo.workOrderNo)).toEqual([no.EARLY, no.A, no.B]);
-    expect((await list({ ...wide, productionWarehouseId: Number(w.PROD2.warehouseId) })).items).toEqual([]);
+    expect((await list({ ...wide, itemId: Number(fx.items.Y) })).items.map((wo) => wo.workOrderNo)).toEqual([no.P2W, no.A, no.B]);
+    expect((await list({ ...wide, itemId: Number(fx.ids.fg) })).items.map((wo) => wo.workOrderNo)).toEqual([no.EARLY, no.P2W, no.A, no.B]);
+    expect((await list({ ...wide, productionWarehouseId: Number(w.PROD2.warehouseId) })).items.map((wo) => wo.workOrderNo)).toEqual([no.P2W]);
     expect((await list({ ...range, size: 1, page: 2 })).items.map((wo) => wo.workOrderNo)).toEqual([no.B]);
   });
 
   it('생산일 기간이 거꾸로이거나 31일을 넘으면 400 RANGE · 없는 공장 400 · 권한이 없으면 403', async () => {
     const ok = await list({ productionDateFrom: d1, productionDateTo: plusDays(d1, 30) });
-    expect(ok.items.length).toBe(2);
+    expect(ok.items.map((wo) => wo.workOrderNo)).toEqual([no.A, no.B, no.P2W2]);
     for (const to of [plusDays(d1, 31), plusDays(d1, -1)]) {
       const res = await request(app.getHttpServer()).get(BASE).query({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: to }).set('Cookie', fx.replenishmentCookie).expect(400);
       expect(res.body.errors[0]).toMatchObject({ field: 'productionDateTo', code: 'RANGE' });
@@ -172,5 +181,86 @@ describe('W/O별 자재 준비 (e2e)', () => {
     const none = await request(app.getHttpServer()).get(BASE).query({ plantId: 999_999_999, productionDateFrom: d1, productionDateTo: d1 }).set('Cookie', fx.replenishmentCookie).expect(400);
     expect(none.body.errors[0]).toMatchObject({ field: 'plantId', code: 'INVALID' });
     await list({ productionDateFrom: d1, productionDateTo: d1 }, 403, fx.cookie);
+  });
+
+  describe('자재별(C3b)', () => {
+    async function items(query: Record<string, string | number>) {
+      const res = await request(app.getHttpServer()).get(ITEMS).query({ plantId: Number(fx.ids.p1), ...query }).set('Cookie', fx.replenishmentCookie).expect(200);
+      return res.body as { items: Item[]; page: { total: number }; statusCounts: Record<string, number> };
+    }
+    const range = () => ({ productionDateFrom: d1, productionDateTo: d2 });
+
+    it('W/O 별 계산을 생산 창고 · 자재마다 더한다 — 도착 기한은 덮이지 않은 W/O 가운데 가장 이른 것, 쓰임은 생산일 순', async () => {
+      const body = await items(range());
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/material-readiness/items');
+      expect(validate(body)).toBe(true);
+      expect(validate.errors ?? []).toEqual([]);
+      const bDue = issueWorkDate(d2, days, 1);
+      expect(body.items).toEqual([
+        expect.objectContaining({ ...line('X', [40, 15, 0, 20, 5], 'SHORT', 80), arrivalDueDate: bDue, dueCode: 'LATER' }),
+        expect.objectContaining({ ...line('Y', [20, 4, 6, 5, 5], 'SHORT', 95), arrivalDueDate: bDue, dueCode: 'LATER' }),
+        expect.objectContaining({ ...line('Z', [20, 20, 0, 0, 0], 'READY'), arrivalDueDate: null, dueCode: null }),
+      ]);
+      const fg = await prisma.item.findUniqueOrThrow({ where: { item_id: fx.ids.fg } });
+      expect(body.items[0].usages).toEqual([
+        expect.objectContaining({ workOrderNo: no.A, arrivalDueDate: issueWorkDate(d1, days, 1), itemCode: fg.item_code, requiredQty: 20, remainingQty: 0 }),
+        expect.objectContaining({ workOrderNo: no.B, arrivalDueDate: bDue, itemCode: fg.item_code, requiredQty: 20, remainingQty: 5 }),
+      ]);
+      expect(body.statusCounts).toEqual({ SHORT: 2, INCOMING: 0, READY: 1 });
+      expect(body.page.total).toBe(3);
+    });
+
+    it('기한이 지난 W/O 가 덮였으면 도착 기한은 그다음 덮이지 않은 W/O 의 것이다', async () => {
+      const body = await items({ productionDateFrom: plusDays(today, -2), productionDateTo: d2, productionWarehouseId: Number(w.PROD.warehouseId) });
+      expect(body.items[0]).toMatchObject({ itemCode: code.X, requiredQty: 60, shortageQty: 5, arrivalDueDate: issueWorkDate(d2, days, 1) });
+      expect(body.items[0].usages.map((u) => u.workOrderNo)).toEqual([no.EARLY, no.A, no.B]);
+    });
+
+    it('생산 창고가 다르면 다른 줄 — 덮이지 않은 W/O 가 여럿이면 가장 이른 기한, 모자란 줄은 이른 기한 순 · 같은 W/O 의 같은 자재 줄은 쓰임 하나', async () => {
+      const d0 = plusDays(d1, -1);
+      const d3 = plusDays(d2, 1);
+      const due = (date: string) => issueWorkDate(date, days, 1);
+      const body = await items({ productionDateFrom: d0, productionDateTo: d3 });
+      expect(body.items.map((i) => [i.itemCode, i.productionWarehouseId, i.arrivalDueDate])).toEqual([
+        [code.Y, Number(w.PROD2.warehouseId), due(d0)],
+        [code.X, Number(w.PROD.warehouseId), due(d2)],
+        [code.Y, Number(w.PROD.warehouseId), due(d2)],
+        [code.X, Number(w.PROD2.warehouseId), due(d3)],
+        [code.Z, Number(w.PROD.warehouseId), null],
+      ]);
+      const x2 = body.items[3];
+      expect(x2).toMatchObject(line('X', [50, 0, 30, 0, 20], 'SHORT', 80));
+      expect(x2.usages.map((u) => [u.workOrderNo, u.requiredQty, u.remainingQty])).toEqual([[no.P2W, 25, 0], [no.P2W2, 25, 20]]);
+      expect(body.items[0]).toMatchObject(line('Y', [10, 0, 0, 0, 10], 'SHORT', 95));
+      expect(body.statusCounts).toEqual({ SHORT: 4, INCOMING: 0, READY: 1 });
+    });
+
+    it('도착 기한이 지났으면 OVERDUE', async () => {
+      const yesterday = await moveTo('P2W', 1);
+      try {
+        const body = await items({ productionDateFrom: yesterday, productionDateTo: yesterday });
+        expect(body.items.map((i) => [i.itemCode, i.statusCode, i.dueCode])).toEqual([[code.Y, 'SHORT', 'OVERDUE'], [code.X, 'INCOMING', null]]);
+      } finally {
+        await prisma.work_order.update({ where: { work_order_id: id.P2W }, data: { planned_start_at: hanoiThreeAm(plusDays(d1, -1)) } });
+      }
+    });
+
+    it('거르기 — 자재 · 생산 품목 · W/O 번호 · 상태(개수는 상태 조건 빼고) · 쪽', async () => {
+      expect((await items({ ...range(), itemId: Number(fx.items.Y) })).items.map((i) => i.itemCode)).toEqual([code.Y]);
+      expect((await items({ ...range(), itemId: Number(fx.ids.fg) })).items.map((i) => i.itemCode)).toEqual([code.X, code.Y, code.Z]);
+      const onlyA = await items({ ...range(), workOrderNo: no.A });
+      expect(onlyA.items.map((i) => [i.itemCode, i.statusCode, i.arrivalDueDate])).toEqual([[code.X, 'INCOMING', null], [code.Y, 'INCOMING', null], [code.Z, 'READY', null]]);
+      const ready = await items({ ...range(), statusCode: 'READY' });
+      expect(ready.items.map((i) => i.itemCode)).toEqual([code.Z]);
+      expect(ready.statusCounts).toEqual({ SHORT: 2, INCOMING: 0, READY: 1 });
+      expect((await items({ ...range(), size: 1, page: 2 })).items.map((i) => i.itemCode)).toEqual([code.Y]);
+      expect((await items({ ...range(), productionWarehouseId: Number(w.PROD2.warehouseId) })).items).toEqual([]);
+    });
+
+    it('기간 400 RANGE · 권한 403', async () => {
+      const res = await request(app.getHttpServer()).get(ITEMS).query({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: plusDays(d1, 31) }).set('Cookie', fx.replenishmentCookie).expect(400);
+      expect(res.body.errors[0]).toMatchObject({ field: 'productionDateTo', code: 'RANGE' });
+      await request(app.getHttpServer()).get(ITEMS).query({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: d1 }).set('Cookie', fx.cookie).expect(403);
+    });
   });
 });
