@@ -7,13 +7,14 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { GoodsIssueService } from '../src/logistics/goods-issue/goods-issue.service';
 import { DocumentCancelService } from '../src/logistics/document-progress/document-cancel.service';
-import { seedRoute } from './approval-request.fixture';
+import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { WholeLotFixture } from './support/whole-lot-fixture';
 
 describe('출고 취소 대기 중 (e2e)', () => {
   let app: INestApplication;
   let db: PrismaService;
   let fx: WholeLotFixture;
+  let cancelRouteId: bigint | null = null;
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication();
@@ -22,9 +23,12 @@ describe('출고 취소 대기 중 (e2e)', () => {
     db = app.get(PrismaService);
     fx = new WholeLotFixture(app, db, `CP${randomUUID().slice(0, 6)}`);
     await fx.setup();
-    if (!(await db.approval_route.count({ where: { approval_type_code: 'GOODS_ISSUE_CANCEL', business_unit_id: null } }))) await seedRoute(db, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
+    cancelRouteId = await seedRouteIfAbsent(db, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
   }, 120_000);
-  afterAll(async () => { await app.close(); });
+  afterAll(async () => {
+    await removeRoute(db, cancelRouteId);
+    await app.close();
+  });
 
   /** LOT 100 을 줄 단위로 집은 지시서. 같은 자리에 다른 지시서가 집어 둔 50 이 더 있다 — 잔액만으로는 초과 출고가 안 막힌다. */
   async function picked() {

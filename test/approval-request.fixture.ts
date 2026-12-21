@@ -34,6 +34,21 @@ export async function seedRoute(
 }
 
 /**
+ * 전 사업부 공통 결재선이 없을 때만 심는다 — 심었으면 그 id, 이미 있으면 null. 심은 스위트가 `removeRoute` 로 지운다
+ * (남겨 두면 같은 일꾼 DB 에서 뒤에 도는 스위트가 같은 유형을 심다가 유일 제약에 걸린다).
+ */
+export async function seedRouteIfAbsent(prisma: PrismaClient, approvalTypeCode: string, approverUserIds: bigint[]): Promise<bigint | null> {
+  const exists = await prisma.approval_route.count({ where: { approval_type_code: approvalTypeCode, business_unit_id: null } });
+  return exists > 0 ? null : seedRoute(prisma, approvalTypeCode, approverUserIds);
+}
+
+export async function removeRoute(prisma: PrismaClient, routeId: bigint | null): Promise<void> {
+  if (routeId === null) return;
+  await prisma.approval_route_step.deleteMany({ where: { approval_route_id: routeId } });
+  await prisma.approval_route.deleteMany({ where: { approval_route_id: routeId } });
+}
+
+/**
  * 상신 행 + 단계 전개. 코어 `request()` 로 만든다 — 손으로 심으면 전개 규칙이 어긋나도
  * 검사가 통과한다(I-1.md R-8).
  * ⚠ `approval_request_no` 는 채번 코어가 뽑는다 — `$transaction` 을 «열기 전»이라야
