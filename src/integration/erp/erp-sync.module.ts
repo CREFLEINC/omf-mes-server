@@ -22,6 +22,7 @@ import { erpSyncConfig } from './erp-sync.config';
 import { ErpSyncController } from './erp-sync.controller';
 import { ErpSyncRunner, Lane } from './erp-sync.runner';
 import { InboundCycle } from './inbound-cycle';
+import { MoveDayCloser } from './move-day/move-day-close';
 import { RCV_TABLES } from './rcv-tables';
 import { goodsIssueBuilder } from './send/goods-issue.send';
 import { goodsReceiptBuilder } from './send/goods-receipt.send';
@@ -86,6 +87,7 @@ import { SyncState } from './sync-state';
       inject: [ConfigService, PrismaService, CUSTOMS_LOOKUP, OutboxService],
       useFactory: (config: ConfigService, prisma: PrismaService, customs: CustomsLookup | null, outbox: OutboxService): ErpSendRunner => {
         const settings = erpSyncConfig(config);
+        const closer = new MoveDayCloser(prisma, outbox);
         // 연결 풀을 받기와 나눈다 — 한쪽의 긴 회차가 다른 쪽 연결을 붙들지 않게.
         return new ErpSendRunner(
           settings.sendEnabled,
@@ -101,6 +103,7 @@ import { SyncState } from './sync-state';
           ],
           RCV_TABLES,
           () => enqueueMissingInboundLotReceipts(prisma, outbox),
+          (now) => closer.close(now),
         );
       },
     },

@@ -1,0 +1,290 @@
+/**
+ * ERP 이동 하루 합산(A8a · 사용자 결정 2026-12-21) — 이동 중으로 보낸 자재 ↔ 생산 이동은 출고 · 반출 때 재고이동 송신을 넣지 않고,
+ * 닫힌 날의 받은 줄을 공장 · 수령 업무일 · 보낸 창고 · 받은 창고마다 한 장으로 묶는다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { IF_MAT_MOVE, OutboxService } from '../src/core/outbox';
+import { MoveDayCloser } from '../src/integration/erp/move-day/move-day-close';
+import { localDate } from '../src/planning/production-plan/plan-window';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { seedRoute } from './approval-request.fixture';
+import { ItemKey } from './support/material-issue-fixture';
+import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+
+const PREFIX = `EMD${randomUUID().slice(0, 6)}`;
+const DAY = '2026-11-05';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('ERP 이동 하루 합산 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: ReplenishmentFixture;
+  const w: Record<string, Place> = {};
+  let cancelRouteId: bigint;
+  const closer = () => new MoveDayCloser(prisma, app.get(OutboxService));
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new ReplenishmentFixture(app, prisma, PREFIX);
+    await fx.setup();
+    fx.ids.p1 = await fx.plant('P1');
+    w.PROD = await fx.warehouse(fx.ids.p1, 'PROD');
+    w.MAT = await fx.warehouse(fx.ids.p1, 'MAT', 'MATERIAL');
+    w.GEN = await fx.warehouse(fx.ids.p1, 'GEN');
+    await fx.department('D', [w.PROD.warehouseId]);
+    await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
+    const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.createMany({
+      data: ['W-01-13', 'W-CO-09', 'M-01-05', 'W-01-07', 'M-01-10'].map((permission_code) => ({ role_id: base.role_id, permission_code })),
+    });
+    cancelRouteId = await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
+    for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(w.MAT, item, 100);
+    await fx.stock(w.PROD, 'Y', 30);
+    await fx.stock(w.GEN, 'Z', 30);
+  });
+
+  afterAll(async () => {
+    const days = await prisma.erp_move_day.findMany({ where: { plant_id: fx.ids.p1 }, select: { erp_move_day_id: true } });
+    const ids = days.map((day) => day.erp_move_day_id);
+    await prisma.integration_message.deleteMany({ where: { target_type_code: 'MOVE_DAY', target_id: { in: ids } } });
+    await prisma.erp_move_day_line.deleteMany({ where: { erp_move_day_id: { in: ids } } });
+    await prisma.erp_move_day.deleteMany({ where: { erp_move_day_id: { in: ids } } });
+    await prisma.shift.deleteMany({ where: { plant_id: fx.ids.p1 } });
+    const cancelType = { approval_type_code: 'GOODS_ISSUE_CANCEL', requested_by: fx.ids.user };
+    await prisma.document_cancellation.deleteMany({ where: { cancelled_by: fx.ids.user } });
+    await prisma.approval_step.deleteMany({ where: { approval_request: cancelType } });
+    await prisma.approval_request.deleteMany({ where: cancelType });
+    await prisma.approval_route_step.deleteMany({ where: { approval_route_id: cancelRouteId } });
+    await prisma.approval_route.deleteMany({ where: { approval_route_id: cancelRouteId } });
+    await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
+    await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1 } });
+    const transfer = { stock_transfer: { stock_transfer_no: { not: '' }, from_warehouse_id: { in: [w.PROD.warehouseId, w.GEN.warehouseId] } } };
+    await prisma.stock_transfer_line.deleteMany({ where: transfer });
+    await prisma.stock_transfer.deleteMany({ where: transfer.stock_transfer });
+    await fx.cleanup();
+    await app.close();
+  });
+
+  const switchTo = async (on: boolean) => {
+    await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1, policy_code: 'REPLENISHMENT_IN_TRANSIT' } });
+    if (on) {
+      await prisma.operation_policy.create({
+        data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: true, effective_from: new Date('2026-01-01') },
+      });
+    }
+  };
+  /** 원장 거래의 재고이동 송신이 있는가. */
+  const queued = async (ledgerLineId: bigint | null) => {
+    const line = await prisma.inventory_transaction_line.findUniqueOrThrow({ where: { inventory_transaction_line_id: ledgerLineId as bigint } });
+    return prisma.integration_message.count({ where: { message_key: `${IF_MAT_MOVE}:${line.inventory_transaction_id}` } });
+  };
+  const issueLedger = async (goodsIssueId: number) =>
+    (await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: goodsIssueId } })).inventory_transaction_line_id;
+
+  async function ship(item: ItemKey, qty: number): Promise<number> {
+    await fx.manage(w.PROD.warehouseId, item, w.MAT.warehouseId);
+    const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item, qty, source: w.MAT.warehouseId }] }).expect(201);
+    const id = BigInt(res.body.requests[0].materialIssueRequestId);
+    await fx.pick(id, qty);
+    return (await fx.issue(id, qty)).body.goodsIssue.goodsIssueId as number;
+  }
+  async function receive(goodsIssueId: number, got: number, businessDate = DAY): Promise<number> {
+    const [issued] = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: goodsIssueId } });
+    const res = await request(app.getHttpServer())
+      .post(`/api/logistics/replenishment-requests/arrivals/${goodsIssueId}:receive`)
+      .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
+      .send({
+        businessDate, receivedAt: new Date().toISOString(), occurredAt: new Date().toISOString(),
+        lines: [{
+          goodsIssueLineId: Number(issued.goods_issue_line_id), itemId: Number(issued.item_id), lotId: Number(issued.lot_id), uomId: Number(issued.uom_id),
+          issuedQty: issued.issue_qty.toNumber(), receivedQty: got, ...(got === issued.issue_qty.toNumber() ? {} : { varianceReasonCode: 'DAMAGED_IN_TRANSIT' }),
+        }],
+      })
+      .expect(201);
+    return res.body.shopfloorReceipt.shopfloorReceiptId as number;
+  }
+  const receiptLedger = async (shopfloorReceiptId: number) =>
+    (await prisma.shopfloor_receipt_line.findFirstOrThrow({ where: { shopfloor_receipt_id: shopfloorReceiptId } })).inventory_transaction_line_id as bigint;
+  async function cancelReceipt(shopfloorReceiptId: number): Promise<void> {
+    const receipt = await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: shopfloorReceiptId } });
+    await request(app.getHttpServer())
+      .post(`/api/logistics/shopfloor-receipts/${shopfloorReceiptId}:cancel`)
+      .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
+      .send({ versionNo: receipt.version_no, cancelReason: '잘못 받음' })
+      .expect(200);
+  }
+  /** 되돌림 원장 줄 — 원 줄과 같은 줄 번호. */
+  async function reversalOf(lineId: bigint): Promise<bigint> {
+    const original = await prisma.inventory_transaction_line.findUniqueOrThrow({ where: { inventory_transaction_line_id: lineId } });
+    const reversal = await prisma.inventory_transaction.findFirstOrThrow({ where: { reversal_of_transaction_id: original.inventory_transaction_id } });
+    return (await prisma.inventory_transaction_line.findFirstOrThrow({
+      where: { inventory_transaction_id: reversal.inventory_transaction_id, line_no: original.line_no },
+    })).inventory_transaction_line_id;
+  }
+  const issueVersion = async (goodsIssueId: number) =>
+    (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } })).version_no;
+  async function cancelIssue(goodsIssueId: number): Promise<void> {
+    const requested = await request(app.getHttpServer())
+      .post(`/api/logistics/document-progress/GOODS_ISSUE/${goodsIssueId}:request-cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(await issueVersion(goodsIssueId)))
+      .send({ reason: '잘못 보냄' })
+      .expect(202);
+    const approvalRequestId = requested.body.approvalRequestId as number;
+    const detail = await request(app.getHttpServer()).get(`/api/app/approval-requests/${approvalRequestId}`).set('Cookie', fx.cookie).expect(200);
+    await request(app.getHttpServer()).post(`/api/app/approval-requests/${approvalRequestId}:approve`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string).send({}).expect(200);
+    await request(app.getHttpServer()).post(`/api/logistics/document-progress/GOODS_ISSUE/${goodsIssueId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(await issueVersion(goodsIssueId)))
+      .expect(200);
+  }
+  async function transfer(from: Place, to: Place, item: ItemKey, qty: number): Promise<{ id: number; lineId: number }> {
+    const balance = await prisma.inventory_balance.findFirstOrThrow({
+      where: { warehouse_id: from.warehouseId, item_id: fx.items[item], inventory_status_code: 'AVAILABLE', on_hand_qty: { gte: qty } },
+    });
+    const res = await request(app.getHttpServer())
+      .post('/api/logistics/stock-transfers')
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+      .send({
+        transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
+        fromWarehouseId: Number(from.warehouseId), toWarehouseId: Number(to.warehouseId), businessDate: DAY, occurredAt: new Date().toISOString(),
+        lines: [{ itemId: Number(fx.items[item]), lotId: Number(balance.lot_id), requestedQty: qty, uomId: Number(balance.uom_id), fromLocationId: Number(balance.location_id), toLocationId: Number(to.locationId) }],
+      })
+      .expect(201);
+    return { id: res.body.stockTransfer.stockTransferId, lineId: res.body.lines[0].stockTransferLineId };
+  }
+  const arrive = (id: number, lineId: number, receivedQty: number) =>
+    request(app.getHttpServer())
+      .post(`/api/logistics/stock-transfers/${id}:arrive`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+      .send({ businessDate: DAY, occurredAt: new Date().toISOString(), lines: [{ stockTransferLineId: lineId, receivedQty }] })
+      .expect(200);
+  const transferLine = (lineId: number) => prisma.stock_transfer_line.findUniqueOrThrow({ where: { stock_transfer_line_id: lineId } });
+
+  /** 공장의 하루 합산 장 — 날짜 · 방향 · 회차와 묶인 원장 줄. */
+  async function days() {
+    const rows = await prisma.erp_move_day.findMany({
+      where: { plant_id: fx.ids.p1 }, include: { erp_move_day_line: true }, orderBy: [{ from_warehouse_id: 'asc' }, { round_no: 'asc' }],
+    });
+    return rows.map((row) => ({
+      key: `${row.business_date.toISOString().slice(0, 10)} ${row.from_warehouse_id === w.MAT.warehouseId ? 'MAT→PROD' : 'PROD→MAT'} #${row.round_no}`,
+      id: row.erp_move_day_id,
+      lines: row.erp_move_day_line.map((line) => line.inventory_transaction_line_id).sort((a, b) => (a < b ? -1 : 1)),
+    }));
+  }
+  const sorted = (ids: bigint[]) => [...ids].sort((a, b) => (a < b ? -1 : 1));
+
+  describe('출고 · 반출 때 재고이동 송신', () => {
+    it('⭐ 이동 중 출고와 그 취소는 넣지 않고, 스위치를 켜기 전 출고는 지금처럼 넣는다', async () => {
+      await switchTo(true);
+      const moving = await ship('X', 2);
+      expect(await queued(await issueLedger(moving))).toBe(0);
+      await cancelIssue(moving);
+      expect(await prisma.integration_message.count({ where: { message_key: { startsWith: `${IF_MAT_MOVE}:` }, target_id: { in: await reversalIds(moving) } } })).toBe(0);
+
+      await switchTo(false);
+      const old = await ship('X', 1);
+      expect(await queued(await issueLedger(old))).toBe(1);
+      await switchTo(true);
+    });
+
+    it('⭐ 스위치를 켠 공장의 자재 ↔ 생산 반출은 넣지 않고, 일반 재고 이동 · 스위치 끈 공장 반출은 넣는다', async () => {
+      const back = await transfer(w.PROD, w.MAT, 'Y', 2);
+      expect(await queued((await transferLine(back.lineId)).issue_transaction_line_id)).toBe(0);
+      const general = await transfer(w.GEN, w.PROD, 'Z', 2);
+      expect(await queued((await transferLine(general.lineId)).issue_transaction_line_id)).toBe(1);
+      expect((await prisma.stock_transfer.findMany({ where: { stock_transfer_id: { in: [back.id, general.id] } }, orderBy: { stock_transfer_id: 'asc' } }))
+        .map((row) => row.erp_move_daily)).toEqual([true, false]);
+
+      await switchTo(false);
+      const before = await transfer(w.PROD, w.MAT, 'Y', 1);
+      expect(await queued((await transferLine(before.lineId)).issue_transaction_line_id)).toBe(1);
+      await switchTo(true);
+    });
+  });
+
+  async function reversalIds(goodsIssueId: number): Promise<bigint[]> {
+    const line = await prisma.inventory_transaction_line.findUniqueOrThrow({ where: { inventory_transaction_line_id: (await issueLedger(goodsIssueId)) as bigint } });
+    return (await prisma.inventory_transaction.findMany({ where: { reversal_of_transaction_id: line.inventory_transaction_id } }))
+      .map((row) => row.inventory_transaction_id);
+  }
+
+  describe('닫힌 날 묶기', () => {
+    const found: Record<string, bigint> = {};
+    let cutAt: Date;
+    let today: string;
+
+    it('⭐ 마감까지 받은 줄만 열쇠마다 한 장으로 묶고 송신에 넣는다 — 반출 때 보낸 이동 · 마감 뒤 수령은 빼고, 같은 마감엔 다시 안 묶는다', async () => {
+      const early = await ship('X', 10);
+      found.early = await receiptLedger(await receive(early, 4));
+      const back = await transfer(w.PROD, w.MAT, 'Y', 3);
+      await arrive(back.id, back.lineId, 3);
+      found.back = (await transferLine(back.lineId)).receipt_transaction_line_id as bigint;
+      // 반출 때 이미 보낸 이동(스위치 끈 때 반출)은 도착해도 묶지 않는다.
+      await switchTo(false);
+      const sent = await transfer(w.PROD, w.MAT, 'Y', 1);
+      await switchTo(true);
+      await arrive(sent.id, sent.lineId, 1);
+      const general = await transfer(w.GEN, w.PROD, 'Z', 1);
+      await arrive(general.id, general.lineId, 1);
+      // 반출 때 송신 메시지가 없어도 하루 합산으로 보낸 이동이 아니면 묶지 않는다(송신 기능 전에 반출한 이동).
+      const old = await transfer(w.PROD, w.MAT, 'Y', 1);
+      await prisma.stock_transfer.update({ where: { stock_transfer_id: old.id }, data: { erp_move_daily: false } });
+      await arrive(old.id, old.lineId, 1);
+      // 마감 날짜(공장 현지 오늘)에 받은 줄은 그날이 닫히는 다음 마감까지 기다린다.
+      const plantTz = (await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } })).timezone_code;
+      today = localDate(new Date(), plantTz);
+      found.today = await receiptLedger(await receive(await ship('X', 1), 1, today));
+
+      // 마감 = 지금(공장 현지 시각의 초) — 자정을 넘는 교대가 그때 끝난다.
+      await sleep(1100);
+      cutAt = new Date(Math.ceil(Date.now() / 1000) * 1000);
+      const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } });
+      const clock = new Intl.DateTimeFormat('en-GB', { timeZone: plant.timezone_code, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(cutAt);
+      await prisma.shift.create({
+        data: { plant_id: fx.ids.p1, shift_code: `${PREFIX}N`, shift_name: '야간', start_time: new Date('1970-01-01T22:00:00.000Z'), end_time: new Date(`1970-01-01T${clock}.000Z`), crosses_midnight: true },
+      });
+      await sleep(Math.max(0, cutAt.getTime() - Date.now()) + 1100);
+      const late = await ship('Z', 5);
+      found.late = await receiptLedger(await receive(late, 5));
+
+      const first = closer();
+      expect(await first.close(new Date())).toBe(2);
+      const made = await days();
+      expect(Object.fromEntries(made.map(({ key, lines }) => [key, lines]))).toEqual({
+        [`${DAY} MAT→PROD #1`]: [found.early],
+        [`${DAY} PROD→MAT #1`]: [found.back],
+      });
+      for (const day of made) {
+        expect(await prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${IF_MAT_MOVE}:MOVE_DAY:${day.id}` } }))
+          .toMatchObject({ interface_code: IF_MAT_MOVE, target_type_code: 'MOVE_DAY', target_id: day.id, status_code: 'PENDING' });
+      }
+      expect(await first.close(new Date())).toBe(0);
+      // 다시 떠도(새 실행기) 같은 마감에는 새로 묶을 것이 없다 — 마감 뒤 수령은 다음 마감까지 기다린다.
+      expect(await closer().close(new Date())).toBe(0);
+    });
+
+    it('⭐ 다음 마감엔 늦은 수령 · 묶은 수령의 취소 · 묶기 전에 받고 취소한 수령을 그 날짜의 다음 회차로 묶는다', async () => {
+      await cancelReceipt(Number((await prisma.shopfloor_receipt_line.findFirstOrThrow({ where: { inventory_transaction_line_id: found.early } })).shopfloor_receipt_id));
+      const undone = await ship('Y', 2);
+      const undoneReceipt = await receive(undone, 2);
+      const undoneLine = await receiptLedger(undoneReceipt);
+      await cancelReceipt(undoneReceipt);
+
+      expect(await closer().close(new Date(cutAt.getTime() + DAY_MS + 1000))).toBe(2);
+      const made = Object.fromEntries((await days()).map(({ key, lines }) => [key, lines]));
+      expect(made[`${DAY} MAT→PROD #2`]).toEqual(sorted([found.late, await reversalOf(found.early), undoneLine, await reversalOf(undoneLine)]));
+      expect(made[`${today} MAT→PROD #1`]).toEqual([found.today]);
+    });
+  });
+});

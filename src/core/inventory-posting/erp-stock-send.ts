@@ -51,9 +51,12 @@ export async function enqueueStockSend(
   transaction: {
     id: bigint; businessDate: string; typeCode: string; sourceDocumentTypeCode: string; sourceDocumentId: number | bigint;
     lines: readonly LineWarehouses[];
+    /** 재고이동은 하루 합산으로 보낸다(`PostingInput.erpMoveDaily`) — 여기서 넣지 않는다. */
+    erpMoveDaily?: boolean;
   },
 ): Promise<void> {
-  const interfaces = stockSendInterfaces(transaction.typeCode, transaction.lines);
+  const interfaces = stockSendInterfaces(transaction.typeCode, transaction.lines)
+    .filter((code) => !(transaction.erpMoveDaily === true && code === IF_MAT_MOVE));
   // 출하는 제품출하로 따로 나가 기타출고에 보낼 줄이 없다 — 넣으면 ERP 보내기가 꺼진 서버에 빈 대기로 남는다(사용자 결정 2026-12-17).
   const shipped = interfaces.includes(IF_OTHER_ISSUE) && (await isShipment(tx, transaction));
   for (const interfaceCode of interfaces) {
@@ -74,6 +77,12 @@ async function isShipment(
   if (source.sourceDocumentTypeCode !== 'GOODS_ISSUE') return false;
   const issue = await tx.goods_issue.findUnique({ where: { goods_issue_id: source.sourceDocumentId }, select: { issue_type_code: true } });
   return issue?.issue_type_code === 'SHIPMENT';
+}
+
+/** 원 거래가 재고이동 송신을 넣었는가 — 넣지 않은 거래(하루 합산)의 되돌림은 취소 행을 낼 것이 없다. */
+export async function movedToErp(tx: Prisma.TransactionClient, originalId: bigint): Promise<boolean> {
+  const sent = await tx.integration_message.count({ where: { message_key: outboxMessageKey(IF_MAT_MOVE, String(originalId)) } });
+  return sent > 0;
 }
 
 /** W/O 최종 마감 소모 송신의 대상 — W/O 하나(사용자 결정 2026-12-14). */

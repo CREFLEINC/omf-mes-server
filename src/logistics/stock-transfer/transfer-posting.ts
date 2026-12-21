@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { plantUsesInTransit } from '../../app/policy/replenishment-in-transit';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import {
@@ -135,6 +136,8 @@ export async function postTransferIssue(
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
+  const daily = await movesDaily(tx, input, source.plantId);
+  if (daily) await tx.stock_transfer.update({ where: { stock_transfer_id: input.stockTransferId }, data: { erp_move_daily: true } });
   const posted = await posting.post(tx, {
     businessDate: input.businessDate,
     occurredAt: input.occurredAt,
@@ -148,6 +151,7 @@ export async function postTransferIssue(
     sourceDocumentId: Number(input.stockTransferId),
     // ⭐ 헤더값이 아니라 «결정적» 키다. 도착은 `:ARRIVE` 라 같은 영업일에도 안 부딪힌다.
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ISSUE`,
+    ...(daily ? { erpMoveDaily: true } : {}),
     createdBy: appUserId,
     lines: lines.map((line, index) => {
       // ⚠ 품질·소유 축은 계약이 안 싣는 칸이라 «잠근 잔액 행»에서 되읽는다(문의 031).
@@ -206,6 +210,20 @@ async function ledgerLineIds(
 }
 
 /** 잔액 행의 조직 축 셋은 창고가 안다 — 이동 헤더에는 `plant_id` 조차 없다. */
+/**
+ * 자재 창고 ↔ 생산 창고 반출은 공장이 이동 중 재고를 쓰면 받은 양만 ERP 하루 합산으로 나간다 — 반출 때 보내지 않는다
+ * (이동 중 재고 · 사용자 결정 2026-12-21). 그 밖의 창고 간 이동은 지금처럼 반출 때 보낸다.
+ */
+async function movesDaily(tx: Tx, input: PostTransferIssueInput, plantId: bigint): Promise<boolean> {
+  const types = await tx.warehouse.findMany({
+    where: { warehouse_id: { in: [input.fromWarehouseId, input.toWarehouseId] } },
+    select: { warehouse_type_code: true },
+  });
+  const pair = new Set(types.map((row) => row.warehouse_type_code));
+  if (types.length !== 2 || !pair.has('MATERIAL') || !pair.has('PRODUCTION')) return false;
+  return plantUsesInTransit(tx, plantId, input.businessDate);
+}
+
 async function orgAxis(tx: Tx, warehouseId: bigint): Promise<OrgAxis> {
   const warehouse = await tx.warehouse.findUniqueOrThrow({
     where: { warehouse_id: warehouseId },
