@@ -14,6 +14,7 @@ import {
   IqcHandoverNotifier,
   LotRegistryService,
   liveAllocatedQty,
+  productReceivable,
   nextInboundMaterialLotNo,
   optionalDay,
   optionalInstant,
@@ -37,7 +38,7 @@ import {
   workOrderFamilyWhere,
   workOrderWhere,
 } from './lot-rules';
-import { LotProgressView, lotProgress } from './lot-progress';
+import { lotProgress } from './lot-progress';
 import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/four-m-change';
 import { lotSplitDetail } from './lot-split-detail';
 import { LOT_VIEW_RELATIONS, LotDetail, LotRow, LotView, holdView, identifierView, lotView } from './lot-view';
@@ -301,9 +302,13 @@ export class LotService {
    * 화면의 값이 어긋난다(공유계약 L-2). ⚠ 생산 LOT 이 아니어도 계약이 막지 않아 그대로
    * 계산한다 — 배분이 0건이라 `UNDER` 로 나온다.
    */
-  private async progress(row: LotRow): Promise<LotProgressView> {
-    const live = await liveAllocatedQty(this.prisma, [row.lot_id]);
-    return lotProgress(row.initial_qty, live.get(row.lot_id) ?? new Prisma.Decimal(0));
+  private async progress(row: LotRow): Promise<NonNullable<LotView['progress']>> {
+    const [live, receivable] = await Promise.all([liveAllocatedQty(this.prisma, [row.lot_id]), productReceivable(this.prisma, row.lot_id)]);
+    return {
+      ...lotProgress(row.initial_qty, live.get(row.lot_id) ?? new Prisma.Decimal(0)),
+      receivableQty: receivable.receivableQty.toNumber(),
+      receivedQty: receivable.receivedQty.toNumber(),
+    };
   }
 
   /** 원장이 그 LOT 을 건드린 적이 있는가 — A1 이 세운 표를 되읽는 자리다. */

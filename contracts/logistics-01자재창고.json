@@ -10756,7 +10756,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "생산 진척을 함께 받는다. 목록에서는 LOT 마다 세게 되므로 기본은 끈다"
+      "description": "생산 진척을 함께 받는다(제품 입고 가능 수량 포함). 목록에서는 LOT 마다 세게 되므로 기본은 끈다"
      }
     ],
     "security": [
@@ -27747,7 +27747,9 @@
      "goodQty",
      "achievementRate",
      "varianceQty",
-     "completionJudgmentCode"
+     "completionJudgmentCode",
+     "receivableQty",
+     "receivedQty"
     ],
     "properties": {
      "goodQty": {
@@ -27775,6 +27777,16 @@
       "description": "미달·정상·초과. W/O 진행 스키마의 같은 이름과 값 집합이 같다",
       "example": "UNDER",
       "x-code-key": "CD-COMPLETION-JUDGMENT"
+     },
+     "receivableQty": {
+      "type": "number",
+      "description": "지금 제품 입고(POST /logistics/goods-receipts · receiptTypeCode PRODUCT) 한 줄로 넣을 수 있는 수량 — 입고 검사와 같은 셈이다. 재공을 쓰지 않는 W/O 의 생산 LOT 은 goodQty − receivedQty(0 이상), 재공을 쓰는 W/O 의 생산 LOT 은 재공에 남은 양이고 재공 재고가 품질 상태별로 나뉘어 있으면 먼저 잡히는 한쪽의 양(입고 한 줄로 그보다 많이 넣으면 400 · 남은 쪽은 다음 입고로 넣는다), 생산 LOT 이 아니거나 나눈 LOT 이면 0(제품 입고 대상이 아니다). 수량만 본다 — 완료 처리 안 한 LOT·보류·불량 LOT 의 창고 제한은 입고 때 따로 거절한다. PDA 제품 입고(M-04-04)의 기본 수량이다(사용자 결정 2026-12-21)",
+      "example": 40
+     },
+     "receivedQty": {
+      "type": "number",
+      "description": "이 LOT 을 이미 제품 입고한 수량 합 — 취소를 요청한 입고는 넣고 취소가 끝난 입고는 뺀다(재고가 그때 빠진다). 고객 반품 같은 다른 입고 유형은 세지 않는다",
+      "example": 60
      }
     }
    },
