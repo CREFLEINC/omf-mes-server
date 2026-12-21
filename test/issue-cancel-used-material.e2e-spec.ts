@@ -178,7 +178,7 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     ]);
     const preview = await fx.preview(workOrderId).expect(200);
     expect(contractValidator(CONTRACT, 'GET /production/work-orders/{workOrderId}/final-close-preview')(preview.body)).toBe(true);
-    expect(preview.body.blockers).toEqual(['ISSUE_CANCEL_PENDING']);
+    expect([preview.body.blockers, preview.body.issueCancelPendingLotNos, preview.body.returnNotReceivedLotNos]).toEqual([['ISSUE_CANCEL_PENDING'], [lot.lotNo], []]);
     const listed = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
       .query({ productionPlanId: Number(fx.wip.ids.planX), size: 200, consumptionMismatch: true }).expect(200);
     expect((listed.body.items as { workOrderId: number; consumptionBlockCode?: string }[]).find((row) => row.workOrderId === Number(workOrderId)))

@@ -85,9 +85,10 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     await adjust(wo.workOrderId, { kind: 'SCRAP', lotId: Number(a2.lotId), qty: 5, reason: '공정 중 오염' }).expect(201);
     const preview = await fx.preview(wo.workOrderId).expect(200);
     expect(preview.body.materials[0]).toMatchObject({ returnedQty: 15, scrappedQty: 5, actualQty: 200, diffQty: 0, judgement: 'MATCH' });
-    expect(preview.body.blockers).toEqual(['RETURN_NOT_RECEIVED']);
+    expect([preview.body.blockers, preview.body.returnNotReceivedLotNos, preview.body.issueCancelPendingLotNos]).toEqual([['RETURN_NOT_RECEIVED'], [a2.lotNo], []]);
     await fx.returnLot(a2.lotId, 15, AT(4)).expect(201);
-    expect((await fx.preview(wo.workOrderId).expect(200)).body.blockers).toEqual([]);
+    const received = (await fx.preview(wo.workOrderId).expect(200)).body;
+    expect([received.blockers, received.returnNotReceivedLotNos]).toEqual([[], []]);
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
     expect(await fx.matches(wo.workOrderId)).toEqual([
       [wo.slots[0].lot_id, a1.lotId, 100, 'FINAL_CLOSE_ISSUE_ORDER'],

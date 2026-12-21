@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { ReconcileBlocker } from '../../core/lot';
 import { CONSUMPTION_CANCELLED } from '../../core/lot/counted-consumption';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -38,6 +39,8 @@ export interface FinalClosePreviewMaterial {
 
 const num = (value: Prisma.Decimal) => value.toNumber();
 const orNull = (value: Prisma.Decimal | null) => (value === null ? null : value.toNumber());
+const blockerLotNos = (blockers: ReconcileBlocker[], code: 'ISSUE_CANCEL_PENDING' | 'RETURN_NOT_RECEIVED') =>
+  blockers.flatMap((blocker) => (blocker.code === code && 'lotNos' in blocker ? blocker.lotNos : []));
 
 /**
  * `GET /production/work-orders/{id}/final-close-preview`(피처 020 contracts §1) — 최종 마감 화면의 대조. 저장하지 않는다.
@@ -97,6 +100,8 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     reconcileTarget: facts.reconcileTarget,
     trackingSystem: facts.trackingSystem,
     blockers: facts.reconcile.blockers.map((blocker) => blocker.code),
+    issueCancelPendingLotNos: blockerLotNos(facts.reconcile.blockers, 'ISSUE_CANCEL_PENDING'),
+    returnNotReceivedLotNos: blockerLotNos(facts.reconcile.blockers, 'RETURN_NOT_RECEIVED'),
     productionLots: facts.products.map((p) => ({ lotId: Number(p.lotId), lotNo: facts.productLotNos.get(p.lotId) ?? '', producedQty: num(p.producedQty) })),
     materials,
     lots: facts.issuedLots.lots.map((lot) => issuedLotRow(lot, facts.issuedLots)),
