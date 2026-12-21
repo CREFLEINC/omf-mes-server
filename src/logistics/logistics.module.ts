@@ -148,6 +148,7 @@ import { ShopfloorReceiptCancelService } from './shopfloor-receipt/shopfloor-rec
 import { MovementDifferenceController } from './warehouse-movement/movement-difference.controller';
 import { MovementDifferenceService } from './warehouse-movement/movement-difference.service';
 import { MaterialReadinessQueryService } from './material-readiness/material-readiness-query.service';
+import { MaterialReadinessRequestService } from './material-readiness/material-readiness-request.service';
 import { MaterialReadinessController } from './material-readiness/material-readiness.controller';
 import { WarehouseMovementQueryService } from './warehouse-movement/warehouse-movement-query.service';
 import { WarehouseMovementController } from './warehouse-movement/warehouse-movement.controller';
@@ -381,6 +382,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     MovementDifferenceService,
     WarehouseMovementQueryService,
     MaterialReadinessQueryService,
+    MaterialReadinessRequestService,
     StockTransferQueryService,
     StockTransferService,
     TransferArriveService,

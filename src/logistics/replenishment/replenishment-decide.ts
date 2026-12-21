@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { workDateAfter } from '../../core/calendar/issue-work-date';
-import { availableQty, lockPairs, pairKey } from '../../core/material-issue/planned-stock';
+import { availableQty, freeQty, lockPairs, pairKey } from '../../core/material-issue/planned-stock';
 import { ReplenishmentLine } from '../../core/material-issue/replenishment-create';
 import { plannedDemand } from '../../core/material-issue/replenishment-demand';
 import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
@@ -45,6 +45,28 @@ export async function plantMaterialWarehouses(db: Pick<Prisma.TransactionClient,
     orderBy: { warehouse_code: 'asc' },
   });
   return rows.map((row) => row.warehouse_id);
+}
+
+/**
+ * 관리 품목이 아닌 품목의 직접 요청 출고 자재 창고 — 쓸 수 있는 양(가용 − 예정)이 가장 많은 자재창고(같으면 코드순 앞).
+ * 어디에도 없으면 싣지 않는다. 요청 상한과 같은 식이다(자동 보충은 가용으로 고른다 — `richest`).
+ */
+export async function freestMaterialWarehouses(db: Prisma.TransactionClient, plantId: bigint, itemIds: bigint[]): Promise<Map<bigint, bigint>> {
+  const best = new Map<bigint, bigint>();
+  if (itemIds.length === 0) return best;
+  const warehouses = await plantMaterialWarehouses(db, plantId);
+  const { available, planned } = await freeQty(db, warehouses, itemIds);
+  for (const itemId of itemIds) {
+    let most = ZERO;
+    for (const warehouseId of warehouses) {
+      const key = pairKey(warehouseId, itemId);
+      const free = (available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO);
+      if (!free.gt(most)) continue;
+      most = free;
+      best.set(itemId, warehouseId);
+    }
+  }
+  return best;
 }
 
 /**

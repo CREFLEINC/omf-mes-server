@@ -36,6 +36,8 @@ export interface ReplenishmentCreateInput {
   runId?: bigint | null;
   lines: ReplenishmentLine[];
   remarks?: string | null;
+  /** 필요 시각 — 자재 준비에서 요청할 때 W/O 도착 기한(공장 현지 0시). */
+  requiredAt?: Date | null;
   actorId: number | null;
   now: Date;
   /** 러너가 현장 새벽에 배포할 때만 — 인계 알림 Zalo 를 미룬다(003 FR-021a). */
@@ -152,6 +154,7 @@ export class ReplenishmentCreator {
         status_code: 'WAITING',
         requested_by: actor,
         remarks: input.remarks ?? null,
+        required_at: input.requiredAt ?? null,
         created_at: input.now,
         created_by: actor,
         updated_at: input.now,

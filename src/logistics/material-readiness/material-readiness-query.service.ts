@@ -253,7 +253,7 @@ function countOf(statuses: ReadinessStatus[]): StatusCounts {
   return counts;
 }
 
-function assertRange(query: ReadinessQuery): void {
+export function assertRange(query: Pick<ReadinessQuery, 'productionDateFrom' | 'productionDateTo'>): void {
   const span = (Date.parse(`${query.productionDateTo}T00:00:00Z`) - Date.parse(`${query.productionDateFrom}T00:00:00Z`)) / 86_400_000;
   if (span < 0 || span >= MAX_DAYS) {
     throw new ContractException(HttpStatus.BAD_REQUEST, [
