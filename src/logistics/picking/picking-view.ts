@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../common/master';
 import { shiftTimeOf } from '../../core/calendar/shift-crossing';
+import type { PickedLotView } from './picking-picked-lots';
 import { CompletionView } from './whole-lot/completion-record';
 import { GuideLocation } from './whole-lot/location-guide';
 
@@ -18,7 +19,7 @@ import { GuideLocation } from './whole-lot/location-guide';
 export const PICKING_LINE_INCLUDE = {
   item: { select: { item_code: true, item_name: true, shelf_life_days: true } },
   lot: { select: { lot_no: true, expiry_date: true, manufactured_at: true } },
-  location: { select: { location_code: true } },
+  location: { select: { location_code: true, alias_name: true } },
   material_issue_request_line: { select: { required_qty: true, package_qty: true } },
 } as const;
 
@@ -70,6 +71,10 @@ export interface PickingLineView {
   packageQty: number | null;
   pickedQty: number;
   issuedQty?: number;
+  /** 이 라인이 집은 LOT 들 — 피킹 때 나눈 소포장 · 소포장 밖에서 집힌 라인 LOT(R3). */
+  pickedLots?: PickedLotView[];
+  /** 라인 LOT 이 라인 위치에 남긴 양(보유 − 집힘 · R3). */
+  lotRemainingQty?: number;
   uomId: number;
   inventoryReservationId: number | null;
   statusCode: string;

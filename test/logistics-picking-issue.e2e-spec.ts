@@ -1075,6 +1075,43 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(owners.map((row) => row.source_id)).toEqual([back[0].picking_line_id, back[1].picking_line_id, line]);
     });
 
+    async function detailLine(orderId: bigint): Promise<{ pickedLots: { lotId: number; qty: number; issuedQty: number; splitFromLot: { lotId: number } | null; locationCode: string }[]; lotRemainingQty: number }> {
+      const res = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${String(orderId)}`).set('Cookie', cookie).expect(200);
+      return res.body.lines[0];
+    }
+
+    it('피킹 지시 상세의 pickedLots — 소포장 셋 중 하나를 내면 그 줄만 출고한 양이 차고, 선반에 남은 양은 보유 − 집힘이다', async () => {
+      const { order, lines: [line] } = await releaseAndPick(100);
+      const [first, second, third] = await pickBags(line, [30, 30, 30]);
+      await issueLots(order, [{ pickingLineId: line, lotId: second, qty: 30 }]).expect(201);
+
+      const detail = await detailLine(order);
+
+      const picked = (await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: line } })).picked_qty.toNumber();
+      expect(detail.pickedLots.map((lot) => [lot.lotId, lot.qty, lot.issuedQty, lot.splitFromLot?.lotId ?? null])).toEqual([
+        ...(picked > 90 ? [[Number(ids.lot), picked - 90, 0, null]] : []),
+        [Number(first), 30, 0, Number(ids.lot)], [Number(second), 30, 30, Number(ids.lot)], [Number(third), 30, 0, Number(ids.lot)],
+      ]);
+      expect(detail.pickedLots[0].locationCode).toBe(`${PREFIX}-M1-01`);
+      const box = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: ids.lot, location_id: ids.materialLocation } });
+      expect(detail.lotRemainingQty).toBe(box.on_hand_qty.toNumber() - box.picked_qty.toNumber());
+    });
+
+    it('되돌린(폐번) 소포장은 pickedLots 에 없다', async () => {
+      const { order, lines: [line] } = await releaseAndPick(100);
+      const [kept, undone] = await pickBags(line, [30, 30]);
+      // 소포장 빼기(⑤)가 할 일을 흉내 낸다 — 소포장 재고를 상자로 되돌리고, 라인 집힘을 줄이고, 소포장을 폐번한다.
+      await prisma.inventory_balance.updateMany({ where: { lot_id: undone }, data: { on_hand_qty: 0, picked_qty: 0 } });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: ids.lot, location_id: ids.materialLocation }, data: { on_hand_qty: { increment: 30 } } });
+      await prisma.picking_line.update({ where: { picking_line_id: line }, data: { picked_qty: { decrement: 30 } } });
+      await prisma.lot.update({ where: { lot_id: undone }, data: { lifecycle_status_code: 'VOIDED' } });
+
+      const lotIds = (await detailLine(order)).pickedLots.map((lot) => lot.lotId);
+
+      expect(lotIds).toContain(Number(kept));
+      expect(lotIds).not.toContain(Number(undone));
+    });
+
     it('봉지 없이 집은 라인은 지금처럼 출고 때 나눈다', async () => {
       const { order, lines: [line] } = await releaseAndPick(100);
 

@@ -4,7 +4,6 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
-import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
@@ -21,6 +20,7 @@ import {
   recommendedRanks,
   workOrderPlan,
 } from './picking-view';
+import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
@@ -91,15 +91,7 @@ export class PickingQueryService {
       orderBy: { line_no: 'asc' },
       include: PICKING_LINE_INCLUDE,
     });
-    const issued = await db.goods_issue_line.groupBy({
-      by: ['picking_line_id'],
-      where: {
-        picking_line_id: { in: lines.map((line) => line.picking_line_id) },
-        ...ISSUED_OUT,
-      },
-      _sum: { issue_qty: true },
-    });
-    const issuedOf = new Map(issued.map((row) => [row.picking_line_id, Number(row._sum.issue_qty ?? 0)]));
+    const picked = await pickedLotsByLine(db, lines);
     const holds = await holdsOf(db, lines.map((line) => line.lot_id));
     const meta = (await orderMeta(db, [order]))(order);
     const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
@@ -109,7 +101,11 @@ export class PickingQueryService {
     return {
       pickingOrder: pickingOrderView(order, meta),
       lines: lines.map((line) => {
-        const view = { ...pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null), issuedQty: issuedOf.get(line.picking_line_id) ?? 0 };
+        const lots = picked.get(line.picking_line_id);
+        const view = {
+          ...pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null),
+          issuedQty: lots?.issuedQty ?? 0, pickedLots: lots?.pickedLots ?? [], lotRemainingQty: lots?.lotRemainingQty ?? 0,
+        };
         /* 이 지시서가 집은 줄은 가용이 0 이라 집합에 없다 — 집은 줄은 참으로 둔다. */
         return pickableLotIds === null ? view : { ...view, pickable: line.picked_qty.gt(0) || pickableLotIds.has(line.lot_id) };
       }),
