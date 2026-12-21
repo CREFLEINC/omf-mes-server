@@ -29,7 +29,7 @@ export async function finalizeIssue(
 ): Promise<void> {
   const { header, lines } = input;
   await assertPickingRemainder(tx, header.sourceDocumentTypeCode, header.sourceDocumentId, lines);
-  const inTransit = await isInTransitIssue(tx, header, input.businessDate);
+  const inTransit = await isInTransitIssue(tx, header);
   await postIssue(tx, posting, {
     ...input,
     inTransit,

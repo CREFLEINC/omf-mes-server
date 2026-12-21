@@ -1,7 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { plantUsesInTransit } from '../../app/policy/replenishment-in-transit';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import {
@@ -136,7 +135,7 @@ export async function postTransferIssue(
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
-  const daily = await movesDaily(tx, input, source.plantId);
+  const daily = await movesDaily(tx, input);
   if (daily) await tx.stock_transfer.update({ where: { stock_transfer_id: input.stockTransferId }, data: { erp_move_daily: true } });
   const posted = await posting.post(tx, {
     businessDate: input.businessDate,
@@ -211,17 +210,16 @@ async function ledgerLineIds(
 
 /** 잔액 행의 조직 축 셋은 창고가 안다 — 이동 헤더에는 `plant_id` 조차 없다. */
 /**
- * 자재 창고 ↔ 생산 창고 반출은 공장이 이동 중 재고를 쓰면 받은 양만 ERP 하루 합산으로 나간다 — 반출 때 보내지 않는다
- * (이동 중 재고 · 사용자 결정 2026-12-21). 그 밖의 창고 간 이동은 지금처럼 반출 때 보낸다.
+ * 자재 창고 ↔ 생산 창고 반출은 받은 양만 ERP 하루 합산으로 나간다 — 반출 때 보내지 않는다
+ * (이동 중 재고 · 사용자 결정 2026-12-21 · 모든 공장 늘 켜짐). 그 밖의 창고 간 이동은 지금처럼 반출 때 보낸다.
  */
-async function movesDaily(tx: Tx, input: PostTransferIssueInput, plantId: bigint): Promise<boolean> {
+async function movesDaily(tx: Tx, input: PostTransferIssueInput): Promise<boolean> {
   const types = await tx.warehouse.findMany({
     where: { warehouse_id: { in: [input.fromWarehouseId, input.toWarehouseId] } },
     select: { warehouse_type_code: true },
   });
   const pair = new Set(types.map((row) => row.warehouse_type_code));
-  if (types.length !== 2 || !pair.has('MATERIAL') || !pair.has('PRODUCTION')) return false;
-  return plantUsesInTransit(tx, plantId, input.businessDate);
+  return types.length === 2 && pair.has('MATERIAL') && pair.has('PRODUCTION');
 }
 
 async function orgAxis(tx: Tx, warehouseId: bigint): Promise<OrgAxis> {

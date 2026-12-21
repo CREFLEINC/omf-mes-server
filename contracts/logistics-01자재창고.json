@@ -30621,7 +30621,7 @@
      "cancelledByName",
      "cancelReason"
     ],
-    "description": "생산창고 입고. 근거: M-01-09 이동 중 재고를 쓰는 공장(운영 정책 REPLENISHMENT_IN_TRANSIT)에서는 받은 양만 이동 중에서 생산 창고 재고로 옮긴다. 덜 받은 양은 이동 중에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다. 상태는 등록(REGISTERED) · 취소완료(CANCELLED). 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "생산창고 입고. 근거: M-01-09 자재 창고 → 생산 창고 보충 출고는 모든 공장에서 이동 중으로 가고(사용자 결정 2026-12-21 · 늘 켜짐), 받은 양만 이동 중에서 생산 창고 재고로 옮긴다. 덜 받은 양은 이동 중에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다. 상태는 등록(REGISTERED) · 취소완료(CANCELLED). 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "properties": {
      "shopfloorReceiptId": {
       "x-source-column": "shopfloor_receipt_id",
