@@ -41,6 +41,9 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
     await app.close();
   });
 
+  // 열린 지시가 잡아 두고 아직 집지 않은 양은 배정에서 빠진다(사용자 결정 2026-12-21) — 시험마다 같은 재고에서 배정하게 앞 지시를 닫는다.
+  beforeEach(() => prisma.picking_order.updateMany({ where: { warehouse: { plant_id: ids.plant }, status_code: 'REGISTERED' }, data: { status_code: 'CANCELLED' } }));
+
   it('배포 — 창고별 헤더에 FIFO·FEFO 로 나눠 담고, 보류 LOT·자재창고 밖 재고는 안 쓴다', async () => {
     const workOrderId = await workOrder(ids.operation1);
     await release(workOrderId).expect(200);

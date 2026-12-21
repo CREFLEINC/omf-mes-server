@@ -55,6 +55,9 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     await makeFixtures();
   });
 
+  // 열린 지시가 잡아 두고 아직 집지 않은 양은 배정에서 빠진다(사용자 결정 2026-12-21) — 시험마다 같은 재고에서 배정하게 앞 시험의 지시를 닫는다.
+  beforeEach(() => prisma.picking_order.updateMany({ where: { warehouse: { plant_id: ids.plant }, status_code: 'REGISTERED' }, data: { status_code: 'CANCELLED' } }));
+
   afterAll(async () => {
     await cleanup();
     await app.close();

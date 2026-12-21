@@ -38,7 +38,7 @@ export async function locationGuide(
   const warehouse = await db.warehouse.findUniqueOrThrow({ where: { warehouse_id: order.warehouse_id }, select: { plant_id: true } });
   const allocation = await allocateStock(db, {
     plantId: warehouse.plant_id, warehouseId: order.warehouse_id, wholeLot: true,
-    excludeLotIds: await lotsPickedElsewhere(db, order),
+    excludeLotIds: await lotsPickedElsewhere(db, order), ownPickingOrderId: order.picking_order_id,
     demands,
   });
   const drafts = allocation.orders.flatMap((o) => o.lines);
