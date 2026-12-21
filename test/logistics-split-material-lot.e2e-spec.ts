@@ -453,6 +453,84 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       expect(log).toMatchObject({ issue_seq: 2, reissue_reason_code: 'LOT_SPLIT' });
     });
 
+    /** 소포장 빼기(`:unpick-lots`)가 남기는 것 — 소포장 폐번(L7 이력) · 재고를 원래 LOT 으로 되돌림. */
+    async function unpickBag(parent: bigint, bag: bigint, qty: number, at: Date): Promise<void> {
+      await prisma.lot.update({ where: { lot_id: bag }, data: { lifecycle_status_code: 'VOIDED' } });
+      await prisma.lot_lifecycle_history.create({
+        data: { lot_id: bag, from_lifecycle_status_code: 'ACTIVE', to_lifecycle_status_code: 'VOIDED', transition_code: 'L7', changed_at: at },
+      });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: bag }, data: { on_hand_qty: 0 } });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: parent }, data: { on_hand_qty: { increment: qty } } });
+    }
+
+    async function relabelAt(lotId: bigint, at: Date, seq: number): Promise<void> {
+      await prisma.document_issue_log.create({
+        data: {
+          document_type_code: 'MATERIAL_LOT_LABEL', target_type_code: 'LOT', target_id: lotId, lot_id: lotId, issue_seq: seq,
+          reissue_reason_code: 'LOT_SPLIT', print_outcome_code: 'SUCCEEDED', issued_at: at, issued_by: ids.user, print_reported_at: at, print_reported_worker_id: ids.worker,
+        },
+      });
+    }
+
+    it('라벨 전에 나눈 소포장을 라벨 뒤에 되돌리면 원래 LOT 이 다시 발행 대기다 — 수량은 되돌린 만큼 는다', async () => {
+      const root = await rootLot('PB8', 100, 100);
+      await labelAt(root, DAY(-5));
+      const pick = await pickingLine(root);
+      const [bag] = [await pickBag(root, pick.lineId, 30, DAY(-4)), await pickBag(root, pick.lineId, 30, DAY(-4))];
+      await relabelAt(root, DAY(-3), 2);
+      expect(await rowOf(root)).toBeUndefined();
+
+      await unpickBag(root, bag, 30, DAY(-2));
+
+      expect(await rowOf(root)).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 70, pickingOrder: { pickingLineId: Number(pick.lineId) } });
+    });
+
+    it('라벨 뒤에 나눈 소포장을 되돌리면 라벨 숫자가 다시 맞아 발행 대기에 두지 않는다', async () => {
+      const root = await rootLot('PB9', 100, 100);
+      await labelAt(root, DAY(-5));
+      const pick = await pickingLine(root);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-4));
+      expect(await rowOf(root)).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 70 });
+
+      await unpickBag(root, bag, 30, DAY(-3));
+
+      expect(await rowOf(root)).toBeUndefined();
+      expect(await rowOf(root, '&labelState=PRINTED')).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 100 });
+    });
+
+    it('소포장을 모두 되돌려도 원래 LOT 줄이 남아 처음 수량으로 다시 찍게 한다', async () => {
+      const root = await rootLot('PB10', 100, 100);
+      await labelAt(root, DAY(-5));
+      const pick = await pickingLine(root);
+      const bags = [await pickBag(root, pick.lineId, 30, DAY(-4)), await pickBag(root, pick.lineId, 30, DAY(-4))];
+      await relabelAt(root, DAY(-3), 2);
+
+      for (const bag of bags) await unpickBag(root, bag, 30, DAY(-2));
+
+      expect(await rowOf(root)).toMatchObject({ rowKind: 'REMAINING_PARENT', qty: 100 });
+      for (const bag of bags) expect(await rowOf(bag)).toBeUndefined();
+    });
+
+    it('되돌린 뒤 원래 LOT 을 다시 찍으면 「LOT 분할」 사유가 자동으로 붙고, 찍으면 발행 대기에서 빠진다', async () => {
+      const root = await rootLot('PB11', 100, 100);
+      await labelAt(root, DAY(-5));
+      const pick = await pickingLine(root);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-4));
+      await relabelAt(root, DAY(-3), 2);
+      await unpickBag(root, bag, 30, DAY(-2));
+
+      const issued = await request(app.getHttpServer())
+        .post('/api/app/document-issues').set('Cookie', cookie).set('Idempotency-Key', randomUUID())
+        .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: Number(root) }] });
+
+      expect(issued.status).toBe(201);
+      const log = await prisma.document_issue_log.findFirstOrThrow({
+        where: { target_id: root, document_type_code: 'MATERIAL_LOT_LABEL' }, orderBy: { issue_seq: 'desc' },
+      });
+      expect(log).toMatchObject({ issue_seq: 3, reissue_reason_code: 'LOT_SPLIT' });
+      expect(await rowOf(root)).toBeUndefined();
+    });
+
     it('창고로 거를 때, 출고 전 소포장은 피킹 지시의 창고로 본다', async () => {
       const root = await rootLot('PB7', 100, 100);
       const pick = await pickingLine(root, ids.warehouse2);

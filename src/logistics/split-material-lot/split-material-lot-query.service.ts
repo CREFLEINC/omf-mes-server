@@ -4,7 +4,8 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import {
-  GOODS_ISSUE_SPLIT_SOURCE, MATERIAL_SPLIT_SOURCES, PICKING_SPLIT_SOURCE, SPLIT_RELATION, labelQtyChangedSql, materialLotLabelQtySql,
+  GOODS_ISSUE_SPLIT_SOURCE, MATERIAL_SPLIT_SOURCES, PICKING_SPLIT_MERGED, PICKING_SPLIT_SOURCE, SPLIT_RELATION, labelQtyChangedSql,
+  materialLotLabelQtySql, mergedSinceLabelSql,
   materialLotSuppliers, type LotSupplier,
 } from '../../core/lot';
 import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
@@ -203,16 +204,22 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
   ];
   const narrowed = filters.length === 0 ? Prisma.empty : Prisma.join(filters, '');
   return Prisma.sql`
+    -- 원래 LOT 의 마지막 바뀜(split_at) = 떼어 낸 분할·되돌린 소포장(사용자 결정 2026-12-21) 중 늦은 것. 소포장을 모두 되돌려도 줄이 남는다.
     WITH child AS (
       SELECT DISTINCT ON (c.parent_lot_id) c.parent_lot_id AS lot_id, c.source_type_code AS child_source, c.source_id AS child_source_id,
-             COALESCE(r.occurred_at, c.created_at) AS split_at
+             COALESCE(m.changed_at, r.occurred_at, c.created_at) AS split_at,
+             MAX(CASE WHEN m.changed_at IS NULL THEN COALESCE(r.occurred_at, c.created_at) END) OVER (PARTITION BY c.parent_lot_id) AS live_split_at
         FROM trace.lot c
         LEFT JOIN LATERAL (
           SELECT r.occurred_at FROM trace.lot_relation r
            WHERE r.target_lot_id = c.lot_id AND r.relation_type_code = ${SPLIT_RELATION} LIMIT 1
         ) r ON true
-       WHERE ${LIVE_SPLIT('c')} AND c.plant_id = ${plantId}
-       ORDER BY c.parent_lot_id, COALESCE(r.occurred_at, c.created_at) DESC, c.lot_id DESC
+        LEFT JOIN LATERAL (
+          SELECT h.changed_at FROM trace.lot_lifecycle_history h
+           WHERE h.lot_id = c.lot_id AND h.transition_code = ${PICKING_SPLIT_MERGED.transitionCode} ORDER BY h.changed_at DESC LIMIT 1
+        ) m ON c.source_type_code = ${PICKING_SPLIT_SOURCE} AND c.lifecycle_status_code = ${VOIDED}
+       WHERE (${LIVE_SPLIT('c')} OR m.changed_at IS NOT NULL) AND c.plant_id = ${plantId}
+       ORDER BY c.parent_lot_id, COALESCE(m.changed_at, r.occurred_at, c.created_at) DESC, c.lot_id DESC
     ), own AS (
       SELECT l.lot_id, COALESCE(r.occurred_at, l.created_at) AS split_at
         FROM trace.lot l
@@ -223,7 +230,7 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
        WHERE ${LIVE_SPLIT('l')} AND l.plant_id = ${plantId}
     ), kinded AS (
       SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
-             ch.child_source, ch.child_source_id, ch.split_at AS child_split_at, own.split_at AS own_split_at,
+             ch.child_source, ch.child_source_id, ch.split_at AS child_split_at, ch.live_split_at AS child_live_split_at, own.split_at AS own_split_at,
              CASE WHEN ch.lot_id IS NOT NULL AND x.first_issued_at < ch.split_at
                        AND (x.last_issued_at > ch.split_at
                             OR COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0)
@@ -256,7 +263,8 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
            l.issue_count, l.last_issue_seq, l.last_outcome, l.last_issued_at,
            CASE l.row_kind
              WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})
-             ELSE (l.last_issued_at < l.child_split_at OR l.last_outcome = ${FAILED})
+             -- 소포장을 모두 되돌리면 떼어 낸 분할이 없다(NULL) — 「찍음」 보기에서도 빠지지 않게 거짓으로 둔다.
+             ELSE (COALESCE(l.last_issued_at < l.child_live_split_at, false) OR ${mergedSinceLabelSql('l', Prisma.sql`l.last_issued_at`)} OR l.last_outcome = ${FAILED})
                   AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0
            END
            -- 「수량 변경」(#458)도 다시 찍을 LOT 이다 — 붙일 실물이 남아 있으면 발행 대기에 둔다(찍음 보기는 출고일로 걸러 숨는다).
