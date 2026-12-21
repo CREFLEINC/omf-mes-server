@@ -1205,9 +1205,11 @@ model material_issue_request {
   closed_by                   BigInt?
   close_reason_detail_code    String?                       @db.VarChar(50)
   whole_lot                   Boolean                       @default(false)
+  demand_work_order_id        BigInt?
   location                    location?                     @relation(fields: [destination_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
   app_user                    app_user?                     @relation(fields: [requested_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
-  work_order                  work_order?                   @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  work_order                  work_order?                   @relation("material_issue_request_work_order_idTowork_order", fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+  demand_work_order           work_order?                   @relation("material_issue_request_demand_work_order_idTowork_order", fields: [demand_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   source_warehouse            warehouse?                    @relation(fields: [source_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   replenishment_run           replenishment_run?            @relation(fields: [replenishment_run_id], references: [replenishment_run_id], onDelete: NoAction, onUpdate: NoAction)
   material_issue_request_line material_issue_request_line[]
@@ -1219,6 +1221,7 @@ model material_issue_request {
   @@index([source_warehouse_id, status_code], map: "ix_material_issue_request_source_status")
   @@index([request_type_code, status_code], map: "ix_material_issue_request_type_status")
   @@index([work_order_id], map: "ix_material_issue_request_work_order")
+  @@index([demand_work_order_id], map: "ix_material_issue_request_demand_work_order")
   @@schema("logistics")
 }
 
@@ -3601,7 +3604,8 @@ model work_order {
   closed_worker_id                                                                  BigInt?
   close_judgment_code                                                               String?                          @db.VarChar(10)
   notice                                                                            notice[]
-  material_issue_request                                                            material_issue_request[]
+  material_issue_request                                                            material_issue_request[] @relation("material_issue_request_work_order_idTowork_order")
+  demand_material_issue_request                                                     material_issue_request[] @relation("material_issue_request_demand_work_order_idTowork_order")
   material_return_line                                                              material_return_line[]
   shopfloor_receipt                                                                 shopfloor_receipt[]
   subcontract_order                                                                 subcontract_order[]

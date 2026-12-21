@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { DocumentStateModule } from '../../core/document-state';
 import { InventoryPostingModule } from '../../core/inventory-posting';
+import { NotificationCoreModule } from '../../core/notification';
 import { NumberingModule } from '../../core/numbering';
+import { PickingHandoverNotifier } from '../../core/picking';
 import { PlanningModule } from '../../planning/planning.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -10,6 +13,7 @@ import { ProductionModule } from '../../production/production.module';
 import { SyncLease } from '../erp/sync-lease';
 import { AUTO_WORK_ORDER_LEASE, AutoWorkOrderRunner } from './auto-work-order.runner';
 import { AutoWorkOrderService } from './auto-work-order.service';
+import { ReleaseMaterialRequest } from './release-material-request';
 import { TrackingSystemController } from './tracking-system.controller';
 import { StockIssueService } from './stock-issue.service';
 import { StockMoveService } from './stock-move.service';
@@ -19,10 +23,13 @@ import { WorkOrderCloseReportService } from './work-order-close-report.service';
 
 /** 추적 시스템(flowtrack) 연동 — OA 자동 W/O · 포장 입고이동 · 출하 출고 · 마감 보고 · 재고 조회 · 수량 출고. 다른 도메인이 내보낸 서비스·함수를 부른다(사용자 결정 2026-11-16). */
 @Module({
-  imports: [PrismaModule, PlanningModule, ProductionModule, NumberingModule, InventoryPostingModule],
+  imports: [PrismaModule, PlanningModule, ProductionModule, NumberingModule, InventoryPostingModule, DocumentStateModule, NotificationCoreModule],
   controllers: [TrackingSystemController],
   providers: [
     AutoWorkOrderService,
+    // 추적 W/O 배포 뒤 자재창고 요청 — 보충 요청이 피킹 지시·인계 알림을 같은 tx 에 쓴다.
+    ReleaseMaterialRequest,
+    PickingHandoverNotifier,
     StockMoveService,
     StockIssueService,
     TrackingProduction,

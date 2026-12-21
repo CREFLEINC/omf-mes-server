@@ -28130,7 +28130,7 @@
        "AUTO",
        null
       ],
-      "description": "창고 보충 요청의 구분 — DIRECT(직접) · AUTO(자동). W/O 요청은 null. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
+      "description": "창고 보충 요청의 구분 — DIRECT(직접) · AUTO(자동 — 자동 보충 실행, 또는 추적 시스템 W/O 배포 때 모자란 자재를 자재창고에 낸 요청(비고 「W/O 배포 — W/O 번호」 · 사용자 결정 2026-12-21)). W/O 요청은 null. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
      },
      "closeReasonDetailCode": {
       "x-source-column": "close_reason_detail_code",

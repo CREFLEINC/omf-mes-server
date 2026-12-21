@@ -38,6 +38,8 @@ export interface ReplenishmentCreateInput {
   remarks?: string | null;
   /** 필요 시각 — 자재 준비에서 요청할 때 W/O 도착 기한(공장 현지 0시). */
   requiredAt?: Date | null;
+  /** 이 요청을 일으킨 W/O — 추적 W/O 배포 때. 그 W/O 로 소모되지 않는다(소모는 W/O 출고 요청의 `work_order_id`). */
+  demandWorkOrderId?: bigint | null;
   actorId: number | null;
   now: Date;
   /** 러너가 현장 새벽에 배포할 때만 — 인계 알림 Zalo 를 미룬다(003 FR-021a). */
@@ -155,6 +157,7 @@ export class ReplenishmentCreator {
         requested_by: actor,
         remarks: input.remarks ?? null,
         required_at: input.requiredAt ?? null,
+        demand_work_order_id: input.demandWorkOrderId ?? null,
         created_at: input.now,
         created_by: actor,
         updated_at: input.now,

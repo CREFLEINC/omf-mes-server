@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AutoWorkOrderService } from '../src/integration/tracking-system/auto-work-order.service';
+import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
 import { plantToday } from '../src/planning/routing/routing.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -142,6 +143,18 @@ describe('OA 자동 W/O (e2e)', () => {
     expect(await prisma.item_uom_conversion.count({ where: { item_id: ids.resin } })).toBe(0);
   });
 
+  it('배포한 W/O 마다 자재창고 요청을 부르고, 요청을 못 만들어도 배포는 된다', async () => {
+    const spy = jest.spyOn(app.get(ReleaseMaterialRequest), 'requestFor').mockRejectedValueOnce(new Error('시험 — 요청 실패'));
+    const orderId = await order('F');
+
+    await auto.run(orderId);
+
+    const plan = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: orderId }, include: { work_order: true } });
+    expect(plan.work_order.map((workOrder) => workOrder.status_code)).toEqual(['RELEASED']);
+    expect(spy).toHaveBeenCalledWith(plan.work_order[0].work_order_id);
+    spy.mockRestore();
+  });
+
   async function snapshot(orderId: bigint) {
     const plans = await prisma.production_plan.findMany({ where: { production_order_id: orderId }, select: { production_plan_id: true, version_no: true } });
     const workOrders = await prisma.work_order.findMany({
@@ -185,8 +198,8 @@ describe('OA 자동 W/O (e2e)', () => {
       where: { warehouse_id: warehouse.warehouse_id, system_role_code: 'WAREHOUSE_WHOLE' },
     })).location_id;
 
-    // A Routing 없음 · B 작성중 Routing 만 · C 기본 BOM 이 다른 공장 · D 쓸 수 있는 Routing 있음 · E 환산 없는 자재(KG 재고 · EA BOM).
-    for (const key of ['A', 'B', 'C', 'D', 'E']) {
+    // A Routing 없음 · B 작성중 Routing 만 · C 기본 BOM 이 다른 공장 · D 쓸 수 있는 Routing 있음 · E 환산 없는 자재(KG 재고 · EA BOM) · F 배포 뒤 자재창고 요청.
+    for (const key of ['A', 'B', 'C', 'D', 'E', 'F']) {
       const code = `${PREFIX}-${key}`;
       const item = await prisma.item.create({ data: { item_code: code, item_name: code, item_type_code: 'FINISHED', base_uom_id: ids.uom } });
       const bom = await prisma.bom.create({ data: {
