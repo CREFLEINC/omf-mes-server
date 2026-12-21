@@ -246,6 +246,19 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     expect(validate(response.body)).toBe(true);
   });
 
+  it('상세 — If-None-Match 가 지금 ETag 와 같아도 304 가 아니라 지금 본문을 보낸다 (현장 2026-12-21 POP-ASM-002)', async () => {
+    // 진행 누계는 실적을 세어 내서 version_no 가 그대로여도 바뀐다 — 304 를 받은 POP 이 옛 양품으로 미달 마감 창을 띄웠다.
+    const response = await request(app.getHttpServer())
+      .get(`/api/production/work-orders/${workOrderId}`)
+      .set('Cookie', cookie)
+      .set('If-None-Match', '1')
+      .expect(200);
+
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.headers.etag).toBe('1');
+    expect(response.body.progress).toMatchObject({ goodQty: 30, completionJudgmentCode: 'UNDER' });
+  });
+
   it('상세 — 없는 id 는 404', async () => {
     await request(app.getHttpServer())
       .get('/api/production/work-orders/999999999')

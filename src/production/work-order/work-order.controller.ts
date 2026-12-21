@@ -88,12 +88,17 @@ export class WorkOrderController {
   @Get(':workOrderId')
   @Contract('GET /production/work-orders/{workOrderId}')
   async detail(
+    @Req() request: Request,
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Query() query: WorkOrderDetailQuery,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WorkOrderView> {
     const { view, versionNo } = await this.queries.detail(workOrderId, query);
     setEtag(response, versionNo);
+    // ⛔ 304 로 답하지 않는다 — 진행 누계는 실적을 세어 내므로 version_no(ETag)가 그대로여도 바뀐다.
+    //    이미 캐시를 가진 POP 이 If-None-Match 로 물으면 Express 가 304 를 내 옛 양품(1,000/2,500)으로 미달 마감 창이 떴다(현장 2026-12-21 POP-ASM-002).
+    response.setHeader('Cache-Control', 'private, no-store');
+    delete request.headers['if-none-match'];
     return view;
   }
 
