@@ -1,0 +1,183 @@
+/**
+ * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
+ * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { weeklyWorkingDays } from '../src/app/policy/working-days';
+import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
+import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
+import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+
+const PREFIX = `RMR${randomUUID().slice(0, 6)}`;
+const HANOI = 'Asia/Ho_Chi_Minh';
+
+interface Site { key: string; plantId: bigint; prod: Place; mat: Place; lineId: bigint; planId: bigint }
+
+describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: ReplenishmentFixture;
+  let materials: ReleaseMaterialRequest;
+  let trackingBom: bigint;
+  let days: 5 | 6;
+  let d1: string;
+  let d2: string;
+  const sites: Record<string, Site> = {};
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    materials = app.get(ReleaseMaterialRequest);
+    fx = new ReplenishmentFixture(app, prisma, PREFIX);
+    await fx.setup();
+    // 추적 BOM — 제품 1 에 X 2 · Y 1.
+    trackingBom = (await prisma.bom.create({
+      data: {
+        parent_item_id: fx.ids.fg, bom_code: `${PREFIX}-BOM-TR`, bom_version: 1, status_code: 'CONFIRMED',
+        effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: fx.ids.uom,
+      },
+    })).bom_id;
+    await prisma.bom_component.createMany({
+      data: [
+        { bom_id: trackingBom, component_item_id: fx.items.X, required_qty: 2, uom_id: fx.ids.uom, sequence_no: 1 },
+        { bom_id: trackingBom, component_item_id: fx.items.Y, required_qty: 1, uom_id: fx.ids.uom, sequence_no: 2 },
+      ],
+    });
+    const first = await site('A');
+    const today = localDate(new Date(), HANOI);
+    days = await weeklyWorkingDays(prisma, first.plantId, today);
+    d1 = workDateAfter(today, days, 5);
+    d2 = workDateAfter(today, days, 6);
+  }, 120_000);
+
+  afterAll(async () => {
+    await fx.cleanup();
+    await app.close();
+  });
+
+  /** 공장 하나 — 차감 창고(생산창고) · 자재창고 · 라인 · 추적 계획. `policy` 가 거짓이면 차감 창고 정책이 없는 공장(PL11)이다. */
+  async function site(key: string, policy = true): Promise<Site> {
+    const plantId = await fx.plant(key, HANOI);
+    const prod = await fx.warehouse(plantId, `${key}-PROD`);
+    const mat = await fx.warehouse(plantId, `${key}-MAT`, 'MATERIAL');
+    const lineId = await fx.line(key, `${key}-L`, await fx.department(`${key}-D`, [prod.warehouseId]));
+    if (policy) {
+      await prisma.operation_policy.create({
+        data: { policy_code: 'BACKFLUSH_WAREHOUSE', plant_id: plantId, value_text: `${PREFIX}-${key}-PROD`, effective_from: new Date('2026-01-01') },
+      });
+    }
+    const planId = await fx.plan(plantId, `${key}-TR`, fx.ids.unit);
+    await prisma.production_plan.update({ where: { production_plan_id: planId }, data: { created_automatically: true, bom_id: trackingBom } });
+    sites[key] = { key, plantId, prod, mat, lineId, planId };
+    return sites[key];
+  }
+
+  /** 배포된 추적 W/O — 배포 자체는 다른 시험이 본다. 여기서는 배포 뒤 요청만 본다. */
+  async function trackingWorkOrder(s: Site, productionDate: string, orderQty: number, planId = s.planId): Promise<bigint> {
+    const id = await fx.workOrder({ plantKey: s.key, lineId: s.lineId, operation: 'XYZ', productionDate, planId });
+    await prisma.work_order.update({ where: { work_order_id: id }, data: { order_qty: orderQty, status_code: 'RELEASED' } });
+    return id;
+  }
+
+  const demandRequests = (workOrderId: bigint) => prisma.material_issue_request.findMany({
+    where: { demand_work_order_id: workOrderId },
+    include: { material_issue_request_line: { orderBy: { line_no: 'asc' } } },
+    orderBy: { material_issue_request_id: 'asc' },
+  });
+  const linesOf = (request: { material_issue_request_line: { item_id: bigint; requested_qty: { toNumber(): number }; shortage_qty: { toNumber(): number } }[] }) =>
+    request.material_issue_request_line.map((line) => [line.item_id, line.requested_qty.toNumber(), line.shortage_qty.toNumber()]);
+  const workOrderNo = async (id: bigint) => (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: id } })).work_order_no;
+
+  it('추적 W/O 를 배포하면 생산창고 재고로 못 덮는 양만 자재창고에 요청한다 — 필요 시각은 생산일 2근무일 전 0시(공장 현지)', async () => {
+    const s = sites.A;
+    await fx.stock(s.prod, 'X', 5);
+    await fx.stock(s.mat, 'X', 100);
+    await fx.stock(s.mat, 'Y', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
+
+    const nos = await materials.requestFor(wo);
+
+    const [made, ...rest] = await demandRequests(wo);
+    expect(rest).toEqual([]);
+    expect(nos).toEqual([made.issue_request_no]);
+    expect(made).toMatchObject({
+      request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'AUTO', work_order_id: null, source_warehouse_id: s.mat.warehouseId,
+      remarks: `W/O 배포 — ${await workOrderNo(wo)}`, required_at: zonedToUtc(issueWorkDate(d1, days, 2), '00:00:00', HANOI),
+    });
+    // X 20 − 생산창고 5 = 15 · Y 10.
+    expect(linesOf(made)).toEqual([[fx.items.X, 15, 0], [fx.items.Y, 10, 0]]);
+    const arrival = await prisma.location.findUniqueOrThrow({ where: { location_id: made.destination_location_id as bigint } });
+    expect(arrival.warehouse_id).toBe(s.prod.warehouseId);
+    expect(await fx.pickings(made.material_issue_request_id)).toHaveLength(1);
+  });
+
+  it('이미 오는 중이거나 낸 요청은 다시 요청하지 않는다 — 다 덮이면 요청을 만들지 않는다', async () => {
+    const s = sites.A;
+    const travelling = await fx.stock(s.prod, 'X', 10);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: travelling }, data: { inventory_status_code: 'IN_TRANSIT' } });
+    const [earlier] = await prisma.work_order.findMany({ where: { production_plan_id: s.planId }, select: { work_order_id: true } });
+    // 앞 W/O 를 다시 불러도 그대로 — 낸 요청이 덮는다.
+    expect(await materials.requestFor(earlier.work_order_id)).toEqual([]);
+
+    const wo = await trackingWorkOrder(s, d1, 5);
+    await materials.requestFor(wo);
+
+    // X 10 은 이동 중 10 이 덮는다(앞 W/O 는 재고 5 + 이동 중 10 + 요청 5). Y 5 만 요청한다.
+    const made = await demandRequests(wo);
+    expect(made.map(linesOf)).toEqual([[[fx.items.Y, 5, 0]]]);
+  });
+
+  it('생산일이 빠른 W/O 를 나중에 배포해도 모자란 만큼 요청한다 — 먼저 낸 요청을 빠른 W/O 가 가져가도 합계가 맞는다', async () => {
+    const s = await site('C');
+    await fx.stock(s.prod, 'X', 5);
+    await fx.stock(s.mat, 'X', 100);
+    await fx.stock(s.mat, 'Y', 100);
+    const late = await trackingWorkOrder(s, d2, 10);
+    await materials.requestFor(late);
+    const early = await trackingWorkOrder(s, d1, 10);
+
+    await materials.requestFor(early);
+
+    expect((await demandRequests(late)).map(linesOf)).toEqual([[[fx.items.X, 15, 0], [fx.items.Y, 10, 0]]]);
+    // 빠른 W/O 가 재고 5 와 늦은 W/O 의 요청 15 를 먼저 가져간다 — 늦은 W/O 몫 X 20 · Y 10 을 새로 요청한다.
+    const [made] = await demandRequests(early);
+    expect(linesOf(made)).toEqual([[fx.items.X, 20, 0], [fx.items.Y, 10, 0]]);
+    expect(made.required_at).toEqual(zonedToUtc(issueWorkDate(d1, days, 2), '00:00:00', HANOI));
+    const readiness = await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days });
+    expect(readiness.filter((line) => line.shortageQty.gt(0))).toEqual([]);
+  });
+
+  it('자재창고 재고가 모자라면 있는 만큼 요청하고 부족을 남긴다 — 어느 자재창고에도 없는 자재는 요청하지 않는다', async () => {
+    const s = await site('D');
+    await fx.stock(s.mat, 'X', 8);
+    const wo = await trackingWorkOrder(s, d1, 10);
+
+    await materials.requestFor(wo);
+
+    expect((await demandRequests(wo)).map(linesOf)).toEqual([[[fx.items.X, 8, 12]]]);
+  });
+
+  it('차감 창고 정책이 없는 공장 · 사람이 세운 계획의 W/O 는 요청하지 않는다', async () => {
+    const pl11 = await site('E', false);
+    await fx.stock(pl11.mat, 'X', 100);
+    const plain = await trackingWorkOrder(pl11, d1, 10);
+    const manualPlan = await fx.plan(sites.A.plantId, 'A-MAN', fx.ids.unit);
+    await prisma.production_plan.update({ where: { production_plan_id: manualPlan }, data: { bom_id: trackingBom } });
+    const manual = await trackingWorkOrder(sites.A, d1, 10, manualPlan);
+
+    expect(await materials.requestFor(plain)).toEqual([]);
+    expect(await materials.requestFor(manual)).toEqual([]);
+    expect(await prisma.material_issue_request.count({ where: { demand_work_order_id: { in: [plain, manual] } } })).toBe(0);
+  });
+});
