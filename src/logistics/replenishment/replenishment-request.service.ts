@@ -3,14 +3,13 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
-import { freeQty, pairKey } from '../../core/material-issue/planned-stock';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
 import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { plantMaterialWarehouses } from './replenishment-decide';
+import { freestMaterialWarehouses } from './replenishment-decide';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
 
 /** 계약 `ReplenishmentRequestCreate`. 줄 품목은 그 생산 창고의 관리 품목만, 출고 자재 창고를 비우면 관리 품목 값을 쓴다. */
@@ -32,8 +31,6 @@ export interface SkippedLineView {
  * 창고 보충 직접 요청(W-02-12 · 피처 004 · US1 · research R-3). 검증·기본값은 여기, 상한·분할·배포는
  * 코어 `ReplenishmentCreator`(자동 보충과 공용).
  */
-const ZERO = new Prisma.Decimal(0);
-
 @Injectable()
 export class ReplenishmentRequestService {
   private readonly creator: ReplenishmentCreator;
@@ -117,7 +114,7 @@ export class ReplenishmentRequestService {
     ]);
     const itemOf = new Map(items.map((row) => [row.item_id, row]));
     const managedSource = new Map(managed.map((row) => [row.item_id, row.source_warehouse_id]));
-    const freest = await this.freestMaterialWarehouses(plantId, itemIds.filter((id) => !managedSource.has(id)));
+    const freest = await freestMaterialWarehouses(this.prisma, plantId, itemIds.filter((id) => !managedSource.has(id)));
     const errors: ErrorItem[] = [];
     const seen = new Set<string>();
     const lines: (ReplenishmentLine & { index: number })[] = [];
@@ -148,24 +145,5 @@ export class ReplenishmentRequestService {
     );
     throwIfAny(errors);
     return lines.map(({ index: _index, ...line }) => line);
-  }
-
-  /** 품목마다 쓸 수 있는 양(가용 − 예정)이 가장 많은 자재창고(같으면 코드순 앞). 어디에도 없으면 싣지 않는다. */
-  private async freestMaterialWarehouses(plantId: bigint, itemIds: bigint[]): Promise<Map<bigint, bigint>> {
-    const best = new Map<bigint, bigint>();
-    if (itemIds.length === 0) return best;
-    const warehouses = await plantMaterialWarehouses(this.prisma, plantId);
-    const { available, planned } = await freeQty(this.prisma, warehouses, itemIds);
-    for (const itemId of itemIds) {
-      let most = ZERO;
-      for (const warehouseId of warehouses) {
-        const key = pairKey(warehouseId, itemId);
-        const free = (available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO);
-        if (!free.gt(most)) continue;
-        most = free;
-        best.set(itemId, warehouseId);
-      }
-    }
-    return best;
   }
 }

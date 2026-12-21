@@ -10,7 +10,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate } from '../src/core/calendar/issue-work-date';
-import { localDate } from '../src/planning/production-plan/plan-window';
+import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
@@ -263,6 +263,92 @@ describe('W/O별 자재 준비 (e2e)', () => {
       const res = await request(app.getHttpServer()).get(ITEMS).query({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: plusDays(d1, 31) }).set('Cookie', fx.replenishmentCookie).expect(400);
       expect(res.body.errors[0]).toMatchObject({ field: 'productionDateTo', code: 'RANGE' });
       await request(app.getHttpServer()).get(ITEMS).query({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: d1 }).set('Cookie', fx.cookie).expect(403);
+    });
+  });
+
+  describe('준비 화면에서 보충 요청(C4)', () => {
+    const REQUESTS = '/api/logistics/material-readiness/requests';
+    type ReqLine = { productionWarehouseId: bigint; itemId: bigint; requestedQty: number; workOrderId?: bigint; carryUnitCount?: number };
+    function post(lines: ReqLine[], status: number, cookie = fx.replenishmentCookie) {
+      return request(app.getHttpServer())
+        .post(REQUESTS)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          plantId: Number(fx.ids.p1),
+          productionDateFrom: plusDays(d1, -1),
+          productionDateTo: plusDays(d2, 1),
+          lines: lines.map((l) => ({
+            productionWarehouseId: Number(l.productionWarehouseId), itemId: Number(l.itemId), requestedQty: l.requestedQty,
+            carryUnitCount: l.carryUnitCount ?? null, workOrderId: l.workOrderId === undefined ? null : Number(l.workOrderId),
+          })),
+        })
+        .expect(status);
+    }
+    const madeOf = (no: string) =>
+      prisma.material_issue_request.findUniqueOrThrow({ where: { issue_request_no: no }, include: { material_issue_request_line: true, location: { select: { warehouse_id: true } } } });
+    const midnight = async (date: string) => zonedToUtc(date, '00:00:00', (await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } })).timezone_code);
+
+    it('W/O 를 지정해도 배정은 생산일 순 — 지정한 W/O 는 필요 시각과 비고에만', async () => {
+      // PROD2 의 Y: 앞 W/O(P2W) 5 · 뒤 W/O(P2W2) 5 가 모자라다. 뒤 W/O 를 지정해 5 를 요청한다.
+      const res = await post([{ productionWarehouseId: w.PROD2.warehouseId, itemId: fx.items.Y, requestedQty: 5, workOrderId: id.P2W2 }], 201);
+      const validate = contractValidator('logistics-01자재창고.json', 'POST /logistics/material-readiness/requests', 201);
+      expect(validate(res.body)).toBe(true);
+      expect(res.body.requestedItemCount).toBe(1);
+      const made = await madeOf(res.body.issueRequestNos[0]);
+      expect(made).toMatchObject({ request_type_code: 'REPLENISHMENT', source_warehouse_id: w.MAT.warehouseId, remarks: `자재 준비 — W/O ${no.P2W2}` });
+      expect(made.location?.warehouse_id).toBe(w.PROD2.warehouseId);
+      expect(made.required_at).toEqual(await midnight(issueWorkDate(plusDays(d2, 1), days, 2)));
+      expect(made.material_issue_request_line.map((l) => l.requested_qty.toNumber())).toEqual([5]);
+      const after = await request(app.getHttpServer()).get(BASE)
+        .query({ plantId: Number(fx.ids.p1), productionDateFrom: plusDays(d1, -1), productionDateTo: plusDays(d2, 1), productionWarehouseId: Number(w.PROD2.warehouseId) })
+        .set('Cookie', fx.replenishmentCookie).expect(200);
+      const yOf = (wo: string) => (after.body.items as WorkOrder[]).find((x) => x.workOrderNo === wo)?.lines.find((l) => l.itemCode === code.Y);
+      expect(yOf(no.P2W)).toMatchObject({ pendingIssueQty: 5, shortageQty: 0, statusCode: 'INCOMING' });
+      expect(yOf(no.P2W2)).toMatchObject({ pendingIssueQty: 0, shortageQty: 5, statusCode: 'SHORT' });
+    });
+
+    it('같은 생산 창고 · 출고 자재 창고 · 자재는 한 줄로 더하고, 필요 시각은 가장 이른 도착 기한', async () => {
+      const res = await post([
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.X, requestedQty: 3 },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.X, requestedQty: 2, workOrderId: id.B },
+      ], 201);
+      expect(res.body).toMatchObject({ requestedItemCount: 1 });
+      expect(res.body.issueRequestNos).toHaveLength(1);
+      const made = await madeOf(res.body.issueRequestNos[0]);
+      expect(made.material_issue_request_line.map((l) => l.requested_qty.toNumber())).toEqual([5]);
+      // 지정 없는 줄은 기간 안 X 를 쓰는 W/O 가운데 가장 이른 도착 기한(A) — B 보다 이르다.
+      expect(made.required_at).toEqual(await midnight(issueWorkDate(d1, days, 2)));
+      expect(made.remarks).toBe(`자재 준비 — W/O ${no.B}`);
+    });
+
+    it('줄 검사 — 생산 창고 · 운반 단위 · 같은 줄 · 받을 것이 없는 W/O · 보낼 재고 없음을 모아 400', async () => {
+      const res = await post([
+        { productionWarehouseId: w.MAT.warehouseId, itemId: fx.items.Y, requestedQty: 1 },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Y, requestedQty: 1, carryUnitCount: 2 },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Y, requestedQty: 1, workOrderId: id.A },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Y, requestedQty: 1, workOrderId: id.A },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Y, requestedQty: 1, workOrderId: id.DONE },
+        { productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Z, requestedQty: 1 },
+      ], 400);
+      expect(res.body.errors.map((e: { field: string; code: string }) => [e.field, e.code])).toEqual([
+        ['lines[0].productionWarehouseId', 'INVALID'],
+        ['lines[1].carryUnitCount', 'INVALID'],
+        ['lines[3].itemId', 'INVALID'],
+        ['lines[4].workOrderId', 'INVALID'],
+        ['lines[5].itemId', 'INVALID'],
+      ]);
+    });
+
+    it('쓸 수 있는 양이 모두 0 이면 409 · 기간 400 · 권한 403', async () => {
+      await fx.manage(w.PROD.warehouseId, 'Z', w.MAT.warehouseId);
+      const none = await post([{ productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Z, requestedQty: 1 }], 409);
+      expect(none.body.errors[0].code).toBe('PLANNED_STOCK_CONFLICT');
+      const range = await request(app.getHttpServer()).post(REQUESTS).set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
+        .send({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: plusDays(d1, 31), lines: [{ productionWarehouseId: Number(w.PROD.warehouseId), itemId: Number(fx.items.Y), requestedQty: 1, carryUnitCount: null, workOrderId: null }] })
+        .expect(400);
+      expect(range.body.errors[0]).toMatchObject({ field: 'productionDateTo', code: 'RANGE' });
+      await post([{ productionWarehouseId: w.PROD.warehouseId, itemId: fx.items.Y, requestedQty: 1 }], 403, fx.cookie);
     });
   });
 });
