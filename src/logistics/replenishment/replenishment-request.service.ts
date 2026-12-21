@@ -3,12 +3,14 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
+import { freeQty, pairKey } from '../../core/material-issue/planned-stock';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
 import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { plantMaterialWarehouses } from './replenishment-decide';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
 
 /** 계약 `ReplenishmentRequestCreate`. 줄 품목은 그 생산 창고의 관리 품목만, 출고 자재 창고를 비우면 관리 품목 값을 쓴다. */
@@ -30,6 +32,8 @@ export interface SkippedLineView {
  * 창고 보충 직접 요청(W-02-12 · 피처 004 · US1 · research R-3). 검증·기본값은 여기, 상한·분할·배포는
  * 코어 `ReplenishmentCreator`(자동 보충과 공용).
  */
+const ZERO = new Prisma.Decimal(0);
+
 @Injectable()
 export class ReplenishmentRequestService {
   private readonly creator: ReplenishmentCreator;
@@ -101,7 +105,8 @@ export class ReplenishmentRequestService {
   }
 
   /**
-   * 수량·품목(그 생산 창고의 관리 품목만 · omf-all-around#474)·출고 자재 창고(비우면 관리 품목 값)·중복 줄.
+   * 수량·품목·출고 자재 창고·중복 줄. 출고 자재 창고를 비우면 관리 품목은 그 값, 아니면 여유가 가장 많은 자재창고다
+   * (관리 품목이 아니어도 받는다 · 사용자 결정 2026-12-21 — #474 의 막음을 푼다).
    * 틀린 줄을 모아 한 번에 400 으로 낸다.
    */
   private async resolveLines(body: ReplenishmentRequestCreate, warehouseId: bigint, plantId: bigint): Promise<ReplenishmentLine[]> {
@@ -112,6 +117,7 @@ export class ReplenishmentRequestService {
     ]);
     const itemOf = new Map(items.map((row) => [row.item_id, row]));
     const managedSource = new Map(managed.map((row) => [row.item_id, row.source_warehouse_id]));
+    const freest = await this.freestMaterialWarehouses(plantId, itemIds.filter((id) => !managedSource.has(id)));
     const errors: ErrorItem[] = [];
     const seen = new Set<string>();
     const lines: (ReplenishmentLine & { index: number })[] = [];
@@ -123,13 +129,11 @@ export class ReplenishmentRequestService {
         return;
       }
       if (!(input.requestedQty > 0)) errors.push(field(`lines[${index}].requestedQty`, ERROR_CODE.RANGE, '요청 수량은 0 보다 커야 합니다.'));
-      // 보충은 생산 창고별 관리 품목 설정을 따른다 — 관리 품목이 아니면 받지 않는다(omf-all-around#474).
-      const managedSourceId = managedSource.get(itemId);
-      if (managedSourceId === undefined) {
-        errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '이 생산 창고의 보충 관리 품목이 아닙니다.'));
+      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : (managedSource.get(itemId) ?? freest.get(itemId));
+      if (source === undefined) {
+        errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.'));
         return;
       }
-      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : managedSourceId;
       const key = `${source}:${itemId}`;
       if (seen.has(key)) errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '같은 품목·같은 출고 자재 창고의 줄이 이미 있습니다.'));
       seen.add(key);
@@ -144,5 +148,24 @@ export class ReplenishmentRequestService {
     );
     throwIfAny(errors);
     return lines.map(({ index: _index, ...line }) => line);
+  }
+
+  /** 품목마다 쓸 수 있는 양(가용 − 예정)이 가장 많은 자재창고(같으면 코드순 앞). 어디에도 없으면 싣지 않는다. */
+  private async freestMaterialWarehouses(plantId: bigint, itemIds: bigint[]): Promise<Map<bigint, bigint>> {
+    const best = new Map<bigint, bigint>();
+    if (itemIds.length === 0) return best;
+    const warehouses = await plantMaterialWarehouses(this.prisma, plantId);
+    const { available, planned } = await freeQty(this.prisma, warehouses, itemIds);
+    for (const itemId of itemIds) {
+      let most = ZERO;
+      for (const warehouseId of warehouses) {
+        const key = pairKey(warehouseId, itemId);
+        const free = (available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO);
+        if (!free.gt(most)) continue;
+        most = free;
+        best.set(itemId, warehouseId);
+      }
+    }
+    return best;
   }
 }
