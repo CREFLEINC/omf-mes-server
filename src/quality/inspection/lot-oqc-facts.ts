@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { productReceivable } from '../../core/lot/product-receivable';
+import { PRODUCTION_LOT_TYPE } from '../../core/lot';
 import { findInspectionPlanVersion } from '../../core/quality/inspection-plan-version';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { lotOqcJudgments } from './lot-oqc-judgment';
@@ -20,16 +22,26 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
   if (lot === null) return null;
   const last = (await lotOqcJudgments(db, [lot.lot_id])).get(lot.lot_id) ?? null;
   const rework = await lotReworkState(db, lot.lot_id);
-  const [stocks, picked, planVersionId] = await Promise.all([
+  const [stocks, preReceiptQty, picked, planVersionId] = await Promise.all([
     inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD' || rework === 'DONE'),
+    preReceiptQtyOf(db, lot.lot_id, lot.lot_type_code),
     db.shipment_request_lot.count({ where: { lot_id: lot.lot_id, status_code: 'PICKED' } }),
     findInspectionPlanVersion(db, OQC, Number(lot.item_id), localDate(at, lot.plant.timezone_code)),
   ]);
   const blocked = lotOqcBlocked({
     lotTypeCode: lot.lot_type_code, lotStatusCode: lot.status_code, lastJudgmentCode: last?.judgmentCode ?? null,
-    rework, openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0, planFound: planVersionId !== null,
+    rework, openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0 || preReceiptQty.gt(0), planFound: planVersionId !== null,
   });
-  return { lot, stocks, last, planVersionId, blocked };
+  return { lot, stocks, preReceiptQty, last, planVersionId, blocked };
+}
+
+/**
+ * 제품 입고 전 수량 — 라인에서 나온 뒤 아직 제품 창고에 넣지 않은 양(사용자 결정 2026-12-21: 현장은 생산 완제품 창고로 옮기기 전에 OQC 를 한다).
+ * 입고한 양은 `inspectableStocks` 가 이미 세므로 겹치지 않는다. 생산 LOT 이 아니거나 W/O 가 만든 LOT 이 아니면 0.
+ */
+async function preReceiptQtyOf(db: Prisma.TransactionClient, lotId: bigint, lotTypeCode: string): Promise<Prisma.Decimal> {
+  if (lotTypeCode !== PRODUCTION_LOT_TYPE) return new Prisma.Decimal(0);
+  return (await productReceivable(db, lotId)).receivableQty;
 }
 
 /**

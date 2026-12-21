@@ -70,7 +70,7 @@ describe('생산 창고 OQC 스캔 조회 (e2e)', () => {
   async function look(lotNo: string) {
     const { body } = await scan(lotNo).expect(200);
     expect(validate(body)).toBe(true);
-    return body as { blockedCode: string | null; lastJudgment: { judgmentCode: string; round: number; lotNo: string } | null; stocks: unknown[]; inspectionPlanVersionId: number | null };
+    return body as { receivableQty: number; blockedCode: string | null; lastJudgment: { judgmentCode: string; round: number; lotNo: string } | null; stocks: unknown[]; inspectionPlanVersionId: number | null };
   }
   const stocked = (status?: string) => makeLot({ balances: [{ warehouse: 'wh1', qty: 40 }], status });
 
@@ -119,6 +119,28 @@ describe('생산 창고 OQC 스캔 조회 (e2e)', () => {
     expect((await look(picked.lotNo)).blockedCode).toBe('LOT_ALREADY_PICKED');
     expect((await look(inDefect.lotNo)).blockedCode).toBe('NO_STOCK');
     expect((await look(moving.lotNo)).blockedCode).toBe('NO_STOCK');
+  });
+
+  /** 라인에서 나와 아직 제품 창고에 넣지 않은 LOT — 실적 배분만 있고 재고는 없다(사용자 결정 2026-12-21). */
+  async function producedLot(goodQty: number) {
+    const lot = await makeLot({ balances: [] });
+    const worker = await prisma.worker.findFirstOrThrow({ where: { worker_no: f.pop.workerNo } });
+    const result = await prisma.production_result.create({ data: {
+      production_result_no: `${f.run}-R-${lot.lotId}`, work_order_id: f.ids.workOrder, result_sequence: lot.lotId, good_qty: goodQty, uom_id: f.ids.uom,
+      result_source_code: 'MANUAL', occurred_at: new Date(), worker_id: worker.worker_id, status_code: 'CONFIRMED', idempotency_key: `${f.run}-R-${lot.lotId}`,
+    } });
+    await prisma.production_result_lot_allocation.create({ data: {
+      production_result_id: result.production_result_id, lot_id: BigInt(lot.lotId), allocated_qty: goodQty, uom_id: f.ids.uom,
+    } });
+    return lot;
+  }
+
+  it('제품 입고 전 LOT 도 판정할 수 있다 — 제품 창고 재고는 없어도 입고 전 수량이 있으면 NO_STOCK 이 아니다', async () => {
+    const produced = await producedLot(30);
+    const nothing = await makeLot({ balances: [] });
+
+    expect(await look(produced.lotNo)).toMatchObject({ blockedCode: null, stocks: [], receivableQty: 30 });
+    expect(await look(nothing.lotNo)).toMatchObject({ blockedCode: 'NO_STOCK', receivableQty: 0 });
   });
 
   it('보류 LOT 은 불량창고 재고도 세어 거기서 다시 판정할 수 있다 — 불합격 LOT 은 아니다', async () => {

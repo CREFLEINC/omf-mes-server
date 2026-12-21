@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
+import { lotOqcJudgments } from '../../quality/inspection/lot-oqc-judgment';
 import { GoodsReceiptCreate, GoodsReceiptRequest } from './receipt-posting';
 
 export const PRODUCT_RECEIPT = 'PRODUCT';
@@ -32,11 +33,16 @@ export async function withProductReceiptStatuses(tx: Prisma.TransactionClient, i
   const toDefectWarehouse = lots.some((lot) => lot.status_code === 'DEFECTIVE')
     && (await tx.warehouse.findUnique({ where: { warehouse_id: input.warehouseId }, select: { is_defect: true } }))?.is_defect === true;
   const errors: ErrorItem[] = [];
+  // 입고 전 OQC(사용자 결정 2026-12-21) — 마지막 판정이 보류·불합격인 LOT 은 재작업·재검으로 합격하기 전에 제품 창고로 들어오지 못한다.
+  const unpassed = input.receiptTypeCode !== PRODUCT_RECEIPT ? new Set<number>()
+    : new Set([...(await lotOqcJudgments(tx, lots.map((lot) => lot.lot_id)))].filter(([, last]) => last.judgmentCode !== 'ACCEPTED').map(([id]) => Number(id)));
   const lines = input.lines.map((line, index) => {
     const lotStatus = statusOf.get(line.lotId);
     if (lotStatus === undefined) return requestedStatuses(line, index, errors);
     const status = STATUS_OF_PRODUCT_LOT[lotStatus];
-    if (status === undefined) {
+    if (lotStatus !== 'DEFECTIVE' && unpassed.has(line.lotId)) {
+      errors.push(lotError(index, 'OQC 에서 보류·불합격된 LOT 은 재작업을 마치고 다시 합격하기 전에 입고할 수 없습니다.'));
+    } else if (status === undefined) {
       errors.push(lotError(index, '폐기된 LOT 은 입고할 수 없습니다.'));
     } else if (lotStatus === 'DEFECTIVE' && !toDefectWarehouse) {
       errors.push(lotError(index, '불량 LOT 은 불량창고로만 입고할 수 있습니다.'));
