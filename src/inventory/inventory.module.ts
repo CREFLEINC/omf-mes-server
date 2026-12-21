@@ -29,6 +29,8 @@ import { InventoryCountQueryService } from './count/inventory-count-query.servic
 import { InventoryCountUpdateService } from './count/inventory-count-update.service';
 import { InventoryReservationController } from './balance/inventory-reservation.controller';
 import { InventoryReservationService } from './balance/inventory-reservation.service';
+import { InTransitController } from './in-transit/in-transit.controller';
+import { InTransitService } from './in-transit/in-transit.service';
 import { InventoryTransactionController } from './transaction/inventory-transaction.controller';
 import { InventoryTransactionService } from './transaction/inventory-transaction.service';
 
@@ -55,6 +57,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
   ],
   controllers: [
     InventoryTransactionController,
+    InTransitController,
     InventoryBalanceController,
     InventoryReservationController,
     InventoryAdjustmentController,
@@ -65,6 +68,7 @@ import { InventoryTransactionService } from './transaction/inventory-transaction
   ],
   providers: [
     InventoryTransactionService,
+    InTransitService,
     InventoryBalanceService,
     InventoryReservationService,
     InventoryAdjustmentQueryService,

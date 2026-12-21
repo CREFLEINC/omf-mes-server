@@ -32,3 +32,17 @@ export function workDateAfter(date: string, weeklyWorkingDays: 5 | 6, n: number)
   }
   return at.toISOString().slice(0, 10);
 }
+
+/**
+ * 지연 근무일 — 보낸 업무일 다음 근무일(받을 기한)이 지난 뒤로 `today` 까지 센 근무일 수. 기한 안이면 0
+ * (사용자 결정 2026-12-20 · 이동 중 재고). 날짜는 공장 현지 YYYY-MM-DD.
+ */
+export function lateWorkingDays(sentDate: string, today: string, weeklyWorkingDays: 5 | 6): number {
+  let at = workDateAfter(sentDate, weeklyWorkingDays, 1);
+  let late = 0;
+  for (;;) {
+    at = workDateAfter(at, weeklyWorkingDays, 1);
+    if (at > today) return late;
+    late += 1;
+  }
+}

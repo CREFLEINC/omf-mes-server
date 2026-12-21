@@ -1,4 +1,4 @@
-import { issueWorkDate } from './issue-work-date';
+import { issueWorkDate, lateWorkingDays } from './issue-work-date';
 
 describe('출고 작업일 — 생산일의 직전 근무일', () => {
   // 2026-11-16(월) ~ 22(일). 기대값은 quickstart 「출고 작업일 표」(2026-11-03 3차 개정) 그대로다.
@@ -47,5 +47,21 @@ describe('출고 작업일 — 생산일의 직전 근무일', () => {
 
   it('YYYY-MM-DD 가 아니면 던진다', () => {
     expect(() => issueWorkDate('2026-11-16T00:00:00Z', 5)).toThrow();
+  });
+});
+
+describe('지연 근무일 — 보낸 업무일 다음 근무일이 지난 뒤로 센 근무일', () => {
+  it('다음 근무일(기한)까지는 0 이고 그 뒤 근무일만 센다 — 2026-12-21 월요일에 보냄', () => {
+    expect(lateWorkingDays('2026-12-21', '2026-12-21', 5)).toBe(0);
+    expect(lateWorkingDays('2026-12-21', '2026-12-22', 5)).toBe(0);
+    expect(lateWorkingDays('2026-12-21', '2026-12-23', 5)).toBe(1);
+    expect(lateWorkingDays('2026-12-21', '2026-12-25', 5)).toBe(3);
+  });
+
+  it('금요일에 보내면 기한은 다음 월요일이고 주말은 세지 않는다 — 주 6일제는 토요일이 기한·근무일이다', () => {
+    expect(lateWorkingDays('2026-12-18', '2026-12-21', 5)).toBe(0);
+    expect(lateWorkingDays('2026-12-18', '2026-12-27', 5)).toBe(4);
+    expect(lateWorkingDays('2026-12-18', '2026-12-19', 6)).toBe(0);
+    expect(lateWorkingDays('2026-12-18', '2026-12-26', 6)).toBe(6);
   });
 });
