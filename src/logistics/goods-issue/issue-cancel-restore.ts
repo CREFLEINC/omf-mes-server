@@ -1,5 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { PICKING_SPLIT_SOURCE } from '../../core/lot';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { lockMaterialPick } from '../picking/material-pick-lock';
@@ -68,11 +69,16 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
       picked_qty: { decrement: qty }, version_no: { increment: 1 }, updated_by: BigInt(userId),
     } });
     for (const piece of splits) {
-      await tx.picking_line.create({ data: {
+      const back = await tx.picking_line.create({ data: {
         picking_order_id: order.picking_order_id, line_no: ++lineNo, item_id: piece.item_id, lot_id: piece.lot_id,
         location_id: piece.source_location_id, planned_qty: piece.issue_qty, picked_qty: 0, uom_id: piece.uom_id,
         material_issue_request_line_id: line.material_issue_request_line_id, status_code: 'REGISTERED', created_by: BigInt(userId),
       } });
+      // 돌아온 봉지는 새 라인의 봉지다 — 출고의 봉지 줄 검사가 봉지의 원천 id 로 피킹 라인을 맞댄다(사용자 결정 2026-12-21).
+      await tx.lot.updateMany({
+        where: { lot_id: piece.lot_id, source_type_code: PICKING_SPLIT_SOURCE },
+        data: { source_id: back.picking_line_id, version_no: { increment: 1 }, updated_by: BigInt(userId), updated_at: new Date() },
+      });
     }
   }
   // 돌아온 줄은 다시 집거나(다른 LOT 포함) 지울 수 있어야 한다 — 취소된 출고가 가리키면 「이미 출고에 쓴 줄」로 막힌다.

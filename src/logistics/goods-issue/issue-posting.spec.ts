@@ -7,6 +7,9 @@ import { ConsumeMove, InventoryPostingService } from '../../core/inventory-posti
 import { PostingInput } from '../../core/inventory-posting/posting.types';
 import { GoodsIssueLineWriteInput, PostIssueInput, postIssue } from './issue-posting';
 
+// 피킹 봉지 줄 검사는 e2e(`logistics-picking-issue` 「피킹 때 나눈 봉지 출고」)가 본다 — 이 가짜 DB 에 피킹 라인·출고 줄 표가 없다.
+jest.mock('./issue-pick-bags', () => ({ assertPickBagLines: jest.fn() }));
+
 const LE = 1n;
 const BU = 2n;
 const PLANT = 3n;
