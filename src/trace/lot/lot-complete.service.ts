@@ -5,6 +5,8 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertCodeValues, assertWorkerNoPresent } from '../../common/master';
 import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
+import { NumberingService } from '../../core/numbering';
+import { lotOqcAutoRequest, openLotOqcRequestWithin, type LotOqcAutoRequest } from '../../core/quality/lot-oqc-auto-request';
 import { PrismaService } from '../../prisma/prisma.service';
 import { COMPLETION_REASON, assertCompletionReason } from './lot-rules';
 import { lotProgress } from './lot-progress';
@@ -43,7 +45,10 @@ export interface LotCompleteContext {
  */
 @Injectable()
 export class LotCompleteService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly numbering: NumberingService,
+  ) {}
 
   async complete(
     lotId: number,
@@ -55,7 +60,11 @@ export class LotCompleteService {
     await assertCodeValues(this.prisma, [
       { field: COMPLETION_REASON, value: body.completionVarianceReasonCode, groupCode: VARIANCE_REASON_GROUP },
     ]);
-    return this.prisma.$transaction((tx) => this.commit(tx, lotId, body, context));
+    // 공장별 품목 OQC 자동 의뢰(사용자 결정 2026-12-21) — 번호는 트랜잭션 «밖»에서 뽑는다(안에서 뽑으면 커넥션을 둘 쥔다).
+    const at = new Date(body.occurredAt);
+    const oqc = await lotOqcAutoRequest(this.prisma, lotId, at);
+    const oqcRequestNo = oqc === null ? null : await this.numbering.next('INSPECTION_REQUEST', null, at.toISOString().slice(0, 10));
+    return this.prisma.$transaction((tx) => this.commit(tx, lotId, body, context, oqc === null || oqcRequestNo === null ? null : { oqc, oqcRequestNo }));
   }
 
   private async commit(
@@ -63,6 +72,7 @@ export class LotCompleteService {
     lotId: number,
     body: LotComplete,
     context: LotCompleteContext,
+    autoOqc: { oqc: LotOqcAutoRequest; oqcRequestNo: string } | null,
   ): Promise<LotView> {
     await lockSourceWorkOrder(tx, lotId);
     const locked = await lockLot(tx, lotId);
@@ -103,6 +113,7 @@ export class LotCompleteService {
       },
       include: { lot_hold: true },
     });
+    if (autoOqc !== null) await openLotOqcRequestWithin(tx, autoOqc.oqc, autoOqc.oqcRequestNo, allocated, new Date());
     if (context.terminalAudit !== undefined) {
       const worker = await tx.worker.findUnique({ where: { worker_no: context.terminalAudit.workerNo },
         select: { worker_id: true } });
