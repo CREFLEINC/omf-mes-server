@@ -4641,6 +4641,152 @@
     }
    }
   },
+  "/quality/item-oqc-settings": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "공장별 품목 OQC 자동 의뢰 지정 목록",
+    "description": "공장 하나의 지정 목록 — 품목 코드 순. 저장한 적 없는 품목은 줄이 없고 꺼짐이다. 켠 (공장, 품목)의 생산 LOT 은 LOT 완료 때 OQC 의뢰가 선다(의뢰를 세우는 동작은 별도 계약). 근거: 사용자 결정 2026-12-21",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장. 계정 데이터 범위 밖이면 403, 없는 공장이면 400"
+     },
+     {
+      "name": "enabled",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "켜짐·꺼짐으로 거른다. 비우면 둘 다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "지정 목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOqcSettingList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "없는 공장 · 없거나 사용 중지된 품목 · 완제품이 아닌 품목",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-04-03 · 또는 계정 데이터 범위 밖 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "공장별 품목 OQC 자동 의뢰 지정 저장",
+    "description": "한 (공장, 품목)을 켜거나 끈다. 완제품 품목만 지정할 수 있다(아니면 400 itemId). 끄면 줄을 지우지 않고 꺼짐으로 남긴다. 이미 선 의뢰는 건드리지 않는다. 근거: 사용자 결정 2026-12-21",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ItemOqcSettingUpdate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "저장됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOqcSetting"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "없는 공장 · 없거나 사용 중지된 품목 · 완제품이 아닌 품목",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-04-03 · 또는 계정 데이터 범위 밖 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/lot-oqc-inspections:lookup": {
    "get": {
     "tags": [
@@ -11968,6 +12114,84 @@
      "round",
      "inspectedAt",
      "lotNo"
+    ]
+   },
+   "ItemOqcSetting": {
+    "type": "object",
+    "description": "공장별 품목 OQC 자동 의뢰 지정 한 줄.",
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "SMHAADTTA25001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "CASE LOWER ASSY"
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "켜짐이면 그 공장에서 이 품목의 생산 LOT 이 완료될 때 OQC 의뢰가 선다."
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "plantId",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "enabled",
+     "updatedAt"
+    ]
+   },
+   "ItemOqcSettingList": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ItemOqcSetting"
+      }
+     }
+    },
+    "required": [
+     "items"
+    ]
+   },
+   "ItemOqcSettingUpdate": {
+    "type": "object",
+    "description": "한 (공장, 품목)의 지정. 값을 모두 보낸다.",
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "plantId",
+     "itemId",
+     "enabled"
     ]
    },
    "LotOqcLookup": {
