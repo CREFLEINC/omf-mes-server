@@ -18,6 +18,7 @@ import { resolveLineDimensions } from '../src/inventory/adjustment/inventory-adj
 import { snapshotOf } from '../src/inventory/count/inventory-count-create.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
+import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
@@ -72,12 +73,14 @@ describe('보충 출고 이동 중 (e2e)', () => {
     await app.close();
   });
 
-  async function switchTo(on: boolean): Promise<void> {
+  /** 옛 스위치를 꺼 둔 행 — 서버가 더는 읽지 않는다(늘 켜짐 · 사용자 결정 2026-12-21). */
+  async function oldSwitchOff(): Promise<void> {
     await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1 } });
     await prisma.operation_policy.create({
-      data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: on, effective_from: new Date('2026-01-01') },
+      data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: false, effective_from: new Date('2026-01-01') },
     });
   }
+
   /** 보충 요청 → 피킹 → 출고 확정. 출고 id 를 낸다. */
   async function ship(item: ItemKey, qty: number, source: Place): Promise<number> {
     await fx.manage(w.PROD.warehouseId, item, source.warehouseId);
@@ -156,8 +159,8 @@ describe('보충 출고 이동 중 (e2e)', () => {
   const inTransitFlag = async (goodsIssueId: number) =>
     (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } })).in_transit;
 
-  it('⭐ 정책을 켠 공장의 자재 창고 → 생산 창고 출고는 생산 창고에 IN_TRANSIT 으로 서고 in_transit 이 켜진다', async () => {
-    await switchTo(true);
+  it('⭐ 자재 창고 → 생산 창고 출고는 옛 정책 행을 꺼 두어도 생산 창고에 IN_TRANSIT 으로 서고 in_transit 이 켜진다(늘 켜짐)', async () => {
+    await oldSwitchOff();
     const id = await ship('X', 30, w.MAT);
     gi.X = id;
 
@@ -167,17 +170,15 @@ describe('보충 출고 이동 중 (e2e)', () => {
     expect(source._sum.on_hand_qty?.toNumber()).toBe(70);
   });
 
-  it('⭐ 정책을 끄면 지금처럼 가용으로 서고 in_transit 은 꺼져 있다', async () => {
-    await switchTo(false);
-    const id = await ship('Y', 20, w.MAT);
+  it('늘 켜짐 전에 확정한 출고는 가용으로 섰고 in_transit 이 꺼져 있다 — 뒤 시험이 그 출고의 수령을 본다', async () => {
+    const id = await beforeAlwaysOn(prisma, w.MAT.warehouseId, () => ship('Y', 20, w.MAT));
     gi.Y = id;
 
     expect(await arrived('Y')).toEqual({ AVAILABLE: 20 });
     expect(await inTransitFlag(id)).toBe(false);
   });
 
-  it('출발이 자재 창고가 아니면 정책을 켜도 이동 중이 아니다', async () => {
-    await switchTo(true);
+  it('출발이 자재 창고가 아니면 이동 중이 아니다', async () => {
     const id = await ship('Z', 10, w.GEN);
 
     expect(await arrived('Z')).toEqual({ AVAILABLE: 10 });
@@ -196,13 +197,12 @@ describe('보충 출고 이동 중 (e2e)', () => {
   });
 
   it('⭐ 덜 받으면 받은 양만 가용으로 서고 나머지는 이동 중에 남는다', async () => {
-    await switchTo(true);
     await receive(await ship('X', 30, w.MAT), (qty) => qty - 5);
 
     expect(await arrived('X')).toEqual({ IN_TRANSIT: 5, AVAILABLE: 55 });
   });
 
-  it('이동 중이 아닌 출고의 수령은 재고를 옮기지 않고 기록만 한다', async () => {
+  it('늘 켜짐 전에 확정한 출고(이동 중 아님)의 수령은 재고를 옮기지 않고 기록만 한다', async () => {
     const receipt = await receive(gi.Y);
     rc.Y = receipt.shopfloorReceiptId;
 
@@ -212,7 +212,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
   });
 
   it('이동 중 수량이 받은 양보다 모자라면 400 NEGATIVE_BALANCE 이고 아무것도 옮기지 않는다', async () => {
-    await switchTo(true);
     const id = await ship('Z', 10, w.MAT);
     // 다른 길(분실 처리 등)이 이동 중 재고를 먼저 뺀 상황 — 원장으로만 뺀다.
     const [line] = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: id }, include: { inventory_transaction_line: true } });
@@ -249,7 +248,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
       expect(await arrived('X')).toEqual({ IN_TRANSIT: 5, AVAILABLE: 55 });
     });
 
-    it('이동 중이 아닌 출고의 수령을 취소하면 전표만 취소되고 재고는 그대로다', async () => {
+    it('늘 켜짐 전에 확정한 출고(이동 중 아님)의 수령을 취소하면 전표만 취소되고 재고는 그대로다', async () => {
       await cancel(rc.Y);
 
       expect(await arrived('Y')).toEqual({ AVAILABLE: 20 });
@@ -257,7 +256,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     });
 
     it('⭐ 받은 LOT 이 수령 뒤 수령 위치에서 빠졌으면 409 STATE_LOCKED 이고 메시지에 LOT 번호가 있다', async () => {
-      await switchTo(true);
       const receipt = await receive(await ship('Y', 10, w.MAT));
       const [line] = await prisma.shopfloor_receipt_line.findMany({
         where: { shopfloor_receipt_id: receipt.shopfloorReceiptId }, include: { lot: true, inventory_transaction_line: true },
@@ -279,7 +277,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     });
 
     it('버전이 다르면 409 저장 충돌이고 이미 취소한 수령은 409 STATE_LOCKED 다', async () => {
-      await switchTo(true);
       const receipt = await receive(await ship('Z', 5, w.MAT));
       const stale = await versionOf(receipt.shopfloorReceiptId);
       await prisma.shopfloor_receipt.update({ where: { shopfloor_receipt_id: receipt.shopfloorReceiptId }, data: { version_no: { increment: 1 } } });
@@ -292,7 +289,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
 
   describe('출고 취소', () => {
     it('⭐ 받기 전 이동 중 출고를 취소하면 이동 중에서 빠져 자재 창고로 돌아간다', async () => {
-      await switchTo(true);
       const before = { moving: await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT'), source: await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE') };
       const id = await ship('Y', 6, w.MAT);
       expect(await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT')).toBe(before.moving + 6);
@@ -304,7 +300,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     });
 
     it('⭐ 받은 이동 중 출고는 취소를 요청할 수 없고 수령을 취소하면 다시 취소할 수 있다', async () => {
-      await switchTo(true);
       const source = await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE');
       const id = await ship('Y', 4, w.MAT);
       const receipt = await receive(id);
@@ -330,7 +325,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     const pendingPutaway = async (item: ItemKey) => prisma.putaway_task.findMany({ where: { item_id: fx.items[item], status_code: 'PENDING' } });
     /** 10 을 보내 4 만 받는다 — 적치 대기에 가용 4 · 이동 중 6 이 함께 선다. */
     async function partlyReceived(item: ItemKey): Promise<void> {
-      await switchTo(true);
       await fx.stock(w.MAT, item, 100);
       await receive(await ship(item, 10, w.MAT), () => 4);
       expect([await staged(item, 'AVAILABLE'), await staged(item, 'IN_TRANSIT')]).toEqual([4, 6]);
@@ -369,7 +363,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     });
 
     it('⭐ W/O 마감 채움은 같은 LOT 의 이동 중 행을 깎지 않고 가용 행에서 채운다', async () => {
-      await switchTo(true);
       await fx.stock(w.MAT, 'Y', 100);
       const issued = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: await ship('Y', 10, w.MAT) } });
       const held = await prisma.inventory_balance.aggregate({
@@ -397,7 +390,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
       })).filter((row) => !(row._sum.on_hand_qty?.isZero() ?? true));
 
     it('⭐ 개시 장부 · 줄 화면의 지금 장부 · 반영 직전 장부 확인 · 실사 조정 차원이 모두 이동 중을 뺀다', async () => {
-      await switchTo(true);
       await fx.stock(w.MAT, 'X', 100);
       await receive(await ship('X', 10, w.MAT), () => 4);
       const stocked = new Map((await book(false)).map((row) => [dimOf(row), row._sum.on_hand_qty?.toNumber()]));
@@ -451,7 +443,6 @@ describe('보충 출고 이동 중 (e2e)', () => {
     };
 
     it('⭐ 요청 → 이동 중 출고 → 일부 수령 동안 진행 중 보충은 받지 않은 양만큼 남는다', async () => {
-      await switchTo(true);
       await fx.stock(w.MAT, 'Z', 100);
       await fx.manage(w.PROD.warehouseId, 'Z', w.MAT.warehouseId);
       const before = (await inProgress('Z')) as number;

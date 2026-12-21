@@ -14,6 +14,7 @@ import { InventoryPostingService } from '../src/core/inventory-posting';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
+import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
@@ -77,14 +78,6 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     await app.close();
   });
 
-  const switchTo = async (on: boolean) => {
-    await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1, policy_code: 'REPLENISHMENT_IN_TRANSIT' } });
-    if (on) {
-      await prisma.operation_policy.create({
-        data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: true, effective_from: new Date('2026-01-01') },
-      });
-    }
-  };
   /**
    * 원장에 바로 적는 증감 — 시작 재고(도착만) · W/O 출고와 재고 조정(출발만). 출발이면 그 창고 · 품목의 가용 LOT 에서 뺀다.
    */
@@ -174,7 +167,6 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
    * 다 되돌린 이동 중 출고. 자재 창고가 아닌 창고에서 보낸 출고 · 생산 창고에서 자재 창고가 아닌 창고로 보낸 이동은 세지 않는다(Y · X).
    */
   async function story(): Promise<void> {
-    await switchTo(true);
     await receive(await ship('X', 10), 8);
     await ship('X', 5, today);
     await giveBack('X', 3, 3);
@@ -185,9 +177,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     await receive(await ship('Z', 3), 3);
     await giveBack('Z', 2);
     lostLine = { goodsIssueId: await ship('W', 6, today) };
-    await switchTo(false);
-    await ship('V', 5, DAY, w.MAT2);
-    await switchTo(true);
+    await beforeAlwaysOn(prisma, w.MAT2.warehouseId, () => ship('V', 5, DAY, w.MAT2));
     await settle(await ship('V', 2, DAY, w.MAT2), 'RETURN_TO_SENDER', 2);
   }
 

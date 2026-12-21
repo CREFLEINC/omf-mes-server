@@ -95,13 +95,12 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     await app.close();
   });
 
-  const switchTo = async (on: boolean) => {
+  /** 옛 스위치를 꺼 둔 행 — 서버가 더는 읽지 않는다(늘 켜짐 · 사용자 결정 2026-12-21). */
+  const oldSwitchOff = async () => {
     await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1, policy_code: 'REPLENISHMENT_IN_TRANSIT' } });
-    if (on) {
-      await prisma.operation_policy.create({
-        data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: true, effective_from: new Date('2026-01-01') },
-      });
-    }
+    await prisma.operation_policy.create({
+      data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: false, effective_from: new Date('2026-01-01') },
+    });
   };
   /** 원장 거래의 재고이동 송신이 있는가. */
   const queued = async (ledgerLineId: bigint | null) => {
@@ -204,20 +203,18 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
   const sorted = (ids: bigint[]) => [...ids].sort((a, b) => (a < b ? -1 : 1));
 
   describe('출고 · 반출 때 재고이동 송신', () => {
-    it('⭐ 이동 중 출고와 그 취소는 넣지 않고, 스위치를 켜기 전 출고는 지금처럼 넣는다', async () => {
-      await switchTo(true);
+    it('⭐ 이동 중 출고와 그 취소는 넣지 않는다 — 옛 스위치를 꺼 두어도 같다(늘 켜짐)', async () => {
       const moving = await ship('X', 2);
       expect(await queued(await issueLedger(moving))).toBe(0);
       await cancelIssue(moving);
       expect(await prisma.integration_message.count({ where: { message_key: { startsWith: `${IF_MAT_MOVE}:` }, target_id: { in: await reversalIds(moving) } } })).toBe(0);
 
-      await switchTo(false);
-      const old = await ship('X', 1);
-      expect(await queued(await issueLedger(old))).toBe(1);
-      await switchTo(true);
+      await oldSwitchOff();
+      const still = await ship('X', 1);
+      expect(await queued(await issueLedger(still))).toBe(0);
     });
 
-    it('⭐ 스위치를 켠 공장의 자재 ↔ 생산 반출은 넣지 않고, 일반 재고 이동 · 스위치 끈 공장 반출은 넣는다', async () => {
+    it('⭐ 자재 ↔ 생산 반출은 넣지 않고 일반 재고 이동은 넣는다 — 옛 스위치를 꺼 두어도 같다(늘 켜짐)', async () => {
       const back = await transfer(w.PROD, w.MAT, 'Y', 2);
       expect(await queued((await transferLine(back.lineId)).issue_transaction_line_id)).toBe(0);
       const general = await transfer(w.GEN, w.PROD, 'Z', 2);
@@ -225,10 +222,9 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       expect((await prisma.stock_transfer.findMany({ where: { stock_transfer_id: { in: [back.id, general.id] } }, orderBy: { stock_transfer_id: 'asc' } }))
         .map((row) => row.erp_move_daily)).toEqual([true, false]);
 
-      await switchTo(false);
-      const before = await transfer(w.PROD, w.MAT, 'Y', 1);
-      expect(await queued((await transferLine(before.lineId)).issue_transaction_line_id)).toBe(1);
-      await switchTo(true);
+      await oldSwitchOff();
+      const still = await transfer(w.PROD, w.MAT, 'Y', 1);
+      expect(await queued((await transferLine(still.lineId)).issue_transaction_line_id)).toBe(0);
     });
   });
 
@@ -249,10 +245,9 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       const back = await transfer(w.PROD, w.MAT, 'Y', 3);
       await arrive(back.id, back.lineId, 3);
       found.back = (await transferLine(back.lineId)).receipt_transaction_line_id as bigint;
-      // 반출 때 이미 보낸 이동(스위치 끈 때 반출)은 도착해도 묶지 않는다.
-      await switchTo(false);
+      // 반출 때 이미 보낸 이동(늘 켜짐 전 반출 — 하루 합산 표시가 없다)은 도착해도 묶지 않는다.
       const sent = await transfer(w.PROD, w.MAT, 'Y', 1);
-      await switchTo(true);
+      await prisma.stock_transfer.update({ where: { stock_transfer_id: sent.id }, data: { erp_move_daily: false } });
       await arrive(sent.id, sent.lineId, 1);
       const general = await transfer(w.GEN, w.PROD, 'Z', 1);
       await arrive(general.id, general.lineId, 1);

@@ -17,6 +17,7 @@ import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
+import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
@@ -65,9 +66,6 @@ describe('이동 중 목록 (e2e)', () => {
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.createMany({ data: ['W-01-07', 'M-01-10', 'W-CO-09'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
-    await prisma.operation_policy.create({
-      data: { policy_code: 'REPLENISHMENT_IN_TRANSIT', plant_id: fx.ids.p1, value_boolean: true, effective_from: new Date('2026-01-01') },
-    });
     // 파손·분실은 재고 조정과 같은 결재선(공통본)이다 — 승인은 상속한 사용자가 한다.
     lossRouteId = await seedRoute(prisma, 'INVENTORY_ADJUSTMENT', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(w.MAT, item, 100);
@@ -219,10 +217,8 @@ describe('이동 중 목록 (e2e)', () => {
     await prisma.in_transit_resolution.deleteMany({ where: { reason: PREFIX } });
   });
 
-  it('정책을 켜기 전 출고(이동 중 아님)는 싣지 않는다', async () => {
-    await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: false } });
-    const id = await ship('X', 2);
-    await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: true } });
+  it('늘 켜짐 전에 확정한 출고(이동 중 아님)는 싣지 않는다', async () => {
+    const id = await beforeAlwaysOn(prisma, w.MAT.warehouseId, () => ship('X', 2));
 
     expect((await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: id } })).in_transit).toBe(false);
     expect(await lineOf(id)).toEqual([]);
@@ -351,9 +347,7 @@ describe('이동 중 목록 (e2e)', () => {
       await resolve({ ...body, qty: 1, versionNo: body.versionNo + 1 }, 409);
       await resolve({ ...body, documentLineId: 2 ** 40 }, 404);
 
-      await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: false } });
-      const old = await ship('Z', 1);
-      await prisma.operation_policy.updateMany({ where: { plant_id: fx.ids.p1 }, data: { value_boolean: true } });
+      const old = await beforeAlwaysOn(prisma, w.MAT.warehouseId, () => ship('Z', 1));
       const oldLine = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: old } });
       const oldIssue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: old } });
       expect((await resolve({ ...body, qty: 1, documentLineId: Number(oldLine.goods_issue_line_id), versionNo: oldIssue.version_no }, 400)).body.errors[0])
