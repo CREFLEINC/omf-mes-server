@@ -70,6 +70,12 @@ export class IntegrationMessageController {
     return this.messages.sendContent(messageId);
   }
 
+  @Get(':integrationMessageId/move-receipts')
+  @Contract('GET /integration/messages/{integrationMessageId}/move-receipts')
+  moveReceipts(@Param('integrationMessageId', ParseIntPipe) messageId: number): Promise<unknown> {
+    return this.messages.moveReceipts(messageId);
+  }
+
   @Post(':integrationMessageId\\:retry')
   @Contract('POST /integration/messages/{integrationMessageId}:retry')
   @HttpCode(HttpStatus.OK)
