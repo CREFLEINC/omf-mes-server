@@ -18762,6 +18762,8 @@
      "reconcileTarget",
      "trackingSystem",
      "blockers",
+     "issueCancelPendingLotNos",
+     "returnNotReceivedLotNos",
      "productionLots",
      "materials",
      "lots",
@@ -18828,6 +18830,20 @@
         "WIP_INPUT_SHORTAGE"
        ],
        "x-no-code-key": "서버 상수"
+      }
+     },
+     "issueCancelPendingLotNos": {
+      "type": "array",
+      "description": "blockers 의 ISSUE_CANCEL_PENDING 에 걸린 LOT 번호(:finalize 409 meta.reasons 와 같은 값) — 그 사유가 없으면 빈 배열",
+      "items": {
+       "type": "string"
+      }
+     },
+     "returnNotReceivedLotNos": {
+      "type": "array",
+      "description": "blockers 의 RETURN_NOT_RECEIVED 에 걸린 LOT 번호(:finalize 409 meta.reasons 와 같은 값) — 그 사유가 없으면 빈 배열",
+      "items": {
+       "type": "string"
       }
      },
      "productionLots": {
