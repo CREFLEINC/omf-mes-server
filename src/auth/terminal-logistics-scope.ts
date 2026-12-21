@@ -74,6 +74,7 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/inbound-receipts:split': ['MOBILE'],
   'POST /logistics/inbound-receipts:per-line': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick': ['MOBILE'],
+  'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['MOBILE'],
   // 생산창고 출고(피처 021 · M-01-16) — 통째 지시서 LOT 집기·집기 취소. 지시서는 단말 공장의 것만.
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['MOBILE'],
@@ -241,6 +242,7 @@ export async function assertTerminalLogisticsScope(
       if (b.normal === undefined && b.excess === undefined) throw denied();
       break;
     case 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick':
+    case 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots':
       await Promise.all([pickOrder(p.pickingOrderId)]);
       await check(await prisma.picking_line.findFirst({ where: { picking_line_id: id(p.pickingLineId), picking_order_id: id(p.pickingOrderId) }, select: { picking_line_id: true } })); break;
     case 'POST /logistics/putaway-tasks/{putawayTaskId}:complete':

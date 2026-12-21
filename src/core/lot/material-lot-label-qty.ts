@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
 
+import { TRANSITIONS } from '../document-state/transitions';
 import { SPLIT_RELATION } from './lot-genealogy';
-import { MATERIAL_SPLIT_SOURCES } from './lot-source';
+import { MATERIAL_SPLIT_SOURCES, PICKING_SPLIT_SOURCE } from './lot-source';
 
 /**
  * 자재 LOT 라벨 수량(피처 019 · omf-all-around#367 · 2026-11-28 사용자 결정) — LOT `l` 에 거는 SQL 식.
@@ -92,4 +93,22 @@ export async function materialLabelQtyChangedLotIds(
     SELECT l.lot_id FROM trace.lot l
      WHERE l.lot_id = ANY(${[...new Set(lotIds)]}::bigint[]) AND ${labelQtyChangedSql('l', Prisma.sql`'MATERIAL_LOT_LABEL'`)}`;
   return new Set(rows.map((row) => row.lot_id));
+}
+
+/** 피킹 소포장을 원래 LOT 으로 되돌린(합친) 생애 전이 — `:unpick-lots`(사용자 결정 2026-12-21). */
+export const PICKING_SPLIT_MERGED = TRANSITIONS['trace.lot.lifecycle_status_code']['picking-split-merged'];
+
+/**
+ * 「되돌린 소포장」 표시 — LOT `l` 에서 마지막 라벨(`lastLabelAt`) «전에» 떼어 냈다가 그 «뒤에» 되돌린 소포장이 있다.
+ * 그 라벨은 소포장 몫을 뺀 수량을 적었으니 되돌린 뒤엔 실물보다 적다. 라벨 «뒤에» 떼어 낸 소포장을 되돌리면 라벨 숫자가
+ * 다시 맞으므로 들지 않는다.
+ */
+export function mergedSinceLabelSql(lotAlias: string, lastLabelAt: Prisma.Sql): Prisma.Sql {
+  const l = Prisma.raw(lotAlias);
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM trace.lot c
+      JOIN trace.lot_lifecycle_history h ON h.lot_id = c.lot_id AND h.transition_code = ${PICKING_SPLIT_MERGED.transitionCode}
+      JOIN trace.lot_relation r ON r.target_lot_id = c.lot_id AND r.relation_type_code = ${SPLIT_RELATION}
+     WHERE c.parent_lot_id = ${l}.lot_id AND c.source_type_code = ${PICKING_SPLIT_SOURCE} AND c.lifecycle_status_code = ${PICKING_SPLIT_MERGED.to}
+       AND COALESCE(r.occurred_at, c.created_at) < ${lastLabelAt} AND h.changed_at > ${lastLabelAt})`;
 }

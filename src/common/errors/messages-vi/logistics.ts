@@ -174,6 +174,14 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'Gói nhỏ chỉ xuất kho được nguyên gói. Hãy để số lượng xuất bằng số lượng của gói nhỏ ({0}).',
   '이 자재는 소포장으로 나눠 두었습니다. 소포장에 붙은 라벨을 스캔하세요.':
     'Vật tư này đã được chia thành gói nhỏ. Hãy quét nhãn dán trên gói nhỏ.',
+  // 소포장 빼기(사용자 결정 2026-12-21) — 잘못 집은 것을 출고 전에 바로잡는다
+  '이 줄에서 집은 자재가 아닙니다. 라벨을 다시 확인하세요.': 'Đây không phải vật tư đã lấy ở dòng này. Hãy kiểm tra lại nhãn.',
+  '이미 출고한 자재는 뺄 수 없습니다.': 'Vật tư đã xuất kho thì không bỏ ra được.',
+  '확정 전 출고에 들어 있는 자재는 뺄 수 없습니다. 그 출고에서 먼저 지우세요.':
+    'Vật tư đang nằm trong phiếu xuất kho chưa xác nhận thì không bỏ ra được. Hãy xóa khỏi phiếu xuất kho đó trước.',
+  '생산 창고 W/O 출고 지시서는 집기 취소로 빼세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy bỏ ra bằng hủy lấy.',
+  '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.':
+    'Vật tư đã chia thành gói nhỏ thì không giảm số lượng được. Hãy dùng chức năng bỏ gói nhỏ.',
   '이 판정은 이미 폐기 요청했습니다. 결재함에서 진행 상황을 확인하세요.': 'Đã yêu cầu hủy hàng cho đánh giá này rồi. Hãy xem tiến trình ở hộp phê duyệt.',
 
   // 생산창고 입고(M-01-09)

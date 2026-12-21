@@ -48,6 +48,8 @@ const SHARED = 'common/master/worker-no.ts';
 /** **형식만 본다** — `mdm.worker` 를 조회하지 않는다. */
 const PRESENCE_ONLY = [
   'logistics/picking/picking-pick.service.ts',
+  // 소포장 빼기(사용자 결정 2026-12-21) — `:pick` 과 같은 PDA 쓰기라 같은 판정이다.
+  'logistics/picking/picking-unpick-lots.service.ts',
   'logistics/shopfloor-receipt/shopfloor-receipt.service.ts',
   // 반납(피처 019)은 단말 범위(`terminal-material-return-scope.ts`)가 작업자를 찾아 심는다 — 서비스가 사번을 따로 보지 않는다.
   'trace/lot/lot-complete.service.ts',
