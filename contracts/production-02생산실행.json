@@ -17368,7 +17368,7 @@
       "type": "string",
       "example": "MATERIAL_SHORTAGE",
       "x-code-key": "CD-WORK-ORDER-COMPLETION-VARIANCE-REASON",
-      "description": "W/O 마감 시의 미달·초과 사유. 값 목록은 GET /mdm/code-values?codeGroupCode=WORK_ORDER_COMPLETION_VARIANCE_REASON 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+      "description": "W/O 마감 시의 미달·초과 사유 — 정상 마감은 비운다. 마감 전에는 가장 최근 LOT 미달 완료의 사유가 들어 있어 마감 창이 기본값으로 쓴다. LOT 마다의 미달 사유는 LOT 의 completionVarianceReasonCode 에 남는다(결함 14 · 사용자 결정 2026-12-21). 값 목록은 GET /mdm/code-values?codeGroupCode=WORK_ORDER_COMPLETION_VARIANCE_REASON 로 받는다(공유계약 G-32). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
      },
      "closedAt": {
       "type": "string",

@@ -201,27 +201,33 @@ export async function lockLots(tx: Tx, lotIds: readonly bigint[]): Promise<void>
 
 /**
  * 이미 완료된 LOT 의 재판정 — 정정 뒤 현재 배분으로 다시 본다. 미달·초과 판정 자체는 조회가 현재 배분으로 내므로 바로 바뀐다.
- * 완료를 푸는 것은 둘이다: 배분이 0 이 됐거나(그대로 두면 마감이 폐번해 「완료된 폐번 LOT」이 남는다), 미달이 됐는데 W/O 에
+ * 완료를 푸는 것은 둘이다: 배분이 0 이 됐거나(그대로 두면 마감이 폐번해 「완료된 폐번 LOT」이 남는다), 미달이 됐는데 그 LOT 에
  * 미달 사유가 없을 때(`:complete` 는 미달이면 사유를 받는다) — POP 에서 다시 완료하며 사유를 고른다.
  */
-export async function rejudgeCompletedLots(tx: Tx, workOrderId: bigint, lotIds: readonly bigint[], appUserId: number | undefined): Promise<void> {
+export async function rejudgeCompletedLots(tx: Tx, lotIds: readonly bigint[], appUserId: number | undefined): Promise<void> {
   if (lotIds.length === 0) return;
   const completed = await tx.lot.findMany({
     where: { lot_id: { in: [...lotIds] }, completed_at: { not: null } },
-    select: { lot_id: true, initial_qty: true },
+    select: { lot_id: true, initial_qty: true, completion_variance_reason_code: true },
   });
   if (completed.length === 0) return;
   const live = await liveAllocatedQty(tx, completed.map((lot) => lot.lot_id));
-  const workOrder = await tx.work_order.findUniqueOrThrow({
-    where: { work_order_id: workOrderId }, select: { completion_variance_reason_code: true },
-  });
+  const qtyOf = (lotId: bigint) => live.get(lotId) ?? new Prisma.Decimal(0);
+  // 미달 사유는 그 LOT 의 칸으로 본다 — W/O 칸은 다른 LOT 의 사유일 수 있다(결함 14).
   const reopen = completed.filter((lot) => {
-    const qty = live.get(lot.lot_id) ?? new Prisma.Decimal(0);
-    return qty.isZero() || (qty.lessThan(lot.initial_qty) && workOrder.completion_variance_reason_code === null);
+    const qty = qtyOf(lot.lot_id);
+    return qty.isZero() || (qty.lessThan(lot.initial_qty) && lot.completion_variance_reason_code === null);
   });
-  if (reopen.length === 0) return;
-  await tx.lot.updateMany({
-    where: { lot_id: { in: reopen.map((lot) => lot.lot_id) } },
-    data: { completed_at: null, updated_by: appUserId ?? null, version_no: { increment: 1 } },
-  });
+  // 정정으로 계획 수량을 채운 LOT 은 더는 미달이 아니다 — 사유를 지운다.
+  const filled = completed.filter((lot) => lot.completion_variance_reason_code !== null && qtyOf(lot.lot_id).greaterThanOrEqualTo(lot.initial_qty));
+  const data = { updated_by: appUserId ?? null, version_no: { increment: 1 } };
+  if (reopen.length > 0) {
+    await tx.lot.updateMany({
+      where: { lot_id: { in: reopen.map((lot) => lot.lot_id) } },
+      data: { ...data, completed_at: null, completion_variance_reason_code: null },
+    });
+  }
+  if (filled.length > 0) {
+    await tx.lot.updateMany({ where: { lot_id: { in: filled.map((lot) => lot.lot_id) } }, data: { ...data, completion_variance_reason_code: null } });
+  }
 }
