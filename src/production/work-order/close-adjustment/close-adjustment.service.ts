@@ -22,7 +22,7 @@ import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
 import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
-import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
+import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests, transferBlockedByLot } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';
 import { LotReturnDestination, LotReturnPlan, assertReturnStillInProcess, judgeLotReturn, receiveReturnedLot } from './close-adjustment-lot-return';
@@ -285,6 +285,7 @@ export class CloseAdjustmentService {
       return judged;
     }
     if (body.kind === ADJUSTMENT_KIND.TRANSFER) {
+      if ((await transferBlockedByLot(db, [lot.lot_id])).size > 0) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.BLOCKED));
       // LOT 하나는 한 번에 한 곳으로만 — 살아 있는 넘김이 있으면 보낸 넘김이 0 보다 크다.
       if (issued.tally.transferredOut.greaterThan(0)) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
       const left = nonNegative(remainingQty(issued.tally).minus(reserved));
