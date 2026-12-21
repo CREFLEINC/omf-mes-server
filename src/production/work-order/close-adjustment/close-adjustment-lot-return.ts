@@ -7,7 +7,8 @@ import { PRODUCTION_LOT_TYPE, WORK_ORDER_LOT_SOURCE } from '../../../core/lot';
 import { postReceipt } from '../../../logistics/goods-receipt/receipt-posting';
 import { inProcessInputLines } from '../in-process-inputs';
 import type { IssuedLot, IssuedLotRow } from '../issued-lots';
-import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES } from './close-adjustment-rules';
+import { ADJUSTMENT_MESSAGES, lotReturnableQty } from './close-adjustment-rules';
+import type { LotTally } from './close-adjustment-rules';
 import { CLOSE_ADJUSTMENT_DOCUMENT } from './close-adjustment.constants';
 
 type Db = Prisma.TransactionClient;
@@ -29,17 +30,16 @@ export interface LotReturnPlan {
 interface ReturnLot { lot_id: bigint; item_id: bigint; uom_id: bigint; lot_type_code: string; status_code: string; source_type_code: string; source_id: bigint }
 
 /**
- * 남은 생산 LOT 되돌림 판정(사용자 결정 2026-12-09) — 이 W/O 가 재공에서 바로 투입받은 생산 LOT 만, 투입받은 양에서 이미 되돌린
- * 양을 뺀 만큼까지. 되돌린 양은 실제 소모에서 빠지고 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다. 도착지가 창고면 그 W/O 의
- * 생산품 입고 위치로 제품 입고까지 한다 — 창고에 들어가는 길은 늘 입고 전표다.
+ * 남은 생산 LOT 되돌림 판정(사용자 결정 2026-12-09) — 이 W/O 가 재공에서 바로 투입받았거나 넘겨받은 생산 LOT 만(2026-12-21),
+ * `lotReturnableQty` 까지. 되돌린 양은 실제 소모에서 빠지고 재고는 그 LOT 을 만든 W/O 의 재공 위치로 돌아간다. 도착지가 창고면
+ * 그 W/O 의 생산품 입고 위치로 제품 입고까지 한다 — 창고에 들어가는 길은 늘 입고 전표다. `held` = 그 W/O 의 그 LOT 셈(issued-lots).
  */
-export async function judgeLotReturn(db: Db, workOrderId: bigint, lot: ReturnLot, qty: Prisma.Decimal, destination: LotReturnDestination): Promise<LotReturnPlan> {
+export async function judgeLotReturn(
+  db: Db, workOrderId: bigint, lot: ReturnLot, qty: Prisma.Decimal, destination: LotReturnDestination, held: LotTally | undefined,
+): Promise<LotReturnPlan> {
   if (lot.lot_type_code !== PRODUCTION_LOT_TYPE) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_PRODUCTION_LOT));
-  const [inputs, returned, source] = await Promise.all([
+  const [inputs, source] = await Promise.all([
     inProcessInputLines(db, workOrderId),
-    db.work_order_close_adjustment.aggregate({
-      where: { work_order_id: workOrderId, lot_id: lot.lot_id, kind_code: ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN, cancelled_at: null }, _sum: { qty: true },
-    }),
     lot.source_type_code !== WORK_ORDER_LOT_SOURCE ? null : db.work_order.findUnique({
       where: { work_order_id: lot.source_id },
       select: {
@@ -53,8 +53,10 @@ export async function judgeLotReturn(db: Db, workOrderId: bigint, lot: ReturnLot
   const input = inputs.filter((row) => row.lotId === lot.lot_id).reduce((sum, row) => sum.plus(row.qty), ZERO);
   const place = source?.in_process_location ?? null;
   const plant = place?.warehouse.plant ?? null;
-  if (input.isZero() || place === null || plant === null) throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_IN_PROCESS_INPUT));
-  const available = input.minus(returned._sum.qty ?? ZERO);
+  if (held === undefined || input.plus(held.transferredIn).isZero() || place === null || plant === null) {
+    throw one(field('lotId', ERROR_CODE.INVALID, ADJUSTMENT_MESSAGES.NOT_IN_PROCESS_INPUT));
+  }
+  const available = lotReturnableQty(input, held);
   if (qty.greaterThan(available)) {
     throw new ConflictException('user', ADJUSTMENT_MESSAGES.returnExceeded(available.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: available.toNumber() } });
   }
@@ -103,8 +105,8 @@ export type ProductionReturnFields = Pick<IssuedLotRow, 'returnWarehouse' | 'pro
 const OPEN_WORK_ORDER = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
 
 /**
- * 이 W/O 가 재공에서 바로 투입받은 생산 LOT 마다 되돌림 칸 — `judgeLotReturn` 과 같은 셈이다.
- * - `productionLotReturnableQty` = 재공에서 투입받은 양 − 이미 되돌린 양(등록 상한).
+ * 이 W/O 가 재공에서 바로 투입받았거나 넘겨받은 생산 LOT 마다 되돌림 칸 — `judgeLotReturn` 과 같은 셈이다.
+ * - `productionLotReturnableQty` = `lotReturnableQty`(등록 상한).
  * - `returnWarehouse` = 그 LOT 을 만든 W/O 의 생산품 입고 창고 — 만든 W/O 에 재공 위치와 생산품 입고 위치가 있을 때만(창고 되돌림 조건).
  * - `returnDestinationDefault` = 같은 공장에 그 품목을 BOM 자재로 쓰는 다른 W/O(배포·진행·중단 · 최종 마감 전 · 연동 아님)가 있으면
  *   재공(다음 W/O 가 바로 꺼내 쓴다), 없으면 원래 창고. 창고로 못 넣는 LOT 은 늘 재공이다.
@@ -113,15 +115,12 @@ export async function productionReturnByLot(db: Db, workOrderId: bigint, lots: r
   const result = new Map<bigint, ProductionReturnFields>();
   const production = lots.filter((lot) => lot.lotTypeCode === PRODUCTION_LOT_TYPE);
   if (production.length === 0) return result;
-  const [inputs, returned, plant] = await Promise.all([
+  const [inputs, plant] = await Promise.all([
     inProcessInputLines(db, workOrderId),
-    db.work_order_close_adjustment.groupBy({
-      by: ['lot_id'], where: { work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN, cancelled_at: null }, _sum: { qty: true },
-    }),
     db.work_order.findUnique({ where: { work_order_id: workOrderId }, select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } } }),
   ]);
   const inputOf = (lotId: bigint) => inputs.filter((row) => row.lotId === lotId).reduce((sum, row) => sum.plus(row.qty), ZERO);
-  const mine = production.filter((lot) => inputOf(lot.lotId).greaterThan(0));
+  const mine = production.filter((lot) => inputOf(lot.lotId).plus(lot.tally.transferredIn).greaterThan(0));
   if (mine.length === 0) return result;
   const sources = await db.lot.findMany({
     where: { lot_id: { in: mine.map((lot) => lot.lotId) } }, select: { lot_id: true, source_id: true, source_type_code: true },
@@ -148,9 +147,8 @@ export async function productionReturnByLot(db: Db, workOrderId: bigint, lots: r
   for (const lot of mine) {
     const source = sources.find((row) => row.lot_id === lot.lotId);
     const warehouse = source === undefined ? null : makers.get(source.source_id) ?? null;
-    const back = returned.find((row) => row.lot_id === lot.lotId)?._sum.qty ?? ZERO;
     result.set(lot.lotId, {
-      productionLotReturnableQty: Prisma.Decimal.max(inputOf(lot.lotId).minus(back), ZERO).toNumber(),
+      productionLotReturnableQty: lotReturnableQty(inputOf(lot.lotId), lot.tally).toNumber(),
       returnDestinationDefault: warehouse === null || wanted.has(lot.itemId) ? 'IN_PROCESS' : 'WAREHOUSE',
       ...(warehouse === null ? {} : {
         returnWarehouse: { warehouseId: Number(warehouse.warehouse_id), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
