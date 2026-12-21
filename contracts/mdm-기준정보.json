@@ -19571,6 +19571,52 @@
       "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
      }
     }
+   },
+   "post": {
+    "tags": ["mdm"],
+    "summary": "품목-생산라인 연결 등록",
+    "description": "라인은 그 공장의 것이어야 한다(400 productionLineId INVALID). 없는 품목은 400 itemId INVALID. 같은 공장·품목·라인이 있으면 400 UNIQUE_VIOLATION. isDefault=true 면 같은 공장·품목의 앞 기본을 내린다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+    "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLineCreate" } } } },
+    "security": [{ "omfSession": [] }],
+    "responses": {
+     "201": { "description": "등록됨", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLine" } } } },
+     "400": { "description": "검증 실패", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+     },
+     "403": { "description": "권한 없음. 근거: W-05-12", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } }
+    }
+   }
+  },
+  "/mdm/item-production-lines/{itemProductionLineId}": {
+   "put": {
+    "tags": ["mdm"],
+    "summary": "품목-생산라인 연결 수정",
+    "description": "생략 = 유지. 공장·품목은 바꾸지 않는다. 삭제 대신 isActive=false. 기본으로 두면 같은 공장·품목의 앞 기본을 내린다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "parameters": [
+     { "$ref": "#/components/parameters/IdempotencyKey" },
+     { "$ref": "#/components/parameters/IfMatchVersion" },
+     { "name": "itemProductionLineId", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" }, "description": "연결 식별자" }
+    ],
+    "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLineUpdate" } } } },
+    "security": [{ "omfSession": [] }],
+    "responses": {
+     "200": {
+      "description": "수정됨",
+      "headers": { "ETag": { "description": "낙관적 잠금 토큰 — 이 행의 version_no", "schema": { "type": "string" } } },
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ItemProductionLine" } } }
+     },
+     "400": { "description": "검증 실패", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+     },
+     "403": { "description": "권한 없음. 근거: W-05-12", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+     "404": { "description": "없는 연결", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+     "409": { "description": "낙관적 잠금 충돌", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConflictResponse" } } } }
+    }
    }
   },
   "/mdm/supplier-item-defaults": {
@@ -32376,6 +32422,30 @@
      "isActive": { "type": "boolean" },
      "remarks": { "type": ["string", "null"], "description": "비고" },
      "versionNo": { "type": "integer", "description": "행마다 수정하므로 목록에서 바로 If-Match 를 만들 수 있게 싣는다" }
+    }
+   },
+   "ItemProductionLineCreate": {
+    "type": "object",
+    "description": "isDefault=true 면 같은 공장·품목의 앞 기본을 내린다. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "required": ["plantId", "itemId", "productionLineId"],
+    "properties": {
+     "plantId": { "type": "integer", "format": "int64", "description": "공장" },
+     "itemId": { "type": "integer", "format": "int64", "description": "품목" },
+     "productionLineId": { "type": "integer", "format": "int64", "description": "생산라인 — 그 공장의 것" },
+     "isDefault": { "type": "boolean", "default": false },
+     "priorityNo": { "type": "integer", "minimum": 0, "default": 100 },
+     "remarks": { "type": ["string", "null"], "description": "비고" }
+    }
+   },
+   "ItemProductionLineUpdate": {
+    "type": "object",
+    "description": "생략 = 유지. 공장·품목은 바꾸지 않는다. 사용 중지는 isActive=false. 근거: 클라이언트 요청 item-production-line-link · 사용자 결정 2026-12-21 · W-05-12 「생산 품목」 탭",
+    "properties": {
+     "productionLineId": { "type": "integer", "format": "int64", "description": "생산라인 — 그 공장의 것" },
+     "isDefault": { "type": "boolean" },
+     "priorityNo": { "type": "integer", "minimum": 0 },
+     "isActive": { "type": "boolean" },
+     "remarks": { "type": ["string", "null"], "description": "비고" }
     }
    },
    "MaterialPackage": {

@@ -195,7 +195,8 @@ describe('계약 커버리지', () => {
     // 피킹 봉지 빼기(사용자 결정 2026-12-21): 734 → 735.
     // 품목 OQC 자동 의뢰 지정(#1658 · 사용자 결정 2026-12-21): 735 → 737.
     // 품목-생산라인 연결 목록 GET /mdm/item-production-lines(사용자 결정 2026-12-21): 737 → 738.
-    expect(registry.size).toBe(738);
+    // 품목-생산라인 연결 등록·수정 POST·PUT /mdm/item-production-lines(사용자 결정 2026-12-21): 738 → 740.
+    expect(registry.size).toBe(740);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
