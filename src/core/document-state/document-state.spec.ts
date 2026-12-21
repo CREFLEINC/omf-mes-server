@@ -626,7 +626,8 @@ describe('DocumentStateService', () => {
       // +6 — 취소 요청이 반려된 입하·입고·출고를 요청 전 상태로 되돌리기 3×2(사용자 결정 2026-12-20).
       // +1 — 결재 요청 회수 PENDING·APPROVED→WITHDRAWN(사용자 결정 2026-12-20).
       // +1 — 피킹 봉지 되돌림 L7 사용 중→폐번(사용자 결정 2026-12-21).
-      expect(service.registered()).toHaveLength(85);
+      // +1 — W/O 취소가 그 W/O 의 PQC 의뢰를 취소(결함 15 · 사용자 결정 2026-12-22).
+      expect(service.registered()).toHaveLength(86);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {

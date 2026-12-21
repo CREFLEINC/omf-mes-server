@@ -123,6 +123,7 @@ export async function assertReferences(
       { scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '검사를 생략한 의뢰입니다. 결과를 저장할 수 없습니다.' },
     ]);
   }
+  if (request.status_code === 'CANCELLED') throw cancelledRequest();
   // If-Match 는 **선택**이다(오프라인 큐가 토큰을 안 싣는다 · C-9). 값이 오면 의뢰의 버전과
   // 대조한다 — ⚠ 계약이 무엇의 버전인지 안 적었다(결과는 아직 없다). 설계 미정 · 미발행 · I-19 §9-2 후보 10.
   if (version !== undefined && request.version_no !== version) {
@@ -182,6 +183,13 @@ export function assertIqcReinspectable(inspectionTypeCode: string, lotStatusCode
 /** 생산 실적 상태 — 실적은 취소·삭제가 없고 정정도 새 «확정» 행이다(`production-result-correct.service.ts`). */
 const PRODUCTION_RESULT_CONFIRMED = 'CONFIRMED';
 const DRAFT = 'DRAFT';
+
+/** 취소된 의뢰(W/O 취소 · 입하 마감 취소)에는 결과를 저장·확정하지 않는다(결함 15) — 확정하면 의뢰가 완료로 되살아난다. */
+export function cancelledRequest(): ContractException {
+  return new ContractException(HttpStatus.BAD_REQUEST, [
+    { scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '취소된 의뢰입니다. 결과를 저장할 수 없습니다.' },
+  ]);
+}
 
 /**
  * PQC 결과 쓰기 앞의 판정 두 가지(omf-all-around#107 · 장부 P-49). PQC 가 아니면 아무것도 하지 않는다.
