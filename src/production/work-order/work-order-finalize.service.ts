@@ -108,6 +108,8 @@ export class WorkOrderFinalizeService {
 }
 
 export const BLOCKED_MESSAGES = {
+  ISSUE_CANCEL_PENDING: (lotNos: readonly string[]) =>
+    `취소 대기 중인 출고가 있습니다 — 출고 취소를 끝내거나 취소 요청을 거둔 뒤 최종 마감하세요. (${lotNos.join(', ')})`,
   CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.',
   INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
     `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
@@ -124,6 +126,7 @@ function reasonOf(blocker: ReconcileBlocker) {
   switch (blocker.code) {
     case 'CONSUMPTION_MISMATCH':
       return { code: blocker.code, items: blocker.items.map((item) => ({ itemId: Number(item.itemId), diffQty: item.diffQty === null ? null : item.diffQty.toNumber(), judgement: item.judgement })) };
+    case 'ISSUE_CANCEL_PENDING':
     case 'INPUT_UNCONFIRMED':
     case 'RETURN_NOT_RECEIVED':
       return { code: blocker.code, lotNos: blocker.lotNos };
@@ -137,6 +140,7 @@ function reasonOf(blocker: ReconcileBlocker) {
 
 function messageOf(blocker: ReconcileBlocker): string {
   switch (blocker.code) {
+    case 'ISSUE_CANCEL_PENDING': return BLOCKED_MESSAGES.ISSUE_CANCEL_PENDING(blocker.lotNos);
     case 'CONSUMPTION_MISMATCH': return BLOCKED_MESSAGES.CONSUMPTION_MISMATCH;
     case 'INPUT_UNCONFIRMED': return BLOCKED_MESSAGES.INPUT_UNCONFIRMED(blocker.lotNos);
     case 'RETURN_NOT_RECEIVED': return BLOCKED_MESSAGES.RETURN_NOT_RECEIVED(blocker.lotNos);
