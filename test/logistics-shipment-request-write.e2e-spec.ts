@@ -502,6 +502,50 @@ describe('출하작업지시 편성 (e2e)', () => {
     }
   });
 
+  /**
+   * 공장별 품목 OQC 자동 의뢰(사용자 결정 2026-12-21) — 줄의 출고 창고 공장에서 켠 품목은 LOT 완료 때 OQC 가 서므로 편성이 헤더 의뢰를 또 세우지 않는다.
+   * 줄의 필수 표시는 그대로 두어, 출하 관문이 피킹한 LOT 의 판정을 본다.
+   */
+  describe('W-29b 생산 LOT OQC 를 받는 품목', () => {
+    const headerRequests = (shipmentRequestId: number) => prisma.inspection_request.findMany({
+      where: { inspection_type_code: 'OQC', target_type_code: 'SHIPMENT_REQUEST', target_id: BigInt(shipmentRequestId) },
+      orderBy: { item_id: 'asc' },
+    });
+    const turnOn = async (itemId: number) => {
+      const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: BigInt(ids.warehouse) } });
+      await prisma.item_oqc_setting.upsert({
+        where: { plant_id_item_id: { plant_id: warehouse.plant_id, item_id: BigInt(itemId) } },
+        create: { plant_id: warehouse.plant_id, item_id: BigInt(itemId), enabled: true }, update: { enabled: true },
+      });
+    };
+    afterEach(() => prisma.item_oqc_setting.deleteMany({ where: { item_id: { in: [BigInt(ids.item1), BigInt(ids.item2)] } } }));
+
+    it('켠 품목의 줄은 헤더 의뢰를 만들지 않고 다른 품목은 그대로 만든다 — 줄의 필수 표시는 남는다', async () => {
+      await turnOn(ids.item1);
+      const body = await create(payload({
+        lines: [
+          line({ itemId: ids.item1, allocatedQty: 20, shippingInspectionRequired: true }),
+          line({ itemId: ids.item2, allocatedQty: 7, shippingInspectionRequired: true }),
+        ],
+      }));
+
+      const requests = await headerRequests(body.shipmentRequestId);
+
+      expect(requests.map((row) => Number(row.item_id))).toEqual([ids.item2]);
+      expect((body.lines as LineBody[]).map((row) => row.shippingInspectionRequired)).toEqual([true, true]);
+      // 켠 품목은 LOT 판정이 없으므로 줄은 검사 대기다.
+      expect(body.shippingInspectionStatusCode).toBe('PENDING');
+    });
+
+    it('끄거나 지정하지 않은 품목은 지금처럼 헤더 의뢰가 선다', async () => {
+      await turnOn(ids.item1);
+      await prisma.item_oqc_setting.updateMany({ where: { item_id: BigInt(ids.item1) }, data: { enabled: false } });
+      const body = await create(payload({ lines: [line({ itemId: ids.item1, allocatedQty: 20, shippingInspectionRequired: true })] }));
+
+      expect(await headerRequests(body.shipmentRequestId)).toHaveLength(1);
+    });
+  });
+
   it('W-30 검사 필수 라인이 하나도 없으면 의뢰를 만들지 않는다', async () => {
     const body = await create(payload({
       lines: [line({ itemId: ids.item1, shippingInspectionRequired: false })],

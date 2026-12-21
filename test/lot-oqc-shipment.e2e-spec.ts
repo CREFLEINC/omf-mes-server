@@ -112,6 +112,18 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
     await f.complete(made).expect(200);
   });
 
+  it('헤더 OQC 의뢰가 없는 지시서(생산 LOT OQC 를 받는 품목)는 피킹한 LOT 의 마지막 판정만 본다 — 합격이면 완료 · 판정이 없으면 막힌다', async () => {
+    const accepted = await makeLot(['ACCEPTED']);
+    const unchecked = await makeLot([]);
+    const ok = await picked([accepted.lotId]);
+    const none = await picked([unchecked.lotId]);
+    await prisma.inspection_request.deleteMany({ where: { target_type_code: 'SHIPMENT_REQUEST', target_id: { in: [ok, none].map((row) => BigInt(row.requestId)) } } });
+
+    expect([await isReady(ok), await isReady(none)]).toEqual([true, false]);
+    await f.complete(ok).expect(200);
+    expect((await f.complete(none).expect(409)).body.code).toBe('COMPLETION_BLOCKED');
+  });
+
   it('이 지시서의 출하 OQC 결과가 있으면 미리 한 합격보다 우선한다', async () => {
     const lot = await makeLot(['ACCEPTED']);
     const made = await picked([lot.lotId]);
