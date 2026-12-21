@@ -625,7 +625,8 @@ describe('DocumentStateService', () => {
       // +1 — 작업 시작 없이 올린 첫 실적 RELEASED→IN_PROGRESS(사용자 결정 2026-12-20).
       // +6 — 취소 요청이 반려된 입하·입고·출고를 요청 전 상태로 되돌리기 3×2(사용자 결정 2026-12-20).
       // +1 — 결재 요청 회수 PENDING·APPROVED→WITHDRAWN(사용자 결정 2026-12-20).
-      expect(service.registered()).toHaveLength(84);
+      // +1 — 피킹 봉지 되돌림 L7 사용 중→폐번(사용자 결정 2026-12-21).
+      expect(service.registered()).toHaveLength(85);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
