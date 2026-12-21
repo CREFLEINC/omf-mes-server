@@ -524,6 +524,39 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       }
     });
 
+    it('⭐ 계획에 라인이 없으면 품목 기본 라인을 전개분 전부에 넣고, 계획 라인이 이기며, 사용 중지한 연결은 안 쓴다 (사용자 결정 2026-12-21)', async () => {
+      const order = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: BigInt(orderWId) } });
+      const itemLine = await prisma.production_line.create({
+        data: { plant_id: plantId, line_code: `${PREFIX}-OP1`, line_name: '계획검사조립라인', default_fg_location_id: BigInt(locationId) },
+      });
+      const link = await prisma.item_production_line.create({
+        data: { plant_id: plantId, item_id: order.item_id, production_line_id: itemLine.production_line_id, is_default: true },
+      });
+      try {
+        const planId = await createPlan('2026-11-21', 10);
+        await confirmPlan(planId);
+        // 숫자로 비교한다 — BigInt 는 jest 일꾼이 실패 내용을 넘기지 못한다.
+        expect((await workOrdersOf(planId)).map((row) => [Number(row.production_line_id), Number(row.default_fg_location_id)]))
+          .toEqual(operationIds.map(() => [Number(itemLine.production_line_id), locationId]));
+
+        const lined = await request(app.getHttpServer())
+          .post('/api/planning/production-plans')
+          .set('Cookie', cookie)
+          .set('Idempotency-Key', randomUUID())
+          .send({ productionOrderId: orderWId, planDate: '2026-11-22', plannedQty: 10, uomId, bomId, routingId, plannedLineId: lineId, plannedShiftId: shiftId })
+          .expect(201);
+        await confirmPlan(lined.body.productionPlanId as number);
+        expect((await workOrdersOf(lined.body.productionPlanId as number)).map((row) => Number(row.production_line_id))).toEqual(operationIds.map(() => lineId));
+
+        await prisma.item_production_line.update({ where: { item_production_line_id: link.item_production_line_id }, data: { is_active: false } });
+        const stopped = await createPlan('2026-11-23', 10);
+        await confirmPlan(stopped);
+        expect((await workOrdersOf(stopped)).map((row) => row.production_line_id)).toEqual(operationIds.map(() => null));
+      } finally {
+        await prisma.item_production_line.delete({ where: { item_production_line_id: link.item_production_line_id } });
+      }
+    });
+
     it('⭐ 품목 기본 매핑의 설비·금형을 필요한 공정에만 배정하고, 계획에 라인이 없으면 설비의 라인을 쓴다', async () => {
       await prisma.production_line.update({
         where: { production_line_id: BigInt(lineId) },
@@ -1890,6 +1923,7 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     });
     await prisma.work_order.deleteMany({ where: { work_order_id: { in: workOrderIds } } });
     await prisma.item_resource_map.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
+    await prisma.item_production_line.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
     await prisma.mold.deleteMany({ where: { mold_code: { startsWith: PREFIX } } });
     await prisma.production_plan.deleteMany({ where: { ...scope, split_of_plan_id: { not: null } } });

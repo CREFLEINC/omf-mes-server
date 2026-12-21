@@ -155,6 +155,16 @@ describe('OA 자동 W/O (e2e)', () => {
     spy.mockRestore();
   });
 
+  it('품목 기본 라인을 W/O 라인으로 받고, 라인이 있어도 생산창고 출고 요청을 만들지 않는다 (사용자 결정 2026-12-21 D2·D5)', async () => {
+    const orderId = await order('G');
+    await auto.run(orderId);
+
+    const plan = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: orderId }, include: { work_order: true } });
+    expect(plan.work_order.map((workOrder) => [workOrder.status_code, Number(workOrder.production_line_id)])).toEqual([['RELEASED', Number(ids.lineG)]]);
+    // 자재는 추적 시스템 실적이 생산창고에서 BOM 대로 차감한다 — W/O 출고 요청을 만들면 이중 차감이다.
+    expect(await prisma.material_issue_request.count({ where: { work_order_id: plan.work_order[0].work_order_id } })).toBe(0);
+  });
+
   async function snapshot(orderId: bigint) {
     const plans = await prisma.production_plan.findMany({ where: { production_order_id: orderId }, select: { production_plan_id: true, version_no: true } });
     const workOrders = await prisma.work_order.findMany({
@@ -198,8 +208,9 @@ describe('OA 자동 W/O (e2e)', () => {
       where: { warehouse_id: warehouse.warehouse_id, system_role_code: 'WAREHOUSE_WHOLE' },
     })).location_id;
 
-    // A Routing 없음 · B 작성중 Routing 만 · C 기본 BOM 이 다른 공장 · D 쓸 수 있는 Routing 있음 · E 환산 없는 자재(KG 재고 · EA BOM) · F 배포 뒤 자재창고 요청.
-    for (const key of ['A', 'B', 'C', 'D', 'E', 'F']) {
+    // A Routing 없음 · B 작성중 Routing 만 · C 기본 BOM 이 다른 공장 · D 쓸 수 있는 Routing 있음 · E 환산 없는 자재(KG 재고 · EA BOM) · F 배포 뒤 자재창고 요청
+    // · G 품목 기본 라인과 자재(EA)가 있다.
+    for (const key of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
       const code = `${PREFIX}-${key}`;
       const item = await prisma.item.create({ data: { item_code: code, item_name: code, item_type_code: 'FINISHED', base_uom_id: ids.uom } });
       const bom = await prisma.bom.create({ data: {
@@ -228,5 +239,18 @@ describe('OA 자동 W/O (e2e)', () => {
     await prisma.bom_component.create({ data: {
       bom_id: items.E.bomId, component_item_id: ids.resin, required_qty: 2, uom_id: ids.uom, routing_operation_id: operationE.routing_operation_id, sequence_no: 1,
     } });
+
+    const part = await prisma.item.create({ data: { item_code: `${PREFIX}-PART`, item_name: 'PART', item_type_code: 'RAW_MATERIAL', base_uom_id: ids.uom } });
+    const routingG = await prisma.routing.create({ data: {
+      item_id: items.G.id, routing_code: `RT-${items.G.code}-01`, routing_version: 1, status_code: 'CONFIRMED',
+    } });
+    const operationG = await prisma.routing_operation.create({ data: {
+      routing_id: routingG.routing_id, operation_seq: 10, process_id: ids.process, operation_name: '조립',
+    } });
+    await prisma.bom_component.create({ data: {
+      bom_id: items.G.bomId, component_item_id: part.item_id, required_qty: 3, uom_id: ids.uom, routing_operation_id: operationG.routing_operation_id, sequence_no: 1,
+    } });
+    ids.lineG = (await prisma.production_line.create({ data: { plant_id: ids.plant, line_code: `${PREFIX}-OP1`, line_name: 'OP1' } })).production_line_id;
+    await prisma.item_production_line.create({ data: { plant_id: ids.plant, item_id: items.G.id, production_line_id: ids.lineG, is_default: true } });
   }
 });

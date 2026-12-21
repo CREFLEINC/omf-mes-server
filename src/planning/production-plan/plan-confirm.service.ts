@@ -14,10 +14,11 @@ import { assertPlannableRouting, siteToday } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
 import { DEFAULT_DAY_START, PlanWindow, dayWindow, shiftWindow, timeOfColumn } from './plan-window';
+import { readItemDefaultLines } from './item-default-line';
 import { assertWithinOrder } from './plan-quantity';
 import { assertSlotFree, planSlotOf } from './plan-slot';
 import { assertPlanVersion, lockPlan } from './production-plan.service';
-import { assignResources, readDefaultMaps } from './resource-assign';
+import { assignResources, pairKey, readDefaultMaps } from './resource-assign';
 import { ProductionPlanView, planViews } from './production-plan-view';
 
 const STATUS_COLUMN = 'planning.production_plan.status_code';
@@ -95,9 +96,11 @@ export class PlanConfirmService {
     }));
     const resources = assignResources(needs, await readDefaultMaps(client, plantId, itemId));
     const equipmentLines = await equipmentLinesOf(client, [...resources.values()].map((resource) => resource.equipmentLineId));
+    const itemLineId = (await readItemDefaultLines(client, [{ plantId, itemId }])).get(pairKey(plantId, itemId));
+    const itemLine = itemLineId === undefined ? null : await planLine(client, itemLineId);
     return {
       productionPlanId, statusCode: plan.status_code, itemId, plannedQty: plan.planned_qty, uomId: plan.uom_id,
-      operationIds, shiftId: plan.planned_shift_id, window, line, fg, resources, equipmentLines, dependencies,
+      operationIds, shiftId: plan.planned_shift_id, window, line, fg, resources, itemLine, equipmentLines, dependencies,
     };
   }
 

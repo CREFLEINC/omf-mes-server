@@ -23,7 +23,9 @@ export interface PlanToExpand {
   fg: FgResolution;
   /** 공정별 기본 매핑의 설비·금형. 매핑이 없는 공정은 키가 없다. */
   resources: Map<bigint, OperationResource>;
-  /** 배정 설비의 라인별 기본 위치 셋 — 계획에 라인이 없을 때 W/O 라인을 설비에서 얻는다. */
+  /** 품목 기본 라인과 그 기본 위치 셋(`item-default-line.ts`) — 계획에 라인이 없을 때 설비 라인보다 먼저 쓴다. 연결이 없으면 null. */
+  itemLine: PlanLine | null;
+  /** 배정 설비의 라인별 기본 위치 셋 — 계획에도 품목에도 라인이 없을 때 W/O 라인을 설비에서 얻는다. */
   equipmentLines: Map<bigint, PlanLine>;
   dependencies: { predecessor_operation_id: bigint; successor_operation_id: bigint; dependency_type_code: string }[];
 }
@@ -53,7 +55,7 @@ export interface WorkOrderSupplement {
 const REQUIRED_QTY_RULE = 'AVAILABLE_GOOD_QTY';
 
 /**
- * 라인·기본 위치 셋을 계획 라인에서(없으면 배정 설비의 라인에서) 미리 채운다 — 배포가 기본 위치 셋을 요구하는데 W/O 마다 4M 에서
+ * 라인·기본 위치 셋을 계획 라인에서(없으면 품목 기본 라인, 그것도 없으면 배정 설비의 라인에서) 미리 채운다 — 배포가 기본 위치 셋을 요구하는데 W/O 마다 4M 에서
  * 고르게 하면 하루 수백 건을 손으로 넣어야 한다. 계약 생성 규칙과 다른 동작이다(`docs/계약-선행-수정항목.md`).
  * `operation_settings_snapshot` 은 안 쓴다 — `:release` 가 뜬다(I-6).
  * 완제품 위치는 계획의 모든 공정 W/O 에 같은 값을 둔다. ERP 목적지의 의미는 마지막 공정에 있고 중간 공정 값은 배포 필수 검사를 위해 같은 값을 둔다.
@@ -107,7 +109,10 @@ export function workOrderRows(
 }
 
 function lineOf(plan: PlanToExpand, resource: OperationResource | undefined): PlanLine {
-  if (plan.line.productionLineId !== null || resource?.equipmentLineId == null) return plan.line;
+  if (plan.line.productionLineId !== null) return plan.line;
+  // 품목 기본 라인은 품목 단위라 계획 라인처럼 모든 공정에 둔다 — 설비 라인은 설비가 배정된 공정에만 선다.
+  if (plan.itemLine !== null) return plan.itemLine;
+  if (resource?.equipmentLineId == null) return plan.line;
   return plan.equipmentLines.get(resource.equipmentLineId) ?? plan.line;
 }
 
