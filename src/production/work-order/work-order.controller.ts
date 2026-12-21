@@ -30,6 +30,7 @@ import { InputCheckResult, checkInput } from '../material-consumption/input-chec
 import { WorkOrderClose } from './close-rules';
 import { WorkOrderMaterialRequirement, releaseMaterialPreview } from './release-material-preview';
 import { ResourceRecommendations, recommendResources } from './resource-recommendation';
+import { ResultCheck, checkResult } from './result-check';
 import { ValidationReport, validateWorkOrder } from './validation';
 import { WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseActor, WorkOrderCloseService } from './work-order-close.service';
@@ -261,6 +262,17 @@ export class WorkOrderController {
     @Headers('accept-language') acceptLanguage?: string,
   ): Promise<InputCheckResult> {
     return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage));
+  }
+
+  /** 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — POP 이 실적·정정 저장 직전에 부른다. 저장하지 않는다. */
+  @Get(':workOrderId/result-check')
+  @Contract('GET /production/work-orders/{workOrderId}/result-check')
+  resultCheck(
+    @Param('workOrderId', ParseIntPipe) workOrderId: number,
+    @Query('goodQty') goodQty: string,
+    @Query('productionResultId', new ParseIntPipe({ optional: true })) productionResultId?: number,
+  ): Promise<ResultCheck> {
+    return checkResult(this.prisma, BigInt(workOrderId), Number(goodQty), productionResultId === undefined ? undefined : BigInt(productionResultId));
   }
 
   @Post(':workOrderId\\:cancel')

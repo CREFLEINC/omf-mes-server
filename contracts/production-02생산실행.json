@@ -6862,6 +6862,106 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/result-check": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "실적 저장 전 초과 확인 — 이 양품을 저장하면 지시 수량을 얼마나 넘는가",
+    "description": "POP 생산 작업(P-02-04)이 실적 등록(POST /production/production-results)·정정(:correct) 저장 직전에 부른다(사용자 결정 2026-12-21). 저장하지 않는다. 초과여도 등록·정정은 막지 않는다 — 화면이 overQty > 0 이면 「지시 n 에 누계 m, k 초과입니다. 저장할까요?」를 묻고 저장한다. 오프라인이면 부르지 않고 지금처럼 outbox 가 보낸다. 누계·판정은 W/O 진척(WorkOrderProgress · withProgress)과 같은 셈이다 — 정정된 원본은 빼고 정정본만 센다. 「앞 공정보다 많은 실적」은 보지 않는다(POP 마감 확인 창의 wipReconcile 이 본다). 누가: 실적 등록·정정과 같은 계정(P-02-03·P-02-04·P-02-12·P-04-03), POP 단말은 단말 공장의 W/O 이고 그 공정 매핑에 「실적 입력」이 켜진 단말(실적 목록과 같은 범위).",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     },
+     {
+      "name": "goodQty",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "number",
+       "minimum": 0,
+       "example": 50
+      },
+      "description": "이번에 저장할 양품 수량 — 정정이면 정정 뒤의 양품 수량"
+     },
+     {
+      "name": "productionResultId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "정정할 실적 — 주면 그 실적의 지금 양품을 누계에서 빼고 goodQty 를 더한다. 이 W/O 의 실적이 아니면 400 INVALID, 이미 정정된 실적이면 400 STATE_LOCKED(정정 저장과 같은 문구)"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "확인 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderResultCheck"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "질의 형식이 틀렸다(goodQty 없음·음수 포함) · 정정할 실적이 이 W/O 의 것이 아니거나 이미 정정됐다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — POP 단말은 단말 공장의 W/O 이고 그 공정 매핑에 「실적 입력」이 켜져 있어야 한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 계정은 P-02-03 · P-02-04 · P-02-12 · P-04-03 중 하나",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/wip-inputs": {
    "post": {
     "tags": [
@@ -20261,6 +20361,50 @@
      "completionJudgmentCode"
     ],
     "x-internal-note": "delayStatusCode 는 omf-mes#265 ②의 답이다 — 파생값은 서버가 계산한다(공유계약 L-2)이고, 판정 불가를 빈칸으로 두지 않는 것은 L-8 이다. 근거 W-02-08 §5-3. ⚠ 다섯 수량 중 defectQty·holdQty·scrapQty·reworkQty 의 원천 화면이 1차 범위에 서 있지 않다 — 작업실적 등록(P-02-04 §4 미입력 컬럼)은 양품만 받고(R50), 재작업 실적(P-04-03)만 reworkQty 를 싣는다. 3원↔5컬럼 대응 자체는 omf-mes#60 의 판정대로 «계약은 5컬럼을 그대로 내리고 줄이는 것은 화면이 한다»이며, 요구서 02 §4-1 은 「손실을 별도로 기록하는 화면이 생기면 그때 만든다」로 열어 두었다. 화면은 값 없음을 「0」이 아니라 — 로 보인다(공유계약 A-11 물러난 수준 · W-02-08 §9-3)."
+   },
+   "WorkOrderResultCheck": {
+    "type": "object",
+    "description": "실적 저장 전 초과 확인 결과(사용자 결정 2026-12-21). 수량은 W/O 단위다.",
+    "required": [
+     "orderQty",
+     "goodQty",
+     "projectedGoodQty",
+     "overQty",
+     "completionJudgmentCode"
+    ],
+    "properties": {
+     "orderQty": {
+      "type": "number",
+      "description": "W/O 지시 수량",
+      "example": 100
+     },
+     "goodQty": {
+      "type": "number",
+      "description": "지금 양품 누계 — WorkOrderProgress.goodQty 와 같다",
+      "example": 90
+     },
+     "projectedGoodQty": {
+      "type": "number",
+      "description": "저장하면 될 양품 누계 = goodQty + 질의 goodQty(정정이면 고칠 실적의 지금 양품을 뺀다)",
+      "example": 140
+     },
+     "overQty": {
+      "type": "number",
+      "description": "지시를 넘는 양 = max(projectedGoodQty − orderQty, 0). 0 보다 크면 화면이 저장 전에 묻는다",
+      "example": 40
+     },
+     "completionJudgmentCode": {
+      "type": "string",
+      "enum": [
+       "UNDER",
+       "NORMAL",
+       "OVER"
+      ],
+      "description": "저장했을 때의 마감 3분류 판정 — WorkOrderProgress.completionJudgmentCode 와 같은 함수다(1 이라도 넘으면 OVER)",
+      "example": "OVER",
+      "x-code-key": "CD-COMPLETION-JUDGMENT"
+     }
+    }
    },
    "PreIssuedLotSummary": {
     "type": "object",

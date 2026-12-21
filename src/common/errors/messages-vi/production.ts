@@ -111,6 +111,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   // 실적 정정
   '없는 생산 실적입니다.': 'Kết quả sản xuất không tồn tại.',
   '이미 정정된 실적입니다. 최신 정정본을 정정하십시오.': 'Kết quả này đã được sửa. Hãy sửa trên bản sửa mới nhất.',
+  '이 W/O 의 실적이 아닙니다.': 'Không phải kết quả của W/O này.',
   '사유가 기타이면 정정 내용을 입력해 주세요.': 'Nếu lý do là «Khác», hãy nhập nội dung sửa.',
   '이 작업지시는 마감되어 수량을 정정할 수 없습니다. ERP 생산입고가 이미 송신 대기 중입니다.':
     'Lệnh sản xuất này đã đóng nên không thể sửa số lượng. Nhập kho sản xuất ERP đã ở trạng thái chờ gửi.',
