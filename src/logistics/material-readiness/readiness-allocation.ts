@@ -1,0 +1,116 @@
+import { Prisma } from '@prisma/client';
+
+import { issueWorkDate } from '../../core/calendar/issue-work-date';
+import { PlannedLine, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
+import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
+import { materialFree } from '../../core/material-issue/readiness';
+import { regrindCover, takeRegrind } from '../../core/material-issue/regrind-cover';
+import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
+import { localDate } from '../../planning/production-plan/plan-window';
+
+const ZERO = new Prisma.Decimal(0);
+/** 배포된 W/O — 배포 · 진행 · 보류. 배포 전에는 요청 줄이 없어 어느 생산 창고에서 나갈지 모른다. */
+const RELEASED = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
+
+/** 나쁜 것부터. */
+export const READINESS_STATUSES = ['SHORT', 'INCOMING', 'READY'] as const;
+export type ReadinessStatus = (typeof READINESS_STATUSES)[number];
+
+export interface ReadinessLine {
+  workOrderId: bigint;
+  workOrderNo: string;
+  productionDate: string;
+  arrivalDueDate: string;
+  warehouseId: bigint;
+  itemId: bigint;
+  requiredQty: Prisma.Decimal;
+  stockQty: Prisma.Decimal;
+  inTransitQty: Prisma.Decimal;
+  pendingIssueQty: Prisma.Decimal;
+  shortageQty: Prisma.Decimal;
+  materialWarehouseQty: Prisma.Decimal;
+  statusCode: ReadinessStatus;
+}
+
+type Demand = PlannedLine & { workOrderId: bigint; workOrderNo: string; productionDate: string };
+
+/**
+ * 공장의 배포된 W/O 자재 줄마다 준비 상태(사용자 결정 2026-12-21). 저장하지 않는다.
+ * (생산 창고, 자재)마다 생산일이 빠른 W/O 부터 생산 창고 가용 → 재생재(신재 줄 · 요청 90% 까지) → 이동 중 → 출고 대기 순으로 덮는다.
+ * 조회 기간과 상관없이 공장 전체로 배정한다 — 기간 앞의 W/O 가 먼저 가져간 재고를 기간 안 W/O 가 또 갖지 않게.
+ */
+export async function readinessLines(
+  db: Prisma.TransactionClient,
+  plant: { plantId: bigint; timezone: string; days: 5 | 6 },
+  productionWarehouseId?: bigint,
+): Promise<ReadinessLine[]> {
+  const warehouses = await db.warehouse.findMany({
+    where: { plant_id: plant.plantId, warehouse_type_code: PRODUCTION_WAREHOUSE, ...(productionWarehouseId === undefined ? {} : { warehouse_id: productionWarehouseId }) },
+    select: { warehouse_id: true },
+  });
+  if (warehouses.length === 0) return [];
+  // 필요량 = 요청 − 이미 집은 양 − 다른 W/O 에서 넘겨받은 양. 집은 양은 이미 가용에서 빠졌다.
+  const planned = (await plannedLines(db, { warehouseIds: warehouses.map((w) => w.warehouse_id) })).filter((line) => line.plannedQty.gt(0));
+  const demands = await withWorkOrders(db, planned, plant.timezone);
+  if (demands.length === 0) return [];
+  demands.sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.workOrderNo.localeCompare(b.workOrderNo) || (a.requestLineId < b.requestLineId ? -1 : 1));
+
+  const pairs = [...new Map(demands.map((d) => [pairKey(d.warehouseId, d.itemId), { warehouseId: d.warehouseId, itemId: d.itemId }])).values()];
+  const [stock, regrind, material] = await Promise.all([
+    replenishmentStock(db, pairs),
+    regrindCover(db, demands),
+    materialFree(db, [plant.plantId], [...new Set(demands.map((d) => d.itemId))]),
+  ]);
+  const left = new Map(pairs.map(({ warehouseId, itemId }) => {
+    const s = stock.get(pairKey(warehouseId, itemId));
+    return [pairKey(warehouseId, itemId), { available: Prisma.Decimal.max(s?.availableQty ?? ZERO, ZERO), inTransit: s?.inTransitQty ?? ZERO, pending: s?.pendingIssueQty ?? ZERO }];
+  }));
+
+  return demands.map((d) => {
+    const pool = left.get(pairKey(d.warehouseId, d.itemId)) as { available: Prisma.Decimal; inTransit: Prisma.Decimal; pending: Prisma.Decimal };
+    let rest = d.plannedQty;
+    const here = Prisma.Decimal.min(rest, pool.available);
+    pool.available = pool.available.minus(here);
+    rest = rest.minus(here);
+    const regrindQty = takeRegrind(regrind, d, rest);
+    rest = rest.minus(regrindQty);
+    const stockQty = here.plus(regrindQty);
+    const inTransitQty = Prisma.Decimal.min(rest, pool.inTransit);
+    pool.inTransit = pool.inTransit.minus(inTransitQty);
+    rest = rest.minus(inTransitQty);
+    const pendingIssueQty = Prisma.Decimal.min(rest, pool.pending);
+    pool.pending = pool.pending.minus(pendingIssueQty);
+    const shortageQty = rest.minus(pendingIssueQty);
+    return {
+      workOrderId: d.workOrderId,
+      workOrderNo: d.workOrderNo,
+      productionDate: d.productionDate,
+      arrivalDueDate: issueWorkDate(d.productionDate, plant.days, 1),
+      warehouseId: d.warehouseId,
+      itemId: d.itemId,
+      requiredQty: d.plannedQty,
+      stockQty,
+      inTransitQty,
+      pendingIssueQty,
+      shortageQty,
+      materialWarehouseQty: material.get(pairKey(plant.plantId, d.itemId)) ?? ZERO,
+      statusCode: shortageQty.gt(0) ? 'SHORT' : inTransitQty.plus(pendingIssueQty).gt(0) ? 'INCOMING' : 'READY',
+    };
+  });
+}
+
+/** 배포된 W/O 의 줄만 남기고 생산일(W/O 계획 시작일 · 공장 현지 — 없으면 출고 작업일)을 붙인다. */
+async function withWorkOrders(db: Prisma.TransactionClient, lines: PlannedLine[], timezone: string): Promise<Demand[]> {
+  const requests = await db.material_issue_request.findMany({
+    where: { material_issue_request_id: { in: [...new Set(lines.map((l) => l.requestId))] }, work_order: { status_code: { in: RELEASED } } },
+    select: { material_issue_request_id: true, work_order: { select: { work_order_id: true, work_order_no: true, planned_start_at: true } } },
+  });
+  const workOrderOf = new Map(requests.map((r) => [r.material_issue_request_id, r.work_order]));
+  return lines.flatMap((line) => {
+    const workOrder = workOrderOf.get(line.requestId);
+    if (workOrder == null) return [];
+    const start = workOrder.planned_start_at;
+    const productionDate = start !== null ? localDate(start, timezone) : (line.issueWorkDate?.toISOString().slice(0, 10) ?? localDate(new Date(), timezone));
+    return [{ ...line, workOrderId: workOrder.work_order_id, workOrderNo: workOrder.work_order_no, productionDate }];
+  });
+}

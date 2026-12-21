@@ -124,7 +124,7 @@ function isLate(plant: { today: string; days: 5 | 6 }, workDate: Date | null): b
 }
 
 /** 공장·품목마다 자재창고(사용 중 · 불량 아님) 여유 = 가용 − 예정(0 미만은 0)의 합. 열쇠는 pairKey(공장, 품목). */
-async function materialFree(db: Prisma.TransactionClient, plantIds: bigint[], itemIds: bigint[]): Promise<Map<string, Prisma.Decimal>> {
+export async function materialFree(db: Prisma.TransactionClient, plantIds: bigint[], itemIds: bigint[]): Promise<Map<string, Prisma.Decimal>> {
   const warehouses = await db.warehouse.findMany({
     where: { plant_id: { in: plantIds }, warehouse_type_code: MATERIAL_WAREHOUSE, is_active: true, is_defect: false },
     select: { warehouse_id: true, plant_id: true },
