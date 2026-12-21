@@ -215,7 +215,8 @@ const id = (value: bigint | null): number | null => (value === null ? null : Num
 async function remainingAtOrigin(tx: Tx, task: LockedTask, actualLocationId: number): Promise<PutawayPart[]> {
   const rows = await lockBalances(tx, task, task.warehouse_id, task.from_location_id, actualLocationId);
   const candidates = rows
-    .filter((row) => row.locationId === task.from_location_id && (row.available_qty?.gt(0) ?? false))
+    // 적치 대기에 남은 이동 중 행은 아직 받지 않은 양이다 — 옮기면 뒤의 수령이 찾지 못한다.
+    .filter((row) => row.locationId === task.from_location_id && row.inventory_status_code !== 'IN_TRANSIT' && (row.available_qty?.gt(0) ?? false))
     .sort((a, b) => (b.available_qty as Prisma.Decimal).comparedTo(a.available_qty as Prisma.Decimal));
   const parts: PutawayPart[] = [];
   let left = task.task_qty;

@@ -22,7 +22,8 @@ export async function fillStock(
 ): Promise<FillStock> {
   if (lock) await lockBalancesByItemLot(db, lot.itemId, lot.lotId);
   const rows = await db.inventory_balance.findMany({
-    where: { item_id: lot.itemId, lot_id: lot.lotId },
+    // 이동 중 행은 아직 받지 않은 양이라 채울 재고가 아니다.
+    where: { item_id: lot.itemId, lot_id: lot.lotId, inventory_status_code: { not: 'IN_TRANSIT' } },
     select: {
       inventory_balance_id: true, warehouse_id: true, location_id: true, quality_status_code: true, inventory_status_code: true,
       ownership_type_code: true, owner_partner_id: true, available_qty: true, warehouse: { select: { warehouse_type_code: true } },

@@ -3,6 +3,7 @@
  * `IN_TRANSIT` 으로 서고, 끄면 지금처럼 가용으로 선다.
  */
 import { INestApplication } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -10,6 +11,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
+import { fillStock } from '../src/production/work-order/close-adjustment/close-adjustment-fill';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
@@ -38,10 +40,11 @@ describe('보충 출고 이동 중 (e2e)', () => {
     w.PROD = await fx.warehouse(fx.ids.p1, 'PROD');
     w.MAT = await fx.warehouse(fx.ids.p1, 'MAT', 'MATERIAL');
     w.GEN = await fx.warehouse(fx.ids.p1, 'GEN');
-    await fx.department('D', [w.PROD.warehouseId]);
+    fx.ids.department = await fx.department('D', [w.PROD.warehouseId]);
+    await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     // 출고 취소(W-01-13)와 그 승인(W-CO-09)은 상속한 사용자가 한다 — 결재선은 자기 결재 한 단계 공통본이다(취소는 사업부를 안 고른다).
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.createMany({ data: ['W-01-13', 'W-CO-09'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
+    await prisma.role_permission.createMany({ data: ['W-01-13', 'W-CO-09', 'M-01-05'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
     cancelRouteId = await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) {
       await fx.stock(w.MAT, item, 100);
@@ -50,6 +53,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
   });
 
   afterAll(async () => {
+    await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
     const cancelType = { approval_type_code: 'GOODS_ISSUE_CANCEL', requested_by: fx.ids.user };
     await prisma.approval_step.deleteMany({ where: { approval_request: cancelType } });
     await prisma.approval_request.deleteMany({ where: cancelType });
@@ -306,6 +310,70 @@ describe('보충 출고 이동 중 (e2e)', () => {
       await cancel(receipt.shopfloorReceiptId);
       await cancelIssue(id);
       expect(await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE')).toBe(source);
+    });
+  });
+
+  describe('이동 중 재고는 쓰지 않는다(A5a)', () => {
+    const staged = async (item: ItemKey, status: string) => {
+      const staging = await fx.systemLocation(w.PROD.warehouseId, 'PUTAWAY_STAGING');
+      return (await prisma.inventory_balance.aggregate({
+        where: { location_id: staging, item_id: fx.items[item], inventory_status_code: status }, _sum: { on_hand_qty: true },
+      }))._sum.on_hand_qty?.toNumber() ?? 0;
+    };
+    const pendingPutaway = async (item: ItemKey) => prisma.putaway_task.findMany({ where: { item_id: fx.items[item], status_code: 'PENDING' } });
+    /** 10 을 보내 4 만 받는다 — 적치 대기에 가용 4 · 이동 중 6 이 함께 선다. */
+    async function partlyReceived(item: ItemKey): Promise<void> {
+      await switchTo(true);
+      await fx.stock(w.MAT, item, 100);
+      await receive(await ship(item, 10, w.MAT), () => 4);
+      expect([await staged(item, 'AVAILABLE'), await staged(item, 'IN_TRANSIT')]).toEqual([4, 6]);
+    }
+
+    it('⭐ 적치 대기의 받은 가용만 집어 내고, 가용이 다 나가면 적치 지시가 정리된다', async () => {
+      await partlyReceived('W');
+      expect(await pendingPutaway('W')).toHaveLength(1);
+      w.PROD2 = await fx.warehouse(fx.ids.p1, 'PROD2', 'PRODUCTION');
+      await fx.manage(w.PROD2.warehouseId, 'W', w.PROD.warehouseId);
+      const res = await fx.create({ productionWarehouseId: w.PROD2.warehouseId, lines: [{ item: 'W', qty: 4, source: w.PROD.warehouseId }] }).expect(201);
+      const id = BigInt(res.body.requests[0].materialIssueRequestId);
+      const [order] = await fx.pickings(id);
+      await request(app.getHttpServer())
+        .post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${order.picking_line[0].picking_line_id}:pick`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+        .send({ pickedQty: 4, businessDate: '2026-11-06', occurredAt: new Date().toISOString() })
+        .expect(200);
+      await fx.issue(id, 4);
+
+      expect([await staged('W', 'AVAILABLE'), await staged('W', 'IN_TRANSIT')]).toEqual([0, 6]);
+      expect(await pendingPutaway('W')).toHaveLength(0);
+    });
+
+    it('⭐ 적치 완료는 받은 가용만 옮기고 받지 않은 이동 중은 적치 대기에 남긴다', async () => {
+      await partlyReceived('V');
+      const [task] = await pendingPutaway('V');
+      await request(app.getHttpServer())
+        .post(`/api/logistics/putaway-tasks/${task.putaway_task_id}:complete`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+        .send({ businessDate: '2026-11-06', occurredAt: new Date().toISOString(), actualLocationId: Number(w.PROD.locationId) })
+        .expect(200);
+
+      expect([await staged('V', 'AVAILABLE'), await staged('V', 'IN_TRANSIT')]).toEqual([0, 6]);
+      expect(await stockOf(w.PROD.warehouseId, 'V', 'IN_TRANSIT')).toBe(6);
+    });
+
+    it('⭐ W/O 마감 채움은 같은 LOT 의 이동 중 행을 깎지 않고 가용 행에서 채운다', async () => {
+      await switchTo(true);
+      await fx.stock(w.MAT, 'Y', 100);
+      const issued = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: await ship('Y', 10, w.MAT) } });
+      const held = await prisma.inventory_balance.aggregate({
+        where: { lot_id: issued.lot_id, inventory_status_code: { not: 'IN_TRANSIT' } }, _sum: { available_qty: true },
+      });
+      const lot = { itemId: issued.item_id, lotId: issued.lot_id, uomId: issued.uom_id };
+
+      const available = held._sum.available_qty?.toNumber() ?? 0;
+
+      expect((await fillStock(prisma, lot, new Prisma.Decimal(1), undefined, false)).available.toNumber()).toBe(available);
+      expect((await fillStock(prisma, lot, new Prisma.Decimal(available + 1), undefined, false)).lines).toBeNull();
     });
   });
 });

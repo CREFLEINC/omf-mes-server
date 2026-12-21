@@ -30,7 +30,8 @@ export async function settlePutawayTasks(tx: Tx, departures: readonly StockDepar
   const places = [...new Map(tasks.map((t) => [`${t.lot_id}:${t.from_location_id}`, { lot_id: t.lot_id, location_id: t.from_location_id }])).values()];
   const balances = await tx.inventory_balance.groupBy({
     by: ['lot_id', 'location_id'],
-    where: { OR: places },
+    // 이동 중 행은 그 자리에 남은 재고가 아니다.
+    where: { OR: places, inventory_status_code: { not: 'IN_TRANSIT' } },
     _sum: { on_hand_qty: true },
   });
   const remainingAt = new Map(balances.map((b) => [`${b.lot_id}:${b.location_id}`, b._sum.on_hand_qty ?? ZERO]));
