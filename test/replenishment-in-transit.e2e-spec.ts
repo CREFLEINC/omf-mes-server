@@ -11,6 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
@@ -23,6 +24,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
   const w: Record<string, Place> = {};
   const gi: Record<string, number> = {};
   const rc: Record<string, number> = {};
+  let cancelRouteId: bigint;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -37,6 +39,10 @@ describe('보충 출고 이동 중 (e2e)', () => {
     w.MAT = await fx.warehouse(fx.ids.p1, 'MAT', 'MATERIAL');
     w.GEN = await fx.warehouse(fx.ids.p1, 'GEN');
     await fx.department('D', [w.PROD.warehouseId]);
+    // 출고 취소(W-01-13)와 그 승인(W-CO-09)은 상속한 사용자가 한다 — 결재선은 자기 결재 한 단계 공통본이다(취소는 사업부를 안 고른다).
+    const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.createMany({ data: ['W-01-13', 'W-CO-09'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
+    cancelRouteId = await seedRoute(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
     for (const item of ['X', 'Y', 'Z'] as const) {
       await fx.stock(w.MAT, item, 100);
       await fx.stock(w.GEN, item, 100);
@@ -44,6 +50,12 @@ describe('보충 출고 이동 중 (e2e)', () => {
   });
 
   afterAll(async () => {
+    const cancelType = { approval_type_code: 'GOODS_ISSUE_CANCEL', requested_by: fx.ids.user };
+    await prisma.approval_step.deleteMany({ where: { approval_request: cancelType } });
+    await prisma.approval_request.deleteMany({ where: cancelType });
+    await prisma.approval_route_step.deleteMany({ where: { approval_route_id: cancelRouteId } });
+    await prisma.approval_route.deleteMany({ where: { approval_route_id: cancelRouteId } });
+    await prisma.document_cancellation.deleteMany({ where: { cancelled_by: fx.ids.user } });
     await prisma.operation_policy.deleteMany({ where: { plant: { plant_code: { startsWith: PREFIX } } } });
     await fx.cleanup();
     await app.close();
@@ -106,6 +118,28 @@ describe('보충 출고 이동 중 (e2e)', () => {
       .expect(status)).body as Record<string, unknown>;
   const putawayOf = async (shopfloorReceiptId: number) =>
     (await prisma.putaway_task.findMany({ where: { shopfloor_receipt_line: { shopfloor_receipt_id: shopfloorReceiptId } } })).map((t) => t.status_code);
+  const stockOf = async (warehouseId: bigint, item: ItemKey, status: string) =>
+    (await prisma.inventory_balance.aggregate({
+      where: { warehouse_id: warehouseId, item_id: fx.items[item], inventory_status_code: status }, _sum: { on_hand_qty: true },
+    }))._sum.on_hand_qty?.toNumber() ?? 0;
+  const issueVersion = async (goodsIssueId: number) =>
+    (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } })).version_no;
+  const requestIssueCancel = async (goodsIssueId: number, status: number) =>
+    (await request(app.getHttpServer())
+      .post(`/api/logistics/document-progress/GOODS_ISSUE/${goodsIssueId}:request-cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(await issueVersion(goodsIssueId)))
+      .send({ reason: '잘못 보냄' })
+      .expect(status)).body as { approvalRequestId?: number; errors?: { code: string; message: string }[] };
+  /** 취소 요청 → 자기 결재 승인 → 취소 실행. */
+  async function cancelIssue(goodsIssueId: number): Promise<void> {
+    const { approvalRequestId } = await requestIssueCancel(goodsIssueId, 202);
+    const detail = await request(app.getHttpServer()).get(`/api/app/approval-requests/${approvalRequestId}`).set('Cookie', fx.cookie).expect(200);
+    await request(app.getHttpServer()).post(`/api/app/approval-requests/${approvalRequestId}:approve`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string).send({}).expect(200);
+    await request(app.getHttpServer()).post(`/api/logistics/document-progress/GOODS_ISSUE/${goodsIssueId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(await issueVersion(goodsIssueId)))
+      .expect(200);
+  }
   const receiptLedger = async (shopfloorReceiptId: number) =>
     (await prisma.shopfloor_receipt_line.findMany({ where: { shopfloor_receipt_id: shopfloorReceiptId } })).map((l) => l.inventory_transaction_line_id);
   const inTransitFlag = async (goodsIssueId: number) =>
@@ -242,6 +276,36 @@ describe('보충 출고 이동 중 (e2e)', () => {
       expect(conflict.errors).toBeUndefined();
 
       expect((await cancel(rc.Y, 409)).errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED' })]);
+    });
+  });
+
+  describe('출고 취소', () => {
+    it('⭐ 받기 전 이동 중 출고를 취소하면 이동 중에서 빠져 자재 창고로 돌아간다', async () => {
+      await switchTo(true);
+      const before = { moving: await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT'), source: await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE') };
+      const id = await ship('Y', 6, w.MAT);
+      expect(await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT')).toBe(before.moving + 6);
+
+      await cancelIssue(id);
+
+      expect(await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT')).toBe(before.moving);
+      expect(await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE')).toBe(before.source);
+    });
+
+    it('⭐ 받은 이동 중 출고는 취소를 요청할 수 없고 수령을 취소하면 다시 취소할 수 있다', async () => {
+      await switchTo(true);
+      const source = await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE');
+      const id = await ship('Y', 4, w.MAT);
+      const receipt = await receive(id);
+
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/document-progress/GOODS_ISSUE/${id}`).set('Cookie', fx.cookie).expect(200);
+      expect(detail.body.progress).toMatchObject({ cancellable: false, cancelBlockedReasonCode: 'STATE_LOCKED' });
+      const refused = await requestIssueCancel(id, 400);
+      expect(refused.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: expect.stringContaining('수령') })]);
+
+      await cancel(receipt.shopfloorReceiptId);
+      await cancelIssue(id);
+      expect(await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE')).toBe(source);
     });
   });
 });

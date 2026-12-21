@@ -9,7 +9,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lockCancelledIssuePicking } from '../goods-issue/issue-cancel-restore';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
-import { CancelEligibility, CancelEligibilityService, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
+import { CancelEligibility, CancelEligibilityService, RECEIVED_IN_TRANSIT_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { MATERIAL_USE_CODE, MATERIAL_USE_MESSAGES } from './issue-material-use';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './document-type-registry';
 import { siteToday } from '../../planning/routing/routing.service';
@@ -155,6 +155,7 @@ export class DocumentCancelService implements OnModuleInit {
             scope: 'screen',
             code: verdict.cancelBlockedReasonCode as string,
             message: blockedByMaterialUse(verdict)
+              ?? (verdict.receivedInTransit === true ? RECEIVED_IN_TRANSIT_MESSAGE : undefined)
               ?? (verdict.cancelBlockedReasonCode === USE_INBOUND_REOPEN ? USE_INBOUND_REOPEN_MESSAGE : '지금은 취소를 요청할 수 없습니다.'),
           },
         ]);
