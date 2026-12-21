@@ -261,6 +261,8 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'POST /production/precheck-decisions': ['P-02-02'],
   'POST /production/production-results': ['P-02-03', 'P-02-04', 'P-02-12', 'P-04-03'],
   'POST /production/production-results/{productionResultId}:correct': ['P-02-04', 'P-04-03'],
+  // 실적 취소(사용자 결정 2026-12-21) — 정정과 같은 사람.
+  'POST /production/production-results/{productionResultId}:cancel': ['P-02-04', 'P-04-03'],
   'POST /production/repair-executions': ['M-02-02'],
   'POST /production/repair-executions/{repairExecutionId}:return': ['M-02-02'],
   'POST /production/work-orders': ['W-02-02', 'W-02-07'],

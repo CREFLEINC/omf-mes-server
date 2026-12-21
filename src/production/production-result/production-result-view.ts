@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
-import { WorkOrderProgressView } from '../work-order/work-order-progress';
+import { WorkOrderProgressView, isCancelledResult } from '../work-order/work-order-progress';
 import { ReworkSplitView } from './rework-defect-split';
 import { ResultDefectView } from './result-defect';
 import { WorkerAllocationView } from './worker-allocation';
@@ -49,6 +49,7 @@ export function productionResultView(
     workSessionId: id(row.work_session_id),
     resultSequence: row.result_sequence,
     correctsProductionResultId: id(row.corrects_production_result_id),
+    cancelled: isCancelledResult(row),
     goodQty: row.good_qty.toNumber(),
     defectQty: row.defect_qty.toNumber(),
     holdQty: row.hold_qty.toNumber(),

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { CompletionJudgment, judgeCompletion } from './completion';
-import { ACTIVE_RESULT_WHERE } from './work-order-progress';
+import { ACTIVE_RESULT_WHERE, CANCELLED_RESULT_MESSAGE, isCancelledResult } from './work-order-progress';
 
 export interface ResultCheck {
   orderQty: number;
@@ -41,7 +41,10 @@ export async function checkResult(db: Db, workOrderId: bigint, goodQty: number, 
 async function replacedGoodQty(db: Db, workOrderId: bigint, resultId: bigint): Promise<Prisma.Decimal> {
   const row = await db.production_result.findUnique({
     where: { production_result_id: resultId },
-    select: { work_order_id: true, good_qty: true, _count: { select: { corrected_by_production_results: true } } },
+    select: {
+      work_order_id: true, corrects_production_result_id: true, good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true,
+      _count: { select: { corrected_by_production_results: true } },
+    },
   });
   if (row === null || row.work_order_id !== workOrderId) {
     throw one(field('productionResultId', ERROR_CODE.INVALID, '이 W/O 의 실적이 아닙니다.'));
@@ -49,5 +52,6 @@ async function replacedGoodQty(db: Db, workOrderId: bigint, resultId: bigint): P
   if (row._count.corrected_by_production_results > 0) {
     throw one(field('productionResultId', ERROR_CODE.STATE_LOCKED, '이미 정정된 실적입니다. 최신 정정본을 정정하십시오.'));
   }
+  if (isCancelledResult(row)) throw one(field('productionResultId', ERROR_CODE.STATE_LOCKED, CANCELLED_RESULT_MESSAGE));
   return row.good_qty;
 }

@@ -10,6 +10,7 @@ import { siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rework-source-lot';
+import { CANCELLED_RESULT_MESSAGE, isCancelledResult } from '../work-order/work-order-progress';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
 import { resultQuantities } from './production-result-rules';
@@ -40,6 +41,14 @@ export interface ProductionResultCorrect {
   lotId?: number;
 }
 
+/** 실적 취소(사용자 결정 2026-12-21) — 사유만 받는다. 사유 코드와 OTHER 의 자유 입력 규칙은 정정과 같다. */
+export interface ProductionResultCancel {
+  reasonCode: string;
+  note?: string;
+}
+
+const CANCELLED_QUANTITIES = { good_qty: 0, defect_qty: 0, hold_qty: 0, scrap_qty: 0, rework_qty: 0 };
+
 /** 본문 밖에서 오는 것. 정정한 사람은 POP 작업자(`X-Worker-No`)이고 단말이면 단말 감사에 남는다. */
 export interface CorrectContext {
   workerNo: string | undefined;
@@ -65,10 +74,23 @@ export class ProductionResultCorrectService {
     private readonly results: ProductionResultService,
   ) {}
 
-  async correct(
+  correct(productionResultId: number, body: ProductionResultCorrect, context: CorrectContext): Promise<RecordedResultView> {
+    return this.append(productionResultId, body, context, false);
+  }
+
+  /**
+   * 실적 취소(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행을 덧붙인다. 정정과 같은 길이라 LOT 배분·재공 재고·자동 차감이
+   * 실적 전으로 돌아가고, 같은 막음(마감·최종 마감·이미 정정됨·LOT 이력·재작업 분리)을 탄다.
+   */
+  cancel(productionResultId: number, body: ProductionResultCancel, context: CorrectContext): Promise<RecordedResultView> {
+    return this.append(productionResultId, { reasonCode: body.reasonCode, note: body.note }, context, true);
+  }
+
+  private async append(
     productionResultId: number,
     body: ProductionResultCorrect,
     context: CorrectContext,
+    cancelling: boolean,
   ): Promise<RecordedResultView> {
     assertNotBlank([['reasonCode', body.reasonCode]]);
     await assertCodeValues(this.prisma, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CORRECT_REASON_GROUP }]);
@@ -87,9 +109,12 @@ export class ProductionResultCorrectService {
     const workOrderId = Number(original.work_order_id);
     const defectQty = resolveDefectQty(body);
     const defectProcessId = await assertDefectCodes(this.prisma, workOrderId, body.defects ?? []);
-    const nonconformanceNo = await this.results.reworkNonconformanceNo(original.work_order_id, correctedQuantities(original, body, defectQty), period);
+    const quantities = cancelling ? CANCELLED_QUANTITIES : correctedQuantities(original, body, defectQty);
+    const nonconformanceNo = await this.results.reworkNonconformanceNo(original.work_order_id, quantities, period);
     return this.prisma.$transaction(async (tx) => ({
-      ...(await this.commit(tx, { productionResultId, workOrderId, body, context, workerId, productionResultNo, defectQty, defectProcessId, nonconformanceNo })),
+      ...(await this.commit(tx, {
+        productionResultId, workOrderId, body, context, workerId, productionResultNo, quantities, defectProcessId, nonconformanceNo, cancelling,
+      })),
       // 정정된 원본은 빠지고 정정본이 들어간 누계다(`ACTIVE_RESULT_WHERE`).
       workOrderProgress: await workOrderProgressWithin(tx, BigInt(workOrderId)),
     }));
@@ -118,8 +143,9 @@ export class ProductionResultCorrectService {
     if (corrected > 0) {
       throw badRequest(ERROR_CODE.STATE_LOCKED, '이미 정정된 실적입니다. 최신 정정본을 정정하십시오.');
     }
+    if (isCancelledResult(original)) throw badRequest(ERROR_CODE.STATE_LOCKED, CANCELLED_RESULT_MESSAGE);
 
-    const quantities = correctedQuantities(original, body, prepared.defectQty);
+    const { quantities } = prepared;
     const keepsSourceLot = await keepsReworkSourceLot(tx, original.work_order_id);
     if (keepsSourceLot) {
       await assertReworkCorrectable(tx, original);
@@ -223,7 +249,7 @@ export class ProductionResultCorrectService {
     if (audit === undefined) return;
     await recordTerminalWorkerAudit(tx, {
       actor: { ...audit, workerId: prepared.workerId },
-      targetTypeCode: 'PRODUCTION_RESULT', targetId: productionResultId, eventTypeCode: 'CORRECTED',
+      targetTypeCode: 'PRODUCTION_RESULT', targetId: productionResultId, eventTypeCode: prepared.cancelling ? 'CANCELLED' : 'CORRECTED',
     });
   }
 }
@@ -235,11 +261,12 @@ interface PreparedCorrection {
   context: CorrectContext;
   workerId: bigint;
   productionResultNo: string;
-  /** 본문 `defectQty`, 없으면 `defects` 합 — 둘 다 없으면 원본을 승계한다. */
-  defectQty: number | undefined;
+  /** 정정 후 다섯 수량 — 취소면 모두 0. */
+  quantities: Record<string, number>;
   defectProcessId: bigint | null;
   /** 원래 LOT 을 쓰는 재작업의 정정에 못 고친 수량이 있을 때만. */
   nonconformanceNo: string | null;
+  cancelling: boolean;
 }
 
 /** 정정 후 다섯 수량 — 안 준 칸은 원본을 잇는다. 원본은 고쳐지지 않으므로 트랜잭션 밖에서 읽어도 같다. */
