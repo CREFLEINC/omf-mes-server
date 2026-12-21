@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../comm
 import { assertWorkerNoPresent } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { PICKING_SPLIT_SOURCE } from '../../core/lot';
 // ⛔ `index.ts` 가 재수출하지 않는다 — 코어는 PR ① 로 닫혔고 이 PR 은 코어 파일을 안 고친다.
 import { lockBalancesInOrder, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -102,6 +103,7 @@ export class PickingPickService {
       let pickedQty = new Prisma.Decimal(body.pickedQty);
       // 부분 출고 뒤에는 나머지를 더 집을 수 있다. 이미 나간 수량은 감액 정정하지 않는다.
       if (pickedQty.lte(line.picked_qty)) await assertNotIssued(tx, pickingLineId);
+      if (pickedQty.lt(line.picked_qty)) await assertNoBags(tx, line.picking_line_id);
       assertQty(pickedQty, line);
       const target = body.lotId == null || BigInt(body.lotId) === line.lot_id
         ? line : await substituteLot(tx, line, BigInt(body.lotId), pickedQty, context.actor?.appUserId ?? context.appUserId);
@@ -213,6 +215,18 @@ async function assertNotIssued(tx: Prisma.TransactionClient, pickingLineId: numb
     select: { goods_issue_line_id: true },
   });
   if (issued !== null) throw one(field('pickedQty', ERROR_CODE.STATE_LOCKED, '이미 출고된 라인은 다시 피킹할 수 없습니다.'));
+}
+
+/** 소포장을 나눈 줄은 수량으로 줄이지 않는다 — 어느 소포장을 없앨지 골라야 한다(`:unpick-lots` · 사용자 결정 2026-12-21). */
+async function assertNoBags(tx: Prisma.TransactionClient, pickingLineId: bigint): Promise<void> {
+  const bag = await tx.lot.findFirst({
+    where: {
+      source_type_code: PICKING_SPLIT_SOURCE, source_id: pickingLineId,
+      OR: [{ lifecycle_status_code: null }, { lifecycle_status_code: { not: 'VOIDED' } }],
+    },
+    select: { lot_id: true },
+  });
+  if (bag !== null) throw one(field('pickedQty', ERROR_CODE.INVALID, '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.'));
 }
 
 /** 누적 피킹 수량은 0 초과, 계획 수량 이하다. */

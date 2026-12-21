@@ -21,6 +21,7 @@ import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
 import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
+import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
 import { CompletionPreview } from './whole-lot/completion-preview';
 import { COMPLETION_IDEMPOTENCY_OPTIONS, PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
@@ -37,6 +38,7 @@ export class PickingController {
   constructor(
     private readonly queries: PickingQueryService,
     private readonly picks: PickingPickService,
+    private readonly unpicks: PickingUnpickLotsService,
     private readonly lots: PickLotService,
     private readonly completions: PickingCompletionService,
     private readonly idempotency: IdempotencyService,
@@ -82,6 +84,27 @@ export class PickingController {
 
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.picks.pick(pickingOrderId, pickingLineId, body, context),
+    );
+  }
+
+  /** 소포장 빼기(사용자 결정 2026-12-21 · R2) — 잘못 집은 것을 출고 전에 바로잡는다. If-Match 는 `:pick` 처럼 선택이다. */
+  @Post(':pickingOrderId/lines/:pickingLineId\\:unpick-lots')
+  @Contract('POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots')
+  @HttpCode(HttpStatus.OK)
+  unpickLots(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Param('pickingLineId', ParseIntPipe) pickingLineId: number,
+    @Body() body: PickingLineLotUnpick,
+  ): Promise<PickingLineView> {
+    const workerNo = request.headers['x-worker-no'];
+    const context = {
+      workerNo: typeof workerNo === 'string' ? workerNo : undefined,
+      version: ifMatchVersion(request),
+      actor: logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots'),
+    };
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.unpicks.unpickLots(pickingOrderId, pickingLineId, body, context),
     );
   }
 
