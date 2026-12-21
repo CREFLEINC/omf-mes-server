@@ -30,7 +30,8 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
        GROUP BY goods_issue_line_id, stock_transfer_line_id
     ), sent AS (
       SELECT 'GOODS_ISSUE' AS document_type_code, gil.goods_issue_line_id AS document_line_id, 'ISSUE' AS direction_code,
-             tl.business_date, gil.item_id, gil.issue_qty AS sent_qty,
+             tl.business_date, gil.item_id, gil.issue_qty AS sent_qty, gi.goods_issue_no AS document_no, gil.line_no, gi.version_no,
+             rc.shopfloor_receipt_id AS receipt_id, rc.version_no AS receipt_version_no, rc.variance_reason_code,
              CASE WHEN gi.in_transit THEN (
                SELECT SUM(srl.received_qty)
                  FROM logistics.shopfloor_receipt_line srl
@@ -44,11 +45,20 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
         JOIN mdm.warehouse fw ON fw.warehouse_id = tl.from_warehouse_id AND fw.warehouse_type_code = 'MATERIAL'
         JOIN mdm.warehouse tw ON tw.warehouse_id = tl.to_warehouse_id AND tw.warehouse_type_code = 'PRODUCTION'
         LEFT JOIN resolved r ON r.goods_issue_line_id = gil.goods_issue_line_id
+        -- 출고 한 장에 살아 있는 수령은 하나다 — 수령 취소에 쓸 id · 버전과 수령 때 적은 차이 사유.
+        LEFT JOIN LATERAL (
+          SELECT sr.shopfloor_receipt_id, sr.version_no, srl.variance_reason_code
+            FROM logistics.shopfloor_receipt_line srl
+            JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
+           WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'
+           ORDER BY sr.shopfloor_receipt_id DESC LIMIT 1
+        ) rc ON TRUE
        WHERE gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL AND tw.plant_id = ${plantId}
          AND (${material}::bigint IS NULL OR fw.warehouse_id = ${material})
          AND (${production}::bigint IS NULL OR tw.warehouse_id = ${production})
       UNION ALL
       SELECT 'STOCK_TRANSFER', stl.stock_transfer_line_id, 'RETURN', tl.business_date, stl.item_id, stl.shipped_qty,
+             st.stock_transfer_no, stl.line_no, st.version_no, NULL::bigint, NULL::integer, NULL::text,
              NULLIF(stl.received_qty, 0), r.handled_qty, r.lost_qty, r.approval_pending
         FROM logistics.stock_transfer st
         JOIN logistics.stock_transfer_line stl ON stl.stock_transfer_id = st.stock_transfer_id
