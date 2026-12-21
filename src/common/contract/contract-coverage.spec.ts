@@ -189,7 +189,8 @@ describe('계약 커버리지', () => {
     // 물류 문서 취소 요청 거두기: 722 → 723.
     // 이동 중 재고 — 수령 취소 · 남은 양 처리 · 이동 중 목록 · 하루 합산 수령 전표(사용자 결정 2026-12-21): 723 → 727.
     // 창고 간 수불 목록 · 상세(사용자 결정 2026-12-21): 727 → 729.
-    expect(registry.size).toBe(729);
+    // W/O별 자재 준비 목록 둘 · 요청(사용자 결정 2026-12-21): 729 → 732.
+    expect(registry.size).toBe(732);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

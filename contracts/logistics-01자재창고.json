@@ -20070,6 +20070,365 @@
      }
     }
    }
+  },
+  "/logistics/material-readiness/work-orders": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "W/O별 자재 준비",
+    "description": "W/O 한 건이 한 줄이고 자재 줄을 함께 싣는다. 생산일 · W/O 번호 순. 대상은 배포된 W/O(배포 · 진행 · 보류)의 생산 창고 출발 출고 요청 줄이다. 배포 전 W/O 와 생산 계획은 나오지 않는다 — 배포 때 소요 전량으로 요청 줄이 생기므로 줄이 없는 W/O 는 어느 생산 창고에서 나갈지 아직 정해지지 않았다. 필요량은 요청 줄의 남은 양(요청 − 이미 나간 양)이다. 생산일은 W/O 계획 시작일(공장 현지)이고, 도착 기한은 그 직전 근무일이다. 생산 창고 · 자재마다 생산일이 빠른 W/O 부터 생산 창고 가용 재고 → 이동 중 → 출고 대기(아직 안 나간 보충 요청) 순으로 배정한다. W/O 를 지정해 요청한 보충 양은 그 W/O 에 먼저 배정한다. 줄 상태: READY 생산 창고 재고로 덮임 · INCOMING 이동 중이나 출고 대기까지 넣으면 덮임 · SHORT 그래도 모자람. W/O 상태는 줄 가운데 가장 나쁜 것이다. statusCounts 는 statusCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: W/O별 자재 준비(사용자 결정 2026-12-21)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "productionDateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "생산일 시작(공장 현지)"
+     },
+     {
+      "name": "productionDateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "생산일 끝(포함). 시작보다 앞이거나 31일을 넘으면 400 RANGE"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고. 비우면 그 공장의 모든 생산 창고"
+     },
+     {
+      "name": "workOrderNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "W/O 번호(앞부분 일치)"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 품목 또는 자재 — 어느 쪽이든 걸리면 싣는다"
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "SHORT",
+        "INCOMING",
+        "READY"
+       ]
+      },
+      "description": "상태로 거른다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialReadinessWorkOrderPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 기간(RANGE)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-readiness/items": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재별 준비",
+    "description": "같은 계산을 생산 창고 · 자재마다 묶는다. 상태가 나쁜 것 · 도착 기한이 이른 것 순. 대상은 배포된 W/O(배포 · 진행 · 보류)의 생산 창고 출발 출고 요청 줄이다. 배포 전 W/O 와 생산 계획은 나오지 않는다 — 배포 때 소요 전량으로 요청 줄이 생기므로 줄이 없는 W/O 는 어느 생산 창고에서 나갈지 아직 정해지지 않았다. 필요량은 요청 줄의 남은 양(요청 − 이미 나간 양)이다. 생산일은 W/O 계획 시작일(공장 현지)이고, 도착 기한은 그 직전 근무일이다. 생산 창고 · 자재마다 생산일이 빠른 W/O 부터 생산 창고 가용 재고 → 이동 중 → 출고 대기(아직 안 나간 보충 요청) 순으로 배정한다. W/O 를 지정해 요청한 보충 양은 그 W/O 에 먼저 배정한다. 줄 상태: READY 생산 창고 재고로 덮임 · INCOMING 이동 중이나 출고 대기까지 넣으면 덮임 · SHORT 그래도 모자람. W/O 상태는 줄 가운데 가장 나쁜 것이다. statusCounts 는 statusCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: W/O별 자재 준비(사용자 결정 2026-12-21)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "productionDateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "생산일 시작(공장 현지)"
+     },
+     {
+      "name": "productionDateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "생산일 끝(포함). 시작보다 앞이거나 31일을 넘으면 400 RANGE"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고. 비우면 그 공장의 모든 생산 창고"
+     },
+     {
+      "name": "workOrderNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "W/O 번호(앞부분 일치)"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 품목 또는 자재 — 어느 쪽이든 걸리면 싣는다"
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "SHORT",
+        "INCOMING",
+        "READY"
+       ]
+      },
+      "description": "상태로 거른다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialReadinessItemPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 기간(RANGE)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/material-readiness/requests": {
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 준비에서 보충 요청",
+    "description": "줄마다 생산 창고 보충 요청(자재 창고 → 생산 창고)을 만든다. 생산 창고 · 출고 자재 창고마다 요청 한 장이다. 보충 관리 품목이 아니어도 받는다 — 출고 자재 창고는 관리 품목이면 그 값, 아니면 공장 자재 창고 가운데 여유가 가장 많은 곳이다. 어느 자재 창고에도 여유가 없으면 그 줄은 400(lines[i].itemId). workOrderId 를 주면 그 W/O 에 먼저 배정하고 도착 기한은 그 W/O 의 도착 기한이다. 비우면 조회 기간의 W/O 에 생산일 순으로 배정되고 도착 기한은 그 가운데 가장 이른 것이다. carryUnitCount 는 품목 운반 단위가 있을 때만 받는다 — 없는데 보내면 400. 같은 생산 창고 · 자재 · W/O 의 줄이 두 번 있으면 400. 권한 W-02-12. 근거: W/O별 자재 준비(사용자 결정 2026-12-21)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MaterialReadinessRequest"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "만든 요청",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialReadinessRequestResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패(lines[i].*)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -39384,6 +39743,453 @@
        }
       },
       "description": "결과마다 품목 수 — resultCode 조건을 뺀 나머지 조건으로 센다"
+     }
+    }
+   },
+   "CarryUnit": {
+    "type": "object",
+    "required": [
+     "unitName",
+     "qtyPerUnit"
+    ],
+    "properties": {
+     "unitName": {
+      "type": "string",
+      "description": "운반 단위 이름(팩 · 파렛트 · 대차 등)"
+     },
+     "qtyPerUnit": {
+      "type": "number",
+      "description": "단위 하나에 드는 수량(품목 기본단위 · 기준값)"
+     }
+    },
+    "description": "품목 운반 단위 — 품목마다 하나. 근거: W/O별 자재 준비(사용자 결정 2026-12-21)"
+   },
+   "MaterialReadinessLine": {
+    "type": "object",
+    "required": [
+     "productionWarehouseId",
+     "productionWarehouseCode",
+     "productionWarehouseName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "requiredQty",
+     "stockQty",
+     "inTransitQty",
+     "pendingIssueQty",
+     "shortageQty",
+     "materialWarehouseQty",
+     "carryUnit",
+     "statusCode"
+    ],
+    "properties": {
+     "productionWarehouseId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "productionWarehouseCode": {
+      "type": "string"
+     },
+     "productionWarehouseName": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "자재"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "품목 기본단위 — 수량은 모두 이 단위"
+     },
+     "requiredQty": {
+      "type": "number",
+      "description": "필요량 — 요청 줄의 남은 양(요청 − 이미 나간 양)"
+     },
+     "stockQty": {
+      "type": "number",
+      "description": "배정된 생산 창고 가용 재고"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "배정된 이동 중 수량"
+     },
+     "pendingIssueQty": {
+      "type": "number",
+      "description": "배정된 출고 대기 — 보충 요청했으나 아직 출고하지 않은 양"
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "부족 = 필요량 − 재고 − 이동 중 − 출고 대기(0 미만은 0)"
+     },
+     "materialWarehouseQty": {
+      "type": "number",
+      "description": "그 공장 자재 창고 여유 합(가용 − 출고 예정) — 요청할 수 있는 양의 기준. 같은 자재 줄마다 같은 값"
+     },
+     "carryUnit": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/CarryUnit"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "품목 운반 단위. 없으면 null"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "SHORT",
+       "INCOMING",
+       "READY"
+      ],
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     }
+    },
+    "description": "근거: W/O별 자재 준비(사용자 결정 2026-12-21)"
+   },
+   "MaterialReadinessWorkOrder": {
+    "type": "object",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "productionDate",
+     "arrivalDueDate",
+     "dueCode",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "orderQty",
+     "uomCode",
+     "statusCode",
+     "lines"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workOrderNo": {
+      "type": "string"
+     },
+     "productionDate": {
+      "type": "string",
+      "format": "date",
+      "description": "생산일 — W/O 계획 시작일(공장 현지)"
+     },
+     "arrivalDueDate": {
+      "type": "string",
+      "format": "date",
+      "description": "도착 기한 — 생산일 직전 근무일"
+     },
+     "dueCode": {
+      "type": "string",
+      "enum": [
+       "OVERDUE",
+       "TODAY",
+       "LATER"
+      ],
+      "description": "OVERDUE 도착 기한 지남 · TODAY 오늘 · LATER 뒤",
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "생산 품목"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "orderQty": {
+      "type": "number",
+      "description": "W/O 수량"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "SHORT",
+       "INCOMING",
+       "READY"
+      ],
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다",
+      "description": "자재 줄 가운데 가장 나쁜 상태"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialReadinessLine"
+      },
+      "description": "자재 줄 — 상태가 나쁜 것 · 자재 코드 순"
+     }
+    },
+    "description": "근거: W/O별 자재 준비(사용자 결정 2026-12-21)"
+   },
+   "MaterialReadinessUsage": {
+    "type": "object",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "productionDate",
+     "arrivalDueDate",
+     "itemCode",
+     "itemName",
+     "requiredQty",
+     "remainingQty"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workOrderNo": {
+      "type": "string"
+     },
+     "productionDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "arrivalDueDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "itemCode": {
+      "type": "string",
+      "description": "그 W/O 의 생산 품목"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "requiredQty": {
+      "type": "number",
+      "description": "그 W/O 의 필요량"
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "그 W/O 에서 재고 · 이동 중 · 출고 대기로 덮이지 않은 양"
+     }
+    }
+   },
+   "MaterialReadinessItem": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/MaterialReadinessLine"
+     },
+     {
+      "type": "object",
+      "required": [
+       "arrivalDueDate",
+       "dueCode",
+       "usages"
+      ],
+      "properties": {
+       "arrivalDueDate": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "date",
+        "description": "덮이지 않은 W/O 가운데 가장 이른 도착 기한. 모두 덮였으면 null"
+       },
+       "dueCode": {
+        "oneOf": [
+         {
+          "type": "string",
+          "enum": [
+           "OVERDUE",
+           "TODAY",
+           "LATER"
+          ],
+          "description": "OVERDUE 도착 기한 지남 · TODAY 오늘 · LATER 뒤",
+          "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "arrivalDueDate 가 null 이면 null"
+       },
+       "usages": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/MaterialReadinessUsage"
+        },
+        "description": "이 자재를 쓰는 W/O — 생산일 순(배정 순서)"
+       }
+      }
+     }
+    ],
+    "description": "생산 창고 · 자재 한 줄. 수량은 기간 안 W/O 의 합. 근거: W/O별 자재 준비(사용자 결정 2026-12-21)"
+   },
+   "MaterialReadinessStatusCounts": {
+    "type": "object",
+    "required": [
+     "SHORT",
+     "INCOMING",
+     "READY"
+    ],
+    "properties": {
+     "SHORT": {
+      "type": "integer"
+     },
+     "INCOMING": {
+      "type": "integer"
+     },
+     "READY": {
+      "type": "integer"
+     }
+    },
+    "description": "상태마다 줄 수 — statusCode 조건을 뺀 나머지 조건으로 센다"
+   },
+   "MaterialReadinessWorkOrderPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "statusCounts"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialReadinessWorkOrder"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "statusCounts": {
+      "$ref": "#/components/schemas/MaterialReadinessStatusCounts"
+     }
+    }
+   },
+   "MaterialReadinessItemPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "statusCounts"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialReadinessItem"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "statusCounts": {
+      "$ref": "#/components/schemas/MaterialReadinessStatusCounts"
+     }
+    }
+   },
+   "MaterialReadinessRequestLine": {
+    "type": "object",
+    "required": [
+     "productionWarehouseId",
+     "itemId",
+     "requestedQty",
+     "carryUnitCount",
+     "workOrderId"
+    ],
+    "properties": {
+     "productionWarehouseId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "자재"
+     },
+     "requestedQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "요청 수량(품목 기본단위)"
+     },
+     "carryUnitCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "운반 단위 개수. 품목 운반 단위가 없으면 null"
+     },
+     "workOrderId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 W/O 에 먼저 배정한다. null 이면 생산일 순"
+     }
+    }
+   },
+   "MaterialReadinessRequest": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "productionDateFrom",
+     "productionDateTo",
+     "lines"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "productionDateFrom": {
+      "type": "string",
+      "format": "date",
+      "description": "화면이 본 조회 기간 — workOrderId 없는 줄의 도착 기한을 고르는 범위"
+     },
+     "productionDateTo": {
+      "type": "string",
+      "format": "date"
+     },
+     "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+       "$ref": "#/components/schemas/MaterialReadinessRequestLine"
+      }
+     }
+    },
+    "description": "근거: W/O별 자재 준비(사용자 결정 2026-12-21)"
+   },
+   "MaterialReadinessRequestResult": {
+    "type": "object",
+    "required": [
+     "issueRequestNos",
+     "requestedItemCount"
+    ],
+    "properties": {
+     "issueRequestNos": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "만든 보충 요청 번호"
+     },
+     "requestedItemCount": {
+      "type": "integer",
+      "description": "요청한 자재 줄 수"
      }
     }
    }
