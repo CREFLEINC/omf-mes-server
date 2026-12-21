@@ -8,6 +8,7 @@ import { toDateString } from '../../common/master';
 import { PLAN_DATE_SEARCH_LIMIT_DAYS, PlanningCalendarDay, addDays } from '../../core/calendar/working-day';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import type { EquipmentFacts, MoldFacts, MoldRivalWindow, RivalWindow } from '../../production/work-order/validation';
+import { readItemDefaultLines } from '../production-plan/item-default-line';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
 import { PLAN_CANCELLED_SQL, readCarriedOver } from '../production-plan/plan-quantity';
 import { localDate } from '../production-plan/plan-window';
@@ -123,6 +124,8 @@ export interface ProposalFacts {
   operations: Map<bigint, OperationRow[]>;
   dependencies: Map<bigint, DependencyRow[]>;
   maps: Map<string, MapRow[]>;
+  /** 품목 기본 라인(`item-default-line.ts`) — 키는 `pairKey(공장, 품목)`. W/O 라인은 계획 라인 → 이것 → 설비 라인 순이다. */
+  itemLines: Map<string, bigint>;
   lines: Map<bigint, LineRow>;
   shifts: Map<bigint, ShiftRow[]>;
   equipments: Map<bigint, EquipmentFacts & { plant_id: bigint; production_line_id: bigint | null; version_no: number }>;
@@ -246,8 +249,10 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     moldRivalWindows(client, null, moldIds),
   ]);
 
+  const itemLines = await readItemDefaultLines(client, orders.map((order) => ({ plantId: order.plant_id, itemId: order.item_id })));
   const lineIds = unique([
     ...planRows.filter((plan) => plan.status_code !== CONFIRMED).map((plan) => plan.planned_line_id),
+    ...itemLines.values(),
     ...equipments.map((equipment) => equipment.production_line_id),
   ]);
   const plantIds = unique(orders.map((order) => order.plant_id));
@@ -285,6 +290,7 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     operations: group(operationRows, (row) => row.routing_id),
     dependencies: group(dependencyRows, (row) => routingOf.get(row.predecessor_operation_id) as bigint),
     maps,
+    itemLines,
     lines: new Map(lineRows.map((row) => [row.production_line_id, row])),
     shifts: group(shiftRows, (row) => row.plant_id),
     equipments: new Map(equipments.map((row) => [row.equipment_id, row])),

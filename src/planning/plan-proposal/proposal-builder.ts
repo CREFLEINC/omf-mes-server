@@ -282,6 +282,8 @@ function workOrdersOf(
   }));
   const maps = (facts.maps.get(pairKey(order.plant_id, order.item_id)) ?? []).map((row) => row.map);
   const resources = assignResources(needs, maps);
+  // 계획 확정(`expand.ts` 의 `lineOf`)과 같은 순서 — 품목 기본 라인은 계획 라인처럼 W/O 전부에 선다.
+  const orderLineId = planLineId ?? facts.itemLines.get(pairKey(order.plant_id, order.item_id)) ?? null;
   const shifts = facts.shifts.get(order.plant_id) ?? [];
   const activeStarts = shifts.filter((shift) => shift.is_active).map((shift) => timeOfColumn(shift.start_time));
   // 저장된 계획 교대는 그 뒤 사용 중지됐어도 그 시각을 쓴다(확정과 같다).
@@ -297,7 +299,7 @@ function workOrdersOf(
     const resource = resources.get(operation.routing_operation_id);
     const cycleQty = standardCycleQty(operation.mold_required, resource?.moldActiveCavity);
     const window = available;
-    const lineId = planLineId ?? resource?.equipmentLineId ?? null;
+    const lineId = orderLineId ?? resource?.equipmentLineId ?? null;
     const line = lineId === null ? undefined : facts.lines.get(lineId);
     const fgPick = fgLocationOf(fg, line?.default_fg_location_id ?? null);
     const values = {
@@ -344,6 +346,7 @@ function basisOf(facts: ProposalFacts, order: OrderRow, saved: readonly PlanRow[
   const equipmentIds = new Set(maps.map((row) => row.map.equipmentId).filter((id) => id !== null));
   const lineIds = new Set([
     ...saved.filter((plan) => plan.status_code !== CONFIRMED).map((plan) => plan.planned_line_id),
+    facts.itemLines.get(pairKey(order.plant_id, order.item_id)) ?? null,
     ...maps.map((row) => row.map.equipmentLineId),
   ].filter((id) => id !== null));
   const fg = fgOf(facts, order);

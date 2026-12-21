@@ -11909,7 +11909,7 @@
      "AUTO_PLAN_RERUN_NEEDED"
     ],
     "deprecated": true,
-    "description": "⛔ 대체 예정 — 제안 조회(GET /planning/production-orders:plan-proposals)와 선택 확정(POST /planning/production-orders/{productionOrderId}:confirm-plan-proposal)이 대신한다. 화면이 옮겨 간 뒤 지운다. 새 화면은 쓰지 않는다. ⚠ 개발팀 선행(P-67). BOM_MISSING = 품목의 기본 BOM 이 없다 · ROUTING_MISSING = 쓸 수 있는(확정·유효 기간 안) Routing 이 없다 · ROUTING_AMBIGUOUS = 쓸 수 있는 Routing 이 여럿인데 기본이 없다 · LINE_UNKNOWN = 계획 라인이 없고 기본 매핑 설비도 라인에 속하지 않아 W/O 라인이 정해지지 않는다 · PLAN_NOT_CONFIRMED = 작성중 계획이 있다 · QTY_REMAINING = 확정 계획이 오더 수량에 못 미친다 · AUTO_PLAN_RERUN_NEEDED = 계획이 없는데 막던 기준정보가 이제 갖춰졌거나, 기준정보는 갖춰졌는데 자동 계획 실행이 실패했다 — 자동 계획을 다시 실행한다(P-142). 확인 필요(NEEDS_REVIEW)는 이유가 늘 하나 이상이다"
+    "description": "⛔ 대체 예정 — 제안 조회(GET /planning/production-orders:plan-proposals)와 선택 확정(POST /planning/production-orders/{productionOrderId}:confirm-plan-proposal)이 대신한다. 화면이 옮겨 간 뒤 지운다. 새 화면은 쓰지 않는다. ⚠ 개발팀 선행(P-67). BOM_MISSING = 품목의 기본 BOM 이 없다 · ROUTING_MISSING = 쓸 수 있는(확정·유효 기간 안) Routing 이 없다 · ROUTING_AMBIGUOUS = 쓸 수 있는 Routing 이 여럿인데 기본이 없다 · LINE_UNKNOWN = 계획 라인도 품목 기본 라인도 없고 기본 매핑 설비도 라인에 속하지 않아 W/O 라인이 정해지지 않는다 · PLAN_NOT_CONFIRMED = 작성중 계획이 있다 · QTY_REMAINING = 확정 계획이 오더 수량에 못 미친다 · AUTO_PLAN_RERUN_NEEDED = 계획이 없는데 막던 기준정보가 이제 갖춰졌거나, 기준정보는 갖춰졌는데 자동 계획 실행이 실패했다 — 자동 계획을 다시 실행한다(P-142). 확인 필요(NEEDS_REVIEW)는 이유가 늘 하나 이상이다"
    },
    "ProductionPlanProposal": {
     "type": "object",
@@ -12580,7 +12580,7 @@
       ],
       "format": "int64",
       "example": 1001,
-      "description": "계획 라인이 있으면 그것, 없으면 배정 설비의 라인. 정해지지 않으면 null 이고 WORK_ORDER_LINE_REQUIRED 다"
+      "description": "계획 라인이 있으면 그것, 없으면 품목 기본 라인(사용 중인 품목-생산라인 기본 연결 · 사용자 결정 2026-12-21), 그것도 없으면 배정 설비의 라인. 정해지지 않으면 null 이고 WORK_ORDER_LINE_REQUIRED 다"
      },
      "plannedEquipmentId": {
       "type": [

@@ -243,6 +243,32 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       expect(await snapshot()).toEqual(before);
     });
 
+    it('계획에 라인이 없으면 품목 기본 라인을 W/O 라인으로 제안하고 설비 라인보다 앞선다 — 연결이 없으면 지금처럼 라인을 고르라고 한다 (사용자 결정 2026-12-21)', async () => {
+      const itemOf = async (orderId: bigint) => (await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: orderId } })).item_id;
+      const links = await Promise.all([order.A, order.D].map(async (orderId) => prisma.item_production_line.create({
+        data: { plant_id: id.plant, item_id: await itemOf(orderId), production_line_id: id.line2, is_default: true },
+      })));
+      const lines = async () => {
+        const [a, d] = (await propose(order.A, order.D).expect(200)).body.items as Proposal[];
+        return {
+          a: a.plans[0].workOrders.map((workOrder) => [workOrder.plannedEquipmentId, workOrder.productionLineId]),
+          d: d.plans[0].workOrders.map((workOrder) => workOrder.productionLineId),
+          dReasons: d.reasons.map((reason) => reason.code),
+        };
+      };
+      try {
+        const linked = await lines();
+        expect(linked.a).toEqual([[Number(id.eq1), Number(id.line2)], [Number(id.eq2), Number(id.line2)]]);
+        expect(linked.d).toEqual(linked.d.map(() => Number(id.line2)));
+        expect(linked.dReasons).not.toContain('WORK_ORDER_LINE_REQUIRED');
+      } finally {
+        await prisma.item_production_line.deleteMany({ where: { item_production_line_id: { in: links.map((link) => link.item_production_line_id) } } });
+      }
+      const unlinked = await lines();
+      expect(unlinked.a).toEqual([[Number(id.eq1), Number(id.line)], [Number(id.eq2), Number(id.line)]]);
+      expect(unlinked.dReasons).toContain('WORK_ORDER_LINE_REQUIRED');
+    });
+
     it('쓸 수 있는 Routing 은 각 ERP W/O 공장의 현지 날짜로 판정한다 — 확정과 같은 기준이다(제안·목록 모두)', async () => {
       // 두 공장의 현지 날짜는 늘 다르다(UTC+14 와 UTC-12). Routing 은 동쪽 공장의 오늘부터 유효하다.
       const response = await propose(order.TZE, order.TZW).expect(200);
@@ -650,6 +676,9 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       }],
       ['resources', '기본 매핑이 생기면', async () => {
         await prisma.item_resource_map.create({ data: { plant_id: id.plant, item_id: id.itemChg, equipment_id: id.eq1, is_default: true } });
+      }],
+      ['resources', '품목 기본 라인이 생기면', async () => {
+        await prisma.item_production_line.create({ data: { plant_id: id.plant, item_id: id.itemChg, production_line_id: id.line2, is_default: true } });
       }],
     ])('검토한 뒤 %s 기준이 바뀌면 409 — %s', async (basis, _, change) => {
       const body = bodyOf(await proposalOf(order.R), { productionLineId: Number(id.line), defaultFgLocationId: Number(id.loc2), defaultScrapLocationId: Number(id.loc3) });
@@ -1667,6 +1696,7 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
     await prisma.audit_event.deleteMany({ where: { target_type_code: 'PRODUCTION_ORDER', target_id: { in: orderIds } } });
     await prisma.production_order.deleteMany({ where: { production_order_no: { startsWith: PREFIX } } });
     await prisma.item_resource_map.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
+    await prisma.item_production_line.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
     await prisma.bom.deleteMany({ where: { bom_code: { startsWith: PREFIX } } });
     await prisma.routing_operation_dependency.deleteMany({ where: { predecessor_operation_id: { in: (await prisma.routing_operation.findMany({ where: { routing: { routing_code: { startsWith: PREFIX } } }, select: { routing_operation_id: true } })).map((row) => row.routing_operation_id) } } });
     await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: { startsWith: PREFIX } } } });

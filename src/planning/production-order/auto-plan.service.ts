@@ -5,6 +5,7 @@ import { ConflictException, ContractException, ERROR_CODE } from '../../common/e
 import { toDateString } from '../../common/master';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
+import { readItemDefaultLines } from '../production-plan/item-default-line';
 import { localDate } from '../production-plan/plan-window';
 import { PlanConfirmService } from '../production-plan/plan-confirm.service';
 import { isPlanCancelled, readCarriedOver, sumPlanQty } from '../production-plan/plan-quantity';
@@ -287,7 +288,7 @@ export class AutoPlanService {
         if (plan.status_code !== CONFIRMED && plan.planned_line_id === null) routingIds.add(plan.routing_id);
       }
     }
-    const [operations, maps] = await Promise.all([
+    const [operations, maps, itemLines] = await Promise.all([
       routingIds.size === 0
         ? Promise.resolve([])
         : this.prisma.routing_operation.findMany({
@@ -296,6 +297,7 @@ export class AutoPlanService {
             select: { routing_id: true, routing_operation_id: true, process_id: true, equipment_required: true, mold_required: true },
           }),
       readDefaultMapsOf(this.prisma, uniquePairs(judged)),
+      readItemDefaultLines(this.prisma, uniquePairs(judged)),
     ]);
     const operationsOf = new Map<bigint, OperationNeed[]>();
     for (const operation of operations) {
@@ -310,8 +312,9 @@ export class AutoPlanService {
       ]);
     }
     const lineKnown = (order: AutoPlanOrder, planLineId: bigint | null, routingId: bigint): boolean => {
-      const orderMaps: DefaultMap[] = maps.get(pairKey(order.plant_id, order.item_id)) ?? [];
-      return expansionHasLine(planLineId, operationsOf.get(routingId) ?? [], orderMaps);
+      const key = pairKey(order.plant_id, order.item_id);
+      const orderMaps: DefaultMap[] = maps.get(key) ?? [];
+      return expansionHasLine(planLineId ?? itemLines.get(key) ?? null, operationsOf.get(routingId) ?? [], orderMaps);
     };
 
     for (const order of orders) {
