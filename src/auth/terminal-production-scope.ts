@@ -19,6 +19,7 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /production/work-sessions/{workSessionId}/events': ['POP'],
   'POST /production/production-results': ['POP'],
   'POST /production/production-results/{productionResultId}:correct': ['POP'],
+  'POST /production/production-results/{productionResultId}:cancel': ['POP'],
   'POST /trace/serial-numbers': ['POP'],
   'POST /production/material-consumptions': ['POP'],
   'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP'],
@@ -258,6 +259,7 @@ export async function assertTerminalProductionScope(
       if (given(body.workSessionId)) await ownSession(body.workSessionId, FOREIGN_SESSION);
       break;
     case 'POST /production/production-results/{productionResultId}:correct':
+    case 'POST /production/production-results/{productionResultId}:cancel':
       await correctableResult(request.params.productionResultId);
       if (given(body.lotId)) await ownLot(body.lotId);
       break;

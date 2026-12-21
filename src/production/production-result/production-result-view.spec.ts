@@ -66,7 +66,7 @@ describe('생산 실적 뷰 (I-7 PR ①)', () => {
     expect(Object.keys(view)).not.toContain('versionNo');
   });
 
-  it('뷰 — required 14 는 값이 0 이어도 «값»으로 낸다', () => {
+  it('뷰 — required 15 는 값이 0 이어도 «값»으로 낸다', () => {
     const view = productionResultView(row(), [], [], []);
 
     // 다섯 수량이 0 이라도 키가 살아 있어야 계약 required 를 만족한다.
@@ -75,6 +75,8 @@ describe('생산 실적 뷰 (I-7 PR ①)', () => {
       productionResultNo: 'PR-260906-0001',
       workOrderId: 900,
       resultSequence: 1,
+      // 정정 행이 아니면 다섯 수량이 0 이어도 취소 행이 아니다.
+      cancelled: false,
       goodQty: 0,
       defectQty: 0,
       holdQty: 0,

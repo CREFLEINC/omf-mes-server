@@ -330,7 +330,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 작업 시작 취소 `:cancel-start`(omf-all-around#484) — 함께 취소하는 자재 투입의 취소 기록에 `resolveWorkerId`: 40 → 41.
     // 퍼지 기록·취소(사용자 결정 2026-12-11) — 판정은 투입과 같은 `resolveWorkerId`: 41 → 43.
     // 생산 창고 OQC 판정 저장(POP 전용 · 사용자 결정 2026-12-16) — 판정은 단말 품질 쓰기 범위(`terminal-quality-write-scope`)가 한다: 43 → 44.
-    expect(required).toBe(44);
+    // POP 실적 취소 `:cancel`(사용자 결정 2026-12-21) — 판정은 정정과 같은 `resolveWorkerId`: 44 → 45.
+    expect(required).toBe(45);
   });
 });
 

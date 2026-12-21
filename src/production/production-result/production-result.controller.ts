@@ -18,7 +18,7 @@ import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempoten
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
-import { ProductionResultCorrect, ProductionResultCorrectService } from './production-result-correct.service';
+import { CorrectContext, ProductionResultCancel, ProductionResultCorrect, ProductionResultCorrectService } from './production-result-correct.service';
 import { ProductionResultListQuery, ProductionResultQueryService } from './production-result-query.service';
 import { ProductionResultCreate } from './production-result-rules';
 import { ProductionResultService } from './production-result.service';
@@ -79,22 +79,36 @@ export class ProductionResultController {
     @Param('productionResultId', ParseIntPipe) productionResultId: number,
     @Body() body: ProductionResultCorrect,
   ): Promise<RecordedResultView> {
-    // ⛔ 헤더는 계약 검증 가드가 안 본다 — 사번의 필수 판정은 서비스 몫이다.
-    const workerNo = request.headers['x-worker-no'];
-    const terminal = currentTerminal(request);
-    const idempotencyKey = String(request.headers['idempotency-key']);
-    const context = {
-      workerNo: typeof workerNo === 'string' ? workerNo : undefined,
-      idempotencyKey,
-      appUserId: currentSession(request)?.userId,
-      ...(terminal === undefined || typeof workerNo !== 'string' ? {} : {
-        terminalAudit: {
-          workerNo, terminalId: terminal.terminalId, plantId: terminal.plantId, correlationId: idempotencyKey,
-          operationKey: 'POST /production/production-results/{productionResultId}:correct',
-        },
-      }),
-    };
+    const context = correctContext(request, 'POST /production/production-results/{productionResultId}:correct');
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
       this.corrections.correct(productionResultId, body, context), FAMILY_CONFLICT_CODE);
   }
+
+  /** 취소(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행이 새로 서므로 201 이다. */
+  @Post(':productionResultId\\:cancel')
+  @Contract('POST /production/production-results/{productionResultId}:cancel')
+  cancel(
+    @Req() request: Request,
+    @Param('productionResultId', ParseIntPipe) productionResultId: number,
+    @Body() body: ProductionResultCancel,
+  ): Promise<RecordedResultView> {
+    const context = correctContext(request, 'POST /production/production-results/{productionResultId}:cancel');
+    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
+      this.corrections.cancel(productionResultId, body, context), FAMILY_CONFLICT_CODE);
+  }
+}
+
+// ⛔ 헤더는 계약 검증 가드가 안 본다 — 사번의 필수 판정은 서비스 몫이다.
+function correctContext(request: Request, operationKey: string): CorrectContext {
+  const workerNo = request.headers['x-worker-no'];
+  const terminal = currentTerminal(request);
+  const idempotencyKey = String(request.headers['idempotency-key']);
+  return {
+    workerNo: typeof workerNo === 'string' ? workerNo : undefined,
+    idempotencyKey,
+    appUserId: currentSession(request)?.userId,
+    ...(terminal === undefined || typeof workerNo !== 'string' ? {} : {
+      terminalAudit: { workerNo, terminalId: terminal.terminalId, plantId: terminal.plantId, correlationId: idempotencyKey, operationKey },
+    }),
+  };
 }

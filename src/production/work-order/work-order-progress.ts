@@ -19,6 +19,24 @@ export const ACTIVE_RESULT_WHERE = {
   corrected_by_production_results: { none: {} },
 } satisfies Prisma.production_resultWhereInput;
 
+/**
+ * 취소 행(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행. 정정은 모두 0 을 거절하므로 취소(`:cancel`)로만 생긴다.
+ * 잎이라 합에는 0 으로 들어가고, 취소한 실적은 다시 정정·취소하지 않는다.
+ */
+export const CANCELLED_RESULT_WHERE = {
+  corrects_production_result_id: { not: null }, good_qty: 0, defect_qty: 0, hold_qty: 0, scrap_qty: 0, rework_qty: 0,
+} satisfies Prisma.production_resultWhereInput;
+
+type ResultRowQuantities = Pick<Prisma.production_resultGetPayload<object>,
+  'corrects_production_result_id' | 'good_qty' | 'defect_qty' | 'hold_qty' | 'scrap_qty' | 'rework_qty'>;
+
+export function isCancelledResult(row: ResultRowQuantities): boolean {
+  return row.corrects_production_result_id !== null
+    && [row.good_qty, row.defect_qty, row.hold_qty, row.scrap_qty, row.rework_qty].every((qty) => qty.isZero());
+}
+
+export const CANCELLED_RESULT_MESSAGE = '취소한 실적은 고칠 수 없습니다. 실적을 새로 입력해 주세요.';
+
 /** `production_result` 다섯 칸의 합 — Prisma `_sum` 을 그대로 받는다. 행이 0건이면 널이다. */
 export interface ResultSums {
   good_qty: Prisma.Decimal | null;
