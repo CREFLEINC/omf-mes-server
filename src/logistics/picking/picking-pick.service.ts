@@ -15,6 +15,8 @@ import { lockMaterialPick } from './material-pick-lock';
 import { PickingQueryService } from './picking-query.service';
 import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
+import { pickIntoBags } from './picking-split';
+import { pickShortage } from './pick-shortage';
 
 /** 계약 `PickingLinePick` — required 3 · 선택 `lotId`. */
 export interface PickingLinePick {
@@ -35,6 +37,9 @@ export type PickContext = {
 /** ①의 `FOR UPDATE` 가 내리는 것 — 라인 축 + 지시의 창고(잔액 차원의 조직 3칸이 거기서 난다). */
 interface LineRow {
   picking_line_id: bigint;
+  picking_order_no: string;
+  line_no: number;
+  uom_id: bigint;
   item_id: bigint;
   lot_id: bigint;
   location_id: bigint;
@@ -48,6 +53,10 @@ interface LineRow {
 
 /** 등록만 된 출고는 라인을 안 잠근다 — 전기 전에 `picking_line_id` 가 이미 저장된다(R-14). */
 const REGISTERED = 'REGISTERED';
+
+/** 소포장으로 나누면 조각마다 LOT·계보·원장을 쓴다 — 출고와 같은 제한(500 조각 ≈ 7.5초). */
+const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
+export const PICK_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 /**
  * 라인 피킹 — `picked_qty` 를 **대체**하고 그 차이만큼 잔액의 `picked` 를 옮긴다(I-8.md §6).
@@ -80,7 +89,7 @@ export class PickingPickService {
       await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
       const [line] = await tx.$queryRaw<LineRow[]>`
-        SELECT l.picking_line_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
+        SELECT l.picking_line_id, o.picking_order_no, l.line_no, l.uom_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
                l.picked_qty, l.inventory_reservation_id, l.version_no, o.warehouse_id, o.status_code AS order_status_code
           FROM logistics.picking_line l
           JOIN logistics.picking_order o ON o.picking_order_id = l.picking_order_id
@@ -113,7 +122,7 @@ export class PickingPickService {
 
       // ⑥ 대체 규약의 «차이»만 옮긴다(§6-4).
       const delta = pickedQty.minus(target.picked_qty);
-      if (!delta.isZero()) await this.move(tx, target, delta);
+      if (!delta.isZero()) await this.move(tx, target, delta, body, context.actor?.appUserId ?? context.appUserId);
 
       await tx.picking_line.update({
         where: { picking_line_id: target.picking_line_id },
@@ -131,7 +140,7 @@ export class PickingPickService {
         actor: context.actor.terminalAudit, targetTypeCode: 'PICKING_LINE',
         targetId: target.picking_line_id, eventTypeCode: 'PICK',
       });
-    });
+    }, TRANSACTION_OPTIONS);
 
     // ⑧ ④a 의 상세 되읽기를 그대로 쓴다 — `pickSequenceRank` 가 «지시 안»의 다른 라인을
     //    봐야 나오는 파생이라 라인 하나만 읽어서는 못 짓는다.
@@ -143,7 +152,9 @@ export class PickingPickService {
    * 차원 = 지시의 창고 + 라인의 위치·품목·LOT. 품질·재고·소유 3칸은 계약이 안 실어 잠근
    * 행에서 되읽는다 — 2행이면 어느 것을 낼지 정할 수 없다(문의 031 과 같은 자리).
    */
-  private async move(tx: Prisma.TransactionClient, line: LineRow, delta: Prisma.Decimal): Promise<void> {
+  private async move(
+    tx: Prisma.TransactionClient, line: LineRow, delta: Prisma.Decimal, body: PickingLinePick, appUserId?: number,
+  ): Promise<void> {
     const warehouse = await tx.warehouse.findUniqueOrThrow({
       where: { warehouse_id: line.warehouse_id },
       select: { business_unit_id: true, plant_id: true, plant: { select: { legal_entity_id: true } } },
@@ -160,9 +171,23 @@ export class PickingPickService {
       },
     ])));
     const path = 'pickedQty';
-    if (row === undefined) throw one(field(path, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
+    const shortage = () => pickShortage(tx, {
+      pickingLineId: line.picking_line_id, warehouseId: line.warehouse_id, locationId: line.location_id,
+      lotId: line.lot_id, uomId: line.uom_id, delta,
+    });
+    if (row === undefined) throw await shortage();
     // 설계 미정 — 문의 031. 출고(`issue-posting.ts:126-129`)와 «같은 문장·같은 코드»다.
     if (rest.length > 0) throw one(field(path, ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
+    // 예약 줄은 예약분에서 집는다 — 가용으로 보지 않는다(`pickBalances`).
+    if (delta.greaterThan(0) && line.inventory_reservation_id === null && (row.available_qty ?? row.on_hand_qty).lessThan(delta)) {
+      throw await shortage();
+    }
+    const split = await pickIntoBags(tx, this.posting, {
+      pickingLineId: line.picking_line_id, pickingOrderNo: line.picking_order_no, lineNo: line.line_no,
+      lotId: line.lot_id, uomId: line.uom_id, delta, balance: row,
+      businessDate: body.businessDate, occurredAt: new Date(body.occurredAt), appUserId,
+    }, line.inventory_reservation_id !== null);
+    if (split) return;
     await this.posting.pick(tx, [
       {
         dimension: {
@@ -306,6 +331,6 @@ async function substituteLot(
     material_issue_request_line_id: source.material_issue_request_line_id, recommended: false,
     created_by: actorId == null ? null : BigInt(actorId),
   } });
-  return { ...line, picking_line_id: created.picking_line_id, lot_id: lotId, location_id: locationId,
+  return { ...line, picking_line_id: created.picking_line_id, line_no: created.line_no, lot_id: lotId, location_id: locationId,
     planned_qty: remaining, picked_qty: new Prisma.Decimal(0) };
 }

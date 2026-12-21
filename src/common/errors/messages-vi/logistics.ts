@@ -182,6 +182,18 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '생산 창고 W/O 출고 지시서는 집기 취소로 빼세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy bỏ ra bằng hủy lấy.',
   '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.':
     'Vật tư đã chia thành gói nhỏ thì không giảm số lượng được. Hãy dùng chức năng bỏ gói nhỏ.',
+  '소포장({0})으로 나누면 {1}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.':
+    'Chia theo gói nhỏ ({0}) sẽ vượt quá {1} gói. Hãy giảm số lượng lấy mỗi lần và lấy làm nhiều lần.',
+  // 선반 재고가 모자랄 때(사용자 결정 2026-12-21) — 원인 문장은 앞 두 문장의 마지막 값 자리에 들어가 따로 번역된다.
+  '선반 재고가 모자랍니다. {0} 위치의 LOT {1}에서 {2}만큼 집으려 했지만 남은 양은 {3}입니다. {4}':
+    'Tồn kho trên kệ không đủ. Định lấy {2} từ LOT {1} ở vị trí {0} nhưng chỉ còn {3}. {4}',
+  '{0} 위치에 LOT {1} 재고가 없습니다. {2}': 'Vị trí {0} không có tồn kho của LOT {1}. {2}',
+  '다른 피킹 지시({0})가 먼저 집어 갔습니다.': 'Lệnh lấy hàng khác ({0}) đã lấy trước.',
+  '보류가 걸린 양({0})은 집을 수 없습니다.': 'Không lấy được phần đang tạm giữ ({0}).',
+  '이 LOT은 {0} 위치에도 있습니다. 그 위치를 확인하세요.': 'LOT này còn ở vị trí {0}. Hãy kiểm tra vị trí đó.',
+  '다른 피킹이나 보류로 묶인 양은 없습니다. 실물이 더 있으면 재고 조정을 요청하세요.':
+    'Không có phần nào bị lệnh lấy hàng khác hay tạm giữ chiếm. Nếu thực tế còn nhiều hơn, hãy yêu cầu điều chỉnh tồn kho.',
+  '이미 출고했거나 다른 위치로 옮겼는지 확인하세요.': 'Hãy kiểm tra xem đã xuất kho hay đã chuyển sang vị trí khác chưa.',
   '이 판정은 이미 폐기 요청했습니다. 결재함에서 진행 상황을 확인하세요.': 'Đã yêu cầu hủy hàng cho đánh giá này rồi. Hãy xem tiến trình ở hộp phê duyệt.',
 
   // 생산창고 입고(M-01-09)

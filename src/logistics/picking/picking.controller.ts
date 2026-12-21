@@ -19,7 +19,7 @@ import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
-import { PickingLinePick, PickingPickService } from './picking-pick.service';
+import { PICK_IDEMPOTENCY_OPTIONS, PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
@@ -83,7 +83,7 @@ export class PickingController {
     };
 
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.picks.pick(pickingOrderId, pickingLineId, body, context),
+      this.picks.pick(pickingOrderId, pickingLineId, body, context), undefined, undefined, PICK_IDEMPOTENCY_OPTIONS,
     );
   }
 
