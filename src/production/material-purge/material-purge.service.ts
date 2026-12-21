@@ -6,6 +6,7 @@ import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one
 import { assertCodeValues, resolveWorkerId } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotCancelled } from '../material-consumption/input-judgment';
 import { ADJUSTMENT_MESSAGES, remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { loadIssuedLots } from '../work-order/issued-lots';
@@ -89,6 +90,8 @@ export class MaterialPurgeService {
     const qty = new Prisma.Decimal(body.purgeQty);
     return this.prisma.$transaction(async (tx) => {
       await assertNotFinalized(tx, workOrderId, 'PURGE');
+      // 취소된 W/O 는 최종 마감이 없어 퍼지가 장부에서 빠지지 않는다(결함 10) — 투입과 같은 문구로 막는다.
+      assertNotCancelled((await tx.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { status_code: true } })).status_code);
       // 위 잠금이 작업 시작 취소(W/O FOR UPDATE)와 줄을 세운다 — 그사이 세션이 지워졌으면 FK 500 대신 여기서 거절한다(투입과 같다).
       if (body.workSessionId !== undefined
         && (await tx.work_session.count({ where: { work_session_id: BigInt(body.workSessionId) } })) === 0) {

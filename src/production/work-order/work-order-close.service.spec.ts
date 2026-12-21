@@ -47,6 +47,8 @@ function stub(options: {
     inspection_request: { findMany: () => Promise.resolve([]) },
     // 투입 없는 W/O — 관리웹 취소가 막지 않는다.
     material_consumption: { count: () => Promise.resolve(0) },
+    // 퍼지 없는 W/O — 관리웹 취소가 막지 않는다(결함 10).
+    material_purge: { count: () => Promise.resolve(0) },
     work_session: {
       findMany: () =>
         Promise.resolve(
