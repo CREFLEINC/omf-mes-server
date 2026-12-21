@@ -373,6 +373,22 @@ describe('피처 012 출하 지시서 사업부·줄 출고 창고 (e2e)', () =>
       await pick(made, 1, lot.lotId, 'PDA_P2').expect(200);
     });
 
+    it('A5d-1 줄 창고로 오는 중뿐인 LOT 은 409 「아직 이동 중」, 가용과 함께면 가용 몫만 잡는다', async () => {
+      const made = await f.made([{ allocated: 100, warehouse: 'A', item: 'G' }]);
+      const travelling = await f.lot([{ warehouse: 'A', qty: 40 }], 'G');
+      const mixed = await f.lot([{ warehouse: 'A', qty: 30 }, { warehouse: 'C', qty: 20 }], 'G');
+      await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(travelling.lotId) }, data: { inventory_status_code: 'IN_TRANSIT' } });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(mixed.lotId), warehouse_id: f.warehouse.C }, data: { inventory_status_code: 'IN_TRANSIT' } });
+
+      const rejected = await pick(made, 0, travelling.lotId).expect(409);
+      const response = await pick(made, 0, mixed.lotId).expect(200);
+
+      expect(rejected.body).toMatchObject({ code: 'INVALID_STATE', message: '아직 이동 중인 LOT 입니다. 도착 처리 뒤에 피킹하세요.' });
+      expect(await reservations(travelling.lotId)).toBe(0);
+      expect(response.body.line.pickedQty).toBe(30);
+      expect(response.body).not.toHaveProperty('otherWarehouseQty');
+    });
+
     it('Edge-span A·C 에 걸친 LOT 은 A 몫만 잡고 otherWarehouseQty 로 C 몫을 알린다', async () => {
       const made = await f.made([{ allocated: 100, warehouse: 'A', item: 'G' }]);
       const lot = await f.lot([{ warehouse: 'A', qty: 30 }, { warehouse: 'C', qty: 20 }], 'G');

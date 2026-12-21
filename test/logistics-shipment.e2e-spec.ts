@@ -450,6 +450,25 @@ describe('출하 목록 (e2e)', () => {
     expect(before.picked_qty.minus(after.picked_qty).toNumber()).toBe(4);
   });
 
+  it('A5d-1 같은 위치로 같은 LOT 이 오는 중이어도 등록은 가용 행에서만 내고 피킹분으로 본다 — 오는 중 10 은 그대로다', async () => {
+    const held = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: ids.lotPost, warehouse_id: ids.warehouse } });
+    const travelling = await prisma.inventory_balance.create({ data: {
+      legal_entity_id: held.legal_entity_id, business_unit_id: held.business_unit_id, plant_id: held.plant_id,
+      warehouse_id: held.warehouse_id, location_id: held.location_id, item_id: held.item_id, lot_id: held.lot_id,
+      quality_status_code: held.quality_status_code, inventory_status_code: 'IN_TRANSIT', ownership_type_code: held.ownership_type_code,
+      uom_id: held.uom_id, on_hand_qty: 10,
+    } });
+    try {
+      await post(body());
+
+      const after = await prisma.inventory_balance.findUniqueOrThrow({ where: { inventory_balance_id: held.inventory_balance_id } });
+      expect(held.on_hand_qty.minus(after.on_hand_qty).toNumber()).toBe(4);
+      expect(Number((await prisma.inventory_balance.findUniqueOrThrow({ where: { inventory_balance_id: travelling.inventory_balance_id } })).on_hand_qty)).toBe(10);
+    } finally {
+      await prisma.inventory_balance.delete({ where: { inventory_balance_id: travelling.inventory_balance_id } });
+    }
+  });
+
   it('P-5 ⭐ 롤업 둘 — 지시 라인과 수주 라인의 shipped_qty 가 오른다', async () => {
     const line = await prisma.shipment_request_line.findUniqueOrThrow({
       where: { shipment_request_line_id: BigInt(made.postRequestLine) },

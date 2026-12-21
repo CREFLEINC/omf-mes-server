@@ -33,6 +33,8 @@ export interface BalanceSpec {
   qty: number;
   /** 다른 작업의 피킹분 — 통째 피킹을 막는다. */
   picked?: number;
+  /** 재고 이동으로 이 창고에 오는 중(`IN_TRANSIT`) — 아직 받지 않은 양. */
+  inTransit?: boolean;
 }
 
 export interface LineSpec {
@@ -231,7 +233,7 @@ export class ShipmentSimplifiedFixture {
       await p.inventory_balance.create({ data: {
         legal_entity_id: this.ids.entity, business_unit_id: this.ids.unit, plant_id: this.ids.plant,
         warehouse_id: warehouseId, location_id: locationId, item_id: itemId, lot_id: lot.lot_id,
-        quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED',
+        quality_status_code: 'NORMAL', inventory_status_code: balance.inTransit === true ? 'IN_TRANSIT' : 'AVAILABLE', ownership_type_code: 'OWNED',
         on_hand_qty: balance.qty, picked_qty: balance.picked ?? 0, uom_id: this.ids.uom,
       } });
     }
