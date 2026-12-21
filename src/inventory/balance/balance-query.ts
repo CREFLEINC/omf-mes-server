@@ -163,6 +163,7 @@ const QUALITY_OK = `(CASE WHEN b.lot_id IS NULL THEN b.quality_status_code = '${
  */
 const JUDGED_QUALITY = `(CASE WHEN b.lot_id IS NOT NULL AND b.quality_status_code IN (${JUDGED}) THEN l.status_code
   ELSE b.quality_status_code END)`;
+const INVENTORY_IN_TRANSIT = 'IN_TRANSIT';
 const PICKABLE_ROW = `(${QUALITY_OK} AND b.inventory_status_code = '${INVENTORY_AVAILABLE}' AND hh.held IS NULL)`;
 
 /** 예약 · 피킹 · 묶음을 뺀 나머지 — 집을 수 있는 행이면 가용, 아니면 보류로 간다. */
@@ -172,8 +173,15 @@ const FREE_QTY = '(b.on_hand_qty - b.reserved_qty - b.picked_qty - b.blocked_qty
  * 가용 · 보류 합. 집을 수 없는 행(불량 · 보류 상태 · LOT 보류)의 나머지는 가용에서 빼 보류로 옮긴다 —
  * `보유 = 예약 + 피킹 + 보류 + 가용` 이 그대로 선다. 나머지가 음수(보유 음수)면 옮기지 않는다.
  */
-const AVAILABLE_SUM = `sum(CASE WHEN ${PICKABLE_ROW} THEN ${FREE_QTY} ELSE least(${FREE_QTY}, 0) END)`;
-const BLOCKED_SUM = `sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END)`;
+/**
+ * 이동 중(IN_TRANSIT) 행은 받을 창고에 세워져 있어도 그 창고 재고가 아니다(사용자 결정 2026-12-20) — 보유 · 예약 · 피킹 ·
+ * 보류 · 가용 어디에도 넣지 않고 이동 중으로만 센다. 그래야 `보유 = 예약 + 피킹 + 보류 + 가용` 이 그대로 선다.
+ */
+const STOCKED = `FILTER (WHERE b.inventory_status_code <> '${INVENTORY_IN_TRANSIT}')`;
+const ON_HAND_SUM = `coalesce(sum(b.on_hand_qty) ${STOCKED}, 0)`;
+const IN_TRANSIT_SUM = `coalesce(sum(b.on_hand_qty) FILTER (WHERE b.inventory_status_code = '${INVENTORY_IN_TRANSIT}'), 0)`;
+const AVAILABLE_SUM = `coalesce(sum(CASE WHEN ${PICKABLE_ROW} THEN ${FREE_QTY} ELSE least(${FREE_QTY}, 0) END) ${STOCKED}, 0)`;
+const BLOCKED_SUM = `coalesce(sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END) ${STOCKED}, 0)`;
 
 /** 품목 마스터 조건 — `FROM` 에 품목이 없어 품목 id 로 거른다. 품목은 어느 묶음에서도 키라 줄 단위와 결과가 같다. */
 function itemWhere(condition: string): string {
@@ -266,17 +274,19 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
            loc.location_name,
            loc.alias_name AS location_alias_name,
            g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
+           g.in_transit_qty,
            g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
       FROM (
         SELECT ${[...keys, ...foldedInner(groupBy)].join(',\n               ')},
                CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.lot_no) END AS lot_no,${byLot ? INBOUND_LOT_INNER : ''}
                CASE WHEN count(*) = 1 THEN min(b.inventory_balance_id) END AS inventory_balance_id,
                min(b.uom_id) AS uom_id,
-               sum(b.on_hand_qty) AS on_hand_qty,
-               sum(b.reserved_qty) AS reserved_qty,
-               sum(b.picked_qty) AS picked_qty,
+               ${ON_HAND_SUM} AS on_hand_qty,
+               coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
+               coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
                ${BLOCKED_SUM} AS blocked_qty,
                ${AVAILABLE_SUM} AS available_qty,
+               ${IN_TRANSIT_SUM} AS in_transit_qty,
                max(b.last_transaction_at) AS last_transaction_at,
                min(l.expiry_date) AS earliest_expiry_date,
                max(l.manufactured_at) AS manufactured_at,
@@ -300,9 +310,10 @@ export function balanceSummaryQuery(filters: BalanceFilters): BuiltQuery {
   const sql = `
     SELECT count(DISTINCT b.item_id)::int AS item_count,
            count(DISTINCT b.lot_id)::int AS lot_count,
-           coalesce(sum(b.on_hand_qty), 0) AS on_hand_qty,
-           coalesce(${AVAILABLE_SUM}, 0) AS available_qty,
-           coalesce(${BLOCKED_SUM}, 0) AS blocked_qty,
+           ${ON_HAND_SUM} AS on_hand_qty,
+           ${AVAILABLE_SUM} AS available_qty,
+           ${BLOCKED_SUM} AS blocked_qty,
+           ${IN_TRANSIT_SUM} AS in_transit_qty,
            count(DISTINCT CASE WHEN b.lot_id IS NOT NULL AND l.expiry_date IS NULL THEN b.lot_id END)::int
              AS expiry_unknown_count
       ${FROM}

@@ -44,6 +44,7 @@ interface BalanceRow {
   onHandQty: number;
   availableQty: number;
   blockedQty: number;
+  inTransitQty: number;
   heldLotCount: number;
   earliestExpiryDate: string | null;
   qualityStatusCode: string | null;
@@ -57,6 +58,7 @@ interface BalanceBody {
     onHandQty: number;
     availableQty: number;
     blockedQty: number;
+    inTransitQty: number;
     asOf: string;
   };
   expiryUnknownCount: number;
@@ -360,6 +362,26 @@ describe('재고 잔액 (e2e)', () => {
     const body = await list(`itemId=${itemId}&includeZero=true`);
     expect(Number(ledger[0].total)).toBe(body.summary.onHandQty);
     expect(body.items[0].onHandQty).toBe(body.summary.onHandQty);
+  });
+
+  /** 이동 중 행은 받을 창고에 세워져 있어도 그 창고 재고가 아니다(사용자 결정 2026-12-20). */
+  it('⭐ 이동 중(IN_TRANSIT) 재고는 보유 · 가용 · 보류에 넣지 않고 inTransitQty 로만 센다', async () => {
+    const before = await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}`);
+    const moving = await makeLot(BigInt(itemId), BigInt(plantId), BigInt(uomId), 'T', '2026-09-01');
+    await post({
+      transactionNo: `${PREFIX}-ST1`,
+      lines: [{ itemId, lotId: moving, qty: 7, uomId, to: { ...hereB, inventoryStatusCode: 'IN_TRANSIT' }, ownershipTypeCode: 'OWNED' }],
+    });
+
+    const after = await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}`);
+    expect(after.summary).toMatchObject({
+      onHandQty: before.summary.onHandQty,
+      availableQty: before.summary.availableQty,
+      blockedQty: before.summary.blockedQty,
+      inTransitQty: before.summary.inTransitQty + 7,
+    });
+    const byLot = await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}&groupBy=LOT`);
+    expect(byLot.items.find((r) => r.lotId === moving)).toMatchObject({ onHandQty: 0, availableQty: 0, blockedQty: 0, inTransitQty: 7 });
   });
 
   describe('창고 POP 단말 — 재고 조회(P-06-02 · 사용자 결정 2026-12-02)', () => {
