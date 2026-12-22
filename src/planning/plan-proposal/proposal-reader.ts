@@ -10,7 +10,7 @@ import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import type { EquipmentFacts, MoldFacts, MoldRivalWindow, RivalWindow } from '../../production/work-order/validation';
 import { readItemDefaultLines } from '../production-plan/item-default-line';
 import { DefaultBomRow, UsableRoutingRow, chooseRouting, readMastersOf } from '../production-plan/master-choice';
-import { PLAN_CANCELLED_SQL, readCarriedOver } from '../production-plan/plan-quantity';
+import { NO_CARRY, PLAN_CANCELLED_SQL, readCarriedOver } from '../production-plan/plan-quantity';
 import { localDate } from '../production-plan/plan-window';
 import { DefaultMap, pairKey, toDefaultMap } from '../production-plan/resource-assign';
 import { calendarKey, draftPlanDate, proposedPlanDate } from './proposal-policy';
@@ -59,6 +59,7 @@ export interface PlanRow {
   work_order: { status_code: string }[];
   /** 이월 잔량(`plan-quantity.ts`). */
   carried_over_qty: Prisma.Decimal;
+  over_produced_qty: Prisma.Decimal;
 }
 
 export interface RoutingRow {
@@ -187,7 +188,10 @@ export async function readProposalFacts(client: Prisma.TransactionClient, orderI
     },
   });
   const carriedOver = await readCarriedOver(client, storedPlans.map((plan) => plan.production_plan_id));
-  const planRows = storedPlans.map((plan) => ({ ...plan, carried_over_qty: carriedOver.get(plan.production_plan_id) ?? new Prisma.Decimal(0) }));
+  const planRows = storedPlans.map((plan) => {
+    const { carriedOverQty, overProducedQty } = carriedOver.get(plan.production_plan_id) ?? NO_CARRY;
+    return { ...plan, carried_over_qty: carriedOverQty, over_produced_qty: overProducedQty };
+  });
   const plans = group(planRows, (plan) => plan.production_order_id);
   const { boms, routings: usableRoutings } = await readMastersOf(client, orders.map((order) => ({ plantId: order.plant_id, itemId: order.item_id })), now);
 
