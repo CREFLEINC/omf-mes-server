@@ -1,7 +1,7 @@
 /**
  * 추적 시스템 연동 — 포장 입고이동 처리(flowtrack 연동 제안 §3-3 · §8 의 7-2).
  *
- * 한 트랜잭션에서 실적 → 시리얼 → 제품 입고 → 자재 차감(8) → (양품 합이 지시수량이면) 마감. 처리한 전송 번호는 다시 처리하지 않고,
+ * 한 트랜잭션에서 실적 → 시리얼 → 제품 입고 → 자재 차감(8) → (양품 합이 지시수량이면) 마감·최종 마감. 처리한 전송 번호는 다시 처리하지 않고,
  * 거절한 전송은 아무것도 남기지 않는다. HTTP 입구(7-3)는 연동 단말 토큰만 받는다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -97,18 +97,48 @@ describe('추적 시스템 연동 — 포장 입고이동 처리 (e2e)', () => {
     expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } })).status_code).toBe('RELEASED');
   });
 
-  it('양품 합이 지시수량에 닿으면 마감한다 · 같은 전송 번호가 다시 오면 아무것도 하지 않는다', async () => {
-    const target = await releasedWorkOrder();
+  it('양품 합이 지시수량에 닿으면 마감하고 최종 마감한다(TRACKING) — 닿기 전에는 둘 다 안 한다 · 같은 전송 번호가 다시 오면 아무것도 하지 않는다', async () => {
+    const [material] = await materials('closing');
+    const target = await releasedWorkOrder(await bom(ids.item, [[material, 1]]));
+    await stock(material, 10);
+    const finalCloses = () => prisma.work_order_final_close.findMany({ where: { work_order_id: target.workOrderId } });
     await moves.receive(body(target, serials(6)), ids.plant);
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } })).status_code).toBe('RELEASED');
+    expect(await finalCloses()).toEqual([]);
+
     const last = body(target, serials(4));
     expect(await moves.receive(last, ids.plant)).toEqual({ replayed: false });
     expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } })).toMatchObject({
       status_code: 'CLOSED', closed_worker_id: ids.worker, close_judgment_code: 'NORMAL',
     });
+    // 두 번에 나눠 뺀 자재가 모두 재료로 이어진다 — 자재 소모는 차감 때 보냈으니 최종 마감은 송신을 더 넣지 않는다.
+    expect(await finalCloses()).toEqual([expect.objectContaining({ method_code: 'TRACKING', finalized_by: null })]);
+    const matched = await prisma.lot_relation.findMany({ where: { target_lot_id: target.lotId, relation_type_code: 'CONSUMED' } });
+    expect(matched.reduce((sum, row) => sum + Number(row.material_qty), 0)).toBe(10);
+    expect(await prisma.integration_message.count({
+      where: { interface_code: 'IF-OTHER-ISSUE-SEND', target_type_code: 'WORK_ORDER', target_id: target.workOrderId },
+    })).toBe(0);
 
     expect(await moves.receive(last, ids.plant)).toEqual({ replayed: true });
     expect(await prisma.production_result.count({ where: { work_order_id: target.workOrderId } })).toBe(2);
     expect(await prisma.tracking_transmission.count({ where: { work_order_id: target.workOrderId } })).toBe(2);
+    expect(await finalCloses()).toHaveLength(1);
+  });
+
+  it('사람이 세운 계획의 W/O 는 마감까지만 한다 — 소모 대조가 맞지 않아도 입고이동을 거절하지 않는다', async () => {
+    const [material] = await materials('manual');
+    const bomId = await bom(ids.item, [[material, 1]]);
+    await prisma.bom_component.updateMany({ where: { bom_id: bomId }, data: { routing_operation_id: ids.operation } });
+    const target = await releasedWorkOrder(bomId);
+    const { production_plan_id: planId } = await prisma.work_order.update({
+      where: { work_order_id: target.workOrderId }, data: { status_code: 'IN_PROGRESS', consumption_reconcile: true },
+    });
+    await prisma.production_plan.update({ where: { production_plan_id: planId as bigint }, data: { created_automatically: false } });
+
+    expect(await moves.receive(body(target, serials(10)), ids.plant)).toEqual({ replayed: false });
+
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: target.workOrderId } })).status_code).toBe('CLOSED');
+    expect(await prisma.work_order_final_close.count({ where: { work_order_id: target.workOrderId } })).toBe(0);
   });
 
   const rejections: [string, string, (target: Case) => Promise<{ input: StockMove; plantId?: bigint; restore?: () => Promise<unknown> }>][] = [
