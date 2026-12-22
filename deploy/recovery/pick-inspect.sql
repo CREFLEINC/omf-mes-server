@@ -3,7 +3,7 @@
 \echo == 오후에 바뀐 피킹 줄 (지시 · 품목 · LOT · 집은 수량)
 select po.picking_order_no, po.status_code as order_status, pl.picking_line_id, pl.line_no, i.item_code,
        l.lot_no, pl.planned_qty, pl.picked_qty, pl.status_code, pl.created_at, pl.updated_at
-  from picking_line pl join logistics.picking_order po using (picking_order_id)
+  from logistics.picking_line pl join logistics.picking_order po using (picking_order_id)
   join mdm.item i on i.item_id = pl.item_id left join trace.lot l on l.lot_id = pl.lot_id
  where pl.updated_at >= timestamptz '2026-12-22 03:00:00+00' or pl.created_at >= timestamptz '2026-12-22 03:00:00+00'
  order by pl.updated_at;
