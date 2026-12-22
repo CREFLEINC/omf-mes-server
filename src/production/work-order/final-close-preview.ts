@@ -6,6 +6,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IN_PROCESS_AUTO_CONSUMPTION } from '../production-result/in-process-auto-deduction';
 import { autoFinalizeDays, autoFinalizeOn } from './auto-finalize-date';
+import { attemptView } from './auto-finalize-status';
 import { adjustmentPlan } from './close-adjustment/adjustment-plan';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
@@ -49,12 +50,13 @@ const blockerLotNos = (blockers: ReconcileBlocker[], code: 'ISSUE_CANCEL_PENDING
 export async function finalClosePreview(prisma: PrismaService, workOrderId: number) {
   const id = BigInt(workOrderId);
   const facts = await loadFinalCloseFacts(prisma, id);
-  const [openSessionCount, finalized, autoRows] = await Promise.all([
+  const [openSessionCount, finalized, autoRows, attempt] = await Promise.all([
     prisma.work_session.count({ where: { work_order_id: id, ended_at: null } }),
     prisma.work_order_final_close.findUnique({ where: { work_order_id: id }, select: { work_order_id: true } }),
     prisma.material_consumption.groupBy({
       by: ['item_id'], where: { work_order_id: id, consumption_type_code: IN_PROCESS_AUTO_CONSUMPTION, status_code: { not: CONSUMPTION_CANCELLED } }, _sum: { input_qty: true },
     }),
+    prisma.work_order_auto_finalize_attempt.findUnique({ where: { work_order_id: id } }),
   ]);
   const autoDeducted = new Map(autoRows.map((row) => [row.item_id, row._sum.input_qty]));
   const days = await autoFinalizeDays(prisma, facts.plantId, localDate(new Date(), facts.timezone));
@@ -95,6 +97,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     finalized: finalized !== null,
     openSessionCount,
     autoFinalizeOn: autoFinalizeOn(facts.closedAt ?? facts.cancelledAt, facts.timezone, days),
+    ...(attempt === null || finalized !== null ? {} : { lastAutoFinalizeAttempt: attemptView(attempt) }),
     materialInputScan: facts.inputScan,
     wipReconcile: await wipReconcileView(prisma, facts.wipReconcile),
     reconcileTarget: facts.reconcileTarget,

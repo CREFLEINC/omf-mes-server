@@ -17465,6 +17465,10 @@
       "description": "W/O 목록만 — 최종 마감 대기(POP 마감 또는 자재가 나간 채 취소 ∧ 최종 마감 안 됨) W/O 가 최종 마감에 막힌 까닭 하나. 출고 취소 대기 → 자재 불일치(환산 불가 포함) → 투입 확인 안 된 LOT → 창고가 안 받은 반납 → 반제품 투입 부족(피처 018) 순서로 첫 하나. 막힘이 없거나 대상이 아니면 키가 없다(피처 020 FR-018 · 018 FR-005). consumptionMismatch=true 필터도 반제품 투입 부족 W/O 를 낸다",
       "x-no-code-key": "서버 상수"
      },
+     "autoFinalize": {
+      "$ref": "#/components/schemas/WorkOrderAutoFinalize",
+      "description": "W/O 목록만 — 최종 마감 대기 W/O 의 자동 최종 마감 상태와 막힌 이유 전부(사용자 결정 2026-12-22). 대기가 아니면 키가 없다"
+     },
      "consumptionReconcile": {
       "type": "boolean",
       "description": "최종 마감 소모 대조 대상(읽기 전용) — 피처 020 배포 뒤 배포(릴리스)된 W/O 는 true, 그 전 W/O 는 false(대조 없이 최종 마감). 재작업 W/O 는 false 다 — BOM 자재를 새로 쓰지 않는다(사용자 결정 2026-12-17). 추적 시스템 연동 W/O 는 true 여도 대조하지 않는다. 근거: 피처 020 FR-017a",
@@ -19016,6 +19020,187 @@
      }
     }
    },
+   "WorkOrderAutoFinalize": {
+    "type": "object",
+    "description": "자동 최종 마감 상태(사용자 결정 2026-12-22) — 최종 마감 대기 W/O(POP 마감 또는 자재가 나간 채 취소 ∧ 최종 마감 안 됨)만. 이유는 조회할 때마다 최종 마감과 같은 대조로 다시 센다",
+    "required": [
+     "stateCode",
+     "reasons"
+    ],
+    "properties": {
+     "stateCode": {
+      "type": "string",
+      "enum": [
+       "OFF",
+       "BLOCKED",
+       "ERROR",
+       "SCHEDULED",
+       "NEXT_RUN"
+      ],
+      "description": "앞에서부터 첫 하나 — OFF 공장 정책 일수 0(자동 최종 마감 안 함) · BLOCKED 지금 막힌 이유가 있음(reasons) · ERROR 막힌 이유는 없는데 마지막 자동 시도가 오류(lastAttempt) · SCHEDULED 자동 최종 마감 날짜 전 · NEXT_RUN 날짜가 지났고 막힘이 없음 — 다음 공장 현지 자정 회차에 처리",
+      "example": "BLOCKED",
+      "x-no-code-key": "서버 상수"
+     },
+     "dueOn": {
+      "type": "string",
+      "format": "date",
+      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일(취소면 취소일) + 공장 정책 일수 + 1. OFF 면 키가 없다",
+      "example": "2026-12-24"
+     },
+     "reasons": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkOrderAutoFinalizeReason"
+      },
+      "description": "지금 막힌 이유 전부 — 출고 취소 대기 → 자재 남음·모자람·환산 불가 → 투입 확인 안 된 LOT → 반납 미수령 → 반제품 투입 부족 → 열린 작업 세션 순. 없으면 빈 배열"
+     },
+     "lastAttempt": {
+      "$ref": "#/components/schemas/WorkOrderAutoFinalizeAttempt"
+     }
+    }
+   },
+   "WorkOrderAutoFinalizeReason": {
+    "type": "object",
+    "description": "자동 최종 마감이 막힌 이유 하나 — 코드에 따라 품목·LOT·수량·단말 중 해당하는 것만 싣는다",
+    "required": [
+     "reasonCode"
+    ],
+    "properties": {
+     "reasonCode": {
+      "type": "string",
+      "enum": [
+       "ISSUE_CANCEL_PENDING",
+       "CONSUMPTION_SURPLUS",
+       "CONSUMPTION_SHORTAGE",
+       "UOM_UNCONVERTIBLE",
+       "INPUT_UNCONFIRMED",
+       "RETURN_NOT_RECEIVED",
+       "WIP_INPUT_SHORTAGE",
+       "OPEN_SESSION"
+      ],
+      "description": "ISSUE_CANCEL_PENDING 출고 취소가 안 끝남(lotNos) · CONSUMPTION_SURPLUS 자재 남음(items) · CONSUMPTION_SHORTAGE 자재 모자람 — 허용량(기대 × 반납 허용 %)을 넘은 것만(items) · UOM_UNCONVERTIBLE 단위 환산 안 됨(items · qty 없음) · INPUT_UNCONFIRMED 투입 확인 안 된 LOT(lotNos) · RETURN_NOT_RECEIVED 창고가 아직 안 받은 반납(lotNos) · WIP_INPUT_SHORTAGE 반제품 투입이 실적보다 적음(qty·uomCode = W/O 단위 · 환산 불가면 qty 없음) · OPEN_SESSION 작업 세션이 안 끝남(terminalCodes)",
+      "example": "CONSUMPTION_SURPLUS",
+      "x-no-code-key": "서버 상수"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkOrderAutoFinalizeReasonItem"
+      }
+     },
+     "lotNos": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "example": [
+       "L-20261221-0001"
+      ]
+     },
+     "qty": {
+      "type": "number",
+      "description": "WIP_INPUT_SHORTAGE 의 모자란 양(W/O 단위 · 양수)",
+      "example": 10
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "terminalCodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "example": [
+       "INJ-28"
+      ]
+     }
+    }
+   },
+   "WorkOrderAutoFinalizeReasonItem": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "RS-ABS-01"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "ABS 레진"
+     },
+     "qty": {
+      "type": "number",
+      "description": "남은 양 또는 모자란 양(재고 단위 · 양수). UOM_UNCONVERTIBLE 은 키가 없다",
+      "example": 30.4
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "KG"
+     }
+    }
+   },
+   "WorkOrderAutoFinalizeAttempt": {
+    "type": "object",
+    "description": "마지막 자동 최종 마감 시도 — 러너가 건너뛴 W/O 에만 있다(회차마다 덮어씀). 그 시도 «때»의 결과라 지금 이유(reasons)와 다를 수 있다",
+    "required": [
+     "attemptedAt",
+     "resultCode",
+     "reasonCodes"
+    ],
+    "properties": {
+     "attemptedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-22T00:01:00+07:00"
+     },
+     "resultCode": {
+      "type": "string",
+      "enum": [
+       "BLOCKED",
+       "LOCKED",
+       "ERROR"
+      ],
+      "description": "BLOCKED 막힌 이유가 있었음(reasonCodes) · LOCKED 다른 작업이 W/O 를 잡고 있어 건너뜀 · ERROR 예상 못 한 오류(errorMessage)",
+      "example": "BLOCKED",
+      "x-no-code-key": "서버 상수"
+     },
+     "reasonCodes": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "ISSUE_CANCEL_PENDING",
+        "CONSUMPTION_SURPLUS",
+        "CONSUMPTION_SHORTAGE",
+        "UOM_UNCONVERTIBLE",
+        "INPUT_UNCONFIRMED",
+        "RETURN_NOT_RECEIVED",
+        "WIP_INPUT_SHORTAGE",
+        "OPEN_SESSION"
+       ]
+      },
+      "example": [
+       "INPUT_UNCONFIRMED"
+      ]
+     },
+     "errorMessage": {
+      "type": "string",
+      "description": "ERROR 만 — 500자까지",
+      "example": "값"
+     }
+    }
+   },
    "WorkOrderFinalClosePreview": {
     "type": "object",
     "required": [
@@ -19063,6 +19248,10 @@
       "format": "date",
       "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일 + 공장 정책 일수(기본 2) + 1. 취소된 W/O 는 취소일부터 센다. 정책 0(끔)이거나 POP 마감 전이거나 취소된 W/O 에 나간 자재가 없으면 null",
       "example": "2026-11-30"
+     },
+     "lastAutoFinalizeAttempt": {
+      "$ref": "#/components/schemas/WorkOrderAutoFinalizeAttempt",
+      "description": "마지막 자동 최종 마감 시도(사용자 결정 2026-12-22) — 러너가 건너뛴 적 없거나 최종 마감됐으면 키가 없다"
      },
      "materialInputScan": {
       "type": "boolean",

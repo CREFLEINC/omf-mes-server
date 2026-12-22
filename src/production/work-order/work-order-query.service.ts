@@ -9,6 +9,7 @@ import { productionWarehouseChoices } from '../../core/material-issue/source-war
 import { PrismaService } from '../../prisma/prisma.service';
 import { previousMoldOf } from './previous-mold';
 import { unsettledCancelled } from './cancelled-settlement';
+import { AutoFinalizeView, autoFinalizeViews } from './auto-finalize-status';
 import { loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
@@ -52,6 +53,8 @@ export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   validation?: ValidationSummary;
   /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 출고 취소 대기 → 자재 불일치 → 투입 확인 안 됨 → 반납 미수령 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
   consumptionBlockCode?: ConsumptionBlockCode;
+  /** 최종 마감 대기 W/O 의 자동 최종 마감 상태와 막힌 이유 전부(사용자 결정 2026-12-22). */
+  autoFinalize?: AutoFinalizeView;
 };
 type ConsumptionBlockCode = ReconcileBlocker['code'];
 
@@ -100,13 +103,13 @@ export class WorkOrderQueryService {
     });
     const ids = rows.map((row) => row.work_order_id);
 
-    const [progress, preIssuedLots, erpQueued, validation, closers, blocks, sources] = await Promise.all([
+    const [progress, preIssuedLots, erpQueued, validation, closers, awaiting, sources] = await Promise.all([
       query.withProgress === false ? undefined : this.progressMany(rows),
       query.withPreIssuedLots === true ? this.preIssuedLotsMany(ids) : undefined,
       this.erpQueuedMany(ids),
       query.withValidation === true ? this.validationMany(ids) : undefined,
       this.closersOf(rows),
-      this.consumptionBlocksOf(rows),
+      this.awaitingFinalCloseOf(rows, now),
       wipSourceOperations(this.prisma, rows.map((row) => row.routing_operation_id)),
     ]);
 
@@ -118,8 +121,11 @@ export class WorkOrderQueryService {
         closedByUser: closedByUserOf(row, closers),
         wipSourceOperation: sources.get(row.routing_operation_id) ?? null,
       });
-      const block = blocks.get(row.work_order_id);
-      const item = block === undefined ? view : { ...view, consumptionBlockCode: block };
+      const block = awaiting.blocks.get(row.work_order_id);
+      const autoFinalize = awaiting.autoFinalize.get(row.work_order_id);
+      const item = {
+        ...view, ...(block === undefined ? {} : { consumptionBlockCode: block }), ...(autoFinalize === undefined ? {} : { autoFinalize }),
+      };
       return query.withValidation === true ? { ...item, validation: validation?.get(row.work_order_id) } : item;
     });
     return { items, page: { page: page.page, size: page.size, total }, summary };
@@ -221,15 +227,17 @@ export class WorkOrderQueryService {
     return { AND: [base, { work_order_id: mismatch ? { in: blocked } : { notIn: blocked } }] };
   }
 
-  /** 이 쪽의 최종 마감 대기(자재 정산이 남은 취소 포함) W/O 마다 막힘 하나 — 최종 마감과 같은 대조(`loadFinalCloseFacts`). 연동 W/O 는 막힘이 없다. */
-  private async consumptionBlocksOf(rows: readonly WorkOrderRow[]): Promise<Map<bigint, ConsumptionBlockCode>> {
+  /**
+   * 이 쪽의 최종 마감 대기(자재 정산이 남은 취소 포함) W/O 마다 막힘 하나와 자동 최종 마감 상태 — 최종 마감과 같은 대조(`loadFinalCloseFacts`)를
+   * 한 번 세서 둘 다 낸다. 연동 W/O 는 막힘이 없다.
+   */
+  private async awaitingFinalCloseOf(rows: readonly WorkOrderRow[], now: Date) {
     const cancelled = new Set(await unsettledCancelled(this.prisma, rows.filter((row) => row.status_code === 'CANCELLED').map((row) => row.work_order_id)));
     const targets = rows.filter((candidate) => (candidate.status_code === 'CLOSED' && candidate.work_order_final_close === null) || cancelled.has(candidate.work_order_id));
-    const firsts = await mapLimit(targets, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) =>
-      ({ id, first: (await loadFinalCloseFacts(this.prisma, id)).reconcile.blockers[0] }));
+    const facts = await mapLimit(targets, RECONCILE_CONCURRENCY, ({ work_order_id: id }) => loadFinalCloseFacts(this.prisma, id));
     const blocks = new Map<bigint, ConsumptionBlockCode>();
-    for (const { id, first } of firsts) if (first !== undefined) blocks.set(id, first.code);
-    return blocks;
+    for (const fact of facts) if (fact.reconcile.blockers.length > 0) blocks.set(fact.workOrderId, fact.reconcile.blockers[0].code);
+    return { blocks, autoFinalize: await autoFinalizeViews(this.prisma, facts, now) };
   }
 
   private async summaryOf(
