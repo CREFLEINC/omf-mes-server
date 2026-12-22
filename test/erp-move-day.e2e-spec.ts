@@ -21,6 +21,7 @@ import { OutboundBuilder, OutboundMessage } from '../src/integration/erp/outboun
 import { OutboundRows, RowDraft } from '../src/integration/erp/outbound-rows';
 import { RCV_TABLES } from '../src/integration/erp/rcv-tables';
 import { matMoveBuilder } from '../src/integration/erp/send/mat-move.send';
+import { enqueueShortageSend } from '../src/integration/erp/send/tracking-shortage.send';
 import { SyncLease } from '../src/integration/erp/sync-lease';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -40,6 +41,7 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
   const w: Record<string, Place> = {};
   let cancelRouteId: bigint;
   const workOrders: bigint[] = [];
+  const transmissions: bigint[] = [];
   const closer = () => new MoveDayCloser(prisma, app.get(OutboxService));
 
   beforeAll(async () => {
@@ -75,6 +77,9 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     await prisma.integration_message.deleteMany({ where: moveDayMessages });
     await prisma.$executeRaw`DELETE FROM integration.sync_lease WHERE lease_name IN (${`${PREFIX}-LEASE`}, ${`${PREFIX}-LEASE2`})`;
     await prisma.integration_message.deleteMany({ where: { interface_code: IF_OTHER_ISSUE, target_type_code: 'WORK_ORDER', target_id: { in: workOrders } } });
+    await prisma.integration_message.deleteMany({ where: { interface_code: IF_OTHER_ISSUE, target_type_code: 'TRACKING_SHORTAGE', target_id: { in: transmissions } } });
+    await prisma.tracking_transmission_shortage.deleteMany({ where: { tracking_transmission_id: { in: transmissions } } });
+    await prisma.tracking_transmission.deleteMany({ where: { tracking_transmission_id: { in: transmissions } } });
     // 같은 라인의 W/O 둘을 풀면 이관 계획이 생긴다 — 출고 요청보다 먼저 지운다.
     await prisma.work_order_transfer_plan.deleteMany({ where: { material_issue_request: { work_order_id: { in: workOrders } } } });
     await prisma.erp_move_day_line.deleteMany({ where: { erp_move_day_id: { in: ids } } });
@@ -457,6 +462,20 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       return posted.inventoryTransactionId;
     }
 
+    /** 그 창고에서 그 품목을 못 뺀 flowtrack 전송과 부족분 기타출고 송신. 기다리기는 부족 기록의 창고 · 품목만 읽는다. 전송 id. */
+    async function shortageOf(place: Place, item: ItemKey): Promise<bigint> {
+      const { base_uom_id: uomId } = await prisma.item.findUniqueOrThrow({ where: { item_id: fx.items[item] } });
+      const transmission = await prisma.tracking_transmission.create({ data: {
+        transmission_id: randomUUID(), kind_code: 'STOCK_MOVE', plant_id: fx.ids.p1, payload: {},
+        tracking_transmission_shortage: { create: [{ item_id: fx.items[item], uom_id: uomId, warehouse_id: place.warehouseId, shortage_qty: 1 }] },
+      } });
+      transmissions.push(transmission.tracking_transmission_id);
+      await prisma.$transaction((tx) => enqueueShortageSend(tx, app.get(OutboxService), {
+        trackingTransmissionId: transmission.tracking_transmission_id, occurredAt: new Date(),
+      }));
+      return transmission.tracking_transmission_id;
+    }
+
     it('⭐ 받은 자재의 하루 합산이 안 나갔으면 그 창고 · 품목의 감소와 W/O 소모를 잡지 않고, 나가면 잡는다', async () => {
       for (const item of ['X', 'Y', 'Z'] as const) await receive(await ship(item, 1), 1);
       const fromProduction = await takeOne(w.PROD, 'Y');
@@ -476,17 +495,20 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       const backV = await transfer(w.PROD, w.MAT, 'V', 1);
       await arrive(backV.id, backV.lineId, 1);
       const otherWarehouse = await consumedWorkOrder(lineId, 'V');
+      // flowtrack 부족분 송신도 같다 — 그 차감 창고 · 품목으로 들어올 하루 합산이 있으면 기다린다.
+      const shortage = await shortageOf(w.PROD, 'Y');
+      const shortageElsewhere = await shortageOf(w.PROD, 'W');
 
       const first = await claimedOtherIssues();
-      expect(first).toEqual(expect.arrayContaining([elsewhere, otherItem, otherWarehouse]));
-      for (const waiting of [fromProduction, fromMaterial, workOrder]) expect(first).not.toContain(waiting);
+      expect(first).toEqual(expect.arrayContaining([elsewhere, otherItem, otherWarehouse, shortageElsewhere]));
+      for (const waiting of [fromProduction, fromMaterial, workOrder, shortage]) expect(first).not.toContain(waiting);
 
       // 묶어 보낸 뒤에는 잡는다.
       await closer().close(new Date(Date.now() + 5 * DAY_MS));
       const ids = (await days()).map((day) => day.id);
       await prisma.integration_message.updateMany({ where: { target_type_code: 'MOVE_DAY', target_id: { in: ids } }, data: { status_code: 'PROCESSING', sent_at: new Date() } });
       const after = await claimedOtherIssues();
-      expect(after).toEqual(expect.arrayContaining([fromProduction, fromMaterial, workOrder]));
+      expect(after).toEqual(expect.arrayContaining([fromProduction, fromMaterial, workOrder, shortage]));
     });
   });
 

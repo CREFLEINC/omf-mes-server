@@ -5,6 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { VOIDED_LIFECYCLE, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
+import { OutboxService } from '../../core/outbox';
 import { isLastOperation } from '../../core/work-order';
 import { postReceipt } from '../../logistics/goods-receipt/receipt-posting';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -69,6 +70,7 @@ export class TrackingProduction {
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
     private readonly posting: InventoryPostingService,
+    private readonly outbox: OutboxService,
     private readonly results: ProductionResultService,
   ) {}
 
@@ -131,7 +133,7 @@ export class TrackingProduction {
         qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(workOrder.default_fg_location_id),
       }],
     }, undefined, production.numbers.receiptNo, null);
-    const issueId = await backflush(tx, this.posting, {
+    const issueId = await backflush(tx, { posting: this.posting, outbox: this.outbox }, {
       trackingTransmissionId: transmission, transmissionId: production.transmissionId, plantId: production.plantId,
       workOrderId: workOrder.work_order_id, bomId: (workOrder.production_plan as { bom_id: bigint }).bom_id, qty: new Prisma.Decimal(production.qty),
       productionResultId: BigInt(result.productionResultId), workerId: production.workerId, goodsIssueNo: production.numbers.issueNo,

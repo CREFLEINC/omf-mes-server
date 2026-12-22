@@ -23,6 +23,10 @@ function line(item: string, qty: number, from: Row | null, changes: Row = {}): R
   };
 }
 
+function shortage(item: string, qty: number, warehouse: Row, uomId = 1n): Row {
+  return { shortage_qty: D(qty), uom_id: uomId, item: { item_code: item, base_uom_id: 1n }, warehouse };
+}
+
 interface World {
   ledger?: Row;
   goodsIssue?: Row;
@@ -31,6 +35,7 @@ interface World {
   result?: Row;
   closeAdjustment?: Row;
   adjustment?: Row;
+  transmission?: Row;
   order?: Row | null;
   sent?: ReservedRow[];
   /** 출고 때 소모를 이미 보낸 W/O 인가(`sentPerIssue`) — 기본은 보냈다. */
@@ -69,6 +74,14 @@ function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } 
     production_result: { findUniqueOrThrow: async () => ({ work_order_id: 101n, ...world.result }) },
     work_order_close_adjustment: { findUniqueOrThrow: async () => ({ work_order_id: 102n, ...world.closeAdjustment }) },
     inventory_adjustment: { findUniqueOrThrow: async () => ({ reason_code: 'COUNT_VARIANCE', ...world.adjustment }) },
+    tracking_transmission: {
+      findUniqueOrThrow: async () => ({
+        work_order: { work_order_id: 103n, work_order_no: 'WO-20261222-0001' },
+        plant: { timezone_code: 'Asia/Ho_Chi_Minh' },
+        tracking_transmission_shortage: [shortage('PCB-1', 650, WH21), shortage('SCREW-1', 1.5, WH21), shortage('SCREW-1', 2, WH31)],
+        ...world.transmission,
+      }),
+    },
     work_order: {
       findUniqueOrThrow: async () => ({ production_plan: order === null ? null : { production_order: order } }),
     },
@@ -94,6 +107,10 @@ const MESSAGE: OutboundMessage = {
   payload: { businessDate: '2026-12-11' },
 };
 const build = (world: World = {}) => otherIssueBuilder(fake(world).prisma).build(MESSAGE);
+const SHORTAGE: OutboundMessage = {
+  id: 2n, interfaceCode: 'IF-OTHER-ISSUE-SEND', targetTypeCode: 'TRACKING_SHORTAGE', targetId: 77n, payload: { occurredAt: '2026-12-21T18:30:05.000Z' },
+};
+const buildShortage = (world: World = {}) => otherIssueBuilder(fake(world).prisma).build(SHORTAGE);
 const shape = (rows: Awaited<ReturnType<typeof build>>) =>
   rows.map((row) => [row.values.OTHRER_ISSUE_NO, row.values.SL_CD, row.values.ITEM_CD, row.values.ISSUE_QTY, row.values.ERP_MOV_TYPE, row.values.PRODT_ORDER_NO]);
 
@@ -136,6 +153,30 @@ describe('otherIssueBuilder', () => {
     const rows = await build({ goodsIssue: { source_document_type_code: 'PRODUCTION_RESULT', source_document_id: 55n } });
 
     expect(shape(rows)[0].slice(4)).toEqual(['I01', 'PD2612000001']);
+  });
+
+  it('flowtrack 부족분 — 차감 창고에서 품목마다 I01 · 그 W/O 의 ERP W/O 번호', async () => {
+    const rows = await buildShortage();
+
+    expect(shape(rows)).toEqual([
+      ['MF77-1', 'WH21', 'PCB-1', '650', 'I01', 'PD2612000001'],
+      ['MF77-1', 'WH21', 'SCREW-1', '1.5', 'I01', 'PD2612000001'],
+      ['MF77-2', 'WH31', 'SCREW-1', '2', 'I01', 'PD2612000001'],
+    ]);
+    expect(rows[0].values).toMatchObject({ PLANT_CD: 'PL11', ISSUE_DT: '2026-12-22 01:30:05', REMARK: 'WO-20261222-0001', MOVE_TYPE: '', COST_CD: null });
+    // 재공창고에서 못 뺀 몫은 백플러시 출고처럼 보내지 않는다.
+    expect(await buildShortage({ transmission: { tracking_transmission_shortage: [shortage('PCB-1', 1, WIP)] } })).toEqual([]);
+  });
+
+  it('부족분 — ERP W/O 가 없으면 보내지 않는다', async () => {
+    expect(await buildShortage({ order: null })).toEqual([]);
+    expect(await buildShortage({ order: { erp_order_no: null, status_code: 'CONFIRMED' } })).toEqual([]);
+  });
+
+  it('부족분 — 기본단위가 아니면 실패로 남긴다', async () => {
+    await expect(buildShortage({ transmission: { tracking_transmission_shortage: [shortage('PCB-1', 1, WH21, 2n)] } })).rejects.toThrow(
+      'W/O WO-20261222-0001 의 자재 차감 부족분 단위가 품목 기본단위와 달라 환산이 필요하다',
+    );
   });
 
   it('출고 때 보낸 적 없는 W/O 의 피킹 출고는 보내지 않는다(최종 마감 때 보낸다) — 백플러시 I01 · 마감 채움 I03 은 그대로', async () => {

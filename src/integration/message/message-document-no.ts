@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-type Db = Pick<Prisma.TransactionClient, 'work_order' | 'inventory_transaction' | 'goods_receipt' | 'inbound_lot' | 'shipment'>;
+type Db = Pick<Prisma.TransactionClient, 'work_order' | 'inventory_transaction' | 'goods_receipt' | 'inbound_lot' | 'shipment' | 'tracking_transmission'>;
 type Lookup = (db: Db, ids: bigint[]) => Promise<{ id: bigint; no: string }[]>;
 
 /** 송신 메시지의 대상 표에서 사람이 읽는 문서 번호를 찾는다(점검 57). 없는 대상 유형은 null 이다. */
@@ -22,6 +22,11 @@ const OUTBOUND_LOOKUPS: Record<string, Lookup> = {
   SHIPMENT: async (db, ids) =>
     (await db.shipment.findMany({ where: { shipment_id: { in: ids } }, select: { shipment_id: true, shipment_no: true } }))
       .map((row) => ({ id: row.shipment_id, no: row.shipment_no })),
+  // flowtrack 자재 차감에서 못 뺀 몫(전송 하나) — 그 W/O 번호.
+  TRACKING_SHORTAGE: async (db, ids) =>
+    (await db.tracking_transmission.findMany({
+      where: { tracking_transmission_id: { in: ids } }, select: { tracking_transmission_id: true, work_order: { select: { work_order_no: true } } },
+    })).flatMap((row) => (row.work_order === null ? [] : [{ id: row.tracking_transmission_id, no: row.work_order.work_order_no }])),
 };
 
 interface MessageForDocumentNo {
