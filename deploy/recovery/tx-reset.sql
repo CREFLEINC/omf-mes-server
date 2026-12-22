@@ -33,7 +33,7 @@ END $$;
 DO $$ DECLARE r record; n bigint; changed boolean := true; rounds int := 0; cond text; nullable boolean; BEGIN
   WHILE changed AND rounds < 10 LOOP
     changed := false; rounds := rounds + 1;
-    FOR r IN SELECT c.conrelid::regclass child, c.confrelid::regclass parent, c.conkey, c.confkey FROM pg_constraint c WHERE c.contype='f' LOOP
+    FOR r IN SELECT c.conrelid::regclass child, c.confrelid::regclass parent, c.conkey, c.confkey FROM pg_constraint c JOIN pg_class cc ON cc.oid=c.conrelid JOIN pg_class pc ON pc.oid=c.confrelid WHERE c.contype='f' AND c.conparentid = 0 AND NOT cc.relispartition AND NOT pc.relispartition LOOP
       SELECT string_agg(format('ch.%I IS NOT NULL', a.attname), ' AND ') || ' AND NOT EXISTS (SELECT 1 FROM ' || r.parent::text || ' p WHERE ' ||
              string_agg(format('p.%I = ch.%I', pa.attname, a.attname), ' AND ') || ')',
              bool_and(NOT a.attnotnull)
