@@ -28,7 +28,9 @@ jobs:
           shim="$RUNNER_TEMP/shim"
           mkdir -p "$shim"
           printf '#!/bin/sh\nexec bash -s\n' > "$shim/ssh"
-          chmod +x "$shim/ssh"
+          # scp -- <apk> <host>:<경로> → 같은 기계 안 복사
+          printf '#!/bin/sh\nexec cp -- "$2" "${3#*:}"\n' > "$shim/scp"
+          chmod +x "$shim/ssh" "$shim/scp"
           export PATH="$shim:$PATH"
           dir="$GITHUB_WORKSPACE/deploy/recovery/pda-1.0.19"
           if [ "${{ inputs.image_tag }}" = dryrun ]; then
