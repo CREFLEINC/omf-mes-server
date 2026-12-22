@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
@@ -8,6 +9,7 @@ import { PageRequest, PagedResponse, pageRequest } from '../../common/pagination
 import { PrismaService } from '../../prisma/prisma.service';
 import { AutoPlanStatus } from './auto-plan';
 import { AutoPlanService } from './auto-plan.service';
+import { autoWorkOrderStatesOf } from './auto-work-order-state';
 import { progressSql, progressStatusCode, progressWhere } from './production-order-progress';
 import { PlanQuantities, planQuantities, planStatusSql } from '../production-plan/plan-quantity';
 import { plantScopeFor, scopeSql, scopeWhere, scopedPlantIds } from './production-order-scope';
@@ -93,6 +95,7 @@ export class ProductionOrderService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly autoPlans: AutoPlanService,
+    private readonly config: ConfigService,
   ) {}
 
   /** 사용자 데이터 범위 밖 공장의 오더는 보이지 않는다 — `plantId` 를 범위 밖으로 고르면 403 이다. */
@@ -256,7 +259,8 @@ export class ProductionOrderService {
   /** 페이지 파생 — 집계 2칸 + 확인 3칸을 한 쿼리로, (요청 시) 변경 이력을 더한다. 행마다 돌지 않는다. */
   private async viewsOf(rows: ProductionOrderRow[], withLastChange: boolean): Promise<ProductionOrderView[]> {
     const ids = rows.map((r) => r.production_order_id);
-    const [derived, changes, autoPlans, worklist, quantities, itemGroups, storage] = await Promise.all([
+    const autoEnabled = this.config.get<string>('AUTO_WORK_ORDER_ENABLED') === 'true';
+    const [derived, changes, autoPlans, worklist, quantities, itemGroups, storage, autoWorkOrders] = await Promise.all([
       this.derivedOf(ids),
       withLastChange ? this.lastChangesOf(rows) : Promise.resolve(new Map<bigint, ProductionOrderLastChange>()),
       this.autoPlans.viewsOf(rows),
@@ -264,6 +268,7 @@ export class ProductionOrderService {
       this.quantitiesOf(rows),
       this.itemGroupsOf(rows),
       resolveFgLocations(this.prisma, rows.map((row) => ({ plantId: row.plant_id, erpCode: row.erp_storage_location_code }))),
+      autoWorkOrderStatesOf(this.prisma, rows, autoEnabled),
     ]);
     return rows.map((row) => {
       const fg = storage.get(fgKey({ plantId: row.plant_id, erpCode: row.erp_storage_location_code }));
@@ -283,6 +288,7 @@ export class ProductionOrderService {
         quantities: quantities.get(row.production_order_id),
         itemGroup: itemGroups.get(row.item_id),
         erpStorageWarehouse: fg?.kind === 'ERP_STORAGE_LOCATION' ? fg.warehouse : undefined,
+        autoWorkOrder: autoWorkOrders.get(row.production_order_id),
       });
     });
   }

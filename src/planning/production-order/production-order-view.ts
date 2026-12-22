@@ -6,6 +6,7 @@ import { toDateString } from '../../common/master';
 import type { MasterReason } from '../production-plan/master-choice';
 import { PlanQuantities } from '../production-plan/plan-quantity';
 import { AutoPlanView } from './auto-plan';
+import type { AutoWorkOrderState } from './auto-work-order-state';
 import { ProductionOrderProgressStatus } from './production-order-progress';
 
 /** 계약 `ProductionOrder` 매퍼. ⛔ 파생 두 칸(expanded/plannedWorkOrderCount)은
@@ -57,6 +58,7 @@ export interface ProductionOrderExtras {
   itemGroup?: { code?: string; name?: string };
   /** `SL_CD` 가 연결된 MES 창고 — 연결하지 못했거나 `SL_CD` 가 없으면 없다. */
   erpStorageWarehouse?: { id: bigint; code: string; name: string };
+  autoWorkOrder?: AutoWorkOrderState;
 }
 
 export type ProductionOrderView = ReturnType<typeof productionOrderView>;
@@ -113,6 +115,9 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     planStatusCode: row.status_code === 'CANCELLED' ? undefined : extras.quantities?.status,
     itemGroupCode: extras.itemGroup?.code,
     itemGroupName: extras.itemGroup?.name,
+    // 자동 배포 중·실패(사용자 결정 2026-12-22) — 자동 배포할 일이 없으면 키가 없다.
+    autoWorkOrderStateCode: extras.autoWorkOrder?.stateCode,
+    autoWorkOrderErrorText: extras.autoWorkOrder?.errorText ?? undefined,
   });
 }
 

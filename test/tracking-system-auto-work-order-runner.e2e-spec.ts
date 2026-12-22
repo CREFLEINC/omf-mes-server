@@ -3,6 +3,8 @@
  * ERP 에서 취소된 ERP W/O 의 실적 없는 자동 W/O 는 취소한다(flowtrack 연동 결정 11 · PR 11).
  *
  * 실행기를 직접 만들어 `tick(now)` 를 부른다 — 시각은 검사가 움직인다. 리스는 늘 잡히는 가짜다.
+ * 앱의 실행기는 끈다(AUTO_WORK_ORDER_ENABLED) — 켜져 있으면 10초 뒤 스스로 돌아 검사가 움직이는 시각과 엇갈린다.
+ * ERP W/O 목록의 「자동 배포 중」 칸은 실행 중에만 켜 읽는다(사용자 결정 2026-12-22).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -12,6 +14,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AutoWorkOrderRunner, RETRY_AFTER_MS } from '../src/integration/tracking-system/auto-work-order.runner';
 import { AutoWorkOrderService } from '../src/integration/tracking-system/auto-work-order.service';
+import { ProductionOrderService } from '../src/planning/production-order/production-order.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ProductionResultService } from '../src/production/production-result/production-result.service';
 
@@ -26,8 +29,10 @@ describe('OA 자동 W/O 실행기 (e2e)', () => {
   const ids: Record<string, bigint> = {};
   const orders: Record<string, bigint> = {};
   const start = new Date();
+  const enabledBefore = process.env.AUTO_WORK_ORDER_ENABLED;
 
   beforeAll(async () => {
+    process.env.AUTO_WORK_ORDER_ENABLED = 'false';
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
@@ -45,7 +50,19 @@ describe('OA 자동 W/O 실행기 (e2e)', () => {
   afterAll(async () => {
     await prisma.operation_policy.deleteMany({ where: { plant_id: ids.plant } });
     await app.close();
+    process.env.AUTO_WORK_ORDER_ENABLED = enabledBefore;
   });
+
+  /** ERP W/O 상세의 자동 배포 칸 — 서버 실행기 스위치를 잠시 켜거나 끈 채로 읽는다. */
+  const autoState = async (key: string, enabled = true) => {
+    process.env.AUTO_WORK_ORDER_ENABLED = String(enabled);
+    try {
+      const { view } = await app.get(ProductionOrderService).detailOf(Number(orders[key]), {});
+      return { key, code: view.autoWorkOrderStateCode, error: view.autoWorkOrderErrorText };
+    } finally {
+      process.env.AUTO_WORK_ORDER_ENABLED = 'false';
+    }
+  };
 
   const autoPlans = (orderId: bigint) =>
     prisma.production_plan.findMany({ where: { production_order_id: orderId, created_automatically: true }, include: { work_order: true } });
@@ -54,6 +71,12 @@ describe('OA 자동 W/O 실행기 (e2e)', () => {
       where: { production_order_id: orderId },
       select: { auto_work_order_attempted_at: true, auto_work_order_error_text: true },
     });
+
+  it('목록 칸 — 정책 공장의 계획 없는 ERP W/O 는 RUNNING · 취소·사람 계획·정책 없는 공장·실행기 꺼진 서버는 키가 없다', async () => {
+    for (const key of ['ready', 'otherBom']) expect(await autoState(key)).toEqual({ key, code: 'RUNNING', error: undefined });
+    for (const key of ['cancelled', 'person', 'otherPlant']) expect(await autoState(key)).toEqual({ key, code: undefined, error: undefined });
+    expect(await autoState('ready', false)).toEqual({ key: 'ready', code: undefined, error: undefined });
+  });
 
   it('정책 공장의 계획 없는 ERP W/O 를 배포까지 끌고 간다 — 취소·사람 계획·정책 없는 공장은 고르지 않는다', async () => {
     await runner.tick(start);
@@ -67,6 +90,11 @@ describe('OA 자동 W/O 실행기 (e2e)', () => {
         key, plans: [], attempt: { auto_work_order_attempted_at: null, auto_work_order_error_text: null },
       });
     }
+  });
+
+  it('목록 칸 — 모두 배포되면 키가 없고, 실패하면 FAILED 와 까닭을 낸다', async () => {
+    expect(await autoState('ready')).toEqual({ key: 'ready', code: undefined, error: undefined });
+    expect(await autoState('otherBom')).toEqual({ key: 'otherBom', code: 'FAILED', error: expect.stringContaining('이 공장의 것이 아닙니다') });
   });
 
   it('실패하면 시도 시각·까닭을 남기고 10분 안에는 다시 고르지 않는다 — 10분 뒤 고쳐졌으면 처리하고 까닭을 지운다', async () => {
