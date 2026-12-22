@@ -2,6 +2,8 @@ import { Prisma } from '@prisma/client';
 
 import { WORK_HISTORY_ACTIVE_STATUSES } from '../../auth/terminal-work-history-scope';
 import { ERROR_CODE, field, one } from '../../common/errors';
+import type { AutoFinalizeReasonCode } from './auto-finalize-attempt';
+import type { AutoFinalizeStateCode } from './auto-finalize-status';
 import { itemMatchWhere } from './work-order-bom-items';
 
 /** 질의 23건 중 20건 → Prisma where(순수 함수). `releasable`ⓒ 는 DB 호출이 필요해 서비스가 좁힌다(§7-5). */
@@ -46,6 +48,10 @@ export interface WorkOrderListQuery {
   fieldReturn?: boolean;
   /** 최종 마감 대기 · 소모 불일치(피처 020 FR-018) — 계산값이라 서비스가 후보를 좁힌 뒤 대조로 거른다. */
   consumptionMismatch?: boolean;
+  /** 자동 최종 마감 상태·이유 거르기와 합계(사용자 결정 2026-12-22) — 계산값이라 `autoFinalizeScope` 가 거른다. */
+  autoFinalizeStateCode?: AutoFinalizeStateCode;
+  autoFinalizeReasonCode?: AutoFinalizeReasonCode;
+  withAutoFinalizeSummary?: boolean;
   /** 마감 3분류 판정 — 저장 칸이 없는 계산값이라 서비스가 DB 로 좁힌다(장부 P-108). */
   completionJudgmentCode?: 'UNDER' | 'NORMAL' | 'OVER';
   /** POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09) — `closedFrom`·`closedTo` 안에 마감된 W/O 와 지금 진행·중단 중인 W/O. */

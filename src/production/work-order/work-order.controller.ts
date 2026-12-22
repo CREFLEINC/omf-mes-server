@@ -24,7 +24,6 @@ import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
-import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InputCheckResult, checkInput } from '../material-consumption/input-check';
 import { WorkOrderClose } from './close-rules';
@@ -40,10 +39,9 @@ import { finalClosePreview } from './final-close-preview';
 import { WipCandidateQuery, wipCandidates } from './wip-candidates';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
 import { WorkOrderListQuery } from './work-order-list-where';
-import { WorkOrderDetailQuery, WorkOrderListItem, WorkOrderQueryService } from './work-order-query.service';
+import { WorkOrderDetailQuery, WorkOrderListResponse, WorkOrderQueryService } from './work-order-query.service';
 import { WorkOrderResourcePlanCreate, WorkOrderResourcePlanService } from './work-order-resource-plan.service';
 import { WorkOrderRelease, WorkOrderReleaseService } from './work-order-release.service';
-import { WorkOrderListSummary } from './work-order-summary';
 import {
   WorkOrderHold,
   WorkOrderResume,
@@ -81,7 +79,7 @@ export class WorkOrderController {
 
   @Get()
   @Contract('GET /production/work-orders')
-  list(@Req() request: Request, @Query() query: WorkOrderListQuery): Promise<PagedResponse<WorkOrderListItem> & { summary?: WorkOrderListSummary }> {
+  list(@Req() request: Request, @Query() query: WorkOrderListQuery): Promise<WorkOrderListResponse> {
     return this.queries.list(query, currentTerminal(request));
   }
 

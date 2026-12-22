@@ -5582,6 +5582,47 @@
       "description": "「최종 마감 대기 · 소모 불일치」(피처 020 FR-018) — true 면 POP 마감됐거나 자재가 나간 채 취소됐고 최종 마감 안 된 W/O(연동은 뺀다) 중 최종 마감이 막히는 것(취소 대기 중인 출고·자재 수량 불일치·환산 불가·투입 확인 안 된 LOT·창고가 안 받은 반납·반제품 투입 부족)만, false 면 그 나머지. 판정은 :finalize 와 같은 대조다"
      },
      {
+      "name": "autoFinalizeStateCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "OFF",
+        "BLOCKED",
+        "ERROR",
+        "SCHEDULED",
+        "NEXT_RUN"
+       ]
+      },
+      "description": "자동 최종 마감 상태로 거른다(사용자 결정 2026-12-22) — 최종 마감 대기 W/O 만 남는다. 판정은 목록 행의 autoFinalize.stateCode 와 같다"
+     },
+     {
+      "name": "autoFinalizeReasonCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ISSUE_CANCEL_PENDING",
+        "CONSUMPTION_SURPLUS",
+        "CONSUMPTION_SHORTAGE",
+        "UOM_UNCONVERTIBLE",
+        "INPUT_UNCONFIRMED",
+        "RETURN_NOT_RECEIVED",
+        "WIP_INPUT_SHORTAGE",
+        "OPEN_SESSION"
+       ]
+      },
+      "description": "자동 최종 마감이 막힌 이유로 거른다(사용자 결정 2026-12-22) — 그 이유가 autoFinalize.reasons 에 있는 최종 마감 대기 W/O 만 남는다. autoFinalizeStateCode 와 함께 주면 둘 다 맞는 것"
+     },
+     {
+      "name": "withAutoFinalizeSummary",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "자동 최종 마감 합계(autoFinalizeSummary)를 함께 받는다(사용자 결정 2026-12-22) — 생략하면 false. 다른 조건으로 좁힌 최종 마감 대기 W/O 를 모두 대조하므로 필요한 화면만 켠다. 범위는 autoFinalizeStateCode·autoFinalizeReasonCode «앞»이다 — 그 둘을 바꿔도 합계는 같다"
+     },
+     {
       "name": "successorOfWorkOrderId",
       "in": "query",
       "schema": {
@@ -5838,6 +5879,9 @@
           },
           "summary": {
            "$ref": "#/components/schemas/WorkOrderListSummary"
+          },
+          "autoFinalizeSummary": {
+           "$ref": "#/components/schemas/WorkOrderAutoFinalizeSummary"
           }
          },
          "required": [
@@ -19198,6 +19242,81 @@
       "type": "string",
       "description": "ERROR 만 — 500자까지",
       "example": "값"
+     }
+    }
+   },
+   "WorkOrderAutoFinalizeSummary": {
+    "type": "object",
+    "description": "자동 최종 마감 합계(사용자 결정 2026-12-22) — withAutoFinalizeSummary=true 일 때만. 다른 조건으로 좁힌 최종 마감 대기 W/O 전부(쪽과 무관 · autoFinalizeStateCode·autoFinalizeReasonCode 앞)를 센다. 목록과 같은 트랜잭션이 아니다",
+    "required": [
+     "waitingCount",
+     "stateCounts",
+     "reasonCounts"
+    ],
+    "properties": {
+     "waitingCount": {
+      "type": "integer",
+      "description": "최종 마감 대기 W/O 수",
+      "example": 12
+     },
+     "stateCounts": {
+      "type": "array",
+      "description": "상태마다 W/O 수 — 다섯 상태 모두 정해진 순서(OFF·BLOCKED·ERROR·SCHEDULED·NEXT_RUN)로, 0 도 낸다",
+      "items": {
+       "type": "object",
+       "required": [
+        "stateCode",
+        "count"
+       ],
+       "properties": {
+        "stateCode": {
+         "type": "string",
+         "enum": [
+          "OFF",
+          "BLOCKED",
+          "ERROR",
+          "SCHEDULED",
+          "NEXT_RUN"
+         ],
+         "x-no-code-key": "서버 상수"
+        },
+        "count": {
+         "type": "integer",
+         "example": 9
+        }
+       }
+      }
+     },
+     "reasonCounts": {
+      "type": "array",
+      "description": "이유마다 그 이유가 있는 W/O 수 — 여덟 이유 모두 정해진 순서로, 0 도 낸다. 이유가 둘인 W/O 는 양쪽에 센다",
+      "items": {
+       "type": "object",
+       "required": [
+        "reasonCode",
+        "count"
+       ],
+       "properties": {
+        "reasonCode": {
+         "type": "string",
+         "enum": [
+          "ISSUE_CANCEL_PENDING",
+          "CONSUMPTION_SURPLUS",
+          "CONSUMPTION_SHORTAGE",
+          "UOM_UNCONVERTIBLE",
+          "INPUT_UNCONFIRMED",
+          "RETURN_NOT_RECEIVED",
+          "WIP_INPUT_SHORTAGE",
+          "OPEN_SESSION"
+         ],
+         "x-no-code-key": "서버 상수"
+        },
+        "count": {
+         "type": "integer",
+         "example": 5
+        }
+       }
+      }
      }
     }
    },
