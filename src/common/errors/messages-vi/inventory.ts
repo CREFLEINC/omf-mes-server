@@ -69,5 +69,5 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
     'Dòng đã đăng ký điều chỉnh chênh lệch thì không đổi được lý do chênh lệch. Hãy sửa lý do ở «Điều chỉnh tồn kho». ({0})',
 
   // 재고 조회
-  '창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.': 'Hãy lọc theo ít nhất một trong các mục: kho, mặt hàng, LOT, LOT nhập hàng.',
+  '공장·창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.': 'Hãy lọc theo ít nhất một trong các mục: nhà máy, kho, mặt hàng, LOT, LOT nhập hàng.',
 };

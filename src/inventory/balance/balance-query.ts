@@ -321,17 +321,20 @@ export function balanceSummaryQuery(filters: BalanceFilters): BuiltQuery {
   return { sql, params: c.params };
 }
 
-/** 창고·위치·품목·LOT·입하 LOT 중 하나는 있어야 한다. 위치·입하 LOT 도 좁은 재고 범위다. */
+/**
+ * 공장·창고·위치·품목·LOT·입하 LOT 중 하나는 있어야 한다. 위치·입하 LOT 도 좁은 재고 범위다.
+ * 공장은 관리웹의 창고 「전체」 조회다(client#2586 · 사용자 결정 2026-12-22).
+ */
 export function assertScoped(
-  filters: Pick<BalanceFilters, 'warehouseId' | 'locationId' | 'itemId' | 'lotId' | 'inboundLotId' | 'inboundLotNo'>,
+  filters: Pick<BalanceFilters, 'plantId' | 'warehouseId' | 'locationId' | 'itemId' | 'lotId' | 'inboundLotId' | 'inboundLotNo'>,
 ): void {
-  const scopes = [filters.warehouseId, filters.locationId, filters.itemId, filters.lotId, filters.inboundLotId, filters.inboundLotNo];
+  const scopes = [filters.plantId, filters.warehouseId, filters.locationId, filters.itemId, filters.lotId, filters.inboundLotId, filters.inboundLotNo];
   if (scopes.some((scope) => scope !== undefined)) return;
   const errors: ErrorItem[] = ['warehouseId', 'itemId', 'lotId'].map((field) => ({
     scope: 'field',
     field,
     code: ERROR_CODE.REQUIRED,
-    message: '창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.',
+    message: '공장·창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.',
   }));
   throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }

@@ -115,7 +115,7 @@ describe('재고 잔액 (e2e)', () => {
     await app.close();
   });
 
-  it('⛔ 창고·품목·LOT 이 다 비면 400 이다', async () => {
+  it('⛔ 공장·창고·품목·LOT 이 다 비면 400 이다', async () => {
     const rejected = await request(app.getHttpServer())
       .get('/api/inventory/balances')
       .set('Cookie', cookie)
@@ -389,6 +389,7 @@ describe('재고 잔액 (e2e)', () => {
     let linePop: { terminalId: bigint; token: string };
     let pda: { terminalId: bigint; token: string };
     let foreignWarehouseId: number;
+    let foreignPlantId: number;
     const terminalOf = async (code: string, type: 'POP' | 'MOBILE', plant: bigint | number, warehouseId: number | null) => {
       const terminal = await prisma.terminal.create({ data: {
         terminal_code: `${PREFIX}-${code}`, plant_id: BigInt(plant), terminal_type_code: type, status_code: 'RUNNING',
@@ -416,6 +417,7 @@ describe('재고 잔액 (e2e)', () => {
       const unit = await prisma.business_unit.findFirstOrThrow({ where: { business_unit_code: `${PREFIX}-BU` } });
       const there = await makeEndpoint(unit.business_unit_id, otherPlant.plant_id, 'X');
       foreignWarehouseId = there.warehouseId;
+      foreignPlantId = Number(otherPlant.plant_id);
       const otherLot = await makeLot(BigInt(itemId), otherPlant.plant_id, BigInt(uomId), 'X', null);
       await post({
         transactionNo: `${PREFIX}-GRX`, plantId: Number(otherPlant.plant_id),
@@ -454,6 +456,28 @@ describe('재고 잔액 (e2e)', () => {
       const refused = await asTerminal(linePop, `warehouseId=${hereA.warehouseId}&groupBy=ITEM`).expect(401);
       expect(refused.body.errors[0]).toMatchObject({ code: 'PERMISSION_DENIED' });
       await asTerminal(pda, `warehouseId=${hereA.warehouseId}&groupBy=ITEM`).expect(200);
+    });
+
+    it('⭐ 공장만 주면 그 공장 창고 전부의 재고다 — 다른 공장 재고는 빠지고 page.total · 요약도 같은 조건이다 (client#2586)', async () => {
+      const all = await list(`plantId=${plantId}&groupBy=LOCATION&size=200`);
+      expect(new Set(all.items.map((row) => row.warehouseId))).toEqual(new Set([hereA.warehouseId, hereB.warehouseId]));
+      const inA = await list(`warehouseId=${hereA.warehouseId}&groupBy=LOCATION`);
+      const inB = await list(`warehouseId=${hereB.warehouseId}&groupBy=LOCATION`);
+      expect(all.summary.onHandQty).toBe(inA.summary.onHandQty + inB.summary.onHandQty);
+      const firstPage = await list(`plantId=${plantId}&groupBy=LOCATION&size=1`);
+      expect(firstPage.items).toHaveLength(1);
+      expect(firstPage.page.total).toBe(all.items.length);
+
+      const foreign = await list(`plantId=${foreignPlantId}&groupBy=LOCATION`);
+      expect(foreign.items.map((row) => row.warehouseId)).toEqual([foreignWarehouseId]);
+      expect(foreign.summary.onHandQty).toBe(3);
+    });
+
+    it('단말은 질의의 plantId 를 쓰지 않고 단말 공장으로 거른다 — 아무 범위도 없으면 단말도 400 이다 (사용자 결정 2026-12-22)', async () => {
+      const asked = (await asTerminal(pda, `plantId=${foreignPlantId}&groupBy=LOCATION&size=200`).expect(200)).body as BalanceBody;
+      expect(new Set(asked.items.map((row) => row.warehouseId))).toEqual(new Set([hereA.warehouseId, hereB.warehouseId]));
+      expect(asked.summary.onHandQty).toBe((await list(`plantId=${plantId}`)).summary.onHandQty);
+      await asTerminal(pda, 'groupBy=ITEM').expect(400);
     });
   });
 
