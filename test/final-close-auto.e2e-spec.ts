@@ -42,6 +42,7 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
   const addDays = (day: string, n: number) => { const at = new Date(`${day}T00:00:00.000Z`); at.setUTCDate(at.getUTCDate() + n); return at.toISOString().slice(0, 10); };
   const tick = (day: string) => runner.tick(noonOf(day), [fx.wip.ids.plant]);
   const finalRow = (id: bigint) => prisma.work_order_final_close.findUnique({ where: { work_order_id: id } });
+  const attemptOf = (id: bigint) => prisma.work_order_auto_finalize_attempt.findUnique({ where: { work_order_id: id } });
 
   /** 마감(POP 마감)된 W/O — 그 현지 마감일을 함께 낸다. 자재 A 를 `issued`(기본 = 실적 100 → 대조 일치) 만큼 출고·투입한다(피처 020). */
   async function closed(issued = 100): Promise<{ workOrderId: bigint; resultId: bigint; day: string; lotId: bigint }> {
@@ -102,13 +103,46 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     } finally {
       warn.mockRestore();
     }
+    // 건너뛴 W/O 는 마지막 시도를 남긴다(사용자 결정 2026-12-22) — 일치 W/O 는 남기지 않는다.
+    expect(await attemptOf(matched.workOrderId)).toBeNull();
+    expect(await attemptOf(surplus.workOrderId)).toMatchObject({
+      attempted_at: noonOf(addDays(surplus.day, 3)), result_code: 'BLOCKED', reason_codes: ['CONSUMPTION_SURPLUS'], error_message: null,
+    });
     await fx.http().post(`/api/production/work-orders/${surplus.workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'FIELD_RETURN', lotId: Number(surplus.lotId), qty: 20 }).expect(201);
     // 창고가 아직 안 받은 반납이 있으면 건너뛴다 — 받으면 다음 날 최종 마감한다(사용자 결정 2026-12-20).
     await tick(addDays(surplus.day, 4));
     expect(await finalRow(surplus.workOrderId)).toBeNull();
+    expect(await attemptOf(surplus.workOrderId)).toMatchObject({ attempted_at: noonOf(addDays(surplus.day, 4)), result_code: 'BLOCKED', reason_codes: ['RETURN_NOT_RECEIVED'] });
     await fx.returnLot(surplus.lotId, 20).expect(201);
     await tick(addDays(surplus.day, 5));
     expect(await finalRow(surplus.workOrderId)).toMatchObject({ method_code: 'AUTO' });
+  });
+
+  it('다른 트랜잭션이 W/O 를 잡고 있으면 기다리지 않고 건너뛰고 LOCKED 를 남긴다 — 풀리면 다음 날 최종 마감', async () => {
+    const wo = await closed();
+    // 러너를 새로 만든다 — 앞 검사가 같은 날 회차를 돌았으면 그날을 기억해 건너뛴다.
+    const own = new WorkOrderAutoFinalizeRunner(true, prisma, { acquire: async () => true, release: async () => undefined }, app.get(WorkOrderFinalizeService));
+    const ownTick = (day: string) => own.tick(noonOf(day), [fx.wip.ids.plant]);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+    const holder = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT work_order_id FROM production.work_order WHERE work_order_id = ${wo.workOrderId} FOR UPDATE`;
+      locked();
+      await held;
+    }, { timeout: 60_000 });
+    try {
+      await lockTaken;
+      await ownTick(addDays(wo.day, 3));
+      expect(await finalRow(wo.workOrderId)).toBeNull();
+      expect(await attemptOf(wo.workOrderId)).toMatchObject({ result_code: 'LOCKED', reason_codes: [] });
+    } finally {
+      release();
+      await holder;
+    }
+    await ownTick(addDays(wo.day, 4));
+    expect(await finalRow(wo.workOrderId)).toMatchObject({ method_code: 'AUTO' });
   });
 });
