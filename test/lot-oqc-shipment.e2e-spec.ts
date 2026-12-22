@@ -130,7 +130,7 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
     const plantUnit = (business_unit_id: bigint | null) => prisma.plant.update({ where: { plant_id: f.ids.plant }, data: { business_unit_id } });
     beforeAll(() => plantUnit(f.ids.unit));
     afterAll(() => plantUnit(null));
-    const lotOnly = async (headerStatus?: 'CANCELLED' | 'SKIPPED', inspection = true): Promise<MadeRequest> => {
+    const lotOnly = async (headerStatus?: 'CANCELLED' | 'SKIPPED' | 'REQUESTED', inspection = true): Promise<MadeRequest> => {
       const made = await f.request([{ allocated: 25, inspection }]);
       const header = { target_type_code: 'SHIPMENT_REQUEST', target_id: BigInt(made.requestId) };
       if (headerStatus === undefined) await prisma.inspection_request.deleteMany({ where: header });
@@ -174,6 +174,35 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
 
       await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
       expect(await listed()).toBe(true);
+    });
+
+    it('지시서에 출하 OQC 의뢰가 있어도 LOT 자신의 OQC 의뢰가 판정 전이면 목록에서 숨기고 피킹을 막는다 — 합격하면 풀린다', async () => {
+      const made = await lotOnly('REQUESTED');
+      const listed = async (): Promise<boolean> => {
+        const { body } = await f.asTerminal(f.http().get('/api/logistics/shipment-requests')
+          .query({ q: made.requestNo, shipDateFrom: '2026-11-18', shipDateTo: '2026-11-18' }), f.pda).expect(200);
+        return body.items.length === 1;
+      };
+      await prisma.inventory_balance.updateMany({ where: { item_id: f.ids.itemA, picked_qty: 0, reserved_qty: 0 }, data: { on_hand_qty: 0 } });
+      expect(await listed()).toBe(true);
+      const lot = await makeLot([]);
+      const own = await prisma.inspection_request.create({ data: {
+        inspection_request_no: `${f.run}-LQ-${lot.lotId}`, inspection_type_code: 'OQC', target_type_code: 'LOT', target_id: BigInt(lot.lotId),
+        lot_id: BigInt(lot.lotId), item_id: f.ids.itemA, target_qty: 25, uom_id: f.ids.uom, status_code: 'REQUESTED', requested_at: new Date(),
+      } });
+      expect(await listed()).toBe(false);
+      expect((await f.pickLot(made, 0, { lotId: lot.lotId }).expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
+
+      // 의뢰가 없는 LOT 은 지금처럼 피킹한 뒤 출하 OQC 로 검사한다.
+      const plain = await makeLot([]);
+      expect(await listed()).toBe(true);
+      await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(plain.lotId) }, data: { on_hand_qty: 0 } });
+      expect(await listed()).toBe(false);
+
+      await judge(lot.lotId, 'ACCEPTED');
+      expect((await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: own.inspection_request_id } })).status_code).toBe('COMPLETED');
+      expect(await listed()).toBe(true);
+      await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
     });
 
     it('마지막 OQC 가 불합격이면 LOT 이 정상으로 돌아와도 막는다 · 취소된 헤더 의뢰는 없는 것과 같다', async () => {
