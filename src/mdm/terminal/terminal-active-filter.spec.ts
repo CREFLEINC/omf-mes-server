@@ -70,6 +70,7 @@ describe('단말 목록 — 설치 설비 · 등록 여부 조건 (omf-all-aroun
     const { service, findMany } = withFields();
     await service.list({ registrationStatusCode: 'REGISTERED' });
     expect(whereOf(findMany).AND).toEqual([
+      { terminal_type_code: { not: 'TRACKING_SYSTEM' } },
       { registration_confirmed_at: { not: null } },
       { registered_token_version: { equals: TOKEN_VERSION } },
     ]);
@@ -79,6 +80,7 @@ describe('단말 목록 — 설치 설비 · 등록 여부 조건 (omf-all-aroun
     const { service, findMany } = withFields();
     await service.list({ registrationStatusCode: 'UNREGISTERED' });
     expect(whereOf(findMany).AND).toEqual([
+      { terminal_type_code: { not: 'TRACKING_SYSTEM' } },
       {
         OR: [
           { registration_confirmed_at: null },
@@ -87,6 +89,12 @@ describe('단말 목록 — 설치 설비 · 등록 여부 조건 (omf-all-aroun
         ],
       },
     ]);
+  });
+
+  it('NOT_APPLICABLE 이면 추적 시스템 단말만 — 등록 확인을 보내지 않는 단말', async () => {
+    const { service, findMany } = withFields();
+    await service.list({ registrationStatusCode: 'NOT_APPLICABLE' });
+    expect(whereOf(findMany).AND).toEqual([{ terminal_type_code: 'TRACKING_SYSTEM' }]);
   });
 
   it('주지 않으면 등록 조건을 걸지 않는다', async () => {

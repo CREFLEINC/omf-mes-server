@@ -45,7 +45,7 @@ interface TerminalView {
   isAnyProcess: boolean;
   tokenIssuedAt?: string;
   tokenVersion: number;
-  registrationStatusCode: 'UNREGISTERED' | 'REGISTERED';
+  registrationStatusCode: RegistrationStatusCode;
   registrationConfirmedAt: string | null;
   versionNo: number;
 }
@@ -111,8 +111,13 @@ export interface TerminalQuery extends ReferenceQuery {
   /** 창고(omf-all-around#333) — 주면 그 창고로 지정된 단말만. */
   warehouseId?: number;
   /** 등록 여부(omf-all-around#333) — `view()` 의 등록 판정과 같은 기준. */
-  registrationStatusCode?: 'REGISTERED' | 'UNREGISTERED';
+  registrationStatusCode?: RegistrationStatusCode;
 }
+
+type RegistrationStatusCode = 'REGISTERED' | 'UNREGISTERED' | 'NOT_APPLICABLE';
+
+/** 추적 시스템은 서버끼리 붙는 연동이라 등록 확인을 보내지 않는다 — 확인은 POP·MOBILE 만 받는다. */
+const NO_REGISTRATION_TYPE = 'TRACKING_SYSTEM';
 
 export interface RegistrationToken {
   terminalId: number;
@@ -163,16 +168,23 @@ export class TerminalService {
     if (query.isActive !== undefined) where.is_active = query.isActive;
     // 등록 여부(omf-all-around#333) — 지금 세대 토큰으로 확인된 것만 등록이다(`view()` 와 같은 판정).
     const sameGeneration = () => ({ equals: this.prisma.terminal.fields.token_version });
+    const confirmable = { terminal_type_code: { not: NO_REGISTRATION_TYPE } };
     if (query.registrationStatusCode === 'REGISTERED') {
-      where.AND = [{ registration_confirmed_at: { not: null } }, { registered_token_version: sameGeneration() }];
+      where.AND = [
+        confirmable,
+        { registration_confirmed_at: { not: null } },
+        { registered_token_version: sameGeneration() },
+      ];
     } else if (query.registrationStatusCode === 'UNREGISTERED') {
-      where.AND = [{
+      where.AND = [confirmable, {
         OR: [
           { registration_confirmed_at: null },
           { registered_token_version: null },
           { registered_token_version: { not: sameGeneration() } },
         ],
       }];
+    } else if (query.registrationStatusCode === 'NOT_APPLICABLE') {
+      where.AND = [{ terminal_type_code: NO_REGISTRATION_TYPE }];
     }
     const [rows, total] = await Promise.all([
       this.prisma.terminal.findMany({
@@ -620,7 +632,9 @@ export function assertProcesses(items: TerminalProcessInput[]): void {
 }
 
 function view(row: TerminalRow): TerminalView {
-  const registered = row.registered_token_version === row.token_version
+  const applicable = row.terminal_type_code !== NO_REGISTRATION_TYPE;
+  const registered = applicable
+    && row.registered_token_version === row.token_version
     && row.registration_confirmed_at !== null;
   return {
     terminalId: Number(row.terminal_id),
@@ -641,7 +655,7 @@ function view(row: TerminalRow): TerminalView {
       ? {}
       : { tokenIssuedAt: row.token_issued_at.toISOString() }),
     tokenVersion: row.token_version,
-    registrationStatusCode: registered ? 'REGISTERED' : 'UNREGISTERED',
+    registrationStatusCode: registered ? 'REGISTERED' : applicable ? 'UNREGISTERED' : 'NOT_APPLICABLE',
     registrationConfirmedAt: registered ? row.registration_confirmed_at?.toISOString() ?? null : null,
     versionNo: row.version_no,
   };
