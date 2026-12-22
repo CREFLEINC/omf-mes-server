@@ -39,3 +39,11 @@ jobs:
           test -s "$f"; ls -lh "$f"
           $C exec -T postgres pg_restore -l < "$f" | grep -c "TABLE DATA"
           $C exec -T postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/tx-reset.sql"
+      - name: Dry run
+        if: inputs.image_tag == 'dryrun'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+            sh -c 'exec psql -X -v dry=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/tx-reset.sql"
