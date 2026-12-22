@@ -2,9 +2,11 @@ import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/c
 import { Prisma } from '@prisma/client';
 
 import { ConflictException } from '../../common/errors';
+import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { SyncLease } from '../../integration/erp/sync-lease';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AutoFinalizeAttempt, attemptOfError } from './auto-finalize-attempt';
 import { autoFinalizeDays, autoFinalizeDue } from './auto-finalize-date';
 import { unsettledCancelled } from './cancelled-settlement';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
@@ -26,6 +28,7 @@ const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
  * 더 돈다. 여러 인스턴스는 SyncLease 로 한 곳만 돈다. 공장을 다 돌기 전에 멈추거나 리스를 잃으면 그 공장은 기억하지 않아 다음 회차에
  * 다시 돈다. 다른 트랜잭션이 잡고 있으면 기다리지 않는다.
  * 자재 정산이 남은 취소 W/O 도 취소일부터 같은 일수로 본다(사용자 결정 2026-12-20).
+ * 건너뛴 W/O 는 마지막 시도(시각·결과·이유)를 W/O 마다 한 줄 남긴다 — 관리웹이 왜 자동으로 안 됐는지 보인다(사용자 결정 2026-12-22).
  * 시각은 `tick(now)` 로만 받는다 — 검사가 시각을 움직인다(선례 `inbound-lot-auto-close.runner.ts`).
  */
 export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -102,7 +105,7 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
       let plantFinalized = 0;
       for (const row of due) {
         if (this.stopping || !(await this.keepLease())) return finalized + plantFinalized;
-        if (await this.finalizeOne(row.work_order_id)) plantFinalized += 1;
+        if (await this.finalizeOne(row.work_order_id, now)) plantFinalized += 1;
       }
       this.lastRunDate.set(plantKey, today);
       if (plantFinalized > 0) this.logger.log(`자동 최종 마감 — 공장 ${String(plant.plant_id)}: ${String(plantFinalized)}건`);
@@ -118,20 +121,34 @@ export class WorkOrderAutoFinalizeRunner implements OnApplicationBootstrap, OnAp
     return true;
   }
 
-  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·열린 세션이면 거짓(다음 날 다시). */
-  private async finalizeOne(workOrderId: bigint): Promise<boolean> {
+  /** 한 건 — 최종 마감했으면 참. 잡혀 있거나(SKIP LOCKED)·막혔거나·오류면 거짓(다음 날 다시)이고 시도를 남긴다. */
+  private async finalizeOne(workOrderId: bigint, now: Date): Promise<boolean> {
+    let settled: SettledPlan[] | null;
     try {
-      const settled = await this.prisma.$transaction(async (tx) => {
+      settled = await this.prisma.$transaction(async (tx) => {
         if (!(await lockFree(tx, workOrderId))) return null;
         return (await this.finalizer.finalizeWithin(tx, workOrderId, 'AUTO')).settled;
       }, TRANSACTION_OPTIONS);
-      if (settled === null) return false;
-      await this.finalizer.repickReceivers(settled);
-      return true;
     } catch (error) {
       this.logger.warn(`자동 최종 마감 건너뜀 — W/O ${String(workOrderId)}: ${messageOf(error).slice(0, 500)}`);
+      await this.recordAttempt(workOrderId, now, attemptOfError(error));
       return false;
     }
+    if (settled === null) {
+      await this.recordAttempt(workOrderId, now, { resultCode: 'LOCKED', reasonCodes: [], errorMessage: null });
+      return false;
+    }
+    // 피킹 다시 내기는 최종 마감 커밋 «뒤» 일이다 — 실패해도 최종 마감은 된 것이다.
+    await this.finalizer.repickReceivers(settled)
+      .catch((error: unknown) => this.logger.warn(`최종 마감 뒤 피킹 다시 내기 실패 — W/O ${String(workOrderId)}: ${messageOf(error)}`));
+    return true;
+  }
+
+  /** 마지막 시도를 덮어쓴다 — 기록이 실패해도 회차는 이어 간다(트랜잭션이 되돌려진 «뒤»라 따로 쓴다). */
+  private async recordAttempt(workOrderId: bigint, at: Date, attempt: AutoFinalizeAttempt): Promise<void> {
+    const data = { attempted_at: at, result_code: attempt.resultCode, reason_codes: attempt.reasonCodes, error_message: attempt.errorMessage };
+    await this.prisma.work_order_auto_finalize_attempt.upsert({ where: { work_order_id: workOrderId }, create: { work_order_id: workOrderId, ...data }, update: data })
+      .catch((error: unknown) => this.logger.warn(`자동 최종 마감 시도 기록 실패 — W/O ${String(workOrderId)}: ${messageOf(error)}`));
   }
 }
 

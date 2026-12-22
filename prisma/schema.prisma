@@ -4849,6 +4849,18 @@ model work_order_final_close {
   @@schema("production")
 }
 
+/// 자동 최종 마감 시도 — 러너가 건너뛴 W/O 의 마지막 시도 한 줄(회차마다 덮어씀). W/O 외래 키 없음(잠긴 W/O 에도 기록하려고).
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model work_order_auto_finalize_attempt {
+  work_order_id BigInt   @id
+  attempted_at  DateTime @db.Timestamptz(6)
+  result_code   String   @db.VarChar(20)
+  reason_codes  String[] @default([]) @db.VarChar(30)
+  error_message String?  @db.VarChar(500)
+
+  @@schema("production")
+}
+
 /// POP 퍼지 기록 — 사출기에서 빼내 버린 자재 양. 재고 원장 없음. 취소 안 된 줄이 W/O 남은 LOT 양·최종 마감 대조에서 빠진다.
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model material_purge {
