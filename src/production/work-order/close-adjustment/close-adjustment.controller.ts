@@ -8,6 +8,7 @@ import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { IssuedLotRow, issuedLotRow } from '../issued-lots';
+import { WorkOrderItemRequirement, itemRequirements } from '../item-requirements';
 import { PendingIssueView, pendingIssuesOf } from '../pending-issues';
 import { productionReturnByLot } from './close-adjustment-lot-return';
 import { CloseAdjustmentView } from './close-adjustment-view';
@@ -36,17 +37,22 @@ export class CloseAdjustmentController {
 
   @Get(':workOrderId/issued-lots')
   @Contract('GET /production/work-orders/{workOrderId}/issued-lots')
-  async issuedLots(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: IssuedLotRow[]; pendingIssues: PendingIssueView[] }> {
+  async issuedLots(
+    @Param('workOrderId', ParseIntPipe) workOrderId: number,
+  ): Promise<{ items: IssuedLotRow[]; pendingIssues: PendingIssueView[]; requirements: WorkOrderItemRequirement[] }> {
     // 남는 양(leftoverQty)은 최종 마감 대조의 품목 남는 양을 나눈 것이라 대조 셈을 함께 읽는다 — transfer-targets 의 surplusQty 와 같은 값이다.
-    const { issuedLots, reconcile } = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
+    const facts = await loadFinalCloseFacts(this.prisma, BigInt(workOrderId));
+    const { issuedLots, reconcile } = facts;
     const leftover = leftoverByLot(issuedLots.lots, (itemId) => surplusOf(reconcile, itemId));
     const blocked = await blockedLotReasons(this.prisma, issuedLots.lots.map((lot) => lot.lotId));
     // 이관 예정은 이관할 수 있는 LOT 에만 나눈다 — 화면이 막힌 LOT 의 기본 처리를 「이관」으로 띄우지 않게.
     const plans = await transferPlanByLot(this.prisma, BigInt(workOrderId), issuedLots.lots.filter((lot) => !blocked.has(lot.lotId)));
     const returns = await productionReturnByLot(this.prisma, BigInt(workOrderId), issuedLots.lots);
     const pendingIssues = await pendingIssuesOf(this.prisma, BigInt(workOrderId));
+    const requirements = await itemRequirements(this.prisma, facts);
     return {
       pendingIssues,
+      requirements,
       items: issuedLots.lots.map((lot) => {
         const plan = plans.get(lot.lotId);
         const reason = blocked.get(lot.lotId);

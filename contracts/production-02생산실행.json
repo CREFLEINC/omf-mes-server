@@ -7230,7 +7230,7 @@
      "production"
     ],
     "summary": "W/O 출고 LOT — 출고·반납·폐기·채움·넘김·남은 양·투입 상태",
-    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·넘김(받은 양 transferredInQty · 보낸 양 transferredOutQty · 사용자 결정 2026-12-10)·남은 양(= 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0)·실적 기준 남는 양의 기본값(leftoverQty · POP 「남은 자재」 단계 · 사용자 결정 2026-12-10). 채움으로만 들어온 LOT 도, 다른 W/O 에서 넘겨받기만 한 LOT 도 줄이 있다(출고 0 · 넘겨받은 LOT 은 넘겨받은 시각 자리에 선다). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
+    "description": "그 W/O 귀속 출고(출고 요청 WORK_ORDER → 피킹 → 출고, 전기·취소 안 됨)의 자재 LOT 마다 출고·현장 반납·창고 반납(019 귀속 RECEIVED)·반영 반납(= max(현장, 창고))·사용 후 폐기·채움·넘김(받은 양 transferredInQty · 보낸 양 transferredOutQty · 사용자 결정 2026-12-10)·남은 양(= 출고 + 받은 넘김 − 보낸 넘김 − 반영 반납 − 폐기, 0 아래는 0)·투입 상태(SCANNED 투입 스캔 · CONFIRMED 관리자 투입 확인 · FILLED 채움 · NONE)·투입 확인 대상(inputRequired = 투입 스캔 사용 공정 ∧ 대조 대상 W/O ∧ 남은 양 > 0)·실적 기준 남는 양의 기본값(leftoverQty · POP 「남은 자재」 단계 · 사용자 결정 2026-12-10). 채움으로만 들어온 LOT 도, 다른 W/O 에서 넘겨받기만 한 LOT 도 줄이 있다(출고 0 · 넘겨받은 LOT 은 넘겨받은 시각 자리에 선다). 반제품 LOT 은 없다. 수량은 LOT 재고 단위, 나중에 나간 LOT 이 앞이다(채움만 있는 LOT 은 끝). 취소된 기록은 세지 않는다. POP 투입(P-02-03)은 inputState ≠ SCANNED ∧ remainingQty > 0 인 줄을 「이 W/O 로 출고됐지만 아직 투입 안 한 LOT」으로 보인다(투입 스캔 사용 공정만). 품목별 W/O 소요(지시 수량 기준)는 requirements 로 함께 낸다 — POP 「투입할 자재」 표가 잔량을 소요 − 투입으로 보인다(사용자 결정 2026-12-22). POP 은 단말 공장의 W/O 만, 「반납 가능」 매핑이 있거나 그 W/O 공정 매핑에 「자재 투입」이 켜진 단말만 읽는다. 근거: 피처 020 contracts §4 · omf-all-around#370",
     "parameters": [
      {
       "name": "workOrderId",
@@ -7257,7 +7257,8 @@
          "type": "object",
          "required": [
           "items",
-          "pendingIssues"
+          "pendingIssues",
+          "requirements"
          ],
          "properties": {
           "items": {
@@ -7271,6 +7272,13 @@
            "description": "아직 출고되지 않은 출고 요청 줄(사용자 결정 2026-12-17) — 이 W/O 의 출고 요청 중 대기(WAITING)·배포(REGISTERED)이고 닫히거나 취소되지 않은 요청에서, 출고 양이 요청 양보다 적은 줄. 요청 순 · 줄 순. 비어 있으면 []. POP 투입 화면은 이것이 비어 있지 않으면 「모든 자재 투입 완료」를 띄우지 않는다",
            "items": {
             "$ref": "#/components/schemas/PendingIssueRow"
+           }
+          },
+          "requirements": {
+           "type": "array",
+           "description": "품목별 W/O 소요(사용자 결정 2026-12-22 · POP 투입 「투입할 자재」) — BOM 구성 소요량 × W/O 지시 수량 ÷ BOM 기준수량을 재고 단위(품목 기본 단위)로 바꿔 품목으로 합친다. 배포가 출고 요청을 만들 때의 소요(소포장 올림 전)와 같은 식이고, 최종 마감 기대 소모(실적 기준)와 같은 함수에 실적 대신 지시 수량을 넣는다. 재생재를 가진 W/O 는 최종 마감 대조처럼 신재 소요를 그 W/O 가 가진 신재:재생재 비율로 나눈다(재생재 줄이 따로 선다). 그 공정 BOM 구성품만 · 소요량 0 제외 · BOM 순. 긴급·재작업 W/O 와 계획(BOM)이 없는 W/O 는 []. 실적·투입·출고와 상관없이 지시 수량만 따른다",
+           "items": {
+            "$ref": "#/components/schemas/WorkOrderItemRequirement"
            }
           }
          }
@@ -19995,6 +20003,51 @@
       "example": "EA"
      }
     }
+   },
+   "WorkOrderItemRequirement": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "requiredQty",
+     "uomId",
+     "uomCode"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "AD9001-00102"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "PIN PIPE"
+     },
+     "requiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "example": 20,
+      "description": "W/O 소요(재고 단위). BOM 단위에서 재고 단위로 바꿀 환산이 없으면 null(단위가 다른 수량을 그대로 싣지 않는다 — 배포 확인과 같은 규칙)"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 3,
+      "description": "재고 단위(품목 기본 단위)"
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "KG"
+     }
+    },
+    "description": "품목 하나의 W/O 소요(issued-lots 의 requirements)"
    },
    "IssuedLotRow": {
     "type": "object",
