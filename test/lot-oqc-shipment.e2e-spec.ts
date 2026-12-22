@@ -155,6 +155,27 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
       await f.complete(made).expect(200);
     });
 
+    it('PDA 피킹 목록은 집을 OQC 합격 LOT 이 생길 때까지 지시서를 숨기고, 피킹한 뒤에는 계속 보인다 — POP 목록은 그대로다', async () => {
+      const made = await lotOnly();
+      const listed = async (session = f.pda): Promise<boolean> => {
+        const { body } = await f.asTerminal(f.http().get('/api/logistics/shipment-requests')
+          .query({ q: made.requestNo, shipDateFrom: '2026-11-18', shipDateTo: '2026-11-18' }), session).expect(200);
+        return body.items.length === 1;
+      };
+      // 앞 검사가 남긴 합격 재고가 답을 바꾸지 않게 이 품목 재고를 비운다.
+      await prisma.inventory_balance.updateMany({ where: { item_id: f.ids.itemA, picked_qty: 0, reserved_qty: 0 }, data: { on_hand_qty: 0 } });
+      const lot = await makeLot([]);
+      expect([await listed(), await listed(f.pop)]).toEqual([false, true]);
+
+      await judge(lot.lotId, 'HELD');
+      expect(await listed()).toBe(false);
+      await judge(lot.lotId, 'ACCEPTED');
+      expect(await listed()).toBe(true);
+
+      await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
+      expect(await listed()).toBe(true);
+    });
+
     it('마지막 OQC 가 불합격이면 LOT 이 정상으로 돌아와도 막는다 · 취소된 헤더 의뢰는 없는 것과 같다', async () => {
       const lot = await makeLot(['REJECTED']);
       await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { status_code: 'NORMAL' } });
@@ -165,6 +186,9 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
 
     it('OQC 생략 지시서와 검사 불필요 줄은 미검사 LOT 도 피킹하고 출하까지 완료된다', async () => {
       for (const made of [await lotOnly('SKIPPED'), await lotOnly(undefined, false)]) {
+        const { body } = await f.asTerminal(f.http().get('/api/logistics/shipment-requests')
+          .query({ q: made.requestNo, shipDateFrom: '2026-11-18', shipDateTo: '2026-11-18' }), f.pda).expect(200);
+        expect(body.items).toHaveLength(1);
         await f.pickLot(made, 0, { lotId: (await makeLot([])).lotId }).expect(200);
         await f.complete(made).expect(200);
       }

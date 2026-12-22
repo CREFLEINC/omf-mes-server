@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ConflictException } from '../../common/errors';
+import { lastLotOqcSql } from '../../quality/inspection/lot-oqc-judgment';
 import { OQC, SHIPMENT_REQUEST_TARGET, preAcceptedLots } from '../../quality/inspection/oqc-lot-result';
 
 /**
@@ -24,4 +25,27 @@ export async function assertLotOqcBeforePick(
   });
   if (request !== null || (await preAcceptedLots(tx, [lotId])).has(lotId)) return;
   throw new ConflictException('user', 'OQC 합격 전인 LOT 은 피킹할 수 없습니다. OQC 판정을 먼저 하세요.', { code: 'LOT_OQC_NOT_PASSED' });
+}
+
+/**
+ * SQL — PDA 피킹 목록에 보일 줄(별칭 `line` · 지시서 `request`): OQC 전이라 집을 LOT 이 없는 줄을 뺀다(사용자 결정 2026-12-22).
+ * 위 관문이 막지 않는 줄(검사 불필요 · 헤더 의뢰 있음)이거나, 이미 피킹한 LOT 이 있거나(교체·빼기·요청서 코드), 줄 창고에 OQC 에 합격한
+ * 가용 LOT 이 있어야 한다.
+ * ⚠ 관문의 둘째 벌이다 — 고치면 둘을 함께 고친다.
+ */
+export function lineOqcPickableSql(line: string, request: string): string {
+  return `(NOT ${line}.shipping_inspection_required
+        OR EXISTS (SELECT 1 FROM quality.inspection_request oq
+                    WHERE oq.inspection_type_code = '${OQC}' AND oq.target_type_code = '${SHIPMENT_REQUEST_TARGET}' AND oq.lot_id IS NULL
+                      AND oq.target_id = ${line}.shipment_request_id AND oq.item_id = ${line}.item_id AND oq.status_code <> 'CANCELLED')
+        OR EXISTS (SELECT 1 FROM logistics.shipment_request_lot ox
+                    WHERE ox.shipment_request_line_id = ${line}.shipment_request_line_id AND ox.status_code IN ('PICKED', 'SHIPPED'))
+        OR EXISTS (SELECT 1 FROM inventory.inventory_balance ob
+                     JOIN mdm.warehouse ow ON ow.warehouse_id = ob.warehouse_id AND NOT ow.is_defect
+                     JOIN trace.lot ot ON ot.lot_id = ob.lot_id AND ot.status_code = 'NORMAL'
+                    WHERE ob.item_id = ${line}.item_id AND ob.available_qty > 0 AND ob.inventory_status_code <> 'IN_TRANSIT'
+                      AND (ob.warehouse_id = ${line}.warehouse_id
+                           OR (${line}.warehouse_id IS NULL AND ob.plant_id = ${request}.fulfillment_plant_id))
+                      AND NOT EXISTS (SELECT 1 FROM trace.lot_hold oh WHERE oh.lot_id = ob.lot_id AND oh.released_at IS NULL)
+                      AND (SELECT oj.judgment_code FROM ${lastLotOqcSql('ob.lot_id')} oj) = 'ACCEPTED'))`;
 }
