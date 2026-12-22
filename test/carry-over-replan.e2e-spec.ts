@@ -1,5 +1,6 @@
 /**
  * 이월 재편성(사용자 결정 2026-12-21) — 이월로 마감한 W/O 의 남은 수량(지시 − 양품)은 확정 계획량에서 빠져 다시 편성한다.
+ * 같은 ERP W/O 에서 초과로 마감한 W/O 의 초과 생산은 이월 잔량에서 뺀다(사용자 결정 2026-12-22).
  * 품목 X(1공정)와 OTH(2공정 10·20). 계획·확정·배포·실적·마감은 API 로 탄다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -151,6 +152,66 @@ describe('이월 마감한 수량을 다시 편성한다 (e2e)', () => {
       close_disposition_code: 'CARRY_OVER', close_judgment_code: 'UNDER',
     } });
     expect(await quantities(target)).toMatchObject({ confirmedPlanQty: 60, carriedOverQty: 40, remainingQty: 40 });
+  });
+
+  it('이월 잔량은 같은 ERP W/O 의 정상 마감 초과를 뺀 값이다 — 목록·상세·칩·계획 제안·등록 검사가 같다', async () => {
+    const target = await order(200);
+    const short = await confirmed(target, 100);
+    const over = await confirmed(target, 100);
+    await produced(short.works[0], 60, 'CARRY_OVER');
+    await produced(over.works[0], 115, undefined, { reasonCode: 'OVER_PRODUCTION' });
+
+    const open = { confirmedPlanQty: 175, carriedOverQty: 25, overProducedQty: 15, remainingQty: 25 };
+    const body = await detail(target);
+    expect(body).toMatchObject(open);
+    expect(contractValidator(CONTRACT, 'GET /planning/production-orders/{productionOrderId}')(body)).toBe(true);
+    const listed = (await get('/planning/production-orders', { q: target.no, worklistState: 'ACTION_REQUIRED', planStatusCode: 'PARTIAL' })).items;
+    expect(listed).toEqual([expect.objectContaining({ ...open, autoPlan: { status: 'NEEDS_REVIEW', reasons: ['QTY_REMAINING'] } })]);
+    expect((await get(`/planning/production-plans/${short.planId}`)).carriedOverQty).toBe(40);
+    expect(await proposal(target)).toMatchObject({ kind: 'NEW_PLAN', confirmedPlanQty: 175, remainingQty: 25 });
+    expect((await plan(target, 26)).status).toBe(400);
+    await confirmed(target, 25);
+    expect(await detail(target)).toMatchObject({ carriedOverQty: 25, remainingQty: 0, planStatusCode: 'PLANNED' });
+  });
+
+  it('초과를 빼 잔량이 0 이 되면 계획완료이고 조치 필요가 아니다', async () => {
+    const target = await order(200);
+    const short = await confirmed(target, 100);
+    const over = await confirmed(target, 100);
+    await produced(short.works[0], 90, 'CARRY_OVER');
+    await produced(over.works[0], 130, undefined, { reasonCode: 'OVER_PRODUCTION' });
+    expect(await detail(target)).toMatchObject({
+      confirmedPlanQty: 200, carriedOverQty: 0, overProducedQty: 10, remainingQty: 0, planStatusCode: 'PLANNED', worklistState: 'RELEASED', autoPlan: { status: 'DONE' },
+    });
+    expect((await plan(target, 1)).status).toBe(400);
+  });
+
+  it('진행 중 W/O·재작업 W/O·앞 공정 W/O 의 초과는 빼지 않는다', async () => {
+    const target = await order(200, 'OTH');
+    const short = await confirmed(target, 100);
+    const over = await confirmed(target, 100);
+    const open = { confirmedPlanQty: 160, carriedOverQty: 40, overProducedQty: 0, remainingQty: 40 };
+    await produced(short.works[0], 100, undefined, {});
+    await produced(short.works[1], 60, 'CARRY_OVER');
+    await produced(over.works[0], 120, undefined, { reasonCode: 'OVER_PRODUCTION' });
+    expect(await detail(target)).toMatchObject(open);
+
+    const last = over.works[1];
+    await produced(last, 110, undefined, { reasonCode: 'OVER_PRODUCTION' });
+    expect(await detail(target)).toMatchObject({ carriedOverQty: 30, overProducedQty: 10 });
+    const closed = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: last } });
+    // 마감한 W/O 는 고칠 수 없어(불변 트리거) 상태·유형만 다른 W/O 를 같은 계획에 만들고 실적을 옮겨 본다.
+    for (const [type, status] of [['NORMAL', 'IN_PROGRESS'], ['REWORK', 'CLOSED']] as const) {
+      const other = await prisma.work_order.create({ data: {
+        work_order_no: `${PREFIX}-${fx.run}-OV${fx.wip.next()}`, production_plan_id: closed.production_plan_id, routing_operation_id: closed.routing_operation_id,
+        item_id: closed.item_id, order_qty: 1, uom_id: closed.uom_id, work_order_type_code: type, status_code: status,
+        ...(status === 'CLOSED' ? { closed_at: new Date(), completed_at: new Date(), close_judgment_code: 'OVER' } : {}),
+      } });
+      const source = await prisma.production_result.findFirstOrThrow({ where: { work_order_id: last } });
+      const { production_result_id: _id, ...row } = source;
+      await prisma.production_result.create({ data: { ...row, production_result_no: `${PREFIX}-${fx.run}-PR${fx.wip.next()}`, idempotency_key: randomUUID(), work_order_id: other.work_order_id } as never });
+      expect(await detail(target)).toMatchObject({ carriedOverQty: 30, overProducedQty: 10 });
+    }
   });
 
   it('목록·필터·생산계획·계획 제안·자동 계획 상태가 같은 수량을 낸다', async () => {

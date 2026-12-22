@@ -61,7 +61,7 @@ export async function planViews(client: Prisma.TransactionClient, rows: readonly
       itemNameKo: order.item.name_ko,
       itemNameVi: order.item.name_vi,
       allWorkOrdersCancelled: isPlanCancelled(statusesOf.get(row.production_plan_id) ?? []),
-      carriedOverQty: carriedOver.get(row.production_plan_id)?.toNumber() ?? 0,
+      carriedOverQty: carriedOver.get(row.production_plan_id)?.carriedOverQty.toNumber() ?? 0,
     }, bottleneck);
   });
 }
