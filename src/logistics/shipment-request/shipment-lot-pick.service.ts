@@ -23,6 +23,7 @@ import {
   lockLotBalances,
   notInLineWarehouse,
 } from './shipment-lot-pick-warehouse';
+import { assertLotOqcBeforePick } from './shipment-lot-pick-oqc-gate';
 import { SHIPMENT_REQUEST_LINE, pickedQtyOf } from './shipment-progress';
 import { TerminalShipmentScope } from './shipment-request-scope';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
@@ -74,6 +75,7 @@ interface LineRow {
   uom_id: bigint;
   allocated_qty: Prisma.Decimal;
   minimum_remaining_shelf_life_days: number | null;
+  shipping_inspection_required: boolean;
   fulfillment_plant_id: bigint | null;
   warehouse_id: bigint | null;
   business_unit_id: bigint | null;
@@ -142,6 +144,7 @@ export class ShipmentLotPickService {
       await assertNoUnconfirmedSplit(tx, lot.lot_id);
       assertLotsReleased([{ lotId: lot.lot_id, statusCode: lot.status_code }], () => 'lotId');
       assertShelfLife(lot, line, now);
+      await assertLotOqcBeforePick(tx, line, lot.lot_id);
 
       const rows = await lockPlantBalances(tx, lot, plantId);
       const total = rows.reduce((sum, row) => sum.plus(row.on_hand_qty), ZERO);
@@ -199,8 +202,10 @@ export class ShipmentLotPickService {
       throw conflict(PICK_CONFLICT.LINE_WAREHOUSE_UNAVAILABLE, '출고 창고를 쓸 수 없습니다. (비활성이거나 지시서 사업부의 창고가 아닙니다)');
     }
     const line: LineRow = { ...hint, shipment_request_line_id: chosen.shipment_request_line_id, uom_id: chosen.uom_id,
-      allocated_qty: chosen.allocated_qty, minimum_remaining_shelf_life_days: chosen.minimum_remaining_shelf_life_days, warehouse_id: chosen.warehouse_id };
+      allocated_qty: chosen.allocated_qty, minimum_remaining_shelf_life_days: chosen.minimum_remaining_shelf_life_days,
+      shipping_inspection_required: chosen.shipping_inspection_required, warehouse_id: chosen.warehouse_id };
     assertShelfLife(lot, line, now);
+    await assertLotOqcBeforePick(tx, line, lot.lot_id);
 
     const mine = rows.filter((row) => row.warehouseId === chosen.warehouse_id);
     await assertNotBusy(tx, lot, mine);
@@ -256,7 +261,7 @@ export class ShipmentLotPickService {
 async function lockLine(tx: Prisma.TransactionClient, requestId: number, lineId: number): Promise<LineRow | undefined> {
   const [line] = await tx.$queryRaw<LineRow[]>`
     SELECT l.shipment_request_line_id, l.shipment_request_id, l.item_id, l.uom_id, l.allocated_qty,
-           l.minimum_remaining_shelf_life_days, h.fulfillment_plant_id, l.warehouse_id, h.business_unit_id
+           l.minimum_remaining_shelf_life_days, l.shipping_inspection_required, h.fulfillment_plant_id, l.warehouse_id, h.business_unit_id
       FROM logistics.shipment_request_line l
       JOIN logistics.shipment_request h ON h.shipment_request_id = l.shipment_request_id
      WHERE l.shipment_request_line_id = ${lineId}

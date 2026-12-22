@@ -13,6 +13,7 @@ import { configureApp } from '../src/app.setup';
 import { NumberingService } from '../src/core/numbering';
 import { goodsIssueBuilder } from '../src/integration/erp/send/goods-issue.send';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { acceptLotOqc } from './support/accepted-lot-oqc';
 import { seedRoute } from './approval-request.fixture';
 import { ShipmentBuWarehouseFixture, TerminalKey } from './support/shipment-bu-warehouse-fixture';
 
@@ -325,6 +326,10 @@ describe('피처 012 출하 지시서 사업부·줄 출고 창고 (e2e)', () =>
         .query({ shipDateFrom: '2026-11-20', shipDateTo: '2026-11-20', size: 200 }).expect(200)).body as {
         items: { shipmentRequestId: number; pickableLineCount: number; lines: { inTerminalScope: boolean; outOfScopeReason: string | null }[] }[];
       };
+    // 검사 필요 품목은 줄 창고에 OQC 합격 LOT 이 있어야 목록에 보인다(omf-all-around#518).
+    beforeAll(async () => {
+      for (const warehouse of ['A', 'B', 'C'] as const) await acceptLotOqc(prisma, (await f.lot([{ warehouse, qty: 1 }])).lotId);
+    });
     const reservations = (lotId: number) => prisma.inventory_reservation.count({ where: { lot_id: BigInt(lotId) } });
 
     it('US2-1·US2-2·Q6 PDA-P1 목록에는 P1 창고 줄이 있는 지시서만 — 행 pickableLineCount, 다른 공장 줄은 OTHER_PLANT. P0 PDA 에는 안 보인다', async () => {

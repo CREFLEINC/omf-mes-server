@@ -21,6 +21,7 @@ import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { acceptLotOqc } from './support/accepted-lot-oqc';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
 import { ShipmentBuWarehouseFixture, TerminalKey } from './support/shipment-bu-warehouse-fixture';
 
@@ -265,6 +266,19 @@ describe('단말 작업 수 (e2e)', () => {
         lines: [{ itemId: Number(ids.itemOqc), requestedQty: 5, allocatedQty: 5, uomId: Number(ids.uom), shippingInspectionRequired: true, warehouseId: Number(ids.whA) }],
       })
       .expect(201);
+
+    // 검사 필요 품목은 줄 창고에 OQC 합격 LOT 이 있어야 PDA 목록·배지에 든다(omf-all-around#518).
+    const whA = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: ids.whA }, include: { plant: true, location: { take: 1 } } });
+    const oqcLot = await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-OQCLOT`, item_id: ids.itemOqc, lot_type_code: 'PRODUCTION', plant_id: ids.plant, initial_qty: 5, uom_id: ids.uom,
+      source_type_code: 'WORK_ORDER', source_id: 1, status_code: 'NORMAL',
+    } });
+    await prisma.inventory_balance.create({ data: {
+      legal_entity_id: whA.plant.legal_entity_id, business_unit_id: whA.business_unit_id, plant_id: ids.plant, warehouse_id: ids.whA,
+      location_id: whA.location[0].location_id, item_id: ids.itemOqc, lot_id: oqcLot.lot_id, quality_status_code: 'NORMAL',
+      inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED', on_hand_qty: 5, uom_id: ids.uom,
+    } });
+    await acceptLotOqc(prisma, oqcLot.lot_id);
 
     // POP — 설비 E1·공정(작업 시작·실적 입력), W/O: 일반(E1) · 일반(설비 미정) · 긴급 · 재작업 · 다른 설비 일반(세지 않음).
     const process = await prisma.process.create({ data: { plant_id: ids.plant, process_code: `${PREFIX}-PR`, process_name: '사출', process_type_code: 'MACHINING' } });

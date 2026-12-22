@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
+import { lineOqcPickableSql } from './shipment-lot-pick-oqc-gate';
+
 /**
  * 출하 지시서 범위 규칙 한 곳(피처 012 R-2 · omf-all-around#338). 「지시서 공장 = 단말 공장」이 단말 목록·소유 검사·배지·
  * OQC·완료 찾기·대시보드에 흩어져 있었는데, 지시서가 사업부 단위·줄별 출고 창고가 되며 규칙이 셋으로 갈렸다.
@@ -85,11 +87,12 @@ export function lineInTerminalScopeSql(line: string, request: string, scope: Ter
         OR (${line}.warehouse_id IS NULL AND ${request}.fulfillment_plant_id = ${plant}))`;
 }
 
-/** SQL — 지시서 별칭 `request` 에 단말 범위 안 줄이 하나라도 있다. */
+/** SQL — 지시서 별칭 `request` 에 단말 범위 안이고 OQC 때문에 막히지 않은 줄이 하나라도 있다. */
 export function requestPickableByTerminalSql(request: string, scope: TerminalShipmentScope, bind: Bind): string {
   return `EXISTS (SELECT 1 FROM logistics.shipment_request_line scl
                  WHERE scl.shipment_request_id = ${request}.shipment_request_id
-                   AND ${lineInTerminalScopeSql('scl', request, scope, bind)})`;
+                   AND ${lineInTerminalScopeSql('scl', request, scope, bind)}
+                   AND ${lineOqcPickableSql('scl', request)})`;
 }
 
 /** SQL — 지시서 별칭 `request` 가 단말 공장의 사업부(사업부 없는 옛 지시서는 이행 공장)다. */

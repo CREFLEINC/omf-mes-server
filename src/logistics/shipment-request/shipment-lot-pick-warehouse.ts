@@ -73,6 +73,7 @@ export interface CandidateLineRow {
   uom_id: bigint;
   allocated_qty: Prisma.Decimal;
   minimum_remaining_shelf_life_days: number | null;
+  shipping_inspection_required: boolean;
   warehouse_plant_id: bigint;
   warehouse_active: boolean;
   warehouse_business_unit_id: bigint;
@@ -82,7 +83,7 @@ export interface CandidateLineRow {
 export async function lockItemLines(tx: Prisma.TransactionClient, requestId: bigint, itemId: bigint): Promise<CandidateLineRow[]> {
   return tx.$queryRaw<CandidateLineRow[]>`
     SELECT l.shipment_request_line_id, l.line_no, l.warehouse_id, l.uom_id, l.allocated_qty, l.minimum_remaining_shelf_life_days,
-           w.plant_id AS warehouse_plant_id, w.is_active AS warehouse_active, w.business_unit_id AS warehouse_business_unit_id
+           l.shipping_inspection_required, w.plant_id AS warehouse_plant_id, w.is_active AS warehouse_active, w.business_unit_id AS warehouse_business_unit_id
       FROM logistics.shipment_request_line l
       JOIN mdm.warehouse w ON w.warehouse_id = l.warehouse_id
      WHERE l.shipment_request_id = ${requestId} AND l.item_id = ${itemId}

@@ -537,6 +537,20 @@ describe('출하작업지시 편성 (e2e)', () => {
       expect(body.shippingInspectionStatusCode).toBe('PENDING');
     });
 
+    it('켠 품목이라도 OQC 기준이 「기본 생략」이면 생략(SKIPPED) 의뢰를 세운다 — 피킹과 출하 완료가 생략을 읽는다(omf-all-around#518)', async () => {
+      await turnOn(ids.item1);
+      const plans = { item_id: BigInt(ids.item1), inspection_type_code: 'OQC', default_skip: false };
+      const changed = (await prisma.inspection_plan.findMany({ where: plans, select: { inspection_plan_id: true } })).map((row) => row.inspection_plan_id);
+      await prisma.inspection_plan.updateMany({ where: { inspection_plan_id: { in: changed } }, data: { default_skip: true } });
+      try {
+        const body = await create(payload({ lines: [line({ itemId: ids.item1, allocatedQty: 20, shippingInspectionRequired: true })] }));
+
+        expect(await headerRequests(body.shipmentRequestId)).toEqual([expect.objectContaining({ status_code: 'SKIPPED', skip_basis_code: 'DEFAULT' })]);
+      } finally {
+        await prisma.inspection_plan.updateMany({ where: { inspection_plan_id: { in: changed } }, data: { default_skip: false } });
+      }
+    });
+
     it('끄거나 지정하지 않은 품목은 지금처럼 헤더 의뢰가 선다', async () => {
       await turnOn(ids.item1);
       await prisma.item_oqc_setting.updateMany({ where: { item_id: BigInt(ids.item1) }, data: { enabled: false } });

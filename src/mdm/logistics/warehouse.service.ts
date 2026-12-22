@@ -30,6 +30,8 @@ import { replenishSourceToSave } from './warehouse-replenish-source';
  * 다시 뽑아 대조한다 — FK 가 새로 붙으면 검사가 깨져서 드러난다.
  */
 export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
+  ['integration.erp_move_day', 'from_warehouse_id'],
+  ['integration.erp_move_day', 'to_warehouse_id'],
   ['integration.tracking_transmission_shortage', 'warehouse_id'],
   ['inventory.inventory_balance', 'warehouse_id'],
   ['inventory.inventory_count', 'warehouse_id'],

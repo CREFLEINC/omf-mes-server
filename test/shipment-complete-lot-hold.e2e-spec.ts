@@ -15,6 +15,13 @@ import { MadeRequest, ShipmentSimplifiedFixture } from './support/shipment-simpl
 
 type Lot = { lotId: number; lotNo: string };
 
+// 이 스위트의 LOT 은 「OQC 합격 LOT 만 피킹」(omf-all-around#518) 전에 피킹된 것이다 — 그 뒤의 출하 OQC·교체·빼기·완료를 본다.
+// 관문은 `lot-oqc-shipment` e2e 가 켜 둔 채 확인한다.
+jest.mock('../src/logistics/shipment-request/shipment-lot-pick-oqc-gate', () => ({
+  ...jest.requireActual<object>('../src/logistics/shipment-request/shipment-lot-pick-oqc-gate'),
+  assertLotOqcBeforePick: () => Promise.resolve(),
+}));
+
 describe('출하 완료 — 피킹 뒤 품질 보류·불량 LOT 막기 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;

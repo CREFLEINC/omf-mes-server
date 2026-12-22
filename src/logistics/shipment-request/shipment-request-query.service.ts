@@ -402,7 +402,7 @@ async function displayFactsOf(
 }
 
 /**
- * 단말이 부른 지시서 목록의 범위(피처 012 R-2) — PDA 피킹은 줄 범위(`LINE`: 단말 공장·창고의 줄이 하나라도),
+ * 단말이 부른 지시서 목록의 범위(피처 012 R-2) — PDA 피킹은 줄 범위(`LINE`: 단말 공장·창고의 줄이 하나라도 · OQC 전이라 집을 LOT 이 없는 줄은 뺀다),
  * POP 찾기·완료는 사업부 범위(`BUSINESS_UNIT`). 규칙은 `shipment-request-scope.ts` 한 곳이다.
  */
 export interface ShipmentRequestTerminalFilter extends TerminalShipmentScope {
