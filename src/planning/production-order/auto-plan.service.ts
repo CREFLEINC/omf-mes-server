@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { readItemDefaultLines } from '../production-plan/item-default-line';
 import { localDate } from '../production-plan/plan-window';
 import { PlanConfirmService } from '../production-plan/plan-confirm.service';
-import { isPlanCancelled, readCarriedOver, sumPlanQty } from '../production-plan/plan-quantity';
+import { NO_CARRY, isPlanCancelled, readCarriedOver, sumPlanQty } from '../production-plan/plan-quantity';
 import { ProductionPlanService } from '../production-plan/production-plan.service';
 import { DefaultMap, OperationNeed, pairKey, readDefaultMapsOf } from '../production-plan/resource-assign';
 import { siteToday, usableWhere as usableRoutingWhere } from '../routing/routing.service';
@@ -325,7 +325,7 @@ export class AutoPlanService {
         confirmed: plan.status_code === CONFIRMED,
         cancelled: isPlanCancelled(plan.work_order.map((workOrder) => workOrder.status_code)),
         plannedQty: plan.planned_qty,
-        carriedOverQty: carriedOver.get(plan.production_plan_id) ?? new Prisma.Decimal(0),
+        ...(carriedOver.get(plan.production_plan_id) ?? NO_CARRY),
         lineKnown: plan.status_code === CONFIRMED || lineKnown(order, plan.planned_line_id, plan.routing_id),
       }));
       result.set(id, {
