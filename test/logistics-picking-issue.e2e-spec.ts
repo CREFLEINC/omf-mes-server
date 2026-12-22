@@ -410,6 +410,47 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     expect(await onHand(ids.materialLocation)).toBe(before - 100);
   });
 
+  it('묶음 출고 — 표시만 남고 박스 LOT 마다 라인과 재고가 그대로다', async () => {
+    const { order, lines } = await releaseAndPick(100);
+    const created = await issue(order, [lines[0], lines[0]], 50).send({ bundled: true }).expect(201);
+
+    const issued = created.body.lines as { lotId: number; issueQty: number }[];
+    expect(new Set(issued.map((line) => line.lotId)).size).toBe(2);
+    expect(issued.map((line) => line.issueQty)).toEqual([50, 50]);
+    const arrived = await prisma.inventory_balance.findMany({
+      where: { location_id: ids.wipLocation, lot_id: { in: issued.map((line) => BigInt(line.lotId)) } },
+    });
+    expect(arrived.map((row) => row.on_hand_qty.toNumber())).toEqual([50, 50]);
+
+    // 받는 쪽 목록에서 묶음과 보통 출고가 갈린다.
+    const plain = await releaseAndPick(100);
+    const other = await issue(plain.order, plain.lines).expect(201);
+    const bundledOf = async (lotId: number) => {
+      const found = await request(app.getHttpServer()).get('/api/logistics/goods-issues').query({ lotId }).set('Cookie', cookie).expect(200);
+      return found.body.items.map((row: { bundled: boolean }) => row.bundled);
+    };
+    expect(await bundledOf(issued[0].lotId)).toEqual([true]);
+    expect(await bundledOf(other.body.lines[0].lotId)).toEqual([false]);
+  });
+
+  it('피킹 출고가 아니면 묶음으로 보낼 수 없다 — 400 이고 출고가 생기지 않는다', async () => {
+    const receipt = await prisma.goods_receipt.create({
+      data: {
+        goods_receipt_no: `${PREFIX}-GR${++seq}`, receipt_type_code: 'MATERIAL', plant_id: ids.plant,
+        warehouse_id: ids.materialWarehouse, receipt_datetime: new Date(OCCURRED_AT), status_code: 'POSTED',
+      },
+    });
+    const rejected = await issue(receipt.goods_receipt_id, []).send({
+      issueTypeCode: 'SUPPLIER_RETURN', sourceDocumentTypeCode: 'GOODS_RECEIPT', bundled: true,
+      lines: [{ itemId: Number(ids.item), lotId: Number(ids.lot), issueQty: 10, uomId: Number(ids.uom), sourceLocationId: Number(ids.materialLocation) }],
+    }).expect(400);
+
+    expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'bundled', code: 'INVALID' })]);
+    expect(await prisma.goods_issue.count({
+      where: { source_document_type_code: 'GOODS_RECEIPT', source_document_id: receipt.goods_receipt_id },
+    })).toBe(0);
+  });
+
   it('⛔ 원천이 피킹 지시가 아니면 도착지를 채우지 않고 원천 전표도 안 건드린다', async () => {
     const receipt = await prisma.goods_receipt.create({
       data: {

@@ -22484,7 +22484,8 @@
      "itemCount",
      "lotCount",
      "issueRequestNo",
-     "workOrderNo"
+     "workOrderNo",
+     "bundled"
     ],
     "description": "출고 전표. 일반 출고·공급사 반품·기타 출고가 경로를 나누지 않고 issueTypeCode 로 갈린다 — 경로를 나누면 같은 전표가 세 벌로 갈라지고 조회가 세 곳을 봐야 한다. 근거: M-01-08 · W-01-05 · W-01-06",
     "properties": {
@@ -22700,6 +22701,12 @@
       ],
       "description": "원천 출고 요청의 W/O 번호. 피킹 출고가 아니거나 W/O 없는 보충 요청이면 null. 근거: 클라이언트 E2E 점검 29(2026-12-15 사용자 승인)",
       "example": "WO-20261215-0002"
+     },
+     "bundled": {
+      "x-source-column": "bundled",
+      "type": "boolean",
+      "description": "묶음으로 보낸 피킹 출고(대차 한 대). 라벨만 품목마다 한 장으로 묶는다 — 재고·LOT·출고 라인은 박스 LOT 그대로다. 근거: 사용자 결정 2026-12-23",
+      "example": false
      }
     }
    },
@@ -22827,6 +22834,12 @@
        "null"
       ],
       "example": "비고 문자열"
+     },
+     "bundled": {
+      "x-source-column": "bundled",
+      "type": "boolean",
+      "description": "묶음(대차 한 대)으로 보내는지. 빠지면 거짓이다. sourceDocumentTypeCode 가 PICKING_ORDER 가 아닌데 참이면 400(errors[].field=bundled). 재고·LOT·출고 라인은 달라지지 않는다. 근거: 사용자 결정 2026-12-23",
+      "example": true
      },
      "businessDate": {
       "type": "string",

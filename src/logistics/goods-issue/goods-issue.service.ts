@@ -123,6 +123,7 @@ export class GoodsIssueService {
       reasonCode: input.reasonCode ?? null,
       replacementExpected: input.replacementExpected ?? null,
       remarks: input.remarks ?? null,
+      bundled: input.bundled === true,
       createdBy: actor.appUserId == null ? null : BigInt(actor.appUserId),
       lines: input.lines,
     });

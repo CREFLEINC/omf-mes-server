@@ -153,6 +153,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '없는 출고 요청입니다.': 'Yêu cầu xuất kho không tồn tại.',
   '출고번호를 매기지 못했습니다. 다시 시도해 주세요.': 'Không cấp được số phiếu xuất kho. Hãy thử lại.',
   '출고 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng xuất kho.',
+  '피킹한 자재 출고만 묶음으로 보낼 수 있습니다.': 'Chỉ phiếu xuất vật tư đã lấy hàng mới gửi gộp được.',
   '도착지 유형과 대상은 짝입니다.': 'Loại nơi đến và nơi đến phải đi cùng nhau.',
   '없거나 사용 중지된 도착지입니다.': 'Nơi đến không tồn tại hoặc đã ngừng dùng.',
   '없는 창고입니다.': 'Kho không tồn tại.',

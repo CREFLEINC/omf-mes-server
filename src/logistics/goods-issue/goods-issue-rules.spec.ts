@@ -441,8 +441,9 @@ describe('출고 등록', () => {
       'reason_code',
     ];
     for (const column of fixtureHeader) expect(Object.keys(headers[0])).toContain(column);
-    // 픽스처가 안 채우는 나머지는 이 셋뿐이다(`approval_request_id` 는 상신이 채운다 — PR ⑤).
+    // 픽스처가 안 채우는 나머지는 이 넷뿐이다(`approval_request_id` 는 상신이 채운다 — PR ⑤).
     expect(Object.keys(headers[0]).filter((key) => !fixtureHeader.includes(key)).sort()).toEqual([
+      'bundled',
       'created_by',
       'remarks',
       'replacement_expected',
