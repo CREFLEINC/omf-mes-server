@@ -23,7 +23,7 @@ import {
  */
 
 export interface BalanceQuery {
-  warehouseId?: number; itemId?: number; lotId?: number; locationId?: number;
+  plantId?: number; warehouseId?: number; itemId?: number; lotId?: number; locationId?: number;
   inboundLotId?: number; inboundLotNo?: string;
   groupBy?: string;
   qualityStatusCode?: string; inventoryStatusCode?: string;
@@ -121,7 +121,6 @@ export class InventoryBalanceService {
 
   async list(query: BalanceQuery, terminalPlantId?: bigint): Promise<BalanceResponse> {
     const filters = await this.filtersOf(query, terminalPlantId);
-    assertScoped(filters);
     const groupBy = assertGroupBy(query.groupBy);
     const sort = assertSort(query.sort);
     const page = pageRequest({ page: loose(query.page), size: loose(query.size) });
@@ -156,18 +155,30 @@ export class InventoryBalanceService {
 
   /**
    * 질의를 필터로 옮기며 숫자 축을 가른다. 「임박」의 기준일은 **공장 로컬 오늘**이다 —
-   * 창고를 주면 그 창고의 공장으로 푼다(CLAUDE.md · `plant.timezone_code`).
+   * 창고를 주면 그 창고의 공장, 아니면 거르는 공장으로 푼다(CLAUDE.md · `plant.timezone_code`).
+   *
+   * ⚠ 범위 검사는 단말 공장을 덮어쓰기 «전»에 한다 — 단말은 늘 공장이 있어 덮은 뒤에 보면
+   * 아무 조건 없는 단말 조회가 공장 전체로 열린다. 단말이 보낸 `plantId` 는 범위로만 세고
+   * 거르는 공장은 단말 공장이다(사용자 결정 2026-12-22).
    */
   private async filtersOf(query: BalanceQuery, terminalPlantId?: bigint): Promise<BalanceFilters> {
-    const warehouseId = assertId('warehouseId', query.warehouseId);
-    return {
-      ...(terminalPlantId === undefined ? {} : { plantId: terminalPlantId }),
-      warehouseId,
+    const queryPlantId = assertId('plantId', query.plantId);
+    // pick 을 앞에 둔다 — 질의의 plantId(number) 타입이 뒤에서 덮이지 않게.
+    const scope = {
+      ...pick(query, 'inboundLotNo'),
+      plantId: queryPlantId === undefined ? undefined : BigInt(queryPlantId),
+      warehouseId: assertId('warehouseId', query.warehouseId),
       itemId: assertId('itemId', query.itemId),
       lotId: assertId('lotId', query.lotId),
       locationId: assertId('locationId', query.locationId),
       inboundLotId: assertId('inboundLotId', query.inboundLotId),
-      ...pick(query, 'inboundLotNo', 'qualityStatusCode', 'inventoryStatusCode', 'ownershipTypeCode', 'mesCategoryCode'),
+    };
+    assertScoped(scope);
+    const plantId = terminalPlantId ?? scope.plantId;
+    return {
+      ...pick(query, 'qualityStatusCode', 'inventoryStatusCode', 'ownershipTypeCode', 'mesCategoryCode'),
+      ...scope,
+      plantId,
       includeZero: bool(query.includeZero),
       heldOnly: bool(query.heldOnly),
       itemTypeCode: list(query.itemTypeCode),
@@ -176,20 +187,22 @@ export class InventoryBalanceService {
         ? {}
         : { expiryDateTo: assertDateString('expiryDateTo', query.expiryDateTo) }),
       expiryWithinDays: assertId('expiryWithinDays', query.expiryWithinDays),
-      today: await this.today(warehouseId),
+      today: await this.today(scope.warehouseId, plantId),
     };
   }
 
-  private async today(warehouseId: number | undefined): Promise<string> {
+  private async today(warehouseId: number | undefined, plantId: bigint | undefined): Promise<string> {
     const plant =
-      warehouseId === undefined
-        ? null
-        : (
+      warehouseId !== undefined
+        ? (
             await this.prisma.warehouse.findUnique({
               where: { warehouse_id: warehouseId },
               select: { plant: { select: { timezone_code: true } } },
             })
-          )?.plant ?? null;
+          )?.plant ?? null
+        : plantId !== undefined
+          ? await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } })
+          : null;
     return new Intl.DateTimeFormat('en-CA', {
       timeZone: plant?.timezone_code ?? 'UTC',
       year: 'numeric',

@@ -714,7 +714,7 @@
      "inventory"
     ],
     "summary": "재고 잔액 조회",
-    "description": "warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르고 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다 ⭐ 이동 중(IN_TRANSIT) 잔액은 보유·가용 합계에 넣지 않고 inTransitQty 로 따로 싣는다 — 도착 창고 재고로 세지 않는다. includeZero 가 아니면 보유 0 이어도 이동 중이 있는 줄은 싣는다. 보낸 창고·전표로 찾으려면 GET /inventory/in-transit. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "plantId · warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르거나 창고 「전체」면 공장으로 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다 ⭐ 이동 중(IN_TRANSIT) 잔액은 보유·가용 합계에 넣지 않고 inTransitQty 로 따로 싣는다 — 도착 창고 재고로 세지 않는다. includeZero 가 아니면 보유 0 이어도 이동 중이 있는 줄은 싣는다. 보낸 창고·전표로 찾으려면 GET /inventory/in-transit. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "parameters": [
      {
       "name": "warehouseId",
@@ -723,7 +723,16 @@
        "type": "integer",
        "format": "int64"
       },
-      "description": "관리웹 조회에서는 화면이 필수로 둔다"
+      "description": "관리웹 조회에서는 창고를 고르면 보낸다. 창고 「전체」면 비우고 plantId 를 보낸다"
+     },
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장으로 거른다 — 그 공장 창고들의 재고. 범위 조건으로 인정한다(이것 하나로 조회할 수 있다). 목록 · page.total · 요약이 같은 조건이고, 유효기한 임박의 오늘도 이 공장의 로컬 날짜다. 단말 요청은 이 값을 쓰지 않고 단말 공장으로 거른다. 근거: client#2586 (사용자 결정 2026-12-22)"
      },
      {
       "name": "groupBy",
