@@ -400,6 +400,25 @@ describe('단말 마스터 (e2e)', () => {
       .send({}).expect(200);
   });
 
+  it('추적 시스템 단말은 등록 확인 대상이 아니라 NOT_APPLICABLE 이다 — 토큰을 받아도 미등록으로 보이지 않는다', async () => {
+    const { id } = await create(`${PREFIX}-REG-TRK`, { terminalTypeCode: 'TRACKING_SYSTEM' });
+    const token = (await issueToken(id)).body.token;
+    await request(app.getHttpServer()).post(`/api/mdm/terminals/${id}:confirm-registration`)
+      .set('Authorization', `Bearer ${token}`).set('Idempotency-Key', key())
+      .send({}).expect(401);
+    expect((await request(app.getHttpServer())
+      .get(`/api/mdm/terminals/${id}`).set('Cookie', cookie).expect(200)).body).toMatchObject({
+      registrationStatusCode: 'NOT_APPLICABLE', registrationConfirmedAt: null,
+    });
+
+    const listed = async (code: string) => (await request(app.getHttpServer())
+      .get(`/api/mdm/terminals?q=${PREFIX}-REG&registrationStatusCode=${code}`).set('Cookie', cookie).expect(200))
+      .body.items.map((item: { terminalId: number }) => item.terminalId);
+    expect(await listed('NOT_APPLICABLE')).toEqual([id]);
+    expect(await listed('UNREGISTERED')).not.toContain(id);
+    expect(await listed('REGISTERED')).not.toContain(id);
+  });
+
   it('FR-002 POP 화면 조회는 자기 현재세대에만 후보를 반환한다 (D3)', async () => {
     const { id } = await create(`${PREFIX}-SCREENS`);
     const path = `/api/mdm/terminals/${id}/accessible-screens`;

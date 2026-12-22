@@ -12901,10 +12901,11 @@
        "type": "string",
        "enum": [
         "REGISTERED",
-        "UNREGISTERED"
+        "UNREGISTERED",
+        "NOT_APPLICABLE"
        ]
       },
-      "description": "등록 여부 — REGISTERED=기기 등록 완료(지금 세대 토큰으로 확인됨), UNREGISTERED=그 밖. 근거: omf-all-around#333"
+      "description": "등록 여부 — REGISTERED=기기 등록 완료(지금 세대 토큰으로 확인됨), UNREGISTERED=POP·MOBILE 중 그 밖, NOT_APPLICABLE=추적 시스템 연동(TRACKING_SYSTEM) 단말 — 등록 확인을 보내지 않는다. 근거: omf-all-around#333 · 사용자 결정 2026-12-22"
      },
      {
       "name": "q",
@@ -28807,6 +28808,23 @@
       "type": "integer",
       "example": 3,
       "description": "재발급마다 서버가 +1 — 이전 값의 토큰은 클레임 tv 가 이 값과 어긋나 거부된다(공유계약 F-4 · ✓확정 2026-07-28 §6-②)"
+     },
+     "registrationStatusCode": {
+      "type": "string",
+      "enum": [
+       "REGISTERED",
+       "UNREGISTERED",
+       "NOT_APPLICABLE"
+      ],
+      "description": "기기 등록 — REGISTERED=지금 세대 토큰으로 기기가 등록 확인을 보냄, UNREGISTERED=POP·MOBILE 중 그 밖(확인 전 · 재발급으로 풀림), NOT_APPLICABLE=추적 시스템 연동(TRACKING_SYSTEM) 단말 — 서버끼리 붙는 연동이라 등록 확인을 보내지 않는다. 화면은 「해당 없음」으로 보인다. 근거: omf-all-around#333 · 사용자 결정 2026-12-22"
+     },
+     "registrationConfirmedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "기기가 지금 세대 토큰으로 등록 확인을 보낸 시각 — REGISTERED 가 아니면 null"
      },
      "versionNo": {
       "type": "integer",
