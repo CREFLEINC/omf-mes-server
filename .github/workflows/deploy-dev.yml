@@ -1,5 +1,6 @@
-name: Pack spec inspect (dev, 2026-12-22)
+name: Pack spec apply (dev, 2026-12-22)
 # 개발 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다.
+# image_tag: inspect = 읽기만 / dryrun = 반영 시험 후 되돌림 / apply = 백업 뒤 반영
 on:
   workflow_dispatch:
     inputs:
@@ -24,3 +25,26 @@ jobs:
           cat "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-data.sql" "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-inspect.sql" \
             | docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
                 sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+      - name: Dry run
+        if: inputs.image_tag == 'dryrun'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          cat "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-data.sql" "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-apply.sql" \
+            | docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+                sh -c 'exec psql -X -v ON_ERROR_STOP=1 -v dry=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+      - name: Backup and apply
+        if: inputs.image_tag == 'apply'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+          mkdir -p backup
+          f="backup/$(date -u +%Y%m%dT%H%M%SZ)-before-pack-spec.dump"
+          $C exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$f"
+          test -s "$f"; ls -lh "$f"
+          $C exec -T postgres pg_restore -l < "$f" | grep -c "TABLE DATA"
+          cat "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-data.sql" "$GITHUB_WORKSPACE/deploy/recovery/pack-spec-apply.sql" \
+            | $C exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
