@@ -117,4 +117,46 @@ describe('자동 최종 마감 상태 — 목록·미리보기 (e2e)', () => {
       await prisma.operation_policy.delete({ where: { operation_policy_id: policy.operation_policy_id } });
     }
   });
+
+  it('이유·상태로 거르고 쪽 수도 맞다 — 합계는 이유가 둘인 W/O 를 양쪽에 세고, 다른 조건(계획) 안·자기 거르기 앞의 범위다', async () => {
+    const get = async (query: Record<string, unknown>) => {
+      const response = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
+        .query({ productionPlanId: Number(fx.wip.ids.planX), size: 200, ...query }).expect(200);
+      expect(contractValidator(CONTRACT, 'GET /production/work-orders')(response.body)).toBe(true);
+      return response.body as { items: { workOrderId: number }[]; page: { total: number }; autoFinalizeSummary?: {
+        waitingCount: number; stateCounts: { stateCode: string; count: number }[]; reasonCounts: { reasonCode: string; count: number }[];
+      } };
+    };
+    const countOf = (body: Awaited<ReturnType<typeof get>>, code: string) => {
+      const summary = body.autoFinalizeSummary as NonNullable<typeof body.autoFinalizeSummary>;
+      return [...summary.stateCounts.map((row) => [row.stateCode, row.count] as const), ...summary.reasonCounts.map((row) => [row.reasonCode, row.count] as const)]
+        .find(([key]) => key === code)?.[1];
+    };
+    const before = await get({ withAutoFinalizeSummary: true });
+    const both = await closedWorkOrder([{ qty: 130 }, { qty: 80, scan: false }]);
+    const surplus = await closedWorkOrder([{ qty: 220 }]);
+    const matched = await closedWorkOrder([{ qty: 200 }]);
+    const after = await get({ withAutoFinalizeSummary: true });
+    expect(after.autoFinalizeSummary?.waitingCount).toBe((before.autoFinalizeSummary?.waitingCount ?? 0) + 3);
+    for (const [code, added] of [['BLOCKED', 2], ['SCHEDULED', 1], ['CONSUMPTION_SURPLUS', 2], ['INPUT_UNCONFIRMED', 1], ['RETURN_NOT_RECEIVED', 0]] as const) {
+      expect([code, countOf(after, code)]).toEqual([code, (countOf(before, code) ?? 0) + added]);
+    }
+
+    const unconfirmed = await get({ autoFinalizeReasonCode: 'INPUT_UNCONFIRMED' });
+    const ids = unconfirmed.items.map((row) => row.workOrderId);
+    expect(ids).toContain(Number(both.workOrderId));
+    expect(ids).not.toContain(Number(surplus.workOrderId));
+    expect(unconfirmed.page.total).toBe(ids.length);
+    expect(unconfirmed).not.toHaveProperty('autoFinalizeSummary');
+
+    const blocked = await get({ autoFinalizeStateCode: 'BLOCKED', autoFinalizeReasonCode: 'CONSUMPTION_SURPLUS', withAutoFinalizeSummary: true });
+    expect(blocked.items.map((row) => row.workOrderId)).toEqual(expect.arrayContaining([Number(both.workOrderId), Number(surplus.workOrderId)]));
+    expect(blocked.items.map((row) => row.workOrderId)).not.toContain(Number(matched.workOrderId));
+    expect(blocked.autoFinalizeSummary).toEqual(after.autoFinalizeSummary);
+
+    // 다른 공장 범위면 이 W/O 들은 세지 않는다.
+    const elsewhere = await fx.http().get('/api/production/work-orders').set('Cookie', fx.cookie)
+      .query({ plantId: Number(fx.wip.ids.plant) + 999_999, size: 1, withAutoFinalizeSummary: true }).expect(200);
+    expect(elsewhere.body.autoFinalizeSummary.waitingCount).toBe(0);
+  });
 });

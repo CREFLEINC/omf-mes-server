@@ -9,8 +9,9 @@ import { productionWarehouseChoices } from '../../core/material-issue/source-war
 import { PrismaService } from '../../prisma/prisma.service';
 import { previousMoldOf } from './previous-mold';
 import { unsettledCancelled } from './cancelled-settlement';
+import { AutoFinalizeSummary, autoFinalizeScope } from './auto-finalize-scope';
 import { AutoFinalizeView, autoFinalizeViews } from './auto-finalize-status';
-import { loadFinalCloseFacts } from './final-close-load';
+import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
@@ -57,6 +58,7 @@ export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   autoFinalize?: AutoFinalizeView;
 };
 type ConsumptionBlockCode = ReconcileBlocker['code'];
+export type WorkOrderListResponse = PagedResponse<WorkOrderListItem> & { summary?: WorkOrderListSummary; autoFinalizeSummary?: AutoFinalizeSummary };
 
 /** `integration_message.target_type_code` — ⑥ 마감이 아웃박스에 적재할 때 같은 값을 쓴다. */
 const WORK_ORDER_TARGET_TYPE = 'WORK_ORDER';
@@ -78,17 +80,18 @@ export class WorkOrderQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** where 는 순수 함수가 짓고 `releasable`ⓒ 만 후보를 좁혀 뺀다(N+1 금지 · §7-5). */
-  async list(query: WorkOrderListQuery, terminal?: TerminalContext): Promise<PagedResponse<WorkOrderListItem> & { summary?: WorkOrderListSummary }> {
+  async list(query: WorkOrderListQuery, terminal?: TerminalContext): Promise<WorkOrderListResponse> {
     const page = pageRequest(query);
     const achievementDirection = achievementSortDirection(query);
     assertJudgmentScope(query);
     const orderBy = achievementDirection !== null ? undefined
       : query.workHistory === true ? WORK_HISTORY_ORDER_BY : buildOrderBy(query.sort);
     const scopedWhere = await workOrderListWhere(this.prisma, query, terminal, true);
-    const where = await this.mismatchWhere(
-      await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode), query.consumptionMismatch,
-    );
     const now = new Date();
+    const auto = await autoFinalizeScope(this.prisma, await this.mismatchWhere(
+      await this.judgmentWhere(await this.releasableWhere(scopedWhere, query.releasable), query.completionJudgmentCode), query.consumptionMismatch,
+    ), query, now, RECONCILE_CONCURRENCY);
+    const where = auto.where;
 
     // `withSummary` 는 목록·건수·요약을 «같은 트랜잭션»에서 낸다(계약).
     const { rows, total, summary } = await this.prisma.$transaction(async (tx) => {
@@ -109,7 +112,7 @@ export class WorkOrderQueryService {
       this.erpQueuedMany(ids),
       query.withValidation === true ? this.validationMany(ids) : undefined,
       this.closersOf(rows),
-      this.awaitingFinalCloseOf(rows, now),
+      this.awaitingFinalCloseOf(rows, now, auto.facts),
       wipSourceOperations(this.prisma, rows.map((row) => row.routing_operation_id)),
     ]);
 
@@ -128,7 +131,7 @@ export class WorkOrderQueryService {
       };
       return query.withValidation === true ? { ...item, validation: validation?.get(row.work_order_id) } : item;
     });
-    return { items, page: { page: page.page, size: page.size, total }, summary };
+    return { items, page: { page: page.page, size: page.size, total }, summary, ...(auto.summary === undefined ? {} : { autoFinalizeSummary: auto.summary }) };
   }
 
   private async achievementPage(
@@ -231,10 +234,11 @@ export class WorkOrderQueryService {
    * 이 쪽의 최종 마감 대기(자재 정산이 남은 취소 포함) W/O 마다 막힘 하나와 자동 최종 마감 상태 — 최종 마감과 같은 대조(`loadFinalCloseFacts`)를
    * 한 번 세서 둘 다 낸다. 연동 W/O 는 막힘이 없다.
    */
-  private async awaitingFinalCloseOf(rows: readonly WorkOrderRow[], now: Date) {
+  private async awaitingFinalCloseOf(rows: readonly WorkOrderRow[], now: Date, counted: ReadonlyMap<bigint, FinalCloseFacts>) {
     const cancelled = new Set(await unsettledCancelled(this.prisma, rows.filter((row) => row.status_code === 'CANCELLED').map((row) => row.work_order_id)));
     const targets = rows.filter((candidate) => (candidate.status_code === 'CLOSED' && candidate.work_order_final_close === null) || cancelled.has(candidate.work_order_id));
-    const facts = await mapLimit(targets, RECONCILE_CONCURRENCY, ({ work_order_id: id }) => loadFinalCloseFacts(this.prisma, id));
+    // 자동 최종 마감 거르기·합계가 이미 센 W/O 는 다시 세지 않는다.
+    const facts = await mapLimit(targets, RECONCILE_CONCURRENCY, async ({ work_order_id: id }) => counted.get(id) ?? loadFinalCloseFacts(this.prisma, id));
     const blocks = new Map<bigint, ConsumptionBlockCode>();
     for (const fact of facts) if (fact.reconcile.blockers.length > 0) blocks.set(fact.workOrderId, fact.reconcile.blockers[0].code);
     return { blocks, autoFinalize: await autoFinalizeViews(this.prisma, facts, now) };
