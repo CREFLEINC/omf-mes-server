@@ -1,7 +1,5 @@
 \set ON_ERROR_STOP on
-SELECT inspection_type_code, target_type_code, status_code, count(*) FROM quality.inspection_request GROUP BY 1,2,3 ORDER BY 1,2,3;
-SELECT approval_type_code, target_type_code, status_code, count(*) FROM app.approval_request GROUP BY 1,2,3 ORDER BY 1,2,3;
-SELECT source_type_code, quality_status_code, count(*) FROM trace.lot GROUP BY 1,2 ORDER BY 1,2;
+SELECT source_type_code, status_code, lifecycle_status_code, count(*), count(inbound_lot_id) with_inbound FROM trace.lot GROUP BY 1,2,3 ORDER BY 1,2,3;
 SELECT inventory_status_code, quality_status_code, count(*), sum(on_hand_qty) on_hand, sum(reserved_qty) reserved, sum(picked_qty) picked, sum(blocked_qty) blocked, sum(available_qty) avail,
        count(*) FILTER (WHERE available_qty <> on_hand_qty - reserved_qty - picked_qty - blocked_qty) avail_formula_mismatch
   FROM inventory.inventory_balance WHERE on_hand_qty <> 0 OR reserved_qty <> 0 OR picked_qty <> 0 GROUP BY 1,2 ORDER BY 1,2;
