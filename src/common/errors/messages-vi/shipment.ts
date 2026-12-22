@@ -43,6 +43,7 @@ export const SHIPMENT_VI: Readonly<Record<string, string>> = {
   '이 라인의 품목이 아닌 LOT 입니다. (라인 {0} 의 품목)': 'LOT này không thuộc mặt hàng của dòng này. (mặt hàng của dòng {0})',
   '이미 이 지시서에 피킹한 LOT 입니다.': 'LOT này đã được lấy hàng cho lệnh xuất hàng này rồi.',
   '보류 중인 LOT 입니다. (사유: {0})': 'LOT này đang tạm giữ. (lý do: {0})',
+  'OQC 합격 전인 LOT 은 피킹할 수 없습니다. OQC 판정을 먼저 하세요.': 'LOT chưa Đạt OQC thì không lấy hàng được. Hãy đánh giá OQC trước.',
   '피킹이 막힌 LOT 상태입니다.': 'Trạng thái LOT này không cho lấy hàng.',
   '유효기간이 없는 LOT 입니다. (요구 {0}일)': 'LOT này không có hạn sử dụng. (yêu cầu {0} ngày)',
   '잔여 유효기간이 모자랍니다. (요구 {0}일 · 실제 {1}일)': 'Hạn sử dụng còn lại không đủ. (yêu cầu {0} ngày, thực tế {1} ngày)',

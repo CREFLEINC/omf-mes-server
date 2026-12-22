@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { NumberingService } from '../../core/numbering/numbering.service';
-import { planDefaultSkip, resolveInspectionPlanVersionOrNone } from '../../core/quality/inspection-plan-version';
+import { findInspectionPlanVersion, inspectionPlanMissing, planDefaultSkip, resolveInspectionPlanVersionOrNone } from '../../core/quality/inspection-plan-version';
 
 /** 출하검사. 의뢰·결과·판정이 모두 이 문자열로 묶인다(`shipment-oqc.ts` 와 같은 값). */
 const OQC = 'OQC';
@@ -68,9 +68,10 @@ export function groupOqcLines(lines: OqcRequestLine[]): Map<number, { uomId: num
  * 생산 LOT 이 완료될 때 OQC 를 따로 받는 품목(`quality.item_oqc_setting` · 사용자 결정 2026-12-21)의 줄을 뺀다 — 이중으로 의뢰를 세우지 않는다.
  * 그 줄의 출하 관문은 피킹한 LOT 의 마지막 OQC 판정(합격)만 본다(`lineInspectionStatus` · `COMPLETION_READY_SQL`).
  * 공장은 줄의 출고 창고가 정한다(지시서에는 공장이 없다) — 창고가 없으면 공장을 몰라 그대로 둔다.
+ * OQC 생략 품목(기준 없음 · 「기본 생략」)은 빼지 않는다 — LOT 의뢰가 서지 않으니 생략 기록이 있어야 피킹과 출하 완료가 통과로 읽는다(omf-all-around#518).
  * ⚠ 같은 지시서에 같은 품목의 다른 줄이 남아 있으면 헤더 의뢰가 서고, 헤더 의뢰는 그 품목의 모든 필수 줄을 겨눈다(`targetsLine`).
  */
-async function withoutLotOqcItems(prisma: Prisma.TransactionClient, lines: OqcRequestLine[]): Promise<OqcRequestLine[]> {
+async function withoutLotOqcItems(prisma: Prisma.TransactionClient, lines: OqcRequestLine[], shipDate: string): Promise<OqcRequestLine[]> {
   const required = lines.filter((line) => line.shippingInspectionRequired && line.warehouseId != null);
   if (required.length === 0) return lines;
   const warehouses = await prisma.warehouse.findMany({
@@ -85,11 +86,18 @@ async function withoutLotOqcItems(prisma: Prisma.TransactionClient, lines: OqcRe
   if (pairs.length === 0) return lines;
   const designated = await prisma.item_oqc_setting.findMany({ where: { enabled: true, OR: pairs }, select: { plant_id: true, item_id: true } });
   const keyOf = (plantId: bigint, itemId: bigint): string => `${plantId}:${itemId}`;
-  const on = new Set(designated.map((row) => keyOf(row.plant_id, row.item_id)));
+  const skipped = await Promise.all(designated.map((row) => oqcSkipped(prisma, Number(row.item_id), shipDate)));
+  const on = new Set(designated.filter((_, index) => !skipped[index]).map((row) => keyOf(row.plant_id, row.item_id)));
   return lines.map((line) => {
     const plantId = line.warehouseId == null ? undefined : plantOf.get(line.warehouseId);
     return plantId !== undefined && on.has(keyOf(plantId, BigInt(line.itemId))) ? { ...line, shippingInspectionRequired: false } : line;
   });
+}
+
+/** 그날 이 품목의 OQC 가 생략인가 — 기준이 없거나 하나로 정해진 기준이 「기본 생략」이다. */
+async function oqcSkipped(prisma: Prisma.TransactionClient, itemId: number, date: string): Promise<boolean> {
+  const versionId = await findInspectionPlanVersion(prisma, OQC, itemId, date);
+  return versionId === null ? inspectionPlanMissing(prisma, OQC, itemId, date) : planDefaultSkip(prisma, versionId);
 }
 
 /**
@@ -109,7 +117,7 @@ export async function prepareOqcRequests(
   lines: OqcRequestLine[],
   requestedShipDate: string,
 ): Promise<PreparedOqcRequest[]> {
-  const byItem = groupOqcLines(await withoutLotOqcItems(prisma, lines));
+  const byItem = groupOqcLines(await withoutLotOqcItems(prisma, lines, requestedShipDate));
   if (byItem.size === 0) return [];
 
   const items = [...byItem.entries()].sort(([a], [b]) => a - b);
