@@ -17,6 +17,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { ImportLineInput, ImportLineView } from '../src/planning/production-order/production-order-import.service';
+import { ProductionOrderImportSignal } from '../src/planning/production-order/production-order-import-signal';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const RUN = randomUUID().slice(0, 6).toUpperCase();
@@ -155,6 +156,20 @@ describe('ERP W/O 엑셀 업로드 (e2e)', () => {
     const first = await register(lines, { key }).expect(200);
 
     expect((await register(lines, { key }).expect(200)).body).toEqual(first.body);
+  });
+
+  it('등록 — ERP W/O 가 하나라도 서면 자동 W/O 실행기를 깨운다 · 모든 줄이 오류면 깨우지 않는다', async () => {
+    const heard = jest.fn();
+    const unlisten = app.get(ProductionOrderImportSignal).listen(heard);
+    try {
+      await register([line({ orderStatus: 'Close' })]).expect(200);
+      expect(heard).not.toHaveBeenCalled();
+
+      await register([line({ orderStatus: 'Close' }), line()]).expect(200);
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      unlisten();
+    }
   });
 
   it('권한이 없거나 데이터 범위 밖 공장이면 403', async () => {

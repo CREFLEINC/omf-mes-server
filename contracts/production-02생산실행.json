@@ -219,7 +219,7 @@
      "planning"
     ],
     "summary": "ERP W/O 엑셀 업로드 등록",
-    "description": "오류 없는 줄만 ERP W/O(RECEIVED)로 넣고, 나머지는 줄마다 사유를 돌려준다. 줄은 :validate 와 같은 검사를 돈다. ERP 가 보낸 것과 같은 일반 ERP W/O 다 — production_order_no 와 erp_order_no 에 같은 번호를 두어 나중에 ERP 가 같은 번호를 보내면 그 행에 이어지고, 자동 W/O 공장(PL13)이면 몇 분 안에 W/O 가 자동으로 배포된다. 새 번호만 받는다 — 이미 있는 번호의 수정·취소는 하지 않는다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
+    "description": "오류 없는 줄만 ERP W/O(RECEIVED)로 넣고, 나머지는 줄마다 사유를 돌려준다. 줄은 :validate 와 같은 검사를 돈다. ERP 가 보낸 것과 같은 일반 ERP W/O 다 — production_order_no 와 erp_order_no 에 같은 번호를 두어 나중에 ERP 가 같은 번호를 보내면 그 행에 이어지고, 자동 W/O 공장(PL13)이면 응답 직후 자동 W/O 실행기가 바로 돌아 몇 초 안에 W/O 가 배포된다 — 응답은 배포를 기다리지 않는다(사용자 결정 2026-12-22). 실행기가 꺼진 서버(AUTO_WORK_ORDER_ENABLED)는 배포하지 않는다. 새 번호만 받는다 — 이미 있는 번호의 수정·취소는 하지 않는다. 근거: 사용자 결정 2026-12-17(OA FS-540 시험)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

@@ -2,6 +2,7 @@ import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/c
 
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { ContractException } from '../../common/errors';
+import { ProductionOrderImportSignal } from '../../planning/production-order/production-order-import-signal';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SyncLease } from '../erp/sync-lease';
@@ -27,6 +28,7 @@ class Stopping extends Error {}
  * ERP 받기 쪽이 아니라 여기서 하므로 W/O 를 만드는 도중에 들어온 취소도 다음 회차에 잡힌다. 실패는 그 ERP W/O 의 `auto_work_order_*` 에
  * 남기고 10분 뒤 다시 고른다.
  * 「한 대만」은 리스가 지킨다. 시각은 `tick(now)` 로만 받는다 — 검사가 시각을 움직인다.
+ * 엑셀 업로드 알림을 받으면 5분을 기다리지 않고 바로 돈다 — 도는 중이면 끝난 뒤 한 번 더(사용자 결정 2026-12-22).
  */
 export class AutoWorkOrderRunner implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(AutoWorkOrderRunner.name);
@@ -34,20 +36,26 @@ export class AutoWorkOrderRunner implements OnApplicationBootstrap, OnApplicatio
   private running?: Promise<void>;
   private stopping = false;
   private leaseExtendedAt = 0;
+  private again = false;
+  private unlisten?: () => void;
 
   constructor(
     private readonly enabled: boolean,
     private readonly prisma: PrismaService,
     private readonly lease: Pick<SyncLease, 'acquire' | 'release'>,
     private readonly auto: Pick<AutoWorkOrderService, 'run' | 'cancelForErp'>,
+    private readonly imports?: Pick<ProductionOrderImportSignal, 'listen'>,
   ) {}
 
   onApplicationBootstrap(): void {
-    if (this.enabled) this.schedule(STARTUP_DELAY_MS);
+    if (!this.enabled) return;
+    this.schedule(STARTUP_DELAY_MS);
+    this.unlisten = this.imports?.listen(() => this.wake());
   }
 
   async onApplicationShutdown(): Promise<void> {
     this.stopping = true;
+    this.unlisten?.();
     clearTimeout(this.timer);
     await this.running;
     if (!this.enabled) return;
@@ -62,9 +70,22 @@ export class AutoWorkOrderRunner implements OnApplicationBootstrap, OnApplicatio
         .catch((error: unknown) => this.logger.warn(`OA 자동 W/O 회차 실패 — ${messageOf(error)}`))
         .finally(() => {
           this.running = undefined;
-          this.schedule(TICK_MS);
+          const again = this.again;
+          this.again = false;
+          this.schedule(again ? 0 : TICK_MS);
         });
     }, delayMs);
+  }
+
+  /** 다음 회차를 지금으로 당긴다. 도는 중이면 그 회차가 업로드 전에 고른 묶음일 수 있어 끝난 뒤 한 번 더 돈다. */
+  private wake(): void {
+    if (this.stopping) return;
+    if (this.running !== undefined) {
+      this.again = true;
+      return;
+    }
+    clearTimeout(this.timer);
+    this.schedule(0);
   }
 
   /** 한 회차. 끝까지 처리한 ERP W/O 수를 낸다. 검사는 이것을 직접 부른다. */
