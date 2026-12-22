@@ -935,6 +935,7 @@ model goods_issue {
   shopfloor_receipt         shopfloor_receipt[]
   subcontract_issue         subcontract_issue[]
   in_transit                Boolean                  @default(false)
+  bundled                   Boolean                  @default(false)
 
   @@index([source_document_type_code, source_document_id, issued_at(sort: Desc)], map: "ix_goods_issue_source")
   @@index([source_warehouse_id], map: "ix_goods_issue_source_warehouse")
