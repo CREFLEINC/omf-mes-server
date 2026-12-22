@@ -136,6 +136,7 @@ export class WorkSessionService {
       });
     }
     // 받는 W/O 가 시작하면 들어오는 이관 예정을 닫는다(C안 안전망) — 앞 W/O 가 [마침] 을 안 눌렀어도 모자란 양을 창고에서 집게 한다.
+    // 앞 W/O 가 아직 진행·중단이면 닫지 않는다(사용자 결정 2026-12-22 · `settleCarryover`).
     settled.push(...await this.plans.within(tx, { to: workOrderId }, 'RECEIVER_STARTED', { appUserId: context.appUserId ?? null, workerId: mainWorkerId }));
     await recordTransferInputs(tx, transfers, row.work_session_id, startedAt, {
       workerId: mainWorkerId, appUserId: context.appUserId, idempotencyKey: context.idempotencyKey,

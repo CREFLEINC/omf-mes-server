@@ -1,6 +1,7 @@
 /**
  * W/O 자재 이관 예정 확정(C안 · 사용자 결정 2026-12-10) — 보내는 W/O 의 「남은 자재」 [마침] · 받는 W/O 작업 시작 ·
  * 보내는 W/O 취소·최종 마감 · 받는 W/O 취소·마감이 살아 있는 예정을 닫는다. 닫은 뒤 받는 W/O 가 실제 이관만으로 모자라면 피킹을 다시 낸다.
+ * 앞 W/O 가 진행 중이면 B 의 시작은 예정을 닫지 않고, B 의 시작을 취소하면 그 시작이 닫은 예정이 되살아난다(사용자 결정 2026-12-22).
  * 같은 라인 A(X 소요 20 · 봉지 50 하나) → B(예정 30 · 출고 없음).
  */
 import { INestApplication } from '@nestjs/common';
@@ -151,11 +152,75 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
     expect((await lots())[0]).not.toHaveProperty('transferPlan');
   });
 
+  /** W/O 공정 POP 으로 작업을 시작한다 — 취소는 같은 단말로 한다. */
+  async function start(workOrderId: bigint) {
+    const terminal = await pop(workOrderId);
+    const call = (path: string) => fx.http().post(`/api/production/work-sessions${path}`).set('Authorization', `Bearer ${terminal.token}`)
+      .set('X-Worker-No', terminal.workerNo).set('Idempotency-Key', randomUUID());
+    const session = await call('').send({ workOrderId: Number(workOrderId), startedAt: new Date().toISOString() }).expect(201);
+    return { terminal, cancel: () => call(`/${session.body.workSessionId}:cancel-start`).send() };
+  }
+  const setStatus = (workOrderId: bigint, status: string) => prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: status } });
+
+  it.each(['IN_PROGRESS', 'SUSPENDED'])('B 작업 시작 — A 가 %s 이면 예정을 닫지 않고 피킹도 내지 않는다 · A [마침] 이 닫고 모자란 양을 집는다', async (status) => {
+    const { a, b } = await chain();
+    await setStatus(a, status);
+    await start(b);
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    expect(await bags(b)).toEqual([]);
+
+    await fx.http().post(`/api/production/work-orders/${a}/close-adjustments`).set('Cookie', final).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'TRANSFER', lotId: Number(await issue(a)), qty: 10, toWorkOrderId: Number(b) }).expect(201);
+    expect((await settle(a, final).expect(200)).body.items).toEqual([expect.objectContaining({ transferredQty: 10, shortQty: 20 })]);
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('B 작업 시작 — A 가 [마침] 없이 마감됐으면 예정을 닫고 모자란 양을 집는다', async () => {
+    const { a, b } = await chain();
+    await setStatus(a, 'IN_PROGRESS');
+    await action(a, 'close', final, UNDER).then((response) => expect(response.status).toBe(200));
+    await start(b);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('B 시작 취소 — 그 시작이 닫은 예정을 되살리고 안 집은 피킹을 취소한다 · 다시 시작하면 다시 닫는다', async () => {
+    const { b } = await chain();
+    const { cancel } = await start(b);
+    expect(await bags(b)).toEqual([[50]]);
+    await cancel().then((response) => expect(response.status).toBeLessThan(300));
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null, workerId: null });
+    expect(await bags(b)).toEqual([]);
+    const audit = await prisma.audit_event.findFirstOrThrow({ where: { target_type_code: 'WORK_ORDER', target_id: b }, orderBy: { audit_event_id: 'desc' } });
+    expect(audit.after_value).toMatchObject({ detail: { reopenedTransferPlanIds: [expect.any(String)] } });
+
+    await start(b);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('B 시작 취소 — 시작 뒤 창고에서 집었거나 A 가 마감·취소됐으면 예정을 되살리지 않는다', async () => {
+    const picked = await chain();
+    const first = await start(picked.b);
+    await issue(picked.b);
+    await first.cancel().then((response) => expect(response.status).toBeLessThan(300));
+    expect(await plan(picked.b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED' });
+
+    for (const finish of ['close', 'cancel'] as const) {
+      const { a, b } = await chain();
+      const { cancel } = await start(b);
+      if (finish === 'close') await setStatus(a, 'IN_PROGRESS');
+      await action(a, finish, finish === 'close' ? final : canceller, finish === 'close' ? UNDER : { reasonCode: 'PLAN_CHANGE' })
+        .then((response) => expect(response.status).toBe(200));
+      await cancel().then((response) => expect(response.status).toBeLessThan(300));
+      expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED' });
+      expect(await bags(b)).toEqual([[50]]);
+    }
+  });
+
   it('B 작업 시작 — [마침] 이 없어도 예정을 닫고 B 가 다시 집는다', async () => {
     const { b } = await chain();
-    const terminal = await pop(b);
-    await fx.http().post('/api/production/work-sessions').set('Authorization', `Bearer ${terminal.token}`).set('X-Worker-No', terminal.workerNo)
-      .set('Idempotency-Key', randomUUID()).send({ workOrderId: Number(b), startedAt: new Date().toISOString() }).expect(201);
+    const { terminal } = await start(b);
     expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED', workerId: terminal.workerId });
     expect(await bags(b)).toEqual([[50]]);
   });
