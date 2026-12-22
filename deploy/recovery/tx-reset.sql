@@ -24,7 +24,7 @@ DO $$ DECLARE r record; n bigint; BEGIN
     IF n > 0 THEN RAISE NOTICE 'DEL % = %', r.t, n; END IF;
   END LOOP;
   -- 3) 지운 피킹·예약이 잡고 있던 재고를 푼다
-  UPDATE inventory.inventory_balance SET picked_qty = 0, reserved_qty = 0, available_qty = on_hand_qty - blocked_qty, updated_at = now()
+  UPDATE inventory.inventory_balance SET picked_qty = 0, reserved_qty = 0, updated_at = now()
    WHERE picked_qty <> 0 OR reserved_qty <> 0;
   GET DIAGNOSTICS n = ROW_COUNT; RAISE NOTICE 'UPD inventory_balance 피킹/예약 풀기 = %', n;
 END $$;
