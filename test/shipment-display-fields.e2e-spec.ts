@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { acceptLotOqc } from './support/accepted-lot-oqc';
 import { MadeRequest, SS_PREFIX, ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
 
 function validator(path: string, method: string, status: string): ValidateFunction {
@@ -281,6 +282,8 @@ describe('출하 공정 단순화 — 시안 표시 칸 (e2e)', () => {
         shipTo: { partnerId: Number(f.ids.shipTo), partnerCode: `${SS_PREFIX}-S`, partnerName: '출하단순화S' },
       };
 
+      // 검사 필요 품목은 OQC 합격 LOT 이 있어야 PDA 목록에 보인다(omf-all-around#518).
+      await acceptLotOqc(prisma, (await f.lot({ balances: [{ warehouse: 'wh1', qty: 10 }] })).lotId);
       const detail = await detailOf(made);
       const list = await f.asTerminal(f.http().get('/api/logistics/shipment-requests')
         .query({ shipDateFrom: '2026-11-18', shipDateTo: '2026-11-18', q: made.requestNo, size: 100 }), f.pda).expect(200);

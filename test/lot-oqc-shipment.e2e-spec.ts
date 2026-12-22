@@ -225,12 +225,16 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
       await f.pickLot(made, 0, { lotId: lot.lotId }).expect(200);
     });
 
-    it('마지막 OQC 가 불합격이면 LOT 이 정상으로 돌아와도 막는다 · 취소된 헤더 의뢰는 없는 것과 같다', async () => {
+    it('마지막 OQC 가 불합격이면 LOT 이 정상으로 돌아와도 막는다(생략 지시서도) · 취소된 헤더 의뢰는 없는 것과 같다', async () => {
+      await emptyStock();
       const lot = await makeLot(['REJECTED']);
       await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { status_code: 'NORMAL' } });
       await prisma.lot_hold.updateMany({ where: { lot_id: BigInt(lot.lotId), released_at: null }, data: { released_at: new Date() } });
 
-      expect((await f.pickLot(await lotOnly('CANCELLED'), 0, { lotId: lot.lotId }).expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
+      for (const made of [await lotOnly('CANCELLED'), await lotOnly('SKIPPED')]) {
+        expect(await listed(made)).toBe(false);
+        expect((await f.pickLot(made, 0, { lotId: lot.lotId }).expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
+      }
     });
 
     it('OQC 생략 지시서와 검사 불필요 줄은 미검사 LOT 도 피킹하고 출하까지 완료된다', async () => {
