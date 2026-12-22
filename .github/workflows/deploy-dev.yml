@@ -1,4 +1,4 @@
-name: Picking inspect (dev, 2026-12-22)
+name: Receipt inspect (dev, 2026-12-22)
 # 개발 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다. 읽기만.
 on:
   workflow_dispatch:
@@ -22,4 +22,4 @@ jobs:
           set -euo pipefail
           cd /opt/services/omf-mes-server
           docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
-            sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/pick-inspect.sql"
+            sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/receipt-inspect.sql"
