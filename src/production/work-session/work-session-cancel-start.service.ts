@@ -6,6 +6,8 @@ import { resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
+import { reopenCarryover } from '../../core/material-issue/carryover-settle';
+import { cancelCoveredPickings } from '../../core/material-issue/request-lifecycle';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { restoreInProcessInput } from '../material-consumption/in-process-input';
@@ -49,6 +51,8 @@ const HAS_PURGE = '퍼지 기록이 있어 시작을 취소할 수 없습니다.
  * - 취소하지 않은 퍼지가 있으면 막는다(결함 10) — 실제로 버린 자재라 함께 취소하지 않는다.
  * - 세션·사건·참여 행을 지운다 — 「종료」로 남기면 가동 시간·작업 이력에 빈 작업이 잡힌다(사용자 결정 2026-12-10).
  *   누가 언제 취소했는지는 `audit.audit_event` 에 남긴다.
+ * - 그 시작이 닫은 이관 예정을 되살리고(`reopenCarryover`), 예정으로 다 채워져 더 집을 것이 없는 피킹 지시는 아무것도 안 집었으면 취소한다
+ *   (사용자 결정 2026-12-22).
  * - W/O 는 IN_PROGRESS → RELEASED. 시작이 보낸 알림은 되돌리지 않는다.
  */
 @Injectable()
@@ -85,6 +89,9 @@ export class WorkSessionCancelStartService {
       const cancelledInputs = await this.cancelInputs(tx, workOrderId, planned, { workerId, occurredAt, context });
       await tx.material_consumption.updateMany({ where: { work_session_id: sessionId }, data: { work_session_id: null } });
       await tx.material_purge.updateMany({ where: { work_session_id: sessionId }, data: { work_session_id: null } });
+
+      const reopened = await reopenCarryover(tx, workOrderId, session.created_at);
+      if (reopened.length > 0) await cancelCoveredPickings(tx, this.documentState, workOrderId, context.appUserId ?? null);
 
       const events = await tx.work_session_event.findMany({
         where: { work_session_id: sessionId }, select: { event_type_code: true, occurred_at: true, reason_code: true },
@@ -123,7 +130,9 @@ export class WorkSessionCancelStartService {
           },
           after_value: {
             eventCode: AUDIT_EVENT_CODE,
-            detail: { statusCode: transition.to, cancelledMaterialConsumptionIds: cancelledInputs.map(String) },
+            detail: {
+              statusCode: transition.to, cancelledMaterialConsumptionIds: cancelledInputs.map(String), reopenedTransferPlanIds: reopened.map(String),
+            },
           },
         },
       });
@@ -204,6 +213,7 @@ type LockedSession = {
   status_code: string;
   ended_at: Date | null;
   started_at: Date;
+  created_at: Date;
   session_no: number;
   terminal_id: bigint | null;
   equipment_id: bigint | null;
@@ -211,7 +221,7 @@ type LockedSession = {
 
 async function lockSession(tx: Tx, workSessionId: bigint): Promise<LockedSession> {
   const rows = await tx.$queryRaw<LockedSession[]>`
-    SELECT status_code, ended_at, started_at, session_no, terminal_id, equipment_id
+    SELECT status_code, ended_at, started_at, created_at, session_no, terminal_id, equipment_id
       FROM production.work_session
      WHERE work_session_id = ${workSessionId}
        FOR UPDATE`;

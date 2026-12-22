@@ -49,6 +49,8 @@ function stub(options: Options = {}) {
   const tx: Record<string, unknown> = {
     $queryRaw: () => {
       lockCount += 1;
+      // 셋째부터는 이관 예정 되살리기 — 예정이 없다(동작은 e2e transfer-plan-settle 이 본다).
+      if (lockCount > 2) return Promise.resolve([]);
       calls.push(lockCount === 1 ? 'lock:work_order' : 'lock:work_session');
       return Promise.resolve(lockCount === 1
         ? [{ status_code: options.workOrderStatus ?? 'IN_PROGRESS', released_at: new Date(), version_no: 3 }]
@@ -56,6 +58,7 @@ function stub(options: Options = {}) {
           status_code: options.sessionStatus ?? 'RUNNING',
           ended_at: options.endedAt ?? null,
           started_at: new Date('2026-12-10T01:00:00.000Z'),
+          created_at: new Date('2026-12-10T01:00:00.000Z'),
           session_no: 1,
           terminal_id: 77n,
           equipment_id: 12n,
