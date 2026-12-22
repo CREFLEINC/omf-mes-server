@@ -6977,8 +6977,8 @@
     "tags": [
      "production"
     ],
-    "summary": "실적 저장 전 초과 확인 — 이 양품을 저장하면 지시 수량을 얼마나 넘는가",
-    "description": "POP 생산 작업(P-02-04)이 실적 등록(POST /production/production-results)·정정(:correct) 저장 직전에 부른다(사용자 결정 2026-12-21). 저장하지 않는다. 초과여도 등록·정정은 막지 않는다 — 화면이 overQty > 0 이면 「지시 n 에 누계 m, k 초과입니다. 저장할까요?」를 묻고 저장한다. 오프라인이면 부르지 않고 지금처럼 outbox 가 보낸다. 누계·판정은 W/O 진척(WorkOrderProgress · withProgress)과 같은 셈이다 — 정정된 원본은 빼고 정정본만 센다. 「앞 공정보다 많은 실적」은 보지 않는다(POP 마감 확인 창의 wipReconcile 이 본다). 누가: 실적 등록·정정과 같은 계정(P-02-03·P-02-04·P-02-12·P-04-03), POP 단말은 단말 공장의 W/O 이고 그 공정 매핑에 「실적 입력」이 켜진 단말(실적 목록과 같은 범위).",
+    "summary": "실적 저장 전 확인 — 이 실적을 저장하면 지시 수량을 얼마나 넘고 반제품 투입보다 많아지는가",
+    "description": "POP 생산 작업(P-02-04)이 실적 등록(POST /production/production-results)·정정(:correct) 저장 직전에 부른다(사용자 결정 2026-12-21). 저장하지 않는다. 초과여도 등록·정정은 막지 않는다 — 화면이 overQty > 0 이면 「지시 n 에 누계 m, k 초과입니다. 저장할까요?」를 묻고 저장한다. 오프라인이면 부르지 않고 지금처럼 outbox 가 보낸다. 누계·판정은 W/O 진척(WorkOrderProgress · withProgress)과 같은 셈이다 — 정정된 원본은 빼고 정정본만 센다. 반제품도 본다(결함 9 · 사용자 결정 2026-12-22) — 저장하면 실적 합(양품 + 불량·보류·폐기·재작업)이 이 W/O 에 투입한 앞 공정 반제품보다 많아지면 wipReconcile.shortageQty 가 0 보다 크고, POP 은 「반제품이 n 모자랍니다. 앞 공정 반제품을 먼저 투입하세요.」를 보이고 저장하지 않는다(그래도 저장 없음 · 지시 초과 확인보다 앞선다). 셈은 최종 마감 반제품 대조(WIP_INPUT_SHORTAGE)와 같다. 서버는 실적 등록·정정을 막지 않는다 — POP 은 실적을 outbox 에 모아 보내므로 거절하면 오프라인에 모은 실적이 버려진다. 그래서 오프라인이거나 확인이 답하지 않으면 POP 은 지금처럼 저장하고 최종 마감이 막는다. 누가: 실적 등록·정정과 같은 계정(P-02-03·P-02-04·P-02-12·P-04-03), POP 단말은 단말 공장의 W/O 이고 그 공정 매핑에 「실적 입력」이 켜진 단말(실적 목록과 같은 범위).",
     "parameters": [
      {
       "name": "workOrderId",
@@ -7002,6 +7002,17 @@
       "description": "이번에 저장할 양품 수량 — 정정이면 정정 뒤의 양품 수량"
      },
      {
+      "name": "defectQty",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "minimum": 0,
+       "example": 5
+      },
+      "description": "이번에 저장할 불량 수량(불량 줄 합) — 정정이면 정정 뒤의 불량 수량. 반제품 셈(wipReconcile)에만 쓴다. 없으면 0"
+     },
+     {
       "name": "productionResultId",
       "in": "query",
       "required": false,
@@ -7010,7 +7021,7 @@
        "format": "int64",
        "example": 1001
       },
-      "description": "정정할 실적 — 주면 그 실적의 지금 양품을 누계에서 빼고 goodQty 를 더한다. 이 W/O 의 실적이 아니면 400 INVALID, 이미 정정됐거나 취소한 실적이면 400 STATE_LOCKED(정정 저장과 같은 문구)"
+      "description": "정정할 실적 — 주면 그 실적의 지금 양품을 누계에서 빼고 goodQty 를 더한다(반제품 셈은 양품·불량을 빼고 goodQty·defectQty 를 더한다). 이 W/O 의 실적이 아니면 400 INVALID, 이미 정정됐거나 취소한 실적이면 400 STATE_LOCKED(정정 저장과 같은 문구)"
      }
     ],
     "security": [
@@ -20534,13 +20545,14 @@
    },
    "WorkOrderResultCheck": {
     "type": "object",
-    "description": "실적 저장 전 초과 확인 결과(사용자 결정 2026-12-21). 수량은 W/O 단위다.",
+    "description": "실적 저장 전 확인 결과(사용자 결정 2026-12-21 · 반제품 2026-12-22). 수량은 W/O 단위다.",
     "required": [
      "orderQty",
      "goodQty",
      "projectedGoodQty",
      "overQty",
-     "completionJudgmentCode"
+     "completionJudgmentCode",
+     "wipReconcile"
     ],
     "properties": {
      "orderQty": {
@@ -20573,6 +20585,49 @@
       "description": "저장했을 때의 마감 3분류 판정 — WorkOrderProgress.completionJudgmentCode 와 같은 함수다(1 이라도 넘으면 OVER)",
       "example": "OVER",
       "x-code-key": "CD-COMPLETION-JUDGMENT"
+     },
+     "wipReconcile": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/WorkOrderResultCheckWip"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "반제품 셈(결함 9) — 반제품 대조 대상(WorkOrder.wipReconcile ∧ 연동 아님 ∧ 외주 아닌 바로 앞 공정)이 아니면 null(최종 마감도 막지 않는다). 반제품 투입을 W/O 단위로 바꿀 수 없어도 null — 기준정보 문제라 POP 은 막지 않고 최종 마감이 막는다"
+     }
+    }
+   },
+   "WorkOrderResultCheckWip": {
+    "type": "object",
+    "description": "저장하면 반제품 투입보다 실적이 많아지나(결함 9 · 사용자 결정 2026-12-22) — 최종 마감 미리보기 wipReconcile 과 같은 셈. 수량은 W/O 단위다.",
+    "required": [
+     "wipInputQty",
+     "producedQty",
+     "projectedProducedQty",
+     "shortageQty"
+    ],
+    "properties": {
+     "wipInputQty": {
+      "type": "number",
+      "description": "이 W/O 에 투입한 앞 공정 반제품 합(살아 있는 투입) — 최종 마감 wipReconcile.wipInputQty 와 같다",
+      "example": 50
+     },
+     "producedQty": {
+      "type": "number",
+      "description": "지금 실적 합(양품 + 불량·보류·폐기·재작업 · 정정본만) — 최종 마감 wipReconcile.producedQty 와 같다",
+      "example": 40
+     },
+     "projectedProducedQty": {
+      "type": "number",
+      "description": "저장하면 될 실적 합 = producedQty + 질의 goodQty + defectQty(정정이면 고칠 실적의 지금 양품·불량을 뺀다)",
+      "example": 100
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "모자라는 반제품 = max(projectedProducedQty − wipInputQty, 0). 0 보다 크면 POP 은 저장하지 않는다",
+      "example": 50
      }
     }
    },

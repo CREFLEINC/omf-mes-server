@@ -269,15 +269,19 @@ export class WorkOrderController {
     return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage));
   }
 
-  /** 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — POP 이 실적·정정 저장 직전에 부른다. 저장하지 않는다. */
+  /** 실적 저장 전 확인(사용자 결정 2026-12-21 · 반제품 2026-12-22) — POP 이 실적·정정 저장 직전에 부른다. 저장하지 않는다. */
   @Get(':workOrderId/result-check')
   @Contract('GET /production/work-orders/{workOrderId}/result-check')
   resultCheck(
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Query('goodQty') goodQty: string,
+    @Query('defectQty') defectQty?: string,
     @Query('productionResultId', new ParseIntPipe({ optional: true })) productionResultId?: number,
   ): Promise<ResultCheck> {
-    return checkResult(this.prisma, BigInt(workOrderId), Number(goodQty), productionResultId === undefined ? undefined : BigInt(productionResultId));
+    return checkResult(
+      this.prisma, BigInt(workOrderId), { goodQty: Number(goodQty), defectQty: Number(defectQty ?? 0) },
+      productionResultId === undefined ? undefined : BigInt(productionResultId),
+    );
   }
 
   @Post(':workOrderId\\:cancel')

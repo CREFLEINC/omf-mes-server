@@ -54,8 +54,9 @@ describe('실적 저장 전 초과 확인 (e2e)', () => {
 
   it('지시 100 · 누계 90 — 10 은 정상, 11 은 1 초과, 0 은 미달이고 아무것도 저장하지 않는다', async () => {
     const { workOrderId } = await ninety();
-    expect(await checked(workOrderId, { goodQty: 10 })).toEqual({ orderQty: 100, goodQty: 90, projectedGoodQty: 100, overQty: 0, completionJudgmentCode: 'NORMAL' });
-    expect(await checked(workOrderId, { goodQty: 11 })).toEqual({ orderQty: 100, goodQty: 90, projectedGoodQty: 101, overQty: 1, completionJudgmentCode: 'OVER' });
+    // 첫 공정이라 반제품 셈은 없다(결함 9 — result-check-wip.e2e).
+    expect(await checked(workOrderId, { goodQty: 10 })).toEqual({ orderQty: 100, goodQty: 90, projectedGoodQty: 100, overQty: 0, completionJudgmentCode: 'NORMAL', wipReconcile: null });
+    expect(await checked(workOrderId, { goodQty: 11 })).toEqual({ orderQty: 100, goodQty: 90, projectedGoodQty: 101, overQty: 1, completionJudgmentCode: 'OVER', wipReconcile: null });
     expect(await checked(workOrderId, { goodQty: 0 })).toMatchObject({ projectedGoodQty: 90, overQty: 0, completionJudgmentCode: 'UNDER' });
     expect(await prisma.production_result.count({ where: { work_order_id: workOrderId } })).toBe(1);
   });
