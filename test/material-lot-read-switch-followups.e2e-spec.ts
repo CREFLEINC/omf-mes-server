@@ -55,7 +55,8 @@ describe('피처 005 S2 뒤처리 — 새 모양 입하 줄의 LOT 읽기 넷 (e
 
   it('D2-1 새 모양 입하의 자재 관리 LOT 을 투입하면 입하 취소가 옛 모양과 같은 400 SUCCESSOR_EXISTS 로 막힌다', async () => {
     const fresh = await receipt('CN');
-    const shape = await newShape(fresh, [5, 5]);
+    // 확정 때 ERP 로 보내는 입하 LOT 은 문서 취소가 아니라 입하 되돌리기로 푼다(#1611) — 투입 차단은 받을 때마다 보내는 입하로 본다.
+    const shape = await newShape(fresh, [5, 5], 'PER_RECEIPT');
     expect((await progress(fresh)).cancellable).toBe(true);
     await consume(shape.lotIds[1], 3);
 
@@ -186,13 +187,13 @@ describe('피처 005 S2 뒤처리 — 새 모양 입하 줄의 LOT 읽기 넷 (e
   }
 
   /** 새 흐름이 만들 모양 — 입하 줄 `lot_id` 없음, 입하 LOT(마감됨)과 그 줄을 원천으로 한 자재 관리 LOT 들. */
-  async function newShape(receiptId: bigint, qtys: number[]): Promise<NewShape> {
+  async function newShape(receiptId: bigint, qtys: number[], erpSendMode = 'ON_FINALIZE'): Promise<NewShape> {
     const lineId = await inboundLine(receiptId, qtys.reduce((sum, qty) => sum + qty, 0));
     const inboundLot = await prisma.inbound_lot.create({
       data: {
         inbound_lot_no: `IL-${PREFIX}-${seq}`, plant_id: ids.plant, item_id: ids.item, supplier_id: ids.supplier, uom_id: ids.uom,
         status_code: 'RECEIVED', receiving_date: new Date(`${DAY}T00:00:00.000Z`),
-        received_closed_at: new Date(`${DAY}T01:30:00.000Z`), erp_send_mode_code: 'ON_FINALIZE', inbound_receipt_line_id: lineId,
+        received_closed_at: new Date(`${DAY}T01:30:00.000Z`), erp_send_mode_code: erpSendMode, inbound_receipt_line_id: lineId,
       },
     });
     const lotIds: bigint[] = [];

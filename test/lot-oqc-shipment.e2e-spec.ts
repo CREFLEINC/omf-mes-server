@@ -238,6 +238,7 @@ describe('생산 창고 OQC 와 출하 (e2e)', () => {
     });
 
     it('OQC 생략 지시서와 검사 불필요 줄은 미검사 LOT 도 피킹하고 출하까지 완료된다', async () => {
+      await emptyStock();
       for (const made of [await lotOnly('SKIPPED'), await lotOnly(undefined, false)]) {
         expect(await listed(made)).toBe(true);
         await f.pickLot(made, 0, { lotId: (await makeLot([])).lotId }).expect(200);
