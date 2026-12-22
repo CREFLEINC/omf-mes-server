@@ -5,6 +5,7 @@ import { DocumentStateModule } from '../../core/document-state';
 import { InventoryPostingModule } from '../../core/inventory-posting';
 import { NotificationCoreModule } from '../../core/notification';
 import { NumberingModule } from '../../core/numbering';
+import { OutboxModule } from '../../core/outbox';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { ProductionOrderImportSignal } from '../../planning/production-order/production-order-import-signal';
 import { PlanningModule } from '../../planning/planning.module';
@@ -24,7 +25,7 @@ import { WorkOrderCloseReportService } from './work-order-close-report.service';
 
 /** 추적 시스템(flowtrack) 연동 — OA 자동 W/O · 포장 입고이동 · 출하 출고 · 마감 보고 · 재고 조회 · 수량 출고. 다른 도메인이 내보낸 서비스·함수를 부른다(사용자 결정 2026-11-16). */
 @Module({
-  imports: [PrismaModule, PlanningModule, ProductionModule, NumberingModule, InventoryPostingModule, DocumentStateModule, NotificationCoreModule],
+  imports: [PrismaModule, PlanningModule, ProductionModule, NumberingModule, InventoryPostingModule, OutboxModule, DocumentStateModule, NotificationCoreModule],
   controllers: [TrackingSystemController],
   providers: [
     AutoWorkOrderService,

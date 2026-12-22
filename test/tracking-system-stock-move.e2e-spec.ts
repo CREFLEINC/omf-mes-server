@@ -14,6 +14,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
+import { messageDocumentNos } from '../src/integration/message/message-document-no';
 import { StockMove, StockMoveService } from '../src/integration/tracking-system/stock-move.service';
 import { SYSTEM_WORKER_NO } from '../src/integration/tracking-system/tracking-production';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -185,6 +186,9 @@ describe('추적 시스템 연동 — 포장 입고이동 처리 (e2e)', () => {
     expect(await prisma.lot_relation.count({ where: { target_lot_id: target.lotId } })).toBe(0);
     expect(await prisma.tracking_transmission_document.count({ where: { document_type_code: 'GOODS_ISSUE', document_id: issue.goods_issue_id } })).toBe(1);
     expect(await shortagesOf(input)).toEqual([]);
+    expect(await prisma.integration_message.count({
+      where: { target_type_code: 'TRACKING_SHORTAGE', target_id: (await prisma.tracking_transmission.findUniqueOrThrow({ where: { transmission_id: input.transmissionId } })).tracking_transmission_id },
+    })).toBe(0);
 
     expect(await moves.receive(input, ids.plant)).toEqual({ replayed: true });
     expect(await prisma.goods_issue.count({ where: { source_document_type_code: 'PRODUCTION_RESULT', source_document_id: result.production_result_id } })).toBe(1);
@@ -202,6 +206,30 @@ describe('추적 시스템 연동 — 포장 입고이동 처리 (e2e)', () => {
     expect(await shortagesOf(input)).toEqual([[short, ids.uom, ids.rm, 2], [missing, ids.uom, ids.rm, 1.5]]);
     expect(await onHand(some)).toEqual([0]);
     expect((await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: ids.location, lot_id: target.lotId } })).on_hand_qty.toNumber()).toBe(3);
+  });
+
+  it('자재 차감 — 모자란 몫은 기타출고 송신을 하나 넣는다(출고 전표가 없어도) · 다시 온 전송은 부족분 송신을 또 넣지 않는다', async () => {
+    const [missing] = await materials('none');
+    const target = await releasedWorkOrder(await bom(ids.item, [[missing, 2]]));
+    const input = body(target, serials(1));
+
+    await moves.receive(input, ids.plant);
+
+    const transmission = await prisma.tracking_transmission.findUniqueOrThrow({ where: { transmission_id: input.transmissionId } });
+    const sends = () => prisma.integration_message.findMany({ where: { target_type_code: 'TRACKING_SHORTAGE', target_id: transmission.tracking_transmission_id } });
+    const [send] = await sends();
+    expect(send).toMatchObject({
+      interface_code: 'IF-OTHER-ISSUE-SEND', message_key: `IF-OTHER-ISSUE-SEND:TRACKING_SHORTAGE:${transmission.tracking_transmission_id}`,
+      status_code: 'PENDING', payload: { occurredAt: input.packedTo },
+    });
+    expect(await prisma.tracking_transmission_document.count({
+      where: { document_type_code: 'GOODS_ISSUE', tracking_transmission_id: transmission.tracking_transmission_id },
+    })).toBe(0);
+    // 연계 메시지 화면의 문서 번호는 그 W/O 번호다.
+    expect((await messageDocumentNos(prisma, [send])).get(send.integration_message_id)).toBe(target.workOrderNo);
+
+    expect(await moves.receive(input, ids.plant)).toEqual({ replayed: true });
+    expect(await sends()).toHaveLength(1);
   });
 
   it('자재 차감 — 뺄 수 없는 재고(보류·LOT 불량·품질 불량·아래 위치가 있는 위치·다른 창고·LOT 없음·한 LOT 이 두 상태)는 건드리지 않는다', async () => {

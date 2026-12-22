@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { CONSUMPTION_SEND_TARGET, STOCK_SEND_TARGET } from '../../../core/inventory-posting/erp-stock-send';
 import { IF_OTHER_ISSUE } from '../../../core/outbox';
+import { SHORTAGE_SEND_TARGET } from '../send/tracking-shortage.send';
 
 /**
  * 하루 합산으로 들어올 양 가운데 아직 ERP 로 안 나간 받은 줄 — 창고 · 품목. 묶지 않았거나, 묶은 장이 아직 안 나갔다.
@@ -27,6 +28,7 @@ const NOT_SENT = Prisma.sql`NOT EXISTS (
  * 같은 날 받은 자재를 그날 쓰면 ERP 에 이동보다 소모가 먼저 들어가므로, 소모를 이동 합산 뒤로 미룬다(최대 하루).
  * - 원장 거래(백플러시 소모 · 마감 채움 · 재고조정 감소 등): 그 거래가 뺀 창고 · 품목
  * - W/O 최종 마감 소모: 그 W/O 피킹 출고가 나간 창고 · 품목
+ * - flowtrack 자재 차감에서 못 뺀 몫: 그 차감 창고 · 품목
  * `im` 은 `erp-send.runner` 의 대기 메시지 별칭이다.
  */
 export const WAITS_FOR_MOVE_DAY = Prisma.sql`(im.interface_code = ${IF_OTHER_ISSUE} AND (
@@ -40,4 +42,8 @@ export const WAITS_FOR_MOVE_DAY = Prisma.sql`(im.interface_code = ${IF_OTHER_ISS
       JOIN logistics.goods_issue gi ON gi.source_document_type_code = 'PICKING_ORDER' AND gi.source_document_id = po.picking_order_id
       JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
       JOIN (${UNSENT_INBOUND}) x ON x.warehouse_id = gi.source_warehouse_id AND x.item_id = gil.item_id
-     WHERE mir.work_order_id = im.target_id AND ${NOT_SENT}))))`;
+     WHERE mir.work_order_id = im.target_id AND ${NOT_SENT}))
+  OR (im.target_type_code = ${SHORTAGE_SEND_TARGET} AND EXISTS (
+    SELECT 1 FROM integration.tracking_transmission_shortage s
+      JOIN (${UNSENT_INBOUND}) x ON x.warehouse_id = s.warehouse_id AND x.item_id = s.item_id
+     WHERE s.tracking_transmission_id = im.target_id AND ${NOT_SENT}))))`;

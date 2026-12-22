@@ -6,6 +6,7 @@ import { RowDraft } from '../outbound-rows';
 import { OTHER_ISSUE } from '../rcv-tables';
 import { relayDateTime } from './relay-time';
 import { StockLedger, cancelRows, readLedger, stockDrafts } from './stock-ledger';
+import { SHORTAGE_SEND_TARGET, shortageRows } from './tracking-shortage.send';
 import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work-order-consumption';
 
 /** 이동 중 분실 원장 유형 — 물류 도메인 상수(`movement-difference.service.ts`)와 같은 값이다. */
@@ -13,7 +14,7 @@ const IN_TRANSIT_LOSS = 'IN_TRANSIT_LOSS';
 
 /**
  * 기타출고(`T_IF_RCV_OTHER_ISSUE_KO324`) — 창고에서 빠지기만 한 원장 거래 하나(`IF-OTHER-ISSUE-SEND`)를 품목마다 한 행으로.
- * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시 I01 · W/O 마감 채움 I03 · 폐기 I96 ·
+ * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시(못 뺀 몫 포함 · `tracking-shortage.send.ts`) I01 · W/O 마감 채움 I03 · 폐기 I96 ·
  * 재고조정 감소 — 정기 실사 차이 I91, 그 밖 I90.
  * - W/O 피킹 출고는 W/O 최종 마감 때 실제 소모로 한 번 보낸다(대상 W/O · 2026-12-14 사용자 결정 · `work-order-consumption.ts`).
  *   취소된 W/O 는 정산한 폐기분을 I96 으로 보낸다.
@@ -29,6 +30,7 @@ export function otherIssueBuilder(prisma: PrismaService): OutboundBuilder {
 
 async function build(prisma: PrismaService, message: OutboundMessage): Promise<RowDraft[]> {
   if (message.targetTypeCode === CONSUMPTION_SEND_TARGET) return finalConsumptionRows(prisma, message.targetId);
+  if (message.targetTypeCode === SHORTAGE_SEND_TARGET) return shortageRows(prisma, message);
   const ledger = await readLedger(prisma, message);
   if (ledger.reversalOf !== null) return cancelRows(prisma, OTHER_ISSUE, IF_OTHER_ISSUE, ledger.reversalOf);
   if (ledger.reversed) return [];

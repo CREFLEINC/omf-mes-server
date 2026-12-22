@@ -4,8 +4,10 @@ import { plantPolicyText } from '../../app/policy/plant-policy-text';
 import { ERROR_CODE } from '../../common/errors';
 import { leafDemands } from '../../core/bom';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { OutboxService } from '../../core/outbox';
 import { allocatePicking } from '../../core/picking';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_BACKFLUSH as CONSUMPTION_TYPE } from '../../production/material-consumption/material-consumption.constants';
+import { enqueueShortageSend } from '../erp/send/tracking-shortage.send';
 import { postTrackingIssue } from './goods-issue-write';
 import { issuableStock } from './issuable-stock';
 import { screen } from './tracking-transmission';
@@ -32,10 +34,12 @@ const SOURCE_DOCUMENT_TYPE = 'PRODUCTION_RESULT';
 
 /**
  * 자재 차감(백플러시 · flowtrack 연동 제안 §4) — BOM 을 끝까지 풀어 차감 창고의 맨 아래 위치에서 오래된 LOT 부터 뺀다.
- * 모자란 몫은 미차감으로 남기고 제품 입고는 막지 않는다(결정 16). 뺀 것이 있으면 출고 전표 하나와 출고 라인마다 투입 기록을 남긴다.
+ * 모자란 몫은 미차감으로 남기고 제품 입고는 막지 않는다(결정 16) — ERP 에는 그 몫도 자재 소모로 보낸다(사용자 결정 2026-12-22). 뺀 것이 있으면 출고 전표 하나와 출고 라인마다 투입 기록을 남긴다.
  * 출고 전표 id 를 돌려준다 — 뺀 것이 없으면 `null`.
  */
-export async function backflush(tx: Tx, posting: InventoryPostingService, input: BackflushInput): Promise<bigint | null> {
+export async function backflush(
+  tx: Tx, services: { posting: InventoryPostingService; outbox: OutboxService }, input: BackflushInput,
+): Promise<bigint | null> {
   const warehouseId = await backflushWarehouse(tx, input);
   const demands = await leafDemands(tx, input);
   const stock = await issuableStock(tx, {
@@ -49,11 +53,12 @@ export async function backflush(tx: Tx, posting: InventoryPostingService, input:
         uom_id: demands[shortage.requestLineNo - 1].uomId, warehouse_id: warehouseId, shortage_qty: shortage.shortQty,
       })),
     });
+    await enqueueShortageSend(tx, services.outbox, { trackingTransmissionId: input.trackingTransmissionId, occurredAt: input.occurredAt });
   }
   const drafts = orders[0]?.lines ?? [];
   if (drafts.length === 0) return null;
 
-  const { goodsIssueId, lines } = await postTrackingIssue(tx, posting, {
+  const { goodsIssueId, lines } = await postTrackingIssue(tx, services.posting, {
     goodsIssueNo: input.goodsIssueNo, issueTypeCode: ISSUE_TYPE, sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
     sourceDocumentId: input.productionResultId, warehouseId, occurredAt: input.occurredAt, businessDate: input.businessDate,
   }, drafts.map((draft) => ({ itemId: draft.itemId, lotId: draft.lotId, uomId: draft.uomId, locationId: draft.locationId, qty: draft.plannedQty })));
