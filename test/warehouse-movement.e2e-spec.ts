@@ -330,4 +330,134 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
         .set('Cookie', fx.cookie).expect(403);
     });
   });
+
+  describe('전표별 목록(사용자 결정 2026-12-23)', () => {
+    const DOCS = '/api/logistics/warehouse-movement-documents';
+    interface Row {
+      documentNo: string; businessDate: string; directionCode: string; itemCode: string; sentQty: number; receivedQty: number | null;
+      inTransitQty: number; differenceQty: number; statusCode: string; lateDays: number; [key: string]: unknown;
+    }
+    const documents = async (query: Record<string, unknown> = {}, status = 200, cookie = fx.replenishmentCookie) =>
+      (await request(app.getHttpServer()).get(DOCS)
+        .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today, size: 100, ...query }).set('Cookie', cookie).expect(status)).body;
+    const statuses = (values: Partial<Record<string, number>>) => ({ RECEIVED: 0, IN_TRANSIT: 0, LATE: 0, DIFFERENCE: 0, ...values });
+    const keyOf: Record<string, ItemKey> = {};
+    const shape = (d: Row) => [keyOf[d.itemCode], d.directionCode, d.sentQty, d.receivedQty, d.inTransitQty, d.differenceQty, d.statusCode, d.lateDays];
+    const sum = (rows: Record<string, unknown>[], key: string) => rows.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+    let late: number;
+    let merged: string;
+
+    beforeAll(async () => {
+      for (const item of ['X', 'Y', 'Z', 'W', 'V'] as const) keyOf[await code(item)] = item;
+      late = lateWorkingDays(DAY, today, await weeklyWorkingDays(prisma, fx.ids.p1, today));
+      // 생산 창고의 Z 두 LOT(2 · 3)을 반납 한 장으로 보내고 LOT 2 만 받는다 — 3 은 받기 전(지연)이다.
+      const lots = [await fx.stock(w.PROD, 'Z', 2), await fx.stock(w.PROD, 'Z', 3)];
+      const sent = await request(app.getHttpServer())
+        .post('/api/logistics/stock-transfers')
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+        .send({
+          transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
+          fromWarehouseId: Number(w.PROD.warehouseId), toWarehouseId: Number(w.MAT.warehouseId), businessDate: DAY, occurredAt: new Date().toISOString(),
+          lines: lots.map((lotId, index) => ({
+            itemId: Number(fx.items.Z), lotId: Number(lotId), requestedQty: index + 2, uomId: Number(fx.ids.uom),
+            fromLocationId: Number(w.PROD.locationId), toLocationId: Number(w.MAT.locationId),
+          })),
+        })
+        .expect(201);
+      merged = sent.body.stockTransfer.stockTransferNo;
+      const first = sent.body.lines.find((line: { lotId: number }) => line.lotId === Number(lots[0]));
+      await request(app.getHttpServer())
+        .post(`/api/logistics/stock-transfers/${sent.body.stockTransfer.stockTransferId}:arrive`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+        .send({ businessDate: DAY, occurredAt: new Date().toISOString(), lines: [{ stockTransferLineId: first.stockTransferLineId, receivedQty: 2 }] })
+        .expect(200);
+    });
+
+    it('⭐ 전표 하나의 품목 하나 — 보낸 · 받은 · 이동 중 · 차이 · 상태 · 지연 근무일, 보낸 업무일 최신순 · 전표 번호 역순 · 품목 코드 순', async () => {
+      const body = await documents();
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/warehouse-movement-documents');
+      expect(validate(body)).toBe(true);
+      expect(validate.errors ?? []).toEqual([]);
+      expect(late).toBeGreaterThan(0);
+      expect(body.items.map(shape)).toEqual(expect.arrayContaining([
+        ['X', 'ISSUE', 10, 8, 0, 2, 'DIFFERENCE', 0],
+        ['X', 'ISSUE', 5, null, 5, 0, 'IN_TRANSIT', 0],
+        ['X', 'RETURN', 3, 3, 0, 0, 'RECEIVED', 0],
+        ['Y', 'ISSUE', 4, null, 4, 0, 'LATE', late],
+        ['Y', 'ISSUE', 3, null, 0, 0, 'RECEIVED', 0],
+        ['Z', 'ISSUE', 3, 3, 0, 0, 'RECEIVED', 0],
+        ['Z', 'RETURN', 2, null, 2, 0, 'LATE', late],
+        ['Z', 'RETURN', 5, 2, 3, 0, 'LATE', late],
+        ['W', 'ISSUE', 6, null, 5, 1, 'IN_TRANSIT', 0],
+        ['V', 'ISSUE', 5, 5, 0, 0, 'RECEIVED', 0],
+        ['V', 'ISSUE', 2, null, 0, 0, 'RECEIVED', 0],
+        ['V', 'ISSUE', 2, null, 0, 2, 'DIFFERENCE', 0],
+      ]));
+      expect(body.items).toHaveLength(12);
+      const order = (a: Row, b: Row) =>
+        a.businessDate !== b.businessDate ? (a.businessDate < b.businessDate ? 1 : -1)
+          : a.documentNo !== b.documentNo ? (a.documentNo < b.documentNo ? 1 : -1)
+            : a.itemCode < b.itemCode ? -1 : 1;
+      expect(body.items).toEqual([...body.items].sort(order));
+      expect(body.items[0].businessDate).toBe(today);
+      expect(body.statusCounts).toEqual(statuses({ DIFFERENCE: 2, LATE: 3, IN_TRANSIT: 2, RECEIVED: 5 }));
+      expect(body.page).toMatchObject({ total: 12 });
+      expect(body.items.find((d: Row) => keyOf[d.itemCode] === 'X' && d.directionCode === 'RETURN')).toMatchObject({
+        documentTypeCode: 'STOCK_TRANSFER', fromWarehouseId: Number(w.PROD.warehouseId), fromWarehouseCode: `${PREFIX}-PROD`, fromWarehouseName: 'PROD',
+        toWarehouseId: Number(w.MAT.warehouseId), toWarehouseCode: `${PREFIX}-MAT`, toWarehouseName: 'MAT', itemId: Number(fx.items.X), uomCode: expect.any(String),
+      });
+      expect(body.items.find((d: Row) => keyOf[d.itemCode] === 'V')).toMatchObject({
+        documentTypeCode: 'GOODS_ISSUE', fromWarehouseId: Number(w.MAT2.warehouseId), toWarehouseId: Number(w.PROD.warehouseId),
+      });
+    });
+
+    it('⭐ 같은 전표의 LOT 별 줄은 합친다 — 상태는 나쁜 것 · 받은 양은 받은 줄의 합 · 품목 상세는 LOT 줄 그대로', async () => {
+      const rows: Row[] = (await documents({ itemId: Number(fx.items.Z) })).items;
+      expect(rows.filter((d) => d.documentNo === merged)).toEqual([
+        expect.objectContaining({ documentTypeCode: 'STOCK_TRANSFER', directionCode: 'RETURN', sentQty: 5, receivedQty: 2, inTransitQty: 3, differenceQty: 0, statusCode: 'LATE', lateDays: late }),
+      ]);
+      const detail = (await request(app.getHttpServer()).get(`${BASE}/${Number(fx.items.Z)}`)
+        .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today }).set('Cookie', fx.replenishmentCookie).expect(200)).body;
+      expect(detail.documents.filter((d: Row) => d.documentNo === merged).map((d: Row) => [d.sentQty, d.receivedQty, d.statusCode, d.lateDays]))
+        .toEqual(expect.arrayContaining([[2, 2, 'RECEIVED', 0], [3, null, 'LATE', late]]));
+    });
+
+    it('⭐ 같은 조건이면 차이 합계가 품목 목록과 같다 — 구분으로 거르면 보낸 · 받은 · 이동 중 합이 품목 목록의 출고 · 반납 칸과 같다', async () => {
+      const items = (await list({ size: 100 })).items;
+      const all = (await documents()).items;
+      expect(sum(all, 'differenceQty')).toBe(5);
+      expect(sum(all, 'differenceQty')).toBe(sum(items, 'differenceQty'));
+      const issue = (await documents({ directionCode: 'ISSUE' })).items;
+      expect([sum(issue, 'sentQty'), sum(issue, 'receivedQty'), sum(issue, 'inTransitQty')])
+        .toEqual([sum(items, 'issuedQty'), sum(items, 'receivedQty'), sum(items, 'issueInTransitQty')]);
+      const back = (await documents({ directionCode: 'RETURN' })).items;
+      expect([sum(back, 'sentQty'), sum(back, 'receivedQty')]).toEqual([sum(items, 'returnedQty'), sum(items, 'returnReceivedQty')]);
+    });
+
+    it('구분 · 상태 · 품목 · 창고 · 기간으로 거르고 쪽을 나눈다 — 상태별 줄 수는 상태 조건을 빼고 센다', async () => {
+      const lateOnly = await documents({ statusCode: 'LATE' });
+      expect(lateOnly.items.map((d: Row) => [keyOf[d.itemCode], d.directionCode, d.sentQty])).toEqual(expect.arrayContaining([['Y', 'ISSUE', 4], ['Z', 'RETURN', 2], ['Z', 'RETURN', 5]]));
+      expect(lateOnly.items).toHaveLength(3);
+      expect(lateOnly.statusCounts).toEqual(statuses({ DIFFERENCE: 2, LATE: 3, IN_TRANSIT: 2, RECEIVED: 5 }));
+      expect(lateOnly.page).toMatchObject({ total: 3 });
+      expect((await documents({ directionCode: 'RETURN' })).statusCounts).toEqual(statuses({ RECEIVED: 1, LATE: 2 }));
+      expect((await documents({ itemId: Number(fx.items.V) })).statusCounts).toEqual(statuses({ RECEIVED: 2, DIFFERENCE: 1 }));
+      expect((await documents({ materialWarehouseId: Number(w.MAT2.warehouseId) })).items.map((d: Row) => keyOf[d.itemCode])).toEqual(['V', 'V', 'V']);
+      expect((await documents({ productionWarehouseId: Number(w.GEN.warehouseId) })).items).toEqual([]);
+      expect((await documents({ dateTo: DAY })).page).toMatchObject({ total: 10 });
+      const all = (await documents()).items;
+      const second = await documents({ size: 5, page: 2 });
+      expect(second.items).toEqual(all.slice(5, 10));
+      expect(second.page).toMatchObject({ total: 12 });
+    });
+
+    it('기간이 거꾸로이거나 92일을 넘으면 400 RANGE · 없는 공장 · 없는 상태 400 · 권한이 없으면 403 · 다른 공장은 빈 목록', async () => {
+      expect((await documents({ dateFrom: today, dateTo: DAY }, 400)).errors[0]).toMatchObject({ code: 'RANGE' });
+      expect((await documents({ dateFrom: '2026-01-01', dateTo: '2026-04-03' }, 400)).errors[0]).toMatchObject({ code: 'RANGE' });
+      await documents({ plantId: 999999999 }, 400);
+      await documents({ statusCode: 'LOST' }, 400);
+      await documents({}, 403, fx.cookie);
+      expect(await documents({ plantId: Number(fx.ids.p2) })).toMatchObject({ items: [], statusCounts: statuses({}) });
+    });
+  });
 });
