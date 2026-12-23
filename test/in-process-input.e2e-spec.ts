@@ -111,7 +111,7 @@ describe('재공 재고 — 투입 스캔이 재공에서 빼고 취소가 되�
 
     const response = await consume(workOrderId, { lotId: purchased.lot_id, itemId: itemX }, 5).expect(400);
 
-    expect(response.body.errors[0].message).toContain('이 작업지시로 출고된 자재 LOT 이 아닙니다');
+    expect(response.body.errors[0].message).toContain('아직 생산 창고로 옮기지 않은 자재입니다');
     expect(await inProcessQty(purchased.lot_id)).toBe(10);
   });
 

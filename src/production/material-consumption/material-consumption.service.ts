@@ -4,6 +4,7 @@ import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { optional, resolveWorkerId } from '../../common/master';
+import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { NumberingService } from '../../core/numbering';
@@ -11,8 +12,10 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
+import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
+import { BAG_MESSAGES, BagSource, leftWorkOrder, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
-import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
+import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
@@ -71,6 +74,11 @@ interface Resolved {
   wip: boolean;
   /** 재공에 있는 생산 LOT 을 출고 없이 투입하는가 — 그렇다면 트랜잭션 안에서 재공 재고를 뺀다. 그 영업일(투입 시각의 공장 현지 날짜). */
   inProcessBusinessDate: string | null;
+  /** 이 W/O 로 출고되지 않은 봉지면 가져올 곳 — 투입을 적은 뒤 가져온다(`bag-takeover.ts`). */
+  takeover: BagSource | null;
+  /** 투입 시각의 공장 현지 날짜 — 자동 출고 · 반납 원장의 영업일. */
+  businessDate: string;
+  lot: InputLot;
   /** 출고가 아니라 받은 넘김으로 가진 자재 LOT 인가 — 그렇다면 트랜잭션 안에서 LOT 을 잡고 넘김이 살아 있는지 다시 본다. */
   receivedByTransfer: boolean;
   actualUseProcessId: bigint | null;
@@ -92,6 +100,7 @@ export class MaterialConsumptionService {
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
     private readonly posting: InventoryPostingService,
+    private readonly documentState: DocumentStateService,
   ) {}
 
   async create(body: MaterialConsumptionCreate, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
@@ -108,7 +117,9 @@ export class MaterialConsumptionService {
     //    안 실어 C-8 미해당이고, 서버가 「오늘」로 다시 잡으면 재전송이 하루 뒤 번호를 받는다.
     const period = resolved.occurredAt.toISOString().slice(0, 10);
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, resolved.plantId, period);
-    return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo));
+    const issueNumbers = resolved.takeover === null || resolved.takeover.warehouseId === null
+      ? null : await autoIssueNumbers(this.numbering, resolved.plantId, resolved.businessDate);
+    return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
   }
 
   /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → (재공 투입이면 재공 차감) → ⑨ 같은 tx 되읽기(§3-1). */
@@ -118,6 +129,7 @@ export class MaterialConsumptionService {
     context: MaterialConsumptionContext,
     resolved: Resolved,
     consumptionNo: string,
+    issueNumbers: AutoIssueNumbers | null,
   ): Promise<MaterialConsumptionView> {
     // 최종 마감된 W/O 는 투입·투입 정정(러닝체인지)을 받지 않는다(피처 017 FR-012). W/O 를 FOR SHARE 로 읽어 최종 마감과 줄을 세운다.
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
@@ -132,6 +144,11 @@ export class MaterialConsumptionService {
     // 넘김 취소는 받은 W/O 가 그 LOT 을 투입하기 전에만 된다 — 같은 LOT 자물쇠로 줄을 서서 취소가 먼저면 여기서 거절한다.
     if (resolved.receivedByTransfer && !(await holdsReceivedLot(tx, BigInt(body.workOrderId), BigInt(body.lotId), true))) {
       throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
+    }
+    // 가진 봉지도 잠그고 다시 본다 — 판정 뒤 다른 W/O 의 스캔이 바꿔 갔거나 반납됐으면 다시 스캔하게 한다.
+    if (resolved.lot.lot_type_code === 'MATERIAL' && resolved.takeover === null) {
+      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR SHARE`;
+      if (await leftWorkOrder(tx, BigInt(body.workOrderId), BigInt(body.lotId))) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, BAG_MESSAGES.CHANGED));
     }
     const created = await tx.material_consumption.create({
       data: {
@@ -169,6 +186,13 @@ export class MaterialConsumptionService {
       },
       select: { material_consumption_id: true },
     });
+    if (resolved.takeover !== null) {
+      await takeOverBag(tx, { posting: this.posting, documentState: this.documentState }, {
+        workOrderId: BigInt(body.workOrderId), bag: resolved.lot, consumptionId: created.material_consumption_id,
+        workerId: resolved.workerId, appUserId: context.appUserId, terminal: context.terminalAudit !== undefined,
+        plantId: resolved.plantId, numbers: issueNumbers, businessDate: resolved.businessDate, occurredAt: resolved.occurredAt,
+      });
+    }
     if (resolved.inProcessBusinessDate !== null) {
       await postInProcessInput(tx, this.posting, {
         materialConsumptionId: created.material_consumption_id, consumptionNo, plantId: resolved.plantId, itemId: BigInt(body.itemId),
@@ -196,16 +220,20 @@ export class MaterialConsumptionService {
 
     const { wip, plan, component } = await judgeInputItem(this.prisma, workOrder, lot);
     const occurredAt = new Date(body.occurredAt);
+    const businessDate = localDate(occurredAt, plan.production_order.plant.timezone_code);
     if (component?.virginItemId !== undefined) {
-      await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, localDate(occurredAt, plan.production_order.plant.timezone_code));
+      await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, businessDate);
     }
-    const { receivedByTransfer, inProcess } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
+    const { receivedByTransfer, inProcess, takeover } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
     return {
       workerId,
       bomComponentId: component?.bomComponentId ?? null,
       wip,
-      inProcessBusinessDate: inProcess ? localDate(occurredAt, plan.production_order.plant.timezone_code) : null,
+      inProcessBusinessDate: inProcess ? businessDate : null,
       receivedByTransfer,
+      takeover,
+      businessDate,
+      lot,
       // 계약 ⌜서버가 이 W/O 의 공정으로 채운다⌝ — `routing_operation` 1홉이다(§3-6 ⓒ).
       actualUseProcessId: workOrder.routing_operation.process_id,
       shopfloorReceiptLineId: await this.receiptLineOf(body),

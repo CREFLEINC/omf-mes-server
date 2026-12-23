@@ -104,7 +104,6 @@ describe('투입 미리 판정 (e2e)', () => {
   it('다른 W/O 에서 넘겨받은 LOT 을 받는다', async () => {
     const [from, to] = [await xWorkOrder(), await xWorkOrder()];
     const lot = await fx.issuedLot(from, 10, AT(0));
-    await rejected(to, lot);
     await fx.http().post(`/api/production/work-orders/${from}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'TRANSFER', lotId: Number(lot.lotId), qty: 5, toWorkOrderId: Number(to) }).expect(201);
     await accepted(to, lot);

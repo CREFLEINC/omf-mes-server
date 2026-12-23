@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -130,7 +131,7 @@ function stub(options: StubOptions = {}) {
     work_order: {
       findUnique: () =>
         Promise.resolve({
-          production_plan: bomId === null ? null : { bom_id: bomId, production_order: { plant_id: PLANT_ID } },
+          production_plan: bomId === null ? null : { bom_id: bomId, production_order: { plant_id: PLANT_ID, plant: { timezone_code: 'Asia/Ho_Chi_Minh' } } },
           routing_operation: { process_id: PROCESS_ID, material_input_managed: options.inputScan ?? true },
         }),
     },
@@ -174,7 +175,7 @@ function stub(options: StubOptions = {}) {
 
   return {
     // 재공과 무관한 투입만 본다 — 재공 차감은 e2e 가 본다.
-    service: new MaterialConsumptionService(prisma, numbering, {} as InventoryPostingService),
+    service: new MaterialConsumptionService(prisma, numbering, {} as InventoryPostingService, {} as DocumentStateService),
     created,
     componentArgs,
     receiptArgs,
