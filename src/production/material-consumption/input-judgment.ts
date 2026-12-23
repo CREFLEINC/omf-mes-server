@@ -19,7 +19,7 @@ import { assertWipInput } from './wip-input';
  */
 
 /** 「자재 투입 스캔」을 끈 공정의 자재 LOT 투입 거절 문구(피처 017 FR-028 · 018 FR-014·015 · contracts §1). 반제품 투입은 받는다. */
-const MATERIAL_LOT_TYPE = 'MATERIAL';
+export const MATERIAL_LOT_TYPE = 'MATERIAL';
 export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
 /** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
 export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';

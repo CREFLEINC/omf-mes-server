@@ -37,7 +37,7 @@ const SWAP_REASON = '투입 스캔으로 자동 교환';
 const refuse = (message: string, code: string = ERROR_CODE.INVALID) => one(field('lotId', code, message));
 
 /** 안 쓴 봉지 — 투입 · 확인 · 채움 · 폐기 · 퍼지가 없고 창고가 아직 안 받은 현장 반납도 없다. 일부가 창고나 다른 W/O 로 간 봉지도 든다. */
-function untouched({ tally }: IssuedLot): boolean {
+export function isUnusedBag({ tally }: IssuedLot): boolean {
   return inputStateOf(tally) === 'NONE' && remainingQty(tally).greaterThan(0)
     && [tally.scrapped, tally.purged ?? new Prisma.Decimal(0), tally.stockReturn, returnNotReceived(tally)].every((qty) => qty.isZero());
 }
@@ -85,7 +85,7 @@ export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): P
     if (lot === undefined || remainingQty(lot.tally).isZero()) continue;
     // 투입을 스캔하지 않는 공정과 최종 마감된 W/O 는 그 봉지를 썼는지 알 수 없다 — 쓴 것으로 본다.
     const known = await scansInput(db, holderId) && !facts.trackingSystem && !(await finalizedWorkOrderIds(db, [holderId])).has(holderId);
-    if (!known || !untouched(lot)) throw refuse(BAG_MESSAGES.USED_ELSEWHERE);
+    if (!known || !isUnusedBag(lot)) throw refuse(BAG_MESSAGES.USED_ELSEWHERE);
     holders.push({ workOrderId: holderId, qty: remainingQty(lot.tally) });
   }
   if (holders.length > 0) return { warehouseId: null, holders };
@@ -119,7 +119,7 @@ async function spareBags(tx: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Deci
     where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null }, select: { lot_id: true },
   })).map((row) => row.lot_id));
   const spare = (await loadIssuedLots(tx, workOrderId)).lots.filter((lot) =>
-    lot.itemId === bag.item_id && lot.uomId === bag.uom_id && lot.lotId !== bag.lot_id && lot.lotTypeCode === 'MATERIAL' && !handed.has(lot.lotId) && untouched(lot));
+    lot.itemId === bag.item_id && lot.uomId === bag.uom_id && lot.lotId !== bag.lot_id && lot.lotTypeCode === 'MATERIAL' && !handed.has(lot.lotId) && isUnusedBag(lot));
   const normal = new Set((await tx.lot.findMany({
     where: { lot_id: { in: spare.map((lot) => lot.lotId) }, status_code: 'NORMAL', lot_hold: { none: { released_at: null } } }, select: { lot_id: true },
   })).map((row) => row.lot_id));
