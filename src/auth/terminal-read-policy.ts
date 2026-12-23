@@ -35,7 +35,8 @@ type TerminalType = 'POP' | 'MOBILE' | 'TRACKING_SYSTEM';
 
 /** Explicit terminal GETs; each additional FR-005 group is reviewed for resource scope. */
 export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  'GET /mdm/workers': ['POP', 'MOBILE'],
+  // TRACKING_SYSTEM 은 flowtrack 이 PDA 검사자를 사번으로 확인하려고 단말 공장 작업자를 받는다(사용자 결정 2026-12-23).
+  'GET /mdm/workers': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
   // MOBILE also reads its own row so registration can reject a non-MOBILE token before confirming (P-11).
   'GET /mdm/terminals/{terminalId}': ['POP', 'MOBILE'],
   'GET /production/work-orders': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],

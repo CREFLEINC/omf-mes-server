@@ -20,6 +20,7 @@ describe('추적 시스템 연동 단말 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let token: string;
+  let otherPlantId: bigint;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -68,6 +69,15 @@ describe('추적 시스템 연동 단말 (e2e)', () => {
     expect(response.body.items.map((row: { code: string }) => row.code)).toEqual(expect.arrayContaining(['PLAN_CHANGE', 'OTHER']));
   });
 
+  // flowtrack 은 plantId 없이 부르고, 퇴사자는 isActive 로 가린다.
+  it('작업자는 공장을 안 보내도 자기 공장만 퇴사자까지 내고, 다른 공장을 지정하면 401 이다', async () => {
+    const response = await get('/mdm/workers', { q: PREFIX, includeInactive: true, page: 1, size: 100 }).expect(200);
+
+    expect(response.body.items.map((row: { workerNo: string; isActive: boolean }) => [row.workerNo, row.isActive]))
+      .toEqual([[`${PREFIX}-W1`, true], [`${PREFIX}-W2`, false]]);
+    await get('/mdm/workers', { q: PREFIX, plantId: Number(otherPlantId) }).expect(401);
+  });
+
   it('POP 전용 읽기는 401 이고 지금 단말을 「추적 시스템 연동」으로 알린다', async () => {
     const response = await get('/production/work-sessions').expect(401);
 
@@ -83,6 +93,18 @@ describe('추적 시스템 연동 단말 (e2e)', () => {
     } })).plant_id;
     const own = await plant('P1');
     const other = await plant('P2');
+    otherPlantId = other;
+
+    const unit = await prisma.business_unit.create({ data: {
+      legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: PREFIX,
+    } });
+    const worker = (code: string, plantId: bigint, isActive: boolean) => prisma.worker.create({ data: {
+      worker_no: `${PREFIX}-${code}`, worker_name: PREFIX, business_unit_id: unit.business_unit_id, plant_id: plantId,
+      status_code: isActive ? 'EMPLOYED' : 'RESIGNED', is_active: isActive,
+    } });
+    await worker('W1', own, true);
+    await worker('W2', own, false);
+    await worker('W3', other, true);
 
     const uom = await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } });
     const item = await prisma.item.create({ data: {
@@ -126,6 +148,8 @@ describe('추적 시스템 연동 단말 (e2e)', () => {
     await prisma.production_line.deleteMany({ where: { line_code: { startsWith: PREFIX } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: PREFIX } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: PREFIX } } });
+    await prisma.worker.deleteMany({ where: { worker_no: { startsWith: PREFIX } } });
+    await prisma.business_unit.deleteMany({ where: { business_unit_code: { startsWith: PREFIX } } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: { startsWith: PREFIX } } });
   }
