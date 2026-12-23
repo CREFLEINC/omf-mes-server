@@ -106,6 +106,15 @@ describe('투입 선입선출 안내 (e2e)', () => {
     expect(await check(piece)).not.toHaveProperty('earlierStock');
   });
 
+  it('생산 창고에 있는 생산 LOT 은 세지 않는다 — 스캔하면 거절되는 LOT 이다', async () => {
+    const [material, produced] = [await bag('2026-12-05T03:00:00Z'), await bag('2026-12-01T03:00:00Z')];
+    await prisma.lot.update({ where: { lot_id: produced.lotId }, data: { lot_type_code: 'PRODUCTION' } });
+    for (const lot of [material, produced]) await fx.stock(lot.lotId, 10);
+    expect(await check(produced)).toMatchObject({ accepted: false });
+    expect(await groups()).toEqual([expect.objectContaining({ receivedDate: '2026-12-05', remainingQty: 10, lotCount: 1 })]);
+    expect(await check(material)).not.toHaveProperty('earlierStock');
+  });
+
   it('유효기한 관리 품목은 유효기한이 이른 묶음이 먼저다', async () => {
     const before = await prisma.item.findUniqueOrThrow({ where: { item_id: fx.itemA } });
     await prisma.item.update({ where: { item_id: fx.itemA }, data: { fifo_policy_code: 'FEFO', shelf_life_days: 365 } });

@@ -5,6 +5,7 @@ import { PICKABLE_BALANCE } from '../../core/picking';
 import { remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLotFacts, loadIssuedLots } from '../work-order/issued-lots';
 import { isUnusedBag } from './bag-takeover';
+import { MATERIAL_LOT_TYPE } from './input-judgment';
 
 /**
  * 투입 선입선출 안내(사용자 결정 2026-12-23) — 봉지가 아니라 입하 LOT 묶음으로 본다. 막지 않고 알리기만 한다.
@@ -72,7 +73,8 @@ export async function inboundGroups(db: Db, issued: IssuedLotFacts, itemIds: rea
   if (plan !== null) {
     const stock = await db.inventory_balance.findMany({
       where: {
-        ...PICKABLE_BALANCE, item_id: { in: items },
+        // 창고에 있는 반제품 생산 LOT 은 투입이 거절한다 — 투입할 수 있는 자재 LOT 만 센다.
+        ...PICKABLE_BALANCE, item_id: { in: items }, lot: { lot_type_code: MATERIAL_LOT_TYPE },
         warehouse: { warehouse_type_code: PRODUCTION_WAREHOUSE, is_active: true, plant_id: plan.production_order.plant_id },
       },
       select: { lot_id: true, available_qty: true },
