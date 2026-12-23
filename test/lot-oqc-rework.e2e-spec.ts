@@ -238,6 +238,19 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     expect((await look(lot.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
   });
 
+  it('보류 LOT 은 재작업창고에서 재검하고, 거기서 불합격해도 다시 재검한다 (omf-all-around#528)', async () => {
+    const lot = await makeLot();
+    await judge(lot.lotId, 'HELD').expect(201);
+    await prisma.inventory_balance.updateMany({
+      where: { lot_id: BigInt(lot.lotId) }, data: { warehouse_id: f.ids.rework, location_id: f.ids.locRework },
+    });
+
+    expect((await requestOf(lot.lotId)).blocked).toBeUndefined();
+    expect((await judge(lot.lotId, 'REJECTED').expect(201)).body).toMatchObject({ round: 2, lotStatusCode: 'DEFECTIVE' });
+    expect((await requestOf(lot.lotId)).blocked).toBeUndefined();
+    expect((await judge(lot.lotId, 'ACCEPTED').expect(201)).body).toMatchObject({ round: 3, lotStatusCode: 'NORMAL' });
+  });
+
   it('재작업 W/O 를 나눠 발행하면 모두 채워야 하고, 처분이 남아 있으면 아직이다', async () => {
     const lot = await rejectedInDefect();
     await decide(lot.lotId, 'REWORK', 15);
