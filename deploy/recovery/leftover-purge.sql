@@ -88,7 +88,12 @@ SET LOCAL session_replication_role = origin;
 \echo '== 남은 수'
 SELECT (SELECT count(*) FROM logistics.picking_order p JOIN mdm.warehouse w ON w.warehouse_id=p.warehouse_id WHERE p.status_code='REGISTERED' AND NOT p.whole_lot AND p.source_document_type_code='MATERIAL_ISSUE_REQUEST' AND w.plant_id=4) pick_left,
        (SELECT count(*) FROM logistics.putaway_task t JOIN trace.lot l ON l.lot_id=t.lot_id WHERE t.status_code='PENDING' AND l.plant_id=4) task_left,
-       (SELECT count(*) FROM inventory.inventory_balance WHERE reserved_qty < 0 OR picked_qty < 0) neg_bal;
+       (SELECT count(*) FROM inventory.inventory_balance WHERE reserved_qty < 0 OR picked_qty < 0) neg_bal,
+       (SELECT count(*) FROM trace.lot l LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id=l.inbound_lot_id
+         WHERE l.plant_id=4 AND l.status_code IN ('NORMAL','DEFECTIVE') AND l.source_type_code IN ('INBOUND_RECEIPT_LINE','LOT_SPLIT')
+           AND (l.inbound_lot_id IS NULL OR il.status_code='RECEIVED')
+           AND NOT EXISTS (SELECT 1 FROM logistics.goods_receipt_line g JOIN logistics.goods_receipt r ON r.goods_receipt_id=g.goods_receipt_id WHERE g.lot_id=l.lot_id AND r.status_code IN ('POSTED','CANCEL_REQUESTED'))
+           AND NOT EXISTS (SELECT 1 FROM logistics.putaway_task t WHERE t.lot_id=l.lot_id AND t.status_code='PENDING')) pend_lot_left;
 \if :{?dry}
 ROLLBACK;
 \echo DRY-RUN 롤백
