@@ -1,5 +1,6 @@
-name: PDA leftover inspect (dev, 2026-12-23)
-# 개발 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다. 읽기만.
+name: PDA leftover purge (dev, 2026-12-23)
+# 개발 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다.
+# image_tag: inspect = 읽기만 / dryrun = 지우고 되돌림 / apply = 백업 뒤 지움
 on:
   workflow_dispatch:
     inputs:
@@ -23,3 +24,23 @@ jobs:
           cd /opt/services/omf-mes-server
           docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
             sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/leftover-inspect.sql"
+      - name: Dry run
+        if: inputs.image_tag == 'dryrun'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+            sh -c 'exec psql -X -v dry=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/leftover-purge.sql"
+      - name: Backup and apply
+        if: inputs.image_tag == 'apply'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+          mkdir -p backup
+          f="backup/$(date -u +%Y%m%dT%H%M%SZ)-before-pda-leftover-purge.dump"
+          $C exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$f"
+          test -s "$f"; ls -lh "$f"
+          $C exec -T postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/leftover-purge.sql"
