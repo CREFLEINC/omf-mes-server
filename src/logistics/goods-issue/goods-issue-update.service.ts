@@ -6,6 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNoOtherLiveDisposal } from './disposal-duplicate';
 import { GoodsIssueLineCreate, REGISTERED, lineTargetErrors } from './goods-issue-rules';
 import { GOODS_ISSUE_LINE_INCLUDE, GoodsIssueLineView, goodsIssueLineView } from './goods-issue-view';
 import { APPROVAL_TYPE, TARGET_TYPE } from './goods-issue.service';
@@ -190,6 +191,7 @@ export class GoodsIssueUpdateService {
     );
 
     const approvalRequestId = await this.prisma.$transaction(async (tx) => {
+      await assertNoOtherLiveDisposal(tx, BigInt(goodsIssueId));
       const locked = await lockHeader(tx, goodsIssueId, version);
       // ⚠ 계약이 `:request-approval` 에 상태 조건을 «안 적었다» — 전기된 전표의 상신은
       //   무의미하므로 막는다(§2 2단계 기준 2 「거부하는 쪽」 · I-4.md §8-1 ⓖ).

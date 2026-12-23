@@ -30,7 +30,7 @@ import { IssueDestination, resolveIssueDestination } from './issue-destination';
 import { lockIssueLifecycle, lockIssueDocumentLifecycle } from './issue-lifecycle-lock';
 import { createIssue } from './issue-create';
 import { finalizeIssue } from './issue-finalize';
-import { assertNoLiveDisposal } from './disposal-duplicate';
+import { assertNoLiveDisposal, assertNoLiveReceiptDisposal } from './disposal-duplicate';
 import { GoodsIssueLineWriteInput } from './issue-posting';
 
 /** 계약 `PostRequest` — required 2. 서버가 도출하지 않는다(C-8 · C-1). */
@@ -111,6 +111,13 @@ export class GoodsIssueService {
     await lockIssueLifecycle(tx, input.sourceDocumentTypeCode, BigInt(input.sourceDocumentId));
     const destination = await resolveIssueDestination(tx, input);
     if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION') await assertNoLiveDisposal(tx, input.sourceDocumentId);
+    // 바로 전기하는 출고는 요청이 아니다.
+    if (input.postImmediately !== true) await assertNoLiveReceiptDisposal(tx, {
+      sourceDocumentTypeCode: input.sourceDocumentTypeCode,
+      issueTypeCode: input.issueTypeCode,
+      goodsReceiptId: BigInt(input.sourceDocumentId),
+      lotIds: input.lines.map((line) => BigInt(line.lotId)),
+    });
     const { issue, lines } = await createIssue(tx, {
       goodsIssueNo: issueNo,
       issueTypeCode: input.issueTypeCode,
