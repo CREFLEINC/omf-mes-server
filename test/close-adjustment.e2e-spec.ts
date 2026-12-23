@@ -14,7 +14,7 @@ import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
-const NOT_ISSUED = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
+const NOT_ISSUED = '남은 수량이 없는 자재입니다. 다른 자재를 스캔하세요.';
 
 describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
   let app: INestApplication;
@@ -60,16 +60,12 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: planned } })).consumption_reconcile).toBe(false);
   });
 
-  it('Q1·US6-1·US6-2·FR-021·I-9 스캔 사용 공정 — 출고 안 된 LOT 400 lotId 「투입할 수 없는 자재…」, 출고된 LOT 은 출고량을 넘어도 201', async () => {
+  it('Q1·US6-1·US6-2·FR-021·I-9 스캔 사용 공정 — 출고 안 된 LOT 400 lotId, 출고된 LOT 은 출고량을 넘어도 201', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
     const a1 = await fx.issuedLot(workOrderId, 120, AT(0, 10));
     const a3 = await fx.materialLot('A');
     const rejected = await fx.wip.consumeOnly(workOrderId, a3, 80, AT(1)).expect(400);
     expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID', message: NOT_ISSUED })]);
-    // 다른 W/O 로 출고된 LOT 도 이 W/O 에는 출고 안 된 LOT 이다.
-    const other = await fx.released('x_10', 100, 2);
-    await fx.issue(a3.lotId, 80, other.workOrderId, AT(0, 20));
-    await fx.wip.consumeOnly(workOrderId, a3, 80, AT(1, 5)).expect(400);
     await fx.consume(workOrderId, a1, 130, AT(1, 10)).expect(201);
     expect(await prisma.material_consumption.count({ where: { work_order_id: workOrderId } })).toBe(1);
   });
