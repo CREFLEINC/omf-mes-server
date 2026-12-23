@@ -51,13 +51,13 @@ describe('생산 창고 OQC 와 창고 이동 (e2e)', () => {
     f.asTerminal(f.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()), f.pop).send({
       lotId, overallJudgmentCode, inspectedAt: '2026-12-16T03:00:00.000Z', reinspectionReasonCode: 'REMEASURE',
     });
-  const transfer = (to: 'wh2' | 'defect', ...lotIds: number[]) =>
+  const transfer = (to: 'wh2' | 'defect' | 'rework', ...lotIds: number[]) =>
     f.asTerminal(f.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), f.pda).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(f.ids.unit), toBusinessUnitId: Number(f.ids.unit),
       fromWarehouseId: Number(f.ids.wh1), toWarehouseId: Number(f.ids[to]), businessDate: '2026-12-16', occurredAt: '2026-12-16T04:00:00.000Z',
       lines: lotIds.map((lotId) => ({
         itemId: Number(f.ids.itemA), lotId, requestedQty: 25, uomId: Number(f.ids.uom),
-        fromLocationId: Number(f.ids.loc1a), toLocationId: Number(to === 'wh2' ? f.ids.loc2 : f.ids.locDefect),
+        fromLocationId: Number(f.ids.loc1a), toLocationId: Number({ wh2: f.ids.loc2, defect: f.ids.locDefect, rework: f.ids.locRework }[to]),
       })),
     });
   const transfersOf = (lotId: number) => prisma.stock_transfer_line.count({ where: { lot_id: BigInt(lotId) } });
@@ -82,6 +82,19 @@ describe('생산 창고 OQC 와 창고 이동 (e2e)', () => {
     expect(body.message).toContain(`(${lot.lotNo})`);
     expect(await transfersOf(clean.lotId)).toBe(0);
     await transfer('defect', lot.lotId).expect(201);
+  });
+
+  it('불합격 LOT 은 재작업창고로 옮기고, 보류 LOT 은 재작업창고로 옮기지 못한다 (omf-all-around#523)', async () => {
+    const rejected = await makeLot();
+    const held = await makeLot();
+    await judge(rejected.lotId, 'REJECTED').expect(201);
+    await judge(held.lotId, 'HELD').expect(201);
+
+    await transfer('rework', rejected.lotId).expect(201);
+    expect(await transfersOf(rejected.lotId)).toBe(1);
+    const { body } = await transfer('rework', held.lotId).expect(409);
+    expect(body.code).toBe('LOT_OQC_NOT_PASSED');
+    expect(await transfersOf(held.lotId)).toBe(0);
   });
 
   it('보류 뒤 다시 합격하면 옮긴다', async () => {
