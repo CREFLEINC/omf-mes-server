@@ -201,6 +201,7 @@ export class CloseAdjustmentService {
     const target = await this.prisma.work_order_close_adjustment.findUnique({ where: { work_order_close_adjustment_id: BigInt(adjustmentId) } });
     if (target === null || target.work_order_id !== id) throw new NotFoundException('없는 소모 조정 기록입니다.');
     assertKindAllowed(target.kind_code as AdjustmentKind, actor);
+    if (target.auto_consumption_id !== null) throw new ConflictException('user', TRANSFER_MESSAGES.AUTO, { code: ERROR_CODE.STATE_LOCKED });
     if (actor.terminalAudit !== undefined && !(await this.createdByTerminal(target.work_order_close_adjustment_id, actor.terminalAudit.terminalId))) {
       throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: ADJUSTMENT_MESSAGES.NOT_OWN }]);
     }
@@ -287,7 +288,11 @@ export class CloseAdjustmentService {
     if (body.kind === ADJUSTMENT_KIND.TRANSFER) {
       if ((await blockedLotReasons(db, [lot.lot_id])).size > 0) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.BLOCKED));
       // LOT 하나는 한 번에 한 곳으로만 — 살아 있는 넘김이 있으면 보낸 넘김이 0 보다 크다.
-      if (issued.tally.transferredOut.greaterThan(0)) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
+      // 투입 스캔의 자동 교환은 세지 않는다 — 다녀온 봉지도 사람이 다시 넘길 수 있다.
+      const sent = await db.work_order_close_adjustment.count({
+        where: { work_order_id: workOrderId, lot_id: issued.lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null },
+      });
+      if (sent > 0) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
       const left = nonNegative(remainingQty(issued.tally).minus(reserved));
       if (new Prisma.Decimal(body.qty as number).greaterThan(left)) {
         throw new ConflictException('user', TRANSFER_MESSAGES.exceeded(left.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: left.toNumber() } });

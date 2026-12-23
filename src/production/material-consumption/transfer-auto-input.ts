@@ -50,7 +50,8 @@ export interface TransferInputActor {
 /** 이 W/O 가 이관 받았고 아직 투입하지 않은 LOT — 살아 있는 이관 줄 가운데 살아 있는 투입이 없는 LOT. */
 export async function pendingTransfers(db: Pick<Db, 'work_order_close_adjustment' | 'material_consumption'>, workOrderId: bigint): Promise<TransferCandidate[]> {
   const received = await db.work_order_close_adjustment.findMany({
-    where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
+    // 투입 스캔이 바꿔 준 봉지는 아직 안 쓴 자재다 — 작업 시작이 투입으로 적지 않는다.
+    where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null },
     orderBy: { work_order_close_adjustment_id: 'asc' },
     select: { lot_id: true, item_id: true, qty: true, uom_id: true },
   });
