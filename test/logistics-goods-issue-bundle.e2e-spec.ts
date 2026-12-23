@@ -152,9 +152,9 @@ describe('묶음 라벨 목록 (e2e)', () => {
       // 묶음으로 온 박스를 생산 창고에서 뜯고 남은 수량으로 다시 찍다가 인쇄에 실패했다.
       const box = await fx.lot('A');
       await label(box.lotId, 1, new Date(Date.now() - 60_000));
-      await send([{ lotId: box.lotId, qty: 5 }]);
+      const arrived = await send([{ lotId: box.lotId, qty: 5 }]);
       await stock(box.lotId, 3, { warehouse_id: fx.ids.g, location_id: fx.ids.s01 });
-      await fx.lot('A', { parentLotId: box.lotId, source: ['GOODS_ISSUE_SPLIT', 1n] });
+      await fx.lot('A', { parentLotId: box.lotId, source: ['GOODS_ISSUE_SPLIT', BigInt(arrived.lineIds[0])] });
       await label(box.lotId, 2, new Date(Date.now() + 60_000), '용지 걸림');
       expect(await splitRows([box.lotId])).toEqual(['REMAINING_PARENT']);
     });
