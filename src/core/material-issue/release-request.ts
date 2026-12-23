@@ -19,7 +19,7 @@ const WAITING = 'WAITING';
  * 통째 요청(생산 창고 W/O 출고)은 배정하지 않고 지시서 머리만 낸다 — 재고가 없어도 낸다(품목 단위 피킹 1단계 ③ · `openWholeLotPicking`).
  * 대기 중에 넘겨받은 자재(W/O 자재 이관 · 사용자 결정 2026-12-10)는 창고에서 나갈 것이 없다 — 그만큼 빼고 배정한다.
  * W/O 요청이면 먼저 같은 라인 바로 앞 W/O 가 남길 양을 이관 예정으로 잡고(C안 · `carryover-plan.ts`) 그것도 뺀다.
- * 다 채워졌으면 지시 없이 배포 상태가 된다(요청은 W/O 마감 때 닫힌다).
+ * 이관으로 다 채워졌으면 지시 없이 배포 상태가 된다(요청은 W/O 마감 때 닫힌다). 이미 다 출고됐으면 바로 출고 완료로 닫는다.
  *
  * ⛔ 채번은 하지 않는다 — 트랜잭션 안에서 부르면 한 요청이 커넥션을 둘 쥔다. 출발 창고가 하나라 지시는 많아야
  *    한 장이고, 그 번호를 호출자가 밖에서 받아 넘긴다. 못 쓴 번호는 결번이다.
@@ -63,7 +63,10 @@ export class MaterialIssueReleaser {
         source_warehouse: { select: { warehouse_id: true, plant_id: true, is_active: true } },
         work_order: { select: { responsible_worker_id: true } },
         material_issue_request_line: {
-          select: { material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true },
+          select: {
+            material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true, issued_qty: true,
+            picking_line: { where: { picking_order: { status_code: { not: 'CANCELLED' } } }, select: { picked_qty: true } },
+          },
           orderBy: { line_no: 'asc' },
         },
       },
@@ -82,7 +85,11 @@ export class MaterialIssueReleaser {
     }
     const covered = request.work_order_id === null ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(tx, [request.work_order_id]);
     const demands = lines
-      .map((line) => ({ line, qty: line.requested_qty.minus(covered.get(line.material_issue_request_line_id) ?? 0) }))
+      // 배포 전에 생산 창고 봉지를 바로 투입했으면 그만큼 이미 나갔다(사용자 결정 2026-12-23).
+      .map((line) => ({
+        line,
+        qty: line.picking_line.reduce((left, pick) => left.minus(pick.picked_qty), line.requested_qty).minus(covered.get(line.material_issue_request_line_id) ?? 0),
+      }))
       .filter(({ qty }) => qty.gt(0))
       .map(({ line, qty }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty }));
     if (request.whole_lot) {
@@ -118,12 +125,15 @@ export class MaterialIssueReleaser {
       });
     }
 
+    // 배포 전에 다 나간 요청은 닫아 줄 출고가 더 없다 — 배포하면서 닫는다.
+    const filled = lines.length > 0 && lines.every((line) => line.issued_qty.gte(line.requested_qty));
+    const status = filled ? this.documentState.assertTransition(STATUS_COLUMN, 'material-issue-request-issue', transition.to, HttpStatus.CONFLICT).to : transition.to;
     // 러너는 회차 시각을 넘긴다 — 실패 기록(release_attempted_at)과 같은 시계다.
     const now = options.now ?? new Date();
     await tx.material_issue_request.update({
       where: { material_issue_request_id: requestId },
       data: {
-        status_code: transition.to,
+        status_code: status,
         released_at: now,
         release_attempted_at: now,
         release_error_text: null,

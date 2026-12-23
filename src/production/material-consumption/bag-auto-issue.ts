@@ -12,11 +12,13 @@ import { MATERIAL_RETURN_DOCUMENT, RETURN_RECEIVED } from '../material-return/ma
 import { attributionOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
 import { remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLot } from '../work-order/issued-lots';
+import { OpenRequestLine } from './open-request-fill';
 
 /**
  * PDA 출고 없이 가져다 쓴 생산 창고 봉지의 투입(사용자 결정 2026-12-23) — 투입과 같은 트랜잭션에서 그 봉지를 이 W/O 로 출고하고,
  * 이 W/O 의 안 쓴 봉지를 그만큼 생산 창고로 되돌린다. 요청 · 피킹 · 출고를 PDA 가 만드는 것과 같은 모양으로 남겨
- * 최종 마감 · 반납 · ERP 소모가 그대로 읽는다. 원래 출고 요청의 남은 양은 건드리지 않는다 — 요청을 새로 하나 만든다.
+ * 최종 마감 · 반납 · ERP 소모가 그대로 읽는다. 원래 출고 요청에 남은 양이 있으면 그 줄을 채우고(`open-request-fill.ts`), 없거나 봉지를
+ * 맞바꾸는 것이면 요청을 새로 하나 만든다.
  */
 type Tx = Prisma.TransactionClient;
 const PRODUCTION_ISSUE = 'PRODUCTION';
@@ -50,7 +52,7 @@ export interface AutoIssueInput {
 export interface AutoIssueDeps { posting: InventoryPostingService; documentState: DocumentStateService }
 
 /** 그 봉지의 생산 창고 재고를 통째로 이 W/O 에 출고한다. 출고한 양과 봉지가 있던 위치를 준다. */
-export async function issueBag(tx: Tx, deps: AutoIssueDeps, input: AutoIssueInput): Promise<{ qty: Prisma.Decimal; locationId: bigint }> {
+export async function issueBag(tx: Tx, deps: AutoIssueDeps, input: AutoIssueInput, target: OpenRequestLine | null): Promise<{ qty: Prisma.Decimal; locationId: bigint }> {
   const { bag, warehouseId, numbers } = input;
   const createdBy = input.appUserId === undefined ? null : BigInt(input.appUserId);
   const { pickable } = await lockLotInWarehouse(tx, { itemId: bag.item_id, lotId: bag.lot_id, warehouseId });
@@ -59,19 +61,11 @@ export async function issueBag(tx: Tx, deps: AutoIssueDeps, input: AutoIssueInpu
   for (const row of pickable) byLocation.set(row.locationId, (byLocation.get(row.locationId) ?? new Prisma.Decimal(0)).plus(row.available_qty as Prisma.Decimal));
   const qty = [...byLocation.values()].reduce((sum, value) => sum.plus(value), new Prisma.Decimal(0));
 
-  const request = await tx.material_issue_request.create({
-    data: {
-      issue_request_no: numbers.request, work_order_id: input.workOrderId, status_code: 'REGISTERED', source_warehouse_id: warehouseId, whole_lot: true,
-      issue_work_date: new Date(`${input.businessDate}T00:00:00.000Z`), released_at: new Date(), remarks: REMARK, requested_by: createdBy, created_by: createdBy,
-      material_issue_request_line: { create: [{ line_no: 1, item_id: bag.item_id, requested_qty: qty, uom_id: bag.uom_id, whole_lot: true, created_by: createdBy }] },
-    },
-    include: { material_issue_request_line: true },
-  });
-  const requestLineId = request.material_issue_request_line[0].material_issue_request_line_id;
+  const { requestId, requestLineId } = target ?? await createRequest(tx, input, qty, createdBy);
   const order = await tx.picking_order.create({
     data: {
       picking_order_no: numbers.picking, picking_type_code: 'MATERIAL', source_document_type_code: 'MATERIAL_ISSUE_REQUEST', whole_lot: true,
-      source_document_id: request.material_issue_request_id, warehouse_id: warehouseId, status_code: 'REGISTERED', created_by: createdBy,
+      source_document_id: requestId, warehouse_id: warehouseId, status_code: 'REGISTERED', created_by: createdBy,
       picking_line: { create: [...byLocation].map(([locationId, picked], index) => ({
         line_no: index + 1, item_id: bag.item_id, lot_id: bag.lot_id, location_id: locationId, planned_qty: picked, picked_qty: picked, uom_id: bag.uom_id,
         status_code: 'REGISTERED', recommended: false, material_issue_request_line_id: requestLineId, created_by: createdBy,
@@ -102,6 +96,21 @@ export async function issueBag(tx: Tx, deps: AutoIssueDeps, input: AutoIssueInpu
     header: { ...source, goodsIssueId: issue.goods_issue_id, goodsIssueNo: numbers.issue }, lines, businessDate: input.businessDate, occurredAt: input.occurredAt,
   }, { kind: 'WHOLE_LOT', appUserId: input.appUserId });
   return { qty, locationId: order.picking_line[0].location_id };
+}
+
+async function createRequest(
+  tx: Tx, input: AutoIssueInput, qty: Prisma.Decimal, createdBy: bigint | null,
+): Promise<{ requestId: bigint; requestLineId: bigint }> {
+  const { bag, numbers } = input;
+  const request = await tx.material_issue_request.create({
+    data: {
+      issue_request_no: numbers.request, work_order_id: input.workOrderId, status_code: 'REGISTERED', source_warehouse_id: input.warehouseId, whole_lot: true,
+      issue_work_date: new Date(`${input.businessDate}T00:00:00.000Z`), released_at: new Date(), remarks: REMARK, requested_by: createdBy, created_by: createdBy,
+      material_issue_request_line: { create: [{ line_no: 1, item_id: bag.item_id, requested_qty: qty, uom_id: bag.uom_id, whole_lot: true, created_by: createdBy }] },
+    },
+    include: { material_issue_request_line: true },
+  });
+  return { requestId: request.material_issue_request_id, requestLineId: request.material_issue_request_line[0].material_issue_request_line_id };
 }
 
 /** 안 쓴 봉지를 `qty` 만큼 원래 있던 위치로 되돌린다. 그 위치를 이제 쓸 수 없으면 스캔한 봉지가 있던 자리에 둔다. */

@@ -125,7 +125,7 @@ async function addIssuedQty(
 
   const requestIds = [...new Set(targets.map((target) => target.material_issue_request_id))];
   for (const requestId of requestIds) {
-    await closeRequestIfFullyIssued(tx, documentState, requestId, input.appUserId);
+    await closeRequestIfFullyIssued(tx, documentState, requestId, input.sourceDocumentId, input.appUserId);
   }
 }
 
@@ -137,6 +137,7 @@ async function closeRequestIfFullyIssued(
   tx: Prisma.TransactionClient,
   documentState: DocumentStateService,
   requestId: bigint,
+  pickingOrderId: bigint,
   appUserId: number | undefined,
 ): Promise<void> {
   const request = await tx.material_issue_request.findUnique({
@@ -151,6 +152,16 @@ async function closeRequestIfFullyIssued(
   });
   if (lines.length === 0) return;
   if (lines.some((line) => line.issued_qty.lessThan(line.requested_qty))) return;
+  // 다른 지시서가 집어 둔 봉지가 있으면 그 출고가 닫는다 — 먼저 닫으면 집은 봉지를 출고할 길이 없다(투입 스캔이 요청을 채울 때).
+  const picked = await tx.picking_line.count({
+    where: {
+      picked_qty: { gt: 0 },
+      picking_order: {
+        source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId, status_code: REGISTERED, picking_order_id: { not: pickingOrderId },
+      },
+    },
+  });
+  if (picked > 0) return;
 
   const transition = documentState.assertTransition(
     REQUEST_STATUS_COLUMN,
