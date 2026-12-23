@@ -23,6 +23,7 @@ interface IssueCreateInput {
   reasonCode?: string | null;
   replacementExpected?: boolean | null;
   remarks?: string | null;
+  bundled?: boolean;
   createdBy: bigint | null;
   lines: readonly IssueCreateLine[];
 }
@@ -42,6 +43,7 @@ export async function createIssue(tx: Prisma.TransactionClient, input: IssueCrea
     ...(input.reasonCode === undefined ? {} : { reason_code: input.reasonCode }),
     ...(input.replacementExpected === undefined ? {} : { replacement_expected: input.replacementExpected }),
     ...(input.remarks === undefined ? {} : { remarks: input.remarks }),
+    ...(input.bundled === undefined ? {} : { bundled: input.bundled }),
     created_by: input.createdBy,
   } });
   const lines: GoodsIssueLineWriteInput[] = [];

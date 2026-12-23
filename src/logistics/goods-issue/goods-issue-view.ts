@@ -39,6 +39,7 @@ export interface GoodsIssueView extends GoodsIssueSummary {
   approvalRequestId: number | null;
   erpMessageQueued: boolean;
   remarks: string | null;
+  bundled: boolean;
 }
 
 export interface GoodsIssueLineView {
@@ -81,6 +82,7 @@ export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): 
     // 담을 칸이 없다(I-4.md §8-3 ⓕ) — 파생값이라 늘 거짓이다.
     erpMessageQueued: false,
     remarks: row.remarks,
+    bundled: row.bundled,
     ...summary,
   };
 }

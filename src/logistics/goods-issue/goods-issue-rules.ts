@@ -40,6 +40,8 @@ export interface GoodsIssueCreate {
   sendToErp?: boolean | null;
   postImmediately?: boolean | null;
   remarks?: string | null;
+  /** 묶음으로 보냄 — 라벨만 묶고 재고·LOT 는 라인 그대로다(사용자 결정 2026-12-23). */
+  bundled?: boolean;
   /** ⛔ `postImmediately` 가 거짓이면 «저장하지 않는다» — 원장을 안 지난다(§2-5). */
   businessDate: string;
   occurredAt: string;
@@ -92,6 +94,10 @@ export async function assertCreatable(
   // 안 걸려 **500 으로 샌다**(`prisma-error.ts` 머리 주석) ⇒ 손검사로 앞당긴다(§1-4 ②).
   if ((input.destinationTypeCode != null) !== (input.destinationId != null)) {
     errors.push(field('destinationTypeCode', ERROR_CODE.PAIR, '도착지 유형과 대상은 짝입니다.'));
+  }
+  // 묶음 라벨은 생산창고 입고가 스캔한다 — 그 입고가 받는 것은 피킹 출고뿐이다.
+  if (input.bundled === true && input.sourceDocumentTypeCode !== 'PICKING_ORDER') {
+    errors.push(field('bundled', ERROR_CODE.INVALID, '피킹한 자재 출고만 묶음으로 보낼 수 있습니다.'));
   }
   assertMoments(input, errors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
