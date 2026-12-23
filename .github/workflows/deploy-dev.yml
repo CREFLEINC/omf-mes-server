@@ -16,10 +16,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Inspect
-        if: inputs.image_tag == 'inspect'
+        if: inputs.image_tag == 'logs'
         shell: bash
         run: |
           set -euo pipefail
           cd /opt/services/omf-mes-server
-          docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
-            sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/pick-wh-inspect.sql"
+          C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+          S=2026-12-23T06:09:00Z; U=2026-12-23T06:16:00Z
+          echo "== 켜진 쪽"; cat proxy/active/* 2>/dev/null || true
+          for svc in api-blue api-green; do
+            echo "== $svc 느린 요청 · 오류"
+            $C logs --no-color --no-log-prefix --since $S --until $U $svc 2>/dev/null | grep -E '"http_slow"|"level":"(error|warn)"|ERROR|WARN|Error' | sed -E 's/("(authorization|cookie|token|password)"[^,}]*)/"\2":"<생략>"/Ig' | cut -c1-600 || true
+            echo "== $svc 1분 요약(합계 시간 큰 경로)"
+            $C logs --no-color --no-log-prefix --since $S --until $U $svc 2>/dev/null | grep '"http_minute"' | cut -c1-400 || true
+          done
+          echo "== postgres"
+          $C logs --no-color --no-log-prefix --since $S --until $U postgres 2>/dev/null | cut -c1-400 | tail -80 || true
+          echo "== 장비 부하 지금"; uptime; free -m | head -2
