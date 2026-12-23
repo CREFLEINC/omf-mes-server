@@ -4873,7 +4873,7 @@
      "quality"
     ],
     "summary": "생산 창고 OQC 판정 저장(POP · 관리웹)",
-    "description": "POP P-04-11 · 관리웹 OQC 검사 관리 W-04-03 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16 · 관리웹 2026-12-21). 관리웹 계정이 부르면 공장은 LOT 의 공장이고(계정 데이터 범위 밖이면 403) 검사자는 계정에 지정된 작업자다(없으면 400 X-Worker-No·REQUIRED). 검사 수량의 「단말 공장」은 그 LOT 의 공장이다. 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고와 제품 입고 전 수량의 합으로 채운다(보류 LOT 과 재작업을 마친 LOT 을 다시 판정할 때는 불량창고 재고도 든다). 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
+    "description": "POP P-04-11 · 관리웹 OQC 검사 관리 W-04-03 — 출하작업지시가 나오기 전에 제품 창고의 LOT 을 판정한다(사용자 결정 2026-12-16 · 관리웹 2026-12-21). 관리웹 계정이 부르면 공장은 LOT 의 공장이고(계정 데이터 범위 밖이면 403) 검사자는 계정에 지정된 작업자다(없으면 400 X-Worker-No·REQUIRED). 검사 수량의 「단말 공장」은 그 LOT 의 공장이다. 저장하면 바로 확정된다: LOT 마다 검사 의뢰 하나(OQC · 대상 LOT)를 세우거나 다시 쓰고 회차를 하나 더한다. 합격이면 LOT 을 정상(NORMAL), 보류면 검사 대기(INSPECTION_PENDING), 불합격이면 불량(DEFECTIVE)으로 옮긴다. 불합격이면 처분 대기 부적합 하나를 함께 세우고 LOT 을 만든 W/O(나눈 LOT 이면 원래 LOT 의 W/O)를 이어 재작업 W/O 를 발행할 수 있게 한다. 검사 수량은 서버가 단말 공장 제품 창고 재고와 제품 입고 전 수량의 합으로 채운다(보류 LOT 과 재작업을 마친 LOT 을 다시 판정할 때는 불량창고 재고도 든다). 처분 전 불합격 LOT 은 재고가 모두 재작업 창고에 있으면 바로 재검하고, 저장할 때 이전 부적합을 재작업으로 종결한다(사용자 결정 2026-12-23). 스캔 조회와 같은 규칙으로 다시 검사해 판정할 수 없으면 409 이고 code 는 조회의 blockedCode 와 같다. 마지막 판정이 보류 · 불합격이면 reinspectionReasonCode 가 필수다(400 REINSPECTION_REASON_REQUIRED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -7883,6 +7883,18 @@
      "inboundLotVersionNo": {
       "type": "integer",
       "description": "상세·새 흐름 요청만 — 입하 LOT 의 versionNo(분리 :split-lots 의 본문 versionNo). 칸 이름은 클라이언트 C3 이 정함(피처 005 §8)."
+     },
+     "lotOqcJudgmentCode": {
+      "type": "string",
+      "description": "생산 LOT OQC 의뢰(OQC · 대상 LOT)만 — 마지막 확정 판정(ACCEPTED·REJECTED·HELD). 목록·상세 모두. 판정 전이면 칸이 없다(omf-all-around#528).",
+      "example": "REJECTED",
+      "x-code-key": "CD-INSPECTION-RESULT-OVERALL-JUDGMENT"
+     },
+     "lotOqcBlockedCode": {
+      "type": "string",
+      "enum": ["NOT_PRODUCTION_LOT", "LOT_ALREADY_PICKED", "LOT_DEFECTIVE", "REWORK_NOT_DONE", "LOT_ON_HOLD", "PQC_PENDING", "NO_STOCK", "PLAN_NOT_FOUND"],
+      "description": "상세·생산 LOT OQC 의뢰만 — 지금 이 LOT 을 판정할 수 없는 이유. 값의 뜻은 LotOqcLookup.blockedCode 와 같다. 판정할 수 있으면 칸이 없다(omf-all-around#528).",
+      "example": "LOT_DEFECTIVE"
      },
      "nextResultSeqNo": {
       "type": "integer",
@@ -12303,7 +12315,7 @@
        null
       ],
       "example": null,
-      "description": "판정할 수 없는 이유 — null 이면 판정할 수 있다. 위에서부터 처음 맞는 값이다: NOT_PRODUCTION_LOT(자재 · 공정 반제품 LOT) · LOT_ALREADY_PICKED(출하 피킹됨 — 출하 OQC 에서 판정한다) · LOT_DEFECTIVE(불량 · 폐기거나 불합격 뒤 처리 중) · REWORK_NOT_DONE(재작업으로 처분됐는데 재작업 W/O 의 실적이 재작업 판정 수량을 채우지 못함 — 채우면 다시 판정할 수 있다 · 사용자 결정 2026-12-17) · LOT_ON_HOLD(열린 보류가 있다) · PQC_PENDING(PQC 판정 전) · NO_STOCK(제품 창고에 재고가 없거나 이동 중이고 제품 입고 전 수량도 없음) · PLAN_NOT_FOUND(OQC 기준이 없거나 여럿)."
+      "description": "판정할 수 없는 이유 — null 이면 판정할 수 있다. 위에서부터 처음 맞는 값이다: NOT_PRODUCTION_LOT(자재 · 공정 반제품 LOT) · LOT_ALREADY_PICKED(출하 피킹됨 — 출하 OQC 에서 판정한다) · LOT_DEFECTIVE(불량 · 폐기거나 불합격 뒤 처리 중 — 처분 전 불합격 LOT 의 재고가 모두 재작업 창고에 있으면 판정할 수 있다 · 사용자 결정 2026-12-23) · REWORK_NOT_DONE(재작업으로 처분됐는데 재작업 W/O 의 실적이 재작업 판정 수량을 채우지 못함 — 채우면 다시 판정할 수 있다 · 사용자 결정 2026-12-17) · LOT_ON_HOLD(열린 보류가 있다) · PQC_PENDING(PQC 판정 전) · NO_STOCK(제품 창고에 재고가 없거나 이동 중이고 제품 입고 전 수량도 없음) · PLAN_NOT_FOUND(OQC 기준이 없거나 여럿)."
      }
     },
     "required": [
