@@ -119,6 +119,19 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
   });
 
   describe('분리 — POST', () => {
+    it('#523 위치를 나누지 않은 제품 창고의 「창고 전체」 재고도 고를 수 있고 나뉜다 — 재고 합은 그대로다', async () => {
+      const lot = await f.lot({ balances: [{ at: 'whole', qty: 100 }] });
+
+      const found = await f.lookup(lot.lotNo).expect(200);
+      expect(found.body.locations).toEqual([expect.objectContaining({
+        locationId: f.locationOf('whole'), selectable: true, blocked: null, systemRoleCode: 'WAREHOUSE_WHOLE',
+      })]);
+      const response = await f.split({ lotId: lot.lotId, locationId: f.locationOf('whole'), qty: 30 }).expect(200);
+
+      expect(await f.onHand(lot.lotId)).toEqual([[f.locationOf('whole'), 70]]);
+      expect(await f.onHand(response.body.childLot.lotId)).toEqual([[f.locationOf('whole'), 30]]);
+    });
+
     it('US1-1·SC-002·Q1 100 에서 30 을 떼면 자식 30 이 같은 위치, 원래 70 — 원장 LOT_SPLIT 1건 2줄, 분리 기록 확인 대기', async () => {
       const lot = await f.lot({ balances: [{ at: 'A', qty: 100 }] });
 
