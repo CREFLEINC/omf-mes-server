@@ -138,4 +138,126 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     expect(await fx.onHand(own.lotId)).toBe(50);
   });
 
+  it('같은 멱등 키로 다시 보내면 한 번만 출고한다', async () => {
+    const mine = await workOrder();
+    const bag = await stocked(10);
+    const key = randomUUID();
+    const send = () => fx.wip.consumeOnly(mine, bag, 10, AT(5), key);
+    await send().expect(201);
+    await send();
+    expect(await held(mine)).toEqual({ [id(bag)]: 10 });
+    expect(await prisma.material_consumption.count({ where: { work_order_id: mine } })).toBe(1);
+    expect(await prisma.goods_issue.count({ where: { goods_issue_line: { some: { lot_id: bag.lotId } } } })).toBe(1);
+  });
+
+  it('반납한 봉지를 다시 스캔하면 다시 출고된다', async () => {
+    const mine = await workOrder();
+    const bag = await fx.issuedLot(mine, 10, AT(0));
+    await fx.returnLot(bag.lotId, 10).expect(201);
+    await scan(mine, bag, 10).expect(201);
+    expect(await held(mine)).toEqual({ [id(bag)]: 10 });
+    expect(await fx.onHand(bag.lotId)).toBe(0);
+  });
+
+  it('자재 창고 봉지 · 다른 출고로 피킹한 봉지 · 보류한 봉지 · 남은 것이 없는 봉지는 거절한다', async () => {
+    const mine = await workOrder();
+    const own = await fx.issuedLot(mine, 10, AT(0));
+    const material = await prisma.warehouse.create({ data: {
+      plant_id: fx.wip.ids.plant, business_unit_id: fx.wip.ids.unit, warehouse_code: `${fx.prefix}-M`, warehouse_name: '자재창고', warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION',
+    } });
+    const shelf = await prisma.location.create({ data: { warehouse_id: material.warehouse_id, location_code: `${fx.prefix}-M-1`, location_name: '선반', location_type_code: 'BIN' } });
+    const inMaterial = await fx.materialLot();
+    await fx.stock(inMaterial.lotId, 10, shelf.location_id);
+    await rejected(mine, inMaterial, 'INVALID', /생산 창고로 옮기지 않은/);
+    expect(await fx.onHand(inMaterial.lotId)).toBe(10);
+
+    const picked = await stocked(10);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: picked.lotId }, data: { picked_qty: 10 } });
+    await rejected(mine, picked, 'INVALID', /다른 출고로 피킹한/);
+    const onHold = await stocked(10);
+    const { app_user_id: heldBy } = await prisma.app_user.findFirstOrThrow();
+    await prisma.lot_hold.create({ data: { lot_id: onHold.lotId, held_by: heldBy, reason_code: 'QUALITY', status_code: 'HELD', held_at: new Date(AT(0)) } });
+    await rejected(mine, onHold, 'INVALID', /투입할 수 없는 상태/);
+    await rejected(mine, await fx.materialLot(), 'INVALID', /남은 수량이 없는/);
+    expect(await held(mine)).toEqual({ [id(own)]: 10 });
+
+    const vi = await fx.http().get(`/api/production/work-orders/${mine}/input-check`).query({ lotId: Number(inMaterial.lotId) })
+      .set('Cookie', fx.cookie).set('Accept-Language', 'vi').expect(200);
+    expect(vi.body.message).not.toMatch(/[가-힣]/);
+  });
+
+  it('다른 W/O 가 이미 썼거나 쓴 것을 알 수 없는 봉지는 거절한다', async () => {
+    const [mine, other] = [await workOrder(), await workOrder()];
+    await fx.issuedLot(mine, 10, AT(0));
+    const used = await fx.issuedLot(other, 10, AT(0));
+    await scan(other, used).expect(201);
+    await rejected(mine, used, 'INVALID', /이미 쓴 자재/);
+
+    const noScan = (await fx.released('abc1_20', 10, 1)).workOrderId;
+    await rejected(mine, await fx.issuedLot(noScan, 10, AT(0)), 'INVALID', /이미 쓴 자재/);
+    const left = await fx.issuedLot(other, 10, AT(0));
+    await fx.markFinalized(other);
+    await rejected(mine, left, 'INVALID', /이미 쓴 자재/);
+  });
+
+  it.each(['다른 W/O 의 봉지', '생산 창고 봉지'])('두 W/O 가 %s를 동시에 스캔하면 하나만 받는다 — 봉지를 잠근 일이 끝나기를 기다린다', async (kind) => {
+    const [a, b, other] = [await workOrder(), await workOrder(), await workOrder()];
+    const bag = kind === '생산 창고 봉지' ? await stocked(10) : await fx.issuedLot(other, 10, AT(0));
+    let answered = 0;
+    let scans: Promise<number[]> = Promise.resolve([]);
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${bag.lotId} FOR SHARE`;
+      scans = Promise.all([a, b].map(async (workOrderId) => {
+        const { status } = await scan(workOrderId, bag);
+        answered += 1;
+        return status;
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(answered).toBe(0);
+    });
+    expect([...(await scans)].sort()).toEqual([201, 400]);
+    expect(Object.values({ ...(await held(a)), ...(await held(b)) })).toEqual([10]);
+  });
+
+  it('투입을 취소하면 봉지는 안 쓴 채 남아 원래 W/O 가 다시 가져갈 수 있다 · 자동 이관은 따로 취소하지 못한다', async () => {
+    const [mine, other] = [await workOrder(), await workOrder()];
+    const own = await fx.issuedLot(mine, 10, AT(0));
+    const theirs = await fx.issuedLot(other, 10, AT(0));
+    const consumptionId = (await scan(mine, theirs).expect(201)).body.materialConsumptionId as number;
+    const swap = await prisma.work_order_close_adjustment.findFirstOrThrow({ where: { work_order_id: mine, lot_id: own.lotId } });
+    await fx.http().post(`/api/production/work-orders/${mine}/close-adjustments/${swap.work_order_close_adjustment_id}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).expect(409);
+
+    // 투입 취소의 효과(취소 상태)만 심는다 — 취소 길은 material-consumption-cancel e2e 가 본다.
+    await prisma.material_consumption.update({ where: { material_consumption_id: BigInt(consumptionId) }, data: { status_code: 'CANCELLED' } });
+    await scan(other, theirs).expect(201);
+    expect(await held(mine)).toEqual({ [id(own)]: 10 });
+    expect(await held(other)).toEqual({ [id(theirs)]: 10 });
+
+    // 같은 봉지가 다시 오가도 받는다.
+    await prisma.material_consumption.updateMany({ where: { work_order_id: other }, data: { status_code: 'CANCELLED' } });
+    await scan(mine, theirs).expect(201);
+    expect(await held(mine)).toEqual({ [id(theirs)]: 10 });
+    expect(await held(other)).toEqual({ [id(own)]: 10 });
+  });
+
+  it('바꾼 W/O 를 최종 마감하면 계보가 실제로 스캔한 봉지로 이어진다 — 다른 W/O 의 봉지 · 생산 창고 봉지', async () => {
+    const { workOrderId: mine, slots } = await fx.released('x_10', 10, 1);
+    const other = await workOrder(10);
+    const own = await fx.issuedLot(mine, 10, AT(0));
+    const theirs = await fx.issuedLot(other, 10, AT(0));
+    await scan(mine, theirs, 10).expect(201);
+    await fx.result(mine, slots[0].lot_id, 10, AT(6)).expect(201);
+    expect((await fx.finalize(mine)).status).toBe(200);
+    expect((await fx.relationsOf(mine)).map((row) => [row.source_lot_id, Number(row.material_qty)])).toEqual([[theirs.lotId, 10]]);
+    expect(await held(other)).toEqual({ [id(own)]: 10 });
+
+    const next = await fx.released('x_10', 10, 1);
+    await fx.issuedLot(next.workOrderId, 10, AT(0));
+    const bag = await stocked(10);
+    await scan(next.workOrderId, bag, 10).expect(201);
+    await fx.result(next.workOrderId, next.slots[0].lot_id, 10, AT(6)).expect(201);
+    expect((await fx.finalize(next.workOrderId)).status).toBe(200);
+    expect((await fx.relationsOf(next.workOrderId)).map((row) => [row.source_lot_id, Number(row.material_qty)])).toEqual([[bag.lotId, 10]]);
+  });
 });
