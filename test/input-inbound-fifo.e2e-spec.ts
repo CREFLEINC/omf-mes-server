@@ -52,8 +52,8 @@ describe('투입 선입선출 안내 (e2e)', () => {
     return prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
       const row = await tx.inbound_lot.create({ data: {
-        inbound_lot_no: no, plant_id: fx.wip.ids.plant, item_id: fx.itemA, supplier_id: 0, uom_id: fx.uom, status_code: 'RECEIVING',
-        receiving_date: new Date(receivingDate), open_since_date: new Date(receivingDate), erp_send_mode_code: 'PER_RECEIPT', inbound_receipt_line_id: BigInt(Date.now()) * 1000n + BigInt(fx.wip.next()),
+        inbound_lot_no: no, plant_id: fx.wip.ids.plant, item_id: fx.itemA, supplier_id: 0, uom_id: fx.uom, status_code: 'RECEIVED',
+        receiving_date: new Date(receivingDate), received_closed_at: new Date(receivingDate), erp_send_mode_code: 'PER_RECEIPT', inbound_receipt_line_id: BigInt(Date.now()) * 1000n + BigInt(fx.wip.next()),
       } });
       return { id: row.inbound_lot_id, no };
     });
