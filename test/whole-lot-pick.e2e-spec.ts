@@ -82,12 +82,40 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect(await picked(d.lotId)).toBe(0);
   });
 
+  it('이미 출고한 LOT 은 출고 전표와 피킹 지시 번호를 돌려준다', async () => {
+    const { a, b, orderId } = await q1();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    await fx.pickLot(orderId, b.lotNo).expect(200);
+    const preview = await fx.preview(orderId).expect(200);
+    const { body } = await fx.complete(orderId, { token: preview.body.token }).expect(200);
+    const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: BigInt(orderId) } });
+    const next = await q1();
+    expect((await fx.pickLot(next.orderId, a.lotNo).expect(409)).body).toMatchObject({
+      code: 'NOT_IN_WAREHOUSE',
+      meta: { whereCode: 'ISSUED', goodsIssueNo: body.goodsIssueNo, pickingOrderNo: order.picking_order_no },
+    });
+  });
+
+  it('출고 이력 없이 잔량이 0이면 NO_STOCK 만 돌려준다', async () => {
+    const { s, orderId } = await q1();
+    // LOT 처음 수량은 0 이 될 수 없다(ck_lot_initial_qty) — 다른 창고에 만든 뒤 보유 재고만 지운다.
+    const empty = await fx.lot(s.other, 'X', 10);
+    await prisma.inventory_balance.deleteMany({ where: { lot_id: empty.lotId } });
+    const { body } = await fx.pickLot(orderId, empty.lotNo).expect(409);
+    expect(body.code).toBe('NOT_IN_WAREHOUSE');
+    expect(body.meta).toEqual({ whereCode: 'NO_STOCK' });
+  });
+
   it('Q9·US2-4·US2-5 ITEM_NOT_REQUIRED · NOT_IN_WAREHOUSE · LOT_NOT_PICKABLE(보류·불량·대기·폐기) · 없는 LOT 400', async () => {
     const { s, orderId } = await q1();
     const y = await fx.lot(s.l1, 'Y', 10);
     expect((await fx.pickLot(orderId, y.lotNo).expect(409)).body.code).toBe('ITEM_NOT_REQUIRED');
     const away = await fx.lot(s.other, 'X', 10);
-    expect((await fx.pickLot(orderId, away.lotNo).expect(409)).body.code).toBe('NOT_IN_WAREHOUSE');
+    const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: s.other.warehouseId } });
+    expect((await fx.pickLot(orderId, away.lotNo).expect(409)).body).toMatchObject({
+      code: 'NOT_IN_WAREHOUSE',
+      meta: { whereCode: 'OTHER_WAREHOUSE', warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
+    });
 
     const held = await fx.lot(s.l1, 'X', 10, '2026-10-06T00:00:00Z');
     await prisma.lot_hold.create({ data: { lot_id: held.lotId, reason_code: 'OTHER', status_code: 'HELD', held_at: new Date(), held_by: fx.ids.user } });

@@ -12,6 +12,7 @@ import { assertMoments } from '../picking-pick.service';
 import { PickingQueryService } from '../picking-query.service';
 import { PickingOrderDetail } from '../picking-view';
 import { lockLotInWarehouse, lockLots, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
+import { notInWarehouseReason } from './not-in-warehouse-reason';
 import { isWholeLotOrder, stateLocked } from './whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './other-orders';
 
@@ -130,7 +131,10 @@ export class PickLotService {
     if (requested.minus(picked).lte(0)) throw conflict('NO_REMAINING_NEED', '이 자재는 더 집을 양이 없습니다.');
 
     const { held, pickable } = await lockLotInWarehouse(tx, { itemId: lot.item_id, lotId: lot.lot_id, warehouseId: order.warehouse_id });
-    if (held.length === 0) throw conflict('NOT_IN_WAREHOUSE', '이 생산 창고의 LOT 이 아닙니다.');
+    if (held.length === 0) {
+      const meta = await notInWarehouseReason(tx, order.warehouse_id, lot.lot_id);
+      throw conflict('NOT_IN_WAREHOUSE', '이 생산 창고의 LOT 이 아닙니다.', meta);
+    }
     const reason = await lotBlockReason(tx, locked ?? lot);
     if (reason !== null) throw notPickable(reason);
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
