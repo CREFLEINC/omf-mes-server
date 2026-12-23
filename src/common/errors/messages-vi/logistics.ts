@@ -197,6 +197,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'Không có phần nào bị lệnh lấy hàng khác hay tạm giữ chiếm. Nếu thực tế còn nhiều hơn, hãy yêu cầu điều chỉnh tồn kho.',
   '이미 출고했거나 다른 위치로 옮겼는지 확인하세요.': 'Hãy kiểm tra xem đã xuất kho hay đã chuyển sang vị trí khác chưa.',
   '이 판정은 이미 폐기 요청했습니다. 결재함에서 진행 상황을 확인하세요.': 'Đã yêu cầu hủy hàng cho đánh giá này rồi. Hãy xem tiến trình ở hộp phê duyệt.',
+  '이미 폐기를 요청한 품목이 있습니다({0}). 다시 조회해 확인하세요.': 'Có vật tư đã được yêu cầu hủy ({0}). Hãy tải lại để kiểm tra.',
 
   // 생산창고 입고(M-01-09)
   '없는 출고입니다.': 'Phiếu xuất kho không tồn tại.',
