@@ -1,4 +1,4 @@
-name: PDA OTA publish 1.0.21 TEST (dev, 2026-12-22)
+name: PDA OTA publish 1.0.22 TEST (dev, 2026-12-23)
 # 개발(테스트) 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다.
 # 공식 deploy/mobile-release.sh 를 실행기(= 테스트 서버) 위에서 돌린다. ssh 대신 같은 기계의 bash 로 넘긴다.
 # image_tag: dryrun = 현재 갱신 자리와 올릴 판 비교만 · apply = 실제로 올림
@@ -32,7 +32,7 @@ jobs:
           printf '#!/bin/sh\nexec cp -- "$2" "${3#*:}"\n' > "$shim/scp"
           chmod +x "$shim/ssh" "$shim/scp"
           export PATH="$shim:$PATH"
-          dir="$GITHUB_WORKSPACE/deploy/recovery/pda-1.0.21"
+          dir="$GITHUB_WORKSPACE/deploy/recovery/pda-1.0.22"
           if [ "${{ inputs.image_tag }}" = dryrun ]; then
             bash deploy/mobile-release.sh "$dir/app.apk" "$dir/release.json" this-host --dry-run
           else
