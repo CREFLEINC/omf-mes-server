@@ -1,4 +1,10 @@
+import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+
+import { weeklyWorkingDays } from '../../app/policy/working-days';
+import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { localDate } from '../../planning/production-plan/plan-window';
+import { PrismaService } from '../../prisma/prisma.service';
 
 /** 창고 간 수불 조건 — 공장 · 보낸 업무일 기간 · 창고. 품목은 부르는 쪽이 거른다. */
 export interface MovementRange {
@@ -9,12 +15,32 @@ export interface MovementRange {
   productionWarehouseId?: number;
 }
 
+const MAX_DAYS = 92;
+
+export function assertMovementRange(query: MovementRange): void {
+  const span = (Date.parse(`${query.dateTo}T00:00:00Z`) - Date.parse(`${query.dateFrom}T00:00:00Z`)) / 86_400_000;
+  if (span < 0 || span >= MAX_DAYS) {
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      field('dateTo', ERROR_CODE.RANGE, `기간은 시작일보다 뒤여야 하고 ${MAX_DAYS}일을 넘을 수 없습니다.`),
+    ]);
+  }
+}
+
+/** 공장 현지 오늘 · 주간 근무일 — 지연을 센다. */
+export async function movementCalendar(prisma: PrismaService, plantId: number): Promise<{ today: string; days: 5 | 6 }> {
+  const plant = await prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
+  if (plant === null) throw new ContractException(HttpStatus.BAD_REQUEST, [field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.')]);
+  const today = localDate(new Date(), plant.timezone_code);
+  return { today, days: await weeklyWorkingDays(prisma, BigInt(plantId), today) };
+}
+
 /**
  * 창고 간 수불의 전표 줄(B1 · 사용자 결정 2026-12-20 · 2026-12-21) — 자재 → 생산 보충 출고(ISSUE)와 생산 → 자재 재고 이동(반납 · RETURN).
  * 남은 양 = 보낸 − 받은 − 처리(끝난 것과 결재 대기). 받기 전이면 남은 양이 이동 중이고, 받은 뒤면 처리하지 않은 차이다.
  * 차이 = 파손 · 분실(결재 대기 포함) + 받은 뒤 남은 양 — 되돌림은 보낸 창고로 돌아가 차이가 아니다.
  * 적용 전 출고(`in_transit` 아님)는 확정 때 이미 생산 창고에 섰다 — 보낸 양을 받은 양으로 본다(사용자 결정 2026-12-21).
  * `late_before` 보다 먼저 보내고 받지 않았으면 지연이다(`lateWorkingDays` 를 날짜 하나로 바꾼 것 · 공장 근무일).
+ * 줄 상태 — 받기 전에 남은 양이 있으면 이동 중 · 지연, 아니면 남은 양이나 분실이 있을 때 차이(다 처리한 받기 전 줄도).
  */
 export function movementLines(range: MovementRange, lateBefore: string): Prisma.Sql {
   const plantId = BigInt(range.plantId);
@@ -29,7 +55,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
         FROM logistics.in_transit_resolution
        GROUP BY goods_issue_line_id, stock_transfer_line_id
     ), sent AS (
-      SELECT 'GOODS_ISSUE' AS document_type_code, gil.goods_issue_line_id AS document_line_id, 'ISSUE' AS direction_code,
+      SELECT 'GOODS_ISSUE' AS document_type_code, gi.goods_issue_id AS document_id, gil.goods_issue_line_id AS document_line_id, 'ISSUE' AS direction_code,
              tl.business_date, gil.item_id, gil.issue_qty AS sent_qty, gi.goods_issue_no AS document_no, gil.line_no, gi.version_no,
              rc.shopfloor_receipt_id AS receipt_id, rc.version_no AS receipt_version_no, rc.variance_reason_code,
              CASE WHEN gi.in_transit THEN (
@@ -38,7 +64,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
                  JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
                 WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'
              ) ELSE gil.issue_qty END AS received_qty,
-             r.handled_qty, r.lost_qty, r.approval_pending
+             r.handled_qty, r.lost_qty, r.approval_pending, fw.warehouse_id AS from_warehouse_id, tw.warehouse_id AS to_warehouse_id
         FROM logistics.goods_issue gi
         JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
         JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = gil.inventory_transaction_line_id
@@ -57,9 +83,9 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
          AND (${material}::bigint IS NULL OR fw.warehouse_id = ${material})
          AND (${production}::bigint IS NULL OR tw.warehouse_id = ${production})
       UNION ALL
-      SELECT 'STOCK_TRANSFER', stl.stock_transfer_line_id, 'RETURN', tl.business_date, stl.item_id, stl.shipped_qty,
+      SELECT 'STOCK_TRANSFER', st.stock_transfer_id, stl.stock_transfer_line_id, 'RETURN', tl.business_date, stl.item_id, stl.shipped_qty,
              st.stock_transfer_no, stl.line_no, st.version_no, NULL::bigint, NULL::integer, NULL::text,
-             NULLIF(stl.received_qty, 0), r.handled_qty, r.lost_qty, r.approval_pending
+             NULLIF(stl.received_qty, 0), r.handled_qty, r.lost_qty, r.approval_pending, fw.warehouse_id, tw.warehouse_id
         FROM logistics.stock_transfer st
         JOIN logistics.stock_transfer_line stl ON stl.stock_transfer_id = st.stock_transfer_id
         JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = stl.issue_transaction_line_id
@@ -78,7 +104,11 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
              CASE WHEN c.received_qty IS NULL THEN c.left_qty ELSE 0 END AS in_transit_qty,
              CASE WHEN c.received_qty IS NULL THEN 0 ELSE c.left_qty END AS open_difference_qty,
              COALESCE(c.lost_qty, 0) + CASE WHEN c.received_qty IS NULL THEN 0 ELSE c.left_qty END AS difference_qty,
-             c.received_qty IS NULL AND c.left_qty > 0 AND c.business_date < ${lateBefore}::date AS late
+             c.received_qty IS NULL AND c.left_qty > 0 AND c.business_date < ${lateBefore}::date AS late,
+             CASE WHEN c.received_qty IS NULL AND c.left_qty > 0
+                    THEN CASE WHEN c.business_date < ${lateBefore}::date THEN 'LATE' ELSE 'IN_TRANSIT' END
+                  WHEN c.left_qty > 0 OR COALESCE(c.lost_qty, 0) > 0 THEN 'DIFFERENCE'
+                  ELSE 'RECEIVED' END AS status_code
         FROM counted c
     )`;
 }

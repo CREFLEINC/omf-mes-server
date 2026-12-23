@@ -127,6 +127,14 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     await makePopTerminal();
   });
 
+  // 검사들이 입고 전표·LOT 한 벌을 나눠 쓴다 — 앞 검사의 등록 전표가 남으면 폐기 중복 검사(omf-all-around#521)에 걸린다.
+  beforeEach(async () => {
+    await prisma.goods_issue.updateMany({
+      where: { source_warehouse_id: warehouseId, status_code: 'REGISTERED' },
+      data: { status_code: 'CANCELLED' },
+    });
+  });
+
   afterAll(async () => {
     await cleanup();
     await app.close();
@@ -861,6 +869,29 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(requests.map((row) => row.status_code)).toEqual(['REJECTED', 'PENDING']);
   });
 
+  it('⛔ 같은 입고 전표·LOT 의 폐기 요청이 동시에 둘 와도 하나만 선다(omf-all-around#521)', async () => {
+    const { body } = await disposalStock();
+
+    const both = await Promise.all([createIssue(body), createIssue(body)]);
+
+    expect(both.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(both.find((response) => response.status === 409)?.body.code).toBe('DISPOSAL_ALREADY_REQUESTED');
+  });
+
+  it('⛔ 반려되면 다시 요청되고, 반려된 전표를 재상신하면 새 요청과 겹쳐 409 다(omf-all-around#521)', async () => {
+    const { body } = await disposalStock();
+    const first = (await createIssue(body).expect(201)).body.goodsIssue as { goodsIssueId: number };
+    const rejected = { goodsIssueId: first.goodsIssueId, versionNo: 1 } as Fixture;
+    const approval = await requestApproval(rejected).expect(202);
+    await createIssue(body).expect(409);
+    await decide('reject', approval.body.approvalRequestId, { comment: '수량을 다시 보세요' });
+
+    await createIssue(body).expect(201);
+
+    const again = await requestApproval(rejected).expect(409);
+    expect(again.body.code).toBe('DISPOSAL_ALREADY_REQUESTED');
+  });
+
   it('POST …:post — 승인 대기 중이면 400 APPROVAL_IN_PROGRESS', async () => {
     const fixture = await stockedIssue();
     await requestApproval(fixture).expect(202);
@@ -969,6 +1000,18 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
       where: { item_id: itemId, lot_id: lot, location_id: locationId },
     });
     return Number(row.on_hand_qty);
+  }
+
+  /** 다른 검사와 겹치지 않는 새 LOT·입고 전표의 폐기 요청 본문. */
+  async function disposalStock(): Promise<{ body: Record<string, unknown> }> {
+    const lot = await makeLot();
+    const seeded = await stock(lot);
+    return {
+      body: {
+        sourceDocumentId: seeded.goodsReceiptId,
+        lines: [{ itemId, lotId: seeded.lotId, issueQty: 10, uomId, sourceLocationId: locationId }],
+      },
+    };
   }
 
   /** 등록 본문 한 벌 — 겹치는 8칸은 여기 두고 갈래마다 덮어쓴다. */

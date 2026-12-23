@@ -2279,6 +2279,16 @@
       "description": "참이면 **검사 건(IQC · OQC)에 묶이지 않은 부적합만** 낸다 — 재작업/폐기 판정 의뢰(W-04-07)로 올린 반품 · 제품 부적합이다. 검사 조회·판정 OQC 탭 「구분: 판정 의뢰」가 쓴다(omf-all-around#354). ⛔ 화면이 응답을 걸러 대신하지 않는다(페이지 단위)."
      },
      {
+      "name": "inspectionRequestId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "이 검사 건에 묶인 부적합만 낸다 — 검사 조회·판정 OQC 탭이 생산 LOT 검사 건의 처분 상자에 쓴다(omf-all-around#520). 한 건에 여럿일 수 있다: 재작업 뒤 불량은 나눈 LOT 의 부적합이지만 원래 검사 건을 가리킨다."
+     },
+     {
       "name": "severityCode",
       "in": "query",
       "schema": {

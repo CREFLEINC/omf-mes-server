@@ -322,7 +322,8 @@ function serviceStub(seed: Seed = {}) {
     inventory_transaction_line: {
       findMany: async () => posted[0].lines.map((_, i) => ({ inventory_transaction_line_id: BigInt(i) })),
     },
-    $queryRaw: async () => [
+    // 진행 중인 폐기 요청 검사는 0행, 나머지는 잔액 잠금이다.
+    $queryRaw: async (sql: TemplateStringsArray) => sql.join('').includes('goods_issue gi') ? [] : [
       {
         legalEntityId: 1n,
         businessUnitId: 2n,

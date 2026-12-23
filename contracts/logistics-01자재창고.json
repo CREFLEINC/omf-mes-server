@@ -2869,7 +2869,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · code=DISPOSAL_ALREADY_REQUESTED — 원천이 처분 판정(DISPOSITION_DECISION)이고 그 판정에 살아 있는 폐기 요청이 이미 있다(결재 반려된 등록 전표는 빼고 · omf-all-around#375)",
+      "description": "저장 충돌 또는 code=STATE_LOCKED — 원천이 통째 지시서(wholeLot)인 피킹 지시면 출고 완료(:complete)로만 출고한다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374 · code=DISPOSAL_ALREADY_REQUESTED — 원천이 처분 판정(DISPOSITION_DECISION)이고 그 판정에 살아 있는 폐기 요청이 이미 있다(결재 반려된 등록 전표는 빼고 · omf-all-around#375). 원천이 입고 전표(GOODS_RECEIPT)인 기타 출고(OTHER)를 전기 없이 등록할 때도 같은 입고 전표·같은 LOT 의 진행 중인 폐기 요청(등록 상태 · 결재 반려 제외)이 있으면 같은 코드다(omf-all-around#521)",
       "content": {
        "application/json": {
         "schema": {
@@ -3266,7 +3266,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다",
+      "description": "저장 충돌. 다시 읽어 오면 풀린다. code=DISPOSAL_ALREADY_REQUESTED — 같은 처분 판정이나 같은 입고 전표·LOT 에 진행 중인 다른 폐기 요청이 있다(반려된 전표를 다시 상신할 때 · omf-all-around#521)",
       "content": {
        "application/json": {
         "schema": {
@@ -20223,6 +20223,162 @@
      },
      "404": {
       "description": "없는 품목",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/warehouse-movement-documents": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "창고 간 수불 — 전표별 목록",
+    "description": "한 줄은 전표 하나의 품목 하나다. 같은 전표에 같은 품목이 LOT 마다 여러 줄이면 수량을 합치고, 보낸 창고나 받을 창고가 다르면 줄을 나눈다. 대상 · 기간 · 받은 양 · 이동 중 · 차이 · 지연은 품목 목록(GET /logistics/warehouse-movements)과 같다 — 같은 조건이면 전표별 differenceQty 합계가 품목별 differenceQty 합계와 같다. 상태는 합친 줄 가운데 가장 나쁜 것(차이 → 지연 → 이동 중 → 받음)이다. 줄을 누르면 품목 상세(GET /logistics/warehouse-movements/{itemId})를 본다. statusCounts 는 statusCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 전표별 보기(사용자 결정 2026-12-23)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "dateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 시작(보낸 업무일 · 공장 현지)"
+     },
+     {
+      "name": "dateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "기간 끝(포함). dateFrom 보다 앞이거나 92일을 넘으면 400 RANGE"
+     },
+     {
+      "name": "materialWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "자재 창고. 비우면 그 공장의 모든 자재 창고"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고. 비우면 그 공장의 모든 생산 창고"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "directionCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ISSUE",
+        "RETURN"
+       ]
+      },
+      "description": "구분으로 거른다 — ISSUE 출고(자재 → 생산) · RETURN 반납(생산 → 자재)"
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RECEIVED",
+        "IN_TRANSIT",
+        "LATE",
+        "DIFFERENCE"
+       ]
+      },
+      "description": "상태로 거른다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "전표 줄 — 보낸 업무일 최신순, 같은 날은 전표 번호 역순, 그다음 품목 코드 순",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseMovementDocumentPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 · 기간(RANGE) · 없는 공장",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-02-12",
       "content": {
        "application/json": {
         "schema": {
@@ -38691,7 +38847,7 @@
        "LOT_HELD",
        "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다 · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521."
      },
      "meta": {
       "type": "object",
@@ -40377,6 +40533,180 @@
        }
       },
       "description": "결과마다 품목 수 — resultCode 조건을 뺀 나머지 조건으로 센다"
+     }
+    }
+   },
+   "WarehouseMovementDocumentRow": {
+    "type": "object",
+    "required": [
+     "documentTypeCode",
+     "documentNo",
+     "businessDate",
+     "directionCode",
+     "fromWarehouseId",
+     "fromWarehouseCode",
+     "fromWarehouseName",
+     "toWarehouseId",
+     "toWarehouseCode",
+     "toWarehouseName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "sentQty",
+     "receivedQty",
+     "inTransitQty",
+     "differenceQty",
+     "statusCode",
+     "lateDays"
+    ],
+    "properties": {
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "GOODS_ISSUE",
+       "STOCK_TRANSFER"
+      ],
+      "x-no-code-key": "전표 유형 판별자"
+     },
+     "documentNo": {
+      "type": "string",
+      "description": "출고 번호 또는 재고 이동 번호"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "보낸 업무일"
+     },
+     "directionCode": {
+      "type": "string",
+      "enum": [
+       "ISSUE",
+       "RETURN"
+      ],
+      "description": "ISSUE 출고(자재 → 생산) · RETURN 반납(생산 → 자재)",
+      "x-no-code-key": "창고 유형으로 셈하는 값"
+     },
+     "fromWarehouseId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "보낸 창고"
+     },
+     "fromWarehouseCode": {
+      "type": "string",
+      "description": "보낸 창고 코드"
+     },
+     "fromWarehouseName": {
+      "type": "string",
+      "description": "보낸 창고 이름"
+     },
+     "toWarehouseId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "받을 창고"
+     },
+     "toWarehouseCode": {
+      "type": "string",
+      "description": "받을 창고 코드"
+     },
+     "toWarehouseName": {
+      "type": "string",
+      "description": "받을 창고 이름"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "품목"
+     },
+     "itemCode": {
+      "type": "string",
+      "description": "품목 코드"
+     },
+     "itemName": {
+      "type": "string",
+      "description": "품목 이름"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "품목 기본 단위"
+     },
+     "sentQty": {
+      "type": "number",
+      "description": "보낸 수량(합친 줄의 합)"
+     },
+     "receivedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "받은 수량(합친 줄의 합). 합친 줄이 모두 받기 전이면 null"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "받기 전 남은 양(파손 · 분실 · 되돌림으로 처리한 양과 결재 대기는 뺌). 받은 뒤 남은 양은 differenceQty 로 센다"
+     },
+     "differenceQty": {
+      "type": "number",
+      "description": "파손 · 분실(결재 대기 포함) + 받은 뒤 남은 양. 품목 목록의 differenceQty 와 같은 기준이다"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "RECEIVED",
+       "IN_TRANSIT",
+       "LATE",
+       "DIFFERENCE"
+      ],
+      "description": "합친 줄 가운데 가장 나쁜 것(DIFFERENCE → LATE → IN_TRANSIT → RECEIVED). 줄마다의 뜻은 품목 상세 전표 줄(WarehouseMovementDocument.statusCode)과 같다",
+      "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     },
+     "lateDays": {
+      "type": "integer",
+      "description": "지연 근무일 수 — 합친 줄 가운데 가장 큰 값. 지연인 줄이 없으면 0"
+     }
+    },
+    "description": "근거: 창고 간 수불 전표별 보기(사용자 결정 2026-12-23)"
+   },
+   "WarehouseMovementDocumentPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "statusCounts"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseMovementDocumentRow"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "statusCounts": {
+      "type": "object",
+      "required": [
+       "RECEIVED",
+       "IN_TRANSIT",
+       "LATE",
+       "DIFFERENCE"
+      ],
+      "properties": {
+       "RECEIVED": {
+        "type": "integer"
+       },
+       "IN_TRANSIT": {
+        "type": "integer"
+       },
+       "LATE": {
+        "type": "integer"
+       },
+       "DIFFERENCE": {
+        "type": "integer"
+       }
+      },
+      "description": "상태마다 줄 수 — statusCode 조건을 뺀 나머지 조건으로 센다"
      }
     }
    },

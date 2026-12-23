@@ -99,6 +99,13 @@ function stub(seed: Seed = {}) {
       },
     },
     goods_issue: {
+      findUnique: async () => ({
+        issue_type_code: 'OTHER',
+        source_document_type_code: 'PICKING_ORDER',
+        source_document_id: 1n,
+        approval_request_id: null,
+        goods_issue_line: [],
+      }),
       updateMany: async (args: Row) => {
         order.push('bump');
         bumps.push(args);

@@ -31,4 +31,14 @@ describe('NonconformanceQueryService.list — withoutInspectionRequestOnly', () 
       expect(findMany.mock.calls[0][0].where.AND).not.toContainEqual({ inspection_request_id: null });
     }
   });
+
+  it('검사 건을 주면 그 건에 묶인 부적합만 목록 · 건수 모두에 건다 (omf-all-around#520)', async () => {
+    const { service, findMany, count } = setup();
+
+    await service.list({ ...PERIOD, inspectionRequestId: 23 });
+
+    const where = findMany.mock.calls[0][0].where;
+    expect(where.AND).toContainEqual({ inspection_request_id: 23n });
+    expect(count.mock.calls[0][0].where).toEqual(where);
+  });
 });
