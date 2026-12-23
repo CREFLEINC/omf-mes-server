@@ -128,8 +128,9 @@ describe('ContractRegistry', () => {
   // 품목-생산라인 연결 등록·수정 POST·PUT /mdm/item-production-lines(사용자 결정 2026-12-21): 740.
   // 품목-생산라인 연결 엑셀 일괄 검사 POST /mdm/item-production-line-imports:validate(사용자 결정 2026-12-21): 741.
   // 품목-생산라인 연결 엑셀 일괄 등록 POST /mdm/item-production-line-imports(사용자 결정 2026-12-21): 742.
-  it('계약 7파일에서 오퍼레이션 742건을 적재한다', () => {
-    expect(registry.size).toBe(742);
+  // 묶음 라벨 목록 GET /logistics/goods-issue-bundles(사용자 결정 2026-12-23): 743.
+  it('계약 7파일에서 오퍼레이션 743건을 적재한다', () => {
+    expect(registry.size).toBe(743);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

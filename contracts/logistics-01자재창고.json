@@ -2429,6 +2429,151 @@
     }
    }
   },
+  "/logistics/goods-issue-bundles": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "묶음 라벨 목록",
+    "description": "묶음으로 보낸 출고(GoodsIssue.bundled)에 붙일 라벨 — 출고 한 건의 품목마다 한 줄이다. 전기(POSTED)된 출고만 나오고 취소 중이거나 취소한 출고는 나오지 않는다. 라벨 발행은 POST /app/document-issues(documentTypeCode GOODS_ISSUE_QR · targetTypeCode GOODS_ISSUE_LINE · targetId = labelLineId)를 쓴다. QR 내용은 OMF-GIB|labelLineId|goodsIssueNo|labelLineNo 이고 라벨 그림은 화면이 그린다(서버 렌디션 없음). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). labelState=UNPRINTED(기본)는 기간 제한 없이 출고 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: 사용자 결정 2026-12-23(묶음 라벨)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "출고 창고. unprintedCount 도 같은 조건으로 센다. 창고가 지정된 POP 단말이 부르면 이 질의가 없어도 단말 창고로 거르고, 질의가 단말 창고와 다르면 빈 목록이다"
+     },
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "UNPRINTED",
+        "PRINTED"
+       ],
+       "default": "UNPRINTED"
+      },
+      "description": "UNPRINTED = 라벨 안 찍음(기간 무관) · PRINTED = 찍음"
+     },
+     {
+      "name": "issuedFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "PRINTED 일 때 출고일 시작(기본 오늘−6일)"
+     },
+     {
+      "name": "issuedTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "PRINTED 일 때 출고일 끝(기본 오늘)"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page",
+          "unprintedCount"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/GoodsIssueBundle"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          },
+          "unprintedCount": {
+           "type": "integer",
+           "minimum": 0,
+           "description": "같은 공장·창고 조건의 라벨 안 찍은 묶음 수(기간 무관)"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 공장 범위 밖이거나 작업자가 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — P-01-02 가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ]
+   }
+  },
   "/logistics/goods-issues": {
    "get": {
     "tags": [
@@ -16199,7 +16344,7 @@
      "logistics"
     ],
     "summary": "분할 LOT 라벨 목록",
-    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐 LOT(labelQtyChanged · omf-all-around#458)도 재고가 남아 있으면 미발행이다. labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289) 피킹 때 나눈 봉지(원천 PICKING_SPLIT)도 분할 줄이다 — 출고 전부터 올라오고 goodsIssue 는 출고 전 null 이다. 봉지를 빼면(:unpick-lots) 그 봉지 줄은 빠진다. 마지막 라벨 «전에» 떼어 낸 봉지를 라벨 «뒤에» 빼면 원래 LOT 의 잔량 줄이 바뀐 남은 양으로 다시 미발행이 되고, 사유 없는 재발행에 LOT_SPLIT 이 붙는다. 라벨 «뒤에» 떼어 낸 봉지를 빼면 라벨 숫자가 다시 맞아 미발행이 아니다. 봉지를 모두 빼도 잔량 줄은 남는다. PRINTED 의 기간은 출고 전 봉지면 분할일로 본다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4",
+    "description": "부분 출고가 만든 분할 LOT(원천 GOODS_ISSUE_SPLIT)과 부분 출고 뒤 창고에 남은 원래 LOT(rowKind REMAINING_PARENT · omf-all-around#407), 그 자재 LOT 라벨(MATERIAL_LOT_LABEL) 발행 요약. 같은 출고로 생긴 분할 줄과 남은 원래 줄은 이어 나온다(분할 먼저). 남은 원래 LOT 을 사유 없이 재발행하면 서버가 재발행 사유 LOT_SPLIT 을 붙인다(마지막 라벨이 마지막 분할보다 앞선 LOT 만 — 인쇄 실패 뒤에는 사람이 사유를 고른다). 미발행 = 발행 기록이 없거나 마지막 인쇄 결과가 FAILED(인쇄 대기 PENDING 은 찍은 것으로 본다). 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐 LOT(labelQtyChanged · omf-all-around#458)도 재고가 남아 있으면 미발행이다. labelState=UNPRINTED(기본)는 기간 제한 없이 분할 시각 오래된 순, PRINTED 는 출고일(issuedFrom·issuedTo, UTC 하루 경계, 기본 오늘까지 최근 7일) 안에서 최근 순. unprintedCount 는 기간과 상관없는 그 공장 전체 미발행 수다. 라벨 발행은 POST /app/document-issues(MATERIAL_LOT_LABEL · 대상 LOT)를 그대로 쓴다. 단말(POP)은 질의 plantId 가 단말 공장이어야 한다. 근거: P-01-02 · 피처 008(omf-all-around#289) 피킹 때 나눈 봉지(원천 PICKING_SPLIT)도 분할 줄이다 — 출고 전부터 올라오고 goodsIssue 는 출고 전 null 이다. 봉지를 빼면(:unpick-lots) 그 봉지 줄은 빠진다. 마지막 라벨 «전에» 떼어 낸 봉지를 라벨 «뒤에» 빼면 원래 LOT 의 잔량 줄이 바뀐 남은 양으로 다시 미발행이 되고, 사유 없는 재발행에 LOT_SPLIT 이 붙는다. 라벨 «뒤에» 떼어 낸 봉지를 빼면 라벨 숫자가 다시 맞아 미발행이 아니다. 봉지를 모두 빼도 잔량 줄은 남는다. PRINTED 의 기간은 출고 전 봉지면 분할일로 본다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4 묶음으로 보낸(GoodsIssue.bundled) 분할 LOT 은 라벨을 찍은 적이 없으면(인쇄 실패 포함) 나오지 않는다 — 묶음 라벨(GET /logistics/goods-issue-bundles)이 대신한다. 출고를 취소하거나 보낸 창고로 되돌아오거나 반납되면 다시 나온다. 남은 원래 LOT 은 그대로 나온다. 근거: 사용자 결정 2026-12-23(묶음 라벨)",
     "parameters": [
      {
       "name": "plantId",
@@ -22709,6 +22854,187 @@
       "example": false
      }
     }
+   },
+   "GoodsIssueBundle": {
+    "type": "object",
+    "required": [
+     "goodsIssueId",
+     "goodsIssueNo",
+     "issuedAt",
+     "item",
+     "qty",
+     "uomId",
+     "uomCode",
+     "lots",
+     "labelLineId",
+     "labelLineNo",
+     "sourceWarehouse",
+     "destination",
+     "labelIssue"
+    ],
+    "properties": {
+     "goodsIssueId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "goodsIssueNo": {
+      "type": "string"
+     },
+     "issuedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "item": {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       }
+      }
+     },
+     "qty": {
+      "type": "number",
+      "description": "묶음 합계 — lots 수량의 합"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "lots": {
+      "type": "array",
+      "description": "묶음에 든 LOT — 출고 줄 순서",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "qty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "labelLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "라벨 발행 대상이자 QR 에 넣는 출고 줄 — 그 출고에서 이 품목의 첫 줄"
+     },
+     "labelLineNo": {
+      "type": "integer",
+      "description": "labelLineId 의 출고 줄 번호"
+     },
+     "sourceWarehouse": {
+      "type": "object",
+      "required": [
+       "warehouseId",
+       "warehouseCode",
+       "warehouseName"
+      ],
+      "properties": {
+       "warehouseId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "warehouseCode": {
+        "type": "string"
+       },
+       "warehouseName": {
+        "type": "string"
+       }
+      },
+      "description": "출고 창고"
+     },
+     "destination": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "warehouseCode",
+       "locationCode",
+       "systemRoleCode"
+      ],
+      "properties": {
+       "warehouseCode": {
+        "type": "string"
+       },
+       "locationCode": {
+        "type": "string"
+       },
+       "systemRoleCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "PUTAWAY_STAGING",
+         "WAREHOUSE_WHOLE",
+         null
+        ],
+        "description": "도착 위치가 서버가 만든 자리면 그 역할 — 적치 대기(PUTAWAY_STAGING) · 창고 전체(WAREHOUSE_WHOLE). 사람이 만든 위치는 null. 화면은 위치 코드 대신 역할 이름을 보인다(omf-all-around#485)"
+       }
+      },
+      "description": "출고 도착(위치 도착일 때만)"
+     },
+     "labelIssue": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "묶음 라벨(GOODS_ISSUE_QR) 발행 요약 — 없으면 한 번도 안 찍음",
+      "required": [
+       "issueCount",
+       "lastIssueSeq",
+       "lastPrintOutcomeCode",
+       "lastIssuedAt"
+      ],
+      "properties": {
+       "issueCount": {
+        "type": "integer"
+       },
+       "lastIssueSeq": {
+        "type": "integer"
+       },
+       "lastPrintOutcomeCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "PENDING·SUCCEEDED·FAILED"
+       },
+       "lastIssuedAt": {
+        "type": "string",
+        "format": "date-time"
+       }
+      }
+     }
+    },
+    "description": "묶음으로 보낸 출고 한 건의 품목 하나(라벨 한 장). 한 품목이 두 단위로 나갔으면 단위마다 한 줄이다. 근거: 사용자 결정 2026-12-23(묶음 라벨)"
    },
    "GoodsIssueCreate": {
     "x-source-table": "logistics.goods_issue",
