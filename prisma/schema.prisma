@@ -936,6 +936,8 @@ model goods_issue {
   subcontract_issue         subcontract_issue[]
   in_transit                Boolean                  @default(false)
   bundled                   Boolean                  @default(false)
+  auto_consumption_id BigInt?
+  auto_consumption material_consumption? @relation(fields: [auto_consumption_id], references: [material_consumption_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_goods_issue_auto_consumption")
 
   @@index([source_document_type_code, source_document_id, issued_at(sort: Desc)], map: "ix_goods_issue_source")
   @@index([source_warehouse_id], map: "ix_goods_issue_source_warehouse")
@@ -3327,6 +3329,9 @@ model material_consumption {
   worker                                                                                        worker?                     @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   material_loss                                                                                 material_loss[]
   material_usage_allocation                                                                     material_usage_allocation[]
+  work_order_close_adjustment work_order_close_adjustment[]
+  goods_issue goods_issue[]
+  material_return material_return[]
 
   @@index([lot_id, occurred_at(sort: Desc)], map: "ix_material_consumption_lot")
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_material_consumption_work_order")
@@ -3381,6 +3386,8 @@ model material_return {
   work_order               work_order?            @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   material_return_line     material_return_line[]
   worker                   worker?                @relation(fields: [received_by], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  auto_consumption_id BigInt?
+  auto_consumption material_consumption? @relation(fields: [auto_consumption_id], references: [material_consumption_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_material_return_auto_consumption")
 
   @@index([destination_warehouse_id], map: "ix_material_return_destination_warehouse")
   @@index([source_location_id], map: "ix_material_return_source_location")
@@ -4910,6 +4917,8 @@ model work_order_close_adjustment {
   cancelled_at                   DateTime?  @db.Timestamptz(6)
   cancelled_by                   BigInt?
   to_work_order_id               BigInt?
+  auto_consumption_id            BigInt?
+  auto_consumption               material_consumption? @relation(fields: [auto_consumption_id], references: [material_consumption_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_wo_close_adjustment_auto_consumption")
   work_order                     work_order @relation("work_order_close_adjustment_work_order_idTowork_order", fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   to_work_order                  work_order? @relation("work_order_close_adjustment_to_work_order_idTowork_order", fields: [to_work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
 

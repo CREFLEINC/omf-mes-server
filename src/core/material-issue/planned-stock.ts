@@ -63,7 +63,8 @@ export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close
   if (ids.length === 0) return new Map();
   const rows = await db.work_order_close_adjustment.groupBy({
     by: ['to_work_order_id', 'item_id', 'uom_id'],
-    where: { kind_code: TRANSFER, cancelled_at: null, to_work_order_id: { in: ids } },
+    // 투입 스캔의 자동 교환은 받은 만큼 내줬다 — 출고 요청의 남은 양을 채우지 않는다.
+    where: { kind_code: TRANSFER, cancelled_at: null, auto_consumption_id: null, to_work_order_id: { in: ids } },
     _sum: { qty: true },
   });
   return new Map(rows.map((row) => [transferKey(row.to_work_order_id as bigint, row.item_id, row.uom_id), row._sum.qty ?? ZERO]));
@@ -86,7 +87,7 @@ export async function plannedTransferQty(
   const done = await db.work_order_close_adjustment.groupBy({
     by: ['work_order_id', 'to_work_order_id', 'item_id'],
     where: {
-      kind_code: TRANSFER, cancelled_at: null,
+      kind_code: TRANSFER, cancelled_at: null, auto_consumption_id: null,
       work_order_id: { in: plans.map((plan) => plan.from_work_order_id) }, to_work_order_id: { in: plans.map((plan) => plan.to_work_order_id) },
     },
     _sum: { qty: true },

@@ -46,7 +46,7 @@ export async function settleCarryover(
   const done = await tx.work_order_close_adjustment.groupBy({
     by: ['work_order_id', 'to_work_order_id', 'item_id'],
     where: {
-      kind_code: 'TRANSFER', cancelled_at: null,
+      kind_code: 'TRANSFER', cancelled_at: null, auto_consumption_id: null,
       work_order_id: { in: rows.map((row) => row.from_id) }, to_work_order_id: { in: rows.map((row) => row.to_id) },
     },
     _sum: { qty: true },
