@@ -7,7 +7,7 @@ import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../a
 import { SourceCode, nonconformanceSourceWhere } from './nonconformance-source';
 import { NONCONFORMANCE_INCLUDE, NonconformanceView, assertOpenedPeriodRequired, nonconformanceView, openedAtWhere } from './nonconformance-view';
 
-/** `GET /quality/nonconformances` 질의 11칸(§1-2 · omf-all-around#354 `withoutInspectionRequestOnly` 추가) — `openedFrom`/`openedTo` 는 «페어」가 아니라 «둘 다 필수」다(§1 2단계 기준 2). */
+/** `GET /quality/nonconformances` 질의 12칸(§1-2 · omf-all-around#354 `withoutInspectionRequestOnly` · #520 `inspectionRequestId` 추가) — `openedFrom`/`openedTo` 는 «페어」가 아니라 «둘 다 필수」다(§1 2단계 기준 2). */
 export interface NonconformanceFilters {
   statusCode?: string;
   sourceCode?: SourceCode;
@@ -17,6 +17,8 @@ export interface NonconformanceFilters {
   severityCode?: string;
   /** 검사 건(IQC · OQC)에 묶이지 않은 것만 — 판정 의뢰(W-04-07)로 올린 반품 · 제품(omf-all-around#354). */
   withoutInspectionRequestOnly?: boolean;
+  /** 이 검사 건이 만든 부적합만 — 재작업 뒤 나눈 LOT 의 부적합도 원래 검사 건을 가리킨다(omf-all-around#520). */
+  inspectionRequestId?: number;
   openedFrom?: string;
   openedTo?: string;
 }
@@ -103,5 +105,6 @@ function whereOf(filters: NonconformanceFilters): Prisma.nonconformanceWhereInpu
   }
   if (filters.sourceCode !== undefined) and.push(nonconformanceSourceWhere(filters.sourceCode));
   if (filters.withoutInspectionRequestOnly === true) and.push({ inspection_request_id: null });
+  if (filters.inspectionRequestId !== undefined) and.push({ inspection_request_id: BigInt(filters.inspectionRequestId) });
   return { AND: and };
 }
