@@ -6,7 +6,7 @@ import { CARRIED_OVER_WORK_ORDER_SQL, OVER_PRODUCED_WORK_ORDER_SQL, PLAN_CANCELL
 
 /**
  * 「작업지시 목록」(W-02-01) 칩의 판정 — 조회 때 «저장된» 계획·W/O 로 계산한다. 자동 계획 시도 기록은 보지 않는다.
- * BEFORE_PLAN 계획 전(저장된 계획 0건) · ACTION_REQUIRED 조치 필요 · RELEASE_PENDING 배포 대기 · RELEASED 배포 완료 · CANCELLED 취소.
+ * BEFORE_PLAN 계획 전(저장된 계획 0건) · ACTION_REQUIRED 조치 필요 · RELEASE_PENDING 배포 대기 · RELEASED 배포 완료 · CANCELLED 취소(`AUTO_CANCELLED` 포함).
  * ⛔ 두 벌이다 — 응답 칸은 순수 함수 `worklistStateOf`(센 값에서), 목록 필터는 SQL `worklistStateSql`. 같은 식으로 고친다 —
  * 갈리면 칩 건수와 행 표시가 다르다.
  */
@@ -44,6 +44,7 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
   return Prisma.sql`LEFT JOIN (
     SELECT p.production_order_id,
            bool_or(p.status_code <> 'CONFIRMED') AS has_draft,
+           bool_and(p.created_automatically AND COALESCE(pw.cancelled, false)) AS auto_cancelled,
            COALESCE(sum(p.planned_qty - ${CARRIED}) FILTER (WHERE p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)), 0) + ${NETTED} AS confirmed_qty,
            sum(${CARRIED}) - ${NETTED} AS carried_over_qty,
            ${NETTED} AS over_produced_qty,
@@ -83,6 +84,12 @@ const NETTED = Prisma.sql`LEAST(sum(${CARRIED}), COALESCE(sum(pw.over_produced),
 
 const HAS_PLAN = Prisma.sql`(f.production_order_id IS NOT NULL)`;
 
+/**
+ * 추적 시스템 연동이 세운 계획뿐이고 그 W/O 가 모두 취소됐다 — 실행기가 다시 만들지 않아 할 일이 없으므로 ERP W/O 가 살아 있어도 취소로 본다
+ * (사용자 결정 2026-12-23). 사람이 세운 계획이 하나라도 있으면 다시 편성할 수 있어 조치 필요 그대로다.
+ */
+const AUTO_CANCELLED = Prisma.sql`COALESCE(f.auto_cancelled, false)`;
+
 /** 확정 계획량·작성 수량·이월 잔량(초과 생산을 메운 뒤)·메운 초과 생산(`worklistFactsJoin`) — 계획이 없으면 0. */
 export const CONFIRMED_QTY_SQL = Prisma.sql`COALESCE(f.confirmed_qty, 0)`;
 export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
@@ -98,7 +105,7 @@ export const AUTO_PLAN_UNTOUCHED_SQL = Prisma.sql`(o.auto_plan_attempted_at IS N
 /** 오더 별칭 `o` 의 판정 식 — 목록 필터(`WHERE … = 값`)가 쓴다. `worklistFactsJoin` 을 붙인다. `worklistStateOf` 와 같은 순서다. */
 export function worklistStateSql(): Prisma.Sql {
   return Prisma.sql`CASE
-    WHEN o.status_code = 'CANCELLED' THEN 'CANCELLED'
+    WHEN o.status_code = 'CANCELLED' OR ${AUTO_CANCELLED} THEN 'CANCELLED'
     WHEN NOT ${HAS_PLAN} THEN 'BEFORE_PLAN'
     WHEN f.has_draft THEN 'ACTION_REQUIRED'
     WHEN NOT (${AUTO_PLAN_DONE_SQL}) THEN 'ACTION_REQUIRED'
@@ -133,7 +140,7 @@ export interface WorklistReason { code: WorklistReasonCode; workOrderCount: numb
 
 /** 판정(`worklistStateSql`)과 같은 묶음(`worklistFactsJoin`)에서 읽는다 — 칩·까닭·W/O 수가 갈리지 않는다. */
 export function worklistReasonCountsSql(): Prisma.Sql {
-  return Prisma.sql`(o.status_code = 'CANCELLED') AS cancelled,
+  return Prisma.sql`(o.status_code = 'CANCELLED' OR ${AUTO_CANCELLED}) AS cancelled,
     ${HAS_PLAN} AS has_plan,
     COALESCE(f.has_draft, false) AS has_draft,
     (${AUTO_PLAN_DONE_SQL}) AS done,
@@ -147,6 +154,7 @@ export function worklistReasonCountsSql(): Prisma.Sql {
 }
 
 export interface WorklistReasonCounts {
+  /** ERP W/O 가 취소됐거나 연동이 세운 계획의 W/O 가 모두 취소됐다(`AUTO_CANCELLED`). */
   cancelled: boolean;
   has_plan: boolean;
   has_draft: boolean;

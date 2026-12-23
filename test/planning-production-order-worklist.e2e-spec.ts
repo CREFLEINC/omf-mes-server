@@ -3,7 +3,7 @@
  *
  * 다섯 판정의 경계 — 저장된 계획·W/O 로만 판정한다(자동 계획 시도 기록은 보지 않는다): 계획 전(기준정보 사유 있음·없음) ·
  * 작성중 계획 · 확정 계획량 모자람 · W/O 0건 · 일부 배포 · 라인 빈 W/O 와 정상 W/O 섞임 · 다른 공장 라인 · W/O 전부 취소 ·
- * 전부 배포(취소 W/O 섞임) · 취소된 오더 · 추적 시스템 연동이 세운 계획의 라인 없는 W/O(완제품 위치 있음·없음).
+ * 전부 배포(취소 W/O 섞임) · 취소된 오더 · 추적 시스템 연동이 세운 계획의 라인 없는 W/O(완제품 위치 있음·없음)와 전부 취소된 W/O.
  * 칩 건수는 `size=1` 의 total 로 센다(클라이언트와 같다).
  * 조치 필요 까닭 `worklistReasons` 와, 그 까닭이 배포 전제 검사(`releasePlan`)가 실제로 막는 W/O 와 같은지도 본다.
  */
@@ -80,6 +80,9 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
       CANCEL: 'CANCELLED',
       AUTO: 'RELEASE_PENDING',
       AUTONOFG: 'ACTION_REQUIRED',
+      // 연동이 세운 계획의 W/O 가 모두 취소되면 할 일이 없다 — ERP W/O 가 살아 있어도 취소다. 사람이 세운 계획이 있으면 조치 필요다.
+      AUTOCANCELLED: 'CANCELLED',
+      AUTOREPLAN: 'ACTION_REQUIRED',
     });
   });
 
@@ -106,6 +109,8 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
       AUTO: undefined,
       // 라인이 비어도 라인 까닭은 없다 — 완제품 위치만 까닭이다.
       AUTONOFG: [{ code: 'WORK_ORDER_LOCATION_MISSING', workOrderCount: 1 }],
+      AUTOCANCELLED: undefined,
+      AUTOREPLAN: [{ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 }],
     });
   });
 
@@ -129,6 +134,8 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
       CANCEL: '0/0',
       AUTO: '1/1',
       AUTONOFG: '1/1',
+      AUTOCANCELLED: '0/0',
+      AUTOREPLAN: '0/0',
     });
   });
 
@@ -195,7 +202,7 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
       totals[state] = ((await list({ worklistState: state, size: 1 }).expect(200)).body as { page: { total: number } }).page.total;
       expect(totals[state]).toBe(all.items.length);
     }
-    expect(totals).toEqual({ BEFORE_PLAN: 2, ACTION_REQUIRED: 7, RELEASE_PENDING: 2, RELEASED: 1, CANCELLED: 1 });
+    expect(totals).toEqual({ BEFORE_PLAN: 2, ACTION_REQUIRED: 8, RELEASE_PENDING: 2, RELEASED: 1, CANCELLED: 2 });
   });
 
   it('autoPlanStatus 와 함께 걸린다 — DONE 중 배포 대기만', async () => {
@@ -338,6 +345,14 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     await workOrder(auto.planId, { line: null, fgOnly: true, blocked: false });
     const autoNoFg = await order('AUTONOFG', { planned: 10, auto: true });
     await workOrder(autoNoFg.planId, { line: null, locations: false, blocked: true });
+    const autoCancelled = await order('AUTOCANCELLED', { planned: 10, auto: true });
+    await workOrder(autoCancelled.planId, { status: 'CANCELLED' });
+    const autoReplan = await order('AUTOREPLAN', { planned: 10, auto: true });
+    await workOrder(autoReplan.planId, { status: 'CANCELLED' });
+    await prisma.production_plan.create({ data: {
+      production_order_id: autoReplan.orderId, plan_no: `${PREFIX}-PP-AUTOREPLAN-2`, plan_date: new Date('2026-10-28T00:00:00.000Z'),
+      planned_qty: 4, uom_id: uom.uom_id, bom_id: bom.bom_id, routing_id: routing.routing_id, status_code: 'CONFIRMED', confirmed_at: new Date(),
+    } });
   }
 
   async function cleanup(): Promise<void> {

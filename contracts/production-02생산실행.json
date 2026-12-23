@@ -11803,7 +11803,7 @@
        "RELEASED",
        "CANCELLED"
       ],
-      "description": "작업지시 목록(W-02-01) 칩 판정 — 조회 때 저장된 계획·W/O 와 기준정보로 계산한다(자동 계획 시도 기록에 기대지 않는다). BEFORE_PLAN 계획 전(저장된 계획이 없다 — 작성중·확정 모두 0건. 막는 기준정보는 masterDataReasons) · ACTION_REQUIRED 조치 필요(작성중 계획이 있거나, 확정 계획량이 ERP W/O 수량에 못 미치거나, 확정 계획량은 채웠는데 살아 있는 W/O 가 없거나 배포 전 W/O 중 생산 라인·기본 위치(WIP·완제품·스크랩)가 비었거나 라인이 다른 공장 것 — 까닭은 worklistReasons) · RELEASE_PENDING 배포 대기(배포 전 W/O 가 있고 모두 배포 가능) · RELEASED 배포 완료(배포 전 W/O 없음) · CANCELLED 취소된 ERP W/O. 배포 전 W/O = 아직 배포되지 않은 PLANNED·CONFIRMED W/O. 확정 계획량은 W/O 가 모두 취소된 확정 계획과 이월 잔량을 뺀다 — 배포 완료된 ERP W/O 도 이월로 마감하면 조치 필요가 된다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-142)",
+      "description": "작업지시 목록(W-02-01) 칩 판정 — 조회 때 저장된 계획·W/O 와 기준정보로 계산한다(자동 계획 시도 기록에 기대지 않는다). BEFORE_PLAN 계획 전(저장된 계획이 없다 — 작성중·확정 모두 0건. 막는 기준정보는 masterDataReasons) · ACTION_REQUIRED 조치 필요(작성중 계획이 있거나, 확정 계획량이 ERP W/O 수량에 못 미치거나, 확정 계획량은 채웠는데 살아 있는 W/O 가 없거나 배포 전 W/O 중 생산 라인·기본 위치(WIP·완제품·스크랩)가 비었거나 라인이 다른 공장 것 — 까닭은 worklistReasons) · RELEASE_PENDING 배포 대기(배포 전 W/O 가 있고 모두 배포 가능) · RELEASED 배포 완료(배포 전 W/O 없음) · CANCELLED 취소된 ERP W/O 이거나, 추적 시스템 연동이 세운 계획뿐이고 그 W/O 가 모두 취소됨(ERP W/O 의 statusCode 는 그대로다 · 사용자 결정 2026-12-23). 배포 전 W/O = 아직 배포되지 않은 PLANNED·CONFIRMED W/O. 확정 계획량은 W/O 가 모두 취소된 확정 계획과 이월 잔량을 뺀다 — 배포 완료된 ERP W/O 도 이월로 마감하면 조치 필요가 된다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-142)",
       "example": "RELEASE_PENDING"
      },
      "worklistReasons": {
