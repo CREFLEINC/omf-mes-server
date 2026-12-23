@@ -78,8 +78,12 @@ describe('투입 선입선출 안내 (e2e)', () => {
       expect.objectContaining({ receivedDate: '2026-12-05', remainingQty: 40, lotCount: 1 }),
     ]);
     expect((await groups())[0]).not.toHaveProperty('inboundLotNo');
-    expect(await check(late)).toEqual({ accepted: true, earlierStock: { receivedDate: '2026-12-02', remainingQty: 50, uomCode: expect.any(String) as string } });
-    expect(await check(sameDay)).toEqual({ accepted: true });
+    expect(await check(late)).toEqual({ accepted: true, remainingQty: 40, uomCode: expect.any(String) as string, earlierStock: { receivedDate: '2026-12-02', remainingQty: 50, uomCode: expect.any(String) as string } });
+    expect(await check(sameDay)).not.toHaveProperty('earlierStock');
+    // 투입 수량을 미리 채울 양 — 이 W/O 가 가진 봉지 · 다른 W/O 에서 가져올 봉지.
+    expect(await check(early)).toMatchObject({ remainingQty: 30 });
+    const other = (await fx.released('x_10', 100, 1)).workOrderId;
+    expect(await check(await fx.issuedLot(other, 25, AT))).toMatchObject({ accepted: true, remainingQty: 25 });
 
     // 막지 않는다. 투입한 봉지는 남은 자재에서 빠진다.
     await fx.wip.consumeOnly(mine, early, 30, AT).expect(201);
@@ -99,7 +103,7 @@ describe('투입 선입선출 안내 (e2e)', () => {
       [older.no, '2026-11-10', 20, 2], [newer.no, '2026-11-20', 10, 1],
     ]);
     expect((await check(other)).earlierStock).toMatchObject({ inboundLotNo: older.no, receivedDate: '2026-11-10', remainingQty: 20 });
-    expect(await check(piece)).toEqual({ accepted: true });
+    expect(await check(piece)).not.toHaveProperty('earlierStock');
   });
 
   it('유효기한 관리 품목은 유효기한이 이른 묶음이 먼저다', async () => {
@@ -110,8 +114,8 @@ describe('투입 선입선출 안내 (e2e)', () => {
       const sooner = await bag('2026-12-05T03:00:00Z', { expiry_date: new Date('2027-01-31') });
       for (const lot of [longer, sooner]) await fx.stock(lot.lotId, 10);
       expect((await groups()).map((row) => row.expiryDate)).toEqual(['2027-01-31', '2027-12-01']);
-      expect((await check(longer)).earlierStock).toMatchObject({ receivedDate: '2026-12-05' });
-      expect(await check(sooner)).toEqual({ accepted: true });
+      expect((await check(longer)).earlierStock).toMatchObject({ receivedDate: '2026-12-05', expiryDate: '2027-01-31' });
+      expect(await check(sooner)).not.toHaveProperty('earlierStock');
     } finally {
       await prisma.item.update({ where: { item_id: fx.itemA }, data: { fifo_policy_code: before.fifo_policy_code, shelf_life_days: before.shelf_life_days } });
     }

@@ -10487,6 +10487,11 @@
       "type": "string",
       "description": "입하 LOT 번호. 직접 등록한 재고는 키가 없다"
      },
+     "expiryDate": {
+      "type": "string",
+      "format": "date",
+      "description": "유효기한 관리 품목만 — 이때는 유효기한이 이른 묶음이라 입하일은 더 늦을 수 있다"
+     },
      "remainingQty": {
       "type": "number",
       "description": "이 묶음에 남은 양(LOT 재고 단위)"
@@ -10503,6 +10508,14 @@
      "accepted"
     ],
     "properties": {
+     "remainingQty": {
+      "type": "number",
+      "description": "투입하면 이 W/O 가 갖게 되는 그 LOT 의 양(LOT 재고 단위) — 화면이 투입 수량을 미리 채운다. accepted 가 true 인 자재 LOT 에만 있다. 이미 이 W/O 가 가진 LOT 은 issued-lots 의 remainingQty 와 같고, 생산 창고나 다른 W/O 에서 가져올 LOT 은 가져올 양이다. 추적 시스템 연동 W/O 로 출고되지 않은 LOT 은 없다"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "remainingQty 의 단위. remainingQty 와 함께 있다"
+     },
      "earlierStock": {
       "$ref": "#/components/schemas/EarlierStock"
      },

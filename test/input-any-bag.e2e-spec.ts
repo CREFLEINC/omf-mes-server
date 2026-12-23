@@ -64,7 +64,7 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     const ledger = () => prisma.inventory_transaction_line.count({ where: { lot_id: { in: [own.lotId, theirs.lotId] } } });
     const before = await ledger();
 
-    expect(await check(mine, theirs)).toEqual({ accepted: true });
+    expect(await check(mine, theirs)).toMatchObject({ accepted: true, remainingQty: 30 });
     await scan(mine, theirs, 30).expect(201);
     expect(await held(mine)).toEqual({ [id(theirs)]: 30 });
     expect(await held(other)).toEqual({ [id(own)]: 30 });
@@ -107,7 +107,7 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     const own = await fx.issuedLot(mine, 30, AT(0));
     const bag = await stocked(30);
 
-    expect(await check(mine, bag)).toEqual({ accepted: true });
+    expect(await check(mine, bag)).toMatchObject({ accepted: true, remainingQty: 30 });
     const consumptionId = BigInt((await scan(mine, bag, 30).expect(201)).body.materialConsumptionId as number);
     expect(await held(mine)).toEqual({ [id(bag)]: 30 });
     expect([await fx.onHand(bag.lotId), await fx.onHand(own.lotId)]).toEqual([0, 30]);

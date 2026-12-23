@@ -57,9 +57,12 @@ W/O 가 가진 봉지 = 출고 · 받은 이관 (지금과 같다). U = 이 W/O 
 2절과 같은 판정. `InputCheckResult` 에 선택 칸 추가:
 
 ```yaml
+remainingQty: number     # 투입하면 이 W/O 가 갖게 되는 그 봉지의 양 — 화면이 투입 수량을 채운다
+uomCode: string
 earlierStock:            # 더 이른 입하 묶음이 남아 있을 때만
   receivedDate: date     # 먼저 쓸 묶음의 입하일(또는 등록일)
   inboundLotNo: string   # 직접 등록이면 없음
+  expiryDate: date       # 유효기한 관리 품목만
   remainingQty: number
   uomCode: string
 ```

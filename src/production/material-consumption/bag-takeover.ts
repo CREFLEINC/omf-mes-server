@@ -21,8 +21,10 @@ type Bag = { lot_id: bigint; item_id: bigint; uom_id: bigint };
 /** 봉지를 내놓을 W/O 와 그 양. 보통 하나다 — 사람이 봉지 일부를 넘겼을 때만 둘이다. */
 export type BagHolder = { workOrderId: bigint; qty: Prisma.Decimal };
 
-/** 봉지가 있는 곳 — 생산 창고면 `warehouseId`, 다른 W/O 면 `holders`. */
-export interface BagSource { warehouseId: bigint | null; holders: BagHolder[] }
+/** 봉지가 있는 곳 — 생산 창고면 `warehouseId`, 다른 W/O 면 `holders`. `qty` 는 이 W/O 로 가져올 양이다. */
+export interface BagSource { warehouseId: bigint | null; holders: BagHolder[]; qty: Prisma.Decimal }
+
+const sumOf = (values: readonly (Prisma.Decimal | null)[]) => values.reduce<Prisma.Decimal>((sum, value) => sum.plus(value ?? 0), new Prisma.Decimal(0));
 
 export const BAG_MESSAGES = {
   BLOCKED: '투입할 수 없는 상태의 LOT 입니다.',
@@ -71,10 +73,11 @@ export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): P
     && row.warehouse.plant_id === plan?.production_order.plant_id && row.inventory_status_code !== 'IN_TRANSIT');
   if (inProduction.length > 0) {
     if ((await blockedLotReasons(db, [bag.lot_id])).size > 0) throw refuse(BAG_MESSAGES.BLOCKED);
-    const pickable = inProduction.find((row) => row.inventory_status_code === INVENTORY_AVAILABLE
+    const pickable = inProduction.filter((row) => row.inventory_status_code === INVENTORY_AVAILABLE
       && LOT_JUDGED_QUALITIES.includes(row.quality_status_code) && row.available_qty?.greaterThan(0) === true);
-    if (pickable === undefined) throw refuse(BAG_MESSAGES.PICKED);
-    return { warehouseId: pickable.warehouse_id, holders: [] };
+    if (pickable.length === 0) throw refuse(BAG_MESSAGES.PICKED);
+    const warehouseId = pickable[0].warehouse_id;
+    return { warehouseId, holders: [], qty: sumOf(pickable.filter((row) => row.warehouse_id === warehouseId).map((row) => row.available_qty)) };
   }
 
   const issue = latestWorkOrderIssues(await issueCandidates(db, [bag.lot_id])).get(bag.lot_id);
@@ -88,7 +91,7 @@ export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): P
     if (!known || !isUnusedBag(lot)) throw refuse(BAG_MESSAGES.USED_ELSEWHERE);
     holders.push({ workOrderId: holderId, qty: remainingQty(lot.tally) });
   }
-  if (holders.length > 0) return { warehouseId: null, holders };
+  if (holders.length > 0) return { warehouseId: null, holders, qty: sumOf(holders.map((row) => row.qty)) };
   throw refuse(stock.length > 0 ? BAG_MESSAGES.NOT_MOVED : BAG_MESSAGES.EMPTY);
 }
 
@@ -139,7 +142,7 @@ export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverIn
   const source = await judgeBagTakeover(tx, workOrderId, bag);
   const spares = async (qty: Prisma.Decimal) => (await spareBags(tx, workOrderId, bag, qty)).filter((lot) => locked.includes(lot.lotId));
   if (source.warehouseId === null) {
-    await swapBags(tx, input, source.holders, await spares(source.holders.reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0))));
+    await swapBags(tx, input, source.holders, await spares(source.qty));
     return;
   }
   // 번호는 트랜잭션 밖에서 받는다 — 그사이 봉지가 창고로 돌아왔으면 번호가 없어 다시 스캔하게 한다.

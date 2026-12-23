@@ -27,7 +27,7 @@ export interface InboundGroupRow {
 }
 
 /** 계약 `EarlierStock` — 스캔한 봉지보다 먼저 쓸 묶음. */
-export type EarlierStock = Pick<InboundGroupRow, 'receivedDate' | 'inboundLotNo' | 'remainingQty' | 'uomCode'>;
+export type EarlierStock = Pick<InboundGroupRow, 'receivedDate' | 'inboundLotNo' | 'expiryDate' | 'remainingQty' | 'uomCode'>;
 
 interface Origin { itemId: bigint; uomCode: string; receivedDate: string; inboundLotNo: string | null; expiryDate: string | null }
 
@@ -100,6 +100,6 @@ export async function earlierStockOf(db: Db, workOrderId: bigint, lot: { lot_id:
   const scanned = (await originsOf(db, [lot.lot_id])).get(lot.lot_id) as Origin;
   const [first] = await inboundGroups(db, await loadIssuedLots(db, workOrderId), [lot.item_id]);
   if (first === undefined || compare({ expiryDate: first.expiryDate ?? null, receivedDate: first.receivedDate }, scanned) >= 0) return null;
-  const { receivedDate, inboundLotNo, remainingQty: qty, uomCode } = first;
-  return { receivedDate, ...(inboundLotNo === undefined ? {} : { inboundLotNo }), remainingQty: qty, uomCode };
+  const { itemId: _itemId, lotCount: _lotCount, ...earlier } = first;
+  return earlier;
 }
