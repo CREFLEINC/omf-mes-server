@@ -84,17 +84,12 @@ describe('생산 창고 OQC 와 창고 이동 (e2e)', () => {
     await transfer('defect', lot.lotId).expect(201);
   });
 
-  it('불합격 LOT 은 재작업창고로 옮기고, 보류 LOT 은 재작업창고로 옮기지 못한다 (omf-all-around#523)', async () => {
-    const rejected = await makeLot();
-    const held = await makeLot();
-    await judge(rejected.lotId, 'REJECTED').expect(201);
-    await judge(held.lotId, 'HELD').expect(201);
+  it.each(['REJECTED', 'HELD'])('%s 인 LOT 은 재작업창고로도 옮긴다 (omf-all-around#523 · #528)', async (judgment) => {
+    const lot = await makeLot();
+    await judge(lot.lotId, judgment).expect(201);
 
-    await transfer('rework', rejected.lotId).expect(201);
-    expect(await transfersOf(rejected.lotId)).toBe(1);
-    const { body } = await transfer('rework', held.lotId).expect(409);
-    expect(body.code).toBe('LOT_OQC_NOT_PASSED');
-    expect(await transfersOf(held.lotId)).toBe(0);
+    await transfer('rework', lot.lotId).expect(201);
+    expect(await transfersOf(lot.lotId)).toBe(1);
   });
 
   it('보류 뒤 다시 합격하면 옮긴다', async () => {

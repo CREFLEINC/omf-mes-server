@@ -4,6 +4,8 @@ import { Prisma } from '@prisma/client';
 import { TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
+import { DocumentStateService } from '../../core/document-state';
+import { LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DefectRecordWriteService, InspectionDefectInput } from '../defect/defect-record-write.service';
@@ -17,6 +19,7 @@ import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './i
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcRejection, prepareLotOqcRejection, rejectLotOqcWithin } from './lot-oqc-rejection';
+import { closeForRetestWithin } from './lot-oqc-retest';
 import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
 
@@ -69,6 +72,8 @@ export class LotOqcWriteService {
     private readonly idempotency: IdempotencyService,
     private readonly confirms: InspectionConfirmService,
     private readonly defects: DefectRecordWriteService,
+    private readonly states: DocumentStateService,
+    private readonly lots: LotQualityStatusService,
   ) {}
 
   async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: LotOqcActor): Promise<LotOqcInspectionView> {
@@ -100,7 +105,7 @@ export class LotOqcWriteService {
     const lotId = BigInt(body.lotId);
     // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
-    const { lot, stocks, preReceiptQty, last, planVersionId } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
+    const { lot, stocks, preReceiptQty, last, planVersionId, retestOf } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
     if (last !== null && last.judgmentCode !== 'ACCEPTED' && !body.reinspectionReasonCode?.trim()) {
       throw one(field('reinspectionReasonCode', 'REINSPECTION_REASON_REQUIRED', '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.'));
     }
@@ -126,6 +131,9 @@ export class LotOqcWriteService {
     await replaceMatchedLotsWithin(tx, resultId, [lotId]);
     await writeMeasurementsWithin(tx, resultId, body.measurements, undefined);
     await restampXrfWithin(tx, resultId);
+    if (retestOf !== null) {
+      await closeForRetestWithin(tx, { states: this.states, lots: this.lots }, { nonconformanceId: retestOf, lotId, resultId, actor, at: now });
+    }
     await this.confirms.applyConfirmEffects(tx, {
       inspectionResultId: resultId, inspectionRequestId: requestId, judgment: body.overallJudgmentCode,
       rejectedQty: result.rejected_qty.toNumber(),

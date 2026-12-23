@@ -5,6 +5,7 @@ import { PRODUCTION_LOT_TYPE } from '../../core/lot';
 import { findInspectionPlanVersion } from '../../core/quality/inspection-plan-version';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { lotOqcJudgments } from './lot-oqc-judgment';
+import { retestableNonconformanceId } from './lot-oqc-retest';
 import { lotReworkState } from './lot-oqc-rework';
 import { lotOqcBlocked } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
@@ -22,17 +23,18 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
   if (lot === null) return null;
   const last = (await lotOqcJudgments(db, [lot.lot_id])).get(lot.lot_id) ?? null;
   const rework = await lotReworkState(db, lot.lot_id);
+  const retestOf = lot.status_code === 'DEFECTIVE' ? await retestableNonconformanceId(db, lot.lot_id) : null;
   const [stocks, preReceiptQty, picked, planVersionId] = await Promise.all([
-    inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD' || rework === 'DONE'),
+    inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD' || rework === 'DONE' || retestOf !== null),
     preReceiptQtyOf(db, lot.lot_id, lot.lot_type_code),
     db.shipment_request_lot.count({ where: { lot_id: lot.lot_id, status_code: 'PICKED' } }),
     findInspectionPlanVersion(db, OQC, Number(lot.item_id), localDate(at, lot.plant.timezone_code)),
   ]);
   const blocked = lotOqcBlocked({
     lotTypeCode: lot.lot_type_code, lotStatusCode: lot.status_code, lastJudgmentCode: last?.judgmentCode ?? null,
-    rework, openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0 || preReceiptQty.gt(0), planFound: planVersionId !== null,
+    rework, retestable: retestOf !== null, openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0 || preReceiptQty.gt(0), planFound: planVersionId !== null,
   });
-  return { lot, stocks, preReceiptQty, last, planVersionId, blocked };
+  return { lot, stocks, preReceiptQty, last, planVersionId, blocked, retestOf };
 }
 
 /**
@@ -46,7 +48,7 @@ async function preReceiptQtyOf(db: Prisma.TransactionClient, lotId: bigint, lotT
 
 /**
  * 그 공장 제품 창고(불량창고 제외)의 LOT 재고 — 창고마다 합. 영업·생산 창고를 가르는 값이 없어 제품 창고를 모두 본다.
- * ⭐ 보류 LOT 과 재작업을 마친 LOT 은 불량창고 재고도 센다(사용자 결정 2026-12-17) — 둘 다 불량창고로만 옮길 수 있어, 거기서 다시 검사하지 못하면 나올 길이 없다.
+ * ⭐ 보류 LOT 과 재작업을 마친 LOT 은 불량창고 재고도 센다(사용자 결정 2026-12-17) — 제품 창고로 옮길 수 없어, 거기서 다시 검사하지 못하면 나올 길이 없다.
  *    재작업창고(omf-all-around#523) 재고도 같은 이유로 함께 센다.
  */
 function inspectableStocks(db: Pick<Prisma.TransactionClient, '$queryRaw'>, plantId: bigint, lotId: bigint, withDefect: boolean) {

@@ -12,8 +12,10 @@ import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearch
 import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspection-request-display';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
+import { lotOqcListJudgments, lotOqcRequestDetail } from './lot-oqc-request';
 import { ManualLinkView, manualLinkViews, manualRequestDetail } from './manual-request-detail';
 import { oqcClearedRequestIds } from './oqc-cleared-requests';
+import type { LotOqcBlockedCode } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
 import { OqcRequestDetailView, OqcRequestSummary, oqcListSummaries, oqcRequestDetail } from './oqc-request-detail';
 
@@ -64,11 +66,11 @@ export type InspectionRequestDetailView = InspectionRequestView & {
   inspectionGuides?: InspectionGuideView[];
   aqlPlan?: InspectionAqlPlanView;
 } & Partial<InboundLotRequestDetailView> & Partial<Omit<OqcRequestDetailView, 'lots'>> & { lots?: unknown[] } & InspectionRequestDisplay
-  & Partial<ManualLinkView>;
+  & Partial<ManualLinkView> & { lotOqcJudgmentCode?: string; lotOqcBlockedCode?: LotOqcBlockedCode };
 
 /** 목록 행 — 출하 OQC 새 흐름 의뢰는 지시서 번호·피킹 LOT 수·LOT 판정 수를 더한다(피처 010). */
 export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView>
-  & { lastInspectedAt?: string };
+  & { lastInspectedAt?: string; lotOqcJudgmentCode?: string };
 
 @Injectable()
 export class InspectionRequestService {
@@ -81,12 +83,13 @@ export class InspectionRequestService {
       // 이력의 검색어는 지시서·LOT 번호까지 본다 — 의뢰 번호만 보는 큐의 `q` 조건은 뺀다.
       AND: [await inspectionRequestListWhere(this.prisma, { ...query, q: undefined }, scope), await inspectionHistorySearchWhere(this.prisma, query.q)],
     }, period, page);
-    const [levels, inboundLots, oqc, displays, manual] = await Promise.all([
+    const [levels, inboundLots, oqc, displays, manual, lotOqc] = await Promise.all([
       iqcInspectionLevels(this.prisma, rows), inboundLotSummaries(this.prisma, rows), oqcListSummaries(this.prisma, rows),
       inspectionRequestDisplays(this.prisma, rows), manualLinkViews(this.prisma, rows),
+      lotOqcListJudgments(this.prisma, rows),
     ]);
     return pagedResponse(rows.map((row, index) => ({
-      ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index], ...displays[index],
+      ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index], ...lotOqc[index], ...displays[index],
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(상세와 같다).
       ...manual.get(row.inspection_request_id),
       ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
@@ -111,9 +114,10 @@ export class InspectionRequestService {
       include: FOUR_M_CHANGE_INCLUDE,
     });
     if (!row) throw new NotFoundException('없는 검사 의뢰입니다.');
-    const [[level], [inboundLot], inbound, oqc, [display], manual] = await Promise.all([
+    const [[level], [inboundLot], inbound, oqc, [display], manual, lotOqc] = await Promise.all([
       iqcInspectionLevels(this.prisma, [row]), inboundLotSummaries(this.prisma, [row]), inboundLotRequestDetail(this.prisma, row),
       oqcRequestDetail(this.prisma, row), inspectionRequestDisplays(this.prisma, [row]), manualRequestDetail(this.prisma, row),
+      lotOqcRequestDetail(this.prisma, row),
     ]);
     // 안내 문구는 상세에만 싣는다 — 목록 줄마다 기준을 읽지 않는다(omf-all-around#252).
     const [guides, aqlPlan] = await Promise.all([
@@ -126,6 +130,7 @@ export class InspectionRequestService {
       ...(aqlPlan === null ? {} : { aqlPlan }),
       ...inbound,
       ...oqc,
+      ...lotOqc,
       ...display,
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(사용자 결정 2026-12-15).
       ...manual,

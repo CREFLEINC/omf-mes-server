@@ -28,14 +28,15 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '생산 창고 OQC 는 그 화면에서 판정합니다.': 'Đánh giá OQC tại kho sản xuất ở màn hình riêng của nó.',
   '생산 LOT 이 아니어서 OQC 를 할 수 없습니다.': 'Không phải LOT sản xuất nên không kiểm tra OQC được.',
   '출하로 피킹된 LOT 입니다. 출하검사에서 판정하세요.': 'LOT đã được lấy hàng để xuất. Hãy đánh giá ở kiểm tra xuất hàng.',
-  '불량이거나 불량 처리 중인 LOT 입니다.': 'LOT bị lỗi hoặc đang được xử lý lỗi.',
+  '불량이거나 불량 처리 중인 LOT 입니다. 불합격 LOT 은 재작업 창고에 도착한 뒤 재검할 수 있습니다.': 'LOT bị lỗi hoặc đang được xử lý lỗi. LOT Không đạt có thể kiểm tra lại sau khi đến kho sửa lại.',
+  '지금 LOT 상태에서는 재검할 수 없습니다.': 'Không thể kiểm tra lại ở trạng thái LOT hiện tại.',
   '보류 중인 LOT 입니다. 보류를 먼저 해제하세요.': 'LOT đang tạm giữ. Hãy hủy tạm giữ trước.',
   '재작업 실적이 W/O 수량만큼 등록되지 않은 LOT 입니다. 재작업을 마친 뒤 검사하세요.': 'LOT này chưa đăng ký kết quả làm lại đủ số lượng W/O. Hãy kiểm tra sau khi làm lại xong.',
   'PQC 판정이 끝나지 않은 LOT 입니다.': 'LOT chưa có đánh giá PQC.',
   '제품 창고에 이 LOT 의 재고가 없습니다.': 'Kho thành phẩm không có tồn kho của LOT này.',
   '이 품목의 OQC 검사기준이 없거나 여러 개입니다.': 'Mặt hàng này không có tiêu chuẩn kiểm tra OQC hoặc có nhiều tiêu chuẩn.',
   '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.': 'Đánh giá gần nhất là Tạm giữ hoặc Không đạt. Hãy chọn lý do kiểm tra lại.',
-  '생산 창고 OQC 불합격 LOT 은 불량창고·재작업창고로만, 보류 LOT 은 불량창고로만 옮길 수 있습니다. ({0})': 'LOT Không đạt ở OQC kho sản xuất chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại, LOT Tạm giữ chỉ chuyển được vào kho hàng lỗi. ({0})',
+  '생산 창고 OQC 불합격·보류 LOT 은 불량창고·재작업창고로만 옮길 수 있습니다. ({0})': 'LOT Không đạt hoặc Tạm giữ ở OQC kho sản xuất chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. ({0})',
   '이 OQC 검사기준의 항목이 아닙니다.': 'Không phải hạng mục của tiêu chuẩn kiểm tra OQC này.',
 
   // 불량 내역 · 불합격 사유

@@ -19,6 +19,8 @@ export interface LotOqcFacts {
   lastJudgmentCode: string | null;
   /** 마지막 판정 뒤의 재작업 처분이 어디까지 됐나. 처분이 없으면 null. */
   rework: LotReworkState | null;
+  /** 재고가 모두 재작업 창고에 있는, 처분 전 불합격 LOT — 바로 재검한다(omf-all-around#528). */
+  retestable: boolean;
   openHold: boolean;
   picked: boolean;
   stocked: boolean;
@@ -29,7 +31,7 @@ export interface LotOqcFacts {
 export const LOT_OQC_BLOCKED_MESSAGE: Readonly<Record<LotOqcBlockedCode, string>> = {
   NOT_PRODUCTION_LOT: '생산 LOT 이 아니어서 OQC 를 할 수 없습니다.',
   LOT_ALREADY_PICKED: '출하로 피킹된 LOT 입니다. 출하검사에서 판정하세요.',
-  LOT_DEFECTIVE: '불량이거나 불량 처리 중인 LOT 입니다.',
+  LOT_DEFECTIVE: '불량이거나 불량 처리 중인 LOT 입니다. 불합격 LOT 은 재작업 창고에 도착한 뒤 재검할 수 있습니다.',
   REWORK_NOT_DONE: '재작업 실적이 W/O 수량만큼 등록되지 않은 LOT 입니다. 재작업을 마친 뒤 검사하세요.',
   LOT_ON_HOLD: '보류 중인 LOT 입니다. 보류를 먼저 해제하세요.',
   PQC_PENDING: 'PQC 판정이 끝나지 않은 LOT 입니다.',
@@ -46,7 +48,8 @@ export function lotOqcBlocked(facts: LotOqcFacts): LotOqcBlockedCode | null {
   if (facts.lotTypeCode !== PRODUCTION_LOT_TYPE) return 'NOT_PRODUCTION_LOT';
   if (facts.picked) return 'LOT_ALREADY_PICKED';
   const pending = facts.lotStatusCode === 'INSPECTION_PENDING';
-  if (!pending && facts.lotStatusCode !== 'NORMAL') return 'LOT_DEFECTIVE';
+  const retest = facts.lotStatusCode === 'DEFECTIVE' && facts.lastJudgmentCode === 'REJECTED' && facts.retestable;
+  if (!pending && !retest && facts.lotStatusCode !== 'NORMAL') return 'LOT_DEFECTIVE';
   if (pending && facts.rework === 'NOT_DONE') return 'REWORK_NOT_DONE';
   const reworked = facts.rework === 'DONE';
   if (pending && !reworked && facts.lastJudgmentCode === 'REJECTED') return 'LOT_DEFECTIVE';

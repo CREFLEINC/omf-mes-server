@@ -168,6 +168,89 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     expect(await stockOf(lot.lotId)).toEqual([[f.ids.locDefect, 25]]);
   });
 
+  /** 불합격한 뒤 재작업창고에 도착한 LOT(처분 전). */
+  async function rejectedInRework() {
+    const lot = await makeLot();
+    await judge(lot.lotId, 'REJECTED').expect(201);
+    await prisma.inventory_balance.updateMany({
+      where: { lot_id: BigInt(lot.lotId) }, data: { warehouse_id: f.ids.rework, location_id: f.ids.locRework },
+    });
+    return lot;
+  }
+  /** 관리웹이 보는 의뢰의 판정과 막힌 이유 — 목록 줄 · 상세. */
+  async function requestOf(lotId: number) {
+    const list = await f.asSession(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'OQC', lotId })).expect(200);
+    const row = list.body.items[0];
+    const detail = await f.asSession(f.http().get(`/api/quality/inspection-requests/${row.inspectionRequestId}`)).expect(200);
+    return { list: row.lotOqcJudgmentCode, detail: detail.body.lotOqcJudgmentCode, blocked: detail.body.lotOqcBlockedCode };
+  }
+
+  it('재작업창고에 도착한 불합격 LOT 은 처분 없이 바로 재검하고, 합격하면 이전 부적합을 닫고 제품 창고로 옮긴다 (omf-all-around#528)', async () => {
+    const lot = await rejectedInRework();
+    expect(await look(lot.lotNo)).toMatchObject({ blockedCode: null, stocks: [{ warehouseId: Number(f.ids.rework), qty: 25 }] });
+    expect(await requestOf(lot.lotId)).toEqual({ list: 'REJECTED', detail: 'REJECTED', blocked: undefined });
+    expect((await moveOut(lot.lotId, 'rework').expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
+
+    expect((await judge(lot.lotId, 'ACCEPTED').expect(201)).body).toMatchObject({ round: 2, lotStatusCode: 'NORMAL', nonconformanceNo: null });
+
+    const ncs = await nonconformancesOf(lot.lotId);
+    expect(ncs).toHaveLength(1);
+    expect(ncs[0]).toMatchObject({ status_code: 'DECIDED', closed_at: expect.any(Date), action_description: expect.stringContaining('재작업') });
+    expect((await requestOf(lot.lotId)).list).toBe('ACCEPTED');
+    await moveOut(lot.lotId, 'rework').expect(201);
+  });
+
+  it('바로 재검해 다시 불합격이면 새 부적합을 만들고 불량창고로만 옮긴다 (omf-all-around#528)', async () => {
+    const lot = await rejectedInRework();
+    const { body } = await judge(lot.lotId, 'REJECTED').expect(201);
+    expect(body).toMatchObject({ round: 2, lotStatusCode: 'DEFECTIVE', nonconformanceNo: expect.any(String) });
+    const [opened, closed] = await nonconformancesOf(lot.lotId);
+    expect(opened).toMatchObject({ nonconformance_no: body.nonconformanceNo, status_code: 'PENDING_DECISION', closed_at: null });
+    expect(closed.status_code).toBe('DECIDED');
+    expect((await moveOut(lot.lotId, 'rework').expect(409)).body.code).toBe('LOT_OQC_NOT_PASSED');
+    await moveOut(lot.lotId, 'rework', 'defect').expect(201);
+  });
+
+  it('불합격 LOT 이 제품 창고 · 불량창고에 있거나 일부만 재작업창고에 있거나 이동 중이면 재검하지 못한다 (omf-all-around#528)', async () => {
+    const product = await makeLot();
+    await judge(product.lotId, 'REJECTED').expect(201);
+    expect((await look(product.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+    expect(await requestOf(product.lotId)).toEqual({ list: 'REJECTED', detail: 'REJECTED', blocked: 'LOT_DEFECTIVE' });
+    expect((await judge(product.lotId, 'ACCEPTED').expect(409)).body.code).toBe('LOT_DEFECTIVE');
+    expect((await look((await rejectedInDefect()).lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+
+    const moving = await rejectedInRework();
+    await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(moving.lotId) }, data: { inventory_status_code: 'IN_TRANSIT' } });
+    expect((await look(moving.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+
+    const split = await f.lot({ balances: [{ warehouse: 'wh1', qty: 10 }, { warehouse: 'defect', qty: 15 }] });
+    await prisma.lot.update({ where: { lot_id: BigInt(split.lotId) }, data: { lot_type_code: 'PRODUCTION', initial_qty: 25 } });
+    await judge(split.lotId, 'REJECTED').expect(201);
+    await prisma.inventory_balance.updateMany({
+      where: { lot_id: BigInt(split.lotId), warehouse_id: f.ids.wh1 }, data: { warehouse_id: f.ids.rework, location_id: f.ids.locRework },
+    });
+    expect((await look(split.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+  });
+
+  it('폐기로 처분한 LOT 은 재작업창고에 있어도 재검하지 못한다 (omf-all-around#528)', async () => {
+    const lot = await rejectedInRework();
+    await decide(lot.lotId, 'SCRAP', 25);
+    expect((await look(lot.lotNo)).blockedCode).toBe('LOT_DEFECTIVE');
+  });
+
+  it('보류 LOT 은 재작업창고에서 재검하고, 거기서 불합격해도 다시 재검한다 (omf-all-around#528)', async () => {
+    const lot = await makeLot();
+    await judge(lot.lotId, 'HELD').expect(201);
+    await prisma.inventory_balance.updateMany({
+      where: { lot_id: BigInt(lot.lotId) }, data: { warehouse_id: f.ids.rework, location_id: f.ids.locRework },
+    });
+
+    expect((await requestOf(lot.lotId)).blocked).toBeUndefined();
+    expect((await judge(lot.lotId, 'REJECTED').expect(201)).body).toMatchObject({ round: 2, lotStatusCode: 'DEFECTIVE' });
+    expect((await requestOf(lot.lotId)).blocked).toBeUndefined();
+    expect((await judge(lot.lotId, 'ACCEPTED').expect(201)).body).toMatchObject({ round: 3, lotStatusCode: 'NORMAL' });
+  });
+
   it('재작업 W/O 를 나눠 발행하면 모두 채워야 하고, 처분이 남아 있으면 아직이다', async () => {
     const lot = await rejectedInDefect();
     await decide(lot.lotId, 'REWORK', 15);
