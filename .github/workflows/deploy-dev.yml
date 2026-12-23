@@ -16,20 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Inspect
-        if: inputs.image_tag == 'logs'
+        if: inputs.image_tag == 'poprel'
         shell: bash
         run: |
           set -euo pipefail
           cd /opt/services/omf-mes-server
           C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
-          S=2026-12-23T06:09:00Z; U=2026-12-23T06:16:00Z
-          echo "== 켜진 쪽"; cat proxy/active/* 2>/dev/null || true
-          for svc in api-blue api-green; do
-            echo "== $svc 느린 요청 · 오류"
-            $C logs --no-color --no-log-prefix --since $S --until $U $svc 2>/dev/null | grep -E '"http_slow"|"level":"(error|warn)"|ERROR|WARN|Error' | sed -E 's/("(authorization|cookie|token|password)"[^,}]*)/"\2":"<생략>"/Ig' | cut -c1-600 || true
-            echo "== $svc 1분 요약(합계 시간 큰 경로)"
-            $C logs --no-color --no-log-prefix --since $S --until $U $svc 2>/dev/null | grep '"http_minute"' | cut -c1-400 || true
-          done
-          echo "== postgres"
-          $C logs --no-color --no-log-prefix --since $S --until $U postgres 2>/dev/null | cut -c1-400 | tail -80 || true
-          echo "== 장비 부하 지금"; uptime; free -m | head -2
+          A=$(cat proxy/active/* 2>/dev/null | grep -oE 'api-(blue|green)' | head -1); echo "== 켜진 쪽 $A"
+          echo "== POP 판 보관함"; $C exec -T $A sh -c 'ls -la "$POP_RELEASE_STORAGE_ROOT"; echo; echo "-- latest.json"; cat "$POP_RELEASE_STORAGE_ROOT/latest.json" 2>&1 || true' || true
+          echo; echo "== PDA 판 보관함(비교)"; $C exec -T $A sh -c 'ls -la /var/lib/omf-mes/mobile-releases 2>&1 | head -8' || true
+          echo "== 오늘 POP 판 문의 기록(1분 요약)"
+          $C logs --no-color --no-log-prefix --since 2026-12-23T00:00:00Z $A 2>/dev/null | grep '"http_minute"' | grep 'pop-releases' | cut -c1-300 | tail -15 || true
