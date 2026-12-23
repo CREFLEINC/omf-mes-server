@@ -25,6 +25,8 @@ export const TERMINAL_MATERIAL_LOT_OPERATIONS: Readonly<Record<string, readonly 
   'GET /logistics/material-lots/lookup': ['POP'],
   // 분할 LOT 라벨 목록(P-01-02 · 피처 008) — 공장 범위는 GET 규칙(질의 plantId = 단말 공장) 그대로다.
   'GET /logistics/split-material-lots': ['POP'],
+  // 묶음 라벨 목록(P-01-02 · 사용자 결정 2026-12-23) — 같은 화면, 같은 범위다.
+  'GET /logistics/goods-issue-bundles': ['POP'],
   // 직접 등록 LOT 라벨 목록(omf-all-around#376) — 공장 범위(GET 규칙). 창고가 지정된 단말은 자기 창고만(사용자 결정 2026-12-15).
   'GET /inventory/stock-direct-registration-lots': ['POP'],
   'GET /mdm/supplier-item-defaults': ['POP'],

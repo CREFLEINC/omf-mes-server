@@ -46,6 +46,8 @@ import { AsnQueryService } from './asn/asn-query.service';
 import { DocumentProgressModule } from './document-progress/document-progress.module';
 import { ProductLotSplitModule } from './product-lot-split/product-lot-split.module';
 import { GoodsIssueController } from './goods-issue/goods-issue.controller';
+import { GoodsIssueBundleController } from './goods-issue-bundle/goods-issue-bundle.controller';
+import { GoodsIssueBundleQueryService } from './goods-issue-bundle/goods-issue-bundle-query.service';
 import { SplitMaterialLotController } from './split-material-lot/split-material-lot.controller';
 import { SplitMaterialLotQueryService } from './split-material-lot/split-material-lot-query.service';
 import { GoodsIssueQueryService } from './goods-issue/goods-issue-query.service';
@@ -192,6 +194,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     InboundLotController,
     GoodsIssueController,
     SplitMaterialLotController,
+    GoodsIssueBundleController,
     ReplenishmentItemController,
     ReplenishmentRunController,
     ReplenishmentArrivalController,
@@ -319,6 +322,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     PutawayPendingNotifier,
     GoodsIssueQueryService,
     SplitMaterialLotQueryService,
+    GoodsIssueBundleQueryService,
     GoodsIssueService,
     GoodsIssueUpdateService,
     GoodsReceiptService,

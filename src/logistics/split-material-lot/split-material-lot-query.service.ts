@@ -187,6 +187,18 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
 }
 
 /**
+ * 묶음 라벨로 대신하는 분할 줄(사용자 결정 2026-12-23) — 묶음으로 나간 LOT 은 제 라벨을 찍지 않아 목록에 두지 않는다.
+ * 출고 취소·되돌림으로 보낸 창고에 다시 있거나 반납된 LOT 은 묶음을 벗어났으니 제 라벨이 필요하다.
+ */
+const COVERED_BY_BUNDLE_LABEL = Prisma.sql`(l.row_kind = 'SPLIT' AND (l.issue_count IS NULL OR l.last_outcome IS NOT DISTINCT FROM ${FAILED})
+  AND EXISTS (
+    SELECT 1 FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+     WHERE gil.lot_id = l.lot_id AND gi.bundled AND ${ISSUED_OUT_SQL}
+       AND NOT EXISTS (SELECT 1 FROM inventory.inventory_balance b
+                        WHERE b.lot_id = l.lot_id AND b.warehouse_id = gi.source_warehouse_id AND b.on_hand_qty > 0))
+  AND NOT EXISTS (SELECT 1 FROM production.material_return_line r WHERE r.lot_id = l.lot_id))`;
+
+/**
  * P-01-02 줄 — LOT 하나에 한 줄.
  * - 분할(`SPLIT`): 원천 `GOODS_ISSUE_SPLIT` LOT · 피킹 때 나눈 소포장(`PICKING_SPLIT` · 출고 전부터 · 되돌린 것은 빼고). 미발행 = 발행 기록 없음 또는 마지막 인쇄 실패.
  * - 남은 원래(`REMAINING_PARENT` · #407): 부분 출고로 직속 분할 자식이 난 LOT 중 **첫 라벨이 마지막 분할보다 앞선 것**
@@ -309,17 +321,17 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
       LEFT JOIN mdm.location lloc ON lloc.location_id = label_at.location_id
       LEFT JOIN mdm.location loc ON gi.destination_type_code = 'LOCATION' AND loc.location_id = gi.destination_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = loc.warehouse_id
-     WHERE l.row_kind IS NOT NULL${narrowed}`;
+     WHERE l.row_kind IS NOT NULL AND NOT ${COVERED_BY_BUNDLE_LABEL}${narrowed}`;
 }
 
-function labelState(value: string | undefined): LabelState {
+export function labelState(value: string | undefined): LabelState {
   if (value === undefined) return 'UNPRINTED';
   if ((LABEL_STATES as readonly string[]).includes(value)) return value as LabelState;
   throw new ContractException(HttpStatus.BAD_REQUEST, [field('labelState', ERROR_CODE.INVALID, 'UNPRINTED·PRINTED 중 하나입니다.')]);
 }
 
 /** 「찍음」의 출고일 폭 — UTC 하루 경계(출고 목록 `issuedAtWhere` 와 같다). 기본은 오늘까지 최근 7일이다. */
-function issuedWindow(from: string | undefined, to: string | undefined, now: Date): Prisma.Sql {
+export function issuedWindow(from: string | undefined, to: string | undefined, now: Date): Prisma.Sql {
   const end = to === undefined ? startOfUtcDay(now) : new Date(`${to}T00:00:00.000Z`);
   end.setUTCDate(end.getUTCDate() + 1);
   const start = from === undefined ? new Date(end.getTime() - PRINTED_DEFAULT_DAYS * 86_400_000) : new Date(`${from}T00:00:00.000Z`);
