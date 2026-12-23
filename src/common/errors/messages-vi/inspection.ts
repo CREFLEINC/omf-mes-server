@@ -35,7 +35,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '제품 창고에 이 LOT 의 재고가 없습니다.': 'Kho thành phẩm không có tồn kho của LOT này.',
   '이 품목의 OQC 검사기준이 없거나 여러 개입니다.': 'Mặt hàng này không có tiêu chuẩn kiểm tra OQC hoặc có nhiều tiêu chuẩn.',
   '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.': 'Đánh giá gần nhất là Tạm giữ hoặc Không đạt. Hãy chọn lý do kiểm tra lại.',
-  '생산 창고 OQC 가 불합격·보류인 LOT 은 불량창고로만 옮길 수 있습니다. ({0})': 'LOT Không đạt hoặc Tạm giữ ở OQC kho sản xuất chỉ chuyển được vào kho hàng lỗi. ({0})',
+  '생산 창고 OQC 불합격 LOT 은 불량창고·재작업창고로만, 보류 LOT 은 불량창고로만 옮길 수 있습니다. ({0})': 'LOT Không đạt ở OQC kho sản xuất chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại, LOT Tạm giữ chỉ chuyển được vào kho hàng lỗi. ({0})',
   '이 OQC 검사기준의 항목이 아닙니다.': 'Không phải hạng mục của tiêu chuẩn kiểm tra OQC này.',
 
   // 불량 내역 · 불합격 사유

@@ -8735,7 +8735,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. 근거: M-01-10 §5-6",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. 근거: M-01-10 §5-6",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -22047,7 +22047,7 @@
      },
      "message": {
       "type": "string",
-      "example": "생산 창고 OQC 가 불합격·보류인 LOT 은 불량창고로만 옮길 수 있습니다. (P00000120261216000012)",
+      "example": "생산 창고 OQC 불합격 LOT 은 불량창고·재작업창고로만, 보류 LOT 은 불량창고로만 옮길 수 있습니다. (P00000120261216000012)",
       "description": "요청의 Accept-Language 첫 언어가 vi 이고 그 문장의 번역이 있으면 베트남어로, 아니면 한국어로 답한다(사용자 결정 2026-12-10)"
      },
      "code": {

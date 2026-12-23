@@ -224,9 +224,9 @@ const SEED: CodeGroupSeed[] = [
      * 제품 불량창고가 모두 성립하는데 유형 칸이 하나뿐이라 유형에 두면 둘 중 하나를 버려야
      * 한다(DR-012 3-C). 유형에도 남기면 같은 뜻이 두 곳에 표현돼 축 섞임이 재발한다.
      *
-     * REWORK는 설계 전체에서 '작업지시 유형' 값이고 재작업 *창고*라는 개념이 화면·계약·
-     * 결정서 어디에도 없다. is_defect로 옮기면 폐기요청 화면(W-01-06)의 불량창고 선택이
-     * 오염된다 — 그래서 옮기지 않고 내린다.
+     * REWORK(재작업창고)는 내렸다가 2026-12-23 다시 세웠다 — OQC 불합격 LOT 을 받는 창고다(omf-all-around#523 · 사용자 결정).
+     * is_defect로 두면 폐기요청 화면(W-01-06)의 불량창고 선택이 오염되므로 유형으로 가른다.
+     * 마이그레이션 `20261223120000_rework_warehouse_type` 도 같은 값을 세운다.
      *
      * SPARE_PART는 신설이다. goods_issue.source_warehouse_id가 NOT NULL로 mdm.warehouse를
      * 가리키므로 예비품 창고도 창고 마스터의 한 행이다 — mdm.spare_part는 *부품 품목*
@@ -249,8 +249,9 @@ const SEED: CodeGroupSeed[] = [
       { code: 'PRODUCTION', codeName: '생산창고', order: 50 },
       // 재공창고 — 실적이 생산 LOT 재고를 잡는 자리(사용자 결정 2026-12-08 · 마이그레이션 `20261208190000_in_process_warehouse_type`).
       { code: 'IN_PROCESS', codeName: '재공창고', order: 60 },
+      { code: 'REWORK', codeName: '재작업창고', order: 70 },
     ],
-    retired: ['SEMI', 'MDSE', 'DEFECT', 'REWORK', 'SEMI_FINISHED', 'MERCHANDISE'],
+    retired: ['SEMI', 'MDSE', 'DEFECT', 'SEMI_FINISHED', 'MERCHANDISE'],
   },
   {
     // BOM·Routing·검사기준은 개정(Rev) 단위로 살아 있다 — 상태축이 곧 개정 수명주기다.
