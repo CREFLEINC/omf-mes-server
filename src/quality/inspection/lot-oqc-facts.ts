@@ -47,6 +47,7 @@ async function preReceiptQtyOf(db: Prisma.TransactionClient, lotId: bigint, lotT
 /**
  * 그 공장 제품 창고(불량창고 제외)의 LOT 재고 — 창고마다 합. 영업·생산 창고를 가르는 값이 없어 제품 창고를 모두 본다.
  * ⭐ 보류 LOT 과 재작업을 마친 LOT 은 불량창고 재고도 센다(사용자 결정 2026-12-17) — 둘 다 불량창고로만 옮길 수 있어, 거기서 다시 검사하지 못하면 나올 길이 없다.
+ *    재작업창고(omf-all-around#523) 재고도 같은 이유로 함께 센다.
  */
 function inspectableStocks(db: Pick<Prisma.TransactionClient, '$queryRaw'>, plantId: bigint, lotId: bigint, withDefect: boolean) {
   return db.$queryRaw<{ warehouse_id: bigint; warehouse_code: string; warehouse_name: string; qty: Prisma.Decimal }[]>`
@@ -54,7 +55,7 @@ function inspectableStocks(db: Pick<Prisma.TransactionClient, '$queryRaw'>, plan
       FROM inventory.inventory_balance b
       JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
      WHERE b.lot_id = ${lotId} AND b.plant_id = ${plantId} AND b.on_hand_qty > 0 AND b.inventory_status_code <> 'IN_TRANSIT'
-       AND ((w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect) OR (${withDefect} AND w.is_defect))
+       AND ((w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect) OR (${withDefect} AND (w.is_defect OR w.warehouse_type_code = 'REWORK')))
      GROUP BY w.warehouse_id, w.warehouse_code, w.warehouse_name
      ORDER BY w.warehouse_code`;
 }

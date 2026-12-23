@@ -26,7 +26,7 @@ export interface TerminalSession {
   plantId: bigint;
 }
 
-export type Spot = 'A' | 'B' | 'staging' | 'defect' | 'general';
+export type Spot = 'A' | 'B' | 'whole' | 'staging' | 'defect' | 'general';
 
 export interface BalanceSpec {
   at: Spot;
@@ -58,7 +58,7 @@ export class ProductLotSplitFixture {
   pda!: TerminalSession;
   readonly ids = {
     entity: 0n, unit: 0n, plant: 0n, plant2: 0n, uom: 0n, itemA: 0n, itemS: 0n, itemM: 0n,
-    fg: 0n, defect: 0n, general: 0n, locA: 0n, locB: 0n, staging: 0n, locDefect: 0n, locGeneral: 0n,
+    fg: 0n, whole: 0n, defect: 0n, general: 0n, locA: 0n, locB: 0n, locWhole: 0n, staging: 0n, locDefect: 0n, locGeneral: 0n,
     process: 0n, operation: 0n, line: 0n, userId: 0n,
   };
 
@@ -116,6 +116,9 @@ export class ProductLotSplitFixture {
     this.ids.locB = await location(this.ids.fg, 'A02');
     this.ids.locDefect = await location(this.ids.defect, 'D01');
     this.ids.locGeneral = await location(this.ids.general, 'G01');
+    // 위치를 나누지 않은 제품 창고 — 재고 자리가 「창고 전체」 하나다(omf-all-around#523).
+    this.ids.whole = await warehouse('WHL', 'PRODUCT', false);
+    this.ids.locWhole = (await p.location.findFirstOrThrow({ where: { warehouse_id: this.ids.whole, system_role_code: 'WAREHOUSE_WHOLE' } })).location_id;
     // 적치 대기 자리 — 창고를 만들 때 트리거(`mdm.create_system_locations`)가 세운다.
     this.ids.staging = (await p.location.findFirstOrThrow({ where: { warehouse_id: this.ids.fg, system_role_code: 'PUTAWAY_STAGING' } })).location_id;
 
@@ -242,7 +245,7 @@ export class ProductLotSplitFixture {
   async balance(lotId: bigint, itemId: bigint, balance: BalanceSpec): Promise<void> {
     const where: Record<Spot, [bigint, bigint]> = {
       A: [this.ids.fg, this.ids.locA], B: [this.ids.fg, this.ids.locB], staging: [this.ids.fg, this.ids.staging],
-      defect: [this.ids.defect, this.ids.locDefect], general: [this.ids.general, this.ids.locGeneral],
+      whole: [this.ids.whole, this.ids.locWhole], defect: [this.ids.defect, this.ids.locDefect], general: [this.ids.general, this.ids.locGeneral],
     };
     const [warehouseId, locationId] = where[balance.at];
     await this.prisma.inventory_balance.create({ data: {
@@ -255,7 +258,7 @@ export class ProductLotSplitFixture {
   }
 
   locationOf(spot: Spot): number {
-    return Number({ A: this.ids.locA, B: this.ids.locB, staging: this.ids.staging, defect: this.ids.locDefect, general: this.ids.locGeneral }[spot]);
+    return Number({ A: this.ids.locA, B: this.ids.locB, whole: this.ids.locWhole, staging: this.ids.staging, defect: this.ids.locDefect, general: this.ids.locGeneral }[spot]);
   }
 
   asTerminal(test: request.Test, session: TerminalSession): request.Test {
