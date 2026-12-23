@@ -7258,13 +7258,21 @@
          "required": [
           "items",
           "pendingIssues",
-          "requirements"
+          "requirements",
+          "inboundGroups"
          ],
          "properties": {
           "items": {
            "type": "array",
            "items": {
             "$ref": "#/components/schemas/IssuedLotRow"
+           }
+          },
+          "inboundGroups": {
+           "type": "array",
+           "description": "입하 묶음별 남은 자재(사용자 결정 2026-12-23) — POP 투입 화면이 봉지 번호 대신 보인다. 이 W/O 가 가진 안 쓴 LOT 과 같은 공장 생산 창고의 정상·가용 재고를 입하 LOT 으로 묶는다(분할 LOT 은 원래 입하 LOT · 직접 등록한 재고는 등록일). 품목은 W/O 소요 순이고, 품목 안에서는 먼저 쓸 순서다(입하일 순 · 유효기한 관리 품목은 유효기한이 먼저). 없으면 []",
+           "items": {
+            "$ref": "#/components/schemas/InboundGroupRow"
            }
           },
           "pendingIssues": {
@@ -10419,13 +10427,98 @@
     ],
     "x-internal-note": "이 셋이 R39 오투입 판정의 3축이다(✓확정 2026-07-14 문답 #5·#6 · P-02-03 §5-3). omf-mes#252 가 같은 스키마에서 workerId·terminalId 를 서버 파생으로 정리하고 consumptionTypeCode 에 「보내지 않는다」를 적었을 때 이 셋은 손대지 않아 주체가 비어 있었다. 같은 POST 의 오퍼레이션 description 이 이미 「오투입 판정이 서버에서 일어난다 — 화면만으로 막지 않는다」를 적고 있고, 이 세 칸의 «채움 주체»는 그 문장의 미완성 절반이다. 화면이 채운다면 P-02-03 이 자재 명세(WorkOrder 에 bomId 가 없어 productionPlanId 3홉)와 수령 라인을 따로 읽어야 하므로 서버 파생이 더 싸다."
    },
+   "InboundGroupRow": {
+    "type": "object",
+    "description": "입하 묶음 한 줄",
+    "required": [
+     "itemId",
+     "receivedDate",
+     "remainingQty",
+     "uomCode",
+     "lotCount"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "receivedDate": {
+      "type": "string",
+      "format": "date",
+      "description": "입하 LOT 의 입하일. 직접 등록한 재고는 처음 등록한 LOT 의 등록일(공장 현지 날짜)"
+     },
+     "inboundLotNo": {
+      "type": "string",
+      "description": "입하 LOT 번호. 직접 등록한 재고는 키가 없다"
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "이 묶음에 남은 양(LOT 재고 단위)"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "expiryDate": {
+      "type": "string",
+      "format": "date",
+      "description": "유효기한 관리 품목만"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "이 묶음의 봉지(LOT) 수"
+     }
+    }
+   },
+   "EarlierStock": {
+    "type": "object",
+    "description": "먼저 쓸 입하 묶음 중 가장 이른 것",
+    "required": [
+     "receivedDate",
+     "remainingQty",
+     "uomCode"
+    ],
+    "properties": {
+     "receivedDate": {
+      "type": "string",
+      "format": "date",
+      "description": "입하 LOT 의 입하일. 직접 등록한 재고는 처음 등록한 LOT 의 등록일(공장 현지 날짜)"
+     },
+     "inboundLotNo": {
+      "type": "string",
+      "description": "입하 LOT 번호. 직접 등록한 재고는 키가 없다"
+     },
+     "expiryDate": {
+      "type": "string",
+      "format": "date",
+      "description": "유효기한 관리 품목만 — 이때는 유효기한이 이른 묶음이라 입하일은 더 늦을 수 있다"
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "이 묶음에 남은 양(LOT 재고 단위)"
+     },
+     "uomCode": {
+      "type": "string"
+     }
+    }
+   },
    "InputCheckResult": {
     "type": "object",
-    "description": "투입 미리 판정 결과. accepted 가 false 일 때만 code·field·message 가 있다.",
+    "description": "투입 미리 판정 결과. accepted 가 false 일 때만 code·field·message 가 있다. earlierStock 은 accepted 가 true 인 자재 LOT 에서, 스캔한 LOT 보다 먼저 쓸 입하 묶음이 남아 있을 때만 있다 — 막지 않고 안내만 한다(사용자 결정 2026-12-23).",
     "required": [
      "accepted"
     ],
     "properties": {
+     "remainingQty": {
+      "type": "number",
+      "description": "투입하면 이 W/O 가 갖게 되는 그 LOT 의 양(LOT 재고 단위) — 화면이 투입 수량을 미리 채운다. accepted 가 true 인 자재 LOT 에만 있다. 이미 이 W/O 가 가진 LOT 은 issued-lots 의 remainingQty 와 같고, 생산 창고나 다른 W/O 에서 가져올 LOT 은 가져올 양이다. 추적 시스템 연동 W/O 로 출고되지 않은 LOT 은 없다"
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "remainingQty 의 단위. remainingQty 와 함께 있다"
+     },
+     "earlierStock": {
+      "$ref": "#/components/schemas/EarlierStock"
+     },
      "accepted": {
       "type": "boolean",
       "description": "투입 등록이 받을 LOT 인가(수량·단위는 보지 않는다)"

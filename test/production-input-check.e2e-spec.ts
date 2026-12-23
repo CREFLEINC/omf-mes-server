@@ -57,7 +57,7 @@ describe('투입 미리 판정 (e2e)', () => {
     const before = await consumptions(workOrderId);
     const { body } = await check(workOrderId, lot.lotId).expect(200);
     expect(validate(body)).toBe(true);
-    expect(body).toEqual({ accepted: true });
+    expect(body).toMatchObject({ accepted: true });
     expect(await consumptions(workOrderId)).toBe(before);
     await fx.wip.consumeOnly(workOrderId, lot, 1, AT(5)).expect(201);
   }
@@ -147,7 +147,7 @@ describe('투입 미리 판정 (e2e)', () => {
     const path = `/api/production/work-orders/${workOrderId}/input-check`;
     const input = await fx.pop(`I-${fx.wip.next()}`, { can_input_material: true });
     const asInput = (query: Record<string, number>) => fx.asPop(fx.http().get(path).query(query), input);
-    expect((await asInput({ lotId: Number(lot.lotId) }).expect(200)).body).toEqual({ accepted: true });
+    expect((await asInput({ lotId: Number(lot.lotId) }).expect(200)).body).toMatchObject({ accepted: true, remainingQty: 10 });
     await asInput({}).expect(400);
 
     const start = await fx.pop(`S-${fx.wip.next()}`, { can_start_work: true, can_input_material: false });
