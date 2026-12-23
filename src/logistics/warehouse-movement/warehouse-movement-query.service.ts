@@ -1,13 +1,10 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { weeklyWorkingDays } from '../../app/policy/working-days';
-import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PageMeta, pageRequest, pagedResponse } from '../../common/pagination';
 import { firstOnTimeDate, lateWorkingDays } from '../../core/calendar/issue-work-date';
-import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MovementRange, movementLines } from './movement-lines';
+import { assertMovementRange, MovementRange, movementCalendar, movementLines } from './movement-lines';
 import { MovementStock, movementStock } from './movement-stock';
 
 export interface MovementQuery extends MovementRange {
@@ -20,7 +17,6 @@ export interface MovementQuery extends MovementRange {
 /** 나쁜 것부터 — 여럿에 걸리면 앞의 것이다(계약 `WarehouseMovementItem.resultCode`). */
 const RESULT_CODES = ['QTY_DIFFERENCE', 'RECEIPT_LATE', 'RETURN_LATE', 'IN_TRANSIT', 'MATCHED'] as const;
 type ResultCode = (typeof RESULT_CODES)[number];
-const MAX_DAYS = 92;
 
 interface ItemRow {
   item_id: bigint;
@@ -61,11 +57,11 @@ interface DocumentRow {
   receipt_id: bigint | null;
   receipt_version_no: number | null;
   open_difference_qty: Prisma.Decimal;
-  left_qty: Prisma.Decimal;
-  lost_qty: Prisma.Decimal | null;
   reason_name: string | null;
   approval_pending: boolean | null;
   version_no: number;
+  status_code: MovementDocument['statusCode'];
+  late: boolean;
 }
 
 /** 계약 `WarehouseMovementDocument`. 운반 단위는 품목 운반 단위(C 묶음)가 생기면 싣는다. */
@@ -95,7 +91,7 @@ export class WarehouseMovementQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(query: MovementQuery): Promise<{ items: MovementItem[]; page: PageMeta; resultCounts: Record<ResultCode, number> }> {
-    assertRange(query);
+    assertMovementRange(query);
     const page = pageRequest(query);
     const items = await this.items(query);
     const picked = query.resultCode === undefined ? Prisma.sql`TRUE` : Prisma.sql`m.result_code = ${query.resultCode}`;
@@ -116,10 +112,10 @@ export class WarehouseMovementQueryService {
 
   /** 품목 한 줄 · 생산 창고 재고 흐름 · 전표 줄(보낸 업무일 · 전표 번호 순). */
   async detail(itemId: number, query: MovementRange): Promise<{ item: MovementItem; stock: MovementStock; documents: MovementDocument[] }> {
-    assertRange(query);
+    assertMovementRange(query);
     const item = await this.prisma.item.findUnique({ where: { item_id: itemId }, select: { item_code: true, item_name: true, uom: { select: { uom_code: true } } } });
     if (item === null) throw new NotFoundException('없는 품목입니다.');
-    const calendar = await this.calendarOf(query.plantId);
+    const calendar = await movementCalendar(this.prisma, query.plantId);
     const lateBefore = firstOnTimeDate(calendar.today, calendar.days);
     const [[row], stock, documents] = await Promise.all([
       this.prisma.$queryRaw<ItemRow[]>`${this.itemsSql({ ...query, itemId }, lateBefore)} SELECT m.* FROM items m`,
@@ -139,13 +135,13 @@ export class WarehouseMovementQueryService {
     return {
       item: row === undefined ? empty : itemOf(row),
       stock,
-      documents: documents.map((line) => documentOf(line, lateBefore, (sent) => lateWorkingDays(sent, calendar.today, calendar.days))),
+      documents: documents.map((line) => documentOf(line, (sent) => lateWorkingDays(sent, calendar.today, calendar.days))),
     };
   }
 
   /** 품목마다 한 줄 — 결과는 줄들의 차이 · 지연 · 이동 중으로 정한다. */
   private async items(query: MovementQuery): Promise<Prisma.Sql> {
-    const calendar = await this.calendarOf(query.plantId);
+    const calendar = await movementCalendar(this.prisma, query.plantId);
     return this.itemsSql(query, firstOnTimeDate(calendar.today, calendar.days));
   }
 
@@ -171,23 +167,6 @@ export class WarehouseMovementQueryService {
        GROUP BY i.item_id, i.item_code, i.item_name, u.uom_code
     )`;
   }
-
-  /** 공장 현지 오늘 · 주간 근무일 — 지연을 센다. */
-  private async calendarOf(plantId: number): Promise<{ today: string; days: 5 | 6 }> {
-    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
-    if (plant === null) throw new ContractException(HttpStatus.BAD_REQUEST, [field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.')]);
-    const today = localDate(new Date(), plant.timezone_code);
-    return { today, days: await weeklyWorkingDays(this.prisma, BigInt(plantId), today) };
-  }
-}
-
-function assertRange(query: MovementRange): void {
-  const span = (Date.parse(`${query.dateTo}T00:00:00Z`) - Date.parse(`${query.dateFrom}T00:00:00Z`)) / 86_400_000;
-  if (span < 0 || span >= MAX_DAYS) {
-    throw new ContractException(HttpStatus.BAD_REQUEST, [
-      field('dateTo', ERROR_CODE.RANGE, `기간은 시작일보다 뒤여야 하고 ${MAX_DAYS}일을 넘을 수 없습니다.`),
-    ]);
-  }
 }
 
 function itemOf(row: ItemRow): MovementItem {
@@ -206,15 +185,9 @@ function itemOf(row: ItemRow): MovementItem {
   };
 }
 
-/** 받기 전 — 남은 양이 있으면 이동 중 · 지연, 없으면(다 처리함) 분실이 있으면 차이. 받은 뒤 — 남은 양이나 분실이 있으면 차이. */
-function documentOf(row: DocumentRow, lateBefore: string, lateDays: (sent: string) => number): MovementDocument {
+/** 상태는 `movementLines` 의 줄 상태다. */
+function documentOf(row: DocumentRow, lateDays: (sent: string) => number): MovementDocument {
   const sent = row.business_date.toISOString().slice(0, 10);
-  const left = new Prisma.Decimal(row.left_qty).gt(0);
-  const lost = new Prisma.Decimal(row.lost_qty ?? 0).gt(0);
-  const late = row.received_qty === null && left && sent < lateBefore;
-  const statusCode: MovementDocument['statusCode'] = row.received_qty === null && left
-    ? late ? 'LATE' : 'IN_TRANSIT'
-    : left || lost ? 'DIFFERENCE' : 'RECEIVED';
   return {
     documentTypeCode: row.document_type_code,
     documentLineId: Number(row.document_line_id),
@@ -229,8 +202,8 @@ function documentOf(row: DocumentRow, lateBefore: string, lateDays: (sent: strin
     shopfloorReceiptVersionNo: row.receipt_version_no,
     openDifferenceQty: Number(row.open_difference_qty),
     differenceReasonName: row.reason_name,
-    statusCode,
-    lateDays: late ? lateDays(sent) : 0,
+    statusCode: row.status_code,
+    lateDays: row.late ? lateDays(sent) : 0,
     approvalPending: row.approval_pending === true,
     versionNo: row.version_no,
   };

@@ -58,6 +58,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 창고 간 수불 확인(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다.
   'GET /logistics/warehouse-movements': ['W-02-12'],
   'GET /logistics/warehouse-movements/{itemId}': ['W-02-12'],
+  'GET /logistics/warehouse-movement-documents': ['W-02-12'],
   // W/O별 자재 준비(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다. 요청은 보충 요청을 만든다.
   'GET /logistics/material-readiness/work-orders': ['W-02-12'],
   'GET /logistics/material-readiness/items': ['W-02-12'],
