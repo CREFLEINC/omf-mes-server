@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { PUTAWAY_STAGING, WAREHOUSE_WHOLE } from '../../common/master/system-location';
+import { PUTAWAY_STAGING } from '../../common/master/system-location';
 import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
 
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
@@ -112,10 +112,13 @@ export function lotBlocked(lot: SplitLotFacts): SplitBlock | null {
   return null;
 }
 
-/** 위치 단위 막힘(R-8 ⑥~⑧). 불량 창고·전체 위치·제품 창고 밖은 같은 사유다. */
+/**
+ * 위치 단위 막힘(R-8 ⑥~⑧). 불량 창고·제품 창고 밖은 같은 사유다.
+ * 「창고 전체」 위치는 막지 않는다 — 위치를 나누지 않은 제품 창고는 재고가 모두 거기 있다(omf-all-around#523).
+ */
 export function locationBlocked(location: SplitLocationFacts): SplitBlock | null {
   if (location.system_role_code === PUTAWAY_STAGING || location.open_putaway) return { code: SPLIT_BLOCK.PUTAWAY_PENDING, detail: null };
-  if (location.warehouse_type_code !== 'PRODUCT' || location.is_defect || location.system_role_code === WAREHOUSE_WHOLE) {
+  if (location.warehouse_type_code !== 'PRODUCT' || location.is_defect) {
     return { code: SPLIT_BLOCK.NOT_PRODUCT_WAREHOUSE, detail: null };
   }
   if (location.kinds > 1) return { code: SPLIT_BLOCK.MIXED_STOCK_STATUS, detail: null };

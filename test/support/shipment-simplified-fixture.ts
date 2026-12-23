@@ -63,7 +63,7 @@ export class ShipmentSimplifiedFixture {
   foreignPda!: TerminalSession;
   readonly ids = {
     entity: 0n, unit: 0n, plant: 0n, plant2: 0n, uom: 0n, itemA: 0n, itemB: 0n, customer: 0n, shipTo: 0n,
-    wh1: 0n, wh2: 0n, defect: 0n, loc1a: 0n, loc1b: 0n, loc2: 0n, locDefect: 0n, staging1: 0n, userId: 0n,
+    wh1: 0n, wh2: 0n, defect: 0n, rework: 0n, loc1a: 0n, loc1b: 0n, loc2: 0n, locDefect: 0n, locRework: 0n, staging1: 0n, userId: 0n,
     workOrder: 0n, routingOperation: 0n,
   };
 
@@ -99,16 +99,17 @@ export class ShipmentSimplifiedFixture {
     this.ids.plant = await plant('P1');
     this.ids.plant2 = await plant('P2');
 
-    const warehouse = async (code: string, isDefect: boolean) => (await ensure(
+    const warehouse = async (code: string, isDefect: boolean, type = 'PRODUCT') => (await ensure(
       () => p.warehouse.findFirst({ where: { warehouse_code: `${SS_PREFIX}-${code}` } }),
       () => p.warehouse.create({ data: {
         plant_id: this.ids.plant, business_unit_id: unit.business_unit_id, warehouse_code: `${SS_PREFIX}-${code}`,
-        warehouse_name: `출하단순화${code}`, warehouse_type_code: 'PRODUCT', management_level_code: 'LOCATION', is_defect: isDefect,
+        warehouse_name: `출하단순화${code}`, warehouse_type_code: type, management_level_code: 'LOCATION', is_defect: isDefect,
       } }),
     )).warehouse_id;
     this.ids.wh1 = await warehouse('WH1', false);
     this.ids.wh2 = await warehouse('WH2', false);
     this.ids.defect = await warehouse('DEF', true);
+    this.ids.rework = await warehouse('RWK', false, 'REWORK');
     const location = async (warehouseId: bigint, code: string) => (await ensure(
       () => p.location.findFirst({ where: { warehouse_id: warehouseId, location_code: `${SS_PREFIX}-${code}` } }),
       () => p.location.create({ data: { warehouse_id: warehouseId, location_code: `${SS_PREFIX}-${code}`, location_name: `출하단순화${code}`, location_type_code: 'BIN' } }),
@@ -117,6 +118,7 @@ export class ShipmentSimplifiedFixture {
     this.ids.loc1b = await location(this.ids.wh1, 'L1B');
     this.ids.loc2 = await location(this.ids.wh2, 'L2');
     this.ids.locDefect = await location(this.ids.defect, 'LD');
+    this.ids.locRework = await location(this.ids.rework, 'LR');
     // 적치 대기 자리 — 창고를 만들 때 트리거(`mdm.create_system_locations`)가 세운다.
     this.ids.staging1 = (await p.location.findFirstOrThrow({ where: { warehouse_id: this.ids.wh1, system_role_code: 'PUTAWAY_STAGING' } })).location_id;
 
