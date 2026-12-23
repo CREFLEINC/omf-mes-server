@@ -126,7 +126,7 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     expect(await fx.onHand(own.lotId)).toBe(0);
   });
 
-  it('생산 창고 봉지 — 크기가 다르면 같은 양만 돌려놓고, 돌려놓을 봉지가 없으면 추가로 출고한다', async () => {
+  it('생산 창고 봉지 — 크기가 다르면 같은 양만 돌려놓고, 돌려놓을 봉지가 모자라면 남은 출고 요청을 채운다', async () => {
     const mine = await workOrder();
     const own = await fx.issuedLot(mine, 50, AT(0));
     const [first, second, third] = [await stocked(20), await stocked(40), await stocked(10)];
@@ -134,8 +134,9 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     expect(await held(mine)).toEqual({ [id(first)]: 20, [id(own)]: 30 });
     await scan(mine, second).expect(201);
     await scan(mine, third).expect(201);
-    expect(await held(mine)).toEqual({ [id(first)]: 20, [id(second)]: 40, [id(third)]: 10 });
-    expect(await fx.onHand(own.lotId)).toBe(50);
+    // 40 은 맞바꿀 30 으로 모자라 남은 요청(100)에서 빠지고, 10 은 다시 맞바꾼다.
+    expect(await held(mine)).toEqual({ [id(own)]: 20, [id(first)]: 20, [id(second)]: 40, [id(third)]: 10 });
+    expect(await fx.onHand(own.lotId)).toBe(30);
   });
 
   it('같은 멱등 키로 다시 보내면 한 번만 출고한다', async () => {

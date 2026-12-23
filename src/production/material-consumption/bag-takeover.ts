@@ -4,6 +4,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES } from '../../core/picking';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { holdingsOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
+import { cancelFilledPickings, lockOpenRequests, openRequestLineFor } from './open-request-fill';
 import { AutoIssueDeps, AutoIssueNumbers, issueBag, returnSpares } from './bag-auto-issue';
 import { ADJUSTMENT_KIND, blockedLotReasons, heldQty, inputStateOf, remainingQty, returnNotReceived } from '../work-order/close-adjustment/close-adjustment-rules';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
@@ -136,6 +137,7 @@ async function spareBags(tx: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Deci
  */
 export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverInput): Promise<void> {
   const { workOrderId, bag, numbers } = input;
+  if (numbers !== null) await lockOpenRequests(tx, workOrderId);
   const candidates = await spareBags(tx, workOrderId, bag, new Prisma.Decimal(0));
   const locked = [...new Set([bag.lot_id, ...candidates.map((lot) => lot.lotId)])];
   await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${locked}::bigint[]) ORDER BY lot_id FOR NO KEY UPDATE`;
@@ -148,9 +150,14 @@ export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverIn
   // 번호는 트랜잭션 밖에서 받는다 — 그사이 봉지가 창고로 돌아왔으면 번호가 없어 다시 스캔하게 한다.
   if (numbers === null) throw refuse(BAG_MESSAGES.CHANGED, ERROR_CODE.STATE_LOCKED);
   const issue = { ...input, numbers, warehouseId: source.warehouseId };
-  const { qty, locationId } = await issueBag(tx, deps, issue);
-  // 방금 출고한 봉지는 `spareBags` 가 스캔한 봉지로 뺀다.
-  await returnSpares(tx, deps.posting, issue, await spares(qty), qty, locationId);
+  const candidatesNow = await spares(source.qty);
+  const swappable = sumOf(candidatesNow.map((lot) => remainingQty(lot.tally))).greaterThanOrEqualTo(source.qty);
+  // 맞바꿀 봉지가 모자라면 아직 안 나간 출고 요청을 채우는 것이다 — 요청에 남은 양을 넘는 만큼만 되돌린다.
+  const target = swappable ? null : await openRequestLineFor(tx, workOrderId, bag);
+  const { qty, locationId } = await issueBag(tx, deps, issue, target);
+  const back = target === null ? qty : qty.minus(target.openQty);
+  if (back.greaterThan(0)) await returnSpares(tx, deps.posting, issue, candidatesNow, back, locationId);
+  if (target !== null) await cancelFilledPickings(tx, deps.documentState, workOrderId, target.requestId, input.appUserId);
 }
 
 /** 다른 W/O 의 봉지 — 그 W/O 에서 이 W/O 로, 이 W/O 의 안 쓴 봉지를 같은 양만큼 그 W/O 로 이관한다. */

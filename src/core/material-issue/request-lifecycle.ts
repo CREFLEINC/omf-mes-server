@@ -143,17 +143,24 @@ export async function cancelCoveredPickings(
     const left = (line: (typeof lines)[number]) =>
       openQty(line.requested_qty, line.picking_line.reduce((sum, pick) => sum.plus(pick.picked_qty), ZERO)).minus(covered.get(line.material_issue_request_line_id) ?? ZERO);
     if (lines.length === 0 || lines.some((line) => left(line).gt(0))) continue;
-    const orders = await tx.picking_order.findMany({
-      where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: request.material_issue_request_id, status_code: PICKING_REGISTERED },
-      select: { picking_order_id: true, status_code: true, picking_line: { select: { picked_qty: true } } },
+    await cancelUnpickedPickings(tx, documentState, request.material_issue_request_id, appUserId);
+  }
+}
+
+/** 요청의 열린 피킹 지시 가운데 아무것도 집지 않은 것을 취소한다. */
+export async function cancelUnpickedPickings(
+  tx: Prisma.TransactionClient, documentState: DocumentStateService, requestId: bigint, appUserId: number | null,
+): Promise<void> {
+  const orders = await tx.picking_order.findMany({
+    where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: requestId, status_code: PICKING_REGISTERED },
+    select: { picking_order_id: true, status_code: true, picking_line: { select: { picked_qty: true } } },
+  });
+  for (const order of orders.filter((row) => row.picking_line.every((line) => line.picked_qty.lte(0)))) {
+    const transition = documentState.assertTransition(PICKING_STATUS, 'picking-cancel', order.status_code, HttpStatus.CONFLICT);
+    await tx.picking_order.update({
+      where: { picking_order_id: order.picking_order_id },
+      data: { status_code: transition.to, updated_by: appUserId, version_no: { increment: 1 } },
     });
-    for (const order of orders.filter((row) => row.picking_line.every((line) => line.picked_qty.lte(0)))) {
-      const transition = documentState.assertTransition(PICKING_STATUS, 'picking-cancel', order.status_code, HttpStatus.CONFLICT);
-      await tx.picking_order.update({
-        where: { picking_order_id: order.picking_order_id },
-        data: { status_code: transition.to, updated_by: appUserId, version_no: { increment: 1 } },
-      });
-    }
   }
 }
 

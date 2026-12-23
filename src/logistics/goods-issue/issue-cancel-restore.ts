@@ -104,7 +104,8 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
   } });
   const otherOpen = order.whole_lot && await tx.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: order.source_document_id, picking_order_id: { not: order.picking_order_id }, status_code: 'REGISTERED' } });
   await tx.picking_order.update({ where: { picking_order_id: order.picking_order_id }, data: {
-    ...(reopen ? { status_code: otherOpen ? 'CANCELLED' : 'REGISTERED' } : {}),
+    // 배포 전 요청은 배포가 지시서를 새로 낸다 — 여기서 열면 두 장이 된다.
+    ...(reopen ? { status_code: otherOpen || request.status_code === 'WAITING' ? 'CANCELLED' : 'REGISTERED' } : {}),
     completion_mode_code: null, completed_at: null, completed_by: null, completed_worker_id: null, completed_terminal_id: null,
     version_no: { increment: 1 }, updated_by: BigInt(userId),
   } });
