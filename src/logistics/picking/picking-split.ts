@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
-import { PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
+import { PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotsWithin } from '../../core/lot';
 import { itemPackages } from '../../core/material-issue/package-rounding';
 import { MAX_PIECES_PER_ISSUE, bagOf, bagPieces } from '../goods-issue/issue-split';
 
@@ -63,17 +63,16 @@ export async function pickIntoBags(
 
   await lockLotSplitFamilies(tx, [lot.lot_no]);
   const createdBy = input.appUserId == null ? null : BigInt(input.appUserId);
-  const bags: { lotId: bigint; qty: Prisma.Decimal }[] = [];
-  for (const qty of bagPieces(input.delta, bag.size)) {
-    const child = await splitLotWithin(tx, {
-      parentLotId: input.lotId, qty,
-      sourceTypeCode: PICKING_SPLIT_SOURCE, sourceId: input.pickingLineId,
-      sourceEventTypeCode: PICKING_LINE, sourceEventId: input.pickingLineId,
-      occurredAt: input.occurredAt, createdBy,
-      packaging: bag.uomId === null ? null : { uomId: bag.uomId, count: 1, qtyPerPackage: qty },
-    });
-    bags.push({ lotId: child.lotId, qty });
-  }
+  const pieces = bagPieces(input.delta, bag.size).map((qty) => ({
+    qty, packaging: bag.uomId === null ? null : { uomId: bag.uomId, count: 1, qtyPerPackage: qty },
+  }));
+  const children = await splitLotsWithin(tx, {
+    parentLotId: input.lotId, pieces,
+    sourceTypeCode: PICKING_SPLIT_SOURCE, sourceId: input.pickingLineId,
+    sourceEventTypeCode: PICKING_LINE, sourceEventId: input.pickingLineId,
+    occurredAt: input.occurredAt, createdBy,
+  });
+  const bags = children.map((child, index) => ({ lotId: child.lotId, qty: pieces[index].qty }));
 
   const row = input.balance;
   const at = {
