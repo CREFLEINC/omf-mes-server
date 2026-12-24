@@ -2609,6 +2609,7 @@ model process {
   process_name                                               String                 @db.VarChar(200)
   name_vi                                                    String?                @db.VarChar(200)
   process_type_code                                          String                 @db.VarChar(50)
+  material_ready_required                                    Boolean                @default(false)
   is_active                                                  Boolean                @default(true)
   created_at                                                 DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                 BigInt?
