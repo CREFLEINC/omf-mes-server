@@ -4,6 +4,7 @@ import { weeklyWorkingDays } from '../../../app/policy/working-days';
 import { toDateString } from '../../../common/master';
 import { issueWorkDate } from '../../../core/calendar/issue-work-date';
 import { DocumentStateService } from '../../../core/document-state';
+import { lockOpenPickings } from '../../../core/material-issue/picking-lock';
 import { closePickings, recordRequestAudit, requestProgress, requestTransition } from '../../../core/material-issue/request-lifecycle';
 import { localDate } from '../plan-window';
 import type { PostponeMove } from './postpone-planner';
@@ -33,6 +34,8 @@ export async function rescheduleIssueRequests(
   const workDateOf = new Map(works.map(({ work }) => [work.row.work_order_id, issueWorkDate(localDate(work.newStart as Date, timezone), days)]));
 
   const ids = [...workDateOf.keys()];
+  const open = await tx.material_issue_request.findMany({ where: { work_order_id: { in: ids }, status_code: 'REGISTERED' }, select: { material_issue_request_id: true } });
+  await lockOpenPickings(tx, open.map((row) => row.material_issue_request_id));
   await tx.$queryRaw`SELECT 1 FROM logistics.material_issue_request WHERE work_order_id = ANY(${ids}::bigint[]) ORDER BY material_issue_request_id FOR UPDATE`;
   const requests = await tx.material_issue_request.findMany({
     where: { work_order_id: { in: ids }, status_code: { in: MOVABLE } },
