@@ -24,6 +24,8 @@ export const POLICY_CODES = [
   'BACKFLUSH_WAREHOUSE',
   // 피처 017 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감. 기본 2, 0 = 끔.
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
+  // W/O 마감에서 정상으로 볼 허용 범위 % — 없으면 0(사용자 결정 2026-12-24).
+  'WORK_ORDER_CLOSE_TOLERANCE_PCT',
 ] as const;
 export type PolicyCode = (typeof POLICY_CODES)[number];
 
@@ -43,6 +45,7 @@ const VALUE_SLOT: Record<PolicyCode, 'boolean' | 'numeric' | 'text'> = {
   AUTO_ROUTING_PROCESS: 'text',
   BACKFLUSH_WAREHOUSE: 'text',
   WORK_ORDER_AUTO_FINALIZE_DAYS: 'numeric',
+  WORK_ORDER_CLOSE_TOLERANCE_PCT: 'numeric',
 };
 
 /** 통제 수준 두 코드가 함께 쓰는 값 — 계약이 셋으로 닫았다. */
@@ -53,12 +56,16 @@ const CONTROL_LEVEL_CODES: PolicyCode[] = ['PRECHECK_CONTROL_LEVEL', 'FIFO_ENFOR
 export const WEEKLY_WORKING_DAYS = [5, 6] as const;
 export type WeeklyWorkingDays = (typeof WEEKLY_WORKING_DAYS)[number];
 
+/** W/O 마감 허용 범위 % 의 상한 — 절반 넘게 덜 만든 것을 정상으로 볼 수는 없다. */
+export const CLOSE_TOLERANCE_PCT_MAX = 50;
+
 /** 자동 보충 실행 시각 — 공장 현지 `HH:MM`(00:00~23:59 · 피처 004). */
 export const RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 범위를 공장으로 못 박은 코드 — 다른 축으로 걸면 「어느 공장의 근무일인가」가 흐려진다. */
 const PLANT_ONLY_CODES: PolicyCode[] = [
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
+  'WORK_ORDER_CLOSE_TOLERANCE_PCT',
   'WEEKLY_WORKING_DAYS',
   'REPLENISHMENT_RUN_TIME',
   'REPLENISHMENT_IN_TRANSIT',
@@ -224,6 +231,9 @@ export function assertValues(code: PolicyCode, input: PolicyValues): void {
   }
   if (code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
     errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
+  }
+  if (code === 'WORK_ORDER_CLOSE_TOLERANCE_PCT' && filled.numeric !== null && !(filled.numeric >= 0 && filled.numeric <= CLOSE_TOLERANCE_PCT_MAX)) {
+    errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: `마감 허용 범위는 0~${CLOSE_TOLERANCE_PCT_MAX}% 입니다.` });
   }
   if (code === 'REPLENISHMENT_RUN_TIME' && filled.text !== null && !RUN_TIME_PATTERN.test(filled.text)) {
     errors.push({ scope: 'field', field: 'valueText', code: ERROR_CODE.RANGE, message: '실행 시각은 HH:MM(00:00~23:59)입니다.' });

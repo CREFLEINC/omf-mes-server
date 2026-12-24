@@ -2,6 +2,7 @@ import { ContractException } from '../../common/errors';
 import {
   POLICY_CODES,
   assertPolicyCode,
+  assertScope,
   assertValues,
   axisCandidates,
   scopeOf,
@@ -91,6 +92,17 @@ describe('운영 정책 규칙', () => {
         { field: 'valueNumeric', code: 'RANGE' },
       );
       expect(() => assertValues('SHOT_CONVERSION_RATIO', { valueNumeric: 0.5 })).not.toThrow();
+    });
+
+    it('마감 허용 범위는 0~50% 만 받고 공장마다 정한다', () => {
+      const code = 'WORK_ORDER_CLOSE_TOLERANCE_PCT';
+      for (const valueNumeric of [0, 2.5, 50]) expect(() => assertValues(code, { valueNumeric })).not.toThrow();
+      for (const valueNumeric of [-1, 50.1]) {
+        expect(caught(() => assertValues(code, { valueNumeric })).errors[0]).toMatchObject({ field: 'valueNumeric', code: 'RANGE' });
+      }
+      expect(() => assertScope(code, { plantId: 1 })).not.toThrow();
+      expect(caught(() => assertScope(code, {})).errors[0]).toMatchObject({ field: 'plantId', code: 'REQUIRED' });
+      expect(caught(() => assertScope(code, { plantId: 1, itemId: 2 })).errors[0]).toMatchObject({ field: 'itemId', code: 'INVALID' });
     });
 
     it('통제 수준 두 코드는 BLOCK·WARN·OFF 만 받는다', () => {
