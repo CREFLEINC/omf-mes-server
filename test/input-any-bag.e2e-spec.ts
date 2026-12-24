@@ -185,6 +185,31 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     expect(await fx.onHand(bag.lotId)).toBe(0);
   });
 
+  it('서버가 일부를 창고로 돌린 봉지도 현장 반납은 따로 센다 — 창고가 받을 때까지 최종 마감을 막고, 받은 반납은 그 W/O 에 붙는다', async () => {
+    const [mine, other] = [await workOrder(), await workOrder()];
+    const own = await fx.issuedLot(mine, 50, AT(0));
+    await scan(mine, await stocked(20), 20).expect(201);
+    expect(await fx.onHand(own.lotId)).toBe(20);
+    const adjust = (body: object) => fx.http().post(`/api/production/work-orders/${mine}/close-adjustments`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).send({ lotId: Number(own.lotId), ...body });
+    await adjust({ kind: 'TRANSFER', qty: 10, toWorkOrderId: Number(other) }).expect(201);
+    const state = async () => {
+      const { body } = await fx.preview(mine).expect(200);
+      const row = (body.lots as { lotId: number; returnedQty: number; remainingQty: number }[]).find((lot) => lot.lotId === Number(own.lotId));
+      return { waiting: body.returnNotReceivedLotNos as string[], returned: row?.returnedQty, remaining: row?.remainingQty };
+    };
+    const { lot_no: lotNo } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: own.lotId } });
+
+    // 가진 40 가운데 20 은 이미 창고로 돌아갔다 — 라인에 남은 20 보다 많이 반납할 수 없다.
+    await adjust({ kind: 'FIELD_RETURN', qty: 21 }).expect(409);
+    await adjust({ kind: 'FIELD_RETURN', qty: 5 }).expect(201);
+    expect(await state()).toEqual({ waiting: [lotNo], returned: 25, remaining: 15 });
+
+    // W/O 를 고르지 않고 받은 반납 — 이관받은 W/O 가 아니라 현장 반납을 적은 W/O 의 것이다.
+    await fx.returnLot(own.lotId, 5, AT(6)).expect(201);
+    expect(await state()).toEqual({ waiting: [], returned: 25, remaining: 15 });
+  });
+
   it('자재 창고 봉지 · 다른 출고로 피킹한 봉지 · 보류한 봉지 · 남은 것이 없는 봉지는 거절한다', async () => {
     const mine = await workOrder();
     const own = await fx.issuedLot(mine, 10, AT(0));
