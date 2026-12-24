@@ -102,6 +102,10 @@ function stub(options: StubOptions = {}) {
           lot_id, shipped: false, split: false, received: false, consumed: false, ...options.history,
         })));
       }
+      if (sql.includes('CROSS JOIN LATERAL')) {
+        order.push('oqc-judgment');
+        return Promise.resolve([]);
+      }
       const workOrderLock = sql.includes('production.work_order');
       order.push(workOrderLock ? 'lock-work-order' : 'lock-result');
       return Promise.resolve(
@@ -306,7 +310,7 @@ describe('생산 실적 정정 (POP · 마감 전)', () => {
     // 7 × 0.6 = 4.2, 7 × 0.4 = 2.8 — 정수 단위라 4·2 를 먼저 주고 남은 1 은 끝수가 큰 502 가 받는다.
     expect(harness.allocated.map((row) => [row.lot_id, Number(row.allocated_qty)])).toEqual([[501n, 4], [502n, 3]]);
     expect(harness.order).toEqual([
-      'numbering', 'transaction', 'lock-work-order', 'final-close-check', 'lock-result', 'lock-lots', 'lot-history',
+      'numbering', 'transaction', 'lock-work-order', 'final-close-check', 'lock-result', 'lock-lots', 'lot-history', 'oqc-judgment',
     ]);
   });
 

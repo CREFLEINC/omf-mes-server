@@ -129,6 +129,8 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.': 'Chỉ chọn LOT khi thêm số lượng đạt vào kết quả chưa có số lượng đạt.',
   '양품이 없던 실적에 양품을 넣으려면 배분할 생산 LOT 을 골라야 합니다(예: 양품·불량 재판정으로 불량을 양품으로 돌릴 때).':
     'Muốn thêm số lượng đạt vào kết quả chưa có số lượng đạt thì phải chọn LOT sản xuất để phân bổ (ví dụ: khi đánh giá lại đạt/lỗi và chuyển lỗi thành đạt).',
+  'OQC 불합격 LOT은 실적 수량을 고칠 수 없습니다. 재작업 뒤 다시 합격하거나 정상으로 처리된 다음 고쳐 주세요.':
+    'LOT Không đạt OQC không thể sửa số lượng kết quả. Hãy sửa sau khi LOT đạt lại sau làm lại hoặc đã được xử lý thành bình thường.',
   '이 LOT은 이미 {0}되어 수량을 정정할 수 없습니다. {1} 취소한 뒤 정정해 주세요.': 'LOT này đã được {0} nên không thể sửa số lượng. Hãy hủy {1} rồi sửa.',
   '출하': 'xuất hàng',
   '출하를': 'việc xuất hàng',

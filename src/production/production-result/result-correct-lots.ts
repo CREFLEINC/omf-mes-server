@@ -4,6 +4,8 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { countedConsumption } from '../../core/lot/counted-consumption';
+import { cancelUnjudgedLotOqcRequests } from '../../core/quality/lot-oqc-auto-request';
+import { lotOqcJudgments } from '../../quality/inspection/lot-oqc-judgment';
 
 /** 정정본이 쓸 LOT 배분 한 줄. */
 export interface PlannedAllocation {
@@ -193,6 +195,21 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
   }
 }
 
+const OQC_REJECTED_MESSAGE =
+  'OQC 불합격 LOT은 실적 수량을 고칠 수 없습니다. 재작업 뒤 다시 합격하거나 정상으로 처리된 다음 고쳐 주세요.';
+
+/**
+ * 마지막 OQC 판정이 불합격이고 아직 정상으로 돌아오지 않은 LOT 의 수량은 바꾸지 않는다 — 부적합·처분·재작업 W/O 가 그 수량으로 서 있다.
+ * LOT 을 잠근 뒤에 부른다 — 판정 저장도 LOT 을 먼저 잠가, 동시에 들어온 불합격을 놓치지 않는다.
+ */
+export async function assertNotOqcRejected(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
+  const judgments = await lotOqcJudgments(tx, lotIds);
+  const rejected = [...judgments].filter(([, last]) => last.judgmentCode === 'REJECTED').map(([lotId]) => lotId);
+  if (rejected.length === 0) return;
+  if ((await tx.lot.count({ where: { lot_id: { in: rejected }, status_code: { not: 'NORMAL' } } })) === 0) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: OQC_REJECTED_MESSAGE }]);
+}
+
 /** 수량이 바뀌는 LOT 을 잠근다 — LOT 완료(`:complete`)가 같은 LOT 을 잠그고 배분을 센다. id 오름차순. */
 export async function lockLots(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
   if (lotIds.length === 0) return;
@@ -226,6 +243,7 @@ export async function rejudgeCompletedLots(tx: Tx, lotIds: readonly bigint[], ap
       where: { lot_id: { in: reopen.map((lot) => lot.lot_id) } },
       data: { ...data, completed_at: null, completion_variance_reason_code: null },
     });
+    await cancelUnjudgedLotOqcRequests(tx, reopen.map((lot) => lot.lot_id), appUserId);
   }
   if (filled.length > 0) {
     await tx.lot.updateMany({ where: { lot_id: { in: filled.map((lot) => lot.lot_id) } }, data: { ...data, completion_variance_reason_code: null } });
