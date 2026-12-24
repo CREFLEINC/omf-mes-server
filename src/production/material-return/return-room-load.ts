@@ -7,7 +7,7 @@ import { loadResults } from '../work-order/final-close-load';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
 import { holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues } from './return-attribution';
-import { ItemRoom, RoomLot, itemReturnRoom } from './return-room';
+import { ItemRoom, RoomLot, itemReturnRoom, lotLeftAfterDiscard } from './return-room';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
@@ -27,14 +27,17 @@ export async function lockReturnRooms(db: Db, lotIds: readonly bigint[]): Promis
   await db.$queryRaw`SELECT work_order_id FROM production.work_order WHERE work_order_id = ANY(${holders}::bigint[]) ORDER BY work_order_id FOR SHARE`;
 }
 
+/** W/O 하나의 반납 여지 — 품목마다의 여지와, 버린 양(폐기·퍼지)이 있는 LOT 의 남은 양. */
+export interface ReturnRooms { items: Map<bigint, ItemRoom | null>; discardedLots: Map<bigint, Prisma.Decimal> }
+
 /**
  * W/O 하나의 품목별 반납 여지(`return-room.ts`) — 기대 사용량은 최종 마감 대조와 같은 셈(`expectedConsumption` · 실적 합),
  * LOT 재료는 W/O 출고 LOT 집계(`loadIssuedLots`), 허용 % 는 상수(`RETURN_TOLERANCE_PCT`).
  *
- * ⭐ 창고 반납은 W/O 귀속분(집계)과 그 LOT 의 «지금 가진 출고 라인» 반납 중 큰 값이다 — 최종 마감 뒤의 반납은 귀속 없음이라
+ * ⭐ 창고 반납은 W/O 귀속분(집계)에 이 W/O 가 떠안은 귀속 없음 반납을 더한다 — 최종 마감 뒤의 반납은 귀속 없음이라
  *    집계에 들지 않는데, 빼지 않으면 마감 뒤에 같은 여지로 몇 번이고 받는다.
  */
-export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readonly bigint[]): Promise<Map<bigint, ItemRoom | null>> {
+export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readonly bigint[]): Promise<ReturnRooms> {
   const wo = await db.work_order.findUniqueOrThrow({
     where: { work_order_id: workOrderId },
     select: {
@@ -54,22 +57,23 @@ export async function loadItemRooms(db: Db, workOrderId: bigint, itemIds: readon
   const latest = latestWorkOrderIssues(await issueCandidates(db, lots.map((lot) => lot.lotId)));
   const holders = [...new Set([...latest.values()].flatMap((issue) => holdingsOf(issue).map((h) => h.workOrderId)))];
   const finalized = await finalizedWorkOrderIds(db, holders);
-  // 이 W/O 가 그 LOT 을 지금 가졌으면 그 출고 라인의 이 W/O 귀속 반납 + 최종 마감이면 이 W/O 가 떠안은 귀속 없음 반납
-  // (마감 W/O 가 둘이어도 `holdingCaps` 순서로 나눠 한 번만 센다).
-  const held = (lotId: bigint) => {
+  // 마감 W/O 가 둘이어도 `holdingCaps` 순서로 나눠 한 번만 센다.
+  const absorbed = (lotId: bigint) => {
     const issue = latest.get(lotId);
-    const mine = issue === undefined ? undefined : holdingCaps(issue, holdingsOf(issue), finalized).find((c) => c.holding.workOrderId === workOrderId);
-    if (issue === undefined || mine === undefined) return ZERO;
-    return issue.returns.filter((row) => row.workOrderId === workOrderId).reduce((acc, row) => acc.plus(row.qty), mine.absorbed);
+    return (issue && holdingCaps(issue, holdingsOf(issue), finalized).find((c) => c.holding.workOrderId === workOrderId))?.absorbed ?? ZERO;
   };
+  const roomLots = new Map<bigint, RoomLot>(lots.map((lot) => [lot.lotId, { tally: lot.tally, warehouseReturned: lot.tally.warehouseReturn.plus(absorbed(lot.lotId)) }]));
 
   const rooms = new Map<bigint, ItemRoom | null>();
   for (const itemId of new Set(itemIds)) {
-    const mine: RoomLot[] = lots.filter((lot) => lot.itemId === itemId)
-      .map((lot) => ({ tally: lot.tally, warehouseReturned: Prisma.Decimal.max(lot.tally.warehouseReturn, held(lot.lotId)) }));
+    const mine = lots.filter((lot) => lot.itemId === itemId).map((lot) => roomLots.get(lot.lotId) as RoomLot);
     // BOM 에 없는 품목은 기대 0 — 최종 마감 대조(`reconcileRows`)와 같다.
     const itemExpected = expected.has(itemId) ? (expected.get(itemId) ?? null) : ZERO;
     rooms.set(itemId, itemReturnRoom(mine, itemExpected, RETURN_TOLERANCE_PCT));
   }
-  return rooms;
+  const discardedLots = new Map([...roomLots].flatMap(([lotId, lot]) => {
+    const left = lotLeftAfterDiscard(lot);
+    return left === null ? [] : [[lotId, left] as const];
+  }));
+  return { items: rooms, discardedLots };
 }

@@ -25,6 +25,8 @@ export interface LotTally {
   issued: Prisma.Decimal;
   fieldReturn: Prisma.Decimal;
   warehouseReturn: Prisma.Decimal;
+  /** 창고 반납 가운데 투입 스캔이 봉지를 맞바꾸며 서버가 넣은 양 — 현장 반납을 받은 것이 아니라 짝을 지우지 않는다. 없으면 0. */
+  autoReturned?: Prisma.Decimal;
   /** 남은 생산 LOT 되돌림 — 재고가 실제로 돌아간 양이라 현장·창고 반납과 겹치지 않는다. */
   stockReturn: Prisma.Decimal;
   scrapped: Prisma.Decimal;
@@ -44,18 +46,21 @@ export const nonNegative = (value: Prisma.Decimal) => (value.isNegative() ? ZERO
 
 /**
  * 반영 반납 = max(현장 반납, 창고 반납 귀속) + 남은 생산 LOT 되돌림 — 같은 반납을 현장·창고가 함께 등록해도 한 번만 뺀다(FR-003 · SC-004).
- * 되돌림은 그 자체가 재고 이동이라 겹칠 짝이 없다.
+ * 되돌림과 자동 반납(`autoReturned`)은 그 자체가 재고 이동이라 겹칠 짝이 없다.
  */
 export function reflectedReturn(lot: LotTally): Prisma.Decimal {
-  return Prisma.Decimal.max(lot.fieldReturn, lot.warehouseReturn).plus(lot.stockReturn);
+  return Prisma.Decimal.max(lot.fieldReturn, receivedReturn(lot)).plus(lot.autoReturned ?? ZERO).plus(lot.stockReturn);
 }
+
+/** 창고가 사람에게서 받은 반납 — 현장 반납과 짝이 되는 양이다. */
+const receivedReturn = (lot: LotTally) => lot.warehouseReturn.minus(lot.autoReturned ?? ZERO);
 
 /**
  * 현장 반납했지만 창고가 아직 받지 않은 양 — 있으면 최종 마감을 막는다(사용자 결정 2026-12-20). ERP 소모는 창고가 받은 반납만 빼고
  * 최종 마감 때 한 번 보내며, 그 뒤에 받은 반납은 귀속이 없어 고치지 못한다.
  */
 export function returnNotReceived(lot: LotTally): Prisma.Decimal {
-  return nonNegative(lot.fieldReturn.minus(lot.warehouseReturn));
+  return nonNegative(lot.fieldReturn.minus(receivedReturn(lot)));
 }
 
 /** 이 W/O 가 가진 양 = 출고 + 받은 넘김 − 보낸 넘김. 반납·폐기 상한(I-1)의 기준이다. */
@@ -94,12 +99,12 @@ export function inputUnconfirmed(lot: LotTally, scope: { inputScan: boolean; rec
 
 /**
  * 더 등록할 수 있는 양(I-1 — LOT 마다 max(현장, 창고) + 폐기 + 퍼지 ≤ 출고).
- * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 퍼지 − 현장 반납」, 폐기는 남은 양이다.
+ * 현장 반납은 창고 반납과 겹치는 것을 max 가 흡수하므로 「출고 − 폐기 − 퍼지 − 자동 반납 − 현장 반납」, 폐기는 남은 양이다.
  */
 export function availableQty(lot: LotTally, kind: 'FIELD_RETURN' | 'SCRAP'): Prisma.Decimal {
   const discarded = lot.scrapped.plus(lot.purged ?? ZERO);
   if (reflectedReturn(lot).plus(discarded).greaterThan(heldQty(lot))) return ZERO;
-  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(discarded).minus(lot.fieldReturn));
+  return kind === 'SCRAP' ? remainingQty(lot) : nonNegative(heldQty(lot).minus(discarded).minus(lot.autoReturned ?? ZERO).minus(lot.fieldReturn));
 }
 
 /**

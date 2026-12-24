@@ -3,13 +3,13 @@ import { Prisma } from '@prisma/client';
 import { PICKING_SPLIT_SOURCE } from '../../core/lot';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
-import { lockMaterialPick } from '../picking/material-pick-lock';
+import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 
 /** 끝난 W/O — 출고를 취소해도 그 요청·지시서를 다시 열지 않는다. 열면 닫아 줄 사람이 없다. */
 const ENDED_WORK_ORDER = ['CANCELLED', 'CLOSED'];
 
 /**
- * 역전기가 잔액을 잠그기 전에 W/O → 요청 → 피킹 헤더 → 라인 → LOT 순서로 잠근다. W/O 취소·마감의 요청 정리
+ * 역전기가 잔액을 잠그기 전에 W/O → 피킹 헤더 → 요청 → 라인 → LOT 순서로 잠근다. W/O 취소·마감의 요청 정리
  * (`settleWorkOrderRequests`)와 같은 순서이고, W/O 를 먼저 잡아야 그사이 끝난 W/O 의 요청을 다시 열지 않는다.
  * W/O 는 투입 등록(`FOR SHARE`)과도 줄을 서게 `FOR NO KEY UPDATE` 로 잡는다.
  */
@@ -18,16 +18,18 @@ export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, is
   if (issue.source_document_type_code !== 'PICKING_ORDER') return;
   const orderId = issue.source_document_id;
   const order = await tx.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId }, select: { source_document_type_code: true, source_document_id: true } });
-  if (order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST') {
-    const requestId = order.source_document_id;
+  const requestId = order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? order.source_document_id : null;
+  if (requestId !== null) {
     await tx.$queryRaw`
       SELECT work_order_id FROM production.work_order
        WHERE work_order_id = (SELECT work_order_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId}) FOR NO KEY UPDATE`;
-    await tx.$queryRaw`SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId} FOR UPDATE`;
   }
   // 피킹은 라인을 잡은 채 새 라인을 넣어 헤더를 기다린다 — 헤더를 먼저 잡기 전에 피킹과 직렬화해야 교착하지 않는다.
   await lockMaterialPick(tx, orderId);
   await tx.$queryRaw`SELECT picking_order_id FROM logistics.picking_order WHERE picking_order_id = ${orderId} FOR UPDATE`;
+  if (requestId !== null) {
+    await tx.$queryRaw`SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ${requestId} FOR UPDATE`;
+  }
   const lines = await tx.$queryRaw<{ lot_id: bigint }[]>`SELECT lot_id FROM logistics.picking_line WHERE picking_order_id = ${orderId} ORDER BY picking_line_id FOR NO KEY UPDATE`;
   const issued = await tx.goods_issue_line.findMany({ where: { goods_issue_id: issueId }, select: { lot_id: true } });
   await lockLots(tx, [...lines, ...issued].map((line) => line.lot_id));

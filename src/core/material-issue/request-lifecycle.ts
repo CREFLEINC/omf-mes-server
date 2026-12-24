@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../document-state';
+import { lockOpenPickings } from './picking-lock';
 import { openQty, transferCoverage } from './planned-stock';
 import { openPickedLines, releasePickedLines } from './whole-lot-picks';
 
@@ -90,6 +91,7 @@ export async function closePickings(
   requestId: bigint,
   appUserId: number | null,
 ): Promise<void> {
+  await lockOpenPickings(tx, [requestId]);
   await releasePickedLines(tx, await openPickedLines(tx, requestId), { lenient: true });
   const orders = await tx.picking_order.findMany({
     where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: requestId, status_code: PICKING_REGISTERED },
@@ -151,6 +153,7 @@ export async function cancelCoveredPickings(
 export async function cancelUnpickedPickings(
   tx: Prisma.TransactionClient, documentState: DocumentStateService, requestId: bigint, appUserId: number | null,
 ): Promise<void> {
+  await lockOpenPickings(tx, [requestId]);
   const orders = await tx.picking_order.findMany({
     where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: requestId, status_code: PICKING_REGISTERED },
     select: { picking_order_id: true, status_code: true, picking_line: { select: { picked_qty: true } } },
@@ -268,6 +271,7 @@ export async function settleWorkOrderRequests(
     orderBy: { material_issue_request_id: 'asc' },
   });
   if (open.length === 0) return;
+  await lockOpenPickings(tx, open.map((row) => row.material_issue_request_id));
   // 러너·요청 화면과 같은 행을 다룬다 — 잠근 뒤 상태를 다시 읽는다.
   const requests = await tx.$queryRaw<{ id: bigint; status_code: string }[]>`
     SELECT material_issue_request_id AS id, status_code FROM logistics.material_issue_request
@@ -314,6 +318,7 @@ export async function cancelDemandRequests(
     select: { material_issue_request_id: true },
   });
   if (open.length === 0) return;
+  await lockOpenPickings(tx, open.map((row) => row.material_issue_request_id));
   // 피킹·러너와 같은 행을 다룬다 — 잠근 뒤 상태를 다시 읽는다.
   const requests = await tx.$queryRaw<{ id: bigint; status_code: string }[]>`
     SELECT material_issue_request_id AS id, status_code FROM logistics.material_issue_request

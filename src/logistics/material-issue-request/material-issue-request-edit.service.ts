@@ -5,6 +5,7 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
+import { lockOpenPickings } from '../../core/material-issue/picking-lock';
 import { availableQty, lockPairs, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
 import { resolveCandidates } from '../../core/material-issue/source-warehouse';
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
@@ -208,6 +209,7 @@ export class MaterialIssueRequestEditService {
   }
 
   private async lock(tx: Prisma.TransactionClient, id: number, versionNo: number): Promise<Locked> {
+    await lockOpenPickings(tx, [BigInt(id)]);
     await tx.$queryRaw`SELECT 1 FROM logistics.material_issue_request WHERE material_issue_request_id = ${id} FOR UPDATE`;
     const request = await tx.material_issue_request.findUniqueOrThrow({
       where: { material_issue_request_id: id },
