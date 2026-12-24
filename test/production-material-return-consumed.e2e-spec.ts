@@ -27,7 +27,7 @@ describe('반납 입고 — 실적으로 쓴 양 (e2e)', () => {
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new FinalCloseFixture(app, prisma, 'MRC20');
+    fx = new FinalCloseFixture(app, prisma, 'MRC20', ['P-02-06']);
     await fx.setup();
   }, 120_000);
 
@@ -110,6 +110,36 @@ describe('반납 입고 — 실적으로 쓴 양 (e2e)', () => {
     };
     expect(await found(wo.workOrderId)).toEqual([0]);
     expect(await found(half.workOrderId)).toEqual([1, [Number(half.workOrderId), 1]]);
+  });
+
+  it.each(['폐기', '퍼지'])('%s 한 양은 창고 반납으로 받지 않는다 — 같은 품목의 다른 LOT 이 남아 있어도 그 LOT 은 6 − 2 = 4 까지', async (kind) => {
+    const { workOrderId, lots: [lot] } = await producing([6, 25], 0);
+    if (kind === '폐기') {
+      await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+        .send({ kind: 'SCRAP', reason: '오염', lotId: Number(lot.lotId), qty: 2 }).expect(201);
+    } else {
+      await fx.http().post('/api/production/purges').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
+        .send({ workOrderId: Number(workOrderId), lotId: Number(lot.lotId), purgeQty: 2, uomId: Number(fx.uom), reasonCode: 'COLOR_CHANGE', occurredAt: AT(1) }).expect(201);
+    }
+
+    expect((await lookup(lot.lotNo).expect(200)).body.returnableQty).toBe(4);
+    const listed = await fx.http().get(`/api/production/material-returns/work-orders/${workOrderId}/lots`).set('Cookie', fx.cookie).expect(200);
+    expect((listed.body.items as { lotId: number; returnableQty: number }[]).find((row) => row.lotId === Number(lot.lotId))?.returnableQty).toBe(4);
+    const over = await receive([{ lotId: lot.lotId, returnQty: 6 }]).expect(400);
+    expect(over.body.errors).toEqual([expect.objectContaining({ code: 'RANGE', message: '출고된 양보다 많이 반납할 수 없습니다 (반납 가능 4)' })]);
+    await receive([{ lotId: lot.lotId, returnQty: 4 }]).expect(201);
+    await lookup(lot.lotNo).expect(400);
+  });
+
+  it('반납했다가 다시 출고한 LOT 도 최종 마감 뒤의 반납을 여지에서 뺀다 — 100 반납 · 60 재출고 · 실적 40 이면 합 24 까지', async () => {
+    const { workOrderId, lots: [lot] } = await producing([100], 0);
+    await receive([{ lotId: lot.lotId, returnQty: 100 }]).expect(201);
+    await fx.issue(lot.lotId, 60, workOrderId, AT(3));
+    await fx.result(workOrderId, (await fx.wip.slots(workOrderId))[0].lot_id, 40, AT(4)).expect(201);
+    await fx.markFinalized(workOrderId);
+    await receive([{ lotId: lot.lotId, returnQty: 20 }]).expect(201);
+    const again = await receive([{ lotId: lot.lotId, returnQty: 5 }]).expect(400);
+    expect(again.body.errors).toEqual([expect.objectContaining({ code: 'RANGE', message: OVER_CONSUMED(4) })]);
   });
 
   it('최종 마감 뒤에는 현장 반납으로 적고 아직 가져오지 않은 양만 받는다 — 귀속 없음 반납도 여지에서 빠져 두 번 받지 않는다(남는 건 허용 10 뿐)', async () => {

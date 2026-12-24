@@ -39,6 +39,15 @@ export function itemReturnRoom(lots: readonly RoomLot[], expected: Prisma.Decima
   return { suggested: nonNegative(left), max: nonNegative(left.plus(expected.times(tolerancePct).dividedBy(100))) };
 }
 
+/**
+ * 버린 양(폐기·퍼지)이 있는 LOT 의 남은 양 — LOT 상한은 이 값도 넘지 못한다. 버린 자재는 창고로 돌아올 수 없는데, 품목 여지는
+ * 같은 품목의 다른 LOT 이 채워 주므로 이 LOT 으로 버린 양까지 받게 된다. 버린 양이 없으면 `null`(LOT 상한 그대로).
+ */
+export function lotLeftAfterDiscard({ tally, warehouseReturned }: RoomLot): Prisma.Decimal | null {
+  const discarded = tally.scrapped.plus(tally.purged ?? ZERO);
+  return discarded.isZero() ? null : nonNegative(heldQty(tally).minus(warehouseReturned).minus(discarded));
+}
+
 /** LOT 하나의 반납 가능 양과 남은 양 참고값 — LOT 단위 자릿수에서 버린다(적을 수 있는 값만 낸다). */
 export interface LotRoom {
   returnable: Prisma.Decimal;
