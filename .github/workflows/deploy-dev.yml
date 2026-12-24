@@ -34,7 +34,11 @@ jobs:
           set -euo pipefail
           cd /opt/services/omf-mes-server
           C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
-          $C exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/matgate-inspect.sql"
-          A=$(cat proxy/active/* 2>/dev/null | grep -oE 'api-(blue|green)' | head -1); echo "== 켜진 쪽 $A"
-          echo "== 오늘 result-check 문의(1분 요약)"
-          $C logs --no-color --no-log-prefix --since 2026-12-24T03:00:00Z $A 2>/dev/null | grep '"http_minute"' | grep -E 'input-check|trace/lots|material-consumptions' | cut -c1-400 | tail -20 || true
+          # 읽기 전용 트랜잭션으로만 연다 — 쓰기 문은 DB 가 거절한다.
+          $C exec -T -e PGOPTIONS='-c default_transaction_read_only=on' postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/matgate-inspect.sql"
+          L="$GITHUB_WORKSPACE/deploy/recovery/matgate-log.txt"
+          SINCE=$(sed -n 1p "$L" 2>/dev/null || true); PAT=$(sed -n 2p "$L" 2>/dev/null || true)
+          if [[ "$SINCE" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ "$PAT" =~ ^[A-Za-z0-9/_:|.-]+$ ]]; then
+            A=$(cat proxy/active/* 2>/dev/null | grep -oE 'api-(blue|green)' | head -1); echo "== 켜진 쪽 $A · 요청 기록(1분 요약) $SINCE 부터"
+            $C logs --no-color --no-log-prefix --since "$SINCE" $A 2>/dev/null | grep '"http_minute"' | grep -E "$PAT" | cut -c1-400 | tail -80 || true
+          fi
