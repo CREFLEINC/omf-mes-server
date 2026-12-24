@@ -493,6 +493,45 @@ describe('재고 전기 — 잔액 선잠금', () => {
   });
 });
 
+describe('재고 전기 — 창고 조직 축', () => {
+  const line = (warehouseId: bigint, lotId: bigint): PostingLine => ({
+    itemId: Number(ITEM),
+    lotId: Number(lotId),
+    qty: 25,
+    uomId: Number(UOM),
+    ownershipTypeCode: 'OWNED',
+    from: { ...endpoint(21n), warehouseId: Number(warehouseId) },
+    to: { ...endpoint(LOC), warehouseId: Number(warehouseId) },
+  });
+
+  it('post — 줄이 여럿이어도 창고는 한 번만 읽는다(소포장 500조각 출고가 이 조회만 수천 번 했다)', async () => {
+    const { tx, calls, service } = fake();
+
+    await service.post(tx, postInput({ lines: [line(WH, 41n), line(WH, 42n), line(WH, 43n)] }));
+
+    expect(calls.filter((name) => name === 'warehouse.findUniqueOrThrow')).toHaveLength(1);
+  });
+
+  it('post — 창고가 다르면 창고마다 자기 조직 축으로 잔액을 잠근다(읽어 둔 값을 다른 창고에 쓰지 않는다)', async () => {
+    const OTHER_WH = 11n;
+    const OTHER_BU = 9n;
+    const { tx, raws, service } = fake();
+    (tx as unknown as { warehouse: Row }).warehouse = {
+      findUniqueOrThrow: async (a: { where: { warehouse_id: number } }) => ({
+        business_unit_id: BigInt(a.where.warehouse_id) === OTHER_WH ? OTHER_BU : BU,
+        plant_id: PLANT,
+        plant: { legal_entity_id: LE },
+      }),
+    };
+
+    await service.post(tx, postInput({ lines: [line(WH, 41n), line(OTHER_WH, 42n)] }));
+
+    const lock = raws.find((r) => r.sql.includes('FOR UPDATE'));
+    // 잠금 키는 줄 순서대로 from·to 다 — 첫 줄 둘은 BU, 둘째 줄 둘은 다른 창고의 BU 다.
+    expect(lock?.values).toContainEqual([BU, BU, OTHER_BU, OTHER_BU].map(String));
+  });
+});
+
 describe('재고 전기 — ERP 재고 송신 적재', () => {
   const outboxData = (args: Row[]): Row[] =>
     args.filter((a) => 'data' in a && 'message_key' in (a.data as Row)).map((a) => a.data as Row);

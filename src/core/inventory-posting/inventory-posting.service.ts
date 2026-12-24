@@ -39,6 +39,9 @@ interface OrgAxis {
   plantId: bigint;
 }
 
+/** 전기 한 건 동안 읽어 둔 창고별 조직 축. 전기마다 새로 만든다 — 전기 사이에 넘겨 쓰지 않는다. */
+type OrgAxisByWarehouse = Map<number, OrgAxis>;
+
 /**
  * 재고를 바꾸는 **유일한 길**.
  *
@@ -87,7 +90,8 @@ export class InventoryPostingService {
     // 첫 `move()` «앞»에 라인 전건의 from·to 잔액 행을 id 오름차순으로 한 번에 잠근다 —
     // `:cancel`(id 오름차순)과 `POST /goods-receipts`(라인 순서)가 같은 두 행을 반대 순서로
     // 잡는 교착 창을 닫는다(I-4 R-1 ①② · I-5 R-5). 잠글 뿐 판정하지 않는다.
-    await lockBalancesInOrder(tx, await this.balanceKeys(tx, input.lines));
+    const org: OrgAxisByWarehouse = new Map();
+    await lockBalancesInOrder(tx, await this.balanceKeys(tx, input.lines, org));
 
     const header = await tx.inventory_transaction.create({
       data: {
@@ -105,7 +109,7 @@ export class InventoryPostingService {
       select: { inventory_transaction_id: true },
     });
     for (const [index, line] of input.lines.entries()) {
-      await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1);
+      await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1, org);
     }
     await assertOpenLocations(tx, input.lines);
     await enqueueStockSend(tx, this.outbox, {
@@ -167,7 +171,8 @@ export class InventoryPostingService {
     const lines = rows.map(reversedLine);
     const transactionNo = `${original.transaction_no}${REVERSAL_NO_SUFFIX}`;
 
-    const locked = await lockBalancesInOrder(tx, await this.balanceKeys(tx, lines));
+    const org: OrgAxisByWarehouse = new Map();
+    const locked = await lockBalancesInOrder(tx, await this.balanceKeys(tx, lines, org));
 
     // 잠금 뒤 되읽기가 경합의 그물이다 — INSERT 의 P2002 를 잡아 되읽는 길은 abort 된 tx 안이라
     // 25P02 로 막힌다(리뷰 #217). 두 `reverse()` 가 같은 잔액 행을 잡으므로 뒤 트랜잭션은 앞이
@@ -185,7 +190,7 @@ export class InventoryPostingService {
       // 원 `line_no` 를 그대로 쓴다 — 헤더가 달라 `uq_inventory_transaction_line` 을 안 깨고
       // 원 라인과 1:1 로 읽힌다.
       const lineNo = rows[index].line_no;
-      await this.writeLine(tx, header.inventory_transaction_id, input, line, lineNo);
+      await this.writeLine(tx, header.inventory_transaction_id, input, line, lineNo, org);
     }
     await reopenLocations(tx, lines);
     await enqueueStockSend(tx, this.outbox, {
@@ -238,10 +243,11 @@ export class InventoryPostingService {
     input: { businessDate: string; occurredAt: Date; createdBy?: number },
     line: PostingLine,
     lineNo: number,
+    org: OrgAxisByWarehouse,
   ): Promise<void> {
     const at = input.occurredAt;
-    const fromAfter = line.from ? await this.move(tx, at, line, line.from, -line.qty) : null;
-    const toAfter = line.to ? await this.move(tx, at, line, line.to, line.qty) : null;
+    const fromAfter = line.from ? await this.move(tx, at, line, line.from, -line.qty, org) : null;
+    const toAfter = line.to ? await this.move(tx, at, line, line.to, line.qty, org) : null;
 
     await tx.inventory_transaction_line.create({
       data: {
@@ -267,13 +273,14 @@ export class InventoryPostingService {
   private async balanceKeys(
     tx: Prisma.TransactionClient,
     lines: PostingLine[],
+    org: OrgAxisByWarehouse,
   ): Promise<BalanceLockKey[]> {
     const keys: BalanceLockKey[] = [];
     for (const line of lines) {
       for (const endpoint of [line.from, line.to]) {
         if (endpoint === undefined) continue;
         keys.push({
-          ...(await this.orgAxis(tx, endpoint.warehouseId)),
+          ...(await this.orgAxis(tx, endpoint.warehouseId, org)),
           warehouseId: BigInt(endpoint.warehouseId),
           locationId: BigInt(endpoint.locationId),
           itemId: BigInt(line.itemId),
@@ -318,8 +325,9 @@ export class InventoryPostingService {
     line: PostingLine,
     endpoint: PostingEndpoint,
     delta: number,
+    known: OrgAxisByWarehouse,
   ): Promise<Prisma.Decimal> {
-    const org = await this.orgAxis(tx, endpoint.warehouseId);
+    const org = await this.orgAxis(tx, endpoint.warehouseId, known);
     const lotId = line.lotId === undefined ? null : BigInt(line.lotId);
     const ownerId = line.ownerPartnerId === undefined ? null : BigInt(line.ownerPartnerId);
     const warehouseId = BigInt(endpoint.warehouseId);
@@ -362,15 +370,23 @@ export class InventoryPostingService {
     return rows[0].on_hand_qty;
   }
 
-  private async orgAxis(tx: Prisma.TransactionClient, warehouseId: number): Promise<OrgAxis> {
+  /**
+   * 창고의 조직 3축. 한 전기 안에서는 창고마다 한 번만 읽는다 — 줄마다 다시 읽으면 소포장 500조각 출고가
+   * 이 조회만 수천 번 해 트랜잭션 제한 시간에 가까워진다.
+   */
+  private async orgAxis(tx: Prisma.TransactionClient, warehouseId: number, known: OrgAxisByWarehouse): Promise<OrgAxis> {
+    const seen = known.get(warehouseId);
+    if (seen !== undefined) return seen;
     const warehouse = await tx.warehouse.findUniqueOrThrow({
       where: { warehouse_id: warehouseId },
       select: { business_unit_id: true, plant_id: true, plant: { select: { legal_entity_id: true } } },
     });
-    return {
+    const axis = {
       legalEntityId: warehouse.plant.legal_entity_id,
       businessUnitId: warehouse.business_unit_id,
       plantId: warehouse.plant_id,
     };
+    known.set(warehouseId, axis);
+    return axis;
   }
 }
