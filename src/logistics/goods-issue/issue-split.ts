@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotWithin } from '../../core/lot';
+import { GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotsWithin } from '../../core/lot';
 import { ItemPackage, itemPackages } from '../../core/material-issue/package-rounding';
 
 type Tx = Prisma.TransactionClient;
@@ -97,22 +97,17 @@ export async function splitIssueLines(
   const createdBy = appUserId == null ? null : BigInt(appUserId);
   for (const [index, pieces] of plans) {
     const line = input.lines[index];
-    const made: IssuedPiece[] = [];
-    for (const piece of pieces) {
-      const child = await splitLotWithin(tx, {
-        parentLotId: line.lotId,
-        qty: piece.qty,
-        sourceTypeCode: GOODS_ISSUE_SPLIT_SOURCE,
-        sourceId: line.goodsIssueLineId,
-        sourceEventTypeCode: GOODS_ISSUE_LINE_EVENT,
-        sourceEventId: line.goodsIssueLineId,
-        occurredAt: input.occurredAt,
-        createdBy,
-        packaging: piece.packaging,
-      });
-      made.push({ lotId: child.lotId, qty: piece.qty });
-    }
-    splits.set(index, made);
+    const children = await splitLotsWithin(tx, {
+      parentLotId: line.lotId,
+      pieces,
+      sourceTypeCode: GOODS_ISSUE_SPLIT_SOURCE,
+      sourceId: line.goodsIssueLineId,
+      sourceEventTypeCode: GOODS_ISSUE_LINE_EVENT,
+      sourceEventId: line.goodsIssueLineId,
+      occurredAt: input.occurredAt,
+      createdBy,
+    });
+    splits.set(index, children.map((child, at) => ({ lotId: child.lotId, qty: pieces[at].qty })));
   }
 
   const posted = await posting.post(tx, {

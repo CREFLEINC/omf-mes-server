@@ -28,6 +28,11 @@ export interface LotSplitResult {
   lotNo: string;
 }
 
+/** 조각 하나 — 수량과 패키징만 조각마다 다르다. */
+export type LotSplitPiece = Pick<LotSplitInput, 'qty' | 'packaging'>;
+
+export type LotSplitManyInput = Omit<LotSplitInput, 'qty' | 'packaging'> & { pieces: readonly LotSplitPiece[] };
+
 /**
  * 분할 번호 가족마다 트랜잭션 자물쇠 — 같은 LOT 을 다른 위치에서 동시에 나눠도 `-S` 차례가 겹치지 않는다
  * (피처 008 R-6). 정렬된 순서로 잡아 교착을 피한다. 같은 트랜잭션이 다시 잡아도 막히지 않는다.
@@ -51,6 +56,16 @@ export async function lockLotSplitFamilies(tx: Tx, parentLotNos: readonly string
  * ⛔ 원 LOT 의 `initial_qty` 를 줄이지 않는다 — 「처음 만든 수량」이다. 남은 수량은 원장이 말한다.
  */
 export async function splitLotWithin(tx: Tx, input: LotSplitInput): Promise<LotSplitResult> {
+  const [child] = await splitLotsWithin(tx, { ...input, pieces: [{ qty: input.qty, packaging: input.packaging }] });
+  return child;
+}
+
+/**
+ * 한 LOT 에서 조각 여럿을 한 번에 뗀다 — 번호 차례 · 자식 · 계보는 조각 순서대로 `splitLotWithin` 을 부른 것과 같다.
+ * 조각마다 부르면 부모 · 자물쇠 · 가족을 조각 수만큼 다시 읽는다(소포장 500조각이면 왕복 2,500번).
+ */
+export async function splitLotsWithin(tx: Tx, input: LotSplitManyInput): Promise<LotSplitResult[]> {
+  if (input.pieces.length === 0) return [];
   const parent = await tx.lot.findUniqueOrThrow({
     where: { lot_id: input.parentLotId },
     select: {
@@ -61,17 +76,23 @@ export async function splitLotWithin(tx: Tx, input: LotSplitInput): Promise<LotS
   });
   await lockLotSplitFamilies(tx, [parent.lot_no]);
   const family = splitLotNoFamily(parent.lot_no);
-  const relatives = await tx.lot.findMany({
+  const relatives = (await tx.lot.findMany({
     where: { plant_id: parent.plant_id, lot_no: { startsWith: family.startsWith, contains: family.contains } },
     select: { lot_no: true },
+  })).map((row) => row.lot_no);
+  const lotNos = input.pieces.map((piece) => {
+    const lotNo = splitMaterialLotNo(parent.lot_no, piece.qty, relatives);
+    // 다음 조각이 이 번호를 건너뛴다 — 조각마다 가족을 다시 읽던 것과 같은 차례다.
+    relatives.push(lotNo);
+    return lotNo;
   });
-  const child = await tx.lot.create({
-    data: {
-      lot_no: splitMaterialLotNo(parent.lot_no, input.qty, relatives.map((row) => row.lot_no)),
+  const children = await tx.lot.createManyAndReturn({
+    data: input.pieces.map((piece, index) => ({
+      lot_no: lotNos[index],
       item_id: parent.item_id,
       lot_type_code: parent.lot_type_code,
       plant_id: parent.plant_id,
-      initial_qty: input.qty,
+      initial_qty: piece.qty,
       uom_id: parent.uom_id,
       source_type_code: input.sourceTypeCode,
       source_id: input.sourceId,
@@ -84,19 +105,22 @@ export async function splitLotWithin(tx: Tx, input: LotSplitInput): Promise<LotS
       bom_id: parent.bom_id,
       bom_version: parent.bom_version,
       // 부모의 패키징은 옮기지 않는다 — 떼어 낸 수량은 부모 패키징 곱과 맞지 않는다. 조각의 패키징은 호출자가 준다.
-      package_uom_id: input.packaging?.uomId ?? null,
-      package_count: input.packaging?.count ?? null,
-      qty_per_package: input.packaging?.qtyPerPackage ?? null,
+      package_uom_id: piece.packaging?.uomId ?? null,
+      package_count: piece.packaging?.count ?? null,
+      qty_per_package: piece.packaging?.qtyPerPackage ?? null,
       created_by: input.createdBy,
-    },
+    })),
     select: { lot_id: true, lot_no: true },
   });
-  await tx.lot_relation.create({
-    data: {
+  // 돌아온 순서에 기대지 않는다 — 공장 안에서 유일한 번호(`uq_lot`)로 짝짓는다.
+  const idOf = new Map(children.map((row) => [row.lot_no, row.lot_id]));
+  const results = lotNos.map((lotNo) => ({ lotId: idOf.get(lotNo) as bigint, lotNo }));
+  await tx.lot_relation.createMany({
+    data: input.pieces.map((piece, index) => ({
       source_lot_id: input.parentLotId,
-      target_lot_id: child.lot_id,
+      target_lot_id: results[index].lotId,
       relation_type_code: SPLIT_RELATION,
-      relation_qty: input.qty,
+      relation_qty: piece.qty,
       uom_id: parent.uom_id,
       source_event_type_code: input.sourceEventTypeCode,
       source_event_id: input.sourceEventId,
@@ -104,7 +128,7 @@ export async function splitLotWithin(tx: Tx, input: LotSplitInput): Promise<LotS
       trace_accuracy_code: EXACT,
       occurred_at: input.occurredAt,
       created_by: input.createdBy,
-    },
+    })),
   });
-  return { lotId: child.lot_id, lotNo: child.lot_no };
+  return results;
 }

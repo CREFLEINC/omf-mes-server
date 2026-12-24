@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { splitLotWithin } from './lot-split';
+import { splitLotWithin, splitLotsWithin } from './lot-split';
 
 /** 피처 008 — 부분 출고의 LOT 분할(R-4). */
 describe('splitLotWithin', () => {
@@ -17,12 +17,13 @@ describe('splitLotWithin', () => {
           expiry_date: new Date('2027-01-01T00:00:00Z'), bom_id: null, bom_version: null,
         }),
         findMany: jest.fn().mockResolvedValue(relatives.map((lot_no) => ({ lot_no }))),
-        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
-          created.push(data);
-          return { lot_id: 91n, lot_no: data.lot_no };
+        // 돌려주는 순서를 뒤집는다 — 자식을 자리로 짝지으면 계보가 어긋난다.
+        createManyAndReturn: jest.fn(async ({ data }: { data: Record<string, unknown>[] }) => {
+          created.push(...data);
+          return data.map((row, index) => ({ lot_id: 91n + BigInt(index), lot_no: row.lot_no })).reverse();
         }),
       },
-      lot_relation: { create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => relations.push(data)) },
+      lot_relation: { createMany: jest.fn(async ({ data }: { data: Record<string, unknown>[] }) => relations.push(...data)) },
     } as unknown as Prisma.TransactionClient;
     return { client, created, relations };
   };
@@ -52,5 +53,20 @@ describe('splitLotWithin', () => {
     const lock = (client.$queryRaw as jest.Mock).mock.invocationCallOrder[0];
     const read = ((client.lot.findMany as unknown) as jest.Mock).mock.invocationCallOrder[0];
     expect(lock).toBeLessThan(read);
+  });
+
+  it('조각 여럿을 한 번에 떼도 차례는 한 조각씩 뗀 것과 같다 — 수량이 같아도 -S 가 이어지고, 가족은 한 번만 읽는다', async () => {
+    const { client, relations } = tx([ROOT, 'A|300|260731|S|0001-S1']);
+    const { qty: _qty, ...rest } = input;
+    const pieces = [25, 25, 10].map((value) => ({ qty: new Prisma.Decimal(value) }));
+
+    await expect(splitLotsWithin(client, { ...rest, pieces })).resolves.toEqual([
+      { lotId: 91n, lotNo: 'A|25|260731|S|0001-S2' },
+      { lotId: 92n, lotNo: 'A|25|260731|S|0001-S3' },
+      { lotId: 93n, lotNo: 'A|10|260731|S|0001-S4' },
+    ]);
+    expect(relations.map((row) => [row.target_lot_id, Number(row.relation_qty)])).toEqual([[91n, 25], [92n, 25], [93n, 10]]);
+    expect(client.lot.findMany).toHaveBeenCalledTimes(1);
+    expect(client.lot.findUniqueOrThrow).toHaveBeenCalledTimes(1);
   });
 });
