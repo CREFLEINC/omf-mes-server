@@ -305,10 +305,10 @@ describe('공정 마스터 (e2e)', () => {
     expect(stale.body.conflictCause).toBe('user');
   });
 
-  it('베트남어 이름 — 등록에 싣고, 수정에서 생략하면 그대로 두고 빈 글이면 지운다', async () => {
+  it('베트남어 이름·자재 부족 확인 — 수정에서 생략하면 유지하고 빈 글·false 로 해제한다', async () => {
     const created = await request(app.getHttpServer())
       .post('/api/mdm/processes').set('Cookie', cookie).set('Idempotency-Key', key())
-      .send({ ...body(`${PREFIX}-VI`), nameVi: ' Ép phun ' })
+      .send({ ...body(`${PREFIX}-VI`), nameVi: ' Ép phun ', materialReadyRequired: true })
       .expect(201);
     const id = created.body.processId as number;
     const put = (ifMatch: string, extra: object) => request(app.getHttpServer())
@@ -317,8 +317,9 @@ describe('공정 마스터 (e2e)', () => {
       .expect(200);
 
     const kept = await put((await detailOf(id)).etag, { processName: '이름만' });
-    expect(kept.body).toMatchObject({ processName: '이름만', nameVi: 'Ép phun' });
-    const cleared = await put(kept.headers.etag, { nameVi: ' ' });
+    expect(kept.body).toMatchObject({ processName: '이름만', nameVi: 'Ép phun', materialReadyRequired: true });
+    const cleared = await put(kept.headers.etag, { nameVi: ' ', materialReadyRequired: false });
+    expect(cleared.body.materialReadyRequired).toBe(false);
     expect(cleared.body.nameVi).toBeNull();
   });
 

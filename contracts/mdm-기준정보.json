@@ -28209,6 +28209,7 @@
     "x-source-table": "mdm.process",
     "type": "object",
     "required": [
+     "materialReadyRequired",
      "processId",
      "plantId",
      "processCode",
@@ -28218,6 +28219,10 @@
     ],
     "description": "공정 마스터 — **MES 정본**이다(REQ-PR-0026 「ERP 에 공정 정보가 없는 경우가 전제」 · 개념데이터모델 「공정(Routing)·툴은 ERP 연계 대상에서 제외」). 관리 화면은 W-06-01 《공정 마스터》 탭이다(2026-09-03 사용자 확정 — 최상위 탭 2개로 Routing 축과 나눴다). 유효성 판정은 서버가 하며 기본은 유효한 것만 내린다 — 공유계약 G-8. 과거 데이터 표시용은 includeInactive=true 로 켜고 isActive 표식을 함께 본다. 선택 목록으로 «읽는» 화면이 쓰는 것은 processId·processName 이다. 근거: W-06-01 §4-D 공정 마스터(소유·CRUD) · W-06-01 §4-B 공정 라인 · W-06-02 §4-A 검사 대상 공정 · W-06-03 §4-A·§4-C 공정 · W-06-05 §4-F 실제 사용 공정 · W-06-06 §4-E 자격 대상 공정.",
     "properties": {
+     "materialReadyRequired": {
+      "type": "boolean",
+      "description": "공정 마스터의 POP 작업 시작·실적 저장 전 자재 부족 확인. 등록 때 생략하면 false, 수정 때 생략하면 유지한다."
+     },
      "processId": {
       "x-source-column": "process_id",
       "type": "integer",
@@ -28282,6 +28287,10 @@
     ],
     "description": "공정 등록 요청. isActive 는 받지 않는다 — 등록은 항상 사용중으로 선다. 근거: W-06-01 §4-D·§5-1 「공정 추가」",
     "properties": {
+     "materialReadyRequired": {
+      "type": "boolean",
+      "description": "공정 마스터의 POP 작업 시작·실적 저장 전 자재 부족 확인. 등록 때 생략하면 false, 수정 때 생략하면 유지한다."
+     },
      "plantId": {
       "x-source-column": "plant_id",
       "type": "integer",
@@ -28334,6 +28343,10 @@
     ],
     "description": "공정 수정 요청. isActive 는 별도 :deactivate·:activate. processCode 는 참조 건수 0 일 때만 바꿀 수 있다(공유계약 B-4) — 참조가 있으면 화면이 입력란을 잠그고 사유·건수를 표시한다(F-1). 낙관적 잠금은 공유계약 B-1. 근거: W-06-01 §4-D",
     "properties": {
+     "materialReadyRequired": {
+      "type": "boolean",
+      "description": "공정 마스터의 POP 작업 시작·실적 저장 전 자재 부족 확인. 등록 때 생략하면 false, 수정 때 생략하면 유지한다."
+     },
      "plantId": {
       "x-source-column": "plant_id",
       "type": "integer",
