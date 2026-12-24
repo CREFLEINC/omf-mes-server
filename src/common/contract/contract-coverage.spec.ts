@@ -200,7 +200,8 @@ describe('계약 커버리지', () => {
     // 품목-생산라인 연결 엑셀 일괄 등록 POST /mdm/item-production-line-imports(사용자 결정 2026-12-21): 741 → 742.
     // 묶음 라벨 목록 GET /logistics/goods-issue-bundles(사용자 결정 2026-12-23): 742 → 743.
     // 창고 간 수불 전표별 목록 GET /logistics/warehouse-movement-documents(사용자 결정 2026-12-23): 743 → 744.
-    expect(registry.size).toBe(744);
+    // PDA 자재 피킹 출고 취소 POST /logistics/goods-issues/{goodsIssueId}:cancel(사용자 결정 2026-12-25): 744 → 745.
+    expect(registry.size).toBe(745);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
