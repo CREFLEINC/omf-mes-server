@@ -68,7 +68,7 @@ const negativeBalance = (path: string, message: string): ContractException =>
     field(path, ERROR_CODE.NEGATIVE_BALANCE, message),
   ]);
 
-/** `move()` 와 같은 11칸 WHERE — 차원 유일 인덱스가 `COALESCE(lot_id, 0)` 표현식이다. */
+/** `moveBalances()` 와 같은 11칸 WHERE — 차원 유일 인덱스가 `COALESCE(lot_id, 0)` 표현식이다. */
 function dimensionWhere(d: BalanceDimension): Prisma.Sql {
   return Prisma.sql`legal_entity_id = ${d.legalEntityId}
          AND business_unit_id = ${d.businessUnitId}

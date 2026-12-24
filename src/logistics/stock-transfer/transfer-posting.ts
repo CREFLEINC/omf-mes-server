@@ -90,7 +90,7 @@ export async function postTransferIssue(
   });
   const fromKeys = lines.map((line) => ({ ...source, ...dim(line, line.fromLocationId) }));
 
-  // ⭐ `from` 과 `to` 를 «같은» 문장에 넣는다 — 밖에 두면 `move()` 가 순서 밖에서 잡아
+  // ⭐ `from` 과 `to` 를 «같은» 문장에 넣는다 — 밖에 두면 `moveBalances()` 가 순서 밖에서 잡아
   //    A→B·B→A 동시 이동이 교착한다(I-4.md R-1 ②). 코어 헬퍼가 그 한 문장이다.
   const locked = await lockBalancesInOrder(tx, [
     ...fromKeys,

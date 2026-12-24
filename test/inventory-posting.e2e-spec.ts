@@ -361,6 +361,34 @@ describe('재고 posting (실 DB)', () => {
     expect(await onHand(hereB)).toBe(have);
   });
 
+  it('⭐ 되돌림도 줄마다 그 줄 «뒤»의 잔량을 적는다 — 재고는 원래대로 돌아온다', async () => {
+    await run(input());
+    const [a, b] = [await onHand(hereA), await onHand(hereB)];
+    const posted = await run(input({
+      lines: [
+        { itemId, qty: 3, uomId, from: hereA, to: hereB, ownershipTypeCode: 'OWNED' },
+        { itemId, qty: 2, uomId, from: hereA, to: hereB, ownershipTypeCode: 'OWNED' },
+      ],
+    }));
+
+    const reversed = await prisma.$transaction((tx) => posting.reverse(tx, {
+      inventoryTransactionId: posted.inventoryTransactionId,
+      businessDate: '2026-09-02',
+      occurredAt: new Date('2026-09-02T02:00:00Z'),
+    }));
+
+    const lines = await prisma.inventory_transaction_line.findMany({
+      where: { inventory_transaction_id: reversed.inventoryTransactionId },
+      orderBy: { line_no: 'asc' },
+    });
+    // 두 끝이 맞바뀐다 — B 에서 빼고 A 에 넣는다. 둘째 줄이 끝나면 처음 값이다.
+    expect(lines.map((line) => [Number(line.from_qty_after_transaction), Number(line.to_qty_after_transaction)])).toEqual([
+      [b + 2, a - 2],
+      [b, a],
+    ]);
+    expect([await onHand(hereA), await onHand(hereB)]).toEqual([a, b]);
+  });
+
   it('⛔ 같은 (멱등키, 영업일) 재전송은 새 전표를 만들지 않는다', async () => {
     const value = input();
 

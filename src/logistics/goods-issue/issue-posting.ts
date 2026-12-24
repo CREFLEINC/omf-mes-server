@@ -505,7 +505,7 @@ async function assertLotNotBlocked(
  *
  * ⭐ `ORDER BY inventory_balance_id … FOR UPDATE` — 두 출고가 서로 다른 순서로 같은 두
  * 행을 잡으면 교착한다. 도착(`LOCATION`) 차원도 «같은 문장»에 넣는다: 밖에 두면
- * `move()` 가 순서 밖에서 잡아 A→B·B→A 동시 출고가 정확히 이 처방이 막으려던 교착이 된다(R-1 ②).
+ * `moveBalances()` 가 순서 밖에서 잡아 A→B·B→A 동시 출고가 정확히 이 처방이 막으려던 교착이 된다(R-1 ②).
  *
  * ⛔ 없는 행을 `ON CONFLICT DO NOTHING` 으로 만들어 두지 않는다 — 「재고가 없다」가
  * 「0 이 있다」로 바뀌어 0행 판정이 사라진다.

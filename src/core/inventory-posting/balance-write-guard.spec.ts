@@ -39,7 +39,7 @@ describe('balance-write-guard', () => {
 
     expect(writers.filter((name) => !name.startsWith(CORE))).toEqual([]);
     // 헛통과가 아님을 보인다 — 코어 자신은 걸린다.
-    expect(writers).toContain(`${CORE}inventory-posting.service.ts`);
+    expect(writers).toContain(`${CORE}balance-moves.ts`);
     expect(writers).toContain(`${CORE}reservation-qty.ts`);
   });
 
