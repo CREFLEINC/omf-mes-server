@@ -155,6 +155,14 @@ describe('운영 정책 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ field: 'valueNumeric', code: 'RANGE' });
   });
 
+  it('마감 허용 범위(%)를 공장마다 정한다 — 0~50 밖이거나 공장이 없으면 400 이다', async () => {
+    const code = 'WORK_ORDER_CLOSE_TOLERANCE_PCT';
+    expect((await post({ policyCode: code, valueNumeric: 51, plantId }).expect(400)).body.errors[0]).toMatchObject({ field: 'valueNumeric', code: 'RANGE' });
+    expect((await post({ policyCode: code, valueNumeric: 5 }).expect(400)).body.errors[0]).toMatchObject({ field: 'plantId', code: 'REQUIRED' });
+    await create({ policyCode: code, valueNumeric: 5, plantId });
+    expect(await effective(`policyCode=${code}&plantId=${plantId}`)).toMatchObject({ resolved: true, valueNumeric: 5, matchedScopeCode: 'PLANT' });
+  });
+
   it('⛔ 통제 수준은 세 값 중 하나다', async () => {
     const rejected = await post({
       policyCode: 'PRECHECK_CONTROL_LEVEL',
@@ -392,7 +400,7 @@ describe('운영 정책 (e2e)', () => {
         OR: [
           { item_id: { in: items.map((i) => i.item_id) } },
           { process_id: { in: processes.map((p) => p.process_id) } },
-          { policy_code: { in: ['SHOT_CONVERSION_ENABLED', 'SHOT_CONVERSION_RATIO', 'MINOR_STOP_THRESHOLD_MINUTES', 'PRECHECK_CONTROL_LEVEL', 'FIFO_ENFORCEMENT_LEVEL'] } },
+          { policy_code: { in: ['SHOT_CONVERSION_ENABLED', 'SHOT_CONVERSION_RATIO', 'MINOR_STOP_THRESHOLD_MINUTES', 'PRECHECK_CONTROL_LEVEL', 'FIFO_ENFORCEMENT_LEVEL', 'WORK_ORDER_CLOSE_TOLERANCE_PCT'] } },
         ],
       },
     });
