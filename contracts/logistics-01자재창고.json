@@ -9049,7 +9049,7 @@
      "logistics"
     ],
     "summary": "도착 확정",
-    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) 이동 중에 생산 LOT OQC 가 불합격 · 보류가 돼도 도착 확정은 받는다 — 그 뒤에는 불량창고 · 재작업창고로만 옮긴다(사용자 결정 2026-12-24).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

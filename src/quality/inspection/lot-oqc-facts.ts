@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { productReceivable } from '../../core/lot/product-receivable';
 import { PRODUCTION_LOT_TYPE } from '../../core/lot';
+import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { findInspectionPlanVersion } from '../../core/quality/inspection-plan-version';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { lotOqcJudgments } from './lot-oqc-judgment';
@@ -26,7 +27,7 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
   const retestOf = lot.status_code === 'DEFECTIVE' ? await retestableNonconformanceId(db, lot.lot_id) : null;
   const [stocks, preReceiptQty, picked, planVersionId] = await Promise.all([
     inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD' || rework === 'DONE' || retestOf !== null),
-    preReceiptQtyOf(db, lot.lot_id, lot.lot_type_code),
+    preReceiptQtyOf(db, plantId, lot.lot_id, lot.lot_type_code),
     db.shipment_request_lot.count({ where: { lot_id: lot.lot_id, status_code: 'PICKED' } }),
     findInspectionPlanVersion(db, OQC, Number(lot.item_id), localDate(at, lot.plant.timezone_code)),
   ]);
@@ -39,11 +40,32 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
 
 /**
  * 제품 입고 전 수량 — 라인에서 나온 뒤 아직 제품 창고에 넣지 않은 양(사용자 결정 2026-12-21: 현장은 생산 완제품 창고로 옮기기 전에 OQC 를 한다).
- * 입고한 양은 `inspectableStocks` 가 이미 세므로 겹치지 않는다. 생산 LOT 이 아니거나 W/O 가 만든 LOT 이 아니면 0.
+ * 입고한 양은 `inspectableStocks` 가 이미 세므로 겹치지 않는다. 생산 LOT 이 아니면 0.
  */
-async function preReceiptQtyOf(db: Prisma.TransactionClient, lotId: bigint, lotTypeCode: string): Promise<Prisma.Decimal> {
+async function preReceiptQtyOf(db: Prisma.TransactionClient, plantId: bigint, lotId: bigint, lotTypeCode: string): Promise<Prisma.Decimal> {
   if (lotTypeCode !== PRODUCTION_LOT_TYPE) return new Prisma.Decimal(0);
-  return (await productReceivable(db, lotId)).receivableQty;
+  const [receivable, leaving] = await Promise.all([productReceivable(db, lotId), leavingInProcessQty(db, plantId, lotId)]);
+  return receivable.receivableQty.plus(leaving);
+}
+
+/**
+ * 재공창고에서 재고 이동으로 제품 창고에 보냈고 아직 도착 확정하지 않은 양 — 라인에서 나와 입고되기 전이라 입고 전 수량이다(사용자 결정 2026-12-24).
+ * ⛔ 제품 창고끼리의 이동은 세지 않는다 — 영업 창고로 가는 중에 불합격하면 불량품이 그대로 영업 창고에 도착한다.
+ * 도착은 한 번뿐이라 덜 받은 이동의 나머지는 차이 처리 대상이다 — 세지 않는다.
+ */
+async function leavingInProcessQty(db: Pick<Prisma.TransactionClient, 'stock_transfer_line'>, plantId: bigint, lotId: bigint): Promise<Prisma.Decimal> {
+  const { _sum } = await db.stock_transfer_line.aggregate({
+    where: {
+      lot_id: lotId,
+      stock_transfer: {
+        received_at: null, status_code: 'REGISTERED',
+        warehouse_stock_transfer_from_warehouse_idTowarehouse: { warehouse_type_code: IN_PROCESS_WAREHOUSE },
+        warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plantId, warehouse_type_code: 'PRODUCT', is_defect: false },
+      },
+    },
+    _sum: { shipped_qty: true },
+  });
+  return _sum.shipped_qty ?? new Prisma.Decimal(0);
 }
 
 /**
