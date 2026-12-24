@@ -34,7 +34,8 @@ export async function backflushDemands(
   const warehouseId = await backflushWarehouseId(db, plant.plantId, today);
   if (warehouseId === null || (only !== undefined && only !== warehouseId)) return [];
   const workOrders = await db.work_order.findMany({
-    where: { status_code: { in: RELEASED }, production_plan: { created_automatically: true, production_order: { plant_id: plant.plantId } } },
+    // 재작업 W/O 는 원래 W/O 의 자동 계획을 물려받지만 BOM 자재를 새로 쓰지 않는다.
+    where: { status_code: { in: RELEASED }, work_order_type_code: { not: 'REWORK' }, production_plan: { created_automatically: true, production_order: { plant_id: plant.plantId } } },
     select: { work_order_id: true, work_order_no: true, order_qty: true, planned_start_at: true, production_plan: { select: { bom_id: true } } },
     orderBy: { work_order_id: 'asc' },
   });

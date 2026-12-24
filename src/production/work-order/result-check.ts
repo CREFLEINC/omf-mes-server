@@ -6,6 +6,7 @@ import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-wareh
 import { closeTolerancePct } from './close-tolerance';
 import { CompletionJudgment, judgeCompletion } from './completion';
 import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
+import { isTrackingWorkOrder } from './tracking-work-order';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
 import { ACTIVE_RESULT_WHERE, CANCELLED_RESULT_MESSAGE, isCancelledResult } from './work-order-progress';
 
@@ -48,12 +49,12 @@ type Db = Prisma.TransactionClient;
  */
 export async function checkResult(db: Db, workOrderId: bigint, quantities: { goodQty: number; defectQty: number }, replacedResultId?: bigint, purpose?: 'START'): Promise<ResultCheck> {
   const order = await db.work_order.findUnique({ where: { work_order_id: workOrderId }, select: {
-    order_qty: true, routing_operation: { select: { process: { select: { material_ready_required: true } } } },
+    order_qty: true, work_order_type_code: true, routing_operation: { select: { process: { select: { material_ready_required: true } } } },
     production_plan: { select: { bom_id: true, created_automatically: true } },
   } });
   if (order === null) throw new NotFoundException('없는 MES W/O 입니다.');
   const plan = order.production_plan;
-  const checkMaterial = order.routing_operation.process.material_ready_required && plan?.bom_id != null && !plan.created_automatically;
+  const checkMaterial = order.routing_operation.process.material_ready_required && plan?.bom_id != null && !isTrackingWorkOrder(order);
   const [{ _sum }, replaced, wip] = await Promise.all([
     db.production_result.aggregate({ where: { work_order_id: workOrderId, ...ACTIVE_RESULT_WHERE }, _sum: { good_qty: true } }),
     replacedResultId === undefined ? null : replacedQuantities(db, workOrderId, replacedResultId),

@@ -13,6 +13,7 @@ import { AutoFinalizeSummary, autoFinalizeScope } from './auto-finalize-scope';
 import { AutoFinalizeView, autoFinalizeViews } from './auto-finalize-status';
 import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
+import { TRACKING_WORK_ORDER } from './tracking-work-order';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { WORK_ORDER_CLOSE_TOLERANCE_PCT_SQL, closeTolerancePctOf } from './close-tolerance';
@@ -218,7 +219,7 @@ export class WorkOrderQueryService {
   private async mismatchWhere(base: Prisma.work_orderWhereInput, mismatch: boolean | undefined): Promise<Prisma.work_orderWhereInput> {
     if (mismatch === undefined) return base;
     const candidates = await this.prisma.work_order.findMany({
-      where: { AND: [base, { work_order_final_close: { is: null }, NOT: { production_plan: { created_automatically: true } },
+      where: { AND: [base, { work_order_final_close: { is: null }, NOT: TRACKING_WORK_ORDER,
         OR: [{ status_code: 'CLOSED' }, { work_order_id: { in: await unsettledCancelled(this.prisma) } }] }] },
       select: { work_order_id: true },
     });
