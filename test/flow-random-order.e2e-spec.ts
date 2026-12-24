@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { finalConsumptionRows } from '../src/integration/erp/send/work-order-consumption';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { FinalCloseFixture } from './support/final-close-fixture';
@@ -51,7 +52,7 @@ describe('자재·실적 동작을 아무 순서로 불러도 장부가 맞는�
     await app.close();
   });
 
-  it.each(SEEDS)('순서 %i — 부를 때마다 장부가 맞는다', async (seed) => {
+  it.each(SEEDS)('순서 %i — 부를 때마다 장부가 맞고, 최종 마감까지 가면 ERP 소모도 나간 양과 같다', async (seed) => {
     const workOrders: FlowWorkOrder[] = [];
     for (let i = 0; i < 3; i += 1) {
       const { workOrderId, slots } = await fx.released('x_10', 30, 2);
@@ -64,6 +65,21 @@ describe('자재·실적 동작을 아무 순서로 불러도 장부가 맞는�
       await fx.stock(lot.lotId, qty);
       bags.push({ ...lot, qty });
     }
-    await new FlowRunner(deps, seed, workOrders, bags).run(STEPS);
+    const flow = new FlowRunner(deps, seed, workOrders, bags);
+    await flow.run(STEPS);
+    if (!(await flow.settle())) return;
+
+    // ERP W/O 번호가 있어야 소모를 보낸다.
+    const ids = workOrders.map((row) => row.id);
+    for (const { production_order_id: id } of await prisma.production_order.findMany({ where: { production_plan: { some: { work_order: { some: { work_order_id: { in: ids } } } } }, erp_order_no: null } })) {
+      await prisma.production_order.update({ where: { production_order_id: id }, data: { erp_order_no: `FLW${id}` } });
+    }
+    const closed = await prisma.work_order_final_close.findMany({ where: { work_order_id: { in: ids } } });
+    const sent = (await Promise.all(closed.map((row) => finalConsumptionRows(prisma, row.work_order_id)))).flat().reduce((sum, row) => sum + Number(row.values.ISSUE_QTY), 0);
+    const lots = { lot_id: { in: bags.map((bag) => bag.lotId) } };
+    const { _sum: { on_hand_qty: onHand } } = await prisma.inventory_balance.aggregate({ where: lots, _sum: { on_hand_qty: true } });
+    const { _sum: { qty: filled } } = await prisma.work_order_close_adjustment.aggregate({ where: { ...lots, kind_code: 'FILL', stock_posted: true, cancelled_at: null }, _sum: { qty: true } });
+    const total = bags.reduce((sum, bag) => sum + bag.qty, 0);
+    if (sent + Number(onHand) + Number(filled ?? 0) !== total) flow.fail(`ERP 소모가 안 맞음: 소모 ${sent} + 창고 ${onHand} + 채움 ${filled ?? 0} ≠ ${total}`);
   }, 120_000);
 });

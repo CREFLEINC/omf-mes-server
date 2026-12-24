@@ -9,6 +9,10 @@ import { FinalCloseFixture, PopTerminal } from './final-close-fixture';
 import { FlowBag, ledgerMismatches } from './flow-ledger';
 
 export interface FlowWorkOrder { id: bigint; slots: bigint[] }
+type Preview = {
+  blockers: string[]; returnNotReceivedLotNos: string[]; materials: { diffQty: number; judgement: string }[];
+  lots: { lotId: number; lotNo: string; inputState: string; remainingQty: number; fieldReturnQty: number }[];
+};
 export interface FlowDeps { app: INestApplication; prisma: PrismaService; fx: FinalCloseFixture; pop: PopTerminal; pda: PopTerminal; reasons: { purge: string; cancel: string } }
 
 const now = () => new Date().toISOString();
@@ -45,7 +49,15 @@ export class FlowRunner {
     for (let step = 0; step < steps; step += 1) await (this.actions[this.pick(names) as string])();
   }
 
-  private fail(message: string): never {
+  /** 열린 작업을 닫고 W/O 마다 대조를 맞춰 최종 마감한다. 모자란 자재를 채울 재고가 없어 못 끝낸 W/O 가 있으면 false. */
+  async settle(): Promise<boolean> {
+    for (const session of await this.openSessions()) await this.endSession(session);
+    let done = true;
+    for (const { id } of this.workOrders) done = (await this.settleOne(id)) && done;
+    return done;
+  }
+
+  fail(message: string): never {
     const named = message.replace(/#(\d+)/g, (_, id: string) => this.name(BigInt(id)));
     throw new Error(`${named}\n--- 순서\n${this.trace.join('\n')}`);
   }
@@ -214,5 +226,59 @@ export class FlowRunner {
       const { response } = error as { response?: object };
       return { status: response === undefined ? 500 : 409, body: response ?? { message: String(error) } } as request.Response;
     }
+  }
+
+  private async settleOne(id: bigint): Promise<boolean> {
+    const { prisma, fx } = this.deps;
+    const status = async () => (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: id } })).status_code;
+    if ((await prisma.work_order_final_close.count({ where: { work_order_id: id } })) > 0) return true;
+    // 배포 상태로는 마감할 수 없다 — 취소하고, 취소가 안 되면 시작했다가 끝낸다.
+    if ((await status()) === 'RELEASED' && (await this.cancelWorkOrder(id)).status >= 400 && (await this.startSession(id)).status === 201) {
+      for (const session of await this.openSessions()) await this.endSession(session);
+    }
+    for (let round = 0; round < 10; round += 1) {
+      const res = await this.closeWith('최종 마감', id);
+      if (res.status < 300 || (res.status === 400 && (await status()) === 'CANCELLED')) return true;
+      if (!(await this.resolveBlocker(id, (await fx.preview(id)).body as Preview))) return false;
+    }
+    return this.fail(`최종 마감이 풀리지 않음 #${id}`);
+  }
+
+  /** 미리보기가 알려 준 까닭 하나를 현장이 하듯 푼다. */
+  private async resolveBlocker(id: bigint, view: Preview): Promise<boolean> {
+    const remaining = view.lots.filter((lot) => lot.remainingQty > 0);
+    if (view.blockers.includes('RETURN_NOT_RECEIVED')) {
+      for (const lot of view.lots.filter((row) => view.returnNotReceivedLotNos.includes(row.lotNo))) {
+        const where = { work_order_id: id, lot_id: BigInt(lot.lotId) };
+        const { _sum } = await this.deps.prisma.material_return_line.aggregate({ where: { ...where, material_return: { auto_consumption_id: null } }, _sum: { return_qty: true } });
+        if ((await this.returnBag(where.lot_id, lot.fieldReturnQty - Number(_sum.return_qty ?? 0), id)).status < 300) continue;
+        const rows = await this.deps.prisma.work_order_close_adjustment.findMany({ where: { ...where, kind_code: 'FIELD_RETURN', cancelled_at: null } });
+        for (const row of rows) await this.cancelAdjustment(row);
+      }
+      return true;
+    }
+    if (view.blockers.includes('CONSUMPTION_MISMATCH')) {
+      const row = view.materials.find((material) => ['SURPLUS', 'SHORTAGE'].includes(material.judgement)) as Preview['materials'][number];
+      const gap = Math.abs(row.diffQty);
+      if (row.judgement === 'SURPLUS') {
+        // 채운 뒤 실적을 줄였으면 남는 것은 채움이다.
+        const fills = await this.deps.prisma.work_order_close_adjustment.findMany({ where: { work_order_id: id, kind_code: 'FILL', cancelled_at: null } });
+        if (remaining.length === 0 && fills.length === 0) this.fail(`자재가 남는다는데 남은 봉지가 없음 #${id}`);
+        if (remaining.length === 0) return (await this.cancelAdjustment(fills[0])).status < 300;
+        const lot = remaining.sort((a, b) => b.remainingQty - a.remainingQty)[0];
+        const qty = Math.min(lot.remainingQty, gap);
+        await this.adjust(`폐기 ${qty}`, id, BigInt(lot.lotId), { kind: 'SCRAP', qty, reason: '남음' });
+        return true;
+      }
+      for (const bag of this.bags) {
+        const { _sum } = await this.deps.prisma.inventory_balance.aggregate({ where: { lot_id: bag.lotId }, _sum: { available_qty: true } });
+        const qty = Math.min(Number(_sum.available_qty ?? 0), gap);
+        if (qty > 0 && (await this.adjust(`채움 ${qty}`, id, bag.lotId, { kind: 'FILL', qty })).status < 300) return true;
+      }
+      return false;
+    }
+    if (!view.blockers.includes('INPUT_UNCONFIRMED')) this.fail(`모르는 막힘 ${view.blockers.join()} #${id}`);
+    for (const lot of remaining.filter((row) => row.inputState === 'NONE')) await this.adjust('투입 확인', id, BigInt(lot.lotId), { kind: 'INPUT_CONFIRM', reason: '확인' });
+    return true;
   }
 }
