@@ -15,6 +15,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ItemKey } from './support/material-issue-fixture';
+import { untilLockWaits, whileLocked } from './support/lock-wait';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
 const PREFIX = `RCL${randomUUID().slice(0, 6)}`;
@@ -126,6 +127,33 @@ describe('창고 보충 요청 취소·잔량 마감·수령 요약 (e2e)', () =
     const fresh = await create('Z', 5);
     const early = await close(fresh, 409);
     expect(early.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: '아직 피킹·출고가 시작되지 않았습니다. 요청 취소를 쓰세요.' });
+  });
+
+  it('PDA 가 집는 중에 취소하면 집기를 기다렸다가 409 — 취소된 지시서에 집힘이 남지 않는다', async () => {
+    const id = await create('W', 20);
+    const [order] = await fx.pickings(id);
+    const [line] = order.picking_line;
+    const { worker_no: workerNo } = await prisma.worker.create({ data: {
+      worker_no: `${PREFIX}-W`, worker_name: 'PDA', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED',
+    } });
+    const pick = () => request(app.getHttpServer()).post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${line.picking_line_id}:pick`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', workerNo)
+      .send({ pickedQty: 20, businessDate: '2026-11-05', occurredAt: '2026-11-05T01:00:00.000Z' });
+
+    const [picked, cancelled] = await whileLocked(
+      prisma, (tx) => tx.$queryRaw`SELECT 1 FROM inventory.inventory_balance WHERE lot_id = ${line.lot_id} FOR UPDATE`,
+      async (release) => {
+        const picking = pick().then((res) => res.status);
+        await untilLockWaits(prisma, 1);
+        const versionNo = await version(id);
+        const cancelling = post(id, 'cancel', { versionNo }).then((res) => res.status);
+        await untilLockWaits(prisma, 2);
+        release();
+        return Promise.all([picking, cancelling]);
+      },
+    );
+
+    expect({ picked, cancelled, order: (await fx.pickings(id))[0].status_code }).toEqual({ picked: 200, cancelled: 409, order: 'REGISTERED' });
   });
 
   it('SC-006 출고·취소·마감을 섞은 뒤 품목별 「진행 중 보충 미출고 합」 = 「보충 요청이 만든 자재 창고 예정」', async () => {

@@ -11,7 +11,7 @@ import { lockBalancesInOrder, withoutEmptyBalances, withoutInTransit } from '../
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
-import { lockMaterialPick } from './material-pick-lock';
+import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { PickingQueryService } from './picking-query.service';
 import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
