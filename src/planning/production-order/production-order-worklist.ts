@@ -11,6 +11,7 @@ import {
   PRODUCED_WORK_ORDER_SQL,
   WORK_ORDER_TARGET_LATERAL_SQL,
   WRITTEN_OFF_WORK_ORDER_SQL,
+  countedWriteOffSql,
   planOpenSql,
 } from '../production-plan/plan-quantity';
 
@@ -109,7 +110,7 @@ const AUTO_CANCELLED = Prisma.sql`COALESCE(f.auto_cancelled, false)`;
 /** 만든 수량·만들 예정·소멸·확정 계획량(셋의 합)·작성 수량(`worklistFactsJoin`) — 계획이 없으면 0. */
 export const PRODUCED_QTY_SQL = Prisma.sql`COALESCE(f.produced_qty, 0)`;
 export const OPEN_QTY_SQL = Prisma.sql`COALESCE(f.open_qty, 0)`;
-export const WRITTEN_OFF_QTY_SQL = Prisma.sql`COALESCE(f.written_off_qty, 0)`;
+export const WRITTEN_OFF_QTY_SQL = countedWriteOffSql(Prisma.sql`COALESCE(f.written_off_qty, 0)`, PRODUCED_QTY_SQL, OPEN_QTY_SQL, Prisma.sql`o.order_qty`);
 export const CONFIRMED_QTY_SQL = Prisma.sql`(${PRODUCED_QTY_SQL} + ${OPEN_QTY_SQL} + ${WRITTEN_OFF_QTY_SQL})`;
 export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
 

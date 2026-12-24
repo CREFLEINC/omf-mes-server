@@ -172,7 +172,7 @@ export class AutoPlanService {
     if (facts.plans.length === 0) return this.planFresh(order, facts, appUserId);
 
     const confirmed = facts.plans.filter((plan) => plan.confirmed && !plan.cancelled);
-    if (sumPlanQty(facts.plans).confirmedQty.gte(order.order_qty)) {
+    if (sumPlanQty(facts.plans, order.order_qty).confirmedQty.gte(order.order_qty)) {
       return { outcome: 'CONFIRMED', productionPlanId: Number(confirmed[confirmed.length - 1].production_plan_id) };
     }
     const draft = facts.plans.find((plan) => !plan.confirmed);

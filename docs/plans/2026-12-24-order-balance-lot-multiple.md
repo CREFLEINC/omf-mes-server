@@ -43,7 +43,7 @@
 |---|---|---|
 | 만든 수량 | `producedQty` | 대상 W/O 의 양품 합. 진행 중 W/O 포함 |
 | 만들 예정 | `openWorkOrderQty` | 마감 · 취소가 아닌 대상 W/O 의 max(지시 − 양품, 0) 합. 대상 W/O 가 아직 없는 확정 계획은 계획 수량 |
-| 소멸 | `writtenOffQty` | 소멸(`WRITE_OFF`)로 마감한 대상 W/O 의 지시 − 양품 합 |
+| 소멸 | `writtenOffQty` | 소멸(`WRITE_OFF`)로 마감한 대상 W/O 의 지시 − 양품 합. 주문 − 만든 수량 − 만들 예정까지만 센다(0 아래로는 안 내려간다) |
 | 편성 수량 | `confirmedPlanQty` | 만든 수량 + 만들 예정 + 소멸 |
 | 작성 수량 | `draftPlanQty` | 지금과 같다 |
 | 남은 수량 | `remainingQty` | 주문 − 편성 수량 − 작성 수량. 음수면 초과 예상 |
