@@ -92,7 +92,6 @@ function fake(seed: Seed = {}) {
       args.push(a);
       return result(a);
     };
-  let created = 0;
   const lines = seed.lines ?? [ledgerLine()];
   const reversals = [...(seed.reversals ?? [null])];
 
@@ -117,7 +116,7 @@ function fake(seed: Seed = {}) {
       count: async () => 1,
     },
     inventory_transaction_line: {
-      create: record('line.create', () => ({ inventory_transaction_line_id: BigInt(++created) })),
+      createMany: record('line.createMany', (a) => ({ count: (a.data as Row[]).length })),
     },
     location: {
       findFirst: record('location.findFirst', () => null),
@@ -203,7 +202,8 @@ const thrown = (run: () => Promise<unknown>): Promise<ContractException> =>
     (error: ContractException) => error,
   );
 
-const lineData = (args: Row[]): Row => args.find((a) => 'data' in a && 'line_no' in (a.data as Row))?.data as Row;
+/** 원장 줄은 한 번에 적힌다(`createMany`) — 첫 줄을 본다. */
+const lineData = (args: Row[]): Row => (args.find((a) => Array.isArray(a.data))?.data as Row[])[0];
 const headerData = (args: Row[]): Row =>
   args.find((a) => 'data' in a && 'idempotency_key' in (a.data as Row))?.data as Row;
 
@@ -222,7 +222,7 @@ describe('역트랜잭션 코어', () => {
 
   it('reverse — 원 라인의 item·lot·uom·소유 칸을 그대로 복사한다', async () => {
     const { tx, args, service } = fake({
-      lines: [ledgerLine({ owner_partner_id: 55n })],
+      lines: [ledgerLine({ owner_partner_id: 55n, line_no: 7 })],
       balances: [balanceRow({ owner_partner_id: 55n })],
     });
 
@@ -234,7 +234,8 @@ describe('역트랜잭션 코어', () => {
       uom_id: Number(UOM),
       ownership_type_code: 'OWNED',
       owner_partner_id: 55,
-      line_no: 1,
+      // 원 줄 번호 그대로다 — 자리(1)로 다시 매기지 않는다.
+      line_no: 7,
     });
   });
 
@@ -340,7 +341,7 @@ describe('역트랜잭션 코어', () => {
     });
     // 헤더 INSERT 가 아예 안 나간다 — abort 된 tx 안에서 되읽을 일이 없다(25P02).
     expect(calls).not.toContain('header.create');
-    expect(calls).not.toContain('line.create');
+    expect(calls).not.toContain('line.createMany');
     expect(calls).toEqual(['header.findFirst', 'header.findUniqueOrThrow',
       'warehouse.findUniqueOrThrow', 'lock', 'header.findFirst']);
   });
@@ -515,12 +516,25 @@ describe('재고 전기 — 창고 조직 축', () => {
     expect(calls.filter((name) => name === 'warehouse.findUniqueOrThrow')).toHaveLength(1);
   });
 
-  it('post — 줄이 몇이든 잔액은 문장 둘로 옮긴다(행 만들기 하나 · 더하기 하나)', async () => {
+  const writes = (calls: string[]) => calls.filter((name) => ['$executeRaw', 'move', 'line.createMany'].includes(name));
+
+  it('post — 줄이 몇이든 잔액은 문장 둘로 옮기고(행 만들기 · 더하기) 원장 줄은 한 번에 적는다', async () => {
     const { tx, calls, service } = fake();
 
     await service.post(tx, postInput({ lines: [line(WH, 41n), line(WH, 42n), line(WH, 43n)] }));
 
-    expect(calls.filter((name) => name === '$executeRaw' || name === 'move')).toEqual(['$executeRaw', 'move']);
+    expect(writes(calls)).toEqual(['$executeRaw', 'move', 'line.createMany']);
+  });
+
+  it('reverse — 되돌림도 줄 수와 상관없이 같은 세 문장이다', async () => {
+    const { tx, calls, service } = fake({
+      lines: [ledgerLine(), ledgerLine({ line_no: 2, lot_id: 41n })],
+      balances: [balanceRow(), balanceRow({ lotKey: 41n, lotId: 41n })],
+    });
+
+    await service.reverse(tx, reverseInput());
+
+    expect(writes(calls)).toEqual(['$executeRaw', 'move', 'line.createMany']);
   });
 
   it('post — 창고가 다르면 창고마다 자기 조직 축으로 잔액을 잠근다(읽어 둔 값을 다른 창고에 쓰지 않는다)', async () => {

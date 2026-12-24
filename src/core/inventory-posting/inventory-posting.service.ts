@@ -88,7 +88,7 @@ export class InventoryPostingService {
     await assertLeafDestinations(tx, input.lines);
     await assertAllowedItems(tx, input.lines);
 
-    // 첫 `move()` «앞»에 라인 전건의 from·to 잔액 행을 id 오름차순으로 한 번에 잠근다 —
+    // 첫 `moveBalances()` «앞»에 라인 전건의 from·to 잔액 행을 id 오름차순으로 한 번에 잠근다 —
     // `:cancel`(id 오름차순)과 `POST /goods-receipts`(라인 순서)가 같은 두 행을 반대 순서로
     // 잡는 교착 창을 닫는다(I-4 R-1 ①② · I-5 R-5). 잠글 뿐 판정하지 않는다.
     const org: OrgAxisByWarehouse = new Map();
@@ -110,9 +110,7 @@ export class InventoryPostingService {
       select: { inventory_transaction_id: true },
     });
     const moved = await moveBalances(tx, input.occurredAt, input.lines, (id) => org.get(id) as OrgAxis);
-    for (const [index, line] of input.lines.entries()) {
-      await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1, org, moved[index]);
-    }
+    await this.writeLines(tx, header.inventory_transaction_id, input, input.lines, moved, (index) => index + 1);
     await assertOpenLocations(tx, input.lines);
     await enqueueStockSend(tx, this.outbox, {
       id: header.inventory_transaction_id,
@@ -188,12 +186,10 @@ export class InventoryPostingService {
 
     const header = await insertReversalHeader(tx, input, original, transactionNo);
 
-    for (const [index, line] of lines.entries()) {
-      // 원 `line_no` 를 그대로 쓴다 — 헤더가 달라 `uq_inventory_transaction_line` 을 안 깨고
-      // 원 라인과 1:1 로 읽힌다.
-      const lineNo = rows[index].line_no;
-      await this.writeLine(tx, header.inventory_transaction_id, input, line, lineNo, org);
-    }
+    const moved = await moveBalances(tx, input.occurredAt, lines, (id) => org.get(id) as OrgAxis);
+    // 원 `line_no` 를 그대로 쓴다 — 헤더가 달라 `uq_inventory_transaction_line` 을 안 깨고
+    // 원 라인과 1:1 로 읽힌다.
+    await this.writeLines(tx, header.inventory_transaction_id, input, lines, moved, (index) => rows[index].line_no);
     await reopenLocations(tx, lines);
     await enqueueStockSend(tx, this.outbox, {
       id: header.inventory_transaction_id,
@@ -236,28 +232,22 @@ export class InventoryPostingService {
   }
 
   /**
-   * ⛔ 잔량을 먼저 옮기고 그 결과를 라인에 적는다 — `from`/`to_qty_after_transaction` 은
+   * 줄 전부를 한 번에 적는다. ⛔ 잔량을 먼저 옮기고(`moveBalances`) 그 결과를 적는다 — `from`/`to_qty_after_transaction` 은
    * 「이 전기 «뒤»의 잔량」이라 순서가 뜻을 정한다.
    */
-  private async writeLine(
+  private async writeLines(
     tx: Prisma.TransactionClient,
     headerId: bigint,
-    input: { businessDate: string; occurredAt: Date; createdBy?: number },
-    line: PostingLine,
-    lineNo: number,
-    org: OrgAxisByWarehouse,
-    /** 이미 옮겼으면 그 결과 — `post()` 는 줄 전부를 먼저 옮긴다(`moveBalances`). 없으면 여기서 한 끝씩 옮긴다. */
-    moved?: MovedLine,
+    input: { businessDate: string; createdBy?: number },
+    lines: readonly PostingLine[],
+    moved: readonly MovedLine[],
+    lineNoOf: (index: number) => number,
   ): Promise<void> {
-    const at = input.occurredAt;
-    const fromAfter = moved ? moved.from : line.from ? await this.move(tx, at, line, line.from, -line.qty, org) : null;
-    const toAfter = moved ? moved.to : line.to ? await this.move(tx, at, line, line.to, line.qty, org) : null;
-
-    await tx.inventory_transaction_line.create({
-      data: {
+    await tx.inventory_transaction_line.createMany({
+      data: lines.map((line, index) => ({
         inventory_transaction_id: headerId,
         business_date: new Date(input.businessDate),
-        line_no: lineNo,
+        line_no: lineNoOf(index),
         item_id: line.itemId,
         ...(line.lotId === undefined ? {} : { lot_id: line.lotId }),
         qty: line.qty,
@@ -266,10 +256,10 @@ export class InventoryPostingService {
         ...this.endpointColumns('to', line.to),
         ownership_type_code: line.ownershipTypeCode,
         ...(line.ownerPartnerId === undefined ? {} : { owner_partner_id: line.ownerPartnerId }),
-        ...(fromAfter === null ? {} : { from_qty_after_transaction: fromAfter }),
-        ...(toAfter === null ? {} : { to_qty_after_transaction: toAfter }),
+        ...(moved[index].from === null ? {} : { from_qty_after_transaction: moved[index].from }),
+        ...(moved[index].to === null ? {} : { to_qty_after_transaction: moved[index].to }),
         ...(input.createdBy === undefined ? {} : { created_by: input.createdBy }),
-      },
+      })),
     });
   }
 
@@ -306,72 +296,6 @@ export class InventoryPostingService {
       [`${side}_quality_status_code`]: endpoint.qualityStatusCode,
       [`${side}_inventory_status_code`]: endpoint.inventoryStatusCode,
     };
-  }
-
-  /**
-   * 한 차원의 `on_hand_qty` 를 `delta` 만큼 옮기고 옮긴 «뒤»의 값을 준다.
-   *
-   * ⛔ `INSERT … ON CONFLICT DO UPDATE` 를 쓸 수 없다. `check_balance_qty()` 가
-   * **BEFORE INSERT** 라, PostgreSQL 이 충돌을 감지하기 «전»에 트리거를 돌린다 —
-   * 출고(음수 delta)면 병합되기 전에 「음수재고 미허용」으로 걸린다. 실측으로 확인했다.
-   *
-   * 그래서 두 걸음이다.
-   *   ① 잔량 0 인 행을 `ON CONFLICT DO NOTHING` 으로 만든다 — 0 은 언제나 트리거를 지난다.
-   *   ② 그 행을 UPDATE 한다 — 트리거가 «최종» 값을 본다.
-   * ①이 행의 존재를 보장하므로 ②에 경합이 없다(누가 먼저 만들었든 UPDATE 는 그 행을 잠근다).
-   *
-   * ⛔ 원시 SQL 인 이유 — 차원 유일 인덱스가 `COALESCE(lot_id, 0)` 같은 **표현식 인덱스**라
-   * Prisma 의 `upsert` 로 겨냥할 수 없다.
-   */
-  private async move(
-    tx: Prisma.TransactionClient,
-    occurredAt: Date,
-    line: PostingLine,
-    endpoint: PostingEndpoint,
-    delta: number,
-    known: OrgAxisByWarehouse,
-  ): Promise<Prisma.Decimal> {
-    const org = await this.orgAxis(tx, endpoint.warehouseId, known);
-    const lotId = line.lotId === undefined ? null : BigInt(line.lotId);
-    const ownerId = line.ownerPartnerId === undefined ? null : BigInt(line.ownerPartnerId);
-    const warehouseId = BigInt(endpoint.warehouseId);
-    const locationId = BigInt(endpoint.locationId);
-    const itemId = BigInt(line.itemId);
-
-    await tx.$executeRaw`
-      INSERT INTO inventory.inventory_balance
-        (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id, lot_id,
-         quality_status_code, inventory_status_code, ownership_type_code, owner_partner_id,
-         on_hand_qty, uom_id)
-      VALUES
-        (${org.legalEntityId}, ${org.businessUnitId}, ${org.plantId},
-         ${warehouseId}, ${locationId}, ${itemId}, ${lotId},
-         ${endpoint.qualityStatusCode}, ${endpoint.inventoryStatusCode},
-         ${line.ownershipTypeCode}, ${ownerId}, 0, ${BigInt(line.uomId)})
-      ON CONFLICT (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
-                   COALESCE(lot_id, 0::bigint), quality_status_code, inventory_status_code,
-                   ownership_type_code, COALESCE(owner_partner_id, 0::bigint))
-      DO NOTHING`;
-
-    const rows = await tx.$queryRaw<{ on_hand_qty: Prisma.Decimal }[]>`
-      UPDATE inventory.inventory_balance
-         SET on_hand_qty = on_hand_qty + ${delta},
-             last_transaction_at = ${occurredAt},
-             version_no = version_no + 1
-       WHERE legal_entity_id = ${org.legalEntityId}
-         AND business_unit_id = ${org.businessUnitId}
-         AND plant_id = ${org.plantId}
-         AND warehouse_id = ${warehouseId}
-         AND location_id = ${locationId}
-         AND item_id = ${itemId}
-         AND COALESCE(lot_id, 0::bigint) = COALESCE(${lotId}::bigint, 0::bigint)
-         AND quality_status_code = ${endpoint.qualityStatusCode}
-         AND inventory_status_code = ${endpoint.inventoryStatusCode}
-         AND ownership_type_code = ${line.ownershipTypeCode}
-         AND COALESCE(owner_partner_id, 0::bigint) = COALESCE(${ownerId}::bigint, 0::bigint)
-      RETURNING on_hand_qty`;
-
-    return rows[0].on_hand_qty;
   }
 
   /**

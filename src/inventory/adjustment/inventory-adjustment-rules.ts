@@ -394,7 +394,7 @@ export async function resolveLineDimensions(
     } else if (lines[index].adjustmentQty < 0) {
       errors.push(field(at, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
     } else {
-      // ⚠ 물리적 불가가 아니라 «정책»이다 — 코어 `move()` 는 빈 차원을 만들 수 있다.
+      // ⚠ 물리적 불가가 아니라 «정책»이다 — 코어 `moveBalances()` 는 빈 차원을 만들 수 있다.
       errors.push(field(at, ERROR_CODE.INVALID, '이 위치에 그 품목의 재고가 없어 어느 상태로 넣을지 정할 수 없습니다.'));
     }
     return { qualityStatusCode: '', inventoryStatusCode: '' };

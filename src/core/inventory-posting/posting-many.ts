@@ -144,7 +144,7 @@ async function orgAxes(tx: Tx, lines: readonly Receipt[]): Promise<Map<bigint, O
 }
 
 /**
- * `move()` 의 두 걸음(0 행 만들기 → 더하기)을 줄 전부에 한 번씩 — 트리거가 «최종» 값을 보게 하는 까닭도 같다.
+ * `moveBalances()` 의 두 걸음(0 행 만들기 → 더하기)을 줄 전부에 한 번씩 — 트리거가 «최종» 값을 보게 하는 까닭도 같다.
  * 칸마다 배열 하나로 넘겨 바인드 수가 줄 수와 상관없다. 돌려주는 값은 줄 순서의 전기 뒤 잔량이다.
  */
 async function receive(tx: Tx, rows: { line: Receipt; org: OrgAxis; at: Date }[]): Promise<Prisma.Decimal[]> {
