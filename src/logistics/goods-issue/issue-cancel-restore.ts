@@ -36,7 +36,9 @@ export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, is
 }
 
 /** 출고 취소 원천 복원. 역전기와 같은 tx에서 실행하며 반환 LOT은 미피킹으로 둔다. */
-export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueId: bigint, userId: number): Promise<void> {
+export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueId: bigint, userId: number | undefined): Promise<void> {
+  // PDA 취소는 계정이 없다 — 작업자는 취소 기록(`document_cancellation`)이 진다.
+  const by = userId === undefined ? null : BigInt(userId);
   const issue = await tx.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId }, include: { goods_issue_line: true } });
   if (issue.source_document_type_code !== 'PICKING_ORDER') return;
   const [order] = await tx.$queryRaw<{ picking_order_id: bigint; source_document_type_code: string; source_document_id: bigint; whole_lot: boolean; status_code: string }[]>`
@@ -68,18 +70,18 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
     const first = line.planned_qty.equals(splitQty) ? splits.shift() : undefined;
     await tx.picking_line.update({ where: { picking_line_id: id }, data: {
       ...(first ? { lot_id: first.lot_id, location_id: first.source_location_id, planned_qty: first.issue_qty } : { planned_qty: { decrement: splitQty } }),
-      picked_qty: { decrement: qty }, version_no: { increment: 1 }, updated_by: BigInt(userId),
+      picked_qty: { decrement: qty }, version_no: { increment: 1 }, updated_by: by,
     } });
     for (const piece of splits) {
       const back = await tx.picking_line.create({ data: {
         picking_order_id: order.picking_order_id, line_no: ++lineNo, item_id: piece.item_id, lot_id: piece.lot_id,
         location_id: piece.source_location_id, planned_qty: piece.issue_qty, picked_qty: 0, uom_id: piece.uom_id,
-        material_issue_request_line_id: line.material_issue_request_line_id, status_code: 'REGISTERED', created_by: BigInt(userId),
+        material_issue_request_line_id: line.material_issue_request_line_id, status_code: 'REGISTERED', created_by: by,
       } });
       // 돌아온 봉지는 새 라인의 봉지다 — 출고의 봉지 줄 검사가 봉지의 원천 id 로 피킹 라인을 맞댄다(사용자 결정 2026-12-21).
       await tx.lot.updateMany({
         where: { lot_id: piece.lot_id, source_type_code: PICKING_SPLIT_SOURCE },
-        data: { source_id: back.picking_line_id, version_no: { increment: 1 }, updated_by: BigInt(userId), updated_at: new Date() },
+        data: { source_id: back.picking_line_id, version_no: { increment: 1 }, updated_by: by, updated_at: new Date() },
       });
     }
   }
@@ -102,13 +104,13 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
   const reopen = !ended && request.closed_at === null && request.status_code !== 'CANCELLED' && needs > 0 && remaining[0].n > 0;
   await tx.material_issue_request.update({ where: { material_issue_request_id: order.source_document_id }, data: {
     ...(reopen && request.status_code === 'POSTED' ? { status_code: 'REGISTERED' } : {}),
-    version_no: { increment: 1 }, updated_by: BigInt(userId),
+    version_no: { increment: 1 }, updated_by: by,
   } });
   const otherOpen = order.whole_lot && await tx.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: order.source_document_id, picking_order_id: { not: order.picking_order_id }, status_code: 'REGISTERED' } });
   await tx.picking_order.update({ where: { picking_order_id: order.picking_order_id }, data: {
     // 배포 전 요청은 배포가 지시서를 새로 낸다 — 여기서 열면 두 장이 된다.
     ...(reopen ? { status_code: otherOpen || request.status_code === 'WAITING' ? 'CANCELLED' : 'REGISTERED' } : {}),
     completion_mode_code: null, completed_at: null, completed_by: null, completed_worker_id: null, completed_terminal_id: null,
-    version_no: { increment: 1 }, updated_by: BigInt(userId),
+    version_no: { increment: 1 }, updated_by: by,
   } });
 }
