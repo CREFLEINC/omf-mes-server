@@ -16,6 +16,7 @@ const RECEIVING = 'RELEASED';
  * W/O 자재 이관 예정(C안 · 사용자 결정 2026-12-10) — 생산 창고 통째 W/O 출고 요청을 배포할 때 부른다.
  * 같은 라인에서 계획 시작이 바로 앞인 W/O(취소 제외 · 같은 시각이면 W/O id 순) 하나가 그 품목으로 남길 양을 이 W/O 몫으로 잡는다.
  * 남길 양 = 앞 W/O 가 가질 양(집은 봉지 + 아직 안 집은 양으로 «지금 완료하면 나갈 봉지» + 받은 이관 + 받을 예정 몫 − 이미 보낸 이관) − 앞 W/O 요청량.
+ * 투입 스캔이 맞바꾼 봉지도 준 것과 받은 것을 모두 센다 — 한쪽만 세면 맞바꾼 봉지만큼 남길 양이 틀어진다.
  * 「지금 완료하면 나갈 봉지」는 통째 지시서 완료 미리보기와 같은 배정이다(오래된 순 · LOT 통째) — 지시서에 추천 줄이 없어서(품목 단위 피킹
  * 1단계 · 사용자 결정 2026-12-14) 0시 러너가 집기 전에 연달아 배포해도 앞 W/O 봉지를 셀 수 있게 한다. 예약이 아니다 — 다른 W/O 가 그
  * 봉지를 먼저 집으면 실제 남는 양이 달라지고, 모자라면 확정 때 다시 집는다(PR ④). 앞 W/O 에서 이미 나가는
@@ -55,7 +56,7 @@ export async function planCarryover(
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wotp:${fromId}`}, 0))::text`;
 
   const items = new Map(input.lines.map((line) => [line.itemId, line.uomId]));
-  const [senderLines, received, plannedIn, sentOut, plans] = await Promise.all([
+  const [senderLines, received, plannedIn, sentOut, swappedIn, plans] = await Promise.all([
     tx.material_issue_request_line.findMany({
       where: { item_id: { in: [...items.keys()] }, material_issue_request: { work_order_id: fromId, status_code: { not: REQUEST_CANCELLED }, closed_at: null } },
       select: {
@@ -71,6 +72,10 @@ export async function planCarryover(
     tx.work_order_close_adjustment.groupBy({
       by: ['item_id'], where: { work_order_id: fromId, kind_code: 'TRANSFER', cancelled_at: null, item_id: { in: [...items.keys()] } }, _sum: { qty: true },
     }),
+    tx.work_order_close_adjustment.groupBy({
+      by: ['item_id'], _sum: { qty: true },
+      where: { to_work_order_id: fromId, kind_code: 'TRANSFER', cancelled_at: null, auto_consumption_id: { not: null }, item_id: { in: [...items.keys()] } },
+    }),
     tx.work_order_transfer_plan.findMany({
       where: { status_code: PLAN_LIVE, OR: [{ from_work_order_id: fromId }, { to_work_order_id: input.workOrderId }], item_id: { in: [...items.keys()] } },
       select: { item_id: true },
@@ -85,8 +90,8 @@ export async function planCarryover(
     const allotted = mine.reduce((sum, line) => sum.plus(line.picking_line.reduce((lineSum, pick) => lineSum.plus(pick.picked_qty), ZERO)), ZERO)
       .plus(toCome.get(itemId) ?? ZERO);
     const key = transferKey(fromId, itemId, uomId);
-    const sent = sentOut.find((row) => row.item_id === itemId)?._sum.qty ?? ZERO;
-    const holds = allotted.plus(received.get(key) ?? ZERO).plus(plannedIn.get(key) ?? ZERO).minus(sent);
+    const sumOf = (rows: typeof sentOut) => rows.find((row) => row.item_id === itemId)?._sum.qty ?? ZERO;
+    const holds = allotted.plus(received.get(key) ?? ZERO).plus(sumOf(swappedIn)).plus(plannedIn.get(key) ?? ZERO).minus(sumOf(sentOut));
     const surplus = holds.minus(mine.reduce((sum, line) => sum.plus(line.requested_qty), ZERO));
     if (surplus.lte(0)) continue;
     await tx.work_order_transfer_plan.create({

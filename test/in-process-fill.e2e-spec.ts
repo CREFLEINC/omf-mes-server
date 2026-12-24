@@ -125,4 +125,22 @@ describe('재공 재고 — 모자란 반제품 소모를 채움으로 푼다 (e
     expect(await stockOf(late)).toEqual([4, 0]);
     expect(await material(workOrderId)).toMatchObject({ issuedQty: 6, filledQty: 4, actualQty: 10, judgement: 'MATCH' });
   });
+
+  it.each([['한 건씩', false], ['일괄 등록끼리', true]])('모자란 양을 다른 LOT 두 개로 동시에 채워도 모자란 만큼만 채운다 — %s', async (_name, batch) => {
+    await scan(false);
+    for (let round = 0; round < 3; round += 1) {
+      const { workOrderId } = await producedConsumer();
+      const [one, other] = [await semiProduct(10), await semiProduct(10)];
+      const add = (lotId: bigint) => (batch
+        ? fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments:batch`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+          .send({ items: [{ kind: 'FILL', lotId: Number(lotId), qty: 10 }] })
+        : fill(workOrderId, lotId, 10));
+
+      const answers = await Promise.all([add(one), add(other)]);
+
+      expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409]);
+      expect(await material(workOrderId)).toMatchObject({ filledQty: 10, judgement: 'MATCH' });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: { in: [one, other] } }, data: { on_hand_qty: 0 } });
+    }
+  });
 });
