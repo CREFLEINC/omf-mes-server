@@ -1,7 +1,7 @@
 \pset pager off
-\echo == 지금 시각
-SELECT now() AT TIME ZONE 'Asia/Seoul' AS now_kst;
-\echo == W/O 52(조립 야간) 투입 기록
-SELECT mc.material_consumption_id, mc.occurred_at AT TIME ZONE 'Asia/Seoul' AS at_kst, i.item_code, l.lot_no, mc.input_qty, mc.status_code, mc.input_path_code
-FROM production.material_consumption mc JOIN trace.lot l ON l.lot_id = mc.lot_id JOIN mdm.item i ON i.item_id = mc.item_id
-WHERE mc.work_order_id = 52 ORDER BY 1 DESC LIMIT 20;
+\echo == 조립 BOM 8826 · 사출 BOM 5943 구성품 유형
+SELECT bc.bom_id, bc.sequence_no, i.item_code, i.item_name, i.item_type_code, i.mes_category_code, bc.required_qty, u.uom_code
+FROM planning.bom_component bc JOIN mdm.item i ON i.item_id = bc.component_item_id LEFT JOIN mdm.uom u ON u.uom_id = bc.uom_id
+WHERE bc.bom_id IN (8826, 5943) ORDER BY bc.bom_id, bc.sequence_no;
+\echo == 품목 유형 분포
+SELECT item_type_code, mes_category_code, count(*) FROM mdm.item GROUP BY 1, 2 ORDER BY 1, 2;
