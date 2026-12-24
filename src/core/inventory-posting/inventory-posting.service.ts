@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { OutboxService } from '../outbox';
 import { BalanceLockKey, lockBalancesInOrder } from './balance-lock';
+import { MovedLine, moveBalances } from './balance-moves';
 import { assertOpenLocations, reopenLocations } from './closed-location';
 import { enqueueStockSend, movedToErp } from './erp-stock-send';
 import { assertLeafDestinations } from './leaf-location';
@@ -108,8 +109,9 @@ export class InventoryPostingService {
       },
       select: { inventory_transaction_id: true },
     });
+    const moved = await moveBalances(tx, input.occurredAt, input.lines, (id) => org.get(id) as OrgAxis);
     for (const [index, line] of input.lines.entries()) {
-      await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1, org);
+      await this.writeLine(tx, header.inventory_transaction_id, input, line, index + 1, org, moved[index]);
     }
     await assertOpenLocations(tx, input.lines);
     await enqueueStockSend(tx, this.outbox, {
@@ -244,10 +246,12 @@ export class InventoryPostingService {
     line: PostingLine,
     lineNo: number,
     org: OrgAxisByWarehouse,
+    /** 이미 옮겼으면 그 결과 — `post()` 는 줄 전부를 먼저 옮긴다(`moveBalances`). 없으면 여기서 한 끝씩 옮긴다. */
+    moved?: MovedLine,
   ): Promise<void> {
     const at = input.occurredAt;
-    const fromAfter = line.from ? await this.move(tx, at, line, line.from, -line.qty, org) : null;
-    const toAfter = line.to ? await this.move(tx, at, line, line.to, line.qty, org) : null;
+    const fromAfter = moved ? moved.from : line.from ? await this.move(tx, at, line, line.from, -line.qty, org) : null;
+    const toAfter = moved ? moved.to : line.to ? await this.move(tx, at, line, line.to, line.qty, org) : null;
 
     await tx.inventory_transaction_line.create({
       data: {

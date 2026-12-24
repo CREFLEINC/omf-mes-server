@@ -140,7 +140,10 @@ function fake(seed: Seed = {}) {
       raws.push({ sql, values });
       calls.push(sql.includes('FOR UPDATE') ? 'lock' : 'move');
       if (sql.includes('FOR UPDATE')) return seed.balances ?? [balanceRow()];
-      return [{ on_hand_qty: new Prisma.Decimal(400) }];
+      // 묶어 옮기는 문장(`moveBalances`)은 잔액 행마다 한 줄을 돌려준다 — 행 수는 칸 배열의 길이다.
+      const unnested = values.map((value) => (value as { values?: unknown[][] } | null)?.values).find(Array.isArray);
+      const count = unnested ? unnested[0].length : 1;
+      return Array.from({ length: count }, (_, index) => ({ k: BigInt(index + 1), on_hand_qty: new Prisma.Decimal(400) }));
     },
   };
 
@@ -510,6 +513,14 @@ describe('재고 전기 — 창고 조직 축', () => {
     await service.post(tx, postInput({ lines: [line(WH, 41n), line(WH, 42n), line(WH, 43n)] }));
 
     expect(calls.filter((name) => name === 'warehouse.findUniqueOrThrow')).toHaveLength(1);
+  });
+
+  it('post — 줄이 몇이든 잔액은 문장 둘로 옮긴다(행 만들기 하나 · 더하기 하나)', async () => {
+    const { tx, calls, service } = fake();
+
+    await service.post(tx, postInput({ lines: [line(WH, 41n), line(WH, 42n), line(WH, 43n)] }));
+
+    expect(calls.filter((name) => name === '$executeRaw' || name === 'move')).toEqual(['$executeRaw', 'move']);
   });
 
   it('post — 창고가 다르면 창고마다 자기 조직 축으로 잔액을 잠근다(읽어 둔 값을 다른 창고에 쓰지 않는다)', async () => {

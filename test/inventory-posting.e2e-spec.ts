@@ -313,6 +313,54 @@ describe('재고 posting (실 DB)', () => {
     expect(Number(line.to_qty_after_transaction)).toBe(await onHand(hereB));
   });
 
+  it('⭐ 한 전기가 같은 잔액 행을 여러 번 옮겨도 줄마다 그 줄 «뒤»의 잔량을 적는다 — 줄 순서대로 옮긴 것과 같다', async () => {
+    await run(input());
+    const [a, b] = [await onHand(hereA), await onHand(hereB)];
+    const versionOf = async () =>
+      (await prisma.inventory_balance.findFirstOrThrow({
+        where: { item_id: itemId, warehouse_id: hereA.warehouseId, location_id: hereA.locationId, quality_status_code: 'NORMAL' },
+        select: { version_no: true },
+      })).version_no;
+    const version = await versionOf();
+
+    // A 를 뺐다(−2) 넣고(+5) 다시 뺀다(−1 → B) — 끝 값(+2)보다 낮은 자리(−2)를 지난다.
+    const result = await run(input({
+      lines: [
+        { itemId, qty: 2, uomId, from: hereA, ownershipTypeCode: 'OWNED' },
+        { itemId, qty: 5, uomId, to: hereA, ownershipTypeCode: 'OWNED' },
+        { itemId, qty: 1, uomId, from: hereA, to: hereB, ownershipTypeCode: 'OWNED' },
+      ],
+    }));
+
+    const lines = await prisma.inventory_transaction_line.findMany({
+      where: { inventory_transaction_id: result.inventoryTransactionId },
+      orderBy: { line_no: 'asc' },
+      select: { from_qty_after_transaction: true, to_qty_after_transaction: true },
+    });
+    const after = (value: unknown) => (value === null ? null : Number(value));
+    expect(lines.map((line) => [after(line.from_qty_after_transaction), after(line.to_qty_after_transaction)])).toEqual([
+      [a - 2, null],
+      [null, a + 3],
+      [a + 2, b + 1],
+    ]);
+    expect([await onHand(hereA), await onHand(hereB)]).toEqual([a + 2, b + 1]);
+    expect(await versionOf()).toBe(version + 3);
+  });
+
+  it('⛔ 같은 행을 뺐다가 다시 넣는 전기는 끝 값이 그대로여도 중간에 음수가 되면 막힌다', async () => {
+    const have = await onHand(hereB);
+
+    await expect(
+      run(input({
+        lines: [
+          { itemId, qty: have + 1, uomId, from: hereB, ownershipTypeCode: 'OWNED' },
+          { itemId, qty: have + 1, uomId, to: hereB, ownershipTypeCode: 'OWNED' },
+        ],
+      })),
+    ).rejects.toThrow();
+    expect(await onHand(hereB)).toBe(have);
+  });
+
   it('⛔ 같은 (멱등키, 영업일) 재전송은 새 전표를 만들지 않는다', async () => {
     const value = input();
 
