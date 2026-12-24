@@ -1,5 +1,3 @@
 \pset pager off
-SELECT t.terminal_id, t.terminal_code, t.terminal_type_code AS type, t.status_code, t.is_active, w.warehouse_code, w.warehouse_type_code AS wh_type, t.is_any_process,
-       t.registration_confirmed_at AT TIME ZONE 'Asia/Seoul' AS confirmed_kst, t.updated_at AT TIME ZONE 'Asia/Seoul' AS updated_kst
-FROM mdm.terminal t LEFT JOIN mdm.warehouse w ON w.warehouse_id = t.warehouse_id
-ORDER BY t.terminal_type_code, t.terminal_id;
+SELECT gi.goods_issue_no, gi.status_code, gi.created_at AT TIME ZONE 'Asia/Seoul' AS created_kst FROM logistics.goods_issue gi WHERE gi.created_at >= '2026-12-24 09:00:00+00';
+SELECT po.picking_order_no, po.status_code, po.updated_at AT TIME ZONE 'Asia/Seoul' AS upd FROM logistics.picking_order po WHERE po.picking_order_no IN ('PK-20261224-0001','PK-20261224-0004');

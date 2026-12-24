@@ -1,2 +1,2 @@
-2026-12-24T09:15:00Z
-accessible-screens|terminals
+2026-12-24T09:10:00Z
+goods-issues|pick|split|lots
