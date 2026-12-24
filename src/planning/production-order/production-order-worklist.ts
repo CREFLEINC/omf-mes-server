@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import {
   LIVE_TARGET_WORK_ORDER_SQL,
+  OPEN_TARGET_WORK_ORDER_SQL,
   OPEN_WORK_ORDER_SQL,
   PLAN_CANCELLED_AGG_SQL,
   PRODUCED_WORK_ORDER_SQL,
@@ -56,6 +57,8 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
            COALESCE(sum(COALESCE(pw.produced, 0)) FILTER (WHERE ${COUNTED}), 0) AS produced_qty,
            COALESCE(sum(${PLAN_OPEN}) FILTER (WHERE ${COUNTED}), 0) AS open_qty,
            COALESCE(sum(COALESCE(pw.written_off, 0)) FILTER (WHERE ${COUNTED}), 0) AS written_off_qty,
+           COALESCE(sum(CASE WHEN COALESCE(pw.live_targets, 0) > 0 THEN pw.target_order_qty ELSE p.planned_qty END) FILTER (WHERE ${COUNTED}), 0) AS ordered_qty,
+           COALESCE(sum(pw.open_targets) FILTER (WHERE ${COUNTED}), 0)::int AS open_targets,
            COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code <> 'CONFIRMED'), 0) AS draft_qty,
            COALESCE(sum(pw.live), 0)::int AS live,
            COALESCE(sum(pw.pending), 0)::int AS pending,
@@ -70,6 +73,8 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
                sum(${OPEN_WORK_ORDER_SQL}) AS to_make,
                sum(${WRITTEN_OFF_WORK_ORDER_SQL}) AS written_off,
                count(*) FILTER (WHERE ${LIVE_TARGET_WORK_ORDER_SQL}) AS live_targets,
+               sum(w.order_qty) FILTER (WHERE ${LIVE_TARGET_WORK_ORDER_SQL}) AS target_order_qty,
+               count(*) FILTER (WHERE ${OPEN_TARGET_WORK_ORDER_SQL}) AS open_targets,
                count(*) FILTER (WHERE ${LIVE}) AS live,
                count(*) FILTER (WHERE ${PENDING}) AS pending,
                count(*) FILTER (WHERE ${PENDING} AND ${LINE_MISSING}) AS line_missing,
@@ -110,6 +115,21 @@ export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
 /** 확정 계획량이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
 export const AUTO_PLAN_DONE_SQL = Prisma.sql`${CONFIRMED_QTY_SQL} >= o.order_qty`;
 
+/** 모자란 양 — 주문 − 확정 계획량. */
+const SHORTFALL = Prisma.sql`(o.order_qty - ${CONFIRMED_QTY_SQL})`;
+
+/** 품목 LOT 크기 — 오더 별칭 `o`. 없거나 0 이하면 NULL 이다. */
+const LOT_SIZE = Prisma.sql`(SELECT NULLIF(GREATEST(i.default_production_lot_size, 0), 0) FROM mdm.item i WHERE i.item_id = o.item_id)`;
+
+/**
+ * 수량 때문에 사람이 다시 편성해야 하는가(사용자 결정 2026-12-24) — 모자란 양이 있고, ⓐ 지시수량 합(대상 W/O 의 지시수량, 없으면 계획 수량)이
+ * 주문에 못 미치거나 ⓑ 안 끝난 대상 W/O 가 없거나 ⓒ 모자란 양이 품목 LOT 하나 이상이다. 주문만큼 지시했고 아직 만드는 중이면 LOT 하나보다 적게
+ * 모자란 동안은 알리지 않는다 — LOT 통째로만 만드는 현장은 W/O 마다 자투리가 모자라고, 그때마다 조치 필요가 되면 목록이 계속 바뀐다.
+ * LOT 크기가 없는 품목은 ⓒ 가 없다. 판정 SQL 과 응답 칸이 이 조각 하나를 쓴다.
+ */
+export const QTY_SHORT_SQL = Prisma.sql`(${SHORTFALL} > 0 AND (COALESCE(f.ordered_qty, 0) < o.order_qty OR COALESCE(f.open_targets, 0) = 0
+    OR COALESCE(${SHORTFALL} >= ${LOT_SIZE}, false)))`;
+
 /** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */
 export const AUTO_PLAN_UNTOUCHED_SQL = Prisma.sql`(o.auto_plan_attempted_at IS NULL AND NOT ${HAS_PLAN})`;
 
@@ -119,7 +139,7 @@ export function worklistStateSql(): Prisma.Sql {
     WHEN o.status_code = 'CANCELLED' OR ${AUTO_CANCELLED} THEN 'CANCELLED'
     WHEN NOT ${HAS_PLAN} THEN 'BEFORE_PLAN'
     WHEN f.has_draft THEN 'ACTION_REQUIRED'
-    WHEN NOT (${AUTO_PLAN_DONE_SQL}) THEN 'ACTION_REQUIRED'
+    WHEN ${QTY_SHORT_SQL} THEN 'ACTION_REQUIRED'
     WHEN f.live = 0 THEN 'ACTION_REQUIRED'
     WHEN f.blocked > 0 THEN 'ACTION_REQUIRED'
     WHEN f.pending > 0 THEN 'RELEASE_PENDING'
@@ -154,7 +174,7 @@ export function worklistReasonCountsSql(): Prisma.Sql {
   return Prisma.sql`(o.status_code = 'CANCELLED' OR ${AUTO_CANCELLED}) AS cancelled,
     ${HAS_PLAN} AS has_plan,
     COALESCE(f.has_draft, false) AS has_draft,
-    (${AUTO_PLAN_DONE_SQL}) AS done,
+    ${QTY_SHORT_SQL} AS qty_short,
     (${CONFIRMED_QTY_SQL} + ${DRAFT_QTY_SQL} < o.order_qty) AS has_unplanned,
     COALESCE(f.live, 0) AS live,
     COALESCE(f.pending, 0) AS pending,
@@ -169,7 +189,8 @@ export interface WorklistReasonCounts {
   cancelled: boolean;
   has_plan: boolean;
   has_draft: boolean;
-  done: boolean;
+  /** 수량 때문에 다시 편성해야 한다 — `QTY_SHORT_SQL`. */
+  qty_short: boolean;
   has_unplanned: boolean;
   live: number;
   pending: number;
@@ -184,17 +205,17 @@ export interface WorklistReasonCounts {
 export function worklistStateOf(counts: WorklistReasonCounts): WorklistState {
   if (counts.cancelled) return 'CANCELLED';
   if (!counts.has_plan) return 'BEFORE_PLAN';
-  if (counts.has_draft || !counts.done || counts.live === 0 || counts.blocked > 0) return 'ACTION_REQUIRED';
+  if (counts.has_draft || counts.qty_short || counts.live === 0 || counts.blocked > 0) return 'ACTION_REQUIRED';
   return counts.pending > 0 ? 'RELEASE_PENDING' : 'RELEASED';
 }
 
-/** 조치 필요일 때만 낸다. W/O 하나가 여러 까닭에 함께 세일 수 있다. 살아 있는 W/O 가 없다는 까닭은 확정 계획량을 채웠을 때만 — 모자라면 잔량이 먼저다. */
+/** 조치 필요일 때만 낸다. W/O 하나가 여러 까닭에 함께 세일 수 있다. 살아 있는 W/O 가 없다는 까닭은 수량이 모자라지 않을 때만 — 모자라면 잔량이 먼저다. */
 export function worklistReasonsOf(state: WorklistState, counts: WorklistReasonCounts): WorklistReason[] | undefined {
   if (state !== 'ACTION_REQUIRED') return undefined;
   const reasons: WorklistReason[] = [];
   if (counts.has_draft) reasons.push({ code: 'DRAFT_PLAN_PENDING', workOrderCount: 0 });
-  if (counts.has_unplanned) reasons.push({ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 });
-  if (counts.done && counts.live === 0) reasons.push({ code: 'NO_LIVE_WORK_ORDER', workOrderCount: 0 });
+  if (counts.qty_short && counts.has_unplanned) reasons.push({ code: 'PLAN_QTY_REMAINING', workOrderCount: 0 });
+  if (!counts.qty_short && counts.live === 0) reasons.push({ code: 'NO_LIVE_WORK_ORDER', workOrderCount: 0 });
   if (counts.line_missing > 0) reasons.push({ code: 'WORK_ORDER_LINE_MISSING', workOrderCount: counts.line_missing });
   if (counts.location_missing > 0) reasons.push({ code: 'WORK_ORDER_LOCATION_MISSING', workOrderCount: counts.location_missing });
   if (counts.plant_mismatch > 0) reasons.push({ code: 'LINE_PLANT_MISMATCH', workOrderCount: counts.plant_mismatch });

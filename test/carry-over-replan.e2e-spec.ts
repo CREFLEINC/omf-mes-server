@@ -67,16 +67,24 @@ describe('ERP W/O 수량을 만든 양으로 센다 (e2e)', () => {
     return { planId: Number(draft.productionPlanId), works: works.map((work) => work.work_order_id) };
   }
   const correct = (resultId: number, goodQty: number) => post(`/production/production-results/${resultId}:correct`, { reasonCode: 'MISENTRY', goodQty });
-  /** 배포하고 양품 `good` 을 올린다 — 마감하지 않는다. 실적 id 를 낸다. */
-  async function started(workOrderId: bigint, good: number): Promise<number> {
+  /** 라인 · 기본 위치를 채워 배포한다. */
+  async function released(workOrderId: bigint): Promise<void> {
     const place = fx.wip.ids.location;
     await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: {
       production_line_id: fx.wip.ids.line, default_wip_location_id: place, default_fg_location_id: place, default_scrap_location_id: place,
     } });
     await post(`/production/work-orders/${workOrderId}:release`, { lotSize: 1000 }, await fx.version(workOrderId)).expect(200);
     await fx.wip.backdateRelease(workOrderId);
+  }
+  /** 배포한 W/O 에 양품 `good` 을 올린다 — 실적 id 를 낸다. */
+  async function reported(workOrderId: bigint, good: number): Promise<number> {
     const [slot] = await fx.wip.slots(workOrderId);
     return Number((await fx.wip.result(workOrderId, slot.lot_id, good, AT).expect(201)).body.productionResultId);
+  }
+  /** 배포하고 양품 `good` 을 올린다 — 마감하지 않는다. */
+  async function started(workOrderId: bigint, good: number): Promise<number> {
+    await released(workOrderId);
+    return reported(workOrderId, good);
   }
   /** 양품 `good` 을 올리고(`first` 를 주면 그 수량으로 올리고 `good` 으로 정정한다) 마감한다. 마지막 실적 id 를 낸다. */
   async function produced(workOrderId: bigint, good: number, disposition?: 'CARRY_OVER' | 'WRITE_OFF', reason: object = UNDER, first = good): Promise<number> {
@@ -240,5 +248,70 @@ describe('ERP W/O 수량을 만든 양으로 센다 (e2e)', () => {
     });
     expect([response.status, response.body.code, response.body.proposalChanges?.map((change: { basis: string }) => change.basis)]).toEqual([409, 'PROPOSAL_CHANGED', ['plans']]);
     expect(response.body.currentProposal).toMatchObject({ confirmedPlanQty: 50, remainingQty: 50 });
+  });
+
+  describe('조치 필요 — 남은 수량 계획 필요(품목 LOT 크기 30)', () => {
+    const lotSize = (size: number | null) => prisma.item.update({ where: { item_id: fx.wip.ids.itemX }, data: { default_production_lot_size: size } });
+    beforeAll(() => lotSize(30));
+    afterAll(() => lotSize(null));
+
+    /** 목록 행의 판정 · 까닭과, 그 ERP W/O 를 칩(조치 필요 · 배포 완료)으로 걸렀을 때의 건수 — 칩 건수와 행의 상태가 같아야 한다. */
+    const worklist = async (target: Order) => {
+      type Row = { productionOrderNo: string; worklistState: string; worklistReasons?: { code: string }[] };
+      const rows = async (query: object = {}) => ((await get('/planning/production-orders', { q: target.no, ...query })).items as Row[]).filter((row) => row.productionOrderNo === target.no);
+      const [row] = await rows();
+      const chips = await Promise.all(['ACTION_REQUIRED', 'RELEASED'].map(async (worklistState) => (await rows({ worklistState })).length));
+      return { state: row.worklistState, reasons: row.worklistReasons?.map((reason) => reason.code), chips };
+    };
+    const QUIET = { state: 'RELEASED', reasons: undefined, chips: [0, 1] };
+    const ALERT = { state: 'ACTION_REQUIRED', reasons: ['PLAN_QTY_REMAINING'], chips: [1, 0] };
+    /** 주문 200 을 100 씩 둘로 지시해 하나는 `good` 만 만들고 이월로 마감한다 — 다른 하나(`open`)는 배포만 한다. */
+    async function halfDone(good: number) {
+      const target = await order(200);
+      const first = await confirmed(target, 100);
+      const second = await confirmed(target, 100);
+      await released(second.works[0]);
+      await produced(first.works[0], good, 'CARRY_OVER');
+      return { target, open: second.works[0] };
+    }
+
+    it('주문만큼 계획했고 안 끝난 W/O 가 있으면 LOT 하나보다 적게 모자랄 때 조치 필요가 아니다', async () => {
+      const { target } = await halfDone(71);
+      expect(await quantities(target)).toMatchObject({ remainingQty: 29, planStatusCode: 'PARTIAL' });
+      expect(await worklist(target)).toEqual(QUIET);
+    });
+
+    it('LOT 하나 이상 모자라면 안 끝난 W/O 가 있어도 조치 필요다 — LOT 크기가 없는 품목은 W/O 가 끝날 때까지 알리지 않는다', async () => {
+      const { target } = await halfDone(70);
+      expect(await worklist(target)).toEqual(ALERT);
+      await lotSize(null);
+      try {
+        expect(await worklist(target)).toEqual(QUIET);
+      } finally {
+        await lotSize(30);
+      }
+    });
+
+    it('마지막 W/O 가 끝나면 조금 모자라도 조치 필요다', async () => {
+      const { target, open } = await halfDone(95);
+      expect(await worklist(target)).toEqual(QUIET);
+      await reported(open, 99);
+      expect((await fx.close(open, { ...UNDER, remainderDispositionCode: 'CARRY_OVER' })).status).toBe(200);
+      expect(await quantities(target)).toMatchObject({ remainingQty: 6 });
+      expect(await worklist(target)).toEqual(ALERT);
+    });
+
+    it('처음부터 주문보다 적게 계획했으면 지금처럼 조치 필요다 — W/O 지시수량을 줄여도 같다', async () => {
+      const less = await order(200);
+      await released((await confirmed(less, 190)).works[0]);
+      expect(await worklist(less)).toEqual(ALERT);
+
+      const reduced = await order(100);
+      const { works: [workOrderId] } = await confirmed(reduced, 100);
+      await fx.http().put(`/api/production/work-orders/${workOrderId}`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+        .set('If-Match', String(await fx.version(workOrderId))).send({ orderQty: 90 }).expect(200);
+      await released(workOrderId);
+      expect(await worklist(reduced)).toEqual(ALERT);
+    });
   });
 });
