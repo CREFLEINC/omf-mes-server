@@ -412,6 +412,8 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
   describe('소모 · 감소는 그 창고 · 품목의 하루 합산 이동이 나간 뒤에(A8c)', () => {
     let spied: bigint[] = [];
     let runner: ErpSendRunner | undefined;
+    // 같은 일꾼 DB 를 먼저 쓴 시험의 대기 송신을 이 실행기가 집지 않게 한다 — 대상 id 가 겹치면 잡은 것으로 잘못 센다.
+    beforeAll(() => prisma.integration_message.updateMany({ where: { interface_code: IF_OTHER_ISSUE, status_code: 'PENDING' }, data: { status_code: 'DONE' } }));
     /** 가짜 중계를 단 실행기 한 회차 — 기타출고 바꾸개가 잡은 메시지 대상 id(보낼 것은 없다). */
     async function claimedOtherIssues(): Promise<bigint[]> {
       spied = [];

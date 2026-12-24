@@ -61,6 +61,9 @@ export function outboxMessageKey(interfaceCode: string, documentNo: string): str
   return `${interfaceCode}:${documentNo}`;
 }
 
+/** 내부 오더를 ERP W/O 에 연결한 뒤 다시 넣은 메시지의 키 꼬리 — 연결 전에 넣은 원래 메시지와 겹치지 않게 한다. */
+export const MES_LINK_SUFFIX = ':MES-LINK';
+
 @Injectable()
 export class OutboxService {
   /**

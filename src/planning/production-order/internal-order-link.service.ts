@@ -3,11 +3,12 @@ import { Prisma } from '@prisma/client';
 
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
-import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
+import { IF_WO_CLOSE, MES_LINK_SUFFIX, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
+import { queueLinkedConsumption } from './link-consumption';
 import { scopeWhere, scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
@@ -74,7 +75,7 @@ export class InternalOrderLinkService {
       JOIN planning.production_plan p ON p.production_plan_id = w.production_plan_id
       JOIN planning.routing_operation ro ON ro.routing_operation_id = w.routing_operation_id
       LEFT JOIN integration.integration_message backfill
-        ON backfill.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no || ':MES-LINK'
+        ON backfill.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no || ${MES_LINK_SUFFIX}
       WHERE p.production_order_id = ${order.production_order_id}
         AND w.closed_at IS NOT NULL AND w.status_code = 'CLOSED'
         AND w.closed_at <= COALESCE(${order.erp_linked_at}::timestamptz, clock_timestamp())
@@ -177,11 +178,12 @@ export class InternalOrderLinkService {
       for (const work of eligible) {
         await this.outbox.enqueue(tx, {
           interfaceCode: IF_WO_CLOSE,
-          messageKey: outboxMessageKey(IF_WO_CLOSE, work.number) + ':MES-LINK',
+          messageKey: outboxMessageKey(IF_WO_CLOSE, work.number) + MES_LINK_SUFFIX,
           targetTypeCode: 'WORK_ORDER', targetId: work.id,
           payload: { mesLinkBackfill: true, confirmedBy: actor },
         });
       }
+      await queueLinkedConsumption(tx, this.outbox, eligible.map((work) => work.id), actor);
     });
   }
 }
