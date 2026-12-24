@@ -6,9 +6,12 @@ import { DocumentStateService, TRANSITIONS } from '../../core/document-state';
 import { ConsumeMove, InventoryPostingService } from '../../core/inventory-posting';
 import { PostingInput } from '../../core/inventory-posting/posting.types';
 import { GoodsIssueLineWriteInput, PostIssueInput, postIssue } from './issue-posting';
+import { splitIssueLines } from './issue-split';
 
 // 피킹 봉지 줄 검사는 e2e(`logistics-picking-issue` 「피킹 때 나눈 봉지 출고」)가 본다 — 이 가짜 DB 에 피킹 라인·출고 줄 표가 없다.
 jest.mock('./issue-pick-bags', () => ({ assertPickBagLines: jest.fn() }));
+// 분할 자체는 `issue-split.spec.ts` 와 e2e 가 본다 — 여기서는 받은 조각을 출고 줄로 적는 것만 본다.
+jest.mock('./issue-split', () => ({ ...jest.requireActual('./issue-split'), splitIssueLines: jest.fn() }));
 
 const LE = 1n;
 const BU = 2n;
@@ -96,7 +99,6 @@ function fake(seed: Seed = {}) {
           lot_id: LOT + BigInt(index),
           status_code,
         })),
-      update: async (args: Row) => void lotWrites.push(args),
     },
     lot_hold: { count: async ({ where }: { where: { lot_id: bigint; released_at: null } }) => {
       expect(where.released_at).toBeNull();
@@ -122,11 +124,13 @@ function fake(seed: Seed = {}) {
     goods_issue_line: {
       update: async (args: Row) => void backfilled.push(args),
       aggregate: async () => ({ _max: { line_no: 1 } }),
-      create: async (args: Row) => {
-        created.push(args);
-        return { goods_issue_line_id: 901n };
+      // 돌려주는 순서를 뒤집는다 — 줄을 자리로 짝지으면 분할 LOT 이 남의 줄을 가리킨다.
+      createManyAndReturn: async ({ data }: { data: Row[] }) => {
+        created.push(...data.map((row) => ({ data: row })));
+        return data.map((row, index) => ({ goods_issue_line_id: 901n + BigInt(index), line_no: row.line_no })).reverse();
       },
     },
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => void lotWrites.push({ sql: strings.join('?'), values }),
     // 적치 지시 정리(12-13 S-2)는 e2e 가 본다 — 남은 잔액을 다시 읽어야 판정된다.
     putaway_task: { findMany: async () => [] },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -672,6 +676,24 @@ describe('출고 전기 — 집은 잔액 행마다 나눔(splitPickedRows)', ()
     expect(created[0]).toMatchObject({ data: { picking_line_id: 77n, lot_id: LOT, issue_qty: d(4), source_location_id: LOC, inventory_transaction_line_id: 5001n } });
     // 원래 LOT 조각이라 분할 LOT 원천을 옮기지 않는다.
     expect(lotWrites).toEqual([]);
+  });
+
+  it('분할 조각 셋 — 첫 조각은 원래 줄에, 나머지는 한 번에 덧붙이고, 덧붙인 분할 LOT 은 저마다 자기 줄을 가리킨다', async () => {
+    const { tx, posting, backfilled, created, lotWrites } = fake({ balances: [balance({ on_hand_qty: d(100), available_qty: d(100) })] });
+    jest.mocked(splitIssueLines).mockResolvedValueOnce(new Map([[0, [{ lotId: 91n, qty: d(30) }, { lotId: 92n, qty: d(30) }, { lotId: 93n, qty: d(10) }]]]));
+
+    await postIssue(tx, posting, input({ header: pickingHeader, lines: [line({ issueQty: d(70), pickingLineId: 77n })], splitPartial: true }), 1);
+
+    expect(backfilled[0]).toMatchObject({ data: { inventory_transaction_line_id: 5000n, lot_id: 91n, issue_qty: d(30) } });
+    // 줄 번호는 지금 있는 마지막 번호(1) 다음부터 조각 순서대로다.
+    expect(created.map((row) => row.data)).toMatchObject([
+      { line_no: 2, lot_id: 92n, issue_qty: d(30), picking_line_id: 77n, inventory_transaction_line_id: 5001n },
+      { line_no: 3, lot_id: 93n, issue_qty: d(10), picking_line_id: 77n, inventory_transaction_line_id: 5002n },
+    ]);
+    // LOT 과 계보를 한 문장씩 — 첫 조각(91)은 분할 때 받은 원래 줄 그대로라 옮기지 않는다.
+    expect(lotWrites.map((write) => write.values)).toEqual([[[92n, 93n], [901n, 902n]], [[92n, 93n], [901n, 902n]]]);
+    expect(String(lotWrites[0].sql)).toContain('UPDATE trace.lot AS l');
+    expect(String(lotWrites[1].sql)).toContain('UPDATE trace.lot_relation AS r');
   });
 
   it('집은 양이 없는 행(같은 위치의 IN_TRANSIT 등)은 그대로 두고 집은 행에서만 낸다', async () => {
