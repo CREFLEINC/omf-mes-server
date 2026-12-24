@@ -9,8 +9,10 @@ import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/c
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IN_PROCESS_AUTO_CONSUMPTION } from '../production-result/in-process-auto-deduction';
+import { heldQty, reflectedReturn } from '../work-order/close-adjustment/close-adjustment-rules';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { inProcessInputLines } from '../work-order/in-process-inputs';
+import { loadIssuedLots } from '../work-order/issued-lots';
 import { restoreInProcessInput } from './in-process-input';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { MaterialConsumptionContext } from './material-consumption.service';
@@ -25,6 +27,7 @@ export const CANCEL_MESSAGES = {
   NO_OPEN_SESSION: '작업이 진행 중일 때만 투입을 취소할 수 있습니다.',
   SERVER_MADE: '실적에 맞춰 서버가 뺀 투입은 취소할 수 없습니다.',
   LOT_RETURNED: '이 LOT 의 남은 수량을 되돌린 소모 조정이 있어 취소할 수 없습니다 — 그 조정을 먼저 취소하세요.',
+  LOT_TRANSFERRED: '다른 W/O로 이관한 자재입니다. 이관을 먼저 취소하세요.',
 } as const;
 
 /** 계약 `MaterialConsumptionCancel`. */
@@ -87,12 +90,12 @@ export class MaterialConsumptionCancelService {
       // W/O 를 FOR SHARE 로 잡는다 — 최종 마감은 FOR UPDATE 라 줄을 선다.
       await assertNotFinalized(tx, original.work_order_id, 'CANCEL_INPUT');
       await assertCancellable(tx, original);
+      await assertMovesCovered(tx, original);
       const updated = await tx.material_consumption.updateMany({
         where: { material_consumption_id: original.material_consumption_id, status_code: CONSUMPTION_STATUS },
         data: { status_code: CONSUMPTION_CANCELLED, updated_at: new Date(), updated_by: context.appUserId ?? null, version_no: { increment: 1 } },
       });
       if (updated.count === 0) throw new ConflictException('user', CANCEL_MESSAGES.ALREADY_CANCELLED, { code: ERROR_CODE.ALREADY_CANCELLED });
-      await assertReturnsCovered(tx, original);
       await restoreInProcessInput(tx, this.posting, { materialConsumptionId: original.material_consumption_id, occurredAt, appUserId: context.appUserId });
       await tx.material_consumption.create({
         data: {
@@ -141,16 +144,19 @@ async function assertCancellable(
 }
 
 /**
- * 남은 생산 LOT 되돌림(소모 조정)은 재공에서 바로 투입받은 양까지만 선다 — 투입을 취소해 그 양이 되돌린 양보다 작아지면 재공에
- * 같은 재고가 두 번 돌아온다. LOT 을 잠가 같은 LOT 의 되돌림 등록과 줄을 세운다. 원 투입을 취소 상태로 바꾼 «뒤»에 부른다.
+ * 재공에서 바로 뺀 투입을 취소하면 그 양이 재공으로 돌아온다 — 그 가운데 이미 되돌리거나 다른 W/O 로 이관하거나 버린 양이 있으면
+ * 같은 재고가 두 곳에 생긴다. 취소한 뒤 W/O 가 가질 양이 그 LOT 에서 내보낸 양보다 적으면 막는다.
+ * LOT 을 잠가 같은 LOT 의 되돌림·이관 등록과 줄을 세운다.
  */
-async function assertReturnsCovered(tx: Prisma.TransactionClient, original: { work_order_id: bigint; lot_id: bigint }): Promise<void> {
+async function assertMovesCovered(
+  tx: Prisma.TransactionClient, original: { material_consumption_id: bigint; work_order_id: bigint; lot_id: bigint },
+): Promise<void> {
   await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${original.lot_id} FOR NO KEY UPDATE`;
-  const returned = (await tx.work_order_close_adjustment.aggregate({
-    where: { work_order_id: original.work_order_id, lot_id: original.lot_id, kind_code: 'PRODUCTION_LOT_RETURN', cancelled_at: null }, _sum: { qty: true },
-  }))._sum.qty;
-  if (returned === null) return;
-  const left = (await inProcessInputLines(tx, original.work_order_id)).filter((row) => row.lotId === original.lot_id)
-    .reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0));
-  if (left.lessThan(returned)) throw new ConflictException('user', CANCEL_MESSAGES.LOT_RETURNED, { code: ERROR_CODE.STATE_LOCKED });
+  const input = (await inProcessInputLines(tx, original.work_order_id)).find((row) => row.goodsIssueLineId === original.material_consumption_id);
+  const tally = (await loadIssuedLots(tx, original.work_order_id)).lots.find((row) => row.lotId === original.lot_id)?.tally;
+  if (input === undefined || tally === undefined) return;
+  const left = heldQty(tally).minus(input.qty).minus(reflectedReturn(tally)).minus(tally.scrapped).minus(tally.purged ?? 0);
+  if (!left.isNegative()) return;
+  const message = tally.transferredOut.greaterThan(0) ? CANCEL_MESSAGES.LOT_TRANSFERRED : CANCEL_MESSAGES.LOT_RETURNED;
+  throw new ConflictException('user', message, { code: ERROR_CODE.STATE_LOCKED });
 }
