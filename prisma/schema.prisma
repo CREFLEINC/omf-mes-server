@@ -2765,6 +2765,7 @@ model terminal {
   putaway_goods_receipt goods_receipt[]       @relation("goods_receipt_putaway_terminal")
   product_lot_split_split     product_lot_split[] @relation("product_lot_split_split_terminal")
   product_lot_split_confirmed product_lot_split[] @relation("product_lot_split_confirmed_terminal")
+  document_cancellation document_cancellation[]
 
   @@index([location_id], map: "ix_terminal_location")
   @@index([equipment_id], map: "ix_terminal_equipment")
@@ -3002,6 +3003,7 @@ model worker {
   inbound_lot_event inbound_lot_event[]
   inspection_request_event inspection_request_event[]
   work_order_transfer_plan       work_order_transfer_plan[]
+  document_cancellation          document_cancellation[]
   @@index([department_id], map: "ix_worker_department")
   @@schema("mdm")
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
@@ -5203,9 +5205,13 @@ model document_cancellation {
   reason_code              String?  @db.VarChar(50)
   reason_detail            String?
   cancelled_at             DateTime @db.Timestamptz(6)
-  cancelled_by             BigInt
+  cancelled_by             BigInt?
   created_at               DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  app_user                 app_user @relation(fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  cancelled_worker_id      BigInt?
+  cancelled_terminal_id    BigInt?
+  app_user                 app_user? @relation(fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  worker                   worker?   @relation(fields: [cancelled_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  terminal                 terminal? @relation(fields: [cancelled_terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([document_type_code, document_id, cancelled_at(sort: Desc)], map: "ix_document_cancellation_target")
   @@schema("app")

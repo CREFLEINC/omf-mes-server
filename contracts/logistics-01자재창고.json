@@ -3279,6 +3279,118 @@
     "x-internal-note": "결재선 조회·결재 오퍼레이션은 app-공통 파일 소관이다. 이 트랙은 요청 생성까지만 덮는다."
    }
   },
+  "/logistics/goods-issues/{goodsIssueId}:cancel": {
+   "parameters": [
+    {
+     "name": "goodsIssueId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "자재 피킹 출고 취소(PDA · 결재 없음)",
+    "description": "PDA 에서 잘못 확정한 자재 피킹 출고 한 건을 결재 없이 취소한다. 대상은 원천이 PICKING_ORDER 인 전기된 출고다 — 자재창고 → 생산창고 보충 출고 · 생산창고 → 현장 W/O 출고. 묶음 출고도 출고 한 건이 통째로 취소된다. 판정 · 재고 되돌리기 · 출고 요청과 피킹 지시 복원은 물류 문서 취소 실행(POST /logistics/document-progress/GOODS_ISSUE/{documentId}:cancel)과 같고 결재만 없다 — 출고 요청은 취소되지 않고, 취소한 줄은 미피킹으로 돌아와 같은 지시서로 다시 피킹한다(repickable). PDA 단말만 부른다 — 계정 세션은 403. 단말에 지정된 창고에서 나간 출고만 취소한다 — 창고가 없는 단말 · 다른 창고나 다른 공장의 출고는 401. 출고한 작업자가 아니어도 되고 시간 제한은 없다. 취소한 사번 · 단말 · 시각 · 사유를 남긴다. 400 TYPE_NOT_CANCELABLE — 피킹 출고가 아니다(반품 · 기타 출고 · 폐기 · 출하가 만든 출고). 409 ALREADY_CANCELLED — 이미 취소됐다. 409 CANCEL_IN_PROGRESS — 관리웹 취소 결재가 진행 중이다. 409 STATE_LOCKED — 생산 창고나 현장이 수령했다(수령을 취소하면 풀린다) · W/O 가 최종 마감됐다 · 투입을 스캔하지 않는 공정에 실적이 있다 · 반납 · 폐기 · 퍼지 · 이관이 있다 · 투입 확인이나 채움이 있다 · 이동 중 남은 양을 분실 · 되돌림으로 처리했다. 409 SUCCESSOR_EXISTS — 취소 안 된 투입이 있다(투입을 먼저 취소한다). 오프라인 대기열에 넣지 않는다. ERP — 자재창고 → 생산창고 이동은 수령 때 하루 합산으로만 보내 수령 전 취소는 보낸 것이 없고, W/O 소모는 최종 마감 때 보낸다. 출고 때 이미 보낸 거래는 취소 행(C)이 나간다. 근거: M-01-08 · M-01-16 · 근거: 사용자 결정 2026-12-25(같은 창고 작업자 누구나 · 시간 제한 없음)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GoodsIssueCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GoodsIssueCancelResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패(cancelReason 비었음) 또는 code=TYPE_NOT_CANCELABLE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증 범위 밖 — 창고가 없는 단말 · 다른 창고나 다른 공장의 출고 · 없는 출고 · 사번이 단말 공장의 작업자가 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — PDA 단말이 아니다. 근거: M-01-08 · M-01-16",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 출고",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "취소할 수 없는 상태(errors[].code — ALREADY_CANCELLED · CANCEL_IN_PROGRESS · STATE_LOCKED · SUCCESSOR_EXISTS) 또는 저장 충돌(conflictCause — 다시 읽으면 풀린다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/ConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/goods-receipt-lines": {
    "get": {
     "tags": [
@@ -11995,7 +12107,7 @@
      "logistics"
     ],
     "summary": "물류 문서 취소 요청",
-    "description": "취소 요청 상신. 문서 상태를 취소요청으로 옮기고 승인 요청을 만든다. 승인 요청이 반려되면 문서는 요청 전 상태(등록·전기)로 돌아가고 다시 요청할 수 있다(사용자 결정 2026-12-20).\n\n⚠ 취소는 반드시 승인을 탄다 — 물류 문서 테이블에 취소 시각·취소자·취소 사유를 담을 컬럼이 하나도 없어(실측 0건), 승인 기록이 그 이력을 대신한다. 승인 없는 취소 경로를 두면 흔적 없는 취소가 생긴다(공유계약 A-11 보강).\n\n다음이면 400 이다 — 후속 문서·재고 사용이 있다(code=SUCCESSOR_EXISTS) · 이미 취소됐다 · 취소 요청이 이미 진행 중이다 · 취소 결재선이 없다. 출고는 자재를 이미 썼거나 옮겼으면 막는다(사용자 결정 2026-12-20) — 그 W/O 가 최종 마감됐으면 STATE_LOCKED, 그 출고의 자재를 반납·폐기(퍼지)·이관했으면 STATE_LOCKED(남은 자재는 반납으로 돌린다), 투입을 스캔하지 않는 공정의 W/O 에 취소하지 않은 실적이 있으면 STATE_LOCKED(어느 LOT 을 썼는지 기록이 없다 — 남은 자재는 반납으로 돌린다), 그 LOT 의 투입 확인이나 그 품목의 채움이 있으면 STATE_LOCKED(그 기록을 취소하면 풀린다), 그 LOT 의 취소 안 된 투입이 있으면 SUCCESSOR_EXISTS 이고 후속 목록에 투입(MATERIAL_CONSUMPTION)이 실린다. 투입을 취소하면 풀린다. 같은 LOT 이 반납됐다가 같은 W/O 로 다시 나갔으면 그 출고 뒤에 저장된 기록만 본다. 후속 목록은 GET /logistics/document-progress/{documentTypeCode}/{documentId} 가 내려 준다.\n\n입하 LOT 으로 들어온 입하(새 흐름)는 400(code=USE_INBOUND_REOPEN)이다 — PDA 입하 마감에서 마감 취소 → 등록 해제로 되돌린다(사용자 결정 2026-12-20).\n\n⭐ 취소 주소가 유형 축 하나다 — documentTypeCode 로 입하·입고·출고 3종을 함께 받는다. 리소스별 6경로(옛 /logistics/inbound-receipts·goods-receipts·goods-issues 의 :request-cancel·:cancel)는 이 경로로 흡수되며 폐기됐다(공유계약 A-10 보강 · omf-mes#352). ⚠ 파생 조회 뷰(document-progress)에 동사를 붙인 것은 리소스 축 규약의 예외다 — 유형이 늘어도 화면이 유형↔리소스 표를 갖지 않게 하려는 것이 그 이유다.\n\n⚠ If-Match 토큰은 이 경로가 «아니다» — 대상 문서 리소스의 상세 GET(입하 /logistics/inbound-receipts/{inboundReceiptId} · 입고 /logistics/goods-receipts/{goodsReceiptId} · 출고 /logistics/goods-issues/{goodsIssueId})이 내려주는 ETag 다 — 공유계약 B-1·A-4.\n\n⭐ 그 문서(입하·입고)의 자재 관리 LOT 중 최종 마감된 입하 LOT 소속이 있으면 409(code=INBOUND_LOT_FINALIZED — 메시지에 LOT 번호) — 최종 마감 뒤 입하 LOT 은 바뀌지 않는다(피처 005 §6 · R-24). 조회의 cancelBlockedReasonCode 도 INBOUND_LOT_FINALIZED 다. 새 흐름 입고는 ERP 로 간 적이 없어 취소해도 ERP 취소 행(C)이 생기지 않는다(R-25).\n\n근거: W-01-13 §5-1·§5-4·§5-5",
+    "description": "취소 요청 상신. 문서 상태를 취소요청으로 옮기고 승인 요청을 만든다. 승인 요청이 반려되면 문서는 요청 전 상태(등록·전기)로 돌아가고 다시 요청할 수 있다(사용자 결정 2026-12-20).\n\n⚠ 취소는 반드시 승인을 탄다 — 물류 문서 테이블에 취소 시각·취소자·취소 사유를 담을 컬럼이 하나도 없어(실측 0건), 승인 기록이 그 이력을 대신한다. 승인 없는 취소 경로를 두면 흔적 없는 취소가 생긴다(공유계약 A-11 보강). 예외는 PDA 자재 피킹 출고 취소 하나다(POST /logistics/goods-issues/{goodsIssueId}:cancel · 사용자 결정 2026-12-25) — 결재 없이 취소하고 취소 기록(app.document_cancellation)에 작업자 · 단말 · 사유를 남긴다.\n\n다음이면 400 이다 — 후속 문서·재고 사용이 있다(code=SUCCESSOR_EXISTS) · 이미 취소됐다 · 취소 요청이 이미 진행 중이다 · 취소 결재선이 없다. 출고는 자재를 이미 썼거나 옮겼으면 막는다(사용자 결정 2026-12-20) — 그 W/O 가 최종 마감됐으면 STATE_LOCKED, 그 출고의 자재를 반납·폐기(퍼지)·이관했으면 STATE_LOCKED(남은 자재는 반납으로 돌린다), 투입을 스캔하지 않는 공정의 W/O 에 취소하지 않은 실적이 있으면 STATE_LOCKED(어느 LOT 을 썼는지 기록이 없다 — 남은 자재는 반납으로 돌린다), 그 LOT 의 투입 확인이나 그 품목의 채움이 있으면 STATE_LOCKED(그 기록을 취소하면 풀린다), 그 LOT 의 취소 안 된 투입이 있으면 SUCCESSOR_EXISTS 이고 후속 목록에 투입(MATERIAL_CONSUMPTION)이 실린다. 투입을 취소하면 풀린다. 같은 LOT 이 반납됐다가 같은 W/O 로 다시 나갔으면 그 출고 뒤에 저장된 기록만 본다. 후속 목록은 GET /logistics/document-progress/{documentTypeCode}/{documentId} 가 내려 준다.\n\n입하 LOT 으로 들어온 입하(새 흐름)는 400(code=USE_INBOUND_REOPEN)이다 — PDA 입하 마감에서 마감 취소 → 등록 해제로 되돌린다(사용자 결정 2026-12-20).\n\n⭐ 취소 주소가 유형 축 하나다 — documentTypeCode 로 입하·입고·출고 3종을 함께 받는다. 리소스별 6경로(옛 /logistics/inbound-receipts·goods-receipts·goods-issues 의 :request-cancel·:cancel)는 이 경로로 흡수되며 폐기됐다(공유계약 A-10 보강 · omf-mes#352). ⚠ 파생 조회 뷰(document-progress)에 동사를 붙인 것은 리소스 축 규약의 예외다 — 유형이 늘어도 화면이 유형↔리소스 표를 갖지 않게 하려는 것이 그 이유다.\n\n⚠ If-Match 토큰은 이 경로가 «아니다» — 대상 문서 리소스의 상세 GET(입하 /logistics/inbound-receipts/{inboundReceiptId} · 입고 /logistics/goods-receipts/{goodsReceiptId} · 출고 /logistics/goods-issues/{goodsIssueId})이 내려주는 ETag 다 — 공유계약 B-1·A-4.\n\n⭐ 그 문서(입하·입고)의 자재 관리 LOT 중 최종 마감된 입하 LOT 소속이 있으면 409(code=INBOUND_LOT_FINALIZED — 메시지에 LOT 번호) — 최종 마감 뒤 입하 LOT 은 바뀌지 않는다(피처 005 §6 · R-24). 조회의 cancelBlockedReasonCode 도 INBOUND_LOT_FINALIZED 다. 새 흐름 입고는 ERP 로 간 적이 없어 취소해도 ERP 취소 행(C)이 생기지 않는다(R-25).\n\n근거: W-01-13 §5-1·§5-4·§5-5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23010,6 +23122,72 @@
       "example": false
      }
     }
+   },
+   "GoodsIssueCancel": {
+    "type": "object",
+    "required": [
+     "cancelReason"
+    ],
+    "properties": {
+     "cancelReason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "취소 사유",
+      "example": "수량을 잘못 넣었다"
+     }
+    },
+    "description": "근거: PDA 자재 출고 취소(사용자 결정 2026-12-25)"
+   },
+   "GoodsIssueCancelResult": {
+    "type": "object",
+    "required": [
+     "goodsIssueId",
+     "goodsIssueNo",
+     "statusCode",
+     "cancelledAt",
+     "pickingOrderId",
+     "pickingOrderStatusCode",
+     "repickable"
+    ],
+    "properties": {
+     "goodsIssueId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "goodsIssueNo": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "statusCode": {
+      "type": "string",
+      "example": "CANCELLED",
+      "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS",
+      "description": "취소 뒤 출고의 상태 — 늘 CANCELLED 다. 값 목록은 GET /mdm/code-values?codeGroupCode=LOGISTICS_DOCUMENT_STATUS 로 받는다(공유계약 G-32)."
+     },
+     "cancelledAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "pickingOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "이 출고의 피킹 지시 — repickable 이면 이 지시서로 다시 피킹한다",
+      "example": 567
+     },
+     "pickingOrderStatusCode": {
+      "type": "string",
+      "example": "REGISTERED",
+      "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS",
+      "description": "취소 뒤 피킹 지시의 상태. 값 목록은 GET /mdm/code-values?codeGroupCode=LOGISTICS_DOCUMENT_STATUS 로 받는다(공유계약 G-32)."
+     },
+     "repickable": {
+      "type": "boolean",
+      "description": "피킹 지시가 다시 열렸는가(pickingOrderStatusCode=REGISTERED). 거짓인 경우 — W/O 가 취소 · 마감됐다 · 출고 요청이 닫혔거나 취소됐다 · 통째 지시서인데 같은 요청의 다른 지시서가 열려 있다(이 지시서는 CANCELLED). 재고는 언제나 돌아온다."
+     }
+    },
+    "description": "PDA 자재 출고 취소 결과. 근거: 사용자 결정 2026-12-25"
    },
    "GoodsIssueBundle": {
     "type": "object",

@@ -552,6 +552,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick': ['M-01-08'],
   // 피킹 봉지 빼기(사용자 결정 2026-12-21) — 같은 PDA 피킹 화면에서 봉지 수를 줄인다.
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['M-01-08'],
+  // PDA 자재 피킹 출고 취소(사용자 결정 2026-12-25) — 잘못 확정한 출고를 피킹 화면 둘(자재창고 · 생산창고)에서 결재 없이 되돌린다.
+  'POST /logistics/goods-issues/{goodsIssueId}:cancel': ['M-01-08', 'M-01-16'],
   // 생산창고 출고(피처 021 · PDA M-01-16 · omf-all-around#374) — 통째 지시서는 그 화면만 집고 완료한다(FR-019).
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['M-01-16'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['M-01-16'],

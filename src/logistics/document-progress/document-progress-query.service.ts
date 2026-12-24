@@ -299,7 +299,7 @@ export class DocumentProgressQueryService {
           ? undefined
           : {
               occurredAt: cancellation.cancelled_at,
-              actorName: names.get(cancellation.cancelled_by),
+              actorName: cancellation.cancelled_by === null ? undefined : names.get(cancellation.cancelled_by),
               transactionNo: reversal?.transaction_no,
               businessDate: reversal?.business_date,
             },

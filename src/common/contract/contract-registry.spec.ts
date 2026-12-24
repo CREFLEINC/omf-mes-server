@@ -130,8 +130,9 @@ describe('ContractRegistry', () => {
   // 품목-생산라인 연결 엑셀 일괄 등록 POST /mdm/item-production-line-imports(사용자 결정 2026-12-21): 742.
   // 묶음 라벨 목록 GET /logistics/goods-issue-bundles(사용자 결정 2026-12-23): 743.
   // 창고 간 수불 전표별 목록 GET /logistics/warehouse-movement-documents(사용자 결정 2026-12-23): 744.
-  it('계약 7파일에서 오퍼레이션 744건을 적재한다', () => {
-    expect(registry.size).toBe(744);
+  // PDA 자재 피킹 출고 취소 POST /logistics/goods-issues/{goodsIssueId}:cancel(사용자 결정 2026-12-25): 745.
+  it('계약 7파일에서 오퍼레이션 745건을 적재한다', () => {
+    expect(registry.size).toBe(745);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
