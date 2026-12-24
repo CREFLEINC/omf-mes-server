@@ -10,7 +10,7 @@ import { omitEmpty } from '../../common/http/omit-empty';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
-import { CancelEligibilityService, RECEIVED_IN_TRANSIT_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
+import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
@@ -98,12 +98,13 @@ export class DocumentCancelExecuteService {
       if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       // ⭐ J-8 재판정 — 승인 대기 중에 후속이 생겼을 수 있다. ⛔ `cancellable` 이 아니라
       //    `successorCount` 다: 나머지 사유 넷은 「지금 승인된 이 요청」자신을 가리킨다(§6-3).
-      const { successorCount, finalizedLotNos, hasLocationlessReceipt, receivedInTransit, usesInboundReopen, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
+      const { successorCount, finalizedLotNos, hasLocationlessReceipt, received, inTransitResolved, usesInboundReopen, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
       // 최종 마감된 입하 LOT 은 불변이다(R-24) — 승인이 있어도 되돌리지 않는다.
       if (finalizedLotNos !== undefined) throw inboundLotFinalized(finalizedLotNos);
       if (usesInboundReopen) throw screenError(USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE);
       if (hasLocationlessReceipt) throw screenError(ERROR_CODE.STATE_LOCKED, '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.');
-      if (receivedInTransit) throw screenError(ERROR_CODE.STATE_LOCKED, RECEIVED_IN_TRANSIT_MESSAGE);
+      if (received) throw screenError(ERROR_CODE.STATE_LOCKED, RECEIVED_MESSAGE);
+      if (inTransitResolved) throw screenError(ERROR_CODE.STATE_LOCKED, IN_TRANSIT_RESOLVED_MESSAGE);
       if (materialUse !== undefined) throw screenError(MATERIAL_USE_CODE[materialUse], MATERIAL_USE_MESSAGES[materialUse]);
       if (successorCount > 0) {
         // 걸리면 흔적을 «아무것도» 안 남긴다 — 승인도 문서 상태도 그대로다(계약 J-8).
@@ -150,12 +151,13 @@ export class DocumentCancelExecuteService {
    *    은 «언제나» `CANCEL_REQUESTED` 를 봐서 영원히 거짓이다. §6-4 의 원장 0행/1행이 가른다.
    * 이미 되돌려졌으면 코어가 알려 준다(R-3).
    */
-  private async reverseLedger(
+  async reverseLedger(
     tx: Prisma.TransactionClient,
     typeCode: CancelableDocumentType,
     documentId: bigint,
     occurredAt: Date,
-    appUserId: number,
+    /** PDA 결재 없는 취소는 계정이 없다(`issue-direct-cancel.service.ts`). */
+    appUserId: number | undefined,
   ): Promise<LedgerReversal | undefined> {
     const rows = await tx.inventory_transaction.findMany({
       where: documentLedger(typeCode, documentId),
@@ -171,7 +173,7 @@ export class DocumentCancelExecuteService {
       // ⛔ 원 트랜잭션의 영업일이다 — `:cancel` 이 `businessDate` 를 안 받는다(계약 · C-8).
       businessDate: rows[0].business_date.toISOString().slice(0, 10),
       occurredAt,
-      createdBy: appUserId,
+      ...(appUserId === undefined ? {} : { createdBy: appUserId }),
     });
     return { transactionNo: reversed.transactionNo, businessDate: reversed.businessDate };
   }

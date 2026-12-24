@@ -37,7 +37,7 @@ export interface AutoDeduction {
  * - 실적 정정으로 기대가 줄면 나중에 뺀 자동 투입부터 통째로 되돌리고(역원장), 넘치게 되돌린 양은 다시 뺀다.
  * - 남은 생산 LOT 되돌림(소모 조정)으로 재고에 돌려준 양은 쓴 양이 아니다. 되돌림은 그 LOT 의 투입 위에 서 있어, 투입을 되돌리다 되돌린 양보다
  *   적어진 LOT 은 그만큼 먼저 다시 뺀다 — 그러지 않으면 같은 재고가 두 번 돌아온다.
- * - 이 W/O 로 출고된 품목은 건드리지 않는다 — 출고가 그 품목의 소모다. 추적 시스템 연동 W/O 도 제외다(백플러시가 따로 뺀다).
+ * - 이 W/O 로 출고된 품목은 더 빼지 않는다 — 출고가 그 품목의 소모다. 출고 전에 빼 둔 양은 실적이 줄면 되돌린다. 추적 시스템 연동 W/O 도 제외다(백플러시가 따로 뺀다).
  * ⛔ 실적 등록 트랜잭션 안에서 부른다 — W/O 가 잠겨 있어 한 W/O 의 맞춤은 한 줄로 선다.
  */
 export async function syncInProcessAutoDeduction(tx: Tx, posting: InventoryPostingService, input: AutoDeduction): Promise<void> {
@@ -87,14 +87,15 @@ export async function syncInProcessAutoDeduction(tx: Tx, posting: InventoryPosti
   let seq = 0;
   for (const [itemId, target] of expected) {
     const uomId = stockUom.get(itemId);
-    if (target === null || uomId === undefined || issued.has(itemId)) continue;
+    if (target === null || uomId === undefined) continue;
     // 쓴 양 — 채움(소모 조정)도 쓴 양이다(빼고 세면 정정 때 재공에서 한 번 더 뺀다). 되돌린 양보다 투입이 적은 LOT 은 0 으로 센다 — 모자란 만큼은 아래에서 다시 뺀다.
     const inputByLot = new Map<bigint, Prisma.Decimal>();
     for (const row of inputs) if (row.itemId === itemId) inputByLot.set(row.lotId, row.qty.plus(inputByLot.get(row.lotId) ?? ZERO));
     const netOf = (lotId: bigint) => (inputByLot.get(lotId) ?? ZERO).minus(returned.get(lotId) ?? ZERO);
     const used = () => [...inputByLot.keys()].reduce((sum, lotId) => sum.plus(Prisma.Decimal.max(netOf(lotId), ZERO)), filled.get(itemId) ?? ZERO);
+    const goal = issued.has(itemId) ? Prisma.Decimal.min(target, used()) : target;
     for (const auto of autos.filter((row) => row.item_id === itemId)) {
-      if (used().lessThanOrEqualTo(target)) break;
+      if (used().lessThanOrEqualTo(goal)) break;
       await tx.material_consumption.update({
         where: { material_consumption_id: auto.material_consumption_id },
         data: {
@@ -106,7 +107,7 @@ export async function syncInProcessAutoDeduction(tx: Tx, posting: InventoryPosti
       inputByLot.set(auto.lot_id, (inputByLot.get(auto.lot_id) ?? ZERO).minus(auto.input_qty));
     }
     const owed = new Map([...inputByLot.keys()].filter((lotId) => netOf(lotId).isNegative()).map((lotId) => [lotId, netOf(lotId).negated()]));
-    let need = target.minus(used());
+    let need = goal.minus(used());
     if (!need.greaterThan(0) && owed.size === 0) continue;
     // 스캔 투입과 같은 문 — 정상 상태의 생산 LOT 만, LOT 단위(= 품목 재고 단위)로 뺀다. 먼저 만든 LOT 부터.
     const lots = await tx.lot.findMany({

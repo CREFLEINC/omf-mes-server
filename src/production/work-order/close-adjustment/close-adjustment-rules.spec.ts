@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import {
-  LotTally, availableQty, exceeds, inputRequired, inputStateOf, inputUnconfirmed, reflectedReturn, remainingQty, shapeError,
+  LotTally, availableQty, exceeds, inputRequired, inputStateOf, inputUnconfirmed, reflectedReturn, remainingQty, returnNotReceived, shapeError,
 } from './close-adjustment-rules';
 
 const d = (value: number) => new Prisma.Decimal(value);
@@ -10,6 +10,7 @@ const lot = (over: Partial<Record<keyof LotTally, number | boolean>> = {}): LotT
   stockReturn: d(Number(over.stockReturn ?? 0)),
   scrapped: d(Number(over.scrapped ?? 0)), filled: d(Number(over.filled ?? 0)), scanned: over.scanned === true, confirmed: over.confirmed === true,
   transferredIn: d(Number(over.transferredIn ?? 0)), transferredOut: d(Number(over.transferredOut ?? 0)),
+  ...(over.autoReturned === undefined ? {} : { autoReturned: d(Number(over.autoReturned)) }),
 });
 const SCOPE = { inputScan: true, reconcileTarget: true };
 
@@ -39,6 +40,13 @@ describe('소모 조정 규칙 (피처 020 T018)', () => {
     expect(reflectedReturn(lot({ fieldReturn: 15, warehouseReturn: 15 })).toNumber()).toBe(15);
     expect(reflectedReturn(lot({ fieldReturn: 15, warehouseReturn: 20 })).toNumber()).toBe(20);
     expect(remainingQty(lot({ fieldReturn: 15, warehouseReturn: 20, scrapped: 5 })).toNumber()).toBe(75);
+  });
+
+  it('서버가 자동으로 넣은 창고 반납은 현장 반납의 짝이 아니다 — 자동 30 뒤 현장 5 는 창고가 5 를 더 받아야 끝난다', () => {
+    const waiting = lot({ issued: 50, warehouseReturn: 30, autoReturned: 30, fieldReturn: 5 });
+    expect([reflectedReturn(waiting), remainingQty(waiting), returnNotReceived(waiting), availableQty(waiting, 'FIELD_RETURN')].map(Number)).toEqual([35, 15, 5, 15]);
+    const received = lot({ issued: 50, warehouseReturn: 35, autoReturned: 30, fieldReturn: 5 });
+    expect([reflectedReturn(received), returnNotReceived(received)].map(Number)).toEqual([35, 0]);
   });
 
   it('남은 생산 LOT 되돌림은 현장·창고 반납과 겹치지 않고 그대로 더해 남은 양을 줄인다', () => {

@@ -13,7 +13,7 @@ import { ContractException } from './contract.exception';
 import { INTERNAL_ERROR_CODE } from './error-codes';
 import { ErrorItem, ErrorResponse } from './error-response';
 import { messageLocale, translateMessage } from './message-locale';
-import { prismaErrorResponse } from './prisma-error';
+import { lockConflict, prismaErrorResponse } from './prisma-error';
 
 /**
  * 나가는 오류를 계약이 정한 봉투로 맞춘다.
@@ -39,9 +39,11 @@ export class ErrorResponseFilter implements ExceptionFilter {
     const locale = messageLocale(http.getRequest<Request>().headers['accept-language']);
 
     // ⛔ 409 는 봉투가 다르다 — 여기서 씌우면 계약과 어긋난다.
-    if (exception instanceof ConflictException) {
-      const { conflict } = exception;
-      response.status(exception.getStatus()).json({ ...conflict, message: translateMessage(conflict.message, locale) });
+    const refused = lockConflict(exception) ?? exception;
+    if (refused instanceof ConflictException) {
+      if (refused !== exception) this.logger.warn('교착으로 되돌린 요청', (exception as Error).stack);
+      const { conflict } = refused;
+      response.status(refused.getStatus()).json({ ...conflict, message: translateMessage(conflict.message, locale) });
       return;
     }
 

@@ -81,11 +81,11 @@ describe('materialLotTspl package (피처 005 T019)', () => {
     issueSeq: 1,
   };
 
-  it('US1-4 패키징이 있으면 QTY 줄에만 「(봉지 10 × 100)」 이 붙고 다른 줄은 그대로다', () => {
+  it('US1-4 패키징이 있으면 QTY 줄에만 「(BAG 10 × 100)」 이 붙고 다른 줄은 그대로다', () => {
     const plain = materialLotTspl(values).toString('utf8').split('\r\n');
-    const packed = materialLotTspl({ ...values, package: '봉지 10 × 100' }).toString('utf8').split('\r\n');
+    const packed = materialLotTspl({ ...values, package: 'BAG 10 × 100' }).toString('utf8').split('\r\n');
     const qtyIndex = plain.findIndex((line) => line.includes('"QTY: '));
-    expect(packed[qtyIndex]).toMatch(/"QTY: 1,000 EA \(봉지 10 × 100\)"$/);
+    expect(packed[qtyIndex]).toMatch(/"QTY: 1,000 EA \(BAG 10 × 100\)"$/);
     expect(packed.filter((_, index) => index !== qtyIndex)).toEqual(plain.filter((_, index) => index !== qtyIndex));
   });
 

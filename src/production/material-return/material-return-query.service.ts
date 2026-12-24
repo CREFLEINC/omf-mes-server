@@ -167,7 +167,8 @@ export class MaterialReturnQueryService {
     const rooms = await loadItemRooms(this.prisma, workOrderId, lots.map((lot) => fact(lot.lot_id).item.item_id));
     return lots.flatMap((lot) => {
       const { lot_no, item, uom } = fact(lot.lot_id);
-      const { returnable, suggested } = lotReturnRoom(lot.returnable, rooms.get(item.item_id) ?? null, uom.decimal_scale);
+      const lotCap = Prisma.Decimal.min(lot.returnable, rooms.discardedLots.get(lot.lot_id) ?? lot.returnable);
+      const { returnable, suggested } = lotReturnRoom(lotCap, rooms.items.get(item.item_id) ?? null, uom.decimal_scale);
       if (returnable.lessThanOrEqualTo(0)) return [];
       return [{
         lotId: Number(lot.lot_id), lotNo: lot_no,

@@ -21,6 +21,7 @@ import { loadFinalCloseFacts } from '../final-close-load';
 import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, blockedLotReasons, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
+import { lockOpenRequests } from '../../material-consumption/open-request-fill';
 import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
 import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
@@ -156,6 +157,7 @@ export class CloseAdjustmentService {
 
   /** 트랜잭션 안 한 건 — LOT 을 잡고 다시 판정해 원장·기록·입고·감사를 넣는다(등록·일괄 등록 공통). W/O 잠금은 부르는 쪽이 한다. */
   private async insertOne(tx: Db, id: bigint, body: CloseAdjustmentCreate, actor: CloseAdjustmentActor, receiptNo: string | null) {
+    if (body.toWorkOrderId !== undefined) await lockOpenRequests(tx, BigInt(body.toWorkOrderId));
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR NO KEY UPDATE`;
     const judged = await this.judge(tx, id, body, true);
     const terminal = actor.terminalAudit !== undefined;

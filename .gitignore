@@ -14,6 +14,8 @@ dist/
 coverage/
 .env
 .env.prod
+# 배포 전에 떠 두는 .env.prod 사본 — 운영 비밀 값이 그대로 들어 있다.
+.env.prod.bak
 .env.*.local
 *.log
 .eslintcache

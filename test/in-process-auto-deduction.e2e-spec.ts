@@ -66,6 +66,15 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
   const giveBack = (workOrderId: bigint, lotId: bigint, qty: number, destination: 'WAREHOUSE' | 'IN_PROCESS') =>
     fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'PRODUCTION_LOT_RETURN', lotId: Number(lotId), qty, destination }).expect(201);
+  /** 사 온 X 봉지를 이 W/O 로 출고한다. */
+  async function issuePurchased(workOrderId: bigint, qty: number, at: string): Promise<void> {
+    const purchased = await prisma.lot.create({ data: {
+      lot_no: `${fx.prefix}-${fx.run}-PX${fx.wip.next()}`, item_id: itemX, lot_type_code: 'MATERIAL', plant_id: fx.wip.ids.plant,
+      initial_qty: qty, uom_id: fx.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
+    } });
+    await fx.stock(purchased.lot_id, qty);
+    await fx.issue(purchased.lot_id, qty, workOrderId, at);
+  }
   /** 창고로 되돌린 것까지 그 LOT 의 재고 전부. */
   const stockQty = async (lotId: bigint): Promise<number> =>
     (await prisma.inventory_balance.findMany({ where: { lot_id: lotId } })).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0);
@@ -117,18 +126,30 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
   it('이 W/O 로 출고된 품목은 자동으로 빼지 않는다', async () => {
     const lot = await inProcessLot(10);
     const { workOrderId, product } = await consumer();
-    const purchased = await prisma.lot.create({ data: {
-      lot_no: `${fx.prefix}-${fx.run}-PX${fx.wip.next()}`, item_id: itemX, lot_type_code: 'MATERIAL', plant_id: fx.wip.ids.plant,
-      initial_qty: 10, uom_id: fx.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
-    } });
-    await fx.stock(purchased.lot_id, 10);
-    await fx.issue(purchased.lot_id, 10, workOrderId, AT(0, 30));
+    await issuePurchased(workOrderId, 10, AT(0, 30));
 
     await fx.result(workOrderId, product, 10, AT(1)).expect(201);
 
     expect(await inProcessQty(lot)).toBe(10);
     expect(await autos(workOrderId)).toEqual([]);
     expect(await material(workOrderId)).not.toHaveProperty('autoDeductedQty');
+  });
+
+  it('자동으로 뺀 뒤 같은 품목이 출고돼도 실적을 줄이면 뺀 만큼 재공으로 돌아온다 — 실적을 다시 늘려도 더 빼지 않는다', async () => {
+    const lot = await inProcessLot(10);
+    const { workOrderId, product } = await consumer();
+    const original = await fx.result(workOrderId, product, 8, AT(1)).expect(201);
+    await issuePurchased(workOrderId, 10, AT(2));
+
+    const down = await correct(original.body.productionResultId, 5).expect(201);
+    expect(await inProcessQty(lot)).toBe(5);
+    const up = await correct(down.body.productionResultId, 9).expect(201);
+    expect(await inProcessQty(lot)).toBe(5);
+
+    await fx.http().post(`/api/production/production-results/${up.body.productionResultId}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'MISENTRY' }).expect(201);
+    expect(await inProcessQty(lot)).toBe(10);
+    expect((await autos(workOrderId)).map((row) => row[3])).toEqual(['CANCELLED', 'CANCELLED']);
   });
 
   it('검사 대기인 LOT 과 투입 스캔을 쓰는 공정은 자동으로 빼지 않는다', async () => {

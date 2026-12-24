@@ -13,6 +13,8 @@ import { DocumentCancelService } from './document-cancel.service';
 import { DocumentProgressController } from './document-progress.controller';
 import { DocumentProgressQueryService } from './document-progress-query.service';
 import { DocumentTypeRegistryChecker } from './document-type-registry';
+import { IssueDirectCancelController } from './issue-direct-cancel.controller';
+import { IssueDirectCancelService } from './issue-direct-cancel.service';
 
 /**
  * 물류 문서 진행현황 — 조회 2건과 취소 2건이 «같은 판정 함수»를 쓴다(I-5.md §4-1).
@@ -30,11 +32,12 @@ import { DocumentTypeRegistryChecker } from './document-type-registry';
     InventoryPostingModule,
     OutboxModule,
   ],
-  controllers: [DocumentProgressController],
+  controllers: [DocumentProgressController, IssueDirectCancelController],
   providers: [
     CancelEligibilityService,
     DocumentCancelService,
     DocumentCancelExecuteService,
+    IssueDirectCancelService,
     DocumentTypeRegistryChecker,
     DocumentProgressQueryService,
   ],
