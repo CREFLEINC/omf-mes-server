@@ -97,7 +97,9 @@ export const WORK_ORDER_TARGET_LATERAL_SQL = Prisma.sql`CROSS JOIN LATERAL (SELE
 const SHORT_SQL = Prisma.sql`GREATEST(w.order_qty - wg.good, 0)`;
 /** W/O 하나의 만든 수량 · 만들 예정 · 소멸 — 대상 W/O 가 아니면 NULL 이다. 묶어서 `sum` 한다. */
 export const PRODUCED_WORK_ORDER_SQL = Prisma.sql`wg.good`;
-export const OPEN_WORK_ORDER_SQL = Prisma.sql`CASE WHEN wt.target AND w.status_code NOT IN ('CLOSED', 'CANCELLED') THEN ${SHORT_SQL} END`;
+/** 안 끝난(마감·취소가 아닌) 대상 W/O 인가 — `count(*) FILTER` 로 센다. */
+export const OPEN_TARGET_WORK_ORDER_SQL = Prisma.sql`(wt.target AND w.status_code NOT IN ('CLOSED', 'CANCELLED'))`;
+export const OPEN_WORK_ORDER_SQL = Prisma.sql`CASE WHEN ${OPEN_TARGET_WORK_ORDER_SQL} THEN ${SHORT_SQL} END`;
 export const WRITTEN_OFF_WORK_ORDER_SQL = Prisma.sql`CASE WHEN wt.target AND w.status_code = 'CLOSED' AND w.close_disposition_code = 'WRITE_OFF' THEN ${SHORT_SQL} END`;
 /** 살아 있는 대상 W/O 인가 — `count(*) FILTER` 로 센다. */
 export const LIVE_TARGET_WORK_ORDER_SQL = Prisma.sql`(wt.target AND w.status_code <> 'CANCELLED')`;
