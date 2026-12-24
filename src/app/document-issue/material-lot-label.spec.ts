@@ -109,11 +109,11 @@ describe('material LOT label package (피처 005 T019)', () => {
     },
   };
 
-  it('US1-4 패키징이 있으면 「봉지 10 × 100」(패키징 단위 이름 · 수 × 패키징당 수량)을 싣고 QTY 줄 뒤 괄호에 찍는다', () => {
-    const packed = { ...row, lot: { ...row.lot, package_count: 10, qty_per_package: new Prisma.Decimal('100.000000'), package_uom: { uom_name: '봉지' } } };
+  it('US1-4 패키징이 있으면 「BAG 10 × 100」(패키징 단위 코드 · 수 × 패키징당 수량)을 싣고 QTY 줄 뒤 괄호에 찍는다 — 한국어 단위 이름은 찍지 않는다', () => {
+    const packed = { ...row, lot: { ...row.lot, package_count: 10, qty_per_package: new Prisma.Decimal('100.000000'), package_uom: { uom_code: 'BAG', uom_name: '봉지' } } };
     const values = materialLotLabelValues(packed);
-    expect(values.package).toBe('봉지 10 × 100');
-    expect(layoutMaterialLotLabel(values).texts[2].content).toBe('QTY: 1,000 EA (봉지 10 × 100)');
+    expect(values.package).toBe('BAG 10 × 100');
+    expect(layoutMaterialLotLabel(values).texts[2].content).toBe('QTY: 1,000 EA (BAG 10 × 100)');
   });
 
   it('US1-4 패키징이 없으면 값에 칸이 없고 QTY 줄이 지금과 같다', () => {
