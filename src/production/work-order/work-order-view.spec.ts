@@ -48,7 +48,7 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     closed_worker_id: null,
     close_judgment_code: null,
     production_plan: null,
-    routing_operation: { operation_name: '사출', material_input_managed: true, process: { process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정', name_vi: 'Ép phun' } },
+    routing_operation: { operation_name: '사출', material_input_managed: true, process: { material_ready_required: true, process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정', name_vi: 'Ép phun' } },
     item: { item_code: 'ITM-0001', item_name: '품목 하나' },
     location_work_order_default_fg_location_idTolocation: null,
     equipment: null,
@@ -95,7 +95,7 @@ describe('WorkOrder 뷰', () => {
 
   it('US4-5·FR-008 뷰 — 투입 스캔 사용과 최종 마감(시각·한 사람·방식)을 싣고, 최종 마감 전에는 세 키가 없다', () => {
     const open = workOrderView(workOrderRow(), { erpMessageQueued: false });
-    expect(open).toMatchObject({ materialInputManaged: true, consumptionReconcile: true, wipReconcile: true });
+    expect(open).toMatchObject({ materialReadyRequired: true, materialInputManaged: true, consumptionReconcile: true, wipReconcile: true });
     for (const key of ['finalizedAt', 'finalizedByName', 'finalizeMethodCode']) expect(Object.keys(open)).not.toContain(key);
 
     const finalized = workOrderView(workOrderRow({

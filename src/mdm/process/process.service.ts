@@ -61,6 +61,7 @@ interface ProcessView {
   processName: string;
   nameVi: string | null;
   processTypeCode: string;
+  materialReadyRequired: boolean;
   isActive: boolean;
 }
 
@@ -71,6 +72,7 @@ export interface ProcessWrite {
   processName: string;
   /** 생략 = 유지(등록은 비움), null·빈 글 = 비움. */
   nameVi?: string | null;
+  materialReadyRequired?: boolean;
   processTypeCode: string;
 }
 
@@ -180,6 +182,7 @@ export class ProcessService {
           process_code: input.processCode,
           process_name: input.processName,
           process_type_code: input.processTypeCode,
+          material_ready_required: input.materialReadyRequired,
           ...optionalText('name_vi', input.nameVi),
         },
       }),
@@ -218,6 +221,7 @@ export class ProcessService {
         process_code: input.processCode,
         process_name: input.processName,
         process_type_code: input.processTypeCode,
+        material_ready_required: input.materialReadyRequired,
         ...optionalText('name_vi', input.nameVi),
         version_no: { increment: 1 },
       },
@@ -288,6 +292,7 @@ function view(row: ProcessRow): ProcessView {
     processName: row.process_name,
     nameVi: row.name_vi,
     processTypeCode: row.process_type_code,
+    materialReadyRequired: row.material_ready_required,
     isActive: row.is_active,
   };
 }

@@ -70,7 +70,7 @@ export function groupsOf(facts: FinalCloseFacts): MaterialGroup[] {
   return facts.materials.map((m) => ({ itemId: m.itemId, uomId: m.uomId, methodCode: METHOD_OF[m.source], portions: m.portions }));
 }
 
-export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<FinalCloseFacts> {
+export async function loadFinalCloseFacts(db: Db, workOrderId: bigint, resultDelta = ZERO): Promise<FinalCloseFacts> {
   const wo = await db.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
@@ -114,7 +114,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint): Promise<
   const cancelled = wo.status_code === 'CANCELLED';
   const expected = cancelled ? new Map<bigint, Prisma.Decimal | null>() : await expectedConsumption(db, {
     bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null, workOrderTypeCode: wo.work_order_type_code,
-    routingOperationId: wo.routing_operation_id, producedTotal, today,
+    routingOperationId: wo.routing_operation_id, producedTotal: producedTotal.plus(resultDelta), today,
   });
   const reconcile = reconcileOf(await splitByRegrind(db, expected, issuedLots.lots), issuedLots);
   const wipBlocker = wipReconcile === null || cancelled ? null : wipReconcileBlocker(wipReconcile.target, wipReconcile);

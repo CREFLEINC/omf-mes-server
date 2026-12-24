@@ -7054,7 +7054,7 @@
        "minimum": 0,
        "example": 5
       },
-      "description": "이번에 저장할 불량 수량(불량 줄 합) — 정정이면 정정 뒤의 불량 수량. 반제품 셈(wipReconcile)에만 쓴다. 없으면 0"
+      "description": "이번에 저장할 불량 수량(불량 줄 합) — 정정이면 정정 뒤의 불량 수량. 반제품·자재 부족 확인에 쓴다. 없으면 0"
      },
      {
       "name": "productionResultId",
@@ -17638,6 +17638,10 @@
       ],
       "description": "단건 조회에 withWipReconcile=true 일 때만 키가 있다 — 최종 마감 미리보기 wipReconcile 과 같은 셈(앞 공정이 없으면 null). POP 마감 확인 창(P-02-04)이 target ∧ shortageQty > 0 이면 「반제품 투입이 실적보다 n 적습니다. 최종 마감 전에 투입하세요」를 보인다(막지 않음). 근거: 피처 018 FR-008d · R-11"
      },
+     "materialReadyRequired": {
+      "type": "boolean",
+      "description": "공정 마스터의 POP 작업 시작·실적 저장 전 자재 부족 확인. 현재 공정 설정을 따른다."
+     },
      "materialInputManaged": {
       "type": "boolean",
       "description": "그 W/O 공정 줄(Routing)의 「자재 투입 스캔」(피처 018 FR-014 — 옛 이름 「투입 스캔 사용」, 값 그대로). false 면 POP 자재 LOT 투입을 받지 않고(400) 최종 마감이 W/O 출고 순서로 자재를 매칭한다 — POP 투입 화면이 미리 안내한다. 반제품 투입은 반제품 대조 대상 W/O(wipReconcile)면 늘 받는다. 018 배포 전 W/O 는 false 면 반제품도 받지 않고 앞 공정 반제품을 옛 자동 연결로 잇는다(K-2). W/O 는 배포 때 가리킨 공정 줄을 따르고 확정 Rev 줄은 고칠 수 없어 배포 뒤 바뀌지 않는다(FR-027). 근거: 피처 017 FR-025~028 · 018 FR-004·014·015",
@@ -17800,6 +17804,7 @@
      }
     },
     "required": [
+     "materialReadyRequired",
      "workOrderId",
      "workOrderNo",
      "productionPlanId",
@@ -21005,8 +21010,9 @@
    },
    "WorkOrderResultCheck": {
     "type": "object",
-    "description": "실적 저장 전 확인 결과(사용자 결정 2026-12-21 · 반제품 2026-12-22). 수량은 W/O 단위다.",
+    "description": "작업 시작·실적 저장 전 확인 결과. 지시·실적·반제품은 W/O 단위, 자재는 품목 재고 단위다.",
     "required": [
+     "materialShortage",
      "orderQty",
      "goodQty",
      "projectedGoodQty",
@@ -21015,6 +21021,66 @@
      "wipReconcile"
     ],
     "properties": {
+     "materialShortage": {
+      "description": "공정 설정을 끄거나 BOM 이 없거나 추적 시스템 연동이면 null. POP 은 작업 시작 때 goodQty=1 로 확인한다. 이번 양품·불량을 반영한 최종 마감 대조에서 기대량(requiredQty)이 보유량(heldQty)을 넘는 품목과 그 차이(shortageQty)만 싣는다. 허용량 없이 보며 환산 불가는 뺀다. 부족이 없으면 빈 배열이다. 서버는 시작·등록을 막지 않는다.",
+      "oneOf": [
+       {
+        "type": "object",
+        "required": [
+         "items"
+        ],
+        "properties": {
+         "items": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "required": [
+            "itemId",
+            "itemCode",
+            "itemName",
+            "uomId",
+            "uomCode",
+            "requiredQty",
+            "heldQty",
+            "shortageQty"
+           ],
+           "properties": {
+            "itemId": {
+             "type": "integer",
+             "format": "int64"
+            },
+            "itemCode": {
+             "type": "string"
+            },
+            "itemName": {
+             "type": "string"
+            },
+            "uomId": {
+             "type": "integer",
+             "format": "int64"
+            },
+            "uomCode": {
+             "type": "string"
+            },
+            "requiredQty": {
+             "type": "number"
+            },
+            "heldQty": {
+             "type": "number"
+            },
+            "shortageQty": {
+             "type": "number"
+            }
+           }
+          }
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "orderQty": {
       "type": "number",
       "description": "W/O 지시 수량",
