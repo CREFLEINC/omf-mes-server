@@ -4,15 +4,16 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 
 /**
- * ERP W/O 의 계획 수량 정의 — 이 파일이 한 곳이다.
- *  - 확정 계획량: 확정 계획 가운데 W/O 가 모두 취소되지 않은 것의 수량 합. 취소는 그 계획에서 전개한 W/O 가 하나 이상이고 전부
- *    CANCELLED 인 경우다(W/O 가 하나도 없으면 취소가 아니다). 이월 잔량은 뺀다 — 그만큼 다시 편성한다(사용자 결정 2026-12-21).
- *    같은 ERP W/O 의 초과 생산은 이월 잔량 합에서 먼저 메운다(0 까지만 · 사용자 결정 2026-12-22).
- *  - 이월 잔량: 마지막 공정 W/O(재작업 제외)가 이월로 마감됐을 때 지시수량 − 양품. 계획 수량을 넘지 않는다.
- *    재작업 W/O 의 양품은 세지 않는다 — ERP 생산입고(`production-receipt.send.ts`)와 같은 기준이다.
- *  - 초과 생산: 마지막 공정 W/O(재작업 제외)가 이월 없이 마감됐을 때 양품 − 지시수량. 마감 전 W/O 는 세지 않는다 — 수량이 아직 바뀐다.
+ * ERP W/O 의 계획 수량 정의 — 이 파일이 한 곳이다. 실제 만든 양으로 센다(사용자 결정 2026-12-24).
+ *  - 대상 W/O: 확정 계획의 마지막 MES 관리 공정 W/O, 재작업 제외. 재작업 W/O 의 양품은 세지 않는다 — ERP 생산입고
+ *    (`production-receipt.send.ts`)와 같은 기준이다.
+ *  - 만든 수량: 대상 W/O 의 양품 합. 진행 중 W/O 도 센다.
+ *  - 만들 예정: 마감·취소가 아닌 대상 W/O 의 max(지시수량 − 양품, 0) 합. 살아 있는 대상 W/O 가 없는 계획은 계획 수량에서 만든 수량을 뺀 값이다.
+ *  - 소멸: 소멸(WRITE_OFF)로 마감한 대상 W/O 의 지시수량 − 양품 합. 다시 편성하지 않기로 한 수량이다.
+ *  - 확정 계획량: 확정 계획 가운데 W/O 가 모두 취소되지 않은 것의 만든 수량 + 만들 예정 + 소멸. 취소는 그 계획에서 전개한 W/O 가 하나 이상이고
+ *    전부 CANCELLED 인 경우다(W/O 가 하나도 없으면 취소가 아니다). 이월·정상·초과 마감을 가리지 않는다 — 덜 만들면 잔량이 늘고 더 만들면 준다.
  *  - 작성 수량: 작성중 계획 수량 합.
- *  - 잔량: 오더량 − 확정 계획량 − 작성 수량. 초과 계획이 이미 있으면 음수다.
+ *  - 잔량: 오더량 − 확정 계획량 − 작성 수량. 넘게 만들었거나 넘게 계획했으면 음수다.
  * ⛔ 정의를 바꾸면 아래 SQL 조각과 순수 함수(`planQuantities`·`sumPlanQty`)를 함께 고친다 — 응답 칸·목록 필터·자동 계획 판정·초과 검사가
  * 전부 이 두 벌을 쓴다. 갈리면 화면의 잔량과 서버가 막는 수량이 달라진다.
  */
@@ -20,15 +21,21 @@ export const PLAN_STATUSES = ['UNPLANNED', 'PARTIAL', 'PLANNED'] as const;
 /** UNPLANNED 미계획(확정+작성 0) · PARTIAL 부분계획(잔량 남음) · PLANNED 계획완료(잔량 0 이하 — 작성중만으로 채워도 포함). */
 export type PlanStatus = (typeof PLAN_STATUSES)[number];
 
-export interface PlanQtyFact {
+/** 계획 하나의 만든 수량·만들 예정·소멸 — `readPlanSupply`. */
+export interface PlanSupply {
+  producedQty: Prisma.Decimal;
+  openQty: Prisma.Decimal;
+  writtenOffQty: Prisma.Decimal;
+}
+
+/** 대상 W/O 가 아직 없는 계획 — 계획 수량이 그대로 만들 예정이다. */
+export const plannedSupply = (plannedQty: Prisma.Decimal): PlanSupply => ({ producedQty: new Prisma.Decimal(0), openQty: plannedQty, writtenOffQty: new Prisma.Decimal(0) });
+
+export interface PlanQtyFact extends PlanSupply {
   confirmed: boolean;
   /** 확정 계획의 W/O 가 모두 취소됐는가 — `isPlanCancelled`. 작성중 계획은 W/O 가 없어 늘 false. */
   cancelled: boolean;
   plannedQty: Prisma.Decimal;
-  /** 이월 잔량 — `readCarriedOver`. */
-  carriedOverQty: Prisma.Decimal;
-  /** 초과 생산 — `readCarriedOver`. */
-  overProducedQty: Prisma.Decimal;
 }
 
 export interface PlanQuantities {
@@ -42,14 +49,15 @@ export function isPlanCancelled(workOrderStatuses: readonly string[]): boolean {
   return workOrderStatuses.length > 0 && workOrderStatuses.every((status) => status === 'CANCELLED');
 }
 
-export function sumPlanQty(plans: readonly PlanQtyFact[]): Pick<PlanQuantities, 'confirmedQty' | 'draftQty'> {
+export function sumPlanQty(plans: readonly PlanQtyFact[]): Pick<PlanQuantities, 'confirmedQty' | 'draftQty'> & PlanSupply {
   const zero = new Prisma.Decimal(0);
-  const total = (selected: readonly PlanQtyFact[], key: 'plannedQty' | 'carriedOverQty' | 'overProducedQty'): Prisma.Decimal =>
+  const total = (selected: readonly PlanQtyFact[], key: 'plannedQty' | keyof PlanSupply): Prisma.Decimal =>
     selected.reduce((sum, plan) => sum.plus(plan[key]), zero);
   const live = plans.filter((plan) => plan.confirmed && !plan.cancelled);
-  const carried = total(live, 'carriedOverQty');
+  const supply = { producedQty: total(live, 'producedQty'), openQty: total(live, 'openQty'), writtenOffQty: total(live, 'writtenOffQty') };
   return {
-    confirmedQty: total(live, 'plannedQty').minus(carried).plus(Prisma.Decimal.min(carried, total(live, 'overProducedQty'))),
+    ...supply,
+    confirmedQty: supply.producedQty.plus(supply.openQty).plus(supply.writtenOffQty),
     draftQty: total(plans.filter((plan) => !plan.confirmed), 'plannedQty'),
   };
 }
@@ -80,36 +88,61 @@ const FINAL_OPERATION_SQL = Prisma.sql`(w.work_order_type_code <> 'REWORK'
 const GOOD_QTY_SQL = Prisma.sql`(SELECT COALESCE(sum(r.good_qty), 0) FROM production.production_result r WHERE r.work_order_id = w.work_order_id
       AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = r.production_result_id))`;
 
-/** W/O 하나의 이월 잔량 — 별칭 `w`. 이월로 마감한 마지막 공정 W/O 가 아니면 NULL 이다. */
-export const CARRIED_OVER_WORK_ORDER_SQL = Prisma.sql`CASE WHEN w.status_code = 'CLOSED' AND w.close_disposition_code = 'CARRY_OVER' AND ${FINAL_OPERATION_SQL}
-  THEN GREATEST(w.order_qty - ${GOOD_QTY_SQL}, 0) END`;
+/**
+ * W/O `w` 마다 한 번만 판정한다 — `wt.target`(대상 W/O 인가) · `wg.good`(대상 W/O 의 양품 합, 아니면 NULL). W/O 를 읽는 FROM 바로 뒤에 붙이고
+ * 아래 네 조각을 그 자리에서 쓴다.
+ */
+export const WORK_ORDER_TARGET_LATERAL_SQL = Prisma.sql`CROSS JOIN LATERAL (SELECT ${FINAL_OPERATION_SQL} AS target) wt
+  CROSS JOIN LATERAL (SELECT CASE WHEN wt.target THEN ${GOOD_QTY_SQL} END AS good) wg`;
+const SHORT_SQL = Prisma.sql`GREATEST(w.order_qty - wg.good, 0)`;
+/** W/O 하나의 만든 수량 · 만들 예정 · 소멸 — 대상 W/O 가 아니면 NULL 이다. 묶어서 `sum` 한다. */
+export const PRODUCED_WORK_ORDER_SQL = Prisma.sql`wg.good`;
+export const OPEN_WORK_ORDER_SQL = Prisma.sql`CASE WHEN wt.target AND w.status_code NOT IN ('CLOSED', 'CANCELLED') THEN ${SHORT_SQL} END`;
+export const WRITTEN_OFF_WORK_ORDER_SQL = Prisma.sql`CASE WHEN wt.target AND w.status_code = 'CLOSED' AND w.close_disposition_code = 'WRITE_OFF' THEN ${SHORT_SQL} END`;
+/** 살아 있는 대상 W/O 인가 — `count(*) FILTER` 로 센다. */
+export const LIVE_TARGET_WORK_ORDER_SQL = Prisma.sql`(wt.target AND w.status_code <> 'CANCELLED')`;
 
-/** W/O 하나의 초과 생산 — 별칭 `w`. 초과로 마감한 마지막 공정 W/O 가 아니면 NULL 이다. 초과 마감에는 잔량 처분이 없어 이월과 겹치지 않는다. */
-export const OVER_PRODUCED_WORK_ORDER_SQL = Prisma.sql`CASE WHEN w.status_code = 'CLOSED' AND w.close_judgment_code = 'OVER' AND ${FINAL_OPERATION_SQL}
-  THEN GREATEST(${GOOD_QTY_SQL} - w.order_qty, 0) END`;
+/** 계획의 만들 예정 — 그 계획의 W/O 를 모은 값(살아 있는 대상 W/O 수 · 만들 예정 합 · 만든 수량 합)과 계획 수량에서. */
+export function planOpenSql(liveTargets: Prisma.Sql, open: Prisma.Sql, produced: Prisma.Sql, plannedQty: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`CASE WHEN COALESCE(${liveTargets}, 0) > 0 THEN COALESCE(${open}, 0) ELSE GREATEST(${plannedQty} - COALESCE(${produced}, 0), 0) END`;
+}
 
-/** 계획 별칭 `p` 의 이월 잔량. */
-const CARRIED_OVER_PLAN_SQL = Prisma.sql`LEAST(COALESCE((SELECT sum(${CARRIED_OVER_WORK_ORDER_SQL}) FROM production.work_order w
-    WHERE w.production_plan_id = p.production_plan_id), 0), p.planned_qty)`;
+/** 계획 별칭 `p` 의 W/O 를 모은 한 줄 — `s.produced` · `s.to_make` · `s.written_off`. W/O 가 없으면 0 · 계획 수량 · 0 이다. */
+const PLAN_SUPPLY_LATERAL_SQL = Prisma.sql`CROSS JOIN LATERAL (
+    SELECT COALESCE(sum(${PRODUCED_WORK_ORDER_SQL}), 0) AS produced,
+           ${planOpenSql(Prisma.sql`count(*) FILTER (WHERE ${LIVE_TARGET_WORK_ORDER_SQL})`, Prisma.sql`sum(${OPEN_WORK_ORDER_SQL})`, Prisma.sql`sum(${PRODUCED_WORK_ORDER_SQL})`, Prisma.sql`p.planned_qty`)} AS to_make,
+           COALESCE(sum(${WRITTEN_OFF_WORK_ORDER_SQL}), 0) AS written_off
+      FROM production.work_order w ${WORK_ORDER_TARGET_LATERAL_SQL}
+     WHERE w.production_plan_id = p.production_plan_id) s`;
 
-/** 계획 별칭 `p` 의 초과 생산. */
-const OVER_PRODUCED_PLAN_SQL = Prisma.sql`COALESCE((SELECT sum(${OVER_PRODUCED_WORK_ORDER_SQL}) FROM production.work_order w
-    WHERE w.production_plan_id = p.production_plan_id), 0)`;
-
-export type CarryQty = Pick<PlanQtyFact, 'carriedOverQty' | 'overProducedQty'>;
-export const NO_CARRY: CarryQty = { carriedOverQty: new Prisma.Decimal(0), overProducedQty: new Prisma.Decimal(0) };
-
-/** 계획마다 이월 잔량과 초과 생산 — 둘 중 하나라도 있는 계획만 담는다(없으면 `NO_CARRY`). */
-export async function readCarriedOver(client: Pick<Prisma.TransactionClient, '$queryRaw'>, planIds: readonly bigint[]): Promise<Map<bigint, CarryQty>> {
+/** 계획마다 만든 수량 · 만들 예정 · 소멸 — 물은 계획을 모두 담는다. */
+export async function readPlanSupply(client: Pick<Prisma.TransactionClient, '$queryRaw'>, planIds: readonly bigint[]): Promise<Map<bigint, PlanSupply>> {
   if (planIds.length === 0) return new Map();
-  const rows = await client.$queryRaw<{ production_plan_id: bigint; carried: Prisma.Decimal; over: Prisma.Decimal }[]>`
-    SELECT * FROM (SELECT p.production_plan_id, ${CARRIED_OVER_PLAN_SQL} AS carried, ${OVER_PRODUCED_PLAN_SQL} AS over FROM planning.production_plan p
-                    WHERE p.production_plan_id = ANY(${[...planIds]}::bigint[])) qty WHERE carried > 0 OR over > 0`;
-  return new Map(rows.map((row) => [row.production_plan_id, { carriedOverQty: new Prisma.Decimal(row.carried), overProducedQty: new Prisma.Decimal(row.over) }]));
+  const rows = await client.$queryRaw<{ production_plan_id: bigint; produced: Prisma.Decimal; to_make: Prisma.Decimal; written_off: Prisma.Decimal }[]>`
+    SELECT p.production_plan_id, s.produced, s.to_make, s.written_off FROM planning.production_plan p ${PLAN_SUPPLY_LATERAL_SQL}
+     WHERE p.production_plan_id = ANY(${[...planIds]}::bigint[])`;
+  return new Map(rows.map((row) => [
+    row.production_plan_id,
+    { producedQty: new Prisma.Decimal(row.produced), openQty: new Prisma.Decimal(row.to_make), writtenOffQty: new Prisma.Decimal(row.written_off) },
+  ]));
+}
+
+/**
+ * 계획의 이월 잔량(`ProductionPlan.carriedOverQty`) — 이월로 마감한 대상 W/O 의 지시수량 − 양품, 계획 수량까지. 있는 계획만 담는다.
+ * 수량 정의에는 쓰지 않는다 — 이월한 만큼은 만든 수량이 모자라 이미 잔량에 들어 있다.
+ */
+export async function readCarriedOver(client: Pick<Prisma.TransactionClient, '$queryRaw'>, planIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
+  if (planIds.length === 0) return new Map();
+  const rows = await client.$queryRaw<{ production_plan_id: bigint; carried: Prisma.Decimal }[]>`
+    SELECT * FROM (SELECT p.production_plan_id, LEAST(COALESCE((
+                     SELECT sum(CASE WHEN wt.target AND w.status_code = 'CLOSED' AND w.close_disposition_code = 'CARRY_OVER' THEN ${SHORT_SQL} END)
+                       FROM production.work_order w ${WORK_ORDER_TARGET_LATERAL_SQL} WHERE w.production_plan_id = p.production_plan_id), 0), p.planned_qty) AS carried
+                     FROM planning.production_plan p WHERE p.production_plan_id = ANY(${[...planIds]}::bigint[])) qty WHERE carried > 0`;
+  return new Map(rows.map((row) => [row.production_plan_id, new Prisma.Decimal(row.carried)]));
 }
 
 /** 오더 별칭 `o`. */
-export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_qty - ${CARRIED_OVER_PLAN_SQL}) + LEAST(sum(${CARRIED_OVER_PLAN_SQL}), sum(${OVER_PRODUCED_PLAN_SQL})) FROM planning.production_plan p
+export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(s.produced + s.to_make + s.written_off) FROM planning.production_plan p ${PLAN_SUPPLY_LATERAL_SQL}
    WHERE p.production_order_id = o.production_order_id AND p.status_code = 'CONFIRMED' AND NOT ${PLAN_CANCELLED_SQL}), 0)`;
 
 export const DRAFT_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_qty) FROM planning.production_plan p

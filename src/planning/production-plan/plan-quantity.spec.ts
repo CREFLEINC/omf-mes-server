@@ -1,9 +1,15 @@
 import { Prisma } from '@prisma/client';
 
-import { PlanQtyFact, isPlanCancelled, planQuantities, sumPlanQty } from './plan-quantity';
+import { PlanQtyFact, isPlanCancelled, planQuantities, plannedSupply, sumPlanQty } from './plan-quantity';
 
 const qty = (value: number) => new Prisma.Decimal(value);
-const plan = (overrides: Partial<PlanQtyFact>): PlanQtyFact => ({ confirmed: false, cancelled: false, plannedQty: qty(10), carriedOverQty: qty(0), overProducedQty: qty(0), ...overrides });
+const plan = (overrides: Partial<PlanQtyFact>): PlanQtyFact => {
+  const plannedQty = overrides.plannedQty ?? qty(10);
+  return { confirmed: false, cancelled: false, plannedQty, ...plannedSupply(plannedQty), ...overrides };
+};
+/** W/O 가 선 확정 계획 — 만든 수량 · 만들 예정 · 소멸. */
+const made = (producedQty: number, openQty: number, writtenOffQty = 0) =>
+  plan({ confirmed: true, plannedQty: qty(100), producedQty: qty(producedQty), openQty: qty(openQty), writtenOffQty: qty(writtenOffQty) });
 
 describe('isPlanCancelled — 확정 계획의 취소 판정', () => {
   it('W/O 가 하나도 없으면 취소가 아니다', () => {
@@ -26,18 +32,19 @@ describe('sumPlanQty — 확정 계획량과 작성 수량', () => {
     expect([sums.confirmedQty.toNumber(), sums.draftQty.toNumber()]).toEqual([60, 5]);
   });
 
-  it('이월 잔량은 확정 계획량에서 빠진다', () => {
-    expect(sumPlanQty([plan({ confirmed: true, plannedQty: qty(100), carriedOverQty: qty(20) })]).confirmedQty.toNumber()).toBe(80);
+  it('덜 만들고 마감한 계획은 만든 양만 센다 — 소멸로 마감했으면 소멸한 양까지 센다', () => {
+    expect(sumPlanQty([made(80, 0)]).confirmedQty.toNumber()).toBe(80);
+    expect(sumPlanQty([made(80, 0, 20)])).toMatchObject({ confirmedQty: qty(100), writtenOffQty: qty(20) });
   });
 
-  it('정상 마감 W/O 의 초과 생산만큼 이월 잔량을 덜 뺀다', () => {
-    const plans = [plan({ confirmed: true, plannedQty: qty(100), carriedOverQty: qty(40) }), plan({ confirmed: true, plannedQty: qty(100), overProducedQty: qty(15) })];
-    expect(sumPlanQty(plans).confirmedQty.toNumber()).toBe(175);
+  it('초과가 모자란 양보다 많아도 전부 센다 — 진행 중 W/O 의 초과도 센다', () => {
+    expect(sumPlanQty([made(80, 0), made(150, 0)]).confirmedQty.toNumber()).toBe(230);
+    expect(sumPlanQty([made(30, 70), made(120, 0)])).toMatchObject({ confirmedQty: qty(220), producedQty: qty(150), openQty: qty(70) });
   });
 
-  it('초과가 이월보다 많아도 확정 계획량이 계획 수량 합을 넘지 않는다', () => {
-    const plans = [plan({ confirmed: true, plannedQty: qty(100), carriedOverQty: qty(10) }), plan({ confirmed: true, plannedQty: qty(100), overProducedQty: qty(50) })];
-    expect(sumPlanQty(plans).confirmedQty.toNumber()).toBe(200);
+  it('취소된 확정 계획과 작성중 계획의 수량은 만든 수량 · 만들 예정에 들지 않는다', () => {
+    const sums = sumPlanQty([{ ...made(40, 60), cancelled: true }, plan({ plannedQty: qty(5) })]);
+    expect([sums.producedQty.toNumber(), sums.openQty.toNumber(), sums.confirmedQty.toNumber()]).toEqual([0, 0, 0]);
   });
 });
 

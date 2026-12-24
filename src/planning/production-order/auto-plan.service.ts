@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { readItemDefaultLines } from '../production-plan/item-default-line';
 import { localDate } from '../production-plan/plan-window';
 import { PlanConfirmService } from '../production-plan/plan-confirm.service';
-import { NO_CARRY, isPlanCancelled, readCarriedOver, sumPlanQty } from '../production-plan/plan-quantity';
+import { PlanSupply, isPlanCancelled, readPlanSupply, sumPlanQty } from '../production-plan/plan-quantity';
 import { ProductionPlanService } from '../production-plan/production-plan.service';
 import { DefaultMap, OperationNeed, pairKey, readDefaultMapsOf } from '../production-plan/resource-assign';
 import { siteToday, usableWhere as usableRoutingWhere } from '../routing/routing.service';
@@ -233,7 +233,7 @@ export class AutoPlanService {
       },
     });
     const plansOf = groupBy(planRows, (plan) => plan.production_order_id);
-    const carriedOver = await readCarriedOver(this.prisma, planRows.map((plan) => plan.production_plan_id));
+    const supplyOf = await readPlanSupply(this.prisma, planRows.map((plan) => plan.production_plan_id));
 
     // 시도한 적 없거나 취소된 미계획 오더는 상태가 없다 — BOM·Routing 을 읽지 않는다.
     const unplanned = orders.filter(
@@ -325,7 +325,7 @@ export class AutoPlanService {
         confirmed: plan.status_code === CONFIRMED,
         cancelled: isPlanCancelled(plan.work_order.map((workOrder) => workOrder.status_code)),
         plannedQty: plan.planned_qty,
-        ...(carriedOver.get(plan.production_plan_id) ?? NO_CARRY),
+        ...(supplyOf.get(plan.production_plan_id) as PlanSupply),
         lineKnown: plan.status_code === CONFIRMED || lineKnown(order, plan.planned_line_id, plan.routing_id),
       }));
       result.set(id, {

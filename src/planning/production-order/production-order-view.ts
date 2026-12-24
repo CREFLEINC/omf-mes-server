@@ -4,7 +4,7 @@ import type { WorklistReason, WorklistState } from './production-order-worklist'
 import { omitEmpty } from '../../common/http/omit-empty';
 import { toDateString } from '../../common/master';
 import type { MasterReason } from '../production-plan/master-choice';
-import { CarryQty, PlanQuantities } from '../production-plan/plan-quantity';
+import { PlanQuantities, PlanSupply } from '../production-plan/plan-quantity';
 import { AutoPlanView } from './auto-plan';
 import type { AutoWorkOrderState } from './auto-work-order-state';
 import { ProductionOrderProgressStatus } from './production-order-progress';
@@ -54,7 +54,7 @@ export interface ProductionOrderExtras {
   masterDataReasons?: MasterReason[];
   releasePendingWorkOrderCount?: number;
   liveWorkOrderCount?: number;
-  quantities?: PlanQuantities & CarryQty;
+  quantities?: PlanQuantities & PlanSupply;
   itemGroup?: { code?: string; name?: string };
   /** `SL_CD` 가 연결된 MES 창고 — 연결하지 못했거나 `SL_CD` 가 없으면 없다. */
   erpStorageWarehouse?: { id: bigint; code: string; name: string };
@@ -108,9 +108,10 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     liveWorkOrderCount: extras.liveWorkOrderCount,
     // 계획 수량(정의는 plan-quantity.ts) · 품목그룹.
     confirmedPlanQty: extras.quantities?.confirmedQty.toNumber(),
+    producedQty: extras.quantities?.producedQty.toNumber(),
+    openWorkOrderQty: extras.quantities?.openQty.toNumber(),
+    writtenOffQty: extras.quantities?.writtenOffQty.toNumber(),
     draftPlanQty: extras.quantities?.draftQty.toNumber(),
-    carriedOverQty: extras.quantities?.carriedOverQty.toNumber(),
-    overProducedQty: extras.quantities?.overProducedQty.toNumber(),
     remainingQty: extras.quantities?.remainingQty.toNumber(),
     // 취소된 ERP W/O 는 계획할 일이 없다 — 상태를 내지 않는다(수량 칸은 그대로).
     planStatusCode: row.status_code === 'CANCELLED' ? undefined : extras.quantities?.status,
