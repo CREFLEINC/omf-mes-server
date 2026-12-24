@@ -118,7 +118,8 @@ export class OrderPlanUnconfirmService {
     const planIds = plans.map((plan) => plan.production_plan_id);
     const mine = orders.filter((work) => planIds.includes(work.planId));
     const plannedIds = mine.filter((work) => work.status === 'PLANNED').map((work) => work.id);
-    const releasedIds = mine.filter((work) => work.status === 'RELEASED').map((work) => work.id);
+    // 판정을 지난 진행 중 W/O 는 실적을 올렸다가 모두 취소한 것이다 — 배포 W/O 처럼 취소한다. 남기면 다시 확정할 때 W/O 가 두 벌이 된다.
+    const releasedIds = mine.filter((work) => work.status !== 'PLANNED' && work.status !== 'CANCELLED').map((work) => work.id);
     const workIds = [...plannedIds, ...releasedIds];
     const now = new Date();
     const updated = { updated_by: BigInt(actor), updated_at: now, version_no: { increment: 1 } };
