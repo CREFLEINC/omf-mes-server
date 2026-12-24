@@ -275,10 +275,11 @@ export class WorkOrderController {
     @Query('goodQty') goodQty: string,
     @Query('defectQty') defectQty?: string,
     @Query('productionResultId', new ParseIntPipe({ optional: true })) productionResultId?: number,
+    @Query('purpose') purpose?: 'START',
   ): Promise<ResultCheck> {
     return checkResult(
       this.prisma, BigInt(workOrderId), { goodQty: Number(goodQty), defectQty: Number(defectQty ?? 0) },
-      productionResultId === undefined ? undefined : BigInt(productionResultId),
+      productionResultId === undefined ? undefined : BigInt(productionResultId), purpose,
     );
   }
 

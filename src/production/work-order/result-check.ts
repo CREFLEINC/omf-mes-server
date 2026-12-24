@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { closeTolerancePct } from './close-tolerance';
 import { CompletionJudgment, judgeCompletion } from './completion';
 import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
@@ -45,7 +46,7 @@ type Db = Prisma.TransactionClient;
  * `replacedResultId` 는 정정할 실적 — 그 실적의 양품(반제품·자재 셈은 양품·불량)을 빼고 새 값을 더한다. 정정 저장과 같이 이미 정정된 실적은 받지 않는다.
  * 반제품이 모자라면 POP 이 저장하지 않는다(결함 9 · 사용자 결정 2026-12-22). 서버는 실적 등록을 막지 않는다 — 오프라인에 모은 실적이 버려진다.
  */
-export async function checkResult(db: Db, workOrderId: bigint, quantities: { goodQty: number; defectQty: number }, replacedResultId?: bigint): Promise<ResultCheck> {
+export async function checkResult(db: Db, workOrderId: bigint, quantities: { goodQty: number; defectQty: number }, replacedResultId?: bigint, purpose?: 'START'): Promise<ResultCheck> {
   const order = await db.work_order.findUnique({ where: { work_order_id: workOrderId }, select: {
     order_qty: true, routing_operation: { select: { process: { select: { material_ready_required: true } } } },
     production_plan: { select: { bom_id: true, created_automatically: true } },
@@ -70,14 +71,30 @@ export async function checkResult(db: Db, workOrderId: bigint, quantities: { goo
     overQty: Prisma.Decimal.max(projected.minus(order.order_qty), 0).toNumber(),
     completionJudgmentCode: judgeCompletion(projected, order.order_qty, await closeTolerancePct(db, workOrderId)),
     wipReconcile: wipCheck(facts === null ? wip : facts.wipReconcile, delta),
-    materialShortage: facts === null ? null : await materialShortage(db, facts),
+    materialShortage: facts === null ? null : await materialShortage(db, facts, purpose),
   };
 }
 
 /** 부족 품목 — 단위는 최종 마감 미리보기와 같은 순서(출고 LOT 단위 → 재고 단위 → 기본 단위)로 고른다. */
-async function materialShortage(db: Db, facts: FinalCloseFacts) {
-  const rows = facts.reconcile.rows.filter((row) => row.judgement === 'SHORTAGE' && row.expectedQty !== null && row.diffQty !== null);
+async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START') {
+  let rows = facts.reconcile.rows.filter((row) => row.judgement === 'SHORTAGE' && row.expectedQty !== null && row.diffQty !== null);
   if (!rows.length) return { items: [] };
+  // 작업 시작 때는 출고 전이라도 같은 공장 재공에서 바로 투입할 반제품이 있으면 부족으로 싣지 않는다(사용자 결정 2026-12-24).
+  if (purpose === 'START' && facts.plantId !== null) {
+    const stocked = await db.item.findMany({
+      where: {
+        item_id: { in: rows.map((row) => row.itemId) }, item_type_code: 'SEMI_FINISHED',
+        inventory_balance: { some: {
+          available_qty: { gt: 0 }, inventory_status_code: { not: 'IN_TRANSIT' },
+          warehouse: { plant_id: facts.plantId, warehouse_type_code: IN_PROCESS_WAREHOUSE, is_active: true },
+        } },
+      },
+      select: { item_id: true },
+    });
+    const stockedIds = new Set(stocked.map((item) => item.item_id));
+    rows = rows.filter((row) => !stockedIds.has(row.itemId));
+    if (!rows.length) return { items: [] };
+  }
   const items = new Map((await db.item.findMany({
     where: { item_id: { in: rows.map((row) => row.itemId) } },
     select: { item_id: true, item_code: true, item_name: true, base_uom_id: true },

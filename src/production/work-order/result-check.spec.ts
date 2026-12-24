@@ -23,7 +23,7 @@ jest.mock('./issued-lots', () => ({
 }));
 
 const zero = new Prisma.Decimal(0);
-function database(enabled = true, tracking = false, bomId: bigint | null = 1n) {
+function database(enabled = true, tracking = false, bomId: bigint | null = 1n, inProcessQty?: number) {
   const result = {
     work_order_id: 1n, production_result_id: 2n, corrects_production_result_id: null, production_result_lot_allocation: [],
     good_qty: new Prisma.Decimal(3), defect_qty: new Prisma.Decimal(2), hold_qty: new Prisma.Decimal(1),
@@ -33,11 +33,22 @@ function database(enabled = true, tracking = false, bomId: bigint | null = 1n) {
   return {
     work_order: { findUnique: () => ({
       order_qty: new Prisma.Decimal(100), routing_operation: { material_input_managed: true, process: { material_ready_required: enabled } },
-      production_plan: { created_automatically: tracking, bom_id: bomId, bom: { base_qty: new Prisma.Decimal(1) }, production_order: { plant: {} } },
+      production_plan: { created_automatically: tracking, bom_id: bomId, bom: { base_qty: new Prisma.Decimal(1) }, production_order: { plant_id: 7n, plant: {} } },
     }) },
     production_result: { aggregate: () => ({ _sum: result }), findUnique: () => result, findMany: () => [result] },
     lot: empty, work_order_close_adjustment: empty, item_uom_conversion: empty, uom: { findMany: () => [{ uom_id: 4n, uom_code: 'KG', decimal_scale: 6 }] },
-    item: { findMany: () => [1n, 2n, 3n].map((item_id) => ({ item_id, item_code: String(item_id), item_name: '원료', base_uom_id: 4n, uom: { uom_code: 'KG' } })) },
+    item: { findMany: ({ where }: Prisma.itemFindManyArgs) => {
+      const items = [1n, 2n, 3n].map((item_id) => ({
+        item_id, item_code: String(item_id), item_name: '원료', base_uom_id: item_id === 3n && inProcessQty !== undefined ? 5n : 4n,
+        item_type_code: ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'SEMI_FINISHED'][Number(item_id) - 1], uom: { uom_code: 'KG' },
+      }));
+      if (!where?.inventory_balance) return items;
+      expect(where.inventory_balance.some).toEqual({
+        available_qty: { gt: 0 }, inventory_status_code: { not: 'IN_TRANSIT' },
+        warehouse: { plant_id: 7n, warehouse_type_code: 'IN_PROCESS', is_active: true },
+      });
+      return items.filter((item) => item.item_type_code === where.item_type_code && (inProcessQty ?? 0) > 0);
+    } },
     $queryRaw: (sql: TemplateStringsArray) => sql.join('').includes('regrind_id') ? [{ virgin_id: 1n, regrind_id: 2n }] : [],
   } as unknown as Prisma.TransactionClient;
 }
@@ -64,4 +75,19 @@ it('정정은 종전 양품·불량만 빼고 마감 허용량 안의 부족도 
 
 it('작업 시작 한 개분까지 있으면 빈 목록이다', async () => {
   expect((await checkResult(database(), 1n, { goodQty: 1, defectQty: 0 })).materialShortage).toEqual({ items: [] });
+});
+
+it('보유 0 인 반제품도 재공에 있으면 작업 시작 때만 빼고 원자재·부자재 부족은 남긴다', async () => {
+  const db = database(true, false, 1n, 1);
+  const qty = { goodQty: 3, defectQty: 1 };
+  const original = await checkResult(db, 1n, qty);
+  expect(original.materialShortage?.items).toMatchObject([{ itemId: 1 }, { itemId: 2 }, { itemId: 3, heldQty: 0 }]);
+  expect(await checkResult(db, 1n, qty, undefined, 'START')).toEqual({
+    ...original, materialShortage: { items: original.materialShortage?.items.slice(0, 2) },
+  });
+});
+
+it('재공 재고가 0 이면 작업 시작 때도 반제품 부족을 알린다', async () => {
+  const check = await checkResult(database(true, false, 1n, 0), 1n, { goodQty: 3, defectQty: 1 }, undefined, 'START');
+  expect(check.materialShortage?.items.map((item) => item.itemId)).toEqual([1, 2, 3]);
 });

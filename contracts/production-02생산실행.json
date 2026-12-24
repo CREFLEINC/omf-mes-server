@@ -7035,6 +7035,18 @@
       }
      },
      {
+      "name": "purpose",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "START"
+       ]
+      },
+      "description": "작업 시작 확인 — 반제품은 재공 재고가 있으면 부족으로 싣지 않는다"
+     },
+     {
       "name": "goodQty",
       "in": "query",
       "required": true,
