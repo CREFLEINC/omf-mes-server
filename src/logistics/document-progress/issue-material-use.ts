@@ -31,21 +31,26 @@ export const MATERIAL_USE_CODE = {
   CONSUMED: ERROR_CODE.SUCCESSOR_EXISTS,
 } as const;
 
+/** 정정·취소로 바뀌지 않은 실적 가운데 취소 행이 아닌 것 — `ACTIVE_RESULT_WHERE` ∧ ¬`CANCELLED_RESULT_WHERE`(`work-order-progress.ts`)와 같은 뜻이다. */
+const LIVE_RESULT = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = pr.production_result_id)
+              AND (pr.corrects_production_result_id IS NULL OR pr.good_qty + pr.defect_qty + pr.hold_qty + pr.scrap_qty + pr.rework_qty <> 0)`;
+
 /**
  * 출고 → 지시서 → W/O 로 찾는다. LOT 만으로 세지 않는다 — 반납됐다가 다른 W/O 로 다시 나간 LOT 은 앞 W/O 의 기록이 이 출고를
  * 막으면 안 된다. 같은 W/O 로 다시 나갔으면 이 출고를 전기한 «뒤»에 저장된 기록만 이 출고의 것이다(발생 시각은 단말이 보내 소급될 수 있다).
- * - 투입을 스캔하지 않는 공정은 투입 기록이 없다 — 어느 LOT 을 썼는지 몰라 실적이 하나라도 있으면 막는다.
+ * - 투입 스캔이 만든 자동 출고는 그 투입이 출고보다 «먼저» 저장된다 — 시각과 상관없이 그 투입을 이 출고의 것으로 센다.
+ * - 투입을 스캔하지 않는 공정은 투입 기록이 없다 — 어느 LOT 을 썼는지 몰라 살아 있는 실적이 하나라도 있으면 막는다(취소한 실적은 뺀다).
  * - 채움은 그 품목이 모자랐다는 뜻이라 다른 LOT 으로 채웠어도 출고분은 다 쓴 것이다 — 품목으로 본다.
  * - 조정은 투입 확인·채움 말고는 전부 「옮겼다」로 본다 — 새 종류가 생기면 막는 쪽이다.
  * - 이관받은 W/O 는 따라가지 않는다 — 살아 있는 이관 자체가 막는다.
  */
 export async function issueMaterialUse(db: Db, issueId: bigint): Promise<IssueMaterialUse> {
-  const [held] = await db.$queryRaw<{ work_order_id: bigint; lot_ids: bigint[]; posted_at: Date; locked: LockedUse | null }[]>`
-    SELECT r.work_order_id, l.lot_ids, t.posted_at,
+  const [held] = await db.$queryRaw<{ work_order_id: bigint; lot_ids: bigint[]; posted_at: Date; auto_consumption_id: bigint | null; locked: LockedUse | null }[]>`
+    SELECT r.work_order_id, l.lot_ids, t.posted_at, gi.auto_consumption_id,
            CASE
              WHEN EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = r.work_order_id) THEN 'FINALIZED'
              WHEN NOT ro.material_input_managed
-              AND EXISTS (SELECT 1 FROM production.production_result pr WHERE pr.work_order_id = r.work_order_id) THEN 'PRODUCED'
+              AND EXISTS (SELECT 1 FROM production.production_result pr WHERE pr.work_order_id = r.work_order_id AND ${LIVE_RESULT}) THEN 'PRODUCED'
              WHEN EXISTS (SELECT 1 FROM production.material_return_line m
                             JOIN logistics.goods_issue_line gil ON gil.goods_issue_line_id = m.goods_issue_line_id
                            WHERE gil.goods_issue_id = gi.goods_issue_id)
@@ -74,7 +79,10 @@ export async function issueMaterialUse(db: Db, issueId: bigint): Promise<IssueMa
      WHERE gi.goods_issue_id = ${issueId} AND r.request_type_code = 'WORK_ORDER'`;
   if (held === undefined) return NO_MATERIAL_USE;
   const consumptions = await db.material_consumption.findMany({
-    where: { work_order_id: held.work_order_id, lot_id: { in: held.lot_ids }, recorded_at: { gt: held.posted_at }, ...COUNTED_CONSUMPTION },
+    where: { work_order_id: held.work_order_id, lot_id: { in: held.lot_ids }, ...COUNTED_CONSUMPTION, OR: [
+      { recorded_at: { gt: held.posted_at } },
+      ...(held.auto_consumption_id === null ? [] : [{ material_consumption_id: held.auto_consumption_id }]),
+    ] },
     select: { material_consumption_id: true, consumption_no: true, input_qty: true },
     orderBy: { material_consumption_id: 'asc' },
   });
