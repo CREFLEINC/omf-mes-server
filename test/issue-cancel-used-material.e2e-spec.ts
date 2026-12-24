@@ -40,7 +40,7 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new FinalCloseFixture(app, prisma, 'ICU20');
+    fx = new FinalCloseFixture(app, prisma, 'ICU20', ['P-02-04']);
     await fx.setup();
     const user = await prisma.app_user.findFirstOrThrow({ orderBy: { app_user_id: 'desc' } });
     userId = Number(user.app_user_id);
@@ -331,6 +331,39 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     await expect(cancel(waiting.issueId)).rejects.toMatchObject(PRODUCED);
     await expect(requestCancel(used.issueId)).rejects.toMatchObject(PRODUCED);
     expect([await fx.onHand(waiting.lot.lotId), await fx.onHand(used.lot.lotId)]).toEqual([0, 0]);
+  });
+
+  it('스캔 없는 공정은 실적을 모두 취소하면 출고를 취소할 수 있다', async () => {
+    const { workOrderId, slots } = await fx.released('q_10', 100, 2);
+    const { lot, issueId } = await issued(workOrderId, 200, await stocked('B', 200));
+    const results = [];
+    for (const slot of slots) results.push((await fx.result(workOrderId, slot.lot_id, 100, AT(2)).expect(201)).body.productionResultId as number);
+    const undo = (id: number) => fx.http().post(`/api/production/production-results/${id}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'MISENTRY' }).expect(201);
+
+    await undo(results[0]);
+    await expect(requestCancel(issueId)).rejects.toMatchObject(PRODUCED);
+    await undo(results[1]);
+    await requestCancel(issueId);
+    await cancel(issueId);
+    expect(await fx.onHand(lot.lotId)).toBe(200);
+  });
+
+  it('투입 스캔이 만든 자동 출고는 투입이 살아 있으면 취소되지 않는다 — 투입을 취소하면 취소된다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const lot = await stocked('A', 20);
+    await openSession(workOrderId);
+    const consumptionId = (await fx.wip.consumeOnly(workOrderId, lot, 20, AT(1)).expect(201)).body.materialConsumptionId as number;
+    const { goods_issue_id: issueId } = await prisma.goods_issue_line.findFirstOrThrow({ where: { lot_id: lot.lotId } });
+
+    await expect(requestCancel(issueId)).rejects.toMatchObject(CONSUMED);
+    expect(await fx.onHand(lot.lotId)).toBe(0);
+
+    await fx.http().post(`/api/production/material-consumptions/${consumptionId}:cancel`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'WRONG_LOT', occurredAt: AT(2) }).expect(200);
+    await requestCancel(issueId);
+    await cancel(issueId);
+    expect(await fx.onHand(lot.lotId)).toBe(20);
   });
 
   it('스캔하는 공정은 실적이 있어도 투입하지 않은 LOT 의 출고는 취소된다', async () => {
