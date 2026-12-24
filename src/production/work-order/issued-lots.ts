@@ -68,8 +68,8 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
   if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
   const [issues, returns, adjustments, trackingSystem, received, purges] = await Promise.all([
     Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)]).then((lines) => lines.flat()),
-    db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal }[]>`
-      SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty
+    db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal; auto_qty: Prisma.Decimal | null }[]>`
+      SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty, SUM(mrl.return_qty) FILTER (WHERE mr.auto_consumption_id IS NOT NULL) AS auto_qty
         FROM production.material_return_line mrl JOIN production.material_return mr ON mr.material_return_id = mrl.material_return_id
        WHERE mrl.work_order_id = ${workOrderId} AND mr.status_code = 'RECEIVED'
        GROUP BY mrl.lot_id`,
@@ -101,7 +101,9 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     const seen = lastIssued.get(row.lotId);
     if (seen === undefined || seen < row.at) lastIssued.set(row.lotId, row.at);
   }
-  for (const row of returns) if (tallies.has(row.lot_id)) of(row.lot_id).warehouseReturn = new Prisma.Decimal(row.qty);
+  for (const row of returns) {
+    if (tallies.has(row.lot_id)) Object.assign(of(row.lot_id), { warehouseReturn: new Prisma.Decimal(row.qty), autoReturned: new Prisma.Decimal(row.auto_qty ?? 0) });
+  }
   // 퍼지는 출고·넘김으로 가진 LOT 에만 선다(등록이 막는다) — 가진 것이 없는 LOT 에 줄을 새로 만들지 않는다.
   for (const row of purges) if (tallies.has(row.lot_id)) of(row.lot_id).purged = row._sum.purge_qty ?? ZERO;
   for (const row of adjustments) {

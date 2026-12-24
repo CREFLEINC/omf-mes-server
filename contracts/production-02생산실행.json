@@ -19646,7 +19646,7 @@
      },
      "returnedQty": {
       "type": "number",
-      "description": "반영 반납 합 = Σ LOT (max(현장 반납, 창고 반납 귀속) + 남은 생산 LOT 되돌림)",
+      "description": "반영 반납 합 = Σ LOT returnedQty(LOT 줄과 같은 셈 — max(현장 반납, 창고 반납 − 자동 반납) + 자동 반납 + 남은 생산 LOT 되돌림)",
       "example": 200
      },
      "scrappedQty": {
@@ -20245,7 +20245,7 @@
      },
      "returnedQty": {
       "type": "number",
-      "description": "반영 반납 = max(현장 반납, 창고 반납) + 남은 생산 LOT 되돌림",
+      "description": "반영 반납 = max(현장 반납, 창고 반납 − 자동 반납) + 자동 반납 + 남은 생산 LOT 되돌림. 자동 반납은 투입 스캔이 봉지를 맞바꾸며 서버가 생산 창고로 돌린 양이라 현장 반납과 겹치지 않는다",
       "example": 15
      },
      "scrappedQty": {
