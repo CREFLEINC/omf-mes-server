@@ -627,7 +627,19 @@ describe('DocumentStateService', () => {
       // +1 — 결재 요청 회수 PENDING·APPROVED→WITHDRAWN(사용자 결정 2026-12-20).
       // +1 — 피킹 봉지 되돌림 L7 사용 중→폐번(사용자 결정 2026-12-21).
       // +1 — W/O 취소가 그 W/O 의 PQC 의뢰를 취소(결함 15 · 사용자 결정 2026-12-22).
-      expect(service.registered()).toHaveLength(86);
+      // +1 — PDA 가 결재 없이 되돌리는 자재 피킹 출고 POSTED→CANCELLED(사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(87);
+    });
+
+    it('PDA 결재 없는 출고 취소는 전기된 출고에서만 열린다 — 취소 결재 중·전기 전·취소됨은 막힌다', () => {
+      expect(
+        service.assertTransition(GOODS_ISSUE_STATUS, 'goods-issue-direct-cancel', 'POSTED'),
+      ).toMatchObject({ to: 'CANCELLED', from: ['POSTED'] });
+      for (const from of ['CANCEL_REQUESTED', 'REGISTERED', 'CANCELLED']) {
+        expect(() => service.assertTransition(GOODS_ISSUE_STATUS, 'goods-issue-direct-cancel', from)).toThrow(ConflictException);
+      }
+      // 입하·입고에는 이 전이가 없다 — 결재 없는 취소는 자재 피킹 출고뿐이다.
+      expect(() => service.assertTransition(GOODS_RECEIPT_STATUS, 'goods-issue-direct-cancel', 'POSTED')).toThrow(/상태 전이가 등록되지 않았다/);
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
