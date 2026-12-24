@@ -273,6 +273,8 @@ export class DocumentProgressQueryService {
       this.prisma.document_cancellation.findFirst({
         where: { document_type_code: typeCode, document_id: documentId },
         orderBy: { cancelled_at: 'desc' },
+        // PDA 결재 없는 취소는 계정이 아니라 작업자가 했다.
+        include: { worker: { select: { worker_name: true } } },
       }),
     ]);
     // 역행은 document_cancellation 에 참조 칸이 없다(schema.prisma:3731-3745) — 전기된 원 원장의
@@ -299,7 +301,7 @@ export class DocumentProgressQueryService {
           ? undefined
           : {
               occurredAt: cancellation.cancelled_at,
-              actorName: cancellation.cancelled_by === null ? undefined : names.get(cancellation.cancelled_by),
+              actorName: cancellation.cancelled_by === null ? cancellation.worker?.worker_name : names.get(cancellation.cancelled_by),
               transactionNo: reversal?.transaction_no,
               businessDate: reversal?.business_date,
             },

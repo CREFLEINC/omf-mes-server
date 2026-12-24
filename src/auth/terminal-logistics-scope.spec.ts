@@ -46,14 +46,27 @@ describe('terminal logistics scope', () => {
     // PDA 출하 피킹 빼기(omf-all-around#403): 61 → 62.
     // PDA 같은 창고 안 위치 이동(M-01-10 · 사용자 결정 2026-12-09): 62 → 63.
     // PDA 피킹 소포장 빼기 `:unpick-lots`(사용자 결정 2026-12-21): 63 → 64.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(64);
+    // PDA 자재 피킹 출고 결재 없는 취소(사용자 결정 2026-12-25): 64 → 65.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(65);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
       (key) => key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('DELETE '),
-    )).toHaveLength(32); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32.
+    )).toHaveLength(33); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33.
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
+  });
+
+  it('출고 취소는 단말에 지정된 창고에서 나간 출고만 통과한다 — 다른 창고 · 창고 없는 단말 · POP 은 막힌다', async () => {
+    const key = 'POST /logistics/goods-issues/{goodsIssueId}:cancel';
+    const db = () => prisma({ goods_issue: { findFirst: jest.fn().mockResolvedValue({ source_warehouse_id: 4n }) } });
+    const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(db(), request({ goodsIssueId: '11' }, { cancelReason: '잘못 확정' }), key, terminal);
+
+    await expect(call({ ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
+    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.' }] } });
+    await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
+    await expect(call(mobile)).rejects.toBeDefined();
+    await expect(call({ ...pop, warehouseId: 4n })).rejects.toBeDefined();
   });
 
   it('rejects another plant goods issue before detail is returned', async () => {

@@ -150,12 +150,13 @@ export class DocumentCancelExecuteService {
    *    은 «언제나» `CANCEL_REQUESTED` 를 봐서 영원히 거짓이다. §6-4 의 원장 0행/1행이 가른다.
    * 이미 되돌려졌으면 코어가 알려 준다(R-3).
    */
-  private async reverseLedger(
+  async reverseLedger(
     tx: Prisma.TransactionClient,
     typeCode: CancelableDocumentType,
     documentId: bigint,
     occurredAt: Date,
-    appUserId: number,
+    /** PDA 결재 없는 취소는 계정이 없다(`issue-direct-cancel.service.ts`). */
+    appUserId: number | undefined,
   ): Promise<LedgerReversal | undefined> {
     const rows = await tx.inventory_transaction.findMany({
       where: documentLedger(typeCode, documentId),
@@ -171,7 +172,7 @@ export class DocumentCancelExecuteService {
       // ⛔ 원 트랜잭션의 영업일이다 — `:cancel` 이 `businessDate` 를 안 받는다(계약 · C-8).
       businessDate: rows[0].business_date.toISOString().slice(0, 10),
       occurredAt,
-      createdBy: appUserId,
+      ...(appUserId === undefined ? {} : { createdBy: appUserId }),
     });
     return { transactionNo: reversed.transactionNo, businessDate: reversed.businessDate };
   }

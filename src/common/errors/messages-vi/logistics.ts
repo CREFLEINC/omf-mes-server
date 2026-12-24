@@ -224,6 +224,16 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '차이가 있으면 사유가 필요합니다.': 'Có chênh lệch thì cần lý do.',
   '차이가 없으면 사유를 보낼 수 없습니다.': 'Không có chênh lệch thì không gửi được lý do.',
 
+  // PDA 자재 피킹 출고 취소(M-01-08 · M-01-16 · 결재 없음)
+  '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.': 'Chỉ hủy được phiếu xuất kho đã xuất từ kho đã gán cho máy này.',
+  '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.': 'Trên PDA chỉ hủy được phiếu xuất kho lấy hàng vật tư.',
+  '이미 취소된 출고입니다.': 'Phiếu xuất kho này đã hủy rồi.',
+  '관리웹에서 취소 결재가 진행 중인 출고입니다.': 'Phiếu xuất kho này đang được phê duyệt hủy trên Web quản trị.',
+  '아직 확정되지 않은 출고입니다.': 'Phiếu xuất kho này chưa được xác nhận.',
+  '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.': 'Phiếu xuất kho cho lệnh sản xuất đã được nhận tại xưởng thì không hủy được.',
+  '생산 창고가 받은 출고입니다. 생산창고 입고(수령)를 먼저 취소하세요.': 'Kho sản xuất đã nhận phiếu xuất kho này. Hãy hủy nhập kho sản xuất (nhận hàng) trước.',
+  '지금은 취소할 수 없는 출고입니다.': 'Hiện không hủy được phiếu xuất kho này.',
+
   // P/O · 위치 조회
   '없는 P/O 입니다.': 'P/O không tồn tại.',
   'progress 는 OPEN 또는 COMPLETED 여야 합니다.': 'progress phải là OPEN hoặc COMPLETED.',
