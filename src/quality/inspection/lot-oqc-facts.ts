@@ -45,7 +45,7 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
 async function preReceiptQtyOf(db: Prisma.TransactionClient, plantId: bigint, lotId: bigint, lotTypeCode: string): Promise<Prisma.Decimal> {
   if (lotTypeCode !== PRODUCTION_LOT_TYPE) return new Prisma.Decimal(0);
   const [receivable, leaving] = await Promise.all([productReceivable(db, lotId), leavingInProcessQty(db, plantId, lotId)]);
-  return receivable.receivableQty.plus(leaving);
+  return receivable.notReceivedQty.plus(leaving);
 }
 
 /**
