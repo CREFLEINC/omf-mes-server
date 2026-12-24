@@ -11889,6 +11889,24 @@
       "example": 5.0,
       "description": "파생 — 서버가 계산한다. 이월 잔량에서 뺀 초과 생산: 이 ERP W/O 에서 초과로 마감한 W/O(마지막 MES 관리 공정 · 재작업 제외)의 양품 − 지시수량의 합. 계획마다 이월한 수량의 합을 넘지 않는다 — 이월한 것이 없으면 초과 생산이 있어도 0 이다. 마감 전 W/O 의 초과는 세지 않는다. carriedOverQty + overProducedQty 가 이월한 수량의 합이다(사용자 결정 2026-12-22)."
      },
+     "producedQty": {
+      "type": "number",
+      "format": "double",
+      "example": 40.0,
+      "description": "파생 — 서버가 계산한다. 만든 수량: 확정 계획의 마지막 MES 관리 공정 W/O(재작업 제외)의 양품 합. 진행 중 W/O 의 양품도 센다. 정정된 실적은 정정본만 센다(사용자 결정 2026-12-24)."
+     },
+     "openWorkOrderQty": {
+      "type": "number",
+      "format": "double",
+      "example": 20.0,
+      "description": "파생 — 서버가 계산한다. 만들 예정: 마감 · 취소가 아닌 마지막 MES 관리 공정 W/O(재작업 제외)의 max(지시수량 − 양품, 0) 합. 그런 W/O 가 아직 없는 확정 계획은 계획 수량으로 센다(사용자 결정 2026-12-24)."
+     },
+     "writtenOffQty": {
+      "type": "number",
+      "format": "double",
+      "example": 0.0,
+      "description": "파생 — 서버가 계산한다. 소멸: 소멸(WRITE_OFF)로 마감한 마지막 MES 관리 공정 W/O(재작업 제외)의 지시수량 − 양품 합. 다시 편성하지 않기로 한 수량이다(사용자 결정 2026-12-24)."
+     },
      "draftPlanQty": {
       "type": "number",
       "format": "double",
