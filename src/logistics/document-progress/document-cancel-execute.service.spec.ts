@@ -6,7 +6,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { OutboxService } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CancelEligibility, CancelEligibilityService } from './cancel-eligibility.service';
+import { CancelEligibility, CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE } from './cancel-eligibility.service';
 import { CancelableDocumentType, DocumentCancelService } from './document-cancel.service';
 import { DocumentCancelExecuteService } from './document-cancel-execute.service';
 
@@ -206,6 +206,16 @@ describe('DocumentCancelExecuteService', () => {
     // 승인도 문서 상태도 그대로다 — 계약 「승인은 그대로 유효하다」(J-8).
     expect(args['document_cancellation.create']).toBeUndefined();
     expect(args['goods_receipt.updateMany']).toBeUndefined();
+  });
+
+  it.each([
+    ['받았으면', { received: true as const }, RECEIVED_MESSAGE],
+    ['이동 중 남은 양을 분실 · 되돌림 처리했으면', { inTransitResolved: true as const }, IN_TRANSIT_RESOLVED_MESSAGE],
+  ])('실행 — 승인을 기다리는 사이 %s 400 STATE_LOCKED 이고 아무 흔적도 안 남긴다', async (_label, verdict, message) => {
+    const { service, args } = fake({ locked: requested, verdict });
+
+    await expect(cancel(service)).rejects.toMatchObject({ status: 400, response: { errors: [{ code: 'STATE_LOCKED', message }] } });
+    expect(args['document_cancellation.create']).toBeUndefined();
   });
 
   it('실행 — document_cancellation 의 previous_status_code 는 취소 직전 상태다', async () => {

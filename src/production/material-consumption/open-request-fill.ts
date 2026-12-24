@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { regrindOf } from '../../core/bom/regrind';
 import { DocumentStateService } from '../../core/document-state';
+import { lockOpenPickings } from '../../core/material-issue/picking-lock';
 import { ACTIVE_REQUEST_STATUSES, openQty, transferCoverage } from '../../core/material-issue/planned-stock';
 import { cancelUnpickedPickings } from '../../core/material-issue/request-lifecycle';
 
@@ -50,10 +51,7 @@ export async function lockOpenRequests(tx: Tx, workOrderId: bigint): Promise<voi
   const ids = (await tx.material_issue_request.findMany({ where: openRequests(workOrderId), select: { material_issue_request_id: true } }))
     .map((row) => row.material_issue_request_id);
   if (ids.length === 0) return;
-  await tx.$queryRaw`
-    SELECT picking_order_id FROM logistics.picking_order
-     WHERE source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND source_document_id = ANY(${ids}::bigint[]) AND status_code = 'REGISTERED'
-     ORDER BY picking_order_id FOR UPDATE`;
+  await lockOpenPickings(tx, ids);
   await tx.$queryRaw`
     SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ANY(${ids}::bigint[])
      ORDER BY material_issue_request_id FOR UPDATE`;

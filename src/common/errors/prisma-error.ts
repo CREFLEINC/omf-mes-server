@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { ConflictException } from './conflict.exception';
 import { ERROR_CODE } from './error-codes';
 import { ErrorItem } from './error-response';
 
@@ -60,6 +61,18 @@ export function prismaErrorResponse(
   }
 
   return undefined;
+}
+
+/**
+ * 두 요청이 서로의 잠금을 기다려 DB 가 한쪽을 되돌린 것(교착 · 40P01) — 저장된 것이 없어 다시 보내면 된다. 직접 쓴 SQL 은 `P2010` 의 meta 에,
+ * Prisma 문장은 «알려지지 않은» 오류의 글 안에 SQLSTATE 가 실려 온다(실측 · Prisma 6.19).
+ */
+export function lockConflict(exception: unknown): ConflictException | undefined {
+  const deadlock = exception instanceof Prisma.PrismaClientKnownRequestError
+    ? exception.code === 'P2034' || (exception.code === 'P2010' && exception.meta?.code === '40P01')
+    : exception instanceof Prisma.PrismaClientUnknownRequestError && exception.message.includes('code: "40P01"');
+  if (!deadlock) return undefined;
+  return new ConflictException('user', '다른 작업과 겹쳐 저장하지 못했습니다. 다시 시도해 주세요.');
 }
 
 /** 짚을 필드를 알면 인라인, 모르면 배너다 — 공유계약 `G-1` 이 가른 두 자리. */

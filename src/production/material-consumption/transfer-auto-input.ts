@@ -7,16 +7,17 @@ import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WORKER_ROLE } from '../work-session/crew';
-import { ADJUSTMENT_KIND } from '../work-order/close-adjustment/close-adjustment-rules';
+import { ADJUSTMENT_KIND, remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { ConflictException, ERROR_CODE } from '../../common/errors';
-import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
+import { loadIssuedLots } from '../work-order/issued-lots';
 import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, inputLotError, judgeInputItem } from './input-judgment';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
 
 /**
  * 이관 받은 LOT 자동 투입(사용자 결정 2026-12-17) — 앞 W/O 에서 이관 받은 자재는 받는 W/O 에서 다시 스캔하지 않는다.
- * 받는 W/O 의 작업 시작 때, 또는 이미 열린 세션이 있는 W/O 로 이관하는 순간 이관 양 그대로 투입으로 적는다.
+ * 받는 W/O 의 작업 시작 때, 또는 이미 열린 세션이 있는 W/O 로 이관하는 순간 이관 양 그대로 투입으로 적는다. 그 전에 다시 넘기거나
+ * 반납·폐기했으면 남은 양만 적는다.
  * 스캔 투입과 같은 기록(`NORMAL`)이라 작업자가 [투입 취소]할 수 있고, 취소하면 이관도 취소할 수 있다.
  * 스캔 투입과 같은 판정(자재 명세·재생재 상한)을 타고, 걸리는 LOT 은 건너뛴다 — 작업 시작·이관을 막지 않고 스캔으로 넘긴다.
  */
@@ -47,8 +48,8 @@ export interface TransferInputActor {
   terminalAudit?: { workerNo: string; terminalId: bigint; plantId: bigint; correlationId: string; operationKey: string };
 }
 
-/** 이 W/O 가 이관 받았고 아직 투입하지 않은 LOT — 살아 있는 이관 줄 가운데 살아 있는 투입이 없는 LOT. */
-export async function pendingTransfers(db: Pick<Db, 'work_order_close_adjustment' | 'material_consumption'>, workOrderId: bigint): Promise<TransferCandidate[]> {
+/** 이 W/O 가 이관 받아 아직 가지고 있고 투입하지 않은 LOT 과 그 양 — 살아 있는 투입이 있는 LOT 은 뺀다. */
+export async function pendingTransfers(db: Db, workOrderId: bigint): Promise<TransferCandidate[]> {
   const received = await db.work_order_close_adjustment.findMany({
     // 투입 스캔이 바꿔 준 봉지는 아직 안 쓴 자재다 — 작업 시작이 투입으로 적지 않는다.
     where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null },
@@ -61,9 +62,14 @@ export async function pendingTransfers(db: Pick<Db, 'work_order_close_adjustment
     select: { lot_id: true },
   });
   const done = new Set(inputs.map((row) => row.lot_id));
-  return received
-    .filter((row) => !done.has(row.lot_id) && row.qty !== null && row.uom_id !== null)
-    .map((row) => ({ lotId: row.lot_id, itemId: row.item_id, qty: row.qty as Prisma.Decimal, uomId: row.uom_id as bigint }));
+  const pending = new Map<bigint, TransferCandidate>();
+  for (const row of received) {
+    if (done.has(row.lot_id) || row.qty === null || row.uom_id === null) continue;
+    pending.set(row.lot_id, { lotId: row.lot_id, itemId: row.item_id, qty: row.qty.plus(pending.get(row.lot_id)?.qty ?? 0), uomId: row.uom_id });
+  }
+  if (pending.size === 0) return [];
+  const left = new Map((await loadIssuedLots(db, workOrderId)).lots.map((lot) => [lot.lotId, remainingQty(lot.tally)]));
+  return [...pending.values()].map((row) => ({ ...row, qty: Prisma.Decimal.min(row.qty, left.get(row.lotId) ?? 0) })).filter((row) => row.qty.greaterThan(0));
 }
 
 const LIVE_INPUT = { status_code: CONSUMPTION_STATUS, NOT: { consumption_type_code: CONSUMPTION_TYPE_CANCEL } } satisfies Prisma.material_consumptionWhereInput;
@@ -106,20 +112,22 @@ export async function planTransferInputs(
 }
 
 /**
- * 트랜잭션 안 — 줄마다 LOT 을 `FOR SHARE` 로 잡아(이관 취소와 줄 세우기) 아직 받은 이관이고 투입이 없으면 적는다.
- * 그사이 취소·투입된 줄은 건너뛴다(번호는 결번). `strict` 면 판정 뒤 새로 들어온 이관이 있을 때 409 — 작업 시작이 놓치지 않게.
+ * 트랜잭션 안 — LOT 들을 `FOR SHARE` 로 잡아(이관·이관 취소와 줄 세우기) 다시 읽고, 지금 남은 양으로 적는다.
+ * 그사이 취소·투입되거나 다 넘긴 줄은 건너뛴다(번호는 결번). `strict` 면 판정 뒤 새로 들어온 이관이 있을 때 409 — 작업 시작이 놓치지 않게.
  * 적은 투입 id 를 돌려준다.
  */
 export async function recordTransferInputs(
   tx: Db, plan: TransferInputPlan, sessionId: bigint, occurredAt: Date, actor: TransferInputActor, strict = false,
 ): Promise<bigint[]> {
-  if (strict && (await pendingTransfers(tx, plan.workOrderId)).some((row) => !plan.considered.has(row.lotId))) {
+  await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${plan.lines.map((line) => line.lotId)}::bigint[]) ORDER BY lot_id FOR SHARE`;
+  const pending = new Map((await pendingTransfers(tx, plan.workOrderId)).map((row) => [row.lotId, row.qty]));
+  if (strict && [...pending.keys()].some((lotId) => !plan.considered.has(lotId))) {
     throw new ConflictException('user', TRANSFERS_CHANGED, { code: ERROR_CODE.STATE_LOCKED });
   }
   const created: bigint[] = [];
   for (const line of plan.lines) {
-    if (!(await holdsReceivedLot(tx, plan.workOrderId, line.lotId, true))) continue;
-    if ((await tx.material_consumption.count({ where: { work_order_id: plan.workOrderId, lot_id: line.lotId, ...LIVE_INPUT } })) > 0) continue;
+    const qty = pending.get(line.lotId);
+    if (qty === undefined) continue;
     const row = await tx.material_consumption.create({
       data: {
         consumption_no: line.consumptionNo,
@@ -130,7 +138,7 @@ export async function recordTransferInputs(
         lot_id: line.lotId,
         consumption_type_code: CONSUMPTION_TYPE_DEFAULT,
         actual_use_process_id: plan.processId,
-        input_qty: line.qty,
+        input_qty: qty,
         uom_id: line.uomId,
         occurred_at: occurredAt,
         worker_id: actor.workerId,

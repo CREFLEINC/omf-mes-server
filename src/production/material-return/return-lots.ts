@@ -4,7 +4,7 @@ import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gat
 import { FinalCloseProbe } from './final-close';
 import { Holding, WorkOrderIssue, fieldReturnPending, holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues } from './return-attribution';
 import { ItemRoom, LotRoom, lotReturnRoom } from './return-room';
-import { loadItemRooms } from './return-room-load';
+import { ReturnRooms, loadItemRooms } from './return-room-load';
 
 /** 반납 대상 LOT 유형 — 자재와, 창고에서 W/O 로 출고받은 반제품(생산 LOT · omf-all-around#513). */
 const RETURNABLE_LOT_TYPES = new Set(['MATERIAL', 'PRODUCTION']);
@@ -13,7 +13,7 @@ const ZERO = new Prisma.Decimal(0);
 /** 그 LOT 을 가진 W/O 하나의 몫 — 반납 줄은 이 몫들로 나눠 귀속된다. */
 export interface ReturnShare {
   holding: Holding;
-  /** LOT 상한 — 이 W/O 가 가진 양 − 그 W/O 귀속 반납. */
+  /** LOT 상한 — 이 W/O 가 가진 양 − 그 W/O 귀속 반납 − 그 W/O 가 버린 양(폐기·퍼지). */
   lotCap: Prisma.Decimal;
   /** 이 W/O · 이 품목의 반납 여지 — 셀 수 없으면 `null`(LOT 상한만 본다). 같은 요청의 줄들이 함께 쓴다. */
   room: ItemRoom | null;
@@ -83,10 +83,13 @@ export async function loadReturnLots(
       result.set(lot.lot_id, 'NOT_RETURNABLE');
       continue;
     }
-    const all = holdingCaps(issue, held, finalized).map(({ holding, cap }) => ({
-      holding, lotCap: cap, room: rooms.get(roomKey(holding.workOrderId, lot.item.item_id)) ?? null, finalized: finalized.has(holding.workOrderId),
-      fieldPending: fieldReturnPending(issue, holding.workOrderId),
-    }));
+    const all = holdingCaps(issue, held, finalized).map(({ holding, cap }) => {
+      const mine = rooms.get(holding.workOrderId);
+      return {
+        holding, lotCap: Prisma.Decimal.min(cap, mine?.discardedLots.get(lot.lot_id) ?? cap), room: mine?.items.get(lot.item.item_id) ?? null,
+        finalized: finalized.has(holding.workOrderId), fieldPending: fieldReturnPending(issue, holding.workOrderId),
+      };
+    });
     const facts = { itemId: lot.item.item_id, decimalScale: lot.uom.decimal_scale };
     const shareRoom = shareRooms(facts, all);
     const shares = all.filter((_, index) => shareRoom[index].returnable.greaterThan(0));
@@ -110,13 +113,11 @@ export async function loadReturnLots(
 
 export const roomKey = (workOrderId: bigint, itemId: bigint) => `${workOrderId}:${itemId}`;
 
-/** 가진 W/O 마다 그 W/O 의 품목 여지를 한 번에 센다. */
-async function roomsByHolder(db: Db, pairs: readonly { workOrderId: bigint; itemId: bigint }[]): Promise<Map<string, ItemRoom | null>> {
+/** 가진 W/O 마다 그 W/O 의 반납 여지를 한 번에 센다. */
+async function roomsByHolder(db: Db, pairs: readonly { workOrderId: bigint; itemId: bigint }[]): Promise<Map<bigint, ReturnRooms>> {
   const items = new Map<bigint, bigint[]>();
   for (const { workOrderId, itemId } of pairs) items.set(workOrderId, [...(items.get(workOrderId) ?? []), itemId]);
-  const rooms = new Map<string, ItemRoom | null>();
-  for (const [workOrderId, itemIds] of items) {
-    for (const [itemId, room] of await loadItemRooms(db, workOrderId, itemIds)) rooms.set(roomKey(workOrderId, itemId), room);
-  }
+  const rooms = new Map<bigint, ReturnRooms>();
+  for (const [workOrderId, itemIds] of items) rooms.set(workOrderId, await loadItemRooms(db, workOrderId, itemIds));
   return rooms;
 }

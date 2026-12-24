@@ -39,7 +39,7 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     today = localDate(new Date(), HANOI);
     // 편성 수정(W-02-02)과 ERP W/O 상세(W-02-01).
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.createMany({ data: ['W-02-01', 'W-02-02'].map((permission_code) => ({ role_id: role.role_id, permission_code })) });
+    await prisma.role_permission.createMany({ data: ['W-02-01', 'W-02-02', 'P-02-04'].map((permission_code) => ({ role_id: role.role_id, permission_code })) });
     const a = await fx.warehouse(fx.ids.p1, 'S-A');
     for (const item of ['X', 'Y'] as const) await fx.stock(a, item, 1000);
     lineId = await fx.line('P1', 'S-L', await fx.department('S-D', [a.warehouseId]));
@@ -213,6 +213,34 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     expect(after).toMatchObject({ canUnconfirmPlans: false, unconfirmPlansBlock: { code: 'RESULT_RECORDED' } });
     expect((await unconfirm(orderId).expect(400)).body.errors[0].message).toBe(after.unconfirmPlansBlock?.message);
     expect((await workOrder(workOrderId)).status_code).toBe('IN_PROGRESS');
+  });
+
+  it('작업 시작 없이 올린 실적을 모두 취소한 W/O 도 편성 수정이 취소한다 — 출고 요청과 LOT 도 함께 정리돼 다시 확정해도 W/O 가 두 벌이 되지 않는다', async () => {
+    const { orderId, planId, workOrderId } = await releasedOrder();
+    const resultId = await fx.result(workOrderId, 1);
+    const worker = await prisma.worker.findFirstOrThrow({ where: { plant_id: fx.ids.p1 } });
+    await request(app.getHttpServer()).post(`/api/production/production-results/${resultId}:cancel`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', worker.worker_no).send({ reasonCode: 'MISENTRY' }).expect(201);
+    expect((await workOrder(workOrderId)).status_code).toBe('IN_PROGRESS');
+
+    expect((await unconfirm(orderId).expect(200)).body).toEqual({ planCount: 1, workOrderCount: 1 });
+
+    expect(await workOrder(workOrderId)).toMatchObject({ status_code: 'CANCELLED', cancellation_reason_code: 'PLAN_CHANGE' });
+    expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).status_code).toBe('DRAFT');
+    expect((await fx.requests(workOrderId)).map((row) => row.status_code)).toEqual(['CANCELLED']);
+    const lots = await prisma.lot.findMany({ where: { source_type_code: 'WORK_ORDER', source_id: workOrderId } });
+    expect(new Set(lots.map((lot) => lot.lifecycle_status_code))).toEqual(new Set(['VOIDED']));
+  });
+
+  it('한 계획의 W/O 가운데 하나를 이미 취소했어도 편성 수정이 된다 — 남은 W/O 만 취소한다', async () => {
+    const { orderId, planId, workOrderId } = await releasedOrder();
+    const other = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'XYZ', productionDate: today, planId });
+    await prisma.work_order.update({ where: { work_order_id: other }, data: { status_code: 'CANCELLED', cancellation_reason_code: 'MISTAKE' } });
+
+    expect((await unconfirm(orderId).expect(200)).body).toEqual({ planCount: 1, workOrderCount: 1 });
+
+    expect((await workOrder(workOrderId)).cancellation_reason_code).toBe('PLAN_CHANGE');
+    expect((await workOrder(other)).cancellation_reason_code).toBe('MISTAKE');
   });
 
   it('W/O 를 모두 취소한 확정 계획은 «취소된 계획»이라 NO_CONFIRMED_PLAN 이고 작성중으로 돌아가지 않는다', async () => {

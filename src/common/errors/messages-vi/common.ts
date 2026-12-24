@@ -69,6 +69,7 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
   '게시된 모바일 릴리스가 없습니다.': 'Chưa có bản ứng dụng PDA nào được phát hành.',
 
   // 저장 충돌 · 같은 요청
+  '다른 작업과 겹쳐 저장하지 못했습니다. 다시 시도해 주세요.': 'Chưa lưu được vì trùng với thao tác khác. Hãy thử lại.',
   '다른 사용자가 먼저 저장했습니다. 다시 불러온 뒤 저장하세요.': 'Người dùng khác đã lưu trước. Hãy tải nội dung mới nhất rồi lưu lại.',
   '기간계 재동기화가 같은 자료를 갱신했습니다. 다시 불러온 뒤 저장하세요.': 'Hệ thống ngoài đã đồng bộ lại mục này. Hãy tải nội dung mới nhất rồi lưu lại.',
   '같은 자료를 처리 중입니다. 잠시 뒤 다시 확인하세요.': 'Công việc khác đang xử lý mục này. Lát nữa hãy kiểm tra lại.',

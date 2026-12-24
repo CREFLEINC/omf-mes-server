@@ -53,7 +53,7 @@ async function inputError(prisma: PrismaService, workOrderId: bigint, lotId: big
   let takeover: BagSource | null;
   try {
     await judgeInputItem(prisma, workOrder, lot);
-    ({ takeover } = await judgeInputSource(prisma, workOrderId, lot));
+    ({ takeover } = await judgeInputSource(prisma, workOrderId, lot, null));
   } catch (error) {
     if (error instanceof ContractException && error.getStatus() === Number(HttpStatus.BAD_REQUEST)) return { error: error.errors[0], lot };
     throw error;

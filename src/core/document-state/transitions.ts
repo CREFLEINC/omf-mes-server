@@ -486,6 +486,15 @@ export const TRANSITIONS: TransitionRegistry = {
       sourceOperation: 'POST /logistics/goods-issues/{goodsIssueId}:post',
     },
     ...DOCUMENT_CANCEL_ACTIONS,
+    /**
+     * PDA 가 잘못 확정한 자재 피킹 출고를 결재 없이 되돌린다(사용자 결정 2026-12-25). 요청(`CANCEL_REQUESTED`)을 거치지
+     * 않는다 — 취소 결재가 걸린 출고는 여기 오지 못하고 결재 쪽에서 끝난다. 전기 전(`REGISTERED`) 전표는 대상이 아니다.
+     */
+    'goods-issue-direct-cancel': {
+      from: ['POSTED'],
+      to: 'CANCELLED',
+      sourceOperation: 'POST /logistics/goods-issues/{goodsIssueId}:cancel',
+    },
   },
 
   /**

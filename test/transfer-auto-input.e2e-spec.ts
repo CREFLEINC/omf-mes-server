@@ -110,6 +110,35 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     expect((await inputs(to)).map((row) => [row.lot_id, row.input_qty.toNumber(), row.work_session_id])).toEqual([[lot.lotId, 30, second]]);
   });
 
+  it('이관받은 봉지를 다시 넘긴 W/O 는 작업을 시작해도 투입으로 적히지 않는다 — 일부만 다시 넘겼으면 남은 양만 적힌다', async () => {
+    const { from, to, lot } = await pair();
+    const other = await fx.issuedLot(from, 50, AT(0, 20));
+    const { workOrderId: next } = await fx.released('x_10', 100, 1);
+    await transfer(from, to, lot, 50).expect(201);
+    await transfer(from, to, other, 50).expect(201);
+    await transfer(to, next, lot, 50).expect(201);
+    await transfer(to, next, other, 20).expect(201);
+
+    await start(to);
+    expect((await inputs(to)).map((row) => [row.lot_id, row.input_qty.toNumber()])).toEqual([[other.lotId, 30]]);
+  });
+
+  it('다른 W/O 가 봉지를 스캔해 자동으로 맞바뀐 W/O 도 작업 시작을 취소할 수 있다 — 사람이 넘긴 이관이 있으면 막는다', async () => {
+    const { from, to: started, lot } = await pair();
+    const taken = await fx.issuedLot(started, 25, AT(0, 10));
+    const kept = await fx.issuedLot(started, 25, AT(0, 10));
+    const session = await start(started);
+    await fx.wip.consumeOnly(from, taken, 25, AT(1, 30)).expect(201);
+    expect(await lotRow(started, taken)).toMatchObject({ transferredOutQty: 25 });
+    expect(await lotRow(started, lot)).toMatchObject({ transferredInQty: 25 });
+    const cancelStart = () => fx.asPop(fx.http().post(`/api/production/work-sessions/${session}:cancel-start`).set('Idempotency-Key', randomUUID()), pop).send();
+
+    const sent = await transfer(started, from, kept, 5).expect(201);
+    await cancelStart().expect(400);
+    await cancelTransfer(started, sent.body.adjustmentId).expect(200);
+    await cancelStart().expect(204);
+  });
+
   it('스캔으로 이미 투입한 LOT 은 다시 적지 않는다', async () => {
     const { from, to, lot } = await pair();
     await transfer(from, to, lot, 30).expect(201);

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ERROR_CODE } from './error-codes';
-import { prismaErrorResponse } from './prisma-error';
+import { lockConflict, prismaErrorResponse } from './prisma-error';
 
 /** 계약 원본에서 스키마를 읽는다 — 손으로 옮기면 그 순간 드리프트한다. */
 function errorResponseValidator(): ValidateFunction {
@@ -118,5 +118,24 @@ describe('prismaErrorResponse', () => {
     expect(prismaErrorResponse(new Error('그냥 오류'))).toBeUndefined();
     // CHECK 위반은 «알려진» 오류가 아니라 여기 오지도 않는다 — 우리 버그라 500 이 맞다.
     expect(prismaErrorResponse(new Prisma.PrismaClientUnknownRequestError('check', { clientVersion: 'test' }))).toBeUndefined();
+  });
+});
+
+describe('lockConflict', () => {
+  const unknown = (message: string) => new Prisma.PrismaClientUnknownRequestError(message, { clientVersion: 'test' });
+  // 실측한 글 그대로다 — 시험 DB 에서 두 트랜잭션이 같은 두 행을 거꾸로 고치게 했다(Prisma 6.19 · PostgreSQL 16).
+  const DEADLOCK = 'ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "40P01", message: "deadlock detected", severity: "ERROR" }) })';
+
+  it.each([
+    ['Prisma 문장', unknown(DEADLOCK)],
+    ['직접 쓴 SQL', known('P2010', { code: '40P01', message: 'ERROR: deadlock detected' })],
+  ])('교착으로 되돌려진 요청은 500 이 아니라 다시 보낼 수 있는 409 다 — %s', (_name, error) => {
+    expect(lockConflict(error)?.conflict).toEqual({ conflictCause: 'user', message: '다른 작업과 겹쳐 저장하지 못했습니다. 다시 시도해 주세요.' });
+  });
+
+  it('다른 DB 오류는 교착으로 보지 않는다', () => {
+    expect(lockConflict(unknown(DEADLOCK.replace('40P01', '23514')))).toBeUndefined();
+    expect(lockConflict(known('P2010', { code: '42601' }))).toBeUndefined();
+    expect(lockConflict(known('P2002', { target: ['a'] }))).toBeUndefined();
   });
 });

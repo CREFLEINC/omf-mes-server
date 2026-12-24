@@ -12,7 +12,7 @@ import { mergeSplitLotWithin } from '../../core/lot/lot-merge';
 import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 import { PickedLine, releasePickedLines } from '../../core/material-issue/whole-lot-picks';
 import { PrismaService } from '../../prisma/prisma.service';
-import { lockMaterialPick } from './material-pick-lock';
+import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { assertMoments, PickContext } from './picking-pick.service';
 import { PickingQueryService } from './picking-query.service';
 import { PickingLineView } from './picking-view';

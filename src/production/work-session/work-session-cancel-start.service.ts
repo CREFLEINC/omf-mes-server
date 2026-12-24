@@ -243,7 +243,8 @@ async function hasFieldRecords(tx: Tx, workOrderId: bigint): Promise<boolean> {
     tx.tool_usage.count({ where }),
     tx.serial_component_relation.count({ where }),
     // 살아 있는 소모 조정(채움·남은 LOT 되돌림)은 투입 양에 기대어 섰다 — 투입을 함께 취소하면 재공에 같은 재고가 두 번 돌아온다.
-    tx.work_order_close_adjustment.count({ where: { work_order_id: workOrderId, cancelled_at: null } }),
+    // 투입 스캔이 자동으로 맞바꾼 이관은 작업자가 한 일이 아니고 취소할 길도 없다 — 바뀐 봉지는 스캔한 W/O 것이라 여기 투입과 상관없다.
+    tx.work_order_close_adjustment.count({ where: { work_order_id: workOrderId, cancelled_at: null, auto_consumption_id: null } }),
   ]);
   return counts.some((count) => count > 0);
 }

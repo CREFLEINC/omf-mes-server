@@ -33,7 +33,7 @@ export interface MaterialLotLabelValues {
    * 자재 라벨은 비운다(줄 내용이 전과 «한 글자도» 달라지지 않는다).
    */
   workOrderNo?: string;
-  /** 패키징 표기(「봉지 10 × 100」) — 있으면 QTY 줄 뒤 괄호에 붙는다. 없으면 QTY 줄이 전과 같다. */
+  /** 패키징 표기(「BAG 10 × 100」) — 있으면 QTY 줄 뒤 괄호에 붙는다. 없으면 QTY 줄이 전과 같다. */
   package?: string;
 }
 
