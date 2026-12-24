@@ -36,8 +36,8 @@ describe('실적 저장 전 초과 확인 (e2e)', () => {
 
   const validate = contractValidator('production-02생산실행.json', 'GET /production/work-orders/{workOrderId}/result-check');
   const url = (workOrderId: bigint) => `/api/production/work-orders/${workOrderId}/result-check`;
-  const check = (workOrderId: bigint, query: Record<string, number>) => fx.http().get(url(workOrderId)).query(query).set('Cookie', fx.cookie);
-  async function checked(workOrderId: bigint, query: Record<string, number>) {
+  const check = (workOrderId: bigint, query: Record<string, number | string>) => fx.http().get(url(workOrderId)).query(query).set('Cookie', fx.cookie);
+  async function checked(workOrderId: bigint, query: Record<string, number | string>) {
     const { body } = await check(workOrderId, query).expect(200);
     expect(validate(body)).toBe(true);
     return body as Record<string, unknown>;
@@ -59,6 +59,13 @@ describe('실적 저장 전 초과 확인 (e2e)', () => {
     expect(await checked(workOrderId, { goodQty: 11 })).toEqual({ orderQty: 100, goodQty: 90, projectedGoodQty: 101, overQty: 1, completionJudgmentCode: 'OVER', wipReconcile: null, materialShortage: null });
     expect(await checked(workOrderId, { goodQty: 0 })).toMatchObject({ projectedGoodQty: 90, overQty: 0, completionJudgmentCode: 'UNDER' });
     expect(await prisma.production_result.count({ where: { work_order_id: workOrderId } })).toBe(1);
+  });
+
+  it('작업 시작 확인은 자재 대조가 없으면 그대로 null 이고 START 외의 값은 받지 않는다', async () => {
+    const { workOrderId } = await ninety();
+    const original = await checked(workOrderId, { goodQty: 11 });
+    expect(await checked(workOrderId, { goodQty: 11, purpose: 'START' })).toEqual(original);
+    await check(workOrderId, { goodQty: 11, purpose: 'END' }).expect(400);
   });
 
   it('정정 — 고칠 실적의 지금 양품을 빼고 새 값을 더한다(90 → 95 미달 · 90 → 120 은 20 초과)', async () => {
