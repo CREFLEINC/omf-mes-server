@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { closeTolerancePctSql } from '../../production/work-order/close-tolerance';
 import {
   LIVE_TARGET_WORK_ORDER_SQL,
   OPEN_TARGET_WORK_ORDER_SQL,
@@ -123,12 +124,14 @@ const LOT_SIZE = Prisma.sql`(SELECT NULLIF(GREATEST(i.default_production_lot_siz
 
 /**
  * 수량 때문에 사람이 다시 편성해야 하는가(사용자 결정 2026-12-24) — 모자란 양이 있고, ⓐ 지시수량 합(대상 W/O 의 지시수량, 없으면 계획 수량)이
- * 주문에 못 미치거나 ⓑ 안 끝난 대상 W/O 가 없거나 ⓒ 모자란 양이 품목 LOT 하나 이상이다. 주문만큼 지시했고 아직 만드는 중이면 LOT 하나보다 적게
- * 모자란 동안은 알리지 않는다 — LOT 통째로만 만드는 현장은 W/O 마다 자투리가 모자라고, 그때마다 조치 필요가 되면 목록이 계속 바뀐다.
+ * 주문에 못 미치거나 ⓑ 안 끝난 대상 W/O 가 없고 모자란 양이 주문의 마감 허용 범위 %(공장 정책 · 없으면 0)를 넘거나 ⓒ 안 끝난 대상 W/O 가 있고 모자란 양이
+ * 품목 LOT 하나 이상이다. 주문만큼 지시했고 아직 만드는 중이면 LOT 하나보다 적게 모자란 동안은 알리지 않는다 — LOT 통째로만 만드는 현장은 W/O 마다 자투리가
+ * 모자라고, 그때마다 조치 필요가 되면 목록이 계속 바뀐다. 다 끝난 뒤에는 LOT 이 아니라 허용 % 로 가른다 — 정상으로 마감한 W/O 가 남긴 양을 다시 알리지 않는다.
  * LOT 크기가 없는 품목은 ⓒ 가 없다. 판정 SQL 과 응답 칸이 이 조각 하나를 쓴다.
  */
-export const QTY_SHORT_SQL = Prisma.sql`(${SHORTFALL} > 0 AND (COALESCE(f.ordered_qty, 0) < o.order_qty OR COALESCE(f.open_targets, 0) = 0
-    OR COALESCE(${SHORTFALL} >= ${LOT_SIZE}, false)))`;
+export const QTY_SHORT_SQL = Prisma.sql`(${SHORTFALL} > 0 AND (COALESCE(f.ordered_qty, 0) < o.order_qty
+    OR CASE WHEN COALESCE(f.open_targets, 0) = 0 THEN ${SHORTFALL} * 100 > o.order_qty * ${closeTolerancePctSql(Prisma.sql`o.plant_id`)}
+            ELSE COALESCE(${SHORTFALL} >= ${LOT_SIZE}, false) END))`;
 
 /** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */
 export const AUTO_PLAN_UNTOUCHED_SQL = Prisma.sql`(o.auto_plan_attempted_at IS NULL AND NOT ${HAS_PLAN})`;

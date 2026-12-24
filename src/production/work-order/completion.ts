@@ -9,16 +9,20 @@ import { localToday } from './validation';
 export type CompletionJudgment = 'UNDER' | 'NORMAL' | 'OVER';
 
 /**
- * 「정상」의 폭. `app.operation_policy` 에 미달 경계용 policy_code 가 없어 읽을 키가 없다 —
- * 없는 키를 지어 읽는 것이 조용한 도출이므로 상수 한 자리에 보이게 둔다.
- * // 설계 미정 — 기존 미결 W-02-05 §8-1
+ * 「정상」의 폭은 지시수량의 `tolerancePct` % 다(공장 정책 `close-tolerance.ts` · 사용자 결정 2026-12-24) — 양품이 지시 × (1 − %) 보다 적으면 미달,
+ * 지시 × (1 + %) 보다 많으면 초과다. 나누지 않고 100 을 곱해 견준다 — 목록 거르기 SQL(`COMPLETION_JUDGMENT_SQL`)과 같은 식이다.
  */
-export const CLOSE_TOLERANCE = 0;
+export function judgeCompletion(goodSum: Prisma.Decimal, orderQty: Prisma.Decimal, tolerancePct: Prisma.Decimal): CompletionJudgment {
+  const good = goodSum.times(100);
+  if (good.lessThan(orderQty.times(new Prisma.Decimal(100).minus(tolerancePct)))) return 'UNDER';
+  return good.greaterThan(orderQty.times(tolerancePct.plus(100))) ? 'OVER' : 'NORMAL';
+}
 
-export function judgeCompletion(goodSum: Prisma.Decimal, orderQty: Prisma.Decimal): CompletionJudgment {
-  const tolerance = new Prisma.Decimal(CLOSE_TOLERANCE);
-  if (goodSum.lessThan(orderQty.minus(tolerance))) return 'UNDER';
-  return goodSum.greaterThan(orderQty.plus(tolerance)) ? 'OVER' : 'NORMAL';
+/** `judgeCompletion` 을 SQL 로 — 양품 합 · 지시수량 · 허용 % 식을 받는다. */
+export function completionJudgmentSql(good: Prisma.Sql, orderQty: Prisma.Sql, tolerancePct: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`CASE WHEN ${good} * 100 < ${orderQty} * (100 - ${tolerancePct}) THEN 'UNDER'
+                  WHEN ${good} * 100 > ${orderQty} * (100 + ${tolerancePct}) THEN 'OVER'
+                  ELSE 'NORMAL' END`;
 }
 
 export type SuggestedVarianceReason = 'OVER_PRODUCTION' | 'PLAN_CHANGE' | 'OTHER';

@@ -29,9 +29,14 @@ function stub(options: {
   const enqueued: OutboxEnqueueInput[] = [];
 
   const tx = {
-    $queryRaw: (strings: TemplateStringsArray) => strings.join('').includes('production_result_lot_allocation')
-      ? Promise.resolve((options.activeSlots ?? []).map((slot) => ({ lot_id: slot.lotId, qty: new Prisma.Decimal(slot.liveQty) })))
-      : Promise.resolve([
+    $queryRaw: (strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      // 마감 허용 범위 % — 정책이 없는 공장이다.
+      if (sql.includes('close_tolerance_pct')) return Promise.resolve([]);
+      if (sql.includes('production_result_lot_allocation')) {
+        return Promise.resolve((options.activeSlots ?? []).map((slot) => ({ lot_id: slot.lotId, qty: new Prisma.Decimal(slot.liveQty) })));
+      }
+      return Promise.resolve([
         {
           status_code: options.status ?? 'IN_PROGRESS',
           released_at: new Date('2026-09-06T00:00:00.000Z'),
@@ -40,7 +45,8 @@ function stub(options: {
           planned_start_at: null,
           planned_end_at: null,
         },
-      ]),
+      ]);
+    },
     // 생산 창고 규칙의 출고 요청이 없는 W/O — 마감이 정리할 요청이 없다(피처 003 FR-028).
     material_issue_request: { findMany: () => Promise.resolve([]) },
     // PQC 의뢰가 없는 W/O — 취소가 닫을 의뢰가 없다(결함 15).

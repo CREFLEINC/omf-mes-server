@@ -11,6 +11,7 @@ function input(orderQty: number, goodQty: number, overrides: Partial<ProgressInp
     plannedEndAt: null,
     completedAt: null,
     sums: { ...NO_RESULTS, good_qty: new Prisma.Decimal(goodQty) },
+    tolerancePct: new Prisma.Decimal(0),
     now: NOW,
     ...overrides,
   };
@@ -27,13 +28,19 @@ describe('WorkOrderProgress 집계', () => {
     expect(zero).toMatchObject({ goodQty: 0, defectQty: 0, holdQty: 0, scrapQty: 0, reworkQty: 0 });
   });
 
-  it('progress — completionJudgmentCode 는 정확 비교로 UNDER/NORMAL/OVER 를 가른다', () => {
-    // 경계 셋 — 같음 · 1 적음 · 1 많음. 허용 오차 0 이라 1 만 어긋나도 정상이 아니다.
+  it('progress — 허용 범위가 0 이면 completionJudgmentCode 는 1 만 어긋나도 정상이 아니다', () => {
     expect(progressOf(input(100, 100)).completionJudgmentCode).toBe('NORMAL');
     expect(progressOf(input(100, 99)).completionJudgmentCode).toBe('UNDER');
     expect(progressOf(input(100, 101)).completionJudgmentCode).toBe('OVER');
     // varianceQty 는 지시 − 양품 — 초과면 음수다.
     expect(progressOf(input(100, 101)).varianceQty).toBe(-1);
+  });
+
+  it('progress — 허용 범위 % 안은 정상이다 — 경계는 정상에 든다', () => {
+    const judge = (orderQty: number, goodQty: number, pct: number) => progressOf(input(orderQty, goodQty, { tolerancePct: new Prisma.Decimal(pct) })).completionJudgmentCode;
+    expect([94, 95, 100, 105, 106].map((good) => judge(100, good, 5))).toEqual(['UNDER', 'NORMAL', 'NORMAL', 'NORMAL', 'OVER']);
+    // 소수 % · 소수 경계 — 2,688 의 2.5% 는 67.2 다.
+    expect([2620, 2621, 2755, 2756].map((good) => judge(2688, good, 2.5))).toEqual(['UNDER', 'NORMAL', 'NORMAL', 'OVER']);
   });
 
   it('progress — 계획 종료 시각이 없으면 UNDETERMINABLE 이고 ON_TIME 으로 접지 않는다', () => {

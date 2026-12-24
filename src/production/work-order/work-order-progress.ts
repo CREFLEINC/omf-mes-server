@@ -60,6 +60,8 @@ export interface ProgressInput {
   plannedEndAt: Date | null;
   completedAt: Date | null;
   sums: ResultSums;
+  /** 마감 허용 범위 % — `closeTolerancePctOf`. */
+  tolerancePct: Prisma.Decimal;
   now: Date;
   /** 마감 사유 추천을 실을 때만 준다 — 단건 조회만 싣는다(목록은 W/O 마다 공장 시간대를 읽지 않는다). */
   reasonTimezone?: { timezone: string | null };
@@ -70,7 +72,7 @@ export type WorkOrderProgressView = ReturnType<typeof progressOf>;
 export function progressOf(input: ProgressInput) {
   const { orderQty, sums } = input;
   const goodQty = qty(sums.good_qty);
-  const judgment = judgeCompletion(goodQty, orderQty);
+  const judgment = judgeCompletion(goodQty, orderQty, input.tolerancePct);
   return omitEmpty({
     // 다섯 수량은 합이 없어도(실적 0건) 0 을 «값»으로 낸다 — 키를 생략하지 않는다.
     goodQty: goodQty.toNumber(),
@@ -119,11 +121,12 @@ export interface ProgressManyRow {
   completedAt: Date | null;
 }
 
-export function progressOfMany(rows: ProgressManyRow[], sums: Map<bigint, ResultSums>, now: Date): Map<bigint, WorkOrderProgressView> {
+export function progressOfMany(rows: ProgressManyRow[], sums: Map<bigint, ResultSums>, tolerancePcts: Map<bigint, Prisma.Decimal>, now: Date): Map<bigint, WorkOrderProgressView> {
   const out = new Map<bigint, WorkOrderProgressView>();
   for (const row of rows) {
     const { workOrderId, orderQty, statusCode, plannedEndAt, completedAt } = row;
-    out.set(workOrderId, progressOf({ orderQty, statusCode, plannedEndAt, completedAt, sums: sums.get(workOrderId) ?? NO_RESULTS, now }));
+    const tolerancePct = tolerancePcts.get(workOrderId) ?? new Prisma.Decimal(0);
+    out.set(workOrderId, progressOf({ orderQty, statusCode, plannedEndAt, completedAt, sums: sums.get(workOrderId) ?? NO_RESULTS, tolerancePct, now }));
   }
   return out;
 }

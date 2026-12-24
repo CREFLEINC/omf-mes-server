@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { closeTolerancePct } from './close-tolerance';
 import { ACTIVE_RESULT_WHERE, WorkOrderProgressView, progressOf } from './work-order-progress';
 
 type ProgressRow = Pick<Prisma.work_orderGetPayload<object>, 'work_order_id' | 'order_qty' | 'status_code' | 'planned_end_at' | 'completed_at'>;
@@ -10,7 +11,7 @@ type ProgressRow = Pick<Prisma.work_orderGetPayload<object>, 'work_order_id' | '
  * 대신 정정된 원본을 합에서 «뺀다» — 정정본은 대체값이고 잎만 센다(`ACTIVE_RESULT_WHERE`).
  */
 export async function workOrderProgressOf(
-  db: Pick<Prisma.TransactionClient, 'production_result'>,
+  db: Pick<Prisma.TransactionClient, 'production_result' | '$queryRaw'>,
   row: ProgressRow,
   reasonTimezone?: { timezone: string | null },
 ): Promise<WorkOrderProgressView> {
@@ -18,7 +19,8 @@ export async function workOrderProgressOf(
     where: { work_order_id: row.work_order_id, ...ACTIVE_RESULT_WHERE },
     _sum: { good_qty: true, defect_qty: true, hold_qty: true, scrap_qty: true, rework_qty: true },
   });
-  return progressOf({ orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, now: new Date(), reasonTimezone });
+  const tolerancePct = await closeTolerancePct(db, row.work_order_id);
+  return progressOf({ orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at, sums: _sum, tolerancePct, now: new Date(), reasonTimezone });
 }
 
 /**
@@ -26,7 +28,7 @@ export async function workOrderProgressOf(
  * 마감 단추를 판단한다(첫 LOT 에 지시 수량을 다 넣어도 마감이 안 뜨던 일 · W/O 20, 12-08).
  */
 export async function workOrderProgressWithin(
-  tx: Pick<Prisma.TransactionClient, 'production_result' | 'work_order'>,
+  tx: Pick<Prisma.TransactionClient, 'production_result' | 'work_order' | '$queryRaw'>,
   workOrderId: bigint,
 ): Promise<WorkOrderProgressView> {
   const row = await tx.work_order.findUniqueOrThrow({
