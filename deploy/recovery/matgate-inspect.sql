@@ -1,35 +1,22 @@
 \pset pager off
-\echo == 1. 자재 확보 확인을 켠 공정
-SELECT process_id, process_code, process_name, process_type_code, material_ready_required, updated_at
-FROM mdm.process ORDER BY material_ready_required DESC, process_code;
+\echo == A. 품목 AD9001-00041 의 LOT(최근 30)
+SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, l.lifecycle_status_code AS life, l.source_type_code AS src, l.source_id,
+       l.initial_qty, l.created_at AT TIME ZONE 'Asia/Seoul' AS created_kst
+FROM trace.lot l JOIN mdm.item i ON i.item_id = l.item_id
+WHERE i.item_code = 'AD9001-00041' ORDER BY l.lot_id DESC LIMIT 30;
 
-\echo == 2. 최근 실적 30건(KST 12-23 이후)과 그 W/O 의 확인 조건
-SELECT pr.production_result_id, pr.recorded_at AT TIME ZONE 'Asia/Seoul' AS recorded_kst, pr.result_source_code, pr.terminal_id,
-       pr.good_qty, pr.defect_qty, wo.work_order_id, wo.work_order_no, wo.work_order_type_code, wo.status_code AS wo_status,
-       p.process_code, p.material_ready_required AS gate_on, ro.material_input_managed AS scan_on,
-       pp.bom_id, pp.created_automatically AS tracking_linked
-FROM production.production_result pr
-JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
-JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
-JOIN mdm.process p ON p.process_id = ro.process_id
-LEFT JOIN planning.production_plan pp ON pp.production_plan_id = wo.production_plan_id
-WHERE pr.recorded_at >= '2026-12-22 15:00:00+00'
-ORDER BY pr.production_result_id DESC LIMIT 30;
+\echo == B. 그 LOT 들의 재고 자리
+SELECT l.lot_no, w.warehouse_code, w.warehouse_type_code AS wh_type, b.inventory_status_code AS inv, b.quality_status_code AS q, b.on_hand_qty, b.available_qty
+FROM inventory.inventory_balance b JOIN trace.lot l ON l.lot_id = b.lot_id JOIN mdm.item i ON i.item_id = l.item_id
+JOIN inventory.warehouse w ON w.warehouse_id = b.warehouse_id
+WHERE i.item_code = 'AD9001-00041' AND b.on_hand_qty <> 0 ORDER BY l.lot_id DESC, w.warehouse_code LIMIT 40;
 
-\echo == 3. 그 W/O 들의 이 공정 BOM 구성품 수(배포 · 기대 소모와 같은 조건)
-WITH w AS (
-  SELECT DISTINCT wo.work_order_id, wo.work_order_no, wo.work_order_type_code, pp.bom_id, ro.operation_seq, ro.process_id, r.item_id
-  FROM production.production_result pr
-  JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
-  JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
-  JOIN planning.routing r ON r.routing_id = ro.routing_id
-  LEFT JOIN planning.production_plan pp ON pp.production_plan_id = wo.production_plan_id
-  WHERE pr.recorded_at >= '2026-12-22 15:00:00+00'
-)
-SELECT w.work_order_no, w.work_order_type_code, w.bom_id,
-       (SELECT count(*) FROM planning.bom_component bc WHERE bc.bom_id = w.bom_id) AS bom_all,
-       (SELECT count(*) FROM planning.bom_component bc JOIN planning.routing_operation cro ON cro.routing_operation_id = bc.routing_operation_id
-          JOIN planning.routing cr ON cr.routing_id = cro.routing_id
-        WHERE bc.bom_id = w.bom_id AND bc.required_qty > 0 AND cro.operation_seq = w.operation_seq AND cro.process_id = w.process_id AND cr.item_id = w.item_id) AS bom_this_op,
-       (SELECT count(*) FROM planning.bom_component bc WHERE bc.bom_id = w.bom_id AND bc.routing_operation_id IS NULL) AS bom_no_op
-FROM w ORDER BY w.work_order_no;
+\echo == C. 사출 W/O 재공 자리 · 공장 재공창고
+SELECT wo.work_order_id, wo.work_order_no, i.item_code, wo.in_process_location_id, wo.status_code, wo.released_at AT TIME ZONE 'Asia/Seoul' AS released_kst
+FROM production.work_order wo JOIN mdm.item i ON i.item_id = wo.item_id WHERE wo.work_order_id IN (48,49,50,51,52) ORDER BY 1;
+SELECT warehouse_id, warehouse_code, warehouse_name, warehouse_type_code, is_active FROM inventory.warehouse WHERE warehouse_type_code IN ('IN_PROCESS','PRODUCTION','PRODUCT') ORDER BY 1;
+
+\echo == D. W/O 52(조립 야간) 투입 기록
+SELECT mc.material_consumption_id, mc.occurred_at AT TIME ZONE 'Asia/Seoul' AS at_kst, i.item_code, l.lot_no, mc.input_qty, mc.status_code, mc.input_path_code
+FROM production.material_consumption mc JOIN trace.lot l ON l.lot_id = mc.lot_id JOIN mdm.item i ON i.item_id = mc.item_id
+WHERE mc.work_order_id = 52 ORDER BY 1 DESC LIMIT 20;

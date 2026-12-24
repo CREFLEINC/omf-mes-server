@@ -37,4 +37,4 @@ jobs:
           $C exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/matgate-inspect.sql"
           A=$(cat proxy/active/* 2>/dev/null | grep -oE 'api-(blue|green)' | head -1); echo "== 켜진 쪽 $A"
           echo "== 오늘 result-check 문의(1분 요약)"
-          $C logs --no-color --no-log-prefix --since 2026-12-24T01:20:00Z $A 2>/dev/null | grep '"http_minute"' | grep -E 'result-check|production-results|work-sessions' | cut -c1-400 | tail -30 || true
+          $C logs --no-color --no-log-prefix --since 2026-12-24T03:00:00Z $A 2>/dev/null | grep '"http_minute"' | grep -E 'input-check|trace/lots|material-consumptions' | cut -c1-400 | tail -20 || true
