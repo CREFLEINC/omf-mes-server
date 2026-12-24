@@ -1,12 +1,16 @@
 import { Prisma } from '@prisma/client';
 
+import { plannedSupply } from '../production-plan/plan-quantity';
 import { DefaultMap, OperationNeed } from '../production-plan/resource-assign';
 import { AutoPlanReason, PlanFact, autoPlanDate, autoPlanView, chooseMasters, expansionHasLine } from './auto-plan';
 
 const qty = (value: number) => new Prisma.Decimal(value);
 /** 자동 계획을 시도한 오더의 상태. */
 const attempted = (orderQty: Prisma.Decimal, plans: PlanFact[], unplanned: AutoPlanReason[]) => autoPlanView(orderQty, plans, unplanned, true);
-const plan = (overrides: Partial<PlanFact>): PlanFact => ({ confirmed: false, cancelled: false, plannedQty: qty(100), carriedOverQty: qty(0), overProducedQty: qty(0), lineKnown: true, ...overrides });
+const plan = (overrides: Partial<PlanFact>): PlanFact => {
+  const plannedQty = overrides.plannedQty ?? qty(100);
+  return { confirmed: false, cancelled: false, plannedQty, ...plannedSupply(plannedQty), lineKnown: true, ...overrides };
+};
 const injection: OperationNeed = { routingOperationId: 101n, processId: 1n, equipmentRequired: true, moldRequired: true };
 const map = (overrides: Partial<DefaultMap>): DefaultMap => ({ processId: null, equipmentId: null, equipmentLineId: null, moldId: null, moldActiveCavity: null, ...overrides });
 

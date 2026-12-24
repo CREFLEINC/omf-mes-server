@@ -2,7 +2,15 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { CARRIED_OVER_WORK_ORDER_SQL, OVER_PRODUCED_WORK_ORDER_SQL, PLAN_CANCELLED_AGG_SQL } from '../production-plan/plan-quantity';
+import {
+  LIVE_TARGET_WORK_ORDER_SQL,
+  OPEN_WORK_ORDER_SQL,
+  PLAN_CANCELLED_AGG_SQL,
+  PRODUCED_WORK_ORDER_SQL,
+  WORK_ORDER_TARGET_LATERAL_SQL,
+  WRITTEN_OFF_WORK_ORDER_SQL,
+  planOpenSql,
+} from '../production-plan/plan-quantity';
 
 /**
  * 「작업지시 목록」(W-02-01) 칩의 판정 — 조회 때 «저장된» 계획·W/O 로 계산한다. 자동 계획 시도 기록은 보지 않는다.
@@ -37,7 +45,7 @@ const BLOCKED = Prisma.sql`(${LINE_MISSING} OR ${LOCATION_MISSING} OR ${LINE_PLA
  * 오더마다 계획·W/O 를 센 값 — 별칭 `f`, 오더 별칭 `o` 에 붙인다. 계획이 없는 오더는 `f` 가 NULL 이다. 칩 판정·까닭·자동 계획 상태·계획 상태가
  * 모두 이 값을 읽는다. 오더마다 상관 하위질의를 돌리면 오더가 쌓일수록 느려져(성능 #1395) 한 번에 모아 센다.
  * W/O 는 계획을 거쳐 닿는 것만 센다. `ids` 를 주면 묶음 «안»에서 거른다 — 바깥 `IN` 은 GROUP BY 하위질의로 내려가지 않는다.
- * 확정 계획량·작성 수량·이월 잔량의 정의는 `plan-quantity.ts` 와 같다(취소된 계획 = W/O 가 하나 이상이고 전부 취소).
+ * 확정 계획량(만든 수량 + 만들 예정 + 소멸)·작성 수량의 정의는 `plan-quantity.ts` 와 같다(취소된 계획 = W/O 가 하나 이상이고 전부 취소).
  */
 export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
   const only = (column: Prisma.Sql) => (ids === undefined ? Prisma.empty : Prisma.sql`WHERE ${column} IN (${Prisma.join(ids)})`);
@@ -45,9 +53,9 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
     SELECT p.production_order_id,
            bool_or(p.status_code <> 'CONFIRMED') AS has_draft,
            bool_and(p.created_automatically AND COALESCE(pw.cancelled, false)) AS auto_cancelled,
-           COALESCE(sum(p.planned_qty - ${CARRIED}) FILTER (WHERE p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)), 0) + ${NETTED} AS confirmed_qty,
-           sum(${CARRIED}) - ${NETTED} AS carried_over_qty,
-           ${NETTED} AS over_produced_qty,
+           COALESCE(sum(COALESCE(pw.produced, 0)) FILTER (WHERE ${COUNTED}), 0) AS produced_qty,
+           COALESCE(sum(${PLAN_OPEN}) FILTER (WHERE ${COUNTED}), 0) AS open_qty,
+           COALESCE(sum(COALESCE(pw.written_off, 0)) FILTER (WHERE ${COUNTED}), 0) AS written_off_qty,
            COALESCE(sum(p.planned_qty) FILTER (WHERE p.status_code <> 'CONFIRMED'), 0) AS draft_qty,
            COALESCE(sum(pw.live), 0)::int AS live,
            COALESCE(sum(pw.pending), 0)::int AS pending,
@@ -58,15 +66,17 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
       FROM planning.production_plan p
       LEFT JOIN (
         SELECT w.production_plan_id, ${PLAN_CANCELLED_AGG_SQL} AS cancelled,
-               sum(${CARRIED_OVER_WORK_ORDER_SQL}) AS carried_over,
-               sum(${OVER_PRODUCED_WORK_ORDER_SQL}) AS over_produced,
+               sum(${PRODUCED_WORK_ORDER_SQL}) AS produced,
+               sum(${OPEN_WORK_ORDER_SQL}) AS to_make,
+               sum(${WRITTEN_OFF_WORK_ORDER_SQL}) AS written_off,
+               count(*) FILTER (WHERE ${LIVE_TARGET_WORK_ORDER_SQL}) AS live_targets,
                count(*) FILTER (WHERE ${LIVE}) AS live,
                count(*) FILTER (WHERE ${PENDING}) AS pending,
                count(*) FILTER (WHERE ${PENDING} AND ${LINE_MISSING}) AS line_missing,
                count(*) FILTER (WHERE ${PENDING} AND ${LOCATION_MISSING}) AS location_missing,
                count(*) FILTER (WHERE ${PENDING} AND ${LINE_PLANT_MISMATCH}) AS plant_mismatch,
                count(*) FILTER (WHERE ${PENDING} AND ${BLOCKED}) AS blocked
-          FROM production.work_order w
+          FROM production.work_order w ${WORK_ORDER_TARGET_LATERAL_SQL}
           JOIN planning.production_plan pp ON pp.production_plan_id = w.production_plan_id
           JOIN planning.production_order po ON po.production_order_id = pp.production_order_id
           LEFT JOIN mdm.production_line l ON l.production_line_id = w.production_line_id AND l.plant_id = po.plant_id
@@ -76,11 +86,11 @@ export function worklistFactsJoin(ids?: bigint[]): Prisma.Sql {
      GROUP BY p.production_order_id) f ON f.production_order_id = o.production_order_id`;
 }
 
-/** 계획 `p` 의 이월 잔량 — `worklistFactsJoin` 안. */
-const CARRIED = Prisma.sql`LEAST(COALESCE(pw.carried_over, 0), p.planned_qty)`;
+/** 수량에 드는 계획 `p` — 확정이고 W/O 가 모두 취소되지 않았다. `worklistFactsJoin` 안. */
+const COUNTED = Prisma.sql`p.status_code = 'CONFIRMED' AND NOT COALESCE(pw.cancelled, false)`;
 
-/** 이월 잔량 합에서 메운 초과 생산 — `worklistFactsJoin` 의 오더 묶음 안. 마감한 W/O 가 있는 계획은 확정이고 취소가 아니라 거르지 않는다. */
-const NETTED = Prisma.sql`LEAST(sum(${CARRIED}), COALESCE(sum(pw.over_produced), 0))`;
+/** 계획 `p` 의 만들 예정 — `worklistFactsJoin` 안. */
+const PLAN_OPEN = planOpenSql(Prisma.sql`pw.live_targets`, Prisma.sql`pw.to_make`, Prisma.sql`pw.produced`, Prisma.sql`p.planned_qty`);
 
 const HAS_PLAN = Prisma.sql`(f.production_order_id IS NOT NULL)`;
 
@@ -90,13 +100,14 @@ const HAS_PLAN = Prisma.sql`(f.production_order_id IS NOT NULL)`;
  */
 const AUTO_CANCELLED = Prisma.sql`COALESCE(f.auto_cancelled, false)`;
 
-/** 확정 계획량·작성 수량·이월 잔량(초과 생산을 메운 뒤)·메운 초과 생산(`worklistFactsJoin`) — 계획이 없으면 0. */
-export const CONFIRMED_QTY_SQL = Prisma.sql`COALESCE(f.confirmed_qty, 0)`;
+/** 만든 수량·만들 예정·소멸·확정 계획량(셋의 합)·작성 수량(`worklistFactsJoin`) — 계획이 없으면 0. */
+export const PRODUCED_QTY_SQL = Prisma.sql`COALESCE(f.produced_qty, 0)`;
+export const OPEN_QTY_SQL = Prisma.sql`COALESCE(f.open_qty, 0)`;
+export const WRITTEN_OFF_QTY_SQL = Prisma.sql`COALESCE(f.written_off_qty, 0)`;
+export const CONFIRMED_QTY_SQL = Prisma.sql`(${PRODUCED_QTY_SQL} + ${OPEN_QTY_SQL} + ${WRITTEN_OFF_QTY_SQL})`;
 export const DRAFT_QTY_SQL = Prisma.sql`COALESCE(f.draft_qty, 0)`;
-export const CARRIED_OVER_QTY_SQL = Prisma.sql`COALESCE(f.carried_over_qty, 0)`;
-export const OVER_PRODUCED_QTY_SQL = Prisma.sql`COALESCE(f.over_produced_qty, 0)`;
 
-/** 확정 계획량(W/O 가 취소되지 않은 확정 계획 수량 합 − 이월 잔량)이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
+/** 확정 계획량이 오더 수량 이상. `worklistFactsJoin` 을 붙인 자리에서 쓴다. */
 export const AUTO_PLAN_DONE_SQL = Prisma.sql`${CONFIRMED_QTY_SQL} >= o.order_qty`;
 
 /** 자동 계획 상태가 없는(`autoPlan` null) 미완료 오더 — 시도도 계획도 없다. `autoPlanStatus` 필터만 쓴다(대체 예정). */

@@ -305,7 +305,8 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
       const withLocations = opts.locations ?? true;
       const row = await prisma.work_order.create({ data: {
         work_order_no: `${PREFIX}-WO-${seq}`, production_plan_id: planId, routing_operation_id: operation.routing_operation_id,
-        item_id: item.item_id, order_qty: 5, uom_id: uom.uom_id,
+        // 확정 계획량은 W/O 지시수량으로 센다 — 계획 수량(10)과 같게 둔다.
+        item_id: item.item_id, order_qty: 10, uom_id: uom.uom_id,
         status_code: opts.status ?? (opts.released === true ? 'RELEASED' : 'PLANNED'),
         released_at: opts.released === true ? new Date() : null,
         production_line_id: opts.line === undefined ? line : opts.line,

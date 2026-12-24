@@ -11,16 +11,17 @@ import { AutoPlanStatus } from './auto-plan';
 import { AutoPlanService } from './auto-plan.service';
 import { autoWorkOrderStatesOf } from './auto-work-order-state';
 import { progressSql, progressStatusCode, progressWhere } from './production-order-progress';
-import { CarryQty, PlanQuantities, planQuantities, planStatusSql } from '../production-plan/plan-quantity';
+import { PlanQuantities, PlanSupply, planQuantities, planStatusSql } from '../production-plan/plan-quantity';
 import { plantScopeFor, scopeSql, scopeWhere, scopedPlantIds } from './production-order-scope';
 import { ProductionOrderSort, assertSort, orderByOf, orderSqlOf } from './production-order-sort';
 import {
   AUTO_PLAN_DONE_SQL,
   AUTO_PLAN_UNTOUCHED_SQL,
-  CARRIED_OVER_QTY_SQL,
-  OVER_PRODUCED_QTY_SQL,
   CONFIRMED_QTY_SQL,
   DRAFT_QTY_SQL,
+  OPEN_QTY_SQL,
+  PRODUCED_QTY_SQL,
+  WRITTEN_OFF_QTY_SQL,
   WorklistReason,
   WorklistReasonCounts,
   WorklistState,
@@ -331,20 +332,22 @@ export class ProductionOrderService {
     return map;
   }
 
-  /** 확정 계획량·작성 수량·이월 잔량은 목록 필터(`planStatusSql`)와 같은 묶음에서 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
-  private async quantitiesOf(rows: ProductionOrderRow[]): Promise<Map<bigint, PlanQuantities & CarryQty>> {
+  /** 만든 수량·만들 예정·소멸·작성 수량은 목록 필터(`planStatusSql`)와 같은 묶음에서 읽고, 잔량·상태는 같은 정의의 순수 함수로 낸다. */
+  private async quantitiesOf(rows: ProductionOrderRow[]): Promise<Map<bigint, PlanQuantities & PlanSupply>> {
     if (rows.length === 0) return new Map();
     const ids = rows.map((r) => r.production_order_id);
-    const sums = await this.prisma.$queryRaw<{ production_order_id: bigint; confirmed: Prisma.Decimal; draft: Prisma.Decimal; carried: Prisma.Decimal; over: Prisma.Decimal }[]>(Prisma.sql`
-      SELECT o.production_order_id, ${CONFIRMED_QTY_SQL} AS confirmed, ${DRAFT_QTY_SQL} AS draft, ${CARRIED_OVER_QTY_SQL} AS carried, ${OVER_PRODUCED_QTY_SQL} AS over
+    const sums = await this.prisma.$queryRaw<{ production_order_id: bigint; confirmed: Prisma.Decimal; draft: Prisma.Decimal; produced: Prisma.Decimal; to_make: Prisma.Decimal; written_off: Prisma.Decimal }[]>(Prisma.sql`
+      SELECT o.production_order_id, ${CONFIRMED_QTY_SQL} AS confirmed, ${DRAFT_QTY_SQL} AS draft,
+             ${PRODUCED_QTY_SQL} AS produced, ${OPEN_QTY_SQL} AS to_make, ${WRITTEN_OFF_QTY_SQL} AS written_off
         FROM planning.production_order o ${worklistFactsJoin(ids)} WHERE o.production_order_id IN (${Prisma.join(ids)})`);
     const orderQty = new Map(rows.map((row) => [row.production_order_id, row.order_qty]));
     return new Map(sums.map((sum) => [
       sum.production_order_id,
       {
         ...planQuantities(new Prisma.Decimal(orderQty.get(sum.production_order_id) as Prisma.Decimal), new Prisma.Decimal(sum.confirmed), new Prisma.Decimal(sum.draft)),
-        carriedOverQty: new Prisma.Decimal(sum.carried),
-        overProducedQty: new Prisma.Decimal(sum.over),
+        producedQty: new Prisma.Decimal(sum.produced),
+        openQty: new Prisma.Decimal(sum.to_make),
+        writtenOffQty: new Prisma.Decimal(sum.written_off),
       },
     ]));
   }
