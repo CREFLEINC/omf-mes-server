@@ -1,2 +1,2 @@
-2026-12-24T04:00:00Z
-picking|pick
+2026-12-24T03:00:00Z
+picking|pick|putaway
