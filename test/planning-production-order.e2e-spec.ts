@@ -501,7 +501,7 @@ describe('ERP W/O 조회 (e2e)', () => {
       expect(rows.map((row) => row.po_mismatch)).toEqual([true, true]);
     });
 
-    it('17. 본문 400 이 다섯 갈래다', async () => {
+    it('17. 본문 400', async () => {
       const post = (body: object) =>
         request(app.getHttpServer())
           .post(`/api/planning/production-orders/${ackBadOrderId}:acknowledge`)
@@ -533,10 +533,18 @@ describe('ERP W/O 조회 (e2e)', () => {
       });
       expect(duplicated.body.errors).toContainEqual(expect.objectContaining({ field: 'workOrderAdjustments[1].workOrderId', code: 'UNIQUE_VIOLATION' }));
 
+      const zero = await post({ decisionCode: 'APPLY', workOrderAdjustments: [{ workOrderId: workOrderBadId, versionNo: 1, orderQty: 0 }] });
+      expect(zero.body.errors).toContainEqual(expect.objectContaining({ field: 'workOrderAdjustments[0].orderQty', code: 'RANGE' }));
+
+      const backwards = await post({ decisionCode: 'APPLY', workOrderAdjustments: [
+        { workOrderId: workOrderBadId, versionNo: 1, plannedStartAt: '2026-08-21T01:00:00Z', plannedEndAt: '2026-08-20T01:00:00Z' },
+      ] });
+      expect(backwards.body.errors).toContainEqual(expect.objectContaining({ field: 'workOrderAdjustments[0].plannedEndAt', code: 'INVALID' }));
+
       const nothingToChange = await post({ decisionCode: 'APPLY', workOrderAdjustments: [{ workOrderId: workOrderBadId, versionNo: 1 }] });
       expect(nothingToChange.body.errors).toContainEqual(expect.objectContaining({ field: 'workOrderAdjustments[0]', code: 'REQUIRED' }));
 
-      // 다섯 갈래가 전부 거부라 W/O 는 그대로다 — 「하나라도 어긋나면 전체를 거부한다」.
+      // 전부 거부라 W/O 는 그대로다 — 「하나라도 어긋나면 전체를 거부한다」.
       const untouched = await prisma.work_order.findUnique({ where: { work_order_id: BigInt(workOrderBadId) } });
       expect(untouched?.version_no).toBe(1);
     });
