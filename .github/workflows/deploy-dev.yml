@@ -32,7 +32,7 @@ jobs:
           printf '#!/bin/sh\nexec cp -- "$2" "${3#*:}"\n' > "$shim/scp"
           chmod +x "$shim/ssh" "$shim/scp"
           export PATH="$shim:$PATH"
-          dir="$GITHUB_WORKSPACE/deploy/recovery/pda-1.0.23"
+          dir="$GITHUB_WORKSPACE/deploy/recovery/pda-1.0.24"
           if [ "${{ inputs.image_tag }}" = dryrun ]; then
             bash deploy/mobile-release.sh "$dir/app.apk" "$dir/release.json" this-host --dry-run
           else
