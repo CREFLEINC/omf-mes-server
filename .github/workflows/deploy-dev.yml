@@ -27,3 +27,14 @@ jobs:
           echo; echo "== PDA 판 보관함(비교)"; $C exec -T $A sh -c 'ls -la /var/lib/omf-mes/mobile-releases 2>&1 | head -8' || true
           echo "== 오늘 POP 판 문의 기록(1분 요약)"
           $C logs --no-color --no-log-prefix --since 2026-12-23T00:00:00Z $A 2>/dev/null | grep '"http_minute"' | grep 'pop-releases' | cut -c1-300 | tail -15 || true
+      - name: MatGate
+        if: inputs.image_tag == 'matgate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /opt/services/omf-mes-server
+          C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+          $C exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GITHUB_WORKSPACE/deploy/recovery/matgate-inspect.sql"
+          A=$(cat proxy/active/* 2>/dev/null | grep -oE 'api-(blue|green)' | head -1); echo "== 켜진 쪽 $A"
+          echo "== 오늘 result-check 문의(1분 요약)"
+          $C logs --no-color --no-log-prefix --since 2026-12-24T01:20:00Z $A 2>/dev/null | grep '"http_minute"' | grep -E 'result-check|production-results|work-sessions' | cut -c1-400 | tail -30 || true
