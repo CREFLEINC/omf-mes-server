@@ -6,7 +6,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
-import { CancelEligibilityService, RECEIVED_IN_TRANSIT_MESSAGE } from './cancel-eligibility.service';
+import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE } from './cancel-eligibility.service';
 import { DocumentCancelExecuteService } from './document-cancel-execute.service';
 import { DocumentCancelService } from './document-cancel.service';
 import { DOCUMENT_SCHEMA, DOCUMENT_TYPES } from './document-type-registry';
@@ -75,7 +75,8 @@ export class IssueDirectCancelService {
         throw blocked(ERROR_CODE.CANCEL_IN_PROGRESS, '관리웹에서 취소 결재가 진행 중인 출고입니다.');
       }
       if (verdict.hasLocationlessReceipt) throw blocked(ERROR_CODE.STATE_LOCKED, '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.');
-      if (verdict.receivedInTransit) throw blocked(ERROR_CODE.STATE_LOCKED, RECEIVED_IN_TRANSIT_MESSAGE);
+      if (verdict.received) throw blocked(ERROR_CODE.STATE_LOCKED, RECEIVED_MESSAGE);
+      if (verdict.inTransitResolved) throw blocked(ERROR_CODE.STATE_LOCKED, IN_TRANSIT_RESOLVED_MESSAGE);
       if (verdict.materialUse !== undefined) throw blocked(MATERIAL_USE_CODE[verdict.materialUse], MATERIAL_USE_MESSAGES[verdict.materialUse]);
       // 위에서 문구를 가르지 못한 사유(후속 문서 등)도 통과시키지 않는다 — 판정 함수가 막으면 막는다.
       if (!verdict.cancellable) throw blocked(verdict.cancelBlockedReasonCode ?? ERROR_CODE.STATE_LOCKED, '지금은 취소할 수 없는 출고입니다.');

@@ -232,6 +232,8 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '아직 확정되지 않은 출고입니다.': 'Phiếu xuất kho này chưa được xác nhận.',
   '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.': 'Phiếu xuất kho cho lệnh sản xuất đã được nhận tại xưởng thì không hủy được.',
   '생산 창고가 받은 출고입니다. 생산창고 입고(수령)를 먼저 취소하세요.': 'Kho sản xuất đã nhận phiếu xuất kho này. Hãy hủy nhập kho sản xuất (nhận hàng) trước.',
+  '이동 중 남은 양을 분실·되돌림 처리했거나 처리 결재 중인 출고는 취소할 수 없습니다.':
+    'Phần hàng còn đang trên đường chuyển của phiếu xuất kho này đã được xử lý mất hàng hoặc trả về, hoặc đang chờ phê duyệt, nên không hủy được.',
   '지금은 취소할 수 없는 출고입니다.': 'Hiện không hủy được phiếu xuất kho này.',
 
   // P/O · 위치 조회
