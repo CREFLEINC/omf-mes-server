@@ -328,10 +328,10 @@ async function writeIssuedPieces(
   appUserId: number | undefined,
 ): Promise<void> {
   let cursor = 0;
-  let nextLineNo: number | null = null;
+  /** 덧붙일 줄 — 조각이 분할 LOT 이면(`splitLotId`) 그 LOT 이 이 줄을 가리키게 한다. */
+  const extra: { data: Omit<Prisma.goods_issue_lineCreateManyInput, 'line_no'>; splitLotId: bigint | null }[] = [];
   for (const [index, line] of lines.entries()) {
-    const pieces = piecesOf(index);
-    const [first, ...rest] = pieces;
+    const [first, ...rest] = piecesOf(index);
     await tx.goods_issue_line.update({
       where: { goods_issue_line_id: line.goodsIssueLineId },
       data: {
@@ -340,16 +340,10 @@ async function writeIssuedPieces(
       },
     });
     cursor += 1;
-    if (rest.length === 0) continue;
-    if (nextLineNo === null) {
-      const last = await tx.goods_issue_line.aggregate({ where: { goods_issue_id: goodsIssueId }, _max: { line_no: true } });
-      nextLineNo = (last._max.line_no ?? 0) + 1;
-    }
     for (const piece of rest) {
-      const created = await tx.goods_issue_line.create({
+      extra.push({
         data: {
           goods_issue_id: goodsIssueId,
-          line_no: nextLineNo,
           picking_line_id: line.pickingLineId ?? null,
           item_id: line.itemId,
           lot_id: piece.lotId,
@@ -359,20 +353,37 @@ async function writeIssuedPieces(
           inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
           created_by: appUserId == null ? null : BigInt(appUserId),
         },
-        select: { goods_issue_line_id: true },
+        // 집은 행마다 나눈 조각은 원래 LOT 이다 — 분할 LOT 이 아니라 원천을 옮길 것이 없다.
+        splitLotId: piece.lotId === line.lotId ? null : piece.lotId,
       });
-      nextLineNo += 1;
       cursor += 1;
-      // 집은 행마다 나눈 조각은 원래 LOT 이다 — 분할 LOT 이 아니라 원천을 옮길 것이 없다.
-      if (piece.lotId === line.lotId) continue;
-      // 조각 LOT 은 분할 때 원래 라인을 원천으로 받았다 — 자기 라인을 가리켜야 분할 추적·라벨 목록이 라인을 맞게 보인다.
-      await tx.lot.update({ where: { lot_id: piece.lotId }, data: { source_id: created.goods_issue_line_id } });
-      await tx.lot_relation.updateMany({
-        where: { target_lot_id: piece.lotId, source_event_type_code: 'GOODS_ISSUE_LINE' },
-        data: { source_event_id: created.goods_issue_line_id },
-      });
     }
   }
+  if (extra.length === 0) return;
+
+  // 조각마다 줄 하나 · LOT · 계보를 따로 쓰면 소포장 500조각 출고가 이것만 1,500번이다 — 줄은 한 번에 만든다.
+  const last = await tx.goods_issue_line.aggregate({ where: { goods_issue_id: goodsIssueId }, _max: { line_no: true } });
+  const firstLineNo = (last._max.line_no ?? 0) + 1;
+  const created = await tx.goods_issue_line.createManyAndReturn({
+    data: extra.map((row, at) => ({ ...row.data, line_no: firstLineNo + at })),
+    select: { goods_issue_line_id: true, line_no: true },
+  });
+  // 돌아온 순서에 기대지 않는다 — 출고 안에서 유일한 줄 번호(`uq_goods_issue_line`)로 짝짓는다.
+  const lineIdOf = new Map(created.map((row) => [row.line_no, row.goods_issue_line_id]));
+  const moved = extra.flatMap((row, at) =>
+    row.splitLotId === null ? [] : [{ lotId: row.splitLotId, lineId: lineIdOf.get(firstLineNo + at) as bigint }]);
+  if (moved.length === 0) return;
+  // 조각 LOT 은 분할 때 원래 라인을 원천으로 받았다 — 자기 라인을 가리켜야 분할 추적·라벨 목록이 라인을 맞게 보인다.
+  const lotIds = moved.map((row) => row.lotId);
+  const lineIds = moved.map((row) => row.lineId);
+  await tx.$executeRaw`
+    UPDATE trace.lot AS l SET source_id = v.line_id
+      FROM unnest(${lotIds}::bigint[], ${lineIds}::bigint[]) AS v(lot_id, line_id)
+     WHERE l.lot_id = v.lot_id`;
+  await tx.$executeRaw`
+    UPDATE trace.lot_relation AS r SET source_event_id = v.line_id
+      FROM unnest(${lotIds}::bigint[], ${lineIds}::bigint[]) AS v(lot_id, line_id)
+     WHERE r.target_lot_id = v.lot_id AND r.source_event_type_code = 'GOODS_ISSUE_LINE'`;
 }
 
 const ZERO = new Prisma.Decimal(0);
