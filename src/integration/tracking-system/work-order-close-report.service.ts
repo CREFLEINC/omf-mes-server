@@ -82,7 +82,8 @@ export class WorkOrderCloseReportService {
         return { replayed: false };
       }
       // 만든 것이 없는 W/O 는 마감하지 않고 취소한다(생산 LOT 폐번 · flowtrack 연동 결정 11). 마감과 같은 본문 규칙으로 거른다.
-      assertCloseBody(judgeCompletion(total, orderQty), body, { goodQty: total, orderQty });
+      // 만든 것이 없어 마감 허용 범위 % 와 상관없이 미달이다(% 는 50 이하다).
+      assertCloseBody(judgeCompletion(total, orderQty, new Prisma.Decimal(0)), body, { goodQty: total, orderQty });
       await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: VARIANCE_REASON_GROUP }]);
       await this.cancels.cancelWithin(tx, workOrderId, { reasonCode: await cancelReasonOf(tx, body.reasonCode as string) });
       return { replayed: false };

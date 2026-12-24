@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { WorkOrderClose, assertCloseBody, closePayload } from './close-rules';
+import { closeTolerancePct } from './close-tolerance';
 import { judgeCompletion } from './completion';
 import { assertReworkFinished } from './rework-source-lot';
 import { WorkOrderNotifier } from './work-order-notice';
@@ -117,7 +118,7 @@ export class WorkOrderCloseService {
     await assertReworkFinished(tx, BigInt(workOrderId), locked.order_qty);
 
     const goodSum = await goodQty(tx, workOrderId);
-    const judgment = judgeCompletion(goodSum, locked.order_qty);
+    const judgment = judgeCompletion(goodSum, locked.order_qty, await closeTolerancePct(tx, BigInt(workOrderId)));
     assertCloseBody(judgment, body, { goodQty: goodSum, orderQty: locked.order_qty });
 
     const closedAt = new Date();

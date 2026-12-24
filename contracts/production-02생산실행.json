@@ -8005,7 +8005,7 @@
     ],
     "summary": "마감 · ERP 실적 송신",
     "x-server-note": "⭐ 진행 중(IN_PROGRESS)뿐 아니라 중단(SUSPENDED) W/O 도 마감한다 — 중단한 채 미달 마감이 현장 흐름이다. 열린 세션 검사(409 OPEN_SESSION_EXISTS)가 먼저라 중단 세션은 단말 :end 또는 관리웹 강제 종료를 거쳐야 닫힌다. 그 밖의 상태는 400 STATE_LOCKED 「진행 중이거나 중단된 W/O 만 마감됩니다 — …」. 장부 P-108",
-    "description": "잔량 처분을 함께 정한다. 미달 슬롯은 이 시점에 자동 폐번된다. ERP 실제 전송만 트랜잭션 밖이다. 근거: W-02-05 §5 · R27·R82 그 W/O 의 자재 출고 요청 피킹 지시를 닫을 때 집었지만 아직 안 낸 양의 집힘을 푼다 — 피킹 때 나눈 봉지는 원래 LOT 으로 합치지 않고 선반 재고로 남는다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)\n\n⭐ 저장 충돌 보호 — If-Match 는 필수다. 토큰은 GET /production/work-orders/{workOrderId} 의 ETag 를 그대로 싣는다. 마감은 관리웹 온라인 전제이고 되돌릴 수 없는 전이라(재오픈 금지 · R83) 형제 전이 :hold·:resume 처럼 선택으로 두지 않는다 — 그 둘은 POP 오프라인 대상이라 큐가 토큰을 싣지 못해 선택이다(공유계약 C-9). 근거: W-02-05 §6\n\n⭐ ERP 생산 실적 송신 — 이 마감이 대기열에 적재한다. 품목이 개발품이면 제외한다(판정 축은 품목이다). ⚠ 개발품 여부를 담을 컬럼이 아직 없어 서버는 그때까지 전건을 적재한다. 실제 전송과 재처리는 이 계약 밖이다.\n\n⭐ 본문 검증 — 서버가 스스로 낸 마감 3분류 판정과 본문을 대조한다(판정은 WorkOrderProgress.completionJudgmentCode 와 같은 식이다).\n  · 미달인데 remainderDispositionCode 가 없다 → 400\n  · 정상·초과인데 remainderDispositionCode 가 있다 → 400 (넘길 잔량도 없앨 잔량도 없다)\n  · 미달·초과인데 reasonCode 가 없다 → 400 (미달·초과 사유는 R80 이 요구한다)\n  · 정상은 두 칸을 다 비운다\n⚠ 「정상」의 폭(허용 오차)은 서버 정책이 정한다 — 규칙은 그대로고 미달의 경계만 움직인다(W-02-05 §5-1·§8-1)\n⛔ 같은 W/O 에 열린 작업 세션이 있으면 409 OPEN_SESSION_EXISTS 로 거절한다 — 화면은 그 문구를 띄운다.\n⭐ 잔량 처분의 결과(사용자 결정 2026-12-21 · 2026-12-24) — ERP W/O 의 확정 계획량은 만든 양으로 센다(마지막 공정 W/O 만). 이월은 덜 만든 수량(지시 − 양품)이 ERP W/O 의 remainingQty 로 돌아가 다시 편성할 수 있다(ProductionPlan.carriedOverQty). 잔량 W/O 는 만들지 않는다 — 사람이 새 계획으로 편성한다. 소멸은 덜 만든 수량을 writtenOffQty 로 세어 다시 편성하지 않는다. 초과 마감은 더 만든 만큼 remainingQty 가 준다. 본문 remarks 에 사유를 남긴다.",
+    "description": "잔량 처분을 함께 정한다. 미달 슬롯은 이 시점에 자동 폐번된다. ERP 실제 전송만 트랜잭션 밖이다. 근거: W-02-05 §5 · R27·R82 그 W/O 의 자재 출고 요청 피킹 지시를 닫을 때 집었지만 아직 안 낸 양의 집힘을 푼다 — 피킹 때 나눈 봉지는 원래 LOT 으로 합치지 않고 선반 재고로 남는다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)\n\n⭐ 저장 충돌 보호 — If-Match 는 필수다. 토큰은 GET /production/work-orders/{workOrderId} 의 ETag 를 그대로 싣는다. 마감은 관리웹 온라인 전제이고 되돌릴 수 없는 전이라(재오픈 금지 · R83) 형제 전이 :hold·:resume 처럼 선택으로 두지 않는다 — 그 둘은 POP 오프라인 대상이라 큐가 토큰을 싣지 못해 선택이다(공유계약 C-9). 근거: W-02-05 §6\n\n⭐ ERP 생산 실적 송신 — 이 마감이 대기열에 적재한다. 품목이 개발품이면 제외한다(판정 축은 품목이다). ⚠ 개발품 여부를 담을 컬럼이 아직 없어 서버는 그때까지 전건을 적재한다. 실제 전송과 재처리는 이 계약 밖이다.\n\n⭐ 본문 검증 — 서버가 스스로 낸 마감 3분류 판정과 본문을 대조한다(판정은 WorkOrderProgress.completionJudgmentCode 와 같은 식이다).\n  · 미달인데 remainderDispositionCode 가 없다 → 400\n  · 정상·초과인데 remainderDispositionCode 가 있다 → 400 (넘길 잔량도 없앨 잔량도 없다)\n  · 미달·초과인데 reasonCode 가 없다 → 400 (미달·초과 사유는 R80 이 요구한다)\n  · 정상은 두 칸을 다 비운다\n⚠ 「정상」의 폭은 공장 운영 정책 WORK_ORDER_CLOSE_TOLERANCE_PCT(%) 가 정한다 — 양품이 지시수량 × (1 − %) 보다 적으면 미달, 지시수량 × (1 + %) 보다 많으면 초과, 그 사이는 정상이다. 정책이 없으면 0 이다(사용자 결정 2026-12-24). 규칙은 그대로고 미달 · 초과의 경계만 움직인다 — 허용 범위 안에서 덜 만든 마감은 정상이라 잔량 처분 · 사유를 받지 않는다(W-02-05 §5-1·§8-1)\n⛔ 같은 W/O 에 열린 작업 세션이 있으면 409 OPEN_SESSION_EXISTS 로 거절한다 — 화면은 그 문구를 띄운다.\n⭐ 잔량 처분의 결과(사용자 결정 2026-12-21 · 2026-12-24) — ERP W/O 의 확정 계획량은 만든 양으로 센다(마지막 공정 W/O 만). 이월은 덜 만든 수량(지시 − 양품)이 ERP W/O 의 remainingQty 로 돌아가 다시 편성할 수 있다(ProductionPlan.carriedOverQty). 잔량 W/O 는 만들지 않는다 — 사람이 새 계획으로 편성한다. 소멸은 덜 만든 수량을 writtenOffQty 로 세어 다시 편성하지 않는다. 초과 마감은 더 만든 만큼 remainingQty 가 준다. 본문 remarks 에 사유를 남긴다.",
     "parameters": [
      {
       "name": "workOrderId",
@@ -11803,7 +11803,7 @@
        "RELEASED",
        "CANCELLED"
       ],
-      "description": "작업지시 목록(W-02-01) 칩 판정 — 조회 때 저장된 계획·W/O 와 기준정보로 계산한다(자동 계획 시도 기록에 기대지 않는다). BEFORE_PLAN 계획 전(저장된 계획이 없다 — 작성중·확정 모두 0건. 막는 기준정보는 masterDataReasons) · ACTION_REQUIRED 조치 필요(작성중 계획이 있거나, 수량 때문에 다시 편성해야 하거나(아래 ⭐), 수량은 모자라지 않는데 살아 있는 W/O 가 없거나 배포 전 W/O 중 생산 라인·기본 위치(WIP·완제품·스크랩)가 비었거나 라인이 다른 공장 것 — 까닭은 worklistReasons) · RELEASE_PENDING 배포 대기(배포 전 W/O 가 있고 모두 배포 가능) · RELEASED 배포 완료(배포 전 W/O 없음) · CANCELLED 취소된 ERP W/O 이거나, 추적 시스템 연동이 세운 계획뿐이고 그 W/O 가 모두 취소됨(ERP W/O 의 statusCode 는 그대로다 · 사용자 결정 2026-12-23). 배포 전 W/O = 아직 배포되지 않은 PLANNED·CONFIRMED W/O. ⭐ 수량 때문에 다시 편성해야 하는 때(사용자 결정 2026-12-24) — 모자란 양(orderQty − confirmedPlanQty)이 있고, ⓐ 지시수량 합(마지막 MES 관리 공정 W/O 의 지시수량, 그런 W/O 가 없는 확정 계획은 계획 수량)이 orderQty 에 못 미치거나 ⓑ 안 끝난(마감 · 취소가 아닌) 마지막 공정 W/O 가 없거나 ⓒ 모자란 양이 품목 LOT 크기(Item.defaultProductionLotSize) 하나 이상이다. 주문만큼 지시했고 아직 만드는 중이면 LOT 하나보다 적게 모자란 동안은 조치 필요가 아니다 — remainingQty 는 그대로 보인다. LOT 크기가 없는 품목은 ⓒ 가 없다. 배포 완료된 ERP W/O 도 마지막 W/O 를 이월로 마감하면 조치 필요가 된다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-142)",
+      "description": "작업지시 목록(W-02-01) 칩 판정 — 조회 때 저장된 계획·W/O 와 기준정보로 계산한다(자동 계획 시도 기록에 기대지 않는다). BEFORE_PLAN 계획 전(저장된 계획이 없다 — 작성중·확정 모두 0건. 막는 기준정보는 masterDataReasons) · ACTION_REQUIRED 조치 필요(작성중 계획이 있거나, 수량 때문에 다시 편성해야 하거나(아래 ⭐), 수량은 모자라지 않는데 살아 있는 W/O 가 없거나 배포 전 W/O 중 생산 라인·기본 위치(WIP·완제품·스크랩)가 비었거나 라인이 다른 공장 것 — 까닭은 worklistReasons) · RELEASE_PENDING 배포 대기(배포 전 W/O 가 있고 모두 배포 가능) · RELEASED 배포 완료(배포 전 W/O 없음) · CANCELLED 취소된 ERP W/O 이거나, 추적 시스템 연동이 세운 계획뿐이고 그 W/O 가 모두 취소됨(ERP W/O 의 statusCode 는 그대로다 · 사용자 결정 2026-12-23). 배포 전 W/O = 아직 배포되지 않은 PLANNED·CONFIRMED W/O. ⭐ 수량 때문에 다시 편성해야 하는 때(사용자 결정 2026-12-24) — 모자란 양(orderQty − confirmedPlanQty)이 있고, ⓐ 지시수량 합(마지막 MES 관리 공정 W/O 의 지시수량, 그런 W/O 가 없는 확정 계획은 계획 수량)이 orderQty 에 못 미치거나 ⓑ 안 끝난(마감 · 취소가 아닌) 마지막 공정 W/O 가 없고 모자란 양이 orderQty 의 마감 허용 범위 %(공장 운영 정책 WORK_ORDER_CLOSE_TOLERANCE_PCT · 없으면 0)를 넘거나 ⓒ 안 끝난 마지막 공정 W/O 가 있고 모자란 양이 품목 LOT 크기(Item.defaultProductionLotSize) 하나 이상이다. 주문만큼 지시했고 아직 만드는 중이면 LOT 하나보다 적게 모자란 동안은 조치 필요가 아니다. 다 끝난 뒤에는 모자란 양이 허용 범위 % 안이면 조치 필요가 아니다 — remainingQty 는 그대로 보인다. LOT 크기가 없는 품목은 ⓒ 가 없다. 배포 완료된 ERP W/O 도 마지막 W/O 를 이월로 마감하면 조치 필요가 된다. ⚠ 개발팀 선행(docs/계약-선행-수정항목.md P-142)",
       "example": "RELEASE_PENDING"
      },
      "worklistReasons": {
@@ -20981,7 +20981,7 @@
        "NORMAL",
        "OVER"
       ],
-      "description": "마감 3분류 판정 — 미달 · 정상 · 초과. ⛔ 서버가 판정한다(W-02-08 §5-2 — 조회와 마감이 다른 값을 내면 안 된다). ⚠ 「정상」의 폭(허용 오차)은 아직 미정이라 서버 정책이 정해지면 그 기준을 따른다 — 계약과 화면은 그대로다(W-02-05 §5-1·§8-1). 초과도 실적으로 인정한다(R81)",
+      "description": "마감 3분류 판정 — 미달 · 정상 · 초과. ⛔ 서버가 판정한다(W-02-08 §5-2 — 조회와 마감이 다른 값을 내면 안 된다). ⚠ 「정상」의 폭은 공장 운영 정책 WORK_ORDER_CLOSE_TOLERANCE_PCT(%) 가 정한다 — 양품이 지시수량 × (1 − %) 보다 적으면 미달, 지시수량 × (1 + %) 보다 많으면 초과, 그 사이는 정상이다. 정책이 없으면 0 이다(사용자 결정 2026-12-24). 조회 · 마감 · 목록 거르기(completionJudgmentCode) · 실적 저장 전 확인이 같은 값을 쓴다(W-02-05 §5-1·§8-1). 초과도 실적으로 인정한다(R81)",
       "example": "UNDER",
       "x-code-key": "CD-COMPLETION-JUDGMENT"
      },
@@ -21114,7 +21114,7 @@
        "NORMAL",
        "OVER"
       ],
-      "description": "저장했을 때의 마감 3분류 판정 — WorkOrderProgress.completionJudgmentCode 와 같은 함수다(1 이라도 넘으면 OVER)",
+      "description": "저장했을 때의 마감 3분류 판정 — WorkOrderProgress.completionJudgmentCode 와 같은 함수다(공장의 마감 허용 범위 % 를 넘으면 OVER — 정책이 없으면 1 이라도 넘으면 OVER)",
       "example": "OVER",
       "x-code-key": "CD-COMPLETION-JUDGMENT"
      },

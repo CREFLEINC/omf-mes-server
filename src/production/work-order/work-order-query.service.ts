@@ -15,7 +15,8 @@ import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
 import { mapLimit } from './map-limit';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
-import { CLOSE_TOLERANCE } from './completion';
+import { WORK_ORDER_CLOSE_TOLERANCE_PCT_SQL, closeTolerancePctOf } from './close-tolerance';
+import { completionJudgmentSql } from './completion';
 import { ValidationSummary, summarize, validateWorkOrders } from './validation';
 import { bomChildItemIds } from './work-order-bom-items';
 import {
@@ -185,14 +186,13 @@ export class WorkOrderQueryService {
 
   /**
    * 판정 필터 — 조회의 `progress.completionJudgmentCode` 와 «같은» 식(정정된 원본을 뺀 양품 합 vs 지시수량,
-   * 허용 오차 `CLOSE_TOLERANCE`)을 SQL 로 옮겨 쪽·총계가 맞게 거른다. 후보는 다른 질의로 먼저 좁힌다.
+   * 공장 정책의 허용 %)을 SQL 로 옮겨 쪽·총계가 맞게 거른다. 후보는 다른 질의로 먼저 좁힌다.
    */
   private async judgmentWhere(
     base: Prisma.work_orderWhereInput,
     judgment: WorkOrderListQuery['completionJudgmentCode'],
   ): Promise<Prisma.work_orderWhereInput> {
     if (judgment === undefined) return base;
-    const tolerance = new Prisma.Decimal(CLOSE_TOLERANCE);
     const candidates = (await this.prisma.work_order.findMany({ where: base, select: { work_order_id: true } }))
       .map((row) => row.work_order_id);
     if (candidates.length === 0) return { AND: [base, { work_order_id: { in: [] } }] };
@@ -207,9 +207,7 @@ export class WorkOrderQueryService {
                               WHERE c.corrects_production_result_id = pr.production_result_id)
         ) s
        WHERE wo.work_order_id = ANY(${candidates})
-         AND CASE WHEN s.good < wo.order_qty - ${tolerance} THEN 'UNDER'
-                  WHEN s.good > wo.order_qty + ${tolerance} THEN 'OVER'
-                  ELSE 'NORMAL' END = ${judgment}`;
+         AND ${completionJudgmentSql(Prisma.sql`s.good`, Prisma.sql`wo.order_qty`, WORK_ORDER_CLOSE_TOLERANCE_PCT_SQL)} = ${judgment}`;
     return { AND: [base, { work_order_id: { in: rows.map((row) => row.work_order_id) } }] };
   }
 
@@ -271,7 +269,7 @@ export class WorkOrderQueryService {
     });
     const sums = new Map<bigint, ResultSums>(groups.map((group) => [group.work_order_id, group._sum]));
     const inputs = rows.map((row) => ({ workOrderId: row.work_order_id, orderQty: row.order_qty, statusCode: row.status_code, plannedEndAt: row.planned_end_at, completedAt: row.completed_at }));
-    return progressOfMany(inputs, sums, new Date());
+    return progressOfMany(inputs, sums, await closeTolerancePctOf(this.prisma, rows.map((row) => row.work_order_id)), new Date());
   }
 
   /** ①의 단건 정의(`production_result_lot_allocation` 유무)와 «같은» 집계를 `GROUP BY source_id` 로 낸다. */

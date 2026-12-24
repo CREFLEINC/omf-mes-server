@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { closeTolerancePct } from './close-tolerance';
 import { CompletionJudgment, judgeCompletion } from './completion';
 import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
@@ -67,7 +68,7 @@ export async function checkResult(db: Db, workOrderId: bigint, quantities: { goo
     goodQty: current.toNumber(),
     projectedGoodQty: projected.toNumber(),
     overQty: Prisma.Decimal.max(projected.minus(order.order_qty), 0).toNumber(),
-    completionJudgmentCode: judgeCompletion(projected, order.order_qty),
+    completionJudgmentCode: judgeCompletion(projected, order.order_qty, await closeTolerancePct(db, workOrderId)),
     wipReconcile: wipCheck(facts === null ? wip : facts.wipReconcile, delta),
     materialShortage: facts === null ? null : await materialShortage(db, facts),
   };

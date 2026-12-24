@@ -83,7 +83,9 @@ function stub(options: StubOptions = {}) {
   const tx = {
     inspection_request: { findMany: () => Promise.resolve(options.pqc ?? []) },
     lot_hold: { findMany: () => Promise.resolve((options.heldLotIds ?? []).map((lot_id) => ({ lot_id }))) },
-    $queryRaw: () => {
+    $queryRaw: (strings: TemplateStringsArray) => {
+      // 마감 허용 범위 % — 정책이 없는 공장이다.
+      if (strings.join('').includes('close_tolerance_pct')) return Promise.resolve([]);
       order.push('lock');
       return Promise.resolve([
         {
