@@ -1,2 +1,2 @@
-2026-12-24T09:10:00Z
-goods-issues|pick|split|lots
+2026-12-24T09:28:00Z
+goods-issues

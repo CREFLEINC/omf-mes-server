@@ -1,3 +1,4 @@
 \pset pager off
-SELECT gi.goods_issue_no, gi.status_code, gi.created_at AT TIME ZONE 'Asia/Seoul' AS created_kst FROM logistics.goods_issue gi WHERE gi.created_at >= '2026-12-24 09:00:00+00';
-SELECT po.picking_order_no, po.status_code, po.updated_at AT TIME ZONE 'Asia/Seoul' AS upd FROM logistics.picking_order po WHERE po.picking_order_no IN ('PK-20261224-0001','PK-20261224-0004');
+SELECT created_at AT TIME ZONE 'Asia/Seoul' AS at_kst, status, response_status, left(response_body::text, 600) AS body
+FROM app.idempotency_record WHERE created_at >= '2026-12-24 09:11:00+00' AND (response_status IS NULL OR response_status >= 400 OR response_body::text ILIKE '%goods%')
+ORDER BY created_at;
