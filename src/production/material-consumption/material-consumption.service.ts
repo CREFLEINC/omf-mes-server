@@ -13,7 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
-import { BAG_MESSAGES, BagSource, leftWorkOrder, takeOverBag } from './bag-takeover';
+import { BagSource, assertBagHeld, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
 import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
@@ -148,7 +148,7 @@ export class MaterialConsumptionService {
     // 가진 봉지도 잠그고 다시 본다 — 판정 뒤 다른 W/O 의 스캔이 바꿔 갔거나 반납됐으면 다시 스캔하게 한다.
     if (resolved.lot.lot_type_code === 'MATERIAL' && resolved.takeover === null) {
       await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR SHARE`;
-      if (await leftWorkOrder(tx, BigInt(body.workOrderId), BigInt(body.lotId))) throw one(field('lotId', ERROR_CODE.STATE_LOCKED, BAG_MESSAGES.CHANGED));
+      await assertBagHeld(tx, BigInt(body.workOrderId), resolved.lot, new Prisma.Decimal(body.inputQty));
     }
     const created = await tx.material_consumption.create({
       data: {
@@ -224,7 +224,7 @@ export class MaterialConsumptionService {
     if (component?.virginItemId !== undefined) {
       await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, businessDate);
     }
-    const { receivedByTransfer, inProcess, takeover } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot);
+    const { receivedByTransfer, inProcess, takeover } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot, new Prisma.Decimal(body.inputQty));
     return {
       workerId,
       bomComponentId: component?.bomComponentId ?? null,

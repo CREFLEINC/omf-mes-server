@@ -212,6 +212,32 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     expect(vi.body.message).not.toMatch(/[가-힣]/);
   });
 
+  it('일부만 반납한 봉지 — 라인에 남은 양을 투입하면 창고 재고는 그대로이고, 다 쓴 뒤 다시 스캔하면 돌아간 양이 출고된다', async () => {
+    const mine = await workOrder();
+    const bag = await fx.issuedLot(mine, 25, AT(0));
+    await fx.returnLot(bag.lotId, 10).expect(201);
+    expect(await check(mine, bag)).toMatchObject({ accepted: true, remainingQty: 15 });
+    await scan(mine, bag, 15).expect(201);
+    expect(await fx.onHand(bag.lotId)).toBe(10);
+
+    expect(await check(mine, bag)).toMatchObject({ accepted: true, remainingQty: 10 });
+    await scan(mine, bag, 10).expect(201);
+    expect(await fx.onHand(bag.lotId)).toBe(0);
+    expect(await held(mine)).toEqual({ [id(bag)]: 25 });
+  });
+
+  it('다 투입한 뒤 일부를 반납한 봉지 — 모자란 만큼 창고에서 나가고, 창고에 없으면 지금처럼 투입만 적는다', async () => {
+    const mine = await workOrder();
+    const bag = await fx.issuedLot(mine, 25, AT(0));
+    await scan(mine, bag, 25).expect(201);
+    await fx.returnLot(bag.lotId, 10).expect(201);
+    expect(await check(mine, bag)).toMatchObject({ accepted: true, remainingQty: 10 });
+    await scan(mine, bag, 10).expect(201);
+    expect([await fx.onHand(bag.lotId), await held(mine)]).toEqual([0, { [id(bag)]: 25 }]);
+    await scan(mine, bag, 5).expect(201);
+    expect(await held(mine)).toEqual({ [id(bag)]: 25 });
+  });
+
   it('다른 W/O 가 이미 썼거나 쓴 것을 알 수 없는 봉지는 거절한다', async () => {
     const [mine, other] = [await workOrder(), await workOrder()];
     await fx.issuedLot(mine, 10, AT(0));

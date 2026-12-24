@@ -5,7 +5,7 @@ import { BOM_COMPONENT_SELECT } from '../../core/bom';
 import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { PrismaService } from '../../prisma/prisma.service';
-import { BagSource, judgeBagTakeover, leftWorkOrder } from './bag-takeover';
+import { BagSource, judgeBagTakeover, judgeIssuedBag } from './bag-takeover';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock } from './in-process-input';
@@ -104,9 +104,9 @@ async function componentOf(prisma: PrismaService, bomId: bigint, itemId: bigint)
   return regrind;
 }
 
-/** 그 W/O 가 가진 LOT 인가 — 출고 · 받은 넘김 · 재공에 있는 생산 LOT. 아니면 자재를 가져올 곳(`takeover`)을 준다. */
+/** 그 W/O 가 가진 LOT 인가 — 출고 · 받은 넘김 · 재공에 있는 생산 LOT. 아니면 자재를 가져올 곳(`takeover`)을 준다. 미리 판정은 `inputQty` 가 null 이다. */
 export async function judgeInputSource(
-  prisma: PrismaService | Prisma.TransactionClient, workOrderId: bigint, lot: InputLot,
+  prisma: PrismaService | Prisma.TransactionClient, workOrderId: bigint, lot: InputLot, inputQty: Prisma.Decimal | null,
 ): Promise<{ receivedByTransfer: boolean; inProcess: boolean; takeover: BagSource | null }> {
   // 자재 LOT 은 W/O 로 출고된 것이어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
   // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
@@ -116,9 +116,10 @@ export async function judgeInputSource(
     && (await workOrderIssueLines(prisma, workOrderId, { lotIds: [lot.lot_id] })).length === 0;
   // 넘겨받은 LOT 도 받는다(사용자 결정 2026-12-10) — 출고도 받은 넘김도 없을 때만 거절한다.
   const receivedByTransfer = noIssue && (await holdsReceivedLot(prisma, workOrderId, lot.lot_id));
-  if (lot.lot_type_code === MATERIAL_LOT_TYPE && !(await isTrackingSystemWorkOrder(prisma, workOrderId))
-    && ((noIssue && !receivedByTransfer) || (await leftWorkOrder(prisma, workOrderId, lot.lot_id)))) {
-    return { receivedByTransfer: false, inProcess: false, takeover: await judgeBagTakeover(prisma, workOrderId, lot) };
+  if (lot.lot_type_code === MATERIAL_LOT_TYPE && !(await isTrackingSystemWorkOrder(prisma, workOrderId))) {
+    const takeover = noIssue && !receivedByTransfer
+      ? await judgeBagTakeover(prisma, workOrderId, lot) : await judgeIssuedBag(prisma, workOrderId, lot, inputQty);
+    if (takeover !== null) return { receivedByTransfer: false, inProcess: false, takeover };
   }
   const unissued = noIssue && !receivedByTransfer;
   // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
