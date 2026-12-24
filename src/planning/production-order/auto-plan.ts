@@ -76,7 +76,7 @@ export function autoPlanView(
   attempted: boolean,
 ): AutoPlanView | null {
   if (!attempted && plans.length === 0) return null;
-  const { confirmedQty } = sumPlanQty(plans);
+  const { confirmedQty } = sumPlanQty(plans, orderQty);
   if (confirmedQty.gte(orderQty)) return { status: 'DONE', reasons: [] };
 
   const reasons = new Set<AutoPlanReason>();

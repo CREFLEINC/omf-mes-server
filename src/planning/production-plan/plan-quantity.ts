@@ -9,7 +9,8 @@ import { ContractException, ERROR_CODE } from '../../common/errors';
  *    (`production-receipt.send.ts`)와 같은 기준이다.
  *  - 만든 수량: 대상 W/O 의 양품 합. 진행 중 W/O 도 센다.
  *  - 만들 예정: 마감·취소가 아닌 대상 W/O 의 max(지시수량 − 양품, 0) 합. 살아 있는 대상 W/O 가 없는 계획은 계획 수량에서 만든 수량을 뺀 값이다.
- *  - 소멸: 소멸(WRITE_OFF)로 마감한 대상 W/O 의 지시수량 − 양품 합. 다시 편성하지 않기로 한 수량이다.
+ *  - 소멸: 소멸(WRITE_OFF)로 마감한 대상 W/O 의 지시수량 − 양품 합. 다시 편성하지 않기로 한 수량이다. 오더에는 「오더량 − 만든 수량 − 만들 예정」
+ *    까지만 센다(0 아래로는 안 내려간다) — 다른 W/O 가 더 만들어 이미 채운 만큼은 소멸이 아니다. 다 세면 초과가 실제보다 크게 나온다.
  *  - 확정 계획량: 확정 계획 가운데 W/O 가 모두 취소되지 않은 것의 만든 수량 + 만들 예정 + 소멸. 취소는 그 계획에서 전개한 W/O 가 하나 이상이고
  *    전부 CANCELLED 인 경우다(W/O 가 하나도 없으면 취소가 아니다). 이월·정상·초과 마감을 가리지 않는다 — 덜 만들면 잔량이 늘고 더 만들면 준다.
  *  - 작성 수량: 작성중 계획 수량 합.
@@ -49,15 +50,17 @@ export function isPlanCancelled(workOrderStatuses: readonly string[]): boolean {
   return workOrderStatuses.length > 0 && workOrderStatuses.every((status) => status === 'CANCELLED');
 }
 
-export function sumPlanQty(plans: readonly PlanQtyFact[]): Pick<PlanQuantities, 'confirmedQty' | 'draftQty'> & PlanSupply {
+export function sumPlanQty(plans: readonly PlanQtyFact[], orderQty: Prisma.Decimal): Pick<PlanQuantities, 'confirmedQty' | 'draftQty'> & PlanSupply {
   const zero = new Prisma.Decimal(0);
   const total = (selected: readonly PlanQtyFact[], key: 'plannedQty' | keyof PlanSupply): Prisma.Decimal =>
     selected.reduce((sum, plan) => sum.plus(plan[key]), zero);
   const live = plans.filter((plan) => plan.confirmed && !plan.cancelled);
-  const supply = { producedQty: total(live, 'producedQty'), openQty: total(live, 'openQty'), writtenOffQty: total(live, 'writtenOffQty') };
+  const producedQty = total(live, 'producedQty');
+  const openQty = total(live, 'openQty');
+  const writtenOffQty = Prisma.Decimal.min(total(live, 'writtenOffQty'), Prisma.Decimal.max(orderQty.minus(producedQty).minus(openQty), zero));
   return {
-    ...supply,
-    confirmedQty: supply.producedQty.plus(supply.openQty).plus(supply.writtenOffQty),
+    producedQty, openQty, writtenOffQty,
+    confirmedQty: producedQty.plus(openQty).plus(writtenOffQty),
     draftQty: total(plans.filter((plan) => !plan.confirmed), 'plannedQty'),
   };
 }
@@ -143,8 +146,14 @@ export async function readCarriedOver(client: Pick<Prisma.TransactionClient, '$q
   return new Map(rows.map((row) => [row.production_plan_id, new Prisma.Decimal(row.carried)]));
 }
 
+/** 오더에 세는 소멸 — 소멸 마감이 남긴 양 합을 「오더량 − 만든 수량 − 만들 예정」까지만. `sumPlanQty` 와 같은 식. */
+export function countedWriteOffSql(writtenOff: Prisma.Sql, produced: Prisma.Sql, open: Prisma.Sql, orderQty: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`LEAST(${writtenOff}, GREATEST(${orderQty} - ${produced} - ${open}, 0))`;
+}
+
 /** 오더 별칭 `o`. */
-export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(s.produced + s.to_make + s.written_off) FROM planning.production_plan p ${PLAN_SUPPLY_LATERAL_SQL}
+export const CONFIRMED_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(s.produced + s.to_make)
+    + ${countedWriteOffSql(Prisma.sql`sum(s.written_off)`, Prisma.sql`sum(s.produced)`, Prisma.sql`sum(s.to_make)`, Prisma.sql`o.order_qty`)} FROM planning.production_plan p ${PLAN_SUPPLY_LATERAL_SQL}
    WHERE p.production_order_id = o.production_order_id AND p.status_code = 'CONFIRMED' AND NOT ${PLAN_CANCELLED_SQL}), 0)`;
 
 export const DRAFT_PLAN_QTY_SQL = Prisma.sql`COALESCE((SELECT sum(p.planned_qty) FROM planning.production_plan p

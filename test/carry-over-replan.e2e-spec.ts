@@ -149,6 +149,53 @@ describe('ERP W/O 수량을 만든 양으로 센다 (e2e)', () => {
     expect((await plan(target, 1)).status).toBe(400);
   });
 
+  it('소멸은 주문에서 안 만든 양까지만 센다 — 다른 W/O 가 더 만들었거나 더 만들 예정이라 채운 만큼은 소멸이 아니다', async () => {
+    /** 주문 200 을 100 씩 둘로 계획하고 앞의 것을 80 만들어 소멸(20)로 마감한다 — 뒤 W/O 를 낸다. */
+    const writtenOff = async () => {
+      const target = await order(200);
+      const short = await confirmed(target, 100);
+      const { works: [other] } = await confirmed(target, 100);
+      await produced(short.works[0], 80, 'WRITE_OFF');
+      return { target, other };
+    };
+    /** 상세(묶음 SQL) · 계획 제안(순수 함수) · 등록 검사(오더별 SQL) — 세 길이 같은 수량을 내야 한다. */
+    const seen = async (target: Order) => {
+      const { confirmedPlanQty, producedQty, openWorkOrderQty, writtenOffQty, remainingQty } = await detail(target);
+      const proposed = await proposal(target);
+      return {
+        detail: { confirmedPlanQty, producedQty, openWorkOrderQty, writtenOffQty, remainingQty },
+        proposal: [proposed.confirmedPlanQty, proposed.remainingQty],
+        refusal: (await plan(target, 1)).body.errors[0].message.match(/확정 계획 \S+ · 작성 \S+ · 잔량 [^.]+/)?.[0],
+      };
+    };
+
+    const { target, other } = await writtenOff();
+    expect(await seen(target)).toEqual({
+      detail: { confirmedPlanQty: 200, producedQty: 80, openWorkOrderQty: 100, writtenOffQty: 20, remainingQty: 0 },
+      proposal: [200, 0], refusal: '확정 계획 200 · 작성 0 · 잔량 0',
+    });
+    const resultId = await started(other, 110);
+    expect(await seen(target)).toEqual({
+      detail: { confirmedPlanQty: 200, producedQty: 190, openWorkOrderQty: 0, writtenOffQty: 10, remainingQty: 0 },
+      proposal: [200, 0], refusal: '확정 계획 200 · 작성 0 · 잔량 0',
+    });
+    // 주문을 넘겨 만들면 소멸은 0 이다 — 초과는 실제로 넘긴 30 이고 소멸 20 을 더한 50 이 아니다.
+    await correct(resultId, 150).expect(201);
+    expect(await seen(target)).toEqual({
+      detail: { confirmedPlanQty: 230, producedQty: 230, openWorkOrderQty: 0, writtenOffQty: 0, remainingQty: -30 },
+      proposal: [230, -30], refusal: '확정 계획 230 · 작성 0 · 잔량 -30',
+    });
+
+    // 아직 안 만들었어도 만들 예정이 남은 자리를 넘기면 소멸은 0 이다 — 지시수량을 130 으로 늘린 W/O.
+    const planned = await writtenOff();
+    await fx.http().put(`/api/production/work-orders/${planned.other}`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .set('If-Match', String(await fx.version(planned.other))).send({ orderQty: 130 }).expect(200);
+    expect(await seen(planned.target)).toEqual({
+      detail: { confirmedPlanQty: 210, producedQty: 80, openWorkOrderQty: 130, writtenOffQty: 0, remainingQty: -10 },
+      proposal: [210, -10], refusal: '확정 계획 210 · 작성 0 · 잔량 -10',
+    });
+  });
+
   it('진행 중 W/O 가 지시보다 더 만들면 마감 전에도 남은 수량이 줄어든다', async () => {
     const target = await order(200);
     const first = await confirmed(target, 100);

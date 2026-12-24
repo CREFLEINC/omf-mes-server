@@ -124,7 +124,7 @@ function buildOne(facts: ProposalFacts, order: OrderRow, now: Date, action: Exis
     plannedQty: plan.planned_qty,
     ...plan.supply,
   }));
-  const { confirmedQty, draftQty } = sumPlanQty(qtyFacts);
+  const { confirmedQty, draftQty } = sumPlanQty(qtyFacts, order.order_qty);
   const quantities = planQuantities(order.order_qty, confirmedQty, draftQty);
   const drafts = qtyFacts.filter((fact) => !fact.confirmed).map((fact) => fact.plan);
   const result = (kind: ProposalKind, plans: ProposalPlan[], issues: ProposalIssue[], newPlanTemplate: ProposalPlan | null = null): Proposal => {

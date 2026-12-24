@@ -23,8 +23,11 @@ describe('isPlanCancelled — 확정 계획의 취소 판정', () => {
 });
 
 describe('sumPlanQty — 확정 계획량과 작성 수량', () => {
+  /** 오더량 200 으로 센다. */
+  const sum = (plans: PlanQtyFact[], orderQty = 200) => sumPlanQty(plans, qty(orderQty));
+
   it('취소된 확정 계획은 확정 계획량에서 빠진다', () => {
-    const sums = sumPlanQty([
+    const sums = sum([
       plan({ confirmed: true, plannedQty: qty(60) }),
       plan({ confirmed: true, cancelled: true, plannedQty: qty(30) }),
       plan({ plannedQty: qty(5) }),
@@ -33,17 +36,26 @@ describe('sumPlanQty — 확정 계획량과 작성 수량', () => {
   });
 
   it('덜 만들고 마감한 계획은 만든 양만 센다 — 소멸로 마감했으면 소멸한 양까지 센다', () => {
-    expect(sumPlanQty([made(80, 0)]).confirmedQty.toNumber()).toBe(80);
-    expect(sumPlanQty([made(80, 0, 20)])).toMatchObject({ confirmedQty: qty(100), writtenOffQty: qty(20) });
+    expect(sum([made(80, 0)]).confirmedQty.toNumber()).toBe(80);
+    expect(sum([made(80, 0, 20)])).toMatchObject({ confirmedQty: qty(100), writtenOffQty: qty(20) });
   });
 
   it('초과가 모자란 양보다 많아도 전부 센다 — 진행 중 W/O 의 초과도 센다', () => {
-    expect(sumPlanQty([made(80, 0), made(150, 0)]).confirmedQty.toNumber()).toBe(230);
-    expect(sumPlanQty([made(30, 70), made(120, 0)])).toMatchObject({ confirmedQty: qty(220), producedQty: qty(150), openQty: qty(70) });
+    expect(sum([made(80, 0), made(150, 0)]).confirmedQty.toNumber()).toBe(230);
+    expect(sum([made(30, 70), made(120, 0)])).toMatchObject({ confirmedQty: qty(220), producedQty: qty(150), openQty: qty(70) });
+  });
+
+  it('소멸은 오더에서 아직 안 만들었고 만들 예정도 아닌 양까지만 센다 — 다른 W/O 가 더 만들어 채운 만큼은 소멸이 아니다', () => {
+    // 소멸 20 · 다른 W/O 가 10 더 만듦 → 오더 200 가운데 안 만든 10 만 소멸이다.
+    expect(sum([made(80, 0, 20), made(110, 0)])).toMatchObject({ producedQty: qty(190), writtenOffQty: qty(10), confirmedQty: qty(200) });
+    // 오더를 넘겨 만들었으면 소멸은 0 — 초과는 실제로 넘긴 30 이다.
+    expect(sum([made(80, 0, 20), made(150, 0)])).toMatchObject({ writtenOffQty: qty(0), confirmedQty: qty(230) });
+    // 만들 예정이 남은 자리를 다 차지하면 소멸은 0 이다.
+    expect(sum([made(80, 0, 20), made(0, 130)])).toMatchObject({ openQty: qty(130), writtenOffQty: qty(0), confirmedQty: qty(210) });
   });
 
   it('취소된 확정 계획과 작성중 계획의 수량은 만든 수량 · 만들 예정에 들지 않는다', () => {
-    const sums = sumPlanQty([{ ...made(40, 60), cancelled: true }, plan({ plannedQty: qty(5) })]);
+    const sums = sum([{ ...made(40, 60), cancelled: true }, plan({ plannedQty: qty(5) })]);
     expect([sums.producedQty.toNumber(), sums.openQty.toNumber(), sums.confirmedQty.toNumber()]).toEqual([0, 0, 0]);
   });
 });
