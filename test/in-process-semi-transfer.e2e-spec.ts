@@ -98,6 +98,24 @@ describe('재공 반제품 이관 (e2e)', () => {
     expect(await materialOf(b)).toMatchObject({ actualQty: 3, judgement: 'MATCH' });
   });
 
+  it('일부를 이관한 LOT 의 투입은 취소되지 않는다 — 이관을 취소하면 투입도 취소되고 재공이 한 번만 늘어난다', async () => {
+    const { a, b, lot } = await setUp();
+    const input = await prisma.material_consumption.findFirstOrThrow({ where: { work_order_id: a, lot_id: lot.lotId } });
+    await prisma.work_order.update({ where: { work_order_id: a }, data: { status_code: 'RELEASED' } });
+    await fx.asPop(fx.http().post('/api/production/work-sessions').set('Idempotency-Key', randomUUID()), pop)
+      .send({ workOrderId: Number(a), startedAt: AT(3) }).expect(201);
+    const undo = () => fx.asPop(fx.http().post(`/api/production/material-consumptions/${input.material_consumption_id}:cancel`).set('Idempotency-Key', randomUUID()), pop)
+      .send({ reasonCode: 'WRONG_LOT', occurredAt: AT(4) });
+    const sent = (await transfer(a, b, lot, 3).expect(201)).body.adjustmentId as number;
+
+    expect((await undo().expect(409)).body.message).toBe('다른 W/O로 이관한 자재입니다. 이관을 먼저 취소하세요.');
+    expect(await inProcessStock(lot)).toBe(7);
+
+    await cancel(a, sent).expect(200);
+    await undo().expect(200);
+    expect(await inProcessStock(lot)).toBe(20);
+  });
+
   it('되돌림과 이관은 남은 양을 나눠 쓴다 — 넘으면 409 이고 상한은 서로 뺀 값이다', async () => {
     const { a, b, lot } = await setUp();
     await giveBack(a, lot, 2).expect(201);

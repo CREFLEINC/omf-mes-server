@@ -61,6 +61,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '실적에 맞춰 서버가 뺀 투입은 취소할 수 없습니다.': 'Không thể hủy lượt đưa vào do máy chủ tự trừ theo kết quả.',
   '이 LOT 의 남은 수량을 되돌린 소모 조정이 있어 취소할 수 없습니다 — 그 조정을 먼저 취소하세요.':
     'Đã có điều chỉnh tiêu hao trả lại lượng còn lại của LOT này nên không thể hủy. Hãy hủy điều chỉnh đó trước.',
+  '다른 W/O로 이관한 자재입니다. 이관을 먼저 취소하세요.': 'Vật tư này đã chuyển sang W/O khác. Hãy hủy lượt chuyển trước.',
   '취소 사유를 고르세요.': 'Hãy chọn lý do hủy.',
   '기타 사유의 내용을 입력하세요.': 'Hãy nhập nội dung cho lý do «Khác».',
 
