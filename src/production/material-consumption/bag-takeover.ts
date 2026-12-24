@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES } from '../../core/picking';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { holdingsOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
@@ -45,41 +46,45 @@ export function isUnusedBag({ tally }: IssuedLot): boolean {
     && [tally.scrapped, tally.purged ?? new Prisma.Decimal(0), tally.stockReturn, returnNotReceived(tally)].every((qty) => qty.isZero());
 }
 
-/** 자동 교환이나 창고 반납으로 이 W/O 를 다 떠난 봉지인가 — 출고 줄은 남아 있어도 가진 봉지가 아니다. */
-export async function leftWorkOrder(db: Db, workOrderId: bigint, lotId: bigint): Promise<boolean> {
+/**
+ * 이 W/O 로 출고된 봉지가 그 투입에 모자란가 — 자동 교환이나 창고 반납으로 다 떠났으면 `ALL`, 일부가 남았지만 이번 투입까지 덮지 못하면 `SOME`.
+ * 투입한 양은 남은 양을 먼저 썼다고 본다. 수량을 모르는 미리 판정(`qty` null)은 남은 양을 이미 다 투입했을 때만 모자란 것으로 본다.
+ */
+async function missingBag(db: Db, workOrderId: bigint, lotId: bigint, qty: Prisma.Decimal | null): Promise<'NONE' | 'SOME' | 'ALL'> {
   const [swapped, returned] = await Promise.all([
     db.work_order_close_adjustment.count({
       where: { work_order_id: workOrderId, lot_id: lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: { not: null } },
     }),
     db.material_return_line.count({ where: { work_order_id: workOrderId, lot_id: lotId, material_return: { status_code: 'RECEIVED' } } }),
   ]);
-  if (swapped === 0 && returned === 0) return false;
+  if (swapped === 0 && returned === 0) return 'NONE';
   const lot = (await loadIssuedLots(db, workOrderId)).lots.find((row) => row.lotId === lotId);
-  return lot === undefined || heldQty(lot.tally).minus(lot.tally.warehouseReturn).lessThanOrEqualTo(0);
+  const left = lot === undefined ? new Prisma.Decimal(0) : heldQty(lot.tally).minus(lot.tally.warehouseReturn);
+  if (left.lessThanOrEqualTo(0)) return 'ALL';
+  const { _sum } = await db.material_consumption.aggregate({
+    where: { work_order_id: workOrderId, lot_id: lotId, ...COUNTED_CONSUMPTION }, _sum: { input_qty: true },
+  });
+  const used = new Prisma.Decimal(_sum.input_qty ?? 0);
+  return (qty === null ? used.greaterThanOrEqualTo(left) : used.plus(qty).greaterThan(left)) ? 'SOME' : 'NONE';
+}
+
+/** 이 W/O 로 출고된 봉지를 더 가져와야 하면 가져올 곳. 일부가 남은 봉지는 생산 창고로 돌아간 양만 가져온다 — 창고에 없으면 지금처럼 투입만 적는다. */
+export async function judgeIssuedBag(db: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Decimal | null): Promise<BagSource | null> {
+  const missing = await missingBag(db, workOrderId, bag.lot_id, qty);
+  if (missing === 'NONE') return null;
+  return missing === 'ALL' ? judgeBagTakeover(db, workOrderId, bag) : productionStockOf(db, workOrderId, bag);
+}
+
+/** 가진 봉지로 판정한 투입을 잠근 뒤 다시 본다 — 그사이 바꿔 갔거나 반납돼 가져올 것이 생겼으면 다시 스캔하게 한다. */
+export async function assertBagHeld(tx: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Decimal): Promise<void> {
+  const missing = await missingBag(tx, workOrderId, bag.lot_id, qty);
+  if (missing === 'ALL' || (missing === 'SOME' && (await productionStockOf(tx, workOrderId, bag)) !== null)) throw refuse(BAG_MESSAGES.CHANGED, ERROR_CODE.STATE_LOCKED);
 }
 
 /** 그 봉지를 어디서 가져오나. 받을 수 없으면 까닭을 400 으로 던진다. 생산 창고 재고가 있으면 그쪽이 먼저다 — 봉지가 창고로 돌아온 것이다. */
 export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): Promise<BagSource> {
-  const { production_plan: plan } = await db.work_order.findUniqueOrThrow({
-    where: { work_order_id: workOrderId }, select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } },
-  });
-  const stock = await db.inventory_balance.findMany({
-    where: { lot_id: bag.lot_id, on_hand_qty: { gt: 0 } }, orderBy: { warehouse_id: 'asc' },
-    select: {
-      warehouse_id: true, inventory_status_code: true, quality_status_code: true, available_qty: true,
-      warehouse: { select: { warehouse_type_code: true, plant_id: true, is_active: true } },
-    },
-  });
-  const inProduction = stock.filter((row) => row.warehouse.warehouse_type_code === PRODUCTION_WAREHOUSE && row.warehouse.is_active
-    && row.warehouse.plant_id === plan?.production_order.plant_id && row.inventory_status_code !== 'IN_TRANSIT');
-  if (inProduction.length > 0) {
-    if ((await blockedLotReasons(db, [bag.lot_id])).size > 0) throw refuse(BAG_MESSAGES.BLOCKED);
-    const pickable = inProduction.filter((row) => row.inventory_status_code === INVENTORY_AVAILABLE
-      && LOT_JUDGED_QUALITIES.includes(row.quality_status_code) && row.available_qty?.greaterThan(0) === true);
-    if (pickable.length === 0) throw refuse(BAG_MESSAGES.PICKED);
-    const warehouseId = pickable[0].warehouse_id;
-    return { warehouseId, holders: [], qty: sumOf(pickable.filter((row) => row.warehouse_id === warehouseId).map((row) => row.available_qty)) };
-  }
+  const inProduction = await productionStockOf(db, workOrderId, bag);
+  if (inProduction !== null) return inProduction;
 
   const issue = latestWorkOrderIssues(await issueCandidates(db, [bag.lot_id])).get(bag.lot_id);
   const holders: BagHolder[] = [];
@@ -93,7 +98,31 @@ export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): P
     holders.push({ workOrderId: holderId, qty: remainingQty(lot.tally) });
   }
   if (holders.length > 0) return { warehouseId: null, holders, qty: sumOf(holders.map((row) => row.qty)) };
-  throw refuse(stock.length > 0 ? BAG_MESSAGES.NOT_MOVED : BAG_MESSAGES.EMPTY);
+  const elsewhere = await db.inventory_balance.count({ where: { lot_id: bag.lot_id, on_hand_qty: { gt: 0 } } });
+  throw refuse(elsewhere > 0 ? BAG_MESSAGES.NOT_MOVED : BAG_MESSAGES.EMPTY);
+}
+
+/** 그 봉지의 생산 창고 재고 — 없으면 null, 있는데 쓸 수 없으면 까닭을 400 으로 던진다. */
+async function productionStockOf(db: Db, workOrderId: bigint, bag: Bag): Promise<BagSource | null> {
+  const { production_plan: plan } = await db.work_order.findUniqueOrThrow({
+    where: { work_order_id: workOrderId }, select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } },
+  });
+  const stock = await db.inventory_balance.findMany({
+    where: { lot_id: bag.lot_id, on_hand_qty: { gt: 0 } }, orderBy: { warehouse_id: 'asc' },
+    select: {
+      warehouse_id: true, inventory_status_code: true, quality_status_code: true, available_qty: true,
+      warehouse: { select: { warehouse_type_code: true, plant_id: true, is_active: true } },
+    },
+  });
+  const inProduction = stock.filter((row) => row.warehouse.warehouse_type_code === PRODUCTION_WAREHOUSE && row.warehouse.is_active
+    && row.warehouse.plant_id === plan?.production_order.plant_id && row.inventory_status_code !== 'IN_TRANSIT');
+  if (inProduction.length === 0) return null;
+  if ((await blockedLotReasons(db, [bag.lot_id])).size > 0) throw refuse(BAG_MESSAGES.BLOCKED);
+  const pickable = inProduction.filter((row) => row.inventory_status_code === INVENTORY_AVAILABLE
+    && LOT_JUDGED_QUALITIES.includes(row.quality_status_code) && row.available_qty?.greaterThan(0) === true);
+  if (pickable.length === 0) throw refuse(BAG_MESSAGES.PICKED);
+  const warehouseId = pickable[0].warehouse_id;
+  return { warehouseId, holders: [], qty: sumOf(pickable.filter((row) => row.warehouse_id === warehouseId).map((row) => row.available_qty)) };
 }
 
 async function scansInput(db: Db, workOrderId: bigint): Promise<boolean> {
@@ -141,7 +170,9 @@ export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverIn
   const candidates = await spareBags(tx, workOrderId, bag, new Prisma.Decimal(0));
   const locked = [...new Set([bag.lot_id, ...candidates.map((lot) => lot.lotId)])];
   await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${locked}::bigint[]) ORDER BY lot_id FOR NO KEY UPDATE`;
-  const source = await judgeBagTakeover(tx, workOrderId, bag);
+  // 창고에서 가져오기로 하고 번호까지 받았는데 그사이 재고가 없어졌으면 다시 스캔하게 한다.
+  const source = numbers === null ? await judgeBagTakeover(tx, workOrderId, bag) : await productionStockOf(tx, workOrderId, bag);
+  if (source === null) throw refuse(BAG_MESSAGES.CHANGED, ERROR_CODE.STATE_LOCKED);
   const spares = async (qty: Prisma.Decimal) => (await spareBags(tx, workOrderId, bag, qty)).filter((lot) => locked.includes(lot.lotId));
   if (source.warehouseId === null) {
     await swapBags(tx, input, source.holders, await spares(source.qty));
