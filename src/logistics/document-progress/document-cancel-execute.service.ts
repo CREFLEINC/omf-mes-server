@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
 import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
+import { restoreAllocationForCancelledReturn } from '../inbound-lot/inbound-lot-return';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { enqueueReceiptCancel } from '../goods-receipt/erp-receipt';
 import { cancelReceiptPutawayTasks } from '../putaway/putaway-settle';
@@ -131,7 +132,11 @@ export class DocumentCancelExecuteService {
       }
 
       await this.requests.applyStatus(tx, mapping, documentId, version, transition.to);
-      if (typeCode === 'GOODS_ISSUE') await restoreCancelledIssue(tx, documentId, appUserId);
+      if (typeCode === 'GOODS_ISSUE') {
+        await restoreCancelledIssue(tx, documentId, appUserId);
+        // 반품 처분의 공급사 반품이 줄였던 P/O 배정을 되돌린다 — 줄인 적이 없는 출고는 할 일이 없다.
+        await restoreAllocationForCancelledReturn(tx, { goodsIssueId: documentId, appUserId, at: occurredAt });
+      }
       return { statusCode: transition.to, reversal };
     });
 

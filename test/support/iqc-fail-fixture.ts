@@ -73,6 +73,7 @@ export class IqcFailFixture {
     const role = await prisma.role.create({ data: { role_code: `${prefix}_ALL`, role_name: `${prefix} ALL` } });
     await prisma.role_permission.createMany({ data: PERMISSIONS.map((permission) => ({ role_id: role.role_id, permission_code: permission.code })) });
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    ids.user = user.app_user_id;
     await prisma.worker.create({
       data: { worker_no: this.workerNo, worker_name: `${prefix} 작업자`, business_unit_id: ids.unit, plant_id: ids.plant, app_user_id: user.app_user_id, status_code: 'EMPLOYED' },
     });
@@ -227,7 +228,7 @@ export class IqcFailFixture {
    * 입하 마감까지 한 입하 LOT. `from.supplierId` 를 주면 그 공급사로 다시 받는다(교환품) — 발주는 새로 만들지 않는다.
    * `from.orders` 는 발주마다 수량이고(발주일 순) 비우면 받은 만큼 한 건이다.
    */
-  async closedInbound(lotCount: number, from: { supplierId?: bigint; orders?: readonly number[] } = {}): Promise<Omit<RejectedInbound, 'nonconformanceId'>> {
+  async closedInbound(lotCount: number, from: { supplierId?: bigint; orders?: readonly number[]; lotQty?: number } = {}): Promise<Omit<RejectedInbound, 'nonconformanceId'>> {
     const { prisma, prefix, ids } = this;
     this.seq += 1;
     const supplierId = from.supplierId
@@ -245,7 +246,7 @@ export class IqcFailFixture {
       });
       orderLineIds.push(line.purchase_order_line_id);
     }
-    const { inboundLot, lots } = await issueAndReceive(this.inbound, { plantId: Number(ids.plant), supplierId: Number(supplierId), itemId: Number(ids.item), lotQty: 10, lotCount });
+    const { inboundLot, lots } = await issueAndReceive(this.inbound, { plantId: Number(ids.plant), supplierId: Number(supplierId), itemId: Number(ids.item), lotQty: from.lotQty ?? 10, lotCount });
     const closed = await closeInboundLotFixture(this.inbound, inboundLot.inboundLotId);
     if (closed.iqcRequestId === null) throw new Error('입하 마감이 IQC 요청을 세우지 않았다');
     return { requestId: closed.iqcRequestId, inboundLotId: inboundLot.inboundLotId, lots, supplierId, orderLineId: orderLineIds[0] ?? 0n, orderLineIds };
@@ -258,6 +259,19 @@ export class IqcFailFixture {
     const nc = await this.prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId), status_code: 'PENDING_DECISION' } });
     for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.defectLocation);
     return { ...inbound, nonconformanceId: nc.nonconformance_id };
+  }
+
+  /** 문서 취소 — 취소 요청 → 결재 승인(자기 결재) → 취소 실행. `until` 로 요청까지만 갈 수 있다. 결재선은 시험이 심는다. */
+  async cancelIssue(goodsIssueId: number, until: 'request' | 'cancel' = 'cancel', status = 200): Promise<request.Response> {
+    const path = `/api/logistics/document-progress/GOODS_ISSUE/${String(goodsIssueId)}`;
+    const version = async () => String((await this.prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(goodsIssueId) } })).version_no);
+    const requested = await this.session(this.http.post(`${path}:request-cancel`)).set('If-Match', await version()).send({ reason: '잘못 냄' })
+      .expect(until === 'request' ? status : 202);
+    if (until === 'request') return requested;
+    const approval = `/api/app/approval-requests/${String((requested.body as { approvalRequestId: number }).approvalRequestId)}`;
+    const detail = await this.http.get(approval).set('Cookie', this.cookie).expect(200);
+    await this.session(this.http.post(`${approval}:approve`)).set('If-Match', detail.headers.etag as string).send({}).expect(200);
+    return this.session(this.http.post(`${path}:cancel`)).set('If-Match', await version()).expect(status);
   }
 
   /** 발주 줄의 받은 수량. */
@@ -409,12 +423,14 @@ export class IqcFailFixture {
     const ledgers = `SELECT inventory_transaction_id FROM inventory.inventory_transaction WHERE plant_id IN (${plants})`;
     const users = `SELECT app_user_id FROM app.app_user WHERE login_id LIKE '${prefix}%'`;
     const roles = `SELECT role_id FROM app.role WHERE role_code LIKE '${prefix}%'`;
+    const approvals = `SELECT approval_request_id FROM app.approval_request WHERE requested_by IN (${users})`;
     const events = `SELECT notification_event_id FROM app.notification_event
       WHERE (aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))
          OR (aggregate_type_code = 'INSPECTION_REQUEST' AND aggregate_id IN (${requests}))
          OR (aggregate_type_code = 'GOODS_RECEIPT' AND aggregate_id IN (${goodsReceipts}))
          OR (aggregate_type_code = 'LOT' AND aggregate_id IN (${lots}))
-         OR (aggregate_type_code = 'STOCK_TRANSFER' AND aggregate_id IN (${transfers}))`;
+         OR (aggregate_type_code = 'STOCK_TRANSFER' AND aggregate_id IN (${transfers}))
+         OR (aggregate_type_code = 'APPROVAL_REQUEST' AND aggregate_id IN (${approvals}))`;
     const keyList = [...this.keys].map((key) => `'${key}'`).join(',');
     // 원장은 줄 삭제를 트리거가 막는다 — 이 일꾼 DB 의 원장을 통째로 비운다(`inbound-lot-finalize` e2e 와 같다).
     await this.prisma.$executeRawUnsafe(`DELETE FROM integration.integration_message WHERE target_type_code = 'INVENTORY_TRANSACTION' AND target_id IN (${ledgers})`);
@@ -477,6 +493,9 @@ export class IqcFailFixture {
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${prefix}%'`,
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${prefix}%'`,
       ...(keyList === '' ? [] : [`DELETE FROM app.idempotency_record WHERE idempotency_key IN (${keyList})`]),
+      `DELETE FROM app.document_cancellation WHERE cancelled_by IN (${users})`,
+      `DELETE FROM app.approval_step WHERE approval_request_id IN (${approvals})`,
+      `DELETE FROM app.approval_request WHERE requested_by IN (${users})`,
       `DELETE FROM app.idempotency_record WHERE app_user_id IN (${users})`,
       `DELETE FROM app.user_role WHERE app_user_id IN (${users})`,
       `DELETE FROM app.role_permission WHERE role_id IN (${roles})`,

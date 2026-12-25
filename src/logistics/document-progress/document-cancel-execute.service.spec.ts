@@ -78,6 +78,8 @@ function fake(seed: Seed = {}) {
     goods_issue: { ...writable('goods_issue'), findUnique: rec('goods_issue.findUnique', () => ({ source_document_type_code: 'GOODS_RECEIPT', source_document_id: 1n })), findUniqueOrThrow: rec('goods_issue.findUniqueOrThrow', () => ({ source_document_type_code: 'GOODS_RECEIPT', goods_issue_line: [] })) },
     putaway_task: writable('putaway_task'),
     lot: writable('lot'),
+    // 이 출고가 줄인 P/O 배정이 없다 — 되돌릴 것이 없다.
+    supplier_return_po_release: { findMany: rec('supplier_return_po_release.findMany', () => []) },
     document_cancellation: {
       create: rec('document_cancellation.create', () => ({ document_cancellation_id: 1n })),
     },
