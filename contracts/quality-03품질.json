@@ -9214,7 +9214,10 @@
      "inspectorId",
      "inspectedAt",
      "statusCode",
-     "defects"
+     "defects",
+     "removedQty",
+     "defectLot",
+     "refills"
     ],
     "description": "검사 결과 — 3계층의 2층. ⭐ 라인이 아니라 문서다 — 자체 번호·상태·잠금·자식·멱등키를 갖는다.",
     "x-internal-note": " ⧉ 공개 설명에서 걷은 근거 표기(client#102 · 2026-08-12): 03 계약 1단계 §5"
@@ -13313,7 +13316,11 @@
      "inspectedAt",
      "lotNo",
      "inspectionResultId",
-     "cancelBlockedCode"
+     "cancelBlockedCode",
+     "removedQty",
+     "defectLot",
+     "refills",
+     "givenTo"
     ]
    },
    "ItemOqcSetting": {
@@ -13540,7 +13547,9 @@
      "receivableQty",
      "inspectionPlanVersionId",
      "lastJudgment",
-     "blockedCode"
+     "blockedCode",
+     "removalLocations",
+     "removalBlockedCode"
     ]
    },
    "InspectionAqlPlan": {

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
+import { LOT_OQC_REMOVAL_SELECT, lotOqcRemovalView } from './lot-oqc-removal-view';
 
 /**
  * 목록 한 행에 필요한 의뢰 조인 4칸 + 파생(`lotNo`·`processId`·`processName`)을 한 쿼리로
@@ -19,6 +20,7 @@ export const INSPECTION_RESULT_JOIN = {
       defect_code: { select: { defect_code: true, defect_name: true, name_ko: true, name_vi: true } },
     },
   },
+  lot_oqc_removal: { select: LOT_OQC_REMOVAL_SELECT },
   inspection_request: {
     select: {
       inspection_request_no: true,
@@ -89,6 +91,7 @@ export function inspectionResultView(row: InspectionResultRow) {
       defectQty: Number(defect.defect_qty),
       defectDescription: defect.defect_description ?? undefined,
     })),
+    ...lotOqcRemovalView(row.lot_oqc_removal),
     versionNo: row.version_no,
     // ⭐ 계약 `[type,null]` 파생 3칸 — §5-7 기본(값 없으면 키 생략, 널 금지)을 따른다. 같은
     // 슬라이스의 `inspection-request-view.ts` 도 같은 선택 — 저장소 선례가 갈린 자리(#294 M-1)다.
