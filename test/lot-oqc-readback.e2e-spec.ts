@@ -37,10 +37,11 @@ describe('생산 창고 OQC 빼기와 채우기 다시 읽기 (e2e)', () => {
       removedQty: 5, businessDate: '2026-12-25', defects: [{ defectCodeId, defectQty: 5 }],
       refills: [{ sourceLotId: giver.lotId, sourceLocationId: Number(x.f.ids.loc1a), qty: 1 }, { sourceLotId: giver.lotId, sourceLocationId: Number(x.f.ids.loc1b), qty: 2 }],
     }) as unknown as { inspectionResultId: number; defectLot: { lotId: number; lotNo: string } };
-    const removed = {
-      removedQty: 5, defectLot: { lotId: made.defectLot.lotId, lotNo: made.defectLot.lotNo, qty: 5 },
+    const removedWith = (totalQty: number) => ({
+      removedQty: 5, defectLot: { lotId: made.defectLot.lotId, lotNo: made.defectLot.lotNo, qty: 5, totalQty },
       refills: [{ sourceLotId: giver.lotId, sourceLotNo: giver.lotNo, qty: 3 }],
-    };
+    });
+    const removed = removedWith(5);
     const none = { removedQty: 0, defectLot: null, refills: [] };
 
     expect((await x.look(lot.lotNo)).lastJudgment).toMatchObject({ ...removed, givenTo: [] });
@@ -50,7 +51,7 @@ describe('생산 창고 OQC 빼기와 채우기 다시 읽기 (e2e)', () => {
     await x.f.asTerminal(x.f.http().post(`/api/quality/lot-oqc-inspections/${made.inspectionResultId}:cancel`).set('Idempotency-Key', randomUUID()), x.f.pop).expect(200);
     expect((await x.look(giver.lotNo)).lastJudgment).toMatchObject({ givenTo: [], cancelBlockedCode: null });
     expect((await x.look(lot.lotNo)).lastJudgment).toBeNull();
-    expect(await results(lot.lotId, { statusCode: 'CANCELLED' })).toMatchObject([removed]);
+    expect(await results(lot.lotId, { statusCode: 'CANCELLED' })).toMatchObject([removedWith(0)]);
   });
 
   it('제품을 준 뒤에 다시 판정한 LOT 은 받은 LOT 을 보이지 않는다 — 그 판정은 취소할 수 있다', async () => {

@@ -6,6 +6,7 @@ import type { InventoryPostingService } from '../../core/inventory-posting';
 import { lockBalancesByLots } from '../../core/inventory-posting/balance-lock';
 import { LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, exchangeLotStockWithin, splitLotWithin } from '../../core/lot';
 import type { InspectionDefectInput } from '../defect/defect-record-write.service';
+import { DEFECT_POOL_TITLE } from './lot-oqc-defect-pool';
 import { LotOqcRefill, LotOqcRefillInput, lotOqcRefillsWithin } from './lot-oqc-refill';
 import { openLotOqcNonconformanceWithin } from './lot-oqc-rejection';
 import { LOT_OQC_REMOVAL_BLOCKED_MESSAGE, LotOqcLocation, lotOqcRemovalFacts } from './lot-oqc-removal-facts';
@@ -118,7 +119,7 @@ export async function removeLotOqcDefectsWithin(
     transactionNo: `${at.resultNo}-X`,
   });
   const nonconformanceId = await openLotOqcNonconformanceWithin(tx, {
-    nonconformanceNo: at.nonconformanceNo, title: 'OQC 합격 LOT 에서 뺀 불량 — 생산 창고 OQC', requestId: at.requestId, resultId: at.resultId,
+    nonconformanceNo: at.nonconformanceNo, title: DEFECT_POOL_TITLE, requestId: at.requestId, resultId: at.resultId,
     lot: { ...lot, lot_id: made.lotId }, qty: removal.qty, at: at.at,
   });
   if (nonconformanceId === null) throw new Error(`새 불량 LOT 에 열린 부적합이 이미 있다: ${made.lotNo}`);
