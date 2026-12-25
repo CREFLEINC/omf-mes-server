@@ -1286,7 +1286,7 @@
      "quality"
     ],
     "summary": "IQC 판정 확정(검사 단위)",
-    "description": "입하 LOT 검사(새 흐름 — targetTypeCode=INBOUND_LOT)의 결과 전부로 판정을 한 번에 확정한다(R-12). 판정 규칙(2026-11-12): 자재 관리 LOT 마다 그 LOT 를 매칭한 결과 중 순번이 가장 큰 결과의 판정이 LOT 판정이고(확정 차수·결과 상태와 상관없다 — 재작업 처분이 다시 연 요청(이력 REOPENED_BY_REWORK)의 앞 확정 결과(CONFIRMED)도 다시 매칭되지 않은 LOT 의 판정으로 쓰인다), 종합 판정 = LOT별 판정 중 가장 나쁜 것(불합격 > 보류 > 합격), 매칭된 결과가 없는 LOT 는 계산에서 빠진다 — 상세 previewJudgmentCode·lotJudgments 와 같은 계산이다. 기록 중(DRAFT)인 결과가 1건 이상이고 모든 기록 중 결과에 판정이 있고 각 결과의 합격·불합격·보류 수량 합이 검사 수량과 같아야 한다(아니면 400 — field 는 results 또는 results[n].overallJudgmentCode·results[n].inspectedQty, n 은 순번 · 재열기 뒤 재검사 결과가 없으면 400 results). 자재 관리 LOT 를 매칭한 결과가 하나도 없으면 400 results(REQUIRED). 한 트랜잭션: 기록 중 결과 전부 CONFIRMED, 요청 COMPLETED·overallJudgmentCode·confirmedAt·confirmedBy, 검사 수준 기록 1회, 자재 관리 LOT 전부 이동(합격 — 검사 대기 보류를 닫고 C4, 다른 열린 보류가 남은 LOT 은 이동 안 함 / 보류 — C5 / 불합격 — C6, LOT 상태 이력 원천 INSPECTION_REQUEST), 불합격이면 부적합 1건(PENDING_DECISION · LOT 전부를 대상 LOT 으로 · 수량은 각 LOT 초기 수량 · 결과 연결은 LOT 판정에 쓰인 불합격 결과 중 순번이 가장 작은 것 · 이미 열린 부적합이 있는 LOT 은 뺀다)과 불합격 인계 알림(입하 LOT 당 1회), 변경 이력 CONFIRMED. 4M 변경품은 결과 저장 때 이미 LOT 전부에 적혀 있다. 대기·진행 요청만 — 그 밖은 409 INVALID_STATE, 이전된 옛 요청(대상 LOT)·PQC·OQC 는 409 INVALID_STATE 「이전 데이터 검사는 결과 단위로 확정합니다」(결과 단위 :confirm 을 쓴다). 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-12 ⛔ 출하 OQC 새 흐름 의뢰·결과면 409 CONFIRMED_BY_SHIPMENT_COMPLETION — 확정은 출하 완료가 한다(피처 010).",
+    "description": "입하 LOT 검사(새 흐름 — targetTypeCode=INBOUND_LOT)의 결과 전부로 판정을 한 번에 확정한다(R-12). 판정 규칙(2026-11-12): 자재 관리 LOT 마다 그 LOT 를 매칭한 결과 중 순번이 가장 큰 결과의 판정이 LOT 판정이고(확정 차수·결과 상태와 상관없다 — 재작업 처분이 다시 연 요청(이력 REOPENED_BY_REWORK)의 앞 확정 결과(CONFIRMED)도 다시 매칭되지 않은 LOT 의 판정으로 쓰인다), 종합 판정 = LOT별 판정 중 가장 나쁜 것(불합격 > 보류 > 합격), 매칭된 결과가 없는 LOT 는 계산에서 빠진다 — 상세 previewJudgmentCode·lotJudgments 와 같은 계산이다. 기록 중(DRAFT)인 결과가 1건 이상이고 모든 기록 중 결과에 판정이 있고 각 결과의 합격·불합격·보류 수량 합이 검사 수량과 같아야 한다(아니면 400 — field 는 results 또는 results[n].overallJudgmentCode·results[n].inspectedQty, n 은 순번 · 재열기 뒤 재검사 결과가 없으면 400 results). 자재 관리 LOT 를 매칭한 결과가 하나도 없으면 400 results(REQUIRED). 한 트랜잭션: 기록 중 결과 전부 CONFIRMED, 요청 COMPLETED·overallJudgmentCode·confirmedAt·confirmedBy, 검사 수준 기록 1회, 자재 관리 LOT 전부 이동(합격 — 검사 대기 보류를 닫고 C4, 다른 열린 보류가 남은 LOT 은 이동 안 함 / 보류 — C5 / 불합격 — C6, LOT 상태 이력 원천 INSPECTION_REQUEST), 불합격이면 부적합 1건(PENDING_DECISION · LOT 전부를 대상 LOT 으로 · 수량은 각 LOT 초기 수량 · 결과 연결은 LOT 판정에 쓰인 불합격 결과 중 순번이 가장 작은 것 · 이미 열린 부적합이 있는 LOT 은 뺀다)과 불합격 인계 알림(입하 LOT 당 1회), 변경 이력 CONFIRMED. 4M 변경품은 결과 저장 때 이미 LOT 전부에 적혀 있다. 대기·진행 요청만 — 그 밖은 409 INVALID_STATE, 이전된 옛 요청(대상 LOT)·PQC·OQC 는 409 INVALID_STATE 「이전 데이터 검사는 결과 단위로 확정합니다」(결과 단위 :confirm 을 쓴다). 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-12 ⛔ 출하 OQC 새 흐름 의뢰·결과면 409 CONFIRMED_BY_SHIPMENT_COMPLETION — 확정은 출하 완료가 한다(피처 010). ⭐ 공장간 이동 도착 검사(targetTypeCode=TRANSFER_ARRIVAL)도 이 경로로 같은 규칙으로 확정한다(사용자 결정 2026-12-25) — 대상 LOT 은 그 도착으로 받은 LOT 뿐이고(같은 입하 LOT 이라도 보낸 공장에 남은 LOT 은 매칭 400 matchedLotIds · 판정에서 빠진다), LOT 이 이미 도착 창고에 있어 적치 대기 알림은 내지 않는다. 결과 단위 POST /quality/inspection-results/{inspectionResultId}:confirm 은 409 INVALID_STATE.",
     "parameters": [
      {
       "name": "inspectionRequestId",
@@ -1387,7 +1387,7 @@
      "quality"
     ],
     "summary": "IQC 판정 확정 취소",
-    "description": "입하 LOT 검사(새 흐름)의 판정 확정을 되돌린다(R-13). 막힘(하나라도면 409 InspectionConfirmCancelBlocked — errors[].code 가 막힘 코드, lotNos 에 그 LOT 번호): GOODS_RECEIVED(자재 관리 LOT 이 취소되지 않은 입고에 있음) · DISPOSITION_STARTED(확정이 만든 부적합에 처분 판정이 있음) · CONCESSION_EXISTS(그 부적합에 특채가 있음) · LOT_STATUS_CHANGED(확정 뒤 자재 관리 LOT 에 이 검사 밖의 상태 이력이 있음) · INBOUND_LOT_FINALIZED(입하 LOT 이 최종 마감됨 — 맨 앞, lotNos 는 LOT 전부 · 피처 005 R-24). 효과(한 트랜잭션): 그 확정의 결과 CONFIRMED → DRAFT(재작업 재열기 앞 확정의 결과는 근거로 그대로 · R-15), 정상·불량 LOT → 검사 대기(C29 · 원천 INSPECTION_REQUEST, 보류 확정이던 LOT 은 그대로), 검사 대기 보류가 닫힌 LOT 에 다시 걸기, 확정이 만든 부적합 CANCELLED(closedAt), 요청 IN_PROGRESS·confirmCycle + 1·종합 판정·확정 시각·사람 비움(이전 내용은 변경 이력 CONFIRM_CANCELLED 의 summaryBefore 에, 사유는 reason), 4M 변경품은 그대로, 이미 보낸 알림은 되돌리지 않는다. 그 뒤 결과를 고치거나 더해 다시 확정한다. 판정 확정된 요청만 — 그 밖은 409 INVALID_STATE, 이전된 옛 요청·PQC·OQC 는 409 INVALID_STATE. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-13",
+    "description": "입하 LOT 검사(새 흐름)의 판정 확정을 되돌린다(R-13). 막힘(하나라도면 409 InspectionConfirmCancelBlocked — errors[].code 가 막힘 코드, lotNos 에 그 LOT 번호): GOODS_RECEIVED(자재 관리 LOT 이 취소되지 않은 입고에 있음) · DISPOSITION_STARTED(확정이 만든 부적합에 처분 판정이 있음) · CONCESSION_EXISTS(그 부적합에 특채가 있음) · LOT_STATUS_CHANGED(확정 뒤 자재 관리 LOT 에 이 검사 밖의 상태 이력이 있음) · INBOUND_LOT_FINALIZED(입하 LOT 이 최종 마감됨 — 맨 앞, lotNos 는 LOT 전부 · 피처 005 R-24). 효과(한 트랜잭션): 그 확정의 결과 CONFIRMED → DRAFT(재작업 재열기 앞 확정의 결과는 근거로 그대로 · R-15), 정상·불량 LOT → 검사 대기(C29 · 원천 INSPECTION_REQUEST, 보류 확정이던 LOT 은 그대로), 검사 대기 보류가 닫힌 LOT 에 다시 걸기, 확정이 만든 부적합 CANCELLED(closedAt), 요청 IN_PROGRESS·confirmCycle + 1·종합 판정·확정 시각·사람 비움(이전 내용은 변경 이력 CONFIRM_CANCELLED 의 summaryBefore 에, 사유는 reason), 4M 변경품은 그대로, 이미 보낸 알림은 되돌리지 않는다. 그 뒤 결과를 고치거나 더해 다시 확정한다. 판정 확정된 요청만 — 그 밖은 409 INVALID_STATE, 이전된 옛 요청·PQC·OQC 는 409 INVALID_STATE. 근거: 피처 005 자재 LOT 운영 구조 변경 §8 · omf-all-around#254 · R-13 ⚠ 공장간 이동 도착 검사(TRANSFER_ARRIVAL)는 확정을 취소할 수 없다 — 409 INVALID_STATE.",
     "parameters": [
      {
       "name": "inspectionRequestId",
@@ -7671,7 +7671,7 @@
      },
      "targetTypeCode": {
       "type": "string",
-      "description": "A-10 다형 참조 판별자 — 값이 «대상 리소스 이름»이고 짝 id 가 그 리소스의 식별자다. ⭐ 대응표는 «설계»가 정한다(A-10 규칙 1 · 2026-09-03 사용자 결정). 검사 대상 — INBOUND_LOT(IQC · 피처 005 입하 마감이 만든 요청 — 짝 id 는 입하 LOT id) · LOT(이전 데이터 IQC 입하 원천 LOT · OQC 제품 LOT) · 작업지시(WORK_ORDER · PQC) · 출하 지시(SHIPMENT_REQUEST · OQC). ⭐ W-04-03 §4 가 「다형 — 출하작업지시 · LOT」로, P-02-13 §4 가 작업지시를 적어 두었다. ⚠ 이 스키마는 lotId · workOrderId · productionResultId 를 «따로» 갖는다 — A-10 규칙 3 대로 둘이 같은 대상을 가리키면 FK 쪽을 쓰고, 다르면 이 판별자로 판정한다. ⭐ MANUAL — 관리웹 수동 등록(사용자 결정 2026-12-15). 짝 id 는 자기 의뢰 id 이고, 연결(공정·W/O·라인·LOT·공급사·출하작업지시)은 아래 칸에 싣는다.",
+      "description": "A-10 다형 참조 판별자 — 값이 «대상 리소스 이름»이고 짝 id 가 그 리소스의 식별자다. ⭐ 대응표는 «설계»가 정한다(A-10 규칙 1 · 2026-09-03 사용자 결정). 검사 대상 — INBOUND_LOT(IQC · 피처 005 입하 마감이 만든 요청 — 짝 id 는 입하 LOT id) · LOT(이전 데이터 IQC 입하 원천 LOT · OQC 제품 LOT) · 작업지시(WORK_ORDER · PQC) · 출하 지시(SHIPMENT_REQUEST · OQC). ⭐ W-04-03 §4 가 「다형 — 출하작업지시 · LOT」로, P-02-13 §4 가 작업지시를 적어 두었다. ⚠ 이 스키마는 lotId · workOrderId · productionResultId 를 «따로» 갖는다 — A-10 규칙 3 대로 둘이 같은 대상을 가리키면 FK 쪽을 쓰고, 다르면 이 판별자로 판정한다. ⭐ MANUAL — 관리웹 수동 등록(사용자 결정 2026-12-15). 짝 id 는 자기 의뢰 id 이고, 연결(공정·W/O·라인·LOT·공급사·출하작업지시)은 아래 칸에 싣는다. ⭐ TRANSFER_ARRIVAL — 공장간 이동 도착 검사(IQC · 사용자 결정 2026-12-25). 다른 공장에서 온 자재를 받는 공장이 도착 한 건의 품목마다 한 번 검사한다. 짝 id 는 재고 이동 전표 id(stockTransferId)이고 inboundLotId 는 없다 — 대상 LOT 은 그 도착으로 받은 자재 관리 LOT 이다(LOT 의 입하 LOT 은 보낸 공장의 원래 입하 그대로).",
       "example": "LOT",
       "x-code-key": "CD-INSPECTION-REQUEST-TARGET-TYPE",
       "enum": [
@@ -7679,7 +7679,8 @@
        "WORK_ORDER",
        "SHIPMENT_REQUEST",
        "INBOUND_LOT",
-       "MANUAL"
+       "MANUAL",
+       "TRANSFER_ARRIVAL"
       ]
      },
      "targetId": {
@@ -7895,7 +7896,16 @@
      },
      "lotOqcBlockedCode": {
       "type": "string",
-      "enum": ["NOT_PRODUCTION_LOT", "LOT_ALREADY_PICKED", "LOT_DEFECTIVE", "REWORK_NOT_DONE", "LOT_ON_HOLD", "PQC_PENDING", "NO_STOCK", "PLAN_NOT_FOUND"],
+      "enum": [
+       "NOT_PRODUCTION_LOT",
+       "LOT_ALREADY_PICKED",
+       "LOT_DEFECTIVE",
+       "REWORK_NOT_DONE",
+       "LOT_ON_HOLD",
+       "PQC_PENDING",
+       "NO_STOCK",
+       "PLAN_NOT_FOUND"
+      ],
       "description": "상세·생산 LOT OQC 의뢰만 — 지금 이 LOT 을 판정할 수 없는 이유. 값의 뜻은 LotOqcLookup.blockedCode 와 같다. 판정할 수 있으면 칸이 없다(omf-all-around#528).",
       "example": "LOT_DEFECTIVE"
      },

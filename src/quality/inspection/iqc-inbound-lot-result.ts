@@ -4,11 +4,11 @@ import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionRequestEventActor, recordInspectionRequestEvent } from './inspection-request-event';
 import type { InspectionResultWriteContext } from './inspection-result-write-input';
-import { INBOUND_LOT_TARGET } from './inspection-request-lots';
+import { TRANSFER_ARRIVAL_TARGET, bundleLotWhere } from './inspection-request-lots';
 import { IqcJudgedResult, reinspectionReasonRequired } from './iqc-overall-judgment';
 
 /**
- * 입하 LOT IQC 요청(새 흐름 · 피처 005 R-10)의 결과 쓰기 규칙. 분기 기준은 `target_type_code='INBOUND_LOT'` 하나다 —
+ * 묶음 IQC 요청(입하 LOT · 새 흐름 · 피처 005 R-10 / 공장간 이동 도착 검사)의 결과 쓰기 규칙. 분기 기준은 `isBundleIqcTarget` 하나다 —
  * 이전된 옛 요청(대상 LOT · `inbound_lot_id` 만 채움)은 회차 사슬·결과 단위 확정 그대로라 여기 오지 않는다(FR-051).
  * 결과는 회차가 아니라 순번(`inspection_round` = 최대 + 1, 지운 번호 재사용 없음)·`DRAFT` 로만 서고,
  * 자재 관리 LOT 매칭(`quality.inspection_result_lot`)을 갖는다.
@@ -55,9 +55,9 @@ export function assertRequestOpen(statusCode: string): void {
  * 재검사 가드에 넘길 LOT 상태 — 입하 LOT 의 자재 관리 LOT 중 불량이 하나라도 있으면 불량, 모두 검사 대기면 검사 대기,
  * 그 밖은 처음 만난 다른 상태. LOT 이 없으면 `undefined`(가드가 보지 않는다).
  */
-export async function inboundLotReinspectStatus(db: Db, inboundLotId: bigint | null): Promise<string | undefined> {
-  if (inboundLotId === null) return undefined;
-  const lots = await db.lot.findMany({ where: { inbound_lot_id: inboundLotId }, select: { status_code: true }, orderBy: { lot_id: 'asc' } });
+export async function inboundLotReinspectStatus(db: Db, lotWhere: Prisma.lotWhereInput | null): Promise<string | undefined> {
+  if (lotWhere === null) return undefined;
+  const lots = await db.lot.findMany({ where: lotWhere, select: { status_code: true }, orderBy: { lot_id: 'asc' } });
   const codes = lots.map((lot) => lot.status_code);
   if (codes.includes('DEFECTIVE')) return 'DEFECTIVE';
   return codes.find((code) => code !== 'INSPECTION_PENDING') ?? codes[0];
@@ -76,7 +76,6 @@ export async function nextResultSequence(db: Db, inspectionRequestId: bigint): P
 }
 
 export interface InboundLotWrite {
-  inboundLotId: bigint;
   confirmCycle: number;
   /** `undefined` = 매칭을 손대지 않는다(PUT 에서 칸 생략) · 배열 = 통째로 갈아 끼운다. */
   matchedLotIds: bigint[] | undefined;
@@ -85,7 +84,7 @@ export interface InboundLotWrite {
 /**
  * 매칭 칸 검증 — 입하 LOT 요청이 아니면 `matchedLotIds` 를 받지 않는다(400). 입하 LOT 요청이면 만들기는 칸 생략이 400, 고치기는
  * 생략하면 지금 매칭 유지, 빈 배열은 매칭 없는 임시 저장(#493 — 판정 확정이 막는다), LOT 은 그 입하 LOT 소속만, 한 결과에 같은 LOT 두 번은
- * 400(결과끼리 중복은 허용 · US3-3). 입하 LOT 요청이 아니면 `null`.
+ * 400(결과끼리 중복은 허용 · US3-3). 입하 LOT 요청이 아니면 `null`. 도착 검사도 같은 규칙이고 LOT 은 그 의뢰에 묶인 것만이다.
  */
 export async function prepareInboundLotWrite(
   db: Db,
@@ -95,15 +94,16 @@ export async function prepareInboundLotWrite(
 ): Promise<InboundLotWrite | null> {
   const request = await db.inspection_request.findUnique({
     where: { inspection_request_id: inspectionRequestId },
-    select: { target_type_code: true, inbound_lot_id: true, confirm_cycle: true },
+    select: { inspection_request_id: true, target_type_code: true, inbound_lot_id: true, confirm_cycle: true },
   });
-  if (request === null || request.target_type_code !== INBOUND_LOT_TARGET || request.inbound_lot_id === null) {
+  const lotWhere = request === null ? null : bundleLotWhere(request);
+  if (request === null || lotWhere === null) {
     if (matchedLotIds !== undefined) {
       throw one(field('matchedLotIds', ERROR_CODE.INVALID, '자재 관리 LOT 매칭은 입하 LOT 검사 결과에만 적습니다.'));
     }
     return null;
   }
-  const base = { inboundLotId: request.inbound_lot_id, confirmCycle: request.confirm_cycle };
+  const base = { confirmCycle: request.confirm_cycle };
   if (matchedLotIds === undefined && mode === 'update') return { ...base, matchedLotIds: undefined };
   if (matchedLotIds === undefined) {
     throw one(field('matchedLotIds', MATCHED_LOT_REQUIRED, '자재 관리 LOT를 1개 이상 고르세요.'));
@@ -114,9 +114,11 @@ export async function prepareInboundLotWrite(
   if (new Set(ids).size !== ids.length) {
     throw one(field('matchedLotIds', ERROR_CODE.INVALID, '한 결과에 같은 자재 관리 LOT 을 두 번 매칭할 수 없습니다.'));
   }
-  const owned = await db.lot.count({ where: { lot_id: { in: ids }, inbound_lot_id: request.inbound_lot_id } });
+  const owned = await db.lot.count({ where: { AND: [{ lot_id: { in: ids } }, lotWhere] } });
   if (owned !== ids.length) {
-    throw one(field('matchedLotIds', ERROR_CODE.INVALID, '이 입하 LOT 의 자재 관리 LOT 만 매칭할 수 있습니다.'));
+    // ⭐ 도착 검사는 같은 입하 LOT 의 LOT 이라도 이 도착으로 받은 것만이다 — 보낸 공장에 남은 LOT 을 판정하지 않는다.
+    throw one(field('matchedLotIds', ERROR_CODE.INVALID, request.target_type_code === TRANSFER_ARRIVAL_TARGET
+      ? '이 도착 검사의 자재 관리 LOT 만 매칭할 수 있습니다.' : '이 입하 LOT 의 자재 관리 LOT 만 매칭할 수 있습니다.'));
   }
   return { ...base, matchedLotIds: ids };
 }
