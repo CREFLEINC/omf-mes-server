@@ -803,8 +803,8 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       .body.items as { item: { itemId: number }; unprintedCount: number; printedCount: number }[];
     expect(pairs.find((pair) => pair.item.itemId === Number(ids.itemR))).toMatchObject({ unprintedCount: 1, printedCount: 1 });
     const [line] = ((await popGet(LINES).query({ plantId: Number(ids.plant), purchaseOrderId: Number(order.orderId) }).expect(200))
-      .body as { items: { unprintedCount: number; printedCount: number }[] }).items;
-    expect(line).toMatchObject({ unprintedCount: 1, printedCount: 1 });
+      .body as { items: { unprintedCount: number; printedCount: number; printableQty: number }[] }).items;
+    expect(line).toMatchObject({ unprintedCount: 1, printedCount: 1, printableQty: 100 });
     const waiting = (await request(app.getHttpServer()).get('/api/logistics/waiting-material-lots').set('Cookie', cookie)
       .query({ plantId: Number(ids.plant), supplierId: Number(ids.supplier) }).expect(200)).body.items as { itemId: number; unprintedCount: number }[];
     expect(waiting.find((group) => group.itemId === Number(ids.itemR))).toMatchObject({ unprintedCount: 1 });
