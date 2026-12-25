@@ -2,8 +2,9 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
-import { LotHoldService, LotQualityStatusService, Tx, assertMaterialLotsUsable } from '../../core/lot';
+import { LotHoldService, LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, Tx, assertMaterialLotsUsable } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { releaseInspectionHoldsWithin } from '../disposition/disposition-hold-release';
@@ -73,7 +74,7 @@ export class ConcessionWriteService {
         status_code: true, return_stock_transfer_id: true,
         nonconformance_lot: {
           orderBy: { lot_id: 'asc' },
-          select: { lot_id: true, uom_id: true, affected_qty: true, lot: { select: { lot_no: true, lot_type_code: true, lifecycle_status_code: true } } },
+          select: { lot_id: true, uom_id: true, affected_qty: true, lot: { select: { lot_no: true, lot_type_code: true, lifecycle_status_code: true, source_type_code: true } } },
         },
       },
     });
@@ -100,6 +101,10 @@ export class ConcessionWriteService {
       const { affectedQty, decidedQty, decisionCount } = await quantitiesOf(tx, ncId);
       const remaining = affectedQty.minus(decidedQty);
       if (!new Prisma.Decimal(body.approvedQty).equals(remaining)) {
+        // 화면을 연 뒤 POP 이 불량을 더하거나 판정을 취소했다(사용자 결정 2026-12-26) — 처분 저장과 같은 409 라야 화면이 다시 불러온다. 이 요청은 판 번호를 받지 않는다.
+        if (targets.some((row) => row.lot.source_type_code === OQC_REMOVAL_SPLIT_SOURCE)) {
+          assertUpdated(0, 'user', { code: 'VERSION_CONFLICT', currentVersion: String(locked.version_no) });
+        }
         throw badRequest([field('approvedQty', ERROR_CODE.INVALID, `특채 수량은 남은 수량(${remaining.toString()})과 같아야 합니다 — 일부 특채는 지원하지 않습니다.`)]);
       }
       const qtys = rowQtys(targets, remaining);
@@ -171,7 +176,7 @@ export class ConcessionWriteService {
 
 type NonconformanceLotRow = {
   lot_id: bigint; uom_id: bigint; affected_qty: Prisma.Decimal;
-  lot: { lot_no: string; lot_type_code: string; lifecycle_status_code: string | null };
+  lot: { lot_no: string; lot_type_code: string; lifecycle_status_code: string | null; source_type_code: string };
 };
 
 /** 특채할 LOT — `lotId` 를 비우면 부적합 LOT 전부, 주면 LOT 이 하나인 부적합의 그 LOT. */
@@ -212,9 +217,9 @@ function assertCreateShape(body: ConcessionCreate): void {
   if (errors.length > 0) throw badRequest(errors);
 }
 
-async function lockNonconformance(tx: Tx, id: bigint): Promise<{ status_code: string }> {
-  const rows = await tx.$queryRaw<{ status_code: string }[]>`
-    SELECT status_code FROM quality.nonconformance WHERE nonconformance_id = ${id} FOR UPDATE`;
+async function lockNonconformance(tx: Tx, id: bigint): Promise<{ status_code: string; version_no: number }> {
+  const rows = await tx.$queryRaw<{ status_code: string; version_no: number }[]>`
+    SELECT status_code, version_no FROM quality.nonconformance WHERE nonconformance_id = ${id} FOR UPDATE`;
   if (rows.length === 0) throw new NotFoundException('없는 부적합입니다.');
   return rows[0];
 }
