@@ -223,10 +223,15 @@ describe('생산에 모자란 자재 (e2e)', () => {
           receiving_date: now, open_since_date: now, received_closed_at: inbound === 'RECEIVED' ? now : null, erp_send_mode_code: 'ON_FINALIZE',
           inbound_receipt_line_id: line.inbound_receipt_line_id },
       });
-      return (await prisma.lot.create({
+      const { lot_id: lotId } = await prisma.lot.create({
         data: { lot_no: `${PREFIX}-R${seq}`, item_id: fx.items[item], lot_type_code: 'MATERIAL', plant_id: plantId, initial_qty: qty, uom_id: fx.ids.uom,
           source_type_code: 'INBOUND_RECEIPT_LINE', source_id: line.inbound_receipt_line_id, inbound_lot_id: inboundLot.inbound_lot_id, status_code: status },
-      })).lot_id;
+      });
+      // 검사 대상을 받으면 코어가 수입검사 대기 보류를 건다(`inbound-lot-register.ts`).
+      if (status === 'INSPECTION_PENDING') {
+        await prisma.lot_hold.create({ data: { lot_id: lotId, reason_code: 'INCOMING_INSPECTION_WAIT', status_code: 'HELD', held_by: fx.ids.user, held_at: now } });
+      }
+      return lotId;
     }
 
     async function clearReceived(): Promise<void> {
