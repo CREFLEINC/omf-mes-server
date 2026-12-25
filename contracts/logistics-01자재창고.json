@@ -9196,7 +9196,7 @@
      "logistics"
     ],
     "summary": "도착 확정",
-    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) 이동 중에 생산 LOT OQC 가 불합격 · 보류가 돼도 도착 확정은 받는다 — 그 뒤에는 불량창고 · 재작업창고로만 옮긴다(사용자 결정 2026-12-24). ⭐ 공장간 이동(StockTransfer.interPlant)은 줄마다 전부 받거나 받지 않는다 — receivedQty 는 0 또는 반출 수량(아니면 400 INVALID lines[i].receivedQty). 받은 LOT 은 도착 확정과 함께 소속 공장이 받는 공장으로 바뀐다(같은 LOT · 같은 라벨 · 사용자 결정 2026-12-24). 그 사이 받는 공장에 같은 번호의 LOT 이 생겼으면 409 LOT_NO_TAKEN. 안 받은 LOT 은 보낸 공장 소속 그대로 이동 중에 남아 differences:resolve 로 처리한다. ⭐ 단말(PDA)은 도착 창고가 단말 공장인 이동만 받는다. 다른 공장에서 온 이동은 창고가 지정된 단말이면 자기 창고로 온 것만 받는다(아니면 401 PERMISSION_DENIED).",
+    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) 이동 중에 생산 LOT OQC 가 불합격 · 보류가 돼도 도착 확정은 받는다 — 그 뒤에는 불량창고 · 재작업창고로만 옮긴다(사용자 결정 2026-12-24). ⭐ 공장간 이동(StockTransfer.interPlant)은 줄마다 전부 받거나 받지 않는다 — receivedQty 는 0 또는 반출 수량(아니면 400 INVALID lines[i].receivedQty). 받은 LOT 은 도착 확정과 함께 소속 공장이 받는 공장으로 바뀐다(같은 LOT · 같은 라벨 · 사용자 결정 2026-12-24). 그 사이 받는 공장에 같은 번호의 LOT 이 생겼으면 409 LOT_NO_TAKEN. 안 받은 LOT 은 보낸 공장 소속 그대로 이동 중에 남아 differences:resolve 로 처리한다. ⭐ 단말(PDA)은 도착 창고가 단말 공장인 이동만 받는다. 다른 공장에서 온 이동은 창고가 지정된 단말이면 자기 창고로 온 것만 받는다(아니면 401 PERMISSION_DENIED). ⭐ 다른 공장에서 온 자재는 받는 공장이 다시 수입검사한다(사용자 결정 2026-12-25) — 받은 품목 가운데 수입검사 대상(입하와 같은 규칙: 품목이 검사 대상이고 그날의 IQC 기준이 기본 생략이 아님)마다 검사 의뢰가 하나 서고(응답 inspectionRequests), 그 LOT 은 도착 창고에 재고가 들어온 채로 검사 대기 · 수입검사 대기 보류가 된다(피킹 · 출고 · 투입 불가). 판정 확정은 POST /quality/inspection-requests/{inspectionRequestId}:confirm. 검사 대상이 아닌 품목은 의뢰 없이 바로 쓴다. LOT 의 입하 LOT(원래 공급사 입하)은 바뀌지 않는다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -32287,6 +32287,13 @@
       "items": {
        "$ref": "#/components/schemas/StockTransferLine"
       }
+     },
+     "inspectionRequests": {
+      "type": "array",
+      "description": "공장간 이동(StockTransfer.interPlant)의 도착 확정 응답에만 실린다 — 이 도착으로 선 수입검사 의뢰(품목마다 하나). 검사가 필요 없는 품목뿐이면 빈 배열, 같은 공장 이동 · 조회 응답에는 칸이 없다.",
+      "items": {
+       "$ref": "#/components/schemas/StockTransferArrivalInspection"
+      }
      }
     }
    },
@@ -42004,6 +42011,33 @@
        "string",
        "null"
       ]
+     }
+    }
+   },
+   "StockTransferArrivalInspection": {
+    "type": "object",
+    "required": [
+     "inspectionRequestId",
+     "inspectionRequestNo",
+     "itemId",
+     "lotCount"
+    ],
+    "description": "공장간 이동 도착 검사 의뢰(InspectionRequest.targetTypeCode = TRANSFER_ARRIVAL) 하나.",
+    "properties": {
+     "inspectionRequestId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "inspectionRequestNo": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "이 의뢰에 묶인 자재 관리 LOT 수"
      }
     }
    },

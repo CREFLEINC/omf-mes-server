@@ -12,6 +12,7 @@ import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from './stock-transfer-view';
+import { ArrivalInspectionPlan, ArrivalInspectionView, TransferArrivalIqcService } from './transfer-arrival-iqc';
 import { TransferArriveOrigin, postTransferArrive } from './transfer-posting';
 
 /**
@@ -62,6 +63,7 @@ export class TransferArriveService {
     private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
+    private readonly arrivalIqc: TransferArrivalIqcService,
   ) {}
 
   async arrive(
@@ -71,7 +73,9 @@ export class TransferArriveService {
     if (body.lines.length === 0) {
       throw one(field('lines', ERROR_CODE.LINE_REQUIRED, '도착 라인이 1건 이상이어야 합니다.'));
     }
-    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context));
+    // 도착 검사 의뢰 번호는 트랜잭션 «밖»에서 받는다(P-41). 같은 공장 이동이면 빈 목록이다.
+    const inspections = await this.arrivalIqc.plan(stockTransferId, body);
+    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context, inspections));
   }
 
   /**
@@ -80,7 +84,7 @@ export class TransferArriveService {
    */
   private async commit(
     tx: Prisma.TransactionClient, stockTransferId: number, body: StockTransferArrive,
-    context: ArriveContext,
+    context: ArriveContext, inspections: ArrivalInspectionPlan[],
   ): Promise<StockTransferDetail> {
     const locked = await lockTransfer(tx, stockTransferId);
     if (context.version !== undefined && locked.version_no !== context.version) {
@@ -131,6 +135,22 @@ export class TransferArriveService {
       actorUserId,
     );
 
+    // ⭐ 다른 공장에서 온 자재는 받는 공장이 다시 수입검사한다 — 검사가 필요한 품목의 LOT 은 재고가 들어온 채로 검사 대기로 묶인다.
+    //    LOT 은 위에서 공장을 옮기며 이미 잠갔다(잔액 뒤에 새로 잡는 잠금이 없다).
+    let inspectionRequests: ArrivalInspectionView[] | undefined;
+    if (ends.interPlant) {
+      const fromPlant = await tx.plant.findUniqueOrThrow({ where: { plant_id: ends.fromPlantId }, select: { plant_name: true } });
+      inspectionRequests = await this.arrivalIqc.openWithin(tx, {
+        plans: inspections, stockTransferId: locked.stock_transfer_id, stockTransferNo: locked.stock_transfer_no,
+        toPlantId: ends.toPlantId, fromPlantName: fromPlant.plant_name, at: new Date(body.occurredAt),
+        actor: context.actor ?? { appUserId: context.appUserId as number },
+        arrived: moving.map((item) => {
+          const row = known.get(item.stockTransferLineId) as ArriveRow;
+          return { itemId: row.item_id, lotId: row.lot_id, uomId: row.uom_id, qty: new Prisma.Decimal(item.receivedQty) };
+        }),
+      });
+    }
+
     let posted = 0;
     for (const item of body.lines) {
       await tx.stock_transfer_line.update({
@@ -175,7 +195,10 @@ export class TransferArriveService {
       where: { stock_transfer_id: locked.stock_transfer_id }, orderBy: { line_no: 'asc' },
     });
     // ⛔ ETag 를 안 내린다 — 계약 200 에 응답 헤더 선언이 0건이다.
-    return { stockTransfer: stockTransferView(header, ends.interPlant), lines: lines.map(stockTransferLineView) };
+    return {
+      stockTransfer: stockTransferView(header, ends.interPlant), lines: lines.map(stockTransferLineView),
+      ...(inspectionRequests === undefined ? {} : { inspectionRequests }),
+    };
   }
 }
 
