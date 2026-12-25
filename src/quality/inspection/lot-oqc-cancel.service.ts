@@ -2,19 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
-import { DocumentIssueWriteService } from '../../app/document-issue/document-issue-write.service';
 import { ConflictException } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { LotQualityStatusService } from '../../core/lot';
+import { LotQualityStatusService, reverseLotExchangeWithin } from '../../core/lot';
 import { removeResultDefectsWithin } from './inspection-rejection-defects';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { CONFIRMED } from './inspection-rules';
 import { resultSummaryWithin } from './iqc-inbound-lot-result';
-import { lockLotOqcRemovalWithin, undoLotOqcRemovalWithin } from './lot-oqc-cancel-removal';
+import { lockLotOqcRemovalWithin } from './lot-oqc-cancel-removal';
 import { LOT_OQC_CANCEL_BLOCKED_MESSAGE, lotOqcCancelBlocked } from './lot-oqc-cancel-rules';
-import { LotOqcLabelView } from './lot-oqc-labels';
 import { RETEST_ACTION } from './lot-oqc-retest';
 import { OQC } from './oqc-lot-result';
 
@@ -30,8 +28,8 @@ export interface LotOqcCancelView {
   cancelledAt: string;
   /** 없어진 불량 LOT — 뺀 적이 없는 판정이면 null. */
   voidedLot: { lotId: number; lotNo: string } | null;
-  /** 수량이 되돌아가 다시 뽑을 라벨. */
-  labels: LotOqcLabelView[];
+  /** 라벨을 새로 뽑지 않는다 — 늘 빈 배열이다(사용자 결정 2026-12-26). */
+  labels: never[];
 }
 
 const RESULT_SOURCE = 'INSPECTION_RESULT';
@@ -56,7 +54,6 @@ export class LotOqcCancelService {
     private readonly states: DocumentStateService,
     private readonly lots: LotQualityStatusService,
     private readonly posting: InventoryPostingService,
-    private readonly issues: DocumentIssueWriteService,
   ) {}
 
   /** 판정이 단말 공장의 것인지는 단말 품질 쓰기 범위가 이미 봤다. */
@@ -86,7 +83,11 @@ export class LotOqcCancelService {
       },
     });
     await this.restoreRequest(tx, result, at);
-    const labels = removal === null ? [] : await undoLotOqcRemovalWithin(tx, { posting: this.posting, issues: this.issues }, removal, { resultId, at, actor });
+    if (removal !== null) {
+      await reverseLotExchangeWithin(tx, this.posting, {
+        defectLotId: removal.defect_lot_id, occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId,
+      });
+    }
     const lotStatusCode = await this.restoreLot(tx, lotId, resultId, actor.workerId, at);
     const cancelledNonconformanceNo = await this.cancelNonconformance(tx, removal?.defect_lot_id ?? lotId, resultId, at);
     await this.reopenRetested(tx, lotId, result.confirmed_at as Date, at);
@@ -99,7 +100,7 @@ export class LotOqcCancelService {
     return {
       inspectionResultId: Number(resultId), lotId: Number(lotId), lotNo: result.inspection_request.lot?.lot_no as string,
       lotStatusCode, cancelledNonconformanceNo, cancelledAt: at.toISOString(),
-      voidedLot: removal === null ? null : { lotId: Number(removal.defect_lot_id), lotNo: removal.defect_lot.lot_no }, labels,
+      voidedLot: removal === null ? null : { lotId: Number(removal.defect_lot_id), lotNo: removal.defect_lot.lot_no }, labels: [],
     };
   }
 

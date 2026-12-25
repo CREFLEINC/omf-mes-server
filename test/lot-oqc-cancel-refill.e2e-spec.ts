@@ -1,4 +1,4 @@
-/** 불량을 빼거나 채운 OQC 합격의 취소(POP P-04-11 · 사용자 결정 2026-12-25) — 재고 · 불량 LOT · 라벨 · 막는 경우. */
+/** 불량을 빼거나 채운 OQC 합격의 취소(POP P-04-11 · 사용자 결정 2026-12-25) — 재고 · 불량 LOT · 막는 경우. */
 import { randomUUID } from 'node:crypto';
 
 import { acceptLotOqc } from './support/accepted-lot-oqc';
@@ -37,9 +37,8 @@ describe('불량을 빼고 채운 OQC 합격의 취소 (e2e)', () => {
   const qtyOf = async (...lots: Lot[]) => Promise.all(lots.map(async ({ lotId }) =>
     Number((await x.prisma.inventory_balance.aggregate({ where: { lot_id: BigInt(lotId) }, _sum: { on_hand_qty: true } }))._sum.on_hand_qty)));
   const lotRow = ({ lotId }: Lot) => x.prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } });
-  const labels = (body: { labels: { lotId: number; qty: number }[] }) => body.labels.map((label) => [label.lotId, label.qty]);
 
-  it('취소하면 재고는 빼기 전으로, 불량 LOT 은 폐번으로, 부적합은 취소로 돌아가고 수량이 바뀐 LOT 의 라벨을 다시 뽑는다', async () => {
+  it('취소하면 재고는 빼기 전으로, 불량 LOT 은 폐번으로, 부적합은 취소로 돌아간다', async () => {
     const [lot, one, two] = [await x.makeLot(), await donor(), await donor()];
     const made = await remove(lot, 5, [[one, 1], [two, 2]]);
     expect(await qtyOf(lot, made.defectLot, one, two)).toEqual([23, 5, 24, 23]);
@@ -53,7 +52,6 @@ describe('불량을 빼고 채운 OQC 합격의 취소 (e2e)', () => {
     });
     expect(await qtyOf(lot, made.defectLot, one, two)).toEqual([25, 0, 25, 25]);
     expect((await lotRow(made.defectLot)).lifecycle_status_code).toBe('VOIDED');
-    expect(labels(body)).toEqual([[one.lotId, 25], [two.lotId, 25], [lot.lotId, 25]]);
     expect(await x.prisma.defect_record.count({ where: { inspection_result_id: BigInt(made.inspectionResultId) } })).toBe(0);
     const ledger = await x.prisma.inventory_transaction.findMany({ where: { source_document_type_code: 'INSPECTION_RESULT', source_document_id: BigInt(made.inspectionResultId) } });
     expect(ledger.map((row) => row.business_date.toISOString().slice(0, 10))).toEqual(['2026-12-24', '2026-12-24']);
@@ -62,7 +60,8 @@ describe('불량을 빼고 채운 OQC 합격의 취소 (e2e)', () => {
 
     const again = await remove(lot, 5, [[one, 5]]);
     expect(await qtyOf(lot, one)).toEqual([25, 20]);
-    expect(labels((await cancel(again.inspectionResultId).expect(200)).body)).toEqual([[one.lotId, 25]]);
+    await cancel(again.inspectionResultId).expect(200);
+    expect(await qtyOf(lot, one)).toEqual([25, 25]);
   });
 
   it('제품을 준 LOT 의 판정은 받은 LOT 의 판정을 취소한 다음에 취소한다 — 받은 LOT 을 알려 준다', async () => {
@@ -83,16 +82,16 @@ describe('불량을 빼고 채운 OQC 합격의 취소 (e2e)', () => {
     await remove(b, 3, [[giver, 3]]);
     await cancel(first.inspectionResultId).expect(200);
     expect(await qtyOf(giver)).toEqual([22]);
-    expect((await cancel(held.inspectionResultId).expect(200)).body).toMatchObject({ lotStatusCode: 'NORMAL', voidedLot: null, labels: [] });
+    expect((await cancel(held.inspectionResultId).expect(200)).body).toMatchObject({ lotStatusCode: 'NORMAL', voidedLot: null });
   });
 
-  it('재작업 뒤 다시 합격하면서 덜 채운 판정도 취소한다 — LOT 은 불량으로 돌아가고 라벨은 원래 수량이다', async () => {
+  it('재작업 뒤 다시 합격하면서 덜 채운 판정도 취소한다 — LOT 은 불량으로 돌아간다', async () => {
     const lot = await x.makeLot();
     await x.judge(lot.lotId, 'REJECTED');
     await x.prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(lot.lotId) }, data: { warehouse_id: x.f.ids.rework, location_id: x.f.ids.locRework } });
     const made = await remove(lot, 2, []);
     const { body } = await cancel(made.inspectionResultId).expect(200);
-    expect([body.lotStatusCode, labels(body)]).toEqual(['DEFECTIVE', [[lot.lotId, 25]]]);
+    expect([body.lotStatusCode, await qtyOf(lot)]).toEqual(['DEFECTIVE', [25]]);
   });
 
   type Made = { lot: Lot; giver: Lot; defect: Lot & { nonconformanceNo: string } };
