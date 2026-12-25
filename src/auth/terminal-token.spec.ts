@@ -15,7 +15,7 @@ function prismaOf(row: { is_active: boolean; token_version: number; token_issued
   return {
     terminal: {
       findUnique: () => Promise.resolve(row === null ? null
-        : { terminal_id: BigInt(TERMINAL_ID), terminal_code: 'POP-ASM-001', plant_id: 3n, token_issued_at: null, ...row }),
+        : { terminal_id: BigInt(TERMINAL_ID), terminal_code: 'POP-ASM-001', plant_id: 3n, token_issued_at: null, terminal_extra_warehouse: [], ...row }),
     },
     plant: { findUnique: () => Promise.resolve({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
   } as unknown as PrismaService;

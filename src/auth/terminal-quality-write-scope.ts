@@ -122,7 +122,7 @@ async function assertWarehouseHold(
     where: { lot_id: { in: lotIds }, warehouse_id: warehouseId, on_hand_qty: { gt: 0 }, inventory_status_code: { not: IN_TRANSIT } },
     distinct: ['lot_id'], select: { lot_id: true },
   });
-  if (stocked.length !== lotIds.length) throw denied('이 기기에 지정된 창고에 있는 자재만 보류할 수 있습니다.');
+  if (stocked.length !== lotIds.length) throw denied('지금 작업 창고에 있는 자재만 보류할 수 있습니다.');
 }
 
 /** POP 자재 불량 본문에서 받지 않는 칸 — 서버가 LOT 의 투입 기록에서 채운다. */
