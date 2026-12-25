@@ -34,15 +34,18 @@ const VERSION_CONFLICT = 'VERSION_CONFLICT';
 export interface ImpactedWorkOrder {
   work_order_id: bigint;
   closed_at: Date | null;
+  planned_start_at: Date | null;
+  planned_end_at: Date | null;
 }
 
 /**
- * 본문 400 — **다섯 갈래**다. 넷은 계약 description(ⓐ 강행인데 조정을 실었다 ⓑ 이 ERP W/O 의 영향
- * MES W/O 가 아니다 ⓒ 같은 `workOrderId` 가 두 번 ⓓ 고칠 칸을 하나도 안 담았다)이고, 다섯째는 컬럼
+ * 본문 400 — 다섯은 계약 description(ⓐ 강행인데 조정을 실었다 ⓑ 이 ERP W/O 의 영향
+ * MES W/O 가 아니다 ⓒ 같은 `workOrderId` 가 두 번 ⓓ 고칠 칸을 하나도 안 담았다 ⓔ 종료가 시작보다 앞선다)이고, 강행 사유는 컬럼
  * 주석 `production.production_order_acknowledgement.reason` 이 준다 — 「강행이면 필요하다 — 값에
  * 따라 갈리는 규칙이라 CHECK 가 아니라 서버가 건다」.
- * 여섯째 자리(마감 W/O)만 코드가 `STATE_LOCKED` 다 — 계약은 침묵하나 아래 `markMismatch` 의
+ * 마감 W/O 만 코드가 `STATE_LOCKED` 다 — 계약은 침묵하나 아래 `markMismatch` 의
  * 트리거 이유가 조정에도 그대로 걸린다. 선례 `material-issue-request.service.ts:155`.
+ * 시각은 보낸 값과 저장된 값을 합쳐 본다 — 하나만 옮겨도 시작과 종료가 뒤집힐 수 있고, 그대로 넣으면 DB 제약이 500 을 낸다.
  */
 export function acknowledgeBodyErrors(body: ProductionOrderAcknowledge, impacted: readonly ImpactedWorkOrder[]): ErrorItem[] {
   const errors: ErrorItem[] = [];
@@ -51,20 +54,30 @@ export function acknowledgeBodyErrors(body: ProductionOrderAcknowledge, impacted
     if (adjustments.length > 0) errors.push(field('workOrderAdjustments', ERROR_CODE.INVALID, '강행은 MES W/O 조정을 함께 보내지 않습니다.'));
     if ((body.reason ?? '').trim() === '') errors.push(field('reason', ERROR_CODE.REQUIRED, '강행이면 사유가 필요합니다.'));
   }
-  const closedOf = new Map(impacted.map((row) => [Number(row.work_order_id), row.closed_at !== null]));
+  const impactedOf = new Map(impacted.map((row) => [Number(row.work_order_id), row]));
   const seen = new Set<number>();
   for (const [index, adjustment] of adjustments.entries()) {
     const at = `workOrderAdjustments[${index}]`;
-    const closed = closedOf.get(adjustment.workOrderId);
-    if (closed === undefined) errors.push(field(`${at}.workOrderId`, ERROR_CODE.INVALID, '이 ERP W/O 의 영향 MES W/O 가 아닙니다.'));
-    else if (closed) errors.push(field(`${at}.workOrderId`, ERROR_CODE.STATE_LOCKED, '마감된 MES W/O 입니다.'));
+    const target = impactedOf.get(adjustment.workOrderId);
+    if (target === undefined) errors.push(field(`${at}.workOrderId`, ERROR_CODE.INVALID, '이 ERP W/O 의 영향 MES W/O 가 아닙니다.'));
+    else if (target.closed_at !== null) errors.push(field(`${at}.workOrderId`, ERROR_CODE.STATE_LOCKED, '마감된 MES W/O 입니다.'));
     if (seen.has(adjustment.workOrderId)) errors.push(field(`${at}.workOrderId`, ERROR_CODE.UNIQUE_VIOLATION, '같은 MES W/O 가 두 번 왔습니다.'));
     seen.add(adjustment.workOrderId);
     if (adjustment.orderQty === undefined && adjustment.plannedStartAt === undefined && adjustment.plannedEndAt === undefined) {
       errors.push(field(at, ERROR_CODE.REQUIRED, 'orderQty·plannedStartAt·plannedEndAt 중 하나는 있어야 합니다.'));
     }
+    if (target !== undefined && plansBackwards(adjustment, target)) {
+      errors.push(field(`${at}.plannedEndAt`, ERROR_CODE.INVALID, '계획 종료가 계획 시작보다 앞설 수 없습니다.'));
+    }
   }
   return errors;
+}
+
+function plansBackwards({ plannedStartAt, plannedEndAt }: WorkOrderAdjustment, stored: ImpactedWorkOrder): boolean {
+  if (plannedStartAt === undefined && plannedEndAt === undefined) return false;
+  const start = plannedStartAt === undefined ? stored.planned_start_at : new Date(plannedStartAt);
+  const end = plannedEndAt === undefined ? stored.planned_end_at : new Date(plannedEndAt);
+  return start !== null && end !== null && end < start;
 }
 
 /**
@@ -95,7 +108,7 @@ export class AcknowledgeService {
 
     const impacted = await tx.work_order.findMany({
       where: { production_plan: { production_order_id: BigInt(orderId) } },
-      select: { work_order_id: true, closed_at: true },
+      select: { work_order_id: true, closed_at: true, planned_start_at: true, planned_end_at: true },
     });
     // 400 검사가 전부 트랜잭션 «안»이다 — 영향 W/O 판정이 DB 를 읽는다.
     const errors = acknowledgeBodyErrors(body, impacted);
