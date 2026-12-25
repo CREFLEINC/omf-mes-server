@@ -8500,7 +8500,7 @@
      "logistics"
     ],
     "summary": "생산창고 입고 확정",
-    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 이동 중으로 보낸 출고(응답 stockPosted=true)면 받은 양을 이동 중에서 빼서 도착 위치의 생산 창고 재고로 세운다 — 덜 받은 양은 이동 중에 남는다. 이동 중 수량보다 많이 받으면 400 NEGATIVE_BALANCE. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 이동 중으로 보낸 출고(응답 stockPosted=true)면 받은 양을 이동 중에서 빼서 도착 위치의 생산 창고 재고로 세운다 — 덜 받은 양은 이동 중에 남고, 남은 양을 다시 받을 수 있다(받을 때마다 수령 전표가 하나씩 선다 · 사용자 결정 2026-12-25). 남은 양 = 보낸 − 받은(취소한 수령 뺌) − 되돌림·분실 처리(결재 대기 포함). 남은 양이 없으면 400 STATE_LOCKED. 이동 중 재고를 쓰기 전 확정한 출고는 한 번만 받는다. 이동 중 수량보다 많이 받으면 400 NEGATIVE_BALANCE. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -13429,7 +13429,7 @@
      "logistics"
     ],
     "summary": "창고 보충 출고 웹 개별 수령",
-    "description": "W-02-12 도착 대기의 「하나씩 받기」. 생산창고 입고(POST /shopfloor-receipts)와 같은 서비스 함수로 확정한다 — 출고당 한 번, 전 라인 필수, 0 ≤ 받은 ≤ 출고, 차이면 사유. 도착 위치는 출고 도착 위치를 서버가 채운다. 창고 보충 출고가 아니면 400 INVALID, 이미 수령이면 409 ALREADY_RECEIVED. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "W-02-12 도착 대기의 「하나씩 받기」. 생산창고 입고(POST /shopfloor-receipts)와 같은 서비스 함수로 확정한다 — 덜 받은 출고의 나머지도 받는다. 남은 양이 있는 라인 전건 필수, 0 ≤ 받은 ≤ 남은 양, 차이면 사유. 도착 위치는 출고 도착 위치를 서버가 채운다. 창고 보충 출고가 아니면 400 INVALID, 남은 양이 없으면 409 ALREADY_RECEIVED. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -13492,7 +13492,7 @@
       }
      },
      "409": {
-      "description": "ALREADY_RECEIVED — 이미 수령한 출고",
+      "description": "ALREADY_RECEIVED — 남은 양이 없는 출고(이미 다 받았거나 되돌림·분실로 처리함)",
       "content": {
        "application/json": {
         "schema": {
@@ -13510,7 +13510,7 @@
      "logistics"
     ],
     "summary": "창고 보충 출고 일괄 수령",
-    "description": "창고 보충 출고만. 건마다 따로 확정한다(한 건이 실패해도 나머지는 확정). 줄마다 받은 수량 = 출고 수량. 결과: RECEIVED · ALREADY_RECEIVED(먼저 수령됨) · FAILED(message — 창고 보충 출고가 아님 등). 상한 100건. 권한 W-02-12. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "창고 보충 출고만. 건마다 따로 확정한다(한 건이 실패해도 나머지는 확정). 줄마다 받은 수량 = 남은 양(되돌림·분실로 처리한 양은 뺀다). 결과: RECEIVED · ALREADY_RECEIVED(먼저 수령됨 — 덜 받은 출고도 여기다. 나머지는 하나씩 받는다) · FAILED(message — 창고 보충 출고가 아님 등). 상한 100건. 권한 W-02-12. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -19765,7 +19765,7 @@
      "logistics"
     ],
     "summary": "생산창고 입고(수령) 취소",
-    "description": "받은 양을 다시 이동 중(IN_TRANSIT)으로 돌린다. 출고는 다시 수령할 수 있게 된다. 받은 LOT 이 수령 뒤 쓰였거나(투입·출고·이관) 다른 위치로 옮겨졌거나 조정·실사로 바뀌었으면 409 STATE_LOCKED — 메시지에 LOT 번호를 싣는다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)의 수령은 재고를 옮기지 않았으므로 전표만 취소한다. 이미 취소한 수령은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. ERP 하루 합산에 아직 안 들어간 수령은 합계에서 빠지고, 이미 보낸 수령은 다음 회차에 취소 행으로 나간다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "이 수령이 받은 양만 다시 이동 중(IN_TRANSIT)으로 돌린다 — 같은 출고의 다른 수령은 그대로다. 그 양은 다시 수령할 수 있게 된다. 받은 LOT 이 수령 뒤 쓰였거나(투입·출고·이관) 다른 위치로 옮겨졌거나 조정·실사로 바뀌었으면 409 STATE_LOCKED — 메시지에 LOT 번호를 싣는다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)의 수령은 재고를 옮기지 않았으므로 전표만 취소한다. 이미 취소한 수령은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. ERP 하루 합산에 아직 안 들어간 수령은 합계에서 빠지고, 이미 보낸 수령은 다음 회차에 취소 행으로 나간다. 권한 W-02-12. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23647,6 +23647,20 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "receivedQty": {
+      "type": "number",
+      "minimum": 0,
+      "readOnly": true,
+      "example": 90,
+      "description": "생산창고 입고가 지금까지 받은 양의 합(취소한 수령 뺌). 상세(GET …/{goodsIssueId})·라인 조회(GET …/{goodsIssueId}/lines)에만 싣는다"
+     },
+     "remainingQty": {
+      "type": "number",
+      "minimum": 0,
+      "readOnly": true,
+      "example": 10,
+      "description": "생산창고 입고로 더 받을 수 있는 양 = 출고 − 받은 − 되돌림·분실 처리(결재 대기 포함). 수령 본문의 issuedQty 에 그대로 보낸다. 생산 창고로 간 출고에만 뜻이 있다. 상세·라인 조회에만 싣는다. 근거: 덜 받은 출고의 나머지 수령(사용자 결정 2026-12-25)"
      }
     }
    },
@@ -31371,7 +31385,7 @@
      "cancelledByName",
      "cancelReason"
     ],
-    "description": "생산창고 입고. 근거: M-01-09 자재 창고 → 생산 창고 보충 출고는 모든 공장에서 이동 중으로 가고(사용자 결정 2026-12-21 · 늘 켜짐), 받은 양만 이동 중에서 생산 창고 재고로 옮긴다. 덜 받은 양은 이동 중에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다. 상태는 등록(REGISTERED) · 취소완료(CANCELLED). 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "생산창고 입고. 근거: M-01-09 자재 창고 → 생산 창고 보충 출고는 모든 공장에서 이동 중으로 가고(사용자 결정 2026-12-21 · 늘 켜짐), 받은 양만 이동 중에서 생산 창고 재고로 옮긴다. 덜 받은 양은 이동 중에 남는다 — 나중에 오면 다시 받고(한 출고에 수령이 여러 건 설 수 있다), 오지 않으면 POST /logistics/warehouse-movements/differences:resolve 로 처리한다. 상태는 등록(REGISTERED) · 취소완료(CANCELLED). 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
     "properties": {
      "shopfloorReceiptId": {
       "x-source-column": "shopfloor_receipt_id",
@@ -31542,7 +31556,7 @@
       "items": {
        "$ref": "#/components/schemas/ShopfloorReceiptLineCreate"
       },
-      "description": "그 출고의 라인 전건 — 빠진 라인이 있으면 400 LINE_REQUIRED. 받지 못한 라인도 receivedQty 0 과 차이 사유로 싣는다(한 출고는 한 번만 수령한다)."
+      "description": "남은 양(GoodsIssueLine.remainingQty)이 있는 출고 라인 전건 — 빠진 라인이 있으면 400 LINE_REQUIRED, 남은 양이 없는 라인을 실으면 400 INVALID. 받지 못한 라인도 receivedQty 0 과 차이 사유로 싣는다. 나머지를 받을 때(살아 있는 수령이 있을 때) 받은 양이 모두 0 이면 400 RANGE."
      }
     },
     "x-internal-note": "⛔ 되살리기 잔여 — 호퍼 잔량 입력을 화면이 비활성으로 두고 계약에도 필드를 만들지 않은 것은 «담을 자리가 없어서»였고, 그 근거는 A-11 v4.6 이 철회했다(data-model-boundary.md). 되살리려면 계약 신설이 따르므로 별건으로 추적한다. ⭐ 근본 원인: mdm.equipment ↔ mdm.location 매핑 컬럼이 어느 방향으로도 없다(공유계약 §I-18 · omf-mes#81) — 후보 ① mdm.equipment.location_id 신설 ② mdm.location.equipment_id 신설. 물러난 수준 = Location 코드로만 지정."
@@ -31637,6 +31651,7 @@
       "x-source-column": "issued_qty",
       "type": "number",
       "minimum": 0,
+      "description": "이 수령 때 받을 양 — 첫 수령은 대개 출고 수량, 나머지 수령은 그때 남은 양이다. 한 출고에 수령이 여러 건이면 더하지 않는다",
       "example": 100
      },
      "receivedQty": {
@@ -31650,7 +31665,7 @@
       "x-source-column": "variance_qty",
       "type": "number",
       "readOnly": true,
-      "description": "출고 수량 − 수령 수량. 서버가 계산한다",
+      "description": "issuedQty − 수령 수량 — 이 수령 뒤에도 남은 양. 서버가 계산한다",
       "example": 0
      },
      "uomId": {
@@ -31708,6 +31723,7 @@
       "x-source-column": "issued_qty",
       "type": "number",
       "minimum": 0,
+      "description": "이번에 받을 양 — 그 라인의 남은 양(GoodsIssueLine.remainingQty) 그대로. 처음 받으면 대개 출고 수량이다. 남은 양과 다르면(그사이 다른 사람이 받았거나 처리함) 400 INVALID",
       "example": 100
      },
      "receivedQty": {
@@ -33962,7 +33978,7 @@
      "occurredAt",
      "lines"
     ],
-    "description": "웹 개별 수령 본문 — 줄은 POST /shopfloor-receipts 의 줄과 같은 모양(전 라인 필수·0 ≤ 받은 ≤ 출고·차이면 사유). 도착 위치·W/O 는 받지 않고 서버가 채운다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 본문에 다른 칸(goodsIssueId·workOrderId·destinationLocationId 등)을 실으면 400 — 출고는 경로, 도착 위치는 서버가 정한다. 근거: 피처 004 생산 창고 보충 G2 보완 · omf-all-around#230",
+    "description": "웹 개별 수령 본문 — 줄은 POST /shopfloor-receipts 의 줄과 같은 모양(남은 양이 있는 라인 전건 필수·0 ≤ 받은 ≤ 남은 양·차이면 사유). 도착 위치·W/O 는 받지 않고 서버가 채운다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 본문에 다른 칸(goodsIssueId·workOrderId·destinationLocationId 등)을 실으면 400 — 출고는 경로, 도착 위치는 서버가 정한다. 근거: 피처 004 생산 창고 보충 G2 보완 · omf-all-around#230",
     "properties": {
      "businessDate": {
       "type": "string",
@@ -33992,7 +34008,7 @@
      "receivedAt",
      "goodsIssueIds"
     ],
-    "description": "창고 보충 출고 일괄 수령 — 줄마다 받은 수량 = 출고 수량. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "창고 보충 출고 일괄 수령 — 줄마다 받은 수량 = 남은 양. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "properties": {
      "businessDate": {
       "type": "string",

@@ -57,6 +57,9 @@ export interface GoodsIssueLineView {
   uomId: number;
   sourceLocationId: number;
   inventoryTransactionLineId: number | null;
+  /** 상세 · 라인 조회에만 — 생산창고 입고가 받은 양과 더 받을 수 있는 양. */
+  receivedQty?: number;
+  remainingQty?: number;
 }
 
 export interface GoodsIssueDetail {

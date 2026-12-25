@@ -437,18 +437,9 @@ describe('이동 중 목록 (e2e)', () => {
       await resolve(await issueBody(id, 4), 201);
     });
 
-    it('결재를 기다리는 사이 받아서 이동 중이 모자라면 승인이 400 으로 되돌아가고 결재는 그대로다', async () => {
-      const id = await ship('Z', 5);
-      const res = await resolve(await issueBody(id, 2, 'LOST'), 201);
-      await receive(id, 5);
-      expect((await decide(res.body.approvalRequestNo, 'approve', 400)).errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
-
-      expect((await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: res.body.approvalRequestNo } })).status_code).toBe('PENDING');
-      expect((await prisma.in_transit_resolution.findUniqueOrThrow({ where: { in_transit_resolution_id: res.body.resolutionId } })).status_code).toBe('PENDING_APPROVAL');
-    });
-
-    it('남은 양이 있어도 이동 중 재고가 모자라면 되돌림 · 결재 상신 모두 400 — 같은 자리의 다른 상태 재고는 세지 않는다', async () => {
+    it('남은 양이 있어도 이동 중 재고가 모자라면 되돌림 · 결재 상신 · 결재 승인 모두 400 — 같은 자리의 다른 상태 재고는 세지 않는다', async () => {
       const id = await ship('Y', 6);
+      const waiting = await resolve(await issueBody(id, 3, 'LOST'), 201);
       const sentLine = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: id }, include: { inventory_transaction_line: true } });
       const origin = sentLine.inventory_transaction_line as NonNullable<typeof sentLine.inventory_transaction_line>;
       const here = {
@@ -471,10 +462,13 @@ describe('이동 중 목록 (e2e)', () => {
         for (const code of ['RETURN_TO_SENDER', 'LOST']) {
           expect((await resolve(await issueBody(id, 3, code), 400)).body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
         }
+        expect((await decide(waiting.body.approvalRequestNo, 'approve', 400)).errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
+        expect((await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: waiting.body.approvalRequestNo } })).status_code).toBe('PENDING');
+        expect((await prisma.in_transit_resolution.findUniqueOrThrow({ where: { in_transit_resolution_id: waiting.body.resolutionId } })).status_code).toBe('PENDING_APPROVAL');
       } finally {
         await move('AVAILABLE', 'IN_TRANSIT');
       }
-      await resolve(await issueBody(id, 6), 201);
+      await resolve(await issueBody(id, 3), 201);
     });
 
     it('처리 뒤에도 받을 창고 · 품목별 이동 중 합은 재고 조회의 inTransitQty 와 같다', async () => {

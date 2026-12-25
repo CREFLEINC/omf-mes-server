@@ -6,6 +6,7 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { issueRemaining } from '../shopfloor-receipt/issue-remaining';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
   GoodsIssueDetail,
@@ -173,7 +174,12 @@ export class GoodsIssueQueryService {
       orderBy: { line_no: 'asc' },
       include: GOODS_ISSUE_LINE_INCLUDE,
     });
-    return rows.map(goodsIssueLineView);
+    const { lines } = await issueRemaining(this.prisma, goodsIssueId);
+    const remainingOf = new Map(lines.map((line) => [line.goodsIssueLineId, line]));
+    return rows.map((row) => {
+      const line = remainingOf.get(row.goods_issue_line_id);
+      return { ...goodsIssueLineView(row), receivedQty: Number(line?.receivedQty ?? 0), remainingQty: Number(line?.remainingQty ?? 0) };
+    });
   }
 }
 
