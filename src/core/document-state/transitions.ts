@@ -351,6 +351,10 @@ export const TRANSITIONS: TransitionRegistry = {
       transitionCode: 'C23', sourceOperation: DECIDE },
     'disposition-sort-defect': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'DEFECTIVE',
       transitionCode: 'C24', sourceOperation: DECIDE },
+    // ── 처분 «반품»(사용자 결정 2026-12-25) — 공급사로 돌려보낼 LOT 을 불량으로 둔다. 불합격(C6)은 이미 불량이라 같은 상태로
+    //    옮기며 이력만 남기고, 보류 판정(검사 대기)에서 온 LOT 은 불량이 된다. 재고는 반품 출고가 뺀다.
+    'disposition-return': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'DEFECTIVE',
+      transitionCode: 'C32', sourceOperation: DECIDE },
     // ── 특채 적용(omf-all-around#84 · 장부 P-79) — 승인된 특채가 불합격 LOT 을 조건부로 쓰게 연다 ──
     // ⚠ `from` 은 처분 셋과 같다 — IQC 불합격(C6)은 `DEFECTIVE`, 보류 판정은 `INSPECTION_PENDING` 으로 온다.
     'concession-apply': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'NORMAL',
