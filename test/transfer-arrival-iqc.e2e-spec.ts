@@ -186,6 +186,33 @@ describe('공장간 이동 도착 검사 (e2e)', () => {
       await sendBack(arrival.lots[0], 400);
     });
 
+    it('⭐ 쓰다 남은 LOT 이 넘어와 불합격하면 부적합 수량은 도착한 수량이다 — 그만큼 반송하면 끝난다', async () => {
+      const inbound = await fx.closedInbound(1);
+      await fx.judge(inbound, 'ACCEPTED');
+      const [lot] = inbound.lots;
+      await fx.putaway(lot.lotId, fx.ids.normalLocation);
+      await fx.finalize(inbound.inboundLotId);
+      // 10 가운데 3 을 보낸 공장에서 쓰고 남은 7 을 넘긴다.
+      await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(lot.lotId), reasonCode: 'IQC_FAIL' }, [[lot, 3]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation });
+      const sent = (await fx.sendToOtherPlant([lot], 201, 7)).body as { stockTransfer: { stockTransferId: number } };
+      const arrived = (await fx.arrive(sent.stockTransfer.stockTransferId)).body as { inspectionRequests: { inspectionRequestId: number }[] };
+
+      await fx.judge({ requestId: arrived.inspectionRequests[0].inspectionRequestId, lots: [lot] }, 'REJECTED', false, 7);
+
+      const nc = await prisma.nonconformance.findFirstOrThrow({
+        where: { inspection_request_id: BigInt(arrived.inspectionRequests[0].inspectionRequestId) }, include: { nonconformance_lot: true },
+      });
+      expect(nc.nonconformance_lot.map((row) => [Number(row.lot_id), row.affected_qty.toNumber()])).toEqual([[lot.lotId, 7]]);
+      // 처분은 도착한 7 이 전부이고, 7 을 반송해 도착하면 남는 것이 없다.
+      await fx.decide(nc.nonconformance_id, 'RETURN', 10, 409);
+      const decided = (await fx.decide(nc.nonconformance_id, 'RETURN', 7)).body as { dispositionDecisionId: number };
+      const returned = (await fx.returnToSender(decided.dispositionDecisionId, [lot], 201, {}, 7)).body as { stockTransfer: { stockTransferId: number } };
+      await fx.arrive(returned.stockTransfer.stockTransferId);
+      const listed = (await fx.session(request(app.getHttpServer()).get('/api/quality/incoming-rejections')).query({ itemId: Number(fx.ids.item), size: 100 }).expect(200)).body as
+        { items: { nonconformanceId: number; rejectedQty: number; stageCode: string }[] };
+      expect(listed.items.find((row) => row.nonconformanceId === Number(nc.nonconformance_id))).toMatchObject({ rejectedQty: 7, sentOutQty: 7, stageCode: 'DONE' });
+    });
+
     it('보류 확정하면 LOT 은 검사 대기 그대로다', async () => {
       const { arrival } = await fx.arrivedAtOtherPlant(1);
 
