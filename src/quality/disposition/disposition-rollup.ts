@@ -23,6 +23,10 @@ export type DispositionProgressCode = 'NOT_STARTED' | 'PARTIAL' | 'COMPLETED';
  */
 export const SCRAP = 'SCRAP';
 export const NORMAL = 'NORMAL';
+/** 공급사로 돌려보내는 처분 — 후속은 이 판정을 원천으로 하는 공급사 반품 출고다(사용자 결정 2026-12-25). */
+export const RETURN = 'RETURN';
+/** 후속이 출고 전표인 처분 — 폐기는 폐기 출고, 반품은 공급사 반품 출고. 둘 다 판정을 원천으로 걸려 판정 축으로 센다. */
+export const ISSUE_FOLLOW_UP_TYPES: readonly string[] = [SCRAP, RETURN];
 /** 특채 적용이 남기는 처분 — 불량창고 재고를 재고 재등록(W-04-11)으로 되돌린다(omf-all-around#207). */
 export const CONCESSION = 'CONCESSION';
 /** `logistics.goods_issue.status_code` 4값 중 원장을 지난 하나. */
@@ -75,7 +79,7 @@ export function dispositionProgressCode(
   return remaining(affectedQtyTotal, decidedQtyTotal).greaterThan(ZERO) ? 'PARTIAL' : 'COMPLETED';
 }
 
-/** 처분 결정에 이어 붙은 폐기 출고 한 줄 — `goods_issue` × `goods_issue_line`. */
+/** 처분 결정에 이어 붙은 폐기·공급사 반품 출고 한 줄 — `goods_issue` × `goods_issue_line`. */
 export interface FollowUpIssueLine {
   statusCode: string;
   issueQty: Prisma.Decimal;
@@ -107,7 +111,7 @@ function followUpProgress(doneQty: Prisma.Decimal, targetQty: Prisma.Decimal): D
 /**
  * 처분 결정 한 건의 후속 4칸. 계약 `x-internal-note` 가 후속 전표를 **폐기=`goods_issue` ·
  * 정상=`stock_transfer` · 재작업=`production_result`** 로 적고 **셋 다 「LOT 축까지만」**이라
- * 스스로 「건별 귀속이 갈리지 않는다」를 남겼다 ⇒ 오늘 결정 축으로 셀 수 있는 것은 폐기뿐이고
+ * 스스로 「건별 귀속이 갈리지 않는다」를 남겼다 ⇒ 오늘 결정 축으로 셀 수 있는 것은 폐기와 반품(출고 전표)뿐이고
  * (`goods_issue.source_document_type_code='DISPOSITION_DECISION'` + `source_document_id`) **정상·
  * 재작업은 `0`/`NOT_STARTED` 고정**이다. ⛔ required 라 키를 생략하지 않는다. // 결정 — 통보 089
  *
@@ -124,7 +128,8 @@ export function dispositionFollowUp(
   /** 특채 LOT 에 불량창고 재고가 남았는가 — 없으면 재등록할 것이 없다(입고 전 특채 · 이미 옮김 · #207). */
   concessionDefectStock = false,
 ): DispositionFollowUp {
-  const followUpQty = dispositionTypeCode === SCRAP ? postedQty(issueLines) : ZERO;
+  const byIssue = ISSUE_FOLLOW_UP_TYPES.includes(dispositionTypeCode);
+  const followUpQty = byIssue ? postedQty(issueLines) : ZERO;
   const followUpStatusCode = followUpProgress(followUpQty, decisionQty);
   return {
     followUpStatusCode,
@@ -132,7 +137,7 @@ export function dispositionFollowUp(
     // ⭐ 「후속 «원천»이 있는 «유형»만」 = SCRAP 축에서만 참이다 — ⛔ 「전기된 출고가 붙어 있으면」
     // 이라는 «데이터» 축이 «아니다». 참으로 두면 `W-04-11` 이 재등록 끝난 LOT 을 계속 집어 계약이
     // 경고한 「같은 건을 두 번 처리한다」가 난다. 그 화면의 진입 축은 `reinstatable` 이다. // 결정 — 통보 089
-    followUpPending: dispositionTypeCode === SCRAP && followUpStatusCode !== 'COMPLETED',
+    followUpPending: byIssue && followUpStatusCode !== 'COMPLETED',
     // ⭐ 계약은 「정상이거나, 재작업이고 그 재작업이 «끝난» 것」이라 적었으나 **뒤 갈래는 오늘
     // 언제나 거짓**이다 — 재작업 후속(`production_result`)에 결정 축이 없어 REWORK 는 위에서 늘
     // `NOT_STARTED` 로 굳는다. 닿을 수 없는 절은 되돌려도 안 깨져(R-15) `NORMAL` 하나로 접었다.

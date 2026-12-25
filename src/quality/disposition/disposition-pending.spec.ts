@@ -16,10 +16,10 @@ describe('disposition pending (omf-all-around#375)', () => {
     expect(sql).toContain("NOT (rgi.status_code = 'REGISTERED' AND rar.status_code IS NOT DISTINCT FROM 'REJECTED')");
   });
 
-  it('treats NORMAL/CONCESSION by remainder and SCRAP by live request, and nothing else', () => {
+  it('treats NORMAL/CONCESSION by remainder and SCRAP/RETURN by live request, and nothing else', () => {
     const sql = actionPendingSql('d');
     expect(sql).toContain("d.disposition_type_code IN ('NORMAL', 'CONCESSION')");
-    expect(sql).toContain("d.disposition_type_code = 'SCRAP' AND NOT EXISTS");
+    expect(sql).toContain("d.disposition_type_code IN ('SCRAP', 'RETURN') AND NOT EXISTS");
   });
 
   it('adds the item type and pending filters only when asked, to rows and count alike', () => {

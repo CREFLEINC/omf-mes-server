@@ -90,6 +90,58 @@ describe('피처 005 S10 입하 LOT 단위 처분·특채·재작업 재열기·
     }
   });
 
+  it('⭐ 반품 처분 → 부적합 종결 · LOT 은 불량 그대로(이력 C32) · 수입검사 대기 보류 닫힘 · 후속은 아직 안 함', async () => {
+    const nc = await rejectedIqc(2);
+    expect(await openInspectionHolds(nc)).toBe(2);
+    const decided = await decide(nc.nonconformanceId, { dispositionTypeCode: 'RETURN', decisionQty: 20 }, 201);
+    expectShape(schemaOf('quality', '/quality/nonconformances/{nonconformanceId}/disposition-decisions', 'post', 201), decided.body);
+    expect(decided.body).toMatchObject({ dispositionTypeCode: 'RETURN', decisionQty: 20, followUpStatusCode: 'NOT_STARTED', followUpQty: 0, disposalRequested: false });
+
+    expect(await lotStatuses(nc)).toEqual(['DEFECTIVE', 'DEFECTIVE']);
+    expect((await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nc.nonconformanceId } })).status_code).toBe('DECIDED');
+    expect(await openInspectionHolds(nc)).toBe(0);
+    const holds = await prisma.lot_hold.findMany({ where: { lot_id: { in: lotIdsOf(nc).map(BigInt) } } });
+    expect(holds.map((hold) => hold.release_reason_code)).toEqual(['DISPOSITION_RETURN', 'DISPOSITION_RETURN']);
+    const events = await prisma.lot_status_event.findMany({ where: { lot_id: { in: lotIdsOf(nc).map(BigInt) }, transition_code: 'C32' } });
+    expect(events.map((event) => [event.previous_status_code, event.new_status_code, event.source_document_type_code]))
+      .toEqual([['DEFECTIVE', 'DEFECTIVE', 'DISPOSITION_DECISION'], ['DEFECTIVE', 'DEFECTIVE', 'DISPOSITION_DECISION']]);
+
+    // 처리 대기 목록에 뜬다 — 반품 출고가 남았다.
+    const pending = await request(app.getHttpServer()).get('/api/quality/disposition-decisions')
+      .query({ nonconformanceId: Number(nc.nonconformanceId), actionPending: true, followUpPending: true }).set('Cookie', cookie).expect(200);
+    expect((pending.body.items as { dispositionTypeCode: string }[]).map((item) => item.dispositionTypeCode)).toEqual(['RETURN']);
+  });
+
+  it('입하 검사 부적합의 반품은 남은 수량 전부만 — 일부면 400 이고 아무것도 바뀌지 않는다', async () => {
+    const nc = await rejectedIqc(2);
+    const partial = await decide(nc.nonconformanceId, { dispositionTypeCode: 'RETURN', decisionQty: 10 }, 400);
+    expect(JSON.stringify(partial.body)).toContain('decisionQty');
+    expect(await prisma.disposition_decision.count({ where: { nonconformance_id: nc.nonconformanceId } })).toBe(0);
+    expect(await openInspectionHolds(nc)).toBe(2);
+  });
+
+  it('수입검사 부적합이 아니면 반품 처분은 400 — 공급사가 없다', async () => {
+    const nc = await rejectedIqc(1);
+    const other = await prisma.nonconformance.create({
+      data: { nonconformance_no: `${PREFIX}-NC-O${String(++seq)}`, item_id: ids.item, severity_code: 'MINOR', description: '출하', status_code: 'PENDING_DECISION', opened_at: new Date() },
+    });
+    await prisma.nonconformance_lot.create({
+      data: { nonconformance_id: other.nonconformance_id, lot_id: BigInt(nc.lots[0].lotId), affected_qty: 10, uom_id: ids.ea,
+        quality_status_before_code: 'DEFECTIVE', quality_status_after_code: 'DEFECTIVE' },
+    });
+    const refused = await decide(other.nonconformance_id, { dispositionTypeCode: 'RETURN', decisionQty: 10 }, 400);
+    expect(JSON.stringify(refused.body)).toContain('반품 처분은 수입검사(IQC) 부적합에만 할 수 있습니다');
+    expect(await prisma.disposition_decision.count({ where: { nonconformance_id: other.nonconformance_id } })).toBe(0);
+  });
+
+  it('폐기 처분도 수입검사 대기 보류를 닫는다', async () => {
+    const nc = await rejectedIqc(1);
+    await decide(nc.nonconformanceId, { dispositionTypeCode: 'SCRAP', decisionQty: 10 }, 201);
+    expect(await lotStatuses(nc)).toEqual(['SCRAPPED']);
+    expect(await openInspectionHolds(nc)).toBe(0);
+    expect((await prisma.lot_hold.findFirstOrThrow({ where: { lot_id: BigInt(nc.lots[0].lotId) } })).release_reason_code).toBe('DISPOSITION_SCRAP');
+  });
+
   it('US4-4 전량 특채(lotId 생략) → LOT 마다 특채 행 · 결재 없이 바로 적용 — 처분 판정 1건·LOT 전부 정상·부적합 닫힘', async () => {
     const nc = await rejectedIqc(3);
     // T074 — 부적합 조회에 검사 요청·입하 LOT 번호·LOT 별 불합격 결과 수(참고).

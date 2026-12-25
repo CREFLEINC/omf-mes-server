@@ -9,12 +9,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { reopenIqcRequestForReworkWithin } from '../inspection/inspection-request-reopen';
 import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
 import { dispositionByIdQuery } from './disposition-query';
-import { releaseInspectionHoldsWithin } from './disposition-hold-release';
+import { CLOSED_RELEASE_REASON, releaseInspectionHoldsWithin } from './disposition-hold-release';
 import { DispositionSortCreated, DispositionSortService } from './disposition-sort';
 import { dispositionProgressCode, remainingSummary } from './disposition-rollup';
 import { DispositionDecisionRow, DispositionDecisionView, dispositionDecisionView } from './disposition-view';
 
-/** 계약 `DispositionDecisionCreate` — 정상·폐기·재작업은 `decisionQty`·`uomId` 필수, 선별은 `lotIds`(+정보 수량)를 받는다(R-14b). */
+/** 계약 `DispositionDecisionCreate` — 정상·폐기·재작업·반품은 `decisionQty`·`uomId` 필수, 선별은 `lotIds`(+정보 수량)를 받는다(R-14b). */
 export interface DispositionDecisionCreate {
   dispositionTypeCode: string;
   decisionQty?: number;
@@ -33,7 +33,9 @@ const VERSION_CONFLICT = 'VERSION_CONFLICT';
 const INVALID_STATE = 'INVALID_STATE';
 const QTY_EXCEEDED = 'DISPOSITION_QTY_EXCEEDED';
 /** 처분 유형 → 전이 액션. 도착 상태와 이력 코드(C17·C18·C19)는 **전이표가 정본**이다. */
-const MOVE_ACTION: Readonly<Record<string, string>> = { REWORK: 'disposition-rework', SCRAP: 'disposition-scrap', NORMAL: 'disposition-normal' };
+const MOVE_ACTION: Readonly<Record<string, string>> = {
+  REWORK: 'disposition-rework', SCRAP: 'disposition-scrap', NORMAL: 'disposition-normal', RETURN: 'disposition-return',
+};
 /** `lot_status_event.source_document_type_code` — 후속 폐기 출고가 되짚는 값이다(`disposition-query.ts:41`). */
 const SOURCE_TYPE = 'DISPOSITION_DECISION';
 const STATUS_COLUMN = 'quality.nonconformance.status_code';
@@ -54,6 +56,8 @@ interface Target {
   sortedChild: boolean;
   /** 새 흐름 입하 LOT IQC 부적합 — 판정 하나가 LOT 전부를 옮기므로 일부 수량 판정이 없다(FR-038). */
   inboundLotIqc: boolean;
+  /** 수입검사(IQC) 부적합 — 공급사가 있는 자재다. 반품 처분은 여기에만 있다. */
+  iqc: boolean;
 }
 
 /**
@@ -108,6 +112,10 @@ export class DispositionWriteService {
       // 선별로 생긴 부적합은 폐기·재작업·특채로만 처분한다(FR-041).
       if (target.sortedChild && body.dispositionTypeCode === 'NORMAL') {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '선별로 생긴 부적합에는 정상 판정을 할 수 없습니다 — 폐기·재작업·특채로 처분하세요.'));
+      }
+      // 반품은 공급사로 돌려보내는 처분이다 — 공급사가 있는 수입검사 부적합에만 있다(사용자 결정 2026-12-25).
+      if (body.dispositionTypeCode === 'RETURN' && !target.iqc) {
+        throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '반품 처분은 수입검사(IQC) 부적합에만 할 수 있습니다.'));
       }
       const qty = assertShape(body, target);
       // 계약 「409 는 둘이다 — 남은 수량을 넘길 때, 그리고 이미 닫힌 부적합일 때」.
@@ -178,7 +186,7 @@ export class DispositionWriteService {
     throw new ContractException(HttpStatus.BAD_REQUEST, [field('dispositionTypeCode', ERROR_CODE.INVALID, message)]);
   }
 
-  /** 정상·재작업·폐기 — 부적합의 LOT 전부를 처분 전이로 옮긴다. */
+  /** 정상·재작업·폐기·반품 — 부적합의 LOT 전부를 처분 전이로 옮긴다. */
   private async moveLots(
     tx: Tx, nonconformanceId: bigint, lotIds: bigint[], body: DispositionDecisionCreate, decisionId: bigint,
     appUserId: number, decidedAt: Date,
@@ -200,6 +208,11 @@ export class DispositionWriteService {
     // 정상 처분이면 수입검사 대기 보류도 닫는다 — 정상이 됐는데 보류가 남으면 입고 뒤 피킹·투입이 막힌다(장부 P-63).
     if (body.dispositionTypeCode === 'NORMAL') {
       await releaseInspectionHoldsWithin(tx, this.holds, movedLotIds, { by: BigInt(appUserId), at: decidedAt });
+    }
+    // 폐기·반품은 검사를 더 기다리지 않는다 — 수입검사 대기 보류를 닫는다. LOT 은 폐기·불량이라 보류 없이도 쓰이지 않는다.
+    const closed = CLOSED_RELEASE_REASON[body.dispositionTypeCode];
+    if (closed !== undefined) {
+      await releaseInspectionHoldsWithin(tx, this.holds, movedLotIds, { by: BigInt(appUserId), at: decidedAt }, closed);
     }
     // 재작업이면 IQC 의뢰를 다시 연다 — 판정 화면 대기 큐에 다시 떠야 재검사 회차를 쓴다(장부 P-43).
     if (body.dispositionTypeCode === 'REWORK') {
@@ -244,7 +257,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     where: { nonconformance_id: id },
     select: {
       source_nonconformance_id: true,
-      inspection_request: { select: { target_type_code: true } },
+      inspection_request: { select: { target_type_code: true, inspection_type_code: true } },
       item: { select: { base_uom_id: true } },
       nonconformance_lot: { orderBy: { nonconformance_lot_id: 'asc' }, select: { lot_id: true, affected_qty: true, uom_id: true } },
       disposition_decision: { select: { decision_qty: true } },
@@ -264,6 +277,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     uomScale: uom.decimal_scale,
     sortedChild: (nc.source_nonconformance_id ?? null) !== null,
     inboundLotIqc: nc.inspection_request?.target_type_code === 'INBOUND_LOT',
+    iqc: nc.inspection_request?.inspection_type_code === 'IQC',
   };
 }
 
