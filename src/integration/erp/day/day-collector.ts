@@ -1,11 +1,12 @@
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { OUTBOX_PENDING, OutboxService } from '../../../core/outbox';
+import { IF_WO_CLOSE, OUTBOX_PENDING, OutboxService } from '../../../core/outbox';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../../message/integration-message.service';
 import { OutboundBuilder } from '../outbound-builder';
 import { OutboundRows, RelayValues, RowDraft } from '../outbound-rows';
+import { AwaitingProductionReceipt } from '../send/produced-stock';
 import { sendSwitchedOff } from '../switched-off';
 import { DAY_DOCUMENT_TARGET, dayMessageKey } from './day-document';
 import { DaySource, dueSources, sharesOfReversed } from './day-sources';
@@ -49,13 +50,23 @@ export class DayCollector {
   async collect(now: Date, beat: () => Promise<void>): Promise<number> {
     const off = await sendSwitchedOff(this.prisma);
     const days = await plantDays(this.prisma, now);
-    const sources = await dueSources(this.prisma, this.interfaceCodes.filter((code) => !off.interfaceCodes.includes(code)), days);
+    const codes = this.interfaceCodes.filter((code) => !off.interfaceCodes.includes(code));
+    const round = { days, plantsOff: off.plantCodes, now, beat };
+    // 만든 제품의 이동 · 폐기는 그 생산입고가 묶인 뒤에야 보낸다(`produced-stock.ts`) — 생산입고부터 묶는다.
+    return (await this.collectOnly(codes.filter((code) => code === IF_WO_CLOSE), round)) +
+      (await this.collectOnly(codes.filter((code) => code !== IF_WO_CLOSE), round));
+  }
+
+  private async collectOnly(
+    interfaceCodes: readonly string[], { days, plantsOff, now, beat }: { days: Map<bigint, PlantDay>; plantsOff: readonly string[]; now: Date; beat: () => Promise<void> },
+  ): Promise<number> {
+    const sources = await dueSources(this.prisma, interfaceCodes, days);
     const held: { id: bigint; plantCode: string }[] = [];
     const nothing: bigint[] = [];
     const shares: Share[] = [];
     for (const source of sources) {
       const day = source.plantId === null ? undefined : days.get(source.plantId);
-      if (day !== undefined && off.plantCodes.includes(day.plantCode)) {
+      if (day !== undefined && plantsOff.includes(day.plantCode)) {
         held.push({ id: source.id, plantCode: day.plantCode });
         continue;
       }
@@ -66,6 +77,7 @@ export class DayCollector {
         if (made.length === 0) nothing.push(source.id);
         shares.push(...made);
       } catch (error) {
+        if (error instanceof AwaitingProductionReceipt) continue;
         await this.fail(source, error);
       }
     }
@@ -117,8 +129,10 @@ export class DayCollector {
     }));
     if (drafts.length === 0) return undone;
     if (day === undefined) throw new Error('어느 공장의 일인지 알 수 없어 하루 묶음에 넣지 못했다');
-    const sendDate = sendDateOf(source.createdAt, day);
-    return [...undone, ...drafts.map((draft) => shareOf(source, day.plantId, sendDate, draft))];
+    return [...undone, ...drafts.map((draft) => {
+      const at = draft.notBefore !== undefined && draft.notBefore > source.createdAt ? draft.notBefore : source.createdAt;
+      return shareOf(source, day.plantId, sendDateOf(at, day), draft);
+    })];
   }
 
   /** 한 트랜잭션에 모두 적는다 — 낱개 하나가 여러 전표에 나뉘어 들 수 있어, 일부만 적히면 나머지 몫이 사라진다. */
