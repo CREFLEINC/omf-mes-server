@@ -22,6 +22,8 @@ export interface DispositionDecisionCreate {
   uomId?: number;
   reason: string;
   lotIds?: number[];
+  /** 반품 처분만 — 반품만 · 교환 · 공급처 재작업(`RETURN_PLAN`). */
+  returnPlanCode?: string | null;
   goodQty?: number;
   defectQty?: number;
 }
@@ -104,6 +106,9 @@ export class DispositionWriteService {
   ): Promise<{ view: DispositionDecisionView & Partial<DispositionSortCreated>; versionNo: number }> {
     const id = BigInt(nonconformanceId);
     const decidedAt = new Date();
+    if (body.returnPlanCode != null && body.dispositionTypeCode !== 'RETURN') {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [field('returnPlanCode', ERROR_CODE.INVALID, '반품 구분은 반품 처분에만 적습니다.')]);
+    }
     if (body.dispositionTypeCode === SORT) {
       // 옛 수량 분할 본문(`lotIds` 없음)은 지금처럼 막는다(FR-038).
       if (body.lotIds === undefined) await this.refuseSort(id);
@@ -132,6 +137,10 @@ export class DispositionWriteService {
       if (target.returned && body.dispositionTypeCode === 'REWORK') {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, RETURNED_DEFECT_DISPOSITIONS));
       }
+      // 보낸 공장으로 돌려보내는 반송은 공급사 교환이 아니다 — 공장간 교환 · 재작업은 따로 연다.
+      if (body.returnPlanCode != null && target.transferArrival && !target.returned) {
+        throw one(field('returnPlanCode', ERROR_CODE.INVALID, '공장간 반송에는 반품 구분을 적지 않습니다.'));
+      }
       if (target.returned && body.dispositionTypeCode === 'RETURN' && !target.fromSupplier) {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '공급사에서 받은 자재가 아니라 반품할 수 없습니다.'));
       }
@@ -152,6 +161,7 @@ export class DispositionWriteService {
           reason: body.reason,
           decided_by: BigInt(appUserId),
           decided_at: decidedAt,
+          return_plan_code: body.returnPlanCode ?? null,
         },
         select: { disposition_decision_id: true },
       });

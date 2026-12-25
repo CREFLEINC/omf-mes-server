@@ -7300,6 +7300,20 @@
        null
       ],
       "description": "반품(RETURN) 결정을 무엇으로 내보내는가 — SUPPLIER_RETURN(공급사 반품 출고 · POST /logistics/goods-issues) · INTERPLANT_RETURN(공장간 반송 · POST /logistics/stock-transfers 의 returnDecisionId — 다른 공장에서 받아 도착 검사에서 불합격한 자재). 반품이 아니면 null. INTERPLANT_RETURN 이면 followUpQty · followUpStatusCode 는 보낸 공장에 도착한 반송 수량으로 세고, disposalRequested 는 반송을 반출했는가다(사용자 결정 2026-12-25)."
+     },
+     "returnPlanCode": {
+      "x-source-column": "return_plan_code",
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "RETURN_ONLY",
+       "EXCHANGE",
+       "SUPPLIER_REWORK",
+       null
+      ],
+      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 반품이 아니거나 구분을 정하지 않았으면 null."
      }
     },
     "required": [
@@ -7397,6 +7411,20 @@
        "format": "int64"
       },
       "description": "SORT 만 — 불량 자재 관리 LOT(이 부적합의 LOT, 전부는 아님). 고른 LOT 은 새 입하 LOT 으로 분리돼 불량 그대로 새 부적합(판정 대기)에 담기고, 남은 LOT 은 정상이 되며 이 부적합은 SORT 판정 1건(수량 = 남은 LOT 의 부적합 수량 합)으로 닫힌다. 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254"
+     },
+     "returnPlanCode": {
+      "x-source-column": "return_plan_code",
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "RETURN_ONLY",
+       "EXCHANGE",
+       "SUPPLIER_REWORK",
+       null
+      ],
+      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 생략하거나 null 이면 구분을 정하지 않은 것이다(그 처분의 반품 출고는 요청의 replacementExpected 를 그대로 쓴다). ⛔ 반품이 아닌 처분에 실으면 400 이다. ⛔ 다른 공장에서 받아 도착 검사에서 불합격한 자재의 반품(공장간 반송)에 실으면 400 이다."
      },
      "goodQty": {
       "type": "number",
