@@ -305,6 +305,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
         data: {
           issue_request_no: `${PREFIX}-MIR-${no}`, work_order_id: planned.work_order_id,
           destination_location_id: locationId, status_code: 'REGISTERED',
+          created_at: new Date('2026-05-01T01:00:00.000Z'), required_at: withPlan ? new Date('2026-05-03T02:00:00.000Z') : null,
         },
       });
       return (await insertPickingOrder([], { sourceDocumentId: Number(issue.material_issue_request_id) })).pickingOrderId;
@@ -347,7 +348,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       return list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === pickingOrderId);
     }
 
-    it('W/O 출고 피킹 지시는 W/O 의 계획 날짜·교대·라인·품목을 싣는다', async () => {
+    it('W/O 출고 피킹 지시는 W/O 의 계획 날짜·교대·라인·품목과 출고 요청의 번호·등록 시각·도착 기한을 싣는다', async () => {
       const pickingOrderId = await planOrder('PLAN', true);
       const expected = {
         plannedStartAt: '2026-05-04T19:00:00.000Z',
@@ -355,6 +356,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
         plannedShift: { shiftCode: `${PREFIX}-NT`, shiftName: '피킹조회야간', startTime: '18:00:00', endTime: '06:00:00' },
         productionLine: { lineCode: `${PREFIX}-LN`, lineName: '피킹조회라인', nameVi: 'Dây chuyền' },
         workOrderItem: { itemId, itemCode: `${PREFIX}-IT`, itemName: '피킹조회검사품목', nameVi: null },
+        issueRequestNo: `${PREFIX}-MIR-PLAN`, requestedAt: '2026-05-01T01:00:00.000Z', requiredAt: '2026-05-03T02:00:00.000Z',
       };
       expect(await listRow(pickingOrderId)).toMatchObject(expected);
 
@@ -375,10 +377,11 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
         plannedShift: { shiftCode: `${PREFIX}-NT` },
         productionLine: { lineCode: `${PREFIX}-LN` },
         workOrderItem: { itemCode: `${PREFIX}-IT` },
+        issueRequestNo: `${PREFIX}-MIR-NOPLAN`, requiredAt: null,
       });
     });
 
-    it('출하 피킹은 다섯 칸이 모두 null 이다', async () => {
+    it('출하 피킹은 W/O · 출고 요청 칸이 모두 null 이다', async () => {
       const shipment = await prisma.picking_order.create({
         data: {
           picking_order_no: `${PREFIX}-PK-SH-PLAN`, picking_type_code: 'SHIPMENT', source_document_type_code: 'SHIPMENT_REQUEST',
@@ -387,6 +390,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       });
       expect(await listRow(Number(shipment.picking_order_id))).toMatchObject({
         plannedStartAt: null, planDate: null, plannedShift: null, productionLine: null, workOrderItem: null,
+        issueRequestNo: null, requestedAt: null, requiredAt: null,
       });
     });
   });
