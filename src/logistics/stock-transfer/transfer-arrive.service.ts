@@ -46,6 +46,8 @@ interface LockedTransfer {
   stock_transfer_id: bigint; stock_transfer_no: string; from_warehouse_id: bigint; to_warehouse_id: bigint;
   status_code: string; received_at: Date | null; version_no: number;
   erp_move_daily: boolean;
+  /** 공장간 반송이면 그 반품 처분 — 아니면 비어 있다(`ck_stock_transfer_interplant_return`). */
+  return_decision_id: bigint | null;
 }
 
 /** 전표 라인 + 반출이 남긴 원장 라인의 도착 끝점(`issue_transaction_line_id` 로 되읽는다). */
@@ -121,6 +123,7 @@ export class TransferArriveService {
         stockTransferId: locked.stock_transfer_id, stockTransferNo: locked.stock_transfer_no,
         toWarehouseId: locked.to_warehouse_id, businessDate: body.businessDate,
         occurredAt: new Date(body.occurredAt), erpMoveDaily: locked.erp_move_daily,
+        interPlantReturn: locked.return_decision_id !== null,
         lines: moving.map((item) => {
           const row = known.get(item.stockTransferLineId) as ArriveRow;
           return {
@@ -138,8 +141,9 @@ export class TransferArriveService {
 
     // ⭐ 다른 공장에서 온 자재는 받는 공장이 다시 수입검사한다 — 검사가 필요한 품목의 LOT 은 재고가 들어온 채로 검사 대기로 묶인다.
     //    LOT 은 위에서 공장을 옮기며 이미 잠갔다(잔액 뒤에 새로 잡는 잠금이 없다).
+    //    반송은 다시 검사하지 않는다 — 불합격 판정이 끝난 자재가 불량 재고로 돌아온 것이다(`plan` 도 빈 목록을 준다).
     let inspectionRequests: ArrivalInspectionView[] | undefined;
-    if (ends.interPlant) {
+    if (ends.interPlant && locked.return_decision_id === null) {
       const fromPlant = await tx.plant.findUniqueOrThrow({ where: { plant_id: ends.fromPlantId }, select: { plant_name: true } });
       inspectionRequests = await this.arrivalIqc.openWithin(tx, {
         plans: inspections, stockTransferId: locked.stock_transfer_id, stockTransferNo: locked.stock_transfer_no,
@@ -208,7 +212,7 @@ async function lockTransfer(
   tx: Prisma.TransactionClient, stockTransferId: number,
 ): Promise<LockedTransfer> {
   const [row] = await tx.$queryRaw<LockedTransfer[]>`
-    SELECT stock_transfer_id, stock_transfer_no, from_warehouse_id, to_warehouse_id, status_code, received_at, version_no, erp_move_daily
+    SELECT stock_transfer_id, stock_transfer_no, from_warehouse_id, to_warehouse_id, status_code, received_at, version_no, erp_move_daily, return_decision_id
       FROM logistics.stock_transfer
      WHERE stock_transfer_id = ${BigInt(stockTransferId)}
        FOR UPDATE`;
