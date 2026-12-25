@@ -27,7 +27,7 @@ function line(item: string, qty: number, from: Row | null, to: Row | null, chang
   };
 }
 
-function fake(ledgerChanges: Row = {}, sent: ReservedRow[] = []): PrismaService {
+function fake(ledgerChanges: Row = {}, sent: ReservedRow[] = [], reinstatedFor: string | null = null): PrismaService {
   const ledger = {
     transaction_no: 'ST-20261211-0001',
     transaction_type_code: 'STOCK_TRANSFER',
@@ -47,6 +47,8 @@ function fake(ledgerChanges: Row = {}, sent: ReservedRow[] = []): PrismaService 
   };
   return {
     inventory_transaction: { findUniqueOrThrow: async () => ledger },
+    stock_transfer: { findUnique: async () => ({ disposition_decision_id: reinstatedFor === null ? null : 5n }) },
+    disposition_decision: { findUnique: async () => ({ nonconformance: { inspection_request: { inspection_type_code: reinstatedFor } } }) },
     erp_outbound_row: {
       findMany: async () =>
         sent.map((row) => ({
@@ -105,10 +107,22 @@ describe('matMoveBuilder', () => {
     ]);
   });
 
-  it('도착 공장은 도착 창고의 공장이다', async () => {
-    const rows = await build(lines(line('RESIN-1', 3, MATERIAL, warehouse(61n, 'MATERIAL', 'PL13'))));
+  it('재등록 이동 — 수입검사 불합격분은 구매입고가 나간 적이 없어 보내지 않고, 그 밖의 부적합은 T01', async () => {
+    const reinstate = (inspectionType: string) => matMoveBuilder(fake(lines(line('RESIN-1', 2, DEFECT, MATERIAL)), [], inspectionType)).build(MESSAGE);
+    expect(await reinstate('IQC')).toEqual([]);
+    expect(shape(await reinstate('OQC'))).toEqual([['MM4200-1', 'WH41', 'WH31', 'RESIN-1', '2', 'T01']]);
+  });
 
-    expect(rows[0].values).toMatchObject({ PLANT_CD: 'PL11', TO_PLANT_CD: 'PL13', TO_SL_CD: 'WH61' });
+  it('공장이 다른 창고로 가면 창고 유형과 무관하게 T21 — 도착 공장은 도착 창고의 공장이다', async () => {
+    const rows = await build(lines(
+      line('RESIN-1', 3, MATERIAL, warehouse(61n, 'MATERIAL', 'PL13')),
+      line('RESIN-1', 2, MATERIAL, warehouse(62n, 'PRODUCTION', 'PL13')),
+    ));
+
+    expect(rows.map((row) => [row.values.PLANT_CD, row.values.TO_PLANT_CD, row.values.TO_SL_CD, row.values.ERP_MOV_TYPE])).toEqual([
+      ['PL11', 'PL13', 'WH61', 'T21'],
+      ['PL11', 'PL13', 'WH62', 'T21'],
+    ]);
   });
 
   it('같은 창고 안의 이동·재공창고에서 나간 것·입출고만 한 줄은 보낼 행 없이 끝난다', async () => {

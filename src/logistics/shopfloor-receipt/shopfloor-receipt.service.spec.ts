@@ -30,16 +30,23 @@ function stub(options: StubOptions = {}) {
   const line =
     options.goodsIssueLine ?? { goods_issue_line_id: 1n, item_id: 10n, lot_id: 20n, uom_id: 30n, issue_qty: 100 };
 
+  // 받은 양 · 처리한 양이 없는 출고 — 나머지 수령은 e2e(`logistics-remaining-receipt`)가 본다.
+  const nothingReceived = { shopfloor_receipt_line: { groupBy: async () => [] }, in_transit_resolution: { groupBy: async () => [] } };
   const prisma = {
+    ...nothingReceived,
     goods_issue: {
       findUnique: async () => {
         calls.push('goods_issue');
         if (options.issueMissing) return null;
         return {
           status_code: options.issueStatus ?? 'POSTED',
-          goods_issue_line: [{ ...line, issue_qty: new Prisma.Decimal(line.issue_qty) }],
+          in_transit: false,
         };
       },
+      findMany: async () => [{
+        goods_issue_id: 1n, in_transit: false, shopfloor_receipt: [],
+        goods_issue_line: [{ ...line, issue_qty: new Prisma.Decimal(line.issue_qty) }],
+      }],
     },
     work_order: {
       findUnique: async () =>
@@ -61,8 +68,9 @@ function stub(options: StubOptions = {}) {
           return {};
         } },
         $queryRaw: async () => [{ status_code: 'POSTED' }],
+        goods_issue: prisma.goods_issue,
+        in_transit_resolution: nothingReceived.in_transit_resolution,
         shopfloor_receipt: {
-          count: async () => 0,
           create: async ({ data }: { data: Record<string, unknown> }) => {
             created.header = data;
             return { shopfloor_receipt_id: 501n, ...data };
@@ -98,6 +106,7 @@ function stub(options: StubOptions = {}) {
           }),
         },
         shopfloor_receipt_line: {
+          ...nothingReceived.shopfloor_receipt_line,
           createMany: async ({ data }: { data: Record<string, unknown>[] }) => {
             created.lines = data;
             return { count: data.length };

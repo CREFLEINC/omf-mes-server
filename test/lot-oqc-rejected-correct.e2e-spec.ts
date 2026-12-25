@@ -1,6 +1,6 @@
 /**
- * OQC 와 실적 정정·취소 — 불합격 LOT 의 수량은 재작업 뒤 다시 합격하거나 정상으로 처리되기 전까지 바꾸지 않고,
- * 완료가 풀린 LOT 의 판정 전 의뢰는 거둔다.
+ * OQC 와 실적 등록·정정·취소 — 불합격 LOT 의 수량은 재작업 뒤 다시 합격하거나 정상으로 처리되기 전까지 바꾸지 않고,
+ * 합격한 LOT 의 수량은 늘리지 않으며, 완료가 풀린 LOT 의 판정 전 의뢰는 거둔다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -8,11 +8,15 @@ import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { liveAllocatedQty } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { SS_PREFIX, ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
 import { ensureSystemProcess } from './support/system-process';
 
 const REJECTED_MESSAGE = 'OQC 불합격 LOT은 실적 수량을 고칠 수 없습니다. 재작업 뒤 다시 합격하거나 정상으로 처리된 다음 고쳐 주세요.';
+const REJECTED_ADD_MESSAGE = 'OQC 불합격 LOT 에는 실적을 더 담을 수 없습니다. 다른 생산 LOT 에 담아 주세요.';
+const PASSED_MESSAGE =
+  'OQC 에 합격한 LOT 은 수량을 늘릴 수 없습니다. 다른 생산 LOT 에 담거나, OQC 를 보류로 다시 판정한 뒤 늘리고 다시 검사하세요.';
 const QTY = 100;
 
 describe('OQC 와 실적 정정·취소 (e2e)', () => {
@@ -49,6 +53,11 @@ describe('OQC 와 실적 정정·취소 (e2e)', () => {
     return (version === undefined ? call : call.set('If-Match', String(version))).send(body);
   };
   const correct = (resultId: number, body: object) => post(`production/production-results/${resultId}:correct`, { reasonCode: 'MISENTRY', ...body });
+  const add = (lotId: number, goodQty: number) => post('production/production-results', {
+    workOrderId: Number(f.ids.workOrder), uomId: Number(f.ids.uom), resultSourceCode: 'MANUAL', occurredAt: '2026-12-21T06:00:00.000Z', goodQty,
+    lotAllocations: [{ lotId, allocatedQty: goodQty }],
+  });
+  const allocated = async (lotId: number) => Number((await liveAllocatedQty(prisma, [BigInt(lotId)])).get(BigInt(lotId)));
   const cancel = (resultId: number) => post(`production/production-results/${resultId}:cancel`, { reasonCode: 'MISENTRY' });
   const judge = (lotId: number, overallJudgmentCode: string) => f.asTerminal(f.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()), f.pop)
     .send({ lotId, overallJudgmentCode, inspectedAt: '2026-12-17T03:00:00.000Z', reinspectionReasonCode: 'REMEASURE' });
@@ -119,6 +128,59 @@ describe('OQC 와 실적 정정·취소 (e2e)', () => {
     expect(await lotStatus(lotId)).toBe('NORMAL');
 
     await correct(resultId, { goodQty: 90 }).expect(201);
+  });
+
+  it('합격한 LOT 에는 실적을 더 담지도 늘려 정정하지도 못하고, 줄이는 정정만 받는다', async () => {
+    const { lotId, resultId } = await produced();
+    await complete(lotId).expect(200);
+    await judge(lotId, 'ACCEPTED').expect(201);
+
+    for (const refused of [await add(lotId, 20), await correct(resultId, { goodQty: 120 })]) {
+      expect(refused.status).toBe(400);
+      expect(refused.body.errors).toEqual([{ scope: 'screen', code: 'STATE_LOCKED', message: PASSED_MESSAGE }]);
+    }
+    expect(await allocated(lotId)).toBe(QTY);
+    await correct(resultId, { goodQty: 90 }).expect(201);
+    expect(await allocated(lotId)).toBe(90);
+  });
+
+  it('OQC 를 보류로 다시 판정하면 실적을 더 담고, 다시 합격할 때까지 검사 대기다', async () => {
+    const { lotId, resultId } = await produced();
+    await judge(lotId, 'ACCEPTED').expect(201);
+    await judge(lotId, 'HELD').expect(201);
+
+    await add(lotId, 20).expect(201);
+    expect(await lotStatus(lotId)).toBe('INSPECTION_PENDING');
+    await correct(resultId, { goodQty: 110 }).expect(201);
+    expect(await lotStatus(lotId)).toBe('INSPECTION_PENDING');
+
+    await judge(lotId, 'ACCEPTED').expect(201);
+    expect(await lotStatus(lotId)).toBe('NORMAL');
+    const last = await prisma.inspection_result.findFirstOrThrow({ where: { inspection_request: { lot_id: BigInt(lotId) } }, orderBy: { inspection_round: 'desc' } });
+    expect(Number(last.inspected_qty)).toBe(130);
+  });
+
+  it('불합격 LOT 에는 실적을 더 담지 못하고, 정상으로 처리한 뒤에도 합격 LOT 과 같다', async () => {
+    const { lotId } = await rejected();
+    const refused = await add(lotId, 20);
+    expect([refused.status, refused.body.errors?.[0]?.message]).toEqual([400, REJECTED_ADD_MESSAGE]);
+
+    await decide(lotId, 'NORMAL');
+    const after = await add(lotId, 20);
+    expect([after.status, after.body.errors?.[0]?.message]).toEqual([400, PASSED_MESSAGE]);
+  });
+
+  it('추적 시스템 연동 W/O 의 실적은 합격한 LOT 에도 받는다', async () => {
+    const { lotId } = await produced();
+    await judge(lotId, 'ACCEPTED').expect(201);
+    const { production_plan_id: planId } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: f.ids.workOrder } });
+    const plan = { where: { production_plan_id: planId as bigint } };
+    await prisma.production_plan.update({ ...plan, data: { created_automatically: true } });
+    try {
+      await add(lotId, 20).expect(201);
+    } finally {
+      await prisma.production_plan.update({ ...plan, data: { created_automatically: false } });
+    }
   });
 
   it('실적을 취소해 완료가 풀리면 판정 전 의뢰를 거두고, 다시 완료하면 새 의뢰가 하나 선다', async () => {

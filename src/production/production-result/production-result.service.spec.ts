@@ -84,8 +84,9 @@ function stub(options: StubOptions = {}) {
     inspection_request: { findMany: () => Promise.resolve(options.pqc ?? []) },
     lot_hold: { findMany: () => Promise.resolve((options.heldLotIds ?? []).map((lot_id) => ({ lot_id }))) },
     $queryRaw: (strings: TemplateStringsArray) => {
-      // 마감 허용 범위 % — 정책이 없는 공장이다.
-      if (strings.join('').includes('close_tolerance_pct')) return Promise.resolve([]);
+      const sql = strings.join('');
+      // 마감 허용 범위 % 정책이 없는 공장이고, 담는 LOT 에 OQC 판정이 없다.
+      if (['close_tolerance_pct', 'FROM trace.lot', 'AS base(lot_id)'].some((part) => sql.includes(part))) return Promise.resolve([]);
       order.push('lock');
       return Promise.resolve([
         {

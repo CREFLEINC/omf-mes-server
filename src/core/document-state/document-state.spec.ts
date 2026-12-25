@@ -300,6 +300,7 @@ describe('DocumentStateService', () => {
       expect(withDefective).toEqual([
         'concession-apply',
         'disposition-normal',
+        'disposition-return',
         'disposition-rework',
         'disposition-scrap',
         'disposition-sort',
@@ -375,6 +376,13 @@ describe('DocumentStateService', () => {
       expect(
         service.assertTransition(LOT_QUALITY_STATUS, 'disposition-normal', 'INSPECTION_PENDING'),
       ).toMatchObject({ to: 'NORMAL', transitionCode: 'C19' });
+    });
+
+    it('처분 반품 — 불합격 LOT 은 불량 그대로, 보류 판정(검사 대기)에서 온 LOT 은 불량이 된다(C32)', () => {
+      expect(from('disposition-return')).toEqual(['DEFECTIVE', 'INSPECTION_PENDING', 'NORMAL']);
+      for (const status of ['DEFECTIVE', 'INSPECTION_PENDING']) {
+        expect(service.assertTransition(LOT_QUALITY_STATUS, 'disposition-return', status)).toMatchObject({ to: 'DEFECTIVE', transitionCode: 'C32' });
+      }
     });
 
     it('⭐ 처분 정상과 재등록은 도착이 같아도 «다른 전이»다 — 여는 오퍼레이션이 가른다', () => {
@@ -628,7 +636,8 @@ describe('DocumentStateService', () => {
       // +1 — 피킹 봉지 되돌림 L7 사용 중→폐번(사용자 결정 2026-12-21).
       // +1 — W/O 취소가 그 W/O 의 PQC 의뢰를 취소(결함 15 · 사용자 결정 2026-12-22).
       // +1 — PDA 가 결재 없이 되돌리는 자재 피킹 출고 POSTED→CANCELLED(사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(87);
+      // +1 — 처분 반품이 LOT 을 불량으로 둔다(C32 · 사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(88);
     });
 
     it('PDA 결재 없는 출고 취소는 전기된 출고에서만 열린다 — 취소 결재 중·전기 전·취소됨은 막힌다', () => {

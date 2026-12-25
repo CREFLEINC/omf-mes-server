@@ -162,6 +162,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     await receive([first]);
     await receive([second]);
     await receive([third], 'defect');
+    await leftDefectWarehouse(third.lotId);
     const finalized = await finalize(passed.inboundLotId);
 
     // 최종 마감이 적재한 묶음을 그대로 바꾸개에 넣는다.
@@ -174,12 +175,13 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     expect(rows.map((row) => [row.values.POP_INF_KEY, row.values.RCPT_DT])).toEqual([key, key]);
   });
 
-  it('#265 불량창고 입고 · 특채 LOT · 취소된 입고 · 자재 입고가 아닌 입고는 수량에서 빠진다', async () => {
+  it('#265 불량창고 입고 · 취소된 입고 · 자재 입고가 아닌 입고는 수량에서 빠지고, 일반 창고로 받은 특채 LOT 은 들어간다', async () => {
     const order = await makeOrder(ids.s5, '2026-10-01', [50]);
     const passed = await passedLot(ids.s5, 5, 10);
     const [normal, rejected, conceded, redone, product] = receiptLots(passed);
     await receive([normal]);
     await receive([rejected], 'defect');
+    await leftDefectWarehouse(rejected.lotId);
     await concede(conceded.lotId);
     await receive([conceded]);
     const undone = await receive([redone]);
@@ -189,7 +191,8 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
     await receive([product], 'normal', 'PRODUCT');
     await finalize(passed.inboundLotId);
 
-    expect(summary(await build('INBOUND_LOT', BigInt(passed.inboundLotId)))).toEqual([[orderNoOf(order[0]), 1, '20']]);
+    // 일반 창고 10 + 특채 10 + 다시 받은 10 — 불합격이었다가 살아난 자재도 산 자재다(사용자 결정 2026-12-25).
+    expect(summary(await build('INBOUND_LOT', BigInt(passed.inboundLotId)))).toEqual([[orderNoOf(order[0]), 1, '30']]);
   });
 
   it('#265 빠진 묶음 적재 — 묶음 없이 최종 마감된 입하 LOT 만 적재하고(최종 마감 전은 건너뛴다) 다시 불러도 늘지 않는다', async () => {
@@ -257,6 +260,11 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
   }
 
   /** 특채가 적용된 LOT — 부적합·결재 요청·특채(APPROVED)를 그대로 세운다(선례 `erp-send-goods-receipt.e2e-spec.ts`). */
+  /** 불량창고로 받은 LOT 이 반품·폐기로 다 나갔다 — 불량창고에 재고가 남으면 최종 마감이 막힌다. 실제 흐름은 `iqc-fail-*` e2e 가 돈다. */
+  async function leftDefectWarehouse(lotId: bigint): Promise<void> {
+    await prisma.inventory_balance.updateMany({ where: { lot_id: lotId }, data: { on_hand_qty: 0 } });
+  }
+
   async function concede(lotId: bigint): Promise<void> {
     seq += 1;
     const at = new Date();

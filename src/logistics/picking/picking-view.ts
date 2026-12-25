@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { toDateString } from '../../common/master';
 import { shiftTimeOf } from '../../core/calendar/shift-crossing';
+import type { DemandWorkOrderView } from '../demand-work-orders';
 import type { PickedLotView } from './picking-picked-lots';
 import { CompletionView } from './whole-lot/completion-record';
 import { GuideLocation } from './whole-lot/location-guide';
@@ -62,6 +63,12 @@ export interface PickingOrderView {
   plannedShift: { shiftId: number; shiftCode: string; shiftName: string; startTime: string; endTime: string } | null;
   productionLine: { productionLineId: number; lineCode: string; lineName: string; nameVi: string | null } | null;
   workOrderItem: { itemId: number; itemCode: string; itemName: string; nameVi: string | null } | null;
+  /** 원천 출고 요청의 번호 · 등록 시각 · 도착 기한(client#2727) — 출하 피킹은 null. 도착 기한은 요청에 적지 않았으면 null. */
+  issueRequestNo: string | null;
+  requestedAt: string | null;
+  requiredAt: string | null;
+  /** 이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것(client#2727). */
+  demandWorkOrders: DemandWorkOrderView[];
 }
 
 export interface PickingLineView {
@@ -99,6 +106,8 @@ export interface PickingLineView {
    * 숨긴다(다른 W/O 로 나감 · 다른 지시서가 집음 · 보류 등 · omf-all-around#469).
    */
   pickable?: boolean;
+  /** 상세에만 — 이 줄의 자재를 쓸 W/O. */
+  demandWorkOrders?: DemandWorkOrderView[];
 }
 
 /** 통째 지시서 품목 요약(피처 021 FR-021). 집을 양은 음수일 수 있다 — 화면이 0 아래를 0 으로 보인다. */
