@@ -26966,14 +26966,14 @@
        "number",
        "null"
       ],
-      "description": "불량 수량(불량 + 폐기). 생산입고에만 있다"
+      "description": "불량 수량(불량 + 폐기). 불량은 ERP 로 보내지 않는다(사용자 결정 2026-12-25) — 그 전에 불량까지 보낸 생산입고에만 있고, 그 밖은 null"
      },
      "movementTypeCode": {
       "type": [
        "string",
        "null"
       ],
-      "description": "ERP 수불유형(I01 생산 소모 · T02 자재 창고 → 생산 창고 · T01 생산 창고 → 자재 창고 · T21 공장이 다른 창고 사이). 자재 소모와 이동 하루 합산에 있다"
+      "description": "ERP 수불유형(I01 생산 소모 · I03 마감 채움 · T02 자재 창고 → 생산 창고 · T01 생산 창고 → 자재 창고 · T21 공장이 다른 창고 사이). 자재 소모와 이동 하루 합산에 있다"
      },
      "storageLocationCodes": {
       "type": "array",
