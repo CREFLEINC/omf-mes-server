@@ -7,8 +7,10 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
+import { MobileWorkCounts, TerminalWorkCountService } from '../src/app/terminal-work/terminal-work-count.service';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
+import type { TerminalContext } from '../src/auth/terminal-context';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
@@ -229,10 +231,77 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
     expect(await bulk(allReturned)).toMatchObject({ outcome: 'FAILED', message: '받을 수량이 남지 않은 출고입니다.' });
   });
 
+  describe('덜 받은 출고를 찾는다', () => {
+    const issues = async (query: object) =>
+      (await http().get('/api/logistics/goods-issues').query({ destinationWarehouseId: Number(PROD.warehouseId), size: 200, ...query }).set('Cookie', fx.cookie).expect(200))
+        .body as { items: { goodsIssueId: number }[]; page: { total: number } };
+    const arrivals = async (query: object = {}) =>
+      (await http().get('/api/logistics/replenishment-requests/arrivals').query({ plantId: Number(fx.ids.p1), size: 100, ...query }).set('Cookie', fx.replenishmentCookie).expect(200))
+        .body as { items: { goodsIssueId: number; materialIssueRequestId: number; lines: object[] }[]; page: { total: number } };
+    const counts = async () =>
+      (await app.get(TerminalWorkCountService).counts({ terminalTypeCode: 'MOBILE', plantId: fx.ids.p1, warehouseId: PROD.warehouseId } as TerminalContext)) as MobileWorkCounts;
+    /** 세 곳(출고 목록 · 웹 도착 대기 · 단말 건수)이 모두 같은 출고를 덜 받은 것으로 본다. */
+    async function partial(goodsIssueId: number): Promise<boolean> {
+      const [list, web, count] = await Promise.all([issues({ partiallyReceivedOnly: true }), arrivals({ receiptState: 'PARTIAL' }), counts()]);
+      const ids = list.items.map((i) => i.goodsIssueId).sort((a, b) => a - b);
+      expect(web.items.map((i) => i.goodsIssueId).sort((a, b) => a - b)).toEqual(ids);
+      expect([list.page.total, web.page.total, count.shopfloorReceiptPartial]).toEqual([ids.length, ids.length, ids.length]);
+      expect(count.shopfloorReceipt).toBe((await issues({ awaitingShopfloorReceiptOnly: true })).page.total);
+      return ids.includes(goodsIssueId);
+    }
+    const waiting = async (goodsIssueId: number) => (await arrivals()).items.some((i) => i.goodsIssueId === goodsIssueId);
+
+    it('⭐ 첫 수령 전엔 입고 대기에만, 덜 받으면 나머지 받기에만 있고, 다 받으면 둘 다 빠진다 — 요청 상세 · 수불 상세도 같다', async () => {
+      const id = await ship(10);
+      expect([await waiting(id), await partial(id)]).toEqual([true, false]);
+      await web(id, await bodyOf(id, 7)).expect(201);
+      expect([await waiting(id), await partial(id)]).toEqual([false, true]);
+
+      const body = await arrivals({ receiptState: 'PARTIAL' });
+      const row = body.items.find((i) => i.goodsIssueId === id) as (typeof body.items)[number];
+      expect(row.lines).toEqual([expect.objectContaining({ issueQty: 10, receivedQty: 7, remainingQty: 3 })]);
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/replenishment-requests/arrivals');
+      expect([validate(body), validate.errors ?? []]).toEqual([true, []]);
+      const requested = async () =>
+        (await http().get(`/api/logistics/material-issue-requests/${row.materialIssueRequestId}`).set('Cookie', fx.replenishmentCookie).expect(200)).body.materialIssueRequest.goodsIssues;
+      expect(await requested()).toEqual([expect.objectContaining({ received: true, partiallyReceived: true })]);
+
+      await web(id, await bodyOf(id, 3)).expect(201);
+      expect([await waiting(id), await partial(id)]).toEqual([false, false]);
+      expect(await requested()).toEqual([expect.objectContaining({ received: true, partiallyReceived: false })]);
+
+      const { goodsIssueLineId } = await lineOf(id);
+      const movements = () => http().get(`/api/logistics/warehouse-movements/${Number(fx.items.X)}`)
+        .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: DAY }).set('Cookie', fx.replenishmentCookie).expect(200);
+      const movement = await movements();
+      const documentOf = (res: typeof movement) => res.body.documents.find((d: { documentLineId: number }) => d.documentLineId === goodsIssueLineId);
+      const document = documentOf(movement);
+      expect(document).toMatchObject({ receivedQty: 10, shopfloorReceipts: [{ receivedQty: 7, versionNo: expect.any(Number) }, { receivedQty: 3 }] });
+      expect(document.shopfloorReceiptId).toBe(document.shopfloorReceipts[1].shopfloorReceiptId);
+      const movementOk = contractValidator('logistics-01자재창고.json', 'GET /logistics/warehouse-movements/{itemId}');
+      expect([movementOk(movement.body), movementOk.errors ?? []]).toEqual([true, []]);
+
+      await cancel(document.shopfloorReceipts[0].shopfloorReceiptId);
+      expect(documentOf(await movements())).toMatchObject({ receivedQty: 3, shopfloorReceipts: [document.shopfloorReceipts[1]] });
+      expect(await partial(id)).toBe(true);
+    });
+
+    it('⭐ 나머지를 분실로 올리면 빠지고, 반려하면 다시 나온다', async () => {
+      const id = await ship(10);
+      await web(id, await bodyOf(id, 7)).expect(201);
+      const lost = await resolve(id, 3, 'LOST');
+      expect(await partial(id)).toBe(false);
+      await decide(lost, 'reject');
+      expect(await partial(id)).toBe(true);
+    });
+  });
+
   it('이동 중 재고를 쓰기 전에 확정한 출고는 지금처럼 한 번만 받는다', async () => {
     const id = await beforeAlwaysOn(prisma, MAT.warehouseId, () => ship(10));
     await web(id, await bodyOf(id, 8)).expect(201);
     expect(await leftOf(id)).toEqual([8, 0]);
+    const list = await http().get('/api/logistics/goods-issues').query({ partiallyReceivedOnly: true, size: 200 }).set('Cookie', fx.cookie).expect(200);
+    expect(list.body.items.map((i: { goodsIssueId: number }) => i.goodsIssueId)).not.toContain(id);
     expect((await web(id, await bodyOf(id, 2, 2)).expect(409)).body.errors[0].code).toBe('ALREADY_RECEIVED');
   });
 });

@@ -14,7 +14,7 @@ import {
   ShopfloorReceiptDetail,
   shopfloorReceiptView,
 } from './shopfloor-receipt-view';
-import { assertLinesAgainstRemaining, issueRemaining } from './issue-remaining';
+import { assertLinesAgainstRemaining, IssueRemaining, issueRemaining } from './issue-remaining';
 import { postInTransitReceipt } from './receipt-in-transit';
 import { ISSUE_POSTED, RECEIPT_REGISTERED } from './shopfloor-receipt.constants';
 
@@ -388,7 +388,7 @@ function assertIssueStatus(statusCode: string, errors: ErrorItem[]): void {
 }
 
 /** 줄마다 남은 양이 하나도 없으면 더 받을 수 없다 — 다 받았거나 되돌림·분실로 처리했다. */
-function assertReceivable(issue: Awaited<ReturnType<typeof issueRemaining>>, options: ReceiveOptions): void {
+function assertReceivable(issue: IssueRemaining, options: ReceiveOptions): void {
   if (issue.lines.some((line) => line.remainingQty.greaterThan(0))) return;
   const message = issue.received ? '이미 수령한 출고입니다.' : '받을 수량이 남지 않은 출고입니다.';
   if (options.alreadyReceivedAsError === true) throw new AlreadyReceivedError(message);

@@ -2697,6 +2697,15 @@
       "description": "참이면 생산창고 입고 대상(원천 PICKING_ORDER)이고 전기 완료(POSTED)이며 생산창고 입고가 아직 없는 전표만. 폐기·반품 등 다른 원천 출고는 빠진다. 근거: M-01-09 · 피처 008(omf-all-around#289)"
      },
      {
+      "name": "partiallyReceivedOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "참이면 생산창고 입고(수령)가 있고 아직 더 받을 양이 남은 출고만 — 나머지를 받을 목록이다. 첫 수령을 기다리는 출고(awaitingShopfloorReceiptOnly)와 겹치지 않아 둘을 함께 참으로 보내면 0건이다. 다 받거나 되돌림·분실로 처리(결재 대기 포함)하면 빠진다. 근거: omf-mes-client#2727 (사용자 결정 2026-12-25)"
+     },
+     {
       "name": "destinationWarehouseId",
       "in": "query",
       "schema": {
@@ -13270,7 +13279,7 @@
      "logistics"
     ],
     "summary": "창고 보충 도착 대기",
-    "description": "창고 보충 요청 피킹에서 나온 POSTED 출고 가운데 생산창고 입고(수령) 기록이 없는 것. 정렬 = 출고 시각 → 출고 id. W/O 출고는 나오지 않는다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "창고 보충 요청 피킹에서 나온 POSTED 출고 가운데 생산창고 입고(수령) 기록이 없는 것(receiptState=PARTIAL 이면 덜 받아서 나머지가 남은 것). 정렬 = 출고 시각 → 출고 id. W/O 출고는 나오지 않는다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "name": "plantId",
@@ -13307,6 +13316,19 @@
        "format": "date"
       },
       "description": "출고 날짜(공장 현지) 끝(포함)"
+     },
+     {
+      "name": "receiptState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "WAITING",
+        "PARTIAL"
+       ],
+       "default": "WAITING"
+      },
+      "description": "WAITING 첫 수령을 기다리는 출고(지금까지의 목록) · PARTIAL 덜 받아서 나머지를 더 받을 수 있는 출고. 근거: omf-mes-client#2727 (사용자 결정 2026-12-25)"
      },
      {
       "name": "sort",
@@ -29040,7 +29062,8 @@
         "goodsIssueId",
         "goodsIssueNo",
         "issuedAt",
-        "received"
+        "received",
+        "partiallyReceived"
        ],
        "properties": {
         "goodsIssueId": {
@@ -29055,7 +29078,12 @@
          "format": "date-time"
         },
         "received": {
-         "type": "boolean"
+         "type": "boolean",
+         "description": "취소 안 된 수령이 하나라도 있다"
+        },
+        "partiallyReceived": {
+         "type": "boolean",
+         "description": "받았지만 나머지를 더 받을 수 있다. 근거: omf-mes-client#2727 (사용자 결정 2026-12-25)"
         },
         "shopfloorReceiptId": {
          "type": [
@@ -33859,7 +33887,7 @@
    },
    "ReplenishmentArrival": {
     "type": "object",
-    "description": "수령 기록이 없는 창고 보충 출고 전표(도착 대기). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "수령 기록이 없거나(WAITING) 덜 받은(PARTIAL) 창고 보충 출고 전표(도착 대기). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "required": [
      "goodsIssueId",
      "goodsIssueNo",
@@ -33930,6 +33958,8 @@
         "lotId",
         "lotNo",
         "issueQty",
+        "receivedQty",
+        "remainingQty",
         "uomId",
         "uomCode"
        ],
@@ -33957,6 +33987,14 @@
         },
         "issueQty": {
          "type": "number"
+        },
+        "receivedQty": {
+         "type": "number",
+         "description": "지금까지 받은 양의 합(취소한 수령 뺌)"
+        },
+        "remainingQty": {
+         "type": "number",
+         "description": "더 받을 수 있는 양 — 수령 본문의 issuedQty 에 그대로 보낸다(0 인 줄은 싣지 않는다)"
         },
         "uomId": {
          "type": "integer",
@@ -40575,6 +40613,7 @@
      "receivedQty",
      "shopfloorReceiptId",
      "shopfloorReceiptVersionNo",
+     "shopfloorReceipts",
      "openDifferenceQty",
      "differenceReasonName",
      "statusCode",
@@ -40645,7 +40684,7 @@
        "null"
       ],
       "format": "int64",
-      "description": "이 줄을 받은 생산창고 입고(수령) id — 수령 취소(POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel)에 쓴다. 받기 전 · 취소한 수령 · 반납(RETURN)이면 null. 출고 한 장에 수령은 하나라 같은 출고의 줄은 모두 같은 값이다 — 취소하면 그 출고의 모든 줄이 받기 전으로 돌아간다"
+      "description": "이 줄을 가장 최근에 받은 생산창고 입고(수령) id. 받기 전 · 취소한 수령 · 반납(RETURN)이면 null. 나머지를 나눠 받으면 수령이 여러 건이다 — 전부는 shopfloorReceipts 에 있고, 취소는 그중 고른 한 건만 되돌린다"
      },
      "shopfloorReceiptVersionNo": {
       "type": [
@@ -40653,6 +40692,40 @@
        "null"
       ],
       "description": "그 수령의 versionNo — 수령 취소 본문에 그대로 보낸다. shopfloorReceiptId 가 null 이면 null"
+     },
+     "shopfloorReceipts": {
+      "type": "array",
+      "description": "이 줄을 받은 생산창고 입고(수령) 전부 — 받은 순. 취소한 수령은 빠진다. 받기 전 · 반납(RETURN)이면 빈 배열. 수령 취소(POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel)는 이 가운데 하나를 고른다. 근거: omf-mes-client#2727 (사용자 결정 2026-12-25)",
+      "items": {
+       "type": "object",
+       "required": [
+        "shopfloorReceiptId",
+        "shopfloorReceiptNo",
+        "versionNo",
+        "receivedQty",
+        "receivedAt"
+       ],
+       "properties": {
+        "shopfloorReceiptId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "shopfloorReceiptNo": {
+         "type": "string"
+        },
+        "versionNo": {
+         "type": "integer"
+        },
+        "receivedQty": {
+         "type": "number",
+         "description": "그 수령이 이 줄에서 받은 양"
+        },
+        "receivedAt": {
+         "type": "string",
+         "format": "date-time"
+        }
+       }
+      }
      },
      "openDifferenceQty": {
       "type": "number",
