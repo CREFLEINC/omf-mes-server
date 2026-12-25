@@ -6,8 +6,8 @@ import { CLOSE_ADJUSTMENT_DOCUMENT, CLOSE_FILL_TRANSACTION } from '../../product
 
 /**
  * 연결 전 생산입고를 보낼 때 그 생산계획의 자재 소모도 함께 넣는다 — 앞 공정 W/O 의 소모까지다(생산입고는 마지막 공정만 간다).
- * 최종 마감 소모(I01)와 마감 채움(I03)은 연결 전에 보낼 ERP W/O 가 없어 행 없이 끝나 있다. 이미 행이 나간 것과 아직 대기인 것은
- * 두고(대기는 차례가 오면 연결된 ERP W/O 로 나간다), 최종 마감이 남은 W/O 의 소모는 최종 마감이 넣는다.
+ * 최종 마감 소모(I01)와 마감 채움(I03)은 연결 전에 보낼 ERP W/O 가 없어 행 없이 끝나 있다. 이미 보낸 것(하루 묶음에 든 것 포함)과
+ * 아직 대기인 것은 두고(대기는 차례가 오면 연결된 ERP W/O 로 나간다), 최종 마감이 남은 W/O 의 소모는 최종 마감이 넣는다.
  */
 export async function queueLinkedConsumption(
   tx: Prisma.TransactionClient, outbox: OutboxService, workOrderIds: readonly bigint[], actor: number,
@@ -32,7 +32,7 @@ export async function queueLinkedConsumption(
         ...ids.map((id) => finalConsumptionKey(id)),
         ...ledgers.map((row) => outboxMessageKey(IF_OTHER_ISSUE, String(row.inventory_transaction_id))),
       ] },
-      status_code: 'DONE', erp_outbound_row: { none: {} },
+      status_code: 'DONE', erp_outbound_row: { none: {} }, erp_day_document_line: { none: {} },
     },
     orderBy: { integration_message_id: 'asc' },
   });
