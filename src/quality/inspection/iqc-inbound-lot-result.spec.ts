@@ -5,14 +5,14 @@ import { prepareInboundLotWrite } from './iqc-inbound-lot-result';
 /** 입하 LOT 결과의 매칭 칸(omf-all-around#493 — 빈 배열은 매칭 없는 임시 저장). 지어낸 값만 쓴다. */
 const dbOf = (owned = 1) => ({
   inspection_request: {
-    findUnique: jest.fn().mockResolvedValue({ target_type_code: 'INBOUND_LOT', inbound_lot_id: 9n, confirm_cycle: 0 }),
+    findUnique: jest.fn().mockResolvedValue({ inspection_request_id: 501n, target_type_code: 'INBOUND_LOT', inbound_lot_id: 9n, confirm_cycle: 0 }),
   },
   lot: { count: jest.fn().mockResolvedValue(owned) },
 }) as unknown as PrismaService;
 
 describe('prepareInboundLotWrite', () => {
   it('빈 배열은 매칭 없는 임시 저장으로 받는다 — 매칭을 비운다', async () => {
-    await expect(prepareInboundLotWrite(dbOf(), 501n, [])).resolves.toEqual({ inboundLotId: 9n, confirmCycle: 0, matchedLotIds: [] });
+    await expect(prepareInboundLotWrite(dbOf(), 501n, [])).resolves.toEqual({ confirmCycle: 0, matchedLotIds: [] });
     await expect(prepareInboundLotWrite(dbOf(), 501n, [], 'update')).resolves.toMatchObject({ matchedLotIds: [] });
   });
 

@@ -4,6 +4,7 @@ import { omitEmpty } from '../../common/http/omit-empty';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { toDateString } from '../../common/master';
 import { SOURCE_LOT_SELECT, SourceCode, sourceCodeOf } from './nonconformance-source';
+import { TRANSFER_ARRIVAL_TARGET } from '../inspection/inspection-request-lots';
 
 /**
  * ⭐ 계약 `Nonconformance` 는 «목록과 상세가 한 스키마를 공유한다»(계약 본문 명시 — `lots`
@@ -13,7 +14,7 @@ import { SOURCE_LOT_SELECT, SourceCode, sourceCodeOf } from './nonconformance-so
 export const NONCONFORMANCE_INCLUDE = {
   nonconformance_lot: {
     orderBy: { nonconformance_lot_id: 'asc' },
-    include: { lot: { select: { lot_no: true, inbound_lot: { select: { inbound_lot_no: true } }, ...SOURCE_LOT_SELECT } } },
+    include: { lot: { select: { lot_no: true, inbound_lot: { select: { inbound_lot_no: true, supplier: { select: { partner_name: true } } } }, ...SOURCE_LOT_SELECT } } },
   },
   disposition_decision: { select: { decision_qty: true } },
   // 입하 LOT 판정 확정이 만든 부적합(피처 005) — 입하 LOT·검사 번호·공급사와 결과 ↔ LOT 매칭 요약(참고)을 낸다.
@@ -129,7 +130,7 @@ export function nonconformanceView(row: NonconformanceRow): NonconformanceView {
     inspectionResultId: row.inspection_result_id === null ? null : Number(row.inspection_result_id),
     inspectionRequestId: row.inspection_request_id === null ? null : Number(row.inspection_request_id),
     inboundLotNo: row.inspection_request?.inbound_lot?.inbound_lot_no ?? lots[0]?.lot.inbound_lot?.inbound_lot_no ?? null,
-    inboundLotId: iqc === null ? null : Number(iqc.inboundLotId),
+    inboundLotId: iqc === null || iqc.inboundLotId === null ? null : Number(iqc.inboundLotId),
     inspectionRequestNo: iqc === null ? null : iqc.requestNo,
     supplierName: iqc === null ? null : iqc.supplierName,
     sortedFromNonconformanceId: row.source_nonconformance_id === null ? null : Number(row.source_nonconformance_id),
@@ -154,18 +155,21 @@ export function nonconformanceView(row: NonconformanceRow): NonconformanceView {
 }
 
 interface IqcFacts {
-  inboundLotId: bigint;
+  /** 도착 검사 부적합은 없다 — 대상이 입하 LOT 이 아니라 그 도착으로 받은 LOT 묶음이다. */
+  inboundLotId: bigint | null;
   requestNo: string;
-  supplierName: string;
+  supplierName: string | null;
   /** LOT 별 매칭 결과(순번 순) — 불합격 결과 수도 여기서 센다(결과 ↔ LOT 매칭 R-10). */
   byLot: Map<bigint, IqcResultRefView[]>;
   unmatched: IqcResultRefView[];
 }
 
-/** 입하 LOT 검사 부적합의 결과 매칭 요약 — 입하 LOT 검사가 아니면 `null`. */
+/** 묶음 IQC(입하 LOT 검사 · 공장간 이동 도착 검사) 부적합의 결과 매칭 요약 — 그 밖이면 `null`. */
 function iqcFacts(row: NonconformanceRow): IqcFacts | null {
   const request = row.inspection_request;
-  if (request === null || request.target_type_code !== 'INBOUND_LOT' || request.inbound_lot === null) return null;
+  if (request === null) return null;
+  const arrival = request.target_type_code === TRANSFER_ARRIVAL_TARGET;
+  if (!arrival && (request.target_type_code !== 'INBOUND_LOT' || request.inbound_lot === null)) return null;
   const byLot = new Map<bigint, IqcResultRefView[]>();
   const unmatched: IqcResultRefView[] = [];
   for (const result of request.inspection_result) {
@@ -178,9 +182,15 @@ function iqcFacts(row: NonconformanceRow): IqcFacts | null {
     for (const match of result.inspection_result_lot) byLot.set(match.lot_id, [...(byLot.get(match.lot_id) ?? []), ref]);
   }
   return {
-    inboundLotId: request.inbound_lot.inbound_lot_id, requestNo: request.inspection_request_no,
-    supplierName: request.inbound_lot.supplier.partner_name, byLot, unmatched,
+    inboundLotId: request.inbound_lot?.inbound_lot_id ?? null, requestNo: request.inspection_request_no,
+    // 도착 검사는 부적합 LOT 의 원래 공급사가 한 곳일 때만 싣는다.
+    supplierName: request.inbound_lot?.supplier.partner_name ?? singleSupplierName(row.nonconformance_lot), byLot, unmatched,
   };
+}
+
+function singleSupplierName(lots: NonconformanceRow['nonconformance_lot']): string | null {
+  const names = new Set(lots.flatMap((lot) => (lot.lot.inbound_lot === null ? [] : [lot.lot.inbound_lot.supplier.partner_name])));
+  return names.size === 1 ? [...names][0] : null;
 }
 
 function nonconformanceLotView(row: NonconformanceRow['nonconformance_lot'][number], iqc: IqcFacts | null): NonconformanceLotView {

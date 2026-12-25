@@ -16,6 +16,8 @@ const IN_PROCESS_WAREHOUSE = 'IN_PROCESS';
 const LOT_NORMAL = 'NORMAL';
 const GOOD_QUALITY = 'NORMAL';
 const AVAILABLE = 'AVAILABLE';
+/** 입하 LOT 의 최종 마감(입고 마감) — 구매입고 송신까지 끝났다. */
+const INBOUND_LOT_FINALIZED = 'FINALIZED';
 
 interface EndWarehouse {
   plant_id: bigint;
@@ -64,8 +66,13 @@ export async function assertInterPlantIssue(tx: Tx, input: { fromWarehouseId: bi
 
   const lotIds = input.lines.map((line) => line.lotId);
   const lots = new Map((await lockLots(tx, lotIds)).map((lot) => [lot.lot_id, lot]));
-  const [holds, balances, taken] = await Promise.all([
+  const [holds, unfinalized, balances, taken] = await Promise.all([
     tx.lot_hold.findMany({ where: { lot_id: { in: lotIds }, released_at: null }, select: { lot_id: true } }),
+    // 보낸 공장의 입고 마감 · 구매입고가 끝난 자재만 넘긴다(사용자 결정 2026-12-25) — 받는 공장의 검사가 보낸 공장의 마감을 막지 않게.
+    // 입하를 거치지 않은 LOT(직접 등록 · 생산품)은 입하 LOT 이 없어 걸리지 않는다.
+    tx.lot.findMany({
+      where: { lot_id: { in: lotIds }, inbound_lot: { status_code: { not: INBOUND_LOT_FINALIZED } } }, select: { lot_id: true },
+    }),
     tx.inventory_balance.findMany({
       where: { lot_id: { in: lotIds }, on_hand_qty: { gt: 0 } },
       select: {
@@ -76,6 +83,7 @@ export async function assertInterPlantIssue(tx: Tx, input: { fromWarehouseId: bi
     lotNosTakenInPlant(tx, lotIds, ends.toPlantId),
   ]);
   const held = new Set(holds.map((hold) => hold.lot_id));
+  const open = new Set(unfinalized.map((lot) => lot.lot_id));
   const seen = new Set<bigint>();
   for (const [index, line] of input.lines.entries()) {
     const at = (name: string) => `lines[${index}].${name}`;
@@ -92,6 +100,10 @@ export async function assertInterPlantIssue(tx: Tx, input: { fromWarehouseId: bi
     }
     if (lot.status_code !== LOT_NORMAL) {
       errors.push(field(at('lotId'), ERROR_CODE.STATE_LOCKED, '정상 LOT 만 다른 공장으로 보낼 수 있습니다.'));
+      continue;
+    }
+    if (open.has(line.lotId)) {
+      errors.push(field(at('lotId'), ERROR_CODE.STATE_LOCKED, '입고 마감이 끝나지 않은 자재는 다른 공장으로 보낼 수 없습니다. 먼저 입고 마감하세요.'));
       continue;
     }
     if (taken.has(line.lotId)) {

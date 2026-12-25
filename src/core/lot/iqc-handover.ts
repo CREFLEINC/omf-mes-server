@@ -45,4 +45,22 @@ export class IqcHandoverNotifier {
       });
     }, undefined);
   }
+
+  /**
+   * 공장간 이동 도착 검사(사용자 결정 2026-12-25) — 도착 한 건에 한 번, 받는 공장의 IQC 담당자에게. 문구 틀은 입하와 같아
+   * 입하 번호 자리에 이동 번호, 공급사 자리에 보낸 공장을 싣는다.
+   */
+  async notifyTransferArrival(
+    tx: Prisma.TransactionClient,
+    input: { stockTransferId: bigint; stockTransferNo: string; plantId: bigint; lotCount: number; fromPlantName: string },
+  ): Promise<void> {
+    await this.emitter.emitHandover(tx, {
+      alertTypeCode: 'IQC_INSPECTION_REQUESTED',
+      plantId: input.plantId,
+      aggregateTypeCode: 'STOCK_TRANSFER',
+      aggregateId: input.stockTransferId,
+      occurredAt: new Date(),
+      values: { receipt_no: input.stockTransferNo, lot_count: input.lotCount, supplier: input.fromPlantName },
+    });
+  }
 }

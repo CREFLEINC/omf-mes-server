@@ -6,7 +6,8 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../../production/work-order/final-close-guard';
-import { INBOUND_LOT_TARGET, iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
+import { bundleLotWhere, isBundleIqcTarget } from '../inspection/inspection-request-lots';
+import { iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
 import { DEFECT_RECORD_INCLUDE, DefectRecordView, defectRecordView } from './defect-view';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 
@@ -238,11 +239,11 @@ export class DefectRecordWriteService {
     if (input.inspectionResultId == null) return requested;
     const result = await this.prisma.inspection_result.findUnique({
       where: { inspection_result_id: BigInt(input.inspectionResultId) },
-      select: { inspection_request: { select: { lot_id: true, work_order_id: true, target_type_code: true, inbound_lot_id: true } } },
+      select: { inspection_request: { select: { inspection_request_id: true, lot_id: true, work_order_id: true, target_type_code: true, inbound_lot_id: true } } },
     });
     if (result === null) throw one('inspectionResultId', ERROR_CODE.INVALID, '없는 검사 결과입니다.');
     const own = result.inspection_request;
-    if (own.lot_id === null && own.target_type_code === INBOUND_LOT_TARGET) return this.inboundLotTarget(input, own.inbound_lot_id, requested);
+    if (own.lot_id === null && isBundleIqcTarget(own.target_type_code)) return this.inboundLotTarget(input, bundleLotWhere(own), requested);
     if (requested.lotId !== null && own.lot_id !== null && requested.lotId !== own.lot_id) {
       throw one('lotId', ERROR_CODE.INVALID, '이 검사 결과의 LOT 이 아닙니다.');
     }
@@ -258,11 +259,11 @@ export class DefectRecordWriteService {
    */
   private async inboundLotTarget(
     input: DefectRecordCreate,
-    inboundLotId: bigint | null,
+    lotWhere: Prisma.lotWhereInput | null,
     requested: { lotId: bigint | null; workOrderId: bigint | null },
   ): Promise<{ lotId: bigint | null; workOrderId: bigint | null }> {
     if (requested.lotId !== null) {
-      const owned = await this.prisma.lot.count({ where: { lot_id: requested.lotId, inbound_lot_id: inboundLotId ?? -1n } });
+      const owned = lotWhere === null ? 0 : await this.prisma.lot.count({ where: { AND: [{ lot_id: requested.lotId }, lotWhere] } });
       if (owned === 0) throw one('lotId', ERROR_CODE.INVALID, '이 검사 결과의 LOT 이 아닙니다.');
     }
     return { lotId: await iqcDefectLotIdWithin(this.prisma, BigInt(input.inspectionResultId as number)), workOrderId: requested.workOrderId };
@@ -299,10 +300,12 @@ export class DefectRecordWriteService {
    */
   private async requestPlantId(inspectionRequestId: bigint | null): Promise<bigint | null> {
     const [found] = inspectionRequestId === null ? [] : await this.prisma.$queryRaw<{ plant_id: bigint | null }[]>`
-      SELECT COALESCE(lot.plant_id, il.plant_id, pl.plant_id, ${requestPlant(Prisma.sql`sr`)}) AS plant_id
+      SELECT COALESCE(lot.plant_id, il.plant_id, tw.plant_id, pl.plant_id, ${requestPlant(Prisma.sql`sr`)}) AS plant_id
         FROM quality.inspection_request req
         LEFT JOIN trace.lot lot ON lot.lot_id = req.lot_id
         LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = req.inbound_lot_id
+        LEFT JOIN logistics.stock_transfer st ON st.stock_transfer_id = req.stock_transfer_id
+        LEFT JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id
         LEFT JOIN production.work_order wo ON wo.work_order_id = req.work_order_id
         LEFT JOIN mdm.production_line pl ON pl.production_line_id = wo.production_line_id
         LEFT JOIN logistics.shipment_request sr
