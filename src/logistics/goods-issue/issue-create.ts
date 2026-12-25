@@ -46,29 +46,28 @@ export async function createIssue(tx: Prisma.TransactionClient, input: IssueCrea
     ...(input.bundled === undefined ? {} : { bundled: input.bundled }),
     created_by: input.createdBy,
   } });
-  const lines: GoodsIssueLineWriteInput[] = [];
-  for (const [index, line] of input.lines.entries()) {
-    const created = await tx.goods_issue_line.create({ data: {
-      goods_issue_id: issue.goods_issue_id,
-      // 요청의 순서를 유지하며 ID와 순번은 서버가 정한다.
-      line_no: index + 1,
-      picking_line_id: line.pickingLineId ?? null,
-      item_id: line.itemId,
-      lot_id: line.lotId,
-      issue_qty: line.issueQty,
-      uom_id: line.uomId,
-      source_location_id: line.sourceLocationId,
-      created_by: input.createdBy,
-    } });
-    lines.push({
-      goodsIssueLineId: created.goods_issue_line_id,
-      pickingLineId: created.picking_line_id,
-      itemId: created.item_id,
-      lotId: created.lot_id,
-      issueQty: created.issue_qty,
-      uomId: created.uom_id,
-      sourceLocationId: created.source_location_id,
-    });
-  }
+  // 줄마다 따로 만들면 소포장 500봉지 출고가 이것만 500번이다 — 한 번에 만든다.
+  const created = await tx.goods_issue_line.createManyAndReturn({ data: input.lines.map((line, index) => ({
+    goods_issue_id: issue.goods_issue_id,
+    // 요청의 순서를 유지하며 ID와 순번은 서버가 정한다.
+    line_no: index + 1,
+    picking_line_id: line.pickingLineId ?? null,
+    item_id: line.itemId,
+    lot_id: line.lotId,
+    issue_qty: line.issueQty,
+    uom_id: line.uomId,
+    source_location_id: line.sourceLocationId,
+    created_by: input.createdBy,
+  })) });
+  // 돌아온 순서에 기대지 않는다 — 줄 번호로 요청 순서를 되찾는다.
+  const lines: GoodsIssueLineWriteInput[] = created.sort((a, b) => a.line_no - b.line_no).map((row) => ({
+    goodsIssueLineId: row.goods_issue_line_id,
+    pickingLineId: row.picking_line_id,
+    itemId: row.item_id,
+    lotId: row.lot_id,
+    issueQty: row.issue_qty,
+    uomId: row.uom_id,
+    sourceLocationId: row.source_location_id,
+  }));
   return { issue, lines };
 }

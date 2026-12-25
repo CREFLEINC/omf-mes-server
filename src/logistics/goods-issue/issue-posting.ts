@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
 import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
-import { lockLots, lotBlockReason } from '../../core/lot/lot-picking-lock';
+import { lockLots } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
 import { assertPickBagLines } from './issue-pick-bags';
 import { splitIssueLines, type IssuedPiece } from './issue-split';
@@ -328,17 +328,13 @@ async function writeIssuedPieces(
   appUserId: number | undefined,
 ): Promise<void> {
   let cursor = 0;
+  /** 줄마다 첫 조각 — 원래 줄에 싣는다. */
+  const firsts: { lineId: bigint; ledgerLineId: bigint; lotId: bigint; qty: Prisma.Decimal }[] = [];
   /** 덧붙일 줄 — 조각이 분할 LOT 이면(`splitLotId`) 그 LOT 이 이 줄을 가리키게 한다. */
   const extra: { data: Omit<Prisma.goods_issue_lineCreateManyInput, 'line_no'>; splitLotId: bigint | null }[] = [];
   for (const [index, line] of lines.entries()) {
     const [first, ...rest] = piecesOf(index);
-    await tx.goods_issue_line.update({
-      where: { goods_issue_line_id: line.goodsIssueLineId },
-      data: {
-        inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
-        ...(first.lotId === line.lotId && first.qty.equals(line.issueQty) ? {} : { lot_id: first.lotId, issue_qty: first.qty }),
-      },
-    });
+    firsts.push({ lineId: line.goodsIssueLineId, ledgerLineId: ledger[cursor].inventory_transaction_line_id, lotId: first.lotId, qty: first.qty });
     cursor += 1;
     for (const piece of rest) {
       extra.push({
@@ -359,6 +355,16 @@ async function writeIssuedPieces(
       cursor += 1;
     }
   }
+  // 줄마다 고치면 소포장 500봉지 출고가 이것만 500번이다 — 한 문장으로 싣는다. 조각이 원래 줄 그대로면 LOT · 수량은 같은 값이다.
+  const written = await tx.$executeRaw`
+    UPDATE logistics.goods_issue_line AS g
+       SET inventory_transaction_line_id = v.ledger_line_id, lot_id = v.lot_id, issue_qty = v.qty
+      FROM unnest(${firsts.map((row) => row.lineId)}::bigint[], ${firsts.map((row) => row.ledgerLineId)}::bigint[],
+                  ${firsts.map((row) => row.lotId)}::bigint[], ${firsts.map((row) => row.qty.toString())}::numeric[])
+           AS v(line_id, ledger_line_id, lot_id, qty)
+     WHERE g.goods_issue_line_id = v.line_id`;
+  // 어긋나면 원장 줄을 못 받은 출고 라인이 남는다 — 조용히 지나느니 되돌린다.
+  if (written !== lines.length) throw new Error(`출고 라인 ${lines.length}개 중 ${written}개만 원장 줄을 받았다`);
   if (extra.length === 0) return;
 
   // 조각마다 줄 하나 · LOT · 계보를 따로 쓰면 소포장 500조각 출고가 이것만 1,500번이다 — 줄은 한 번에 만든다.
@@ -484,8 +490,11 @@ async function assertLotNotBlocked(
   if (header.sourceDocumentTypeCode !== PICKING_ORDER) return;
   const lots = await lockLots(tx, lines.map((line) => line.lotId));
   const statusOf = new Map(lots.map((lot) => [lot.lot_id, lot.status_code]));
-  const reasons = new Map<bigint, string | null>();
-  for (const lot of lots) reasons.set(lot.lot_id, await lotBlockReason(tx, lot));
+  // LOT 마다 세면 소포장 500봉지 출고가 이것만 500번이다 — 미해제 보류를 한 번에 읽는다.
+  const holds = await tx.lot_hold.findMany({
+    where: { lot_id: { in: lots.map((lot) => lot.lot_id) }, released_at: null }, select: { lot_id: true },
+  });
+  const held = new Set(holds.map((hold) => hold.lot_id));
   const errors: ErrorItem[] = [];
   for (const [index, line] of lines.entries()) {
     const status = statusOf.get(line.lotId);
@@ -493,8 +502,8 @@ async function assertLotNotBlocked(
       errors.push(field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.'));
       continue;
     }
-    if (status === LOT_NORMAL && reasons.get(line.lotId) === null) continue;
-    if (reasons.get(line.lotId) === 'HELD') {
+    if (status === LOT_NORMAL && !held.has(line.lotId)) continue;
+    if (held.has(line.lotId)) {
       errors.push(field(`lines[${index}].lotId`, ERROR_CODE.STATE_LOCKED, '보류된 LOT 은 생산 투입 출고할 수 없습니다.'));
       continue;
     }

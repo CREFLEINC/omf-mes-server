@@ -136,10 +136,11 @@ function fake(seed: Seed = {}): {
         issueLineSeq += 1n;
         return Promise.resolve({ goods_issue_line_id: 800000n + issueLineSeq });
       },
-      update: () => {
-        recorded.order.push('goods_issue_line.update');
-        return Promise.resolve({});
-      },
+    },
+    // 출고 라인에 원장 줄을 싣는 한 문장 — 실은 줄 수를 돌려준다.
+    $executeRaw: (_sql: TemplateStringsArray, lineIds: bigint[]) => {
+      recorded.order.push('goods_issue_line.update');
+      return Promise.resolve(lineIds.length);
     },
     goods_receipt: {
       create: ({ data }: { data: Row }) => {
