@@ -3,6 +3,7 @@
  * 이 목록은 자재에서 출발해 재고가 한 번도 없던 자재도 0 으로 싣는다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -28,6 +29,7 @@ describe('자재별 재고 목록 (e2e)', () => {
   let plantB: bigint;
   let mat: Place;
   let prod: Place;
+  let matB: Place;
   const item: Record<string, bigint> = {};
   const uom: Record<string, bigint> = {};
   let seq = 0;
@@ -48,7 +50,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     plantB = await fx.plant('B');
     mat = await fx.warehouse(plantA, 'A-MAT', 'MATERIAL');
     prod = await fx.warehouse(plantA, 'A-PROD', 'PRODUCTION');
-    const matB = await fx.warehouse(plantB, 'B-MAT', 'MATERIAL');
+    matB = await fx.warehouse(plantB, 'B-MAT', 'MATERIAL');
 
     Object.assign(item, fx.items, { FG: fx.ids.fg });
     const create = async (key: string, type: string, baseUomId = fx.ids.uom, spec: string | null = null): Promise<void> => {
@@ -216,6 +218,40 @@ describe('자재별 재고 목록 (e2e)', () => {
     const searched = await list(`plantId=${plantA}&q=spec-77`);
     expect(codes(searched)).toEqual([code('SF')]);
     expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0 });
+  });
+
+  describe('창고 POP 단말 — 재고 조회(P-06-02 · omf-mes-client#2758 · 사용자 결정 2026-12-25)', () => {
+    const tokens: Record<string, string> = {};
+    const asTerminal = (key: string, query: string) =>
+      request(app.getHttpServer()).get(`/api/inventory/material-stocks?${query}`).set('Authorization', `Bearer ${tokens[key]}`);
+
+    beforeAll(async () => {
+      for (const [key, type, warehouseId] of [['POP-WH', 'POP', mat.warehouseId], ['POP-LINE', 'POP', null], ['PDA', 'MOBILE', mat.warehouseId]] as const) {
+        const terminal = await prisma.terminal.create({
+          data: { terminal_code: code(key), plant_id: plantA, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
+        });
+        tokens[key] = app.get(JwtService).sign({
+          sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plantA),
+        });
+      }
+    });
+
+    afterAll(async () => {
+      await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: PREFIX } } });
+    });
+
+    it('창고 POP 은 보낸 공장과 상관없이 단말 공장의 자재를 읽고, 같은 공장의 다른 창고도 읽는다', async () => {
+      // B 공장을 보내도 A 공장(단말 공장) 목록이다 — B 의 Z 는 없다.
+      expect(codes((await asTerminal('POP-WH', `plantId=${plantB}`).expect(200)).body as Listing)).toEqual(['KG', 'SF', 'W', 'X', 'Y'].map(code));
+      const other = (await asTerminal('POP-WH', `plantId=${plantA}&warehouseId=${prod.warehouseId}`).expect(200)).body as Listing;
+      expect(rowOf(other, 'X')).toMatchObject({ onHandQty: 7, availableQty: 7 });
+    });
+
+    it('다른 공장의 창고 · 창고 없는 POP · PDA 는 401 이다', async () => {
+      await asTerminal('POP-WH', `plantId=${plantA}&warehouseId=${matB.warehouseId}`).expect(401);
+      await asTerminal('POP-LINE', `plantId=${plantA}`).expect(401);
+      await asTerminal('PDA', `plantId=${plantA}`).expect(401);
+    });
   });
 
   it('수량으로 정렬하면 큰 것부터이고, 값을 셀 수 없는 줄은 방향과 상관없이 맨 뒤다', async () => {
