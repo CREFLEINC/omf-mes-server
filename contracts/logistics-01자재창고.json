@@ -714,7 +714,7 @@
      "inventory"
     ],
     "summary": "재고 잔액 조회",
-    "description": "plantId · warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르거나 창고 「전체」면 공장으로 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다 ⭐ 이동 중(IN_TRANSIT) 잔액은 보유·가용 합계에 넣지 않고 inTransitQty 로 따로 싣는다 — 도착 창고 재고로 세지 않는다. includeZero 가 아니면 보유 0 이어도 이동 중이 있는 줄은 싣는다. 보낸 창고·전표로 찾으려면 GET /inventory/in-transit. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "plantId · warehouseId · itemId · lotId · locationId · inboundLotId · inboundLotNo 중 적어도 하나는 있어야 한다 — 모두 비면 400 이다(오류 칸은 warehouseId·itemId·lotId). 관리웹 조회는 창고를 고르거나 창고 「전체」면 공장으로 들어오지만 현장에서 LOT 을 스캔해 위치를 찾는 경로는 창고를 모른 채 들어온다. groupBy 로 묶는 축을 고르되 소유 구분은 어떤 축에서도 합치지 않는다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7 ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이다. 단말은 자기 공장의 재고만 보고, 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다 ⭐ 이동 중(IN_TRANSIT) 잔액은 보유·가용 합계에 넣지 않고 inTransitQty 로 따로 싣는다 — 도착 창고 재고로 세지 않는다. includeZero 가 아니면 보유 0 이어도 이동 중이 있는 줄은 싣는다. 보낸 창고·전표로 찾으려면 GET /inventory/in-transit. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) ⭐ 자재 재고 관리(W-01-07)의 LOT별 · 위치별 보기는 finishedItemId 로 완제품의 자재만 거르고 includeUnstocked 로 재고 없는 자재를 수량 0 한 줄(unstocked)로 받는다 — 품목마다 한 줄인 보기는 GET /inventory/material-stocks 다. 세 조건(finishedItemId · includeUnstocked · q)을 보내지 않으면 응답은 종전과 같다. 근거: 고객사 구매·자재팀 요청(사용자 승인 2026-12-25)",
     "parameters": [
      {
       "name": "warehouseId",
@@ -897,6 +897,32 @@
       },
       "description": "오늘부터 이 일수 안에 유효기간이 도래하는 LOT 만 — W-04-08 「유효기간 임박」 필터다. ⚠ 유효기한이 없는 LOT 은 이 필터로 판정할 수 없어 결과에서 빠지고, 응답이 그 건수를 함께 낸다(공유계약 L-8 · W-04-08 §5-3)",
       "x-no-example": true
+     },
+     {
+      "name": "finishedItemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "완제품(그 공장에 기본 BOM 이 있는 품목 · 유형을 가리지 않는다)을 끝까지 펼친 자재의 재고만 싣는다 — 같은 완제품으로 부른 GET /inventory/material-stocks 의 줄과 같은 품목이다(소요량 0 인 「필요 없음」 자재 포함). 목록 · page.total · 요약이 같은 조건이다. plantId 가 함께 와야 한다 — 없으면 400(plantId). 단말 요청은 단말 공장이다. 그 공장에 기본 BOM 이 없는 품목이면 400(finishedItemId)"
+     },
+     {
+      "name": "includeUnstocked",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 대상 자재 가운데 조건에 맞는 재고 줄이 하나도 없는 것을 수량 0 한 줄로 싣는다(unstocked: true). 보내지 않으면 싣지 않는다. 대상 자재는 finishedItemId 가 있으면 그 완제품의 자재, 없으면 GET /inventory/material-stocks 를 완제품 없이 부른 목록과 같은 자재다. 묶는 축과 관계없이 품목마다 한 줄이고 page.total 과 요약 itemCount 에 들어간다. 창고 · 품목 조건(warehouseId · itemId · itemTypeCode · mesCategoryCode · q)은 이 줄에도 걸린다 — 창고를 주면 «그 창고에» 재고 줄이 없는 자재다. ⚠ 재고에 거는 조건(lotId · locationId · inboundLotId · inboundLotNo · qualityStatusCode · inventoryStatusCode · ownershipTypeCode · heldOnly · actionPendingOnly · expiryDateTo · expiryWithinDays)이 하나라도 오면 재고 없는 줄은 싣지 않는다 — LOT 도 품질도 없는 줄이라 어느 조건에도 맞지 않는다. plantId 가 함께 와야 한다 — 없으면 400(plantId). 단말 요청은 단말 공장이다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "품목코드·품목명·규격 부분 일치(대소문자 무시) — GET /inventory/material-stocks 의 q 와 같다. 목록 · page.total · 요약이 같은 조건이고 재고 없는 줄에도 걸린다"
      },
      {
       "name": "sort",
@@ -6726,7 +6752,7 @@
      "logistics"
     ],
     "summary": "라인 피킹",
-    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3 피킹 때 소포장 분할: 소포장이 있는 자재(MATERIAL) LOT 이면 늘어난 양을 소포장 LOT 으로 나눈다. 소포장 크기는 LOT 의 봉지 크기, 없으면 품목 기본 크기이고(출고 분할과 같다), 소포장 크기 조각들 + 나머지 한 조각이다. 예: 레진 소포장 25 · 요청 75(소포장 3개 — 요청 수량은 소포장 단위로 올라간다)를 집으면 25·25·25. 나머지 조각은 LOT 에 뜯은 봉지가 섞였을 때만 생긴다. 소포장이 없거나 소포장 크기가 10 미만인 자재와 제품·반제품 LOT 은 나누지 않고 그 LOT 그대로 집힌다 — 출고 때 낸 양을 한 LOT 으로 뗀다(사용자 결정 2026-12-21). 그 LOT 재고를 모두 집는데 LOT 전체가 소포장 하나 이하면 나누지 않는다. 한 번에 소포장 500개를 넘게 나누면 400 RANGE(pickedQty)다. 소포장 LOT 은 원천 PICKING_SPLIT(원천 id = 피킹 라인)이고, 분할 원장(LOT_SPLIT · 업무일·시각은 본문 businessDate·occurredAt)으로 같은 위치에서 원래 LOT → 소포장 LOT 으로 재고를 옮긴 뒤 소포장에 집힘을 건다. 소포장은 가용 0 이라 다른 피킹이 못 집고, 위치 재고 합은 그대로다. 가용이 늘어난 양보다 적거나 그 위치에 재고가 없으면 나누기 전에 400 NEGATIVE_BALANCE(pickedQty)다 — 문구에 남은 양과 원인 하나(먼저 집은 피킹 지시 번호 · 보류 양 · 같은 LOT 이 있는 다른 위치 · 묶인 양 없음)를 싣는다(사용자 결정 2026-12-21). 라인 lotId 는 원래 LOT 그대로이고 소포장은 응답 pickedLots 에 실린다(라벨 목록에도 바로 실린다). 출고는 소포장 LOT 으로 낸다 — 원래 LOT 으로는 소포장 밖에서 집힌 양까지만 낸다. 소포장이 있는 라인(pickedLots 에 splitFromLot 이 있는 줄)은 :unpick-lots 로 줄인다 — 그 라인에서 pickedQty 를 줄이면 400 이다. 소포장이 없는 라인은 지금처럼 pickedQty 로 줄인다. 출고 전에 W/O 가 취소·마감되면 집었지만 안 낸 양의 집힘을 풀고, 소포장 LOT 은 합치지 않고 선반 재고로 남는다(요청 취소·잔량 마감·수정·계획 밀기는 집은 양이 있으면 막는다). 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할 · 소포장 없는 자재는 A안) · 클라이언트 요청 R1·R5",
+    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3 피킹 때 소포장 분할: 소포장이 있는 자재(MATERIAL) LOT 이면 늘어난 양을 소포장 LOT 으로 나눈다. 소포장 크기는 LOT 의 봉지 크기, 없으면 품목 기본 크기이고(출고 분할과 같다), 소포장 크기 조각들 + 나머지 한 조각이다. 예: 레진 소포장 25 · 요청 75(소포장 3개 — 요청 수량은 소포장 단위로 올라간다)를 집으면 25·25·25. 나머지 조각은 LOT 에 뜯은 봉지가 섞였을 때만 생긴다. 소포장이 없거나 소포장 크기가 10 미만인 자재와 제품·반제품 LOT 은 나누지 않고 그 LOT 그대로 집힌다 — 출고 때 낸 양을 한 LOT 으로 뗀다(사용자 결정 2026-12-21). 그 LOT 재고를 모두 집는데 LOT 전체가 소포장 하나 이하면 나누지 않는다. 한 번에 소포장 2,000개를 넘게 나누면 400 RANGE(pickedQty)다. 소포장 LOT 은 원천 PICKING_SPLIT(원천 id = 피킹 라인)이고, 분할 원장(LOT_SPLIT · 업무일·시각은 본문 businessDate·occurredAt)으로 같은 위치에서 원래 LOT → 소포장 LOT 으로 재고를 옮긴 뒤 소포장에 집힘을 건다. 소포장은 가용 0 이라 다른 피킹이 못 집고, 위치 재고 합은 그대로다. 가용이 늘어난 양보다 적거나 그 위치에 재고가 없으면 나누기 전에 400 NEGATIVE_BALANCE(pickedQty)다 — 문구에 남은 양과 원인 하나(먼저 집은 피킹 지시 번호 · 보류 양 · 같은 LOT 이 있는 다른 위치 · 묶인 양 없음)를 싣는다(사용자 결정 2026-12-21). 라인 lotId 는 원래 LOT 그대로이고 소포장은 응답 pickedLots 에 실린다(라벨 목록에도 바로 실린다). 출고는 소포장 LOT 으로 낸다 — 원래 LOT 으로는 소포장 밖에서 집힌 양까지만 낸다. 소포장이 있는 라인(pickedLots 에 splitFromLot 이 있는 줄)은 :unpick-lots 로 줄인다 — 그 라인에서 pickedQty 를 줄이면 400 이다. 소포장이 없는 라인은 지금처럼 pickedQty 로 줄인다. 출고 전에 W/O 가 취소·마감되면 집었지만 안 낸 양의 집힘을 풀고, 소포장 LOT 은 합치지 않고 선반 재고로 남는다(요청 취소·잔량 마감·수정·계획 밀기는 집은 양이 있으면 막는다). 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할 · 소포장 없는 자재는 A안) · 클라이언트 요청 R1·R5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -11824,7 +11850,10 @@
         "C15",
         "C29",
         "C31",
-        "C32"
+        "C32",
+        "C33",
+        "C34",
+        "C35"
        ]
       },
       "description": "「이력으로 찾기」의 판정유형 축\n\n서버 구현 기준: 질의는 아직 C17~C20을 받지 않고 400으로 거부한다. 응답 행에는 C17~C20이 실릴 수 있다(통보 218).",
@@ -20097,6 +20126,171 @@
     }
    }
   },
+  "/inventory/material-stocks": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "자재별 재고 목록 — 재고가 없는 자재도 싣는다",
+    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상(완제품 조건 없음): 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 대상(finishedItemId 있음): 그 품목의 기본 BOM 을 맨 끝 자재까지 펼친 것 — 구성품에 같은 공장의 기본 BOM 이 있고 단위가 같으면 그 BOM 으로 다시 푼다(두 공장 모두 · 사용자 결정 2026-12-25). 품목 유형으로 거르지 않는다. 소요량이 0 으로 적힌 줄의 구성품은 아래로 펼치지 않고 필요량 0 인 줄로 싣는다(「필요 없음」 · 사용자 결정 2026-12-25). 재생재는 줄로 서지 않고 신재 줄의 regrindQty 로 들어간다. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬: 완제품 조건이 없으면 품목코드 순, 있으면 NONE → SHORT → ENOUGH → NOT_REQUIRED 순이고 같은 상태 안에서는 producibleQty 가 작은 것부터(null 은 뒤), 그다음 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "주면 수량·마지막 수불 시각은 그 창고 것만이다. 입고 예정(openPurchaseQty)은 공장 전체다"
+     },
+     {
+      "name": "finishedItemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "기준 품목 — 그 공장에 기본 BOM 이 있는 품목이면 유형을 가리지 않는다(반제품도 된다). 기본 BOM 이 없으면 400"
+     },
+     {
+      "name": "productionQty",
+      "in": "query",
+      "schema": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "description": "생산 수량. 비우면 1 이다. finishedItemId 가 없으면 보지 않는다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "품목코드·품목명·규격 부분 일치(대소문자 무시)"
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "NONE",
+        "SHORT",
+        "ENOUGH",
+        "NOT_REQUIRED"
+       ]
+      },
+      "description": "상태로 거른다. counts 는 이 조건을 빼고 센다"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "itemCode",
+        "itemCode,asc",
+        "itemCode,desc",
+        "onHandQty",
+        "onHandQty,asc",
+        "onHandQty,desc",
+        "availableQty",
+        "availableQty,asc",
+        "availableQty,desc",
+        "openPurchaseQty",
+        "openPurchaseQty,asc",
+        "openPurchaseQty,desc",
+        "lastTransactionAt",
+        "lastTransactionAt,asc",
+        "lastTransactionAt,desc",
+        "shortageQty",
+        "shortageQty,asc",
+        "shortageQty,desc",
+        "producibleQty",
+        "producibleQty,asc",
+        "producibleQty,desc"
+       ]
+      },
+      "description": "정렬. 열만 주면 그 열의 기본 방향이다 — itemCode 는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저). `,asc` · `,desc` 를 붙이면 그 방향이다. 값이 없는 줄은 방향과 상관없이 맨 뒤이고, 같은 값은 품목코드 순이다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialStockPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/warehouse-movements": {
    "get": {
     "tags": [
@@ -23227,7 +23421,8 @@
      "labelLineNo",
      "sourceWarehouse",
      "destination",
-     "labelIssue"
+     "labelIssue",
+     "demandWorkOrders"
     ],
     "properties": {
      "goodsIssueId": {
@@ -23389,6 +23584,13 @@
         "format": "date-time"
        }
       }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 묶음의 자재를 쓸 W/O — 묶음에 든 출고 줄들의 요청 줄 `demandWorkOrders` 를 합친 것이다."
      }
     },
     "description": "묶음으로 보낸 출고 한 건의 품목 하나(라벨 한 장). 한 품목이 두 단위로 나갔으면 단위마다 한 줄이다. 근거: 사용자 결정 2026-12-23(묶음 라벨)"
@@ -26351,6 +26553,11 @@
       "type": "number",
       "readOnly": true,
       "description": "이동 중 수량 — IN_TRANSIT 잔액의 보유 합. 보유·가용·묶인 수량에는 넣지 않는다. 행 하나(groupBy 없음)가 IN_TRANSIT 이면 onHandQty 는 0 이고 이 값만 있다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+     },
+     "unstocked": {
+      "type": "boolean",
+      "description": "includeUnstocked 로 실린 재고 없는 줄에만 true 로 싣는다 — 재고 줄에는 이 칸이 없다. 이 줄은 수량이 모두 0 이고 접힌 축(공장 · 창고 · 위치 · LOT · 품질 · 재고 상태)과 LOT 번호 · 위치 · 창고 이름 · 시각 칸이 null 이다. uomId 는 품목의 재고 단위다. 소유 구분은 자사(OWNED) · ownerPartnerId null 이다 — 자사 재고가 0 이라는 줄이다",
+      "example": true
      }
     },
     "x-internal-note": "available_qty 는 GENERATED STORED 다 — 공유계약 L-2. 소유 축을 합치지 않는 규칙은 L-7. heldLotCount 는 B-4 와 같은 원리로 서버가 센다."
@@ -26370,7 +26577,7 @@
     "properties": {
      "itemCount": {
       "type": "integer",
-      "description": "조건에 걸린 품목 수",
+      "description": "조건에 걸린 품목 수. 재고 없는 줄(includeUnstocked)의 품목도 센다",
       "example": 342
      },
      "lotCount": {
@@ -28461,9 +28668,12 @@
        "C20",
        "C29",
        "C31",
-       "C32"
+       "C32",
+       "C33",
+       "C34",
+       "C35"
       ],
-      "description": "원본 설계 전이 9종 — 도식스펙03 §1.3 · W-03-01 §5-1 표. 서버 구현 기준 C17·C18·C19·C20을 더해 응답은 13종이다\n\n서버 구현 기준 추가값: C17·C18·C19=처분 전이, C20=재고 재등록 후 정상 전이(통보 089·218). C31=입하 등록 해제로 정상 → 검사 대기(피처 005). C29=IQC 판정 확정 취소로 정상·불량 → 검사 대기(피처 005). C32=처분 반품 — 공급사로 돌려보낼 LOT 을 불량으로 둔다(사용자 결정 2026-12-25).",
+      "description": "원본 설계 전이 9종 — 도식스펙03 §1.3 · W-03-01 §5-1 표. 서버 구현 기준 C17·C18·C19·C20을 더해 응답은 13종이다\n\n서버 구현 기준 추가값: C17·C18·C19=처분 전이, C20=재고 재등록 후 정상 전이(통보 089·218). C31=입하 등록 해제로 정상 → 검사 대기(피처 005). C29=IQC 판정 확정 취소로 정상·불량 → 검사 대기(피처 005). C33·C34·C35=생산 창고 OQC 판정 취소로 판정 전 상태(정상 · 검사 대기 · 불량)로 되돌림(사용자 결정 2026-12-25). C32=처분 반품 — 공급사로 돌려보낼 LOT 을 불량으로 둔다(사용자 결정 2026-12-25).",
       "example": "C7",
       "x-code-key": "CD-LOT-STATUS-HISTORY-EVENT-TRANSITION"
      },
@@ -29120,6 +29330,13 @@
       "format": "date",
       "description": "출고 완료일 — 출고로 다 나간 요청(POSTED)은 마지막 출고 전표(전기됨 · 취소를 요청만 한 것도 포함)의 원장 업무일, W/O 취소·마감 정리 등으로 닫힌 요청은 닫힌 시각의 공장 현지 날짜, 그 밖(대기·진행 중·취소)은 null. 목록·상세가 싣는다. 근거: 피처 021 FR-023 · omf-all-around#374",
       "example": "2026-12-01"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 요청의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 목록 · 상세에 싣는다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25)."
      }
     }
    },
@@ -29462,6 +29679,13 @@
         }
        }
       }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 줄의 자재를 쓸 W/O. 요청 상세에만 싣는다. 정하는 규칙은 `MaterialIssueRequest.demandWorkOrders` 와 같다."
      }
     }
    },
@@ -29779,6 +30003,13 @@
       "readOnly": true,
       "description": "라인 lotId(원래 상자 LOT)가 라인 위치에 남긴 양 — 보유 − 집힘. 봉지를 꺼내고 상자에 남아 선반에 둘 양이다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R3",
       "example": 75
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 줄의 자재를 쓸 W/O. 지시서 상세에만 싣는다. 정하는 규칙은 `PickingOrder.demandWorkOrders` 와 같다."
      }
     },
     "x-internal-note": "held·holdReasonCode 는 trace.lot_hold 를 라인에 실어 내리는 파생 필드다 — 화면이 별도 호출로 세지 않게 한다(공유계약 B-4 와 같은 원리)."
@@ -29858,7 +30089,8 @@
      "workOrderItem",
      "issueRequestNo",
      "requestedAt",
-     "requiredAt"
+     "requiredAt",
+     "demandWorkOrders"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -30202,6 +30434,13 @@
       "format": "date-time",
       "description": "원천 출고 요청의 도착 기한. 요청에 적지 않았거나 출하 피킹이면 null. 근거: 클라이언트 요청 omf-mes-client#2727 (사용자 승인 2026-12-25)",
       "example": "2026-12-26T01:00:00Z"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25). 출하 피킹도 빈 목록."
      }
     }
    },
@@ -36399,7 +36638,8 @@
      "labelIssue",
      "sourceWarehouse",
      "pickingOrder",
-     "location"
+     "location",
+     "demandWorkOrders"
     ],
     "properties": {
      "rowKind": {
@@ -36680,6 +36920,13 @@
        }
       },
       "description": "라벨에 크게 찍는 자재창고 위치. 잔량 줄 = 원래 LOT 재고가 남은 위치(둘 이상이면 마지막 분할이 난 위치) · 분할 줄 = 출고 전 봉지가 있는 위치, 출고 뒤엔 null. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 봉지를 쓸 W/O — 봉지가 나간 출고 요청 줄의 `demandWorkOrders` 다. 창고에 남은 원래 LOT(REMAINING_PARENT) · 출하 피킹의 봉지는 빈 목록."
      }
     }
    },
@@ -40477,6 +40724,198 @@
      }
     }
    },
+   "MaterialStock": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "itemSpec",
+     "itemTypeCode",
+     "uomId",
+     "uomCode",
+     "onHandQty",
+     "availableQty",
+     "reservedQty",
+     "pickedQty",
+     "blockedQty",
+     "inTransitQty",
+     "openPurchaseQty",
+     "lastTransactionAt",
+     "status",
+     "unitRequiredQty",
+     "requiredQty",
+     "regrindQty",
+     "shortageQty",
+     "producibleQty"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "규격(ERP SPEC)"
+     },
+     "itemTypeCode": {
+      "type": "string"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "재고 단위 — 이 줄의 수량은 모두 이 단위다"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "onHandQty": {
+      "type": "number",
+      "description": "보유. 이동 중은 넣지 않는다"
+     },
+     "availableQty": {
+      "type": "number",
+      "description": "가용 — 집을 수 있는 양(불량·보류·예약·피킹 제외)"
+     },
+     "reservedQty": {
+      "type": "number"
+     },
+     "pickedQty": {
+      "type": "number"
+     },
+     "blockedQty": {
+      "type": "number",
+      "description": "보류 — 불량·보류 상태·LOT 보류로 집을 수 없는 양"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "이동 중 — 어느 창고 재고로도 세지 않는다"
+     },
+     "openPurchaseQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "입고 예정 — GET /logistics/purchase-order-lines 의 openOnly=true 와 같은 라인의 남은 수량을 재고 단위로 더한 값. 창고를 골라도 공장 전체다. 발주 단위를 재고 단위로 바꿀 수 없는 라인이 있으면 null"
+     },
+     "lastTransactionAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "NONE",
+       "SHORT",
+       "ENOUGH",
+       "NOT_REQUIRED"
+      ],
+      "description": "NOT_REQUIRED 필요 없음(완제품 조건이 있고 requiredQty 가 0 — 재고와 관계없다) · NONE 재고 없음(보유와 이동 중이 모두 0) · SHORT 부족(shortageQty 가 0 보다 큼) · ENOUGH 그 밖. 위에서부터 먼저 맞는 것이다"
+     },
+     "unitRequiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "완제품 1대 소요량(재고 단위 · 올리지 않는다 · 소수 9자리까지). 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
+     },
+     "requiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "필요량 = 1대 소요량 × 생산 수량을 재고 단위 자릿수에서 올린 값. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
+     },
+     "regrindQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "부족 계산에 인정한 재생재 수량 = min(재생재 가용, 필요량의 90%). 재생재 짝(품목코드 + S)이 없으면 0. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
+     },
+     "shortageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "부족 = max(0, 필요량 − 가용 − regrindQty). 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
+     },
+     "producibleQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "이 자재로 만들 수 있는 대수 = 가용 ÷ 1대 소요량(버림). 재생재 짝이 있으면 (가용 + 재생재 가용) ÷ 1대 소요량 과 가용 ÷ (1대 소요량의 10%) 가운데 작은 값(신재가 10% 는 들어가야 한다). 필요 없음(NOT_REQUIRED)이면 null. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
+     }
+    }
+   },
+   "MaterialStockPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "counts",
+     "producibleQty"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialStock"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "counts": {
+      "type": "object",
+      "required": [
+       "all",
+       "none",
+       "short",
+       "enough",
+       "notRequired"
+      ],
+      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0",
+      "properties": {
+       "all": {
+        "type": "integer"
+       },
+       "none": {
+        "type": "integer"
+       },
+       "short": {
+        "type": "integer"
+       },
+       "enough": {
+        "type": "integer"
+       },
+       "notRequired": {
+        "type": "integer"
+       }
+      }
+     },
+     "producibleQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "지금 재고로 만들 수 있는 대수 — 그 완제품의 자재 전부(q · status · 쪽과 무관)에서 줄의 producibleQty 가 가장 작은 값. null 인 줄은 건너뛴다. 완제품 조건이 없거나 셀 수 있는 줄이 없으면 null"
+     }
+    }
+   },
    "WarehouseMovementItem": {
     "type": "object",
     "required": [
@@ -41467,7 +41906,7 @@
      "lotIds": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 500,
+      "maxItems": 2000,
       "uniqueItems": true,
       "items": {
        "type": "integer",
@@ -41558,6 +41997,104 @@
        "string",
        "null"
       ]
+     }
+    }
+   },
+   "DemandWorkOrder": {
+    "type": "object",
+    "description": "자재를 쓸 W/O 한 건 — 자재창고가 어느 W/O · 생산라인에 갈 자재인지 보는 참고용이다. 자재를 그 W/O 몫으로 잡지 않는다(사용자 결정 2026-12-25 · client#2727).",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "planDate",
+     "plannedStartAt",
+     "productionLine",
+     "item"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workOrderNo": {
+      "type": "string"
+     },
+     "planDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "계획 날짜. 계획 없이 만든 W/O 는 null."
+     },
+     "plannedStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "productionLine": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "productionLineId",
+       "lineCode",
+       "lineName",
+       "nameVi"
+      ],
+      "properties": {
+       "productionLineId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "lineCode": {
+        "type": "string"
+       },
+       "lineName": {
+        "type": "string"
+       },
+       "nameVi": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "생산라인. 정하지 않았으면 null."
+     },
+     "item": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName",
+       "nameVi"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       },
+       "nameVi": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "만들 품목."
      }
     }
    }
