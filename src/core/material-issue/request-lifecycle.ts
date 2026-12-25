@@ -93,6 +93,11 @@ export async function closePickings(
 ): Promise<void> {
   await lockOpenPickings(tx, [requestId]);
   await releasePickedLines(tx, await openPickedLines(tx, requestId), { lenient: true });
+  await trimPickings(tx, documentState, requestId, appUserId);
+}
+
+/** 집은 것이 없는 지시는 취소하고, 집은 지시는 집은 만큼으로 줄인다. 집힌 양은 그대로 둔다 — 부르는 쪽이 지시를 먼저 잠근다. */
+async function trimPickings(tx: Prisma.TransactionClient, documentState: DocumentStateService, requestId: bigint, appUserId: number | null): Promise<void> {
   const orders = await tx.picking_order.findMany({
     where: { source_document_type_code: SOURCE_MATERIAL_ISSUE_REQUEST, source_document_id: requestId, status_code: PICKING_REGISTERED },
     select: { picking_order_id: true, status_code: true, picking_line: { select: { picking_line_id: true, picked_qty: true } } },
@@ -316,13 +321,14 @@ export async function settleWorkOrderRequests(
 }
 
 /**
- * W/O 취소 — 그 W/O 배포 때 자재창고에 낸 보충 요청(`demand_work_order_id`) 가운데 아직 집지 않은 것을 취소한다(사용자 결정 2026-12-21 · D7).
- * 집기 시작했거나 나간 요청은 그대로 생산창고로 온다 — 차감 창고 재고가 되어 다른 W/O 가 쓴다.
+ * W/O 취소·마감 — 그 W/O 배포 때 자재창고에 낸 보충 요청(`demand_work_order_id`)을 정리한다. 아직 집지 않은 요청은 취소한다(사용자 결정 2026-12-21 · D7).
+ * 집기 시작했거나 나간 요청은 취소면 그대로 두고, 마감이면 집지 않은 나머지만 닫는다(사용자 결정 2026-12-26). 집은 양은 되돌리지 않는다 —
+ * 그대로 생산창고로 와 차감 창고 재고가 되어 다른 W/O 가 쓴다.
  */
-export async function cancelDemandRequests(
+export async function settleDemandRequests(
   tx: Prisma.TransactionClient,
   documentState: DocumentStateService,
-  input: { workOrderId: bigint; appUserId: number | null },
+  input: { workOrderId: bigint; reason: 'WO_CANCELLED' | 'WO_CLOSED'; appUserId: number | null },
 ): Promise<void> {
   const open = await tx.material_issue_request.findMany({
     where: { demand_work_order_id: input.workOrderId, status_code: { in: ['WAITING', 'REGISTERED'] }, closed_at: null },
@@ -339,15 +345,26 @@ export async function cancelDemandRequests(
   const now = new Date();
   const actor = input.appUserId === null ? null : BigInt(input.appUserId);
   for (const request of requests) {
-    if ((await requestProgress(tx, request.id)).started) continue;
-    await closePickings(tx, documentState, request.id, input.appUserId);
+    const progress = await requestProgress(tx, request.id);
+    if (progress.started && input.reason === 'WO_CANCELLED') continue;
+    if (progress.started) {
+      await trimPickings(tx, documentState, request.id, input.appUserId);
+      // 집은 양이 모두 나갔으면 지시서를 닫아 줄 출고가 더 없다 — 남았으면 그 출고가 닫는다.
+      if (!progress.inFlight) await finishPickings(tx, documentState, request.id, input.appUserId);
+    } else {
+      await closePickings(tx, documentState, request.id, input.appUserId);
+    }
     await tx.material_issue_request.update({
       where: { material_issue_request_id: request.id },
       data: {
-        status_code: requestTransition(documentState, 'material-issue-request-cancel', request.status_code),
-        cancelled_at: now, cancelled_by: actor, updated_at: now, updated_by: actor, version_no: { increment: 1 },
+        ...(progress.started
+          ? { closed_at: now, close_reason_code: input.reason }
+          : { status_code: requestTransition(documentState, 'material-issue-request-cancel', request.status_code), cancelled_at: now, cancelled_by: actor }),
+        updated_at: now, updated_by: actor, version_no: { increment: 1 },
       },
     });
-    await recordRequestAudit(tx, { requestId: request.id, action: 'CANCELLED', actorId: input.appUserId, detail: { reason: 'WO_CANCELLED' }, at: now });
+    await recordRequestAudit(tx, {
+      requestId: request.id, action: progress.started ? 'CLOSED' : 'CANCELLED', actorId: input.appUserId, detail: { reason: input.reason }, at: now,
+    });
   }
 }
