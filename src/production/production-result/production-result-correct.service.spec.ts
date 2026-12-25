@@ -328,6 +328,8 @@ describe('생산 실적 정정 (POP · 마감 전)', () => {
     ['split', '제품 분리', '제품 분리를'],
     ['received', '입고', '입고를'],
     ['consumed', '다음 공정 투입', '다음 공정 투입을'],
+    ['oqcGiven', '다른 LOT 을 채우는 데 사용', '제품을 받은 LOT 의 OQC 판정을'],
+    ['oqcRemoved', 'OQC 에서 불량이 분리', 'OQC 판정을'],
   ] as const)('정정 — 수량이 바뀌는 LOT 에 %s 이력이 있으면 거절한다', async (flag, label, object) => {
     const harness = stub({ originalAllocations: [allocation(501n, 10)], history: { [flag]: true } });
 

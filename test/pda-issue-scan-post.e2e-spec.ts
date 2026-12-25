@@ -113,7 +113,7 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
 
     for (const who of ['NORMAL', 'NONE']) {
       const denied = await scanPost(who, issue, [lot]).expect(401);
-      expect(messages(denied)).toEqual(['이 기기에 지정된 창고에서 나갈 출고만 내보낼 수 있습니다.']);
+      expect(messages(denied)).toEqual(['지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.']);
     }
     const byAccount = await fx.session(fx.http.post(`/api/logistics/goods-issues/${String(issue.goodsIssueId)}:scan-post`))
       .send(scanBody(issue, [lot])).expect(403);

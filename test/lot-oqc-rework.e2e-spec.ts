@@ -304,6 +304,8 @@ describe('재작업 뒤 생산 창고 OQC 재검 (e2e)', () => {
     const print = async (targetId: number) => (await f.asTerminal(f.http().post('/api/app/document-issues').set('Idempotency-Key', randomUUID()), f.pop)
       .send({ documentTypeCode: 'PRODUCTION_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId }] })).status;
     const { process_id } = await prisma.routing_operation.findUniqueOrThrow({ where: { routing_operation_id: f.ids.routingOperation } });
+    // 같은 단말을 쓰는 앞 스위트가 라벨 공정을 붙여 두었을 수 있다.
+    await prisma.terminal_process.deleteMany({ where: { terminal_id: f.pop.terminalId } });
 
     expect(await print(lot.lotId)).toBe(403);
     await prisma.terminal_process.create({ data: { terminal_id: f.pop.terminalId, process_id, can_print_label: true } });

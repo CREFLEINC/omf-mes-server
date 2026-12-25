@@ -23,6 +23,8 @@ export async function assertDocumentIssueTerminalPermission(
   documentTypeCode: DocumentIssueDocumentType,
   terminalId: bigint | null,
   facts: Iterable<DocumentIssueTargetFacts>,
+  /** 이 요청의 작업 창고 — 단말 행의 기본 창고가 아니다. */
+  terminalWarehouseId: bigint | null = null,
 ): Promise<void> {
   if (terminalId === null || documentTypeCode !== "PRODUCTION_LOT_LABEL")
     return;
@@ -45,7 +47,7 @@ export async function assertDocumentIssueTerminalPermission(
     const ids = direct.map((lot) => lot.targetId);
     // 단말과 같은 공장의 LOT 만 낸다 — 다른 공장 단말이 id 만으로 발행해 그 공장 목록의 「발행 대기」를 바꾸지 못하게(PR #1225 리뷰).
     if (!(await sameTerminalPlant(tx, terminalId, ids))) throw denied();
-    if (!(await anyLabelProcess(tx, terminalId)) && !(await inTerminalWarehouse(tx, terminalId, ids))) throw denied();
+    if (!(await terminalPrintsLabels(tx, terminalId)) && !(await inWarehouse(tx, terminalWarehouseId, ids))) throw denied();
   }
   const rest = notWorkOrder.filter((lot) => lot.sourceTypeCode !== STOCK_DIRECT_REGISTRATION_SOURCE);
   if (rest.length === 0) return;
@@ -60,18 +62,18 @@ async function sameTerminalPlant(tx: Prisma.TransactionClient, terminalId: bigin
   return others === 0;
 }
 
-/** 모든 LOT 의 지금 재고(남은 양)가 단말 창고에 있나 — 창고 없는 단말은 아니다. */
-async function inTerminalWarehouse(tx: Prisma.TransactionClient, terminalId: bigint, lotIds: bigint[]): Promise<boolean> {
-  const terminal = await tx.terminal.findUnique({ where: { terminal_id: terminalId }, select: { warehouse_id: true } });
-  if (terminal?.warehouse_id == null) return false;
+/** 모든 LOT 의 지금 재고(남은 양)가 그 창고에 있나 — 창고 없는 단말은 아니다. */
+async function inWarehouse(tx: Prisma.TransactionClient, warehouseId: bigint | null, lotIds: bigint[]): Promise<boolean> {
+  if (warehouseId === null) return false;
   const stocked = await tx.inventory_balance.findMany({
-    where: { lot_id: { in: lotIds }, warehouse_id: terminal.warehouse_id, on_hand_qty: { gt: 0 } },
+    where: { lot_id: { in: lotIds }, warehouse_id: warehouseId, on_hand_qty: { gt: 0 } },
     select: { lot_id: true }, distinct: ['lot_id'],
   });
   return stocked.length === new Set(lotIds).size;
 }
 
-async function anyLabelProcess(tx: Prisma.TransactionClient, terminalId: bigint): Promise<boolean> {
+/** 단말이 라벨 공정을 하나라도 가졌나. */
+export async function terminalPrintsLabels(tx: Pick<Prisma.TransactionClient, 'terminal_process'>, terminalId: bigint): Promise<boolean> {
   return (await tx.terminal_process.count({ where: { terminal_id: terminalId, can_print_label: true } })) > 0;
 }
 
@@ -104,7 +106,7 @@ async function workOrderGate(
   );
 }
 
-/** 모든 LOT 이 제품 분리 가족이고 단말이 라벨 공정을 하나라도 가졌나(P-04-08 · 재작업 불량 분리). */
+/** 모든 LOT 이 제품 분리 가족(생산 창고 OQC 가 제품을 가져간 LOT 도 수량이 줄어 다시 뽑는다)이고 단말이 라벨 공정을 하나라도 가졌나(P-04-08 · 재작업 불량 분리). */
 async function splitFamilyGate(
   tx: Prisma.TransactionClient,
   terminalId: bigint,
@@ -114,7 +116,8 @@ async function splitFamilyGate(
     SELECT (SELECT count(*)::int FROM unnest(ARRAY[${joinedIds(lotIds)}]) AS t(lot_id)
              WHERE EXISTS (SELECT 1 FROM trace.lot_relation r JOIN trace.lot c ON c.lot_id = r.target_lot_id
                             WHERE (r.source_lot_id = t.lot_id OR r.target_lot_id = t.lot_id) AND r.relation_type_code = ${SPLIT_RELATION}
-                              AND c.source_type_code = ANY(${[...PRODUCT_SPLIT_SOURCES]}::text[]))) AS family,
+                              AND c.source_type_code = ANY(${[...PRODUCT_SPLIT_SOURCES]}::text[]))
+                OR EXISTS (SELECT 1 FROM quality.lot_oqc_refill f WHERE f.source_lot_id = t.lot_id)) AS family,
            EXISTS (SELECT 1 FROM mdm.terminal_process p
                     WHERE p.terminal_id = ${terminalId} AND p.can_print_label) AS label`);
   return row?.label === true && row.family === lotIds.length;

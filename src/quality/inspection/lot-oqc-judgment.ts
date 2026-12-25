@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { OQC_REMOVAL_SPLIT_SOURCE } from '../../core/lot/lot-source';
+
 /** 생산 창고 OQC(사용자 결정 2026-12-16) 판정 하나 — 의뢰 = OQC · 대상 `LOT` · `lot_id`. 확정된 결과만 판정이다. */
 export interface LotOqcJudgment {
   judgmentCode: string;
@@ -26,15 +28,16 @@ interface Row {
  * 판정을 이어받는다. 조회와 출하 「완료 대기」 거르기가 함께 쓴다.
  * ⛔ 나뉜 «뒤»에 원래 LOT 이 받은 판정은 이어받지 않는다 — 떼어 낸 물건은 그때 검사하지 않았다. 검사 시각은 단말 시계라
  *    서버가 적은 생성 시각끼리 견준다.
+ * ⛔ 합격 판정에서 뺀 불량 LOT 은 아무 판정도 이어받지 않는다 — 불량이라 골라낸 물건이다.
  */
 export const lastLotOqcSql = (lotRef: string): string => `(
     WITH RECURSIVE up AS (
-      SELECT l0.lot_id, l0.lot_no, l0.parent_lot_id, l0.created_at, 'infinity'::timestamptz AS split_at, 0 AS depth
+      SELECT l0.lot_id, l0.lot_no, l0.parent_lot_id, l0.source_type_code, l0.created_at, 'infinity'::timestamptz AS split_at, 0 AS depth
         FROM trace.lot l0 WHERE l0.lot_id = ${lotRef}
       UNION ALL
-      SELECT p.lot_id, p.lot_no, p.parent_lot_id, p.created_at, up.created_at, up.depth + 1
+      SELECT p.lot_id, p.lot_no, p.parent_lot_id, p.source_type_code, p.created_at, up.created_at, up.depth + 1
         FROM up JOIN trace.lot p ON p.lot_id = up.parent_lot_id
-       WHERE up.depth < 64
+       WHERE up.depth < 64 AND up.source_type_code <> '${OQC_REMOVAL_SPLIT_SOURCE}'
     )
     SELECT lr.overall_judgment_code AS judgment_code, lr.inspection_result_id, lr.inspection_result_no AS result_no,
            lr.inspection_round AS round, lr.inspected_at, up.lot_no

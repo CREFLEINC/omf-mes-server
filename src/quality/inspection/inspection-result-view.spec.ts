@@ -31,6 +31,7 @@ function resultRow(overrides: Partial<InspectionResultRow> = {}): InspectionResu
     confirm_cycle: null,
     worker: { worker_name: '검사원' },
     defect_record: [],
+    lot_oqc_removal: null,
     inspection_request: {
       inspection_request_no: 'IR-2026-0907-0001',
       inspection_type_code: 'IQC',

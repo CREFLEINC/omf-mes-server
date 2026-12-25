@@ -20,7 +20,10 @@ export async function lotOqcCancelFixture() {
   const prisma = app.get(PrismaService);
   const f = new ShipmentSimplifiedFixture(app, prisma);
   await f.setup();
-  await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
+  const oqc = await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
+  // 불량을 빼는 단말은 라벨을 뽑을 수 있어야 한다 — LOT 을 만든 공정이 아니라 OQC 공정에 붙인다.
+  const key = { terminal_id: f.pop.terminalId, process_id: oqc };
+  await prisma.terminal_process.upsert({ where: { terminal_id_process_id: key }, create: { ...key, can_print_label: true }, update: { can_print_label: true } });
   await prisma.inspection_plan.create({ data: {
     inspection_plan_code: `${f.run}-CAN`, inspection_plan_name: '판정취소', inspection_type_code: 'OQC', item_id: f.ids.itemA,
     inspection_plan_version: { create: { plan_version: 1, sampling_method_code: 'FULL', status_code: 'CONFIRMED', effective_from: new Date('2026-01-01T00:00:00.000Z') } },
@@ -29,7 +32,7 @@ export async function lotOqcCancelFixture() {
 
   async function makeLot() {
     const lot = await f.lot({ balances: [{ warehouse: 'wh1', qty: 25 }] });
-    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION' } });
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE', initial_qty: 25 } });
     return lot;
   }
   const judge = async (lotId: number, overallJudgmentCode: string, extra: Record<string, unknown> = {}) =>
@@ -43,12 +46,12 @@ export async function lotOqcCancelFixture() {
   const nonconformancesOf = (lotId: number) => prisma.nonconformance.findMany({
     where: { nonconformance_lot: { some: { lot_id: BigInt(lotId) } } }, orderBy: { nonconformance_id: 'asc' },
   });
-  const move = (lotId: number, from: 'wh1' | 'rework', to: 'wh2' | 'defect') =>
+  const move = (lotId: number, from: 'wh1' | 'rework', to: 'wh2' | 'defect', qty = 25) =>
     f.asTerminal(f.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), f.pda).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(f.ids.unit), toBusinessUnitId: Number(f.ids.unit),
       fromWarehouseId: Number(f.ids[from]), toWarehouseId: Number(f.ids[to]), businessDate: '2026-12-25', occurredAt: AT,
       lines: [{
-        itemId: Number(f.ids.itemA), lotId, requestedQty: 25, uomId: Number(f.ids.uom),
+        itemId: Number(f.ids.itemA), lotId, requestedQty: qty, uomId: Number(f.ids.uom),
         fromLocationId: Number(from === 'wh1' ? f.ids.loc1a : f.ids.locRework), toLocationId: Number(to === 'wh2' ? f.ids.loc2 : f.ids.locDefect),
       }],
     }).expect(201);
