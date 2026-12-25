@@ -22,7 +22,7 @@ const PREFIX = `PRC${randomUUID().slice(0, 6)}`;
 const WORKER_NO = `${PREFIX}-WK`;
 const COWORKER_NO = `${PREFIX}-WK2`;
 const COWORKER_NAME = '다음 교대 작업자';
-const NOT_MINE = '이 기기에 지정된 창고로 받은 수령만 취소할 수 있습니다.';
+const NOT_MINE = '지금 작업 창고로 받은 수령만 취소할 수 있습니다.';
 
 type Receipt = { shopfloorReceiptId: number; versionNo: number };
 
@@ -120,7 +120,7 @@ describe('생산 창고 PDA 의 수령 취소 (e2e)', () => {
 
     for (const who of ['PROD', 'NONE']) {
       const refused = await list(who, { destinationWarehouseId: Number(w.PROD2.warehouseId) }).expect(401);
-      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '이 기기에 지정된 창고로 받은 수령만 볼 수 있습니다.' })]);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '지금 작업 창고로 받은 수령만 볼 수 있습니다.' })]);
     }
     // 조건을 안 보내는 옛 조회(출고로 찾기)는 그대로 단말 공장 범위다 — 자재 창고 PDA 가 자기가 보낸 출고의 수령을 본다.
     const byIssue = await list('MAT', { goodsIssueId: Number(otherIssueId) }).expect(200);

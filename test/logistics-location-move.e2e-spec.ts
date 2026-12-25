@@ -19,8 +19,8 @@ const PASSWORD = '위치이동-검사-비밀번호';
 const PREFIX = 'LMVE2E';
 const ROLE = 'LMVE2E-ROLE';
 const WORKER_NO = `${PREFIX}-W1`;
-/** PDA 셋 — 이 창고에 지정 · 다른 창고에 지정 · 창고 지정 없음. */
-type Pda = 'own' | 'other' | 'none';
+/** PDA 넷 — 이 창고에 지정 · 다른 창고에 지정 · 창고 지정 없음 · 둘 다 지정(기본은 다른 창고). */
+type Pda = 'own' | 'other' | 'none' | 'both';
 const RUN = Date.now().toString(36).toUpperCase();
 const DAY = '2026-10-29';
 
@@ -147,9 +147,19 @@ describe('위치 이동 (e2e)', () => {
 
     for (const pda of ['other', 'none'] as const) {
       const rejected = await move([scan(lot, ids.a, ids.b, 1)], 401, pda);
-      expect(rejected.errors).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: expect.stringContaining('지정된 창고') })]);
+      expect(rejected.errors).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: expect.stringContaining('작업 창고') })]);
     }
     expect(await onHand(lot, ids.a)).toBe(10);
+  });
+
+  it('창고 둘이 지정된 PDA 는 고른 작업 창고의 자재만 옮긴다 — 지정된 다른 창고 것도 고르지 않으면 401', async () => {
+    const lot = await seedLot(10);
+
+    await move([scan(lot, ids.a, ids.b, 1)], 401, 'both');
+    await move([scan(lot, ids.a, ids.b, 1)], 401, 'both', ids.warehouse2);
+    expect(await onHand(lot, ids.a)).toBe(10);
+    await move([scan(lot, ids.a, ids.b, 1)], 201, 'both', ids.warehouse);
+    expect(await onHand(lot, ids.b)).toBe(1);
   });
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
@@ -184,10 +194,11 @@ describe('위치 이동 (e2e)', () => {
   });
 
   /** `pda` 를 주면 그 PDA 의 기기 토큰과 사번으로, 안 주면 세션으로 부른다. */
-  async function move(lines: Record<string, unknown>[], expected: number, pda?: Pda): Promise<Record<string, unknown>> {
+  async function move(lines: Record<string, unknown>[], expected: number, pda?: Pda, workWarehouse?: bigint): Promise<Record<string, unknown>> {
     const call = request(app.getHttpServer()).post('/api/logistics/location-moves').set('Idempotency-Key', randomUUID());
     if (pda === undefined) void call.set('Cookie', cookie);
     else void call.set('Authorization', `Bearer ${tokens[pda]}`).set('X-Worker-No', WORKER_NO);
+    if (workWarehouse !== undefined) void call.set('X-Warehouse-Id', String(workWarehouse));
     const response = await call
       .send({ warehouseId: Number(ids.warehouse), businessDate: DAY, occurredAt: '2026-10-29T02:00:00Z', lines })
       .expect(expected);
@@ -285,8 +296,8 @@ describe('위치 이동 (e2e)', () => {
     await ensure(prisma.worker, { worker_no: WORKER_NO }, {
       worker_no: WORKER_NO, worker_name: '위치이동작업자', business_unit_id: ids.unit, plant_id: ids.plant, status_code: 'EMPLOYED',
     });
-    const warehouseOf: Record<Pda, bigint | null> = { own: ids.warehouse, other: ids.warehouse2, none: null };
-    for (const pda of ['own', 'other', 'none'] as const) {
+    const warehouseOf: Record<Pda, bigint | null> = { own: ids.warehouse, other: ids.warehouse2, none: null, both: ids.warehouse2 };
+    for (const pda of ['own', 'other', 'none', 'both'] as const) {
       const code = `${PREFIX}-T-${pda}`;
       const terminal = await ensure(prisma.terminal, { terminal_code: code }, {
         terminal_code: code, plant_id: ids.plant, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseOf[pda],
@@ -296,6 +307,8 @@ describe('위치 이동 (e2e)', () => {
         sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(ids.plant),
       });
     }
+    const extra = { terminal_id: ids.bothTerminal, warehouse_id: ids.warehouse };
+    await prisma.terminal_extra_warehouse.upsert({ where: { terminal_id_warehouse_id: extra }, create: extra, update: {} });
   }
 
   async function makeUser(): Promise<void> {

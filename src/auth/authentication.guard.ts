@@ -25,6 +25,7 @@ import { TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope } from './te
 import { TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope } from './terminal-material-lot-scope';
 import { TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope } from './terminal-material-return-scope';
 import { TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope } from './terminal-inspection-sheet-scope';
+import { withRequestWarehouse } from './terminal-request-warehouse';
 import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_TRACKING_SYSTEM_OPERATIONS } from './terminal-tracking-system-scope';
 import { TERMINAL_WORK_OPERATIONS, assertTerminalWorkScope } from './terminal-work-scope';
@@ -147,6 +148,7 @@ export class AuthenticationGuard implements CanActivate {
     if (!(terminalTypes as readonly string[]).includes(terminal.terminalTypeCode)) {
       throw wrongTerminalType(key, terminalTypes, terminal.terminalTypeCode, messageLocale(request.headers['accept-language']));
     }
+    terminal = withRequestWarehouse(terminal, request.headers['x-warehouse-id']);
     if (TERMINAL_LOGISTICS_OPERATIONS[key]) await assertTerminalLogisticsScope(this.prisma, request, key, terminal);
     else if (TERMINAL_QUALITY_READ_OPERATIONS[key]) await assertTerminalQualityReadScope(this.prisma, request, key, terminal);
     else if (TERMINAL_READ_OPERATIONS[key]) await assertTerminalReadScope(this.prisma, request, key, terminal);

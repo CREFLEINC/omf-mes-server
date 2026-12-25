@@ -662,7 +662,8 @@ describe('DocumentStateService', () => {
       // +8 — 생산 창고 OQC 판정 취소: 성적서 1 · 의뢰 2 · LOT C33~C35 3 · 부적합 2(사용자 결정 2026-12-25).
       // +1 — 공장간 이동 도착 검사가 정상 LOT 을 검사 대기로 둔다(C36 · 사용자 결정 2026-12-25).
       // +1 — 창고 PDA 보류 등록 취소가 검사 대기 LOT 을 정상으로 되돌린다(C37 · 사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(98);
+      // +2 — 등록해 둔 반품 · 폐기 출고의 PDA 스캔 확정 · 확정 전 공급사 반품 취소(사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(100);
     });
 
     it('생산 창고 OQC 판정 취소는 확정된 판정에서만 열리고, 폐기된 LOT 은 되돌리지 않는다', () => {
@@ -690,6 +691,18 @@ describe('DocumentStateService', () => {
       }
       // 입하·입고에는 이 전이가 없다 — 결재 없는 취소는 자재 피킹 출고뿐이다.
       expect(() => service.assertTransition(GOODS_RECEIPT_STATUS, 'goods-issue-direct-cancel', 'POSTED')).toThrow(/상태 전이가 등록되지 않았다/);
+    });
+
+    it('PDA 스캔 확정과 확정 전 반품 취소는 등록 상태에서만 열린다 — 확정됨·취소 결재 중·취소됨은 막힌다', () => {
+      expect(service.assertTransition(GOODS_ISSUE_STATUS, 'goods-issue-scan-post', 'REGISTERED')).toMatchObject({ to: 'POSTED' });
+      expect(service.assertTransition(GOODS_ISSUE_STATUS, 'goods-issue-cancel-registered', 'REGISTERED')).toMatchObject({ to: 'CANCELLED' });
+      for (const action of ['goods-issue-scan-post', 'goods-issue-cancel-registered']) {
+        for (const from of ['POSTED', 'CANCEL_REQUESTED', 'CANCELLED']) {
+          expect(() => service.assertTransition(GOODS_ISSUE_STATUS, action, from)).toThrow(ConflictException);
+        }
+        // 입고에는 이 전이가 없다 — 스캔 확정과 결재 없는 확정 전 취소는 출고뿐이다.
+        expect(() => service.assertTransition(GOODS_RECEIPT_STATUS, action, 'REGISTERED')).toThrow(/상태 전이가 등록되지 않았다/);
+      }
     });
 
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
