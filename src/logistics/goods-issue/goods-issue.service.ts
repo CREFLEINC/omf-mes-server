@@ -32,6 +32,7 @@ import { createIssue } from './issue-create';
 import { finalizeIssue } from './issue-finalize';
 import { assertNoLiveDisposal, assertNoLiveReceiptDisposal } from './disposal-duplicate';
 import { GoodsIssueLineWriteInput } from './issue-posting';
+import { assertDisposalApproved, assertScannedLots, assertScanPostType } from './issue-scan-post';
 import { assertSupplierReturn, replacementExpectedOf } from './supplier-return-rules';
 
 /** 계약 `PostRequest` — required 2. 서버가 도출하지 않는다(C-8 · C-1). */
@@ -42,6 +43,7 @@ export interface PostIssueRequest {
 
 const STATUS_COLUMN = 'logistics.goods_issue.status_code';
 const POST_ACTION = 'document-post';
+const SCAN_POST_ACTION = 'goods-issue-scan-post';
 /** 채번이 부딪히는 것은 사용자가 고칠 수 없는 값이라 다시 뽑는다(입고 선례). */
 const NUMBER_RETRY = 3;
 /** 계약이 언제나 이 유형이라 못박았다 — 본문이 승인 유형을 받지 않는다(계약 `:request-approval`).
@@ -212,12 +214,15 @@ export class GoodsIssueService {
    * ⛔ 채번을 안 부른다 — 번호는 등록에서 이미 났다.
    * ⛔ 응답에 ETag 를 안 내린다 — 계약이 `:post` 200 에 헤더를 선언하지 않았다(§6-3).
    *    `version_no` 는 올린다(상태를 옮기므로) — 다음 If-Match 는 상세 GET 이 준다.
+   *
+   * `scan` 은 창고 PDA 의 반출 확정(`:scan-post`)이다 — 같은 순서를 타고, 유형 · 승인 · 스캔한 LOT 검사만 더 건다.
    */
   async post(
     goodsIssueId: number,
     version: number,
     input: PostIssueRequest,
-    appUserId: number,
+    actor: LogisticsWriteActor,
+    scan?: { lotIds: readonly number[] },
   ): Promise<GoodsIssueView> {
     assertPostRequest(input);
 
@@ -239,9 +244,10 @@ export class GoodsIssueService {
       }
       // ⛔ `conflictStatus` 는 400 이다 — 계약이 같은 축에 「400 `STATE_LOCKED`」를 적었고
       //    409 는 If-Match 저장 충돌 전용이다(`approval.service.ts:263`). 재전기가 여기 걸린다.
+      if (scan !== undefined) assertScanPostType(header.issue_type_code);
       this.documentState.assertTransition(
         STATUS_COLUMN,
-        POST_ACTION,
+        scan === undefined ? POST_ACTION : SCAN_POST_ACTION,
         header.status_code,
         HttpStatus.BAD_REQUEST,
       );
@@ -252,6 +258,7 @@ export class GoodsIssueService {
         header.goods_issue_id,
         APPROVAL_TYPE,
       );
+      if (scan !== undefined) await assertDisposalApproved(tx, header, TARGET_TYPE, APPROVAL_TYPE);
 
       const lines = await tx.goods_issue_line.findMany({
         where: { goods_issue_id: header.goods_issue_id },
@@ -273,6 +280,7 @@ export class GoodsIssueService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '출고 라인이 1건 이상이어야 합니다.'),
         ]);
       }
+      if (scan !== undefined) await assertScannedLots(tx, lines, scan.lotIds);
       await finalizeIssue(
         tx,
         this.posting,
@@ -300,8 +308,11 @@ export class GoodsIssueService {
           businessDate: input.businessDate,
           occurredAt: new Date(input.occurredAt),
         },
-        { kind: 'REGISTERED', version, appUserId },
+        { kind: 'REGISTERED', version, appUserId: actor.appUserId, workerId: actor.workerId },
       );
+      if (actor.terminalAudit !== undefined) {
+        await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: TARGET_TYPE, targetId: header.goods_issue_id, eventTypeCode: 'POST' });
+      }
       // ⭐ 200 은 상세가 아니라 **헤더 하나**다(계약 응답 스키마 `GoodsIssue`).
       const row = await tx.goods_issue.findUniqueOrThrow({
         where: { goods_issue_id: header.goods_issue_id },

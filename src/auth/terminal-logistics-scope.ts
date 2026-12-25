@@ -82,6 +82,7 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /logistics/warehouse-movement-documents': ['POP'],
   'POST /logistics/goods-issues': ['MOBILE'],
   'POST /logistics/goods-issues/{goodsIssueId}:cancel': ['MOBILE'],
+  'POST /logistics/goods-issues/{goodsIssueId}:scan-post': ['MOBILE'],
   'POST /logistics/goods-receipts': ['MOBILE'],
   'POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances': ['MOBILE'],
   'POST /logistics/inbound-receipts': ['MOBILE'],
@@ -306,6 +307,13 @@ export async function assertTerminalLogisticsScope(
       const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
       await check(own);
       if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.');
+      break;
+    }
+    // 실물이 있는 창고의 PDA 만 내보낸다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 출고도 못 내보낸다(사용자 결정 2026-12-25).
+    case 'POST /logistics/goods-issues/{goodsIssueId}:scan-post': {
+      const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
+      await check(own);
+      if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('이 기기에 지정된 창고에서 나갈 출고만 내보낼 수 있습니다.');
       break;
     }
     // 자기 창고로 오는 직접 요청만 — 요청한 작업자가 아니어도 되고 관리웹에서 만든 것도 된다(사용자 결정 2026-12-25).
