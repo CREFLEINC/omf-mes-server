@@ -35,11 +35,12 @@ export async function movementCalendar(prisma: PrismaService, plantId: number): 
 }
 
 /**
- * 창고 간 수불의 전표 줄(B1 · 사용자 결정 2026-12-20 · 2026-12-21) — 자재 → 생산 보충 출고(ISSUE)와 생산 → 자재 재고 이동(반납 · RETURN).
+ * 창고 간 수불의 전표 줄(B1 · 사용자 결정 2026-12-20 · 2026-12-21) — 자재 → 생산 보충 출고 · 재고 이동(ISSUE)과 생산 → 자재 재고 이동(반납 · RETURN).
  * 남은 양 = 보낸 − 받은 − 처리(끝난 것과 결재 대기). 받기 전이면 남은 양이 이동 중이고, 받은 뒤면 처리하지 않은 차이다.
  * 차이 = 파손 · 분실(결재 대기 포함) + 받은 뒤 남은 양 — 되돌림은 보낸 창고로 돌아가 차이가 아니다.
  * 적용 전 출고(`in_transit` 아님)는 확정 때 이미 생산 창고에 섰다 — 보낸 양을 받은 양으로 본다(사용자 결정 2026-12-21).
  * `late_before` 보다 먼저 보내고 받지 않았으면 지연이다(`lateWorkingDays` 를 날짜 하나로 바꾼 것 · 공장 근무일).
+ * 재고 이동의 도착 확정은 한 번뿐이다 — 도착했으면 0 으로 받았거나 빠뜨린 줄도 받은 뒤다(더 받을 길이 없어 남은 양은 차이).
  * 줄 상태 — 받기 전에 남은 양이 있으면 이동 중 · 지연, 아니면 남은 양이나 분실이 있을 때 차이(다 처리한 받기 전 줄도).
  */
 export function movementLines(range: MovementRange, lateBefore: string): Prisma.Sql {
@@ -83,18 +84,26 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
          AND (${material}::bigint IS NULL OR fw.warehouse_id = ${material})
          AND (${production}::bigint IS NULL OR tw.warehouse_id = ${production})
       UNION ALL
-      SELECT 'STOCK_TRANSFER', st.stock_transfer_id, stl.stock_transfer_line_id, 'RETURN', tl.business_date, stl.item_id, stl.shipped_qty,
+      SELECT 'STOCK_TRANSFER', st.stock_transfer_id, stl.stock_transfer_line_id, way.direction_code, tl.business_date, stl.item_id, stl.shipped_qty,
              st.stock_transfer_no, stl.line_no, st.version_no, NULL::bigint, NULL::integer, NULL::text,
-             NULLIF(stl.received_qty, 0), r.handled_qty, r.lost_qty, r.approval_pending, fw.warehouse_id, tw.warehouse_id
+             CASE WHEN st.received_at IS NOT NULL THEN stl.received_qty END, r.handled_qty, r.lost_qty, r.approval_pending, fw.warehouse_id, tw.warehouse_id
         FROM logistics.stock_transfer st
         JOIN logistics.stock_transfer_line stl ON stl.stock_transfer_id = st.stock_transfer_id
         JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = stl.issue_transaction_line_id
-        JOIN mdm.warehouse fw ON fw.warehouse_id = st.from_warehouse_id AND fw.warehouse_type_code = 'PRODUCTION'
-        JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id AND tw.warehouse_type_code = 'MATERIAL'
+        JOIN mdm.warehouse fw ON fw.warehouse_id = st.from_warehouse_id
+        JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id
+        -- 공장이 다른 이동은 생산 창고 쪽 공장에서 본다.
+        JOIN LATERAL (
+          SELECT 'ISSUE' AS direction_code, fw.warehouse_id AS material_id, tw.warehouse_id AS production_id, tw.plant_id
+           WHERE fw.warehouse_type_code = 'MATERIAL' AND tw.warehouse_type_code = 'PRODUCTION'
+          UNION ALL
+          SELECT 'RETURN', tw.warehouse_id, fw.warehouse_id, fw.plant_id
+           WHERE fw.warehouse_type_code = 'PRODUCTION' AND tw.warehouse_type_code = 'MATERIAL'
+        ) way ON TRUE
         LEFT JOIN resolved r ON r.stock_transfer_line_id = stl.stock_transfer_line_id
-       WHERE fw.plant_id = ${plantId} AND st.status_code <> 'CANCELLED'
-         AND (${material}::bigint IS NULL OR tw.warehouse_id = ${material})
-         AND (${production}::bigint IS NULL OR fw.warehouse_id = ${production})
+       WHERE way.plant_id = ${plantId} AND st.status_code <> 'CANCELLED'
+         AND (${material}::bigint IS NULL OR way.material_id = ${material})
+         AND (${production}::bigint IS NULL OR way.production_id = ${production})
     ), counted AS (
       SELECT s.*, s.sent_qty - COALESCE(s.received_qty, 0) - COALESCE(s.handled_qty, 0) AS left_qty
         FROM sent s
