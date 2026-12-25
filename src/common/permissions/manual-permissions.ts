@@ -56,6 +56,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 이동 중 목록은 보충 화면과 재고 현황 관리(W-01-07)가 함께 본다 — 재고 조회의 inTransitQty 를 전표로 푼 것이다.
   'GET /inventory/in-transit': ['W-02-12', 'W-01-07'],
   // 자재별 재고 목록(재고 0 포함 · 사용자 승인 2026-12-25) — 자재 재고 관리 화면의 목록이다.
+  // 창고 POP 재고 조회(P-06-02)도 읽지만 여기 넣지 않는다 — 403 을 선언한 경로라 넣으면 그 권한을 가진 «계정»에 열린다. 단말은 단말 범위가 판정한다.
   'GET /inventory/material-stocks': ['W-01-07'],
   // 자재를 쓰는 품목 목록 — 자재 재고 관리 화면이 자재에서 완제품을 고른다.
   'GET /planning/boms:where-used': ['W-01-07'],
