@@ -10,9 +10,13 @@ export interface GoodsIssueSummary {
   lotCount: number;
   issueRequestNo: string | null;
   workOrderNo: string | null;
+  /** 공급사 반품만 — 반품 처분의 구분(반품만 · 교환 · 공급처 재작업). 처분 없이 낸 반품 · 구분을 안 적은 처분이면 null. */
+  returnPlanCode: string | null;
+  /** 공급사 반품만 — 교환품으로 다시 들어온 수량(입하 LOT 의 교환품 표시 합). */
+  replacedQty: number;
 }
 
-type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request'>;
+type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement'>;
 
 /** 출고 전표 여럿의 요약을 한 번에 — 목록이 줄마다 lines 를 다시 부르지 않게 한다. */
 export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]): Promise<(row: GoodsIssueRow) => GoodsIssueSummary> {
@@ -38,6 +42,20 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     select: { material_issue_request_id: true, issue_request_no: true, work_order: { select: { work_order_no: true } } },
   });
 
+  // 공급사 반품이 없는 목록(대부분)은 아래 두 조회를 하지 않는다.
+  const returns = rows.filter((row) => row.issue_type_code === 'SUPPLIER_RETURN');
+  const decisionIds = returns.flatMap((row) => (row.source_document_type_code === 'DISPOSITION_DECISION' ? [row.source_document_id] : []));
+  const [decisions, replaced] = await Promise.all([
+    decisionIds.length === 0 ? [] : db.disposition_decision.findMany({
+      where: { disposition_decision_id: { in: [...new Set(decisionIds)] } }, select: { disposition_decision_id: true, return_plan_code: true },
+    }),
+    returns.length === 0 ? [] : db.inbound_lot_replacement.groupBy({
+      by: ['goods_issue_id'], where: { goods_issue_id: { in: returns.map((row) => row.goods_issue_id) } }, _sum: { replaced_qty: true },
+    }),
+  ]);
+  const planOf = new Map(decisions.map((decision) => [decision.disposition_decision_id, decision.return_plan_code]));
+  const replacedOf = new Map(replaced.map((row) => [row.goods_issue_id, Number(row._sum.replaced_qty ?? 0)]));
+
   const warehouseOf = new Map(locations.map((location) => [location.location_id, location.warehouse]));
   const requestOf = new Map(requests.map((request) => [request.material_issue_request_id, request]));
   const requestOfOrder = new Map(pickingOrders.map((order) => [order.picking_order_id, requestOf.get(order.source_document_id)]));
@@ -58,6 +76,8 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
       lotCount: new Set(own.map((line) => line.lot_id)).size,
       issueRequestNo: request?.issue_request_no ?? null,
       workOrderNo: request?.work_order?.work_order_no ?? null,
+      returnPlanCode: row.source_document_type_code === 'DISPOSITION_DECISION' ? planOf.get(row.source_document_id) ?? null : null,
+      replacedQty: replacedOf.get(row.goods_issue_id) ?? 0,
     };
   };
 }

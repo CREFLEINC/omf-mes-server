@@ -23302,6 +23302,8 @@
      "itemCount",
      "lotCount",
      "issueRequestNo",
+     "replacedQty",
+     "returnPlanCode",
      "workOrderNo",
      "bundled"
     ],
@@ -23519,6 +23521,17 @@
       ],
       "description": "원천 출고 요청의 W/O 번호. 피킹 출고가 아니거나 W/O 없는 보충 요청이면 null. 근거: 클라이언트 E2E 점검 29(2026-12-15 사용자 승인)",
       "example": "WO-20261215-0002"
+     },
+     "returnPlanCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공급사 반품만 — 반품 처분의 구분(RETURN_ONLY 반품만 · EXCHANGE 교환 · SUPPLIER_REWORK 공급처 재작업). 처분 없이 낸 반품 · 구분을 안 적은 처분 · 공급사 반품이 아닌 출고면 null(사용자 결정 2026-12-25)"
+     },
+     "replacedQty": {
+      "type": "number",
+      "description": "공급사 반품만 — 교환품으로 다시 들어온 수량(입하 LOT 의 교환품 표시 합). 없으면 0"
      },
      "bundled": {
       "x-source-column": "bundled",
@@ -35401,6 +35414,7 @@
      "receivedQty",
      "goodsReceivedQty",
      "poAllocations",
+     "replacements",
      "returnedQty",
      "unallocatedQty",
      "openPoQty",
@@ -35509,6 +35523,13 @@
      "returnedQty": {
       "type": "number",
       "description": "반품 처분으로 공급사에 돌려보낸 수량 — 이 입하 LOT 의 LOT 을 반품 처분(RETURN)을 원천으로 낸 공급사 반품 출고(전기완료 · 취소요청)의 합. 수입검사에서 불합격해 나간 양이라 ERP 구매입고로 가지 않고, P/O 배정에서도 뺀다(사용자 결정 2026-12-25). 이전 데이터 입하 LOT · 다른 공장에서 돌아온 불량의 반품은 세지 않는다(0)."
+     },
+     "replacements": {
+      "type": "array",
+      "description": "이 입하가 「지난번 반품의 교환품」인 수량들(사용자 결정 2026-12-25) — 입하 마감이 자동으로 붙이고(auto = true) 입고 마감 화면에서 고친다(PUT …/replacements). 없으면 빈 배열",
+      "items": {
+       "$ref": "#/components/schemas/InboundLotReplacement"
+      }
      },
      "openPoQty": {
       "type": "number",
@@ -36636,6 +36657,63 @@
         }
        }
       }
+     }
+    }
+   },
+   "InboundLotReplacement": {
+    "type": "object",
+    "description": "입하 LOT 의 교환품 표시 한 줄 — 어느 반품 출고의 교환품인가(사용자 결정 2026-12-25)",
+    "required": [
+     "goodsIssueId",
+     "goodsIssueNo",
+     "returnPlanCode",
+     "nonconformanceId",
+     "nonconformanceNo",
+     "qty",
+     "auto",
+     "withoutPo"
+    ],
+    "properties": {
+     "goodsIssueId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "원래 공급사 반품 출고"
+     },
+     "goodsIssueNo": {
+      "type": "string"
+     },
+     "returnPlanCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "그 반품 처분의 구분(RETURN_ONLY · EXCHANGE · SUPPLIER_REWORK) — 처분 없이 낸 반품 · 구분을 안 적은 처분이면 null"
+     },
+     "nonconformanceId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "그 반품 처분의 부적합 — 처분 없이 낸 반품이면 null"
+     },
+     "nonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "qty": {
+      "type": "number",
+      "description": "이 입하 가운데 그 반품의 교환품인 수량"
+     },
+     "auto": {
+      "type": "boolean",
+      "description": "입하 마감이 자동으로 붙인 표시 — 사람이 수량을 고치면 false"
+     },
+     "withoutPo": {
+      "type": "boolean",
+      "description": "이 수량은 P/O 에 배정하지 않는다(InboundLotReplacementCandidate.withoutPo 와 같은 뜻)"
      }
     }
    },

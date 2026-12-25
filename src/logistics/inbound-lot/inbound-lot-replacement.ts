@@ -20,6 +20,10 @@ const RELEASES_PO = Prisma.sql`(
 export interface ReplacementLink {
   inboundLotId: bigint;
   goodsIssueId: bigint;
+  goodsIssueNo: string;
+  returnPlanCode: string | null;
+  nonconformanceId: bigint | null;
+  nonconformanceNo: string | null;
   qty: Prisma.Decimal;
   auto: boolean;
   /** 원래 반품이 P/O 자리를 비우지 않았다 — 이 수량은 P/O 에 배정하지 않는다. */
@@ -29,14 +33,21 @@ export interface ReplacementLink {
 /** 입하 LOT 에 이어진 교환품 표시. */
 export async function replacementLinksOf(db: Db, inboundLotIds: readonly bigint[]): Promise<ReplacementLink[]> {
   if (inboundLotIds.length === 0) return [];
-  const rows = await db.$queryRaw<{ inbound_lot_id: bigint; goods_issue_id: bigint; replaced_qty: Prisma.Decimal; linked_automatically: boolean; without_po: boolean }[]>`
-    SELECT r.inbound_lot_id, r.goods_issue_id, r.replaced_qty, r.linked_automatically, NOT ${RELEASES_PO} AS without_po
+  const rows = await db.$queryRaw<{
+    inbound_lot_id: bigint; goods_issue_id: bigint; goods_issue_no: string; return_plan_code: string | null; nonconformance_id: bigint | null;
+    nonconformance_no: string | null; replaced_qty: Prisma.Decimal; linked_automatically: boolean; without_po: boolean;
+  }[]>`
+    SELECT r.inbound_lot_id, r.goods_issue_id, gi.goods_issue_no, dd.return_plan_code, dnc.nonconformance_id, dnc.nonconformance_no,
+           r.replaced_qty, r.linked_automatically, NOT ${RELEASES_PO} AS without_po
       FROM logistics.inbound_lot_replacement r
       JOIN logistics.goods_issue gi ON gi.goods_issue_id = r.goods_issue_id
+      LEFT JOIN quality.disposition_decision dd ON gi.source_document_type_code = 'DISPOSITION_DECISION' AND dd.disposition_decision_id = gi.source_document_id
+      LEFT JOIN quality.nonconformance dnc ON dnc.nonconformance_id = dd.nonconformance_id
      WHERE r.inbound_lot_id IN (${Prisma.join(inboundLotIds)})
      ORDER BY r.inbound_lot_replacement_id`;
   return rows.map((row) => ({
-    inboundLotId: row.inbound_lot_id, goodsIssueId: row.goods_issue_id, qty: new Prisma.Decimal(row.replaced_qty),
+    inboundLotId: row.inbound_lot_id, goodsIssueId: row.goods_issue_id, goodsIssueNo: row.goods_issue_no, returnPlanCode: row.return_plan_code,
+    nonconformanceId: row.nonconformance_id, nonconformanceNo: row.nonconformance_no, qty: new Prisma.Decimal(row.replaced_qty),
     auto: row.linked_automatically, withoutPo: row.without_po,
   }));
 }
@@ -141,7 +152,10 @@ export async function linkAwaitingReturns(
     await tx.inbound_lot_replacement.create({
       data: { inbound_lot_id: target.inbound_lot_id, goods_issue_id: row.goodsIssueId, replaced_qty: qty, linked_automatically: true, created_by: by },
     });
-    links.push({ inboundLotId: target.inbound_lot_id, goodsIssueId: row.goodsIssueId, qty, auto: true, withoutPo: row.withoutPo });
+    links.push({
+      inboundLotId: target.inbound_lot_id, goodsIssueId: row.goodsIssueId, goodsIssueNo: row.goodsIssueNo, returnPlanCode: row.returnPlanCode,
+      nonconformanceId: row.nonconformanceId, nonconformanceNo: row.nonconformanceNo, qty, auto: true, withoutPo: row.withoutPo,
+    });
   }
   return links;
 }

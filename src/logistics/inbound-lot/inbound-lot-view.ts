@@ -4,7 +4,7 @@ import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
 import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
-import { withoutPoQtyByInboundLot } from './inbound-lot-replacement';
+import { replacementLinksOf, withoutPoQtyOf } from './inbound-lot-replacement';
 import { returnedQtyByInboundLot } from './inbound-lot-return';
 
 /** 계약 `InboundLotIqcSummary`. */
@@ -36,6 +36,18 @@ export interface InboundLotCustomsMissingLineView {
 }
 
 /** 계약 `InboundLot` — 입하 LOT 한 행. */
+/** 계약 `InboundLotReplacement`. */
+export interface InboundLotReplacementView {
+  goodsIssueId: number;
+  goodsIssueNo: string;
+  returnPlanCode: string | null;
+  nonconformanceId: number | null;
+  nonconformanceNo: string | null;
+  qty: number;
+  auto: boolean;
+  withoutPo: boolean;
+}
+
 export interface InboundLotView {
   inboundLotId: number;
   inboundLotNo: string;
@@ -57,6 +69,8 @@ export interface InboundLotView {
   unallocatedQty: number;
   /** 반품 처분으로 공급사에 돌려보낸 수량 — ERP 구매입고로 가지 않아 배정에서 뺀다. */
   returnedQty: number;
+  /** 이 입하가 「지난번 반품의 교환품」인 수량들 — 입하 마감이 자동으로 붙이고 입고 마감 화면에서 고친다. */
+  replacements: InboundLotReplacementView[];
   /** 같은 공장·공급사·품목·단위의 열린 발주 남은 한도 합(omf-all-around#494 S-3) — PDA 가 받은 양과 견줘 발주 초과를 보인다. */
   openPoQty: number;
   iqc: InboundLotIqcView | null;
@@ -157,10 +171,12 @@ export async function loadInboundLotViews(
   const iqcOf = new Map(requests.map((row) => [row.inbound_lot_id, row]));
   const firstOf = new Map(firsts.map((row) => [row.inbound_lot_id, row._min.occurred_at]));
   const returnedOf = await returnedQtyByInboundLot(db, ids);
-  const withoutPoOf = await withoutPoQtyByInboundLot(db, ids);
+  const replacementsOf = new Map<bigint, Awaited<ReturnType<typeof replacementLinksOf>>>();
+  for (const link of await replacementLinksOf(db, ids)) replacementsOf.set(link.inboundLotId, [...(replacementsOf.get(link.inboundLotId) ?? []), link]);
   return rows.map((row) => {
     const line = row.inbound_receipt_line;
     const returned = returnedOf.get(row.inbound_lot_id) ?? ZERO;
+    const replacements = replacementsOf.get(row.inbound_lot_id) ?? [];
     const allocated = line.inbound_receipt_po_allocation.reduce((sum, allocation) => sum.plus(allocation.allocated_qty), ZERO);
     const iqc = iqcOf.get(row.inbound_lot_id);
     const reopen = reopenStates.get(row.inbound_lot_id);
@@ -177,8 +193,13 @@ export async function loadInboundLotViews(
       goodsReceivedQty: receivedOf.get(row.inbound_lot_id) ?? 0,
       poAllocations: line.inbound_receipt_po_allocation.map(allocationView).sort(byOrderAge),
       // 반품해 나간 수량은 「P/O 없음」이 아니다 — 배정할 수 있는데 안 한 수량만 남긴다.
-      unallocatedQty: Number(line.received_qty.minus(returned).minus(withoutPoOf.get(row.inbound_lot_id) ?? ZERO).minus(allocated)),
+      unallocatedQty: Number(line.received_qty.minus(returned).minus(withoutPoQtyOf(replacements)).minus(allocated)),
       returnedQty: Number(returned),
+      replacements: replacements.map((link) => ({
+        goodsIssueId: Number(link.goodsIssueId), goodsIssueNo: link.goodsIssueNo, returnPlanCode: link.returnPlanCode,
+        nonconformanceId: link.nonconformanceId === null ? null : Number(link.nonconformanceId), nonconformanceNo: link.nonconformanceNo,
+        qty: Number(link.qty), auto: link.auto, withoutPo: link.withoutPo,
+      })),
       openPoQty: openPo.get(openPoKeyOf(keyOf(row))) ?? 0,
       iqc: iqc === undefined ? null : {
         requestId: Number(iqc.inspection_request_id), requestNo: iqc.inspection_request_no,
