@@ -26,7 +26,7 @@ import { pickedItemCounts } from './picked-item-count';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
-import { PickableLot, exhaustedOf } from './whole-lot/lot-balances';
+import { PickableLot, exhaustedOf, pickableLots } from './whole-lot/lot-balances';
 import { itemNeeds, needItemOf } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './whole-lot/other-orders';
@@ -120,7 +120,10 @@ export class PickingQueryService {
             items: await itemViews(db, order, lines, pickable),
             completion: await completionOf(db, order),
           }
-        : {}),
+        : order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST'
+          // 줄 피킹 지시서도 요청 품목을 다 싣는다 — 재고가 없어 줄이 안 생긴 품목도 보인다(창고 POP P-06-05 · 사용자 결정 2026-12-25).
+          ? { items: await itemViews(db, order, lines, null) }
+          : {}),
     };
   }
 }
@@ -224,7 +227,7 @@ function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 't
   };
 }
 
-/** 통째 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(집은 양)에서 푼다. 열린 지시서는 위치 안내와 집기 전 출고 예정을 배정으로 낸다. */
+/** 지시서의 품목 요약 — 요청 줄(요청 수량)과 피킹 줄(집은 양)에서 푼다. 열린 통째 지시서는 위치 안내와 집기 전 출고 예정을 배정으로 낸다. */
 async function itemViews(
   db: Prisma.TransactionClient,
   order: PickingOrderRow,
@@ -244,7 +247,14 @@ async function itemViews(
   );
   const itemIds = [...new Set(requestLines.map((line) => line.item_id))];
   const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
-  const guide: LocationGuide | null = order.status_code === 'REGISTERED' ? await locationGuide(db, order, requestLines, lines) : null;
+  const open = order.status_code === 'REGISTERED';
+  // 줄 피킹 지시서는 위치 안내가 없다(위치는 줄에 있다). 「집을 LOT 없음」은 열린 지시서만 그 창고의 집을 수 있는 LOT 으로 본다.
+  const guide: LocationGuide | null = open && order.whole_lot ? await locationGuide(db, order, requestLines, lines) : null;
+  const exhausted = pickable !== null
+    ? exhaustedOf(itemIds, pickable)
+    : open && !order.whole_lot
+      ? exhaustedOf(itemIds, await pickableLots(db, { warehouseId: order.warehouse_id, itemIds, pickingOrderId: order.picking_order_id }))
+      : new Set<bigint>();
   const needItem = needItemOf(requestLines);
   const needs = itemNeeds(
     requestLines.map((line) => ({ itemId: line.item_id, requestedQty: line.requested_qty })),
@@ -252,7 +262,7 @@ async function itemViews(
       itemId: needItem(line), recommended: line.recommended, plannedQty: line.planned_qty, pickedQty: line.picked_qty,
       ...(pickableLotIds === null ? {} : { available: pickableLotIds.has(line.lot_id) }),
     })),
-    pickable === null ? new Set() : exhaustedOf(itemIds, pickable),
+    exhausted,
     guide?.issueQty,
   );
   return needs.map((need) => {

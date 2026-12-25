@@ -282,6 +282,36 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       expect(await counted(first)).toEqual({ itemCount: 3, pickedItemCount: 2 });
     });
 
+    it('줄 피킹 지시서 상세도 요청 품목을 다 싣는다 — 줄이 없는 품목도 나오고, 집을 LOT 없음은 열린 지시서만 판정한다(P-06-05 · 사용자 결정 2026-12-25)', async () => {
+      items.STOCKED = BigInt(itemId);
+      await stock(await makeLot('2027-02-01'));
+      const { requestId, lineOf } = await requestOf('3', [['A', 10], ['B', 5], ['STOCKED', 3]]);
+      // A 는 10 가운데 4 를 집었고 창고에 A 재고가 더 없다. B 는 재고가 없어 줄이 없다. STOCKED 는 줄은 없지만 재고가 있다.
+      const order = await orderOf(requestId, [['A', lineOf.A, 4]]);
+      const detailOf = async (id: number) => {
+        const response = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${id}`).set('Cookie', cookie).expect(200);
+        const schema = validator('GET /logistics/picking-orders/{pickingOrderId}');
+        expect(schema(response.body)).toBe(true);
+        expect(schema.errors ?? []).toEqual([]);
+        return response.body as { pickingOrder: { wholeLot: boolean }; lines: unknown[]; items: Record<string, unknown>[]; completion?: unknown };
+      };
+      const open = await detailOf(order);
+      expect(open.pickingOrder.wholeLot).toBe(false);
+      expect(open.lines).toHaveLength(1);
+      expect(open.completion).toBeUndefined();
+      expect(open.items).toEqual([
+        expect.objectContaining({ itemId: Number(items.A), itemCode: `${PREFIX}-PIC-A`, requestedQty: 10, pickedQty: 4, remainingQty: 6, plannedIssueQty: 4, noLotLeft: true, fullyPicked: true, locations: [] }),
+        expect.objectContaining({ itemId: Number(items.B), requestedQty: 5, pickedQty: 0, remainingQty: 5, noLotLeft: true, locations: [] }),
+        expect.objectContaining({ itemId: Number(itemId), requestedQty: 3, pickedQty: 0, remainingQty: 3, noLotLeft: false, fullyPicked: false, locations: [] }),
+      ]);
+
+      // 출고가 끝난 지시서는 「집을 LOT 없음」을 판정하지 않는다.
+      await prisma.picking_order.update({ where: { picking_order_id: order }, data: { status_code: 'POSTED' } });
+      const closed = await detailOf(order);
+      expect(closed.items.map((item) => item.noLotLeft)).toEqual([false, false, false]);
+      expect(closed.items.map((item) => item.remainingQty)).toEqual([6, 5, 3]);
+    });
+
     it('재생재로 집은 양은 신재 품목으로 센다', async () => {
       const { requestId, lineOf } = await requestOf('2', [['A', 10]]);
       const order = await orderOf(requestId, [['A', lineOf.A, 6], ['REGRIND', lineOf.A, 4]]);
