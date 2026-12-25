@@ -71,6 +71,30 @@ export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close
 }
 
 /**
+ * 받은 넘김 가운데 아직 그 W/O 에 있는 몫 — 다른 W/O 의 투입 스캔이 그 봉지를 가져가면(자동 교환) 맞바꿔 받지 못한 만큼 뺀다.
+ * 빼지 않으면 라인에 없는 자재가 출고 요청을 채운 것으로 남아 창고가 그만큼 덜 내보낸다.
+ */
+export async function keptTransferQty(db: Pick<TransferDb, 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
+  const received = await receivedTransferQty(db, workOrderIds);
+  if (received.size === 0) return received;
+  const ids = [...new Set(workOrderIds)];
+  const moves = await db.work_order_close_adjustment.findMany({
+    where: { kind_code: TRANSFER, cancelled_at: null, OR: [{ to_work_order_id: { in: ids } }, { work_order_id: { in: ids }, auto_consumption_id: { not: null } }] },
+    select: { work_order_id: true, to_work_order_id: true, item_id: true, uom_id: true, lot_id: true, qty: true, auto_consumption_id: true },
+  });
+  const sum = (rows: typeof moves) => rows.reduce((total, row) => total.plus(row.qty ?? ZERO), ZERO);
+  for (const [key, qty] of received) {
+    const into = moves.filter((row) => row.to_work_order_id !== null && transferKey(row.to_work_order_id, row.item_id, row.uom_id) === key);
+    const taken = moves.filter((row) => row.auto_consumption_id !== null && transferKey(row.work_order_id, row.item_id, row.uom_id) === key);
+    const handed = new Set(into.filter((row) => row.auto_consumption_id === null).map((row) => row.lot_id));
+    const unpaid = sum(taken).minus(sum(into.filter((row) => row.auto_consumption_id !== null)));
+    const lost = Prisma.Decimal.min(sum(taken.filter((row) => handed.has(row.lot_id))), unpaid);
+    if (lost.gt(0)) received.set(key, Prisma.Decimal.max(qty.minus(lost), ZERO));
+  }
+  return received;
+}
+
+/**
  * W/O 가 품목마다 받을 이관 예정 가운데 아직 실제 이관으로 바뀌지 않은 양 — 살아 있는 예정마다 「예정 − 같은 두 W/O · 품목의
  * 실제 이관(취소 안 된 것)」, 0 아래는 0. 실제 이관은 `receivedTransferQty` 가 따로 세므로 둘을 더해도 겹치지 않는다. 열쇠는 `transferKey`.
  */
@@ -109,7 +133,7 @@ export async function plannedTransferQty(
  * ⭐ 부르는 쪽의 범위(창고·품목)와 상관없이 그 W/O 의 활성 줄 전부로 나눈다 — 어디서 불러도 같은 줄이 같은 몫을 받는다.
  */
 export async function transferCoverage(db: TransferDb, workOrderIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
-  const [left, planned] = await Promise.all([receivedTransferQty(db, workOrderIds), plannedTransferQty(db, workOrderIds)]);
+  const [left, planned] = await Promise.all([keptTransferQty(db, workOrderIds), plannedTransferQty(db, workOrderIds)]);
   for (const [key, qty] of planned) left.set(key, (left.get(key) ?? ZERO).plus(qty));
   const covered = new Map<bigint, Prisma.Decimal>();
   if (left.size === 0) return covered;
