@@ -55,6 +55,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/warehouse-movements/differences:resolve': ['W-02-12'],
   // 이동 중 목록은 보충 화면과 재고 현황 관리(W-01-07)가 함께 본다 — 재고 조회의 inTransitQty 를 전표로 푼 것이다.
   'GET /inventory/in-transit': ['W-02-12', 'W-01-07'],
+  // 자재별 재고 목록(재고 0 포함 · 사용자 승인 2026-12-25) — 자재 재고 관리 화면의 목록이다.
+  'GET /inventory/material-stocks': ['W-01-07'],
+  // 자재를 쓰는 품목 목록 — 자재 재고 관리 화면이 자재에서 완제품을 고른다.
+  'GET /planning/boms:where-used': ['W-01-07'],
   // 창고 간 수불 확인(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다.
   'GET /logistics/warehouse-movements': ['W-02-12'],
   'GET /logistics/warehouse-movements/{itemId}': ['W-02-12'],
@@ -229,6 +233,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /quality/oqc-lots/{lotNo}': ['W-04-03'],
   // 생산 창고 OQC(사용자 결정 2026-12-16) — POP 단말만 쓴다. 계정 세션은 서비스가 403 으로 막는다.
   'GET /quality/lot-oqc-inspections:lookup': ['P-04-11'],
+  'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections': ['P-04-11', 'W-04-03'], // 관리웹 계정도 판정한다(사용자 결정 2026-12-21)
   // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)이 재설계로 이 경로로 옮겨 간다. 기존 구독
   // 경로를 대신하는 같은 화면의 조회·저장·수신자 후보다(omf-all-around#160 · 장부 P-92).

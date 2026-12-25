@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import type { DemandWorkOrderView } from '../demand-work-orders';
 import { LineDerived, RequestDerived } from './material-issue-request-derived';
 
 /**
@@ -10,9 +11,9 @@ import { LineDerived, RequestDerived } from './material-issue-request-derived';
  * ⛔ 칸을 인터페이스로 한 벌 더 적지 않는다 — 매퍼가 정본이다(`work-order-view.ts` 관행).
  */
 
-/** `issueCompletedDate` — 출고 완료일(피처 021 FR-023), 조회 서비스가 목록·상세에 싣는다. */
-export type MaterialIssueRequestView = ReturnType<typeof materialIssueRequestView> & { issueCompletedDate?: string | null };
-export type MaterialIssueRequestLineView = ReturnType<typeof materialIssueRequestLineView>;
+/** `issueCompletedDate` — 출고 완료일(피처 021 FR-023) · `demandWorkOrders` — 자재를 쓸 W/O(client#2727). 조회 서비스가 목록·상세에 싣는다. */
+export type MaterialIssueRequestView = ReturnType<typeof materialIssueRequestView> & { issueCompletedDate?: string | null; demandWorkOrders?: DemandWorkOrderView[] };
+export type MaterialIssueRequestLineView = ReturnType<typeof materialIssueRequestLineView> & { demandWorkOrders?: DemandWorkOrderView[] };
 
 export interface MaterialIssueRequestDetail {
   materialIssueRequest: MaterialIssueRequestView;
