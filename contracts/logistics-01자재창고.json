@@ -26275,7 +26275,8 @@
      "uomId",
      "inTransitQty",
      "itemSpec",
-     "lotCreatedAt"
+     "lotCreatedAt",
+     "unpickedRequestQty"
     ],
     "description": "재고 잔액 한 줄. 읽기 전용이다 — 잔액을 직접 쓰는 경로를 두지 않고 원장이 움직이면 서버가 파생한다. groupBy 로 접은 축은 비워서 내린다. 다만 소유 구분은 어떤 축에서도 합치지 않는다 — 자사 재고와 고객 지급품을 더하면 오독이다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
     "properties": {
@@ -26577,6 +26578,14 @@
       "type": "number",
       "readOnly": true,
       "description": "이동 중 수량 — IN_TRANSIT 잔액의 보유 합. 보유·가용·묶인 수량에는 넣지 않는다. 행 하나(groupBy 없음)가 IN_TRANSIT 이면 onHandQty 는 0 이고 이 값만 있다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+     },
+     "unpickedRequestQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "readOnly": true,
+      "description": "출고 요청에서 아직 집지 않은 양 — MaterialStock.unpickedRequestQty 와 같은 값이다. groupBy=ITEM 줄에만 세고(재고 없는 줄 포함) LOT · LOCATION 줄은 null 이다. ⚠ 품목 기준 값이다 — warehouseId 를 주면 그 창고에서 나가는 요청, 안 주면 plantId 의 공장 전체(둘 다 없으면 그 품목의 요청 전체)이고, 위치 · LOT · 품질 같은 다른 조건은 이 값을 좁히지 않는다. 소유 구분으로 갈린 줄에는 같은 값이 실린다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "unstocked": {
       "type": "boolean",
@@ -40784,7 +40793,8 @@
      "requiredQty",
      "regrindQty",
      "shortageQty",
-     "producibleQty"
+     "producibleQty",
+     "unpickedRequestQty"
     ],
     "properties": {
      "itemId": {
@@ -40843,6 +40853,10 @@
        "null"
       ],
       "description": "입고 예정 — GET /logistics/purchase-order-lines 의 openOnly=true 와 같은 라인의 남은 수량을 재고 단위로 더한 값. 창고를 골라도 공장 전체다. 발주 단위를 재고 단위로 바꿀 수 없는 라인이 있으면 null"
+     },
+     "unpickedRequestQty": {
+      "type": "number",
+      "description": "출고 요청에서 아직 집지 않은 양 — 대기(WAITING) · 배포(REGISTERED) 상태이고 닫히지 않은 자재 출고 요청 줄의 「요청 수량 − 집은 양」 합이다. 재고가 없어 피킹 지시가 만들어지지 않은 양도 들어간다. 다른 W/O 에서 넘겨받았거나 넘겨받을 예정이라 창고에서 더 나갈 것이 없는 양은 뺀다(출고 예정 재고와 같은 식이다). warehouseId 를 주면 그 창고에서 나가는 요청만, 안 주면 공장 전체다. 없으면 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "lastTransactionAt": {
       "type": [
@@ -40923,9 +40937,11 @@
        "none",
        "short",
        "enough",
-       "notRequired"
+       "notRequired",
+       "requestShort",
+       "incoming"
       ],
-      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0",
+      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0. requestShort · incoming 은 상태와 별개의 건수다 — 같은 조건(status 만 빼고)으로 세고 한 품목이 둘 다에 들 수 있다",
       "properties": {
        "all": {
         "type": "integer"
@@ -40941,6 +40957,14 @@
        },
        "notRequired": {
         "type": "integer"
+       },
+       "requestShort": {
+        "type": "integer",
+        "description": "unpickedRequestQty 가 availableQty 보다 큰 품목 수 — 지금 가용으로는 요청을 다 집지 못하는 자재다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+       },
+       "incoming": {
+        "type": "integer",
+        "description": "입고 예정이 있는 품목 수 — openPurchaseQty 가 0 이 아닌 줄(셀 수 없어 null 인 줄도 센다). 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
        }
       }
      },
