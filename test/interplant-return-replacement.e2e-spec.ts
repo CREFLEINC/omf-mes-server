@@ -32,6 +32,29 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
     await app.close();
   });
 
+  const transferIdOf = (response: { body: unknown }) => (response.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId;
+  /** 구분을 적어 반송 반출까지 끝낸 상태 — 돌려주는 것은 반송 전표 id 다. */
+  const returned = async (lotCount: number, plan?: string) => {
+    const decided = await fx.returnDecided(lotCount, plan);
+    const sent = await fx.returnToSender(decided.decisionId, decided.arrival.lots);
+    return { ...decided, returnTransferId: transferIdOf(sent) };
+  };
+  /** 보낸 공장이 새 LOT 을 다시 보내 받는 공장에 도착한 상태 — 돌려주는 것은 그 이동 전표 id 다. */
+  const resent = async (lotCount: number) => {
+    const { stockTransferId } = await fx.sentToOtherPlant(lotCount);
+    await fx.arrive(stockTransferId);
+    return stockTransferId;
+  };
+  const linksOf = async (stockTransferId: number) => (await prisma.stock_transfer_replacement.findMany({
+    where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { stock_transfer_replacement_id: 'asc' },
+  })).map((row) => [Number(row.return_stock_transfer_id), row.replaced_qty.toNumber(), row.linked_automatically]);
+  /** 앞 시험이 남긴 교환 대기 반송을 치운다 — 남아 있으면 다음 시험의 도착이 그것부터 잇는다. */
+  const settleEarlierReturns = () => prisma.$executeRaw`
+    UPDATE quality.disposition_decision d SET return_plan_code = 'RETURN_ONLY'
+     WHERE d.return_plan_code <> 'RETURN_ONLY'
+       AND d.disposition_decision_id IN (SELECT rt.return_decision_id FROM logistics.stock_transfer rt WHERE rt.stock_transfer_no IS NOT NULL AND rt.return_decision_id IS NOT NULL)
+       AND d.nonconformance_id IN (SELECT nc.nonconformance_id FROM quality.nonconformance nc WHERE nc.item_id = ${fx.ids.item})`;
+
   describe('반품 구분', () => {
     it.each(['RETURN_ONLY', 'EXCHANGE', 'SUPPLIER_REWORK'])('도착 검사 불합격의 반품 처분에 %s 를 적고 그대로 반송한다', async (plan) => {
       const { arrival, decisionId } = await fx.returnDecided(1, plan);
@@ -41,6 +64,70 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
       // 구분은 이름표다 — 반송 반출은 구분과 무관하게 같다.
       const sent = await fx.returnToSender(decisionId, arrival.lots);
       expect(sent.body.stockTransfer).toMatchObject({ transferTypeCode: 'INTERPLANT_RETURN', returnDecisionId: decisionId });
+    });
+  });
+
+  describe('교환품 잇기', () => {
+    beforeEach(settleEarlierReturns);
+
+    it.each(['EXCHANGE', 'SUPPLIER_REWORK'])('⭐ %s 로 반송한 뒤 같은 품목이 다시 도착하면 그 반송의 교환품으로 표시된다', async (plan) => {
+      const { returnTransferId } = await returned(1, plan);
+
+      // 반송한 것은 10 인데 20 이 왔다 — 반송한 양까지만 교환품이고 나머지는 평소 이동이다.
+      const again = await resent(2);
+
+      expect(await linksOf(again)).toEqual([[returnTransferId, 10, true]]);
+      // 표시는 이름표다 — 다시 온 것도 평소처럼 도착 검사를 받는다.
+      expect(await prisma.inspection_request.count({ where: { stock_transfer_id: BigInt(again), target_type_code: 'TRANSFER_ARRIVAL' } })).toBe(1);
+    });
+
+    it('「반품만」으로 반송했거나 구분을 안 적은 반송에는 잇지 않는다', async () => {
+      await returned(1, 'RETURN_ONLY');
+      await returned(1);
+
+      expect(await linksOf(await resent(1))).toEqual([]);
+    });
+
+    it('반송이 여럿이면 오래된 것부터 잇고, 이미 이어진 양은 다음 도착이 다시 잇지 않는다', async () => {
+      // 처분을 둘 다 낸 뒤에 반송한다 — 반송이 나간 뒤의 도착은 무엇이든 그 반송의 교환품으로 이어진다(둘째 건의 처음 도착도).
+      const one = await fx.returnDecided(1, 'EXCHANGE');
+      const two = await fx.returnDecided(2, 'SUPPLIER_REWORK');
+      const older = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const newer = transferIdOf(await fx.returnToSender(two.decisionId, two.arrival.lots));
+
+      const first = await resent(2);
+      const second = await resent(2);
+
+      // 처음 20: 오래된 반송 10 을 채우고 남은 10 을 새 반송에. 다음 20: 새 반송의 남은 10 만 — 반송은 다 찼다.
+      expect(await linksOf(first)).toEqual([[older, 10, true], [newer, 10, true]]);
+      expect(await linksOf(second)).toEqual([[newer, 10, true]]);
+      expect(await linksOf(await resent(1))).toEqual([]);
+    });
+
+    it('반대 방향으로 온 이동 · 같은 공장 안 이동 · 반송의 도착에는 잇지 않는다', async () => {
+      // 받는 공장이 합격해 둔 자재 — 반송이 나가기 전에 받아 둔다(반송 뒤의 도착은 교환품으로 이어진다).
+      const { arrival } = await fx.arrivedAtOtherPlant(1);
+      await fx.judge(arrival, 'ACCEPTED');
+      const { returnTransferId } = await returned(1, 'EXCHANGE');
+
+      // 반송이 보낸 공장에 도착 — 반송 자신은 교환품이 아니다.
+      await fx.arrive(returnTransferId);
+      // 받는 공장이 합격한 자재를 보낸 공장으로 보통 이동으로 보낸다 — 반송과 같은 방향이라 그 반송의 교환품일 수 없다.
+      const sameWay = await fx.returnToSender(null, arrival.lots, 201, { transferTypeCode: 'NORMAL', toWarehouseId: Number(fx.ids.normal), toLocationId: fx.ids.normalLocation });
+      const sameWayId = transferIdOf(sameWay);
+      await fx.arrive(sameWayId);
+      // 보낸 공장 안에서 창고만 옮긴다.
+      const inbound = await fx.closedInbound(1);
+      await fx.judge(inbound, 'ACCEPTED');
+      await fx.putaway(inbound.lots[0].lotId, fx.ids.normalLocation);
+      const withinId = transferIdOf(await fx.sendWithinPlant(inbound.lots));
+      await fx.arrive(withinId);
+
+      expect(await prisma.stock_transfer_replacement.count({
+        where: { stock_transfer_id: { in: [BigInt(returnTransferId), BigInt(sameWayId), BigInt(withinId)] } },
+      })).toBe(0);
+      // 기다리던 반송은 그대로 남아 다음에 제대로 온 것이 잇는다.
+      expect(await linksOf(await resent(1))).toEqual([[returnTransferId, 10, true]]);
     });
   });
 });
