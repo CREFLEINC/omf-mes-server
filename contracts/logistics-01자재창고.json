@@ -35113,7 +35113,7 @@
        "DISPOSED",
        null
       ],
-      "description": "처분 상태(C6 정함) — IN_PROGRESS(열린 부적합에 담김) · RETURNED(공급사 반품 출고 POSTED) · DISPOSED(폐기 처분 — LOT SCRAPPED). 처분 없음 null"
+      "description": "처분 상태(C6 정함) — IN_PROGRESS(열린 부적합에 담겼거나, 폐기·반품 처분을 받았는데 재고가 아직 남음) · RETURNED(반품 처분을 받았고 재고가 남지 않음) · DISPOSED(폐기 처분 — LOT SCRAPPED 이고 재고가 남지 않음). 처분 없음 null. 재고는 어느 창고든 그 LOT 의 보유 수량이다(사용자 결정 2026-12-25)"
      }
     }
    },
@@ -35889,7 +35889,7 @@
        "RECEIPT_CANCEL_PENDING",
        "NOT_RECEIVED"
       ],
-      "description": "IQC_IN_PROGRESS(IQC 요청이 기록 중 — 검사 대기 LOT) · DISPOSITION_IN_PROGRESS(열린 부적합에 담긴 LOT) · RECEIPT_CANCEL_PENDING(입고 취소 요청 중인 입고에 든 LOT) · NOT_RECEIVED(입고·폐기·반품으로 끝나지 않은 LOT). 이 순서로 싣는다"
+      "description": "IQC_IN_PROGRESS(IQC 요청이 기록 중 — 검사 대기 LOT) · DISPOSITION_IN_PROGRESS(열린 부적합에 담긴 LOT, 또는 폐기·반품 처분을 받았는데 폐기 출고·반품 출고가 덜 나가 재고가 남은 LOT) · RECEIPT_CANCEL_PENDING(입고 취소 요청 중인 입고에 든 LOT) · NOT_RECEIVED(입고·폐기·반품으로 끝나지 않은 LOT). 이 순서로 싣는다"
      },
      "lotNos": {
       "type": "array",
@@ -35921,15 +35921,15 @@
      },
      "inDisposition": {
       "type": "integer",
-      "description": "열린 부적합(판정 대기·처분 진행)에 담긴 LOT"
+      "description": "열린 부적합(판정 대기·처분 진행)에 담긴 LOT + 폐기·반품 처분을 받았는데 재고가 아직 남은 LOT"
      },
      "disposed": {
       "type": "integer",
-      "description": "폐기 처분된(LOT SCRAPPED) LOT"
+      "description": "폐기 처분되고(LOT SCRAPPED) 재고가 남지 않은 LOT"
      },
      "returned": {
       "type": "integer",
-      "description": "공급사 반품 출고(SUPPLIER_RETURN·POSTED)로 나간 LOT"
+      "description": "반품 처분을 받았고 재고가 남지 않은 LOT — 일부만 내보낸 LOT 은 세지 않는다"
      }
     }
    },

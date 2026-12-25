@@ -164,7 +164,7 @@ export class InboundLotQueryService {
 
 function lotFinalizeView(facts: LotFinalizeFacts | undefined): Pick<InboundLotMaterialLotView, 'goodsReceived' | 'dispositionStatusCode'> {
   if (facts === undefined) return { goodsReceived: false, dispositionStatusCode: null };
-  const disposition = facts.inDisposition ? 'IN_PROGRESS' : facts.returned ? 'RETURNED' : facts.statusCode === 'SCRAPPED' ? 'DISPOSED' : null;
+  const disposition = facts.inDisposition || facts.pendingOut ? 'IN_PROGRESS' : facts.returned ? 'RETURNED' : facts.statusCode === 'SCRAPPED' ? 'DISPOSED' : null;
   // 취소 요청 중인 입고도 아직 살아 있다(반려되면 남는다).
   return { goodsReceived: facts.posted || facts.cancelPending, dispositionStatusCode: disposition };
 }

@@ -117,6 +117,44 @@ describe('IQC 불합격 뒤 반품 (e2e)', () => {
     await replace(10, 200);
   });
 
+  describe('입하 LOT 최종 마감', () => {
+    const blockers = async (inboundLotId: number) => {
+      const detail = await fx.inboundLotDetail(inboundLotId);
+      return { finalizable: detail.finalizable, blockers: (detail.finalizeBlockers as { code: string }[]).map((row) => row.code), progress: detail.lotProgress };
+    };
+
+    it('⭐ 반품 처분만 했거나 일부만 내보내면 DISPOSITION_IN_PROGRESS 로 막히고, 전량 반품 출고 뒤 최종 마감된다', async () => {
+      const rejected = await inDefectWarehouse(2);
+      const [first, second] = rejected.lots;
+      const decisionId = await returnDecision(rejected);
+      expect(await blockers(rejected.inboundLotId)).toMatchObject({ finalizable: false, blockers: ['DISPOSITION_IN_PROGRESS'], progress: { inDisposition: 2, returned: 0 } });
+
+      await fx.supplierReturn(rejected, [[first, 10], [second, 4]], { decisionId });
+      // 둘째 LOT 은 6 이 남았다 — 반품이 끝난 LOT 은 하나뿐이다.
+      expect(await blockers(rejected.inboundLotId)).toMatchObject({ finalizable: false, blockers: ['DISPOSITION_IN_PROGRESS'], progress: { inDisposition: 1, returned: 1 } });
+      expect((await fx.finalize(rejected.inboundLotId, 409)).body.blockers).toEqual([{ code: 'DISPOSITION_IN_PROGRESS', lotNos: [second.lotNo] }]);
+
+      await fx.supplierReturn(rejected, [[second, 6]], { decisionId });
+      expect(await blockers(rejected.inboundLotId)).toMatchObject({ finalizable: true, blockers: [], progress: { inDisposition: 0, returned: 2 } });
+      await fx.finalize(rejected.inboundLotId);
+      expect((await prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(rejected.inboundLotId) } })).status_code).toBe('FINALIZED');
+    });
+
+    it('폐기 처분 뒤 불량창고에 재고가 남으면 막히고, 폐기 출고 뒤 풀린다 — 창고에 넣기 전에 폐기한 LOT 은 바로 끝난다', async () => {
+      const stocked = await inDefectWarehouse(1);
+      const scrap = (await fx.decide(stocked.nonconformanceId, 'SCRAP', 10)).body.dispositionDecisionId as number;
+      expect(await blockers(stocked.inboundLotId)).toMatchObject({ finalizable: false, blockers: ['DISPOSITION_IN_PROGRESS'], progress: { disposed: 0 } });
+      await fx.finalize(stocked.inboundLotId, 409);
+
+      await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL' }, [[stocked.lots[0], 10]]);
+      expect(await blockers(stocked.inboundLotId)).toMatchObject({ finalizable: true, blockers: [], progress: { disposed: 1 } });
+
+      const atDock = await fx.rejected(1);
+      await fx.decide(atDock.nonconformanceId, 'SCRAP', 10);
+      expect(await blockers(atDock.inboundLotId)).toMatchObject({ finalizable: true, blockers: [], progress: { disposed: 1 } });
+    });
+  });
+
   it('합격해 입고한 자재의 반품(입고 후 하자)은 처분 없이 지금처럼 된다', async () => {
     const inbound = await fx.closedInbound(1);
     await fx.judge(inbound, 'ACCEPTED');
