@@ -31778,7 +31778,7 @@
     }
    },
    "PurchaseOrderLineListItem": {
-    "description": "P/O 라인 목록 한 행 — 라인(PurchaseOrderLine)에 헤더·공급사·품목·단위 값과 남은 수량·입하 진행을 더한다. 장부 P-78 · P-85",
+    "description": "P/O 라인 목록 한 행 — 라인(PurchaseOrderLine)에 헤더·공급사·품목·단위 값과 남은 수량·입하 진행을 더한다. 장부 P-78 · P-85. 모자란 양은 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 풀리지 않은 보류 LOT 은 빼지 않는다",
     "allOf": [
      {
       "$ref": "#/components/schemas/PurchaseOrderLine"
@@ -31894,6 +31894,9 @@
         "description": "같은 공장(헤더 plantId)·공급사·품목의 입하 중(RECEIVING) 입하 LOT — 마감 전 새 흐름 입하 LOT 은 P/O 배정이 없어 W-01-09 「입하 중」을 이것으로 그린다. 조합마다 열린 입하 LOT 은 하나뿐이라 0~1건이고, 같은 조합의 P/O 라인마다 같은 값이 실린다(어느 P/O 라인에 배정될지는 마감 때 정해진다). 피처 005 §12"
        }
       }
+     },
+     {
+      "$ref": "#/components/schemas/MaterialShortageFields"
      }
     ]
    },
@@ -40318,7 +40321,9 @@
      "defaultsStatus",
      "lotDefaults",
      "inspectionRequired",
-     "lastIssuedAt"
+     "lastIssuedAt",
+     "shortageQty",
+     "shortageDate"
     ],
     "properties": {
      "purchaseOrderLineId": {
@@ -40428,6 +40433,21 @@
       ],
       "format": "date-time",
       "description": "그 공급사·품목 자재 관리 LOT 의 마지막 라벨 발행 시각(입하·폐기된 LOT 포함) — 없으면 null"
+     },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "모자란 양 — 품목 기본 단위. 모자라지 않으면 0. 품목의 양이라 같은 품목 줄끼리 더하지 않는다. 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 풀리지 않은 보류 LOT 은 빼지 않는다 — 계산은 MaterialShortageFields",
+      "example": 70
+     },
+     "shortageDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "재고가 처음 모자라는 W/O 의 도착 기한(생산일의 2근무일 전 · 자재 준비의 arrivalDueDate). 지난 날짜일 수 있다. 모자라지 않으면 null",
+      "example": "2026-12-29"
      }
     }
    },

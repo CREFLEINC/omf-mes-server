@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ItemShortage, ShortageView, shortageView } from '../material-readiness/item-shortage';
+import { shortagesAfterReceived } from '../putaway-direct/received-not-stocked';
 import {
   LINE_LIST_INCLUDE,
   PurchaseOrderLineListItem,
@@ -18,7 +20,7 @@ export interface ReceivingInboundLotView {
   receivedQty: number;
 }
 
-export interface PurchaseOrderLineListRow extends PurchaseOrderLineListItem {
+export interface PurchaseOrderLineListRow extends PurchaseOrderLineListItem, ShortageView {
   receivingInboundLots: ReceivingInboundLotView[];
 }
 
@@ -50,13 +52,25 @@ export class PurchaseOrderLineListService {
       }),
       this.prisma.purchase_order_line.count({ where }),
     ]);
-    const receiving = await this.receivingInboundLots(rows.map((row) => ({
-      plant_id: row.purchase_order.plant_id, supplier_id: row.purchase_order.supplier_id, item_id: row.item_id,
-    })));
+    const [receiving, shortages] = await Promise.all([
+      this.receivingInboundLots(rows.map((row) => ({
+        plant_id: row.purchase_order.plant_id, supplier_id: row.purchase_order.supplier_id, item_id: row.item_id,
+      }))),
+      this.shortagesByPlant(rows.map((row) => ({ plantId: row.purchase_order.plant_id, itemId: row.item_id }))),
+    ]);
     return pagedResponse(rows.map((row) => ({
       ...lineListItem(row),
       receivingInboundLots: receiving.get(comboKey(row.purchase_order.plant_id, row.purchase_order.supplier_id, row.item_id)) ?? [],
+      ...shortageView(shortages.get(row.purchase_order.plant_id)?.get(row.item_id)),
     })), total, page);
+  }
+
+  /** 공장 → 품목마다 모자란 양 — 세션은 공장을 주지 않으면 여러 공장 라인을 함께 본다. */
+  private async shortagesByPlant(lines: { plantId: bigint; itemId: bigint }[]): Promise<Map<bigint, Map<bigint, ItemShortage>>> {
+    const plantIds = [...new Set(lines.map((line) => line.plantId))];
+    return new Map(await Promise.all(plantIds.map(async (plantId) => [
+      plantId, await shortagesAfterReceived(this.prisma, plantId, lines.filter((line) => line.plantId === plantId).map((line) => line.itemId)),
+    ] as const)));
   }
 
   /**
