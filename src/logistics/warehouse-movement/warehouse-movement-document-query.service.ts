@@ -38,6 +38,7 @@ interface Row {
   received_qty: Prisma.Decimal | null;
   in_transit_qty: Prisma.Decimal;
   difference_qty: Prisma.Decimal;
+  open_difference_qty: Prisma.Decimal;
   status_code: StatusCode;
   late: boolean;
 }
@@ -61,6 +62,7 @@ export interface MovementDocumentRow {
   receivedQty: number | null;
   inTransitQty: number;
   differenceQty: number;
+  openDifferenceQty: number;
   statusCode: StatusCode;
   lateDays: number;
 }
@@ -104,6 +106,7 @@ export class WarehouseMovementDocumentQueryService {
              i.item_id, i.item_code, i.item_name, u.uom_code,
              SUM(l.sent_qty) AS sent_qty, SUM(l.received_qty) AS received_qty,
              SUM(l.in_transit_qty) AS in_transit_qty, SUM(l.difference_qty) AS difference_qty,
+             SUM(l.open_difference_qty) AS open_difference_qty,
              (${order}::text[])[MIN(array_position(${order}::text[], l.status_code))] AS status_code,
              bool_or(l.late) AS late
         FROM lines l
@@ -140,6 +143,7 @@ function rowOf(row: Row, lateDays: (sent: string) => number): MovementDocumentRo
     receivedQty: row.received_qty === null ? null : Number(row.received_qty),
     inTransitQty: Number(row.in_transit_qty),
     differenceQty: Number(row.difference_qty),
+    openDifferenceQty: Number(row.open_difference_qty),
     statusCode: row.status_code,
     lateDays: row.late ? lateDays(sent) : 0,
   };
