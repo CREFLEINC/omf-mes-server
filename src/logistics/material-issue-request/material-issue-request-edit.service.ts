@@ -312,7 +312,6 @@ export class MaterialIssueRequestEditService {
       await this.pickingNotices.notify(tx, pickings, {
         workOrderId: request.work_order_id,
         issueRequest: { id: request.material_issue_request_id, no: request.issue_request_no },
-        requiredAt: null,
       });
     }
     // 미출고가 모두 0 이면 더 나갈 것이 없다 — 출고 전기와 같은 완료(POSTED)로 옮기고 집은 만큼으로 줄인 피킹도 닫는다(FR-025).

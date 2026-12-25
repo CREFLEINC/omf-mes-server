@@ -46,7 +46,6 @@ export async function notifyIfStocked(
   await notifier.notify(tx, [{ pickingOrderId: order.pickingOrderId, warehouseId: order.warehouseId, lineCount: input.itemIds.length }], {
     workOrderId: input.workOrderId,
     issueRequest: { id: input.requestId, no: input.issueRequestNo },
-    requiredAt: null,
     ...(input.zaloNotBefore === undefined ? {} : { zaloNotBefore: input.zaloNotBefore }),
   });
 }

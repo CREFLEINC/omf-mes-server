@@ -204,7 +204,6 @@ export class MaterialIssueRequestService {
     await this.pickingNotices.notify(tx, pickings, {
       workOrderId: header.work_order_id,
       issueRequest: { id: header.material_issue_request_id, no: header.issue_request_no },
-      requiredAt: header.required_at,
     });
     return {
       materialIssueRequest: materialIssueRequestView(header),
