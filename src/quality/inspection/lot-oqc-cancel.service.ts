@@ -2,15 +2,19 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
+import { DocumentIssueWriteService } from '../../app/document-issue/document-issue-write.service';
 import { ConflictException } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { DocumentStateService } from '../../core/document-state';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotQualityStatusService } from '../../core/lot';
 import { removeResultDefectsWithin } from './inspection-rejection-defects';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { CONFIRMED } from './inspection-rules';
 import { resultSummaryWithin } from './iqc-inbound-lot-result';
+import { lockLotOqcRemovalWithin, undoLotOqcRemovalWithin } from './lot-oqc-cancel-removal';
 import { LOT_OQC_CANCEL_BLOCKED_MESSAGE, lotOqcCancelBlocked } from './lot-oqc-cancel-rules';
+import { LotOqcLabelView } from './lot-oqc-labels';
 import { RETEST_ACTION } from './lot-oqc-retest';
 import { OQC } from './oqc-lot-result';
 
@@ -24,6 +28,10 @@ export interface LotOqcCancelView {
   lotStatusCode: string;
   cancelledNonconformanceNo: string | null;
   cancelledAt: string;
+  /** 없어진 불량 LOT — 뺀 적이 없는 판정이면 null. */
+  voidedLot: { lotId: number; lotNo: string } | null;
+  /** 수량이 되돌아가 다시 뽑을 라벨. */
+  labels: LotOqcLabelView[];
 }
 
 const RESULT_SOURCE = 'INSPECTION_RESULT';
@@ -39,7 +47,7 @@ type JudgedResult = Prisma.inspection_resultGetPayload<{ select: typeof RESULT_S
 
 /**
  * 생산 창고 OQC 판정 취소(POP P-04-11 · 사용자 결정 2026-12-25) — 실수로 저장한 마지막 판정을 결재 없이 되돌린다.
- * 저장(`LotOqcWriteService`)이 한 일을 거꾸로 푼다: LOT 상태 · 부적합 · 불량 기록 · 의뢰.
+ * 저장(`LotOqcWriteService`)이 한 일을 거꾸로 푼다: LOT 상태 · 뺀 불량과 채운 제품 · 부적합 · 불량 기록 · 의뢰.
  */
 @Injectable()
 export class LotOqcCancelService {
@@ -47,6 +55,8 @@ export class LotOqcCancelService {
     private readonly idempotency: IdempotencyService,
     private readonly states: DocumentStateService,
     private readonly lots: LotQualityStatusService,
+    private readonly posting: InventoryPostingService,
+    private readonly issues: DocumentIssueWriteService,
   ) {}
 
   /** 판정이 단말 공장의 것인지는 단말 품질 쓰기 범위가 이미 봤다. */
@@ -56,13 +66,14 @@ export class LotOqcCancelService {
 
   private async cancelWithin(tx: Tx, resultId: bigint, actor: TerminalWorkerAuditActor): Promise<LotOqcCancelView> {
     // 판정 저장 · 재고 이동 · 제품 입고와 같은 자물쇠(LOT 행)를 먼저 잡고 읽는다.
-    await tx.$queryRaw`
-      SELECT l.lot_id FROM trace.lot l WHERE l.lot_id = (
-        SELECT q.lot_id FROM quality.inspection_result r JOIN quality.inspection_request q ON q.inspection_request_id = r.inspection_request_id
-         WHERE r.inspection_result_id = ${resultId}) FOR UPDATE`;
+    const removal = await lockLotOqcRemovalWithin(tx, resultId);
     const result = await tx.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: resultId }, select: RESULT_SELECT });
     const blocked = await lotOqcCancelBlocked(tx, resultId);
-    if (blocked !== null) throw new ConflictException(null, LOT_OQC_CANCEL_BLOCKED_MESSAGE[blocked], { code: blocked });
+    if (blocked !== null) {
+      throw new ConflictException(null, LOT_OQC_CANCEL_BLOCKED_MESSAGE[blocked.code], {
+        code: blocked.code, ...(blocked.givenToLotId === null ? {} : { conflictingLotId: Number(blocked.givenToLotId) }),
+      });
+    }
 
     const at = new Date();
     const lotId = result.inspection_request.lot_id as bigint;
@@ -75,8 +86,9 @@ export class LotOqcCancelService {
       },
     });
     await this.restoreRequest(tx, result, at);
+    const labels = removal === null ? [] : await undoLotOqcRemovalWithin(tx, { posting: this.posting, issues: this.issues }, removal, { resultId, at, actor });
     const lotStatusCode = await this.restoreLot(tx, lotId, resultId, actor.workerId, at);
-    const cancelledNonconformanceNo = await this.cancelNonconformance(tx, lotId, resultId, at);
+    const cancelledNonconformanceNo = await this.cancelNonconformance(tx, removal?.defect_lot_id ?? lotId, resultId, at);
     await this.reopenRetested(tx, lotId, result.confirmed_at as Date, at);
     await removeResultDefectsWithin(tx, resultId, OQC);
     await recordInspectionRequestEvent(tx, {
@@ -87,6 +99,7 @@ export class LotOqcCancelService {
     return {
       inspectionResultId: Number(resultId), lotId: Number(lotId), lotNo: result.inspection_request.lot?.lot_no as string,
       lotStatusCode, cancelledNonconformanceNo, cancelledAt: at.toISOString(),
+      voidedLot: removal === null ? null : { lotId: Number(removal.defect_lot_id), lotNo: removal.defect_lot.lot_no }, labels,
     };
   }
 
@@ -124,7 +137,7 @@ export class LotOqcCancelService {
     return before;
   }
 
-  /** 불합격이 세운 부적합을 닫는다. 그 LOT 에 열린 부적합이 이미 있어 새로 세우지 않았으면 null. */
+  /** 불합격이나 불량 빼기가 세운 부적합을 닫는다. 그 LOT 에 열린 부적합이 이미 있어 새로 세우지 않았으면 null. */
   private async cancelNonconformance(tx: Tx, lotId: bigint, resultId: bigint, at: Date): Promise<string | null> {
     const made = await tx.nonconformance.findFirst({
       where: { inspection_result_id: resultId, nonconformance_lot: { some: { lot_id: lotId } } },

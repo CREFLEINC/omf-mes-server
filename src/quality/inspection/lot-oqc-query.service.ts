@@ -54,7 +54,7 @@ export class LotOqcQueryService {
       inspectionPlanVersionId: planVersionId === null ? null : Number(planVersionId),
       lastJudgment: last === null ? null : {
         judgmentCode: last.judgmentCode, inspectionResultId: Number(last.inspectionResultId), resultNo: last.resultNo, round: last.round,
-        inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo, cancelBlockedCode: await lotOqcCancelBlocked(this.prisma, last.inspectionResultId),
+        inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo, cancelBlockedCode: (await lotOqcCancelBlocked(this.prisma, last.inspectionResultId))?.code ?? null,
       },
       blockedCode: state.blocked,
     };

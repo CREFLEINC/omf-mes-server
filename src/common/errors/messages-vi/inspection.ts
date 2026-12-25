@@ -30,6 +30,8 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   'POP 에서 저장한 판정만 취소할 수 있습니다.': 'Chỉ hủy được đánh giá đã lưu trên POP.',
   '이 LOT 은 그 뒤에 다시 판정했습니다. 마지막 판정만 취소할 수 있습니다.': 'LOT này đã được đánh giá lại sau đó. Chỉ hủy được đánh giá gần nhất.',
   '판정한 뒤에 나눈 LOT 이라 판정을 취소할 수 없습니다.': 'LOT đã được tách sau khi đánh giá nên không hủy được đánh giá.',
+  '이 LOT 에서 다른 LOT 으로 제품을 채워 줬습니다. 제품을 받은 LOT 의 판정을 먼저 취소하세요.':
+    'LOT này đã bù hàng cho LOT khác. Hãy hủy đánh giá của LOT nhận hàng trước.',
   '출하로 피킹된 LOT 이라 판정을 취소할 수 없습니다. 피킹을 먼저 취소하세요.': 'LOT đã được lấy hàng để xuất nên không hủy được đánh giá. Hãy hủy lấy hàng trước.',
   '불량 처리가 시작된 LOT 이라 판정을 취소할 수 없습니다.': 'LOT đã bắt đầu xử lý lỗi nên không hủy được đánh giá.',
   '판정한 뒤에 LOT 상태가 바뀌어 판정을 취소할 수 없습니다.': 'Trạng thái LOT đã thay đổi sau khi đánh giá nên không hủy được đánh giá.',

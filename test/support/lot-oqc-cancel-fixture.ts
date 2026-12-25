@@ -32,7 +32,7 @@ export async function lotOqcCancelFixture() {
 
   async function makeLot() {
     const lot = await f.lot({ balances: [{ warehouse: 'wh1', qty: 25 }] });
-    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE' } });
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE', initial_qty: 25 } });
     return lot;
   }
   const judge = async (lotId: number, overallJudgmentCode: string, extra: Record<string, unknown> = {}) =>
@@ -46,12 +46,12 @@ export async function lotOqcCancelFixture() {
   const nonconformancesOf = (lotId: number) => prisma.nonconformance.findMany({
     where: { nonconformance_lot: { some: { lot_id: BigInt(lotId) } } }, orderBy: { nonconformance_id: 'asc' },
   });
-  const move = (lotId: number, from: 'wh1' | 'rework', to: 'wh2' | 'defect') =>
+  const move = (lotId: number, from: 'wh1' | 'rework', to: 'wh2' | 'defect', qty = 25) =>
     f.asTerminal(f.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), f.pda).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(f.ids.unit), toBusinessUnitId: Number(f.ids.unit),
       fromWarehouseId: Number(f.ids[from]), toWarehouseId: Number(f.ids[to]), businessDate: '2026-12-25', occurredAt: AT,
       lines: [{
-        itemId: Number(f.ids.itemA), lotId, requestedQty: 25, uomId: Number(f.ids.uom),
+        itemId: Number(f.ids.itemA), lotId, requestedQty: qty, uomId: Number(f.ids.uom),
         fromLocationId: Number(from === 'wh1' ? f.ids.loc1a : f.ids.locRework), toLocationId: Number(to === 'wh2' ? f.ids.loc2 : f.ids.locDefect),
       }],
     }).expect(201);
