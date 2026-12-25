@@ -131,6 +131,10 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
     'Muốn thêm số lượng đạt vào kết quả chưa có số lượng đạt thì phải chọn LOT sản xuất để phân bổ (ví dụ: khi đánh giá lại đạt/lỗi và chuyển lỗi thành đạt).',
   'OQC 불합격 LOT은 실적 수량을 고칠 수 없습니다. 재작업 뒤 다시 합격하거나 정상으로 처리된 다음 고쳐 주세요.':
     'LOT Không đạt OQC không thể sửa số lượng kết quả. Hãy sửa sau khi LOT đạt lại sau làm lại hoặc đã được xử lý thành bình thường.',
+  'OQC 불합격 LOT 에는 실적을 더 담을 수 없습니다. 다른 생산 LOT 에 담아 주세요.':
+    'Không thể thêm kết quả vào LOT Không đạt OQC. Hãy ghi vào LOT sản xuất khác.',
+  'OQC 에 합격한 LOT 은 수량을 늘릴 수 없습니다. 다른 생산 LOT 에 담거나, OQC 를 보류로 다시 판정한 뒤 늘리고 다시 검사하세요.':
+    'Không thể tăng số lượng của LOT đã Đạt OQC. Hãy ghi vào LOT sản xuất khác, hoặc đánh giá lại OQC thành Tạm giữ, tăng số lượng rồi kiểm tra lại.',
   '이 LOT은 이미 {0}되어 수량을 정정할 수 없습니다. {1} 취소한 뒤 정정해 주세요.': 'LOT này đã được {0} nên không thể sửa số lượng. Hãy hủy {1} rồi sửa.',
   '출하': 'xuất hàng',
   '출하를': 'việc xuất hàng',
@@ -177,4 +181,9 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '우선순위는 0 이상의 정수입니다.': 'Thứ tự ưu tiên phải là số nguyên từ 0 trở lên.',
   '파일 안에 같은 품목·생산라인이 두 번 있습니다.': 'Trong tệp có cùng mặt hàng và dây chuyền sản xuất hai lần.',
   '파일 안에 이 품목의 기본 라인이 이미 있습니다.': 'Trong tệp đã có dây chuyền mặc định cho mặt hàng này.',
+  // 취소·변경된 ERP W/O(생산 계획 확정 · 배포 · ERP W/O 변경 관리자 확인)
+  '취소된 ERP W/O 입니다. 그대로 생산하려면 「ERP W/O 변경 관리자 확인」 화면에서 「기존 작업지시 유지」를 고르세요.':
+    'ERP W/O này đã bị hủy. Nếu vẫn muốn sản xuất, hãy chọn "Giữ nguyên lệnh sản xuất" ở màn hình "Quản trị xác nhận thay đổi P/O".',
+  '배포한 작업지시는 수량을 바꿀 수 없습니다. 편성을 수정한 뒤 다시 배포하세요.':
+    'Không thể đổi số lượng của lệnh sản xuất đã phát hành. Hãy sửa phần đã lập rồi phát hành lại.',
 };

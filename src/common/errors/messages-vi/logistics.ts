@@ -202,6 +202,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   // 생산창고 입고(M-01-09)
   '없는 출고입니다.': 'Phiếu xuất kho không tồn tại.',
   '이미 수령한 출고입니다.': 'Phiếu xuất kho này đã được nhận rồi.',
+  '받을 수량이 남지 않은 출고입니다.': 'Phiếu xuất kho này không còn số lượng để nhận.',
   '취소(요청)된 출고입니다.': 'Phiếu xuất kho này đã hủy hoặc đang yêu cầu hủy.',
   '전기되지 않은 출고입니다.': 'Phiếu xuất kho này chưa ghi sổ.',
   '출고 전표의 작업지시와 일치해야 합니다.': 'Phải trùng với lệnh sản xuất của phiếu xuất kho.',
@@ -216,7 +217,9 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '출고 라인과 품목이 다릅니다.': 'Mặt hàng khác với dòng xuất kho.',
   '출고 라인과 LOT 이 다릅니다.': 'LOT khác với dòng xuất kho.',
   '출고 라인과 단위가 다릅니다.': 'Đơn vị khác với dòng xuất kho.',
-  '출고 라인의 수량과 다릅니다.': 'Số lượng khác với dòng xuất kho.',
+  '받을 수량이 {0}(으)로 바뀌었습니다. 목록을 새로 고친 뒤 다시 받으세요.': 'Số lượng cần nhận đã đổi thành {0}. Hãy tải lại danh sách rồi nhận lại.',
+  '이 자재는 더 받을 수량이 없습니다. 목록을 새로 고친 뒤 다시 받으세요.': 'Vật tư này không còn số lượng để nhận. Hãy tải lại danh sách rồi nhận lại.',
+  '나머지를 받을 때는 받은 수량을 하나 이상 입력하세요.': 'Khi nhận phần còn lại, hãy nhập ít nhất một số lượng đã nhận.',
   '같은 라인이 중복됩니다.': 'Cùng một dòng xuất hiện hai lần.',
   '출고 수량은 0 이상이어야 합니다.': 'Số lượng xuất kho phải từ 0 trở lên.',
   '수령 수량은 0 이상이어야 합니다.': 'Số lượng nhận phải từ 0 trở lên.',

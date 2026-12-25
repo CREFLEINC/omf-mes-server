@@ -463,6 +463,9 @@ const SEED: CodeGroupSeed[] = [
       { code: 'LOT_UNREGISTERED', codeName: '입하 등록 해제', order: 80 },
       // 재고 조정 반영이 수량 지정 보류를 남은 재고까지 줄인다(omf-all-around#451) — 마이그 20261207121000 에도 같은 줄이 있다.
       { code: 'STOCK_ADJUSTED', codeName: '재고 조정 감소', order: 90 },
+      // 반품·폐기 처분이 수입검사 대기 보류를 닫는다 — 마이그 20261225020000 에도 같은 줄이 있다.
+      { code: 'DISPOSITION_RETURN', codeName: '처분 반품', order: 100 },
+      { code: 'DISPOSITION_SCRAP', codeName: '처분 폐기', order: 110 },
     ],
   },
   {
@@ -591,6 +594,8 @@ const SEED: CodeGroupSeed[] = [
       // 입하 LOT IQC(피처 005 · omf-all-around#254) — 마이그 20261112090000 에도 같은 줄이 있다.
       { code: 'C29', codeName: 'IQC 확정 취소 → 검사 대기', order: 220 },
       { code: 'C31', codeName: '입하 등록 해제 → 검사 대기', order: 240 },
+      // 처분 반품(공급사로 돌려보냄) — 마이그 20261225020000 에도 같은 줄이 있다.
+      { code: 'C32', codeName: '처분 반품 → 불량(반품 대기)', order: 250 },
     ],
   },
   {

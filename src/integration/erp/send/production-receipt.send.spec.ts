@@ -30,7 +30,7 @@ interface Setup {
   order?: Partial<typeof ORDER>;
   lastSeq?: number;
   units?: bigint[];
-  sums?: Partial<Record<'good_qty' | 'defect_qty' | 'scrap_qty', Prisma.Decimal | null>>;
+  good?: Prisma.Decimal | null;
 }
 
 function fake(setup: Setup): PrismaService {
@@ -44,7 +44,7 @@ function fake(setup: Setup): PrismaService {
     routing_operation: { aggregate: async () => ({ _max: { operation_seq: setup.lastSeq ?? 20 } }) },
     production_result: {
       findMany: async () => (setup.units ?? [1n]).map((uom_id) => ({ uom_id })),
-      aggregate: async () => ({ _sum: { good_qty: D(85), defect_qty: D(2), scrap_qty: D(1), ...setup.sums } }),
+      aggregate: async () => ({ _sum: { good_qty: setup.good === undefined ? D(85) : setup.good } }),
     },
   } as unknown as PrismaService;
 }
@@ -59,10 +59,10 @@ const MESSAGE: OutboundMessage = {
 const build = (setup: Setup = {}) => productionReceiptBuilder(fake(setup)).build(MESSAGE);
 
 describe('productionReceiptBuilder', () => {
-  it('마감 하나를 양품 1행·불량 1행으로 바꾼다 — 불량은 불량 + 폐기, 실적일은 마감한 날의 공장 현지 날짜', async () => {
+  it('마감 하나를 양품 1행으로 바꾼다 — 실적일은 마감한 날의 공장 현지 날짜', async () => {
     const rows = await build();
 
-    expect(rows.map((row) => row.table.name)).toEqual(['T_IF_RCV_PROD_RSLT_KO324', 'T_IF_RCV_PROD_RSLT_KO324']);
+    expect(rows.map((row) => row.table.name)).toEqual(['T_IF_RCV_PROD_RSLT_KO324']);
     expect(rows[0].values).toEqual({
       PLANT_CD: 'PL11',
       PRODT_ORDER_NO: 'PD2610210001',
@@ -82,7 +82,6 @@ describe('productionReceiptBuilder', () => {
       SUBCONTRACT_PRC: 0,
       MOLD_BASE_SEQ: '',
     });
-    expect(rows[1].values).toMatchObject({ REPORT_TYPE: 'B', PROD_QTY_IN_ORDER_UNIT: '3', PROD_QTY_IN_BASE_UNIT: '3' });
   });
 
   it('only sends a pre-link close after the operator confirms its backfill', async () => {
@@ -90,7 +89,7 @@ describe('productionReceiptBuilder', () => {
     const builder = productionReceiptBuilder(prisma);
     await expect(builder.build(MESSAGE)).resolves.toEqual([]);
     const approved = await builder.build({ ...MESSAGE, payload: { mesLinkBackfill: true } });
-    expect(approved).toHaveLength(2);
+    expect(approved).toHaveLength(1);
     expect(approved[0].values).toMatchObject({ PRODT_ORDER_NO: ORDER.erp_order_no });
   });
 
@@ -100,9 +99,15 @@ describe('productionReceiptBuilder', () => {
       .rejects.toThrow('송신을 보류');
   });
 
+  it('ERP 에서 받은 ERP W/O 가 취소돼도 붙잡는다 — 보낼 양품이 없는 마감은 붙잡지 않는다', async () => {
+    const order = { status_code: 'CANCELLED' };
+    await expect(build({ order })).rejects.toThrow('송신을 보류');
+    expect(await build({ order, good: null })).toEqual([]);
+  });
+
   it('uses the normal close message for work closed after linking', async () => {
     const rows = await build({ order: { erp_linked_at: new Date('2026-10-21T15:00:00Z') } });
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
   });
 
   it.each([
@@ -115,14 +120,8 @@ describe('productionReceiptBuilder', () => {
     expect(row.values.SHIFT_CD).toBe(shiftCode);
   });
 
-  it('수량이 0 인 쪽은 보내지 않는다 — 둘 다 0 이면 보낼 것이 없다', async () => {
-    expect((await build({ sums: { good_qty: D(0) } })).map((row) => row.values.REPORT_TYPE)).toEqual(['B']);
-    expect((await build({ sums: { defect_qty: null, scrap_qty: null } })).map((row) => row.values.REPORT_TYPE)).toEqual(['G']);
-    expect(await build({ sums: { good_qty: null, defect_qty: null, scrap_qty: null } })).toEqual([]);
-  });
-
   it('소수 수량은 지수 표기 없이 그대로 싣는다', async () => {
-    const [row] = await build({ sums: { good_qty: D(0.000001) } });
+    const [row] = await build({ good: D(0.000001) });
 
     expect(row.values.PROD_QTY_IN_ORDER_UNIT).toBe('0.000001');
   });
@@ -131,11 +130,8 @@ describe('productionReceiptBuilder', () => {
     expect(await build({ lastSeq: 30 })).toEqual([]);
   });
 
-  it.each([
-    ['REWORK', 0],
-    ['EMERGENCY', 2],
-  ])('W/O 종류 %s → %i행 — 재작업은 처음 W/O 가 불량으로 보낸 수량이라 다시 보내지 않는다', async (type, count) => {
-    expect(await build({ workOrder: { work_order_type_code: type } })).toHaveLength(count);
+  it('긴급 W/O 도 보낸다', async () => {
+    expect(await build({ workOrder: { work_order_type_code: 'EMERGENCY' } })).toHaveLength(1);
   });
 
   it('ERP W/O 에 붙지 않은 MES W/O 는 보낼 곳이 없다', async () => {

@@ -14,6 +14,7 @@ import {
   ShopfloorReceiptDetail,
   shopfloorReceiptView,
 } from './shopfloor-receipt-view';
+import { assertLinesAgainstRemaining, IssueRemaining, issueRemaining } from './issue-remaining';
 import { postInTransitReceipt } from './receipt-in-transit';
 import { ISSUE_POSTED, RECEIPT_REGISTERED } from './shopfloor-receipt.constants';
 
@@ -39,15 +40,6 @@ export interface ShopfloorReceiptCreate {
   lines: ShopfloorReceiptCreateLine[];
 }
 
-/** ②에서 읽는 출고 라인 한 행 — `assertLinesAgainstIssue` 의 대조 대상(I-9.md §3-3). */
-interface IssueLineRow {
-  goods_issue_line_id: bigint;
-  item_id: bigint;
-  lot_id: bigint;
-  uom_id: bigint;
-  issue_qty: Prisma.Decimal;
-}
-
 /** `CD-LOGISTICS-DOCUMENT-STATUS` 중 취소 계열 둘 — R-9 400 갈래표(I-9.md §3-2 ⓐ). */
 const ISSUE_CANCELLED = new Set(['CANCEL_REQUESTED', 'CANCELLED']);
 const PUTAWAY_PENDING = 'PENDING';
@@ -56,7 +48,7 @@ const PUTAWAY_PENDING = 'PENDING';
 export class AlreadyReceivedError extends Error {}
 
 export interface ReceiveOptions {
-  /** 이미 수령한 출고를 만나면 지금 400 대신 `AlreadyReceivedError` 를 던진다. */
+  /** 더 받을 것이 없는 출고를 만나면 지금 400 대신 `AlreadyReceivedError` 를 던진다. */
   alreadyReceivedAsError?: boolean;
 }
 
@@ -89,7 +81,7 @@ export class ShopfloorReceiptService {
    * 수령 한 건 — 모바일(`M-01-09`)·웹 개별·일괄(W-02-12 · 피처 004)이 같은 함수를 탄다. 사번 헤더는 단말 경로만 본다.
    */
   async receive(input: ShopfloorReceiptCreate, actor: LogisticsWriteActor, options: ReceiveOptions = {}): Promise<ShopfloorReceiptDetail> {
-    const plantId = await this.assertCreatable(input);
+    const plantId = await this.assertCreatable(input, options);
     const putawayNos = await this.putawayNumbers(input, plantId);
     // ⛔ 번호는 `$transaction` 을 «열기 전»에 뽑는다 — 안에서 부르면 한 요청이 커넥션을
     //    둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2 R-2 · `material-issue-request.service.ts:62`
@@ -129,7 +121,7 @@ export class ShopfloorReceiptService {
     options: ReceiveOptions,
     putawayNos: string[],
   ): Promise<ShopfloorReceiptDetail> {
-    // 목적은 재고가 아니라 «중복 수령»이다 — UNIQUE(goods_issue_id) 가 없어 행 잠금으로 레이스를 막는다(I-9 §3-8).
+    // 나머지 수령이 겹치면 같은 물건을 두 번 받는다 — 출고 행을 잠그고 남은 양을 다시 센다(I-9 §3-8).
     const [locked] = await tx.$queryRaw<{ status_code: string; in_transit: boolean }[]>`
       SELECT status_code, in_transit FROM logistics.goods_issue WHERE goods_issue_id = ${input.goodsIssueId} FOR UPDATE
     `;
@@ -137,11 +129,11 @@ export class ShopfloorReceiptService {
     const issueErrors: ErrorItem[] = [];
     assertIssueStatus(locked.status_code, issueErrors);
     if (issueErrors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, issueErrors);
-    const dup = await tx.shopfloor_receipt.count({ where: { goods_issue_id: input.goodsIssueId, status_code: { not: 'CANCELLED' } } });
-    if (dup > 0) {
-      if (options.alreadyReceivedAsError === true) throw new AlreadyReceivedError('이미 수령한 출고입니다.');
-      throw one(field('goodsIssueId', ERROR_CODE.STATE_LOCKED, '이미 수령한 출고입니다.'));
-    }
+    const remaining = await issueRemaining(tx, input.goodsIssueId);
+    assertReceivable(remaining, options);
+    const lineErrors: ErrorItem[] = [];
+    assertLinesAgainstRemaining(input.lines, remaining, lineErrors);
+    if (lineErrors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, lineErrors);
 
     const header = await tx.shopfloor_receipt.create({
       data: {
@@ -205,7 +197,7 @@ export class ShopfloorReceiptService {
    * 푼다(`material-issue-request.service.ts:150-155` 그대로).
    * W/O 를 비우면(피처 004) 그 출고가 창고 보충 요청 피킹에서 나온 것이어야 하고, 공장은 출고의 출발 창고에서 푼다.
    */
-  private async assertCreatable(input: ShopfloorReceiptCreate): Promise<bigint> {
+  private async assertCreatable(input: ShopfloorReceiptCreate, options: ReceiveOptions): Promise<bigint> {
     const errors: ErrorItem[] = [];
     assertLineShape(input, errors);
     assertMoments(input, errors);
@@ -223,9 +215,6 @@ export class ShopfloorReceiptService {
           destination_type_code: true,
           destination_id: true,
           warehouse: { select: { plant_id: true } },
-          goods_issue_line: {
-            select: { goods_issue_line_id: true, item_id: true, lot_id: true, uom_id: true, issue_qty: true },
-          },
         },
       }),
       input.workOrderId == null
@@ -245,7 +234,9 @@ export class ShopfloorReceiptService {
     } else {
       // 없는 출고면 라인 검증은 건너뛴다 — 대조 대상이 없다(R-9 표).
       assertIssueStatus(issue.status_code, errors);
-      assertLinesAgainstIssue(input, issue.goods_issue_line, errors);
+      const remaining = await issueRemaining(this.prisma, input.goodsIssueId);
+      if (errors.length === 0) assertReceivable(remaining, options);
+      assertLinesAgainstRemaining(input.lines, remaining, errors);
       const sourceRequest = await this.sourceMaterialRequest(issue);
       const replenishment = sourceRequest?.request_type_code === 'REPLENISHMENT';
       const workOrderIssue = sourceRequest?.request_type_code === 'WORK_ORDER';
@@ -396,34 +387,10 @@ function assertIssueStatus(statusCode: string, errors: ErrorItem[]): void {
   errors.push(field('goodsIssueId', ERROR_CODE.STATE_LOCKED, '전기되지 않은 출고입니다.'));
 }
 
-/**
- * R-1 전건 규칙 + ⓒⓓⓔ(§3-3) — 본문 `lines` 의 `goodsIssueLineId` 집합이 그 출고의
- * `goods_issue_line` 전건과 같아야 한다. 빠지면 400 `LINE_REQUIRED`, 남의 출고 라인·
- * 품목·LOT·단위 불일치·수량 불일치는 400 `INVALID`.
- */
-function assertLinesAgainstIssue(
-  input: ShopfloorReceiptCreate,
-  actualLines: readonly IssueLineRow[],
-  errors: ErrorItem[],
-): void {
-  const actualById = new Map(actualLines.map((row) => [Number(row.goods_issue_line_id), row]));
-  const bodyIds = new Set(input.lines.map((line) => line.goodsIssueLineId));
-  const missing = [...actualById.keys()].some((id) => !bodyIds.has(id));
-  if (missing) errors.push(field('lines', ERROR_CODE.LINE_REQUIRED, '출고 라인 전건을 실어야 합니다.'));
-
-  input.lines.forEach((line, index) => {
-    const at = `lines[${index}]`;
-    const actual = actualById.get(line.goodsIssueLineId);
-    if (actual === undefined) {
-      errors.push(field(`${at}.goodsIssueLineId`, ERROR_CODE.INVALID, '이 라인의 출고가 아닙니다.'));
-      return;
-    }
-    if (line.itemId !== Number(actual.item_id)) errors.push(field(`${at}.itemId`, ERROR_CODE.INVALID, '출고 라인과 품목이 다릅니다.'));
-    if (line.lotId !== Number(actual.lot_id)) errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '출고 라인과 LOT 이 다릅니다.'));
-    if (line.uomId !== Number(actual.uom_id)) errors.push(field(`${at}.uomId`, ERROR_CODE.INVALID, '출고 라인과 단위가 다릅니다.'));
-    // 대조이지 덮어쓰기가 아니다 — 설계 미정 — 문의 049(§3-3 ⓔ · R-3·R-6).
-    if (line.issuedQty !== Number(actual.issue_qty)) {
-      errors.push(field(`${at}.issuedQty`, ERROR_CODE.INVALID, '출고 라인의 수량과 다릅니다.'));
-    }
-  });
+/** 줄마다 남은 양이 하나도 없으면 더 받을 수 없다 — 다 받았거나 되돌림·분실로 처리했다. */
+function assertReceivable(issue: IssueRemaining, options: ReceiveOptions): void {
+  if (issue.lines.some((line) => line.remainingQty.greaterThan(0))) return;
+  const message = issue.received ? '이미 수령한 출고입니다.' : '받을 수량이 남지 않은 출고입니다.';
+  if (options.alreadyReceivedAsError === true) throw new AlreadyReceivedError(message);
+  throw one(field('goodsIssueId', ERROR_CODE.STATE_LOCKED, message));
 }

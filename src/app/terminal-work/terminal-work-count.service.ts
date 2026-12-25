@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import type { TerminalContext } from '../../auth/terminal-context';
+import { shopfloorReceiptWhere } from '../../logistics/goods-issue/goods-issue-query.service';
 import { pickingOrderWhere } from '../../logistics/picking/picking-query.service';
 import { ordersWithoutStock } from '../../logistics/picking/whole-lot/stock-availability';
 import { putawayTaskWhere } from '../../logistics/putaway/putaway-task.service';
@@ -21,6 +22,10 @@ export interface MobileWorkCounts {
   /** PDA 생산창고 출고(M-01-16 · 피처 021) — 통째 지시서 REGISTERED. */
   productionIssue: number;
   stockTransferArrival: number;
+  /** PDA 생산창고 입고(M-01-09) — 단말 창고로 와서 아직 받지 않은 출고. */
+  shopfloorReceipt: number;
+  /** 같은 화면의 덜 받은 출고 — 나머지를 더 받을 수 있는 것. */
+  shopfloorReceiptPartial: number;
   shipmentPicking: number;
 }
 
@@ -62,7 +67,7 @@ export class TerminalWorkCountService {
     const request = shipmentRequestWhereSql({ shipDateFrom: today, shipDateTo: today }, { ...scope, rule: 'LINE' });
     // 이 기기 범위 안 줄의 피킹이 남은 지시서만(피처 012 FR-010) — 다른 공장 창고 줄만 남았으면 세지 않는다.
     const open = requestHasOpenLineInScopeSql('sr', scope, (value) => `$${request.params.push(value)}`);
-    const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking] = await Promise.all([
+    const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, shipmentPicking] = await Promise.all([
       // M-01-05 적치: statusCode=PENDING
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
       // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 창고가 있으면 그 창고에 둘 LOT 만(2026-12-11)
@@ -75,10 +80,14 @@ export class TerminalWorkCountService {
       this.productionIssueCount(scope),
       // M-01-10 재고 이동: inTransitOnly=true(도착 창고 기준)
       this.prisma.stock_transfer.count({ where: stockTransferWhere({ inTransitOnly: true }, scope) }),
+      // M-01-09 생산창고 입고: awaitingShopfloorReceiptOnly=true · destinationWarehouseId=단말 창고
+      shopfloorReceiptWhere(this.prisma, scope, 'WAITING').then((where) => this.prisma.goods_issue.count({ where })),
+      // 같은 화면: partiallyReceivedOnly=true · destinationWarehouseId=단말 창고
+      shopfloorReceiptWhere(this.prisma, scope, 'PARTIAL').then((where) => this.prisma.goods_issue.count({ where })),
       // 제품 출하 피킹: 오늘 출하일 중 피킹이 끝나지 않은 출하지시(확정 항목 5 — 목록은 끝난 것도 보인다)
       this.rawCount(`SELECT count(*)::int AS total FROM ${REQUEST_FROM_SQL} WHERE (${request.sql}) AND ${open}`, request.params),
     ]);
-    return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shipmentPicking };
+    return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, shipmentPicking };
   }
 
   private async productionIssueCount(scope: TerminalListScope): Promise<number> {

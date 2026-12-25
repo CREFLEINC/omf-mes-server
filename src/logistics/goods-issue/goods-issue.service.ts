@@ -32,6 +32,7 @@ import { createIssue } from './issue-create';
 import { finalizeIssue } from './issue-finalize';
 import { assertNoLiveDisposal, assertNoLiveReceiptDisposal } from './disposal-duplicate';
 import { GoodsIssueLineWriteInput } from './issue-posting';
+import { assertSupplierReturn } from './supplier-return-rules';
 
 /** 계약 `PostRequest` — required 2. 서버가 도출하지 않는다(C-8 · C-1). */
 export interface PostIssueRequest {
@@ -110,7 +111,12 @@ export class GoodsIssueService {
     //    `postImmediately` 경로와 `:post` 경로가 한 값을 본다.
     await lockIssueLifecycle(tx, input.sourceDocumentTypeCode, BigInt(input.sourceDocumentId));
     const destination = await resolveIssueDestination(tx, input);
-    if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION') await assertNoLiveDisposal(tx, input.sourceDocumentId);
+    const returnsByDecision = await assertSupplierReturn(tx, {
+      issueTypeCode: input.issueTypeCode, sourceDocumentTypeCode: input.sourceDocumentTypeCode,
+      sourceDocumentId: BigInt(input.sourceDocumentId), lines: input.lines, array: 'lines',
+    });
+    // 반품 처분의 반품 출고는 나눠 낼 수 있다 — 판정마다 하나로 묶는 것은 폐기 요청이다.
+    if (input.sourceDocumentTypeCode === 'DISPOSITION_DECISION' && !returnsByDecision) await assertNoLiveDisposal(tx, input.sourceDocumentId);
     // 바로 전기하는 출고는 요청이 아니다.
     if (input.postImmediately !== true) await assertNoLiveReceiptDisposal(tx, {
       sourceDocumentTypeCode: input.sourceDocumentTypeCode,
