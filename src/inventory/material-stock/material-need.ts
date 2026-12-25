@@ -1,10 +1,8 @@
 import { Prisma } from '@prisma/client';
 
-import { REGRIND_MAX_PCT, explodeBoms, loadStockUomTable, regrindLimit, regrindOf, toStockUom } from '../../core/bom';
+import { REGRIND_MAX_PCT, exactStockQty, explodeBoms, loadStockUomTable, regrindLimit, regrindOf, toStockUom } from '../../core/bom';
 
 const ZERO = new Prisma.Decimal(0);
-/** 1대 소요량은 올리지 않는다 — 재고 단위 자릿수(KG 3자리)로 올리면 0.35 g 이 1 g 이 된다. */
-const UNIT_QTY_SCALE = 9;
 
 /** 완제품 기준으로 본 자재 하나의 소요 — 재고 단위. 단위를 바꿀 수 없으면 두 수량이 `null` 이다. */
 export interface MaterialNeed {
@@ -60,10 +58,8 @@ export async function materialNeeds(
     const before = need[field];
     need[field] = before === null || qty === null ? null : before.plus(qty);
   };
-  for (const leaf of unit) {
-    const { source, rate } = toStockUom(table, leaf.itemId, leaf.uomId, leaf.qty);
-    add(leaf.itemId, 'unitQty', source === null ? leaf.qty : rate === null ? null : leaf.qty.dividedBy(rate).toDecimalPlaces(UNIT_QTY_SCALE));
-  }
+  // 1대 소요량은 올리지 않고 필요량만 재고 단위 자릿수에서 올린다.
+  for (const leaf of unit) add(leaf.itemId, 'unitQty', exactStockQty(table, leaf.itemId, leaf.uomId, leaf.qty));
   for (const leaf of total) add(leaf.itemId, 'requiredQty', toStockUom(table, leaf.itemId, leaf.uomId, leaf.qty).stockQty);
   for (const [regrindId, virginId] of regrindToVirgin) {
     if (!needs.has(regrindId)) (needs.get(virginId) as MaterialNeed).regrindItemId = regrindId;
