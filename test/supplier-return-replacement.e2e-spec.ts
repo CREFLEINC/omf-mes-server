@@ -8,12 +8,14 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { IqcFailFixture, RejectedInbound } from './support/iqc-fail-fixture';
 
 describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: IqcFailFixture;
+  let cancelRoute: bigint | null = null;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -23,9 +25,12 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
     prisma = app.get(PrismaService);
     fx = new IqcFailFixture(app, prisma, 'SRRP');
     await fx.setup();
+    // 출고 취소는 결재를 거친다 — 자기 결재 한 단계.
+    cancelRoute = await seedRouteIfAbsent(prisma, 'GOODS_ISSUE_CANCEL', [fx.ids.user]);
   }, 120_000);
 
   afterAll(async () => {
+    await removeRoute(prisma, cancelRoute);
     await fx.cleanup();
     await app.close();
   });
@@ -163,6 +168,71 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
 
       await fx.finalize(rejected.inboundLotId, 200, false);
       expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
+    });
+  });
+
+  describe('반품 출고를 취소하면 P/O 받은 수량이 돌아온다', () => {
+    const issueIdOf = (response: { body: unknown }) => (response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
+    const releaseCount = (goodsIssueId: number) => prisma.supplier_return_po_release.count({ where: { goods_issue_id: BigInt(goodsIssueId) } });
+
+    it('⭐ 취소하면 줄였던 발주 줄로 그대로 돌아오고, 다시 반품하면 다시 줄어든다', async () => {
+      const rejected = await inDefectWarehouse(2, [10, 10]);
+      const [older, newer] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected);
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10], [rejected.lots[1], 4]], { decisionId }));
+      expect(await fx.poReceived([older, newer])).toEqual([6, 0]);
+      const { versionNo } = await fx.inboundLotDetail(rejected.inboundLotId);
+
+      await fx.cancelIssue(issued);
+
+      expect(await fx.poReceived([older, newer])).toEqual([10, 10]);
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ returnedQty: 0, unallocatedQty: 0, versionNo: (versionNo as number) + 1 });
+      expect(await releaseCount(issued)).toBe(0);
+      expect(await prisma.inbound_lot_event.count({ where: { inbound_lot_id: BigInt(rejected.inboundLotId), event_type_code: 'RETURN_RESTORED' } })).toBe(1);
+
+      await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+      expect(await fx.poReceived([older, newer])).toEqual([10, 0]);
+    });
+
+    it('취소를 요청만 한 반품 출고는 아직 나가 있는 것이다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const decisionId = await returnDecision(rejected);
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId }));
+
+      await fx.cancelIssue(issued, 'request', 202);
+
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ returnedQty: 10, unallocatedQty: 0 });
+    });
+
+    it('그사이 다른 입하가 발주 자리를 채웠으면 들어갈 수 있는 만큼만 돌아온다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const [order] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected);
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId }));
+      // 같은 공급사가 6 을 다시 보냈다 — 비운 자리 10 가운데 6 을 채운다.
+      await fx.closedInbound(1, { supplierId: rejected.supplierId, lotQty: 6 });
+      expect(await fx.poReceived([order])).toEqual([6]);
+
+      await fx.cancelIssue(issued);
+
+      expect(await fx.poReceived([order])).toEqual([10]);
+      // 못 들어간 6 은 「P/O 없음」으로 남는다 — 입고 마감 화면에서 사람이 정한다.
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ returnedQty: 0, unallocatedQty: 6 });
+    });
+
+    it('최종 마감한 입하 LOT 은 반품을 취소해도 배정이 그대로다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const decisionId = await returnDecision(rejected);
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId }));
+      await fx.finalize(rejected.inboundLotId, 200, false);
+      const { versionNo } = await fx.inboundLotDetail(rejected.inboundLotId);
+
+      await fx.cancelIssue(issued);
+
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ poAllocations: [], versionNo });
+      expect(await releaseCount(issued)).toBe(0);
     });
   });
 });

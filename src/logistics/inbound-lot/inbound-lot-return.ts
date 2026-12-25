@@ -6,6 +6,7 @@ import { byOrderAge } from './po-auto-allocate';
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
 const NEW_FLOW = 'ON_FINALIZE';
+const FINALIZED = 'FINALIZED';
 const ZERO = new Prisma.Decimal(0);
 
 /**
@@ -116,4 +117,61 @@ export async function releaseAllocationForReturn(tx: Prisma.TransactionClient, i
       goodsIssueId: String(input.goodsIssueId), released,
     }, input.at);
   }
+}
+
+/**
+ * 반품 출고를 취소한 «뒤» 부른다 — 그 출고가 줄인 P/O 배정을 `supplier_return_po_release` 대로 되돌리고 그 행을 지운다.
+ * - 발주 줄에 들어갈 자리(발주 + 초과 허용 − 받은 수량)만큼만 되돌린다. 그사이 다른 입하가 자리를 채웠으면 못 들어간 양은
+ *   「P/O 없음」으로 남는다 — 입고 마감 화면에서 사람이 정한다.
+ * - 최종 마감한 입하 LOT 의 배정은 건드리지 않는다(R-24). ERP 로 간 수량은 반품을 뺀 양이라 발주의 받은 수량도 그대로가 맞다.
+ */
+export async function restoreAllocationForCancelledReturn(
+  tx: Prisma.TransactionClient, input: { goodsIssueId: bigint; appUserId: number | undefined; at: Date },
+): Promise<void> {
+  const releases = await tx.supplier_return_po_release.findMany({
+    where: { goods_issue_id: input.goodsIssueId }, orderBy: { supplier_return_po_release_id: 'asc' },
+  });
+  if (releases.length === 0) return;
+  const by = input.appUserId === undefined ? null : BigInt(input.appUserId);
+  const lineIds = [...new Set(releases.map((row) => row.inbound_receipt_line_id))].sort((a, b) => (a < b ? -1 : 1));
+  for (const lineId of lineIds) {
+    const [locked] = await tx.$queryRaw<{ inbound_lot_id: bigint; status_code: string }[]>`
+      SELECT inbound_lot_id, status_code FROM trace.inbound_lot WHERE inbound_receipt_line_id = ${lineId} FOR UPDATE`;
+    if (locked.status_code === FINALIZED) continue;
+    const own = releases.filter((row) => row.inbound_receipt_line_id === lineId);
+    await tx.$queryRaw`
+      SELECT po.purchase_order_id FROM logistics.purchase_order po
+       WHERE po.purchase_order_id IN (SELECT pl.purchase_order_id FROM logistics.purchase_order_line pl
+                                       WHERE pl.purchase_order_line_id IN (${Prisma.join(own.map((row) => row.purchase_order_line_id))}))
+       ORDER BY po.purchase_order_id FOR UPDATE`;
+    const restored: { purchaseOrderLineId: string; qty: string }[] = [];
+    for (const release of own) {
+      const orderLine = await tx.purchase_order_line.findUniqueOrThrow({
+        where: { purchase_order_line_id: release.purchase_order_line_id }, select: { ordered_qty: true, tolerance_over_qty: true, received_qty: true },
+      });
+      const room = Prisma.Decimal.max(ZERO, orderLine.ordered_qty.plus(orderLine.tolerance_over_qty).minus(orderLine.received_qty));
+      const qty = Prisma.Decimal.min(release.released_qty, room);
+      if (qty.lessThanOrEqualTo(0)) continue;
+      const existing = await tx.inbound_receipt_po_allocation.findFirst({
+        where: { inbound_receipt_line_id: lineId, purchase_order_line_id: release.purchase_order_line_id }, select: { inbound_receipt_po_allocation_id: true },
+      });
+      if (existing === null) {
+        await tx.inbound_receipt_po_allocation.create({
+          data: { inbound_receipt_line_id: lineId, purchase_order_line_id: release.purchase_order_line_id, allocated_qty: qty, created_by: by, updated_by: by },
+        });
+      } else {
+        await tx.inbound_receipt_po_allocation.update({
+          where: { inbound_receipt_po_allocation_id: existing.inbound_receipt_po_allocation_id },
+          data: { allocated_qty: { increment: qty }, updated_by: by, version_no: { increment: 1 } },
+        });
+      }
+      await tx.purchase_order_line.update({ where: { purchase_order_line_id: release.purchase_order_line_id }, data: { received_qty: { increment: qty }, updated_by: by } });
+      restored.push({ purchaseOrderLineId: String(release.purchase_order_line_id), qty: qty.toString() });
+    }
+    await tx.inbound_lot.update({ where: { inbound_lot_id: locked.inbound_lot_id }, data: { version_no: { increment: 1 }, updated_by: by } });
+    await recordInboundLotEvent(tx, locked.inbound_lot_id, 'RETURN_RESTORED', input.appUserId === undefined ? null : { appUserId: input.appUserId }, {
+      goodsIssueId: String(input.goodsIssueId), restored,
+    }, input.at);
+  }
+  await tx.supplier_return_po_release.deleteMany({ where: { goods_issue_id: input.goodsIssueId } });
 }
