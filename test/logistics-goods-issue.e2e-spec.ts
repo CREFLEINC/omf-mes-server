@@ -215,7 +215,8 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(validate(response.body)).toBe(true);
     expect(validate.errors ?? []).toEqual([]);
     expect(response.headers.etag).toMatch(/^\d+$/);
-    expect(response.body.goodsIssue).not.toHaveProperty('versionNo');
+    // 단말은 상세를 못 불러 목록의 `versionNo` 로 확정한다 — 본문 값과 ETag 가 같은 값이어야 한다.
+    expect(response.body.goodsIssue.versionNo).toBe(Number(response.headers.etag));
     // 계약 required 밖이라 ajv 가 못 잡는 둘 — 널 키 비생략(§2-2) · `erpMessageQueued:false` 고정(§8-3 ⓕ).
     expect(response.body.goodsIssue).toMatchObject({
       erpMessageQueued: false,

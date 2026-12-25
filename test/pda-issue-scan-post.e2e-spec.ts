@@ -141,9 +141,8 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     expect(codes(await scanPost('DEFECT', issue, [lot]).expect(400))).toEqual(['APPROVAL_IN_PROGRESS']);
 
     await approve(issue.goodsIssueId, approvalRequestId);
-    const { version_no: versionNo } = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(issue.goodsIssueId) } });
 
-    await scanPost('DEFECT', { ...issue, versionNo }, [lot]).expect(200);
+    await scanPost('DEFECT', await listedIssue('DEFECT', issue.goodsIssueId), [lot]).expect(200);
     expect(await fx.stockOf(lot.lotId)).toEqual([]);
   });
 
@@ -178,7 +177,14 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
 
     await approve(toScrap);
     expect((await listed('DEFECT')).sort()).toEqual([toReturn.goodsIssueId, toScrap].sort());
-    await scanPost('DEFECT', toReturn, [rejected.lots[0]]).expect(200);
+    // 관리웹이 줄을 고치면 버전이 오른다 — PDA 는 상세(ETag)를 못 불러 목록이 준 버전으로 확정한다.
+    await fx.session(fx.http.put(`/api/logistics/goods-issues/${String(toReturn.goodsIssueId)}/lines`)).set('If-Match', String(toReturn.versionNo))
+      .send({ items: [{ itemId: Number(fx.ids.item), lotId: rejected.lots[0].lotId, issueQty: 10, uomId: Number(fx.ids.ea), sourceLocationId: Number(fx.ids.defectLocation) }] })
+      .expect(200);
+    const edited = await listedIssue('DEFECT', toReturn.goodsIssueId);
+    expect(edited.versionNo).toBe(toReturn.versionNo + 1);
+    await scanPost('DEFECT', toReturn, [rejected.lots[0]]).expect(409);
+    await scanPost('DEFECT', edited, [rejected.lots[0]]).expect(200);
     expect(await listed('DEFECT')).toEqual([toScrap]);
   });
 
@@ -293,6 +299,14 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
   function waiting(who: string | null): request.Test {
     const list = fx.http.get('/api/logistics/goods-issues').query({ awaitingScanPostOnly: true, size: 100 });
     return who === null ? list.set('Cookie', fx.cookie) : list.set('Authorization', `Bearer ${pda[who].token}`);
+  }
+
+  /** PDA 가 목록에서 받는 그대로 — 확정에 보낼 id 와 버전. */
+  async function listedIssue(who: string, goodsIssueId: number): Promise<Issue> {
+    const items = (await waiting(who).expect(200)).body.items as Issue[];
+    const found = items.find((item) => item.goodsIssueId === goodsIssueId);
+    if (found === undefined) throw new Error(`목록에 없는 출고: ${String(goodsIssueId)}`);
+    return { goodsIssueId, versionNo: found.versionNo };
   }
 
   function scanBody(issue: Issue, lots: readonly IssuedMaterialLot[]): Record<string, unknown> {

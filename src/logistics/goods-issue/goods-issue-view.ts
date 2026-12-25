@@ -34,6 +34,8 @@ export interface GoodsIssueView extends GoodsIssueSummary {
   destinationId: number | null;
   issuedAt: string;
   statusCode: string;
+  /** 단말은 상세(ETag)를 못 불러 목록의 이 값으로 확정한다. */
+  versionNo: number;
   reasonCode: string | null;
   replacementExpected: boolean | null;
   approvalRequestId: number | null;
@@ -80,6 +82,7 @@ export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): 
     destinationId: id(row.destination_id),
     issuedAt: row.issued_at.toISOString(),
     statusCode: row.status_code,
+    versionNo: row.version_no,
     reasonCode: row.reason_code,
     replacementExpected: row.replacement_expected,
     approvalRequestId: id(row.approval_request_id),
