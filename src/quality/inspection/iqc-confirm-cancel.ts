@@ -26,7 +26,7 @@ export interface ConfirmCancelFacts {
 /** 문장을 통째로 적는다 — 베트남어 표(`messages-vi`)가 문장 하나를 찾아 바꾼다. */
 const MESSAGE: Record<Exclude<ConfirmCancelBlockerCode, 'INBOUND_LOT_FINALIZED'>, (lotNos: string) => string> = {
   GOODS_RECEIVED: (lotNos) => `입고된 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다 — ${lotNos}`,
-  STOCK_MOVED: (lotNos) => `확정 뒤 재고가 움직인 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다. (${lotNos})`,
+  STOCK_MOVED: (lotNos) => `확정 뒤 재고가 움직인 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다 — ${lotNos}`,
   DISPOSITION_STARTED: (lotNos) => `부적합 처분 판정이 시작돼 확정을 취소할 수 없습니다 — ${lotNos}`,
   CONCESSION_EXISTS: (lotNos) => `부적합에 특채가 있어 확정을 취소할 수 없습니다 — ${lotNos}`,
   LOT_STATUS_CHANGED: (lotNos) => `확정 뒤 자재 관리 LOT 상태가 다른 이유로 바뀌어 확정을 취소할 수 없습니다 — ${lotNos}`,
