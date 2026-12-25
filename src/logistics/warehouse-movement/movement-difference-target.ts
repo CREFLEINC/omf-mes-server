@@ -20,8 +20,6 @@ export interface Target {
   sent: Prisma.Decimal;
   received: Prisma.Decimal;
   originLineId: bigint;
-  /** 받은 양만 ERP 하루 합산으로 보내는 이동 — ERP 는 남은 양을 아직 보낸 창고에 둔다. 이동 중 출고는 늘 그렇다. */
-  movesDaily: boolean;
 }
 
 /** 보낸 원장 줄 — 두 끝이 다 있다. */
@@ -38,7 +36,7 @@ export function lockTarget(tx: Tx, documentTypeCode: DocumentTypeCode, documentL
 }
 
 async function issueTarget(tx: Tx, goodsIssueLineId: number | bigint): Promise<Target> {
-  const [row] = await tx.$queryRaw<(Omit<Target, 'received' | 'movesDaily'> & { in_transit: boolean; status_code: string; cancelled: boolean })[]>`
+  const [row] = await tx.$queryRaw<(Omit<Target, 'received'> & { in_transit: boolean; status_code: string; cancelled: boolean })[]>`
     SELECT gi.goods_issue_id AS "headerId", gi.goods_issue_no AS "documentNo", gi.version_no AS "versionNo", gi.in_transit,
            gi.status_code, gi.cancelled_at IS NOT NULL AS cancelled, gil.item_id AS "itemId", gil.lot_id AS "lotId", gil.uom_id AS "uomId",
            gil.issue_qty AS sent, gil.inventory_transaction_line_id AS "originLineId"
@@ -54,14 +52,14 @@ async function issueTarget(tx: Tx, goodsIssueLineId: number | bigint): Promise<T
       FROM logistics.shopfloor_receipt_line srl
       JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
      WHERE srl.goods_issue_line_id = ${goodsIssueLineId} AND sr.status_code <> 'CANCELLED'`;
-  return { ...row, sent: new Prisma.Decimal(row.sent), received: new Prisma.Decimal(received ?? 0), movesDaily: true };
+  return { ...row, sent: new Prisma.Decimal(row.sent), received: new Prisma.Decimal(received ?? 0) };
 }
 
 async function transferTarget(tx: Tx, stockTransferLineId: number | bigint): Promise<Target> {
   const [found] = await tx.$queryRaw<(Omit<Target, 'originLineId'> & { originLineId: bigint | null; statusCode: string })[]>`
     SELECT st.stock_transfer_id AS "headerId", st.stock_transfer_no AS "documentNo", st.version_no AS "versionNo",
            stl.item_id AS "itemId", stl.lot_id AS "lotId", stl.uom_id AS "uomId", stl.shipped_qty AS sent, stl.received_qty AS received,
-           stl.issue_transaction_line_id AS "originLineId", st.erp_move_daily AS "movesDaily", st.status_code AS "statusCode"
+           stl.issue_transaction_line_id AS "originLineId", st.status_code AS "statusCode"
       FROM logistics.stock_transfer_line stl
       JOIN logistics.stock_transfer st ON st.stock_transfer_id = stl.stock_transfer_id
      WHERE stl.stock_transfer_line_id = ${stockTransferLineId}

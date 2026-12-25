@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
-import { InventoryPostingService } from '../../core/inventory-posting';
+import { InventoryPostingService, movedToErp } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { plantToday, siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -106,8 +106,9 @@ export class MovementDifferenceService implements OnModuleInit {
       sourceDocumentId: Number(resolutionId),
       idempotencyKey: `${RESOLUTION}:${resolutionId}`,
       createdBy: appUserId,
-      // 하루 합산 이동은 ERP 가 아직 보낸 창고에 둬서 되돌릴 것이 없다. 반출 때 보낸 이동은 받을 창고 → 보낸 창고로 보낸다.
-      ...(target.movesDaily ? { erpMove: false } : {}),
+      // 반출 때 ERP 로 보낸 이동만 받을 창고 → 보낸 창고로 되돌려 보낸다. 받은 양만 보내는 이동(하루 합산)과 공장간 반송은
+      // 보낸 적이 없어 ERP 가 아직 보낸 창고에 둔다 — 되돌릴 것이 없다.
+      ...((await movedToErp(tx, origin.inventory_transaction_id)) ? {} : { erpMove: false }),
       lines: [{
         itemId: Number(target.itemId), lotId: Number(target.lotId), qty: body.qty, uomId: Number(target.uomId),
         from: inTransitSide(origin),
