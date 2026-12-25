@@ -270,6 +270,8 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.': 'Chỉ máy đã gán kho sản xuất mới yêu cầu được vật tư.',
   '이 기기에 지정된 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho đã gán cho máy này.',
   '보내는 창고는 기기에서 고를 수 없습니다.': 'Không thể chọn kho xuất trên máy này.',
+  '창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được yêu cầu vật tư.',
+  '이 기기에 지정된 창고로 오는 자재 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu vật tư gửi về kho đã gán cho máy này.',
   '자재 창고에 보낼 수 있는 남은 수량이 없습니다.': 'Kho vật tư không còn số lượng có thể xuất.',
   '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.': 'Trên PDA chỉ hủy được phiếu xuất kho lấy hàng vật tư.',
   '이미 취소된 출고입니다.': 'Phiếu xuất kho này đã hủy rồi.',
