@@ -16,7 +16,7 @@ import {
   assertHoldCreateShape,
   assertHoldReleaseShape,
 } from './lot-hold-rules';
-import { LotHoldView, lotHoldView } from './lot-hold-view';
+import { LOT_HOLD_INCLUDE, LotHoldView, lotHoldView } from './lot-hold-view';
 
 /** 계약 `QualityConflictResponse.code` enum 6값 중 이 오퍼레이션이 쓰는 셋. */
 const VERSION_CONFLICT = 'VERSION_CONFLICT';
@@ -196,7 +196,7 @@ export class LotHoldWriteService {
         if (movedLotIds.length === 0) throw releaseStateLocked('지금 LOT 상태에서는 이 보류를 해제할 수 없습니다.');
       }
       // (g) 재조회 — 응답도 ETag 도 **LOT 을 다시 읽어** 낸다(안 움직였으면 토큰이 그대로다).
-      const row = await tx.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: holdId }, include: { lot: true } });
+      const row = await tx.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: holdId }, include: LOT_HOLD_INCLUDE });
       return { view: lotHoldView(row), versionNo: row.lot.version_no };
     });
   }
@@ -333,7 +333,7 @@ function stateLocked(skippedLotIds: bigint[]): ContractException {
 async function rereadViews(tx: Tx, lotHoldIds: bigint[]): Promise<LotHoldView[]> {
   const views: LotHoldView[] = [];
   for (const lotHoldId of lotHoldIds) {
-    const row = await tx.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: lotHoldId }, include: { lot: true } });
+    const row = await tx.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: lotHoldId }, include: LOT_HOLD_INCLUDE });
     views.push(lotHoldView(row));
   }
   return views;

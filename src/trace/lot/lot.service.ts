@@ -41,7 +41,7 @@ import {
 import { lotProgress } from './lot-progress';
 import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/four-m-change';
 import { lotSplitDetail } from './lot-split-detail';
-import { LOT_VIEW_RELATIONS, LotDetail, LotRow, LotView, holdView, identifierView, lotView } from './lot-view';
+import { HOLD_INCLUDE, HoldRow, LOT_VIEW_RELATIONS, LotDetail, LotRow, LotView, holdView, identifierView, lotView } from './lot-view';
 import { NOT_WIP, wipLotDetail, wipLotViews } from './lot-wip-view';
 import type { LotWriteActor } from './lot-write-actor';
 
@@ -489,12 +489,12 @@ export class LotService {
     ]);
   }
 
-  private async row(lotId: number): Promise<LotRow & { lot_four_m_change: FourMChangeRow | null }> {
+  private async row(lotId: number): Promise<Omit<LotRow, 'lot_hold'> & { lot_hold: HoldRow[]; lot_four_m_change: FourMChangeRow | null }> {
     const row = await this.prisma.lot.findUnique({
       where: { lot_id: lotId },
       // ⭐ R-5 — `GET .../holds` 와 같은 정렬(0단계 선례 `lot-hold-query.service.ts:45`).
       include: {
-        lot_hold: { orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }] },
+        lot_hold: { include: HOLD_INCLUDE, orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }] },
         // 4M 변경품(장부 P-86) — 단건도 싣는다(POP 러닝 체인지·LOT 상태 상세 · omf-all-around#63 2단계).
         lot_four_m_change: { select: { change_type_code: true, remarks: true } },
         ...LOT_VIEW_RELATIONS,
