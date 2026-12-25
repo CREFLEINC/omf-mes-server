@@ -5,6 +5,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -15,6 +16,7 @@ import { ReplenishmentExecution } from '../src/logistics/replenishment/replenish
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `MRD${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
@@ -139,6 +141,55 @@ describe('자재 요청의 도착 기한과 긴급 (e2e)', () => {
 
     it('최소 재고만 채우는 요청은 기한이 없고 긴급이 아니다', async () => {
       expect(await replenish('R3', [], true)).toMatchObject({ is_urgent: false, required_at: null });
+    });
+  });
+
+  /** 위 시험들이 만든 지시서 — 긴급 셋(추적 둘 · R2), 긴급 아님 둘(R1 · R3). */
+  describe('응답', () => {
+    const get = async (path: string, query: Record<string, unknown>, cookie = fx.cookie) =>
+      (await request(app.getHttpServer()).get(`/api/logistics/${path}`).query(query).set('Cookie', cookie).expect(200)).body;
+    type Order = { pickingOrderId: number; statusCode: string; urgent: boolean; requiredAt: string | null; sourceDocumentId: number };
+    const orders = async (query: Record<string, unknown> = {}): Promise<Order[]> =>
+      (await get('picking-orders', { warehouseId: Number(mat.warehouseId), size: 100, ...query })).items;
+    const newestFirst = (rows: Order[]) => rows.map((row) => row.pickingOrderId).sort((a, b) => b - a);
+
+    it('피킹 목록은 끝나지 않은 긴급 지시서가 맨 앞이다 — 쪽을 나눠도 빠지거나 겹치지 않는다', async () => {
+      const all = await orders();
+      expect(contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-orders')(await get('picking-orders', { size: 5 }))).toBe(true);
+      expect(all.map((row) => row.urgent)).toEqual([true, true, true, false, false]);
+      expect(all.map((row) => row.pickingOrderId)).toEqual([...newestFirst(all.slice(0, 3)), ...newestFirst(all.slice(3))]);
+      // 가장 나중 지시서(R3)가 긴급이 아니라 PK 역순이면 맨 앞이 된다.
+      expect(Math.max(...all.map((row) => row.pickingOrderId))).toBe(all[3].pickingOrderId);
+      const paged = [...(await orders({ size: 2, page: 1 })), ...(await orders({ size: 2, page: 2 })), ...(await orders({ size: 2, page: 3 }))];
+      expect(paged).toEqual(all);
+    });
+
+    it('끝난 긴급 지시서는 앞으로 올리지 않는다', async () => {
+      const [first] = await orders();
+      await prisma.picking_order.update({ where: { picking_order_id: first.pickingOrderId }, data: { status_code: 'CANCELLED' } });
+      const all = await orders();
+      expect(all.map((row) => row.urgent && row.statusCode === 'REGISTERED')).toEqual([true, true, false, false, false]);
+      expect(all.slice(2).map((row) => row.pickingOrderId)).toEqual(newestFirst(all.slice(2)));
+      await prisma.picking_order.update({ where: { picking_order_id: first.pickingOrderId }, data: { status_code: 'REGISTERED' } });
+    });
+
+    it('피킹 상세와 출고 요청도 같은 긴급을 싣는다', async () => {
+      const all = await orders();
+      for (const row of [all[0], all[4]]) {
+        expect((await get(`picking-orders/${row.pickingOrderId}`, {})).pickingOrder).toMatchObject({ urgent: row.urgent, requiredAt: row.requiredAt });
+        const detail = await get(`material-issue-requests/${row.sourceDocumentId}`, {}, fx.replenishmentCookie);
+        expect(detail.materialIssueRequest).toMatchObject({ urgent: row.urgent, requiredAt: row.requiredAt });
+      }
+    });
+
+    it('자재 준비는 늦게 배포한 W/O 만 긴급이다', async () => {
+      // 부서를 만들 때마다 앞 생산창고가 일반 창고로 바뀐다(`fx.department`) — 모두 생산창고로 되돌린다.
+      await prisma.warehouse.updateMany({ where: { plant_id: plantId, warehouse_id: { not: mat.warehouseId } }, data: { warehouse_type_code: 'PRODUCTION' } });
+      const body = await get('material-readiness/work-orders', { plantId: Number(plantId), productionDateFrom: day, productionDateTo: workDateAfter(day, 5, 5), size: 100 }, fx.replenishmentCookie);
+      expect(contractValidator('logistics-01자재창고.json', 'GET /logistics/material-readiness/work-orders')(body)).toBe(true);
+      const late = workDateAfter(day, 5, 1);
+      expect(body.items.length).toBeGreaterThan(3);
+      for (const row of body.items) expect(row).toMatchObject({ urgent: row.productionDate === late });
     });
   });
 });

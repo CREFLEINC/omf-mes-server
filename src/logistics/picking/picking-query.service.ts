@@ -61,17 +61,32 @@ export class PickingQueryService {
     const where = pickingOrderWhere(query, terminal);
 
     const [rows, total] = await Promise.all([
-      // 계약 침묵 — PK 역순이라 페이지 경계가 안정하다(I-8.md §8-1).
-      this.prisma.picking_order.findMany({
-        where,
-        orderBy: { picking_order_id: 'desc' },
-        skip: page.skip,
-        take: page.take,
-      }),
+      this.urgentFirst(where, page),
       this.prisma.picking_order.count({ where }),
     ]);
     const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
     return pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
+  }
+
+  /**
+   * 끝나지 않은 긴급 지시서를 앞에 두고 PK 역순으로 읽는다(사용자 결정 2026-12-26). 지시서는 요청을 관계로 갖지 않아(원천이 여럿)
+   * 요청 칸으로 정렬할 수 없다 — 긴급 지시서 수로 쪽 경계를 갈라 두 번 읽는다. 끝난 긴급 지시서는 제자리에 둔다.
+   */
+  private async urgentFirst(where: Prisma.picking_orderWhereInput, page: { skip: number; take: number }): Promise<PickingOrderRow[]> {
+    const requests = await this.prisma.material_issue_request.findMany({
+      where: { is_urgent: true, status_code: 'REGISTERED' }, select: { material_issue_request_id: true },
+    });
+    const urgent: Prisma.picking_orderWhereInput = {
+      source_document_type_code: 'MATERIAL_ISSUE_REQUEST', status_code: 'REGISTERED',
+      source_document_id: { in: requests.map((row) => row.material_issue_request_id) },
+    };
+    const read = (scope: Prisma.picking_orderWhereInput, skip: number, take: number) =>
+      this.prisma.picking_order.findMany({ where: { AND: [where, scope] }, orderBy: { picking_order_id: 'desc' }, skip, take });
+    if (requests.length === 0) return read({}, page.skip, page.take);
+    const count = await this.prisma.picking_order.count({ where: { AND: [where, urgent] } });
+    const head = page.skip < count ? await read(urgent, page.skip, page.take) : [];
+    const rest = page.take - head.length;
+    return rest === 0 ? head : [...head, ...(await read({ NOT: urgent }, Math.max(page.skip - count, 0), rest))];
   }
 
   /**
@@ -148,7 +163,7 @@ async function orderMeta(
       : db.material_issue_request.findMany({
           where: { material_issue_request_id: { in: requestIds } },
           select: {
-            material_issue_request_id: true, issue_request_no: true, created_at: true, required_at: true, issue_work_date: true,
+            material_issue_request_id: true, issue_request_no: true, created_at: true, required_at: true, is_urgent: true, issue_work_date: true,
             work_order: { select: WORK_ORDER_PLAN_SELECT },
             demand_work_order: { select: DEMAND_WORK_ORDER_SELECT },
             location: {
@@ -190,6 +205,7 @@ async function orderMeta(
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,
       requiredAt: request?.required_at?.toISOString() ?? null,
+      urgent: request?.is_urgent ?? false,
       demandWorkOrders: request === undefined ? [] : demand.ofRequest(request.material_issue_request_id),
       ...requestSummary(request),
     };
