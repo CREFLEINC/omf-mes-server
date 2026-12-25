@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import type { components } from '../../contracts/logistics';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DemandWorkOrderView, demandWorkOrdersByPickingLine } from '../demand-work-orders';
 import { issuedWindow, labelState } from '../split-material-lot/split-material-lot-query.service';
 
 const LABEL = 'GOODS_ISSUE_QR';
@@ -54,28 +55,48 @@ export class GoodsIssueBundleQueryService {
       this.prisma.$queryRaw<{ total: bigint; unprinted: bigint }[]>`
         SELECT COUNT(*) FILTER (WHERE ${where}) AS total, COUNT(*) FILTER (WHERE x.unprinted) AS unprinted FROM (${base}) x`,
     ]);
-    const lots = await this.lots(rows);
+    const lines = await this.lines(rows);
+    const lots = lotsOf(lines);
+    const demandOf = await demandOfBundles(this.prisma, lines);
     return {
-      ...pagedResponse(rows.map((row) => view(row, lots.get(bundleKey(row)) ?? [])), Number(counts.total), page),
+      ...pagedResponse(rows.map((row) => view(row, lots.get(bundleKey(row)) ?? [], demandOf(row))), Number(counts.total), page),
       unprintedCount: Number(counts.unprinted),
     };
   }
 
-  /** 묶음마다 든 LOT — 같은 LOT 이 두 위치에서 나가 줄이 둘이면 합친다. */
-  private async lots(rows: readonly Row[]): Promise<Map<string, GoodsIssueBundleView['lots']>> {
-    const lines = rows.length === 0 ? [] : await this.prisma.goods_issue_line.findMany({
+  private async lines(rows: readonly Row[]): Promise<BundleLine[]> {
+    return rows.length === 0 ? [] : this.prisma.goods_issue_line.findMany({
       where: { goods_issue_id: { in: [...new Set(rows.map((row) => row.goods_issue_id))] } },
-      select: { goods_issue_id: true, item_id: true, uom_id: true, issue_qty: true, lot: { select: { lot_id: true, lot_no: true } } },
+      select: LINE_SELECT,
       orderBy: [{ goods_issue_id: 'asc' }, { line_no: 'asc' }],
     });
-    const sums = new Map<string, Map<bigint, { lotNo: string; qty: Prisma.Decimal }>>();
-    for (const line of lines) {
-      const bundle = sums.get(bundleKey(line)) ?? new Map<bigint, { lotNo: string; qty: Prisma.Decimal }>();
-      const qty = bundle.get(line.lot.lot_id)?.qty.add(line.issue_qty) ?? line.issue_qty;
-      sums.set(bundleKey(line), bundle.set(line.lot.lot_id, { lotNo: line.lot.lot_no, qty }));
-    }
-    return new Map([...sums].map(([key, bundle]) => [key, [...bundle].map(([lotId, lot]) => ({ lotId: Number(lotId), lotNo: lot.lotNo, qty: lot.qty.toNumber() }))]));
   }
+}
+
+const LINE_SELECT = {
+  goods_issue_id: true, item_id: true, uom_id: true, issue_qty: true, picking_line_id: true, lot: { select: { lot_id: true, lot_no: true } },
+} as const;
+type BundleLine = Prisma.goods_issue_lineGetPayload<{ select: typeof LINE_SELECT }>;
+
+/** 묶음마다 든 LOT — 같은 LOT 이 두 위치에서 나가 줄이 둘이면 합친다. */
+function lotsOf(lines: readonly BundleLine[]): Map<string, GoodsIssueBundleView['lots']> {
+  const sums = new Map<string, Map<bigint, { lotNo: string; qty: Prisma.Decimal }>>();
+  for (const line of lines) {
+    const bundle = sums.get(bundleKey(line)) ?? new Map<bigint, { lotNo: string; qty: Prisma.Decimal }>();
+    const qty = bundle.get(line.lot.lot_id)?.qty.add(line.issue_qty) ?? line.issue_qty;
+    sums.set(bundleKey(line), bundle.set(line.lot.lot_id, { lotNo: line.lot.lot_no, qty }));
+  }
+  return new Map([...sums].map(([key, bundle]) => [key, [...bundle].map(([lotId, lot]) => ({ lotId: Number(lotId), lotNo: lot.lotNo, qty: lot.qty.toNumber() }))]));
+}
+
+/** 묶음마다 자재를 쓸 W/O — 든 줄들의 W/O 를 합친다(client#2727). */
+async function demandOfBundles(prisma: PrismaService, lines: readonly BundleLine[]): Promise<(row: Row) => DemandWorkOrderView[]> {
+  const pickingLinesOf = new Map<string, bigint[]>();
+  for (const line of lines) {
+    if (line.picking_line_id !== null) pickingLinesOf.set(bundleKey(line), [...(pickingLinesOf.get(bundleKey(line)) ?? []), line.picking_line_id]);
+  }
+  const demandOf = await demandWorkOrdersByPickingLine(prisma, [...pickingLinesOf.values()].flat());
+  return (row) => demandOf(pickingLinesOf.get(bundleKey(row)) ?? []);
 }
 
 const bundleKey = (row: { goods_issue_id: bigint; item_id: bigint; uom_id: bigint }): string => `${row.goods_issue_id}:${row.item_id}:${row.uom_id}`;
@@ -113,7 +134,7 @@ function bundlesSql(plantId: bigint, warehouseIds: readonly bigint[]): Prisma.Sq
       ) d ON true`;
 }
 
-function view(row: Row, lots: GoodsIssueBundleView['lots']): GoodsIssueBundleView {
+function view(row: Row, lots: GoodsIssueBundleView['lots'], demand: DemandWorkOrderView[]): GoodsIssueBundleView {
   return {
     goodsIssueId: Number(row.goods_issue_id),
     goodsIssueNo: row.goods_issue_no,
@@ -134,5 +155,6 @@ function view(row: Row, lots: GoodsIssueBundleView['lots']): GoodsIssueBundleVie
       issueCount: Number(row.issue_count), lastIssueSeq: row.last_issue_seq ?? 0, lastPrintOutcomeCode: row.last_outcome,
       lastIssuedAt: row.last_issued_at.toISOString(),
     },
+    demandWorkOrders: demand,
   };
 }

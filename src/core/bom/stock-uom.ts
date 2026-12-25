@@ -128,6 +128,19 @@ export function toStockUom(table: StockUomTable, itemId: bigint, bomUomId: bigin
   return { bomUomId, stockUomId, source, rate: ratio.rate, stockQty: stockQtyOf(table, stockUomId, bomQty, ratio) };
 }
 
+/** 올리지 않은 재고 단위 수량은 이 자리까지 — 「1대 소요량」처럼 작은 수량이 0 이 되지 않게 넉넉히 둔다. */
+const EXACT_QTY_SCALE = 9;
+
+/**
+ * 재고 단위로 바꾸되 «올리지 않는다» — 1대 소요량을 재고 단위 자릿수(KG 3자리)로 올리면 0.35 g 이 1 g 이 된다.
+ * 환산이 없으면 `null`.
+ */
+export function exactStockQty(table: StockUomTable, itemId: bigint, bomUomId: bigint, bomQty: Prisma.Decimal): Prisma.Decimal | null {
+  const { source, rate } = toStockUom(table, itemId, bomUomId, bomQty);
+  if (source === null) return bomQty;
+  return rate === null ? null : bomQty.dividedBy(rate).toDecimalPlaces(EXACT_QTY_SCALE);
+}
+
 /**
  * 소요 줄을 재고 단위 줄로 바꾼다. 환산이 없는 줄은 BOM 단위 그대로 두고 `conversion.source = 'NONE'` 으로 알린다 —
  * 막을지(배포)·그대로 보일지(부족 조회)는 호출자가 정한다.

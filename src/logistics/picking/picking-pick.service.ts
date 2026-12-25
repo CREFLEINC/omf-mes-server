@@ -54,7 +54,7 @@ interface LineRow {
 /** 등록만 된 출고는 라인을 안 잠근다 — 전기 전에 `picking_line_id` 가 이미 저장된다(R-14). */
 const REGISTERED = 'REGISTERED';
 
-/** 소포장으로 나누면 조각마다 LOT·계보·원장을 쓴다 — 출고와 같은 제한(500 조각 ≈ 7.5초). */
+/** 소포장으로 나누면 조각마다 LOT·계보·원장을 쓴다 — 출고와 같은 제한 시간을 준다. */
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
 export const PICK_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
