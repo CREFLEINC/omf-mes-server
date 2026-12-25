@@ -1,5 +1,5 @@
 import { RelayValues } from '../outbound-rows';
-import { OTHER_ISSUE, RcvTable } from '../rcv-tables';
+import { OTHER_ISSUE, PROD_RSLT, RcvTable } from '../rcv-tables';
 
 /** 하루 묶음으로 보내는 중계 표 하나 — 낱개 행을 어느 칸으로 합치고 어느 칸을 묶음 값으로 바꾸는가. */
 export interface DayTable {
@@ -20,9 +20,25 @@ export interface DayTable {
   dateValue: (sendDate: string) => string;
   /** 낱개 행의 문서번호를 적는 칸. */
   remark: { column: string; length: number } | null;
+  /** 합친 낱개끼리 값이 갈리면 대신 적을 값. */
+  mixed?: RelayValues;
 }
 
 const startOfDay = (sendDate: string): string => `${sendDate} 00:00:00`;
+
+/** 생산입고 — ERP W/O 마다 한 줄. ERP 는 근무조로 실적을 나누지 않아 주야가 섞이면 주간(D)으로 적는다. */
+const PROD_RSLT_DAY: DayTable = {
+  table: PROD_RSLT,
+  order: 1,
+  keyColumns: ['PLANT_CD', 'PRODT_ORDER_NO', 'OPR_NO'],
+  qtyColumns: ['PROD_QTY_IN_ORDER_UNIT', 'PROD_QTY_IN_BASE_UNIT'],
+  itemColumn: null,
+  documentNoColumn: null,
+  dateColumn: 'REPORT_DT',
+  dateValue: (sendDate) => sendDate,
+  remark: { column: 'REMARK', length: 20 },
+  mixed: { SHIFT_CD: 'D' },
+};
 
 /** 기타출고 — ERP W/O · 나간 창고 · 수불유형마다 한 장. */
 const OTHER_ISSUE_DAY: DayTable = {
@@ -37,7 +53,7 @@ const OTHER_ISSUE_DAY: DayTable = {
   remark: { column: 'REMARK', length: 100 },
 };
 
-const DAY_TABLES: readonly DayTable[] = [OTHER_ISSUE_DAY];
+const DAY_TABLES: readonly DayTable[] = [PROD_RSLT_DAY, OTHER_ISSUE_DAY];
 
 export function dayTableNamed(name: string): DayTable {
   const day = DAY_TABLES.find((candidate) => candidate.table.name === name);

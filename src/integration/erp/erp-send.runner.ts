@@ -1,12 +1,13 @@
 import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { IF_WO_CLOSE, OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
+import { OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../message/integration-message.service';
 import { DAY_CLAIM_ORDER, dayClaimable } from './day/day-claim';
 import { DayCollector } from './day/day-collector';
 import { DAY_DOCUMENT_TARGET, dayDocumentRows } from './day/day-document';
+import { WAITS_FOR_LINKED_ORDER } from './linked-order-wait';
 import { WAITS_FOR_MOVE_DAY } from './move-day/move-day-wait';
 import { OutboundBuilder, OutboundMessage } from './outbound-builder';
 import { OutboundReplies } from './outbound-replies';
@@ -329,13 +330,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
             AND im.available_at <= ${now} AND im.interface_code = ANY(${[...this.builders.keys()].filter((code) => !off.interfaceCodes.includes(code))})
             -- 멈추게 한 공장이 아직 꺼져 있으면 다시 만들어 보지 않는다.
             AND NOT im.held_plant_codes && ${off.plantCodes}::varchar[]
-            -- MES W/O 대상만 본다 — 재고 직접 등록(STOCK_DIRECT_REGISTRATION)의 id 가 우연히 같은 W/O 를 가리키지 않게.
-            AND NOT (im.interface_code = ${IF_WO_CLOSE} AND im.target_type_code = 'WORK_ORDER' AND im.sent_at IS NULL AND EXISTS (
-              SELECT 1 FROM production.work_order w
-              JOIN planning.production_plan p USING (production_plan_id)
-              JOIN planning.production_order o USING (production_order_id)
-              WHERE w.work_order_id = im.target_id AND o.is_mes_internal
-                AND o.erp_linked_at IS NOT NULL AND o.status_code = 'CANCELLED'))
+            AND NOT ${WAITS_FOR_LINKED_ORDER}
             -- 하루 합산은 같은 열쇠의 앞 회차가 나간 뒤에 만든다 — 앞 회차 행을 취소 행으로 지우고 고친 합계를 내야 한다.
             AND NOT (im.target_type_code = 'MOVE_DAY' AND EXISTS (
                   SELECT 1 FROM integration.erp_move_day d

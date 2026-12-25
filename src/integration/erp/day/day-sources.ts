@@ -4,6 +4,7 @@ import { MES_LINK_SUFFIX, OUTBOX_DIRECTION } from '../../../core/outbox';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../../message/integration-message.service';
 import { OutboundMessage } from '../outbound-builder';
+import { WAITS_FOR_LINKED_ORDER } from '../linked-order-wait';
 import { RelayValues } from '../outbound-rows';
 import { DAY_DOCUMENT_TARGET } from './day-document';
 import { PlantDay } from './plant-days';
@@ -42,6 +43,10 @@ const SOURCE_PLANT = Prisma.sql`CASE im.target_type_code
     SELECT s.plant_id FROM inventory.stock_direct_registration s WHERE s.stock_direct_registration_id = im.target_id)
 END`;
 
+/** 연결 전 실적을 뒤늦게 보내는 송신(`MES_LINK_SUFFIX`)은 처음 송신이 생긴 때로 본다 — 실적일은 마감한 날이다. */
+const MADE_AT = Prisma.sql`COALESCE((SELECT o.created_at FROM integration.integration_message o
+  WHERE im.message_key LIKE '%' || ${MES_LINK_SUFFIX} AND o.message_key = left(im.message_key, -length(${MES_LINK_SUFFIX}))), im.created_at)`;
+
 /**
  * 하루가 닫힌 대기 송신 가운데 아직 묶지 않은 것 — 생긴 순서로. 이미 중계 행을 적은 낱개는 묶지 않는다(실행기가 그대로 보낸다).
  * 공장을 모르는 것은 `plantId` 가 null 이다.
@@ -52,11 +57,11 @@ export async function dueSources(prisma: PrismaService, interfaceCodes: readonly
   const rows = await prisma.$queryRaw<
     { id: bigint; interface_code: string; target_type_code: string; target_id: bigint; payload: Prisma.JsonValue; created_at: Date; plant_id: bigint | null }[]
   >`
-    SELECT im.integration_message_id AS id, im.interface_code, im.target_type_code, im.target_id, im.payload, im.created_at, ${SOURCE_PLANT} AS plant_id
+    SELECT im.integration_message_id AS id, im.interface_code, im.target_type_code, im.target_id, im.payload, ${MADE_AT} AS created_at, ${SOURCE_PLANT} AS plant_id
       FROM integration.integration_message im
      WHERE im.direction_code = ${OUTBOX_DIRECTION} AND im.status_code = ${MESSAGE_STATUS.PENDING} AND im.locked_by IS NULL
        AND im.interface_code = ANY(${interfaceCodes}::varchar[]) AND im.target_type_code <> ${DAY_DOCUMENT_TARGET}
-       AND im.created_at < ${latest}
+       AND ${MADE_AT} < ${latest} AND NOT ${WAITS_FOR_LINKED_ORDER}
        AND NOT EXISTS (SELECT 1 FROM integration.erp_day_document_line l WHERE l.source_message_id = im.integration_message_id)
        AND NOT EXISTS (SELECT 1 FROM integration.erp_outbound_row r WHERE r.integration_message_id = im.integration_message_id)
      ORDER BY im.integration_message_id`;
