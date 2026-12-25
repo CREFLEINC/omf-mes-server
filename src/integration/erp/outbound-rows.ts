@@ -109,10 +109,10 @@ export class OutboundRows {
   }
 
   /** 그 메시지(키)가 넣은 생성 행(A) 중 아직 취소 행이 없는 것 — 원장 되돌림이 이것마다 C 를 보낸다. */
-  async uncancelledOf(messageKey: string): Promise<ReservedRow[]> {
+  async uncancelledOf(...messageKeys: string[]): Promise<ReservedRow[]> {
     const rows = await this.prisma.erp_outbound_row.findMany({
       where: {
-        integration_message: { message_key: messageKey },
+        integration_message: { message_key: { in: messageKeys } },
         create_type_code: CREATE,
         other_erp_outbound_row: { none: {} },
       },

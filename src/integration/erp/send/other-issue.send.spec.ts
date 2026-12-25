@@ -86,8 +86,8 @@ function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } 
       findUniqueOrThrow: async () => ({ production_plan: order === null ? null : { production_order: order } }),
     },
     erp_outbound_row: {
-      findMany: async (args: { where: { integration_message: { message_key: string } } }) => {
-        sentKeys.push(args.where.integration_message.message_key);
+      findMany: async (args: { where: { integration_message: { message_key: { in: string[] } } } }) => {
+        sentKeys.push(...args.where.integration_message.message_key.in);
         return (world.sent ?? []).map((row) => ({
           erp_outbound_row_id: row.id, integration_message_id: row.messageId, relay_table_name: row.tableName,
           relay_key: row.relayKey, row_values: row.values, status_code: row.statusCode, relay_inf_id: row.relayInfId,
@@ -240,7 +240,7 @@ describe('otherIssueBuilder', () => {
 
     const rows = await otherIssueBuilder(prisma).build(MESSAGE);
 
-    expect(sentKeys).toEqual(['IF-OTHER-ISSUE-SEND:4000']);
+    expect(sentKeys).toEqual(['IF-OTHER-ISSUE-SEND:4000', 'IF-OTHER-ISSUE-SEND:4000:MES-LINK']);
     expect(rows).toEqual([{ table: expect.objectContaining({ name: 'T_IF_RCV_OTHER_ISSUE_KO324' }), values: sent.values, cancels: sent }]);
     expect(await build({ ledger: { _count: { reversed_by_transactions: 1 } } })).toEqual([]);
   });

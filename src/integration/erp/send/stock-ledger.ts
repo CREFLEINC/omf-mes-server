@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { outboxMessageKey } from '../../../core/outbox';
+import { MES_LINK_SUFFIX, outboxMessageKey } from '../../../core/outbox';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OutboundMessage } from '../outbound-builder';
 import { OutboundRows, RelayValues, RowDraft } from '../outbound-rows';
@@ -116,7 +116,9 @@ export async function cancelRows(
   interfaceCode: string,
   originalId: bigint,
 ): Promise<RowDraft[]> {
-  const sent = await new OutboundRows(prisma).uncancelledOf(outboxMessageKey(interfaceCode, String(originalId)));
+  const key = outboxMessageKey(interfaceCode, String(originalId));
+  // 내부 오더를 ERP W/O 에 연결한 뒤 다시 넣은 메시지로 나갔을 수 있다 — 두 키 가운데 하나만 행이 있다.
+  const sent = await new OutboundRows(prisma).uncancelledOf(key, key + MES_LINK_SUFFIX);
   return sent.filter((row) => row.tableName === table.name).map((row) => ({ table, values: row.values, cancels: row }));
 }
 
