@@ -112,6 +112,65 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     expect(await prisma.document_issue_log.count({ where: { target_type_code: 'LOT', target_id: { in: [here, there] } } })).toBe(1);
   });
 
+  /** 단말이 작업 창고를 골라 부른 직접 등록 LOT 목록 — 창고를 안 주면 헤더 없이. */
+  const listAt = (token: string, warehouse?: bigint | string) => {
+    const call = list('', { token });
+    return warehouse === undefined ? call : call.set('X-Warehouse-Id', String(warehouse));
+  };
+  const warehousesOf = (body: ListBody) => [...new Set(body.items.map((line) => line.warehouseCode))];
+
+  it('고른 작업 창고 것만 보인다 — 헤더가 없으면 기본 창고, 같은 토큰으로 바로 바꿔 불러도 섞이지 않는다', async () => {
+    expect(warehousesOf((await listAt(tokens.popBoth).expect(200)).body)).toEqual([`${PREFIX}-WB`]);
+    const order = [ids.whA, ids.whB, ids.whA, ids.whB];
+    const bodies = await Promise.all(order.map(async (warehouse) => (await listAt(tokens.popBoth, warehouse).expect(200)).body as ListBody));
+    expect(bodies.map(warehousesOf)).toEqual(['WA', 'WB', 'WA', 'WB'].map((code) => [`${PREFIX}-${code}`]));
+    expect(warehousesOf((await listAt(tokens.popBoth).expect(200)).body)).toEqual([`${PREFIX}-WB`]);
+  });
+
+  it('⛔ 지정되지 않은 창고를 고르면 403, 번호가 아니면 400 이다 — 기본 창고로 넘기지 않는다', async () => {
+    const unassigned = await listAt(tokens.popBoth, ids.whC).set('Accept-Language', 'vi').expect(403);
+    expect(unassigned.body.errors).toEqual([{ scope: 'screen', code: 'TERMINAL_WAREHOUSE_NOT_ASSIGNED',
+      message: 'Kho này chưa được gán cho máy này. Hãy chọn lại kho làm việc.' }]);
+    // 창고가 하나인 단말 · 창고가 없는 단말도 지정된 창고 밖은 못 고른다.
+    await listAt(tokens.popA, ids.whB).expect(403);
+    await listAt(tokens.popLine, ids.whA).expect(403);
+    for (const wrong of ['WH31', '0', '-1', '', `${ids.whA}, ${ids.whB}`]) {
+      const rejected = await listAt(tokens.popBoth, wrong).expect(400);
+      expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'X-Warehouse-Id', code: 'INVALID' })]);
+    }
+  });
+
+  it('관리자가 뺀 창고는 바로 다음 요청부터 403 이다 — 단말 정보를 기억하는 30초를 기다리지 않는다', async () => {
+    await listAt(tokens.popMoved, ids.whA).expect(200);
+    await request(app.getHttpServer()).put(`/api/mdm/terminals/${ids.popMoved}`).set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', '1')
+      .send({ plantId: Number(ids.plant), terminalTypeCode: 'POP', statusCode: 'RUNNING', warehouseId: Number(ids.whB), warehouseIds: [Number(ids.whB)] })
+      .expect(200);
+    await listAt(tokens.popMoved, ids.whA).expect(403);
+    await listAt(tokens.popMoved, ids.whB).expect(200);
+  });
+
+  it('라벨도 고른 작업 창고에 있는 LOT 만 낸다 — 단말의 기본 창고가 아니다', async () => {
+    const inA = await addLot(8, 'c1', 'PRODUCTION');
+    const issue = (warehouse?: bigint) => {
+      const call = request(app.getHttpServer()).post('/api/app/document-issues').set('Authorization', `Bearer ${tokens.popBoth}`)
+        .set('X-Worker-No', `${PREFIX}-W`).set('Idempotency-Key', randomUUID());
+      if (warehouse !== undefined) void call.set('X-Warehouse-Id', String(warehouse));
+      return call.send({ documentTypeCode: 'PRODUCTION_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: Number(inA) }] });
+    };
+    await issue().expect(403);
+    await issue(ids.whB).expect(403);
+    await issue(ids.whA).expect(201);
+  });
+
+  it('관리웹 로그인은 작업 창고 헤더를 무시한다', async () => {
+    const plain = (await list('').expect(200)).body as ListBody;
+    for (const header of [String(ids.whA), 'WH31']) {
+      const body = (await list('').set('X-Warehouse-Id', header).expect(200)).body as ListBody;
+      expect(lotNos(body)).toEqual(lotNos(plain));
+    }
+  });
+
   async function seed(): Promise<void> {
     const entity = await prisma.legal_entity.create({
       data: { legal_entity_code: `${PREFIX}-LE`, legal_entity_name: '라벨검사법인', country_code: 'VN', timezone_code: 'Asia/Ho_Chi_Minh' },
@@ -129,6 +188,7 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     } });
     const whA = await warehouse('WA');
     const whB = await warehouse('WB');
+    const whC = await warehouse('WC');
     const location = (wh: bigint, code: string, parent: bigint | null = null, alias: string | null = null) => prisma.location.create({ data: {
       warehouse_id: wh, location_code: `${PREFIX}-${code}`, location_name: code, location_type_code: 'BIN',
       parent_location_id: parent, alias_name: alias,
@@ -139,7 +199,7 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     // 위치 코드 차례로는 Z-C2 뒤다 — 위치순 정렬과 «하위까지» 거르기를 함께 본다.
     const zz = await location(whA.warehouse_id, 'ZZ');
     const b1 = await location(whB.warehouse_id, 'B-01');
-    Object.assign(ids, { whA: whA.warehouse_id, whB: whB.warehouse_id, zone: zone.location_id });
+    Object.assign(ids, { whA: whA.warehouse_id, whB: whB.warehouse_id, whC: whC.warehouse_id, zone: zone.location_id });
 
     const uom = await prisma.uom.findFirstOrThrow();
     const item = (code: string, name: string) => prisma.item.create({ data: {
@@ -185,9 +245,10 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     await lot(4, nut.item_id, b1, null);
     await lot(5, bolt.item_id, null, null);
 
-    const terminal = async (code: string, warehouseId: bigint | null) => {
+    const terminal = async (code: string, warehouseId: bigint | null, extra: bigint[] = []) => {
       const row = await prisma.terminal.create({ data: {
         terminal_code: `${PREFIX}-${code}`, plant_id: plant.plant_id, terminal_type_code: 'POP', status_code: 'RUNNING', warehouse_id: warehouseId,
+        terminal_extra_warehouse: { create: extra.map((id) => ({ warehouse_id: id })) },
       } });
       ids[code] = row.terminal_id;
       return app.get(JwtService).sign({
@@ -196,6 +257,8 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     };
     tokens.popA = await terminal('popA', whA.warehouse_id);
     tokens.popLine = await terminal('popLine', null);
+    tokens.popBoth = await terminal('popBoth', whB.warehouse_id, [whA.warehouse_id]);
+    tokens.popMoved = await terminal('popMoved', whB.warehouse_id, [whA.warehouse_id]);
     await prisma.worker.create({ data: {
       worker_no: `${PREFIX}-W`, worker_name: '라벨작업자', business_unit_id: unit.business_unit_id, plant_id: plant.plant_id, status_code: 'EMPLOYED',
     } });
@@ -203,7 +266,7 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     const user = await prisma.app_user.create({ data: { login_id: LOGIN_ID, user_name: '라벨검사', status_code: 'EMPLOYED' } });
     await prisma.user_credential.create({ data: { app_user_id: user.app_user_id, password_hash: await hashPassword(PASSWORD) } });
     const role = await prisma.role.create({ data: { role_code: ROLE, role_name: '라벨검사' } });
-    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'P-06-03' } });
+    await prisma.role_permission.createMany({ data: ['P-06-03', 'W-CO-06'].map((code) => ({ role_id: role.role_id, permission_code: code })) });
     await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
   }
 
@@ -225,6 +288,7 @@ describe('직접 등록 LOT 라벨 — 창고 POP · 창고 · 위치 거르기 
     await prisma.$executeRawUnsafe(
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
     );
+    await prisma.terminal_extra_warehouse.deleteMany({ where: { terminal: { terminal_code: { startsWith: PREFIX } } } });
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%' AND parent_location_id IS NOT NULL`);

@@ -123,6 +123,7 @@ describe('CORS (e2e)', () => {
       'idempotency-key',
       'if-match',
       'x-worker-no',
+      'x-warehouse-id',
     ];
 
     it('⭐ preflight 가 계약이 쓰는 요청 헤더를 모두 허용한다', async () => {
