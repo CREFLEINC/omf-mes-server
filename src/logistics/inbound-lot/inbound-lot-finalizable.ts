@@ -23,8 +23,12 @@ export interface LotFinalizeFacts {
   cancelPending: boolean;
   /** 열린 부적합(판정 대기·처분 진행)에 담겼다. */
   inDisposition: boolean;
-  /** 공급사 반품 출고(`SUPPLIER_RETURN`·`POSTED`)로 나갔다. */
+  /** 반품 처분을 받았고 재고가 남지 않았다 — 다 돌려보냈거나 창고에 넣지 않고 돌려보냈다. */
   returned: boolean;
+  /** 폐기·반품 처분을 받았는데 재고가 아직 남았다 — 폐기 출고·반품 출고를 기다린다. */
+  pendingOut: boolean;
+  /** 불량창고에 재고가 남았다 — 살릴 자재(정상 처분 · 특채 · 재작업)면 재등록으로 일반 창고에 넣어야 구매입고로 간다. */
+  defectStock: boolean;
 }
 
 export interface InboundLotFinalizeInput {
@@ -60,10 +64,18 @@ const OPEN_IQC = ['REQUESTED', 'IN_PROGRESS'];
 const CLOSED_NONCONFORMANCE = ['DECIDED', 'CANCELLED'];
 const ORDER: readonly FinalizeBlockerCode[] = ['IQC_IN_PROGRESS', 'DISPOSITION_IN_PROGRESS', 'RECEIPT_CANCEL_PENDING', 'NOT_RECEIVED'];
 
-/** LOT 이 「끝났나」 — 입고됐고 취소 요청 중이 아님, 또는 폐기·공급사 반품이 끝남(R-24). */
+/**
+ * LOT 이 「끝났나」 — 입고됐고 취소 요청 중이 아님, 또는 폐기·공급사 반품이 끝남(R-24).
+ * ⭐ 폐기·반품 처분만 하고 재고를 내보내지 않은 LOT(`pendingOut`)은 여기 오기 전에 처분 진행으로 막힌다(사용자 결정 2026-12-25) —
+ *    불량창고에 넣은 LOT 은 `posted` 라, 막지 않으면 물건이 창고에 남은 채 최종 마감된다.
+ */
 function finished(lot: LotFinalizeFacts): boolean {
-  return (lot.posted && !lot.cancelPending) || lot.statusCode === SCRAPPED || lot.returned;
+  // ⭐ 불량창고에 남은 재고는 입고로 치지 않는다 — 그대로 마감하면 살아난 자재가 구매입고에서 빠진다(구매입고는 일반 창고에 들어온 양이다).
+  return (lot.posted && !lot.cancelPending && !lot.defectStock) || lot.statusCode === SCRAPPED || lot.returned;
 }
+
+/** 처분이 아직 안 끝났나 — 부적합이 열려 있거나, 폐기·반품 처분의 재고가 남았다. */
+const disposing = (lot: LotFinalizeFacts): boolean => lot.inDisposition || lot.pendingOut;
 
 /**
  * 「마감 승인 대기」 판정(R-24 · data-model) — `RECEIVED`·`ON_FINALIZE` 이고 자재 관리 LOT 이 모두 끝났고, IQC 가 기록 중이 아니고,
@@ -74,8 +86,8 @@ export function finalizeStateOf(input: InboundLotFinalizeInput): InboundLotFinal
   const progress: LotProgress = {
     received: input.lots.filter((lot) => lot.posted).length,
     inIqc: inIqc.length,
-    inDisposition: input.lots.filter((lot) => lot.inDisposition).length,
-    disposed: input.lots.filter((lot) => lot.statusCode === SCRAPPED).length,
+    inDisposition: input.lots.filter(disposing).length,
+    disposed: input.lots.filter((lot) => lot.statusCode === SCRAPPED && !lot.pendingOut).length,
     returned: input.lots.filter((lot) => lot.returned).length,
   };
   if (input.statusCode !== RECEIVED || input.erpSendModeCode !== NEW_FLOW) return { finalizable: false, blockers: [], progress };
@@ -87,7 +99,7 @@ export function finalizeStateOf(input: InboundLotFinalizeInput): InboundLotFinal
     for (const lot of inIqc.length > 0 ? inIqc : input.lots) add('IQC_IN_PROGRESS', lot.lotNo);
   }
   for (const lot of input.lots) {
-    if (lot.inDisposition) add('DISPOSITION_IN_PROGRESS', lot.lotNo);
+    if (disposing(lot)) add('DISPOSITION_IN_PROGRESS', lot.lotNo);
     else if (lot.cancelPending) add('RECEIPT_CANCEL_PENDING', lot.lotNo);
     else if (!finished(lot) && !(input.iqcOpen && lot.statusCode === INSPECTION_PENDING)) add('NOT_RECEIVED', lot.lotNo);
   }
@@ -109,7 +121,9 @@ interface LotRow {
   posted: boolean;
   cancel_pending: boolean;
   in_disposition: boolean;
-  returned: boolean;
+  return_decided: boolean;
+  on_hand: boolean;
+  defect_stock: boolean;
 }
 
 /** 입하 LOT 마다 판정 — 자재 관리 LOT 재료를 한 문장으로 모아 읽는다(목록 N+1 없음). */
@@ -130,9 +144,13 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
              EXISTS (SELECT 1 FROM quality.nonconformance_lot nl
                        JOIN quality.nonconformance n ON n.nonconformance_id = nl.nonconformance_id
                       WHERE nl.lot_id = l.lot_id AND n.status_code NOT IN (${Prisma.join(CLOSED_NONCONFORMANCE)})) AS in_disposition,
-             EXISTS (SELECT 1 FROM logistics.goods_issue_line gil
-                       JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-                      WHERE gil.lot_id = l.lot_id AND gi.issue_type_code = 'SUPPLIER_RETURN' AND gi.status_code = 'POSTED') AS returned
+             EXISTS (SELECT 1 FROM quality.nonconformance_lot nl
+                       JOIN quality.disposition_decision d ON d.nonconformance_id = nl.nonconformance_id
+                      WHERE nl.lot_id = l.lot_id AND d.disposition_type_code = 'RETURN') AS return_decided,
+             EXISTS (SELECT 1 FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0) AS on_hand,
+             EXISTS (SELECT 1 FROM inventory.inventory_balance b
+                       JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id AND w.is_defect
+                      WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0) AS defect_stock
         FROM trace.lot l
        WHERE l.inbound_lot_id IN (${Prisma.join(inboundLotIds)})
        ORDER BY l.lot_no`,
@@ -147,7 +165,8 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
   return new Map(heads.map((head) => {
     const lots = (lotsOf.get(head.inbound_lot_id) ?? []).map((row) => ({
       lotId: row.lot_id, lotNo: row.lot_no, statusCode: row.status_code, posted: row.posted, cancelPending: row.cancel_pending,
-      inDisposition: row.in_disposition, returned: row.returned,
+      inDisposition: row.in_disposition, returned: row.return_decided && !row.on_hand,
+      pendingOut: (row.return_decided || row.status_code === SCRAPPED) && row.on_hand, defectStock: row.defect_stock,
     }));
     const state = finalizeStateOf({
       statusCode: head.status_code, erpSendModeCode: head.erp_send_mode_code, iqcOpen: iqcOpen.has(head.inbound_lot_id), lots,

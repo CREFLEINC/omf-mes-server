@@ -2791,7 +2791,7 @@
      "logistics"
     ],
     "summary": "출고 등록",
-    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 소포장 크기가 10 미만인 품목은 소포장이 없는 것으로 본다(부분 출고는 한 조각 · 전량은 나누지 않는다) — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21). 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
+    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 소포장 크기가 10 미만인 품목은 소포장이 없는 것으로 본다(부분 출고는 한 조각 · 전량은 나누지 않는다) — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21). 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) ⭐ 공급사 반품과 부적합 처분(사용자 결정 2026-12-25): 수입검사(IQC) 불합격 자재의 공급사 반품(issueTypeCode = SUPPLIER_RETURN)은 「반품」 처분(RETURN)을 원천으로 낸다 — sourceDocumentTypeCode = DISPOSITION_DECISION · sourceDocumentId = 그 처분. 나눠 내도 되고(판정마다 하나로 묶지 않는다) 살아 있는 반품 출고(등록·전기완료·취소요청 — 결재가 반려된 등록 전표는 빼고)의 합이 처분 수량을 넘으면 400 RANGE(lines), 줄의 LOT 이 그 처분의 부적합 LOT 이 아니면 400 INVALID(lines[i].lotId). 반품 처분이 아닌 판정으로 공급사 반품을 내거나 반품 처분으로 다른 출고(폐기)를 내면 400 INVALID(sourceDocumentId). 입고 전표를 원천으로 한 공급사 반품은 합격해 입고한 자재(입고 후 하자)만이다 — 줄의 LOT 에 닫히지 않은 수입검사 부적합이 있거나 반품 처분이 있으면 400 INVALID(lines[i].lotId).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -2999,7 +2999,7 @@
      "logistics"
     ],
     "summary": "출고 라인 치환",
-    "description": "전기된 전표의 라인은 바꿀 수 없다. 근거: 공유계약 A-5 · G-1 ⭐ 이 경로의 조회는 ETag 를 내리지 않는다 — If-Match 에 담을 토큰은 부모 자원 GET /logistics/goods-issues/{goodsIssueId} 200 의 ETag 다. 잠그는 단위가 부모이기 때문이다. 근거: 공유계약 B-1-1",
+    "description": "전기된 전표의 라인은 바꿀 수 없다. 근거: 공유계약 A-5 · G-1 ⭐ 이 경로의 조회는 ETag 를 내리지 않는다 — If-Match 에 담을 토큰은 부모 자원 GET /logistics/goods-issues/{goodsIssueId} 200 의 ETag 다. 잠그는 단위가 부모이기 때문이다. 근거: 공유계약 B-1-1 공급사 반품과 부적합 처분의 규칙(처분 수량 · 처분의 LOT · 입고 전표 원천의 제한)은 등록과 같다 — 오류 자리는 items 다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -8847,7 +8847,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. 근거: M-01-10 §5-6",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -11814,7 +11814,8 @@
         "C14",
         "C15",
         "C29",
-        "C31"
+        "C31",
+        "C32"
        ]
       },
       "description": "「이력으로 찾기」의 판정유형 축\n\n서버 구현 기준: 질의는 아직 C17~C20을 받지 않고 400으로 거부한다. 응답 행에는 C17~C20이 실릴 수 있다(통보 218).",
@@ -16348,7 +16349,7 @@
      "logistics"
     ],
     "summary": "입하 LOT 최종 마감",
-    "description": "피처 005 §5 · R-24 — 「마감 승인 대기」(행 finalizable)일 때만. 판 번호가 다르면 409 VERSION_CONFLICT, 이전 데이터면 409 LEGACY_INBOUND_LOT, 이미 최종 마감이면 409 INBOUND_LOT_FINALIZED, RECEIVED 가 아니면 409 STATE_LOCKED, 마감 승인 대기가 아니면 409 InboundLotFinalizeBlocked(blockers[]). P/O 없음 > 0 인데 acknowledgeUnallocated 가 true 가 아니면 400 UNALLOCATED_REMAINS(details.unallocatedQty). 효과: FINALIZED·최종 마감 시각·사람, 이벤트 RECEIPT_FINALIZED, versionNo + 1. 그 뒤 입하 LOT 은 바뀌지 않는다 — 그 자재 관리 LOT 의 입고 취소(요청·실행)·마감 취소·배정 수정·자재 관리 LOT 분리·선별·IQC 확정 취소가 409 INBOUND_LOT_FINALIZED. 출고·이동 등 입고 뒤 재고 업무는 막지 않는다. ⭐ 같은 트랜잭션에서 ERP 구매입고 묶음 하나를 적재한다(§6 · R-25. IF-GR-SEND, 대상 INBOUND_LOT, 키는 입하 LOT 번호). 보낼 수량은 그 입하 LOT 소속 자재 관리 LOT 의 취소되지 않은 자재 입고 합이고 불량창고 입고·특채 LOT 은 뺀다. 그 수량을 발주일·P/O 번호·라인 번호 순으로 배정에 채워 ERP 발주 라인마다 한 행을 보내고, 모자라면 뒤 라인부터 덜 받는다. 입고 일시는 최종 마감 시각이다. MES 발주 몫과 P/O 없음은 가지 않고, 보낼 행이 없으면 묶음은 바로 완료된다. 응답에 ERP 칸은 없고, 전송 상태는 연동 이력(W-06-10)에서 대상 INBOUND_LOT 으로 본다. 근거: W-01-16 ⭐ 외자 P/O 라인 통관번호(사용자 결정 2026-12-14): 배정된 외자(ERP 발주유형 PO) P/O 라인에 통관번호가 비었으면 트랜잭션 전에 ERP 함수(ERP_CC_FUNCTION)에 묻고 하나면 그 라인에 적은 뒤 마감한다. 그래도 빈 라인이 남으면 409 CUSTOMS_CLEARANCE_REQUIRED — errors[] 에 줄마다 사용자 안내 문구(Accept-Language 로 한국어·베트남어), details.customsMissing 에 라인·결과(NOT_FOUND·MULTIPLE·ERP_ERROR)·후보. 여럿이면 PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 고른 뒤 다시 누른다. ERP 함수가 설정되지 않은 서버는 막지 않는다.",
+    "description": "피처 005 §5 · R-24 — 「마감 승인 대기」(행 finalizable)일 때만. 판 번호가 다르면 409 VERSION_CONFLICT, 이전 데이터면 409 LEGACY_INBOUND_LOT, 이미 최종 마감이면 409 INBOUND_LOT_FINALIZED, RECEIVED 가 아니면 409 STATE_LOCKED, 마감 승인 대기가 아니면 409 InboundLotFinalizeBlocked(blockers[]). P/O 없음 > 0 인데 acknowledgeUnallocated 가 true 가 아니면 400 UNALLOCATED_REMAINS(details.unallocatedQty). 효과: FINALIZED·최종 마감 시각·사람, 이벤트 RECEIPT_FINALIZED, versionNo + 1. 그 뒤 입하 LOT 은 바뀌지 않는다 — 그 자재 관리 LOT 의 입고 취소(요청·실행)·마감 취소·배정 수정·자재 관리 LOT 분리·선별·IQC 확정 취소가 409 INBOUND_LOT_FINALIZED. 출고·이동 등 입고 뒤 재고 업무는 막지 않는다. ⭐ 같은 트랜잭션에서 ERP 구매입고 묶음 하나를 적재한다(§6 · R-25. IF-GR-SEND, 대상 INBOUND_LOT, 키는 입하 LOT 번호). 보낼 수량은 그 입하 LOT 소속 자재 관리 LOT 이 일반 창고에 실제로 들어온 양이다 — 취소되지 않은 자재 입고 가운데 일반 창고로 받은 것(특채 LOT 포함)과, 불량창고로 받았다가 재고 재등록(정상 처분·특채·재검 합격한 재작업)으로 일반 창고에 들어온 양. 불량창고에 남았다가 폐기·반품으로 나간 양은 가지 않는다. 수입검사 불합격 자재의 재등록 이동(T01)과 자체 폐기(I96)는 ERP 로 보내지 않는다 — 구매입고가 나간 적 없는 재고다(사용자 결정 2026-12-25). 그 수량을 발주일·P/O 번호·라인 번호 순으로 배정에 채워 ERP 발주 라인마다 한 행을 보내고, 모자라면 뒤 라인부터 덜 받는다. 입고 일시는 최종 마감 시각이다. MES 발주 몫과 P/O 없음은 가지 않고, 보낼 행이 없으면 묶음은 바로 완료된다. 응답에 ERP 칸은 없고, 전송 상태는 연동 이력(W-06-10)에서 대상 INBOUND_LOT 으로 본다. 근거: W-01-16 ⭐ 외자 P/O 라인 통관번호(사용자 결정 2026-12-14): 배정된 외자(ERP 발주유형 PO) P/O 라인에 통관번호가 비었으면 트랜잭션 전에 ERP 함수(ERP_CC_FUNCTION)에 묻고 하나면 그 라인에 적은 뒤 마감한다. 그래도 빈 라인이 남으면 409 CUSTOMS_CLEARANCE_REQUIRED — errors[] 에 줄마다 사용자 안내 문구(Accept-Language 로 한국어·베트남어), details.customsMissing 에 라인·결과(NOT_FOUND·MULTIPLE·ERP_ERROR)·후보. 여럿이면 PUT /integration/erp-sync/purchase-order-lines/{purchaseOrderLineId}/customs-clearance 로 고른 뒤 다시 누른다. ERP 함수가 설정되지 않은 서버는 막지 않는다.",
     "parameters": [
      {
       "name": "inboundLotId",
@@ -23398,7 +23399,7 @@
       "x-source-column": "source_document_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "원천 문서 유형. **A-10 다형 참조 판별자**이고 값은 **대상 테이블 이름**이다 — 피킹 지시(`PICKING_ORDER` → `logistics.picking_order`, 생산 투입) · 입고 전표(`GOODS_RECEIPT` → `logistics.goods_receipt`, 공급사 반품·자재 폐기) · 처분 결정(`DISPOSITION_DECISION` → `quality.disposition_decision`, 제품 폐기) 셋이다. `sourceDocumentId` 는 그 표의 식별자다. ⛔ 공통코드 그룹으로 받지 않는다 — 값이 우리 계약의 리소스 이름이라 **고객이 늘릴 수 있는 값이 아니다**(공유계약 A-10·A-16, `GoodsIssue.destinationTypeCode` 와 같은 처리). 새 대상이 생기면 화면이 문자열을 정하기 전에 이 목록에 등재한다(A-16). ⚠ 같은 이름의 다른 자리(`GoodsReceipt`·`InventoryTransaction` 등)는 값 집합이 다르다 — 자리마다 닫는다.",
+      "description": "원천 문서 유형. **A-10 다형 참조 판별자**이고 값은 **대상 테이블 이름**이다 — 피킹 지시(`PICKING_ORDER` → `logistics.picking_order`, 생산 투입) · 입고 전표(`GOODS_RECEIPT` → `logistics.goods_receipt`, 공급사 반품·자재 폐기) · 처분 결정(`DISPOSITION_DECISION` → `quality.disposition_decision`, 제품 폐기 · 반품 처분의 공급사 반품) 셋이다. `sourceDocumentId` 는 그 표의 식별자다. ⛔ 공통코드 그룹으로 받지 않는다 — 값이 우리 계약의 리소스 이름이라 **고객이 늘릴 수 있는 값이 아니다**(공유계약 A-10·A-16, `GoodsIssue.destinationTypeCode` 와 같은 처리). 새 대상이 생기면 화면이 문자열을 정하기 전에 이 목록에 등재한다(A-16). ⚠ 같은 이름의 다른 자리(`GoodsReceipt`·`InventoryTransaction` 등)는 값 집합이 다르다 — 자리마다 닫는다.",
       "example": "PICKING_ORDER",
       "x-internal-note": "2026-09-01 `omf-mes#336` — 자유 문자열에서 `enum` 3값으로 닫았다. 구 주석의 「`enum` 을 못박으면 값이 정해질 때 계약이 깨진다 — G-2 를 계약에도 적용한다」는 **이 자리에 성립하지 않는다**: 미확정 코드 표시 조항(G-2)은 「우리가 확정해야 하는데 못 한 값」의 조항이고(마스터 판별 조항 G-31 이 범위를 줄였다), 이 값은 확정 대상이 아니라 **우리 계약의 리소스 목록**이다. ⛔ 자유 문자열→`enum` 이므로 통지 대상이다.",
       "enum": [
@@ -28437,9 +28438,10 @@
        "C19",
        "C20",
        "C29",
-       "C31"
+       "C31",
+       "C32"
       ],
-      "description": "원본 설계 전이 9종 — 도식스펙03 §1.3 · W-03-01 §5-1 표. 서버 구현 기준 C17·C18·C19·C20을 더해 응답은 13종이다\n\n서버 구현 기준 추가값: C17·C18·C19=처분 전이, C20=재고 재등록 후 정상 전이(통보 089·218). C31=입하 등록 해제로 정상 → 검사 대기(피처 005). C29=IQC 판정 확정 취소로 정상·불량 → 검사 대기(피처 005).",
+      "description": "원본 설계 전이 9종 — 도식스펙03 §1.3 · W-03-01 §5-1 표. 서버 구현 기준 C17·C18·C19·C20을 더해 응답은 13종이다\n\n서버 구현 기준 추가값: C17·C18·C19=처분 전이, C20=재고 재등록 후 정상 전이(통보 089·218). C31=입하 등록 해제로 정상 → 검사 대기(피처 005). C29=IQC 판정 확정 취소로 정상·불량 → 검사 대기(피처 005). C32=처분 반품 — 공급사로 돌려보낼 LOT 을 불량으로 둔다(사용자 결정 2026-12-25).",
       "example": "C7",
       "x-code-key": "CD-LOT-STATUS-HISTORY-EVENT-TRANSITION"
      },
@@ -35158,7 +35160,7 @@
        "DISPOSED",
        null
       ],
-      "description": "처분 상태(C6 정함) — IN_PROGRESS(열린 부적합에 담김) · RETURNED(공급사 반품 출고 POSTED) · DISPOSED(폐기 처분 — LOT SCRAPPED). 처분 없음 null"
+      "description": "처분 상태(C6 정함) — IN_PROGRESS(열린 부적합에 담겼거나, 폐기·반품 처분을 받았는데 재고가 아직 남음) · RETURNED(반품 처분을 받았고 재고가 남지 않음) · DISPOSED(폐기 처분 — LOT SCRAPPED 이고 재고가 남지 않음). 처분 없음 null. 재고는 어느 창고든 그 LOT 의 보유 수량이다(사용자 결정 2026-12-25)"
      }
     }
    },
@@ -35934,7 +35936,7 @@
        "RECEIPT_CANCEL_PENDING",
        "NOT_RECEIVED"
       ],
-      "description": "IQC_IN_PROGRESS(IQC 요청이 기록 중 — 검사 대기 LOT) · DISPOSITION_IN_PROGRESS(열린 부적합에 담긴 LOT) · RECEIPT_CANCEL_PENDING(입고 취소 요청 중인 입고에 든 LOT) · NOT_RECEIVED(입고·폐기·반품으로 끝나지 않은 LOT). 이 순서로 싣는다"
+      "description": "IQC_IN_PROGRESS(IQC 요청이 기록 중 — 검사 대기 LOT) · DISPOSITION_IN_PROGRESS(열린 부적합에 담긴 LOT, 또는 폐기·반품 처분을 받았는데 폐기 출고·반품 출고가 덜 나가 재고가 남은 LOT) · RECEIPT_CANCEL_PENDING(입고 취소 요청 중인 입고에 든 LOT) · NOT_RECEIVED(입고·폐기·반품으로 끝나지 않은 LOT — 불량창고에 재고가 남은 LOT 도 여기다. 살릴 자재면 재고 재등록으로 일반 창고에 넣어야 구매입고로 간다). 이 순서로 싣는다"
      },
      "lotNos": {
       "type": "array",
@@ -35966,15 +35968,15 @@
      },
      "inDisposition": {
       "type": "integer",
-      "description": "열린 부적합(판정 대기·처분 진행)에 담긴 LOT"
+      "description": "열린 부적합(판정 대기·처분 진행)에 담긴 LOT + 폐기·반품 처분을 받았는데 재고가 아직 남은 LOT"
      },
      "disposed": {
       "type": "integer",
-      "description": "폐기 처분된(LOT SCRAPPED) LOT"
+      "description": "폐기 처분되고(LOT SCRAPPED) 재고가 남지 않은 LOT"
      },
      "returned": {
       "type": "integer",
-      "description": "공급사 반품 출고(SUPPLIER_RETURN·POSTED)로 나간 LOT"
+      "description": "반품 처분을 받았고 재고가 남지 않은 LOT — 일부만 내보낸 LOT 은 세지 않는다"
      }
     }
    },

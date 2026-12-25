@@ -214,12 +214,15 @@ async function ledgerLineIds(
  * (이동 중 재고 · 사용자 결정 2026-12-21 · 모든 공장 늘 켜짐). 그 밖의 창고 간 이동은 지금처럼 반출 때 보낸다.
  */
 async function movesDaily(tx: Tx, input: PostTransferIssueInput): Promise<boolean> {
-  const types = await tx.warehouse.findMany({
+  const rows = await tx.warehouse.findMany({
     where: { warehouse_id: { in: [input.fromWarehouseId, input.toWarehouseId] } },
-    select: { warehouse_type_code: true },
+    select: { warehouse_type_code: true, plant_id: true },
   });
-  const pair = new Set(types.map((row) => row.warehouse_type_code));
-  return types.length === 2 && pair.has('MATERIAL') && pair.has('PRODUCTION');
+  if (rows.length !== 2) return false;
+  // 공장이 다른 이동은 도착한 양만 ERP 로 간다 — 덜 온 양은 도착 공장 재고가 아니다(사용자 결정 2026-12-24).
+  if (rows[0].plant_id !== rows[1].plant_id) return true;
+  const pair = new Set(rows.map((row) => row.warehouse_type_code));
+  return pair.has('MATERIAL') && pair.has('PRODUCTION');
 }
 
 async function orgAxis(tx: Tx, warehouseId: bigint): Promise<OrgAxis> {

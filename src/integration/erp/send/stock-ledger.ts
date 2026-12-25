@@ -16,6 +16,15 @@ export interface StockWarehouse {
   plantCode: string;
 }
 
+/**
+ * 재고이동 수불유형. 출발·도착 창고의 공장이 다르면 사업장간이동 T21(사용자 결정 2026-12-24 — PL11 ↔ PL13),
+ * 같은 공장이면 자재창고 → 생산창고 T02 · 그 밖 T01(2026-12-11).
+ */
+export function moveTypeOf(from: Pick<StockWarehouse, 'typeCode' | 'plantCode'>, to: Pick<StockWarehouse, 'typeCode' | 'plantCode'>): string {
+  if (from.plantCode !== to.plantCode) return 'T21';
+  return from.typeCode === 'MATERIAL' && to.typeCode === 'PRODUCTION' ? 'T02' : 'T01';
+}
+
 export interface StockLine {
   itemCode: string;
   qty: Prisma.Decimal;

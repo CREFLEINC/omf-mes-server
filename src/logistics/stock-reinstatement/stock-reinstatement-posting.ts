@@ -25,6 +25,8 @@ const TRANSFER_TYPE = 'DEFECT_RETURN';
 const NORMAL_DISPOSITION = 'NORMAL';
 /** 특채 적용이 남기는 처분(omf-all-around#207) — 한도는 처분 수량이 아니라 특채 승인 수량이다. */
 const CONCESSION_DISPOSITION = 'CONCESSION';
+/** 재작업 — 재검사에 합격한 LOT 의 불량창고 재고를 옮긴다. 보류는 재검 합격이 닫았다(사용자 결정 2026-12-25). */
+const REWORK_DISPOSITION = 'REWORK';
 const APPLIED_CONCESSION = 'APPROVED';
 const REINSTATE_ACTION = 'stock-reinstate';
 const QUALITY_NORMAL = 'NORMAL';
@@ -113,10 +115,10 @@ export async function postStockReinstatement(
   }
 
   // ② 진입 판정 — 처분 결정 · LOT 이 그 결정에 속하나 · 처분 유형 · 한도 · 보류.
-  // ⭐ 특채(#207)는 보류를 고르지 않는다 — 적용이 LOT 을 정상으로 올리고 수입검사 보류를 이미 닫았다(P-79).
+  // ⭐ 특채(#207)와 재작업은 보류를 고르지 않는다 — 특채 적용 · 재검 합격이 LOT 을 정상으로 올리고 수입검사 보류를 이미 닫았다(P-79).
   //    재고만 불량창고에 불량으로 남아 있어 그것을 정상 창고로 옮긴다.
   const disposition = await assertDecision(tx, body, locked, qty);
-  const hold = disposition === CONCESSION_DISPOSITION ? noHoldFor(body) : await openHoldOf(tx, body, locked);
+  const hold = disposition === NORMAL_DISPOSITION ? await openHoldOf(tx, body, locked) : noHoldFor(body);
 
   // ③ 출발 잔액 — 본문에 `from*` 이 0개다. 그 LOT 의 «불량창고» 잔액 행이 정확히 하나여야 한다(§5-3).
   const lotRow = await tx.lot.findUniqueOrThrow({ where: { lot_id: locked.lot_id }, select: { item_id: true } });
@@ -310,21 +312,21 @@ async function openHoldOf(tx: Tx, body: StockReinstatementCreate, locked: Locked
 
 function noHoldFor(body: StockReinstatementCreate): null {
   if (body.lotHoldId != null) {
-    throw badRequest('lotHoldId', ERROR_CODE.INVALID, '특채 재등록은 보류를 고르지 않습니다 — 특채 적용이 보류를 이미 닫았습니다.');
+    throw badRequest('lotHoldId', ERROR_CODE.INVALID, '특채·재작업 재등록은 보류를 고르지 않습니다 — 특채 적용·재검 합격이 보류를 이미 닫았습니다.');
   }
   return null;
 }
 
 /**
  * 처분 결정 진입 판정 — ⓐ 결정이 있다 ⓑ LOT 이 그 부적합의 LOT 이다(`nonconformance_lot`) ⓒ 단위가 같다
- * ⓓ 처분이 NORMAL 이거나 CONCESSION 이다 ⓔ 누적 재등록이 한도 안이다. 처분 유형을 돌려준다.
+ * ⓓ 처분이 NORMAL · CONCESSION 이거나, REWORK 이고 LOT 이 재검사에 합격했다(정상) ⓔ 누적 재등록이 한도 안이다. 처분 유형을 돌려준다.
  * ⛔ ⓑ 를 빼면 다른 결정의 LOT 을 이 결정 이름으로 풀 수 있다 — `nonconformance` 에는 `lot_id` 칸이 없다.
  * ⭐ 특채의 한도는 특채 승인 수량이다 — 일부 특채는 판정 수량이 남은 수량 «전체»다(나머지는 자식 LOT 으로 떼어 냄 · #207).
  *    특채 LOT 은 특채 기록의 LOT(원 LOT)뿐이다 — 떼어 낸 자식 LOT 은 원 부적합의 LOT 이 아니라 ⓑ 에서 걸린다.
  */
 async function assertDecision(
   tx: Tx, body: StockReinstatementCreate, locked: LockedLot, qty: Prisma.Decimal,
-): Promise<typeof NORMAL_DISPOSITION | typeof CONCESSION_DISPOSITION> {
+): Promise<typeof NORMAL_DISPOSITION | typeof CONCESSION_DISPOSITION | typeof REWORK_DISPOSITION> {
   const decision = await tx.disposition_decision.findUnique({
     where: { disposition_decision_id: BigInt(body.dispositionDecisionId) },
     select: {
@@ -344,10 +346,13 @@ async function assertDecision(
     throw badRequest('uomId', ERROR_CODE.INVALID, '처분 결정과 단위가 다릅니다.');
   }
   const disposition = decision.disposition_type_code;
-  if (disposition !== NORMAL_DISPOSITION && disposition !== CONCESSION_DISPOSITION) throw notReinstatable();
-  const limit = disposition === NORMAL_DISPOSITION
-    ? decision.decision_qty
-    : await concessionQtyOf(tx, decision.nonconformance_id, decision.approval_request_id, locked.lot_id);
+  if (disposition !== NORMAL_DISPOSITION && disposition !== CONCESSION_DISPOSITION && disposition !== REWORK_DISPOSITION) throw notReinstatable();
+  if (disposition === REWORK_DISPOSITION && locked.status_code !== QUALITY_NORMAL) {
+    throw notReinstatable('재작업한 LOT 은 재검사에 합격한 뒤에 재등록할 수 있습니다.');
+  }
+  const limit = disposition === CONCESSION_DISPOSITION
+    ? await concessionQtyOf(tx, decision.nonconformance_id, decision.approval_request_id, locked.lot_id)
+    : decision.decision_qty;
   const [sum] = await tx.$queryRaw<{ reinstated: Prisma.Decimal | null }[]>`
     SELECT sum(l.received_qty) AS reinstated
       FROM logistics.stock_transfer t
@@ -375,10 +380,8 @@ async function concessionQtyOf(
   return concession.approved_qty;
 }
 
-const notReinstatable = (): ConflictException =>
-  new ConflictException('user', '정상 처분이나 적용된 특채가 아닌 결정은 재등록할 수 없습니다.', {
-    code: 'DISPOSITION_NOT_REINSTATABLE',
-  });
+const notReinstatable = (message = '정상 처분 · 적용된 특채 · 재검 합격한 재작업이 아닌 결정은 재등록할 수 없습니다.'): ConflictException =>
+  new ConflictException('user', message, { code: 'DISPOSITION_NOT_REINSTATABLE' });
 
 /**
  * ⭐ 그 LOT 의 잔액 행 전건을 코어 순서로 잠그고(`lockBalancesByItemLot`) **불량창고**(`mdm.warehouse.is_defect`)
