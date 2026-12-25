@@ -115,9 +115,21 @@ export class IqcFailFixture {
     return { plantId: ids.plant2, warehouseId: ids.far, locationId: ids.farLocation };
   }
 
+  /** 일반 창고의 LOT 을 같은 공장의 다른 창고(`near`)로 보낸다. */
+  async sendWithinPlant(lots: readonly IssuedMaterialLot[]): Promise<request.Response> {
+    if (this.ids.near === undefined) {
+      this.ids.near = await this.warehouse('N', false);
+      this.ids.nearLocation = await this.location(this.ids.near, 'N1');
+    }
+    return this.sendTo({ warehouseId: this.ids.near, locationId: this.ids.nearLocation }, lots, 201);
+  }
+
   /** 일반 창고의 LOT 을 통째로(10) 다른 공장 창고로 보낸다. */
   async sendToOtherPlant(lots: readonly IssuedMaterialLot[], status = 201): Promise<request.Response> {
-    const to = await this.otherPlant();
+    return this.sendTo(await this.otherPlant(), lots, status);
+  }
+
+  private sendTo(to: { warehouseId: bigint; locationId: bigint }, lots: readonly IssuedMaterialLot[], status: number): request.Test {
     return this.session(this.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', this.workerNo).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(this.ids.unit), toBusinessUnitId: Number(this.ids.unit),
       fromWarehouseId: Number(this.ids.normal), toWarehouseId: Number(to.warehouseId), businessDate: this.day, occurredAt: new Date().toISOString(),
@@ -125,6 +137,25 @@ export class IqcFailFixture {
         itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: 10, uomId: Number(this.ids.ea),
         fromLocationId: Number(this.ids.normalLocation), toLocationId: Number(to.locationId),
       })),
+    }).expect(status);
+  }
+
+  /** 입하 → IQC 합격 → 적치 → 입고 마감까지 끝낸 LOT 들을 다른 공장으로 반출한 상태. */
+  async sentToOtherPlant(lotCount: number): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; stockTransferId: number }> {
+    const inbound = await this.closedInbound(lotCount);
+    await this.judge(inbound, 'ACCEPTED');
+    for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.normalLocation);
+    await this.finalize(inbound.inboundLotId);
+    const sent = await this.sendToOtherPlant(inbound.lots);
+    return { inbound, stockTransferId: (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId };
+  }
+
+  /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
+  async arrive(stockTransferId: number, received?: readonly number[], status = 200): Promise<request.Response> {
+    const lines = await this.prisma.stock_transfer_line.findMany({ where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { line_no: 'asc' } });
+    return this.session(this.http.post(`/api/logistics/stock-transfers/${String(stockTransferId)}:arrive`)).set('X-Worker-No', this.workerNo).send({
+      businessDate: this.day, occurredAt: new Date().toISOString(),
+      lines: lines.map((line, index) => ({ stockTransferLineId: Number(line.stock_transfer_line_id), receivedQty: received?.[index] ?? Number(line.shipped_qty) })),
     }).expect(status);
   }
 
@@ -264,7 +295,7 @@ export class IqcFailFixture {
   /** LOT 재고 — [창고, 품질 상태, 수량] (0 은 뺀다). */
   async stockOf(lotId: number): Promise<[string, string, number][]> {
     const rows = await this.prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lotId), on_hand_qty: { not: 0 } }, orderBy: { warehouse_id: 'asc' } });
-    return rows.map((row) => [row.warehouse_id === this.ids.defect ? 'defect' : 'normal', row.quality_status_code, row.on_hand_qty.toNumber()]);
+    return rows.map((row) => [row.warehouse_id === this.ids.defect ? 'defect' : row.warehouse_id === this.ids.far ? 'far' : 'normal', row.quality_status_code, row.on_hand_qty.toNumber()]);
   }
 
   async cleanup(): Promise<void> {
@@ -288,7 +319,8 @@ export class IqcFailFixture {
       WHERE (aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))
          OR (aggregate_type_code = 'INSPECTION_REQUEST' AND aggregate_id IN (${requests}))
          OR (aggregate_type_code = 'GOODS_RECEIPT' AND aggregate_id IN (${goodsReceipts}))
-         OR (aggregate_type_code = 'LOT' AND aggregate_id IN (${lots}))`;
+         OR (aggregate_type_code = 'LOT' AND aggregate_id IN (${lots}))
+         OR (aggregate_type_code = 'STOCK_TRANSFER' AND aggregate_id IN (${transfers}))`;
     const keyList = [...this.keys].map((key) => `'${key}'`).join(',');
     // 원장은 줄 삭제를 트리거가 막는다 — 이 일꾼 DB 의 원장을 통째로 비운다(`inbound-lot-finalize` e2e 와 같다).
     await this.prisma.$executeRawUnsafe(`DELETE FROM integration.integration_message WHERE target_type_code = 'INVENTORY_TRANSACTION' AND target_id IN (${ledgers})`);
@@ -299,6 +331,9 @@ export class IqcFailFixture {
       `DELETE FROM app.zalo_delivery WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.notification WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.notification_event WHERE notification_event_id IN (${events})`,
+      // 도착 검사 의뢰가 이동 전표를 가리킨다 — 전표를 지우기 전에 연결을 끊는다.
+      `DELETE FROM quality.inspection_request_lot WHERE inspection_request_id IN (${requests})`,
+      `UPDATE quality.inspection_request SET stock_transfer_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM logistics.stock_transfer_line WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,

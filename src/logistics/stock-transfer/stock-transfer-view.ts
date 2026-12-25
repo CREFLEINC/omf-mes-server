@@ -56,6 +56,8 @@ export interface StockTransferLineView {
 export interface StockTransferDetail {
   stockTransfer: StockTransferView;
   lines: StockTransferLineView[];
+  /** 공장간 이동의 도착 확정 응답에만 — 이 도착으로 선 수입검사 의뢰(품목마다 하나 · 검사가 필요 없으면 빈 목록). */
+  inspectionRequests?: { inspectionRequestId: number; inspectionRequestNo: string; itemId: number; lotCount: number }[];
 }
 
 export function stockTransferView(row: StockTransferRow, interPlant: boolean): StockTransferView {
