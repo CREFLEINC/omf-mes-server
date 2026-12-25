@@ -70,7 +70,7 @@ describe('생산 창고 OQC 채우기 (e2e)', () => {
     ['빼지 않고 채움', 0, (donor) => [{ sourceLotId: donor, qty: 1 }], 'refills', 'RANGE'],
     ['자리가 둘인데 고르지 않음', 2, (donor) => [{ sourceLotId: donor, qty: 1 }], 'refills[0].sourceLocationId', 'REQUIRED'],
     ['없는 자리', 2, (donor) => [{ sourceLotId: donor, sourceLocationId: 1, qty: 1 }], 'refills[0].sourceLocationId', 'INVALID'],
-    ['없는 LOT', 2, () => [{ sourceLotId: 1, qty: 1 }], 'refills[0].sourceLotId', 'INVALID'],
+    ['없는 LOT', 2, () => [{ sourceLotId: 999_999_999, qty: 1 }], 'refills[0].sourceLotId', 'INVALID'],
     ['같은 자리 두 번', 2, (donor) => [0, 1].map(() => ({ sourceLotId: donor, sourceLocationId: Number(x.f.ids.loc1a), qty: 1 })), 'refills[1]', 'DUPLICATE'],
   ])('400 — %s, 판정도 남지 않는다', async (_case, removedQty, refills, field, code) => {
     const [lot, donor] = [await make(false), await make(true, [{ warehouse: 'wh1', qty: 5 }, { warehouse: 'wh1', location: 'loc1b', qty: 5 }])];
@@ -95,6 +95,17 @@ describe('생산 창고 OQC 채우기 (e2e)', () => {
     const answers = await Promise.all([first, second].map((lot) => judge(lot.lotId, 2, [{ sourceLotId: donor.lotId, qty: 2 }])));
     expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409]);
     expect((await stock(donor.lotId))[0][1]).toBe(0);
+  });
+
+  it('가져올 LOT 의 상태를 바꾸는 중이면 끝나기를 기다려 바뀐 상태로 판단한다', async () => {
+    const [lot, donor] = [await make(false), await make(true)];
+    const answer = await x.prisma.$transaction(async (tx) => {
+      await tx.lot.update({ where: { lot_id: BigInt(donor.lotId) }, data: { status_code: 'SUSPECT' } });
+      const pending = judge(lot.lotId, 2, [{ sourceLotId: donor.lotId, qty: 2 }]).then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return { pending };
+    });
+    expect((await answer.pending).body).toMatchObject({ code: 'LOT_NOT_NORMAL', conflictingLotId: donor.lotId });
   });
 
   it('서로의 LOT 에서 가져오는 두 판정도 교착 없이 끝난다', async () => {
