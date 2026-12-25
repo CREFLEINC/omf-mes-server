@@ -13511,6 +13511,14 @@
       "example": 0,
       "description": "제품 입고 전 수량 — 라인에서 나온 뒤 아직 제품 창고에 넣지 않은 양(사용자 결정 2026-12-21: 현장은 생산 완제품 창고로 옮기기 전에 OQC 를 한다). 재공창고에서 재고 이동으로 제품 창고(불량창고 제외)에 보냈고 아직 도착 확정하지 않은 양도 든다(사용자 결정 2026-12-24) — 제품 창고끼리 이동 중인 양은 들지 않는다. 생산 LOT 만 값이 있고 아니면 0. 이미 입고한 양은 stocks 에 있어 겹치지 않는다. 검사 수량 = stocks 합 + receivableQty."
      },
+     "workOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "WO-261226-0001",
+      "description": "LOT 을 만든 W/O — 나눈 LOT 이면 원래 LOT 의 W/O. 뺀 불량은 이 W/O 마다 모은다. 없으면 null"
+     },
      "inspectionPlanVersionId": {
       "type": [
        "integer",
