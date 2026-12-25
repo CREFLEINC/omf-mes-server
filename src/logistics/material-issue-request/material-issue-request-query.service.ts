@@ -7,6 +7,7 @@ import { dynamicShortages } from '../../core/material-issue/planned-stock';
 import { lineReadiness } from '../../core/material-issue/readiness';
 import { zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { demandWorkOrders } from '../demand-work-orders';
 import {
   DERIVED_INCLUDE,
   DISPLAY_STATUSES,
@@ -119,11 +120,13 @@ export class MaterialIssueRequestQueryService {
     const shortages = await lineShortages(this.prisma, rows);
     const issues = await replenishmentGoodsIssues(this.prisma, replenishmentIds(rows));
     const completed = await issueCompletedDates(this.prisma, rows);
+    const demand = await demandWorkOrders(this.prisma, rows.map((row) => row.material_issue_request_id));
     return rows.map((row) => {
       const derived = derive(row, shortages);
       return {
         ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), false),
         issueCompletedDate: completed.get(row.material_issue_request_id) ?? null,
+        demandWorkOrders: demand.ofRequest(row.material_issue_request_id),
       };
     });
   }
@@ -236,14 +239,17 @@ export class MaterialIssueRequestQueryService {
     // 통째 요청(피처 021 FR-021) — 줄 아래 LOT 줄과 요청의 출고 완료 기록.
     const whole = row.whole_lot ? await wholeLotDetail(this.prisma, row.material_issue_request_id) : null;
     const completed = await issueCompletedDates(this.prisma, [row]);
+    const demand = await demandWorkOrders(this.prisma, [row.material_issue_request_id]);
     return {
       materialIssueRequest: {
         ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), true),
         ...(whole === null ? {} : { completion: whole.completion }),
         issueCompletedDate: completed.get(row.material_issue_request_id) ?? null,
+        demandWorkOrders: demand.ofRequest(row.material_issue_request_id),
       },
       lines: lines.map((line) => ({
         ...materialIssueRequestLineView(line, derived.lines.get(line.material_issue_request_line_id)),
+        demandWorkOrders: demand.ofLines([{ requestId: line.material_issue_request_id, requestLineId: line.material_issue_request_line_id }]),
         ...(whole === null ? {} : { lots: whole.lots.get(line.material_issue_request_line_id) ?? [] }),
       })),
     };
