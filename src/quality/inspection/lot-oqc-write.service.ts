@@ -14,7 +14,7 @@ import { writeMeasurementsWithin } from './inspection-measurement-write';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { InspectionMeasurementInput } from './inspection-result-write-input';
 import { assertCodes } from './inspection-result-write-rules';
-import { CONFIRMED, assertMeasurementValues, remarksWithJudgmentChange } from './inspection-rules';
+import { CONFIRMED, RESULT_CANCELLED, assertMeasurementValues, remarksWithJudgmentChange } from './inspection-rules';
 import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './inspection-xrf';
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
@@ -113,8 +113,7 @@ export class LotOqcWriteService {
 
     const now = new Date();
     const qty = stocks.reduce((sum, row) => sum.plus(row.qty), preReceiptQty);
-    const { requestId, previous } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
-    const round = (previous?.inspection_round ?? 0) + 1;
+    const { requestId, previous, round } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
     const result = await tx.inspection_result.create({
       data: {
         inspection_result_no: made.resultNo, inspection_request_id: requestId, inspection_round: round,
@@ -164,7 +163,7 @@ export class LotOqcWriteService {
   }
 }
 
-/** LOT 의 의뢰 하나 — 없으면 세우고, 있으면 이번 판정의 기준 버전과 수량으로 맞춘다. `previous` 는 그 의뢰의 마지막 회차. */
+/** LOT 의 의뢰 하나 — 없으면 세우고, 있으면 이번 판정의 기준 버전과 수량으로 맞춘다. `previous` 는 취소하지 않은 마지막 판정이고, `round` 는 취소한 판정의 회차도 건너뛴다. */
 async function openRequestWithin(
   tx: Prisma.TransactionClient,
   lot: { lot_id: bigint; item_id: bigint; uom_id: bigint },
@@ -176,12 +175,16 @@ async function openRequestWithin(
     where: { inspection_type_code: OQC, target_type_code: LOT_TARGET, lot_id: lot.lot_id, status_code: { not: 'CANCELLED' } },
     select: {
       inspection_request_id: true,
-      inspection_result: { orderBy: { inspection_round: 'desc' }, take: 1, select: { inspection_result_id: true, inspection_round: true } },
+      inspection_result: { orderBy: { inspection_round: 'desc' }, select: { inspection_result_id: true, inspection_round: true, status_code: true } },
     },
   });
   if (found !== null) {
     await tx.inspection_request.update({ where: { inspection_request_id: found.inspection_request_id }, data: facts });
-    return { requestId: found.inspection_request_id, previous: found.inspection_result[0] };
+    const results = found.inspection_result;
+    return {
+      requestId: found.inspection_request_id, previous: results.find((row) => row.status_code !== RESULT_CANCELLED),
+      round: (results[0]?.inspection_round ?? 0) + 1,
+    };
   }
   const created = await tx.inspection_request.create({
     data: {
@@ -190,7 +193,7 @@ async function openRequestWithin(
     },
     select: { inspection_request_id: true },
   });
-  return { requestId: created.inspection_request_id, previous: undefined };
+  return { requestId: created.inspection_request_id, previous: undefined, round: 1 };
 }
 
 /** 측정치는 지금 쓰는 기준 버전의 항목이어야 한다 — 화면이 옛 기준을 띄운 채 저장하면 다른 기준으로 검사한 결과가 남는다. */
