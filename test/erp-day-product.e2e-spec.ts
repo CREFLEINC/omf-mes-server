@@ -16,6 +16,7 @@ import { MAT_MOVE, OTHER_ISSUE, PROD_RSLT } from '../src/integration/erp/rcv-tab
 import { matMoveBuilder } from '../src/integration/erp/send/mat-move.send';
 import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send';
 import { productionReceiptBuilder } from '../src/integration/erp/send/production-receipt.send';
+import { InternalOrderLinkService } from '../src/planning/production-order/internal-order-link.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 import { InProcessPlace, ensureInProcessWarehouse } from './support/in-process-fixture';
@@ -181,5 +182,40 @@ describe('ERP 하루 묶음 — 만든 제품의 창고 (e2e)', () => {
     await collect('2026-10-28T12:00:00');
     expect(await statusOf(lost)).toBe('DONE');
     expect(await products('2026-10-26')).toEqual([]);
+  });
+
+  it('⭐ MES 가 만든 오더를 ERP W/O 에 이으면 연결 전에 넣거나 뺀 제품도 그 생산입고 뒤에 나간다 — 고르지 않은 W/O 의 것은 보내지 않는다', async () => {
+    await order({ is_mes_internal: true, erp_order_no: null, erp_operation_no: null, erp_storage_location_code: null, erp_linked_at: null, status_code: 'CONFIRMED' });
+    const { production_order_id: orderId } = await prisma.production_order.findFirstOrThrow({ where: { production_order_no: `${PREFIX}-PO-X` } });
+    const [chosen, left, open] = [await made(), await made(), await made()];
+    const ledgers: bigint[] = [];
+    for (const { lotId } of [chosen, left, open]) ledgers.push((await receive(lotId, 60, '2026-11-02T09:00:00')).ledgerId);
+    await lose(chosen.lotId, 10, '2026-11-02T10:00:00');
+    // 출하했다 돌아온 반품 입고 — 만든 제품이 처음 들어온 것이 아니다.
+    const returned = await receive(open.lotId, 20, '2026-11-02T09:00:00');
+    await prisma.goods_receipt.update({ where: { goods_receipt_id: returned.receiptId }, data: { receipt_type_code: 'RETURN' } });
+    for (const { workOrderId } of [chosen, left]) await finalize(workOrderId, '2026-11-02T11:00:00');
+    await collect('2026-11-04T12:00:00');
+    expect(await products('2026-11-02')).toEqual([]);
+
+    const no = `${PREFIX}-${randomUUID().slice(0, 8)}`;
+    const { business_unit_id, plant_id, item_id, uom_id } = await prisma.production_order.findUniqueOrThrow({ where: { production_order_id: orderId } });
+    await prisma.production_order.create({ data: {
+      production_order_no: no, erp_order_no: no, erp_operation_no: '010', erp_storage_location_code: ORDER_WAREHOUSE, business_unit_id, plant_id, item_id, uom_id,
+      order_qty: 1_000_000, status_code: 'CONFIRMED',
+    } });
+    const { app_user_id: actor } = await prisma.app_user.create({
+      data: { login_id: `${PREFIX}-${randomUUID()}`, user_name: PREFIX, user_data_scope: { create: { plant_id } } },
+    });
+    const links = app.get(InternalOrderLinkService, { strict: false });
+    await links.connect(Number(orderId), { erpOrderNo: no }, Number(actor));
+    await links.queueReceipts(Number(orderId), [Number(chosen.workOrderId)], Number(actor));
+    await finalize(open.workOrderId, '2026-11-05T09:00:00');
+    for (const ledger of ledgers) await madeAt('INVENTORY_TRANSACTION', ledger, '2026-11-05T10:00:00');
+    await collect('2026-11-07T12:00:00');
+
+    expect(await products('2026-11-02')).toEqual([[PROD_RSLT.name, undefined, undefined, [100]], [OTHER_ISSUE.name, ORDER_WAREHOUSE, undefined, [10]]]);
+    expect(await products('2026-11-05')).toEqual([[PROD_RSLT.name, undefined, undefined, [100]], [MAT_MOVE.name, ORDER_WAREHOUSE, store.code, [60, 60]]]);
+    expect(await statusOf(returned.ledgerId)).toBeNull();
   });
 });
