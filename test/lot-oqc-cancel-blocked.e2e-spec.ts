@@ -1,10 +1,12 @@
-/** 생산 창고 OQC 판정을 지금 취소할 수 있는지 — 스캔 조회가 미리 보이는 이유(POP P-04-11 · 사용자 결정 2026-12-25). */
+/** 생산 창고 OQC 판정을 지금 취소할 수 있는지 — 스캔 조회가 미리 보이는 이유와 취소가 거절하는 이유는 같다(POP P-04-11 · 사용자 결정 2026-12-25). */
 import { randomUUID } from 'node:crypto';
 
 import { LotOqcCancelFixture, lotOqcCancelFixture } from './support/lot-oqc-cancel-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 describe('생산 창고 OQC 판정 취소 — 막는 이유 조회 (e2e)', () => {
   let x: LotOqcCancelFixture;
+  const refused = contractValidator('quality-03품질.json', 'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel', 409);
 
   beforeAll(async () => {
     x = await lotOqcCancelFixture();
@@ -14,6 +16,10 @@ describe('생산 창고 OQC 판정 취소 — 막는 이유 조회 (e2e)', () =>
 
   async function expectBlocked(lot: { lotNo: string }, resultId: number, code: string) {
     expect((await x.look(lot.lotNo)).lastJudgment).toMatchObject({ inspectionResultId: resultId, cancelBlockedCode: code });
+    const { body } = await x.f.asTerminal(x.f.http().post(`/api/quality/lot-oqc-inspections/${resultId}:cancel`).set('Idempotency-Key', randomUUID()), x.f.pop).expect(409);
+    expect(refused(body)).toBe(true);
+    expect(body.code).toBe(code);
+    expect((await x.prisma.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: BigInt(resultId) } })).status_code).toBe('CONFIRMED');
   }
 
   it('판정 직후에는 취소할 수 있다 · 처음부터 합격한 LOT 은 창고를 옮긴 뒤에도 취소할 수 있지만, 불합격한 LOT 은 옮기면 취소할 수 없다', async () => {

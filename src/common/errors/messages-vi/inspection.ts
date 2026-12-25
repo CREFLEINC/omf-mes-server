@@ -25,6 +25,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '시간대가 붙은 시각(예: 2026-10-30T00:00:00+07:00)이어야 합니다.': 'Phải là thời điểm có múi giờ (ví dụ: 2026-10-30T00:00:00+07:00).',
 
   // 생산 창고 OQC(P-04-11)
+  'OQC 판정은 POP 에서만 취소할 수 있습니다.': 'Chỉ hủy được đánh giá OQC trên POP.',
   '이미 취소된 판정입니다.': 'Đánh giá này đã được hủy.',
   'POP 에서 저장한 판정만 취소할 수 있습니다.': 'Chỉ hủy được đánh giá đã lưu trên POP.',
   '이 LOT 은 그 뒤에 다시 판정했습니다. 마지막 판정만 취소할 수 있습니다.': 'LOT này đã được đánh giá lại sau đó. Chỉ hủy được đánh giá gần nhất.',
