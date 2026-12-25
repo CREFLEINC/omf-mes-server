@@ -194,4 +194,55 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect([response.status, response.body.code]).toEqual([200, undefined]);
     expect(await prisma.work_order_final_close.count({ where: { work_order_id: workOrderId } })).toBe(1);
   });
+
+  /** 연동(flowtrack)이 세운 계획 — 재작업 W/O 는 원래 W/O 의 계획을 물려받는다. */
+  async function onAutomaticPlan(workOrderId: bigint, run: () => Promise<void>): Promise<void> {
+    const { production_plan_id: planId } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const mark = (created_automatically: boolean) => prisma.production_plan.update({ where: { production_plan_id: planId as bigint }, data: { created_automatically } });
+    await mark(true);
+    try {
+      await run();
+    } finally {
+      await mark(false);
+    }
+  }
+  const act = async (workOrderId: bigint, action: 'close' | 'finalize') => {
+    const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    return post(`work-orders/${workOrderId}:${action}`, {}).set('If-Match', String(version));
+  };
+
+  it('자동 계획의 재작업 W/O 는 첫 실적에 진행으로 바뀌고 관리웹에서 마감·최종 마감한다', async () => {
+    const { workOrderId } = await released();
+    await onAutomaticPlan(workOrderId, async () => {
+      await record(workOrderId, { goodQty: 25 }).expect(201);
+      expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).status_code).toBe('IN_PROGRESS');
+      for (const action of ['close', 'finalize'] as const) {
+        const response = await act(workOrderId, action);
+        expect([action, response.status, response.body.errors]).toEqual([action, 200, undefined]);
+      }
+    });
+    expect(await prisma.work_order_final_close.count({ where: { work_order_id: workOrderId } })).toBe(1);
+  });
+
+  it('재작업이 아닌 자동 계획 W/O 는 전처럼 flowtrack 에서만 마감한다', async () => {
+    const { workOrderId, lots } = await fx.releasedWorkOrder('x_10', 25);
+    await onAutomaticPlan(workOrderId, async () => {
+      await fx.result(workOrderId, lots[0].lot_id, 25, '2026-12-17T03:00:00.000Z').expect(201);
+      const refused = await act(workOrderId, 'close');
+      expect([refused.status, refused.body.errors[0].message]).toEqual([400, expect.stringContaining('flowtrack 에서 마감합니다')]);
+    });
+  });
+
+  it('앞 공정이 있는 재작업 W/O 는 반제품을 투입하지 않아도 최종 마감한다', async () => {
+    const workOrderId = await fx.plannedWorkOrder('abc1_20', 25);
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { work_order_type_code: 'REWORK' } });
+    await fx.release(workOrderId, 25).expect(200);
+    await fx.backdateRelease(workOrderId);
+    const [slot] = await fx.slots(workOrderId);
+    await fx.result(workOrderId, slot.lot_id, 25, '2026-12-17T03:00:00.000Z').expect(201);
+
+    const response = await act(workOrderId, 'finalize');
+
+    expect([response.status, response.body.errors]).toEqual([200, undefined]);
+  });
 });

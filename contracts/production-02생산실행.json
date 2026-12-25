@@ -17639,7 +17639,7 @@
      },
      "wipReconcile": {
       "type": "boolean",
-      "description": "최종 마감 반제품 대조 표시(읽기 전용) — 피처 018 배포 뒤 배포(릴리스)된 W/O 는 true, 그 전 W/O 는 false. 대조 대상은 이 값 ∧ 연동 아님 ∧ Routing 에 외주가 아닌 바로 앞 공정이 있음이다 — 대상이면 반제품은 투입 기록으로만 매칭하고(옛 자동 연결 없음) 반제품 투입 합 < 실적 합이면 최종 마감이 막힌다. 근거: 피처 018 R-3 · K-3",
+      "description": "최종 마감 반제품 대조 표시(읽기 전용) — 피처 018 배포 뒤 배포(릴리스)된 W/O 는 true, 그 전 W/O 는 false. 대조 대상은 이 값 ∧ 연동 아님 ∧ 재작업 아님 ∧ Routing 에 외주가 아닌 바로 앞 공정이 있음이다 — 대상이면 반제품은 투입 기록으로만 매칭하고(옛 자동 연결 없음) 반제품 투입 합 < 실적 합이면 최종 마감이 막힌다. 근거: 피처 018 R-3 · K-3",
       "example": true
      },
      "wipSourceOperation": {
@@ -19513,7 +19513,7 @@
      },
      "trackingSystem": {
       "type": "boolean",
-      "description": "추적 시스템 연동 W/O — 대조하지 않고, 자재 매칭은 백플러시 투입이다(FR-017)"
+      "description": "추적 시스템 연동 W/O — 대조하지 않고, 자재 매칭은 백플러시 투입이다(FR-017). 연동 W/O 에서 난 재작업 W/O 는 연동이 아니다 — POP·관리웹에서 실적을 올리고 마감한다"
      },
      "blockers": {
       "type": "array",
@@ -19961,7 +19961,7 @@
     "properties": {
      "target": {
       "type": "boolean",
-      "description": "반제품 대조 대상(wipReconcile ∧ 연동 아님 ∧ 외주 아닌 바로 앞 공정 있음 · K-3). false 면 숫자만 보이고 막지 않는다"
+      "description": "반제품 대조 대상(wipReconcile ∧ 연동 아님 ∧ 재작업 아님 ∧ 외주 아닌 바로 앞 공정 있음 · K-3). false 면 숫자만 보이고 막지 않는다"
      },
      "sourceOperation": {
       "$ref": "#/components/schemas/WipSourceOperation"
@@ -21139,7 +21139,7 @@
         "type": "null"
        }
       ],
-      "description": "반제품 셈(결함 9) — 반제품 대조 대상(WorkOrder.wipReconcile ∧ 연동 아님 ∧ 외주 아닌 바로 앞 공정)이 아니면 null(최종 마감도 막지 않는다). 반제품 투입을 W/O 단위로 바꿀 수 없어도 null — 기준정보 문제라 POP 은 막지 않고 최종 마감이 막는다"
+      "description": "반제품 셈(결함 9) — 반제품 대조 대상(WorkOrder.wipReconcile ∧ 연동 아님 ∧ 재작업 아님 ∧ 외주 아닌 바로 앞 공정)이 아니면 null(최종 마감도 막지 않는다). 반제품 투입을 W/O 단위로 바꿀 수 없어도 null — 기준정보 문제라 POP 은 막지 않고 최종 마감이 막는다"
      }
     }
    },

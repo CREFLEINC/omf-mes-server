@@ -119,6 +119,14 @@ describe('추적 W/O 자재 수요 (e2e)', () => {
     expect(await demandsOf(s)).toEqual([]);
   });
 
+  it('자동 계획에서 난 재작업 W/O 는 필요량을 내지 않는다 — BOM 자재를 새로 쓰지 않는다', async () => {
+    const s = await site('R');
+    const rework = await trackingWorkOrder(s, soon, 10);
+    expect(await demandsOf(s)).toHaveLength(2);
+    await prisma.work_order.update({ where: { work_order_id: rework }, data: { work_order_type_code: 'REWORK' } });
+    expect(await demandsOf(s)).toEqual([]);
+  });
+
   it('하위 BOM 은 끝 자재까지 풀고, 여러 W/O 를 한꺼번에 풀어도 W/O 마다 남은 양대로 따로 낸다', async () => {
     const s = await site('F');
     // 제품 1 = X 1 · V 2, V 는 이 공장 기본 BOM 으로 V 1 = Z 3.

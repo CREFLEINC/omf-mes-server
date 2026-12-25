@@ -5,6 +5,7 @@ import { loadStockUomTable } from '../../core/bom';
 import { WIP_LOT_TYPE, WipReconcileFacts, isWipReconcileTarget, wipReconcileOfInputs } from '../../core/lot';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { converter } from './final-close-sources';
+import { REWORK_TYPE } from './material-issue';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
 import { WipSourceOperation, wipSourceOperations, wipSourceOperationView } from './wip-source-operation';
 import { countedConsumption } from '../../core/lot/counted-consumption';
@@ -27,7 +28,7 @@ export async function wipReconcileOf(db: Db, workOrderId: bigint): Promise<WipRe
   const wo = await db.work_order.findUnique({
     where: { work_order_id: workOrderId },
     select: {
-      wip_reconcile: true, routing_operation_id: true, item_id: true, uom_id: true,
+      wip_reconcile: true, work_order_type_code: true, routing_operation_id: true, item_id: true, uom_id: true,
       production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
     },
   });
@@ -55,7 +56,9 @@ export async function wipReconcileOf(db: Db, workOrderId: bigint): Promise<WipRe
     const qty = new Prisma.Decimal(row.qty);
     return row.uom_id === wo.uom_id || convert === null ? qty : convert(row.item_id, qty, row.uom_id, wo.uom_id);
   }));
-  const target = isWipReconcileTarget({ wipReconcile: wo.wip_reconcile, trackingSystem, hasSourceOperation: true });
+  // 재작업은 이미 만든 물건을 다시 손보는 일이라 앞 공정 반제품을 새로 쓰지 않는다 — BOM 자재 대조(`consumption_reconcile`)와 같다.
+  const target = wo.work_order_type_code !== REWORK_TYPE
+    && isWipReconcileTarget({ wipReconcile: wo.wip_reconcile, trackingSystem, hasSourceOperation: true });
   return { ...facts, target, sourceOperation, itemId: wo.item_id, uomId: wo.uom_id };
 }
 

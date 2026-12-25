@@ -9,6 +9,7 @@ import { localDate } from '../../../planning/production-plan/plan-window';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadIssuedLots } from '../issued-lots';
 import { bomComponents } from '../release-plan';
+import { isTrackingWorkOrder } from '../tracking-work-order';
 import { ADJUSTMENT_KIND, inputStateOf } from './close-adjustment-rules';
 
 /**
@@ -52,8 +53,8 @@ export async function targetRefusal(db: Db, from: TargetRow, to: TargetRow, item
   if (to.work_order_id === from.work_order_id) return TRANSFER_MESSAGES.SAME;
   if (from.production_line_id === null || from.production_line_id !== to.production_line_id) return TRANSFER_MESSAGES.LINE;
   if (!RECEIVABLE.includes(to.status_code)) return TRANSFER_MESSAGES.STATUS;
-  // 추적 시스템 연동 W/O(자동 생성 계획)는 출고 요청 경로가 없다 — `isTrackingSystemWorkOrder` 와 같은 뜻.
-  if (from.production_plan?.created_automatically === true || to.production_plan?.created_automatically === true) return TRANSFER_MESSAGES.TRACKING;
+  // 추적 시스템 연동 W/O 는 출고 요청 경로가 없다.
+  if (isTrackingWorkOrder(from) || isTrackingWorkOrder(to)) return TRANSFER_MESSAGES.TRACKING;
   const components = to.production_plan === null ? [] : await bomComponents(db, to, to.production_plan.bom_id);
   if (components.some((component) => component.component_item_id === itemId)) return null;
   // 재생재는 받는 W/O 의 신재 줄을 대신한다(사용자 결정 2026-12-16).
