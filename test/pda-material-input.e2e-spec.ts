@@ -17,7 +17,7 @@ import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 
 const AT = (hour: number) => `2026-12-08T${String(hour).padStart(2, '0')}:00:00.000Z`;
 type Lot = { lotId: bigint; itemId: bigint };
-type Pda = { terminalId: bigint; token: string };
+type Pda = { terminalId: bigint; token: string; workerNo: string };
 
 describe('PDA 생산 자재 투입 (e2e)', () => {
   let app: INestApplication;
@@ -49,7 +49,11 @@ describe('PDA 생산 자재 투입 (e2e)', () => {
     pdaBoth = await pda('GH', plant, [fx.ids.g, h.warehouseId]);
     pdaH = await pda('H', plant, [h.warehouseId]);
     pdaMaterial = await pda('MG', plant, [material.warehouseId, fx.ids.g]);
-    pdaOtherPlant = await pda('F', otherPlant.plant_id, [foreign.warehouseId]);
+    // 사번은 단말 공장의 작업자여야 한다 — 다른 공장 PDA 가 사번이 아니라 W/O 범위에서 걸리는지 보려면 그 공장 작업자가 있어야 한다.
+    const foreignWorker = await prisma.worker.create({ data: {
+      worker_no: `${fx.prefix}-W2`, worker_name: '다른 공장 작업자', business_unit_id: unit, plant_id: otherPlant.plant_id, status_code: 'EMPLOYED',
+    } });
+    pdaOtherPlant = { ...await pda('F', otherPlant.plant_id, [foreign.warehouseId]), workerNo: foreignWorker.worker_no };
     pop = await fx.pop('INPUT', { can_input_material: true });
 
     async function warehouse(code: string, type: string, plantId: bigint) {
@@ -75,12 +79,12 @@ describe('PDA 생산 자재 투입 (e2e)', () => {
       warehouse_id: warehouseIds[0], terminal_extra_warehouse: { create: warehouseIds.slice(1).map((id) => ({ warehouse_id: id })) },
     } });
     return {
-      terminalId: terminal.terminal_id,
+      terminalId: terminal.terminal_id, workerNo: fx.wip.workerNo,
       token: app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plantId) }),
     };
   }
   const asPda = (test: request.Test, device: Pda, workWarehouseId?: bigint): request.Test => {
-    const signed = test.set('Authorization', `Bearer ${device.token}`).set('X-Worker-No', fx.wip.workerNo);
+    const signed = test.set('Authorization', `Bearer ${device.token}`).set('X-Worker-No', device.workerNo);
     return workWarehouseId === undefined ? signed : signed.set('X-Warehouse-Id', String(workWarehouseId));
   };
   const inputBody = (workOrderId: bigint, lot: Lot, qty: number) => ({
