@@ -163,7 +163,7 @@ export class TraceTreeFixture {
   }
 
   /** 분할(008 부분 출고 `GOODS_ISSUE_SPLIT`) 또는 분리(013 `PRODUCT_LOT_SPLIT`) 자식 LOT. */
-  async split(parent: bigint, suffix: string, qty: number, at: Date, source: 'GOODS_ISSUE_SPLIT' | 'PRODUCT_LOT_SPLIT'): Promise<bigint> {
+  async split(parent: bigint, suffix: string, qty: number, at: Date, source: 'GOODS_ISSUE_SPLIT' | 'PRODUCT_LOT_SPLIT' | 'OQC_REMOVAL_SPLIT'): Promise<bigint> {
     const base = await this.prisma.lot.findUniqueOrThrow({ where: { lot_id: parent } });
     const child = await this.lot(suffix, base.item_id, { type: base.lot_type_code, source, sourceId: parent, parent, qty });
     await this.prisma.lot_relation.create({ data: {

@@ -174,6 +174,15 @@ export class ShipmentSimplifiedFixture {
     } })).work_order_id;
   }
 
+  /** 따로 만든 W/O — 생산 창고 OQC 는 뺀 불량을 W/O 마다 모으므로, 서로 섞이면 안 되는 LOT 은 W/O 를 달리한다. */
+  async workOrder(): Promise<bigint> {
+    const { item_id, uom_id, production_plan_id, routing_operation_id, order_qty, status_code } =
+      await this.prisma.work_order.findUniqueOrThrow({ where: { work_order_id: this.ids.workOrder } });
+    return (await this.prisma.work_order.create({ data: {
+      item_id, uom_id, production_plan_id, routing_operation_id, order_qty, status_code, work_order_no: `${SS_PREFIX}-${this.run}-WO-${this.next()}`,
+    } })).work_order_id;
+  }
+
   private async terminal(code: string, type: 'MOBILE' | 'POP', plantId: bigint): Promise<TerminalSession> {
     const p = this.prisma;
     const terminal = (await p.terminal.findFirst({ where: { terminal_code: `${SS_PREFIX}-${code}` } }))
@@ -220,13 +229,13 @@ export class ShipmentSimplifiedFixture {
   }
 
   /** 제품 LOT + 잔액 행. */
-  async lot(spec: { item?: 'A' | 'B'; balances: BalanceSpec[]; status?: string; plant?: bigint }): Promise<{ lotId: number; lotNo: string }> {
+  async lot(spec: { item?: 'A' | 'B'; balances: BalanceSpec[]; status?: string; plant?: bigint; workOrder?: bigint }): Promise<{ lotId: number; lotNo: string }> {
     const p = this.prisma;
     const itemId = spec.item === 'B' ? this.ids.itemB : this.ids.itemA;
     const lotNo = `${SS_PREFIX}-${this.run}-LOT-${this.next()}`;
     const lot = await p.lot.create({ data: {
       lot_no: lotNo, item_id: itemId, lot_type_code: 'PRODUCT', plant_id: spec.plant ?? this.ids.plant, initial_qty: 1000,
-      uom_id: this.ids.uom, source_type_code: 'WORK_ORDER', source_id: this.ids.workOrder, status_code: spec.status ?? 'NORMAL',
+      uom_id: this.ids.uom, source_type_code: 'WORK_ORDER', source_id: spec.workOrder ?? this.ids.workOrder, status_code: spec.status ?? 'NORMAL',
     } });
     const locationOf: Record<BalanceSpec['warehouse'], bigint> = { wh1: this.ids.loc1a, wh2: this.ids.loc2, defect: this.ids.locDefect };
     for (const balance of spec.balances) {

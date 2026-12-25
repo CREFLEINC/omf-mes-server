@@ -4,8 +4,10 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import type { InventoryPostingService } from '../../core/inventory-posting';
 import { lockBalancesByLots } from '../../core/inventory-posting/balance-lock';
-import { LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, exchangeLotStockWithin, splitLotWithin } from '../../core/lot';
+import { LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, exchangeLotStockWithin, productionRootOf, splitLotWithin } from '../../core/lot';
 import type { InspectionDefectInput } from '../defect/defect-record-write.service';
+import { DEFECT_POOL_TITLE, syncDefectPoolWithin } from './lot-oqc-defect-pool';
+import { lockOpenDefectPoolWithin } from './lot-oqc-open-defect-pool';
 import { LotOqcRefill, LotOqcRefillInput, lotOqcRefillsWithin } from './lot-oqc-refill';
 import { openLotOqcNonconformanceWithin } from './lot-oqc-rejection';
 import { LOT_OQC_REMOVAL_BLOCKED_MESSAGE, LotOqcLocation, lotOqcRemovalFacts } from './lot-oqc-removal-facts';
@@ -35,7 +37,10 @@ export interface LotOqcDefectLotView {
   lotId: number;
   lotNo: string;
   qty: number;
-  nonconformanceNo: string | null;
+  /** 이번 것까지 이 불량 LOT 에 모은 수량. */
+  totalQty: number;
+  isNew: boolean;
+  nonconformanceNo: string;
 }
 
 /** 본문만 보고 거른다. 빼지 않는 판정이면 null — 0 은 「빼지 않는다」다. */
@@ -94,31 +99,40 @@ export function chosenLocation(locations: readonly LotOqcLocation[], chosen: num
   return found;
 }
 
+type RemovalDeps = { posting: InventoryPostingService; qualities: LotQualityStatusService };
+interface RemovalAt {
+  requestId: bigint;
+  resultId: bigint;
+  resultNo: string;
+  nonconformanceNo: string;
+  workerId: bigint;
+  at: Date;
+  lot: { lot_id: bigint; item_id: bigint; uom_id: bigint };
+}
+
 /**
- * 뺀 수량을 새 불량 LOT 으로 만들고 처분 대기 부적합을 세운다. 다른 LOT 에서 가져온 제품은 그 자리에 채운다. 판정과 같은 트랜잭션이고, 불량 기록을 쓴 뒤다(부적합 설명이 읽는다).
- * W/O 의 실적과 LOT 배분은 그대로다 — 만든 수량이 바뀐 것이 아니다.
+ * 뺀 불량을 같은 W/O 의 열린 불량 LOT 에 더하고, 없으면 새 불량 LOT 과 처분 대기 부적합을 세운다(사용자 결정 2026-12-26). 다른 LOT 에서 가져온 제품은 그 자리에 채운다.
+ * 판정과 같은 트랜잭션이고, 불량 기록을 쓴 뒤다(부적합 설명이 읽는다). W/O 의 실적과 LOT 배분은 그대로다 — 만든 수량이 바뀐 것이 아니다.
  */
 export async function removeLotOqcDefectsWithin(
-  tx: Prisma.TransactionClient,
-  deps: { posting: InventoryPostingService; qualities: LotQualityStatusService },
-  removal: LotOqcRemoval,
-  at: {
-    requestId: bigint; resultId: bigint; resultNo: string; nonconformanceNo: string; workerId: bigint; at: Date;
-    lot: { lot_id: bigint; item_id: bigint; uom_id: bigint };
-  },
+  tx: Prisma.TransactionClient, deps: RemovalDeps, removal: LotOqcRemoval, at: RemovalAt,
 ): Promise<LotOqcDefectLotView> {
+  const root = (await productionRootOf(tx, [at.lot.lot_id])).get(at.lot.lot_id) ?? null;
+  // 재고로 직접 등록한 LOT 은 W/O 가 없어 모을 기준이 없다 — 늘 새 불량 LOT 이다.
+  const open = root === null ? null
+    : await lockOpenDefectPoolWithin(tx, { workOrderId: root.workOrderId, itemId: at.lot.item_id, uomId: at.lot.uom_id }, removal.locationId);
+  return open === null ? openDefectLotWithin(tx, deps, removal, at) : addToDefectLotWithin(tx, deps, removal, at, open);
+}
+
+async function openDefectLotWithin(tx: Prisma.TransactionClient, deps: RemovalDeps, removal: LotOqcRemoval, at: RemovalAt): Promise<LotOqcDefectLotView> {
   const { lot } = at;
   const made = await splitLotWithin(tx, {
     parentLotId: lot.lot_id, qty: removal.qty, sourceTypeCode: OQC_REMOVAL_SPLIT_SOURCE, sourceId: at.resultId,
     sourceEventTypeCode: RESULT_SOURCE, sourceEventId: at.resultId, occurredAt: at.at, createdBy: null,
   });
-  await exchangeLotStockWithin(tx, deps.posting, {
-    lotId: lot.lot_id, locationId: removal.locationId, removedQty: removal.qty, defectLotId: made.lotId, refills: removal.refills, uomId: lot.uom_id,
-    businessDate: removal.businessDate, occurredAt: at.at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: at.resultId,
-    transactionNo: `${at.resultNo}-X`,
-  });
+  await moveDefectsWithin(tx, deps.posting, removal, at, made.lotId);
   const nonconformanceId = await openLotOqcNonconformanceWithin(tx, {
-    nonconformanceNo: at.nonconformanceNo, title: 'OQC 합격 LOT 에서 뺀 불량 — 생산 창고 OQC', requestId: at.requestId, resultId: at.resultId,
+    nonconformanceNo: at.nonconformanceNo, title: DEFECT_POOL_TITLE, requestId: at.requestId, resultId: at.resultId,
     lot: { ...lot, lot_id: made.lotId }, qty: removal.qty, at: at.at,
   });
   if (nonconformanceId === null) throw new Error(`새 불량 LOT 에 열린 부적합이 이미 있다: ${made.lotNo}`);
@@ -126,10 +140,31 @@ export async function removeLotOqcDefectsWithin(
   await deps.qualities.moveWithin(tx, [made.lotId], 'disposition-sort-defect', {
     changedWorkerId: at.workerId, changedAt: at.at, sourceDocumentTypeCode: 'NONCONFORMANCE', sourceDocumentId: nonconformanceId,
   });
+  const qty = removal.qty.toNumber();
+  return { lotId: Number(made.lotId), lotNo: made.lotNo, qty, totalQty: qty, isNew: true, nonconformanceNo: at.nonconformanceNo };
+}
+
+/** ⛔ `open` 은 부적합과 함께 잠겨 있어야 한다. 미리 받은 부적합 번호는 쓰지 않아 결번이 된다(허용). */
+async function addToDefectLotWithin(
+  tx: Prisma.TransactionClient, deps: RemovalDeps, removal: LotOqcRemoval, at: RemovalAt, open: { lotId: bigint; lotNo: string },
+): Promise<LotOqcDefectLotView> {
+  await moveDefectsWithin(tx, deps.posting, removal, at, open.lotId);
+  const { totalQty, nonconformanceNo } = await syncDefectPoolWithin(tx, open.lotId, at.at);
+  return { lotId: Number(open.lotId), lotNo: open.lotNo, qty: removal.qty.toNumber(), totalQty: totalQty.toNumber(), isNew: false, nonconformanceNo };
+}
+
+/** 재고를 옮기고 뺀 기록을 남긴다. */
+async function moveDefectsWithin(
+  tx: Prisma.TransactionClient, posting: InventoryPostingService, removal: LotOqcRemoval, { lot, resultId, resultNo, at }: RemovalAt, defectLotId: bigint,
+): Promise<void> {
+  await exchangeLotStockWithin(tx, posting, {
+    lotId: lot.lot_id, locationId: removal.locationId, removedQty: removal.qty, defectLotId, refills: removal.refills, uomId: lot.uom_id,
+    businessDate: removal.businessDate, occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId,
+    transactionNo: `${resultNo}-X`,
+  });
   await tx.lot_oqc_removal.create({ data: {
-    inspection_result_id: at.resultId, lot_id: lot.lot_id, location_id: removal.locationId, defect_lot_id: made.lotId,
+    inspection_result_id: resultId, lot_id: lot.lot_id, location_id: removal.locationId, defect_lot_id: defectLotId,
     removed_qty: removal.qty, uom_id: lot.uom_id,
     lot_oqc_refill: { create: removal.refills.map((row) => ({ source_lot_id: row.lotId, source_location_id: row.locationId, refill_qty: row.qty })) },
   } });
-  return { lotId: Number(made.lotId), lotNo: made.lotNo, qty: removal.qty.toNumber(), nonconformanceNo: at.nonconformanceNo };
 }

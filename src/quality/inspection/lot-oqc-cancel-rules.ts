@@ -42,6 +42,7 @@ const ORDER: readonly LotOqcCancelBlockedCode[] = [
  *    LOT 은 제품 입고도 이동도 막지 않으므로, 합격만 거두면 재고가 어디 있든 어긋나지 않는다.
  * ⭐ LOT 상태는 «취소되지 않은» 마지막 이력이 이 판정의 것이어야 한다 — 뒤 판정을 취소한 뒤 앞 판정도 취소할 수 있게 취소한 판정의 이력은 건너뛴다.
  * ⭐ 불량을 빼거나 채운 판정은 관련 LOT(판정한 LOT · 불량 LOT · 제품을 준 LOT) 가운데 하나라도 움직였으면 막는다(사용자 결정 2026-12-25).
+ *    불량 LOT 에는 여러 판정이 뺀 불량이 모인다 — 부적합을 다른 판정이 열었어도 처분 · 특채를 시작했는지만 본다(사용자 결정 2026-12-26).
  *    다만 채우기끼리의 이동(LOT_EXCHANGE)은 세지 않는다 — 한 LOT 이 여러 판정에 제품을 주는 것이 보통이고, 되돌려도 서로 어긋나지 않는다.
  */
 export async function lotOqcCancelBlocked(db: Pick<Prisma.TransactionClient, '$queryRaw'>, inspectionResultId: bigint): Promise<LotOqcCancelBlocked | null> {
@@ -81,8 +82,9 @@ export async function lotOqcCancelBlocked(db: Pick<Prisma.TransactionClient, '$q
            EXISTS (SELECT 1 FROM logistics.shipment_request_lot x WHERE x.lot_id IN (SELECT lot_id FROM related)
                       AND (x.status_code = 'PICKED' OR (x.status_code = 'SHIPPED' AND x.created_at > r.created_at))) AS "LOT_ALREADY_PICKED",
            EXISTS (SELECT 1 FROM quality.nonconformance_lot nl JOIN quality.nonconformance nc ON nc.nonconformance_id = nl.nonconformance_id
-                    WHERE nl.lot_id IN (SELECT r.lot_id UNION ALL SELECT defect_lot_id FROM removal) AND nc.status_code <> 'CANCELLED' AND nc.created_at > r.created_at
-                      AND (nc.inspection_result_id IS DISTINCT FROM r.id OR nc.status_code <> 'PENDING_DECISION'
+                    WHERE nc.status_code <> 'CANCELLED'
+                      AND ((nl.lot_id = r.lot_id AND nc.created_at > r.created_at) OR nl.lot_id IN (SELECT defect_lot_id FROM removal))
+                      AND ((nl.lot_id = r.lot_id AND nc.inspection_result_id IS DISTINCT FROM r.id) OR nc.status_code <> 'PENDING_DECISION'
                            OR EXISTS (SELECT 1 FROM quality.disposition_decision d WHERE d.nonconformance_id = nc.nonconformance_id)
                            OR EXISTS (SELECT 1 FROM quality.concession k WHERE k.nonconformance_id = nc.nonconformance_id AND k.status_code <> 'REJECTED')))
              OR EXISTS (SELECT 1 FROM quality.defect_record dr WHERE dr.inspection_result_id = r.id

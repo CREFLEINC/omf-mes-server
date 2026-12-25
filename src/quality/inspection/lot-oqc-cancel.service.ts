@@ -13,21 +13,19 @@ import { CONFIRMED } from './inspection-rules';
 import { resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lockLotOqcRemovalWithin } from './lot-oqc-cancel-removal';
 import { LOT_OQC_CANCEL_BLOCKED_MESSAGE, lotOqcCancelBlocked } from './lot-oqc-cancel-rules';
+import { DefectPoolRemainder, cancelLotOqcNonconformanceWithin, shrinkDefectPoolWithin } from './lot-oqc-defect-pool';
 import { RETEST_ACTION } from './lot-oqc-retest';
 import { OQC } from './oqc-lot-result';
 
 type Tx = Prisma.TransactionClient;
 
 /** 계약 `LotOqcCancelResult`. */
-export interface LotOqcCancelView {
+export interface LotOqcCancelView extends DefectPoolRemainder {
   inspectionResultId: number;
   lotId: number;
   lotNo: string;
   lotStatusCode: string;
-  cancelledNonconformanceNo: string | null;
   cancelledAt: string;
-  /** 없어진 불량 LOT — 뺀 적이 없는 판정이면 null. */
-  voidedLot: { lotId: number; lotNo: string } | null;
   /** 라벨을 새로 뽑지 않는다 — 늘 빈 배열이다(사용자 결정 2026-12-26). */
   labels: never[];
 }
@@ -83,24 +81,25 @@ export class LotOqcCancelService {
       },
     });
     await this.restoreRequest(tx, result, at);
-    if (removal !== null) {
-      await reverseLotExchangeWithin(tx, this.posting, {
-        defectLotId: removal.defect_lot_id, occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId,
-      });
-    }
+    const source = { occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId };
+    if (removal !== null) await reverseLotExchangeWithin(tx, this.posting, source);
     const lotStatusCode = await this.restoreLot(tx, lotId, resultId, actor.workerId, at);
-    const cancelledNonconformanceNo = await this.cancelNonconformance(tx, removal?.defect_lot_id ?? lotId, resultId, at);
+    // 그 LOT 에 열린 부적합이 이미 있어 불합격이 새로 세우지 않았으면 취소할 부적합이 없다.
+    const remainder = removal === null
+      ? { cancelledNonconformanceNo: await cancelLotOqcNonconformanceWithin(tx, this.states, {
+        inspection_result_id: resultId, nonconformance_lot: { some: { lot_id: lotId } },
+      }, at), voidedLot: null, remainingDefectLot: null }
+      : await shrinkDefectPoolWithin(tx, this.states, { defectLotId: removal.defect_lot_id, lotNo: removal.defect_lot.lot_no }, source);
     await this.reopenRetested(tx, lotId, result.confirmed_at as Date, at);
     await removeResultDefectsWithin(tx, resultId, OQC);
     await recordInspectionRequestEvent(tx, {
       inspectionRequestId: result.inspection_request_id, eventTypeCode: 'CONFIRM_CANCELLED', inspectionResultId: resultId,
-      actor: { workerId: actor.workerId }, at, summaryBefore, summaryAfter: { lotStatusCode, cancelledNonconformanceNo },
+      actor: { workerId: actor.workerId }, at, summaryBefore, summaryAfter: { lotStatusCode, cancelledNonconformanceNo: remainder.cancelledNonconformanceNo },
     });
     await recordTerminalWorkerAudit(tx, { actor, targetTypeCode: RESULT_SOURCE, targetId: resultId, eventTypeCode: 'CANCELLED' });
     return {
       inspectionResultId: Number(resultId), lotId: Number(lotId), lotNo: result.inspection_request.lot?.lot_no as string,
-      lotStatusCode, cancelledNonconformanceNo, cancelledAt: at.toISOString(),
-      voidedLot: removal === null ? null : { lotId: Number(removal.defect_lot_id), lotNo: removal.defect_lot.lot_no }, labels: [],
+      lotStatusCode, cancelledAt: at.toISOString(), ...remainder, labels: [],
     };
   }
 
@@ -136,23 +135,6 @@ export class LotOqcCancelService {
     });
     if (movedLotIds.length === 0) throw new ConflictException(null, LOT_OQC_CANCEL_BLOCKED_MESSAGE.LOT_STATUS_CHANGED, { code: 'LOT_STATUS_CHANGED' });
     return before;
-  }
-
-  /** 불합격이나 불량 빼기가 세운 부적합을 닫는다. 그 LOT 에 열린 부적합이 이미 있어 새로 세우지 않았으면 null. */
-  private async cancelNonconformance(tx: Tx, lotId: bigint, resultId: bigint, at: Date): Promise<string | null> {
-    const made = await tx.nonconformance.findFirst({
-      where: { inspection_result_id: resultId, nonconformance_lot: { some: { lot_id: lotId } } },
-      select: { nonconformance_id: true, nonconformance_no: true, status_code: true },
-    });
-    if (made === null) return null;
-    await tx.nonconformance.update({
-      where: { nonconformance_id: made.nonconformance_id },
-      data: {
-        status_code: this.states.assertTransition('quality.nonconformance.status_code', 'lot-oqc-cancelled', made.status_code).to,
-        closed_at: at, updated_at: at, version_no: { increment: 1 },
-      },
-    });
-    return made.nonconformance_no;
   }
 
   /** 재작업 창고 재검(`closeForRetestWithin`)이 이 판정과 같은 시각에 종결한 이전 부적합을 처분 대기로 다시 연다. */

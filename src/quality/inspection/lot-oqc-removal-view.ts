@@ -1,26 +1,29 @@
 import { Prisma } from '@prisma/client';
 
+import { LIVE_REMOVAL } from './lot-oqc-defect-pool';
 import { LotOqcRefillView, refillViews } from './lot-oqc-refill';
 
 /** 판정 하나가 뺀 불량과 채운 제품 — 검사 실적과 스캔 조회가 같은 모양으로 낸다. */
 export const LOT_OQC_REMOVAL_SELECT = {
   removed_qty: true,
-  defect_lot: { select: { lot_id: true, lot_no: true } },
+  defect_lot: { select: { lot_id: true, lot_no: true, lot_oqc_removal_defect: { where: LIVE_REMOVAL, select: { removed_qty: true } } } },
   lot_oqc_refill: { select: { refill_qty: true, source_location_id: true, source_lot: { select: { lot_id: true, lot_no: true } } }, orderBy: { lot_oqc_refill_id: 'asc' } },
 } satisfies Prisma.lot_oqc_removalSelect;
 
 export interface LotOqcRemovalView {
   /** 빼지 않았으면 0. */
   removedQty: number;
-  defectLot: { lotId: number; lotNo: string; qty: number } | null;
+  /** `qty` 는 이 판정이 뺀 수량, `totalQty` 는 그 LOT 에 모인 수량이다. */
+  defectLot: { lotId: number; lotNo: string; qty: number; totalQty: number } | null;
   refills: LotOqcRefillView[];
 }
 
 export function lotOqcRemovalView(row: Prisma.lot_oqc_removalGetPayload<{ select: typeof LOT_OQC_REMOVAL_SELECT }> | null): LotOqcRemovalView {
   if (row === null) return { removedQty: 0, defectLot: null, refills: [] };
   const removedQty = row.removed_qty.toNumber();
+  const total = row.defect_lot.lot_oqc_removal_defect.reduce((sum, one) => sum.plus(one.removed_qty), new Prisma.Decimal(0));
   return {
-    removedQty, defectLot: { lotId: Number(row.defect_lot.lot_id), lotNo: row.defect_lot.lot_no, qty: removedQty },
+    removedQty, defectLot: { lotId: Number(row.defect_lot.lot_id), lotNo: row.defect_lot.lot_no, qty: removedQty, totalQty: total.toNumber() },
     refills: refillViews(row.lot_oqc_refill.map((refill) => ({
       lotId: refill.source_lot.lot_id, lotNo: refill.source_lot.lot_no, locationId: refill.source_location_id, qty: refill.refill_qty,
     }))),
