@@ -1831,6 +1831,8 @@ model shopfloor_receipt {
   cancelled_by            BigInt?
   cancel_reason           String?                  @db.VarChar(500)
   cancelled_by_user       app_user?                @relation("shopfloor_receipt_cancelled_byToapp_user", fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_shopfloor_receipt_cancelled_by")
+  cancelled_worker_id     BigInt?
+  cancelled_worker        worker?                  @relation("shopfloor_receipt_cancelled_worker", fields: [cancelled_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([destination_location_id], map: "ix_shopfloor_receipt_destination_location")
   @@schema("logistics")
@@ -3106,6 +3108,7 @@ model worker {
   released_lot_holds             lot_hold[]                       @relation("lot_hold_released_worker")
   requested_issue_requests       material_issue_request[]         @relation("material_issue_request_requested_worker")
   cancelled_issue_requests       material_issue_request[]         @relation("material_issue_request_cancelled_worker")
+  cancelled_shopfloor_receipts   shopfloor_receipt[]              @relation("shopfloor_receipt_cancelled_worker")
   repair_result                  repair_result[]
   sorting_result                 sorting_result[]
   item_inspection_level_history  item_inspection_level_history[]
