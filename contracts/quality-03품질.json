@@ -7313,7 +7313,7 @@
        "SUPPLIER_REWORK",
        null
       ],
-      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 반품이 아니거나 구분을 정하지 않았으면 null."
+      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 공장간 반송(returnMethodCode = INTERPLANT_RETURN)이면 보낸 공장이 그렇게 한다는 뜻이다. 반품이 아니거나 구분을 정하지 않았으면 null."
      },
      "replacedQty": {
       "type": "number",
@@ -7428,7 +7428,7 @@
        "SUPPLIER_REWORK",
        null
       ],
-      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 생략하거나 null 이면 구분을 정하지 않은 것이다(그 처분의 반품 출고는 요청의 replacementExpected 를 그대로 쓴다). ⛔ 반품이 아닌 처분에 실으면 400 이다. ⛔ 다른 공장에서 받아 도착 검사에서 불합격한 자재의 반품(공장간 반송)에 실으면 400 이다."
+      "description": "반품(RETURN) 처분 뒤 공급사가 무엇을 하는가(RETURN_PLAN) — RETURN_ONLY(반품만) · EXCHANGE(교환) · SUPPLIER_REWORK(공급처 재작업). 교환과 공급처 재작업은 이름표만 다르고 둘 다 다시 들어올 물건을 기다린다 — 이 처분에서 낸 공급사 반품 출고의 replacementExpected 를 이 값이 정하고(교환 · 공급처 재작업 = true · 반품만 = false), 같은 공급사 · 품목의 다음 입하가 입하 마감될 때 그 반품의 교환품으로 표시된다. 사용자 결정 2026-12-25. 생략하거나 null 이면 구분을 정하지 않은 것이다(그 처분의 반품 출고는 요청의 replacementExpected 를 그대로 쓴다). ⛔ 반품이 아닌 처분에 실으면 400 이다. 다른 공장에서 받아 도착 검사에서 불합격한 자재의 반품(공장간 반송)에도 적는다 — 그때는 공급사가 아니라 보낸 공장이 교환품을 다시 보내거나(EXCHANGE) 손봐서 다시 보낸다(SUPPLIER_REWORK)는 뜻이다."
      },
      "goodQty": {
       "type": "number",
