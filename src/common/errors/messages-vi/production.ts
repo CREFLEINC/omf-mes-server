@@ -177,4 +177,9 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '우선순위는 0 이상의 정수입니다.': 'Thứ tự ưu tiên phải là số nguyên từ 0 trở lên.',
   '파일 안에 같은 품목·생산라인이 두 번 있습니다.': 'Trong tệp có cùng mặt hàng và dây chuyền sản xuất hai lần.',
   '파일 안에 이 품목의 기본 라인이 이미 있습니다.': 'Trong tệp đã có dây chuyền mặc định cho mặt hàng này.',
+  // 취소·변경된 ERP W/O(생산 계획 확정 · 배포 · ERP W/O 변경 관리자 확인)
+  '취소된 ERP W/O 입니다. 그대로 생산하려면 「ERP W/O 변경 관리자 확인」 화면에서 「기존 작업지시 유지」를 고르세요.':
+    'ERP W/O này đã bị hủy. Nếu vẫn muốn sản xuất, hãy chọn "Giữ nguyên lệnh sản xuất" ở màn hình "Quản trị xác nhận thay đổi P/O".',
+  '배포한 작업지시는 수량을 바꿀 수 없습니다. 편성을 수정한 뒤 다시 배포하세요.':
+    'Không thể đổi số lượng của lệnh sản xuất đã phát hành. Hãy sửa phần đã lập rồi phát hành lại.',
 };
