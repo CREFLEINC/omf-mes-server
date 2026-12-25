@@ -16,6 +16,7 @@ import {
   closeRemaining,
   finishPickings,
   RequestAction,
+  RequestAuditWorker,
   RequestEventDetail,
   recordRequestAudit,
   requestProgress,
@@ -49,6 +50,11 @@ export interface MaterialIssueRequestCancel {
   versionNo: number;
   reason?: string | null;
 }
+
+/** 취소하는 주체 — 관리웹 계정(화면 권한을 본다) 또는 생산 창고 PDA 의 작업자(사용자 결정 2026-12-25). */
+export type RequestCancelActor =
+  | { appUserId: number; permissions: readonly string[]; worker?: never }
+  | { worker: RequestAuditWorker; appUserId?: never; permissions?: never };
 
 /** 계약 `MaterialIssueRequestHistoryItem` — 문장은 화면이 `eventCode` 로 만든다. */
 export interface HistoryItem {
@@ -109,9 +115,11 @@ export class MaterialIssueRequestEditService {
     return this.queries.get(id);
   }
 
-  async cancel(id: number, body: MaterialIssueRequestCancel, appUserId: number, permissions: readonly string[]): Promise<MaterialIssueRequestDetail> {
+  async cancel(id: number, body: MaterialIssueRequestCancel, actor: RequestCancelActor): Promise<MaterialIssueRequestDetail> {
     const head = await this.head(id);
-    assertScreenOf(head.requestTypeCode, permissions);
+    // PDA 는 화면 권한이 없다 — 어느 요청을 취소할 수 있는지는 단말 범위가 이미 골랐다.
+    if (actor.worker === undefined) assertScreenOf(head.requestTypeCode, actor.permissions);
+    const appUserId = actor.appUserId ?? null;
     await this.prisma.$transaction(async (tx) => {
       const request = await this.lock(tx, id, body.versionNo);
       const progress = await requestProgress(tx, request.material_issue_request_id);
@@ -119,9 +127,11 @@ export class MaterialIssueRequestEditService {
       if (request.whole_lot ? [...progress.issued.values()].some((qty) => qty.gt(0)) : progress.started) {
         // 창고 보충 요청은 나머지를 잔량 마감으로 닫는다(피처 004 · US3-3).
         throw locked(
-          head.requestTypeCode === REPLENISHMENT
-            ? '피킹·출고가 시작된 요청은 취소할 수 없습니다. 잔량 마감을 쓰세요.'
-            : '피킹·출고가 시작된 요청은 취소할 수 없습니다.',
+          actor.worker !== undefined
+            ? '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.'
+            : head.requestTypeCode === REPLENISHMENT
+              ? '피킹·출고가 시작된 요청은 취소할 수 없습니다. 잔량 마감을 쓰세요.'
+              : '피킹·출고가 시작된 요청은 취소할 수 없습니다.',
         );
       }
       await closePickings(tx, this.documentState, request.material_issue_request_id, appUserId);
@@ -132,6 +142,7 @@ export class MaterialIssueRequestEditService {
           status_code: requestTransition(this.documentState, 'material-issue-request-cancel', request.status_code),
           cancelled_at: now,
           cancelled_by: appUserId,
+          cancelled_worker_id: actor.worker?.workerId ?? null,
           updated_at: now,
           updated_by: appUserId,
           version_no: { increment: 1 },
@@ -141,6 +152,7 @@ export class MaterialIssueRequestEditService {
         requestId: request.material_issue_request_id,
         action: 'CANCELLED',
         actorId: appUserId,
+        worker: actor.worker,
         detail: { reason: body.reason ?? null },
         at: now,
       });

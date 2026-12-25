@@ -21,6 +21,9 @@ import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 const PREFIX = `PDR${randomUUID().slice(0, 6)}`;
 const WORKER_NO = `${PREFIX}-WK`;
 const WORKER_NAME = '생산 창고 작업자';
+const COWORKER_NO = `${PREFIX}-WK2`;
+const COWORKER_NAME = '다음 교대 작업자';
+const NOT_MINE = '이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.';
 
 describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
   let app: INestApplication;
@@ -30,6 +33,7 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
   let materialPda: string;
   let pdaWithoutWarehouse: string;
   let workerId: bigint;
+  let coworkerId: bigint;
   const w: Record<string, Place> = {};
 
   beforeAll(async () => {
@@ -49,6 +53,9 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
     for (const production of [w.PROD, w.PROD2]) await fx.manage(production.warehouseId, 'X', w.MAT.warehouseId);
     workerId = (await prisma.worker.create({
       data: { worker_no: WORKER_NO, worker_name: WORKER_NAME, business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' },
+    })).worker_id;
+    coworkerId = (await prisma.worker.create({
+      data: { worker_no: COWORKER_NO, worker_name: COWORKER_NAME, business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' },
     })).worker_id;
     pda = await terminalToken('T1', w.PROD.warehouseId);
     materialPda = await terminalToken('T2', w.MAT.warehouseId);
@@ -174,6 +181,84 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
         .get('/api/logistics/material-issue-requests/free-stock')
         .set('Authorization', `Bearer ${token}`)
         .query({ warehouseIds: warehouseIds.join(','), itemIds: String(fx.items.X) });
+    }
+  });
+
+  describe('요청 취소', () => {
+    it('요청한 작업자가 아니어도 같은 창고 작업자가 피킹 전 요청을 취소하고, 취소한 작업자가 남는다', async () => {
+      const made = await requestByPda(3);
+
+      const response = await cancel(pda, made).expect(200);
+
+      expect(response.body.materialIssueRequest).toMatchObject({ materialIssueRequestId: made.materialIssueRequestId, statusCode: 'CANCELLED' });
+      const validate = contractOf('/logistics/material-issue-requests/{materialIssueRequestId}:cancel', 'post', 200);
+      expect(validate(response.body) ? [] : validate.errors).toEqual([]);
+      expect(await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: made.materialIssueRequestId } }))
+        .toMatchObject({ cancelled_worker_id: coworkerId, cancelled_by: null });
+      expect((await fx.pickings(BigInt(made.materialIssueRequestId))).map((order) => order.status_code)).toEqual(['CANCELLED']);
+      const history = await request(app.getHttpServer())
+        .get(`/api/logistics/material-issue-requests/${made.materialIssueRequestId}/history`).set('Cookie', fx.replenishmentCookie).expect(200);
+      expect(history.body.items).toContainEqual(expect.objectContaining({ eventCode: 'CANCELLED', actorName: COWORKER_NAME }));
+    });
+
+    it('관리웹에서 만든 직접 요청도 그 창고의 PDA 가 취소한다', async () => {
+      const made = (await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'X', qty: 3 }] }).expect(201)).body.requests[0];
+
+      const response = await cancel(pda, made).expect(200);
+
+      expect(response.body.materialIssueRequest.statusCode).toBe('CANCELLED');
+    });
+
+    it('다른 창고로 오는 요청은 401 이고, 창고가 지정되지 않은 PDA 도 401 이다', async () => {
+      const elsewhere = (await fx.create({ productionWarehouseId: w.PROD2.warehouseId, lines: [{ item: 'X', qty: 1 }] }).expect(201)).body.requests[0];
+      const mine = await requestByPda(1);
+
+      const refused = await cancel(pda, elsewhere).expect(401);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: NOT_MINE })]);
+      await cancel(pdaWithoutWarehouse, mine).expect(401);
+
+      expect(await statusOf(elsewhere.materialIssueRequestId)).toBe('REGISTERED');
+      expect(await statusOf(mine.materialIssueRequestId)).toBe('REGISTERED');
+    });
+
+    it('자동 보충이 낸 요청은 401 이다', async () => {
+      const made = await requestByPda(1);
+      await prisma.material_issue_request.update({ where: { material_issue_request_id: made.materialIssueRequestId }, data: { replenishment_origin_code: 'AUTO' } });
+
+      const refused = await cancel(pda, made).expect(401);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: NOT_MINE })]);
+      expect(await statusOf(made.materialIssueRequestId)).toBe('REGISTERED');
+    });
+
+    it('자재 창고가 피킹을 시작한 요청은 409 다', async () => {
+      const made = await requestByPda(3);
+      await fx.pick(BigInt(made.materialIssueRequestId), 1);
+
+      const refused = await cancel(pda, made).expect(409);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.' })]);
+      expect(await statusOf(made.materialIssueRequestId)).toBe('REGISTERED');
+    });
+
+    type Made = { materialIssueRequestId: number; versionNo: number };
+
+    async function requestByPda(qty: number): Promise<Made> {
+      return (await create(pda, w.PROD.warehouseId, [{ item: 'X', qty }]).expect(201)).body.requests[0];
+    }
+
+    /** 요청은 `WORKER_NO` 가 내고, 취소는 다음 교대 작업자가 한다. */
+    function cancel(token: string, made: Made): request.Test {
+      return request(app.getHttpServer())
+        .post(`/api/logistics/material-issue-requests/${made.materialIssueRequestId}:cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Worker-No', COWORKER_NO)
+        .set('Idempotency-Key', randomUUID())
+        .send({ versionNo: made.versionNo, reason: '잘못 요청함' });
+    }
+
+    async function statusOf(id: number): Promise<string> {
+      return (await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: id }, select: { status_code: true } })).status_code;
     }
   });
 

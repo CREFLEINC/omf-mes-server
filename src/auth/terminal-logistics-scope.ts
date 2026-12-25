@@ -97,6 +97,7 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/recycle-entries': ['MOBILE'],
   // 생산 창고 PDA 의 자재 요청(사용자 결정 2026-12-25) — 재고 조회에서 모자란 자재를 자재 창고에 바로 요청한다.
   'POST /logistics/replenishment-requests': ['MOBILE'],
+  'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': ['MOBILE'],
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick': ['MOBILE'],
   // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['MOBILE'],
@@ -295,6 +296,17 @@ export async function assertTerminalLogisticsScope(
       const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
       await check(own);
       if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.');
+      break;
+    }
+    // 자기 창고로 오는 직접 요청만 — 요청한 작업자가 아니어도 되고 관리웹에서 만든 것도 된다(사용자 결정 2026-12-25).
+    // 자동 보충 요청은 창고 설정이 낸 것이라 PDA 에서 없애지 않는다.
+    case 'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': {
+      const own = terminal.warehouseId ?? null;
+      const mine = own === null ? null : await prisma.material_issue_request.findFirst({
+        where: { material_issue_request_id: id(p.materialIssueRequestId), request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', location: { warehouse_id: own, warehouse: { plant_id: plant } } },
+        select: { material_issue_request_id: true },
+      });
+      if (mine === null) throw denied('이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.');
       break;
     }
     case 'POST /logistics/goods-receipts':
