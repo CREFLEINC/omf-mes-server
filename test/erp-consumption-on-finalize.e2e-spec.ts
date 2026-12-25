@@ -228,6 +228,49 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4)).sort()).toEqual([[`${PREFIX}-G`, itemA, '20'], [`${PREFIX}-H`, itemA, '180']]);
   });
 
+  it('다른 창고로 반납한 뒤 더 적게 다시 출고받으면 반납을 창고마다 나눠 빼 쓴 만큼만 보낸다 — H 220 → G 로 220 반납 → G 에서 200', async () => {
+    const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+    const lot = await fx.materialLot('A');
+    await ensureIssuedToWorkOrder(prisma, { workOrderId, lotId: lot.lotId, qty: 220, at: AT(0, 10), locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await returnTo(lot.lotId, 220, fx.ids.gLocation, AT(0, 20)).expect(201);
+    await fx.issue(lot.lotId, 200, workOrderId, AT(0, 30));
+    await fx.consume(workOrderId, lot, 200, AT(1)).expect(201);
+    await produced(workOrderId, slots);
+    expect((await fx.close(workOrderId)).status).toBe(200);
+    expect((await fx.finalize(workOrderId)).status).toBe(200);
+
+    // 창고마다 (소모 + 재고이동)이 실물과 같다 — H 는 220 이 나갔고, G 는 220 이 들어와 200 이 나갔다.
+    expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-H`, itemA, '200']]);
+    expect(moveShape(await moveRows(workOrderId))).toEqual([[`${PREFIX}-H`, `${PREFIX}-G`, itemA, '20', 'T01']]);
+  });
+
+  /** 앞 W/O 가 H 에서 받은 자재를 모두 넘기고, 받은 W/O 가 그것으로 최종 마감한다. */
+  async function handedOver(issuedAt: string) {
+    const [from, to] = [await fx.released('x_10', 100, 2), await fx.released('x_10', 100, 2)];
+    const lot = await fx.materialLot('A');
+    await ensureIssuedToWorkOrder(prisma, { workOrderId: from.workOrderId, lotId: lot.lotId, qty: 200, at: issuedAt, locationId: hLocation, prefix: `${PREFIX}-ISS` });
+    await adjust(from.workOrderId, { kind: 'TRANSFER', lotId: Number(lot.lotId), qty: 200, toWorkOrderId: Number(to.workOrderId) }).expect(201);
+    await produced(to.workOrderId, to.slots);
+    await adjust(to.workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(lot.lotId), reason: '넘겨받아 투입' }).expect(201);
+    expect((await fx.close(to.workOrderId)).status).toBe(200);
+    expect((await fx.finalize(to.workOrderId)).status).toBe(200);
+    return { lotId: lot.lotId, receiver: to.workOrderId };
+  }
+
+  it('출고한 단말의 시계가 빨라 출고 시각이 넘김보다 늦어도 넘겨받은 자재를 보낸다', async () => {
+    const { receiver } = await handedOver(new Date(Date.now() + 10 * 60_000).toISOString());
+
+    expect(shape(await finalRows(receiver)).map((row) => row.slice(1, 4))).toEqual([[`${PREFIX}-H`, itemA, '200']]);
+  });
+
+  it('넘겨받은 자재 LOT 의 나간 창고를 찾지 못하면 보낼 행 없이 끝내지 않고 실패로 남긴다', async () => {
+    const { lotId, receiver } = await handedOver(AT(0, 10));
+    const line = await prisma.goods_issue_line.findFirstOrThrow({ where: { lot_id: lotId } });
+    await prisma.goods_issue.update({ where: { goods_issue_id: line.goods_issue_id }, data: { status_code: 'CANCELLED', cancelled_at: new Date() } });
+
+    await expect(finalRows(receiver)).rejects.toThrow('나간 창고를 찾지 못했다');
+  });
+
   it('재공창고에서 나간 출고는 넣지 않는다 — G 150 만 보내고, 그 LOT 의 반납도 재고이동이 없다', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const fromG = await fx.issuedLot(workOrderId, 150, AT(0, 10));

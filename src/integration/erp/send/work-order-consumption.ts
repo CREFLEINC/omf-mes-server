@@ -9,7 +9,7 @@ import { relayDateTime } from './relay-time';
 import { StockPiece, stockDrafts } from './stock-ledger';
 
 type Db = Pick<PrismaService, '$queryRaw' | 'work_order' | 'work_order_final_close'>;
-const ZERO = new Prisma.Decimal(0);
+const MATERIAL_LOT_TYPE = 'MATERIAL';
 
 /** 무엇으로 나갔나 — ERP 수불유형과, 생산 소모면 그 ERP W/O. */
 export interface Purpose {
@@ -154,30 +154,34 @@ interface ReturnPlace {
 interface StockFlows {
   /** LOT·창고마다 실제 소모. */
   consumed: { place: Place; qty: Prisma.Decimal }[];
-  /** 반납 — 그 LOT 이 이 W/O 로 마지막에 들어온 창고에서 반납 창고로. 같은 창고일 수도 있다. */
+  /** 반납 — 뺀 창고마다 한 줄, 거기서 반납 창고로. 같은 창고일 수도 있다. */
   moves: { from: Place; to: { warehouse_code: string; plant_code: string }; qty: Prisma.Decimal }[];
 }
 
 /**
- * LOT·창고마다 실제 소모(품목 기본단위) — 출고는 나간 창고마다, 받은 넘김은 넘긴 시각까지 그 LOT 이 마지막으로 나간 창고(보낸 W/O 의
- * 출고)에 더한다. 보낸 넘김·반납은 그 LOT 이 이 W/O 로 마지막에 들어온 창고에서 뺀다(반납 뒤 다시 출고받은 LOT 은 다시 나간 창고).
+ * LOT·창고마다 실제 소모(품목 기본단위) — 출고는 나간 창고마다, 받은 넘김은 넘길 때까지 그 LOT 이 마지막으로 나간 창고(보낸 W/O 의
+ * 출고)에 더한다. 보낸 넘김·반납은 그 LOT 이 이 W/O 로 마지막에 들어온 창고부터 그 창고에 든 만큼씩 뺀다 — 반납 뒤 더 적게 다시
+ * 출고받은 LOT 을 한 창고에서만 빼면 그 창고는 0 아래로 내려가 버려지고 앞 창고에 이미 돌아온 양이 소모로 남는다.
+ * 앞뒤는 서버가 저장한 시각으로 가른다 — 출고 시각(`issued_at`)은 단말 시계라 넘김보다 늦게 찍힐 수 있다.
  * 출고도 받은 넘김도 없는 LOT(재공 직투입·채움, 출고 때 보낸 W/O 에서 받은 LOT)은 없고 그 반납도 없다.
- * 기본단위가 아닌 수량이 있으면 실패로 남긴다.
+ * 기본단위가 아닌 수량이 있거나, 넘겨받은 자재 LOT 의 나간 창고를 찾지 못하면 실패로 남긴다.
  */
 async function stockFlows(db: Db, workOrderId: bigint): Promise<StockFlows> {
   const [issued, transfers, returned] = await Promise.all([
     db.$queryRaw<(LotQty & Place & { at: Date })[]>`
-      SELECT gil.lot_id, ${PLACE_COLUMNS}, SUM(gil.issue_qty) AS qty, bool_and(gil.uom_id = i.base_uom_id) AS in_base_unit, MAX(gi.issued_at) AS at
+      SELECT gil.lot_id, ${PLACE_COLUMNS}, SUM(gil.issue_qty) AS qty, bool_and(gil.uom_id = i.base_uom_id) AS in_base_unit, MAX(gi.created_at) AS at
         FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH} ${PLACE_JOIN}
        WHERE mir.work_order_id = ${workOrderId} AND ${WORK_ORDER_ISSUE_POSTED}
        GROUP BY gil.lot_id, ${PLACE_COLUMNS}`,
-    db.$queryRaw<(LotQty & Partial<Place> & { work_order_id: bigint; to_work_order_id: bigint; at: Date })[]>`
-      SELECT a.lot_id, a.work_order_id, a.to_work_order_id, a.qty, a.uom_id = ai.base_uom_id AS in_base_unit, a.created_at AS at, src.*
-        FROM production.work_order_close_adjustment a JOIN mdm.item ai ON ai.item_id = a.item_id
+    db.$queryRaw<(LotQty & Partial<Place> & { work_order_id: bigint; to_work_order_id: bigint; at: Date; lot_no: string; lot_type_code: string })[]>`
+      SELECT a.lot_id, a.work_order_id, a.to_work_order_id, a.qty, a.uom_id = ai.base_uom_id AS in_base_unit, a.created_at AS at, l.lot_no, l.lot_type_code, src.*
+        FROM production.work_order_close_adjustment a JOIN mdm.item ai ON ai.item_id = a.item_id JOIN trace.lot l ON l.lot_id = a.lot_id
         LEFT JOIN LATERAL (
           SELECT ${PLACE_COLUMNS} FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH} ${PLACE_JOIN}
-           WHERE gil.lot_id = a.lot_id AND ${WORK_ORDER_ISSUE_POSTED} AND gi.issued_at <= a.created_at
-           ORDER BY gi.issued_at DESC, gil.goods_issue_line_id DESC LIMIT 1) src ON true
+           WHERE gil.lot_id = a.lot_id AND ${WORK_ORDER_ISSUE_POSTED}
+           -- 넘김 앞의 출고 가운데 마지막. 넘김은 API, 출고는 DB 시계로 저장해 조금 어긋나면 바로 뒤의 출고를 쓴다.
+           ORDER BY gi.created_at > a.created_at, CASE WHEN gi.created_at > a.created_at THEN gi.created_at END,
+                    gi.created_at DESC, gil.goods_issue_line_id DESC LIMIT 1) src ON true
        WHERE a.kind_code = 'TRANSFER' AND a.cancelled_at IS NULL
          AND (a.work_order_id = ${workOrderId} OR a.to_work_order_id = ${workOrderId})
        ORDER BY a.work_order_close_adjustment_id`,
@@ -197,33 +201,41 @@ async function stockFlows(db: Db, workOrderId: bigint): Promise<StockFlows> {
     throw new Error(`W/O ${workOrderId} 의 자재 수량 단위가 품목 기본단위와 달라 환산이 필요하다`);
   }
   const perIssue = await sentPerIssue(db, transfers.map((row) => (row.work_order_id === workOrderId ? row.to_work_order_id : row.work_order_id)));
-  const consumed = new Map<string, { place: Place; qty: Prisma.Decimal }>();
-  /** LOT 이 이 W/O 로 마지막에 들어온 자리 — 뺄 양은 여기서 뺀다. */
-  const latest = new Map<bigint, { key: string; at: Date }>();
+  /** LOT 마다 이 W/O 로 들어온 창고와 거기서 온 양. */
+  const held = new Map<bigint, { place: Place; qty: Prisma.Decimal; at: Date }[]>();
   const add = (lotId: bigint, place: Place, qty: Prisma.Decimal, at: Date) => {
-    const key = `${lotId}|${place.warehouse_code}`;
-    const seen = consumed.get(key);
-    consumed.set(key, { place, qty: (seen?.qty ?? ZERO).plus(qty) });
-    const last = latest.get(lotId);
-    if (last === undefined || last.at <= at) latest.set(lotId, { key, at });
+    const places = held.get(lotId) ?? [];
+    held.set(lotId, places);
+    const seen = places.find((row) => row.place.warehouse_code === place.warehouse_code);
+    if (seen === undefined) places.push({ place, qty, at });
+    else {
+      seen.qty = seen.qty.plus(qty);
+      if (seen.at < at) seen.at = at;
+    }
   };
-  const take = (lotId: bigint, qty: Prisma.Decimal): Place | undefined => {
-    const key = latest.get(lotId)?.key;
-    const seen = key === undefined ? undefined : consumed.get(key);
-    if (seen !== undefined) seen.qty = seen.qty.minus(qty);
-    return seen?.place;
+  /** 마지막에 들어온 창고부터 든 만큼씩 뺀다 — 어느 창고에서 얼마를 뺐는지. */
+  const take = (lotId: bigint, qty: Prisma.Decimal) => {
+    let rest = qty;
+    const taken: { place: Place; qty: Prisma.Decimal }[] = [];
+    for (const from of [...(held.get(lotId) ?? [])].sort((a, b) => b.at.getTime() - a.at.getTime())) {
+      const part = Prisma.Decimal.min(from.qty, rest);
+      if (part.lessThanOrEqualTo(0)) continue;
+      from.qty = from.qty.minus(part);
+      rest = rest.minus(part);
+      taken.push({ place: from.place, qty: part });
+    }
+    return taken;
   };
   for (const row of issued) add(row.lot_id, row, new Prisma.Decimal(row.qty), row.at);
-  for (const row of transfers) {
-    const sent = row.work_order_id === workOrderId;
-    if (perIssue.has(sent ? row.to_work_order_id : row.work_order_id)) continue;
-    if (sent) take(row.lot_id, new Prisma.Decimal(row.qty));
-    else if (row.warehouse_code !== undefined && row.warehouse_code !== null) add(row.lot_id, row as LotQty & Place, new Prisma.Decimal(row.qty), row.at);
+  const own = transfers.filter((row) => !perIssue.has(row.work_order_id === workOrderId ? row.to_work_order_id : row.work_order_id));
+  for (const row of own.filter((transfer) => transfer.to_work_order_id === workOrderId)) {
+    if (row.warehouse_code) add(row.lot_id, row as LotQty & Place, new Prisma.Decimal(row.qty), row.at);
+    else if (row.lot_type_code === MATERIAL_LOT_TYPE) {
+      throw new Error(`W/O ${workOrderId} 가 넘겨받은 자재 LOT ${row.lot_no} 의 나간 창고를 찾지 못했다`);
+    }
   }
-  const moves: StockFlows['moves'] = [];
-  for (const row of returned) {
-    const from = take(row.lot_id, new Prisma.Decimal(row.qty));
-    if (from !== undefined) moves.push({ from, to: { warehouse_code: row.to_warehouse_code, plant_code: row.to_plant_code }, qty: new Prisma.Decimal(row.qty) });
-  }
-  return { consumed: [...consumed.values()], moves };
+  for (const row of own.filter((transfer) => transfer.work_order_id === workOrderId)) take(row.lot_id, new Prisma.Decimal(row.qty));
+  const moves = returned.flatMap((row) => take(row.lot_id, new Prisma.Decimal(row.qty)).map(({ place, qty }) => (
+    { from: place, to: { warehouse_code: row.to_warehouse_code, plant_code: row.to_plant_code }, qty })));
+  return { consumed: [...held.values()].flat(), moves };
 }
