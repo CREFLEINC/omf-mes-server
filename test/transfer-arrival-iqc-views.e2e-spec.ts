@@ -101,6 +101,42 @@ describe('공장간 이동 도착 검사 조회 (e2e)', () => {
     expect(history.requestEvents[0]).toMatchObject({ eventCode: 'REQUESTED', detail: '공장간 이동 도착 — 자재 관리 LOT 2개 · 20 EA' });
   });
 
+  it('⭐ 불합격으로 선 부적합에 검사 번호 · 원래 공급사 · LOT별 불합격 결과가 나온다', async () => {
+    const { inbound, arrival } = await fx.arrivedAtOtherPlant(2);
+    await fx.judge(arrival, 'REJECTED');
+    const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+    const supplier = await prisma.partner.findUniqueOrThrow({ where: { partner_id: inbound.supplierId } });
+
+    const view = (await get(`/api/quality/nonconformances/${String(nc.nonconformance_id)}`).expect(200)).body as Row & { lots: Row[] };
+
+    expect(view).toMatchObject({
+      inspectionRequestId: arrival.requestId, inspectionRequestNo: (await transferOf(arrival.requestId)).inspection_request_no,
+      inboundLotId: null, supplierName: supplier.partner_name, unmatchedResults: [],
+    });
+    expect(view.lots.map((lot) => [lot.lotId, lot.rejectedResultCount])).toEqual(arrival.lots.map((lot) => [lot.lotId, 1]));
+  });
+
+  it('⭐ 도착 검사 결과의 불량 기록은 그 도착의 LOT 에만 달리고, 받는 공장의 IQC 공정으로 선다', async () => {
+    const { inbound, arrival } = await fx.arrivedAtOtherPlant(3, 2);
+    const far = await fx.otherPlant();
+    const defectCodeId = Number(await fx.defectCode());
+    await draft(arrival.requestId, [arrival.lots[0].lotId], 'REJECTED');
+    const result = await prisma.inspection_result.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+    const send = (lotId?: number) => fx.session(request(app.getHttpServer()).post('/api/quality/defect-records')).send({
+      sourceCode: 'IQC', defectCodeId, defectQty: 1, uomId: Number(fx.ids.ea), detectedAt: new Date().toISOString(), inspectionResultId: Number(result.inspection_result_id),
+      ...(lotId === undefined ? {} : { lotId }),
+    });
+
+    const created = await send().expect(201);
+
+    expect(created.body.lotId).toBe(arrival.lots[0].lotId);
+    const iqcProcess = await prisma.process.findUniqueOrThrow({ where: { plant_id_process_code: { plant_id: far.plantId, process_code: 'IQC' } } });
+    expect(created.body).toMatchObject({ occurrenceProcessId: Number(iqcProcess.process_id), detectionProcessId: Number(iqcProcess.process_id) });
+    // 같은 입하 LOT 이지만 보낸 공장에 남은 LOT 은 이 도착 검사의 LOT 이 아니다.
+    const refused = await send(inbound.lots[2].lotId).expect(400);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID' })]);
+  });
+
   it('도착 검사도 검사 전에는 검사 기준을 최신으로 바꿀 수 있는 대상이다', async () => {
     const { arrival } = await fx.arrivedAtOtherPlant(1);
 
