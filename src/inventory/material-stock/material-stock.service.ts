@@ -27,7 +27,7 @@ export interface MaterialStockQuery {
 export interface MaterialStockResponse {
   items: MaterialStockView[];
   page: PageMeta;
-  counts: { all: number; none: number; short: number; enough: number };
+  counts: { all: number; none: number; short: number; enough: number; notRequired: number };
   producibleQty: number | null;
 }
 
@@ -83,7 +83,7 @@ export class MaterialStockService {
     return {
       items: listed.slice(page.skip, page.skip + page.take),
       page: { page: page.page, size: page.size, total: listed.length },
-      counts: { all: searched.length, none: count('NONE'), short: count('SHORT'), enough: count('ENOUGH') },
+      counts: { all: searched.length, none: count('NONE'), short: count('SHORT'), enough: count('ENOUGH'), notRequired: count('NOT_REQUIRED') },
       producibleQty: null,
     };
   }

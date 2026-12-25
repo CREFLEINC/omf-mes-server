@@ -1,6 +1,6 @@
 /** 자재별 재고 목록의 줄 · 상태 · 정렬 — DB 를 읽지 않는 부분. */
 
-export type MaterialStockStatus = 'NONE' | 'SHORT' | 'ENOUGH';
+export type MaterialStockStatus = 'NONE' | 'SHORT' | 'ENOUGH' | 'NOT_REQUIRED';
 
 /** 계약 `MaterialStock` 과 동형. */
 export interface MaterialStockView {
