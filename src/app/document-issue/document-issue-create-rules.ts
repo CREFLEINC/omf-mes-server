@@ -21,7 +21,7 @@ export const IDENTIFICATION_LABEL_ELIGIBILITY_POLICY = {
  * 생산 LOT 라벨을 낼 수 있는 품질 상태(P-18). 선발행 LOT 은 `INSPECTION_PENDING` 으로 태어나고
  * 공정 검사가 서야 `NORMAL` 이 된다 — 검사 전에도 라벨은 필요하다. ⛔ `DEFECTIVE`·`SCRAPPED`
  * 는 넣지 않는다.
- * 예외는 하나다 — 생산 창고 OQC 가 합격 LOT 에서 뺀 불량 LOT 은 만든 자리에서 라벨을 붙여야 섞이지 않는다(사용자 결정 2026-12-25).
+ * 예외는 하나다 — 생산 창고 OQC 가 합격 LOT 에서 뺀 불량 LOT 은 필요할 때 따로 뽑는다(사용자 결정 2026-12-25 · 판정 때 저절로 뽑지는 않는다 2026-12-26).
  */
 const ISSUABLE_PRODUCTION_LOT_STATUS: readonly string[] = [
   "INSPECTION_PENDING",

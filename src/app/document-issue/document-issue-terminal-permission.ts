@@ -73,7 +73,7 @@ async function inWarehouse(tx: Prisma.TransactionClient, warehouseId: bigint | n
 }
 
 /** 단말이 라벨 공정을 하나라도 가졌나. */
-export async function terminalPrintsLabels(tx: Pick<Prisma.TransactionClient, 'terminal_process'>, terminalId: bigint): Promise<boolean> {
+async function terminalPrintsLabels(tx: Pick<Prisma.TransactionClient, 'terminal_process'>, terminalId: bigint): Promise<boolean> {
   return (await tx.terminal_process.count({ where: { terminal_id: terminalId, can_print_label: true } })) > 0;
 }
 

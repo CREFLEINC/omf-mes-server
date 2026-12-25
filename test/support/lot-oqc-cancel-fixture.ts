@@ -20,10 +20,7 @@ export async function lotOqcCancelFixture() {
   const prisma = app.get(PrismaService);
   const f = new ShipmentSimplifiedFixture(app, prisma);
   await f.setup();
-  const oqc = await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
-  // 불량을 빼는 단말은 라벨을 뽑을 수 있어야 한다 — LOT 을 만든 공정이 아니라 OQC 공정에 붙인다.
-  const key = { terminal_id: f.pop.terminalId, process_id: oqc };
-  await prisma.terminal_process.upsert({ where: { terminal_id_process_id: key }, create: { ...key, can_print_label: true }, update: { can_print_label: true } });
+  await ensureSystemProcess(prisma, f.ids.plant, 'OQC');
   await prisma.inspection_plan.create({ data: {
     inspection_plan_code: `${f.run}-CAN`, inspection_plan_name: '판정취소', inspection_type_code: 'OQC', item_id: f.ids.itemA,
     inspection_plan_version: { create: { plan_version: 1, sampling_method_code: 'FULL', status_code: 'CONFIRMED', effective_from: new Date('2026-01-01T00:00:00.000Z') } },
