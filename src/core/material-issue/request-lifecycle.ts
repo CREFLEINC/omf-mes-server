@@ -189,16 +189,16 @@ export function requestTransition(documentState: DocumentStateService, action: s
   return documentState.assertTransition(REQUEST_STATUS, action, from, HttpStatus.CONFLICT).to;
 }
 
-/**
- * 이력 한 줄 — `audit.audit_event`(target MATERIAL_ISSUE_REQUEST). 감사 유형 코드는 시스템 소유 5값이라 CREATE·UPDATE 만
- * 쓰고, 사건은 `after_value.eventCode`, 내용은 `after_value.detail` 에 둔다. 한 저장이 여러 칸을 바꾸면 칸마다 한 줄이다.
- */
 /** PDA 에서 한 일의 주체 — 계정이 없어 작업자와 단말로 남긴다(`performed_by` 는 계정만 가리킨다). */
 export interface RequestAuditWorker {
   workerId: bigint;
   terminalId: bigint;
 }
 
+/**
+ * 이력 한 줄 — `audit.audit_event`(target MATERIAL_ISSUE_REQUEST). 감사 유형 코드는 시스템 소유 5값이라 CREATE·UPDATE 만
+ * 쓰고, 사건은 `after_value.eventCode`, 내용은 `after_value.detail` 에 둔다. 한 저장이 여러 칸을 바꾸면 칸마다 한 줄이다.
+ */
 export async function recordRequestAudit(
   tx: Prisma.TransactionClient,
   entry: { requestId: bigint; action: RequestAction; actorId: number | null; worker?: RequestAuditWorker; detail?: RequestEventDetail; at?: Date },
