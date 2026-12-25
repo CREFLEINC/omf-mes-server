@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+
 import { PrismaService } from '../../prisma/prisma.service';
 import { TRANSFER_ARRIVAL_TARGET, bundleLotWhere } from './inspection-request-lots';
 import { judgedResultsOf } from './iqc-inbound-lot-result';
@@ -72,10 +74,23 @@ export async function transferArrivalRequestDetail(
   row: Row & { status_code: string; confirmed_at: Date | null; confirmed_by?: bigint | null },
 ): Promise<TransferArrivalDetailView | undefined> {
   if (row.target_type_code !== TRANSFER_ARRIVAL_TARGET) return undefined;
-  const lots = await prisma.lot.findMany({ where: bundleLotWhere(row) ?? { lot_id: -1n }, orderBy: { lot_no: 'asc' }, select: LOT_VIEW_SELECT });
+  const [lots, arrived] = await Promise.all([
+    prisma.lot.findMany({ where: bundleLotWhere(row) ?? { lot_id: -1n }, orderBy: { lot_no: 'asc' }, select: LOT_VIEW_SELECT }),
+    prisma.stock_transfer_line.groupBy({ by: ['lot_id'], where: { stock_transfer_id: row.stock_transfer_id ?? -1n }, _sum: { received_qty: true } }),
+  ]);
+  const arrivedQty = new Map(arrived.map((line) => [line.lot_id, line._sum.received_qty]));
   return {
-    // 도착 검사 뒤에는 입고 전표가 없다 — 재고는 도착 확정 때 이미 창고에 들어왔다.
-    lots: lots.map((lot) => requestLotView(lot, false)),
+    lots: lots.map((lot) => arrivedLotView(lot, arrivedQty.get(lot.lot_id) ?? null)),
     ...(await bundleResultDetail(prisma, row, lots)),
   };
+}
+
+/**
+ * 도착 검사의 LOT 한 줄 — 수량은 LOT 의 처음 수량이 아니라 «이 이동으로 도착한 수량»이다(쓰다 남은 LOT 도 넘어온다).
+ * 처음 포장(봉지 수 × 봉지당 수량)은 처음 수량을 말하므로, 도착한 수량이 그와 다르면 내지 않는다.
+ * 도착 검사 뒤에는 입고 전표가 없다 — 재고는 도착 확정 때 이미 창고에 들어왔다.
+ */
+function arrivedLotView(lot: Prisma.lotGetPayload<{ select: typeof LOT_VIEW_SELECT }>, arrived: Prisma.Decimal | null): InspectionRequestLotView {
+  const view = requestLotView(lot, false);
+  return arrived === null || arrived.eq(lot.initial_qty) ? view : { ...view, lotQty: Number(arrived), package: null };
 }
