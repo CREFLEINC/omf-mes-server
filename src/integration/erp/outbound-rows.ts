@@ -121,6 +121,22 @@ export class OutboundRows {
     return rows.map(reservedRow);
   }
 
+  /**
+   * 그 메시지(키)들이 넣은 생성 행(A) 중 `messageId` 가 취소할 것 — 아직 취소 행이 없거나 이 메시지가 취소한 것이다.
+   * 자기가 취소한 것도 세어야 ERP 가 거절한 묶음을 다시 만들 때 처음과 같은 행이 나온다(`rewriteRejected`).
+   */
+  async cancellableBy(messageId: bigint, messageKeys: readonly string[]): Promise<ReservedRow[]> {
+    const rows = await this.prisma.erp_outbound_row.findMany({
+      where: {
+        integration_message: { message_key: { in: [...messageKeys] } },
+        create_type_code: CREATE,
+        other_erp_outbound_row: { every: { integration_message_id: messageId } },
+      },
+      orderBy: { erp_outbound_row_id: 'asc' },
+    });
+    return rows.map(reservedRow);
+  }
+
   /** 그 메시지에 이미 적은 행. 없으면 []. */
   async of(messageId: bigint): Promise<ReservedRow[]> {
     const rows = await this.prisma.erp_outbound_row.findMany({
