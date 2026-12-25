@@ -14,9 +14,11 @@ export interface GoodsIssueSummary {
   returnPlanCode: string | null;
   /** 공급사 반품만 — 교환품으로 다시 들어온 수량(입하 LOT 의 교환품 표시 합). */
   replacedQty: number;
+  /** 등록해 둔 출고를 확정한 사람 — PDA 면 작업자, 관리웹이면 사용자. */
+  postedByName: string | null;
 }
 
-type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement'>;
+type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker'>;
 
 /** 출고 전표 여럿의 요약을 한 번에 — 목록이 줄마다 lines 를 다시 부르지 않게 한다. */
 export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]): Promise<(row: GoodsIssueRow) => GoodsIssueSummary> {
@@ -54,6 +56,15 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     }),
   ]);
   const planOf = new Map(decisions.map((decision) => [decision.disposition_decision_id, decision.return_plan_code]));
+  // 등록과 함께 확정한 출고(대부분)는 확정한 사람 칸이 비어 아래 두 조회를 하지 않는다.
+  const userIds = rows.flatMap((row) => (row.posted_by == null ? [] : [row.posted_by]));
+  const workerIds = rows.flatMap((row) => (row.posted_worker_id == null ? [] : [row.posted_worker_id]));
+  const [users, workers] = await Promise.all([
+    userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: [...new Set(userIds)] } }, select: { app_user_id: true, user_name: true } }),
+    workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: [...new Set(workerIds)] } }, select: { worker_id: true, worker_name: true } }),
+  ]);
+  const userNameOf = new Map(users.map((user) => [user.app_user_id, user.user_name]));
+  const workerNameOf = new Map(workers.map((worker) => [worker.worker_id, worker.worker_name]));
   const replacedOf = new Map(replaced.map((row) => [row.goods_issue_id, Number(row._sum.replaced_qty ?? 0)]));
 
   const warehouseOf = new Map(locations.map((location) => [location.location_id, location.warehouse]));
@@ -78,6 +89,8 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
       workOrderNo: request?.work_order?.work_order_no ?? null,
       returnPlanCode: row.source_document_type_code === 'DISPOSITION_DECISION' ? planOf.get(row.source_document_id) ?? null : null,
       replacedQty: replacedOf.get(row.goods_issue_id) ?? 0,
+      postedByName: (row.posted_worker_id == null ? undefined : workerNameOf.get(row.posted_worker_id))
+        ?? (row.posted_by == null ? undefined : userNameOf.get(row.posted_by)) ?? null,
     };
   };
 }
