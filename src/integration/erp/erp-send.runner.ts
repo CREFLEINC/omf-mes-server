@@ -1,10 +1,10 @@
 import { Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
+import { IF_SHIPMENT_PGI, OUTBOX_DIRECTION } from '../../core/outbox/outbox.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MESSAGE_STATUS } from '../message/integration-message.service';
-import { DAY_CLAIM_ORDER, dayClaimable } from './day/day-claim';
+import { DAY_CLAIM_ORDER, dayClaimable, shipmentClaimable } from './day/day-claim';
 import { DayCollector } from './day/day-collector';
 import { DAY_DOCUMENT_TARGET, dayDocumentRows } from './day/day-document';
 import { WAITS_FOR_LINKED_ORDER } from './linked-order-wait';
@@ -52,7 +52,7 @@ class LeaseLost extends Error {}
  * 골격은 Zalo 발송 러너와 같다: `setTimeout` 연쇄, 리스로 한 쪽만, `SKIP LOCKED` 로 잡고 건마다 리스 연장.
  *
  * 한 건 = 바꾸기(바꾸개) → 키 적기(예약) → 넣기(한 트랜잭션) → 처리중·`sent_at`. 회차 끝에 ERP 회신을 읽어 완료·실패를 적는다.
- * 하루 묶음으로 보내는 인터페이스(`days`)는 낱개를 잡지 않고, 하루가 닫힌 뒤 합친 전표를 보낸다(사용자 결정 2026-12-25).
+ * 하루 묶음으로 보내는 인터페이스(`days`)는 낱개를 잡지 않고, 하루가 닫힌 뒤 합친 전표를 보낸다(사용자 결정 2026-12-25). 출하는 그 뒤다.
  * 공장이나 송신 항목의 보내기가 꺼져 있으면 예약하기 전에 멈춰 대기로 둔다(사용자 결정 2026-12-17).
  * ⛔ PG 트랜잭션 안에서 중계 DB 를 부르지 않는다 — 중계 표의 마지막 번호는 예약 «전에» 읽는다.
  */
@@ -122,11 +122,12 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     if (!(await this.lease.acquire().catch(() => false))) return;
     this.leaseExtendedAt = Date.now();
     await this.catchUpOnce();
-    await this.closeDaysQuietly(now);
+    const collected = await this.closeDaysQuietly(now);
     await this.releaseOrphans(now);
     try {
       // 중계 DB 에 못 닿았으면 회신도 못 읽는다 — 다음 회차에 둘 다 다시 한다.
-      if (await this.sendPending(now)) {
+      const shipments = this.days === undefined ? Prisma.sql`TRUE` : await shipmentClaimable(this.prisma, now, collected);
+      if (await this.sendPending(now, shipments)) {
         await this.keepGoing([]);
         const read = await this.replies.read().catch((error: unknown) => {
           if (!relayUnreachable(error)) throw error;
@@ -158,24 +159,26 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     }
   }
 
-  /** 하루 합산 묶기가 실패해도 보내기는 그대로 한다 — 그 공장은 다음 회차에 다시 묶는다. */
-  private async closeDaysQuietly(now: Date): Promise<void> {
+  /** 하루 합산 묶기가 실패해도 보내기는 그대로 한다 — 그 공장은 다음 회차에 다시 묶는다. 묶었으면 true. */
+  private async closeDaysQuietly(now: Date): Promise<boolean> {
     try {
       const made = await this.closeDays(now);
       if (made > 0) this.logger.log(`ERP 이동 하루 합산 ${made}장을 만들었다`);
       const documents = await this.days?.collect(now, () => this.keepGoing([]));
       if (documents !== undefined && documents > 0) this.logger.log(`ERP 하루 묶음 ${documents}장을 만들었다`);
+      return true;
     } catch (error) {
       this.logger.warn(`ERP 하루 묶기 실패(다음 회차에 다시 한다) — ${messageOf(error)}`);
+      return false;
     }
   }
 
   /** 대기 메시지를 묶음씩 보낸다. 중계 DB 에 못 닿았으면 false. */
-  private async sendPending(now: Date): Promise<boolean> {
+  private async sendPending(now: Date, shipments: Prisma.Sql): Promise<boolean> {
     for (;;) {
       // 묶음마다 다시 읽는다 — 회차 도중에 꺼도 남은 묶음부터 멈춘다.
       const off = await sendSwitchedOff(this.prisma);
-      const claimed = await this.claim(now, off);
+      const claimed = await this.claim(now, off, shipments);
       for (const [index, message] of claimed.entries()) {
         await this.keepGoing(claimed.slice(index));
         if (!(await this.send(message, now, off))) {
@@ -310,7 +313,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   /** 보낼 차례인 대기 메시지를 잡는다 — 바꾸개가 있고 송신 항목이 켜진 인터페이스만. `SKIP LOCKED` 에 리스가 한 겹 더 막는다. */
-  private async claim(now: Date, off: SendSwitchedOff): Promise<Claimed[]> {
+  private async claim(now: Date, off: SendSwitchedOff, shipments: Prisma.Sql): Promise<Claimed[]> {
     const rows = await this.prisma.$queryRaw<
       {
         integration_message_id: bigint;
@@ -340,6 +343,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
                    WHERE d.erp_move_day_id = im.target_id
                      AND p.status_code <> ${MESSAGE_STATUS.DONE} AND p.sent_at IS NULL))
             AND ${dayClaimable(this.days?.interfaceCodes ?? [], now)}
+            AND ${shipments}
             -- 취소를 상신했거나 승인됐지만 아직 실행하지 않은 출하는 보내지 않고 기다린다(피처 010 FR-024 · 송신 전 취소).
             AND NOT (im.target_type_code = 'SHIPMENT' AND EXISTS (
                   SELECT 1 FROM app.approval_request a
@@ -351,8 +355,9 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
           LIMIT ${BATCH_SIZE}
           FOR UPDATE SKIP LOCKED)
       RETURNING m.integration_message_id, m.interface_code, m.target_type_code, m.target_id, m.payload, m.retry_count`;
+    const isShipment = (row: { interface_code: string }): number => Number(row.interface_code === IF_SHIPMENT_PGI);
     return rows
-      .sort((a, b) => (a.integration_message_id < b.integration_message_id ? -1 : 1))
+      .sort((a, b) => isShipment(a) - isShipment(b) || (a.integration_message_id < b.integration_message_id ? -1 : 1))
       .map((row) => ({
         id: row.integration_message_id,
         interfaceCode: row.interface_code,

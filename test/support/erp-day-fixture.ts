@@ -147,8 +147,9 @@ export class ErpDayFixture {
     return new DayCollector(this.prisma, this.outbox, builders);
   }
 
-  runner(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)]): ErpSendRunner {
-    return new ErpSendRunner(true, this.prisma, this.lease, this.relay as never, builders, RCV_TABLES, async () => 0, undefined, this.collector(builders));
+  /** `alone` 은 묶지 않고 낱개로 보내는 것이다. */
+  runner(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)], alone: readonly OutboundBuilder[] = []): ErpSendRunner {
+    return new ErpSendRunner(true, this.prisma, this.lease, this.relay as never, [...builders, ...alone], RCV_TABLES, async () => 0, undefined, this.collector(builders));
   }
 
   /** 이 시험 공장의 묶음을 만든 순서로 — 날짜 · 회차 · 전표 값 · 품목마다 합. */
