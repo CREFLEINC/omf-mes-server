@@ -156,12 +156,14 @@ const HISTORY_LABELS = [
   ['split', '제품 분리', '제품 분리를'],
   ['received', '입고', '입고를'],
   ['consumed', '다음 공정 투입', '다음 공정 투입을'],
+  ['oqcGiven', '다른 LOT 을 채우는 데 사용', '제품을 받은 LOT 의 OQC 판정을'],
+  ['oqcRemoved', 'OQC 에서 불량이 분리', 'OQC 판정을'],
 ] as const;
 
 type HistoryFlags = Record<(typeof HISTORY_LABELS)[number][0], boolean>;
 
 /**
- * 수량이 바뀌는 LOT 에 이력이 있으면 400 — 정정하면 이미 일어난 일(입고·출하·제품 분리·다음 공정 투입)의 수량과 LOT 수량이
+ * 수량이 바뀌는 LOT 에 이력이 있으면 400 — 정정하면 이미 일어난 일(입고·출하·제품 분리·다음 공정 투입·OQC 불량 빼기와 채우기)의 수량과 LOT 수량이
  * 어긋난다. 그 일을 먼저 취소하라고 안내한다. 사유만·불량만 바꾸는 정정은 LOT 수량이 그대로라 여기 오지 않는다.
  */
 export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
@@ -180,7 +182,12 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
                     WHERE mc.lot_id = l.lot_id AND mc.input_qty > 0
                       AND NOT EXISTS (SELECT 1 FROM production.material_consumption cx
                                        WHERE cx.corrects_consumption_id = mc.material_consumption_id)
-                      AND ${countedConsumption('mc')}) AS consumed
+                      AND ${countedConsumption('mc')}) AS consumed,
+           EXISTS (SELECT 1 FROM quality.lot_oqc_refill f JOIN quality.lot_oqc_removal m USING (lot_oqc_removal_id)
+                     JOIN quality.inspection_result r ON r.inspection_result_id = m.inspection_result_id
+                    WHERE f.source_lot_id = l.lot_id AND r.status_code <> 'CANCELLED') AS "oqcGiven",
+           EXISTS (SELECT 1 FROM quality.lot_oqc_removal m JOIN quality.inspection_result r ON r.inspection_result_id = m.inspection_result_id
+                    WHERE m.lot_id = l.lot_id AND r.status_code <> 'CANCELLED') AS "oqcRemoved"
       FROM trace.lot l
      WHERE l.lot_id = ANY(${[...lotIds]}::bigint[])
      ORDER BY l.lot_id`;
