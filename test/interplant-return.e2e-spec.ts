@@ -7,6 +7,8 @@ import { Test } from '@nestjs/testing';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { OutboxService } from '../src/core/outbox';
+import { MoveDayCloser } from '../src/integration/erp/move-day/move-day-close';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { IqcFailFixture } from './support/iqc-fail-fixture';
 
@@ -31,6 +33,14 @@ describe('공장간 반송 (e2e)', () => {
     await fx.cleanup();
     await app.close();
   });
+
+  /** 반송 반출까지 끝낸 상태 — 돌려주는 것은 반송 전표 id 다. */
+  const returned = async (lotCount: number) => {
+    const decided = await fx.returnDecided(lotCount);
+    const sent = await fx.returnToSender(decided.decisionId, decided.arrival.lots);
+    return { ...decided, returnTransferId: (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId };
+  };
+  const DAY_MS = 86_400_000;
 
   const returnsOf = (decisionId: number) => prisma.stock_transfer.findMany({ where: { return_decision_id: BigInt(decisionId) }, include: { stock_transfer_line: true } });
 
@@ -105,6 +115,53 @@ describe('공장간 반송 (e2e)', () => {
 
       expect(again.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', message: '이미 반송한 LOT 입니다.' })]);
       expect(await returnsOf(decisionId)).toHaveLength(2);
+    });
+  });
+
+  describe('반송 도착', () => {
+    it('⭐ 반송 도착하면 LOT 이 보낸 공장 소속이 되고 수입검사 의뢰가 서지 않는다', async () => {
+      const { arrival, returnTransferId } = await returned(2);
+      const lotIds = arrival.lots.map((lot) => BigInt(lot.lotId));
+
+      const arrived = await fx.arrive(returnTransferId);
+
+      expect(arrived.body.stockTransfer).toEqual(expect.objectContaining({ statusCode: 'POSTED', transferTypeCode: 'INTERPLANT_RETURN' }));
+      // 받는 공장의 도착 검사가 이미 불합격으로 판정했다 — 돌아온 자재를 다시 검사 대기로 묶지 않는다.
+      expect(arrived.body.inspectionRequests ?? []).toEqual([]);
+      expect(await prisma.inspection_request.count({ where: { stock_transfer_id: BigInt(returnTransferId) } })).toBe(0);
+      const lots = await prisma.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { plant_id: true, status_code: true } });
+      expect(lots).toEqual(lotIds.map(() => ({ plant_id: fx.ids.plant, status_code: 'DEFECTIVE' })));
+    });
+
+    it('불량창고에 불량 · 보류 재고로 들어온다', async () => {
+      const { arrival, returnTransferId } = await returned(1);
+
+      await fx.arrive(returnTransferId);
+
+      // 받는 공장 일반 창고에서는 「정상」 잔액이었다 — 그대로 옮기면 불량창고에 쓸 수 있는 재고가 선다.
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(arrival.lots[0].lotId), on_hand_qty: { gt: 0 } } });
+      expect(balances.map((row) => [row.warehouse_id, row.quality_status_code, row.inventory_status_code, row.on_hand_qty.toNumber()]))
+        .toEqual([[fx.ids.defect, 'DEFECTIVE', 'ON_HOLD', 10]]);
+    });
+
+    it('반송은 ERP 하루 합산에 실리지 않는다', async () => {
+      const { arrival, returnTransferId } = await returned(1);
+      const mark = await fx.erpMark();
+      await fx.arrive(returnTransferId);
+
+      await new MoveDayCloser(prisma, app.get(OutboxService)).close(new Date(Date.now() + 2 * DAY_MS));
+
+      const lines = await prisma.stock_transfer_line.findMany({ where: { lot_id: BigInt(arrival.lots[0].lotId) }, include: { stock_transfer: true } });
+      const receiptLineOf = (isReturn: boolean) => lines.find((line) => (line.stock_transfer.return_decision_id !== null) === isReturn)?.receipt_transaction_line_id as bigint;
+      const sentMoves = async (lineId: bigint) => {
+        const line = await prisma.inventory_transaction_line.findFirstOrThrow({ where: { inventory_transaction_line_id: lineId } });
+        return prisma.integration_message.count({ where: { interface_code: 'IF-MAT-MOVE-SEND', target_type_code: 'INVENTORY_TRANSACTION', target_id: line.inventory_transaction_id } });
+      };
+      // 견줄 것: 처음 넘어올 때의 도착은 ERP 재고이동으로 나간다. 반송의 도착은 나가지 않는다.
+      expect(await sentMoves(receiptLineOf(false))).toBe(1);
+      expect(await sentMoves(receiptLineOf(true))).toBe(0);
+      expect(await prisma.erp_move_day_line.count({ where: { inventory_transaction_line_id: receiptLineOf(true) } })).toBe(0);
+      expect(await fx.erpRowsSince(mark)).toEqual([]);
     });
   });
 });

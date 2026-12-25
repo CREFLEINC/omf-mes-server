@@ -47,18 +47,19 @@ export class TransferArrivalIqcService {
   /**
    * 트랜잭션 «밖» — 받는 품목 가운데 검사가 필요한 것마다 의뢰 번호를 받는다. 같은 공장 이동 · 이미 도착한 이동 · 없는 이동은 빈 목록이다
    * (거절은 도착 확정이 한다). 본문의 줄이 이 전표 것이 아니면 세지 않는다.
+   * 공장간 반송도 빈 목록이다 — 받는 공장의 도착 검사가 이미 불합격으로 판정한 자재가 불량창고로 돌아오는 것이라 다시 검사하지 않는다.
    */
   async plan(stockTransferId: number, body: { businessDate: string; lines: { stockTransferLineId: number; receivedQty: number }[] }): Promise<ArrivalInspectionPlan[]> {
     const transfer = await this.prisma.stock_transfer.findUnique({
       where: { stock_transfer_id: BigInt(stockTransferId) },
       select: {
-        received_at: true,
+        received_at: true, return_decision_id: true,
         warehouse_stock_transfer_from_warehouse_idTowarehouse: { select: { plant_id: true } },
         warehouse_stock_transfer_to_warehouse_idTowarehouse: { select: { plant_id: true } },
         stock_transfer_line: { select: { stock_transfer_line_id: true, item_id: true, item: { select: { inspection_required: true } } } },
       },
     });
-    if (transfer === null || transfer.received_at !== null) return [];
+    if (transfer === null || transfer.received_at !== null || transfer.return_decision_id !== null) return [];
     const toPlantId = transfer.warehouse_stock_transfer_to_warehouse_idTowarehouse.plant_id;
     if (transfer.warehouse_stock_transfer_from_warehouse_idTowarehouse.plant_id === toPlantId) return [];
     const received = new Set(body.lines.filter((line) => line.receivedQty !== 0).map((line) => BigInt(line.stockTransferLineId)));
