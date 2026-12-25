@@ -16,7 +16,7 @@ export interface DemandWorkOrders {
   ofLines(lines: readonly RequestLineRef[]): DemandWorkOrderView[];
 }
 
-type Db = Pick<Prisma.TransactionClient, 'material_issue_request' | 'material_issue_request_line_demand' | 'work_order'>;
+type Db = Pick<Prisma.TransactionClient, 'material_issue_request' | 'material_issue_request_line_demand' | 'work_order' | 'picking_line'>;
 
 /**
  * 출고 요청 · 요청 줄이 어느 W/O 에서 쓸 자재인가(사용자 결정 2026-12-25) — 생산일이 이른 순, 취소한 W/O 는 뺀다.
@@ -63,6 +63,30 @@ export async function demandWorkOrders(db: Db, requestIds: readonly bigint[]): P
     ofRequest: (requestId) => pick(idsOf(requestId, byRequest.get(requestId))),
     ofLines: (lines) => pick(lines.flatMap((line) => idsOf(line.requestId, byLine.get(line.requestLineId)))),
   };
+}
+
+/** 출고 라벨 — 피킹 라인에서 요청 줄로 거슬러 간다. 출하 피킹이거나 요청 줄이 없으면 빈 목록. */
+export async function demandWorkOrdersByPickingLine(
+  db: Db,
+  pickingLineIds: readonly bigint[],
+): Promise<(pickingLineIds: readonly bigint[]) => DemandWorkOrderView[]> {
+  const ids = [...new Set(pickingLineIds)];
+  const lines = ids.length === 0 ? [] : await db.picking_line.findMany({
+    where: { picking_line_id: { in: ids } },
+    select: {
+      picking_line_id: true, material_issue_request_line_id: true,
+      material_issue_request_line: { select: { material_issue_request_id: true } },
+    },
+  });
+  const refOf = new Map<bigint, RequestLineRef>();
+  for (const line of lines) {
+    if (line.material_issue_request_line_id === null || line.material_issue_request_line === null) continue;
+    refOf.set(line.picking_line_id, {
+      requestId: line.material_issue_request_line.material_issue_request_id, requestLineId: line.material_issue_request_line_id,
+    });
+  }
+  const demand = await demandWorkOrders(db, [...refOf.values()].map((ref) => ref.requestId));
+  return (wanted) => demand.ofLines(wanted.flatMap((id) => refOf.get(id) ?? []));
 }
 
 async function workOrderViews(db: Db, workOrderIds: readonly bigint[]): Promise<DemandWorkOrderView[]> {
