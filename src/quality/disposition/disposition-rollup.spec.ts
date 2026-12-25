@@ -151,8 +151,11 @@ describe('reinstatable — 재고로 되돌릴 수 있는 결정(통보 089 §4 
     expect(dispositionFollowUp('CONCESSION', dec('6'), []).reinstatable).toBe(false);
   });
 
-  it('⛔ SCRAP 은 계약이 명시로 뺐고 REWORK 는 「끝난 재작업」을 오늘 셀 수 없어 둘 다 거짓이다', () => {
+  it('⛔ SCRAP 은 계약이 명시로 뺐고, REWORK 는 재검 합격한 LOT 의 불량창고 재고가 있을 때만 참이다', () => {
     expect(dispositionFollowUp('SCRAP', dec('30'), [posted('30')]).reinstatable).toBe(false);
     expect(dispositionFollowUp('REWORK', dec('160'), [posted('160')]).reinstatable).toBe(false);
+    // 재작업은 재검 합격한 LOT 의 재고가 불량창고에 남았을 때만이다 — 폐기·반품은 그 재고가 있어도 아니다.
+    expect(dispositionFollowUp('REWORK', dec('160'), [], true).reinstatable).toBe(true);
+    expect(dispositionFollowUp('SCRAP', dec('30'), [], true).reinstatable).toBe(false);
   });
 });

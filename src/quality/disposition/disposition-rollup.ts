@@ -25,6 +25,7 @@ export const SCRAP = 'SCRAP';
 export const NORMAL = 'NORMAL';
 /** 공급사로 돌려보내는 처분 — 후속은 이 판정을 원천으로 하는 공급사 반품 출고다(사용자 결정 2026-12-25). */
 export const RETURN = 'RETURN';
+export const REWORK = 'REWORK';
 /** 후속이 출고 전표인 처분 — 폐기는 폐기 출고, 반품은 공급사 반품 출고. 둘 다 판정을 원천으로 걸려 판정 축으로 센다. */
 export const ISSUE_FOLLOW_UP_TYPES: readonly string[] = [SCRAP, RETURN];
 /** 특채 적용이 남기는 처분 — 불량창고 재고를 재고 재등록(W-04-11)으로 되돌린다(omf-all-around#207). */
@@ -125,8 +126,11 @@ export function dispositionFollowUp(
   dispositionTypeCode: string,
   decisionQty: Prisma.Decimal,
   issueLines: FollowUpIssueLine[],
-  /** 특채 LOT 에 불량창고 재고가 남았는가 — 없으면 재등록할 것이 없다(입고 전 특채 · 이미 옮김 · #207). */
-  concessionDefectStock = false,
+  /**
+   * 특채 LOT, 또는 재검사에 합격한 재작업 LOT 에 불량창고 재고가 남았는가 — 없으면 재등록할 것이 없다
+   * (입고 전 특채·재작업 · 이미 옮김 · 재검 합격 전 · #207).
+   */
+  defectStockToReinstate = false,
 ): DispositionFollowUp {
   const byIssue = ISSUE_FOLLOW_UP_TYPES.includes(dispositionTypeCode);
   const followUpQty = byIssue ? postedQty(issueLines) : ZERO;
@@ -138,14 +142,11 @@ export function dispositionFollowUp(
     // 이라는 «데이터» 축이 «아니다». 참으로 두면 `W-04-11` 이 재등록 끝난 LOT 을 계속 집어 계약이
     // 경고한 「같은 건을 두 번 처리한다」가 난다. 그 화면의 진입 축은 `reinstatable` 이다. // 결정 — 통보 089
     followUpPending: byIssue && followUpStatusCode !== 'COMPLETED',
-    // ⭐ 계약은 「정상이거나, 재작업이고 그 재작업이 «끝난» 것」이라 적었으나 **뒤 갈래는 오늘
-    // 언제나 거짓**이다 — 재작업 후속(`production_result`)에 결정 축이 없어 REWORK 는 위에서 늘
-    // `NOT_STARTED` 로 굳는다. 닿을 수 없는 절은 되돌려도 안 깨져(R-15) `NORMAL` 하나로 접었다.
-    // ⛔ 되살리는 것은 I-23 이 «아니라» `production_result`·`work_order` 에 결정 축 칸이 서는 날이다
-    // (089 §4 ⓑ · §11 ④). 계약도 거절 쪽에서 같은 두 갈래를 적었다 —
-    // `StockReinstatementConflictResponse.DISPOSITION_NOT_REINSTATABLE` = 「폐기이거나 판정 대기」. // 결정 — 통보 089
-    // ⭐ 특채(#207)는 불량창고 재고가 남았을 때만 참이다 — 그 재고를 정상 창고로 옮기는 길이 재고 재등록뿐이고,
-    //    입고 전에 특채된 LOT 은 입고가 바로 정상 창고로 넣는다.
-    reinstatable: dispositionTypeCode === NORMAL || (dispositionTypeCode === CONCESSION && concessionDefectStock),
+    // ⭐ 계약 「정상이거나, 재작업이고 그 재작업이 «끝난» 것」 — 재작업이 끝났다는 것은 재검사에 합격해 LOT 이
+    //    정상이 됐다는 뜻이다(사용자 결정 2026-12-25). 재작업 후속(`production_result`)에는 결정 축이 없어 LOT 으로 본다.
+    // ⭐ 특채(#207)와 재작업은 불량창고 재고가 남았을 때만 참이다 — 그 재고를 정상 창고로 옮기는 길이 재고 재등록뿐이고,
+    //    입고 전에 특채·재작업된 LOT 은 입고가 바로 정상 창고로 넣는다.
+    reinstatable: dispositionTypeCode === NORMAL
+      || ((dispositionTypeCode === CONCESSION || dispositionTypeCode === REWORK) && defectStockToReinstate),
   };
 }

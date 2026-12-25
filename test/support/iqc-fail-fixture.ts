@@ -122,13 +122,14 @@ export class IqcFailFixture {
     return { requestId: closed.iqcRequestId, inboundLotId: inboundLot.inboundLotId, lots, supplierId, orderLineId: line.purchase_order_line_id };
   }
 
-  /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. */
-  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED'): Promise<void> {
+  /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. `again` 이면 앞 결과를 덮는 재검사다(재작업 뒤). */
+  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED', again = false): Promise<void> {
     const qty = inbound.lots.length * 10;
     const accepted = verdict === 'ACCEPTED';
     await this.session(this.http.post('/api/quality/inspection-results')).send({
       inspectionRequestId: inbound.requestId, heldQty: 0, uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
       inspectedQty: qty, acceptedQty: accepted ? qty : 0, rejectedQty: accepted ? 0 : qty, overallJudgmentCode: verdict, matchedLotIds: inbound.lots.map((lot) => lot.lotId),
+      ...(again ? { reinspectionReasonCode: 'REWORKED' } : {}),
     }).expect(201);
     const { version_no: versionNo } = await this.prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId) } });
     await this.session(this.http.post(`/api/quality/inspection-requests/${String(inbound.requestId)}:confirm`)).send({ versionNo }).expect(200);
@@ -180,6 +181,15 @@ export class IqcFailFixture {
         ? { sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: source.decisionId }
         : { sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: source.goodsReceiptId }),
     }, lines, status);
+  }
+
+  /** 재고 재등록 — 불량창고 재고를 일반 창고로. 보류는 고르지 않는다(특채·재작업). */
+  async reinstate(lotId: number, dispositionDecisionId: number, qty: number, status = 201): Promise<request.Response> {
+    const lot = await this.prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } });
+    return this.session(this.http.post('/api/logistics/stock-reinstatements')).send({
+      dispositionDecisionId, lot: { lotId, versionNo: lot.version_no }, toWarehouseId: Number(this.ids.normal), toLocationId: Number(this.ids.normalLocation),
+      qty, uomId: Number(this.ids.ea), businessDate: this.day, occurredAt: this.at,
+    }).expect(status);
   }
 
   async inboundLotDetail(inboundLotId: number): Promise<Body> {

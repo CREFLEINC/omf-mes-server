@@ -4,7 +4,7 @@ import { dispositionCountQuery, dispositionRowsQuery } from './disposition-query
 describe('disposition pending (omf-all-around#375)', () => {
   it('measures the reinstate remainder against the decision qty for NORMAL and the applied concession qty for CONCESSION', () => {
     const sql = reinstateRemainingSql('d');
-    expect(sql).toContain("WHEN d.disposition_type_code = 'NORMAL' THEN d.decision_qty");
+    expect(sql).toContain("WHEN d.disposition_type_code IN ('NORMAL', 'REWORK') THEN d.decision_qty");
     expect(sql).toContain("c.status_code = 'APPROVED'");
     expect(sql).toContain('sum(tl.received_qty)');
     expect(sql).toContain('t.disposition_decision_id = d.disposition_decision_id');
@@ -19,6 +19,8 @@ describe('disposition pending (omf-all-around#375)', () => {
   it('treats NORMAL/CONCESSION by remainder and SCRAP/RETURN by live request, and nothing else', () => {
     const sql = actionPendingSql('d');
     expect(sql).toContain("d.disposition_type_code IN ('NORMAL', 'CONCESSION')");
+    expect(sql).toContain("d.disposition_type_code = 'REWORK' AND EXISTS");
+    expect(sql).toContain("rl.status_code = 'NORMAL'");
     expect(sql).toContain("d.disposition_type_code IN ('SCRAP', 'RETURN') AND NOT EXISTS");
   });
 
