@@ -152,7 +152,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
       });
     }
     expect(rowOf(listing, 'SF0').availableQty).toBe(5);
-    expect(listing.counts).toEqual({ all: 8, none: 1, short: 1, enough: 4, notRequired: 2 });
+    expect(listing.counts).toEqual({ all: 8, none: 1, short: 1, enough: 4, notRequired: 2, requestShort: 0, incoming: 0 });
 
     const only = await list('productionQty=10&status=NOT_REQUIRED');
     expect(codes(only)).toEqual(['SF0', 'Z0'].map(code));

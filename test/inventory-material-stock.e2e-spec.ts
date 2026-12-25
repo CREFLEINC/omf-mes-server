@@ -213,11 +213,11 @@ describe('자재별 재고 목록 (e2e)', () => {
     const none = await list(`plantId=${plantA}&status=NONE`);
     expect(codes(none)).toEqual(['KG', 'W', 'Y'].map(code));
     expect(none.page.total).toBe(3);
-    expect(none.counts).toEqual({ all: 5, none: 3, short: 0, enough: 2, notRequired: 0 });
+    expect(none.counts).toEqual({ all: 5, none: 3, short: 0, enough: 2, notRequired: 0, requestShort: 0, incoming: 3 });
 
     const searched = await list(`plantId=${plantA}&q=spec-77`);
     expect(codes(searched)).toEqual([code('SF')]);
-    expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0 });
+    expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0, requestShort: 0, incoming: 0 });
   });
 
   describe('창고 POP 단말 — 재고 조회(P-06-02 · omf-mes-client#2758 · 사용자 결정 2026-12-25)', () => {
@@ -251,6 +251,100 @@ describe('자재별 재고 목록 (e2e)', () => {
       await asTerminal('POP-WH', `plantId=${plantA}&warehouseId=${matB.warehouseId}`).expect(401);
       await asTerminal('POP-LINE', `plantId=${plantA}`).expect(401);
       await asTerminal('PDA', `plantId=${plantA}`).expect(401);
+    });
+  });
+
+  describe('출고 요청에서 아직 집지 않은 양(omf-mes-client#2758 · 사용자 결정 2026-12-25)', () => {
+    let lineX: bigint;
+    const inMat = (): string => `plantId=${plantA}&warehouseId=${mat.warehouseId}`;
+    const unpicked = async (query: string, key: string): Promise<unknown> => rowOf(await list(query), key).unpickedRequestQty;
+
+    /** 재고 보충 요청 한 건(W/O 없음) — 줄 하나. */
+    const requested = async (key: string, from: Place, qty: number, as: { status?: string; closed?: boolean } = {}): Promise<bigint> => {
+      const created = await prisma.material_issue_request.create({
+        data: {
+          issue_request_no: code(`MIR${++seq}`), request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', status_code: as.status ?? 'REGISTERED',
+          source_warehouse_id: from.warehouseId, destination_location_id: (from === mat ? prod : mat).locationId, closed_at: as.closed === true ? new Date() : null,
+          material_issue_request_line: { create: [{ line_no: 1, item_id: item[key], requested_qty: qty, uom_id: fx.ids.uom }] },
+        },
+        include: { material_issue_request_line: true },
+      });
+      return created.material_issue_request_line[0].material_issue_request_line_id;
+    };
+
+    const picked = async (requestLineId: bigint, key: string, qty: number): Promise<bigint> => {
+      const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: mat.warehouseId, item_id: item[key], lot_id: { not: null } } });
+      const order = await prisma.picking_order.create({
+        data: {
+          picking_order_no: code(`PK${++seq}`), picking_type_code: 'MATERIAL', source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: 1,
+          warehouse_id: mat.warehouseId, status_code: 'REGISTERED',
+          picking_line: { create: [{
+            line_no: 1, item_id: item[key], lot_id: balance.lot_id as bigint, location_id: mat.locationId, planned_qty: qty, picked_qty: qty,
+            uom_id: fx.ids.uom, status_code: 'PICKED', material_issue_request_line_id: requestLineId,
+          }] },
+        },
+      });
+      return order.picking_order_id;
+    };
+
+    beforeAll(async () => {
+      lineX = await requested('X', mat, 8);
+      await requested('X', prod, 40);
+      await requested('X', matB, 500);
+      // 재고가 한 번도 없던 자재의 대기 요청 — 집을 것이 없어 피킹 줄이 안 만들어진다.
+      await requested('Y', mat, 12, { status: 'WAITING' });
+      await requested('KG', mat, 100, { status: 'CANCELLED' });
+      await requested('KG', mat, 200, { closed: true });
+    });
+
+    afterAll(async () => {
+      await prisma.material_issue_request_line.deleteMany({ where: { material_issue_request: { issue_request_no: { startsWith: PREFIX } } } });
+      await prisma.material_issue_request.deleteMany({ where: { issue_request_no: { startsWith: PREFIX } } });
+    });
+
+    it('요청에서 집지 않은 양이 품목 줄에 실리고 집으면 그만큼 준다', async () => {
+      expect(await unpicked(inMat(), 'X')).toBe(8);
+      const order = await picked(lineX, 'X', 3);
+      try {
+        expect(await unpicked(inMat(), 'X')).toBe(5);
+        // 취소한 피킹 지시서가 집은 양은 되돌아온다.
+        await prisma.picking_order.update({ where: { picking_order_id: order }, data: { status_code: 'CANCELLED' } });
+        expect(await unpicked(inMat(), 'X')).toBe(8);
+      } finally {
+        await prisma.picking_line.deleteMany({ where: { picking_order_id: order } });
+        await prisma.picking_order.delete({ where: { picking_order_id: order } });
+      }
+    });
+
+    it('재고가 없어 피킹 줄이 안 만들어진 대기 요청의 수량도 들어간다', async () => {
+      expect(rowOf(await list(inMat()), 'Y')).toMatchObject({ onHandQty: 0, availableQty: 0, unpickedRequestQty: 12 });
+    });
+
+    it('취소 · 마감된 요청과 다른 창고에서 나가는 요청은 들어가지 않는다', async () => {
+      expect(await unpicked(inMat(), 'KG')).toBe(0);
+      expect(await unpicked(`plantId=${plantA}&warehouseId=${prod.warehouseId}`, 'X')).toBe(40);
+    });
+
+    it('창고를 안 주면 공장 전체 합이다 — 다른 공장에서 나가는 요청은 들어가지 않는다', async () => {
+      expect(await unpicked(`plantId=${plantA}`, 'X')).toBe(48);
+    });
+
+    it('requestShort 는 안 집은 양이 가용보다 큰 품목 수, incoming 은 입고 예정이 있는 품목 수다 — 상태로 걸러도 그대로다', async () => {
+      // 자재 창고: X 는 가용 10 ≥ 8, Y 는 가용 0 < 12. 입고 예정은 X · KG 와 셀 수 없는 Y.
+      expect((await list(`${inMat()}&status=ENOUGH`)).counts).toMatchObject({ all: 3, requestShort: 1, incoming: 3 });
+      // 공장 전체: X 가용 17 < 48 도 든다.
+      expect((await list(`plantId=${plantA}`)).counts).toMatchObject({ all: 5, requestShort: 2, incoming: 3 });
+      expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/material-stocks')(await list(inMat()))).toBe(true);
+    });
+
+    it('재고 잔액의 품목 줄에 같은 값이 실리고 LOT 줄에는 비어 있다 — 재고 없는 줄에도 실린다', async () => {
+      const balances = async (query: string): Promise<Row[]> =>
+        (await request(app.getHttpServer()).get(`/api/inventory/balances?${inMat()}&${query}`).set('Cookie', fx.cookie).expect(200)).body.items as Row[];
+
+      expect((await balances(`itemId=${item.X}`)).map((row) => row.unpickedRequestQty)).toEqual([8]);
+      expect((await balances(`itemId=${item.X}&groupBy=LOT`)).map((row) => row.unpickedRequestQty)).toEqual([null, null, null]);
+      const blank = (await balances('includeUnstocked=true')).find((row) => row.itemCode === code('Y')) as Row;
+      expect(blank).toMatchObject({ unstocked: true, unpickedRequestQty: 12 });
     });
   });
 

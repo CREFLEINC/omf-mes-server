@@ -19,6 +19,7 @@ import {
   parseBalanceSort,
   unstockedItemConditions,
 } from './balance-query';
+import { unpickedRequestQty } from './unpicked-request';
 
 /**
  * 재고 잔액 — 원장의 «지금». 화면은 `W-01-07`(재고 현황)·`M-01-04`(현장 조회)가 쓴다.
@@ -80,6 +81,8 @@ interface BalanceView {
   /** `groupBy=LOT` 줄에만 — 입하 LOT 이 없는 LOT(생산 등)·LOT 무관 재고는 null. */
   inboundLotId?: number | null;
   inboundLotNo?: string | null;
+  /** 출고 요청에서 아직 집지 않은 양 — 품목 줄(`groupBy=ITEM`)에만 세고 나머지는 null 이다. */
+  unpickedRequestQty: number | null;
   /** 재고 없는 줄(`includeUnstocked`)에만 싣는다. */
   unstocked?: true;
 }
@@ -152,6 +155,12 @@ export class InventoryBalanceService {
     items.push(...unstocked);
     items.sort(sorter(sort));
 
+    const shown = items.slice(page.skip, page.skip + page.take);
+    // 쪽에 실리는 품목만 센다 — 이 값은 정렬 · 요약에 쓰지 않는다.
+    const unpicked = groupBy === 'ITEM' && shown.length > 0
+      ? await unpickedRequestQty(this.prisma, { plantId: filters.plantId, warehouseId: filters.warehouseId, itemIds: [...new Set(shown.map((row) => BigInt(row.itemId)))] })
+      : null;
+
     const s = summaryRows[0] ?? {};
     return {
       summary: {
@@ -164,7 +173,10 @@ export class InventoryBalanceService {
         // 「서버 집계 기준 시각 — 브라우저 수신 시각이 아니다」(계약 · 공유계약 L-5).
         asOf: new Date().toISOString(),
       },
-      items: items.slice(page.skip, page.skip + page.take).map(stripSortOnly),
+      items: shown.map((row) => ({
+        ...stripSortOnly(row),
+        unpickedRequestQty: unpicked === null ? null : (unpicked.get(BigInt(row.itemId))?.toNumber() ?? 0),
+      })),
       page: { page: page.page, size: page.size, total: items.length },
       expiryUnknownCount: int(s.expiry_unknown_count),
     };
@@ -351,6 +363,7 @@ function view(row: RawRow, groupBy: GroupBy): SortableRow {
     locationName: text(row.location_name),
     locationAliasName: text(row.location_alias_name),
     ...(groupBy === 'LOT' ? { inboundLotId: id(row.inbound_lot_id), inboundLotNo: text(row.inbound_lot_no) } : {}),
+    unpickedRequestQty: null,
     // 계약에 없는 칸이라 응답에 싣지 않고 정렬에만 쓴다.
     manufacturedAt: row.manufactured_at instanceof Date ? row.manufactured_at.toISOString() : null,
   };
