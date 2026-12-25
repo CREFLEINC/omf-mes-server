@@ -70,7 +70,7 @@ export class MaterialStockService {
     const rows = items.map((item) =>
       view(item, stock.get(item.item_id), openPurchase.get(item.item_id), requirement(needs?.get(item.item_id), item.item_id)),
     );
-    return listed(rows, query);
+    return listed(rows, query, needs !== null);
   }
 
   private async needs(plantId: bigint, finishedItemId: number, productionQty: number, today: string): Promise<Map<bigint, MaterialNeed>> {

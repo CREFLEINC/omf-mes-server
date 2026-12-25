@@ -44,10 +44,12 @@ export interface MaterialStockListing {
 }
 
 /**
+ * 필요량이 0 인 자재는 재고가 없어도 「재고 없음」이 아니다 — 그렇게 두면 실제로 모자란 자재가 그 밑으로 밀린다(사용자 결정 2026-12-25).
  * 재고도 없고 오는 중인 것도 없으면 「재고 없음」이다 — 보유 0 이어도 이동 중이 있으면 곧 들어올 물건이라 없음이 아니다.
  * 부족이면서 재고도 없으면 「재고 없음」이 먼저다.
  */
-export function statusOf(row: Pick<MaterialStockView, 'onHandQty' | 'inTransitQty' | 'shortageQty'>): MaterialStockStatus {
+export function statusOf(row: Pick<MaterialStockView, 'onHandQty' | 'inTransitQty' | 'requiredQty' | 'shortageQty'>): MaterialStockStatus {
+  if (row.requiredQty === 0) return 'NOT_REQUIRED';
   if (row.onHandQty === 0 && row.inTransitQty === 0) return 'NONE';
   return row.shortageQty !== null && row.shortageQty > 0 ? 'SHORT' : 'ENOUGH';
 }
@@ -67,12 +69,23 @@ type Sorter = (a: MaterialStockView, b: MaterialStockView) => number;
 
 const byCode: Sorter = (a, b) => a.itemCode.localeCompare(b.itemCode) || a.itemId - b.itemId;
 
+const URGENCY: Record<MaterialStockStatus, number> = { NONE: 0, SHORT: 1, ENOUGH: 2, NOT_REQUIRED: 3 };
+
+/** 완제품 기준의 기본 순서 — 급한 것부터. 같은 상태 안에서는 만들 수 있는 대수가 적은 자재가 먼저다. */
+const byUrgency: Sorter = (a, b) =>
+  URGENCY[a.status] - URGENCY[b.status] || compareNullsLast(a.producibleQty, b.producibleQty) || byCode(a, b);
+
+function compareNullsLast(left: number | null, right: number | null): number {
+  if (left === null || right === null) return left === right ? 0 : left === null ? 1 : -1;
+  return left - right;
+}
+
 /**
  * `sort` 는 계약 enum 이 걸러 온다. 열만 오면 품목코드는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저)이다.
  * 값이 없는 줄은 방향과 상관없이 뒤다 — 「입고 예정을 셀 수 없음」이 0 보다 앞에 서면 가장 많이 오는 자재처럼 보인다.
  */
-function sorterOf(sort: string | undefined): Sorter {
-  if (sort === undefined) return byCode;
+function sorterOf(sort: string | undefined, finished: boolean): Sorter {
+  if (sort === undefined) return finished ? byUrgency : byCode;
   const [name, direction] = sort.split(',');
   const field = name as SortField;
   const key = SORT_KEYS[field];
@@ -97,10 +110,10 @@ function matchesText(row: MaterialStockView, q: string | undefined): boolean {
  * 검색 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색만 따르고 상태 조건은 따르지 않는다(상태 탭의 숫자다).
  * 전체 생산 가능 대수는 검색 · 상태 · 쪽과 상관없이 그 완제품의 자재 «전부» 에서 가장 적은 값이다.
  */
-export function listed(rows: MaterialStockView[], query: MaterialStockListing): MaterialStockResponse {
+export function listed(rows: MaterialStockView[], query: MaterialStockListing, finished: boolean): MaterialStockResponse {
   const searched = rows.filter((row) => matchesText(row, query.q));
   const count = (status: MaterialStockStatus): number => searched.filter((row) => row.status === status).length;
-  const shown = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort));
+  const shown = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort, finished));
   const producible = rows.flatMap((row) => (row.producibleQty === null ? [] : [row.producibleQty]));
   const page = pageRequest(query);
   return {
