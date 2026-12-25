@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { pickBalances } from '../inventory-posting/reservation-qty';
+import { pickBalances, type PickMove } from '../inventory-posting/reservation-qty';
 import { PICKING_SPLIT_SOURCE } from '../lot/lot-source';
 import { PICKING_LINE_ISSUED_SQL } from './issued-out';
 
@@ -45,6 +45,8 @@ export async function releasePickedLines(
      WHERE (warehouse_id, location_id, item_id, lot_id) IN (VALUES ${Prisma.join(keys)})
      ORDER BY inventory_balance_id
        FOR UPDATE`;
+  const moves: PickMove[] = [];
+  const byLine = new Map<bigint, Prisma.Decimal>();
   for (const line of picked) {
     let left = line.picked_qty;
     for (const row of rows) {
@@ -54,7 +56,7 @@ export async function releasePickedLines(
       if (take.lte(0)) continue;
       row.picked_qty = new Prisma.Decimal(row.picked_qty).minus(take);
       left = left.minus(take);
-      await pickBalances(tx, [{
+      moves.push({
         dimension: {
           legalEntityId: row.legal_entity_id, businessUnitId: row.business_unit_id, plantId: row.plant_id, warehouseId: row.warehouse_id,
           locationId: row.location_id, itemId: row.item_id, lotId: row.lot_id, qualityStatusCode: row.quality_status_code,
@@ -63,12 +65,17 @@ export async function releasePickedLines(
         delta: take.negated(),
         inventoryReservationId: null,
         field: 'lotId',
-      }]);
+      });
     }
     if (left.gt(0) && options.lenient !== true) throw new Error(`집은 잔액 행을 찾지 못했다: 피킹 줄 ${line.picking_line_id}`);
+    byLine.set(line.picking_line_id, (byLine.get(line.picking_line_id) ?? ZERO).plus(line.picked_qty));
+  }
+  // 되돌릴 것마다 왕복하면 봉지 2,000개 빼기가 문장 6,000개다 — 잔액은 한 문장으로, 피킹 줄은 줄마다 한 번에 내린다.
+  await pickBalances(tx, moves);
+  for (const [pickingLineId, qty] of byLine) {
     await tx.picking_line.update({
-      where: { picking_line_id: line.picking_line_id },
-      data: { picked_qty: { decrement: line.picked_qty }, version_no: { increment: 1 }, updated_at: new Date() },
+      where: { picking_line_id: pickingLineId },
+      data: { picked_qty: { decrement: qty }, version_no: { increment: 1 }, updated_at: new Date() },
     });
   }
 }
