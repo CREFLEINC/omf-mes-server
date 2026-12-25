@@ -15,13 +15,16 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
-import { InterPlantReplacementService, StockTransferReplacementCandidateView } from './interplant-replacement.service';
+import {
+  InterPlantReplacementService, StockTransferReplacementCandidateView, StockTransferReplacementReplace,
+} from './interplant-replacement.service';
 import { StockTransferQuery, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail, StockTransferLineView, StockTransferView } from './stock-transfer-view';
 import { StockTransferCreate, StockTransferService } from './stock-transfer.service';
@@ -136,6 +139,17 @@ export class StockTransferController {
     @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
   ): Promise<{ items: StockTransferReplacementCandidateView[] }> {
     return { items: await this.replacements.candidates(stockTransferId) };
+  }
+
+  /** 표시만 고친다 — 재고 · 전표 상태 · ERP 는 그대로라 전표의 판 번호를 올리지 않는다. */
+  @Put(':stockTransferId/replacements')
+  @Contract('PUT /logistics/stock-transfers/{stockTransferId}/replacements')
+  async replaceReplacements(
+    @Req() request: Request,
+    @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
+    @Body() body: StockTransferReplacementReplace,
+  ): Promise<{ items: StockTransferReplacementCandidateView[] }> {
+    return { items: await this.replacements.replace(stockTransferId, body, logisticsAppUserId(request)) };
   }
 }
 

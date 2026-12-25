@@ -210,6 +210,12 @@ export class IqcFailFixture {
     return (await this.session(this.http.get(`/api/logistics/stock-transfers/${String(stockTransferId)}/replacement-candidates`)).expect(200)).body.items as Body[];
   }
 
+  /** 공장간 이동의 교환품 표시를 통째로 바꾼다 — `[반송 전표, 수량]`. */
+  async setTransferReplacements(stockTransferId: number, replacements: readonly (readonly [number, number])[], status = 200): Promise<request.Response> {
+    return this.session(this.http.put(`/api/logistics/stock-transfers/${String(stockTransferId)}/replacements`))
+      .send({ replacements: replacements.map(([returnStockTransferId, qty]) => ({ returnStockTransferId, qty })) }).expect(status);
+  }
+
   /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
   async arrive(stockTransferId: number, received?: readonly number[], status = 200): Promise<request.Response> {
     const lines = await this.prisma.stock_transfer_line.findMany({ where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { line_no: 'asc' } });

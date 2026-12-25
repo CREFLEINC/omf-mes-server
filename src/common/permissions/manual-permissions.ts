@@ -649,8 +649,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 등록을 요구한다(미등록이면 500 · 선례 `PUT /logistics/goods-issues/{id}/lines`). 소유자를
   // 이동 문서의 유일한 화면으로 둔다(결정 — 통보 123).
   'PUT /logistics/stock-transfers/{stockTransferId}/lines': ['M-01-10'],
-  // 「지난번 반송의 교환품」 표시(사용자 결정 2026-12-25) — 이동을 보는 권한(M-01-10)과 그 반송의 반품 처분을 내는 화면(W-01-01 · W-03-10)이 본다.
+  // 「지난번 반송의 교환품」 표시(사용자 결정 2026-12-25) — 이동을 보는 권한(M-01-10)과 그 반송의 반품 처분을 내는 화면(W-01-01 · W-03-10)이 고친다.
   'GET /logistics/stock-transfers/{stockTransferId}/replacement-candidates': ['M-01-10', 'W-01-01', 'W-03-10'],
+  'PUT /logistics/stock-transfers/{stockTransferId}/replacements': ['M-01-10', 'W-01-01', 'W-03-10'],
 
   // `W-03-10` 처분 판정 처리 — ⭐ 도출 원천이 화면보다 «낡아» 한 줄도 안 도출된 자리다(그 화면은
   // DR-008 확정 3-A 로 2026-08-13 «신설»됐다). 그 결과 판정 저장이 `P-02-13`(POP · PQC) 하나만
