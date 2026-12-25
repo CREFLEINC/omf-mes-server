@@ -4,7 +4,7 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { workDateAfter } from '../../core/calendar/issue-work-date';
 import { availableQty, freeQty, lockPairs, pairKey } from '../../core/material-issue/planned-stock';
 import { ReplenishmentLine } from '../../core/material-issue/replenishment-create';
-import { plannedDemand } from '../../core/material-issue/replenishment-demand';
+import { demandTotal, plannedDemand, uncoveredWorkOrders } from '../../core/material-issue/replenishment-demand';
 import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
 import { RunLineResult, decide } from './replenishment-plan';
 
@@ -82,7 +82,7 @@ export async function decideItems(tx: Prisma.TransactionClient, warehouseId: big
       where: { warehouse_id: warehouseId },
       select: { item_id: true, reorder_point_qty: true, target_qty: true, source_warehouse_id: true, source_warehouse: { select: { is_active: true } } },
     }),
-    plannedDemand(tx, { warehouseId, until, timezone }),
+    plannedDemand(tx, { warehouseId, today, until, timezone }),
     plantMaterialWarehouses(tx, plantId),
   ]);
   const managedOf = new Map(managed.map((m) => [m.item_id, m]));
@@ -107,7 +107,8 @@ export async function decideItems(tx: Prisma.TransactionClient, warehouseId: big
   for (const itemId of itemIds) {
     const s = stock.get(pairKey(warehouseId, itemId));
     const rule = managedOf.get(itemId);
-    const demandQty = demand.get(itemId) ?? ZERO;
+    const demands = demand.get(itemId) ?? [];
+    const demandQty = demandTotal(demands);
     const meta: LineMeta = {
       usable: s?.usableQty ?? ZERO,
       basis: rule === undefined ? 'DEMAND' : demandQty.gt(0) ? 'BOTH' : 'MANAGED',
@@ -128,7 +129,11 @@ export async function decideItems(tx: Prisma.TransactionClient, warehouseId: big
       result.lines.push(row(itemId, 'NO_SOURCE_STOCK', meta, decision.qty));
       continue;
     }
-    result.requested.push({ itemId, uomId: uomOf.get(itemId) as bigint, requestedQty: decision.qty, sourceWarehouseId: source, ...meta });
+    const covered = (s?.availableQty ?? ZERO).plus(s?.inProgressQty ?? ZERO);
+    result.requested.push({
+      itemId, uomId: uomOf.get(itemId) as bigint, requestedQty: decision.qty, sourceWarehouseId: source,
+      demandWorkOrderIds: uncoveredWorkOrders(demands, covered), ...meta,
+    });
   }
   return result;
 }
