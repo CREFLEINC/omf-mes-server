@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
+import { assertInterPlantReturnIssue } from './interplant-return';
 import { assertInterPlantIssue } from './interplant-transfer';
 import { assertLotOqcPassedWithin } from './lot-oqc-transfer-gate';
 import { StockTransferQueryService } from './stock-transfer-query.service';
@@ -51,6 +52,8 @@ export interface StockTransferCreate {
   businessDate: string;
   occurredAt: string;
   requestedAt?: string | null;
+  /** 공장간 반송(`INTERPLANT_RETURN`)일 때만 — 어느 반품 처분의 반송인가. */
+  returnDecisionId?: number | null;
   lines: StockTransferLineCreate[];
 }
 
@@ -98,10 +101,13 @@ export class StockTransferService {
     actor: LogisticsWriteActor,
   ): Promise<bigint> {
     await assertLotOqcPassedWithin(tx, BigInt(input.toWarehouseId), input.lines.map((line) => BigInt(line.lotId)));
-    await assertInterPlantIssue(tx, {
+    const ends = {
       fromWarehouseId: BigInt(input.fromWarehouseId), toWarehouseId: BigInt(input.toWarehouseId),
       lines: input.lines.map((line) => ({ lotId: BigInt(line.lotId), qty: new Prisma.Decimal(line.requestedQty), fromLocationId: BigInt(line.fromLocationId) })),
-    });
+    };
+    // 반송은 보통의 공장간 이동이 막는 것(불량 · 보류 LOT, 불량창고 도착)이 대상이라 규칙이 따로다.
+    const returnDecisionId = await assertInterPlantReturnIssue(tx, { ...ends, transferTypeCode: input.transferTypeCode, returnDecisionId: input.returnDecisionId });
+    if (returnDecisionId === null) await assertInterPlantIssue(tx, ends);
     const occurredAt = new Date(input.occurredAt);
     const header = await tx.stock_transfer.create({
       data: {
@@ -111,6 +117,7 @@ export class StockTransferService {
         to_business_unit_id: input.toBusinessUnitId,
         from_warehouse_id: input.fromWarehouseId,
         to_warehouse_id: input.toWarehouseId,
+        return_decision_id: returnDecisionId,
         // ⭐ 안 보내면 «호출자가 이미 준» 반출 시각을 쓴다 — `new Date()` 로 지어내지 않는다
         //    (채번 `periodDate` 규약과 같은 처방 · C-8 정신).
         requested_at: input.requestedAt == null ? occurredAt : new Date(input.requestedAt),
@@ -165,6 +172,7 @@ export class StockTransferService {
         lines,
         businessDate: input.businessDate,
         occurredAt,
+        interPlantReturn: returnDecisionId !== null,
       },
       actor.appUserId,
     );

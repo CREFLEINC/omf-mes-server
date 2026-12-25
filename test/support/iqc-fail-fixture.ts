@@ -178,6 +178,30 @@ export class IqcFailFixture {
     return this.ids.defectCode;
   }
 
+  /** 다른 공장에 도착한 LOT 이 도착 검사에서 불합격하고 「반품」 처분까지 받은 상태. */
+  async returnDecided(lotCount: number): Promise<{ arrival: { requestId: number; lots: IssuedMaterialLot[] }; nonconformanceId: bigint; decisionId: number }> {
+    const { arrival } = await this.arrivedAtOtherPlant(lotCount);
+    await this.judge(arrival, 'REJECTED');
+    const nc = await this.prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+    const decided = await this.decide(nc.nonconformance_id, 'RETURN', lotCount * 10);
+    return { arrival, nonconformanceId: nc.nonconformance_id, decisionId: (decided.body as { dispositionDecisionId: number }).dispositionDecisionId };
+  }
+
+  /** 공장간 반송 — 받는 공장 창고(`far`)의 LOT 을 보낸 공장의 불량창고로 통째로(10) 돌려보낸다. `over` 로 본문을 바꾼다. */
+  async returnToSender(decisionId: number | null, lots: readonly IssuedMaterialLot[], status = 201, over: Body = {}, qty = 10): Promise<request.Response> {
+    const far = await this.otherPlant();
+    return this.session(this.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', this.workerNo).send({
+      transferTypeCode: 'INTERPLANT_RETURN', fromBusinessUnitId: Number(this.ids.unit), toBusinessUnitId: Number(this.ids.unit),
+      fromWarehouseId: Number(far.warehouseId), toWarehouseId: Number(this.ids.defect), businessDate: this.day, occurredAt: new Date().toISOString(),
+      ...(decisionId === null ? {} : { returnDecisionId: decisionId }),
+      lines: lots.map((lot) => ({
+        itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: qty, uomId: Number(this.ids.ea),
+        fromLocationId: Number(far.locationId), toLocationId: Number(over.toLocationId ?? this.ids.defectLocation),
+      })),
+      ...Object.fromEntries(Object.entries(over).filter(([key]) => key !== 'toLocationId')),
+    }).expect(status);
+  }
+
   /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
   async arrive(stockTransferId: number, received?: readonly number[], status = 200): Promise<request.Response> {
     const lines = await this.prisma.stock_transfer_line.findMany({ where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { line_no: 'asc' } });
@@ -368,6 +392,7 @@ export class IqcFailFixture {
       // 도착 검사 의뢰가 이동 전표를 가리킨다 — 전표를 지우기 전에 연결을 끊는다.
       `DELETE FROM quality.inspection_request_lot WHERE inspection_request_id IN (${requests})`,
       `UPDATE quality.inspection_request SET stock_transfer_id = NULL WHERE item_id IN (${items})`,
+      `UPDATE quality.nonconformance SET return_stock_transfer_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM logistics.stock_transfer_line WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
