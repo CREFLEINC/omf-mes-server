@@ -3,6 +3,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ContractException } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ItemShortage, ShortageView, itemShortages, shortageView } from '../material-readiness/item-shortage';
 import {
   DesignatedGroupView, TemporaryWarehouseView, VERDICT_MESSAGES, VerdictCode, designationAddable, designationsOf, loadVerdictLocation, locationPaths,
   verdictOf,
@@ -11,7 +12,10 @@ import {
   PENDING_REASON_MESSAGES, PendingLotFacts, PendingLotView, PendingReason, pendingLotFacts, pendingLotView, pendingLotsOfPlant, pendingReasonOf,
 } from './pending-lot-query';
 
-export interface PendingLotQuery { plantId?: number; lotId?: number; page?: number; size?: number }
+export interface PendingLotQuery { plantId?: number; lotId?: number; q?: string; sort?: 'shortage'; page?: number; size?: number }
+
+/** 계약 `PutawayPendingLotListItem`. */
+export type PendingLotListItem = PendingLotView & ShortageView;
 
 export interface PutAwayPlace { warehouseName: string; locationCode: string; locationPath: string; putawayModeCode?: string }
 
@@ -33,11 +37,18 @@ export interface LocationCheckView {
 export class PutawayDirectQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `warehouseId` 는 창고가 정해진 단말의 창고 — 그 창고에 둘 LOT 만 싣는다(세션·창고 없는 단말은 `null`). */
-  async list(plantId: bigint, query: PendingLotQuery, warehouseId: bigint | null): Promise<PagedResponse<PendingLotView>> {
+  /**
+   * `warehouseId` 는 창고가 정해진 단말의 창고 — 그 창고에 둘 LOT 만 싣는다(세션·창고 없는 단말은 `null`).
+   * 모자란 양은 이 목록의 LOT 을 빼지 않은 값이다 — 적치하면 풀릴 부족이라 먼저 적치하게 보인다.
+   */
+  async list(plantId: bigint, query: PendingLotQuery, warehouseId: bigint | null): Promise<PagedResponse<PendingLotListItem>> {
     const page = pageRequest({ page: query.page ?? 1, size: query.size ?? 100 });
-    const rows = await pendingLotsOfPlant(this.prisma, plantId, { lotId: query.lotId === undefined ? undefined : BigInt(query.lotId), warehouseId });
-    return pagedResponse(rows.slice(page.skip, page.skip + page.take).map(pendingLotView), rows.length, page);
+    const rows = await pendingLotsOfPlant(this.prisma, plantId, { lotId: query.lotId === undefined ? undefined : BigInt(query.lotId), warehouseId, q: query.q });
+    const shortages = await itemShortages(this.prisma, plantId, rows.map((row) => row.itemId));
+    // 불량 LOT 은 적치해도 생산에 쓰지 못한다 — 급한 자재로 보이지 않게 한다.
+    const shortageOf = (row: PendingLotFacts): ItemShortage | undefined => (row.statusCode === 'DEFECTIVE' ? undefined : shortages.get(row.itemId));
+    const sorted = query.sort === 'shortage' ? [...rows].sort((a, b) => compareDate(shortageOf(a), shortageOf(b))) : rows;
+    return pagedResponse(sorted.slice(page.skip, page.skip + page.take).map((row) => ({ ...pendingLotView(row), ...shortageView(shortageOf(row)) })), rows.length, page);
   }
 
   async lookup(plantId: bigint | null, lotNo: string): Promise<PendingLotLookup> {
@@ -104,4 +115,9 @@ export class PutawayDirectQueryService {
       ...(line.putaway_mode_code === null ? {} : { putawayModeCode: line.putaway_mode_code }),
     };
   }
+}
+
+/** 모자란 자재 먼저, 그 안에서 날짜가 이른 순. 같으면 0 — 원래 순서가 남는다(정렬이 안정적이다). */
+function compareDate(a: ItemShortage | undefined, b: ItemShortage | undefined): number {
+  return (a?.shortageDate ?? '9999-12-31').localeCompare(b?.shortageDate ?? '9999-12-31');
 }

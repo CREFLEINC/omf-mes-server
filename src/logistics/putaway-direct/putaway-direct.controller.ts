@@ -6,8 +6,7 @@ import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
-import { PendingLotView } from './pending-lot-query';
-import { LocationCheckView, PendingLotLookup, PendingLotQuery, PutawayDirectQueryService } from './putaway-direct.query.service';
+import { LocationCheckView, PendingLotListItem, PendingLotLookup, PendingLotQuery, PutawayDirectQueryService } from './putaway-direct.query.service';
 import { PutawayDirectBody, PutawayDirectResult, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
 
 const PUTAWAY = 'POST /logistics/putaway-pending-lots/{lotId}:putaway';
@@ -23,7 +22,7 @@ export class PutawayDirectController {
 
   @Get('putaway-pending-lots')
   @Contract('GET /logistics/putaway-pending-lots')
-  list(@Req() request: Request, @Query() query: PendingLotQuery): Promise<PagedResponse<PendingLotView>> {
+  list(@Req() request: Request, @Query() query: PendingLotQuery): Promise<PagedResponse<PendingLotListItem>> {
     const plantId = plantOf(request, query.plantId);
     if (plantId === null) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'field', field: 'plantId', code: ERROR_CODE.REQUIRED, message: '공장이 필요합니다.' }]);
