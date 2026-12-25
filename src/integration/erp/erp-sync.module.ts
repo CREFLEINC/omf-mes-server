@@ -33,13 +33,14 @@ import { productionReceiptBuilder } from './send/production-receipt.send';
 import { RelayClient } from './relay-client';
 import { SyncLease } from './sync-lease';
 import { SyncState } from './sync-state';
+import { ErpUnsentReturnController } from './unsent-returns/erp-unsent-returns.controller';
 
 /**
  * ERP 연동 — api 프로세스 안에서 돈다. ERP 가 느려 화면에 영향이 보이면 이 모듈만 띄우는 worker 로 떼어 낸다(2026-10-16 결정).
  */
 @Module({
   imports: [OutboxModule, CustomsLookupModule],
-  controllers: [ErpSyncController],
+  controllers: [ErpSyncController, ErpUnsentReturnController],
   providers: [
     {
       provide: ERP_SYNC_LANES,

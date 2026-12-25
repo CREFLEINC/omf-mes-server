@@ -10169,6 +10169,137 @@
     }
    }
   },
+  "/integration/erp-unsent-returns": {
+   "get": {
+    "tags": [
+     "integration"
+    ],
+    "summary": "ERP 에 안 올린 반품 · 반송 목록",
+    "description": "사용자 결정 2026-12-25 — MES 재고는 움직였는데 ERP 로는 보내지 않은 반품 · 반송 전표를 모아 본다. ERP 에 어떻게 올릴지 정해지지 않은 자리라, 담당자가 이 목록으로 ERP 와 맞춘다. MES 만 읽고 ERP 중계 표는 건드리지 않는다. 전표 하나의 품목 하나가 한 줄이고, 최근 것부터 낸다. kindCode: INTERPLANT_RETURN(공장간 반송 — 반출한 것. ERP 는 자재가 아직 받는 공장에 있다고 안다) · RETURNED_SCRAP(돌아온 불량을 보낸 공장에서 폐기) · RETURNED_REINSTATE(돌아온 불량을 일반 창고로 재등록) · SUPPLIER_RETURN(ERP 가 이미 받은 것으로 아는 자재의 공급사 반품 — 입고 뒤 하자 반품과 돌아온 불량의 공급사 반품). 최종 마감 전 입하의 불합격 반품은 구매입고가 올라간 적이 없어 싣지 않는다. 교환품으로 다시 온 공장간 이동은 평소 이동처럼 ERP 로 올라가므로 싣지 않는다. 등록만 하고 전기하지 않은 출고 · 취소한 출고는 없다.",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "전표가 나간 공장 — 반송은 돌려받은 공장으로도 걸린다"
+     },
+     {
+      "name": "kindCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INTERPLANT_RETURN",
+        "RETURNED_SCRAP",
+        "RETURNED_REINSTATE",
+        "SUPPLIER_RETURN"
+       ]
+      }
+     },
+     {
+      "name": "occurredFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "전표 일시 — 이상"
+     },
+     {
+      "name": "occurredTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "전표 일시 — 미만"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "example": 1
+      },
+      "description": "1 부터"
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "example": 1
+      },
+      "description": "기본 50"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ErpUnsentReturn"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         },
+         "required": [
+          "items",
+          "page"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "질의 값이 형식에 맞지 않는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-12 가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/integration/messages": {
    "get": {
     "tags": [
@@ -26790,6 +26921,113 @@
      "replayed": {
       "type": "boolean",
       "description": "이미 처리한 전송 번호라 아무것도 하지 않았다"
+     }
+    }
+   },
+   "ErpUnsentReturn": {
+    "type": "object",
+    "description": "ERP 에 안 올린 반품 · 반송 한 줄 — 전표 하나의 품목 하나(사용자 결정 2026-12-25)",
+    "required": [
+     "kindCode",
+     "documentTypeCode",
+     "documentId",
+     "documentNo",
+     "occurredAt",
+     "plantId",
+     "plantName",
+     "toPlantId",
+     "toPlantName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "qty",
+     "uomId",
+     "nonconformanceId",
+     "nonconformanceNo"
+    ],
+    "properties": {
+     "kindCode": {
+      "type": "string",
+      "enum": [
+       "INTERPLANT_RETURN",
+       "RETURNED_SCRAP",
+       "RETURNED_REINSTATE",
+       "SUPPLIER_RETURN"
+      ]
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "STOCK_TRANSFER",
+       "GOODS_ISSUE"
+      ],
+      "description": "반송 · 재등록은 이동 전표, 폐기 · 공급사 반품은 출고 전표"
+     },
+     "documentId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "documentNo": {
+      "type": "string"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "반송은 반출 일시, 재등록은 이동 일시, 출고는 출고 일시"
+     },
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "전표가 나간 공장"
+     },
+     "plantName": {
+      "type": "string"
+     },
+     "toPlantId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "반송이 돌아간 공장 — 반송이 아니면 null"
+     },
+     "toPlantName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number",
+      "description": "반송은 반출한 양, 재등록은 옮긴 양, 출고는 출고한 양"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "nonconformanceId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이어진 불합격 건 — 불합격 처리 이력(GET /quality/incoming-rejections/{nonconformanceId})으로 간다. 입고 전표를 근거로 한 반품이면 null"
+     },
+     "nonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     }
    },

@@ -9,7 +9,7 @@ const ZERO = new Prisma.Decimal(0);
  * 불량이 아님 · 새 흐름 입하 LOT). 비우지 않은 반품(입고 마감 뒤 하자 · 돌아온 불량 · 이전 데이터)은 ERP 가 그 수량을 이미 받은
  * 것으로 안다 — 그 교환품은 P/O 배정 없이 받아 구매입고로 두 번 올라가지 않게 한다.
  */
-const RELEASES_PO = Prisma.sql`(
+export const RELEASES_PO = Prisma.sql`(
   gi.source_document_type_code = 'DISPOSITION_DECISION'
   AND EXISTS (SELECT 1 FROM quality.disposition_decision d JOIN quality.nonconformance nc ON nc.nonconformance_id = d.nonconformance_id
                WHERE d.disposition_decision_id = gi.source_document_id AND nc.return_stock_transfer_id IS NULL)
