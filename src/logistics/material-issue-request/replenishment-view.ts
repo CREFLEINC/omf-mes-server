@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { DerivedRow, DisplayStatus, STARTED } from './material-issue-request-derived';
 
 /**
@@ -41,11 +42,13 @@ export interface GoodsIssueRef {
   goodsIssueNo: string;
   issuedAt: string;
   received: boolean;
+  /** 받았지만 나머지를 더 받을 수 있다. */
+  partiallyReceived: boolean;
   shopfloorReceiptId: number | null;
 }
 
 /**
- * 요청마다 그 요청 피킹에서 나온 `POSTED` 출고 전표와 수령 여부 — 목록 한 쪽을 질의 둘로(행마다 묻지 않는다).
+ * 요청마다 그 요청 피킹에서 나온 `POSTED` 출고 전표와 수령 여부 — 목록 한 쪽을 질의 셋으로(행마다 묻지 않는다).
  */
 export async function replenishmentGoodsIssues(db: Prisma.TransactionClient, requestIds: readonly bigint[]): Promise<Map<bigint, GoodsIssueRef[]>> {
   const result = new Map<bigint, GoodsIssueRef[]>(requestIds.map((id) => [id, []]));
@@ -56,6 +59,7 @@ export async function replenishmentGoodsIssues(db: Prisma.TransactionClient, req
   });
   if (pickings.length === 0) return result;
   const requestOf = new Map(pickings.map((p) => [p.picking_order_id, p.source_document_id]));
+  const partial = new Set(await partiallyReceivedIssueIds(db));
   const issues = await db.goods_issue.findMany({
     where: { source_document_type_code: 'PICKING_ORDER', source_document_id: { in: [...requestOf.keys()] }, status_code: 'POSTED' },
     select: {
@@ -75,6 +79,7 @@ export async function replenishmentGoodsIssues(db: Prisma.TransactionClient, req
       goodsIssueNo: issue.goods_issue_no,
       issuedAt: issue.issued_at.toISOString(),
       received: receipt !== undefined,
+      partiallyReceived: partial.has(issue.goods_issue_id),
       shopfloorReceiptId: receipt === undefined ? null : Number(receipt.shopfloor_receipt_id),
     });
   }

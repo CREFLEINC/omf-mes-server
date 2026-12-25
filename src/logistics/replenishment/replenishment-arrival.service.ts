@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { issueRemaining } from '../shopfloor-receipt/issue-remaining';
+import { issueRemaining, issuesRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
 import { AlreadyReceivedError, ShopfloorReceiptCreateLine, ShopfloorReceiptService } from '../shopfloor-receipt/shopfloor-receipt.service';
 
@@ -14,6 +14,8 @@ export interface ArrivalQuery {
   productionWarehouseId?: unknown;
   goodsIssuedFrom?: string;
   goodsIssuedTo?: string;
+  /** 없으면 `WAITING`(첫 수령 전). `PARTIAL` 은 덜 받아서 나머지를 더 받을 수 있는 출고. */
+  receiptState?: 'WAITING' | 'PARTIAL';
   /** 출고일시 정렬(omf-all-around#472) — `issuedAt,desc` 면 최신순, 그 밖은 지금처럼 오래된순. */
   sort?: string;
   page?: unknown;
@@ -86,7 +88,7 @@ export class ReplenishmentArrivalService {
     const plantId = BigInt(Number(query.plantId));
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     if (plant === null) throw new NotFoundException('없는 공장입니다.');
-    const where = this.where(plantId, query, plant.timezone_code);
+    const where = this.where(plantId, query, plant.timezone_code, query.receiptState === 'PARTIAL' ? await partiallyReceivedIssueIds(this.prisma) : undefined);
     const [rows, [{ total }]] = await Promise.all([
       this.prisma.$queryRaw<ArrivalRow[]>`
         SELECT gi.goods_issue_id, gi.goods_issue_no, gi.issued_at, r.material_issue_request_id, r.issue_request_no,
@@ -106,6 +108,8 @@ export class ReplenishmentArrivalService {
       include: { item: { select: { item_code: true, item_name: true } }, lot: { select: { lot_no: true } }, uom: { select: { uom_code: true } } },
       orderBy: [{ goods_issue_id: 'asc' }, { line_no: 'asc' }],
     });
+    const remaining = await issuesRemaining(this.prisma, rows.map((row) => row.goods_issue_id));
+    const remainingOf = new Map([...remaining.values()].flatMap((issue) => issue.lines).map((line) => [line.goodsIssueLineId, line]));
     const today = localDate(new Date(), plant.timezone_code);
     return pagedResponse(
       rows.map((row) => ({
@@ -130,6 +134,8 @@ export class ReplenishmentArrivalService {
             lotId: Number(line.lot_id),
             lotNo: line.lot.lot_no,
             issueQty: line.issue_qty.toNumber(),
+            receivedQty: Number(remainingOf.get(line.goods_issue_line_id)?.receivedQty ?? 0),
+            remainingQty: Number(remainingOf.get(line.goods_issue_line_id)?.remainingQty ?? 0),
             uomId: Number(line.uom_id),
             uomCode: line.uom.uom_code,
           })),
@@ -224,12 +230,14 @@ export class ReplenishmentArrivalService {
     return row?.destination ?? null;
   }
 
-  private where(plantId: bigint, query: ArrivalQuery, timezone: string): Prisma.Sql {
+  private where(plantId: bigint, query: ArrivalQuery, timezone: string, partial: bigint[] | undefined): Prisma.Sql {
     const parts = [
       Prisma.sql`r.request_type_code = 'REPLENISHMENT'`,
       Prisma.sql`gi.status_code = 'POSTED'`,
       Prisma.sql`w.plant_id = ${plantId}`,
-      Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id AND s.status_code <> 'CANCELLED')`,
+      partial === undefined
+        ? Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id AND s.status_code <> 'CANCELLED')`
+        : Prisma.sql`gi.goods_issue_id = ANY(${partial}::bigint[])`,
     ];
     const warehouseId = num(query.productionWarehouseId);
     if (warehouseId !== undefined) parts.push(Prisma.sql`w.warehouse_id = ${BigInt(warehouseId)}`);

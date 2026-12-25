@@ -34,7 +34,6 @@ function stub(options: StubOptions = {}) {
   const nothingReceived = { shopfloor_receipt_line: { groupBy: async () => [] }, in_transit_resolution: { groupBy: async () => [] } };
   const prisma = {
     ...nothingReceived,
-    shopfloor_receipt: { count: async () => 0 },
     goods_issue: {
       findUnique: async () => {
         calls.push('goods_issue');
@@ -42,9 +41,12 @@ function stub(options: StubOptions = {}) {
         return {
           status_code: options.issueStatus ?? 'POSTED',
           in_transit: false,
-          goods_issue_line: [{ ...line, issue_qty: new Prisma.Decimal(line.issue_qty) }],
         };
       },
+      findMany: async () => [{
+        goods_issue_id: 1n, in_transit: false, shopfloor_receipt: [],
+        goods_issue_line: [{ ...line, issue_qty: new Prisma.Decimal(line.issue_qty) }],
+      }],
     },
     work_order: {
       findUnique: async () =>
@@ -69,7 +71,6 @@ function stub(options: StubOptions = {}) {
         goods_issue: prisma.goods_issue,
         in_transit_resolution: nothingReceived.in_transit_resolution,
         shopfloor_receipt: {
-          count: async () => 0,
           create: async ({ data }: { data: Record<string, unknown> }) => {
             created.header = data;
             return { shopfloor_receipt_id: 501n, ...data };

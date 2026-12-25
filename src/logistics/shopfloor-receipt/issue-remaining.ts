@@ -15,49 +15,90 @@ export interface IssueLineRemaining {
 
 const ZERO = new Prisma.Decimal(0);
 
+/** 출고 한 장의 수령 상태. `received` 는 취소 안 된 수령이 하나라도 있는가다. */
+export interface IssueRemaining {
+  received: boolean;
+  lines: IssueLineRemaining[];
+}
+
 /**
  * 출고 줄마다 남은 양 = 보낸 − 받은(취소 안 된 수령) − 되돌림·분실 처리(결재 대기 포함) — 덜 받은 출고를 다시 받는다(사용자 결정 2026-12-25).
- * 이동 중 재고를 쓰기 전에 확정한 출고는 확정 때 이미 생산 창고에 섰다 — 수령이 하나라도 있으면 더 받을 것이 없다. 없는 출고면 줄이 없다.
+ * 이동 중 재고를 쓰기 전에 확정한 출고는 확정 때 이미 생산 창고에 섰다 — 수령이 하나라도 있으면 더 받을 것이 없다.
  */
-export async function issueRemaining(db: Prisma.TransactionClient, goodsIssueId: bigint | number): Promise<{ received: boolean; lines: IssueLineRemaining[] }> {
-  const live = { goods_issue_line: { goods_issue_id: goodsIssueId } };
-  const [issue, receivedCount, receipts, resolutions] = await Promise.all([
-    db.goods_issue.findUnique({
-      where: { goods_issue_id: goodsIssueId },
+export async function issuesRemaining(db: Prisma.TransactionClient, goodsIssueIds: readonly bigint[]): Promise<Map<bigint, IssueRemaining>> {
+  if (goodsIssueIds.length === 0) return new Map();
+  const goods_issue_id = { in: [...goodsIssueIds] };
+  const [issues, receipts, resolutions] = await Promise.all([
+    db.goods_issue.findMany({
+      where: { goods_issue_id },
       select: {
+        goods_issue_id: true,
         in_transit: true,
+        shopfloor_receipt: { where: { status_code: { not: 'CANCELLED' } }, select: { shopfloor_receipt_id: true }, take: 1 },
         goods_issue_line: {
           select: { goods_issue_line_id: true, item_id: true, lot_id: true, uom_id: true, issue_qty: true },
           orderBy: { line_no: 'asc' },
         },
       },
     }),
-    db.shopfloor_receipt.count({ where: { goods_issue_id: goodsIssueId, status_code: { not: 'CANCELLED' } } }),
     db.shopfloor_receipt_line.groupBy({
-      by: ['goods_issue_line_id'], where: { ...live, shopfloor_receipt: { status_code: { not: 'CANCELLED' } } }, _sum: { received_qty: true },
+      by: ['goods_issue_line_id'],
+      where: { goods_issue_line: { goods_issue_id }, shopfloor_receipt: { status_code: { not: 'CANCELLED' } } },
+      _sum: { received_qty: true },
     }),
     db.in_transit_resolution.groupBy({
-      by: ['goods_issue_line_id'], where: { ...live, status_code: { in: ['DONE', 'PENDING_APPROVAL'] } }, _sum: { qty: true },
+      by: ['goods_issue_line_id'],
+      where: { goods_issue_line: { goods_issue_id }, status_code: { in: ['DONE', 'PENDING_APPROVAL'] } },
+      _sum: { qty: true },
     }),
   ]);
   const receivedOf = new Map(receipts.map((row) => [row.goods_issue_line_id, row._sum.received_qty ?? ZERO]));
   const handledOf = new Map(resolutions.map((row) => [row.goods_issue_line_id, row._sum.qty ?? ZERO]));
-  const received = receivedCount > 0;
-  return {
-    received,
-    lines: (issue?.goods_issue_line ?? []).map((line) => {
-      const receivedQty = receivedOf.get(line.goods_issue_line_id) ?? ZERO;
-      const left = line.issue_qty.minus(receivedQty).minus(handledOf.get(line.goods_issue_line_id) ?? ZERO);
-      return {
-        goodsIssueLineId: line.goods_issue_line_id,
-        itemId: line.item_id,
-        lotId: line.lot_id,
-        uomId: line.uom_id,
-        receivedQty,
-        remainingQty: issue?.in_transit !== true && received ? ZERO : left,
-      };
-    }),
-  };
+  return new Map(issues.map((issue) => {
+    const received = issue.shopfloor_receipt.length > 0;
+    return [issue.goods_issue_id, {
+      received,
+      lines: issue.goods_issue_line.map((line) => {
+        const receivedQty = receivedOf.get(line.goods_issue_line_id) ?? ZERO;
+        const left = line.issue_qty.minus(receivedQty).minus(handledOf.get(line.goods_issue_line_id) ?? ZERO);
+        return {
+          goodsIssueLineId: line.goods_issue_line_id,
+          itemId: line.item_id,
+          lotId: line.lot_id,
+          uomId: line.uom_id,
+          receivedQty,
+          remainingQty: !issue.in_transit && received ? ZERO : left,
+        };
+      }),
+    }];
+  }));
+}
+
+/** 출고 한 장 — 없는 출고면 줄이 없다. */
+export async function issueRemaining(db: Prisma.TransactionClient, goodsIssueId: bigint | number): Promise<IssueRemaining> {
+  return (await issuesRemaining(db, [BigInt(goodsIssueId)])).get(BigInt(goodsIssueId)) ?? { received: false, lines: [] };
+}
+
+/**
+ * 덜 받은 출고 — 취소 안 된 수령이 있고 더 받을 양이 남은 출고 id. 목록 · 단말 건수 · 요청 상세가 이 하나를 쓴다.
+ * 이동 중 재고에서 거꾸로 찾는다 — 다 받은 출고는 계속 쌓이지만 이동 중 재고는 늘 적다.
+ */
+export async function partiallyReceivedIssueIds(db: Prisma.TransactionClient): Promise<bigint[]> {
+  const rows = await db.$queryRaw<{ goods_issue_id: bigint }[]>`
+    SELECT DISTINCT gi.goods_issue_id
+      FROM inventory.inventory_balance b
+      JOIN logistics.goods_issue_line gil ON gil.lot_id = b.lot_id
+      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+     WHERE b.inventory_status_code = 'IN_TRANSIT' AND b.on_hand_qty > 0
+       AND gi.in_transit AND gi.status_code = 'POSTED' AND gi.source_document_type_code = 'PICKING_ORDER'
+       AND EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
+       AND gil.issue_qty
+           > COALESCE((SELECT SUM(srl.received_qty) FROM logistics.shopfloor_receipt_line srl
+                         JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
+                        WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'), 0)
+           + COALESCE((SELECT SUM(r.qty) FROM logistics.in_transit_resolution r
+                        WHERE r.goods_issue_line_id = gil.goods_issue_line_id AND r.status_code IN ('DONE', 'PENDING_APPROVAL')), 0)`;
+  return rows.map((row) => row.goods_issue_id);
 }
 
 /**
@@ -66,7 +107,7 @@ export async function issueRemaining(db: Prisma.TransactionClient, goodsIssueId:
  */
 export function assertLinesAgainstRemaining(
   lines: readonly ShopfloorReceiptCreateLine[],
-  issue: { received: boolean; lines: readonly IssueLineRemaining[] },
+  issue: IssueRemaining,
   errors: ErrorItem[],
 ): void {
   const byId = new Map(issue.lines.map((row) => [Number(row.goodsIssueLineId), row]));

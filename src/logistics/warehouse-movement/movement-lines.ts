@@ -71,7 +71,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
         JOIN mdm.warehouse fw ON fw.warehouse_id = tl.from_warehouse_id AND fw.warehouse_type_code = 'MATERIAL'
         JOIN mdm.warehouse tw ON tw.warehouse_id = tl.to_warehouse_id AND tw.warehouse_type_code = 'PRODUCTION'
         LEFT JOIN resolved r ON r.goods_issue_line_id = gil.goods_issue_line_id
-        -- 출고 한 장에 살아 있는 수령은 하나다 — 수령 취소에 쓸 id · 버전과 수령 때 적은 차이 사유.
+        -- 가장 최근 수령 — 그 id · 버전과 그때 적은 차이 사유. 나머지까지 나눠 받은 수령 전부는 상세가 따로 싣는다.
         LEFT JOIN LATERAL (
           SELECT sr.shopfloor_receipt_id, sr.version_no, srl.variance_reason_code
             FROM logistics.shopfloor_receipt_line srl
