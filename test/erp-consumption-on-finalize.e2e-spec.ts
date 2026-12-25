@@ -298,6 +298,68 @@ describe('ERP 자재 소모 — W/O 최종 마감 때 실제 소모로 (e2e)', (
     expect(await finalRows(workOrderId)).toEqual([]);
   });
 
+  describe('재고 미확인으로 채운 양(사용자 결정 2026-12-25)', () => {
+    /** 기대 200 가운데 `issuedQty` 만 출고해 쓴 W/O. */
+    async function short(issuedQty: number, before?: (workOrderId: bigint) => Promise<void>) {
+      const { workOrderId, slots } = await fx.released('x_10', 100, 2);
+      await before?.(workOrderId);
+      const lot = await fx.issuedLot(workOrderId, issuedQty, AT(0, 10));
+      await fx.consume(workOrderId, lot, issuedQty, AT(1)).expect(201);
+      await produced(workOrderId, slots);
+      return workOrderId;
+    }
+    const fill = async (workOrderId: bigint, qty: number, stocks: [number, bigint][]) => {
+      const lot = await fx.materialLot('A');
+      for (const [onHand, locationId] of stocks) await fx.stock(lot.lotId, onHand, locationId);
+      const { body } = await adjust(workOrderId, { kind: 'FILL', lotId: Number(lot.lotId), qty, stockUnconfirmed: true }).expect(201);
+      expect(body.stockPosted).toBe(false);
+      return body.adjustmentId as number;
+    };
+    async function finalized(workOrderId: bigint) {
+      expect((await fx.close(workOrderId)).status).toBe(200);
+      expect((await fx.finalize(workOrderId)).status).toBe(200);
+    }
+
+    it('소모와 함께 I03 으로 보낸다 — LOT 이 있던 생산창고(H)에서. 취소한 채움 · 재공창고 LOT · 재고를 뺀 채움(원장이 따로 보낸다)은 넣지 않는다', async () => {
+      const workOrderId = await short(140);
+      const cancelled = await fill(workOrderId, 25, [[1, hLocation]]);
+      await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments/${cancelled}:cancel`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send().expect(200);
+      // 일반 창고에 더 나중에 들어왔어도 생산창고가 먼저다 — 재고를 빼는 채움과 같은 순서다.
+      await fill(workOrderId, 40, [[2, hLocation], [3, fx.wip.ids.location]]);
+      await fill(workOrderId, 15, [[1, wipLocation]]);
+      const stocked = await fx.materialLot('A');
+      await fx.stock(stocked.lotId, 30);
+      await adjust(workOrderId, { kind: 'FILL', lotId: Number(stocked.lotId), qty: 5 }).expect(201);
+      await finalized(workOrderId);
+
+      expect(shape(await finalRows(workOrderId))).toEqual([
+        [`MW${workOrderId}-1`, `${PREFIX}-G`, itemA, '140', 'I01', ERP_ORDER],
+        [`MW${workOrderId}-2`, `${PREFIX}-H`, itemA, '40', 'I03', ERP_ORDER],
+      ]);
+    });
+
+    it('출고 때 I01 을 이미 보낸 W/O 도 채운 양은 최종 마감 때 보낸다', async () => {
+      const workOrderId = await short(60, async (id) => {
+        const first = await issueWithLedger(id, 100, AT(0, 5));
+        await markSent(first.key);
+        await fx.consume(id, first.lot, 100, AT(0, 50)).expect(201);
+      });
+      await fill(workOrderId, 40, [[1, hLocation]]);
+      await finalized(workOrderId);
+
+      expect(shape(await finalRows(workOrderId)).map((row) => row.slice(1, 5))).toEqual([[`${PREFIX}-H`, itemA, '40', 'I03']]);
+    });
+
+    it('재고가 있던 적 없는 자재 LOT 이면 뺄 창고를 몰라 실패로 남긴다', async () => {
+      const workOrderId = await short(160);
+      await fill(workOrderId, 40, []);
+      await finalized(workOrderId);
+
+      await expect(finalRows(workOrderId)).rejects.toThrow('창고를 찾지 못했다');
+    });
+  });
+
   it('출고 때 I01 이 이미 나간 W/O(배포 전 출고)는 다음 출고도 출고 때 I01 을 보내고, 최종 마감 때는 기타출고·재고이동 모두 보내지 않는다', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const first = await issueWithLedger(workOrderId, 100, AT(0, 10));
