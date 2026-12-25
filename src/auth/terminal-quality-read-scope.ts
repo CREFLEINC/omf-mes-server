@@ -24,6 +24,8 @@ export const TERMINAL_QUALITY_READ_OPERATIONS: Readonly<Record<string, readonly 
   'GET /quality/inspection-requests/{inspectionRequestId}/oqc-serials': ['POP'],
   // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404).
   'GET /quality/lot-oqc-inspections:lookup': ['POP'],
+  // 불량을 뺀 자리를 채울 LOT(사용자 결정 2026-12-25) — 가져올 LOT 은 서비스가 단말 공장으로 건다.
+  'GET /quality/lot-oqc-inspections:refill-candidates': ['POP'],
   'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}': ['POP'],
   'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items': ['POP'],
   'GET /quality/inspection-plans/{inspectionPlanId}': ['POP'],
@@ -160,6 +162,9 @@ export async function assertTerminalQualityReadScope(
       break;
     }
     case 'GET /quality/lot-oqc-inspections:lookup':
+      break;
+    case 'GET /quality/lot-oqc-inspections:refill-candidates':
+      await ownLot(query.lotId);
       break;
     case 'GET /quality/inspection-results':
       // 회차 이력 — 볼 수 있는 의뢰 하나로만 연다.

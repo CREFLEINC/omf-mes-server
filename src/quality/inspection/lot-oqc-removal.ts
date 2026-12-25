@@ -75,7 +75,8 @@ export async function lotOqcRemovalWithin(
   return { qty, locationId: location.locationId, businessDate: body.businessDate as string };
 }
 
-function chosenLocation(locations: readonly LotOqcLocation[], chosen: number | undefined): LotOqcLocation {
+/** 자리가 둘 이상이면 고른 자리가 있어야 한다. */
+export function chosenLocation(locations: readonly LotOqcLocation[], chosen: number | undefined): LotOqcLocation {
   if (chosen === undefined) {
     if (locations.length > 1) throw one(field('removalLocationId', ERROR_CODE.REQUIRED, 'LOT 이 여러 자리에 있습니다. 불량을 뺄 자리를 고르세요.'));
     return locations[0];

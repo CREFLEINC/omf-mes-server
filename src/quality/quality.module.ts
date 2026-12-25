@@ -68,6 +68,7 @@ import { ItemOqcSettingService } from './item-oqc-setting/item-oqc-setting.servi
 import { LotOqcQueryService } from './inspection/lot-oqc-query.service';
 import { LotOqcCancelService } from './inspection/lot-oqc-cancel.service';
 import { LotOqcAccountActor } from './inspection/lot-oqc-account-actor';
+import { LotOqcRefillQueryService } from './inspection/lot-oqc-refill-query.service';
 import { LotOqcWriteService } from './inspection/lot-oqc-write.service';
 import { OqcLotResultService } from './inspection/oqc-lot-result.service';
 import { InspectionMeasurementService } from './inspection/inspection-measurement.service';
@@ -161,6 +162,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     ItemOqcSettingService,
     LotOqcQueryService,
     LotOqcAccountActor,
+    LotOqcRefillQueryService,
     LotOqcWriteService,
     LotOqcCancelService,
     InspectionResultQueryService,

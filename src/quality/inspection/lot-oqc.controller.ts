@@ -11,6 +11,7 @@ import { idempotencyContextOf } from '../../common/master';
 import type { TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
 import { LotOqcLookupView, LotOqcQueryService } from './lot-oqc-query.service';
+import { LotOqcRefillCandidateView, LotOqcRefillQueryService } from './lot-oqc-refill-query.service';
 import { LotOqcAccountActor } from './lot-oqc-account-actor';
 import { LotOqcCancelService, LotOqcCancelView } from './lot-oqc-cancel.service';
 import { LotOqcInspectionCreate, LotOqcInspectionView, LotOqcWriteService } from './lot-oqc-write.service';
@@ -26,12 +27,25 @@ export class LotOqcController {
     private readonly writes: LotOqcWriteService,
     private readonly accounts: LotOqcAccountActor,
     private readonly cancels: LotOqcCancelService,
+    private readonly refills: LotOqcRefillQueryService,
   ) {}
 
   @Get('lot-oqc-inspections\\:lookup')
   @Contract('GET /quality/lot-oqc-inspections:lookup')
   lookup(@Req() request: Request, @Query('lotNo') lotNo: string): Promise<LotOqcLookupView> {
     return this.queries.lookup(lotNo, requireTerminal(request));
+  }
+
+  /** 불량을 뺀 자리를 채울 LOT(사용자 결정 2026-12-25) — POP 단말만. LOT 이 단말 공장의 것인지는 단말 품질 읽기 범위가 본다. */
+  @Get('lot-oqc-inspections\\:refill-candidates')
+  @Contract('GET /quality/lot-oqc-inspections:refill-candidates')
+  refillCandidates(
+    @Req() request: Request,
+    @Query('lotId', ParseIntPipe) lotId: number,
+    @Query('removalLocationId', new ParseIntPipe({ optional: true })) removalLocationId?: number,
+    @Query('lotNo') lotNo?: string,
+  ): Promise<{ items: LotOqcRefillCandidateView[] }> {
+    return this.refills.candidates({ lotId, removalLocationId, lotNo }, requireTerminal(request));
   }
 
   /** POP 단말, 또는 관리웹 계정(사용자 결정 2026-12-21 — OQC 검사 관리 W-04-03 에서 LOT 의뢰를 판정한다). */
