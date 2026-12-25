@@ -101,6 +101,10 @@ export interface BalanceFilters {
   itemTypeCode?: string[];
   /** 처리가 남은 처분 판정이 있는 LOT 의 줄만(「처리 대기만」). */
   actionPendingOnly?: boolean;
+  /** 완제품의 자재(`finishedItemId`) — 자재별 재고 목록의 줄과 같은 품목으로 좁힌다. */
+  itemIds?: bigint[];
+  /** 품목코드 · 품목명 · 규격 부분 일치. */
+  q?: string;
   /** 유효기한 축 — 이 둘은 「판정 불가」 계수와 짝이라 따로 둔다. */
   expiryDateTo?: string;
   expiryWithinDays?: number;
@@ -114,7 +118,7 @@ export interface BuiltQuery {
 }
 
 /** 조건을 모으며 파라미터 번호를 붙인다 — 값이 SQL 문자열에 섞이지 않는다. */
-class Conditions {
+export class Conditions {
   readonly params: unknown[] = [];
   private readonly parts: string[] = [];
 
@@ -188,11 +192,36 @@ function itemWhere(condition: string): string {
   return `b.item_id IN (SELECT i.item_id FROM mdm.item i WHERE ${condition})`;
 }
 
+/** 품목 마스터 조건(`i` 는 품목) — 잔액 줄에는 품목 id 로 감싸 걸고(`itemWhere`), 재고 없는 줄의 품목에는 그대로 건다. */
+function addItemConditions(c: Conditions, filters: BalanceFilters, wrap: (condition: string) => string): void {
+  if (filters.mesCategoryCode !== undefined) c.add((p) => wrap(`i.mes_category_code = ${p}`), filters.mesCategoryCode);
+  if (filters.itemTypeCode !== undefined) c.add((p) => wrap(`i.item_type_code = ANY(${p}::text[])`), filters.itemTypeCode);
+  if (filters.q !== undefined) {
+    const pattern = `%${filters.q.replace(/[\\%_]/g, '\\$&')}%`;
+    c.add((p) => wrap(`(i.item_code ILIKE ${p} OR i.item_name ILIKE ${p} OR i.erp_spec ILIKE ${p})`), pattern);
+  }
+}
+
+/** 재고 없는 줄(includeUnstocked)의 품목에 거는 조건 — 잔액 줄로 나온 품목은 빼고, 품목 조건은 잔액 줄과 같이 건다. */
+export function unstockedItemConditions(c: Conditions, filters: BalanceFilters, shownItemIds: number[]): void {
+  c.add((p) => `NOT (i.item_id = ANY(${p}::bigint[]))`, shownItemIds);
+  if (filters.itemId !== undefined) c.add((p) => `i.item_id = ${p}::bigint`, filters.itemId);
+  addItemConditions(c, filters, (condition) => condition);
+}
+
+/** 재고에 거는 조건이 있는가 — 재고 없는 줄은 LOT 도 품질도 없어 어느 것에도 맞지 않는다. */
+export function hasStockCondition(filters: BalanceFilters): boolean {
+  const values = [filters.lotId, filters.locationId, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
+    filters.inventoryStatusCode, filters.ownershipTypeCode, filters.expiryDateTo, filters.expiryWithinDays];
+  return values.some((value) => value !== undefined) || filters.heldOnly === true || filters.actionPendingOnly === true;
+}
+
 function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions {
   const c = new Conditions();
   if (filters.plantId !== undefined) c.add((p) => `b.plant_id = ${p}::bigint`, filters.plantId);
   if (filters.warehouseId !== undefined) c.add((p) => `b.warehouse_id = ${p}::bigint`, filters.warehouseId);
   if (filters.itemId !== undefined) c.add((p) => `b.item_id = ${p}::bigint`, filters.itemId);
+  if (filters.itemIds !== undefined) c.add((p) => `b.item_id = ANY(${p}::bigint[])`, filters.itemIds);
   if (filters.lotId !== undefined) c.add((p) => `b.lot_id = ${p}::bigint`, filters.lotId);
   if (filters.locationId !== undefined) c.add((p) => `b.location_id = ${p}::bigint`, filters.locationId);
   if (filters.inboundLotId !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('ID', p)})`, filters.inboundLotId);
@@ -200,10 +229,9 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   if (filters.qualityStatusCode !== undefined) c.add((p) => `${JUDGED_QUALITY} = ${p}`, filters.qualityStatusCode);
   if (filters.inventoryStatusCode !== undefined) c.add((p) => `b.inventory_status_code = ${p}`, filters.inventoryStatusCode);
   if (filters.ownershipTypeCode !== undefined) c.add((p) => `b.ownership_type_code = ${p}`, filters.ownershipTypeCode);
-  if (filters.mesCategoryCode !== undefined) c.add((p) => itemWhere(`i.mes_category_code = ${p}`), filters.mesCategoryCode);
+  addItemConditions(c, filters, itemWhere);
   // 「잔액이 0 인 줄도 내릴지」 — 기본은 감춘다(계약).
   if (filters.heldOnly === true) c.raw('hh.held IS NOT NULL');
-  if (filters.itemTypeCode !== undefined) c.add((p) => itemWhere(`i.item_type_code = ANY(${p}::text[])`), filters.itemTypeCode);
   if (filters.actionPendingOnly === true) c.raw(lotActionPendingSql('b.lot_id'));
   if (filters.includeZero !== true) c.raw('b.on_hand_qty <> 0');
 
