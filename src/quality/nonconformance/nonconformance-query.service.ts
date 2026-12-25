@@ -7,6 +7,11 @@ import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../a
 import { SourceCode, nonconformanceSourceWhere } from './nonconformance-source';
 import { NONCONFORMANCE_INCLUDE, NonconformanceView, assertOpenedPeriodRequired, nonconformanceView, openedAtWhere } from './nonconformance-view';
 
+/** 이 공장의 검사 건에 묶이지 않은 부적합 — 판정 의뢰로 올린 것과, 공장간 반송으로 돌아온 불량(사용자 결정 2026-12-25). */
+export const WITHOUT_OWN_INSPECTION: Prisma.nonconformanceWhereInput = {
+  OR: [{ inspection_request_id: null }, { return_stock_transfer_id: { not: null } }],
+};
+
 /** `GET /quality/nonconformances` 질의 12칸(§1-2 · omf-all-around#354 `withoutInspectionRequestOnly` · #520 `inspectionRequestId` 추가) — `openedFrom`/`openedTo` 는 «페어」가 아니라 «둘 다 필수」다(§1 2단계 기준 2). */
 export interface NonconformanceFilters {
   statusCode?: string;
@@ -15,7 +20,7 @@ export interface NonconformanceFilters {
   itemId?: number;
   lotId?: number;
   severityCode?: string;
-  /** 검사 건(IQC · OQC)에 묶이지 않은 것만 — 판정 의뢰(W-04-07)로 올린 반품 · 제품(omf-all-around#354). */
+  /** 검사 건(IQC · OQC)에 묶이지 않은 것만 — 판정 의뢰(W-04-07)로 올린 반품 · 제품(omf-all-around#354)과 다른 공장에서 돌아온 불량. */
   withoutInspectionRequestOnly?: boolean;
   /** 이 검사 건이 만든 부적합만 — 재작업 뒤 나눈 LOT 의 부적합도 원래 검사 건을 가리킨다(omf-all-around#520). */
   inspectionRequestId?: number;
@@ -104,7 +109,8 @@ function whereOf(filters: NonconformanceFilters): Prisma.nonconformanceWhereInpu
     });
   }
   if (filters.sourceCode !== undefined) and.push(nonconformanceSourceWhere(filters.sourceCode));
-  if (filters.withoutInspectionRequestOnly === true) and.push({ inspection_request_id: null });
+  // 다른 공장에서 돌아온 불량은 받는 공장의 검사 건을 물려받았을 뿐 이 공장에서 검사한 것이 아니다 — 판정 의뢰와 함께 낸다.
+  if (filters.withoutInspectionRequestOnly === true) and.push(WITHOUT_OWN_INSPECTION);
   if (filters.inspectionRequestId !== undefined) and.push({ inspection_request_id: BigInt(filters.inspectionRequestId) });
   return { AND: and };
 }

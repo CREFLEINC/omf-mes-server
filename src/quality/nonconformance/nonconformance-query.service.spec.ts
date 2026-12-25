@@ -1,4 +1,4 @@
-import { NonconformanceQueryService } from './nonconformance-query.service';
+import { NonconformanceQueryService, WITHOUT_OWN_INSPECTION } from './nonconformance-query.service';
 
 /** `withoutInspectionRequestOnly`(omf-all-around#354) — 검사 건에 묶이지 않은 부적합만 거른다. */
 describe('NonconformanceQueryService.list — withoutInspectionRequestOnly', () => {
@@ -12,13 +12,13 @@ describe('NonconformanceQueryService.list — withoutInspectionRequestOnly', () 
     return { service, findMany, count };
   };
 
-  it('참이면 검사 의뢰가 없는 부적합만 목록 · 건수 모두에 건다', async () => {
+  it('참이면 검사 의뢰가 없는 부적합과 다른 공장에서 돌아온 불량만 목록 · 건수 모두에 건다', async () => {
     const { service, findMany, count } = setup();
 
     await service.list({ ...PERIOD, withoutInspectionRequestOnly: true });
 
     const where = findMany.mock.calls[0][0].where;
-    expect(where.AND).toContainEqual({ inspection_request_id: null });
+    expect(where.AND).toContainEqual({ OR: [{ inspection_request_id: null }, { return_stock_transfer_id: { not: null } }] });
     expect(count.mock.calls[0][0].where).toEqual(where);
   });
 
@@ -28,7 +28,7 @@ describe('NonconformanceQueryService.list — withoutInspectionRequestOnly', () 
 
       await service.list(query);
 
-      expect(findMany.mock.calls[0][0].where.AND).not.toContainEqual({ inspection_request_id: null });
+      expect(findMany.mock.calls[0][0].where.AND).not.toContainEqual(WITHOUT_OWN_INSPECTION);
     }
   });
 
