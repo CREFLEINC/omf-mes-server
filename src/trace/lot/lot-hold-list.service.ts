@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { HoldView, holdView } from './lot-view';
+import { HOLD_INCLUDE, HoldView, holdView } from './lot-view';
 
 /**
  * `GET /trace/lots/{lotId}/holds` — 읽기만 제공한다(계약 · 보류를 걸고 푸는 것은 품질
@@ -22,7 +22,7 @@ export class LotHoldListService {
     const row = await this.prisma.lot.findUnique({
       where: { lot_id: lotId },
       include: {
-        lot_hold: { orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }] },
+        lot_hold: { include: HOLD_INCLUDE, orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }] },
       },
     });
     if (!row) throw new NotFoundException('없는 LOT 입니다.');

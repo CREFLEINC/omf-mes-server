@@ -405,6 +405,20 @@ describe('LOT 보류 목록·상세 (e2e)', () => {
     expect(detailValidate.errors ?? []).toEqual([]);
   });
 
+  it('목록·상세 — 작업자가 건 보류는 사번과 이름을 싣고, 계정이 건 보류에는 그 칸이 없다', async () => {
+    const worker = { heldWorkerNo: `${PREFIX}-WK-NOACCOUNT`, heldWorkerName: 'LOT보류검사현장작업자' };
+    const detail = await request(app.getHttpServer()).get(`/api/quality/lot-holds/${lotHoldId.EXACT1}`).set('Cookie', cookie).expect(200);
+    expect(detail.body).toMatchObject(worker);
+    const validate = validator('GET /quality/lot-holds/{lotHoldId}');
+    expect(validate(detail.body)).toBe(true);
+    const list = await request(app.getHttpServer()).get(`/api/quality/lot-holds?lotNo=${lotNo.EXACT1}`).set('Cookie', cookie).expect(200);
+    expect(list.body.items).toEqual([expect.objectContaining(worker)]);
+
+    const byAccount = await request(app.getHttpServer()).get(`/api/quality/lot-holds/${lotHoldId.OPEN}`).set('Cookie', cookie).expect(200);
+    expect(byAccount.body).not.toHaveProperty('heldWorkerNo');
+    expect(byAccount.body).not.toHaveProperty('heldWorkerName');
+  });
+
   // ═══ GET /quality/lot-hold-events(②b) ══════════════════════════════════
 
   // ── 9. 사건 — 기간 필수 ───────────────────────────────────────────────
@@ -550,14 +564,15 @@ describe('LOT 보류 목록·상세 (e2e)', () => {
   // ── 16. 사건 — actorId 키 생략 ────────────────────────────────────────
 
   it(
-    '⭐ 사건 — 계정 없는 작업자 보류는 actorId·actorName 키가 «없다»(계약 required 결손 특성화 · 통보 072) · ' +
+    '⭐ 사건 — 계정 없는 작업자 보류는 actorId 키가 «없고»(계약 required 결손 특성화 · 통보 072) actorName 은 작업자 이름이다 · ' +
       'target_lot_status_code 가 NULL 이면 targetLotStatusCode 키도 «없다» ' +
       '(↩ 0 을 넣거나 null 을 그대로 실으면 깨진다 · 뒤 단언은 리뷰 Minor-5)',
     async () => {
       const body = await listEvents(`lotId=${lotId.EVLEGACY}`);
       expect(body.items).toHaveLength(1);
       expect(body.items[0]).not.toHaveProperty('actorId');
-      expect(body.items[0]).not.toHaveProperty('actorName');
+      // POP · 창고 PDA 에서 건 보류가 관리웹 이력에서 등록자 없이 보였다(사용자 결정 2026-12-25).
+      expect(body.items[0].actorName).toBe('LOT보류검사현장작업자');
       expect(body.items[0]).not.toHaveProperty('targetLotStatusCode');
     },
   );
