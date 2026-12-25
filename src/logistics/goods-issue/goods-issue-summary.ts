@@ -16,9 +16,13 @@ export interface GoodsIssueSummary {
   replacedQty: number;
   /** 등록해 둔 출고를 확정한 사람 — PDA 면 작업자, 관리웹이면 사용자. */
   postedByName: string | null;
+  /** 도착지가 거래처 · 폐기 업체일 때의 이름 — 자체 폐기(도착지 없음)와 위치 도착은 null. */
+  destinationPartnerName: string | null;
 }
 
-type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker'>;
+const PARTNER_DESTINATION_TYPES = ['PARTNER', 'DISPOSAL_SITE'];
+
+type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker' | 'partner'>;
 
 /** 출고 전표 여럿의 요약을 한 번에 — 목록이 줄마다 lines 를 다시 부르지 않게 한다. */
 export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]): Promise<(row: GoodsIssueRow) => GoodsIssueSummary> {
@@ -64,6 +68,12 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: [...new Set(workerIds)] } }, select: { worker_id: true, worker_name: true } }),
   ]);
   const userNameOf = new Map(users.map((user) => [user.app_user_id, user.user_name]));
+  // `PARTNER` · `DISPOSAL_SITE` 는 같은 거래처 표를 가리킨다(`goods-issue-rules.ts`).
+  const partnerIdOf = (row: GoodsIssueRow): bigint | null =>
+    row.destination_id !== null && PARTNER_DESTINATION_TYPES.includes(row.destination_type_code ?? '') ? row.destination_id : null;
+  const partnerIds = rows.flatMap((row) => partnerIdOf(row) ?? []);
+  const partners = partnerIds.length === 0 ? [] : await db.partner.findMany({ where: { partner_id: { in: [...new Set(partnerIds)] } }, select: { partner_id: true, partner_name: true } });
+  const partnerNameOf = new Map(partners.map((partner) => [partner.partner_id, partner.partner_name]));
   const workerNameOf = new Map(workers.map((worker) => [worker.worker_id, worker.worker_name]));
   const replacedOf = new Map(replaced.map((row) => [row.goods_issue_id, Number(row._sum.replaced_qty ?? 0)]));
 
@@ -91,6 +101,7 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
       replacedQty: replacedOf.get(row.goods_issue_id) ?? 0,
       postedByName: (row.posted_worker_id == null ? undefined : workerNameOf.get(row.posted_worker_id))
         ?? (row.posted_by == null ? undefined : userNameOf.get(row.posted_by)) ?? null,
+      destinationPartnerName: partnerNameOf.get(partnerIdOf(row) ?? -1n) ?? null,
     };
   };
 }

@@ -137,17 +137,49 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     const unrequested = await scanPost('DEFECT', issue, [lot]).expect(400);
     expect([codes(unrequested), messages(unrequested)]).toEqual([['APPROVAL_REQUIRED'], ['승인받지 않은 출고입니다. 관리웹에서 승인을 받은 뒤 내보내세요.']]);
 
-    const path = `/api/logistics/goods-issues/${String(issue.goodsIssueId)}`;
-    const requested = await fx.session(fx.http.post(`${path}:request-approval`)).set('If-Match', `W/"${String(issue.versionNo)}"`).send({ reason: '폐기 승인 요청' }).expect(202);
+    const approvalRequestId = await requestApproval(issue.goodsIssueId);
     expect(codes(await scanPost('DEFECT', issue, [lot]).expect(400))).toEqual(['APPROVAL_IN_PROGRESS']);
 
-    const approval = `/api/app/approval-requests/${String(requested.body.approvalRequestId)}`;
-    const detail = await fx.http.get(approval).set('Cookie', fx.cookie).expect(200);
-    await fx.session(fx.http.post(`${approval}:approve`)).set('If-Match', detail.headers.etag as string).send({}).expect(200);
+    await approve(issue.goodsIssueId, approvalRequestId);
     const { version_no: versionNo } = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(issue.goodsIssueId) } });
 
     await scanPost('DEFECT', { ...issue, versionNo }, [lot]).expect(200);
     expect(await fx.stockOf(lot.lotId)).toEqual([]);
+  });
+
+  it('내보낼 출고 목록은 그 단말 창고에서 나갈 확정 전 반품과 승인이 끝난 폐기만 준다 — 내보내면 빠지고, 창고 없는 PDA 는 401 이다', async () => {
+    const rejected = await inDefectWarehouse(1);
+    const toReturn = await registeredReturn(rejected, [[rejected.lots[0], 10]], await returnDecision(rejected));
+    const scrapped = await inDefectWarehouse(1);
+    const scrap = (await fx.decide(scrapped.nonconformanceId, 'SCRAP', 10)).body.dispositionDecisionId as number;
+    const toScrap = (await fx.issue(
+      { issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL', postImmediately: false }, [[scrapped.lots[0], 10]],
+    )).body.goodsIssue.goodsIssueId as number;
+    const accepted = await fx.closedInbound(1);
+    await fx.judge(accepted, 'ACCEPTED');
+    await fx.putaway(accepted.lots[0].lotId, fx.ids.normalLocation);
+    const fromNormal = (await fx.issue({
+      issueTypeCode: 'SUPPLIER_RETURN', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(accepted.lots[0].lotId),
+      destinationTypeCode: 'PARTNER', destinationId: Number(accepted.supplierId), reasonCode: 'DEFECT_AFTER_RECEIPT', postImmediately: false,
+    }, [[accepted.lots[0], 4]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation })).body.goodsIssue.goodsIssueId as number;
+    const mine = [toReturn.goodsIssueId, toScrap, fromNormal];
+    const listed = async (who: string | null): Promise<number[]> => (await waiting(who).expect(200)).body.items
+      .map((item: { goodsIssueId: number }) => item.goodsIssueId).filter((id: number) => mine.includes(id));
+
+    const first = await waiting('DEFECT').expect(200);
+    expect(contractOf('/logistics/goods-issues', 'get')(first.body)).toBe(true);
+    const supplier = await prisma.partner.findUniqueOrThrow({ where: { partner_id: rejected.supplierId } });
+    expect(first.body.items.find((item: { goodsIssueId: number }) => item.goodsIssueId === toReturn.goodsIssueId)).toMatchObject({
+      statusCode: 'REGISTERED', destinationPartnerName: supplier.partner_name, postedAt: null, postedByName: null,
+    });
+    // 승인을 올리지 않은 폐기와 다른 창고의 반품은 이 단말에 안 나온다. 관리웹은 창고를 가리지 않는다.
+    expect([await listed('DEFECT'), await listed('NORMAL'), (await listed(null)).sort()]).toEqual([[toReturn.goodsIssueId], [fromNormal], [toReturn.goodsIssueId, fromNormal].sort()]);
+    expect(messages(await waiting('NONE').expect(401))).toEqual(['창고가 지정된 기기에서만 내보낼 출고를 볼 수 있습니다.']);
+
+    await approve(toScrap);
+    expect((await listed('DEFECT')).sort()).toEqual([toReturn.goodsIssueId, toScrap].sort());
+    await scanPost('DEFECT', toReturn, [rejected.lots[0]]).expect(200);
+    expect(await listed('DEFECT')).toEqual([toScrap]);
   });
 
   it('등록은 재고를 묶어 두지 않는다 — 등록한 LOT 이 먼저 나가 버렸으면 스캔 확정이 400 NEGATIVE_BALANCE 다', async () => {
@@ -190,6 +222,26 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     return { goodsIssueId: created.body.goodsIssue.goodsIssueId as number, versionNo: 1 };
   }
 
+  async function requestApproval(goodsIssueId: number): Promise<number> {
+    const { version_no: version } = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(goodsIssueId) } });
+    const requested = await fx.session(fx.http.post(`/api/logistics/goods-issues/${String(goodsIssueId)}:request-approval`))
+      .set('If-Match', `W/"${String(version)}"`).send({ reason: '폐기 승인 요청' }).expect(202);
+    return requested.body.approvalRequestId as number;
+  }
+
+  /** 결재함 API 로 승인한다 — 요청 번호를 안 주면 상신부터 한다. */
+  async function approve(goodsIssueId: number, approvalRequestId?: number): Promise<void> {
+    const approval = `/api/app/approval-requests/${String(approvalRequestId ?? await requestApproval(goodsIssueId))}`;
+    const detail = await fx.http.get(approval).set('Cookie', fx.cookie).expect(200);
+    await fx.session(fx.http.post(`${approval}:approve`)).set('If-Match', detail.headers.etag as string).send({}).expect(200);
+  }
+
+  /** 내보낼 출고 목록 — `who` 가 null 이면 관리웹 계정으로 묻는다. */
+  function waiting(who: string | null): request.Test {
+    const list = fx.http.get('/api/logistics/goods-issues').query({ awaitingScanPostOnly: true, size: 100 });
+    return who === null ? list.set('Cookie', fx.cookie) : list.set('Authorization', `Bearer ${pda[who].token}`);
+  }
+
   function scanBody(issue: Issue, lots: readonly IssuedMaterialLot[]): Record<string, unknown> {
     return { versionNo: issue.versionNo, lotIds: lots.map((lot) => lot.lotId), businessDate: fx.day, occurredAt: fx.at };
   }
@@ -214,9 +266,9 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
   const codes = (response: request.Response): string[] => errorsOf(response).map((error) => error.code);
   const messages = (response: request.Response): string[] => errorsOf(response).map((error) => error.message);
 
-  function contractOf(path: string) {
+  function contractOf(path: string, method = 'post') {
     const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object;
-    const pointer = `/paths/${path.replace(/\//g, '~1')}/post/responses/200/content/application~1json/schema`;
+    const pointer = `/paths/${path.replace(/\//g, '~1')}/${method}/responses/200/content/application~1json/schema`;
     const ajv = new Ajv2020({ strict: false, allErrors: true });
     addFormats(ajv);
     for (const format of ['int64', 'int32', 'double', 'float']) ajv.addFormat(format, true);

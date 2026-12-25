@@ -16,6 +16,7 @@ const SCAN_POST_TYPES = ['SUPPLIER_RETURN', 'OTHER'];
 const SHOWN_LOTS = 10;
 
 type Tx = Pick<Prisma.TransactionClient, 'approval_request' | 'lot'>;
+type ListDb = Pick<Prisma.TransactionClient, 'approval_request' | 'goods_issue'>;
 
 export function assertScanPostType(issueTypeCode: string): void {
   if (SCAN_POST_TYPES.includes(issueTypeCode)) return;
@@ -59,4 +60,25 @@ export async function assertScannedLots(tx: Tx, lines: readonly { lot_id: bigint
   if (missing.length > 0) errors.push(field('lotIds', ERROR_CODE.INVALID, `스캔하지 않은 LOT 이 있습니다. LOT: ${listed(missing)}`));
   if (extra.length > 0) errors.push(field('lotIds', ERROR_CODE.INVALID, `이 출고에 없는 LOT 을 스캔했습니다. LOT: ${listed(extra)}`));
   throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+}
+
+/**
+ * PDA 가 스캔해 내보낼 수 있는 출고 — `:scan-post` 가 받는 것과 같은 조건이다(등록 상태 · 유형 · 승인).
+ * 승인 요청은 다형 참조라 관계로 못 건다 — 확정 전 후보를 먼저 뽑아 그 승인 요청만 읽는다.
+ */
+export async function scanPostableWhere(
+  db: ListDb, sourceWarehouseId: bigint | undefined, targetTypeCode: string, approvalTypeCode: string,
+): Promise<Prisma.goods_issueWhereInput> {
+  const candidates = await db.goods_issue.findMany({
+    where: { status_code: 'REGISTERED', issue_type_code: { in: SCAN_POST_TYPES }, ...(sourceWarehouseId === undefined ? {} : { source_warehouse_id: sourceWarehouseId }) },
+    select: { goods_issue_id: true, issue_type_code: true },
+  });
+  const requests = candidates.length === 0 ? [] : await db.approval_request.findMany({
+    where: { target_type_code: targetTypeCode, approval_type_code: approvalTypeCode, target_id: { in: candidates.map((issue) => issue.goods_issue_id) } },
+    select: { target_id: true, status_code: true },
+  });
+  const requested = new Set(requests.map((row) => row.target_id));
+  const approved = new Set(requests.filter((row) => row.status_code === 'APPROVED').map((row) => row.target_id));
+  const postable = candidates.filter((issue) => approved.has(issue.goods_issue_id) || (issue.issue_type_code !== 'OTHER' && !requested.has(issue.goods_issue_id)));
+  return { goods_issue_id: { in: postable.map((issue) => issue.goods_issue_id) } };
 }
