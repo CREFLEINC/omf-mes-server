@@ -1,5 +1,5 @@
 /**
- * 자재창고가 받는 출고 요청 · 피킹 지시의 「자재를 쓸 W/O」(`demandWorkOrders` · client#2727 · 사용자 결정 2026-12-25).
+ * 자재창고가 받는 출고 요청 · 피킹 지시 · 출고 라벨의 「자재를 쓸 W/O」(`demandWorkOrders` · client#2727 · 사용자 결정 2026-12-25).
  * 요청을 만들 때 W/O 를 정하는 규칙은 `material-readiness` · `replenishment-demand` 가 본다.
  */
 import { INestApplication } from '@nestjs/common';
@@ -18,7 +18,7 @@ const PREFIX = `DWO${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
 
 interface WorkOrder { workOrderId: number; workOrderNo: string }
-interface Row { itemId?: number; demandWorkOrders: WorkOrder[] }
+interface Row { itemId?: number; item?: { itemId: number }; rowKind?: string; demandWorkOrders: WorkOrder[] }
 
 describe('자재를 쓸 W/O (e2e)', () => {
   let app: INestApplication;
@@ -33,9 +33,12 @@ describe('자재를 쓸 W/O (e2e)', () => {
     prisma = app.get(PrismaService);
     fx = new ReplenishmentFixture(app, prisma, PREFIX);
     await fx.setup();
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'P-01-02' } });
   });
 
   afterAll(async () => {
+    await prisma.document_issue_log.deleteMany({ where: { issued_by: fx.ids.user } });
     await fx.cleanup();
     await app.close();
   });
@@ -63,7 +66,7 @@ describe('자재를 쓸 W/O (e2e)', () => {
   }
 
   const ids = (row: Row): bigint[] => row.demandWorkOrders.map((wo) => BigInt(wo.workOrderId));
-  const byItem = (rows: Row[]) => new Map(rows.map((row) => [BigInt(row.itemId ?? 0), ids(row)]));
+  const byItem = (rows: Row[]) => new Map(rows.map((row) => [BigInt(row.itemId ?? row.item?.itemId ?? 0), ids(row)]));
 
   /** 관리웹 요청 목록 · 상세와 PDA 지시서 목록 · 상세 — 목록과 상세의 머리는 같다. */
   async function seen(requestId: bigint) {
@@ -156,6 +159,40 @@ describe('자재를 쓸 W/O (e2e)', () => {
     it('요청 뒤에 생산 창고 재고가 들어와도 그대로다', async () => {
       await fx.stock(s.prod, 'X', 500);
       expect((await seen(requestId)).header).toEqual([early, late]);
+    });
+
+    it('봉지 라벨과 묶음 라벨은 그 자재를 쓸 W/O — 창고에 남은 원래 LOT 은 빈 목록', async () => {
+      // 100 개짜리 LOT 에서 40 · 10 만 나가 봉지가 나뉜다. 원래 LOT 은 라벨이 이미 붙어 있다.
+      const [order] = await fx.pickings(requestId);
+      for (const line of order.picking_line) {
+        await prisma.document_issue_log.create({ data: {
+          document_type_code: 'MATERIAL_LOT_LABEL', target_type_code: 'LOT', target_id: line.lot_id, lot_id: line.lot_id, issue_seq: 1,
+          issued_at: new Date(Date.now() - 60_000), issued_by: fx.ids.user, print_outcome_code: 'PENDING',
+        } });
+        await prisma.picking_line.update({ where: { picking_line_id: line.picking_line_id }, data: { picked_qty: line.planned_qty } });
+        await prisma.inventory_balance.updateMany({ where: { lot_id: line.lot_id }, data: { picked_qty: line.planned_qty } });
+      }
+      const res = await request(app.getHttpServer()).post('/api/logistics/goods-issues').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+        .send({
+          issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(order.picking_order_id),
+          sourceWarehouseId: Number(order.warehouse_id), issuedAt: new Date().toISOString(), postImmediately: true, businessDate: '2026-11-05',
+          occurredAt: new Date().toISOString(),
+          lines: order.picking_line.map((line) => ({
+            pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: Number(line.planned_qty),
+            uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id),
+          })),
+        })
+        .expect(201);
+
+      const labels = (await get('split-material-lots', 'split-material-lots', { plantId: Number(s.plantId), size: 200 })).items as Row[];
+      const split = byItem(labels.filter((row) => row.rowKind === 'SPLIT'));
+      expect([split.get(fx.items.X), split.get(fx.items.Y)]).toEqual([[early, late], [late]]);
+      const remaining = byItem(labels.filter((row) => row.rowKind === 'REMAINING_PARENT'));
+      expect([remaining.get(fx.items.X), remaining.get(fx.items.Y)]).toEqual([[], []]);
+
+      await prisma.goods_issue.update({ where: { goods_issue_id: BigInt(res.body.goodsIssue.goodsIssueId) }, data: { bundled: true } });
+      const bundles = byItem((await get('goods-issue-bundles', 'goods-issue-bundles', { plantId: Number(s.plantId), size: 200 })).items as Row[]);
+      expect([bundles.get(fx.items.X), bundles.get(fx.items.Y)]).toEqual([[early, late], [late]]);
     });
 
     it('취소한 W/O 는 빠진다', async () => {

@@ -23227,7 +23227,8 @@
      "labelLineNo",
      "sourceWarehouse",
      "destination",
-     "labelIssue"
+     "labelIssue",
+     "demandWorkOrders"
     ],
     "properties": {
      "goodsIssueId": {
@@ -23389,6 +23390,13 @@
         "format": "date-time"
        }
       }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 묶음의 자재를 쓸 W/O — 묶음에 든 출고 줄들의 요청 줄 `demandWorkOrders` 를 합친 것이다."
      }
     },
     "description": "묶음으로 보낸 출고 한 건의 품목 하나(라벨 한 장). 한 품목이 두 단위로 나갔으면 단위마다 한 줄이다. 근거: 사용자 결정 2026-12-23(묶음 라벨)"
@@ -36428,7 +36436,8 @@
      "labelIssue",
      "sourceWarehouse",
      "pickingOrder",
-     "location"
+     "location",
+     "demandWorkOrders"
     ],
     "properties": {
      "rowKind": {
@@ -36709,6 +36718,13 @@
        }
       },
       "description": "라벨에 크게 찍는 자재창고 위치. 잔량 줄 = 원래 LOT 재고가 남은 위치(둘 이상이면 마지막 분할이 난 위치) · 분할 줄 = 출고 전 봉지가 있는 위치, 출고 뒤엔 null. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 봉지를 쓸 W/O — 봉지가 나간 출고 요청 줄의 `demandWorkOrders` 다. 창고에 남은 원래 LOT(REMAINING_PARENT) · 출하 피킹의 봉지는 빈 목록."
      }
     }
    },
