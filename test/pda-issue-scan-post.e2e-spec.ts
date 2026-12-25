@@ -199,6 +199,59 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     expect(codes(gone)).toEqual(['NEGATIVE_BALANCE']);
   });
 
+  describe('확정 전 공급사 반품 취소', () => {
+    const CANCEL = '/logistics/goods-issues/{goodsIssueId}:cancel-registered';
+    const cancel = (issue: Issue, as: 'account' | 'pda' = 'account'): request.Test => {
+      const call = fx.http.post(`/api/logistics/goods-issues/${String(issue.goodsIssueId)}:cancel-registered`);
+      return (as === 'account' ? fx.session(call) : call.set('Authorization', `Bearer ${pda.DEFECT.token}`).set('X-Worker-No', WORKER_NO).set('Idempotency-Key', randomUUID()))
+        .send({ versionNo: issue.versionNo, cancelReason: '다른 LOT 을 등록했다' });
+    };
+
+    it('⭐ 관리웹이 결재 없이 취소하면 재고는 그대로이고 PDA 목록에서 빠지며, 취소한 양만큼 다시 등록할 수 있다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const [lot] = rejected.lots;
+      const decisionId = await returnDecision(rejected);
+      const issue = await registeredReturn(rejected, [[lot, 10]], decisionId);
+      // 등록만 해도 처분 수량을 차지한다 — 취소 전에는 같은 LOT 을 다시 등록하지 못한다.
+      await fx.supplierReturn(rejected, [[lot, 10]], { decisionId }, 400, { postImmediately: false });
+
+      await cancel({ ...issue, versionNo: issue.versionNo + 1 }).expect(409);
+      await cancel(issue, 'pda').expect(401);
+      const cancelled = await cancel(issue).expect(200);
+
+      expect(contractOf(CANCEL)(cancelled.body)).toBe(true);
+      expect(cancelled.body.statusCode).toBe('CANCELLED');
+      expect(await fx.stockOf(lot.lotId)).toEqual([['defect', 'DEFECTIVE', 10]]);
+      expect(await prisma.document_cancellation.findFirstOrThrow({ where: { document_type_code: 'GOODS_ISSUE', document_id: BigInt(issue.goodsIssueId) } }))
+        .toMatchObject({ previous_status_code: 'REGISTERED', reason_detail: '다른 LOT 을 등록했다', cancelled_by: fx.ids.user });
+      const listed = (await waiting('DEFECT').expect(200)).body.items.map((item: { goodsIssueId: number }) => item.goodsIssueId);
+      expect(listed).not.toContain(issue.goodsIssueId);
+      expect(codes(await scanPost('DEFECT', { ...issue, versionNo: issue.versionNo + 1 }, [lot]).expect(400))).toEqual(['STATE_LOCKED']);
+      expect(codes(await cancel({ ...issue, versionNo: issue.versionNo + 1 }).expect(409))).toEqual(['ALREADY_CANCELLED']);
+
+      await registeredReturn(rejected, [[lot, 10]], decisionId);
+    });
+
+    it('확정한 반품은 409 로 취소 결재를 안내하고, 기타출고는 400 이다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const [lot] = rejected.lots;
+      const issue = await registeredReturn(rejected, [[lot, 10]], await returnDecision(rejected));
+      await scanPost('DEFECT', issue, [lot]).expect(200);
+      const posted = await cancel({ ...issue, versionNo: issue.versionNo + 1 }).expect(409);
+      expect([codes(posted), messages(posted)]).toEqual([['STATE_LOCKED'], ['이미 확정한 반품입니다. 취소 결재를 요청하세요.']]);
+      expect(await statusOf(issue)).toBe('POSTED');
+
+      const scrapped = await inDefectWarehouse(1);
+      const scrap = (await fx.decide(scrapped.nonconformanceId, 'SCRAP', 10)).body.dispositionDecisionId as number;
+      const disposal = (await fx.issue(
+        { issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL', postImmediately: false }, [[scrapped.lots[0], 10]],
+      )).body.goodsIssue.goodsIssueId as number;
+      const refused = await cancel({ goodsIssueId: disposal, versionNo: 1 }).expect(400);
+      expect(codes(refused)).toEqual(['TYPE_NOT_CANCELABLE']);
+      expect(await statusOf({ goodsIssueId: disposal, versionNo: 1 })).toBe('REGISTERED');
+    });
+  });
+
   /** 준비물 정리는 창고를 단말보다 먼저 지운다 — 창고에 묶은 단말을 먼저 풀어 둔다. */
   async function detachTerminals(): Promise<void> {
     await prisma.terminal.updateMany({ where: { terminal_code: { startsWith: `${PREFIX}-T` } }, data: { warehouse_id: null } });
