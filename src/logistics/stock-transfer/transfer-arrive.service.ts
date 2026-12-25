@@ -97,6 +97,10 @@ export class TransferArriveService {
     context: ArriveContext, inspections: ArrivalInspectionPlan[], returnedNo: string | undefined,
   ): Promise<StockTransferDetail> {
     const locked = await lockTransfer(tx, stockTransferId);
+    // 버전 비교보다 먼저다 — 오프라인으로 쌓인 도착이 취소 뒤에 와도 「다시 읽으세요」가 아니라 까닭을 듣는다.
+    if (locked.status_code === 'CANCELLED') {
+      throw one(field('stockTransferId', ERROR_CODE.STATE_LOCKED, '보낸 창고가 취소한 이동입니다. 받을 수 없습니다.'));
+    }
     if (context.version !== undefined && locked.version_no !== context.version) {
       throw new ConflictException('user', '다른 사용자가 먼저 저장했습니다. 다시 불러온 뒤 저장하세요.');
     }
