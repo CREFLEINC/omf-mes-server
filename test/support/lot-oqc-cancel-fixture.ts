@@ -27,8 +27,8 @@ export async function lotOqcCancelFixture() {
   } });
   const lookedUp = contractValidator('quality-03품질.json', 'GET /quality/lot-oqc-inspections:lookup');
 
-  async function makeLot() {
-    const lot = await f.lot({ balances: [{ warehouse: 'wh1', qty: 25 }] });
+  async function makeLot({ workOrder, location = 'loc1a' }: { workOrder?: bigint; location?: 'loc1a' | 'loc1b' } = {}) {
+    const lot = await f.lot({ balances: [{ warehouse: 'wh1', location, qty: 25 }], workOrder: workOrder ?? await f.workOrder() });
     await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE', initial_qty: 25 } });
     return lot;
   }

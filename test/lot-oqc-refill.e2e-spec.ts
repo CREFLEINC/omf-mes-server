@@ -24,7 +24,7 @@ describe('생산 창고 OQC 채우기 (e2e)', () => {
   afterAll(() => x.close());
 
   async function make(accepted: boolean, balances: BalanceSpec[] = [{ warehouse: 'wh1', qty: 25 }]) {
-    const lot = await x.f.lot({ balances });
+    const lot = await x.f.lot({ balances, workOrder: await x.f.workOrder() });
     await x.prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE' } });
     if (accepted) await acceptLotOqc(x.prisma, lot.lotId);
     return lot;

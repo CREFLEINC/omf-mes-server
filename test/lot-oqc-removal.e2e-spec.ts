@@ -21,7 +21,7 @@ describe('생산 창고 OQC 불량 빼기 (e2e)', () => {
   afterAll(() => x.close());
 
   async function makeLot(balances: BalanceSpec[] = [{ warehouse: 'wh1', qty: 25 }]) {
-    const lot = await x.f.lot({ balances });
+    const lot = await x.f.lot({ balances, workOrder: await x.f.workOrder() });
     await x.prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { lot_type_code: 'PRODUCTION', lifecycle_status_code: 'ACTIVE' } });
     return lot;
   }
@@ -48,7 +48,7 @@ describe('생산 창고 OQC 불량 빼기 (e2e)', () => {
       status_code: 'DEFECTIVE', parent_lot_id: BigInt(lot.lotId), source_type_code: 'OQC_REMOVAL_SPLIT', source_id: BigInt(body.inspectionResultId),
     });
     const [nc] = await x.nonconformancesOf(body.defectLot.lotId);
-    expect(nc).toMatchObject({ nonconformance_no: body.defectLot.nonconformanceNo, status_code: 'PENDING_DECISION', work_order_id: x.f.ids.workOrder });
+    expect(nc).toMatchObject({ nonconformance_no: body.defectLot.nonconformanceNo, status_code: 'PENDING_DECISION', work_order_id: (await x.prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lot.lotId) } })).source_id });
     expect(nc.description).toContain('긁힘');
     expect(await x.nonconformancesOf(lot.lotId)).toEqual([]);
     const result = await x.prisma.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: BigInt(body.inspectionResultId) } });

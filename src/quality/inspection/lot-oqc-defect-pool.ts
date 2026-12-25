@@ -25,29 +25,32 @@ const poolNonconformance = (defectLotId: bigint) => ({
 }) satisfies Prisma.nonconformanceWhereInput;
 
 /**
- * 모은 불량 LOT 의 수량과 부적합(수량 · 설명 · 이어진 검사)을 뺀 기록에 맞춘다. 모인 수량을 준다 — 0 이면 고치지 않는다.
+ * 모은 불량 LOT 의 수량과 부적합(수량 · 설명 · 이어진 검사)을 뺀 기록에 맞춘다. 모인 수량과 부적합 번호를 준다 — 수량이 0 이면 고치지 않는다.
  * 부적합의 `version_no` 를 올려, 처분 화면을 먼저 연 사람이 늘거나 준 수량을 모르고 저장하지 못하게 한다.
  * ⛔ 부적합 → 불량 LOT 순으로 잠근 뒤에 부른다(처분 저장과 같은 순서).
  */
-export async function syncDefectPoolWithin(tx: Tx, defectLotId: bigint, at: Date): Promise<Prisma.Decimal> {
+export async function syncDefectPoolWithin(tx: Tx, defectLotId: bigint, at: Date): Promise<{ totalQty: Prisma.Decimal; nonconformanceNo: string }> {
   const removals = await tx.lot_oqc_removal.findMany({
     where: { defect_lot_id: defectLotId, ...LIVE_REMOVAL }, orderBy: { lot_oqc_removal_id: 'asc' },
     select: { removed_qty: true, inspection_result: { select: { inspection_result_id: true, inspection_request_id: true } } },
   });
-  const total = removals.reduce((sum, row) => sum.plus(row.removed_qty), new Prisma.Decimal(0));
-  if (removals.length === 0) return total;
+  const totalQty = removals.reduce((sum, row) => sum.plus(row.removed_qty), new Prisma.Decimal(0));
+  const nc = await tx.nonconformance.findFirstOrThrow({
+    where: poolNonconformance(defectLotId), select: { nonconformance_id: true, nonconformance_no: true, inspection_result_id: true },
+  });
+  const made = { totalQty, nonconformanceNo: nc.nonconformance_no };
+  if (removals.length === 0) return made;
   const results = removals.map((row) => row.inspection_result);
-  const nc = await tx.nonconformance.findFirstOrThrow({ where: poolNonconformance(defectLotId), select: { nonconformance_id: true, inspection_result_id: true } });
   // 부적합을 연 판정이 취소됐으면 남은 첫 판정에 잇는다.
   const owner = results.find((row) => row.inspection_result_id === nc.inspection_result_id) ?? results[0];
   const reasons = new Set(await defectReasonsWithin(tx, results.map((row) => row.inspection_result_id)));
-  await tx.lot.update({ where: { lot_id: defectLotId }, data: { initial_qty: total, updated_at: at, version_no: { increment: 1 } } });
-  await tx.nonconformance_lot.updateMany({ where: { nonconformance_id: nc.nonconformance_id, lot_id: defectLotId }, data: { affected_qty: total } });
+  await tx.lot.update({ where: { lot_id: defectLotId }, data: { initial_qty: totalQty, updated_at: at, version_no: { increment: 1 } } });
+  await tx.nonconformance_lot.updateMany({ where: { nonconformance_id: nc.nonconformance_id, lot_id: defectLotId }, data: { affected_qty: totalQty } });
   await tx.nonconformance.update({
     where: { nonconformance_id: nc.nonconformance_id },
     data: { ...owner, description: [DEFECT_POOL_TITLE, [...reasons].join(' / ')].filter((part) => part !== '').join(' — '), updated_at: at, version_no: { increment: 1 } },
   });
-  return total;
+  return made;
 }
 
 /**
@@ -59,8 +62,8 @@ export async function shrinkDefectPoolWithin(
   at: { occurredAt: Date; sourceDocumentTypeCode: string; sourceDocumentId: bigint },
 ): Promise<DefectPoolRemainder> {
   const lot = { lotId: Number(pool.defectLotId), lotNo: pool.lotNo };
-  const total = await syncDefectPoolWithin(tx, pool.defectLotId, at.occurredAt);
-  if (total.greaterThan(0)) return { cancelledNonconformanceNo: null, voidedLot: null, remainingDefectLot: { ...lot, totalQty: total.toNumber() } };
+  const { totalQty } = await syncDefectPoolWithin(tx, pool.defectLotId, at.occurredAt);
+  if (totalQty.greaterThan(0)) return { cancelledNonconformanceNo: null, voidedLot: null, remainingDefectLot: { ...lot, totalQty: totalQty.toNumber() } };
   await voidExchangedLotWithin(tx, { defectLotId: pool.defectLotId, ...at });
   return {
     cancelledNonconformanceNo: await cancelLotOqcNonconformanceWithin(tx, states, poolNonconformance(pool.defectLotId), at.occurredAt),

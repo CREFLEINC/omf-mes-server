@@ -13132,6 +13132,8 @@
        "lotId",
        "lotNo",
        "qty",
+       "totalQty",
+       "isNew",
        "nonconformanceNo"
       ]
      },
@@ -13608,10 +13610,12 @@
      "uomCode",
      "stocks",
      "receivableQty",
+     "workOrderNo",
      "inspectionPlanVersionId",
      "lastJudgment",
      "blockedCode",
      "removalLocations",
+     "openDefectLots",
      "removalBlockedCode"
     ]
    },

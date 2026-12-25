@@ -1,7 +1,6 @@
 /** 여러 LOT 에서 뺀 불량을 모은 부적합의 조회와 처분(사용자 결정 2026-12-26). */
 import { randomUUID } from 'node:crypto';
 
-import { InventoryPostingService } from '../src/core/inventory-posting';
 import { LotOqcCancelFixture, lotOqcCancelFixture } from './support/lot-oqc-cancel-fixture';
 import { Judged, Lot, Pool, defectPoolFixture } from './support/lot-oqc-defect-pool-fixture';
 import { SS_PREFIX } from './support/shipment-simplified-fixture';
@@ -15,7 +14,7 @@ describe('모은 불량 LOT 의 부적합 (e2e)', () => {
 
   beforeAll(async () => {
     x = await lotOqcCancelFixture();
-    p = await defectPoolFixture(x, x.app.get(InventoryPostingService));
+    p = await defectPoolFixture(x);
     // 재작업 W/O 발행과 실적 등록 권한.
     const role = await x.prisma.role.findUniqueOrThrow({ where: { role_code: `${SS_PREFIX}-ROLE` } });
     await x.prisma.role_permission.createMany({ data: ['P-02-04', 'W-02-06'].map((permission_code) => ({ role_id: role.role_id, permission_code })), skipDuplicates: true });
@@ -88,8 +87,8 @@ describe('모은 불량 LOT 의 부적합 (e2e)', () => {
     expect((await p.poolState(pool)).lot.status_code).toBe('NORMAL');
   });
 
-  it('모은 불량을 재작업하다 못 고친 불량의 부적합도 모인 LOT 어느 것의 검사 건으로 찾는다', async () => {
-    const { first, pool } = await p.open(2);
+  it('모은 불량을 재작업하다 못 고친 불량의 부적합도 모인 LOT 어느 것의 검사 건으로 찾고, 그 LOT 에는 불량을 더 담지 않는다', async () => {
+    const { first, pool, workOrder } = await p.open(2);
     const second = await p.add(pool, 4);
     expect((await decide(pool, 6, 'REWORK')).status).toBe(201);
     const { nc } = await p.poolState(pool);
@@ -105,6 +104,8 @@ describe('모은 불량 LOT 의 부적합 (e2e)', () => {
     const rest = await unrepaired(5);
     expect([split.lotId === pool.lotId, rest.lotId === pool.lotId]).toEqual([false, true]);
 
+    // 새 부적합이 처분 대기로 다시 섰어도 재작업하던 LOT 이다.
+    expect((await p.remove(1, { workOrder })).defectLot.isNew).toBe(true);
     for (const judged of [first, second]) {
       expect(await byRequest(judged)).toMatchObject([
         { nonconformanceNo: pool.nonconformanceNo, removedFrom: [{ qty: 2 }, { qty: 4 }] },
