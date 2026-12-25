@@ -280,6 +280,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이 출고에 없는 LOT 을 스캔했습니다. LOT: {0}': 'Đã quét LOT không thuộc phiếu xuất kho này. LOT: {0}',
   // 받기 전 재고 이동 반출 취소(PDA · 사용자 결정 2026-12-25)
   '지금 작업 창고에서 보낸 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho đã gửi từ kho làm việc hiện tại.',
+  '창고가 지정된 기기에서만 취소할 이동을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được phiếu chuyển kho cần hủy.',
   'PDA 에서만 반출을 취소할 수 있습니다.': 'Chỉ hủy xuất chuyển kho được trên PDA.',
   '일반 재고 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho thông thường.',
   '이미 취소한 이동입니다.': 'Phiếu chuyển kho này đã hủy rồi.',

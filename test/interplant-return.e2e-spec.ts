@@ -125,12 +125,15 @@ describe('공장간 반송 (e2e)', () => {
       const token = app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(far.plantId) });
       const transfer = await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(returnTransferId) } });
 
+      const cancelable = await request(app.getHttpServer()).get('/api/logistics/stock-transfers').query({ dispatchCancelableOnly: 'true', size: 100 }).set('Authorization', `Bearer ${token}`);
       const res = await request(app.getHttpServer()).post(`/api/logistics/stock-transfers/${String(returnTransferId)}:cancel`)
         .set('Authorization', `Bearer ${token}`).set('X-Worker-No', `${PREFIX}-WF`).set('Idempotency-Key', randomUUID())
         .send({ versionNo: transfer.version_no, cancelReason: '잘못 보냄' });
       // 준비물의 정리가 창고를 단말보다 먼저 지운다.
       await prisma.terminal.update({ where: { terminal_id: terminal.terminal_id }, data: { warehouse_id: null } });
 
+      // 취소할 이동 목록에도 나오지 않는다.
+      expect([cancelable.status, (cancelable.body as { items: unknown[] }).items]).toEqual([200, []]);
       expect([res.status, (res.body as { errors: { code: string }[] }).errors.map((error) => error.code)]).toEqual([400, ['TYPE_NOT_CANCELABLE']]);
       const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(arrival.lots[0].lotId), on_hand_qty: { gt: 0 } } });
       expect(balances.map((row) => [row.warehouse_id, row.inventory_status_code, row.on_hand_qty.toNumber()])).toEqual([[fx.ids.defect, 'IN_TRANSIT', 10]]);

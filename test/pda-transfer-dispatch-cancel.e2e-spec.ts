@@ -63,6 +63,7 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     pda.GEN = await terminal('GEN', fx.ids.p1, w.GEN.warehouseId);
     pda.GEN2 = await terminal('GEN2', fx.ids.p1, w.GEN2.warehouseId);
     pda.MAT = await terminal('MAT', fx.ids.p1, w.MAT.warehouseId);
+    pda.PROD = await terminal('PROD', fx.ids.p1, w.PROD.warehouseId);
     pda.NONE = await terminal('NONE', fx.ids.p1, null);
     pda.FAR = await terminal('FAR', fx.ids.p2, w.FAR.warehouseId);
   }, 120_000);
@@ -117,6 +118,17 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     return rows.map((row) => `${row.warehouse.warehouse_code.slice(PREFIX.length + 1)} ${row.inventory_status_code} ${row.on_hand_qty.toNumber()}`);
   }
   const codes = (res: { body: { errors: { code: string }[] } }) => res.body.errors.map((error) => error.code);
+  async function rejectLoss(approvalRequestNo: string): Promise<void> {
+    const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: approvalRequestNo } });
+    const detail = await http().get(`/api/app/approval-requests/${approval.approval_request_id}`).set('Cookie', fx.cookie).expect(200);
+    await http().post(`/api/app/approval-requests/${approval.approval_request_id}:reject`)
+      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string).send({ comment: '분실 아님' }).expect(200);
+  }
+  /** PDA 가 보는 재고 이동 목록 — 취소할 이동(`dispatchCancelableOnly`)이나 도착 대기(`inTransitOnly`). */
+  const listed = async (key: string, only: 'dispatchCancelableOnly' | 'inTransitOnly', status = 200) =>
+    ((await http().get('/api/logistics/stock-transfers').query({ [only]: 'true', size: 100 }).set('Authorization', `Bearer ${pda[key].token}`).expect(status))
+      .body.items ?? []) as { stockTransferId: number; versionNo: number }[];
+  const idsOf = async (key: string, only: 'dispatchCancelableOnly' | 'inTransitOnly') => (await listed(key, only)).map((row) => row.stockTransferId);
 
   it('⭐ 보낸 창고 PDA 가 취소하면 재고가 보낸 위치로 돌아오고 취소한 작업자 · 단말 · 사유가 남는다 — 옛 버전은 409', async () => {
     const sent = await send('GEN', 'GEN2', 'X', 5);
@@ -179,10 +191,7 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     const pending = await resolve(lost, 'LOST', 2, lost.versionNo).expect(201);
     expect(codes(await cancel(lost, 'GEN', await versionOf(lost)).expect(409))).toEqual(['STATE_LOCKED']);
 
-    const approval = await prisma.approval_request.findUniqueOrThrow({ where: { approval_request_no: pending.body.approvalRequestNo } });
-    const detail = await http().get(`/api/app/approval-requests/${approval.approval_request_id}`).set('Cookie', fx.cookie).expect(200);
-    await http().post(`/api/app/approval-requests/${approval.approval_request_id}:reject`)
-      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string).send({ comment: '분실 아님' }).expect(200);
+    await rejectLoss(pending.body.approvalRequestNo);
     await cancel(lost, 'GEN', await versionOf(lost)).expect(200);
     expect(await stockOf(lost.lotId)).toEqual(['GEN AVAILABLE 5']);
   });
@@ -229,6 +238,69 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     expect((await prisma.location.findUniqueOrThrow({ where: { location_id: shelf.location_id } })).is_active).toBe(true);
     const back = await prisma.inventory_balance.findMany({ where: { lot_id: sent.lotId, on_hand_qty: { gt: 0 } } });
     expect(back.map((row) => [row.location_id, row.on_hand_qty.toNumber()])).toEqual([[shelf.location_id, 2]]);
+  });
+
+  it('⭐ 보낸 창고 PDA 는 취소할 수 있는 이동만 목록으로 받고 그 버전으로 취소한다 — 반출 때 받은 옛 버전은 409', async () => {
+    const mine = await send('GEN', 'GEN2', 'X', 5);
+    const received = await send('GEN', 'GEN2', 'X', 2);
+    await arrive(received, 1, 'GEN2').expect(200);
+    const handled = await send('GEN', 'GEN2', 'X', 2);
+    await resolve(handled, 'RETURN_TO_SENDER', 1, handled.versionNo).expect(201);
+    const others = await send('MAT', 'PROD', 'Z', 1);
+    // 분실 결재를 올렸다 반려되면 다시 취소할 수 있지만 버전은 올라 있다.
+    await rejectLoss((await resolve(mine, 'LOST', 1, mine.versionNo).expect(201)).body.approvalRequestNo);
+
+    const ids = await idsOf('GEN', 'dispatchCancelableOnly');
+    expect(ids).toContain(mine.id);
+    for (const hidden of [received, handled, others]) expect(ids).not.toContain(hidden.id);
+    expect(await idsOf('MAT', 'dispatchCancelableOnly')).toEqual([others.id]);
+    await listed('NONE', 'dispatchCancelableOnly', 401);
+
+    await cancel(mine, 'GEN').expect(409);
+    const row = (await listed('GEN', 'dispatchCancelableOnly')).find((found) => found.stockTransferId === mine.id);
+    const done = await cancel(mine, 'GEN', row?.versionNo).expect(200);
+    expect(done.body).toMatchObject({ statusCode: 'CANCELLED', cancelledAt: expect.any(String), cancelledByName: '보낸 사람', cancelReason: `${PREFIX} 다른 창고로 잘못 보냄` });
+    expect(await idsOf('GEN', 'dispatchCancelableOnly')).not.toContain(mine.id);
+    const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/stock-transfers');
+    const all = await http().get('/api/logistics/stock-transfers').query({ fromWarehouseId: Number(w.GEN.warehouseId), size: 100 }).set('Cookie', fx.cookie).expect(200);
+    expect(validate(all.body)).toBe(true);
+    expect(all.body.items.find((found: { stockTransferId: number }) => found.stockTransferId === mine.id)).toMatchObject({ cancelledByName: '보낸 사람' });
+  });
+
+  it('⭐ 취소한 이동과 남은 양을 모두 되돌린 이동은 받는 창고 PDA 의 도착 대기와 홈 건수에서 빠진다 — 일부만 되돌렸거나 분실 결재 중이면 남는다', async () => {
+    const arrivals = async () => (await http().get('/api/app/terminal-work-counts').set('Authorization', `Bearer ${pda.GEN2.token}`).expect(200)).body.stockTransferArrival as number;
+    const cancelled = await send('GEN', 'GEN2', 'Y', 5);
+    const returnedAll = await send('GEN', 'GEN2', 'Y', 3);
+    await resolve(returnedAll, 'RETURN_TO_SENDER', 3, returnedAll.versionNo).expect(201);
+    const returnedPart = await send('GEN', 'GEN2', 'Y', 4);
+    await resolve(returnedPart, 'RETURN_TO_SENDER', 1, returnedPart.versionNo).expect(201);
+    const lossPending = await send('GEN', 'GEN2', 'Y', 2);
+    await resolve(lossPending, 'LOST', 2, lossPending.versionNo).expect(201);
+
+    const before = await idsOf('GEN2', 'inTransitOnly');
+    expect(before).toEqual(expect.arrayContaining([cancelled.id, returnedPart.id, lossPending.id]));
+    expect(before).not.toContain(returnedAll.id);
+    expect(await arrivals()).toBe(before.length);
+
+    await cancel(cancelled, 'GEN').expect(200);
+    const after = await idsOf('GEN2', 'inTransitOnly');
+    expect(after).toEqual(before.filter((id) => id !== cancelled.id));
+    expect(await arrivals()).toBe(after.length);
+  });
+
+  it('⭐ 취소한 이동은 이동 중 재고 조회와 창고 간 수불에서 빠진다', async () => {
+    const inTransit = async () => ((await http().get('/api/inventory/in-transit').query({ plantId: Number(fx.ids.p1), size: 200 }).set('Cookie', fx.replenishmentCookie).expect(200))
+      .body.items as { documentTypeCode: string; documentId: number }[]).filter((line) => line.documentTypeCode === 'STOCK_TRANSFER').map((line) => line.documentId);
+    const movementNos = async () => ((await http().get('/api/logistics/warehouse-movement-documents')
+      .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: DAY, size: 100 }).set('Cookie', fx.replenishmentCookie).expect(200)).body.items as { documentNo: string }[]).map((row) => row.documentNo);
+    // 창고 간 수불은 생산 창고 → 자재 창고 이동(반납)을 싣는다.
+    const back = await send('PROD', 'MAT', 'Z', 2);
+    const no = (await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: back.id } })).stock_transfer_no;
+    expect([await inTransit(), await movementNos()]).toEqual([expect.arrayContaining([back.id]), expect.arrayContaining([no])]);
+
+    await cancel(back, 'PROD').expect(200);
+    expect(await inTransit()).not.toContain(back.id);
+    expect(await movementNos()).not.toContain(no);
   });
 
   async function terminal(code: string, plantId: bigint, warehouseId: bigint | null): Promise<{ token: string; terminalId: bigint }> {

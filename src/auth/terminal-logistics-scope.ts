@@ -209,6 +209,12 @@ export async function assertTerminalLogisticsScope(
         throw denied('창고가 지정된 기기에서만 내보낼 출고를 볼 수 있습니다.');
       }
       break;
+    // 취소할 이동은 «보낸» 창고가 찾는다 — 창고 없는 단말은 「자기 창고」가 없다.
+    case 'GET /logistics/stock-transfers':
+      if ((q.dispatchCancelableOnly === 'true' || q.dispatchCancelableOnly === true) && (terminal.warehouseId ?? null) === null) {
+        throw denied('창고가 지정된 기기에서만 취소할 이동을 볼 수 있습니다.');
+      }
+      break;
     case 'GET /logistics/inbound-lots':
     case 'GET /logistics/inbound-receipts':
     case 'GET /logistics/purchase-order-lines':
@@ -221,7 +227,6 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/shipment-requests':
     case 'GET /logistics/shipment-requests:lookup': // 지시서 코드 해석 — 서비스가 단말 공장 지시서만 찾는다(남의 공장은 404).
     case 'GET /logistics/shipments':
-    case 'GET /logistics/stock-transfers':
     case 'GET /logistics/product-lot-splits:lookup':
     case 'GET /logistics/product-lot-splits':
     case 'POST /logistics/product-lot-splits':

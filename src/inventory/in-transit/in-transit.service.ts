@@ -85,6 +85,7 @@ const LINES = Prisma.sql`
       JOIN mdm.warehouse fw ON fw.warehouse_id = st.from_warehouse_id
       JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id
       LEFT JOIN resolved r ON r.stock_transfer_line_id = stl.stock_transfer_line_id
+     WHERE st.status_code <> 'CANCELLED'
   )`;
 
 function filtersOf(query: InTransitQuery): Prisma.Sql {

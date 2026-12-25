@@ -79,7 +79,7 @@ export class TerminalWorkCountService {
       // M-01-16 생산창고 출고(피처 021): statusCode=REGISTERED·wholeLot=true 가운데 집을 재고가 있는 것만(stockAvailable · 사용자 결정 2026-12-14)
       this.productionIssueCount(scope),
       // M-01-10 재고 이동: inTransitOnly=true(도착 창고 기준)
-      this.prisma.stock_transfer.count({ where: stockTransferWhere({ inTransitOnly: true }, scope) }),
+      stockTransferWhere(this.prisma, { inTransitOnly: true }, scope).then((where) => this.prisma.stock_transfer.count({ where })),
       // M-01-09 생산창고 입고: awaitingShopfloorReceiptOnly=true · destinationWarehouseId=단말 창고
       shopfloorReceiptWhere(this.prisma, scope, 'WAITING').then((where) => this.prisma.goods_issue.count({ where })),
       // 같은 화면: partiallyReceivedOnly=true · destinationWarehouseId=단말 창고
