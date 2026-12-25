@@ -26730,7 +26730,9 @@
      "statusCode",
      "retryCount",
      "createdAt",
-     "availableAt"
+     "availableAt",
+     "sendDate",
+     "dayMessageIds"
     ],
     "description": "message_key 가 UNIQUE 라 재처리는 중복 전송이 아니다. lockedBy 가 있으면 워커가 처리 중이므로 재처리를 거부하고 409 conflictCause=workerLease 로 응답한다. version_no 가 없어 낙관적 잠금 대신 리스 충돌이다 — 공유계약 B-1·C-4. payload 는 이 스키마에 없다 — 대외비 노출 범위가 확정되지 않아 목록이 전 행의 payload 를 나르지 않도록 상세 전용 IntegrationMessageDetail 로 분리했다",
     "properties": {
@@ -26788,7 +26790,7 @@
        "string",
        "null"
       ],
-      "description": "사람이 읽는 업무 문서 번호. 수신(INBOUND)은 받은 내용의 ERP 업무 키(예 PO2612152|1 · PD261215900002), 송신(OUTBOUND)은 대상의 번호 — WORK_ORDER 는 W/O 번호, INVENTORY_TRANSACTION 은 재고 거래 번호(GI-·ST-·CF-), GOODS_RECEIPT·INBOUND_LOT·SHIPMENT 는 각 문서 번호, TRACKING_SHORTAGE(flowtrack 자재 차감에서 못 뺀 몫의 기타출고 · 사용자 결정 2026-12-22)는 그 W/O 번호. 그 밖 대상이거나 대상을 못 찾으면 null 이고, 화면은 그때 messageKey 를 보인다. 근거: 클라이언트 E2E 점검 57(2026-12-15 사용자 승인)",
+      "description": "사람이 읽는 업무 문서 번호. 수신(INBOUND)은 받은 내용의 ERP 업무 키(예 PO2612152|1 · PD261215900002), 송신(OUTBOUND)은 대상의 번호 — WORK_ORDER 는 W/O 번호, INVENTORY_TRANSACTION 은 재고 거래 번호(GI-·ST-·CF-), GOODS_RECEIPT·INBOUND_LOT·SHIPMENT 는 각 문서 번호, TRACKING_SHORTAGE(flowtrack 자재 차감에서 못 뺀 몫의 기타출고 · 사용자 결정 2026-12-22)는 그 W/O 번호. ERP_DAY_DOCUMENT(하루 묶음 · 사용자 결정 2026-12-25)는 생산입고면 ERP W/O 번호, 그 밖은 ERP 에 넣는 전표번호(예 DD12). 그 밖 대상이거나 대상을 못 찾으면 null 이고, 화면은 그때 messageKey 를 보인다. 근거: 클라이언트 E2E 점검 57(2026-12-15 사용자 승인)",
       "example": "WO-20261215-0002"
      },
      "statusCode": {
@@ -26878,6 +26880,26 @@
        "PL13"
       ],
       "description": "ERP 보내기가 꺼져 이 메시지를 기다리게 한 공장 코드. 비어 있으면 공장 설정 때문에 기다리는 것이 아니다. 근거: 사용자 결정 2026-12-17"
+     },
+     "sendDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "어느 날의 ERP 하루 묶음인가. 새벽에 한 일은 야간조가 시작한 날이다. 아직 묶지 않은 건과 묶지 않는 송신(구매입고 등)은 null. 근거: 사용자 결정 2026-12-25",
+      "example": "2026-12-25"
+     },
+     "dayMessageIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 건이 합쳐져 나가는 하루 묶음 송신(대상 ERP_DAY_DOCUMENT)의 id. 나간 창고가 둘이면 둘이다. 묶지 않은 건과 묶음 자신은 빈 배열. 근거: 사용자 결정 2026-12-25",
+      "example": [
+       1002
+      ]
      },
      "sendContent": {
       "oneOf": [

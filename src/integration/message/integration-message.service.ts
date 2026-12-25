@@ -11,6 +11,7 @@ import {
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
+import { DayLink, dayLinks } from './day-links';
 import { messageDocumentNos } from './message-document-no';
 import { MoveReceipt, moveReceipts } from './move-receipts';
 import { SendContent, SendContentService, SendContentSummary } from './send-content.service';
@@ -52,6 +53,9 @@ interface MessageView {
   lockedAt: string | null;
   lockedBy: string | null;
   heldPlantCodes: string[];
+  /** ERP 하루 묶음 날짜와 이 건이 합쳐져 나가는 묶음 송신(사용자 결정 2026-12-25). */
+  sendDate: string | null;
+  dayMessageIds: number[];
   /** `includeSendContent=true` 로 물은 목록에만 있다. 다루지 않는 인터페이스면 null. */
   sendContent?: SendContentSummary | null;
 }
@@ -123,11 +127,11 @@ export class IntegrationMessageService {
       }),
       this.prisma.integration_message.count({ where }),
     ]);
-    const documentNos = await messageDocumentNos(this.prisma, rows);
-    if (query.includeSendContent !== true) return pagedResponse(rows.map((row) => view(row, documentNos)), total, page);
+    const views = await this.views(rows);
+    if (query.includeSendContent !== true) return pagedResponse(views, total, page);
     const contents = await this.sendContents.of(rows);
     return pagedResponse(
-      rows.map((row) => ({ ...view(row, documentNos), sendContent: summaryOf(contents.get(row.integration_message_id)) })), total, page,
+      rows.map((row, index) => ({ ...views[index], sendContent: summaryOf(contents.get(row.integration_message_id)) })), total, page,
     );
   }
 
@@ -259,7 +263,12 @@ export class IntegrationMessageService {
   }
 
   private async viewOne(row: MessageRow): Promise<MessageView> {
-    return view(row, await messageDocumentNos(this.prisma, [row]));
+    return (await this.views([row]))[0];
+  }
+
+  private async views(rows: readonly MessageRow[]): Promise<MessageView[]> {
+    const [documentNos, links] = await Promise.all([messageDocumentNos(this.prisma, rows), dayLinks(this.prisma, rows)]);
+    return rows.map((row) => view(row, documentNos, links.get(row.integration_message_id)));
   }
 
   private async load(messageId: number): Promise<MessageRow> {
@@ -309,7 +318,7 @@ function blockerErrors(blocker: ConflictException | ContractException): ErrorIte
   ];
 }
 
-function view(row: MessageRow, documentNos: ReadonlyMap<bigint, string>): MessageView {
+function view(row: MessageRow, documentNos: ReadonlyMap<bigint, string>, day: DayLink | undefined): MessageView {
   return {
     integrationMessageId: Number(row.integration_message_id),
     messageKey: row.message_key,
@@ -328,5 +337,7 @@ function view(row: MessageRow, documentNos: ReadonlyMap<bigint, string>): Messag
     lockedAt: row.locked_at === null ? null : row.locked_at.toISOString(),
     lockedBy: row.locked_by,
     heldPlantCodes: row.held_plant_codes,
+    sendDate: day?.sendDate ?? null,
+    dayMessageIds: day?.dayMessageIds ?? [],
   };
 }
