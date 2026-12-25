@@ -189,13 +189,19 @@ export function requestTransition(documentState: DocumentStateService, action: s
   return documentState.assertTransition(REQUEST_STATUS, action, from, HttpStatus.CONFLICT).to;
 }
 
+/** PDA 에서 한 일의 주체 — 계정이 없어 작업자와 단말로 남긴다(`performed_by` 는 계정만 가리킨다). */
+export interface RequestAuditWorker {
+  workerId: bigint;
+  terminalId: bigint;
+}
+
 /**
  * 이력 한 줄 — `audit.audit_event`(target MATERIAL_ISSUE_REQUEST). 감사 유형 코드는 시스템 소유 5값이라 CREATE·UPDATE 만
  * 쓰고, 사건은 `after_value.eventCode`, 내용은 `after_value.detail` 에 둔다. 한 저장이 여러 칸을 바꾸면 칸마다 한 줄이다.
  */
 export async function recordRequestAudit(
   tx: Prisma.TransactionClient,
-  entry: { requestId: bigint; action: RequestAction; actorId: number | null; detail?: RequestEventDetail; at?: Date },
+  entry: { requestId: bigint; action: RequestAction; actorId: number | null; worker?: RequestAuditWorker; detail?: RequestEventDetail; at?: Date },
 ): Promise<void> {
   await tx.audit_event.create({
     data: {
@@ -204,7 +210,12 @@ export async function recordRequestAudit(
       target_id: entry.requestId,
       event_type_code: entry.action === 'CREATED' ? 'CREATE' : 'UPDATE',
       performed_by: entry.actorId === null ? null : BigInt(entry.actorId),
-      after_value: { eventCode: entry.action, detail: entry.detail ?? {} } as unknown as Prisma.InputJsonValue,
+      terminal_id: entry.worker?.terminalId ?? null,
+      after_value: {
+        eventCode: entry.action,
+        detail: entry.detail ?? {},
+        ...(entry.worker === undefined ? {} : { workerId: entry.worker.workerId.toString() }),
+      } as unknown as Prisma.InputJsonValue,
       reason: entry.detail?.reason ?? null,
     },
   });

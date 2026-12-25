@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
+import { isProductionWarehouse } from '../core/material-issue/production-warehouse';
 import {
   lineInTerminalScopeWhere,
   plantBusinessUnit,
@@ -91,6 +92,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete': ['MOBILE'],
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary': ['MOBILE'],
   'POST /logistics/recycle-entries': ['MOBILE'],
+  // 생산 창고 PDA 의 자재 요청(사용자 결정 2026-12-25) — 재고 조회에서 모자란 자재를 자재 창고에 바로 요청한다.
+  'POST /logistics/replenishment-requests': ['MOBILE'],
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick': ['MOBILE'],
   // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['MOBILE'],
@@ -298,6 +301,14 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/recycle-entries':
       // 재생재 본문에는 plantId가 없다. 실제 창고/위치 소유 공장으로 검증한다.
       await warehouse(b.warehouseId); break;
+    // 자기 창고로 받을 자재만 요청한다. 보내는 자재 창고는 서버가 정한다 — PDA 가 고르면 다른 창고 재고를 끌어올 수 있다.
+    case 'POST /logistics/replenishment-requests': {
+      const own = terminal.warehouseId ?? null;
+      if (own === null || !(await isProductionWarehouse(prisma, own))) throw denied('생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.');
+      if (id(b.productionWarehouseId) !== own) throw denied('이 기기에 지정된 창고로 받을 자재만 요청할 수 있습니다.');
+      if (Array.isArray(b.lines) && b.lines.some((line) => object(line).sourceWarehouseId != null)) throw denied('보내는 창고는 기기에서 고를 수 없습니다.');
+      break;
+    }
     case 'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick':
     case 'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': {
       await pickableLine(p.shipmentRequestId, p.shipmentRequestLineId);

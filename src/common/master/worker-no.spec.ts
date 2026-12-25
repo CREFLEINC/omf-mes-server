@@ -170,6 +170,8 @@ const WORKER_TABLE_READERS = [
   'inventory/count/inventory-count-update.service.ts',
   // 인계 알림의 처리자 이름 — 이미 판정된 작업자 id 로 이름만 읽는다(omf-all-around#190). 사번 판정이 아니다.
   'logistics/logistics-handover.ts',
+  // 요청 이력의 한 사람 이름 — PDA 에서 한 일은 작업자 id 로 남아 이름만 읽는다. 사번 헤더 판정이 아니다.
+  'logistics/material-issue-request/material-issue-request-edit.service.ts',
   // 통째 지시서 출고 완료 기록의 작업자 이름(피처 021 R-8) — 읽기만, 저장된 id 로.
   'logistics/picking/whole-lot/completion-record.ts',
   // PDA 적치 기록 「내 기록」(피처 011) — 읽기라 단말 범위가 사번을 심지 않는다. 이 공장 재직 작업자만 받고 없으면 계약대로

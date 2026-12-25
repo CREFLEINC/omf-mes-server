@@ -5,7 +5,7 @@ import { DocumentStateService } from '../document-state';
 import { PickingHandoverNotifier, allocateStock, writePicking } from '../picking';
 import { planCarryover } from './carryover-plan';
 import { transferCoverage } from './planned-stock';
-import { recordRequestAudit } from './request-lifecycle';
+import { recordRequestAudit, type RequestAuditWorker } from './request-lifecycle';
 import { openWholeLotPicking } from './whole-lot-picking';
 
 const STATUS_COLUMN = 'logistics.material_issue_request.status_code';
@@ -41,7 +41,7 @@ export class MaterialIssueReleaser {
     requestId: bigint,
     pickingOrderNo: string,
     appUserId: number | null,
-    options: { zaloNotBefore?: Date; now?: Date } = {},
+    options: { zaloNotBefore?: Date; now?: Date; worker?: RequestAuditWorker } = {},
   ): Promise<boolean> {
     const [locked] = await tx.$queryRaw<{ status_code: string }[]>`
       SELECT status_code FROM logistics.material_issue_request
@@ -142,7 +142,7 @@ export class MaterialIssueReleaser {
         version_no: { increment: 1 },
       },
     });
-    await recordRequestAudit(tx, { requestId, action: 'RELEASED', actorId: appUserId, at: now });
+    await recordRequestAudit(tx, { requestId, action: 'RELEASED', actorId: appUserId, worker: options.worker, at: now });
     return true;
   }
 }
