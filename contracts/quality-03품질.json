@@ -12260,6 +12260,31 @@
       "type": "string",
       "example": "P00000120261216000012",
       "description": "판정한 LOT — 나눈 LOT 이 원래 LOT 의 판정을 이어받았으면 원래 LOT 번호다."
+     },
+     "inspectionResultId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "판정 번호의 식별자 — 판정 취소에 쓴다."
+     },
+     "cancelBlockedCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "ALREADY_CANCELLED",
+       "NOT_POP_RESULT",
+       "NOT_LAST_JUDGMENT",
+       "LOT_SPLIT",
+       "LOT_ALREADY_PICKED",
+       "DISPOSITION_STARTED",
+       "LOT_STATUS_CHANGED",
+       "STOCK_MOVED",
+       null
+      ],
+      "example": null,
+      "description": "이 판정을 지금 취소할 수 없는 이유 — null 이면 취소할 수 있다. 값의 뜻은 판정 취소(POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel)의 409 code 와 같다. 나눈 LOT 이 이어받은 판정은 LOT_SPLIT 이다."
      }
     },
     "required": [
@@ -12267,7 +12292,9 @@
      "resultNo",
      "round",
      "inspectedAt",
-     "lotNo"
+     "lotNo",
+     "inspectionResultId",
+     "cancelBlockedCode"
     ]
    },
    "ItemOqcSetting": {
