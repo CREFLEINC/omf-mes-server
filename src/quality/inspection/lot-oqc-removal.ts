@@ -63,12 +63,12 @@ export async function lotOqcRemovalWithin(
   tx: Prisma.TransactionClient,
   body: LotOqcRemovalBody,
   qty: Prisma.Decimal,
-  at: { plantId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2] & { item_id: bigint }; withDefect: boolean; inspectedQty: Prisma.Decimal },
+  at: { plantId: bigint; terminalId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2] & { item_id: bigint }; withDefect: boolean; inspectedQty: Prisma.Decimal },
 ): Promise<LotOqcRemoval> {
   // 잔액을 먼저 잠근다 — 확인한 뒤에 다른 출고가 그 자리의 수량을 집어 가지 못한다.
   const refills = body.refills ?? [];
   await lockBalancesByLots(tx, [at.lot.lot_id, ...refills.map((row) => BigInt(row.sourceLotId))]);
-  const { blocked, locations } = await lotOqcRemovalFacts(tx, at.plantId, at.lot, at.withDefect);
+  const { blocked, locations } = await lotOqcRemovalFacts(tx, at, at.lot, at.withDefect);
   if (blocked !== null) throw new ConflictException('user', LOT_OQC_REMOVAL_BLOCKED_MESSAGE[blocked], { code: blocked });
   if (qty.gte(at.inspectedQty)) {
     throw one(field('removedQty', ERROR_CODE.RANGE, '뺄 수량은 검사 수량보다 적어야 합니다. 모두 불량이면 불합격으로 판정하세요.'));

@@ -1,6 +1,7 @@
 import { HttpStatus } from "@nestjs/common";
 
 import { ContractException, ERROR_CODE, field } from "../../common/errors";
+import { OQC_REMOVAL_SPLIT_SOURCE } from "../../core/lot/lot-source";
 import { PRODUCED_LOT_TYPES } from "../../core/lot/lot-type";
 import { DocumentTargetType } from "./document-issue-target-lookup";
 import { DocumentIssueView } from "./document-issue-view";
@@ -20,6 +21,7 @@ export const IDENTIFICATION_LABEL_ELIGIBILITY_POLICY = {
  * 생산 LOT 라벨을 낼 수 있는 품질 상태(P-18). 선발행 LOT 은 `INSPECTION_PENDING` 으로 태어나고
  * 공정 검사가 서야 `NORMAL` 이 된다 — 검사 전에도 라벨은 필요하다. ⛔ `DEFECTIVE`·`SCRAPPED`
  * 는 넣지 않는다.
+ * 예외는 하나다 — 생산 창고 OQC 가 합격 LOT 에서 뺀 불량 LOT 은 만든 자리에서 라벨을 붙여야 섞이지 않는다(사용자 결정 2026-12-25).
  */
 const ISSUABLE_PRODUCTION_LOT_STATUS: readonly string[] = [
   "INSPECTION_PENDING",
@@ -156,7 +158,7 @@ export function qualifyDocumentIssueTarget(
         facts.targetTypeCode !== "LOT" ||
         // 공정 반제품(WIP)도 W/O 가 만든 생산 LOT 이다 — P-02-04 가 같은 라벨을 찍는다(피처 016).
         !PRODUCED_LOT_TYPES.includes(facts.lotTypeCode) ||
-        !ISSUABLE_PRODUCTION_LOT_STATUS.includes(facts.statusCode) ||
+        !(ISSUABLE_PRODUCTION_LOT_STATUS.includes(facts.statusCode) || isRemovedDefect(facts)) ||
         (facts.lifecycleStatusCode !== PRODUCTION_LOT_ACTIVE &&
           facts.completedAt === null)
       )
@@ -271,6 +273,11 @@ function assertLotMatches(
       ERROR_CODE.PAIR,
       "대상에 귀속된 LOT과 일치해야 합니다.",
     );
+}
+
+/** 생산 창고 OQC 가 뺀 불량 LOT — 판정을 취소해 폐번되면 뽑지 않는다. */
+function isRemovedDefect(facts: { sourceTypeCode?: string; statusCode: string; lifecycleStatusCode?: string | null }): boolean {
+  return facts.sourceTypeCode === OQC_REMOVAL_SPLIT_SOURCE && facts.statusCode === "DEFECTIVE" && facts.lifecycleStatusCode !== MATERIAL_LOT_VOIDED;
 }
 
 function assertSafeId(value: number, name: string): void {

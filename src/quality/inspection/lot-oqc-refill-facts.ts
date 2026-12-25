@@ -116,7 +116,7 @@ async function erpWarehouses(db: Db, lotIds: readonly bigint[]) {
 }
 
 /** 생산 일시 — 그 LOT 에 담은 첫 실적의 시각. 나눈 LOT 은 원래 LOT 의 것이다. */
-async function producedAtOf(db: Db, rootLotIds: readonly bigint[]): Promise<Map<bigint, Date>> {
+export async function producedAtOf(db: Pick<Db, '$queryRaw'>, rootLotIds: readonly bigint[]): Promise<Map<bigint, Date>> {
   const rows = await db.$queryRaw<{ lot_id: bigint; produced_at: Date }[]>`
     SELECT pa.lot_id, MIN(pr.occurred_at) AS produced_at
       FROM production.production_result_lot_allocation pa
