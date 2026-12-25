@@ -53,7 +53,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
       work_order_no: true,
       work_order_type_code: true,
       closed_at: true,
-      item: { select: { base_uom_id: true } },
+      item: { select: { item_code: true, base_uom_id: true } },
       shift: { select: { start_time: true, end_time: true } },
       routing_operation: { select: { routing_id: true, operation_seq: true } },
       production_plan: {
@@ -106,7 +106,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
     // ERP 에서 MES W/O 를 찾아올 실마리 — 칸이 varchar(20) 이다.
     REMARK: workOrder.work_order_no.slice(0, 20),
     ...FIXED,
-  }, good)];
+  }, good, workOrder.item.item_code)];
 }
 
 /**
@@ -137,9 +137,10 @@ async function reworkedOperation(prisma: PrismaService, workOrderId: bigint): Pr
   return alreadyGood > 0 ? null : source?.work_order_nonconformance_work_order_idTowork_order?.routing_operation ?? null;
 }
 
-function resultRow(common: RelayValues, good: Prisma.Decimal): RowDraft {
+function resultRow(common: RelayValues, good: Prisma.Decimal, itemCode: string): RowDraft {
   return {
     table: PROD_RSLT,
+    itemCode,
     values: {
       ...common,
       REPORT_TYPE: 'G',
@@ -172,7 +173,7 @@ async function directRegistrationRows(prisma: PrismaService, id: bigint): Promis
   if (order.erp_order_no === null) return [];
   if (order.status_code === 'CANCELLED') throw new Error(ORDER_CANCELLED);
   if (order.erp_operation_no === null) throw new Error(`ERP W/O ${order.erp_order_no} 에 공정번호(OPR_NO)가 없다`);
-  const item = await prisma.item.findUniqueOrThrow({ where: { item_id: registration.item_id }, select: { base_uom_id: true } });
+  const item = await prisma.item.findUniqueOrThrow({ where: { item_id: registration.item_id }, select: { item_code: true, base_uom_id: true } });
   if (order.uom_id !== item.base_uom_id || registration.uom_id !== item.base_uom_id) {
     throw new Error(`ERP W/O ${order.erp_order_no} 의 단위가 품목 기본단위와 달라 환산이 필요하다`);
   }
@@ -185,5 +186,5 @@ async function directRegistrationRows(prisma: PrismaService, id: bigint): Promis
     REMARK: registration.registration_no.slice(0, 20),
     ...FIXED,
   };
-  return [resultRow(common, registration.qty)];
+  return [resultRow(common, registration.qty, item.item_code)];
 }

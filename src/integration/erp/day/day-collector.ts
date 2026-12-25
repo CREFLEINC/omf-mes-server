@@ -170,22 +170,25 @@ export class DayCollector {
 }
 
 /** 낱개 행에서 묶음마다 달라지는 칸(품목 · 수량 · 전표번호)을 떼고 날짜를 묶음 날짜로 바꾼다. */
-function shareOf(source: DaySource, plantId: bigint, sendDate: string, { table, values }: RowDraft): Share {
+function shareOf(source: DaySource, plantId: bigint, sendDate: string, { table, values, itemCode }: RowDraft): Share {
   const day = dayTableNamed(table.name);
+  const item = day.itemColumn === null ? itemCode : values[day.itemColumn];
+  if (item === undefined || item === null) throw new Error(`${table.name} 행에 품목이 없다`);
   const own = new Set([...day.qtyColumns, day.itemColumn, day.documentNoColumn]);
   return {
     sourceId: source.id, interfaceCode: source.interfaceCode, plantId, sendDate, tableName: table.name, documentKey: documentKeyOf(day, values),
     documentValues: { ...Object.fromEntries(Object.entries(values).filter(([column]) => !own.has(column))), [day.dateColumn]: day.dateValue(sendDate) },
     documentNo: day.remark === null ? null : String(values[day.remark.column] ?? ''),
-    itemCode: String(values[day.itemColumn ?? '']),
+    itemCode: String(item),
     qty: new Prisma.Decimal(String(values[day.qtyColumns[0]])),
   };
 }
 
 /** 전표에 적을 칸 값. 비고는 새로 더하는 문서번호로 쓰고, 취소만 든 회차는 앞 전표의 비고 그대로다. */
 function valuesOf(shares: readonly Share[]): RelayValues {
-  const values = shares[0].documentValues;
-  const { remark } = dayTableNamed(shares[0].tableName);
+  const { remark, mixed = {} } = dayTableNamed(shares[0].tableName);
+  const differs = ([column]: [string, unknown]) => shares.some(({ documentValues }) => documentValues[column] !== shares[0].documentValues[column]);
+  const values = { ...shares[0].documentValues, ...Object.fromEntries(Object.entries(mixed).filter(differs)) };
   const documentNos = shares.flatMap(({ documentNo }) => (documentNo === null ? [] : [documentNo]));
   return remark === null || documentNos.length === 0 ? values : { ...values, [remark.column]: remarkOf(documentNos, remark.length) };
 }

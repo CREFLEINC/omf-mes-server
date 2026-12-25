@@ -15,6 +15,8 @@ export interface RowDraft {
   table: RcvTable;
   values: RelayValues;
   cancels?: ReservedRow;
+  /** 품목 칸이 없는 표(생산입고)의 품목 — 하루 묶음이 무엇을 보냈는지 적는다. */
+  itemCode?: string;
 }
 
 /** `integration.erp_outbound_row.status_code` — DB CHECK 와 같은 넷. */

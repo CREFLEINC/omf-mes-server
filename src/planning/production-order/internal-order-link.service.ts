@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
-import { queueLinkedConsumption } from './link-consumption';
+import { finishConsumptionBeforeLink, queueLinkedConsumption } from './link-consumption';
 import { scopeWhere, scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
@@ -139,6 +139,7 @@ export class InternalOrderLinkService {
           updated_by: actor, updated_at: time.linkedAt, version_no: { increment: 1 },
         },
       });
+      await finishConsumptionBeforeLink(tx, order.production_order_id);
       await tx.production_order.update({
         where: { production_order_id: erp.production_order_id },
         data: { linked_internal_order_id: order.production_order_id, version_no: { increment: 1 } },
