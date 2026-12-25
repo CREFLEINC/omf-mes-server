@@ -64,10 +64,17 @@ export async function finalizedBlocker(tx: Tx, inboundLotId: bigint, lotNos: rea
   return { scope: 'screen', code: 'INBOUND_LOT_FINALIZED', message: `최종 마감된 입하 LOT 이라 확정을 취소할 수 없습니다 — ${sorted.join(', ')}`, lotNos: sorted };
 }
 
-/** 그 확정이 만든 부적합 — 확정 시각에 태어났고 아직 취소되지 않은 것. 앞 주기(재작업 재검사 전)의 부적합은 뺀다. */
+/**
+ * 그 확정이 만든 부적합 — 확정 시각에 태어났고 아직 취소되지 않은 것. 앞 주기(재작업 재검사 전)의 부적합은 뺀다.
+ * 공장간 반송으로 보낸 공장에 돌아온 불량(`return_stock_transfer_id`)도 뺀다 — 이 검사 의뢰를 물려받았을 뿐 다른 공장이 처분할 건이다.
+ */
+export function confirmMadeNonconformanceWhere(inspectionRequestId: bigint, confirmedAt: Date): Prisma.nonconformanceWhereInput {
+  return { inspection_request_id: inspectionRequestId, status_code: { not: 'CANCELLED' }, opened_at: { gte: confirmedAt }, return_stock_transfer_id: null };
+}
+
 export async function confirmMadeNonconformanceIds(tx: Tx, inspectionRequestId: bigint, confirmedAt: Date): Promise<bigint[]> {
   const rows = await tx.nonconformance.findMany({
-    where: { inspection_request_id: inspectionRequestId, status_code: { not: 'CANCELLED' }, opened_at: { gte: confirmedAt } },
+    where: confirmMadeNonconformanceWhere(inspectionRequestId, confirmedAt),
     select: { nonconformance_id: true },
     orderBy: { nonconformance_id: 'asc' },
   });

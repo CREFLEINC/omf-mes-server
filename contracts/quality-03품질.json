@@ -12173,7 +12173,7 @@
      },
      "lotQty": {
       "type": "number",
-      "description": "초기 수량(품목 기본 단위)"
+      "description": "초기 수량(품목 기본 단위). 공장간 이동 도착 검사(TRANSFER_ARRIVAL)면 그 이동으로 도착한 수량이다 — 쓰다 남은 LOT 도 넘어온다"
      },
      "package": {
       "oneOf": [
@@ -12184,7 +12184,7 @@
         "type": "null"
        }
       ],
-      "description": "패키징 — 없으면 null"
+      "description": "패키징 — 없으면 null. 도착 검사에서 도착한 수량이 LOT 의 초기 수량과 다르면(쓰다 남은 LOT) 처음 포장이 맞지 않아 null 이다"
      },
      "statusCode": {
       "type": "string",

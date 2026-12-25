@@ -173,6 +173,16 @@ describe('공장간 반송 (e2e)', () => {
   });
 
   describe('돌아온 불량', () => {
+    it('⭐ 반송이 보낸 공장에 도착한 뒤에도 받는 공장의 도착 검사 상세는 그 확정이 만든 부적합을 가리킨다', async () => {
+      const { arrival, nonconformanceId, home } = await returnedHome(1);
+      const origin = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nonconformanceId } });
+      expect(home.inspection_request_id).toBe(BigInt(arrival.requestId));
+
+      const detail = (await fx.http.get(`/api/quality/inspection-requests/${String(arrival.requestId)}`).set('Cookie', fx.cookie).expect(200)).body as Record<string, unknown>;
+
+      expect(detail).toMatchObject({ nonconformanceId: Number(nonconformanceId), nonconformanceNo: origin.nonconformance_no });
+    });
+
     it('⭐ 반송 도착하면 보낸 공장에 받은 LOT 을 담은 판정 대기 부적합이 하나 선다', async () => {
       const { arrival, nonconformanceId, returnTransferId } = await returned(2);
       const origin = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nonconformanceId } });
