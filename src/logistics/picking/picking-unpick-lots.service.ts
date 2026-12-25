@@ -89,15 +89,16 @@ export class PickingUnpickLotsService {
       const releases: PickedLine[] = plan.bags.map((bag) => ({ ...at, lot_id: bag.lotId, picked_qty: bag.qty }));
       if (plan.boxQty !== null) releases.push({ ...at, lot_id: line.lot_id, picked_qty: plan.boxQty });
       await releasePickedLines(tx, releases);
-      for (const bag of plan.bags) {
+      const bagIds = plan.bags.map((bag) => bag.lotId);
+      if (bagIds.length > 0) {
         await mergeSplitLotWithin(tx, this.posting, {
-          childLotId: bag.lotId,
+          childLotIds: bagIds,
           businessDate: body.businessDate,
           occurredAt: new Date(body.occurredAt),
           sourceDocumentTypeCode: PICKING_LINE,
           sourceDocumentId: line.picking_line_id,
-          // 봉지는 한 번만 합쳐진다(폐번) — LOT id 로 업무일 안에서 유일하다.
-          transactionNo: `${line.picking_order_no}-L${String(line.line_no)}-M${String(bag.lotId)}`,
+          // 봉지는 한 번만 합쳐진다(폐번) — 이번에 합치는 봉지 중 가장 작은 LOT id 로 업무일 안에서 유일하다.
+          transactionNo: `${line.picking_order_no}-L${String(line.line_no)}-M${String(bagIds.reduce((min, id) => (id < min ? id : min)))}`,
           ...(actorId == null ? {} : { createdBy: actorId }),
         });
       }

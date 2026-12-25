@@ -68,11 +68,26 @@ interface LotQty {
 /**
  * 최종 마감 기타출고(사용자 결정 2026-12-14) — W/O 피킹 출고를 출고 때 보내지 않고 최종 마감 때 실제 소모를 한 번 보낸다.
  * LOT 마다 소모 = 피킹 출고 + 받은 넘김 − 보낸 넘김 − 창고에 받은 반납(0 아래는 0). 폐기·퍼지는 쓴 것으로 친다.
- * 품목·출고 창고마다 I01 한 행이다. 재공 직투입·재공창고 출고는 넣지 않고(반제품은 ERP 에 없다), 채움은 I03 으로 따로 간다.
+ * 품목·출고 창고마다 I01 한 행이다. 재공 직투입·재공창고 출고는 넣지 않고(반제품은 ERP 에 없다), 채움은 I03 으로 따로 간다 —
+ * 재고를 뺀 채움은 그 원장이, 「재고 미확인」 채움은 여기 함께(`unconfirmedFills`).
  * 취소된 W/O 는 만든 것이 없어 생산 소모가 아니라 폐기(I96)로 보낸다(사용자 결정 2026-12-20) — 창고 폐기처럼 ERP W/O 와 상관없다.
  * 출고 때 보낸 W/O 와의 넘김은 보낸 쪽 방식을 따른다 — 그 W/O 가 보낸 것은 이미 나갔고, 그 W/O 로 넘긴 것은 이 W/O 의 소모다.
  */
 export async function finalConsumptionRows(db: Db, workOrderId: bigint): Promise<RowDraft[]> {
+  const pieces = [...(await consumedPieces(db, workOrderId)), ...(await unconfirmedFills(db, workOrderId))];
+  if (pieces.length === 0) return [];
+  const head = await finalHead(db, workOrderId);
+  return stockDrafts(
+    OTHER_ISSUE,
+    { documentNo: 'OTHRER_ISSUE_NO', qty: 'ISSUE_QTY' },
+    'MW',
+    workOrderId,
+    { MOVE_TYPE: '', LOT_NO: '', LOT_SUB_NO: 0, ISSUE_DT: head.at, COST_CD: null, REMARK: head.workOrderNo.slice(0, 100) },
+    pieces,
+  );
+}
+
+async function consumedPieces(db: Db, workOrderId: bigint): Promise<StockPiece[]> {
   if ((await sentPerIssue(db, [workOrderId])).has(workOrderId)) return [];
   const { status_code: status } = await db.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { status_code: true } });
   const purpose = status === 'CANCELLED' ? { movType: 'I96', orderNo: null } : await consumption(db, workOrderId, 'I01');
@@ -86,16 +101,43 @@ export async function finalConsumptionRows(db: Db, workOrderId: bigint): Promise
       qty,
     });
   }
-  if (pieces.length === 0) return [];
-  const head = await finalHead(db, workOrderId);
-  return stockDrafts(
-    OTHER_ISSUE,
-    { documentNo: 'OTHRER_ISSUE_NO', qty: 'ISSUE_QTY' },
-    'MW',
-    workOrderId,
-    { MOVE_TYPE: '', LOT_NO: '', LOT_SUB_NO: 0, ISSUE_DT: head.at, COST_CD: null, REMARK: head.workOrderNo.slice(0, 100) },
-    pieces,
-  );
+  return pieces;
+}
+
+/**
+ * 「재고 미확인」으로 채운 양(사용자 결정 2026-12-25 「쓴 것으로」) — MES 재고가 모자라 원장 없이 기록만 남겼지만 실제로 쓴 자재다.
+ * 재고를 뺀 채움과 같은 I03 이다. 최종 마감 뒤에는 채움을 취소하지 못해 취소 행이 필요 없다.
+ * 창고는 그 LOT 이 마지막으로 있던 곳이다(생산 창고 먼저 — 재고가 있었으면 뺐을 자리).
+ */
+async function unconfirmedFills(db: Db, workOrderId: bigint): Promise<StockPiece[]> {
+  const fills = await db.$queryRaw<(LotQty & Partial<Place> & { lot_no: string; lot_type_code: string })[]>`
+    SELECT a.lot_id, a.qty, a.uom_id = i.base_uom_id AS in_base_unit, l.lot_no, l.lot_type_code, i.item_code, src.*
+      FROM production.work_order_close_adjustment a JOIN mdm.item i ON i.item_id = a.item_id JOIN trace.lot l ON l.lot_id = a.lot_id
+      LEFT JOIN LATERAL (
+        SELECT w.warehouse_code, w.warehouse_type_code, p.plant_code
+          FROM inventory.inventory_balance b JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id JOIN mdm.plant p ON p.plant_id = w.plant_id
+         WHERE b.item_id = a.item_id AND b.lot_id = a.lot_id AND b.inventory_status_code <> 'IN_TRANSIT'
+         ORDER BY w.warehouse_type_code = 'PRODUCTION' DESC, b.last_transaction_at DESC NULLS LAST, b.inventory_balance_id DESC LIMIT 1) src ON true
+     WHERE a.work_order_id = ${workOrderId} AND a.kind_code = 'FILL' AND a.cancelled_at IS NULL AND NOT a.stock_posted
+     ORDER BY a.work_order_close_adjustment_id`;
+  if (fills.length === 0) return [];
+  const purpose = await consumption(db, workOrderId, 'I03');
+  if (purpose === null) return [];
+  const pieces: StockPiece[] = [];
+  for (const fill of fills) {
+    if (!fill.in_base_unit) throw new Error(`W/O ${workOrderId} 의 채움 수량 단위가 품목 기본단위와 달라 환산이 필요하다`);
+    if (fill.warehouse_code === null && fill.lot_type_code === MATERIAL_LOT_TYPE) {
+      throw new Error(`W/O ${workOrderId} 가 재고 미확인으로 채운 자재 LOT ${fill.lot_no} 의 창고를 찾지 못했다`);
+    }
+    if (fill.warehouse_code === null || fill.warehouse_type_code === 'IN_PROCESS') continue;
+    const place = fill as Place;
+    pieces.push({
+      document: { PLANT_CD: place.plant_code, SL_CD: place.warehouse_code, ERP_MOV_TYPE: purpose.movType, PRODT_ORDER_NO: purpose.orderNo },
+      itemCode: place.item_code,
+      qty: new Prisma.Decimal(fill.qty),
+    });
+  }
+  return pieces;
 }
 
 /**

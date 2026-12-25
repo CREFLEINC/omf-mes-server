@@ -16,11 +16,12 @@ const ZERO = new Prisma.Decimal(0);
 /** 소포장 분할은 자재 LOT 만 — 제품·반제품 LOT 은 봉지 단위로 다루지 않는다. */
 const MATERIAL_LOT = 'MATERIAL';
 /**
- * 한 출고가 만드는 분할 조각의 상한. 조각마다 LOT·계보·원장·출고 라인을 차례로 쓰므로 많으면 트랜잭션 제한 시간을 넘겨
- * 출고가 매번 500 으로 끝난다 — 넘으면 400 으로 알려 품목 소포장 기준을 고치거나 나눠 내게 한다.
- * 500 = 조각당 약 15ms(12-14 실측) × 500 ≈ 7.5초로 출고 제한 15초의 절반. 레진 25kg 봉지 보충 5000kg(200)이 들어간다.
+ * 한 번에 나누는 분할 조각(봉지)의 상한 — 출고 때 분할과 피킹 확인 때 분할이 같이 쓴다. 조각마다 LOT·계보·원장 줄이 생겨
+ * 끝없이 받으면 트랜잭션 제한 시간을 넘겨 500 으로 끝난다 — 넘으면 400 으로 알려 나눠 하게 한다.
+ * 2,000 = 조각 2,000개 분할이 1~2초(2026-12-25 실측)라 제한 15초에 한참 못 미친다. 500 일 때는 LOT 하나가
+ * 봉지 800개인 품목을 한 번에 집지 못했다.
  */
-export const MAX_PIECES_PER_ISSUE = 500;
+export const MAX_PIECES_PER_ISSUE = 2000;
 
 export interface IssueSplitLine {
   goodsIssueLineId: bigint;
@@ -193,7 +194,7 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
         field(
           `lines[${index}].issueQty`,
           ERROR_CODE.RANGE,
-          `소포장(${bag.toString()}) 단위로 나누면 이 출고의 LOT 이 ${String(MAX_PIECES_PER_ISSUE)}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
+          `소포장(${bag.toString()}) 단위로 나누면 이 출고의 LOT 이 ${MAX_PIECES_PER_ISSUE.toLocaleString('en-US')}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
         ),
       ]);
     }
