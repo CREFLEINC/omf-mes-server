@@ -22,16 +22,22 @@ export function configureBodyParsing(app: INestApplication): void {
 }
 
 /**
- * 재고 직접 등록 엑셀 묶음(omf-all-around#495)은 최대 5,000줄(#509)이라 기본 한도(100kb)를 넘는다 — 그 두 경로만 한도를 올린다.
- * 줄 비고 500자를 한글로 채우면 5,000줄이 약 9MB 다 — 앞단 nginx 상한(12m) 안에서 10mb.
+ * 기본 한도(100kb)를 넘는 본문을 받는 경로 — 그 경로만 한도를 올린다.
+ * - 재고 직접 등록 엑셀 묶음(omf-all-around#495)은 최대 5,000줄(#509)이다. 줄 비고 500자를 한글로 채우면 약 9MB 라
+ *   앞단 nginx 상한(12m) 안에서 10mb.
+ * - 봉지 출고와 그 수령은 봉지 LOT 하나가 한 줄(약 100바이트)이라 1,000줄쯤에서 기본 한도를 넘는다 — 봉지 수백 개짜리
+ *   줄이 둘만 있어도 넘는다. 1mb(약 9,000줄)는 출고 제한 시간 안에 끝나는 크기다.
  * 먼저 읽은 본문은 뒤의 기본 해석기가 다시 읽지 않는다(body-parser 가 `req._body` 를 본다).
  */
-const LARGE_JSON_PATH = /\/inventory\/stock-direct-registration-batches(:validate)?$/;
-const largeJsonParser = json({ limit: '10mb' });
+const LARGE_JSON = [
+  { path: /\/inventory\/stock-direct-registration-batches(:validate)?$/, parser: json({ limit: '10mb' }) },
+  { path: /\/logistics\/(goods-issues|shopfloor-receipts)$/, parser: json({ limit: '1mb' }) },
+];
 
 export function largeJson(request: Request, response: Response, next: NextFunction): void {
-  if (LARGE_JSON_PATH.test(request.path)) largeJsonParser(request, response, next);
-  else next();
+  const large = LARGE_JSON.find(({ path }) => path.test(request.path));
+  if (large === undefined) next();
+  else large.parser(request, response, next);
 }
 
 /** body-parser 가 오류에 붙이는 표시. http-errors 꼴이다. */
