@@ -52,7 +52,8 @@ export async function resolveTerminalContext(jwt: JwtService, prisma: PrismaServ
   const terminal = await prisma.terminal.findUnique({
     where: { terminal_id: BigInt(claims.sub) },
     select: { terminal_id: true, terminal_code: true, plant_id: true, terminal_type_code: true,
-      equipment_id: true, warehouse_id: true, is_active: true, token_version: true, token_issued_at: true },
+      equipment_id: true, warehouse_id: true, is_active: true, token_version: true, token_issued_at: true,
+      terminal_extra_warehouse: { select: { warehouse_id: true } } },
   });
   if (terminal === null) throw invalidToken();
   if (!terminal.is_active) throw rejected(terminalInactive(terminal.terminal_code));
@@ -72,6 +73,9 @@ export async function resolveTerminalContext(jwt: JwtService, prisma: PrismaServ
     terminalTypeCode: terminal.terminal_type_code,
     equipmentId: terminal.equipment_id,
     warehouseId: terminal.warehouse_id,
+    // 기본 창고가 비면 나머지도 보지 않는다 — `assignedWarehouses`(단말 관리)와 같은 규칙.
+    assignedWarehouseIds: terminal.warehouse_id === null ? []
+      : [terminal.warehouse_id, ...terminal.terminal_extra_warehouse.map((extra) => extra.warehouse_id)],
     tokenVersion: terminal.token_version,
   };
 }

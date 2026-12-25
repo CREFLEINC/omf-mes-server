@@ -18,6 +18,7 @@ import {
 import type { Request, Response } from 'express';
 
 import { Contract } from '../../common/contract';
+import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
@@ -27,6 +28,9 @@ import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';
 import { GoodsIssueDetail, GoodsIssueLineView, GoodsIssueView } from './goods-issue-view';
 import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
+import { ScanPostRequest } from './issue-scan-post';
+
+const SCAN_POST = 'POST /logistics/goods-issues/{goodsIssueId}:scan-post';
 
 /**
  * 출고 7건 전건. 화면은 `W-01-05`(반품)·`W-01-06`(기타 출고)·`P-01-02`(현장 QR)·
@@ -46,7 +50,8 @@ export class GoodsIssueController {
   @Get()
   @Contract('GET /logistics/goods-issues')
   list(@Req() request: Request, @Query() query: GoodsIssueQuery): Promise<PagedResponse<GoodsIssueView>> {
-    return this.queries.list(query, currentTerminal(request)?.plantId);
+    const terminal = currentTerminal(request);
+    return this.queries.list(query, terminal === undefined ? undefined : { plantId: terminal.plantId, warehouseId: terminal.warehouseId ?? null });
   }
 
   @Get(':goodsIssueId')
@@ -104,7 +109,31 @@ export class GoodsIssueController {
     const appUserId = userOf(request);
     const { body: posted } = await this.idempotency.run(
       idempotencyContextOf(request, HttpStatus.OK),
-      () => this.issues.post(goodsIssueId, version, body, appUserId),
+      () => this.issues.post(goodsIssueId, version, body, { appUserId }),
+      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
+    );
+    return posted;
+  }
+
+  /** 창고 PDA 의 반출 확정 — 등록해 둔 반품 · 기타출고의 LOT 을 모두 스캔해야 재고가 빠진다. 본체는 `:post` 와 같다. */
+  @Post(':goodsIssueId\\:scan-post')
+  @Contract(SCAN_POST)
+  @HttpCode(HttpStatus.OK)
+  async scanPost(
+    @Req() request: Request,
+    @Param('goodsIssueId', ParseIntPipe) goodsIssueId: number,
+    @Body() body: ScanPostRequest,
+  ): Promise<GoodsIssueView> {
+    const actor = logisticsWriteActorOf(request, SCAN_POST);
+    // 같은 권한(M-01-08)을 가진 계정이 불러도 스캔 없는 확정은 여기로 오지 않는다 — 계정의 길은 `:post` 다.
+    if (actor.terminalAudit === undefined) {
+      throw new ContractException(HttpStatus.FORBIDDEN, [
+        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: 'PDA 에서만 스캔해 내보낼 수 있습니다. 관리웹에서는 확정을 누르세요.' },
+      ]);
+    }
+    const { body: posted } = await this.idempotency.run(
+      idempotencyContextOf(request, HttpStatus.OK),
+      () => this.issues.post(goodsIssueId, body.versionNo, body, actor, { lotIds: body.lotIds }),
       GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
     );
     return posted;

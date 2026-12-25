@@ -47,6 +47,12 @@ describe("발행 등록 context (I-27 C3a)", () => {
     });
   });
 
+  it("계정 세션에 단말 토큰이 함께 오면 작업 창고 헤더를 보지 않고 단말의 기본 창고로 본다", async () => {
+    const request = createRequest({ terminalToken: token(77), workerNo: "W-017" });
+    request.headers["x-warehouse-id"] = "31";
+    await expect(context(request)).resolves.toMatchObject({ terminalWarehouseId: 9n });
+  });
+
   it("계정·사번·단말·method/path/query/body가 바뀌면 지문도 달라진다", async () => {
     const baseline = await context(createRequest({ workerNo: "W-017" }));
     for (const request of [
@@ -149,6 +155,8 @@ function prismaOf(terminalId: bigint): PrismaService {
         terminal_id: terminalId,
         is_active: true,
         token_version: 3,
+        warehouse_id: 9n,
+        terminal_extra_warehouse: [{ warehouse_id: 31n }],
       }),
     },
   } as unknown as PrismaService;

@@ -50,12 +50,13 @@ describe('terminal logistics scope', () => {
     // 창고 POP 의 창고 간 수불 조회 3건(사용자 결정 2026-12-25): 65 → 68.
     // 생산 창고 PDA 자재 요청 등록(사용자 결정 2026-12-25): 68 → 69. 요청 목록 · 보낼 수 있는 양: 69 → 71. 요청 취소: 71 → 72. 수령 취소: 72 → 73.
     // PDA 입하의 발주 품목 조회(사용자 결정 2026-12-25): 73 → 74.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(74);
+    // 반품 · 폐기 출고 스캔 확정(사용자 결정 2026-12-25): 74 → 75.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(75);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
       (key) => key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('DELETE '),
-    )).toHaveLength(36); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33. 자재 요청 등록(2026-12-25): 33 → 34. 자재 요청 취소(2026-12-25): 34 → 35. 수령 취소(2026-12-25): 35 → 36.
+    )).toHaveLength(37); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33. 자재 요청 등록(2026-12-25): 33 → 34. 자재 요청 취소(2026-12-25): 34 → 35. 수령 취소(2026-12-25): 35 → 36. 스캔 확정(2026-12-25): 36 → 37.
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
   });
@@ -116,9 +117,20 @@ describe('terminal logistics scope', () => {
     const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(db(), request({ goodsIssueId: '11' }, { cancelReason: '잘못 확정' }), key, terminal);
 
     await expect(call({ ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
-    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.' }] } });
+    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '지금 작업 창고에서 나간 출고만 취소할 수 있습니다.' }] } });
     await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
     await expect(call(mobile)).rejects.toBeDefined();
+    await expect(call({ ...pop, warehouseId: 4n })).rejects.toBeDefined();
+  });
+
+  it('스캔 확정은 단말에 지정된 창고에서 나갈 출고만 통과한다 — 다른 창고 · 창고 없는 단말 · POP 은 막힌다', async () => {
+    const key = 'POST /logistics/goods-issues/{goodsIssueId}:scan-post';
+    const db = () => prisma({ goods_issue: { findFirst: jest.fn().mockResolvedValue({ source_warehouse_id: 4n }) } });
+    const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(db(), request({ goodsIssueId: '11' }, { versionNo: 1, lotIds: [7] }), key, terminal);
+
+    await expect(call({ ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
+    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.' }] } });
+    await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
     await expect(call({ ...pop, warehouseId: 4n })).rejects.toBeDefined();
   });
 

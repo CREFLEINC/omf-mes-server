@@ -22,7 +22,7 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
   const terminal = {
     terminal_id: 7n, terminal_code: 'FR004-DEVICE-01', plant_id: options.plantId ?? 3n,
     terminal_type_code: type, equipment_id: 5n,
-    is_active: options.active ?? true, token_version: options.version ?? 2, token_issued_at: null,
+    is_active: options.active ?? true, token_version: options.version ?? 2, token_issued_at: null, terminal_extra_warehouse: [],
   };
   const prisma = {
     terminal: { findUnique: jest.fn().mockResolvedValue(terminal) },
