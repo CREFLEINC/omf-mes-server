@@ -244,6 +244,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 생산 창고 OQC(사용자 결정 2026-12-16) — POP 단말만 쓴다. 계정 세션은 서비스가 403 으로 막는다.
   'POST /quality/lot-holds/{lotHoldId}:cancel': ['M-01-04'], // PDA 단말만 — 재고를 찾아 LOT 을 스캔하는 화면에서 부른다(사용자 결정 2026-12-25)
   'GET /quality/lot-oqc-inspections:lookup': ['P-04-11'],
+  'GET /quality/lot-oqc-inspections:refill-candidates': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections': ['P-04-11', 'W-04-03'], // 관리웹 계정도 판정한다(사용자 결정 2026-12-21)
   // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)이 재설계로 이 경로로 옮겨 간다. 기존 구독
