@@ -31905,7 +31905,7 @@
     }
    },
    "PurchaseOrderLineListItem": {
-    "description": "P/O 라인 목록 한 행 — 라인(PurchaseOrderLine)에 헤더·공급사·품목·단위 값과 남은 수량·입하 진행을 더한다. 장부 P-78 · P-85. 모자란 양은 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 보류 LOT 은 빼지 않는다 — IQC 가 보류로 끝난 LOT 도 보류다. 입하 때 저절로 걸리는 수입검사 대기 보류(INCOMING_INSPECTION_WAIT)만 있는 LOT 은 IQC 대기로 보고 뺀다",
+    "description": "P/O 라인 목록 한 행 — 라인(PurchaseOrderLine)에 헤더·공급사·품목·단위 값과 남은 수량·입하 진행을 더한다. 장부 P-78 · P-85. 모자란 양은 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 풀리지 않은 보류 LOT 은 빼지 않는다",
     "allOf": [
      {
       "$ref": "#/components/schemas/PurchaseOrderLine"
@@ -40613,7 +40613,7 @@
      "shortageQty": {
       "type": "number",
       "minimum": 0,
-      "description": "모자란 양 — 품목 기본 단위. 모자라지 않으면 0. 품목의 양이라 같은 품목 줄끼리 더하지 않는다. 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 보류 LOT 은 빼지 않는다 — IQC 가 보류로 끝난 LOT 도 보류다. 입하 때 저절로 걸리는 수입검사 대기 보류(INCOMING_INSPECTION_WAIT)만 있는 LOT 은 IQC 대기로 보고 뺀다 — 계산은 MaterialShortageFields",
+      "description": "모자란 양 — 품목 기본 단위. 모자라지 않으면 0. 품목의 양이라 같은 품목 줄끼리 더하지 않는다. 받았지만 아직 적치하지 않은 LOT(입하 마감 전 · IQC 대기 · 적치 대기)을 받은 것으로 보고 뺀 값이다. 불합격 · 풀리지 않은 보류 LOT 은 빼지 않는다 — 계산은 MaterialShortageFields",
       "example": 70
      },
      "shortageDate": {
