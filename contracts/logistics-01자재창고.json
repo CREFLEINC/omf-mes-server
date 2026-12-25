@@ -6726,7 +6726,7 @@
      "logistics"
     ],
     "summary": "라인 피킹",
-    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3 피킹 때 소포장 분할: 소포장이 있는 자재(MATERIAL) LOT 이면 늘어난 양을 소포장 LOT 으로 나눈다. 소포장 크기는 LOT 의 봉지 크기, 없으면 품목 기본 크기이고(출고 분할과 같다), 소포장 크기 조각들 + 나머지 한 조각이다. 예: 레진 소포장 25 · 요청 75(소포장 3개 — 요청 수량은 소포장 단위로 올라간다)를 집으면 25·25·25. 나머지 조각은 LOT 에 뜯은 봉지가 섞였을 때만 생긴다. 소포장이 없거나 소포장 크기가 10 미만인 자재와 제품·반제품 LOT 은 나누지 않고 그 LOT 그대로 집힌다 — 출고 때 낸 양을 한 LOT 으로 뗀다(사용자 결정 2026-12-21). 그 LOT 재고를 모두 집는데 LOT 전체가 소포장 하나 이하면 나누지 않는다. 한 번에 소포장 500개를 넘게 나누면 400 RANGE(pickedQty)다. 소포장 LOT 은 원천 PICKING_SPLIT(원천 id = 피킹 라인)이고, 분할 원장(LOT_SPLIT · 업무일·시각은 본문 businessDate·occurredAt)으로 같은 위치에서 원래 LOT → 소포장 LOT 으로 재고를 옮긴 뒤 소포장에 집힘을 건다. 소포장은 가용 0 이라 다른 피킹이 못 집고, 위치 재고 합은 그대로다. 가용이 늘어난 양보다 적거나 그 위치에 재고가 없으면 나누기 전에 400 NEGATIVE_BALANCE(pickedQty)다 — 문구에 남은 양과 원인 하나(먼저 집은 피킹 지시 번호 · 보류 양 · 같은 LOT 이 있는 다른 위치 · 묶인 양 없음)를 싣는다(사용자 결정 2026-12-21). 라인 lotId 는 원래 LOT 그대로이고 소포장은 응답 pickedLots 에 실린다(라벨 목록에도 바로 실린다). 출고는 소포장 LOT 으로 낸다 — 원래 LOT 으로는 소포장 밖에서 집힌 양까지만 낸다. 소포장이 있는 라인(pickedLots 에 splitFromLot 이 있는 줄)은 :unpick-lots 로 줄인다 — 그 라인에서 pickedQty 를 줄이면 400 이다. 소포장이 없는 라인은 지금처럼 pickedQty 로 줄인다. 출고 전에 W/O 가 취소·마감되면 집었지만 안 낸 양의 집힘을 풀고, 소포장 LOT 은 합치지 않고 선반 재고로 남는다(요청 취소·잔량 마감·수정·계획 밀기는 집은 양이 있으면 막는다). 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할 · 소포장 없는 자재는 A안) · 클라이언트 요청 R1·R5",
+    "description": "라인 하나를 피킹한다. 건별로 저장하므로 중간에 통신이 끊겨도 이미 피킹한 건은 남는다. 근거: M-01-08 §5-8 · 공유계약 C-3 피킹 때 소포장 분할: 소포장이 있는 자재(MATERIAL) LOT 이면 늘어난 양을 소포장 LOT 으로 나눈다. 소포장 크기는 LOT 의 봉지 크기, 없으면 품목 기본 크기이고(출고 분할과 같다), 소포장 크기 조각들 + 나머지 한 조각이다. 예: 레진 소포장 25 · 요청 75(소포장 3개 — 요청 수량은 소포장 단위로 올라간다)를 집으면 25·25·25. 나머지 조각은 LOT 에 뜯은 봉지가 섞였을 때만 생긴다. 소포장이 없거나 소포장 크기가 10 미만인 자재와 제품·반제품 LOT 은 나누지 않고 그 LOT 그대로 집힌다 — 출고 때 낸 양을 한 LOT 으로 뗀다(사용자 결정 2026-12-21). 그 LOT 재고를 모두 집는데 LOT 전체가 소포장 하나 이하면 나누지 않는다. 한 번에 소포장 2,000개를 넘게 나누면 400 RANGE(pickedQty)다. 소포장 LOT 은 원천 PICKING_SPLIT(원천 id = 피킹 라인)이고, 분할 원장(LOT_SPLIT · 업무일·시각은 본문 businessDate·occurredAt)으로 같은 위치에서 원래 LOT → 소포장 LOT 으로 재고를 옮긴 뒤 소포장에 집힘을 건다. 소포장은 가용 0 이라 다른 피킹이 못 집고, 위치 재고 합은 그대로다. 가용이 늘어난 양보다 적거나 그 위치에 재고가 없으면 나누기 전에 400 NEGATIVE_BALANCE(pickedQty)다 — 문구에 남은 양과 원인 하나(먼저 집은 피킹 지시 번호 · 보류 양 · 같은 LOT 이 있는 다른 위치 · 묶인 양 없음)를 싣는다(사용자 결정 2026-12-21). 라인 lotId 는 원래 LOT 그대로이고 소포장은 응답 pickedLots 에 실린다(라벨 목록에도 바로 실린다). 출고는 소포장 LOT 으로 낸다 — 원래 LOT 으로는 소포장 밖에서 집힌 양까지만 낸다. 소포장이 있는 라인(pickedLots 에 splitFromLot 이 있는 줄)은 :unpick-lots 로 줄인다 — 그 라인에서 pickedQty 를 줄이면 400 이다. 소포장이 없는 라인은 지금처럼 pickedQty 로 줄인다. 출고 전에 W/O 가 취소·마감되면 집었지만 안 낸 양의 집힘을 풀고, 소포장 LOT 은 합치지 않고 선반 재고로 남는다(요청 취소·잔량 마감·수정·계획 밀기는 집은 양이 있으면 막는다). 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할 · 소포장 없는 자재는 A안) · 클라이언트 요청 R1·R5",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23227,7 +23227,8 @@
      "labelLineNo",
      "sourceWarehouse",
      "destination",
-     "labelIssue"
+     "labelIssue",
+     "demandWorkOrders"
     ],
     "properties": {
      "goodsIssueId": {
@@ -23389,6 +23390,13 @@
         "format": "date-time"
        }
       }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 묶음의 자재를 쓸 W/O — 묶음에 든 출고 줄들의 요청 줄 `demandWorkOrders` 를 합친 것이다."
      }
     },
     "description": "묶음으로 보낸 출고 한 건의 품목 하나(라벨 한 장). 한 품목이 두 단위로 나갔으면 단위마다 한 줄이다. 근거: 사용자 결정 2026-12-23(묶음 라벨)"
@@ -29120,6 +29128,13 @@
       "format": "date",
       "description": "출고 완료일 — 출고로 다 나간 요청(POSTED)은 마지막 출고 전표(전기됨 · 취소를 요청만 한 것도 포함)의 원장 업무일, W/O 취소·마감 정리 등으로 닫힌 요청은 닫힌 시각의 공장 현지 날짜, 그 밖(대기·진행 중·취소)은 null. 목록·상세가 싣는다. 근거: 피처 021 FR-023 · omf-all-around#374",
       "example": "2026-12-01"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 요청의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 목록 · 상세에 싣는다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25)."
      }
     }
    },
@@ -29462,6 +29477,13 @@
         }
        }
       }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 줄의 자재를 쓸 W/O. 요청 상세에만 싣는다. 정하는 규칙은 `MaterialIssueRequest.demandWorkOrders` 와 같다."
      }
     }
    },
@@ -29779,6 +29801,13 @@
       "readOnly": true,
       "description": "라인 lotId(원래 상자 LOT)가 라인 위치에 남긴 양 — 보유 − 집힘. 봉지를 꺼내고 상자에 남아 선반에 둘 양이다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R3",
       "example": 75
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 줄의 자재를 쓸 W/O. 지시서 상세에만 싣는다. 정하는 규칙은 `PickingOrder.demandWorkOrders` 와 같다."
      }
     },
     "x-internal-note": "held·holdReasonCode 는 trace.lot_hold 를 라인에 실어 내리는 파생 필드다 — 화면이 별도 호출로 세지 않게 한다(공유계약 B-4 와 같은 원리)."
@@ -29858,7 +29887,8 @@
      "workOrderItem",
      "issueRequestNo",
      "requestedAt",
-     "requiredAt"
+     "requiredAt",
+     "demandWorkOrders"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
@@ -30202,6 +30232,13 @@
       "format": "date-time",
       "description": "원천 출고 요청의 도착 기한. 요청에 적지 않았거나 출하 피킹이면 null. 근거: 클라이언트 요청 omf-mes-client#2727 (사용자 승인 2026-12-25)",
       "example": "2026-12-26T01:00:00Z"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25). 출하 피킹도 빈 목록."
      }
     }
    },
@@ -36399,7 +36436,8 @@
      "labelIssue",
      "sourceWarehouse",
      "pickingOrder",
-     "location"
+     "location",
+     "demandWorkOrders"
     ],
     "properties": {
      "rowKind": {
@@ -36680,6 +36718,13 @@
        }
       },
       "description": "라벨에 크게 찍는 자재창고 위치. 잔량 줄 = 원래 LOT 재고가 남은 위치(둘 이상이면 마지막 분할이 난 위치) · 분할 줄 = 출고 전 봉지가 있는 위치, 출고 뒤엔 null. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) · 클라이언트 요청 R4"
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 봉지를 쓸 W/O — 봉지가 나간 출고 요청 줄의 `demandWorkOrders` 다. 창고에 남은 원래 LOT(REMAINING_PARENT) · 출하 피킹의 봉지는 빈 목록."
      }
     }
    },
@@ -41467,7 +41512,7 @@
      "lotIds": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 500,
+      "maxItems": 2000,
       "uniqueItems": true,
       "items": {
        "type": "integer",
@@ -41558,6 +41603,104 @@
        "string",
        "null"
       ]
+     }
+    }
+   },
+   "DemandWorkOrder": {
+    "type": "object",
+    "description": "자재를 쓸 W/O 한 건 — 자재창고가 어느 W/O · 생산라인에 갈 자재인지 보는 참고용이다. 자재를 그 W/O 몫으로 잡지 않는다(사용자 결정 2026-12-25 · client#2727).",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "planDate",
+     "plannedStartAt",
+     "productionLine",
+     "item"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workOrderNo": {
+      "type": "string"
+     },
+     "planDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "계획 날짜. 계획 없이 만든 W/O 는 null."
+     },
+     "plannedStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "productionLine": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "productionLineId",
+       "lineCode",
+       "lineName",
+       "nameVi"
+      ],
+      "properties": {
+       "productionLineId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "lineCode": {
+        "type": "string"
+       },
+       "lineName": {
+        "type": "string"
+       },
+       "nameVi": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "생산라인. 정하지 않았으면 null."
+     },
+     "item": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName",
+       "nameVi"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       },
+       "nameVi": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "만들 품목."
      }
     }
    }

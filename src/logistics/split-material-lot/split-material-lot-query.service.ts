@@ -10,6 +10,7 @@ import {
 } from '../../core/lot';
 import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DemandWorkOrderView, demandWorkOrdersByPickingLine } from '../demand-work-orders';
 
 const LABEL = 'MATERIAL_LOT_LABEL';
 const FAILED = 'FAILED';
@@ -88,6 +89,8 @@ export interface SplitMaterialLotView {
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   destination: { warehouseCode: string; locationCode: string; systemRoleCode: LocationSystemRole | null } | null;
   labelIssue: { issueCount: number; lastIssueSeq: number; lastPrintOutcomeCode: string | null; lastIssuedAt: string } | null;
+  /** 이 봉지를 쓸 W/O(client#2727) — 잔량 줄은 창고에 남아 빈 목록. */
+  demandWorkOrders: DemandWorkOrderView[];
 }
 
 /** mdm.location.system_role_code — DB CHECK(ck_location_system_role)가 이 둘만 받는다. */
@@ -137,15 +140,19 @@ export class SplitMaterialLotQueryService {
         SELECT COUNT(*) FILTER (WHERE ${where}) AS total, COUNT(*) FILTER (WHERE x.unprinted) AS unprinted
           FROM (${base}) x`,
     ]);
-    const suppliers = await materialLotSuppliers(this.prisma, rows.map((row) => row.lot_id));
+    const pickingLineIdsOf = (row: Row): bigint[] => (row.row_kind === 'SPLIT' && row.picking_line_id !== null ? [row.picking_line_id] : []);
+    const [suppliers, demandOf] = await Promise.all([
+      materialLotSuppliers(this.prisma, rows.map((row) => row.lot_id)),
+      demandWorkOrdersByPickingLine(this.prisma, rows.flatMap(pickingLineIdsOf)),
+    ]);
     return {
-      ...pagedResponse(rows.map((row) => view(row, suppliers.get(row.lot_id) ?? null)), Number(counts.total), page),
+      ...pagedResponse(rows.map((row) => view(row, suppliers.get(row.lot_id) ?? null, demandOf(pickingLineIdsOf(row)))), Number(counts.total), page),
       unprintedCount: Number(counts.unprinted),
     };
   }
 }
 
-function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
+function view(row: Row, supplier: LotSupplier | null, demand: DemandWorkOrderView[]): SplitMaterialLotView {
   return {
     rowKind: row.row_kind,
     lotId: Number(row.lot_id),
@@ -183,6 +190,7 @@ function view(row: Row, supplier: LotSupplier | null): SplitMaterialLotView {
       lastPrintOutcomeCode: row.last_outcome,
       lastIssuedAt: row.last_issued_at.toISOString(),
     },
+    demandWorkOrders: demand,
   };
 }
 
