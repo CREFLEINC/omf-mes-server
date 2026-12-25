@@ -142,12 +142,12 @@ describe('생산 창고 OQC 불합격 (e2e)', () => {
     expect(await nonconformancesOf(lotId)).toHaveLength(1);
   });
 
-  it('불합격이 아닌데 불량 사유를 보내면 400 이고 아무것도 남지 않는다', async () => {
+  it.each(['ACCEPTED', 'HELD'])('%s 판정에서 발견한 불량도 기록으로 남고 부적합은 서지 않는다', async (judgment) => {
     const lotId = await makeLot();
-    const { body } = await judge(lotId, 'ACCEPTED', { defects: [{ defectCodeId, defectQty: 1 }] }).expect(400);
-
-    expect(body.errors[0]).toMatchObject({ field: 'defects', code: 'INVALID' });
-    expect(await prisma.inspection_request.count({ where: { lot_id: BigInt(lotId) } })).toBe(0);
+    const { body } = await judge(lotId, judgment, { defects: [{ defectCodeId, defectQty: 1 }] }).expect(201);
+    expect(await prisma.defect_record.findMany({ where: { inspection_result_id: BigInt(body.inspectionResultId) }, select: { lot_id: true, source_type_code: true } }))
+      .toEqual([{ lot_id: BigInt(lotId), source_type_code: 'OQC' }]);
+    expect(await nonconformancesOf(lotId)).toEqual([]);
   });
 
   it('출하 OQC 불합격 LOT 을 교체해 생긴 부적합으로도 재작업 W/O 를 발행한다', async () => {
