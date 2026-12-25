@@ -14,6 +14,8 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
+import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { IqcFailFixture, RejectedInbound } from './support/iqc-fail-fixture';
@@ -257,6 +259,54 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
       expect(await statusOf({ goodsIssueId: disposal, versionNo: 1 })).toBe('REGISTERED');
     });
   });
+
+  describe('관리웹 반품 화면(W-01-05)의 출고 확정', () => {
+    const post = (cookie: string, issue: Issue): request.Test =>
+      fx.http.post(`/api/logistics/goods-issues/${String(issue.goodsIssueId)}:post`)
+        .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(issue.versionNo))
+        .send({ businessDate: fx.day, occurredAt: fx.at });
+
+    it('⭐ 반품 화면 권한만 있는 계정이 공급사 반품을 확정한다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const [lot] = rejected.lots;
+      const issue = await registeredReturn(rejected, [[lot, 10]], await returnDecision(rejected));
+      const clerk = await account('RET', ['W-01-05']);
+
+      const posted = await post(clerk.cookie, issue).expect(200);
+
+      expect(posted.body.statusCode).toBe('POSTED');
+      expect(await fx.stockOf(lot.lotId)).toEqual([]);
+      expect((await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(issue.goodsIssueId) } })).posted_by).toBe(clerk.userId);
+    });
+
+    it('반품 화면 권한만 있는 계정은 기타 출고를 확정하지 못한다 — 기타 출고 화면 권한도 있으면 확정한다', async () => {
+      const scrapped = await inDefectWarehouse(1);
+      const [lot] = scrapped.lots;
+      const scrap = (await fx.decide(scrapped.nonconformanceId, 'SCRAP', 10)).body.dispositionDecisionId as number;
+      const goodsIssueId = (await fx.issue(
+        { issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL', postImmediately: false }, [[lot, 10]],
+      )).body.goodsIssue.goodsIssueId as number;
+      await approve(goodsIssueId);
+      const issue = { goodsIssueId, versionNo: (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(goodsIssueId) } })).version_no };
+
+      const refused = await post((await account('RET2', ['W-01-05'])).cookie, issue).expect(403);
+
+      expect([codes(refused), messages(refused)]).toEqual([['PERMISSION_DENIED'], ['공급사 반품 화면 권한으로는 공급사 반품만 확정할 수 있습니다.']]);
+      expect(await fx.stockOf(lot.lotId)).toEqual([['defect', 'DEFECTIVE', 10]]);
+      await post((await account('BOTH', ['W-01-05', 'W-01-06'])).cookie, issue).expect(200);
+      expect(await fx.stockOf(lot.lotId)).toEqual([]);
+    });
+  });
+
+  /** 화면 권한 몇 개만 가진 관리웹 계정 — 준비물 정리가 접두어로 함께 지운다. */
+  async function account(code: string, permissions: string[]): Promise<{ cookie: string; userId: bigint }> {
+    const user = await prisma.app_user.create({ data: { login_id: `${PREFIX}-${code}`, user_name: `${PREFIX} ${code}`, status_code: 'EMPLOYED' } });
+    const role = await prisma.role.create({ data: { role_code: `${PREFIX}_${code}`, role_name: `${PREFIX} ${code}` } });
+    await prisma.role_permission.createMany({ data: permissions.map((permission) => ({ role_id: role.role_id, permission_code: permission })) });
+    await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+    const token = app.get(JwtService).sign({ sub: Number(user.app_user_id), typ: TOKEN_TYPE.SESSION });
+    return { cookie: `${SESSION_COOKIE}=${token}`, userId: user.app_user_id };
+  }
 
   /** 준비물 정리는 창고를 단말보다 먼저 지운다 — 창고에 묶은 단말을 먼저 풀어 둔다. */
   async function detachTerminals(): Promise<void> {

@@ -3152,7 +3152,7 @@
      "logistics"
     ],
     "summary": "출고 전기",
-    "description": "재고가 움직이는 순간이다. 승인이 필요한 전표는 승인이 끝나기 전에는 400 이다. 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: W-01-06 §5-5 · 공유계약 B-8",
+    "description": "재고가 움직이는 순간이다. 승인이 필요한 전표는 승인이 끝나기 전에는 400 이다. 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 확정 권한을 공급사 반품 화면(W-01-05)으로만 가진 계정은 공급사 반품만 확정한다 — 다른 유형은 403 PERMISSION_DENIED(사용자 결정 2026-12-26). 근거: W-01-06 §5-5 · 공유계약 B-8",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"

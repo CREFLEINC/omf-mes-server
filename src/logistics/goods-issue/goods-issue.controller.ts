@@ -1,3 +1,4 @@
+import { currentSession } from '../../auth/session-resolver.service';
 import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { currentTerminal } from '../../auth/terminal-context';
@@ -23,6 +24,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { OPERATION_PERMISSIONS } from '../../common/permissions';
 import { GoodsIssueQuery, GoodsIssueQueryService } from './goods-issue-query.service';
 import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';
@@ -30,7 +32,9 @@ import { GoodsIssueDetail, GoodsIssueLineView, GoodsIssueView } from './goods-is
 import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
 import { ScanPostRequest } from './issue-scan-post';
 
+const POST_ISSUE = 'POST /logistics/goods-issues/{goodsIssueId}:post';
 const SCAN_POST = 'POST /logistics/goods-issues/{goodsIssueId}:scan-post';
+const RETURN_SCREEN = 'W-01-05';
 
 /**
  * 출고 7건 전건. 화면은 `W-01-05`(반품)·`W-01-06`(기타 출고)·`P-01-02`(현장 QR)·
@@ -97,7 +101,7 @@ export class GoodsIssueController {
 
   /** ⭐ 200 은 상세가 아니라 헤더 하나(`GoodsIssue`)다 — ETag 도 안 내린다(계약 미선언). */
   @Post(':goodsIssueId\\:post')
-  @Contract('POST /logistics/goods-issues/{goodsIssueId}:post')
+  @Contract(POST_ISSUE)
   // 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다.
   @HttpCode(HttpStatus.OK)
   async post(
@@ -107,6 +111,11 @@ export class GoodsIssueController {
   ): Promise<GoodsIssueView> {
     const version = versionOf(request);
     const appUserId = userOf(request);
+    if (holdsReturnScreenOnly(request) && (await this.queries.get(goodsIssueId)).detail.goodsIssue.issueTypeCode !== 'SUPPLIER_RETURN') {
+      throw new ContractException(HttpStatus.FORBIDDEN, [
+        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '공급사 반품 화면 권한으로는 공급사 반품만 확정할 수 있습니다.' },
+      ]);
+    }
     const { body: posted } = await this.idempotency.run(
       idempotencyContextOf(request, HttpStatus.OK),
       () => this.issues.post(goodsIssueId, version, body, { appUserId }),
@@ -190,4 +199,13 @@ function versionOf(request: Request): number {
 
 function userOf(request: Request): number {
   return logisticsAppUserId(request);
+}
+
+/**
+ * 확정 권한을 공급사 반품 화면으로만 가진 계정인가 — 그 계정은 공급사 반품만 확정한다(사용자 결정 2026-12-26).
+ * 유형을 가리지 않는 화면(기타 출고 · 현황 관리) 권한이 함께 있으면 아니다.
+ */
+function holdsReturnScreenOnly(request: Request): boolean {
+  const held = currentSession(request)?.permissions ?? [];
+  return !OPERATION_PERMISSIONS[POST_ISSUE].some((code) => code !== RETURN_SCREEN && held.includes(code));
 }

@@ -578,6 +578,9 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/goods-issues/{goodsIssueId}:cancel': ['M-01-08', 'M-01-16'],
   // 반품 · 폐기 반출 확정 — PDA 단말만. 자재 출고 피킹 화면의 「반품·폐기 반출」에서 부른다(사용자 결정 2026-12-25).
   'POST /logistics/goods-issues/{goodsIssueId}:scan-post': ['M-01-08'],
+  // 출고 확정 — 관리웹 반품 화면의 [출고 확정](PDA 를 쓸 수 없을 때). 도출표의 `W-01-06`·`W-01-07` 에 더해진다.
+  // 이 화면 권한만 있는 계정은 공급사 반품만 확정한다 — 유형은 컨트롤러가 본다(사용자 결정 2026-12-26).
+  'POST /logistics/goods-issues/{goodsIssueId}:post': ['W-01-05'],
   // 확정 전 공급사 반품 취소 — 관리웹 반품 화면. 결재를 거치지 않는다(사용자 결정 2026-12-25).
   'POST /logistics/goods-issues/{goodsIssueId}:cancel-registered': ['W-01-05'],
   // 생산창고 출고(피처 021 · PDA M-01-16 · omf-all-around#374) — 통째 지시서는 그 화면만 집고 완료한다(FR-019).
