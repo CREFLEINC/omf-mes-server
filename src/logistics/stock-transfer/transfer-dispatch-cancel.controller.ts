@@ -1,0 +1,41 @@
+import { Body, Controller, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
+
+import { Contract } from '../../common/contract';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { IdempotencyService } from '../../common/idempotency';
+import { runIdempotent } from '../../common/master';
+import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { StockTransferView } from './stock-transfer-view';
+import { TransferDispatchCancelService } from './transfer-dispatch-cancel.service';
+
+const OPERATION = 'POST /logistics/stock-transfers/{stockTransferId}:cancel';
+
+@Controller('logistics/stock-transfers')
+export class TransferDispatchCancelController {
+  constructor(
+    private readonly cancels: TransferDispatchCancelService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
+
+  @Post(':stockTransferId\\:cancel')
+  @Contract(OPERATION)
+  @HttpCode(HttpStatus.OK)
+  cancel(
+    @Req() request: Request,
+    @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
+    @Body() body: { versionNo: number; cancelReason: string },
+  ): Promise<StockTransferView> {
+    const actor = logisticsWriteActorOf(request, OPERATION);
+    // 같은 권한(M-01-10)을 가진 계정이 불러도 열지 않는다 — 물건이 있는 창고의 작업자가 취소한다.
+    if (actor.terminalAudit === undefined) {
+      throw new ContractException(HttpStatus.FORBIDDEN, [
+        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: 'PDA 에서만 반출을 취소할 수 있습니다.' },
+      ]);
+    }
+    const terminalActor = actor.terminalAudit;
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.cancels.cancel(BigInt(stockTransferId), body.versionNo, body.cancelReason, terminalActor),
+    );
+  }
+}

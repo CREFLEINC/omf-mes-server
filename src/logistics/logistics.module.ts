@@ -166,6 +166,8 @@ import { InterPlantReplacementService } from './stock-transfer/interplant-replac
 import { ReturnedDefectService } from './stock-transfer/returned-defect';
 import { TransferArrivalIqcService } from './stock-transfer/transfer-arrival-iqc';
 import { TransferArriveService } from './stock-transfer/transfer-arrive.service';
+import { TransferDispatchCancelController } from './stock-transfer/transfer-dispatch-cancel.controller';
+import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatch-cancel.service';
 
 /**
  * 계약 최상위 경로 `/logistics` — 입하·출고·적치·이동·출하·P/O 요청.
@@ -238,6 +240,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     RecycleEntryController,
     ShopfloorReceiptController,
     StockTransferController,
+    TransferDispatchCancelController,
   ],
   providers: [
     MaterialLotBatchService,
@@ -400,6 +403,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     StockTransferQueryService,
     StockTransferService,
     TransferArriveService,
+    TransferDispatchCancelService,
     TransferArrivalIqcService,
     ReturnedDefectService,
     InterPlantReplacementService,

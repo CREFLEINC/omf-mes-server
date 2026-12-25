@@ -3,7 +3,10 @@
  * 준비물의 `plant` 가 보낸 공장, `otherPlant()` 가 받는(도착 검사를 한) 공장이다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -110,6 +113,27 @@ describe('공장간 반송 (e2e)', () => {
       expect(wrongKind.body.errors).toEqual([expect.objectContaining({ field: 'returnDecisionId', message: '공장간 이동 도착 검사의 반품 처분이 아닙니다.' })]);
       expect(notReturn.body.errors).toEqual([expect.objectContaining({ field: 'returnDecisionId', message: '반송이 아닌 이동에는 반품 처분을 싣지 않습니다.' })]);
       expect(await returnsOf(decisionId)).toEqual([]);
+    });
+
+    it('⭐ 반송은 보낸 창고 PDA 가 반출 취소하지 못한다 — 반품 처분과 이어져 있다', async () => {
+      const { arrival, returnTransferId } = await returned(1);
+      const far = await fx.otherPlant();
+      const terminal = await prisma.terminal.create({
+        data: { terminal_code: `${PREFIX}-PDAF`, plant_id: far.plantId, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: far.warehouseId },
+      });
+      await prisma.worker.create({ data: { worker_no: `${PREFIX}-WF`, worker_name: '받는 공장 작업자', business_unit_id: fx.ids.unit, plant_id: far.plantId, status_code: 'EMPLOYED' } });
+      const token = app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(far.plantId) });
+      const transfer = await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(returnTransferId) } });
+
+      const res = await request(app.getHttpServer()).post(`/api/logistics/stock-transfers/${String(returnTransferId)}:cancel`)
+        .set('Authorization', `Bearer ${token}`).set('X-Worker-No', `${PREFIX}-WF`).set('Idempotency-Key', randomUUID())
+        .send({ versionNo: transfer.version_no, cancelReason: '잘못 보냄' });
+      // 준비물의 정리가 창고를 단말보다 먼저 지운다.
+      await prisma.terminal.update({ where: { terminal_id: terminal.terminal_id }, data: { warehouse_id: null } });
+
+      expect([res.status, (res.body as { errors: { code: string }[] }).errors.map((error) => error.code)]).toEqual([400, ['TYPE_NOT_CANCELABLE']]);
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(arrival.lots[0].lotId), on_hand_qty: { gt: 0 } } });
+      expect(balances.map((row) => [row.warehouse_id, row.inventory_status_code, row.on_hand_qty.toNumber()])).toEqual([[fx.ids.defect, 'IN_TRANSIT', 10]]);
     });
 
     it('같은 LOT 을 두 번 반송하지 못한다', async () => {
