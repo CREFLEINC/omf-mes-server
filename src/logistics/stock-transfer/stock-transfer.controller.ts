@@ -21,6 +21,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
+import { InterPlantReplacementService, StockTransferReplacementCandidateView } from './interplant-replacement.service';
 import { StockTransferQuery, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail, StockTransferLineView, StockTransferView } from './stock-transfer-view';
 import { StockTransferCreate, StockTransferService } from './stock-transfer.service';
@@ -42,6 +43,7 @@ export class StockTransferController {
     private readonly transfers: StockTransferService,
     private readonly arrivals: TransferArriveService,
     private readonly idempotency: IdempotencyService,
+    private readonly replacements: InterPlantReplacementService,
   ) {}
 
   @Get()
@@ -126,6 +128,14 @@ export class StockTransferController {
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.transfers.replaceLines(stockTransferId, version),
     );
+  }
+
+  @Get(':stockTransferId/replacement-candidates')
+  @Contract('GET /logistics/stock-transfers/{stockTransferId}/replacement-candidates')
+  async replacementCandidates(
+    @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
+  ): Promise<{ items: StockTransferReplacementCandidateView[] }> {
+    return { items: await this.replacements.candidates(stockTransferId) };
   }
 }
 

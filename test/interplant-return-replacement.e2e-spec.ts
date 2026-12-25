@@ -130,4 +130,36 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
       expect(await linksOf(await resent(1))).toEqual([[returnTransferId, 10, true]]);
     });
   });
+
+  describe('후보', () => {
+    beforeEach(settleEarlierReturns);
+
+    it('⭐ 후보에는 「반품만」 반송도 나오고, 남은 수량은 다른 이동에 이어진 만큼 준다', async () => {
+      const one = await fx.returnDecided(1, 'EXCHANGE');
+      const two = await fx.returnDecided(2, 'RETURN_ONLY');
+      const exchanged = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const returnedOnly = transferIdOf(await fx.returnToSender(two.decisionId, two.arrival.lots));
+      const earlier = await resent(1);
+
+      const again = await resent(1);
+
+      const mine = (await fx.transferReplacementCandidates(again)).filter((row) => [exchanged, returnedOnly].includes(row.returnStockTransferId as number));
+      const no = async (id: bigint) => (await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: id } })).nonconformance_no;
+      expect(mine).toEqual([
+        // 앞 이동이 교환 반송 10 을 다 채웠다 — 더 이을 자리가 없다.
+        expect.objectContaining({
+          returnStockTransferId: exchanged, itemId: Number(fx.ids.item), returnPlanCode: 'EXCHANGE', nonconformanceId: Number(one.nonconformanceId),
+          nonconformanceNo: await no(one.nonconformanceId), returnedQty: 10, thisTransferQty: 0, maxQty: 0,
+        }),
+        expect.objectContaining({ returnStockTransferId: returnedOnly, returnPlanCode: 'RETURN_ONLY', returnedQty: 20, thisTransferQty: 0, maxQty: 20 }),
+      ]);
+      expect((await fx.transferReplacementCandidates(earlier)).find((row) => row.returnStockTransferId === exchanged))
+        .toMatchObject({ thisTransferQty: 10, maxQty: 10 });
+      // 도착 전의 이동 · 반송 전표에는 후보가 없다.
+      const { stockTransferId: onTheWay } = await fx.sentToOtherPlant(1);
+      expect(await fx.transferReplacementCandidates(onTheWay)).toEqual([]);
+      expect(await fx.transferReplacementCandidates(exchanged)).toEqual([]);
+      await fx.session(fx.http.get('/api/logistics/stock-transfers/999999999/replacement-candidates')).expect(404);
+    });
+  });
 });
