@@ -144,6 +144,10 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '입고를': 'việc nhập kho',
   '다음 공정 투입': 'đưa vào công đoạn sau',
   '다음 공정 투입을': 'việc đưa vào công đoạn sau',
+  '다른 LOT 을 채우는 데 사용': 'dùng để bù cho LOT khác',
+  '제품을 받은 LOT 의 OQC 판정을': 'đánh giá OQC của LOT nhận hàng',
+  'OQC 에서 불량이 분리': 'tách hàng lỗi khi OQC',
+  'OQC 판정을': 'đánh giá OQC',
 
   // 작업 전 확인
   '없는 MES W/O 입니다.': 'MES W/O không tồn tại.',

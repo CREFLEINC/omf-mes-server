@@ -61,13 +61,36 @@ describe('POP 실적 수량 정정 (e2e)', () => {
       where: { production_result_id: BigInt(resultId) }, orderBy: { lot_id: 'asc' },
     })).map((row) => [row.lot_id, row.allocated_qty.toNumber()]);
 
-  type History = 'received' | 'shipped' | 'split' | 'consumed';
+  type History = 'received' | 'shipped' | 'split' | 'consumed' | 'oqcGiven' | 'oqcRemoved';
   const LABEL: Record<History, [string, string]> = {
     received: ['입고', '입고를'], shipped: ['출하', '출하를'], split: ['제품 분리', '제품 분리를'],
     consumed: ['다음 공정 투입', '다음 공정 투입을'],
+    oqcGiven: ['다른 LOT 을 채우는 데 사용', '제품을 받은 LOT 의 OQC 판정을'], oqcRemoved: ['OQC 에서 불량이 분리', 'OQC 판정을'],
   };
 
-  async function withHistory(kind: History, lotId: bigint, other: bigint, workOrderId: bigint): Promise<void> {
+  /** 생산 창고 OQC 가 `judged` 에서 불량을 빼 `defect` 로 나누고 `source` 의 제품으로 채운 기록. */
+  async function oqcRemoval(judged: bigint, defect: bigint, source: bigint | null): Promise<bigint> {
+    const n = `${fx.prefix}-${fx.run}-${fx.wip.next()}`;
+    const { item_id } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: judged } });
+    const { worker_id } = await prisma.worker.findUniqueOrThrow({ where: { worker_no: fx.wip.workerNo } });
+    const result = await prisma.inspection_result.create({ data: {
+      inspection_result_no: n, inspection_round: 1, inspected_qty: 10, accepted_qty: 9, rejected_qty: 1, uom: { connect: { uom_id: fx.uom } },
+      overall_judgment_code: 'ACCEPTED', worker: { connect: { worker_id } }, inspected_at: new Date(AT(3)), confirmed_at: new Date(AT(3)), status_code: 'CONFIRMED', idempotency_key: n,
+      inspection_request: { create: {
+        inspection_request_no: n, inspection_type_code: 'OQC', target_type_code: 'LOT', target_id: judged, lot_id: judged, item_id, uom_id: fx.uom,
+        target_qty: 10, status_code: 'COMPLETED', requested_at: new Date(AT(3)),
+      } },
+    } });
+    await prisma.lot_oqc_removal.create({ data: {
+      inspection_result_id: result.inspection_result_id, lot_id: judged, defect_lot_id: defect, location_id: fx.ids.gLocation, removed_qty: 1, uom_id: fx.uom,
+      ...(source === null ? {} : { lot_oqc_refill: { create: { source_lot_id: source, source_location_id: fx.ids.gLocation, refill_qty: 1 } } }),
+    } });
+    return result.inspection_result_id;
+  }
+
+  async function withHistory(kind: History, lotId: bigint, other: bigint, workOrderId: bigint, spare = other): Promise<void> {
+    if (kind === 'oqcRemoved') return void await oqcRemoval(lotId, other, null);
+    if (kind === 'oqcGiven') return void await oqcRemoval(other, spare, lotId);
     const n = `${fx.prefix}-${fx.run}-${fx.wip.next()}`;
     const item = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).item_id;
     const location = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.gLocation } });
@@ -173,11 +196,11 @@ describe('POP 실적 수량 정정 (e2e)', () => {
   });
 
   describe('이력이 있는 LOT 은 수량 정정을 막고 안내한다 — 사유만 정정은 된다', () => {
-    it.each(['received', 'shipped', 'split', 'consumed'] as const)('%s', async (kind) => {
-      const { workOrderId, slots } = await fx.released('q_10', 100, 2);
+    it.each(['received', 'shipped', 'split', 'consumed', 'oqcGiven', 'oqcRemoved'] as const)('%s', async (kind) => {
+      const { workOrderId, slots } = await fx.released('q_10', 100, 3);
       const lot = slots[0].lot_id;
       const original = await record(workOrderId, 10, [[lot, 10]]);
-      await withHistory(kind, lot, slots[1].lot_id, workOrderId);
+      await withHistory(kind, lot, slots[1].lot_id, workOrderId, slots[2].lot_id);
 
       const rejected = await correct(original.body.productionResultId, { goodQty: 8 }).expect(400);
 
@@ -201,6 +224,17 @@ describe('POP 실적 수량 정정 (e2e)', () => {
 
       expect(await allocationsOf(corrected.body.productionResultId)).toEqual([[lot, 60]]);
       expect(await lotQty(lot)).toBe(60);
+    });
+
+    it.each(['oqcGiven', 'oqcRemoved'] as const)('취소한 OQC 판정은 이력이 아니다 — %s', async (kind) => {
+      const { workOrderId, slots: [a, b, c] } = await fx.released('q_10', 100, 3);
+      const original = await record(workOrderId, 10, [[a.lot_id, 10]]);
+      const resultId = kind === 'oqcRemoved' ? await oqcRemoval(a.lot_id, b.lot_id, null) : await oqcRemoval(b.lot_id, c.lot_id, a.lot_id);
+      const { inspection_request_id } = await prisma.inspection_result.update({ where: { inspection_result_id: resultId }, data: { status_code: 'CANCELLED' } });
+      await prisma.inspection_request.update({ where: { inspection_request_id }, data: { status_code: 'CANCELLED' } });
+
+      await correct(original.body.productionResultId, { goodQty: 8 }).expect(201);
+      expect(await lotQty(a.lot_id)).toBe(8);
     });
 
     it('취소된 입고는 이력이 아니다', async () => {
