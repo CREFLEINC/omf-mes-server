@@ -25,6 +25,8 @@ export interface ReplenishmentLine {
   uomId: bigint;
   requestedQty: Prisma.Decimal;
   sourceWarehouseId: bigint;
+  /** 이 줄을 부른 W/O — 자재창고 화면에 보이기만 한다. 자재를 그 W/O 몫으로 잡지 않는다(사용자 결정 2026-12-25). */
+  demandWorkOrderIds?: readonly bigint[];
 }
 
 export interface ReplenishmentCreateInput {
@@ -166,7 +168,7 @@ export class ReplenishmentCreator {
       select: { material_issue_request_id: true },
     });
     const id = header.material_issue_request_id;
-    await tx.material_issue_request_line.createMany({
+    const created = await tx.material_issue_request_line.createManyAndReturn({
       data: rows.map(({ line, requested, shortage, packageQty }, index) => ({
         material_issue_request_id: id,
         line_no: index + 1,
@@ -178,7 +180,12 @@ export class ReplenishmentCreator {
         uom_id: line.uomId,
         created_by: actor,
       })),
+      select: { material_issue_request_line_id: true, line_no: true },
     });
+    const demands = created.flatMap((row) => [...new Set(rows[row.line_no - 1].line.demandWorkOrderIds ?? [])].map((work_order_id) => ({
+      material_issue_request_line_id: row.material_issue_request_line_id, work_order_id,
+    })));
+    if (demands.length > 0) await tx.material_issue_request_line_demand.createMany({ data: demands });
     await recordRequestAudit(tx, { requestId: id, action: 'CREATED', actorId: input.actorId, detail: { reason: input.origin }, at: input.now });
     return id;
   }

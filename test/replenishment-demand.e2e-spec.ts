@@ -38,6 +38,7 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
 
   afterAll(async () => {
     const own = { source_warehouse_id: { in: warehouseIds } };
+    await prisma.replenishment_item.deleteMany({ where: { warehouse_id: { in: warehouseIds } } });
     await prisma.replenishment_run_line.deleteMany({ where: { replenishment_run: { warehouse_id: { in: warehouseIds } } } });
     await prisma.picking_line.deleteMany({ where: { picking_order: { warehouse_id: { in: warehouseIds } } } });
     await prisma.picking_order.deleteMany({ where: { warehouse_id: { in: warehouseIds } } });
@@ -91,5 +92,49 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
     expect(lineOf(second, 'X')).toBeUndefined();
     expect(lineOf(second, 'Z')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', shortageQty: 6 });
     expect(lineOf(second, 'Y')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', shortageQty: 10 });
+  });
+
+  it('요청 줄에 그 자재가 모자란 W/O 를 남긴다 — 생산일이 이른 W/O 부터 재고로 덮고, 최소 재고만 채우는 줄에는 남기지 않는다', async () => {
+    const production = await fx.warehouse(fx.ids.p1, 'PRODW');
+    const material = await fx.warehouse(fx.ids.p1, 'M3', 'MATERIAL');
+    warehouseIds.push(production.warehouseId, material.warehouseId);
+    await fx.stock(production, 'X', 25);
+    await fx.stock(production, 'Y', 20);
+    for (const item of ['X', 'Y', 'Z'] as const) await fx.stock(material, item, 1_000);
+    // Y 는 재고가 수요를 딱 덮지만 최소 재고(5) 아래라 유지량까지 채운다.
+    await prisma.replenishment_item.create({
+      data: { warehouse_id: production.warehouseId, item_id: fx.items.Y, reorder_point_qty: 5, target_qty: 50, source_warehouse_id: material.warehouseId },
+    });
+    const line = await fx.line('P1', 'LW', await fx.department('DW', [production.warehouseId]));
+    const today = localDate(new Date(), HANOI);
+    const release = async () => {
+      const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId: await fx.lineBeside(line), operation: 'XYZ', productionDate: workDateAfter(today, 5, 2) });
+      await fx.release(workOrderId).expect(200);
+      return workOrderId;
+    };
+    const late = await release();
+    const early = await release();
+    // 나중에 만든 W/O 의 생산일을 앞당긴다 — 만든 순서가 아니라 생산일 순으로 덮는다.
+    await prisma.work_order.update({ where: { work_order_id: early }, data: { planned_start_at: new Date() } });
+
+    await app.get(ReplenishmentRunService).runNow(Number(production.warehouseId), Number(fx.ids.user));
+    const linesOf = () => prisma.material_issue_request_line.findMany({
+      where: { material_issue_request: { source_warehouse_id: material.warehouseId } },
+      select: { item_id: true, requested_qty: true, demand: { select: { work_order_id: true }, orderBy: { work_order_id: 'asc' } } },
+      orderBy: { material_issue_request_line_id: 'asc' },
+    });
+    const made = await linesOf();
+    const of = (key: 'X' | 'Y' | 'Z', rows = made) => {
+      const row = rows.findLast((l) => l.item_id === fx.items[key]);
+      return [row?.requested_qty.toNumber(), row?.demand.map((d) => d.work_order_id)];
+    };
+    expect(of('X')).toEqual([15, [late]]);
+    expect(of('Y')).toEqual([50, []]);
+    expect(of('Z')).toEqual([20, [late, early]]);
+
+    // 다음 실행 — 들어오는 중인 15 도 앞의 두 W/O 를 덮는다. 새 W/O 만 남는다.
+    const next = await release();
+    await app.get(ReplenishmentRunService).runNow(Number(production.warehouseId), Number(fx.ids.user));
+    expect(of('X', await linesOf())).toEqual([20, [next]]);
   });
 });

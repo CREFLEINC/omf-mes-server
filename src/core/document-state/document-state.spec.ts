@@ -307,6 +307,10 @@ describe('DocumentStateService', () => {
         'disposition-sort-defect',
         // 판정 확정 취소(C29 · 피처 005 R-13)가 불합격 확정을 검사 대기로 되돌린다.
         'iqc-confirm-cancelled',
+        // 생산 창고 OQC 판정 취소(C33~C35 · 사용자 결정 2026-12-25)가 불합격 판정을 판정 전 상태로 되돌린다.
+        'lot-oqc-cancelled-defective',
+        'lot-oqc-cancelled-normal',
+        'lot-oqc-cancelled-pending',
         'stock-reinstate',
       ]);
       // ⭐ I-23 이 셋으로 넓혔다 — 코어가 `from` 밖을 «던지지 않고 skip» 해서, 좁으면 400 이
@@ -385,8 +389,8 @@ describe('DocumentStateService', () => {
       }
     });
 
-    it('공장간 이동 도착 검사 — 정상으로 넘어온 LOT 만 검사 대기가 된다(C33)', () => {
-      expect(service.assertTransition(LOT_QUALITY_STATUS, 'transfer-arrival-inspection', 'NORMAL')).toMatchObject({ to: 'INSPECTION_PENDING', transitionCode: 'C33' });
+    it('공장간 이동 도착 검사 — 정상으로 넘어온 LOT 만 검사 대기가 된다(C36)', () => {
+      expect(service.assertTransition(LOT_QUALITY_STATUS, 'transfer-arrival-inspection', 'NORMAL')).toMatchObject({ to: 'INSPECTION_PENDING', transitionCode: 'C36' });
       for (const status of ['DEFECTIVE', 'INSPECTION_PENDING', 'SCRAPPED']) {
         expect(() => service.assertTransition(LOT_QUALITY_STATUS, 'transfer-arrival-inspection', status)).toThrow(ConflictException);
       }
@@ -436,7 +440,7 @@ describe('DocumentStateService', () => {
       ).toMatchObject({ from: ['PENDING_DECISION'], to: 'DECIDED' });
     });
 
-    it('⛔ 되돌리는 전이가 0이다 — 오판정 정정 오퍼레이션이 계약에 없다(W-03-10 §8 #9 미결)', () => {
+    it('⛔ 사람이 낸 처분을 되돌리는 전이가 0이다 — 오판정 정정 오퍼레이션이 계약에 없다(W-03-10 §8 #9 미결)', () => {
       // 판정 완료는 dead end 다. 재의뢰도 없다 — 두 방향 다 `from` 에 도착 상태가 없다.
       expect(() =>
         service.assertTransition(NONCONFORMANCE_STATUS, 'nonconformance-decide', 'DECIDED'),
@@ -453,6 +457,9 @@ describe('DocumentStateService', () => {
         'nonconformance-decide',
         // 판정 확정 취소가 그 확정이 만든 부적합을 CANCELLED 로 닫는다(피처 005 R-13) — 판정 완료로 돌아오는 전이는 아니다.
         'iqc-confirm-cancelled',
+        // 생산 창고 OQC 판정 취소(사용자 결정 2026-12-25) — 뒤엣것은 재검 저장이 서버에서 종결한 부적합만 다시 연다(처분 판정이 없다).
+        'lot-oqc-cancelled',
+        'lot-oqc-retest-cancelled',
       ]);
     });
 
@@ -461,7 +468,7 @@ describe('DocumentStateService', () => {
         (transition) => transition.transitionCode,
       );
 
-      expect(codes).toEqual([undefined, undefined, undefined]);
+      expect(codes).toEqual([undefined, undefined, undefined, undefined, undefined]);
     });
   });
 
@@ -644,8 +651,25 @@ describe('DocumentStateService', () => {
       // +1 — W/O 취소가 그 W/O 의 PQC 의뢰를 취소(결함 15 · 사용자 결정 2026-12-22).
       // +1 — PDA 가 결재 없이 되돌리는 자재 피킹 출고 POSTED→CANCELLED(사용자 결정 2026-12-25).
       // +1 — 처분 반품이 LOT 을 불량으로 둔다(C32 · 사용자 결정 2026-12-25).
-      // +1 — 공장간 이동 도착 검사가 정상 LOT 을 검사 대기로 둔다(C33 · 사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(89);
+      // +8 — 생산 창고 OQC 판정 취소: 성적서 1 · 의뢰 2 · LOT C33~C35 3 · 부적합 2(사용자 결정 2026-12-25).
+      // +1 — 공장간 이동 도착 검사가 정상 LOT 을 검사 대기로 둔다(C36 · 사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(97);
+    });
+
+    it('생산 창고 OQC 판정 취소는 확정된 판정에서만 열리고, 폐기된 LOT 은 되돌리지 않는다', () => {
+      const RESULT_STATUS = 'quality.inspection_result.status_code';
+      expect(service.assertTransition(RESULT_STATUS, 'lot-oqc-cancelled', 'CONFIRMED').to).toBe('CANCELLED');
+      for (const from of ['DRAFT', 'CANCELLED']) {
+        expect(() => service.assertTransition(RESULT_STATUS, 'lot-oqc-cancelled', from)).toThrow(ConflictException);
+      }
+      for (const [action, to, transitionCode] of [
+        ['lot-oqc-cancelled-normal', 'NORMAL', 'C33'],
+        ['lot-oqc-cancelled-pending', 'INSPECTION_PENDING', 'C34'],
+        ['lot-oqc-cancelled-defective', 'DEFECTIVE', 'C35'],
+      ]) {
+        expect(service.assertTransition(LOT_QUALITY_STATUS, action, 'DEFECTIVE')).toMatchObject({ to, transitionCode });
+        expect(() => service.assertTransition(LOT_QUALITY_STATUS, action, 'SCRAPPED')).toThrow(ConflictException);
+      }
     });
 
     it('PDA 결재 없는 출고 취소는 전기된 출고에서만 열린다 — 취소 결재 중·전기 전·취소됨은 막힌다', () => {
