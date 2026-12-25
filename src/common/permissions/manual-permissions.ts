@@ -652,6 +652,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 있다. 근거: M-01-10 §5-6」 — 반출과 도착이 «한 화면의 두 단계」라 반출을 소유한 화면이
   // 도착도 소유한다.
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['M-01-10'],
+  // 반출 취소도 같은 화면이다 — 재고 이동 화면의 「반출 취소」 버튼(사용자 결정 2026-12-25).
+  'POST /logistics/stock-transfers/{stockTransferId}:cancel': ['M-01-10'],
 
   // ⚠ 부르는 화면이 «0건»이다 — `M-01-10` §5-6 액션 7종에 라인 편집이 없다. 그래도 가드가
   // 등록을 요구한다(미등록이면 500 · 선례 `PUT /logistics/goods-issues/{id}/lines`). 소유자를
