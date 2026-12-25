@@ -16,6 +16,7 @@ export {
   LOT_SPLIT_SOURCE,
   MATERIAL_LOT_BATCH_SOURCE,
   MATERIAL_SPLIT_SOURCES,
+  OQC_REMOVAL_SPLIT_SOURCE,
   PICKING_SPLIT_SOURCE,
   PRODUCT_LOT_SPLIT_SOURCE,
   PRODUCT_SPLIT_SOURCES,
@@ -35,6 +36,7 @@ export * from './material-lot-revise';
 export * from './material-lot-divide';
 export * from './lot-split';
 export * from './lot-merge';
+export * from './lot-exchange';
 export * from './lot-plant';
 export * from './inbound-lot-register';
 export * from './trace-graph';
