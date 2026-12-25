@@ -203,7 +203,8 @@ describe('계약 커버리지', () => {
     // PDA 자재 피킹 출고 취소 POST /logistics/goods-issues/{goodsIssueId}:cancel(사용자 결정 2026-12-25): 744 → 745.
     // 자재별 재고 목록 GET /inventory/material-stocks(사용자 승인 2026-12-25): 745 → 746.
     // 자재를 쓰는 품목 목록 GET /planning/boms:where-used(사용자 승인 2026-12-25): 746 → 747.
-    expect(registry.size).toBe(747);
+    // 생산 창고 OQC 판정 취소 POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel(사용자 결정 2026-12-25): 747 → 748.
+    expect(registry.size).toBe(748);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
