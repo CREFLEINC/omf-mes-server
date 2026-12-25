@@ -135,6 +135,74 @@ describe('불합격 처리 이력 (e2e)', () => {
     expect(await stage()).toEqual(['DONE', 10, 10]);
   });
 
+  describe('한 건의 이력', () => {
+    type Event = { eventCode: string; documentTypeCode: string; documentId: number; documentNo: string | null; detailCode: string | null; qty: number; byName: string | null };
+    const detailOf = async (nonconformanceId: bigint | number) =>
+      (await fx.session(fx.http.get(`/api/quality/incoming-rejections/${String(nonconformanceId)}`)).expect(200)).body as { rejection: Row; events: Event[] };
+    const brief = (events: Event[]) => events.map((event) => [event.eventCode, event.documentTypeCode, event.qty]);
+
+    it('⭐ 공급사 교환 — 불합격 · 처분 · 반품 출고 · 교환품 도착이 차례로 보인다', async () => {
+      const rejected = await fx.rejectedInDefectWarehouse(1);
+      const decisionId = idOf(await fx.decide(rejected.nonconformanceId, 'RETURN', 10, 201, { returnPlanCode: 'EXCHANGE' }), 'dispositionDecisionId');
+      const issued = await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+      const issueId = (issued.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
+      const again = await fx.closedInbound(1, { supplierId: rejected.supplierId });
+
+      const { rejection, events } = await detailOf(rejected.nonconformanceId);
+
+      expect(rejection).toMatchObject({ nonconformanceId: Number(rejected.nonconformanceId), stageCode: 'DONE', replacedQty: 10 });
+      expect(brief(events)).toEqual([
+        ['REJECTED', 'INSPECTION_REQUEST', 10], ['DISPOSITION_DECIDED', 'DISPOSITION_DECISION', 10], ['SUPPLIER_RETURN_ISSUED', 'GOODS_ISSUE', 10], ['REPLACEMENT_RECEIVED', 'INBOUND_LOT', 10],
+      ]);
+      expect(events.map((event) => event.documentId)).toEqual([rejected.requestId, decisionId, issueId, again.inboundLotId]);
+      expect(events[1]).toMatchObject({ detailCode: 'RETURN:EXCHANGE', documentNo: null, byName: expect.any(String) });
+      expect(events[2].documentNo).toEqual(expect.any(String));
+    });
+
+    it('⭐ 공장간 교환 — 받는 공장 건에는 반송 · 반송 도착 · 교환품 도착이, 돌아온 불량 건에는 돌아옴 · 처분 · 재등록이 보인다', async () => {
+      const moved = await fx.returnDecided(1, 'SUPPLIER_REWORK');
+      const returnId = transferIdOf(await fx.returnToSender(moved.decisionId, moved.arrival.lots));
+      // 반송이 아직 길 위에 있다 — 도착은 없다.
+      expect((await detailOf(moved.nonconformanceId)).events.map((event) => event.eventCode)).toEqual(['REJECTED', 'DISPOSITION_DECIDED', 'RETURN_SHIPPED']);
+      await fx.arrive(returnId);
+      const home = await prisma.nonconformance.findFirstOrThrow({ where: { return_stock_transfer_id: BigInt(returnId) } });
+      const normal = idOf(await fx.decide(home.nonconformance_id, 'NORMAL', 10), 'dispositionDecisionId');
+      await fx.reinstate(moved.arrival.lots[0].lotId, normal, 10, 201, 'RETEST_PASS');
+      const { stockTransferId: again } = await fx.sentToOtherPlant(1);
+      await fx.arrive(again);
+
+      const there = (await detailOf(moved.nonconformanceId)).events;
+      expect(brief(there)).toEqual([
+        ['REJECTED', 'INSPECTION_REQUEST', 10], ['DISPOSITION_DECIDED', 'DISPOSITION_DECISION', 10],
+        ['RETURN_SHIPPED', 'STOCK_TRANSFER', 10], ['RETURN_ARRIVED', 'STOCK_TRANSFER', 10], ['REPLACEMENT_RECEIVED', 'STOCK_TRANSFER', 10],
+      ]);
+      expect(there.map((event) => event.documentId).slice(2)).toEqual([returnId, returnId, again]);
+      expect(there[1].detailCode).toBe('RETURN:SUPPLIER_REWORK');
+      const here = (await detailOf(home.nonconformance_id)).events;
+      expect(brief(here)).toEqual([['RETURNED', 'STOCK_TRANSFER', 10], ['DISPOSITION_DECIDED', 'DISPOSITION_DECISION', 10], ['REINSTATED', 'STOCK_TRANSFER', 10]]);
+      expect(here[0].documentId).toBe(returnId);
+      expect(here[1].detailCode).toBe('NORMAL');
+    });
+
+    it('폐기 출고는 전기된 것만 보이고, 수입검사와 무관한 부적합은 404 다', async () => {
+      const scrapped = await fx.rejectedInDefectWarehouse(1);
+      const scrap = idOf(await fx.decide(scrapped.nonconformanceId, 'SCRAP', 10), 'dispositionDecisionId');
+      await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL' }, [[scrapped.lots[0], 10]]);
+      expect(brief((await detailOf(scrapped.nonconformanceId)).events).slice(2)).toEqual([['SCRAP_ISSUED', 'GOODS_ISSUE', 10]]);
+
+      // 등록만 하고 전기하지 않은 반품 출고는 이력에 없다.
+      const waiting = await fx.rejectedInDefectWarehouse(1);
+      const pending = idOf(await fx.decide(waiting.nonconformanceId, 'RETURN', 10), 'dispositionDecisionId');
+      await fx.supplierReturn(waiting, [[waiting.lots[0], 10]], { decisionId: pending }, 201, { postImmediately: false });
+      expect(brief((await detailOf(waiting.nonconformanceId)).events).map(([code]) => code)).toEqual(['REJECTED', 'DISPOSITION_DECIDED']);
+      const unrelated = await prisma.nonconformance.create({
+        data: { nonconformance_no: `${PREFIX}-NC-ETC2`, item_id: fx.ids.item, severity_code: 'MAJOR', description: '공정 부적합', status_code: 'PENDING_DECISION', opened_at: new Date() },
+      });
+      await fx.session(fx.http.get(`/api/quality/incoming-rejections/${String(unrelated.nonconformance_id)}`)).expect(404);
+      await fx.session(fx.http.get('/api/quality/incoming-rejections/999999999')).expect(404);
+    });
+  });
+
   it('공장 · 출처 · 상태 · 공급사 · 기간으로 거르고, 전체 건수는 거른 결과를 센다', async () => {
     const far = await fx.otherPlant();
     const rejected = await fx.rejectedInDefectWarehouse(1);
