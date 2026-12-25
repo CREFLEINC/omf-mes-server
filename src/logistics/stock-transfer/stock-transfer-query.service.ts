@@ -13,10 +13,12 @@ import {
   interPlantOf,
   stockTransferLineView,
   stockTransferView,
+  transferCancellations,
 } from './stock-transfer-view';
 
 export interface StockTransferQuery {
   inTransitOnly?: unknown;
+  dispatchCancelableOnly?: unknown;
   fromWarehouseId?: unknown;
   toWarehouseId?: unknown;
   transferTypeCode?: string;
@@ -35,7 +37,7 @@ export class StockTransferQueryService {
   async list(query: StockTransferQuery, terminal?: TerminalListScope): Promise<PagedResponse<StockTransferView>> {
     // `page`·`size` 는 형제 목록과 같이 «자른다»(`pagination.ts`) — 400 은 식별자 축에만.
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
-    const where = stockTransferWhere(query, terminal);
+    const where = await stockTransferWhere(this.prisma, query, terminal);
 
     const [rows, total] = await Promise.all([
       this.prisma.stock_transfer.findMany({
@@ -48,7 +50,8 @@ export class StockTransferQueryService {
       }),
       this.prisma.stock_transfer.count({ where }),
     ]);
-    return pagedResponse(rows.map((row) => stockTransferView(row, interPlantOf(row))), total, page);
+    const cancelled = await transferCancellations(this.prisma, rows);
+    return pagedResponse(rows.map((row) => stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id))), total, page);
   }
 
   /** 계약 선언 — 없으면 404 다. */
@@ -60,8 +63,9 @@ export class StockTransferQueryService {
       include: TRANSFER_PLANTS,
     });
     if (!row) throw new NotFoundException('없는 재고 이동입니다.');
+    const cancelled = await transferCancellations(this.prisma, [row]);
     return {
-      stockTransfer: stockTransferView(row, interPlantOf(row)),
+      stockTransfer: stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id)),
       lines: await this.linesOf(stockTransferId),
       versionNo: row.version_no,
     };
@@ -126,23 +130,67 @@ function boolean(value: unknown): boolean {
  * 재고 이동 목록의 조건 — 단말 작업 수가 같은 함수로 센다(배지 = 목록 · omf-all-around#190).
  * 단말은 «도착» 창고가 단말 공장인 이동을 본다 — 다른 공장에서 보낸 것도 받을 일이라 보인다(공장간 이동 · 사용자 결정 2026-12-24).
  * 다른 공장으로 보낸 것은 이 단말이 도착 처리할 수 없어 목록 · 배지에 넣지 않는다. 단말에 창고가 있으면 «도착» 창고가 그 창고인 것만.
+ * 취소할 이동(`dispatchCancelableOnly`)만은 반대로 «보낸» 창고가 찾는다(사용자 결정 2026-12-25).
  */
-export function stockTransferWhere(query: StockTransferQuery, terminal?: TerminalListScope): Prisma.stock_transferWhereInput {
+export async function stockTransferWhere(
+  prisma: PrismaService, query: StockTransferQuery, terminal?: TerminalListScope,
+): Promise<Prisma.stock_transferWhereInput> {
   const fromWarehouseId = numeric('fromWarehouseId', query.fromWarehouseId);
   const toWarehouseId = numeric('toWarehouseId', query.toWarehouseId);
+  const cancelable = boolean(query.dispatchCancelableOnly);
   return {
-    ...filter('from_warehouse_id', fromWarehouseId),
     AND: [
+      filter('from_warehouse_id', fromWarehouseId),
       filter('to_warehouse_id', toWarehouseId),
-      terminal?.warehouseId == null ? {} : { to_warehouse_id: terminal.warehouseId },
+      terminal === undefined ? {} : terminalSide(terminal, cancelable),
+      query.transferTypeCode === undefined ? {} : { transfer_type_code: query.transferTypeCode },
+      query.statusCode === undefined ? {} : { status_code: query.statusCode },
+      boolean(query.inTransitOnly) ? await awaitingArrival(prisma) : {},
+      cancelable ? DISPATCH_CANCELABLE : {},
+      requestedAtWhere(query.requestedAtFrom, query.requestedAtTo),
     ],
-    ...(terminal === undefined ? {} : {
-      warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: terminal.plantId },
-    }),
-    ...(query.transferTypeCode === undefined ? {} : { transfer_type_code: query.transferTypeCode }),
-    ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
-    // ⭐ 「반출됐으나 도착하지 않은 건만」 — M-01-10 §5-4 의 「미완 이동」 목록이다.
-    ...(boolean(query.inTransitOnly) ? { shipped_at: { not: null }, received_at: null } : {}),
-    ...requestedAtWhere(query.requestedAtFrom, query.requestedAtTo),
+  };
+}
+
+function terminalSide(terminal: TerminalListScope, sent: boolean): Prisma.stock_transferWhereInput {
+  const plant = { plant_id: terminal.plantId };
+  if (sent) {
+    return { warehouse_stock_transfer_from_warehouse_idTowarehouse: plant, ...(terminal.warehouseId == null ? {} : { from_warehouse_id: terminal.warehouseId }) };
+  }
+  return { warehouse_stock_transfer_to_warehouse_idTowarehouse: plant, ...(terminal.warehouseId == null ? {} : { to_warehouse_id: terminal.warehouseId }) };
+}
+
+/** 이동 중에서 이미 빠졌거나 빠질 양 — 반려된 처리는 다시 남은 양이다(`movement-difference-target.ts`). */
+export const HANDLED_RESOLUTION_STATUSES = ['DONE', 'PENDING_APPROVAL'];
+
+/** `:cancel` 이 받는 조건과 같다(`transfer-dispatch-cancel.service.ts`). */
+const DISPATCH_CANCELABLE: Prisma.stock_transferWhereInput = {
+  transfer_type_code: 'NORMAL',
+  status_code: 'REGISTERED',
+  shipped_at: { not: null },
+  received_at: null,
+  stock_transfer_line: { none: { in_transit_resolution: { some: { status_code: { in: HANDLED_RESOLUTION_STATUSES } } } } },
+};
+
+/**
+ * 「반출됐으나 도착하지 않은 건」(M-01-10 §5-4 의 미완 이동) — 받는 창고가 받을 것이 남은 이동이다.
+ * 반출을 취소한 이동과, 남은 양을 모두 분실 · 되돌림으로 처리해 이동 중 재고가 없는 이동은 뺀다. 결재 중인 분실은 아직 이동 중이다.
+ * 줄 합을 견주는 조건은 where 로 못 써서 그런 이동(받기 전 이동 가운데 드물다)을 먼저 뽑는다.
+ */
+async function awaitingArrival(prisma: PrismaService): Promise<Prisma.stock_transferWhereInput> {
+  const settled = await prisma.$queryRaw<{ stock_transfer_id: bigint }[]>`
+    SELECT stl.stock_transfer_id
+      FROM logistics.stock_transfer st
+      JOIN logistics.stock_transfer_line stl ON stl.stock_transfer_id = st.stock_transfer_id
+      LEFT JOIN LATERAL (
+        SELECT SUM(r.qty) AS qty FROM logistics.in_transit_resolution r
+         WHERE r.stock_transfer_line_id = stl.stock_transfer_line_id AND r.status_code = 'DONE'
+      ) done ON TRUE
+     WHERE st.shipped_at IS NOT NULL AND st.received_at IS NULL AND st.status_code <> 'CANCELLED'
+     GROUP BY stl.stock_transfer_id
+    HAVING SUM(COALESCE(done.qty, 0)) > 0 AND SUM(COALESCE(done.qty, 0)) >= SUM(stl.shipped_qty)`;
+  return {
+    shipped_at: { not: null }, received_at: null, status_code: { not: 'CANCELLED' },
+    stock_transfer_id: { notIn: settled.map((row) => row.stock_transfer_id) },
   };
 }

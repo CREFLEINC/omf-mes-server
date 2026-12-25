@@ -92,7 +92,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
         JOIN mdm.warehouse fw ON fw.warehouse_id = st.from_warehouse_id AND fw.warehouse_type_code = 'PRODUCTION'
         JOIN mdm.warehouse tw ON tw.warehouse_id = st.to_warehouse_id AND tw.warehouse_type_code = 'MATERIAL'
         LEFT JOIN resolved r ON r.stock_transfer_line_id = stl.stock_transfer_line_id
-       WHERE fw.plant_id = ${plantId}
+       WHERE fw.plant_id = ${plantId} AND st.status_code <> 'CANCELLED'
          AND (${material}::bigint IS NULL OR tw.warehouse_id = ${material})
          AND (${production}::bigint IS NULL OR fw.warehouse_id = ${production})
     ), counted AS (

@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
-import { StockTransferQueryService } from './stock-transfer-query.service';
+import { HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferView } from './stock-transfer-view';
 
 const TYPE = 'STOCK_TRANSFER';
@@ -14,8 +14,6 @@ const STATE_COLUMN = 'logistics.stock_transfer.status_code';
 const DISPATCH_CANCEL = 'transfer-dispatch-cancel';
 /** 공장간 반송은 반품 처분과 이어져 있어 뺀다. 위치 이동 · 불량 반출은 태어날 때 도착까지 끝나 있다. */
 const CANCELABLE_TYPE = 'NORMAL';
-/** 이동 중에서 이미 빠졌거나 빠질 양 — 반려된 처리는 다시 남은 양이다(`movement-difference-target.ts`). */
-export const HANDLED_RESOLUTION_STATUSES = ['DONE', 'PENDING_APPROVAL'];
 
 interface LockedTransfer {
   transfer_type_code: string;

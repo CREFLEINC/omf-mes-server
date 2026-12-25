@@ -28,6 +28,25 @@ export const TRANSFER_PLANTS = {
 } as const;
 export type StockTransferPlantsRow = Prisma.stock_transferGetPayload<{ include: typeof TRANSFER_PLANTS }>;
 
+export interface TransferCancellation {
+  cancelledAt: Date;
+  cancelledByName: string | null;
+  cancelReason: string | null;
+}
+
+/** 반출을 취소한 이동의 취소 흔적 — 취소는 공통 표(`app.document_cancellation`)에 남아 이동 행과 관계가 없다. */
+export async function transferCancellations(
+  prisma: Pick<Prisma.TransactionClient, 'document_cancellation'>, rows: readonly Pick<StockTransferRow, 'stock_transfer_id' | 'status_code'>[],
+): Promise<Map<bigint, TransferCancellation>> {
+  const ids = rows.filter((row) => row.status_code === 'CANCELLED').map((row) => row.stock_transfer_id);
+  if (ids.length === 0) return new Map();
+  const found = await prisma.document_cancellation.findMany({
+    where: { document_type_code: 'STOCK_TRANSFER', document_id: { in: ids } },
+    select: { document_id: true, cancelled_at: true, reason_detail: true, worker: { select: { worker_name: true } } },
+  });
+  return new Map(found.map((row) => [row.document_id, { cancelledAt: row.cancelled_at, cancelledByName: row.worker?.worker_name ?? null, cancelReason: row.reason_detail }]));
+}
+
 export const interPlantOf = (row: StockTransferPlantsRow): boolean =>
   row.warehouse_stock_transfer_from_warehouse_idTowarehouse.plant_id !== row.warehouse_stock_transfer_to_warehouse_idTowarehouse.plant_id;
 export type StockTransferLineRow = Prisma.stock_transfer_lineGetPayload<object>;
@@ -46,6 +65,9 @@ export interface StockTransferView {
   statusCode: string;
   /** 단말은 상세(ETag)를 못 불러 응답의 이 값으로 반출을 취소한다. */
   versionNo: number;
+  cancelledAt: string | null;
+  cancelledByName: string | null;
+  cancelReason: string | null;
   reasonCode: string | null;
   /** 출발 창고와 도착 창고의 공장이 다르다 — LOT 을 통째로 보내고 통째로 받는다. */
   interPlant: boolean;
@@ -86,7 +108,7 @@ export interface StockTransferDetail {
 }
 
 /** 반송 · 교환품 관계를 함께 읽지 않은 행(위치 이동)은 그 칸들이 비어 있다. */
-export function stockTransferView(row: StockTransferRow & TransferRelations, interPlant: boolean): StockTransferView {
+export function stockTransferView(row: StockTransferRow & TransferRelations, interPlant: boolean, cancellation?: TransferCancellation): StockTransferView {
   const returned = row.returned_nonconformance?.[0];
   return {
     stockTransferId: Number(row.stock_transfer_id),
@@ -101,6 +123,9 @@ export function stockTransferView(row: StockTransferRow & TransferRelations, int
     receivedAt: row.received_at === null ? null : row.received_at.toISOString(),
     statusCode: row.status_code,
     versionNo: row.version_no,
+    cancelledAt: cancellation?.cancelledAt.toISOString() ?? null,
+    cancelledByName: cancellation?.cancelledByName ?? null,
+    cancelReason: cancellation?.cancelReason ?? null,
     reasonCode: row.reason_code,
     interPlant,
     returnDecisionId: row.return_decision_id === null ? null : Number(row.return_decision_id),
