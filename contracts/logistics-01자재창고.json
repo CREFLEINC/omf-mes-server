@@ -16395,6 +16395,85 @@
     }
    }
   },
+  "/logistics/inbound-lots/{inboundLotId}/replacement-candidates": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "입하 LOT 교환품 후보(지난번 반품)",
+    "description": "사용자 결정 2026-12-25 — 이 입하 LOT 을 「지난번 반품의 교환품」으로 이을 수 있는 공급사 반품 출고. 같은 공장·공급사·품목·단위로 나간 전기완료(POSTED) 공급사 반품이고 오래된 것부터다. 「반품만」으로 처분한 건(replacementExpected ≠ true)도 싣는다 — 입하 마감의 자동 표시는 replacementExpected = true 인 것만 잇지만, 교환품이 실제로 왔으면 사람이 잇는다. 이 입하 LOT 에서 나간 반품 · 취소를 요청한 반품은 후보가 아니다. 입하 LOT 상태와 무관하게 읽는다.",
+    "parameters": [
+     {
+      "name": "inboundLotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "입하 LOT"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "후보",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/InboundLotReplacementCandidate"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-16 가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 입하 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/inbound-lots/{inboundLotId}:finalize": {
    "post": {
     "tags": [
@@ -36413,6 +36492,81 @@
         }
        }
       }
+     }
+    }
+   },
+   "InboundLotReplacementCandidate": {
+    "type": "object",
+    "description": "W-01-16 교환품 후보 — 같은 공장·공급사·품목으로 나간 공급사 반품 출고 한 건(사용자 결정 2026-12-25)",
+    "required": [
+     "goodsIssueId",
+     "goodsIssueNo",
+     "issuedAt",
+     "returnPlanCode",
+     "replacementExpected",
+     "nonconformanceId",
+     "nonconformanceNo",
+     "returnedQty",
+     "thisLotQty",
+     "maxQty",
+     "withoutPo"
+    ],
+    "properties": {
+     "goodsIssueId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "goodsIssueNo": {
+      "type": "string"
+     },
+     "issuedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "반품 출고 일시"
+     },
+     "returnPlanCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "반품 처분의 구분(RETURN_ONLY · EXCHANGE · SUPPLIER_REWORK) — 구분을 안 적었거나 처분 없이 낸 반품(입고 후 하자)이면 null"
+     },
+     "replacementExpected": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "교환 대기 — true 인 반품만 입하 마감이 자동으로 잇는다"
+     },
+     "nonconformanceId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "반품 처분의 부적합 — 처분 없이 낸 반품이면 null"
+     },
+     "nonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "returnedQty": {
+      "type": "number",
+      "description": "이 품목으로 반품해 나간 수량"
+     },
+     "thisLotQty": {
+      "type": "number",
+      "description": "이 입하 LOT 에 이어진 수량 — 없으면 0"
+     },
+     "maxQty": {
+      "type": "number",
+      "description": "이 입하 LOT 에 이을 수 있는 최대 수량 = returnedQty − 다른 입하 LOT 에 이어진 수량(thisLotQty 포함)"
+     },
+     "withoutPo": {
+      "type": "boolean",
+      "description": "원래 반품이 P/O 자리를 비우지 않았다(입고 마감 뒤 하자 반품 · 다른 공장에서 돌아온 불량의 반품 · 이전 데이터) — 이 반품에 이은 수량은 P/O 에 배정하지 않는다. ERP 가 이미 받은 것으로 아는 수량이라 구매입고로 다시 보내지 않는다"
      }
     }
    },

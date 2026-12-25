@@ -18,6 +18,7 @@ import { InboundLotCloseReceipt, InboundLotCloseService, InboundLotClosedView } 
 import { InboundLotFinalize, InboundLotFinalizeService } from './inbound-lot-finalize.service';
 import { InboundLotDetailView, InboundLotQuery, InboundLotQueryService } from './inbound-lot-query.service';
 import { InboundLotReopenReceipt, InboundLotReopenService } from './inbound-lot-reopen.service';
+import { InboundLotReplacementCandidateView, InboundLotReplacementService } from './inbound-lot-replacement.service';
 import { InboundLotReceive, InboundLotReceiveResult, InboundLotReceiveService } from './inbound-lot-receive.service';
 import {
   InboundLotSplitLots, InboundLotSplitPreviewView, InboundLotSplitResultView, InboundLotSplitService,
@@ -43,6 +44,7 @@ export class InboundLotController {
     private readonly reopener: InboundLotReopenService,
     private readonly splitter: InboundLotSplitService,
     private readonly allocations: InboundLotAllocationService,
+    private readonly replacements: InboundLotReplacementService,
     private readonly finalizer: InboundLotFinalizeService,
     private readonly idempotency: IdempotencyService,
   ) {}
@@ -148,6 +150,12 @@ export class InboundLotController {
     @Body() body: InboundLotPoAllocationReplace,
   ): Promise<InboundLotDetailView> {
     return this.allocations.replace(inboundLotId, body, logisticsAppUserId(request));
+  }
+
+  @Get('inbound-lots/:inboundLotId/replacement-candidates')
+  @Contract('GET /logistics/inbound-lots/{inboundLotId}/replacement-candidates')
+  async replacementCandidates(@Param('inboundLotId', ParseIntPipe) inboundLotId: number): Promise<{ items: InboundLotReplacementCandidateView[] }> {
+    return { items: await this.replacements.candidates(inboundLotId) };
   }
 
   @Post('inbound-lots/:inboundLotId\\:finalize')

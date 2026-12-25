@@ -28,6 +28,7 @@ import { INBOUND_LOT_AUTO_CLOSE_LEASE, InboundLotAutoCloseRunner } from './inbou
 import { InboundLotCloseService } from './inbound-lot/inbound-lot-close';
 import { InboundLotReopenService } from './inbound-lot/inbound-lot-reopen.service';
 import { InboundLotAllocationService } from './inbound-lot/inbound-lot-allocation.service';
+import { InboundLotReplacementService } from './inbound-lot/inbound-lot-replacement.service';
 import { InboundLotFinalizeService } from './inbound-lot/inbound-lot-finalize.service';
 import { InboundLotLotsService } from './inbound-lot/inbound-lot-lots.service';
 import { InboundLotQueryService } from './inbound-lot/inbound-lot-query.service';
@@ -252,6 +253,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     InboundLotReopenService,
     InboundLotSplitService,
     InboundLotAllocationService,
+    InboundLotReplacementService,
     InboundLotFinalizeService,
     LogisticsHandoverNotifier,
     PickingHandoverNotifier,
