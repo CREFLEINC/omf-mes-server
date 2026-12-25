@@ -20,6 +20,7 @@ import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './i
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcFindings, openLotOqcNonconformanceWithin, prepareLotOqcFindings, writeLotOqcDefectsWithin } from './lot-oqc-rejection';
+import { LotOqcRefillView, lotOqcRefillInputs, refillViews } from './lot-oqc-refill';
 import { LotOqcDefectLotView, LotOqcRemovalBody, lotOqcRemovalWithin, lotOqcRemovedQty, removeLotOqcDefectsWithin } from './lot-oqc-removal';
 import { closeForRetestWithin } from './lot-oqc-retest';
 import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
@@ -49,6 +50,7 @@ export interface LotOqcInspectionView {
   nonconformanceNo: string | null;
   /** 뺀 수량으로 만든 불량 LOT — 빼지 않았으면 null. */
   defectLot: LotOqcDefectLotView | null;
+  refills: LotOqcRefillView[];
 }
 
 /**
@@ -87,6 +89,7 @@ export class LotOqcWriteService {
     await assertCodes(this.prisma, undefined, undefined, body.measurements);
     assertMeasurementValues(body.measurements);
     const removedQty = lotOqcRemovedQty(body, actor.terminal !== undefined);
+    lotOqcRefillInputs(body.refills, removedQty);
     const inspectedAt = new Date(body.inspectedAt);
     // ⛔ 채번은 트랜잭션 «밖»이다 — 의뢰가 이미 있으면 의뢰 번호 하나가 결번으로 남는다(허용).
     const period = inspectedAt.toISOString().slice(0, 10);
@@ -112,7 +115,9 @@ export class LotOqcWriteService {
   ): Promise<LotOqcInspectionView> {
     const lotId = BigInt(body.lotId);
     // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
-    await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
+    // 제품을 가져올 LOT 도 함께, id 순으로 잠근다 — 두 판정이 서로의 LOT 에서 가져와도 엇갈려 기다리지 않는다.
+    const lotIds = [lotId, ...(body.refills ?? []).map((row) => BigInt(row.sourceLotId))];
+    await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${lotIds}::bigint[]) ORDER BY lot_id FOR UPDATE`;
     const { lot, stocks, preReceiptQty, last, planVersionId, retestOf, withDefect } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
     if (last !== null && last.judgmentCode !== 'ACCEPTED' && !body.reinspectionReasonCode?.trim()) {
       throw one(field('reinspectionReasonCode', 'REINSPECTION_REASON_REQUIRED', '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.'));
@@ -169,6 +174,7 @@ export class LotOqcWriteService {
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
       overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo: opened === null ? null : reserved, defectLot,
+      refills: refillViews(removal?.refills ?? []),
     };
   }
 
