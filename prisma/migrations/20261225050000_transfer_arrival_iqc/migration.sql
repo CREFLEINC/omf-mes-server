@@ -24,6 +24,6 @@ ALTER TABLE quality.inspection_request ADD CONSTRAINT ck_inspection_request_tran
 
 -- LOT 상태 전이 코드 — 도착한 정상 LOT 을 검사 대기로. ⭐ 시드가 아니라 마이그인 이유는 배포가 migrate deploy 만 돌기 때문이다.
 INSERT INTO mdm.code_value (code_group_id, code, code_name, display_order, name_ko, name_vi)
-SELECT cg.code_group_id, 'C33', '공장간 이동 도착 → 검사 대기', 260, '공장간 이동 도착 → 검사 대기', 'Hàng chuyển từ nhà máy khác đến → chờ kiểm tra'
+SELECT cg.code_group_id, 'C36', '공장간 이동 도착 → 검사 대기', 290, '공장간 이동 도착 → 검사 대기', 'Hàng chuyển từ nhà máy khác đến → chờ kiểm tra'
   FROM mdm.code_group cg WHERE cg.group_code = 'LOT_STATUS_TRANSITION'
 ON CONFLICT (code_group_id, code) DO NOTHING;

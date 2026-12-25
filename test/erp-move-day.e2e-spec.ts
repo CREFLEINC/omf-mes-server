@@ -514,6 +514,26 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       const after = await claimedOtherIssues();
       expect(after).toEqual(expect.arrayContaining([fromProduction, fromMaterial, workOrder, shortage]));
     });
+
+    it('⭐ 소모 뒤에 받은 자재는 기다리지 않는다 — 새벽마다 받는 공장이면 소모가 끝없이 밀린다', async () => {
+      const today = localDate(new Date(), 'Asia/Ho_Chi_Minh');
+      const tomorrow = localDate(new Date(Date.now() + DAY_MS), 'Asia/Ho_Chi_Minh');
+      await receive(await ship('Y', 1), 1, today);
+      const lineId = await fx.line('P1', 'L2', await fx.department('D3', [w.PROD.warehouseId]));
+      const waiting = [await takeOne(w.PROD, 'Y'), await consumedWorkOrder(lineId, 'Y'), await shortageOf(w.PROD, 'Y')];
+      // 야간조가 다음 날 새벽에 또 받는다 — 오늘 몫을 묶을 때 아직 닫히지 않은 날이다.
+      await receive(await ship('Y', 1), 1, tomorrow);
+      const before = await claimedOtherIssues();
+      for (const id of waiting) expect(before).not.toContain(id);
+
+      await closer().close(new Date(Date.now() + DAY_MS));
+      const ids = (await days()).map((day) => day.id);
+      await prisma.integration_message.updateMany({ where: { target_type_code: 'MOVE_DAY', target_id: { in: ids } }, data: { status_code: 'PROCESSING', sent_at: new Date() } });
+      expect(await claimedOtherIssues()).toEqual(expect.arrayContaining(waiting));
+      // 그 뒤에 쓴 것은 새벽에 받은 몫이 나갈 때까지 기다린다.
+      const later = await takeOne(w.PROD, 'Y');
+      expect(await claimedOtherIssues()).not.toContain(later);
+    });
   });
 
   describe('송신 화면(A9)', () => {
