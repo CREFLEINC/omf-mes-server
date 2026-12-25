@@ -10,7 +10,7 @@ export const STOCK_SEND_TARGET = 'INVENTORY_TRANSACTION';
  * 재공 투입·실적·입고·반납·LOT 분할은 ERP 재고를 바꾸지 않거나 받을 표가 없어 넣지 않는다.
  * `CLOSE_FILL` 은 생산 도메인 상수(`close-adjustment.constants.ts`)와 같은 값이다 — 코어가 도메인을 부르지 않는다.
  * 남은 이동 중 수량의 분실 · 되돌림(`movement-difference.service.ts` · 사용자 결정 2026-12-21)도 보낸다 — 하루 합산 이동의
- * 되돌림은 `erpMoveDaily` 로 보내지 않는다(ERP 는 아직 보낸 창고에 둔다).
+ * 되돌림은 보내지 않는다(ERP 는 아직 보낸 창고에 둔다 · `PostingInput.erpMove`).
  */
 const SENT_TRANSACTION_TYPES: ReadonlySet<string> = new Set([
   'GOODS_ISSUE',
@@ -55,12 +55,13 @@ export async function enqueueStockSend(
   transaction: {
     id: bigint; businessDate: string; typeCode: string; sourceDocumentTypeCode: string; sourceDocumentId: number | bigint;
     lines: readonly LineWarehouses[];
-    /** 재고이동은 하루 합산으로 보낸다(`PostingInput.erpMoveDaily`) — 여기서 넣지 않는다. */
-    erpMoveDaily?: boolean;
+    /** `PostingInput.erpMove`. */
+    erpMove?: boolean;
   },
 ): Promise<void> {
-  const interfaces = stockSendInterfaces(transaction.typeCode, transaction.lines)
-    .filter((code) => !(transaction.erpMoveDaily === true && code === IF_MAT_MOVE));
+  const shaped = stockSendInterfaces(transaction.typeCode, transaction.lines);
+  const moves = transaction.erpMove ?? shaped.includes(IF_MAT_MOVE);
+  const interfaces = [...shaped.filter((code) => code !== IF_MAT_MOVE), ...(moves ? [IF_MAT_MOVE] : [])];
   // 출하는 제품출하로 따로 나가 기타출고에 보낼 줄이 없다 — 넣으면 ERP 보내기가 꺼진 서버에 빈 대기로 남는다(사용자 결정 2026-12-17).
   const shipped = interfaces.includes(IF_OTHER_ISSUE) && (await isShipment(tx, transaction));
   for (const interfaceCode of interfaces) {
@@ -83,7 +84,7 @@ async function isShipment(
   return issue?.issue_type_code === 'SHIPMENT';
 }
 
-/** 원 거래가 재고이동 송신을 넣었는가 — 넣지 않은 거래(하루 합산)의 되돌림은 취소 행을 낼 것이 없다. */
+/** 원 거래가 재고이동 송신을 넣었는가 — 넣지 않은 거래의 되돌림은 취소할 것이 없다. */
 export async function movedToErp(tx: Prisma.TransactionClient, originalId: bigint): Promise<boolean> {
   const sent = await tx.integration_message.count({ where: { message_key: outboxMessageKey(IF_MAT_MOVE, String(originalId)) } });
   return sent > 0;

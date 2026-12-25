@@ -42,6 +42,7 @@ interface Candidate {
  * - 받은 줄: 이동 중 출고의 수령(수령 원장은 이동 중 출고에만 있다) · 하루 합산 재고 이동(`stock_transfer.erp_move_daily`)의 도착.
  * - 받은 뒤 취소한 수령(되돌림 줄)은 원 수령 업무일의 다음 회차에 들어간다. 아직 묶지 않은 수령과 그 취소는 같은 회차에 들어가 합이 0 이다.
  * - 마감 뒤에 들어온 줄은 그 날짜가 닫혔어도 다음 마감까지 기다린다 — 열쇠마다 하루 한 번이다.
+ * - 이제 받은 거래마다 송신을 넣는다(`PostingInput.erpMove`) — 그 송신이 있는 거래는 여기서 묶지 않는다. 그 전 버전에서 받은 줄과 그 취소만 남는다.
  * 실행기가 회차마다 부르지만 공장마다 마감이 지난 첫 회차에만 묶는다(`closedAt`). 다시 떠도 같은 줄은 한 번만 들어간다(`uq_erp_move_day_line_transaction`).
  */
 export class MoveDayCloser {
@@ -99,6 +100,10 @@ export class MoveDayCloser {
        WHERE tw.plant_id = ${plantId}
          AND c.day < ${cutoff.date}::date AND c.created_at < ${cutoff.at}
          AND NOT EXISTS (SELECT 1 FROM integration.erp_move_day_line d WHERE d.inventory_transaction_line_id = c.line_id)
+         AND NOT EXISTS (
+           SELECT 1 FROM inventory.inventory_transaction_line l
+             JOIN integration.integration_message m ON m.message_key = ${`${IF_MAT_MOVE}:`} || l.inventory_transaction_id
+            WHERE l.inventory_transaction_line_id = c.line_id)
        ORDER BY c.day, c.from_wh, c.to_wh, c.line_id`;
 
     const groups = new Map<string, Candidate[]>();

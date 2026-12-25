@@ -249,7 +249,7 @@ export async function postIssue(
     transactionNo: header.goodsIssueNo,
     statusCode: POSTED,
     // 이동 중 출고는 받은 양만 ERP 하루 합산으로 나간다 — 출고 때 재고이동(T02)을 보내지 않는다.
-    ...(input.inTransit === true ? { erpMoveDaily: true } : {}),
+    ...(input.inTransit === true ? { erpMove: false } : {}),
     // 헤더에 `plant_id` 가 없다 — 출발 창고에서 푼다(I-4.md §8-3 ⓖ).
     plantId: Number(source.plantId),
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,

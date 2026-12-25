@@ -42,6 +42,7 @@ export type ArriveContext = {
 interface LockedTransfer {
   stock_transfer_id: bigint; stock_transfer_no: string; to_warehouse_id: bigint;
   status_code: string; received_at: Date | null; version_no: number;
+  erp_move_daily: boolean;
 }
 
 /** 전표 라인 + 반출이 남긴 원장 라인의 도착 끝점(`issue_transaction_line_id` 로 되읽는다). */
@@ -101,7 +102,7 @@ export class TransferArriveService {
       {
         stockTransferId: locked.stock_transfer_id, stockTransferNo: locked.stock_transfer_no,
         toWarehouseId: locked.to_warehouse_id, businessDate: body.businessDate,
-        occurredAt: new Date(body.occurredAt),
+        occurredAt: new Date(body.occurredAt), erpMoveDaily: locked.erp_move_daily,
         lines: moving.map((item) => {
           const row = known.get(item.stockTransferLineId) as ArriveRow;
           return {
@@ -170,7 +171,7 @@ async function lockTransfer(
   tx: Prisma.TransactionClient, stockTransferId: number,
 ): Promise<LockedTransfer> {
   const [row] = await tx.$queryRaw<LockedTransfer[]>`
-    SELECT stock_transfer_id, stock_transfer_no, to_warehouse_id, status_code, received_at, version_no
+    SELECT stock_transfer_id, stock_transfer_no, to_warehouse_id, status_code, received_at, version_no, erp_move_daily
       FROM logistics.stock_transfer
      WHERE stock_transfer_id = ${BigInt(stockTransferId)}
        FOR UPDATE`;

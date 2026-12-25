@@ -112,8 +112,8 @@ function fake(seed: Seed = {}) {
     integration_message: {
       findUnique: record('outbox.findUnique', () => null),
       create: record('outbox.create', () => ({ integration_message_id: 1n })),
-      // 원 거래가 재고이동 송신을 넣었다 — 되돌림도 넣는다(`movedToErp`).
-      count: async () => 1,
+      // 원 거래는 재고이동 송신을 넣지 않았다(`movedToErp`).
+      count: async () => 0,
     },
     inventory_transaction_line: {
       createMany: record('line.createMany', (a) => ({ count: (a.data as Row[]).length })),
