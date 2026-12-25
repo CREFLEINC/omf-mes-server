@@ -1,6 +1,6 @@
 \pset format unaligned
 \echo == SHOPFLOOR
-SELECT w.warehouse_name, sw.warehouse_name issued_from, sr.status_code, gi.goods_issue_no, mir.request_type_code, COUNT(*) n,
+SELECT w.warehouse_name, sw.warehouse_name issued_from, gi.issue_type_code, sr.status_code, mir.request_type_code, COUNT(*) n,
        MIN(sr.shopfloor_receipt_no) first_no, MAX(sr.shopfloor_receipt_no) last_no
   FROM logistics.putaway_task t
   JOIN logistics.shopfloor_receipt_line sl ON sl.shopfloor_receipt_line_id = t.shopfloor_receipt_line_id
@@ -11,7 +11,7 @@ SELECT w.warehouse_name, sw.warehouse_name issued_from, sr.status_code, gi.goods
   LEFT JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
   LEFT JOIN logistics.material_issue_request_line mirl ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
   LEFT JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id
-  LEFT JOIN mdm.location sloc ON sloc.location_id = gil.from_location_id LEFT JOIN mdm.warehouse sw ON sw.warehouse_id = sloc.warehouse_id
+  LEFT JOIN mdm.warehouse sw ON sw.warehouse_id = gi.source_warehouse_id
  WHERE t.status_code = 'PENDING' GROUP BY 1,2,3,4,5 ORDER BY 1;
 \echo == ODD_TASK (출처 없는 지시)
 SELECT t.putaway_task_no, i.item_code, l.lot_no, t.task_qty, fl.location_code, t.goods_receipt_line_id, t.shopfloor_receipt_line_id, t.reason_code, t.remarks, t.created_at
