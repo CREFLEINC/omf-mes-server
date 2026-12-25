@@ -15,8 +15,8 @@ import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
-/** 정정된 원 투입은 뺀다(`final-close-load.ts` 의 LIVE 와 같다). */
-const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}`;
+/** mc 별칭의 투입 중 정정된 원 투입과 취소를 뺀다. */
+export const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}`;
 
 /** W/O 자재 LOT 하나 — 셈 재료(`tally`)와 화면에 보일 이름. 수량은 LOT 재고 단위다. */
 export interface IssuedLot {

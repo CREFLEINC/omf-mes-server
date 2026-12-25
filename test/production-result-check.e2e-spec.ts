@@ -45,6 +45,77 @@ describe('실적 저장 전 초과 확인 (e2e)', () => {
   const correct = (resultId: number, goodQty: number) => fx.http().post(`/api/production/production-results/${resultId}:correct`)
     .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send({ reasonCode: 'MISENTRY', goodQty });
 
+  describe('자재 확보 확인', () => {
+    const process = () => ({ process_id: fx.wip.ids.p10 });
+    const scanMode = (enabled: boolean) => prisma.routing_operation.update({
+      where: { routing_operation_id: fx.wip.operations.x_10 }, data: { material_input_managed: enabled },
+    });
+    beforeAll(async () => {
+      await prisma.process.update({ where: process(), data: { material_ready_required: true } });
+    });
+    afterAll(async () => {
+      await prisma.process.update({ where: process(), data: { material_ready_required: false } });
+    });
+
+    async function issued() {
+      const { workOrderId } = await fx.released('x_10', 500, 1);
+      const lot = await fx.issuedLot(workOrderId, 500, AT(0));
+      const shortage = async (goodQty: number, purpose?: 'START') =>
+        (await checked(workOrderId, purpose ? { goodQty, purpose } : { goodQty })).materialShortage;
+      return { workOrderId, lot, shortage };
+    }
+
+    it('출고 500 중 스캔한 양만 인정하고 현장 반납 뒤에는 잔량까지만 인정한다', async () => {
+      const { workOrderId, lot, shortage } = await issued();
+      expect(await shortage(200)).toMatchObject({ basis: 'INPUT_SCAN', items: [{ heldQty: 0, shortageQty: 200 }] });
+      expect(await shortage(200, 'START')).toEqual({ basis: 'HELD', items: [] });
+      await scanMode(false);
+      try {
+        expect(await shortage(600)).toMatchObject({ basis: 'HELD', items: [{ heldQty: 500, shortageQty: 100 }] });
+      } finally {
+        await scanMode(true);
+      }
+      await fx.consume(workOrderId, lot, 300, AT(1)).expect(201);
+      expect(await shortage(200)).toEqual({ basis: 'INPUT_SCAN', items: [] });
+      expect(await shortage(400)).toMatchObject({ items: [{ heldQty: 300, shortageQty: 100 }] });
+      await fx.consume(workOrderId, lot, 200, AT(2)).expect(201);
+      await prisma.work_order_close_adjustment.create({ data: {
+        work_order_id: workOrderId, lot_id: lot.lotId, item_id: lot.itemId, created_by: fx.wip.ids.userId,
+        kind_code: 'FIELD_RETURN', qty: 300, uom_id: fx.uom,
+      } });
+      await fx.issuedLot(workOrderId, 100, AT(3));
+      expect(await shortage(400)).toMatchObject({ items: [{ heldQty: 200, shortageQty: 200 }] });
+    });
+
+    it('스캔 없는 관리자 확인 LOT 잔량과 별도 LOT 채움을 합산한다', async () => {
+      const { workOrderId, lot, shortage } = await issued();
+      const fill = await fx.materialLot('A');
+      const common = { work_order_id: workOrderId, item_id: lot.itemId, created_by: fx.wip.ids.userId };
+      await prisma.work_order_close_adjustment.createMany({ data: [
+        { ...common, lot_id: lot.lotId, kind_code: 'INPUT_CONFIRM', reason_text: '스캔 누락' },
+        { ...common, lot_id: fill.lotId, kind_code: 'FILL', qty: 20, uom_id: fx.uom, stock_posted: false },
+      ] });
+      expect(await shortage(600)).toMatchObject({ basis: 'INPUT_SCAN', items: [{ heldQty: 520, shortageQty: 80 }] });
+    });
+
+    it('취소·정정 전 투입을 빼고 정정본을 LOT 단위로 환산한다', async () => {
+      const { workOrderId, lot, shortage } = await issued();
+      const kg = await prisma.uom.findUniqueOrThrow({ where: { uom_code: 'KG' } });
+      await prisma.item_uom_conversion.create({ data: {
+        item_id: lot.itemId, from_uom_id: kg.uom_id, to_uom_id: fx.uom, conversion_rate: 10, effective_from: new Date('2026-01-01'),
+      } });
+      const scan = (qty: number, status: string, corrects?: bigint) => prisma.material_consumption.create({ data: {
+        consumption_no: randomUUID(), idempotency_key: randomUUID(), work_order_id: workOrderId, lot_id: lot.lotId,
+        item_id: lot.itemId, worker_id: fx.wip.ids.workerId, occurred_at: new Date(AT(1)), consumption_type_code: 'NORMAL',
+        input_qty: qty, uom_id: corrects ? kg.uom_id : fx.uom, status_code: status, corrects_consumption_id: corrects,
+      } });
+      await scan(100, 'CANCELLED');
+      const original = await scan(200, 'REGISTERED');
+      await scan(3, 'REGISTERED', original.material_consumption_id);
+      expect(await shortage(100)).toMatchObject({ items: [{ heldQty: 30, shortageQty: 70 }] });
+    });
+  });
+
   /** 지시 100 에 양품 90 을 올린 W/O. */
   async function ninety() {
     const { workOrderId, slots } = await fx.released('x_10', 100, 1);
