@@ -7,13 +7,14 @@ import { optional, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
+import { MaterialIssueRepicker } from '../../core/material-issue/repick';
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
-import { BagSource, assertBagHeld, takeOverBag } from './bag-takeover';
+import { BagSource, assertBagHeld, repickAfterTakeover, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
 import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
@@ -101,6 +102,7 @@ export class MaterialConsumptionService {
     private readonly numbering: NumberingService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
+    private readonly repicker: MaterialIssueRepicker,
   ) {}
 
   async create(body: MaterialConsumptionCreate, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
@@ -119,7 +121,9 @@ export class MaterialConsumptionService {
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, resolved.plantId, period);
     const issueNumbers = resolved.takeover === null || resolved.takeover.warehouseId === null
       ? null : await autoIssueNumbers(this.numbering, resolved.plantId, resolved.businessDate);
-    return this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
+    const view = await this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
+    if (resolved.takeover !== null) await repickAfterTakeover({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, BigInt(body.lotId), resolved.takeover, context.appUserId);
+    return view;
   }
 
   /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → (재공 투입이면 재공 차감) → ⑨ 같은 tx 되읽기(§3-1). */

@@ -24,6 +24,7 @@ export interface ProductionOrderAcknowledge {
 }
 
 const PROCEED = 'PROCEED';
+const RELEASED_QTY_MESSAGE = '배포한 작업지시는 수량을 바꿀 수 없습니다. 편성을 수정한 뒤 다시 배포하세요.';
 /** 값 목록이 어디에도 없다(코드 그룹 0건) — 서버가 상수로 짓고 판정에 쓰지 않는다(§2-3). */
 const ACK_TYPE = 'PO_CHANGE';
 const ACK_STATUS = 'ACKNOWLEDGED';
@@ -34,13 +35,15 @@ const VERSION_CONFLICT = 'VERSION_CONFLICT';
 export interface ImpactedWorkOrder {
   work_order_id: bigint;
   closed_at: Date | null;
+  released_at: Date | null;
+  order_qty: Prisma.Decimal;
   planned_start_at: Date | null;
   planned_end_at: Date | null;
 }
 
 /**
- * 본문 400 — 다섯은 계약 description(ⓐ 강행인데 조정을 실었다 ⓑ 이 ERP W/O 의 영향
- * MES W/O 가 아니다 ⓒ 같은 `workOrderId` 가 두 번 ⓓ 고칠 칸을 하나도 안 담았다 ⓔ 종료가 시작보다 앞선다)이고, 강행 사유는 컬럼
+ * 본문 400 — 여섯은 계약 description(ⓐ 강행인데 조정을 실었다 ⓑ 이 ERP W/O 의 영향
+ * MES W/O 가 아니다 ⓒ 같은 `workOrderId` 가 두 번 ⓓ 고칠 칸을 하나도 안 담았다 ⓔ 종료가 시작보다 앞선다 ⓕ 배포한 W/O 의 수량을 바꾼다)이고, 강행 사유는 컬럼
  * 주석 `production.production_order_acknowledgement.reason` 이 준다 — 「강행이면 필요하다 — 값에
  * 따라 갈리는 규칙이라 CHECK 가 아니라 서버가 건다」.
  * 마감 W/O 만 코드가 `STATE_LOCKED` 다 — 계약은 침묵하나 아래 `markMismatch` 의
@@ -66,11 +69,22 @@ export function acknowledgeBodyErrors(body: ProductionOrderAcknowledge, impacted
     if (adjustment.orderQty === undefined && adjustment.plannedStartAt === undefined && adjustment.plannedEndAt === undefined) {
       errors.push(field(at, ERROR_CODE.REQUIRED, 'orderQty·plannedStartAt·plannedEndAt 중 하나는 있어야 합니다.'));
     }
+    if (target !== undefined && changesReleasedQty(adjustment, target)) {
+      errors.push(field(`${at}.orderQty`, ERROR_CODE.STATE_LOCKED, RELEASED_QTY_MESSAGE));
+    }
     if (target !== undefined && plansBackwards(adjustment, target)) {
       errors.push(field(`${at}.plannedEndAt`, ERROR_CODE.INVALID, '계획 종료가 계획 시작보다 앞설 수 없습니다.'));
     }
   }
   return errors;
+}
+
+/**
+ * 배포한 W/O 의 수량은 여기서 바꾸지 않는다(사용자 결정 2026-12-25) — 배포 때 만든 생산 LOT 과 자재 출고 요청이 옛 수량으로 서 있어 지시 수량만 갈린다.
+ * 지금과 같은 수량은 바꾸는 것이 아니다. 마감 W/O 는 위에서 이미 막는다.
+ */
+function changesReleasedQty({ orderQty }: WorkOrderAdjustment, stored: ImpactedWorkOrder): boolean {
+  return orderQty !== undefined && stored.closed_at === null && stored.released_at !== null && !stored.order_qty.equals(orderQty);
 }
 
 function plansBackwards({ plannedStartAt, plannedEndAt }: WorkOrderAdjustment, stored: ImpactedWorkOrder): boolean {
@@ -108,7 +122,7 @@ export class AcknowledgeService {
 
     const impacted = await tx.work_order.findMany({
       where: { production_plan: { production_order_id: BigInt(orderId) } },
-      select: { work_order_id: true, closed_at: true, planned_start_at: true, planned_end_at: true },
+      select: { work_order_id: true, closed_at: true, released_at: true, order_qty: true, planned_start_at: true, planned_end_at: true },
     });
     // 400 검사가 전부 트랜잭션 «안»이다 — 영향 W/O 판정이 DB 를 읽는다.
     const errors = acknowledgeBodyErrors(body, impacted);

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { dynamicShortages, receivedTransferQty, transferCoverage, transferKey } from '../../core/material-issue/planned-stock';
+import { dynamicShortages, keptTransferQty, transferCoverage, transferKey } from '../../core/material-issue/planned-stock';
 import { LineReadiness, lineReadiness } from '../../core/material-issue/readiness';
 import { localDate } from '../../planning/production-plan/plan-window';
 
@@ -125,7 +125,7 @@ export interface LineShortages {
 /** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
 export async function lineShortages(db: Prisma.TransactionClient, rows: readonly DerivedRow[]): Promise<LineShortages> {
   const dynamic = new Map<bigint, Prisma.Decimal>();
-  const received = await receivedTransferQty(db, rows.flatMap((row) => (row.work_order_id === null ? [] : [row.work_order_id])));
+  const received = await keptTransferQty(db, rows.flatMap((row) => (row.work_order_id === null ? [] : [row.work_order_id])));
   const wholeLotOrders = rows.flatMap((row) => (row.whole_lot && row.work_order_id !== null ? [row.work_order_id] : []));
   const covered = wholeLotOrders.length === 0 ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(db, wholeLotOrders);
   if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {

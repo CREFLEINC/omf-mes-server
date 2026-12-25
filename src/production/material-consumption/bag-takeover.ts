@@ -8,6 +8,7 @@ import { holdingsOf, issueCandidates, latestWorkOrderIssues } from '../material-
 import { cancelFilledPickings, lockOpenRequests, openRequestLineFor } from './open-request-fill';
 import { AutoIssueDeps, AutoIssueNumbers, issueBag, returnSpares } from './bag-auto-issue';
 import { ADJUSTMENT_KIND, blockedLotReasons, heldQty, inputStateOf, remainingQty, returnNotReceived } from '../work-order/close-adjustment/close-adjustment-rules';
+import { repickWorkOrderRequests } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
 import { IssuedLot, loadIssuedLots } from '../work-order/issued-lots';
 
@@ -47,17 +48,17 @@ export function isUnusedBag({ tally }: IssuedLot): boolean {
 }
 
 /**
- * 이 W/O 로 출고된 봉지가 그 투입에 모자란가 — 자동 교환이나 창고 반납으로 다 떠났으면 `ALL`, 일부가 남았지만 이번 투입까지 덮지 못하면 `SOME`.
+ * 이 W/O 로 출고된 봉지가 그 투입에 모자란가 — 이관(사람 · 자동 교환)이나 창고 반납으로 다 떠났으면 `ALL`, 일부가 남았지만 이번 투입까지 덮지 못하면 `SOME`.
  * 투입한 양은 남은 양을 먼저 썼다고 본다. 수량을 모르는 미리 판정(`qty` null)은 남은 양을 이미 다 투입했을 때만 모자란 것으로 본다.
  */
 async function missingBag(db: Db, workOrderId: bigint, lotId: bigint, qty: Prisma.Decimal | null): Promise<'NONE' | 'SOME' | 'ALL'> {
-  const [swapped, returned] = await Promise.all([
+  const [handedOver, returned] = await Promise.all([
     db.work_order_close_adjustment.count({
-      where: { work_order_id: workOrderId, lot_id: lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: { not: null } },
+      where: { work_order_id: workOrderId, lot_id: lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
     }),
     db.material_return_line.count({ where: { work_order_id: workOrderId, lot_id: lotId, material_return: { status_code: 'RECEIVED' } } }),
   ]);
-  if (swapped === 0 && returned === 0) return 'NONE';
+  if (handedOver === 0 && returned === 0) return 'NONE';
   const lot = (await loadIssuedLots(db, workOrderId)).lots.find((row) => row.lotId === lotId);
   const left = lot === undefined ? new Prisma.Decimal(0) : heldQty(lot.tally).minus(lot.tally.warehouseReturn);
   if (left.lessThanOrEqualTo(0)) return 'ALL';
@@ -189,6 +190,16 @@ export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverIn
   const back = target === null ? qty : qty.minus(target.openQty);
   if (back.greaterThan(0)) await returnSpares(tx, deps.posting, issue, candidatesNow, back, locationId);
   if (target !== null) await cancelFilledPickings(tx, deps.documentState, workOrderId, target.requestId, input.appUserId);
+}
+
+/** 넘겨받은 봉지를 내준 W/O 는 그만큼 창고에서 다시 받아야 한다 — 이관 취소처럼 열린 피킹 지시가 없으면 낸다. 채번 때문에 커밋 뒤에 부른다. */
+export async function repickAfterTakeover(deps: Parameters<typeof repickWorkOrderRequests>[0], lotId: bigint, source: BagSource, appUserId: number | undefined): Promise<void> {
+  if (source.holders.length === 0) return;
+  const handed = await deps.prisma.work_order_close_adjustment.findMany({
+    where: { to_work_order_id: { in: source.holders.map((row) => row.workOrderId) }, lot_id: lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null },
+    distinct: ['to_work_order_id'], select: { to_work_order_id: true },
+  });
+  for (const row of handed) await repickWorkOrderRequests(deps, row.to_work_order_id as bigint, appUserId ?? null);
 }
 
 /** 다른 W/O 의 봉지 — 그 W/O 에서 이 W/O 로, 이 W/O 의 안 쓴 봉지를 같은 양만큼 그 W/O 로 이관한다. */
