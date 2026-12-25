@@ -47,7 +47,8 @@ describe('terminal logistics scope', () => {
     // PDA 같은 창고 안 위치 이동(M-01-10 · 사용자 결정 2026-12-09): 62 → 63.
     // PDA 피킹 소포장 빼기 `:unpick-lots`(사용자 결정 2026-12-21): 63 → 64.
     // PDA 자재 피킹 출고 결재 없는 취소(사용자 결정 2026-12-25): 64 → 65.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(65);
+    // 창고 POP 의 창고 간 수불 조회 3건(사용자 결정 2026-12-25): 65 → 68.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(68);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
@@ -55,6 +56,38 @@ describe('terminal logistics scope', () => {
     )).toHaveLength(33); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33.
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
+  });
+
+  it('피킹 목록은 창고가 지정된 POP 도 읽는다 — 창고 없는 POP 은 막히고 PDA 는 창고가 없어도 읽는다', async () => {
+    const key = 'GET /logistics/picking-orders';
+    const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(prisma(), request({}, {}, { statusCode: 'REGISTERED' }), key, terminal);
+
+    await expect(call({ ...pop, warehouseId: 4n })).resolves.toBeUndefined();
+    await expect(call({ ...pop, warehouseId: null })).rejects.toBeDefined();
+    await expect(call(pop)).rejects.toBeDefined();
+    await expect(call(mobile)).resolves.toBeUndefined();
+    // 상세 · 집기는 POP 에 열지 않았다.
+    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), 'GET /logistics/picking-orders/{pickingOrderId}', { ...pop, warehouseId: 4n })).rejects.toBeDefined();
+  });
+
+  it.each([
+    'GET /logistics/warehouse-movements', 'GET /logistics/warehouse-movements/{itemId}', 'GET /logistics/warehouse-movement-documents',
+  ])('창고 간 수불 %s 는 창고가 지정된 POP 만 읽는다 — 공장 · 두 창고 조건은 단말 공장의 것이어야 한다', async (key) => {
+    const own = { ...pop, warehouseId: 4n };
+    const otherPlantWarehouse = () => prisma({ warehouse: { findFirst: jest.fn().mockResolvedValue(null) } });
+    const call = (query: Record<string, unknown>, terminal: TerminalContext = own, db = prisma()) =>
+      assertTerminalLogisticsScope(db, request({ itemId: '9' }, {}, { dateFrom: '2026-12-01', dateTo: '2026-12-25', ...query }), key, terminal);
+
+    const db = prisma();
+    await expect(call({ plantId: '3', materialWarehouseId: '4', productionWarehouseId: '5' }, own, db)).resolves.toBeUndefined();
+    expect((db.warehouse.findFirst as jest.Mock).mock.calls.map(([arg]) => arg.where)).toEqual([
+      { warehouse_id: 4n, plant_id: 3n }, { warehouse_id: 5n, plant_id: 3n },
+    ]);
+    await expect(call({ plantId: '4' })).rejects.toBeDefined();
+    await expect(call({ plantId: '3', materialWarehouseId: '40' }, own, otherPlantWarehouse())).rejects.toBeDefined();
+    await expect(call({ plantId: '3', productionWarehouseId: '50' }, own, otherPlantWarehouse())).rejects.toBeDefined();
+    await expect(call({ plantId: '3' }, { ...pop, warehouseId: null })).rejects.toBeDefined();
+    await expect(call({ plantId: '3' }, { ...mobile, warehouseId: 4n })).rejects.toBeDefined();
   });
 
   it('출고 취소는 단말에 지정된 창고에서 나간 출고만 통과한다 — 다른 창고 · 창고 없는 단말 · POP 은 막힌다', async () => {

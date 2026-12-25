@@ -14,6 +14,7 @@ describe('TERMINAL_INVENTORY_OPERATIONS', () => {
   it('allows only the reviewed mobile inventory routes and never blanket write access', () => {
     expect(Object.keys(TERMINAL_INVENTORY_OPERATIONS)).toEqual([
       'GET /inventory/balances',
+      'GET /inventory/material-stocks',
       'GET /inventory/counts',
       'GET /inventory/counts/{inventoryCountId}/lines',
       'PUT /inventory/counts/{inventoryCountId}/lines',
@@ -62,6 +63,38 @@ describe('재고 잔액 조회 — 창고 POP 단말(P-06-02 · 사용자 결정
   it('PDA 는 지금처럼 창고가 지정되지 않아도 읽는다', async () => {
     const mobile: TerminalContext = { terminalId: 11n, terminalCode: 'M-1', plantId: 1n, terminalTypeCode: 'MOBILE', equipmentId: null, warehouseId: null };
     await expect(read(mobile, { warehouseId: '5' })).resolves.toMatchObject({ plantId: 1n, terminalTypeCode: 'MOBILE' });
+  });
+});
+
+describe('자재별 재고 목록 — 창고 POP 단말(omf-mes-client#2758 · 사용자 결정 2026-12-25)', () => {
+  const pop = (warehouseId: bigint | null): TerminalContext => ({
+    terminalId: 21n, terminalCode: 'POP-WH', plantId: 1n, terminalTypeCode: 'POP', equipmentId: null, warehouseId,
+  });
+  /** 창고 5·6 만 단말 공장(1)의 것이다. */
+  const prisma = () => ({
+    warehouse: { findFirst: jest.fn(async ({ where }: { where: { warehouse_id: bigint; plant_id: bigint } }) => ([5n, 6n].includes(where.warehouse_id) && where.plant_id === 1n ? { warehouse_id: where.warehouse_id } : null)) },
+  }) as unknown as PrismaService;
+  const read = (terminal: TerminalContext, query: Record<string, string>) => {
+    const req = { params: {}, query, body: {}, header: () => undefined } as unknown as Request;
+    return assertTerminalInventoryScope(prisma(), req, 'GET /inventory/material-stocks', terminal).then(() => currentTerminalInventoryScope(req));
+  };
+
+  it('창고 POP 이 읽는다 — 창고를 안 줘도, 같은 공장의 다른 창고를 줘도 되고 단말 공장이 붙는다', async () => {
+    await expect(read(pop(5n), { plantId: '1' })).resolves.toMatchObject({ plantId: 1n, terminalTypeCode: 'POP' });
+    // 보낸 공장이 달라도 붙는 범위는 단말 공장이다 — 서비스가 이 값으로 거른다.
+    await expect(read(pop(5n), { plantId: '2', warehouseId: '6' })).resolves.toMatchObject({ plantId: 1n });
+  });
+
+  it('창고 없는 POP · 다른 공장의 창고 · PDA 는 401 이다', async () => {
+    const mobile: TerminalContext = { ...pop(5n), terminalTypeCode: 'MOBILE' };
+    for (const [terminal, query] of [
+      [pop(null), { plantId: '1' }],
+      [{ ...pop(5n), warehouseId: undefined }, { plantId: '1' }],
+      [pop(5n), { plantId: '1', warehouseId: '9' }],
+      [mobile, { plantId: '1' }],
+    ] as const) {
+      await expect(read(terminal, query)).rejects.toBeInstanceOf(ContractException);
+    }
   });
 });
 
