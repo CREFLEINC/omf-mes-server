@@ -11,6 +11,7 @@ describe('모은 불량 LOT 의 부적합 (e2e)', () => {
   let x: LotOqcCancelFixture;
   let p: Awaited<ReturnType<typeof defectPoolFixture>>;
   const listed = contractValidator('shipment-04제품출하.json', 'GET /quality/nonconformances');
+  const conflicted = contractValidator('quality-03품질.json', 'POST /quality/concessions', 409);
 
   beforeAll(async () => {
     x = await lotOqcCancelFixture();
@@ -69,6 +70,22 @@ describe('모은 불량 LOT 의 부적합 (e2e)', () => {
     expect((await decide(pool, 6)).status).toBe(201);
     const { lot, nc } = await p.poolState(pool);
     expect([lot.status_code, nc.status_code]).toEqual(['SCRAPPED', 'DECIDED']);
+  });
+
+  it('특채 화면을 연 뒤 불량이 더 들어와도 409 로 알리고, 다시 불러온 수량으로는 저장된다', async () => {
+    const { pool } = await p.open(2);
+    await p.add(pool, 4);
+    const { nc } = await p.poolState(pool);
+    const concede = (approvedQty: number) => post('quality/concessions', null, {
+      nonconformanceId: Number(nc.nonconformance_id), approvedQty, uomId: Number(x.f.ids.uom), validFrom: '2026-12-26', reason: '모은 불량',
+    });
+    const stale = await concede(2).expect(409);
+    expect(conflicted(stale.body)).toBe(true);
+    expect(stale.body).toMatchObject({ code: 'VERSION_CONFLICT', conflictCause: 'user' });
+    expect((await p.poolState(pool)).lot.status_code).toBe('DEFECTIVE');
+
+    await concede(6).expect(201);
+    expect((await p.poolState(pool)).lot.status_code).toBe('NORMAL');
   });
 
   it('모은 불량을 재작업하다 못 고친 불량의 부적합도 모인 LOT 어느 것의 검사 건으로 찾는다', async () => {
