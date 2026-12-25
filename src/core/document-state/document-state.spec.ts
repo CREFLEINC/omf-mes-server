@@ -385,6 +385,13 @@ describe('DocumentStateService', () => {
       }
     });
 
+    it('공장간 이동 도착 검사 — 정상으로 넘어온 LOT 만 검사 대기가 된다(C33)', () => {
+      expect(service.assertTransition(LOT_QUALITY_STATUS, 'transfer-arrival-inspection', 'NORMAL')).toMatchObject({ to: 'INSPECTION_PENDING', transitionCode: 'C33' });
+      for (const status of ['DEFECTIVE', 'INSPECTION_PENDING', 'SCRAPPED']) {
+        expect(() => service.assertTransition(LOT_QUALITY_STATUS, 'transfer-arrival-inspection', status)).toThrow(ConflictException);
+      }
+    });
+
     it('⭐ 처분 정상과 재등록은 도착이 같아도 «다른 전이»다 — 여는 오퍼레이션이 가른다', () => {
       // R-17 · 통보 184 — 둘 다 `to: 'NORMAL'` 이고 `from` 에 `DEFECTIVE` 를 갖지만 코어는
       // (칸, 액션명)으로 찾고 두 액션의 `sourceOperation` 이 다르다. 이력도 갈린다(C19 ↔ 미정).
@@ -637,7 +644,8 @@ describe('DocumentStateService', () => {
       // +1 — W/O 취소가 그 W/O 의 PQC 의뢰를 취소(결함 15 · 사용자 결정 2026-12-22).
       // +1 — PDA 가 결재 없이 되돌리는 자재 피킹 출고 POSTED→CANCELLED(사용자 결정 2026-12-25).
       // +1 — 처분 반품이 LOT 을 불량으로 둔다(C32 · 사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(88);
+      // +1 — 공장간 이동 도착 검사가 정상 LOT 을 검사 대기로 둔다(C33 · 사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(89);
     });
 
     it('PDA 결재 없는 출고 취소는 전기된 출고에서만 열린다 — 취소 결재 중·전기 전·취소됨은 막힌다', () => {

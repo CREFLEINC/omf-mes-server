@@ -355,6 +355,10 @@ export const TRANSITIONS: TransitionRegistry = {
     //    옮기며 이력만 남기고, 보류 판정(검사 대기)에서 온 LOT 은 불량이 된다. 재고는 반품 출고가 뺀다.
     'disposition-return': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'DEFECTIVE',
       transitionCode: 'C32', sourceOperation: DECIDE },
+    // ── 공장간 이동 도착 검사(사용자 결정 2026-12-25) — 다른 공장에서 정상으로 넘어온 LOT 을 받는 공장이 다시 수입검사한다.
+    //    도착 전기와 같은 트랜잭션에서 검사 대기로 옮기고 수입검사 대기 보류를 건다. 판정은 C4·C5·C6 이 잇는다.
+    'transfer-arrival-inspection': { from: ['NORMAL'], to: 'INSPECTION_PENDING',
+      transitionCode: 'C33', sourceOperation: 'POST /logistics/stock-transfers/{stockTransferId}:arrive' },
     // ── 특채 적용(omf-all-around#84 · 장부 P-79) — 승인된 특채가 불합격 LOT 을 조건부로 쓰게 연다 ──
     // ⚠ `from` 은 처분 셋과 같다 — IQC 불합격(C6)은 `DEFECTIVE`, 보류 판정은 `INSPECTION_PENDING` 으로 온다.
     'concession-apply': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'NORMAL',

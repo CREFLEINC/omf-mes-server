@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 
-import { requestLotIds } from './inspection-request-lots';
+import { bundleLotWhere, requestLotIds } from './inspection-request-lots';
 
 /** 피처 005 R-9 — 「요청의 LOT 들」(D2-2). */
 describe('requestLotIds', () => {
@@ -38,5 +38,25 @@ describe('requestLotIds', () => {
     await expect(requestLotIds(client, { lot_id: null, inbound_lot_id: null })).resolves.toEqual([]);
     await expect(requestLotIds(client, { lot_id: null })).resolves.toEqual([]);
     expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('⭐ 도착 검사는 요청에 묶어 둔 LOT 이다 — 원래 입하 LOT 의 다른 LOT 을 끌어오지 않는다', async () => {
+    const { client, findMany } = tx([11n, 12n, 15n]);
+    const links = jest.fn().mockResolvedValue([{ lot_id: 12n }]);
+    (client as unknown as { inspection_request_lot: unknown }).inspection_request_lot = { findMany: links };
+
+    await expect(requestLotIds(client, { lot_id: null, inbound_lot_id: null, inspection_request_id: 9n, target_type_code: 'TRANSFER_ARRIVAL' })).resolves.toEqual([12n]);
+    expect(links).toHaveBeenCalledWith(expect.objectContaining({ where: { inspection_request_id: 9n } }));
+    expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('bundleLotWhere', () => {
+  it('입하 LOT 요청은 입하 LOT 으로, 도착 검사는 묶음 표로, 그 밖은 없다', () => {
+    expect(bundleLotWhere({ inspection_request_id: 1n, target_type_code: 'INBOUND_LOT', inbound_lot_id: 3n })).toEqual({ inbound_lot_id: 3n });
+    expect(bundleLotWhere({ inspection_request_id: 1n, target_type_code: 'TRANSFER_ARRIVAL', inbound_lot_id: null }))
+      .toEqual({ inspection_request_lot: { some: { inspection_request_id: 1n } } });
+    // 이전된 옛 요청(대상 LOT · 입하 LOT 칸만 채움)은 묶음 IQC 가 아니다.
+    expect(bundleLotWhere({ inspection_request_id: 1n, target_type_code: 'LOT', inbound_lot_id: 3n })).toBeNull();
   });
 });
