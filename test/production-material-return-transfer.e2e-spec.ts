@@ -115,6 +115,37 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect(await tally(b, lot.lotId)).toEqual([0, 20, 0, 20, 0]);
   });
 
+  it('#1866 현장 반납 미입고 LOT 만 W/O 별로 고르고 전량 입고되면 기본 목록에만 남는다', async () => {
+    const a = await fx.workOrder();
+    const b = await fx.workOrder();
+    const lot = await fx.lot('A');
+    const other = await fx.lot('A');
+    await fx.issue(lot.lotId, 100, a.workOrderId);
+    await fx.issue(other.lotId, 50, a.workOrderId);
+    await handOver(a, b, lot.lotId, 20);
+    const stock = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot.lotId } });
+    await prisma.work_order_close_adjustment.create({ data: {
+      work_order_id: a.workOrderId, kind_code: 'FIELD_RETURN', item_id: stock.item_id, lot_id: lot.lotId, qty: 30, uom_id: stock.uom_id,
+      terminal_kind_code: 'POP', worker_id: fx.pop.workerId,
+    } });
+
+    const orders = (scope?: string) => fx.as(fx.http().get(`${RETURNS}/work-orders`).query({ q: a.workOrderNo, scope }), fx.pop);
+    const lots = (wo: WorkOrder, scope?: string) => fx.as(fx.http().get(`${RETURNS}/work-orders/${wo.workOrderId}/lots`).query({ scope }), fx.pop);
+    const scope = 'fieldReturn';
+    await orders('other').expect(400);
+    await lots(a, 'other').expect(400);
+    expect((await orders().expect(200)).body.items).toMatchObject([{ workOrderId: Number(a.workOrderId), returnableLotCount: 2 }]);
+    expect((await lots(a).expect(200)).body.items).toHaveLength(2);
+    expect((await orders(scope).expect(200)).body).toMatchObject({ page: { total: 1 }, items: [{ returnableLotCount: 1 }] });
+    expect((await lots(a, scope).expect(200)).body.items).toMatchObject([{ lotId: Number(lot.lotId), fieldReturnPendingQty: 30 }]);
+    expect((await lots(b, scope).expect(200)).body.items).toEqual([]);
+
+    await fx.receive([{ lotId: lot.lotId, returnQty: 30, workOrderId: a.workOrderId }]).expect(201);
+    expect((await orders(scope).expect(200)).body).toMatchObject({ page: { total: 0 }, items: [] });
+    expect((await lots(a, scope).expect(200)).body.items).toEqual([]);
+    expect((await lots(a).expect(200)).body.items).toHaveLength(2);
+  });
+
   it('#514 보낸 W/O 에서 현장 반납했으면 LOT 스캔 반납은 그 양까지 그 W/O 에 붙고, 넘는 양만 지금처럼 받은 W/O 부터다', async () => {
     const a = await fx.workOrder();
     const b = await fx.workOrder();

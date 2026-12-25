@@ -336,7 +336,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // PDA 피킹 봉지 빼기 `:unpick-lots`(사용자 결정 2026-12-21) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 45 → 46.
     // PDA 자재 피킹 출고 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 46 → 47.
     // 생산 창고 OQC 판정 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 저장과 같은 단말 품질 쓰기 범위: 47 → 48.
-    expect(required).toBe(48);
+    // 창고 간 이동 등록 · 도착 확정을 WorkerNoOptional 로 — 관리웹이 공장간 반송을 등록한다(사용자 결정 2026-12-25): 48 → 46.
+    expect(required).toBe(46);
   });
 });
 
