@@ -25,6 +25,7 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
   '없는 설비(#{0})로 조회했습니다. 이 단말의 설비는 {1}({2})입니다. POP 을 다시 시작하세요.':
     'Đã tra cứu bằng thiết bị không tồn tại (#{0}). Thiết bị của máy này là {1} ({2}). Hãy khởi động lại POP.',
   '사용 중지되거나 삭제된 위치에는 재고를 둘 수 없습니다 — 다른 위치를 고릅니다.': 'Không thể để hàng vào vị trí đã ngừng dùng hoặc đã xóa. Hãy chọn vị trí khác.',
+  '기본 창고를 지정한 창고 중에서 고르세요.': 'Hãy chọn kho mặc định trong số các kho đã gán.',
   '이 기기에 지정된 창고의 자재만 위치를 옮길 수 있습니다.': 'Chỉ chuyển được vị trí của vật tư thuộc kho đã gán cho máy này.',
   '이 W/O 는 취소됐습니다 — W/O 목록을 새로 고쳐 확인하세요.': 'W/O này đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
   '이 W/O 는 마감됐습니다 — W/O 목록을 새로 고쳐 확인하세요.': 'W/O này đã đóng. Hãy làm mới danh sách W/O để kiểm tra.',
