@@ -131,8 +131,11 @@ describe('ContractRegistry', () => {
   // 묶음 라벨 목록 GET /logistics/goods-issue-bundles(사용자 결정 2026-12-23): 743.
   // 창고 간 수불 전표별 목록 GET /logistics/warehouse-movement-documents(사용자 결정 2026-12-23): 744.
   // PDA 자재 피킹 출고 취소 POST /logistics/goods-issues/{goodsIssueId}:cancel(사용자 결정 2026-12-25): 745.
-  it('계약 7파일에서 오퍼레이션 745건을 적재한다', () => {
-    expect(registry.size).toBe(745);
+  // 자재별 재고 목록 GET /inventory/material-stocks(사용자 승인 2026-12-25): 746.
+  // 자재를 쓰는 품목 목록 GET /planning/boms:where-used(사용자 승인 2026-12-25): 747.
+  // 생산 창고 OQC 판정 취소 POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel(사용자 결정 2026-12-25): 748.
+  it('계약 7파일에서 오퍼레이션 748건을 적재한다', () => {
+    expect(registry.size).toBe(748);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

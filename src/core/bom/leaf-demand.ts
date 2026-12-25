@@ -27,10 +27,24 @@ export async function leafDemandsMany<K>(
   plantId: bigint,
   roots: readonly { key: K; bomId: bigint; qty: Prisma.Decimal }[],
 ): Promise<Map<K, PickingDemand[]>> {
+  return (await explodeBoms(tx, plantId, roots)).leaves;
+}
+
+/**
+ * `leafDemandsMany` 에 «지나온 BOM» 을 더해 준다 — 전개는 소요량 0 인 줄을 버리므로, 그 줄까지 보여야 하는 조회
+ * (자재별 재고 목록의 「필요 없음」)가 지나온 BOM 에서 다시 찾는다.
+ */
+export async function explodeBoms<K>(
+  tx: Prisma.TransactionClient,
+  plantId: bigint,
+  roots: readonly { key: K; bomId: bigint; qty: Prisma.Decimal }[],
+): Promise<{ leaves: Map<K, PickingDemand[]>; bomIds: Set<bigint> }> {
   const leaves = new Map(roots.map((root) => [root.key, new Map<string, PickingDemand>()]));
+  const bomIds = new Set<bigint>();
   let level = roots.map(({ key, bomId, qty }) => ({ key, bomId, qty }));
   for (let depth = 0; level.length > 0; depth += 1) {
     if (depth === MAX_BOM_LEVELS) throw new Error(`BOM 이 ${MAX_BOM_LEVELS}단을 넘는다 — 돌고 있는지 확인: bom ${roots.map((root) => root.bomId).join(',')}`);
+    for (const entry of level) bomIds.add(entry.bomId);
     const boms = await tx.bom.findMany({
       where: { bom_id: { in: [...new Set(level.map((entry) => entry.bomId))] } },
       select: { bom_id: true, base_qty: true, bom_component: { select: BOM_COMPONENT_SELECT } },
@@ -61,5 +75,6 @@ export async function leafDemandsMany<K>(
       });
     }
   }
-  return new Map([...leaves].map(([key, own]) => [key, [...own.values()].map((demand) => ({ ...demand, qty: demand.qty.toDecimalPlaces(QTY_SCALE) }))]));
+  const rounded = new Map([...leaves].map(([key, own]) => [key, [...own.values()].map((demand) => ({ ...demand, qty: demand.qty.toDecimalPlaces(QTY_SCALE) }))]));
+  return { leaves: rounded, bomIds };
 }

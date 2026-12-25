@@ -1839,7 +1839,7 @@
        "example": "값"
       },
       "x-code-key": "CD-INSPECTION-RESULT-STATUS",
-      "description": "검사 성적서 상태로 거른다 — 임시저장(DRAFT) · 확정(CONFIRMED). ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+      "description": "검사 성적서 상태로 거른다 — 임시저장(DRAFT) · 확정(CONFIRMED) · 취소(CANCELLED). 생략하면 취소한 판정은 빠진다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
      },
      {
       "name": "processId",
@@ -2308,7 +2308,7 @@
        "example": "값"
       },
       "x-code-key": "CD-INSPECTION-RESULT-STATUS",
-      "description": "검사 성적서 상태로 거른다 — 목록과 같은 축. 임시저장(DRAFT) · 확정(CONFIRMED). ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+      "description": "검사 성적서 상태로 거른다 — 목록과 같은 축. 임시저장(DRAFT) · 확정(CONFIRMED) · 취소(CANCELLED). 생략하면 취소한 판정은 빠진다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
      }
     ],
     "security": [
@@ -4866,6 +4866,92 @@
      }
     },
     "x-internal-note": "POP 단말 전용 — 공장은 단말 공장. 계정 세션은 403."
+   }
+  },
+  "/quality/lot-oqc-inspections/{inspectionResultId}:cancel": {
+   "parameters": [
+    {
+     "name": "inspectionResultId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "description": "취소할 판정 — 판정 저장 응답의 inspectionResultId"
+    }
+   ],
+   "post": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "생산 창고 OQC 판정 취소(POP · 결재 없음)",
+    "description": "POP P-04-11 — 실수로 저장한 판정 하나를 바로 취소한다(사용자 결정 2026-12-25). POP 단말만 부른다(계정 세션은 403). 대상은 POP 에서 저장한 판정 가운데 그 LOT 의 마지막 판정이다. 단말 공장의 작업자면 판정한 사람이 아니어도 되고 시간 제한은 없다. 본문은 없다. 판정은 지우지 않고 취소(CANCELLED)로 남기고, 취소한 작업자와 시각을 검사 의뢰 이력(CONFIRM_CANCELLED)에 남긴다. LOT 상태는 그 판정이 옮기기 전으로 돌아가고, 불합격이 만든 부적합은 취소되고 불량 기록은 지운다. 재작업 창고에서 재검한 판정이면 재검이 종결한 이전 부적합을 처분 대기로 다시 연다. 검사 의뢰는 남은 판정이 있으면 완료 그대로고, 없으면 판정이 세운 의뢰는 취소되고 LOT 완료 때 자동으로 선 의뢰는 검사 대기로 돌아간다. 취소한 뒤 LOT 을 다시 스캔하면 바로 다시 판정할 수 있다. 재고를 옮긴 뒤의 취소를 막는 것(STOCK_MOVED)은 불합격 · 보류를 취소할 때와, 합격을 취소하면 LOT 이 보류 · 불합격으로 돌아갈 때다 — 그 밖의 합격은 제품 입고나 창고 이동 뒤에도 취소한다. 출하작업지시의 OQC 판정은 대상이 아니다. 409 의 code: ALREADY_CANCELLED(이미 취소됐다) · NOT_POP_RESULT(POP 에서 저장한 판정이 아니다) · NOT_LAST_JUDGMENT(그 뒤에 다시 판정했다) · LOT_SPLIT(판정 뒤에 LOT 을 나눴다) · LOT_ALREADY_PICKED(출하 피킹됐거나 출하됐다) · DISPOSITION_STARTED(부적합의 처분 · 특채나 불량 수리가 시작됐다) · LOT_STATUS_CHANGED(판정 뒤 다른 이유로 LOT 상태가 바뀌었다) · STOCK_MOVED(판정 뒤 재고를 옮겼거나 출고 요청이 걸려 있다). 오프라인 대기열에 넣지 않는다.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LotOqcCancelResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증 범위 밖 — POP 단말이 아니다 · 단말 공장의 작업자가 아니다 · 단말 공장 LOT 의 생산 창고 OQC 판정이 아니다(없는 판정 포함)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "계정 세션 — 단말 전용",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "취소할 수 없는 판정 — ALREADY_CANCELLED(이미 취소됐다) · NOT_POP_RESULT(POP 에서 저장한 판정이 아니다) · NOT_LAST_JUDGMENT(그 뒤에 다시 판정했다) · LOT_SPLIT(판정 뒤에 LOT 을 나눴다) · LOT_ALREADY_PICKED(출하 피킹됐거나 출하됐다) · DISPOSITION_STARTED(부적합의 처분 · 특채나 불량 수리가 시작됐다) · LOT_STATUS_CHANGED(판정 뒤 다른 이유로 LOT 상태가 바뀌었다) · STOCK_MOVED(판정 뒤 재고를 옮겼거나 출고 요청이 걸려 있다) · DUPLICATE_KEY",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/quality/lot-oqc-inspections": {
@@ -8205,7 +8291,7 @@
      },
      "statusCode": {
       "type": "string",
-      "description": "검사 성적서의 상태 — 임시저장(DRAFT) · 확정(CONFIRMED). ⛔ **코드 문자열은 영문이다**(§G — 확정된 뜻을 영문 대문자 SNAKE 로 옮긴다). 2026-09-02 이전에는 이 자리에 한국어 enum 「작성중」·「확정」이 박혀 있었고, 계약 7벌에서 «유일한» 한국어 enum 이었다. ⛔ enum 으로 못박지 않는다 — 표시명이 한국어·베트남어 2개국어라 enum 이면 화면이 표시명을 갖게 된다(INSPECTION_REQUEST_STATUS 선례 · K-5). ⛔ 시스템 소유다 — 고객이 W-06-06 공통코드 마스터에서 이 값을 편집하면 안 된다. 확정이면 Lot Status 전이와 보류 해제가 따른다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
+      "description": "검사 성적서의 상태 — 임시저장(DRAFT) · 확정(CONFIRMED) · 취소(CANCELLED — 생산 창고 OQC 판정을 취소했다). ⛔ **코드 문자열은 영문이다**(§G — 확정된 뜻을 영문 대문자 SNAKE 로 옮긴다). 2026-09-02 이전에는 이 자리에 한국어 enum 「작성중」·「확정」이 박혀 있었고, 계약 7벌에서 «유일한» 한국어 enum 이었다. ⛔ enum 으로 못박지 않는다 — 표시명이 한국어·베트남어 2개국어라 enum 이면 화면이 표시명을 갖게 된다(INSPECTION_REQUEST_STATUS 선례 · K-5). ⛔ 시스템 소유다 — 고객이 W-06-06 공통코드 마스터에서 이 값을 편집하면 안 된다. 확정이면 Lot Status 전이와 보류 해제가 따른다. ⭐ 값 목록은 GET /mdm/code-values?codeGroupCode=INSPECTION_RESULT_STATUS 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "example": "DRAFT",
       "x-code-key": "CD-INSPECTION-RESULT-STATUS"
      },
@@ -9348,9 +9434,16 @@
        "LOT_ON_HOLD",
        "PQC_PENDING",
        "NO_STOCK",
-       "PLAN_NOT_FOUND"
+       "PLAN_NOT_FOUND",
+       "ALREADY_CANCELLED",
+       "NOT_POP_RESULT",
+       "NOT_LAST_JUDGMENT",
+       "LOT_SPLIT",
+       "DISPOSITION_STARTED",
+       "LOT_STATUS_CHANGED",
+       "STOCK_MOVED"
       ],
-      "description": "DUPLICATE_HOLD 는 해제되지 않은 전량 보류가 이미 있다는 뜻이다. HOLD_QTY_EXCEEDED 는 부분 보류 합계가 보유 수량을 넘는다는 뜻이다. 둘 다 서버가 판정한다 — 화면이 계산하지 않는다. DISPOSITION_QTY_EXCEEDED 는 처분 결정 수량 합이 대상 수량을 넘는다는 뜻이고 remainingQty 를 함께 내린다 — 같은 형태다. INVALID_STATE 는 이미 종결된 부적합에 판정을 저장하려 할 때도 쓴다. 근거: W-03-03 §5-5 · W-03-10 §6 · 공유계약 A-9 ⓑ · omf-mes#253 CONFIRMED_BY_SHIPMENT_COMPLETION — 출하 OQC 새 흐름(OQC · 대상 SHIPMENT_REQUEST · lotId 없음) 의 결과는 출하 완료 때 함께 확정된다 — :confirm 이나 statusCode=CONFIRMED 저장을 받지 않는다(피처 010 · omf-all-around#305). NOT_PRODUCTION_LOT 부터 PLAN_NOT_FOUND 까지 여덟은 생산 창고 OQC 를 판정할 수 없는 이유다(LotOqcLookup.blockedCode 와 같다).",
+      "description": "DUPLICATE_HOLD 는 해제되지 않은 전량 보류가 이미 있다는 뜻이다. HOLD_QTY_EXCEEDED 는 부분 보류 합계가 보유 수량을 넘는다는 뜻이다. 둘 다 서버가 판정한다 — 화면이 계산하지 않는다. DISPOSITION_QTY_EXCEEDED 는 처분 결정 수량 합이 대상 수량을 넘는다는 뜻이고 remainingQty 를 함께 내린다 — 같은 형태다. INVALID_STATE 는 이미 종결된 부적합에 판정을 저장하려 할 때도 쓴다. 근거: W-03-03 §5-5 · W-03-10 §6 · 공유계약 A-9 ⓑ · omf-mes#253 CONFIRMED_BY_SHIPMENT_COMPLETION — 출하 OQC 새 흐름(OQC · 대상 SHIPMENT_REQUEST · lotId 없음) 의 결과는 출하 완료 때 함께 확정된다 — :confirm 이나 statusCode=CONFIRMED 저장을 받지 않는다(피처 010 · omf-all-around#305). NOT_PRODUCTION_LOT 부터 PLAN_NOT_FOUND 까지 여덟은 생산 창고 OQC 를 판정할 수 없는 이유다(LotOqcLookup.blockedCode 와 같다). ALREADY_CANCELLED 부터 STOCK_MOVED 까지와 LOT_ALREADY_PICKED 는 생산 창고 OQC 판정을 취소할 수 없는 이유다(POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel).",
       "example": "VERSION_CONFLICT"
      },
      "message": {
@@ -11518,7 +11611,7 @@
      },
      "statusCode": {
       "type": "string",
-      "description": "DRAFT | CONFIRMED",
+      "description": "DRAFT | CONFIRMED | CANCELLED",
       "x-code-key": "CD-INSPECTION-RESULT-STATUS"
      },
      "overallJudgmentCode": {
@@ -12090,6 +12183,52 @@
      "nonconformanceNo"
     ]
    },
+   "LotOqcCancelResult": {
+    "type": "object",
+    "description": "생산 창고 OQC 판정 취소의 답.",
+    "properties": {
+     "inspectionResultId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "P00000120261216000012"
+     },
+     "lotStatusCode": {
+      "type": "string",
+      "example": "NORMAL",
+      "description": "취소 뒤 LOT 품질 상태(공통코드 LOT_STATUS)"
+     },
+     "cancelledNonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "NC-20261217-0001",
+      "description": "함께 취소한 부적합 번호 — 불합격이 만든 부적합이 없으면 null."
+     },
+     "cancelledAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-25T03:00:00Z"
+     }
+    },
+    "required": [
+     "inspectionResultId",
+     "lotId",
+     "lotNo",
+     "lotStatusCode",
+     "cancelledNonconformanceNo",
+     "cancelledAt"
+    ]
+   },
    "LotOqcJudgment": {
     "type": "object",
     "description": "생산 창고 OQC(LOT 대상) 판정 하나.",
@@ -12121,6 +12260,31 @@
       "type": "string",
       "example": "P00000120261216000012",
       "description": "판정한 LOT — 나눈 LOT 이 원래 LOT 의 판정을 이어받았으면 원래 LOT 번호다."
+     },
+     "inspectionResultId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "판정 번호의 식별자 — 판정 취소에 쓴다."
+     },
+     "cancelBlockedCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "ALREADY_CANCELLED",
+       "NOT_POP_RESULT",
+       "NOT_LAST_JUDGMENT",
+       "LOT_SPLIT",
+       "LOT_ALREADY_PICKED",
+       "DISPOSITION_STARTED",
+       "LOT_STATUS_CHANGED",
+       "STOCK_MOVED",
+       null
+      ],
+      "example": null,
+      "description": "이 판정을 지금 취소할 수 없는 이유 — null 이면 취소할 수 있다. 값의 뜻은 판정 취소(POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel)의 409 code 와 같다. 나눈 LOT 이 이어받은 판정은 LOT_SPLIT 이다."
      }
     },
     "required": [
@@ -12128,7 +12292,9 @@
      "resultNo",
      "round",
      "inspectedAt",
-     "lotNo"
+     "lotNo",
+     "inspectionResultId",
+     "cancelBlockedCode"
     ]
    },
    "ItemOqcSetting": {
