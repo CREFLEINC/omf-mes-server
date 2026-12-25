@@ -1,4 +1,5 @@
-/** 자재별 재고 목록의 줄 · 상태 · 정렬 — DB 를 읽지 않는 부분. */
+/** 자재별 재고 목록의 줄 · 상태 · 정렬 · 쪽 — DB 를 읽지 않는 부분. */
+import { PageMeta, pageRequest } from '../../common/pagination';
 
 export type MaterialStockStatus = 'NONE' | 'SHORT' | 'ENOUGH' | 'NOT_REQUIRED';
 
@@ -27,6 +28,21 @@ export interface MaterialStockView {
   producibleQty: number | null;
 }
 
+export interface MaterialStockResponse {
+  items: MaterialStockView[];
+  page: PageMeta;
+  counts: { all: number; none: number; short: number; enough: number; notRequired: number };
+  producibleQty: number | null;
+}
+
+export interface MaterialStockListing {
+  q?: string;
+  status?: MaterialStockStatus;
+  sort?: string;
+  page?: number;
+  size?: number;
+}
+
 /**
  * 재고도 없고 오는 중인 것도 없으면 「재고 없음」이다 — 보유 0 이어도 이동 중이 있으면 곧 들어올 물건이라 없음이 아니다.
  * 부족이면서 재고도 없으면 「재고 없음」이 먼저다.
@@ -42,17 +58,20 @@ const SORT_KEYS = {
   availableQty: (row: MaterialStockView) => row.availableQty,
   openPurchaseQty: (row: MaterialStockView) => row.openPurchaseQty,
   lastTransactionAt: (row: MaterialStockView) => row.lastTransactionAt,
+  shortageQty: (row: MaterialStockView) => row.shortageQty,
+  producibleQty: (row: MaterialStockView) => row.producibleQty,
 } as const;
 
 type SortField = keyof typeof SORT_KEYS;
+type Sorter = (a: MaterialStockView, b: MaterialStockView) => number;
 
-const byCode = (a: MaterialStockView, b: MaterialStockView): number => a.itemCode.localeCompare(b.itemCode) || a.itemId - b.itemId;
+const byCode: Sorter = (a, b) => a.itemCode.localeCompare(b.itemCode) || a.itemId - b.itemId;
 
 /**
  * `sort` 는 계약 enum 이 걸러 온다. 열만 오면 품목코드는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저)이다.
  * 값이 없는 줄은 방향과 상관없이 뒤다 — 「입고 예정을 셀 수 없음」이 0 보다 앞에 서면 가장 많이 오는 자재처럼 보인다.
  */
-export function sorterOf(sort: string | undefined): (a: MaterialStockView, b: MaterialStockView) => number {
+function sorterOf(sort: string | undefined): Sorter {
   if (sort === undefined) return byCode;
   const [name, direction] = sort.split(',');
   const field = name as SortField;
@@ -68,8 +87,26 @@ export function sorterOf(sort: string | undefined): (a: MaterialStockView, b: Ma
   };
 }
 
-export function matchesText(row: MaterialStockView, q: string | undefined): boolean {
+function matchesText(row: MaterialStockView, q: string | undefined): boolean {
   const needle = q?.trim().toLowerCase() ?? '';
   if (needle === '') return true;
   return [row.itemCode, row.itemName, row.itemSpec ?? ''].some((text) => text.toLowerCase().includes(needle));
+}
+
+/**
+ * 검색 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색만 따르고 상태 조건은 따르지 않는다(상태 탭의 숫자다).
+ * 전체 생산 가능 대수는 검색 · 상태 · 쪽과 상관없이 그 완제품의 자재 «전부» 에서 가장 적은 값이다.
+ */
+export function listed(rows: MaterialStockView[], query: MaterialStockListing): MaterialStockResponse {
+  const searched = rows.filter((row) => matchesText(row, query.q));
+  const count = (status: MaterialStockStatus): number => searched.filter((row) => row.status === status).length;
+  const shown = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort));
+  const producible = rows.flatMap((row) => (row.producibleQty === null ? [] : [row.producibleQty]));
+  const page = pageRequest(query);
+  return {
+    items: shown.slice(page.skip, page.skip + page.take),
+    page: { page: page.page, size: page.size, total: shown.length },
+    counts: { all: searched.length, none: count('NONE'), short: count('SHORT'), enough: count('ENOUGH'), notRequired: count('NOT_REQUIRED') },
+    producibleQty: producible.length === 0 ? null : Math.min(...producible),
+  };
 }

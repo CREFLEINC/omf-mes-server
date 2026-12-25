@@ -1,0 +1,153 @@
+/**
+ * 자재별 재고 목록 — 완제품 기준(W-01-07 · 사용자 결정 2026-12-25). 완제품을 맨 끝 자재까지 펼쳐 필요량 · 부족 · 생산 가능 대수를 붙인다.
+ *
+ * 완제품 FG(BOM 기준 수량 2)의 1대 소요:
+ *   X 5(직접 2 + 반제품 SF 를 거쳐 3) · Y 1(SF 를 거쳐) · RES 0.25 KG(250 GR) · FLM 0.00025 KG(0.25 GR)
+ *   BX 는 BOX 라 셀 수 없음 · SFO 1(다른 공장에만 BOM)
+ *   Z0 · SF0 는 소요량 0 인 줄이라 나오지 않는다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { ItemKey, MaterialIssueFixture } from './support/material-issue-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
+
+const PREFIX = `MSF${randomUUID().slice(0, 6)}`;
+const code = (key: string): string => `${PREFIX}-${key}`;
+
+interface Row { itemCode: string; [field: string]: unknown }
+interface Listing { items: Row[]; page: { total: number }; counts: Record<string, number>; producibleQty: number | null }
+
+describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: MaterialIssueFixture;
+  let plant: bigint;
+  const item: Record<string, bigint> = {};
+  const uom: Record<string, bigint> = {};
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new MaterialIssueFixture(app, prisma, PREFIX);
+    await fx.setup();
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: code('R') } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-01-07' } });
+    for (const row of await prisma.uom.findMany({ where: { uom_code: { in: ['KG', 'GR', 'BOX'] } } })) uom[row.uom_code] = row.uom_id;
+
+    plant = await fx.plant('P');
+    const other = await fx.plant('Q');
+    const warehouse = await fx.warehouse(plant, 'P-MAT', 'MATERIAL');
+    const create = async (key: string, type: string, baseUomId = fx.ids.uom): Promise<void> => {
+      item[key] = (await prisma.item.create({
+        data: { item_code: code(key), item_name: `자재 ${key}`, item_type_code: type, base_uom_id: baseUomId, fifo_policy_code: 'FIFO' },
+      })).item_id;
+    };
+    await create('RES', 'RAW_MATERIAL', uom.KG);
+    // 재생재는 «신재 코드 + S» 다.
+    await create('RESS', 'RAW_MATERIAL', uom.KG);
+    await create('FLM', 'RAW_MATERIAL', uom.KG);
+    await create('BX', 'MERCHANDISE');
+    await create('Z0', 'RAW_MATERIAL');
+    for (const key of ['SF', 'SFO', 'SF0']) await create(key, 'SEMI_FINISHED');
+    Object.assign(item, fx.items, { FG: fx.ids.fg });
+    Object.assign(fx.items, item);
+
+    await bom(plant, 'FG', 2, [['SF', 2], ['X', 4], ['RES', 500, uom.GR], ['FLM', 0.5, uom.GR], ['BX', 2, uom.BOX], ['Z0', 0], ['SFO', 2], ['SF0', 0]]);
+    await bom(plant, 'SF', 1, [['X', 3], ['Y', 1], ['X', 0]]);
+    await bom(plant, 'SF0', 1, [['V', 1]]);
+    await bom(other, 'SFO', 1, [['W', 5]]);
+
+    const stock = (key: string, qty: number): Promise<bigint> => fx.stock(warehouse, key as ItemKey, qty);
+    await stock('X', 23);
+    await stock('Y', 100);
+    await stock('RES', 1);
+    await stock('RESS', 10);
+    await stock('FLM', 1);
+    await stock('SFO', 30);
+    await stock('SF0', 5);
+  }, 120_000);
+
+  afterAll(async () => {
+    await fx.cleanup();
+    await app.close();
+  });
+
+  async function bom(plantId: bigint, parent: string, baseQty: number, components: [string, number, bigint?][]): Promise<void> {
+    const created = await prisma.bom.create({
+      data: {
+        parent_item_id: item[parent], plant_id: plantId, bom_code: code(`BOM-${parent}`), bom_version: 1, status_code: 'CONFIRMED', is_default: true,
+        effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: baseQty, base_uom_id: fx.ids.uom,
+      },
+    });
+    await prisma.bom_component.createMany({
+      data: components.map(([key, qty, uomId], index) => ({
+        bom_id: created.bom_id, component_item_id: item[key], required_qty: qty, uom_id: uomId ?? fx.ids.uom, sequence_no: index + 1,
+      })),
+    });
+  }
+
+  const get = (query: string): request.Test =>
+    request(app.getHttpServer()).get(`/api/inventory/material-stocks?plantId=${plant}&${query}`).set('Cookie', fx.cookie);
+  const list = async (query: string): Promise<Listing> => (await get(`finishedItemId=${item.FG}&${query}`).expect(200)).body as Listing;
+  const codes = (listing: Listing): string[] => listing.items.map((row) => row.itemCode);
+  const rowOf = (listing: Listing, key: string): Row => listing.items.find((row) => row.itemCode === code(key)) as Row;
+
+  it('완제품을 맨 끝 자재까지 펼친다 — 반제품은 줄로 서지 않고 그 자재가 선다. 다른 공장에만 BOM 이 있는 구성품은 그대로 자재다', async () => {
+    const listing = await list('productionQty=10&sort=itemCode');
+
+    // SF 는 펼쳐져 X · Y 가 되고, SFO 의 BOM(다른 공장 · 자재 W)은 따라가지 않는다. 상품 BX 도 유형으로 거르지 않는다.
+    expect(codes(listing)).toEqual(['BX', 'FLM', 'RES', 'SFO', 'X', 'Y'].map(code));
+    expect(rowOf(listing, 'X')).toMatchObject({ unitRequiredQty: 5, requiredQty: 50, availableQty: 23, shortageQty: 27, producibleQty: 4, status: 'SHORT' });
+    expect(rowOf(listing, 'Y')).toMatchObject({ unitRequiredQty: 1, requiredQty: 10, shortageQty: 0, producibleQty: 100, status: 'ENOUGH' });
+    expect(rowOf(listing, 'SFO')).toMatchObject({ unitRequiredQty: 1, requiredQty: 10, producibleQty: 30, status: 'ENOUGH' });
+    expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/material-stocks')(listing)).toBe(true);
+  });
+
+  it('BOM 단위가 재고 단위와 다르면 재고 단위로 바꾸고, 바꿀 수 없으면 필요량 칸을 비운다', async () => {
+    const listing = await list('productionQty=10');
+
+    expect(rowOf(listing, 'RES')).toMatchObject({ uomCode: 'KG', unitRequiredQty: 0.25, requiredQty: 2.5 });
+    // 1대 소요량은 올리지 않고, 필요량(2.5 GR = 0.0025 KG)만 재고 단위 자릿수(KG 는 3자리)에서 올린다.
+    expect(rowOf(listing, 'FLM')).toMatchObject({ unitRequiredQty: 0.00025, requiredQty: 0.003 });
+    expect(rowOf(listing, 'BX')).toMatchObject({
+      unitRequiredQty: null, requiredQty: null, regrindQty: null, shortageQty: null, producibleQty: null, status: 'NONE',
+    });
+  });
+
+  it('재생재는 필요량의 90% 까지만 부족을 메우고, 생산 가능 대수는 신재 10% 에서 막힌다', async () => {
+    // 신재 1 KG · 재생재 10 KG. 10대: 필요 2.5 → 재생재 인정 2.25(90%) → 부족 0. 100대: 필요 25 → 재생재 10 전부 → 부족 14.
+    expect(rowOf(await list('productionQty=10'), 'RES')).toMatchObject({ availableQty: 1, regrindQty: 2.25, shortageQty: 0, status: 'ENOUGH' });
+    expect(rowOf(await list('productionQty=100'), 'RES')).toMatchObject({ regrindQty: 10, shortageQty: 14, status: 'SHORT' });
+    // 재고만 보면 (1 + 10) ÷ 0.25 = 44대지만 신재가 1대에 0.025 는 들어가야 해서 1 ÷ 0.025 = 40대다.
+    expect(rowOf(await list('productionQty=10'), 'RES').producibleQty).toBe(40);
+    expect(rowOf(await list('productionQty=10'), 'X').regrindQty).toBe(0);
+  });
+
+  it('전체 생산 가능 대수는 가장 적게 만들 수 있는 자재의 값이고, 검색 · 쪽으로 줄을 줄여도 그대로다', async () => {
+    // X 4 · SFO 30 · RES 40 · Y 100 · FLM 4000 — 셀 수 없는 BX 는 건너뛴다.
+    expect((await list('productionQty=10')).producibleQty).toBe(4);
+    const narrowed = await list(`productionQty=10&q=${code('Y')}&size=1`);
+    expect(codes(narrowed)).toEqual([code('Y')]);
+    expect(narrowed.producibleQty).toBe(4);
+  });
+
+  it('생산 수량을 비우면 1대다', async () => {
+    expect(rowOf(await list(''), 'X')).toMatchObject({ unitRequiredQty: 5, requiredQty: 5, shortageQty: 0 });
+  });
+
+  it('⛔ 이 공장에 기본 BOM 이 없는 품목은 400 이다 — 다른 공장에만 BOM 이 있어도 그렇다', async () => {
+    for (const key of ['Y', 'SFO']) {
+      const rejected = await get(`finishedItemId=${item[key]}`).expect(400);
+      expect(rejected.body.errors.map((error: { field: string }) => error.field)).toEqual(['finishedItemId']);
+    }
+  });
+});
