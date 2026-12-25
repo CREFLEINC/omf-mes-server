@@ -4,7 +4,8 @@ import { Prisma } from '@prisma/client';
 import { ConflictException } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InspectionRequestEventActor, recordInspectionRequestEvent } from './inspection-request-event';
-import { INBOUND_LOT_TARGET, assertRequestOpen, resultSummaryWithin } from './iqc-inbound-lot-result';
+import { isBundleIqcTarget } from './inspection-request-lots';
+import { assertRequestOpen, resultSummaryWithin } from './iqc-inbound-lot-result';
 
 const INVALID_STATE = 'INVALID_STATE';
 
@@ -38,7 +39,7 @@ export async function deleteInboundLotResultWithin(
        FOR UPDATE OF r, q`;
   if (row === undefined) throw new NotFoundException('없는 검사 결과입니다.');
   if (row.version_no !== version) assertUpdated(0, 'user', { code: 'VERSION_CONFLICT', currentVersion: String(row.version_no) });
-  if (row.inspection_type_code !== 'IQC' || row.target_type_code !== INBOUND_LOT_TARGET) {
+  if (row.inspection_type_code !== 'IQC' || !isBundleIqcTarget(row.target_type_code)) {
     throw new ConflictException('user', '입하 LOT 검사의 결과만 지울 수 있습니다.', { code: INVALID_STATE });
   }
   if (row.status_code !== 'DRAFT') throw new ConflictException('user', '확정된 검사 결과는 지울 수 없습니다.', { code: INVALID_STATE });

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { fourMChangeView } from './four-m-change';
 import type { InboundLotSummary } from './iqc-request-detail';
+import type { TransferArrivalSummary } from './transfer-arrival-request-view';
 
 /** 계약 `InspectionRequest`(17칸) 매퍼 — 결손 0, 물리와 1:1(§2-1). */
 export type InspectionRequestRow = Prisma.inspection_requestGetPayload<object> & {
@@ -18,7 +19,8 @@ export const FOUR_M_CHANGE_INCLUDE = {
 export type InspectionRequestView = ReturnType<typeof inspectionRequestView>;
 
 /** `inspectionLevelCode` — IQC 검사 수준(#64 · 장부 P-87). 고르는 규칙은 `iqcInspectionLevels` 가 갖는다. */
-export function inspectionRequestView(row: InspectionRequestRow, inspectionLevelCode?: string, inboundLot?: InboundLotSummary) {
+/** `inboundLot` — 묶음 IQC 의 묶음 칸(입하 LOT 검사 · 도착 검사). 있으면 확정 주기를 함께 싣는다. */
+export function inspectionRequestView(row: InspectionRequestRow, inspectionLevelCode?: string, inboundLot?: InboundLotSummary | TransferArrivalSummary) {
   return omitEmpty({
     inspectionRequestId: Number(row.inspection_request_id),
     inspectionRequestNo: row.inspection_request_no,

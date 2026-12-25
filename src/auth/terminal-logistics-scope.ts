@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
@@ -146,7 +147,16 @@ export async function assertTerminalLogisticsScope(
     where: { AND: [{ shipment_request_id: id(v) }, requestInBusinessUnitWhere(plant, await plantBusinessUnit(prisma, plant))] },
     select: { shipment_request_id: true },
   }));
-  const transfer = async (v: unknown) => check(await prisma.stock_transfer.findFirst({ where: { stock_transfer_id: id(v), warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: plant }, warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plant } }, select: { stock_transfer_id: true } }));
+  // 재고 이동의 도착은 «도착» 창고 기준이다 — 다른 공장에서 보낸 이동도 받는다(공장간 이동 · 사용자 결정 2026-12-24).
+  // 창고가 지정된 단말은 다른 공장에서 온 것이면 자기 창고로 온 것만 받는다(PDA 는 자기 창고 재고만 · 2026-12-09).
+  const fromOwnPlant = { warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: plant } };
+  const toOwnPlant = { warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plant } };
+  const arrivable: Prisma.stock_transferWhereInput = {
+    ...toOwnPlant, ...(terminal.warehouseId == null ? {} : { OR: [fromOwnPlant, { to_warehouse_id: terminal.warehouseId }] }),
+  };
+  const transfer = async (v: unknown) => check(await prisma.stock_transfer.findFirst({ where: { stock_transfer_id: id(v), ...arrivable }, select: { stock_transfer_id: true } }));
+  // 줄 조회는 보낸 쪽 · 받는 쪽 공장 모두 본다.
+  const transferVisible = async (v: unknown) => check(await prisma.stock_transfer.findFirst({ where: { stock_transfer_id: id(v), OR: [fromOwnPlant, toOwnPlant] }, select: { stock_transfer_id: true } }));
   const workOrder = async (v: unknown) => check(await prisma.work_order.findFirst({ where: { work_order_id: id(v), production_line: { plant_id: plant } }, select: { work_order_id: true } }));
   const purchaseOrderLine = async (v: unknown) => check(await prisma.purchase_order_line.findFirst({ where: { purchase_order_line_id: id(v), purchase_order: { plant_id: plant } }, select: { purchase_order_line_id: true } }));
   const goodsReceiptLine = async (v: unknown) => check(await prisma.goods_receipt_line.findFirst({ where: { goods_receipt_line_id: id(v), goods_receipt: { plant_id: plant } }, select: { goods_receipt_line_id: true } }));
@@ -154,7 +164,7 @@ export async function assertTerminalLogisticsScope(
   const pickingLine = async (v: unknown) => check(await prisma.picking_line.findFirst({ where: { picking_line_id: id(v), picking_order: { warehouse: { plant_id: plant } } }, select: { picking_line_id: true } }));
   const shipmentLine = async (v: unknown) => check(await prisma.shipment_line.findFirst({ where: { shipment_line_id: id(v), shipment: { warehouse: { plant_id: plant } } }, select: { shipment_line_id: true } }));
   const shipmentAllocation = async (v: unknown) => check(await prisma.shipment_lot_allocation.findFirst({ where: { shipment_lot_allocation_id: id(v), shipment_line: { shipment: { warehouse: { plant_id: plant } } } }, select: { shipment_lot_allocation_id: true } }));
-  const stockTransferLine = async (v: unknown) => check(await prisma.stock_transfer_line.findFirst({ where: { stock_transfer_line_id: id(v), stock_transfer: { warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: plant }, warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plant } } }, select: { stock_transfer_line_id: true } }));
+  const stockTransferLine = async (v: unknown) => check(await prisma.stock_transfer_line.findFirst({ where: { stock_transfer_line_id: id(v), stock_transfer: arrivable }, select: { stock_transfer_line_id: true } }));
 
   const optional = async (fn: (v: unknown) => Promise<void>, v: unknown) => { if (v !== undefined && v !== null && v !== '') await fn(v); };
 
@@ -229,7 +239,7 @@ export async function assertTerminalLogisticsScope(
         { work_order: { production_line: { plant_id: plant } } },
         { work_order_id: null, location: { warehouse: { plant_id: plant } } },
       ] }, select: { shopfloor_receipt_id: true } })); break;
-    case 'GET /logistics/stock-transfers/{stockTransferId}/lines': await transfer(p.stockTransferId); break;
+    case 'GET /logistics/stock-transfers/{stockTransferId}/lines': await transferVisible(p.stockTransferId); break;
     case 'POST /logistics/goods-issues':
       if (b.sourceDocumentTypeCode !== 'PICKING_ORDER') throw denied();
       await Promise.all([warehouse(b.sourceWarehouseId), pickOrder(b.sourceDocumentId)]); break;
@@ -288,8 +298,15 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/shopfloor-receipts':
       // 창고 보충 출고 수령(피처 004)은 W/O 를 보내지 않는다.
       await Promise.all([issue(b.goodsIssueId), optional(workOrder, b.workOrderId)]); break;
-    case 'POST /logistics/stock-transfers':
-      await Promise.all([warehouse(b.fromWarehouseId), warehouse(b.toWarehouseId)]); break;
+    // 반출은 «출발» 창고 기준이다 — 도착 창고는 다른 공장이어도 된다. 그때 창고가 지정된 단말은 자기 창고에서만 보낸다.
+    case 'POST /logistics/stock-transfers': {
+      await warehouse(b.fromWarehouseId);
+      const to = await prisma.warehouse.findUnique({ where: { warehouse_id: id(b.toWarehouseId) }, select: { plant_id: true } });
+      if (to !== null && to.plant_id !== plant && terminal.warehouseId != null && id(b.fromWarehouseId) !== terminal.warehouseId) {
+        throw denied('이 기기에 지정된 창고의 자재만 다른 공장으로 보낼 수 있습니다.');
+      }
+      break;
+    }
     case 'POST /logistics/stock-transfers/{stockTransferId}:arrive':
       await Promise.all([transfer(p.stockTransferId)]); break;
     // 창고 이동 반출과 달리 단말 창고로 좁힌다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 창고도 못 옮긴다.
@@ -299,13 +316,19 @@ export async function assertTerminalLogisticsScope(
     default: throw denied();
   }
 
-  if (isWrite(key)) await checkBodyResources(b, { warehouse, location, lot, worker, issue, inbound, inboundLine, pickOrder, putaway, shipment, transfer, workOrder, purchaseOrderLine, goodsReceiptLine, goodsIssueLine, pickingLine, shipmentLine, stockTransferLine, shipmentAllocation }, plant);
+  if (isWrite(key)) await checkBodyResources(b, { warehouse, location, lot, worker, issue, inbound, inboundLine, pickOrder, putaway, shipment, transfer, workOrder, purchaseOrderLine, goodsReceiptLine, goodsIssueLine, pickingLine, shipmentLine, stockTransferLine, shipmentAllocation }, plant,
+    // 반출의 도착 창고 · 도착 위치는 다른 공장일 수 있다 — 위에서 따로 본다(위치가 그 창고 것인지는 서비스가 본다).
+    key === 'POST /logistics/stock-transfers' ? TRANSFER_DESTINATION_KEYS : NO_KEYS);
 }
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+const TRANSFER_DESTINATION_KEYS: ReadonlySet<string> = new Set(['toWarehouseId', 'toLocationId']);
 
 async function checkBodyResources(
   body: Record<string, unknown>,
   checks: Record<string, (v: unknown) => Promise<void>>,
   plant: bigint,
+  skip: ReadonlySet<string> = NO_KEYS,
 ): Promise<void> {
   const names: Record<string, string> = {
     warehouseId: 'warehouse', sourceWarehouseId: 'warehouse', fromWarehouseId: 'warehouse', toWarehouseId: 'warehouse',
@@ -319,13 +342,13 @@ async function checkBodyResources(
     stockTransferLineId: 'stockTransferLine', originalShipmentLotAllocationId: 'shipmentAllocation',
   };
   for (const [key, value] of Object.entries(body)) {
-    if (value === undefined || value === null) continue;
+    if (value === undefined || value === null || skip.has(key)) continue;
     if (key === 'plantId') { if (id(value) !== plant) throw denied(); continue; }
     if (names[key]) await checks[names[key]](value);
     else if (Array.isArray(value)) {
-      for (const entry of value) if (entry && typeof entry === 'object' && !Array.isArray(entry)) await checkBodyResources(object(entry), checks, plant);
+      for (const entry of value) if (entry && typeof entry === 'object' && !Array.isArray(entry)) await checkBodyResources(object(entry), checks, plant, skip);
     } else if (value && typeof value === 'object') {
-      await checkBodyResources(object(value), checks, plant);
+      await checkBodyResources(object(value), checks, plant, skip);
     }
   }
 }
