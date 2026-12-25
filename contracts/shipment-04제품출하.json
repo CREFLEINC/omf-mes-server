@@ -4183,6 +4183,7 @@
      "uomId",
      "dispositionProgressCode",
      "lots",
+     "removedFrom",
      "sourceCode"
     ],
     "description": "부적합. W-04-07 「부적합 등록」이 만든다. 판정은 W-03-10 이 한다 — affectedQtyTotal·dispositionProgressCode 는 그 화면의 목록이 쓰는 서버 집계다. sourceCode 는 서버가 항상 파생해 내린다 — lots 가 minItems:1 필수라 대상 LOT 이 반드시 있다"

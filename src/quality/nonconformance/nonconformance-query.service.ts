@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
+import { inspectionRequestWhere } from './nonconformance-removed-from';
 import { SourceCode, nonconformanceSourceWhere } from './nonconformance-source';
 import { NONCONFORMANCE_INCLUDE, NonconformanceView, assertOpenedPeriodRequired, nonconformanceView, openedAtWhere } from './nonconformance-view';
 
@@ -22,7 +23,7 @@ export interface NonconformanceFilters {
   severityCode?: string;
   /** 검사 건(IQC · OQC)에 묶이지 않은 것만 — 판정 의뢰(W-04-07)로 올린 반품 · 제품(omf-all-around#354)과 다른 공장에서 돌아온 불량. */
   withoutInspectionRequestOnly?: boolean;
-  /** 이 검사 건이 만든 부적합만 — 재작업 뒤 나눈 LOT 의 부적합도 원래 검사 건을 가리킨다(omf-all-around#520). */
+  /** 이 검사 건이 만들었거나 불량을 보탠 부적합만 — 재작업 뒤 나눈 LOT 의 부적합도 원래 검사 건을 가리킨다(omf-all-around#520). */
   inspectionRequestId?: number;
   openedFrom?: string;
   openedTo?: string;
@@ -47,6 +48,7 @@ export class NonconformanceQueryService {
     assertOpenedPeriodRequired(query);
     const page = pageRequest(query);
     const where = whereOf(query);
+    if (query.inspectionRequestId !== undefined) where.AND.push(await inspectionRequestWhere(this.prisma, BigInt(query.inspectionRequestId)));
 
     const [rows, total] = await Promise.all([
       this.prisma.nonconformance.findMany({
@@ -89,7 +91,7 @@ export class NonconformanceQueryService {
  * 덮어써 조건이 조용히 사라진다**(JS 객체 리터럴 중복 키 규칙). 배열 `AND` 로 묶으면 그
  * 함정이 없고, 계획서의 「각각 별도 EXISTS」(§1-2)와도 그대로 맞는다.
  */
-function whereOf(filters: NonconformanceFilters): Prisma.nonconformanceWhereInput {
+function whereOf(filters: NonconformanceFilters): { AND: Prisma.nonconformanceWhereInput[] } {
   const and: Prisma.nonconformanceWhereInput[] = [
     // 컨트롤러 진입 전 `assertOpenedPeriodRequired` 가 이미 둘 다 있음을 보장한다.
     openedAtWhere(filters.openedFrom as string, filters.openedTo as string),
@@ -111,6 +113,5 @@ function whereOf(filters: NonconformanceFilters): Prisma.nonconformanceWhereInpu
   if (filters.sourceCode !== undefined) and.push(nonconformanceSourceWhere(filters.sourceCode));
   // 다른 공장에서 돌아온 불량은 받는 공장의 검사 건을 물려받았을 뿐 이 공장에서 검사한 것이 아니다 — 판정 의뢰와 함께 낸다.
   if (filters.withoutInspectionRequestOnly === true) and.push(WITHOUT_OWN_INSPECTION);
-  if (filters.inspectionRequestId !== undefined) and.push({ inspection_request_id: BigInt(filters.inspectionRequestId) });
   return { AND: and };
 }

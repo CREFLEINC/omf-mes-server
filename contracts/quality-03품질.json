@@ -230,6 +230,16 @@
         }
        }
       }
+     },
+     "409": {
+      "description": "충돌 — 생산 창고 OQC 가 뺀 불량을 모은 부적합에서 화면을 연 뒤 POP 이 불량을 더하거나 판정을 취소해 approvedQty 가 지금 남은 수량과 다르다. code 는 VERSION_CONFLICT, conflictCause 는 user 다. 다시 불러와 늘거나 준 수량으로 저장한다. 그 밖의 부적합은 지금처럼 400 INVALID(approvedQty) 다. 근거: 사용자 결정 2026-12-26",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QualityConflictResponse"
+        }
+       }
+      }
      }
     },
     "x-internal-note": "서버 선행 · 장부 P-79. 계약 원문은 생성 경로를 두지 않았다(W-03-09 §8 #4 「특채 요청은 어느 화면이 만드나」 미결) — 처분 판정 화면(W-03-10)이 만든다로 정했다."

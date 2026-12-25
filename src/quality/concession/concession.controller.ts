@@ -16,7 +16,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 
 import { Contract } from '../../common/contract';
-import { IdempotencyService } from '../../common/idempotency';
+import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -56,7 +56,7 @@ export class ConcessionController {
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, async () => {
       const batch = await this.writes.request(body, appUserId);
       return { ...(await this.get(batch.concessionIds[0])), ...batch };
-    });
+    }, FAMILY_CONFLICT_CODE);
   }
 
   @Get('concessions')
