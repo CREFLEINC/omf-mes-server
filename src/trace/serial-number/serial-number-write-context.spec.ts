@@ -12,7 +12,7 @@ describe('serialNumberWriteContext for POP', () => {
   const prisma = {
     terminal: { findUnique: jest.fn().mockResolvedValue({
       terminal_id: 7n, terminal_code: 'POP-7', plant_id: 3n, terminal_type_code: 'POP',
-      equipment_id: 5n, is_active: true, token_version: 2,
+      equipment_id: 5n, is_active: true, token_version: 2, terminal_extra_warehouse: [],
     }) },
     worker: { findFirst: jest.fn().mockResolvedValue({ app_user_id: null }) },
   } as unknown as PrismaService;

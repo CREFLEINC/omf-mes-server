@@ -23,7 +23,7 @@ const WORKER_NO = `${PREFIX}-WK`;
 const WORKER_NAME = '생산 창고 작업자';
 const COWORKER_NO = `${PREFIX}-WK2`;
 const COWORKER_NAME = '다음 교대 작업자';
-const NOT_MINE = '이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.';
+const NOT_MINE = '지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.';
 
 describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
   let app: INestApplication;
@@ -114,7 +114,7 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
 
   it('다른 생산 창고로 받을 요청은 401 이다', async () => {
     const refused = await create(pda, w.PROD2.warehouseId, [{ item: 'X', qty: 1 }]).expect(401);
-    expect(refused.body.errors).toEqual([expect.objectContaining({ message: '이 기기에 지정된 창고로 받을 자재만 요청할 수 있습니다.' })]);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ message: '지금 작업 창고로 받을 자재만 요청할 수 있습니다.' })]);
   });
 
   it('PDA 가 보내는 자재 창고를 고르면 401 이다', async () => {
@@ -141,7 +141,7 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
 
     it('다른 창고로 오는 요청을 묻거나 유형 · 도착 창고를 빼면 401 이다', async () => {
       const refused = await list(pda, { destinationWarehouseId: Number(w.PROD2.warehouseId) }).expect(401);
-      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '이 기기에 지정된 창고로 오는 자재 요청만 볼 수 있습니다.' })]);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.' })]);
       await list(pda, {}).expect(401);
       await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), requestTypeCode: undefined }).expect(401);
       await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), requestTypeCode: 'WORK_ORDER' }).expect(401);
