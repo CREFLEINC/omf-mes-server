@@ -135,8 +135,10 @@ export class SendContentService {
     // 생산입고 행에는 품목과 입고 창고 칸이 없다 — ERP 가 W/O 번호로 안다. 받은 ERP W/O 에서 읽어 보여 준다.
     const order = message.interface_code === IF_WO_CLOSE && erpOrderNo !== null ? await this.order(erpOrderNo) : null;
     const lines = rows.tableName === OTHER_ISSUE.name || rows.tableName === MAT_MOVE.name ? await this.lines(shownLines(rows)) : [];
-    const reported = (type: 'G' | 'B'): number | null => isReceipt
-      ? values.filter((row) => row.REPORT_TYPE === type).reduce((sum, row) => sum + Number(row.PROD_QTY_IN_BASE_UNIT), 0) : null;
+    const reported = (type: 'G' | 'B'): number | null => {
+      const rows = isReceipt ? values.filter((row) => row.REPORT_TYPE === type) : [];
+      return rows.length === 0 ? null : rows.reduce((sum, row) => sum + Number(row.PROD_QTY_IN_BASE_UNIT), 0);
+    };
     return {
       stateCode: stateOf(message, rows),
       blockedReason: rows.blockedReason,

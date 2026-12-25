@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LotOqcCancelBlockedCode, lotOqcCancelBlocked } from './lot-oqc-cancel-rules';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcBlockedCode } from './lot-oqc-rules';
 
@@ -26,7 +27,10 @@ export interface LotOqcLookupView {
   /** 제품 입고 전 수량 — 아직 제품 창고에 넣지 않은 양. */
   receivableQty: number;
   inspectionPlanVersionId: number | null;
-  lastJudgment: { judgmentCode: string; resultNo: string; round: number; inspectedAt: string; lotNo: string } | null;
+  lastJudgment: {
+    judgmentCode: string; inspectionResultId: number; resultNo: string; round: number; inspectedAt: string; lotNo: string;
+    cancelBlockedCode: LotOqcCancelBlockedCode | null;
+  } | null;
   blockedCode: LotOqcBlockedCode | null;
 }
 
@@ -49,7 +53,8 @@ export class LotOqcQueryService {
       receivableQty: state.preReceiptQty.toNumber(),
       inspectionPlanVersionId: planVersionId === null ? null : Number(planVersionId),
       lastJudgment: last === null ? null : {
-        judgmentCode: last.judgmentCode, resultNo: last.resultNo, round: last.round, inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo,
+        judgmentCode: last.judgmentCode, inspectionResultId: Number(last.inspectionResultId), resultNo: last.resultNo, round: last.round,
+        inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo, cancelBlockedCode: await lotOqcCancelBlocked(this.prisma, last.inspectionResultId),
       },
       blockedCode: state.blocked,
     };

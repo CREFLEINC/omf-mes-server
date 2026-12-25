@@ -596,6 +596,10 @@ const SEED: CodeGroupSeed[] = [
       { code: 'C31', codeName: '입하 등록 해제 → 검사 대기', order: 240 },
       // 처분 반품(공급사로 돌려보냄) — 마이그 20261225020000 에도 같은 줄이 있다.
       { code: 'C32', codeName: '처분 반품 → 불량(반품 대기)', order: 250 },
+      // 생산 창고 OQC 판정 취소(사용자 결정 2026-12-25) — 마이그 20261225040000 에도 같은 줄이 있다.
+      { code: 'C33', codeName: 'OQC 판정 취소 → 정상', order: 260 },
+      { code: 'C34', codeName: 'OQC 판정 취소 → 검사 대기', order: 270 },
+      { code: 'C35', codeName: 'OQC 판정 취소 → 불량', order: 280 },
     ],
   },
   {
@@ -1109,6 +1113,8 @@ const SEED: CodeGroupSeed[] = [
     values: [
       { code: 'DRAFT', codeName: '작성중', order: 10 },
       { code: 'CONFIRMED', codeName: '확정', order: 20 },
+      // 생산 창고 OQC 판정 취소(사용자 결정 2026-12-25) — 마이그 20261225040000 에도 같은 줄이 있다.
+      { code: 'CANCELLED', codeName: '취소', order: 30 },
     ],
   },
   {
