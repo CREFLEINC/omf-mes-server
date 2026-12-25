@@ -45,8 +45,9 @@ export async function materialNeeds(
   ]);
   const unit = leaves.get('unit') ?? [];
   const total = leaves.get('total') ?? [];
+  // 0 줄의 구성품이라도 다른 줄에서 펼쳐진 반제품이면 줄로 세우지 않는다 — 그 자재들이 이미 줄로 서 있다.
   const unused = await db.bom_component.findMany({
-    where: { bom_id: { in: [...bomIds] }, required_qty: 0 },
+    where: { bom_id: { in: [...bomIds] }, required_qty: 0, item: { bom: { none: { bom_id: { in: [...bomIds] } } } } },
     select: { component_item_id: true },
     distinct: ['component_item_id'],
   });

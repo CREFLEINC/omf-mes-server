@@ -61,7 +61,8 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     Object.assign(item, fx.items, { FG: fx.ids.fg });
     Object.assign(fx.items, item);
 
-    await bom(plant, 'FG', 2, [['SF', 2], ['X', 4], ['RES', 500, uom.GR], ['FLM', 0.5, uom.GR], ['BX', 2, uom.BOX], ['Z0', 0], ['SFO', 2], ['SF0', 0]]);
+    // SF 는 0 줄도 있지만 다른 줄에서 펼쳐진다.
+    await bom(plant, 'FG', 2, [['SF', 2], ['SF', 0], ['X', 4], ['RES', 500, uom.GR], ['FLM', 0.5, uom.GR], ['BX', 2, uom.BOX], ['Z0', 0], ['SFO', 2], ['SF0', 0]]);
     await bom(plant, 'SF', 1, [['X', 3], ['Y', 1], ['X', 0]]);
     await bom(plant, 'SF0', 1, [['V', 1]]);
     await bom(other, 'SFO', 1, [['W', 5]]);
@@ -136,6 +137,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     const listing = await list('productionQty=10');
 
     // Z0 는 재고가 없고 SF0 는 5 있다. SF0 의 하위 자재 V 는 나오지 않는다. X 는 SF 의 BOM 에 0 줄도 있지만 다른 줄에서 쓰인다.
+    // FG 의 BOM 에 0 줄이 있는 SF 는 다른 줄에서 펼쳐졌으므로 「필요 없음」 줄로도 서지 않는다.
     for (const key of ['Z0', 'SF0']) {
       expect(rowOf(listing, key)).toMatchObject({
         status: 'NOT_REQUIRED', unitRequiredQty: 0, requiredQty: 0, regrindQty: 0, shortageQty: 0, producibleQty: null,
