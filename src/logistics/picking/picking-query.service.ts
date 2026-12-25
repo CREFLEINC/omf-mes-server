@@ -5,6 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DemandWorkOrders, demandWorkOrders } from '../demand-work-orders';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
   DEMAND_WORK_ORDER_SELECT,
@@ -68,7 +69,7 @@ export class PickingQueryService {
       }),
       this.prisma.picking_order.count({ where }),
     ]);
-    const meta = await orderMeta(this.prisma, rows);
+    const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
     return pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
   }
 
@@ -94,7 +95,8 @@ export class PickingQueryService {
     });
     const picked = await pickedLotsByLine(db, lines);
     const holds = await holdsOf(db, lines.map((line) => line.lot_id));
-    const meta = (await orderMeta(db, [order]))(order);
+    const demand = await demandWorkOrders(db, requestIdsOf([order]));
+    const meta = (await orderMeta(db, [order], demand))(order);
     const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
     const pickable = meta.wholeLot && pickableOf !== undefined ? await pickableOf(order, lines) : null;
     const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
@@ -106,6 +108,8 @@ export class PickingQueryService {
         const view = {
           ...pickingLineView(line, holds.get(line.lot_id) ?? null, ranks.get(line.picking_line_id) ?? null),
           issuedQty: lots?.issuedQty ?? 0, pickedLots: lots?.pickedLots ?? [], lotRemainingQty: lots?.lotRemainingQty ?? 0,
+          demandWorkOrders: line.material_issue_request_line_id === null
+            ? [] : demand.ofLines([{ requestId: order.source_document_id, requestLineId: line.material_issue_request_line_id }]),
         };
         /* 이 지시서가 집은 줄은 가용이 0 이라 집합에 없다 — 집은 줄은 참으로 둔다. */
         return pickableLotIds === null ? view : { ...view, pickable: line.picked_qty.gt(0) || pickableLotIds.has(line.lot_id) };
@@ -123,8 +127,13 @@ export class PickingQueryService {
 /** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 집을 재고 있음 · 받는 창고 · 첫 품목 · 요청 수량 합. */
 export type OrderMeta = Parameters<typeof pickingOrderView>[1];
 
-async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrderRow[]): Promise<(row: PickingOrderRow) => OrderMeta> {
-  const requestIds = rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
+const requestIdsOf = (rows: readonly PickingOrderRow[]): bigint[] =>
+  rows.filter((row) => row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST').map((row) => row.source_document_id);
+
+async function orderMeta(
+  db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders,
+): Promise<(row: PickingOrderRow) => OrderMeta> {
+  const requestIds = requestIdsOf(rows);
   const [warehouses, requests, picked, empty] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
@@ -175,6 +184,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,
       requiredAt: request?.required_at?.toISOString() ?? null,
+      demandWorkOrders: request === undefined ? [] : demand.ofRequest(request.material_issue_request_id),
       ...requestSummary(request),
     };
   };

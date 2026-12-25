@@ -6,6 +6,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 import { terminalInspectionRequestWhere } from './terminal-quality-read-scope';
 
+/** 생산 창고 OQC 판정 취소(P-04-11 · 사용자 결정 2026-12-25). */
+const LOT_OQC_CANCEL = 'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel';
+
 export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
   'POST /quality/inspection-results': ['POP'],
   // ⭐ P-02-14 자재 불량 등록(장부 P-52) — 기록과, 고르면 그 LOT 의 보류.
@@ -13,6 +16,7 @@ export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly
   'POST /quality/lot-holds': ['POP'],
   // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16).
   'POST /quality/lot-oqc-inspections': ['POP'],
+  [LOT_OQC_CANCEL]: ['POP'],
 };
 
 /** POP 이 남길 수 있는 불량 기록 원천 — 자재 불량 하나다. 검사 불량은 검사 화면의 몫이다. */
@@ -25,11 +29,11 @@ export function currentTerminalQualityWorkerId(request: Request): bigint | undef
 }
 
 /**
- * POP 쓰기 범위. 넷 다 **사번 헤더가 단말 공장의 재직 작업자**여야 하고 그 작업자가 기록 주체다.
+ * POP 쓰기 범위. 다섯 다 **사번 헤더가 단말 공장의 재직 작업자**여야 하고 그 작업자가 기록 주체다.
  * - 검사 결과: 이 단말 공정의 W/O 의뢰(PQC) 또는 단말 공장의 OQC 의뢰(P-04-06 · 장부 P-80)
  * - 불량 기록(P-02-14): 자재 불량 원천 · 단말 공장의 LOT
  * - LOT 보류(P-02-14): 보류할 LOT 이 전부 단말 공장의 것
- * - 생산 창고 OQC(P-04-11): 판정할 LOT 이 단말 공장의 것
+ * - 생산 창고 OQC(P-04-11): 판정할 LOT 이 단말 공장의 것 · 취소할 판정이 단말 공장 LOT 의 생산 창고 OQC 판정
  */
 export async function assertTerminalQualityWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
@@ -40,20 +44,28 @@ export async function assertTerminalQualityWriteScope(
   if (typeof workerNo !== 'string' || !workerNo.trim() || typeof correlationId !== 'string' || !correlationId.trim()) {
     throw denied();
   }
-  const body = (request.body as Record<string, unknown> | undefined) ?? {};
   const [worker] = await Promise.all([
     prisma.worker.findFirst({ where: {
       worker_no: workerNo, plant_id: terminal.plantId, is_active: true,
     }, select: { worker_id: true } }),
-    assertOwnTarget(prisma, key, body, terminal),
+    assertOwnTarget(prisma, key, request, terminal),
   ]);
   if (!worker) throw denied();
   Object.defineProperty(request, ATTACHED, { value: worker.worker_id, configurable: true });
 }
 
 async function assertOwnTarget(
-  prisma: PrismaService, key: string, body: Record<string, unknown>, terminal: TerminalContext,
+  prisma: PrismaService, key: string, request: Request, terminal: TerminalContext,
 ): Promise<void> {
+  if (key === LOT_OQC_CANCEL) {
+    const resultId = positiveId(request.params.inspectionResultId);
+    if (resultId === null || !await prisma.inspection_result.findFirst({
+      where: { inspection_result_id: resultId, inspection_request: { inspection_type_code: 'OQC', target_type_code: 'LOT', lot: { plant_id: terminal.plantId } } },
+      select: { inspection_result_id: true },
+    })) throw denied();
+    return;
+  }
+  const body = (request.body as Record<string, unknown> | undefined) ?? {};
   if (key === 'POST /quality/inspection-results') {
     const requestId = positiveId(body.inspectionRequestId);
     if (requestId === null) throw denied();
