@@ -201,7 +201,12 @@ export async function assertTerminalLogisticsScope(
   if (isWrite(key)) await workerNo();
 
   switch (key) {
+    // 내보낼 출고는 실물이 있는 창고의 단말만 본다 — 목록 서비스가 단말 창고로 좁힌다. 다른 조건의 조회는 그대로 단말 공장 범위다.
     case 'GET /logistics/goods-issues':
+      if ((q.awaitingScanPostOnly === 'true' || q.awaitingScanPostOnly === true) && (terminal.warehouseId ?? null) === null) {
+        throw denied('창고가 지정된 기기에서만 내보낼 출고를 볼 수 있습니다.');
+      }
+      break;
     case 'GET /logistics/inbound-lots':
     case 'GET /logistics/inbound-receipts':
     case 'GET /logistics/purchase-order-lines':

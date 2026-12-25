@@ -50,7 +50,8 @@ export class GoodsIssueController {
   @Get()
   @Contract('GET /logistics/goods-issues')
   list(@Req() request: Request, @Query() query: GoodsIssueQuery): Promise<PagedResponse<GoodsIssueView>> {
-    return this.queries.list(query, currentTerminal(request)?.plantId);
+    const terminal = currentTerminal(request);
+    return this.queries.list(query, terminal === undefined ? undefined : { plantId: terminal.plantId, warehouseId: terminal.warehouseId ?? null });
   }
 
   @Get(':goodsIssueId')

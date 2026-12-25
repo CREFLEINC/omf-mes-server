@@ -17,6 +17,8 @@ import {
   goodsIssueView,
 } from './goods-issue-view';
 import { goodsIssueSummaries } from './goods-issue-summary';
+import { APPROVAL_TYPE, TARGET_TYPE } from './goods-issue.service';
+import { scanPostableWhere } from './issue-scan-post';
 
 export interface GoodsIssueQuery {
   issuedAtFrom?: string;
@@ -33,6 +35,8 @@ export interface GoodsIssueQuery {
   awaitingShopfloorReceiptOnly?: unknown;
   /** 덜 받아서 나머지를 더 받을 수 있는 출고만(client#2727) — 첫 수령을 기다리는 출고와 겹치지 않는다. */
   partiallyReceivedOnly?: unknown;
+  /** PDA 가 LOT 을 스캔해 내보낼 출고만 — 단말이 물으면 단말 창고에서 나갈 것으로 좁힌다(실물이 있는 창고만 내보낸다). */
+  awaitingScanPostOnly?: unknown;
   /** 도착 위치(LOCATION)의 창고(점검 29). 단말 창고로 대신 걸지 않는다 — 같은 목록을 자재창고 PDA 는 출발 창고로 쓴다. */
   destinationWarehouseId?: unknown;
   q?: string;
@@ -97,7 +101,8 @@ const codeList = (raw: string[] | string | undefined): string[] | undefined => {
 export class GoodsIssueQueryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: GoodsIssueQuery, terminalPlantId?: bigint): Promise<PagedResponse<GoodsIssueView>> {
+  async list(query: GoodsIssueQuery, terminal?: { plantId: bigint; warehouseId: bigint | null }): Promise<PagedResponse<GoodsIssueView>> {
+    const terminalPlantId = terminal?.plantId;
     // `page`·`size` 는 형제 목록과 같이 «자른다»(`pagination.ts`) — 400 은 식별자 축에만.
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const sourceWarehouseId = numeric('sourceWarehouseId', query.sourceWarehouseId);
@@ -127,6 +132,7 @@ export class GoodsIssueQueryService {
       ...(lotId === undefined ? {} : { goods_issue_line: { some: { lot_id: lotId } } }),
       ...(isTrue(query.awaitingShopfloorReceiptOnly) ? AWAITING_SHOPFLOOR_RECEIPT : {}),
       ...(isTrue(query.partiallyReceivedOnly) ? await partiallyReceivedWhere(this.prisma) : {}),
+      ...(isTrue(query.awaitingScanPostOnly) ? await scanPostableWhere(this.prisma, terminal?.warehouseId ?? undefined, TARGET_TYPE, APPROVAL_TYPE) : {}),
       // destination_id 는 다형 참조라 관계가 없다 — 창고의 위치 id 로 건다.
       ...(destinationLocationIds === undefined
         ? {}
