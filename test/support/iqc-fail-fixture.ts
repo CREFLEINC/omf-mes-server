@@ -267,10 +267,10 @@ export class IqcFailFixture {
   }
 
   /** 처분 저장. 아래 도우미는 모두 기대한 상태 코드가 아니면 던진다. */
-  async decide(nonconformanceId: bigint, dispositionTypeCode: string, decisionQty: number, status = 201): Promise<request.Response> {
+  async decide(nonconformanceId: bigint, dispositionTypeCode: string, decisionQty: number, status = 201, over: Body = {}): Promise<request.Response> {
     const { version_no: version } = await this.prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nonconformanceId } });
     return this.session(this.http.post(`/api/quality/nonconformances/${String(nonconformanceId)}/disposition-decisions`)).set('If-Match', `W/"${String(version)}"`)
-      .send({ uomId: Number(this.ids.ea), reason: '처분', dispositionTypeCode, decisionQty }).expect(status);
+      .send({ uomId: Number(this.ids.ea), reason: '처분', dispositionTypeCode, decisionQty, ...over }).expect(status);
   }
 
   /** PDA 적치(= 입고). 불량 LOT 은 불량창고 위치로만 들어간다. */
@@ -297,8 +297,10 @@ export class IqcFailFixture {
   /** 공급사 반품 출고 — 원천은 반품 처분(`decisionId`)이거나 입고 전표다. */
   async supplierReturn(
     inbound: { supplierId: bigint }, lines: readonly (readonly [IssuedMaterialLot, number])[], source: { decisionId: number } | { goodsReceiptId: number }, status = 201,
+    over: Body = {},
   ): Promise<request.Response> {
     return this.issue({
+      ...over,
       issueTypeCode: 'SUPPLIER_RETURN', destinationTypeCode: 'PARTNER', destinationId: Number(inbound.supplierId), reasonCode: 'IQC_FAIL',
       ...('decisionId' in source
         ? { sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: source.decisionId }

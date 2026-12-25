@@ -23702,6 +23702,7 @@
        "boolean",
        "null"
       ],
+      "description": "공급사 반품 뒤 교환품(대체 입고)이 올 예정인가. 참이면 같은 공장 · 공급사 · 품목의 다음 입하가 입하 마감될 때 이 반품의 교환품으로 표시된다. ⭐ 반품 처분(sourceDocumentTypeCode=DISPOSITION_DECISION)에 반품 구분(returnPlanCode)이 있으면 서버가 그 구분으로 정하고 이 값은 무시한다(교환 · 공급처 재작업 = true · 반품만 = false). 구분이 없거나 처분 없이 내는 반품이면 이 값 그대로다. 사용자 결정 2026-12-25.",
       "example": true
      },
      "sendToErp": {

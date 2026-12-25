@@ -20,18 +20,28 @@ export interface SupplierReturnCheck {
   exceptIssueId?: bigint;
 }
 
+/** 다시 들어올 물건을 기다리는 반품 구분 — 교환과 공급처 재작업은 이름표만 다르다(사용자 결정 2026-12-25). */
+export const AWAITS_REPLACEMENT: readonly string[] = ['EXCHANGE', 'SUPPLIER_REWORK'];
+
 /**
- * 공급사 반품 출고와 부적합 처분을 잇는다(사용자 결정 2026-12-25). 돌려주는 값은 「반품 처분을 원천으로 한 반품 출고인가」다.
+ * 출고의 「교환 예정」 — 반품 처분에 구분이 있으면 그 구분이 정한다(품질이 정한 것을 창고 화면이 뒤집지 않는다).
+ * 구분을 안 골랐거나 처분 없이 내는 반품이면 요청 값 그대로다. 다시 들어온 입하를 교환품으로 잇는 기준이 이 칸 하나다.
+ */
+export const replacementExpectedOf = (returnPlanCode: string | null | undefined, requested: boolean | null | undefined): boolean | null =>
+  returnPlanCode == null ? requested ?? null : AWAITS_REPLACEMENT.includes(returnPlanCode);
+
+/**
+ * 공급사 반품 출고와 부적합 처분을 잇는다(사용자 결정 2026-12-25). 돌려주는 값은 반품 처분을 원천으로 한 반품 출고면 그 처분의 구분, 아니면 null 이다.
  * - 수입검사 불합격 자재는 「반품」 처분이 먼저다 — 처분 없이 내보내면 부적합이 열린 채 남아 입하 LOT 최종 마감이 막힌다.
  * - 반품 처분의 재고는 그 처분을 원천으로 한 공급사 반품 출고만 뺀다. 여러 번에 나눠 내도 되고 합은 처분 수량까지다
  *   (폐기 요청과 달리 판정마다 하나로 묶지 않는다 — 결재가 없고 공급사가 나눠 가져간다).
  * - 합격해 입고한 자재의 반품(원천 = 입고 전표)은 처분 없이 그대로 낸다.
  */
-export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: SupplierReturnCheck): Promise<boolean> {
+export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: SupplierReturnCheck): Promise<{ returnPlanCode: string | null } | null> {
   const lotIds = [...new Set(input.lines.map((line) => BigInt(line.lotId)))];
   if (input.sourceDocumentTypeCode !== DECISION) {
     if (input.issueTypeCode === SUPPLIER_RETURN) await assertNoUndecidedIqcLots(tx, input, lotIds);
-    return false;
+    return null;
   }
 
   // ⭐ 판정 행을 먼저 잠근다 — 두 반품 출고가 같은 「이미 낸 양」을 읽고 둘 다 서면 합이 처분 수량을 넘는다.
@@ -39,7 +49,7 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
   const decision = await tx.disposition_decision.findUniqueOrThrow({
     where: { disposition_decision_id: input.sourceDocumentId },
     select: {
-      disposition_type_code: true, decision_qty: true,
+      disposition_type_code: true, decision_qty: true, return_plan_code: true,
       nonconformance: {
         select: { return_stock_transfer_id: true, nonconformance_lot: { select: { lot_id: true } }, inspection_request: { select: { target_type_code: true } } },
       },
@@ -47,7 +57,7 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
   });
   const returnDecision = decision.disposition_type_code === RETURN;
   const returnIssue = input.issueTypeCode === SUPPLIER_RETURN;
-  if (!returnDecision && !returnIssue) return false;
+  if (!returnDecision && !returnIssue) return null;
   if (returnDecision !== returnIssue) {
     throw refuse([field('sourceDocumentId', ERROR_CODE.INVALID, returnIssue
       ? '반품 처분이 아닌 판정으로는 공급사 반품 출고를 할 수 없습니다.'
@@ -80,7 +90,7 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
     throw refuse([field(input.array, ERROR_CODE.RANGE,
       `반품 처분 수량을 넘습니다(처분 ${decision.decision_qty.toString()} · 이미 낸 양 ${new Prisma.Decimal(live).toString()}).`)]);
   }
-  return true;
+  return { returnPlanCode: decision.return_plan_code };
 }
 
 /** 입고 전표를 원천으로 한 반품 — 수입검사 부적합이 열려 있거나 반품 처분이 있는 LOT 은 처분 쪽으로 보낸다. */
