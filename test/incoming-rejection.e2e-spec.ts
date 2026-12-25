@@ -136,7 +136,7 @@ describe('불합격 처리 이력 (e2e)', () => {
   });
 
   describe('한 건의 이력', () => {
-    type Event = { eventCode: string; documentTypeCode: string; documentId: number; documentNo: string | null; detailCode: string | null; qty: number; byName: string | null };
+    type Event = { eventCode: string; documentTypeCode: string; documentId: number; documentNo: string | null; detailCode: string | null; occurredAt: string; qty: number; byName: string | null };
     const detailOf = async (nonconformanceId: bigint | number) =>
       (await fx.session(fx.http.get(`/api/quality/incoming-rejections/${String(nonconformanceId)}`)).expect(200)).body as { rejection: Row; events: Event[] };
     const brief = (events: Event[]) => events.map((event) => [event.eventCode, event.documentTypeCode, event.qty]);
