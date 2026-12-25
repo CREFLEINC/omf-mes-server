@@ -15,6 +15,7 @@ import {
 export interface ShopfloorReceiptQuery {
   workOrderId?: unknown;
   goodsIssueId?: unknown;
+  destinationWarehouseId?: unknown;
   statusCode?: string;
   page?: unknown;
   size?: unknown;
@@ -34,6 +35,7 @@ export class ShopfloorReceiptQueryService {
     const where: Prisma.shopfloor_receiptWhereInput = {
       ...filter('work_order_id', numeric('workOrderId', query.workOrderId)),
       ...filter('goods_issue_id', numeric('goodsIssueId', query.goodsIssueId)),
+      ...destinationWarehouse(numeric('destinationWarehouseId', query.destinationWarehouseId)),
       // 창고 보충 출고 수령(피처 004)은 W/O 가 없다 — 단말 공장 범위는 도착 위치 창고의 공장.
       ...(terminalPlantId === undefined
         ? {}
@@ -76,6 +78,11 @@ export class ShopfloorReceiptQueryService {
 }
 
 /** 숫자 축에 글자가 섞이면 400 이다 — 넘기면 Prisma 검증 오류가 500 으로 샌다(출고 목록 선례). */
+/** 도착 위치가 없는 수령은 창고를 가릴 수 없어 빠진다. */
+function destinationWarehouse(warehouseId: number | undefined): Prisma.shopfloor_receiptWhereInput {
+  return warehouseId === undefined ? {} : { location: { warehouse_id: warehouseId } };
+}
+
 function numeric(name: string, value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const parsed = Number(value);

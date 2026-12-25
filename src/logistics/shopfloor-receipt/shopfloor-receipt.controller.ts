@@ -11,11 +11,9 @@ import {
   Post,
   Query,
   Req,
-  UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -78,7 +76,7 @@ export class ShopfloorReceiptController {
     );
   }
 
-  /** 수령 취소(W-02-12) — 버전은 본문 `versionNo` 로 본다. */
+  /** 수령 취소(W-02-12 · 받은 창고의 PDA) — 버전은 본문 `versionNo` 로 본다. */
   @Post(':shopfloorReceiptId\\:cancel')
   @Contract('POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel')
   @HttpCode(HttpStatus.OK)
@@ -87,8 +85,7 @@ export class ShopfloorReceiptController {
     @Param('shopfloorReceiptId', ParseIntPipe) shopfloorReceiptId: number,
     @Body() body: ShopfloorReceiptCancel,
   ): Promise<ShopfloorReceiptDetail> {
-    const session = currentSession(request);
-    if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(shopfloorReceiptId, body, session.userId));
+    const actor = logisticsWriteActorOf(request, 'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(shopfloorReceiptId, body, actor));
   }
 }

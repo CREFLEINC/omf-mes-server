@@ -19,8 +19,9 @@ export const SHOPFLOOR_RECEIPT_LINE_INCLUDE = {
 } as const;
 
 export const SHOPFLOOR_RECEIPT_INCLUDE = {
-  goods_issue: { select: { in_transit: true } },
+  goods_issue: { select: { in_transit: true, goods_issue_no: true } },
   cancelled_by_user: { select: { user_name: true } },
+  cancelled_worker: { select: { worker_name: true } },
   shopfloor_receipt_line: {
     orderBy: { shopfloor_receipt_line_id: 'asc' },
     include: SHOPFLOOR_RECEIPT_LINE_INCLUDE,
@@ -38,6 +39,7 @@ export interface ShopfloorReceiptView {
   shopfloorReceiptId: number;
   shopfloorReceiptNo: string;
   goodsIssueId: number;
+  goodsIssueNo: string;
   /** 창고 보충 출고 수령(피처 004)은 W/O 가 없다 — null. */
   workOrderId: number | null;
   destinationLocationId: number | null;
@@ -48,6 +50,7 @@ export interface ShopfloorReceiptView {
   /** 이동 중 출고의 수령이면 받은 양을 생산 창고 재고로 옮겼다. 켜기 전 확정한 출고의 수령은 기록만 했다(사용자 결정 2026-12-20). */
   stockPosted: boolean;
   cancelledAt: string | null;
+  /** 관리웹에서 취소했으면 사용자, PDA 에서 취소했으면 작업자 이름. */
   cancelledByName: string | null;
   cancelReason: string | null;
   lines: ShopfloorReceiptLineView[];
@@ -82,6 +85,7 @@ export function shopfloorReceiptView(row: ShopfloorReceiptRow): ShopfloorReceipt
     shopfloorReceiptId: Number(row.shopfloor_receipt_id),
     shopfloorReceiptNo: row.shopfloor_receipt_no,
     goodsIssueId: Number(row.goods_issue_id),
+    goodsIssueNo: row.goods_issue.goods_issue_no,
     workOrderId: row.work_order_id === null ? null : Number(row.work_order_id),
     destinationLocationId: row.destination_location_id === null ? null : Number(row.destination_location_id),
     receivedAt: row.received_at.toISOString(),
@@ -90,7 +94,7 @@ export function shopfloorReceiptView(row: ShopfloorReceiptRow): ShopfloorReceipt
     versionNo: row.version_no,
     stockPosted: row.goods_issue.in_transit,
     cancelledAt: row.cancelled_at === null ? null : row.cancelled_at.toISOString(),
-    cancelledByName: row.cancelled_by_user?.user_name ?? null,
+    cancelledByName: row.cancelled_by_user?.user_name ?? row.cancelled_worker?.worker_name ?? null,
     cancelReason: row.cancel_reason,
     lines: row.shopfloor_receipt_line.map(shopfloorReceiptLineView),
   };
