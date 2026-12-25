@@ -75,8 +75,9 @@ const line = (over: Partial<TransferLineWriteInput> = {}): TransferLineWriteInpu
   ...over,
 });
 
-function fake(seed: { balances?: BalanceSeed[]; ledgerRows?: number } = {}) {
+function fake(seed: { balances?: BalanceSeed[]; ledgerRows?: number; otherPlant?: boolean } = {}) {
   let requested = 0;
+  const markedDaily: unknown[] = [];
   const models: Row = {
     warehouse: {
       findUniqueOrThrow: async () => ({
@@ -85,8 +86,12 @@ function fake(seed: { balances?: BalanceSeed[]; ledgerRows?: number } = {}) {
         plant: { legal_entity_id: LE },
       }),
       // 창고 유형을 못 찾으면 자재 ↔ 생산 이동이 아니다 — 반출 때 그대로 보낸다(`movesDaily`).
-      findMany: async () => [],
+      //    `otherPlant` 면 두 창고의 공장이 다르다 — 공장간 이동은 도착한 양만 하루 합산으로 나간다.
+      findMany: async () => (seed.otherPlant
+        ? [{ warehouse_type_code: 'MATERIAL', plant_id: PLANT }, { warehouse_type_code: 'MATERIAL', plant_id: PLANT + 1n }]
+        : []),
     },
+    stock_transfer: { update: async (args: unknown) => { markedDaily.push(args); } },
     inventory_transaction_line: {
       findMany: async () =>
         // `ledgerRows` 는 「원장이 이동 라인과 어긋난 상태」를 만드는 자리다(기본은 일치).
@@ -107,7 +112,7 @@ function fake(seed: { balances?: BalanceSeed[]; ledgerRows?: number } = {}) {
     },
   } as unknown as InventoryPostingService;
 
-  return { tx, posting, posted };
+  return { tx, posting, posted, markedDaily };
 }
 
 const input = (over: Partial<PostTransferIssueInput> = {}): PostTransferIssueInput => ({
@@ -179,6 +184,41 @@ describe('재고 이동 전기', () => {
     await postTransferIssue(tx, posting, input(), 1);
 
     expect(posted[0].lines[0].from).toMatchObject({ inventoryStatusCode: 'ON_HOLD' });
+  });
+
+  it('공장간 이동 반출은 하루 합산으로 표시하고 반출 때는 ERP 로 보내지 않는다 — 반송은 표시도 하지 않는다', async () => {
+    const balances = [balance(), balance({ warehouseId: TO_WH, locationId: TO_LOC })];
+    const sent = fake({ balances, otherPlant: true });
+    const returned = fake({ balances, otherPlant: true });
+
+    await postTransferIssue(sent.tx, sent.posting, input(), 1);
+    await postTransferIssue(returned.tx, returned.posting, input({ interPlantReturn: true }), 1);
+
+    // 보통의 공장간 이동 — 도착한 양이 하루 합산으로 나간다.
+    expect(sent.markedDaily).toEqual([{ where: { stock_transfer_id: TRANSFER_ID }, data: { erp_move_daily: true } }]);
+    expect(sent.posted[0].erpMove).toBe(false);
+    // 반송 — 하루 합산이 줍는 표시(`erp_move_daily`)가 없어야 도착한 양도 나가지 않는다.
+    expect(returned.markedDaily).toEqual([]);
+    expect(returned.posted[0].erpMove).toBe(false);
+  });
+
+  it('반송 도착은 불량 · 보류 재고로 세우고 ERP 로 보내지 않는다', async () => {
+    // 받는 공장 일반 창고에서 「정상 · 가용」 잔액으로 나간 불합격 자재다.
+    const normal = origin({ qualityStatusCode: 'NORMAL', restoredInventoryStatusCode: 'AVAILABLE' });
+    const { tx, posting, posted } = fake({
+      balances: [balance({ warehouseId: TO_WH, locationId: TO_LOC, quality_status_code: 'NORMAL', inventory_status_code: 'IN_TRANSIT' })],
+    });
+
+    await postTransferArrive(tx, posting, arriveInput({ interPlantReturn: true, lines: [arriveLine({ origin: normal })] }), 1);
+
+    expect(posted[0].lines[0].from).toEqual({
+      warehouseId: Number(TO_WH), locationId: Number(TO_LOC), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'IN_TRANSIT',
+    });
+    // ⭐ 그대로 옮기면 보낸 공장 불량창고에 쓸 수 있는 재고가 선다.
+    expect(posted[0].lines[0].to).toEqual({
+      warehouseId: Number(TO_WH), locationId: Number(ACTUAL_LOC), qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD',
+    });
+    expect(posted[0].erpMove).toBe(false);
   });
 
   it('⭐ 도착 끝점 — from 은 반출 원장 라인의 to_* 복제고 to 의 inventory_status_code 는 반출 라인의 from_inventory_status_code 다', async () => {
