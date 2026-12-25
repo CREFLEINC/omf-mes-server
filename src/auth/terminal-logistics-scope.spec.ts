@@ -66,8 +66,26 @@ describe('terminal logistics scope', () => {
     await expect(call({ ...pop, warehouseId: null })).rejects.toBeDefined();
     await expect(call(pop)).rejects.toBeDefined();
     await expect(call(mobile)).resolves.toBeUndefined();
-    // 상세 · 집기는 POP 에 열지 않았다.
-    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), 'GET /logistics/picking-orders/{pickingOrderId}', { ...pop, warehouseId: 4n })).rejects.toBeDefined();
+  });
+
+  it('피킹 상세는 창고 POP 이 자기 창고에서 나가는 지시서만 읽는다 — 집기 · 완료는 POP 에 열지 않았다(P-06-05 · 사용자 결정 2026-12-25)', async () => {
+    const key = 'GET /logistics/picking-orders/{pickingOrderId}';
+    const own = { ...pop, warehouseId: 4n };
+    const db = prisma();
+    await expect(assertTerminalLogisticsScope(db, request({ pickingOrderId: '12' }), key, own)).resolves.toBeUndefined();
+    expect((db.picking_order.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ picking_order_id: 12n, warehouse_id: 4n, warehouse: { plant_id: 3n } });
+    // 다른 창고 · 다른 공장 지시서는 질의가 비어 막힌다.
+    const none = prisma({ picking_order: { findFirst: jest.fn().mockResolvedValue(null) } });
+    await expect(assertTerminalLogisticsScope(none, request({ pickingOrderId: '12' }), key, own)).rejects.toBeDefined();
+    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), key, { ...pop, warehouseId: null })).rejects.toBeDefined();
+    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), key, pop)).rejects.toBeDefined();
+    // PDA 는 지금처럼 공장만 본다 — 창고 조건이 없다.
+    const pda = prisma();
+    await expect(assertTerminalLogisticsScope(pda, request({ pickingOrderId: '12' }), key, { ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
+    expect((pda.picking_order.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ picking_order_id: 12n, warehouse: { plant_id: 3n } });
+    for (const write of ['POST /logistics/picking-orders/{pickingOrderId}:complete', 'GET /logistics/picking-orders/{pickingOrderId}/completion-preview']) {
+      await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), write, own)).rejects.toBeDefined();
+    }
   });
 
   it.each([

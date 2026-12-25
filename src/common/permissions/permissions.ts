@@ -186,6 +186,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'P-06-03', name: '직접 등록 LOT 라벨 발행', groupCode: '06' },
   // 설계 밖 POP 화면 — 라벨 발행 이력(사용자 결정 2026-12-09). 단말 공장의 라벨 발행 기록을 기간으로 읽는다.
   { code: 'P-06-04', name: '라벨 발행 이력', groupCode: '06' },
+  // 설계 밖 POP 화면 — 출고 요청(사용자 결정 2026-12-25). 창고 POP 이 그 창고의 피킹 지시를 읽기만 한다.
+  { code: 'P-06-05', name: '출고 요청', groupCode: '06' },
   { code: 'W-06-01', name: 'Routing(공정) 등록·관리', groupCode: '06' },
   { code: 'W-06-02', name: '검사기준 등록 (IQC/PQC/OQC) — **검사정책 포함**', groupCode: '06' },
   { code: 'W-06-03', name: '불량·원인코드 2계층 마스터', groupCode: '06' },

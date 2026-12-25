@@ -93,6 +93,18 @@ describe('단말 작업 수 (e2e)', () => {
       .set('Authorization', `Bearer ${tokens.P0}`).expect(401);
   });
 
+  it('P-06-05 창고 POP P1 은 자기 창고(A)의 피킹 지시 상세만 읽는다 — 창고 B 지시서와 창고 없는 POP 은 401 이고 PDA M3 는 둘 다 읽는다', async () => {
+    const all = await list('M3', '/api/logistics/picking-orders', { statusCode: 'REGISTERED', size: 100 });
+    const of = (warehouseId: bigint) => all.items.find((p: { warehouseId: number }) => p.warehouseId === Number(warehouseId)).pickingOrderId;
+    const detail = (key: string, pickingOrderId: number) => request(app.getHttpServer())
+      .get(`/api/logistics/picking-orders/${pickingOrderId}`).set('Authorization', `Bearer ${tokens[key]}`);
+    const own = await detail('P1', of(ids.whA)).expect(200);
+    expect(own.body.pickingOrder.warehouseId).toBe(Number(ids.whA));
+    await detail('P1', of(ids.whB)).expect(401);
+    await detail('P0', of(ids.whA)).expect(401);
+    await detail('M3', of(ids.whB)).expect(200);
+  });
+
   it('US3-8 FR-016 창고 없는 단말 M3 는 공장 전체 수다', async () => {
     const counts = await countsOf('M3');
     const pending = await total('M3', '/api/logistics/putaway-pending-lots', { size: 100 });

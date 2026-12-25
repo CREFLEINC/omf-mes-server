@@ -44,4 +44,5 @@ export const SCREEN_NAME_VI: Readonly<Record<string, string>> = {
   'P-05-02': 'Nhập kết quả dừng máy',
   'P-06-03': 'Nhãn LOT đăng ký trực tiếp',
   'P-06-04': 'Lịch sử phát hành nhãn',
+  'P-06-05': 'Yêu cầu xuất kho',
 };
