@@ -14,6 +14,7 @@ import {
   IssuedMaterialLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, terminalAuth, sessionAuth,
 } from './inbound-lot-fixture';
 import { createItemInspectionPlan } from './item-inspection-plan-fixture';
+import { ensureSystemProcess } from './system-process';
 
 const TZ = 'Asia/Ho_Chi_Minh';
 type Body = Record<string, unknown>;
@@ -161,6 +162,20 @@ export class IqcFailFixture {
     const arrived = await this.arrive((sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId);
     const [request] = (arrived.body as { inspectionRequests: { inspectionRequestId: number }[] }).inspectionRequests;
     return { inbound, arrival: { requestId: request.inspectionRequestId, lots } };
+  }
+
+  /** IQC 불량 기록의 준비물 — 상세 불량 코드 하나와 두 공장의 IQC 공정(불량 기록의 발생 · 검출 공정이 검사 의뢰 공장의 IQC 공정이다). */
+  async defectCode(): Promise<bigint> {
+    if (this.ids.defectCode === undefined) {
+      const { prisma, prefix } = this;
+      const group = await prisma.defect_code.create({ data: { defect_code: `${prefix}-DEFG`, defect_name: `${prefix} 불량 대분류` } });
+      this.ids.defectCode = (await prisma.defect_code.create({
+        data: { defect_code: `${prefix}-DEF`, defect_name: `${prefix} 불량`, parent_defect_code_id: group.defect_code_id },
+      })).defect_code_id;
+      await ensureSystemProcess(prisma, this.ids.plant, 'IQC');
+      await ensureSystemProcess(prisma, (await this.otherPlant()).plantId, 'IQC');
+    }
+    return this.ids.defectCode;
   }
 
   /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
@@ -362,6 +377,8 @@ export class IqcFailFixture {
       `DELETE FROM logistics.goods_receipt_line WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt WHERE plant_id IN (${plants})`,
       `DELETE FROM quality.defect_record WHERE inspection_result_id IN (${results})`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEF'`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEFG'`,
       `DELETE FROM quality.concession WHERE nonconformance_id IN (${ncs})`,
       `DELETE FROM quality.disposition_decision WHERE nonconformance_id IN (${ncs})`,
       `DELETE FROM quality.nonconformance_lot WHERE nonconformance_id IN (${ncs})`,
@@ -402,6 +419,7 @@ export class IqcFailFixture {
       `DELETE FROM app.role WHERE role_code LIKE '${prefix}%'`,
       `DELETE FROM app.app_user WHERE login_id LIKE '${prefix}%'`,
       `DELETE FROM mdm.partner WHERE partner_code LIKE '${prefix}%'`,
+      `DELETE FROM mdm.process WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.item WHERE item_code LIKE '${prefix}%'`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${prefix}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${prefix}%'`,
