@@ -17,6 +17,14 @@ export const TRANSFER_PLANTS = {
   warehouse_stock_transfer_to_warehouse_idTowarehouse: { select: { plant_id: true } },
   // 공장간 반송이 도착해 보낸 공장에 선 「돌아온 불량」 부적합 — 반송 한 건에 하나다.
   returned_nonconformance: { select: { nonconformance_id: true, nonconformance_no: true }, take: 1 },
+  // 공장간 반송이면 그 반품 처분의 구분과, 이 반송의 교환품으로 다시 온 이동들.
+  return_decision: { select: { return_plan_code: true } },
+  replaced_by: { select: { replaced_qty: true } },
+  // 이 이동이 교환품으로 이어진 지난번 반송들.
+  replacement_of: {
+    select: { return_stock_transfer_id: true, replaced_qty: true, linked_automatically: true, return_stock_transfer: { select: { stock_transfer_no: true } } },
+    orderBy: { stock_transfer_replacement_id: 'asc' },
+  },
 } as const;
 export type StockTransferPlantsRow = Prisma.stock_transferGetPayload<{ include: typeof TRANSFER_PLANTS }>;
 
@@ -44,7 +52,15 @@ export interface StockTransferView {
   /** 반송이 도착해 보낸 공장에 선 부적합 — 도착 전이거나 반송이 아니면 null. */
   returnNonconformanceId: number | null;
   returnNonconformanceNo: string | null;
+  /** 공장간 반송의 반품 처분 구분 — 반송이 아니거나 구분을 안 적었으면 null. */
+  returnPlanCode: string | null;
+  /** 공장간 반송만 — 이 반송의 교환품으로 다시 들어온 수량. */
+  replacedQty: number;
+  /** 이 이동이 「지난번 반송의 교환품」으로 이어진 반송들. */
+  replacements: { returnStockTransferId: number; returnStockTransferNo: string; qty: number; auto: boolean }[];
 }
+
+type TransferRelations = Partial<Pick<StockTransferPlantsRow, 'returned_nonconformance' | 'return_decision' | 'replaced_by' | 'replacement_of'>>;
 
 export interface StockTransferLineView {
   stockTransferLineId: number;
@@ -67,10 +83,8 @@ export interface StockTransferDetail {
   inspectionRequests?: { inspectionRequestId: number; inspectionRequestNo: string; itemId: number; lotCount: number }[];
 }
 
-/** `returned_nonconformance` 를 함께 읽지 않은 행(위치 이동 등 반송이 아닌 전표)은 그 두 칸이 null 이다. */
-export function stockTransferView(
-  row: StockTransferRow & { returned_nonconformance?: { nonconformance_id: bigint; nonconformance_no: string }[] }, interPlant: boolean,
-): StockTransferView {
+/** 반송 · 교환품 관계를 함께 읽지 않은 행(위치 이동)은 그 칸들이 비어 있다. */
+export function stockTransferView(row: StockTransferRow & TransferRelations, interPlant: boolean): StockTransferView {
   const returned = row.returned_nonconformance?.[0];
   return {
     stockTransferId: Number(row.stock_transfer_id),
@@ -89,6 +103,12 @@ export function stockTransferView(
     returnDecisionId: row.return_decision_id === null ? null : Number(row.return_decision_id),
     returnNonconformanceId: returned === undefined ? null : Number(returned.nonconformance_id),
     returnNonconformanceNo: returned?.nonconformance_no ?? null,
+    returnPlanCode: row.return_decision?.return_plan_code ?? null,
+    replacedQty: Number(Prisma.Decimal.sum(0, ...(row.replaced_by ?? []).map((link) => link.replaced_qty))),
+    replacements: (row.replacement_of ?? []).map((link) => ({
+      returnStockTransferId: Number(link.return_stock_transfer_id), returnStockTransferNo: link.return_stock_transfer.stock_transfer_no,
+      qty: Number(link.replaced_qty), auto: link.linked_automatically,
+    })),
   };
 }
 
