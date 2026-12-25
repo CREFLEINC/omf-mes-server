@@ -27,6 +27,8 @@ export interface RejectedInbound {
   nonconformanceId: bigint;
   supplierId: bigint;
   orderLineId: bigint;
+  /** 이 입하를 받으려고 만든 발주 줄(발주일 순). */
+  orderLineIds: bigint[];
 }
 
 /**
@@ -221,22 +223,54 @@ export class IqcFailFixture {
   }
 
   /** 입하 마감까지 — 발주 한 줄(수량 = LOT 수 × 10)에 묶인 입하 LOT 과 그 IQC 요청. */
-  async closedInbound(lotCount: number): Promise<Omit<RejectedInbound, 'nonconformanceId'>> {
+  /**
+   * 입하 마감까지 한 입하 LOT. `from.supplierId` 를 주면 그 공급사로 다시 받는다(교환품) — 발주는 새로 만들지 않는다.
+   * `from.orders` 는 발주마다 수량이고(발주일 순) 비우면 받은 만큼 한 건이다.
+   */
+  async closedInbound(lotCount: number, from: { supplierId?: bigint; orders?: readonly number[] } = {}): Promise<Omit<RejectedInbound, 'nonconformanceId'>> {
     const { prisma, prefix, ids } = this;
     this.seq += 1;
-    const supplierId = (await prisma.partner.create({ data: { partner_code: `${prefix}-S${String(this.seq)}`, partner_name: `${prefix} 공급사 ${String(this.seq)}`, erp_partner_code: `E${String(this.seq)}` } })).partner_id;
-    const order = await prisma.purchase_order.create({
-      data: { purchase_order_no: `${prefix}-PO-${String(this.seq)}`, erp_purchase_order_no: `${prefix}-ERP-${String(this.seq)}`, supplier_id: supplierId,
-        business_unit_id: ids.unit, plant_id: ids.plant, order_date: new Date('2026-11-01T00:00:00.000Z'), status_code: 'CONFIRMED',
-        erp_purchase_group_code: 'P01', erp_io_type_code: 'DGR' },
-    });
-    const line = await prisma.purchase_order_line.create({
-      data: { purchase_order_id: order.purchase_order_id, line_no: 1, item_id: ids.item, uom_id: ids.ea, ordered_qty: lotCount * 10, tolerance_over_qty: 0, erp_storage_location_code: 'S240' },
-    });
+    const supplierId = from.supplierId
+      ?? (await prisma.partner.create({ data: { partner_code: `${prefix}-S${String(this.seq)}`, partner_name: `${prefix} 공급사 ${String(this.seq)}`, erp_partner_code: `E${String(this.seq)}` } })).partner_id;
+    const orderLineIds: bigint[] = [];
+    for (const [index, orderedQty] of (from.orders ?? (from.supplierId === undefined ? [lotCount * 10] : [])).entries()) {
+      const tail = index === 0 ? '' : `-${String(index + 1)}`;
+      const order = await prisma.purchase_order.create({
+        data: { purchase_order_no: `${prefix}-PO-${String(this.seq)}${tail}`, erp_purchase_order_no: `${prefix}-ERP-${String(this.seq)}${tail}`, supplier_id: supplierId,
+          business_unit_id: ids.unit, plant_id: ids.plant, order_date: new Date(Date.UTC(2026, 10, 1 + index)), status_code: 'CONFIRMED',
+          erp_purchase_group_code: 'P01', erp_io_type_code: 'DGR' },
+      });
+      const line = await prisma.purchase_order_line.create({
+        data: { purchase_order_id: order.purchase_order_id, line_no: 1, item_id: ids.item, uom_id: ids.ea, ordered_qty: orderedQty, tolerance_over_qty: 0, erp_storage_location_code: 'S240' },
+      });
+      orderLineIds.push(line.purchase_order_line_id);
+    }
     const { inboundLot, lots } = await issueAndReceive(this.inbound, { plantId: Number(ids.plant), supplierId: Number(supplierId), itemId: Number(ids.item), lotQty: 10, lotCount });
     const closed = await closeInboundLotFixture(this.inbound, inboundLot.inboundLotId);
     if (closed.iqcRequestId === null) throw new Error('입하 마감이 IQC 요청을 세우지 않았다');
-    return { requestId: closed.iqcRequestId, inboundLotId: inboundLot.inboundLotId, lots, supplierId, orderLineId: line.purchase_order_line_id };
+    return { requestId: closed.iqcRequestId, inboundLotId: inboundLot.inboundLotId, lots, supplierId, orderLineId: orderLineIds[0] ?? 0n, orderLineIds };
+  }
+
+  /** 불합격한 입하 LOT 의 LOT 을 모두 불량창고에 넣는다 — 반품 출고는 불량창고에서 낸다. */
+  async rejectedInDefectWarehouse(lotCount: number, from: { orders?: readonly number[] } = {}): Promise<RejectedInbound> {
+    const inbound = await this.closedInbound(lotCount, from);
+    await this.judge(inbound, 'REJECTED');
+    const nc = await this.prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId), status_code: 'PENDING_DECISION' } });
+    for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.defectLocation);
+    return { ...inbound, nonconformanceId: nc.nonconformance_id };
+  }
+
+  /** 발주 줄의 받은 수량. */
+  async poReceived(orderLineIds: readonly bigint[]): Promise<number[]> {
+    const rows = await this.prisma.purchase_order_line.findMany({ where: { purchase_order_line_id: { in: [...orderLineIds] } } });
+    return orderLineIds.map((id) => rows.find((row) => row.purchase_order_line_id === id)?.received_qty.toNumber() ?? NaN);
+  }
+
+  /** 입고 마감 화면(W-01-16)의 P/O 배정 수정 — 배정 전체를 갈아 끼운다. */
+  async allocate(inboundLotId: number, allocations: readonly (readonly [bigint, number])[], status = 200): Promise<request.Response> {
+    const row = await this.prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
+    return this.session(this.http.put(`/api/logistics/inbound-lots/${String(inboundLotId)}/po-allocations`))
+      .send({ versionNo: row.version_no, allocations: allocations.map(([purchaseOrderLineId, qty]) => ({ purchaseOrderLineId: Number(purchaseOrderLineId), qty })) }).expect(status);
   }
 
   /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. `again` 이면 앞 결과를 덮는 재검사다(재작업 뒤). */
@@ -346,10 +380,10 @@ export class IqcFailFixture {
     return (await this.http.get(`/api/logistics/inbound-lots/${String(inboundLotId)}`).set('Cookie', this.cookie).expect(200)).body as Body;
   }
 
-  async finalize(inboundLotId: number, status = 200): Promise<request.Response> {
+  async finalize(inboundLotId: number, status = 200, acknowledgeUnallocated = true): Promise<request.Response> {
     const row = await this.prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
     return this.session(this.http.post(`/api/logistics/inbound-lots/${String(inboundLotId)}:finalize`))
-      .send({ versionNo: row.version_no, acknowledgeUnallocated: true }).expect(status);
+      .send({ versionNo: row.version_no, acknowledgeUnallocated }).expect(status);
   }
 
   /** LOT 재고 — [창고, 품질 상태, 수량] (0 은 뺀다). */
@@ -397,6 +431,8 @@ export class IqcFailFixture {
       `UPDATE quality.nonconformance SET return_stock_transfer_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM logistics.stock_transfer_line WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer WHERE stock_transfer_id IN (${transfers})`,
+      `DELETE FROM logistics.supplier_return_po_release WHERE goods_issue_id IN (${issues})`,
+      `DELETE FROM logistics.inbound_lot_replacement WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM logistics.goods_issue WHERE goods_issue_id IN (${issues})`,
       `DELETE FROM inventory.inventory_balance WHERE lot_id IN (${lots})`,

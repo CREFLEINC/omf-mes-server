@@ -30,12 +30,7 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
     await app.close();
   });
 
-  /** 불합격 LOT 을 모두 불량창고에 넣는다. */
-  async function inDefectWarehouse(lotCount: number): Promise<RejectedInbound> {
-    const rejected = await fx.rejected(lotCount);
-    for (const lot of rejected.lots) await fx.putaway(lot.lotId, fx.ids.defectLocation);
-    return rejected;
-  }
+  const inDefectWarehouse = (lotCount: number, orders?: readonly number[]) => fx.rejectedInDefectWarehouse(lotCount, { orders });
   /** 반품 처분 — `plan` 을 비우면 구분을 적지 않는다. */
   async function returnDecision(rejected: RejectedInbound, plan?: string): Promise<number> {
     const decided = await fx.decide(rejected.nonconformanceId, 'RETURN', rejected.lots.length * 10, 201, plan === undefined ? {} : { returnPlanCode: plan });
@@ -76,6 +71,98 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       expect(sendBack.body.errors).toEqual([expect.objectContaining({ field: 'returnPlanCode', message: '공장간 반송에는 반품 구분을 적지 않습니다.' })]);
 
       expect(await prisma.disposition_decision.count({ where: { nonconformance_id: { in: [rejected.nonconformanceId, arrived.nonconformance_id] } } })).toBe(0);
+    });
+  });
+
+  describe('반품하면 P/O 받은 수량을 되돌린다', () => {
+    const allocationsOf = async (inboundLotId: number) =>
+      ((await fx.inboundLotDetail(inboundLotId)).poAllocations as { purchaseOrderLineId: number; qty: number }[]).map((row) => [BigInt(row.purchaseOrderLineId), row.qty]);
+    const releasesOf = async (response: { body: unknown }) => {
+      const goodsIssueId = BigInt((response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId);
+      const rows = await prisma.supplier_return_po_release.findMany({ where: { goods_issue_id: goodsIssueId }, orderBy: { supplier_return_po_release_id: 'asc' } });
+      return rows.map((row) => [row.purchase_order_line_id, row.released_qty.toNumber()]);
+    };
+
+    it('⭐ 불합격분을 반품하면 P/O 받은 수량이 반품한 만큼 줄어든다 — 나눠 내면 낸 만큼씩', async () => {
+      const rejected = await inDefectWarehouse(2);
+      const [order] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected, 'EXCHANGE');
+      expect(await fx.poReceived([order])).toEqual([20]);
+      const before = await fx.inboundLotDetail(rejected.inboundLotId);
+
+      const first = await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+      expect(await fx.poReceived([order])).toEqual([10]);
+      expect(await releasesOf(first)).toEqual([[order, 10]]);
+      const after = await fx.inboundLotDetail(rejected.inboundLotId);
+      // 반품해 나간 수량은 「P/O 없음」이 아니다. 배정이 바뀌어 판 번호가 오른다.
+      expect(after).toMatchObject({ receivedQty: 20, returnedQty: 10, unallocatedQty: 0, versionNo: (before.versionNo as number) + 1 });
+      expect(await allocationsOf(rejected.inboundLotId)).toEqual([[order, 10]]);
+
+      await fx.supplierReturn(rejected, [[rejected.lots[1], 4]], { decisionId });
+      expect(await fx.poReceived([order])).toEqual([6]);
+      expect(await prisma.inbound_lot_event.count({ where: { inbound_lot_id: BigInt(rejected.inboundLotId), event_type_code: 'RETURN_RELEASED' } })).toBe(2);
+    });
+
+    it('P/O 가 둘이면 최근 발주부터 줄인다', async () => {
+      const rejected = await inDefectWarehouse(2, [10, 10]);
+      const [older, newer] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected);
+      expect(await fx.poReceived([older, newer])).toEqual([10, 10]);
+
+      const issued = await fx.supplierReturn(rejected, [[rejected.lots[0], 6]], { decisionId });
+      expect(await fx.poReceived([older, newer])).toEqual([10, 4]);
+
+      const rest = await fx.supplierReturn(rejected, [[rejected.lots[0], 4], [rejected.lots[1], 3]], { decisionId });
+      expect(await fx.poReceived([older, newer])).toEqual([7, 0]);
+      expect([await releasesOf(issued), await releasesOf(rest)]).toEqual([[[newer, 6]], [[newer, 4], [older, 3]]]);
+      expect(await allocationsOf(rejected.inboundLotId)).toEqual([[older, 7]]);
+    });
+
+    it('처음부터 P/O 없음이던 몫이 나가면 줄이지 않는다', async () => {
+      // 20 을 받았는데 발주는 10 — 10 은 「P/O 없음」이다.
+      const rejected = await inDefectWarehouse(2, [10]);
+      const [order] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected);
+      expect((await fx.inboundLotDetail(rejected.inboundLotId)).unallocatedQty).toBe(10);
+
+      const first = await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+      expect([await fx.poReceived([order]), await releasesOf(first)]).toEqual([[10], []]);
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ returnedQty: 10, unallocatedQty: 0 });
+
+      await fx.supplierReturn(rejected, [[rejected.lots[1], 10]], { decisionId });
+      expect(await fx.poReceived([order])).toEqual([0]);
+    });
+
+    it('이전 데이터 입하 LOT 의 반품은 P/O 를 줄이지 않는다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const decisionId = await returnDecision(rejected);
+      // 입고마다 ERP 로 보내던 때의 입하 LOT — 입고 마감 화면이 배정을 고치지 않는 자료다.
+      await prisma.inbound_lot.update({ where: { inbound_lot_id: BigInt(rejected.inboundLotId) }, data: { erp_send_mode_code: 'PER_RECEIPT' } });
+
+      await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([10]);
+      expect(await fx.inboundLotDetail(rejected.inboundLotId)).toMatchObject({ returnedQty: 0, unallocatedQty: 0 });
+    });
+
+    it('배정 수정으로 반품해 나간 수량을 다시 P/O 에 올리지 못한다', async () => {
+      const rejected = await inDefectWarehouse(2);
+      const [order] = rejected.orderLineIds;
+      const decisionId = await returnDecision(rejected);
+      await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+
+      const refused = await fx.allocate(rejected.inboundLotId, [[order, 20]], 400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'allocations', message: '배정 합(20)이 입하 수량(20)에서 반품한 수량(10)을 뺀 값을 넘습니다.' })]);
+      await fx.allocate(rejected.inboundLotId, [[order, 10]]);
+      expect(await fx.poReceived([order])).toEqual([10]);
+    });
+
+    it('다 반품한 입하 LOT 은 P/O 없음 확인 없이 최종 마감된다', async () => {
+      const rejected = await inDefectWarehouse(1);
+      const decisionId = await returnDecision(rejected);
+      await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+
+      await fx.finalize(rejected.inboundLotId, 200, false);
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
     });
   });
 });

@@ -225,6 +225,7 @@ describe('공장간 반송 (e2e)', () => {
       expect(await fx.stockOf(lot.lotId)).toEqual([]);
       // 입고 마감(구매입고 송신)이 끝난 자재다 — ERP 가 받은 것으로 아는 수량을 MES 만 되돌리지 않는다.
       expect(await receivedQty()).toBe(before);
+      expect(await fx.inboundLotDetail(inbound.inboundLotId)).toMatchObject({ returnedQty: 0, unallocatedQty: 0 });
       expect(await fx.erpRowsSince(mark)).toEqual([]);
     });
 

@@ -4,6 +4,7 @@ import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
 import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
+import { returnedQtyByInboundLot } from './inbound-lot-return';
 
 /** 계약 `InboundLotIqcSummary`. */
 export interface InboundLotIqcView {
@@ -53,6 +54,8 @@ export interface InboundLotView {
   goodsReceivedQty: number;
   poAllocations: InboundLotPoAllocationView[];
   unallocatedQty: number;
+  /** 반품 처분으로 공급사에 돌려보낸 수량 — ERP 구매입고로 가지 않아 배정에서 뺀다. */
+  returnedQty: number;
   /** 같은 공장·공급사·품목·단위의 열린 발주 남은 한도 합(omf-all-around#494 S-3) — PDA 가 받은 양과 견줘 발주 초과를 보인다. */
   openPoQty: number;
   iqc: InboundLotIqcView | null;
@@ -152,8 +155,10 @@ export async function loadInboundLotViews(
   const receivedOf = new Map(received.map((row) => [row.inbound_lot_id, Number(row.qty)]));
   const iqcOf = new Map(requests.map((row) => [row.inbound_lot_id, row]));
   const firstOf = new Map(firsts.map((row) => [row.inbound_lot_id, row._min.occurred_at]));
+  const returnedOf = await returnedQtyByInboundLot(db, ids);
   return rows.map((row) => {
     const line = row.inbound_receipt_line;
+    const returned = returnedOf.get(row.inbound_lot_id) ?? ZERO;
     const allocated = line.inbound_receipt_po_allocation.reduce((sum, allocation) => sum.plus(allocation.allocated_qty), ZERO);
     const iqc = iqcOf.get(row.inbound_lot_id);
     const reopen = reopenStates.get(row.inbound_lot_id);
@@ -169,7 +174,9 @@ export async function loadInboundLotViews(
       receivedQty: Number(line.received_qty),
       goodsReceivedQty: receivedOf.get(row.inbound_lot_id) ?? 0,
       poAllocations: line.inbound_receipt_po_allocation.map(allocationView).sort(byOrderAge),
-      unallocatedQty: Number(line.received_qty.minus(allocated)),
+      // 반품해 나간 수량은 「P/O 없음」이 아니다 — 배정할 수 있는데 안 한 수량만 남긴다.
+      unallocatedQty: Number(line.received_qty.minus(returned).minus(allocated)),
+      returnedQty: Number(returned),
       openPoQty: openPo.get(openPoKeyOf(keyOf(row))) ?? 0,
       iqc: iqc === undefined ? null : {
         requestId: Number(iqc.inspection_request_id), requestNo: iqc.inspection_request_no,

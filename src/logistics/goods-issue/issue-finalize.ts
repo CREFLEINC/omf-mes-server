@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { releaseAllocationForReturn } from '../inbound-lot/inbound-lot-return';
 import { followUpIssue } from './issue-followup';
 import { isInTransitIssue } from './issue-in-transit';
 import { assertPickingRemainder } from './issue-picking-remainder';
@@ -55,4 +56,9 @@ export async function finalizeIssue(
     lines,
     appUserId: context.appUserId,
   });
+  if (header.issueTypeCode === 'SUPPLIER_RETURN' && header.sourceDocumentTypeCode === 'DISPOSITION_DECISION') {
+    await releaseAllocationForReturn(tx, {
+      goodsIssueId: header.goodsIssueId, lotIds: lines.map((line) => BigInt(line.lotId)), appUserId: context.appUserId, at: input.occurredAt,
+    });
+  }
 }
