@@ -23725,7 +23725,8 @@
      "replacedQty",
      "returnPlanCode",
      "workOrderNo",
-     "bundled"
+     "bundled",
+     "versionNo"
     ],
     "description": "출고 전표. 일반 출고·공급사 반품·기타 출고가 경로를 나누지 않고 issueTypeCode 로 갈린다 — 경로를 나누면 같은 전표가 세 벌로 갈라지고 조회가 세 곳을 봐야 한다. 근거: M-01-08 · W-01-05 · W-01-06",
     "properties": {
@@ -23822,6 +23823,11 @@
       "x-no-example": true,
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS"
+     },
+     "versionNo": {
+      "x-source-column": "version_no",
+      "type": "integer",
+      "description": "출고의 버전 — 상세의 ETag 와 같은 값이다. 반출 확정(:scan-post) · 확정 전 반품 취소(:cancel-registered) 본문에 보낸다. 줄을 고치거나 승인을 올리면 오른다"
      },
      "reasonCode": {
       "x-source-column": "reason_code",
