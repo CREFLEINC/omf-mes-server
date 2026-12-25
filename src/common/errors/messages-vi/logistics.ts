@@ -100,6 +100,35 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이동 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng chuyển kho.',
   '도착 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng đến nơi.',
   '이미 도착 확정한 이동입니다.': 'Phiếu chuyển kho này đã được xác nhận đến nơi rồi.',
+
+  // 공장간 재고 이동(사용자 결정 2026-12-24) — LOT 을 통째로 보내고 통째로 받는다
+  '불량창고·재공창고의 재고는 다른 공장으로 보낼 수 없습니다.': 'Không chuyển được tồn kho của kho hàng lỗi hoặc kho bán thành phẩm sang nhà máy khác.',
+  '다른 공장의 불량창고·재공창고로는 보낼 수 없습니다.': 'Không chuyển được vào kho hàng lỗi hoặc kho bán thành phẩm của nhà máy khác.',
+  '같은 LOT 을 두 줄에 실었습니다. 다른 공장으로는 LOT 을 통째로 한 줄에 보냅니다.':
+    'Cùng một LOT đang nằm ở hai dòng. Khi chuyển sang nhà máy khác, hãy chuyển nguyên LOT trên một dòng.',
+  '보류된 LOT 은 다른 공장으로 보낼 수 없습니다.': 'LOT đang tạm giữ thì không chuyển sang nhà máy khác được.',
+  '정상 LOT 만 다른 공장으로 보낼 수 있습니다.': 'Chỉ chuyển được LOT bình thường sang nhà máy khác.',
+  '받는 공장에 같은 번호의 LOT 이 있습니다.': 'Nhà máy nhận đã có LOT cùng số.',
+  '받는 공장에 같은 번호의 LOT 이 있습니다. ({0})': 'Nhà máy nhận đã có LOT cùng số. ({0})',
+  '다른 공장으로는 LOT 을 통째로 보냅니다. 일부만 보내려면 먼저 LOT 을 나누세요.':
+    'Khi chuyển sang nhà máy khác phải chuyển nguyên LOT. Nếu chỉ chuyển một phần, hãy tách LOT trước.',
+  '집었거나 묶여 있는 재고는 다른 공장으로 보낼 수 없습니다.': 'Tồn kho đã lấy hàng hoặc đang bị giữ thì không chuyển sang nhà máy khác được.',
+  '다른 공장에서 온 LOT 은 전부 받거나 받지 않습니다.': 'LOT chuyển từ nhà máy khác chỉ được nhận toàn bộ hoặc không nhận.',
+  '이 기기에 지정된 창고의 자재만 다른 공장으로 보낼 수 있습니다.': 'Chỉ chuyển được vật tư thuộc kho đã gán cho máy này sang nhà máy khác.',
+  '불량으로 입고한 재고는 불량창고 · 재작업창고로만 옮길 수 있습니다. 다시 쓰려면 재고 재등록으로 처리하세요. ({0})':
+    'Tồn kho đã nhập kho là hàng lỗi chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. Nếu muốn dùng lại, hãy đăng ký lại tồn kho. ({0})',
+
+  // 수입검사 불합격 뒤 처리(사용자 결정 2026-12-25) — 공급사 반품 · 재작업 재등록
+  '반품 처분이 아닌 판정으로는 공급사 반품 출고를 할 수 없습니다.': 'Quyết định xử lý này không phải trả hàng nên không xuất trả nhà cung cấp được.',
+  '반품 처분은 공급사 반품 출고로만 내보냅니다.': 'Quyết định trả hàng chỉ được xuất bằng phiếu xuất trả nhà cung cấp.',
+  '이 반품 처분의 LOT 이 아닙니다.': 'LOT này không thuộc quyết định trả hàng này.',
+  '반품 처분 수량을 넘습니다(처분 {0} · 이미 낸 양 {1}).': 'Vượt số lượng của quyết định trả hàng (quyết định {0}, đã xuất {1}).',
+  '판정 대기 중인 부적합의 LOT 입니다. 먼저 부적합에서 반품 처분을 하세요.':
+    'LOT này thuộc mục không phù hợp đang chờ quyết định. Hãy ra quyết định trả hàng ở mục không phù hợp trước.',
+  '반품 처분이 있는 LOT 입니다. 그 처분으로 반품 출고하세요.': 'LOT này đã có quyết định trả hàng. Hãy xuất trả theo quyết định đó.',
+  '재작업한 LOT 은 재검사에 합격한 뒤에 재등록할 수 있습니다.': 'LOT đã sửa lại chỉ đăng ký lại được sau khi kiểm tra lại đạt.',
+  '정상 처분 · 적용된 특채 · 재검 합격한 재작업이 아닌 결정은 재등록할 수 없습니다.':
+    'Chỉ đăng ký lại được với quyết định bình thường, đặc cách đã áp dụng hoặc sửa lại đã kiểm tra lại đạt.',
   '이 이동 전표의 라인이 아닙니다.': 'Không phải dòng của phiếu chuyển kho này.',
   '같은 라인을 두 번 실었습니다.': 'Cùng một dòng được gửi hai lần.',
   '반출한 수량 이하만 받을 수 있습니다.': 'Không thể nhận nhiều hơn số lượng đã xuất đi.',
