@@ -23,6 +23,7 @@ import { workOrderProgressWithin } from '../work-order/work-order-progress-load'
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
 import { InProcessOutput, postInProcessStock } from './in-process-stock';
+import { assertOqcAcceptsResult, lotsNotHeldByOqc } from './oqc-lot-guard';
 import {
   ProductionResultCreate,
   ResultLotAllocation,
@@ -228,6 +229,7 @@ export class ProductionResultService {
     }
     const allocations = keepsSourceLot ? [] : await this.allocationsOf(tx, prepared);
     assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
+    await assertOqcAcceptsResult(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId)));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
       where: { work_order_id: BigInt(body.workOrderId) },
@@ -373,7 +375,7 @@ export class ProductionResultService {
         ? { changedBy: BigInt(input.appUserId) }
         : { changedWorkerId: input.workerId };
     // 다른 열린 보류(의심자재 등)가 있는 LOT 은 올리지 않는다 — IQC 확정과 같은 규율(#105 리뷰).
-    const free = await lotsFreeOfOpenHolds(tx, this.holds, input.lotIds);
+    const free = await lotsNotHeldByOqc(tx, await lotsFreeOfOpenHolds(tx, this.holds, input.lotIds));
     await this.qualities.moveWithin(
       tx,
       free,
