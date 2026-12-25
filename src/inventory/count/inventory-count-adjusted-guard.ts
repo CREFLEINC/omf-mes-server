@@ -89,7 +89,7 @@ export function guardAdjustedLines(
     const index = input.findIndex(
       (line) => line.inventoryCountLineId === Number(update.inventoryCountLineId));
     const sameQty = before.counted
-      && before.counted_qty.eq(update.data.counted_qty as Prisma.Decimal);
+      && before.counted_qty.eq(update.data.counted_qty);
     if (!sameQty) {
       errors.push(field(`lines.${index}.countedQty`, ERROR_CODE.STATE_LOCKED, qtyMessage(label)));
     } else if (before.variance_reason_code !== update.data.variance_reason_code) {

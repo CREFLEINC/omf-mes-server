@@ -44,6 +44,9 @@ describe('위치별 재고 실사 입력', () => {
         counted_worker_id: null,
       },
     });
+    // 센 줄은 줄마다 따로 쓰지 않고 한 문장으로 쓴다 — 한 위치가 수천 줄이면 왕복만으로 거래 제한을 넘는다(omf-mes-client#2815).
+    expect(mockOf(tx.$executeRaw).mock.calls.filter(([strings]) =>
+      (strings as TemplateStringsArray).join('?').includes('jsonb_to_recordset'))).toHaveLength(1);
     expect(mockOf(tx.inventory_count_line.update)).toHaveBeenCalledWith({
       where: { inventory_count_line_id: 101n },
       data: {
@@ -580,9 +583,10 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
   it('다시 센 줄만 서버 계수 시각(updated_at)을 DB 시계로 올린다 — 사유만 고친 줄은 올리지 않는다', async () => {
     const recounted = fixture({ hold101: 'POSTED', liveQty101: 8 });
     await recounted.service.replaceWithin(recounted.tx, 91, recount(9, 'COUNT_ERROR'), { appUserId: 71 });
-    const [strings, ids] = mockOf(recounted.tx.$executeRaw).mock.calls[0] as [TemplateStringsArray, bigint[]];
-    expect(strings.join('?')).toContain('SET updated_at = clock_timestamp()');
-    expect(ids).toContain(101n);
+    const stamped = (tx: { $executeRaw: unknown }): bigint[] => mockOf(tx.$executeRaw).mock.calls
+      .filter(([strings]) => (strings as TemplateStringsArray).join('?').includes('SET updated_at = clock_timestamp()'))
+      .flatMap(([, lineIds]) => lineIds as bigint[]);
+    expect(stamped(recounted.tx)).toContain(101n);
 
     const reasonOnly = fixture({ counted101: true });
     mockOf(reasonOnly.tx.code_value.findMany).mockResolvedValue([
@@ -593,8 +597,7 @@ describe('조정 상태별 다시 세기 (omf-all-around#451)', () => {
       line({ countedQty: 8, varianceReasonCode: 'MISPLACED', countedAt: NOW.toISOString() }),
     ]), { appUserId: 71 });
     expect(mockOf(reasonOnly.tx.inventory_count_line.update)).toHaveBeenCalled();
-    const stamped = mockOf(reasonOnly.tx.$executeRaw).mock.calls.flatMap(([, lineIds]) => lineIds as bigint[]);
-    expect(stamped).not.toContain(101n);
+    expect(stamped(reasonOnly.tx)).not.toContain(101n);
   });
 
   it('반영된 조정은 줄을 잡지 않는다 — 장부를 지금 재고로 다시 읽고 전표는 건드리지 않는다', async () => {
@@ -785,7 +788,26 @@ function fixture(options: {
             },
           ];
     }),
-    $executeRaw: jest.fn().mockResolvedValue(1),
+    // 센 줄은 한 문장(jsonb 묶음)으로 쓴다 — 단언이 「어느 줄에 무슨 값을 쓰는가」를 줄마다 보게 `update` 호출로 풀어 준다.
+    $executeRaw: jest.fn(async (strings: TemplateStringsArray, payload: unknown): Promise<number> => {
+      if (!strings.join('?').includes('jsonb_to_recordset')) return 1;
+      const rows = JSON.parse(payload as string) as (Record<string, string> & Record<'variance_reason_code' | 'counted_by' | 'counted_worker_id', string | null>)[];
+      for (const row of rows) {
+        await tx.inventory_count_line.update({
+          where: { inventory_count_line_id: BigInt(row.id) },
+          data: {
+            system_qty: new Prisma.Decimal(row.system_qty),
+            counted_qty: new Prisma.Decimal(row.counted_qty),
+            variance_reason_code: row.variance_reason_code,
+            counted_by: row.counted_by === null ? null : BigInt(row.counted_by),
+            counted_worker_id: row.counted_worker_id === null ? null : BigInt(row.counted_worker_id),
+            counted_at: new Date(row.counted_at),
+            counted: true,
+          },
+        });
+      }
+      return rows.length;
+    }),
     location: { findUnique: jest.fn().mockResolvedValue({ warehouse_id: 51n }) },
     worker: { findUnique: jest.fn().mockResolvedValue({ worker_id: 8n, app_user_id: 81n }),
       findFirst: jest.fn().mockResolvedValue({ worker_id: 8n }) },

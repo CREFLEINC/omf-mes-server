@@ -79,13 +79,18 @@ export async function assertTerminalInventoryScope(
     case 'GET /inventory/counts/{inventoryCountId}/lines':
       await Promise.all([ownCount(request.params.inventoryCountId), optional(ownLocation, query.locationId)]);
       break;
-    case 'PUT /inventory/counts/{inventoryCountId}/lines':
+    case 'PUT /inventory/counts/{inventoryCountId}/lines': {
+      // 위치를 나누지 않은 창고는 한 위치가 수천 줄이다 — 줄마다 묻지 않고 모아서 한 번씩 센다(omf-mes-client#2815).
+      const lines = array(body.lines).map(object);
       await Promise.all([
         ownCount(request.params.inventoryCountId),
-        ownLocation(body.locationId),
-        ...array(body.lines).flatMap((line) => [ownLocation(object(line).locationId), optional(ownLot, object(line).lotId)]),
+        assertAllOwned([body.locationId, ...lines.map((line) => line.locationId)], (ids) =>
+          prisma.location.count({ where: { location_id: { in: ids }, warehouse: { plant_id: plantId } } })),
+        assertAllOwned(lines.map((line) => line.lotId).filter(given), (ids) =>
+          prisma.lot.count({ where: { lot_id: { in: ids }, plant_id: plantId } })),
       ]);
       break;
+    }
     case 'POST /inventory/adjustments':
       if (body.reasonCode !== 'HOPPER_MEASUREMENT') throw denied();
       await Promise.all([
@@ -118,6 +123,17 @@ async function assertLot(prisma: PrismaService, value: unknown, plantId: bigint)
   if (id === null || !await prisma.lot.findFirst({ where: { lot_id: id, plant_id: plantId }, select: { lot_id: true } })) throw denied();
 }
 
+/** 값이 모두 이 공장 것인지 한 번에 센다. 하나라도 모양이 틀리거나 남의 것이면 전체를 거절한다. */
+async function assertAllOwned(values: unknown[], countOwned: (ids: bigint[]) => Promise<number>): Promise<void> {
+  const ids = new Set<bigint>();
+  for (const value of values) {
+    const id = positiveId(value);
+    if (id === null) throw denied();
+    ids.add(id);
+  }
+  if (ids.size > 0 && await countOwned([...ids]) !== ids.size) throw denied();
+}
+
 async function assertCount(prisma: PrismaService, value: unknown, plantId: bigint): Promise<void> {
   const id = positiveId(value);
   if (id === null || !await prisma.inventory_count.findFirst({ where: { inventory_count_id: id, warehouse: { plant_id: plantId } }, select: { inventory_count_id: true } })) throw denied();
@@ -129,8 +145,9 @@ async function assertActiveWorker(prisma: PrismaService, workerNo: string | unde
   return worker.worker_id;
 }
 
+function given(value: unknown): boolean { return value !== undefined && value !== null && value !== ''; }
 function optional(check: (value: unknown) => Promise<void>, value: unknown): Promise<void> {
-  return value === undefined || value === null || value === '' ? Promise.resolve() : check(value);
+  return given(value) ? check(value) : Promise.resolve();
 }
 function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
 function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }

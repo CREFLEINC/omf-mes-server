@@ -30,10 +30,13 @@ export async function assertCodeValues(
   );
   if (present.length === 0) return;
 
+  // 같은 값은 한 번만 묻는다 — 줄이 수천 개인 요청(실사 줄 저장)은 줄마다 같은 사유 코드를 싣는다. 줄 수만큼
+  // 조건을 이으면 질의 하나가 수 초를 쓴다(실측 5,000줄 5초).
+  const distinct = [...new Map(present.map((c) => [`${c.groupCode} ${c.value}`, c])).values()];
   const found = await prisma.code_value.findMany({
     where: {
       is_active: true,
-      OR: present.map((c) => ({ code: c.value, code_group: { group_code: c.groupCode } })),
+      OR: distinct.map((c) => ({ code: c.value, code_group: { group_code: c.groupCode } })),
     },
     select: { code: true, code_group: { select: { group_code: true } } },
   });

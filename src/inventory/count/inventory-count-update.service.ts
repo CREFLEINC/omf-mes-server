@@ -103,12 +103,7 @@ export class InventoryCountUpdateService {
         },
       });
     }
-    for (const update of updates) {
-      await tx.inventory_count_line.update({
-        where: { inventory_count_line_id: update.inventoryCountLineId },
-        data: update.data,
-      });
-    }
+    await writeCounted(tx, updates);
     await stampRecounted(tx, [
       ...prepared.omittedIds,
       ...updates.filter((update) => update.recounted).map((update) => update.inventoryCountLineId),
@@ -117,7 +112,7 @@ export class InventoryCountUpdateService {
     await realignDraftsToCount(tx, this.documentState, updates.flatMap((update) => {
       const hold = adjusted.drafts.get(update.inventoryCountLineId);
       if (hold === undefined) return [];
-      const variance = (update.data.counted_qty as Prisma.Decimal).minus(update.data.system_qty as Prisma.Decimal);
+      const variance = update.data.counted_qty.minus(update.data.system_qty);
       return [{ countLineId: update.inventoryCountLineId, inventoryAdjustmentId: hold.inventoryAdjustmentId, variance }];
     }));
     if (prepared.creates.length > 0) {
@@ -260,11 +255,22 @@ async function assertReferences(
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 
+/** 센 줄에 쓰는 값 — 고치는 줄과 새 줄이 같다. */
+export interface CountedLine {
+  system_qty: Prisma.Decimal;
+  counted_qty: Prisma.Decimal;
+  variance_reason_code: string | null;
+  counted_by: bigint | null;
+  counted_worker_id: bigint | null;
+  counted_at: Date;
+  counted: true;
+}
+
 export interface PreparedLines {
   omittedIds: bigint[];
   updates: {
     inventoryCountLineId: bigint;
-    data: Prisma.inventory_count_lineUpdateInput;
+    data: CountedLine;
     /** 수량 · 계수 시각이 바뀌었다(사유만 고친 쓰기가 아니다) — 서버 계수 시각(`updated_at`)을 올린다. */
     recounted: boolean;
   }[];
@@ -273,6 +279,36 @@ export interface PreparedLines {
     'inventory_count_id' | 'line_no'
   >[];
   codeChecks: { field: string; value: string; groupCode: string }[];
+}
+
+/**
+ * 센 줄을 한 문장으로 쓴다 — 위치를 나누지 않은 창고는 한 위치가 수천 줄이라, 줄마다 따로 쓰면 왕복만으로 거래
+ * 제한(5초)을 넘는다(omf-mes-client#2815 · 실측 3,000줄 5초).
+ */
+async function writeCounted(tx: Prisma.TransactionClient, updates: PreparedLines['updates']): Promise<void> {
+  if (updates.length === 0) return;
+  const rows = updates.map(({ inventoryCountLineId, data }) => ({
+    id: String(inventoryCountLineId),
+    system_qty: data.system_qty.toFixed(),
+    counted_qty: data.counted_qty.toFixed(),
+    variance_reason_code: data.variance_reason_code,
+    counted_by: data.counted_by === null ? null : String(data.counted_by),
+    counted_worker_id: data.counted_worker_id === null ? null : String(data.counted_worker_id),
+    counted_at: data.counted_at.toISOString(),
+  }));
+  await tx.$executeRaw`
+    UPDATE inventory.inventory_count_line c
+       SET system_qty = v.system_qty,
+           counted_qty = v.counted_qty,
+           variance_reason_code = v.variance_reason_code,
+           counted_by = v.counted_by,
+           counted_worker_id = v.counted_worker_id,
+           counted_at = v.counted_at,
+           counted = true
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+           AS v(id bigint, system_qty numeric, counted_qty numeric, variance_reason_code text,
+                counted_by bigint, counted_worker_id bigint, counted_at timestamptz)
+     WHERE c.inventory_count_line_id = v.id`;
 }
 
 /**
@@ -389,7 +425,7 @@ function prepareLines(
         groupCode: VARIANCE_REASON,
       });
     }
-    const data = {
+    const data: CountedLine = {
       system_qty: systemQty,
       counted_qty: countedQty,
       variance_reason_code: reason ?? null,

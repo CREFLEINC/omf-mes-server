@@ -14,7 +14,9 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = 'ICLG';
-const LOTS = 1500;
+const COUNTED_AT = '2026-12-25T02:59:00.000Z';
+/** 1mb 본문에 드는 크기 — 줄마다 DB 를 따로 다녀오면 거래 제한(5초)을 넘는다. */
+const LOTS = 5000;
 
 describe('재고 실사 — 줄이 많은 위치 (e2e)', () => {
   let app: INestApplication;
@@ -26,6 +28,7 @@ describe('재고 실사 — 줄이 많은 위치 (e2e)', () => {
   let locationId: number;
   let uomId: number;
   let itemId: number;
+  let otherPlantLotId: number;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -42,34 +45,28 @@ describe('재고 실사 — 줄이 많은 위치 (e2e)', () => {
     await app.close();
   });
 
+  it('다른 공장의 LOT 이 한 줄이라도 섞이면 401 이다', async () => {
+    const [line] = await countLines();
+    await save([counted(line, 10), { locationId, itemId, lotId: otherPlantLotId, countedQty: 1, uomId, countedAt: COUNTED_AT }]).expect(401);
+  });
+
   it(`PDA 가 ${LOTS}줄짜리 위치를 한 번에 저장한다`, async () => {
-    const lines = await prisma.inventory_count_line.findMany({
-      where: { inventory_count_id: countId },
-      orderBy: { line_no: 'asc' },
-    });
-    const response = await request(app.getHttpServer())
-      .put(`/api/inventory/counts/${countId}/lines`)
-      .set('Authorization', `Bearer ${pda}`)
-      .set('X-Worker-No', workerNo)
-      .set('Idempotency-Key', randomUUID())
-      .send({
-        locationId,
-        businessDate: '2026-12-25',
-        occurredAt: '2026-12-25T03:00:00.000Z',
-        lines: lines.map((line, index) => ({
-          inventoryCountLineId: Number(line.inventory_count_line_id),
-          locationId,
-          itemId,
-          lotId: Number(line.lot_id),
-          // 열 줄에 하나는 장부(10)와 다르게 센다.
-          countedQty: index % 10 === 0 ? 9 : 10,
-          uomId,
-          ...(index % 10 === 0 ? { varianceReasonCode: 'COUNT_ERROR' } : {}),
-          countedAt: '2026-12-25T02:59:00.000Z',
-        })),
-      })
-      .expect(200);
+    const lines = await countLines();
+    // 열 줄에 하나는 장부(10)와 다르게 센다.
+    const response = await save(lines.map((line, index) =>
+      (index % 10 === 0 ? { ...counted(line, 9), varianceReasonCode: 'COUNT_ERROR' } : counted(line, 10)))).expect(200);
     expect(response.body.page.total).toBe(LOTS);
+    expect(response.body.items.slice(0, 2)).toEqual([
+      expect.objectContaining({ countedQty: 9, varianceQty: -1, varianceReasonCode: 'COUNT_ERROR', countedBy: null, countedAt: COUNTED_AT, counted: true }),
+      expect.objectContaining({ countedQty: 10, varianceQty: 0, varianceReasonCode: null, countedBy: null, countedAt: COUNTED_AT, counted: true }),
+    ]);
+  }, 60_000);
+
+  it('모든 줄을 차이 사유와 함께 다시 세어도 한 번에 저장한다', async () => {
+    const lines = await countLines();
+    const response = await save(lines.map((line) =>
+      ({ ...counted(line, 8), varianceReasonCode: 'COUNT_ERROR', countedAt: '2026-12-25T03:10:00.000Z' }))).expect(200);
+    expect(response.body.items[1]).toMatchObject({ countedQty: 8, varianceQty: -2, varianceReasonCode: 'COUNT_ERROR', countedAt: '2026-12-25T03:10:00.000Z' });
   }, 60_000);
 
   it('PDA 가 실사 상세에서 전체 진행 건수를 읽는다', async () => {
@@ -78,13 +75,30 @@ describe('재고 실사 — 줄이 많은 위치 (e2e)', () => {
       plannedCount: LOTS,
       countedCount: LOTS,
       uncountedCount: 0,
-      varianceCount: LOTS / 10,
+      varianceCount: LOTS,
     });
   });
 
   it('다른 공장의 PDA 는 실사 상세를 읽지 못한다', async () => {
     await detail(otherPlantPda).expect(401);
   });
+
+  function countLines() {
+    return prisma.inventory_count_line.findMany({ where: { inventory_count_id: countId }, orderBy: { line_no: 'asc' } });
+  }
+
+  function counted(line: { inventory_count_line_id: bigint; lot_id: bigint | null }, countedQty: number) {
+    return { inventoryCountLineId: Number(line.inventory_count_line_id), locationId, itemId, lotId: Number(line.lot_id), countedQty, uomId, countedAt: COUNTED_AT };
+  }
+
+  function save(lines: object[]): request.Test {
+    return request(app.getHttpServer())
+      .put(`/api/inventory/counts/${countId}/lines`)
+      .set('Authorization', `Bearer ${pda}`)
+      .set('X-Worker-No', workerNo)
+      .set('Idempotency-Key', randomUUID())
+      .send({ locationId, businessDate: '2026-12-25', occurredAt: '2026-12-25T03:00:00.000Z', lines });
+  }
 
   function detail(token: string): request.Test {
     return request(app.getHttpServer())
@@ -125,6 +139,12 @@ describe('재고 실사 — 줄이 많은 위치 (e2e)', () => {
       })),
     });
     const lots = await prisma.lot.findMany({ where: { item_id: item.item_id }, orderBy: { lot_id: 'asc' }, select: { lot_id: true } });
+    otherPlantLotId = Number((await prisma.lot.create({
+      data: {
+        lot_no: `${PREFIX}-OTHER`, item_id: item.item_id, lot_type_code: 'MATERIAL', plant_id: otherPlant.plant_id,
+        initial_qty: 10, uom_id: uom.uom_id, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1, status_code: 'AVAILABLE',
+      },
+    })).lot_id);
     await prisma.inventory_balance.createMany({
       data: lots.map((lot) => ({
         legal_entity_id: entity.legal_entity_id, business_unit_id: unit.business_unit_id, plant_id: plant.plant_id,
