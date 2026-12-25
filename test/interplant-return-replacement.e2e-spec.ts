@@ -131,7 +131,7 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
     });
   });
 
-  describe('후보', () => {
+  describe('후보 · 표시 수정', () => {
     beforeEach(settleEarlierReturns);
 
     it('⭐ 후보에는 「반품만」 반송도 나오고, 남은 수량은 다른 이동에 이어진 만큼 준다', async () => {
@@ -160,6 +160,82 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
       expect(await fx.transferReplacementCandidates(onTheWay)).toEqual([]);
       expect(await fx.transferReplacementCandidates(exchanged)).toEqual([]);
       await fx.session(fx.http.get('/api/logistics/stock-transfers/999999999/replacement-candidates')).expect(404);
+    });
+
+    it('⭐ 자동 표시를 빼고 「반품만」 반송에 손으로 잇는다', async () => {
+      const one = await fx.returnDecided(1, 'EXCHANGE');
+      const two = await fx.returnDecided(1, 'RETURN_ONLY');
+      const exchanged = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const returnedOnly = transferIdOf(await fx.returnToSender(two.decisionId, two.arrival.lots));
+      const again = await resent(2);
+      expect(await linksOf(again)).toEqual([[exchanged, 10, true]]);
+      const version = async () => (await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(again) } })).version_no;
+      const before = await version();
+
+      // 수량이 그대로인 표시는 자동 그대로 두고, 새로 이은 것만 사람이 한 것으로 남는다.
+      const added = await fx.setTransferReplacements(again, [[exchanged, 10], [returnedOnly, 10]]);
+      expect(await linksOf(again)).toEqual([[exchanged, 10, true], [returnedOnly, 10, false]]);
+      expect((added.body.items as { returnStockTransferId: number; thisTransferQty: number }[]).filter((row) => [exchanged, returnedOnly].includes(row.returnStockTransferId))
+        .map((row) => row.thisTransferQty)).toEqual([10, 10]);
+
+      await fx.setTransferReplacements(again, [[returnedOnly, 10]]);
+      expect(await linksOf(again)).toEqual([[returnedOnly, 10, false]]);
+      await fx.setTransferReplacements(again, []);
+      expect(await linksOf(again)).toEqual([]);
+      // 표시는 이름표다 — 전표의 판 번호를 올리지 않는다.
+      expect(await version()).toBe(before);
+      // 빼 둔 교환 반송은 다음에 온 이동이 다시 잇는다.
+      expect(await linksOf(await resent(1))).toEqual([[exchanged, 10, true]]);
+    });
+
+    it('후보가 아니거나 수량이 넘으면 400 이고 표시는 그대로다', async () => {
+      const one = await fx.returnDecided(2, 'EXCHANGE');
+      const exchanged = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const again = await resent(1);
+      const other = await resent(1);
+      const errorsOf = async (replacements: readonly (readonly [number, number])[]) =>
+        ((await fx.setTransferReplacements(again, replacements, 400)).body.errors as { field: string; code: string }[]).map((error) => [error.field, error.code]);
+
+      // 반송이 아닌 전표 · 같은 반송 두 번.
+      expect(await errorsOf([[other, 5]])).toEqual([['replacements[0].returnStockTransferId', 'INVALID']]);
+      expect(await errorsOf([[exchanged, 5], [exchanged, 5]])).toEqual([['replacements[1].returnStockTransferId', 'INVALID']]);
+      // 0 이하 · 그 반송의 남은 수량(20 − 다른 이동 10 = 10) 초과.
+      expect(await errorsOf([[exchanged, 0]])).toEqual([['replacements[0].qty', 'RANGE']]);
+      expect(await errorsOf([[exchanged, 11]])).toEqual([['replacements[0].qty', 'RANGE']]);
+      expect(await linksOf(again)).toEqual([[exchanged, 10, true]]);
+    });
+
+    it('받은 수량을 넘겨 잇지 못한다', async () => {
+      const one = await fx.returnDecided(1, 'RETURN_ONLY');
+      const two = await fx.returnDecided(1, 'RETURN_ONLY');
+      const first = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const second = transferIdOf(await fx.returnToSender(two.decisionId, two.arrival.lots));
+      const again = await resent(1);
+
+      // 반송마다 남은 수량은 10 씩이지만 이 이동이 받은 것이 10 이다.
+      const refused = await fx.setTransferReplacements(again, [[first, 10], [second, 10]], 400);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'replacements', code: 'RANGE' })]);
+      expect(await linksOf(again)).toEqual([]);
+    });
+
+    it('도착 전의 이동 · 공장간 반송 · 같은 공장 안의 이동에는 표시를 붙이지 못한다', async () => {
+      const { returnTransferId } = await returned(1, 'RETURN_ONLY');
+      // 반송도 보낸 공장에 도착 확정까지 했다 — 그래도 반송 자신은 교환품이 될 수 없다.
+      await fx.arrive(returnTransferId);
+      const { stockTransferId: onTheWay } = await fx.sentToOtherPlant(1);
+      const inbound = await fx.closedInbound(1);
+      await fx.judge(inbound, 'ACCEPTED');
+      await fx.putaway(inbound.lots[0].lotId, fx.ids.normalLocation);
+      const withinId = transferIdOf(await fx.sendWithinPlant(inbound.lots));
+      await fx.arrive(withinId);
+
+      for (const id of [onTheWay, returnTransferId, withinId]) {
+        const refused = await fx.setTransferReplacements(id, [[returnTransferId, 10]], 400);
+        expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'stockTransferId', code: 'STATE_LOCKED' })]);
+      }
+      await fx.setTransferReplacements(999999999, [], 404);
+      expect(await prisma.stock_transfer_replacement.count({ where: { return_stock_transfer_id: BigInt(returnTransferId) } })).toBe(0);
     });
   });
 });

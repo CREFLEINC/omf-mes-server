@@ -137,9 +137,9 @@ describe('ContractRegistry', () => {
   // ERP 하루 묶음에 든 전표 GET /integration/messages/{integrationMessageId}/day-sources(사용자 결정 2026-12-25): 749.
   // 교환품 후보 GET /logistics/inbound-lots/{inboundLotId}/replacement-candidates(사용자 결정 2026-12-25): 750.
   // 교환품 표시 수정 PUT /logistics/inbound-lots/{inboundLotId}/replacements(사용자 결정 2026-12-25): 751.
-  // 공장간 교환품 후보(사용자 결정 2026-12-25): 752.
-  it('계약 7파일에서 오퍼레이션 752건을 적재한다', () => {
-    expect(registry.size).toBe(752);
+  // 공장간 교환품 후보 · 표시 수정(사용자 결정 2026-12-25): 753.
+  it('계약 7파일에서 오퍼레이션 753건을 적재한다', () => {
+    expect(registry.size).toBe(753);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
