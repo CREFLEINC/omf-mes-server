@@ -211,7 +211,8 @@ describe('계약 커버리지', () => {
     // 불합격 처리 이력 GET /quality/incoming-rejections(사용자 결정 2026-12-25): 753 → 754.
     // 불합격 처리 이력 상세 GET /quality/incoming-rejections/{nonconformanceId}(사용자 결정 2026-12-25): 754 → 755.
     // ERP 에 안 올린 반품 · 반송 GET /integration/erp-unsent-returns(사용자 결정 2026-12-25): 755 → 756.
-    expect(registry.size).toBe(756);
+    // 창고 PDA 보류 등록 취소 POST /quality/lot-holds/{lotHoldId}:cancel(사용자 결정 2026-12-25): 756 → 757.
+    expect(registry.size).toBe(757);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

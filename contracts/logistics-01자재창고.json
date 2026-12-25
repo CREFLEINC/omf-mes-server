@@ -28943,6 +28943,22 @@
       "format": "int64",
       "example": 1001
      },
+     "heldWorkerNo": {
+      "x-source-column": "held_worker_id",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "description": "보류를 건 작업자의 사번 — 단말(POP · PDA)에서 건 보류에만 있다. 계정이 건 보류는 없고 heldBy 가 있다. PDA 는 이 값을 지금 작업자의 사번과 견줘 등록 취소(:cancel)를 보인다(사용자 결정 2026-12-25)"
+     },
+     "heldWorkerName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "보류를 건 작업자 이름 — heldWorkerNo 와 함께 온다"
+     },
      "heldAt": {
       "x-source-column": "held_at",
       "type": "string",
@@ -28957,6 +28973,14 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "releasedWorkerName": {
+      "x-source-column": "released_worker_id",
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "보류를 닫은 작업자 이름 — 작업자가 닫은 보류(PDA 등록 취소 등)에만 있다. 계정이 닫은 보류는 없고 releasedBy 가 있다"
      },
      "releasedAt": {
       "x-source-column": "released_at",
