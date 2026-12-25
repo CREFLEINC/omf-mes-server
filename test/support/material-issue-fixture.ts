@@ -347,6 +347,8 @@ export class MaterialIssueFixture {
     // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
     await p.inspection_request.deleteMany({ where: workOrder });
     await p.work_order.deleteMany({ where: { work_order_no: { startsWith: prefix } } });
+    // 마감한 W/O 는 고칠 수 없어 마감한 작업자를 비우지 못한다 — W/O 뒤에 지운다.
+    await p.worker.deleteMany({ where: { worker_no: { startsWith: prefix } } });
     await p.production_plan.deleteMany({ where: { plan_no: { startsWith: prefix } } });
     await p.production_order.deleteMany({ where: { production_order_no: { startsWith: prefix } } });
     await p.production_line.deleteMany({ where: { line_code: { startsWith: prefix } } });

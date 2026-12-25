@@ -5,7 +5,7 @@ import { ConflictException, ContractException, ERROR_CODE, OpenSessionView } fro
 import { assertCodeValues, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
-import { settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
+import { settleDemandRequests, settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isTrackingSystemWorkOrder } from './tracking-work-order';
@@ -146,6 +146,8 @@ export class WorkOrderCloseService {
     await this.voidEmptySlots(tx, workOrderId, closedAt);
     // 생산 창고 규칙의 출고 요청 정리 — 진행 없음 취소, 진행 있음 미출고분 닫기(피처 003 FR-028).
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CLOSED', appUserId: appUserId ?? null });
+    // 배포 때 자재창고에 낸 요청도 정리한다 — 마감한 W/O 는 자재 수요가 없어 두면 다른 W/O 의 「오는 중」으로 남는다(사용자 결정 2026-12-26).
+    await settleDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CLOSED', appUserId: appUserId ?? null });
     // 받는 쪽으로 잡힌 이관 예정은 닫기만 한다 — 더 쓸 데가 없어 피킹을 다시 내지 않는다(C안).
     await this.plans.within(tx, { to: BigInt(workOrderId) }, 'RECEIVER_CLOSED', { appUserId: appUserId ?? null, workerId: closedWorkerId });
     await this.outbox.enqueue(tx, {
