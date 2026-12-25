@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
 import { IF_WO_CLOSE, MES_LINK_SUFFIX, OutboxService, outboxMessageKey } from '../../core/outbox';
+import { failedDayError } from '../../integration/erp/day/day-status';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
@@ -70,13 +71,15 @@ export class InternalOrderLinkService {
     const order = await this.internalOrder(this.prisma, id, actor);
     const lines = await this.prisma.$queryRaw<{ id: bigint; number: string; closedAt: Date; messageStatus: string | null; messageError: string | null; sentAt: Date | null }[]>`
       SELECT w.work_order_id AS id, w.work_order_no AS number, w.closed_at AS "closedAt",
-        backfill.status_code AS "messageStatus", backfill.last_error_message AS "messageError",
+        CASE WHEN bundle.error IS NULL THEN backfill.status_code ELSE 'FAILED' END AS "messageStatus",
+        COALESCE(NULLIF(bundle.error, ''), backfill.last_error_message) AS "messageError",
         backfill.sent_at AS "sentAt"
       FROM production.work_order w
       JOIN planning.production_plan p ON p.production_plan_id = w.production_plan_id
       JOIN planning.routing_operation ro ON ro.routing_operation_id = w.routing_operation_id
       LEFT JOIN integration.integration_message backfill
         ON backfill.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no || ${MES_LINK_SUFFIX}
+      LEFT JOIN LATERAL (SELECT ${failedDayError(Prisma.sql`backfill.integration_message_id`)} AS error) bundle ON TRUE
       WHERE p.production_order_id = ${order.production_order_id}
         AND w.closed_at IS NOT NULL AND w.status_code = 'CLOSED'
         AND w.closed_at <= COALESCE(${order.erp_linked_at}::timestamptz, clock_timestamp())
