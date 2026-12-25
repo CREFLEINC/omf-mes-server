@@ -2539,6 +2539,8 @@ model location {
   production_line_default_scrap                                                     production_line[]            @relation("production_line_default_scrap_location_idTolocation")
   lot_status_event                                                                  lot_status_event[]
   product_lot_split product_lot_split[]
+  lot_oqc_removal lot_oqc_removal[]
+  lot_oqc_refill  lot_oqc_refill[]
 
   @@unique([location_code], map: "uq_location_code")
   @@index([parent_location_id], map: "ix_location_parent")
@@ -2993,6 +2995,7 @@ model uom {
   tracking_transmission_shortage tracking_transmission_shortage[]
   product_lot_split product_lot_split[]
   work_order_transfer_plan                                      work_order_transfer_plan[]
+  lot_oqc_removal lot_oqc_removal[]
   @@schema("mdm")
   shipment_request_lot shipment_request_lot[]
 }
@@ -4727,9 +4730,50 @@ model inspection_result {
 
   confirm_cycle Int?
   inspection_result_lot inspection_result_lot[]
+  lot_oqc_removal lot_oqc_removal?
   @@unique([inspection_request_id, inspection_round], map: "uq_inspection_round")
   @@schema("quality")
   shipment_request_lot_replaced shipment_request_lot[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lot_oqc_removal {
+  lot_oqc_removal_id   BigInt            @id @default(autoincrement())
+  inspection_result_id BigInt            @unique(map: "uq_lot_oqc_removal_result")
+  lot_id               BigInt
+  location_id          BigInt
+  defect_lot_id        BigInt            @unique(map: "uq_lot_oqc_removal_defect_lot")
+  removed_qty          Decimal           @db.Decimal(20, 6)
+  uom_id               BigInt
+  created_at           DateTime          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by           BigInt?
+  inspection_result    inspection_result @relation(fields: [inspection_result_id], references: [inspection_result_id], onDelete: NoAction, onUpdate: NoAction)
+  lot                  lot               @relation("lot_oqc_removal_lot", fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
+  location             location          @relation(fields: [location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
+  defect_lot           lot               @relation("lot_oqc_removal_defect_lot", fields: [defect_lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
+  uom                  uom               @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  lot_oqc_refill       lot_oqc_refill[]
+
+  @@index([lot_id], map: "ix_lot_oqc_removal_lot")
+  @@schema("quality")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lot_oqc_refill {
+  lot_oqc_refill_id  BigInt          @id @default(autoincrement())
+  lot_oqc_removal_id BigInt
+  source_lot_id      BigInt
+  source_location_id BigInt
+  refill_qty         Decimal         @db.Decimal(20, 6)
+  created_at         DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by         BigInt?
+  lot_oqc_removal    lot_oqc_removal @relation(fields: [lot_oqc_removal_id], references: [lot_oqc_removal_id], onDelete: NoAction, onUpdate: NoAction)
+  source_lot         lot             @relation(fields: [source_lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
+  source_location    location        @relation(fields: [source_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([lot_oqc_removal_id, source_lot_id, source_location_id], map: "uq_lot_oqc_refill_source")
+  @@index([source_lot_id], map: "ix_lot_oqc_refill_source_lot")
+  @@schema("quality")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -4929,6 +4973,9 @@ model lot {
   inspection_result_lot inspection_result_lot[]
   inspection_request_lot inspection_request_lot[]
   inspection_request_manual inspection_request_manual[]
+  lot_oqc_removal        lot_oqc_removal[] @relation("lot_oqc_removal_lot")
+  lot_oqc_removal_defect lot_oqc_removal?  @relation("lot_oqc_removal_defect_lot")
+  lot_oqc_refill_source  lot_oqc_refill[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
   @@index([bom_id], map: "ix_lot_bom")
