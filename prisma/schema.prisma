@@ -970,6 +970,8 @@ model goods_issue {
   auto_consumption_id BigInt?
   auto_consumption material_consumption? @relation(fields: [auto_consumption_id], references: [material_consumption_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_goods_issue_auto_consumption")
 
+  supplier_return_po_release supplier_return_po_release[]
+  inbound_lot_replacement inbound_lot_replacement[]
   @@index([source_document_type_code, source_document_id, issued_at(sort: Desc)], map: "ix_goods_issue_source")
   @@index([source_warehouse_id], map: "ix_goods_issue_source_warehouse")
   @@index([approval_request_id], map: "ix_goods_issue_approval_request")
@@ -1132,6 +1134,44 @@ model inbound_receipt_po_allocation {
   @@schema("logistics")
 }
 
+/// 공급사 반품 출고가 줄인 P/O 배정 — 그 출고를 취소하면 이 행대로 되돌리고 지운다(사용자 결정 2026-12-25).
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model supplier_return_po_release {
+  supplier_return_po_release_id BigInt               @id @default(autoincrement())
+  goods_issue_id                BigInt
+  inbound_receipt_line_id       BigInt
+  purchase_order_line_id        BigInt
+  released_qty                  Decimal              @db.Decimal(20, 6)
+  created_at                    DateTime             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                    BigInt?
+  goods_issue                   goods_issue          @relation(fields: [goods_issue_id], references: [goods_issue_id], onDelete: NoAction, onUpdate: NoAction)
+  inbound_receipt_line          inbound_receipt_line @relation(fields: [inbound_receipt_line_id], references: [inbound_receipt_line_id], onDelete: NoAction, onUpdate: NoAction)
+  purchase_order_line           purchase_order_line  @relation(fields: [purchase_order_line_id], references: [purchase_order_line_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([goods_issue_id], map: "ix_supplier_return_po_release_issue")
+  @@index([inbound_receipt_line_id], map: "ix_supplier_return_po_release_line")
+  @@index([purchase_order_line_id], map: "ix_supplier_return_po_release_po_line")
+  @@schema("logistics")
+}
+
+/// 새 입하 LOT 이 어느 공급사 반품 출고의 교환품인가(사용자 결정 2026-12-25).
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model inbound_lot_replacement {
+  inbound_lot_replacement_id BigInt      @id @default(autoincrement())
+  inbound_lot_id             BigInt
+  goods_issue_id             BigInt
+  replaced_qty               Decimal     @db.Decimal(20, 6)
+  linked_automatically       Boolean
+  created_at                 DateTime    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                 BigInt?
+  inbound_lot                inbound_lot @relation(fields: [inbound_lot_id], references: [inbound_lot_id], onDelete: NoAction, onUpdate: NoAction)
+  goods_issue                goods_issue @relation(fields: [goods_issue_id], references: [goods_issue_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([inbound_lot_id, goods_issue_id], map: "uq_inbound_lot_replacement")
+  @@index([goods_issue_id], map: "ix_inbound_lot_replacement_issue")
+  @@schema("logistics")
+}
+
 model inbound_receipt_line {
   inbound_receipt_line_id    BigInt               @id @default(autoincrement())
   inbound_receipt_id         BigInt
@@ -1168,6 +1208,7 @@ model inbound_receipt_line {
   purchase_order             purchase_order[]
 
   inbound_lot inbound_lot?
+  supplier_return_po_release supplier_return_po_release[]
   @@unique([inbound_receipt_id, line_no], map: "uq_inbound_receipt_line")
   @@index([purchase_order_line_id], map: "ix_inbound_line_po")
   @@index([lot_id], map: "ix_inbound_line_lot")
@@ -1422,6 +1463,7 @@ model purchase_order_line {
   purchase_order         purchase_order         @relation(fields: [purchase_order_id], references: [purchase_order_id], onDelete: NoAction, onUpdate: NoAction)
   uom                    uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
 
+  supplier_return_po_release supplier_return_po_release[]
   @@unique([purchase_order_id, line_no], map: "uq_purchase_order_line")
   @@schema("logistics")
 }
@@ -3996,6 +4038,7 @@ model disposition_decision {
 
   sort_good_qty   Decimal? @db.Decimal(20, 6)
   sort_defect_qty Decimal? @db.Decimal(20, 6)
+  return_plan_code String? @db.VarChar(50)
   @@index([nonconformance_id], map: "ix_disposition_decision_nonconformance")
   @@schema("quality")
 }
@@ -6811,6 +6854,7 @@ model inbound_lot {
   inbound_lot_event         inbound_lot_event[]
   inspection_request        inspection_request[]
 
+  inbound_lot_replacement inbound_lot_replacement[]
   @@unique([plant_id, inbound_lot_no], map: "uq_inbound_lot")
   @@index([plant_id, status_code, received_closed_at], map: "ix_inbound_lot_status")
   @@index([split_from_inbound_lot_id], map: "ix_inbound_lot_split_from")

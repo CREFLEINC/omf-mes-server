@@ -1315,6 +1315,20 @@ const SEED: CodeGroupSeed[] = [
       { code: 'RECEIPT_FINALIZED', codeName: '최종 마감', order: 80 },
       { code: 'SPLIT', codeName: '분리', order: 90 },
       { code: 'VOIDED', codeName: '폐기', order: 100 },
+      { code: 'RETURN_RELEASED', codeName: '반품으로 P/O 배정 줄임', order: 110 },
+      { code: 'RETURN_RESTORED', codeName: '반품 취소로 P/O 배정 되돌림', order: 120 },
+      { code: 'REPLACEMENT_EDITED', codeName: '교환품 표시 수정', order: 130 },
+    ],
+  },
+  {
+    // 반품 처분 뒤 공급사가 무엇을 하는가 — 교환 · 공급처 재작업은 다시 들어올 물건을 기다린다(사용자 결정 2026-12-25).
+    groupCode: 'RETURN_PLAN',
+    groupName: '반품 구분',
+    isSystemOwned: true,
+    values: [
+      { code: 'RETURN_ONLY', codeName: '반품만', order: 10 },
+      { code: 'EXCHANGE', codeName: '교환', order: 20 },
+      { code: 'SUPPLIER_REWORK', codeName: '공급처 재작업', order: 30 },
     ],
   },
   {
