@@ -84,6 +84,15 @@ describe('단말 작업 수 (e2e)', () => {
     expect(arrivals.items.every((t: { toWarehouseId: number }) => t.toWarehouseId === Number(ids.whA))).toBe(true);
   });
 
+  it('client#2758 창고 POP P1 은 작업자 없이 자기 창고(A)의 열린 피킹 목록을 읽는다 — 다른 창고를 보내면 비고, 창고 없는 POP 은 401 이다', async () => {
+    const own = await list('P1', '/api/logistics/picking-orders', { statusCode: 'REGISTERED', size: 100 });
+    expect(own.items.length).toBeGreaterThan(0);
+    expect(own.items.every((p: { warehouseId: number }) => p.warehouseId === Number(ids.whA))).toBe(true);
+    expect(await total('P1', '/api/logistics/picking-orders', { statusCode: 'REGISTERED', warehouseId: Number(ids.whB), size: 100 })).toBe(0);
+    await request(app.getHttpServer()).get('/api/logistics/picking-orders').query({ statusCode: 'REGISTERED' })
+      .set('Authorization', `Bearer ${tokens.P0}`).expect(401);
+  });
+
   it('US3-8 FR-016 창고 없는 단말 M3 는 공장 전체 수다', async () => {
     const counts = await countsOf('M3');
     const pending = await total('M3', '/api/logistics/putaway-pending-lots', { size: 100 });
@@ -372,6 +381,7 @@ describe('단말 작업 수 (e2e)', () => {
       ['M3', 'MOBILE', null, null],
       ['M4', 'MOBILE', ids.whP, null],
       ['P1', 'POP', ids.whA, ids.equipment],
+      ['P0', 'POP', null, null],
     ] as const) {
       const terminal = await prisma.terminal.create({
         data: { terminal_code: `${PREFIX}-${key}`, plant_id: ids.plant, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouse, equipment_id: equipment },
