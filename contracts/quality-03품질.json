@@ -643,6 +643,155 @@
     "x-envelope-exempt": "모집단이 다르다 — 이 뷰는 검사 결과가 아니라 «불량 레코드»를 센다. 판정·최종회차·교정만료 축이 애초에 없다(omf-mes#192·#229 확정 · W-03-05 §5-2). 질의 축을 맞추면 그 확정을 뒤집는다."
    }
   },
+  "/quality/incoming-rejections": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "불합격 처리 이력 목록",
+    "description": "사용자 결정 2026-12-25 — 수입검사에서 불합격한 건(부적합) 하나가 한 줄이다. 공급사 입하 검사(SUPPLIER) · 공장간 이동의 도착 검사(TRANSFER) · 공장간 반송으로 보낸 공장에 돌아온 불량(RETURNED)을 한 목록에서 본다. 정렬은 최근에 열린 건부터다. 수입검사와 무관한 부적합(공정 · 출하 · 판정 의뢰)은 내지 않는다.",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 건이 있는 공장 — 돌아온 불량이면 보낸 공장(반송을 받은 공장)"
+     },
+     {
+      "name": "originCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "SUPPLIER",
+        "TRANSFER",
+        "RETURNED"
+       ]
+      },
+      "description": "어디서 온 것인가"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "품목"
+     },
+     {
+      "name": "supplierId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공급사 — 공급사 입하 건(SUPPLIER)만 걸린다"
+     },
+     {
+      "name": "openedFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "불합격으로 건이 열린 시각 — 이상"
+     },
+     {
+      "name": "openedTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "불합격으로 건이 열린 시각 — 미만(반열림)"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "example": 1
+      },
+      "description": "1 부터"
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "example": 1
+      },
+      "description": "기본 50"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/IncomingRejection"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         },
+         "required": [
+          "items",
+          "page"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "질의 값이 형식에 맞지 않는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-01 · W-03-10 가운데 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/disposition-decisions": {
    "get": {
     "tags": [
@@ -7079,6 +7228,136 @@
     ],
     "description": "불량 실적. ⛔ 등록 경로를 두지 않는다 — 03 화면 7장에 불량코드 입력이 0건이다. 이 계약에 만드는 경로가 없고, M-02-02(수리 왕복)는 이 레코드를 읽어 쓰는 쪽이다 — POST /production/repair-executions 가 defectRecordId 를 필수로 받는다. P-04-03(재작업 실적 등록)은 계약 미착수다.",
     "x-internal-note": " ⧉ 공개 설명에서 걷은 근거 표기(client#102 · 2026-08-12): 03 계약 2단계 §6 · ⚠ quality.defect_record 에 updated_at·version_no 가 없다(created_at 만 있는 기록 전용) — 재판정(원 불량 레코드 갱신, 결정 09 규칙 ⓒ)에 B-1 낙관적 잠금을 걸 수 없고 언제 누가 고쳤는지 audit_event 규약도 없다(§I-5). 근거: 공유계약 §I-21 · M-02-02 §8-2 · omf-mes#83 omf-mes#83 은 2026-08-25 CLOSED — 「#83 로 막힘」 표기는 낡았다. 03 요구서 §4-3(2026-08-26)이 M-02-02 를 소비자로 정정했다."
+   },
+   "IncomingRejection": {
+    "type": "object",
+    "description": "불합격 처리 이력 한 줄 — 수입검사 불합격 건(부적합) 하나(사용자 결정 2026-12-25)",
+    "required": [
+     "nonconformanceId",
+     "nonconformanceNo",
+     "openedAt",
+     "plantId",
+     "plantName",
+     "originCode",
+     "supplierId",
+     "supplierName",
+     "inboundLotId",
+     "inboundLotNo",
+     "fromPlantId",
+     "fromPlantName",
+     "stockTransferId",
+     "stockTransferNo",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "rejectedQty",
+     "uomId"
+    ],
+    "properties": {
+     "nonconformanceId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "nonconformanceNo": {
+      "type": "string"
+     },
+     "openedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "불합격으로 건이 열린 시각"
+     },
+     "plantId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "이 건이 있는 공장"
+     },
+     "plantName": {
+      "type": "string"
+     },
+     "originCode": {
+      "type": "string",
+      "enum": [
+       "SUPPLIER",
+       "TRANSFER",
+       "RETURNED"
+      ],
+      "description": "SUPPLIER = 공급사 입하 검사 불합격 · TRANSFER = 다른 공장에서 받은 자재의 도착 검사 불합격 · RETURNED = 다른 공장이 도착 검사 불합격으로 돌려보내 이 공장에 돌아온 불량"
+     },
+     "supplierId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공급사 입하 건만 — 그 밖은 null"
+     },
+     "supplierName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "inboundLotId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공급사 입하 건만 — 검사한 입하 LOT"
+     },
+     "inboundLotNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "fromPlantId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "TRANSFER 면 자재를 보낸 공장, RETURNED 면 돌려보낸 공장. 공급사 입하 건은 null"
+     },
+     "fromPlantName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "stockTransferId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "TRANSFER 면 도착 검사를 한 이동 전표, RETURNED 면 그 반송 전표. 공급사 입하 건은 null"
+     },
+     "stockTransferNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "rejectedQty": {
+      "type": "number",
+      "description": "불합격 수량 — 이 건의 대상 LOT 수량 합"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
    },
    "DispositionDecision": {
     "type": "object",

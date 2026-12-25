@@ -657,6 +657,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   //   W-03-10 은 이미 그 권한을 받은 역할을 위해 남긴다.
   'POST /quality/nonconformances/{nonconformanceId}/disposition-decisions': ['W-01-01', 'W-03-10', 'W-04-03'],
   'GET /quality/nonconformances/{nonconformanceId}/disposition-decisions': ['W-01-01', 'W-03-10', 'W-04-03'],
+  // 「불합격 처리 이력」 — 수입검사 불합격 건의 처분 · 반품 · 교환이 어디까지 갔는지(사용자 결정 2026-12-25). 처분을 내는 화면이 본다.
+  'GET /quality/incoming-rejections': ['W-01-01', 'W-03-10'],
   'GET /quality/nonconformances': ['W-01-01', 'W-03-10', 'W-04-03'],
   'GET /quality/nonconformances/{nonconformanceId}': ['W-01-01', 'W-03-10', 'W-04-03'],
   // 재작업 W/O 발행도 같은 화면의 조작이다(omf-all-around#47 · 장부 P-33) — 생산 쪽 발행 경로는
