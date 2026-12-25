@@ -48,7 +48,7 @@ describe('불량을 빼고 채운 OQC 합격의 취소 (e2e)', () => {
     expect(cancelled(body)).toBe(true);
     expect(body).toMatchObject({
       lotStatusCode: 'NORMAL', cancelledNonconformanceNo: made.defectLot.nonconformanceNo,
-      voidedLot: { lotId: made.defectLot.lotId, lotNo: made.defectLot.lotNo },
+      voidedLot: { lotId: made.defectLot.lotId, lotNo: made.defectLot.lotNo }, remainingDefectLot: null,
     });
     expect(await qtyOf(lot, made.defectLot, one, two)).toEqual([25, 0, 25, 25]);
     expect((await lotRow(made.defectLot)).lifecycle_status_code).toBe('VOIDED');

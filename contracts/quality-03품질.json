@@ -13255,6 +13255,7 @@
      "cancelledNonconformanceNo",
      "cancelledAt",
      "voidedLot",
+     "remainingDefectLot",
      "labels"
     ]
    },
@@ -13870,7 +13871,8 @@
     "required": [
      "lotId",
      "lotNo",
-     "qty"
+     "qty",
+     "totalQty"
     ]
    },
    "LotOqcRefill": {

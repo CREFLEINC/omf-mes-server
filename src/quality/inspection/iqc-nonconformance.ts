@@ -94,22 +94,9 @@ export async function createIqcNonconformanceWithin(
   if (lotIds.length === 0) return null;
   const affected = input.qtyByLot ?? await affectedQtyByLot(tx, lotIds, input.qty);
 
-  const reasons = await tx.defect_record.findMany({
-    where: { inspection_result_id: input.inspectionResultId },
-    orderBy: { defect_record_id: 'asc' },
-    select: { defect_description: true, defect_code: { select: { defect_code: true, defect_name: true } } },
-  });
+  const reasons = await defectReasonsWithin(tx, [input.inspectionResultId]);
   const title = input.title ?? '수입검사 불합격';
-  const description =
-    reasons.length === 0
-      ? title
-      : `${title} — ${reasons
-          .map((reason) =>
-            [`${reason.defect_code.defect_code} ${reason.defect_code.defect_name}`, reason.defect_description]
-              .filter((part) => part !== null && part !== '')
-              .join(': '),
-          )
-          .join(' / ')}`;
+  const description = reasons.length === 0 ? title : `${title} — ${reasons.join(' / ')}`;
   const by = input.appUserId === undefined ? null : BigInt(input.appUserId);
 
   const created = await tx.nonconformance.create({
@@ -143,6 +130,17 @@ export async function createIqcNonconformanceWithin(
     });
   }
   return created.nonconformance_id;
+}
+
+/** 부적합 설명에 잇는 불량 사유 — 불량 기록마다 「코드 이름: 설명」, 등록 순. */
+export async function defectReasonsWithin(tx: Prisma.TransactionClient, inspectionResultIds: readonly bigint[]): Promise<string[]> {
+  const rows = await tx.defect_record.findMany({
+    where: { inspection_result_id: { in: [...inspectionResultIds] } },
+    orderBy: { defect_record_id: 'asc' },
+    select: { defect_description: true, defect_code: { select: { defect_code: true, defect_name: true } } },
+  });
+  return rows.map((row) =>
+    [`${row.defect_code.defect_code} ${row.defect_code.defect_name}`, row.defect_description].filter((part) => part !== null && part !== '').join(': '));
 }
 
 /** LOT 하나면 불합격 수량, 여럿이면 LOT 마다 초기 수량. */

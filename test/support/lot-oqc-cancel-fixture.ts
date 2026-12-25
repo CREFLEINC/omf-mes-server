@@ -56,7 +56,7 @@ export async function lotOqcCancelFixture() {
     await prisma.inspection_plan.updateMany({ where: { inspection_plan_code: { startsWith: `${f.run}-` } }, data: { is_active: false } });
     await app.close();
   };
-  return { prisma, f, makeLot, judge, look, nonconformancesOf, move, close };
+  return { app, prisma, f, makeLot, judge, look, nonconformancesOf, move, close };
 }
 
 export type LotOqcCancelFixture = Awaited<ReturnType<typeof lotOqcCancelFixture>>;
