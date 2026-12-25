@@ -156,6 +156,35 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
     expect(keys(await list({ purchaseOrderId: id, openOnly: 'false' }))).toEqual(['A#1', 'A#2', 'A#3', 'A#4']);
   });
 
+  describe('PDA(단말)', () => {
+    const terminalGet = async (type: string, query: Record<string, string> = {}): Promise<request.Test> => {
+      const terminal = await prisma.terminal.upsert({
+        where: { terminal_code: `${PREFIX}-${type}` },
+        update: {},
+        create: { terminal_code: `${PREFIX}-${type}`, plant_id: ids.plant, terminal_type_code: type, status_code: 'RUNNING' },
+      });
+      const token = app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version });
+      return request(app.getHttpServer()).get(PATH).query(query).set('Authorization', `Bearer ${token}`);
+    };
+
+    it('⭐ 공장을 안 보내도 자기 공장의 남은 라인만 품목 코드·이름째 읽는다 — 다른 공장 P/O 는 id 로 찾아도 안 나온다', async () => {
+      const other = await prisma.plant.create({
+        data: { legal_entity_id: ids.legal, business_unit_id: ids.unit, plant_code: `${PREFIX}-2`, plant_name: PREFIX, timezone_code: 'Asia/Ho_Chi_Minh' },
+      });
+      const foreign = await order('X', PAST, 'REGISTERED', ids.supplier1, null, [{ qty: '3' }], other.plant_id);
+
+      const page = (await terminalGet('MOBILE')).body as Page;
+      expect(keys(page)).toEqual(['A#1', 'A#2', 'D#1', 'B#1']);
+      expect(page.items[1]).toMatchObject({ itemCode: `${PREFIX}-IT2`, itemName: `${PREFIX} 품목2`, remainingQty: 30 });
+      expect(((await terminalGet('MOBILE', { purchaseOrderId: foreign.toString() })).body as Page).items).toEqual([]);
+      expect((await terminalGet('MOBILE', { plantId: other.plant_id.toString() })).status).toBe(401);
+    });
+
+    it('⛔ POP 은 읽지 못한다 — 창고로 거른 발주 품목 표(material-lot-purchase-order-lines)를 쓴다', async () => {
+      expect((await terminalGet('POP')).status).toBe(401);
+    });
+  });
+
   it('쪽을 나눠도 순서가 이어진다', async () => {
     const second = await list({ page: '2', size: '1' });
     expect(keys(second)).toEqual(['A#2']);
@@ -306,6 +335,7 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
     supplier: bigint,
     erpNo: string | null,
     lines: { qty: string; received?: string; cancelled?: boolean; item?: bigint; uom?: bigint }[],
+    plant = ids.plant,
   ): Promise<bigint> {
     const created = await prisma.purchase_order.create({
       data: {
@@ -313,7 +343,7 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
         erp_purchase_order_no: erpNo,
         supplier_id: supplier,
         business_unit_id: ids.unit,
-        plant_id: ids.plant,
+        plant_id: plant,
         order_date: new Date('2026-10-01T00:00:00.000Z'),
         expected_receipt_date: expected === null ? null : new Date(`${expected}T00:00:00.000Z`),
         status_code: status,
@@ -338,7 +368,8 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
     await prisma.purchase_order.deleteMany({ where: orders });
     await prisma.partner.deleteMany({ where: { partner_code: { startsWith: `${PREFIX}-` } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: `${PREFIX}-` } } });
-    await prisma.plant.deleteMany({ where: { plant_code: PREFIX } });
+    await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: `${PREFIX}-` } } });
+    await prisma.plant.deleteMany({ where: { plant_code: { startsWith: PREFIX } } });
     await prisma.business_unit.deleteMany({ where: { business_unit_code: PREFIX } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: PREFIX } });
     await prisma.app_user.deleteMany({ where: { login_id: `${PREFIX}-USER` } });
