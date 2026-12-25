@@ -60,7 +60,6 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /mdm/items': ['POP', 'MOBILE'],
   'GET /logistics/putaway-tasks': ['MOBILE'],
-  'GET /logistics/picking-orders': ['MOBILE'],
   // ⭐ POP 도 읽는다 — P-06-01(창고 적재 위치 라벨 발행)이 창고를 고르고 그 위치를 뽑는다(장부
   //    P-28). 범위 판정은 채널을 가리지 않는다: 창고 목록은 컨트롤러가 단말 공장으로 좁히고,
   //    위치 목록은 아래 case 가 `warehouseId` 를 단말 공장 창고로 묶는다.
@@ -301,8 +300,7 @@ export async function assertTerminalReadScope(
     case 'GET /logistics/inbound-receipts':
       requirePlantQuery(request, plantId);
       break;
-    case 'GET /logistics/putaway-tasks':
-    case 'GET /logistics/picking-orders': {
+    case 'GET /logistics/putaway-tasks': {
       const workerId = positiveId(query.assignedWorkerId);
       const worker = workerId === null ? null : await prisma.worker.findFirst({
         where: { worker_id: workerId, plant_id: plantId, is_active: true },
