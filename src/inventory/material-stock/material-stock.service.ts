@@ -7,11 +7,10 @@ import { CLOSED_ORDER_STATUSES, openLineWhere } from '../../logistics/purchase-o
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { itemStockQuery } from '../balance/balance-query';
+import { MaterialItemRow, materialItemsQuery } from './material-items-query';
 import { MaterialNeed, NO_REQUIREMENT, Requirement, materialNeeds, requirementOf } from './material-need';
 import { MaterialStockListing, MaterialStockResponse, MaterialStockView, listed, statusOf } from './material-stock-list';
 
-/** 화면 「자재 재고 관리」(W-01-07)의 자재 범위와 같다. */
-const MATERIAL_ITEM_TYPES = ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'SEMI_FINISHED'];
 const ZERO = new Prisma.Decimal(0);
 
 export interface MaterialStockQuery extends MaterialStockListing {
@@ -32,16 +31,6 @@ interface StockRow {
   last_transaction_at: Date | null;
 }
 
-interface ItemRow {
-  item_id: bigint;
-  item_code: string;
-  item_name: string;
-  erp_spec: string | null;
-  item_type_code: string;
-  base_uom_id: bigint;
-  uom_code: string;
-}
-
 /**
  * 자재별 재고 목록(W-01-07 · 고객사 구매·자재팀 요청 2026-12-25). 잔액 조회는 잔액 행에서 출발해 재고가 한 번도 없던 자재를 내지 않는다 —
  * 여기는 «자재»에서 출발해 재고를 붙인다. 완제품을 주면 자재는 그 완제품을 끝까지 펼친 것이고 필요량 · 부족 · 생산 가능 대수가 붙는다.
@@ -60,7 +49,7 @@ export class MaterialStockService {
     const stock = new Map(stockRows.map((row) => [row.item_id, row]));
     const needs = query.finishedItemId === undefined ? null : await this.needs(plantId, query.finishedItemId, query.productionQty ?? 1, today);
     const [items, openPurchase] = await Promise.all([
-      needs === null ? this.materials(plantId, [...stock.keys()]) : this.items(Prisma.sql`i.item_id = ANY(${[...needs.keys()]}::bigint[])`),
+      this.items(plantId, query.warehouseId, needs),
       this.openPurchase(plantId, today),
     ]);
 
@@ -81,23 +70,9 @@ export class MaterialStockService {
     return needs;
   }
 
-  /** 그 공장 기본 BOM 의 구성 자재와, 잔액 행이 있는 품목 — 재고가 있다가 0 이 된 자재도 잔액 행은 남는다. */
-  private materials(plantId: bigint, stockedItemIds: bigint[]): Promise<ItemRow[]> {
-    return this.items(Prisma.sql`
-      i.item_type_code = ANY(${MATERIAL_ITEM_TYPES}::text[])
-      AND (i.item_id = ANY(${stockedItemIds}::bigint[])
-           OR i.item_id IN (SELECT c.component_item_id
-                              FROM planning.bom b
-                              JOIN planning.bom_component c ON c.bom_id = b.bom_id
-                             WHERE b.plant_id = ${plantId} AND b.is_default))`);
-  }
-
-  private items(where: Prisma.Sql): Promise<ItemRow[]> {
-    return this.prisma.$queryRaw<ItemRow[]>`
-      SELECT i.item_id, i.item_code, i.item_name, i.erp_spec, i.item_type_code, i.base_uom_id, u.uom_code
-        FROM mdm.item i
-        JOIN mdm.uom u ON u.uom_id = i.base_uom_id
-       WHERE ${where}`;
+  private items(plantId: bigint, warehouseId: number | undefined, needs: Map<bigint, MaterialNeed> | null): Promise<MaterialItemRow[]> {
+    const built = materialItemsQuery({ plantId, warehouseId, itemIds: needs === null ? undefined : [...needs.keys()] });
+    return this.prisma.$queryRawUnsafe<MaterialItemRow[]>(built.sql, ...built.params);
   }
 
   /**
@@ -125,7 +100,7 @@ function invalid(field: string, message: string): ContractException {
 }
 
 function view(
-  item: ItemRow,
+  item: MaterialItemRow,
   stock: StockRow | undefined,
   openPurchase: Prisma.Decimal | null | undefined,
   requirement: Requirement,

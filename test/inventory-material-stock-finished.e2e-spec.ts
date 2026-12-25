@@ -6,6 +6,7 @@
  *   BX 는 BOX 라 셀 수 없음 · SFO 1(다른 공장에만 BOM)
  *   Z0 · SF0 는 소요량 0 인 줄 — SF0 의 하위 자재 V 는 나오지 않는다.
  * 그 위의 TOP 은 FG 3개와, 단위가 달라(BOX) 펼쳐지지 않는 SF 줄을 갖는다.
+ * 재고: 둘째 창고에는 FG 의 자재가 아닌 W 만 있고, V 는 잔액 행만 남고 수량이 0 이다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -29,6 +30,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
   let prisma: PrismaService;
   let fx: MaterialIssueFixture;
   let plant: bigint;
+  let second: { warehouseId: bigint; locationId: bigint };
   const item: Record<string, bigint> = {};
   const uom: Record<string, bigint> = {};
 
@@ -78,6 +80,9 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     await stock('FLM', 1);
     await stock('SFO', 30);
     await stock('SF0', 5);
+    second = await fx.warehouse(plant, 'P-MAT2', 'MATERIAL');
+    await fx.stock(second, 'W', 9);
+    await prisma.inventory_balance.updateMany({ where: { lot_id: await stock('V', 4) }, data: { on_hand_qty: 0 } });
   }, 120_000);
 
   afterAll(async () => {
@@ -210,6 +215,81 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
       expect(brief(await usedBy('BX'))).toEqual([[code('FG'), null], [code('TOP'), null]]);
       // W 는 다른 공장에 있는 SFO 의 BOM 에만 들어간다.
       expect(await usedBy('W')).toEqual([]);
+    });
+  });
+
+  describe('잔액 조회 — 완제품의 자재 · 재고 없는 줄', () => {
+    interface Balance { itemCode: string; lotNo: string | null; unstocked?: boolean; [field: string]: unknown }
+    interface Balances { items: Balance[]; page: { total: number }; summary: { itemCount: number } }
+    const balances = (query: string): request.Test => request(app.getHttpServer()).get(`/api/inventory/balances?${query}`).set('Cookie', fx.cookie);
+    const read = async (query: string): Promise<Balances> => (await balances(`plantId=${plant}&${query}`).expect(200)).body as Balances;
+    const named = (rows: Balance[]): string[] => rows.map((row) => row.itemCode);
+    const blank = (body: Balances): string[] => named(body.items.filter((row) => row.unstocked === true));
+    const finished = (): string => `finishedItemId=${item.FG}`;
+
+    it('완제품을 주면 그 자재의 재고만 싣는다 — 같은 공장에 재고가 있어도 그 완제품의 자재가 아니면 빠진다', async () => {
+      const narrowed = await read(`groupBy=LOT&${finished()}`);
+
+      // 재생재 RESS · 둘째 창고의 W 는 재고가 있지만 FG 의 자재가 아니다.
+      expect(named((await read('groupBy=LOT')).items)).toEqual(expect.arrayContaining([code('RESS'), code('W')]));
+      expect(named(narrowed.items)).toEqual(['FLM', 'RES', 'SF0', 'SFO', 'X', 'Y'].map(code));
+      expect(narrowed).toMatchObject({ page: { total: 6 }, summary: { itemCount: 6 } });
+    });
+
+    it('재고 없는 자재를 수량 0 한 줄로 싣는다 — 자재별 재고 목록과 같은 품목이고, 재고가 있는 자재는 줄이 더 생기지 않는다', async () => {
+      const body = await read(`groupBy=LOT&${finished()}&includeUnstocked=true`);
+
+      expect(named(body.items)).toEqual(codes(await list('sort=itemCode')));
+      expect(blank(body)).toEqual([code('BX'), code('Z0')]);
+      expect(body).toMatchObject({ page: { total: 8 }, summary: { itemCount: 8 } });
+      expect(body.items.find((row) => row.itemCode === code('Z0'))).toMatchObject({
+        onHandQty: 0, availableQty: 0, lotId: null, lotNo: null, warehouseId: null, locationId: null, inboundLotId: null, uomId: Number(fx.ids.uom),
+        ownershipTypeCode: 'OWNED', ownerPartnerId: null,
+      });
+      expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/balances')(body)).toBe(true);
+    });
+
+    it('완제품 없이는 자재별 재고 목록과 같은 자재가 대상이다 — 창고를 주면 그 창고에 재고 줄이 없는 자재가 재고 없는 줄이다', async () => {
+      const body = await read(`warehouseId=${second.warehouseId}&includeUnstocked=true`);
+      const listing = (await get(`warehouseId=${second.warehouseId}&sort=itemCode`).expect(200)).body as Listing;
+
+      expect(named(body.items)).toEqual(codes(listing));
+      // 이 창고에는 W 만 있다. X 는 첫째 창고에 재고가 있어도 여기서는 재고 없는 줄이다.
+      expect(named(body.items.filter((row) => row.unstocked !== true))).toEqual([code('W')]);
+      expect(blank(body)).toContain(code('X'));
+      // RESS 는 BOM 에 없고 첫째 창고에만 잔액 행이 있어, 이 창고의 대상이 아니다.
+      expect(named(body.items)).not.toContain(code('RESS'));
+    });
+
+    it('잔액 행만 남고 수량이 0 인 자재도 재고 없는 줄이다 — includeZero 로 그 잔액 줄을 받으면 따로 만들지 않는다', async () => {
+      const only = `itemId=${item.V}&groupBy=LOT&includeUnstocked=true`;
+
+      expect((await read(only)).items).toMatchObject([{ itemCode: code('V'), unstocked: true, lotNo: null }]);
+      const zero = (await read(`${only}&includeZero=true`)).items;
+      expect(zero).toMatchObject([{ itemCode: code('V'), onHandQty: 0, lotNo: expect.any(String) }]);
+      expect(zero[0].unstocked).toBeUndefined();
+    });
+
+    it('재고에 거는 조건이 오면 재고 없는 줄은 싣지 않는다 — 품목 조건과 검색어는 재고 없는 줄에도 걸린다', async () => {
+      const scope = `${finished()}&includeUnstocked=true`;
+
+      expect(blank(await read(`${scope}&qualityStatusCode=NORMAL`))).toEqual([]);
+      expect(blank(await read(`${scope}&heldOnly=true`))).toEqual([]);
+      expect(named((await read(`${scope}&itemTypeCode=MERCHANDISE,SEMI_FINISHED`)).items)).toEqual(['BX', 'SF0', 'SFO'].map(code));
+      // 검색어는 품목코드 · 품목명 · 규격을 대소문자 없이 본다. % 는 글자 그대로다.
+      const searched = await read(`${scope}&q=${code('z0').toLowerCase()}`);
+      expect(searched).toMatchObject({ items: [{ itemCode: code('Z0'), unstocked: true }], page: { total: 1 }, summary: { itemCount: 1 } });
+      expect(named((await read(`q=${encodeURIComponent('자재 res')}`)).items)).toEqual([code('RES'), code('RESS')]);
+      expect((await read(`${scope}&q=%25`)).items).toEqual([]);
+    });
+
+    it('⛔ 완제품 조건과 재고 없는 줄은 공장이 함께 와야 한다 — 그 공장에 기본 BOM 이 없는 품목도 400 이다', async () => {
+      const fields = async (query: string): Promise<string[]> =>
+        (await balances(query).expect(400)).body.errors.map((error: { field: string }) => error.field);
+
+      expect(await fields(`warehouseId=${second.warehouseId}&${finished()}`)).toEqual(['plantId']);
+      expect(await fields(`warehouseId=${second.warehouseId}&includeUnstocked=true`)).toEqual(['plantId']);
+      expect(await fields(`plantId=${plant}&finishedItemId=${item.Y}`)).toEqual(['finishedItemId']);
     });
   });
 });
