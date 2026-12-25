@@ -8,7 +8,7 @@ import { LotHoldService, LotQualityStatusService, Tx } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isBundleIqcTarget } from '../inspection/inspection-request-lots';
 import { reopenIqcRequestForReworkWithin } from '../inspection/inspection-request-reopen';
-import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
+import { RETURNED_DEFECT_DISPOSITIONS, assertQtyPrecision } from '../nonconformance/nonconformance-rules';
 import { dispositionByIdQuery } from './disposition-query';
 import { CLOSED_RELEASE_REASON, releaseInspectionHoldsWithin } from './disposition-hold-release';
 import { DispositionSortCreated, DispositionSortService } from './disposition-sort';
@@ -61,6 +61,10 @@ interface Target {
   iqc: boolean;
   /** 공장간 이동 도착 검사의 부적합 — 돌려보낼 곳이 공급사가 아니라 보낸 공장이다. */
   transferArrival: boolean;
+  /** 공장간 반송으로 보낸 공장에 돌아온 불량 — 검사 의뢰를 물려받아 `transferArrival` 처럼 보이지만 처분하는 곳이 보낸 공장이다. */
+  returned: boolean;
+  /** 공급사에서 받은 자재인가 — LOT 전부에 입하 LOT 이 있다. */
+  fromSupplier: boolean;
 }
 
 /**
@@ -121,8 +125,15 @@ export class DispositionWriteService {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '반품 처분은 수입검사(IQC) 부적합에만 할 수 있습니다.'));
       }
       // 다른 공장에서 넘어온 자재의 불합격은 보낸 공장으로 돌려보낸다 — 받는 공장에서 폐기하거나 고치지 않는다(사용자 결정 2026-12-25).
-      if (target.transferArrival && (body.dispositionTypeCode === 'REWORK' || body.dispositionTypeCode === 'SCRAP')) {
+      if (target.transferArrival && !target.returned && (body.dispositionTypeCode === 'REWORK' || body.dispositionTypeCode === 'SCRAP')) {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '다른 공장에서 받은 자재의 부적합은 반품, 정상, 특채로만 처분합니다.'));
+      }
+      // 돌아온 불량은 보낸 공장이 폐기하거나 공급사에 반품하거나, 오판정이면 정상으로 되돌린다. 재작업은 검사 의뢰가 받는 공장 것이라 다시 열 수 없다.
+      if (target.returned && body.dispositionTypeCode === 'REWORK') {
+        throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, RETURNED_DEFECT_DISPOSITIONS));
+      }
+      if (target.returned && body.dispositionTypeCode === 'RETURN' && !target.fromSupplier) {
+        throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '공급사에서 받은 자재가 아니라 반품할 수 없습니다.'));
       }
       const qty = assertShape(body, target);
       // 계약 「409 는 둘이다 — 남은 수량을 넘길 때, 그리고 이미 닫힌 부적합일 때」.
@@ -263,10 +274,12 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
   const nc = await tx.nonconformance.findUniqueOrThrow({
     where: { nonconformance_id: id },
     select: {
-      source_nonconformance_id: true,
+      source_nonconformance_id: true, return_stock_transfer_id: true,
       inspection_request: { select: { target_type_code: true, inspection_type_code: true } },
       item: { select: { base_uom_id: true } },
-      nonconformance_lot: { orderBy: { nonconformance_lot_id: 'asc' }, select: { lot_id: true, affected_qty: true, uom_id: true } },
+      nonconformance_lot: {
+        orderBy: { nonconformance_lot_id: 'asc' }, select: { lot_id: true, affected_qty: true, uom_id: true, lot: { select: { inbound_lot_id: true } } },
+      },
       disposition_decision: { select: { decision_qty: true } },
     },
   });
@@ -286,6 +299,8 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     inboundLotIqc: isBundleIqcTarget(nc.inspection_request?.target_type_code ?? ''),
     iqc: nc.inspection_request?.inspection_type_code === 'IQC',
     transferArrival: nc.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL',
+    returned: nc.return_stock_transfer_id !== null,
+    fromSupplier: lots.every((row) => row.lot.inbound_lot_id !== null),
   };
 }
 

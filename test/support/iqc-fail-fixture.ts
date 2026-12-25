@@ -179,12 +179,12 @@ export class IqcFailFixture {
   }
 
   /** 다른 공장에 도착한 LOT 이 도착 검사에서 불합격하고 「반품」 처분까지 받은 상태. */
-  async returnDecided(lotCount: number): Promise<{ arrival: { requestId: number; lots: IssuedMaterialLot[] }; nonconformanceId: bigint; decisionId: number }> {
-    const { arrival } = await this.arrivedAtOtherPlant(lotCount);
+  async returnDecided(lotCount: number): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; arrival: { requestId: number; lots: IssuedMaterialLot[] }; nonconformanceId: bigint; decisionId: number }> {
+    const { inbound, arrival } = await this.arrivedAtOtherPlant(lotCount);
     await this.judge(arrival, 'REJECTED');
     const nc = await this.prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
     const decided = await this.decide(nc.nonconformance_id, 'RETURN', lotCount * 10);
-    return { arrival, nonconformanceId: nc.nonconformance_id, decisionId: (decided.body as { dispositionDecisionId: number }).dispositionDecisionId };
+    return { inbound, arrival, nonconformanceId: nc.nonconformance_id, decisionId: (decided.body as { dispositionDecisionId: number }).dispositionDecisionId };
   }
 
   /** 공장간 반송 — 받는 공장 창고(`far`)의 LOT 을 보낸 공장의 불량창고로 통째로(10) 돌려보낸다. `over` 로 본문을 바꾼다. */

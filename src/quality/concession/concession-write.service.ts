@@ -8,7 +8,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { releaseInspectionHoldsWithin } from '../disposition/disposition-hold-release';
 import { dispositionProgressCode } from '../disposition/disposition-rollup';
-import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
+import { RETURNED_DEFECT_DISPOSITIONS, assertQtyPrecision } from '../nonconformance/nonconformance-rules';
 import { siteToday } from '../../planning/routing/routing.service';
 
 /** 처분 판정에 남는 유형 — 특채로 정리된 수량이 부적합의 «남은 수량»에서 빠진다. */
@@ -70,7 +70,7 @@ export class ConcessionWriteService {
     const nc = await this.prisma.nonconformance.findUnique({
       where: { nonconformance_id: BigInt(body.nonconformanceId) },
       select: {
-        status_code: true,
+        status_code: true, return_stock_transfer_id: true,
         nonconformance_lot: {
           orderBy: { lot_id: 'asc' },
           select: { lot_id: true, uom_id: true, affected_qty: true, lot: { select: { lot_no: true, lot_type_code: true, lifecycle_status_code: true } } },
@@ -78,6 +78,7 @@ export class ConcessionWriteService {
       },
     });
     if (nc === null) throw new NotFoundException('없는 부적합입니다.');
+    if (nc.return_stock_transfer_id !== null) throw badRequest([field('nonconformanceId', ERROR_CODE.INVALID, RETURNED_DEFECT_DISPOSITIONS)]);
     const targets = targetLotsOf(nc.nonconformance_lot, body.lotId);
     assertMaterialLotsUsable(targets.map((row) => row.lot));
     if (Number(targets[0].uom_id) !== body.uomId) {

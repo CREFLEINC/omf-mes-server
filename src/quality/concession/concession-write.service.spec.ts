@@ -50,7 +50,7 @@ const harness = (options: Options = {}) => {
   }));
   const prisma = {
     nonconformance: {
-      findUnique: jest.fn().mockResolvedValue({ status_code: 'PENDING_DECISION', nonconformance_lot: ncLots }),
+      findUnique: jest.fn().mockResolvedValue({ status_code: 'PENDING_DECISION', return_stock_transfer_id: null, nonconformance_lot: ncLots }),
     },
     uom: { findUniqueOrThrow: jest.fn().mockResolvedValue({ decimal_scale: 0 }) },
     $transaction: jest.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx)),

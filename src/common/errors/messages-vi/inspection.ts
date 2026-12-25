@@ -158,5 +158,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   // 공장간 이동 도착 검사의 부적합 처분
   '공장간 이동 도착 검사의 부적합은 선별할 수 없습니다.': 'Mục không phù hợp của kiểm tra hàng chuyển từ nhà máy khác đến thì không phân loại được.',
   '다른 공장에서 받은 자재의 부적합은 반품, 정상, 특채로만 처분합니다.': 'Mục không phù hợp của vật tư nhận từ nhà máy khác chỉ được xử lý bằng trả hàng, bình thường hoặc đặc cách.',
+  '다른 공장에서 돌아온 불량은 폐기, 반품, 정상으로만 처분합니다.': 'Hàng lỗi trả về từ nhà máy khác chỉ được xử lý bằng hủy, trả hàng hoặc bình thường.',
+  '공급사에서 받은 자재가 아니라 반품할 수 없습니다.': 'Vật tư này không nhận từ nhà cung cấp nên không trả hàng được.',
   '이 부적합은 판정 하나가 LOT 전부를 옮깁니다. 남은 수량 전부({0})로 판정하세요.': 'Với mục không phù hợp này, một quyết định xử lý áp dụng cho toàn bộ LOT. Hãy quyết định với toàn bộ số lượng còn lại ({0}).',
 };
