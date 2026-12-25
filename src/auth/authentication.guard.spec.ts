@@ -34,7 +34,7 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
       findUnique: jest.fn().mockResolvedValue({ equipment_code: 'EQ-5', equipment_name: '사출기 5호기', name_vi: null }) },
     warehouse: { findFirst: jest.fn().mockResolvedValue({ warehouse_id: 29n }) },
     mold: { findFirst: jest.fn().mockResolvedValue({ mold_id: 31n }) },
-    location: { findFirst: jest.fn().mockResolvedValue({ location_id: 37n }) },
+    location: { findFirst: jest.fn().mockResolvedValue({ location_id: 37n }), count: jest.fn().mockResolvedValue(1) },
     lot: { findFirst: jest.fn().mockResolvedValue({ lot_id: 43n }) },
     inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 47n }) },
     inspection_request: { findFirst: jest.fn().mockResolvedValue({ inspection_request_id: 61n }) },

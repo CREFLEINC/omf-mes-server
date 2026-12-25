@@ -122,7 +122,7 @@ describe('assertTerminalInventoryScope', () => {
   it('requires both a plant-owned count and active worker for a terminal count write', async () => {
     const prisma = {
       inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) },
-      location: { findFirst: jest.fn().mockResolvedValue({ location_id: 5n }) },
+      location: { count: jest.fn().mockResolvedValue(1) },
       worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 3n }) },
     } as unknown as PrismaService;
     const req = request({ inventoryCountId: '7' }, countBody);
@@ -139,12 +139,40 @@ describe('assertTerminalInventoryScope', () => {
   it('rejects a worker missing from the terminal plant before attaching an actor', async () => {
     const prisma = {
       inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) },
-      location: { findFirst: jest.fn().mockResolvedValue({ location_id: 5n }) },
+      location: { count: jest.fn().mockResolvedValue(1) },
       worker: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
     const req = request({ inventoryCountId: '7' }, countBody);
     await expect(assertTerminalInventoryScope(prisma, req, COUNT_WRITE, terminal)).rejects.toBeInstanceOf(ContractException);
     expect(currentTerminalInventoryScope(req)).toBeUndefined();
+  });
+
+  describe('실사 줄 저장 — 줄이 수천 개인 위치(omf-mes-client#2815)', () => {
+    /** 위치 5, LOT 500·501 만 단말 공장(1)의 것이다. */
+    const owned = (mine: bigint[]) => jest.fn(async ({ where }: { where: Record<string, { in: bigint[] }> }) =>
+      Object.values(where)[0].in.filter((id) => mine.includes(id)).length);
+    const prisma = () => ({
+      inventory_count: { findFirst: jest.fn().mockResolvedValue({ inventory_count_id: 7n }) },
+      location: { count: owned([5n]) },
+      lot: { count: owned([500n, 501n]) },
+      worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 3n }) },
+    });
+    const write = (store: ReturnType<typeof prisma>, lines: unknown[]) =>
+      assertTerminalInventoryScope(store as unknown as PrismaService, request({ inventoryCountId: '7' }, { locationId: 5, lines }), COUNT_WRITE, terminal);
+
+    it('위치 · LOT 을 줄 수와 상관없이 한 번씩만 묻는다 — LOT 없는 줄은 LOT 을 묻지 않는다', async () => {
+      const store = prisma();
+      const lines = Array.from({ length: 2000 }, (_, index) => ({ locationId: 5, lotId: index % 2 === 0 ? 500 : 501 }));
+      await expect(write(store, [...lines, { locationId: 5, lotId: null }, { locationId: 5 }])).resolves.toBeUndefined();
+      expect(store.location.count).toHaveBeenCalledTimes(1);
+      expect(store.lot.count).toHaveBeenCalledTimes(1);
+    });
+
+    it('남의 공장 LOT · 위치가 한 줄이라도 섞이거나 값 모양이 틀리면 401 이다', async () => {
+      for (const bad of [{ locationId: 5, lotId: 999 }, { locationId: 9, lotId: 500 }, { lotId: 500 }, { locationId: 5, lotId: 'abc' }]) {
+        await expect(write(prisma(), [{ locationId: 5, lotId: 500 }, bad])).rejects.toBeInstanceOf(ContractException);
+      }
+    });
   });
 
   it('rejects a count outside the terminal plant', async () => {
