@@ -29,6 +29,8 @@ export interface IncomingRejectionEventView {
 /**
  * `recorded_at` — 서버가 그 일을 적은 시각. 줄은 이 순서로 세운다: 출고 · 이동의 일시는 단말이 보낸 값이라 서로 앞뒤가 바뀔 수 있다.
  * `seq` 는 같은 시각의 줄을 일이 벌어지는 순서로 세운다.
+ * 교환품 도착의 일시 · 한 사람은 그 입하 마감 · 이동 도착의 것이다 — 교환품 표시는 고칠 때마다 행이 새로 서서 그 행의 시각을 쓰면 「고친 때」가 된다.
+ * 줄 순서만 그 행의 시각으로 세운다(입하 마감 · 도착 일시는 본문 값이라 반품 출고보다 앞설 수 있다).
  */
 const EVENTS = `
     SELECT nc.opened_at AS occurred_at, nc.created_at AS recorded_at, 1 AS seq,
@@ -74,14 +76,16 @@ const EVENTS = `
       JOIN logistics.stock_transfer t ON t.disposition_decision_id = d.disposition_decision_id
      WHERE d.nonconformance_id = $1::bigint
     UNION ALL
-    SELECT rep.created_at, rep.created_at, 5, 'REPLACEMENT_RECEIVED', 'INBOUND_LOT', il.inbound_lot_id, il.inbound_lot_no, NULL, rep.replaced_qty, rep.created_by
+    SELECT COALESCE(il.received_closed_at, rep.created_at), rep.created_at, 5, 'REPLACEMENT_RECEIVED', 'INBOUND_LOT',
+           il.inbound_lot_id, il.inbound_lot_no, NULL, rep.replaced_qty, COALESCE(il.received_closed_by, rep.created_by)
       FROM quality.disposition_decision d
       JOIN logistics.goods_issue gi ON gi.source_document_type_code = 'DISPOSITION_DECISION' AND gi.source_document_id = d.disposition_decision_id
       JOIN logistics.inbound_lot_replacement rep ON rep.goods_issue_id = gi.goods_issue_id
       JOIN trace.inbound_lot il ON il.inbound_lot_id = rep.inbound_lot_id
      WHERE d.nonconformance_id = $1::bigint
     UNION ALL
-    SELECT trep.created_at, trep.created_at, 5, 'REPLACEMENT_RECEIVED', 'STOCK_TRANSFER', at.stock_transfer_id, at.stock_transfer_no, NULL, trep.replaced_qty, trep.created_by
+    SELECT COALESCE(at.received_at, trep.created_at), trep.created_at, 5, 'REPLACEMENT_RECEIVED', 'STOCK_TRANSFER',
+           at.stock_transfer_id, at.stock_transfer_no, NULL, trep.replaced_qty, CASE WHEN at.received_at IS NULL THEN trep.created_by ELSE at.updated_by END
       FROM quality.disposition_decision d
       JOIN logistics.stock_transfer rt ON rt.return_decision_id = d.disposition_decision_id
       JOIN logistics.stock_transfer_replacement trep ON trep.return_stock_transfer_id = rt.stock_transfer_id
