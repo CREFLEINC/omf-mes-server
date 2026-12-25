@@ -42,7 +42,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /logistics/inbound-receipts': ['POP', 'MOBILE'],
   'GET /logistics/inbound-receipts/{inboundReceiptId}/lines': ['POP', 'MOBILE'],
   'GET /logistics/material-issue-requests/{materialIssueRequestId}': ['MOBILE'],
-  'GET /logistics/picking-orders': ['MOBILE'],
+  // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
+  'GET /logistics/picking-orders': ['POP', 'MOBILE'],
   'GET /logistics/picking-orders/{pickingOrderId}': ['MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /logistics/purchase-orders/{purchaseOrderId}': ['MOBILE'],
@@ -186,7 +187,6 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/goods-issues':
     case 'GET /logistics/inbound-lots':
     case 'GET /logistics/inbound-receipts':
-    case 'GET /logistics/picking-orders':
     case 'GET /logistics/purchase-orders':
     case 'GET /logistics/putaway-tasks':
     case 'GET /logistics/putaway-pending-lots':
@@ -201,6 +201,10 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/product-lot-splits:lookup':
     case 'GET /logistics/product-lot-splits':
     case 'POST /logistics/product-lot-splits':
+      break;
+    // 재고 조회(P-06-02)와 같은 기준 — 창고 없는 POP(생산 라인 단말)은 읽지 못한다. 목록 서비스가 단말 창고로 좁힌다.
+    case 'GET /logistics/picking-orders':
+      if (terminal.terminalTypeCode === 'POP' && (terminal.warehouseId ?? null) === null) throw denied();
       break;
     // 분리 기록 → 공장 = 단말 공장(피처 013). 본문 lotIds 는 서비스가 짝인지 본다.
     case 'POST /logistics/product-lot-splits/{productLotSplitId}:confirm':
