@@ -34,7 +34,7 @@ interface Group {
 /**
  * 자재 준비 화면에서 보충 요청(사용자 결정 2026-12-21). W/O 를 지정해도 배정은 생산일 순 그대로다 — 생산 창고 재고는
  * 먼저 돌리는 W/O 가 집어 가므로 「누구 몫」 표시는 도착하면 사라진다. 지정한 W/O 는 필요 시각(그 W/O 의 도착 기한)과
- * 비고에만 쓴다.
+ * 비고, 자재창고에 보일 W/O(`demandWorkOrderIds`)에만 쓴다. 지정하지 않은 줄은 조회 기간에 이 자재가 모자란 W/O 를 보인다(사용자 결정 2026-12-25).
  */
 @Injectable()
 export class MaterialReadinessRequestService {
@@ -137,7 +137,11 @@ export class MaterialReadinessRequestService {
       const groupKey = `${warehouseId}:${source}`;
       const group = groups.get(groupKey) ?? { productionWarehouseId: warehouseId, sourceWarehouseId: source, lines: new Map(), due: null, workOrderNos: new Set<string>() };
       const line = group.lines.get(itemId);
-      group.lines.set(itemId, { itemId, uomId, sourceWarehouseId: source, requestedQty: new Prisma.Decimal(input.requestedQty).plus(line?.requestedQty ?? 0) });
+      const askedFor = (workOrderId === null ? inRange.filter((d) => d.shortageQty.gt(0)) : own).map((d) => d.workOrderId);
+      group.lines.set(itemId, {
+        itemId, uomId, sourceWarehouseId: source, requestedQty: new Prisma.Decimal(input.requestedQty).plus(line?.requestedQty ?? 0),
+        demandWorkOrderIds: [...(line?.demandWorkOrderIds ?? []), ...askedFor],
+      });
       if (due !== null && (group.due === null || due < group.due)) group.due = due;
       if (own.length > 0) group.workOrderNos.add(own[0].workOrderNo);
       groups.set(groupKey, group);
