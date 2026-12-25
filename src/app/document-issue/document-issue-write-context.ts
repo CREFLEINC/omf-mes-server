@@ -4,7 +4,7 @@ import type { Request } from "express";
 
 import { currentSession } from "../../auth/session-resolver.service";
 import { currentTerminal } from "../../auth/terminal-context";
-import { resolveTerminalId } from "../../auth/terminal-token";
+import { resolveTerminalContext } from "../../auth/terminal-token";
 import type { TerminalWorkerAuditActor } from "../../audit/terminal-worker-audit";
 import { ContractException, ERROR_CODE, field } from "../../common/errors";
 import {
@@ -17,6 +17,8 @@ export type DocumentIssueWriteContext = IdempotencyContext & {
   appUserId?: number;
   workerNo?: string;
   terminalId: bigint | null;
+  /** 단말의 작업 창고 — 라벨 공정이 없는 창고 단말은 이 창고에 있는 LOT 만 낸다. */
+  terminalWarehouseId?: bigint | null;
   terminalAudit?: Omit<TerminalWorkerAuditActor, 'workerId'>;
 };
 
@@ -29,7 +31,9 @@ export async function documentIssueWriteContext(
   const terminal = currentTerminal(request);
   if (session === undefined && terminal === undefined)
     throw new UnauthorizedException("로그인이 필요합니다.");
-  const terminalId = terminal?.terminalId ?? await resolveTerminalId(jwt, prisma, request);
+  // 계정 세션에 단말 토큰이 함께 온 요청은 기본 창고로 본다 — 작업 창고 헤더는 단말 요청에서만 쓴다.
+  const device = terminal ?? await resolveTerminalContext(jwt, prisma, request);
+  const terminalId = device?.terminalId ?? null;
   const workerNo = optionalWorkerNo(
     request.headers["x-worker-no"],
     terminal !== undefined || terminalId !== null,
@@ -42,6 +46,7 @@ export async function documentIssueWriteContext(
     appUserId: session?.userId,
     workerNo,
     terminalId,
+    terminalWarehouseId: device?.warehouseId ?? null,
     terminalAudit: terminal === undefined || workerNo === undefined ? undefined : {
       workerNo, terminalId: terminal.terminalId, plantId: terminal.plantId,
       correlationId: key, operationKey: 'POST /app/document-issues',

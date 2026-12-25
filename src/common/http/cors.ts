@@ -61,7 +61,7 @@ export function configureCors(app: INestApplication, raw: string | undefined): s
     //
     // ⛔ 이 목록을 «명시»하면 cors 패키지는 `Access-Control-Request-Headers` 를 반사하지
     // 않고 이 값만 돌려준다 — 여기 없는 헤더를 단 요청은 preflight 에서 막힌다. 그래서
-    // 서버가 실제로 읽는 헤더를 모두 적어 둔다(실측: `idempotency-key`·`if-match`·`x-worker-no`).
+    // 서버가 실제로 읽는 헤더를 모두 적어 둔다(실측: `idempotency-key`·`if-match`·`x-worker-no`·`x-warehouse-id`).
     //
     // `X-Worker-No` 는 계약 7벌 중 6벌이 header 파라미터로 선언한다(`mdm` 만 안 쓴다).
     // `Authorization` 은 단말 토큰의 운반 수단이다(`auth/terminal-token.ts`) — 다만 이것을
@@ -72,6 +72,7 @@ export function configureCors(app: INestApplication, raw: string | undefined): s
       'Idempotency-Key',
       'If-Match',
       'X-Worker-No',
+      'X-Warehouse-Id',
     ],
     // ⛔ 이것이 없으면 화면이 낙관적 잠금 토큰을 못 읽는다.
     exposedHeaders: ['ETag'],
