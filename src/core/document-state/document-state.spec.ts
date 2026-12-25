@@ -664,7 +664,7 @@ describe('DocumentStateService', () => {
       // +1 — 창고 PDA 보류 등록 취소가 검사 대기 LOT 을 정상으로 되돌린다(C37 · 사용자 결정 2026-12-25).
       // +2 — 등록해 둔 반품 · 폐기 출고의 PDA 스캔 확정 · 확정 전 공급사 반품 취소(사용자 결정 2026-12-25).
       // +1 — 생산 창고 OQC 판정 취소가 뺀 불량 LOT 을 폐번한다(L8 · 사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(101);
+      expect(service.registered()).toHaveLength(102);
     });
 
     it('생산 창고 OQC 판정 취소는 확정된 판정에서만 열리고, 폐기된 LOT 은 되돌리지 않는다', () => {
@@ -706,6 +706,15 @@ describe('DocumentStateService', () => {
       }
     });
 
+    it('재고 이동 반출 취소는 등록 상태에서만 열린다 — 도착이 끝났거나 이미 취소한 이동은 막힌다', () => {
+      expect(service.assertTransition(STOCK_TRANSFER_STATUS, 'transfer-dispatch-cancel', 'REGISTERED')).toMatchObject({ to: 'CANCELLED' });
+      for (const from of ['POSTED', 'CANCELLED']) {
+        expect(() => service.assertTransition(STOCK_TRANSFER_STATUS, 'transfer-dispatch-cancel', from)).toThrow(ConflictException);
+      }
+      // 취소한 이동은 도착으로 갈 수 없다.
+      expect(() => service.assertTransition(STOCK_TRANSFER_STATUS, 'transfer-arrive', 'CANCELLED', HttpStatus.BAD_REQUEST)).toThrow();
+    });
+
     it('⭐ 출하 상태 — 확정·취소 «둘»뿐이고 :request-cancel 은 전이가 아니다', () => {
       expect(
         service.assertTransition(SHIPMENT_STATUS, 'shipment-confirm', 'UNCONFIRMED'),
@@ -727,7 +736,7 @@ describe('DocumentStateService', () => {
       ).toThrow();
     });
 
-    it('⭐ 재고 이동 상태 — transfer-arrive «하나»뿐이고 반출은 전이가 아니다(탄생 상태)', () => {
+    it('⭐ 재고 이동 상태 — 도착과 반출 취소 둘이고 반출은 전이가 아니다(탄생 상태)', () => {
       expect(
         service.assertTransition(STOCK_TRANSFER_STATUS, 'transfer-arrive', 'REGISTERED'),
       ).toMatchObject({ from: ['REGISTERED'], to: 'POSTED' });
@@ -737,7 +746,7 @@ describe('DocumentStateService', () => {
         .filter((entry) => entry.column === STOCK_TRANSFER_STATUS)
         .map((entry) => entry.action);
 
-      expect(actions).toEqual(['transfer-arrive']);
+      expect(actions).toEqual(['transfer-arrive', 'transfer-dispatch-cancel']);
     });
 
     it('⭐ 적치 지시 상태 — 완료 둘 다 dead end 다(임시→정상 복귀 오퍼레이션이 계약에 없다)', () => {
