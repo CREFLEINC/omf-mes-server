@@ -42,7 +42,25 @@ export class IqcRejectedHandoverNotifier {
     });
   }
 
-  private async emit(tx: Tx, lotId: bigint, inbound?: { lotNo: string; qty: Prisma.Decimal; repeatable: boolean }): Promise<void> {
+  /**
+   * 공장간 반송으로 돌아온 불량(사용자 결정 2026-12-25) — 반송 한 건에 한 번, 보낸 공장(도착한 LOT 의 공장)으로.
+   * 입하번호 자리에 반송 이동번호를, 공급사 자리에 반송한 공장을 싣는다(도착 검사 요청 알림과 같은 자리).
+   */
+  async returnedFromPlant(
+    tx: Tx, lots: readonly { lot_id: bigint; lot_no: string; initial_qty: Prisma.Decimal }[], from: { stockTransferNo: string; plantName: string },
+  ): Promise<void> {
+    if (lots.length === 0) return;
+    const total = lots.reduce((sum, lot) => sum.plus(lot.initial_qty), new Prisma.Decimal(0));
+    await this.emit(tx, lots[0].lot_id, {
+      lotNo: lots.length === 1 ? lots[0].lot_no : `${lots[0].lot_no} 외 ${String(lots.length - 1)}`,
+      qty: total, repeatable: true, receiptNo: from.stockTransferNo, supplier: from.plantName,
+    });
+  }
+
+  private async emit(
+    tx: Tx, lotId: bigint,
+    inbound?: { lotNo: string; qty: Prisma.Decimal; repeatable: boolean; receiptNo?: string; supplier?: string },
+  ): Promise<void> {
     await this.emitter.guarded(tx, `IQC_INSPECTION_REJECTED LOT ${lotId}`, async () => {
       const lot = await tx.lot.findUniqueOrThrow({
         where: { lot_id: lotId },
@@ -71,10 +89,10 @@ export class IqcRejectedHandoverNotifier {
         occurredAt: new Date(),
         ...(inbound?.repeatable === true ? { repeatable: true } : {}),
         values: {
-          receipt_no: receipt?.inbound_receipt_no,
+          receipt_no: inbound?.receiptNo ?? receipt?.inbound_receipt_no,
           item: `${lot.item.item_code} ${lot.item.item_name}`,
           lot_no: inbound?.lotNo ?? lot.lot_no,
-          supplier: receipt?.partner.partner_name,
+          supplier: inbound?.supplier ?? receipt?.partner.partner_name,
           qty: formatQty(inbound?.qty ?? lot.initial_qty, lot.uom.uom_code),
           next_step: inbound === undefined ? IQC_REJECTED_NEXT_STEP : IQC_REJECTED_INBOUND_LOT_NEXT_STEP,
         },

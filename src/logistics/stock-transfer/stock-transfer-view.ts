@@ -15,6 +15,8 @@ export type StockTransferRow = Prisma.stock_transferGetPayload<object>;
 export const TRANSFER_PLANTS = {
   warehouse_stock_transfer_from_warehouse_idTowarehouse: { select: { plant_id: true } },
   warehouse_stock_transfer_to_warehouse_idTowarehouse: { select: { plant_id: true } },
+  // 공장간 반송이 도착해 보낸 공장에 선 「돌아온 불량」 부적합 — 반송 한 건에 하나다.
+  returned_nonconformance: { select: { nonconformance_id: true, nonconformance_no: true }, take: 1 },
 } as const;
 export type StockTransferPlantsRow = Prisma.stock_transferGetPayload<{ include: typeof TRANSFER_PLANTS }>;
 
@@ -37,6 +39,11 @@ export interface StockTransferView {
   reasonCode: string | null;
   /** 출발 창고와 도착 창고의 공장이 다르다 — LOT 을 통째로 보내고 통째로 받는다. */
   interPlant: boolean;
+  /** 공장간 반송(`INTERPLANT_RETURN`)의 반품 처분 — 아니면 null. */
+  returnDecisionId: number | null;
+  /** 반송이 도착해 보낸 공장에 선 부적합 — 도착 전이거나 반송이 아니면 null. */
+  returnNonconformanceId: number | null;
+  returnNonconformanceNo: string | null;
 }
 
 export interface StockTransferLineView {
@@ -60,7 +67,11 @@ export interface StockTransferDetail {
   inspectionRequests?: { inspectionRequestId: number; inspectionRequestNo: string; itemId: number; lotCount: number }[];
 }
 
-export function stockTransferView(row: StockTransferRow, interPlant: boolean): StockTransferView {
+/** `returned_nonconformance` 를 함께 읽지 않은 행(위치 이동 등 반송이 아닌 전표)은 그 두 칸이 null 이다. */
+export function stockTransferView(
+  row: StockTransferRow & { returned_nonconformance?: { nonconformance_id: bigint; nonconformance_no: string }[] }, interPlant: boolean,
+): StockTransferView {
+  const returned = row.returned_nonconformance?.[0];
   return {
     stockTransferId: Number(row.stock_transfer_id),
     stockTransferNo: row.stock_transfer_no,
@@ -75,6 +86,9 @@ export function stockTransferView(row: StockTransferRow, interPlant: boolean): S
     statusCode: row.status_code,
     reasonCode: row.reason_code,
     interPlant,
+    returnDecisionId: row.return_decision_id === null ? null : Number(row.return_decision_id),
+    returnNonconformanceId: returned === undefined ? null : Number(returned.nonconformance_id),
+    returnNonconformanceNo: returned?.nonconformance_no ?? null,
   };
 }
 

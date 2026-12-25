@@ -7288,6 +7288,18 @@
      "disposalRequested": {
       "type": "boolean",
       "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 반품 결정이면 살아 있는 공급사 반품 출고가 있는가다. 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
+     },
+     "returnMethodCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "SUPPLIER_RETURN",
+       "INTERPLANT_RETURN",
+       null
+      ],
+      "description": "반품(RETURN) 결정을 무엇으로 내보내는가 — SUPPLIER_RETURN(공급사 반품 출고 · POST /logistics/goods-issues) · INTERPLANT_RETURN(공장간 반송 · POST /logistics/stock-transfers 의 returnDecisionId — 다른 공장에서 받아 도착 검사에서 불합격한 자재). 반품이 아니면 null. INTERPLANT_RETURN 이면 followUpQty · followUpStatusCode 는 보낸 공장에 도착한 반송 수량으로 세고, disposalRequested 는 반송을 반출했는가다(사용자 결정 2026-12-25)."
      }
     },
     "required": [

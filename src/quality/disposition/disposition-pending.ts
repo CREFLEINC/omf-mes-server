@@ -6,6 +6,7 @@ import { CONCESSION, NORMAL, RETURN, REWORK, SCRAP } from './disposition-rollup'
  * - 재작업: 재검사에 합격한 LOT 의 재고가 불량창고에 남았고 재등록 잔량 > 0. 한도는 판정 수량이다(사용자 결정 2026-12-25).
  * - 폐기: 살아 있는 폐기 요청이 없고 전기된 폐기 출고가 판정 수량에 못 미친다. 결재가 반려된 등록 전표는 살아 있지 않다(다시 요청할 수 있다).
  * - 반품: 폐기와 같다 — 살아 있는 공급사 반품 출고가 없고 전기된 반품 출고가 판정 수량에 못 미친다.
+ *   공장간 반송의 반품 처분은 반송 이동이 그 출고 자리다 — 반송을 반출했으면 요청한 것이다.
  * ⛔ `reinstatable`·`followUpPending` 의 뜻은 바꾸지 않는다 — 이 축은 새 질의 조건으로만 쓴다.
  * 식별자는 이 파일의 리터럴에서만 온다. `d` 는 `quality.disposition_decision` 의 별칭이다.
  */
@@ -37,13 +38,14 @@ export const reinstateRemainingSql = (d: string): string => `(CASE
        WHERE t.disposition_decision_id = ${d}.disposition_decision_id))`;
 
 /** 이 판정에 살아 있는 폐기 요청(폐기 출고 전표)이 있는가. */
-export const disposalRequestedSql = (d: string): string => `EXISTS (
+export const disposalRequestedSql = (d: string): string => `(EXISTS (
       SELECT 1 FROM logistics.goods_issue rgi
         LEFT JOIN app.approval_request rar ON rar.approval_request_id = rgi.approval_request_id
        WHERE rgi.source_document_type_code = 'DISPOSITION_DECISION'
          AND rgi.source_document_id = ${d}.disposition_decision_id
          AND rgi.status_code IN (${LIVE_DISPOSAL_STATUSES})
-         AND NOT (rgi.status_code = 'REGISTERED' AND rar.status_code IS NOT DISTINCT FROM 'REJECTED'))`;
+         AND NOT (rgi.status_code = 'REGISTERED' AND rar.status_code IS NOT DISTINCT FROM 'REJECTED'))
+      OR EXISTS (SELECT 1 FROM logistics.stock_transfer rrt WHERE rrt.return_decision_id = ${d}.disposition_decision_id))`;
 
 /** 전기된 폐기 출고 합. */
 const postedDisposalSql = (d: string): string => `(

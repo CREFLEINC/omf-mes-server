@@ -35,6 +35,10 @@ export const NONCONFORMANCE_INCLUDE = {
   },
   // 선별로 생긴 부적합의 원래 부적합(R-14b).
   source_nonconformance: { select: { nonconformance_no: true } },
+  // 공장간 반송으로 돌아온 불량 — 반송 전표와, 그 반품 처분이 달린 받는 공장의 원래 부적합.
+  return_stock_transfer: {
+    select: { stock_transfer_no: true, return_decision: { select: { nonconformance: { select: { nonconformance_id: true, nonconformance_no: true } } } } },
+  },
   // ⭐ PR 리뷰 Minor-3 — `lots` 가 0행이면 `uomId` 를 고를 데가 없다(DB 는 그 상태를 막지 않는다 —
   //   `minItems:1` 는 등록 API 가드뿐이고 PR ⑥ 이전엔 그 가드조차 없다). 대상 품목의 기준 단위로 접는다.
   item: { select: { base_uom_id: true } },
@@ -121,6 +125,7 @@ export function nonconformanceView(row: NonconformanceRow): NonconformanceView {
   // — 0행이면 대상 품목의 기준 단위로 접는다(위 `item` 조인).
   const uomId = lots.length > 0 ? Number(lots[0].uom_id) : Number(row.item.base_uom_id);
   const iqc = iqcFacts(row);
+  const returnedFrom = row.return_stock_transfer?.return_decision?.nonconformance;
 
   return omitEmpty({
     nonconformanceId: Number(row.nonconformance_id),
@@ -135,6 +140,10 @@ export function nonconformanceView(row: NonconformanceRow): NonconformanceView {
     supplierName: iqc === null ? null : iqc.supplierName,
     sortedFromNonconformanceId: row.source_nonconformance_id === null ? null : Number(row.source_nonconformance_id),
     sortedFromNonconformanceNo: row.source_nonconformance?.nonconformance_no ?? null,
+    returnStockTransferId: row.return_stock_transfer_id === null ? null : Number(row.return_stock_transfer_id),
+    returnStockTransferNo: row.return_stock_transfer?.stock_transfer_no ?? null,
+    returnedFromNonconformanceId: returnedFrom == null ? null : Number(returnedFrom.nonconformance_id),
+    returnedFromNonconformanceNo: returnedFrom?.nonconformance_no ?? null,
     unmatchedResults: iqc === null ? null : iqc.unmatched,
     sourceCode: sourceCodeOf(lots),
     severityCode: row.severity_code,
