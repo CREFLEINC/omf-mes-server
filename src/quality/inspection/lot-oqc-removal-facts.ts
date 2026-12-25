@@ -22,6 +22,22 @@ export interface LotOqcLocation {
   availableQty: Prisma.Decimal;
 }
 
+/** 계약 `LotOqcStockLocation`. */
+export interface LotOqcLocationView {
+  locationId: number;
+  locationCode: string;
+  locationAliasName: string | null;
+  systemRoleCode: string | null;
+  warehouseId: number;
+  warehouseCode: string;
+  availableQty: number;
+}
+
+export const locationView = (row: LotOqcLocation): LotOqcLocationView => ({
+  locationId: Number(row.locationId), locationCode: row.locationCode, locationAliasName: row.locationAliasName, systemRoleCode: row.systemRoleCode,
+  warehouseId: Number(row.warehouseId), warehouseCode: row.warehouseCode, availableQty: row.availableQty.toNumber(),
+});
+
 /**
  * 불량을 뺄 자리 — 검사 수량으로 세는 창고(`inspectableStocks`)에 재공창고를 더한 곳에서 쓸 수 있는 수량이 남은 위치다. 위치코드 순.
  * 재공창고가 없는 공장의 입고 전 LOT 은 재고 행이 없어 뺄 자리가 없다.
