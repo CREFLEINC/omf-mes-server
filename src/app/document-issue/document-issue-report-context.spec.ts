@@ -137,6 +137,7 @@ function prismaOf(terminalId: bigint = 77n): PrismaService {
         terminal_id: terminalId,
         is_active: true,
         token_version: 1,
+        terminal_extra_warehouse: [],
       }),
     },
   } as unknown as PrismaService;

@@ -121,6 +121,8 @@ export const ERROR_CODE = {
   TERMINAL_TOKEN_REISSUED: 'TERMINAL_TOKEN_REISSUED',
   TERMINAL_INACTIVE: 'TERMINAL_INACTIVE',
   TERMINAL_EQUIPMENT_STALE: 'TERMINAL_EQUIPMENT_STALE',
+  // 단말이 고른 작업 창고(X-Warehouse-Id)가 그 단말에 지정된 창고가 아니다(403) — 화면이 단말 정보를 다시 읽고 창고를 다시 고르게 한다.
+  TERMINAL_WAREHOUSE_NOT_ASSIGNED: 'TERMINAL_WAREHOUSE_NOT_ASSIGNED',
 } as const;
 
 /** 계약에 없는 응답이라 봉투만 맞춰 내보내는 자리. 근거: 계약에 5xx 정의가 없다. */

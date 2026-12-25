@@ -168,6 +168,8 @@ const WORKER_TABLE_READERS = [
   // 추적 시스템 연동의 시스템 작업자(사용자 2026-11-16) — 고정 사번으로 찾는다. 사번 헤더 판정이 아니다.
   'integration/tracking-system/tracking-production.ts',
   'inventory/count/inventory-count-update.service.ts',
+  // 등록해 둔 출고를 PDA 에서 확정한 작업자 이름 — 저장된 id 로 이름만 읽는다(사용자 결정 2026-12-25). 사번 헤더 판정이 아니다.
+  'logistics/goods-issue/goods-issue-summary.ts',
   // 인계 알림의 처리자 이름 — 이미 판정된 작업자 id 로 이름만 읽는다(omf-all-around#190). 사번 판정이 아니다.
   'logistics/logistics-handover.ts',
   // 요청 이력의 한 사람 이름 — PDA 에서 한 일은 작업자 id 로 남아 이름만 읽는다. 사번 헤더 판정이 아니다.
@@ -340,7 +342,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 생산 창고 OQC 판정 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 저장과 같은 단말 품질 쓰기 범위: 47 → 48.
     // 창고 간 이동 등록 · 도착 확정을 WorkerNoOptional 로 — 관리웹이 공장간 반송을 등록한다(사용자 결정 2026-12-25): 48 → 46.
     // 창고 PDA 보류 등록 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 보류 등록과 같은 단말 품질 쓰기 범위: 46 → 47.
-    expect(required).toBe(47);
+    // 반품 · 폐기 PDA 반출 확정 `:scan-post`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 47 → 48.
+    expect(required).toBe(48);
   });
 });
 

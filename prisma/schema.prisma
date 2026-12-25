@@ -48,7 +48,8 @@ model app_user {
   user_role                                              user_role[]
   worker_lease                                           worker_lease[]
   inventory_count_line                                   inventory_count_line[]
-  goods_issue                                            goods_issue[]
+  goods_issue                                            goods_issue[] @relation("goods_issue_cancelled_byToapp_user")
+  posted_goods_issues goods_issue[] @relation("goods_issue_posted_byToapp_user")
   goods_issue_spare_line                                 goods_issue_spare_line[]
   inbound_receipt                                        inbound_receipt[]
   material_issue_request                                 material_issue_request[]
@@ -958,7 +959,12 @@ model goods_issue {
   cancelled_by              BigInt?
   cancellation_reason_code  String?                  @db.VarChar(50)
   approval_request          approval_request?        @relation(fields: [approval_request_id], references: [approval_request_id], onDelete: NoAction, onUpdate: NoAction)
-  app_user                  app_user?                @relation(fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  app_user                  app_user?                @relation("goods_issue_cancelled_byToapp_user", fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  posted_at                 DateTime?                @db.Timestamptz(6)
+  posted_by                 BigInt?
+  posted_worker_id          BigInt?
+  posted_by_user            app_user?                @relation("goods_issue_posted_byToapp_user", fields: [posted_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  posted_worker             worker?                  @relation("goods_issue_posted_worker", fields: [posted_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse                @relation(fields: [source_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   goods_issue_line          goods_issue_line[]
   goods_issue_spare_line    goods_issue_spare_line[]
@@ -2871,6 +2877,7 @@ model terminal {
   plant                plant                  @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse            warehouse?             @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   terminal_process     terminal_process[]
+  terminal_extra_warehouse terminal_extra_warehouse[]
   material_consumption material_consumption[]
   production_result    production_result[]
   repair_execution     repair_execution[]
@@ -2888,6 +2895,19 @@ model terminal {
   @@index([location_id], map: "ix_terminal_location")
   @@index([equipment_id], map: "ix_terminal_equipment")
   @@index([warehouse_id], map: "ix_terminal_warehouse")
+  @@schema("mdm")
+}
+
+/// 단말에 지정된 창고 가운데 기본 창고(`terminal.warehouse_id`)를 뺀 나머지.
+model terminal_extra_warehouse {
+  terminal_id  BigInt
+  warehouse_id BigInt
+  created_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  terminal     terminal  @relation(fields: [terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse    warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([terminal_id, warehouse_id])
+  @@index([warehouse_id], map: "ix_terminal_extra_warehouse_warehouse")
   @@schema("mdm")
 }
 
@@ -3043,6 +3063,7 @@ model warehouse {
   material_return                                                                    material_return[]
   recycle_entry                                                                      recycle_entry[]
   terminal                                                                           terminal[]
+  terminal_extra_warehouse terminal_extra_warehouse[]
   material_issue_request          material_issue_request[]
   replenishment_item              replenishment_item[]             @relation("replenishment_item_warehouse")
   replenishment_item_source       replenishment_item[]             @relation("replenishment_item_source_warehouse")
@@ -3112,6 +3133,7 @@ model worker {
   requested_issue_requests       material_issue_request[]         @relation("material_issue_request_requested_worker")
   cancelled_issue_requests       material_issue_request[]         @relation("material_issue_request_cancelled_worker")
   cancelled_shopfloor_receipts   shopfloor_receipt[]              @relation("shopfloor_receipt_cancelled_worker")
+  posted_goods_issues            goods_issue[]                    @relation("goods_issue_posted_worker")
   repair_result                  repair_result[]
   sorting_result                 sorting_result[]
   item_inspection_level_history  item_inspection_level_history[]

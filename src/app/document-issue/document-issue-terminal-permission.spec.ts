@@ -105,12 +105,12 @@ describe("발행 생산 단말 권한 (I-27 C3a)", () => {
       const tx = {
         $queryRaw: jest.fn(),
         terminal_process: { count: jest.fn().mockResolvedValue(0) },
-        terminal: { findUnique: jest.fn().mockResolvedValue({ plant_id: 2n, warehouse_id: 9n }) },
+        terminal: { findUnique: jest.fn().mockResolvedValue({ plant_id: 2n }) },
         lot: { count: jest.fn().mockResolvedValue(0) },
         inventory_balance: { findMany: balances },
       } as unknown as Prisma.TransactionClient;
       const run = assertDocumentIssueTerminalPermission(tx, "PRODUCTION_LOT_LABEL", 7n,
-        [lot(1n, 11n, "STOCK_DIRECT_REGISTRATION"), lot(2n, 12n, "STOCK_DIRECT_REGISTRATION")]);
+        [lot(1n, 11n, "STOCK_DIRECT_REGISTRATION"), lot(2n, 12n, "STOCK_DIRECT_REGISTRATION")], 9n);
       if (ok) await expect(run).resolves.toBeUndefined();
       else await expect(run).rejects.toMatchObject({ status: 403 });
       expect(balances).toHaveBeenCalledWith(expect.objectContaining({
