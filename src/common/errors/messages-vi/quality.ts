@@ -23,7 +23,7 @@ export const QUALITY_VI: Readonly<Record<string, string>> = {
   // LOT 보류 · 해제
   '없는 보류입니다.': 'Mục tạm giữ không tồn tại.',
   '창고가 지정된 기기에서만 보류할 수 있습니다.': 'Chỉ tạm giữ được trên máy đã được gán kho.',
-  '이 기기에 지정된 창고에 있는 자재만 보류할 수 있습니다.': 'Chỉ tạm giữ được vật tư đang ở trong kho đã gán cho máy này.',
+  '지금 작업 창고에 있는 자재만 보류할 수 있습니다.': 'Chỉ tạm giữ được vật tư đang ở trong kho làm việc hiện tại.',
   '보류할 LOT 을 한 건 이상 지정하세요.': 'Hãy chỉ định ít nhất một LOT cần tạm giữ.',
   'LOT 을 2건 이상 보류할 때는 수량을 지정할 수 없습니다.': 'Khi tạm giữ từ 2 LOT trở lên thì không chỉ định được số lượng.',
   '보류 등록의 도착 상태는 INSPECTION_PENDING 또는 DEFECTIVE 입니다.': 'Trạng thái đích khi đăng ký tạm giữ phải là INSPECTION_PENDING hoặc DEFECTIVE.',

@@ -116,7 +116,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'Khi chuyển sang nhà máy khác phải chuyển nguyên LOT. Nếu chỉ chuyển một phần, hãy tách LOT trước.',
   '집었거나 묶여 있는 재고는 다른 공장으로 보낼 수 없습니다.': 'Tồn kho đã lấy hàng hoặc đang bị giữ thì không chuyển sang nhà máy khác được.',
   '다른 공장에서 온 LOT 은 전부 받거나 받지 않습니다.': 'LOT chuyển từ nhà máy khác chỉ được nhận toàn bộ hoặc không nhận.',
-  '이 기기에 지정된 창고의 자재만 다른 공장으로 보낼 수 있습니다.': 'Chỉ chuyển được vật tư thuộc kho đã gán cho máy này sang nhà máy khác.',
+  '지금 작업 창고의 자재만 다른 공장으로 보낼 수 있습니다.': 'Chỉ chuyển được vật tư thuộc kho làm việc hiện tại sang nhà máy khác.',
   '불량으로 입고한 재고는 불량창고 · 재작업창고로만 옮길 수 있습니다. 다시 쓰려면 재고 재등록으로 처리하세요. ({0})':
     'Tồn kho đã nhập kho là hàng lỗi chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. Nếu muốn dùng lại, hãy đăng ký lại tồn kho. ({0})',
 
@@ -265,19 +265,19 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '차이가 없으면 사유를 보낼 수 없습니다.': 'Không có chênh lệch thì không gửi được lý do.',
 
   // PDA 자재 피킹 출고 취소(M-01-08 · M-01-16 · 결재 없음)
-  '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.': 'Chỉ hủy được phiếu xuất kho đã xuất từ kho đã gán cho máy này.',
+  '지금 작업 창고에서 나간 출고만 취소할 수 있습니다.': 'Chỉ hủy được phiếu xuất kho đã xuất từ kho làm việc hiện tại.',
   // 생산 창고 PDA 자재 요청(사용자 결정 2026-12-25)
   '생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.': 'Chỉ máy đã gán kho sản xuất mới yêu cầu được vật tư.',
-  '이 기기에 지정된 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho đã gán cho máy này.',
+  '지금 작업 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho làm việc hiện tại.',
   '보내는 창고는 기기에서 고를 수 없습니다.': 'Không thể chọn kho xuất trên máy này.',
   '창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được yêu cầu vật tư.',
-  '이 기기에 지정된 창고로 오는 자재 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu vật tư gửi về kho đã gán cho máy này.',
-  '이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.': 'Chỉ hủy được yêu cầu vật tư do chính kho đã gán cho máy này tạo.',
+  '지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu vật tư gửi về kho làm việc hiện tại.',
+  '지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.': 'Chỉ hủy được yêu cầu vật tư do chính kho làm việc hiện tại tạo.',
   '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.': 'Không thể hủy yêu cầu mà kho vật tư đã bắt đầu soạn hàng.',
   '끝났거나 닫힌 요청은 고칠 수 없습니다.': 'Không thể sửa yêu cầu đã kết thúc hoặc đã đóng.',
   // 생산 창고 PDA 수령 취소(사용자 결정 2026-12-25)
-  '이 기기에 지정된 창고로 받은 수령만 취소할 수 있습니다.': 'Chỉ hủy được phiếu nhận hàng đã nhận vào kho đã gán cho máy này.',
-  '이 기기에 지정된 창고로 받은 수령만 볼 수 있습니다.': 'Chỉ xem được phiếu nhận hàng đã nhận vào kho đã gán cho máy này.',
+  '지금 작업 창고로 받은 수령만 취소할 수 있습니다.': 'Chỉ hủy được phiếu nhận hàng đã nhận vào kho làm việc hiện tại.',
+  '지금 작업 창고로 받은 수령만 볼 수 있습니다.': 'Chỉ xem được phiếu nhận hàng đã nhận vào kho làm việc hiện tại.',
   '없는 생산창고 입고입니다.': 'Không tìm thấy phiếu nhận hàng vào kho sản xuất.',
   '이미 취소한 수령입니다.': 'Phiếu nhận hàng này đã bị hủy.',
   '적치를 마친 수령은 취소할 수 없습니다. LOT: {0}': 'Không thể hủy phiếu nhận hàng đã xếp lên kệ. LOT: {0}',

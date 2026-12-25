@@ -221,7 +221,7 @@ export async function assertTerminalLogisticsScope(
     // 도착 창고로 거를 때는 자기 창고만 — 조건을 안 보내는 옛 조회(W/O · 출고로 찾기)는 그대로 단말 공장 범위다.
     case 'GET /logistics/shopfloor-receipts':
       if (q.destinationWarehouseId !== undefined && q.destinationWarehouseId !== '' && id(q.destinationWarehouseId) !== (terminal.warehouseId ?? null)) {
-        throw denied('이 기기에 지정된 창고로 받은 수령만 볼 수 있습니다.');
+        throw denied('지금 작업 창고로 받은 수령만 볼 수 있습니다.');
       }
       break;
     // 재고 조회(P-06-02)와 같은 기준 — 창고 없는 POP(생산 라인 단말)은 읽지 못한다. 목록 서비스가 단말 창고로 좁힌다.
@@ -254,7 +254,7 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/material-issue-requests': {
       const own = terminal.warehouseId ?? null;
       if (own === null) throw denied('창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.');
-      if (q.requestTypeCode !== 'REPLENISHMENT' || id(q.destinationWarehouseId) !== own) throw denied('이 기기에 지정된 창고로 오는 자재 요청만 볼 수 있습니다.');
+      if (q.requestTypeCode !== 'REPLENISHMENT' || id(q.destinationWarehouseId) !== own) throw denied('지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.');
       if (Object.keys(q).some((name) => !PDA_REQUEST_LIST_QUERY.has(name))) throw denied();
       break;
     }
@@ -305,7 +305,7 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/goods-issues/{goodsIssueId}:cancel': {
       const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
       await check(own);
-      if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.');
+      if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('지금 작업 창고에서 나간 출고만 취소할 수 있습니다.');
       break;
     }
     // 자기 창고로 오는 직접 요청만 — 요청한 작업자가 아니어도 되고 관리웹에서 만든 것도 된다(사용자 결정 2026-12-25).
@@ -316,7 +316,7 @@ export async function assertTerminalLogisticsScope(
         where: { material_issue_request_id: id(p.materialIssueRequestId), request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', location: { warehouse_id: own, warehouse: { plant_id: plant } } },
         select: { material_issue_request_id: true },
       });
-      if (mine === null) throw denied('이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.');
+      if (mine === null) throw denied('지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.');
       break;
     }
     case 'POST /logistics/goods-receipts':
@@ -347,7 +347,7 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/replenishment-requests': {
       const own = terminal.warehouseId ?? null;
       if (own === null || !(await isProductionWarehouse(prisma, own))) throw denied('생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.');
-      if (id(b.productionWarehouseId) !== own) throw denied('이 기기에 지정된 창고로 받을 자재만 요청할 수 있습니다.');
+      if (id(b.productionWarehouseId) !== own) throw denied('지금 작업 창고로 받을 자재만 요청할 수 있습니다.');
       if (Array.isArray(b.lines) && b.lines.some((line) => object(line).sourceWarehouseId != null)) throw denied('보내는 창고는 기기에서 고를 수 없습니다.');
       break;
     }
@@ -379,7 +379,7 @@ export async function assertTerminalLogisticsScope(
         where: { shopfloor_receipt_id: id(p.shopfloorReceiptId), location: { warehouse_id: own, warehouse: { plant_id: plant } } },
         select: { shopfloor_receipt_id: true },
       });
-      if (mine === null) throw denied('이 기기에 지정된 창고로 받은 수령만 취소할 수 있습니다.');
+      if (mine === null) throw denied('지금 작업 창고로 받은 수령만 취소할 수 있습니다.');
       break;
     }
     case 'POST /logistics/shopfloor-receipts':
@@ -390,7 +390,7 @@ export async function assertTerminalLogisticsScope(
       await warehouse(b.fromWarehouseId);
       const to = await prisma.warehouse.findUnique({ where: { warehouse_id: id(b.toWarehouseId) }, select: { plant_id: true } });
       if (to !== null && to.plant_id !== plant && terminal.warehouseId != null && id(b.fromWarehouseId) !== terminal.warehouseId) {
-        throw denied('이 기기에 지정된 창고의 자재만 다른 공장으로 보낼 수 있습니다.');
+        throw denied('지금 작업 창고의 자재만 다른 공장으로 보낼 수 있습니다.');
       }
       break;
     }
@@ -398,7 +398,7 @@ export async function assertTerminalLogisticsScope(
       await Promise.all([transfer(p.stockTransferId)]); break;
     // 창고 이동 반출과 달리 단말 창고로 좁힌다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 창고도 못 옮긴다.
     case 'POST /logistics/location-moves':
-      if (id(b.warehouseId) !== terminal.warehouseId) throw denied('이 기기에 지정된 창고의 자재만 위치를 옮길 수 있습니다.');
+      if (id(b.warehouseId) !== terminal.warehouseId) throw denied('지금 작업 창고의 자재만 위치를 옮길 수 있습니다.');
       break;
     default: throw denied();
   }
