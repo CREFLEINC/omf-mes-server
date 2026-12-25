@@ -5,6 +5,7 @@ import { TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { DocumentStateService } from '../../core/document-state';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -19,12 +20,13 @@ import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './i
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcFindings, openLotOqcNonconformanceWithin, prepareLotOqcFindings, writeLotOqcDefectsWithin } from './lot-oqc-rejection';
+import { LotOqcDefectLotView, LotOqcRemovalBody, lotOqcRemovalWithin, lotOqcRemovedQty, removeLotOqcDefectsWithin } from './lot-oqc-removal';
 import { closeForRetestWithin } from './lot-oqc-retest';
 import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
 
 /** 계약 `LotOqcInspectionCreate`. */
-export interface LotOqcInspectionCreate {
+export interface LotOqcInspectionCreate extends LotOqcRemovalBody {
   lotId: number;
   overallJudgmentCode: 'ACCEPTED' | 'REJECTED' | 'HELD';
   inspectedAt: string;
@@ -45,6 +47,8 @@ export interface LotOqcInspectionView {
   overallJudgmentCode: string;
   lotStatusCode: string;
   nonconformanceNo: string | null;
+  /** 뺀 수량으로 만든 불량 LOT — 빼지 않았으면 null. */
+  defectLot: LotOqcDefectLotView | null;
 }
 
 /**
@@ -74,6 +78,7 @@ export class LotOqcWriteService {
     private readonly defects: DefectRecordWriteService,
     private readonly states: DocumentStateService,
     private readonly lots: LotQualityStatusService,
+    private readonly posting: InventoryPostingService,
   ) {}
 
   async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: LotOqcActor): Promise<LotOqcInspectionView> {
@@ -81,13 +86,14 @@ export class LotOqcWriteService {
     if (replay !== undefined) return replay.body;
     await assertCodes(this.prisma, undefined, undefined, body.measurements);
     assertMeasurementValues(body.measurements);
+    const removedQty = lotOqcRemovedQty(body, actor.terminal !== undefined);
     const inspectedAt = new Date(body.inspectedAt);
     // ⛔ 채번은 트랜잭션 «밖»이다 — 의뢰가 이미 있으면 의뢰 번호 하나가 결번으로 남는다(허용).
     const period = inspectedAt.toISOString().slice(0, 10);
     const requestNo = await this.numbering.next('INSPECTION_REQUEST', null, period);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, period);
     const findings = await prepareLotOqcFindings({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, {
-      plantId: actor.plantId, period, needsNonconformance: body.overallJudgmentCode === 'REJECTED',
+      plantId: actor.plantId, period, needsNonconformance: body.overallJudgmentCode === 'REJECTED' || removedQty !== null,
     });
     // XRF 불합격 부위의 합격 판정은 사유가 있어야 한다 — 결과 `:confirm` 과 같은 규칙(사용자 결정 2026-12-17).
     const changeReason = await assertXrfJudgmentChange(
@@ -95,19 +101,19 @@ export class LotOqcWriteService {
     );
     const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     return (await this.idempotency.run(context, (tx) =>
-      this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, findings }, actor))).body;
+      this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, findings, removedQty }, actor))).body;
   }
 
   private async createWithin(
     tx: Prisma.TransactionClient,
     body: LotOqcInspectionCreate,
-    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; findings: LotOqcFindings },
+    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; findings: LotOqcFindings; removedQty: Prisma.Decimal | null },
     actor: LotOqcActor,
   ): Promise<LotOqcInspectionView> {
     const lotId = BigInt(body.lotId);
     // LOT 을 먼저 잠그고 읽는다 — 같은 LOT 의 동시 판정이 한 줄로 서야 의뢰가 하나고 회차가 안 겹친다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
-    const { lot, stocks, preReceiptQty, last, planVersionId, retestOf } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
+    const { lot, stocks, preReceiptQty, last, planVersionId, retestOf, withDefect } = await this.judgeable(tx, lotId, actor.plantId, made.inspectedAt);
     if (last !== null && last.judgmentCode !== 'ACCEPTED' && !body.reinspectionReasonCode?.trim()) {
       throw one(field('reinspectionReasonCode', 'REINSPECTION_REASON_REQUIRED', '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.'));
     }
@@ -115,12 +121,16 @@ export class LotOqcWriteService {
 
     const now = new Date();
     const qty = stocks.reduce((sum, row) => sum.plus(row.qty), preReceiptQty);
+    const removal = made.removedQty === null ? null
+      : await lotOqcRemovalWithin(tx, body, made.removedQty, { plantId: actor.plantId, lot, withDefect, inspectedQty: qty });
+    const removed = removal?.qty ?? 0;
     const { requestId, previous, round } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
     const result = await tx.inspection_result.create({
       data: {
         inspection_result_no: made.resultNo, inspection_request_id: requestId, inspection_round: round,
-        inspected_qty: qty, accepted_qty: body.overallJudgmentCode === 'ACCEPTED' ? qty : 0,
-        rejected_qty: body.overallJudgmentCode === 'REJECTED' ? qty : 0,
+        inspected_qty: qty, accepted_qty: body.overallJudgmentCode === 'ACCEPTED' ? qty.minus(removed) : 0,
+        // 합격한 LOT 에서 뺀 수량은 그 검사의 불합격 수량이다.
+        rejected_qty: body.overallJudgmentCode === 'REJECTED' ? qty : removed,
         held_qty: body.overallJudgmentCode === 'HELD' ? qty : 0, uom_id: lot.uom_id,
         overall_judgment_code: body.overallJudgmentCode, inspector_id: actor.workerId, inspected_at: made.inspectedAt, confirmed_at: now,
         terminal_id: actor.terminal?.terminalId ?? null, status_code: CONFIRMED, previous_result_id: previous?.inspection_result_id ?? null,
@@ -145,6 +155,9 @@ export class LotOqcWriteService {
     const opened = body.overallJudgmentCode !== 'REJECTED' ? null : await openLotOqcNonconformanceWithin(tx, {
       nonconformanceNo: reserved, title: '출하검사 불합격 — 생산 창고 OQC', requestId, resultId, lot, qty, at: now,
     });
+    const defectLot = removal === null ? null : await removeLotOqcDefectsWithin(tx, { posting: this.posting, qualities: this.lots }, removal, {
+      requestId, resultId, resultNo: made.resultNo, nonconformanceNo: reserved, workerId: actor.workerId, at: now, lot,
+    });
     await recordInspectionRequestEvent(tx, {
       inspectionRequestId: requestId, eventTypeCode: 'RESULT_ADDED', inspectionResultId: resultId, actor: { workerId: actor.workerId },
       at: now, summaryAfter: await resultSummaryWithin(tx, resultId), reason: body.reinspectionReasonCode ?? null,
@@ -155,7 +168,7 @@ export class LotOqcWriteService {
     const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
-      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo: opened === null ? null : reserved,
+      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo: opened === null ? null : reserved, defectLot,
     };
   }
 

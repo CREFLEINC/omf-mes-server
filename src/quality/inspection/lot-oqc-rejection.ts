@@ -7,7 +7,7 @@ import { DefectRecordWriteService, InspectionDefectInput, PreparedInspectionDefe
 import { createIqcNonconformanceWithin } from './iqc-nonconformance';
 import { OQC } from './oqc-lot-result';
 
-/** 저장이 트랜잭션 «밖»에서 미리 받는 것 — 검증한 불량 내역과, 불합격이 쓸 부적합 번호. */
+/** 저장이 트랜잭션 «밖»에서 미리 받는 것 — 검증한 불량 내역과, 불합격이나 불량 빼기가 쓸 부적합 번호. */
 export interface LotOqcFindings {
   defects: PreparedInspectionDefects | null;
   nonconformanceNo: string | null;
@@ -39,7 +39,7 @@ export async function writeLotOqcDefectsWithin(
 }
 
 /**
- * 판정과 같은 트랜잭션에서 처분 대기 부적합을 세운다.
+ * 판정과 같은 트랜잭션에서 처분 대기 부적합을 세운다 — 불합격한 LOT, 또는 합격 판정에서 뺀 불량 LOT.
  * ⭐ 부적합에 LOT 을 만든 W/O 를 잇는다 — 없으면 재작업 W/O 를 발행할 수 없다. 나눈 LOT 은 원래 LOT 의 W/O 다.
  */
 export async function openLotOqcNonconformanceWithin(
