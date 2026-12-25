@@ -5,11 +5,14 @@ import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one
 import { assertWorkerNoExists } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
+import { moveLotsToPlantWithin } from '../../core/lot';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from './stock-transfer-view';
+import { ArrivalInspectionPlan, ArrivalInspectionView, TransferArrivalIqcService } from './transfer-arrival-iqc';
 import { TransferArriveOrigin, postTransferArrive } from './transfer-posting';
 
 /**
@@ -40,7 +43,7 @@ export type ArriveContext = {
 } & ({ actor: LogisticsWriteActor; appUserId?: never } | { appUserId: number; actor?: never });
 
 interface LockedTransfer {
-  stock_transfer_id: bigint; stock_transfer_no: string; to_warehouse_id: bigint;
+  stock_transfer_id: bigint; stock_transfer_no: string; from_warehouse_id: bigint; to_warehouse_id: bigint;
   status_code: string; received_at: Date | null; version_no: number;
   erp_move_daily: boolean;
 }
@@ -61,6 +64,7 @@ export class TransferArriveService {
     private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
+    private readonly arrivalIqc: TransferArrivalIqcService,
   ) {}
 
   async arrive(
@@ -70,7 +74,9 @@ export class TransferArriveService {
     if (body.lines.length === 0) {
       throw one(field('lines', ERROR_CODE.LINE_REQUIRED, '도착 라인이 1건 이상이어야 합니다.'));
     }
-    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context));
+    // 도착 검사 의뢰 번호는 트랜잭션 «밖»에서 받는다(P-41). 같은 공장 이동이면 빈 목록이다.
+    const inspections = await this.arrivalIqc.plan(stockTransferId, body);
+    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context, inspections));
   }
 
   /**
@@ -79,7 +85,7 @@ export class TransferArriveService {
    */
   private async commit(
     tx: Prisma.TransactionClient, stockTransferId: number, body: StockTransferArrive,
-    context: ArriveContext,
+    context: ArriveContext, inspections: ArrivalInspectionPlan[],
   ): Promise<StockTransferDetail> {
     const locked = await lockTransfer(tx, stockTransferId);
     if (context.version !== undefined && locked.version_no !== context.version) {
@@ -94,6 +100,18 @@ export class TransferArriveService {
     const rows = await arriveRows(tx, locked.stock_transfer_id);
     const known = new Map(rows.map((row) => [Number(row.stock_transfer_line_id), row]));
     await assertLines(tx, body.lines, known, locked.to_warehouse_id);
+    const actorUserId = context.actor?.appUserId ?? context.appUserId;
+    const ends = await transferPlants(tx, locked.from_warehouse_id, locked.to_warehouse_id);
+    if (ends.interPlant) {
+      assertInterPlantArrive(body.lines.map((item) => ({
+        receivedQty: item.receivedQty, shippedQty: (known.get(item.stockTransferLineId) as ArriveRow).shipped_qty,
+      })));
+      // ⭐ 받은 LOT 은 이 순간 받는 공장 소속이 된다. 잔액보다 «먼저» 잠근다(저장소 규칙 LOT → 잔액).
+      await moveLotsToPlantWithin(tx, {
+        lotIds: body.lines.filter((item) => item.receivedQty !== 0).map((item) => (known.get(item.stockTransferLineId) as ArriveRow).lot_id),
+        toPlantId: ends.toPlantId, updatedBy: actorUserId === undefined ? null : BigInt(actorUserId),
+      });
+    }
 
     // `receivedQty = 0` 인 라인은 원장 라인을 안 만든다(`qty > 0` CHECK) — 수량만 적는다.
     const moving = body.lines.filter((item) => item.receivedQty !== 0);
@@ -115,8 +133,24 @@ export class TransferArriveService {
           };
         }),
       },
-      context.actor?.appUserId ?? context.appUserId,
+      actorUserId,
     );
+
+    // ⭐ 다른 공장에서 온 자재는 받는 공장이 다시 수입검사한다 — 검사가 필요한 품목의 LOT 은 재고가 들어온 채로 검사 대기로 묶인다.
+    //    LOT 은 위에서 공장을 옮기며 이미 잠갔다(잔액 뒤에 새로 잡는 잠금이 없다).
+    let inspectionRequests: ArrivalInspectionView[] | undefined;
+    if (ends.interPlant) {
+      const fromPlant = await tx.plant.findUniqueOrThrow({ where: { plant_id: ends.fromPlantId }, select: { plant_name: true } });
+      inspectionRequests = await this.arrivalIqc.openWithin(tx, {
+        plans: inspections, stockTransferId: locked.stock_transfer_id, stockTransferNo: locked.stock_transfer_no,
+        toPlantId: ends.toPlantId, fromPlantName: fromPlant.plant_name, at: new Date(body.occurredAt),
+        actor: context.actor ?? { appUserId: context.appUserId as number },
+        arrived: moving.map((item) => {
+          const row = known.get(item.stockTransferLineId) as ArriveRow;
+          return { itemId: row.item_id, lotId: row.lot_id, uomId: row.uom_id, qty: new Prisma.Decimal(item.receivedQty) };
+        }),
+      });
+    }
 
     let posted = 0;
     for (const item of body.lines) {
@@ -146,7 +180,7 @@ export class TransferArriveService {
       data: {
         // ⛔ 서버 시각이 아니다 — 오프라인 큐가 몇 시간 뒤에 닿는다(C-1).
         received_at: new Date(body.occurredAt), status_code: statusCode,
-        updated_by: context.actor?.appUserId ?? context.appUserId ?? null, version_no: { increment: 1 },
+        updated_by: actorUserId ?? null, version_no: { increment: 1 },
       },
     });
     assertUpdated(changed.count);
@@ -162,7 +196,10 @@ export class TransferArriveService {
       where: { stock_transfer_id: locked.stock_transfer_id }, orderBy: { line_no: 'asc' },
     });
     // ⛔ ETag 를 안 내린다 — 계약 200 에 응답 헤더 선언이 0건이다.
-    return { stockTransfer: stockTransferView(header), lines: lines.map(stockTransferLineView) };
+    return {
+      stockTransfer: stockTransferView(header, ends.interPlant), lines: lines.map(stockTransferLineView),
+      ...(inspectionRequests === undefined ? {} : { inspectionRequests }),
+    };
   }
 }
 
@@ -171,7 +208,7 @@ async function lockTransfer(
   tx: Prisma.TransactionClient, stockTransferId: number,
 ): Promise<LockedTransfer> {
   const [row] = await tx.$queryRaw<LockedTransfer[]>`
-    SELECT stock_transfer_id, stock_transfer_no, to_warehouse_id, status_code, received_at, version_no, erp_move_daily
+    SELECT stock_transfer_id, stock_transfer_no, from_warehouse_id, to_warehouse_id, status_code, received_at, version_no, erp_move_daily
       FROM logistics.stock_transfer
      WHERE stock_transfer_id = ${BigInt(stockTransferId)}
        FOR UPDATE`;

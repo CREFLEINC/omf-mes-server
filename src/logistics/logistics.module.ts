@@ -160,6 +160,7 @@ import { RepickService } from './material-issue-request/repick.service';
 import { StockTransferQueryService } from './stock-transfer/stock-transfer-query.service';
 import { StockTransferService } from './stock-transfer/stock-transfer.service';
 import { StockTransferController } from './stock-transfer/stock-transfer.controller';
+import { TransferArrivalIqcService } from './stock-transfer/transfer-arrival-iqc';
 import { TransferArriveService } from './stock-transfer/transfer-arrive.service';
 
 /**
@@ -394,6 +395,7 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     StockTransferQueryService,
     StockTransferService,
     TransferArriveService,
+    TransferArrivalIqcService,
   ],
 })
 export class LogisticsModule {}
