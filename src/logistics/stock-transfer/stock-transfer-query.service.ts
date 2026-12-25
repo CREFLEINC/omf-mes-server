@@ -9,6 +9,8 @@ import { TerminalListScope } from '../terminal-list-scope';
 import {
   StockTransferLineView,
   StockTransferView,
+  TRANSFER_PLANTS,
+  interPlantOf,
   stockTransferLineView,
   stockTransferView,
 } from './stock-transfer-view';
@@ -38,6 +40,7 @@ export class StockTransferQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.stock_transfer.findMany({
         where,
+        include: TRANSFER_PLANTS,
         // 계약 침묵 — 형제 목록 선례(최신 우선 · tie-break 는 PK).
         orderBy: [{ requested_at: 'desc' }, { stock_transfer_id: 'desc' }],
         skip: page.skip,
@@ -45,7 +48,7 @@ export class StockTransferQueryService {
       }),
       this.prisma.stock_transfer.count({ where }),
     ]);
-    return pagedResponse(rows.map(stockTransferView), total, page);
+    return pagedResponse(rows.map((row) => stockTransferView(row, interPlantOf(row))), total, page);
   }
 
   /** 계약 선언 — 없으면 404 다. */
@@ -54,10 +57,11 @@ export class StockTransferQueryService {
   ): Promise<{ stockTransfer: StockTransferView; lines: StockTransferLineView[]; versionNo: number }> {
     const row = await this.prisma.stock_transfer.findUnique({
       where: { stock_transfer_id: stockTransferId },
+      include: TRANSFER_PLANTS,
     });
     if (!row) throw new NotFoundException('없는 재고 이동입니다.');
     return {
-      stockTransfer: stockTransferView(row),
+      stockTransfer: stockTransferView(row, interPlantOf(row)),
       lines: await this.linesOf(stockTransferId),
       versionNo: row.version_no,
     };

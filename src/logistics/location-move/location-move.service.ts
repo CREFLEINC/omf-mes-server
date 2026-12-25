@@ -200,7 +200,7 @@ export class LocationMoveService {
         actor: actor.terminalAudit, targetTypeCode: SOURCE_DOCUMENT_TYPE, targetId: transfer.stock_transfer_id, eventTypeCode: 'CREATE',
       });
     }
-    return { stockTransfer: stockTransferView(transfer), lines: transfer.stock_transfer_line.map(stockTransferLineView) };
+    return { stockTransfer: stockTransferView(transfer, false), lines: transfer.stock_transfer_line.map(stockTransferLineView) };
   }
 
   /**
