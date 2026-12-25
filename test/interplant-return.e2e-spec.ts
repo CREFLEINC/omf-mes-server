@@ -139,6 +139,22 @@ describe('공장간 반송 (e2e)', () => {
       expect(balances.map((row) => [row.warehouse_id, row.inventory_status_code, row.on_hand_qty.toNumber()])).toEqual([[fx.ids.defect, 'IN_TRANSIT', 10]]);
     });
 
+    it('⭐ 반송을 받는 쪽이 받기 전에 보낸 창고로 되돌려도 ERP 재고이동이 나가지 않는다 — 반출 때 보낸 적이 없다', async () => {
+      const { arrival, decisionId } = await returned(1);
+      const [transfer] = await returnsOf(decisionId);
+      const far = await fx.otherPlant();
+      const mark = await fx.erpMark();
+
+      await fx.session(request(app.getHttpServer()).post('/api/logistics/warehouse-movements/differences:resolve')).send({
+        documentTypeCode: 'STOCK_TRANSFER', documentLineId: Number(transfer.stock_transfer_line[0].stock_transfer_line_id), versionNo: transfer.version_no,
+        resolutionCode: 'RETURN_TO_SENDER', qty: 10, reason: `${PREFIX} 잘못 보낸 반송`, businessDate: fx.day, occurredAt: new Date().toISOString(),
+      }).expect(201);
+
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(arrival.lots[0].lotId), on_hand_qty: { gt: 0 } } });
+      expect(balances.map((row) => [row.warehouse_id, row.on_hand_qty.toNumber()])).toEqual([[far.warehouseId, 10]]);
+      expect(await fx.erpRowsSince(mark)).toEqual([]);
+    });
+
     it('같은 LOT 을 두 번 반송하지 못한다', async () => {
       const { arrival, decisionId } = await fx.returnDecided(2);
       await fx.returnToSender(decisionId, [arrival.lots[0]]);
