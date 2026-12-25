@@ -224,4 +224,45 @@ describe('공장간 이동 도착 검사 (e2e)', () => {
       expect((await lotRows([arrival.lots[0].lotId]))[0].status_code).toBe('INSPECTION_PENDING');
     });
   });
+
+  describe('판정 확정 취소', () => {
+    const requestRow = (requestId: number) => prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(requestId) } });
+
+    it('⭐ 불합격 확정을 취소하면 LOT 이 검사 대기로 돌아가고 부적합이 취소된다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(2);
+      await fx.judge(arrival, 'REJECTED');
+
+      await fx.cancelConfirm(arrival.requestId);
+
+      expect(await requestRow(arrival.requestId)).toMatchObject({ status_code: 'IN_PROGRESS', overall_judgment_code: null, confirmed_at: null });
+      for (const lot of await lotRows(arrival.lots.map((each) => each.lotId))) {
+        expect(lot).toMatchObject({ status_code: 'INSPECTION_PENDING', lot_hold: [{ reason_code: 'INCOMING_INSPECTION_WAIT' }] });
+      }
+      const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+      expect(nc.status_code).toBe('CANCELLED');
+    });
+
+    it('합격 확정을 취소하면 보류가 다시 걸려 LOT 을 내보낼 수 없다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(1);
+      await fx.judge(arrival, 'ACCEPTED');
+
+      await fx.cancelConfirm(arrival.requestId);
+
+      const [lot] = await lotRows([arrival.lots[0].lotId]);
+      expect(lot).toMatchObject({ status_code: 'INSPECTION_PENDING', lot_hold: [{ reason_code: 'INCOMING_INSPECTION_WAIT' }] });
+      await sendBack(arrival.lots[0], 400);
+    });
+
+    it('⭐ 합격 뒤 LOT 의 재고가 움직였으면 409 STOCK_MOVED 이고 확정은 그대로다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(2);
+      await fx.judge(arrival, 'ACCEPTED');
+      await sendBack(arrival.lots[1], 201);
+
+      const refused = await fx.cancelConfirm(arrival.requestId, 409);
+
+      const lotNo = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(arrival.lots[1].lotId) } })).lot_no;
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STOCK_MOVED', lotNos: [lotNo] })]);
+      expect(await requestRow(arrival.requestId)).toMatchObject({ status_code: 'COMPLETED', overall_judgment_code: 'ACCEPTED' });
+    });
+  });
 });
