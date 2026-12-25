@@ -17,6 +17,7 @@ import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send'
 import { productionReceiptBuilder } from '../src/integration/erp/send/production-receipt.send';
 import { InternalOrderLinkService } from '../src/planning/production-order/internal-order-link.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { failedDayBundle } from './support/failed-day-bundle';
 import { FinalCloseFixture } from './support/final-close-fixture';
 
 const PREFIX = 'EDP25';
@@ -149,6 +150,14 @@ describe('ERP 하루 묶음 — W/O 생산입고 · 자재 소모 (e2e)', () => 
         [PROD_RSLT.name, erpOrderNo, [[`${PREFIX}-X`, 100]]], [OTHER_ISSUE.name, erpOrderNo, expect.arrayContaining([[`${PREFIX}-A`, 100]])],
       ]);
       expect([await statusOf(await receiptKey(left)), await statusOf(finalConsumptionKey(left))]).toEqual(['DONE', 'DONE']);
+
+      const shown = async () => (await links().review(Number(orderId), actor)).receipts.find((row) => row.workOrderId === Number(chosen));
+      expect(await shown()).toMatchObject({ status: 'QUEUED', error: null });
+      const source = await prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${await receiptKey(chosen)}${MES_LINK_SUFFIX}` } });
+      const removeBundle = await failedDayBundle(prisma, source.integration_message_id, 'W/O 가 닫혔다');
+      const refused = await shown();
+      await removeBundle();
+      expect(refused).toMatchObject({ status: 'FAILED', error: 'W/O 가 닫혔다' });
     });
 
     it('⭐ 묶어 보낸 소모는 다시 보내지 않는다', async () => {
