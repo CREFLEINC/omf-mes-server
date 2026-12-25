@@ -3,6 +3,7 @@
  * 그래서 LOT 은 통째로 보내고 통째로 받는다. 같은 공장 안의 이동에는 아무 규칙도 더하지 않는다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -22,6 +23,7 @@ describe('공장간 재고 이동 (e2e)', () => {
   let prisma: PrismaService;
   let fx: ReplenishmentFixture;
   const w: Record<string, Place> = {};
+  const tokens: Record<string, string> = {};
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -42,12 +44,24 @@ describe('공장간 재고 이동 (e2e)', () => {
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.create({ data: { role_id: base.role_id, permission_code: 'M-01-10' } });
+
+    w.B2 = await fx.warehouse(fx.ids.p2, 'B2', 'MATERIAL');
+    await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK2`, worker_name: '받는 현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p2, status_code: 'EMPLOYED' } });
+    const jwt = app.get(JwtService);
+    const pda = async (key: string, plantId: bigint, warehouseId: bigint | null) => {
+      const row = await prisma.terminal.create({ data: { terminal_code: `${PREFIX}-${key}`, plant_id: plantId, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseId } });
+      tokens[key] = jwt.sign({ sub: Number(row.terminal_id), typ: 'terminal', tv: row.token_version, terminalCode: row.terminal_code, plantId: Number(plantId) });
+    };
+    await pda('P1', fx.ids.p1, null);
+    await pda('P2', fx.ids.p2, null);
+    await pda('P1-A2', fx.ids.p1, w.A2.warehouseId);
+    await pda('P2-B2', fx.ids.p2, w.B2.warehouseId);
   });
 
   afterAll(async () => {
     await prisma.in_transit_resolution.deleteMany({ where: { reason: { startsWith: PREFIX } } });
     await prisma.lot_hold.deleteMany({ where: { lot: { lot_no: { startsWith: PREFIX } } } });
-    await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
+    await prisma.worker.deleteMany({ where: { worker_no: { startsWith: `${PREFIX}-WK` } } });
     const transfer = { stock_transfer: { warehouse_stock_transfer_from_warehouse_idTowarehouse: { warehouse_code: { startsWith: PREFIX } } } };
     await prisma.stock_transfer_line.deleteMany({ where: transfer });
     await prisma.stock_transfer.deleteMany({ where: transfer.stock_transfer });
@@ -56,9 +70,13 @@ describe('공장간 재고 이동 (e2e)', () => {
   });
 
   const http = () => request(app.getHttpServer());
-  const send = (from: Place, to: Place, lines: Line[]) =>
-    http().post('/api/logistics/stock-transfers')
-      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+  /** 관리웹 세션으로, `terminal` 을 주면 그 PDA 로 부른다(작업자는 단말 공장 사람). */
+  const as = (test: request.Test, terminal?: string) => (terminal === undefined
+    ? test.set('Cookie', fx.cookie).set('X-Worker-No', `${PREFIX}-WK`)
+    : test.set('Authorization', `Bearer ${tokens[terminal]}`).set('X-Worker-No', terminal.startsWith('P2') ? `${PREFIX}-WK2` : `${PREFIX}-WK`)
+  ).set('Idempotency-Key', randomUUID());
+  const send = (from: Place, to: Place, lines: Line[], terminal?: string) =>
+    as(http().post('/api/logistics/stock-transfers'), terminal)
       .send({
         transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
         fromWarehouseId: Number(from.warehouseId), toWarehouseId: Number(to.warehouseId), businessDate: DAY, occurredAt: new Date().toISOString(),
@@ -67,9 +85,8 @@ describe('공장간 재고 이동 (e2e)', () => {
           fromLocationId: Number((line.from ?? from).locationId), toLocationId: Number(to.locationId),
         })),
       });
-  const arrive = (res: { body: { stockTransfer: { stockTransferId: number }; lines: { stockTransferLineId: number }[] } }, received: number[]) =>
-    http().post(`/api/logistics/stock-transfers/${res.body.stockTransfer.stockTransferId}:arrive`)
-      .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+  const arrive = (res: { body: { stockTransfer: { stockTransferId: number }; lines: { stockTransferLineId: number }[] } }, received: number[], terminal?: string) =>
+    as(http().post(`/api/logistics/stock-transfers/${res.body.stockTransfer.stockTransferId}:arrive`), terminal)
       .send({ businessDate: DAY, occurredAt: new Date().toISOString(), lines: res.body.lines.map((line, index) => ({ stockTransferLineId: line.stockTransferLineId, receivedQty: received[index] })) });
   const plantOf = async (lotId: bigint) => (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).plant_id;
   /** LOT 의 재고가 지금 어디에 얼마나 있는가 — `창고코드 재고상태 수량`. */
@@ -174,5 +191,48 @@ describe('공장간 재고 이동 (e2e)', () => {
     expect(sent.body.stockTransfer.interPlant).toBe(false);
     await arrive(sent, [3]).expect(200);
     expect([await plantOf(lot), await stockOf(lot)]).toEqual([fx.ids.p1, ['A AVAILABLE 6', 'A2 IN_TRANSIT 1', 'A2 AVAILABLE 3']]);
+  });
+
+  describe('PDA', () => {
+    const pending = async (terminal: string): Promise<number[]> => {
+      const res = await http().get('/api/logistics/stock-transfers').query({ inTransitOnly: 'true', size: 100 }).set('Authorization', `Bearer ${tokens[terminal]}`).expect(200);
+      return (res.body.items as { stockTransferId: number }[]).map((row) => row.stockTransferId);
+    };
+
+    it('⭐ 보낸 공장 PDA 가 다른 공장 창고로 보내면 받는 공장 PDA 의 도착 목록에 뜨고 그 PDA 가 받는다 — 보낸 공장 PDA 는 받지 못하고 목록에도 없다', async () => {
+      const lot = await fx.stock(w.A, 'Z', 5);
+      const sent = await send(w.A, w.B, [{ lotId: lot, qty: 5 }], 'P1').expect(201);
+      const id = sent.body.stockTransfer.stockTransferId as number;
+      expect([(await pending('P2')).includes(id), (await pending('P1')).includes(id)]).toEqual([true, false]);
+      // 보낸 쪽도 자기가 보낸 이동의 줄은 본다.
+      await http().get(`/api/logistics/stock-transfers/${id}/lines`).set('Authorization', `Bearer ${tokens.P1}`).expect(200);
+
+      await arrive(sent, [5], 'P1').expect(401);
+      await arrive(sent, [5], 'P2').expect(200);
+      expect([await plantOf(lot), await stockOf(lot)]).toEqual([fx.ids.p2, ['B AVAILABLE 5']]);
+    });
+
+    it('남의 공장 창고의 재고는 보내지 못한다', async () => {
+      const lot = await fx.stock(w.A, 'Z', 5);
+      await send(w.A, w.B, [{ lotId: lot, qty: 5 }], 'P2').expect(401);
+      expect(await stockOf(lot)).toEqual(['A AVAILABLE 5']);
+    });
+
+    it('창고가 지정된 PDA 는 자기 창고에서만 다른 공장으로 보내고, 다른 공장에서 자기 창고로 온 것만 받는다 — 같은 공장 안 이동은 지금처럼 된다', async () => {
+      const [other, own, local] = [await fx.stock(w.A, 'Z', 5), await fx.stock(w.A2, 'Z', 5), await fx.stock(w.A, 'Z', 5)];
+      await send(w.A, w.B, [{ lotId: other, qty: 5 }], 'P1-A2').expect(401);
+      // 같은 공장 안에서는 지정 창고가 아닌 창고의 반출도 지금처럼 된다.
+      await send(w.A, w.A2, [{ lotId: local, qty: 2 }], 'P1-A2').expect(201);
+
+      const sent = await send(w.A2, w.B, [{ lotId: own, qty: 5 }], 'P1-A2').expect(201);
+      await arrive(sent, [5], 'P2-B2').expect(401);
+      expect(await pending('P2-B2')).not.toContain(sent.body.stockTransfer.stockTransferId);
+      await arrive(sent, [5], 'P2').expect(200);
+
+      const toOwn = await send(w.A, w.B2, [{ lotId: other, qty: 5 }], 'P1').expect(201);
+      expect(await pending('P2-B2')).toContain(toOwn.body.stockTransfer.stockTransferId);
+      await arrive(toOwn, [5], 'P2-B2').expect(200);
+      expect(await plantOf(other)).toBe(fx.ids.p2);
+    });
   });
 });
