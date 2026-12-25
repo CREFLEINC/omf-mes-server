@@ -66,14 +66,17 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
   const giveBack = (workOrderId: bigint, lotId: bigint, qty: number, destination: 'WAREHOUSE' | 'IN_PROCESS') =>
     fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .send({ kind: 'PRODUCTION_LOT_RETURN', lotId: Number(lotId), qty, destination }).expect(201);
+  const adjust = (workOrderId: bigint, body: Record<string, unknown>) =>
+    fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send(body).expect(201);
   /** 사 온 X 봉지를 이 W/O 로 출고한다. */
-  async function issuePurchased(workOrderId: bigint, qty: number, at: string): Promise<void> {
+  async function issuePurchased(workOrderId: bigint, qty: number, at: string): Promise<bigint> {
     const purchased = await prisma.lot.create({ data: {
       lot_no: `${fx.prefix}-${fx.run}-PX${fx.wip.next()}`, item_id: itemX, lot_type_code: 'MATERIAL', plant_id: fx.wip.ids.plant,
       initial_qty: qty, uom_id: fx.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
     } });
     await fx.stock(purchased.lot_id, qty);
     await fx.issue(purchased.lot_id, qty, workOrderId, at);
+    return purchased.lot_id;
   }
   /** 창고로 되돌린 것까지 그 LOT 의 재고 전부. */
   const stockQty = async (lotId: bigint): Promise<number> =>
@@ -247,5 +250,34 @@ describe('재공 재고 — 스캔을 쓰지 않는 공정의 자동 차감 (e2e
       ['IN_PROCESS_AUTO', first, 4, 'RECORDED'], ['IN_PROCESS_AUTO', second, 3, 'RECORDED'],
     ]);
     expect(await material(workOrderId)).toMatchObject({ actualQty: 4, judgement: 'MATCH' });
+  });
+
+  it('이관받은 만큼은 재공에서 빼지 않는다 — 받은 뒤 버린 양은 다시 뺀다', async () => {
+    const lot = await inProcessLot(20);
+    const [sender, receiver] = [await consumer(), await consumer()];
+    const bag = await issuePurchased(sender.workOrderId, 13, AT(0, 30));
+    await fx.result(sender.workOrderId, sender.product, 10, AT(1)).expect(201);
+    await adjust(sender.workOrderId, { kind: 'TRANSFER', lotId: Number(bag), qty: 3, toWorkOrderId: Number(receiver.workOrderId) });
+
+    await fx.result(receiver.workOrderId, receiver.product, 4, AT(2)).expect(201);
+    expect(await inProcessQty(lot)).toBe(19);
+    await adjust(receiver.workOrderId, { kind: 'SCRAP', lotId: Number(bag), qty: 1, reason: '바닥에 쏟음' });
+    await fx.result(receiver.workOrderId, receiver.product, 6, AT(3)).expect(201);
+
+    expect(await inProcessQty(lot)).toBe(12);
+    expect(await material(receiver.workOrderId)).toMatchObject({ actualQty: 10, judgement: 'MATCH' });
+  });
+
+  it('자동으로 뺀 반제품을 이관한 뒤 실적을 줄여도 이관한 양은 재공으로 돌아오지 않는다', async () => {
+    const lot = await inProcessLot(10);
+    const [sender, receiver] = [await consumer(), await consumer()];
+    const original = await fx.result(sender.workOrderId, sender.product, 10, AT(1)).expect(201);
+    await adjust(sender.workOrderId, { kind: 'TRANSFER', lotId: Number(lot), qty: 3, toWorkOrderId: Number(receiver.workOrderId) });
+
+    await correct(original.body.productionResultId, 5).expect(201);
+
+    // 만든 10 = 쓴 5 + 이관한 3 + 재공 2
+    expect(await inProcessQty(lot)).toBe(2);
+    expect(await material(sender.workOrderId)).toMatchObject({ actualQty: 5, judgement: 'MATCH' });
   });
 });

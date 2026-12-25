@@ -212,6 +212,26 @@ describe('W/O 자재 이관 예정 — 같은 라인 연속 W/O 출고 (e2e)', (
     expect(await bags(b)).toEqual([[50]]);
   });
 
+  it('앞 W/O 가 투입 스캔으로 다른 W/O 와 봉지를 맞바꿨어도 남길 양은 그대로다', async () => {
+    const [s, other] = [await fx.scene(), await fx.scene()];
+    const mine = await fx.lot(s.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    const theirs = await fx.lot(other.l1, 'X', 50, '2026-10-01T00:00:00Z');
+    const [a, d] = [await release(s, 'X20', day(0, 1)), await release(other, 'X20', day(0, 1))];
+    const worker = await prisma.worker.findFirstOrThrow();
+    const scan = await prisma.material_consumption.create({ data: {
+      consumption_no: `${PREFIX}-${randomUUID().slice(0, 8)}`, work_order_id: a, item_id: fx.items.X, lot_id: theirs.lotId, consumption_type_code: 'NORMAL', input_qty: 50,
+      uom_id: fx.ids.uom, occurred_at: new Date(), status_code: 'RECORDED', idempotency_key: randomUUID(), worker_id: worker.worker_id,
+    } });
+    await prisma.work_order_close_adjustment.createMany({ data: ([[d, a, theirs.lotId], [a, d, mine.lotId]] as const).map(([from, to, lotId]) => ({
+      work_order_id: from, to_work_order_id: to, kind_code: 'TRANSFER', item_id: fx.items.X, lot_id: lotId, qty: 50, uom_id: fx.ids.uom, reason_text: '투입 스캔으로 자동 교환',
+      auto_consumption_id: scan.material_consumption_id, worker_id: worker.worker_id, terminal_kind_code: 'POP',
+    })) });
+
+    const b = await release(s, 'X20', day(0, 13));
+
+    expect(await plans([b])).toEqual([[a, b, fx.items.X, 30, 'PLANNED']]);
+  });
+
   it('앞 W/O 가 이미 작업지시 마감됐거나 받는 W/O 가 이미 작업을 시작했으면 예정을 잡지 않는다', async () => {
     const closed = await fx.scene();
     for (const created of ['2026-10-01', '2026-10-02']) await fx.lot(closed.l1, 'X', 50, `${created}T00:00:00Z`);

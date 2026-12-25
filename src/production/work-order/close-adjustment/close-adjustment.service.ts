@@ -115,6 +115,7 @@ export class CloseAdjustmentService {
       lotId: pre.lotId, itemId: pre.itemId, qty: new Prisma.Decimal(body.qty as number), uomId: pre.uomId,
     });
     return (await this.idempotency.run(context, async (tx) => {
+      if (body.kind === ADJUSTMENT_KIND.FILL) await lockForFill(tx, id);
       await assertNotFinalized(tx, id, actionOf(body.kind));
       const created = await this.insertOne(tx, id, body, actor, receiptNo);
       if (receiver !== null) {
@@ -147,6 +148,7 @@ export class CloseAdjustmentService {
     const id = BigInt(workOrderId);
     for (const [index, body] of bodies.entries()) await atLine(index, () => this.judge(this.prisma as unknown as Db, id, body, false));
     return (await this.idempotency.run(context, async (tx) => {
+      await lockForFill(tx, id);
       await assertNotFinalized(tx, id, actionOf(ADJUSTMENT_KIND.FILL));
       const created: Prisma.work_order_close_adjustmentGetPayload<object>[] = [];
       for (const [index, body] of bodies.entries()) created.push(await atLine(index, () => this.insertOne(tx, id, body, actor, null)));
@@ -379,6 +381,14 @@ export class CloseAdjustmentService {
 }
 
 const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
+
+/**
+ * 채움끼리 줄을 세운다 — 상한이 LOT 이 아니라 W/O 의 모자란 양이라, 다른 LOT 두 개로 동시에 채우면 둘 다 통과한다.
+ * `assertNotFinalized` 의 FOR SHARE 보다 먼저 잡는다(나중에 올리면 서로 기다린다).
+ */
+async function lockForFill(tx: Db, workOrderId: bigint): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM production.work_order WHERE work_order_id = ${workOrderId} FOR NO KEY UPDATE`;
+}
 
 /**
  * 현장 POP 은 현장 반납 · 넘김 · 폐기 · 남은 생산 LOT 되돌림만(폐기는 사유 코드로 · 사용자 결정 2026-12-12), 현장 반납 화면 권한만 있는 계정은 현장 반납 · 되돌림만(FR-026 · contracts §3).
