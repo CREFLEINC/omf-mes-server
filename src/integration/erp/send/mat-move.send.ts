@@ -8,18 +8,18 @@ import { RowDraft } from '../outbound-rows';
 import { MAT_MOVE } from '../rcv-tables';
 import { ofIncomingRejection } from './incoming-rejection';
 import { relayDateTime } from './relay-time';
-import { cancelRows, readLedger, stockDrafts } from './stock-ledger';
+import { cancelRows, moveTypeOf, readLedger, stockDrafts } from './stock-ledger';
 import { finalReturnMoveRows } from './work-order-consumption';
 
 /**
  * 재고이동(`T_IF_RCV_MAT_MOVE_KO324`) — 다른 창고로 옮긴 원장 거래 하나(`IF-MAT-MOVE-SEND`)를 품목마다 한 행으로.
  * 수불유형(2026-12-11 사용자 결정): 자재창고 → 생산창고(창고 보충 출고) T02, 그 밖의 창고 간 이동(재고이동 반출 · 다른 창고로
- * 보내는 출고 · 불량 재등록) T01. 창고 유형은 사람이 정한 MES 창고 유형이다.
+ * 보내는 출고 · 불량 재등록) T01. 창고 유형은 사람이 정한 MES 창고 유형이다. 공장이 다른 창고로 가면 T21(2026-12-24).
  * - 재공창고에서 나간 것은 보내지 않는다(반제품은 ERP 에 없다).
  * - 수입검사 불합격 자재의 재등록은 보내지 않는다(구매입고가 나간 적 없는 재고다 · `incoming-rejection.ts`).
  * - 이동유형(MOVE_TYPE)은 MES 가 정할 값이다 — 창고간이동 '1'(erp-mock 기본값). 품목은 바뀌지 않아 도착 품목은 빈 값.
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
- * - 자재 창고 ↔ 생산 창고 이동의 하루 합산(대상 MOVE_DAY)은 `move-day-rows.ts`(사용자 결정 2026-12-21).
+ * - 자재 창고 ↔ 생산 창고 이동 · 공장이 다른 재고 이동의 하루 합산(대상 MOVE_DAY)은 `move-day-rows.ts`(사용자 결정 2026-12-21).
  * - W/O 최종 마감이 넣은 송신(대상 W/O)은 나간 창고가 아닌 창고로 반납한 양이다(`work-order-consumption.ts` · 2026-12-14 사용자 결정).
  */
 export function matMoveBuilder(prisma: PrismaService): OutboundBuilder {
@@ -60,7 +60,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
         FROM_SL_CD: line.from.code,
         TO_PLANT_CD: line.to.plantCode,
         TO_SL_CD: line.to.code,
-        ERP_MOV_TYPE: line.from.typeCode === 'MATERIAL' && line.to.typeCode === 'PRODUCTION' ? 'T02' : 'T01',
+        ERP_MOV_TYPE: moveTypeOf(line.from, line.to),
       },
       itemCode: line.itemCode,
       qty: line.qty,
