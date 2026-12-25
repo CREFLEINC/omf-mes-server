@@ -51,6 +51,7 @@ export class IqcFailFixture {
     await this.cleanup();
     const { prisma, prefix, ids } = this;
     const entity = await prisma.legal_entity.create({ data: { legal_entity_code: `${prefix}-LE`, legal_entity_name: `${prefix} 법인`, country_code: 'VN', timezone_code: TZ } });
+    ids.entity = entity.legal_entity_id;
     ids.unit = (await prisma.business_unit.create({ data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${prefix}-BU`, business_unit_name: `${prefix} 사업부` } })).business_unit_id;
     ids.plant = (await prisma.plant.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${prefix}-P`, plant_name: `${prefix} 공장`, timezone_code: TZ },
@@ -96,6 +97,35 @@ export class IqcFailFixture {
     const row = await this.prisma.location.create({ data: { warehouse_id: warehouseId, location_code: `${this.prefix}-${key}`, location_name: key } });
     await this.prisma.location_item.create({ data: { location_id: row.location_id, item_id: this.ids.item } });
     return row.location_id;
+  }
+
+  /** 다른 공장의 자재 창고(`far`) — 공장간 이동 시험이 부른다. 한 번만 만든다. */
+  async otherPlant(): Promise<{ plantId: bigint; warehouseId: bigint; locationId: bigint }> {
+    const { prisma, prefix, ids } = this;
+    if (ids.plant2 === undefined) {
+      ids.plant2 = (await prisma.plant.create({
+        data: { legal_entity_id: ids.entity, business_unit_id: ids.unit, plant_code: `${prefix}-P2`, plant_name: `${prefix} 받는 공장`, timezone_code: TZ },
+      })).plant_id;
+      ids.far = (await prisma.warehouse.create({
+        data: { plant_id: ids.plant2, business_unit_id: ids.unit, warehouse_code: `${prefix}-WHF`, warehouse_name: `${prefix} 받는 창고`,
+          warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION', is_defect: false },
+      })).warehouse_id;
+      ids.farLocation = await this.location(ids.far, 'F1');
+    }
+    return { plantId: ids.plant2, warehouseId: ids.far, locationId: ids.farLocation };
+  }
+
+  /** 일반 창고의 LOT 을 통째로(10) 다른 공장 창고로 보낸다. */
+  async sendToOtherPlant(lots: readonly IssuedMaterialLot[], status = 201): Promise<request.Response> {
+    const to = await this.otherPlant();
+    return this.session(this.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', this.workerNo).send({
+      transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(this.ids.unit), toBusinessUnitId: Number(this.ids.unit),
+      fromWarehouseId: Number(this.ids.normal), toWarehouseId: Number(to.warehouseId), businessDate: this.day, occurredAt: new Date().toISOString(),
+      lines: lots.map((lot) => ({
+        itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: 10, uomId: Number(this.ids.ea),
+        fromLocationId: Number(this.ids.normalLocation), toLocationId: Number(to.locationId),
+      })),
+    }).expect(status);
   }
 
   /** 세션 쿠키와 멱등 키를 단다. */

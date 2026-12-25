@@ -108,6 +108,8 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'Cùng một LOT đang nằm ở hai dòng. Khi chuyển sang nhà máy khác, hãy chuyển nguyên LOT trên một dòng.',
   '보류된 LOT 은 다른 공장으로 보낼 수 없습니다.': 'LOT đang tạm giữ thì không chuyển sang nhà máy khác được.',
   '정상 LOT 만 다른 공장으로 보낼 수 있습니다.': 'Chỉ chuyển được LOT bình thường sang nhà máy khác.',
+  '입고 마감이 끝나지 않은 자재는 다른 공장으로 보낼 수 없습니다. 먼저 입고 마감하세요.':
+    'Vật tư chưa chốt nhập kho thì không chuyển sang nhà máy khác được. Hãy chốt nhập kho trước.',
   '받는 공장에 같은 번호의 LOT 이 있습니다.': 'Nhà máy nhận đã có LOT cùng số.',
   '받는 공장에 같은 번호의 LOT 이 있습니다. ({0})': 'Nhà máy nhận đã có LOT cùng số. ({0})',
   '다른 공장으로는 LOT 을 통째로 보냅니다. 일부만 보내려면 먼저 LOT 을 나누세요.':
