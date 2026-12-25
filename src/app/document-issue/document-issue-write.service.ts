@@ -90,6 +90,7 @@ export class DocumentIssueWriteService {
         input.documentTypeCode,
         context.terminalId,
         facts.values(),
+        context.terminalWarehouseId,
       );
     const workerId = await resolveWorker(tx, context.workerNo);
     const reason = await resolveReason(tx, input, qualified, options.systemReissueReason);

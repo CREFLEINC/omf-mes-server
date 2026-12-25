@@ -43,7 +43,10 @@ it('원장 반영 실패 시 확정 상태와 요청 기출고는 갱신하지 �
 it('버전 조건 갱신이 0행이면 기출고 가산 전에 충돌을 전파한다', async () => {
   const { tx, updateMany } = fixture(0);
   await expect(finalizeIssue(tx, posting, state, input, { kind: 'REGISTERED', version: 4, appUserId: 7 })).rejects.toThrow();
-  expect(updateMany).toHaveBeenCalledWith({ where: { goods_issue_id: 1n, version_no: 4 }, data: { status_code: 'POSTED', in_transit: false, version_no: { increment: 1 }, updated_by: 7n } });
+  expect(updateMany).toHaveBeenCalledWith({
+    where: { goods_issue_id: 1n, version_no: 4 },
+    data: { status_code: 'POSTED', in_transit: false, version_no: { increment: 1 }, updated_by: 7n, posted_at: expect.any(Date), posted_by: 7n, posted_worker_id: null },
+  });
   expect(followUpIssue).not.toHaveBeenCalled();
 });
 

@@ -40,6 +40,7 @@ export interface GoodsIssueView extends GoodsIssueSummary {
   erpMessageQueued: boolean;
   remarks: string | null;
   bundled: boolean;
+  postedAt: string | null;
 }
 
 export interface GoodsIssueLineView {
@@ -86,6 +87,7 @@ export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): 
     erpMessageQueued: false,
     remarks: row.remarks,
     bundled: row.bundled,
+    postedAt: row.posted_at?.toISOString() ?? null,
     ...summary,
   };
 }
