@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
-import { receivedTransferQty } from '../src/core/material-issue/planned-stock';
+import { receivedTransferQty, transferCoverage } from '../src/core/material-issue/planned-stock';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { pendingTransfers } from '../src/production/material-consumption/transfer-auto-input';
 import { FinalCloseFixture } from './support/final-close-fixture';
@@ -316,6 +316,72 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
     await scan(mine, theirs).expect(201);
     expect(await held(mine)).toEqual({ [id(theirs)]: 10 });
     expect(await held(other)).toEqual({ [id(own)]: 10 });
+  });
+
+  describe('사람이 이관한 봉지를 보낸 W/O 가 다시 스캔한다', () => {
+    const adjust = (from: bigint, body: object) => fx.http().post(`/api/production/work-orders/${from}/close-adjustments`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).send(body);
+    const transfer = async (from: bigint, to: bigint, lot: Lot, qty: number) =>
+      (await adjust(from, { kind: 'TRANSFER', lotId: Number(lot.lotId), qty, toWorkOrderId: Number(to) }).expect(201)).body as { adjustmentId: number };
+
+    it('받은 W/O 가 아직 안 썼으면 되가져온다 — 받은 W/O 는 그 봉지를 투입으로 적지 않고, 처음 이관은 취소하지 못한다', async () => {
+      const [mine, other] = [await workOrder(), await workOrder()];
+      const bag = await fx.issuedLot(mine, 25, AT(0));
+      const { adjustmentId } = await transfer(mine, other, bag, 25);
+      expect((await pendingTransfers(prisma, other)).map((row) => row.lotId)).toEqual([bag.lotId]);
+
+      expect(await check(mine, bag)).toMatchObject({ accepted: true, remainingQty: 25 });
+      await scan(mine, bag, 25).expect(201);
+      expect([await held(mine), await held(other)]).toEqual([{ [id(bag)]: 25 }, {}]);
+      expect(await pendingTransfers(prisma, other)).toEqual([]);
+      await rejected(other, bag, 'INVALID', /이미 쓴 자재/);
+      await fx.http().post(`/api/production/work-orders/${mine}/close-adjustments/${adjustmentId}:cancel`)
+        .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).expect(409);
+    });
+
+    it('받은 W/O 가 이미 투입했으면 거절한다', async () => {
+      const [mine, other] = [await workOrder(), await workOrder()];
+      const bag = await fx.issuedLot(mine, 25, AT(0));
+      await transfer(mine, other, bag, 25);
+      await scan(other, bag, 25).expect(201);
+      await rejected(mine, bag, 'INVALID', /이미 쓴 자재/);
+      expect(await prisma.material_consumption.count({ where: { work_order_id: mine } })).toBe(0);
+    });
+
+    it('되가져온 만큼 받은 W/O 의 출고 요청이 다시 열리고 피킹 지시가 나온다 — 받은 W/O 가 그 봉지를 도로 찾으면 다시 채워진다', async () => {
+      const [mine, other] = [await workOrder(), await workOrder()];
+      const bag = await fx.issuedLot(mine, 100, AT(0));
+      const covered = async () => [...(await transferCoverage(prisma, [other])).values()].map(Number);
+      const { material_issue_request_id: requestId } = await prisma.material_issue_request.findFirstOrThrow({ where: { work_order_id: other } });
+      const openPickings = () => prisma.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId, status_code: 'REGISTERED' } });
+      await transfer(mine, other, bag, 100);
+      expect([await covered(), await openPickings()]).toEqual([[100], 0]);
+
+      const consumptionId = BigInt((await scan(mine, bag, 100).expect(201)).body.materialConsumptionId as number);
+      expect([await covered(), await openPickings()]).toEqual([[], 1]);
+
+      await prisma.material_consumption.update({ where: { material_consumption_id: consumptionId }, data: { status_code: 'CANCELLED' } });
+      await scan(other, bag, 100).expect(201);
+      expect([await held(mine), await held(other), await covered()]).toEqual([{}, { [id(bag)]: 100 }, [100]]);
+    });
+
+    it('맞바꿔 준 봉지가 있으면 받은 W/O 의 출고 요청은 채워진 채다', async () => {
+      const [mine, other, third] = [await workOrder(), await workOrder(), await workOrder()];
+      const bag = await fx.issuedLot(mine, 25, AT(0));
+      const spare = await fx.issuedLot(third, 25, AT(0));
+      await transfer(mine, other, bag, 25);
+      await scan(third, bag, 25).expect(201);
+      expect(await held(other)).toEqual({ [id(spare)]: 25 });
+      expect([...(await transferCoverage(prisma, [other])).values()].map(Number)).toEqual([25]);
+    });
+
+    it('일부만 넘긴 봉지는 남은 양을 그대로 투입한다 — 넘긴 양은 받은 W/O 에 남는다', async () => {
+      const [mine, other] = [await workOrder(), await workOrder()];
+      const bag = await fx.issuedLot(mine, 25, AT(0));
+      await transfer(mine, other, bag, 10);
+      await scan(mine, bag, 15).expect(201);
+      expect([await held(mine), await held(other)]).toEqual([{ [id(bag)]: 15 }, { [id(bag)]: 10 }]);
+    });
   });
 
   it('바꾼 W/O 를 최종 마감하면 계보가 실제로 스캔한 봉지로 이어진다 — 다른 W/O 의 봉지 · 생산 창고 봉지', async () => {
