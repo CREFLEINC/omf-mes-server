@@ -322,6 +322,29 @@ export function balanceSummaryQuery(filters: BalanceFilters): BuiltQuery {
 }
 
 /**
+ * 품목마다 한 줄 — 자재별 재고 목록(`GET /inventory/material-stocks`)이 가용·보류를 잔액 조회와 «같은 식»으로 세게 한다.
+ * 소유 구분까지 합친다: 자재의 필요량과 견주는 수량이라 누구 물건인지 가르지 않는다.
+ */
+export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number }): BuiltQuery {
+  const c = new Conditions();
+  c.add((p) => `b.plant_id = ${p}::bigint`, scope.plantId);
+  if (scope.warehouseId !== undefined) c.add((p) => `b.warehouse_id = ${p}::bigint`, scope.warehouseId);
+  const sql = `
+    SELECT b.item_id,
+           ${ON_HAND_SUM} AS on_hand_qty,
+           coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
+           coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
+           ${BLOCKED_SUM} AS blocked_qty,
+           ${AVAILABLE_SUM} AS available_qty,
+           ${IN_TRANSIT_SUM} AS in_transit_qty,
+           max(b.last_transaction_at) AS last_transaction_at
+      ${FROM}
+     WHERE ${c.where}
+     GROUP BY b.item_id`;
+  return { sql, params: c.params };
+}
+
+/**
  * 공장·창고·위치·품목·LOT·입하 LOT 중 하나는 있어야 한다. 위치·입하 LOT 도 좁은 재고 범위다.
  * 공장은 관리웹의 창고 「전체」 조회다(client#2586 · 사용자 결정 2026-12-22).
  */
