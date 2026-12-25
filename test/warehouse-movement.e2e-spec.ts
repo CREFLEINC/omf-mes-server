@@ -424,6 +424,17 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
         .toEqual(expect.arrayContaining([[2, 2, 'RECEIVED', 0], [3, 0, 'DIFFERENCE', 0]]));
     });
 
+    it('⭐ 미수령(받은 뒤 남은 양)과 파손 · 분실을 나눈다 — 모두 분실이면 미수령 0, 품목 상세 전표 줄의 합과 같다', async () => {
+      const differences: Row[] = (await documents({ statusCode: 'DIFFERENCE' })).items;
+      const split = (d: Row) => [keyOf[d.itemCode], d.directionCode, d.differenceQty, d.openDifferenceQty];
+      expect(differences.map(split)).toEqual(expect.arrayContaining([['Z', 'RETURN', 3, 3], ['V', 'ISSUE', 2, 0]]));
+      for (const row of differences) {
+        const { documents: lines } = (await request(app.getHttpServer()).get(`${BASE}/${Number(row.itemId)}`)
+          .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today }).set('Cookie', fx.replenishmentCookie).expect(200)).body;
+        expect(row.openDifferenceQty).toBe(sum(lines.filter((line: Row) => line.documentNo === row.documentNo), 'openDifferenceQty'));
+      }
+    });
+
     it('⭐ 같은 조건이면 차이 합계가 품목 목록과 같다 — 구분으로 거르면 보낸 · 받은 · 이동 중 합이 품목 목록의 출고 · 반납 칸과 같다', async () => {
       const items = (await list({ size: 100 })).items;
       const all = (await documents()).items;

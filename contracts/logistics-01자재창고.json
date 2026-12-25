@@ -42737,6 +42737,7 @@
      "receivedQty",
      "inTransitQty",
      "differenceQty",
+     "openDifferenceQty",
      "statusCode",
      "lateDays"
     ],
@@ -42828,6 +42829,10 @@
      "differenceQty": {
       "type": "number",
       "description": "파손 · 분실(결재 대기 포함) + 받은 뒤 남은 양. 품목 목록의 differenceQty 와 같은 기준이다"
+     },
+     "openDifferenceQty": {
+      "type": "number",
+      "description": "받은 뒤 처리하지 않고 남은 이동 중 수량(합친 줄의 합 · 결재 대기 뺌). 상태가 DIFFERENCE 인데 0 이면 남은 양이 모두 파손 · 분실이다(결재 대기 포함)"
      },
      "statusCode": {
       "type": "string",
