@@ -227,6 +227,19 @@ describe('ERP 보내기 — 생산입고 바꾸개 (e2e)', () => {
     expect(await build(ids.reworkWorkOrder)).toEqual([]);
   });
 
+  it('취소된 ERP W/O 는 마지막 공정 실적을 붙잡고, 되살리면 보낸다 — 앞 공정과 재작업은 붙잡을 것이 없다', async () => {
+    const setStatus = (status_code: string) => prisma.production_order.update({ where: { production_order_id: ids.order }, data: { status_code } });
+    await setStatus('CANCELLED');
+    try {
+      await expect(build(ids.lastWorkOrder)).rejects.toThrow('송신을 보류');
+      expect(await build(ids.firstWorkOrder)).toEqual([]);
+      expect(await build(ids.reworkWorkOrder)).toEqual([]);
+    } finally {
+      await setStatus('CONFIRMED');
+    }
+    expect(await build(ids.lastWorkOrder)).toHaveLength(2);
+  });
+
   it('뒤 공정의 MES 관리를 끄면 앞 공정 W/O 가 마지막이라 보낸다(사용자 2026-12-16)', async () => {
     const later = { routing_id: ids.routing, operation_seq: 20 };
     await prisma.routing_operation.updateMany({ where: later, data: { mes_managed: false } });
