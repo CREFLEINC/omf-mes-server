@@ -40,6 +40,7 @@ export function displayStatusWhere(codes: readonly DisplayStatus[]): Prisma.mate
 
 /** 이름 칸까지 한 질의로 — 목록이 줄마다·행마다 다시 읽지 않는다. */
 export const DERIVED_INCLUDE = {
+  requested_worker: { select: { worker_no: true, worker_name: true } },
   source_warehouse: { select: { warehouse_name: true, plant: { select: { timezone_code: true } } } },
   location: {
     select: { location_code: true, location_name: true, alias_name: true, system_role_code: true, warehouse_id: true, warehouse: { select: { warehouse_name: true } } },
@@ -92,6 +93,9 @@ export interface LineDerived {
 
 export interface RequestDerived {
   displayStatus: DisplayStatus;
+  /** PDA 에서 요청한 작업자 — 계정이 요청했거나 자동 보충이면 null. 자재 창고 담당자가 누구에게 물을지 본다. */
+  requestedWorkerNo: string | null;
+  requestedWorkerName: string | null;
   sourceWarehouseName: string | null;
   /** 창고 보충 요청(피처 004)은 W/O 가 없어 W/O·계획·생산일 칸이 null 이다. */
   workOrderNo: string | null;
@@ -173,6 +177,8 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
   const plannedStart = workOrder?.planned_start_at ?? null;
   return {
     displayStatus: statusOf(row, started),
+    requestedWorkerNo: row.requested_worker?.worker_no ?? null,
+    requestedWorkerName: row.requested_worker?.worker_name ?? null,
     sourceWarehouseName: row.source_warehouse?.warehouse_name ?? null,
     workOrderNo: workOrder?.work_order_no ?? null,
     productionDate: plannedStart === null || timezone === null ? null : localDate(plannedStart, timezone),

@@ -54,6 +54,8 @@ export function materialIssueRequestView(row: Prisma.material_issue_requestGetPa
       ? {}
       : {
           displayStatus: derived.displayStatus,
+          requestedWorkerNo: derived.requestedWorkerNo,
+          requestedWorkerName: derived.requestedWorkerName,
           sourceWarehouseName: derived.sourceWarehouseName,
           workOrderNo: derived.workOrderNo,
           productionDate: derived.productionDate,

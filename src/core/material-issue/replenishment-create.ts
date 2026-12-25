@@ -5,7 +5,7 @@ import { PickingHandoverNotifier } from '../picking';
 import { availableQty, lockPairs, pairKey, plannedLines, sumPlanned } from './planned-stock';
 import { fitToPackage, itemPackages, type ItemPackage } from './package-rounding';
 import { MaterialIssueReleaser } from './release-request';
-import { recordRequestAudit } from './request-lifecycle';
+import { recordRequestAudit, type RequestAuditWorker } from './request-lifecycle';
 
 /**
  * 창고 보충 요청 만들기(피처 004 · research R-3) — 직접 요청(W-02-12)과 자동 보충 러너가 같은 함수를 탄다.
@@ -43,6 +43,8 @@ export interface ReplenishmentCreateInput {
   /** 이 요청을 일으킨 W/O — 추적 W/O 배포 때. 그 W/O 로 소모되지 않는다(소모는 W/O 출고 요청의 `work_order_id`). */
   demandWorkOrderId?: bigint | null;
   actorId: number | null;
+  /** 생산 창고 PDA 요청 — 계정(`actorId`)이 없고 작업자가 요청자다. */
+  worker?: RequestAuditWorker;
   now: Date;
   /** 러너가 현장 새벽에 배포할 때만 — 인계 알림 Zalo 를 미룬다(003 FR-021a). */
   zaloNotBefore?: Date;
@@ -131,6 +133,7 @@ export class ReplenishmentCreator {
       const requestId = await this.writeRequest(tx, input, sourceWarehouseId, rows, numbers.requestNos[index]);
       await this.releaser.release(tx, requestId, numbers.pickingNos[index], input.actorId, {
         now: input.now,
+        worker: input.worker,
         ...(input.zaloNotBefore === undefined ? {} : { zaloNotBefore: input.zaloNotBefore }),
       });
       result.requests.push({ requestId, sourceWarehouseId, lines: rows });
@@ -157,6 +160,7 @@ export class ReplenishmentCreator {
         issue_work_date: new Date(`${input.issueWorkDate}T00:00:00.000Z`),
         status_code: 'WAITING',
         requested_by: actor,
+        requested_worker_id: input.worker?.workerId ?? null,
         remarks: input.remarks ?? null,
         required_at: input.requiredAt ?? null,
         demand_work_order_id: input.demandWorkOrderId ?? null,
@@ -186,7 +190,7 @@ export class ReplenishmentCreator {
       material_issue_request_line_id: row.material_issue_request_line_id, work_order_id,
     })));
     if (demands.length > 0) await tx.material_issue_request_line_demand.createMany({ data: demands });
-    await recordRequestAudit(tx, { requestId: id, action: 'CREATED', actorId: input.actorId, detail: { reason: input.origin }, at: input.now });
+    await recordRequestAudit(tx, { requestId: id, action: 'CREATED', actorId: input.actorId, worker: input.worker, detail: { reason: input.origin }, at: input.now });
     return id;
   }
 }

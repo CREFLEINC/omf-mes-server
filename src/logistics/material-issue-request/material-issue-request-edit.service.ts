@@ -181,14 +181,22 @@ export class MaterialIssueRequestEditService {
     });
     // 이름은 한 번에 — 이력 줄마다 사용자를 읽지 않는다.
     const actorIds = [...new Set(rows.map((row) => row.performed_by).filter((v): v is bigint => v !== null))];
-    const users = await this.prisma.app_user.findMany({ where: { app_user_id: { in: actorIds } }, select: { app_user_id: true, user_name: true } });
+    // PDA 에서 한 일은 계정이 없고 작업자가 `after_value.workerId` 에 남는다.
+    const workerIds = [...new Set(rows.map((row) => storedOf(row).workerId).filter((v): v is string => v !== undefined))].map(BigInt);
+    const [users, workers] = await Promise.all([
+      this.prisma.app_user.findMany({ where: { app_user_id: { in: actorIds } }, select: { app_user_id: true, user_name: true } }),
+      this.prisma.worker.findMany({ where: { worker_id: { in: workerIds } }, select: { worker_id: true, worker_name: true } }),
+    ]);
     const nameOf = new Map(users.map((u) => [u.app_user_id, u.user_name]));
+    const workerNameOf = new Map(workers.map((w) => [w.worker_id.toString(), w.worker_name]));
     return {
       items: rows.map((row) => {
-        const stored = (row.after_value ?? {}) as { eventCode?: string; detail?: RequestEventDetail };
+        const stored = storedOf(row);
         return {
           occurredAt: row.occurred_at.toISOString(),
-          actorName: row.performed_by === null ? null : (nameOf.get(row.performed_by) ?? null),
+          actorName: row.performed_by !== null
+            ? (nameOf.get(row.performed_by) ?? null)
+            : stored.workerId === undefined ? null : (workerNameOf.get(stored.workerId) ?? null),
           eventCode: stored.eventCode ?? row.event_type_code,
           detail: stored.detail ?? {},
         };
@@ -463,6 +471,10 @@ export class MaterialIssueRequestEditService {
 }
 
 /** 경로 권한은 W-02-11·W-02-12 어느 하나다 — 요청 유형이 어느 화면 몫인지 가른다(피처 004 contracts §1, 취소·이력). */
+function storedOf(row: { after_value: Prisma.JsonValue | null }): { eventCode?: string; detail?: RequestEventDetail; workerId?: string } {
+  return (row.after_value ?? {}) as { eventCode?: string; detail?: RequestEventDetail; workerId?: string };
+}
+
 function assertScreenOf(requestTypeCode: string, permissions: readonly string[]): void {
   if (!permissions.includes(requestTypeCode === REPLENISHMENT ? 'W-02-12' : 'W-02-11')) {
     throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '이 기능을 쓸 권한이 없습니다.' }]);

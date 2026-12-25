@@ -8,6 +8,7 @@ import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../cor
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
+import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { freestMaterialWarehouses } from './replenishment-decide';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
@@ -44,7 +45,7 @@ export class ReplenishmentRequestService {
     this.creator = new ReplenishmentCreator(documentState, pickingNotices);
   }
 
-  async create(body: ReplenishmentRequestCreate, appUserId: number): Promise<{ requestIds: bigint[]; skippedLines: SkippedLineView[] }> {
+  async create(body: ReplenishmentRequestCreate, actor: LogisticsWriteActor): Promise<{ requestIds: bigint[]; skippedLines: SkippedLineView[] }> {
     const warehouseId = BigInt(body.productionWarehouseId);
     const plantId = await productionWarehousePlant(this.prisma, warehouseId);
     const lines = await this.resolveLines(body, warehouseId, plantId);
@@ -65,7 +66,8 @@ export class ReplenishmentRequestService {
           origin: 'DIRECT',
           lines,
           remarks: body.remarks ?? null,
-          actorId: appUserId,
+          actorId: actor.appUserId ?? null,
+          ...(actor.terminalAudit === undefined ? {} : { worker: { workerId: actor.workerId, terminalId: actor.terminalAudit.terminalId } }),
           now,
         },
         { requestNos, pickingNos },
