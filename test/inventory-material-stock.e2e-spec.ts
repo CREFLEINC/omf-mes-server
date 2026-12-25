@@ -211,11 +211,11 @@ describe('자재별 재고 목록 (e2e)', () => {
     const none = await list(`plantId=${plantA}&status=NONE`);
     expect(codes(none)).toEqual(['KG', 'W', 'Y'].map(code));
     expect(none.page.total).toBe(3);
-    expect(none.counts).toEqual({ all: 5, none: 3, short: 0, enough: 2 });
+    expect(none.counts).toEqual({ all: 5, none: 3, short: 0, enough: 2, notRequired: 0 });
 
     const searched = await list(`plantId=${plantA}&q=spec-77`);
     expect(codes(searched)).toEqual([code('SF')]);
-    expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1 });
+    expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0 });
   });
 
   it('수량으로 정렬하면 큰 것부터이고, 값을 셀 수 없는 줄은 방향과 상관없이 맨 뒤다', async () => {

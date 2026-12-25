@@ -20103,7 +20103,7 @@
      "inventory"
     ],
     "summary": "자재별 재고 목록 — 재고가 없는 자재도 싣는다",
-    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상: 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬은 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인)",
+    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상(완제품 조건 없음): 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 대상(finishedItemId 있음): 그 품목의 기본 BOM 을 맨 끝 자재까지 펼친 것 — 구성품에 같은 공장의 기본 BOM 이 있고 단위가 같으면 그 BOM 으로 다시 푼다(두 공장 모두 · 사용자 결정 2026-12-25). 품목 유형으로 거르지 않는다. 소요량이 0 으로 적힌 줄의 구성품은 아래로 펼치지 않고 필요량 0 인 줄로 싣는다(「필요 없음」 · 사용자 결정 2026-12-25). 재생재는 줄로 서지 않고 신재 줄의 regrindQty 로 들어간다. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬: 완제품 조건이 없으면 품목코드 순, 있으면 NONE → SHORT → ENOUGH → NOT_REQUIRED 순이고 같은 상태 안에서는 producibleQty 가 작은 것부터(null 은 뒤), 그다음 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인)",
     "parameters": [
      {
       "name": "plantId",
@@ -20125,6 +20125,24 @@
       "description": "주면 수량·마지막 수불 시각은 그 창고 것만이다. 입고 예정(openPurchaseQty)은 공장 전체다"
      },
      {
+      "name": "finishedItemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "기준 품목 — 그 공장에 기본 BOM 이 있는 품목이면 유형을 가리지 않는다(반제품도 된다). 기본 BOM 이 없으면 400"
+     },
+     {
+      "name": "productionQty",
+      "in": "query",
+      "schema": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "description": "생산 수량. 비우면 1 이다. finishedItemId 가 없으면 보지 않는다"
+     },
+     {
       "name": "q",
       "in": "query",
       "schema": {
@@ -20141,7 +20159,8 @@
        "enum": [
         "NONE",
         "SHORT",
-        "ENOUGH"
+        "ENOUGH",
+        "NOT_REQUIRED"
        ]
       },
       "description": "상태로 거른다. counts 는 이 조건을 빼고 센다"
@@ -20166,7 +20185,13 @@
         "openPurchaseQty,desc",
         "lastTransactionAt",
         "lastTransactionAt,asc",
-        "lastTransactionAt,desc"
+        "lastTransactionAt,desc",
+        "shortageQty",
+        "shortageQty,asc",
+        "shortageQty,desc",
+        "producibleQty",
+        "producibleQty,asc",
+        "producibleQty,desc"
        ]
       },
       "description": "정렬. 열만 주면 그 열의 기본 방향이다 — itemCode 는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저). `,asc` · `,desc` 를 붙이면 그 방향이다. 값이 없는 줄은 방향과 상관없이 맨 뒤이고, 같은 값은 품목코드 순이다"
@@ -40712,44 +40737,45 @@
       "enum": [
        "NONE",
        "SHORT",
-       "ENOUGH"
+       "ENOUGH",
+       "NOT_REQUIRED"
       ],
-      "description": "NONE 재고 없음(보유와 이동 중이 모두 0) · SHORT 부족(shortageQty 가 0 보다 큼) · ENOUGH 그 밖. 둘 다면 NONE"
+      "description": "NOT_REQUIRED 필요 없음(완제품 조건이 있고 requiredQty 가 0 — 재고와 관계없다) · NONE 재고 없음(보유와 이동 중이 모두 0) · SHORT 부족(shortageQty 가 0 보다 큼) · ENOUGH 그 밖. 위에서부터 먼저 맞는 것이다"
      },
      "unitRequiredQty": {
       "type": [
        "number",
        "null"
       ],
-      "description": "완제품 1대 소요량. 완제품 조건이 없으면 null"
+      "description": "완제품 1대 소요량(재고 단위 · 올리지 않는다 · 소수 9자리까지). 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
      },
      "requiredQty": {
       "type": [
        "number",
        "null"
       ],
-      "description": "필요량. 완제품 조건이 없으면 null"
+      "description": "필요량 = 1대 소요량 × 생산 수량을 재고 단위 자릿수에서 올린 값. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
      },
      "regrindQty": {
       "type": [
        "number",
        "null"
       ],
-      "description": "부족 계산에 인정한 재생재 수량. 완제품 조건이 없으면 null"
+      "description": "부족 계산에 인정한 재생재 수량 = min(재생재 가용, 필요량의 90%). 재생재 짝(품목코드 + S)이 없으면 0. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
      },
      "shortageQty": {
       "type": [
        "number",
        "null"
       ],
-      "description": "부족. 완제품 조건이 없으면 null"
+      "description": "부족 = max(0, 필요량 − 가용 − regrindQty). 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
      },
      "producibleQty": {
       "type": [
        "number",
        "null"
       ],
-      "description": "이 자재로 만들 수 있는 대수. 완제품 조건이 없으면 null"
+      "description": "이 자재로 만들 수 있는 대수 = 가용 ÷ 1대 소요량(버림). 재생재 짝이 있으면 (가용 + 재생재 가용) ÷ 1대 소요량 과 가용 ÷ (1대 소요량의 10%) 가운데 작은 값(신재가 10% 는 들어가야 한다). 필요 없음(NOT_REQUIRED)이면 null. 완제품 조건이 없거나 BOM 단위를 재고 단위로 바꿀 수 없으면 null"
      }
     }
    },
@@ -40777,9 +40803,10 @@
        "all",
        "none",
        "short",
-       "enough"
+       "enough",
+       "notRequired"
       ],
-      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다",
+      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0",
       "properties": {
        "all": {
         "type": "integer"
@@ -40792,6 +40819,9 @@
        },
        "enough": {
         "type": "integer"
+       },
+       "notRequired": {
+        "type": "integer"
        }
       }
      },
@@ -40800,7 +40830,7 @@
        "number",
        "null"
       ],
-      "description": "지금 재고로 만들 수 있는 대수. 완제품 조건이 없으면 null"
+      "description": "지금 재고로 만들 수 있는 대수 — 그 완제품의 자재 전부(q · status · 쪽과 무관)에서 줄의 producibleQty 가 가장 작은 값. null 인 줄은 건너뛴다. 완제품 조건이 없거나 셀 수 있는 줄이 없으면 null"
      }
     }
    },
