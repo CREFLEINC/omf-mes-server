@@ -49,6 +49,7 @@ function fake(seed: Seed = {}) {
     picking_order: { count: counted('picking_order'), findMany: found('picking_order') },
     // 수령 · 이동 중 처리 판정은 e2e 가 본다 — 이 스위트의 출고는 받지 않았다.
     shopfloor_receipt: { count: counted('shopfloor_receipt') },
+    inbound_lot_replacement: { count: jest.fn().mockResolvedValue(0) },
     inventory_transaction: {
       // 입고의 전기 원장 — LOT 9 를 창고 3 의 위치 4 에 넣었다.
       findFirst: rec('inventory_transaction.findFirst', () => ({

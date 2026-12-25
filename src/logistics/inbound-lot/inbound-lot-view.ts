@@ -4,6 +4,7 @@ import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
 import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
+import { withoutPoQtyByInboundLot } from './inbound-lot-replacement';
 import { returnedQtyByInboundLot } from './inbound-lot-return';
 
 /** 계약 `InboundLotIqcSummary`. */
@@ -156,6 +157,7 @@ export async function loadInboundLotViews(
   const iqcOf = new Map(requests.map((row) => [row.inbound_lot_id, row]));
   const firstOf = new Map(firsts.map((row) => [row.inbound_lot_id, row._min.occurred_at]));
   const returnedOf = await returnedQtyByInboundLot(db, ids);
+  const withoutPoOf = await withoutPoQtyByInboundLot(db, ids);
   return rows.map((row) => {
     const line = row.inbound_receipt_line;
     const returned = returnedOf.get(row.inbound_lot_id) ?? ZERO;
@@ -175,7 +177,7 @@ export async function loadInboundLotViews(
       goodsReceivedQty: receivedOf.get(row.inbound_lot_id) ?? 0,
       poAllocations: line.inbound_receipt_po_allocation.map(allocationView).sort(byOrderAge),
       // 반품해 나간 수량은 「P/O 없음」이 아니다 — 배정할 수 있는데 안 한 수량만 남긴다.
-      unallocatedQty: Number(line.received_qty.minus(returned).minus(allocated)),
+      unallocatedQty: Number(line.received_qty.minus(returned).minus(withoutPoOf.get(row.inbound_lot_id) ?? ZERO).minus(allocated)),
       returnedQty: Number(returned),
       openPoQty: openPo.get(openPoKeyOf(keyOf(row))) ?? 0,
       iqc: iqc === undefined ? null : {

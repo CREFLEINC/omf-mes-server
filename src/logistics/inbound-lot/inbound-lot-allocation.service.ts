@@ -7,7 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { assertVersion, inboundLotFinalized } from './inbound-lot-finalizable';
-import { returnedQtyOfInboundLot } from './inbound-lot-return';
+import { unallocatableQtyOf } from './inbound-lot-return';
 import { InboundLotDetailView, InboundLotQueryService } from './inbound-lot-query.service';
 
 /** 계약 `InboundLotPoAllocationReplace`. */
@@ -118,7 +118,8 @@ export class InboundLotAllocationService {
       await lockParents(tx, locked);
       const candidates = await candidatesOf(tx, locked);
       // 반품해 나간 수량은 ERP 구매입고로 가지 않는다 — 다시 P/O 에 올리면 교환품이 들어올 자리가 없다.
-      const next = validate(body.allocations, candidates, line.received_qty, await returnedQtyOfInboundLot(tx, id));
+      // P/O 없이 받는 교환 수량은 ERP 가 이미 받은 것으로 안다 — P/O 에 올리면 구매입고가 두 번 간다.
+      const next = validate(body.allocations, candidates, line.received_qty, await unallocatableQtyOf(tx, id));
       const by = BigInt(appUserId);
       const before = candidates.filter((row) => row.thisLotQty.greaterThan(0));
       const grown: bigint[] = [];
@@ -165,7 +166,8 @@ function assertEditable(locked: LockedInboundLot): void {
 
 /** 새 배정(라인 → 수량). 후보·`0 < qty ≤ maxQty`·같은 라인 한 번·합 ≤ 입하 수량 — 어긋나면 400. */
 function validate(
-  allocations: InboundLotPoAllocationReplace['allocations'], candidates: Candidate[], receivedQty: Prisma.Decimal, returnedQty: Prisma.Decimal,
+  allocations: InboundLotPoAllocationReplace['allocations'], candidates: Candidate[], receivedQty: Prisma.Decimal,
+  excluded: { returned: Prisma.Decimal; withoutPo: Prisma.Decimal; total: Prisma.Decimal },
 ): Map<bigint, Prisma.Decimal> {
   const byLine = new Map(candidates.map((row) => [row.purchaseOrderLineId, row]));
   const next = new Map<bigint, Prisma.Decimal>();
@@ -189,10 +191,14 @@ function validate(
     next.set(lineId, qty);
     total = total.plus(qty);
   }
-  if (errors.length === 0 && total.greaterThan(receivedQty.minus(returnedQty))) {
-    errors.push(field('allocations', ERROR_CODE.RANGE, returnedQty.isZero()
+  if (errors.length === 0 && total.greaterThan(receivedQty.minus(excluded.total))) {
+    const minus = [
+      ...(excluded.returned.isZero() ? [] : [`반품한 수량(${excluded.returned.toString()})`]),
+      ...(excluded.withoutPo.isZero() ? [] : [`P/O 없이 받는 교환 수량(${excluded.withoutPo.toString()})`]),
+    ];
+    errors.push(field('allocations', ERROR_CODE.RANGE, minus.length === 0
       ? `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})을 넘습니다.`
-      : `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})에서 반품한 수량(${returnedQty.toString()})을 뺀 값을 넘습니다.`));
+      : `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})에서 ${minus.join(' · ')}을 뺀 값을 넘습니다.`));
     details = { receivedQty: Number(receivedQty), allocatedQty: Number(total) };
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors, details === undefined ? undefined : { details });

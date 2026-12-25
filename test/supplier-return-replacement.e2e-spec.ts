@@ -235,4 +235,102 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       expect(await releaseCount(issued)).toBe(0);
     });
   });
+
+  describe('다시 들어온 교환품을 지난번 반품에 잇는다', () => {
+    const issueIdOf = (response: { body: unknown }) => (response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
+    /** 입하 LOT 에 이어진 교환품 표시 — [반품 출고, 수량, 자동]. */
+    const linksOf = async (inboundLotId: number) =>
+      (await prisma.inbound_lot_replacement.findMany({ where: { inbound_lot_id: BigInt(inboundLotId) }, orderBy: { inbound_lot_replacement_id: 'asc' } }))
+        .map((row) => [Number(row.goods_issue_id), row.replaced_qty.toNumber(), row.linked_automatically]);
+    /** 불합격 LOT 하나를 구분을 정해 반품한다. */
+    async function returned(plan: string | undefined, orders?: readonly number[]): Promise<{ rejected: RejectedInbound; issued: number }> {
+      const rejected = await inDefectWarehouse(1, orders);
+      const decisionId = await returnDecision(rejected, plan);
+      return { rejected, issued: issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId })) };
+    }
+
+    it('⭐ 교환품을 입하 마감하면 지난번 반품의 교환품으로 표시되고 비운 P/O 자리에 배정된다', async () => {
+      const { rejected, issued } = await returned('EXCHANGE');
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
+
+      const again = await fx.closedInbound(1, { supplierId: rejected.supplierId });
+
+      expect(await linksOf(again.inboundLotId)).toEqual([[issued, 10, true]]);
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([10]);
+      expect(await fx.inboundLotDetail(again.inboundLotId)).toMatchObject({ receivedQty: 10, unallocatedQty: 0 });
+    });
+
+    it('다른 공급사가 보낸 입하 · 반품만으로 처분한 건 · 취소를 요청한 반품에는 잇지 않는다', async () => {
+      const waiting = await returned('EXCHANGE');
+      expect(await linksOf((await fx.closedInbound(1)).inboundLotId)).toEqual([]);
+      expect(await linksOf((await fx.closedInbound(1, { supplierId: waiting.rejected.supplierId })).inboundLotId)).toEqual([[waiting.issued, 10, true]]);
+
+      const only = await returned('RETURN_ONLY');
+      expect(await linksOf((await fx.closedInbound(1, { supplierId: only.rejected.supplierId })).inboundLotId)).toEqual([]);
+
+      const cancelling = await returned('EXCHANGE');
+      await fx.cancelIssue(cancelling.issued, 'request', 202);
+      expect(await linksOf((await fx.closedInbound(1, { supplierId: cancelling.rejected.supplierId })).inboundLotId)).toEqual([]);
+    });
+
+    it('오래된 반품부터 잇고, 반품보다 많이 온 양은 평소 입하로 배정된다', async () => {
+      const rejected = await inDefectWarehouse(2, [40]);
+      const decisionId = await returnDecision(rejected, 'SUPPLIER_REWORK');
+      const older = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId }));
+      const newer = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[1], 10]], { decisionId }));
+
+      const first = await fx.closedInbound(1, { supplierId: rejected.supplierId, lotQty: 15 });
+      expect(await linksOf(first.inboundLotId)).toEqual([[older, 10, true], [newer, 5, true]]);
+
+      const second = await fx.closedInbound(1, { supplierId: rejected.supplierId, lotQty: 9 });
+      expect(await linksOf(second.inboundLotId)).toEqual([[newer, 5, true]]);
+      // 남은 4 는 표시 없이 평소 입하다 — 표시가 있든 없든 발주 자리에 배정된다.
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([24]);
+      expect((await fx.inboundLotDetail(second.inboundLotId)).unallocatedQty).toBe(0);
+    });
+
+    it('입고 마감 뒤 반품의 교환품은 P/O 배정 없이 받는다', async () => {
+      // 발주 20 가운데 10 을 받아 최종 마감했다 — ERP 구매입고로 10 이 올라갔다.
+      const inbound = await fx.closedInbound(1, { orders: [20] });
+      await fx.judge(inbound, 'ACCEPTED');
+      const [lot] = inbound.lots;
+      await fx.putaway(lot.lotId, fx.ids.normalLocation);
+      await fx.finalize(inbound.inboundLotId);
+      const issued = issueIdOf(await fx.issue({
+        issueTypeCode: 'SUPPLIER_RETURN', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(lot.lotId),
+        destinationTypeCode: 'PARTNER', destinationId: Number(inbound.supplierId), reasonCode: 'DEFECT_AFTER_RECEIPT', replacementExpected: true,
+      }, [[lot, 4]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation }));
+      expect(await fx.poReceived(inbound.orderLineIds)).toEqual([10]);
+
+      const again = await fx.closedInbound(1, { supplierId: inbound.supplierId, lotQty: 6 });
+
+      expect(await linksOf(again.inboundLotId)).toEqual([[issued, 4, true]]);
+      // 교환품 4 는 ERP 가 이미 받은 것으로 아는 수량이다 — 발주에는 새로 온 2 만 올라간다.
+      expect(await fx.poReceived(inbound.orderLineIds)).toEqual([12]);
+      expect(await fx.inboundLotDetail(again.inboundLotId)).toMatchObject({ receivedQty: 6, unallocatedQty: 0 });
+      const refused = await fx.allocate(again.inboundLotId, [[inbound.orderLineIds[0], 6]], 400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '배정 합(6)이 입하 수량(6)에서 P/O 없이 받는 교환 수량(4)을 뺀 값을 넘습니다.' })]);
+
+      // 최종 마감하면 「P/O 없음」 확인 없이 닫히고, ERP 구매입고로는 새로 온 2 만 간다.
+      await fx.judge(again, 'ACCEPTED');
+      await fx.putaway(again.lots[0].lotId, fx.ids.normalLocation);
+      const mark = await fx.erpMark();
+      await fx.finalize(again.inboundLotId, 200, false);
+      expect(await fx.erpRowsSince(mark)).toEqual([['GR', 2]]);
+    });
+
+    it('교환품이 이어진 반품 출고는 취소하지 못하고, 입하 마감을 취소하면 표시가 지워진다', async () => {
+      const { rejected, issued } = await returned('EXCHANGE');
+      const again = await fx.closedInbound(1, { supplierId: rejected.supplierId });
+      expect(await linksOf(again.inboundLotId)).toEqual([[issued, 10, true]]);
+
+      const refused = await fx.cancelIssue(issued, 'request', 400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: '교환품이 들어와 이어진 반품 출고입니다. 입고 마감 화면에서 교환품 표시를 먼저 빼세요.' })]);
+
+      await fx.reopen(again.inboundLotId);
+      expect(await linksOf(again.inboundLotId)).toEqual([]);
+      expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
+      await fx.cancelIssue(issued, 'request', 202);
+    });
+  });
 });

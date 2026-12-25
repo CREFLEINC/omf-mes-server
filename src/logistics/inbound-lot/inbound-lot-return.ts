@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { recordInboundLotEvent } from './inbound-lot-event';
+import { withoutPoQtyByInboundLot } from './inbound-lot-replacement';
 import { byOrderAge } from './po-auto-allocate';
 
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
@@ -33,8 +34,14 @@ export async function returnedQtyByInboundLot(db: Db, inboundLotIds: readonly bi
   return new Map(rows.map((row) => [row.inbound_lot_id, new Prisma.Decimal(row.qty)]));
 }
 
-export async function returnedQtyOfInboundLot(db: Db, inboundLotId: bigint): Promise<Prisma.Decimal> {
-  return (await returnedQtyByInboundLot(db, [inboundLotId])).get(inboundLotId) ?? ZERO;
+/**
+ * P/O 에 배정하지 못하는 수량 둘 — 반품해 나간 수량과 P/O 없이 받는 교환 수량. 「P/O 없음」 · 배정 수정 한도 · 반품 때 줄일 양이 모두
+ * 「입하 수량 − 이 둘」을 기준으로 한다.
+ */
+export async function unallocatableQtyOf(db: Db, inboundLotId: bigint): Promise<{ returned: Prisma.Decimal; withoutPo: Prisma.Decimal; total: Prisma.Decimal }> {
+  const returned = (await returnedQtyByInboundLot(db, [inboundLotId])).get(inboundLotId) ?? ZERO;
+  const withoutPo = (await withoutPoQtyByInboundLot(db, [inboundLotId])).get(inboundLotId) ?? ZERO;
+  return { returned, withoutPo, total: returned.plus(withoutPo) };
 }
 
 export interface ReleaseForReturnInput {
@@ -80,7 +87,7 @@ export async function releaseAllocationForReturn(tx: Prisma.TransactionClient, i
       },
     });
     const allocated = line.inbound_receipt_po_allocation.reduce((sum, row) => sum.plus(row.allocated_qty), ZERO);
-    let excess = allocated.minus(line.received_qty.minus(await returnedQtyOfInboundLot(tx, inboundLotId)));
+    let excess = allocated.minus(line.received_qty.minus((await unallocatableQtyOf(tx, inboundLotId)).total));
     if (excess.lessThanOrEqualTo(0)) continue;
 
     const newestFirst = line.inbound_receipt_po_allocation

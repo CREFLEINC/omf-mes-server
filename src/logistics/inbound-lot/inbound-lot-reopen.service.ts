@@ -66,6 +66,8 @@ export class InboundLotReopenService {
     const at = new Date();
     const by = actor.appUserId === undefined ? null : BigInt(actor.appUserId);
     const released = await releaseAllocations(tx, inboundLot.inbound_receipt_line_id, by);
+    // 다시 마감하면 그때의 「교환 대기」 반품으로 새로 표시한다.
+    await tx.inbound_lot_replacement.deleteMany({ where: { inbound_lot_id: id } });
     const plant = await tx.plant.findUniqueOrThrow({ where: { plant_id: inboundLot.plant_id }, select: { timezone_code: true } });
     await tx.inbound_lot.update({
       where: { inbound_lot_id: id },
