@@ -141,6 +141,19 @@ describe('투입 미리 판정 (e2e)', () => {
     await fx.http().get(`/api/production/work-orders/${workOrderId}/input-check`).set('Cookie', fx.cookie).expect(400);
   });
 
+  it('일부 투입한 공정 반제품 LOT 은 줄어든 남은 수량을 준다 — 등록이 409 로 견주는 값이다', async () => {
+    const { workOrderId } = await fx.released('abc1_20', 10, 1);
+    const lot = await wipLot('abc1_10');
+    const remaining = async () => (await check(workOrderId, lot.lotId).expect(200)).body;
+    expect(await remaining()).toEqual({ accepted: true, remainingQty: 10, uomCode: expect.any(String) });
+
+    await fx.wip.consumeOnly(workOrderId, lot, 4, AT(5)).expect(201);
+    expect(await remaining()).toMatchObject({ accepted: true, remainingQty: 6 });
+    await fx.wip.consumeOnly(workOrderId, lot, 7, AT(5)).expect(409);
+    await fx.wip.consumeOnly(workOrderId, lot, 6, AT(5)).expect(201);
+    expect(await remaining()).toMatchObject({ accepted: true, remainingQty: 0 });
+  });
+
   it('「자재 투입」이 켜진 POP 만 부른다 · 다른 공장 LOT 은 401 · 투입 권한 없는 계정은 403', async () => {
     const workOrderId = await xWorkOrder();
     const lot = await fx.issuedLot(workOrderId, 10, AT(0));
@@ -164,7 +177,7 @@ describe('투입 미리 판정 (e2e)', () => {
     await fx.http().get(path).query({ lotId: Number(lot.lotId) }).set('Cookie', fx.plainCookie).expect(403);
   });
 
-  it('재공에 남은 생산 LOT 은 출고 없이 받고, 재공에 없으면 거절한다', async () => {
+  it('재공에 남은 생산 LOT 은 출고 없이 받고 남은 양이 재공 재고다 · 재공에 없으면 거절한다', async () => {
     const place = await ensureInProcessWarehouse(prisma, fx.wip);
     await prisma.routing_operation.update({ where: { routing_operation_id: fx.ids.operationQ }, data: { material_input_managed: true } });
     await prisma.bom_component.updateMany({ where: { routing_operation_id: fx.ids.operationQ }, data: { component_item_id: fx.wip.ids.itemX } });
@@ -172,7 +185,14 @@ describe('투입 미리 판정 (e2e)', () => {
     await fx.result(made.workOrderId, made.lots[0].lot_id, 10, AT(1)).expect(201);
     const { workOrderId } = await fx.released('q_10', 10, 1);
     const lot = { lotId: made.lots[0].lot_id, itemId: fx.wip.ids.itemX };
+    expect((await check(workOrderId, lot.lotId).expect(200)).body).toMatchObject({ accepted: true, remainingQty: 10, uomCode: expect.any(String) });
     await accepted(workOrderId, lot);
+    expect((await check(workOrderId, lot.lotId).expect(200)).body).toMatchObject({ accepted: true, remainingQty: 9 });
+
+    const issuedTo = (await fx.released('q_10', 10, 1)).workOrderId;
+    await fx.issue(lot.lotId, 4, issuedTo, AT(2));
+    await fx.wip.consumeOnly(issuedTo, lot, 3, AT(5)).expect(201);
+    expect((await check(issuedTo, lot.lotId).expect(200)).body).toMatchObject({ accepted: true, remainingQty: 1 });
     await prisma.inventory_balance.updateMany({ where: { lot_id: lot.lotId }, data: { on_hand_qty: 0 } });
     expect((await rejected(workOrderId, lot)).message).toContain('재공에 남은 수량이 없습니다');
   });

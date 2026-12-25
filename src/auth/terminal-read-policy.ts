@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
+import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
 import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
@@ -40,7 +41,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   // MOBILE also reads its own row so registration can reject a non-MOBILE token before confirming (P-11).
   'GET /mdm/terminals/{terminalId}': ['POP', 'MOBILE'],
   'GET /production/work-orders': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
-  'GET /production/work-sessions': ['POP'],
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 그 W/O 의 열린 세션·투입 기록·미리 판정을 읽는다. 범위는 아래 `mobileInputWorkOrder`.
+  'GET /production/work-sessions': ['POP', 'MOBILE'],
   'GET /mdm/terminals/{terminalId}/processes': ['POP'],
   'GET /trace/lots': ['POP', 'MOBILE'],
   'GET /logistics/shopfloor-receipts': ['POP'],
@@ -53,7 +55,7 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
   // 투입 미리 판정(사용자 결정 2026-12-16) — P-02-03 이 스캔 직후 부른다. 범위는 투입 POST 와 같다(W/O 공정의 「자재 투입」 · 단말 공장 LOT).
-  'GET /production/work-orders/{workOrderId}/input-check': ['POP'],
+  'GET /production/work-orders/{workOrderId}/input-check': ['POP', 'MOBILE'],
   // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — P-02-04 가 실적·정정 저장 직전에 부른다. 실적 목록과 같은 「실적 입력」 축.
   'GET /production/work-orders/{workOrderId}/result-check': ['POP'],
   'GET /mdm/uoms': ['POP', 'MOBILE'],
@@ -87,7 +89,7 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /trace/lots/{lotId}': ['POP', 'MOBILE'],
   'GET /trace/lots/{lotId}/holds': ['MOBILE'],
   'GET /trace/serial-numbers': ['POP'],
-  'GET /production/material-consumptions': ['POP'],
+  'GET /production/material-consumptions': ['POP', 'MOBILE'],
   'GET /production/purges': ['POP'],
   // POP 실적 정정(P-02-04·P-04-03)이 정정할 실적을 고른다 — 정정 POST 와 같은 플래그(「실적 입력」).
   'GET /production/production-results': ['POP'],
@@ -210,6 +212,21 @@ export async function assertTerminalReadScope(
     });
     if (!row) throw denied();
   };
+  /**
+   * PDA 자재 투입의 W/O 단위 읽기(사용자 결정 2026-12-26) — 생산 창고 PDA 가 단말 공장의 진행 중 W/O 를 읽는다.
+   * PDA 는 공정 배정이 없다. 상태 조건은 POP(`ownWorkOrder`)과 같고, 범위 밖 까닭이 상태뿐이면 그것을 알린다.
+   */
+  const mobile = terminal.terminalTypeCode === 'MOBILE';
+  const mobileInputWorkOrder = async (value: unknown): Promise<void> => {
+    await assertMobileInputTerminal(prisma, terminal);
+    const id = positiveId(value);
+    const row = id === null ? null : await prisma.work_order.findFirst({
+      where: { work_order_id: id, production_line: { plant_id: plantId }, released_at: { not: null }, completed_at: null, closed_at: null,
+        NOT: { status_code: 'CANCELLED' } },
+      select: { work_order_id: true },
+    });
+    if (!row) throw await workOrderOutOfScope(prisma, terminal, id);
+  };
   switch (key) {
     case 'GET /mdm/workers':
       if (terminal.terminalTypeCode === 'POP' && !nonempty(query.workerNo)
@@ -239,17 +256,23 @@ export async function assertTerminalReadScope(
         // 목록 서비스가 이 단말의 공정 매핑으로 좁힌다 — 재작업은 실적 입력, 그 밖은 작업 시작·자재 투입·실적 입력 중 하나라도 켠 공정이다(피처 017 T056).
         //   `fieldReturn=true` 인 반납 처리의 「진행 중」(open=true · 유형 없음)·「마감 · 최종 마감 전」은 「반납 가능」 단말이면 공장 전체다
         //   (반납은 단말 기능 · 피처 020 계약 §7). 붙이지 않은 목록은 위 범위 그대로다.
+      } else if (mobile && query.open === 'true' && query.successorOfWorkOrderId === undefined) {
+        // PDA 자재 투입의 W/O 고르기(사용자 결정 2026-12-26) — 생산 창고 PDA 가 공장의 열린 W/O 를 읽는다. 공정 배정은 없다.
+        await assertMobileInputTerminal(prisma, terminal);
       } else if (terminal.terminalTypeCode !== 'TRACKING_SYSTEM') {
         await ownWorkOrder(query.successorOfWorkOrderId);
       }
       // TRACKING_SYSTEM 은 공장 W/O 전체를 읽는다 — 공장 범위는 목록 서비스(`workOrderListWhere`)가 모든 단말에 건다.
       break;
     case 'GET /production/work-sessions':
+      await (mobile ? mobileInputWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
+      break;
     case 'GET /logistics/shopfloor-receipts':
       await ownWorkOrder(query.workOrderId);
       break;
     case 'GET /production/material-consumptions':
-      await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
+      if (mobile) await mobileInputWorkOrder(query.workOrderId);
+      else await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       break;
     case 'GET /production/purges':
       await ownWorkOrder(query.workOrderId);
@@ -283,7 +306,7 @@ export async function assertTerminalReadScope(
       await inputWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}/input-check':
-      await inputWorkOrder(request.params.workOrderId);
+      await (mobile ? mobileInputWorkOrder(request.params.workOrderId) : inputWorkOrder(request.params.workOrderId));
       // 빠진 lotId 는 계약 검증(뒤 가드)이 400 으로 막는다.
       if (query.lotId !== undefined) await ownLot(query.lotId);
       break;

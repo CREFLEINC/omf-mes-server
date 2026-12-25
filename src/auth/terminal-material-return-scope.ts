@@ -6,6 +6,7 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { currentSession } from './session-resolver.service';
 import { currentTerminal, type TerminalContext } from './terminal-context';
+import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 
 type TerminalType = 'POP' | 'MOBILE';
 
@@ -32,7 +33,8 @@ export const TERMINAL_MATERIAL_RETURN_OPERATIONS: Readonly<Record<string, readon
   'GET /production/material-returns/work-orders/{workOrderId}/lots': ['POP', 'MOBILE'],
   'POST /production/material-returns': ['POP', 'MOBILE'],
   // 반납 처리(피처 020 · P-02-16) — 현장 반납 등록·취소는 「반납 가능」 POP 만. 출고 LOT 조회는 투입(P-02-03)도 읽는다.
-  [ISSUED_LOTS]: ['POP'],
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 「투입할 자재」를 읽는다. 생산 창고 PDA ∧ 단말 공장의 배포된 W/O.
+  [ISSUED_LOTS]: ['POP', 'MOBILE'],
   [TRANSFER_TARGETS]: ['POP'],
   [CLOSE_ADJUSTMENT_CREATE]: ['POP'],
   [CLOSE_ADJUSTMENT_CANCEL]: ['POP'],
@@ -68,6 +70,7 @@ export async function assertTerminalMaterialReturnScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
   if (!TERMINAL_MATERIAL_RETURN_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
+  if (terminal.terminalTypeCode === 'MOBILE' && key === ISSUED_LOTS) await assertMobileInputTerminal(prisma, terminal);
   const workOrderId = WORK_ORDER_KEYS.has(key) ? await plantWorkOrder(prisma, request.params.workOrderId, terminal) : null;
   if (terminal.terminalTypeCode === 'POP' && !WORK_ORDER_KEYS.has(key)) {
     if ((terminal.warehouseId ?? null) === null) throw warehouseDenied();

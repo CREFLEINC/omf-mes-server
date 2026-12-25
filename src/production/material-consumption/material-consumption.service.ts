@@ -16,7 +16,10 @@ import { assertNotFinalized } from '../work-order/final-close-guard';
 import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
 import { BagSource, assertBagHeld, repickAfterTakeover, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
-import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, NOT_ISSUED_LOT_MESSAGE, assertNotCancelled, inputLotError, judgeInputItem, judgeInputSource } from './input-judgment';
+import {
+  INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, MobileInput, NOT_ISSUED_LOT_MESSAGE, assertMobileStarted, assertMobileWarehouse, assertNotCancelled,
+  inputLotError, judgeInputItem, judgeInputSource,
+} from './input-judgment';
 import { MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
 import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
@@ -64,6 +67,8 @@ export interface MaterialConsumptionContext {
   idempotencyKey: string;
   appUserId: number | undefined;
   terminalAudit?: Omit<TerminalWorkerAuditActor, 'workerId'>;
+  /** PDA 가 보낸 투입이면 그 PDA 의 조건 — 작업 중인 W/O · 지정 창고의 봉지(사용자 결정 2026-12-26). */
+  mobile?: MobileInput;
 }
 
 /** 트랜잭션 «밖»에서 다 푼 값 — 안에서는 INSERT 와 되읽기만 한다. */
@@ -112,7 +117,7 @@ export class MaterialConsumptionService {
     assertShape(body, errors);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
-    const resolved = await this.resolve(body, workerId);
+    const resolved = await this.resolve(body, workerId, context.mobile);
     // ⛔ 채번은 `$transaction` 을 «열기 전»이다 — 안에서 부르면 커넥션을 둘 쥐고 풀이 마르면
     //    `P2024` 로 죽는다(I-2 R-2 · `production-result.service.ts:77-82`). 결번은 허용한다.
     // ⚠ 기간 키가 `occurredAt` 의 UTC 날짜다(I-7 `:81` 과 같은 처리) — 이 표는 `business_date` 를
@@ -139,6 +144,8 @@ export class MaterialConsumptionService {
     await assertNotFinalized(tx, BigInt(body.workOrderId), 'INPUT');
     // 판정은 트랜잭션 밖에서 읽었다 — 위 잠금이 편성 수정(W/O FOR UPDATE)과 줄을 세우므로 취소가 먼저 끝났으면 여기서 거절한다.
     assertNotCancelled((await tx.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(body.workOrderId) }, select: { status_code: true } })).status_code);
+    // 판정 뒤 작업 시작이 취소됐으면 PDA 투입은 여기서 거절한다 — 같은 잠금으로 줄을 선다.
+    if (context.mobile !== undefined) await assertMobileStarted(tx, BigInt(body.workOrderId));
     // 위 잠금이 작업 시작 취소(W/O FOR UPDATE)와 줄을 세운다 — 취소가 먼저 끝났으면 세션이 없어 FK 500 대신 여기서 거절한다(omf-all-around#484).
     if (body.workSessionId !== undefined
       && (await tx.work_session.count({ where: { work_session_id: BigInt(body.workSessionId) } })) === 0) {
@@ -180,7 +187,8 @@ export class MaterialConsumptionService {
         ...optional('late_entry_reason_code', body.lateEntryReasonCode),
         // 귀속(`worker_id`)은 헤더가, 주체(`created_by`)는 세션이 준다 — 두 칸이 다르다.
         worker_id: resolved.workerId,
-        // ⛔ `terminal_id` 를 넣지 않는다 — 단말 토큰 «검증» 축이 0건이라 풀 값이 없다(문의 054).
+        // 단말이 보낸 투입은 그 단말을 남긴다 — PDA 로 넣었는지 POP 으로 넣었는지 가른다(사용자 결정 2026-12-26). 관리웹 투입은 비운다.
+        ...optional('terminal_id', context.terminalAudit?.terminalId),
         status_code: CONSUMPTION_STATUS,
         // 헤더 값 «그대로» — 멱등 기록이 만료된 뒤의 재전송을 이 UNIQUE 가 둘째 그물로 막는다(§3-12).
         idempotency_key: context.idempotencyKey,
@@ -217,11 +225,15 @@ export class MaterialConsumptionService {
   }
 
   /** ③ FK 그물 → ④ 오투입 판정 → ⑤ 수령 라인 귀속 → ⑥ 공장(§3-1). 전부 트랜잭션 «밖»이다. */
-  private async resolve(body: MaterialConsumptionCreate, workerId: bigint): Promise<Resolved> {
+  private async resolve(body: MaterialConsumptionCreate, workerId: bigint, mobile: MobileInput | undefined): Promise<Resolved> {
     const errors: ErrorItem[] = [];
     const { workOrder, lot } = await this.assertReferences(body, errors);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
+    if (mobile !== undefined) {
+      assertNotCancelled(workOrder.status_code);
+      await assertMobileStarted(this.prisma, workOrder.work_order_id);
+    }
     const { wip, plan, component } = await judgeInputItem(this.prisma, workOrder, lot);
     const occurredAt = new Date(body.occurredAt);
     const businessDate = localDate(occurredAt, plan.production_order.plant.timezone_code);
@@ -229,6 +241,7 @@ export class MaterialConsumptionService {
       await assertRegrindInputRoom(this.prisma, body, workOrder, component.virginItemId, businessDate);
     }
     const { receivedByTransfer, inProcess, takeover } = await judgeInputSource(this.prisma, BigInt(body.workOrderId), lot, new Prisma.Decimal(body.inputQty));
+    if (mobile !== undefined) assertMobileWarehouse(takeover, mobile);
     return {
       workerId,
       bomComponentId: component?.bomComponentId ?? null,

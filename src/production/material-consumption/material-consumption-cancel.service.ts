@@ -114,6 +114,7 @@ export class MaterialConsumptionCancelService {
           uom_id: original.uom_id,
           occurred_at: occurredAt,
           worker_id: workerId,
+          ...optional('terminal_id', context.terminalAudit?.terminalId),
           status_code: CONSUMPTION_STATUS,
           idempotency_key: context.idempotencyKey,
           ...optional('remarks', body.remarks?.trim() || undefined),
