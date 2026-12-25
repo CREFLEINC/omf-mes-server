@@ -352,7 +352,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     beforeAll(async () => {
       for (const item of ['X', 'Y', 'Z', 'W', 'V'] as const) keyOf[await code(item)] = item;
       late = lateWorkingDays(DAY, today, await weeklyWorkingDays(prisma, fx.ids.p1, today));
-      // 생산 창고의 Z 두 LOT(2 · 3)을 반납 한 장으로 보내고 LOT 2 만 받는다 — 3 은 받기 전(지연)이다.
+      // 생산 창고의 Z 두 LOT(2 · 3)을 반납 한 장으로 보내고 LOT 2 만 받는다 — 도착은 한 번뿐이라 빠뜨린 3 은 차이다.
       const lots = [await fx.stock(w.PROD, 'Z', 2), await fx.stock(w.PROD, 'Z', 3)];
       const sent = await request(app.getHttpServer())
         .post('/api/logistics/stock-transfers')
@@ -389,7 +389,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
         ['Y', 'ISSUE', 3, null, 0, 0, 'RECEIVED', 0],
         ['Z', 'ISSUE', 3, 3, 0, 0, 'RECEIVED', 0],
         ['Z', 'RETURN', 2, null, 2, 0, 'LATE', late],
-        ['Z', 'RETURN', 5, 2, 3, 0, 'LATE', late],
+        ['Z', 'RETURN', 5, 2, 0, 3, 'DIFFERENCE', 0],
         ['W', 'ISSUE', 6, null, 5, 1, 'IN_TRANSIT', 0],
         ['V', 'ISSUE', 5, 5, 0, 0, 'RECEIVED', 0],
         ['V', 'ISSUE', 2, null, 0, 0, 'RECEIVED', 0],
@@ -402,7 +402,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
             : a.itemCode < b.itemCode ? -1 : 1;
       expect(body.items).toEqual([...body.items].sort(order));
       expect(body.items[0].businessDate).toBe(today);
-      expect(body.statusCounts).toEqual(statuses({ DIFFERENCE: 2, LATE: 3, IN_TRANSIT: 2, RECEIVED: 5 }));
+      expect(body.statusCounts).toEqual(statuses({ DIFFERENCE: 3, LATE: 2, IN_TRANSIT: 2, RECEIVED: 5 }));
       expect(body.page).toMatchObject({ total: 12 });
       expect(body.items.find((d: Row) => keyOf[d.itemCode] === 'X' && d.directionCode === 'RETURN')).toMatchObject({
         documentTypeCode: 'STOCK_TRANSFER', fromWarehouseId: Number(w.PROD.warehouseId), fromWarehouseCode: `${PREFIX}-PROD`, fromWarehouseName: 'PROD',
@@ -416,18 +416,18 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     it('⭐ 같은 전표의 LOT 별 줄은 합친다 — 상태는 나쁜 것 · 받은 양은 받은 줄의 합 · 품목 상세는 LOT 줄 그대로', async () => {
       const rows: Row[] = (await documents({ itemId: Number(fx.items.Z) })).items;
       expect(rows.filter((d) => d.documentNo === merged)).toEqual([
-        expect.objectContaining({ documentTypeCode: 'STOCK_TRANSFER', directionCode: 'RETURN', sentQty: 5, receivedQty: 2, inTransitQty: 3, differenceQty: 0, statusCode: 'LATE', lateDays: late }),
+        expect.objectContaining({ documentTypeCode: 'STOCK_TRANSFER', directionCode: 'RETURN', sentQty: 5, receivedQty: 2, inTransitQty: 0, differenceQty: 3, statusCode: 'DIFFERENCE', lateDays: 0 }),
       ]);
       const detail = (await request(app.getHttpServer()).get(`${BASE}/${Number(fx.items.Z)}`)
         .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today }).set('Cookie', fx.replenishmentCookie).expect(200)).body;
       expect(detail.documents.filter((d: Row) => d.documentNo === merged).map((d: Row) => [d.sentQty, d.receivedQty, d.statusCode, d.lateDays]))
-        .toEqual(expect.arrayContaining([[2, 2, 'RECEIVED', 0], [3, null, 'LATE', late]]));
+        .toEqual(expect.arrayContaining([[2, 2, 'RECEIVED', 0], [3, 0, 'DIFFERENCE', 0]]));
     });
 
     it('⭐ 같은 조건이면 차이 합계가 품목 목록과 같다 — 구분으로 거르면 보낸 · 받은 · 이동 중 합이 품목 목록의 출고 · 반납 칸과 같다', async () => {
       const items = (await list({ size: 100 })).items;
       const all = (await documents()).items;
-      expect(sum(all, 'differenceQty')).toBe(5);
+      expect(sum(all, 'differenceQty')).toBe(8);
       expect(sum(all, 'differenceQty')).toBe(sum(items, 'differenceQty'));
       const issue = (await documents({ directionCode: 'ISSUE' })).items;
       expect([sum(issue, 'sentQty'), sum(issue, 'receivedQty'), sum(issue, 'inTransitQty')])
@@ -438,11 +438,11 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
 
     it('구분 · 상태 · 품목 · 창고 · 기간으로 거르고 쪽을 나눈다 — 상태별 줄 수는 상태 조건을 빼고 센다', async () => {
       const lateOnly = await documents({ statusCode: 'LATE' });
-      expect(lateOnly.items.map((d: Row) => [keyOf[d.itemCode], d.directionCode, d.sentQty])).toEqual(expect.arrayContaining([['Y', 'ISSUE', 4], ['Z', 'RETURN', 2], ['Z', 'RETURN', 5]]));
-      expect(lateOnly.items).toHaveLength(3);
-      expect(lateOnly.statusCounts).toEqual(statuses({ DIFFERENCE: 2, LATE: 3, IN_TRANSIT: 2, RECEIVED: 5 }));
-      expect(lateOnly.page).toMatchObject({ total: 3 });
-      expect((await documents({ directionCode: 'RETURN' })).statusCounts).toEqual(statuses({ RECEIVED: 1, LATE: 2 }));
+      expect(lateOnly.items.map((d: Row) => [keyOf[d.itemCode], d.directionCode, d.sentQty])).toEqual(expect.arrayContaining([['Y', 'ISSUE', 4], ['Z', 'RETURN', 2]]));
+      expect(lateOnly.items).toHaveLength(2);
+      expect(lateOnly.statusCounts).toEqual(statuses({ DIFFERENCE: 3, LATE: 2, IN_TRANSIT: 2, RECEIVED: 5 }));
+      expect(lateOnly.page).toMatchObject({ total: 2 });
+      expect((await documents({ directionCode: 'RETURN' })).statusCounts).toEqual(statuses({ RECEIVED: 1, LATE: 1, DIFFERENCE: 1 }));
       expect((await documents({ itemId: Number(fx.items.V) })).statusCounts).toEqual(statuses({ RECEIVED: 2, DIFFERENCE: 1 }));
       expect((await documents({ materialWarehouseId: Number(w.MAT2.warehouseId) })).items.map((d: Row) => keyOf[d.itemCode])).toEqual(['V', 'V', 'V']);
       expect((await documents({ productionWarehouseId: Number(w.GEN.warehouseId) })).items).toEqual([]);
