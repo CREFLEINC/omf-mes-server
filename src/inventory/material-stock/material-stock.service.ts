@@ -39,8 +39,9 @@ interface StockRow {
 export class MaterialStockService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: MaterialStockQuery): Promise<MaterialStockResponse> {
-    const plantId = BigInt(query.plantId);
+  /** `terminalPlantId` — 단말은 보낸 공장과 상관없이 단말 공장의 재고만 본다(재고 잔액과 같음 · 사용자 결정 2026-12-22). */
+  async list(query: MaterialStockQuery, terminalPlantId?: bigint): Promise<MaterialStockResponse> {
+    const plantId = terminalPlantId ?? BigInt(query.plantId);
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     if (plant === null) throw invalid('plantId', '없는 공장입니다.');
     const today = localDate(new Date(), plant.timezone_code);

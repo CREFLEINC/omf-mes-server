@@ -40,10 +40,10 @@ export interface PostingInput {
   idempotencyKey: string;
   createdBy?: number;
   /**
-   * 자재 창고 ↔ 생산 창고 이동을 받은 양만 ERP 하루 합산으로 보낸다(이동 중 재고 · 사용자 결정 2026-12-21) — 이 거래로는
-   * 재고이동 송신을 넣지 않는다. 받은 원장 줄을 `integration/erp/move-day` 가 묶는다.
+   * ERP 재고이동 송신을 넣을지. 비우면 줄의 모양으로 정한다(다른 창고로 가면 넣는다). 받은 양만 ERP 로 보내는 이동
+   * (이동 중 재고 · 사용자 결정 2026-12-21)은 보낸 거래가 false, 받은 거래가 true 다 — 받은 줄은 두 끝이 모두 받은 창고다.
    */
-  erpMoveDaily?: boolean;
+  erpMove?: boolean;
   lines: PostingLine[];
 }
 

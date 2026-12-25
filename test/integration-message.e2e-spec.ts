@@ -16,6 +16,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { OTHER_ISSUE } from '../src/integration/erp/rcv-tables';
 import { MESSAGE_STATUS } from '../src/integration/message/integration-message.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { basePlantId } from './support/system-process';
@@ -162,6 +163,38 @@ describe('연계 메시지 (e2e)', () => {
 
     const detail = await request(app.getHttpServer()).get(`/api/integration/messages/${sent}`).set('Cookie', cookie).expect(200);
     expect(detail.body.documentNo).toBe(`${PREFIX}-WO`);
+  });
+
+  it('⭐ 하루 묶음에 든 건은 묶음 날짜와 합쳐진 송신을 모두, 묶음은 자기 날짜를, 묶지 않은 건은 null 과 빈 배열을 내려 준다', async () => {
+    const interfaceCode = `${PREFIX}_DAY`;
+    const outbound = { interfaceCode, statusCode: MESSAGE_STATUS.PENDING, directionCode: 'OUTBOUND' };
+    const source = await seed(outbound);
+    const waiting = await seed(outbound);
+    const plant = await prisma.plant.findFirstOrThrow({ select: { plant_id: true } });
+    const bundles: number[] = [];
+    for (const warehouse of ['WH1', 'WH2']) {
+      const document = await prisma.erp_day_document.create({
+        data: {
+          plant_id: plant.plant_id, send_date: new Date('2026-11-05'), relay_table_name: OTHER_ISSUE.name, document_key: `${PREFIX}|${warehouse}`, document_values: {}, round_no: 1,
+          erp_day_document_line: { create: { source_message_id: source, item_code: 'A', qty: 3 } },
+        },
+      });
+      bundles.push(await seed({ ...outbound, targetTypeCode: 'ERP_DAY_DOCUMENT', targetId: Number(document.erp_day_document_id) }));
+    }
+
+    const response = await request(app.getHttpServer())
+      .get(`/api/integration/messages?createdFrom=${FROM}&createdTo=${TO}&interfaceCode=${interfaceCode}&size=200`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const validate = validator('GET /integration/messages');
+    expect({ ok: validate(response.body), errors: validate.errors }).toEqual({ ok: true, errors: null });
+    const dayOf = (id: number) => {
+      const row = response.body.items.find((item: { integrationMessageId: number }) => item.integrationMessageId === id);
+      return [row.sendDate, row.dayMessageIds];
+    };
+    expect(dayOf(source)).toEqual(['2026-11-05', bundles]);
+    expect(dayOf(bundles[0])).toEqual(['2026-11-05', []]);
+    expect(dayOf(waiting)).toEqual([null, []]);
   });
 
   it('⭐ 실패한 메시지를 재처리하면 대기로 돌아가고 시각이 지금으로 당겨진다', async () => {
@@ -360,6 +393,8 @@ describe('연계 메시지 (e2e)', () => {
 
   async function cleanup(): Promise<void> {
     counter = 0;
+    await prisma.erp_day_document_line.deleteMany({ where: { erp_day_document: { document_key: { startsWith: PREFIX } } } });
+    await prisma.erp_day_document.deleteMany({ where: { document_key: { startsWith: PREFIX } } });
     await prisma.integration_message.deleteMany({
       where: { message_key: { startsWith: PREFIX } },
     });

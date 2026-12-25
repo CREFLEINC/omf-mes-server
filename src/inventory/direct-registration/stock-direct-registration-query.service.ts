@@ -5,6 +5,7 @@ import { PagedResponse } from '../../common/pagination';
 import { STOCK_DIRECT_REGISTRATION_SOURCE } from '../../core/lot';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { IF_GOODS_RECEIPT, IF_WO_CLOSE } from '../../core/outbox';
+import { failedDayError } from '../../integration/erp/day/day-status';
 import { PrismaService } from '../../prisma/prisma.service';
 import { codeList } from '../count/inventory-count-query.service';
 import { STOCK_DIRECT_REGISTRATION, linkMessageKey } from './stock-direct-registration-rules';
@@ -117,7 +118,8 @@ interface Row {
 }
 
 /** 연결이 적재한 메시지 — 키가 등록번호로 정해져(`linkMessageKey`) 유일 색인으로 찾는다. */
-const ERP_MESSAGE_STATUS = Prisma.sql`(SELECT im.status_code FROM integration.integration_message im
+const ERP_MESSAGE_STATUS = Prisma.sql`(SELECT CASE WHEN ${failedDayError(Prisma.sql`im.integration_message_id`)} IS NULL THEN im.status_code ELSE 'FAILED' END
+  FROM integration.integration_message im
   WHERE im.message_key IN (${linkMessageKey(IF_GOODS_RECEIPT, '')} || r.registration_no,
                            ${linkMessageKey(IF_WO_CLOSE, '')} || r.registration_no)
   ORDER BY im.integration_message_id DESC LIMIT 1)`;

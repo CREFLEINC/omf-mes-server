@@ -10,8 +10,11 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { IF_WO_CLOSE } from '../src/core/outbox';
+import { linkMessageKey } from '../src/inventory/direct-registration/stock-direct-registration-rules';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
+import { failedDayBundle } from './support/failed-day-bundle';
 
 const LOGIN_ID = 'e2e-sdr-probe';
 const APPROVER_ID = 'e2e-sdr-approver';
@@ -204,6 +207,18 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     });
     expect(await candidates(registration.stock_direct_registration_id)).toEqual([]);
 
+    // 이은 생산입고는 하루 묶음으로 나간다 — ERP 가 묶음을 거절하면 이 등록도 실패로 보인다(사용자 결정 2026-12-25).
+    const { integration_message_id: messageId } = await prisma.integration_message.create({ data: {
+      message_key: linkMessageKey(IF_WO_CLOSE, registration.registration_no), interface_code: IF_WO_CLOSE, direction_code: 'OUTBOUND',
+      target_type_code: 'STOCK_DIRECT_REGISTRATION', target_id: registration.stock_direct_registration_id, payload: {}, status_code: 'PENDING',
+    } });
+    expect((await detail(Number(registration.stock_direct_registration_id))).erpMessageStatusCode).toBe('PENDING');
+    const removeBundle = await failedDayBundle(prisma, messageId, 'W/O 가 닫혔다');
+    const refused = await detail(Number(registration.stock_direct_registration_id));
+    await removeBundle();
+    await prisma.integration_message.delete({ where: { integration_message_id: messageId } });
+    expect(refused.erpMessageStatusCode).toBe('FAILED');
+
     await request(app.getHttpServer()).get('/api/planning/production-orders')
       .query({ stockDirectRegistrationLinkFor: 999_999_999 }).set('Cookie', cookie).expect(404);
   });
@@ -265,7 +280,7 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
 
   async function detail(
     id: number,
-  ): Promise<{ statusCode: string; approvalStatusCode: string | null; lotId: number; lotNo: string | null; lotCount: number; lots: { lotId: number; lotNo: string }[] }> {
+  ): Promise<{ statusCode: string; approvalStatusCode: string | null; lotId: number; lotNo: string | null; lotCount: number; erpMessageStatusCode: string | null; lots: { lotId: number; lotNo: string }[] }> {
     const response = await request(app.getHttpServer())
       .get(`/api/inventory/stock-direct-registrations/${id}`)
       .set('Cookie', cookie)
