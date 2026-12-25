@@ -149,6 +149,8 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
   it('US1-5 T3 창고 이동은 «도착» 창고 공장의 담당자에게 간다', async () => {
     await configure(ids.plant2, 'STOCK_TRANSFER_ARRIVAL_PENDING', [users.U2], false);
     const lot = await receiveLot(ids.whA, ids.locA, ids.itemA, ids.plant1);
+    // 공장을 넘기는 이동은 LOT 을 통째로 보낸다.
+    const { on_hand_qty: whole } = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lot, on_hand_qty: { gt: 0 } } });
 
     const response = await request(app.getHttpServer())
       .post('/api/logistics/stock-transfers')
@@ -163,7 +165,7 @@ describe('인계 작업 알림 — 물류 (e2e)', () => {
         toWarehouseId: Number(ids.whC),
         businessDate: DAY,
         occurredAt: AT,
-        lines: [{ itemId: Number(ids.itemA), lotId: Number(lot), requestedQty: 1, uomId: Number(ids.uom), fromLocationId: Number(ids.locA), toLocationId: Number(ids.locC) }],
+        lines: [{ itemId: Number(ids.itemA), lotId: Number(lot), requestedQty: whole.toNumber(), uomId: Number(ids.uom), fromLocationId: Number(ids.locA), toLocationId: Number(ids.locC) }],
       })
       .expect(201);
     const transferId = BigInt(response.body.stockTransfer.stockTransferId);

@@ -6,6 +6,7 @@ import { findInspectionPlanVersion } from '../../core/quality/inspection-plan-ve
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordInspectionRequestEvent } from './inspection-request-event';
+import { isBundleIqcTarget } from './inspection-request-lots';
 
 type Db = Prisma.TransactionClient;
 export interface InspectionPlanUpdateView {
@@ -45,14 +46,16 @@ export class InspectionRequestPlanService {
     const request = await db.inspection_request.findUnique({ where: { inspection_request_id: id }, include: {
       inspection_plan_version: { select: { plan_version: true } },
       inbound_lot: { select: { plant: { select: { timezone_code: true } } } },
+      // 도착 검사는 받는 공장의 오늘이다.
+      stock_transfer: { select: { warehouse_stock_transfer_to_warehouse_idTowarehouse: { select: { plant: { select: { timezone_code: true } } } } } },
     } });
     if (request === null) throw new NotFoundException('없는 검사 의뢰입니다.');
     const view: InspectionPlanUpdateView = { versionNo: request.version_no,
       currentVersionId: request.inspection_plan_version_id === null ? null : Number(request.inspection_plan_version_id),
       currentPlanVersion: request.inspection_plan_version?.plan_version ?? null,
       latestVersionId: null, latestPlanVersion: null, available: false, blockedReason: null };
-    if (request.inspection_type_code !== 'IQC' || request.target_type_code !== 'INBOUND_LOT' || !['REQUESTED', 'IN_PROGRESS'].includes(request.status_code)) return { ...view, blockedReason: '입하 자재의 검사 대기 건만 기준을 변경할 수 있습니다.' };
-    const latestId = await findInspectionPlanVersion(db, 'IQC', Number(request.item_id), localDate(new Date(), request.inbound_lot?.plant.timezone_code ?? 'Asia/Ho_Chi_Minh'));
+    if (request.inspection_type_code !== 'IQC' || !isBundleIqcTarget(request.target_type_code) || !['REQUESTED', 'IN_PROGRESS'].includes(request.status_code)) return { ...view, blockedReason: '입하 자재의 검사 대기 건만 기준을 변경할 수 있습니다.' };
+    const latestId = await findInspectionPlanVersion(db, 'IQC', Number(request.item_id), localDate(new Date(), (request.inbound_lot ?? request.stock_transfer?.warehouse_stock_transfer_to_warehouse_idTowarehouse)?.plant.timezone_code ?? 'Asia/Ho_Chi_Minh'));
     if (latestId === null) return { ...view, blockedReason: '오늘 유효한 확정 검사 기준이 하나로 정해져 있지 않습니다.' };
     const latest = await db.inspection_plan_version.findUniqueOrThrow({ where: { inspection_plan_version_id: latestId }, select: { plan_version: true } });
     view.latestVersionId = Number(latestId); view.latestPlanVersion = latest.plan_version;
