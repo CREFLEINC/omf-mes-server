@@ -33,6 +33,7 @@ import {
   lotHoldEventRowsQuery,
   lotHoldEventView,
 } from './lot-hold-event-query';
+import { LotHoldCancelService } from './lot-hold-cancel.service';
 import { LotHoldListQuery, LotHoldQueryService } from './lot-hold-query.service';
 import { LotHoldCreate, LotHoldRelease } from './lot-hold-rules';
 import { LotHoldView } from './lot-hold-view';
@@ -72,6 +73,7 @@ export class LotHoldController {
   constructor(
     private readonly lotHolds: LotHoldQueryService,
     private readonly writes: LotHoldWriteService,
+    private readonly cancels: LotHoldCancelService,
     private readonly idempotency: IdempotencyService,
     private readonly prisma: PrismaService,
   ) {}
@@ -137,6 +139,20 @@ export class LotHoldController {
     const appUserId = userOf(request);
     return runVersioned<LotHoldView, 'view'>(this.idempotency, request, response, 'view', (version) =>
       this.writes.release(lotHoldId, version, body, appUserId), FAMILY_CONFLICT_CODE);
+  }
+
+  /** 잘못 건 보류의 등록 취소(사용자 결정 2026-12-25) — 창고 PDA 에서, 건 작업자 본인만. */
+  @Post('lot-holds/:lotHoldId\\:cancel')
+  @Contract('POST /quality/lot-holds/{lotHoldId}:cancel')
+  @HttpCode(HttpStatus.OK)
+  cancel(@Req() request: Request, @Param('lotHoldId', ParseIntPipe) lotHoldId: number): Promise<LotHoldView> {
+    const workerId = currentTerminal(request) === undefined ? undefined : currentTerminalQualityWorkerId(request);
+    if (workerId === undefined) {
+      throw new ContractException(HttpStatus.FORBIDDEN, [
+        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '보류 등록 취소는 PDA 에서만 할 수 있습니다.' },
+      ]);
+    }
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(lotHoldId, workerId));
   }
 
   /**

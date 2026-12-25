@@ -73,6 +73,7 @@ import { OqcLotResultService } from './inspection/oqc-lot-result.service';
 import { InspectionMeasurementService } from './inspection/inspection-measurement.service';
 import { InspectionSummaryController } from './inspection/inspection-summary.controller';
 import { InspectionSummaryService } from './inspection/inspection-summary.service';
+import { LotHoldCancelService } from './lot-hold/lot-hold-cancel.service';
 import { LotHoldController } from './lot-hold/lot-hold.controller';
 import { LotHoldQueryService } from './lot-hold/lot-hold-query.service';
 import { LotHoldWriteService } from './lot-hold/lot-hold-write.service';
@@ -178,6 +179,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     DefectDistributionService,
     LotStatusService,
     LotStatusTransitionService,
+    LotHoldCancelService,
     LotHoldQueryService,
     LotHoldWriteService,
     NonconformanceQueryService,

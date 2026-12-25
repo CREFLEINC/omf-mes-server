@@ -24,8 +24,11 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
   let prisma: PrismaService;
   let pda: string;
   let pdaWithoutWarehouse: string;
+  let otherPlantPda: string;
   let worker: { worker_id: bigint; worker_no: string; worker_name: string };
-  const lot: Record<'mine' | 'second' | 'otherWarehouse' | 'inTransit', number> = { mine: 0, second: 0, otherWarehouse: 0, inTransit: 0 };
+  let coworker: { worker_id: bigint; worker_no: string };
+  let accountId: bigint;
+  const lot = { mine: 0, second: 0, otherWarehouse: 0, inTransit: 0, awaitingIqc: 0, twice: 0, byAccount: 0, judged: 0 };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -94,6 +97,111 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
     expect(await prisma.lot_hold.count({ where: { lot_id: BigInt(lot.second) } })).toBe(0);
   });
 
+  describe('등록 취소', () => {
+    it('건 작업자가 취소하면 LOT 이 정상으로 돌아가고 열린 보류가 남지 않는다', async () => {
+      const holdId = await openHoldOf(lot.mine);
+      const response = await cancel(holdId).expect(200);
+
+      expect(response.body).toMatchObject({
+        lotHoldId: holdId, releaseReasonCode: 'REGISTRATION_CANCELLED', heldWorkerNo: worker.worker_no, releasedWorkerName: worker.worker_name,
+      });
+      expect(response.body).toHaveProperty('releasedAt');
+      const validate = contractOf('quality-03품질.json', '/quality/lot-holds/{lotHoldId}:cancel', 'post', 200);
+      expect(validate(response.body) ? [] : validate.errors).toEqual([]);
+      expect(await statusOf(lot.mine)).toBe('NORMAL');
+      // 피킹은 열린 보류가 있는 LOT 만 막는다.
+      expect(await prisma.lot_hold.count({ where: { lot_id: BigInt(lot.mine), released_at: null } })).toBe(0);
+      expect(await prisma.lot_status_event.findFirstOrThrow({ where: { lot_id: BigInt(lot.mine) }, orderBy: { lot_status_event_id: 'desc' } })).toMatchObject({
+        previous_status_code: 'INSPECTION_PENDING', new_status_code: 'NORMAL', transition_code: 'C37', changed_worker_id: worker.worker_id,
+      });
+      expect(await prisma.lot_hold.findUniqueOrThrow({ where: { lot_hold_id: BigInt(holdId) } })).toMatchObject({
+        released_worker_id: worker.worker_id, released_by: null, release_target_lot_status_code: 'NORMAL',
+      });
+    });
+
+    it('이미 취소한 보류는 다시 취소하지 못한다', async () => {
+      const closed = await prisma.lot_hold.findFirstOrThrow({ where: { lot_id: BigInt(lot.mine) } });
+      const refused = await cancel(Number(closed.lot_hold_id)).expect(400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: '이미 해제된 보류입니다.' })]);
+    });
+
+    it('수입검사 대기 LOT 에 건 보류를 취소하면 검사 대기 그대로다', async () => {
+      await hold(pda, lot.awaitingIqc).expect(201);
+      await cancel(await openHoldOf(lot.awaitingIqc)).expect(200);
+
+      expect(await statusOf(lot.awaitingIqc)).toBe('INSPECTION_PENDING');
+      const closed = await prisma.lot_hold.findFirstOrThrow({ where: { lot_id: BigInt(lot.awaitingIqc) } });
+      expect(closed).toMatchObject({ release_reason_code: 'REGISTRATION_CANCELLED', release_target_lot_status_code: null });
+      expect(closed.released_at).not.toBeNull();
+    });
+
+    it('다른 열린 보류가 남아 있으면 내 보류만 닫힌다', async () => {
+      await hold(pda, lot.twice).expect(201);
+      const mine = await openHoldOf(lot.twice);
+      const theirs = await prisma.lot_hold.create({
+        data: { lot_id: BigInt(lot.twice), reason_code: 'OTHER', status_code: 'HELD', hold_qty: 3, uom_id: (await prisma.uom.findFirstOrThrow()).uom_id, held_by: accountId, held_at: new Date() },
+      });
+      await cancel(mine).expect(200);
+
+      expect(await statusOf(lot.twice)).toBe('INSPECTION_PENDING');
+      expect(await prisma.lot_hold.findMany({ where: { lot_id: BigInt(lot.twice), released_at: null }, select: { lot_hold_id: true } }))
+        .toEqual([{ lot_hold_id: theirs.lot_hold_id }]);
+    });
+
+    it('다른 작업자는 취소하지 못한다', async () => {
+      await hold(pda, lot.second).expect(201);
+      const holdId = await openHoldOf(lot.second);
+      const refused = await cancel(holdId, coworker.worker_no).expect(400);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: '보류를 건 작업자만 취소할 수 있습니다.' })]);
+      expect(await statusOf(lot.second)).toBe('INSPECTION_PENDING');
+      expect(await openHoldOf(lot.second)).toBe(holdId);
+    });
+
+    it('관리웹에서 건 보류는 PDA 에서 취소하지 못한다', async () => {
+      const byAccount = await prisma.lot_hold.create({
+        data: { lot_id: BigInt(lot.byAccount), reason_code: 'OTHER', status_code: 'HELD', held_by: accountId, held_at: new Date(), target_lot_status_code: 'INSPECTION_PENDING' },
+      });
+      const refused = await cancel(Number(byAccount.lot_hold_id)).expect(400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '보류를 건 작업자만 취소할 수 있습니다.' })]);
+    });
+
+    it('보류한 뒤 LOT 상태가 바뀌면 취소하지 못한다', async () => {
+      await hold(pda, lot.judged).expect(201);
+      const holdId = await openHoldOf(lot.judged);
+      // 보류가 걸린 채로 수입검사가 불합격을 확정했다.
+      await prisma.lot.update({ where: { lot_id: BigInt(lot.judged) }, data: { status_code: 'DEFECTIVE' } });
+      await prisma.lot_status_event.create({
+        data: { lot_id: BigInt(lot.judged), previous_status_code: 'INSPECTION_PENDING', new_status_code: 'DEFECTIVE', transition_code: 'C6', changed_by: accountId, changed_at: new Date() },
+      });
+      const refused = await cancel(holdId).expect(400);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'STATE_LOCKED', message: '보류한 뒤 LOT 상태가 바뀌어 취소할 수 없습니다. 품질 담당자에게 알리세요.' })]);
+      expect(await statusOf(lot.judged)).toBe('DEFECTIVE');
+      expect(await openHoldOf(lot.judged)).toBe(holdId);
+    });
+
+    it('다른 공장의 PDA 는 401 이다', async () => {
+      await request(app.getHttpServer())
+        .post(`/api/quality/lot-holds/${await openHoldOf(lot.second)}:cancel`)
+        .set('Authorization', `Bearer ${otherPlantPda}`).set('X-Worker-No', worker.worker_no).set('Idempotency-Key', randomUUID())
+        .expect(401);
+    });
+
+    function cancel(lotHoldId: number, workerNo = worker.worker_no): request.Test {
+      return request(app.getHttpServer())
+        .post(`/api/quality/lot-holds/${lotHoldId}:cancel`)
+        .set('Authorization', `Bearer ${pda}`)
+        .set('X-Worker-No', workerNo)
+        .set('Idempotency-Key', randomUUID());
+    }
+
+    async function openHoldOf(lotId: number): Promise<number> {
+      const open = await prisma.lot_hold.findFirstOrThrow({ where: { lot_id: BigInt(lotId), released_at: null, held_worker_id: { not: null } } });
+      return Number(open.lot_hold_id);
+    }
+  });
+
   function hold(token: string, lotId: number, extra: Record<string, unknown> = {}): request.Test {
     return request(app.getHttpServer())
       .post('/api/quality/lot-holds')
@@ -125,9 +233,9 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
     const unit = await prisma.business_unit.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: 'PDA 보류 사업부' },
     });
-    const plant = await prisma.plant.create({
-      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P`, plant_name: 'PDA 보류 공장', timezone_code: 'Asia/Ho_Chi_Minh' },
-    });
+    const [plant, otherPlant] = await Promise.all(['P', 'Q'].map((code) => prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-${code}`, plant_name: `PDA 보류 공장 ${code}`, timezone_code: 'Asia/Ho_Chi_Minh' },
+    })));
     const [mine, other] = await Promise.all(['A', 'B'].map(async (code) => {
       const warehouse = await prisma.warehouse.create({
         data: {
@@ -144,11 +252,11 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
     const item = await prisma.item.create({
       data: { item_code: `${PREFIX}-ITEM`, item_name: 'PDA 보류 자재', item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true, negative_stock_allowed: false },
     });
-    const stock = async (key: keyof typeof lot, at: typeof mine, inventoryStatusCode = 'AVAILABLE'): Promise<void> => {
+    const stock = async (key: keyof typeof lot, at: typeof mine, inventoryStatusCode = 'AVAILABLE', statusCode = 'NORMAL'): Promise<void> => {
       const created = await prisma.lot.create({
         data: {
           lot_no: `${PREFIX}-${key}`, item_id: item.item_id, lot_type_code: 'MATERIAL', plant_id: plant.plant_id,
-          initial_qty: 10, uom_id: uom.uom_id, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1, status_code: 'NORMAL',
+          initial_qty: 10, uom_id: uom.uom_id, source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1, status_code: statusCode,
         },
       });
       lot[key] = Number(created.lot_id);
@@ -165,11 +273,18 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
     await stock('otherWarehouse', other);
     // 다른 창고가 보내 아직 받지 않은 재고 — 도착 창고(내 창고)에 이동 중으로 서 있다.
     await stock('inTransit', mine, 'IN_TRANSIT');
-    worker = await prisma.worker.create({
-      data: { worker_no: `${PREFIX}-W`, worker_name: 'PDA 보류 작업자', business_unit_id: unit.business_unit_id, plant_id: plant.plant_id, status_code: 'EMPLOYED' },
-    });
+    // 입고는 됐지만 수입검사를 아직 안 한 자재.
+    await stock('awaitingIqc', mine, 'AVAILABLE', 'INSPECTION_PENDING');
+    await stock('twice', mine);
+    await stock('byAccount', mine, 'AVAILABLE', 'INSPECTION_PENDING');
+    await stock('judged', mine);
+    [worker, coworker] = await Promise.all(['W', 'W2'].map((code) => prisma.worker.create({
+      data: { worker_no: `${PREFIX}-${code}`, worker_name: `PDA 보류 작업자 ${code}`, business_unit_id: unit.business_unit_id, plant_id: plant.plant_id, status_code: 'EMPLOYED' },
+    })));
+    accountId = (await prisma.app_user.create({ data: { login_id: `${PREFIX}-qa`, user_name: 'PDA 보류 품질 담당자', status_code: 'EMPLOYED' } })).app_user_id;
     pda = await terminalToken('PDA1', plant.plant_id, mine.warehouseId);
     pdaWithoutWarehouse = await terminalToken('PDA2', plant.plant_id, null);
+    otherPlantPda = await terminalToken('PDA3', otherPlant.plant_id, other.warehouseId);
   }
 
   async function terminalToken(code: string, plantId: bigint, warehouseId: bigint | null): Promise<string> {
