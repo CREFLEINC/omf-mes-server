@@ -56,7 +56,17 @@ export interface PostTransferIssueInput {
   businessDate: string;
   /** 반출 스캔 시각(C-1). */
   occurredAt: Date;
+  /** 공장간 반송(`INTERPLANT_RETURN`)인가 — 도착 검사에서 불합격한 자재를 보낸 공장의 불량창고로 돌려보낸다. */
+  interPlantReturn?: boolean;
 }
+
+/**
+ * 공장간 반송은 반출도 도착도 ERP 재고이동으로 보내지 않는다(사용자 결정 2026-12-25) — ERP 에 어떻게 올릴지는 ERP 담당자와
+ * 상의한 뒤 정한다. ⭐ 그때 고칠 자리는 여기 하나다(`true` 로 바꾸면 도착한 양이 다른 공장간 이동처럼 하루 합산으로 나간다).
+ */
+const RETURN_GOES_TO_ERP: boolean = false;
+/** 돌아온 자재가 불량창고에 서는 모양 — 불량으로 입고한 재고와 같다(`receipt-gate.ts`). */
+const RETURNED = { qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD' } as const;
 
 /** 조직 축은 **끝점 창고마다 따로** 푼다 — 두 창고의 법인·사업장·공장이 갈릴 수 있다. */
 type OrgAxis = Omit<BalanceLockKey, 'locationId' | 'itemId' | 'lotKey'>;
@@ -137,7 +147,7 @@ export async function postTransferIssue(
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   await assertDefectiveStockStaysWithin(tx, input.toWarehouseId, [...picked.values()]);
 
-  const daily = await movesDaily(tx, input);
+  const daily = (!input.interPlantReturn || RETURN_GOES_TO_ERP) && (await movesDaily(tx, input));
   if (daily) await tx.stock_transfer.update({ where: { stock_transfer_id: input.stockTransferId }, data: { erp_move_daily: true } });
   const posted = await posting.post(tx, {
     businessDate: input.businessDate,
@@ -152,7 +162,7 @@ export async function postTransferIssue(
     sourceDocumentId: Number(input.stockTransferId),
     // ⭐ 헤더값이 아니라 «결정적» 키다. 도착은 `:ARRIVE` 라 같은 영업일에도 안 부딪힌다.
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ISSUE`,
-    ...(daily ? { erpMove: false } : {}),
+    ...(daily || input.interPlantReturn ? { erpMove: false } : {}),
     createdBy: appUserId,
     lines: lines.map((line, index) => {
       // ⚠ 품질·소유 축은 계약이 안 싣는 칸이라 «잠근 잔액 행»에서 되읽는다(문의 031).
@@ -273,6 +283,8 @@ export interface PostTransferArriveInput {
   lines: TransferArriveLineInput[]; businessDate: string; occurredAt: Date;
   /** 받은 양만 ERP 로 보내는 이동인가(`stock_transfer.erp_move_daily`) — 아니면 반출 때 이미 보냈다. */
   erpMoveDaily: boolean;
+  /** 공장간 반송의 도착인가 — 불량 · 보류 재고로 세우고 ERP 로 보내지 않는다(`RETURN_GOES_TO_ERP`). */
+  interPlantReturn?: boolean;
 }
 
 /** 잠금 키 7칸 + 잔액 유일 인덱스가 갖는 나머지 4칸. */
@@ -335,7 +347,7 @@ export async function postTransferArrive(
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
     sourceDocumentId: Number(input.stockTransferId),
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ARRIVE`,
-    ...(input.erpMoveDaily ? { erpMove: true } : {}),
+    ...(input.erpMoveDaily ? { erpMove: true } : input.interPlantReturn ? { erpMove: false } : {}),
     createdBy: appUserId,
     lines: lines.map(({ origin, ...line }) => ({
       itemId: Number(line.itemId), lotId: Number(line.lotId),
@@ -348,8 +360,12 @@ export async function postTransferArrive(
       to: {
         warehouseId: Number(origin.warehouseId), locationId: Number(line.toLocationId),
         // ⛔ 품질 상태는 손대지 않는다 — 이동은 판정이 아니다(적치·출고 선례).
-        qualityStatusCode: origin.qualityStatusCode,
-        inventoryStatusCode: origin.restoredInventoryStatusCode,
+        // ⭐ 반송만 다르다 — 받는 공장 일반 창고에 「정상」 잔액으로 있던 불합격 자재가 보낸 공장 불량창고에는 불량 재고로 서야 한다
+        //    (판정은 받는 공장의 도착 검사가 이미 했다). 그대로 옮기면 불량창고에 쓸 수 있는 재고가 선다.
+        ...(input.interPlantReturn ? RETURNED : {
+          qualityStatusCode: origin.qualityStatusCode,
+          inventoryStatusCode: origin.restoredInventoryStatusCode,
+        }),
       },
       ownershipTypeCode: origin.ownershipTypeCode,
       ...(origin.ownerPartnerId === null ? {} : { ownerPartnerId: Number(origin.ownerPartnerId) }),
