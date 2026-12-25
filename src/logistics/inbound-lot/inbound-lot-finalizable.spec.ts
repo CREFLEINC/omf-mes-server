@@ -4,7 +4,7 @@ import { ContractException } from '../../common/errors';
 import { InboundLotFinalizeInput, LotFinalizeFacts, assertInboundLotMutable, finalizeStateOf } from './inbound-lot-finalizable';
 
 const lot = (lotNo: string, facts: Partial<LotFinalizeFacts> = {}): LotFinalizeFacts => ({
-  lotNo, statusCode: 'NORMAL', posted: false, cancelPending: false, inDisposition: false, returned: false, pendingOut: false, ...facts,
+  lotNo, statusCode: 'NORMAL', posted: false, cancelPending: false, inDisposition: false, returned: false, pendingOut: false, defectStock: false, ...facts,
 });
 const input = (lots: LotFinalizeFacts[], overrides: Partial<InboundLotFinalizeInput> = {}): InboundLotFinalizeInput => ({
   statusCode: 'RECEIVED', erpSendModeCode: 'ON_FINALIZE', iqcOpen: false, lots, ...overrides,
@@ -32,6 +32,12 @@ describe('finalizeStateOf — 「마감 승인 대기」 판정(R-24)', () => {
     ]));
     expect(state).toMatchObject({ finalizable: false, blockers: [{ code: 'DISPOSITION_IN_PROGRESS', lotNos: ['ML-2', 'ML-3'] }] });
     expect(state.progress).toEqual({ received: 3, inIqc: 0, inDisposition: 2, disposed: 0, returned: 0 });
+  });
+
+  it('불량창고에 재고가 남은 LOT 은 입고됐어도 NOT_RECEIVED 로 막힌다 — 재등록으로 일반 창고에 넣은 뒤에 끝난다', () => {
+    const state = finalizeStateOf(input([lot('ML-1', { posted: true }), lot('ML-2', { posted: true, defectStock: true })]));
+    expect(state).toMatchObject({ finalizable: false, blockers: [{ code: 'NOT_RECEIVED', lotNos: ['ML-2'] }] });
+    expect(finalizeStateOf(input([lot('ML-1', { posted: true }), lot('ML-2', { posted: true })])).finalizable).toBe(true);
   });
 
   it('US8-2 IQC 기록 중이면 IQC_IN_PROGRESS(검사 대기 LOT) — 그 LOT 은 NOT_RECEIVED 로 세지 않는다', () => {

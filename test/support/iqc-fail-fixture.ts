@@ -4,6 +4,9 @@ import request from 'supertest';
 
 import { SESSION_COOKIE } from '../../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../../src/auth/session-resolver.service';
+import { goodsReceiptBuilder } from '../../src/integration/erp/send/goods-receipt.send';
+import { matMoveBuilder } from '../../src/integration/erp/send/mat-move.send';
+import { otherIssueBuilder } from '../../src/integration/erp/send/other-issue.send';
 import { PERMISSIONS } from '../../src/common/permissions/permissions';
 import { localDate } from '../../src/planning/production-plan/plan-window';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -108,13 +111,14 @@ export class IqcFailFixture {
   async closedInbound(lotCount: number): Promise<Omit<RejectedInbound, 'nonconformanceId'>> {
     const { prisma, prefix, ids } = this;
     this.seq += 1;
-    const supplierId = (await prisma.partner.create({ data: { partner_code: `${prefix}-S${String(this.seq)}`, partner_name: `${prefix} 공급사 ${String(this.seq)}` } })).partner_id;
+    const supplierId = (await prisma.partner.create({ data: { partner_code: `${prefix}-S${String(this.seq)}`, partner_name: `${prefix} 공급사 ${String(this.seq)}`, erp_partner_code: `E${String(this.seq)}` } })).partner_id;
     const order = await prisma.purchase_order.create({
       data: { purchase_order_no: `${prefix}-PO-${String(this.seq)}`, erp_purchase_order_no: `${prefix}-ERP-${String(this.seq)}`, supplier_id: supplierId,
-        business_unit_id: ids.unit, plant_id: ids.plant, order_date: new Date('2026-11-01T00:00:00.000Z'), status_code: 'CONFIRMED' },
+        business_unit_id: ids.unit, plant_id: ids.plant, order_date: new Date('2026-11-01T00:00:00.000Z'), status_code: 'CONFIRMED',
+        erp_purchase_group_code: 'P01', erp_io_type_code: 'DGR' },
     });
     const line = await prisma.purchase_order_line.create({
-      data: { purchase_order_id: order.purchase_order_id, line_no: 1, item_id: ids.item, uom_id: ids.ea, ordered_qty: lotCount * 10, tolerance_over_qty: 0 },
+      data: { purchase_order_id: order.purchase_order_id, line_no: 1, item_id: ids.item, uom_id: ids.ea, ordered_qty: lotCount * 10, tolerance_over_qty: 0, erp_storage_location_code: 'S240' },
     });
     const { inboundLot, lots } = await issueAndReceive(this.inbound, { plantId: Number(ids.plant), supplierId: Number(supplierId), itemId: Number(ids.item), lotQty: 10, lotCount });
     const closed = await closeInboundLotFixture(this.inbound, inboundLot.inboundLotId);
@@ -183,13 +187,38 @@ export class IqcFailFixture {
     }, lines, status);
   }
 
-  /** 재고 재등록 — 불량창고 재고를 일반 창고로. 보류는 고르지 않는다(특채·재작업). */
-  async reinstate(lotId: number, dispositionDecisionId: number, qty: number, status = 201): Promise<request.Response> {
+  /** 재고 재등록 — 불량창고 재고를 일반 창고로. 정상 처분이면 `releaseReasonCode` 를 줘 열린 보류를 닫는다(특채·재작업은 고르지 않는다). */
+  async reinstate(lotId: number, dispositionDecisionId: number, qty: number, status = 201, releaseReasonCode?: string): Promise<request.Response> {
     const lot = await this.prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } });
+    const hold = releaseReasonCode === undefined ? null : await this.prisma.lot_hold.findFirstOrThrow({ where: { lot_id: BigInt(lotId), released_at: null } });
     return this.session(this.http.post('/api/logistics/stock-reinstatements')).send({
       dispositionDecisionId, lot: { lotId, versionNo: lot.version_no }, toWarehouseId: Number(this.ids.normal), toLocationId: Number(this.ids.normalLocation),
-      qty, uomId: Number(this.ids.ea), businessDate: this.day, occurredAt: this.at,
+      // 보류를 닫는 시각이 보류를 건 시각보다 앞서면 안 된다(`ck_lot_hold_release`) — 지금 시각을 쓴다.
+      qty, uomId: Number(this.ids.ea), businessDate: this.day, occurredAt: new Date().toISOString(),
+      ...(hold === null ? {} : { lotHoldId: Number(hold.lot_hold_id), releaseReasonCode }),
     }).expect(status);
+  }
+
+  /** 지금까지 쌓인 ERP 송신 묶음의 끝 — `erpRowsSince` 의 기준이다. */
+  async erpMark(): Promise<bigint> {
+    return (await this.prisma.integration_message.aggregate({ _max: { integration_message_id: true } }))._max.integration_message_id ?? 0n;
+  }
+
+  /** 기준 뒤에 쌓인 송신 묶음을 실제 바꾸개로 행으로 만든다 — [수불유형(구매입고는 'GR'), 수량]. 보낼 행이 없는 묶음은 안 나온다. */
+  async erpRowsSince(mark: bigint): Promise<[string, number][]> {
+    const builders = [goodsReceiptBuilder(this.prisma), otherIssueBuilder(this.prisma), matMoveBuilder(this.prisma)];
+    const messages = await this.prisma.integration_message.findMany({ where: { integration_message_id: { gt: mark } }, orderBy: { integration_message_id: 'asc' } });
+    const rows: [string, number][] = [];
+    for (const message of messages) {
+      const builder = builders.find((candidate) => candidate.interfaceCode === message.interface_code);
+      if (builder === undefined) continue;
+      const drafts = await builder.build({
+        id: message.integration_message_id, interfaceCode: message.interface_code, targetTypeCode: message.target_type_code ?? '',
+        targetId: message.target_id ?? 0n, payload: message.payload as never,
+      });
+      for (const { values } of drafts) rows.push([String(values.ERP_MOV_TYPE ?? 'GR'), Number(values.GR_QTY ?? values.ISSUE_QTY ?? values.MOVE_QTY)]);
+    }
+    return rows;
   }
 
   async inboundLotDetail(inboundLotId: number): Promise<Body> {

@@ -27,6 +27,8 @@ export interface LotFinalizeFacts {
   returned: boolean;
   /** 폐기·반품 처분을 받았는데 재고가 아직 남았다 — 폐기 출고·반품 출고를 기다린다. */
   pendingOut: boolean;
+  /** 불량창고에 재고가 남았다 — 살릴 자재(정상 처분 · 특채 · 재작업)면 재등록으로 일반 창고에 넣어야 구매입고로 간다. */
+  defectStock: boolean;
 }
 
 export interface InboundLotFinalizeInput {
@@ -68,7 +70,8 @@ const ORDER: readonly FinalizeBlockerCode[] = ['IQC_IN_PROGRESS', 'DISPOSITION_I
  *    불량창고에 넣은 LOT 은 `posted` 라, 막지 않으면 물건이 창고에 남은 채 최종 마감된다.
  */
 function finished(lot: LotFinalizeFacts): boolean {
-  return (lot.posted && !lot.cancelPending) || lot.statusCode === SCRAPPED || lot.returned;
+  // ⭐ 불량창고에 남은 재고는 입고로 치지 않는다 — 그대로 마감하면 살아난 자재가 구매입고에서 빠진다(구매입고는 일반 창고에 들어온 양이다).
+  return (lot.posted && !lot.cancelPending && !lot.defectStock) || lot.statusCode === SCRAPPED || lot.returned;
 }
 
 /** 처분이 아직 안 끝났나 — 부적합이 열려 있거나, 폐기·반품 처분의 재고가 남았다. */
@@ -120,6 +123,7 @@ interface LotRow {
   in_disposition: boolean;
   return_decided: boolean;
   on_hand: boolean;
+  defect_stock: boolean;
 }
 
 /** 입하 LOT 마다 판정 — 자재 관리 LOT 재료를 한 문장으로 모아 읽는다(목록 N+1 없음). */
@@ -143,7 +147,10 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
              EXISTS (SELECT 1 FROM quality.nonconformance_lot nl
                        JOIN quality.disposition_decision d ON d.nonconformance_id = nl.nonconformance_id
                       WHERE nl.lot_id = l.lot_id AND d.disposition_type_code = 'RETURN') AS return_decided,
-             EXISTS (SELECT 1 FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0) AS on_hand
+             EXISTS (SELECT 1 FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0) AS on_hand,
+             EXISTS (SELECT 1 FROM inventory.inventory_balance b
+                       JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id AND w.is_defect
+                      WHERE b.lot_id = l.lot_id AND b.on_hand_qty > 0) AS defect_stock
         FROM trace.lot l
        WHERE l.inbound_lot_id IN (${Prisma.join(inboundLotIds)})
        ORDER BY l.lot_no`,
@@ -159,7 +166,7 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
     const lots = (lotsOf.get(head.inbound_lot_id) ?? []).map((row) => ({
       lotId: row.lot_id, lotNo: row.lot_no, statusCode: row.status_code, posted: row.posted, cancelPending: row.cancel_pending,
       inDisposition: row.in_disposition, returned: row.return_decided && !row.on_hand,
-      pendingOut: (row.return_decided || row.status_code === SCRAPPED) && row.on_hand,
+      pendingOut: (row.return_decided || row.status_code === SCRAPPED) && row.on_hand, defectStock: row.defect_stock,
     }));
     const state = finalizeStateOf({
       statusCode: head.status_code, erpSendModeCode: head.erp_send_mode_code, iqcOpen: iqcOpen.has(head.inbound_lot_id), lots,

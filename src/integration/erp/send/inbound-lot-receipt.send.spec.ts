@@ -54,7 +54,10 @@ function build(allocations: Allocation[], receipts: number[], inboundLot: Partia
         },
       }),
     },
-    goods_receipt_line: { findMany: async () => receipts.map((qty) => ({ receipt_qty: d(qty), uom_id: receiptUomId })) },
+    goods_receipt_line: {
+      findMany: async () => receipts.map((qty) => ({ receipt_qty: d(qty), uom_id: receiptUomId, goods_receipt: { warehouse: { is_defect: false } } })),
+    },
+    stock_transfer_line: { findMany: async () => [] },
   } as unknown as PrismaService;
   return inboundLotReceiptRows(prisma, new CustomsClearances(prisma, null), 7n);
 }
