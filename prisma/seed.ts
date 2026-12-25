@@ -1205,6 +1205,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'REWORK_SPLIT', codeName: '재작업 불량 분리', order: 90 },
       // 피킹 확인 때 떼어 낸 소포장 LOT — source_id 는 그 소포장을 집은 피킹 라인이다(사용자 결정 2026-12-21 · 마이그 20261221160000).
       { code: 'PICKING_SPLIT', codeName: '피킹 소포장', order: 100 },
+      // 생산 창고 OQC 합격 판정이 뺀 불량 LOT — source_id 는 판정(inspection_result)이다(사용자 결정 2026-12-25 · 마이그 20261225130000).
+      { code: 'OQC_REMOVAL_SPLIT', codeName: 'OQC 불량 분리', order: 110 },
     ],
   },
   {
