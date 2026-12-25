@@ -6,6 +6,7 @@ import { MESSAGE_STATUS } from '../../message/integration-message.service';
 import { OutboundMessage } from '../outbound-builder';
 import { WAITS_FOR_LINKED_ORDER } from '../linked-order-wait';
 import { RelayValues } from '../outbound-rows';
+import { MOVE_DAY_TARGET } from '../move-day/move-day-close';
 import { DAY_DOCUMENT_TARGET } from './day-document';
 import { PlantDay } from './plant-days';
 
@@ -60,7 +61,7 @@ export async function dueSources(prisma: PrismaService, interfaceCodes: readonly
     SELECT im.integration_message_id AS id, im.interface_code, im.target_type_code, im.target_id, im.payload, ${MADE_AT} AS created_at, ${SOURCE_PLANT} AS plant_id
       FROM integration.integration_message im
      WHERE im.direction_code = ${OUTBOX_DIRECTION} AND im.status_code = ${MESSAGE_STATUS.PENDING} AND im.locked_by IS NULL
-       AND im.interface_code = ANY(${interfaceCodes}::varchar[]) AND im.target_type_code <> ${DAY_DOCUMENT_TARGET}
+       AND im.interface_code = ANY(${interfaceCodes}::varchar[]) AND im.target_type_code NOT IN (${DAY_DOCUMENT_TARGET}, ${MOVE_DAY_TARGET})
        AND ${MADE_AT} < ${latest} AND NOT ${WAITS_FOR_LINKED_ORDER}
        AND NOT EXISTS (SELECT 1 FROM integration.erp_day_document_line l WHERE l.source_message_id = im.integration_message_id)
        AND NOT EXISTS (SELECT 1 FROM integration.erp_outbound_row r WHERE r.integration_message_id = im.integration_message_id)

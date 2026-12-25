@@ -8,7 +8,6 @@ import { DAY_CLAIM_ORDER, dayClaimable } from './day/day-claim';
 import { DayCollector } from './day/day-collector';
 import { DAY_DOCUMENT_TARGET, dayDocumentRows } from './day/day-document';
 import { WAITS_FOR_LINKED_ORDER } from './linked-order-wait';
-import { WAITS_FOR_MOVE_DAY } from './move-day/move-day-wait';
 import { OutboundBuilder, OutboundMessage } from './outbound-builder';
 import { OutboundReplies } from './outbound-replies';
 import {
@@ -82,7 +81,7 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
     private readonly tables: readonly RcvTable[],
     /** 이 버전이 뜨기 전에 생겨 묶음이 빠진 것을 적재하고 그 건수를 돌려준다. 리스를 잡은 첫 회차에 한 번 부른다(`catchUpOnce`). */
     private readonly catchUp: () => Promise<number>,
-    /** 닫힌 날의 자재 ↔ 생산 이동을 하루 합산으로 묶고 만든 장 수를 돌려준다(`MoveDayCloser`). 보내기 전에 회차마다 부른다. */
+    /** 낱개 송신을 넣기 전 버전에서 받은 창고 이동을 하루 합산으로 묶고 만든 장 수를 돌려준다(`MoveDayCloser`). 보내기 전에 회차마다 부른다. */
     private readonly closeDays: (now: Date) => Promise<number> = async () => 0,
     /** 하루 묶음. 없으면 모두 낱개로 보낸다. */
     private readonly days?: Pick<DayCollector, 'interfaceCodes' | 'collect' | 'follow'>,
@@ -340,8 +339,6 @@ export class ErpSendRunner implements OnApplicationBootstrap, OnApplicationShutd
                     JOIN integration.integration_message p ON p.target_type_code = 'MOVE_DAY' AND p.target_id = e.erp_move_day_id
                    WHERE d.erp_move_day_id = im.target_id
                      AND p.status_code <> ${MESSAGE_STATUS.DONE} AND p.sent_at IS NULL))
-            -- 소모 · 감소(기타출고)는 그 창고 · 품목의 하루 합산 이동이 나간 뒤에 보낸다(move-day-wait.ts).
-            AND NOT ${WAITS_FOR_MOVE_DAY}
             AND ${dayClaimable(this.days?.interfaceCodes ?? [], now)}
             -- 취소를 상신했거나 승인됐지만 아직 실행하지 않은 출하는 보내지 않고 기다린다(피처 010 FR-024 · 송신 전 취소).
             AND NOT (im.target_type_code = 'SHIPMENT' AND EXISTS (

@@ -1,16 +1,17 @@
 import { Prisma } from '@prisma/client';
 
 import { MESSAGE_STATUS } from '../../message/integration-message.service';
+import { MOVE_DAY_TARGET } from '../move-day/move-day-close';
 import { DAY_DOCUMENT_TARGET } from './day-document';
 
 /**
  * 하루 묶음으로 보내는 인터페이스의 대기 메시지 가운데 실행기가 잡아도 되는 것(`im` 은 `erp-send.runner` 의 별칭).
- * - 묶음 자신. 이미 중계 행을 적은 낱개 — 묶기 전 방식으로 나간 것의 재처리와 그 취소다. 나머지 낱개는 묶는 쪽(`DayCollector`)이 가져간다.
+ * - 묶음 자신. 낱개를 묶기 전 버전에서 받은 창고 이동의 하루 합산(`MOVE_DAY`). 이미 중계 행을 적은 낱개 — 묶기 전 방식으로 나간 것의 재처리와 그 취소다. 나머지 낱개는 묶는 쪽(`DayCollector`)이 가져간다.
  * - 묶음은 만든 순서대로 나간다: 중계 DB 에 못 닿아 미룬 앞 묶음이 있으면 기다린다. 실패한 묶음은 뒤를 막지 않는다.
  * - 같은 전표의 앞 회차가 아직 안 나갔으면 기다린다 — 앞 회차 행을 취소하고 고친 합계를 내야 한다.
  */
 export function dayClaimable(interfaceCodes: readonly string[], now: Date): Prisma.Sql {
-  return Prisma.sql`(im.interface_code <> ALL(${interfaceCodes}::varchar[]) OR im.target_type_code = ${DAY_DOCUMENT_TARGET}
+  return Prisma.sql`(im.interface_code <> ALL(${interfaceCodes}::varchar[]) OR im.target_type_code IN (${DAY_DOCUMENT_TARGET}, ${MOVE_DAY_TARGET})
       OR EXISTS (SELECT 1 FROM integration.erp_outbound_row r WHERE r.integration_message_id = im.integration_message_id))
     AND NOT (im.target_type_code = ${DAY_DOCUMENT_TARGET} AND (
       EXISTS (SELECT 1 FROM integration.integration_message p

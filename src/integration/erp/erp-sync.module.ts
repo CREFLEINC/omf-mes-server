@@ -89,7 +89,7 @@ import { SyncState } from './sync-state';
       useFactory: (config: ConfigService, prisma: PrismaService, customs: CustomsLookup | null, outbox: OutboxService): ErpSendRunner => {
         const settings = erpSyncConfig(config);
         const closer = new MoveDayCloser(prisma, outbox);
-        const byDay = [productionReceiptBuilder(prisma), otherIssueBuilder(prisma)];
+        const byDay = [productionReceiptBuilder(prisma), matMoveBuilder(prisma), otherIssueBuilder(prisma)];
         // 연결 풀을 받기와 나눈다 — 한쪽의 긴 회차가 다른 쪽 연결을 붙들지 않게.
         return new ErpSendRunner(
           settings.sendEnabled,
@@ -100,7 +100,6 @@ import { SyncState } from './sync-state';
             ...byDay,
             goodsIssueBuilder(prisma),
             goodsReceiptBuilder(prisma, new CustomsClearances(prisma, customs)),
-            matMoveBuilder(prisma),
           ],
           RCV_TABLES,
           () => enqueueMissingInboundLotReceipts(prisma, outbox),
