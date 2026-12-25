@@ -33,14 +33,21 @@ export interface BuiltQuery {
   params: unknown[];
 }
 
-/** `fu` — 이 결정을 원천으로 하는 «전기된» 폐기·공급사 반품 출고 합(§0 #3 · R-3 ⓑ `POSTED` 만 센다). count 도 이 축으로 거른다. */
+/**
+ * `fu` — 이 결정을 원천으로 하는 «전기된» 폐기·공급사 반품 출고 합(§0 #3 · R-3 ⓑ `POSTED` 만 센다). count 도 이 축으로 거른다.
+ * 공장간 반송의 반품 처분은 출고가 아니라 반송 이동이 후속이다 — 보낸 공장에 «도착한» 수량을 더한다(사용자 결정 2026-12-25).
+ */
 const FROM_CORE = `
     FROM quality.disposition_decision d
     JOIN quality.nonconformance nc ON nc.nonconformance_id = d.nonconformance_id
     JOIN mdm.item i ON i.item_id = nc.item_id
     JOIN app.app_user u ON u.app_user_id = d.decided_by
     LEFT JOIN LATERAL (
-      SELECT coalesce(sum(gil.issue_qty), 0) AS posted_qty
+      SELECT coalesce(sum(gil.issue_qty), 0) + (
+               SELECT coalesce(sum(rtl.received_qty), 0)
+                 FROM logistics.stock_transfer rt
+                 JOIN logistics.stock_transfer_line rtl ON rtl.stock_transfer_id = rt.stock_transfer_id
+                WHERE rt.return_decision_id = d.disposition_decision_id) AS posted_qty
         FROM logistics.goods_issue gi
         JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
        WHERE gi.source_document_type_code = 'DISPOSITION_DECISION'
@@ -63,6 +70,17 @@ const CONCESSION_DEFECT_STOCK = `EXISTS (
 const DEFECT_STOCK_TO_REINSTATE = `(
       (d.disposition_type_code = 'CONCESSION' AND ${CONCESSION_DEFECT_STOCK})
       OR (d.disposition_type_code = 'REWORK' AND ${reworkDefectStockSql('d')}))`;
+
+/**
+ * 반품 처분을 무엇으로 내보내는가 — 다른 공장에서 받아 도착 검사에서 불합격한 자재는 공장간 반송, 그 밖은 공급사 반품 출고.
+ * 보낸 공장에 돌아온 불량(`return_stock_transfer_id`)은 검사 의뢰를 물려받았을 뿐 공급사로 반품한다. 반품이 아니면 NULL.
+ */
+const RETURN_METHOD = `(CASE WHEN d.disposition_type_code = 'RETURN' THEN
+      CASE WHEN nc.return_stock_transfer_id IS NULL AND EXISTS (
+             SELECT 1 FROM quality.inspection_request mir
+              WHERE mir.inspection_request_id = nc.inspection_request_id AND mir.target_type_code = 'TRANSFER_ARRIVAL')
+           THEN 'INTERPLANT_RETURN' ELSE 'SUPPLIER_RETURN' END
+    END)`;
 
 // `derived` — 선별 판정이면 옮긴 LOT 의 새 부적합(선별은 부적합마다 한 번 · omf-all-around#352 종결 안내의 이동 단추).
 // `lotinfo` — 하나일 때만 값(§1-4-1). 응답 전용(WHERE 가 안 본다) — count 는 `FROM_CORE` 만 쓴다(Nit-3).
@@ -88,6 +106,7 @@ const SELECT_COLUMNS = `
       nc.nonconformance_no, nc.item_id, i.item_code, i.item_name, u.user_name AS decided_by_name,
       lotinfo.lot_id, lotinfo.lot_no, fu.posted_qty, derived.new_nonconformance_id, derived.new_nonconformance_no,
       ${DEFECT_STOCK_TO_REINSTATE} AS defect_stock_to_reinstate,
+      ${RETURN_METHOD} AS return_method_code,
       ${reinstateRemainingSql('d')} AS reinstate_remaining_qty,
       ${disposalRequestedSql('d')} AS disposal_requested`;
 

@@ -160,6 +160,7 @@ import { RepickService } from './material-issue-request/repick.service';
 import { StockTransferQueryService } from './stock-transfer/stock-transfer-query.service';
 import { StockTransferService } from './stock-transfer/stock-transfer.service';
 import { StockTransferController } from './stock-transfer/stock-transfer.controller';
+import { IqcRejectedHandoverNotifier } from '../quality/inspection/iqc-rejected-handover';
 import { ReturnedDefectService } from './stock-transfer/returned-defect';
 import { TransferArrivalIqcService } from './stock-transfer/transfer-arrival-iqc';
 import { TransferArriveService } from './stock-transfer/transfer-arrive.service';
@@ -398,6 +399,8 @@ import { TransferArriveService } from './stock-transfer/transfer-arrive.service'
     TransferArriveService,
     TransferArrivalIqcService,
     ReturnedDefectService,
+    // 반송 도착이 보낸 공장에 불합격 인계 알림을 낸다 — 상태가 없는 알림 도우미라 품질 모듈과 따로 세운다.
+    IqcRejectedHandoverNotifier,
   ],
 })
 export class LogisticsModule {}

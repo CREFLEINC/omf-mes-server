@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { INSPECTION_HOLD_REASON, LotHoldService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
+import { IqcRejectedHandoverNotifier } from '../../quality/inspection/iqc-rejected-handover';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 
 const NONCONFORMANCE = 'NONCONFORMANCE';
@@ -32,6 +33,7 @@ export class ReturnedDefectService {
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
     private readonly holds: LotHoldService,
+    private readonly notices: IqcRejectedHandoverNotifier,
   ) {}
 
   /** 트랜잭션 «밖» — 반송의 도착이면 부적합 번호를 받는다. 반송이 아니거나 이미 도착했으면 `undefined`(번호를 태우지 않는다). */
@@ -85,6 +87,16 @@ export class ReturnedDefectService {
       tx, await this.holds.lockLotsWithin(tx, lotIds),
       lotIds.map((lotId) => ({ lotId, reasonCode: INSPECTION_HOLD_REASON, targetLotStatusCode: DEFECTIVE })),
       actor.appUserId === undefined ? { workerId: actor.workerId, at: input.at } : { by: BigInt(actor.appUserId), at: input.at },
+    );
+    // 보낸 공장의 담당자에게 「검사 불합격(IQC)」 인계 알림 — 처분을 기다리는 불합격 자재가 생겼다. LOT 은 이미 이 공장 소속이다.
+    const transfer = await tx.stock_transfer.findUniqueOrThrow({
+      where: { stock_transfer_id: input.stockTransferId },
+      select: { stock_transfer_no: true, warehouse_stock_transfer_from_warehouse_idTowarehouse: { select: { plant: { select: { plant_name: true } } } } },
+    });
+    await this.notices.returnedFromPlant(
+      tx,
+      await tx.lot.findMany({ where: { lot_id: { in: lotIds } }, orderBy: { lot_id: 'asc' }, select: { lot_id: true, lot_no: true, initial_qty: true } }),
+      { stockTransferNo: transfer.stock_transfer_no, plantName: transfer.warehouse_stock_transfer_from_warehouse_idTowarehouse.plant.plant_name },
     );
     return created.nonconformance_id;
   }

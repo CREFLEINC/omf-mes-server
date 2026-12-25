@@ -263,4 +263,72 @@ describe('공장간 반송 (e2e)', () => {
       expect(await prisma.disposition_decision.count({ where: { nonconformance_id: home.nonconformance_id } })).toBe(0);
     });
   });
+
+  describe('조회', () => {
+    const get = async (path: string) => (await fx.http.get(`/api${path}`).set('Cookie', fx.cookie).expect(200)).body;
+    const decisionOf = (decisionId: number) => get(`/quality/disposition-decisions/${String(decisionId)}`);
+    const pendingIds = async (nonconformanceId: number | bigint) =>
+      ((await get(`/quality/disposition-decisions?actionPending=true&nonconformanceId=${String(nonconformanceId)}`)).items as { dispositionDecisionId: number }[])
+        .map((row) => row.dispositionDecisionId);
+
+    it('⭐ 반송이 다 도착하면 받는 공장의 반품 처분이 완료로 보인다', async () => {
+      const decided = await fx.returnDecided(2);
+      // 반송 전 — 반송으로 내보낼 반품이고, 아직 할 일이 남았다.
+      expect(await decisionOf(decided.decisionId)).toMatchObject({ returnMethodCode: 'INTERPLANT_RETURN', followUpStatusCode: 'NOT_STARTED', followUpQty: 0, disposalRequested: false });
+      expect(await pendingIds(decided.nonconformanceId)).toEqual([decided.decisionId]);
+
+      const sent = await fx.returnToSender(decided.decisionId, decided.arrival.lots);
+      const returnTransferId = (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId;
+      // 반출했다 — 받는 공장이 할 일은 끝났지만 보낸 공장에 닿기 전이라 진행은 그대로다.
+      expect(await decisionOf(decided.decisionId)).toMatchObject({ followUpStatusCode: 'NOT_STARTED', followUpQty: 0, disposalRequested: true });
+      expect(await pendingIds(decided.nonconformanceId)).toEqual([]);
+
+      await fx.arrive(returnTransferId);
+      expect(await decisionOf(decided.decisionId)).toMatchObject({ returnMethodCode: 'INTERPLANT_RETURN', followUpStatusCode: 'COMPLETED', followUpQty: 20 });
+    });
+
+    it('돌아온 불량의 반품 처분은 공급사 반품으로 보인다', async () => {
+      const { home } = await returnedHome(1);
+      const decision = await fx.decide(home.nonconformance_id, 'RETURN', 10);
+
+      expect(await decisionOf((decision.body as { dispositionDecisionId: number }).dispositionDecisionId))
+        .toMatchObject({ returnMethodCode: 'SUPPLIER_RETURN', followUpStatusCode: 'NOT_STARTED', disposalRequested: false });
+    });
+
+    it('⭐ 돌아온 불량 건에 반송 전표와 원래 건이 보이고, 반송 전표에 돌아온 불량 건이 보인다', async () => {
+      const { arrival, decisionId, nonconformanceId, returnTransferId } = await returned(1);
+      const lotId = BigInt(arrival.lots[0].lotId);
+      const rejectedNotices = () => prisma.notification_event.findMany({
+        where: { event_type_code: 'IQC_INSPECTION_REJECTED', aggregate_type_code: 'LOT', aggregate_id: lotId }, orderBy: { notification_event_id: 'asc' },
+      });
+      const noticesBefore = (await rejectedNotices()).length;
+      // 도착 전 — 반송 전표에 반품 처분만 보인다.
+      expect((await get(`/logistics/stock-transfers/${String(returnTransferId)}`)).stockTransfer)
+        .toMatchObject({ transferTypeCode: 'INTERPLANT_RETURN', returnDecisionId: decisionId, returnNonconformanceId: null, returnNonconformanceNo: null });
+
+      const arrived = (await fx.arrive(returnTransferId)).body as { stockTransfer: Record<string, unknown> };
+
+      const home = await prisma.nonconformance.findFirstOrThrow({ where: { return_stock_transfer_id: BigInt(returnTransferId) } });
+      const origin = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nonconformanceId } });
+      const transfer = await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(returnTransferId) } });
+      const link = { returnDecisionId: decisionId, returnNonconformanceId: Number(home.nonconformance_id), returnNonconformanceNo: home.nonconformance_no };
+      expect(arrived.stockTransfer).toMatchObject(link);
+      expect((await get(`/logistics/stock-transfers/${String(returnTransferId)}`)).stockTransfer).toMatchObject(link);
+      expect(((await get(`/logistics/stock-transfers?transferTypeCode=INTERPLANT_RETURN`)).items as { stockTransferId: number }[])
+        .find((row) => row.stockTransferId === returnTransferId)).toMatchObject(link);
+
+      expect(await get(`/quality/nonconformances/${String(home.nonconformance_id)}`)).toMatchObject({
+        returnStockTransferId: returnTransferId, returnStockTransferNo: transfer.stock_transfer_no,
+        returnedFromNonconformanceId: Number(origin.nonconformance_id), returnedFromNonconformanceNo: origin.nonconformance_no,
+        sortedFromNonconformanceId: null,
+      });
+      // 받는 공장의 원래 건은 돌아온 불량이 아니다.
+      expect(await get(`/quality/nonconformances/${String(origin.nonconformance_id)}`))
+        .toMatchObject({ returnStockTransferId: null, returnStockTransferNo: null, returnedFromNonconformanceId: null, returnedFromNonconformanceNo: null });
+      // 보낸 공장의 담당자에게 불합격 자재가 돌아왔다고 알린다.
+      const notices = await rejectedNotices();
+      expect(notices).toHaveLength(noticesBefore + 1);
+      expect(notices[notices.length - 1].payload).toMatchObject({ receipt_no: transfer.stock_transfer_no, lot_no: arrival.lots[0].lotNo });
+    });
+  });
 });

@@ -11,7 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
-import { StockTransferDetail, stockTransferLineView, stockTransferView } from './stock-transfer-view';
+import { StockTransferDetail, TRANSFER_PLANTS, stockTransferLineView, stockTransferView } from './stock-transfer-view';
 import { ReturnedDefectService } from './returned-defect';
 import { ArrivalInspectionPlan, ArrivalInspectionView, TransferArrivalIqcService } from './transfer-arrival-iqc';
 import { TransferArriveOrigin, postTransferArrive } from './transfer-posting';
@@ -213,6 +213,8 @@ export class TransferArriveService {
 
     const header = await tx.stock_transfer.findUniqueOrThrow({
       where: { stock_transfer_id: locked.stock_transfer_id },
+      // 반송 도착이면 방금 세운 「돌아온 불량」 부적합을 응답에 싣는다 — 화면이 그 부적합으로 잇는다.
+      include: { returned_nonconformance: TRANSFER_PLANTS.returned_nonconformance },
     });
     const lines = await tx.stock_transfer_line.findMany({
       where: { stock_transfer_id: locked.stock_transfer_id }, orderBy: { line_no: 'asc' },

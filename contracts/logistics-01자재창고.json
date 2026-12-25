@@ -32132,6 +32132,30 @@
      "interPlant": {
       "type": "boolean",
       "description": "출발 창고와 도착 창고의 공장이 다른 이동(공장간 이동)인가. 공장간 이동은 LOT 을 통째로 보내고 줄마다 전부 받거나 받지 않으며, 받은 LOT 은 소속 공장이 받는 공장으로 바뀐다(사용자 결정 2026-12-24). 같은 창고 안 위치 이동은 늘 false."
+     },
+     "returnDecisionId": {
+      "x-source-column": "return_decision_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공장간 반송(transferTypeCode=INTERPLANT_RETURN)이면 그 반품 처분(quality.disposition_decision). 그 밖은 null. 사용자 결정 2026-12-25."
+     },
+     "returnNonconformanceId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공장간 반송이 도착해 보낸 공장에 선 「돌아온 불량」 부적합. 도착 전이거나 반송이 아니면 null. 반송 한 건에 하나다."
+     },
+     "returnNonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "returnNonconformanceId 의 부적합 번호. 없으면 null."
      }
     },
     "x-internal-note": "한 행에 shipped_at·received_at 이 둘 다 있다 — 두 문서가 아니라 한 문서의 두 전이다(02-URL동작규약 §2-4). ⚠ 창고 간(from_warehouse_id ≠ to_warehouse_id)만 받는다 — 창고 «안» Location·파렛트 간 이동을 담을 헤더가 없어 M-01-07 임시 적치의 복귀 경로가 막힌다. 후보 ① CHECK를 from_location_id ≠ to_location_id 로 완화 ② handling_unit_content 파렛트 재편성 이력 신설. 근거: 공유계약 §I-19 · M-01-10 §5-1 · omf-mes#82"

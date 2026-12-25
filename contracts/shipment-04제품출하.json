@@ -4022,6 +4022,37 @@
       ],
       "description": "원래 부적합 번호. 그 밖은 null. 근거: 피처 005 §10 · FR-041 · W-03-10 · omf-all-around#254"
      },
+     "returnStockTransferId": {
+      "x-source-column": "return_stock_transfer_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공장간 반송으로 보낸 공장에 돌아온 불량이면 그 반송 전표(logistics.stock_transfer). 그 밖은 null. 이 부적합은 반송 도착이 자동으로 세우고 폐기 · 반품 · 정상으로만 처분한다(사용자 결정 2026-12-25)."
+     },
+     "returnStockTransferNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "returnStockTransferId 의 이동번호. 없으면 null."
+     },
+     "returnedFromNonconformanceId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "돌아온 불량이면 받는 공장의 원래 부적합 — 반송의 반품 처분이 달린 부적합이다. 그 밖은 null. ⛔ sortedFromNonconformanceId(선별)와 다른 칸이다."
+     },
+     "returnedFromNonconformanceNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "returnedFromNonconformanceId 의 부적합 번호. 없으면 null."
+     },
      "unmatchedResults": {
       "type": [
        "array",

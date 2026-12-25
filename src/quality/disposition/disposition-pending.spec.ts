@@ -14,6 +14,8 @@ describe('disposition pending (omf-all-around#375)', () => {
     const sql = disposalRequestedSql('d');
     expect(sql).toContain("rgi.status_code IN ('REGISTERED', 'POSTED', 'CANCEL_REQUESTED')");
     expect(sql).toContain("NOT (rgi.status_code = 'REGISTERED' AND rar.status_code IS NOT DISTINCT FROM 'REJECTED')");
+    // 공장간 반송의 반품 처분은 반송 이동이 그 요청이다.
+    expect(sql).toContain('rrt.return_decision_id = d.disposition_decision_id');
   });
 
   it('treats NORMAL/CONCESSION by remainder and SCRAP/RETURN by live request, and nothing else', () => {
@@ -21,7 +23,7 @@ describe('disposition pending (omf-all-around#375)', () => {
     expect(sql).toContain("d.disposition_type_code IN ('NORMAL', 'CONCESSION')");
     expect(sql).toContain("d.disposition_type_code = 'REWORK' AND EXISTS");
     expect(sql).toContain("rl.status_code = 'NORMAL'");
-    expect(sql).toContain("d.disposition_type_code IN ('SCRAP', 'RETURN') AND NOT EXISTS");
+    expect(sql).toContain("d.disposition_type_code IN ('SCRAP', 'RETURN') AND NOT (EXISTS");
   });
 
   it('adds the item type and pending filters only when asked, to rows and count alike', () => {
