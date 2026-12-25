@@ -202,7 +202,8 @@ describe('계약 커버리지', () => {
     // 창고 간 수불 전표별 목록 GET /logistics/warehouse-movement-documents(사용자 결정 2026-12-23): 743 → 744.
     // PDA 자재 피킹 출고 취소 POST /logistics/goods-issues/{goodsIssueId}:cancel(사용자 결정 2026-12-25): 744 → 745.
     // 자재별 재고 목록 GET /inventory/material-stocks(사용자 승인 2026-12-25): 745 → 746.
-    expect(registry.size).toBe(746);
+    // 자재를 쓰는 품목 목록 GET /planning/boms:where-used(사용자 승인 2026-12-25): 746 → 747.
+    expect(registry.size).toBe(747);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
