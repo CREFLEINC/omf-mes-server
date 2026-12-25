@@ -39616,18 +39616,20 @@
       "type": "string",
       "enum": [
        "SPLIT",
+       "REFILL",
        "CONSUMED",
        "PRODUCED",
        "SHIPPED",
        "STOCKED",
        "PRODUCED_BY",
        "SPLIT_FROM",
+       "REFILL_FROM",
        "RECEIVED_FROM",
        "SERIAL_OF",
        "ASSEMBLED",
        "FINAL_CLOSE_ESTIMATE"
       ],
-      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+      "description": "정방향 SPLIT(LOT → 자식)·CONSUMED(LOT → W/O)·PRODUCED(W/O → 생산 LOT)·SHIPPED·STOCKED, 역방향은 뿌리에서 멀어지는 쪽 PRODUCED_BY(생산 LOT → W/O)·CONSUMED(W/O → 투입 LOT)·SPLIT_FROM(자식 → 원래 LOT)·RECEIVED_FROM(자재 LOT → 입하 LOT)·SERIAL_OF·ASSEMBLED FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다. REFILL(정방향 · 제품을 준 LOT → 채운 LOT)·REFILL_FROM(역방향 · 채운 LOT → 제품을 준 LOT) = 생산 창고 OQC 에서 불량을 뺀 자리를 다른 합격 LOT 으로 채운 것, qty 는 옮긴 수량. 취소한 판정의 것은 내지 않는다. 두 LOT 이 서로 채워 줬으면 줄이 양쪽으로 생겨 고리가 될 수 있다. 근거: 사용자 결정 2026-12-25"
      },
      "qty": {
       "type": [
