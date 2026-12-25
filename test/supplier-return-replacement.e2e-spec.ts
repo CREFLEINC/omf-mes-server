@@ -338,7 +338,7 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
     });
   });
 
-  describe('교환품 후보를 본다', () => {
+  describe('교환품 표시를 사람이 고친다', () => {
     it('후보에는 반품만으로 처분한 건도 나오고, 다른 입하에 이어진 수량은 남은 수량에서 빠진다', async () => {
       // 첫 입하를 「교환」으로 반품했고(A), 교환품으로 온 둘째 입하도 불합격이라 「반품만」으로 돌려보냈다(B).
       const first = await inDefectWarehouse(1, [40]);
@@ -354,6 +354,74 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       ]);
       // 자기에게서 나간 반품은 후보가 아니다.
       expect(await fx.replacementCandidates(second.inboundLotId)).toEqual([expect.objectContaining({ goodsIssueId: exchanged, thisLotQty: 10, maxQty: 10 })]);
+    });
+
+    it('⭐ 자동으로 안 이어진 반품에 손으로 잇고, 남은 수량보다 많이 이으면 400', async () => {
+      const first = await inDefectWarehouse(1, [40]);
+      const exchanged = issueIdOf(await fx.supplierReturn(first, [[first.lots[0], 10]], { decisionId: await returnDecision(first, 'EXCHANGE') }));
+      const second = await fx.rejectedInDefectWarehouse(1, { supplierId: first.supplierId });
+      const returnedOnly = issueIdOf(await fx.supplierReturn(second, [[second.lots[0], 10]], { decisionId: await returnDecision(second, 'RETURN_ONLY') }));
+      const third = await fx.closedInbound(1, { supplierId: first.supplierId });
+      const other = await returnedAfterFinalize();
+      const { versionNo } = await fx.inboundLotDetail(third.inboundLotId);
+
+      // 교환(A)은 둘째 입하가 다 채웠다 — 셋째 입하에 더 이을 수량이 없다.
+      const over = await fx.setReplacements(third.inboundLotId, [[exchanged, 1]], 400);
+      expect(over.body.errors).toEqual([expect.objectContaining({ field: 'replacements[0].qty', code: 'RANGE', message: '0 보다 크고 이 반품의 남은 수량(0) 이하여야 합니다.' })]);
+      const foreign = await fx.setReplacements(third.inboundLotId, [[other.issued, 1]], 400);
+      expect(foreign.body.errors).toEqual([expect.objectContaining({ field: 'replacements[0].goodsIssueId', code: 'INVALID' })]);
+      const tooMany = await fx.setReplacements(second.inboundLotId, [[exchanged, 10], [exchanged, 1]], 400);
+      expect(tooMany.body.errors).toEqual([expect.objectContaining({ field: 'replacements[1].goodsIssueId', code: 'INVALID' })]);
+
+      await fx.setReplacements(third.inboundLotId, [[returnedOnly, 10]]);
+      expect(await linksOf(third.inboundLotId)).toEqual([[returnedOnly, 10, false]]);
+      expect((await fx.inboundLotDetail(third.inboundLotId)).versionNo).toBe((versionNo as number) + 1);
+      expect(await prisma.inbound_lot_event.count({ where: { inbound_lot_id: BigInt(third.inboundLotId), event_type_code: 'REPLACEMENT_EDITED' } })).toBe(1);
+
+      // 수량을 그대로 다시 보내면 자동 표시는 자동인 채로 남고, 줄이면 사람이 고친 표시가 된다.
+      await fx.setReplacements(second.inboundLotId, [[exchanged, 10]]);
+      expect(await linksOf(second.inboundLotId)).toEqual([[exchanged, 10, true]]);
+      await fx.setReplacements(second.inboundLotId, [[exchanged, 7]]);
+      expect(await linksOf(second.inboundLotId)).toEqual([[exchanged, 7, false]]);
+    });
+
+    it('⭐ 잘못 이어진 표시를 빼면 그 수량이 P/O 배정으로 돌아갈 수 있다 — 다시 이으려면 배정을 먼저 줄인다', async () => {
+      const { inbound, issued } = await returnedAfterFinalize();
+      const [order] = inbound.orderLineIds;
+      const again = await fx.closedInbound(1, { supplierId: inbound.supplierId, lotQty: 6 });
+      expect(await linksOf(again.inboundLotId)).toEqual([[issued, 4, true]]);
+      await fx.allocate(again.inboundLotId, [[order, 6]], 400);
+
+      // 교환품이 아니라 새로 주문한 물건이었다 — 표시를 뺀다.
+      await fx.setReplacements(again.inboundLotId, []);
+      expect(await fx.inboundLotDetail(again.inboundLotId)).toMatchObject({ unallocatedQty: 4 });
+      expect(await fx.poReceived([order])).toEqual([12]);
+      await fx.allocate(again.inboundLotId, [[order, 6]]);
+      expect(await fx.poReceived([order])).toEqual([16]);
+
+      const refused = await fx.setReplacements(again.inboundLotId, [[issued, 4]], 400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({
+        field: 'replacements', code: 'RANGE',
+        message: 'P/O 없이 받는 교환 수량이 4 이 되면 P/O 에 올릴 수 있는 수량은 2 인데 지금 배정이 6 입니다. P/O 배정을 먼저 줄이세요.',
+      })]);
+      await fx.allocate(again.inboundLotId, [[order, 2]]);
+      await fx.setReplacements(again.inboundLotId, [[issued, 4]]);
+      expect(await fx.inboundLotDetail(again.inboundLotId)).toMatchObject({ unallocatedQty: 0 });
+    });
+
+    it('입하 수량보다 많이 잇지 못하고, 최종 마감한 입하 LOT 의 표시는 고치지 못한다', async () => {
+      const rejected = await inDefectWarehouse(2, [40]);
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10], [rejected.lots[1], 10]], { decisionId: await returnDecision(rejected) }));
+      const again = await fx.closedInbound(1, { supplierId: rejected.supplierId });
+
+      const over = await fx.setReplacements(again.inboundLotId, [[issued, 11]], 400);
+      expect(over.body.errors).toEqual([expect.objectContaining({ field: 'replacements', code: 'RANGE', message: '교환품 수량 합(11)이 입하 수량(10)을 넘습니다.' })]);
+
+      await fx.judge(again, 'ACCEPTED');
+      await fx.putaway(again.lots[0].lotId, fx.ids.normalLocation);
+      await fx.finalize(again.inboundLotId);
+      const locked = await fx.setReplacements(again.inboundLotId, [[issued, 10]], 409);
+      expect(locked.body.errors).toEqual([expect.objectContaining({ code: 'INBOUND_LOT_FINALIZED' })]);
     });
   });
 });

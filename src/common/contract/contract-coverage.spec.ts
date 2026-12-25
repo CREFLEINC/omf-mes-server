@@ -206,7 +206,8 @@ describe('계약 커버리지', () => {
     // 생산 창고 OQC 판정 취소 POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel(사용자 결정 2026-12-25): 747 → 748.
     // ERP 하루 묶음에 든 전표 GET /integration/messages/{integrationMessageId}/day-sources(사용자 결정 2026-12-25): 748 → 749.
     // 교환품 후보 GET /logistics/inbound-lots/{inboundLotId}/replacement-candidates(사용자 결정 2026-12-25): 749 → 750.
-    expect(registry.size).toBe(750);
+    // 교환품 표시 수정 PUT /logistics/inbound-lots/{inboundLotId}/replacements(사용자 결정 2026-12-25): 750 → 751.
+    expect(registry.size).toBe(751);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
