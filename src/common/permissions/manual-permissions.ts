@@ -242,6 +242,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 제품 LOT OQC 스캔 — 관리웹 OQC 출하검사 판정 화면의 「LOT 스캔」 조회다.
   'GET /quality/oqc-lots/{lotNo}': ['W-04-03'],
   // 생산 창고 OQC(사용자 결정 2026-12-16) — POP 단말만 쓴다. 계정 세션은 서비스가 403 으로 막는다.
+  'POST /quality/lot-holds/{lotHoldId}:cancel': ['M-01-04'], // PDA 단말만 — 재고를 찾아 LOT 을 스캔하는 화면에서 부른다(사용자 결정 2026-12-25)
   'GET /quality/lot-oqc-inspections:lookup': ['P-04-11'],
   'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections': ['P-04-11', 'W-04-03'], // 관리웹 계정도 판정한다(사용자 결정 2026-12-21)
