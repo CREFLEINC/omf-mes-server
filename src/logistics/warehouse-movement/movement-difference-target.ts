@@ -58,16 +58,19 @@ async function issueTarget(tx: Tx, goodsIssueLineId: number | bigint): Promise<T
 }
 
 async function transferTarget(tx: Tx, stockTransferLineId: number | bigint): Promise<Target> {
-  const [row] = await tx.$queryRaw<(Omit<Target, 'originLineId'> & { originLineId: bigint | null })[]>`
+  const [found] = await tx.$queryRaw<(Omit<Target, 'originLineId'> & { originLineId: bigint | null; statusCode: string })[]>`
     SELECT st.stock_transfer_id AS "headerId", st.stock_transfer_no AS "documentNo", st.version_no AS "versionNo",
            stl.item_id AS "itemId", stl.lot_id AS "lotId", stl.uom_id AS "uomId", stl.shipped_qty AS sent, stl.received_qty AS received,
-           stl.issue_transaction_line_id AS "originLineId", st.erp_move_daily AS "movesDaily"
+           stl.issue_transaction_line_id AS "originLineId", st.erp_move_daily AS "movesDaily", st.status_code AS "statusCode"
       FROM logistics.stock_transfer_line stl
       JOIN logistics.stock_transfer st ON st.stock_transfer_id = stl.stock_transfer_id
      WHERE stl.stock_transfer_line_id = ${stockTransferLineId}
        FOR UPDATE OF st`;
-  if (row === undefined) throw new NotFoundException('없는 재고 이동 줄입니다.');
+  if (found === undefined) throw new NotFoundException('없는 재고 이동 줄입니다.');
+  const { statusCode, ...row } = found;
   if (row.originLineId === null) throw stateLocked('반출하지 않은 재고 이동 줄입니다.');
+  // 반출을 취소하면 이동 중 재고가 이미 보낸 위치로 돌아가 있다 — 남은 양이 없다.
+  if (statusCode === 'CANCELLED') throw stateLocked('보낸 창고가 취소한 이동입니다.');
   return { ...row, originLineId: row.originLineId, sent: new Prisma.Decimal(row.sent), received: new Prisma.Decimal(row.received) };
 }
 
