@@ -27,11 +27,15 @@ export function configureBodyParsing(app: INestApplication): void {
  *   앞단 nginx 상한(12m) 안에서 10mb.
  * - 봉지 출고와 그 수령은 봉지 LOT 하나가 한 줄(약 100바이트)이라 1,000줄쯤에서 기본 한도를 넘는다 — 봉지 수백 개짜리
  *   줄이 둘만 있어도 넘는다. 1mb(약 9,000줄)는 출고 제한 시간 안에 끝나는 크기다.
+ * - 실사 줄 저장은 위치 하나를 통째로 보낸다 — 나눠 보내면 빠진 줄이 미실사로 돌아가 화면이 나눌 수 없다. 위치를
+ *   나누지 않은 창고는 한 위치에 LOT 이 천 건을 넘고, 한 줄이 약 150~190바이트라 600줄쯤에서 기본 한도를 넘는다
+ *   (omf-mes-client#2815).
  * 먼저 읽은 본문은 뒤의 기본 해석기가 다시 읽지 않는다(body-parser 가 `req._body` 를 본다).
  */
 const LARGE_JSON = [
   { path: /\/inventory\/stock-direct-registration-batches(:validate)?$/, parser: json({ limit: '10mb' }) },
   { path: /\/logistics\/(goods-issues|shopfloor-receipts)$/, parser: json({ limit: '1mb' }) },
+  { path: /\/inventory\/counts\/[^/]+\/lines$/, parser: json({ limit: '1mb' }) },
 ];
 
 export function largeJson(request: Request, response: Response, next: NextFunction): void {
