@@ -10,6 +10,7 @@ import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
 import { MAT_MOVE, OTHER_ISSUE, PROD_RSLT } from '../erp/rcv-tables';
 import { matMoveBuilder } from '../erp/send/mat-move.send';
 import { otherIssueBuilder } from '../erp/send/other-issue.send';
+import { AwaitingProductionReceipt } from '../erp/send/produced-stock';
 import { productionReceiptBuilder } from '../erp/send/production-receipt.send';
 
 /** 계약 `SendContentLine` — ERP 로 보내는 자재 한 줄. 수량은 품목 기본단위다. */
@@ -122,7 +123,7 @@ export class SendContentService {
       };
     } catch (error) {
       // 바꾸개가 스스로 던진 사유만 그대로 보인다 — DB 오류 원문에는 질의가 섞인다.
-      if (error instanceof Error && error.constructor === Error) return { ...nothing, blockedReason: error.message };
+      if (error instanceof AwaitingProductionReceipt || (error instanceof Error && error.constructor === Error)) return { ...nothing, blockedReason: error.message };
       this.logger.error(`연계 메시지 ${message.integration_message_id} 의 보낼 내용을 만들지 못했다`, error instanceof Error ? error.stack : error);
       return { ...nothing, blockedReason: UNKNOWN_FAILURE };
     }

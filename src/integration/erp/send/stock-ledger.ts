@@ -27,6 +27,7 @@ export function moveTypeOf(from: Pick<StockWarehouse, 'typeCode' | 'plantCode'>,
 
 export interface StockLine {
   id: bigint;
+  lotId: bigint | null;
   itemCode: string;
   qty: Prisma.Decimal;
   /** 품목 기본단위로 적힌 줄인가 — ERP 는 기본단위 수량만 받는다(9/3 고객 답). */
@@ -79,6 +80,7 @@ export async function readLedger(prisma: PrismaService, message: OutboundMessage
         orderBy: { line_no: 'asc' },
         select: {
           inventory_transaction_line_id: true,
+          lot_id: true,
           qty: true,
           uom_id: true,
           item: { select: { item_code: true, base_uom_id: true } },
@@ -101,6 +103,7 @@ export async function readLedger(prisma: PrismaService, message: OutboundMessage
     reversed: row._count.reversed_by_transactions > 0,
     lines: row.inventory_transaction_line.map((line) => ({
       id: line.inventory_transaction_line_id,
+      lotId: line.lot_id,
       itemCode: line.item.item_code,
       qty: line.qty,
       inBaseUnit: line.uom_id === line.item.base_uom_id,
