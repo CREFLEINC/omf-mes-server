@@ -210,6 +210,9 @@ export class CloseAdjustmentService {
       throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: ADJUSTMENT_MESSAGES.NOT_OWN }]);
     }
     const cancelled = (await this.idempotency.run(idempotencyContextOf(request, HttpStatus.OK, conflictCode), async (tx) => {
+      if (target.kind_code === ADJUSTMENT_KIND.FIELD_RETURN && target.cancelled_at === null) {
+        await assertFieldReturnCancellable(tx, id, target.lot_id, target.work_order_close_adjustment_id);
+      }
       await assertNotFinalized(tx, id, actionOf(target.kind_code as AdjustmentKind));
       if (target.to_work_order_id !== null) {
         await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${target.lot_id} FOR NO KEY UPDATE`;
@@ -378,6 +381,19 @@ export class CloseAdjustmentService {
     });
     return row !== null;
   }
+}
+
+// 창고 입고와 같은 LOT 잠금 뒤에 본다. 입고 줄에 현장 반납 id 가 없어 같은 W/O · LOT 의 앞선 반납부터 받은 것으로 센다(사용자 결정 2026-12-25 · #1855).
+export async function assertFieldReturnCancellable(tx: Db, id: bigint, lotId: bigint, adjustmentId: bigint): Promise<void> {
+  await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR NO KEY UPDATE`;
+  const [row] = await tx.$queryRaw<{ received: boolean }[]>`
+    SELECT COALESCE((SELECT SUM(r.return_qty) FROM production.material_return_line r
+                      JOIN production.material_return m ON m.material_return_id = r.material_return_id
+                     WHERE r.work_order_id = ${id} AND r.lot_id = ${lotId} AND m.auto_consumption_id IS NULL), 0)
+         > COALESCE((SELECT SUM(f.qty) FROM production.work_order_close_adjustment f
+                     WHERE f.work_order_id = ${id} AND f.lot_id = ${lotId} AND f.kind_code = 'FIELD_RETURN'
+                       AND f.cancelled_at IS NULL AND f.work_order_close_adjustment_id < ${adjustmentId}), 0) AS received`;
+  if (row.received) throw new ConflictException('user', '창고에서 이미 반납 입고한 반납은 취소할 수 없습니다.', { code: ERROR_CODE.STATE_LOCKED });
 }
 
 const actionOf = (kind: AdjustmentKind) => (kind === ADJUSTMENT_KIND.FIELD_RETURN ? 'FIELD_RETURN' : 'ADJUST');
