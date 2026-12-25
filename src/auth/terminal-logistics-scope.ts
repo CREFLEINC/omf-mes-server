@@ -112,6 +112,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
+  // 받기 전에 잘못 보낸 이동을 보낸 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
+  'POST /logistics/stock-transfers/{stockTransferId}:cancel': ['MOBILE'],
   // 같은 창고 안 위치 이동(M-01-10) — PDA 는 «자기에게 지정된 창고» 안에서만 옮긴다(사용자 결정 2026-12-09).
   'POST /logistics/location-moves': ['MOBILE'],
   // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 아래 본문 검사.
@@ -409,6 +411,13 @@ export async function assertTerminalLogisticsScope(
     }
     case 'POST /logistics/stock-transfers/{stockTransferId}:arrive':
       await Promise.all([transfer(p.stockTransferId)]); break;
+    // 반출은 같은 공장이면 어느 창고 것이든 보내지만 취소는 물건을 보낸 창고만 한다 — 재고가 그 창고로 돌아온다.
+    case 'POST /logistics/stock-transfers/{stockTransferId}:cancel': {
+      const sent = await prisma.stock_transfer.findFirst({ where: { stock_transfer_id: id(p.stockTransferId) }, select: { from_warehouse_id: true } });
+      await check(sent);
+      if (terminal.warehouseId == null || sent?.from_warehouse_id !== terminal.warehouseId) throw denied('지금 작업 창고에서 보낸 이동만 취소할 수 있습니다.');
+      break;
+    }
     // 창고 이동 반출과 달리 단말 창고로 좁힌다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 창고도 못 옮긴다.
     case 'POST /logistics/location-moves':
       if (id(b.warehouseId) !== terminal.warehouseId) throw denied('지금 작업 창고의 자재만 위치를 옮길 수 있습니다.');

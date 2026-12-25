@@ -278,6 +278,13 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '승인받지 않은 출고입니다. 관리웹에서 승인을 받은 뒤 내보내세요.': 'Phiếu xuất kho chưa được phê duyệt. Hãy xin phê duyệt trên Web quản trị rồi mới xuất.',
   '스캔하지 않은 LOT 이 있습니다. LOT: {0}': 'Còn LOT chưa quét. LOT: {0}',
   '이 출고에 없는 LOT 을 스캔했습니다. LOT: {0}': 'Đã quét LOT không thuộc phiếu xuất kho này. LOT: {0}',
+  // 받기 전 재고 이동 반출 취소(PDA · 사용자 결정 2026-12-25)
+  '지금 작업 창고에서 보낸 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho đã gửi từ kho làm việc hiện tại.',
+  'PDA 에서만 반출을 취소할 수 있습니다.': 'Chỉ hủy xuất chuyển kho được trên PDA.',
+  '일반 재고 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho thông thường.',
+  '이미 취소한 이동입니다.': 'Phiếu chuyển kho này đã hủy rồi.',
+  '받는 창고가 이미 받은 이동입니다. 받은 창고에서 다시 보내 주세요.': 'Kho nhận đã nhận phiếu chuyển kho này rồi. Hãy nhờ kho nhận gửi lại.',
+  '분실 · 되돌림으로 처리했거나 결재 중인 이동은 취소할 수 없습니다.': 'Không hủy được phiếu chuyển kho đã xử lý mất hàng · trả lại hoặc đang chờ phê duyệt.',
   // 생산 창고 PDA 자재 요청(사용자 결정 2026-12-25)
   '생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.': 'Chỉ máy đã gán kho sản xuất mới yêu cầu được vật tư.',
   '지금 작업 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho làm việc hiện tại.',

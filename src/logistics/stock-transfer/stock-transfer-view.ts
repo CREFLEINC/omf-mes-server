@@ -44,6 +44,8 @@ export interface StockTransferView {
   shippedAt: string | null;
   receivedAt: string | null;
   statusCode: string;
+  /** 단말은 상세(ETag)를 못 불러 응답의 이 값으로 반출을 취소한다. */
+  versionNo: number;
   reasonCode: string | null;
   /** 출발 창고와 도착 창고의 공장이 다르다 — LOT 을 통째로 보내고 통째로 받는다. */
   interPlant: boolean;
@@ -98,6 +100,7 @@ export function stockTransferView(row: StockTransferRow & TransferRelations, int
     shippedAt: row.shipped_at === null ? null : row.shipped_at.toISOString(),
     receivedAt: row.received_at === null ? null : row.received_at.toISOString(),
     statusCode: row.status_code,
+    versionNo: row.version_no,
     reasonCode: row.reason_code,
     interPlant,
     returnDecisionId: row.return_decision_id === null ? null : Number(row.return_decision_id),
