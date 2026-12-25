@@ -19,6 +19,7 @@ import {
   parseBalanceSort,
   unstockedItemConditions,
 } from './balance-query';
+import { unpickedRequestQty } from './unpicked-request';
 
 /**
  * 재고 잔액 — 원장의 «지금». 화면은 `W-01-07`(재고 현황)·`M-01-04`(현장 조회)가 쓴다.
@@ -69,7 +70,10 @@ interface BalanceView {
   earliestExpiryDate: string | null;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   lotNo: string | null;
+  /** 선입선출 피킹이 따르는 순서 — 줄의 LOT 이 하나일 때만 있다(`lotNo` 와 같은 조건). */
+  lotCreatedAt: string | null;
   locationCode: string | null;
   warehouseName: string | null;
   locationName: string | null;
@@ -77,6 +81,8 @@ interface BalanceView {
   /** `groupBy=LOT` 줄에만 — 입하 LOT 이 없는 LOT(생산 등)·LOT 무관 재고는 null. */
   inboundLotId?: number | null;
   inboundLotNo?: string | null;
+  /** 출고 요청에서 아직 집지 않은 양 — 품목 줄(`groupBy=ITEM`)에만 세고 나머지는 null 이다. */
+  unpickedRequestQty: number | null;
   /** 재고 없는 줄(`includeUnstocked`)에만 싣는다. */
   unstocked?: true;
 }
@@ -117,6 +123,7 @@ const SORT_KEYS: Record<BalanceSortField, SortKey> = {
   availableQty: { of: (r) => r.availableQty, text: false },
   earliestExpiryDate: { of: (r) => r.earliestExpiryDate, text: true },
   manufacturedAt: { of: (r) => r.manufacturedAt, text: true },
+  lotCreatedAt: { of: (r) => r.lotCreatedAt, text: true },
   // ISO 시각 글자라 글자 순서가 곧 시간 순서다.
   lastTransactionAt: { of: (r) => r.lastTransactionAt, text: true },
 };
@@ -148,6 +155,12 @@ export class InventoryBalanceService {
     items.push(...unstocked);
     items.sort(sorter(sort));
 
+    const shown = items.slice(page.skip, page.skip + page.take);
+    // 쪽에 실리는 품목만 센다 — 이 값은 정렬 · 요약에 쓰지 않는다.
+    const unpicked = groupBy === 'ITEM' && shown.length > 0
+      ? await unpickedRequestQty(this.prisma, { plantId: filters.plantId, warehouseId: filters.warehouseId, itemIds: [...new Set(shown.map((row) => BigInt(row.itemId)))] })
+      : null;
+
     const s = summaryRows[0] ?? {};
     return {
       summary: {
@@ -160,7 +173,10 @@ export class InventoryBalanceService {
         // 「서버 집계 기준 시각 — 브라우저 수신 시각이 아니다」(계약 · 공유계약 L-5).
         asOf: new Date().toISOString(),
       },
-      items: items.slice(page.skip, page.skip + page.take).map(stripSortOnly),
+      items: shown.map((row) => ({
+        ...stripSortOnly(row),
+        unpickedRequestQty: unpicked === null ? null : (unpicked.get(BigInt(row.itemId))?.toNumber() ?? 0),
+      })),
       page: { page: page.page, size: page.size, total: items.length },
       expiryUnknownCount: int(s.expiry_unknown_count),
     };
@@ -238,7 +254,7 @@ export class InventoryBalanceService {
     );
     const rows = await this.prisma.$queryRawUnsafe<MaterialItemRow[]>(built.sql, ...built.params);
     return rows.map((row) => ({
-      ...view({ item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, uom_id: row.base_uom_id, ownership_type_code: OWNED, manufactured_at: null }, groupBy),
+      ...view({ item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, erp_spec: row.erp_spec, uom_id: row.base_uom_id, ownership_type_code: OWNED, manufactured_at: null }, groupBy),
       unstocked: true,
     }));
   }
@@ -339,12 +355,15 @@ function view(row: RawRow, groupBy: GroupBy): SortableRow {
     earliestExpiryDate: dateOnly(row.earliest_expiry_date),
     itemCode: String(row.item_code),
     itemName: String(row.item_name),
+    itemSpec: text(row.erp_spec),
     lotNo: text(row.lot_no),
+    lotCreatedAt: row.lot_created_at instanceof Date ? row.lot_created_at.toISOString() : null,
     locationCode: text(row.location_code),
     warehouseName: text(row.warehouse_name),
     locationName: text(row.location_name),
     locationAliasName: text(row.location_alias_name),
     ...(groupBy === 'LOT' ? { inboundLotId: id(row.inbound_lot_id), inboundLotNo: text(row.inbound_lot_no) } : {}),
+    unpickedRequestQty: null,
     // 계약에 없는 칸이라 응답에 싣지 않고 정렬에만 쓴다.
     manufacturedAt: row.manufactured_at instanceof Date ? row.manufactured_at.toISOString() : null,
   };
