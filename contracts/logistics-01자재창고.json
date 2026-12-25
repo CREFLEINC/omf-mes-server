@@ -5581,7 +5581,7 @@
      "logistics"
     ],
     "summary": "자재 출고 요청 목록",
-    "description": "01 화면은 읽기만 한다. 근거: M-01-08 §3",
+    "description": "01 화면은 읽기만 한다. 근거: M-01-08 §3 생산 창고 PDA 는 자기 창고로 오는 창고 보충 요청만 본다(사용자 결정 2026-12-25) — requestTypeCode=REPLENISHMENT 와 destinationWarehouseId=그 PDA 의 창고를 반드시 보내고, 그 밖의 조건은 itemId · replenishmentStatus · page · size · sort 만 쓴다. 어기면 401.",
     "parameters": [
      {
       "name": "workOrderId",
@@ -5862,7 +5862,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다 · PDA 는 단말 인증 범위 밖 — 창고가 없는 단말 · 창고 보충 요청이 아닌 조회 · 다른 창고로 오는 요청 조회 · 허용하지 않는 조건",
       "content": {
        "application/json": {
         "schema": {
@@ -6144,7 +6144,7 @@
      "logistics"
     ],
     "summary": "창고·품목별 쓸 수 있는 양",
-    "description": "창고·품목마다 집을 수 있는 가용 · 다른 요청의 출고 예정 · 쓸 수 있는 양(가용 − 예정, 0 미만은 0). 출발 창고 선택과 새 요청 상한이 쓰는 식과 같다. 출고 예정이 없는 품목도 가용이 있으면 싣고, 가용도 예정도 없는 쌍은 싣지 않는다. W-02-10 품목 줄의 남은 수량용 — 출고 예정 재고(…/planned-stock)는 예정이 잡힌 쌍만 다루므로 남은 수량에 쓰지 않는다. 근거: omf-all-around#232",
+    "description": "창고·품목마다 집을 수 있는 가용 · 다른 요청의 출고 예정 · 쓸 수 있는 양(가용 − 예정, 0 미만은 0). 출발 창고 선택과 새 요청 상한이 쓰는 식과 같다. 출고 예정이 없는 품목도 가용이 있으면 싣고, 가용도 예정도 없는 쌍은 싣지 않는다. W-02-10 품목 줄의 남은 수량용 — 출고 예정 재고(…/planned-stock)는 예정이 잡힌 쌍만 다루므로 남은 수량에 쓰지 않는다. 근거: omf-all-around#232 생산 창고 PDA 도 부른다(자재 요청 전에 자재 창고에서 보낼 수 있는 양을 본다 · 사용자 결정 2026-12-25) — 창고가 지정된 PDA 만, warehouseIds 는 모두 단말 공장의 창고여야 한다. 어기면 401.",
     "parameters": [
      {
       "name": "warehouseIds",
@@ -6210,7 +6210,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다 · PDA 는 단말 인증 범위 밖 — 창고가 없는 단말 · 다른 공장의 창고",
       "content": {
        "application/json": {
         "schema": {
@@ -6412,10 +6412,13 @@
      "logistics"
     ],
     "summary": "출고 요청 취소",
-    "description": "진행(줄 집은 양 또는 기출고 > 0) 없는 생산 창고 규칙 요청만 취소한다 — 피킹 지시도 닫고 출고 예정이 풀린다. 진행 있음·지금 방식 요청·이미 끝난 요청은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. 이력을 남긴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 같은 규칙으로 취소한다. 권한: W/O 요청은 W-02-11, 창고 보충 요청은 W-02-12 — 경로는 둘 중 하나로 들어오고 요청 유형이 맞지 않으면 403. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "진행(줄 집은 양 또는 기출고 > 0) 없는 생산 창고 규칙 요청만 취소한다 — 피킹 지시도 닫고 출고 예정이 풀린다. 진행 있음·지금 방식 요청·이미 끝난 요청은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. 이력을 남긴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 같은 규칙으로 취소한다. 권한: W/O 요청은 W-02-11, 창고 보충 요청은 W-02-12 — 경로는 둘 중 하나로 들어오고 요청 유형이 맞지 않으면 403. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 생산 창고 PDA 도 부른다(사용자 결정 2026-12-25) — 그 PDA 의 창고로 오는 창고 보충 직접 요청(replenishmentOriginCode=DIRECT)만 취소한다. 요청한 작업자가 아니어도 되고 관리웹에서 만든 직접 요청도 된다. 자동 보충 요청 · W/O 요청 · 다른 창고로 오는 요청은 401. 피킹을 시작하면 취소할 수 없는 규칙과 versionNo 대조는 같다. PDA 취소는 계정이 아니라 X-Worker-No 의 작업자가 이력에 남는다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
      }
     ],
     "requestBody": {
@@ -6445,7 +6448,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다 · PDA 는 단말 인증 범위 밖 — 창고가 없는 단말 · 자동 보충 요청 · W/O 요청 · 다른 창고로 오는 요청 · 없는 요청 · 사번이 단말 공장의 작업자가 아니다",
       "content": {
        "application/json": {
         "schema": {
@@ -13301,10 +13304,13 @@
      "logistics"
     ],
     "summary": "창고 보충 직접 요청",
-    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230 생산 창고 PDA 도 부른다(사용자 결정 2026-12-25 · 재고 조회에서 바로 요청) — 유형이 생산창고인 창고가 지정된 PDA 만, productionWarehouseId 는 그 PDA 의 창고여야 하고 lines[].sourceWarehouseId 는 보내지 않는다(출고 자재 창고는 서버가 정한다). 어기면 401. PDA 요청은 계정이 아니라 X-Worker-No 의 작업자가 요청자로 남는다(requestedWorkerNo · requestedWorkerName). 배포 · 피킹 지시 · 인계 알림은 관리웹 요청과 같다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
      }
     ],
     "requestBody": {
@@ -13344,7 +13350,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다 · PDA 는 단말 인증 범위 밖 — 생산 창고가 지정되지 않은 단말 · 다른 창고의 요청 · 출고 자재 창고를 보냄 · 사번이 단말 공장의 작업자가 아니다",
       "content": {
        "application/json": {
         "schema": {
@@ -29406,6 +29412,20 @@
       "format": "int64",
       "example": 1001
      },
+     "requestedWorkerNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "PDA 에서 요청한 작업자 사번 — 계정이 요청했으면(requestedBy) null. 자동 보충 요청은 둘 다 null"
+     },
+     "requestedWorkerName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "PDA 에서 요청한 작업자 이름 — requestedWorkerNo 와 함께 온다"
+     },
      "reasonCode": {
       "x-source-column": "reason_code",
       "type": [
@@ -33831,7 +33851,7 @@
        "string",
        "null"
       ],
-      "description": "한 사람 이름. 00:00 러너 배포·배포 실패처럼 사람이 없으면 null"
+      "description": "한 사람 이름 — 계정이면 사용자 이름, PDA 에서 했으면 작업자 이름. 00:00 러너 배포·배포 실패처럼 사람이 없으면 null"
      },
      "eventCode": {
       "type": "string",
