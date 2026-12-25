@@ -592,15 +592,18 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     });
   }
 
-  /** 공급사 반품 출고(전기됨) — 그 LOT 이 반품으로 끝났다. */
+  /** 반품 처분으로 닫힌 부적합 — 창고에 넣지 않고 돌려보낸 LOT 이다(재고 없음). 실제 API 흐름은 `iqc-fail-return` e2e 가 돈다. */
   async function supplierReturn(lot: IssuedMaterialLot): Promise<void> {
     seq += 1;
-    const issue = await prisma.goods_issue.create({
-      data: { goods_issue_no: `${PREFIX}-GI-${String(seq)}`, issue_type_code: 'SUPPLIER_RETURN', source_document_type_code: 'INBOUND_RECEIPT',
-        source_document_id: 0n, source_warehouse_id: ids.warehouse, issued_at: new Date(), status_code: 'POSTED' },
+    const nc = await prisma.nonconformance.create({
+      data: { nonconformance_no: `${PREFIX}-NC-${String(seq)}`, item_id: ids.item, severity_code: 'MAJOR', description: '반품', status_code: 'DECIDED', opened_at: new Date(), closed_at: new Date() },
     });
-    await prisma.goods_issue_line.create({
-      data: { goods_issue_id: issue.goods_issue_id, line_no: 1, item_id: ids.item, lot_id: BigInt(lot.lotId), issue_qty: lot.lotQty, uom_id: ids.ea, source_location_id: ids.location },
+    await prisma.nonconformance_lot.create({
+      data: { nonconformance_id: nc.nonconformance_id, lot_id: BigInt(lot.lotId), affected_qty: lot.lotQty, uom_id: ids.ea,
+        quality_status_before_code: 'DEFECTIVE', quality_status_after_code: 'DEFECTIVE' },
+    });
+    await prisma.disposition_decision.create({
+      data: { nonconformance_id: nc.nonconformance_id, disposition_type_code: 'RETURN', decision_qty: lot.lotQty, uom_id: ids.ea, reason: '반품', decided_by: ids.user, decided_at: new Date() },
     });
   }
 
@@ -792,6 +795,7 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
       `DELETE FROM logistics.putaway_task WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt_line WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt WHERE plant_id IN (${plants})`,
+      `DELETE FROM quality.disposition_decision WHERE nonconformance_id IN (${nonconformances})`,
       `DELETE FROM quality.nonconformance_lot WHERE nonconformance_id IN (${nonconformances})`,
       `DELETE FROM quality.nonconformance WHERE nonconformance_id IN (${nonconformances})`,
       `DELETE FROM quality.inspection_request_event WHERE inspection_request_id IN (${requests})`,

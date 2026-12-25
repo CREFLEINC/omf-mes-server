@@ -25,8 +25,8 @@ export interface DispositionDecisionRow {
   /** 선별(R-14b) 정보 수량 — 선별 판정만, 입력이 없으면 NULL. */
   sort_good_qty?: unknown;
   sort_defect_qty?: unknown;
-  /** 특채 LOT 에 불량창고 재고가 남았는가(#207) — `reinstatable` 판정에만 쓴다. */
-  concession_defect_stock?: boolean | null;
+  /** 특채 LOT · 재검사에 합격한 재작업 LOT 에 불량창고 재고가 남았는가(#207) — `reinstatable` 판정에만 쓴다. */
+  defect_stock_to_reinstate?: boolean | null;
   /** 선별 판정이 만든 새 부적합(omf-all-around#352) — 선별이 아니면 NULL. */
   new_nonconformance_id?: bigint | number | null;
   new_nonconformance_no?: string | null;
@@ -84,7 +84,7 @@ export function dispositionDecisionView(row: DispositionDecisionRow): Dispositio
   // `dispositionFollowUp()` 안의 `postedQty()` 합과 같은 값이 된다.
   const followUp = dispositionFollowUp(
     row.disposition_type_code, decisionQty, postedQty.isZero() ? [] : [{ statusCode: POSTED, issueQty: postedQty }],
-    row.concession_defect_stock === true,
+    row.defect_stock_to_reinstate === true,
   );
 
   const view: DispositionDecisionView = omitEmpty({

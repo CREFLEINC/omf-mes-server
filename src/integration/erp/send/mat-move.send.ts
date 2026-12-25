@@ -6,6 +6,7 @@ import { moveDayRows } from '../move-day/move-day-rows';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
 import { RowDraft } from '../outbound-rows';
 import { MAT_MOVE } from '../rcv-tables';
+import { ofIncomingRejection } from './incoming-rejection';
 import { relayDateTime } from './relay-time';
 import { cancelRows, moveTypeOf, readLedger, stockDrafts } from './stock-ledger';
 import { finalReturnMoveRows } from './work-order-consumption';
@@ -15,6 +16,7 @@ import { finalReturnMoveRows } from './work-order-consumption';
  * 수불유형(2026-12-11 사용자 결정): 자재창고 → 생산창고(창고 보충 출고) T02, 그 밖의 창고 간 이동(재고이동 반출 · 다른 창고로
  * 보내는 출고 · 불량 재등록) T01. 창고 유형은 사람이 정한 MES 창고 유형이다. 공장이 다른 창고로 가면 T21(2026-12-24).
  * - 재공창고에서 나간 것은 보내지 않는다(반제품은 ERP 에 없다).
+ * - 수입검사 불합격 자재의 재등록은 보내지 않는다(구매입고가 나간 적 없는 재고다 · `incoming-rejection.ts`).
  * - 이동유형(MOVE_TYPE)은 MES 가 정할 값이다 — 창고간이동 '1'(erp-mock 기본값). 품목은 바뀌지 않아 도착 품목은 빈 값.
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
  * - 자재 창고 ↔ 생산 창고 이동 · 공장이 다른 재고 이동의 하루 합산(대상 MOVE_DAY)은 `move-day-rows.ts`(사용자 결정 2026-12-21).
@@ -34,6 +36,10 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
     from !== null && to !== null && from.id !== to.id && from.typeCode !== 'IN_PROCESS' ? [{ ...line, from, to }] : [],
   );
   if (lines.length === 0) return [];
+  if (ledger.sourceTypeCode === 'STOCK_TRANSFER') {
+    const transfer = await prisma.stock_transfer.findUnique({ where: { stock_transfer_id: ledger.sourceId }, select: { disposition_decision_id: true } });
+    if (await ofIncomingRejection(prisma, transfer?.disposition_decision_id ?? null)) return [];
+  }
   if (lines.some((line) => !line.inBaseUnit)) throw new Error(`원장 ${ledger.transactionNo} 의 단위가 품목 기본단위와 달라 환산이 필요하다`);
 
   return stockDrafts(

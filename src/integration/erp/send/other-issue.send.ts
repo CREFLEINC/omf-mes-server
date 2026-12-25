@@ -4,6 +4,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
 import { RowDraft } from '../outbound-rows';
 import { OTHER_ISSUE } from '../rcv-tables';
+import { ofIncomingRejection } from './incoming-rejection';
 import { relayDateTime } from './relay-time';
 import { StockLedger, cancelRows, readLedger, stockDrafts } from './stock-ledger';
 import { SHORTAGE_SEND_TARGET, shortageRows } from './tracking-shortage.send';
@@ -20,7 +21,7 @@ const IN_TRANSIT_LOSS = 'IN_TRANSIT_LOSS';
  *   취소된 W/O 는 정산한 폐기분을 I96 으로 보낸다.
  *   출고 때 이미 보낸 W/O 만 끝까지 출고 때 보낸다.
  * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 나간 것(반제품은 ERP 에 없다) ·
- *   ERP W/O 없는 W/O 의 소모(생산입고와 같다).
+ *   ERP W/O 없는 W/O 의 소모(생산입고와 같다) · 수입검사 불합격 자재의 폐기(구매입고가 나간 적 없는 재고다 · `incoming-rejection.ts`).
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
  * - 이동 중 파손 · 분실 I90 — 하루 합산 이동이면 보낸 창고에서 뺀다(`lossSender`).
  */
@@ -119,7 +120,9 @@ async function issuePurpose(prisma: PrismaService, goodsIssueId: bigint): Promis
   if (issue.issue_type_code === 'OTHER') {
     // 도착지가 없으면 자체 폐기다(goods-issue-rules.ts). 거래처로 나간 것은 공급사 반품처럼 보내지 않는다.
     const scrapped = issue.destination_type_code === null || issue.destination_type_code === 'DISPOSAL_SITE';
-    return scrapped ? { movType: 'I96', orderNo: null } : null;
+    if (!scrapped) return null;
+    const byDecision = issue.source_document_type_code === 'DISPOSITION_DECISION' ? issue.source_document_id : null;
+    return (await ofIncomingRejection(prisma, byDecision)) ? null : { movType: 'I96', orderNo: null };
   }
   if (issue.issue_type_code !== 'PRODUCTION') return null;
   const workOrderId = await issuedWorkOrder(prisma, issue.source_document_type_code, issue.source_document_id);
