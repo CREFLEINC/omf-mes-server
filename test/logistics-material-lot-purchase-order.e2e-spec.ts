@@ -70,6 +70,7 @@ interface LineRow extends Counts {
   orderedQty: number;
   receivedQty: number;
   remainingQty: number;
+  printableQty: number;
   defaultsStatus: string;
   lotDefaults: { lotQty: number } | null;
   lastIssuedAt: string | null;
@@ -134,7 +135,8 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     expect(lines.map((row) => [row.lineNo, row.item.code, row.orderedQty, row.receivedQty, row.remainingQty, row.creatableCount, row.defaultsStatus]))
       .toEqual([[1, `${PREFIX}-A`, 200, 0, 200, 2, 'OK'], [2, `${PREFIX}-B`, 100, 0, 100, 1, 'OK']]);
     // 기본값 없는 품목 — 라인의 남은 양 전체가 LOT 하나라 만들 수 있는 수는 1 이다(사용자 2026-12-02).
-    expect((await linesOf(po.p4.orderId)).map((row) => [row.defaultsStatus, row.lotDefaults, row.remainingQty, row.creatableCount])).toEqual([['NO_DEFAULT', null, 50, 1]]);
+    expect((await linesOf(po.p4.orderId)).map((row) => [row.defaultsStatus, row.lotDefaults, row.remainingQty, row.creatableCount, row.printableQty]))
+      .toEqual([['NO_DEFAULT', null, 50, 1, 50]]);
     expect(await linesOf(po.closed.orderId)).toEqual([]);
     expect(await linesOf(po.done.orderId)).toEqual([]);
 
@@ -240,6 +242,30 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
       const order = await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: line } });
       return (await linesOf(order.purchase_order_id)).find((row) => row.purchaseOrderLineId === Number(line)) as LineRow;
     }
+  });
+
+  it('⭐ 미출력 수량(printableQty)은 LOT 수량의 합 — 만들 LOT 까지 세고 뽑은 만큼 줄어든다(omf-mes-client#2850)', async () => {
+    const supplier = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S4`, partner_name: `${PREFIX} 넷째 공급사` } })).partner_id;
+    // LOT 크기 100 — 100 · 100 · 50 세 장. 매수 × 크기로 세면 300 이 된다.
+    const { orderId } = await makeOrder(supplier, '2026-11-20', '2026-12-31', [[ids.itemC, 250]]);
+    const state = async () => {
+      const [line] = await linesOf(orderId);
+      return [line.unprintedCount, line.creatableCount, line.printedCount, line.printableQty];
+    };
+    const unprinted = async (size: number) => ((await popGet(LOTS).query({
+      plantId: Number(ids.plant), supplierId: Number(supplier), itemId: Number(ids.itemC), tab: 'UNPRINTED', page: 1, size,
+    }).expect(200)).body as TabBody).items;
+    expect(await state()).toEqual([0, 3, 0, 250]);
+
+    await unprinted(1);
+    expect(await state()).toEqual([1, 2, 0, 250]);
+
+    const [first, second] = await unprinted(20);
+    await print(first.lotId);
+    expect(await state()).toEqual([2, 0, 1, 150]);
+
+    await print(second.lotId);
+    expect(await state()).toEqual([1, 0, 2, 50]);
   });
 
   describe('창고 단말은 입고창고(SL_CD)가 자기 창고인 라인만 (사용자 2026-12-13)', () => {
