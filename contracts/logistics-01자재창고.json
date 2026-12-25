@@ -8992,7 +8992,7 @@
      "logistics"
     ],
     "summary": "재고 이동 목록",
-    "description": "inTransitOnly 로 아직 도착하지 않은 건을 찾는다 — 이어하기 목록이 이것이다. 근거: M-01-10 §5-6 ⭐ 단말(PDA)은 «도착» 창고가 단말 공장인 이동을 본다 — 다른 공장에서 보낸 이동도 받을 일이라 보이고, 다른 공장으로 보낸 이동은 보이지 않는다(공장간 이동 · 사용자 결정 2026-12-24). 단말에 창고가 지정돼 있으면 도착 창고가 그 창고인 것만.",
+    "description": "inTransitOnly 로 아직 도착하지 않은 건을 찾는다 — 이어하기 목록이 이것이다. 근거: M-01-10 §5-6 ⭐ 단말(PDA)은 «도착» 창고가 단말 공장인 이동을 본다 — 다른 공장에서 보낸 이동도 받을 일이라 보이고, 다른 공장으로 보낸 이동은 보이지 않는다(공장간 이동 · 사용자 결정 2026-12-24). 단말에 창고가 지정돼 있으면 도착 창고가 그 창고인 것만. ⭐ dispatchCancelableOnly=true 는 반대로 단말의 작업 창고에서 «보낸» 이동을 준다 — 보낸 창고 PDA 가 잘못 보낸 이동을 찾아 취소(:cancel)한다(사용자 결정 2026-12-25).",
     "parameters": [
      {
       "name": "inTransitOnly",
@@ -9001,7 +9001,16 @@
        "type": "boolean",
        "default": false
       },
-      "description": "반출됐으나 도착하지 않은 건만"
+      "description": "반출됐으나 도착하지 않았고, 취소되지 않았고, 남은 이동 중 수량이 있는 건만 — 받는 창고의 도착 대기다. 남은 수량 = 보낸 − 분실 · 되돌림으로 처리했거나 결재 중인 양(전량을 되돌린 이동은 빠진다)"
+     },
+     {
+      "name": "dispatchCancelableOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "반출을 취소할 수 있는 건만 — 일반 이동이고, 도착하지 않았고, 취소되지 않았고, 분실 · 되돌림으로 처리했거나 결재 중인 양이 없다(:cancel 이 받는 조건과 같다). 단말이 물으면 단말의 작업 창고에서 «보낸» 것만 준다(창고가 없는 단말은 401). 관리웹 계정이 물으면 창고를 가리지 않는다"
      },
      {
       "name": "fromWarehouseId",
@@ -9104,7 +9113,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 dispatchCancelableOnly=true 를 창고가 없는 채로 물으면 401",
       "content": {
        "application/json": {
         "schema": {
@@ -9692,6 +9701,118 @@
      }
     },
     "x-internal-note": "오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9)."
+   }
+  },
+  "/logistics/stock-transfers/{stockTransferId}:cancel": {
+   "parameters": [
+    {
+     "name": "stockTransferId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "받기 전 재고 이동 반출 취소(PDA · 결재 없음)",
+    "description": "잘못 보낸 재고 이동 한 건을 보낸 창고 PDA 가 결재 없이 취소한다. 대상은 받는 창고가 아직 도착 확정하지 않은 일반 이동(transferTypeCode=NORMAL)이다. 이동 한 건이 통째로 취소된다 — 줄 일부만 취소하지 않는다. 반출 원장을 되돌려 재고가 보낸 위치 · 보낼 때의 품질 · 재고 상태로 돌아간다. 그 위치가 그사이 사용 중지 · 삭제됐으면 다시 켠다(물류 문서 취소와 같은 규칙). 전표는 CANCELLED 가 되고 받는 창고의 도착 대기 목록 · 단말 작업 수 · 창고 간 수불 · 이동 중 재고에서 빠진다. 취소한 이동은 도착 확정(:arrive)과 남은 이동 중 수량 처리(differences:resolve)를 받지 않는다. PDA 단말만 부른다 — 계정 세션은 403. 단말의 작업 창고에서 보낸 이동만 취소한다 — 창고가 없는 단말 · 다른 창고나 다른 공장에서 보낸 이동은 401. 보낸 작업자가 아니어도 되고 시간 제한은 없다. 취소한 사번 · 단말 · 시각 · 사유를 남긴다. 400 TYPE_NOT_CANCELABLE — 일반 이동이 아니다(공장간 반송 INTERPLANT_RETURN 은 반품 처분과 이어져 있어 뺀다). 409 ALREADY_CANCELLED — 이미 취소됐다. 409 STATE_LOCKED — 받는 창고가 이미 받았다(일부만 받은 것도) · 남은 이동 중 수량을 분실 · 되돌림 처리했거나 그 처리가 결재 중이다(결재가 반려되면 풀린다). 오프라인 대기열에 넣지 않는다. ERP — 반출 때 재고이동을 보낸 이동은 취소 행(C)이 나간다. 받은 양만 보내는 이동(자재 창고 ↔ 생산 창고 · 공장이 다른 이동)은 보낸 것이 없어 아무것도 나가지 않는다. 받는 창고로 간 도착 대기 알림은 거두지 않고 취소 알림도 보내지 않는다. 근거: M-01-10 §6 · §8-8 · 근거: 사용자 결정 2026-12-25(보낸 기록을 취소하는 방식 · 같은 창고 작업자 누구나 · 시간 제한 없음)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockTransferCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "취소됨",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockTransfer"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패(cancelReason 비었음) 또는 code=TYPE_NOT_CANCELABLE · NEGATIVE_BALANCE(이동 중 재고가 보낸 양보다 적다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증 범위 밖 — 창고가 없는 단말 · 다른 창고나 다른 공장에서 보낸 이동 · 없는 이동 · 사번이 단말 공장의 작업자가 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — PDA 단말이 아니다. 근거: M-01-10",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 재고 이동",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "취소할 수 없는 상태(errors[].code — ALREADY_CANCELLED · STATE_LOCKED) 또는 저장 충돌(conflictCause — versionNo 가 다르다 · 다시 읽으면 풀린다)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/ConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/trace/material-lot-flows": {
@@ -32935,6 +33056,33 @@
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS"
      },
+     "versionNo": {
+      "x-source-column": "version_no",
+      "type": "integer",
+      "description": "재고 이동의 버전 — 상세의 ETag 와 같은 값이다. 반출 취소(:cancel) 본문에 보낸다. 단말은 상세를 부르지 못해 목록의 이 값으로 보낸다"
+     },
+     "cancelledAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "반출을 취소한 시각 — 취소하지 않았으면 null"
+     },
+     "cancelledByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "반출을 취소한 작업자 이름 — 취소하지 않았으면 null"
+     },
+     "cancelReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "반출 취소 사유 — 취소하지 않았으면 null"
+     },
      "reasonCode": {
       "x-source-column": "reason_code",
       "type": [
@@ -33018,6 +33166,28 @@
      }
     },
     "x-internal-note": "한 행에 shipped_at·received_at 이 둘 다 있다 — 두 문서가 아니라 한 문서의 두 전이다(02-URL동작규약 §2-4). ⚠ 창고 간(from_warehouse_id ≠ to_warehouse_id)만 받는다 — 창고 «안» Location·파렛트 간 이동을 담을 헤더가 없어 M-01-07 임시 적치의 복귀 경로가 막힌다. 후보 ① CHECK를 from_location_id ≠ to_location_id 로 완화 ② handling_unit_content 파렛트 재편성 이력 신설. 근거: 공유계약 §I-19 · M-01-10 §5-1 · omf-mes#82"
+   },
+   "StockTransferCancel": {
+    "type": "object",
+    "required": [
+     "versionNo",
+     "cancelReason"
+    ],
+    "properties": {
+     "versionNo": {
+      "type": "integer",
+      "description": "재고 이동의 versionNo(목록 · 상세가 준다) — 다르면 409 저장 충돌",
+      "example": 1
+     },
+     "cancelReason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "취소 사유",
+      "example": "다른 창고로 잘못 보냈다"
+     }
+    },
+    "description": "근거: PDA 재고 이동 반출 취소(사용자 결정 2026-12-25)"
    },
    "StockTransferArrive": {
     "type": "object",

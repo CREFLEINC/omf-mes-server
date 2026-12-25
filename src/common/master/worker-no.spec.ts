@@ -343,7 +343,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 창고 간 이동 등록 · 도착 확정을 WorkerNoOptional 로 — 관리웹이 공장간 반송을 등록한다(사용자 결정 2026-12-25): 48 → 46.
     // 창고 PDA 보류 등록 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 보류 등록과 같은 단말 품질 쓰기 범위: 46 → 47.
     // 반품 · 폐기 PDA 반출 확정 `:scan-post`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 47 → 48.
-    expect(required).toBe(48);
+    // PDA 재고 이동 반출 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 48 → 49.
+    expect(required).toBe(49);
   });
 });
 
