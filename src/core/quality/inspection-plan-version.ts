@@ -99,6 +99,17 @@ export async function planDefaultSkip(
 }
 
 /** 편성이 OQC 의뢰를 어떻게 세울지 — `prepareOqcRequests` 와 같은 판정(사용자 결정 2026-12-09). */
+/**
+ * 들어오는 자재(입하 · 공장간 이동 도착)를 수입검사해야 하나 — 품목이 수입검사 대상이고 그날의 IQC 기준이 「기본 생략」이 아니면 검사한다.
+ * 품목 전용 기준이 없으면 검사하지 않는다(omf-all-around#366).
+ */
+export async function incomingInspectionNeeded(db: Prisma.TransactionClient, itemId: bigint, required: boolean, businessDate: string): Promise<boolean> {
+  if (!required) return false;
+  const version = await findInspectionPlanVersion(db, 'IQC', Number(itemId), businessDate);
+  if (version === null) return !(await inspectionPlanMissing(db, 'IQC', Number(itemId), businessDate));
+  return !(await planDefaultSkip(db, version));
+}
+
 export type InspectionPlanReadiness = 'READY' | 'MISSING' | 'DEFAULT_SKIP' | 'MULTIPLE';
 
 /**
