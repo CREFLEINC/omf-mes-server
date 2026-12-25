@@ -49,7 +49,8 @@ describe('terminal logistics scope', () => {
     // PDA 자재 피킹 출고 결재 없는 취소(사용자 결정 2026-12-25): 64 → 65.
     // 창고 POP 의 창고 간 수불 조회 3건(사용자 결정 2026-12-25): 65 → 68.
     // 생산 창고 PDA 자재 요청 등록(사용자 결정 2026-12-25): 68 → 69. 요청 목록 · 보낼 수 있는 양: 69 → 71. 요청 취소: 71 → 72. 수령 취소: 72 → 73.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(73);
+    // PDA 입하의 발주 품목 조회(사용자 결정 2026-12-25): 73 → 74.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(74);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(

@@ -50,6 +50,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /logistics/picking-orders': ['POP', 'MOBILE'],
   // POP 은 창고 POP 「출고 요청」 탭(P-06-05)이 요청 하나를 펼쳐 본다 — 읽기만, 목록과 같은 범위(사용자 결정 2026-12-25).
   'GET /logistics/picking-orders/{pickingOrderId}': ['POP', 'MOBILE'],
+  // PDA 입하가 공급사의 남은 품목을 품목 코드·이름째 읽는다(사용자 결정 2026-12-25) — 발주 목록처럼 공장으로만 거르고 단말 창고는 보지 않는다.
+  'GET /logistics/purchase-order-lines': ['MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /logistics/purchase-orders/{purchaseOrderId}': ['MOBILE'],
   'GET /logistics/putaway-tasks': ['MOBILE'],
@@ -201,6 +203,7 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/goods-issues':
     case 'GET /logistics/inbound-lots':
     case 'GET /logistics/inbound-receipts':
+    case 'GET /logistics/purchase-order-lines':
     case 'GET /logistics/purchase-orders':
     case 'GET /logistics/putaway-tasks':
     case 'GET /logistics/putaway-pending-lots':
