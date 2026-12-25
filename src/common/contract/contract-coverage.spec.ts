@@ -212,8 +212,9 @@ describe('계약 커버리지', () => {
     // 불합격 처리 이력 상세 GET /quality/incoming-rejections/{nonconformanceId}(사용자 결정 2026-12-25): 754 → 755.
     // ERP 에 안 올린 반품 · 반송 GET /integration/erp-unsent-returns(사용자 결정 2026-12-25): 755 → 756.
     // 창고 PDA 보류 등록 취소 POST /quality/lot-holds/{lotHoldId}:cancel(사용자 결정 2026-12-25): 756 → 757.
-    // 반품 · 폐기 PDA 반출 확정 `:scan-post` · 확정 전 공급사 반품 취소 `:cancel-registered`(사용자 결정 2026-12-25): 757 → 759.
-    expect(registry.size).toBe(759);
+    // 생산 창고 OQC 에서 가져올 LOT GET /quality/lot-oqc-inspections:refill-candidates(사용자 결정 2026-12-25): 757 → 758.
+    // 반품 · 폐기 PDA 반출 확정 `:scan-post` · 확정 전 공급사 반품 취소 `:cancel-registered`(사용자 결정 2026-12-25): 758 → 760.
+    expect(registry.size).toBe(760);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
