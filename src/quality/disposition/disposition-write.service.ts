@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
-import { LotHoldService, LotQualityStatusService, Tx } from '../../core/lot';
+import { LotHoldService, LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, Tx } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isBundleIqcTarget } from '../inspection/inspection-request-lots';
 import { reopenIqcRequestForReworkWithin } from '../inspection/inspection-request-reopen';
@@ -59,6 +59,8 @@ interface Target {
   sortedChild: boolean;
   /** 새 흐름 입하 LOT IQC 부적합 — 판정 하나가 LOT 전부를 옮기므로 일부 수량 판정이 없다(FR-038). */
   inboundLotIqc: boolean;
+  /** 생산 창고 OQC 가 뺀 불량을 모은 LOT 의 부적합 — 처분 전에는 POP 이 불량을 더하거나 뺄 수 있다(사용자 결정 2026-12-26). */
+  oqcRemoval: boolean;
   /** 수입검사(IQC) 부적합 — 공급사가 있는 자재다. 반품 처분은 여기에만 있다. */
   iqc: boolean;
   /** 공장간 이동 도착 검사의 부적합 — 돌려보낼 곳이 공급사가 아니라 보낸 공장이다. */
@@ -144,6 +146,10 @@ export class DispositionWriteService {
       // 계약 「409 는 둘이다 — 남은 수량을 넘길 때, 그리고 이미 닫힌 부적합일 때」.
       if (locked.status_code === DECIDED) {
         throw new ConflictException('user', '이미 종결된 부적합이라 판정을 저장할 수 없습니다.', { code: INVALID_STATE });
+      }
+      // 화면을 연 뒤 POP 이 불량을 더했으면 수량이 아니라 판 번호로 알린다 — 다시 읽으면 늘어난 수량이 보인다.
+      if (target.oqcRemoval && locked.version_no !== version) {
+        assertUpdated(0, 'user', { code: VERSION_CONFLICT, currentVersion: String(locked.version_no) });
       }
       assertWithinRemaining(qty, target);
 
@@ -284,7 +290,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
       inspection_request: { select: { target_type_code: true, inspection_type_code: true } },
       item: { select: { base_uom_id: true } },
       nonconformance_lot: {
-        orderBy: { nonconformance_lot_id: 'asc' }, select: { lot_id: true, affected_qty: true, uom_id: true, lot: { select: { inbound_lot_id: true } } },
+        orderBy: { nonconformance_lot_id: 'asc' }, select: { lot_id: true, affected_qty: true, uom_id: true, lot: { select: { inbound_lot_id: true, source_type_code: true } } },
       },
       disposition_decision: { select: { decision_qty: true } },
     },
@@ -303,6 +309,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     uomScale: uom.decimal_scale,
     sortedChild: (nc.source_nonconformance_id ?? null) !== null,
     inboundLotIqc: isBundleIqcTarget(nc.inspection_request?.target_type_code ?? ''),
+    oqcRemoval: lots.some((row) => row.lot.source_type_code === OQC_REMOVAL_SPLIT_SOURCE),
     iqc: nc.inspection_request?.inspection_type_code === 'IQC',
     transferArrival: nc.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL',
     returned: nc.return_stock_transfer_id !== null,
@@ -340,8 +347,8 @@ function assertShape(body: DispositionDecisionCreate, target: Target): QtyDecisi
 function assertWithinRemaining(body: QtyDecision, target: Target): void {
   const summary = remainingSummary(target.affectedQtyTotal, target.decidedQtyTotal, target.uomId);
   const qty = new Prisma.Decimal(body.decisionQty);
-  // 묶음 IQC(입하 LOT · 공장간 이동 도착) 부적합은 판정 하나가 LOT 전부를 옮긴다 — 남은 수량 전부가 아니면 LOT 상태와 부적합 상태가 어긋난다(FR-038).
-  if (target.inboundLotIqc && qty.lessThan(summary.remainingQty)) {
+  // 묶음 IQC(입하 LOT · 공장간 이동 도착) 부적합과 OQC 가 뺀 불량을 모은 부적합은 판정 하나가 LOT 전부를 옮긴다 — 남은 수량 전부가 아니면 LOT 상태와 부적합 상태가 어긋난다(FR-038).
+  if ((target.inboundLotIqc || target.oqcRemoval) && qty.lessThan(summary.remainingQty)) {
     throw one(field('decisionQty', ERROR_CODE.INVALID, `이 부적합은 판정 하나가 LOT 전부를 옮깁니다. 남은 수량 전부(${String(summary.remainingQty)})로 판정하세요.`));
   }
   if (qty.lessThanOrEqualTo(summary.remainingQty)) return;

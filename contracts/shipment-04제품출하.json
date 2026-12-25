@@ -2286,7 +2286,7 @@
        "format": "int64",
        "example": 1001
       },
-      "description": "이 검사 건에 묶인 부적합만 낸다 — 검사 조회·판정 OQC 탭이 생산 LOT 검사 건의 처분 상자에 쓴다(omf-all-around#520). 한 건에 여럿일 수 있다: 재작업 뒤 불량은 나눈 LOT 의 부적합이지만 원래 검사 건을 가리킨다."
+      "description": "이 검사 건에 묶인 부적합만 낸다 — 검사 조회·판정 OQC 탭이 생산 LOT 검사 건의 처분 상자에 쓴다(omf-all-around#520). 한 건에 여럿일 수 있다: 재작업 뒤 불량은 나눈 LOT 의 부적합이지만 원래 검사 건을 가리킨다. 생산 창고 OQC 가 여러 LOT 에서 뺀 불량을 모은 부적합은 그 가운데 어느 LOT 의 검사 건으로 찾아도 나온다(사용자 결정 2026-12-26)."
      },
      {
       "name": "severityCode",
@@ -4159,6 +4159,13 @@
       },
       "description": "영향 LOT. 상세와 목록이 이 한 스키마를 공유하므로 필수로 둔다 — 상세(W-04-07 · W-03-10 ②)가 대상 LOT 표를 그리는 데 보장이 필요하다. ⛔ 목록의 「수량」 열은 이 배열을 세어 만들지 않는다 — affectedQtyTotal 이 그 자리다. 근거: W-03-10 §3 · §4-A · omf-mes#253"
      },
+     "removedFrom": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/NonconformanceRemovedFrom"
+      },
+      "description": "생산 창고 OQC 가 불량을 빼 모은 부적합만 — 어느 LOT 의 어느 판정이 몇 개를 뺐는지. 판정 순. 취소한 판정은 없다. 그 밖의 부적합은 빈 배열. 근거: 사용자 결정 2026-12-26"
+     },
      "versionNo": {
       "type": "integer",
       "example": 1
@@ -4176,6 +4183,7 @@
      "uomId",
      "dispositionProgressCode",
      "lots",
+     "removedFrom",
      "sourceCode"
     ],
     "description": "부적합. W-04-07 「부적합 등록」이 만든다. 판정은 W-03-10 이 한다 — affectedQtyTotal·dispositionProgressCode 는 그 화면의 목록이 쓰는 서버 집계다. sourceCode 는 서버가 항상 파생해 내린다 — lots 가 minItems:1 필수라 대상 LOT 이 반드시 있다"
@@ -4237,6 +4245,90 @@
      "severityCode",
      "description",
      "lots"
+    ]
+   },
+   "NonconformanceRemovedFrom": {
+    "type": "object",
+    "description": "모은 불량 LOT 에 불량을 보탠 OQC 판정 하나(사용자 결정 2026-12-26).",
+    "properties": {
+     "inspectionResultId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "불량을 뺀 LOT"
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "P00000120261216000012"
+     },
+     "qty": {
+      "type": "number",
+      "example": 2,
+      "description": "이 판정이 뺀 수량"
+     },
+     "inspectedAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-26T03:00:00Z"
+     },
+     "defects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/NonconformanceRemovedDefect"
+      },
+      "description": "이 판정이 적은 불량 내역 — 등록 순"
+     }
+    },
+    "required": [
+     "inspectionResultId",
+     "lotId",
+     "lotNo",
+     "qty",
+     "inspectedAt",
+     "defects"
+    ]
+   },
+   "NonconformanceRemovedDefect": {
+    "type": "object",
+    "description": "OQC 판정이 적은 불량 내역 한 줄.",
+    "properties": {
+     "defectCodeId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "defectCode": {
+      "type": "string",
+      "example": "INJ-01"
+     },
+     "defectName": {
+      "type": "string",
+      "example": "가스"
+     },
+     "nameKo": {
+      "type": "string"
+     },
+     "nameVi": {
+      "type": "string"
+     },
+     "defectQty": {
+      "type": "number",
+      "example": 3
+     },
+     "defectDescription": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "defectCodeId",
+     "defectCode",
+     "defectName",
+     "defectQty"
     ]
    },
    "NonconformanceLot": {

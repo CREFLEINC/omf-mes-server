@@ -1,6 +1,7 @@
 /**
  * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4·D7). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
- * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다. W/O 를 취소하면 아직 안 집은 요청을 취소한다.
+ * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다. W/O 를 취소하면 아직 안 집은 요청을 취소하고,
+ * 마감하면 집은 양은 두고 나머지를 닫는다(사용자 결정 2026-12-26).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -10,12 +11,15 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
+import { pairKey } from '../src/core/material-issue/planned-stock';
+import { materialFree } from '../src/core/material-issue/readiness';
 import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
+import { WorkOrderCloseService } from '../src/production/work-order/work-order-close.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
 const PREFIX = `RMR${randomUUID().slice(0, 6)}`;
@@ -217,5 +221,75 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(x).toMatchObject({ status_code: 'CANCELLED', cancelled_at: expect.any(Date) });
     expect((await fx.pickings(forX.material_issue_request_id)).map((order) => order.status_code)).toEqual(['CANCELLED']);
     expect(y).toMatchObject({ status_code: forY.status_code, cancelled_at: null, closed_at: null });
+  });
+
+  /** 연동 마감 — 양품이 없어 미달이다. */
+  async function close(workOrderId: bigint): Promise<void> {
+    const worker = await prisma.worker.upsert({
+      where: { worker_no: `${PREFIX}-W` }, update: {},
+      create: { worker_no: `${PREFIX}-W`, worker_name: '마감시험', business_unit_id: fx.ids.unit, plant_id: sites.A.plantId, status_code: 'EMPLOYED' },
+    });
+    await prisma.$transaction((tx) => app.get(WorkOrderCloseService).closeWithin(
+      tx, Number(workOrderId), { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'OTHER' }, worker.worker_id,
+    ));
+  }
+
+  it('W/O 를 마감하면 안 집은 요청은 취소하고 피킹 지시도 닫는다 — 다른 W/O 의 요청은 그대로다', async () => {
+    const s = await site('G');
+    await fx.stock(s.mat, 'X', 100);
+    await fx.stock(s.mat, 'Y', 100);
+    const ended = await trackingWorkOrder(s, d1, 10);
+    const other = await trackingWorkOrder(s, d2, 10);
+    await materials.requestFor(ended);
+    await materials.requestFor(other);
+
+    await close(ended);
+
+    const [mine] = await demandRequests(ended);
+    expect(mine).toMatchObject({ status_code: 'CANCELLED', cancelled_at: expect.any(Date), closed_at: null });
+    expect((await fx.pickings(mine.material_issue_request_id)).map((order) => order.status_code)).toEqual(['CANCELLED']);
+    const [kept] = await demandRequests(other);
+    expect(kept).toMatchObject({ status_code: 'REGISTERED', cancelled_at: null, closed_at: null });
+    expect((await fx.pickings(kept.material_issue_request_id)).map((order) => order.status_code)).toEqual(['REGISTERED']);
+  });
+
+  it('W/O 를 마감하면 일부 집은 요청은 나머지만 닫는다 — 집은 양은 마감 뒤에도 출고되고 지시서가 닫힌다', async () => {
+    const s = await site('H');
+    await fx.stock(s.mat, 'X', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
+    await materials.requestFor(wo);
+    const [made] = await demandRequests(wo);
+    await fx.pick(made.material_issue_request_id, 6);
+
+    await close(wo);
+
+    const requestId = made.material_issue_request_id;
+    expect((await demandRequests(wo))[0]).toMatchObject({ status_code: 'REGISTERED', closed_at: expect.any(Date), close_reason_code: 'WO_CLOSED', cancelled_at: null });
+    const [order] = await fx.pickings(requestId);
+    expect(order.status_code).toBe('REGISTERED');
+    expect(order.picking_line.map((line) => [line.planned_qty.toNumber(), line.picked_qty.toNumber()])).toEqual([[6, 6]]);
+    // 닫은 14 는 자재창고 출고 예정에서 빠진다 — 재고 100 − 집은 6.
+    expect((await materialFree(prisma, [s.plantId], [fx.items.X])).get(pairKey(s.plantId, fx.items.X))?.toNumber()).toBe(94);
+
+    await fx.issue(requestId, 6);
+
+    expect((await demandRequests(wo))[0].material_issue_request_line[0].issued_qty.toNumber()).toBe(6);
+    expect((await fx.pickings(requestId))[0].status_code).not.toBe('REGISTERED');
+  });
+
+  it('W/O 를 마감할 때 집은 양이 이미 다 나갔으면 나머지를 닫으면서 지시서도 닫는다', async () => {
+    const s = await site('I');
+    await fx.stock(s.mat, 'X', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
+    await materials.requestFor(wo);
+    const [made] = await demandRequests(wo);
+    await fx.pick(made.material_issue_request_id, 6);
+    await fx.issue(made.material_issue_request_id, 6);
+
+    await close(wo);
+
+    expect((await demandRequests(wo))[0]).toMatchObject({ closed_at: expect.any(Date), close_reason_code: 'WO_CLOSED' });
+    const [order] = await fx.pickings(made.material_issue_request_id);
+    expect(['REGISTERED', 'CANCELLED']).not.toContain(order.status_code);
   });
 });

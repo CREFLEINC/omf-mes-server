@@ -7,7 +7,8 @@ describe('NonconformanceQueryService.list — withoutInspectionRequestOnly', () 
   const setup = () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
-    const prisma = { nonconformance: { findMany, count } };
+    // 불량을 모은 LOT 이 없는 검사 건 — 모인 LOT 으로 찾는 쪽은 `lot-oqc-defect-pool-disposition.e2e-spec.ts` 가 본다.
+    const prisma = { nonconformance: { findMany, count }, lot_oqc_removal: { findMany: jest.fn().mockResolvedValue([]) } };
     const service = new NonconformanceQueryService(prisma as never);
     return { service, findMany, count };
   };

@@ -69,6 +69,8 @@ export interface PickingOrderView {
   issueRequestNo: string | null;
   requestedAt: string | null;
   requiredAt: string | null;
+  /** 긴급 — 2근무일 전 0시가 지난 뒤에 배포한 W/O 의 자재다(`arrivalDeadline`). */
+  urgent: boolean;
   /** 이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것(client#2727). */
   demandWorkOrders: DemandWorkOrderView[];
 }

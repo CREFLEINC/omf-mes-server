@@ -4765,7 +4765,7 @@ model lot_oqc_removal {
   inspection_result_id BigInt            @unique(map: "uq_lot_oqc_removal_result")
   lot_id               BigInt
   location_id          BigInt
-  defect_lot_id        BigInt            @unique(map: "uq_lot_oqc_removal_defect_lot")
+  defect_lot_id        BigInt
   removed_qty          Decimal           @db.Decimal(20, 6)
   uom_id               BigInt
   created_at           DateTime          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
@@ -4778,6 +4778,7 @@ model lot_oqc_removal {
   lot_oqc_refill       lot_oqc_refill[]
 
   @@index([lot_id], map: "ix_lot_oqc_removal_lot")
+  @@index([defect_lot_id], map: "ix_lot_oqc_removal_defect_lot")
   @@schema("quality")
 }
 
@@ -4997,7 +4998,7 @@ model lot {
   inspection_request_lot inspection_request_lot[]
   inspection_request_manual inspection_request_manual[]
   lot_oqc_removal        lot_oqc_removal[] @relation("lot_oqc_removal_lot")
-  lot_oqc_removal_defect lot_oqc_removal?  @relation("lot_oqc_removal_defect_lot")
+  lot_oqc_removal_defect lot_oqc_removal[] @relation("lot_oqc_removal_defect_lot")
   lot_oqc_refill_source  lot_oqc_refill[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")

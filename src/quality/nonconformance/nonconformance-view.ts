@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { toDateString } from '../../common/master';
+import { REMOVED_INTO_LOT, RemovedFromView, removedFromView } from './nonconformance-removed-from';
 import { SOURCE_LOT_SELECT, SourceCode, sourceCodeOf } from './nonconformance-source';
 import { TRANSFER_ARRIVAL_TARGET } from '../inspection/inspection-request-lots';
 
@@ -14,7 +15,7 @@ import { TRANSFER_ARRIVAL_TARGET } from '../inspection/inspection-request-lots';
 export const NONCONFORMANCE_INCLUDE = {
   nonconformance_lot: {
     orderBy: { nonconformance_lot_id: 'asc' },
-    include: { lot: { select: { lot_no: true, inbound_lot: { select: { inbound_lot_no: true, supplier: { select: { partner_name: true } } } }, ...SOURCE_LOT_SELECT } } },
+    include: { lot: { select: { lot_no: true, lot_oqc_removal_defect: REMOVED_INTO_LOT, inbound_lot: { select: { inbound_lot_no: true, supplier: { select: { partner_name: true } } } }, ...SOURCE_LOT_SELECT } } },
   },
   disposition_decision: { select: { decision_qty: true } },
   // 입하 LOT 판정 확정이 만든 부적합(피처 005) — 입하 LOT·검사 번호·공급사와 결과 ↔ LOT 매칭 요약(참고)을 낸다.
@@ -100,6 +101,8 @@ export interface NonconformanceView {
   uomId: number;
   dispositionProgressCode: 'NOT_STARTED' | 'PARTIAL' | 'COMPLETED';
   lots: NonconformanceLotView[];
+  /** 생산 창고 OQC 가 뺀 불량을 모은 부적합만 — 그 밖은 빈 배열. */
+  removedFrom: RemovedFromView[];
 }
 
 /**
@@ -160,6 +163,7 @@ export function nonconformanceView(row: NonconformanceRow): NonconformanceView {
     uomId,
     dispositionProgressCode: dispositionProgressCodeOf(decidedQtyTotalDecimal, affectedQtyTotalDecimal),
     lots: lots.map((lot) => nonconformanceLotView(lot, iqc)),
+    removedFrom: removedFromView(row.inspection_result_id, lots.flatMap((lot) => lot.lot.lot_oqc_removal_defect)),
   });
 }
 
