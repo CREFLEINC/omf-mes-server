@@ -32,6 +32,7 @@ import {
 } from './inspection-result-write-rules';
 import {
   CONFIRMED,
+  RESULT_CANCELLED,
   assertConfirmedShape,
   assertMeasurementValues,
   assertQuantityBounds,
@@ -284,6 +285,9 @@ export class InspectionResultWriteService {
           ? '확정된 검사 결과는 고칠 수 없습니다 — 번복은 재검 회차입니다.'
           : '판정 확정된 결과입니다 — 확정을 취소한 뒤 고치세요(재작업으로 다시 연 검사는 새 결과를 더하세요).';
         throw new ConflictException('user', message, { code: INVALID_STATE });
+      }
+      if (current.status_code === RESULT_CANCELLED) {
+        throw new ConflictException('user', '취소된 검사 결과는 고칠 수 없습니다.', { code: INVALID_STATE });
       }
       const before = inbound === null ? undefined : await lockOpenInboundLotRequest(tx, current.inspection_request_id, inspectionResultId);
       // ⛔ 수량 합을 강제하지 않는다 — 작성중이라 M-e ⓑ 뒤 DB 도 안 잡는다(§5-2). 확정으로 넘어갈 때

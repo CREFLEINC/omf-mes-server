@@ -137,6 +137,20 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     expect(ranged.items.map((row: Row) => row.lotId)).toContain(Number(longAgo.lotId));
   });
 
+  it('omf-all-around#458 라벨을 찍은 분할 LOT 의 수량을 재고 조정으로 바꾸면 다시 발행 대기다 — 재고가 남아 있을 때만', async () => {
+    const { lotId } = await split(40, DAY(-1));
+    await balance(lotId, 40);
+    await labelAt(lotId, new Date(Date.now() - 60_000));
+    const pending = async () => ((await list(`plantId=${String(ids.plant)}&size=200`)).items as (Row & { labelQtyChanged: boolean })[]).find((row) => row.lotId === Number(lotId));
+    expect(await pending()).toBeUndefined();
+
+    await adjust(lotId, -5);
+    expect(await pending()).toMatchObject({ rowKind: 'SPLIT', labelQtyChanged: true });
+
+    await prisma.inventory_balance.updateMany({ where: { lot_id: lotId }, data: { on_hand_qty: 0 } });
+    expect(await pending()).toBeUndefined();
+  });
+
   it('US2-5 분할이 아닌 LOT(전량 출고한 원래 LOT)은 나오지 않는다', async () => {
     const body = await list(`plantId=${String(ids.plant)}&size=200`);
     expect(body.items.map((row: Row) => row.lotId)).not.toContain(Number(ids.root));
@@ -572,6 +586,33 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     });
   }
 
+  /** 전기된 재고 조정 한 줄 — 조정 줄이 원장 줄을 가리킨다(「수량 변경」 판정이 원장 줄 시각을 본다). */
+  async function adjust(lotId: bigint, qty: number): Promise<void> {
+    splitSeq += 1;
+    const no = `${PREFIX}-ADJ-${String(splitSeq)}`;
+    const ledger = await prisma.inventory_transaction.create({
+      data: {
+        business_date: new Date('2026-05-04'), transaction_no: no, transaction_type_code: 'INVENTORY_ADJUSTMENT', plant_id: ids.plant,
+        occurred_at: new Date(), source_document_type_code: 'INVENTORY_ADJUSTMENT', source_document_id: 0, status_code: 'POSTED', idempotency_key: no,
+      },
+    });
+    const line = await prisma.inventory_transaction_line.create({
+      data: {
+        inventory_transaction_id: ledger.inventory_transaction_id, business_date: ledger.business_date, line_no: 1, item_id: ids.item, lot_id: lotId,
+        qty: Math.abs(qty), uom_id: ids.uom, from_warehouse_id: ids.warehouse, from_location_id: ids.location,
+        from_quality_status_code: 'NORMAL', from_inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWN',
+      },
+    });
+    const adjustment = await prisma.inventory_adjustment.create({ data: { inventory_adjustment_no: no, reason_code: 'TRANSPORT_DAMAGE', status_code: 'POSTED' } });
+    await prisma.inventory_adjustment_line.create({
+      data: {
+        inventory_adjustment_id: adjustment.inventory_adjustment_id, line_no: 1, location_id: ids.location, item_id: ids.item, lot_id: lotId,
+        quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', adjustment_qty: qty, uom_id: ids.uom, reason_code: 'TRANSPORT_DAMAGE',
+        inventory_transaction_line_id: line.inventory_transaction_line_id,
+      },
+    });
+  }
+
   async function list(query: string) {
     const response = await request(app.getHttpServer()).get(`${LIST}?${query}`).set('Cookie', cookie).expect(200);
     return response.body;
@@ -709,8 +750,16 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     const users = `SELECT app_user_id FROM app.app_user WHERE login_id LIKE '${PREFIX}%'`;
     const roles = `SELECT role_id FROM app.role WHERE role_code LIKE '${PREFIX}%'`;
     const issues = `SELECT goods_issue_id FROM logistics.goods_issue WHERE goods_issue_no LIKE '${PREFIX}%'`;
+    // 재고원장은 트리거가 삭제를 막는다 — 이 시험이 심은 조정 원장만 트리거를 끄고 지운다.
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.$executeRawUnsafe(`DELETE FROM inventory.inventory_transaction_line WHERE lot_id IN (${lots})`);
+      await tx.$executeRawUnsafe(`DELETE FROM inventory.inventory_transaction WHERE transaction_no LIKE '${PREFIX}%'`);
+    });
     for (const sql of [
       `DELETE FROM app.document_issue_log WHERE lot_id IN (${lots}) OR (target_type_code = 'LOT' AND target_id IN (${lots}))`,
+      `DELETE FROM inventory.inventory_adjustment_line WHERE lot_id IN (${lots})`,
+      `DELETE FROM inventory.inventory_adjustment WHERE inventory_adjustment_no LIKE '${PREFIX}%'`,
       `DELETE FROM trace.lot_relation WHERE target_lot_id IN (${lots})`,
       `DELETE FROM inventory.inventory_balance WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
