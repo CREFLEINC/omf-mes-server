@@ -30110,6 +30110,7 @@
      "issueWorkDate",
      "itemCount",
      "pickedLotCount",
+     "pickedItemCount",
      "stockAvailable",
      "toWarehouse",
      "toLocation",
@@ -30231,6 +30232,12 @@
       "minimum": 0,
       "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 0
+     },
+     "pickedItemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 1,
+      "description": "피킹을 마친 품목 수 — 이 지시서가 맡은 양을 다 집은 품목 수다. itemCount 와 함께 「1/3」으로 보인다. 맡은 양은 요청 수량에서 같은 요청의 다른 지시서(취소 아님)가 집은 양과 넘겨받아 채워진 양을 뺀 것이라, 다른 지시서가 다 집은 품목은 이 지시서에서도 마친 것으로 센다. 재생재로 집은 양은 신재 품목으로 센다. ⚠ 재고가 없어 더 못 집는 품목은 세지 않는다 — 상세 items[].fullyPicked(출고 완료 판정)와 다르다. 출고 요청이 원천이 아닌 지시서(출하 피킹)는 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "stockAvailable": {
       "type": "boolean",
