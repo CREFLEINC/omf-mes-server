@@ -75,17 +75,21 @@ export interface InspectionRequestPoAllocationView {
   qty: number;
 }
 
-export interface InboundLotRequestDetailView {
-  inboundLotVersionNo: number;
-  lots: InspectionRequestLotView[];
-  poAllocations: InspectionRequestPoAllocationView[];
-  unallocatedQty: number;
+/** 묶음 IQC(입하 LOT · 공장간 이동 도착) 상세가 함께 싣는 결과 · 판정 칸. */
+export interface BundleResultDetailView {
   results: InspectionRequestResultView[];
   lotJudgments: InspectionRequestLotJudgmentView[];
   nextResultSeqNo: number;
   confirmedByName: string | null;
   nonconformanceId: number | null;
   nonconformanceNo: string | null;
+}
+
+export interface InboundLotRequestDetailView extends BundleResultDetailView {
+  inboundLotVersionNo: number;
+  lots: InspectionRequestLotView[];
+  poAllocations: InspectionRequestPoAllocationView[];
+  unallocatedQty: number;
 }
 
 type Row = { inspection_request_id: bigint; target_type_code: string; inbound_lot_id: bigint | null; lot_id: bigint | null };
@@ -144,15 +148,8 @@ export async function inboundLotRequestDetail(
 ): Promise<InboundLotRequestDetailView | undefined> {
   if (row.target_type_code !== INBOUND_LOT_TARGET || row.inbound_lot_id == null) return undefined;
   const inboundLotId = row.inbound_lot_id;
-  const [lots, received, inbound, results, nextSeqNo, confirmer, nonconformance] = await Promise.all([
-    prisma.lot.findMany({
-      where: { inbound_lot_id: inboundLotId },
-      orderBy: { lot_no: 'asc' },
-      select: {
-        lot_id: true, lot_no: true, initial_qty: true, status_code: true,
-        package_uom_id: true, package_count: true, qty_per_package: true, package_uom: { select: { uom_code: true, uom_name: true } },
-      },
-    }),
+  const [lots, received, inbound] = await Promise.all([
+    prisma.lot.findMany({ where: { inbound_lot_id: inboundLotId }, orderBy: { lot_no: 'asc' }, select: LOT_VIEW_SELECT }),
     prisma.$queryRaw<{ lot_id: bigint }[]>`
       SELECT DISTINCT grl.lot_id
         FROM logistics.goods_receipt_line grl
@@ -162,6 +159,42 @@ export async function inboundLotRequestDetail(
     prisma.inbound_lot.findUniqueOrThrow({
       where: { inbound_lot_id: inboundLotId }, select: { version_no: true, inbound_receipt_line: { select: LINE_SELECT } },
     }),
+  ]);
+  const receivedLots = new Set(received.map((lot) => lot.lot_id));
+  const line = inbound.inbound_receipt_line;
+  const allocated = line.inbound_receipt_po_allocation.reduce((sum, allocation) => sum.plus(allocation.allocated_qty), new Prisma.Decimal(0));
+  return {
+    inboundLotVersionNo: inbound.version_no,
+    lots: lots.map((lot) => requestLotView(lot, receivedLots.has(lot.lot_id))),
+    poAllocations: line.inbound_receipt_po_allocation.map((allocation) => {
+      const order = allocation.purchase_order_line.purchase_order;
+      return {
+        purchaseOrderLineId: Number(allocation.purchase_order_line_id), purchaseOrderNo: order.purchase_order_no,
+        lineNo: allocation.purchase_order_line.line_no, orderDate: order.order_date.toISOString().slice(0, 10),
+        erpPurchaseOrderNo: order.erp_purchase_order_no, qty: Number(allocation.allocated_qty),
+      };
+    }),
+    unallocatedQty: Number(line.received_qty.minus(allocated)),
+    ...(await bundleResultDetail(prisma, row, lots)),
+  };
+}
+
+export const LOT_VIEW_SELECT = {
+  lot_id: true, lot_no: true, initial_qty: true, status_code: true,
+  package_uom_id: true, package_count: true, qty_per_package: true, package_uom: { select: { uom_code: true, uom_name: true } },
+} satisfies Prisma.lotSelect;
+
+export function requestLotView(lot: Prisma.lotGetPayload<{ select: typeof LOT_VIEW_SELECT }>, goodsReceived: boolean): InspectionRequestLotView {
+  return { lotId: Number(lot.lot_id), lotNo: lot.lot_no, lotQty: Number(lot.initial_qty), package: packageView(lot), statusCode: lot.status_code, goodsReceived };
+}
+
+/** 결과 목록 · LOT별 판정 · 다음 순번 · 확정한 사람 · 지금 확정이 만든 부적합 — 입하 LOT 검사와 도착 검사가 같다. */
+export async function bundleResultDetail(
+  prisma: PrismaService,
+  row: { inspection_request_id: bigint; status_code: string; confirmed_at: Date | null; confirmed_by?: bigint | null },
+  lots: readonly { lot_id: bigint; lot_no: string }[],
+): Promise<BundleResultDetailView> {
+  const [results, nextSeqNo, confirmer, nonconformance] = await Promise.all([
     prisma.inspection_result.findMany({ where: { inspection_request_id: row.inspection_request_id }, orderBy: { inspection_round: 'asc' }, select: RESULT_SELECT }),
     nextResultSequence(prisma, row.inspection_request_id),
     row.confirmed_by == null ? null : prisma.app_user.findUnique({ where: { app_user_id: row.confirmed_by }, select: { user_name: true } }),
@@ -174,24 +207,7 @@ export async function inboundLotRequestDetail(
     }),
   ]);
   const reasonNames = await reinspectionReasonNames(prisma, results);
-  const receivedLots = new Set(received.map((lot) => lot.lot_id));
-  const line = inbound.inbound_receipt_line;
-  const allocated = line.inbound_receipt_po_allocation.reduce((sum, allocation) => sum.plus(allocation.allocated_qty), new Prisma.Decimal(0));
   return {
-    inboundLotVersionNo: inbound.version_no,
-    lots: lots.map((lot) => ({
-      lotId: Number(lot.lot_id), lotNo: lot.lot_no, lotQty: Number(lot.initial_qty), package: packageView(lot), statusCode: lot.status_code,
-      goodsReceived: receivedLots.has(lot.lot_id),
-    })),
-    poAllocations: line.inbound_receipt_po_allocation.map((allocation) => {
-      const order = allocation.purchase_order_line.purchase_order;
-      return {
-        purchaseOrderLineId: Number(allocation.purchase_order_line_id), purchaseOrderNo: order.purchase_order_no,
-        lineNo: allocation.purchase_order_line.line_no, orderDate: order.order_date.toISOString().slice(0, 10),
-        erpPurchaseOrderNo: order.erp_purchase_order_no, qty: Number(allocation.allocated_qty),
-      };
-    }),
-    unallocatedQty: Number(line.received_qty.minus(allocated)),
     results: results.map((result) => resultView(result, reasonNames)),
     lotJudgments: lotJudgmentViews(lots, results, reasonNames),
     nextResultSeqNo: nextSeqNo,

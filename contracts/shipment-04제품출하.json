@@ -3998,7 +3998,7 @@
        "string",
        "null"
       ],
-      "description": "입하 LOT 검사 부적합만 — IQC 검사 번호. 그 밖은 null. 근거: 피처 005 §10 · FR-041 · W-03-10 · omf-all-around#254"
+      "description": "입하 LOT 검사 부적합만 — IQC 검사 번호. 그 밖은 null. 근거: 피처 005 §10 · FR-041 · W-03-10 · omf-all-around#254 ⭐ 공장간 이동 도착 검사(TRANSFER_ARRIVAL · 사용자 결정 2026-12-25)의 부적합도 inspectionRequestNo·supplierName·unmatchedResults·lots[].matchedResults·lots[].rejectedResultCount 를 싣는다 — inboundLotId 는 null 이고, supplierName 은 부적합 LOT 들의 원래 공급사가 한 곳일 때만 싣는다(여러 곳이면 null)."
      },
      "supplierName": {
       "type": [
