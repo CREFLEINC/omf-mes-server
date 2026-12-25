@@ -2,6 +2,7 @@
  * 창고 간 수불 — 품목 목록(B1 · 사용자 결정 2026-12-20 · 2026-12-21). 자재 → 생산 보충 출고와 생산 → 자재 반납을 품목마다 맞춰 본다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -459,6 +460,52 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
       await documents({ statusCode: 'LOST' }, 400);
       await documents({}, 403, fx.cookie);
       expect(await documents({ plantId: Number(fx.ids.p2) })).toMatchObject({ items: [], statusCounts: statuses({}) });
+    });
+  });
+
+  describe('창고 POP 단말 — 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-25)', () => {
+    const DOCS = '/api/logistics/warehouse-movement-documents';
+    const tokens: Record<string, string> = {};
+    const paths = () => [BASE, `${BASE}/${Number(fx.items.X)}`, DOCS];
+    const read = (key: string, path: string, query: Record<string, unknown> = {}) =>
+      request(app.getHttpServer()).get(path).query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today, ...query }).set('Authorization', `Bearer ${tokens[key]}`);
+
+    beforeAll(async () => {
+      w.OTHER = await fx.warehouse(fx.ids.p2, 'OTHER', 'MATERIAL');
+      for (const [key, type, warehouseId] of [['POP-MAT', 'POP', w.MAT.warehouseId], ['POP-LINE', 'POP', null], ['PDA', 'MOBILE', w.MAT.warehouseId]] as const) {
+        const terminal = await prisma.terminal.create({
+          data: { terminal_code: `${PREFIX}-${key}`, plant_id: fx.ids.p1, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
+        });
+        tokens[key] = app.get(JwtService).sign({
+          sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(fx.ids.p1),
+        });
+      }
+    });
+
+    it('창고 POP 은 품목 목록 · 품목 상세 · 전표별 목록을 계정이 보는 그대로 읽는다 — 같은 공장이면 자기 창고가 아닌 창고로도 거른다', async () => {
+      const [items, item, documents] = paths();
+      const queries: [string, Record<string, unknown>][] = [
+        [items, {}], [items, { materialWarehouseId: Number(w.MAT2.warehouseId) }], [items, { productionWarehouseId: Number(w.PROD.warehouseId), resultCode: 'QTY_DIFFERENCE' }],
+        [item, {}], [documents, { size: 100 }], [documents, { materialWarehouseId: Number(w.MAT2.warehouseId), directionCode: 'ISSUE' }],
+      ];
+      for (const [path, query] of queries) {
+        const asSession = await request(app.getHttpServer()).get(path)
+          .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: today, ...query }).set('Cookie', fx.replenishmentCookie).expect(200);
+        expect((await read('POP-MAT', path, query).expect(200)).body).toEqual(asSession.body);
+      }
+      expect((await read('POP-MAT', items).expect(200)).body.items.length).toBeGreaterThan(0);
+    });
+
+    it('다른 공장 · 다른 공장의 창고는 401 이고 창고 없는 POP · PDA 는 읽지 못한다 — 차이 처리는 열지 않았다', async () => {
+      for (const path of paths()) {
+        await read('POP-MAT', path, { plantId: Number(fx.ids.p2) }).expect(401);
+        await read('POP-MAT', path, { materialWarehouseId: Number(w.OTHER.warehouseId) }).expect(401);
+        await read('POP-MAT', path, { productionWarehouseId: Number(w.OTHER.warehouseId) }).expect(401);
+        await read('POP-LINE', path).expect(401);
+        await read('PDA', path).expect(401);
+      }
+      await request(app.getHttpServer()).post(`${BASE}/differences:resolve`).set('Authorization', `Bearer ${tokens['POP-MAT']}`)
+        .set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`).send({}).expect(401);
     });
   });
 });
