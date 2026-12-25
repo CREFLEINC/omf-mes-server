@@ -9,6 +9,7 @@ import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/p
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
 import { finishConsumptionBeforeLink, queueLinkedConsumption } from './link-consumption';
+import { queueLinkedProducts } from './link-products';
 import { scopeWhere, scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
@@ -140,6 +141,11 @@ export class InternalOrderLinkService {
         },
       });
       await finishConsumptionBeforeLink(tx, order.production_order_id);
+      // 마감하지 않은 W/O 의 생산입고는 고르지 않아도 나간다. 마감한 W/O 는 보내기로 고를 때 넣는다(`queueReceipts`).
+      const open = await tx.work_order.findMany({
+        where: { production_plan: { production_order_id: order.production_order_id }, closed_at: null }, select: { work_order_id: true },
+      });
+      await queueLinkedProducts(tx, this.outbox, open.map((work) => work.work_order_id));
       await tx.production_order.update({
         where: { production_order_id: erp.production_order_id },
         data: { linked_internal_order_id: order.production_order_id, version_no: { increment: 1 } },
@@ -185,6 +191,7 @@ export class InternalOrderLinkService {
         });
       }
       await queueLinkedConsumption(tx, this.outbox, eligible.map((work) => work.id), actor);
+      await queueLinkedProducts(tx, this.outbox, eligible.map((work) => work.id));
     });
   }
 }
