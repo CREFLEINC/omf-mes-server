@@ -5,12 +5,14 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
+import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   HistoryItem,
   MaterialIssueCloseRemaining,
   MaterialIssueRequestCancel,
   MaterialIssueRequestEditService,
   MaterialIssueRequestUpdate,
+  RequestCancelActor,
 } from './material-issue-request-edit.service';
 import { MaterialIssueRequestDetail } from './material-issue-request-view';
 
@@ -41,9 +43,7 @@ export class MaterialIssueRequestEditController {
     @Param('materialIssueRequestId', ParseIntPipe) id: number,
     @Body() body: MaterialIssueRequestCancel,
   ): Promise<MaterialIssueRequestDetail> {
-    const session = currentSession(request);
-    if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.edits.cancel(id, body, session.userId, session.permissions));
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.edits.cancel(id, body, cancelActorOf(request)));
   }
 
   @Post(':materialIssueRequestId\\:close-remaining')
@@ -65,6 +65,14 @@ export class MaterialIssueRequestEditController {
     if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
     return this.edits.history(id, session.permissions);
   }
+}
+
+function cancelActorOf(request: Request): RequestCancelActor {
+  const session = currentSession(request);
+  if (session !== undefined) return { appUserId: session.userId, permissions: session.permissions };
+  const actor = logisticsWriteActorOf(request, 'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel');
+  if (actor.terminalAudit === undefined) throw new UnauthorizedException('세션이 없습니다.');
+  return { worker: { workerId: actor.workerId, terminalId: actor.terminalAudit.terminalId } };
 }
 
 function userOf(request: Request): number {
