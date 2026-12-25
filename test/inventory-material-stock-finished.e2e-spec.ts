@@ -5,6 +5,7 @@
  *   X 5(직접 2 + 반제품 SF 를 거쳐 3) · Y 1(SF 를 거쳐) · RES 0.25 KG(250 GR) · FLM 0.00025 KG(0.25 GR)
  *   BX 는 BOX 라 셀 수 없음 · SFO 1(다른 공장에만 BOM)
  *   Z0 · SF0 는 소요량 0 인 줄 — SF0 의 하위 자재 V 는 나오지 않는다.
+ * 그 위의 TOP 은 FG 3개와, 단위가 달라(BOX) 펼쳐지지 않는 SF 줄을 갖는다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -58,6 +59,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     await create('BX', 'MERCHANDISE');
     await create('Z0', 'RAW_MATERIAL');
     for (const key of ['SF', 'SFO', 'SF0']) await create(key, 'SEMI_FINISHED');
+    await create('TOP', 'FINISHED');
     Object.assign(item, fx.items, { FG: fx.ids.fg });
     Object.assign(fx.items, item);
 
@@ -66,6 +68,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     await bom(plant, 'SF', 1, [['X', 3], ['Y', 1], ['X', 0]]);
     await bom(plant, 'SF0', 1, [['V', 1]]);
     await bom(other, 'SFO', 1, [['W', 5]]);
+    await bom(plant, 'TOP', 1, [['FG', 3], ['SF', 7, uom.BOX]]);
 
     const stock = (key: string, qty: number): Promise<bigint> => fx.stock(warehouse, key as ItemKey, qty);
     await stock('X', 23);
@@ -175,5 +178,38 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
       const rejected = await get(`finishedItemId=${item[key]}`).expect(400);
       expect(rejected.body.errors.map((error: { field: string }) => error.field)).toEqual(['finishedItemId']);
     }
+  });
+
+  describe('자재를 쓰는 품목', () => {
+    interface Usage { itemCode: string; itemId: number; unitRequiredQty: number | null; uomCode: string }
+    const usedBy = async (key: string, plantId = plant): Promise<Usage[]> =>
+      (await request(app.getHttpServer())
+        .get(`/api/planning/boms:where-used?plantId=${plantId}&componentItemId=${item[key]}`).set('Cookie', fx.cookie).expect(200)).body.items as Usage[];
+    const brief = (rows: Usage[]): [string, number | null][] => rows.map((row) => [row.itemCode, row.unitRequiredQty]);
+
+    it('바로 위 반제품과 그 위 완제품까지 싣는다 — 1개에 드는 수량은 그 품목을 펼친 목록의 1대 소요량과 같다', async () => {
+      const rows = await usedBy('X');
+
+      // FG 는 직접 2 + SF 를 거쳐 3, TOP 은 FG 3개라 15. TOP 의 SF 줄(BOX)로는 올라가지 않는다.
+      expect(brief(rows)).toEqual([[code('FG'), 5], [code('SF'), 3], [code('TOP'), 15]]);
+      for (const row of rows) {
+        const listing = (await get(`finishedItemId=${row.itemId}&q=${code('X')}`).expect(200)).body as Listing;
+        expect(listing.items.map((stock) => stock.unitRequiredQty)).toEqual([row.unitRequiredQty]);
+      }
+      expect(contractValidator('production-02생산실행.json', 'GET /planning/boms:where-used')({ items: rows })).toBe(true);
+    });
+
+    it('소요량 0 인 줄 위로는 올라가지 않는다 — 자재가 0 으로 적힌 품목은 0 으로 싣는다', async () => {
+      // V 는 SF0 에 들어가지만 FG 는 SF0 를 0 으로 적었다. Z0 는 FG 에 0 으로 적혀 있고 FG 는 TOP 에 들어간다.
+      expect(brief(await usedBy('V'))).toEqual([[code('SF0'), 1]]);
+      expect(brief(await usedBy('Z0'))).toEqual([[code('FG'), 0], [code('TOP'), 0]]);
+    });
+
+    it('수량은 자재의 재고 단위다 — 바꿀 수 없으면 null 이고, 다른 공장의 BOM 은 보지 않는다', async () => {
+      expect(await usedBy('RES')).toMatchObject([{ itemCode: code('FG'), unitRequiredQty: 0.25, uomCode: 'KG' }, { itemCode: code('TOP'), unitRequiredQty: 0.75 }]);
+      expect(brief(await usedBy('BX'))).toEqual([[code('FG'), null], [code('TOP'), null]]);
+      // W 는 다른 공장에 있는 SFO 의 BOM 에만 들어간다.
+      expect(await usedBy('W')).toEqual([]);
+    });
   });
 });
