@@ -486,6 +486,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // `W-06-12` ERP 송신 — 고른 송신 항목의 송신 예정 목록(`statusCode=PENDING`)을 읽는다.
   // 요구서 §3 에 없는 자리다(사용자 지시 2026-10-27 · 장부 P-129).
   'GET /integration/messages': ['W-06-12'],
+  // ERP 에 안 올린 반품 · 반송(사용자 결정 2026-12-25) — ERP 송신을 맡은 사람이 ERP 와 맞추려고 본다.
+  'GET /integration/erp-unsent-returns': ['W-06-12'],
   // 보낼 내용(사용자 결정 2026-12-17) — ERP 송신 화면과 연계 메시지 화면이 같은 내용을 본다.
   'GET /integration/messages/{integrationMessageId}/send-content': ['W-06-10', 'W-06-12'],
   // 하루 묶음에 든 전표(사용자 결정 2026-12-25) — 보내는 내용과 같은 화면에서 본다.

@@ -210,7 +210,8 @@ describe('계약 커버리지', () => {
     // 공장간 교환품 후보 · 표시 수정 /logistics/stock-transfers/{stockTransferId}/replacement-candidates · /replacements(사용자 결정 2026-12-25): 751 → 753.
     // 불합격 처리 이력 GET /quality/incoming-rejections(사용자 결정 2026-12-25): 753 → 754.
     // 불합격 처리 이력 상세 GET /quality/incoming-rejections/{nonconformanceId}(사용자 결정 2026-12-25): 754 → 755.
-    expect(registry.size).toBe(755);
+    // ERP 에 안 올린 반품 · 반송 GET /integration/erp-unsent-returns(사용자 결정 2026-12-25): 755 → 756.
+    expect(registry.size).toBe(756);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
