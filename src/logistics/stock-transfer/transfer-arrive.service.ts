@@ -5,10 +5,12 @@ import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one
 import { assertWorkerNoExists } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
+import { moveLotsToPlantWithin } from '../../core/lot';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from './stock-transfer-view';
 import { TransferArriveOrigin, postTransferArrive } from './transfer-posting';
 
@@ -40,7 +42,7 @@ export type ArriveContext = {
 } & ({ actor: LogisticsWriteActor; appUserId?: never } | { appUserId: number; actor?: never });
 
 interface LockedTransfer {
-  stock_transfer_id: bigint; stock_transfer_no: string; to_warehouse_id: bigint;
+  stock_transfer_id: bigint; stock_transfer_no: string; from_warehouse_id: bigint; to_warehouse_id: bigint;
   status_code: string; received_at: Date | null; version_no: number;
 }
 
@@ -93,6 +95,18 @@ export class TransferArriveService {
     const rows = await arriveRows(tx, locked.stock_transfer_id);
     const known = new Map(rows.map((row) => [Number(row.stock_transfer_line_id), row]));
     await assertLines(tx, body.lines, known, locked.to_warehouse_id);
+    const actorUserId = context.actor?.appUserId ?? context.appUserId;
+    const ends = await transferPlants(tx, locked.from_warehouse_id, locked.to_warehouse_id);
+    if (ends.interPlant) {
+      assertInterPlantArrive(body.lines.map((item) => ({
+        receivedQty: item.receivedQty, shippedQty: (known.get(item.stockTransferLineId) as ArriveRow).shipped_qty,
+      })));
+      // ⭐ 받은 LOT 은 이 순간 받는 공장 소속이 된다. 잔액보다 «먼저» 잠근다(저장소 규칙 LOT → 잔액).
+      await moveLotsToPlantWithin(tx, {
+        lotIds: body.lines.filter((item) => item.receivedQty !== 0).map((item) => (known.get(item.stockTransferLineId) as ArriveRow).lot_id),
+        toPlantId: ends.toPlantId, updatedBy: actorUserId === undefined ? null : BigInt(actorUserId),
+      });
+    }
 
     // `receivedQty = 0` 인 라인은 원장 라인을 안 만든다(`qty > 0` CHECK) — 수량만 적는다.
     const moving = body.lines.filter((item) => item.receivedQty !== 0);
@@ -114,7 +128,7 @@ export class TransferArriveService {
           };
         }),
       },
-      context.actor?.appUserId ?? context.appUserId,
+      actorUserId,
     );
 
     let posted = 0;
@@ -145,7 +159,7 @@ export class TransferArriveService {
       data: {
         // ⛔ 서버 시각이 아니다 — 오프라인 큐가 몇 시간 뒤에 닿는다(C-1).
         received_at: new Date(body.occurredAt), status_code: statusCode,
-        updated_by: context.actor?.appUserId ?? context.appUserId ?? null, version_no: { increment: 1 },
+        updated_by: actorUserId ?? null, version_no: { increment: 1 },
       },
     });
     assertUpdated(changed.count);
@@ -161,7 +175,7 @@ export class TransferArriveService {
       where: { stock_transfer_id: locked.stock_transfer_id }, orderBy: { line_no: 'asc' },
     });
     // ⛔ ETag 를 안 내린다 — 계약 200 에 응답 헤더 선언이 0건이다.
-    return { stockTransfer: stockTransferView(header), lines: lines.map(stockTransferLineView) };
+    return { stockTransfer: stockTransferView(header, ends.interPlant), lines: lines.map(stockTransferLineView) };
   }
 }
 
@@ -170,7 +184,7 @@ async function lockTransfer(
   tx: Prisma.TransactionClient, stockTransferId: number,
 ): Promise<LockedTransfer> {
   const [row] = await tx.$queryRaw<LockedTransfer[]>`
-    SELECT stock_transfer_id, stock_transfer_no, to_warehouse_id, status_code, received_at, version_no
+    SELECT stock_transfer_id, stock_transfer_no, from_warehouse_id, to_warehouse_id, status_code, received_at, version_no
       FROM logistics.stock_transfer
      WHERE stock_transfer_id = ${BigInt(stockTransferId)}
        FOR UPDATE`;

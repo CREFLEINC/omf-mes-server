@@ -173,9 +173,9 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('If-Match', String(await issueVersion(goodsIssueId)))
       .expect(200);
   }
-  async function transfer(from: Place, to: Place, item: ItemKey, qty: number): Promise<{ id: number; lineId: number }> {
+  async function transfer(from: Place, to: Place, item: ItemKey, qty: number, lotId?: bigint): Promise<{ id: number; lineId: number }> {
     const balance = await prisma.inventory_balance.findFirstOrThrow({
-      where: { warehouse_id: from.warehouseId, item_id: fx.items[item], inventory_status_code: 'AVAILABLE', on_hand_qty: { gte: qty } },
+      where: { warehouse_id: from.warehouseId, item_id: fx.items[item], inventory_status_code: 'AVAILABLE', on_hand_qty: { gte: qty }, ...(lotId === undefined ? {} : { lot_id: lotId }) },
     });
     const res = await request(app.getHttpServer())
       .post('/api/logistics/stock-transfers')
@@ -621,12 +621,16 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     }
     const tomorrow = () => new Date(Date.now() + DAY_MS + 1000);
 
-    it('⭐ 반출 때는 보내지 않고, 도착한 양만 받은 공장의 하루 합산 T21 한 행으로 나간다 — 덜 온 양은 빠진다', async () => {
-      const out = await transfer(w.GEN, w.FAR, 'Z', 5);
-      expect(await queued((await transferLine(out.lineId)).issue_transaction_line_id)).toBe(0);
-      expect((await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: out.id } })).erp_move_daily).toBe(true);
+    it('⭐ 반출 때는 보내지 않고, 도착한 LOT 만 받은 공장의 하루 합산 T21 한 행으로 나간다 — 안 온 LOT 은 빠진다', async () => {
+      // 공장을 넘기는 LOT 은 통째로 보내고 통째로 받는다 — LOT 둘을 보내 하나만 받는다.
+      const arrived = await fx.stock(w.GEN, 'Z', 3, '2026-09-01T00:00:00Z');
+      const missing = await fx.stock(w.GEN, 'Z', 2, '2026-09-01T00:00:00Z');
+      const [first, second] = [await transfer(w.GEN, w.FAR, 'Z', 3, arrived), await transfer(w.GEN, w.FAR, 'Z', 2, missing)];
+      expect(await queued((await transferLine(first.lineId)).issue_transaction_line_id)).toBe(0);
+      expect((await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: first.id } })).erp_move_daily).toBe(true);
 
-      await arrive(out.id, out.lineId, 3);
+      await arrive(first.id, first.lineId, 3);
+      await arrive(second.id, second.lineId, 0);
       await closer().close(tomorrow());
       const made = await rowsOf(w.GEN, w.FAR);
       expect(made.plantId).toBe(fx.ids.p2);
@@ -637,15 +641,15 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     });
 
     it('돌아오는 방향도 T21 — 보낸 공장과 받은 공장이 뒤바뀐다', async () => {
-      const back = await transfer(w.FAR, w.GEN, 'Z', 2);
+      const back = await transfer(w.FAR, w.GEN, 'Z', 3);
       expect(await queued((await transferLine(back.lineId)).issue_transaction_line_id)).toBe(0);
-      await arrive(back.id, back.lineId, 2);
+      await arrive(back.id, back.lineId, 3);
       await closer().close(tomorrow());
       const made = await rowsOf(w.FAR, w.GEN);
       expect(made.plantId).toBe(fx.ids.p1);
       expect(made.rows).toEqual([expect.objectContaining({
         PLANT_CD: await plantCode(fx.ids.p2), FROM_SL_CD: await code(w.FAR), TO_PLANT_CD: await plantCode(fx.ids.p1), TO_SL_CD: await code(w.GEN),
-        ERP_MOV_TYPE: 'T21', MOVE_QTY: '2',
+        ERP_MOV_TYPE: 'T21', MOVE_QTY: '3',
       })]);
     });
   });

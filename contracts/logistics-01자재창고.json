@@ -8856,7 +8856,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6 ⭐ 공장간 이동(출발 · 도착 창고의 공장이 다름 · 사용자 결정 2026-12-24)에만 거는 규칙: 불량창고 · 재공창고는 출발지도 도착지도 될 수 없다(400 INVALID fromWarehouseId · toWarehouseId). 정상이고 보류가 없는 LOT 만 보낸다(400 STATE_LOCKED lines[i].lotId). LOT 은 통째로 한 줄에 보낸다 — 그 LOT 의 재고가 이 자리 하나뿐이고 요청 수량이 그 전부여야 한다(아니면 400 INVALID lines[i].requestedQty · 일부만 보내려면 먼저 LOT 을 나눈다). 집었거나 예약 · 묶인 재고는 400 STATE_LOCKED. 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION(lines[i].lotId). 같은 공장 안의 이동에는 걸지 않는다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -9170,7 +9170,7 @@
      "logistics"
     ],
     "summary": "도착 확정",
-    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) 이동 중에 생산 LOT OQC 가 불합격 · 보류가 돼도 도착 확정은 받는다 — 그 뒤에는 불량창고 · 재작업창고로만 옮긴다(사용자 결정 2026-12-24).",
+    "description": "반출한 수량 이하만 받을 수 있다. 근거: M-01-10 §5-6 덜 받은 양은 이동 중(IN_TRANSIT)에 남고 POST /logistics/warehouse-movements/differences:resolve 로 처리한다(재고 조정을 쓰지 않는다). 자재 창고 ↔ 생산 창고 이동은 받은 양만 ERP 하루 합산으로 나간다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21) 이동 중에 생산 LOT OQC 가 불합격 · 보류가 돼도 도착 확정은 받는다 — 그 뒤에는 불량창고 · 재작업창고로만 옮긴다(사용자 결정 2026-12-24). ⭐ 공장간 이동(StockTransfer.interPlant)은 줄마다 전부 받거나 받지 않는다 — receivedQty 는 0 또는 반출 수량(아니면 400 INVALID lines[i].receivedQty). 받은 LOT 은 도착 확정과 함께 소속 공장이 받는 공장으로 바뀐다(같은 LOT · 같은 라벨 · 사용자 결정 2026-12-24). 그 사이 받는 공장에 같은 번호의 LOT 이 생겼으면 409 LOT_NO_TAKEN. 안 받은 LOT 은 보낸 공장 소속 그대로 이동 중에 남아 differences:resolve 로 처리한다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -31792,7 +31792,8 @@
      "fromWarehouseId",
      "toWarehouseId",
      "requestedAt",
-     "statusCode"
+     "statusCode",
+     "interPlant"
     ],
     "description": "재고 이동. 출발 창고와 도착 창고가 같을 수 없다. 근거: M-01-10",
     "properties": {
@@ -31886,6 +31887,10 @@
       "description": "재고 이동 사유 — 불량 반출·분실 사유를 코드로 받는다. ⭐ 「불량 반출이 몇 건인가」를 세려면 자유 텍스트가 아니라 코드 축이어야 한다(공유계약 §I-41 · omf-mes#84). ⭐ 고객이 늘릴 수 있다 — 아래는 초기값(기본값)이지 닫힌 목록이 아니다. 사유 코드 17자리가 이미 같은 형태다(스키마별 전용 그룹 + 고객이 늘림). 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_REASON 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "x-no-example": true,
       "x-code-key": "CD-STOCK-TRANSFER-REASON"
+     },
+     "interPlant": {
+      "type": "boolean",
+      "description": "출발 창고와 도착 창고의 공장이 다른 이동(공장간 이동)인가. 공장간 이동은 LOT 을 통째로 보내고 줄마다 전부 받거나 받지 않으며, 받은 LOT 은 소속 공장이 받는 공장으로 바뀐다(사용자 결정 2026-12-24). 같은 창고 안 위치 이동은 늘 false."
      }
     },
     "x-internal-note": "한 행에 shipped_at·received_at 이 둘 다 있다 — 두 문서가 아니라 한 문서의 두 전이다(02-URL동작규약 §2-4). ⚠ 창고 간(from_warehouse_id ≠ to_warehouse_id)만 받는다 — 창고 «안» Location·파렛트 간 이동을 담을 헤더가 없어 M-01-07 임시 적치의 복귀 경로가 막힌다. 후보 ① CHECK를 from_location_id ≠ to_location_id 로 완화 ② handling_unit_content 파렛트 재편성 이력 신설. 근거: 공유계약 §I-19 · M-01-10 §5-1 · omf-mes#82"

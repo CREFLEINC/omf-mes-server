@@ -10,6 +10,16 @@ import { Prisma } from '@prisma/client';
  */
 
 export type StockTransferRow = Prisma.stock_transferGetPayload<object>;
+
+/** 두 창고의 공장을 함께 읽는 include — `interPlantOf` 가 쓴다. */
+export const TRANSFER_PLANTS = {
+  warehouse_stock_transfer_from_warehouse_idTowarehouse: { select: { plant_id: true } },
+  warehouse_stock_transfer_to_warehouse_idTowarehouse: { select: { plant_id: true } },
+} as const;
+export type StockTransferPlantsRow = Prisma.stock_transferGetPayload<{ include: typeof TRANSFER_PLANTS }>;
+
+export const interPlantOf = (row: StockTransferPlantsRow): boolean =>
+  row.warehouse_stock_transfer_from_warehouse_idTowarehouse.plant_id !== row.warehouse_stock_transfer_to_warehouse_idTowarehouse.plant_id;
 export type StockTransferLineRow = Prisma.stock_transfer_lineGetPayload<object>;
 
 export interface StockTransferView {
@@ -25,6 +35,8 @@ export interface StockTransferView {
   receivedAt: string | null;
   statusCode: string;
   reasonCode: string | null;
+  /** 출발 창고와 도착 창고의 공장이 다르다 — LOT 을 통째로 보내고 통째로 받는다. */
+  interPlant: boolean;
 }
 
 export interface StockTransferLineView {
@@ -46,7 +58,7 @@ export interface StockTransferDetail {
   lines: StockTransferLineView[];
 }
 
-export function stockTransferView(row: StockTransferRow): StockTransferView {
+export function stockTransferView(row: StockTransferRow, interPlant: boolean): StockTransferView {
   return {
     stockTransferId: Number(row.stock_transfer_id),
     stockTransferNo: row.stock_transfer_no,
@@ -60,6 +72,7 @@ export function stockTransferView(row: StockTransferRow): StockTransferView {
     receivedAt: row.received_at === null ? null : row.received_at.toISOString(),
     statusCode: row.status_code,
     reasonCode: row.reason_code,
+    interPlant,
   };
 }
 
