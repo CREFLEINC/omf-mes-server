@@ -157,6 +157,12 @@ describe('불합격 처리 이력 (e2e)', () => {
       expect(events.map((event) => event.documentId)).toEqual([rejected.requestId, decisionId, issueId, again.inboundLotId]);
       expect(events[1]).toMatchObject({ detailCode: 'RETURN:EXCHANGE', documentNo: null, byName: expect.any(String) });
       expect(events[2].documentNo).toEqual(expect.any(String));
+
+      // 교환품 표시를 고쳐도 「교환품 도착」 일시는 그 입하를 마감한 때 그대로다 — 수량만 바뀐다.
+      const closedAt = (await prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(again.inboundLotId) } })).received_closed_at;
+      expect(events[3].occurredAt).toBe(closedAt?.toISOString());
+      await fx.setReplacements(again.inboundLotId, [[issueId, 4]]);
+      expect((await detailOf(rejected.nonconformanceId)).events[3]).toMatchObject({ eventCode: 'REPLACEMENT_RECEIVED', qty: 4, occurredAt: events[3].occurredAt, byName: events[3].byName });
     });
 
     it('⭐ 공장간 교환 — 받는 공장 건에는 반송 · 반송 도착 · 교환품 도착이, 돌아온 불량 건에는 돌아옴 · 처분 · 재등록이 보인다', async () => {
@@ -178,6 +184,11 @@ describe('불합격 처리 이력 (e2e)', () => {
       ]);
       expect(there.map((event) => event.documentId).slice(2)).toEqual([returnId, returnId, again]);
       expect(there[1].detailCode).toBe('RETURN:SUPPLIER_REWORK');
+      // 교환품 표시를 고쳐도 「교환품 도착」 일시는 그 이동이 도착한 때 그대로다.
+      const receivedAt = (await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(again) } })).received_at;
+      expect(there[4].occurredAt).toBe(receivedAt?.toISOString());
+      await fx.setTransferReplacements(again, [[returnId, 6]]);
+      expect((await detailOf(moved.nonconformanceId)).events[4]).toMatchObject({ eventCode: 'REPLACEMENT_RECEIVED', qty: 6, occurredAt: there[4].occurredAt, byName: there[4].byName });
       const here = (await detailOf(home.nonconformance_id)).events;
       expect(brief(here)).toEqual([['RETURNED', 'STOCK_TRANSFER', 10], ['DISPOSITION_DECIDED', 'DISPOSITION_DECISION', 10], ['REINSTATED', 'STOCK_TRANSFER', 10]]);
       expect(here[0].documentId).toBe(returnId);
