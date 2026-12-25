@@ -63,6 +63,8 @@ describe('LOT 사이 재고 교환 (e2e)', () => {
     const defectLotId = await make([]);
     const picked = await make([{ warehouse: 'wh1', qty: 25, picked: 24 }]);
     await expect(exchange({ lotId: picked, defectLotId, refills: [] })).rejects.toThrow('옮길 재고가 모자라다');
+    // 일부만 집힌 재고는 품목을 나눠 쓰는 다른 스위트가 비우지 못한다 — 여기서 치운다.
+    await prisma.inventory_balance.updateMany({ where: { lot_id: picked }, data: { picked_qty: 0, on_hand_qty: 0 } });
     const moving = await make([{ warehouse: 'wh1', qty: 25, inTransit: true }]);
     await expect(exchange({ lotId: moving, defectLotId, refills: [] })).rejects.toThrow('옮길 재고가 모자라다');
   });
