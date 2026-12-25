@@ -21,6 +21,11 @@ export interface MaterialLotPurchaseOrderQuery {
 
 type LineCounts = Pick<MaterialLotPairView, 'unprintedCount' | 'creatableCount' | 'printedCount'>;
 
+interface LineLots extends LineCounts {
+  /** 아직 라벨을 뽑지 않은 수량 = 미출력 LOT 의 합 + 만들 수 있는 LOT 의 합. */
+  printableQty: number;
+}
+
 /** 계약 `MaterialLotPurchaseOrder` — POP P/O 표 한 줄. 수는 남은 라인 값의 합. */
 export interface MaterialLotPurchaseOrderView extends LineCounts {
   purchaseOrderId: number;
@@ -34,7 +39,7 @@ export interface MaterialLotPurchaseOrderView extends LineCounts {
 
 /** 계약 `MaterialLotPurchaseOrderLine` — POP 발주 품목 표 한 줄. */
 export interface MaterialLotPurchaseOrderLineView
-  extends LineCounts, Pick<MaterialLotPairView, 'item' | 'defaultsStatus' | 'lotDefaults' | 'inspectionRequired' | 'lastIssuedAt'> {
+  extends LineLots, Pick<MaterialLotPairView, 'item' | 'defaultsStatus' | 'lotDefaults' | 'inspectionRequired' | 'lastIssuedAt'> {
   purchaseOrderLineId: number;
   lineNo: number;
   uomCode: string;
@@ -51,6 +56,7 @@ interface OpenLineRow {
 interface LotCountRow {
   purchase_order_line_id: bigint;
   unprinted: number;
+  unprinted_qty: Prisma.Decimal;
   printed: number;
 }
 
@@ -165,7 +171,7 @@ export class MaterialLotPurchaseOrderService {
         orderedQty: line.ordered_qty.toNumber(),
         receivedQty: line.received_qty.toNumber(),
         remainingQty: line.ordered_qty.minus(line.received_qty).toNumber(),
-        ...(counts.get(line.purchase_order_line_id) as LineCounts),
+        ...(counts.get(line.purchase_order_line_id) as LineLots),
         ...materialLotDefaultsView(line.item, table),
         inspectionRequired: line.item.inspection_required,
         lastIssuedAt: lastIssuedOf.get(line.item.item_id) ?? null,
@@ -173,13 +179,14 @@ export class MaterialLotPurchaseOrderService {
     };
   }
 
-  /** 라인마다 미출력·출력됨(그 라인 몫 대기 자동 LOT) · 만들 수 있는 수(몫 계산 — 공급사를 주면 그 공급사 조합만 계산 · 기본값 없는 품목은 라인에 하나). */
-  private async lineCounts(plantId: number, businessDate: string, lineIds: bigint[], supplierId?: number): Promise<Map<bigint, LineCounts>> {
+  /** 라인마다 미출력·출력됨(그 라인 몫 대기 자동 LOT) · 만들 수 있는 수와 그 수량(몫 계산 — 공급사를 주면 그 공급사 조합만 계산 · 기본값 없는 품목은 라인에 하나). */
+  private async lineCounts(plantId: number, businessDate: string, lineIds: bigint[], supplierId?: number): Promise<Map<bigint, LineLots>> {
     if (lineIds.length === 0) return new Map();
     const [lots, plans] = await Promise.all([
       this.prisma.$queryRaw<LotCountRow[]>`
         SELECT p.purchase_order_line_id,
-               count(*) FILTER (WHERE d.printed_at IS NULL)::int AS unprinted, count(*) FILTER (WHERE d.printed_at IS NOT NULL)::int AS printed
+               count(*) FILTER (WHERE d.printed_at IS NULL)::int AS unprinted, count(*) FILTER (WHERE d.printed_at IS NOT NULL)::int AS printed,
+               coalesce(sum(l.initial_qty) FILTER (WHERE d.printed_at IS NULL), 0) AS unprinted_qty
           FROM trace.material_lot_po_plan p
           JOIN trace.lot l ON l.lot_id = p.lot_id
           CROSS JOIN LATERAL (SELECT ${labelPrintedAtSql(Prisma.raw('l.lot_id'))} AS printed_at) d
@@ -187,20 +194,23 @@ export class MaterialLotPurchaseOrderService {
          GROUP BY 1`,
       planMaterialLotCombosWithin(this.prisma, { plantId, businessDate, supplierId }),
     ]);
-    const counts = new Map(lineIds.map((id): [bigint, LineCounts] => [id, { unprintedCount: 0, creatableCount: 0, printedCount: 0 }]));
+    const counts = new Map(lineIds.map((id) => [id, { unprintedCount: 0, creatableCount: 0, printedCount: 0, printableQty: new Prisma.Decimal(0) }]));
     for (const row of lots) {
       const count = counts.get(row.purchase_order_line_id);
       if (count === undefined) continue;
       count.unprintedCount = row.unprinted;
       count.printedCount = row.printed;
+      count.printableQty = row.unprinted_qty;
     }
     for (const plan of plans.values()) {
       for (const lot of plan.lots) {
         const count = counts.get(lot.purchaseOrderLineId);
-        if (count !== undefined) count.creatableCount += 1;
+        if (count === undefined) continue;
+        count.creatableCount += 1;
+        count.printableQty = count.printableQty.plus(lot.qty);
       }
     }
-    return counts;
+    return new Map([...counts].map(([id, count]) => [id, { ...count, printableQty: count.printableQty.toNumber() }]));
   }
 }
 
