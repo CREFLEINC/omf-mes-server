@@ -105,10 +105,16 @@ describe('matMoveBuilder', () => {
     ]);
   });
 
-  it('도착 공장은 도착 창고의 공장이다', async () => {
-    const rows = await build(lines(line('RESIN-1', 3, MATERIAL, warehouse(61n, 'MATERIAL', 'PL13'))));
+  it('공장이 다른 창고로 가면 창고 유형과 무관하게 T21 — 도착 공장은 도착 창고의 공장이다', async () => {
+    const rows = await build(lines(
+      line('RESIN-1', 3, MATERIAL, warehouse(61n, 'MATERIAL', 'PL13')),
+      line('RESIN-1', 2, MATERIAL, warehouse(62n, 'PRODUCTION', 'PL13')),
+    ));
 
-    expect(rows[0].values).toMatchObject({ PLANT_CD: 'PL11', TO_PLANT_CD: 'PL13', TO_SL_CD: 'WH61' });
+    expect(rows.map((row) => [row.values.PLANT_CD, row.values.TO_PLANT_CD, row.values.TO_SL_CD, row.values.ERP_MOV_TYPE])).toEqual([
+      ['PL11', 'PL13', 'WH61', 'T21'],
+      ['PL11', 'PL13', 'WH62', 'T21'],
+    ]);
   });
 
   it('같은 창고 안의 이동·재공창고에서 나간 것·입출고만 한 줄은 보낼 행 없이 끝난다', async () => {
