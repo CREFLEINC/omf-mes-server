@@ -58,7 +58,7 @@ export async function pickIntoBags(
   const count = fullBags.toNumber() + (input.delta.minus(bag.size.times(fullBags)).greaterThan(0) ? 1 : 0);
   if (count > MAX_PIECES_PER_ISSUE) {
     throw one(field(FIELD, ERROR_CODE.RANGE,
-      `소포장(${bag.size.toString()})으로 나누면 ${String(MAX_PIECES_PER_ISSUE)}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.`));
+      `소포장(${bag.size.toString()})으로 나누면 ${MAX_PIECES_PER_ISSUE.toLocaleString('en-US')}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.`));
   }
 
   await lockLotSplitFamilies(tx, [lot.lot_no]);
