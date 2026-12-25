@@ -1470,6 +1470,16 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         expect(await merges(third)).toBe(1);
       });
 
+      it('소포장 둘을 한 번에 빼면 합침 원장이 한 건이고, 남은 것을 이어서 빼도 원장 번호가 겹치지 않는다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(100);
+        const [first, second, third] = await pickBags(line, [40, 30, 30]);
+        await unpick(order, line, [second, third]).expect(200);
+        await unpick(order, line, [first]).expect(200);
+        const ledgers = await prisma.inventory_transaction_line.groupBy({ by: ['inventory_transaction_id'], _count: true, orderBy: { inventory_transaction_id: 'asc' },
+          where: { inventory_transaction: { transaction_type_code: 'LOT_MERGE', source_document_type_code: 'PICKING_LINE', source_document_id: line } } });
+        expect(ledgers.map((ledger) => ledger._count)).toEqual([4, 2]);
+      });
+
       it('나누지 않고 집은 LOT 을 빼면 집힘만 풀리고 줄의 집은 양이 0 이 될 수 있다', async () => {
         const { order, lines: [line] } = await releaseAndPick(90);
         const [picked, box] = [await linePicked(line), await boxAtSource()];
