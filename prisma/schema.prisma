@@ -2869,6 +2869,7 @@ model terminal {
   plant                plant                  @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse            warehouse?             @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   terminal_process     terminal_process[]
+  terminal_extra_warehouse terminal_extra_warehouse[]
   material_consumption material_consumption[]
   production_result    production_result[]
   repair_execution     repair_execution[]
@@ -2886,6 +2887,19 @@ model terminal {
   @@index([location_id], map: "ix_terminal_location")
   @@index([equipment_id], map: "ix_terminal_equipment")
   @@index([warehouse_id], map: "ix_terminal_warehouse")
+  @@schema("mdm")
+}
+
+/// 단말에 지정된 창고 가운데 기본 창고(`terminal.warehouse_id`)를 뺀 나머지.
+model terminal_extra_warehouse {
+  terminal_id  BigInt
+  warehouse_id BigInt
+  created_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  terminal     terminal  @relation(fields: [terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse    warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([terminal_id, warehouse_id])
+  @@index([warehouse_id], map: "ix_terminal_extra_warehouse_warehouse")
   @@schema("mdm")
 }
 
@@ -3040,6 +3054,7 @@ model warehouse {
   material_return                                                                    material_return[]
   recycle_entry                                                                      recycle_entry[]
   terminal                                                                           terminal[]
+  terminal_extra_warehouse terminal_extra_warehouse[]
   material_issue_request          material_issue_request[]
   replenishment_item              replenishment_item[]             @relation("replenishment_item_warehouse")
   replenishment_item_source       replenishment_item[]             @relation("replenishment_item_source_warehouse")
