@@ -951,12 +951,15 @@
         "manufacturedAt",
         "manufacturedAt,asc",
         "manufacturedAt,desc",
+        "lotCreatedAt",
+        "lotCreatedAt,asc",
+        "lotCreatedAt,desc",
         "lastTransactionAt",
         "lastTransactionAt,asc",
         "lastTransactionAt,desc"
        ]
       },
-      "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2)"
+      "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2). ⭐ lotCreatedAt 은 LOT 등록 시각이다 — 오름차순이 먼저 들어온 LOT 부터다(선입선출 순서). LOT 이 하나로 정해지지 않는 줄은 값이 없어 맨 뒤다(omf-mes-client#2758 · 사용자 결정 2026-12-25)"
      },
      {
       "name": "page",
@@ -26270,7 +26273,9 @@
      "blockedQty",
      "availableQty",
      "uomId",
-     "inTransitQty"
+     "inTransitQty",
+     "itemSpec",
+     "lotCreatedAt"
     ],
     "description": "재고 잔액 한 줄. 읽기 전용이다 — 잔액을 직접 쓰는 경로를 두지 않고 원장이 움직이면 서버가 파생한다. groupBy 로 접은 축은 비워서 내린다. 다만 소유 구분은 어떤 축에서도 합치지 않는다 — 자사 재고와 고객 지급품을 더하면 오독이다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
     "properties": {
@@ -26485,6 +26490,14 @@
       "example": "외장 커버",
       "description": "화면이 보이는 값. 근거: W-01-07 §3"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "readOnly": true,
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 재고 없는 줄(unstocked)에도 싣는다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+     },
      "lotNo": {
       "type": [
        "string",
@@ -26494,6 +26507,16 @@
       "readOnly": true,
       "example": "0001234500000012002607310001230007",
       "description": "화면이 보이는 값. 축이 접힌 줄에서는 비어 온다. 근거: W-01-07 §3"
+     },
+     "lotCreatedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "readOnly": true,
+      "example": "2026-12-20T02:15:30.000Z",
+      "description": "LOT 등록 시각 — 선입선출 피킹이 따르는 순서다. lotNo 와 같은 조건으로 싣는다: 줄의 LOT 이 하나일 때만 있고 축이 접혀 LOT 이 여럿이거나 LOT 없는 재고 · 재고 없는 줄이면 null. sort=lotCreatedAt 으로 정렬한다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "locationCode": {
       "type": [

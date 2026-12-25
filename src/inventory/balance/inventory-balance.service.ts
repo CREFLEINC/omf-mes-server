@@ -69,7 +69,10 @@ interface BalanceView {
   earliestExpiryDate: string | null;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   lotNo: string | null;
+  /** 선입선출 피킹이 따르는 순서 — 줄의 LOT 이 하나일 때만 있다(`lotNo` 와 같은 조건). */
+  lotCreatedAt: string | null;
   locationCode: string | null;
   warehouseName: string | null;
   locationName: string | null;
@@ -117,6 +120,7 @@ const SORT_KEYS: Record<BalanceSortField, SortKey> = {
   availableQty: { of: (r) => r.availableQty, text: false },
   earliestExpiryDate: { of: (r) => r.earliestExpiryDate, text: true },
   manufacturedAt: { of: (r) => r.manufacturedAt, text: true },
+  lotCreatedAt: { of: (r) => r.lotCreatedAt, text: true },
   // ISO 시각 글자라 글자 순서가 곧 시간 순서다.
   lastTransactionAt: { of: (r) => r.lastTransactionAt, text: true },
 };
@@ -238,7 +242,7 @@ export class InventoryBalanceService {
     );
     const rows = await this.prisma.$queryRawUnsafe<MaterialItemRow[]>(built.sql, ...built.params);
     return rows.map((row) => ({
-      ...view({ item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, uom_id: row.base_uom_id, ownership_type_code: OWNED, manufactured_at: null }, groupBy),
+      ...view({ item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, erp_spec: row.erp_spec, uom_id: row.base_uom_id, ownership_type_code: OWNED, manufactured_at: null }, groupBy),
       unstocked: true,
     }));
   }
@@ -339,7 +343,9 @@ function view(row: RawRow, groupBy: GroupBy): SortableRow {
     earliestExpiryDate: dateOnly(row.earliest_expiry_date),
     itemCode: String(row.item_code),
     itemName: String(row.item_name),
+    itemSpec: text(row.erp_spec),
     lotNo: text(row.lot_no),
+    lotCreatedAt: row.lot_created_at instanceof Date ? row.lot_created_at.toISOString() : null,
     locationCode: text(row.location_code),
     warehouseName: text(row.warehouse_name),
     locationName: text(row.location_name),
