@@ -271,6 +271,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '창고가 지정된 기기에서만 내보낼 출고를 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được phiếu xuất kho cần xuất.',
   // 확정 전 공급사 반품 취소(관리웹 · 결재 없음)
   '확정 전 취소는 공급사 반품만 할 수 있습니다.': 'Chỉ hủy trước khi xác nhận được với phiếu trả hàng nhà cung cấp.',
+  '공급사 반품 화면 권한으로는 공급사 반품만 확정할 수 있습니다.': 'Với quyền màn hình trả hàng nhà cung cấp, chỉ xác nhận được phiếu trả hàng nhà cung cấp.',
   '취소 결재가 진행 중인 출고입니다.': 'Phiếu xuất kho này đang được phê duyệt hủy.',
   '이미 확정한 반품입니다. 취소 결재를 요청하세요.': 'Phiếu trả hàng này đã xác nhận rồi. Hãy yêu cầu phê duyệt hủy.',
   'PDA 에서만 스캔해 내보낼 수 있습니다. 관리웹에서는 확정을 누르세요.': 'Chỉ quét để xuất được trên PDA. Trên Web quản trị hãy bấm xác nhận.',
