@@ -6,6 +6,8 @@ import { pageRequest, type PageMeta } from '../../common/pagination';
 import { loadStockUomTable } from '../../core/bom/stock-uom';
 import { planMaterialLotCombosWithin } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ShortageView, shortageView } from '../material-readiness/item-shortage';
+import { shortagesAfterReceived } from '../putaway-direct/received-not-stocked';
 import { lastIssueSql, materialLotDefaultsView, type MaterialLotPairView } from './material-lot-pair.service';
 import { MaterialLotTabService } from './material-lot-tab.service';
 import { labelPrintedAtSql } from './material-lot-view';
@@ -39,7 +41,7 @@ export interface MaterialLotPurchaseOrderView extends LineCounts {
 
 /** 계약 `MaterialLotPurchaseOrderLine` — POP 발주 품목 표 한 줄. */
 export interface MaterialLotPurchaseOrderLineView
-  extends LineLots, Pick<MaterialLotPairView, 'item' | 'defaultsStatus' | 'lotDefaults' | 'inspectionRequired' | 'lastIssuedAt'> {
+  extends LineLots, ShortageView, Pick<MaterialLotPairView, 'item' | 'defaultsStatus' | 'lotDefaults' | 'inspectionRequired' | 'lastIssuedAt'> {
   purchaseOrderLineId: number;
   lineNo: number;
   uomCode: string;
@@ -154,9 +156,10 @@ export class MaterialLotPurchaseOrderService {
     if (lines.length === 0) return { items: [] };
     const itemIds = lines.map((line) => line.item.item_id);
     const businessDate = await this.tabs.plantToday(query.plantId);
-    const [counts, table, issued] = await Promise.all([
+    const [counts, table, shortages, issued] = await Promise.all([
       this.lineCounts(query.plantId, businessDate, lines.map((line) => line.purchase_order_line_id), Number(order.supplier_id)),
       loadStockUomTable(this.prisma, itemIds, businessDate),
+      shortagesAfterReceived(this.prisma, BigInt(query.plantId), itemIds),
       this.prisma.$queryRaw<{ item_id: bigint; last_issued_at: Date }[]>`
         SELECT item_id, last_issued_at FROM (${lastIssueSql(query.plantId)}) f
          WHERE supplier_id = ${order.supplier_id} AND item_id IN (${Prisma.join(itemIds)})`,
@@ -174,6 +177,7 @@ export class MaterialLotPurchaseOrderService {
         ...(counts.get(line.purchase_order_line_id) as LineLots),
         ...materialLotDefaultsView(line.item, table),
         inspectionRequired: line.item.inspection_required,
+        ...shortageView(shortages.get(line.item.item_id)),
         lastIssuedAt: lastIssuedOf.get(line.item.item_id) ?? null,
       })),
     };

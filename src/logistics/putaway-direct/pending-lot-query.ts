@@ -134,25 +134,27 @@ export async function pendingLotCountOfPlant(db: PlantDb, plantId: bigint, wareh
 }
 
 async function unsortedPendingLots(db: PlantDb, plantId: bigint, { lotId, warehouseId, q }: PlantFilter, supplier: boolean): Promise<PendingLotFacts[]> {
-  const facts = await pendingLotFacts(db, await pendingCandidateIds(db, plantId, lotId, q), { supplier });
+  const needle = q?.trim() ? `%${q.trim()}%` : null;
+  const candidates = await pendingCandidateIds(db, plantId, Prisma.sql`
+    l.status_code = ANY(${PUTTABLE_STATUSES}::text[]) AND (l.inbound_lot_id IS NULL OR il.status_code = 'RECEIVED')
+    ${lotId === undefined ? Prisma.empty : Prisma.sql`AND l.lot_id = ${lotId}`}
+    ${needle === null ? Prisma.empty : Prisma.sql`AND EXISTS (SELECT 1 FROM mdm.item i WHERE i.item_id = l.item_id AND (i.item_code ILIKE ${needle} OR i.item_name ILIKE ${needle}))`}`);
+  const facts = await pendingLotFacts(db, candidates, { supplier });
   const pending = [...facts.values()].filter((row) => pendingReasonOf(row, plantId) === null);
   return warehouseId == null ? pending : onTerminalWarehouse(db, plantId, warehouseId, pending);
 }
 
 /**
- * 후보 LOT — 입고 여부는 후보마다 `ix_goods_receipt_line_lot` 로 찾는다. `OFFSET 0` 이 없으면 플래너가 입고 줄 전체를
- * 해시로 읽는다(제품 입고까지 쌓여 180일 치에 약 100만 줄 · 성능 #1395).
+ * 입하에서 왔고 입고 · 적치 지시가 없는 LOT 가운데 `where`(`l` = LOT · `il` = 입하 LOT)에 맞는 것. 입고 여부는 후보마다
+ * `ix_goods_receipt_line_lot` 로 찾는다. `OFFSET 0` 이 없으면 플래너가 입고 줄 전체를 해시로 읽는다(제품 입고까지 쌓여 180일 치에
+ * 약 100만 줄 · 성능 #1395).
  */
-async function pendingCandidateIds(db: Pick<PrismaService, '$queryRaw'>, plantId: bigint, lotId?: bigint, q?: string): Promise<bigint[]> {
-  const needle = q?.trim() ? `%${q.trim()}%` : null;
+export async function pendingCandidateIds(db: Pick<PrismaService, '$queryRaw'>, plantId: bigint, where: Prisma.Sql): Promise<bigint[]> {
   const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
     SELECT l.lot_id FROM trace.lot l
       LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
-     WHERE l.plant_id = ${plantId} AND l.status_code = ANY(${PUTTABLE_STATUSES}::text[])
+     WHERE l.plant_id = ${plantId} AND ${where}
        AND l.source_type_code IN (${INBOUND_LOT_SOURCE}, ${LOT_SPLIT_SOURCE})
-       ${lotId === undefined ? Prisma.empty : Prisma.sql`AND l.lot_id = ${lotId}`}
-       ${needle === null ? Prisma.empty : Prisma.sql`AND EXISTS (SELECT 1 FROM mdm.item i WHERE i.item_id = l.item_id AND (i.item_code ILIKE ${needle} OR i.item_name ILIKE ${needle}))`}
-       AND (l.inbound_lot_id IS NULL OR il.status_code = 'RECEIVED')
        AND NOT EXISTS (SELECT 1 FROM logistics.goods_receipt_line g JOIN logistics.goods_receipt r ON r.goods_receipt_id = g.goods_receipt_id
                         WHERE g.lot_id = l.lot_id AND r.status_code = ANY(${LIVE_RECEIPT_STATUSES}::text[]) OFFSET 0)
        AND NOT EXISTS (SELECT 1 FROM logistics.putaway_task t WHERE t.lot_id = l.lot_id AND t.status_code = 'PENDING')`;
