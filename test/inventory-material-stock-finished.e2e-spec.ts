@@ -4,7 +4,7 @@
  * 완제품 FG(BOM 기준 수량 2)의 1대 소요:
  *   X 5(직접 2 + 반제품 SF 를 거쳐 3) · Y 1(SF 를 거쳐) · RES 0.25 KG(250 GR) · FLM 0.00025 KG(0.25 GR)
  *   BX 는 BOX 라 셀 수 없음 · SFO 1(다른 공장에만 BOM)
- *   Z0 · SF0 는 소요량 0 인 줄이라 나오지 않는다.
+ *   Z0 · SF0 는 소요량 0 인 줄 — SF0 의 하위 자재 V 는 나오지 않는다.
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -61,7 +61,8 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     Object.assign(item, fx.items, { FG: fx.ids.fg });
     Object.assign(fx.items, item);
 
-    await bom(plant, 'FG', 2, [['SF', 2], ['X', 4], ['RES', 500, uom.GR], ['FLM', 0.5, uom.GR], ['BX', 2, uom.BOX], ['Z0', 0], ['SFO', 2], ['SF0', 0]]);
+    // SF 는 0 줄도 있지만 다른 줄에서 펼쳐진다.
+    await bom(plant, 'FG', 2, [['SF', 2], ['SF', 0], ['X', 4], ['RES', 500, uom.GR], ['FLM', 0.5, uom.GR], ['BX', 2, uom.BOX], ['Z0', 0], ['SFO', 2], ['SF0', 0]]);
     await bom(plant, 'SF', 1, [['X', 3], ['Y', 1], ['X', 0]]);
     await bom(plant, 'SF0', 1, [['V', 1]]);
     await bom(other, 'SFO', 1, [['W', 5]]);
@@ -105,7 +106,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     const listing = await list('productionQty=10&sort=itemCode');
 
     // SF 는 펼쳐져 X · Y 가 되고, SFO 의 BOM(다른 공장 · 자재 W)은 따라가지 않는다. 상품 BX 도 유형으로 거르지 않는다.
-    expect(codes(listing)).toEqual(['BX', 'FLM', 'RES', 'SFO', 'X', 'Y'].map(code));
+    expect(codes(listing)).toEqual(['BX', 'FLM', 'RES', 'SF0', 'SFO', 'X', 'Y', 'Z0'].map(code));
     expect(rowOf(listing, 'X')).toMatchObject({ unitRequiredQty: 5, requiredQty: 50, availableQty: 23, shortageQty: 27, producibleQty: 4, status: 'SHORT' });
     expect(rowOf(listing, 'Y')).toMatchObject({ unitRequiredQty: 1, requiredQty: 10, shortageQty: 0, producibleQty: 100, status: 'ENOUGH' });
     expect(rowOf(listing, 'SFO')).toMatchObject({ unitRequiredQty: 1, requiredQty: 10, producibleQty: 30, status: 'ENOUGH' });
@@ -132,12 +133,37 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     expect(rowOf(await list('productionQty=10'), 'X').regrindQty).toBe(0);
   });
 
+  it('소요량 0 인 줄의 자재는 재고와 관계없이 「필요 없음」이다 — 아래로 펼치지 않고, 다른 줄에서 쓰이면 보통 줄이다', async () => {
+    const listing = await list('productionQty=10');
+
+    // Z0 는 재고가 없고 SF0 는 5 있다. SF0 의 하위 자재 V 는 나오지 않는다. X 는 SF 의 BOM 에 0 줄도 있지만 다른 줄에서 쓰인다.
+    // FG 의 BOM 에 0 줄이 있는 SF 는 다른 줄에서 펼쳐졌으므로 「필요 없음」 줄로도 서지 않는다.
+    for (const key of ['Z0', 'SF0']) {
+      expect(rowOf(listing, key)).toMatchObject({
+        status: 'NOT_REQUIRED', unitRequiredQty: 0, requiredQty: 0, regrindQty: 0, shortageQty: 0, producibleQty: null,
+      });
+    }
+    expect(rowOf(listing, 'SF0').availableQty).toBe(5);
+    expect(listing.counts).toEqual({ all: 8, none: 1, short: 1, enough: 4, notRequired: 2 });
+
+    const only = await list('productionQty=10&status=NOT_REQUIRED');
+    expect(codes(only)).toEqual(['SF0', 'Z0'].map(code));
+    expect(only.counts).toEqual(listing.counts);
+  });
+
   it('전체 생산 가능 대수는 가장 적게 만들 수 있는 자재의 값이고, 검색 · 쪽으로 줄을 줄여도 그대로다', async () => {
-    // X 4 · SFO 30 · RES 40 · Y 100 · FLM 4000 — 셀 수 없는 BX 는 건너뛴다.
+    // X 4 · SFO 30 · RES 40 · Y 100 · FLM 4000 — 셀 수 없는 BX 와 필요 없는 Z0 · SF0 는 건너뛴다.
     expect((await list('productionQty=10')).producibleQty).toBe(4);
     const narrowed = await list(`productionQty=10&q=${code('Y')}&size=1`);
     expect(codes(narrowed)).toEqual([code('Y')]);
     expect(narrowed.producibleQty).toBe(4);
+  });
+
+  it('기본 정렬은 급한 것부터다 — 재고 없음 · 부족 · 충분(만들 수 있는 대수가 적은 것 먼저) · 필요 없음', async () => {
+    expect(codes(await list('productionQty=10'))).toEqual(['BX', 'X', 'SFO', 'RES', 'Y', 'FLM', 'SF0', 'Z0'].map(code));
+    // 부족 수량으로 정렬하면 셀 수 없는 BX 가 맨 뒤다.
+    const byShortage = codes(await list('productionQty=10&sort=shortageQty'));
+    expect([byShortage[0], byShortage[7]]).toEqual([code('X'), code('BX')]);
   });
 
   it('생산 수량을 비우면 1대다', async () => {
