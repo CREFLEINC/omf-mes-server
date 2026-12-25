@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 
 import { InventoryPostingService, PostingEndpoint } from '../../src/core/inventory-posting';
 import { OutboxService } from '../../src/core/outbox';
+import { DayCollector } from '../../src/integration/erp/day/day-collector';
+import { OutboundBuilder } from '../../src/integration/erp/outbound-builder';
+import { otherIssueBuilder } from '../../src/integration/erp/send/other-issue.send';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
 /** ERP 하루 묶음 시험의 공장 · 창고 · 품목. 날짜를 옛날로 잡아 같은 DB 의 다른 시험 메시지를 묶지 않는다. */
@@ -102,6 +105,22 @@ export class ErpDayFixture {
 
   messageOf(ledgerId: bigint) {
     return this.prisma.integration_message.findFirstOrThrow({ where: { target_type_code: 'INVENTORY_TRANSACTION', target_id: ledgerId } });
+  }
+
+  collector(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)]): DayCollector {
+    return new DayCollector(this.prisma, this.outbox, builders);
+  }
+
+  /** 이 시험 공장의 묶음을 만든 순서로 — 날짜 · 회차 · 전표 값 · 품목마다 합. */
+  async documents() {
+    const rows = await this.prisma.erp_day_document.findMany({
+      where: { plant_id: { in: this.plants } }, include: { erp_day_document_line: true }, orderBy: { erp_day_document_id: 'asc' },
+    });
+    return rows.map((row) => ({
+      id: row.erp_day_document_id, plantId: row.plant_id, sendDate: row.send_date.toISOString().slice(0, 10), round: row.round_no,
+      values: row.document_values as Record<string, unknown>,
+      lines: row.erp_day_document_line.map((line) => [line.item_code.slice(this.run.length), line.qty.toNumber()]),
+    }));
   }
 
   async cleanup(): Promise<void> {
