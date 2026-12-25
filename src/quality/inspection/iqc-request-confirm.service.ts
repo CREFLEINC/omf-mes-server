@@ -14,7 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordIqcInspectionLevelWithin } from '../inspection-level/inspection-level-switch';
 import { InspectionConfirmService } from './inspection-confirm.service';
 import { recordInspectionRequestEvent } from './inspection-request-event';
-import { INBOUND_LOT_TARGET, bundleLotWhere, isBundleIqcTarget } from './inspection-request-lots';
+import { bundleLotWhere, isBundleIqcTarget } from './inspection-request-lots';
 import { judgedResultsOf } from './iqc-inbound-lot-result';
 import { confirmCancelBlockers, confirmMadeNonconformanceIds, finalizedBlocker, loadConfirmCancelFacts } from './iqc-confirm-cancel';
 import { createIqcNonconformanceWithin } from './iqc-nonconformance';
@@ -53,6 +53,8 @@ interface LockedRequest {
   target_type_code: string;
   /** 입하 LOT 검사만 — 도착 검사는 없다. */
   inbound_lot_id: bigint | null;
+  /** 도착 검사만. */
+  stock_transfer_id: bigint | null;
   overall_judgment_code: string | null;
   confirmed_at: Date | null;
   confirmed_by: bigint | null;
@@ -104,13 +106,11 @@ export class IqcRequestConfirmService {
       throw new ConflictException('user', '판정 확정된 검사만 확정을 취소할 수 있습니다.', { code: INVALID_STATE });
     }
     const nonconformanceIds = await confirmMadeNonconformanceIds(tx, request.inspection_request_id, request.confirmed_at);
-    // 도착 검사의 확정 취소는 다음 PR 이 연다 — 입하 기준 막힘(입고된 LOT)이 도착 LOT 에는 늘 걸려 뜻이 다른 문구가 나간다.
-    if (request.target_type_code !== INBOUND_LOT_TARGET || request.inbound_lot_id === null) {
-      throw new ConflictException('user', '공장간 이동 도착 검사는 확정을 취소할 수 없습니다.', { code: INVALID_STATE });
-    }
-    const finalized = await finalizedBlocker(tx, request.inbound_lot_id, lots.map((lot) => lot.lot_no));
+    // 도착 검사에는 최종 마감이 없다 — 대신 확정 뒤 재고가 움직였는지를 본다(`STOCK_MOVED`).
+    const finalized = request.inbound_lot_id === null ? null : await finalizedBlocker(tx, request.inbound_lot_id, lots.map((lot) => lot.lot_no));
     const blockers = [...(finalized === null ? [] : [finalized]), ...confirmCancelBlockers(await loadConfirmCancelFacts(tx, {
       inspectionRequestId: request.inspection_request_id, lots, confirmedAt: request.confirmed_at, nonconformanceIds,
+      arrivalStockTransferId: request.stock_transfer_id,
     }))];
     if (blockers.length > 0) throw new ContractException(HttpStatus.CONFLICT, blockers);
 
@@ -261,7 +261,7 @@ async function lockRequest(tx: Tx, id: bigint, holds: LotHoldService) {
   const lots = await tx.lot.findMany({ where: lotWhere, orderBy: { lot_id: 'asc' }, select: { lot_id: true, lot_no: true, initial_qty: true } });
   const locked = await holds.lockLotsWithin(tx, lots.map((lot) => lot.lot_id));
   const [request] = await tx.$queryRaw<LockedRequest[]>`
-    SELECT inspection_request_id, status_code, version_no, item_id, uom_id, work_order_id, target_type_code, inbound_lot_id,
+    SELECT inspection_request_id, status_code, version_no, item_id, uom_id, work_order_id, target_type_code, inbound_lot_id, stock_transfer_id,
            overall_judgment_code, confirmed_at, confirmed_by
       FROM quality.inspection_request WHERE inspection_request_id = ${id} FOR UPDATE`;
   return { request, lots, locked };

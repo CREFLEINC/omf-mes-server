@@ -213,6 +213,12 @@ export class IqcFailFixture {
     await this.session(this.http.post(`/api/quality/inspection-requests/${String(inbound.requestId)}:confirm`)).send({ versionNo }).expect(200);
   }
 
+  /** 검사 단위 판정 확정을 취소한다. */
+  async cancelConfirm(requestId: number, status = 200): Promise<request.Response> {
+    const { version_no: versionNo } = await this.prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(requestId) } });
+    return this.session(this.http.post(`/api/quality/inspection-requests/${String(requestId)}:cancel-confirm`)).send({ versionNo, reason: '다시 검사' }).expect(status);
+  }
+
   /** IQC 불합격 확정까지 — 부적합(판정 대기)이 LOT 전부로 선다. */
   async rejected(lotCount: number): Promise<RejectedInbound> {
     const inbound = await this.closedInbound(lotCount);
