@@ -10,7 +10,7 @@ import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { ReadinessLine, readinessLines } from '../../logistics/material-readiness/readiness-allocation';
 import { freestMaterialWarehouses } from '../../logistics/replenishment/replenishment-decide';
-import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const ZERO = new Prisma.Decimal(0);
@@ -21,7 +21,7 @@ const ZERO = new Prisma.Decimal(0);
  *
  * 양은 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)이다 — 자재 준비는 생산일 순으로 배정해, 생산일이 빠른 W/O 를 나중에 배포하면
  * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 출고 자재창고는 관리 품목이면 그 값, 아니면 쓸 수 있는 양이
- * 가장 많은 자재창고(자재 준비 화면 요청과 같다). 필요 시각은 이 W/O 의 도착 기한(D-2) 0시(공장 현지)다.
+ * 가장 많은 자재창고(자재 준비 화면 요청과 같다). 도착 기한과 긴급은 `arrivalDeadline` 이 정한다.
  */
 @Injectable()
 export class ReleaseMaterialRequest {
@@ -63,8 +63,6 @@ export class ReleaseMaterialRequest {
         pickingNos: await this.numbering.nextMany('PICKING_ORDER', plantId, today, sources.length),
       });
     }
-    // 한 W/O 는 생산일이 하나다 — 도착 기한도 하나다.
-    const requiredAt = zonedToUtc(own[0].arrivalDueDate, '00:00:00', timezone);
     return this.prisma.$transaction(async (tx) => {
       const made: string[] = [];
       for (const group of numbered) {
@@ -75,7 +73,6 @@ export class ReleaseMaterialRequest {
           origin: 'AUTO',
           lines: group.lines,
           remarks: `W/O 배포 — ${workOrder.work_order_no}`,
-          requiredAt,
           demandWorkOrderId: workOrderId,
           actorId: null,
           now,

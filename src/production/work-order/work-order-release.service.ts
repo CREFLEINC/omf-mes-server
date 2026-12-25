@@ -259,6 +259,6 @@ export class WorkOrderReleaseService {
       },
       appUserId,
     );
-    await this.pickingNotices.notify(tx, pickings, { workOrderId: BigInt(workOrderId), requiredAt: null });
+    await this.pickingNotices.notify(tx, pickings, { workOrderId: BigInt(workOrderId) });
   }
 }

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { DocumentStateService } from '../document-state';
 import { PickingHandoverNotifier } from '../picking';
+import { type ArrivalDeadline, earliestDeadline, workOrderDeadlines } from './arrival-deadline';
 import { availableQty, lockPairs, pairKey, plannedLines, sumPlanned } from './planned-stock';
 import { fitToPackage, itemPackages, type ItemPackage } from './package-rounding';
 import { MaterialIssueReleaser } from './release-request';
@@ -38,8 +39,8 @@ export interface ReplenishmentCreateInput {
   runId?: bigint | null;
   lines: ReplenishmentLine[];
   remarks?: string | null;
-  /** 필요 시각 — 자재 준비에서 요청할 때 W/O 도착 기한(공장 현지 0시). */
-  requiredAt?: Date | null;
+  /** 도착 기한을 정할 W/O — 비우면 요청을 일으킨 W/O(`demandWorkOrderId`), 없으면 줄을 부른 W/O(`demandWorkOrderIds`)다. */
+  deadlineWorkOrderIds?: readonly bigint[];
   /** 이 요청을 일으킨 W/O — 추적 W/O 배포 때. 그 W/O 로 소모되지 않는다(소모는 W/O 출고 요청의 `work_order_id`). */
   demandWorkOrderId?: bigint | null;
   actorId: number | null;
@@ -125,12 +126,13 @@ export class ReplenishmentCreator {
     ]);
     const packages = await itemPackages(tx, itemIds, input.issueWorkDate);
     const { kept, skipped } = planLines(input.lines, available, planned, packages);
+    const deadlineOf = await requestDeadlines(tx, input, kept);
 
     const result: ReplenishmentCreated = { requests: [], skippedLines: skipped };
     for (const [index, sourceWarehouseId] of sources.entries()) {
       const rows = kept.filter((row) => row.line.sourceWarehouseId === sourceWarehouseId);
       if (rows.length === 0) continue;
-      const requestId = await this.writeRequest(tx, input, sourceWarehouseId, rows, numbers.requestNos[index]);
+      const requestId = await this.writeRequest(tx, input, sourceWarehouseId, rows, deadlineOf(rows), numbers.requestNos[index]);
       await this.releaser.release(tx, requestId, numbers.pickingNos[index], input.actorId, {
         now: input.now,
         worker: input.worker,
@@ -146,6 +148,7 @@ export class ReplenishmentCreator {
     input: ReplenishmentCreateInput,
     sourceWarehouseId: bigint,
     rows: CappedLine[],
+    deadline: ArrivalDeadline | null,
     requestNo: string,
   ): Promise<bigint> {
     const actor = input.actorId === null ? null : BigInt(input.actorId);
@@ -162,7 +165,8 @@ export class ReplenishmentCreator {
         requested_by: actor,
         requested_worker_id: input.worker?.workerId ?? null,
         remarks: input.remarks ?? null,
-        required_at: input.requiredAt ?? null,
+        required_at: deadline?.requiredAt ?? null,
+        is_urgent: deadline?.urgent ?? false,
         demand_work_order_id: input.demandWorkOrderId ?? null,
         created_at: input.now,
         created_by: actor,
@@ -193,4 +197,19 @@ export class ReplenishmentCreator {
     await recordRequestAudit(tx, { requestId: id, action: 'CREATED', actorId: input.actorId, worker: input.worker, detail: { reason: input.origin }, at: input.now });
     return id;
   }
+}
+
+/** 요청(출고 자재 창고) 한 장의 도착 기한 — 그 요청에 묶인 W/O 가운데 가장 이른 기한. W/O 없이 채우는 요청은 null 이다. */
+async function requestDeadlines(
+  tx: Prisma.TransactionClient,
+  input: ReplenishmentCreateInput,
+  kept: readonly CappedLine[],
+): Promise<(rows: readonly CappedLine[]) => ArrivalDeadline | null> {
+  const head = input.deadlineWorkOrderIds ?? (input.demandWorkOrderId == null ? null : [input.demandWorkOrderId]);
+  const idsOf = (rows: readonly CappedLine[]) => head ?? rows.flatMap((row) => row.line.demandWorkOrderIds ?? []);
+  const ids = idsOf(kept);
+  if (ids.length === 0) return () => null;
+  const { plant_id: plantId } = await tx.warehouse.findUniqueOrThrow({ where: { warehouse_id: input.productionWarehouseId }, select: { plant_id: true } });
+  const deadlines = await workOrderDeadlines(tx, plantId, ids, input.now);
+  return (rows) => earliestDeadline(idsOf(rows).flatMap((id) => deadlines.get(id) ?? []));
 }

@@ -8,7 +8,7 @@ import { arrivalLocationId } from '../../core/material-issue/production-warehous
 import { ReplenishmentCreator, ReplenishmentLine } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
-import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { freestMaterialWarehouses } from '../replenishment/replenishment-decide';
 import { throwIfAny } from '../replenishment/replenishment-rules';
@@ -27,7 +27,7 @@ interface Group {
   productionWarehouseId: bigint;
   sourceWarehouseId: bigint;
   lines: Map<bigint, ReplenishmentLine>;
-  due: string | null;
+  deadlineWorkOrderIds: Set<bigint>;
   workOrderNos: Set<string>;
 }
 
@@ -75,7 +75,7 @@ export class MaterialReadinessRequestService {
             origin: 'DIRECT',
             lines: [...group.lines.values()],
             remarks: group.workOrderNos.size === 0 ? null : `자재 준비 — W/O ${[...group.workOrderNos].join(', ')}`,
-            requiredAt: group.due === null ? null : zonedToUtc(group.due, '00:00:00', plant.timezone_code),
+            deadlineWorkOrderIds: [...group.deadlineWorkOrderIds],
             actorId: appUserId,
             now,
           },
@@ -133,16 +133,15 @@ export class MaterialReadinessRequestService {
       if (source === undefined) return errors.push(field(at('itemId'), ERROR_CODE.INVALID, '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.'));
       // 필요 시각 — 지정한 W/O 의 도착 기한, 아니면 조회 기간 안에서 이 자재를 쓰는 W/O 의 가장 이른 도착 기한.
       const inRange = uses.filter((d) => d.productionDate >= body.productionDateFrom && d.productionDate <= body.productionDateTo);
-      const [due = null] = (workOrderId === null ? inRange : own).map((d) => d.arrivalDueDate).sort();
       const groupKey = `${warehouseId}:${source}`;
-      const group = groups.get(groupKey) ?? { productionWarehouseId: warehouseId, sourceWarehouseId: source, lines: new Map(), due: null, workOrderNos: new Set<string>() };
+      const group = groups.get(groupKey) ?? { productionWarehouseId: warehouseId, sourceWarehouseId: source, lines: new Map(), deadlineWorkOrderIds: new Set<bigint>(), workOrderNos: new Set<string>() };
       const line = group.lines.get(itemId);
       const askedFor = (workOrderId === null ? inRange.filter((d) => d.shortageQty.gt(0)) : own).map((d) => d.workOrderId);
       group.lines.set(itemId, {
         itemId, uomId, sourceWarehouseId: source, requestedQty: new Prisma.Decimal(input.requestedQty).plus(line?.requestedQty ?? 0),
         demandWorkOrderIds: [...(line?.demandWorkOrderIds ?? []), ...askedFor],
       });
-      if (due !== null && (group.due === null || due < group.due)) group.due = due;
+      for (const use of workOrderId === null ? inRange : own) group.deadlineWorkOrderIds.add(use.workOrderId);
       if (own.length > 0) group.workOrderNos.add(own[0].workOrderNo);
       groups.set(groupKey, group);
       return 0;

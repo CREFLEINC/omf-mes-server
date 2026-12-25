@@ -120,7 +120,6 @@ export class MaterialIssueReleaser {
       await this.pickingNotices.notify(tx, pickings, {
         workOrderId: request.work_order_id,
         issueRequest: { id: requestId, no: request.issue_request_no },
-        requiredAt: null,
         ...(options.zaloNotBefore === undefined ? {} : { zaloNotBefore: options.zaloNotBefore }),
       });
     }
