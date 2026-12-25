@@ -1066,6 +1066,11 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         .toEqual([[Number(first), Number(ids.lot), 30], [Number(second), Number(ids.lot), 30]]);
       // 봉지는 다시 나누지 않는다 — 봉지의 자식 LOT 이 없다.
       expect(await prisma.lot.count({ where: { parent_lot_id: { in: [first, second] } } })).toBe(0);
+      // 출고 줄마다 자기 봉지를 낸 원장 줄을 가리킨다 — 줄 여럿을 한 문장으로 실어도 짝이 어긋나지 않는다.
+      const written = await prisma.goods_issue_line.findMany({
+        where: { goods_issue_id: BigInt(created.body.goodsIssue.goodsIssueId) }, orderBy: { line_no: 'asc' }, include: { inventory_transaction_line: true },
+      });
+      expect(written.map((row) => row.inventory_transaction_line?.lot_id)).toEqual([first, second]);
       expect(await bagAtSource(first)).toEqual({ onHand: 0, picked: 0 });
       expect(await bagAtSource(third)).toEqual({ onHand: 30, picked: 30 });
       expect((await prisma.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: requestId } })).issued_qty.toNumber()).toBe(60);

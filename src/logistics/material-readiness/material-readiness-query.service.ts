@@ -221,8 +221,8 @@ function itemView(group: ReadinessLine[], workOrders: Map<bigint, WorkOrderRow>,
     shortageQty: sum((l) => l.shortageQty),
     statusCode: worst(group.map((l) => l.statusCode)),
   };
-  // 덮이지 않은(부족이 남은) W/O 가운데 가장 이른 도착 기한.
-  const [due = null] = group.filter((l) => l.shortageQty.gt(0)).map((l) => l.arrivalDueDate).sort();
+  // 재고로 다 덮이지 않은 W/O 가운데 가장 이른 도착 기한 — 오는 중이어도 기한이 지났는지 보인다(client#2727).
+  const [due = null] = group.filter((l) => l.statusCode !== 'READY').map((l) => l.arrivalDueDate).sort();
   const usages = new Map<bigint, ReadinessItemView['usages'][number]>();
   for (const line of group) {
     const product = workOrders.get(line.workOrderId) as WorkOrderRow;

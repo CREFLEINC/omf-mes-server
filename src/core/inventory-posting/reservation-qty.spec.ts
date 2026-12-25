@@ -602,6 +602,58 @@ describe('InventoryPostingService.consume', () => {
   });
 });
 
+describe('여럿을 한 문장으로 — pick · consume', () => {
+  const other = dimension({ lotId: 41n });
+  const consumeBoth = [dimension(), other].map((d) => ({ dimension: d, qty: dec(30), field: ISSUE_FIELD }));
+
+  it('예약 없는 집힘 둘 이상은 한 문장이다 — 같은 행은 합치고 version_no 는 건수만큼 올린다', async () => {
+    const { tx, statements, service } = fake([2]);
+
+    await service.pick(tx, [pickMove(), pickMove({ dimension: other, delta: dec(5) }), pickMove({ delta: dec('0.5') })]);
+
+    expect(statements).toHaveLength(1);
+    expect(statements[0].sql).toContain('picked_qty = b.picked_qty + v.delta, version_no = b.version_no + v.hits');
+    // 행 둘 — 첫 행은 30 과 0.5 를 두 번에 옮긴 것이다.
+    expect(statements[0].values).toEqual(expect.arrayContaining([['40', '41'], ['30.5', '5'], ['2', '1']]));
+  });
+
+  it('하나라도 하한에 막혀 아무 행도 안 옮겨지면 한 건씩 다시 돌려 막힌 그 줄을 짚는다', async () => {
+    // 묶음 0행 → 첫 건 통과 → 둘째 건 0행.
+    const { tx, statements, service } = fake([0, 1, 0]);
+
+    const failure = await thrown(() => service.pick(tx, [pickMove(), pickMove({ dimension: other, field: 'lines[1].pickedQty' })]));
+
+    expect(statements).toHaveLength(3);
+    expect(failure.errors[0]).toMatchObject({ field: 'lines[1].pickedQty', code: ERROR_CODE.NEGATIVE_BALANCE });
+  });
+
+  it('일부 행만 옮겨지면 던진다 — 잠그지 않은 행을 넘긴 것이다', async () => {
+    const { tx, service } = fake([1]);
+
+    await expect(service.pick(tx, [pickMove(), pickMove({ dimension: other })])).rejects.toThrow('묶어 옮긴 잔액 행 수가 다르다: 1 ≠ 2');
+  });
+
+  it('예약을 문 건이 있거나 한 행에 올리기와 내리기가 섞이면 묶지 않는다 — 한 건씩 지금 문장으로 간다', async () => {
+    const reserved = fake();
+    await reserved.service.pick(reserved.tx, [pickMove({ inventoryReservationId: RESERVATION }), pickMove({ dimension: other })]);
+    expect(reserved.statements.map((s) => s.sql.includes('inventory.inventory_reservation'))).toEqual([false, true, false]);
+
+    const mixed = fake();
+    await mixed.service.pick(mixed.tx, [pickMove({ delta: dec(30) }), pickMove({ delta: dec(-30) })]);
+    expect(mixed.statements.map((s) => s.sql.includes('available_qty >= ?::numeric'))).toEqual([true, false]);
+  });
+
+  it('소진 둘 이상도 한 문장이다 — 내리는 양으로 넘기고, 막히면 소진의 문구로 그 줄을 짚는다', async () => {
+    const enough = fake([2]);
+    await enough.service.consume(enough.tx, consumeBoth);
+    expect(enough.statements.map((s) => s.values)).toEqual([expect.arrayContaining([['-30', '-30']])]);
+
+    const short = fake([0, 0]);
+    const failure = await thrown(() => short.service.consume(short.tx, consumeBoth));
+    expect(failure.errors[0]).toMatchObject({ field: ISSUE_FIELD, message: '소진할 피킹분이 모자랍니다.' });
+  });
+});
+
 /**
  * ⭐ 되돌림(I-23 출하 취소 · 결정 통보 212) — 소진분을 풀린 것으로 «옮긴다».
  * ⛔ 초판은 released 만 올리고 하한을 `reserved − released − consumed ≥ q` 로 걸어, 출하가 나간 뒤의

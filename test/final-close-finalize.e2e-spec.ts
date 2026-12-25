@@ -2,11 +2,13 @@
  * 피처 017 이야기 4 — POP 마감 없이도 최종 마감, 미리보기 안내, 권한(omf-all-around#363). 시험 이름 앞의 ID 는 verification.md 의 것이다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 
@@ -130,6 +132,21 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     await fx.asPop(fx.http().post(`/api/production/work-orders/${wo.workOrderId}:finalize`).set('Idempotency-Key', randomUUID())
       .set('If-Match', String(await fx.version(wo.workOrderId))), pop).send(FinalCloseFixture.UNDER).expect(401);
     expect(await prisma.work_order_final_close.count({ where: { work_order_id: wo.workOrderId } })).toBe(0);
+  });
+  it('W/O 진행현황(W-02-08)만 가진 계정도 미리보기를 본다 — 상세의 자재 · 마감 탭(사용자 결정 2026-12-25) · 권한이 하나도 없으면 403', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const cookieOf = async (name: string, permissions: string[]) => {
+      const code = `FCF17-${fx.run}-${name}`;
+      const user = await prisma.app_user.create({ data: { login_id: code, user_name: code, status_code: 'EMPLOYED' } });
+      const role = await prisma.role.create({ data: { role_code: code, role_name: code } });
+      await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+      await prisma.role_permission.createMany({ data: permissions.map((permission_code) => ({ role_id: role.role_id, permission_code })) });
+      return `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(user.app_user_id), typ: 'session' })}`;
+    };
+    const preview = `/api/production/work-orders/${workOrderId}/final-close-preview`;
+    await fx.http().get(preview).set('Cookie', await cookieOf('PROGRESS', ['W-02-08'])).expect(200);
+    const denied = await fx.http().get(preview).set('Cookie', await cookieOf('NONE', [])).expect(403);
+    expect(denied.body.errors[0].code).toBe('PERMISSION_DENIED');
   });
   it('Q15·US4-5·FR-010 W/O 목록 statusCode=CLOSED&finalized=false — POP 마감됐고 최종 마감 안 된 W/O 만', async () => {
     const waiting = await inProgress();
