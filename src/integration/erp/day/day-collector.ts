@@ -10,6 +10,7 @@ import { sendSwitchedOff } from '../switched-off';
 import { DAY_DOCUMENT_TARGET, dayMessageKey } from './day-document';
 import { DaySource, dueSources, sharesOfReversed } from './day-sources';
 import { dayTableNamed, documentKeyOf, remarkOf } from './day-tables';
+import { inMoveOrder } from './move-order';
 import { PlantDay, plantDays, sendDateOf } from './plant-days';
 
 /** 낱개 송신 하나가 한 전표에 보태는 몫. 보낸 뒤 취소한 몫은 음수다. */
@@ -123,14 +124,7 @@ export class DayCollector {
   /** 한 트랜잭션에 모두 적는다 — 낱개 하나가 여러 전표에 나뉘어 들 수 있어, 일부만 적히면 나머지 몫이 사라진다. */
   private async store(shares: readonly Share[], now: Date): Promise<number> {
     if (shares.length === 0) return 0;
-    const documents = new Map<string, Share[]>();
-    for (const share of shares) {
-      const key = JSON.stringify([share.sendDate, dayTableNamed(share.tableName).order, String(share.plantId), share.documentKey]);
-      const rows = documents.get(key) ?? [];
-      rows.push(share);
-      documents.set(key, rows);
-    }
-    const ordered = [...documents].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, rows]) => rows);
+    const ordered = documentsOf(shares);
     await this.prisma.$transaction(async (tx) => {
       for (const rows of ordered) await this.storeDocument(tx, rows, now);
     }, STORE_TRANSACTION);
@@ -167,6 +161,20 @@ export class DayCollector {
       data: { status_code: MESSAGE_STATUS.FAILED, retry_count: { increment: 1 }, last_error_message: message },
     });
   }
+}
+
+/** 몫을 전표마다 모아 보낼 차례로 — 날짜, 표(생산입고 · 창고 이동 · 기타출고), 이동끼리는 거쳐 간 차례. */
+function documentsOf(shares: readonly Share[]): Share[][] {
+  const steps = new Map<string, Map<string, Share[]>>();
+  for (const share of shares) {
+    const step = `${share.sendDate}|${dayTableNamed(share.tableName).order}`;
+    const documents = steps.get(step) ?? new Map<string, Share[]>();
+    steps.set(step, documents);
+    const key = `${share.plantId}|${share.documentKey}`;
+    documents.set(key, [...(documents.get(key) ?? []), share]);
+  }
+  return [...steps].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([, documents]) =>
+    inMoveOrder([...documents.values()].map((rows) => ({ ...rows[0], rows, itemCodes: new Set(rows.map((row) => row.itemCode)) }))).map(({ rows }) => rows));
 }
 
 /** 낱개 행에서 묶음마다 달라지는 칸(품목 · 수량 · 전표번호)을 떼고 날짜를 묶음 날짜로 바꾼다. */

@@ -68,7 +68,7 @@ describe('ERP 하루 묶음 — 모아서 합치기 (e2e)', () => {
 
     expect(await added('2026-11-11T07:59:00')).toEqual([]);
     expect((await added('2026-11-11T12:00:00')).map(({ plantId, sendDate, lines }) => [plantId, sendDate, lines])).toEqual([
-      [night, '2026-11-10', [['X', 3]]], [day, '2026-11-10', [['X', 1]]],
+      [day, '2026-11-10', [['X', 1]]], [night, '2026-11-10', [['X', 3]]],
     ]);
     expect((await added('2026-11-12T12:00:00')).map(({ plantId, sendDate, lines }) => [plantId, sendDate, lines])).toEqual([[day, '2026-11-11', [['X', 2]]]]);
   });

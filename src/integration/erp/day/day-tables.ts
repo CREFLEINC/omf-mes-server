@@ -1,5 +1,5 @@
 import { RelayValues } from '../outbound-rows';
-import { OTHER_ISSUE, PROD_RSLT, RcvTable } from '../rcv-tables';
+import { MAT_MOVE, OTHER_ISSUE, PROD_RSLT, RcvTable } from '../rcv-tables';
 
 /** 하루 묶음으로 보내는 중계 표 하나 — 낱개 행을 어느 칸으로 합치고 어느 칸을 묶음 값으로 바꾸는가. */
 export interface DayTable {
@@ -22,6 +22,8 @@ export interface DayTable {
   remark: { column: string; length: number } | null;
   /** 합친 낱개끼리 값이 갈리면 대신 적을 값. */
   mixed?: RelayValues;
+  /** 창고 이동이면 나간 창고와 들어간 창고 — 같은 날 이동끼리 차례를 정한다(`move-order.ts`). */
+  moveEnds?: (values: RelayValues) => { from: string; to: string };
 }
 
 const startOfDay = (sendDate: string): string => `${sendDate} 00:00:00`;
@@ -40,6 +42,20 @@ const PROD_RSLT_DAY: DayTable = {
   mixed: { SHIFT_CD: 'D' },
 };
 
+/** 창고 이동 — 보낸 창고 · 받은 창고 · 수불유형마다 한 장. 중계 표에 비고 칸이 없다. */
+const MAT_MOVE_DAY: DayTable = {
+  table: MAT_MOVE,
+  order: 2,
+  keyColumns: ['PLANT_CD', 'FROM_SL_CD', 'TO_PLANT_CD', 'TO_SL_CD', 'ERP_MOV_TYPE'],
+  qtyColumns: ['MOVE_QTY'],
+  itemColumn: 'ITEM_CD',
+  documentNoColumn: 'MAT_MOVE_NO',
+  dateColumn: 'MOVE_DT',
+  dateValue: startOfDay,
+  remark: null,
+  moveEnds: (values) => ({ from: `${values.PLANT_CD}|${values.FROM_SL_CD}`, to: `${values.TO_PLANT_CD}|${values.TO_SL_CD}` }),
+};
+
 /** 기타출고 — ERP W/O · 나간 창고 · 수불유형마다 한 장. */
 const OTHER_ISSUE_DAY: DayTable = {
   table: OTHER_ISSUE,
@@ -53,7 +69,7 @@ const OTHER_ISSUE_DAY: DayTable = {
   remark: { column: 'REMARK', length: 100 },
 };
 
-const DAY_TABLES: readonly DayTable[] = [PROD_RSLT_DAY, OTHER_ISSUE_DAY];
+const DAY_TABLES: readonly DayTable[] = [PROD_RSLT_DAY, MAT_MOVE_DAY, OTHER_ISSUE_DAY];
 
 export function dayTableNamed(name: string): DayTable {
   const day = DAY_TABLES.find((candidate) => candidate.table.name === name);

@@ -74,7 +74,7 @@ export class SendContentService {
 
   /** 재고이동은 하루 합산만이다 — 원장 거래 하나씩 보내는 이동은 화면이 다루지 않는다(사용자 결정 2026-12-21). */
   supports(message: Pick<integration_message, 'interface_code' | 'target_type_code'>): boolean {
-    if (message.interface_code === IF_MAT_MOVE) return message.target_type_code === MOVE_DAY_TARGET;
+    if (message.interface_code === IF_MAT_MOVE) return [MOVE_DAY_TARGET, DAY_DOCUMENT_TARGET].includes(message.target_type_code);
     return this.builders.has(message.interface_code);
   }
 
