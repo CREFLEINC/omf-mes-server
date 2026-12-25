@@ -7901,7 +7901,7 @@
      "production"
     ],
     "summary": "W/O 소모 조정 취소",
-    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 넘김의 취소는 경로의 W/O 가 보낸 W/O 다 — 받은 W/O 가 그 LOT 을 이미 건드렸으면(투입 스캔·투입 확인·채움·반납·남은 생산 LOT 되돌림·폐기·다시 넘김) 409 TRANSFER_IN_USE, 받은 W/O 가 최종 마감됐으면 400 STATE_LOCKED field workOrderId. 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납·남은 생산 LOT 되돌림만, POP 단말은 자기 단말이 등록한 현장 반납·넘김·폐기·남은 생산 LOT 되돌림만(아니면 403 「이 단말이 등록한 기록만 취소할 수 있습니다」). 근거: 피처 020 contracts §3",
+    "description": "최종 마감 전에만 취소한다(FR-009·013·025) — 행을 지우지 않고 cancelledAt·cancelledBy 를 채우고, 대조·매칭·투입 확인에서 빠진다. 재고를 줄인 채움은 그 원장을 역전기해 재고를 되돌린다(재고 미확인 채움은 기록만). 현장 반납은 창고가 받은 만큼은 취소되지 않는다 — 다 받았으면 409 STATE_LOCKED, 일부만 받았으면 받은 양은 이 기록에 남기고(qty 가 받은 양으로 줄고 cancelledAt 은 없다) 안 받은 양만 취소한다. 취소한 양은 목록에 취소된 기록 한 줄로 따로 나온다(사용자 결정 2026-12-26). 남은 생산 LOT 되돌림의 취소는 되돌린 양을 재공에서 다시 뺀다(역원장) — 창고에 넣었거나 다른 W/O 가 투입해 재공에 그만큼 남아 있지 않으면 409 STATE_LOCKED 「재공에 남은 수량(n)이 되돌린 양보다 적어 취소할 수 없습니다…」 — 창고로 넣은 되돌림(destination WAREHOUSE)은 그 재고를 재공으로 옮긴 뒤에야 취소된다(제품 입고 전표는 그대로 남는다). 넘김의 취소는 경로의 W/O 가 보낸 W/O 다 — 받은 W/O 가 그 LOT 을 이미 건드렸으면(투입 스캔·투입 확인·채움·반납·남은 생산 LOT 되돌림·폐기·다시 넘김) 409 TRANSFER_IN_USE, 받은 W/O 가 최종 마감됐으면 400 STATE_LOCKED field workOrderId. 최종 마감된 W/O 는 400 STATE_LOCKED field workOrderId, 이미 취소된 기록은 409 ALREADY_CANCELLED. 관리웹 W-02-05-FINAL 은 모든 기록, P-02-16 만 있는 계정은 현장 반납·남은 생산 LOT 되돌림만, POP 단말은 자기 단말이 등록한 현장 반납·넘김·폐기·남은 생산 LOT 되돌림만(아니면 403 「이 단말이 등록한 기록만 취소할 수 있습니다」). 근거: 피처 020 contracts §3",
     "parameters": [
      {
       "name": "workOrderId",
@@ -7994,7 +7994,7 @@
       }
      },
      "409": {
-      "description": "ALREADY_CANCELLED — 이미 취소된 기록 · STATE_LOCKED — 창고에서 이미 반납 입고한 반납은 취소할 수 없습니다. · TRANSFER_IN_USE — 받은 W/O 가 그 LOT 을 이미 건드린 넘김",
+      "description": "ALREADY_CANCELLED — 이미 취소된 기록 · STATE_LOCKED — 창고에서 이미 반납 입고한 반납은 취소할 수 없습니다(창고가 다 받은 현장 반납). · TRANSFER_IN_USE — 받은 W/O 가 그 LOT 을 이미 건드린 넘김",
       "content": {
        "application/json": {
         "schema": {
