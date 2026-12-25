@@ -129,16 +129,16 @@ export class IqcFailFixture {
   }
 
   /** 일반 창고의 LOT 을 통째로(10) 다른 공장 창고로 보낸다. */
-  async sendToOtherPlant(lots: readonly IssuedMaterialLot[], status = 201): Promise<request.Response> {
-    return this.sendTo(await this.otherPlant(), lots, status);
+  async sendToOtherPlant(lots: readonly IssuedMaterialLot[], status = 201, qty = 10): Promise<request.Response> {
+    return this.sendTo(await this.otherPlant(), lots, status, qty);
   }
 
-  private sendTo(to: { warehouseId: bigint; locationId: bigint }, lots: readonly IssuedMaterialLot[], status: number): request.Test {
+  private sendTo(to: { warehouseId: bigint; locationId: bigint }, lots: readonly IssuedMaterialLot[], status: number, qty = 10): request.Test {
     return this.session(this.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', this.workerNo).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(this.ids.unit), toBusinessUnitId: Number(this.ids.unit),
       fromWarehouseId: Number(this.ids.normal), toWarehouseId: Number(to.warehouseId), businessDate: this.day, occurredAt: new Date().toISOString(),
       lines: lots.map((lot) => ({
-        itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: 10, uomId: Number(this.ids.ea),
+        itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: qty, uomId: Number(this.ids.ea),
         fromLocationId: Number(this.ids.normalLocation), toLocationId: Number(to.locationId),
       })),
     }).expect(status);
@@ -317,8 +317,7 @@ export class IqcFailFixture {
   }
 
   /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. `again` 이면 앞 결과를 덮는 재검사다(재작업 뒤). */
-  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED' | 'HELD', again = false): Promise<void> {
-    const qty = inbound.lots.length * 10;
+  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED' | 'HELD', again = false, qty = inbound.lots.length * 10): Promise<void> {
     const of = (code: string) => (verdict === code ? qty : 0);
     await this.session(this.http.post('/api/quality/inspection-results')).send({
       inspectionRequestId: inbound.requestId, heldQty: of('HELD'), uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',

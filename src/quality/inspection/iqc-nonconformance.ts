@@ -62,6 +62,7 @@ export async function allocateIqcNonconformanceNo(
  * 불합격 확정과 «같은 트랜잭션»에서 부적합 1건 + 대상 LOT 줄을 세운다. 수량은 불합격 수량(0 이면 검사 수량 —
  * 전량 판정), 설명은 불량 기록의 사유를 잇는다. 돌려주는 값은 만든 부적합 id(만들지 않았으면 `null`).
  * 입하 LOT 요청(`lotIds` 둘 이상)이면 자재 관리 LOT 마다 한 줄이고 수량은 그 LOT 의 초기 수량이다(LOT 전체 불합격).
+ * `qtyByLot` 를 주면 LOT 마다 그 수량이다 — 공장간 도착 검사는 쓰다 남은 LOT 도 넘어오므로 초기 수량이 아니라 «도착한 수량»이다.
  */
 export async function createIqcNonconformanceWithin(
   tx: Prisma.TransactionClient,
@@ -73,6 +74,7 @@ export async function createIqcNonconformanceWithin(
     lotIds?: bigint[];
     inspectionRequestId?: bigint;
     qty: number;
+    qtyByLot?: ReadonlyMap<bigint, Prisma.Decimal>;
     appUserId: number | undefined;
     at: Date;
     /** 설명의 머리 — 기본 「수입검사 불합격」. 출하 OQC 불합격 LOT 교체(피처 010)는 자기 문구를 넘긴다. */
@@ -90,7 +92,7 @@ export async function createIqcNonconformanceWithin(
     if (open === null) lotIds.push(lotId);
   }
   if (lotIds.length === 0) return null;
-  const affected = await affectedQtyByLot(tx, lotIds, input.qty);
+  const affected = input.qtyByLot ?? await affectedQtyByLot(tx, lotIds, input.qty);
 
   const reasons = await tx.defect_record.findMany({
     where: { inspection_result_id: input.inspectionResultId },
