@@ -26966,7 +26966,7 @@
        "number",
        "null"
       ],
-      "description": "불량 수량(불량 + 폐기). 생산입고에만 있다"
+      "description": "불량 수량(불량 + 폐기). 불량은 ERP 로 보내지 않는다(사용자 결정 2026-12-25) — 그 전에 불량까지 보낸 생산입고에만 있고, 그 밖은 null"
      },
      "movementTypeCode": {
       "type": [
