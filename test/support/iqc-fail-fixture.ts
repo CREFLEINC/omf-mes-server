@@ -377,6 +377,7 @@ export class IqcFailFixture {
       `DELETE FROM logistics.goods_receipt_line WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt WHERE plant_id IN (${plants})`,
       `DELETE FROM quality.defect_record WHERE inspection_result_id IN (${results})`,
+      `DELETE FROM app.attachment WHERE storage_key LIKE '${prefix}/%'`,
       `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEF'`,
       `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEFG'`,
       `DELETE FROM quality.concession WHERE nonconformance_id IN (${ncs})`,

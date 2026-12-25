@@ -42,9 +42,9 @@ describe('공장간 이동 도착 검사 조회 (e2e)', () => {
   const transferOf = async (requestId: number) => (await prisma.inspection_request.findUniqueOrThrow({
     where: { inspection_request_id: BigInt(requestId) }, select: { inspection_request_no: true, stock_transfer: { select: { stock_transfer_id: true, stock_transfer_no: true } } },
   }));
-  const draft = (requestId: number, lotIds: number[], verdict: 'ACCEPTED' | 'REJECTED') =>
+  const draft = (requestId: number, lotIds: number[], verdict: 'ACCEPTED' | 'REJECTED' | 'HELD') =>
     fx.session(request(app.getHttpServer()).post('/api/quality/inspection-results')).send({
-      inspectionRequestId: requestId, heldQty: 0, uomId: Number(fx.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT', inspectedQty: lotIds.length * 10,
+      inspectionRequestId: requestId, heldQty: verdict === 'HELD' ? lotIds.length * 10 : 0, uomId: Number(fx.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT', inspectedQty: lotIds.length * 10,
       acceptedQty: verdict === 'ACCEPTED' ? lotIds.length * 10 : 0, rejectedQty: verdict === 'REJECTED' ? lotIds.length * 10 : 0, overallJudgmentCode: verdict, matchedLotIds: lotIds,
     }).expect(201);
 
@@ -135,6 +135,59 @@ describe('공장간 이동 도착 검사 조회 (e2e)', () => {
     // 같은 입하 LOT 이지만 보낸 공장에 남은 LOT 은 이 도착 검사의 LOT 이 아니다.
     const refused = await send(inbound.lots[2].lotId).expect(400);
     expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lotId', code: 'INVALID' })]);
+  });
+
+  it('⭐ 대시보드 검사 집계가 도착 검사를 받는 공장의 것으로 센다', async () => {
+    const { inbound, arrival } = await fx.arrivedAtOtherPlant(2);
+    const far = await fx.otherPlant();
+    // LOT 하나는 보류, 뒤 결과로 다른 LOT 은 합격 — 검사의 종합 판정은 보류다(마지막 결과의 판정이 아니다).
+    await draft(arrival.requestId, [arrival.lots[0].lotId], 'HELD');
+    await draft(arrival.requestId, [arrival.lots[1].lotId], 'ACCEPTED');
+    const { version_no: versionNo } = await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+    await fx.session(request(app.getHttpServer()).post(`${REQUESTS}/${String(arrival.requestId)}:confirm`)).send({ versionNo }).expect(200);
+    const held = async (plantId: bigint) => ((await get('/api/app/dashboard-quality-lots').query({ plantId: String(plantId), status: 'INSPECTION_HELD', inspectionType: 'IQC' }).expect(200))
+      .body as { items: { lotNo: string; counterpartName: string | null }[] }).items;
+    const lotNo = (await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(arrival.lots[0].lotId) } })).lot_no;
+    const supplier = await prisma.partner.findUniqueOrThrow({ where: { partner_id: inbound.supplierId } });
+
+    // 보류로 확정된 도착 검사 한 건 — 받는 공장에만 잡히고, 상대처는 그 LOT 의 원래 공급사다.
+    expect((await held(far.plantId)).filter((row) => row.lotNo === lotNo)).toEqual([expect.objectContaining({ counterpartName: supplier.partner_name })]);
+    expect((await held(fx.ids.plant)).filter((row) => row.lotNo === lotNo)).toEqual([]);
+  });
+
+  it('확정을 취소하고 다시 검사한 도착 검사는 받는 공장의 IQC 재검사 수량에 든다', async () => {
+    const far = await fx.otherPlant();
+    const reinspected = async () => ((await get('/api/app/dashboard-summary').query({ plantId: String(far.plantId) }).expect(200))
+      .body as { quality: { iqc: { fullReinspect: { inputQty: number } } } }).quality.iqc.fullReinspect.inputQty;
+    const { arrival } = await fx.arrivedAtOtherPlant(1);
+    await fx.judge(arrival, 'REJECTED');
+    await fx.cancelConfirm(arrival.requestId);
+    const before = await reinspected();
+
+    await fx.judge(arrival, 'ACCEPTED', true);
+
+    expect(await reinspected()).toBe(before + 10);
+  });
+
+  it('⭐ 도착 검사에 올린 파일은 그 도착의 LOT 에만 연결하고, 연결을 바꿀 수 있다', async () => {
+    const { inbound, arrival } = await fx.arrivedAtOtherPlant(3, 2);
+    const [first, second] = arrival.lots.map((lot) => lot.lotId);
+    const uploader = await prisma.app_user.findFirstOrThrow({ where: { login_id: `${PREFIX}-ALL` } });
+    const file = await prisma.attachment.create({ data: {
+      target_type_code: 'INSPECTION_REQUEST', target_id: BigInt(arrival.requestId), file_name: `${PREFIX}-report.pdf`, storage_key: `${PREFIX}/report.pdf`,
+      mime_type: 'application/pdf', file_size: 10n, uploaded_by: uploader.app_user_id,
+    } });
+    const link = (lotIds: number[]) => fx.session(request(app.getHttpServer()).post(`/api/app/attachments/${String(file.attachment_id)}:link-lots`)).send({ lotIds });
+
+    // 같은 입하 LOT 이지만 보낸 공장에 남은 LOT 에는 붙이지 못한다.
+    expect((await link([inbound.lots[2].lotId]).expect(400)).body.errors).toEqual([expect.objectContaining({ field: 'lotIds' })]);
+    const linked = (await link([first]).expect(200)).body as { items: { attachmentId: number; targetId: number }[] };
+    expect(linked.items.map((item) => item.targetId)).toEqual([first]);
+
+    const relinked = await fx.session(request(app.getHttpServer()).post('/api/app/attachments:relink-lots'))
+      .send({ inspectionRequestId: arrival.requestId, attachmentIds: linked.items.map((item) => item.attachmentId), lotIds: [second] }).expect(200);
+
+    expect((relinked.body as { items: { targetId: number }[] }).items.map((item) => item.targetId)).toEqual([second]);
   });
 
   it('도착 검사도 검사 전에는 검사 기준을 최신으로 바꿀 수 있는 대상이다', async () => {

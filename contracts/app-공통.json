@@ -4428,7 +4428,7 @@
      "app"
     ],
     "summary": "검사 의뢰 첨부를 자재 관리 LOT 에 연결",
-    "description": "IQC 파일 첨부에서 자재 관리 LOT 을 고르지 않아 검사 의뢰(INSPECTION_REQUEST)에 붙은 첨부를, 나중에 고른 자재 관리 LOT 마다의 첨부(LOT)로 옮긴다. 효과(한 트랜잭션): 고른 LOT 마다 같은 파일(저장 위치·이름·크기·올린 사람·올린 시각 그대로)의 LOT 첨부를 만들고, 검사 의뢰 첨부 행은 지운다(파일은 LOT 첨부가 그대로 쓴다). 고를 수 있는 LOT 은 그 검사 의뢰의 입하 LOT 에서 나온 자재 관리 LOT 뿐이다 — 밖이면 lotIds 칸의 400. 검사 의뢰 첨부가 아니거나(이미 LOT 에 붙은 첨부 등) 그 검사 의뢰의 판정이 확정됐으면 attachmentId 의 400(확정 전 작성 중·대기에만 연결한다). 근거: omf-all-around#296(사용자 지시 2026-11-19)",
+    "description": "IQC 파일 첨부에서 자재 관리 LOT 을 고르지 않아 검사 의뢰(INSPECTION_REQUEST)에 붙은 첨부를, 나중에 고른 자재 관리 LOT 마다의 첨부(LOT)로 옮긴다. 효과(한 트랜잭션): 고른 LOT 마다 같은 파일(저장 위치·이름·크기·올린 사람·올린 시각 그대로)의 LOT 첨부를 만들고, 검사 의뢰 첨부 행은 지운다(파일은 LOT 첨부가 그대로 쓴다). 고를 수 있는 LOT 은 그 검사 의뢰의 입하 LOT 에서 나온 자재 관리 LOT 뿐이다 — 밖이면 lotIds 칸의 400. 검사 의뢰 첨부가 아니거나(이미 LOT 에 붙은 첨부 등) 그 검사 의뢰의 판정이 확정됐으면 attachmentId 의 400(확정 전 작성 중·대기에만 연결한다). 근거: omf-all-around#296(사용자 지시 2026-11-19) ⭐ 공장간 이동 도착 검사(TRANSFER_ARRIVAL · 사용자 결정 2026-12-25)면 고를 수 있는 LOT 은 그 도착으로 받아 검사에 묶인 자재 관리 LOT 뿐이다 — 같은 입하 LOT 이라도 보낸 공장에 남은 LOT 은 400.",
     "parameters": [
      {
       "name": "attachmentId",
@@ -4530,7 +4530,7 @@
      "app"
     ],
     "summary": "LOT 에 붙은 첨부의 연결 LOT 바꾸기",
-    "description": "IQC 결과 창·첨부 파일 표의 [LOT 수정]. 한 파일이 자재 관리 LOT 마다 가진 첨부 행(attachmentIds)을 고른 LOT(lotIds) 로 맞춘다. 효과(한 트랜잭션): 고른 LOT 에 없는 행은 지우고, 없던 LOT 에는 같은 파일(첫 행의 저장 위치·이름·크기·올린 사람·올린 시각 그대로)을 가리키는 LOT 첨부를 만든다. lotIds 를 비우면 연결 해제 — LOT 첨부 행을 모두 지우고 그 검사 의뢰(INSPECTION_REQUEST)의 첨부 한 행으로 돌린다. 파일 바이트는 지우지 않는다. attachmentIds 는 모두 그 검사 의뢰 입하 LOT 의 자재 관리 LOT 에 붙은, 이름·크기가 같은 LOT 첨부여야 한다 — 아니면 attachmentIds 의 400. lotIds 는 그 입하 LOT 의 자재 관리 LOT 만 — 밖이거나 겹치면 lotIds 의 400. 검사 의뢰가 입하 LOT 의 것이 아니거나 판정이 확정됐으면 inspectionRequestId 의 400(확정 전에만 고친다). 근거: omf-all-around#493(사용자 지시 2026-12-14)",
+    "description": "IQC 결과 창·첨부 파일 표의 [LOT 수정]. 한 파일이 자재 관리 LOT 마다 가진 첨부 행(attachmentIds)을 고른 LOT(lotIds) 로 맞춘다. 효과(한 트랜잭션): 고른 LOT 에 없는 행은 지우고, 없던 LOT 에는 같은 파일(첫 행의 저장 위치·이름·크기·올린 사람·올린 시각 그대로)을 가리키는 LOT 첨부를 만든다. lotIds 를 비우면 연결 해제 — LOT 첨부 행을 모두 지우고 그 검사 의뢰(INSPECTION_REQUEST)의 첨부 한 행으로 돌린다. 파일 바이트는 지우지 않는다. attachmentIds 는 모두 그 검사 의뢰 입하 LOT 의 자재 관리 LOT 에 붙은, 이름·크기가 같은 LOT 첨부여야 한다 — 아니면 attachmentIds 의 400. lotIds 는 그 입하 LOT 의 자재 관리 LOT 만 — 밖이거나 겹치면 lotIds 의 400. 검사 의뢰가 입하 LOT 의 것이 아니거나 판정이 확정됐으면 inspectionRequestId 의 400(확정 전에만 고친다). 근거: omf-all-around#493(사용자 지시 2026-12-14) ⭐ 공장간 이동 도착 검사(TRANSFER_ARRIVAL)도 같다 — 「입하 LOT 의 자재 관리 LOT」 자리를 「그 도착으로 받아 검사에 묶인 자재 관리 LOT」으로 읽는다(사용자 결정 2026-12-25).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
