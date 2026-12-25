@@ -50,6 +50,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '확정에는 종합 판정이 필요합니다.': 'Xác nhận thì cần đánh giá tổng hợp.',
   '값 목록 밖의 종합 판정입니다.': 'Đánh giá tổng hợp không nằm trong danh sách giá trị.',
   '검사 단위로 확정하세요 — 입하 LOT 검사는 결과 전부를 한 번에 판정 확정합니다.': 'Hãy xác nhận cho cả yêu cầu kiểm tra. Với kiểm tra LOT nhập hàng, mọi kết quả được xác nhận đánh giá cùng một lúc.',
+  '검사 단위로 확정하세요. 공장간 이동 도착 검사는 결과 전부를 한 번에 판정 확정합니다.': 'Hãy xác nhận cho cả yêu cầu kiểm tra. Với kiểm tra hàng chuyển từ nhà máy khác đến, mọi kết quả được xác nhận đánh giá cùng một lúc.',
   '검사 확정에는 계정 또는 단말 작업자 주체 하나가 필요합니다.': 'Xác nhận kiểm tra cần một chủ thể: tài khoản hoặc công nhân trên máy.',
   '검사 확정 작업자가 필요합니다.': 'Cần công nhân xác nhận kiểm tra.',
   '검사 확정 주체가 필요합니다.': 'Cần chủ thể xác nhận kiểm tra.',
@@ -79,6 +80,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '자재 관리 LOT를 1개 이상 고르세요.': 'Hãy chọn ít nhất 1 LOT quản lý vật tư.',
   '한 결과에 같은 자재 관리 LOT 을 두 번 매칭할 수 없습니다.': 'Một kết quả không ghép được cùng một LOT quản lý vật tư hai lần.',
   '이 입하 LOT 의 자재 관리 LOT 만 매칭할 수 있습니다.': 'Chỉ ghép được LOT quản lý vật tư của LOT nhập hàng này.',
+  '이 도착 검사의 자재 관리 LOT 만 매칭할 수 있습니다.': 'Chỉ ghép được LOT quản lý vật tư thuộc lần kiểm tra hàng đến nơi này.',
   '불합격·보류 판정을 바꾸는 결과입니다 — 재검 사유를 고르세요.': 'Kết quả này thay đổi đánh giá Không đạt hoặc Tạm giữ. Hãy chọn lý do kiểm tra lại.',
   '자재 관리 LOT를 매칭한 결과가 없습니다 — 결과에 LOT를 고르세요.': 'Chưa có kết quả nào ghép LOT quản lý vật tư. Hãy chọn LOT cho kết quả.',
   '이전 데이터 검사는 결과 단위로 확정합니다.': 'Kiểm tra của dữ liệu cũ thì xác nhận theo từng kết quả.',
@@ -90,6 +92,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '판정 확정된 검사만 확정을 취소할 수 있습니다.': 'Chỉ hủy xác nhận được lần kiểm tra đã xác nhận đánh giá.',
   '최종 마감된 입하 LOT 이라 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì LOT nhập hàng đã chốt cuối: {0}',
   '입고된 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì có LOT quản lý vật tư đã nhập kho: {0}',
+  '확정 뒤 재고가 움직인 자재 관리 LOT 이 있어 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì sau khi xác nhận, tồn kho của LOT quản lý vật tư đã thay đổi: {0}',
   '부적합 처분 판정이 시작돼 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì đã bắt đầu quyết định xử lý mục không phù hợp: {0}',
   '부적합에 특채가 있어 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì mục không phù hợp đã có đặc cách: {0}',
   '확정 뒤 자재 관리 LOT 상태가 다른 이유로 바뀌어 확정을 취소할 수 없습니다 — {0}': 'Không thể hủy xác nhận vì sau khi xác nhận, trạng thái LOT quản lý vật tư đã đổi vì lý do khác: {0}',
@@ -142,4 +145,7 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '검사 이력은 출하검사(OQC)만 조회합니다.': 'Lịch sử kiểm tra chỉ tra cứu được cho kiểm tra xuất hàng (OQC).',
   '검사 이력은 검사 기간이 필요합니다 — inspectedFrom 과 inspectedTo 를 함께 주세요.': 'Lịch sử kiểm tra cần khoảng thời gian kiểm tra. Hãy gửi cả inspectedFrom và inspectedTo.',
   '검사 기간은 시작보다 뒤여야 하고 92일을 넘을 수 없습니다.': 'Ngày kết thúc phải sau ngày bắt đầu và khoảng thời gian kiểm tra không quá 92 ngày.',
+  // 공장간 이동 도착 검사의 부적합 처분
+  '공장간 이동 도착 검사의 부적합은 선별할 수 없습니다.': 'Mục không phù hợp của kiểm tra hàng chuyển từ nhà máy khác đến thì không phân loại được.',
+  '이 부적합은 판정 하나가 LOT 전부를 옮깁니다. 남은 수량 전부({0})로 판정하세요.': 'Với mục không phù hợp này, một quyết định xử lý áp dụng cho toàn bộ LOT. Hãy quyết định với toàn bộ số lượng còn lại ({0}).',
 };

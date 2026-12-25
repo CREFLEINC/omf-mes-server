@@ -265,4 +265,21 @@ describe('공장간 이동 도착 검사 (e2e)', () => {
       expect(await requestRow(arrival.requestId)).toMatchObject({ status_code: 'COMPLETED', overall_judgment_code: 'ACCEPTED' });
     });
   });
+
+  describe('도착 검사에서 막는 것', () => {
+    it('도착 검사 부적합은 선별할 수 없고, 일부 수량만 처분할 수도 없다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(2);
+      await fx.judge(arrival, 'REJECTED');
+      const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+
+      const sorted = await fx.session(request(app.getHttpServer()).post(`/api/quality/nonconformances/${String(nc.nonconformance_id)}/disposition-decisions`))
+        .set('If-Match', `W/"${String(nc.version_no)}"`).send({ dispositionTypeCode: 'SORT', lotIds: [arrival.lots[0].lotId], goodQty: 8, defectQty: 2, reason: '선별' }).expect(400);
+      const partial = await fx.decide(nc.nonconformance_id, 'SCRAP', 10, 400);
+
+      expect(sorted.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode', message: '공장간 이동 도착 검사의 부적합은 선별할 수 없습니다.' })]);
+      expect(partial.body.errors).toEqual([expect.objectContaining({ field: 'decisionQty', code: 'INVALID' })]);
+      expect(await prisma.disposition_decision.count({ where: { nonconformance_id: nc.nonconformance_id } })).toBe(0);
+      for (const lot of await lotRows(arrival.lots.map((each) => each.lotId))) expect(lot.status_code).toBe('DEFECTIVE');
+    });
+  });
 });
