@@ -7349,7 +7349,7 @@
      "logistics"
     ],
     "summary": "입하 예정 — P/O 라인 목록",
-    "description": "입고 관리 허브(W-01-09) 오른쪽 표. 한 행 = P/O 라인 하나에 헤더·공급사·품목·단위 값을 함께 싣는다 — 발주 목록(GET /logistics/purchase-orders)은 헤더 단위라 라인·남은 수량을 줄 수 없다. 정렬: 납기 → 발주번호 → 라인번호(납기 없는 발주는 뒤). 근거: 서버 선행 · 장부 P-78 · P-85 · 피처 005 §12: 행에 같은 조합의 입하 중 입하 LOT(receivingInboundLots)",
+    "description": "입고 관리 허브(W-01-09) 오른쪽 표. 한 행 = P/O 라인 하나에 헤더·공급사·품목·단위 값을 함께 싣는다 — 발주 목록(GET /logistics/purchase-orders)은 헤더 단위라 라인·남은 수량을 줄 수 없다. 정렬: 납기 → 발주번호 → 라인번호(납기 없는 발주는 뒤). 근거: 서버 선행 · 장부 P-78 · P-85 · 피처 005 §12: 행에 같은 조합의 입하 중 입하 LOT(receivingInboundLots) · PDA(MOBILE)도 읽는다(사용자 결정 2026-12-25) — 단말은 자기 공장의 라인만 본다. 단말 창고로는 거르지 않는다(발주 목록 GET /logistics/purchase-orders 와 같다)",
     "parameters": [
      {
       "name": "purchaseOrderId",
@@ -7496,7 +7496,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 PDA(MOBILE)가 아니거나 다른 공장의 plantId 를 보냈다",
       "content": {
        "application/json": {
         "schema": {
