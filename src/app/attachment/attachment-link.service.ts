@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { bundleLotWhere } from '../../quality/inspection/inspection-request-lots';
 import { AttachmentView, attachmentView } from './attachment-view';
 
 const REQUEST_TARGET = 'INSPECTION_REQUEST';
@@ -43,7 +44,7 @@ export class AttachmentLinkService {
     }
     const request = await tx.inspection_request.findUnique({
       where: { inspection_request_id: source.target_id },
-      select: { inbound_lot_id: true, confirmed_at: true },
+      select: { inspection_request_id: true, target_type_code: true, inbound_lot_id: true, confirmed_at: true },
     });
     /* 파일 첨부·LOT 연결은 판정 확정 전(작성 중·대기)에만(사용자 지시 2026-11-19) — 확정 뒤 LOT 첨부가 바뀌지 않게. */
     if (request?.confirmed_at != null) {
@@ -55,9 +56,8 @@ export class AttachmentLinkService {
     if (new Set(body.lotIds).size !== body.lotIds.length) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('lotIds', ERROR_CODE.INVALID, '같은 LOT 이 두 번 들어 있습니다.')]);
     }
-    const owned = request?.inbound_lot_id == null ? 0 : await tx.lot.count({
-      where: { lot_id: { in: lotIds }, inbound_lot_id: request.inbound_lot_id },
-    });
+    const requestLots = request == null ? null : requestLotsWhere(request);
+    const owned = requestLots === null ? 0 : await tx.lot.count({ where: { AND: [{ lot_id: { in: lotIds } }, requestLots] } });
     if (owned !== lotIds.length) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         field('lotIds', ERROR_CODE.INVALID, '이 검사 의뢰의 자재 관리 LOT 만 연결할 수 있습니다.'),
@@ -90,15 +90,15 @@ export class AttachmentLinkService {
    * 판정 확정 전에만 — 확정 뒤 LOT 첨부가 바뀌지 않게(사용자 지시 2026-12-14). 파일 바이트는 지우지 않는다.
    */
   async relinkLots(tx: Prisma.TransactionClient, body: AttachmentLotRelink): Promise<{ items: AttachmentView[] }> {
-    const inboundLotId = await lockOpenInboundRequest(tx, body.inspectionRequestId);
+    const requestLots = await lockOpenBundleRequest(tx, body.inspectionRequestId);
     if (new Set(body.lotIds).size !== body.lotIds.length) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('lotIds', ERROR_CODE.INVALID, '같은 LOT 이 두 번 들어 있습니다.')]);
     }
-    const rows = await oneFileLotRows(tx, body.attachmentIds, inboundLotId);
+    const rows = await oneFileLotRows(tx, body.attachmentIds, requestLots);
     const first = rows[0];
     const lotIds = body.lotIds.map((id) => BigInt(id));
     const owned = lotIds.length === 0 ? 0
-      : await tx.lot.count({ where: { lot_id: { in: lotIds }, inbound_lot_id: inboundLotId } });
+      : await tx.lot.count({ where: { AND: [{ lot_id: { in: lotIds } }, requestLots] } });
     if (owned !== lotIds.length) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         field('lotIds', ERROR_CODE.INVALID, '이 검사 의뢰의 자재 관리 LOT 만 연결할 수 있습니다.'),
@@ -141,15 +141,21 @@ export class AttachmentLinkService {
   }
 }
 
+/** 의뢰의 자재 관리 LOT 조건. 이전된 옛 요청(입하 LOT 은 있지만 대상이 LOT 하나)도 입하 LOT 으로 본다 — 도착 검사를 넣기 전과 같다. */
+function requestLotsWhere(request: { inspection_request_id: bigint; target_type_code: string; inbound_lot_id: bigint | null }): Prisma.lotWhereInput | null {
+  return bundleLotWhere(request) ?? (request.inbound_lot_id === null ? null : { inbound_lot_id: request.inbound_lot_id });
+}
+
 /**
- * 입하 LOT 검사 의뢰를 잠그고(판정 확정과 겹치지 않게 — 확정도 같은 행을 `FOR UPDATE` 로 잡는다) 입하 LOT id 를 준다.
- * 입하 LOT 의 의뢰가 아니거나 판정이 확정됐으면 400.
+ * 묶음 IQC(입하 LOT 검사 · 공장간 이동 도착 검사) 의뢰를 잠그고(판정 확정과 겹치지 않게 — 확정도 같은 행을 `FOR UPDATE` 로 잡는다)
+ * 그 의뢰의 자재 관리 LOT 조건을 준다. 그런 의뢰가 아니거나 판정이 확정됐으면 400.
  */
-async function lockOpenInboundRequest(tx: Prisma.TransactionClient, inspectionRequestId: number): Promise<bigint> {
-  const [request] = await tx.$queryRaw<{ inbound_lot_id: bigint | null; confirmed_at: Date | null }[]>`
-    SELECT inbound_lot_id, confirmed_at FROM quality.inspection_request
+async function lockOpenBundleRequest(tx: Prisma.TransactionClient, inspectionRequestId: number): Promise<Prisma.lotWhereInput> {
+  const [request] = await tx.$queryRaw<{ inspection_request_id: bigint; target_type_code: string; inbound_lot_id: bigint | null; confirmed_at: Date | null }[]>`
+    SELECT inspection_request_id, target_type_code, inbound_lot_id, confirmed_at FROM quality.inspection_request
      WHERE inspection_request_id = ${BigInt(inspectionRequestId)} FOR UPDATE`;
-  if (request === undefined || request.inbound_lot_id === null) {
+  const requestLots = request === undefined ? null : requestLotsWhere(request);
+  if (request === undefined || requestLots === null) {
     throw new ContractException(HttpStatus.BAD_REQUEST, [
       field('inspectionRequestId', ERROR_CODE.INVALID, '입하 LOT 의 검사 의뢰가 아닙니다.'),
     ]);
@@ -159,11 +165,11 @@ async function lockOpenInboundRequest(tx: Prisma.TransactionClient, inspectionRe
       field('inspectionRequestId', ERROR_CODE.INVALID, '판정이 확정된 검사 의뢰입니다. 판정 수정 뒤 고치세요.'),
     ]);
   }
-  return request.inbound_lot_id;
+  return requestLots;
 }
 
 /** `attachmentIds` 가 모두 그 입하 LOT 의 자재 관리 LOT 에 붙은, 이름·크기가 같은 한 파일의 LOT 첨부인지 본다 — 아니면 400. */
-async function oneFileLotRows(tx: Prisma.TransactionClient, attachmentIds: readonly number[], inboundLotId: bigint) {
+async function oneFileLotRows(tx: Prisma.TransactionClient, attachmentIds: readonly number[], requestLots: Prisma.lotWhereInput) {
   const rows = await tx.attachment.findMany({
     where: { attachment_id: { in: attachmentIds.map((id) => BigInt(id)) } },
     orderBy: { attachment_id: 'asc' },
@@ -172,7 +178,7 @@ async function oneFileLotRows(tx: Prisma.TransactionClient, attachmentIds: reado
   const sameFile = first !== undefined && rows.every((row) =>
     row.target_type_code === LOT_TARGET && row.file_name === first.file_name && row.file_size === first.file_size);
   const ownedRows = first === undefined ? 0 : await tx.lot.count({
-    where: { lot_id: { in: rows.map((row) => row.target_id) }, inbound_lot_id: inboundLotId },
+    where: { AND: [{ lot_id: { in: rows.map((row) => row.target_id) } }, requestLots] },
   });
   if (first === undefined || rows.length !== new Set(attachmentIds).size || !sameFile
     || ownedRows !== new Set(rows.map((row) => row.target_id)).size) {

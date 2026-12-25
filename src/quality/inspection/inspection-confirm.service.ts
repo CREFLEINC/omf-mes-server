@@ -36,7 +36,7 @@ import { allocateIqcNonconformanceNo, createIqcNonconformanceWithin, needsIqcNon
 import { IqcRejectedHandoverNotifier } from './iqc-rejected-handover';
 import { requestLotIds } from './inspection-request-lots';
 import { restampXrfWithin } from './inspection-xrf';
-import { INBOUND_LOT_TARGET } from './iqc-inbound-lot-result';
+import { INBOUND_LOT_TARGET, TRANSFER_ARRIVAL_TARGET } from './inspection-request-lots';
 
 /** 계약 `InspectionResultConfirm` — required **0** · 프로퍼티 4. 판정을 비우면 저장된 값을 쓴다. */
 export interface InspectionResultConfirm {
@@ -144,8 +144,13 @@ export class InspectionConfirmService {
     const target = await this.prisma.inspection_result.findUnique({
       where: { inspection_result_id: resultId }, select: { inspection_request: { select: { target_type_code: true } } },
     });
-    if (target?.inspection_request.target_type_code === INBOUND_LOT_TARGET) {
+    const targetType = target?.inspection_request.target_type_code;
+    if (targetType === INBOUND_LOT_TARGET) {
       throw new ConflictException('user', '검사 단위로 확정하세요 — 입하 LOT 검사는 결과 전부를 한 번에 판정 확정합니다.', { code: 'INVALID_STATE' });
+    }
+    // 도착 검사를 여기로 보내면 LOT · 보류 · 부적합 없이 의뢰만 끝난다(대상 LOT 이 의뢰 행에 없다).
+    if (targetType === TRANSFER_ARRIVAL_TARGET) {
+      throw new ConflictException('user', '검사 단위로 확정하세요. 공장간 이동 도착 검사는 결과 전부를 한 번에 판정 확정합니다.', { code: 'INVALID_STATE' });
     }
     const workerId = await assertAccountWorker(this.prisma, appUserId);
     const preparedDefects = await prepareConfirmDefects(this.prisma, this.defects, resultId, body);

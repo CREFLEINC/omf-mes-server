@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { assertDefectiveStockStaysWithin } from './defective-stock-transfer-gate';
 import {
   BalanceLockKey,
   LockedBalanceRow,
@@ -134,6 +135,7 @@ export async function postTransferIssue(
     }
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+  await assertDefectiveStockStaysWithin(tx, input.toWarehouseId, [...picked.values()]);
 
   const daily = await movesDaily(tx, input);
   if (daily) await tx.stock_transfer.update({ where: { stock_transfer_id: input.stockTransferId }, data: { erp_move_daily: true } });

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { requestLotIds } from './inspection-request-lots';
+import { TRANSFER_ARRIVAL_TARGET, requestLotIds } from './inspection-request-lots';
 
 /**
  * 검사 이력의 변경 이력 한 줄(피처 005 R-11) — 칸 이름은 클라이언트 C3 이 정한 것(`requestEvents[]`). `eventCode` 는
@@ -70,9 +70,14 @@ async function requestedLine(
   const request = await prisma.inspection_request.findUniqueOrThrow({
     where: { inspection_request_id: inspectionRequestId },
     select: {
+      inspection_request_id: true, target_type_code: true,
       inbound_lot_id: true, lot_id: true, target_qty: true, split_from_inspection_request_id: true, uom: { select: { uom_code: true } },
     },
   });
+  if (request.target_type_code === TRANSFER_ARRIVAL_TARGET) {
+    const lotCount = (await requestLotIds(prisma, request)).length;
+    return { actorName: null, detail: `공장간 이동 도착 — 자재 관리 LOT ${String(lotCount)}개 · ${request.target_qty.toString()} ${request.uom.uom_code}` };
+  }
   if (request.inbound_lot_id === null) return { actorName: null, detail: null };
   const closed = await prisma.inbound_lot_event.findFirst({
     where: { inbound_lot_id: request.inbound_lot_id, event_type_code: 'RECEIPT_CLOSED', summary: { path: ['iqcRequestId'], equals: String(inspectionRequestId) } },
