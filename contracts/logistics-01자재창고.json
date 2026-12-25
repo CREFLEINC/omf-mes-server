@@ -30882,7 +30882,7 @@
       "items": {
        "$ref": "#/components/schemas/PickingItem"
       },
-      "description": "통째 지시서(pickingOrder.wholeLot)만 싣는다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+      "description": "자재 출고 요청에서 나온 지시서에 싣는다 — 통째 지시서(pickingOrder.wholeLot)와 줄 피킹 지시서 둘 다다. 요청 품목이 다 나오고, 재고가 없어 피킹 줄이 안 생긴 품목도 pickedQty 0 으로 나온다(창고 POP 출고 요청 P-06-05 · 사용자 결정 2026-12-25). 제품 출하 지시서에는 키가 없다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      },
      "completion": {
       "oneOf": [
@@ -39996,7 +39996,7 @@
    },
    "PickingItem": {
     "type": "object",
-    "description": "통째 지시서의 품목 요약(FR-021). 수량은 재고 단위. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+    "description": "자재 출고 요청 지시서의 품목 요약(FR-021). 수량은 재고 단위. 줄 피킹 지시서도 같은 뜻이고, 다른 점은 plannedIssueQty · noLotLeft · locations 설명에 적었다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
     "required": [
      "itemId",
      "itemCode",
@@ -40049,7 +40049,7 @@
      "plannedIssueQty": {
       "type": "number",
       "minimum": 0,
-      "description": "출고 예정 — 지시서에 피킹이 0건이면 «지금 완료하면 나갈 양»(열린 지시서 · 완료 미리보기와 같은 배정: 오래된 순 · LOT 통째 · 다른 지시서가 집은 LOT 제외 · 다른 열린 지시서가 배정하고 아직 집지 않은 양 제외 — 미리보기 items[].issueQty 와 같다), 아니면 집은 합. 닫힌 지시서의 피킹 0건은 추천 줄 계획 합(옛 지시서). 근거: omf-all-around#469 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
+      "description": "출고 예정 — 지시서에 피킹이 0건이면 «지금 완료하면 나갈 양»(열린 지시서 · 완료 미리보기와 같은 배정: 오래된 순 · LOT 통째 · 다른 지시서가 집은 LOT 제외 · 다른 열린 지시서가 배정하고 아직 집지 않은 양 제외 — 미리보기 items[].issueQty 와 같다), 아니면 집은 합. 닫힌 지시서의 피킹 0건은 추천 줄 계획 합(옛 지시서). ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 피킹 0건이면 그 품목 피킹 줄의 계획 수량 합, 아니면 집은 합이다. 근거: omf-all-around#469 · 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "example": 200
      },
      "excessQty": {
@@ -40065,12 +40065,12 @@
      },
      "noLotLeft": {
       "type": "boolean",
-      "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. 근거: omf-all-around#469",
+      "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 지시서 출발 창고를 같은 규칙으로 보고, 열린(REGISTERED) 지시서만 판정한다 — 닫힌 지시서는 거짓이다. 근거: omf-all-around#469",
       "example": false
      },
      "locations": {
       "type": "array",
-      "description": "위치 안내 — 열린 지시서에서 이 품목의 남은 양만큼 지금 나갈 LOT 의 위치(완료 미리보기와 같은 배정 · 오래된 순 · 다른 열린 지시서가 배정하고 아직 집지 않은 양 제외 · 같은 위치는 합침). LOT 번호는 싣지 않는다 — 안내일 뿐 막지 않는다(:pick-lot 은 아무 LOT 이나 받는다). 남은 양이 없거나 닫힌 지시서면 빈 배열. 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
+      "description": "위치 안내 — 열린 지시서에서 이 품목의 남은 양만큼 지금 나갈 LOT 의 위치(완료 미리보기와 같은 배정 · 오래된 순 · 다른 열린 지시서가 배정하고 아직 집지 않은 양 제외 · 같은 위치는 합침). LOT 번호는 싣지 않는다 — 안내일 뿐 막지 않는다(:pick-lot 은 아무 LOT 이나 받는다). 남은 양이 없거나 닫힌 지시서면 빈 배열. ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 늘 빈 배열이다 — 위치는 피킹 줄(lines)에 있다. 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
       "items": {
        "$ref": "#/components/schemas/PickingItemLocation"
       }
