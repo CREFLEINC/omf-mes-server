@@ -11,6 +11,8 @@ type TerminalType = 'POP' | 'MOBILE';
 export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
   // POP 은 창고가 지정된 단말만 — 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이 읽는다.
   'GET /inventory/balances': ['POP', 'MOBILE'],
+  // 창고가 지정된 POP 만 — 재고 조회 화면이 완제품별 자재 재고를 본다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
+  'GET /inventory/material-stocks': ['POP'],
   'GET /inventory/counts': ['MOBILE'],
   'GET /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
   'PUT /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
@@ -60,6 +62,11 @@ export async function assertTerminalInventoryScope(
       // 같은 공장의 다른 창고는 본다(지정 창고로 묶지 않는다).
       if (terminal.terminalTypeCode === 'POP' && (terminal.warehouseId ?? null) === null) throw denied();
       await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
+      break;
+    case 'GET /inventory/material-stocks':
+      // 재고 잔액과 같은 범위다 — 창고 없는 POP 은 못 읽고, 같은 공장의 다른 창고는 본다. 공장은 서비스가 단말 공장으로 고정한다.
+      if ((terminal.warehouseId ?? null) === null) throw denied();
+      await optional(ownWarehouse, query.warehouseId);
       break;
     case 'GET /inventory/counts':
       await optional(ownWarehouse, query.warehouseId);

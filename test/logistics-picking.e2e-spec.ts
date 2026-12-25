@@ -210,7 +210,82 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       uomCode: null,
     });
     expect(rowOf(Number(shipment.picking_order_id))).toMatchObject({
-      toWarehouse: null, leadItem: null, requestedQty: null, uomCode: null,
+      toWarehouse: null, leadItem: null, requestedQty: null, uomCode: null, pickedItemCount: 0,
+    });
+  });
+
+  describe('피킹을 마친 품목 수 pickedItemCount (client#2758 · 사용자 결정 2026-12-25)', () => {
+    const items: Record<string, bigint> = {};
+    let lotId: bigint;
+
+    /** 보충 요청 한 건(W/O 없음) — 줄 번호 순으로 품목 · 요청 수량. 요청 줄 id 를 품목 열쇠로 돌려준다. */
+    async function requestOf(no: string, lines: [string, number][]): Promise<{ requestId: number; lineOf: Record<string, bigint> }> {
+      const created = await prisma.material_issue_request.create({
+        data: {
+          issue_request_no: `${PREFIX}-MIR-PIC-${no}`, request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT',
+          source_warehouse_id: warehouseId, destination_location_id: locationId, status_code: 'REGISTERED',
+          material_issue_request_line: {
+            create: lines.map(([key, qty], index) => ({ line_no: index + 1, item_id: items[key], requested_qty: qty, uom_id: uomId })),
+          },
+        },
+        include: { material_issue_request_line: true },
+      });
+      return {
+        requestId: Number(created.material_issue_request_id),
+        lineOf: Object.fromEntries(created.material_issue_request_line.map((line, index) => [lines[index][0], line.material_issue_request_line_id])),
+      };
+    }
+
+    /** 지시서 한 장과 집은 줄 — [집은 품목, 채우는 요청 줄, 집은 양]. */
+    async function orderOf(requestId: number, picks: [string, bigint, number][], statusCode = 'REGISTERED'): Promise<number> {
+      const order = await insertPickingOrder([], { sourceDocumentId: requestId, statusCode });
+      await prisma.picking_line.createMany({
+        data: picks.map(([key, requestLineId, qty], index) => ({
+          picking_order_id: order.pickingOrderId, line_no: index + 1, item_id: items[key], lot_id: lotId, location_id: locationId,
+          planned_qty: qty, picked_qty: qty, uom_id: uomId, status_code: 'PICKED', material_issue_request_line_id: requestLineId,
+        })),
+      });
+      return order.pickingOrderId;
+    }
+
+    async function counted(pickingOrderId: number): Promise<{ itemCount: number; pickedItemCount: number }> {
+      const list = await request(app.getHttpServer()).get(`/api/logistics/picking-orders?warehouseId=${warehouseId}&size=100`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /logistics/picking-orders')(list.body)).toBe(true);
+      const row = list.body.items.find((each: { pickingOrderId: number }) => each.pickingOrderId === pickingOrderId);
+      return { itemCount: row.itemCount, pickedItemCount: row.pickedItemCount };
+    }
+
+    beforeAll(async () => {
+      for (const key of ['A', 'B', 'C', 'REGRIND']) {
+        items[key] = (await prisma.item.create({
+          data: { item_code: `${PREFIX}-PIC-${key}`, item_name: `피킹 품목 ${key}`, item_type_code: 'RAW_MATERIAL', base_uom_id: uomId },
+        })).item_id;
+      }
+      lotId = BigInt(await makeLot('2027-01-01'));
+    });
+
+    it('요청 수량만큼 다 집은 품목만 세고 일부만 집은 품목은 세지 않는다 — 다른 지시서가 집은 양은 이 지시서 몫에서 뺀다', async () => {
+      const { requestId, lineOf } = await requestOf('1', [['A', 10], ['B', 5], ['C', 7]]);
+      // A 는 다 집었고 B 는 5 가운데 2 만 집었다.
+      const first = await orderOf(requestId, [['A', lineOf.A, 10], ['B', lineOf.B, 2]]);
+      expect(await counted(first)).toEqual({ itemCount: 3, pickedItemCount: 1 });
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${first}`).set('Cookie', cookie).expect(200);
+      expect(detail.body.pickingOrder.pickedItemCount).toBe(1);
+
+      // 다시 낸 지시서가 B 의 나머지 3 을 집었다 — 두 지시서 모두 A · B 는 더 집을 것이 없고 C 만 남는다.
+      const second = await orderOf(requestId, [['B', lineOf.B, 3]]);
+      expect(await counted(second)).toEqual({ itemCount: 3, pickedItemCount: 2 });
+      expect(await counted(first)).toEqual({ itemCount: 3, pickedItemCount: 2 });
+
+      // 취소한 지시서가 집은 양은 남의 몫으로 치지 않는다 — C 는 여전히 남는다.
+      await orderOf(requestId, [['C', lineOf.C, 7]], 'CANCELLED');
+      expect(await counted(first)).toEqual({ itemCount: 3, pickedItemCount: 2 });
+    });
+
+    it('재생재로 집은 양은 신재 품목으로 센다', async () => {
+      const { requestId, lineOf } = await requestOf('2', [['A', 10]]);
+      const order = await orderOf(requestId, [['A', lineOf.A, 6], ['REGRIND', lineOf.A, 4]]);
+      expect(await counted(order)).toEqual({ itemCount: 1, pickedItemCount: 1 });
     });
   });
 
