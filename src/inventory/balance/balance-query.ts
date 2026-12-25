@@ -170,6 +170,16 @@ const JUDGED_QUALITY = `(CASE WHEN b.lot_id IS NOT NULL AND b.quality_status_cod
   ELSE b.quality_status_code END)`;
 const INVENTORY_IN_TRANSIT = 'IN_TRANSIT';
 const PICKABLE_ROW = `(${QUALITY_OK} AND b.inventory_status_code = '${INVENTORY_AVAILABLE}' AND hh.held IS NULL)`;
+const INVENTORY_ON_HOLD = 'ON_HOLD';
+/**
+ * 화면에 싣고 거르는 재고 상태 — 불량이 「가용」으로 보이지 않게 한다(사용자 요청 2026-12-26). 기준은 가용 · 보류 «수량»과
+ * 같아서, 원장에는 「가용」이지만 집을 수 없는 행(불량 · 검사 대기 · LOT 보류)은 모두 「보류」다. 원장 차원은 그대로다 — 전기는 행을 직접 읽는다.
+ */
+const SHOWN_INVENTORY = `(CASE WHEN b.inventory_status_code = '${INVENTORY_AVAILABLE}' AND NOT ${PICKABLE_ROW} THEN '${INVENTORY_ON_HOLD}'
+  ELSE b.inventory_status_code END)`;
+/** 운송중 · 차단은 행 값 그대로라 행 값으로 거른다 — LOT 을 붙이기 전에 줄이 줄어든다. */
+const inventoryFilterColumn = (code: string): string =>
+  code === INVENTORY_AVAILABLE || code === INVENTORY_ON_HOLD ? SHOWN_INVENTORY : 'b.inventory_status_code';
 
 /** 예약 · 피킹 · 묶음을 뺀 나머지 — 집을 수 있는 행이면 가용, 아니면 보류로 간다. */
 const FREE_QTY = '(b.on_hand_qty - b.reserved_qty - b.picked_qty - b.blocked_qty)';
@@ -228,7 +238,10 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   if (filters.inboundLotId !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('ID', p)})`, filters.inboundLotId);
   if (filters.inboundLotNo !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('NO', p)})`, filters.inboundLotNo);
   if (filters.qualityStatusCode !== undefined) c.add((p) => `${JUDGED_QUALITY} = ${p}`, filters.qualityStatusCode);
-  if (filters.inventoryStatusCode !== undefined) c.add((p) => `b.inventory_status_code = ${p}`, filters.inventoryStatusCode);
+  if (filters.inventoryStatusCode !== undefined) {
+    const column = inventoryFilterColumn(filters.inventoryStatusCode);
+    c.add((p) => `${column} = ${p}`, filters.inventoryStatusCode);
+  }
   if (filters.ownershipTypeCode !== undefined) c.add((p) => `b.ownership_type_code = ${p}`, filters.ownershipTypeCode);
   addItemConditions(c, filters, itemWhere);
   // 「잔액이 0 인 줄도 내릴지」 — 기본은 감춘다(계약).
@@ -250,6 +263,12 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   return c;
 }
 
+/** 행 값이 아니라 판정을 따라 내는 칸. */
+const SHOWN: Partial<Record<(typeof FOLDABLE)[number], string>> = {
+  quality_status_code: JUDGED_QUALITY,
+  inventory_status_code: SHOWN_INVENTORY,
+};
+
 /**
  * 접힌 축 — 줄 안에서 NULL 아닌 값이 하나뿐일 때만 싣는다. `count(DISTINCT x) = 1` 과 같은 뜻을 `min = max` 로
  * 판정한다(중복 세기는 줄마다 정렬을 부른다). 글자 칸(품질)도 같다 — 정렬 규칙이 결정적(libc)이라 같은 값만 같다고 본다.
@@ -258,7 +277,7 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
 function foldedInner(groupBy: GroupBy): string[] {
   const keys = new Set(GROUP_KEYS[groupBy]);
   return FOLDABLE.filter((column) => !keys.has(`b.${column}`)).map((column) => {
-    const value = column === 'quality_status_code' ? JUDGED_QUALITY : `b.${column}`;
+    const value = SHOWN[column] ?? `b.${column}`;
     return `CASE WHEN min(${value}) = max(${value}) THEN min(${value}) END AS ${column}`;
   });
 }

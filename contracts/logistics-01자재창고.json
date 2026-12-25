@@ -811,6 +811,7 @@
        ],
        "example": "AVAILABLE"
       },
+      "description": "재고 상태로 거른다 — 응답 inventoryStatusCode 와 같은 기준이다. AVAILABLE 은 지금 집을 수 있는 재고만, ON_HOLD 는 불량 · 검사 대기 · LOT 보류 재고까지 나온다",
       "x-code-key": "CD-FROM-INVENTORY-STATUS"
      },
      {
@@ -27237,7 +27238,7 @@
        "BLOCKED",
        null
       ],
-      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다.",
+      "description": "재고 상태. 가용(AVAILABLE) · 운송중(IN_TRANSIT) · 보류(ON_HOLD) · 차단(BLOCKED) 네 가지다. ⭐ 가용 · 보류 수량과 같은 기준이다 — 불량 · 검사 대기 · 폐기 LOT 과 풀리지 않은 LOT 보류의 재고는 원장에 가용으로 적혀 있어도 보류(ON_HOLD)로 싣는다(불량이 가용으로 보이지 않게 — 사용자 요청 2026-12-26). 운송중 · 차단은 그대로다. 접은 줄 안에서 값이 여럿이면 null 이다",
       "example": "AVAILABLE",
       "x-internal-note": "값 출처 = 공통코드 그룹 INVENTORY_STATUS 시드 4값([E-7] — 창고 간 이동의 shipped~received 구간을 IN_TRANSIT 으로 표현). 구 서술 「확정된 값 목록이 아직 없다(G-2)」는 오기였다 — 값을 열어 보지 않았다.",
       "x-code-key": "CD-FROM-INVENTORY-STATUS"
