@@ -186,7 +186,7 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
 
   it('⛔ 다른 창고 PDA · 창고 없는 PDA · POP · 계정은 취소하지 못한다', async () => {
     const { id } = await ship('Z', 5);
-    const OWN_ONLY = '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.';
+    const OWN_ONLY = '지금 작업 창고에서 나간 출고만 취소할 수 있습니다.';
 
     for (const pda of ['other', 'none'] as const) {
       expect(errorsOf((await cancelByPda(id, 401, pda)).body)).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: OWN_ONLY })]);

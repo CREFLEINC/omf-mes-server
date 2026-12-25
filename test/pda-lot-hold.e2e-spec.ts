@@ -17,7 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = 'PDAH';
-const OWN_WAREHOUSE_ONLY = '이 기기에 지정된 창고에 있는 자재만 보류할 수 있습니다.';
+const OWN_WAREHOUSE_ONLY = '지금 작업 창고에 있는 자재만 보류할 수 있습니다.';
 
 describe('창고 PDA 의 LOT 보류 (e2e)', () => {
   let app: INestApplication;
