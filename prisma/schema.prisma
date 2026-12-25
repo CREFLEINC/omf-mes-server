@@ -1915,6 +1915,8 @@ model stock_transfer {
   stock_transfer_line                                               stock_transfer_line[]
   inspection_request                                                inspection_request[]
   returned_nonconformance                                           nonconformance[]
+  replacement_of                                                    stock_transfer_replacement[] @relation("stock_transfer_replacement_arrival")
+  replaced_by                                                       stock_transfer_replacement[] @relation("stock_transfer_replacement_return")
 
   @@index([from_warehouse_id], map: "ix_stock_transfer_from_warehouse")
   @@index([to_warehouse_id], map: "ix_stock_transfer_to_warehouse")
@@ -1923,6 +1925,22 @@ model stock_transfer {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model stock_transfer_replacement {
+  stock_transfer_replacement_id BigInt         @id @default(autoincrement())
+  stock_transfer_id             BigInt
+  return_stock_transfer_id      BigInt
+  replaced_qty                  Decimal        @db.Decimal(20, 6)
+  linked_automatically          Boolean
+  created_at                    DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                    BigInt?
+  stock_transfer                stock_transfer @relation("stock_transfer_replacement_arrival", fields: [stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
+  return_stock_transfer         stock_transfer @relation("stock_transfer_replacement_return", fields: [return_stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([stock_transfer_id, return_stock_transfer_id], map: "uq_stock_transfer_replacement")
+  @@index([return_stock_transfer_id], map: "ix_stock_transfer_replacement_return")
+  @@schema("logistics")
+}
+
 model stock_transfer_line {
   stock_transfer_line_id                                                                                 BigInt                      @id @default(autoincrement())
   stock_transfer_id                                                                                      BigInt
