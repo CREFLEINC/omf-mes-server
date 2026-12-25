@@ -45,6 +45,8 @@ export interface PickingOrderView {
   issueWorkDate: string | null;
   itemCount: number;
   pickedLotCount: number;
+  /** 피킹을 마친 품목 수 — `itemCount` 와 함께 「1/3」으로 보인다. 재고가 없어 더 못 집는 품목은 세지 않는다. */
+  pickedItemCount: number;
   /** 집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다(집은 줄 없음 · 남은 품목의 집을 LOT 없음). PDA 홈 배지는 참만 센다. */
   stockAvailable: boolean;
   /** PDA 목록 카드 — 받는 창고 · 첫 줄 품목 · 요청 수량 합(단위가 하나일 때만). 출하 피킹은 null. */

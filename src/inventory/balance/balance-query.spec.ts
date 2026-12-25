@@ -56,6 +56,8 @@ describe('inventory balance sort direction (omf-all-around#379)', () => {
     expect(parseBalanceSort('itemCode')).toEqual({ field: 'itemCode', descending: false });
     expect(parseBalanceSort('onHandQty')).toEqual({ field: 'onHandQty', descending: true });
     expect(parseBalanceSort('lastTransactionAt')).toEqual({ field: 'lastTransactionAt', descending: true });
+    // 선입선출 순서 — 먼저 등록한 LOT 이 앞이다.
+    expect(parseBalanceSort('lotCreatedAt')).toEqual({ field: 'lotCreatedAt', descending: false });
   });
 
   it('follows an explicit ,asc or ,desc', () => {
