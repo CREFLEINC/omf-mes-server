@@ -40,7 +40,9 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
     where: { disposition_decision_id: input.sourceDocumentId },
     select: {
       disposition_type_code: true, decision_qty: true,
-      nonconformance: { select: { nonconformance_lot: { select: { lot_id: true } }, inspection_request: { select: { target_type_code: true } } } },
+      nonconformance: {
+        select: { return_stock_transfer_id: true, nonconformance_lot: { select: { lot_id: true } }, inspection_request: { select: { target_type_code: true } } },
+      },
     },
   });
   const returnDecision = decision.disposition_type_code === RETURN;
@@ -53,7 +55,9 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
   }
 
   // 다른 공장에서 넘어온 자재는 공급사가 아니라 보낸 공장으로 돌아간다 — 여기서 내보내면 받는 공장 재고가 엉뚱한 거래처로 빠진다.
-  if (decision.nonconformance.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL') {
+  // 보낸 공장에 돌아온 불량(`return_stock_transfer_id`)은 검사 의뢰를 물려받았을 뿐 공급사로 반품하는 것이 맞다.
+  const { nonconformance } = decision;
+  if (nonconformance.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL' && nonconformance.return_stock_transfer_id === null) {
     throw refuse([field('sourceDocumentId', ERROR_CODE.INVALID, '공장간 이동으로 받은 자재는 보낸 공장으로 반송합니다.')]);
   }
 

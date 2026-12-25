@@ -112,3 +112,6 @@ export function assertDispositionRequestShape(body: DispositionRequest, nonconfo
     throw one(field('uomId', ERROR_CODE.INVALID, '부적합의 단위와 같아야 합니다.'));
   }
 }
+
+/** 공장간 반송으로 보낸 공장에 돌아온 불량(`return_stock_transfer_id`)에 열린 처분 — 재작업 · 선별 · 특채는 없다(사용자 결정 2026-12-25). */
+export const RETURNED_DEFECT_DISPOSITIONS = '다른 공장에서 돌아온 불량은 폐기, 반품, 정상으로만 처분합니다.';

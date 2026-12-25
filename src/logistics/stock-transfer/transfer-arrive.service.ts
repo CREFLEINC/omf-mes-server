@@ -12,6 +12,7 @@ import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
 import { StockTransferDetail, stockTransferLineView, stockTransferView } from './stock-transfer-view';
+import { ReturnedDefectService } from './returned-defect';
 import { ArrivalInspectionPlan, ArrivalInspectionView, TransferArrivalIqcService } from './transfer-arrival-iqc';
 import { TransferArriveOrigin, postTransferArrive } from './transfer-posting';
 
@@ -67,6 +68,7 @@ export class TransferArriveService {
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
     private readonly arrivalIqc: TransferArrivalIqcService,
+    private readonly returnedDefect: ReturnedDefectService,
   ) {}
 
   async arrive(
@@ -78,7 +80,9 @@ export class TransferArriveService {
     }
     // 도착 검사 의뢰 번호는 트랜잭션 «밖»에서 받는다(P-41). 같은 공장 이동이면 빈 목록이다.
     const inspections = await this.arrivalIqc.plan(stockTransferId, body);
-    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context, inspections));
+    // 반송의 도착이면 보낸 공장에 세울 「돌아온 불량」 부적합의 번호도 같이 받는다.
+    const returnedNo = await this.returnedDefect.plan(stockTransferId, body.businessDate);
+    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context, inspections, returnedNo));
   }
 
   /**
@@ -87,7 +91,7 @@ export class TransferArriveService {
    */
   private async commit(
     tx: Prisma.TransactionClient, stockTransferId: number, body: StockTransferArrive,
-    context: ArriveContext, inspections: ArrivalInspectionPlan[],
+    context: ArriveContext, inspections: ArrivalInspectionPlan[], returnedNo: string | undefined,
   ): Promise<StockTransferDetail> {
     const locked = await lockTransfer(tx, stockTransferId);
     if (context.version !== undefined && locked.version_no !== context.version) {
@@ -152,6 +156,20 @@ export class TransferArriveService {
         arrived: moving.map((item) => {
           const row = known.get(item.stockTransferLineId) as ArriveRow;
           return { itemId: row.item_id, lotId: row.lot_id, uomId: row.uom_id, qty: new Prisma.Decimal(item.receivedQty) };
+        }),
+      });
+    }
+
+    // ⭐ 돌아온 자재는 보낸 공장의 품질 담당이 처분한다 — 받은 LOT 을 담은 판정 대기 부적합을 세운다.
+    if (locked.return_decision_id !== null && moving.length > 0) {
+      // 번호는 트랜잭션 밖에서 받았다. 그 사이 전표가 바뀔 수 없다 — 반송 여부는 만들 때 정해진다.
+      if (returnedNo === undefined) throw new Error(`반송 도착인데 부적합 번호가 없다: ${locked.stock_transfer_no}`);
+      await this.returnedDefect.openWithin(tx, {
+        nonconformanceNo: returnedNo, stockTransferId: locked.stock_transfer_id, returnDecisionId: locked.return_decision_id,
+        at: new Date(body.occurredAt), actor: context.actor ?? { appUserId: context.appUserId as number },
+        lots: moving.map((item) => {
+          const row = known.get(item.stockTransferLineId) as ArriveRow;
+          return { lotId: row.lot_id, qty: new Prisma.Decimal(item.receivedQty), uomId: row.uom_id };
         }),
       });
     }

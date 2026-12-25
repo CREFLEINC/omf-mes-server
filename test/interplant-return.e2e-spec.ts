@@ -41,6 +41,13 @@ describe('공장간 반송 (e2e)', () => {
     return { ...decided, returnTransferId: (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId };
   };
   const DAY_MS = 86_400_000;
+  /** 반송이 보낸 공장에 도착한 상태 — `home` 이 보낸 공장에 선 「돌아온 불량」 부적합이다. */
+  const returnedHome = async (lotCount: number) => {
+    const sent = await returned(lotCount);
+    await fx.arrive(sent.returnTransferId);
+    const home = await prisma.nonconformance.findFirstOrThrow({ where: { return_stock_transfer_id: BigInt(sent.returnTransferId) } });
+    return { ...sent, home };
+  };
 
   const returnsOf = (decisionId: number) => prisma.stock_transfer.findMany({ where: { return_decision_id: BigInt(decisionId) }, include: { stock_transfer_line: true } });
 
@@ -162,6 +169,98 @@ describe('공장간 반송 (e2e)', () => {
       expect(await sentMoves(receiptLineOf(true))).toBe(0);
       expect(await prisma.erp_move_day_line.count({ where: { inventory_transaction_line_id: receiptLineOf(true) } })).toBe(0);
       expect(await fx.erpRowsSince(mark)).toEqual([]);
+    });
+  });
+
+  describe('돌아온 불량', () => {
+    it('⭐ 반송 도착하면 보낸 공장에 받은 LOT 을 담은 판정 대기 부적합이 하나 선다', async () => {
+      const { arrival, nonconformanceId, returnTransferId } = await returned(2);
+      const origin = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: nonconformanceId } });
+
+      // 둘째 줄은 받지 않는다 — 받지 않은 LOT 은 받는 공장 소속 그대로 이동 중에 남고 부적합에도 담기지 않는다.
+      await fx.arrive(returnTransferId, [10, 0]);
+
+      const homes = await prisma.nonconformance.findMany({ where: { return_stock_transfer_id: BigInt(returnTransferId) }, include: { nonconformance_lot: true } });
+      expect(homes).toHaveLength(1);
+      const [home] = homes;
+      expect(home.status_code).toBe('PENDING_DECISION');
+      // 불량을 찾은 검사는 받는 공장의 도착 검사다 — 그 의뢰를 물려받고, 원래 부적합 번호를 설명에 남긴다. 선별로 생긴 부적합은 아니다.
+      expect(home.inspection_request_id).toBe(BigInt(arrival.requestId));
+      expect(home.source_nonconformance_id).toBeNull();
+      expect(home.description).toBe(`공장간 반송(${origin.nonconformance_no}) — ${origin.description}`);
+      expect(home.nonconformance_lot.map((row) => [Number(row.lot_id), row.affected_qty.toNumber()])).toEqual([[arrival.lots[0].lotId, 10]]);
+      // 받는 공장의 반품 처분이 닫은 수입검사 대기 보류를 다시 건다 — 공급사 입하에서 불합격해 불량창고에 있는 LOT 과 같은 모양이다.
+      const openHolds = (lotId: number) => prisma.lot_hold.findMany({ where: { lot_id: BigInt(lotId), released_at: null }, select: { reason_code: true } });
+      expect(await openHolds(arrival.lots[0].lotId)).toEqual([{ reason_code: 'INCOMING_INSPECTION_WAIT' }]);
+      expect(await openHolds(arrival.lots[1].lotId)).toEqual([]);
+      // 받는 공장의 원래 부적합은 그대로 닫혀 있다.
+      expect(origin.status_code).toBe('DECIDED');
+    });
+
+    it('폐기하면 폐기 출고까지 가고 ERP 로 나가지 않는다', async () => {
+      const { arrival, home } = await returnedHome(1);
+      const [lot] = arrival.lots;
+      const mark = await fx.erpMark();
+
+      const scrap = (await fx.decide(home.nonconformance_id, 'SCRAP', 10)).body.dispositionDecisionId as number;
+      await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL' }, [[lot, 10]]);
+
+      expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lot.lotId) } })).status_code).toBe('SCRAPPED');
+      expect(await prisma.lot_hold.count({ where: { lot_id: BigInt(lot.lotId), released_at: null } })).toBe(0);
+      expect(await fx.stockOf(lot.lotId)).toEqual([]);
+      // ERP 는 이 자재가 받는 공장에 있다고 안다(반송을 올리지 않았다) — 보낸 공장의 폐기(I96)를 올리면 없는 재고를 뺀다.
+      expect(await fx.erpRowsSince(mark)).toEqual([]);
+    });
+
+    it('공급사 반품하면 P/O 받은 수량은 그대로다', async () => {
+      const { inbound, arrival, home } = await returnedHome(1);
+      const [lot] = arrival.lots;
+      const receivedQty = async () => (await prisma.purchase_order_line.findUniqueOrThrow({ where: { purchase_order_line_id: inbound.orderLineId } })).received_qty.toNumber();
+      const before = await receivedQty();
+      const mark = await fx.erpMark();
+
+      const decisionId = (await fx.decide(home.nonconformance_id, 'RETURN', 10)).body.dispositionDecisionId as number;
+      await fx.supplierReturn(inbound, [[lot, 10]], { decisionId });
+
+      expect(await fx.stockOf(lot.lotId)).toEqual([]);
+      // 입고 마감(구매입고 송신)이 끝난 자재다 — ERP 가 받은 것으로 아는 수량을 MES 만 되돌리지 않는다.
+      expect(await receivedQty()).toBe(before);
+      expect(await fx.erpRowsSince(mark)).toEqual([]);
+    });
+
+    it('정상으로 처분하면 재고 재등록으로 일반 창고에 돌아온다 — ERP 로 나가지 않는다', async () => {
+      const { arrival, home } = await returnedHome(1);
+      const [lot] = arrival.lots;
+      const mark = await fx.erpMark();
+
+      const decisionId = (await fx.decide(home.nonconformance_id, 'NORMAL', 10)).body.dispositionDecisionId as number;
+      await fx.reinstate(lot.lotId, decisionId, 10, 201, 'RETEST_PASS');
+
+      expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lot.lotId) } })).status_code).toBe('NORMAL');
+      expect(await fx.stockOf(lot.lotId)).toEqual([['normal', 'NORMAL', 10]]);
+      expect(await prisma.lot_hold.count({ where: { lot_id: BigInt(lot.lotId), released_at: null } })).toBe(0);
+      expect(await fx.erpRowsSince(mark)).toEqual([]);
+    });
+
+    it('재작업 · 선별 · 특채는 400 이고, 공급사에서 받지 않은 자재는 반품도 400 이다', async () => {
+      const { arrival, home } = await returnedHome(1);
+      const [lot] = arrival.lots;
+      const only = '다른 공장에서 돌아온 불량은 폐기, 반품, 정상으로만 처분합니다.';
+
+      const rework = await fx.decide(home.nonconformance_id, 'REWORK', 10, 400);
+      const sort = await fx.session(fx.http.post(`/api/quality/nonconformances/${String(home.nonconformance_id)}/disposition-decisions`))
+        .set('If-Match', `W/"${String(home.version_no)}"`).send({ dispositionTypeCode: 'SORT', lotIds: [lot.lotId], goodQty: 8, defectQty: 2, reason: '선별' }).expect(400);
+      const concession = await fx.session(fx.http.post('/api/quality/concessions'))
+        .send({ nonconformanceId: Number(home.nonconformance_id), lotId: lot.lotId, approvedQty: 10, uomId: Number(fx.ids.ea), validFrom: fx.day, reason: '특채' }).expect(400);
+      // 입하를 거치지 않은 LOT(직접 등록 · 생산품)이 넘어갔다 돌아온 경우 — 돌려보낼 공급사가 없다.
+      await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { inbound_lot_id: null } });
+      const noSupplier = await fx.decide(home.nonconformance_id, 'RETURN', 10, 400);
+
+      expect(rework.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode', message: only })]);
+      expect(sort.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode' })]);
+      expect(concession.body.errors).toEqual([expect.objectContaining({ field: 'nonconformanceId', message: only })]);
+      expect(noSupplier.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode', message: '공급사에서 받은 자재가 아니라 반품할 수 없습니다.' })]);
+      expect(await prisma.disposition_decision.count({ where: { nonconformance_id: home.nonconformance_id } })).toBe(0);
     });
   });
 });
