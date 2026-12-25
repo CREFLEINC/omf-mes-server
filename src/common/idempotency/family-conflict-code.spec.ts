@@ -125,7 +125,8 @@ describe('계열 봉투의 `code` — 호출부 배정', () => {
 
   it('⭐ 계열 봉투인데 `FAMILY_CONFLICT_CODE` 를 안 넘긴 호출부가 없다', () => {
     const missing = sites
-      .filter((site) => isFamily(site.key) && !site.passes)
+      // 읽기는 멱등 키를 받지 않아 넘길 것이 없다(가져올 LOT 찾기는 업무 거절로만 409 를 낸다).
+      .filter((site) => isFamily(site.key) && !site.passes && !site.key.startsWith('GET '))
       .map((site) => `${site.source} — ${site.key}`);
 
     expect(missing).toEqual([]);
