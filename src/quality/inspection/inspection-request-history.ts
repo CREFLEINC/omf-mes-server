@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestRow } from './inspection-request-view';
+import { RESULT_CANCELLED } from './inspection-rules';
 
 const OQC = 'OQC';
 const MAX_MS = 92 * 86_400_000;
@@ -47,12 +48,12 @@ export async function inspectionHistorySearchWhere(prisma: PrismaService, q: str
     { inspection_request_no: contains },
     { target_type_code: 'SHIPMENT_REQUEST', target_id: { in: requests.map((row) => row.shipment_request_id) } },
     { lot },
-    { inspection_result: { some: { inspection_result_lot: { some: { lot } } } } },
+    { inspection_result: { some: { status_code: { not: RESULT_CANCELLED }, inspection_result_lot: { some: { lot } } } } },
   ] };
 }
 
 /**
- * 검사 결과가 하나라도 있고 취소되지 않은 의뢰를 마지막 검사 시각 최신순으로 한 쪽 고른다.
+ * 취소하지 않은 검사 결과가 하나라도 있고 취소되지 않은 의뢰를 마지막 검사 시각 최신순으로 한 쪽 고른다.
  * 출하 OQC 는 출하 완료 때 확정이라 작성중(DRAFT) 결과도 센다 — 판정을 마친 의뢰가 진행(IN_PROGRESS)으로 남아 있다.
  */
 export async function inspectionHistoryPage(
@@ -60,7 +61,7 @@ export async function inspectionHistoryPage(
 ): Promise<{ rows: InspectionRequestRow[]; total: number; lastInspectedAt: Map<bigint, Date | null> }> {
   const groups = await prisma.inspection_result.groupBy({
     by: ['inspection_request_id'],
-    where: { inspection_request: { AND: [where, { status_code: { not: 'CANCELLED' } }] } },
+    where: { status_code: { not: RESULT_CANCELLED }, inspection_request: { AND: [where, { status_code: { not: 'CANCELLED' } }] } },
     _max: { inspected_at: true },
     having: { inspected_at: { _max: { gte: period.from, lt: period.to } } },
     orderBy: [{ _max: { inspected_at: 'desc' } }, { inspection_request_id: 'desc' }],

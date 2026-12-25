@@ -289,10 +289,12 @@ describe('W/O별 자재 준비 (e2e)', () => {
         .expect(status);
     }
     const madeOf = (no: string) =>
-      prisma.material_issue_request.findUniqueOrThrow({ where: { issue_request_no: no }, include: { material_issue_request_line: true, location: { select: { warehouse_id: true } } } });
+      prisma.material_issue_request.findUniqueOrThrow({ where: { issue_request_no: no }, include: { material_issue_request_line: { include: { demand: { orderBy: { work_order_id: 'asc' } } } }, location: { select: { warehouse_id: true } } } });
     const midnight = async (date: string) => zonedToUtc(date, '00:00:00', (await prisma.plant.findUniqueOrThrow({ where: { plant_id: fx.ids.p1 } })).timezone_code);
 
-    it('W/O 를 지정해도 배정은 생산일 순 — 지정한 W/O 는 필요 시각과 비고에만', async () => {
+    const askedFor = (made: Awaited<ReturnType<typeof madeOf>>) => made.material_issue_request_line.map((l) => l.demand.map((d) => d.work_order_id));
+
+    it('W/O 를 지정해도 배정은 생산일 순 — 지정한 W/O 는 필요 시각과 비고 · 줄의 W/O 에만', async () => {
       // PROD2 의 Y: 앞 W/O(P2W) 5 · 뒤 W/O(P2W2) 5 가 모자라다. 뒤 W/O 를 지정해 5 를 요청한다.
       const res = await post([{ productionWarehouseId: w.PROD2.warehouseId, itemId: fx.items.Y, requestedQty: 5, workOrderId: id.P2W2 }], 201);
       const validate = contractValidator('logistics-01자재창고.json', 'POST /logistics/material-readiness/requests', 201);
@@ -303,6 +305,8 @@ describe('W/O별 자재 준비 (e2e)', () => {
       expect(made.location?.warehouse_id).toBe(w.PROD2.warehouseId);
       expect(made.required_at).toEqual(await midnight(issueWorkDate(plusDays(d2, 1), days, 2)));
       expect(made.material_issue_request_line.map((l) => l.requested_qty.toNumber())).toEqual([5]);
+      // 앞 W/O(P2W)도 Y 가 모자라지만 고른 W/O 만 남긴다.
+      expect(askedFor(made)).toEqual([[id.P2W2]]);
       const after = await request(app.getHttpServer()).get(BASE)
         .query({ plantId: Number(fx.ids.p1), productionDateFrom: plusDays(d1, -1), productionDateTo: plusDays(d2, 1), productionWarehouseId: Number(w.PROD2.warehouseId) })
         .set('Cookie', fx.replenishmentCookie).expect(200);
@@ -323,6 +327,13 @@ describe('W/O별 자재 준비 (e2e)', () => {
       // 지정 없는 줄은 기간 안 X 를 쓰는 W/O 가운데 가장 이른 도착 기한(A) — B 보다 이르다.
       expect(made.required_at).toEqual(await midnight(issueWorkDate(d1, days, 2)));
       expect(made.remarks).toBe(`자재 준비 — W/O ${no.B}`);
+      expect(askedFor(made)).toEqual([[id.B]]);
+    });
+
+    it('W/O 를 고르지 않은 줄은 조회 기간에 그 자재가 모자란 W/O — 재고 · 이동 중으로 덮인 W/O 는 빠진다', async () => {
+      // PROD2 의 X: 이동 중 30 이 앞 W/O(P2W) 25 를 덮고 뒤 W/O(P2W2) 는 20 이 모자라다.
+      const res = await post([{ productionWarehouseId: w.PROD2.warehouseId, itemId: fx.items.X, requestedQty: 1 }], 201);
+      expect(askedFor(await madeOf(res.body.issueRequestNos[0]))).toEqual([[id.P2W2]]);
     });
 
     it('줄 검사 — 생산 창고 · 운반 단위 · 같은 줄 · 받을 것이 없는 W/O · 보낼 재고 없음을 모아 400', async () => {

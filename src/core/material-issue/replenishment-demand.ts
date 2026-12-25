@@ -14,46 +14,72 @@ import { plannedLines } from './planned-stock';
 const IN_PROCESS_ITEM_TYPES = ['SEMI_FINISHED', 'FINISHED'];
 const ZERO = new Prisma.Decimal(0);
 
+/** W/O 한 건이 그 품목에 바라는 양. */
+export interface WorkOrderDemand {
+  workOrderId: bigint;
+  /** 공장 현지 생산일 — 계획 시작이 없으면 오늘. */
+  productionDate: string;
+  qty: Prisma.Decimal;
+}
+
+/** 품목마다 W/O 별 출고 예정 — 생산일 순. */
 export async function plannedDemand(
   tx: Prisma.TransactionClient,
-  input: { warehouseId: bigint; until: string; timezone: string },
-): Promise<Map<bigint, Prisma.Decimal>> {
-  const demand = await flushedDemand(tx, input);
+  input: { warehouseId: bigint; today: string; until: string; timezone: string },
+): Promise<Map<bigint, WorkOrderDemand[]>> {
+  const rows = [...(await flushedDemand(tx, input)), ...(await requestedDemand(tx, input))]
+    .filter((row) => row.productionDate <= input.until)
+    .sort((a, b) => a.productionDate.localeCompare(b.productionDate) || (a.workOrderId < b.workOrderId ? -1 : a.workOrderId > b.workOrderId ? 1 : 0));
+  const demand = new Map<bigint, WorkOrderDemand[]>();
+  for (const { itemId, ...row } of rows) demand.set(itemId, [...(demand.get(itemId) ?? []), row]);
+  return demand;
+}
+
+export function demandTotal(demands: readonly WorkOrderDemand[]): Prisma.Decimal {
+  return demands.reduce((sum, row) => sum.plus(row.qty), ZERO);
+}
+
+/** 생산일이 이른 W/O 부터 `covered`(가용 + 들어오는 중)로 덮고, 다 덮지 못한 W/O — 이 품목을 요청하게 만든 W/O 다. */
+export function uncoveredWorkOrders(demands: readonly WorkOrderDemand[], covered: Prisma.Decimal): bigint[] {
+  let left = Prisma.Decimal.max(covered, ZERO);
+  const uncovered = new Set<bigint>();
+  for (const { workOrderId, qty } of demands) {
+    if (qty.gt(left)) uncovered.add(workOrderId);
+    left = Prisma.Decimal.max(left.minus(qty), ZERO);
+  }
+  return [...uncovered];
+}
+
+type ItemDemand = WorkOrderDemand & { itemId: bigint };
+
+async function requestedDemand(
+  tx: Prisma.TransactionClient,
+  input: { warehouseId: bigint; today: string; timezone: string },
+): Promise<ItemDemand[]> {
   const lines = await plannedLines(tx, { warehouseIds: [input.warehouseId] });
-  if (lines.length === 0) return demand;
+  if (lines.length === 0) return [];
   const [requests, excluded] = await Promise.all([
     tx.material_issue_request.findMany({
       where: { material_issue_request_id: { in: [...new Set(lines.map((l) => l.requestId))] }, work_order_id: { not: null } },
-      select: { material_issue_request_id: true, work_order: { select: { planned_start_at: true } } },
+      select: { material_issue_request_id: true, work_order: { select: { work_order_id: true, planned_start_at: true } } },
     }),
     tx.item.findMany({
       where: { item_id: { in: [...new Set(lines.map((l) => l.itemId))] }, item_type_code: { in: IN_PROCESS_ITEM_TYPES } },
       select: { item_id: true },
     }),
   ]);
-  const within = new Set(
-    requests
-      .filter((r) => r.work_order?.planned_start_at == null || localDate(r.work_order.planned_start_at, input.timezone) <= input.until)
-      .map((r) => r.material_issue_request_id),
-  );
+  const workOrderOf = new Map(requests.map((r) => [r.material_issue_request_id, r.work_order]));
   const skip = new Set(excluded.map((row) => row.item_id));
-  for (const line of lines) {
-    if (!within.has(line.requestId) || skip.has(line.itemId)) continue;
-    demand.set(line.itemId, (demand.get(line.itemId) ?? ZERO).plus(line.plannedQty));
-  }
-  return demand;
+  return lines.flatMap((line) => {
+    const workOrder = workOrderOf.get(line.requestId);
+    if (workOrder == null || skip.has(line.itemId)) return [];
+    const productionDate = workOrder.planned_start_at === null ? input.today : localDate(workOrder.planned_start_at, input.timezone);
+    return [{ itemId: line.itemId, workOrderId: workOrder.work_order_id, productionDate, qty: line.plannedQty }];
+  });
 }
 
-async function flushedDemand(
-  tx: Prisma.TransactionClient,
-  input: { warehouseId: bigint; until: string; timezone: string },
-): Promise<Map<bigint, Prisma.Decimal>> {
-  const demand = new Map<bigint, Prisma.Decimal>();
+async function flushedDemand(tx: Prisma.TransactionClient, input: { warehouseId: bigint; timezone: string }): Promise<ItemDemand[]> {
   const warehouse = await tx.warehouse.findUnique({ where: { warehouse_id: input.warehouseId }, select: { plant_id: true } });
-  if (warehouse === null) return demand;
-  for (const line of await backflushDemands(tx, { plantId: warehouse.plant_id, timezone: input.timezone }, input.warehouseId)) {
-    if (line.productionDate > input.until) continue;
-    demand.set(line.itemId, (demand.get(line.itemId) ?? ZERO).plus(line.qty));
-  }
-  return demand;
+  if (warehouse === null) return [];
+  return backflushDemands(tx, { plantId: warehouse.plant_id, timezone: input.timezone }, input.warehouseId);
 }

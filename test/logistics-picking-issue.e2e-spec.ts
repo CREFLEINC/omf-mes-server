@@ -931,18 +931,18 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       }));
     });
 
-    it('소포장 조각이 상한 500 이면 된다 — 레진 25kg 봉지 200 개 보충이 막히던 자리', async () => {
-      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 5000 은 500 조각(10 미만 소포장은 나누지 않는다 · 사용자 결정 2026-12-21).
+    it('소포장 조각이 상한 2,000 이면 된다 — LOT 하나가 봉지 800개인 품목이 막히던 자리', async () => {
+      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 20000 은 2,000 조각(10 미만 소포장은 나누지 않는다 · 사용자 결정 2026-12-21).
       await prisma.item.update({
         where: { item_id: ids.item },
         data: { default_production_lot_size: 100, default_lot_storage_uom_id: ids.uom, default_package_count: 10, default_package_uom_id: ids.uom },
       });
       try {
-        await withParentStock(5000, async () => {
+        await withParentStock(20000, async () => {
           const { order, lines } = await releaseAndPick(100, 0);
-          await widenLine(lines[0], 5000, true);
-          const created = await issue(order, [lines[0]], 5000).expect(201);
-          expect(created.body.lines).toHaveLength(500);
+          await widenLine(lines[0], 20000, true);
+          const created = await issue(order, [lines[0]], 20000).expect(201);
+          expect(created.body.lines).toHaveLength(2000);
         });
       } finally {
         await prisma.item.update({
@@ -963,17 +963,17 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     });
 
     it('소포장 조각이 상한을 넘으면 400 — 출고를 시작하지 않는다', async () => {
-      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 5010 은 501 조각.
+      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 20010 은 2,001 조각.
       await prisma.item.update({
         where: { item_id: ids.item },
         data: { default_production_lot_size: 100, default_lot_storage_uom_id: ids.uom, default_package_count: 10, default_package_uom_id: ids.uom },
       });
       try {
-        await withParentStock(5010, async () => {
+        await withParentStock(20010, async () => {
           const { order, lines } = await releaseAndPick(100, 0);
-          await widenLine(lines[0], 5010, true);
+          await widenLine(lines[0], 20010, true);
           const before = await splitLedgerCount();
-          const rejected = await issue(order, [lines[0]], 5010).expect(400);
+          const rejected = await issue(order, [lines[0]], 20010).expect(400);
           expect(rejected.body.errors[0]).toMatchObject({ field: 'lines[0].issueQty', code: 'RANGE' });
           expect(await splitLedgerCount()).toBe(before);
         });
@@ -1035,20 +1035,24 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       });
     }
 
+    function issueLotsBody(orderId: bigint, lines: { pickingLineId: bigint; lotId: bigint; qty: number }[]): object {
+      return {
+        issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(orderId),
+        sourceWarehouseId: Number(ids.materialWarehouse), issuedAt: OCCURRED_AT, postImmediately: true,
+        businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT,
+        lines: lines.map((line) => ({
+          pickingLineId: Number(line.pickingLineId), itemId: Number(ids.item), lotId: Number(line.lotId),
+          issueQty: line.qty, uomId: Number(ids.uom), sourceLocationId: Number(ids.materialLocation),
+        })),
+      };
+    }
+
     function issueLots(orderId: bigint, lines: { pickingLineId: bigint; lotId: bigint; qty: number }[]): request.Test {
       return request(app.getHttpServer())
         .post('/api/logistics/goods-issues')
         .set('Cookie', cookie)
         .set('Idempotency-Key', randomUUID())
-        .send({
-          issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(orderId),
-          sourceWarehouseId: Number(ids.materialWarehouse), issuedAt: OCCURRED_AT, postImmediately: true,
-          businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT,
-          lines: lines.map((line) => ({
-            pickingLineId: Number(line.pickingLineId), itemId: Number(ids.item), lotId: Number(line.lotId),
-            issueQty: line.qty, uomId: Number(ids.uom), sourceLocationId: Number(ids.materialLocation),
-          })),
-        });
+        .send(issueLotsBody(orderId, lines));
     }
 
     async function bagAtSource(lotId: bigint): Promise<{ onHand: number; picked: number }> {
@@ -1367,16 +1371,56 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         });
       });
 
-      it('한 번에 소포장 500개를 넘게 나누면 400 — 소포장 10 으로 5010 을 집으면 501 개', async () => withLotBag(10, 6000, async () => {
+      it('한 번에 소포장 2,000개를 넘게 나누면 400 — 소포장 10 으로 20010 을 집으면 2,001 개', async () => withLotBag(10, 21000, async () => {
         const { order, lines: [line] } = await releaseAndPick(100, 0);
-        await widenLine(line, 5010, false);
+        await widenLine(line, 20010, false);
 
-        const res = await pickLine(order, line, 5010).expect(400);
+        const res = await pickLine(order, line, 20010).expect(400);
 
         expect(res.body.errors).toEqual([expect.objectContaining({
-          field: 'pickedQty', code: 'RANGE', message: '소포장(10)으로 나누면 500개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.',
+          field: 'pickedQty', code: 'RANGE', message: '소포장(10)으로 나누면 2,000개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.',
         })]);
         expect(await bagsOf(line)).toHaveLength(0);
+      }));
+
+      it('집은 봉지 2,000개를 한 번에 뺀다 — 한 번에 집을 수 있는 만큼은 한 번에 되돌린다', async () => withLotBag(10, 20000, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        await widenLine(line, 20000, false);
+        await pickLine(order, line, 20000).expect(200);
+        const bags = (await bagsOf(line)).map((bag) => bag.lot_id);
+        expect(bags).toHaveLength(2000);
+
+        await request(app.getHttpServer()).post(`/api/logistics/picking-orders/${String(order)}/lines/${String(line)}:unpick-lots`)
+          .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+          .send({ lotIds: bags.map(Number), businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }).expect(200);
+
+        expect((await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: line } })).picked_qty.toNumber()).toBe(0);
+        expect((await bagsOf(line)).every((bag) => bag.lifecycle_status_code === 'VOIDED')).toBe(true);
+      }));
+
+      it('봉지 1,200개를 한 번에 집고 · 내고 · 받는다 — 옛 상한 500개와 기본 본문 한도(100kb)를 넘는 크기', async () => withLotBag(10, 12000, async () => {
+        const { order, lines: [line], workOrderId } = await releaseAndPick(100, 0);
+        await widenLine(line, 12000, false);
+
+        await pickLine(order, line, 12000).expect(200);
+        const bags = (await bagsOf(line)).map((bag) => ({ pickingLineId: line, lotId: bag.lot_id, qty: 10 }));
+        expect(bags).toHaveLength(1200);
+
+        expect(Buffer.byteLength(JSON.stringify(issueLotsBody(order, bags)))).toBeGreaterThan(100 * 1024);
+        const posted = await issueLots(order, bags).expect(201);
+        expect(posted.body.lines).toHaveLength(1200);
+
+        const receipt = {
+          goodsIssueId: posted.body.goodsIssue.goodsIssueId as number, workOrderId: Number(workOrderId), destinationLocationId: Number(ids.wipLocation),
+          receivedAt: OCCURRED_AT, businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT,
+          lines: (posted.body.lines as { goodsIssueLineId: number; lotId: number }[]).map((row) => ({
+            goodsIssueLineId: row.goodsIssueLineId, itemId: Number(ids.item), lotId: row.lotId, uomId: Number(ids.uom), issuedQty: 10, receivedQty: 10,
+          })),
+        };
+        expect(Buffer.byteLength(JSON.stringify(receipt))).toBeGreaterThan(100 * 1024);
+        const received = await request(app.getHttpServer()).post('/api/logistics/shopfloor-receipts')
+          .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`).send(receipt).expect(201);
+        expect(received.body.lines).toHaveLength(1200);
       }));
 
       it('피킹한 소포장 셋 중 둘을 먼저 내고 하나를 다음에 내면 줄이 다 나간다', async () => withLotBag(25, 100, async () => {
@@ -1439,6 +1483,16 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         expect(await bagAtSource(third)).toEqual({ onHand: 0, picked: 0 });
         expect(await boxAtSource()).toEqual({ onHand: box.onHand + 30, picked: box.picked });
         expect(await merges(third)).toBe(1);
+      });
+
+      it('소포장 둘을 한 번에 빼면 합침 원장이 한 건이고, 남은 것을 이어서 빼도 원장 번호가 겹치지 않는다', async () => {
+        const { order, lines: [line] } = await releaseAndPick(100);
+        const [first, second, third] = await pickBags(line, [40, 30, 30]);
+        await unpick(order, line, [second, third]).expect(200);
+        await unpick(order, line, [first]).expect(200);
+        const ledgers = await prisma.inventory_transaction_line.groupBy({ by: ['inventory_transaction_id'], _count: true, orderBy: { inventory_transaction_id: 'asc' },
+          where: { inventory_transaction: { transaction_type_code: 'LOT_MERGE', source_document_type_code: 'PICKING_LINE', source_document_id: line } } });
+        expect(ledgers.map((ledger) => ledger._count)).toEqual([4, 2]);
       });
 
       it('나누지 않고 집은 LOT 을 빼면 집힘만 풀리고 줄의 집은 양이 0 이 될 수 있다', async () => {
@@ -1714,7 +1768,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
   }
 
   /**
-   * W/O 출고 요청은 생산 지시 수량(100)을 넘지 못한다 — 소포장 500개 상한처럼 큰 수량은 요청·피킹 줄을 직접 늘린다.
+   * W/O 출고 요청은 생산 지시 수량(100)을 넘지 못한다 — 소포장 2,000개 상한처럼 큰 수량은 요청·피킹 줄을 직접 늘린다.
    * `picked` 면 `:pick` 처럼 줄과 잔액의 집은 양도 함께 올린다.
    */
   async function widenLine(lineId: bigint, qty: number, picked: boolean): Promise<void> {

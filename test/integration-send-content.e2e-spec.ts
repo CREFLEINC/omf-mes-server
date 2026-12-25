@@ -69,13 +69,13 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
   const list = (query: Record<string, string>) =>
     fx.http().get('/api/integration/messages').query({ statusCode: 'PENDING', ...query }).set('Cookie', fx.cookie);
 
-  it('생산입고 — ERP W/O 번호 · 품목 · 양품과 불량 수량 · 입고 창고 · 실적일이 보인다', async () => {
+  it('생산입고 — ERP W/O 번호 · 품목 · 양품 수량 · 입고 창고 · 실적일이 보인다. 불량 2 는 보내지 않는다', async () => {
     const { body } = await content(receipt).expect(200);
 
     expect(violations('GET /integration/messages/{integrationMessageId}/send-content', body)).toEqual([]);
     expect(body).toMatchObject({
       stateCode: 'READY', blockedReason: null, isCancellation: false, erpOrderNo: ERP_ORDER, itemCode: `${PREFIX}-X`,
-      goodQty: 98, defectQty: 2, storageLocationCodes: ['S510'], movementTypeCode: null, lineCount: 0, lines: [],
+      goodQty: 98, defectQty: null, storageLocationCodes: ['S510'], movementTypeCode: null, lineCount: 0, lines: [],
     });
     expect(body.reportDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
@@ -120,13 +120,14 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
     await content(other).expect(400);
   });
 
-  it('이미 보낸 건은 지금 자료가 아니라 보낸 값을 보인다', async () => {
-    await new OutboundRows(prisma).reserve(receipt.integration_message_id, [{ table: PROD_RSLT, values: {
-      PLANT_CD: 'PL13', PRODT_ORDER_NO: ERP_ORDER, OPR_NO: '1', REPORT_DT: '2026-11-30', REPORT_TYPE: 'G', PROD_QTY_IN_ORDER_UNIT: '77', PROD_QTY_IN_BASE_UNIT: '77',
-    } }], () => 0);
+  it('이미 보낸 건은 지금 자료가 아니라 보낸 값을 보인다 — 불량도 보내던 때의 건은 불량까지', async () => {
+    const sent = (type: 'G' | 'B', qty: string) => ({ table: PROD_RSLT, values: {
+      PLANT_CD: 'PL13', PRODT_ORDER_NO: ERP_ORDER, OPR_NO: '1', REPORT_DT: '2026-11-30', REPORT_TYPE: type, PROD_QTY_IN_ORDER_UNIT: qty, PROD_QTY_IN_BASE_UNIT: qty,
+    } });
+    await new OutboundRows(prisma).reserve(receipt.integration_message_id, [sent('G', '77'), sent('B', '3')], () => 0);
     await prisma.integration_message.update({ where: { integration_message_id: receipt.integration_message_id }, data: { status_code: 'DONE' } });
 
-    expect((await content(receipt).expect(200)).body).toMatchObject({ stateCode: 'SENT', goodQty: 77, defectQty: 0, reportDate: '2026-11-30' });
+    expect((await content(receipt).expect(200)).body).toMatchObject({ stateCode: 'SENT', goodQty: 77, defectQty: 3, reportDate: '2026-11-30' });
   });
 
   it('행 없이 끝난 건은 보낼 것이 없던 것이다 — 지금 자료로 다시 만들지 않는다', async () => {
