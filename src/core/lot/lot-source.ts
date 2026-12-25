@@ -36,8 +36,11 @@ export const PRODUCT_LOT_SPLIT_SOURCE = 'PRODUCT_LOT_SPLIT';
 /** 재작업에서 못 고친 수량을 떼어 낸 불량 LOT 의 원천 — `source_id` 는 생산 실적이다(사용자 결정 2026-12-17). 확인할 분리 기록은 없다. */
 export const REWORK_SPLIT_SOURCE = 'REWORK_SPLIT';
 
+/** 생산 창고 OQC 합격 판정에서 뺀 불량 LOT 의 원천 — `source_id` 는 그 판정(`quality.inspection_result`)이다(사용자 결정 2026-12-25). */
+export const OQC_REMOVAL_SPLIT_SOURCE = 'OQC_REMOVAL_SPLIT';
+
 /** 생산 LOT 을 둘로 나눈 자식의 원천 — 원래 LOT 의 라벨 수량에서 빠지고 같은 W/O 의 LOT 으로 센다. */
-export const PRODUCT_SPLIT_SOURCES = [PRODUCT_LOT_SPLIT_SOURCE, REWORK_SPLIT_SOURCE] as const;
+export const PRODUCT_SPLIT_SOURCES = [PRODUCT_LOT_SPLIT_SOURCE, REWORK_SPLIT_SOURCE, OQC_REMOVAL_SPLIT_SOURCE] as const;
 
 /**
  * 재고 직접 등록(omf-all-around#376)이 만든 LOT 의 원천 — `source_id` 는 등록 기록(`inventory.stock_direct_registration`)이다.

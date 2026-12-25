@@ -104,6 +104,23 @@ export async function lockBalancesByItemLot(
 }
 
 /**
+ * LOT 여럿의 잔액 행 전부를 `inventory_balance_id` 오름차순으로 한 문장에 잠근다 — LOT 마다 따로 잠그면 다른 경로와
+ * 같은 두 행을 반대 순서로 잡는다. 잠글 뿐 판정하지 않는다.
+ */
+export async function lockBalancesByLots(tx: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<LockedBalanceRow[]> {
+  return tx.$queryRaw<LockedBalanceRow[]>`
+    SELECT legal_entity_id AS "legalEntityId", business_unit_id AS "businessUnitId",
+           plant_id AS "plantId", warehouse_id AS "warehouseId", location_id AS "locationId",
+           item_id AS "itemId", COALESCE(lot_id, 0) AS "lotKey", lot_id AS "lotId",
+           quality_status_code, inventory_status_code, ownership_type_code, owner_partner_id,
+           on_hand_qty, available_qty
+      FROM inventory.inventory_balance
+     WHERE lot_id = ANY(${[...lotIds]}::bigint[])
+     ORDER BY inventory_balance_id
+       FOR UPDATE`;
+}
+
+/**
  * 「어느 것을 낼지」 고를 행 — 2행+ 일 때 **보유 0 행**을 뺀다(omf-all-around#233).
  * 재고 이동 도착이 `IN_TRANSIT` 행을 0 으로 남겨, 계획 위치 = 도착 위치면 같은 7칸에
  * `AVAILABLE` 과 나란히 선다. 보유 0 이면 예약·피킹·보류도 0 이라(트리거) 낼 것이 없는 행이다.
