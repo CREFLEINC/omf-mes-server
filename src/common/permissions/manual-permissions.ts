@@ -195,6 +195,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 배정 후보·수정·최종 마감은 이 화면에만 있는 액션이라 도출표에 화면 행이 없다.
   'GET /logistics/inbound-lots/{inboundLotId}/allocation-candidates': ['W-01-16'],
   'PUT /logistics/inbound-lots/{inboundLotId}/po-allocations': ['W-01-16'],
+  // 「지난번 반품의 교환품」 표시 — 입하 마감이 자동으로 붙인 것을 같은 화면에서 본다(사용자 결정 2026-12-25).
+  'GET /logistics/inbound-lots/{inboundLotId}/replacement-candidates': ['W-01-16'],
   'POST /logistics/inbound-lots/{inboundLotId}:finalize': ['W-01-16'],
   // 외부 식별자 치환 — 계약이 이 자식 자원의 조회에 「근거: M-01-02 §4」라 적었고, 요구서가
   // 「부모의 화면이 곧 이 오퍼레이션의 화면」이라 답했다(`plan-uiux.md:852`). 부모를 소유한

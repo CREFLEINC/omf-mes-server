@@ -253,7 +253,7 @@ export class IqcFailFixture {
   }
 
   /** 불합격한 입하 LOT 의 LOT 을 모두 불량창고에 넣는다 — 반품 출고는 불량창고에서 낸다. */
-  async rejectedInDefectWarehouse(lotCount: number, from: { orders?: readonly number[] } = {}): Promise<RejectedInbound> {
+  async rejectedInDefectWarehouse(lotCount: number, from: { supplierId?: bigint; orders?: readonly number[] } = {}): Promise<RejectedInbound> {
     const inbound = await this.closedInbound(lotCount, from);
     await this.judge(inbound, 'REJECTED');
     const nc = await this.prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId), status_code: 'PENDING_DECISION' } });
@@ -272,6 +272,11 @@ export class IqcFailFixture {
     const detail = await this.http.get(approval).set('Cookie', this.cookie).expect(200);
     await this.session(this.http.post(`${approval}:approve`)).set('If-Match', detail.headers.etag as string).send({}).expect(200);
     return this.session(this.http.post(`${path}:cancel`)).set('If-Match', await version()).expect(status);
+  }
+
+  /** 입고 마감 화면의 교환품 후보 — 이 입하 LOT 을 이을 수 있는 지난번 반품. */
+  async replacementCandidates(inboundLotId: number): Promise<Body[]> {
+    return (await this.http.get(`/api/logistics/inbound-lots/${String(inboundLotId)}/replacement-candidates`).set('Cookie', this.cookie).expect(200)).body.items as Body[];
   }
 
   /** 입하 마감 취소 — 입하 LOT 을 다시 「입하 중」으로. */

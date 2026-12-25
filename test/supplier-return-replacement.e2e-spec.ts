@@ -36,6 +36,25 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
   });
 
   const inDefectWarehouse = (lotCount: number, orders?: readonly number[]) => fx.rejectedInDefectWarehouse(lotCount, { orders });
+  const issueIdOf = (response: { body: unknown }) => (response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
+  /** 입하 LOT 에 이어진 교환품 표시 — [반품 출고, 수량, 자동]. */
+  const linksOf = async (inboundLotId: number) =>
+    (await prisma.inbound_lot_replacement.findMany({ where: { inbound_lot_id: BigInt(inboundLotId) }, orderBy: { inbound_lot_replacement_id: 'asc' } }))
+      .map((row) => [Number(row.goods_issue_id), row.replaced_qty.toNumber(), row.linked_automatically]);
+
+  /** 발주 20 가운데 10 을 받아 최종 마감(ERP 구매입고 10)한 뒤, 하자가 나와 4 를 「교환 예정」으로 반품했다. */
+  async function returnedAfterFinalize(): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; issued: number }> {
+    const inbound = await fx.closedInbound(1, { orders: [20] });
+    await fx.judge(inbound, 'ACCEPTED');
+    const [lot] = inbound.lots;
+    await fx.putaway(lot.lotId, fx.ids.normalLocation);
+    await fx.finalize(inbound.inboundLotId);
+    const issued = issueIdOf(await fx.issue({
+      issueTypeCode: 'SUPPLIER_RETURN', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(lot.lotId),
+      destinationTypeCode: 'PARTNER', destinationId: Number(inbound.supplierId), reasonCode: 'DEFECT_AFTER_RECEIPT', replacementExpected: true,
+    }, [[lot, 4]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation }));
+    return { inbound, issued };
+  }
   /** 반품 처분 — `plan` 을 비우면 구분을 적지 않는다. */
   async function returnDecision(rejected: RejectedInbound, plan?: string): Promise<number> {
     const decided = await fx.decide(rejected.nonconformanceId, 'RETURN', rejected.lots.length * 10, 201, plan === undefined ? {} : { returnPlanCode: plan });
@@ -172,7 +191,6 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
   });
 
   describe('반품 출고를 취소하면 P/O 받은 수량이 돌아온다', () => {
-    const issueIdOf = (response: { body: unknown }) => (response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
     const releaseCount = (goodsIssueId: number) => prisma.supplier_return_po_release.count({ where: { goods_issue_id: BigInt(goodsIssueId) } });
 
     it('⭐ 취소하면 줄였던 발주 줄로 그대로 돌아오고, 다시 반품하면 다시 줄어든다', async () => {
@@ -237,11 +255,6 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
   });
 
   describe('다시 들어온 교환품을 지난번 반품에 잇는다', () => {
-    const issueIdOf = (response: { body: unknown }) => (response.body as { goodsIssue: { goodsIssueId: number } }).goodsIssue.goodsIssueId;
-    /** 입하 LOT 에 이어진 교환품 표시 — [반품 출고, 수량, 자동]. */
-    const linksOf = async (inboundLotId: number) =>
-      (await prisma.inbound_lot_replacement.findMany({ where: { inbound_lot_id: BigInt(inboundLotId) }, orderBy: { inbound_lot_replacement_id: 'asc' } }))
-        .map((row) => [Number(row.goods_issue_id), row.replaced_qty.toNumber(), row.linked_automatically]);
     /** 불합격 LOT 하나를 구분을 정해 반품한다. */
     async function returned(plan: string | undefined, orders?: readonly number[]): Promise<{ rejected: RejectedInbound; issued: number }> {
       const rejected = await inDefectWarehouse(1, orders);
@@ -290,16 +303,7 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
     });
 
     it('입고 마감 뒤 반품의 교환품은 P/O 배정 없이 받는다', async () => {
-      // 발주 20 가운데 10 을 받아 최종 마감했다 — ERP 구매입고로 10 이 올라갔다.
-      const inbound = await fx.closedInbound(1, { orders: [20] });
-      await fx.judge(inbound, 'ACCEPTED');
-      const [lot] = inbound.lots;
-      await fx.putaway(lot.lotId, fx.ids.normalLocation);
-      await fx.finalize(inbound.inboundLotId);
-      const issued = issueIdOf(await fx.issue({
-        issueTypeCode: 'SUPPLIER_RETURN', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(lot.lotId),
-        destinationTypeCode: 'PARTNER', destinationId: Number(inbound.supplierId), reasonCode: 'DEFECT_AFTER_RECEIPT', replacementExpected: true,
-      }, [[lot, 4]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation }));
+      const { inbound, issued } = await returnedAfterFinalize();
       expect(await fx.poReceived(inbound.orderLineIds)).toEqual([10]);
 
       const again = await fx.closedInbound(1, { supplierId: inbound.supplierId, lotQty: 6 });
@@ -331,6 +335,25 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       expect(await linksOf(again.inboundLotId)).toEqual([]);
       expect(await fx.poReceived(rejected.orderLineIds)).toEqual([0]);
       await fx.cancelIssue(issued, 'request', 202);
+    });
+  });
+
+  describe('교환품 후보를 본다', () => {
+    it('후보에는 반품만으로 처분한 건도 나오고, 다른 입하에 이어진 수량은 남은 수량에서 빠진다', async () => {
+      // 첫 입하를 「교환」으로 반품했고(A), 교환품으로 온 둘째 입하도 불합격이라 「반품만」으로 돌려보냈다(B).
+      const first = await inDefectWarehouse(1, [40]);
+      const exchanged = issueIdOf(await fx.supplierReturn(first, [[first.lots[0], 10]], { decisionId: await returnDecision(first, 'EXCHANGE') }));
+      const second = await fx.rejectedInDefectWarehouse(1, { supplierId: first.supplierId });
+      const returnedOnly = issueIdOf(await fx.supplierReturn(second, [[second.lots[0], 10]], { decisionId: await returnDecision(second, 'RETURN_ONLY') }));
+      const third = await fx.closedInbound(1, { supplierId: first.supplierId });
+      expect(await linksOf(third.inboundLotId)).toEqual([]);
+
+      expect(await fx.replacementCandidates(third.inboundLotId)).toEqual([
+        expect.objectContaining({ goodsIssueId: exchanged, returnPlanCode: 'EXCHANGE', replacementExpected: true, returnedQty: 10, thisLotQty: 0, maxQty: 0, withoutPo: false, nonconformanceId: Number(first.nonconformanceId) }),
+        expect.objectContaining({ goodsIssueId: returnedOnly, returnPlanCode: 'RETURN_ONLY', replacementExpected: false, returnedQty: 10, thisLotQty: 0, maxQty: 10, withoutPo: false }),
+      ]);
+      // 자기에게서 나간 반품은 후보가 아니다.
+      expect(await fx.replacementCandidates(second.inboundLotId)).toEqual([expect.objectContaining({ goodsIssueId: exchanged, thisLotQty: 10, maxQty: 10 })]);
     });
   });
 });
