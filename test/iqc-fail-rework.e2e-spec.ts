@@ -99,4 +99,36 @@ describe('IQC 불합격 뒤 재작업 — 재검 합격분 재등록 (e2e)', () 
     expect(await decisions('reinstatable=true')).not.toContain(dockDecision);
     expect(await decisions('actionPending=true')).not.toContain(dockDecision);
   });
+
+  describe('불량으로 입고한 재고의 재고 이동(12-25 점검 10)', () => {
+    const move = (lotId: number, to: { warehouseId: bigint; locationId: bigint }) =>
+      fx.session(fx.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', `${PREFIX}-W1`).send({
+        transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
+        fromWarehouseId: Number(fx.ids.defect), toWarehouseId: Number(to.warehouseId), businessDate: fx.day, occurredAt: new Date().toISOString(),
+        lines: [{ itemId: Number(fx.ids.item), lotId, requestedQty: 10, uomId: Number(fx.ids.ea), fromLocationId: Number(fx.ids.defectLocation), toLocationId: Number(to.locationId) }],
+      });
+    const normal = () => ({ warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation });
+
+    it('⭐ 일반 창고로 옮기면 409 DEFECTIVE_STOCK_STAYS 이고 재고는 그대로다 — 재검 합격으로 LOT 이 정상이 된 뒤에도 같다', async () => {
+      const { rejected, lot } = await reworkInDefectWarehouse();
+      const refused: request.Response = await move(lot.lotId, normal()).expect(409);
+      expect(refused.body.code).toBe('DEFECTIVE_STOCK_STAYS');
+
+      await fx.judge(rejected, 'ACCEPTED', true);
+      await move(lot.lotId, normal()).expect(409);
+      expect(await fx.stockOf(lot.lotId)).toEqual([['defect', 'DEFECTIVE', 10]]);
+      expect(await prisma.stock_transfer.count({ where: { from_warehouse_id: fx.ids.defect, transfer_type_code: 'NORMAL' } })).toBe(0);
+    });
+
+    it('다른 불량창고로 옮기는 것은 된다', async () => {
+      const { lot } = await reworkInDefectWarehouse();
+      const other = await prisma.warehouse.create({
+        data: { plant_id: fx.ids.plant, business_unit_id: fx.ids.unit, warehouse_code: `${PREFIX}-WHD2`, warehouse_name: '불량창고 2', warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION', is_defect: true },
+      });
+      const place = await prisma.location.create({ data: { warehouse_id: other.warehouse_id, location_code: `${PREFIX}-D2`, location_name: 'D2' } });
+      await move(lot.lotId, { warehouseId: other.warehouse_id, locationId: place.location_id }).expect(201);
+      const [balance] = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId), on_hand_qty: { gt: 0 } } });
+      expect(balance).toMatchObject({ warehouse_id: other.warehouse_id, quality_status_code: 'DEFECTIVE', inventory_status_code: 'IN_TRANSIT' });
+    });
+  });
 });
