@@ -4,6 +4,7 @@ import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InspectionRequestEventActor, recordInspectionRequestEvent } from './inspection-request-event';
 import type { InspectionResultWriteContext } from './inspection-result-write-input';
+import { INBOUND_LOT_TARGET } from './inspection-request-lots';
 import { IqcJudgedResult, reinspectionReasonRequired } from './iqc-overall-judgment';
 
 /**
@@ -12,7 +13,7 @@ import { IqcJudgedResult, reinspectionReasonRequired } from './iqc-overall-judgm
  * 결과는 회차가 아니라 순번(`inspection_round` = 최대 + 1, 지운 번호 재사용 없음)·`DRAFT` 로만 서고,
  * 자재 관리 LOT 매칭(`quality.inspection_result_lot`)을 갖는다.
  */
-export const INBOUND_LOT_TARGET = 'INBOUND_LOT';
+export { INBOUND_LOT_TARGET } from './inspection-request-lots';
 const OPEN_REQUEST_STATUSES = ['REQUESTED', 'IN_PROGRESS'];
 const INVALID_STATE = 'INVALID_STATE';
 /** 계약 오류 코드(2026-11-12) — 결과마다 자재 관리 LOT 1개 이상, 불합격·보류를 덮는 결과에 재검 사유. */
