@@ -48,6 +48,8 @@ export interface OutboxEnqueueInput {
   targetId: bigint;
   /** ⛔ 서버가 값을 해석하지 않는다 — 받은 그대로 싣는다(I-6.md §5-6). */
   payload: Prisma.InputJsonValue;
+  /** 이때부터 보낸다. 비우면 적재한 때다. */
+  availableAt?: Date;
 }
 
 /**
@@ -86,7 +88,7 @@ export class OutboxService {
       return { integrationMessageId: queued.integration_message_id, alreadyQueued: true };
     }
 
-    // `retry_count`·`created_at`·`available_at` 은 쓰지 않는다 — DB 기본값이 답이다.
+    // `retry_count`·`created_at` 은 쓰지 않는다 — DB 기본값이 답이다.
     const created = await tx.integration_message.create({
       data: {
         message_key: input.messageKey,
@@ -96,6 +98,7 @@ export class OutboxService {
         target_id: input.targetId,
         payload: input.payload,
         status_code: OUTBOX_PENDING,
+        ...(input.availableAt === undefined ? {} : { available_at: input.availableAt }),
       },
       select: { integration_message_id: true },
     });
