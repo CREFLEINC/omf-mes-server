@@ -14,14 +14,11 @@ import {
   METHOD_OF, MaterialSummary, ResultFacts, SourceRow, converter, inputMaterials, issueFillMaterials, issueMaterials, producedLots,
 } from './final-close-sources';
 import { inProcessInputLines } from './in-process-inputs';
-import { IssuedLotFacts, loadIssuedLots, receivedTransfers } from './issued-lots';
+import { IssuedLot, IssuedLotFacts, LIVE, loadIssuedLots, receivedTransfers } from './issued-lots';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
-import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
 const ZERO = new Prisma.Decimal(0);
-/** 정정된 원 투입은 뺀다 — 계보·반제품 남은 수량과 같은 판정(`flow-sql.ts` `LIVE_CONSUMPTION`). */
-const LIVE = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.material_consumption cx WHERE cx.corrects_consumption_id = mc.material_consumption_id) AND ${countedConsumption('mc')}`;
 const BACKFLUSH = 'BACKFLUSH';
 const ADMIN_CONFIRM = 'ADMIN_CONFIRM';
 
@@ -60,6 +57,7 @@ export interface FinalCloseFacts {
   /** 대조 대상 = (`consumption_reconcile` ∨ 취소) ∧ 연동 아님(FR-017·017a). */
   reconcileTarget: boolean;
   issuedLots: IssuedLotFacts;
+  inputs: SourceRow[];
   reconcile: FinalCloseReconcile;
   /** 반제품 대조(피처 018) — 앞 공정이 없으면 null. 대상이면 반제품은 투입으로만 매칭하고 부족이면 막는다. */
   wipReconcile: WipReconcileOf | null;
@@ -128,8 +126,16 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint, resultDel
     statusCode: wo.status_code, inputScan, bomId: plan?.bom_id ?? null, baseQty: plan?.bom.base_qty ?? null,
     routingOperationId: wo.routing_operation_id, workOrderTypeCode: wo.work_order_type_code,
     products, productLotNos: new Map(slots.map((slot) => [slot.lotId, slot.lotNo])), producedTotal, materials, wipMaterials, table,
-    trackingSystem, reconcileTarget, issuedLots, reconcile, wipReconcile,
+    trackingSystem, reconcileTarget, issuedLots, inputs, reconcile, wipReconcile,
   };
+}
+
+export function reconcileLots(facts: IssuedLotFacts, available: (lot: IssuedLot) => Prisma.Decimal = (lot) => remainingQty(lot.tally)): ReconcileLot[] {
+  return facts.lots.map((lot) => ({
+    lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
+    filled: lot.tally.filled, remaining: available(lot), unconfirmed: inputUnconfirmed(lot.tally, facts),
+    transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut, purged: lot.tally.purged ?? ZERO,
+  }));
 }
 
 /**
@@ -137,11 +143,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint, resultDel
  * 창고가 안 받은 반납은 대조하지 않는 W/O(재작업 등)도 막는다 — 그 W/O 도 ERP 소모를 최종 마감 때 보낸다.
  */
 function reconcileOf(expected: Map<bigint, Prisma.Decimal | null>, facts: IssuedLotFacts): FinalCloseReconcile {
-  const lots: ReconcileLot[] = facts.lots.map((lot) => ({
-    lotNo: lot.lotNo, itemId: lot.itemId, issued: lot.tally.issued, returned: reflectedReturn(lot.tally), scrapped: lot.tally.scrapped,
-    filled: lot.tally.filled, remaining: remainingQty(lot.tally), unconfirmed: inputUnconfirmed(lot.tally, facts),
-    transferredIn: lot.tally.transferredIn, transferredOut: lot.tally.transferredOut, purged: lot.tally.purged ?? ZERO,
-  }));
+  const lots = reconcileLots(facts);
   const rows = reconcileRows(expected, lots, RETURN_TOLERANCE_PCT);
   const blockers = facts.reconcileTarget ? reconcileBlockers(rows, lots) : [];
   const waiting = facts.trackingSystem ? [] : facts.lots.filter((lot) => returnNotReceived(lot.tally).greaterThan(0)).map((lot) => lot.lotNo);

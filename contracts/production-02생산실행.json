@@ -21221,14 +21221,23 @@
     ],
     "properties": {
      "materialShortage": {
-      "description": "공정 설정을 끄거나 BOM 이 없거나 추적 시스템 연동이면 null. POP 은 작업 시작 때 goodQty=1 로 확인한다. 이번 양품·불량을 반영한 최종 마감 대조에서 기대량(requiredQty)이 보유량(heldQty)을 넘는 품목과 그 차이(shortageQty)만 싣는다. 허용량 없이 보며 환산 불가는 뺀다. 부족이 없으면 빈 배열이다. 서버는 시작·등록을 막지 않는다.",
+      "description": "공정 설정을 끄거나 BOM 이 없거나 추적 시스템 연동이면 null. POP 은 작업 시작 때 goodQty=1 로 확인한다. 이번 양품·불량을 반영해 기대량(requiredQty)이 보유량(heldQty)을 넘는 품목과 그 차이(shortageQty)만 싣는다. 허용량 없이 보며 환산 불가는 뺀다. 부족이 없으면 빈 배열이다. 서버는 시작·등록을 막지 않는다.",
       "oneOf": [
        {
         "type": "object",
         "required": [
+         "basis",
          "items"
         ],
         "properties": {
+         "basis": {
+          "description": "heldQty 기준. 투입 스캔 공정의 실적 확인은 INPUT_SCAN(LOT마다 남은 양과 유효 투입 스캔 합 중 작은 양. 스캔 없이 관리자 투입 확인만 있으면 남은 양 전체). 작업 시작(START) 또는 스캔 미사용은 HELD(LOT 남은 양). 두 기준 모두 채움을 더한다.",
+          "type": "string",
+          "enum": [
+           "INPUT_SCAN",
+           "HELD"
+          ]
+         },
          "items": {
           "type": "array",
           "items": {
