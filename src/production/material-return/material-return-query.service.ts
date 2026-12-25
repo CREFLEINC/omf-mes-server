@@ -15,6 +15,7 @@ import {
   materialReturnView,
 } from './material-return-view';
 import { RETURN_MESSAGES } from './material-return.constants';
+import { fieldReturnPending, issueCandidates, latestWorkOrderIssues } from './return-attribution';
 import { loadReturnLots } from './return-lots';
 import { lotReturnRoom } from './return-room';
 import { loadItemRooms } from './return-room-load';
@@ -44,7 +45,7 @@ export interface MaterialReturnWorkOrder {
 /** 계약 `MaterialReturnWorkOrderLot`(§3). */
 export interface MaterialReturnWorkOrderLot {
   lotId: number; lotNo: string; item: ItemRef; uom: { uomId: number; uomCode: string; decimalScale: number };
-  goodsIssueLineId: number; issuedAt: string; issueQty: number; returnableQty: number; suggestedQty: number; labelUnprinted: boolean;
+  goodsIssueLineId: number; issuedAt: string; issueQty: number; returnableQty: number; suggestedQty: number; fieldReturnPendingQty: number; labelUnprinted: boolean;
 }
 
 /** 계약 `MaterialReturnLotLookup`(§1). */
@@ -55,7 +56,7 @@ export interface MaterialReturnLotLookup {
   uom: { uomId: number; uomCode: string; decimalScale: number };
   returnableQty: number;
   /** 남은 양 참고값 — 실적으로 쓴 양을 뺀 남은 양(허용 % 없이). 화면은 안내로만 보이고 수량 칸을 채우지 않는다. `returnableQty` 는 허용 % 를 더한 받는 상한이다. */
-  suggestedQty: number;
+  suggestedQty: number; fieldReturnPendingQty: number;
   workOrder: { workOrderId: number; workOrderNo: string; finalized: boolean };
   issueWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   labelUnprinted: boolean;
@@ -144,7 +145,9 @@ export class MaterialReturnQueryService {
     }
     const { lots, unprinted } = await returnWorkOrderLots(this.prisma, plantId, BigInt(workOrderId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
-    return { items: await this.returnableLots(BigInt(workOrderId), lots, facts, unprinted) };
+    const issues = latestWorkOrderIssues(await issueCandidates(this.prisma, lots.map((lot) => lot.lot_id)));
+    const pending = new Map([...issues].map(([, issue]) => [issue.goodsIssueLineId, fieldReturnPending(issue, BigInt(workOrderId)).toNumber()]));
+    return { items: await this.returnableLots(BigInt(workOrderId), lots, facts, unprinted, pending) };
   }
 
   private async lotFacts(lotIds: readonly bigint[]): Promise<Map<bigint, LotFact>> {
@@ -158,6 +161,7 @@ export class MaterialReturnQueryService {
   /** W/O 가 가진 LOT 을 품목 여지로 잘라 낸다 — 실적으로 다 쓴 LOT 은 뺀다(고르면 반납할 양이 0 이다). */
   private async returnableLots(
     workOrderId: bigint, lots: readonly OpenReturnLot[], facts: Map<bigint, LotFact>, unprinted: ReadonlySet<bigint>,
+    pending?: ReadonlyMap<bigint, number>,
   ): Promise<MaterialReturnWorkOrderLot[]> {
     const fact = (lotId: bigint) => {
       const found = facts.get(lotId);
@@ -176,6 +180,7 @@ export class MaterialReturnQueryService {
         uom: { uomId: Number(uom.uom_id), uomCode: uom.uom_code, decimalScale: uom.decimal_scale },
         goodsIssueLineId: Number(lot.goods_issue_line_id), issuedAt: lot.issued_at.toISOString(),
         issueQty: Number(lot.issue_qty), returnableQty: returnable.toNumber(), suggestedQty: suggested.toNumber(),
+        fieldReturnPendingQty: pending?.get(lot.goods_issue_line_id) ?? 0,
         labelUnprinted: unprinted.has(lot.lot_id),
       }];
     });
@@ -229,6 +234,7 @@ export class MaterialReturnQueryService {
       item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName },
       uom: { uomId: Number(facts.uomId), uomCode: facts.uomCode, decimalScale: facts.decimalScale },
       returnableQty: facts.returnable.toNumber(), suggestedQty: facts.suggested.toNumber(),
+      fieldReturnPendingQty: fieldReturnPending(facts.issue).toNumber(),
       workOrder: { workOrderId: Number(facts.holder.workOrderId), workOrderNo: facts.holder.workOrderNo, finalized: facts.finalized },
       issueWarehouse: { warehouseId: Number(facts.issue.sourceWarehouseId), warehouseCode: warehouse.warehouse_code, warehouseName: warehouse.warehouse_name },
       labelUnprinted: unprinted.has(facts.lotId),

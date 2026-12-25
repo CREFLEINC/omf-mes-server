@@ -129,7 +129,9 @@ function sumByWorkOrder(rows: readonly { work_order_id: bigint; qty: Prisma.Deci
  * 현장 반납 중 아직 창고 반납이 붙지 않은 양 — 그 W/O 현장 반납 − 그 W/O 귀속 창고 반납(0 아래는 0). 자동 반납은 현장 반납을 받은 것이 아니라 빼지 않는다.
  * 현장 반납은 반납할 W/O 를 사람이 정한 기록이라, W/O 를 고르지 않은 창고 반납도 이 양만큼은 그 W/O 에 먼저 붙인다(omf-all-around#514).
  */
-export function fieldReturnPending(issue: Pick<IssueCandidate, 'fieldReturns' | 'returns'>, workOrderId: bigint): Prisma.Decimal {
+export function fieldReturnPending(issue: Pick<IssueCandidate, 'fieldReturns' | 'returns'>, workOrderId?: bigint): Prisma.Decimal {
+  // LOT 스캔은 W/O 마다 0 아래를 자른 뒤 합친다 — 다른 W/O 의 초과 입고가 남은 반납을 지우지 않는다(사용자 결정 2026-12-25 · #1855).
+  if (workOrderId === undefined) return issue.fieldReturns.reduce((sum, row) => sum.plus(fieldReturnPending(issue, row.workOrderId)), ZERO);
   const field = issue.fieldReturns.find((row) => row.workOrderId === workOrderId)?.qty ?? ZERO;
   const received = issue.returns.filter((row) => row.workOrderId === workOrderId).reduce((acc, row) => acc.plus(row.qty).minus(row.autoQty ?? ZERO), ZERO);
   return returnableQty(field, received);

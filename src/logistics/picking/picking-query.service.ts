@@ -22,6 +22,7 @@ import {
   recommendedRanks,
   workOrderPlan,
 } from './picking-view';
+import { pickedItemCounts } from './picked-item-count';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
@@ -124,7 +125,7 @@ export class PickingQueryService {
   }
 }
 
-/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 집을 재고 있음 · 받는 창고 · 첫 품목 · 요청 수량 합. */
+/** 목록·상세의 파생 칸 — 출발 창고 이름 · 통째 여부(지시서 머리의 `whole_lot`) · W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수 · 피킹을 마친 품목 수 · 집을 재고 있음 · 받는 창고 · 첫 품목 · 요청 수량 합. */
 export type OrderMeta = Parameters<typeof pickingOrderView>[1];
 
 const requestIdsOf = (rows: readonly PickingOrderRow[]): bigint[] =>
@@ -134,7 +135,7 @@ async function orderMeta(
   db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders,
 ): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = requestIdsOf(rows);
-  const [warehouses, requests, picked, empty] = await Promise.all([
+  const [warehouses, requests, picked, empty, pickedItems] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -167,6 +168,7 @@ async function orderMeta(
       select: { picking_order_id: true, lot_id: true },
     }),
     ordersWithoutStock(db, rows),
+    pickedItemCounts(db, rows),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
@@ -180,6 +182,7 @@ async function orderMeta(
       ...workOrderPlan(request?.work_order ?? null, request?.demand_work_order ?? null),
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
+      pickedItemCount: pickedItems.get(row.picking_order_id) ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,
