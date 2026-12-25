@@ -68,6 +68,8 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
     prisma.production_order.updateMany({ where: { production_order_no: `${PREFIX}-PO-X` }, data });
   const content = (message: integration_message, cookie = fx.cookie) =>
     fx.http().get(`/api/integration/messages/${message.integration_message_id}/send-content`).set('Cookie', cookie);
+  const sourcesOf = (message: integration_message, cookie = fx.cookie) =>
+    fx.http().get(`/api/integration/messages/${message.integration_message_id}/day-sources`).set('Cookie', cookie);
   const list = (query: Record<string, string>) =>
     fx.http().get('/api/integration/messages').query({ statusCode: 'PENDING', ...query }).set('Cookie', fx.cookie);
 
@@ -112,6 +114,14 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
       stateCode: 'READY', erpOrderNo: ERP_ORDER, movementTypeCode: 'I01', reportDate: '2026-12-01', lineCount: 1,
       lines: [{ itemCode: `${PREFIX}-A`, qty: 100, storageLocationCode: `${PREFIX}-G` }],
     });
+    const { work_order_no: workOrderNo } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const { body: sources } = await sourcesOf(message).expect(200);
+    expect(violations('GET /integration/messages/{integrationMessageId}/day-sources', sources)).toEqual([]);
+    expect(sources.items).toMatchObject([{ sourceMessageId: Number(consumption.integration_message_id), documentNo: workOrderNo, itemCode: `${PREFIX}-A`, qty: 100 }]);
+    await sourcesOf(consumption).expect(400);
+    await sourcesOf(message, fx.plainCookie).expect(403);
+    const { body: rows } = await list({ size: '20' }).expect(200);
+    expect(rows.items.find((row: { integrationMessageId: number }) => row.integrationMessageId === Number(message.integration_message_id)).documentNo).toBe(`DD${id}`);
     await prisma.erp_day_document_line.deleteMany({ where: { erp_day_document_id: id } });
     await prisma.erp_day_document.delete({ where: { erp_day_document_id: id } });
     await prisma.integration_message.delete({ where: { integration_message_id: message.integration_message_id } });

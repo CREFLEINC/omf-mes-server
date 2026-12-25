@@ -10,8 +10,10 @@ import {
 } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DAY_DOCUMENT_TARGET } from '../erp/day/day-document';
 import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
 import { DayLink, dayLinks } from './day-links';
+import { DaySource, daySources } from './day-sources';
 import { messageDocumentNos } from './message-document-no';
 import { MoveReceipt, moveReceipts } from './move-receipts';
 import { SendContent, SendContentService, SendContentSummary } from './send-content.service';
@@ -147,7 +149,18 @@ export class IntegrationMessageService {
     return content;
   }
 
-  /** 이동 하루 합산 메시지 한 건에 든 수령 전표(사용자 결정 2026-12-21). */
+  /** 하루 묶음 한 건에 든 전표(사용자 결정 2026-12-25). */
+  async daySources(messageId: number): Promise<{ items: DaySource[] }> {
+    const row = await this.load(messageId);
+    if (row.target_type_code !== DAY_DOCUMENT_TARGET) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        { scope: 'screen', code: ERROR_CODE.INVALID, message: '전표 목록은 하루 묶음 송신만 볼 수 있습니다.' },
+      ]);
+    }
+    return { items: await daySources(this.prisma, row.target_id) };
+  }
+
+  /** 하루 묶음을 쓰기 전에 받은 이동의 합산 메시지 한 건에 든 수령 전표(사용자 결정 2026-12-21). */
   async moveReceipts(messageId: number): Promise<{ items: MoveReceipt[] }> {
     const row = await this.load(messageId);
     if (row.target_type_code !== MOVE_DAY_TARGET) {

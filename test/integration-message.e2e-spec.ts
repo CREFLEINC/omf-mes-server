@@ -16,6 +16,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { OTHER_ISSUE } from '../src/integration/erp/rcv-tables';
 import { MESSAGE_STATUS } from '../src/integration/message/integration-message.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { basePlantId } from './support/system-process';
@@ -174,7 +175,7 @@ describe('연계 메시지 (e2e)', () => {
     for (const warehouse of ['WH1', 'WH2']) {
       const document = await prisma.erp_day_document.create({
         data: {
-          plant_id: plant.plant_id, send_date: new Date('2026-11-05'), relay_table_name: 'T', document_key: `${PREFIX}|${warehouse}`, document_values: {}, round_no: 1,
+          plant_id: plant.plant_id, send_date: new Date('2026-11-05'), relay_table_name: OTHER_ISSUE.name, document_key: `${PREFIX}|${warehouse}`, document_values: {}, round_no: 1,
           erp_day_document_line: { create: { source_message_id: source, item_code: 'A', qty: 3 } },
         },
       });

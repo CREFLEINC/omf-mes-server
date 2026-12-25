@@ -3,7 +3,8 @@ import { integration_message } from '@prisma/client';
 
 import { IF_MAT_MOVE, IF_OTHER_ISSUE, IF_WO_CLOSE } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
-import { DAY_DOCUMENT_TARGET, dayDocumentRows } from '../erp/day/day-document';
+import { DAY_DOCUMENT_TARGET, dayDocumentRows, rowValues } from '../erp/day/day-document';
+import { dayTableNamed } from '../erp/day/day-tables';
 import { OutboundBuilder, OutboundMessage } from '../erp/outbound-builder';
 import { RelayValues, RowDraft } from '../erp/outbound-rows';
 import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
@@ -60,7 +61,7 @@ const UNKNOWN_FAILURE = '보낼 내용을 만들지 못했습니다. 잠시 뒤 
 /**
  * ERP 로 보내는 내용(사용자 결정 2026-12-17 · OA FS-540 시험) — 실행기와 같은 바꾸개로 만들어 보기만 한다. 그래서 보내기를
  * 끈 서버(`ERP_SEND_ENABLED=false`)에서도 보인다. 중계 행을 이미 적었으면 그 값이 ERP 로 가므로 다시 만들지 않는다.
- * 생산입고 · 자재 소모(기타출고) · 이동 하루 합산만이다 — 구매입고 바꾸개는 통관번호를 ERP 에 묻는다.
+ * 하루 묶음에 합쳐진 낱개는 묶을 때 정한 자기 몫이다. 생산입고 · 자재 소모(기타출고) · 이동 하루 합산만이다 — 구매입고 바꾸개는 통관번호를 ERP 에 묻는다.
  */
 @Injectable()
 export class SendContentService {
@@ -82,7 +83,7 @@ export class SendContentService {
   /** 다루지 않는 인터페이스의 메시지는 맵에 없다. */
   async of(messages: readonly integration_message[]): Promise<Map<bigint, SendContent>> {
     const targets = messages.filter((message) => this.supports(message));
-    const stored = await this.storedRows(targets);
+    const stored = new Map([...(await this.mergedRows(targets)), ...(await this.storedRows(targets))]);
     const contents = new Map<bigint, SendContent>();
     // 하나씩 만든다 — 자재 소모 하나가 자재 수백 줄이라 한꺼번에 만들면 화면 조회가 DB 연결을 다 쓴다.
     for (const message of targets) {
@@ -103,6 +104,22 @@ export class SendContentService {
       seen.values.push(row.row_values as RelayValues);
       seen.cancels.push(row.cancels_row_id !== null);
       byMessage.set(row.integration_message_id, seen);
+    }
+    return byMessage;
+  }
+
+  /** 하루 묶음에 합쳐진 낱개의 몫(사용자 결정 2026-12-25) — 중계 행은 묶음에 적힌다. 앞 묶음에서 뺀 몫은 취소다. */
+  private async mergedRows(messages: readonly integration_message[]): Promise<Map<bigint, Rows>> {
+    const lines = await this.prisma.erp_day_document_line.findMany({
+      where: { source_message_id: { in: messages.map((message) => message.integration_message_id) } },
+      include: { erp_day_document: true }, orderBy: { erp_day_document_line_id: 'asc' },
+    });
+    const byMessage = new Map<bigint, Rows>();
+    for (const { source_message_id: id, erp_day_document: document, item_code: itemCode, qty } of lines) {
+      const seen = byMessage.get(id) ?? { values: [], cancels: [], tableName: document.relay_table_name, blockedReason: null };
+      seen.values.push(rowValues(dayTableNamed(document.relay_table_name), document, itemCode, qty.abs()));
+      seen.cancels.push(qty.isNegative());
+      byMessage.set(id, seen);
     }
     return byMessage;
   }

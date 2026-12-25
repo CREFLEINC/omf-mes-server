@@ -6,6 +6,8 @@ import { IF_OTHER_ISSUE } from '../src/core/outbox';
 import { ErpSendRunner } from '../src/integration/erp/erp-send.runner';
 import { OutboundRows } from '../src/integration/erp/outbound-rows';
 import { otherIssueBuilder } from '../src/integration/erp/send/other-issue.send';
+import { daySources } from '../src/integration/message/day-sources';
+import { SendContentService } from '../src/integration/message/send-content.service';
 import { ErpDayFixture } from './support/erp-day-fixture';
 
 describe('ERP 하루 묶음 — 보내기 (e2e)', () => {
@@ -84,6 +86,37 @@ describe('ERP 하루 묶음 — 보내기 (e2e)', () => {
 
     expect(await sentAt('2026-11-10T07:00:00')).toEqual([]);
     expect(await sentAt('2026-11-10T12:00:00')).toEqual([['C', '11-08', 'W1', '30'], ['A', '11-08', 'W1', '20']]);
+  });
+
+  it('묶음에는 든 전표와 취소분이, 낱개에는 자기 몫이 보인다. 그날 등록하고 취소한 전표는 보낸 것이 없다', async () => {
+    const [kept, wrong] = [await fx.adjust(item, first, 20, '2026-10-01T09:00:00'), await fx.adjust(item, first, 10, '2026-10-01T10:00:00')];
+    const gone = await fx.adjust(item, second, 5, '2026-10-01T11:00:00');
+    const goneBack = await fx.reverse(gone, '2026-10-01T12:00:00');
+    relay.reply = { applied: true, documentNo: 'GI3', error: null };
+    await tick('2026-10-02T12:00:00');
+    await tick('2026-10-02T12:00:10');
+    relay.reply = undefined;
+    const undone = await fx.reverse(wrong, '2026-10-02T13:00:00');
+    await tick('2026-10-03T12:00:00');
+
+    const noOf = async (id: bigint) => (await prisma.inventory_transaction.findFirstOrThrow({ where: { inventory_transaction_id: id } })).transaction_no;
+    const shown = async (id: bigint) => (await daySources(prisma, id)).map((row) => [row.documentNo, row.qty, row.uomCode, row.isCancellation, row.occurredAt]);
+    const [bundle, next] = (await fx.documents()).filter(({ sendDate, values }) => sendDate === '2026-10-01' && String(values.SL_CD).endsWith('W1'));
+    expect(await shown(bundle.id)).toEqual([
+      [await noOf(kept), 20, 'EA', false, '2026-10-01T02:00:00.000Z'], [await noOf(wrong), 10, 'EA', false, '2026-10-01T03:00:00.000Z'],
+    ]);
+    expect(await shown(next.id)).toEqual([[await noOf(undone), 10, 'EA', true, '2026-10-02T06:00:00.000Z']]);
+
+    const contents = new SendContentService(prisma);
+    const content = async (ledgerId: bigint) => {
+      const message = await fx.messageOf(ledgerId);
+      const found = (await contents.of([message])).get(message.integration_message_id);
+      return [found?.stateCode, found?.isCancellation, found?.reportDate, found?.lines.map((line) => line.qty)];
+    };
+    expect(await content(wrong)).toEqual(['SENT', false, '2026-10-01', [10]]);
+    expect(await content(undone)).toEqual(['READY', true, '2026-10-01', [10]]);
+    expect(await content(gone)).toEqual(['NOTHING', false, null, []]);
+    expect(await content(goneBack)).toEqual(['NOTHING', false, null, []]);
   });
 
   it('⭐ 중계 DB 에 못 닿으면 뒤 묶음도 기다렸다 만든 순서대로 나간다', async () => {
