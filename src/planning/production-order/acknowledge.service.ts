@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
+import { refreshRequestDeadlines } from '../../core/material-issue/request-deadline-refresh';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `WorkOrderAdjustment` — required 둘. */
@@ -148,6 +149,9 @@ export class AcknowledgeService {
       await assertEquipmentOccupancy(tx, adjustment.workOrderId);
       await assertMoldOccupancy(tx, adjustment.workOrderId);
     }
+    await refreshRequestDeadlines(
+      tx, adjustments.filter((adjustment) => adjustment.plannedStartAt !== undefined).map((adjustment) => BigInt(adjustment.workOrderId)), appUserId,
+    );
     await this.markMismatch(tx, impacted, body.decisionCode, adjustments);
     await this.upsertAcknowledgement(tx, orderId, receivedAt, body, appUserId);
   }
