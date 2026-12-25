@@ -2791,7 +2791,7 @@
      "logistics"
     ],
     "summary": "출고 등록",
-    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 소포장 크기가 10 미만인 품목은 소포장이 없는 것으로 본다(부분 출고는 한 조각 · 전량은 나누지 않는다) — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21). 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
+    "description": "postImmediately 가 참이면 등록과 전기가 같은 트랜잭션이다 — 화면이 한 버튼인 경우다. 승인을 먼저 받는 기타 출고는 거짓으로 보낸다. 전기 때 생산 투입 출고(sourceDocumentTypeCode=PICKING_ORDER)는 LOT 상태가 정상(NORMAL)이 아니거나 풀리지 않은 보류가 있으면 400 STATE_LOCKED(lines[i].lotId)다 — 공급사 반품·폐기 출고는 LOT 상태를 보지 않는다(omf-all-around#240). 근거: M-01-08 · W-01-05 · W-01-06 부분 출고 분할(피처 008 · omf-all-around#289): 원천이 PICKING_ORDER 인 출고가 전기될 때, 라인 수량을 내도 그 LOT 재고가 어디든 남으면(부분 출고) 줄마다 분할 LOT(번호 = 수량 칸을 분할 수량으로 바꾸고 번호 칸에 -S{n})을 만들어 그것을 낸다 — 그래서 응답 lines[].lotId 는 요청의 lotId(원래 LOT)와 다르고 splitFromLotId 가 원래 LOT 이다. 분할은 원천 GOODS_ISSUE_SPLIT 의 분할 원장(LOT_SPLIT)으로 출발 위치에서 원래 LOT → 분할 LOT 으로 옮긴 뒤 출고 원장이 분할 LOT 을 낸다. 전량 출고면 분할하지 않는다. 피킹 라인의 LOT 은 원래 LOT 그대로다. 소포장 크기가 10 미만인 품목은 소포장이 없는 것으로 본다(부분 출고는 한 조각 · 전량은 나누지 않는다) — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21). 피킹 때 나눈 봉지(원천 PICKING_SPLIT)는 다시 나누지 않는다 — 봉지 LOT 줄은 그 봉지를 그대로 낸다. 피킹 때 나눈 것이 없는 라인(예: 이 동작 전에 집은 라인)은 위 부분 출고 분할 그대로다. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할) ⭐ 공급사 반품과 부적합 처분(사용자 결정 2026-12-25): 수입검사(IQC) 불합격 자재의 공급사 반품(issueTypeCode = SUPPLIER_RETURN)은 「반품」 처분(RETURN)을 원천으로 낸다 — sourceDocumentTypeCode = DISPOSITION_DECISION · sourceDocumentId = 그 처분. 나눠 내도 되고(판정마다 하나로 묶지 않는다) 살아 있는 반품 출고(등록·전기완료·취소요청 — 결재가 반려된 등록 전표는 빼고)의 합이 처분 수량을 넘으면 400 RANGE(lines), 줄의 LOT 이 그 처분의 부적합 LOT 이 아니면 400 INVALID(lines[i].lotId). 반품 처분이 아닌 판정으로 공급사 반품을 내거나 반품 처분으로 다른 출고(폐기)를 내면 400 INVALID(sourceDocumentId). 입고 전표를 원천으로 한 공급사 반품은 합격해 입고한 자재(입고 후 하자)만이다 — 줄의 LOT 에 닫히지 않은 수입검사 부적합이 있거나 반품 처분이 있으면 400 INVALID(lines[i].lotId).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -2999,7 +2999,7 @@
      "logistics"
     ],
     "summary": "출고 라인 치환",
-    "description": "전기된 전표의 라인은 바꿀 수 없다. 근거: 공유계약 A-5 · G-1 ⭐ 이 경로의 조회는 ETag 를 내리지 않는다 — If-Match 에 담을 토큰은 부모 자원 GET /logistics/goods-issues/{goodsIssueId} 200 의 ETag 다. 잠그는 단위가 부모이기 때문이다. 근거: 공유계약 B-1-1",
+    "description": "전기된 전표의 라인은 바꿀 수 없다. 근거: 공유계약 A-5 · G-1 ⭐ 이 경로의 조회는 ETag 를 내리지 않는다 — If-Match 에 담을 토큰은 부모 자원 GET /logistics/goods-issues/{goodsIssueId} 200 의 ETag 다. 잠그는 단위가 부모이기 때문이다. 근거: 공유계약 B-1-1 공급사 반품과 부적합 처분의 규칙(처분 수량 · 처분의 LOT · 입고 전표 원천의 제한)은 등록과 같다 — 오류 자리는 items 다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -23399,7 +23399,7 @@
       "x-source-column": "source_document_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "원천 문서 유형. **A-10 다형 참조 판별자**이고 값은 **대상 테이블 이름**이다 — 피킹 지시(`PICKING_ORDER` → `logistics.picking_order`, 생산 투입) · 입고 전표(`GOODS_RECEIPT` → `logistics.goods_receipt`, 공급사 반품·자재 폐기) · 처분 결정(`DISPOSITION_DECISION` → `quality.disposition_decision`, 제품 폐기) 셋이다. `sourceDocumentId` 는 그 표의 식별자다. ⛔ 공통코드 그룹으로 받지 않는다 — 값이 우리 계약의 리소스 이름이라 **고객이 늘릴 수 있는 값이 아니다**(공유계약 A-10·A-16, `GoodsIssue.destinationTypeCode` 와 같은 처리). 새 대상이 생기면 화면이 문자열을 정하기 전에 이 목록에 등재한다(A-16). ⚠ 같은 이름의 다른 자리(`GoodsReceipt`·`InventoryTransaction` 등)는 값 집합이 다르다 — 자리마다 닫는다.",
+      "description": "원천 문서 유형. **A-10 다형 참조 판별자**이고 값은 **대상 테이블 이름**이다 — 피킹 지시(`PICKING_ORDER` → `logistics.picking_order`, 생산 투입) · 입고 전표(`GOODS_RECEIPT` → `logistics.goods_receipt`, 공급사 반품·자재 폐기) · 처분 결정(`DISPOSITION_DECISION` → `quality.disposition_decision`, 제품 폐기 · 반품 처분의 공급사 반품) 셋이다. `sourceDocumentId` 는 그 표의 식별자다. ⛔ 공통코드 그룹으로 받지 않는다 — 값이 우리 계약의 리소스 이름이라 **고객이 늘릴 수 있는 값이 아니다**(공유계약 A-10·A-16, `GoodsIssue.destinationTypeCode` 와 같은 처리). 새 대상이 생기면 화면이 문자열을 정하기 전에 이 목록에 등재한다(A-16). ⚠ 같은 이름의 다른 자리(`GoodsReceipt`·`InventoryTransaction` 등)는 값 집합이 다르다 — 자리마다 닫는다.",
       "example": "PICKING_ORDER",
       "x-internal-note": "2026-09-01 `omf-mes#336` — 자유 문자열에서 `enum` 3값으로 닫았다. 구 주석의 「`enum` 을 못박으면 값이 정해질 때 계약이 깨진다 — G-2 를 계약에도 적용한다」는 **이 자리에 성립하지 않는다**: 미확정 코드 표시 조항(G-2)은 「우리가 확정해야 하는데 못 한 값」의 조항이고(마스터 판별 조항 G-31 이 범위를 줄였다), 이 값은 확정 대상이 아니라 **우리 계약의 리소스 목록**이다. ⛔ 자유 문자열→`enum` 이므로 통지 대상이다.",
       "enum": [
