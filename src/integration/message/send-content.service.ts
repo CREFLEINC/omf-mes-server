@@ -3,8 +3,9 @@ import { integration_message } from '@prisma/client';
 
 import { IF_MAT_MOVE, IF_OTHER_ISSUE, IF_WO_CLOSE } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
-import { OutboundBuilder } from '../erp/outbound-builder';
-import { RelayValues } from '../erp/outbound-rows';
+import { DAY_DOCUMENT_TARGET, dayDocumentRows } from '../erp/day/day-document';
+import { OutboundBuilder, OutboundMessage } from '../erp/outbound-builder';
+import { RelayValues, RowDraft } from '../erp/outbound-rows';
 import { MOVE_DAY_TARGET } from '../erp/move-day/move-day-close';
 import { MAT_MOVE, OTHER_ISSUE, PROD_RSLT } from '../erp/rcv-tables';
 import { matMoveBuilder } from '../erp/send/mat-move.send';
@@ -110,7 +111,7 @@ export class SendContentService {
     const builder = this.builders.get(message.interface_code);
     if (builder === undefined || !OPEN_STATUSES.includes(message.status_code)) return nothing;
     try {
-      const drafts = await builder.build({
+      const drafts = await this.drafts(builder, {
         id: message.integration_message_id, interfaceCode: message.interface_code, targetTypeCode: message.target_type_code,
         targetId: message.target_id, payload: message.payload,
       });
@@ -125,6 +126,10 @@ export class SendContentService {
       this.logger.error(`연계 메시지 ${message.integration_message_id} 의 보낼 내용을 만들지 못했다`, error instanceof Error ? error.stack : error);
       return { ...nothing, blockedReason: UNKNOWN_FAILURE };
     }
+  }
+
+  private drafts(builder: OutboundBuilder, message: OutboundMessage): Promise<RowDraft[]> {
+    return message.targetTypeCode === DAY_DOCUMENT_TARGET ? dayDocumentRows(this.prisma, message) : builder.build(message);
   }
 
   private async view(message: integration_message, rows: Rows): Promise<SendContent> {
