@@ -1,8 +1,8 @@
-name: POP OTA publish 1.29 테스트서버주소판 (dev, 2026-12-25)
+name: POP OTA publish 1.29b 테스트서버주소판 (dev, 2026-12-25)
 # 개발(테스트) 서버 전용 1회 작업 — 이 브랜치에서만 돈다. main 의 deploy-dev.yml 은 그대로다.
 # 공식 deploy/pop-release.sh 를 실행기(= 테스트 서버) 위에서 돌린다. ssh 대신 같은 기계의 bash 로 넘긴다.
 # 설치 파일이 100MB 를 넘어 60MB 조각으로 나눠 실었다 — 합친 뒤 release.json 의 sha256 으로 검사한다.
-# 기본 주소가 테스트 서버(mes.crefle.ai)인 OMF-MES POP 1.29 — main 최신 + client PR #2697(작업 시작 확인) + #2785(반납 라벨 흐름) 로컬 합침 708faf29, 머지 전 현장 시험. 하노이에 올리지 않는다.
+# 기본 주소가 테스트 서버(mes.crefle.ai)인 OMF-MES POP 1.29 — main 최신 + client PR #2697(작업 시작 확인) + #2785(반납 라벨 흐름 · #2798 생산 반납만 보기) 로컬 합침 bfa9b68a, 머지 전 현장 시험. 하노이에 올리지 않는다.
 # image_tag: dryrun = 현재 갱신 자리와 올릴 판 비교만 · apply = 실제로 올림
 on:
   workflow_dispatch:
