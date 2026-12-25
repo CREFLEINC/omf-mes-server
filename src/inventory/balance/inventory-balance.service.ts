@@ -1,8 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PageMeta, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MaterialItemRow, materialItemsQuery } from '../material-stock/material-items-query';
+import { materialNeeds } from '../material-stock/material-need';
 import {
   BalanceFilters,
   BalanceSort,
@@ -12,7 +15,9 @@ import {
   assertScoped,
   balanceRowsQuery,
   balanceSummaryQuery,
+  hasStockCondition,
   parseBalanceSort,
+  unstockedItemConditions,
 } from './balance-query';
 
 /**
@@ -31,6 +36,7 @@ export interface BalanceQuery {
   includeZero?: boolean | string; heldOnly?: boolean | string;
   itemTypeCode?: string[] | string; actionPendingOnly?: boolean | string;
   expiryDateTo?: string; expiryWithinDays?: number;
+  finishedItemId?: number; includeUnstocked?: boolean | string; q?: string;
   sort?: string;
   page?: number; size?: number;
 }
@@ -71,6 +77,8 @@ interface BalanceView {
   /** `groupBy=LOT` 줄에만 — 입하 LOT 이 없는 LOT(생산 등)·LOT 무관 재고는 null. */
   inboundLotId?: number | null;
   inboundLotNo?: string | null;
+  /** 재고 없는 줄(`includeUnstocked`)에만 싣는다. */
+  unstocked?: true;
 }
 
 /** 계약 `InventoryBalanceSummary` — ⚠ 페이지가 아니라 필터 «전체» 기준이다. */
@@ -115,6 +123,9 @@ const SORT_KEYS: Record<BalanceSortField, SortKey> = {
 
 type RawRow = Record<string, unknown> & { manufactured_at: Date | null };
 
+/** 재고 없는 줄의 소유 구분 — 「자사 재고가 0」이라는 줄이다(전기가 자사 재고에 쓰는 값). */
+const OWNED = 'OWNED';
+
 @Injectable()
 export class InventoryBalanceService {
   constructor(private readonly prisma: PrismaService) {}
@@ -133,12 +144,14 @@ export class InventoryBalanceService {
     ]);
 
     const items = raw.map((row) => view(row, groupBy));
+    const unstocked = bool(query.includeUnstocked) === true ? await this.unstocked(filters, groupBy, items) : [];
+    items.push(...unstocked);
     items.sort(sorter(sort));
 
     const s = summaryRows[0] ?? {};
     return {
       summary: {
-        itemCount: int(s.item_count),
+        itemCount: int(s.item_count) + unstocked.length,
         lotCount: int(s.lot_count),
         onHandQty: num(s.on_hand_qty),
         availableQty: num(s.available_qty),
@@ -175,6 +188,15 @@ export class InventoryBalanceService {
     };
     assertScoped(scope);
     const plantId = terminalPlantId ?? scope.plantId;
+    const finishedItemId = assertId('finishedItemId', query.finishedItemId);
+    if ((finishedItemId !== undefined || bool(query.includeUnstocked) === true) && plantId === undefined) {
+      throw new ContractException(HttpStatus.BAD_REQUEST, [
+        { scope: 'field', field: 'plantId', code: ERROR_CODE.REQUIRED, message: '완제품 조건과 재고 없는 줄은 공장을 함께 보내야 합니다.' },
+      ]);
+    }
+    const today = await this.today(scope.warehouseId, plantId);
+    const itemIds = await this.materialsOf(plantId, finishedItemId, today);
+    const q = query.q?.trim();
     return {
       ...pick(query, 'qualityStatusCode', 'inventoryStatusCode', 'ownershipTypeCode', 'mesCategoryCode'),
       ...scope,
@@ -187,8 +209,38 @@ export class InventoryBalanceService {
         ? {}
         : { expiryDateTo: assertDateString('expiryDateTo', query.expiryDateTo) }),
       expiryWithinDays: assertId('expiryWithinDays', query.expiryWithinDays),
-      today: await this.today(scope.warehouseId, plantId),
+      ...(itemIds === undefined ? {} : { itemIds }),
+      ...(q === undefined || q === '' ? {} : { q }),
+      today,
     };
+  }
+
+  /** 완제품의 자재 — 자재별 재고 목록이 그 완제품으로 싣는 줄과 같은 품목이다(소요량 0 인 「필요 없음」 포함). */
+  private async materialsOf(plantId: bigint | undefined, finishedItemId: number | undefined, today: string): Promise<bigint[] | undefined> {
+    if (plantId === undefined || finishedItemId === undefined) return undefined;
+    const needs = await materialNeeds(this.prisma, {
+      plantId, finishedItemId: BigInt(finishedItemId), productionQty: new Prisma.Decimal(1), today,
+    });
+    if (needs === null) throw badRequest('finishedItemId', '이 공장에 기본 BOM 이 없는 품목입니다.');
+    return [...needs.keys()];
+  }
+
+  /**
+   * 재고 없는 줄 — 대상 자재 가운데 잔액 줄로 나오지 않은 것을 품목마다 수량 0 한 줄로 싣는다.
+   * 재고에 거는 조건이 오면 싣지 않는다(LOT 도 품질도 없는 줄이라 어느 조건에도 맞지 않는다).
+   */
+  private async unstocked(filters: BalanceFilters, groupBy: GroupBy, shown: SortableRow[]): Promise<SortableRow[]> {
+    if (filters.plantId === undefined || hasStockCondition(filters)) return [];
+    const shownItemIds = [...new Set(shown.map((row) => row.itemId))];
+    const built = materialItemsQuery(
+      { plantId: filters.plantId, warehouseId: filters.warehouseId, itemIds: filters.itemIds },
+      (conditions) => unstockedItemConditions(conditions, filters, shownItemIds),
+    );
+    const rows = await this.prisma.$queryRawUnsafe<MaterialItemRow[]>(built.sql, ...built.params);
+    return rows.map((row) => ({
+      ...view({ item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, uom_id: row.base_uom_id, ownership_type_code: OWNED, manufactured_at: null }, groupBy),
+      unstocked: true,
+    }));
   }
 
   private async today(warehouseId: number | undefined, plantId: bigint | undefined): Promise<string> {

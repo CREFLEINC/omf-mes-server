@@ -63,13 +63,14 @@ export async function openLotOqcRequestWithin(
 
 /**
  * LOT 완료가 풀리면 아직 검사하지 않은 LOT 의뢰를 거둔다 — 완료 전 LOT 은 검사할 물건이 아니다. 다시 완료하면 새 의뢰가 선다.
- * 결과가 하나라도 있는 의뢰는 두고 다음 판정이 이어 쓴다. LOT 을 잠근 트랜잭션 안에서 부른다 — 판정 저장도 LOT 을 먼저 잠근다.
+ * 취소하지 않은 결과가 하나라도 있는 의뢰는 두고 다음 판정이 이어 쓴다. LOT 을 잠근 트랜잭션 안에서 부른다 — 판정 저장도 LOT 을 먼저 잠근다.
  */
 export async function cancelUnjudgedLotOqcRequests(tx: Prisma.TransactionClient, lotIds: readonly bigint[], appUserId: number | undefined): Promise<void> {
   if (lotIds.length === 0) return;
   await tx.inspection_request.updateMany({
     where: {
-      inspection_type_code: OQC, target_type_code: LOT_TARGET, lot_id: { in: [...lotIds] }, status_code: 'REQUESTED', inspection_result: { none: {} },
+      inspection_type_code: OQC, target_type_code: LOT_TARGET, lot_id: { in: [...lotIds] }, status_code: 'REQUESTED',
+      inspection_result: { none: { status_code: { not: 'CANCELLED' } } },
     },
     data: { status_code: 'CANCELLED', updated_at: new Date(), updated_by: appUserId ?? null, version_no: { increment: 1 } },
   });

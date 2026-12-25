@@ -25,6 +25,16 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '시간대가 붙은 시각(예: 2026-10-30T00:00:00+07:00)이어야 합니다.': 'Phải là thời điểm có múi giờ (ví dụ: 2026-10-30T00:00:00+07:00).',
 
   // 생산 창고 OQC(P-04-11)
+  'OQC 판정은 POP 에서만 취소할 수 있습니다.': 'Chỉ hủy được đánh giá OQC trên POP.',
+  '이미 취소된 판정입니다.': 'Đánh giá này đã được hủy.',
+  'POP 에서 저장한 판정만 취소할 수 있습니다.': 'Chỉ hủy được đánh giá đã lưu trên POP.',
+  '이 LOT 은 그 뒤에 다시 판정했습니다. 마지막 판정만 취소할 수 있습니다.': 'LOT này đã được đánh giá lại sau đó. Chỉ hủy được đánh giá gần nhất.',
+  '판정한 뒤에 나눈 LOT 이라 판정을 취소할 수 없습니다.': 'LOT đã được tách sau khi đánh giá nên không hủy được đánh giá.',
+  '출하로 피킹된 LOT 이라 판정을 취소할 수 없습니다. 피킹을 먼저 취소하세요.': 'LOT đã được lấy hàng để xuất nên không hủy được đánh giá. Hãy hủy lấy hàng trước.',
+  '불량 처리가 시작된 LOT 이라 판정을 취소할 수 없습니다.': 'LOT đã bắt đầu xử lý lỗi nên không hủy được đánh giá.',
+  '판정한 뒤에 LOT 상태가 바뀌어 판정을 취소할 수 없습니다.': 'Trạng thái LOT đã thay đổi sau khi đánh giá nên không hủy được đánh giá.',
+  '판정한 뒤에 재고를 옮겼거나 출고 요청이 있어 판정을 취소할 수 없습니다.': 'Sau khi đánh giá, tồn kho đã được chuyển hoặc có yêu cầu xuất kho nên không hủy được đánh giá.',
+  '취소된 검사 결과는 고칠 수 없습니다.': 'Không thể sửa kết quả kiểm tra đã hủy.',
   '생산 창고 OQC 는 그 화면에서 판정합니다.': 'Đánh giá OQC tại kho sản xuất ở màn hình riêng của nó.',
   '생산 LOT 이 아니어서 OQC 를 할 수 없습니다.': 'Không phải LOT sản xuất nên không kiểm tra OQC được.',
   '출하로 피킹된 LOT 입니다. 출하검사에서 판정하세요.': 'LOT đã được lấy hàng để xuất. Hãy đánh giá ở kiểm tra xuất hàng.',

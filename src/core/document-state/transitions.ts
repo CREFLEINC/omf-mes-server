@@ -44,6 +44,8 @@ const DECIDE = 'POST /quality/nonconformances/{nonconformanceId}/disposition-dec
 const REOPEN_RECEIPT = 'POST /logistics/inbound-lots/{inboundLotId}:reopen-receipt';
 /** IQC 판정 확정 취소 — LOT(C29)·결과·부적합 세 축을 «한 트랜잭션»에서 되돌린다(피처 005 R-13). */
 const CANCEL_CONFIRM = 'POST /quality/inspection-requests/{inspectionRequestId}:cancel-confirm';
+/** 생산 창고 OQC 판정 취소(사용자 결정 2026-12-25) — 성적서 · 의뢰 · LOT · 부적합 넷을 한 트랜잭션에서 되돌린다. */
+const CANCEL_LOT_OQC = 'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel';
 
 /**
  * 전이표. **데이터로 둔다** — 코드에 상태 문자열을 박으면 값이 확정될 때 찾아 고칠 수 없다
@@ -225,21 +227,23 @@ export const TRANSITIONS: TransitionRegistry = {
   },
 
   /**
-   * 검사 성적서 확정. 값은 시드 `INSPECTION_RESULT_STATUS` 2값(`DRAFT`·`CONFIRMED`)이 확정했다.
+   * 검사 성적서 확정. 값은 시드 `INSPECTION_RESULT_STATUS` 3값(`DRAFT`·`CONFIRMED`·`CANCELLED`)이 확정했다.
    *
    * ⚠ `conflictStatus` 는 호출자가 **400** 을 넘긴다 — 재확정은 재로드해도 안 풀리는 잠금이다.
    *    ⛔ 그러나 `PUT` 의 확정본 수정은 **409 `INVALID_STATE`** 다 — 계약이 그 자리에만 409 를
    *    문자로 적었다(`InspectionResultUpdate` 설명). 두 자리의 봉투가 다르다.
-   * ⛔ 되돌아오는 전이는 입하 LOT IQC 의 확정 취소 하나뿐이다(피처 005 R-13) — PQC·OQC·옛 IQC 의 번복은 재검 회차다(B-10).
+   * ⛔ 작성중으로 되돌아오는 전이는 입하 LOT IQC 의 확정 취소 하나뿐이다(피처 005 R-13) — PQC·출하 OQC·옛 IQC 의 번복은 재검 회차다(B-10).
+   * ⭐ 생산 창고 OQC 는 POP 이 바로 확정하므로 실수한 판정을 「취소」로 닫는다 — 취소한 판정은 다시 살아나지 않고 새로 판정한다.
    * ⛔ 이력 표가 없다 — `transitionCode` 를 쓰지 않는다.
    */
   'quality.inspection_result.status_code': {
     'inspection-confirm': { from: ['DRAFT'], to: 'CONFIRMED', sourceOperation: CONFIRM },
     'iqc-confirm-cancelled': { from: ['CONFIRMED'], to: 'DRAFT', sourceOperation: CANCEL_CONFIRM },
+    'lot-oqc-cancelled': { from: ['CONFIRMED'], to: 'CANCELLED', sourceOperation: CANCEL_LOT_OQC },
   },
 
   /**
-   * 검사 의뢰 진행 — 취소 둘만 등록한다. 결과 추가·확정·생략은 전이표 밖에서
+   * 검사 의뢰 진행 — 취소와 되돌리기만 등록한다. 결과 추가·확정·생략은 전이표 밖에서
    * 서비스가 옮긴다(`inspection-confirm.service.ts` `completeRequest` 머리 주석).
    * ⭐ 입하 마감 취소(IQC · 피처 005)는 결과가 없는 요청(`REQUESTED`)과 기본·긴급 생략(`SKIPPED`)만 무효로 만든다.
    * ⭐ W/O 취소(PQC · 결함 15)는 확정까지 끝난 의뢰(`COMPLETED`)를 남긴다 — 검사 기록이다.
@@ -248,6 +252,9 @@ export const TRANSITIONS: TransitionRegistry = {
     'inbound-receipt-reopened': { from: ['REQUESTED', 'IN_PROGRESS', 'SKIPPED'], to: 'CANCELLED', sourceOperation: REOPEN_RECEIPT },
     'work-order-cancelled': { from: ['REQUESTED', 'IN_PROGRESS', 'SKIPPED'], to: 'CANCELLED',
       sourceOperation: 'POST /production/work-orders/{workOrderId}:cancel' },
+    // 생산 창고 OQC 판정 취소로 남은 판정이 없을 때 — 판정이 세운 의뢰는 닫고, LOT 완료 때 자동으로 선 의뢰는 검사 대기로 돌린다.
+    'lot-oqc-cancelled': { from: ['COMPLETED'], to: 'CANCELLED', sourceOperation: CANCEL_LOT_OQC },
+    'lot-oqc-cancelled-reopen': { from: ['COMPLETED'], to: 'REQUESTED', sourceOperation: CANCEL_LOT_OQC },
   },
 
   /**
@@ -260,7 +267,7 @@ export const TRANSITIONS: TransitionRegistry = {
    *    「Hold 발신 (없음)」), 그 유일한 예외를 재등록 한 경로에만 열었다 — 「⭐ 이 경로에서만
    *    반영 목적의 Hold → 정상 전이가 허용된다」(B-13 · `shipment-04제품출하.json:431`).
    *    ⇒ 검사·보류 여덟의 출발 상태는 위 도식의 «수신·발신»에서 그대로 읽는다. ⭐ `DEFECTIVE`
-   *    발신은 재등록과 처분 판정 셋뿐이다 — 그 도식은 `W-03-02` 의 3전이(C7·C8·C9) 범위에서
+   *    발신은 재등록 · 처분 판정 · 판정 취소뿐이다 — 그 도식은 `W-03-02` 의 3전이(C7·C8·C9) 범위에서
    *    쓰였고 처분 화면 `W-03-10` 은 그보다 «나중»이다(DR-008 확정 3-A · 통보 089 §1).
    * ⭐ **`SCRAPPED` 는 `to` 에만 있고 `from` 에는 없다** — 계약이 도착 상태를 직접 적었고
    *    (`quality-03품질.json:2460`), 폐기된 LOT 을 다시 처분하면 0건이 옮겨져 400
@@ -326,6 +333,14 @@ export const TRANSITIONS: TransitionRegistry = {
     // 이미 검사 대기라 옮기지 않는다. 검사 대기 보류는 호출자가 다시 건다.
     'iqc-confirm-cancelled': { from: ['NORMAL', 'DEFECTIVE'], to: 'INSPECTION_PENDING',
       transitionCode: 'C29', sourceOperation: CANCEL_CONFIRM },
+    // 생산 창고 OQC 판정 취소 — 그 판정이 옮기기 «전» 상태로 되돌린다. 도착이 셋이라 액션도 셋이고, 어느 것인지는 호출자가 그 판정의
+    // 상태 이력에서 읽는다. 불량으로 돌아가는 것은 재작업 창고에서 재검한 판정을 취소할 때다.
+    'lot-oqc-cancelled-normal': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'NORMAL',
+      transitionCode: 'C33', sourceOperation: CANCEL_LOT_OQC },
+    'lot-oqc-cancelled-pending': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'INSPECTION_PENDING',
+      transitionCode: 'C34', sourceOperation: CANCEL_LOT_OQC },
+    'lot-oqc-cancelled-defective': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'DEFECTIVE',
+      transitionCode: 'C35', sourceOperation: CANCEL_LOT_OQC },
 
     // ── I-21(처분 판정)이 쓴다 · 여기서는 등록만 한다 ──────────────
     // 셋이 «한 오퍼레이션»에서 `dispositionTypeCode`(REWORK·SCRAP·NORMAL)로 갈린다.
@@ -358,7 +373,7 @@ export const TRANSITIONS: TransitionRegistry = {
     // ── 공장간 이동 도착 검사(사용자 결정 2026-12-25) — 다른 공장에서 정상으로 넘어온 LOT 을 받는 공장이 다시 수입검사한다.
     //    도착 전기와 같은 트랜잭션에서 검사 대기로 옮기고 수입검사 대기 보류를 건다. 판정은 C4·C5·C6 이 잇는다.
     'transfer-arrival-inspection': { from: ['NORMAL'], to: 'INSPECTION_PENDING',
-      transitionCode: 'C33', sourceOperation: 'POST /logistics/stock-transfers/{stockTransferId}:arrive' },
+      transitionCode: 'C36', sourceOperation: 'POST /logistics/stock-transfers/{stockTransferId}:arrive' },
     // ── 특채 적용(omf-all-around#84 · 장부 P-79) — 승인된 특채가 불합격 LOT 을 조건부로 쓰게 연다 ──
     // ⚠ `from` 은 처분 셋과 같다 — IQC 불합격(C6)은 `DEFECTIVE`, 보류 판정은 `INSPECTION_PENDING` 으로 온다.
     'concession-apply': { from: ['NORMAL', 'INSPECTION_PENDING', 'DEFECTIVE'], to: 'NORMAL',
@@ -372,7 +387,7 @@ export const TRANSITIONS: TransitionRegistry = {
    * ⛔ 탄생(`NOT_REQUESTED`)은 여기 오지 않는다 — `from` 이 없는 자리다.
    * ⛔ `DECIDED` 는 «남은 수량 0» 일 때만이다 — 부분 처분은 `PENDING_DECISION` 에 머문다
    *    (계약 `dispositionProgressCode.COMPLETED` = 「남은 수량 0」).
-   * ⛔ 되돌리는 전이를 만들지 않는다 — 오판정 정정 경로가 미결이고(`W-03-10` §8 #9) 계약에
+   * ⛔ 사람이 낸 처분을 되돌리는 전이를 만들지 않는다 — 오판정 정정 경로가 미결이고(`W-03-10` §8 #9) 계약에
    *    그 오퍼레이션이 0건이다.
    * ⛔ 이력 표가 없다 — `transitionCode` 를 쓰지 않는다(LOT 축만 갖는 칸).
    */
@@ -384,6 +399,9 @@ export const TRANSITIONS: TransitionRegistry = {
     // 판정 확정 취소가 그 확정이 만든 부적합을 닫는다(피처 005 R-13) — 처분 판정·특채가 있으면 취소가 먼저 막는다.
     'iqc-confirm-cancelled': { from: ['NOT_REQUESTED', 'PENDING_DECISION'], to: 'CANCELLED',
       sourceOperation: CANCEL_CONFIRM },
+    // 생산 창고 OQC 판정 취소 — 그 불합격이 세운 부적합을 닫고, 재검 저장이 서버에서 종결한 이전 부적합(처분 판정 없음)은 다시 연다.
+    'lot-oqc-cancelled': { from: ['PENDING_DECISION'], to: 'CANCELLED', sourceOperation: CANCEL_LOT_OQC },
+    'lot-oqc-retest-cancelled': { from: ['DECIDED'], to: 'PENDING_DECISION', sourceOperation: CANCEL_LOT_OQC },
   },
 
   /**

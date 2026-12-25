@@ -1249,8 +1249,21 @@ model material_issue_request_line {
   material_issue_request         material_issue_request @relation(fields: [material_issue_request_id], references: [material_issue_request_id], onDelete: NoAction, onUpdate: NoAction)
   uom                            uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   picking_line                   picking_line[]
+  demand                         material_issue_request_line_demand[]
 
   @@unique([material_issue_request_id, line_no], map: "uq_material_issue_request_line")
+  @@schema("logistics")
+}
+
+/// 창고 보충 요청 줄을 만들 때 그 자재가 모자랐던(또는 자재 준비 화면에서 고른) W/O. 참고용이다.
+model material_issue_request_line_demand {
+  material_issue_request_line_id BigInt
+  work_order_id                  BigInt
+  material_issue_request_line    material_issue_request_line @relation(fields: [material_issue_request_line_id], references: [material_issue_request_line_id], onDelete: Cascade, onUpdate: NoAction)
+  work_order                     work_order                  @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([material_issue_request_line_id, work_order_id])
+  @@index([work_order_id], map: "ix_material_issue_request_line_demand_work_order")
   @@schema("logistics")
 }
 
@@ -3646,6 +3659,7 @@ model work_order {
   notice                                                                            notice[]
   material_issue_request                                                            material_issue_request[] @relation("material_issue_request_work_order_idTowork_order")
   demand_material_issue_request                                                     material_issue_request[] @relation("material_issue_request_demand_work_order_idTowork_order")
+  material_issue_request_line_demand                                                material_issue_request_line_demand[]
   material_return_line                                                              material_return_line[]
   shopfloor_receipt                                                                 shopfloor_receipt[]
   subcontract_order                                                                 subcontract_order[]
