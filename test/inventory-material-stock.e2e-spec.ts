@@ -42,7 +42,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     await fx.setup();
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: code('R') } });
     await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-01-07' } });
-    for (const row of await prisma.uom.findMany({ where: { uom_code: { in: ['KG'] } } })) uom[row.uom_code] = row.uom_id;
+    for (const row of await prisma.uom.findMany({ where: { uom_code: { in: ['KG', 'GR', 'BOX'] } } })) uom[row.uom_code] = row.uom_id;
 
     plantA = await fx.plant('A');
     plantB = await fx.plant('B');
@@ -76,9 +76,23 @@ describe('자재별 재고 목록 (e2e)', () => {
     await stock('MD', mat, 5);
     await stock('FG', mat, 5);
     await stock('Z', matB, 9);
+
+    const supplier = (await prisma.partner.create({ data: { partner_code: code('SUP'), partner_name: '자재 공급사' } })).partner_id;
+    await purchaseOrder(plantA, supplier, 'CONFIRMED', [
+      { key: 'X', ordered: 100, received: 40 },
+      { key: 'X', ordered: 50, received: 50 },
+      { key: 'X', ordered: 30, cancelled: true },
+      { key: 'KG', ordered: 5000, uomId: uom.GR },
+      { key: 'Y', ordered: 3, uomId: uom.BOX },
+    ]);
+    await purchaseOrder(plantA, supplier, 'CLOSED', [{ key: 'X', ordered: 20 }]);
+    await purchaseOrder(plantB, supplier, 'CONFIRMED', [{ key: 'X', ordered: 999 }]);
   }, 120_000);
 
   afterAll(async () => {
+    await prisma.purchase_order_line.deleteMany({ where: { purchase_order: { purchase_order_no: { startsWith: PREFIX } } } });
+    await prisma.purchase_order.deleteMany({ where: { purchase_order_no: { startsWith: PREFIX } } });
+    await prisma.partner.deleteMany({ where: { partner_code: { startsWith: PREFIX } } });
     await prisma.lot_hold.deleteMany({ where: { lot: { lot_no: { startsWith: PREFIX } } } });
     await fx.cleanup();
     await app.close();
@@ -118,6 +132,24 @@ describe('자재별 재고 목록 (e2e)', () => {
     }
   }
 
+  async function purchaseOrder(
+    plantId: bigint, supplierId: bigint, statusCode: string,
+    lines: { key: string; ordered: number; received?: number; cancelled?: boolean; uomId?: bigint }[],
+  ): Promise<void> {
+    const order = await prisma.purchase_order.create({
+      data: {
+        purchase_order_no: code(`PO${++seq}`), supplier_id: supplierId, business_unit_id: fx.ids.unit, plant_id: plantId,
+        order_date: new Date('2026-12-01T00:00:00.000Z'), status_code: statusCode,
+      },
+    });
+    await prisma.purchase_order_line.createMany({
+      data: lines.map((line, index) => ({
+        purchase_order_id: order.purchase_order_id, line_no: index + 1, item_id: item[line.key], uom_id: line.uomId ?? fx.ids.uom,
+        ordered_qty: line.ordered, received_qty: line.received ?? 0, cancelled_at: line.cancelled ? new Date() : null,
+      })),
+    });
+  }
+
   const list = async (query: string): Promise<Listing> =>
     (await request(app.getHttpServer()).get(`/api/inventory/material-stocks?${query}`).set('Cookie', fx.cookie).expect(200)).body as Listing;
   const codes = (listing: Listing): string[] => listing.items.map((row) => row.itemCode);
@@ -152,11 +184,23 @@ describe('자재별 재고 목록 (e2e)', () => {
     }
   });
 
-  it('창고를 주면 수량은 그 창고 것만이고, 그 창고에 잔액 행이 없는 BOM 밖 자재는 빠진다', async () => {
-    expect(rowOf(await list(`plantId=${plantA}&warehouseId=${prod.warehouseId}`), 'X')).toMatchObject({ onHandQty: 7, availableQty: 7, inTransitQty: 3 });
+  it('창고를 주면 수량은 그 창고 것만이고, 그 창고에 잔액 행이 없는 BOM 밖 자재는 빠진다 — 입고 예정은 공장 전체다', async () => {
+    expect(rowOf(await list(`plantId=${plantA}&warehouseId=${prod.warehouseId}`), 'X')).toMatchObject({
+      onHandQty: 7, availableQty: 7, inTransitQty: 3, openPurchaseQty: 60,
+    });
     const material = await list(`plantId=${plantA}&warehouseId=${mat.warehouseId}`);
     expect(codes(material)).toEqual(['KG', 'X', 'Y'].map(code));
     expect(rowOf(material, 'X')).toMatchObject({ onHandQty: 16, availableQty: 10, blockedQty: 6, inTransitQty: 0 });
+  });
+
+  it('입고 예정은 남은 발주 라인의 남은 수량 합이다 — 다 받은 라인 · 취소 라인 · 끝난 발주 · 다른 공장 발주는 뺀다', async () => {
+    const listing = await list(`plantId=${plantA}`);
+
+    expect(rowOf(listing, 'X').openPurchaseQty).toBe(60);
+    expect(rowOf(listing, 'W').openPurchaseQty).toBe(0);
+    // 발주 5,000 GR → 재고 단위 5 KG. BOX 는 재고 단위로 바꿀 수 없어 셀 수 없다.
+    expect(rowOf(listing, 'KG').openPurchaseQty).toBe(5);
+    expect(rowOf(listing, 'Y').openPurchaseQty).toBeNull();
   });
 
   it('보유가 0 이어도 이동 중이 있으면 재고 없음이 아니다', async () => {
@@ -172,5 +216,11 @@ describe('자재별 재고 목록 (e2e)', () => {
     const searched = await list(`plantId=${plantA}&q=spec-77`);
     expect(codes(searched)).toEqual([code('SF')]);
     expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1 });
+  });
+
+  it('수량으로 정렬하면 큰 것부터이고, 값을 셀 수 없는 줄은 방향과 상관없이 맨 뒤다', async () => {
+    expect(codes(await list(`plantId=${plantA}&sort=onHandQty`))[0]).toBe(code('X'));
+    expect(codes(await list(`plantId=${plantA}&sort=openPurchaseQty,asc`))).toEqual(['SF', 'W', 'KG', 'X', 'Y'].map(code));
+    expect(codes(await list(`plantId=${plantA}&sort=openPurchaseQty,desc`))).toEqual(['X', 'KG', 'SF', 'W', 'Y'].map(code));
   });
 });

@@ -3,18 +3,23 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PageMeta, pageRequest } from '../../common/pagination';
+import { loadStockUomTable, toStockUom } from '../../core/bom';
+import { CLOSED_ORDER_STATUSES, openLineWhere } from '../../logistics/purchase-order/purchase-order-receipt';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { itemStockQuery } from '../balance/balance-query';
-import { MaterialStockStatus, MaterialStockView, byCode, matchesText, statusOf } from './material-stock-list';
+import { MaterialStockStatus, MaterialStockView, matchesText, sorterOf, statusOf } from './material-stock-list';
 
 /** 화면 「자재 재고 관리」(W-01-07)의 자재 범위와 같다. */
 const MATERIAL_ITEM_TYPES = ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'SEMI_FINISHED'];
+const ZERO = new Prisma.Decimal(0);
 
 export interface MaterialStockQuery {
   plantId: number;
   warehouseId?: number;
   q?: string;
   status?: MaterialStockStatus;
+  sort?: string;
   page?: number;
   size?: number;
 }
@@ -57,7 +62,7 @@ export class MaterialStockService {
 
   async list(query: MaterialStockQuery): Promise<MaterialStockResponse> {
     const plantId = BigInt(query.plantId);
-    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { plant_id: true } });
+    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     if (plant === null) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
         { scope: 'field', field: 'plantId', code: ERROR_CODE.INVALID, message: '없는 공장입니다.' },
@@ -66,11 +71,14 @@ export class MaterialStockService {
     const stockQuery = itemStockQuery({ plantId, warehouseId: query.warehouseId });
     const stockRows = await this.prisma.$queryRawUnsafe<StockRow[]>(stockQuery.sql, ...stockQuery.params);
     const stock = new Map(stockRows.map((row) => [row.item_id, row]));
-    const items = await this.materials(plantId, [...stock.keys()]);
+    const [items, openPurchase] = await Promise.all([
+      this.materials(plantId, [...stock.keys()]),
+      this.openPurchase(plantId, localDate(new Date(), plant.timezone_code)),
+    ]);
 
-    const searched = items.map((item) => view(item, stock.get(item.item_id))).filter((row) => matchesText(row, query.q));
+    const searched = items.map((item) => view(item, stock.get(item.item_id), openPurchase.get(item.item_id))).filter((row) => matchesText(row, query.q));
     const count = (status: MaterialStockStatus): number => searched.filter((row) => row.status === status).length;
-    const listed = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(byCode);
+    const listed = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort));
     const page = pageRequest(query);
     return {
       items: listed.slice(page.skip, page.skip + page.take),
@@ -93,9 +101,28 @@ export class MaterialStockService {
                                  JOIN planning.bom_component c ON c.bom_id = b.bom_id
                                 WHERE b.plant_id = ${plantId} AND b.is_default))`;
   }
+
+  /**
+   * 품목별 입고 예정 — 발주 라인 목록의 「남은 라인」과 같은 조건이라 화면 상세(그 목록)의 합과 어긋나지 않는다.
+   * 발주 단위를 재고 단위로 바꿀 수 없는 라인이 하나라도 있으면 그 품목은 `null` 이다 — kg 과 EA 를 더한 숫자는 뜻이 없다.
+   */
+  private async openPurchase(plantId: bigint, today: string): Promise<Map<bigint, Prisma.Decimal | null>> {
+    const lines = await this.prisma.purchase_order_line.findMany({
+      where: { ...openLineWhere(this.prisma), purchase_order: { is: { plant_id: plantId, status_code: { notIn: CLOSED_ORDER_STATUSES } } } },
+      select: { item_id: true, uom_id: true, ordered_qty: true, received_qty: true },
+    });
+    const table = await loadStockUomTable(this.prisma, lines.map((line) => line.item_id), today);
+    const open = new Map<bigint, Prisma.Decimal | null>();
+    for (const line of lines) {
+      const before = open.get(line.item_id);
+      const qty = toStockUom(table, line.item_id, line.uom_id, line.ordered_qty.minus(line.received_qty)).stockQty;
+      open.set(line.item_id, before === null || qty === null ? null : (before ?? ZERO).plus(qty));
+    }
+    return open;
+  }
 }
 
-function view(item: ItemRow, stock: StockRow | undefined): MaterialStockView {
+function view(item: ItemRow, stock: StockRow | undefined, openPurchase: Prisma.Decimal | null | undefined): MaterialStockView {
   const row = {
     itemId: Number(item.item_id),
     itemCode: item.item_code,
@@ -110,7 +137,7 @@ function view(item: ItemRow, stock: StockRow | undefined): MaterialStockView {
     pickedQty: Number(stock?.picked_qty ?? 0),
     blockedQty: Number(stock?.blocked_qty ?? 0),
     inTransitQty: Number(stock?.in_transit_qty ?? 0),
-    openPurchaseQty: null,
+    openPurchaseQty: openPurchase === undefined ? 0 : (openPurchase?.toNumber() ?? null),
     lastTransactionAt: stock?.last_transaction_at?.toISOString() ?? null,
     unitRequiredQty: null,
     requiredQty: null,

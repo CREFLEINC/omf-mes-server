@@ -36,7 +36,37 @@ export function statusOf(row: Pick<MaterialStockView, 'onHandQty' | 'inTransitQt
   return row.shortageQty !== null && row.shortageQty > 0 ? 'SHORT' : 'ENOUGH';
 }
 
-export const byCode = (a: MaterialStockView, b: MaterialStockView): number => a.itemCode.localeCompare(b.itemCode) || a.itemId - b.itemId;
+const SORT_KEYS = {
+  itemCode: (row: MaterialStockView) => row.itemCode,
+  onHandQty: (row: MaterialStockView) => row.onHandQty,
+  availableQty: (row: MaterialStockView) => row.availableQty,
+  openPurchaseQty: (row: MaterialStockView) => row.openPurchaseQty,
+  lastTransactionAt: (row: MaterialStockView) => row.lastTransactionAt,
+} as const;
+
+type SortField = keyof typeof SORT_KEYS;
+
+const byCode = (a: MaterialStockView, b: MaterialStockView): number => a.itemCode.localeCompare(b.itemCode) || a.itemId - b.itemId;
+
+/**
+ * `sort` 는 계약 enum 이 걸러 온다. 열만 오면 품목코드는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저)이다.
+ * 값이 없는 줄은 방향과 상관없이 뒤다 — 「입고 예정을 셀 수 없음」이 0 보다 앞에 서면 가장 많이 오는 자재처럼 보인다.
+ */
+export function sorterOf(sort: string | undefined): (a: MaterialStockView, b: MaterialStockView) => number {
+  if (sort === undefined) return byCode;
+  const [name, direction] = sort.split(',');
+  const field = name as SortField;
+  const key = SORT_KEYS[field];
+  const descending = direction === undefined ? field !== 'itemCode' : direction === 'desc';
+  return (a, b) => {
+    const left = key(a);
+    const right = key(b);
+    if (left === null || right === null) return left === right ? byCode(a, b) : left === null ? 1 : -1;
+    // ISO 시각 글자는 글자 순서가 곧 시간 순서다.
+    const compared = typeof left === 'number' ? left - (right as number) : left.localeCompare(right as string);
+    return (descending ? -compared : compared) || byCode(a, b);
+  };
+}
 
 export function matchesText(row: MaterialStockView, q: string | undefined): boolean {
   const needle = q?.trim().toLowerCase() ?? '';
