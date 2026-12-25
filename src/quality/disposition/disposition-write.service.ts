@@ -137,10 +137,6 @@ export class DispositionWriteService {
       if (target.returned && body.dispositionTypeCode === 'REWORK') {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, RETURNED_DEFECT_DISPOSITIONS));
       }
-      // 보낸 공장으로 돌려보내는 반송은 공급사 교환이 아니다 — 공장간 교환 · 재작업은 따로 연다.
-      if (body.returnPlanCode != null && target.transferArrival && !target.returned) {
-        throw one(field('returnPlanCode', ERROR_CODE.INVALID, '공장간 반송에는 반품 구분을 적지 않습니다.'));
-      }
       if (target.returned && body.dispositionTypeCode === 'RETURN' && !target.fromSupplier) {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '공급사에서 받은 자재가 아니라 반품할 수 없습니다.'));
       }
