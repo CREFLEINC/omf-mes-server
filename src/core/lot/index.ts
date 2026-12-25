@@ -37,6 +37,7 @@ export * from './material-lot-divide';
 export * from './lot-split';
 export * from './lot-merge';
 export * from './lot-exchange';
+export * from './oqc-exchange-qty';
 export * from './lot-plant';
 export * from './inbound-lot-register';
 export * from './trace-graph';

@@ -1,12 +1,14 @@
 import { Prisma } from '@prisma/client';
 
+import { terminalPrintsLabels } from '../../app/document-issue/document-issue-terminal-permission';
 import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 
 /** 불량을 빼고 채울 수 없는 이유(계약 `LotOqcLookup.removalBlockedCode`). */
-export type LotOqcRemovalBlockedCode = 'SERIAL_LOT' | 'NOT_IN_STOCK' | 'IN_TRANSIT';
+export type LotOqcRemovalBlockedCode = 'SERIAL_LOT' | 'LABEL_NOT_ALLOWED' | 'NOT_IN_STOCK' | 'IN_TRANSIT';
 
 export const LOT_OQC_REMOVAL_BLOCKED_MESSAGE: Readonly<Record<LotOqcRemovalBlockedCode, string>> = {
   SERIAL_LOT: '시리얼 관리 품목은 LOT 에서 불량만 뺄 수 없습니다.',
+  LABEL_NOT_ALLOWED: '이 단말은 LOT 라벨을 뽑을 수 없어 불량을 뺄 수 없습니다. 관리자에게 단말의 라벨 출력 설정을 요청하세요.',
   NOT_IN_STOCK: '아직 재고로 잡히지 않은 LOT 이라 불량을 뺄 수 없습니다. 제품 입고를 먼저 하세요.',
   IN_TRANSIT: '창고로 이동 중인 LOT 입니다. 도착을 확정한 뒤 불량을 빼세요.',
 };
@@ -43,12 +45,14 @@ export const locationView = (row: LotOqcLocation): LotOqcLocationView => ({
  * 재공창고가 없는 공장의 입고 전 LOT 은 재고 행이 없어 뺄 자리가 없다.
  */
 export async function lotOqcRemovalFacts(
-  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
-  plantId: bigint,
+  db: Pick<Prisma.TransactionClient, '$queryRaw' | 'terminal_process'>,
+  { plantId, terminalId }: { plantId: bigint; terminalId: bigint },
   lot: { lot_id: bigint; item: { serial_control_type_code: string } },
   withDefect: boolean,
 ): Promise<{ blocked: LotOqcRemovalBlockedCode | null; locations: LotOqcLocation[] }> {
   if (lot.item.serial_control_type_code !== 'NONE') return { blocked: 'SERIAL_LOT', locations: [] };
+  // 불량 LOT 라벨과 수량이 바뀐 라벨을 그 자리에서 다시 붙여야 한다.
+  if (!(await terminalPrintsLabels(db, terminalId))) return { blocked: 'LABEL_NOT_ALLOWED', locations: [] };
   const locations = await db.$queryRaw<LotOqcLocation[]>`
     SELECT l.location_id AS "locationId", l.location_code AS "locationCode", l.alias_name AS "locationAliasName",
            l.system_role_code AS "systemRoleCode", w.warehouse_id AS "warehouseId", w.warehouse_code AS "warehouseCode",

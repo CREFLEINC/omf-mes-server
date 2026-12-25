@@ -69,6 +69,7 @@ import { LotOqcQueryService } from './inspection/lot-oqc-query.service';
 import { LotOqcCancelService } from './inspection/lot-oqc-cancel.service';
 import { LotOqcAccountActor } from './inspection/lot-oqc-account-actor';
 import { LotOqcRefillQueryService } from './inspection/lot-oqc-refill-query.service';
+import { DocumentIssueWriteService } from '../app/document-issue/document-issue-write.service';
 import { LotOqcWriteService } from './inspection/lot-oqc-write.service';
 import { OqcLotResultService } from './inspection/oqc-lot-result.service';
 import { InspectionMeasurementService } from './inspection/inspection-measurement.service';
@@ -164,6 +165,7 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     LotOqcAccountActor,
     LotOqcRefillQueryService,
     LotOqcWriteService,
+    DocumentIssueWriteService, // 불량을 뺀 LOT 들의 라벨 발행 기록 — 판정 트랜잭션 안에서 쓴다(의존이 없다).
     LotOqcCancelService,
     InspectionResultQueryService,
     InspectionResultWriteService,

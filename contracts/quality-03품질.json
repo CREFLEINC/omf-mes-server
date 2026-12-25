@@ -13136,7 +13136,8 @@
      "lotStatusCode",
      "nonconformanceNo",
      "defectLot",
-     "refills"
+     "refills",
+     "labels"
     ]
    },
    "LotOqcCancelResult": {
@@ -13833,6 +13834,15 @@
       "type": "string",
       "example": "P00000120261216000012"
      },
+     "producedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-15T03:00:00Z",
+      "description": "생산 일시 — 가져올 LOT 의 producedAt 과 같은 값이다. 새 불량 LOT 은 원래 LOT 의 것. 없으면 null"
+     },
      "qty": {
       "type": "number",
       "example": 498,
@@ -13851,6 +13861,7 @@
     "required": [
      "lotId",
      "lotNo",
+     "producedAt",
      "qty",
      "documentIssueLogId",
      "issueSeq"

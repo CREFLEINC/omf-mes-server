@@ -31,7 +31,7 @@ describe('품질 상태로 갈린 재공 LOT 의 OQC 수량 (e2e)', () => {
     fx = new FinalCloseFixture(app, prisma, 'OQCSPL', ['P-04-11', 'W-04-03']);
     await fx.setup();
     place = await ensureInProcessWarehouse(prisma, fx.wip);
-    pop = await fx.pop('OQC', {});
+    pop = await fx.pop('OQC', { can_print_label: true });
     await ensureSystemProcess(prisma, fx.wip.ids.plant, 'OQC');
     await prisma.worker.updateMany({ where: { worker_no: fx.wip.workerNo }, data: { app_user_id: fx.wip.ids.userId } });
     const itemX = fx.wip.ids.itemX;

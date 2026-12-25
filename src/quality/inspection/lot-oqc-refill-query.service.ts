@@ -31,7 +31,7 @@ export class LotOqcRefillQueryService {
     const { plantId } = terminal;
     const state = await lotOqcState(this.prisma, plantId, { lot_id: BigInt(query.lotId) }, now);
     if (state === null) throw new NotFoundException('이 공장의 LOT 이 아닙니다.');
-    const removal = await lotOqcRemovalFacts(this.prisma, plantId, state.lot, state.withDefect);
+    const removal = await lotOqcRemovalFacts(this.prisma, terminal, state.lot, state.withDefect);
     if (removal.blocked !== null) throw new ConflictException('user', LOT_OQC_REMOVAL_BLOCKED_MESSAGE[removal.blocked], { code: removal.blocked });
     const target = { plantId, lotId: state.lot.lot_id, itemId: state.lot.item_id, location: chosenLocation(removal.locations, query.removalLocationId) };
     const scanned = query.lotNo?.trim();

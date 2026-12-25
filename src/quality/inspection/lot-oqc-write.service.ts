@@ -8,6 +8,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
+import { DocumentIssueWriteService } from '../../app/document-issue/document-issue-write.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DefectRecordWriteService, InspectionDefectInput } from '../defect/defect-record-write.service';
 import { InspectionConfirmService } from './inspection-confirm.service';
@@ -20,6 +21,7 @@ import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './i
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
 import { LotOqcFindings, openLotOqcNonconformanceWithin, prepareLotOqcFindings, writeLotOqcDefectsWithin } from './lot-oqc-rejection';
+import { LotOqcLabelView, issueLotOqcLabelsWithin } from './lot-oqc-labels';
 import { LotOqcRefillView, lotOqcRefillInputs, refillViews } from './lot-oqc-refill';
 import { LotOqcDefectLotView, LotOqcRemovalBody, lotOqcRemovalWithin, lotOqcRemovedQty, removeLotOqcDefectsWithin } from './lot-oqc-removal';
 import { closeForRetestWithin } from './lot-oqc-retest';
@@ -51,6 +53,7 @@ export interface LotOqcInspectionView {
   /** 뺀 수량으로 만든 불량 LOT — 빼지 않았으면 null. */
   defectLot: LotOqcDefectLotView | null;
   refills: LotOqcRefillView[];
+  labels: LotOqcLabelView[];
 }
 
 /**
@@ -81,6 +84,7 @@ export class LotOqcWriteService {
     private readonly states: DocumentStateService,
     private readonly lots: LotQualityStatusService,
     private readonly posting: InventoryPostingService,
+    private readonly issues: DocumentIssueWriteService,
   ) {}
 
   async create(body: LotOqcInspectionCreate, context: IdempotencyContext, actor: LotOqcActor): Promise<LotOqcInspectionView> {
@@ -127,7 +131,7 @@ export class LotOqcWriteService {
     const now = new Date();
     const qty = stocks.reduce((sum, row) => sum.plus(row.qty), preReceiptQty);
     const removal = made.removedQty === null ? null
-      : await lotOqcRemovalWithin(tx, body, made.removedQty, { plantId: actor.plantId, lot, withDefect, inspectedQty: qty });
+      : await lotOqcRemovalWithin(tx, body, made.removedQty, { plantId: actor.plantId, terminalId: (actor.terminal as TerminalWorkerAuditActor).terminalId, lot, withDefect, inspectedQty: qty });
     const removed = removal?.qty ?? 0;
     const { requestId, previous, round } = await openRequestWithin(tx, lot, { inspection_plan_version_id: planVersionId, target_qty: qty }, made.requestNo, now);
     const result = await tx.inspection_result.create({
@@ -170,11 +174,18 @@ export class LotOqcWriteService {
     if (actor.terminal !== undefined) {
       await recordTerminalWorkerAudit(tx, { actor: actor.terminal, targetTypeCode: 'INSPECTION_RESULT', targetId: resultId, eventTypeCode: 'CREATED' });
     }
+    const refills = refillViews(removal?.refills ?? []);
+    // 전부 채운 판정 LOT 은 수량이 그대로라 라벨도 그대로다.
+    const shrunk = removal !== null && removal.refills.reduce((sum, row) => sum.plus(row.qty), new Prisma.Decimal(0)).lt(removal.qty);
+    const labels = defectLot === null ? [] : await issueLotOqcLabelsWithin(tx, this.issues, [
+      { lotId: BigInt(defectLot.lotId), lotNo: defectLot.lotNo },
+      ...refills.map((row) => ({ lotId: BigInt(row.sourceLotId), lotNo: row.sourceLotNo })), ...(shrunk ? [{ lotId, lotNo: lot.lot_no }] : []),
+    ], actor.terminal as TerminalWorkerAuditActor);
     const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
       overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo: opened === null ? null : reserved, defectLot,
-      refills: refillViews(removal?.refills ?? []),
+      refills, labels,
     };
   }
 
