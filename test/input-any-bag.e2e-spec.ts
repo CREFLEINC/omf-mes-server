@@ -60,7 +60,7 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
   it('작업 시작 한 개분 — 출고·넘겨받음·생산 창고 투입 스캔으로 자재 부족이 풀린다', async () => {
     const [from, to, direct] = [await workOrder(), await workOrder(), await workOrder()];
     const shortage = async (id: bigint) => (await fx.http().get(`/api/production/work-orders/${id}/result-check`)
-      .query({ goodQty: 1 }).set('Cookie', fx.cookie).expect(200)).body.materialShortage;
+      .query({ goodQty: 1, purpose: 'START' }).set('Cookie', fx.cookie).expect(200)).body.materialShortage;
     expect(await shortage(from)).toBeNull();
     const where = { process_id: fx.wip.ids.p10 };
     await prisma.process.update({ where, data: { material_ready_required: true } });
@@ -68,15 +68,15 @@ describe('POP 투입 — 봉지를 지정하지 않는다 (e2e)', () => {
       const missing = { items: [{ itemId: Number(fx.wip.ids.itemA), requiredQty: 1, heldQty: 0, shortageQty: 1 }] };
       expect(await shortage(from)).toMatchObject(missing);
       const lot = await fx.issuedLot(from, 10, AT(0));
-      expect(await shortage(from)).toEqual({ items: [] });
+      expect(await shortage(from)).toEqual({ basis: 'HELD', items: [] });
       expect(await shortage(to)).toMatchObject(missing);
       await fx.http().post(`/api/production/work-orders/${from}/close-adjustments`).set('Cookie', fx.cookie)
         .set('Idempotency-Key', randomUUID()).send({ kind: 'TRANSFER', lotId: Number(lot.lotId), qty: 10, toWorkOrderId: Number(to) }).expect(201);
-      expect(await shortage(to)).toEqual({ items: [] });
+      expect(await shortage(to)).toEqual({ basis: 'HELD', items: [] });
       expect(await shortage(from)).toMatchObject(missing);
       expect(await shortage(direct)).toMatchObject(missing);
       await scan(direct, await stocked(10), 10).expect(201);
-      expect(await shortage(direct)).toEqual({ items: [] });
+      expect(await shortage(direct)).toEqual({ basis: 'HELD', items: [] });
     } finally {
       await prisma.process.update({ where, data: { material_ready_required: false } });
     }

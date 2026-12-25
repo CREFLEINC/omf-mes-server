@@ -3,9 +3,12 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
+import { reconcileRows } from '../../core/lot';
+import { remainingQty } from './close-adjustment/close-adjustment-rules';
+import { converter } from './final-close-sources';
 import { closeTolerancePct } from './close-tolerance';
 import { CompletionJudgment, judgeCompletion } from './completion';
-import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
+import { FinalCloseFacts, loadFinalCloseFacts, reconcileLots } from './final-close-load';
 import { isTrackingWorkOrder } from './tracking-work-order';
 import { WipReconcileOf, wipReconcileOf } from './wip-reconcile-load';
 import { ACTIVE_RESULT_WHERE, CANCELLED_RESULT_MESSAGE, isCancelledResult } from './work-order-progress';
@@ -16,7 +19,7 @@ export interface ResultCheck {
   projectedGoodQty: number;
   overQty: number;
   completionJudgmentCode: CompletionJudgment;
-  materialShortage: { items: MaterialShortageItem[] } | null;
+  materialShortage: { basis: 'INPUT_SCAN' | 'HELD'; items: MaterialShortageItem[] } | null;
   wipReconcile: ResultCheckWip | null;
 }
 
@@ -76,10 +79,29 @@ export async function checkResult(db: Db, workOrderId: bigint, quantities: { goo
   };
 }
 
+/** 같은 품목의 다른 LOT 에 초과 스캔을 돌리지 않도록 LOT 별로 먼저 제한한다. */
+function inputScanRows(facts: FinalCloseFacts) {
+  const convert = converter(facts.table);
+  const scanned = new Map<bigint, Prisma.Decimal>();
+  const zero = new Prisma.Decimal(0);
+  for (const input of facts.inputs) {
+    const qty = convert(input.itemId, input.qty, input.uomId, input.lotUomId);
+    if (qty !== null) scanned.set(input.lotId, (scanned.get(input.lotId) ?? zero).plus(qty));
+  }
+  const lots = reconcileLots(facts.issuedLots, ({ lotId, tally }) => {
+    const remaining = remainingQty(tally);
+    if (tally.confirmed && !tally.scanned) return remaining;
+    return Prisma.Decimal.min(remaining, scanned.get(lotId) ?? zero);
+  });
+  return reconcileRows(new Map(facts.reconcile.rows.map((row) => [row.itemId, row.expectedQty])), lots);
+}
+
 /** 부족 품목 — 단위는 최종 마감 미리보기와 같은 순서(출고 LOT 단위 → 재고 단위 → 기본 단위)로 고른다. */
-async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START') {
-  let rows = facts.reconcile.rows.filter((row) => row.judgement === 'SHORTAGE' && row.expectedQty !== null && row.diffQty !== null);
-  if (!rows.length) return { items: [] };
+async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START'): Promise<NonNullable<ResultCheck['materialShortage']>> {
+  const basis = facts.inputScan && purpose !== 'START' ? 'INPUT_SCAN' : 'HELD';
+  const source = basis === 'INPUT_SCAN' ? inputScanRows(facts) : facts.reconcile.rows;
+  let rows = source.filter((row) => row.judgement === 'SHORTAGE' && row.expectedQty !== null && row.diffQty !== null);
+  if (!rows.length) return { basis, items: [] };
   // 작업 시작 때는 출고 전이라도 같은 공장 재공에서 바로 투입할 반제품이 있으면 부족으로 싣지 않는다(사용자 결정 2026-12-24).
   if (purpose === 'START' && facts.plantId !== null) {
     const stocked = await db.item.findMany({
@@ -94,7 +116,7 @@ async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START
     });
     const stockedIds = new Set(stocked.map((item) => item.item_id));
     rows = rows.filter((row) => !stockedIds.has(row.itemId));
-    if (!rows.length) return { items: [] };
+    if (!rows.length) return { basis, items: [] };
   }
   const items = new Map((await db.item.findMany({
     where: { item_id: { in: rows.map((row) => row.itemId) } },
@@ -105,7 +127,7 @@ async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START
   const uomIds = rows.map((row) => uomOf(row.itemId)).filter((uom): uom is bigint => uom !== null);
   const uomCodes = new Map((await db.uom.findMany({ where: { uom_id: { in: uomIds } }, select: { uom_id: true, uom_code: true } }))
     .map((uom) => [uom.uom_id, uom.uom_code]));
-  return { items: rows.map((row) => {
+  return { basis, items: rows.map((row) => {
     const item = items.get(row.itemId);
     const uomId = uomOf(row.itemId);
     return {
