@@ -7,6 +7,7 @@ import { CLOSED_ORDER_STATUSES, openLineWhere } from '../../logistics/purchase-o
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { itemStockQuery } from '../balance/balance-query';
+import { unpickedRequestQty } from '../balance/unpicked-request';
 import { MaterialItemRow, materialItemsQuery } from './material-items-query';
 import { MaterialNeed, NO_REQUIREMENT, Requirement, materialNeeds, requirementOf } from './material-need';
 import { MaterialStockListing, MaterialStockResponse, MaterialStockView, listed, statusOf } from './material-stock-list';
@@ -39,8 +40,9 @@ interface StockRow {
 export class MaterialStockService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: MaterialStockQuery): Promise<MaterialStockResponse> {
-    const plantId = BigInt(query.plantId);
+  /** `terminalPlantId` — 단말은 보낸 공장과 상관없이 단말 공장의 재고만 본다(재고 잔액과 같음 · 사용자 결정 2026-12-22). */
+  async list(query: MaterialStockQuery, terminalPlantId?: bigint): Promise<MaterialStockResponse> {
+    const plantId = terminalPlantId ?? BigInt(query.plantId);
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     if (plant === null) throw invalid('plantId', '없는 공장입니다.');
     const today = localDate(new Date(), plant.timezone_code);
@@ -48,16 +50,17 @@ export class MaterialStockService {
     const stockRows = await this.prisma.$queryRawUnsafe<StockRow[]>(stockQuery.sql, ...stockQuery.params);
     const stock = new Map(stockRows.map((row) => [row.item_id, row]));
     const needs = query.finishedItemId === undefined ? null : await this.needs(plantId, query.finishedItemId, query.productionQty ?? 1, today);
-    const [items, openPurchase] = await Promise.all([
+    const [items, openPurchase, unpicked] = await Promise.all([
       this.items(plantId, query.warehouseId, needs),
       this.openPurchase(plantId, today),
+      unpickedRequestQty(this.prisma, { plantId, warehouseId: query.warehouseId }),
     ]);
 
     const available = (itemId: bigint): Prisma.Decimal => stock.get(itemId)?.available_qty ?? ZERO;
     const requirement = (need: MaterialNeed | undefined, itemId: bigint): Requirement =>
       need === undefined ? NO_REQUIREMENT : requirementOf(need, available(itemId), need.regrindItemId === null ? null : available(need.regrindItemId));
     const rows = items.map((item) =>
-      view(item, stock.get(item.item_id), openPurchase.get(item.item_id), requirement(needs?.get(item.item_id), item.item_id)),
+      view(item, stock.get(item.item_id), openPurchase.get(item.item_id), unpicked.get(item.item_id), requirement(needs?.get(item.item_id), item.item_id)),
     );
     return listed(rows, query, needs !== null);
   }
@@ -103,6 +106,7 @@ function view(
   item: MaterialItemRow,
   stock: StockRow | undefined,
   openPurchase: Prisma.Decimal | null | undefined,
+  unpicked: Prisma.Decimal | undefined,
   requirement: Requirement,
 ): MaterialStockView {
   const row = {
@@ -120,6 +124,7 @@ function view(
     blockedQty: Number(stock?.blocked_qty ?? 0),
     inTransitQty: Number(stock?.in_transit_qty ?? 0),
     openPurchaseQty: openPurchase === undefined ? 0 : (openPurchase?.toNumber() ?? null),
+    unpickedRequestQty: unpicked?.toNumber() ?? 0,
     lastTransactionAt: stock?.last_transaction_at?.toISOString() ?? null,
     ...requirement,
   };

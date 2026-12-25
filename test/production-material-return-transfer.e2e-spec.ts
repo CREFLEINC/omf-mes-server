@@ -134,6 +134,11 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect((await fx.returnLines(exact.body.materialReturnId)).map((line) => [line.work_order_id, Number(line.return_qty), line.attribution_code])).toEqual([
       [a.workOrderId, 60, 'AUTO_LATEST_ISSUE'],
     ]);
+    expect((await fx.lookup(lot.lotNo).expect(200)).body.fieldReturnPendingQty).toBe(10);
+    for (const [wo, pending] of [[a, 10], [b, 0]] as const) {
+      const response = await fx.as(fx.http().get(`${RETURNS}/work-orders/${wo.workOrderId}/lots`), fx.pop).expect(200);
+      expect(response.body.items).toContainEqual(expect.objectContaining({ lotId: Number(lot.lotId), fieldReturnPendingQty: pending }));
+    }
     // 현장 반납이 10 남았다 — 25 를 받으면 10 은 보낸 W/O, 넘는 15 는 받은 W/O 부터(받은 W/O 몫 20 안).
     const over = await fx.receive([{ lotId: lot.lotId, returnQty: 25 }]).expect(201);
     expect((await fx.returnLines(over.body.materialReturnId)).map((line) => [line.work_order_id, Number(line.return_qty)])).toEqual([
