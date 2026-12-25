@@ -4071,6 +4071,17 @@
     "description": "라벨 없는 자재를 고르는 보조 길(FR-014). 반납 가능 양 > 0 인 LOT 이 하나라도 있는 W/O(그 W/O 가 그 LOT 을 지금 가짐) 를 최근 출고 순으로 낸다. 반납 가능 양은 §3 LOT 목록과 같다 — LOT 상한(가진 양 − 그 W/O 귀속 반납 − 그 W/O 가 그 LOT 에서 폐기·퍼지한 양)을 품목 여지(출고 − 실적 기대 사용량)로 자른 값이라, 실적으로 다 쓴 W/O 는 나오지 않는다(#489). 일부 넘긴 LOT 은 보낸 W/O 와 받은 W/O 가 각자 남은 몫을 가진다 — 다 넘기면 보낸 W/O 에서 빠지고, 받은 W/O 는 넘김 시각을 출고 시각으로 쓴다(#489). 최종 마감 W/O 도 finalized=true 로 보인다. 단말은 단말 공장, 계정은 plantId(없으면 모든 공장). 근거: 피처 019 반납 입고 · omf-all-around#367 · P-01-03 · M-01-15",
     "parameters": [
      {
+      "name": "scope",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "fieldReturn"
+       ]
+      },
+      "description": "생산 POP 반납 미입고 LOT 만 — 창고 POP 반납 입고 기본 목록 · 사용자 결정 2026-12-25 · #1866. 생략하면 반납 가능 > 0 인 LOT 모두"
+     },
+     {
       "name": "q",
       "in": "query",
       "schema": {
@@ -4177,6 +4188,17 @@
     "summary": "반납 입고 W/O 로 찾기 — 그 W/O 의 자재 LOT",
     "description": "그 W/O 가 가장 최근 W/O 출고인 자재 LOT 중 반납 가능 양 > 0 인 것(FR-015). 넘겨받은 LOT 도 여기에 나오고, 일부만 넘긴 LOT 은 보낸 W/O 에도 남은 몫으로 나온다(#489) — issuedAt 은 그 W/O 가 가지게 된 시각(넘겨받았으면 넘김 시각), issueQty 는 그 W/O 가 가진 양(출고 − 보낸 양 + 받은 양), returnableQty 는 그 W/O 몫만 센 값, goodsIssueLineId 는 원래 출고 라인이다(사용자 결정 2026-12-10). 라벨 미발행(분할 LOT 이고 자재 LOT 라벨 발행 기록이 없거나 마지막 인쇄가 실패 — GET /logistics/split-material-lots 와 같은 판정)을 먼저, 그 안에서 출고 시각 순. ⭐ returnableQty · suggestedQty 는 LOT 조회와 같은 셈이다(사용자 결정 2026-12-10) — LOT 마다 따로 센 값이라 같은 품목 두 LOT 을 함께 반납하면 등록이 앞 줄부터 품목 남은 양을 나눠 쓴다. 실적으로 다 써서 받는 상한이 0 인 LOT 은 빠진다. 근거: 피처 019 반납 입고 · omf-all-around#367 · P-01-03 · M-01-15",
     "parameters": [
+     {
+      "name": "scope",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "fieldReturn"
+       ]
+      },
+      "description": "생산 POP 반납 미입고 LOT 만 — 창고 POP 반납 입고 기본 목록 · 사용자 결정 2026-12-25 · #1866. 생략하면 반납 가능 > 0 인 LOT 모두"
+     },
      {
       "name": "workOrderId",
       "in": "path",
