@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
 import { assertUpdated } from '../../../common/optimistic-lock';
 import { DocumentStateService } from '../../../core/document-state';
+import { refreshRequestDeadlines } from '../../../core/material-issue/request-deadline-refresh';
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from '../../../production/work-order/equipment-occupancy';
 import { assertMoldOccupancy } from '../../../production/work-order/mold-occupancy';
 import { recordPlansPostponed } from '../../plan-proposal/proposal-audit';
@@ -83,6 +84,7 @@ export async function postponePlans(
   if (conflict !== undefined) throw new ConflictException(null, conflict.message, { code: conflict.code });
 
   await rescheduleIssueRequests(tx, documentState, moves, actorId);
+  await refreshRequestDeadlines(tx, moves.flatMap((move) => move.workOrders.map((work) => work.row.work_order_id)), actorId ?? null);
   await recordPlansPostponed(tx, { actorId, correlationId }, reason, planId, body.workingDays, moves.map((move) => ({
     productionOrderId: move.plan.production_order.production_order_id,
     productionPlanId: Number(move.plan.production_plan_id),
