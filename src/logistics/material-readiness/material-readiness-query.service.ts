@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PageMeta, pageRequest, pagedResponse } from '../../common/pagination';
+import { workOrderDeadlines } from '../../core/material-issue/arrival-deadline';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { READINESS_STATUSES, ReadinessLine, ReadinessStatus, readinessLines } from './readiness-allocation';
@@ -48,6 +49,8 @@ export interface ReadinessWorkOrderView {
   productionDate: string;
   arrivalDueDate: string;
   dueCode: DueCode;
+  /** 2근무일 전 0시가 지난 뒤에 배포한 W/O(`arrivalDeadline`). */
+  urgent: boolean;
   itemId: number;
   itemCode: string;
   itemName: string;
@@ -91,7 +94,9 @@ export class MaterialReadinessQueryService {
     const { today, lines } = await this.linesOf(query);
     const byWorkOrder = new Map<bigint, ReadinessLine[]>();
     for (const line of lines) byWorkOrder.set(line.workOrderId, [...(byWorkOrder.get(line.workOrderId) ?? []), line]);
-    const [workOrders, names] = await Promise.all([this.workOrdersOf(lines), this.names(lines)]);
+    const [workOrders, names, deadlines] = await Promise.all([
+      this.workOrdersOf(lines), this.names(lines), workOrderDeadlines(this.prisma, BigInt(query.plantId), [...byWorkOrder.keys()], new Date()),
+    ]);
     const itemId = query.itemId === undefined ? undefined : BigInt(query.itemId);
     const views = [...workOrders.values()]
       .filter((wo) => itemId === undefined || wo.item_id === itemId || (byWorkOrder.get(wo.work_order_id) ?? []).some((l) => l.itemId === itemId))
@@ -104,6 +109,7 @@ export class MaterialReadinessQueryService {
           productionDate: first.productionDate,
           arrivalDueDate: first.arrivalDueDate,
           dueCode: dueOf(first.arrivalDueDate, today),
+          urgent: deadlines.get(wo.work_order_id)?.urgent ?? false,
           itemId: Number(wo.item_id),
           itemCode: wo.item.item_code,
           itemName: wo.item.item_name,

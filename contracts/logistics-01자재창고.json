@@ -6794,7 +6794,7 @@
      "logistics"
     ],
     "summary": "피킹 지시 목록",
-    "description": "근거: M-01-08 §3 · M-01-16(피처 021) — 목록은 M-01-08·M-01-16 이 함께 쓴다. ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 홈의 출고 요청 목록이다(omf-mes-client#2758 · 사용자 결정 2026-12-25). 단말에 창고가 있으면 그 창고의 지시서만 나온다 — warehouseId 로 같은 공장의 다른 창고를 보내면 빈 목록이다. 창고 없는 POP 은 401 이다. assignedWorkerId 는 단말도 보내지 않아도 된다",
+    "description": "근거: M-01-08 §3 · M-01-16(피처 021) — 목록은 M-01-08·M-01-16 이 함께 쓴다. ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 홈의 출고 요청 목록이다(omf-mes-client#2758 · 사용자 결정 2026-12-25). 단말에 창고가 있으면 그 창고의 지시서만 나온다 — warehouseId 로 같은 공장의 다른 창고를 보내면 빈 목록이다. 창고 없는 POP 은 401 이다. assignedWorkerId 는 단말도 보내지 않아도 된다. ⭐ 순서 — 아직 끝나지 않은 긴급 지시서(urgent)가 맨 앞이고, 그 안과 그 밖은 나중에 만든 것이 앞이다(사용자 결정 2026-12-26)",
     "parameters": [
      {
       "name": "assignedWorkerId",
@@ -29812,6 +29812,7 @@
     "x-source-table": "logistics.material_issue_request",
     "type": "object",
     "required": [
+     "urgent",
      "materialIssueRequestId",
      "issueRequestNo",
      "workOrderId",
@@ -29860,6 +29861,10 @@
       ],
       "format": "date-time",
       "example": "2026-08-06T09:12:00+09:00"
+     },
+     "urgent": {
+      "type": "boolean",
+      "description": "긴급 — 생산일 2근무일 전 0시(공장 현지)가 지난 뒤에 배포한 W/O 의 자재 요청이다. 여러 W/O 를 묶은 요청은 하나라도 긴급이면 긴급이다. 제때 배포했는데 요청이나 출고가 늦어진 것은 긴급이 아니다. 근거: 사용자 결정 2026-12-26"
      },
      "statusCode": {
       "x-source-column": "status_code",
@@ -30986,6 +30991,7 @@
     "x-source-table": "logistics.picking_order",
     "type": "object",
     "required": [
+     "urgent",
      "pickingOrderId",
      "pickingOrderNo",
      "pickingTypeCode",
@@ -31364,6 +31370,10 @@
       "format": "date-time",
       "description": "원천 출고 요청의 도착 기한. 요청에 적지 않았거나 출하 피킹이면 null. 근거: 클라이언트 요청 omf-mes-client#2727 (사용자 승인 2026-12-25)",
       "example": "2026-12-26T01:00:00Z"
+     },
+     "urgent": {
+      "type": "boolean",
+      "description": "긴급 — 생산일 2근무일 전 0시(공장 현지)가 지난 뒤에 배포한 W/O 의 자재 요청이다. 여러 W/O 를 묶은 요청은 하나라도 긴급이면 긴급이다. 제때 배포했는데 요청이나 출고가 늦어진 것은 긴급이 아니다. 근거: 사용자 결정 2026-12-26. 출하 피킹은 false"
      },
      "demandWorkOrders": {
       "type": "array",
@@ -42993,6 +43003,7 @@
    "MaterialReadinessWorkOrder": {
     "type": "object",
     "required": [
+     "urgent",
      "workOrderId",
      "workOrderNo",
      "productionDate",
@@ -43033,6 +43044,10 @@
       ],
       "description": "OVERDUE 도착 기한 지남 · TODAY 오늘 · LATER 뒤",
       "x-no-code-key": "서버가 조회할 때 셈하는 값이라 공통코드가 아니다"
+     },
+     "urgent": {
+      "type": "boolean",
+      "description": "긴급 — 생산일 2근무일 전 0시(공장 현지)가 지난 뒤에 배포한 W/O 다. 도착 기한이 지났어도 제때 배포한 W/O 는 false 다. 근거: 사용자 결정 2026-12-26"
      },
      "itemId": {
       "type": "integer",

@@ -28,6 +28,7 @@ export function materialIssueRequestView(row: Prisma.material_issue_requestGetPa
     workOrderId: id(row.work_order_id),
     destinationLocationId: row.destination_location_id === null ? null : Number(row.destination_location_id),
     requiredAt: row.required_at === null ? null : row.required_at.toISOString(),
+    urgent: row.is_urgent,
     statusCode: row.status_code,
     requestedBy: id(row.requested_by),
     reasonCode: row.reason_code,
