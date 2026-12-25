@@ -95,6 +95,8 @@ export function buildInspectionResultOrderBy(sort?: string): Prisma.inspection_r
 
 /** 확정 상태값. 전이표(`quality.inspection_result.status_code`)와 물리 CHECK 둘이 같은 문자열을 쓴다. */
 export const CONFIRMED = 'CONFIRMED';
+/** 취소한 판정(생산 창고 OQC · 사용자 결정 2026-12-25) — 행은 남고 실적 · 이력 · 회차 사슬에서 빠진다. */
+export const RESULT_CANCELLED = 'CANCELLED';
 /** `Decimal(20, 6)` — 물리 자릿수까지 정수로 옮겨 센다. 부동소수 합으로 재면 DB CHECK 와 판정이 갈린다. */
 const QTY_SCALE = 1_000_000;
 

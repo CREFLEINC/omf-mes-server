@@ -6,7 +6,7 @@ import { PagedResponse, PageRequest, pageRequest } from '../../common/pagination
 import { PrismaService } from '../../prisma/prisma.service';
 import { CalibrationExpiredFilter, CalibrationIndex } from './calibration';
 import { INSPECTION_RESULT_JOIN, InspectionResultRow, InspectionResultView, inspectionResultView } from './inspection-result-view';
-import { assertScopedOrPeriod, buildInspectionResultOrderBy, finalRoundOf } from './inspection-rules';
+import { RESULT_CANCELLED, assertScopedOrPeriod, buildInspectionResultOrderBy, finalRoundOf } from './inspection-rules';
 import { MANUAL_TARGET } from './manual-request-detail';
 
 /**
@@ -95,7 +95,7 @@ export class InspectionResultQueryService {
     // 만들 수 있어도(사슬 안에서 서로를 가리키는 두 행) 그 순환에는 뿌리가 없어 **여기서 도달
     // 불가**다 — 상한이 막던 것은 무한 루프가 아니라 «긴 재검 사슬»뿐이었다.
     while (frontier.length > 0) {
-      const children = await this.prisma.inspection_result.findMany({ where: { previous_result_id: { in: frontier } }, orderBy: { inspection_round: 'asc' }, include: INSPECTION_RESULT_JOIN });
+      const children = await this.prisma.inspection_result.findMany({ where: { previous_result_id: { in: frontier }, status_code: { not: RESULT_CANCELLED } }, orderBy: { inspection_round: 'asc' }, include: INSPECTION_RESULT_JOIN });
       if (children.length === 0) break;
       frontier = [];
       for (const child of children) {
@@ -157,7 +157,7 @@ export function buildInspectionResultWhere(
     NOT: { inspection_request: { target_type_code: MANUAL_TARGET, status_code: 'CANCELLED' } },
     ...filter('inspection_request_id', query.inspectionRequestId),
     ...(query.overallJudgmentCode === undefined ? {} : { overall_judgment_code: query.overallJudgmentCode }),
-    ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
+    status_code: query.statusCode ?? { not: RESULT_CANCELLED },
     ...inspectedAtWhere(query.inspectedFrom, query.inspectedTo),
     ...(Object.keys(requestWhere).length === 0 ? {} : { inspection_request: requestWhere }),
     ...calibrationScope,
