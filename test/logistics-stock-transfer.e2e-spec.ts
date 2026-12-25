@@ -21,6 +21,9 @@ import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
 const LOGIN_ID = 'e2e-st-probe';
 /** 403 을 재려면 «권한 없는» 계정이 하나 더 있어야 한다 — 정리 루프도 함께 고친다(출고 선례). */
 const NOPERM_ID = 'e2e-st-noperm';
+/** 관리웹 창고 배치도 · 재고 현황 권한(W-CO-08)만 가진 계정 — PDA 이동 권한(M-01-10)이 없다. */
+const WEB_ID = 'e2e-st-web';
+const WEB_ROLE = 'E2E_ST_WEB';
 const PASSWORD = 'ST-검사-비밀번호';
 const PREFIX = 'STE2E';
 const ROLE = 'E2E_ST';
@@ -62,6 +65,7 @@ describe('재고 이동 조회 (e2e)', () => {
   let prisma: PrismaService;
   let cookie: string[];
   let noPermCookie: string[];
+  let webCookie: string[];
 
   let businessUnitId: number;
   let warehouse1Id: number;
@@ -344,11 +348,13 @@ describe('재고 이동 조회 (e2e)', () => {
     );
   });
 
-  it('X-Worker-No 가 없으면 400 REQUIRED · 없는 사번이면 400 INVALID', async () => {
+  it('관리웹 계정은 X-Worker-No 없이 등록한다 · 실었는데 없는 사번이면 400 INVALID', async () => {
     const lot = await seedBalance(10);
 
-    const missing = await callCreate(draft(lot, 1), { worker: null }).expect(400);
-    expect(missing.body.errors[0]).toMatchObject({ code: 'REQUIRED', field: 'X-Worker-No' });
+    await callCreate(draft(lot, 1), { worker: null }).expect(201);
+    // 관리웹 재고 현황 화면 권한(W-CO-08)만 있어도 등록한다 — 아무 권한도 없으면 403 이다.
+    await callCreate(draft(lot, 1), { worker: null, cookies: webCookie }).expect(201);
+    await callCreate(draft(lot, 1), { worker: null, cookies: noPermCookie }).expect(403);
 
     const unknown = await callCreate(draft(lot, 1), { worker: 'NO-SUCH' }).expect(400);
     expect(unknown.body.errors[0]).toMatchObject({ code: 'INVALID', field: 'X-Worker-No' });
@@ -642,14 +648,13 @@ describe('재고 이동 조회 (e2e)', () => {
     expect(await onHand(transfer.lines[0].lotId, location2Id, 'IN_TRANSIT')).toBe(4);
   });
 
-  it(':arrive 에 X-Worker-No 가 없으면 400 REQUIRED · 없는 사번이면 400 INVALID', async () => {
+  it(':arrive 도 관리웹 계정은 X-Worker-No 없이 받는다 · 실었는데 없는 사번이면 400 INVALID', async () => {
     const transfer = await created(draft(await seedBalance(10), 4));
-
-    const missing = await callArrive(transfer, arrival(transfer, 4), { worker: null }).expect(400);
-    expect(missing.body.errors[0]).toMatchObject({ code: 'REQUIRED', field: 'X-Worker-No' });
 
     const unknown = await callArrive(transfer, arrival(transfer, 4), { worker: 'NO-SUCH' }).expect(400);
     expect(unknown.body.errors[0]).toMatchObject({ code: 'INVALID', field: 'X-Worker-No' });
+
+    await callArrive(transfer, arrival(transfer, 4), { worker: null }).expect(200);
   });
 
   it('If-Match 어긋남은 409 · 안 실으면 통과 · 같은 멱등키 재전송이 원장을 안 늘린다', async () => {
@@ -1122,11 +1127,11 @@ describe('재고 이동 조회 (e2e)', () => {
 
   function callCreate(
     body: Record<string, unknown>,
-    opts: { key?: string; worker?: string | null; ifMatch?: number } = {},
+    opts: { key?: string; worker?: string | null; ifMatch?: number; cookies?: string[] } = {},
   ): request.Test {
     const call = request(app.getHttpServer())
       .post('/api/logistics/stock-transfers')
-      .set('Cookie', cookie)
+      .set('Cookie', opts.cookies ?? cookie)
       .set('Idempotency-Key', opts.key ?? randomUUID());
     if (opts.worker !== null) call.set('X-Worker-No', opts.worker ?? WORKER_NO);
     if (opts.ifMatch !== undefined) call.set('If-Match', String(opts.ifMatch));
@@ -1500,6 +1505,13 @@ describe('재고 이동 조회 (e2e)', () => {
       data: { app_user_id: other.app_user_id, password_hash: await hashPassword(PASSWORD) },
     });
 
+    const web = await prisma.app_user.create({ data: { login_id: WEB_ID, user_name: '이동웹화면', status_code: 'EMPLOYED' } });
+    await prisma.user_credential.create({ data: { app_user_id: web.app_user_id, password_hash: await hashPassword(PASSWORD) } });
+    const webRole = await prisma.role.create({ data: { role_code: WEB_ROLE, role_name: '이동웹화면용' } });
+    await prisma.role_permission.create({ data: { role_id: webRole.role_id, permission_code: 'W-CO-08' } });
+    await prisma.user_role.create({ data: { app_user_id: web.app_user_id, role_id: webRole.role_id } });
+
+    webCookie = await login(WEB_ID);
     noPermCookie = await login(NOPERM_ID);
     cookie = await login(LOGIN_ID);
   }
@@ -1560,7 +1572,7 @@ describe('재고 이동 조회 (e2e)', () => {
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.legal_entity WHERE legal_entity_code LIKE '${PREFIX}%'`);
 
-    for (const id of [LOGIN_ID, NOPERM_ID]) {
+    for (const id of [LOGIN_ID, NOPERM_ID, WEB_ID]) {
       const target = await prisma.app_user.findUnique({ where: { login_id: id } });
       if (!target) continue;
       await prisma.idempotency_record.deleteMany({ where: { app_user_id: target.app_user_id } });
@@ -1568,7 +1580,7 @@ describe('재고 이동 조회 (e2e)', () => {
       await prisma.user_credential.deleteMany({ where: { app_user_id: target.app_user_id } });
       await prisma.app_user.delete({ where: { app_user_id: target.app_user_id } });
     }
-    await prisma.role_permission.deleteMany({ where: { role: { role_code: ROLE } } });
-    await prisma.role.deleteMany({ where: { role_code: ROLE } });
+    await prisma.role_permission.deleteMany({ where: { role: { role_code: { in: [ROLE, WEB_ROLE] } } } });
+    await prisma.role.deleteMany({ where: { role_code: { in: [ROLE, WEB_ROLE] } } });
   }
 });

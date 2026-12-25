@@ -91,6 +91,12 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /mdm/locations/{locationId}:activate': ['W-06-07'],
   'POST /mdm/locations/{locationId}:deactivate': ['W-06-07'],
   'POST /mdm/locations:rack': ['W-06-07'],
+  // 관리웹 창고 배치도 · 재고 현황(W-CO-08)이 공장간 반송을 등록한다(사용자 결정 2026-12-25 · omf-mes-client#2799).
+  // 조회 셋은 계약이 403 을 선언하지 않아 가드가 보지 않는다 — 화면 → 오퍼레이션 근거로 적는다.
+  'POST /logistics/stock-transfers': ['W-CO-08'],
+  'GET /logistics/stock-transfers': ['W-CO-08'],
+  'GET /logistics/stock-transfers/{stockTransferId}': ['W-CO-08'],
+  'GET /logistics/stock-transfers/{stockTransferId}/lines': ['W-CO-08'],
   // 같은 창고 안 위치 이동 — 창고 이동(`POST /logistics/stock-transfers`)과 같은 화면이다. 웹 화면이 생기면 더한다.
   'POST /logistics/location-moves': ['M-01-10'],
   'DELETE /mdm/locations/{locationId}': ['W-06-07'],

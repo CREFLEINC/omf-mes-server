@@ -296,6 +296,20 @@ describe('공장간 반송 (e2e)', () => {
         .toMatchObject({ returnMethodCode: 'SUPPLIER_RETURN', followUpStatusCode: 'NOT_STARTED', disposalRequested: false });
     });
 
+    it('⭐ 돌아온 불량은 판정 의뢰 목록(이 공장의 검사 건에 묶이지 않은 부적합)에 나온다', async () => {
+      const { home, nonconformanceId } = await returnedHome(1);
+
+      const listed = (await fx.session(fx.http.get('/api/quality/nonconformances')).query({
+        withoutInspectionRequestOnly: true, itemId: Number(fx.ids.item), size: 100,
+        openedFrom: new Date(Date.now() - DAY_MS).toISOString(), openedTo: new Date(Date.now() + DAY_MS).toISOString(),
+      }).expect(200)).body.items as { nonconformanceId: number }[];
+
+      // 받는 공장에서 검사해 선 원래 부적합은 검사 화면에서 처분한다 — 이 목록에 안 나온다.
+      const ids = listed.map((row) => row.nonconformanceId);
+      expect(ids).toContain(Number(home.nonconformance_id));
+      expect(ids).not.toContain(Number(nonconformanceId));
+    });
+
     it('⭐ 돌아온 불량 건에 반송 전표와 원래 건이 보이고, 반송 전표에 돌아온 불량 건이 보인다', async () => {
       const { arrival, decisionId, nonconformanceId, returnTransferId } = await returned(1);
       const lotId = BigInt(arrival.lots[0].lotId);

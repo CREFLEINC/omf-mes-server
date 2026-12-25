@@ -73,7 +73,8 @@ export class StockTransferService {
     actorOrUser: LogisticsWriteActor | number,
   ): Promise<{ detail: StockTransferDetail; versionNo: number }> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
-    await assertWorkerNoExists(this.prisma, workerNo);
+    // 관리웹(계정 세션)은 사번이 없다 — 행위자는 계정이다. 사번을 실었으면 단말과 같이 실재를 본다.
+    if (actor.appUserId === undefined || workerNo !== undefined) await assertWorkerNoExists(this.prisma, workerNo);
     const plantId = await this.assertWritable(input);
 
     for (let attempt = 0; ; attempt += 1) {
