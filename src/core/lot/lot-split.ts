@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { SPLIT_RELATION } from './lot-genealogy';
-import { splitLotNoFamily, splitMaterialLotNo } from './lot-number';
+import { splitLotNoFamily, splitMaterialLotNos } from './lot-number';
 
 type Tx = Prisma.TransactionClient;
 
@@ -49,7 +49,7 @@ export async function lockLotSplitFamilies(tx: Tx, parentLotNos: readonly string
  * LOT 분할 — 원 LOT 에서 수량 일부를 떼어 **자식 LOT** 을 만든다(omf-all-around#108 · 피처 008).
  *
  * ⭐ 자식은 원 LOT 의 «지금 상태»(품질·생애)로 태어난다 — 떼어 낸 수량은 그 순간 원 LOT 과 같은 상태였다.
- * ⭐ 번호는 `splitMaterialLotNo` — 수량 칸 = 분할 수량, 번호 칸 + `-S{n}`. 공장 안 유일(`uq_lot`)을 지킨다.
+ * ⭐ 번호는 `splitMaterialLotNos` — 수량 칸 = 분할 수량, 번호 칸 + `-S{n}`. 공장 안 유일(`uq_lot`)을 지킨다.
  * ⛔ 입하 LOT 칸은 비운다 — 채우면 입하 LOT 마감·IQC·입하 집계가 자식을 한 번 더 센다. 입하 LOT 은 부모를
  *    따라 올라가 보인다(피처 008 FR-003).
  * ⛔ 재고(원장)는 옮기지 않는다 — 위치·품질 차원을 고를 축이 여기 없다. 호출자가 원장으로 옮긴다.
@@ -80,12 +80,7 @@ export async function splitLotsWithin(tx: Tx, input: LotSplitManyInput): Promise
     where: { plant_id: parent.plant_id, lot_no: { startsWith: family.startsWith, contains: family.contains } },
     select: { lot_no: true },
   })).map((row) => row.lot_no);
-  const lotNos = input.pieces.map((piece) => {
-    const lotNo = splitMaterialLotNo(parent.lot_no, piece.qty, relatives);
-    // 다음 조각이 이 번호를 건너뛴다 — 조각마다 가족을 다시 읽던 것과 같은 차례다.
-    relatives.push(lotNo);
-    return lotNo;
-  });
+  const lotNos = splitMaterialLotNos(parent.lot_no, input.pieces.map((piece) => piece.qty), relatives);
   const children = await tx.lot.createManyAndReturn({
     data: input.pieces.map((piece, index) => ({
       lot_no: lotNos[index],

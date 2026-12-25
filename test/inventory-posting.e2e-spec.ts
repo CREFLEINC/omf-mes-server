@@ -4,8 +4,10 @@
  */
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 
-import { InventoryPostingModule, InventoryPostingService } from '../src/core/inventory-posting';
+import { ContractException } from '../src/common/errors';
+import { BalanceDimension, InventoryPostingModule, InventoryPostingService } from '../src/core/inventory-posting';
 import { PostingEndpoint, PostingInput } from '../src/core/inventory-posting/posting.types';
 import { PrismaModule } from '../src/prisma/prisma.module';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -541,6 +543,55 @@ describe('재고 posting (실 DB)', () => {
       }
       expect(await onHand(hereA)).toBe(before);
       expect(await prisma.inventory_transaction.count({ where: { transaction_no: { in: values.map((v) => v.transactionNo) } } })).toBe(0);
+    });
+  });
+
+  describe('집힘 · 소진 여럿을 한 문장으로', () => {
+    /** 두 위치에 100 씩 채우고 그 잔액 행의 차원을 준다. */
+    async function stocked(): Promise<BalanceDimension[]> {
+      await run(input({ lines: [hereA, hereB].map((to) => ({ itemId, qty: 100, uomId, to, ownershipTypeCode: 'OWNED' })) }));
+      const plant = await prisma.plant.findUniqueOrThrow({ where: { plant_id: BigInt(plantId) } });
+      return [hereA, hereB].map((endpoint) => ({
+        legalEntityId: plant.legal_entity_id, businessUnitId, plantId: plant.plant_id,
+        warehouseId: BigInt(endpoint.warehouseId), locationId: BigInt(endpoint.locationId), itemId: BigInt(itemId), lotId: null,
+        qualityStatusCode: endpoint.qualityStatusCode, inventoryStatusCode: endpoint.inventoryStatusCode,
+        ownershipTypeCode: 'OWNED', ownerPartnerId: null,
+      }));
+    }
+    /** 두 위치의 [집힌 양, version_no] — 행마다 한 번에 옮겨도 한 건씩 옮긴 것과 같은 값이어야 한다. */
+    async function picked(): Promise<number[][]> {
+      const rows = await prisma.inventory_balance.findMany({ where: { item_id: itemId, quality_status_code: 'NORMAL' } });
+      return [hereA, hereB].map((endpoint) => rows.find((row) => Number(row.location_id) === endpoint.locationId))
+        .map((row) => [Number(row?.picked_qty), Number(row?.version_no)]);
+    }
+    const pickMove = (dimension: BalanceDimension, qty: number, line = 0) =>
+      ({ dimension, delta: new Prisma.Decimal(qty), inventoryReservationId: null, field: `lines[${String(line)}].pickedQty` });
+    const consumeMove = (dimension: BalanceDimension, qty: number) => ({ dimension, qty: new Prisma.Decimal(qty), field: 'issueQty' });
+
+    it('여러 행을 한 번에 집고 한 번에 소진한다 — 같은 행을 두 번 옮기면 합쳐 옮기고 version_no 는 두 번 오른다', async () => {
+      const [a, b] = await stocked();
+      const [[pickedA, versionA], [pickedB, versionB]] = await picked();
+
+      await prisma.$transaction((tx) => posting.pick(tx, [pickMove(a, 3), pickMove(b, 4), pickMove(a, 2)]));
+      expect(await picked()).toEqual([[pickedA + 5, versionA + 2], [pickedB + 4, versionB + 1]]);
+
+      await prisma.$transaction((tx) => posting.consume(tx, [consumeMove(a, 2), consumeMove(b, 4), consumeMove(a, 3)]));
+      expect(await picked()).toEqual([[pickedA, versionA + 4], [pickedB, versionB + 2]]);
+    });
+
+    it('⛔ 하나라도 가용을 넘으면 어느 행도 집히지 않고, 차례대로 집었을 때 처음 막히는 줄을 400 으로 짚는다', async () => {
+      const [a, b] = await stocked();
+      const before = await picked();
+      const rejected = (moves: ReturnType<typeof pickMove>[]) =>
+        prisma.$transaction((tx) => posting.pick(tx, moves)).then(() => null, (error: ContractException) => error.errors);
+
+      // 다른 행이 막힌다 — 첫 줄은 지나고 둘째 줄이 막힌다.
+      expect(await rejected([pickMove(a, 3, 0), pickMove(b, 1_000_000, 1)]))
+        .toEqual([expect.objectContaining({ field: 'lines[1].pickedQty', code: 'NEGATIVE_BALANCE' })]);
+      // 같은 행을 두 번 — 합이 가용을 넘으면 넘기는 그 줄이 막힌다.
+      expect(await rejected([pickMove(a, 100, 0), pickMove(b, 1, 1), pickMove(a, 1_000_000, 2)]))
+        .toEqual([expect.objectContaining({ field: 'lines[2].pickedQty', code: 'NEGATIVE_BALANCE' })]);
+      expect(await picked()).toEqual(before);
     });
   });
 
