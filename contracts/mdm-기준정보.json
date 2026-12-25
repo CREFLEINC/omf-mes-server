@@ -13100,7 +13100,7 @@
        "type": "integer",
        "format": "int64"
       },
-      "description": "창고 — 주면 그 창고로 지정된 단말만. 근거: omf-all-around#333"
+      "description": "창고 — 주면 그 창고가 지정된 단말만(기본 창고가 아니어도 찾는다). 근거: omf-all-around#333 · 사용자 결정 2026-12-25"
      },
      {
       "name": "registrationStatusCode",
@@ -29114,7 +29114,8 @@
      "terminalTypeCode",
      "statusCode",
      "isActive",
-     "isAnyProcess"
+     "isAnyProcess",
+     "warehouses"
     ],
     "description": "설치된 단말 하나. 근거: W-CO-06 §4",
     "properties": {
@@ -29149,7 +29150,7 @@
       ],
       "format": "int64",
       "example": 3001,
-      "description": "단말의 창고. 없으면 null(공장 전체). 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고)"
+      "description": "단말의 기본 창고 — 작업 창고를 고르지 않은 요청은 이 창고로 본다. 없으면 null(공장 전체). 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고) · 사용자 결정 2026-12-25"
      },
      "warehouseName": {
       "type": [
@@ -29157,7 +29158,14 @@
        "null"
       ],
       "example": "자재창고 A",
-      "description": "단말 창고의 이름(목록 표시용). 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고)"
+      "description": "단말 기본 창고의 이름(목록 표시용). 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고)"
+     },
+     "warehouses": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TerminalWarehouse"
+      },
+      "description": "이 단말에 지정된 창고 전부 — 기본 창고(warehouseId)가 맨 앞이고 나머지는 창고 코드 순. 지정된 창고가 없으면 빈 배열. 근거: 사용자 결정 2026-12-25(단말 하나에 창고 여러 개)"
      },
      "equipmentId": {
       "x-source-column": "equipment_id",
@@ -29255,6 +29263,37 @@
     },
     "x-internal-note": "토큰 세대(tokenVersion) — 재발급마다 +1, 토큰 클레임 tv 와 매 요청 대조해 이전 토큰 전부를 무효화한다(공유계약 F-4, 2026-08-30 되살림). 저장 컬럼은 데이터 모델 담당에게 통지한다 — 기다리지 않는다(data-model-boundary.md). equipmentId(설비 결속)의 저장 컬럼도 같다 — 계약이 앞서 있고 통지했다(omf-mes#262 · 2026-08-31 종결). 기다리지 않는다."
    },
+   "TerminalWarehouse": {
+    "type": "object",
+    "required": [
+     "warehouseId",
+     "warehouseCode",
+     "warehouseName",
+     "warehouseTypeCode"
+    ],
+    "description": "단말에 지정된 창고 한 곳. 근거: 사용자 결정 2026-12-25(단말 하나에 창고 여러 개)",
+    "properties": {
+     "warehouseId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 3001
+     },
+     "warehouseCode": {
+      "type": "string",
+      "example": "WH31"
+     },
+     "warehouseName": {
+      "type": "string",
+      "example": "자재창고 A"
+     },
+     "warehouseTypeCode": {
+      "type": "string",
+      "x-no-example": true,
+      "x-code-key": "CD-WAREHOUSE-TYPE",
+      "description": "창고 유형. 값 목록은 GET /mdm/code-values?codeGroupCode=WAREHOUSE_TYPE 로 받는다(공유계약 G-32)."
+     }
+    }
+   },
    "TerminalCreate": {
     "type": "object",
     "required": [
@@ -29287,7 +29326,20 @@
       ],
       "format": "int64",
       "example": 3001,
-      "description": "단말의 창고(POP·모바일). 단말 공장의 사용 중인 창고만 — 다른 공장이면 400 warehouseId PLANT_MISMATCH, 없거나 중지된 창고는 400 warehouseId INVALID. 비우면(null) 공장 전체 작업을 본다. 있으면 그 단말이 부르는 적치·피킹·재고 이동(도착)·출하 포장 목록과 작업 수가 이 창고로 걸러진다. 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고)"
+      "description": "단말의 기본 창고(POP·모바일). 단말 공장의 사용 중인 창고만 — 다른 공장이면 400 warehouseId PLANT_MISMATCH, 없거나 중지된 창고는 400 warehouseId INVALID. 비우면(null) 공장 전체 작업을 본다. 있으면 그 단말이 부르는 적치·피킹·재고 이동(도착)·출하 포장 목록과 작업 수가 이 창고로 걸러진다. warehouseIds 를 함께 보내면 그 안에 있는 창고여야 한다 — 비었거나 그 안에 없으면 400 warehouseId INVALID. 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고) · 사용자 결정 2026-12-25"
+     },
+     "warehouseIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "example": [
+       3001,
+       3002
+      ],
+      "description": "이 단말에 지정할 창고 전부(기본 창고 포함 · 순서 무관 · 중복 불가). 단말 공장의 사용 중인 창고만 — 없거나 중지된 창고는 400 warehouseIds.N INVALID, 다른 공장 창고는 400 warehouseIds.N PLANT_MISMATCH(N = 0부터 센 자리). 모두 빼려면 빈 배열과 warehouseId null 을 보낸다. 생략하면 warehouseId 하나만 지정한다. 근거: 사용자 결정 2026-12-25(단말 하나에 창고 여러 개)"
      },
      "equipmentId": {
       "x-source-column": "equipment_id",
@@ -29344,7 +29396,20 @@
       ],
       "format": "int64",
       "example": 3001,
-      "description": "단말의 창고(POP·모바일). 단말 공장의 사용 중인 창고만 — 다른 공장이면 400 warehouseId PLANT_MISMATCH, 없거나 중지된 창고는 400 warehouseId INVALID. 비우면(null) 공장 전체 작업을 본다. 있으면 그 단말이 부르는 적치·피킹·재고 이동(도착)·출하 포장 목록과 작업 수가 이 창고로 걸러진다. 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고)"
+      "description": "단말의 기본 창고(POP·모바일). 단말 공장의 사용 중인 창고만 — 다른 공장이면 400 warehouseId PLANT_MISMATCH, 없거나 중지된 창고는 400 warehouseId INVALID. 비우면(null) 공장 전체 작업을 본다. 있으면 그 단말이 부르는 적치·피킹·재고 이동(도착)·출하 포장 목록과 작업 수가 이 창고로 걸러진다. warehouseIds 를 함께 보내면 그 안에 있는 창고여야 한다 — 비었거나 그 안에 없으면 400 warehouseId INVALID. 근거: 서버 선행 · 장부 P-136 · omf-all-around#190(피처 002 단말 창고) · 사용자 결정 2026-12-25"
+     },
+     "warehouseIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "example": [
+       3001,
+       3002
+      ],
+      "description": "이 단말에 지정할 창고 전부(기본 창고 포함 · 순서 무관 · 중복 불가). 단말 공장의 사용 중인 창고만 — 없거나 중지된 창고는 400 warehouseIds.N INVALID, 다른 공장 창고는 400 warehouseIds.N PLANT_MISMATCH(N = 0부터 센 자리). 모두 빼려면 빈 배열과 warehouseId null 을 보낸다. 생략하면 warehouseId 로 정한다 — 이미 지정된 창고면 지정은 그대로 두고 기본 창고만 바꾸고, 지정되지 않은 창고면 그 창고 하나만 남기고, null 이면 모두 빼고, warehouseId 도 생략하면 그대로 둔다. 근거: 사용자 결정 2026-12-25(단말 하나에 창고 여러 개)"
      },
      "equipmentId": {
       "x-source-column": "equipment_id",
