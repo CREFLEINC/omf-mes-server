@@ -117,7 +117,7 @@ describe('terminal logistics scope', () => {
     const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(db(), request({ goodsIssueId: '11' }, { cancelReason: '잘못 확정' }), key, terminal);
 
     await expect(call({ ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
-    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '이 기기에 지정된 창고에서 나간 출고만 취소할 수 있습니다.' }] } });
+    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '지금 작업 창고에서 나간 출고만 취소할 수 있습니다.' }] } });
     await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
     await expect(call(mobile)).rejects.toBeDefined();
     await expect(call({ ...pop, warehouseId: 4n })).rejects.toBeDefined();
@@ -129,7 +129,7 @@ describe('terminal logistics scope', () => {
     const call = (terminal: TerminalContext) => assertTerminalLogisticsScope(db(), request({ goodsIssueId: '11' }, { versionNo: 1, lotIds: [7] }), key, terminal);
 
     await expect(call({ ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
-    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '이 기기에 지정된 창고에서 나갈 출고만 내보낼 수 있습니다.' }] } });
+    await expect(call({ ...mobile, warehouseId: 5n })).rejects.toMatchObject({ response: { errors: [{ message: '지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.' }] } });
     await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
     await expect(call({ ...pop, warehouseId: 4n })).rejects.toBeDefined();
   });
