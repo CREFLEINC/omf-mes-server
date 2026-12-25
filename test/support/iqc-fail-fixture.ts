@@ -14,6 +14,7 @@ import {
   IssuedMaterialLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, terminalAuth, sessionAuth,
 } from './inbound-lot-fixture';
 import { createItemInspectionPlan } from './item-inspection-plan-fixture';
+import { ensureSystemProcess } from './system-process';
 
 const TZ = 'Asia/Ho_Chi_Minh';
 type Body = Record<string, unknown>;
@@ -51,6 +52,7 @@ export class IqcFailFixture {
     await this.cleanup();
     const { prisma, prefix, ids } = this;
     const entity = await prisma.legal_entity.create({ data: { legal_entity_code: `${prefix}-LE`, legal_entity_name: `${prefix} 법인`, country_code: 'VN', timezone_code: TZ } });
+    ids.entity = entity.legal_entity_id;
     ids.unit = (await prisma.business_unit.create({ data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${prefix}-BU`, business_unit_name: `${prefix} 사업부` } })).business_unit_id;
     ids.plant = (await prisma.plant.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${prefix}-P`, plant_name: `${prefix} 공장`, timezone_code: TZ },
@@ -98,6 +100,93 @@ export class IqcFailFixture {
     return row.location_id;
   }
 
+  /** 다른 공장의 자재 창고(`far`) — 공장간 이동 시험이 부른다. 한 번만 만든다. */
+  async otherPlant(): Promise<{ plantId: bigint; warehouseId: bigint; locationId: bigint }> {
+    const { prisma, prefix, ids } = this;
+    if (ids.plant2 === undefined) {
+      ids.plant2 = (await prisma.plant.create({
+        data: { legal_entity_id: ids.entity, business_unit_id: ids.unit, plant_code: `${prefix}-P2`, plant_name: `${prefix} 받는 공장`, timezone_code: TZ },
+      })).plant_id;
+      ids.far = (await prisma.warehouse.create({
+        data: { plant_id: ids.plant2, business_unit_id: ids.unit, warehouse_code: `${prefix}-WHF`, warehouse_name: `${prefix} 받는 창고`,
+          warehouse_type_code: 'MATERIAL', management_level_code: 'LOCATION', is_defect: false },
+      })).warehouse_id;
+      ids.farLocation = await this.location(ids.far, 'F1');
+    }
+    return { plantId: ids.plant2, warehouseId: ids.far, locationId: ids.farLocation };
+  }
+
+  /** 일반 창고의 LOT 을 같은 공장의 다른 창고(`near`)로 보낸다. */
+  async sendWithinPlant(lots: readonly IssuedMaterialLot[]): Promise<request.Response> {
+    if (this.ids.near === undefined) {
+      this.ids.near = await this.warehouse('N', false);
+      this.ids.nearLocation = await this.location(this.ids.near, 'N1');
+    }
+    return this.sendTo({ warehouseId: this.ids.near, locationId: this.ids.nearLocation }, lots, 201);
+  }
+
+  /** 일반 창고의 LOT 을 통째로(10) 다른 공장 창고로 보낸다. */
+  async sendToOtherPlant(lots: readonly IssuedMaterialLot[], status = 201): Promise<request.Response> {
+    return this.sendTo(await this.otherPlant(), lots, status);
+  }
+
+  private sendTo(to: { warehouseId: bigint; locationId: bigint }, lots: readonly IssuedMaterialLot[], status: number): request.Test {
+    return this.session(this.http.post('/api/logistics/stock-transfers')).set('X-Worker-No', this.workerNo).send({
+      transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(this.ids.unit), toBusinessUnitId: Number(this.ids.unit),
+      fromWarehouseId: Number(this.ids.normal), toWarehouseId: Number(to.warehouseId), businessDate: this.day, occurredAt: new Date().toISOString(),
+      lines: lots.map((lot) => ({
+        itemId: Number(this.ids.item), lotId: lot.lotId, requestedQty: 10, uomId: Number(this.ids.ea),
+        fromLocationId: Number(this.ids.normalLocation), toLocationId: Number(to.locationId),
+      })),
+    }).expect(status);
+  }
+
+  /** 입하 → IQC 합격 → 적치 → 입고 마감까지 끝낸 LOT 들을 다른 공장으로 반출한 상태. */
+  async sentToOtherPlant(lotCount: number): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; stockTransferId: number }> {
+    const inbound = await this.closedInbound(lotCount);
+    await this.judge(inbound, 'ACCEPTED');
+    for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.normalLocation);
+    await this.finalize(inbound.inboundLotId);
+    const sent = await this.sendToOtherPlant(inbound.lots);
+    return { inbound, stockTransferId: (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId };
+  }
+
+  /** 다른 공장에 도착해 도착 검사 의뢰가 선 상태 — `send` 를 주면 입하 LOT 의 LOT 가운데 앞에서 그만큼만 보낸다. */
+  async arrivedAtOtherPlant(lotCount: number, send = lotCount): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; arrival: { requestId: number; lots: IssuedMaterialLot[] } }> {
+    const inbound = await this.closedInbound(lotCount);
+    await this.judge(inbound, 'ACCEPTED');
+    for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.normalLocation);
+    await this.finalize(inbound.inboundLotId);
+    const lots = inbound.lots.slice(0, send);
+    const sent = await this.sendToOtherPlant(lots);
+    const arrived = await this.arrive((sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId);
+    const [request] = (arrived.body as { inspectionRequests: { inspectionRequestId: number }[] }).inspectionRequests;
+    return { inbound, arrival: { requestId: request.inspectionRequestId, lots } };
+  }
+
+  /** IQC 불량 기록의 준비물 — 상세 불량 코드 하나와 두 공장의 IQC 공정(불량 기록의 발생 · 검출 공정이 검사 의뢰 공장의 IQC 공정이다). */
+  async defectCode(): Promise<bigint> {
+    if (this.ids.defectCode === undefined) {
+      const { prisma, prefix } = this;
+      const group = await prisma.defect_code.create({ data: { defect_code: `${prefix}-DEFG`, defect_name: `${prefix} 불량 대분류` } });
+      this.ids.defectCode = (await prisma.defect_code.create({
+        data: { defect_code: `${prefix}-DEF`, defect_name: `${prefix} 불량`, parent_defect_code_id: group.defect_code_id },
+      })).defect_code_id;
+      await ensureSystemProcess(prisma, this.ids.plant, 'IQC');
+      await ensureSystemProcess(prisma, (await this.otherPlant()).plantId, 'IQC');
+    }
+    return this.ids.defectCode;
+  }
+
+  /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
+  async arrive(stockTransferId: number, received?: readonly number[], status = 200): Promise<request.Response> {
+    const lines = await this.prisma.stock_transfer_line.findMany({ where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { line_no: 'asc' } });
+    return this.session(this.http.post(`/api/logistics/stock-transfers/${String(stockTransferId)}:arrive`)).set('X-Worker-No', this.workerNo).send({
+      businessDate: this.day, occurredAt: new Date().toISOString(),
+      lines: lines.map((line, index) => ({ stockTransferLineId: Number(line.stock_transfer_line_id), receivedQty: received?.[index] ?? Number(line.shipped_qty) })),
+    }).expect(status);
+  }
+
   /** 세션 쿠키와 멱등 키를 단다. */
   session(test: request.Test): request.Test {
     return test.set('Cookie', this.cookie).set('Idempotency-Key', idempotencyKey(this.inbound));
@@ -127,16 +216,22 @@ export class IqcFailFixture {
   }
 
   /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. `again` 이면 앞 결과를 덮는 재검사다(재작업 뒤). */
-  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED', again = false): Promise<void> {
+  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED' | 'HELD', again = false): Promise<void> {
     const qty = inbound.lots.length * 10;
-    const accepted = verdict === 'ACCEPTED';
+    const of = (code: string) => (verdict === code ? qty : 0);
     await this.session(this.http.post('/api/quality/inspection-results')).send({
-      inspectionRequestId: inbound.requestId, heldQty: 0, uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
-      inspectedQty: qty, acceptedQty: accepted ? qty : 0, rejectedQty: accepted ? 0 : qty, overallJudgmentCode: verdict, matchedLotIds: inbound.lots.map((lot) => lot.lotId),
+      inspectionRequestId: inbound.requestId, heldQty: of('HELD'), uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
+      inspectedQty: qty, acceptedQty: of('ACCEPTED'), rejectedQty: of('REJECTED'), overallJudgmentCode: verdict, matchedLotIds: inbound.lots.map((lot) => lot.lotId),
       ...(again ? { reinspectionReasonCode: 'REWORKED' } : {}),
     }).expect(201);
     const { version_no: versionNo } = await this.prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId) } });
     await this.session(this.http.post(`/api/quality/inspection-requests/${String(inbound.requestId)}:confirm`)).send({ versionNo }).expect(200);
+  }
+
+  /** 검사 단위 판정 확정을 취소한다. */
+  async cancelConfirm(requestId: number, status = 200): Promise<request.Response> {
+    const { version_no: versionNo } = await this.prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(requestId) } });
+    return this.session(this.http.post(`/api/quality/inspection-requests/${String(requestId)}:cancel-confirm`)).send({ versionNo, reason: '다시 검사' }).expect(status);
   }
 
   /** IQC 불합격 확정까지 — 부적합(판정 대기)이 LOT 전부로 선다. */
@@ -234,7 +329,7 @@ export class IqcFailFixture {
   /** LOT 재고 — [창고, 품질 상태, 수량] (0 은 뺀다). */
   async stockOf(lotId: number): Promise<[string, string, number][]> {
     const rows = await this.prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lotId), on_hand_qty: { not: 0 } }, orderBy: { warehouse_id: 'asc' } });
-    return rows.map((row) => [row.warehouse_id === this.ids.defect ? 'defect' : 'normal', row.quality_status_code, row.on_hand_qty.toNumber()]);
+    return rows.map((row) => [row.warehouse_id === this.ids.defect ? 'defect' : row.warehouse_id === this.ids.far ? 'far' : 'normal', row.quality_status_code, row.on_hand_qty.toNumber()]);
   }
 
   async cleanup(): Promise<void> {
@@ -258,7 +353,8 @@ export class IqcFailFixture {
       WHERE (aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))
          OR (aggregate_type_code = 'INSPECTION_REQUEST' AND aggregate_id IN (${requests}))
          OR (aggregate_type_code = 'GOODS_RECEIPT' AND aggregate_id IN (${goodsReceipts}))
-         OR (aggregate_type_code = 'LOT' AND aggregate_id IN (${lots}))`;
+         OR (aggregate_type_code = 'LOT' AND aggregate_id IN (${lots}))
+         OR (aggregate_type_code = 'STOCK_TRANSFER' AND aggregate_id IN (${transfers}))`;
     const keyList = [...this.keys].map((key) => `'${key}'`).join(',');
     // 원장은 줄 삭제를 트리거가 막는다 — 이 일꾼 DB 의 원장을 통째로 비운다(`inbound-lot-finalize` e2e 와 같다).
     await this.prisma.$executeRawUnsafe(`DELETE FROM integration.integration_message WHERE target_type_code = 'INVENTORY_TRANSACTION' AND target_id IN (${ledgers})`);
@@ -269,6 +365,9 @@ export class IqcFailFixture {
       `DELETE FROM app.zalo_delivery WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.notification WHERE notification_event_id IN (${events})`,
       `DELETE FROM app.notification_event WHERE notification_event_id IN (${events})`,
+      // 도착 검사 의뢰가 이동 전표를 가리킨다 — 전표를 지우기 전에 연결을 끊는다.
+      `DELETE FROM quality.inspection_request_lot WHERE inspection_request_id IN (${requests})`,
+      `UPDATE quality.inspection_request SET stock_transfer_id = NULL WHERE item_id IN (${items})`,
       `DELETE FROM logistics.stock_transfer_line WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.goods_issue_line WHERE goods_issue_id IN (${issues})`,
@@ -278,6 +377,9 @@ export class IqcFailFixture {
       `DELETE FROM logistics.goods_receipt_line WHERE lot_id IN (${lots})`,
       `DELETE FROM logistics.goods_receipt WHERE plant_id IN (${plants})`,
       `DELETE FROM quality.defect_record WHERE inspection_result_id IN (${results})`,
+      `DELETE FROM app.attachment WHERE storage_key LIKE '${prefix}/%'`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEF'`,
+      `DELETE FROM quality.defect_code WHERE defect_code LIKE '${prefix}-DEFG'`,
       `DELETE FROM quality.concession WHERE nonconformance_id IN (${ncs})`,
       `DELETE FROM quality.disposition_decision WHERE nonconformance_id IN (${ncs})`,
       `DELETE FROM quality.nonconformance_lot WHERE nonconformance_id IN (${ncs})`,
@@ -318,6 +420,7 @@ export class IqcFailFixture {
       `DELETE FROM app.role WHERE role_code LIKE '${prefix}%'`,
       `DELETE FROM app.app_user WHERE login_id LIKE '${prefix}%'`,
       `DELETE FROM mdm.partner WHERE partner_code LIKE '${prefix}%'`,
+      `DELETE FROM mdm.process WHERE plant_id IN (${plants})`,
       `DELETE FROM mdm.item WHERE item_code LIKE '${prefix}%'`,
       `DELETE FROM mdm.plant WHERE plant_code LIKE '${prefix}%'`,
       `DELETE FROM mdm.business_unit WHERE business_unit_code LIKE '${prefix}%'`,

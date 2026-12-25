@@ -1869,6 +1869,7 @@ model stock_transfer {
   business_unit_stock_transfer_to_business_unit_idTobusiness_unit   business_unit         @relation("stock_transfer_to_business_unit_idTobusiness_unit", fields: [to_business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse_stock_transfer_to_warehouse_idTowarehouse               warehouse             @relation("stock_transfer_to_warehouse_idTowarehouse", fields: [to_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   stock_transfer_line                                               stock_transfer_line[]
+  inspection_request                                                inspection_request[]
 
   @@index([from_warehouse_id], map: "ix_stock_transfer_from_warehouse")
   @@index([to_warehouse_id], map: "ix_stock_transfer_to_warehouse")
@@ -4254,6 +4255,24 @@ model inspection_request {
   inspection_request_event         inspection_request_event[]
   nonconformance                   nonconformance[]
   inspection_request_manual        inspection_request_manual?
+  /// 공장간 이동 도착 검사(target_type_code = TRANSFER_ARRIVAL)의 이동 전표. 대상 LOT 은 inspection_request_lot 이 든다.
+  stock_transfer_id                BigInt?
+  stock_transfer                   stock_transfer?     @relation(fields: [stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
+  inspection_request_lot           inspection_request_lot[]
+  @@schema("quality")
+}
+
+/// 검사 의뢰가 직접 가리키는 LOT 묶음 — 공장간 이동 도착 검사(사용자 결정 2026-12-25)가 쓴다. 입하 LOT 요청은 lot.inbound_lot_id 로,
+/// 옛 요청 · PQC · OQC 는 의뢰의 lot_id 로 LOT 을 찾고 이 표를 쓰지 않는다.
+model inspection_request_lot {
+  inspection_request_id BigInt
+  lot_id                BigInt
+  created_at            DateTime           @default(now()) @db.Timestamptz(6)
+  inspection_request    inspection_request @relation(fields: [inspection_request_id], references: [inspection_request_id], onDelete: NoAction, onUpdate: NoAction)
+  lot                   lot                @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([inspection_request_id, lot_id])
+  @@index([lot_id], map: "ix_inspection_request_lot_lot")
   @@schema("quality")
 }
 
@@ -4830,6 +4849,7 @@ model lot {
   inbound_lot     inbound_lot?         @relation(fields: [inbound_lot_id], references: [inbound_lot_id], onDelete: NoAction, onUpdate: NoAction)
   package_uom     uom?                 @relation("lot_package_uom_idTouom", fields: [package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_result_lot inspection_result_lot[]
+  inspection_request_lot inspection_request_lot[]
   inspection_request_manual inspection_request_manual[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
