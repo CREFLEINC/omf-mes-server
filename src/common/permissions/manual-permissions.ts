@@ -478,6 +478,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /integration/messages': ['W-06-12'],
   // 보낼 내용(사용자 결정 2026-12-17) — ERP 송신 화면과 연계 메시지 화면이 같은 내용을 본다.
   'GET /integration/messages/{integrationMessageId}/send-content': ['W-06-10', 'W-06-12'],
+  // 하루 묶음에 든 전표(사용자 결정 2026-12-25) — 보내는 내용과 같은 화면에서 본다.
+  'GET /integration/messages/{integrationMessageId}/day-sources': ['W-06-10', 'W-06-12'],
   // 이동 하루 합산에 든 수령 전표(사용자 결정 2026-12-21) — 보내는 내용과 같은 화면에서 본다.
   'GET /integration/messages/{integrationMessageId}/move-receipts': ['W-06-10', 'W-06-12'],
   // 공장별 품목 OQC 자동 의뢰 지정(사용자 결정 2026-12-21) — OQC 검사 관리 화면에서 켜고 끈다.
