@@ -161,3 +161,8 @@ export function incomingRejectionCountQuery(filters: IncomingRejectionFilters): 
   const { where, params } = conditionsOf(filters);
   return { sql: `SELECT count(*)::int AS total ${FROM} WHERE ${where}`, params };
 }
+
+/** 한 건 — 수입검사와 무관한 부적합이면 0행이다. */
+export function incomingRejectionByIdQuery(nonconformanceId: number): BuiltQuery {
+  return { sql: `SELECT ${SELECT_COLUMNS} ${FROM} WHERE o.origin_code IS NOT NULL AND nc.nonconformance_id = $1::bigint`, params: [nonconformanceId] };
+}

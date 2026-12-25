@@ -806,6 +806,89 @@
     }
    }
   },
+  "/quality/incoming-rejections/{nonconformanceId}": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "불합격 처리 이력 한 건과 시간순 이력",
+    "description": "사용자 결정 2026-12-25 — 목록의 한 줄(rejection)과 그 건에 일어난 일(events)을 서버가 적은 순서로 낸다 — occurredAt 은 그 일의 일시인데 출고 · 이동의 일시는 단말이 보낸 값이라 순서와 어긋날 수 있다. 표마다 흩어진 사실을 모을 뿐 새로 기록하지 않는다. eventCode: REJECTED(수입검사 불합격 · 문서 = 검사 의뢰) · RETURNED(다른 공장에서 돌아옴 · 문서 = 반송 전표) · DISPOSITION_DECIDED(처분 · detailCode = 처분 유형, 반품 구분이 있으면 「RETURN:EXCHANGE」처럼 붙는다) · SUPPLIER_RETURN_ISSUED(공급사 반품 출고 전기) · SCRAP_ISSUED(폐기 출고 전기) · RETURN_SHIPPED(공장간 반송 반출) · RETURN_ARRIVED(반송이 보낸 공장에 도착) · REINSTATED(재고 재등록) · REPLACEMENT_RECEIVED(교환품 도착 — 문서 = 교환품으로 표시된 입하 LOT 또는 공장간 이동, 시각은 표시가 붙은 때). 취소됐거나 등록만 한 출고는 싣지 않는다. 수입검사와 무관한 부적합이면 404 다.",
+    "parameters": [
+     {
+      "name": "nonconformanceId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "불합격 건(부적합)"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "한 건과 이력",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "rejection",
+          "events"
+         ],
+         "properties": {
+          "rejection": {
+           "$ref": "#/components/schemas/IncomingRejection"
+          },
+          "events": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/IncomingRejectionEvent"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-01 · W-03-10 가운데 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 부적합이거나 수입검사 불합격 건이 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/disposition-decisions": {
    "get": {
     "tags": [
@@ -7477,6 +7560,80 @@
         }
        }
       }
+     }
+    }
+   },
+   "IncomingRejectionEvent": {
+    "type": "object",
+    "description": "불합격 건에 일어난 일 한 줄(사용자 결정 2026-12-25)",
+    "required": [
+     "occurredAt",
+     "eventCode",
+     "documentTypeCode",
+     "documentId",
+     "documentNo",
+     "detailCode",
+     "qty",
+     "byName"
+    ],
+    "properties": {
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "eventCode": {
+      "type": "string",
+      "enum": [
+       "REJECTED",
+       "RETURNED",
+       "DISPOSITION_DECIDED",
+       "SUPPLIER_RETURN_ISSUED",
+       "SCRAP_ISSUED",
+       "RETURN_SHIPPED",
+       "RETURN_ARRIVED",
+       "REINSTATED",
+       "REPLACEMENT_RECEIVED"
+      ]
+     },
+     "documentTypeCode": {
+      "type": "string",
+      "enum": [
+       "INSPECTION_REQUEST",
+       "DISPOSITION_DECISION",
+       "GOODS_ISSUE",
+       "STOCK_TRANSFER",
+       "INBOUND_LOT"
+      ],
+      "description": "documentId 가 가리키는 문서"
+     },
+     "documentId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "documentNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "문서 번호 — 처분은 번호가 없어 null"
+     },
+     "detailCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "처분이면 처분 유형(반품 구분이 있으면 「:」 뒤에 붙는다). 그 밖은 null"
+     },
+     "qty": {
+      "type": "number",
+      "description": "그 일의 수량 — 불합격 수량 · 처분 수량 · 나간 수량 · 도착한 수량 · 교환품으로 표시된 수량"
+     },
+     "byName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "한 사람(계정 이름) — 기록이 없으면 null"
      }
     }
    },
