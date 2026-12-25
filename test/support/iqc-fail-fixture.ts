@@ -463,6 +463,7 @@ export class IqcFailFixture {
       `DELETE FROM quality.inspection_request_lot WHERE inspection_request_id IN (${requests})`,
       `UPDATE quality.inspection_request SET stock_transfer_id = NULL WHERE item_id IN (${items})`,
       `UPDATE quality.nonconformance SET return_stock_transfer_id = NULL WHERE item_id IN (${items})`,
+      `DELETE FROM logistics.stock_transfer_replacement WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer_line WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.stock_transfer WHERE stock_transfer_id IN (${transfers})`,
       `DELETE FROM logistics.supplier_return_po_release WHERE goods_issue_id IN (${issues})`,

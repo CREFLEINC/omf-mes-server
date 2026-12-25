@@ -10,6 +10,7 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { linkAwaitingReturnTransfers } from './interplant-replacement';
 import { assertInterPlantArrive, transferPlants } from './interplant-transfer';
 import { StockTransferDetail, TRANSFER_PLANTS, stockTransferLineView, stockTransferView } from './stock-transfer-view';
 import { ReturnedDefectService } from './returned-defect';
@@ -188,6 +189,13 @@ export class TransferArriveService {
         },
       });
       if (item.receivedQty !== 0) posted += 1;
+    }
+    // ⭐ 교환 · 재작업으로 반송했던 것이 다시 왔으면 「지난번 반송의 교환품」으로 표시한다 — 줄의 받은 수량으로 센다.
+    if (ends.interPlant && locked.return_decision_id === null) {
+      await linkAwaitingReturnTransfers(
+        tx, { stockTransferId: locked.stock_transfer_id, fromPlantId: ends.fromPlantId, toPlantId: ends.toPlantId },
+        actorUserId === undefined ? null : BigInt(actorUserId),
+      );
     }
 
     // ⭐ 전량 도착에서만 상태를 옮긴다 — 부분 도착은 `REGISTERED` 로 남는다(plan-api.md:752).
