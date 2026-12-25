@@ -81,6 +81,22 @@ describe('품질 상태로 갈린 재공 LOT 의 OQC 수량 (e2e)', () => {
     expect(bad.affected_qty?.toNumber()).toBe(100);
   });
 
+  it('합격 판정에서 뺀 불량 70개는 재공창고 두 행에서 차례로 빠지고, 생산 실적은 그대로다', async () => {
+    const lotId = await splitLot();
+    const group = await prisma.defect_code.create({ data: { defect_code: `${fx.prefix}-RG-${lotId}`, defect_name: '선검사' } });
+    const code = await prisma.defect_code.create({ data: { defect_code: `${fx.prefix}-R-${lotId}`, defect_name: '긁힘', parent_defect_code_id: group.defect_code_id } });
+    const { body } = await fx.asPop(fx.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()), pop).send({
+      lotId: Number(lotId), overallJudgmentCode: 'ACCEPTED', inspectedAt: AT, removedQty: 70, businessDate: '2026-11-25',
+      defects: [{ defectCodeId: Number(code.defect_code_id), defectQty: 70 }],
+    }).expect(201);
+    const rowsOf = async (id: bigint) => (await prisma.inventory_balance.findMany({ where: { lot_id: id }, orderBy: { inventory_balance_id: 'asc' } }))
+      .map((row) => [row.location_id, row.quality_status_code, row.on_hand_qty.toNumber()]);
+    expect(await rowsOf(lotId)).toEqual([[place.locationId, 'INSPECTION_PENDING', 0], [place.locationId, 'NORMAL', 30]]);
+    expect(await rowsOf(BigInt(body.defectLot.lotId))).toEqual([[place.locationId, 'INSPECTION_PENDING', 60], [place.locationId, 'NORMAL', 10]]);
+    const made = await prisma.production_result_lot_allocation.aggregate({ where: { lot_id: lotId }, _sum: { allocated_qty: true } });
+    expect(made._sum.allocated_qty?.toNumber()).toBe(100);
+  });
+
   it('제품 입고 한 줄의 상한은 첫 상태의 60개 그대로다', async () => {
     const lotId = await splitLot();
     const { body } = await fx.http().get(`/api/trace/lots/${lotId}`).query({ withProgress: true }).set('Cookie', fx.cookie).expect(200);

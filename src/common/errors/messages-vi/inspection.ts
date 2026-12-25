@@ -48,6 +48,18 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   '마지막 판정이 보류·불합격입니다. 재검 사유를 고르세요.': 'Đánh giá gần nhất là Tạm giữ hoặc Không đạt. Hãy chọn lý do kiểm tra lại.',
   '생산 창고 OQC 불합격·보류 LOT 은 불량창고·재작업창고로만 옮길 수 있습니다. ({0})': 'LOT Không đạt hoặc Tạm giữ ở OQC kho sản xuất chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. ({0})',
   '이 OQC 검사기준의 항목이 아닙니다.': 'Không phải hạng mục của tiêu chuẩn kiểm tra OQC này.',
+  '불량 빼기는 POP 에서만 할 수 있습니다.': 'Chỉ lấy hàng lỗi ra khỏi LOT được trên POP.',
+  '불량은 합격으로 판정할 때만 뺄 수 있습니다.': 'Chỉ lấy hàng lỗi ra được khi đánh giá là Đạt.',
+  '불량을 빼려면 불량 내역을 넣으세요.': 'Muốn lấy hàng lỗi ra thì hãy nhập chi tiết lỗi.',
+  '불량을 빼려면 영업일이 필요합니다.': 'Muốn lấy hàng lỗi ra thì cần ngày làm việc.',
+  '뺄 수량은 불량 내역의 수량 합계({0})를 넘을 수 없습니다.': 'Số lượng lấy ra không được vượt tổng số lượng trong chi tiết lỗi ({0}).',
+  '뺄 수량은 검사 수량보다 적어야 합니다. 모두 불량이면 불합격으로 판정하세요.': 'Số lượng lấy ra phải nhỏ hơn số lượng kiểm tra. Nếu toàn bộ bị lỗi thì hãy đánh giá là Không đạt.',
+  '고른 자리에서 뺄 수 있는 수량은 {0} 입니다.': 'Số lượng có thể lấy ra ở vị trí đã chọn là {0}.',
+  'LOT 이 여러 자리에 있습니다. 불량을 뺄 자리를 고르세요.': 'LOT đang ở nhiều vị trí. Hãy chọn vị trí để lấy hàng lỗi ra.',
+  '이 LOT 에서 불량을 뺄 수 있는 자리가 아닙니다.': 'Không phải vị trí có thể lấy hàng lỗi ra của LOT này.',
+  '시리얼 관리 품목은 LOT 에서 불량만 뺄 수 없습니다.': 'Mặt hàng quản lý theo sê-ri thì không lấy riêng hàng lỗi ra khỏi LOT được.',
+  '아직 재고로 잡히지 않은 LOT 이라 불량을 뺄 수 없습니다. 제품 입고를 먼저 하세요.': 'LOT chưa có trong tồn kho nên không lấy hàng lỗi ra được. Hãy nhập kho thành phẩm trước.',
+  '창고로 이동 중인 LOT 입니다. 도착을 확정한 뒤 불량을 빼세요.': 'LOT đang chuyển đến kho. Hãy xác nhận đã đến rồi lấy hàng lỗi ra.',
 
   // 불량 내역 · 불합격 사유
   '불량 내역은 불합격 수량이 있거나 불합격 판정일 때만 보낼 수 있습니다.': 'Chi tiết lỗi chỉ gửi được khi có số lượng không đạt hoặc đánh giá là Không đạt.',

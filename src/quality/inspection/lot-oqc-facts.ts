@@ -13,7 +13,7 @@ import { OQC } from './oqc-lot-result';
 
 const LOT_SELECT = {
   lot_id: true, lot_no: true, lot_type_code: true, status_code: true, item_id: true, uom_id: true,
-  item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } },
+  item: { select: { item_code: true, item_name: true, serial_control_type_code: true } }, uom: { select: { uom_code: true } },
   plant: { select: { timezone_code: true } },
   lot_hold: { where: { released_at: null }, select: { lot_hold_id: true }, take: 1 },
 } satisfies Prisma.lotSelect;
@@ -25,8 +25,9 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
   const last = (await lotOqcJudgments(db, [lot.lot_id])).get(lot.lot_id) ?? null;
   const rework = await lotReworkState(db, lot.lot_id);
   const retestOf = lot.status_code === 'DEFECTIVE' ? await retestableNonconformanceId(db, lot.lot_id) : null;
+  const withDefect = last?.judgmentCode === 'HELD' || rework === 'DONE' || retestOf !== null;
   const [stocks, preReceiptQty, picked, planVersionId] = await Promise.all([
-    inspectableStocks(db, plantId, lot.lot_id, last?.judgmentCode === 'HELD' || rework === 'DONE' || retestOf !== null),
+    inspectableStocks(db, plantId, lot.lot_id, withDefect),
     preReceiptQtyOf(db, plantId, lot.lot_id, lot.lot_type_code),
     db.shipment_request_lot.count({ where: { lot_id: lot.lot_id, status_code: 'PICKED' } }),
     findInspectionPlanVersion(db, OQC, Number(lot.item_id), localDate(at, lot.plant.timezone_code)),
@@ -35,7 +36,7 @@ export async function lotOqcState(db: Prisma.TransactionClient, plantId: bigint,
     lotTypeCode: lot.lot_type_code, lotStatusCode: lot.status_code, lastJudgmentCode: last?.judgmentCode ?? null,
     rework, retestable: retestOf !== null, openHold: lot.lot_hold.length > 0, picked: picked > 0, stocked: stocks.length > 0 || preReceiptQty.gt(0), planFound: planVersionId !== null,
   });
-  return { lot, stocks, preReceiptQty, last, planVersionId, blocked, retestOf };
+  return { lot, stocks, preReceiptQty, last, planVersionId, blocked, retestOf, withDefect };
 }
 
 /**

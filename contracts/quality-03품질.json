@@ -13134,7 +13134,8 @@
      "round",
      "overallJudgmentCode",
      "lotStatusCode",
-     "nonconformanceNo"
+     "nonconformanceNo",
+     "defectLot"
     ]
    },
    "LotOqcCancelResult": {
